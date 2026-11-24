@@ -3451,6 +3451,7 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	self ___canonicalModuleHashes___ removeKey: modName ifAbsent: [].
 	"Per-module records, keyed by the module name."
 	self ___canonicalModuleDeps___ ifNotNil: [:deps | deps removeKey: modName ifAbsent: []].
+	self ___sourceRegistry___ ifNotNil: [:sources | sources forget: modName].
 	self ___forgetBodyDeletedDefsOf___: modName.
 	self ___canonicalMetaclasses___ removeKey: modName ifAbsent: [].
 	self ___canonicalClassStructure___ removeKey: modName ifAbsent: [].
@@ -3828,6 +3829,36 @@ importlib class >> ___grailCurrentAppName___ [
 	apps keysAndValuesDo: [:k :v | v == ns ifTrue: [^ k]].
 	^ nil
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___grailDeployedModules___ [
+	"What every namespace this user has holds, module by module, as Rowan recorded each load: one Array per module of { app name, or '' for the default namespace . module name . source path . fingerprint . source . dirty . ships with Grail }, by app then name. Modules loaded before the source registry existed are not in it until they are next built. gemdb.modules.deployed() wraps it (Repository >> modules_deployed)."
+
+	| rows add |
+	self ___sourceUnitsAvailable___
+		ifFalse: [ ^ NotImplementedError @env1:___signal___: 'this database''s Rowan predates the source registry, so it records no deployed modules; a GemStone whose Rowan has Rowan class >> sourceUnits does' ].
+	rows := OrderedCollection new.
+	add := [ :appName :ns |
+	(ns at: #'GrailSourceRegistry' otherwise: nil)
+		ifNotNil: [ :registry |
+			registry loadedModules
+				do: [ :loaded |
+					| module |
+					module := loaded module.
+					rows
+						add:
+							{appName.
+							(module name).
+							(module path).
+							(module fingerprint).
+							(module fullText).
+							(loaded isDirty).
+							(self ___grailSharedSource___: module path)} ] ] ].
+	add value: '' value: UserGlobals.
+	self ___grailAppNames___
+		do: [ :appName | (self ___grailAppNamed___: appName create: false) ifNotNil: [ :ns | add value: appName value: ns ] ].
+	^ rows asArray
 ]
 
 { #category : 'Grail-Deploy Audit' }
@@ -8217,6 +8248,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	"A re-run of unchanged source has the record it was committed with."
 	rerun ifTrue: [^ moduleInstance].
 	self ___recordDepsOf___: moduleName srcHash: srcHash names: imported changed: buildChanged.
+	"...and Rowan's record of the source it was built from (___recordSourceOf___:ast:path:hash:)."
+	self ___recordSourceOf___: moduleName ast: moduleAst path: pathString hash: srcHash.
 	"Phase-5 (doc par.10): record this cold import's instance in the
 	canonical-module registry, IN-TRANSACTION (import never commits).  It
 	persists -- with its whole globals graph, via reachability -- when the
@@ -9934,6 +9967,22 @@ importlib class >> ___recordedGenerationOf___: aName [
 
 ]
 
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___recordSourceOf___: moduleName ast: aModuleAst path: pathString hash: srcHash [
+	"Rowan's record of this load (Rowan-SourceUnits): the module as its segments, in the source registry of the namespace it was built in. Called where a build that ran its body to completion is recorded, beside ___recordDepsOf___:srcHash:names:changed:, so a load that raised records nothing. Recorded in-transaction, like the rest of the import, and committed with it."
+
+	aModuleAst isNil ifTrue: [ ^ self ].
+	"A Rowan older than its source registry records nothing, rather than failing every import"
+	self ___sourceUnitsAvailable___ ifFalse: [ ^ self ].
+	self ___sourceRegistryForWrite___
+		recordLoad:
+			(GrailSourceModuleReader
+				moduleFrom: aModuleAst
+				name: moduleName
+				path: pathString
+				fingerprint: srcHash printString)
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___redeployPlanFor___: aModuleName [
 	"What install's redeploy (scripts/redeployModules.gs) does with the stale
@@ -11423,6 +11472,26 @@ importlib class >> ___sourceHashNowOf___: aName [
 
 ]
 
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___sourceRegistry___ [
+	"The current namespace's Rowan source registry (RwSourceRegistry), or nil before anything was recorded in it. Read-only, as ___canonicalModuleDeps___ is: a read never creates it."
+
+	^ self ___grailNamespace___ at: #'GrailSourceRegistry' otherwise: nil
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___sourceRegistryForWrite___ [
+	"Reduced-conflict, like the namespace's other module registries: two sessions recording different modules both commit."
+
+	| reg |
+	reg := self ___sourceRegistry___.
+	reg isNil
+		ifTrue: [
+			reg := Rowan sourceUnits registryOn: RcKeyValueDictionary new.
+			self ___grailNamespace___ at: #'GrailSourceRegistry' put: reg ].
+	^ reg
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___sourceIsAsBuiltOf___: aName [
 	"Whether aName's source on disk is the source its classes were built from:
@@ -11468,6 +11537,13 @@ importlib class >> ___sourceStringForPath___: pathString [
 	^ self ___compilingFile___: pathString do: [
 		builtinsModule ___decodedSource___: contents asByteArray]
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___sourceUnitsAvailable___ [
+	"Does this database's Rowan have the source registry (Rowan class >> sourceUnits, Rowan masterV4 8bc7230dc and later)?"
+
+	^ Rowan respondsTo: #'sourceUnits'
 ]
 
 { #category : 'Grail-Module Registry' }

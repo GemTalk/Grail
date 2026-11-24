@@ -79,6 +79,14 @@ Repository >> mark_for_collection [
 ]
 
 { #category : 'Grail-Repository Administration' }
+Repository >> modules_deployed [
+	"Python repository.modules_deployed() -- every module this user's namespaces hold, as Rowan recorded its load (importlib class >> ___grailDeployedModules___). gemdb.modules.deployed() wraps it."
+
+	^ importlib @env0:___grailDeployedModules___
+
+]
+
+{ #category : 'Grail-Repository Administration' }
 Repository >> modules_forget: aName [
 	"Python repository.modules_forget('models') -- un-deploy a module and its
 	submodules, once nothing is stored against their classes (importlib class

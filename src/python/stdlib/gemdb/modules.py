@@ -33,6 +33,31 @@ _CLEAN = ("forget() scans the repository for instances of the module's classes, 
           "gemdb.commit() to keep them or gemdb.abort() to discard them first")
 
 
+def deployed():
+    """Every module your namespaces hold, as it was last built, one dict each.
+
+    ``app`` is the namespace (``None`` for the default one), ``name`` the
+    module name, ``path`` the file it was built from, ``fingerprint`` that
+    file's source hash, ``source`` the source it was built from -- with line
+    endings made line feeds, as the parser reads it -- ``dirty`` whether it
+    has been changed in the repository since, and ``builtin`` whether it
+    ships with Grail.  Sorted by app, then name.
+
+    Compare ``source`` with the file to see whether the file has changed
+    since: that is what the next import would rebuild.  A module built
+    before Grail recorded sources is missing until it is next built.
+    Writes nothing.
+    """
+    return [{"app": row[0] or None,
+             "name": row[1],
+             "path": row[2],
+             "fingerprint": row[3],
+             "source": row[4],
+             "dirty": bool(row[5]),
+             "builtin": bool(row[6])}
+            for row in _gemstone.repository.modules_deployed()]
+
+
 def relocate(name):
     """Say that deployed module ``name`` moved to another file, unchanged in identity.
 

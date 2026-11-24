@@ -1877,6 +1877,7 @@ importlib >> reload: aModule [
 	importlib @env0:___recordDepsOf___: name srcHash: srcHash names: imported
 		changed: ((importlib @env0:___canonicalModuleHashes___ @env0:at: name otherwise: nil) @env0:~= srcHash).
 	importlib @env0:___canonicalModuleHashes___ @env0:at: name put: srcHash.
+	importlib @env0:___recordSourceOf___: name ast: moduleAst path: path @env0:asString hash: srcHash.
 	"Leave the session verdict #stale: the entry's PRESENCE drives the
 	par.10.5 guard, and the emitted class-def probes must never hit
 	after a body execution (par.10 -- probe hits are only sound when
