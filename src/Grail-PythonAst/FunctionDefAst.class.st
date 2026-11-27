@@ -1429,9 +1429,9 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 	the default values -- clear a slot an earlier statement stored over the
 	name, and apply the decorators, storing their result in the slot.
 
-	The BINDING is unchanged: an undecorated def stores nothing, so the name is
-	the method from the start of the body, as on the text arm (#2166 is its own
-	change)."
+	The statement also BINDS the name (#2166): the body's first act marked it
+	unbound, and the statement removes that marker -- or clears the slot, when
+	it has to anyway -- as on the text arm."
 
 	| decos |
 	self hasAnnotations ifTrue: [
@@ -1454,13 +1454,16 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 			env: 0)].
 	self ___emitIRModuleDefaultsOn___: aBuilder.
 	decos := self applicableModuleDecorators.
-	(decos notEmpty or: [self ___rebindsAnEarlierModuleBinding___]) ifTrue: [
-		aBuilder atNode: self.
-		aBuilder add: (aBuilder
-			send: #'removeDynamicInstVar:'
-			to: aBuilder selfNode
-			with: { aBuilder obj: name asSymbol }
-			env: 0)].
+	"The clear, or else the binding itself: the statement removes the marker
+	that kept the name unbound until now (#2166, module >> ___bindModuleDef___:)."
+	aBuilder atNode: self.
+	aBuilder add: (aBuilder
+		send: ((decos notEmpty or: [self ___rebindsAnEarlierModuleBinding___])
+			ifTrue: [#'removeDynamicInstVar:']
+			ifFalse: [#'___bindModuleDef___:'])
+		to: aBuilder selfNode
+		with: { aBuilder obj: name asSymbol }
+		env: 0).
 	decos isEmpty ifTrue: [^ self].
 	[:chain |
 		aBuilder atNode: self.
@@ -9899,12 +9902,23 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		body had replaced, and every generic subscript raised KeyError.  An
 		undecorated def keeps the narrower rule: clearing for every one was
 		tried and reverted (___rebindsAnEarlierModuleBinding___)."
-		(self applicableModuleDecorators notEmpty or: [self ___rebindsAnEarlierModuleBinding___]) ifTrue: [
-			aStream
-				lf;
-				nextPutAll: 'self @env0:removeDynamicInstVar: #''';
-				nextPutAll: name;
-				nextPutAll: '''.'].
+		(self applicableModuleDecorators notEmpty or: [self ___rebindsAnEarlierModuleBinding___])
+			ifTrue: [
+				aStream
+					lf;
+					nextPutAll: 'self @env0:removeDynamicInstVar: #''';
+					nextPutAll: name;
+					nextPutAll: '''.']
+			ifFalse: [
+				"Otherwise the statement BINDS the name (#2166): the body's first
+				act marked it unbound (ModuleAst >> ___emitUnboundDefMarksOn___:),
+				and this removes that marker and nothing else
+				(module >> ___bindModuleDef___:).  The clear above removes it too."
+				aStream
+					lf;
+					nextPutAll: 'self @env0:___bindModuleDef___: #''';
+					nextPutAll: name;
+					nextPutAll: '''.'].
 		moduleDecorators := self applicableModuleDecorators.
 		moduleDecorators isEmpty ifTrue: [^self].
 		self printModuleDecoratorsOn: aStream decorators: moduleDecorators.

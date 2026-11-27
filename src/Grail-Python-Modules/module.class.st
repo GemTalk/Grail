@@ -468,6 +468,37 @@ module class >> ___writeDefaults: aValue entry: anEntry kw: isKw into: aStoreBlo
 
 ]
 
+{ #category : 'Grail-Def Binding' }
+module >> ___bindModuleDef___: aSymbol [
+	"A top-level ``def'' statement has run: its name is bound from here on
+	(#2166).  Removes the GrailUnboundDef the body's first act stored in the
+	slot (___markDefsUnbound___:), so the slot is absent again and a bare call
+	or read reaches the def's method, exactly as before the marker existed.
+
+	In a module built FRESH (not committed) the statement rebinds the name
+	whatever holds the slot, as CPython's does.  The marker was stored before
+	the first statement, so anything else there was stored by the body since:
+	an assignment or an import the def's own clear already covers
+	(FunctionDefAst >> ___rebindsAnEarlierModuleBinding___), or a store no
+	static scan can see -- a function's ``global'' store, ``globals()[...]'',
+	setattr from another module -- which left the old value shadowing the
+	def's method for good.
+
+	In a COMMITTED module re-running its body (___markDefsUnbound___: stores no
+	marker there) only a marker is removed, which there is none of: its slots
+	hold the last run's values, a function handle cached among them, and
+	clearing the slot for every def of such a module was tried and reverted
+	(docs/Issues.md, ``A top-level def cannot rebind a decorated name'').  So
+	such a run writes nothing here."
+
+	| current |
+	current := self dynamicInstVarAt: aSymbol.
+	current == nil ifTrue: [^ self].
+	(current class == GrailUnboundDef or: [self isCommitted not])
+		ifTrue: [self dynamicInstVarAt: aSymbol put: _remoteNil]
+
+]
+
 { #category : 'Grail-Session Globals' }
 module >> ___bodyIsRunning___ [
 	| stack name |
@@ -728,6 +759,45 @@ module >> ___keepsAnnotationRecord___ [
 
 	^ self isCommitted
 		and: [(self dynamicInstVarAt: #'__conditional_annotations__') notNil]
+
+]
+
+{ #category : 'Grail-Def Binding' }
+module >> ___markDefsUnbound___: someNames [
+	"The module body's first act (ModuleBodySeam >> installDispatcher, ModuleAst
+	>> ___emitUnboundDefMarksOn___:): every TOP-LEVEL def name in someNames is
+	not bound until its def statement runs (#2166), so its slot gets a
+	GrailUnboundDef, which a call resolves as a builtin or a NameError and
+	every reader treats as absent.  Each def statement removes its own
+	(___bindModuleDef___:).
+
+	Only a slot that is EMPTY: a value already there is a binding, and stays.
+
+	Not over a COMMITTED module.  One re-running its body -- an app's
+	``__main__'' (docs/App_Namespaces_Design.md §5.2), a deployed module
+	rebuilt in place -- runs over the globals its last run left, where every
+	name that run bound is bound from the first line, the defs' as much as
+	the rest; and storing a marker there would write the committed module on a
+	run that otherwise changes nothing.
+
+	Not when the markers could push the module past the 255 dynamic instVars
+	GemStone allows an object, either: that would spill globals into a holder
+	(___storeNewGlobal___:put:) that the module would never otherwise need,
+	and a spilled module reads every global through a Smalltalk send.  Such a
+	module keeps the early binding; the census counts it (#'mh:unboundDefsSkipped')."
+
+	| room |
+	self isCommitted ifTrue: [^ self].
+	room := 240 - super dynamicInstanceVariables size.
+	someNames size > room ifTrue: [
+		(SessionTemps current at: #'GrailUnboundDefsSkipped'
+			ifAbsentPut: [OrderedCollection new])
+				add: (self at: #'__name__' otherwise: nil).
+		^ self].
+	someNames do: [:each |
+		(self dynamicInstVarAt: each) == nil
+			ifTrue: [self dynamicInstVarAt: each put: (GrailUnboundDef named: each)]].
+	^ self
 
 ]
 

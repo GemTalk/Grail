@@ -726,7 +726,7 @@ ModuleBodySeam >> installDispatcher [
 	stamp, a send per helper in order, ``^ self''.  No position map and no
 	Python line, by design -- the helpers are the frame (see the class comment)."
 
-	| b seamLeaf fileLeaf file src lf |
+	| b seamLeaf fileLeaf file src lf marks |
 	file := AbstractNode ___sourceFilename___.
 	lf := String with: Character lf.
 	src := PrettyWriteStream on: Unicode7 new.
@@ -742,6 +742,15 @@ ModuleBodySeam >> installDispatcher [
 	b add: (b assign: seamLeaf from: b trueLit).
 	fileLeaf := b tempNamed: #'___pyFile___'.
 	b add: (b assign: fileLeaf from: (b obj: file)).
+	"No top-level def name is bound before its def statement runs (#2166):
+	module >> ___markDefsUnbound___:, ModuleAst >> ___emitUnboundDefMarksOn___:."
+	marks := moduleAst ___unboundDefMarkNames___.
+	marks isEmpty ifFalse: [
+		src nextPut: Character tab.
+		moduleAst ___emitUnboundDefMarksOn___: src.
+		b add: (b send: #'___markDefsUnbound___:' to: b selfNode
+			with: { b obj: (marks collect: [:each | each asSymbol]) immediateInvariant }
+			env: 0)].
 	helpers do: [:h |
 		src nextPutAll: '	self '; nextPutAll: (h at: 1); nextPut: $.; nextPutAll: lf.
 		b add: (b send: (h at: 1) asSymbol to: b selfNode with: #())].
@@ -971,6 +980,9 @@ ModuleBodySeam >> sourceFor: aSelector chunks: someIndices [
 	hdr nextPutAll: '___pyFile___ := '.
 	AbstractNode emitSourceFilenameLiteralOn: hdr.
 	hdr nextPutAll: '.'; nextPut: lf.
+	"The whole body as one text method (monolithicSource) starts as the
+	dispatcher does: no top-level def bound before its statement (#2166)."
+	aSelector asString = 'initialize' ifTrue: [moduleAst ___emitUnboundDefMarksOn___: hdr].
 	hdr := hdr contents.
 	segments := OrderedCollection new.
 	acc := hdr size.

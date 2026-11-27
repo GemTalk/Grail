@@ -1,6 +1,22 @@
 Extension { #name : 'PyModuleDict' }
 
 { #category : 'Grail-Python-Protocol' }
+PyModuleDict >> ___keysList___ [
+	"The keys as a list, in order, for ``reversed(globals())'': the module's
+	names as every other enumeration of this mapping lists them
+	(___moduleKeys___).  PyInstanceDict's reads the dynamic instVars alone, so
+	it left out every top-level def -- whose function is a method -- and
+	listed one whose statement had not run yet (GrailUnboundDef, #2166)."
+
+	| result |
+	result := list ___new___.
+	(self @env0:___moduleKeys___) @env0:do: [:k |
+		result append: (self @env0:___pythonKeyFor___: k)].
+	^ result
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
 PyModuleDict >> __contains__: key [
 	"MEMBERSHIP AGREES WITH ENUMERATION.  This asked the VALUE chain, which
 	lazy-wraps a class method when no binding is found, while keys / __len__ /
@@ -169,7 +185,9 @@ PyModuleDict >> pop: key [
 			KeyError ___signal___: key]]
 		ifTrue: [sym := key @env0:asSymbol].
 	val := source @env0:dynamicInstVarAt: sym.
-	val == nil ifFalse: [
+	"A top-level def whose statement has not run is not in the namespace yet
+	(GrailUnboundDef, #2166): its marker is no value to pop."
+	(val == nil or: [val @env0:class == GrailUnboundDef]) ifFalse: [
 		source @env0:removeDynamicInstVar: sym.
 		^ val].
 	(source @env0:includesKey: sym) ifTrue: [
@@ -197,7 +215,9 @@ PyModuleDict >> pop: key _: default [
 			^ default]]
 		ifTrue: [sym := key @env0:asSymbol].
 	val := source @env0:dynamicInstVarAt: sym.
-	val == nil ifFalse: [
+	"A top-level def whose statement has not run is not in the namespace yet
+	(GrailUnboundDef, #2166): its marker is no value to pop."
+	(val == nil or: [val @env0:class == GrailUnboundDef]) ifFalse: [
 		source @env0:removeDynamicInstVar: sym.
 		^ val].
 	(source @env0:includesKey: sym) ifTrue: [

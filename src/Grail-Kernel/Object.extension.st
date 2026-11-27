@@ -1825,6 +1825,18 @@ Object >> ___reprResult___ [
 
 ]
 
+{ #category : 'Grail-Python Support' }
+Object >> ___resolvedGlobal___ [
+	"What a read of a module function's slot answers, given what the slot held
+	(NameAst >> ___emitModuleFunctionReadWith___: and its twins): the value
+	itself -- unless it is a GrailUnboundDef, a top-level def whose statement
+	has not run (#2166), which answers the builtin of that name or raises
+	NameError."
+
+	^ self
+
+]
+
 { #category : 'Grail-Transient Attrs' }
 Object >> ___runInstanceSessionInitOnce___ [
 	"Run the receiver's ``__session_init__'' if it is committed, its class

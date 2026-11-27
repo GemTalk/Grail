@@ -241,9 +241,12 @@ module >> ___bindsGlobal___: aSym [
 	dirty by ``def gone(): ...; del gone'' (runAppMainTest.gs, funcs.py).
 	A slot binds; a deleted name does not, whatever method backs it; a
 	method or a varargs def of the module class does, and so does a
-	dictionary entry."
+	dictionary entry.  A def whose statement has not run does not
+	(GrailUnboundDef): ``del f'' above ``def f'' is CPython's NameError."
 
-	(self @env0:dynamicInstVarAt: aSym) == nil ifFalse: [^ true].
+	| val |
+	val := self @env0:dynamicInstVarAt: aSym.
+	val == nil ifFalse: [^ (val @env0:class == GrailUnboundDef) @env0:not].
 	(self ___isDeletedGlobal___: aSym) ifTrue: [^ false].
 	^ (self @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1) notNil
 		or: [(self @env0:class
@@ -426,7 +429,13 @@ module >> ___globalAt___: aSym otherwise: aBlock [
 	only way a method-backed name can be made absent without unfiling a method
 	every session shares."
 	val := self @env0:dynamicInstVarAt: aSym.
-	val == nil ifFalse: [^ val].
+	"A top-level def whose statement has not run (#2166) is not bound: its slot
+	holds a GrailUnboundDef, and the read goes where an unbound name's goes --
+	the builtin of that name, or NameError, for a bare name; KeyError for
+	globals().  One identity test, on a slot HIT only."
+	val == nil ifFalse: [
+		val @env0:class == GrailUnboundDef ifTrue: [^ aBlock @env0:value].
+		^ val].
 	"A DELETED name stays deleted, even when a METHOD would answer it.  A
 	module keeps its globals in three places -- dynamic instVars, dictionary
 	entries and lazily-wrapped class methods -- and only the first two can be
@@ -587,7 +596,10 @@ module >> ___globalNames___ [
 			seen @env0:add: nm.
 			names @env0:add: nm]].
 	self @env0:keysDo: [:k | add @env0:value: k @env0:asString].
-	(self @env0:dynamicInstanceVariables) @env0:do: [:k | add @env0:value: k @env0:asString].
+	"A def whose statement has not run is no name yet (GrailUnboundDef), in
+	either home: its marked slot here, nor its method below."
+	(self @env0:dynamicInstanceVariables) @env0:do: [:k |
+		(self ___isUnboundDef___: k) ifFalse: [add @env0:value: k @env0:asString]].
 	"Only a module's OWN generated class holds its top-level defs.  A bare
 	``types.ModuleType(name)'' is an instance of ``module'' itself, and a
 	ModuleType subclass a program defined holds that class's METHODS -- in
@@ -620,7 +632,8 @@ module >> ___globalNames___ [
 		def is ``f:'' and its forwarder ``_f:kw:'', and neither IS #f."
 		skip := (self ___isGrailInternalSelector___: s)
 			@env0:or: [(self ___isDeletedGlobal___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol)
-			@env0:or: [self ___isAbsentAccessor___: sel]].
+			@env0:or: [(self ___isAbsentAccessor___: sel)
+			@env0:or: [self ___isUnboundDef___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol]]].
 		skip ifFalse: [
 			| cat |
 			cat := self @env0:class @env0:categoryOfSelector: sel environmentId: 1.
@@ -874,6 +887,16 @@ module >> ___isGrailInternalSelector___: aSelectorString [
 ]
 
 { #category : 'Grail-Attribute Access' }
+module >> ___isUnboundDef___: aSym [
+	"Is aSym a top-level def of this module whose statement has not run yet
+	(#2166)?  Its slot holds a GrailUnboundDef, and every reader that lists or
+	reads this module's names treats it as absent, its method included."
+
+	^ (self @env0:dynamicInstVarAt: aSym) @env0:class == GrailUnboundDef
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 module >> ___markGlobalDeleted___: aSym [
 	"Record that aSym is gone, and make a later assignment revive it: a store
 	goes to a dynamic instVar, which the read probes BEFORE the tombstone
@@ -1034,7 +1057,10 @@ module >> ___mergePublicAttrsFrom___: aModule [
 		s := nm @env0:asString.
 		(s @env0:size @env0:> 0
 			and: [(s @env0:at: 1) @env0:~= $_]) ifTrue: [
-			val == nil ifFalse: [
+			"Not a def of a module still running its body whose statement has
+			not run (GrailUnboundDef, a circular star import): CPython's
+			namespace has no such name yet."
+			(val == nil or: [val @env0:class == GrailUnboundDef]) ifFalse: [
 				importlib @env0:___bind: val onParent: self as: nm @env0:asSymbol
 			]
 		]
@@ -1096,7 +1122,8 @@ module >> ___mergePublicAttrsFrom___: aModule [
 				(nm @env0:notNil
 					and: [nm @env0:size @env0:> 0
 					and: [(nm @env0:at: 1) @env0:~= $_
-					and: [(nm @env0:includesString: '___') @env0:not]]]) ifTrue: [
+					and: [(nm @env0:includesString: '___') @env0:not
+					and: [(aModule ___isUnboundDef___: nm @env0:asSymbol) @env0:not]]]]) ifTrue: [
 						(seen @env0:includes: nm @env0:asSymbol) ifFalse: [
 							seen @env0:add: nm @env0:asSymbol.
 							importlib @env0:___bind:
@@ -1182,6 +1209,11 @@ module >> ___pyAttrDelete___: aName [
 	sym == #'__annotate__' ifTrue: [
 		^ TypeError ___signal___: 'cannot delete __annotate__ attribute'].
 	sym == #'__annotations__' ifTrue: [^ self ___deleteAnnotations___].
+	"A def whose statement has not run is not there to delete: ``del m.f''
+	during a circular import, above ``def f''."
+	(self ___isUnboundDef___: sym) ifTrue: [
+		^ AttributeError ___signal___: '''module'' object has no attribute '''
+			@env0:, aName @env0:asString @env0:, ''''].
 	removed := false.
 	(self @env0:includesKey: sym) ifTrue: [
 		self @env0:removeKey: sym.
@@ -1335,6 +1367,32 @@ module >> ___storeAnnotationAttribute___: aName value: aValue [
 	self @env0:dynamicInstVarAt: #'__annotate__' put: aValue.
 	aValue == None ifFalse: [self ___removeAnnotationGlobal___: #'__annotations__'].
 	^ None
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+module >> ___unboundDefAttrLoad___: aSym [
+	"``m.f'' -- getattr, hasattr, ``from m import f'' -- for a top-level def of
+	m whose statement has not run yet (GrailUnboundDef in its slot: m's body is
+	still running, and the reader reached it through a circular import).  The
+	name is not there yet, so the read misses as any absent name's does:
+	PEP 562's module ``__getattr__'' if m has one by now, else CPython's
+	AttributeError for a partially initialized module.  Reached from object >>
+	___pyAttrLoad___:'s slot probe, which costs every other read nothing more
+	than one class test on a hit."
+
+	| hook nm |
+	hook := self @env0:at: #'__getattr__' otherwise: nil.
+	hook @env0:isNil ifTrue: [
+		hook := self @env0:dynamicInstVarAt: #'__getattr__'.
+		(hook @env0:class == GrailUnboundDef) ifTrue: [hook := nil]].
+	hook @env0:isNil ifFalse: [^ hook @env1:___pyCallValue___: { aSym @env0:asString } kw: nil].
+	nm := ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: ['?']) @env0:asString.
+	^ AttributeError ___signal___: (self @env0:___isInitializing___
+		ifTrue: ['partially initialized module ''' @env0:, nm @env0:, ''' has no attribute '''
+			@env0:, aSym @env0:asString @env0:, ''' (most likely due to a circular import)']
+		ifFalse: ['module ''' @env0:, nm @env0:, ''' has no attribute '''
+			@env0:, aSym @env0:asString @env0:, ''''])
 
 ]
 
@@ -1528,13 +1586,17 @@ module >> __dir__ [
 	names := Set @env0:new.
 	cls := self @env0:class.
 	self @env0:keysDo: [:k | names @env0:add: k @env0:asString].
-	(self @env0:dynamicInstanceVariables) @env0:do: [:k | names @env0:add: k @env0:asString].
+	"A def whose statement has not run is no attribute yet (GrailUnboundDef):
+	neither its marked slot nor its method is listed -- ___globalNames___'s rule."
+	(self @env0:dynamicInstanceVariables) @env0:do: [:k |
+		(self ___isUnboundDef___: k) ifFalse: [names @env0:add: k @env0:asString]].
 	(cls @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
 		| s index skip |
 		s := sel @env0:asString.
 		skip := (self ___isGrailInternalSelector___: s)
 			@env0:or: [(self ___isDeletedGlobal___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol)
-			@env0:or: [self ___isAbsentAccessor___: sel]].
+			@env0:or: [(self ___isAbsentAccessor___: sel)
+			@env0:or: [self ___isUnboundDef___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol]]].
 		"The module BODY is compiled as an env-1 ``initialize'' method in
 		category 'Grail-Module Body' (importlib class >>
 		___defineModuleClass___).  It is an implementation artifact, not a

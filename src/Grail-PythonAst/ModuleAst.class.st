@@ -1807,6 +1807,27 @@ ModuleAst >> ___emitSeamStatement___: aStatement on: aStream [
 ]
 
 { #category : 'Grail-code generation' }
+ModuleAst >> ___emitUnboundDefMarksOn___: aStream [
+	"The module body's first statement on the text arm (printSmalltalkOn:'s
+	preamble, ModuleBodySeam >> sourceFor:chunks: for a whole-body
+	``initialize''): no top-level def name is bound until its def statement
+	runs (#2166) -- module >> ___markDefsUnbound___: and GrailUnboundDef say
+	how.  ModuleBodySeam >> installDispatcher sends the same from the IR
+	dispatcher.  Nothing for a body with no top-level def, nor for an exec()
+	or eval() body, which is no module class's."
+
+	| names |
+	names := self ___unboundDefMarkNames___.
+	names isEmpty ifTrue: [^ self].
+	aStream nextPutAll: 'self @env0:___markDefsUnbound___: #('.
+	names
+		do: [:each | aStream nextPut: $#; nextPut: $'; nextPutAll: each; nextPut: $']
+		separatedBy: [aStream space].
+	aStream nextPutAll: ').'; lf
+
+]
+
+{ #category : 'Grail-code generation' }
 ModuleAst >> ___hasFutureAnnotations___ [
 	"True when the module begins with ``from __future__ import annotations'' --
 	a future statement is legal only among the module's first statements, after
@@ -1940,6 +1961,28 @@ ModuleAst >> ___scopeAnnotations___ [
 	annotations := OrderedCollection new.
 	body ___addScopeAnnotationsTo___: annotations.
 	^ annotations
+
+]
+
+{ #category : 'Grail-code generation' }
+ModuleAst >> ___unboundDefMarkNames___ [
+	"The names the body marks unbound before its first statement
+	(___emitUnboundDefMarksOn___:, ModuleBodySeam >> installDispatcher): each
+	top-level def's, async ones too, once, in source order.  Empty outside a
+	module class's compile, and for an exec() or eval() body."
+
+	| seen out |
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #()].
+	useTempsForBlock == true ifTrue: [^ #()].
+	ModuleAst compilingDoitScope notNil ifTrue: [^ #()].
+	seen := Set new.
+	out := OrderedCollection new.
+	(body body ifNil: [#()]) do: [:stmt |
+		((stmt isKindOf: FunctionDefAst) and: [(seen includes: stmt name asString) not])
+			ifTrue: [
+				seen add: stmt name asString.
+				out add: stmt name asString]].
+	^ out asArray
 
 ]
 
@@ -2288,6 +2331,7 @@ ModuleAst >> printSmalltalkOn: aStream [
 			s2 nextPutAll: '___pyFile___ := '.
 			self class emitSourceFilenameLiteralOn: s2.
 			s2 nextPutAll: '.'; lf.
+			self ___emitUnboundDefMarksOn___: s2.
 			self ___emitModuleAnnotationsOn___: s2]]
 		ensure: [
 			CallAst moduleBodyBeingCompiled: false.
