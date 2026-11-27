@@ -230,7 +230,7 @@ def f(p):
 		'Sibling' -> nil.
 		'Frame' -> nil.
 		'FrameLam' -> nil.
-		'FrameDir' -> #'irHelper:assign:frameCall'.
+		'FrameDir' -> nil.
 		'Cell' -> nil.
 		'CellLam' -> nil.
 		'Ann' -> nil.
@@ -238,7 +238,7 @@ def f(p):
 		'AnnTarget' -> nil.
 		'Deco' -> nil.
 		'DecoLam' -> nil.
-		'DecoCell' -> #'irHelper:methodDecorator:classCell'.
+		'DecoCell' -> nil.
 		'Expr' -> nil.
 		'Target' -> #'irHelper:assignTarget'.
 		'Renamed' -> nil.
