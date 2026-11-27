@@ -246,7 +246,7 @@ module >> ___bindsGlobal___: aSym [
 
 	| val |
 	val := self @env0:dynamicInstVarAt: aSym.
-	val == nil ifFalse: [^ (val @env0:class == GrailUnboundDef) @env0:not].
+	val == nil ifFalse: [^ val @env0:___isGrailUnboundDef___ @env0:not].
 	(self ___isDeletedGlobal___: aSym) ifTrue: [^ false].
 	^ (self @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1) notNil
 		or: [(self @env0:class
@@ -432,9 +432,9 @@ module >> ___globalAt___: aSym otherwise: aBlock [
 	"A top-level def whose statement has not run (#2166) is not bound: its slot
 	holds a GrailUnboundDef, and the read goes where an unbound name's goes --
 	the builtin of that name, or NameError, for a bare name; KeyError for
-	globals().  One identity test, on a slot HIT only."
+	globals().  One send (___isGrailUnboundDef___), on a slot HIT only."
 	val == nil ifFalse: [
-		val @env0:class == GrailUnboundDef ifTrue: [^ aBlock @env0:value].
+		val @env0:___isGrailUnboundDef___ ifTrue: [^ aBlock @env0:value].
 		^ val].
 	"A DELETED name stays deleted, even when a METHOD would answer it.  A
 	module keeps its globals in three places -- dynamic instVars, dictionary
@@ -892,7 +892,7 @@ module >> ___isUnboundDef___: aSym [
 	(#2166)?  Its slot holds a GrailUnboundDef, and every reader that lists or
 	reads this module's names treats it as absent, its method included."
 
-	^ (self @env0:dynamicInstVarAt: aSym) @env0:class == GrailUnboundDef
+	^ (self @env0:dynamicInstVarAt: aSym) @env0:___isGrailUnboundDef___
 
 ]
 
@@ -1060,7 +1060,7 @@ module >> ___mergePublicAttrsFrom___: aModule [
 			"Not a def of a module still running its body whose statement has
 			not run (GrailUnboundDef, a circular star import): CPython's
 			namespace has no such name yet."
-			(val == nil or: [val @env0:class == GrailUnboundDef]) ifFalse: [
+			(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
 				importlib @env0:___bind: val onParent: self as: nm @env0:asSymbol
 			]
 		]
@@ -1379,13 +1379,13 @@ module >> ___unboundDefAttrLoad___: aSym [
 	PEP 562's module ``__getattr__'' if m has one by now, else CPython's
 	AttributeError for a partially initialized module.  Reached from object >>
 	___pyAttrLoad___:'s slot probe, which costs every other read nothing more
-	than one class test on a hit."
+	than one send on a hit."
 
 	| hook nm |
 	hook := self @env0:at: #'__getattr__' otherwise: nil.
 	hook @env0:isNil ifTrue: [
 		hook := self @env0:dynamicInstVarAt: #'__getattr__'.
-		(hook @env0:class == GrailUnboundDef) ifTrue: [hook := nil]].
+		hook @env0:___isGrailUnboundDef___ ifTrue: [hook := nil]].
 	hook @env0:isNil ifFalse: [^ hook @env1:___pyCallValue___: { aSym @env0:asString } kw: nil].
 	nm := ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: ['?']) @env0:asString.
 	^ AttributeError ___signal___: (self @env0:___isInitializing___

@@ -187,7 +187,7 @@ PyModuleDict >> pop: key [
 	val := source @env0:dynamicInstVarAt: sym.
 	"A top-level def whose statement has not run is not in the namespace yet
 	(GrailUnboundDef, #2166): its marker is no value to pop."
-	(val == nil or: [val @env0:class == GrailUnboundDef]) ifFalse: [
+	(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
 		source @env0:removeDynamicInstVar: sym.
 		^ val].
 	(source @env0:includesKey: sym) ifTrue: [
@@ -217,7 +217,7 @@ PyModuleDict >> pop: key _: default [
 	val := source @env0:dynamicInstVarAt: sym.
 	"A top-level def whose statement has not run is not in the namespace yet
 	(GrailUnboundDef, #2166): its marker is no value to pop."
-	(val == nil or: [val @env0:class == GrailUnboundDef]) ifFalse: [
+	(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
 		source @env0:removeDynamicInstVar: sym.
 		^ val].
 	(source @env0:includesKey: sym) ifTrue: [

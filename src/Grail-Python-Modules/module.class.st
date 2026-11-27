@@ -494,7 +494,7 @@ module >> ___bindModuleDef___: aSymbol [
 	| current |
 	current := self dynamicInstVarAt: aSymbol.
 	current == nil ifTrue: [^ self].
-	(current class == GrailUnboundDef or: [self isCommitted not])
+	(current ___isGrailUnboundDef___ or: [self isCommitted not])
 		ifTrue: [self dynamicInstVarAt: aSymbol put: _remoteNil]
 
 ]

@@ -1455,6 +1455,18 @@ Object >> ___isExactPyStr___ [
 
 ]
 
+{ #category : 'Grail-Python Support' }
+Object >> ___isGrailUnboundDef___ [
+	"Is this the marker a module slot holds for a top-level def whose statement
+	has not run yet (GrailUnboundDef, #2166)?  A SEND, not a class test: a
+	module global read asks it on every slot hit, and in env-1 code
+	``x @env0:class == GrailUnboundDef'' is two real sends, which measured
+	22 ns a hit against 4 ns for this."
+
+	^ false
+
+]
+
 { #category : 'Grail-Testing' }
 Object >> ___isPyStr___ [
 	"Is the receiver a Python ``str''?  False here; CharacterCollection and

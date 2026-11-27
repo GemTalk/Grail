@@ -15389,8 +15389,8 @@ Object >> ___pyAttrLoad___: aSym [
 	dynValue == nil ifFalse: [
 		"A module's top-level def whose statement has not run (#2166): its slot
 		holds a GrailUnboundDef, and the name is not there yet -- a read through
-		a circular import.  One class test, on a hit only."
-		(dynValue @env0:class == GrailUnboundDef) ifTrue: [
+		a circular import.  One send, on a hit only."
+		dynValue @env0:___isGrailUnboundDef___ ifTrue: [
 			^ self ___unboundDefAttrLoad___: aSym].
 		((self @env0:class ___grailOwnPropertyNames___) @env0:isEmpty
 			or: [(self ___grailPropertyOwns___: aSym) not]) ifTrue: [^ dynValue]].

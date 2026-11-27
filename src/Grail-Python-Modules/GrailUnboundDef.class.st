@@ -19,7 +19,8 @@ before, so a module-function call costs nothing extra.
   a module attribute load, globals(), dir() and the rest (docs in each).
 
 ONE CLASS, AN INSTANCE PER NAME: the call is all the marker sees, so it has to
-know whose name it stands for.  Readers test the CLASS, not an identity.
+know whose name it stands for.  Readers ask ___isGrailUnboundDef___ (Object
+answers false), one send on a slot hit.
 
 Instance variables:
 * ``name'' -- the Symbol of the def it stands for."
@@ -35,6 +36,12 @@ Class {
 { #category : 'Grail-Instance Creation' }
 GrailUnboundDef class >> named: aSymbol [
 	^ self new ___setName___: aSymbol
+
+]
+
+{ #category : 'Grail-Testing' }
+GrailUnboundDef >> ___isGrailUnboundDef___ [
+	^ true
 
 ]
 
