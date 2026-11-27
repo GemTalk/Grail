@@ -5021,6 +5021,36 @@ FunctionDefAst >> ___isBuiltinPropertyDef___ [
 
 ]
 
+{ #category : 'Grail-Module Method Compilation' }
+FunctionDefAst >> ___isEarlierModuleDefOfItsName___ [
+	"Is this def directly in a module body, with a LATER def of the same name
+	directly in that body?  Such a def is not the module class's method
+	(isModuleLevelDef, importlib's topLevelDefs), #2166.
+
+	The answer for every def of the body is computed once per body and kept
+	in the session compile context (CallAst class >> ___compileContext___):
+	isModuleLevelDef is asked for every sibling of every def, through
+	___rebindsAnEarlierModuleBinding___, so a scan per question would be cubic
+	in the size of the body."
+
+	| ctx entry block set last |
+	block := parent.
+	(block isKindOf: BlockAst) ifFalse: [^ false].
+	ctx := CallAst ___compileContext___.
+	entry := ctx at: #'earlierModuleDefs' otherwise: nil.
+	(entry notNil and: [(entry at: 1) == block]) ifFalse: [
+		set := IdentitySet new.
+		last := Dictionary new.
+		(block body ifNil: [#()]) do: [:stmt |
+			(stmt isKindOf: FunctionDefAst) ifTrue: [
+				(last at: stmt name asString ifAbsent: [nil]) ifNotNil: [:prev | set add: prev].
+				last at: stmt name asString put: stmt]].
+		entry := { block. set }.
+		ctx at: #'earlierModuleDefs' put: entry].
+	^ (entry at: 2) includes: self
+
+]
+
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___isForeignAccessorDecorator___: deco [
 	"``@x.setter'' / ``@x.getter'' / ``@x.deleter'' where ``x'' is NOT a
@@ -8435,7 +8465,15 @@ FunctionDefAst >> isModuleLevelDef [
 	parent ifNil: [^false].
 	(parent isKindOf: BlockAst) ifFalse: [^false].
 	parent parent ifNil: [^false].
-	^ parent parent isKindOf: ModuleAst
+	(parent parent isKindOf: ModuleAst) ifFalse: [^ false].
+	"NOT a def a later top-level def of the same name replaces (#2166).  The
+	module class has one method per name, and it is the LAST def's; an
+	earlier one is built as a def in a module-level ``if'' is -- a closure
+	stored in the slot when its statement runs (isModuleScopeNestedDefTarget)
+	-- so code between the two sees the first, and ``@overload'' is handed
+	its stub.  Only in a module class's compile, where the method exists."
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ true].
+	^ (self ___isEarlierModuleDefOfItsName___) not
 
 ]
 

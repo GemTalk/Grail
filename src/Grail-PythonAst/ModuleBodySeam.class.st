@@ -316,7 +316,11 @@ ModuleBodySeam class >> irRefusalOf: aStatement [
 	"A top-level def: its header, then its own predicate (plan P4.3a)."
 	(aStatement isKindOf: FunctionDefAst) ifTrue: [
 		^ [(self ___irRefusalInDefHeader___: aStatement)
-			ifNil: [aStatement ___irModuleDefStatementReason___]]
+			ifNil: [aStatement isModuleLevelDef
+				ifTrue: [aStatement ___irModuleDefStatementReason___]
+				"A def a later one of its name replaces is a closure, as a def
+				in an if is (#2166): judged as that one is."
+				ifFalse: [aStatement ___irNestedDefReason___: Set new]]]
 			on: Error do: [:ex |
 				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 				ex return: #'invariant:predicateRaised']].
