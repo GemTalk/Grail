@@ -407,7 +407,7 @@ CallAst class >> ___inferredSlotAccessorFor___: aNameAst attr: attrString [
 	(aNameAst isKindOf: NameAst) ifFalse: [^ nil].
 	((self isSelfReference: aNameAst id)
 		and: [self selfParameterName == #self
-		and: [(aNameAst ___boundInNestedFunction___: aNameAst id) not]]) ifFalse: [^ nil].
+		and: [(aNameAst ___namesNoReceiver___: aNameAst id) not]]) ifFalse: [^ nil].
 	(inferred includes: attrString asSymbol) ifFalse: [^ nil].
 	^ '___pyattr_' , attrString asString , '___'
 
@@ -5332,7 +5332,15 @@ CallAst >> classSelfSendSelector [
 	(self class isInClassMethodContext) ifFalse: [^nil].
 	(function isKindOf: AttributeAst) ifFalse: [^nil].
 	(function value isKindOf: NameAst) ifFalse: [^nil].
-	(self class isSelfReference: function value id) ifFalse: [^nil].
+	"The fast path sends to Smalltalk self, so the name has to BE the
+	receiver, as the receiver read decides it (NameAst >>
+	___irIsSelfReceiver___): not merely spelled like it.  A lambda or a nested
+	def whose own first parameter is ``self'' (``f = lambda self: self.hi()''
+	in a class body, ``def inner(self): return self.hi()'' in a method) has a
+	local of that name, and a class-body read of it is no receiver at all --
+	Smalltalk self is then the module instance, whose ``hi'' answered nil
+	(#2366)."
+	function value ___irIsSelfReceiver___ ifFalse: [^nil].
 	attrName := function ___mangledAttr___.
 	attrSym := attrName asSymbol.
 	(self class classFunctionNames includes: attrSym) ifFalse: [^nil].
@@ -5365,7 +5373,8 @@ CallAst >> classSelfSendVarargsSelector [
 	(self class isInClassMethodContext) ifFalse: [^nil].
 	(function isKindOf: AttributeAst) ifFalse: [^nil].
 	(function value isKindOf: NameAst) ifFalse: [^nil].
-	(self class isSelfReference: function value id) ifFalse: [^nil].
+	"Only for the receiver itself -- see classSelfSendSelector (#2366)."
+	function value ___irIsSelfReceiver___ ifFalse: [^nil].
 	attrName := function ___mangledAttr___.
 	(self class classFunctionNames includes: attrName asSymbol) ifFalse: [^nil].
 	"See classSelfSendSelector: a wrapped def must not be self-sent at all."

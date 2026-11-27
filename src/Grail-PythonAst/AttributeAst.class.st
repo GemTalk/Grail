@@ -154,7 +154,7 @@ AttributeAst >> ___emitSmalltalkOn___: aStream [
 	((value isKindOf: NameAst)
 		and: [(CallAst isSelfReference: value id)
 			and: [CallAst selfParameterName == #self
-				and: [(value ___boundInNestedFunction___: value id) not]]]) ifTrue: [
+				and: [(value ___namesNoReceiver___: value id) not]]]) ifTrue: [
 		"``self.<slot>'' for a DECLARED __slots__ name or an INFERRED one
 		(GRAIL_INFERRED_SLOTS): an accessor SEND, not an instVar read --
 		``(self ___pyattr_x___)''.  The accessor, compiled on the class at build

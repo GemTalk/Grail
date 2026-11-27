@@ -718,6 +718,49 @@ FunctionDefAst >> ___emitBoundMethodOf___: aClassName selector: aSelector on: e 
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
+	"The class-body half of a BARE-NAME decorator (the parser records those as
+	Symbols) on a def the class body builds as a VALUE -- a def in a class-body
+	``if'', loop, ``try'' or ``with'' (#2350).  CPython evaluates the decorator
+	in the class body, so the name is looked up in the class namespace first,
+	then the enclosing scopes.  Written once against a ClassBuildEmitter, so
+	the text class build (printDecoratorReceiverWith:deco:) and the IR-built
+	method-local class helper (___emitIRDecoratorValue___:on:) share it.
+
+	A name some statement BEFORE this one binds is read off the class being
+	built, ``(cls ___pyAttrLoad___: #d)'', as plan P3.7 has the IR helper do.
+	A name bound only conditionally -- in this ``if'' itself, say, ahead of the
+	def -- may or may not be in the namespace, which is a runtime fact, so it
+	is read the way NameAst reads every conditional class-body name: the
+	class's dynamic slot, else the module's globals then builtins, NameError on
+	a miss.  Not an enclosing function's local of the same name: a name the
+	class body binds is LOAD_NAME in CPython, which never looks there."
+
+	| clsVar |
+	clsVar := CallAst ___classBeingCompiledVar___.
+	(CallAst classBodyBoundNames notNil
+		and: [CallAst classBodyBoundNames includes: deco asSymbol]) ifTrue: [
+			^ e paren: [
+				e send: #'___pyAttrLoad___:' env: 1 to: [e var: clsVar]
+					with: {[e symbol: deco asString]}]].
+	^ e paren: [
+		e send: #'ifNil:' env: 0
+			to: [e paren: [
+				e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
+					with: {[e symbol: deco asString]}]]
+			with: {[e block: [
+				CallAst moduleClassBeingCompiled isNil
+					ifTrue: [self ___printDecoratorNameWith___: e name: deco]
+					ifFalse: [
+						e send: #'___moduleAttrLoad___:' env: 1
+							to: [e paren: [
+								e send: #'___instance___' env: 0
+									to: [e var: CallAst moduleClassBeingCompiled name]]]
+							with: {[e symbol: deco asString]}]]]}]
+
+]
+
 { #category : 'Grail-Annotations' }
 FunctionDefAst >> ___emitExecutionRecordOf___: anAnnotation on: e [
 	"Nothing records a def's own annotations: an annotation on a local
@@ -1083,18 +1126,14 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 
 	(deco isKindOf: Symbol) ifFalse: [^ deco ___emitIRValueOn___: aBuilder].
 	"A bare name the class body binds, decorating a def the class body builds
-	as a value (a def in a class-body ``if'', loop, ``try'' or ``with''): the
-	class attribute, read off the class being built -- the class-body
-	decorator scope's read (printDecoratorReceiverWith:deco:), plan P3.7."
+	as a value (a def in a class-body ``if'', loop, ``try'' or ``with''): read
+	from the class namespace first -- the text's read
+	(printDecoratorReceiverWith:deco:), one description for both, plan P3.7
+	and #2350."
 	(aBuilder classBuildEmitter notNil
-		and: [CallAst classBodyValueDefNode == self
-		and: [CallAst classBodyBoundNames notNil
-		and: [CallAst classBodyBoundNames includes: deco asSymbol]]]) ifTrue: [
-			^ aBuilder
-				send: #'___pyAttrLoad___:'
-				to: (aBuilder classBuildEmitter valueOf: [
-					aBuilder classBuildEmitter var: CallAst ___classBeingCompiledVar___])
-				with: { aBuilder obj: deco asSymbol } env: 1].
+		and: [self ___readsDecoratorFromClassBody___: deco]) ifTrue: [
+			^ aBuilder classBuildEmitter valueOf: [
+				self ___emitClassBodyDecoratorRead___: deco with: aBuilder classBuildEmitter]].
 	"A late-bound module name (___decoratorNameIsUnboundInModule___:) takes the
 	same module-instance load as a module variable: the text's
 	``(<Mod> ___instance___ ___moduleAttrLoad___: #d)'', NameError on a miss."
@@ -5436,6 +5475,24 @@ FunctionDefAst >> ___reachableStatements___: stmts [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___readsDecoratorFromClassBody___: deco [
+	"Is deco a bare-name decorator of this def that the class body binds,
+	while the class body builds this def as a value (CallAst
+	classBodyValueDefNode)?  Then it is read by ___emitClassBodyDecoratorRead___:with:
+	(#2350).  A name the body binds nowhere is an enclosing-scope read, as
+	before."
+
+	(deco isKindOf: Symbol) ifFalse: [^ false].
+	CallAst classBodyValueDefNode == self ifFalse: [^ false].
+	CallAst classBeingCompiled isNil ifTrue: [^ false].
+	(CallAst classBodyBoundNames notNil
+		and: [CallAst classBodyBoundNames includes: deco asSymbol]) ifTrue: [^ true].
+	^ CallAst classBodyConditionalNames notNil
+		and: [CallAst classBodyConditionalNames includes: deco asSymbol]
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___readsEarlierBindingOf___: aSymbol [
 	"Whether one of this def's decorators is rooted at aSymbol --
 	``@foo.setter'' over a non-property ``foo'', ``@foo.classlevel'' -- and so
@@ -9036,6 +9093,12 @@ FunctionDefAst >> printDecoratorReceiverWith: e deco: deco [
 				^ e paren: [
 					e send: #'___pyAttrLoad___:' env: 1 to: [e var: CallAst classBodyDecoratorScope key]
 						with: {[e symbol: deco asString]}]].
+		"The same for a def the class body builds as a VALUE (a def in a
+		class-body ``if'', loop, ``try'' or ``with''), which no decorator scope
+		covers: the name went to the module scope below, and was a NameError,
+		or the module global it shadows (#2350)."
+		(self ___readsDecoratorFromClassBody___: deco) ifTrue: [
+			^ self ___emitClassBodyDecoratorRead___: deco with: e].
 		(self ___decoratorNameIsModuleGlobal___: deco)
 			ifTrue: [
 				e paren: [
@@ -10232,7 +10295,16 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 						instance's dynamic-instVar storage — bare emit would
 						compile-fail with ``undefined symbol''.  Route via
 						``___moduleAttrLoad___:'' so top-level defs lazy-wrap
-						as BoundMethods (the typical decorator case)."
+						as BoundMethods (the typical decorator case).
+
+						A name the class body binds, on a def the class body
+						builds as a value, is read from the class namespace
+						first (#2350): printDecoratorReceiverOn:deco:, which a
+						chain of decorators (emitOrderedLocalDecoratorsOn:)
+						already reaches."
+						(self ___readsDecoratorFromClassBody___: deco)
+							ifTrue: [self printDecoratorReceiverOn: aStream deco: deco]
+							ifFalse: [
 						(self ___decoratorNameIsModuleGlobal___: deco)
 							ifTrue: [
 								aStream
@@ -10242,7 +10314,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 									nextPutAll: deco asString;
 									nextPutAll: ''')'
 							]
-							ifFalse: [self ___printDecoratorNameOn___: aStream name: deco]
+							ifFalse: [self ___printDecoratorNameOn___: aStream name: deco]]
 					]
 					ifFalse: [deco printSmalltalkWithParenthesisOn: aStream]].
 				"Phase A: when the target is module-scope, the value-block

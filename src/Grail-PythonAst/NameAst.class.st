@@ -366,6 +366,60 @@ NameAst >> ___boundInNestedFunction___: aSymbol [
 ]
 
 { #category : 'other' }
+NameAst >> ___classScopeHidesReceiver___: aSymbol [
+	"True when this name, read or stored where it is, cannot be the receiver
+	of the method being compiled because a CLASS STATEMENT lies between it and
+	that method (#2363).
+
+	CallAst >> isSelfReference: compares a name with selfParameterName, and
+	while a class BODY is emitted that is the receiver name of the class's own
+	methods -- ``self'' whenever no method says otherwise -- which has nothing
+	to do with the body.  So a class-body ``self = NS(); y = self'' read the
+	Smalltalk receiver (the module instance of a module-level class, the
+	enclosing method's receiver of a method-local one), and since #2304
+	``self.attr = 1'' stored on it.  CPython reads the class namespace, then
+	the scopes enclosing the class, so once the walk outward leaves a class
+	body:
+
+	- the class body claims a name it binds, when the name is in that body and
+	  not in a function nested inside it (a lambda or def does not see the
+	  class namespace);
+	- the method the class is built in is the receiver only under its OWN
+	  receiver name, and a static method has none;
+	- reaching the module means a module global, never the receiver.
+
+	A name in a method body reaches its method before any class, and answers
+	false: the common case is untouched.  Bindings in plain functions are
+	___boundInNestedFunction___:'s question, which ___namesNoReceiver___: asks
+	beside this one."
+
+	| node child pastClass inFunction |
+	child := self.
+	node := parent.
+	pastClass := false.
+	inFunction := false.
+	[node notNil] whileTrue: [
+		((node isKindOf: InstanceFunctionDefAst)
+			or: [(node isKindOf: ClassFunctionDefAst)
+			or: [node isKindOf: StaticFunctionDefAst]]) ifTrue: [
+				pastClass ifFalse: [^ false].
+				(node isKindOf: StaticFunctionDefAst) ifTrue: [^ true].
+				^ (node ___receiverParamName___ ifNil: [^ true]) asSymbol ~~ aSymbol asSymbol].
+		(((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
+			and: [self ___defScopesName___: node enteredFrom: child])
+				ifTrue: [inFunction := true].
+		((node isKindOf: ClassDefAst) and: [node body == child]) ifTrue: [
+			(inFunction not
+				and: [(node body writes ifNil: [#()]) includes: aSymbol asSymbol])
+					ifTrue: [^ true].
+			pastClass := true].
+		child := node.
+		node := node parent].
+	^ pastClass
+
+]
+
+{ #category : 'other' }
 NameAst >> ___compGeneratorsOf___: compNode [
 	"The `generators' sequence of a comprehension node, by instVar index --
 	AST nodes have no public getters."
@@ -616,7 +670,7 @@ NameAst >> ___emitClassBodyValueWith___: e [
 		ifTrue: [^ e var: 'false'].
 	"The enclosing method's own receiver parameter."
 	((CallAst isSelfReference: id)
-		and: [(self ___boundInNestedFunction___: id) not
+		and: [(self ___namesNoReceiver___: id) not
 		and: [(self ___isEnclosingComprehensionTarget___: id) not]])
 			ifTrue: [^ e var: 'self'].
 	"A reserved-named enclosing local, under its transport identifier."
@@ -1403,7 +1457,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 	CPython restores it after an inlined comprehension), while the target and the
 	lambda's capture of it become the block temp."
 	((CallAst isSelfReference: id)
-		and: [(self ___boundInNestedFunction___: id) not
+		and: [(self ___namesNoReceiver___: id) not
 		and: [(self ___isEnclosingComprehensionTarget___: id) not]]) ifTrue: [
 		aStream nextPutAll: 'self'.
 		^ self
@@ -2735,7 +2789,7 @@ NameAst >> ___irIsSelfReceiver___ [
 	^ (ctx isKindOf: LoadAst)
 		and: [CallAst classBeingCompiled notNil
 		and: [(CallAst isSelfReference: id)
-		and: [(self ___boundInNestedFunction___: id) not
+		and: [(self ___namesNoReceiver___: id) not
 		and: [(self ___isEnclosingComprehensionTarget___: id) not]]]]
 
 ]
@@ -3161,6 +3215,20 @@ NameAst >> ___mangledId___ [
 	always resolved it and nothing is gained by breaking that."
 
 	^ self ___manglePrivate___: id
+
+]
+
+{ #category : 'other' }
+NameAst >> ___namesNoReceiver___: aSymbol [
+	"True when aSymbol, spelled like the receiver parameter (CallAst >>
+	isSelfReference:), is nonetheless not the receiver here: a nested def or
+	lambda binds it (___boundInNestedFunction___:), or a class statement stands
+	between it and the method (___classScopeHidesReceiver___:, #2363).  Every
+	receiver fast path asks this, so the receiver READ and the receiver STORES
+	and SENDS agree on what ``self'' is."
+
+	^ (self ___boundInNestedFunction___: aSymbol)
+		or: [self ___classScopeHidesReceiver___: aSymbol]
 
 ]
 
