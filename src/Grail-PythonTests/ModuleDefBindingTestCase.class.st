@@ -92,14 +92,14 @@ ModuleDefBindingTestCase >> testAgreesWithCPythonThroughIR [
 ModuleDefBindingTestCase >> testNoMarkerOutlivesTheBody [
 	"Once the body has run every def has bound its name, so no slot holds a
 	marker: the module is as it was before #2166, and a module-function call
-	pays nothing for it."
+	pays nothing for it.  (A slot may hold the function's cached handle -- a
+	read of the function memoises it -- but never a marker.)"
 
 	| body |
 	self ___loadIR: importlib ___irCodegenSupported___.
 	body := self ___bodyOf___: nil.
 	self assert: (body dynamicInstanceVariables
-			select: [:k | (body dynamicInstVarAt: k) class == GrailUnboundDef]) isEmpty.
-	self assert: (body dynamicInstVarAt: #'later') isNil
+			select: [:k | (body dynamicInstVarAt: k) class == GrailUnboundDef]) isEmpty
 
 ]
 
