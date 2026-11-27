@@ -2273,9 +2273,22 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 		(self ___enclosingScopeIdentifierFor___: c asSymbol) = bindName])
 			ifFalse: [hb tempNamed: bindName asSymbol].
 	carriedNames doWithIndex: [:c :i |
+		| ident |
 		hb tempNamed: ('___irCell_' , i printString , '___') asSymbol.
 		hb tempNamed: ('___irSetter_' , i printString , '___') asSymbol.
-		hb tempNamed: (self ___enclosingScopeIdentifierFor___: c asSymbol) asSymbol].
+		ident := self ___enclosingScopeIdentifierFor___: c asSymbol.
+		hb tempNamed: ident asSymbol.
+		"A capture spelled like a Smalltalk pseudo-variable is the enclosing
+		def's transport temp (``_super''), which a def's own builder registers
+		under the PYTHON name (FunctionDefAst >> ___irLeafNameFor___:), so a
+		read of ``super'' in a lambda or comprehension finds its leaf; the
+		helper registers it under both (plan P3.7b: ``class super:'' in a def,
+		read by its method-local class's body).  Not ``self'', ``nil'',
+		``true'' or ``false'', which the class build emitter's ``var:'' reads
+		as the receiver and the literals."
+		(ident ~= c asString
+			and: [(#(#'self' #'nil' #'true' #'false') includes: c asSymbol) not])
+				ifTrue: [hb localNamed: c asSymbol sharing: ident asSymbol]].
 	self ___classBodyHelperTemps___ do: [:t | hb tempNamed: t asString asSymbol].
 	preNodes doWithIndex: [:n :k | hb tempNamed: ('___irPre_' , k printString , '___') asSymbol].
 	"The capture prologue, as the text helper's: the cell, the setter, and the
@@ -2426,47 +2439,6 @@ ClassDefAst >> ___irClassBodyDeclaresNonlocalBelow___: aNode [
 			(self ___irClassBodyDeclaresNonlocalBelow___: (aNode instVarAt: i))
 				ifTrue: [^ true]]].
 	^ false
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___irClassBodyFrameCallReason___: aCall [
-	"#frameCall when aCall, a call of a NAME in this class body's value, is a
-	frame call the IR-built method-local class helper does not write, else nil.
-
-	  * In a LAMBDA of the body every frame call reads the lambda's own frame
-	    (CallAst >> printLambdaLocalsSnapshotOn:lambda:, #2326), which the IR
-	    backend builds as it does in a def.
-	  * A bare ``eval(src)'' / ``exec(src)'' directly in the body stands for
-	    ``eval(src, globals(), locals())'' (CallAst >>
-	    ___classBodyEvalExecCall___, #2341), built from calls the backend
-	    writes; with explicit namespaces either one is an ordinary call.
-	    A bare one in a comprehension of the body takes the comprehension's
-	    targets (CallAst >> ___isClassBodyComprehensionBareEvalExec___).
-	  * ``locals()'' / ``vars()'' in the body itself are P3.6's
-	    #classBodyLocals; in a comprehension of the body they, and ``dir()''
-	    or ``globals()'' anywhere outside a lambda, still refuse -- the text
-	    helper answers them (plan P3.7b)."
-
-	| id scope |
-	id := aCall function id asSymbol.
-	(#(#'dir' #'globals' #'eval' #'exec' #'locals' #'vars') includes: id) ifFalse: [^ nil].
-	scope := aCall ___frameScope___.
-	(scope isKindOf: LambdaAst) ifTrue: [^ nil].
-	(#(#'eval' #'exec') includes: id) ifTrue: [
-		(aCall arguments size = 1 and: [aCall keywords isEmpty]) ifFalse: [^ nil].
-		"Directly in the body, or in a comprehension of it, whose own targets
-		are its namespace (CallAst >> ___isClassBodyComprehensionBareEvalExec___)."
-		^ (scope isKindOf: ClassDefAst)
-				ifTrue: [nil]
-				ifFalse: [#frameCall]].
-	(#(#'locals' #'vars') includes: id) ifTrue: [
-		^ (aCall arguments isEmpty
-			and: [aCall keywords isEmpty
-			and: [aCall function ___inNestedScopeWithinClassBody___]])
-				ifTrue: [#frameCall]
-				ifFalse: [nil]].
-	^ #frameCall
 
 ]
 
@@ -2711,15 +2683,6 @@ ClassDefAst >> ___irClassBodyValueDefReason___: aDef bound: boundNames [
 
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames [
-	"___irClassBodyValueReason___:bound:classCell: for a value that is not an
-	attribute's: an annotation, a default, a decorator."
-
-	^ self ___irClassBodyValueReason___: anExpr bound: boundNames classCell: false
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames classCell: readsClassCell [
 	"Why the class-body VALUE expression anExpr -- an attribute's value, a
 	method's default -- keeps the class on the TEXT helper, as the tail of a
 	census row, or nil when the IR backend builds it (plan P3.3).
@@ -2740,28 +2703,33 @@ ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames classCell:
 	    skips the class namespace there -- except in a comprehension's first
 	    iterable, which is evaluated in the class body and is a class-body
 	    read on both paths;
-	  * NOT a walrus (it binds INTO the class namespace), a yield or an
-	    await, or an f-string;
-	  * NOT ``__class__'', ``__classdict__'' or ``super'', whose class-body
-	    reads have branches of their own -- except, when readsClassCell is
-	    true (an attribute's value), a read of ``__class__'' outside a lambda
-	    or generator expression, which both helpers write through NameAst >>
-	    ___emitClassBodyClassCellWith___: (P3.3c), and a read of ``__class__''
-	    or ``__classdict__'' INSIDE one, the class's own cell, which both
-	    write through NameAst >> ___emitClassBodyOwnCellWith___: (P3.5), or a
-	    zero-argument ``super()'' in a lambda, which both write through CallAst
-	    >> ___emitClassBodyLambdaSuperProxyWith___:lambda: (#2342);
-	  * a frame call only where ___irClassBodyFrameCallReason___: admits it:
-	    any in a lambda (the lambda's own frame, #2326), a bare ``eval'' or
-	    ``exec'' in the body or a comprehension of it (#2341), not ``dir'' or
-	    ``globals'' outside a lambda;
-	  * ``locals()'' and zero-argument ``vars()'' in the class body itself
-	    (plan P3.6), which both helpers write through CallAst >>
-	    ___emitClassBodyLocalsWith___:, while every class-body name read
-	    asks the class first for a name a write through it bound (NameAst >>
-	    ___emitClassBodyDynamicReadWith___:) -- but NOT inside a lambda or a
-	    comprehension of the body, whose own scope the text does not answer
-	    there; ``vars(obj)'' is the ordinary builtin call;
+	  * NOT a walrus that binds INTO the class namespace (``x = (y := 1)'',
+	    which the whole def refuses first, as classDef:walrus), an await, or
+	    an f-string; but a walrus or a ``yield'' whose scope is a LAMBDA of
+	    the body (plan P3.7b): it binds, or suspends, the lambda's own frame,
+	    which the lambda's IR emitter builds as it does in a def;
+	  * ``__class__'', ``__classdict__'' and ``super'' (plan P3.7b), whose
+	    reads have branches of their own, which NameAst >> ___emitIRValueOn___:
+	    asks in the text's order: ``__class__'' in the body is the enclosing
+	    class's cell or a NameError (___emitClassBodyClassCellWith___:, P3.3c),
+	    and in a lambda or generator expression the class's own cell, as is
+	    ``__classdict__'' (___emitClassBodyOwnCellWith___:, P3.5); a
+	    zero-argument ``super()'' in a lambda is the class's own super proxy
+	    (CallAst >> ___emitClassBodyLambdaSuperProxyWith___:lambda:, #2342),
+	    and ``super'' as a value the builtin's read, or an enclosing def's own
+	    ``super'' (a capture the helper carries under both its names,
+	    ___irBuildClassHelper___:carrying:pre:on:nested:);
+	  * every frame call (plan P3.7b): in a lambda, the lambda's own frame
+	    (#2326); a bare ``eval'' or ``exec'' in the body or a comprehension of
+	    it (#2341); ``locals()'' and zero-argument ``vars()'' in the body
+	    itself (P3.6), which both helpers write through CallAst >>
+	    ___emitClassBodyLocalsWith___: while every class-body name read asks
+	    the class first for a name a write through it bound (NameAst >>
+	    ___emitClassBodyDynamicReadWith___:); ``dir()'' in the body, over that
+	    same namespace; ``locals()'', ``vars()'' or ``dir()'' in a
+	    comprehension of the body, the comprehension's own targets (CallAst >>
+	    ___emitIRScopeNamespaceOn___:); ``globals()'', the module's live view;
+	    and the forms with arguments, ordinary calls;
 	  * a call of a name the class body binds: a sibling def is called as an
 	    UnboundMethod of the class under construction, by the text and by the
 	    IR backend alike (CallAst >> ___readsAsClassBodySiblingCall___, plan
@@ -2780,6 +2748,11 @@ ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames classCell:
 		reason isNil ifTrue: [
 			((n isKindOf: ExpressionAst)
 				and: [(allowed anySatisfy: [:c | n isKindOf: c]) not]) ifTrue: [
+					"A walrus or a yield in a LAMBDA of the body is the lambda's
+					own (plan P3.7b); one whose scope is the class body is not."
+					(((n isKindOf: NamedExprAst) or: [(n isKindOf: YieldAst)
+							or: [n isKindOf: YieldFromAst]])
+						and: [n ___frameScope___ isKindOf: LambdaAst]) ifFalse: [
 					reason := (n isKindOf: NamedExprAst)
 						ifTrue: [#walrus]
 						ifFalse: [((n isKindOf: YieldAst) or: [(n isKindOf: YieldFromAst)
@@ -2787,28 +2760,7 @@ ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames classCell:
 							ifTrue: [#yield]
 							ifFalse: [((n isKindOf: JoinedStrAst) or: [n isKindOf: TemplateStrAst])
 								ifTrue: [#fstring]
-								ifFalse: [#valueShape]]]].
-			(reason isNil and: [n isKindOf: NameAst]) ifTrue: [
-				((#(#'__class__' #'__classdict__' #'super') includes: n id asSymbol)
-					and: [(readsClassCell
-						and: [(n id asSymbol == #'__class__'
-							and: [n ___inFunctionScopeOfClassBody___ not
-							and: [(n ___declaredInEnclosingFunction___: #'__class__') not]])
-						or: [n id asSymbol ~~ #'super'
-							and: [n ___inFunctionScopeOfClassBody___
-							and: [(n ___declaredInEnclosingFunction___: n id asSymbol) not
-							and: [(n ___boundInNestedFunction___: n id asSymbol) not]]]]]) not])
-						ifTrue: [
-							"...except a zero-argument ``super()'' in a lambda of the
-							body, which both helpers write through CallAst >>
-							___emitClassBodyLambdaSuperProxyWith___:lambda: (#2342)."
-							((n id asSymbol == #'super'
-								and: [(n parent isKindOf: CallAst)
-								and: [n parent function == n
-								and: [n parent ___superLambdaInClassBody___ notNil]]])) ifFalse: [
-									reason := #classCell]]].
-			(reason isNil and: [(n isKindOf: CallAst) and: [n function isKindOf: NameAst]]) ifTrue: [
-				reason := self ___irClassBodyFrameCallReason___: n]]].
+								ifFalse: [#valueShape]]]]]]].
 	^ reason
 
 ]
@@ -2991,7 +2943,7 @@ ClassDefAst >> ___irClassHelperBodyReason___ [
 							ordinary class-body value: the walk reads the
 							declaration statically (renamedNamePairs,
 							transientValueAst) through either emitter (plan P3.7)."
-							(self ___irClassBodyValueReason___: s value bound: bound classCell: true)
+							(self ___irClassBodyValueReason___: s value bound: bound)
 								ifNotNil: [:r | ^ ('irHelper:assign:' , r) asSymbol]]]]]].
 	^ nil
 
@@ -3218,18 +3170,23 @@ ClassDefAst >> ___irClassHelperTextReason___: localNames [
 	loop, ``try'' or ``with'' (built as the ``if'' builds one), and a ``del''
 	of a def name, which the walk drops on both paths.
 
-	Still text (each a bug on every path or a step of its own): a store the
-	walk drops on every path (a chain with a subscript target, a starred
-	unpack, an attribute store, an augmented store through an attribute or
-	subscript); ``eval'' / ``exec'' / ``dir'' / ``globals'' in the body, and
-	``locals()'' / ``vars()'' inside a lambda or a comprehension of it; and the
-	value shapes P3.7b takes (a walrus or ``yield'' in a lambda, ``super'' as
-	a value).
-
 	P3.6 admits ``locals()'' and zero-argument ``vars()'' in the body itself:
 	both helpers write the call (CallAst >> ___emitClassBodyLocalsWith___:)
 	and, in a body that makes one, the probe every class-body read asks
 	first (NameAst >> ___emitClassBodyDynamicReadWith___:).
+
+	P3.7b admits the shapes that read a frame or a class cell
+	(___irClassBodyValueReason___:bound:): ``dir()'' and ``globals()'' in the
+	body, ``locals()'' / ``vars()'' / ``dir()'' in a comprehension of it, a
+	walrus or ``yield'' in a lambda of it, ``super'' as a value, and
+	``__class__'' / ``__classdict__'' wherever a class-body value can be --
+	an attribute, a default, a decorator, an annotation, a runtime
+	statement.
+
+	Still text: a store the walk drops on every path (a chain with a
+	subscript target, a starred unpack, an attribute store, an augmented
+	store through an attribute or subscript, #2304 / #2340), and the
+	builder's own refusals above.
 
 	The class's decorators, bases and keywords are not class-body expressions:
 	the caller evaluates them in the enclosing frame (___irHeaderNodes___), so

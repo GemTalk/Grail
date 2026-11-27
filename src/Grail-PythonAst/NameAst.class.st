@@ -3252,10 +3252,16 @@ NameAst >> ___reachedThroughIterOf___: aComprehensionAst [
 NameAst >> ___readsAsClassBodyClassCell___ [
 	"Is this a read of ``__class__'' directly in a class-body value -- not in
 	a lambda or generator expression of it, not in a def emitted as a value,
-	not in a decorator or annotation scope, and not where the enclosing
-	function binds the name -- which ___emitClassBodyClassCellWith___:
-	describes?  ___emitSmalltalkOn___:'s earlier branches cannot claim such a
-	read, so it is tested first there, as the class-body value read is."
+	not in an annotation scope, not a name a method decorator's scope binds,
+	and not where the enclosing function binds the name -- which
+	___emitClassBodyClassCellWith___: describes?  ___emitSmalltalkOn___:'s
+	earlier branches cannot claim such a read, so it is tested first there, as
+	the class-body value read is.
+
+	A method DECORATOR's ``__class__'' is one too (plan P3.7b): the decorator
+	is evaluated in the class body, and the text's class-body ``__class__''
+	branch, which this description is, wrote it -- unless the class body binds
+	``__class__'' itself, which the decorator scope's own branch reads."
 
 	^ (ctx isKindOf: LoadAst)
 		and: [id asSymbol == #'__class__'
@@ -3263,7 +3269,8 @@ NameAst >> ___readsAsClassBodyClassCell___ [
 		and: [CallAst classBodyValueDefNode isNil
 		and: [CallAst moduleClassBeingCompiled notNil
 		and: [ModuleAst compilingDoitScope isNil
-		and: [CallAst classBodyDecoratorScope isNil
+		and: [(CallAst classBodyDecoratorScope isNil
+			or: [(CallAst classBodyDecoratorScope value includes: id asSymbol) not])
 		and: [(self ___declaredInEnclosingFunction___: id asSymbol) not
 		and: [self ___inFunctionScopeOfClassBody___ not
 		and: [self ___readsDoitLiveMapping___ not
@@ -3339,7 +3346,9 @@ NameAst >> ___readsAsMethodDecoratorValue___ [
 	not inside a lambda or comprehension of the
 	decorator, not an annotation-scope read, and not ``__class__'',
 	``__classdict__'' or ``super'', which keep ___emitSmalltalkOn___:'s own
-	branches."
+	branches -- unless the class body binds the name, which the decorator
+	scope reads off the class as it reads any other (plan P3.7b; the text's
+	decorator-scope branch, which comes before those)."
 
 	^ (ctx isKindOf: LoadAst)
 		and: [CallAst classBodyDecoratorScope notNil
@@ -3348,7 +3357,8 @@ NameAst >> ___readsAsMethodDecoratorValue___ [
 		and: [CallAst moduleClassBeingCompiled notNil
 		and: [CallAst classBodyValueDefNode isNil
 		and: [ModuleAst compilingDoitScope isNil
-		and: [(#(#'__class__' #'__classdict__' #'super') includes: id asSymbol) not
+		and: [((#(#'__class__' #'__classdict__' #'super') includes: id asSymbol) not
+			or: [CallAst classBodyDecoratorScope value includes: id asSymbol])
 		and: [self ___inNestedScopeWithinClassBody___ not
 		and: [self ___readsDoitLiveMapping___ not
 		and: [self ___readsMethodAnnotationClassScope___ not
