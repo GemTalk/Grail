@@ -87,13 +87,12 @@ ClassBodyFrameCallsIRTestCase >> testTheFixtureAgreesWithCPython [
 { #category : 'Grail-Tests' }
 ClassBodyFrameCallsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 	"The shapes these issues fix no longer keep a method-local class on the
-	text helper.  What does is pinned, row by row, because each is a later
-	step's: ``dir()'' in the body or a comprehension, ``locals()'' in a
-	comprehension and ``globals()'' as an argument (plan P3.7b, four
-	``assign:frameCall''), a walrus in a lambda (P3.7b, two ``assign:walrus''),
-	and ``__class__'' in a lambda that is a method's default (one
-	``methodDefault:classCell'').  Nothing fell back, and no class statement
-	refused its def."
+	text helper, and since plan P3.7b neither do the ones the fixture held for
+	it: ``dir()'' in the body or a comprehension, ``locals()'' in a
+	comprehension, ``globals()'' as an argument, a walrus in a lambda and
+	``__class__'' in a lambda that is a method's default.  Every helper is
+	built through IR, nothing fell back, and no class statement refused its
+	def."
 
 	| stats |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
@@ -101,16 +100,10 @@ ClassBodyFrameCallsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 	stats := importlib ___irStats___.
 	self assert: (stats at: #fallbacks) = 0
 		description: 'IR fell back to text: ' , (stats at: #lastError) printString.
-	self assert: (census at: #'th:irHelper' otherwise: 0) >= 50
+	self assert: (census at: #'th:irHelper' otherwise: 0) >= 57
 		description: 'census: ' , census printString.
-	self assert: (census at: #'th:helper' otherwise: 0) = 7
+	self assert: (census at: #'th:helper' otherwise: 0) = 0
 		description: 'text helpers: ' , census printString.
-	self assert: (census at: #'th:text:irHelper:assign:frameCall' otherwise: 0) = 4
-		description: 'census: ' , census printString.
-	self assert: (census at: #'th:text:irHelper:assign:walrus' otherwise: 0) = 2
-		description: 'census: ' , census printString.
-	self assert: (census at: #'th:text:irHelper:methodDefault:classCell' otherwise: 0) = 1
-		description: 'census: ' , census printString.
 	census keysDo: [:k |
 		self deny: (k asString includesString: 'classDef:')
 			description: 'a class statement refused its def: ' , census printString]

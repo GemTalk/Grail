@@ -1491,6 +1491,19 @@ PyMethodIRBuilder >> leafFor: aSymbol [
 
 ]
 
+{ #category : 'building' }
+PyMethodIRBuilder >> localNamed: aSymbol sharing: anExistingSymbol [
+	"Register the Python name aSymbol for the leaf already registered as
+	anExistingSymbol: one temp, two names.  A method-local class helper's
+	capture spelled like a Smalltalk pseudo-variable is seeded into the
+	transport temp (``_super''), and a read of the Python name must find it
+	as a def's own builder lets it (ClassDefAst >>
+	___irBuildClassHelper___:carrying:pre:on:nested:)."
+
+	^ locals at: aSymbol put: (self leafFor: anExistingSymbol)
+
+]
+
 { #category : 'accessing' }
 PyMethodIRBuilder >> localNameSet [
 	"The Python names currently registered as parameters / locals -- the set an

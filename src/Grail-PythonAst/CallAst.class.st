@@ -2963,8 +2963,16 @@ CallAst >> ___emitIRScopeNamespaceOn___: aBuilder [
 	from a shape that admits one.  A comprehension inside a FUNCTION is the
 	snapshot arm, which appends its targets."
 
-	^ (CallAst functionBeingCompiled notNil
-			or: [self ___frameScope___ isKindOf: LambdaAst])
+	| scope |
+	scope := self ___frameScope___.
+	(scope isKindOf: LambdaAst) ifTrue: [^ self ___emitIRLocalsSnapshotOn___: aBuilder].
+	"A class body (plan P3.7b): printLocalsCallOn:'s class-body case -- a
+	comprehension's own targets, or the names the body has bound so far."
+	(CallAst inClassBodyValueEmit == true and: [scope isKindOf: ClassDefAst]) ifTrue: [
+		^ self ___enclosingComprehensionTargetNames___ isEmpty
+			ifTrue: [self ___emitIRClassBodyLocalsOn___: aBuilder]
+			ifFalse: [self ___emitIRLocalsSnapshotOn___: aBuilder]].
+	^ CallAst functionBeingCompiled notNil
 		ifTrue: [self ___emitIRLocalsSnapshotOn___: aBuilder]
 		ifFalse: [self ___emitIRGlobalsViewOn___: aBuilder]
 
@@ -4119,9 +4127,8 @@ CallAst >> ___irCallShapeUnguarded___ [
 		case, the names the body has bound so far, connected to the class
 		(printClassBodyLocalsOn:), outside a comprehension, whose own targets
 		are its scope.  Only a method-local class helper built through IR
-		emits inside the class body's window, and ClassDefAst >>
-		___irClassBodyValueReason___:bound:classCell: admits the call only
-		outside a lambda or comprehension of the body."
+		emits inside the class body's window; a lambda's and a
+		comprehension's own frame calls take the shapes above."
 		((function id = #'locals' or: [function id = #'vars'])
 			and: [arguments isEmpty
 			and: [keywords isEmpty
@@ -4130,6 +4137,30 @@ CallAst >> ___irCallShapeUnguarded___ [
 			and: [ModuleAst compilingDoitScope isNil
 			and: [self ___enclosingComprehensionTargetNames___ isEmpty]]]]]])
 				ifTrue: [^ #classBodyLocals].
+		"...and in a COMPREHENSION of a class body (plan P3.7b): the
+		comprehension's own targets, as printLocalsCallOn: writes them there
+		(___printCompTargetLocalsOn___:names:) -- ___emitIRLocalsSnapshotOn___:'s
+		ClassDefAst branch, which a bare eval/exec there already takes."
+		((#(#'locals' #'vars' #'dir') includes: function id)
+			and: [arguments isEmpty
+			and: [keywords isEmpty
+			and: [CallAst inClassBodyValueEmit == true
+			and: [CallAst classBeingCompiled notNil
+			and: [ModuleAst compilingDoitScope isNil
+			and: [(self ___frameScope___ isKindOf: ClassDefAst)
+			and: [self ___enclosingComprehensionTargetNames___ notEmpty]]]]]]])
+				ifTrue: [^ function id = #'dir' ifTrue: [#dirOfScope] ifFalse: [#localsSnapshot]].
+		"...and a bare ``dir()'' in the CLASS BODY itself (plan P3.7b): the
+		text's ___dirOfNamespace___: over the class-body locals() P3.6 writes
+		(#classBodyLocals), which ___emitIRScopeNamespaceOn___: builds."
+		(function id = #'dir'
+			and: [arguments isEmpty
+			and: [keywords isEmpty
+			and: [CallAst inClassBodyValueEmit == true
+			and: [CallAst classBeingCompiled notNil
+			and: [ModuleAst compilingDoitScope isNil
+			and: [self ___enclosingComprehensionTargetNames___ isEmpty]]]]]])
+				ifTrue: [^ #dirOfScope].
 		"Bare ``dir()'' (cut 85): the text's step-0b' rewrite, which is
 		___dirOfNamespace___: applied to whatever printLocalsCallOn: would
 		print here.  So this admits EXACTLY the two scopes cut 83 and cut 84
@@ -5227,10 +5258,8 @@ CallAst >> ___superArgZeroGuardName___ [
 
 { #category : 'Grail-super' }
 CallAst >> ___superLambdaInClassBody___ [
-	"___classBodyLambdaOfSuper___'s answer read off the tree alone, so the IR
-	class helper's refusal walk (ClassDefAst >>
-	___irClassBodyValueReason___:bound:classCell:) can ask it outside the
-	class body's emit window."
+	"___classBodyLambdaOfSuper___'s answer read off the tree alone, the half
+	that needs no emit window."
 
 	| lam scope |
 	((function isKindOf: NameAst)
