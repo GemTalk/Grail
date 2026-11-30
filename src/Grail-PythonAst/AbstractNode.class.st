@@ -4319,7 +4319,7 @@ AbstractNode >> emitTupleElementStoreOn: aStream target: aTarget holder: holder 
 		otherwise falls through to dynamic-instVar storage."
 		((aTarget value isKindOf: NameAst)
 			and: [(CallAst isSelfReference: aTarget value id)
-				and: [(aTarget value ___boundInNestedFunction___: aTarget value id) not]]) ifTrue: [
+				and: [(aTarget value ___namesNoReceiver___: aTarget value id) not]]) ifTrue: [
 			"A slot (declared __slots__, or inferred under GRAIL_INFERRED_SLOTS)
 			-> the accessor send."
 			(CallAst ___inferredSlotAccessorFor___: aTarget value attr: aTarget ___mangledAttr___) ifNotNil: [:acc |

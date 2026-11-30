@@ -615,7 +615,11 @@ AugAssignAst >> printSmalltalkAttributeAugAssignOn: aStream [
 	op printSmalltalkOn: opStream.
 	binSel := opStream _contents trimSeparators.
 	pair := { '__i' , (binSel copyFrom: 3 to: binSel size). binSel }.
-	((target value isKindOf: NameAst) and: [CallAst isSelfReference: target value id]) ifTrue: [
+	"The receiver as the receiver read decides it, which is the IR's test
+	(___irComplexTargetShape___): a nested def's own ``self'' parameter, or a
+	class-body name ``self'', is no receiver, and the branch below would load
+	and store on Smalltalk self instead of on it (#2363)."
+	((target value isKindOf: NameAst) and: [target value ___irIsSelfReceiver___]) ifTrue: [
 		"A slot (declared __slots__, or inferred under GRAIL_INFERRED_SLOTS):
 		load and store through the accessor sends --
 		``self ___pyattr_x___: ((self ___pyattr_x___) op (v)).''  Without this
