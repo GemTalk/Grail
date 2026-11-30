@@ -13,8 +13,8 @@ it, with no error, on every arm, for a module-level and a method-local class:
   ``d['k'] += 1`` (#2340).
 
 Every expectation is CPython 3.14's, verified by running this file directly;
-the IR arm (whose method-local classes are built by an IR helper), the text
-helper (``GRAIL_IR_CLASS_HELPER=0``) and the text arm (``GRAIL_IR_CODEGEN=0``)
+the IR arm (whose method-local classes are built by an IR helper) and
+the text arm (``GRAIL_IR_CODEGEN=0``)
 all agree with it.  ``_m`` cases are module-level classes, ``_l`` ones
 method-local.
 

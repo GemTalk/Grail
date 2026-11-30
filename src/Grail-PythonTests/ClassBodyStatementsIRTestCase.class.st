@@ -10,9 +10,8 @@ outer body (ClassDefAst >> ___emitIRNestedClassWith___:).
 
 The tests load tests/python/class_body_statements_ir.py and
 class_body_nested_classes_ir.py, compare every check with CPython's answer on
-the IR arm and with the text helper as the control, check that the helpers
-really were built through IR -- correct answers from a text helper would
-prove nothing -- and pin the census rows of the shapes still refused."
+the IR arm and on the text arm, check that the helpers really were built
+through IR, and pin the census rows of the shapes still refused."
 Class {
 	#name : 'ClassBodyStatementsIRTestCase',
 	#superclass : 'PythonTestCase',
@@ -88,16 +87,15 @@ ClassBodyStatementsIRTestCase >> ___helpersOf___: aClass [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodyStatementsIRTestCase >> ___load___: aFixture helpers: irHelpers [
-	"aFixture, freshly compiled on the IR arm with the census on, its class
-	helpers built through IR or (irHelpers false) from text."
+ClassBodyStatementsIRTestCase >> ___load___: aFixture irCodegen: irCodegen [
+	"aFixture, freshly compiled with the census on, on the IR arm (irCodegen
+	true) or on the text arm."
 
 	| m name |
 	name := aFixture at: 2.
 	(importlib @env1:modules) removeKey: name asSymbol ifAbsent: [].
 	self ___forgetCanonicalModule___: name.
-	importlib ___irCodegenForce___: true.
-	importlib ___irClassHelperIRForce___: irHelpers.
+	importlib ___irCodegenForce___: irCodegen.
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: true.
@@ -135,7 +133,7 @@ ClassBodyStatementsIRTestCase >> testTheFixturesAgreeWithCPython [
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	bad := OrderedCollection new.
 	self ___fixtures___ do: [:fx |
-		bad addAll: (self ___disagreementsOf___: (self ___load___: fx helpers: true)
+		bad addAll: (self ___disagreementsOf___: (self ___load___: fx irCodegen: true)
 			keys: (fx at: 3))].
 	self assert: bad isEmpty
 		description: 'class-body statements or nested classes disagreeing with CPython under IR: '
@@ -153,7 +151,7 @@ ClassBodyStatementsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	self ___fixtures___ do: [:fx |
 		| m stats helpers |
-		m := self ___load___: fx helpers: true.
+		m := self ___load___: fx irCodegen: true.
 		stats := importlib ___irStats___.
 		self assert: (stats at: #fallbacks) = 0
 			description: (fx at: 1) , ': IR fell back to text: ' , (stats at: #lastError) printString.
@@ -175,12 +173,12 @@ ClassBodyStatementsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 
 { #category : 'Grail-Tests' }
 ClassBodyStatementsIRTestCase >> testTheRefusalsAreCensusRows [
-	"The shapes left to later steps keep the class on the text helper, each
-	under a census row of its own; the shapes this step admits answer nil."
+	"The shapes the IR helper cannot build refuse the class's def, each under a
+	census row of its own (``classDef:irHelper:<reason>''); the shapes it
+	builds answer nil."
 
 	| classes expect bad |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	importlib ___irClassHelperIRForce___: true.
 	classes := self ___classes___: 'G = 1
 def mf(): pass
 def f(p):
@@ -258,7 +256,7 @@ def f(p):
 	bad := OrderedCollection new.
 	expect do: [:assoc |
 		| got |
-		got := (classes at: assoc key) ___irClassHelperTextReason___: #('p') asSet.
+		got := (classes at: assoc key) ___irClassHelperReason___: #('p') asSet.
 		got = assoc value ifFalse: [
 			bad add: assoc key , ': ' , got printString , ' expected ' , assoc value printString]].
 	self assert: bad isEmpty description: bad asArray printString
@@ -266,23 +264,18 @@ def f(p):
 ]
 
 { #category : 'Grail-Tests' }
-ClassBodyStatementsIRTestCase >> testTheTextHelperIsTheControl [
-	"GRAIL_IR_CLASS_HELPER=0 (here, its force) keeps every helper compiled from
-	text -- the A/B control -- and the text helper gives CPython's answers for
-	every check."
+ClassBodyStatementsIRTestCase >> testTheTextArmAgreesWithCPython [
+	"Every check with IR codegen off (GRAIL_IR_CODEGEN=0's arm), where the
+	class is built inline in its enclosing def's text.  Until plan P3.7c this
+	ran on the IR arm with the method-local class helpers compiled from text
+	(GRAIL_IR_CLASS_HELPER=0), which that step deleted."
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	self ___fixtures___ do: [:fx |
-		| m helpers bad |
-		m := self ___load___: fx helpers: false.
-		helpers := self ___helpersOf___: m class.
-		self deny: helpers isEmpty.
-		helpers keysAndValuesDo: [:sel :meth |
-			self deny: (BaseException ___isIRPythonMethod___: meth)
-				description: sel , ' was built through IR with the class helper off'].
-		bad := self ___disagreementsOf___: m keys: (fx at: 3).
+		| bad |
+		bad := self ___disagreementsOf___: (self ___load___: fx irCodegen: false)
+			keys: (fx at: 3).
 		self assert: bad isEmpty
-			description: (fx at: 1) , ' disagreeing with CPython on the text helper: '
+			description: (fx at: 1) , ' disagreeing with CPython on the text arm: '
 				, bad asArray printString]
 
 ]

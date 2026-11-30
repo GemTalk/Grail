@@ -7,8 +7,7 @@ scope.
 
 The tests load tests/python/class_body_self_and_decorators.py and compare every
 check with CPython's answer on the IR arm (method-local classes built by the IR
-helper), with the text helper (GRAIL_IR_CLASS_HELPER=0's force) and on the text
-arm, check that the IR arm built its helpers through IR with no fallback, and
+helper) and on the text arm, check that the IR arm built its helpers through IR with no fallback, and
 that a real method's ``self.m()'' still takes the class self-send fast path
 while a nested ``self'' parameter's does not."
 Class {
@@ -60,15 +59,13 @@ ClassBodySelfAndDecoratorsTestCase >> ___keys___ [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodySelfAndDecoratorsTestCase >> ___load___: irCodegen helperIR: helperIR [
-	"The fixture, freshly compiled: on the IR arm (irCodegen true) with its
-	method-local class helpers built through IR or (helperIR false) compiled
-	from text, or on the text arm."
+ClassBodySelfAndDecoratorsTestCase >> ___load___: irCodegen [
+	"The fixture, freshly compiled: on the IR arm (irCodegen true), its
+	method-local class helpers built through IR, or on the text arm."
 
 	(importlib @env1:modules) removeKey: #'cbsad' ifAbsent: [].
 	self ___forgetCanonicalModule___: 'cbsad'.
 	importlib ___irCodegenForce___: irCodegen.
-	importlib ___irClassHelperIRForce___: helperIR.
 	importlib ___irStatsReset___.
 	^ importlib
 		loadModuleFromPath: importlib grailDir , '/tests/python/class_body_self_and_decorators.py'
@@ -126,7 +123,7 @@ ClassBodySelfAndDecoratorsTestCase >> testTheFixtureAgreesWithCPython [
 
 	| bad stats mod helpers |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	mod := self ___load___: true helperIR: true.
+	mod := self ___load___: true.
 	bad := self ___disagreementsOf___: mod.
 	self assert: bad isEmpty
 		description: 'checks disagreeing with CPython under IR: ' , bad asArray printString.
@@ -152,25 +149,11 @@ ClassBodySelfAndDecoratorsTestCase >> testTheTextArmAgreesWithCPython [
 	method-local class is built inline in its enclosing method's text."
 
 	| mod bad |
-	mod := self ___load___: false helperIR: false.
+	mod := self ___load___: false.
 	bad := self ___disagreementsOf___: mod.
 	self assert: bad isEmpty
 		description: 'checks disagreeing with CPython on the text arm: '
 			, bad asArray printString.
 	self ___selfSendsIn___: mod arm: 'text'
-
-]
-
-{ #category : 'Grail-Tests' }
-ClassBodySelfAndDecoratorsTestCase >> testTheTextHelperAgreesWithCPython [
-	"Every check on the IR arm with the method-local class helpers compiled
-	from text (GRAIL_IR_CLASS_HELPER=0's force)."
-
-	| bad |
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	bad := self ___disagreementsOf___: (self ___load___: true helperIR: false).
-	self assert: bad isEmpty
-		description: 'checks disagreeing with CPython with the text helper: '
-			, bad asArray printString
 
 ]

@@ -8,8 +8,8 @@ copy of it for the class body.  A read that runs LATER -- a lambda, a
 generator expression, a PEP 649 annotation -- or after something has rebound
 the enclosing variable must see the binding as it is THEN, as CPython's cell
 does (#2292).  Every expectation is CPython 3.14's, verified by running this
-file directly; the IR helper, the text helper (``GRAIL_IR_CLASS_HELPER=0``)
-and the text arm (``GRAIL_IR_CODEGEN=0``) all agree with it.
+file directly; the IR helper and
+the text arm (``GRAIL_IR_CODEGEN=0``) all agree with it.
 
 * ``lambda_late``: a lambda and a generator expression in the body see a
   rebinding made after the class statement (#2292).

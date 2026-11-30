@@ -6,8 +6,7 @@ statement at its own place in the body; Grail dropped them, with no error.
 
 The tests load tests/python/class_body_unpaired_stores.py and compare every
 check with CPython's answer on the IR arm (method-local classes built by the
-IR helper), with the text helper (GRAIL_IR_CLASS_HELPER=0's force) and on the
-text arm, and check that the IR arm built its helpers through IR with no
+IR helper) and on the text arm, and check that the IR arm built its helpers through IR with no
 fallback."
 Class {
 	#name : 'ClassBodyUnpairedStoresTestCase',
@@ -58,15 +57,13 @@ ClassBodyUnpairedStoresTestCase >> ___keys___ [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodyUnpairedStoresTestCase >> ___load___: irCodegen helperIR: helperIR [
-	"The fixture, freshly compiled: on the IR arm (irCodegen true) with its
-	method-local class helpers built through IR or (helperIR false) compiled
-	from text, or on the text arm."
+ClassBodyUnpairedStoresTestCase >> ___load___: irCodegen [
+	"The fixture, freshly compiled: on the IR arm (irCodegen true), its
+	method-local class helpers built through IR, or on the text arm."
 
 	(importlib @env1:modules) removeKey: #'cbups' ifAbsent: [].
 	self ___forgetCanonicalModule___: 'cbups'.
 	importlib ___irCodegenForce___: irCodegen.
-	importlib ___irClassHelperIRForce___: helperIR.
 	importlib ___irStatsReset___.
 	^ importlib
 		loadModuleFromPath: importlib grailDir , '/tests/python/class_body_unpaired_stores.py'
@@ -92,7 +89,7 @@ ClassBodyUnpairedStoresTestCase >> testTheFixtureAgreesWithCPython [
 
 	| bad stats helpers |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	bad := self ___disagreementsOf___: (self ___load___: true helperIR: true).
+	bad := self ___disagreementsOf___: (self ___load___: true).
 	self assert: bad isEmpty
 		description: 'class-body stores disagreeing with CPython under IR: '
 			, bad asArray printString.
@@ -116,23 +113,9 @@ ClassBodyUnpairedStoresTestCase >> testTheTextArmAgreesWithCPython [
 	method-local class is built inline in its enclosing method's text."
 
 	| bad |
-	bad := self ___disagreementsOf___: (self ___load___: false helperIR: false).
+	bad := self ___disagreementsOf___: (self ___load___: false).
 	self assert: bad isEmpty
 		description: 'class-body stores disagreeing with CPython on the text arm: '
-			, bad asArray printString
-
-]
-
-{ #category : 'Grail-Tests' }
-ClassBodyUnpairedStoresTestCase >> testTheTextHelperAgreesWithCPython [
-	"Every check on the IR arm with the method-local class helpers compiled
-	from text (GRAIL_IR_CLASS_HELPER=0's force)."
-
-	| bad |
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	bad := self ___disagreementsOf___: (self ___load___: true helperIR: false).
-	self assert: bad isEmpty
-		description: 'class-body stores disagreeing with CPython with the text helper: '
 			, bad asArray printString
 
 ]

@@ -8,9 +8,9 @@ lambda's first parameter.
 The tests load tests/python/class_body_frame_calls.py, whose every check
 holds the class at module level and inside a def, and compare it with
 CPython's answers on the IR arm with the method-local class helpers built
-through IR, with them built from text, and on the text arm.  The last test
-checks which helpers the IR backend built: these shapes kept a method-local
-class on the text helper until now (plan P3.7)."
+through IR and on the text arm.  The last test checks which helpers the IR
+backend built: these shapes kept a method-local class on the text helper
+until plan P3.7b."
 Class {
 	#name : 'ClassBodyFrameCallsIRTestCase',
 	#superclass : 'PythonTestCase',
@@ -40,16 +40,15 @@ ClassBodyFrameCallsIRTestCase >> ___disagreementsOf___: aModule [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodyFrameCallsIRTestCase >> ___load___: irCodegen helperThroughIR: helperIR [
+ClassBodyFrameCallsIRTestCase >> ___load___: irCodegen [
 	"The fixture, freshly compiled with the census on: on the IR arm (irCodegen
-	true) with its method-local class helpers built through IR or from text,
-	or on the text arm."
+	true), its method-local class helpers built through IR, or on the text
+	arm."
 
 	| m |
 	(importlib @env1:modules) removeKey: #'cbfc_ir' ifAbsent: [].
 	self ___forgetCanonicalModule___: 'cbfc_ir'.
 	importlib ___irCodegenForce___: irCodegen.
-	importlib ___irClassHelperIRForce___: helperIR.
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: true.
@@ -79,7 +78,7 @@ ClassBodyFrameCallsIRTestCase >> testTheFixtureAgreesWithCPython [
 	"Every check on the IR arm, the method-local class helpers built through IR."
 
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___assertAgrees___: (self ___load___: true helperThroughIR: true)
+	self ___assertAgrees___: (self ___load___: true)
 		arm: 'under IR'
 
 ]
@@ -96,7 +95,7 @@ ClassBodyFrameCallsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 
 	| stats |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___load___: true helperThroughIR: true.
+	self ___load___: true.
 	stats := importlib ___irStats___.
 	self assert: (stats at: #fallbacks) = 0
 		description: 'IR fell back to text: ' , (stats at: #lastError) printString.
@@ -114,18 +113,7 @@ ClassBodyFrameCallsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 ClassBodyFrameCallsIRTestCase >> testTheTextArmAgreesWithCPython [
 	"Every check with IR codegen off (GRAIL_IR_CODEGEN=0's arm)."
 
-	self ___assertAgrees___: (self ___load___: false helperThroughIR: true)
+	self ___assertAgrees___: (self ___load___: false)
 		arm: 'on the text arm'
-
-]
-
-{ #category : 'Grail-Tests' }
-ClassBodyFrameCallsIRTestCase >> testTheTextHelperAgreesWithCPython [
-	"Every check on the IR arm with the method-local class helpers compiled
-	from text (GRAIL_IR_CLASS_HELPER=0's arm)."
-
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___assertAgrees___: (self ___load___: true helperThroughIR: false)
-		arm: 'with the text class helper'
 
 ]

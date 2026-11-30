@@ -7,7 +7,7 @@ On the IR arm a ``class`` statement inside a def is built by a helper method of
 its own -- CPython's class-body frame.  Until P3.7a each of these shapes kept
 the helper compiled from text; now the helper is built through IR.  Every
 expectation is CPython 3.14's, verified by running this file directly; the IR
-helper, the text helper (``GRAIL_IR_CLASS_HELPER=0``) and the text arm
+helper and the text arm
 (``GRAIL_IR_CODEGEN=0``) all agree with it.
 
 * ``import_body``: ``import a.b as x`` and ``from m import n`` bind class

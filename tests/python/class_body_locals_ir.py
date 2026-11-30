@@ -9,8 +9,8 @@ in a dynamic-read mode: every class-body name read first asks the class for a
 name bound behind codegen's back.
 
 On the IR arm a class statement inside a def is built by a helper method of its
-own; these checks hold for the helper built through IR, for the text helper
-(``GRAIL_IR_CLASS_HELPER=0``) and for the text arm (``GRAIL_IR_CODEGEN=0``).
+own; these checks hold for the helper built through IR and for
+ the text arm (``GRAIL_IR_CODEGEN=0``).
 A class at module level is built by the module body, on text.  Every
 expectation is CPython 3.14's, verified by running this file directly.
 

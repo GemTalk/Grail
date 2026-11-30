@@ -9,8 +9,8 @@ Each is a scope of its own, and CPython skips the class namespace when one
 resolves a free name: it reads the enclosing function, the module and the
 builtins -- except a comprehension's FIRST iterable, which is evaluated in the
 class body itself.  Every expectation is CPython 3.14's, verified by running
-this file directly; the IR helper, the text helper
-(``GRAIL_IR_CLASS_HELPER=0``) and the text arm (``GRAIL_IR_CODEGEN=0``) all
+this file directly; the IR helper and
+the text arm (``GRAIL_IR_CODEGEN=0``) all
 agree with it.
 
 * ``lambda_value``: a lambda as a class attribute and inside a property.

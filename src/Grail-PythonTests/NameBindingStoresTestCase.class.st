@@ -83,9 +83,10 @@ NameBindingStoresTestCase >> ___knownFallbacks___ [
 	whose ``@d := deco'' and ``metaclass=(mk := Meta)'' failed to build under
 	IR with ``undefined symbol d'' (#2170).  Its classes' helpers are built
 	through IR since P3.2, and the header is evaluated by the enclosing IR
-	method, which binds the walrus target like any other.  A class whose body
-	still takes the text helper is refused instead (``classDef:headerWalrus'',
-	P1.4)."
+	method, which binds the walrus target like any other.  (A class whose body
+	took the text helper was refused as ``classDef:headerWalrus'' from P1.4
+	until plan P3.7c deleted that helper; a class the IR helper cannot build
+	now refuses its def as ``classDef:irHelper:<reason>''.)"
 
 	^ Dictionary new
 

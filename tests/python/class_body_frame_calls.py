@@ -2,7 +2,7 @@
 #2326), each checked with the class at MODULE level (``m_'') and inside a def
 (``l_'', a method-local class, which the IR arm builds through a helper of its
 own).  Every expectation is CPython 3.14's, verified by running this file
-directly; the IR arm, ``GRAIL_IR_CLASS_HELPER=0'' and ``GRAIL_IR_CODEGEN=0'' all
+directly; the IR arm and ``GRAIL_IR_CODEGEN=0'' both
 agree with it.
 
 * ``eval_*'' / ``exec_*'' (#2341): a bare eval() or exec() in a class body runs

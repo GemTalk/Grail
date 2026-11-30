@@ -7,9 +7,8 @@ lazily, when the block runs.
 
 The tests load tests/python/class_body_annotations_ir.py and its
 ``from __future__ import annotations'' twin, compare every check with
-CPython's answer on the IR arm and with the text helper as the control, and
-check that the helpers really were built through IR -- correct answers from a
-text helper would prove nothing.  ClassBodyNamespaceIRTestCase >>
+CPython's answer on the IR arm and on the text arm, and check that the
+helpers really were built through IR.  ClassBodyNamespaceIRTestCase >>
 testTheRefusalsAreCensusRows pins the census rows of the shapes still refused."
 Class {
 	#name : 'ClassBodyAnnotationsIRTestCase',
@@ -67,16 +66,15 @@ ClassBodyAnnotationsIRTestCase >> ___helpersOf___: aClass [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodyAnnotationsIRTestCase >> ___load___: aFixture helpers: irHelpers [
-	"aFixture, freshly compiled on the IR arm with the census on, its class
-	helpers built through IR or (irHelpers false) from text."
+ClassBodyAnnotationsIRTestCase >> ___load___: aFixture irCodegen: irCodegen [
+	"aFixture, freshly compiled with the census on, on the IR arm (irCodegen
+	true) or on the text arm."
 
 	| m name |
 	name := aFixture at: 2.
 	(importlib @env1:modules) removeKey: name asSymbol ifAbsent: [].
 	self ___forgetCanonicalModule___: name.
-	importlib ___irCodegenForce___: true.
-	importlib ___irClassHelperIRForce___: irHelpers.
+	importlib ___irCodegenForce___: irCodegen.
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: true.
@@ -113,7 +111,7 @@ ClassBodyAnnotationsIRTestCase >> testTheFixturesAgreeWithCPython [
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	bad := OrderedCollection new.
 	self ___fixtures___ do: [:fx |
-		bad addAll: (self ___disagreementsOf___: (self ___load___: fx helpers: true)
+		bad addAll: (self ___disagreementsOf___: (self ___load___: fx irCodegen: true)
 			keys: (fx at: 3))].
 	self assert: bad isEmpty
 		description: 'class-body annotations or slots disagreeing with CPython under IR: '
@@ -130,7 +128,7 @@ ClassBodyAnnotationsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	self ___fixtures___ do: [:fx |
 		| m stats helpers |
-		m := self ___load___: fx helpers: true.
+		m := self ___load___: fx irCodegen: true.
 		stats := importlib ___irStats___.
 		self assert: (stats at: #fallbacks) = 0
 			description: (fx at: 1) , ': IR fell back to text: ' , (stats at: #lastError) printString.
@@ -149,23 +147,18 @@ ClassBodyAnnotationsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 ]
 
 { #category : 'Grail-Tests' }
-ClassBodyAnnotationsIRTestCase >> testTheTextHelperIsTheControl [
-	"GRAIL_IR_CLASS_HELPER=0 (here, its force) keeps every helper compiled from
-	text -- the A/B control -- and the text helper gives CPython's answers
-	for every check too."
+ClassBodyAnnotationsIRTestCase >> testTheTextArmAgreesWithCPython [
+	"Every check with IR codegen off (GRAIL_IR_CODEGEN=0's arm), where the
+	class is built inline in its enclosing def's text.  Until plan P3.7c this
+	ran on the IR arm with the method-local class helpers compiled from text
+	(GRAIL_IR_CLASS_HELPER=0), which that step deleted."
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	self ___fixtures___ do: [:fx |
-		| m helpers bad |
-		m := self ___load___: fx helpers: false.
-		helpers := self ___helpersOf___: m class.
-		self deny: helpers isEmpty.
-		helpers keysAndValuesDo: [:sel :meth |
-			self deny: (BaseException ___isIRPythonMethod___: meth)
-				description: sel , ' was built through IR with the class helper off'].
-		bad := self ___disagreementsOf___: m keys: (fx at: 3).
+		| bad |
+		bad := self ___disagreementsOf___: (self ___load___: fx irCodegen: false)
+			keys: (fx at: 3).
 		self assert: bad isEmpty
-			description: (fx at: 1) , ' disagreeing with CPython on the text helper: '
+			description: (fx at: 1) , ' disagreeing with CPython on the text arm: '
 				, bad asArray printString]
 
 ]

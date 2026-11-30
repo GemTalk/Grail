@@ -8,8 +8,7 @@ ___emitIRAnnotationScopeClassRead___:on:); a ``type X = V'' alias is the
 assignment the parser gave it.
 
 The tests load tests/python/class_body_value_defs_ir.py, compare every check
-with CPython's answer on the IR arm and with the text helper as the control,
-and check that the helpers really were built through IR."
+with CPython's answer on the IR arm and on the text arm, and check that the helpers really were built through IR."
 Class {
 	#name : 'ClassBodyValueDefsIRTestCase',
 	#superclass : 'PythonTestCase',
@@ -59,15 +58,14 @@ ClassBodyValueDefsIRTestCase >> ___keys___ [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodyValueDefsIRTestCase >> ___load___: irHelpers [
-	"The fixture, freshly compiled on the IR arm with the census on, its class
-	helpers built through IR or (irHelpers false) from text."
+ClassBodyValueDefsIRTestCase >> ___load___: irCodegen [
+	"The fixture, freshly compiled with the census on, on the IR arm
+	(irCodegen true) or on the text arm."
 
 	| m |
 	(importlib @env1:modules) removeKey: #'cbvd_ir' ifAbsent: [].
 	self ___forgetCanonicalModule___: 'cbvd_ir'.
-	importlib ___irCodegenForce___: true.
-	importlib ___irClassHelperIRForce___: irHelpers.
+	importlib ___irCodegenForce___: irCodegen.
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: true.
@@ -138,25 +136,16 @@ ClassBodyValueDefsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 ]
 
 { #category : 'Grail-Tests' }
-ClassBodyValueDefsIRTestCase >> testTheTextHelperIsTheControl [
-	"GRAIL_IR_CLASS_HELPER=0 (here, its force) keeps every helper compiled from
-	text -- the A/B control.  A def built as a value that reads an enclosing
-	variable closes over the text helper's copy, so its enclosing def stays on
-	text (classDef:deferredRead); either way every check gives CPython's answer."
+ClassBodyValueDefsIRTestCase >> testTheTextArmAgreesWithCPython [
+	"Every check with IR codegen off (GRAIL_IR_CODEGEN=0's arm), where the
+	class is built inline in its enclosing def's text.  Until plan P3.7c this
+	ran on the IR arm with the method-local class helpers compiled from text
+	(GRAIL_IR_CLASS_HELPER=0), which that step deleted."
 
-	| m helpers bad |
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	m := self ___load___: false.
-	helpers := self ___helpersOf___: m class.
-	self deny: helpers isEmpty.
-	helpers keysAndValuesDo: [:sel :meth |
-		self deny: (BaseException ___isIRPythonMethod___: meth)
-			description: sel , ' was built through IR with the class helper off'].
-	self assert: (census at: #'classDef:deferredRead' otherwise: 0) >= 1
-		description: 'census: ' , census printString.
-	bad := self ___disagreementsOf___: m.
+	| bad |
+	bad := self ___disagreementsOf___: (self ___load___: false).
 	self assert: bad isEmpty
-		description: 'class-body value defs disagreeing with CPython on the text helper: '
+		description: 'class-body value defs disagreeing with CPython on the text arm: '
 			, bad asArray printString
 
 ]

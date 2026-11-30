@@ -6,8 +6,8 @@ through IR for a body with decorated methods too.  The decorators are applied
 by the same walk either way, and a name in a decorator expression is read by
 the description the text helper shares: a name the class body binds off the
 class, anything else as the enclosing scopes read it.  Every expectation is
-CPython 3.14's, verified by running this file directly; the IR helper, the
-text helper (``GRAIL_IR_CLASS_HELPER=0``) and the text arm
+CPython 3.14's, verified by running this file directly; the IR helper and
+the text arm
 (``GRAIL_IR_CODEGEN=0``) all agree with it.
 
 * ``module_deco``: a bare decorator that is a module global, and one reached

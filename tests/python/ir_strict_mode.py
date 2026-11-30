@@ -60,8 +60,8 @@ def starred_vararg_annotation_in_method():
 # compile, so this file did not import at all under IR before the fix
 # (test_grammar's test_classdef: ``@d := class_decorator``).
 # Since P3.2 a class whose body the IR backend admits (these all are) builds
-# its helper through IR and evaluates the header in the enclosing method; a
-# class still on the text helper is refused as ``classDef:headerWalrus``.
+# its helper through IR and evaluates the header in the enclosing method (the
+# text helper's ``classDef:headerWalrus`` refusal went with it in P3.7c).
 
 def header_walrus_decorator():
     def deco(c):

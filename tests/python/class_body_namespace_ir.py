@@ -9,10 +9,10 @@ name a statement ABOVE has bound, then the enclosing scopes.  Each check here
 is one observable consequence of that, and every expectation is CPython 3.14's,
 verified by running this file directly.
 
-With the helper compiled from TEXT (``GRAIL_IR_CLASS_HELPER=0``, and the text
-arm) ``body_frame`` fails: a declarative text helper is not a Python frame for
-``sys._getframe``, so the class body has no frame of its own there.  On the
-text arm ``error_frames`` also lacks the class-body frame.
+On the text arm (``GRAIL_IR_CODEGEN=0``) ``body_frame`` fails: the class is
+built inline in its enclosing def, so ``sys._getframe`` finds no frame of the
+class body's own there, and ``error_frames`` also lacks the class-body frame.
+(The text class helper P3.7c deleted failed ``body_frame`` the same way.)
 
 * ``namespace_reads``: a prior attribute, a sibling def (the function itself),
   a builtin, a module function and a module variable, each read as a

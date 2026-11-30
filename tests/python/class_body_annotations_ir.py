@@ -9,7 +9,7 @@ PEP 649's: the class gets an ``__annotate__`` function, built in the class
 body, that evaluates the annotations only when they are asked for -- after the
 whole body ran, so it sees every name the body binds, then the module and the
 builtins.  Every expectation is CPython 3.14's, verified by running this file
-directly; the IR helper, the text helper (``GRAIL_IR_CLASS_HELPER=0``) and the
+directly; the IR helper and the
 text arm (``GRAIL_IR_CODEGEN=0``) all agree with it.
 
 * ``basic``: a bare annotation binds nothing, an annotated value is stored,

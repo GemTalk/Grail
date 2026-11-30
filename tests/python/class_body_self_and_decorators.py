@@ -21,7 +21,7 @@ of every name spelled ``self``:
   class-body name shadows.
 
 Every expectation is CPython 3.14's, verified by running this file directly;
-the IR arm, the text helper (``GRAIL_IR_CLASS_HELPER=0``) and the text arm
+the IR arm and the text arm
 (``GRAIL_IR_CODEGEN=0``) all agree with it.  ``_m`` cases are module-level
 classes (built by the text class build on both arms), ``_l`` ones method-local.
 
