@@ -12580,9 +12580,11 @@ importlib class >> pythonClassCensus [
 
 	The three source counts OVERLAP and do not sum to #total: a class typically
 	appears in more than one, and the closure can reach classes named by none of
-	them directly."
+	them directly.  Each counts only classes, as ``pythonClasses'' does: a C
+	extension's type the registries name as a base is not one."
 
-	| out reg mi seen |
+	| out reg mi seen classCount |
+	classCount := [:set | (set select: [:c | c isKindOf: Behavior]) size].
 	out := IdentityKeyValueDictionary new.
 	reg := self ___subclassRegistry___.
 	mi := self ___miRegistry___.
@@ -12590,12 +12592,12 @@ importlib class >> pythonClassCensus [
 	reg keysAndValuesDo: [:base :subs |
 		seen add: base.
 		subs do: [:s | seen add: s]].
-	out at: #fromSubclassRegistry put: seen size.
+	out at: #fromSubclassRegistry put: (classCount value: seen).
 	seen := IdentitySet new.
 	mi keysAndValuesDo: [:sub :entry |
 		seen add: sub.
 		self ___addMiEntry___: entry to: seen].
-	out at: #fromMiRegistry put: seen size.
+	out at: #fromMiRegistry put: (classCount value: seen).
 	seen := IdentitySet new.
 	self ___committedCanonicalClassesDo: [:each | seen add: each].
 	out at: #fromCanonicalClasses put: seen size.
@@ -12644,10 +12646,18 @@ importlib class >> pythonClasses [
 	the Smalltalk-defined Python bases a user class was rooted at (``class
 	MyInt(int)'' roots at AbstractPyInt).  Filtering to ``has a Python module''
 	would shrink the answer, which is the opposite of what an honest coverage
-	count needs.  Use ``pythonClassCensus'' for the per-source breakdown."
+	count needs.  Use ``pythonClassCensus'' for the per-source breakdown.
 
-	| out todo reg mi |
+	The one thing left out is what is not a CLASS, because every consumer sends
+	its members class messages.  A C extension's type is a ShimForeignObject, an
+	instance: ``class S(wheel.Box)'' registers it as S's base, and it answered
+	here until ``name'' failed on it.  It is still walked, so S is answered; it
+	is just not counted, as ___committedCanonicalClassesDo: skips an instance a
+	class decorator bound."
+
+	| out seen todo reg mi |
 	out := IdentitySet new.
+	seen := IdentitySet new.
 	todo := OrderedCollection new.
 	reg := self ___subclassRegistry___.
 	mi := self ___miRegistry___.
@@ -12660,8 +12670,9 @@ importlib class >> pythonClasses [
 	self ___committedCanonicalClassesDo: [:each | todo add: each].
 	[todo isEmpty] whileFalse: [ | c |
 		c := todo removeLast.
-		(c notNil and: [(out includes: c) not]) ifTrue: [
-			out add: c.
+		(c notNil and: [(seen includes: c) not]) ifTrue: [
+			seen add: c.
+			(c isKindOf: Behavior) ifTrue: [out add: c].
 			(reg at: c otherwise: nil) ifNotNil: [:subs | subs do: [:s | todo add: s]].
 			(mi at: c otherwise: nil) ifNotNil: [:entry |
 				self ___addMiEntry___: entry to: todo]]].
