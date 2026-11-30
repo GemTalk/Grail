@@ -75,36 +75,25 @@ PyMethodIRBuilder class >> supportedOnThisPlatform [
 ]
 
 { #category : 'generation' }
-PyMethodIRBuilder >> ___compileClassHelper___: aSelector source: aStringOrBuilder on: aClass [
+PyMethodIRBuilder >> ___compileClassHelper___: aSelector source: aBuilder on: aClass [
 	"File one class-statement helper onto aClass, env 1, and prove it landed.
 
-	The helper is either the class emit's TEXT, compiled here, or -- since P3.2
-	-- a PyMethodIRBuilder holding the same build as IR
-	(ClassDefAst >> ___irBuildClassHelper___:...), generated for aClass.  Both
-	land under the same category.
+	The helper is a PyMethodIRBuilder holding the class build as IR
+	(ClassDefAst >> ___irBuildClassHelper___:...), generated for aClass.
+	(Until plan P3.7c it could also be the class emit's TEXT, compiled here.)
 
-	A compile failure has to RAISE rather than answer: the seam's handler turns
-	it into a fallback to the whole method's text, and the alternative is a
-	method whose class statement sends a selector nothing implements."
+	A failure has to RAISE rather than answer: the seam's handler turns it into
+	a fallback to the whole method's text, and the alternative is a method
+	whose class statement sends a selector nothing implements."
 
-	aStringOrBuilder isString
-		ifTrue: [
-			importlib ___irCensusOn___ ifTrue: [
-				importlib ___irCensusText: aStringOrBuilder kind: 'classHelper'].
-			[aClass compileMethod: aStringOrBuilder
-				dictionaries: importlib ___grailCompileSymbolList___
-				category: 'Grail-IR Class Helpers'
-				environmentId: 1]
-				on: CompileWarning do: [:ex | ex resume]]
-		ifFalse: [
-			"___irRegenerateOn___: generates the finished tree for aClass and
-			installs it under the helper's selector; the build names no class
-			but the one it is generated for, so one tree serves every class a
-			shared build installs it on."
-			aStringOrBuilder ___irRegenerateOn___: aClass.
-			[aClass addCategory: 'Grail-IR Class Helpers' environmentId: 1]
-				on: Error do: [:ex | ex return: nil].
-			aClass moveMethod: aSelector toCategory: 'Grail-IR Class Helpers' environmentId: 1].
+	"___irRegenerateOn___: generates the finished tree for aClass and installs
+	it under the helper's selector; the build names no class but the one it
+	is generated for, so one tree serves every class a shared build installs
+	it on."
+	aBuilder ___irRegenerateOn___: aClass.
+	[aClass addCategory: 'Grail-IR Class Helpers' environmentId: 1]
+		on: Error do: [:ex | ex return: nil].
+	aClass moveMethod: aSelector toCategory: 'Grail-IR Class Helpers' environmentId: 1.
 	(aClass includesSelector: aSelector environmentId: 1) ifFalse: [
 		Error signal: 'IR class helper did not compile: ' , aSelector asString].
 	^ self
@@ -231,37 +220,21 @@ PyMethodIRBuilder >> ___irGenerateFor___: aClass as: aSelector [
 
 { #category : 'generation' }
 PyMethodIRBuilder >> ___irGenerateHelper___: anEntry for: aClass [
-	"The class-statement helper anEntry ({ selector. text or builder.
+	"The class-statement helper anEntry ({ selector. builder.
 	alsoOnTheMetaclass }, see classHelpers) as a method of aClass, installed
 	NOWHERE -- for a copy of this method onto a class that cannot reach the
-	helper (___irWithHelpersReachableFrom___:do:).  Generated from its IR when
-	the helper was built through IR (P3.2), so a helper's own class statements
-	are handled the same way, recursively; compiled from its text otherwise,
-	against the symbol list a runtime compile uses, as UnboundMethod's text
-	route compiled the whole method.  A failure raises: the consumer then
-	keeps its old route."
+	helper (___irWithHelpersReachableFrom___:do:).  Generated from its IR, so a
+	helper's own class statements are handled the same way, recursively.  A
+	failure raises: the consumer then keeps its old route."
 
-	| src compiled |
-	src := anEntry at: 2.
-	src isString ifFalse: [^ src ___irGenerateFor___: aClass].
-	importlib ___irCensusOn___ ifTrue: [
-		importlib ___irCensusText: src kind: 'classHelper'].
-	compiled := [aClass _compileMethod: src
-			symbolList: (aClass @env1:___grailRuntimeCompileDictionaries___: nil)
-			environmentId: 1]
-		on: CompileWarning do: [:ex | ex resume].
-	"A compile FAILURE answers the error report rather than raising."
-	(compiled isKindOf: GsNMethod) ifFalse: [
-		Error signal: 'IR class helper did not compile for ' , aClass name asString , ': '
-			, (anEntry at: 1) asString].
-	^ compiled
+	^ (anEntry at: 2) ___irGenerateFor___: aClass
 
 ]
 
 { #category : 'generation' }
 PyMethodIRBuilder >> ___irNoteClassHelper___: aSelector source: aString [
-	"Take a class statement's compiled-text helper (cut 76) -- compiling it NOW
-	for an ordinary build, DEFERRING it for a shared one.
+	"Take a class statement's helper (cut 76), built through IR -- installing it
+	NOW for an ordinary build, DEFERRING it for a shared one.
 
 	A shared build (see deferInstVars) has no real class at emit time:
 	targetClass is importlib's stand-in, so compiling the helper there installs
@@ -273,8 +246,8 @@ PyMethodIRBuilder >> ___irNoteClassHelper___: aSelector source: aString [
 	refusal that had been standing in for this.
 
 	Deferring is sound for the same reason deferring an instVar offset is: the
-	helper's SOURCE is the class body's text, which does not mention the
-	enclosing class at all.  Only where it is installed depends on the class,
+	helper's build is the class body's, which does not mention the enclosing
+	class at all.  Only where it is installed depends on the class,
 	and ___irRegenerateOn___: knows that."
 
 	^ self ___irNoteClassHelper___: aSelector source: aString classSide: false
@@ -288,9 +261,8 @@ PyMethodIRBuilder >> ___irNoteClassHelper___: aSelector source: aString classSid
 	(ClassDefAst >> ___irRunsWithClassReceiver___, #1424) -- where its send
 	will look for it.
 
-	aString may instead be the PyMethodIRBuilder of a helper built through IR
-	(P3.2); every path below treats the two alike, and
-	___compileClassHelper___:source:on: tells them apart."
+	aString is the PyMethodIRBuilder of the helper, built through IR (P3.2);
+	until plan P3.7c it could also be a compiled-text helper's source."
 
 	"Every helper is RECORDED, whichever way it is installed: a regeneration
 	onto another class (___irGenerateFor___:) has to find the class statement's
@@ -975,8 +947,8 @@ PyMethodIRBuilder >> classBuildEmitter: aClassBuildIREmitter [
 
 { #category : 'accessing' }
 PyMethodIRBuilder >> classHelpers [
-	"Every class-statement helper this build noted, as { selector. text
-	source. alsoOnTheMetaclass } -- installed now for an ordinary build,
+	"Every class-statement helper this build noted, as { selector. helper
+	builder. alsoOnTheMetaclass } -- installed now for an ordinary build,
 	deferred for a shared one, and recorded either way (see
 	___irNoteClassHelper___:source:classSide:)."
 
@@ -1833,7 +1805,7 @@ PyMethodIRBuilder >> sourceString: aString fileName: pathString line: anInt [
 { #category : 'accessing' }
 PyMethodIRBuilder >> targetClass [
 	"The class this method is being built onto.  A method-local class statement
-	(cut 76) compiles its text helper onto the SAME class, so that Smalltalk
+	(cut 76) installs its helper onto the SAME class, so that Smalltalk
 	``self'' means inside the helper what it means in this method."
 
 	^ targetClass
