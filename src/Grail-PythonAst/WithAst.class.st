@@ -94,16 +94,9 @@ WithAst >> ___emitIRExitTraceback___: exLeaf on: aBuilder [
 	third argument.  ``pos: nil'' as every IR catching-frame push passes: the
 	walk derives the line from the captured ips."
 
-	| func pyCode |
-	func := CallAst functionBeingCompiled.
-	pyCode := func isNil
-		ifTrue: [aBuilder nilLit]
-		ifFalse: [aBuilder
-			send: #'name:filename:firstlineno:' to: (aBuilder globalNamed: #PyCode)
-			with: { aBuilder obj: func name asString.
-				aBuilder obj: (CallAst sourcePath ifNil: ['<grail>']).
-				aBuilder obj: func beginLine }
-			env: 0].
+	| pyCode |
+	"The function's frame, ``<module>'' at module scope (P4.3b), else none."
+	pyCode := (self ___emitIRCatchingCodeOn___: aBuilder) ifNil: [aBuilder nilLit].
 	^ aBuilder
 		send: #'___withExitTraceback___:code:pos:' to: (aBuilder globalNamed: #BaseException)
 		with: { self ___emitIRPayloadOf___: exLeaf on: aBuilder. pyCode. aBuilder nilLit }
