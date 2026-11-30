@@ -11,13 +11,14 @@ module can mix methods.
 IR HELPERS AND TEXT HELPERS (P4.2).  A statement the IR path can build at
 module scope -- an expression, a plain, augmented or annotated assignment, an
 import (a star import too), a del, an if / for / while over such statements,
-pass, raise, assert, global, and (P4.3a) a def or async def, top level or in
-an if or a loop (irRefusalOf:) -- is built through IR, and a run of them is an IR
+pass, raise, assert, global, (P4.3a) a def or async def, top level or in an
+if or a loop, and (P4.3b) a try or a with over such statements
+(irRefusalOf:) -- is built through IR, and a run of them is an IR
 helper: its statements' own IR emitters (___emitIRStatementOn___:) on one
 PyMethodIRBuilder, with the module source of the run attached as its Python,
 exactly as a def's IR method is built.  Every other statement -- a class, a
-try, a with, a statement holding a lambda or a comprehension (P4.3b, P4.3c,
-P4.4) -- is text, and a run of those is a text helper, cut from the text
+statement holding a class, a lambda, a comprehension or a call that reads the
+calling scope (P4.3c, P4.4) -- is text, and a run of those is a text helper, cut from the text
 emit as in P4.1.  A run is ONE KIND: the two alternate in source order.
 
 A top-level def's STATEMENT is not its function: the function is the module
@@ -47,8 +48,11 @@ must happen once.  An IR group is built from the AST, and a split builds each
 half again: the statements it admits are the ones whose IR build registers
 nothing (no class, lambda or comprehension), which is what makes that safe.
 A def statement registers nothing either: a top-level def's records are sends
-made when the statement RUNS, and a def in an if or a loop builds its
-closure's IR again for each half.  An IR group whose build FAILS is written
+made when the statement RUNS, and a def in an if, a loop, a try or a with
+builds its closure's IR again for each half.  Nor does a try or a with
+(P4.3b): its handlers, except* clauses and context-manager blocks are blocks
+of the helper being built, and its try-site token is a Symbol named by path
+and line, the same for each build.  An IR group whose build FAILS is written
 as text then, at the end of the stream (___emitTextFrom:to:), and compiled as a text helper -- a counted
 fallback, and a raise in strict mode.  A method may therefore take its text
 from pieces of the stream that are not adjacent (sourceFor:chunks:).
@@ -162,8 +166,8 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	"___irRefusalBelow___:'s step.  What keeps a module statement on text,
 	beyond its own predicate, is what P4.3 and P4.4 own:
 
-	  * a nested statement of another kind -- a def or class in an ``if'', a
-	    try, a with (``nested:<Kind>'');
+	  * a nested statement of a kind not built here -- a class in an ``if'',
+	    a ``try'' or a ``with'', or a ``match'' (``nested:<Kind>'');
 	  * a lambda or a comprehension, each a scope -- a frame and a code object
 	    -- of its own (``lambda'', ``comprehension'');
 	  * the statements the parser synthesises for a PEP 695 class or def
@@ -337,12 +341,14 @@ ModuleBodySeam class >> irRefusalOf: aStatement [
 
 { #category : 'eligibility' }
 ModuleBodySeam class >> irStatementClasses [
-	"The statement kinds built through IR at module scope: P4.2's, and the
-	def statement (P4.3a), top level or in an if or a loop."
+	"The statement kinds built through IR at module scope: P4.2's, the def
+	statement (P4.3a), top level or in an if or a loop, and try -- except,
+	except*, else, finally -- and with (P4.3b).  ``async with'' is not one:
+	at module scope it is a SyntaxError, as in CPython (ModuleAst)."
 
 	^ { AnnAssignAst. AssertAst. AssignAst. AsyncFunctionDefAst. AugAssignAst.
 		DeleteAst. ExprAst. ForAst. FunctionDefAst. GlobalAst. IfAst. ImportAst.
-		ImportFromAst. PassAst. RaiseAst. WhileAst }
+		ImportFromAst. PassAst. RaiseAst. TryAst. WhileAst. WithAst }
 
 ]
 
