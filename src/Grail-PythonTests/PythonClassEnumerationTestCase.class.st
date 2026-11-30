@@ -48,6 +48,30 @@ PythonClassEnumerationTestCase >> test_a_class_statement_that_binds_an_instance_
 ]
 
 { #category : 'Grail-Tests-ClassEnumeration' }
+PythonClassEnumerationTestCase >> test_a_subclass_of_a_c_extension_type_is_enumerated_and_the_type_is_not [
+	"A class over a wheel's type registers that type as its base, and the type
+	is a ShimForeignObject, not a class.  The enumeration answered it, so every
+	test here that matched by ``name'' raised once
+	CPythonShimTestCase>>testSubclassingAWheelTypeWithoutBaseTypeIsRefused had
+	run in the same session.  The subclass is a class and is answered; the
+	type is not, and the census agrees."
+
+	| soPath census |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self eval: 'import _grail_demo
+class GrailEnumProbeOverWheel(_grail_demo.Box):
+    pass
+'.
+	self deny: (importlib pythonClasses anySatisfy: [:each | (each isKindOf: Behavior) not]).
+	self assert: (self enumeratedClassNamed: 'GrailEnumProbeOverWheel') notNil.
+	census := importlib pythonClassCensus.
+	self assert: (census at: #total) equals: importlib pythonClasses size.
+	self assert: (census at: #fromSubclassRegistry) <= (census at: #total)
+
+]
+
+{ #category : 'Grail-Tests-ClassEnumeration' }
 PythonClassEnumerationTestCase >> test_census_reports_every_source [
 	"The point of the census is an honest coverage trailer, so each source has
 	to be reportable on its own -- including whether the committed registry is

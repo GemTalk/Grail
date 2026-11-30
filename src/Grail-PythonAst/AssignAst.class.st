@@ -853,7 +853,7 @@ AssignAst >> printSmalltalkAttributeStoreOn: aStream target: tgt [
 	].
 	((tgt value isKindOf: NameAst)
 		and: [(CallAst isSelfReference: tgt value id)
-		and: [(tgt value ___boundInNestedFunction___: tgt value id) not]]) ifTrue: [
+		and: [(tgt value ___namesNoReceiver___: tgt value id) not]]) ifTrue: [
 		"A slot -- declared in __slots__, or inferred under GRAIL_INFERRED_SLOTS
 		-- is the accessor SEND ``self ___pyattr_x___: (v).'' (see AttributeAst's
 		load branch); the pair compiled on the class writes the slot's position
@@ -1120,7 +1120,7 @@ AssignAst >> printSmalltalkOn: aStream [
 			setter for ``x = self.p = v''."
 			((eachTgt value isKindOf: NameAst)
 				and: [(CallAst isSelfReference: eachTgt value id)
-					and: [(eachTgt value ___boundInNestedFunction___: eachTgt value id) not]])
+					and: [(eachTgt value ___namesNoReceiver___: eachTgt value id) not]])
 				ifTrue: [
 					"A slot (declared __slots__, or inferred under
 					GRAIL_INFERRED_SLOTS): the accessor send; else the instance's

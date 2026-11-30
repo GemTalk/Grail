@@ -372,7 +372,10 @@ ClassDefAst >> ___classBodyBindsHashConditionally___ [
 ClassDefAst >> ___classBodyCanBindDynamically___ [
 	"True when this class body can bind a name that NO statement in it names --
 	that is, when it calls locals() or vars(), whose answer is a live
-	ClassBodyLocals that ``locals()['x'] = 43'' writes through.
+	ClassBodyLocals that ``locals()['x'] = 43'' writes through, or a bare
+	eval() or exec() directly in the body, which runs with that same mapping as
+	its locals (CallAst >> ___classBodyEvalExecCall___, #2341), so
+	``exec('c = 3')'' followed by ``d = c + 1'' reads 3.
 
 	It is what CallAst classBodyDynamicLocals carries, and through that what
 	decides whether a class-body name read pays for a runtime probe of the
@@ -380,17 +383,31 @@ ClassDefAst >> ___classBodyCanBindDynamically___ [
 	static resolution is exact for a body whose bindings are all statements, so
 	the probe would be pure cost everywhere else.
 
-	The evidence is the scope's MENTION set rather than a walk for the call, so
-	it over-approximates: a nested method's own locals() call is accumulated
-	outward into the class body's reads and trips this too.  That direction is
-	deliberate.  Over-triggering costs one nil probe per class-body read and
-	changes no answer; under-triggering would silently lose a binding."
+	The evidence for locals() and vars() is the scope's MENTION set rather than
+	a walk for the call, so it over-approximates: a nested method's own
+	locals() call is accumulated outward into the class body's reads and trips
+	this too.  That direction is deliberate.  Over-triggering costs one nil
+	probe per class-body read and changes no answer; under-triggering would
+	silently lose a binding.  eval and exec are far commoner in methods than
+	locals() is, so for them the mention only gates a walk for a bare call
+	whose scope is this body."
 
 	| reads |
 	body ifNil: [^ false].
 	reads := body reads.
 	reads ifNil: [^ false].
-	^ (reads includes: #'locals') or: [reads includes: #'vars']
+	((reads includes: #'locals') or: [reads includes: #'vars']) ifTrue: [^ true].
+	((reads includes: #'eval') or: [reads includes: #'exec']) ifFalse: [^ false].
+	body ___descendantsDo___: [:n |
+		((n isKindOf: CallAst)
+			and: [(n function isKindOf: NameAst)
+			and: [(#(#'eval' #'exec') includes: n function id asSymbol)
+			and: [n arguments size = 1
+			and: [n keywords isEmpty
+			and: [n ___frameScope___ == self
+			and: [n ___enclosingComprehensionTargetNames___ isEmpty]]]]]])
+				ifTrue: [^ true]].
+	^ false
 
 ]
 
@@ -848,7 +865,11 @@ ClassDefAst >> ___classBodyOrderedRuntimeStatements___ [
 	    test_listcomps' test_explicit_global once already)
 	  * an assignment through a SUBSCRIPT (``locals()['x'] = 43; y = x'', and
 	    ``d = {}; d['a'] = 1; k = d['a']'' -- both statements Grail dropped
-	    entirely, leaving the write undone and no error anywhere)
+	    entirely, leaving the write undone and no error anywhere), and every
+	    other assignment the attribute pairs cannot express: through an
+	    attribute, a chain with a target that is not a name, a starred or
+	    mixed unpack, an augmented store through an attribute or subscript
+	    (___isClassBodyRuntimeStatement___:, #2304, #2340)
 	  * ``del x'', which unbinds a name a later attribute may read
 	  * an assignment to a name the body declared ``nonlocal''.  It writes the
 	    ENCLOSING function's binding, and a later attribute may read it:
@@ -880,27 +901,27 @@ ClassDefAst >> ___classBodyOrderedRuntimeStatements___ [
 	  * ``f.attr = value'' on a sibling def (___methodAttributeAssigns___),
 	    which a later statement reads back off the function: ``f.mark = 1;
 	    seen = f.mark'' raised AttributeError while the store waited for the
-	    body to finish (emitMethodAttributeAssign:on:).
+	    body to finish (emitMethodAttributeAssign:on:).  It is a runtime
+	    statement like any other attribute store; only its emit differs.
+	  * ``Inner.x = 1'' on a nested class.  That one ran in a pass of its own
+	    after the body, once the nested classes it mutates were built, so a
+	    later ``seen = Inner.x'' read nothing.  A nested class is built at its
+	    own position now (___isClassBodyNamespaceBinding___:), so the store
+	    joins the others.
 
 	CPython executes a class body top to bottom, once, so source order is not a
-	refinement here but the algorithm.  The remaining pass that does NOT join
-	this one is ___isClassBodyAttributeAssign___:, which requires an ATTRIBUTE
-	target (``Inner.x = 1'') and must keep running after the nested classes it
-	mutates are built."
+	refinement here but the algorithm."
 
-	| result methodAttributeAssigns |
+	| result |
 	result := OrderedCollection new.
 	body ifNil: [^ result].
-	methodAttributeAssigns := self ___methodAttributeAssigns___.
 	body body doWithIndex: [:stmt :pos |
 		((self ___classBodyGlobalTargetNames___: stmt) isEmpty not
 			or: [(self ___classBodyNonlocalTargetNames___: stmt) isEmpty not
-			or: [(self ___isClassBodySubscriptAssign___: stmt)
 			or: [(self ___isClassBodyDeleteStatement___: stmt)
 			or: [(stmt isKindOf: IfAst)
 			or: [(self ___isClassBodyNamespaceBinding___: stmt)
-			or: [(self ___isClassBodyRuntimeStatement___: stmt)
-			or: [methodAttributeAssigns includesIdentical: stmt]]]]]]])
+			or: [self ___isClassBodyRuntimeStatement___: stmt]]]]])
 				ifTrue: [result add: pos -> stmt]].
 	^ result
 
@@ -2256,9 +2277,22 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 		(self ___enclosingScopeIdentifierFor___: c asSymbol) = bindName])
 			ifFalse: [hb tempNamed: bindName asSymbol].
 	carriedNames doWithIndex: [:c :i |
+		| ident |
 		hb tempNamed: ('___irCell_' , i printString , '___') asSymbol.
 		hb tempNamed: ('___irSetter_' , i printString , '___') asSymbol.
-		hb tempNamed: (self ___enclosingScopeIdentifierFor___: c asSymbol) asSymbol].
+		ident := self ___enclosingScopeIdentifierFor___: c asSymbol.
+		hb tempNamed: ident asSymbol.
+		"A capture spelled like a Smalltalk pseudo-variable is the enclosing
+		def's transport temp (``_super''), which a def's own builder registers
+		under the PYTHON name (FunctionDefAst >> ___irLeafNameFor___:), so a
+		read of ``super'' in a lambda or comprehension finds its leaf; the
+		helper registers it under both (plan P3.7b: ``class super:'' in a def,
+		read by its method-local class's body).  Not ``self'', ``nil'',
+		``true'' or ``false'', which the class build emitter's ``var:'' reads
+		as the receiver and the literals."
+		(ident ~= c asString
+			and: [(#(#'self' #'nil' #'true' #'false') includes: c asSymbol) not])
+				ifTrue: [hb localNamed: c asSymbol sharing: ident asSymbol]].
 	self ___classBodyHelperTemps___ do: [:t | hb tempNamed: t asString asSymbol].
 	preNodes doWithIndex: [:n :k | hb tempNamed: ('___irPre_' , k printString , '___') asSymbol].
 	"The capture prologue, as the text helper's: the cell, the setter, and the
@@ -2506,7 +2540,7 @@ ClassDefAst >> ___irClassBodyRuntimeReason___: aStmt bound: boundNames [
 	___emitIRClassBodyRuntimeStoreOf___:from:on:).
 
 	Admitted inside it: expression statements, assignments (one target: a
-	name, an attribute, a subscript or a nest of them; or a chain of names),
+	name, an attribute, a subscript or a nest of them; or a chain of them),
 	augmented assignments, ``del'', ``if'', ``for'', ``while'', ``try'' (and
 	``except*''), ``with'', ``raise'', ``assert'', ``match'', imports,
 	``pass'', ``break'' and ``continue'', an annotation of a name, an
@@ -2516,9 +2550,8 @@ ClassDefAst >> ___irClassBodyRuntimeReason___: aStmt bound: boundNames [
 	___emitIRClassBodyRuntimeDefOn___:, ClassDefAst >>
 	___emitIRClassBodyRuntimeClassOn___:), judged as that one is and not
 	walked into.  Every expression in it is admitted as a class-body value is
-	(___irClassBodyValueReason___:bound:).  Refused, each under its own row: a
-	chain with a target that is not a name, an async statement, and the
-	scope declarations."
+	(___irClassBodyValueReason___:bound:).  Refused, each under its own row: an
+	async statement and the scope declarations."
 
 	^ self ___irClassBodyRuntimeReasonIn___: aStmt bound: boundNames
 
@@ -2569,11 +2602,11 @@ ClassDefAst >> ___irClassBodyRuntimeStatementShapeReason___: aStmt [
 
 	(((aStmt isKindOf: AsyncForAst) or: [aStmt isKindOf: AsyncWithAst]))
 		ifTrue: [^ 'runtime:async'].
-	"A chain of names stores each through the definitional store
-	(AssignAst >> ___emitIRChainOn___:, plan P3.7)."
-	(aStmt isKindOf: AssignAst) ifTrue: [
-		^ (aStmt targets size = 1 or: [aStmt targets allSatisfy: [:t | t isKindOf: NameAst]])
-			ifTrue: [nil] ifFalse: ['runtime:chain']].
+	"A chain stores each target from one evaluation (AssignAst >>
+	___emitIRChainOn___:): a name through the definitional store (plan P3.7),
+	an attribute, a subscript or an unpack through its own store, as in a def
+	(#2340)."
+	(aStmt isKindOf: AssignAst) ifTrue: [^ nil].
 	"An annotated name stores its value through the definitional store and
 	records that it ran, through the class build emitter (AnnAssignAst >>
 	___emitIRStatementOn___:, plan P3.7)."
@@ -2653,15 +2686,6 @@ ClassDefAst >> ___irClassBodyValueDefReason___: aDef bound: boundNames [
 
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames [
-	"___irClassBodyValueReason___:bound:classCell: for a value that is not an
-	attribute's: an annotation, a default, a decorator."
-
-	^ self ___irClassBodyValueReason___: anExpr bound: boundNames classCell: false
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames classCell: readsClassCell [
 	"Why the class-body VALUE expression anExpr -- an attribute's value, a
 	method's default -- keeps the class on the TEXT helper, as the tail of a
 	census row, or nil when the IR backend builds it (plan P3.3).
@@ -2682,24 +2706,33 @@ ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames classCell:
 	    skips the class namespace there -- except in a comprehension's first
 	    iterable, which is evaluated in the class body and is a class-body
 	    read on both paths;
-	  * NOT a walrus (it binds INTO the class namespace), a yield or an
-	    await, or an f-string;
-	  * NOT ``__class__'', ``__classdict__'' or ``super'', whose class-body
-	    reads have branches of their own -- except, when readsClassCell is
-	    true (an attribute's value), a read of ``__class__'' outside a lambda
-	    or generator expression, which both helpers write through NameAst >>
-	    ___emitClassBodyClassCellWith___: (P3.3c), and a read of ``__class__''
-	    or ``__classdict__'' INSIDE one, the class's own cell, which both
-	    write through NameAst >> ___emitClassBodyOwnCellWith___: (P3.5) --
-	    nor a call of ``dir'', ``globals'', ``eval'' or ``exec'', which the
-	    text rewrites for the class body;
-	  * ``locals()'' and zero-argument ``vars()'' in the class body itself
-	    (plan P3.6), which both helpers write through CallAst >>
-	    ___emitClassBodyLocalsWith___:, while every class-body name read
-	    asks the class first for a name a write through it bound (NameAst >>
-	    ___emitClassBodyDynamicReadWith___:) -- but NOT inside a lambda or a
-	    comprehension of the body, whose own scope the text does not answer
-	    there; ``vars(obj)'' is the ordinary builtin call;
+	  * NOT a walrus that binds INTO the class namespace (``x = (y := 1)'',
+	    which the whole def refuses first, as classDef:walrus), an await, or
+	    an f-string; but a walrus or a ``yield'' whose scope is a LAMBDA of
+	    the body (plan P3.7b): it binds, or suspends, the lambda's own frame,
+	    which the lambda's IR emitter builds as it does in a def;
+	  * ``__class__'', ``__classdict__'' and ``super'' (plan P3.7b), whose
+	    reads have branches of their own, which NameAst >> ___emitIRValueOn___:
+	    asks in the text's order: ``__class__'' in the body is the enclosing
+	    class's cell or a NameError (___emitClassBodyClassCellWith___:, P3.3c),
+	    and in a lambda or generator expression the class's own cell, as is
+	    ``__classdict__'' (___emitClassBodyOwnCellWith___:, P3.5); a
+	    zero-argument ``super()'' in a lambda is the class's own super proxy
+	    (CallAst >> ___emitClassBodyLambdaSuperProxyWith___:lambda:, #2342),
+	    and ``super'' as a value the builtin's read, or an enclosing def's own
+	    ``super'' (a capture the helper carries under both its names,
+	    ___irBuildClassHelper___:carrying:pre:on:nested:);
+	  * every frame call (plan P3.7b): in a lambda, the lambda's own frame
+	    (#2326); a bare ``eval'' or ``exec'' in the body or a comprehension of
+	    it (#2341); ``locals()'' and zero-argument ``vars()'' in the body
+	    itself (P3.6), which both helpers write through CallAst >>
+	    ___emitClassBodyLocalsWith___: while every class-body name read asks
+	    the class first for a name a write through it bound (NameAst >>
+	    ___emitClassBodyDynamicReadWith___:); ``dir()'' in the body, over that
+	    same namespace; ``locals()'', ``vars()'' or ``dir()'' in a
+	    comprehension of the body, the comprehension's own targets (CallAst >>
+	    ___emitIRScopeNamespaceOn___:); ``globals()'', the module's live view;
+	    and the forms with arguments, ordinary calls;
 	  * a call of a name the class body binds: a sibling def is called as an
 	    UnboundMethod of the class under construction, by the text and by the
 	    IR backend alike (CallAst >> ___readsAsClassBodySiblingCall___, plan
@@ -2718,6 +2751,11 @@ ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames classCell:
 		reason isNil ifTrue: [
 			((n isKindOf: ExpressionAst)
 				and: [(allowed anySatisfy: [:c | n isKindOf: c]) not]) ifTrue: [
+					"A walrus or a yield in a LAMBDA of the body is the lambda's
+					own (plan P3.7b); one whose scope is the class body is not."
+					(((n isKindOf: NamedExprAst) or: [(n isKindOf: YieldAst)
+							or: [n isKindOf: YieldFromAst]])
+						and: [n ___frameScope___ isKindOf: LambdaAst]) ifFalse: [
 					reason := (n isKindOf: NamedExprAst)
 						ifTrue: [#walrus]
 						ifFalse: [((n isKindOf: YieldAst) or: [(n isKindOf: YieldFromAst)
@@ -2725,26 +2763,7 @@ ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames classCell:
 							ifTrue: [#yield]
 							ifFalse: [((n isKindOf: JoinedStrAst) or: [n isKindOf: TemplateStrAst])
 								ifTrue: [#fstring]
-								ifFalse: [#valueShape]]]].
-			(reason isNil and: [n isKindOf: NameAst]) ifTrue: [
-				((#(#'__class__' #'__classdict__' #'super') includes: n id asSymbol)
-					and: [(readsClassCell
-						and: [(n id asSymbol == #'__class__'
-							and: [n ___inFunctionScopeOfClassBody___ not
-							and: [(n ___declaredInEnclosingFunction___: #'__class__') not]])
-						or: [n id asSymbol ~~ #'super'
-							and: [n ___inFunctionScopeOfClassBody___
-							and: [(n ___declaredInEnclosingFunction___: n id asSymbol) not
-							and: [(n ___boundInNestedFunction___: n id asSymbol) not]]]]]) not])
-						ifTrue: [reason := #classCell]].
-			(reason isNil and: [(n isKindOf: CallAst) and: [n function isKindOf: NameAst]]) ifTrue: [
-				(#(#'dir' #'globals' #'eval' #'exec') includes: n function id asSymbol)
-					ifTrue: [reason := #frameCall].
-				((#(#'locals' #'vars') includes: n function id asSymbol)
-					and: [n arguments isEmpty
-					and: [n keywords isEmpty
-					and: [n function ___inNestedScopeWithinClassBody___]]])
-						ifTrue: [reason := #frameCall]]]].
+								ifFalse: [#valueShape]]]]]]].
 	^ reason
 
 ]
@@ -2927,7 +2946,7 @@ ClassDefAst >> ___irClassHelperBodyReason___ [
 							ordinary class-body value: the walk reads the
 							declaration statically (renamedNamePairs,
 							transientValueAst) through either emitter (plan P3.7)."
-							(self ___irClassBodyValueReason___: s value bound: bound classCell: true)
+							(self ___irClassBodyValueReason___: s value bound: bound)
 								ifNotNil: [:r | ^ ('irHelper:assign:' , r) asSymbol]]]]]].
 	^ nil
 
@@ -2976,16 +2995,15 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 	its effect that the IR backend builds; otherwise the census row that keeps
 	the class on the text helper.
 
-	The walk emits a runtime statement in one of four ways, each through the
+	The walk emits a runtime statement in one of three ways, each through the
 	emitter: a class-body ``if'' (emitClassBodyIf:on:), a ``f.attr = v'' on a
-	sibling def (emitMethodAttributeAssign:on:), a store through an attribute
-	of a nested class, after the body (___isClassBodyAttributeAssign___:),
-	and every other one through the statement's own emitter
-	(ClassBuildIREmitter >> statementNode:), under the class-body runtime
-	class when it can bind a name.  What it does not emit at all -- an
-	attribute store on anything else, an augmented store through an attribute
-	or subscript -- is dropped on every path, and stays text so the IR helper
-	does not start dropping it too."
+	sibling def (emitMethodAttributeAssign:on:), and every other one through
+	the statement's own emitter (ClassBuildIREmitter >> statementNode:), under
+	the class-body runtime class when it can bind a name.  That covers every
+	assignment the attribute pairs cannot express -- through an attribute or
+	a subscript, a mixed chain, a starred or mixed unpack, an augmented store
+	through an attribute or subscript (#2304, #2340) -- which the walk used
+	to drop, and which stayed text then so the IR helper did not drop it too."
 
 	| reason |
 	((aStmt isKindOf: FunctionDefAst) or: [aStmt isKindOf: ClassDefAst]) ifTrue: [^ nil].
@@ -3051,10 +3069,8 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 		(self ___irClassBodyValueReason___: aStmt value bound: boundNames)
 			ifNotNil: [:r | ^ ('irHelper:expression:' , r) asSymbol].
 		^ #runtime].
-	((self ___isClassBodySubscriptAssign___: aStmt)
-		or: [(self ___isClassBodyAttributeAssign___: aStmt)
-		or: [(self ___isClassBodyDeleteStatement___: aStmt)
-		or: [self ___isClassBodyRuntimeStatement___: aStmt]]]) ifTrue: [
+	((self ___isClassBodyDeleteStatement___: aStmt)
+		or: [self ___isClassBodyRuntimeStatement___: aStmt]) ifTrue: [
 			reason := self ___irClassBodyRuntimeReason___: aStmt bound: boundNames.
 			reason isNil ifTrue: [^ #runtime].
 			^ ((aStmt isKindOf: AnnAssignAst)
@@ -3064,16 +3080,11 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 					ifFalse: ['irHelper:controlFlow:' , reason]]) asSymbol].
 	"A plain unpack, ``a, b = v'' (plan P3.7): its attribute pairs are the
 	synthetic ``v[i]'' subscripts AssignAst >> classBodyAttributePairs makes,
-	class-body values like any other.  A starred, attribute or subscript leaf,
-	or a chain with a target that is not a name, is dropped on every path
-	and stays text so the IR helper does not drop it too."
-	((aStmt isKindOf: AssignAst)
-		and: [aStmt targets size = 1
-		and: [((aStmt targets first isKindOf: TupleAst) or: [aStmt targets first isKindOf: ListAst])
-		and: [aStmt ___unpacksToNamesOnly___: aStmt targets first]]]) ifTrue: [
-			reason := self ___irClassBodyValueReason___: aStmt value bound: boundNames.
-			^ reason isNil ifTrue: [nil] ifFalse: [('irHelper:assign:' , reason) asSymbol]].
-	(aStmt isKindOf: AssignAst) ifTrue: [^ #'irHelper:assignTarget'].
+	class-body values like any other.  Every other assignment is a runtime
+	statement, above."
+	(aStmt isKindOf: AssignAst) ifTrue: [
+		reason := self ___irClassBodyValueReason___: aStmt value bound: boundNames.
+		^ reason isNil ifTrue: [nil] ifFalse: [('irHelper:assign:' , reason) asSymbol]].
 	"A ``del'' of a name the body binds with a def or a nested class: the walk
 	emits nothing for it on either path (___isClassBodyDeleteStatement___:,
 	the Flask NullSession decision), so the IR helper builds it as the same
@@ -3154,18 +3165,23 @@ ClassDefAst >> ___irClassHelperTextReason___: localNames [
 	loop, ``try'' or ``with'' (built as the ``if'' builds one), and a ``del''
 	of a def name, which the walk drops on both paths.
 
-	Still text (each a bug on every path or a step of its own): a store the
-	walk drops on every path (a chain with a subscript target, a starred
-	unpack, an attribute store, an augmented store through an attribute or
-	subscript); ``eval'' / ``exec'' / ``dir'' / ``globals'' in the body, and
-	``locals()'' / ``vars()'' inside a lambda or a comprehension of it; and the
-	value shapes P3.7b takes (a walrus or ``yield'' in a lambda, ``super'' as
-	a value).
-
 	P3.6 admits ``locals()'' and zero-argument ``vars()'' in the body itself:
 	both helpers write the call (CallAst >> ___emitClassBodyLocalsWith___:)
 	and, in a body that makes one, the probe every class-body read asks
 	first (NameAst >> ___emitClassBodyDynamicReadWith___:).
+
+	P3.7b admits the shapes that read a frame or a class cell
+	(___irClassBodyValueReason___:bound:): ``dir()'' and ``globals()'' in the
+	body, ``locals()'' / ``vars()'' / ``dir()'' in a comprehension of it, a
+	walrus or ``yield'' in a lambda of it, ``super'' as a value, and
+	``__class__'' / ``__classdict__'' wherever a class-body value can be --
+	an attribute, a default, a decorator, an annotation, a runtime
+	statement.
+
+	Still text: a store the walk drops on every path (a chain with a
+	subscript target, a starred unpack, an attribute store, an augmented
+	store through an attribute or subscript, #2304 / #2340), and the
+	builder's own refusals above.
 
 	The class's decorators, bases and keywords are not class-body expressions:
 	the caller evaluates them in the enclosing frame (___irHeaderNodes___), so
@@ -4127,30 +4143,6 @@ ClassDefAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 ]
 
 { #category : 'Grail-Class Compilation' }
-ClassDefAst >> ___isClassBodyAttributeAssign___: stmt [
-	"True for a class-body assignment ``<NestedClass>.attr = value'' -- a runtime
-	mutation of a NESTED CLASS that CPython performs at class-definition time and
-	Grail otherwise drops (test_property's PropertyUnreachableAttributeNoName does
-	``cls.foo = property()'').
-
-	Deliberately NARROW: only when the mutated object is a class defined in THIS
-	class body.  A method-name target (``acreate_user.alters_data = True'',
-	Django) is NOT a class-body value -- emitting it would resolve the method name
-	to nothing and NameError -- so it stays dropped, as before.  Restricted to a
-	single attribute target for the same reason (a plain, resolvable statement)."
-
-	| tgt |
-	(stmt isKindOf: AssignAst) ifFalse: [^ false].
-	stmt targets size = 1 ifFalse: [^ false].
-	tgt := stmt targets first.
-	(tgt isKindOf: AttributeAst) ifFalse: [^ false].
-	(tgt value isKindOf: NameAst) ifFalse: [^ false].
-	^ self body body anySatisfy: [:s |
-		(s isKindOf: ClassDefAst) and: [s name asString = tgt value id asString]]
-
-]
-
-{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isClassBodyDeleteStatement___: stmt [
 	"True for a class-body ``del'' this emit can honour.
 
@@ -4233,10 +4225,32 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 	ENCLOSING function's variable, not a class attribute, and has its own
 	enclosing-scope emit (___classBodyNonlocalTargetNames___:).  Without the
 	exclusion it would be emitted twice, once per pass, and the increment would
-	be applied to both the class and the outer binding."
-	((aStatement isKindOf: AugAssignAst)
-		and: [aStatement target isKindOf: NameAst]) ifTrue: [
-			^ (self ___classBodyNonlocalTargetNames___: aStatement) isEmpty].
+	be applied to both the class and the outer binding.
+
+	An augmented store through an ATTRIBUTE or a SUBSCRIPT -- ``ns.n += 1'',
+	``d['k'] += 1'' -- binds no class attribute, and CPython runs it all the
+	same: it was dropped whole, on every path (#2304, #2340)."
+	(aStatement isKindOf: AugAssignAst) ifTrue: [
+		^ (aStatement target isKindOf: NameAst) not
+			or: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
+	"An ASSIGNMENT the structural compile has no attribute pair for: any
+	target that is not a name or a plain unpack of names -- ``ns.a = 1'',
+	``d['k'] = 1'', ``a = d['k'] = 1'', ``x, *y = v'', ``u, ns.b = v''.  It
+	binds no class attribute the pairs can express, so the compile had
+	nothing to emit for it and dropped the statement whole, silently: the
+	attribute store never happened, nor did any name the statement binds
+	(#2304, #2340).  Emitted verbatim, like the statements below, so it
+	reaches AssignAst's own chain, unpack, attribute and subscript stores,
+	and a name it binds goes to the class's definitional store.
+
+	A single attribute target whose receiver is a def the body defined
+	earlier is one of these too; the walk stores it on the method
+	(emitMethodAttributeAssign:on:) rather than through its own emitter.  A
+	target the body declared ``nonlocal'' is excluded, as for the augmented
+	store above."
+	(aStatement isKindOf: AssignAst) ifTrue: [
+		^ aStatement classBodyAttributePairs isEmpty
+			and: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
 	"A bare EXPRESSION statement joins them for the same reason.  CPython
 	executes one at class-definition time -- it is how a class body calls
 	``vars().update({...})'' to define members computed at runtime (test_enum's
@@ -4274,22 +4288,6 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 		or: [(aStatement isKindOf: AssertAst)
 		or: [(aStatement isKindOf: MatchAst)
 		or: [aStatement isKindOf: TypeAliasAst]]]]]]]
-
-]
-
-{ #category : 'Grail-Class Compilation' }
-ClassDefAst >> ___isClassBodySubscriptAssign___: stmt [
-	"True for a class-body assignment whose target is a SUBSCRIPT --
-	``locals()['x'] = 43'', ``Period['month_0'] = i * 30''.
-
-	Not a bare name, so it yields no classBodyAttributePairs, so the structural
-	compile had nothing to emit and DROPPED the statement whole: even
-	``class C: d = {}; d['a'] = 1'' left d empty, and the failure was silent.
-	CPython runs it at class-definition time like any other body statement."
-
-	(stmt isKindOf: AssignAst) ifFalse: [^ false].
-	stmt targets size = 1 ifFalse: [^ false].
-	^ stmt targets first isKindOf: SubscriptAst
 
 ]
 
@@ -5220,9 +5218,12 @@ ClassDefAst >> emitClassBodyIfBranch: aSuite on: e [
 		assigned two lines up.  Emitted verbatim under the class-body runtime
 		class, exactly as a for / while / try / with in the same branch is, so
 		it reaches AssignAst's own unpacking emit and each name is stored where
-		NameAst reads it from."
+		NameAst reads it from.  Most of them are runtime statements, emitted
+		above; what is left here is the plain unpack of names, which at the top
+		of the body has attribute pairs instead."
 		((stmt isKindOf: AssignAst)
-			and: [(stmt targets allSatisfy: [:t | t isKindOf: NameAst]) not]) ifTrue: [
+			and: [(stmt targets allSatisfy: [:t | t isKindOf: NameAst]) not
+			and: [(self ___isClassBodyRuntimeStatement___: stmt) not]]) ifTrue: [
 			| savedRuntimeClass |
 			savedRuntimeClass := CallAst classBodyRuntimeClass.
 			CallAst classBodyRuntimeClass: self ___stVarName___.
@@ -5672,7 +5673,7 @@ ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName [
 ClassDefAst >> emitMethodAttributeAssign: anAssign on: e [
 	"``f.attr = value'' on a sibling DEF in the class body -- an attribute of the
 	FUNCTION, which CPython sets while the body runs.  Such statements were
-	dropped (see ___isClassBodyAttributeAssign___), so ``C.f.attr'' was
+	dropped, so ``C.f.attr'' was
 	missing.  pydantic marks its own initializer that way --
 	``__init__.__pydantic_base_init__ = True'' in BaseModel's body -- and,
 	finding no mark, took EVERY model for one with a custom __init__, so a
@@ -8567,22 +8568,6 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		through their OWN printSmalltalkOn:, so try/except/finally and loop
 		codegen is not re-derived here."
 		flushPendingBefore value: body body size + 1.
-		"A class-body statement whose target is an ATTRIBUTE or SUBSCRIPT
-		(``cls.foo = property()'', ``Inner.x = 1'') -- not a bare NAME, so it is
-		not a class attribute and was previously DROPPED.  CPython runs it at
-		class-definition time, mutating a nested class or other object; emit it as
-		a runtime statement here (after nested classes are built, so the target
-		name resolves).  test_propertys PropertyUnreachableAttributeNoName does
-		``cls.foo = property()`` at class-body level."
-		body body doWithIndex: [:stmt :pos |
-			(self ___isClassBodyAttributeAssign___: stmt) ifTrue: [
-				| bound |
-				bound := IdentitySet new.
-				firstBinding keysAndValuesDo: [:nm :p |
-					p < pos ifTrue: [bound add: nm]].
-				CallAst classBodyBoundNames: bound.
-				e statementNode: stmt.
-				e newline]].
 		"The nonlocal writes used to be a THIRD pass here, after every class
 		attribute was initialised.  They are now flushed at their own source
 		position by flushPendingBefore, with the global writes and the other

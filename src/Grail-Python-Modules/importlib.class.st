@@ -6720,9 +6720,7 @@ importlib class >> ___irNoBuilderCauseOf___: aMethod for: aClass [
 	path := path asString.
 	(GsFile existsOnServer: path) == true ifFalse: [
 		^ 'its source file ' , path , ' is gone'].
-	((self ___isTrackedModule___: modName)
-		and: [(self ___sourceHashNowOf___: modName)
-			~= (self ___canonicalModuleHashes___ at: modName otherwise: nil)]) ifTrue: [
+	(self ___sourceIsAsBuiltOf___: modName) ifFalse: [
 		^ 'its source file ' , path , ' has changed since the class was built'].
 	^ 'it could not be rebuilt from ' , path
 		, ' (the def there no longer matches it, or did not generate for '''
@@ -6928,9 +6926,7 @@ importlib class >> ___irRebuildBuilderFor___: aMethod [
 		path isNil ifTrue: [^ nil].
 		path := path asString.
 		(GsFile existsOnServer: path) == true ifFalse: [^ nil].
-		(self ___isTrackedModule___: modName) ifTrue: [
-			(self ___sourceHashNowOf___: modName) = (self ___canonicalModuleHashes___ at: modName otherwise: nil)
-				ifFalse: [^ nil]].
+		(self ___sourceIsAsBuiltOf___: modName) ifFalse: [^ nil].
 		"A rebuild of this def from this file that was refused once in this
 		session is refused again without parsing the module (P2.3b): see
 		___irRebuildRefusals___."
@@ -11342,6 +11338,26 @@ importlib class >> ___sourceHashNowOf___: aName [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___sourceIsAsBuiltOf___: aName [
+	"Whether aName's source on disk is the source its classes were built from:
+	true for a module whose staleness cannot be judged (___isTrackedModule___:),
+	else whether the file's hash now is the recorded one.
+
+	Every part is read in aName's own namespace.  A stdlib module's hash is in
+	the shared base even while an app is current, and the app's registry has
+	none: comparing the shared hash now against the app's record refused every
+	rebuild of a stdlib method from inside an app, so no app class could take
+	typing.Generic as a secondary base (#2371)."
+
+	(self ___grailNeedsNamespaceOf___: aName) ifTrue: [
+		^ self ___grailInNamespaceOf___: aName do: [self ___sourceIsAsBuiltOf___: aName]].
+	(self ___isTrackedModule___: aName) ifFalse: [^ true].
+	^ (self ___sourceHashNowOf___: aName)
+		= (self ___canonicalModuleHashes___ at: aName asString otherwise: nil)
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___sourceStringForPath___: pathString [
 	"The decoded source text of a .py file -- the read half of astForPath:,
 	split out so loadModuleFromPath: can hash the source before deciding
@@ -12563,9 +12579,11 @@ importlib class >> pythonClassCensus [
 
 	The three source counts OVERLAP and do not sum to #total: a class typically
 	appears in more than one, and the closure can reach classes named by none of
-	them directly."
+	them directly.  Each counts only classes, as ``pythonClasses'' does: a C
+	extension's type the registries name as a base is not one."
 
-	| out reg mi seen |
+	| out reg mi seen classCount |
+	classCount := [:set | (set select: [:c | c isKindOf: Behavior]) size].
 	out := IdentityKeyValueDictionary new.
 	reg := self ___subclassRegistry___.
 	mi := self ___miRegistry___.
@@ -12573,12 +12591,12 @@ importlib class >> pythonClassCensus [
 	reg keysAndValuesDo: [:base :subs |
 		seen add: base.
 		subs do: [:s | seen add: s]].
-	out at: #fromSubclassRegistry put: seen size.
+	out at: #fromSubclassRegistry put: (classCount value: seen).
 	seen := IdentitySet new.
 	mi keysAndValuesDo: [:sub :entry |
 		seen add: sub.
 		self ___addMiEntry___: entry to: seen].
-	out at: #fromMiRegistry put: seen size.
+	out at: #fromMiRegistry put: (classCount value: seen).
 	seen := IdentitySet new.
 	self ___committedCanonicalClassesDo: [:each | seen add: each].
 	out at: #fromCanonicalClasses put: seen size.
@@ -12627,10 +12645,18 @@ importlib class >> pythonClasses [
 	the Smalltalk-defined Python bases a user class was rooted at (``class
 	MyInt(int)'' roots at AbstractPyInt).  Filtering to ``has a Python module''
 	would shrink the answer, which is the opposite of what an honest coverage
-	count needs.  Use ``pythonClassCensus'' for the per-source breakdown."
+	count needs.  Use ``pythonClassCensus'' for the per-source breakdown.
 
-	| out todo reg mi |
+	The one thing left out is what is not a CLASS, because every consumer sends
+	its members class messages.  A C extension's type is a ShimForeignObject, an
+	instance: ``class S(wheel.Box)'' registers it as S's base, and it answered
+	here until ``name'' failed on it.  It is still walked, so S is answered; it
+	is just not counted, as ___committedCanonicalClassesDo: skips an instance a
+	class decorator bound."
+
+	| out seen todo reg mi |
 	out := IdentitySet new.
+	seen := IdentitySet new.
 	todo := OrderedCollection new.
 	reg := self ___subclassRegistry___.
 	mi := self ___miRegistry___.
@@ -12643,8 +12669,9 @@ importlib class >> pythonClasses [
 	self ___committedCanonicalClassesDo: [:each | todo add: each].
 	[todo isEmpty] whileFalse: [ | c |
 		c := todo removeLast.
-		(c notNil and: [(out includes: c) not]) ifTrue: [
-			out add: c.
+		(c notNil and: [(seen includes: c) not]) ifTrue: [
+			seen add: c.
+			(c isKindOf: Behavior) ifTrue: [out add: c].
 			(reg at: c otherwise: nil) ifNotNil: [:subs | subs do: [:s | todo add: s]].
 			(mi at: c otherwise: nil) ifNotNil: [:entry |
 				self ___addMiEntry___: entry to: todo]]].

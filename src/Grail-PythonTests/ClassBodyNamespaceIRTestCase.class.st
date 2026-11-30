@@ -229,8 +229,8 @@ def f(p):
 		'Walrus' -> #'irHelper:assign:walrus'.
 		'Sibling' -> nil.
 		'Frame' -> nil.
-		'FrameLam' -> #'irHelper:assign:frameCall'.
-		'FrameDir' -> #'irHelper:assign:frameCall'.
+		'FrameLam' -> nil.
+		'FrameDir' -> nil.
 		'Cell' -> nil.
 		'CellLam' -> nil.
 		'Ann' -> nil.
@@ -238,9 +238,9 @@ def f(p):
 		'AnnTarget' -> nil.
 		'Deco' -> nil.
 		'DecoLam' -> nil.
-		'DecoCell' -> #'irHelper:methodDecorator:classCell'.
+		'DecoCell' -> nil.
 		'Expr' -> nil.
-		'Target' -> #'irHelper:assignTarget'.
+		'Target' -> nil.
 		'Renamed' -> nil.
 		'Default' -> nil }.
 	bad := OrderedCollection new.
