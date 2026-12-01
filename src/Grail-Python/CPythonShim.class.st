@@ -3046,7 +3046,8 @@ CPythonShim >> PyImport_ImportModuleLevel: name globals: globals locals: locals 
 	EXCEPT THE .so LOAD.  C is already running inside a user action, and
 	loading an extension is another one whose exec slot may import a third
 	(numpy.random: _bounded_integers -> bit_generator -> _common), past
-	GemStone's two in flight.  So the load is handed back
+	the two in flight GemStone allowed before 4.0.0.a8 (64 since).  So the
+	load is handed back
 	(GrailDynLoadRequest): the request is kept for ___pendingDynLoad, -1 tells
 	C to run shimDynLoad itself and call finishDynLoad:path:methodNames:,
 	and C asks again, when the module is registered.  Guarded: the import

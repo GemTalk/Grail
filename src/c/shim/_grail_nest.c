@@ -16,8 +16,9 @@
  *   -DNEST_FAIL     _grail_nestbad.so  imports _grail_nest1, puts itself in
  *                   sys.modules as Cython does, then fails
  *
- * Under Grail, loading an extension is a user action, and GemStone allows
- * two in flight: three nested loads must not each be one.
+ * Under Grail, loading an extension is a user action, and GemStone allowed
+ * two in flight before 4.0.0.a8 (64 since): three nested loads must not each
+ * be one.
  *
  * Each module also stores into the dict PyModule_GetDict answers, and reads
  * its __name__ there, as Cython's module init does.

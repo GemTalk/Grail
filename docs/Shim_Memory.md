@@ -155,8 +155,8 @@ unreported. So every bug it finds also gets a test of its own.
   `mourn` can land in the middle of a compile, which is why Grail's
   `FinalizerEphemeron` only queues its hook. And the hook cannot call C
   either: `_runPending` also runs when a watch is registered, which can be
-  inside a shim call, and the shipped kernel allows only two user actions in
-  flight. So the hook only appends the C pointer to a release list, and
+  inside a shim call, and kernels before 4.0.0.a8 allowed only two user
+  actions in flight (a8 allows 64). So the hook only appends the C pointer to a release list, and
   `CPythonShim` hands the whole list to C as one user action at the next
   top-level shim call, before the call itself.
 * "Top-level" cannot be read from `callDepth` as it stands: it has been

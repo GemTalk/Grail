@@ -8700,8 +8700,9 @@ static OopType shimDynLoad(OopType pathOop, OopType nameOop)
    flight, the server builds and registers the module
    (finishDynLoad:path:methodNames:), and the import is asked again.  A
    Cython module's exec imports its siblings this way, and as user actions
-   numpy.random's would nest three deep, past GemStone's two in flight.  A
-   load the server would do as a user action of its own is still the third. */
+   numpy.random's would nest three deep, past the two in flight GemStone
+   allowed before 4.0.0.a8 (64 since).  A load the server would do as a user
+   action of its own still costs one more. */
 extern "C" PyObject *PyErr_GetRaisedException(void);        /* shim_pyo3.cc */
 extern "C" void PyErr_SetRaisedException(PyObject *exc);
 extern "C" PyObject *_grail_import_level(PyObject *name, PyObject *globals, PyObject *locals,
@@ -9246,8 +9247,8 @@ static OopType shimForeignIsBaseType(OopType typeOop)
    one from Grail cost two user-action re-entries: C calls the Python
    dispatcher back for the relevant arguments, then the Python implementation.
    A numpy function written in Python that calls another numpy function needs a
-   third, which GemStone refuses (INT_MAX_USER_ACTION, error 2138), so
-   np.linspace failed.  Grail now does the dispatcher's work itself
+   third, which GemStone refused before 4.0.0.a8 (INT_MAX_USER_ACTION was 2,
+   error 2138; it is 64 since), so np.linspace failed.  Grail now does the dispatcher's work itself
    (ShimForeignObject>>___callArrayDispatch:args:kwargs:), and these two
    answer what it needs from C.
 
@@ -9360,7 +9361,8 @@ static void grail_subtype_free(void *p) { (void)p; }
    the base's part is read here, in C.  That keeps a C caller's attribute read
    on a subclass instance -- numpy's __array_ufunc__ / __array_wrap__ /
    __array_priority__ probes, made while it is itself inside a user action --
-   from needing another user action, which GemStone allows two of in flight.
+   from needing another user action, of which GemStone allowed two in flight
+   before 4.0.0.a8 (64 since).
    *found is 0 for a miss. */
 static PyObject *subtype_python_attr(OopType target, const char *name, int *found) {
     OopType args[2] = { target, GciNewString(name) };
@@ -9676,8 +9678,9 @@ extern "C" int PyObject_IsInstance(PyObject *obj, PyObject *cls) {
        can answer for it, and a Grail object is an instance of it only as the
        body of a subclass instance, whose ob_type's tp_base chain reaches it:
        the NO is C's to give too.  Asked of the server, Grail's isinstance
-       asked C again through another user action -- the third in flight, and
-       GemStone allows two (numpy's first ndarray.all() failed so). */
+       asked C again through another user action -- the third in flight,
+       which GemStone refused before 4.0.0.a8 (numpy's first ndarray.all()
+       failed so). */
     if (is_foreign_type(cls) && obj->ob_type != NULL)
         return PyType_IsSubtype(obj->ob_type, (PyTypeObject *)cls);
     OopType args[2] = { pyobj_oop(obj), pyobj_oop(cls) };

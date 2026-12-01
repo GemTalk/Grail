@@ -26,8 +26,9 @@ ShimForeignObject >> ___callArrayDispatch: parts args: args kwargs: kwargs [
 
 	Doing it in C cost two user-action re-entries (the dispatcher, then the
 	implementation), so a numpy function written in Python that calls another
-	-- np.linspace, which calls np.ndim -- needed three, and GemStone allows
-	two (INT_MAX_USER_ACTION, error 2138).  Here neither costs one.  A
+	-- np.linspace, which calls np.ndim -- needed three, and GemStone allowed
+	two before 4.0.0.a8 (INT_MAX_USER_ACTION, error 2138; a8 allows 64).
+	Here neither costs one.  A
 	dispatcher also may be a generator, which C cannot iterate in a callback.
 
 	Any override goes to C, which hands the call to that __array_function__.

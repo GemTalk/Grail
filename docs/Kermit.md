@@ -49,3 +49,6 @@
 
 - 52061 P2 SIGSEGV in new the cached-lookup primitive (822ff08b90, prim 510)
   - 08/30/2026 [Active ; fixed in 4.0.0; assigned to Allen Otis]
+
+- 52150 Increase INT_MAX_USER_ACTION
+  - 10/14/2026 [Fixed in 4.0.0.a8: `src/interp.ht` 9d6315da16 raised it from 2 to 64; checked in CI by `CPythonShimTestCase>>testUserActionsNestSixtyFourDeep`]

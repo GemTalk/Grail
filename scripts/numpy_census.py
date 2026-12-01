@@ -1,8 +1,10 @@
 """A census of everyday numpy operations, for diffing Grail against CPython.
 
 Each case prints one line: its name and the repr of its result, or the
-exception it raised.  Arrays are printed through .tolist(), because str() and
-repr() of an array hit the VM's user-action limit (docs/Shim_NumPy.md).
+exception it raised.  Arrays are printed through .tolist(): str() and repr()
+of an array used to hit the VM's user-action limit (two in flight before
+GemStone 4.0.0.a8; docs/Shim_NumPy.md), and keeping .tolist() keeps outputs
+comparable with earlier runs.
 
     python3.14 -I scripts/numpy_census.py SITE_PACKAGES > cpython.out
     ./grail scripts/numpy_census.py SITE_PACKAGES > grail.out
