@@ -18,10 +18,10 @@ release after release:
 | Product | Pins | Where |
 |---|---|---|
 | GemDB Code | Grail commit | `vendor-pins.sh` `PINNED_GRAIL_REF` |
-| | GemStone engine | `src/config.ts` `PINNED_ENGINE_VERSION` (4.0.0.a5) |
+| | GemStone engine | `src/config.ts` `PINNED_ENGINE_VERSION` (4.0.0.a8) |
 | | MCP server commit | `vendor-pins.sh` `PINNED_MCP_REF` |
-| GemStone engine | Rowan, in `bin/extent0.rowan3.dbf` | 4.0.0.a5 ships Rowan masterV4 `7d50ec0c8` |
-| Grail | the oldest engine it installs on | `install.sh` (4.0.0.a5, build 2026-10-15) |
+| GemStone engine | Rowan, in `bin/extent0.rowan3.dbf` | 4.0.0.a5 and later ship Rowan masterV4 `7d50ec0c8` or later |
+| Grail | the oldest engine it installs on | `install.sh` (4.0.0.a8, build 2026-10-26: Rowan, and 64 user actions in flight) |
 
 Two facts follow, and they are what the rest of this is built on:
 

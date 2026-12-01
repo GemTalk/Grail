@@ -534,7 +534,8 @@ repr(d.same_object(d.add, d.add))') equals: 'True'
 CPythonShimTestCase >> testAnArgumentWithNdarraysArrayFunctionIsNotAnOverride [
 	"An argument whose __array_function__ is ndarray's -- the default -- or that has none
 	(a wheel object without one, a Grail int) lets Grail call the implementation itself,
-	as numpy's C does; nested four deep, so a wrong answer would reach the nesting limit."
+	as numpy's C does; nested four deep, so a wrong answer reached the nesting limit of
+	two that GemStone had before 4.0.0.a8."
 
 	| soPath |
 	soPath := importlib grailDir , '/lib/_grail_demo.so'.
@@ -686,7 +687,8 @@ CPythonShimTestCase >> testANumpyFunctionCallsItsImplementationFromGrail [
 	called from Grail runs its dispatcher and implementation in Grail
 	(ShimForeignObject>>___callArrayDispatch:args:kwargs:).  Through C each call cost two
 	user-action re-entries, so a Python-written numpy function calling another needed a
-	third, which GemStone refuses (INT_MAX_USER_ACTION, error 2138): np.linspace failed.
+	third, which GemStone refused before 4.0.0.a8 (INT_MAX_USER_ACTION was 2, error 2138):
+	np.linspace failed.  testUserActionsNestSixtyFourDeep checks the limit itself.
 	Four levels deep here."
 
 	| soPath |
@@ -5743,6 +5745,42 @@ CPythonShimTestCase >> testUnittestCaseHasTheNamesCPythonDefinesThere [
 	self assert: (self eval: 'import unittest, unittest.case
 from unittest.case import SkipTest, TestCase, skip, skipIf, skipUnless, expectedFailure
 repr((SkipTest is unittest.SkipTest, TestCase is unittest.TestCase, skip is unittest.skip, skipIf is unittest.skipIf, skipUnless is unittest.skipUnless, expectedFailure is unittest.expectedFailure, hasattr(unittest.case, ''no_such_name'')))') equals: '(True, True, True, True, True, True, False)'
+
+]
+
+{ #category : 'Grail-Tests - User Actions' }
+CPythonShimTestCase >> testUserActionsNestSixtyFourDeep [
+	"GemStone 4.0.0.a8, Grail's floor, lets 64 user actions be in flight at once.  Every
+	call into C is one, and C calling back into Grail, which calls C again, puts a second
+	in flight.  Up to 4.0.0.a5 the VM allowed two (INT_MAX_USER_ACTION; Kermit 52150), so
+	a third -- str() of a numpy dtype, numpy.random, any Python that numpy calls back and
+	that reaches C again -- failed with error 2138, seen as 2758 in the callback.
+
+	Each capi('call_no_args', f) below is one user action, and f, called back from C,
+	makes the next, so nest(n) puts n in flight.  On a kernel without the change, n = 3
+	fails; install.sh refuses such a kernel, and this is what keeps that floor honest.
+
+	The 65th is refused, as a RuntimeError that names 2138 and leaves the session usable
+	(the last 3 runs after it).  That also shows each level really is a user action: were
+	capi's calls to stop being ones, 65 would succeed and this would fail rather than
+	pass vacuously.  If a later GemStone raises the limit again, update the numbers."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	self assert: (GsFile existsOnServer: soPath)
+		description: 'lib/_grail_demo.so is missing; install.sh builds it (make -C src/c/shim dynmods)'.
+	self assert: (self eval: 'import _grail_demo as d
+def nest(n):
+    if n == 0:
+        return 0
+    return d.capi(''call_no_args'', lambda: nest(n - 1)) + 1
+def depth(n):
+    try:
+        return nest(n)
+    except BaseException as e:
+        return (n, type(e).__name__, ''2138'' in str(e))
+repr([depth(n) for n in (1, 3, 64, 65, 3)])')
+		equals: '[1, 3, 64, (65, ''RuntimeError'', True), 3]'
 
 ]
 

@@ -42,7 +42,7 @@
 # into one directory for both n and m, as an upgrade in place would be, and the app
 # lives outside it, so neither its path nor Grail's changes between the installs.
 #
-# Needs: $GEMSTONE (4.0.0.a5 or later) and $GEMSTONE_GLOBAL_DIR, from ./.setenv or
+# Needs: $GEMSTONE (4.0.0.a8 or later) and $GEMSTONE_GLOBAL_DIR, from ./.setenv or
 # the environment. GRAIL_UPGRADE_RELOAD_ROWAN names an externals directory (a Rowan
 # masterV4 checkout as RowanV3, beside RowanClientServicesV3 and the rest) to reload
 # Rowan from into the live database, data and all, between installing n and m:

@@ -30,9 +30,9 @@
 # PRIVILEGE, not about idempotency (this script is idempotent).
 #
 # REQUIRES a 4.0 build of 2026-07-29 or later for the three fixes above, and
-# ./install.sh requires 4.0.0.a5 (built 2026-10-15) or later for the Rowan that
-# loads Grail -- upgrade the product rather than reinstating the removed
-# capability probes.
+# ./install.sh requires 4.0.0.a8 (built 2026-10-26) or later, for the Rowan that
+# loads Grail and the 64 nested user actions C extensions need -- upgrade the
+# product rather than reinstating the removed capability probes.
 #
 # Every step logs in as SystemUser, so this script does NOT require the per-user
 # login accounts to exist: ./create_claude_users.sh may run before or after it.
@@ -88,7 +88,7 @@ case "$GS_VERSION" in
     3.*)
         echo ""
         echo "Error: GemStone $GS_VERSION is not supported."
-        echo "  Grail requires GemStone 4.0.0.a5 (build 2026-10-15) or later."
+        echo "  Grail requires GemStone 4.0.0.a8 (build 2026-10-26) or later."
         echo "  Support for 3.7.x was removed; point \$GEMSTONE (in ./.setenv) at a 4.0 product."
         exit 1
         ;;

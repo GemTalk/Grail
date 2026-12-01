@@ -355,9 +355,12 @@ with CPython:
   `np.recarray` field access; `numpy.ma` import, `sum`, `filled` and
   `masked`; `np.unique`; `np.percentile`; ndarray subclasses.
 * **Still open:**
-  * `matrix.I` hits the VM's user-action limit. Python code running inside
-    a C callback reads a base attribute (see Shim_NumPy.md).
+  * `matrix.I` hit the VM's user-action limit: Python code running inside
+    a C callback reads a base attribute (see Shim_NumPy.md). GemStone
+    4.0.0.a8 raised that limit from two to 64; this case has not been
+    re-measured since.
   * `memmap` needs an `mmap` module.
-  * `str()` and `repr()` of arrays hit the same limit as for plain arrays.
+  * `str()` and `repr()` of arrays hit the same limit as for plain arrays
+    (since fixed for plain arrays; Shim_NumPy.md, Stage 9).
 * **Not measured:** the trampoline's cost (§7).
 

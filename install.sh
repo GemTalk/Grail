@@ -71,27 +71,42 @@ case "$GS_VERSION" in
     3.*)
         echo ""
         echo "Error: GemStone $GS_VERSION is not supported."
-        echo "  Grail requires GemStone 4.0.0.a5 (build 2026-10-15) or later."
+        echo "  Grail requires GemStone 4.0.0.a8 (build 2026-10-26) or later."
         echo "  Support for 3.7.x was removed; point \$GEMSTONE (in ./.setenv) at a 4.0 product."
         exit 1
         ;;
 esac
 
 # ---------------------------------------------------------------------------
-# Guard: a 4.0 build whose Rowan can load Grail -- 4.0.0.a5 (built 2026-10-15) or later.
+# Guard: a 4.0 build that can load and run Grail -- 4.0.0.a8 (built 2026-10-26) or later.
 # ---------------------------------------------------------------------------
-# Grail is a Rowan project, loaded from the product's extent0.rowan3.dbf, and it
-# needs Rowan masterV4 7d50ec0c8 or later (shadowsGlobals, unicodeSource,
-# gs_superclassDictionary, per-user session-method extensions of kernel classes),
-# which builds from 2026-10-15 ship. An older Rowan fails deep in the load with an
-# error that does not say so, and Rowan cannot yet check a project's required
-# version itself (https://github.com/GemTalk/Rowan/issues/977) -- so refuse here.
+# Two things set this floor, and an older build fails on each with an error
+# that does not say so:
+#
+# * Rowan. Grail is a Rowan project, loaded from the product's
+#   extent0.rowan3.dbf, and it needs Rowan masterV4 7d50ec0c8 or later
+#   (shadowsGlobals, unicodeSource, gs_superclassDictionary, per-user
+#   session-method extensions of kernel classes), which builds from 2026-10-15
+#   (4.0.0.a5) ship. An older Rowan fails deep in the load, and Rowan cannot yet
+#   check a project's required version itself
+#   (https://github.com/GemTalk/Rowan/issues/977).
+# * User actions in flight. Every call into a C extension is a user action, and
+#   C calling back into Grail that then calls C again is a second one in flight.
+#   INT_MAX_USER_ACTION was 2 up to 4.0.0.a5, so a third -- numpy's printing,
+#   numpy.random, any Python numpy calls back that reaches C again -- failed
+#   with error 2138, seen as 2758 inside a callback. 4.0.0.a8 allows 64
+#   (Kermit 52150). CPythonShimTestCase>>testUserActionsNestSixtyFourDeep
+#   measures it.
+#
+# The check reads the build date, not the letter: 4.0.0.a8 is the build of
+# 2026-10-26, and a build of GemStone's main from that date on has both.
 GS_BUILD_DATE=$(grep -oE 'Build: [0-9]{4}-[0-9]{2}-[0-9]{2}' "$GEMSTONE/version.txt" 2>/dev/null | head -1 | cut -c8-)
-if [ -z "$GS_BUILD_DATE" ] || [[ "$GS_BUILD_DATE" < "2026-10-15" ]] || [ ! -f "$GEMSTONE/bin/extent0.rowan3.dbf" ]; then
+if [ -z "$GS_BUILD_DATE" ] || [[ "$GS_BUILD_DATE" < "2026-10-26" ]] || [ ! -f "$GEMSTONE/bin/extent0.rowan3.dbf" ]; then
     echo ""
     echo "Error: GemStone $GS_VERSION (build ${GS_BUILD_DATE:-unknown}) cannot load Grail."
-    echo "  Grail requires GemStone 4.0.0.a5 (build 2026-10-15) or later, whose"
-    echo "  bin/extent0.rowan3.dbf carries the Rowan that Grail is loaded with."
+    echo "  Grail requires GemStone 4.0.0.a8 (build 2026-10-26) or later: its"
+    echo "  bin/extent0.rowan3.dbf carries the Rowan that Grail is loaded with, and"
+    echo "  it allows the 64 nested user actions that C extensions calling back need."
     exit 1
 fi
 

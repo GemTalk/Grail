@@ -1,9 +1,19 @@
 # GemStone Information
 
-**Grail requires GemStone 4.0.0.a5** (build 2026-10-15) or later: Grail is a Rowan
-project, loaded from the product's `extent0.rowan3.dbf`, whose Rowan (masterV4
-7d50ec0c8+) a5 is the first to ship. Support for 3.7.x was removed; `install.sh`
-refuses an older product up front, and `install_base.sh` a 3.x one.
+**Grail requires GemStone 4.0.0.a8** (build 2026-10-26) or later, for two reasons:
+
+* **Rowan.** Grail is a Rowan project, loaded from the product's
+  `extent0.rowan3.dbf`, whose Rowan (masterV4 7d50ec0c8+) a5 was the first to ship.
+* **User actions in flight.** Every call into a C extension is a user action, and
+  one in progress while C calls back into Grail, which calls C again, makes two.
+  Up to a5 the VM allowed two (`INT_MAX_USER_ACTION`), so a third (numpy's
+  printing, `numpy.random`, anything numpy calls back that reaches C again) failed
+  with error 2138, which shows up as 2758 inside a shim callback. a8 allows **64**
+  (Kermit 52150). `CPythonShimTestCase>>testUserActionsNestSixtyFourDeep` checks
+  that limit and runs in CI.
+
+Support for 3.7.x was removed; `install.sh` refuses a product built before
+2026-10-26 up front, and `install_base.sh` refuses a 3.x one.
 
 **That floor is not sufficient for the IR path, which is ON by default since PR
 #1087.** Measured on 4.0.0 build 2026-08-05 — i.e. NEWER than the floor above —
