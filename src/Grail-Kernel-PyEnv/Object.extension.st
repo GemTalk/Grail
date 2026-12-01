@@ -3973,6 +3973,21 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	there is too late for the dispatch to see.  This is the right moment on
 	CPython's terms too: the metaclass is settled before the body runs, which is
 	precisely what __prepare__ is asked at."
+	"FIRST FORGET WHAT AN EARLIER BUILD OF THIS CLASS RECORDED (#2322).  The
+	receiver is the class this statement is building, and what it records as
+	its own metaclass is this statement's to decide: its keyword below, or the
+	metaclass it inherits from the bases it writes now.  A canonical class is
+	REUSED by a re-import (importlib ___canonicalSubclassOf:...), and its
+	records are session-keyed by the class, so the previous build's were still
+	there.  With no keyword, the inheriting walk below starts AT the receiver
+	(___grailMetaclass___) and stopped at its stale record: an enum subclass of
+	a class with a Python metaclass dispatched to the PREVIOUS import's
+	metaclass object, and type(E2) answered it.  A fresh class has no record,
+	so this costs a fresh class two absent-key removals."
+	#( #'GrailClassMetaclass' #'GrailClassMetaclassCallable' ) @env0:do: [:key |
+		| own |
+		own := SessionTemps @env0:current @env0:at: key otherwise: nil.
+		own == nil ifFalse: [own @env0:removeKey: self ifAbsent: [nil]]].
 	(aMetaclass @env0:notNil and: [aMetaclass isKindOf: Behavior]) ifTrue: [
 		self ___grailSetMetaclass___: aMetaclass].
 	"A ``metaclass='' that is no class -- a function, ``MyMeta[A, B]'', any
