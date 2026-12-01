@@ -163,6 +163,33 @@ FunctionDefAst >> ___boundTargetNames___ [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___classBodyCallsFrameMapping___ [
+	"Does the class body this def belongs to call, in its OWN scope, a
+	zero-argument locals() or vars(), or a one-argument eval() or exec() --
+	the calls through which a class body can bind a name no statement names?
+	A call in a method, a lambda or a nested class is another scope's and is
+	not counted; one in a comprehension of the body is (it runs in the body's
+	frame).  See ___readsDecoratorThroughProbe___:."
+
+	| cls |
+	cls := self ___frameScope___.
+	(cls isKindOf: ClassDefAst) ifFalse: [^ false].
+	cls body ifNil: [^ false].
+	cls body ___descendantsDo___: [:n |
+		((n isKindOf: CallAst)
+			and: [(n function isKindOf: NameAst)
+			and: [n keywords isEmpty
+			and: [(((#(#'locals' #'vars') includes: n function id asSymbol)
+					and: [n arguments isEmpty])
+				or: [(#(#'eval' #'exec') includes: n function id asSymbol)
+					and: [n arguments size = 1]])
+			and: [n ___frameScope___ == cls]]]])
+				ifTrue: [^ true]].
+	^ false
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___classBodyNamesAProperty___: aSymbol [
 	"Whether the binding of aSymbol that this def's decorators see -- the last
 	EARLIER top-level binding in the enclosing class body -- is one Grail
@@ -5740,14 +5767,21 @@ FunctionDefAst >> ___readsDecoratorThroughProbe___: deco [
 	decorator scope is announced and no def is being built as a value), or the
 	def the body builds as a value (a def in a class-body ``if'', loop, ``try''
 	or ``with'').  A def nested in the latter's body is a function scope, whose
-	decorator never sees the class namespace."
+	decorator never sees the class namespace.
+
+	And only when the class body ITSELF calls locals(), vars() or a bare eval()
+	or exec() (___classBodyCallsFrameMapping___).  classBodyDynamicLocals is
+	also set for a body only one of whose methods mentions them, which cannot
+	bind a class-body name; probing there would change the code of every
+	decorated method of such a class for nothing."
 
 	(deco isKindOf: Symbol) ifFalse: [^ false].
 	CallAst classBodyDynamicLocals ifFalse: [^ false].
 	CallAst ___classBeingCompiledVar___ isNil ifTrue: [^ false].
-	CallAst classBodyValueDefNode == self ifTrue: [^ true].
-	^ CallAst classBodyValueDefNode isNil
-		and: [CallAst classBodyDecoratorScope notNil]
+	(CallAst classBodyValueDefNode == self
+		or: [CallAst classBodyValueDefNode isNil
+			and: [CallAst classBodyDecoratorScope notNil]]) ifFalse: [^ false].
+	^ self ___classBodyCallsFrameMapping___
 
 ]
 
