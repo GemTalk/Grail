@@ -372,6 +372,31 @@ Tier 2 by `.claude/CLAUDE.md`'s rule, like stages 1, 2, 4, 5, 6 and 7:
 constructing metaclass. Drives `tests/python/inherited_metaclass_dispatch.py` /
 `InheritedMetaclassDispatchTestCase`.
 
+## What a class-body `locals()` lists (#2323, #2324, #2352)
+
+The snapshot used to be built from the names the **statements** before the call
+bind (`CallAst classBodyBoundNames`), in a hash order. That left out a name bound
+by an earlier write through `locals()` (#2324) and a name bound inside a `try`,
+`for` or `except` (#2352), and a `del` of an attribute before the call stopped
+the build, since the snapshot read the attribute through an accessor the delete
+had removed.
+
+The class now keeps the order its body binds names in **as the body runs**:
+every class-body binding already goes through `___grailNsStore___:value:`,
+`___grailNsBind___:` or `___classBodyDefinitionalDelete___:`, and each notes the
+name in a SessionTemps record (`object >> ___classBodyBindingOrder___`) that
+`___grailBeginClassBuild___` opens and `___grailInitSubclass___:` closes. A
+`locals()` call (`builtins >> ___classBodyLocals___:forClass:`) takes its names
+and their order from that record, or from a dict `__prepare__` namespace, which
+already has them in order and also holds what `__prepare__` seeded. The values
+of the statement-bound names are thunks codegen writes, so a deleted name is
+never read; any other name is read from the class's holder.
+
+A bare-name method decorator in such a body asks the class first, as every other
+class-body read there does (`FunctionDefAst >>
+___emitClassBodyDecoratorProbe___:with:read:`), so `locals()['deco'] =
+staticmethod` followed by `@deco` works (#2323).
+
 ## What is still missing
 
 - `__classcell__` is not injected into the namespace, so the `__class__` /
