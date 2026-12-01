@@ -3569,6 +3569,15 @@ produced an enum with no members once the module had been through
 `deployFrameworks`, and 26 suite tests errored. The mechanism was not
 identified. Whatever the right fix is, it is not an unconditional clear.
 
+Since #2166 a def does rebind unconditionally, but only in a module built
+FRESH, not over a committed instance (`module >> ___bindModuleDef___:`). The
+body's first act marks every top-level def name unbound (`GrailUnboundDef`),
+each def statement binds its own name, and a committed module re-running its
+body (an app's `__main__`, a deployed module rebuilt in place) gets no marks and
+keeps the narrow rule above. `socket` built cold and after `deployFrameworks`
+has all its `AddressFamily` members; the reverted attempt's mechanism is still
+not identified, and that is why the committed case was left alone.
+
 `typing.overload` is therefore overridden in the deviation section of
 typing.py to answer the function unchanged -- which is what Grail's stub typing
 did -- while still registering it so `get_overloads` works. Delete that when

@@ -909,7 +909,7 @@ NameAst >> ___emitIRModuleFunctionReadOn___: aBuilder [
 	        @env0:ifNil: [ | ___fn___ |
 	            ___fn___ := BoundMethod receiver: (<Mod> @env0:___instance___) selector: #f.
 	            (<Mod> @env0:___instance___) @env0:dynamicInstVarAt: #'f' put: ___fn___.
-	            ___fn___])
+	            ___fn___]) @env0:___resolvedGlobal___
 
 	The slot is probed FIRST because a module-level decorator stores its
 	wrapper there; on a miss the compiled def is wrapped as a BoundMethod on
@@ -926,13 +926,16 @@ NameAst >> ___emitIRModuleFunctionReadOn___: aBuilder [
 	aBuilder atNode: self.
 	probe := aBuilder send: #dynamicInstVarAt: to: modInst value
 		with: { aBuilder obj: id asSymbol } env: 0.
-	^ aBuilder ifNilValue: probe then: [
+	"The value read goes through ___resolvedGlobal___ (#2166): a def whose
+	statement has not run holds a GrailUnboundDef, which answers the builtin
+	or raises NameError; any other value answers itself."
+	^ aBuilder send: #'___resolvedGlobal___' to: (aBuilder ifNilValue: probe then: [
 		aBuilder add: (aBuilder assign: fnLeaf
 			from: (aBuilder send: #receiver:selector: to: (aBuilder globalNamed: #BoundMethod)
 				with: { modInst value. aBuilder obj: id asSymbol })).
 		aBuilder add: (aBuilder send: #dynamicInstVarAt:put: to: modInst value
 			with: { aBuilder obj: id asSymbol. aBuilder var: fnLeaf } env: 0).
-		aBuilder add: (aBuilder var: fnLeaf)]
+		aBuilder add: (aBuilder var: fnLeaf)]) with: #() env: 0
 
 ]
 
@@ -1281,7 +1284,9 @@ NameAst >> ___emitModuleFunctionReadWith___: e [
 	| modInstance |
 	modInstance := [e paren: [
 		e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name asString]]].
-	^ e paren: [
+	"Through ___resolvedGlobal___, for a def whose statement has not run yet
+	(#2166): see ___emitIRModuleFunctionReadOn___:."
+	^ e paren: [e send: #'___resolvedGlobal___' env: 0 to: [e paren: [
 		e ifNil: [e paren: [
 				e send: #'dynamicInstVarAt:' env: 0 to: modInstance with: {[e symbol: id asString]}]]
 			env: 0
@@ -1296,7 +1301,7 @@ NameAst >> ___emitModuleFunctionReadWith___: e [
 					e send: #'dynamicInstVarAt:put:' env: 0 to: modInstance
 						with: {[e symbol: id asString]. [e var: '___fn___']}].
 				e space.
-				e var: '___fn___']]
+				e var: '___fn___']]]]
 
 ]
 
@@ -2065,8 +2070,11 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 					handed back the ORIGINAL compiled def as a BoundMethod
 					regardless (g.dispatch(...) inside a same-module method
 					read the stale function)."
+					"Through ___resolvedGlobal___: a def whose statement has not run
+					holds a GrailUnboundDef there (#2166), which answers the builtin
+					or raises NameError."
 					aStream
-						nextPutAll: '(((';
+						nextPutAll: '((((';
 						nextPutAll: CallAst moduleClassBeingCompiled name;
 						nextPutAll: ' @env0:___instance___) @env0:dynamicInstVarAt: #''';
 						nextPutAll: id;
@@ -2078,7 +2086,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 						nextPutAll: CallAst moduleClassBeingCompiled name;
 						nextPutAll: ' @env0:___instance___) @env0:dynamicInstVarAt: #''';
 						nextPutAll: id;
-						nextPutAll: ''' put: ___fn___. ___fn___])'.
+						nextPutAll: ''' put: ___fn___. ___fn___]) @env0:___resolvedGlobal___)'.
 					^self
 				].
 			(self isModuleScopeName: id) ifTrue: [

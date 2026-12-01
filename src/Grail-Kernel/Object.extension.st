@@ -1455,6 +1455,18 @@ Object >> ___isExactPyStr___ [
 
 ]
 
+{ #category : 'Grail-Python Support' }
+Object >> ___isGrailUnboundDef___ [
+	"Is this the marker a module slot holds for a top-level def whose statement
+	has not run yet (GrailUnboundDef, #2166)?  A SEND, not a class test: a
+	module global read asks it on every slot hit, and in env-1 code
+	``x @env0:class == GrailUnboundDef'' is two real sends, which measured
+	22 ns a hit against 4 ns for this."
+
+	^ false
+
+]
+
 { #category : 'Grail-Testing' }
 Object >> ___isPyStr___ [
 	"Is the receiver a Python ``str''?  False here; CharacterCollection and
@@ -1822,6 +1834,18 @@ Object >> ___reprResult___ [
 	CharacterCollection and AbstractPyStr must be found by the same lookup."
 
 	^ self ___nonStringResultOf___: '__repr__'
+
+]
+
+{ #category : 'Grail-Python Support' }
+Object >> ___resolvedGlobal___ [
+	"What a read of a module function's slot answers, given what the slot held
+	(NameAst >> ___emitModuleFunctionReadWith___: and its twins): the value
+	itself -- unless it is a GrailUnboundDef, a top-level def whose statement
+	has not run (#2166), which answers the builtin of that name or raises
+	NameError."
+
+	^ self
 
 ]
 

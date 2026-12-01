@@ -547,7 +547,14 @@ PythonCallSitePositionsTestCase >> test_send_sites_of_a_module_body_are_its_own 
 	on a module-level line, in source order within its method, and the plain
 	call on the module's last statement is among them.  Over every method of
 	the body: one ``initialize'' on the text arm, the statement helpers on the
-	IR arm (ModuleBodySeam, P4.1)."
+	IR arm (ModuleBodySeam, P4.1).
+
+	Except the body's preamble: the text arm's ``initialize'' marks its
+	top-level defs unbound before the first statement (#2166, ModuleAst >>
+	___emitUnboundDefMarksOn___:), a send no Python statement makes and so with
+	no position -- the same send the IR arm makes from the dispatcher, which
+	this test leaves out for the same reason.  It must come before every other
+	send, which is what makes it the preamble's."
 
 	| sites srcLines bodies controlLine sel only first |
 	srcLines := self ___stmtFixtureLines___.
@@ -560,8 +567,13 @@ PythonCallSitePositionsTestCase >> test_send_sites_of_a_module_body_are_its_own 
 	sites := OrderedCollection new.
 	first := nil.
 	self ___stmtModuleBodyMethods___ do: [:m |
-		| own prev |
+		| own prev marks |
 		own := BaseException pythonSendSitesIn: m selector: nil.
+		marks := own select: [:s | (s at: 1) == #'___markDefsUnbound___:'].
+		own := own reject: [:s | (s at: 1) == #'___markDefsUnbound___:'].
+		marks do: [:s |
+			self assert: (own allSatisfy: [:o | (s at: 2) < (o at: 2)])
+				description: 'the unbound-def mark is not the body''s first send: ' , s printString].
 		(first isNil and: [own notEmpty]) ifTrue: [first := m -> own].
 		prev := 0.
 		own do: [:s |

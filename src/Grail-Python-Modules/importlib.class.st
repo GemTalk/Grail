@@ -574,27 +574,22 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 	sl := self ___grailCompileSymbolList___.
 	topLevelDefs := moduleAst body body select: [:stmt |
 		stmt isKindOf: FunctionDefAst].
-	"An @overload STUB followed by its implementation compiles NO method.
-	ClassDefAst already drops a class body's stubs (FunctionDefAst >>
-	isOverloadStub says why); a module's were compiled, and a stub's
-	fixed-arity selector survived the implementation, which compiles only the
-	varargs form when it has defaults or keyword-only parameters -- so
-	``f(1)'' ran the stub and answered None.  pydantic's computed_field is
-	exactly that shape: ``@computed_field def area'' answered None, and no
-	model had a computed field.  The stub's statement still runs (overload()
-	is applied, and the implementation clears the slot it leaves); only its
-	method is gone.  A stub with no implementation after it keeps its method,
-	so the name still exists."
-	[ | lastImpl kept |
-	lastImpl := IdentityDictionary new.
-	topLevelDefs doWithIndex: [:stmt :i |
-		stmt isOverloadStub ifFalse: [lastImpl at: stmt name asSymbol put: i]].
-	kept := OrderedCollection new.
-	topLevelDefs doWithIndex: [:stmt :i |
-		(stmt isOverloadStub
-			and: [(lastImpl at: stmt name asSymbol ifAbsent: [0]) > i])
-				ifFalse: [kept add: stmt]].
-	topLevelDefs := kept] value.
+	"Only the LAST top-level def of a name is a method (#2166): an earlier one
+	is built as a closure its statement stores in the slot, as a def in a
+	module-level ``if'' is (FunctionDefAst >> isModuleLevelDef), so code
+	between the two sees it.  Compiling it as a method too left the method
+	dict holding whichever of its selectors the last def did not replace.
+
+	That covers an @overload STUB followed by its implementation, which used
+	to need a rule of its own: the stub's fixed-arity selector survived an
+	implementation compiled only as the varargs form, so ``f(1)'' ran the stub
+	(pydantic's computed_field answered None).  The stub's statement still
+	runs, and overload() now receives the stub itself.  A stub with no
+	implementation after it is the last def of its name and keeps its method."
+	[ | last |
+	last := Dictionary new.
+	topLevelDefs do: [:stmt | last at: stmt name asString put: stmt].
+	topLevelDefs := topLevelDefs select: [:stmt | (last at: stmt name asString) == stmt]] value.
 	functionNames := IdentitySet new.
 	topLevelDefs do: [:stmt | functionNames add: stmt name asSymbol].
 

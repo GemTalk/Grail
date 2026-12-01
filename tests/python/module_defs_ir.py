@@ -22,9 +22,8 @@ module_defs_ir_body.py is such a body.  What has to hold:
 The text arm (GRAIL_IR_CODEGEN=0) compiles the same body as one text method
 and must give the same answers.
 
-What it does NOT check: a name used above its def.  Grail binds every
-top-level def before the body runs, on both arms (#2166), so a read of the
-name there finds the function where CPython raises NameError.
+What it does NOT check: a name used above its def, which binds at its
+statement since #2166 -- module_def_binding.py checks that.
 """
 import os
 import sys
