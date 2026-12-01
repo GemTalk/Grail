@@ -83,8 +83,8 @@ IRClassDeferredNonlocalTestCase >> testTheRefusalIsGoneForAnIRHelper [
 	"These shapes were refused (classDef:deferredReadOfNonlocal) while the
 	helper read a carried name from its copy.  An IR-built helper reads every
 	carried name through its reader block (plan P3.5), so each def is built
-	through IR and still gives CPython's answer; only a TEXT helper keeps the
-	refusal."
+	through IR and still gives CPython's answer.  (The refusal held for a TEXT
+	helper until plan P3.7c deleted it.)"
 
 	#(#write_then_read #lambda_after_enclosing_changes #lambda_bound_only_after
 	  #genexp_after_enclosing_changes #annotation_forward_ref) do: [:sel |

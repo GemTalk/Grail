@@ -5723,8 +5723,11 @@ importlib class >> ___irCensus___ [
 	  ms:<Kind>  a module-body statement (all text: the body is one
 	             ``initialize'')
 	  cs:<Kind>  a class-body statement (all text)
-	  th:helper  a method-local class built as a compiled-text helper
-	             (cut 76) though its enclosing def is IR
+	  th:irHelper / th:irNestedHelper  a method-local class (or a class
+	             nested in one) whose helper is built through IR; the
+	             compiled-text helper (th:helper, th:text:<reason>) went
+	             with plan P3.7c, and a class the IR helper cannot build
+	             refuses its def (classDef:irHelper:<reason>)
 	  in:IR+literal / in:<category>  a class-build install statement: an IR
 	             build carrying its text twin as a literal, or a text compile
 	  lit:IR / lit:text  the characters of those literals
@@ -5995,7 +5998,7 @@ importlib class >> ___irClassDefIdsFor___: aClassDefAst [
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irClassEmitIsForTransport___ [
 	"True while a method-local class statement's emit is being generated as the
-	compiled-text helper of cut 76 rather than as the module's own output.  It
+	helper of cut 76 rather than as the module's own output.  It
 	turns the class-method seam off (___irClassSeamEnabled___).  The CENSUS has
 	a flag of its own (___grailIRCensusSuppressed___), set only in METHOD mode:
 	see ClassDefAst>>___irEmitClassBodyAsTextDo___: for why that emit is a
@@ -6006,46 +6009,11 @@ importlib class >> ___irClassEmitIsForTransport___ [
 
 ]
 
-{ #category : 'Grail-IR Codegen' }
-importlib class >> ___irClassHelperIREnabled___ [
-	"Whether a method-local class's helper may be BUILT THROUGH IR (P3.2,
-	ClassDefAst >> ___irClassHelperTextReason___:) rather than compiled from its
-	text.  Asked only on the IR arm: the text arm has no helper at all.
-
-	On by default, read once per session from GRAIL_IR_CLASS_HELPER with the
-	same rule as GRAIL_IR_CODEGEN (___irCodegenFlagFor___: ``0'', ``false'',
-	``no'' and ``off'' turn it off).  Off, every helper is the compiled text it
-	was before P3.2 -- the A/B control the two backends are compared with.
-	___irClassHelperIRForce___: seeds it for a test; ___irCodegenEnabledInvalidate___
-	resets it."
-
-	| temps on |
-	temps := SessionTemps current.
-	(temps includesKey: #'___grailIRClassHelperChecked___')
-		ifTrue: [^ temps at: #'___grailIRClassHelperEnabled___' ifAbsent: [true]].
-	on := self ___irCodegenFlagFor___: (System gemEnvironmentVariable: 'GRAIL_IR_CLASS_HELPER').
-	temps at: #'___grailIRClassHelperEnabled___' put: on.
-	temps at: #'___grailIRClassHelperChecked___' put: true.
-	^ on
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-importlib class >> ___irClassHelperIRForce___: aBoolean [
-	"Seed ___irClassHelperIREnabled___ for a test, bypassing the env var."
-
-	| temps |
-	temps := SessionTemps current.
-	temps at: #'___grailIRClassHelperEnabled___' put: aBoolean.
-	temps at: #'___grailIRClassHelperChecked___' put: true
-
-]
-
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irClassSeamEnabled___ [
 	"Whether ClassDefAst's class-method seam (cut 36) may register a class-body
 	def for a deferred IR build.  The flag itself, EXCEPT while a method-local
-	class statement is being emitted as a compiled-text helper (cut 76,
+	class statement is being emitted for its helper (cut 76,
 	ClassDefAst>>___irEmitClassBodyAsTextDo___:).  There the body's defs must
 	come out as the plain ___compileMethod: statements the flag-off path emits:
 	registering them would register a class-body method's defs twice (its text
@@ -6109,8 +6077,6 @@ importlib class >> ___irCodegenEnabledInvalidate___ [
 	temps := SessionTemps current.
 	temps removeKey: #'___grailIRCodegenEnabled___' ifAbsent: [].
 	temps removeKey: #'___grailIRCodegenChecked___' ifAbsent: [].
-	temps removeKey: #'___grailIRClassHelperEnabled___' ifAbsent: [].
-	temps removeKey: #'___grailIRClassHelperChecked___' ifAbsent: [].
 	temps removeKey: #'___grailIRModuleStatementsEnabled___' ifAbsent: [].
 	temps removeKey: #'___grailIRModuleStatementsChecked___' ifAbsent: [].
 

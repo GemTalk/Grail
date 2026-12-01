@@ -64,9 +64,9 @@ AbstractLocationNode >> ___astEndColOffset___ [
 AbstractLocationNode >> ___curPosStoreAvailable___ [
 	"Whether the code being emitted has a ``___curPos___'' temp to store into
 	-- the guard the statement emitters apply -- and, for a class built inside
-	an IR-compiled function, whether its compiled-text helper declares one
-	(ClassDefAst >> ___irHelperSourceWithSelector___:...).  A store with no
-	temp to receive it is an undefined-symbol compile error."
+	an IR-compiled function, whether its helper declares one: it does not
+	(ClassDefAst >> ___irHelperEmitContext___:do:).  A store with no temp to
+	receive it is an undefined-symbol compile error."
 
 	(SessionTemps current at: #'___grailIRHelperHasCurPos___' otherwise: nil)
 		ifNotNil: [:___declared | ^ ___declared].
@@ -114,8 +114,8 @@ AbstractLocationNode >> ___mapDecorator___: aNode on: aStream do: aBlock [
 
 	The map is where a frame's line comes from wherever there is no
 	``___curPos___'' store to scan for -- a class built inside an
-	IR-compiled function travels as a compiled-text helper whose frame
-	reads only its map -- and elsewhere it answers the same line the store
+	IR-compiled function travels as a helper method whose frame reads
+	only its map -- and elsewhere it answers the same line the store
 	does.  The innermost recorded node containing the send wins, so a chain
 	nests correctly: each decorator's range lies inside the next one out."
 

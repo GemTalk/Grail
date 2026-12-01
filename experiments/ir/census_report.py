@@ -121,7 +121,6 @@ TRANSLATED={
     'moduleBody':'module body `initialize` (module statements, module-level class builds)',
     'rt:Grail-Class Methods':'class-body defs compiled from text at class build (carry `<grailPython>`)',
     'rt:Grail-MI-Inherited':'methods copied by recompiling their text (MI merge)',
-    'classHelper':'method-local class helpers (cut 76)',
     'doit':'`exec` / `eval` doits run during the import',
     'topLevelDef':'top-level defs compiled as text',
 }
@@ -215,20 +214,18 @@ def text_board(c,label):
     out.append(f'### Class-body statements ({label})\n')
     out.append('Every statement directly in a class body, by kind, wherever the class is. **All are emitted as text** (P3): a def\'s method is built through IR, but the statement that installs it is text in the class build.\n')
     out.append(kind_table(c,'cs:','statement')+'\n')
-    th=c.get('th:helper',0)
-    out.append(f'### Text-helper class builds ({label})\n')
-    out.append(f'**{th}** class statements in an IR-built def were built as a compiled-text helper method (cut 76), '
-               f'{mb(c.get("by:classHelper",0))} MB over {c.get("tx:classHelper",0)} helper compiles. '
-               'Their enclosing defs count as `compiled` above, so this is the row that shows them. '
-               'Counted where the helper is built during the import; a deferred helper compiled at call time is not.\n')
     irh=c.get('th:irHelper',0)
-    out.append(f'**{irh}** method-local class helpers were BUILT THROUGH IR instead (P3.2, `ClassBuildIREmitter`), '
-               f'so the text-helper row above is the per-class fallback: {th} of {th+irh} helpers '
-               f'({(100.0*th/(th+irh)) if th+irh else 0:.1f}%) are still compiled from text. Why each one is, '
-               '(`th:text:<reason>`, `ClassDefAst >> ___irClassHelperTextReason___:`):\n')
-    reasons=sorted(((n,k[len('th:text:'):]) for k,n in c.items() if k.startswith('th:text:')),reverse=True)
-    rows=['| helpers | reason |','| ---: | --- |']+[f'| {n} | `{r}` |' for n,r in reasons]
-    out.append('\n'.join(rows)+'\n')
+    out.append(f'### Method-local class helpers ({label})\n')
+    out.append(f'**{irh}** class statements in an IR-built def were built as a helper method through IR '
+               f'(P3.2, `ClassBuildIREmitter`; `th:irHelper`), and {c.get("th:irNestedHelper",0)} classes nested in one '
+               f'(`th:irNestedHelper`). The compiled-text helper that took a class the IR helper could not build '
+               '(`th:helper`, `th:text:<reason>`) was deleted in plan P3.7c: such a class now refuses its def, which is '
+               'compiled from text, under a `classDef:irHelper:<reason>` row in the def table above '
+               '(`ClassDefAst >> ___irClassHelperReason___:`).\n')
+    reasons=sorted(((n,k[len('classDef:irHelper:'):]) for k,n in c.items() if k.startswith('classDef:irHelper:')),reverse=True)
+    if reasons:
+        rows=['| defs | reason |','| ---: | --- |']+[f'| {n} | `{r}` |' for n,r in reasons]
+        out.append('\n'.join(rows)+'\n')
     out.append(f'### Class-method installs ({label})\n')
     out.append(install_table(c)+'\n')
     out.append(f'### Methods copied onto another class ({label})\n')
@@ -344,7 +341,7 @@ for share,t,m,comp,cm,blk in rows:
     lines.append(f'| {m} | {t} | {comp} | {100*share:.0f}% | {cm} | `{blk[1]}` ({blk[0]}) |')
 lines.append('')
 lines.append('## What is still text\n')
-lines.append('The def rows above say which METHODS go through IR. Everything else Grail compiles is still Smalltalk text: module bodies, class bodies, method-local class helpers, doits, the text twin each IR method carries, and templated support code. These rows measure it (plan item P0.2). The flags are the same: IR forced on, census on, imports only. `importlib ___irCensus___` holds them beside the def reasons as `ms:` (module statements), `cs:` (class-body statements), `th:helper`, `in:` (install statements), `lit:` (their literals) and `by:` / `tx:` (characters and compiles per kind of compiled source).\n')
+lines.append('The def rows above say which METHODS go through IR. Everything else Grail compiles is still Smalltalk text: module bodies, class bodies, method-local class helpers, doits, the text twin each IR method carries, and templated support code. These rows measure it (plan item P0.2). The flags are the same: IR forced on, census on, imports only. `importlib ___irCensus___` holds them beside the def reasons as `ms:` (module statements), `cs:` (class-body statements), `th:irHelper`, `in:` (install statements), `lit:` (their literals) and `by:` / `tx:` (characters and compiles per kind of compiled source).\n')
 lines.append('**Bytes are counted per compile, so a corpus figure is what an import of it compiles.** A class-body method compiled from text is counted twice, honestly: once as a literal inside the module body, and again when the class build compiles it. The `by:rt:` kinds are compiles made while a module body runs (`Behavior >> ___compileMethod:category:scope:`), attributed to that module; a handful made outside any import are attributed to `?`.\n')
 lines.append('## Corpus 1 (stdlib): what is still text\n')
 lines.append(text_board(std[0],'stdlib')+'\n')

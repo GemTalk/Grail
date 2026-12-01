@@ -18,11 +18,11 @@ stack (at most one node, the body's unterminated last expression) becomes the
 block's last statement, which is its value.
 
 NAMES.  ``var:'' and ``assign:from:'' resolve a name the way the Smalltalk
-compiler resolves it in the text helper: the innermost block's args and temps
+compiler resolves it in the text class build: the innermost block's args and temps
 first (the scopes this backend opens), then the helper method's own args and
 temps (registered on the builder, leafFor:), then the pseudo-variables, then
-the compile symbol list (PyMethodIRBuilder >> globalNamed:, the list the text
-helper is compiled against).  An unknown name raises, as an undeclared
+the compile symbol list (PyMethodIRBuilder >> globalNamed:, the list a
+class build's text is compiled against).  An unknown name raises, as an undeclared
 identifier fails the text compile.
 
 CHILD NODES.  ``expressionNode:'' and ``parenthesizedNode:'' answer, in order:
@@ -38,10 +38,10 @@ CHILD NODES.  ``expressionNode:'' and ``parenthesizedNode:'' answer, in order:
     >> ___emitClassBodyValueWith___:), which reaches this emitter through
     the builder (PyMethodIRBuilder >> classBuildEmitter) and resolves the
     class under construction and every other name exactly as the text
-    helper's compile does (var:).  A METHOD DECORATOR's expression is built
+    class build's compile does (var:).  A METHOD DECORATOR's expression is built
     the same way (plan P3.3c), its names read through the description the
     text shares there (NameAst >> ___emitMethodDecoratorValueWith___:).
-    ClassDefAst >> ___irClassHelperTextReason___: admits only the shapes
+    ClassDefAst >> ___irClassHelperReason___: admits only the shapes
     that holds for, so an expression the def predicates do not find
     IR-eligible HERE, in the class-body context, is an invariant failure: it raises, and the enclosing method falls back to text
     as any IR emit error does.
@@ -147,7 +147,7 @@ ClassBuildIREmitter >> ___closeValueBlock___: aKind [
 { #category : 'Grail-private' }
 ClassBuildIREmitter >> ___env___: anEnvOrNil [
 	"The environment a send dispatches in: nil is the helper's own, env 1, as
-	an unprefixed send in the text helper is."
+	an unprefixed send in the text class build is."
 
 	^ anEnvOrNil ifNil: [1]
 
@@ -812,7 +812,7 @@ ClassBuildIREmitter >> statementNode: anAst [
 	through this emitter), and a bare name it binds goes to the class's
 	definitional store (AbstractNode >> ___emitIRClassBodyRuntimeStoreOf___:
 	from:on:), which is where the text's class-body branches send it.
-	ClassDefAst >> ___irClassHelperTextReason___: admits only the statements
+	ClassDefAst >> ___irClassHelperReason___: admits only the statements
 	that holds for, so one the def predicates do not find IR-eligible HERE is
 	an invariant failure: it raises, and the enclosing method falls back to
 	text as any IR emit error does."

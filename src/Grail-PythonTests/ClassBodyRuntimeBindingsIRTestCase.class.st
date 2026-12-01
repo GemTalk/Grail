@@ -69,7 +69,6 @@ ClassBodyRuntimeBindingsIRTestCase >> ___load___: irCodegen [
 	(importlib @env1:modules) removeKey: #'cbrb_ir' ifAbsent: [].
 	self ___forgetCanonicalModule___: 'cbrb_ir'.
 	importlib ___irCodegenForce___: irCodegen.
-	importlib ___irClassHelperIRForce___: true.
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: true.

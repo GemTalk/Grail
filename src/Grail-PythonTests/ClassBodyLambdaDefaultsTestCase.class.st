@@ -69,7 +69,6 @@ ClassBodyLambdaDefaultsTestCase >> ___load___: useIR [
 	registrySnapshot ifNil: [
 		registrySnapshot := importlib ___canonicalRegistrySnapshot___].
 	importlib ___irCodegenForce___: useIR.
-	useIR ifTrue: [importlib ___irClassHelperIRForce___: true].
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: useIR.

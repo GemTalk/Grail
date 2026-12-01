@@ -9,8 +9,7 @@ had the same fault one node over.
 
 The tests load tests/python/class_body_lambda_default_walrus.py and compare
 every check with CPython's answer on the text arm (GRAIL_IR_CODEGEN=0, here its
-force), on the IR arm, and on the IR arm with the method-local class helpers
-compiled from text (GRAIL_IR_CLASS_HELPER=0).  A method-local class whose body
+force) and on the IR arm.  A method-local class whose body
 holds such a walrus refuses its enclosing def as ``classDef:walrus'', exactly as
 one with a plain class-body walrus does: that def is compiled from text by
 design, not by a fallback."
@@ -51,10 +50,9 @@ ClassBodyLambdaDefaultWalrusTestCase >> ___keys___ [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodyLambdaDefaultWalrusTestCase >> ___load___: useIR helpers: irHelpers [
-	"The fixture, freshly compiled on the IR arm (useIR true, with the census on
-	and the class helpers built through IR when irHelpers is true) or on the
-	text arm."
+ClassBodyLambdaDefaultWalrusTestCase >> ___load___: useIR [
+	"The fixture, freshly compiled on the IR arm (useIR true, with the census
+	on) or on the text arm."
 
 	| m |
 	(importlib @env1:modules) removeKey: #'cbldw' ifAbsent: [].
@@ -62,7 +60,6 @@ ClassBodyLambdaDefaultWalrusTestCase >> ___load___: useIR helpers: irHelpers [
 	registrySnapshot ifNil: [
 		registrySnapshot := importlib ___canonicalRegistrySnapshot___].
 	importlib ___irCodegenForce___: useIR.
-	useIR ifTrue: [importlib ___irClassHelperIRForce___: irHelpers].
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: useIR.
@@ -95,7 +92,7 @@ ClassBodyLambdaDefaultWalrusTestCase >> testTheFixtureAgreesWithCPythonOnText [
 	"Every check on the text arm (GRAIL_IR_CODEGEN=0)."
 
 	| bad |
-	bad := self ___disagreementsOf___: (self ___load___: false helpers: false).
+	bad := self ___disagreementsOf___: (self ___load___: false).
 	self assert: bad isEmpty
 		description: 'class-body lambda-default walruses disagreeing with CPython on text: '
 			, bad asArray printString
@@ -109,23 +106,9 @@ ClassBodyLambdaDefaultWalrusTestCase >> testTheFixtureAgreesWithCPythonUnderIR [
 
 	| bad |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	bad := self ___disagreementsOf___: (self ___load___: true helpers: true).
+	bad := self ___disagreementsOf___: (self ___load___: true).
 	self assert: bad isEmpty
 		description: 'class-body lambda-default walruses disagreeing with CPython under IR: '
-			, bad asArray printString
-
-]
-
-{ #category : 'Grail-Tests' }
-ClassBodyLambdaDefaultWalrusTestCase >> testTheFixtureAgreesWithCPythonWithTextHelpers [
-	"Every check on the IR arm with GRAIL_IR_CLASS_HELPER=0 (here, its force):
-	every method-local class helper compiled from text."
-
-	| bad |
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	bad := self ___disagreementsOf___: (self ___load___: true helpers: false).
-	self assert: bad isEmpty
-		description: 'class-body lambda-default walruses disagreeing with CPython with text helpers: '
 			, bad asArray printString
 
 ]
@@ -138,7 +121,7 @@ ClassBodyLambdaDefaultWalrusTestCase >> testTheIRArmDidNotFallBack [
 	in a class body is now seen in a lambda's or def's default too."
 
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___load___: true helpers: true.
+	self ___load___: true.
 	self assert: ((importlib ___irStats___) at: #fallbacks) = 0
 		description: 'IR fell back to text: ' , ((importlib ___irStats___) at: #lastError) printString.
 	self assert: (census at: #'classDef:walrus' otherwise: 0) >= 1

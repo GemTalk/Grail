@@ -1,8 +1,8 @@
 """Fixture: the frame-reading shapes of a class body (plan P3.7b), each checked
 with the class at MODULE level (``m_'') and inside a def (``l_'', a method-local
 class, which the IR arm builds through a helper of its own).  Every expectation
-is CPython 3.14's, verified by running this file directly; the IR arm,
-``GRAIL_IR_CLASS_HELPER=0'' and ``GRAIL_IR_CODEGEN=0'' all agree with it.
+is CPython 3.14's, verified by running this file directly; the IR arm and ``GRAIL_IR_CODEGEN=0'' both
+agree with it.
 
 * ``dir_*'': ``dir()'' in a class body is the sorted names the body has bound
   so far (the class's ``__module__'' / ``__qualname__'' left out, #2346), in an

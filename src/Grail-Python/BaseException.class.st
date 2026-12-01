@@ -4400,7 +4400,7 @@ BaseException class >> ___pythonFrameNameForMethod___: aMethod [
 
 	| sel cls cat |
 	sel := aMethod @env0:selector.
-	"A METHOD-LOCAL CLASS BODY's compiled-text helper, whose selector
+	"A METHOD-LOCAL CLASS BODY's helper, whose selector
 	ClassDefAst>>___irHelperSelector___: spells
 	``___irClassDef_<offset>_<Name>___'' (with an optional ``:setters:'').
 	CPython gives a class body a frame of its own NAMED FOR THE CLASS, and this

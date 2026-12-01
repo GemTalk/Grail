@@ -8,7 +8,7 @@ bindings: a bare expression, a store through an attribute or a subscript, an
 ``del``, a ``raise`` and an ``assert``.  A name such a statement binds is a
 class attribute; a name it reads is read as the class body reads it.  Every
 expectation is CPython 3.14's, verified by running this file directly; the IR
-helper, the text helper (``GRAIL_IR_CLASS_HELPER=0``) and the text arm
+helper and the text arm
 (``GRAIL_IR_CODEGEN=0``) all agree with it.
 
 * ``expression``: bare calls run in order, reading the class body and the

@@ -3989,7 +3989,7 @@ FunctionDefAst >> ___irMethodLocalClassMethodReason___ [
 	nil when it may (cut 79).
 
 	The one shape admitted is a method of a METHOD-LOCAL class -- a ``class''
-	statement inside a def, which cut 76 carries as a compiled-text helper.  Its
+	statement inside a def, which cut 76 carries as a helper method.  Its
 	method bodies are the SAME shape as a module-level class's: read off the text
 	path, the only differences are the qualname prefix in the argument-error
 	literals (``f.<locals>.C.get'' for ``C.get''), a captured enclosing local read

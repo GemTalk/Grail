@@ -11,9 +11,8 @@ value, a default or a decorator, each built by its own emitter as in a def.
 
 The tests load tests/python/class_body_decorators_ir.py and
 class_body_function_scopes_ir.py, compare every check with CPython's answer
-on the IR arm and with the text helper as the control,
-and check that the helpers really were built through IR -- correct answers
-from a text helper would prove nothing.  ClassBodyNamespaceIRTestCase >>
+on the IR arm and on the text arm, and check that the helpers really were
+built through IR.  ClassBodyNamespaceIRTestCase >>
 testTheRefusalsAreCensusRows pins the census rows of the shapes still refused."
 Class {
 	#name : 'ClassBodyDecoratorsIRTestCase',
@@ -74,16 +73,15 @@ ClassBodyDecoratorsIRTestCase >> ___helpersOf___: aClass [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodyDecoratorsIRTestCase >> ___load___: aFixture helpers: irHelpers [
-	"aFixture, freshly compiled on the IR arm with the census on, its class
-	helpers built through IR or (irHelpers false) from text."
+ClassBodyDecoratorsIRTestCase >> ___load___: aFixture irCodegen: irCodegen [
+	"aFixture, freshly compiled with the census on, on the IR arm (irCodegen
+	true) or on the text arm."
 
 	| m name |
 	name := aFixture at: 2.
 	(importlib @env1:modules) removeKey: name asSymbol ifAbsent: [].
 	self ___forgetCanonicalModule___: name.
-	importlib ___irCodegenForce___: true.
-	importlib ___irClassHelperIRForce___: irHelpers.
+	importlib ___irCodegenForce___: irCodegen.
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: true.
@@ -122,7 +120,7 @@ ClassBodyDecoratorsIRTestCase >> testTheFixturesAgreeWithCPython [
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	bad := OrderedCollection new.
 	self ___fixtures___ do: [:fx |
-		bad addAll: (self ___disagreementsOf___: (self ___load___: fx helpers: true)
+		bad addAll: (self ___disagreementsOf___: (self ___load___: fx irCodegen: true)
 			keys: (fx at: 3))].
 	self assert: bad isEmpty
 		description: 'method decorators or class-body scopes disagreeing with CPython under IR: '
@@ -139,7 +137,7 @@ ClassBodyDecoratorsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	self ___fixtures___ do: [:fx |
 		| m stats helpers |
-		m := self ___load___: fx helpers: true.
+		m := self ___load___: fx irCodegen: true.
 		stats := importlib ___irStats___.
 		self assert: (stats at: #fallbacks) = 0
 			description: (fx at: 1) , ': IR fell back to text: ' , (stats at: #lastError) printString.
@@ -158,25 +156,21 @@ ClassBodyDecoratorsIRTestCase >> testTheHelpersWereBuiltThroughIR [
 ]
 
 { #category : 'Grail-Tests' }
-ClassBodyDecoratorsIRTestCase >> testTheTextHelperIsTheControl [
-	"GRAIL_IR_CLASS_HELPER=0 (here, its force) keeps every helper compiled from
-	text -- the A/B control -- and the text helper gives CPython's answers
-	for every check but one: a text helper is not a Python frame for
-	sys._getframe, so ``lines'' sees no class-body frame where CPython (and
-	the IR helper) see the class body at the decorator's line."
+ClassBodyDecoratorsIRTestCase >> testTheTextArmAgreesWithCPython [
+	"Every check with IR codegen off (GRAIL_IR_CODEGEN=0's arm), where the
+	class is built inline in its enclosing def's text.  Every check but
+	``lines'': the class body has no frame of its own there, so sys._getframe
+	sees no class-body frame where CPython (and the IR helper) see the class
+	body at the decorator's line.  Until plan P3.7c this ran on the IR arm with
+	the method-local class helpers compiled from text
+	(GRAIL_IR_CLASS_HELPER=0), which that step deleted."
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	self ___fixtures___ do: [:fx |
-		| m helpers bad |
-		m := self ___load___: fx helpers: false.
-		helpers := self ___helpersOf___: m class.
-		self deny: helpers isEmpty.
-		helpers keysAndValuesDo: [:sel :meth |
-			self deny: (BaseException ___isIRPythonMethod___: meth)
-				description: sel , ' was built through IR with the class helper off'].
-		bad := self ___disagreementsOf___: m keys: ((fx at: 3) copyWithout: 'lines').
+		| bad |
+		bad := self ___disagreementsOf___: (self ___load___: fx irCodegen: false)
+			keys: ((fx at: 3) copyWithout: 'lines').
 		self assert: bad isEmpty
-			description: (fx at: 1) , ' disagreeing with CPython on the text helper: '
+			description: (fx at: 1) , ' disagreeing with CPython on the text arm: '
 				, bad asArray printString]
 
 ]

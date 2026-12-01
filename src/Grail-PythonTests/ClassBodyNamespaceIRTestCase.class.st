@@ -5,9 +5,8 @@ expressions is read through the class-body read the text writes too
 (NameAst >> ___emitClassBodyValueWith___:).
 
 The fixture tests load tests/python/class_body_namespace_ir.py and compare
-every check with CPython's answer, on the IR arm and with the text helper as
-the control, and check that the helpers really were built through IR --
-correct answers from a text helper would prove nothing.  The refusal test pins
+every check with CPython's answer, on the IR arm and on the text arm, and
+check that the helpers really were built through IR.  The refusal test pins
 the census rows the shapes left to later steps keep."
 Class {
 	#name : 'ClassBodyNamespaceIRTestCase',
@@ -79,15 +78,14 @@ ClassBodyNamespaceIRTestCase >> ___helpersOf___: aClass [
 ]
 
 { #category : 'Grail-Helpers' }
-ClassBodyNamespaceIRTestCase >> ___load___: irHelpers [
-	"The fixture, freshly compiled on the IR arm, its class helpers built
-	through IR or (irHelpers false) from text."
+ClassBodyNamespaceIRTestCase >> ___load___: irCodegen [
+	"The fixture, freshly compiled with the census on, on the IR arm
+	(irCodegen true) or on the text arm."
 
 	| m |
 	(importlib @env1:modules) removeKey: #'cbn_ir' ifAbsent: [].
 	self ___forgetCanonicalModule___: 'cbn_ir'.
-	importlib ___irCodegenForce___: true.
-	importlib ___irClassHelperIRForce___: irHelpers.
+	importlib ___irCodegenForce___: irCodegen.
 	importlib ___irStatsReset___.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: true.
@@ -156,12 +154,12 @@ ClassBodyNamespaceIRTestCase >> testTheHelpersWereBuiltThroughIR [
 
 { #category : 'Grail-Tests' }
 ClassBodyNamespaceIRTestCase >> testTheRefusalsAreCensusRows [
-	"The shapes left to later steps keep the class on the text helper, each
-	under a census row of its own; the shapes this step admits answer nil."
+	"The shapes the IR helper cannot build refuse the class's def, each under a
+	census row of its own (``classDef:irHelper:<reason>''); the shapes it
+	builds answer nil."
 
 	| classes expect bad |
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	importlib ___irClassHelperIRForce___: true.
 	classes := self ___classes___: 'G = 1
 def mf(): pass
 def f(p):
@@ -246,7 +244,7 @@ def f(p):
 	bad := OrderedCollection new.
 	expect do: [:assoc |
 		| got |
-		got := (classes at: assoc key) ___irClassHelperTextReason___: #('p') asSet.
+		got := (classes at: assoc key) ___irClassHelperReason___: #('p') asSet.
 		got = assoc value ifFalse: [
 			bad add: assoc key , ': ' , got printString , ' expected ' , assoc value printString]].
 	self assert: bad isEmpty description: bad asArray printString
@@ -254,24 +252,22 @@ def f(p):
 ]
 
 { #category : 'Grail-Tests' }
-ClassBodyNamespaceIRTestCase >> testTheTextHelperIsTheControl [
-	"GRAIL_IR_CLASS_HELPER=0 (here, its force) keeps every helper compiled from
-	text -- the A/B control -- and the text helper gives CPython's answers
-	for the same checks but one: a declarative text helper is not a Python
-	frame for sys._getframe, so ``body_frame'' sees the enclosing def where
-	CPython (and the IR helper) see the class body."
+ClassBodyNamespaceIRTestCase >> testTheTextArmAgreesWithCPython [
+	"Every check with IR codegen off (GRAIL_IR_CODEGEN=0's arm), where the
+	class is built inline in its enclosing def's text.  Every check but
+	``body_frame'' and ``error_frames'': the class body has no frame of its
+	own there, so sys._getframe sees the enclosing def where CPython (and the
+	IR helper) see the class body, and a traceback has no class-body entry
+	(as the fixture's docstring records).  Until plan P3.7c this ran on the
+	IR arm with the method-local class helpers compiled from text
+	(GRAIL_IR_CLASS_HELPER=0), which that step deleted; that helper had its
+	``error_frames'' entry, being a method of its own."
 
-	| m helpers bad |
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	m := self ___load___: false.
-	helpers := self ___helpersOf___: m class.
-	self deny: helpers isEmpty.
-	helpers keysAndValuesDo: [:sel :meth |
-		self deny: (BaseException ___isIRPythonMethod___: meth)
-			description: sel , ' was built through IR with the class helper off'].
-	bad := (self ___disagreementsOf___: m) reject: [:line | line beginsWith: 'body_frame:'].
+	| bad |
+	bad := (self ___disagreementsOf___: (self ___load___: false))
+		reject: [:line | (line beginsWith: 'body_frame:') or: [line beginsWith: 'error_frames:']].
 	self assert: bad isEmpty
-		description: 'class-body values disagreeing with CPython on the text helper: '
+		description: 'class-body values disagreeing with CPython on the text arm: '
 			, bad asArray printString
 
 ]

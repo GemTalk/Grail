@@ -8,8 +8,8 @@ it as a function value and stores it on the class.  The parser puts a PEP 695
 generic method's, class's or alias's type-parameter scope in such an ``if``
 too, and that scope sees the class namespace.  Since P3.5 the helper builds all
 of these through IR.  Every expectation is CPython 3.14's, verified by running
-this file directly; the IR helper, the text helper (``GRAIL_IR_CLASS_HELPER=0``)
-and the text arm (``GRAIL_IR_CODEGEN=0``) all agree with it.
+this file directly; the IR helper and
+the text arm (``GRAIL_IR_CODEGEN=0``) all agree with it.
 
 * ``if_def``: a def in either branch, bound as a method, with CPython's
   ``__qualname__`` (test_urllib's ``FakeHTTPConnection``).

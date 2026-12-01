@@ -1233,7 +1233,7 @@ AbstractNode >> ___emitIRClassBodyRuntimeClassOn___: aBuilder [
 	is a temp of the helper or of a block the class build opened, so it is read
 	through the class build's own emitter (PyMethodIRBuilder >>
 	classBuildEmitter), which resolves a name exactly as the Smalltalk compiler
-	resolves it in the text helper.  With no class build, the name is a global,
+	resolves it in the text arm's class build.  With no class build, the name is a global,
 	as the text would compile it."
 
 	| name |
@@ -1450,7 +1450,7 @@ AbstractNode >> ___emitIRModuleScopeStoreOf___: aNameSymbol from: aValueNode on:
 	(test.test_global test_caught_exception, OK -> ERROR on the flag-on arm).
 
 	Shared by the except-as, with-as and for-target bindings exactly as the
-	text helper is, so the three cannot drift apart from each other or from
+	text emit is, so the three cannot drift apart from each other or from
 	the text.
 
 	ANSWERS A NODE; IT DOES NOT APPEND ONE.  Every arm is a send:/assign:

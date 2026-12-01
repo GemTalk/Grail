@@ -10,8 +10,8 @@ name bound on the class, on every arm; ``except*`` also left it bound in a
 function and in a module.
 
 Every expectation is CPython 3.14's, verified by running this file directly;
-the IR arm (whose method-local classes are built by an IR helper), the text
-helper (``GRAIL_IR_CLASS_HELPER=0``) and the text arm (``GRAIL_IR_CODEGEN=0``)
+the IR arm (whose method-local classes are built by an IR helper) and
+the text arm (``GRAIL_IR_CODEGEN=0``)
 all agree with it.  Each case is checked for a module-level class (``_m``)
 and a method-local one (``_l``) where both apply.
 

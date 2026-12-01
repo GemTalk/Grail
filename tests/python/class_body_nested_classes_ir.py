@@ -5,8 +5,8 @@ its own -- CPython's class-body frame.  Since P3.4 a class nested in such a
 body is built through IR too, by a helper of its own: its header (decorators,
 bases, keywords) is evaluated in the OUTER class body, and its body is a frame
 named for it.  Every expectation is CPython 3.14's, verified by running this
-file directly; the IR helper, the text helper (``GRAIL_IR_CLASS_HELPER=0``)
-and the text arm (``GRAIL_IR_CODEGEN=0``) all agree with it.
+file directly; the IR helper and
+the text arm (``GRAIL_IR_CODEGEN=0``) all agree with it.
 
 * ``simple``: a nested class is an attribute of the outer one, with the
   dotted ``__qualname__``.

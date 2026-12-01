@@ -2534,8 +2534,8 @@ CallAst >> ___emitIRClassBodySiblingCallOn___: aBuilder [
 	"The #classBodySiblingCall shape: ``((UnboundMethod @env1:definingClass:
 	<cls> selector: #'f') @env1:value: { args } value: kw)'', the text's
 	class-body call of a sibling def, with the class under construction read
-	through the helper's class build emitter as the text helper's compile
-	reads it."
+	through the helper's class build emitter as the text arm's compile of the
+	class build reads it."
 
 	| cls um argsArray kw |
 	cls := aBuilder classBuildEmitter valueOf: [
