@@ -367,15 +367,9 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 			aBuilder if: guard then: [
 				aBuilder add: (aBuilder
 					send: #pass to: (aBuilder var: exLeaf) with: { } env: 0)].
-			CallAst functionBeingCompiled ifNotNil: [:func |
-				| pyCode |
-				pyCode := aBuilder
-					send: #'name:filename:firstlineno:'
-					to: (aBuilder globalNamed: #PyCode)
-					with: { aBuilder obj: func name asString.
-						aBuilder obj: (CallAst sourcePath ifNil: ['<grail>']).
-						aBuilder obj: func beginLine }
-					env: 0.
+			"The function's frame, or ``<module>'' at module scope (P4.3b): the
+			frame the text names (___emitPushCatchingFrameOn___:target:)."
+			(self ___emitIRCatchingCodeOn___: aBuilder) ifNotNil: [:pyCode |
 				"``except X as NAME'' also binds NAME in the catching frame's f_locals
 				(target:), because Grail's f_locals is a snapshot taken while the
 				exception propagates -- before the handler stores the name -- where
@@ -516,21 +510,15 @@ TryAst >> ___emitIRPushCatchingFrameOn___: aBuilder ex: exLeaf [
 
 	``pos: nil'' rather than the text's ___curPos___, as every IR catching-frame
 	push does: the builder derives the line from the captured ips.  Skipped
-	outside a function, where there is no PyCode to name -- the ordinary
-	handler's emit skips it there for the same reason."
+	where there is no frame to name (___emitIRCatchingCodeOn___:): a class
+	body.  At module scope the frame is ``<module>'' (P4.3b), as the text's."
 
-	| func payload pyCode |
-	func := CallAst functionBeingCompiled.
-	func isNil ifTrue: [^ self].
+	| payload pyCode |
+	self ___irCatchingFrame___ isNil ifTrue: [^ self].
 	payload := aBuilder
 		send: #'___payloadOf___:' to: (aBuilder globalNamed: #BaseException)
 		with: { aBuilder var: exLeaf } env: 0.
-	pyCode := aBuilder
-		send: #'name:filename:firstlineno:' to: (aBuilder globalNamed: #PyCode)
-		with: { aBuilder obj: func name asString.
-			aBuilder obj: (CallAst sourcePath ifNil: ['<grail>']).
-			aBuilder obj: func beginLine }
-		env: 0.
+	pyCode := self ___emitIRCatchingCodeOn___: aBuilder.
 	aBuilder add: (aBuilder
 		send: #'___pushCatchingFrame___:pos:' to: payload
 		with: { pyCode. aBuilder nilLit } env: 0).

@@ -31,6 +31,11 @@ P4.3a builds the def statements through IR -- a top-level def's records and
 decorators, and a def in an if or a loop: tests/python/module_defs_ir.py agrees
 with CPython 3.14 through IR in strict mode, split over budget, and on the
 text arm.
+
+P4.3b builds try -- except, except*, else, finally, named handlers -- and with
+through IR, with the statements, defs and other trys and withs inside them:
+tests/python/module_try_with_ir.py agrees with CPython 3.14 through IR in
+strict mode, split over budget, and on the text arm.
 "
 Class {
 	#name : 'ModuleBodySeamTestCase',
@@ -96,6 +101,20 @@ ModuleBodySeamTestCase >> ___loadStatementsIR: irBoolean [
 	^ importlib
 		loadModuleFromPath: importlib grailDir , '/tests/python/module_statements_ir.py'
 		name: 'module_statements_ir'
+
+]
+
+{ #category : 'Grail-Private' }
+ModuleBodySeamTestCase >> ___loadTryWithIR: irBoolean [
+	"Load the try and with fixture with the seam forced on or off, fresh, as
+	___loadFixtureIR: loads the frames one."
+
+	self ___reset___: #('module_try_with_ir' 'module_try_with_ir_body').
+	importlib ___irCodegenForce___: irBoolean.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_try_with_ir.py'
+		name: 'module_try_with_ir'
 
 ]
 
@@ -179,7 +198,7 @@ ModuleBodySeamTestCase >> tearDown [
 			ifNotNil: [:v | temps at: k put: v]].
 	self ___reset___: #('module_body_frames_across_helpers' 'module_body_frames_big'
 		'seam_reimport_probe' 'module_statements_ir' 'module_statements_ir_body'
-		'module_defs_ir' 'module_defs_ir_body').
+		'module_defs_ir' 'module_defs_ir_body' 'module_try_with_ir' 'module_try_with_ir_body').
 	registrySnapshot ifNotNil: [:snap |
 		importlib ___canonicalRegistryRestore___: snap.
 		registrySnapshot := nil].
@@ -561,5 +580,79 @@ ModuleBodySeamTestCase >> testSimpleStatementsAgreeWithCPythonWithTheStatementsO
 	self assert: ((self ___helpersOf___: body) select: [:sel |
 			BaseException ___isIRPythonMethod___: (body compiledMethodAt: sel environmentId: 1)])
 		isEmpty
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testTryWithStatementsAgreeWithCPythonOnTheTextArm [
+	"The oracle: one text ``initialize'', no helper, the same answers."
+
+	| mod |
+	mod := self ___loadTryWithIR: false.
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	self assert: (self ___helpersOf___: (mod @env1:___pyAttrLoad___: #'m') class) isEmpty
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testTryWithStatementsAgreeWithCPythonThroughIR [
+	"P4.3b: every try and with statement of the fixture's body -- the optional
+	import, try / except / else / finally, named handlers, the shield, a try
+	in a loop, except*, defs in a try, an except clause, a finally and a with,
+	nested trys and withs -- is built through IR, in strict mode, so a build
+	that fails raises rather than falling back.  Every check reads CPython's
+	answer, the census counts every module statement but the class as IR
+	(``msi:'' equal to ``ms:'', no ``msr:'' row), and the one text helper left
+	holds the statement P4.3b does not build, ``class CM''."
+
+	| mod body helpers rows text |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[mod := self ___loadTryWithIR: true]
+		ensure: [importlib ___irCensusOn: false].
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_try_with_ir_body'.
+	self assert: (rows at: #'ms:Try') > 10 description: rows printString.
+	self assert: (rows at: #'ms:With') >= 4 description: rows printString.
+	rows keysAndValuesDo: [:k :v |
+		((k beginsWith: 'ms:') and: [k ~= #'ms:ClassDef']) ifTrue: [
+			self assert: (rows at: ('msi:' , (k copyFrom: 4 to: k size)) asSymbol ifAbsent: [0])
+				equals: v description: k , ' in ' , rows printString].
+		self deny: (k beginsWith: 'msr:') description: rows printString].
+	body := (mod @env1:___pyAttrLoad___: #'m') class.
+	helpers := self ___helpersOf___: body.
+	text := helpers reject: [:sel |
+		BaseException ___isIRPythonMethod___: (body compiledMethodAt: sel environmentId: 1)].
+	self assert: text size equals: 1 description: helpers printString.
+	self assert: ((body compiledMethodAt: text first environmentId: 1) sourceString
+		includesString: 'CM') description: text printString.
+	self assert: (self ___sentHelpersOf___: (body compiledMethodAt: #initialize environmentId: 1))
+		equals: helpers
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testTryWithStatementsOverBudgetAreSplit [
+	"With a budget of a few dozen step points the groups holding trys and
+	withs are split in half and rebuilt from the AST -- handler blocks, except*
+	clauses, context-manager blocks and the closures of defs inside them among
+	them -- and every check still reads CPython's answer: a try's or a with's
+	build registers nothing a second build would duplicate."
+
+	| mod rows |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	ModuleBodySeam limitsForce: #(nil 40 nil nil nil).
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[mod := self ___loadTryWithIR: true]
+		ensure: [importlib ___irCensusOn: false].
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_try_with_ir_body'.
+	self assert: (rows at: #'mh:split' ifAbsent: [0]) > 0 description: rows printString
 
 ]

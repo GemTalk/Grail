@@ -1200,6 +1200,38 @@ AbstractNode >> ___emitExecutionRecordOf___: anAnnotation on: e [
 ]
 
 { #category : 'Grail-IR Codegen' }
+AbstractNode >> ___emitIRCatchingCodeOn___: aBuilder [
+	"The ``PyCode name: ... filename: ... firstlineno: ...'' node naming the
+	frame that CATCHES an exception at this node -- an except clause's entry,
+	an except* handler's, a with statement's __exit__ traceback -- or nil
+	where there is no frame to name.  The IR twin of the frame the text names
+	in TryAst >> ___emitPushCatchingFrameOn___:target: and WithAst >>
+	___emitExitTracebackOn___:, by the same rule:
+
+	  * in a function, the function: its name and first line;
+	  * at MODULE scope, CPython's ``<module>'', first line 1 (P4.3b).  The IR
+	    path had no module-scope try or with until the statement seam built
+	    them, and answered nil there, so an exception caught at module scope
+	    had no traceback at all -- ``e.__traceback__'' None, where the text
+	    gives the ``<module>'' frame;
+	  * anywhere else, nil.  That includes a CLASS BODY's runtime try or with
+	    (P3.4), which the text names ``<module>'' as well, and which keeps
+	    the IR answer it had: a class body is not a frame of its own on
+	    either arm yet (#2348), and changing what it pushes is P4.4's."
+
+	| frame |
+	frame := self ___irCatchingFrame___.
+	frame isNil ifTrue: [^ nil].
+	^ aBuilder
+		send: #'name:filename:firstlineno:' to: (aBuilder globalNamed: #PyCode)
+		with: { aBuilder obj: (frame at: 1).
+			aBuilder obj: (CallAst sourcePath ifNil: ['<grail>']).
+			aBuilder obj: (frame at: 2) }
+		env: 0
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 AbstractNode >> ___emitIRChunkedArrayOf___: irValues on: aBuilder [
 	"The IR twin of ___printElementsArrayOf___:on: -- one array node when there
 	are at most ___braceChunkSize___ values, else array nodes of that size
@@ -2662,6 +2694,22 @@ AbstractNode >> ___inferredTypeName___ [
 	can tell from its shape alone -- CPython's infer_type (Python/codegen.c)
 	-- or nil.  What the missed-comma warnings name."
 
+	^ nil
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+AbstractNode >> ___irCatchingFrame___ [
+	"{ name. first line } of the frame that catches an exception at this node,
+	or nil where there is none to name -- ___emitIRCatchingCodeOn___:'s rule:
+	the function being compiled; ``<module>'', 1 at module scope outside a
+	class body (P4.3b); nil otherwise."
+
+	| func |
+	func := CallAst functionBeingCompiled.
+	func notNil ifTrue: [^ { func name asString. func beginLine }].
+	(CallAst moduleBodyBeingCompiled and: [self ___classBodyScope___ isNil])
+		ifTrue: [^ { '<module>'. 1 }].
 	^ nil
 
 ]
