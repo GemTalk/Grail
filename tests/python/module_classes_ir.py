@@ -15,8 +15,8 @@ move must keep:
   * nested classes' qualnames;
   * classes in an if, a try (body, handler, finally), a for (a new class per
     iteration) and a with;
-  * class decorators applied bottom-up, at their own lines, and one that
-    replaces the class;
+  * class decorators applied bottom-up, from the module's frame at their own
+    lines, a raising one's traceback, and one that replaces the class;
   * a metaclass's __prepare__, __new__ and __init__ with class keywords, and
     the metaclass inherited by a subclass;
   * __init_subclass__ with a class keyword, and __set_name__;
@@ -72,6 +72,8 @@ EXPECTED = {
                    [('apply', 'inner', 'Decorated'), ('apply', 'outer', 'Decorated')],
                    ('replaced', 'Replaced')),
     'decorator_lines': [ml('deco_inner'), ml('deco_outer')],
+    'decorator_callers': ['<module>', '<module>'],
+    'decorator_raises': [('<module>', ml('deco_boom')), ('boom', ml('boom_raise'))],
     'metaclass': (True, True, 'mint', True,
                   [('prepare', 'WithMeta', ['flavour']), ('body', 'WithMeta'),
                    ('new', 'WithMeta', True), ('init', 'WithMeta'),

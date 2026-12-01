@@ -13,7 +13,9 @@ CPython today:
     line a compound statement of the body last stored, so no check reads a
     frame or a line from inside a class body, or a class body's traceback;
   * the order a class decorator EXPRESSION is evaluated in (#2257): only the
-    order decorators are APPLIED is checked;
+    order decorators are APPLIED is checked, and the frame they are applied
+    from (``<module>'' at the decorator's line, which both arms get right
+    today and an IR class helper must not change);
   * zero-argument super() and __class__ when the module name no longer holds
     the defining class (decorated, rebound, a second class of the same name):
     they read the class by name today.  Only the shapes where the name still
@@ -22,6 +24,7 @@ CPython today:
     identity, CPython mints a new one) and #2322's metaclass on re-import.
 """
 import sys
+import traceback
 import enum
 import dataclasses
 import typing
@@ -203,7 +206,8 @@ R['compound'] = (InIf.where, InTry.where, InExcept.where, InFinally.where,
 # --- class decorators: applied bottom-up, at their own line, with the class ---
 def tagging(tag):
     def deco(cls):
-        LOG.append(('apply', tag, cls.__name__, sys._getframe(1).f_lineno))
+        caller = sys._getframe(1)
+        LOG.append(('apply', tag, cls.__name__, caller.f_lineno, caller.f_code.co_name))
         cls.tags = getattr(cls, 'tags', ()) + (tag,)
         return cls
     return deco
@@ -226,6 +230,22 @@ class Replaced:
 
 R['decorators'] = (Decorated.tags, [e[:3] for e in LOG if e[0] == 'apply'], Replaced)
 R['decorator_lines'] = [e[3] for e in LOG if e[0] == 'apply']
+# The decorator is applied from the module's frame, not from a frame of the
+# class body (on the IR arm a METHOD-LOCAL class's decorator still runs one
+# frame deeper, in its class-body helper: P3.8's issue draft).
+R['decorator_callers'] = [e[4] for e in LOG if e[0] == 'apply']
+
+
+def boom(cls):
+    raise ValueError('boom')  # @boom_raise
+
+
+try:
+    @boom  # @deco_boom
+    class Boomed:
+        pass
+except ValueError as e:
+    R['decorator_raises'] = [(f.name, f.lineno) for f in traceback.extract_tb(e.__traceback__)]
 
 
 # --- metaclass: __prepare__, __new__, __init__, and keywords ---
