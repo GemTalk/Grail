@@ -36,6 +36,11 @@ P4.3b builds try -- except, except*, else, finally, named handlers -- and with
 through IR, with the statements, defs and other trys and withs inside them:
 tests/python/module_try_with_ir.py agrees with CPython 3.14 through IR in
 strict mode, split over budget, and on the text arm.
+
+P4.3c builds the statements holding a lambda, a comprehension or a call that
+reads the calling scope, and ``type X = ...'' and ``match'', through IR:
+tests/python/module_scopes_ir.py agrees with CPython 3.14 through IR in strict
+mode, split over budget, and on the text arm.
 "
 Class {
 	#name : 'ModuleBodySeamTestCase',
@@ -59,6 +64,14 @@ ModuleBodySeamTestCase >> ___helpersOf___: aClass [
 
 	^ (((aClass selectorsForEnvironment: 1) select: [:sel | ModuleBodySeam isHelperSelector: sel])
 		asSortedCollection: [:a :b | (self ___offsetOf___: a) <= (self ___offsetOf___: b)]) asArray
+
+]
+
+{ #category : 'Grail-Private' }
+ModuleBodySeamTestCase >> ___knownGapsIn___: aModule [
+	"The scopes fixture's KNOWN checks that disagree with CPython, sorted."
+
+	^ ((aModule @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
 
 ]
 
@@ -87,6 +100,21 @@ ModuleBodySeamTestCase >> ___loadFixtureIR: irBoolean [
 	^ importlib
 		loadModuleFromPath: importlib grailDir , '/tests/python/module_body_frames_across_helpers.py'
 		name: 'module_body_frames_across_helpers'
+
+]
+
+{ #category : 'Grail-Private' }
+ModuleBodySeamTestCase >> ___loadScopesIR: irBoolean [
+	"Load the lambdas, comprehensions, scope-reading calls, type and match
+	fixture with the seam forced on or off, fresh, as ___loadFixtureIR: loads
+	the frames one."
+
+	self ___reset___: #('module_scopes_ir' 'module_scopes_ir_body').
+	importlib ___irCodegenForce___: irBoolean.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_scopes_ir.py'
+		name: 'module_scopes_ir'
 
 ]
 
@@ -198,7 +226,8 @@ ModuleBodySeamTestCase >> tearDown [
 			ifNotNil: [:v | temps at: k put: v]].
 	self ___reset___: #('module_body_frames_across_helpers' 'module_body_frames_big'
 		'seam_reimport_probe' 'module_statements_ir' 'module_statements_ir_body'
-		'module_defs_ir' 'module_defs_ir_body' 'module_try_with_ir' 'module_try_with_ir_body').
+		'module_defs_ir' 'module_defs_ir_body' 'module_try_with_ir' 'module_try_with_ir_body'
+		'module_scopes_ir' 'module_scopes_ir_body').
 	registrySnapshot ifNotNil: [:snap |
 		importlib ___canonicalRegistryRestore___: snap.
 		registrySnapshot := nil].
@@ -501,6 +530,87 @@ e = d + 1
 		description: (self ___helpersOf___: mod class) printString.
 	self deny: (BaseException ___isModuleSeamDispatcher___:
 		(mod class compiledMethodAt: #initialize environmentId: 1))
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testScopeStatementsAgreeWithCPythonOnTheTextArm [
+	"The oracle: one text ``initialize'', no helper, the same answers.  The
+	fixture's KNOWN gaps are the IR arm's, plus a lambda's second line, which
+	the text reads as its first (as P4.2's MULTILINE)."
+
+	| mod |
+	mod := self ___loadScopesIR: false.
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	self assert: (self ___knownGapsIn___: mod)
+		equals: '[''comp_dir'', ''comp_locals'', ''genexp_frame'', ''genexp_tb'', ''lambda_frame_multiline'', ''lambda_kwdefaults'', ''uncaught_genexp'']'.
+	self assert: (self ___helpersOf___: (mod @env1:___pyAttrLoad___: #'m') class) isEmpty
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testScopeStatementsAgreeWithCPythonThroughIR [
+	"P4.3c: the module statements of the scopes fixture's body that hold a
+	lambda, a comprehension, a no-argument globals() / locals() / vars() /
+	dir(), eval, exec or super, and its ``type X = ...'' and ``match''
+	statements, are built through IR, in strict mode, so a build that fails
+	raises rather than falling back.  Every check reads CPython's answer, the
+	census counts every module statement but the class as IR (``msi:'' equal
+	to ``ms:'', no ``msr:'' row), and the one text helper left holds the
+	statement P4.3c does not build, ``class LaterClass''."
+
+	| mod body helpers rows text |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[mod := self ___loadScopesIR: true]
+		ensure: [importlib ___irCensusOn: false].
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	"Gaps CPython does not share, the same on the text arm (each was so before
+	P4.3c); the text arm adds a lambda's second line."
+	self assert: (self ___knownGapsIn___: mod)
+		equals: '[''comp_dir'', ''comp_locals'', ''genexp_frame'', ''genexp_tb'', ''lambda_kwdefaults'', ''uncaught_genexp'']'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_scopes_ir_body'.
+	self assert: (rows at: #'ms:Match') >= 7 description: rows printString.
+	self assert: (rows at: #'ms:TypeAlias') >= 2 description: rows printString.
+	rows keysAndValuesDo: [:k :v |
+		((k beginsWith: 'ms:') and: [k ~= #'ms:ClassDef']) ifTrue: [
+			self assert: (rows at: ('msi:' , (k copyFrom: 4 to: k size)) asSymbol ifAbsent: [0])
+				equals: v description: k , ' in ' , rows printString].
+		self deny: (k beginsWith: 'msr:') description: rows printString].
+	body := (mod @env1:___pyAttrLoad___: #'m') class.
+	helpers := self ___helpersOf___: body.
+	text := helpers reject: [:sel |
+		BaseException ___isIRPythonMethod___: (body compiledMethodAt: sel environmentId: 1)].
+	self assert: text size equals: 1 description: helpers printString.
+	self assert: ((body compiledMethodAt: text first environmentId: 1) sourceString
+		includesString: 'LaterClass') description: text printString.
+	self assert: (self ___sentHelpersOf___: (body compiledMethodAt: #initialize environmentId: 1))
+		equals: helpers
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testScopeStatementsOverBudgetAreSplit [
+	"With a budget of a few dozen step points the groups holding lambdas,
+	comprehensions, generator expressions, matches and type aliases are split
+	in half and rebuilt from the AST, and every check still reads CPython's
+	answer: their builds register nothing a second build would duplicate."
+
+	| mod rows |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	ModuleBodySeam limitsForce: #(nil 40 nil nil nil).
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[mod := self ___loadScopesIR: true]
+		ensure: [importlib ___irCensusOn: false].
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_scopes_ir_body'.
+	self assert: (rows at: #'mh:split' ifAbsent: [0]) > 0 description: rows printString
 
 ]
 
