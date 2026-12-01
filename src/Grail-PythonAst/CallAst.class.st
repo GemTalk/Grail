@@ -2270,13 +2270,23 @@ CallAst >> ___emitClassBodyLocalsWith___: e [
 	P3.6) share one description:
 
 	    (((Python @env0:at: #builtins) @env0:___instance___)
-	        ___buildClassBodyLocals___: { { 'a'. <read of a> }. ... } forClass: <cls>)
+	        ___buildClassBodyLocals___: { { 'a'. [<read of a>] }. ... } forClass: <cls>)
 
 	One pair per name the body has bound so far (CallAst classBodyBoundNames),
 	each value read by a NameAst built here and compiled under the live
 	class-body context (CallAst class >> ___emitFreeVariableRead___:parent:on:),
 	so a sibling def, a prior attribute and a name bound behind codegen's back
-	read as any other class-body read of them does."
+	read as any other class-body read of them does.
+
+	Each read is a BLOCK, which the runtime runs only for a name the class
+	body has bound at the moment of the call (builtins >>
+	___classBodyLocals___:forClass:, which is where the names and their order
+	come from).  The static names are no longer the whole answer: a name a
+	``try'', ``for'' or ``except'' binds, or one written through an earlier
+	locals(), has no statement of its own (#2324, #2352).  And they are no
+	longer certainly bound: after ``del x'' an eager read of ``x'' falls to the
+	module's ``x'', or, for an attribute whose accessor the delete removed, does
+	not compile into anything that can answer at all."
 
 	| builtinsInstance pairs |
 	builtinsInstance := [e paren: [
@@ -2285,9 +2295,10 @@ CallAst >> ___emitClassBodyLocalsWith___: e [
 	pairs := (CallAst classBodyBoundNames ifNil: [#()]) asArray collect: [:each |
 		[e braceArray: {
 			[e string: each asString].
-			[e expressionNode: (CallAst ___freeVariableReadNode___: each asSymbol parent: self)]}]].
+			[e block: [
+				e expressionNode: (CallAst ___freeVariableReadNode___: each asSymbol parent: self)]]}]].
 	^ e paren: [
-		e send: #'___buildClassBodyLocals___:forClass:' env: nil to: builtinsInstance with: {
+		e send: #'___classBodyLocals___:forClass:' env: nil to: builtinsInstance with: {
 			[e terminatedBraceArray: pairs].
 			[e var: CallAst ___classBeingCompiledVar___]}]
 
@@ -6301,12 +6312,15 @@ CallAst >> printClassBodyLocalsOn: aStream [
 	            def m(self): return x
 	            z = list(locals())      # ['y', 'm'] -- 'x' must not be here
 
-	``bound so far'' comes from CallAst classBodyBoundNames, which ClassDefAst
-	already computes per attribute for sequential-execution ordering, so a name
-	bound LATER in the body is correctly absent too.  Each value is read by
-	letting a NameAst compile itself under the live class-body context, which
-	routes a sibling def to a BoundMethod and a plain attribute to the class
-	store -- the same expressions any other class-body reference emits.
+	``bound so far'' is a RUNTIME fact: the class keeps the order its body
+	binds names in as the body runs (object >> ___classBodyBindingOrder___), so
+	a name bound in a ``try'', ``for'' or ``except'', or through an earlier
+	locals() write, is listed, a deleted one is not, and a name bound LATER in
+	the body is correctly absent.  The values of the names a statement before
+	the call binds (CallAst classBodyBoundNames) are read by letting a NameAst
+	compile itself under the live class-body context, which routes a sibling
+	def to a BoundMethod and a plain attribute to the class store -- the same
+	expressions any other class-body reference emits.
 
 	Grail's class bodies compile to static attribute stores rather than
 	executing into a real mapping, so the entries are a SNAPSHOT -- an instance
@@ -6322,8 +6336,8 @@ CallAst >> printClassBodyLocalsOn: aStream [
 	``__module__'' / ``__qualname__'' / ``__firstlineno__'' entries CPython
 	seeds a class namespace with are absent -- they are not names the body
 	binds, and emitting two of the three would be no closer to CPython than
-	emitting none.  And the order is the class body's binding order rather
-	than a dict's insertion order over those dunders first."
+	emitting none (#2346).  The order is otherwise a dict's: the order the body
+	first bound each name in, a name bound again after a ``del'' at the end."
 
 	"Written through a ClassBuildEmitter, which the IR-built method-local class
 	helper shares (___emitClassBodyLocalsWith___:, plan P3.6)."

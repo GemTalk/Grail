@@ -2466,6 +2466,81 @@ builtins >> ___checkStringPresentation___: aParsedSpec [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___classBodyLocals___: thunkPairs forClass: aClass [
+	"Backing for the CLASS-BODY locals()/vars() rewrite (CallAst >>
+	___emitClassBodyLocalsWith___:): the class namespace as it stands at the
+	call, as a ClassBodyLocals, so a write through it binds a class attribute.
+
+	CPython's answer is the namespace itself, so it lists every name the body
+	has bound so far, in the order the body first bound it.  Two sources make
+	that up here, because Grail's class body is not a namespace:
+
+	  * the NAMES and their ORDER come from the class's binding record
+	    (object >> ___classBodyBindingOrder___), which every class-body binding
+	    adds to as it runs: a statement's store, a def, a nested class, a store
+	    inside a ``try'', ``for'' or ``except'', a write through an earlier
+	    locals(), and a ``del'' taking one out again;
+	  * the VALUES come from thunkPairs -- {name. [read]} for each name a
+	    statement before the call binds, the read codegen compiles for that
+	    name, which knows what a def or a nested class reads as -- and, for a
+	    name no statement before the call binds, from the class's own holder,
+	    where every other class-body binding lands.
+
+	A thunk runs only for a name the record lists, so a name the body has
+	deleted is not read at all: the read would fall through to a module global
+	of the same name, or answer nothing, an attribute's accessor being gone.
+
+	A metaclass's __prepare__ namespace, when the class statement has one and
+	it is a dict (enum.EnumDict is), already holds every binding in CPython's
+	order, and CPython's locals() IS that namespace: so its keys are the names,
+	including the ones __prepare__ seeded it with, which no class-body binding
+	made, and their value is the namespace's own.
+
+	With no record -- no class body of aClass is running -- the thunks are run
+	in turn and every bound one kept, which is what ___buildClassBodyLocals___:
+	forClass: answered.
+
+	The entries go in BEFORE the class is bound, which is what keeps seeding
+	from writing through: ClassBodyLocals >> __setitem__ is the inherited dict
+	store until ___grailBindClass___ runs."
+
+	| d order thunks ns nsKeys |
+	d := ClassBodyLocals ___new___.
+	order := aClass ___classBodyBindingOrder___.
+	ns := aClass ___grailPendingNamespace___.
+	(order ~~ nil and: [ns ~~ nil and: [ns @env0:isKindOf: PyDict]]) ifTrue: [
+		nsKeys := IdentityKeyValueDictionary @env0:new.
+		order := OrderedCollection @env0:new.
+		ns @env0:keysDo: [:k |
+			(k @env0:isKindOf: CharacterCollection) ifTrue: [
+				order @env0:add: k @env0:asString @env0:asSymbol.
+				nsKeys @env0:at: k @env0:asString @env0:asSymbol put: k]]].
+	order == nil
+		ifTrue: [
+			thunkPairs @env0:do: [:pair | | v |
+				v := (pair @env0:at: 2) @env0:value.
+				v == nil ifFalse: [
+					d __setitem__: ((pair @env0:at: 1) @env0:asUnicodeString) _: v]]]
+		ifFalse: [
+			thunks := IdentityKeyValueDictionary @env0:new.
+			thunkPairs @env0:do: [:pair |
+				thunks @env0:at: (pair @env0:at: 1) @env0:asSymbol put: (pair @env0:at: 2)].
+			order @env0:do: [:sym | | thunk v |
+				thunk := thunks @env0:at: sym otherwise: nil.
+				v := thunk == nil
+					ifTrue: [aClass ___classBodyDynamicRead___: sym]
+					ifFalse: [thunk @env0:value].
+				(v == nil and: [nsKeys ~~ nil]) ifTrue: [
+					(nsKeys @env0:at: sym otherwise: nil) ifNotNil: [:k |
+						v := ns @env0:at: k otherwise: nil]].
+				v == nil ifFalse: [
+					d __setitem__: sym @env0:asUnicodeString _: v]]].
+	d ___grailBindClass___: aClass.
+	^ d
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___codePointsOf___: aString [
 	"The code points of a Python str, whichever class is carrying it.
 
