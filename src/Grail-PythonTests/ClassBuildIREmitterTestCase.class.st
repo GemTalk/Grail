@@ -194,8 +194,9 @@ ClassBuildIREmitterTestCase >> testLiteralsSendsAndCascades [
 { #category : 'Grail-Tests' }
 ClassBuildIREmitterTestCase >> testTheFixtureAgreesWithCPython [
 	"Every check of method_local_class_ir.py, on the IR arm: CPython's header
-	order, the decorator's own line (#1518), no class-body frame for an error
-	raised while the class is built, and the ordinary declarative bodies."
+	order, the decorator's own line (#1518), the frame a class decorator is
+	applied from (#2387), no class-body frame for an error raised while the
+	class is built, and the ordinary declarative bodies."
 
 	| m r expected bad |
 	m := self ___fixtureModule___.
@@ -204,7 +205,8 @@ ClassBuildIREmitterTestCase >> testTheFixtureAgreesWithCPython [
 	bad := OrderedCollection new.
 	#('header_order' 'decorator_call_lines' 'build_error_frames' 'plain_body'
 	  'captures' 'exception_class' 'slots' 'starred_base'
-	  'init_subclass_keywords' 'class_in_a_method' 'init_subclass_caller') do: [:k |
+	  'init_subclass_keywords' 'class_in_a_method' 'init_subclass_caller'
+	  'decorator_callers' 'nested_decorator_raises') do: [:k |
 		| got want |
 		got := (r @env1:__getitem__: k) @env1:__repr__ @env0:asString.
 		want := (expected @env1:__getitem__: k) @env1:__repr__ @env0:asString.

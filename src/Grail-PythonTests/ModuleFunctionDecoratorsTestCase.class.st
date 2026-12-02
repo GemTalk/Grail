@@ -105,7 +105,9 @@ ModuleFunctionDecoratorsTestCase >> testDecoratorsRunAtTheirOwnLine [
 	staticmethod / classmethod / property around them), defs inside a
 	function or a try, and a raising decorator's traceback.  Also a class
 	inside a function and the defs in it (#1518): stacked, called
-	(``@deco(arg)''), nested, inside a method of such a class, and raising.
+	(``@deco(arg)''), nested, inside a method of such a class, and raising;
+	and the frame a decorator on such a class is applied from, by name
+	(#2387).
 
 	See tests/python/decorator_lines.py (CPython 3.14's values)."
 
@@ -118,7 +120,7 @@ ModuleFunctionDecoratorsTestCase >> testDecoratorsRunAtTheirOwnLine [
 	 expected := mod @env1:___pyAttrLoad___: #'EXPECTED'.
 	 keys := mod @env1:___pyAttrLoad___: #'KEYS'.
 	 b := builtins @env1:instance.
-	 self assert: (keys @env1:__len__) equals: 17.
+	 self assert: (keys @env1:__len__) equals: 21.
 	 0 to: (keys @env1:__len__) - 1 do: [:i |
 		| k got want |
 		k := keys @env1:__getitem__: i.

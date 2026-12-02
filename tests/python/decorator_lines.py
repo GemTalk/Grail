@@ -10,7 +10,9 @@ it, and inside a class body the CLASS line.
 A class inside a function is checked the same way (#1518): on the IR arm its
 body runs in a helper method of its own, CPython's class-body frame, and the
 caller's f_lineno inside a decorator there, or on the class, is still the
-decorator's own line.
+decorator's own line.  A decorator ON such a class is applied from the frame
+the class statement runs in, as CPython applies it, so its caller is the
+enclosing def, by name as well as by line (#2387).
 
 Every check is verified against CPython by running the file directly.  Line
 numbers are taken relative to a marker line so the checks survive edits.
@@ -125,9 +127,9 @@ except ValueError as _e:
 # On the IR arm such a class's body runs in a helper method of its own, which
 # is CPython's class-body frame; the text arm runs it in the enclosing def.
 # Either way the caller's f_lineno inside a decorator is the decorator's own
-# line, as in CPython.  Only LINES are checked: on the IR arm a CLASS
-# decorator is applied from inside that helper, one frame deeper than
-# CPython's (its line is right), and the text arm has no class-body frame.
+# line, as in CPython.  Only LINES are checked here, because a METHOD
+# decorator's caller is the class-body frame, which the text arm does not
+# have.  The caller of a CLASS decorator is checked by name too, further down.
 local_seen = []
 
 
@@ -211,6 +213,71 @@ def local_raising_class_decorator():
         return tb_lines(e)
 
 
+# WHO applies a CLASS decorator (#2387): the frame the class statement runs
+# in, after the class body's frame has returned -- the enclosing def, at the
+# decorator's own line, called from whoever called the def.  Until P4.4p the
+# IR arm applied it from inside the class's helper, its class-body frame: the
+# caller was a frame named for the class, the def reported its ``class'' line,
+# and a raising decorator's traceback had one frame too many.  A class nested
+# in another class's body is checked in method_local_class_ir.py instead: its
+# decorator runs in the OUTER class's body frame, which the text arm does not
+# have.
+def who(x):
+    f = sys._getframe(1)
+    local_seen.append((f.f_code.co_name, f.f_lineno - BASE,
+                       f.f_back.f_code.co_name))
+    return x
+
+
+def local_class_decorator_callers():
+    @who                                 # BASE + 181
+    @who                                 # BASE + 182
+    class Local:
+        pass
+
+
+def class_in_local_method_decorator_callers():
+    class Outer:
+        def meth(self):
+            @who                         # BASE + 190
+            class Deep:
+                pass
+    Outer().meth()
+
+
+def tb_frames(exc):
+    return [(fs.name, fs.lineno - BASE)
+            for fs in traceback.extract_tb(exc.__traceback__)]
+
+
+# The whole traceback, names and lines: the def at the decorator's line, then
+# the decorator -- no class-body frame, and not the ``class'' line.
+def local_raising_class_decorator_frames():
+    try:
+        @boom                            # BASE + 205
+        @who                             # BASE + 206
+        class Local:
+            pass
+    except ValueError as e:
+        return tb_frames(e)
+
+
+# The decorator's caller is the def's own frame, so it sees the def's locals.
+def decorator_sees_enclosing_locals():
+    seen_names = []
+
+    def peek(cls):
+        seen_names.extend(sorted(
+            n for n in sys._getframe(1).f_locals if not n.startswith('_')))
+        return cls
+    a = 1
+
+    @peek
+    class Local:
+        pass
+    return seen_names, a
+
+
 def rel(lines):
     return [n - BASE if isinstance(n, int) else n for n in lines]
 
@@ -239,18 +306,33 @@ record('local_raising_method_decorator',
        lambda: rel(local_raising_method_decorator())[-2:])
 record('local_raising_class_decorator',
        lambda: rel(local_raising_class_decorator())[-2:])
+record('local_class_decorator_callers',
+       lambda: local_lines(local_class_decorator_callers))
+record('class_in_local_method_decorator_callers',
+       lambda: local_lines(class_in_local_method_decorator_callers))
+record('local_raising_class_decorator_frames',
+       local_raising_class_decorator_frames)
+record('decorator_sees_enclosing_locals', decorator_sees_enclosing_locals)
 record('decorated_objects_still_work', lambda: (
     StackedClass.static(), StackedClass.klass() is None, StackedClass().prop,
     type(StackedClass.__dict__['klass']).__name__))
 
 EXPECTED = {'decorated_objects_still_work': (None, True, 1, 'classmethod'),
  'class_in_local_method_lines': [140, 138],
+ 'class_in_local_method_decorator_callers': [
+     ('meth', 190, 'class_in_local_method_decorator_callers')],
  'decorator_call_lines': [3, 8, 7, 15, 19, 22, 27, 13, 12, 32, 40, 38],
+ 'decorator_sees_enclosing_locals': (['a', 'peek', 'seen_names'], 1),
+ 'local_class_decorator_callers': [
+     ('local_class_decorator_callers', 182, 'local_lines'),
+     ('local_class_decorator_callers', 181, 'local_lines')],
  'local_class_method_firstlineno': 40,
  'local_factory_lines': [('apply 1', 117), ('apply 2', 119),
                          ('make 1', 117), ('make 2', 119)],
  'local_nested_class_lines': [128, 126, 131, 124],
  'local_raising_class_decorator': [157, -11],
+ 'local_raising_class_decorator_frames': [
+     ('local_raising_class_decorator_frames', 205), ('boom', -11)],
  'local_raising_method_decorator': [149, -11],
  'local_stacked_lines': [112, 111, 109, 108],
  'method_firstlineno': 15,
