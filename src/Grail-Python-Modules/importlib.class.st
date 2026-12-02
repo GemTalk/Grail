@@ -965,6 +965,7 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 				, (stream mapCommentShiftedBy: 'initialize' size + lf size)].
 		self ___irCensusOn___ ifTrue: [
 			self ___irCensusStatements: moduleAst body body prefix: 'ms:' def: '<module>'.
+			self ___irCensusModuleClasses___: moduleAst.
 			seam notNil ifTrue: [
 				self ___irCensusNote___: #'mh:helper' module: self ___irCensusModuleName___
 					def: '<module>' count: seam helpers size.
@@ -5817,6 +5818,116 @@ importlib class >> ___irCensusKindOf___: aNode [
 	^ (n size > 3 and: [(n copyFrom: n size - 2 to: n size) = 'Ast'])
 		ifTrue: [n copyFrom: 1 to: n size - 3]
 		ifFalse: [n]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irCensusModuleClass___: aClassDef place: aKind note: aBlock [
+	"The ``mc:'' rows of one module-level class statement
+	(___irCensusModuleClasses___:)."
+
+	| stmts readsCell scan |
+	aBlock value: 'class' value: aClassDef.
+	aBlock value: 'place:' , aKind value: aClassDef.
+	(aClassDef decorator_list ifNil: [#()]) isEmpty ifFalse: [aBlock value: 'decorated' value: aClassDef].
+	(aClassDef keywords ifNil: [#()]) do: [:kw |
+		aBlock
+			value: ((kw name notNil and: [kw name asString = 'metaclass']) ifTrue: ['metaclass'] ifFalse: ['keywords'])
+			value: aClassDef].
+	(aClassDef bases ifNil: [#()]) size = 0 ifTrue: [aBlock value: 'bases:none' value: aClassDef].
+	(aClassDef bases ifNil: [#()]) size > 1 ifTrue: [aBlock value: 'bases:multiple' value: aClassDef].
+	stmts := aClassDef body isNil ifTrue: [#()] ifFalse: [aClassDef body body ifNil: [#()]].
+	(stmts anySatisfy: [:s | (s isKindOf: AssignAst)
+		and: [(s targets ifNil: [#()]) anySatisfy: [:t |
+			(t isKindOf: NameAst) and: [t id asString = '__slots__']]]])
+			ifTrue: [aBlock value: 'body:slots' value: aClassDef].
+	(stmts anySatisfy: [:s | s isKindOf: AnnAssignAst])
+		ifTrue: [aBlock value: 'body:annotation' value: aClassDef].
+	(stmts anySatisfy: [:s | (s isKindOf: FunctionDefAst)
+		and: [(s decorator_list ifNil: [#()]) notEmpty]])
+			ifTrue: [aBlock value: 'body:methodDecorator' value: aClassDef].
+	(stmts anySatisfy: [:s | s isKindOf: ClassDefAst])
+		ifTrue: [aBlock value: 'body:nestedClass' value: aClassDef].
+	(stmts anySatisfy: [:s | { IfAst. ForAst. AsyncForAst. WhileAst. TryAst. WithAst. AsyncWithAst. MatchAst }
+		anySatisfy: [:k | s isKindOf: k]])
+			ifTrue: [aBlock value: 'body:controlFlow' value: aClassDef].
+	([aClassDef ___classBodyWalrusNames___ notEmpty] on: Error do: [:ex | ex return: false])
+		ifTrue: [aBlock value: 'body:walrus' value: aClassDef].
+	#('__init_subclass__' '__new__') do: [:dn |
+		(stmts anySatisfy: [:s | (s isKindOf: FunctionDefAst) and: [s name asString = dn]])
+			ifTrue: [aBlock value: 'def:' , dn value: aClassDef]].
+	"A zero-argument super() or a bare __class__ anywhere in the class's own
+	defs (and lambdas), not in a nested class, which has its own cell."
+	readsCell := false.
+	scan := nil.
+	scan := [:value |
+		readsCell ifFalse: [
+			(value isKindOf: SequenceableCollection)
+				ifTrue: [value isString ifFalse: [value do: [:each | scan value: each]]]
+				ifFalse: [
+					((value isKindOf: AbstractNode) and: [(value isKindOf: ClassDefAst) not]) ifTrue: [
+						((value isKindOf: NameAst) and: [value id asString = '__class__'])
+							ifTrue: [readsCell := true].
+						((value isKindOf: CallAst)
+							and: [(value function isKindOf: NameAst)
+							and: [value function id asString = 'super'
+							and: [(value arguments ifNil: [#()]) isEmpty]]])
+								ifTrue: [readsCell := true].
+						value class allInstVarNames doWithIndex: [:nm :i |
+							nm == #parent ifFalse: [scan value: (value instVarAt: i)]]]]]].
+	stmts do: [:s |
+		(s isKindOf: FunctionDefAst) ifTrue: [scan value: s body]].
+	readsCell ifTrue: [aBlock value: 'classCell' value: aClassDef].
+	^ self
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irCensusModuleClasses___: aModuleAst [
+	"One set of ``mc:'' rows per MODULE-LEVEL class statement of aModuleAst:
+	a class that is a statement of the module body, or one nested in a
+	module-level if, loop, try, with or match -- not one in a def, a lambda or
+	another class.  These are the statements plan step P4.4 moves from text
+	helpers to the class-build emitter's IR helper, and their shapes are what
+	it has to get right, so the board shows its denominator before the move.
+
+	  * ``mc:class'': every such statement;
+	  * ``mc:place:<Kind>'': the module statement it is in (``ClassDef'' for
+	    one at the top);
+	  * header: ``mc:decorated'', ``mc:metaclass'' (a ``metaclass='' keyword),
+	    ``mc:keywords'' (any other class keyword), ``mc:bases:none'',
+	    ``mc:bases:multiple'';
+	  * body: ``mc:body:slots'', ``mc:body:annotation'', ``mc:body:methodDecorator'',
+	    ``mc:body:nestedClass'', ``mc:body:controlFlow'', ``mc:body:walrus''
+	    (plan row H, classDef:walrus), ``mc:def:__init_subclass__'',
+	    ``mc:def:__new__'';
+	  * ``mc:classCell'': a method reads the defining class through a
+	    zero-argument ``super()'' or ``__class__'' -- which a module-level
+	    class reads by NAME today (#2388).
+
+	A PEP 695 ``class C[T]'' is not among them: the parser makes it a class
+	inside a scope function, and its module statements are ``msr:typeParams''."
+
+	| m note walk |
+	m := self ___irCensusModuleName___.
+	note := [:row :cls |
+		self ___irCensusNote___: ('mc:' , row) asSymbol module: m def: cls name asString count: 1].
+	walk := nil.
+	walk := [:value :place |
+		(value isKindOf: SequenceableCollection)
+			ifTrue: [value isString ifFalse: [value do: [:each | walk value: each value: place]]]
+			ifFalse: [
+				(value isKindOf: ClassDefAst)
+					ifTrue: [self ___irCensusModuleClass___: value place: place note: note]
+					ifFalse: [
+						((value isKindOf: AbstractNode)
+							and: [((value isKindOf: FunctionDefAst) or: [value isKindOf: LambdaAst]) not])
+								ifTrue: [
+									value class allInstVarNames doWithIndex: [:nm :i |
+										nm == #parent ifFalse: [walk value: (value instVarAt: i) value: place]]]]]].
+	(aModuleAst body body ifNil: [#()]) do: [:stmt |
+		walk value: stmt value: (self ___irCensusKindOf___: stmt)].
+	^ self
 
 ]
 
