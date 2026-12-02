@@ -259,6 +259,17 @@ ClassBuildEmitter >> integer: anInteger [
 ]
 
 { #category : 'Grail-children' }
+ClassBuildEmitter >> leavesDecoratorsToCaller [
+	"Does the CALLER of the class build apply the class's decorators (#2387)?
+	Only an IR helper's emitter can say yes (ClassBuildIREmitter): the text
+	builds the class inline in the statement's own frame, which is where the
+	decorators run, so its walk applies them itself."
+
+	^ false
+
+]
+
+{ #category : 'Grail-children' }
 ClassBuildEmitter >> mapDecorator: aNode of: anOwner do: aBlock [
 	"Evaluate aBlock, which emits a decorator's application, attributing it to
 	aNode for the frame's line (AbstractLocationNode >> ___mapDecorator___:on:do:)."
