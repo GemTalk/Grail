@@ -103,7 +103,9 @@ ModuleFunctionDecoratorsTestCase >> testDecoratorsRunAtTheirOwnLine [
 	co_firstlineno is its first decorator's, as in CPython (#1406): module
 	defs, stacked decorators, class decorators, class-body methods (with
 	staticmethod / classmethod / property around them), defs inside a
-	function or a try, and a raising decorator's traceback.
+	function or a try, and a raising decorator's traceback.  Also a class
+	inside a function and the defs in it (#1518): stacked, called
+	(``@deco(arg)''), nested, inside a method of such a class, and raising.
 
 	See tests/python/decorator_lines.py (CPython 3.14's values)."
 
@@ -116,7 +118,7 @@ ModuleFunctionDecoratorsTestCase >> testDecoratorsRunAtTheirOwnLine [
 	 expected := mod @env1:___pyAttrLoad___: #'EXPECTED'.
 	 keys := mod @env1:___pyAttrLoad___: #'KEYS'.
 	 b := builtins @env1:instance.
-	 self assert: (keys @env1:__len__) equals: 11.
+	 self assert: (keys @env1:__len__) equals: 17.
 	 0 to: (keys @env1:__len__) - 1 do: [:i |
 		| k got want |
 		k := keys @env1:__getitem__: i.
