@@ -51,7 +51,12 @@ NamedExprAst >> ___checkNotInClassBodyComprehension___ [
 	legal -- the enclosing scope is then the function, not the class.  Its
 	defaults do not: the class body evaluates them, so
 	``lambda v=[(w := x) for x in s]: v'' and ``[lambda v=(w := x): v for x in
-	s]'' in a class body are this SyntaxError in CPython too (#2345)."
+	s]'' in a class body are this SyntaxError in CPython too (#2345).
+
+	The parser now refuses every such program first
+	(PythonParser >> ___checkClassBodyComprehension___:), so compile() raises
+	it as well (#2356); this stays as the emitter's own guard for a tree that
+	did not come through that pass."
 
 	| node child inComp |
 	inComp := false.

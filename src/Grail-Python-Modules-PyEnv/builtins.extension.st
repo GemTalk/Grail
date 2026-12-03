@@ -7606,10 +7606,21 @@ builtins >> _exec: positional kw: kwargs [
 	seeding, through an enumeration they may not even implement.
 
 	Leaving such a mapping UNSEEDED is what makes the live read happen: every
-	name then misses the doit scope, and a miss is what reaches the resolver."
+	name then misses the doit scope, and a miss is what reaches the resolver.
+
+	A CLASS BODY'S NAMESPACE IS SEEDED (#2367).  ClassBodyLocals -- what a
+	class body's locals() answers, and what a bare exec() there runs against
+	-- is a dict subclass, but only its WRITES are its own: they bind the class
+	attribute.  It reads from its storage as a dict does, so a copy reads
+	exactly what a live read would.  Read live, it was never seeded, so a
+	``del a'' in the exec'd source found the doit's slot for ``a'' empty and
+	raised NameError, where CPython deletes the class attribute.  Seeded, the
+	delete empties a slot that held a value, and the reflect-back below takes
+	the name out through __delitem__, which unbinds the attribute."
 	self ___requireDictGlobals___: globalsDict.
 	suppliedGlobals @env0:notNil ifTrue: [self ___insertBuiltinsInto___: suppliedGlobals].
-	live := (self ___isPlainCopyableMapping___: localsDict)
+	live := ((self ___isPlainCopyableMapping___: localsDict)
+			@env0:or: [localsDict @env0:class @env0:== ClassBodyLocals])
 		ifTrue: [nil]
 		ifFalse: [self ___requireMappingLocals___: localsDict].
 	"THE GLOBALS ARGUMENT GETS THE SAME TREATMENT.  A dict subclass is a legal
@@ -7636,7 +7647,14 @@ builtins >> _exec: positional kw: kwargs [
 	"Locals on top: a name bound in both resolves to the locals value."
 	((localsDict @env0:== globalsDict) @env0:or: [live @env0:notNil]) @env0:ifFalse: [
 		| globalsOnly |
-		self ___seedDoitScope___: scope from: localsDict.
+		"What the locals seed is recorded with what the globals seeded, on top
+		of it as in the scope, so the reflect-back can tell a locals entry the
+		source deleted from one it never bound: a ``del a'' empties a's slot,
+		and a slot that was never seeded and is empty is no binding at all.
+		Unrecorded, ``exec('del a', g, {'a': 1})'' left 'a' in the locals
+		(#2367)."
+		(self ___seedDoitScope___: scope from: localsDict)
+			@env0:keysAndValuesDo: [:key :value | seeded @env0:at: key put: value].
 		"...but globals() must NOT see them.  The merged scope is the lookup
 		ORDER; globals() is defined to answer the globals mapping ALONE.
 
