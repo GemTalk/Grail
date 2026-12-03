@@ -2790,8 +2790,9 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 		^ self ___emitIRLambdaLocalsSnapshotOn___: aBuilder lambda: scope].
 	"A comprehension in a CLASS body: its own targets, as printBareEvalExecOn:
 	writes them there (___printCompTargetLocalsOn___:names:), never the def
-	the class is written in."
-	(scope isKindOf: ClassDefAst) ifTrue: [
+	the class is written in.  At MODULE scope (P4.3c), where there is no
+	function to snapshot, the same: printBareEvalExecOn:'s ``fn isNil'' arm."
+	((scope isKindOf: ClassDefAst) or: [CallAst functionBeingCompiled isNil]) ifTrue: [
 		pairs := self ___enclosingComprehensionTargetNames___ collect: [:each |
 			aBuilder arrayOf: { aBuilder obj: each asString. aBuilder localVar: each asSymbol }].
 		aBuilder atNode: self.
@@ -2983,9 +2984,21 @@ CallAst >> ___emitIRScopeNamespaceOn___: aBuilder [
 		^ self ___enclosingComprehensionTargetNames___ isEmpty
 			ifTrue: [self ___emitIRClassBodyLocalsOn___: aBuilder]
 			ifFalse: [self ___emitIRLocalsSnapshotOn___: aBuilder]].
-	^ CallAst functionBeingCompiled notNil
-		ifTrue: [self ___emitIRLocalsSnapshotOn___: aBuilder]
-		ifFalse: [self ___emitIRGlobalsViewOn___: aBuilder]
+	CallAst functionBeingCompiled notNil ifTrue: [^ self ___emitIRLocalsSnapshotOn___: aBuilder].
+	"A comprehension at module scope (P4.3c): printLocalsCallOn:'s module arm
+	inside one -- ``___evalScopeFor___: <module> locals: <its targets>'', a
+	copy of the globals with the targets laid over them."
+	self ___enclosingComprehensionTargetNames___ isEmpty ifFalse: [
+		| recv targets |
+		recv := self ___emitIRModuleStoreReceiverOn___: aBuilder.
+		targets := self ___emitIRLocalsSnapshotOn___: aBuilder.
+		aBuilder atNode: self.
+		^ aBuilder
+			send: #'___evalScopeFor___:locals:'
+			to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
+			with: { recv. targets }
+			env: 1].
+	^ self ___emitIRGlobalsViewOn___: aBuilder
 
 ]
 
@@ -3235,6 +3248,7 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 	shape == #bareEvalExec ifTrue: [^ self ___emitIRBareEvalExecOn___: aBuilder].
 	shape == #globalsView ifTrue: [^ self ___emitIRGlobalsViewOn___: aBuilder].
 	shape == #dirOfScope ifTrue: [^ self ___emitIRDirOfScopeOn___: aBuilder].
+	shape == #moduleComprehensionLocals ifTrue: [^ self ___emitIRScopeNamespaceOn___: aBuilder].
 	shape == #superZero ifTrue: [^ self ___emitIRSuperZeroOn___: aBuilder].
 	shape == #arityMismatch ifTrue: [^ self ___emitIRArityMismatchOn___: aBuilder].
 	shape == #superExplicit ifTrue: [^ self ___emitIRSuperExplicitOn___: aBuilder].
@@ -4206,6 +4220,19 @@ CallAst >> ___irCallShapeUnguarded___ [
 		from those step-0 tests, and must stay in step with them: if the text
 		rewrites a shape the IR path cannot spell, the answer must be a refusal
 		and not a plain call to a builtin that never sees the frame."
+		"...and in a COMPREHENSION AT MODULE SCOPE (plan P4.3c): printLocalsCallOn:'s
+		module arm inside a comprehension, the module's globals with the
+		comprehension's own targets laid over them, as a copy -- and bare
+		dir() the same namespace through ___dirOfNamespace___:, as step 0b'
+		routes it.  ___emitIRScopeNamespaceOn___: builds that namespace."
+		((#(#'locals' #'vars' #'dir') includes: function id)
+			and: [arguments isEmpty
+			and: [keywords isEmpty
+			and: [CallAst inClassBodyValueEmit not
+			and: [ModuleAst compilingDoitScope isNil
+			and: [CallAst moduleClassBeingCompiled notNil
+			and: [self ___irIsModuleComprehensionScope___]]]]]])
+				ifTrue: [^ function id = #'dir' ifTrue: [#dirOfScope] ifFalse: [#moduleComprehensionLocals]].
 		(#(#'globals' #'locals' #'vars' #'dir') includes: function id) ifTrue: [
 			(arguments isEmpty and: [keywords isEmpty]) ifTrue: [^ nil]].
 		"eval/exec refuse at EVERY arity, unlike the four above, and the
@@ -4443,8 +4470,12 @@ CallAst >> ___irEvalExecRefusalReason___ [
 
 	| shape |
 	shape := self ___irEvalScopeShape___.
+	"A comprehension at MODULE scope (P4.3c) is step 0c's other arm, the
+	globals with the comprehension's targets, which ___emitIRBareEvalExecOn___:
+	now spells (___emitIRLocalsSnapshotOn___:'s targets-only arm)."
 	(self ___irIsBareEvalExecRewrite___
-		and: [self ___irSnapshotScopeIsAFunction___ not])
+		and: [self ___irSnapshotScopeIsAFunction___ not
+		and: [self ___irIsModuleComprehensionScope___ not]])
 			ifTrue: [^ #bareRewrite].
 	^ nil
 
@@ -4541,6 +4572,24 @@ CallAst >> ___irIsBareEvalExecRewrite___ [
 	(arguments size = 1 and: [keywords isEmpty]) ifFalse: [^ false].
 	^ self ___irEvalScopeKinds___ anySatisfy: [:k |
 		k == #def or: [k == #lambda or: [k == #comprehension]]]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+CallAst >> ___irIsModuleComprehensionScope___ [
+	"Is this call inside a comprehension's own scope -- past its first
+	iterable, which the enclosing scope evaluates -- with no def, lambda or
+	class around it: a comprehension at MODULE scope (plan P4.3c)?  Read off
+	the parent chain, as ___irEvalScopeKinds___ reads it, so the eligibility
+	probe and the emit agree.  There the text's locals(), vars(), dir() and
+	bare eval / exec take the module's globals with the comprehension's own
+	targets over them."
+
+	| kinds |
+	kinds := self ___irEvalScopeKinds___.
+	^ kinds notEmpty
+		and: [(kinds allSatisfy: [:k | k == #comprehension])
+		and: [self ___enclosingComprehensionTargetNames___ notEmpty]]
 
 ]
 
@@ -4892,7 +4941,14 @@ CallAst >> ___irSuperStaysOnText___ [
 	now.  (``super(**{})'' is the same shape on both paths and so raises where
 	CPython, seeing no keywords, binds a proxy -- a text divergence, not one
 	this path introduces.)"
-	(arguments isEmpty and: [keywords isEmpty]) ifTrue: [^ true].
+	"AT MODULE SCOPE -- no def and no class around the call, at most a lambda
+	or a comprehension (P4.3c) -- the text has no super arm: each of its
+	zero-argument arms needs a function or a class being compiled, so it
+	falls through to the ordinary call, and the builtin raises CPython's
+	``super(): no arguments''.  The ordinary call is what this path emits
+	there too."
+	(arguments isEmpty and: [keywords isEmpty]) ifTrue: [
+		^ self ___irEvalScopeKinds___ anySatisfy: [:k | k == #def or: [k == #class]]].
 	"REASON 2 IS GONE: the emit no longer assumes the first argument names
 	the class being compiled.  It takes the cell only for a method-local
 	class naming ITSELF, and otherwise falls through to the module-instance
