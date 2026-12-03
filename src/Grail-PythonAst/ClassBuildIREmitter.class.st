@@ -82,7 +82,9 @@ Class {
 		'decorators',
 		'carried',
 		'helperLocals',
-		'carriedCells'
+		'carriedCells',
+		'leavesDecoratorsToCaller',
+		'callerCellNames'
 	],
 	#category : 'Grail-Parser'
 }
@@ -383,6 +385,24 @@ ClassBuildIREmitter >> builder [
 ]
 
 { #category : 'Grail-children' }
+ClassBuildIREmitter >> callerCellNames [
+	"{ captured names. written names } of the class this helper builds, as the
+	walk left them for the closure cells' post-decorator emit, which the
+	CALLER makes when it applies the decorators (leavesDecoratorsToCaller);
+	nil until the walk has run, and for a helper whose walk makes that emit."
+
+	^ callerCellNames
+
+]
+
+{ #category : 'Grail-children' }
+ClassBuildIREmitter >> callerCellNames: aPair [
+
+	callerCellNames := aPair
+
+]
+
+{ #category : 'Grail-children' }
 ClassBuildIREmitter >> carried [
 	"The enclosing def's locals the helper carries, in its argument order
 	(ClassDefAst >> ___irCarriedCaptureNames___:) -- what a nested class's
@@ -598,6 +618,27 @@ ClassBuildIREmitter >> ifTrue: condBlock inline: bodyBlock [
 ClassBuildIREmitter >> integer: anInteger [
 
 	^ self ___push___: (builder obj: anInteger)
+
+]
+
+{ #category : 'Grail-children' }
+ClassBuildIREmitter >> leavesDecoratorsToCaller [
+	"Does this helper's CALLER apply the class's decorators (#2387)?  Set by
+	ClassDefAst >> ___irBuildClassHelper___:carrying:pre:on:nested: for a
+	decorated class: CPython applies a class decorator from the frame the
+	class statement runs in, after the class body's frame -- this helper --
+	has returned.  The walk then leaves the decorators, the closure cells'
+	post-decorator emit and a module binding out of the helper, which answers
+	the undecorated class."
+
+	^ leavesDecoratorsToCaller == true
+
+]
+
+{ #category : 'Grail-children' }
+ClassBuildIREmitter >> leavesDecoratorsToCaller: aBoolean [
+
+	leavesDecoratorsToCaller := aBoolean
 
 ]
 

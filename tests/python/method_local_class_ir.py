@@ -15,6 +15,13 @@ running this file directly.
 * ``decorator_call_lines``: inside a class decorator, the caller's f_lineno is
   the decorator's own line (#1518) -- including the OUTER of two stacked
   decorators.
+* ``decorator_callers``: a class decorator is APPLIED from the frame the class
+  statement runs in, after the class body's frame has returned (#2387): the
+  def for a method-local class, the outer class's body for a nested one.  The
+  helper used to apply it from inside itself, one frame too deep, in a frame
+  named for the class.  A method decorator runs in the class body's frame.
+* ``nested_decorator_raises``: so a raising decorator on a nested class has
+  the outer class's body frame above it, and not the nested class's.
 * ``build_error_frames``: an error raised while the class is BUILT (here, an
   int as a base) is reported against the enclosing def's ``class`` line only;
   the class body has no frame there, in CPython or in Grail.
@@ -175,6 +182,44 @@ class Host:
         return H().who(), H.__qualname__
 
 
+callers = []
+
+
+def who(x):
+    f = sys._getframe(1)
+    callers.append((f.f_code.co_name, f.f_back.f_code.co_name))
+    return x
+
+
+def decorator_callers():
+    @who
+    @who
+    class Outer:
+        @who
+        class Inner:
+            pass
+
+        @who
+        def m(self):
+            pass
+    return list(callers)
+
+
+def boom(x):
+    raise ValueError('boom')
+
+
+def nested_decorator_raises():
+    try:
+        class Outer:
+            @boom
+            class Inner:
+                pass
+    except ValueError as e:
+        return [fs.name for fs in traceback.extract_tb(e.__traceback__)]
+    return 'no raise'
+
+
 r['header_order'] = header_order()
 r['decorator_call_lines'] = decorator_lines()
 r['build_error_frames'] = build_error_frames()
@@ -186,6 +231,8 @@ r['slots'] = slots()
 r['starred_base'] = starred_base((int,))
 r['init_subclass_keywords'] = init_subclass_keywords()
 r['class_in_a_method'] = Host().meth()
+r['decorator_callers'] = decorator_callers()
+r['nested_decorator_raises'] = nested_decorator_raises()
 
 
 EXPECTED = {
@@ -203,6 +250,11 @@ EXPECTED = {
     'starred_base': ['Star', 'int', 'object'],
     'init_subclass_keywords': [('K2', {'color': 'red'})],
     'class_in_a_method': ('H', 'Host.meth.<locals>.H'),
+    'decorator_callers': [('Outer', 'decorator_callers'),
+                          ('Outer', 'decorator_callers'),
+                          ('decorator_callers', '<module>'),
+                          ('decorator_callers', '<module>')],
+    'nested_decorator_raises': ['nested_decorator_raises', 'Outer', 'boom'],
 }
 
 
