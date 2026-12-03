@@ -1908,7 +1908,7 @@ ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
 				(self ___irIsDecoratorNode___: n)
 					ifTrue: [decoValues add: v]
 					ifFalse: [preValues add: v]].
-			sel := self ___irHelperSelector___: #() pre: preNodes notEmpty.
+			sel := self ___irModuleHelperSelector___.
 			src := self ___irBuildClassHelper___: sel carrying: #() pre: preNodes
 				on: aBuilder nested: false module: true.
 			"A module-level class captures no enclosing local, so the walk leaves
@@ -4149,6 +4149,18 @@ ClassDefAst >> ___irModuleHelperEmitContextDo___: aBlock [
 		savedCurPos isNil
 			ifTrue: [SessionTemps current removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: []]
 			ifFalse: [SessionTemps current at: #'___grailIRHelperHasCurPos___' put: savedCurPos]]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irModuleHelperSelector___ [
+	"The selector a MODULE-LEVEL class's IR helper is installed under on the
+	module class (P4.4b): it captures nothing, and takes the header values as
+	its argument when there are bases or keywords.  The statement sends it
+	(___emitIRModuleClassStatementOn___:) and the seam measures it
+	(ModuleBodySeam >> ___classOverBudget:to:)."
+
+	^ self ___irHelperSelector___: #() pre: self ___irHelperPreNodes___ notEmpty
 
 ]
 

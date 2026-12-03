@@ -38,7 +38,10 @@ method actually generated -- words (basicSize), step points
 (_numSourceOffsets) and string literals in its literal frame, which in 4.0 its
 blocks share -- and split in half when it is over, an IR group as much as a
 text one.  One statement over budget cannot be split here; it is kept (it was
-in the one big method before) and counted, ``mh:overBudget''.
+in the one big method before) and counted, ``mh:overBudget''.  A class
+statement's build is in a helper of its own (P4.4b) and mostly in that
+helper's blocks, which are GsNMethods of their own in 4.0: it is measured
+with them (budgetWithBlocksOf:), and counted the same way when over.
 
 EMITTED ONCE.  A statement is emitted by ONE backend.  The text statements are
 written into one stream by ModuleAst >> ___emitSeamChunksOn___:skipping:,
@@ -301,6 +304,38 @@ ModuleBodySeam class >> budgetOf: aMethod [
 
 ]
 
+{ #category : 'budget' }
+ModuleBodySeam class >> budgetWithBlocksOf: aMethod [
+	"budgetOf: over aMethod AND every block method below it: { words.  step
+	points.  string literals.  total words.  methods } -- the words and step
+	points of the LARGEST single GsNMethod among them, the string literals of
+	the shared literal frame, the words of all of them together, and how many
+	there are.  In 4.0 a block is a GsNMethod of its own, so budgetOf: of the
+	home method does not see the code in its blocks; a class helper's home
+	method is mostly a value block (P4.4b).  The limits P0.7 measured are per
+	method, so the largest single one is what withinBudgetWithBlocks: checks;
+	the total is reported beside it.  A home method's blockLiterals lists its
+	nested blocks too, so each method is counted once."
+
+	| todo seen words steps total |
+	todo := OrderedCollection with: aMethod.
+	seen := IdentitySet new.
+	words := 0.
+	steps := 0.
+	total := 0.
+	[todo isEmpty] whileFalse: [
+		| m |
+		m := todo removeFirst.
+		(seen includes: m) ifFalse: [
+			seen add: m.
+			words := words max: m basicSize.
+			steps := steps max: m _numSourceOffsets.
+			total := total + m basicSize.
+			m blockLiterals do: [:blk | todo add: blk method]]].
+	^ { words. steps. (self budgetOf: aMethod) at: 3. total. seen size }
+
+]
+
 { #category : 'testing' }
 ModuleBodySeam class >> failIRBuildsForce: aBoolean [
 	"A TEST SEAM: true makes every IR group build of this session raise, so a
@@ -386,8 +421,9 @@ ModuleBodySeam class >> irStatementClasses [
 	statement (P4.3a), top level or in an if or a loop, and try -- except,
 	except*, else, finally -- and with (P4.3b), and match and ``type X = ...''
 	(P4.3c), and a class at the top of the body (P4.4b; one nested in an if,
-	a loop, a try, a with or a match stays text, ___irRefusalInValue___:).  ``async with'' is not one: at module scope it is a SyntaxError,
-	as in CPython (ModuleAst)."
+	a loop, a try, a with or a match stays text, ___irRefusalInValue___:).
+	``async with'' is not one: at module scope it is a SyntaxError, as in
+	CPython (ModuleAst)."
 
 	^ { AnnAssignAst. AssertAst. AssignAst. AsyncFunctionDefAst. AugAssignAst.
 		ClassDefAst. DeleteAst. ExprAst. ForAst. FunctionDefAst. GlobalAst. IfAst.
@@ -475,6 +511,19 @@ ModuleBodySeam class >> packStatements [
 ModuleBodySeam class >> withinBudget: aMethod [
 	| b |
 	b := self budgetOf: aMethod.
+	^ (b at: 1) <= self maxWords
+		and: [(b at: 2) <= self maxSteps
+		and: [(b at: 3) <= self maxStrings]]
+
+]
+
+{ #category : 'budget' }
+ModuleBodySeam class >> withinBudgetWithBlocks: aMethod [
+	"withinBudget: for aMethod with its blocks (budgetWithBlocksOf:): every
+	single GsNMethod among them, and their shared literal frame."
+
+	| b |
+	b := self budgetWithBlocksOf: aMethod.
 	^ (b at: 1) <= self maxWords
 		and: [(b at: 2) <= self maxSteps
 		and: [(b at: 3) <= self maxStrings]]
@@ -602,6 +651,28 @@ ModuleBodySeam >> ___chunkIndicesFrom: firstStmt to: lastStmt [
 ]
 
 { #category : 'private' }
+ModuleBodySeam >> ___classOverBudget: firstStmt to: lastStmt [
+	"Is the IR helper of a class among statements firstStmt..lastStmt over
+	budget?  A class statement's build is not in the group's method but in a
+	method of its own on the module class (P4.4b), which no group measures,
+	and most of it is in blocks, which budgetOf: of a home method does not
+	see; so it is measured here with its blocks (budgetWithBlocksOf:).  It
+	cannot be split: like any statement over budget it is kept and counted."
+
+	firstStmt < 1 ifTrue: [^ false].
+	^ (firstStmt to: lastStmt) anySatisfy: [:k |
+		| stmt meth |
+		stmt := (chunks at: k + 1) at: 1.
+		(stmt isKindOf: ClassDefAst) and: [
+			meth := moduleClass
+				compiledMethodAt: stmt ___irModuleHelperSelector___
+				environmentId: 1
+				otherwise: nil.
+			meth notNil and: [(self class withinBudgetWithBlocks: meth) not]]]
+
+]
+
+{ #category : 'private' }
 ModuleBodySeam >> ___compile: aSelector from: firstStmt to: lastStmt [
 	"Compile the TEXT helper for statements firstStmt..lastStmt under aSelector
 	and answer { source. method }."
@@ -716,6 +787,8 @@ ModuleBodySeam >> ___installIR: firstStmt to: lastStmt [
 			mid := firstStmt + ((lastStmt - firstStmt + 1) // 2) - 1.
 			self ___installIR: firstStmt to: mid.
 			^ self ___installIR: mid + 1 to: lastStmt].
+		overBudget := overBudget + 1].
+	(self ___classOverBudget: firstStmt to: lastStmt) ifTrue: [
 		overBudget := overBudget + 1].
 	helpers add: { sel. nil. meth. firstStmt. lastStmt. #ir }
 

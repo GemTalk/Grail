@@ -243,11 +243,65 @@ ModuleBodySeamTestCase >> tearDown [
 	self ___reset___: #('module_body_frames_across_helpers' 'module_body_frames_big'
 		'seam_reimport_probe' 'module_statements_ir' 'module_statements_ir_body'
 		'module_defs_ir' 'module_defs_ir_body' 'module_try_with_ir' 'module_try_with_ir_body'
-		'module_scopes_ir' 'module_scopes_ir_body').
+		'module_scopes_ir' 'module_scopes_ir_body' 'seam_class_budget_probe').
 	registrySnapshot ifNotNil: [:snap |
 		importlib ___canonicalRegistryRestore___: snap.
 		registrySnapshot := nil].
 	super tearDown
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testBudgetWithBlocksSeesBlockMethods [
+	"In 4.0 a block is a GsNMethod of its own, so budgetOf: a home method does
+	not see its blocks' code; budgetWithBlocksOf: does, each block once."
+
+	| meth home b |
+	meth := ModuleBodySeam class compiledMethodAt: #'budgetWithBlocksOf:'.
+	home := ModuleBodySeam budgetOf: meth.
+	b := ModuleBodySeam budgetWithBlocksOf: meth.
+	self assert: meth blockLiterals notEmpty.
+	self assert: (b at: 5) equals: meth blockLiterals size + 1.
+	self assert: (b at: 4) > (home at: 1) description: b printString.
+	self assert: (b at: 1) >= (home at: 1).
+	self assert: (b at: 2) >= (home at: 2).
+	self assert: (b at: 3) equals: (home at: 3)
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testClassHelpersOverBudgetAreCounted [
+	"A top-level class's build is a helper of its own (P4.4b), which no group's
+	budget sees: the seam measures it with its blocks and counts it over budget,
+	``mh:overBudget'', when it is.  A class body of 200 statements is over a
+	budget of 100 step points; the statements around it are not."
+
+	| path src mod rows helper |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	path := self tmp: 'seam_class_budget_probe.py'.
+	src := WriteStream on: String new.
+	src nextPutAll: 'a = 1'; lf; nextPutAll: 'class Big:'; lf.
+	0 to: 199 do: [:i |
+		src nextPutAll: '    x' , i printString , ' = a + ' , i printString; lf].
+	src nextPutAll: 'b = Big.x199 + 1'; lf.
+	self ___write: src contents to: path.
+	self ___reset___: #('seam_class_budget_probe').
+	importlib ___irCodegenForce___: true.
+	ModuleBodySeam limitsForce: #(nil 100 nil nil nil).
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[mod := importlib loadModuleFromPath: path name: 'seam_class_budget_probe']
+		ensure: [importlib ___irCensusOn: false].
+	self assert: (mod @env1:___pyAttrLoad___: #'b') equals: 201.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	helper := (self ___classHelpersOf___: mod class) detect: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) asString = 'Big'].
+	self assert: ((ModuleBodySeam budgetWithBlocksOf:
+		(mod class compiledMethodAt: helper environmentId: 1)) at: 2) > 100.
+	rows := (importlib ___irCensus___ at: #byModule)
+		at: 'seam_class_budget_probe' ifAbsent: [KeyValueDictionary new].
+	self assert: (rows at: #'mh:overBudget' ifAbsent: [0]) equals: 1
+		description: rows printString
 
 ]
 
