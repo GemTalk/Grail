@@ -163,6 +163,33 @@ FunctionDefAst >> ___boundTargetNames___ [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___classBodyCallsFrameMapping___ [
+	"Does the class body this def belongs to call, in its OWN scope, a
+	zero-argument locals() or vars(), or a one-argument eval() or exec() --
+	the calls through which a class body can bind a name no statement names?
+	A call in a method, a lambda or a nested class is another scope's and is
+	not counted; one in a comprehension of the body is (it runs in the body's
+	frame).  See ___readsDecoratorThroughProbe___:."
+
+	| cls |
+	cls := self ___frameScope___.
+	(cls isKindOf: ClassDefAst) ifFalse: [^ false].
+	cls body ifNil: [^ false].
+	cls body ___descendantsDo___: [:n |
+		((n isKindOf: CallAst)
+			and: [(n function isKindOf: NameAst)
+			and: [n keywords isEmpty
+			and: [(((#(#'locals' #'vars') includes: n function id asSymbol)
+					and: [n arguments isEmpty])
+				or: [(#(#'eval' #'exec') includes: n function id asSymbol)
+					and: [n arguments size = 1]])
+			and: [n ___frameScope___ == cls]]]])
+				ifTrue: [^ true]].
+	^ false
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___classBodyNamesAProperty___: aSymbol [
 	"Whether the binding of aSymbol that this def's decorators see -- the last
 	EARLIER top-level binding in the enclosing class body -- is one Grail
@@ -719,6 +746,37 @@ FunctionDefAst >> ___emitBoundMethodOf___: aClassName selector: aSelector on: e 
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___emitClassBodyDecoratorProbe___: deco with: e read: readBlock [
+	"A BARE-NAME decorator (the parser records those as Symbols) in a class body
+	that calls locals() or vars() (___readsDecoratorThroughProbe___:), written
+	once against a ClassBuildEmitter for the text class build
+	(printDecoratorReceiverWith:deco:) and the IR-built method-local class
+	helper (___emitIRDecoratorValue___:on:):
+
+	    ((<cls> @env1:___classBodyDynamicRead___: #'deco') @env0:ifNil: [<read>])
+
+	CPython reads the decorator with LOAD_NAME, which asks the class namespace
+	first, so ``locals()['deco'] = staticmethod'' followed by ``@deco'' finds
+	it.  The name has no statement, so every static read of it missed and
+	raised NameError (#2323).  This is the probe NameAst >>
+	___emitClassBodyDynamicReadWith___: writes for every other class-body read
+	in such a body, which an expression decorator (``@ns['deco']'') already
+	took.  readBlock writes the read the decorator had without the probe, and
+	runs with the probe off so it does not write this again."
+
+	^ e paren: [
+		e send: #'ifNil:' env: 0
+			to: [e paren: [
+				e send: #'___classBodyDynamicRead___:' env: 1
+					to: [e var: CallAst ___classBeingCompiledVar___]
+					with: {[e symbol: deco asString]}]]
+			with: {[e block: [
+				CallAst classBodyDynamicLocals: false.
+				readBlock ensure: [CallAst classBodyDynamicLocals: true]]]}]
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
 	"The class-body half of a BARE-NAME decorator (the parser records those as
 	Symbols) on a def the class body builds as a VALUE -- a def in a class-body
@@ -1125,6 +1183,15 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 	expression decorator is emitted as a value."
 
 	(deco isKindOf: Symbol) ifFalse: [^ deco ___emitIRValueOn___: aBuilder].
+	"In a class body that calls locals() or vars(), the class first, as the
+	text asks it (printDecoratorReceiverWith:deco:, #2323)."
+	(aBuilder classBuildEmitter notNil
+		and: [self ___readsDecoratorThroughProbe___: deco]) ifTrue: [
+			^ aBuilder classBuildEmitter valueOf: [
+				self ___emitClassBodyDecoratorProbe___: deco
+					with: aBuilder classBuildEmitter
+					read: [aBuilder classBuildEmitter node:
+						(self ___emitIRDecoratorValue___: deco on: aBuilder)]]].
 	"A bare name the class body binds, decorating a def the class body builds
 	as a value (a def in a class-body ``if'', loop, ``try'' or ``with''): read
 	from the class namespace first -- the text's read
@@ -5690,6 +5757,35 @@ FunctionDefAst >> ___readsDecoratorFromClassBody___: deco [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___readsDecoratorThroughProbe___: deco [
+	"Is deco a bare-name decorator read in a class body that can bind a name
+	behind codegen's back (CallAst classBodyDynamicLocals: it calls locals() or
+	vars())?  Then a write through that mapping may be what binds it, and the
+	read asks the class first: ___emitClassBodyDecoratorProbe___:with:read:.
+
+	Only for a def OF the class body: a method the class build decorates (the
+	decorator scope is announced and no def is being built as a value), or the
+	def the body builds as a value (a def in a class-body ``if'', loop, ``try''
+	or ``with'').  A def nested in the latter's body is a function scope, whose
+	decorator never sees the class namespace.
+
+	And only when the class body ITSELF calls locals(), vars() or a bare eval()
+	or exec() (___classBodyCallsFrameMapping___).  classBodyDynamicLocals is
+	also set for a body only one of whose methods mentions them, which cannot
+	bind a class-body name; probing there would change the code of every
+	decorated method of such a class for nothing."
+
+	(deco isKindOf: Symbol) ifFalse: [^ false].
+	CallAst classBodyDynamicLocals ifFalse: [^ false].
+	CallAst ___classBeingCompiledVar___ isNil ifTrue: [^ false].
+	(CallAst classBodyValueDefNode == self
+		or: [CallAst classBodyValueDefNode isNil
+			and: [CallAst classBodyDecoratorScope notNil]]) ifFalse: [^ false].
+	^ self ___classBodyCallsFrameMapping___
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___readsEarlierBindingOf___: aSymbol [
 	"Whether one of this def's decorators is rooted at aSymbol --
 	``@foo.setter'' over a non-property ``foo'', ``@foo.classlevel'' -- and so
@@ -9280,6 +9376,11 @@ FunctionDefAst >> printDecoratorReceiverWith: e deco: deco [
 	(self ___preEvaluatedDecoratorIndexOf___: deco) ifNotNil: [:i |
 		^ e paren: [e send: #'at:' env: 0 to: [e var: '___grailPreDeco___'] with: {[e integer: i]}]].
 
+	"In a class body that calls locals() or vars(), a bare name may be bound
+	only through that mapping, so the class is asked first (#2323)."
+	(self ___readsDecoratorThroughProbe___: deco) ifTrue: [
+		^ self ___emitClassBodyDecoratorProbe___: deco with: e
+			read: [self printDecoratorReceiverWith: e deco: deco]].
 	(deco isKindOf: Symbol) ifTrue: [
 		"A CLASS-BODY name used as the decorator itself -- ``@_deco'' naming a
 		sibling def, or a callable assigned in the class body.  Checked BEFORE
@@ -10518,7 +10619,8 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 						first (#2350): printDecoratorReceiverOn:deco:, which a
 						chain of decorators (emitOrderedLocalDecoratorsOn:)
 						already reaches."
-						(self ___readsDecoratorFromClassBody___: deco)
+						((self ___readsDecoratorFromClassBody___: deco)
+							or: [self ___readsDecoratorThroughProbe___: deco])
 							ifTrue: [self printDecoratorReceiverOn: aStream deco: deco]
 							ifFalse: [
 						(self ___decoratorNameIsModuleGlobal___: deco)

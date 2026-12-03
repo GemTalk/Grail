@@ -593,6 +593,38 @@ PythonParser >> ___checkAnnotationTarget___: expr [
 
 ]
 
+{ #category : 'Grail-validation' }
+PythonParser >> ___checkClassBodyComprehension___: node [
+	"PEP 572's fourth restriction, for a comprehension whose enclosing scope is
+	a class body: a walrus in it would bind in the class namespace, which a
+	comprehension cannot write to, so CPython's symbol table refuses it
+	(Python/symtable.c, symtable_extend_namedexpr_scope):
+
+	    class C:
+	        [(j := i) for i in range(5)]
+
+	    SyntaxError: assignment expression within a comprehension cannot be
+	                 used in a class body
+
+	Checked here, over the parsed tree, so compile() raises it as exec() and
+	import do (#2356).  It used to be raised only by codegen
+	(NamedExprAst >> ___checkNotInClassBodyComprehension___), which compile()
+	never reaches for a class body.
+
+	Searched: this comprehension's own parts, past the outermost iterable --
+	which runs in the class body, and which rule 1 has already refused a walrus
+	in -- and a lambda's defaults, which the comprehension evaluates.  Not
+	searched: a lambda's body, its own scope, and a nested comprehension, which
+	___validateComprehensions___:inClassBody: reaches next and checks by its own
+	rules first, as CPython does."
+
+	(self ___classBodyNamedExprIn___: node top: true) ifNotNil: [:offender |
+		^ self ___syntaxError___:
+			'assignment expression within a comprehension cannot be used in a class body'
+			node: offender]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___checkComplexLiteral___: aValue [
 	"A value pattern that adds or subtracts is CPython's complex_number: a
@@ -1017,6 +1049,38 @@ PythonParser >> ___checkUnparenthesizedComprehension___: aMessage elements: anAr
 
 	((self atKeyword: 'for') or: [self atKeyword: 'async']) ifTrue: [
 		^ self ___syntaxError___: aMessage from: anArray first to: anArray last]
+
+]
+
+{ #category : 'Grail-validation' }
+PythonParser >> ___classBodyNamedExprIn___: node top: isTop [
+	"The first walrus ___checkClassBodyComprehension___: refuses under node, or
+	nil.  isTop is true for the comprehension being checked, whose parts are
+	searched in the order CPython's symbol table visits them: each generator's
+	target, ifs and (past the first) iterable, then the element.  Below it a
+	comprehension is not searched, and a lambda only for its defaults."
+
+	node isNil ifTrue: [^ nil].
+	node isString ifTrue: [^ nil].
+	(node isKindOf: SequenceableCollection) ifTrue: [
+		node do: [:each |
+			(self ___classBodyNamedExprIn___: each top: false) ifNotNil: [:found | ^ found]].
+		^ nil].
+	(node isKindOf: AbstractNode) ifFalse: [^ nil].
+	(node isKindOf: NamedExprAst) ifTrue: [^ node].
+	(self ___comprehensionGeneratorsOf___: node) ifNotNil: [:gens |
+		isTop ifFalse: [^ nil].
+		gens doWithIndex: [:gen :index |
+			(self ___classBodyNamedExprIn___:
+					{ gen target. gen ifs. index = 1 ifTrue: [nil] ifFalse: [gen iter] }
+				top: false) ifNotNil: [:found | ^ found]].
+		^ self ___classBodyNamedExprIn___: (self ___comprehensionElementsOf___: node) top: false].
+	(node isKindOf: LambdaAst) ifTrue: [^ self ___classBodyNamedExprIn___: node args top: false].
+	node class allInstVarNames doWithIndex: [:nameSym :i |
+		nameSym == #parent ifFalse: [
+			(self ___classBodyNamedExprIn___: (node instVarAt: i) top: false)
+				ifNotNil: [:found | ^ found]]].
+	^ nil
 
 ]
 
@@ -3737,18 +3801,46 @@ PythonParser >> ___validateComprehensions___: node [
 	SequenceableCollections and recursing into one walks Characters for
 	nothing, and ``parent'' is skipped so the walk cannot cycle upwards."
 
+	self ___validateComprehensions___: node inClassBody: false
+
+]
+
+{ #category : 'Grail-validation' }
+PythonParser >> ___validateComprehensions___: node inClassBody: aBoolean [
+	"___validateComprehensions___:, knowing whether the scope node is
+	evaluated in -- the nearest one that is not a comprehension -- is a class
+	body.  A class's body is; its bases, keywords and decorators are the
+	enclosing scope's.  A def's or lambda's body is not
+	(___functionBodyHolds___:), but its decorators, defaults and annotations
+	are the enclosing scope's, so ``lambda v=[(w := x) for x in s]: v'' in a
+	class body is still in it.  A type alias's value is not: that is its own
+	scope (held twice, as ``value'' and inside ``assign''), refused by
+	ModuleAst >> ___validateTypeScope___:within:comprehension: with its own
+	message.
+
+	The class-body walrus is checked AFTER the comprehension's own three rules
+	and before its nested comprehensions, which is the order CPython's symbol
+	table reports them in (___checkClassBodyComprehension___:)."
+
 	node isNil ifTrue: [^ self].
 	node isString ifTrue: [^ self].
 	(node isKindOf: SequenceableCollection) ifTrue: [
-		node do: [:each | self ___validateComprehensions___: each].
+		node do: [:each | self ___validateComprehensions___: each inClassBody: aBoolean].
 		^ self].
 	(node isKindOf: AbstractNode) ifFalse: [^ self].
 	"Check BEFORE recursing -- see the note above on why order matters."
 	(self ___comprehensionGeneratorsOf___: node) ifNotNil: [:gens |
-		self ___checkComprehension___: node generators: gens].
+		self ___checkComprehension___: node generators: gens.
+		aBoolean ifTrue: [self ___checkClassBodyComprehension___: node]].
 	node class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
-			self ___validateComprehensions___: (node instVarAt: i)]]
+			| child |
+			child := node instVarAt: i.
+			self ___validateComprehensions___: child
+				inClassBody: (((node isKindOf: ClassDefAst) and: [nameSym == #body])
+					or: [aBoolean
+						and: [(node ___functionBodyHolds___: child) not
+						and: [(node isKindOf: TypeAliasAst) not]]])]]
 
 ]
 
