@@ -268,9 +268,16 @@ PythonCallSitePositionsTestCase >> test_a_module_body_answers_only_its_own_posit
 	The positive control comes first: the stores really are embedded, or a
 	reader that never looked would pass too.  Summed over the body's methods:
 	one ``initialize'' on the text arm, the statement helpers on the IR arm --
-	the text ones for the stores, all of them for the positions."
+	the text ones for the stores, all of them for the positions.
 
-	| methods ownTotal embeddedTotal bodies |
+	On the IR arm since P4.4b the fixture's module body has NO text helper:
+	its text statements were its class statements, and a top-level class is
+	now built through IR, its methods' sources in the class's helper, not in
+	the module body.  The shape #1137 is about does not arise there, so the
+	positive control is the text arm's; the IR arm checks the positions, and
+	that every method of the body is an IR helper."
+
+	| methods ownTotal embeddedTotal bodies textMethods |
 	methods := self ___stmtModuleBodyMethods___.
 	self assert: methods notEmpty description: 'the module body has no methods'.
 	ownTotal := 0.
@@ -294,6 +301,12 @@ PythonCallSitePositionsTestCase >> test_a_module_body_answers_only_its_own_posit
 		pos do: [:p |
 			self deny: (bodies includes: (p at: 1))
 				description: 'a module-body position is inside a def body: ' , p printString]].
+	textMethods := methods reject: [:m |
+		(BaseException pythonPositionKindForMethod: m) == #irSource].
+	textMethods isEmpty ifTrue: [
+		self assert: importlib ___irCodegenEnabled___
+			description: 'the text arm compiled no text module body'.
+		^ self].
 	self assert: ownTotal > 0 description: 'the module body carries no stores'.
 	self assert: embeddedTotal > ownTotal
 		description: 'the module body embeds no stores, so this proves nothing'.
