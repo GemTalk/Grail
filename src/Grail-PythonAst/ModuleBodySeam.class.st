@@ -12,13 +12,15 @@ IR HELPERS AND TEXT HELPERS (P4.2).  A statement the IR path can build at
 module scope -- an expression, a plain, augmented or annotated assignment, an
 import (a star import too), a del, an if / for / while over such statements,
 pass, raise, assert, global, (P4.3a) a def or async def, top level or in an
-if or a loop, and (P4.3b) a try or a with over such statements
-(irRefusalOf:) -- is built through IR, and a run of them is an IR
+if or a loop, (P4.3b) a try or a with over such statements, and (P4.3c) a
+match or a ``type X = ...'', and any of them holding a lambda, a
+comprehension or a call that reads the calling scope (irRefusalOf:) -- is
+built through IR, and a run of them is an IR
 helper: its statements' own IR emitters (___emitIRStatementOn___:) on one
 PyMethodIRBuilder, with the module source of the run attached as its Python,
 exactly as a def's IR method is built.  Every other statement -- a class, a
-statement holding a class, a lambda, a comprehension or a call that reads the
-calling scope (P4.3c, P4.4) -- is text, and a run of those is a text helper, cut from the text
+statement holding a class (P4.4), or one whose own IR predicate refuses it at
+module scope -- is text, and a run of those is a text helper, cut from the text
 emit as in P4.1.  A run is ONE KIND: the two alternate in source order.
 
 A top-level def's STATEMENT is not its function: the function is the module
@@ -46,7 +48,10 @@ header, with its own slice of the map, so splitting a text group re-cuts and
 never re-runs the text codegen, whose side effects (def ids, sequence numbers)
 must happen once.  An IR group is built from the AST, and a split builds each
 half again: the statements it admits are the ones whose IR build registers
-nothing (no class, lambda or comprehension), which is what makes that safe.
+nothing (no class), which is what makes that safe.  A lambda or a
+comprehension registers nothing either (P4.3c): it is blocks of the helper,
+its default temps are named by its own line and column, and its qualname is
+read off the compile scope stack, which its build pushes and pops.
 A def statement registers nothing either: a top-level def's records are sends
 made when the statement RUNS, and a def in an if, a loop, a try or a with
 builds its closure's IR again for each half.  Nor does a try or a with
@@ -164,19 +169,27 @@ ModuleBodySeam class >> ___irRefusalInDefHeader___: aDef [
 { #category : 'eligibility' }
 ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	"___irRefusalBelow___:'s step.  What keeps a module statement on text,
-	beyond its own predicate, is what P4.3 and P4.4 own:
+	beyond its own predicate, is what P4.4 owns:
 
 	  * a nested statement of a kind not built here -- a class in an ``if'',
-	    a ``try'' or a ``with'', or a ``match'' (``nested:<Kind>'');
-	  * a lambda or a comprehension, each a scope -- a frame and a code object
-	    -- of its own (``lambda'', ``comprehension'');
-	  * the statements the parser synthesises for a PEP 695 class or def
+	    a ``try'', a ``with'' or a ``match'' case (``nested:<Kind>'');
+	  * the statements the parser synthesises for a PEP 695 class
 	    (``typeParams'');
-	  * a call that reads the CALLING scope -- globals(), locals(), vars(),
-	    dir() with no argument, eval(), exec(), super() (``call:<name>'');
-	  * yield and await, which module scope rejects anyway (``yield'')."
+	  * yield and await, which module scope rejects anyway (``yield'').
 
-	| cls fn |
+	A LAMBDA, a COMPREHENSION and a call that reads the calling scope --
+	globals(), locals(), vars(), dir() with no argument, eval(), exec(),
+	super() -- are no longer refused here (P4.3c).  Each is judged by its own
+	IR predicate, the one a def's body is judged by, at module scope: the
+	statement's ___irEligibleStatementLocals___: with no locals, so a name the
+	lambda or comprehension does not bind itself is a module global.  What
+	that predicate cannot spell at module scope (a locals() inside a
+	comprehension, say) it refuses, and the census names it.  A lambda's BODY
+	is its own scope -- a ``yield'' there makes a generator lambda, which is
+	legal -- so only its parameter list, whose defaults the module evaluates,
+	is walked here."
+
+	| cls |
 	aValue isNil ifTrue: [^ nil].
 	aValue isString ifTrue: [^ nil].
 	(aValue isKindOf: SequenceableCollection) ifTrue: [
@@ -199,19 +212,8 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 		and: [(aValue id asString endsWith: '___')
 		and: [(self ___typeParamScopeBuildsADef___: aValue) not]]])
 			ifTrue: [^ #'typeParams'].
-	cls == LambdaAst ifTrue: [^ #'lambda'].
-	({ ListCompAst. SetCompAst. DictCompAst. GeneratorExpAst } includes: cls)
-		ifTrue: [^ #'comprehension'].
+	cls == LambdaAst ifTrue: [^ self ___irRefusalInValue___: aValue args].
 	({ YieldAst. YieldFromAst. AwaitAst } includes: cls) ifTrue: [^ #'yield'].
-	cls == CallAst ifTrue: [
-		fn := aValue function.
-		(fn isKindOf: NameAst) ifTrue: [
-			(#('eval' 'exec' 'super') includes: fn id asString) ifTrue: [
-				^ ('call:' , fn id asString) asSymbol].
-			((#('globals' 'locals' 'vars' 'dir') includes: fn id asString)
-				and: [(aValue arguments ifNil: [#()]) isEmpty
-				and: [(aValue keywords ifNil: [#()]) isEmpty]])
-					ifTrue: [^ ('call:' , fn id asString) asSymbol]]].
 	^ self ___irRefusalBelow___: aValue
 
 ]
@@ -343,12 +345,14 @@ ModuleBodySeam class >> irRefusalOf: aStatement [
 ModuleBodySeam class >> irStatementClasses [
 	"The statement kinds built through IR at module scope: P4.2's, the def
 	statement (P4.3a), top level or in an if or a loop, and try -- except,
-	except*, else, finally -- and with (P4.3b).  ``async with'' is not one:
-	at module scope it is a SyntaxError, as in CPython (ModuleAst)."
+	except*, else, finally -- and with (P4.3b), and match and ``type X = ...''
+	(P4.3c).  ``async with'' is not one: at module scope it is a SyntaxError,
+	as in CPython (ModuleAst)."
 
 	^ { AnnAssignAst. AssertAst. AssignAst. AsyncFunctionDefAst. AugAssignAst.
 		DeleteAst. ExprAst. ForAst. FunctionDefAst. GlobalAst. IfAst. ImportAst.
-		ImportFromAst. PassAst. RaiseAst. TryAst. WhileAst. WithAst }
+		ImportFromAst. MatchAst. PassAst. RaiseAst. TryAst. TypeAliasAst.
+		WhileAst. WithAst }
 
 ]
 

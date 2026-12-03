@@ -3,7 +3,7 @@ S=sys.argv[1]
 STRUCT=('classMethod','nestedDef')
 # What is still TEXT (P0.2): rows importlib records beside the def reasons.
 # None of them is a top-level def, so every def total below leaves them out.
-TEXT_PREFIXES=('ms:','msi:','msr:','cs:','th:','in:','lit:','by:','tx:','cp:','cpb:','cpms:','mh:')
+TEXT_PREFIXES=('ms:','msi:','msr:','cs:','th:','in:','lit:','by:','tx:','cp:','cpb:','cpms:','mh:','mc:')
 def is_text_row(k): return k.startswith(TEXT_PREFIXES)
 def is_cm(k): return k=='classMethod' or k.startswith('cm:')
 def load(files):
@@ -194,6 +194,19 @@ def install_table(c):
     out.append(f'| synthesized support methods compiled from text (accessors, tables, instantiation, ...) | {sup} | |')
     out.append(f'| (all text-compile literals) | {txt+sup} | {mb(c.get("lit:text",0))} |')
     return '\n'.join(out)
+def module_class_board(c):
+    """The ``mc:'' rows (importlib class >> ___irCensusModuleClasses___:):
+    every module-level class statement -- at the top of a module body or in a
+    module-level if, loop, try, with or match -- by shape.  These are what plan
+    step P4.4 moves from the statement seam's text helpers to the class-build
+    emitter's IR helper."""
+    n=c.get('mc:class',0)
+    out=[f'**{n}** module-level class statements (`mc:class`), {c.get("ms:ClassDef",0)} of them at the top of a module body '
+         f'(`ms:ClassDef`); {c.get("by:moduleBody:classBuild",0)/1e6:.2f} MB of module-body text is their class build. By shape:\n',
+         '| shape | classes | share |','| --- | ---: | ---: |']
+    rows=sorted(((v,k[3:]) for k,v in c.items() if k.startswith('mc:') and k!='mc:class'),key=lambda r:(-r[0],r[1]))
+    for v,k in rows: out.append(f'| `{k}` | {v} | {100*v/n:.1f}% |')
+    return '\n'.join(out)
 def text_board(c,label):
     out=[text_section(c,label)]
     out.append(f'### Module statements ({label})\n')
@@ -211,6 +224,9 @@ def text_board(c,label):
                    f'{c.get("mh:split",0)} groups over budget (`mh:split`); {c.get("mh:overBudget",0)} single statements '
                    f'stay over budget (`mh:overBudget`), {c.get("mh:irFallback",0)} IR groups fell back to text (`mh:irFallback`) and '
                    f'{c.get("mh:fallback",0)} bodies fell back to one text method (`mh:fallback`).\n')
+    if c.get('mc:class',0):
+        out.append(f'### Module-level class statements ({label})\n')
+        out.append(module_class_board(c)+'\n')
     out.append(f'### Class-body statements ({label})\n')
     out.append('Every statement directly in a class body, by kind, wherever the class is. **All are emitted as text** (P3): a def\'s method is built through IR, but the statement that installs it is text in the class build.\n')
     out.append(kind_table(c,'cs:','statement')+'\n')

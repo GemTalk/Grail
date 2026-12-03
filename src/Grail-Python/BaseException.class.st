@@ -3083,6 +3083,11 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 	(isGeneratorBody and: [pendingHome @env0:notNil]) ifTrue: [
 		| fnName |
 		fnName := self ___nestedFunctionNameFor___: pendingHome line: pendingLine.
+		"A generator expression at module scope (P4.3c) has a statement HELPER
+		for its home, whose selector decodes to its own spelling: the helper
+		is the ``<module>'' frame, as ___pythonFrameNameForMethod___: names it."
+		(fnName isNil and: [self ___isModuleStatementHelper___: pendingHome])
+			ifTrue: [fnName := '<module>'].
 		fnName isNil ifTrue: [
 			fnName := self ___pythonFrameNameFor___: pendingHome @env0:selector].
 		((fnName notNil) and: [self ___isGeneratedPythonMethod___: pendingHome]) ifTrue: [
