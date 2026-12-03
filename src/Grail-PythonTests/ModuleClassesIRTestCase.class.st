@@ -8,10 +8,15 @@ control flow, walrus and locals(), nested qualnames, classes in if / try /
 for / with, class decorators applied from the module frame at their lines,
 metaclasses with class keywords, __init_subclass__ and __set_name__, super()
 and __class__, Enum, IntFlag, dataclass, NamedTuple, TypedDict, __slots__,
-annotations and PEP 695 generic classes.  Until P4.4 builds them through the
-P3 class-build emitter every module-level class is a text helper on the IR
-arm, so both tests pin what that move must keep.  What it is expected to
-change is listed in the body's docstring and left out.
+annotations and PEP 695 generic classes.  Both arms must agree with CPython
+on them, before and after P4.4b moved a class at the top of a module body
+from a text helper to an IR statement and an IR class helper of its own.
+
+What P4.4b changes on the IR arm is tests/python/module_class_frames_ir.py's:
+a class body is a frame of its own (#2348), its header is evaluated in
+__build_class__ order (#2257), a try in it catches in that frame, and an error
+out of it has an entry for it.  The text arm keeps the class body in the
+module frame (decision D3), and its test lists what it answers there.
 "
 Class {
 	#name : 'ModuleClassesIRTestCase',
@@ -22,6 +27,19 @@ Class {
 { #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___disagreementsIn___: aModule [
 	^ ((aModule @env1:___pyAttrLoad___: #'DISAGREEMENTS') @env1:__repr__) asString
+
+]
+
+{ #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___loadFramesIR: irBoolean [
+	"The frames driver and its body, fresh, with the IR arm forced on or off."
+
+	self ___reset___.
+	importlib ___irCodegenForce___: irBoolean.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_class_frames_ir.py'
+		name: 'module_class_frames_ir'
 
 ]
 
@@ -40,7 +58,8 @@ ModuleClassesIRTestCase >> ___loadIR: irBoolean [
 
 { #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___reset___ [
-	#('module_classes_ir' 'module_classes_ir_body') do: [:n |
+	#('module_classes_ir' 'module_classes_ir_body' 'module_class_frames_ir'
+	  'module_class_frames_ir_body' 'module_class_frames_ir_raise') do: [:n |
 		(importlib @env1:modules) removeKey: n asSymbol ifAbsent: [].
 		self ___forgetCanonicalModule___: n]
 
@@ -74,6 +93,79 @@ ModuleClassesIRTestCase >> testAgreesWithCPythonThroughIR [
 	mod := self ___loadIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testClassFramesAgreeWithCPythonThroughIR [
+	"P4.4b: a module-level class body is a frame of its own, named for the
+	class, at its own lines; its header is evaluated in __build_class__ order;
+	a try or a with in it catches in it; and an error out of its body, out of
+	a function it calls and out of its metaclass is walked to the importer
+	with CPython's frames.  Strict, so an IR build that fails raises."
+
+	| mod |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	mod := self ___loadFramesIR: true.
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
+		equals: '[''decorated_first_line'']'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testClassFramesOnTheTextArm [
+	"The text arm builds a module-level class inline in the module body, as it
+	always has (decision D3 of the P4.4 design): the class body runs in the
+	``<module>'' frame and the decorators are evaluated after the class is
+	built.  Only the metaclass's traceback agrees with CPython there."
+
+	| mod |
+	mod := self ___loadFramesIR: false.
+	self assert: (self ___disagreementsIn___: mod)
+		equals: '[''body_caught'', ''body_frame'', ''comprehension_frame'', ''header_order'', ''nested_frame'', ''raise_body'', ''raise_call'']'
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testEveryTopLevelClassIsBuiltThroughIR [
+	"P4.4b: every class at the top of the body but one is an IR module
+	statement (``msi:ClassDef''), built by an IR class helper of its own on the
+	module class (``th:irModuleHelper'').  The one is ``class Walrus'', whose
+	body binds a walrus, which no IR class helper builds yet (plan row H,
+	P4.4f): it stays text, counted as ``msr:class:walrus''.  The classes nested
+	in an if, a for, a try or a with stay text too (``msr:nested:ClassDef'',
+	P4.4c)."
+
+	| rows body helpers |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[self ___loadIR: true]
+		ensure: [importlib ___irCensusOn: false].
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_classes_ir_body'.
+	importlib ___irCensusReset___.
+	self assert: (rows at: #'ms:ClassDef' ifAbsent: [0]) equals: 31.
+	self assert: (rows at: #'msi:ClassDef' ifAbsent: [0]) equals: 30.
+	self assert: (rows at: #'msr:class:walrus' ifAbsent: [0]) equals: 1.
+	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 30.
+	self assert: ((rows keys select: [:k | k beginsWith: 'msr:class:']) asArray)
+		equals: #(#'msr:class:walrus').
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	body := ((importlib @env1:modules) at: #'module_classes_ir_body') class.
+	helpers := (body selectorsForEnvironment: 1) select: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) notNil
+			and: [(body categoryOfSelector: sel environmentId: 1) = #'Grail-IR Class Helpers']].
+	"Beside the module-level classes' helpers the module class holds the
+	method-local ones of its defs (the PEP 695 scope functions'), so the
+	module-level ones are checked by name."
+	helpers := helpers collect: [:sel | BaseException ___classBodyHelperClassNameFor___: sel].
+	#('Later' 'Plain' 'Decorated' 'Meta' 'WithMeta' 'Colour' 'Point' 'NT' 'TD' 'Slotted' 'Annotated')
+		do: [:n | self assert: (helpers includes: n) description: n].
+	self deny: (helpers includes: 'Walrus')
 
 ]
 

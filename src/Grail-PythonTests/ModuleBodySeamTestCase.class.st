@@ -41,6 +41,11 @@ P4.3c builds the statements holding a lambda, a comprehension or a call that
 reads the calling scope, and ``type X = ...'' and ``match'', through IR:
 tests/python/module_scopes_ir.py agrees with CPython 3.14 through IR in strict
 mode, split over budget, and on the text arm.
+
+P4.4b builds a class at the top of a module body through IR: its statement
+is IR, and the class build is an IR helper of its own on the module class
+(``___irClassDef_<offset>_<C>___''), so these fixtures' bodies, whose one
+text helper used to hold their class, now have none.
 "
 Class {
 	#name : 'ModuleBodySeamTestCase',
@@ -51,6 +56,17 @@ Class {
 	],
 	#category : 'Grail-SUnit'
 }
+
+{ #category : 'Grail-Private' }
+ModuleBodySeamTestCase >> ___classHelpersOf___: aClass [
+	"The class statements' IR helper selectors aClass holds (P4.4b), sorted."
+
+	^ ((aClass selectorsForEnvironment: 1) select: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) notNil
+			and: [(aClass categoryOfSelector: sel environmentId: 1) = #'Grail-IR Class Helpers']])
+		asSortedCollection asArray
+
+]
 
 { #category : 'Grail-Private' }
 ModuleBodySeamTestCase >> ___disagreementsIn___: aModule [
@@ -254,8 +270,9 @@ ModuleBodySeamTestCase >> testDefStatementsAgreeWithCPythonThroughIR [
 	that fails raises rather than falling back.  Every check reads CPython's
 	answer, the census counts every def statement as IR (``msi:'' equal to
 	``ms:'', no ``msr:'' row for a def) -- the generic defs' synthesised
-	assignments and dels among them -- and the one text helper left holds the
-	statement P4.3a does not build, ``class Later''."
+	assignments and dels among them.  Since P4.4b the class statement, ``class
+	Later'', is IR too, so no text helper is left, and the class is built by an
+	IR class helper of its own."
 
 	| mod body helpers rows text |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
@@ -277,7 +294,12 @@ ModuleBodySeamTestCase >> testDefStatementsAgreeWithCPythonThroughIR [
 	helpers := self ___helpersOf___: body.
 	text := helpers reject: [:sel |
 		BaseException ___isIRPythonMethod___: (body compiledMethodAt: sel environmentId: 1)].
-	self assert: text size equals: 1 description: helpers printString.
+	self assert: text isEmpty description: helpers printString.
+	self assert: (rows at: #'msi:ClassDef' ifAbsent: [0])
+		equals: (rows at: #'ms:ClassDef') description: rows printString.
+	self assert: ((self ___classHelpersOf___: body) anySatisfy: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) = 'Later'])
+			description: (self ___classHelpersOf___: body) printString.
 	self assert: (rows at: #'msr:typeParams' ifAbsent: [0]) equals: 0 description: rows printString.
 	"A top-level def's body is its method's: no IR helper carries it, so none
 	answers its lines as positions (#1137).  The plain def's docstring and
@@ -555,9 +577,9 @@ ModuleBodySeamTestCase >> testScopeStatementsAgreeWithCPythonThroughIR [
 	dir(), eval, exec or super, and its ``type X = ...'' and ``match''
 	statements, are built through IR, in strict mode, so a build that fails
 	raises rather than falling back.  Every check reads CPython's answer, the
-	census counts every module statement but the class as IR (``msi:'' equal
-	to ``ms:'', no ``msr:'' row), and the one text helper left holds the
-	statement P4.3c does not build, ``class LaterClass''."
+	census counts every module statement as IR (``msi:'' equal to ``ms:'', no
+	``msr:'' row), and no text helper is left: since P4.4b the class statement,
+	``class LaterClass'', is IR too, built by an IR class helper of its own."
 
 	| mod body helpers rows text |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
@@ -576,7 +598,7 @@ ModuleBodySeamTestCase >> testScopeStatementsAgreeWithCPythonThroughIR [
 	self assert: (rows at: #'ms:Match') >= 7 description: rows printString.
 	self assert: (rows at: #'ms:TypeAlias') >= 2 description: rows printString.
 	rows keysAndValuesDo: [:k :v |
-		((k beginsWith: 'ms:') and: [k ~= #'ms:ClassDef']) ifTrue: [
+		(k beginsWith: 'ms:') ifTrue: [
 			self assert: (rows at: ('msi:' , (k copyFrom: 4 to: k size)) asSymbol ifAbsent: [0])
 				equals: v description: k , ' in ' , rows printString].
 		self deny: (k beginsWith: 'msr:') description: rows printString].
@@ -584,9 +606,10 @@ ModuleBodySeamTestCase >> testScopeStatementsAgreeWithCPythonThroughIR [
 	helpers := self ___helpersOf___: body.
 	text := helpers reject: [:sel |
 		BaseException ___isIRPythonMethod___: (body compiledMethodAt: sel environmentId: 1)].
-	self assert: text size equals: 1 description: helpers printString.
-	self assert: ((body compiledMethodAt: text first environmentId: 1) sourceString
-		includesString: 'LaterClass') description: text printString.
+	self assert: text isEmpty description: helpers printString.
+	self assert: ((self ___classHelpersOf___: body) anySatisfy: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) = 'LaterClass'])
+			description: (self ___classHelpersOf___: body) printString.
 	self assert: (self ___sentHelpersOf___: (body compiledMethodAt: #initialize environmentId: 1))
 		equals: helpers
 
@@ -711,9 +734,10 @@ ModuleBodySeamTestCase >> testTryWithStatementsAgreeWithCPythonThroughIR [
 	in a loop, except*, defs in a try, an except clause, a finally and a with,
 	nested trys and withs -- is built through IR, in strict mode, so a build
 	that fails raises rather than falling back.  Every check reads CPython's
-	answer, the census counts every module statement but the class as IR
-	(``msi:'' equal to ``ms:'', no ``msr:'' row), and the one text helper left
-	holds the statement P4.3b does not build, ``class CM''."
+	answer, the census counts every module statement as IR (``msi:'' equal to
+	``ms:'', no ``msr:'' row), and no text helper is left: since P4.4b the
+	class statement, ``class CM'', is IR too, built by an IR class helper of its
+	own."
 
 	| mod body helpers rows text |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
@@ -728,7 +752,7 @@ ModuleBodySeamTestCase >> testTryWithStatementsAgreeWithCPythonThroughIR [
 	self assert: (rows at: #'ms:Try') > 10 description: rows printString.
 	self assert: (rows at: #'ms:With') >= 4 description: rows printString.
 	rows keysAndValuesDo: [:k :v |
-		((k beginsWith: 'ms:') and: [k ~= #'ms:ClassDef']) ifTrue: [
+		(k beginsWith: 'ms:') ifTrue: [
 			self assert: (rows at: ('msi:' , (k copyFrom: 4 to: k size)) asSymbol ifAbsent: [0])
 				equals: v description: k , ' in ' , rows printString].
 		self deny: (k beginsWith: 'msr:') description: rows printString].
@@ -736,9 +760,10 @@ ModuleBodySeamTestCase >> testTryWithStatementsAgreeWithCPythonThroughIR [
 	helpers := self ___helpersOf___: body.
 	text := helpers reject: [:sel |
 		BaseException ___isIRPythonMethod___: (body compiledMethodAt: sel environmentId: 1)].
-	self assert: text size equals: 1 description: helpers printString.
-	self assert: ((body compiledMethodAt: text first environmentId: 1) sourceString
-		includesString: 'CM') description: text printString.
+	self assert: text isEmpty description: helpers printString.
+	self assert: ((self ___classHelpersOf___: body) anySatisfy: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) = 'CM'])
+			description: (self ___classHelpersOf___: body) printString.
 	self assert: (self ___sentHelpersOf___: (body compiledMethodAt: #initialize environmentId: 1))
 		equals: helpers
 
