@@ -105,6 +105,32 @@ grail >> _fresh_native_module: aName [
 
 ]
 
+{ #category : 'Grail-Import Support' }
+grail >> _methods_named_by_type: aClass [
+	"grail._methods_named_by_type(cls) -- cls stands in for one of CPython's
+	BUILT-IN types under that type's name, so its methods are named after
+	cls.__qualname__ as it reads NOW: ``array.append'', ``function.__call__'',
+	``P._make'' for a namedtuple P.
+
+	A Python def's __qualname__ is LEXICAL (#2331) -- the class it is written
+	in, ``_array.append'' -- and renaming the class afterwards does not
+	rename it, as in CPython.  But a class that emulates a built-in type is
+	written under one name and renamed after it is built (``_array.__qualname__
+	= 'array''', namedtuple's ``_NT''), and CPython's own methods there are
+	descriptors named by the type.  CPython's namedtuple renames its functions
+	one by one; a method attribute written here lives on a session-local
+	handle and is lost with the session, while a deployed module's body does
+	not run again -- so the rule is recorded on the CLASS, in its committed
+	holder, where UnboundMethod >> __qualname__ reads it.  Not inherited: a
+	subclass's own defs stay lexical."
+
+	(aClass @env0:isKindOf: Behavior) ifFalse: [
+		^ TypeError ___signal___: '_methods_named_by_type() expects a class'].
+	aClass ___classHolderAttrStore___: #'___methodsNamedByType___' put: true.
+	^ None
+
+]
+
 { #category : 'Grail-smalltalk_class' }
 grail >> _smalltalk_class: args kw: kw [
 	"grail.smalltalk_class(dictionary=''DictName'', class_name=''ClassName'')

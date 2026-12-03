@@ -1072,6 +1072,25 @@ UnboundMethod >> ___methodSourceOrNil___: aMethod [
 
 ]
 
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___namedByType___: aClass [
+	"Has aClass -- the class that implements this method -- said its methods
+	are named after its CURRENT __qualname__, as a stand-in for one of
+	CPython's built-in types does (grail >> _methods_named_by_type:)?  Asked
+	of the class's OWN holder, so a subclass's defs are not affected, and of
+	the class rather than its metaclass for a @classmethod."
+
+	| cls holder |
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	cls := aClass @env0:isMeta ifTrue: [aClass @env0:thisClass] ifFalse: [aClass].
+	(cls ___respondsTo___: #___dynInstVars___) ifFalse: [^ false].
+	holder := [cls @env0:perform: #___dynInstVars___ env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	holder == nil ifTrue: [^ false].
+	^ (holder @env0:dynamicInstVarAt: #'___methodsNamedByType___') == true
+
+]
+
 { #category : 'Grail-Instance Creation' }
 UnboundMethod >> ___nearestImplementorOf___: aSym family: family in: aClass [
 	"The NEAREST class in aClass's chain that defines aSym in ANY spelling.
@@ -2118,18 +2137,23 @@ UnboundMethod >> __qualname__ [
 	body defines it.
 
 	Anything without a code-table entry -- a kernel class's method, a private
-	def (its table key is the written name, not the mangled selector) --
-	still derives the name: the prefix is the defining class's own
-	__qualname__, not its Smalltalk name, falling back to the Smalltalk name
-	for a class that answers no Python qualname -- same shape as BoundMethod
-	>> ___receiverQualname___, and for the same reason: this runs on kernel
-	classes too."
+	def (its table key is the written name, not the mangled selector) -- and
+	a method of a class standing in for a CPython built-in type under a name
+	it was given after it was built (``array'', namedtuple's ``_NT''; see
+	grail >> _methods_named_by_type:) still derives the name.  The prefix is
+	the defining class's own __qualname__, not its Smalltalk name, falling
+	back to the Smalltalk name for a class that answers no Python qualname --
+	same shape as BoundMethod >> ___receiverQualname___, and for the same
+	reason: this runs on kernel classes too."
 
 	| qn owner code |
 	definingClass == nil ifTrue: [^ self __name__].
 	^ self ___memoizedAttr___: '__qualname__' compute: [
-		code := [self ___codeForClass___: self ___metadataClass___]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		owner := self ___pyOwnerClass___.
+		code := (self ___namedByType___: owner)
+			ifTrue: [nil]
+			ifFalse: [[self ___codeForClass___: self ___metadataClass___]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 		qn := code == nil
 			ifTrue: [nil]
 			ifFalse: [[code @env0:dynamicInstVarAt: #'co_qualname']
@@ -2137,7 +2161,6 @@ UnboundMethod >> __qualname__ [
 		(qn @env0:isKindOf: CharacterCollection)
 			ifTrue: [qn]
 			ifFalse: [
-				owner := self ___pyOwnerClass___.
 				"Read through ___pyAttrLoad___ rather than sent directly.  A
 				Smalltalk METACLASS answers its Python name only on that path --
 				the Behavior branch routes __name__/__qualname__ for a Metaclass3

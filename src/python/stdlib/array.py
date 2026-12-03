@@ -213,6 +213,11 @@ class _array:
 # fell back to repr_instance and truncated an array like an arbitrary object.
 _array.__name__ = 'array'
 _array.__qualname__ = 'array'
+# ...and so are its methods: ``array.append'', as CPython's method descriptors
+# are named, not the lexical ``_array.append'' a def is named by (#2331).
+import grail as _grail
+_grail._methods_named_by_type(_array)
+del _grail
 array = _array
 
 # Modules/arraymodule.c:3294-3299 registers the type with
