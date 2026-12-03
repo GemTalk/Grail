@@ -519,6 +519,32 @@ UnboundMethod >> ___codeForClass___: aClass [
 ]
 
 { #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___codeTableClassFor___: aClass [
+	"The class whose ___methodCodeTable___ ___codeForClass___: would answer
+	from -- the first along aClass's lookup chain naming this handle's
+	selector -- or nil.  That is the class whose BODY the def is in, which
+	need not be the implementing class: ``class Purpose(_A, Enum)'' over a
+	namedtuple ``_A'' gets __repr__ onto Purpose itself, while its code is
+	still _A's.  __qualname__ asks it whether that body's methods are named
+	after their type (___namedByType___:)."
+
+	| key |
+	aClass == nil ifTrue: [^ nil].
+	key := selector @env0:asString.
+	(self ___lookupChainFrom___: aClass) @env0:do: [:each |
+		(each @env0:class @env0:includesSelector: #'___methodCodeTable___'
+			environmentId: 1) ifTrue: [
+				| tbl |
+				tbl := [each ___grailMethodCodeTable___]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+				(tbl == nil or: [([tbl @env0:includesKey: key]
+						@env0:on: AbstractException do: [:ex | ex @env0:return: false]) == false])
+					ifFalse: [^ each]]].
+	^ nil
+
+]
+
+{ #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___docForClass___: aClass [
 	"This handle's selector in ___methodDocTable___, or nil.  A builtin type's
 	method -- ``str.split'' -- is in no such table, and has CPython's docstring
@@ -2140,20 +2166,30 @@ UnboundMethod >> __qualname__ [
 	def (its table key is the written name, not the mangled selector) -- and
 	a method of a class standing in for a CPython built-in type under a name
 	it was given after it was built (``array'', namedtuple's ``_NT''; see
-	grail >> _methods_named_by_type:) still derives the name.  The prefix is
+	grail >> _methods_named_by_type:) still derives the name, from that
+	class.  The prefix is
 	the defining class's own __qualname__, not its Smalltalk name, falling
 	back to the Smalltalk name for a class that answers no Python qualname --
 	same shape as BoundMethod >> ___receiverQualname___, and for the same
 	reason: this runs on kernel classes too."
 
-	| qn owner code |
+	| qn owner code named src |
 	definingClass == nil ifTrue: [^ self __name__].
 	^ self ___memoizedAttr___: '__qualname__' compute: [
 		owner := self ___pyOwnerClass___.
-		code := (self ___namedByType___: owner)
-			ifTrue: [nil]
-			ifFalse: [[self ___codeForClass___: self ___metadataClass___]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+		"Named after its type: the implementing class says so, or the class
+		whose body holds the def does (a namedtuple's __repr__ copied onto an
+		Enum built over it)."
+		named := (self ___namedByType___: owner) ifTrue: [owner] ifFalse: [nil].
+		named == nil ifTrue: [
+			src := [self ___codeTableClassFor___: self ___metadataClass___]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			src == nil ifFalse: [
+				(self ___namedByType___: src) ifTrue: [named := src]]].
+		code := named == nil
+			ifTrue: [[self ___codeForClass___: self ___metadataClass___]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]
+			ifFalse: [owner := named. nil].
 		qn := code == nil
 			ifTrue: [nil]
 			ifFalse: [[code @env0:dynamicInstVarAt: #'co_qualname']
