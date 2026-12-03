@@ -5788,16 +5788,25 @@ ClassDefAst >> emitMethodCodeTableOn: e className: aClassName [
 
 	Unconditional otherwise (no ``isEmpty ifTrue: [^ self]'' guard beyond the
 	no-defs case): unlike a docstring, EVERY def has a line number, so there is
-	no ``method without one'' to skip."
+	no ``method without one'' to skip.
 
-	| defs entries |
+	co_qualname is the def's LEXICAL qualified name -- the class's own, as
+	CallAst ___qualnameFor___:name: gives it (``f.<locals>.C'', ``O.I''), then
+	the def's name -- and UnboundMethod >> __qualname__ answers it.  It was
+	built from the bare class name, so a method of a nested or function-local
+	class had ``I.m'' where CPython has ``O.I.m'' (#2329).  Fixed here, at
+	compile time, it is also what a ``__qualname__ = ...'' in the class body
+	or a later ``C.__qualname__ = ...'' cannot change, as in CPython (#2331)."
+
+	| defs entries classQualname |
 	defs := self ___allFunctionDefs___ reject: [:def | def isOverloadStub].
 	defs isEmpty ifTrue: [^ self].
+	classQualname := CallAst ___qualnameFor___: self name: aClassName.
 	entries := OrderedCollection new.
 	defs do: [:def | | src |
 		src := WriteStream on: String new.
 		src nextPutAll: ' @env0:at: '''; nextPutAll: (self ___codeTableKeyFor___: def); nextPutAll: ''' put: '.
-		def emitPyCodeExprOn: src qualname: aClassName , '.' , def name asString.
+		def emitPyCodeExprOn: src qualname: classQualname , '.' , def name asString.
 		src nextPut: $;.
 		entries add: src contents].
 	self ___emitTable___: '___methodCodeTable___' entries: entries category: 'Grail-Tracebacks' emitter: e
