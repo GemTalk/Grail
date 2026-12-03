@@ -20,7 +20,7 @@ Class {
 
 { #category : 'Grail-Private' }
 MethodQualnameIsLexicalTestCase >> ___expectedSummary___ [
-	^ '19 checks, 0 disagreeing [], keys match: True'
+	^ '22 checks, 0 disagreeing [], keys match: True'
 
 ]
 

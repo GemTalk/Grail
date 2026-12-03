@@ -34,6 +34,9 @@ Every expectation is CPython 3.14's, verified by running this file directly.
   method is read for the first time only afterwards.
 * ``rename_kinds``: the same for @classmethod, @staticmethod and a
   @property getter.
+* ``arity_errors``: a missing-argument TypeError names the def lexically,
+  for an instance, static and class method of a renamed class.
+* ``super_repr``: a method reached through super() is named lexically.
 * ``decorator_in_renamed_body``: a method decorator in a renamed class body
   is handed the lexical name.
 * ``reprs``: a function's and a bound method's repr name it lexically.
@@ -50,6 +53,10 @@ Every expectation is CPython 3.14's, verified by running this file directly.
 * ``wraps``: ``functools.wraps`` copies the lexical name.
 * ``pickled``: pickle finds a nested class's method by its qualname, and
   a renamed class's by its lexical one.
+* ``builtin_standins``: a class standing in for a CPython built-in type --
+  a namedtuple, ``array.array``, ``types.FunctionType`` -- names its methods
+  after the type, as CPython's descriptors (and namedtuple's renamed
+  functions) are named, while a subclass's own def stays lexical.
 * ``dataclass``: a dataclass's generated ``__init__`` in a function-local
   class.
 """
@@ -213,6 +220,53 @@ class RK:
 r['rename_kinds'] = (q(RK.cm), q(RK.sm), q(RK.p.fget), RK.cm.__func__.__qualname__)
 
 
+def shown(obj):
+    text = repr(obj)
+    return min(text.split(' at ')[0], text.split(' of ')[0], key=len)
+
+
+class AE:
+    __qualname__ = 'ArityErrors'
+
+    def m(self, a):
+        pass
+
+    @staticmethod
+    def sm(a):
+        pass
+
+    @classmethod
+    def cm(cls, a):
+        pass
+
+
+def message(call):
+    try:
+        call()
+    except TypeError as e:
+        return str(e)
+    return 'no error'
+
+
+r['arity_errors'] = (message(lambda: AE().m()), message(lambda: AE.sm()),
+                     message(lambda: AE.cm()))
+
+
+class SuperBase:
+    __qualname__ = 'RenamedBase'
+
+    def m(self):
+        pass
+
+
+class SuperChild(SuperBase):
+    def m(self):
+        return super().m
+
+
+r['super_repr'] = shown(SuperChild().m())
+
+
 _seen = []
 
 
@@ -230,11 +284,6 @@ class D:
 
 
 r['decorator_in_renamed_body'] = (_seen, D.m.__qualname__)
-
-
-def shown(obj):
-    text = repr(obj)
-    return min(text.split(' at ')[0], text.split(' of ')[0], key=len)
 
 
 r['reprs'] = (shown(T.m), shown(T().m), shown(C.Inner.im), shown(O.I().m))
@@ -333,6 +382,25 @@ def pickled(fn):
 r['pickled'] = (pickled(O.I.m), pickled(T.m))
 
 
+def builtin_standins():
+    import array
+    import collections
+    import inspect
+    import types
+    Pt = collections.namedtuple('Pt', 'a b')
+
+    class Sub(Pt):
+        def extra(self):
+            pass
+    return (Pt._make.__qualname__, Pt.__repr__.__qualname__, Pt.__new__.__qualname__,
+            Sub.extra.__qualname__, Sub._make.__qualname__,
+            array.array.append.__qualname__, types.FunctionType.__call__.__qualname__,
+            types.MethodType.__call__.__qualname__, inspect.FullArgSpec._make.__qualname__)
+
+
+r['builtin_standins'] = builtin_standins()
+
+
 def make_dataclass():
     @dataclasses.dataclass
     class DC:
@@ -363,6 +431,10 @@ EXPECTED = {
     'later_rename': ('Moved', ('make_later.<locals>.L.m', 'make_later.<locals>.L.m'),
                      'make_later.<locals>.L.m'),
     'rename_kinds': (('RK.cm', 'RK.cm'), ('RK.sm', 'RK.sm'), ('RK.p', 'RK.p'), 'RK.cm'),
+    'arity_errors': ("AE.m() missing 1 required positional argument: 'a'",
+                     "AE.sm() missing 1 required positional argument: 'a'",
+                     "AE.cm() missing 1 required positional argument: 'a'"),
+    'super_repr': '<bound method SuperBase.m',
     'decorator_in_renamed_body': (['D.m'], 'D.m'),
     'reprs': ('<function T.m', '<bound method T.m',
               '<function make_local.<locals>.C.Inner.im', '<bound method O.I.m'),
@@ -382,6 +454,10 @@ EXPECTED = {
     'wraps': 'make_wrapped.<locals>.Wr.m',
     'pickled': ('O.I.m', 'T.m'),
     'dataclass': 'make_dataclass.<locals>.DC.__init__',
+    'builtin_standins': ('Pt._make', 'Pt.__repr__', 'Pt.__new__',
+                         'builtin_standins.<locals>.Sub.extra', 'Pt._make',
+                         'array.append', 'function.__call__', 'method.__call__',
+                         'FullArgSpec._make'),
 }
 
 
