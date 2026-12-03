@@ -4495,9 +4495,17 @@ FunctionDefAst >> ___irNestedDefReasonUnguarded___: localNames [
 	``global f'' said so, which is what makes ``localNames includes:'' false
 	here.  Measured: dropping the moduleScopeTarget refusal alone moved all
 	three sites to this row and gained nothing -- a +0 net that only the
-	row-by-row diff shows, and the reason this guard is part of the same cut."
-	((localNames includes: name asString) or: [self isModuleScopeNestedDefTarget])
-		ifFalse: [^ #'nestedDef:nameNotLocal'].
+	row-by-row diff shows, and the reason this guard is part of the same cut.
+
+	The name a def BINDS is its private-name MANGLED one (___mangledName___),
+	which is the leaf its statement stores to: the def a PEP 695 scope makes
+	for ``def __m[T](self)'' in class C binds ``_C__m'', a local of that
+	scope, while ``name'' is ``__m''.  Checking the unmangled name refused it
+	only after its class had been judged buildable, so the build raised."
+	((localNames includes: name asString)
+		or: [(localNames includes: self ___mangledName___ asString)
+		or: [self isModuleScopeNestedDefTarget]])
+			ifFalse: [^ #'nestedDef:nameNotLocal'].
 	"PEP 695 type parameters on a NESTED def no longer refuse (this cut): the
 	closure form is an ExecBlock and CAN carry them, so the emit adds the
 	text's own cascade -- ``___pyTypeParams___: #('T' )'' -- beside the

@@ -20,6 +20,6 @@ GenericMethodScopeTestCase >> testGenericMethodsBindTheirTypeParameters [
 		name: 'generic_method_scope'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '9 checks, 0 disagreeing [], keys match: True'
+		equals: '10 checks, 0 disagreeing [], keys match: True'
 
 ]
