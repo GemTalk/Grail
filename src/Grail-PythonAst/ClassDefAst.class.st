@@ -1849,6 +1849,118 @@ ClassDefAst >> ___emitIRClassBodyRuntimeClassOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
+	"A MODULE-LEVEL class statement as a statement of an IR helper of the
+	module body's seam (P4.4b): the text's inline class build, with the build
+	itself -- mint, body, metaclass, __init_subclass__, class keywords -- in a
+	helper method of its own, ``___irClassDef_<n>_<C>___'', which is CPython's
+	class-body frame (#2348), and the rest here:
+
+	    ___irModuleClass___ := ___importlib___ ___canonicalClassProbe___: 'mod' name: 'C'.
+	    ___irModuleClass___ == nil ifTrue: [
+	        ___irModuleClass___ := d1 value: {d2 value: {self ___irClassDef_<n>_C___: {bases. keywords}} value: nil} value: nil.
+	        ___irModuleClass___ ___grailEndClassBuild___.
+	        ___importlib___ ___canonicalClassRegister___: 'mod' name: 'C' value: ___irModuleClass___].
+	    ___importlib___ ___resetClassAttrOverlay___: ___irModuleClass___.
+	    [___irModuleClass___ ___grailSeedTransientClassAttrs___.]
+	    self dynamicInstVarAt: #C put: ___irModuleClass___
+
+	THE PROBE COMES FIRST, and the header is evaluated only inside its guard
+	(decision D1): a warm import that binds a committed class evaluates
+	nothing of the statement and builds nothing, as the text's inline build
+	does -- re-running a decorator such as @dataclass on the reused class
+	would corrupt it.  On a miss the header is evaluated in CPython's
+	__build_class__ order, in the module frame: every decorator top to bottom
+	(the receivers of the applications), then the bases and keywords (the
+	helper's argument), then the class, then the applications, innermost
+	first, each stamped at its decorator's line (#2387, P4.4p).
+
+	The end-of-build mark and the register follow the decorators, as in the
+	text: the register records the DECORATED object a warm probe binds.  The
+	overlay reset and the binding run on both paths, after the guard.  The
+	binding is the statement's (decision D2): the helper answers the class.
+
+	The text arm (GRAIL_IR_CODEGEN=0) keeps the inline build, unchanged."
+
+	| clsLeaf importlibNode modName cells sel src preNodes preValues decoValues call |
+	clsLeaf := self ___irTempLeaf___: #'___irModuleClass___' on: aBuilder.
+	modName := self ___enclosingModuleName___.
+	importlibNode := [aBuilder globalNamed: #'___importlib___'].
+	"The probe, the guard and what follows the decorators are the statement's
+	machinery: at the ``class'' line with no map entry, as a method-local
+	class's helper send is (___emitIRStatementOn___:)."
+	aBuilder at: self beginPosition.
+	aBuilder add: (aBuilder
+		assign: clsLeaf
+		from: (aBuilder
+			send: #'___canonicalClassProbe___:name:'
+			to: importlibNode value
+			with: { aBuilder obj: modName. aBuilder obj: name asString }
+			env: 0)).
+	aBuilder
+		if: (aBuilder send: #'==' to: (aBuilder var: clsLeaf) with: { aBuilder nilLit } env: 0)
+		then: [
+			preNodes := self ___irHelperPreNodes___.
+			preValues := OrderedCollection new.
+			decoValues := OrderedCollection new.
+			self ___irHeaderNodesDo___: [:n | | v |
+				v := n ___emitIRValueOn___: aBuilder.
+				(self ___irIsDecoratorNode___: n)
+					ifTrue: [decoValues add: v]
+					ifFalse: [preValues add: v]].
+			sel := self ___irHelperSelector___: #() pre: preNodes notEmpty.
+			src := self ___irBuildClassHelper___: sel carrying: #() pre: preNodes
+				on: aBuilder nested: false module: true.
+			"A module-level class captures no enclosing local, so the walk leaves
+			no closure cell for the caller to store again after the decorators.
+			One it did leave would be a cell nothing here can fill: refused, as
+			an invariant failure, rather than built wrong."
+			cells := src classBuildEmitter callerCellNames.
+			(cells notNil and: [cells anySatisfy: [:names | names notNil and: [names notEmpty]]])
+				ifTrue: [
+					Error signal: 'IR module class helper for ' , name asString
+						, ' left closure cells for its caller: ' , cells printString].
+			aBuilder ___irNoteClassHelper___: sel source: src classSide: false.
+			aBuilder at: self beginPosition.
+			call := aBuilder ___irNoteClassHelperSend___:
+				(aBuilder
+					send: sel
+					to: aBuilder selfNode
+					with: (preNodes isEmpty
+						ifTrue: [#()]
+						ifFalse: [{ aBuilder arrayOf: preValues asArray }])
+					env: 1)
+				selector: sel.
+			aBuilder add: (aBuilder
+				assign: clsLeaf
+				from: (self ___irApplyDecorators___: decoValues to: call on: aBuilder)).
+			aBuilder at: self beginPosition.
+			aBuilder add: (aBuilder
+				send: #'___grailEndClassBuild___' to: (aBuilder var: clsLeaf) with: #() env: 1).
+			aBuilder add: (aBuilder
+				send: #'___canonicalClassRegister___:name:value:'
+				to: importlibNode value
+				with: { aBuilder obj: modName. aBuilder obj: name asString. aBuilder var: clsLeaf }
+				env: 0)].
+	aBuilder at: self beginPosition.
+	aBuilder add: (aBuilder
+		send: #'___resetClassAttrOverlay___:'
+		to: importlibNode value
+		with: { aBuilder var: clsLeaf }
+		env: 0).
+	self transientValueAst notNil ifTrue: [
+		aBuilder add: (aBuilder
+			send: #'___grailSeedTransientClassAttrs___' to: (aBuilder var: clsLeaf) with: #() env: 1)].
+	aBuilder add: (aBuilder
+		send: #'dynamicInstVarAt:put:'
+		to: (self ___emitIRModuleReceiverOn___: aBuilder)
+		with: { aBuilder obj: name asSymbol. aBuilder var: clsLeaf }
+		env: 0).
+	^ self
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitIRNestedCallerDecorationOf___: aCall values: decoValues cells: aPair with: e [
 	"___emitIRCallerDecorationOf___:..., for a decorated class nested in the
 	body of a class whose helper is being built through the emitter e: the
@@ -1994,6 +2106,10 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	the class-body ``if'' builds one, and stored on the class."
 	self ___inClassBodyRuntimeScope___
 		ifTrue: [^ self ___emitIRClassBodyRuntimeClassOn___: aBuilder].
+	"A class at the top of a module body, built by the module body's seam
+	(P4.4b): the statement holds the canonical-class guard and the binding."
+	(self isModuleLevelClassDef and: [self isModuleScopeClassDef])
+		ifTrue: [^ self ___emitIRModuleClassStatementOn___: aBuilder].
 	"ASK THE ROUTING QUESTION FIRST.  ___irBuildClassHelper___:carrying:pre:on:
 	below WALKS THE CLASS BODY, into the class's own scope, and the answer
 	differs on the two sides of that call: eligibility asked it before and got
@@ -2498,6 +2614,28 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 	helper's captures unchanged; it is counted on a census row of its own,
 	so the method-local helper count stays what it was."
 
+	^ self ___irBuildClassHelper___: aSelector carrying: carriedNames pre: preNodes
+		on: aBuilder nested: isNested module: false
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: preNodes on: aBuilder nested: isNested module: isModule [
+	"___irBuildClassHelper___:carrying:pre:on:nested:, or, when isModule is
+	true, the helper of a MODULE-LEVEL class statement (P4.4b), built for the
+	statement helper of the module body's seam whose builder is aBuilder
+	(___emitIRModuleClassStatementOn___:).
+
+	A module-level class's helper carries nothing and leaves to its caller,
+	beside the decorators, everything the walk makes only for a module-scope
+	class: the canonical probe and guard, the end-of-build mark, the register,
+	the overlay reset and the binding (ClassBuildIREmitter >>
+	leavesModuleStatementToCaller).  Its emit context is the module body's,
+	NOT the method-local helper's: the class-method seam stays on, so the
+	class's defs are registered for their IR build and installed through
+	___irInstallDef:, exactly as the text arm's class build installs them
+	(___irModuleHelperEmitContextDo___:)."
+
 	| hb e module moduleSrc begin end bindName firstLine restOffset savedValueDefNode |
 	hb := PyMethodIRBuilder class: aBuilder targetClass selector: aSelector env: 1.
 	module := self module.
@@ -2569,7 +2707,8 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 	e carried: carriedNames.
 	"A decorated class's decorators are applied by this helper's CALLER, which
 	evaluated them (#2387): the helper answers the undecorated class."
-	e leavesDecoratorsToCaller: self ___irCallerAppliesDecorators___.
+	e leavesDecoratorsToCaller: (isModule or: [self ___irCallerAppliesDecorators___]).
+	e leavesModuleStatementToCaller: isModule.
 	"...and every READ of a carried name goes through its reader block, not
 	the seeded copy (plan P3.5, #2292): a lambda, a generator expression, a
 	def built as a value or the annotate block runs after the class statement,
@@ -2588,7 +2727,9 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 	preNodes doWithIndex: [:n :k |
 		e pre: n at: (hb leafFor: ('___irPre_' , k printString , '___') asSymbol)].
 	importlib ___irCensusOn___ ifTrue: [
-		importlib ___irCensusNote___: (isNested ifTrue: [#'th:irNestedHelper'] ifFalse: [#'th:irHelper'])
+		importlib ___irCensusNote___: (isModule
+				ifTrue: [#'th:irModuleHelper']
+				ifFalse: [isNested ifTrue: [#'th:irNestedHelper'] ifFalse: [#'th:irHelper']])
 			module: importlib ___irCensusModuleName___ def: name asString count: 1].
 	"A class built inside a def a helper builds as a VALUE (plan P3.5: a class
 	in a generic method's body, ``class Host: def m[T](self): class Nested:
@@ -2598,11 +2739,14 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 	read does not have, so the window is closed for this build."
 	savedValueDefNode := CallAst classBodyValueDefNode.
 	CallAst classBodyValueDefNode: nil.
-	[isNested
-		ifTrue: [self printSmalltalkRuntimeWith: e]
+	[isModule
+		ifTrue: [self ___irModuleHelperEmitContextDo___: [self printSmalltalkRuntimeWith: e]]
 		ifFalse: [
-			self ___irHelperEmitContext___: carriedNames do: [
-				self printSmalltalkRuntimeWith: e]]]
+			isNested
+				ifTrue: [self printSmalltalkRuntimeWith: e]
+				ifFalse: [
+					self ___irHelperEmitContext___: carriedNames do: [
+						self printSmalltalkRuntimeWith: e]]]]
 		ensure: [CallAst classBodyValueDefNode: savedValueDefNode].
 	e assertDepth: 0.
 	hb add: (hb return: (hb localVar: bindName asSymbol)).
@@ -3953,6 +4097,58 @@ ClassDefAst >> ___irMethodLocalClassReason___: localNames [
 		or: [self ___nameStoreRoutesToModule___: bound asSymbol])
 			ifFalse: [^ #'classDef:nameNotLocal'].
 	^ nil
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irModuleClassReason___ [
+	"Why this MODULE-LEVEL class statement cannot be built through an IR
+	helper of the module body's seam (P4.4b), as the tail of a census row
+	(``msr:class:<why>''), or nil when it can.  The method-local helper's
+	shapes (___irClassHelperReason___:), judged with no enclosing locals --
+	at module scope every name the body does not bind is a module global --
+	and the module-level refusals of their own:
+
+	  * ``walrus'': a class-body walrus (plan row H, P4.4f), which neither
+	    helper builds yet;
+	  * ``typeParams'': a PEP 695 class, which the parser rewrites before it
+	    gets here (P4.4e);
+	  * ``doit'': an exec or eval doit, which has no module class.
+
+	The header is judged by the seam beside this (ModuleBodySeam class >>
+	irRefusalOf:)."
+
+	ModuleAst compilingDoitScope notNil ifTrue: [^ #'class:doit'].
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'class:noModule'].
+	(type_params isNil or: [type_params isEmpty]) ifFalse: [^ #'class:typeParams'].
+	self ___classBodyWalrusNames___ isEmpty ifFalse: [^ #'class:walrus'].
+	(self ___irClassHelperReason___: Set new) ifNotNil: [:r | ^ ('class:' , r) asSymbol].
+	^ nil
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irModuleHelperEmitContextDo___: aBlock [
+	"Evaluate aBlock, which emits a MODULE-LEVEL class's build for its IR
+	helper (P4.4b), in the module body's own emit context with one change:
+	the decorator emits are told the helper declares no ``___curPos___''
+	(AbstractLocationNode >> ___curPosStoreAvailable___), since an IR method
+	derives its positions from its step points.
+
+	Unlike a method-local class's helper (___irHelperEmitContext___:do:) the
+	class-method seam is NOT turned off: a module-level class registers its
+	defs for their IR build while its emit is the module's own, which this
+	is, and its build installs them through ___irInstallDef:, as the text
+	arm's does (importlib class >> ___irClassSeamEnabled___).  It carries no
+	captures, so there is no capture cell map either."
+
+	| savedCurPos |
+	savedCurPos := SessionTemps current at: #'___grailIRHelperHasCurPos___' otherwise: nil.
+	SessionTemps current at: #'___grailIRHelperHasCurPos___' put: false.
+	^ aBlock ensure: [
+		savedCurPos isNil
+			ifTrue: [SessionTemps current removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: []]
+			ifFalse: [SessionTemps current at: #'___grailIRHelperHasCurPos___' put: savedCurPos]]
 
 ]
 
@@ -6680,7 +6876,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCellRebindable
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
-	  clsVar superclass entryDepth callerDecorates bindsModuleHere |
+	  clsVar superclass entryDepth callerDecorates bindsModuleHere callerGuards |
 	clsVar := [e var: self ___stVarName___].
 	entryDepth := e depth.
 	"Built as an IR helper whose CALLER applies the class decorators (#2387,
@@ -6689,7 +6885,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the binding are the caller's.  False on the text arm, whose emit is
 	unchanged by it."
 	callerDecorates := e leavesDecoratorsToCaller.
-	bindsModuleHere := self ___bindsClassNameToModule___ and: [callerDecorates not].
+	"Built as the IR helper of a MODULE-LEVEL class statement (P4.4b,
+	ClassBuildIREmitter >> leavesModuleStatementToCaller): the canonical-class
+	probe and its guard, the end-of-build mark, the register, the overlay reset
+	and the module binding are the statement's, around the helper send
+	(ClassDefAst >> ___emitIRModuleClassStatementOn___:).  False on the text
+	arm, whose emit is unchanged by it."
+	callerGuards := e leavesModuleStatementToCaller.
+	bindsModuleHere := self ___bindsClassNameToModule___
+		and: [callerDecorates not and: [callerGuards not]].
 	"Every class-body statement is emitted as text, wherever the class is:
 	inline in a module body or doit, inside a method's text, or under a
 	method-local class's IR helper."
@@ -7335,7 +7539,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			temps add: self ___executionRecordExpression___].
 		e openValueBlock: temps.
 	].
-	(self isModuleScopeClassDef) ifTrue: [
+	(self isModuleScopeClassDef and: [callerGuards not]) ifTrue: [
 		"Canonical-class fast path (docs/Persistent_Modules_and_Classes.md):
 		probe the committed registry first -- a hit binds the final
 		(post-decorator) object with ZERO compiles, so a warm import never
@@ -9594,8 +9798,11 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	corrupt it.  The ONE per-import side effect a warm reuse must still run
 	is dropping this class's stale session-local attr overlay, so a re-run
 	of the module body does not inherit the previous run's ``Cls.x = v''
-	state; emitted OUTSIDE the guard (no-op with the flag off)."
-	(self isModuleScopeClassDef) ifTrue: [
+	state; emitted OUTSIDE the guard (no-op with the flag off).
+
+	Not in an IR helper whose caller guards (callerGuards): the statement
+	makes all of this, around the helper send, after the decorators."
+	(self isModuleScopeClassDef and: [callerGuards not]) ifTrue: [
 		"Still INSIDE the canonical guard: register the final (post-metaclass,
 		post-decorator) object under (module, qualname), then close the guard."
 		"END OF THE BUILD, and it must come after the decorators: from here on a

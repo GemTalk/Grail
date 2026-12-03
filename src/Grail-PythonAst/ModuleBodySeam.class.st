@@ -110,11 +110,23 @@ ModuleBodySeam class >> ___admitsStatement___: aStatement nested: aBoolean [
 { #category : 'private' }
 ModuleBodySeam class >> ___earliestNodeIn: aStatement [
 	"The node of aStatement that starts EARLIEST in the module source, when that
-	is before the statement itself, or nil.  Only a PEP 695 generic def's
+	is before the statement itself, or nil.  A PEP 695 generic def's
 	synthesised assignment has one -- the decorator it calls precedes the def
-	it is placed at -- so only an assignment is walked."
+	it is placed at -- and so does a decorated CLASS (P4.4b), which starts at
+	its ``class'' keyword while its decorators, applied by its statement at
+	their own lines, come before it."
 
 	| best walk |
+	(aStatement isKindOf: ClassDefAst) ifTrue: [
+		(aStatement beginPosition isNil or: [aStatement decorator_list isNil]) ifTrue: [^ nil].
+		best := nil.
+		aStatement decorator_list do: [:d |
+			((d respondsTo: #beginPosition) and: [d beginPosition notNil
+				and: [d beginLine notNil
+				and: [d beginPosition < aStatement beginPosition
+				and: [best isNil or: [d beginPosition < best beginPosition]]]]])
+					ifTrue: [best := d]].
+		^ best].
 	(aStatement isKindOf: AssignAst) ifFalse: [^ nil].
 	aStatement beginPosition isNil ifTrue: [^ nil].
 	best := nil.
@@ -146,6 +158,20 @@ ModuleBodySeam class >> ___irRefusalBelow___: aNode [
 	aNode class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
 			(self ___irRefusalInValue___: (aNode instVarAt: i)) ifNotNil: [:r | ^ r]]].
+	^ nil
+
+]
+
+{ #category : 'eligibility' }
+ModuleBodySeam class >> ___irRefusalInClassHeader___: aClassDef [
+	"___irRefusalBelow___: for a top-level class STATEMENT (P4.4b): only the
+	parts the statement evaluates in the module's scope -- the decorators, the
+	bases and the keyword values, as ___irRefusalInDefHeader___: judges a
+	def's.  The body is the class helper's."
+
+	{ aClassDef decorator_list. aClassDef bases.
+	  (aClassDef keywords ifNil: [#()]) collect: [:k | k value] } do: [:each |
+		(self ___irRefusalInValue___: each) ifNotNil: [:r | ^ r]].
 	^ nil
 
 ]
@@ -198,6 +224,9 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	(aValue isKindOf: AbstractNode) ifFalse: [^ nil].
 	cls := aValue class.
 	(aValue isKindOf: StatementAst) ifTrue: [
+		"A class INSIDE a module-level compound statement is P4.4c's: only one at
+		the top of the body is built through IR (P4.4b, irRefusalOf:)."
+		(aValue isKindOf: ClassDefAst) ifTrue: [^ #'nested:ClassDef'].
 		(self ___admitsStatement___: aValue nested: true) ifFalse: [
 			^ ('nested:' , (importlib ___irCensusKindOf___: aValue)) asSymbol].
 		(aValue isKindOf: FunctionDefAst) ifTrue: [
@@ -319,6 +348,16 @@ ModuleBodySeam class >> irRefusalOf: aStatement [
 	(aStatement beginPosition isNil
 		or: [aStatement endPosition isNil
 		or: [aStatement beginLine isNil]]) ifTrue: [^ #'noPosition'].
+	"A top-level class (P4.4b): its header, judged at module scope as a def's
+	is, then the class's own predicate (ClassDefAst >> ___irModuleClassReason___).
+	The BODY is not a module-scope construct: it is the class helper's, judged
+	there."
+	(aStatement isKindOf: ClassDefAst) ifTrue: [
+		^ [(self ___irRefusalInClassHeader___: aStatement)
+			ifNil: [aStatement ___irModuleClassReason___]]
+				on: Error do: [:ex |
+					(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+					ex return: #'invariant:predicateRaised']].
 	"A top-level def: its header, then its own predicate (plan P4.3a)."
 	(aStatement isKindOf: FunctionDefAst) ifTrue: [
 		^ [(self ___irRefusalInDefHeader___: aStatement)
@@ -346,13 +385,14 @@ ModuleBodySeam class >> irStatementClasses [
 	"The statement kinds built through IR at module scope: P4.2's, the def
 	statement (P4.3a), top level or in an if or a loop, and try -- except,
 	except*, else, finally -- and with (P4.3b), and match and ``type X = ...''
-	(P4.3c).  ``async with'' is not one: at module scope it is a SyntaxError,
+	(P4.3c), and a class at the top of the body (P4.4b; one nested in an if,
+	a loop, a try, a with or a match stays text, ___irRefusalInValue___:).  ``async with'' is not one: at module scope it is a SyntaxError,
 	as in CPython (ModuleAst)."
 
 	^ { AnnAssignAst. AssertAst. AssignAst. AsyncFunctionDefAst. AugAssignAst.
-		DeleteAst. ExprAst. ForAst. FunctionDefAst. GlobalAst. IfAst. ImportAst.
-		ImportFromAst. MatchAst. PassAst. RaiseAst. TryAst. TypeAliasAst.
-		WhileAst. WithAst }
+		ClassDefAst. DeleteAst. ExprAst. ForAst. FunctionDefAst. GlobalAst. IfAst.
+		ImportAst. ImportFromAst. MatchAst. PassAst. RaiseAst. TryAst.
+		TypeAliasAst. WhileAst. WithAst }
 
 ]
 
@@ -461,13 +501,18 @@ ModuleBodySeam >> ___blankBodyOf: aStatement in: aSlice from: aBegin [
 
 { #category : 'private' }
 ModuleBodySeam >> ___bodyStartOf: aStatement [
-	"The module offset where a TOP-LEVEL def's body begins, or nil for any other
-	statement (a def nested in an if or a loop is a closure this helper builds,
-	whose body is its own code)."
+	"The module offset where a TOP-LEVEL def's or class's body begins, or nil
+	for any other statement (a def nested in an if or a loop is a closure this
+	helper builds, whose body is its own code).  A class's body is its IR
+	helper's, a method of its own with its own slice (P4.4b): the statement
+	holds only the header, as CPython's module code object does."
 
 	| stmts |
-	(aStatement isKindOf: FunctionDefAst) ifFalse: [^ nil].
-	aStatement isModuleLevelDef ifFalse: [^ nil].
+	(aStatement isKindOf: ClassDefAst)
+		ifTrue: [aStatement isModuleLevelClassDef ifFalse: [^ nil]]
+		ifFalse: [
+			(aStatement isKindOf: FunctionDefAst) ifFalse: [^ nil].
+			aStatement isModuleLevelDef ifFalse: [^ nil]].
 	aStatement body isNil ifTrue: [^ nil].
 	stmts := aStatement body body ifNil: [#()].
 	stmts isEmpty ifTrue: [^ nil].
@@ -607,6 +652,16 @@ ModuleBodySeam >> ___emitTextFrom: firstStmt to: lastStmt [
 ]
 
 { #category : 'private' }
+ModuleBodySeam >> ___holdsClass: firstStmt to: lastStmt [
+	"Is one of statements firstStmt..lastStmt (1-based) a class?"
+
+	firstStmt < 1 ifTrue: [^ false].
+	^ (firstStmt to: lastStmt) anySatisfy: [:k |
+		((chunks at: k + 1) at: 1) isKindOf: ClassDefAst]
+
+]
+
+{ #category : 'private' }
 ModuleBodySeam >> ___install: firstStmt to: lastStmt [
 	"Compile one group, and split it in half while the method it compiles to is
 	over budget.  The first half reuses the group's selector, so the over-budget
@@ -644,6 +699,11 @@ ModuleBodySeam >> ___installIR: firstStmt to: lastStmt [
 		on: Error do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			importlib ___irStrict___ ifTrue: [ex pass].
+			"A CLASS statement's failure is the whole seam's (P4.4b): its build
+			has registered its defs and filed its helper, and writing it as text
+			here would emit it a second time beside them.  The seam's handler
+			compiles the one text method instead, a counted fallback too."
+			(self ___holdsClass: firstStmt to: lastStmt) ifTrue: [ex pass].
 			irFallbacks := irFallbacks + 1.
 			importlib ___irNoteModuleStatementsFallback___: moduleClass name error: ex.
 			ex return: nil].

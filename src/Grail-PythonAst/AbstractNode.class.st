@@ -1214,10 +1214,11 @@ AbstractNode >> ___emitIRCatchingCodeOn___: aBuilder [
 	    them, and answered nil there, so an exception caught at module scope
 	    had no traceback at all -- ``e.__traceback__'' None, where the text
 	    gives the ``<module>'' frame;
-	  * anywhere else, nil.  That includes a CLASS BODY's runtime try or with
-	    (P3.4), which the text names ``<module>'' as well, and which keeps
-	    the IR answer it had: a class body is not a frame of its own on
-	    either arm yet (#2348), and changing what it pushes is P4.4's."
+	  * in a CLASS BODY's runtime try or with (P3.4), the class (P4.4b).  A
+	    class body is built through IR only in the class's own IR helper,
+	    which is CPython's class-body frame (#2348).  The text arm names the
+	    enclosing frame there, as it has no class-body frame;
+	  * anywhere else, nil."
 
 	| frame |
 	frame := self ___irCatchingFrame___.
@@ -2702,10 +2703,15 @@ AbstractNode >> ___inferredTypeName___ [
 AbstractNode >> ___irCatchingFrame___ [
 	"{ name. first line } of the frame that catches an exception at this node,
 	or nil where there is none to name -- ___emitIRCatchingCodeOn___:'s rule:
-	the function being compiled; ``<module>'', 1 at module scope outside a
-	class body (P4.3b); nil otherwise."
+	in a CLASS BODY, the class (P4.4b): its body is built through IR only in
+	the class's IR helper, which is the class-body frame (#2348), first line
+	its first decorator's as CPython's co_firstlineno; else the function being
+	compiled; ``<module>'', 1 at module scope (P4.3b); nil otherwise."
 
-	| func |
+	| func cls |
+	cls := self ___classBodyScope___.
+	cls notNil ifTrue: [
+		^ { cls name asString. cls ___decoratedFirstLine___ ifNil: [cls beginLine] }].
 	func := CallAst functionBeingCompiled.
 	func notNil ifTrue: [^ { func name asString. func beginLine }].
 	(CallAst moduleBodyBeingCompiled and: [self ___classBodyScope___ isNil])
