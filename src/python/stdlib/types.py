@@ -783,9 +783,9 @@ _ITERABLE_COROUTINE_CODES = set()
 
 
 def _grail_code_key(co):
-    # co_name, not co_qualname: a method of a class defined inside a function
-    # has __code__.co_qualname 'C.m' but its generators' 'f.<locals>.C.m'.
-    # File and first line already pin the def.
+    # co_name, not co_qualname: the key predates #2329, when a method of a
+    # class defined inside a function had __code__.co_qualname 'C.m' but its
+    # generators' 'f.<locals>.C.m'.  File and first line already pin the def.
     return (co.co_filename, co.co_firstlineno, co.co_name)
 
 
