@@ -8661,6 +8661,31 @@ builtins >> delattr: anObject _: aName [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> dir [
+	"dir() with no argument reached as a VALUE: ``builtins.dir()'', a call
+	through an alias, or a module's own ``def dir'' called before it is bound
+	(#2374).  A direct ``dir()'' never comes here -- CallAst compiles it to the
+	scope it lists -- so this used to answer the dir function itself.
+
+	CPython's dir() answers the CALLING frame's names, sorted, so this walks to
+	the innermost Python frame that is not its own, as locals does, and lists
+	what locals() answers there."
+
+	| frame answer |
+
+	frame := BaseException @env0:___liveFrameChain___.
+	[(frame @env0:~~ nil) and: [(frame @env0:~~ None) and: [
+		((sys @env0:___instance___) @env1:___frameName___: frame) @env0:= 'dir']]]
+		whileTrue: [frame := frame @env0:dynamicInstVarAt: #'f_back'].
+	((frame @env0:== nil) or: [frame @env0:== None]) ifTrue: [
+		^ RuntimeError ___signal___: 'dir(): no current frame'].
+	answer := frame f_locals.
+	(answer @env0:isKindOf: PyFrameLocals) ifTrue: [answer := answer ___snapshot___].
+	^ self ___dirOfNamespace___: answer
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> dir: anObject [
 	"Python builtin dir(x) — fixed-arity fast path.
 
@@ -10082,6 +10107,30 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	newClass @env1:___invokeSetNameHooks___: ownAttrNames @env0:asArray.
 	newClass @env1:___grailInitSubclass___: classKeywords.
 	^ newClass
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> vars [
+	"vars() with no argument reached as a VALUE: ``builtins.vars()'', a call
+	through an alias, or a module's own ``def vars'' called before it is bound
+	(#2374).  A direct ``vars()'' never comes here -- CallAst compiles it to
+	locals() -- so this used to answer the vars function itself.
+
+	CPython's vars() with no argument IS locals(): the CALLING frame's names,
+	found as locals finds them."
+
+	| frame answer |
+
+	frame := BaseException @env0:___liveFrameChain___.
+	[(frame @env0:~~ nil) and: [(frame @env0:~~ None) and: [
+		((sys @env0:___instance___) @env1:___frameName___: frame) @env0:= 'vars']]]
+		whileTrue: [frame := frame @env0:dynamicInstVarAt: #'f_back'].
+	((frame @env0:== nil) or: [frame @env0:== None]) ifTrue: [
+		^ RuntimeError ___signal___: 'vars(): no current frame'].
+	answer := frame f_locals.
+	(answer @env0:isKindOf: PyFrameLocals) ifTrue: [^ answer ___snapshot___].
+	^ answer
 
 ]
 
