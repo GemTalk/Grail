@@ -141,7 +141,8 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	their stores go through ___pyAttrStore___ into the per-class
 	___dynInstVars___ holder BEFORE this hook runs.  Sweep the holder for
 	additional member candidates (skipping underscore-prefixed machinery
-	such as closure cells) and process them after the declared names."
+	such as closure cells); ___grailInBodyOrder:for: below then puts every
+	candidate back where the body bound it (#2325)."
 	allNames := attrNames @env0:asOrderedCollection.
 	dynHolder := ((cls @env0:class @env0:whichClassIncludesSelector: #___dynInstVars___ environmentId: 1) notNil)
 		ifTrue: [cls @env0:perform: #___dynInstVars___ env: 1]
@@ -184,6 +185,10 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 				and: [(dynVal @env0:class == cls) not]]])
 					ifTrue: [allNames @env0:add: dynSym].
 			i := i @env0:+ 2]].
+	"Members are made in the order the body BOUND their names, as CPython walks
+	its namespace -- not declared names first and swept ones after, which made a
+	name bound through vars() lose its place to a later alias (#2325)."
+	allNames := Enum ___grailInBodyOrder: allNames for: cls.
 	"_ignore_ = 'Period i': those names are not members AND not attributes --
 	CPython pops each one out of the class dict before anything else looks at
 	it.  Grail's class body has already STORED them by now, so the equivalent is
@@ -374,8 +379,13 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	there and carries the distinction itself: a preset auto() answers ``value'',
 	a fresh one raises.
 
-	___classBodyOrder___ is what makes the position visible; it records defs
-	and assignments alike, in source order (see ClassDefAst)."
+	The body's binding record (___classBodyBindingOrder___) is what makes the
+	position visible: it holds defs and every binding alike, in the order the
+	body made them -- a member written through vars() or under a class-body
+	``if'' included.  ___classBodyOrder___, the codegen's list of statement
+	targets, is the fallback for a class built without a record; it has no
+	entry for either of those, so such a member before the def went unchecked
+	(the #2325 family)."
 	[ | order gnvIdx nsTbl ns autoNamed |
 	nsTbl := SessionTemps @env0:current
 		@env0:at: #'GrailPendingClassNamespace' otherwise: nil.
@@ -383,10 +393,13 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	autoNamed := ns @env0:isNil
 		ifTrue: [nil]
 		ifFalse: [ns @env0:dynamicInstVarAt: #'_auto_named'].
-	order := (cls @env0:class @env0:whichClassIncludesSelector:
-		#'___classBodyOrder___' environmentId: 1) @env0:isNil
-			ifTrue: [nil]
-			ifFalse: [cls @env0:perform: #'___classBodyOrder___' env: 1].
+	order := [cls ___classBodyBindingOrder___]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	order @env0:isNil ifTrue: [
+		order := (cls @env0:class @env0:whichClassIncludesSelector:
+			#'___classBodyOrder___' environmentId: 1) @env0:isNil
+				ifTrue: [nil]
+				ifFalse: [cls @env0:perform: #'___classBodyOrder___' env: 1]].
 	gnvIdx := nil.
 	order @env0:isNil ifFalse: [
 		1 @env0:to: order @env0:size do: [:i |
@@ -2641,6 +2654,62 @@ Enum class >> ___grailHasUserMissing: cls [
 	dc == Enum @env0:class ifTrue: [^ false].
 	^ ((dc @env0:sourceCodeAt: #'_missing_:' environmentId: 1)
 		@env0:= (Enum @env0:class @env0:sourceCodeAt: #'_missing_:' environmentId: 1)) @env0:not
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailInBodyOrder: allNames for: cls [
+	"""allNames, reordered to the order cls's class body BOUND them -- the
+	insertion order of CPython's class namespace, which is the order
+	EnumType.__new__ walks to make members (#2325).
+
+	The order is what decides which of two equal values is the MEMBER and which
+	its alias, so getting it wrong is not cosmetic:
+
+	    class P(Enum):
+	        vars()['a'] = 1
+	        b = 1
+
+	is ``[P.a]'' in CPython, ``a'' first and ``b'' its alias.  Grail answered
+	``[P.b]'', because allNames is the codegen's statement-bound names followed
+	by whatever else the ___dynInstVars___ holder holds: a name bound through
+	vars()/locals(), or under a class-body ``if'', ``for'' or ``with'', always
+	came after every plain assignment.  That also put such a name after a LATER
+	alias of it, which then became the member and swallowed it (``x = 1;
+	locals()['y'] = 2; z = 3; w = 2'' had no y).
+
+	The body's binding record (Object >> ___classBodyBindingOrder___) already
+	holds the right order: every class-body binding goes through
+	___grailNsStore___:value: or ___classBodyDefinitionalStore___:put:, and both
+	note the name in it.  It is open from ___grailBeginClassBuild___ until
+	___grailInitSubclass___, so it is there for the build hook and for a build
+	deferred to a metaclass's ``super().__new__''.
+
+	A name the record does not hold -- one a metaclass added to the namespace,
+	or wiring left in the holder -- keeps its place relative to the others,
+	after every body-bound one, which is where a dict would have it.  With no
+	record (the functional API, _convert_, any build outside a class
+	statement) allNames is answered as it is."""
+
+	| order wanted placed result |
+	order := [cls ___classBodyBindingOrder___]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	order @env0:isNil ifTrue: [^ allNames].
+	wanted := IdentitySet @env0:new.
+	allNames @env0:do: [:n | wanted @env0:add: n @env0:asString @env0:asSymbol].
+	placed := IdentitySet @env0:new.
+	result := OrderedCollection @env0:new.
+	order @env0:do: [:sym | | s |
+		s := sym @env0:asString @env0:asSymbol.
+		((wanted @env0:includes: s) and: [(placed @env0:includes: s) @env0:not]) ifTrue: [
+			placed @env0:add: s.
+			result @env0:add: s]].
+	allNames @env0:do: [:n | | s |
+		s := n @env0:asString @env0:asSymbol.
+		(placed @env0:includes: s) ifFalse: [
+			placed @env0:add: s.
+			result @env0:add: s]].
+	^ result
 
 ]
 
