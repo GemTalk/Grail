@@ -87,7 +87,7 @@ EnumMemberBodyOrderTestCase >> testEveryFixtureCheckAgrees [
 	| keys |
 	keys := OrderedCollection new.
 	((testModule @env1:___pyAttrLoad___: #EXPECTED) @env1:keys) do: [:k | keys add: k].
-	self assert: keys size >= 26.
+	self assert: keys size >= 32.
 	self assertAgreeAt: keys
 
 ]
@@ -97,6 +97,18 @@ EnumMemberBodyOrderTestCase >> testFunctionLocalEnums [
 	"The same shapes in a function body."
 
 	self assertAgreeAt: #('local_enum' 'local_flag' 'local_int_enum')
+
+]
+
+{ #category : 'Grail-Tests' }
+EnumMemberBodyOrderTestCase >> testGenerateNextValueMustPrecedeEveryMember [
+	"CPython refuses a class-body _generate_next_value_ defined after an auto()
+	it would have had to number.  The position came from the codegen's list of
+	statement targets, which has no entry for a member bound through vars() or
+	under an ``if'', so those were not checked and took the later generator."
+
+	self assertAgreeAt: #('gnv_plain' 'gnv_after_vars_member' 'gnv_after_if_member'
+		'gnv_after_mixin_vars_member' 'gnv_before_members' 'gnv_preset_auto')
 
 ]
 

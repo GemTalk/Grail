@@ -263,6 +263,92 @@ def local_enums():
 r['local_enum'], r['local_flag'], r['local_int_enum'] = local_enums()
 
 
+# --- _generate_next_value_ must come before every member that needs it ----------------
+# CPython refuses a class-body generator defined after an auto() it would have had
+# to number.  The check asked the codegen's list of statement targets for the
+# position, which has no entry for a member bound through vars() or under an
+# ``if``, so those went unchecked and were numbered by the later generator.
+
+
+def gnv_outcome(make):
+    try:
+        E = make()
+    except TypeError as e:
+        return 'TypeError: %s' % e
+    return repr([(m.name, m.value) for m in E])
+
+
+def _gnv_plain():
+    class C(Enum):
+        red = auto()
+
+        def _generate_next_value_(name, start, count, last):
+            return name
+    return C
+
+
+def _gnv_after_vars_member():
+    class C(Enum):
+        vars()['red'] = auto()
+
+        def _generate_next_value_(name, start, count, last):
+            return name
+        blue = auto()
+    return C
+
+
+def _gnv_after_if_member():
+    class C(Enum):
+        if True:
+            red = auto()
+
+        def _generate_next_value_(name, start, count, last):
+            return name
+    return C
+
+
+def _gnv_after_mixin_vars_member():
+    class C(int, Enum):
+        vars()['a'] = auto()
+
+        def _generate_next_value_(name, start, count, last):
+            return 7
+    return C
+
+
+def _gnv_before_members():
+    class C(Enum):
+        def _generate_next_value_(name, start, count, last):
+            return name
+        vars()['red'] = auto()
+        if True:
+            blue = auto()
+    return C
+
+
+def _gnv_preset_auto():
+    # test_enum's test_auto_order_wierd: red's value was supplied outside the
+    # body, so the generator was never needed for it.
+    weird = auto()
+    weird.value = 'path'
+
+    class C(Enum):
+        red = weird
+
+        def _generate_next_value_(name, start, count, last):
+            return name
+        blue = auto()
+    return C
+
+
+r['gnv_plain'] = gnv_outcome(_gnv_plain)
+r['gnv_after_vars_member'] = gnv_outcome(_gnv_after_vars_member)
+r['gnv_after_if_member'] = gnv_outcome(_gnv_after_if_member)
+r['gnv_after_mixin_vars_member'] = gnv_outcome(_gnv_after_mixin_vars_member)
+r['gnv_before_members'] = gnv_outcome(_gnv_before_members)
+r['gnv_preset_auto'] = gnv_outcome(_gnv_preset_auto)
+
+
 EXPECTED = {
     'alias_identity': 'True',
     'auto_through_vars': "(['first', 'second', 'third'], ['first', 'second', 'third'], ['first', 'second', 'third'])",
@@ -273,6 +359,12 @@ EXPECTED = {
     'flag_auto': "(['A', 'B', 'C'], ['A', 'B', 'C', 'AB'], ['A', 'B', 'C'])",
     'flag_auto_values': '[1, 2, 4]',
     'functional_api': "(['b', 'c'], ['b', 'a', 'c'], ['b', 'c'])",
+    'gnv_after_if_member': 'TypeError: _generate_next_value_ must be defined before members',
+    'gnv_after_mixin_vars_member': 'TypeError: _generate_next_value_ must be defined before members',
+    'gnv_after_vars_member': 'TypeError: _generate_next_value_ must be defined before members',
+    'gnv_before_members': "[('red', 'red'), ('blue', 'blue')]",
+    'gnv_plain': 'TypeError: _generate_next_value_ must be defined before members',
+    'gnv_preset_auto': "[('red', 'path'), ('blue', 'blue')]",
     'if_branch_after_vars': "(['a', 'c'], ['a', 'b', 'c'], ['a', 'c'])",
     'ignore_loop_alias_identity': 'True',
     'ignore_loop_then_alias': "(['day_0', 'day_1', 'day_2', 'week'], ['day_0', 'day_1', 'day_2', 'OneDay', 'week'], ['day_0', 'day_1', 'day_2', 'week'])",

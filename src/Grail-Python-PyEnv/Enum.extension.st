@@ -379,8 +379,13 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	there and carries the distinction itself: a preset auto() answers ``value'',
 	a fresh one raises.
 
-	___classBodyOrder___ is what makes the position visible; it records defs
-	and assignments alike, in source order (see ClassDefAst)."
+	The body's binding record (___classBodyBindingOrder___) is what makes the
+	position visible: it holds defs and every binding alike, in the order the
+	body made them -- a member written through vars() or under a class-body
+	``if'' included.  ___classBodyOrder___, the codegen's list of statement
+	targets, is the fallback for a class built without a record; it has no
+	entry for either of those, so such a member before the def went unchecked
+	(the #2325 family)."
 	[ | order gnvIdx nsTbl ns autoNamed |
 	nsTbl := SessionTemps @env0:current
 		@env0:at: #'GrailPendingClassNamespace' otherwise: nil.
@@ -388,10 +393,13 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	autoNamed := ns @env0:isNil
 		ifTrue: [nil]
 		ifFalse: [ns @env0:dynamicInstVarAt: #'_auto_named'].
-	order := (cls @env0:class @env0:whichClassIncludesSelector:
-		#'___classBodyOrder___' environmentId: 1) @env0:isNil
-			ifTrue: [nil]
-			ifFalse: [cls @env0:perform: #'___classBodyOrder___' env: 1].
+	order := [cls ___classBodyBindingOrder___]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	order @env0:isNil ifTrue: [
+		order := (cls @env0:class @env0:whichClassIncludesSelector:
+			#'___classBodyOrder___' environmentId: 1) @env0:isNil
+				ifTrue: [nil]
+				ifFalse: [cls @env0:perform: #'___classBodyOrder___' env: 1]].
 	gnvIdx := nil.
 	order @env0:isNil ifFalse: [
 		1 @env0:to: order @env0:size do: [:i |
