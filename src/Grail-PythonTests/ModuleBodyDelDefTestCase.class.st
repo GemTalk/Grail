@@ -20,6 +20,6 @@ ModuleBodyDelDefTestCase >> testDelInTheModuleBodyRemovesATopLevelDef [
 		name: 'module_body_del_def'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '7 checks, 0 disagreeing [], keys match: True'
+		equals: '10 checks, 0 disagreeing [], keys match: True'
 
 ]
