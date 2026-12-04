@@ -106,6 +106,21 @@ class Host[A]:
         return Nested
 
 
+def private_generic():
+    class Local:
+        def __hidden[T](self): return 'local hidden'
+
+        def reveal(self): return self.__hidden()
+    return Local
+
+
+# A private generic method binds its MANGLED name, _Local__hidden, in its
+# PEP 695 scope.  The IR build of a class's helper refused that def only after
+# judging the class buildable, so it raised -- for a class in a function, and,
+# once a top-level class was built through IR too, for Generic above.
+r['local_private_generic'] = [private_generic()().reveal(), '_Local__hidden' in private_generic().__dict__]
+
+
 Nested = Host().method()
 r['nested_scopes'] = Nested().deepest()() == (Host.__type_params__[0], Host.method.__type_params__[0],
                                               Nested.__type_params__[0], Nested.deepest.__type_params__[0])
@@ -120,6 +135,7 @@ EXPECTED = {
     'local_class': ['inner+base', 'enclosing', True],
     'conditional_def_super': 'conditional+base',
     'nested_scopes': True,
+    'local_private_generic': ['local hidden', True],
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])

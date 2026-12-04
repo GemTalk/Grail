@@ -38,7 +38,10 @@ method actually generated -- words (basicSize), step points
 (_numSourceOffsets) and string literals in its literal frame, which in 4.0 its
 blocks share -- and split in half when it is over, an IR group as much as a
 text one.  One statement over budget cannot be split here; it is kept (it was
-in the one big method before) and counted, ``mh:overBudget''.
+in the one big method before) and counted, ``mh:overBudget''.  A class
+statement's build is in a helper of its own (P4.4b) and mostly in that
+helper's blocks, which are GsNMethods of their own in 4.0: it is measured
+with them (budgetWithBlocksOf:), and counted the same way when over.
 
 EMITTED ONCE.  A statement is emitted by ONE backend.  The text statements are
 written into one stream by ModuleAst >> ___emitSeamChunksOn___:skipping:,
@@ -110,11 +113,23 @@ ModuleBodySeam class >> ___admitsStatement___: aStatement nested: aBoolean [
 { #category : 'private' }
 ModuleBodySeam class >> ___earliestNodeIn: aStatement [
 	"The node of aStatement that starts EARLIEST in the module source, when that
-	is before the statement itself, or nil.  Only a PEP 695 generic def's
+	is before the statement itself, or nil.  A PEP 695 generic def's
 	synthesised assignment has one -- the decorator it calls precedes the def
-	it is placed at -- so only an assignment is walked."
+	it is placed at -- and so does a decorated CLASS (P4.4b), which starts at
+	its ``class'' keyword while its decorators, applied by its statement at
+	their own lines, come before it."
 
 	| best walk |
+	(aStatement isKindOf: ClassDefAst) ifTrue: [
+		(aStatement beginPosition isNil or: [aStatement decorator_list isNil]) ifTrue: [^ nil].
+		best := nil.
+		aStatement decorator_list do: [:d |
+			((d respondsTo: #beginPosition) and: [d beginPosition notNil
+				and: [d beginLine notNil
+				and: [d beginPosition < aStatement beginPosition
+				and: [best isNil or: [d beginPosition < best beginPosition]]]]])
+					ifTrue: [best := d]].
+		^ best].
 	(aStatement isKindOf: AssignAst) ifFalse: [^ nil].
 	aStatement beginPosition isNil ifTrue: [^ nil].
 	best := nil.
@@ -146,6 +161,20 @@ ModuleBodySeam class >> ___irRefusalBelow___: aNode [
 	aNode class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
 			(self ___irRefusalInValue___: (aNode instVarAt: i)) ifNotNil: [:r | ^ r]]].
+	^ nil
+
+]
+
+{ #category : 'eligibility' }
+ModuleBodySeam class >> ___irRefusalInClassHeader___: aClassDef [
+	"___irRefusalBelow___: for a top-level class STATEMENT (P4.4b): only the
+	parts the statement evaluates in the module's scope -- the decorators, the
+	bases and the keyword values, as ___irRefusalInDefHeader___: judges a
+	def's.  The body is the class helper's."
+
+	{ aClassDef decorator_list. aClassDef bases.
+	  (aClassDef keywords ifNil: [#()]) collect: [:k | k value] } do: [:each |
+		(self ___irRefusalInValue___: each) ifNotNil: [:r | ^ r]].
 	^ nil
 
 ]
@@ -198,6 +227,9 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	(aValue isKindOf: AbstractNode) ifFalse: [^ nil].
 	cls := aValue class.
 	(aValue isKindOf: StatementAst) ifTrue: [
+		"A class INSIDE a module-level compound statement is P4.4c's: only one at
+		the top of the body is built through IR (P4.4b, irRefusalOf:)."
+		(aValue isKindOf: ClassDefAst) ifTrue: [^ #'nested:ClassDef'].
 		(self ___admitsStatement___: aValue nested: true) ifFalse: [
 			^ ('nested:' , (importlib ___irCensusKindOf___: aValue)) asSymbol].
 		(aValue isKindOf: FunctionDefAst) ifTrue: [
@@ -272,6 +304,38 @@ ModuleBodySeam class >> budgetOf: aMethod [
 
 ]
 
+{ #category : 'budget' }
+ModuleBodySeam class >> budgetWithBlocksOf: aMethod [
+	"budgetOf: over aMethod AND every block method below it: { words.  step
+	points.  string literals.  total words.  methods } -- the words and step
+	points of the LARGEST single GsNMethod among them, the string literals of
+	the shared literal frame, the words of all of them together, and how many
+	there are.  In 4.0 a block is a GsNMethod of its own, so budgetOf: of the
+	home method does not see the code in its blocks; a class helper's home
+	method is mostly a value block (P4.4b).  The limits P0.7 measured are per
+	method, so the largest single one is what withinBudgetWithBlocks: checks;
+	the total is reported beside it.  A home method's blockLiterals lists its
+	nested blocks too, so each method is counted once."
+
+	| todo seen words steps total |
+	todo := OrderedCollection with: aMethod.
+	seen := IdentitySet new.
+	words := 0.
+	steps := 0.
+	total := 0.
+	[todo isEmpty] whileFalse: [
+		| m |
+		m := todo removeFirst.
+		(seen includes: m) ifFalse: [
+			seen add: m.
+			words := words max: m basicSize.
+			steps := steps max: m _numSourceOffsets.
+			total := total + m basicSize.
+			m blockLiterals do: [:blk | todo add: blk method]]].
+	^ { words. steps. (self budgetOf: aMethod) at: 3. total. seen size }
+
+]
+
 { #category : 'testing' }
 ModuleBodySeam class >> failIRBuildsForce: aBoolean [
 	"A TEST SEAM: true makes every IR group build of this session raise, so a
@@ -319,6 +383,16 @@ ModuleBodySeam class >> irRefusalOf: aStatement [
 	(aStatement beginPosition isNil
 		or: [aStatement endPosition isNil
 		or: [aStatement beginLine isNil]]) ifTrue: [^ #'noPosition'].
+	"A top-level class (P4.4b): its header, judged at module scope as a def's
+	is, then the class's own predicate (ClassDefAst >> ___irModuleClassReason___).
+	The BODY is not a module-scope construct: it is the class helper's, judged
+	there."
+	(aStatement isKindOf: ClassDefAst) ifTrue: [
+		^ [(self ___irRefusalInClassHeader___: aStatement)
+			ifNil: [aStatement ___irModuleClassReason___]]
+				on: Error do: [:ex |
+					(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+					ex return: #'invariant:predicateRaised']].
 	"A top-level def: its header, then its own predicate (plan P4.3a)."
 	(aStatement isKindOf: FunctionDefAst) ifTrue: [
 		^ [(self ___irRefusalInDefHeader___: aStatement)
@@ -346,13 +420,15 @@ ModuleBodySeam class >> irStatementClasses [
 	"The statement kinds built through IR at module scope: P4.2's, the def
 	statement (P4.3a), top level or in an if or a loop, and try -- except,
 	except*, else, finally -- and with (P4.3b), and match and ``type X = ...''
-	(P4.3c).  ``async with'' is not one: at module scope it is a SyntaxError,
-	as in CPython (ModuleAst)."
+	(P4.3c), and a class at the top of the body (P4.4b; one nested in an if,
+	a loop, a try, a with or a match stays text, ___irRefusalInValue___:).
+	``async with'' is not one: at module scope it is a SyntaxError, as in
+	CPython (ModuleAst)."
 
 	^ { AnnAssignAst. AssertAst. AssignAst. AsyncFunctionDefAst. AugAssignAst.
-		DeleteAst. ExprAst. ForAst. FunctionDefAst. GlobalAst. IfAst. ImportAst.
-		ImportFromAst. MatchAst. PassAst. RaiseAst. TryAst. TypeAliasAst.
-		WhileAst. WithAst }
+		ClassDefAst. DeleteAst. ExprAst. ForAst. FunctionDefAst. GlobalAst. IfAst.
+		ImportAst. ImportFromAst. MatchAst. PassAst. RaiseAst. TryAst.
+		TypeAliasAst. WhileAst. WithAst }
 
 ]
 
@@ -441,6 +517,19 @@ ModuleBodySeam class >> withinBudget: aMethod [
 
 ]
 
+{ #category : 'budget' }
+ModuleBodySeam class >> withinBudgetWithBlocks: aMethod [
+	"withinBudget: for aMethod with its blocks (budgetWithBlocksOf:): every
+	single GsNMethod among them, and their shared literal frame."
+
+	| b |
+	b := self budgetWithBlocksOf: aMethod.
+	^ (b at: 1) <= self maxWords
+		and: [(b at: 2) <= self maxSteps
+		and: [(b at: 3) <= self maxStrings]]
+
+]
+
 { #category : 'private' }
 ModuleBodySeam >> ___blankBodyOf: aStatement in: aSlice from: aBegin [
 	"aSlice is the module source from offset aBegin on.  When aStatement is a
@@ -461,13 +550,18 @@ ModuleBodySeam >> ___blankBodyOf: aStatement in: aSlice from: aBegin [
 
 { #category : 'private' }
 ModuleBodySeam >> ___bodyStartOf: aStatement [
-	"The module offset where a TOP-LEVEL def's body begins, or nil for any other
-	statement (a def nested in an if or a loop is a closure this helper builds,
-	whose body is its own code)."
+	"The module offset where a TOP-LEVEL def's or class's body begins, or nil
+	for any other statement (a def nested in an if or a loop is a closure this
+	helper builds, whose body is its own code).  A class's body is its IR
+	helper's, a method of its own with its own slice (P4.4b): the statement
+	holds only the header, as CPython's module code object does."
 
 	| stmts |
-	(aStatement isKindOf: FunctionDefAst) ifFalse: [^ nil].
-	aStatement isModuleLevelDef ifFalse: [^ nil].
+	(aStatement isKindOf: ClassDefAst)
+		ifTrue: [aStatement isModuleLevelClassDef ifFalse: [^ nil]]
+		ifFalse: [
+			(aStatement isKindOf: FunctionDefAst) ifFalse: [^ nil].
+			aStatement isModuleLevelDef ifFalse: [^ nil]].
 	aStatement body isNil ifTrue: [^ nil].
 	stmts := aStatement body body ifNil: [#()].
 	stmts isEmpty ifTrue: [^ nil].
@@ -557,6 +651,28 @@ ModuleBodySeam >> ___chunkIndicesFrom: firstStmt to: lastStmt [
 ]
 
 { #category : 'private' }
+ModuleBodySeam >> ___classOverBudget: firstStmt to: lastStmt [
+	"Is the IR helper of a class among statements firstStmt..lastStmt over
+	budget?  A class statement's build is not in the group's method but in a
+	method of its own on the module class (P4.4b), which no group measures,
+	and most of it is in blocks, which budgetOf: of a home method does not
+	see; so it is measured here with its blocks (budgetWithBlocksOf:).  It
+	cannot be split: like any statement over budget it is kept and counted."
+
+	firstStmt < 1 ifTrue: [^ false].
+	^ (firstStmt to: lastStmt) anySatisfy: [:k |
+		| stmt meth |
+		stmt := (chunks at: k + 1) at: 1.
+		(stmt isKindOf: ClassDefAst) and: [
+			meth := moduleClass
+				compiledMethodAt: stmt ___irModuleHelperSelector___
+				environmentId: 1
+				otherwise: nil.
+			meth notNil and: [(self class withinBudgetWithBlocks: meth) not]]]
+
+]
+
+{ #category : 'private' }
 ModuleBodySeam >> ___compile: aSelector from: firstStmt to: lastStmt [
 	"Compile the TEXT helper for statements firstStmt..lastStmt under aSelector
 	and answer { source. method }."
@@ -607,6 +723,16 @@ ModuleBodySeam >> ___emitTextFrom: firstStmt to: lastStmt [
 ]
 
 { #category : 'private' }
+ModuleBodySeam >> ___holdsClass: firstStmt to: lastStmt [
+	"Is one of statements firstStmt..lastStmt (1-based) a class?"
+
+	firstStmt < 1 ifTrue: [^ false].
+	^ (firstStmt to: lastStmt) anySatisfy: [:k |
+		((chunks at: k + 1) at: 1) isKindOf: ClassDefAst]
+
+]
+
+{ #category : 'private' }
 ModuleBodySeam >> ___install: firstStmt to: lastStmt [
 	"Compile one group, and split it in half while the method it compiles to is
 	over budget.  The first half reuses the group's selector, so the over-budget
@@ -644,6 +770,11 @@ ModuleBodySeam >> ___installIR: firstStmt to: lastStmt [
 		on: Error do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			importlib ___irStrict___ ifTrue: [ex pass].
+			"A CLASS statement's failure is the whole seam's (P4.4b): its build
+			has registered its defs and filed its helper, and writing it as text
+			here would emit it a second time beside them.  The seam's handler
+			compiles the one text method instead, a counted fallback too."
+			(self ___holdsClass: firstStmt to: lastStmt) ifTrue: [ex pass].
 			irFallbacks := irFallbacks + 1.
 			importlib ___irNoteModuleStatementsFallback___: moduleClass name error: ex.
 			ex return: nil].
@@ -656,6 +787,8 @@ ModuleBodySeam >> ___installIR: firstStmt to: lastStmt [
 			mid := firstStmt + ((lastStmt - firstStmt + 1) // 2) - 1.
 			self ___installIR: firstStmt to: mid.
 			^ self ___installIR: mid + 1 to: lastStmt].
+		overBudget := overBudget + 1].
+	(self ___classOverBudget: firstStmt to: lastStmt) ifTrue: [
 		overBudget := overBudget + 1].
 	helpers add: { sel. nil. meth. firstStmt. lastStmt. #ir }
 

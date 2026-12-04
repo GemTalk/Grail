@@ -176,15 +176,24 @@ ImportlibTestCase >> testClassMethodCompileForm [
 	the same install behavior; the helper just hides ~200 chars of
 	repeated machinery per method.  Also verifies the helper is
 	reachable from both Class-side and Metaclass3-side receivers
-	(installed on Behavior so ``Foo'' AND ``Foo class'' resolve it)."
+	(installed on Behavior so ``Foo'' AND ``Foo class'' resolve it).
 
-	| testFilePath tpzPath tpzContents |
+	GENERATED ON THE TEXT PATH whatever the IR flag says, as
+	testInstanceMethodNoOuterBlock is: the class build this reads is the
+	text emitter's.  On the IR arm a top-level class is built by an IR helper
+	(P4.4b), whose methods' sources are literals of that helper, not of the
+	traced module body."
+
+	| testFilePath tpzPath tpzContents savedIRFlag |
 	testFilePath := importlib grailDir , '/tests/python/module_with_classes.py'.
 	tpzPath := (self tmp: 'codegen/__main__.tpz').
 
 	importlib @env1:modules removeKey: #'__main__' ifAbsent: [].
 	(GsFile existsOnServer: tpzPath) ifTrue: [GsFile removeServerFile: tpzPath].
-	importlib runPath: testFilePath.
+	savedIRFlag := importlib ___irCodegenFlag___.
+	importlib ___irCodegenForce___: false.
+	[importlib runPath: testFilePath]
+		ensure: [importlib ___irCodegenForce___: savedIRFlag].
 
 	tpzContents := (GsFile open: tpzPath mode: 'rb' onClient: false)
 		contentsAsUtf8 decodeToUnicode.
@@ -654,15 +663,24 @@ ImportlibTestCase >> testInstanceMethodUnderscoreParamNames [
 	need temps; both pick the ``_<name>'' transport because no
 	conflicting param/local/instVar would shadow it.  (``__init__'' is
 	now forced to the varargs form for keyword binding, so a regular
-	fixed-arity method is used here to exercise the transport.)"
+	fixed-arity method is used here to exercise the transport.)
 
-	| testFilePath tpzPath tpzContents |
+	GENERATED ON THE TEXT PATH whatever the IR flag says, as
+	testInstanceMethodNoOuterBlock is: the class build this reads is the
+	text emitter's.  On the IR arm a top-level class is built by an IR helper
+	(P4.4b), whose methods' sources are literals of that helper, not of the
+	traced module body."
+
+	| testFilePath tpzPath tpzContents savedIRFlag |
 	testFilePath := importlib grailDir , '/tests/python/module_with_classes.py'.
 	tpzPath := (self tmp: 'codegen/__main__.tpz').
 
 	importlib @env1:modules removeKey: #'__main__' ifAbsent: [].
 	(GsFile existsOnServer: tpzPath) ifTrue: [GsFile removeServerFile: tpzPath].
-	importlib runPath: testFilePath.
+	savedIRFlag := importlib ___irCodegenFlag___.
+	importlib ___irCodegenForce___: false.
+	[importlib runPath: testFilePath]
+		ensure: [importlib ___irCodegenForce___: savedIRFlag].
 
 	tpzContents := (GsFile open: tpzPath mode: 'rb' onClient: false)
 		contentsAsUtf8 decodeToUnicode.

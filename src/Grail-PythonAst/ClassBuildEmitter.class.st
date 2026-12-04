@@ -270,6 +270,19 @@ ClassBuildEmitter >> leavesDecoratorsToCaller [
 ]
 
 { #category : 'Grail-children' }
+ClassBuildEmitter >> leavesModuleStatementToCaller [
+	"Does the CALLER of the class build make a module-level class statement's
+	own machinery -- the canonical-class probe and its guard, the end-of-build
+	mark, the register, the overlay reset and the module binding (P4.4b)?
+	Only a module-level class's IR helper's emitter can say yes
+	(ClassBuildIREmitter): the text builds the class inline in the module
+	body, so its walk makes them itself."
+
+	^ false
+
+]
+
+{ #category : 'Grail-children' }
 ClassBuildEmitter >> mapDecorator: aNode of: anOwner do: aBlock [
 	"Evaluate aBlock, which emits a decorator's application, attributing it to
 	aNode for the frame's line (AbstractLocationNode >> ___mapDecorator___:on:do:)."

@@ -510,8 +510,9 @@ TryAst >> ___emitIRPushCatchingFrameOn___: aBuilder ex: exLeaf [
 
 	``pos: nil'' rather than the text's ___curPos___, as every IR catching-frame
 	push does: the builder derives the line from the captured ips.  Skipped
-	where there is no frame to name (___emitIRCatchingCodeOn___:): a class
-	body.  At module scope the frame is ``<module>'' (P4.3b), as the text's."
+	where there is no frame to name (___emitIRCatchingCodeOn___:).  At module
+	scope the frame is ``<module>'' (P4.3b), as the text's; in a class body,
+	the class (P4.4b)."
 
 	| payload pyCode |
 	self ___irCatchingFrame___ isNil ifTrue: [^ self].

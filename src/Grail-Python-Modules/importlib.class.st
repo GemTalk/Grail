@@ -8915,9 +8915,12 @@ importlib class >> ___moduleGeneratedMethodsOf___: aModuleClass [
 	"Every method a module build generates from the source, as it stands now
 	-- a pair of selector -> GsNMethod maps, the instance side's
 	``Grail-Methods'' (the defs, each in one or more call shapes) plus the
-	module body's statement helpers (``___irModStmt_<offset>___'', P4.1), and the
-	class side's ``Grail-Python Metadata'' (the docstring and PEP 695 tables,
-	emitted only when the source has them).  Empty for a class just created.
+	module body's statement helpers (``___irModStmt_<offset>___'', P4.1) and
+	its class statements' helpers (``___irClassDef_<offset>_<C>___'', in
+	``Grail-IR Class Helpers'': a module-level class's since P4.4b, and a
+	method-local class's in a top-level def), and the class side's ``Grail-Python
+	Metadata'' (the docstring and PEP 695 tables, emitted only when the source
+	has them).  Empty for a class just created.
 
 	Read from the PERSISTENT method dictionaries, so a session method installed
 	over a selector cannot stand in for the compiled one."
@@ -8931,7 +8934,9 @@ importlib class >> ___moduleGeneratedMethodsOf___: aModuleClass [
 			pmd ifNotNil: [
 				pmd keysAndValuesDo: [:sel :meth |
 					((b categoryOfSelector: sel environmentId: 1) asString = pair value
-						or: [i = 1 and: [ModuleBodySeam isHelperSelector: sel]])
+						or: [i = 1 and: [(ModuleBodySeam isHelperSelector: sel)
+							or: [(b categoryOfSelector: sel environmentId: 1) asString
+								= 'Grail-IR Class Helpers']]])
 							ifTrue: [(out at: i) at: sel put: meth]]]].
 	^ out
 
@@ -10564,7 +10569,8 @@ importlib class >> ___removeStaleModuleMethods___: previousMethods from: aModule
 	The class side's metadata is regenerated whole, so anything there the
 	build did not recompile -- a docstring or a type-parameter table the source
 	no longer has -- is gone.  So is a module body's statement helper
-	(``___irModStmt_<offset>___'', ModuleBodySeam): its selector names the
+	(``___irModStmt_<offset>___'', ModuleBodySeam), and a class statement's
+	helper (``___irClassDef_<offset>_<C>___'', P4.4b): each selector names the
 	statement's offset, so an edit above it renames it, and a rebuild on the
 	text arm compiles none -- either way the old helper belongs to no build."
 
@@ -10582,9 +10588,11 @@ importlib class >> ___removeStaleModuleMethods___: previousMethods from: aModule
 		pmd := b persistentMethodDictForEnv: 1.
 		(previousMethods at: i) keysAndValuesDo: [:sel :meth |
 			((pmd ~~ nil and: [(pmd at: sel otherwise: nil) == meth])
-				and: [i = 2 or: [(ModuleBodySeam isHelperSelector: sel) or: [ | pyName |
+				and: [i = 2 or: [(ModuleBodySeam isHelperSelector: sel)
+					or: [(BaseException ___classBodyHelperClassNameFor___: sel) notNil
+					or: [ | pyName |
 					pyName := self pythonNameOfSelector: sel.
-					pyName notNil and: [bound includes: pyName asSymbol]]]])
+					pyName notNil and: [bound includes: pyName asSymbol]]]]])
 						ifTrue: [b @env1:___removeSelector: sel environmentId: 1]]].
 	^ aModuleClass
 

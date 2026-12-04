@@ -84,7 +84,8 @@ Class {
 		'helperLocals',
 		'carriedCells',
 		'leavesDecoratorsToCaller',
-		'callerCellNames'
+		'callerCellNames',
+		'leavesModuleStatementToCaller'
 	],
 	#category : 'Grail-Parser'
 }
@@ -639,6 +640,27 @@ ClassBuildIREmitter >> leavesDecoratorsToCaller [
 ClassBuildIREmitter >> leavesDecoratorsToCaller: aBoolean [
 
 	leavesDecoratorsToCaller := aBoolean
+
+]
+
+{ #category : 'Grail-children' }
+ClassBuildIREmitter >> leavesModuleStatementToCaller [
+	"Does this helper build a MODULE-LEVEL class whose statement makes the rest
+	(P4.4b)?  Set by ClassDefAst >> ___irBuildClassHelper___:...module: for a
+	class written at the top of a module body.  The walk then leaves out the
+	canonical-class probe and its guard, the end-of-build mark, the register,
+	the overlay reset and the module binding; the helper mints the class, runs
+	its body, the metaclass and __init_subclass__, and answers it undecorated
+	(ClassDefAst >> ___emitIRModuleClassStatementOn___:)."
+
+	^ leavesModuleStatementToCaller == true
+
+]
+
+{ #category : 'Grail-children' }
+ClassBuildIREmitter >> leavesModuleStatementToCaller: aBoolean [
+
+	leavesModuleStatementToCaller := aBoolean
 
 ]
 
