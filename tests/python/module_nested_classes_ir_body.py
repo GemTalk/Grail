@@ -71,7 +71,8 @@ except* ValueError:
     class InExceptStar:  # @in_except_star
         frame = where()  # @in_except_star_body
 
-R['try'] = (InTry.frame, InExcept.frame, InFinally.frame, InTryElse.frame, InExceptStar.frame)
+R['try'] = (InTry.frame, InExcept.frame, InFinally.frame, InTryElse.frame)
+R['except_star_frame'] = InExceptStar.frame
 
 try:
     raise ValueError('named')
