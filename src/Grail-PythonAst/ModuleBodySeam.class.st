@@ -200,8 +200,10 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	"___irRefusalBelow___:'s step.  What keeps a module statement on text,
 	beyond its own predicate, is what P4.4 owns:
 
-	  * a nested statement of a kind not built here -- a class in an ``if'',
-	    a ``try'', a ``with'' or a ``match'' case (``nested:<Kind>'');
+	  * a nested statement of a kind not built here (``nested:<Kind>''); a
+	    class in an ``if'', a ``try'', a ``with'', a loop or a ``match'' case
+	    is built here since P4.4c, unless the class's own predicate refuses
+	    it (``class:<why>'');
 	  * the statements the parser synthesises for a PEP 695 class
 	    (``typeParams'');
 	  * yield and await, which module scope rejects anyway (``yield'').
@@ -227,9 +229,15 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	(aValue isKindOf: AbstractNode) ifFalse: [^ nil].
 	cls := aValue class.
 	(aValue isKindOf: StatementAst) ifTrue: [
-		"A class INSIDE a module-level compound statement is P4.4c's: only one at
-		the top of the body is built through IR (P4.4b, irRefusalOf:)."
-		(aValue isKindOf: ClassDefAst) ifTrue: [^ #'nested:ClassDef'].
+		"A class INSIDE a module-level compound statement -- an if, a try, a
+		with, a loop or a match case -- is built as one at the top of the body
+		is (P4.4c): judged by its header at module scope and the class's own
+		predicate, so a PEP 695 class or a class-body walrus keeps its own
+		census reason (``class:walrus'', ...) there too.  The walk does not go
+		into the class: its body is its helper's."
+		(aValue isKindOf: ClassDefAst) ifTrue: [
+			^ (self ___irRefusalInClassHeader___: aValue)
+				ifNil: [aValue ___irModuleClassReason___]].
 		(self ___admitsStatement___: aValue nested: true) ifFalse: [
 			^ ('nested:' , (importlib ___irCensusKindOf___: aValue)) asSymbol].
 		(aValue isKindOf: FunctionDefAst) ifTrue: [
@@ -259,6 +267,39 @@ ModuleBodySeam class >> ___limit: anIndex default: anInteger [
 	forced := SessionTemps current at: #'GrailModuleSeamLimits' otherwise: nil.
 	forced isNil ifTrue: [^ anInteger].
 	^ (forced at: anIndex) ifNil: [anInteger]
+
+]
+
+{ #category : 'private' }
+ModuleBodySeam class >> ___moduleClassesIn___: aStatement [
+	"The class statements of MODULE scope that aStatement, a statement of a
+	module body, holds: itself when it is a class (P4.4b), and every class
+	nested in it -- in an if, a try, a with, a loop or a match case, at any
+	depth (P4.4c) -- in source order.  Built through IR, each is a module
+	class statement with an IR helper of its own on the module class, which
+	its build files and whose defs it registers.
+
+	Not a class inside a def or a lambda (a method-local class, P3), nor one
+	inside another class's body (that class's helper builds it): the walk
+	stops at both."
+
+	| found walk |
+	found := OrderedCollection new.
+	walk := nil.
+	walk := [:v |
+		(v isKindOf: SequenceableCollection)
+			ifTrue: [v isString ifFalse: [v do: [:e | walk value: e]]]
+			ifFalse: [
+				(v isKindOf: ClassDefAst)
+					ifTrue: [found add: v]
+					ifFalse: [
+						((v isKindOf: AbstractNode)
+							and: [((v isKindOf: FunctionDefAst) or: [v isKindOf: LambdaAst]) not])
+								ifTrue: [
+									v class allInstVarNames doWithIndex: [:nm :i |
+										nm == #parent ifFalse: [walk value: (v instVarAt: i)]]]]]].
+	walk value: aStatement.
+	^ found
 
 ]
 
@@ -535,16 +576,56 @@ ModuleBodySeam >> ___blankBodyOf: aStatement in: aSlice from: aBegin [
 	"aSlice is the module source from offset aBegin on.  When aStatement is a
 	top-level def whose body lies in aSlice, overwrite that body's characters
 	with spaces, keeping its line breaks: the offsets and line numbers of
-	everything after it are unchanged, and the body's lines are blank."
+	everything after it are unchanged, and the body's lines are blank.
 
-	| first last |
-	first := self ___bodyStartOf: aStatement.
-	first isNil ifTrue: [^ self].
-	last := (aStatement endPosition ifNil: [^ self]) - aBegin + 1 min: aSlice size.
-	(first - aBegin + 1) to: last do: [:i |
+	The same for the body of every class NESTED in aStatement -- in an if, a
+	try, a with, a loop or a match case (P4.4c): built through IR, that body
+	is its class helper's, a method of its own with its own slice, and the
+	statement holds only the class's header, as for a class at the top of
+	the body."
+
+	self ___blankFrom: (self ___bodyStartOf: aStatement) to: aStatement endPosition
+		in: aSlice from: aBegin.
+	(self class ___moduleClassesIn___: aStatement) do: [:each |
+		each == aStatement ifFalse: [
+			self ___blankFrom: (self ___bodyStartIn: each) to: each endPosition
+				in: aSlice from: aBegin]]
+
+]
+
+{ #category : 'private' }
+ModuleBodySeam >> ___blankFrom: aFirst to: aLast in: aSlice from: aBegin [
+	"Overwrite the module source's characters aFirst..aLast, as they lie in
+	aSlice (the module source from offset aBegin on), with spaces, keeping
+	the line breaks.  Nothing when either end is unknown."
+
+	| last |
+	(aFirst isNil or: [aLast isNil]) ifTrue: [^ self].
+	last := aLast - aBegin + 1 min: aSlice size.
+	((aFirst - aBegin + 1) max: 1) to: last do: [:i |
 		| c |
 		c := aSlice at: i.
 		(c == Character lf or: [c == Character cr]) ifFalse: [aSlice at: i put: Character space]]
+
+]
+
+{ #category : 'private' }
+ModuleBodySeam >> ___bodyStartIn: aStatement [
+	"The module offset where the body of aStatement, a def or a class
+	wherever it is, begins, or nil when it has none of its own text
+	(___bodyStartOf:)."
+
+	| stmts |
+	aStatement body isNil ifTrue: [^ nil].
+	stmts := aStatement body body ifNil: [#()].
+	stmts isEmpty ifTrue: [^ nil].
+	"A def the parser SYNTHESISED -- a PEP 695 scope function -- has its body
+	at its own offset (every token of it is placed at the class or def it
+	stands for), so there is no body text to leave out."
+	(stmts first beginPosition isNil
+		or: [aStatement beginPosition isNil
+		or: [stmts first beginPosition <= aStatement beginPosition]]) ifTrue: [^ nil].
+	^ stmts first beginPosition
 
 ]
 
@@ -556,22 +637,12 @@ ModuleBodySeam >> ___bodyStartOf: aStatement [
 	helper's, a method of its own with its own slice (P4.4b): the statement
 	holds only the header, as CPython's module code object does."
 
-	| stmts |
 	(aStatement isKindOf: ClassDefAst)
 		ifTrue: [aStatement isModuleLevelClassDef ifFalse: [^ nil]]
 		ifFalse: [
 			(aStatement isKindOf: FunctionDefAst) ifFalse: [^ nil].
 			aStatement isModuleLevelDef ifFalse: [^ nil]].
-	aStatement body isNil ifTrue: [^ nil].
-	stmts := aStatement body body ifNil: [#()].
-	stmts isEmpty ifTrue: [^ nil].
-	"A def the parser SYNTHESISED -- a PEP 695 scope function -- has its body
-	at its own offset (every token of it is placed at the class or def it
-	stands for), so there is no body text to leave out."
-	(stmts first beginPosition isNil
-		or: [aStatement beginPosition isNil
-		or: [stmts first beginPosition <= aStatement beginPosition]]) ifTrue: [^ nil].
-	^ stmts first beginPosition
+	^ self ___bodyStartIn: aStatement
 
 ]
 
@@ -657,15 +728,15 @@ ModuleBodySeam >> ___classOverBudget: firstStmt to: lastStmt [
 	method of its own on the module class (P4.4b), which no group measures,
 	and most of it is in blocks, which budgetOf: of a home method does not
 	see; so it is measured here with its blocks (budgetWithBlocksOf:).  It
-	cannot be split: like any statement over budget it is kept and counted."
+	cannot be split: like any statement over budget it is kept and counted.
+	A class nested in a statement (P4.4c) has a helper of its own as well."
 
 	firstStmt < 1 ifTrue: [^ false].
 	^ (firstStmt to: lastStmt) anySatisfy: [:k |
-		| stmt meth |
-		stmt := (chunks at: k + 1) at: 1.
-		(stmt isKindOf: ClassDefAst) and: [
+		(self class ___moduleClassesIn___: ((chunks at: k + 1) at: 1)) anySatisfy: [:cls |
+			| meth |
 			meth := moduleClass
-				compiledMethodAt: stmt ___irModuleHelperSelector___
+				compiledMethodAt: cls ___irModuleHelperSelector___
 				environmentId: 1
 				otherwise: nil.
 			meth notNil and: [(self class withinBudgetWithBlocks: meth) not]]]
@@ -724,11 +795,13 @@ ModuleBodySeam >> ___emitTextFrom: firstStmt to: lastStmt [
 
 { #category : 'private' }
 ModuleBodySeam >> ___holdsClass: firstStmt to: lastStmt [
-	"Is one of statements firstStmt..lastStmt (1-based) a class?"
+	"Is one of statements firstStmt..lastStmt (1-based) a class, or a
+	statement holding one at module scope (P4.4c: in an if, a try, a with, a
+	loop or a match case)?"
 
 	firstStmt < 1 ifTrue: [^ false].
 	^ (firstStmt to: lastStmt) anySatisfy: [:k |
-		((chunks at: k + 1) at: 1) isKindOf: ClassDefAst]
+		(self class ___moduleClassesIn___: ((chunks at: k + 1) at: 1)) notEmpty]
 
 ]
 
@@ -969,7 +1042,7 @@ ModuleBodySeam >> overBudget [
 { #category : 'building' }
 ModuleBodySeam >> plan [
 	"The first grouping, as { firstStatement. lastStatement } pairs: every class
-	statement alone; the other statements in runs of ONE kind -- built through
+	statement alone, and every IR statement holding a class (P4.4c); the other statements in runs of ONE kind -- built through
 	IR, or text -- packed under packChars of generated text and packStatements
 	statements (an IR statement counted as irPackFactor characters per
 	character of its Python).  The budget check in ___install:to: is what holds
@@ -1003,7 +1076,12 @@ ModuleBodySeam >> plan [
 			ifFalse: [
 				thisKind := #text.
 				len := (chunk at: 3) - (chunk at: 2)].
-		(stmt isKindOf: ClassDefAst)
+		"Alone in its group (decision D6): a class, and a statement built
+		through IR that holds one (P4.4c).  Its build files the class helper
+		and registers its defs, so it must never be in a group a split
+		rebuilds."
+		((stmt isKindOf: ClassDefAst)
+			or: [thisKind == #ir and: [(self class ___moduleClassesIn___: stmt) notEmpty]])
 			ifTrue: [
 				flush value: k - 1.
 				groups add: { k. k }]
