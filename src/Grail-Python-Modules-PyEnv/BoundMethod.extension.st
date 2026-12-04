@@ -460,8 +460,14 @@ BoundMethod >> ___classSideArityMessageFor___: aReceiver given: nGiven [
 	sel == nil ifTrue: [^ nil].
 	owner := cls @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1.
 	(owner == nil or: [owner @env0:isMeta @env0:not]) ifTrue: [^ nil].
-	qname := (owner @env0:thisClass @env1:__qualname__) @env0:asString
-		@env0:, '.' @env0:, selector @env0:asString.
+	"The function's own __qualname__, as CPython words it: LEXICAL, so a class
+	renamed in its body or after it still names the def where it is written
+	(#2331).  The class's current name is the fallback."
+	qname := [(self __qualname__) @env0:asString]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(qname @env0:isKindOf: CharacterCollection) ifFalse: [
+		qname := (owner @env0:thisClass @env1:__qualname__) @env0:asString
+			@env0:, '.' @env0:, selector @env0:asString].
 	nGiven @env0:< names @env0:size ifTrue: [
 		^ BaseException ___missingArgumentsText___:
 				(names @env0:copyFrom: nGiven @env0:+ 1 to: names @env0:size)

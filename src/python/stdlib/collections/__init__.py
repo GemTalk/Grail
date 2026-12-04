@@ -1111,6 +1111,11 @@ def namedtuple(typename, field_names, rename=False, defaults=None, module=None):
     _NT.__name__ = typename
     _NT.__qualname__ = typename
 
+    # ...and so are its methods, as CPython names them ("Modify function
+    # metadata to help with introspection and debugging"): ``P._make'', not
+    # the lexical ``namedtuple.<locals>._NT._make'' a def is named by (#2331).
+    _grail._methods_named_by_type(_NT)
+
     # The CALLER's module, as CPython names it (Lib/collections/__init__.py
     # :518-531): sys._getframemodulename(1), else the caller frame's
     # f_globals['__name__'], and an explicit ``module='' wins.  Grail's sys

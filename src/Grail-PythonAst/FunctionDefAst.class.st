@@ -2003,22 +2003,27 @@ FunctionDefAst >> ___emitIRNestedKwargBindingOn___: aBuilder kw: kwLeaf [
 { #category : 'Grail-IR Codegen' }
 FunctionDefAst >> ___emitIRNestedPyCodeOn___: aBuilder [
 	"The def-site ``___pyCode___:'' argument of the closure form: ``((PyCode
-	name:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:)
+	name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:)
 	___setFlags___: n) [___setFreevars___: #(...)]'' -- printSmalltalkOn:'s
-	cascade, which unlike emitPyCodeExprOn:qualname:nested: carries no qualname
-	field.  CO_NESTED is set (nested: true).  The setters after the
+	cascade.  CO_NESTED is set (nested: true).  The setters after the
 	constructor are ___emitIRCodeExtrasOn___:code:nested:, shared with the
-	generator code thunk."
+	generator code thunk.
+
+	co_qualname is the def's qualified name, the same string as the
+	``___pyQualname___:'' stamp beside it (``f.<locals>.g''): it was the bare
+	name, so ``g.__code__.co_qualname'' and a nested generator's
+	``gi_code.co_qualname'' read 'g' (#2329)."
 
 	| poCount regCount kwoCount code |
 	poCount := (args posonlyargs ifNil: [#()]) size.
 	regCount := (args args ifNil: [#()]) size.
 	kwoCount := (args kwonlyargs ifNil: [#()]) size.
 	code := aBuilder
-		send: #'name:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:'
+		send: #'name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:'
 		to: (aBuilder globalNamed: #PyCode)
 		with: {
 			aBuilder obj: name asString.
+			aBuilder obj: (self ___qualifiedNameFor___: name) asString.
 			aBuilder obj: self ___irFileName___ asString.
 			aBuilder obj: self beginLine.
 			aBuilder obj: poCount + regCount.
@@ -10506,8 +10511,11 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		aStream
 			nextPutAll: '; @env0:___pyCode___: '.
 		self emitCodeExtrasOpenOn: aStream nested: true.
+		"co_qualname as well as co_name: the qualified name the stamp above
+		gives __qualname__, not the bare name it used to be (#2329)."
 		aStream
 			nextPutAll: '(PyCode @env0:name: '''; nextPutAll: name;
+			nextPutAll: ''' qualname: '''; nextPutAll: (self ___qualifiedNameFor___: name);
 			nextPutAll: ''' filename: '.
 		self emitSourceFilenameLiteralOn: aStream.
 		aStream

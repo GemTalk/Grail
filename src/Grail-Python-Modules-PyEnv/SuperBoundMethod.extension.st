@@ -12,9 +12,10 @@ SuperBoundMethod class >> obj: anObj resolver: aResolver selector: aSym [
 
 { #category : 'Grail-Printing' }
 SuperBoundMethod >> ___reprName___ [
-	"``Owner.name'', where Owner is the Python class whose method the
-	resolver finds for some arity, or the attribute's name when it finds
-	none."
+	"The __qualname__ of the function the resolver finds for some arity --
+	``Owner.name'' for a def of Owner, named where it is WRITTEN (#2331), as
+	CPython's bound method names its function -- or the attribute's name
+	when it finds none."
 
 	| name |
 
@@ -26,8 +27,11 @@ SuperBoundMethod >> ___reprName___ [
 			method := pair @env0:at: 1.
 			owner := method @env0:inClass.
 			owner @env0:isMeta ifTrue: [owner := owner @env0:thisClass].
-			^ [(owner @env1:__qualname__) @env0:asString @env0:, '.' @env0:, name]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: name]]].
+			^ [((UnboundMethod definingClass: owner selector: selector) __qualname__)
+					@env0:asString]
+				@env0:on: AbstractException do: [:ex |
+					ex @env0:return: ([(owner @env1:__qualname__) @env0:asString @env0:, '.' @env0:, name]
+						@env0:on: AbstractException do: [:ex2 | ex2 @env0:return: name])]]].
 	^ name
 
 ]

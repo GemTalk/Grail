@@ -519,6 +519,32 @@ UnboundMethod >> ___codeForClass___: aClass [
 ]
 
 { #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___codeTableClassFor___: aClass [
+	"The class whose ___methodCodeTable___ ___codeForClass___: would answer
+	from -- the first along aClass's lookup chain naming this handle's
+	selector -- or nil.  That is the class whose BODY the def is in, which
+	need not be the implementing class: ``class Purpose(_A, Enum)'' over a
+	namedtuple ``_A'' gets __repr__ onto Purpose itself, while its code is
+	still _A's.  __qualname__ asks it whether that body's methods are named
+	after their type (___namedByType___:)."
+
+	| key |
+	aClass == nil ifTrue: [^ nil].
+	key := selector @env0:asString.
+	(self ___lookupChainFrom___: aClass) @env0:do: [:each |
+		(each @env0:class @env0:includesSelector: #'___methodCodeTable___'
+			environmentId: 1) ifTrue: [
+				| tbl |
+				tbl := [each ___grailMethodCodeTable___]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+				(tbl == nil or: [([tbl @env0:includesKey: key]
+						@env0:on: AbstractException do: [:ex | ex @env0:return: false]) == false])
+					ifFalse: [^ each]]].
+	^ nil
+
+]
+
+{ #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___docForClass___: aClass [
 	"This handle's selector in ___methodDocTable___, or nil.  A builtin type's
 	method -- ``str.split'' -- is in no such table, and has CPython's docstring
@@ -1069,6 +1095,25 @@ UnboundMethod >> ___methodSourceOrNil___: aMethod [
 	(s @env0:isKindOf: CharacterCollection) ifFalse: [^ nil].
 	s @env0:isEmpty ifTrue: [^ nil].
 	^ s
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___namedByType___: aClass [
+	"Has aClass -- the class that implements this method -- said its methods
+	are named after its CURRENT __qualname__, as a stand-in for one of
+	CPython's built-in types does (grail >> _methods_named_by_type:)?  Asked
+	of the class's OWN holder, so a subclass's defs are not affected, and of
+	the class rather than its metaclass for a @classmethod."
+
+	| cls holder |
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	cls := aClass @env0:isMeta ifTrue: [aClass @env0:thisClass] ifFalse: [aClass].
+	(cls ___respondsTo___: #___dynInstVars___) ifFalse: [^ false].
+	holder := [cls @env0:perform: #___dynInstVars___ env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	holder == nil ifTrue: [^ false].
+	^ (holder @env0:dynamicInstVarAt: #'___methodsNamedByType___') == true
 
 ]
 
@@ -2105,29 +2150,65 @@ UnboundMethod >> __objclass__ [
 UnboundMethod >> __qualname__ [
 	"``Cls.m'' -- CPython's qualified name for a method reached off its class.
 
-	The prefix is the defining class's own __qualname__, not its Smalltalk name,
-	so a method of a NESTED class carries the nesting CPython reports:
-	``fn.<locals>.InFunc.m'', not ``InFunc.m''.  For a top-level class the two
-	strings are identical.  Falls back to the Smalltalk name for a class that
-	answers no Python qualname -- same shape as BoundMethod >>
-	___receiverQualname___, and for the same reason: this runs on kernel classes
-	too."
+	A class-body def's is its code object's co_qualname, which ClassDefAst >>
+	emitMethodCodeTableOn:className: fixes at compile time from where the def
+	SITS: ``fn.<locals>.InFunc.m'', ``Outer.Inner.m''.  That is CPython's
+	rule -- a function copies its code's co_qualname when the def runs -- so
+	renaming the class afterwards, by a ``__qualname__ = ...'' in its body or
+	a later ``C.__qualname__ = ...'', leaves its methods alone (#2331).  This
+	used to be DERIVED, from the owning class's current __qualname__, so the
+	method followed the rename -- or not, depending on whether it had been
+	read before it.  Read through the same lookup as __code__, so the two
+	agree, and an inherited or secondary-base method names the class whose
+	body defines it.
 
-	| qn owner |
+	Anything without a code-table entry -- a kernel class's method, a private
+	def (its table key is the written name, not the mangled selector) -- and
+	a method of a class standing in for a CPython built-in type under a name
+	it was given after it was built (``array'', namedtuple's ``_NT''; see
+	grail >> _methods_named_by_type:) still derives the name, from that
+	class.  The prefix is
+	the defining class's own __qualname__, not its Smalltalk name, falling
+	back to the Smalltalk name for a class that answers no Python qualname --
+	same shape as BoundMethod >> ___receiverQualname___, and for the same
+	reason: this runs on kernel classes too."
+
+	| qn owner code named src |
 	definingClass == nil ifTrue: [^ self __name__].
-	owner := self ___pyOwnerClass___.
-	"Read through ___pyAttrLoad___ rather than sent directly.  A Smalltalk
-	METACLASS answers its Python name only on that path -- the Behavior branch
-	routes __name__/__qualname__ for a Metaclass3 to
-	___grailPythonMetaclassName___, which is what makes ``Enum class'' answer
-	'EnumType'.  A bare ``owner __qualname__'' misses the branch entirely and
-	came back with the two-word Smalltalk name, so ``Cls.m.__qualname__'' read
-	'Enum class.__contains__' where CPython has 'EnumType.__contains__'."
 	^ self ___memoizedAttr___: '__qualname__' compute: [
-		qn := [(owner @env1:___pyAttrLoad___: #'__qualname__') @env0:asString]
-			@env0:on: AbstractException
-			do: [:ex | ex @env0:return: owner @env0:name @env0:asString].
-		qn @env0:, '.' @env0:, self __name__ @env0:asString]
+		owner := self ___pyOwnerClass___.
+		"Named after its type: the implementing class says so, or the class
+		whose body holds the def does (a namedtuple's __repr__ copied onto an
+		Enum built over it)."
+		named := (self ___namedByType___: owner) ifTrue: [owner] ifFalse: [nil].
+		named == nil ifTrue: [
+			src := [self ___codeTableClassFor___: self ___metadataClass___]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			src == nil ifFalse: [
+				(self ___namedByType___: src) ifTrue: [named := src]]].
+		code := named == nil
+			ifTrue: [[self ___codeForClass___: self ___metadataClass___]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]
+			ifFalse: [owner := named. nil].
+		qn := code == nil
+			ifTrue: [nil]
+			ifFalse: [[code @env0:dynamicInstVarAt: #'co_qualname']
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+		(qn @env0:isKindOf: CharacterCollection)
+			ifTrue: [qn]
+			ifFalse: [
+				"Read through ___pyAttrLoad___ rather than sent directly.  A
+				Smalltalk METACLASS answers its Python name only on that path --
+				the Behavior branch routes __name__/__qualname__ for a Metaclass3
+				to ___grailPythonMetaclassName___, which is what makes ``Enum
+				class'' answer 'EnumType'.  A bare ``owner __qualname__'' misses
+				the branch entirely and came back with the two-word Smalltalk
+				name, so ``Cls.m.__qualname__'' read 'Enum class.__contains__'
+				where CPython has 'EnumType.__contains__'."
+				qn := [(owner @env1:___pyAttrLoad___: #'__qualname__') @env0:asString]
+					@env0:on: AbstractException
+					do: [:ex | ex @env0:return: owner @env0:name @env0:asString].
+				qn @env0:, '.' @env0:, self __name__ @env0:asString]]
 
 ]
 

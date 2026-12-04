@@ -173,6 +173,11 @@ class FunctionType(metaclass=_FunctionTypeMeta):
 # and __module__ are what CPython prints for ``type(f)`` -- not 'FunctionType'.
 FunctionType.__name__ = FunctionType.__qualname__ = 'function'
 FunctionType.__module__ = 'builtins'
+# Its methods too, as CPython's slot wrappers are: ``function.__call__'', not
+# the lexical ``FunctionType.__call__'' a def is named by (#2331).  The same
+# for every class below that stands in for a built-in type under its name.
+import grail as _grail
+_grail._methods_named_by_type(FunctionType)
 
 
 # CPython's LambdaType IS FunctionType -- the same object under two names, a
@@ -281,6 +286,7 @@ class MethodType(metaclass=_MethodTypeMeta):
 
 MethodType.__name__ = MethodType.__qualname__ = 'method'
 MethodType.__module__ = 'builtins'
+_grail._methods_named_by_type(MethodType)
 
 
 class _BuiltinFunctionTypeMeta(type):
@@ -312,6 +318,7 @@ class BuiltinFunctionType(metaclass=_BuiltinFunctionTypeMeta):
 BuiltinFunctionType.__name__ = 'builtin_function_or_method'
 BuiltinFunctionType.__qualname__ = 'builtin_function_or_method'
 BuiltinFunctionType.__module__ = 'builtins'
+_grail._methods_named_by_type(BuiltinFunctionType)
 
 # One type in CPython, under two names.
 BuiltinMethodType = BuiltinFunctionType
@@ -368,7 +375,8 @@ for _cls, _name in ((WrapperDescriptorType, 'wrapper_descriptor'),
                     (ClassMethodDescriptorType, 'classmethod_descriptor')):
     _cls.__name__ = _cls.__qualname__ = _name
     _cls.__module__ = 'builtins'
-del _cls, _name
+    _grail._methods_named_by_type(_cls)
+del _cls, _name, _grail
 
 
 def _derive_module_type():
@@ -783,9 +791,9 @@ _ITERABLE_COROUTINE_CODES = set()
 
 
 def _grail_code_key(co):
-    # co_name, not co_qualname: a method of a class defined inside a function
-    # has __code__.co_qualname 'C.m' but its generators' 'f.<locals>.C.m'.
-    # File and first line already pin the def.
+    # co_name, not co_qualname: the key predates #2329, when a method of a
+    # class defined inside a function had __code__.co_qualname 'C.m' but its
+    # generators' 'f.<locals>.C.m'.  File and first line already pin the def.
     return (co.co_filename, co.co_firstlineno, co.co_name)
 
 
