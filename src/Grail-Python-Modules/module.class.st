@@ -729,13 +729,17 @@ module >> ___isOwnTopLevelDef___: aSymbol [
 	with parameters has a varargs entry point ``_name:kw:'' beside its
 	fixed-arity one; a def with none has only ``name''.  Both are filed in
 	Grail-Methods.  Asked by a delete (___unbindDeletedDef___:), never by a
-	read or a call."
+	read or a call.
+
+	The varargs selector is looked up, not interned: ``asSymbol'' would add a
+	symbol to the shared symbol table for every data global a program
+	deletes, and costs about 0.5 us a time where the lookup costs 0.14."
 
 	| cls sel |
 	cls := self class.
 	cls == module ifTrue: [^ false].
-	sel := ('_' , aSymbol , ':kw:') asSymbol.
-	(cls includesSelector: sel environmentId: 1) ifFalse: [
+	sel := Symbol _existingWithAll: '_' , aSymbol , ':kw:'.
+	(sel notNil and: [cls includesSelector: sel environmentId: 1]) ifFalse: [
 		(cls includesSelector: aSymbol environmentId: 1) ifFalse: [^ false].
 		sel := aSymbol].
 	^ (cls categoryOfSelector: sel environmentId: 1) == #'Grail-Methods'
