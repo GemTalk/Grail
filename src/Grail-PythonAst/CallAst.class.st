@@ -3261,8 +3261,13 @@ CallAst >> ___emitIRSuperZeroOn___: aBuilder [
 				is entitled to take the call even where the builtin would have
 				refused it, which is the rule ___printShadowableSuperOn___:arm:
 				records for all four emits."
-				(CallAst functionBeingCompiled notNil
-					and: [CallAst functionBeingCompiled ___receiverParamName___ isNil])
+				"No def at all is the same fact: a zero-argument super() directly
+				in a CLASS BODY, which a module-level class's IR helper builds
+				(P4.4b) -- CPython's RuntimeError, where the proxy below read
+				the class by name before it was bound and raised TypeError
+				(#2375)."
+				(CallAst functionBeingCompiled isNil
+					or: [CallAst functionBeingCompiled ___receiverParamName___ isNil])
 					ifTrue: [
 						aBuilder add: (aBuilder
 							send: #'___noArguments___' to: (aBuilder globalNamed: #Super)
