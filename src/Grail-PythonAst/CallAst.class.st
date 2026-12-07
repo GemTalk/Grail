@@ -413,6 +413,31 @@ CallAst class >> ___inferredSlotAccessorFor___: aNameAst attr: attrString [
 
 ]
 
+{ #category : 'Grail-IR Codegen' }
+CallAst class >> ___irModuleClassCellKeyFor___: aBuilder [
+	"The key of the ``__class__'' cell through which code built by aBuilder
+	reads its MODULE-SCOPE defining class (moduleClassCellKey), or nil when it
+	reads the class by name off the module instance, as it always did.
+
+	Only a method of the class reads the cell: there Smalltalk ``self'' is the
+	receiver, an instance (or, class-side, a subclass) of the class, and the
+	cell is reached through its class chain, as a method-local class's closure
+	cell is (Object >> ___classCell___:).  Code the class helper builds -- a
+	lambda, a default or a comprehension in the class BODY -- runs with the
+	module instance as ``self'', whose chain carries no cell, so it keeps the
+	by-name read.  A builder whose target is the module class is that code."
+
+	| key modClass target |
+	key := self moduleClassCellKey.
+	key isNil ifTrue: [^ nil].
+	modClass := self moduleClassBeingCompiled.
+	modClass isNil ifTrue: [^ nil].
+	target := aBuilder targetClass.
+	(target == modClass or: [target == modClass class]) ifTrue: [^ nil].
+	^ key asSymbol
+
+]
+
 { #category : 'Grail-Lexical Scope Stack' }
 CallAst class >> ___isGlobalDeclaredScope___: aNode [
 	"Is aNode a def or class whose own name its ENCLOSING scope declares
@@ -1631,6 +1656,31 @@ CallAst class >> moduleClassBeingCompiled: aClassOrNil [
 
 ]
 
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> moduleClassCellKey [
+	"The key of the ``__class__'' cell a MODULE-SCOPE class stores on itself
+	(ClassDefAst >> ___moduleClassCellKey___), while that class's methods are
+	being compiled, or nil.  Set only where the class's defs are built through
+	IR (importlib ___irClassSeamEnabled___), so the text arm never sees it.
+
+	The class's IR methods read their defining class out of that cell, as a
+	method-local class's read its closure cell, instead of reading the class's
+	NAME off the module (#2388): a class decorator that returns another object,
+	a later rebinding of the name, or a second class of the same name
+	(``class B(B)'') changed what the by-name read answered.  The key names the
+	class STATEMENT, not just the class, so the two classes of ``class B(B)''
+	do not find each other's cell through the receiver's chain."
+
+	^ self ___compileContext___ at: #'moduleClassCellKey' otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> moduleClassCellKey: aSymbolOrNil [
+	self ___compileContext___ at: #'moduleClassCellKey' put: aSymbolOrNil
+
+]
+
 { #category : 'Grail-Module Compile Context' }
 CallAst class >> moduleClassNames [
 	"IdentitySet of the names bound by module-level ``class'' statements of the
@@ -2604,6 +2654,18 @@ CallAst >> ___emitIRDefiningClassReadOn___: aBuilder cellSelector: aCellSelector
 	(CallAst ___emitsInlineInClassBuild___ and: [aBuilder classBuildEmitter notNil]) ifTrue: [
 		^ aBuilder classBuildEmitter valueOf: [
 			aBuilder classBuildEmitter var: CallAst ___classBeingCompiledVar___]].
+	"A MODULE-SCOPE class's method reads the class its statement built out of
+	the cell that statement stored on it (CallAst class >>
+	___irModuleClassCellKeyFor___:), with the same reader, and so the same
+	supercheck on the miss path, as a method-local class's (#2388, #2176).
+	Elsewhere -- the class body, or a class whose defs are not built through
+	IR -- the class is read by name off the module instance."
+	(CallAst ___irModuleClassCellKeyFor___: aBuilder) ifNotNil: [:key |
+		^ aBuilder
+			send: aCellSelector
+			to: aBuilder selfNode
+			with: { aBuilder obj: key }
+			env: 1].
 	CallAst classDefIsModuleScope == false ifFalse: [
 		^ aBuilder
 			send: CallAst classBeingCompiled asSymbol

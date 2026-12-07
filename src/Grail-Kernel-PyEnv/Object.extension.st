@@ -5079,6 +5079,28 @@ Object class >> ___grailSnapshotNamespace___: ns [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailStoreClassCell___: aSym [
+	"Store the ``__class__'' cell of a MODULE-SCOPE class whose methods read it
+	(ClassDefAst >> ___moduleClassCellKey___, #2388): the class itself, under
+	aSym, where the class's methods find it through their receiver's class
+	chain (___classCellForSuper___:, ___dunderClassCell___:).
+
+	The class itself and not a ``[C]'' block, as a method-local class's cell
+	is: a canonical class's holder is committed, and a block would commit its
+	home context.  Object >> value answers the receiver, so the readers'
+	``value'' of the cell is the class.
+
+	Written only when the class does not hold it already, so rebuilding a
+	reused canonical class (a reload, an abort and re-import) rewrites nothing
+	of it."
+
+	(self ___dynamicClassAttr___: aSym) == self ifTrue: [^ self].
+	self ___pyAttrStore___: aSym put: self.
+	^ self
+
+]
+
 { #category : 'Grail-Instantiation' }
 Object class >> ___grailTakesNoArgumentsError___ [
 	"CPython's ``C() takes no arguments'', named by the class's __name__."
@@ -8508,9 +8530,14 @@ Object >> ___classCell___: aSym [
 	stack instead; see ___grailClassCellFromFrames___:, including why this is
 	affordable only on the miss."
 	v == nil ifTrue: [v := self ___grailClassCellFromFrames___: aSym].
-	v == nil ifTrue: [
-		NameError @env0:___signalUnboundFree___:
-			(aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3)].
+	"A module-scope class's cell names its module: see
+	___grailClassCellFromModule___:."
+	v == nil ifTrue: [v := self ___grailClassCellFromModule___: aSym].
+	v == nil ifTrue: [ | free |
+		free := aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3.
+		"A module-scope class's own cell (``<Name>@<module>@<offset>'')."
+		(free @env0:indexOf: $@) @env0:> 0 ifTrue: [free := '__class__'].
+		NameError @env0:___signalUnboundFree___: free].
 	^ v
 
 ]
@@ -10462,6 +10489,11 @@ Object >> ___grailClassCellFromFrames___: aSym [
 		and: [(want @env0:copyFrom: 1 to: 8) @env0:= '___cell_'])
 		ifFalse: [^ nil].
 	want := want @env0:copyFrom: 9 to: want @env0:size - 3.
+	"A module-scope class's cell is keyed by its statement as well
+	(``___cell_<Name>@<module>@<offset>___'', ClassDefAst >>
+	___moduleClassCellKey___); the name stops at the first ``@''."
+	(want @env0:indexOf: $@) @env0:> 0 ifTrue: [
+		want := want @env0:copyFrom: 1 to: (want @env0:indexOf: $@) @env0:- 1].
 	"@env0: -- ___ensureStackCapture___ is compiled in env 0 (BaseException.gs
 	files it under ``set compile_env: 0''), so an env-1 send is a
 	MessageNotUnderstood on Metaclass3."
@@ -10504,6 +10536,51 @@ Object >> ___grailClassCellFromFrames___: aSym [
 					v == nil ifFalse: [^ v]]]].
 		i := i @env0:+ 3].
 	^ nil
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailClassCellFromModule___: aSym [
+	"The class a MODULE-SCOPE class's own cell names, found through its module,
+	or nil.  The last recovery before ___classCell___: raises.
+
+	A module-scope class's cell key names its class statement
+	(``___cell_<Name>@<module>@<offset>___'', ClassDefAst >>
+	___moduleClassCellKey___), so it says where to look even when nothing on
+	the receiver's chain or the stack carries it: a def copied onto an
+	unrelated class (``Stranger.f = C.f'', importlib ___irRegenerate___:onto:)
+	runs compiled IN that class, on an instance of it, and both ordinary
+	recoveries see only Stranger.  CPython's cell is closed over by the
+	function, so it answers C there, and super() then raises TypeError on its
+	receiver check.  Reading ``<module>.<Name>'' gives the same answer, as
+	long as the name still holds the class.
+
+	ACCEPTED ONLY when that class carries this very cell holding itself: a
+	module name is not an identity, and a name rebound since (``C = 42'', a
+	second class statement of the same name) must not answer.  Then the
+	caller raises NameError, as before this recovery existed."
+
+	| want at name modName mod cls |
+	want := aSym @env0:asString.
+	(want @env0:size @env0:> 11
+		and: [(want @env0:copyFrom: 1 to: 8) @env0:= '___cell_'])
+		ifFalse: [^ nil].
+	want := want @env0:copyFrom: 9 to: want @env0:size - 3.
+	at := want @env0:indexOf: $@.
+	at @env0:= 0 ifTrue: [^ nil].
+	name := want @env0:copyFrom: 1 to: at @env0:- 1.
+	want := want @env0:copyFrom: at @env0:+ 1 to: want @env0:size.
+	at := want @env0:indexOf: $@.
+	at @env0:= 0 ifTrue: [^ nil].
+	modName := want @env0:copyFrom: 1 to: at @env0:- 1.
+	mod := [(importlib @env1:modules) @env0:at: modName @env0:asSymbol otherwise: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	mod == nil ifTrue: [^ nil].
+	cls := [mod @env1:___pyAttrLoad___: name @env0:asSymbol]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	(cls ___dynamicClassAttr___: aSym) == cls ifFalse: [^ nil].
+	^ cls
 
 ]
 

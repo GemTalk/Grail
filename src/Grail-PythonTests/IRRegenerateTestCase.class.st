@@ -164,17 +164,12 @@ IRRegenerateTestCase >> ___verifyCopiesWithCacheLimit___: aLimitOrNil [
 	self assert: (self ___copyPlanOf___: mod) asArray equals: #().
 	checks := self ___checksOf___: mod.
 	self assert: checks size equals: 13.
+	"super_stranger included: a def copied onto an unrelated class reads its
+	defining class's cell through the module (Object >>
+	___grailClassCellFromModule___:), and zero-argument super() then checks its
+	receiver and raises TypeError, as CPython does (#2176, plan step P4.4d)."
 	checks keysAndValuesDo: [:name :r |
-		name = 'super_stranger'
-			ifTrue: [
-				"A KNOWN GRAIL BUG, not a regeneration one: zero-argument super()
-				does not check that the receiver is an instance of the defining
-				class, on either arm and without any copy (``C.f(S())'' answers
-				where CPython raises TypeError).  The copy agrees with Grail's
-				uncopied call."
-				self assert: (r at: 2) equals: '(''Child'', ''Base'', ''Stranger'')']
-			ifFalse: [
-				self assert: (r at: 1) description: name , ' answered ' , (r at: 2)]]
+		self assert: (r at: 1) description: name , ' answered ' , (r at: 2)]
 
 ]
 
