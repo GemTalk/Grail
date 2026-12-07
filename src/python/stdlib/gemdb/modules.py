@@ -40,8 +40,11 @@ def deployed():
     module name, ``path`` the file it was built from, ``fingerprint`` that
     file's source hash, ``source`` the source it was built from -- with line
     endings made line feeds, as the parser reads it -- ``dirty`` whether it
-    has been changed in the repository since, and ``builtin`` whether it
-    ships with Grail.  Sorted by app, then name.
+    has been changed in the repository since, ``builtin`` whether it ships
+    with Grail, and ``edits`` what was changed in the repository since,
+    definition by definition (see ``changes()`` for their shape; an edit's
+    ``new`` text is ``None`` when Grail could not say what it became).
+    Sorted by app, then name.
 
     Compare ``source`` with the file to see whether the file has changed
     since: that is what the next import would rebuild.  A module built
@@ -54,8 +57,31 @@ def deployed():
              "fingerprint": row[3],
              "source": row[4],
              "dirty": bool(row[5]),
-             "builtin": bool(row[6])}
+             "builtin": bool(row[6]),
+             "edits": _changes(row[7])}
             for row in _gemstone.repository.modules_deployed()]
+
+
+def changes(name, app=None):
+    """What importing deployed module ``name`` from its file now would change.
+
+    One dict per definition that differs between the module as it was
+    built and its file as it is, in the file's order with removals last:
+    ``kind`` (``"added"``, ``"changed"`` or ``"removed"``), ``name`` (its
+    path in the module: ``price``, ``Policy.renew``, ``RATE``, or
+    ``statement 3`` for an unnamed statement), and the ``old`` and ``new``
+    text (``None`` for the side that does not have it).  An empty list
+    means the file is what was deployed.  ``app`` is the namespace
+    (``None`` for the default one).  Returns ``None`` when nothing named
+    ``name`` is deployed there.  Reads the file; writes nothing.
+    """
+    rows = _gemstone.repository.modules_changes(str(name), str(app or ""))
+    return None if rows is None else _changes(rows)
+
+
+def _changes(rows):
+    return [{"kind": row[0], "name": row[1], "old": row[2], "new": row[3]}
+            for row in rows]
 
 
 def relocate(name):

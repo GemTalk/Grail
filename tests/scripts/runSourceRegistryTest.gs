@@ -11,9 +11,12 @@ output pushnew runSourceRegistryTest.out
 !
 ! Session 1 deploys a module and checks: deployed() lists it with the file's
 ! exact source, not dirty, in the default namespace; Rowan holds it as its
-! statements, functions and classes, with a class's methods nested; an edit
-! read through the same reader differs from the deployed module by exactly the
-! method edited; importing the edited file records the new source; a build
+! statements, functions and classes, with a class's methods nested and a
+! statement assigning one name named by it; an edit read through the same
+! reader differs from the deployed module by exactly the method edited, and
+! changes() says so from the file; rebinding globals in the database is an
+! edit of each, told once, and deleting back to the file undoes it;
+! importing the edited file records the new source and forgets the edits; a build
 ! whose body raises records nothing; importlib.reload records what it rebuilt;
 ! and forget() takes the module out.  Session 2 joins an app and deploys a
 ! module there, which deployed() reports under the app.  Session 3 drops the
@@ -114,8 +117,8 @@ __r'.
       s children do: [:c | r nextPutAll: c name] separatedBy: [r nextPut: $,].
       r nextPut: $)].
     r space].
-  check value: 'the module is its statements, functions and classes, with comments and decorators in the def they precede'
-    value: r contents = 'statement: statement: function:price class:Policy(renew,cancel) '.
+  check value: 'the module is its statements, functions and classes, with comments and decorators in the def they precede, and a statement assigning one name named by it'
+    value: r contents = 'statement: statement:RATE function:price class:Policy(renew,cancel) '.
 
   "An edit, read through the same reader, is exactly the method edited."
   changes := registry changesToLoad:
@@ -125,12 +128,54 @@ __r'.
   check value: 'an edited file differs from the deployed module by the method edited'
     value: (changes collect: [:c | c kind , ' ' , c qualifiedName]) asArray = #('changed Policy.renew').
 
+  "changes() compares the deployed module with its file: nothing, until the file changes."
+  r := evalPython value: 'import gemdb.modules
+__r = repr(gemdb.modules.changes("' , modName , '"))
+__r'.
+  check value: 'changes() is empty while the file is what was deployed'
+    value: r asString = '[]'.
+  write value: edited.
+  r := evalPython value: 'import gemdb.modules
+__r = repr([(c["kind"], c["name"]) for c in gemdb.modules.changes("' , modName , '")])
+__r'.
+  check value: 'changes() names the definition the file changed'
+    value: r asString = '[(''changed'', ''Policy.renew'')]'.
+  write value: original.
+
+  "Edits in the database: rebinding a def or a global the file defines, adding a global, each told to Rowan once; a dunder is not an edit."
+  r := evalPython value: 'import gemdb, gemdb.modules, ' , modName , ' as __m
+__m.RATE = 5
+def __price():
+    return 1
+__m.price = __price
+__m.ADDED = 1
+__m.RATE = 6
+__m.__doc__ = "changed"
+gemdb.commit()
+__row = [d for d in gemdb.modules.deployed() if d["name"] == "' , modName , '"][0]
+__r = repr((__row["dirty"], [(e["kind"], e["name"], e["new"]) for e in __row["edits"]]))
+__r'.
+  check value: 'rebinding a def or global the file defines, or adding one, in the database is an edit of it, once, with a def''s text when a doit defined it'
+    value: r asString = '(True, [(''changed'', ''RATE'', None), (''changed'', ''price'', ''def __price():\n    return 1''), (''added'', ''ADDED'', None)])'.
+  r := evalPython value: 'import gemdb, gemdb.modules, ' , modName , ' as __m
+del __m.ADDED
+del __m.price
+gemdb.commit()
+__row = [d for d in gemdb.modules.deployed() if d["name"] == "' , modName , '"][0]
+__r = repr([(e["kind"], e["name"]) for e in __row["edits"]])
+__r'.
+  check value: 'deleting what the database added, or a rebinding of a def the file made, leaves no edit'
+    value: r asString = '[(''changed'', ''RATE'')]'.
+
   "Importing the edited file records the new source."
   write value: edited.
   load value.
   System commitTransaction ifFalse: [self error: 'the edit commit failed'].
   check value: 'importing an edited file records the source it was rebuilt from'
     value: (registry loadedModuleNamed: modName ifAbsent: [nil]) module fullText asString = edited.
+  check value: 'rebuilding a module forgets the edits made to it in the database'
+    value: ((registry loadedModuleNamed: modName ifAbsent: [nil]) edits isEmpty
+      and: [(registry loadedModuleNamed: modName ifAbsent: [nil]) isDirty not]).
 
   "A build whose body raises records nothing."
   write value: raising.
@@ -165,6 +210,21 @@ gemdb.modules.forget("' , modName , '")'.
   UserGlobals at: #'Grail_srcreg_failures' put: failures size.
   System commit].
 %
+run
+"A module session 2 binds, with a __persistent__ global: deployed after the
+registry restore above, so it is still deployed when session 2 imports it."
+| root modName f |
+root := UserGlobals at: #'Grail_srcreg_root'.
+modName := (UserGlobals at: #'Grail_srcreg_mod') , '_bind'.
+f := GsFile openWriteOnServer: root , '/a/' , modName , '.py'.
+f nextPutAll: 'COUNT = 0
+LIMIT = 3
+__persistent__ = ["COUNT"]
+'.
+f close.
+importlib loadModuleFromPath: root , '/a/' , modName , '.py' name: modName.
+System commitTransaction ifFalse: [self error: 'the bind module commit failed']
+%
 logout
 
 ! ===========================================================================
@@ -193,6 +253,23 @@ evalPython := [:src |
   module ensureModuleScope: moduleScope.
   module evaluateWithScope: scope].
 root := UserGlobals at: #'Grail_srcreg_root'.
+r := evalPython value: 'import sys, gemdb, gemdb.modules
+sys.path.insert(0, "' , root , '/a")
+import ' , (UserGlobals at: #'Grail_srcreg_mod') , '_bind as __b
+__b.COUNT = 1
+gemdb.commit()
+__row = [d for d in gemdb.modules.deployed() if d["name"] == "' , (UserGlobals at: #'Grail_srcreg_mod') , '_bind"][0]
+__clean = (__row["dirty"], __row["edits"])
+__b.LIMIT = 4
+gemdb.commit()
+__row = [d for d in gemdb.modules.deployed() if d["name"] == "' , (UserGlobals at: #'Grail_srcreg_mod') , '_bind"][0]
+__r = repr((__clean, [(e["kind"], e["name"]) for e in __row["edits"]]))
+gemdb.modules.forget("' , (UserGlobals at: #'Grail_srcreg_mod') , '_bind")
+__r'.
+r asString = '((False, []), [(''changed'', ''LIMIT'')])'
+  ifTrue: [out nextPutAll: '  PASS  binding a deployed module in a new session, and rebinding a __persistent__ global, are not edits; rebinding another global is'; cr]
+  ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  binding a deployed module is not an edit: '; nextPutAll: r asString; cr].
+[GsFile removeServerFile: root , '/a/' , (UserGlobals at: #'Grail_srcreg_mod') , '_bind.py'] on: Error do: [:e | e return: nil].
 modName := (UserGlobals at: #'Grail_srcreg_mod') , '_app'.
 app := 'grail_srcreg_app_' , System myUserProfile userId asString.
 [GsFile createServerDirectory: root , '/b'] on: Error do: [:e | e return: nil].

@@ -1965,6 +1965,18 @@ importlib class >> ___carriesSlots___: b [
 
 ]
 
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___changeRowsOf___: changes [
+	"Rowan source changes as Python reads them: { kind ('added', 'changed', 'removed') . qualified name . text before, or None . text after, or None }"
+
+	^ (changes
+		collect: [ :change |
+			{(change kind asString).
+			(change qualifiedName).
+			(change oldText ifNil: [ None ]).
+			(change newText ifNil: [ None ])} ]) asArray
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___checkTextModelResult___: aResult for: aSelector named: aName [
 	"What str.encode / bytes.decode may hand back from a registered codec:
@@ -2841,6 +2853,24 @@ importlib class >> ___decode___: someBytes as: anEncoding callingHandler: aHandl
 		_: anEncoding
 		_: aHandlerName
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___definitionTextOf___: aValue [
+	"The source text of the def that made aValue, when aValue is a function a doit of this session defined -- a notebook cell, a shell line, an exec() -- or nil: any other value, a lambda, or a function whose doit is gone (ModuleAst class >> ___doitSourceFor:). Reparses that doit's source, so it is paid once per edit, never per call."
+
+	| code source |
+	(aValue isKindOf: ExecBlock) ifFalse: [ ^ nil ].
+	code := ExecBlock ___pyAttrsClass___ slotAt: aValue attr: '__code__'.
+	code isNil ifTrue: [ ^ nil ].
+	source := ModuleAst ___doitSourceFor: aValue method.
+	source isNil ifTrue: [ ^ nil ].
+	^ [ GrailSourceModuleReader
+		definitionTextIn: (ModuleAst parseSource: source)
+		named: (code dynamicInstVarAt: #'co_name') asString
+		line: (code dynamicInstVarAt: #'co_firstlineno') ]
+		on: AbstractException
+		do: [ :ex | ex return: nil ]
 ]
 
 { #category : 'Grail-Canonical Classes' }
@@ -3833,7 +3863,7 @@ importlib class >> ___grailCurrentAppName___ [
 
 { #category : 'Grail-Source Registry' }
 importlib class >> ___grailDeployedModules___ [
-	"What every namespace this user has holds, module by module, as Rowan recorded each load: one Array per module of { app name, or '' for the default namespace . module name . source path . fingerprint . source . dirty . ships with Grail }, by app then name. Modules loaded before the source registry existed are not in it until they are next built. gemdb.modules.deployed() wraps it (Repository >> modules_deployed)."
+	"What every namespace this user has holds, module by module, as Rowan recorded each load: one Array per module of { app name, or '' for the default namespace . module name . source path . fingerprint . source . dirty . ships with Grail . edits made in the database since (___changeRowsOf___:) }, by app then name. Modules loaded before the source registry existed are not in it until they are next built. gemdb.modules.deployed() wraps it (Repository >> modules_deployed)."
 
 	| rows add |
 	self ___sourceUnitsAvailable___
@@ -3854,7 +3884,12 @@ importlib class >> ___grailDeployedModules___ [
 							(module fingerprint).
 							(module fullText).
 							(loaded isDirty).
-							(self ___grailSharedSource___: module path)} ] ] ].
+							(self ___grailSharedSource___: module path).
+							(self
+								___changeRowsOf___:
+									((loaded respondsTo: #'edits')
+										ifTrue: [ loaded edits ]
+										ifFalse: [ #() ]))} ] ] ].
 	add value: '' value: UserGlobals.
 	self ___grailAppNames___
 		do: [ :appName | (self ___grailAppNamed___: appName create: false) ifNotNil: [ :ns | add value: appName value: ns ] ].
@@ -4186,6 +4221,26 @@ importlib class >> ___grailMemberLabelFrom___: holder to: member [
 				^ '.' , (n copyFrom: 9 to: n size - 3)]].
 	^ nil
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___grailModuleChanges___: aName app: appNameOrNil [
+	"What importing module aName from its file now would change in the deployed module, definition by definition (___changeRowsOf___:), in the namespace of app appNameOrNil (nil or empty for the default one). Reads the file the module was built from; nil when the module is not deployed there. gemdb.modules.changes() wraps it."
+
+	| registry loaded path |
+	registry := self ___sourceRegistryOfApp___: appNameOrNil.
+	registry isNil ifTrue: [ ^ nil ].
+	loaded := registry loadedModuleNamed: aName asString ifAbsent: [ ^ nil ].
+	path := loaded module path.
+	^ self
+		___changeRowsOf___:
+			(registry
+				changesToLoad:
+					(GrailSourceModuleReader
+						moduleFrom: (self astForPath: path)
+						name: aName asString
+						path: path
+						fingerprint: ''))
 ]
 
 { #category : 'Grail-App Namespaces' }
@@ -9283,6 +9338,52 @@ importlib class >> ___noteCodecFailure___: ex for: aSelector named: aName [
 
 ]
 
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___noteEditOf___: aModule global: aSymbol value: aValue removed: isRemoval [
+	"A store into, or delete from, the globals of a deployed module that commits with the session (module >> dynamicInstVarAt:put:): the module in the database no longer matches the file it was built from, so tell Rowan which definition changed, and to what: a function defined by a doit of this session carries its def's text (___definitionTextOf___:), and anything else carries none.
+
+	Not an edit: a store while the module's body runs (that is the build, which Rowan records whole), Grail's own restores of persistent state, a dunder (__file__, __persistent__ and the rest are the module's machinery), a name the module lists in __persistent__ (changing those is their job), and a module Rowan has no record of. A name is told to Rowan again only when what it is told changes, so a global a program rebinds on every request costs a lookup, not a write."
+
+	| globalName registry modName loaded persistentNames existing text |
+	aModule ___bodyIsRunning___ ifTrue: [ ^ self ].
+	(SessionTemps current at: #'GrailPersistentGlobalStores' otherwise: nil) == true
+		ifTrue: [ ^ self ].
+	globalName := aSymbol asString.
+	((globalName beginsWith: '__') and: [ globalName endsWith: '__' ])
+		ifTrue: [ ^ self ].
+	registry := self ___sourceRegistry___.
+	registry isNil ifTrue: [ ^ self ].
+	modName := aModule at: #'__name__' otherwise: nil.
+	modName isNil ifTrue: [ ^ self ].
+	modName := modName asString.
+	loaded := registry loadedModuleNamed: modName ifAbsent: [ ^ self ].
+	persistentNames := aModule dynamicInstVarAt: #'__persistent__'.
+	((persistentNames isKindOf: Collection) and: [ persistentNames anySatisfy: [ :each | each asString = globalName ] ])
+		ifTrue: [ ^ self ].
+	"A Rowan that can only mark a whole module dirty"
+	(loaded respondsTo: #'markEdited:text:')
+		ifFalse: [
+			loaded isDirty ifFalse: [ registry markDirty: modName ].
+			^ self ].
+	existing := loaded edits detect: [ :change | change qualifiedName = globalName ] ifNone: [ nil ].
+	"Removing a rebinding of a def the file made shows that def again: the module is back to its file there"
+	(isRemoval and: [ aModule @env1:___hasMethodBackedGlobal___: aSymbol ])
+		ifTrue: [
+			(loaded module segmentNamed: globalName ifAbsent: [ nil ])
+				ifNotNil: [ :segment | registry markEdited: globalName in: modName text: segment fullText ].
+			^ self ].
+	isRemoval
+		ifTrue: [
+			(existing notNil and: [ existing isRemoval ]) ifTrue: [ ^ self ].
+			registry markRemoved: globalName in: modName ]
+		ifFalse: [
+			text := self ___definitionTextOf___: aValue.
+			(existing notNil
+				and: [ existing isRemoval not and: [ self ___text: existing newText sameAs: text ] ])
+				ifTrue: [ ^ self ].
+			registry markEdited: globalName in: modName text: text ]
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___noteImport___: absoluteName fromlist: fromlist [
 	"An import statement just produced absoluteName: note it, its parent
@@ -11492,6 +11593,18 @@ importlib class >> ___sourceRegistryForWrite___ [
 	^ reg
 ]
 
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___sourceRegistryOfApp___: appNameOrNil [
+	"The source registry of app appNameOrNil's namespace -- the default namespace for nil or an empty name -- or nil when there is none"
+
+	| ns |
+	ns := (appNameOrNil isNil or: [ appNameOrNil asString isEmpty ])
+		ifTrue: [ UserGlobals ]
+		ifFalse: [ self ___grailAppNamed___: appNameOrNil asString create: false ].
+	ns isNil ifTrue: [ ^ nil ].
+	^ ns at: #'GrailSourceRegistry' otherwise: nil
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___sourceIsAsBuiltOf___: aName [
 	"Whether aName's source on disk is the source its classes were built from:
@@ -11898,6 +12011,15 @@ importlib class >> ___syncPersistentState___: aModule [
 				current == nil ifFalse: [inner at: nameStr put: current]]].
 	^ aModule
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___text: aString sameAs: anotherString [
+	"Compared as Unicode, so a String and a Unicode string of the same characters are the same text in either comparison mode; nil is the same only as nil"
+
+	(aString isNil or: [ anotherString isNil ])
+		ifTrue: [ ^ aString == anotherString ].
+	^ aString asUnicodeString = anotherString asUnicodeString
 ]
 
 { #category : 'Grail-Class Compilation' }
