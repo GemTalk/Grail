@@ -92,8 +92,13 @@ Super class >> ___isInstanceOrSubtype___: anObject of: aClass [
 		seen := 0.
 		[meta @env0:notNil @env0:and: [seen @env0:< 32]] @env0:whileTrue: [
 			meta == aClass ifTrue: [^ true].
-			(meta @env0:isKindOf: Behavior)
-				@env0:and: [meta @env0:inheritsFrom: aClass]
+			"Parenthesised: without it the two keywords are ONE message,
+			``and:ifTrue:'', which a Boolean does not understand -- so a class
+			whose metaclass is a strict subclass of aClass raised
+			MessageNotUnderstood instead of passing (``super(M, A)'' for A
+			of metaclass N(M))."
+			((meta @env0:isKindOf: Behavior)
+				@env0:and: [meta @env0:inheritsFrom: aClass])
 				@env0:ifTrue: [^ true].
 			meta := [meta ___grailMetaclass___]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
