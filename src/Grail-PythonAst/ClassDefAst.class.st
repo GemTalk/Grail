@@ -412,6 +412,29 @@ ClassDefAst >> ___classBodyCanBindDynamically___ [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyCanUnbindModule___ [
+	"Can this class body leave ``__module__'' unbound -- a ``del __module__'',
+	or ``except E as __module__'', whose cleanup deletes it?  Then the class
+	build ends by putting it back from the globals' ``__name__'', as CPython's
+	type.__new__ does for a namespace without one (#2354;
+	object >> ___classBodyRestoreModule___:).
+
+	Both forms declare a write of the name in the body's scope, which is the
+	cheap test every other class gets; the walk then tells them from an
+	ordinary ``__module__ = ...''.  It may reach into a nested scope, which
+	only costs an unneeded restore."
+
+	body isNil ifTrue: [^ false].
+	(body writes notNil and: [body writes includes: #'__module__']) ifFalse: [^ false].
+	^ body ___anyDescendantSatisfies___: [:n |
+		((n isKindOf: ExceptHandlerAst) and: [n name notNil and: [n name asString = '__module__']])
+			or: [(n isKindOf: NameAst)
+				and: [(n ctx isKindOf: DelAst)
+				and: [n id asString = '__module__']]]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyConditionalNames___ [
 	"Every name bound inside a top-level class-body ``if'' (either branch,
 	recursively) or inside a class-body ``try'' / ``for'' / ``while'' /
@@ -2206,6 +2229,38 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 		assign: (aBuilder leafFor: (self ___manglePrivate___: name) asSymbol)
 		from: call).
 	^ self
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___emitModuleNameValueWith___: e [
+	"The value CPython's class body binds ``__module__'' to before its first
+	statement: the globals' ``__name__''.
+
+	__module__ is the defining module's dotted NAME STRING (CPython
+	semantics), emitted as a compile-time literal via the enclosing
+	ModuleAst.  Never the module instance — see
+	___enclosingModuleName___ for the reachability rationale.
+
+	EXCEPT IN A DOIT, where the literal was always '__main__' and so
+	ignored the globals exec() was handed (GemTalk/Grail#1170).  CPython's
+	class body opens with ``__module__ = __name__'', a run-time read of
+	the globals, so a doit's class reads its ``__name__'' when it runs.
+	Still a string, so the reachability constraint holds.
+
+	And in a module that REBINDS ``__name__'' at top level, which reads it
+	too (___readsRebindableModuleName___)."
+
+	self ___readsModuleNameAtRunTime___ ifTrue: [
+		^ e paren: [
+			e send: #'___doitModuleName___:' env: nil
+				to: [self ___emitBuiltinsInstanceOn___: e]
+				with: {[e var: '___pyGlobals___']}]].
+	self ___readsRebindableModuleName___ ifTrue: [
+		^ e paren: [
+			e send: #'___moduleAttrLoad___:' env: 1 to: [e var: 'self']
+				with: {[e symbol: '__name__']}]].
+	^ e string: self ___enclosingModuleName___
 
 ]
 
@@ -8320,49 +8375,34 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	class (unless the user already declared ``__module__'' in the
 	class body — re._constants's PatternError sets ``__module__ =
 	're''').  Holder-backed, like every class attribute."
-	(classAttrs anySatisfy: [:p | p key == #'__module__']) ifFalse: [
-		self
-			emitCompileMethodOn: self ___stVarName___
-			source: '__module__
+	(classAttrs anySatisfy: [:p | p key == #'__module__'])
+		ifFalse: [
+			self
+				emitCompileMethodOn: self ___stVarName___
+				source: '__module__
 	^ self ___classAttrOwnOrInherited___: #''__module__'''
-			category: 'Grail-Class Attrs'
-			env: 1
-			classSide: true
-			emitter: e.
-		self
-			emitCompileMethodOn: self ___stVarName___
-			source: '__module__: ___1
+				category: 'Grail-Class Attrs'
+				env: 1
+				classSide: true
+				emitter: e.
+			self
+				emitCompileMethodOn: self ___stVarName___
+				source: '__module__: ___1
 	self ___classHolderAttrStore___: #''__module__'' put: ___1.'
-			category: 'Grail-Class Attrs'
-			env: 1
-			classSide: true
-			emitter: e.
-		"__module__ is the defining module's dotted NAME STRING (CPython
-		semantics), emitted as a compile-time literal via the enclosing
-		ModuleAst.  Never the module instance — see
-		___enclosingModuleName___ for the reachability rationale.
-
-		EXCEPT IN A DOIT, where the literal was always '__main__' and so
-		ignored the globals exec() was handed (GemTalk/Grail#1170).  CPython's
-		class body opens with ``__module__ = __name__'', a run-time read of
-		the globals, so a doit's class reads its ``__name__'' when it runs.
-		Still a string, so the reachability constraint holds.
-
-		And in a module that REBINDS ``__name__'' at top level, which reads it
-		too (___readsRebindableModuleName___)."
-		e statement: [e send: #'__module__:' env: nil to: clsVar with: {[
-			self ___readsModuleNameAtRunTime___
-				ifTrue: [e paren: [
-					e send: #'___doitModuleName___:' env: nil
-						to: [self ___emitBuiltinsInstanceOn___: e]
-						with: {[e var: '___pyGlobals___']}]]
-				ifFalse: [
-					self ___readsRebindableModuleName___
-						ifTrue: [e paren: [
-							e send: #'___moduleAttrLoad___:' env: 1 to: [e var: 'self']
-								with: {[e symbol: '__name__']}]]
-						ifFalse: [e string: self ___enclosingModuleName___]]]}].
-	].
+				category: 'Grail-Class Attrs'
+				env: 1
+				classSide: true
+				emitter: e.
+			e statement: [e send: #'__module__:' env: nil to: clsVar with: {[
+				self ___emitModuleNameValueWith___: e]}]]
+		ifTrue: [
+			"A body that rebinds ``__module__'' still starts with CPython's own
+			``__module__ = __name__'', which a read before the rebinding sees
+			(``m0 = __module__; __module__ = m0 + '.sub''', #2346).  Into the
+			holder directly: the body's own accessor pair reads it from there."
+			e statement: [
+				e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
+					with: {[e symbol: '__module__']. [self ___emitModuleNameValueWith___: e]}]].
 
 
 	"``___receiverlessMethods___'' is early for the SAME reason, and it is a
@@ -8955,6 +8995,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 							with: {[e symbol: '__annotate_func__']. [e paren: [
 								e send: #'___classBodyDynamicRead___:' env: 1 to: clsVar
 									with: {[e symbol: '__annotate_func__']}]]}]]].
+		"The body has run.  One that can leave ``__module__'' unbound gets it
+		back from the globals' ``__name__'' when it did, as type.__new__ does
+		(#2354) -- before the metaclass, __init_subclass__ and the decorators
+		see the class."
+		self ___classBodyCanUnbindModule___ ifTrue: [
+			e statement: [
+				e send: #'___classBodyRestoreModule___:' env: 1 to: clsVar
+					with: {[self ___emitModuleNameValueWith___: e]}]].
 	] ensure: [
 		"RESTORE (not hardcode-off) the body-emit flags: a NESTED class
 		emits inside the OUTER class's attr-value section, and clearing
