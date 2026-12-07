@@ -2661,8 +2661,13 @@ CallAst >> ___emitIRDefiningClassReadOn___: aBuilder cellSelector: aCellSelector
 	Elsewhere -- the class body, or a class whose defs are not built through
 	IR -- the class is read by name off the module instance."
 	(CallAst ___irModuleClassCellKeyFor___: aBuilder) ifNotNil: [:key |
+		"The module-scope readers try the class's own cell on the receiver's
+		chain first, then fall back to aCellSelector's reader (Object >>
+		___grailModuleClassCellHit___:)."
 		^ aBuilder
-			send: aCellSelector
+			send: (aCellSelector == #'___classCellForSuper___:'
+				ifTrue: [#'___moduleClassCellForSuper___:']
+				ifFalse: [#'___moduleClassCell___:'])
 			to: aBuilder selfNode
 			with: { aBuilder obj: key }
 			env: 1].

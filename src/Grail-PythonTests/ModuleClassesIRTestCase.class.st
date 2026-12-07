@@ -143,7 +143,7 @@ ModuleClassesIRTestCase >> testClassCellOnTheTextArm [
 	| mod |
 	mod := self ___loadCellIR: false.
 	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''class_body'', ''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''rebound_later'', ''receiver_check'', ''same_name'', ''second_same_name'']'
+		equals: '[''class_body'', ''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''mixin'', ''rebound_later'', ''receiver_check'', ''same_name'', ''second_same_name'']'
 
 ]
 

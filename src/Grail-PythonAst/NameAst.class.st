@@ -1104,7 +1104,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 				"In a method of the class, the cell its class statement stored
 				(#2388), read as a method-local class's ``__class__'' is."
 				aBuilder
-					send: #'___dunderClassCell___:' to: aBuilder selfNode
+					send: #'___moduleDunderClassCell___:' to: aBuilder selfNode
 					with: { aBuilder obj: key }
 					env: 1].
 		CallAst classCellRebindable ifTrue: [
@@ -1146,7 +1146,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 			ifFalse: [
 				CallAst addCapturedClassName: CallAst classBeingCompiled.
 				aBuilder
-					send: #'___dunderClassCell___:' to: aBuilder selfNode
+					send: #'___moduleDunderClassCell___:' to: aBuilder selfNode
 					with: { aBuilder obj: ('___cell_' , CallAst classBeingCompiled asString
 						, '___') asSymbol }
 					env: 1].

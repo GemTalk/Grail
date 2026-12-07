@@ -14,6 +14,8 @@ Every check is CPython 3.14's answer:
     instance too;
   * super() in a classmethod, a property, and a nested def given the
     receiver (explicitly, and as its own first argument);
+  * a mixin's super() and ``__class__'', as the primary base and as a
+    secondary one (reached through the MRO, not the Smalltalk chain);
   * a metaclass's __init__ and a base's __init_subclass__ that call methods of
     the class while it is being built;
   * an Enum and a dataclass (slots=True too, whose __class__ cell CPython
@@ -239,6 +241,41 @@ class LeafSub(Leaf):
 R['super_kinds'] = (LeafSub.make(), LeafSub().p, LeafSub().g())
 
 
+# --- a mixin, as the primary base and as a secondary one ----------------
+class MixA:
+    def hello(self):
+        return 'MixA>' + super().hello()
+
+    def cls(self):
+        return __class__
+
+
+class MixBase:
+    def hello(self):
+        return 'MixBase'
+
+
+class MixMain(MixBase):
+    def hello(self):
+        return 'MixMain>' + super().hello()
+
+
+class Plain:
+    pass
+
+
+class MixFirst(MixA, MixMain):
+    pass
+
+
+class MixSecond(Plain, MixA, MixBase):
+    pass
+
+
+R['mixin'] = (MixFirst().hello(), MixFirst().cls() is MixA, MixSecond().hello(),
+              MixSecond().cls() is MixA, attempt(lambda: MixA.hello(Plain())))
+
+
 # --- methods called while the class is being built -------------------------
 BUILD = []
 
@@ -437,6 +474,9 @@ EXPECTED = {
     'dunder_class': (True, True, True, True, True, True, True, True),
     'super_kinds': (('Leaf', 'Root', 'LeafSub'), 'Leaf.p>Root.p',
                     ('Leaf.g', 'Root.g', 'Root.g')),
+    'mixin': ('MixA>MixMain>MixBase', True, 'MixA>MixBase', True,
+              ('TypeError', 'super(type, obj): obj (instance of Plain) is not an instance '
+                            'or subtype of type (MixA).')),
     'during_build': [('meta', 'Built>Greeter', True),
                      ('init_subclass', 'Registered>Registry', True)],
     'enum': ('Colour:Colour.RED', True),

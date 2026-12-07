@@ -11116,6 +11116,20 @@ Object >> ___grailHeaderBases___ [
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailHoldsOwnModuleClassCell___: aClass key: aSym [
+	"Whether aClass holds ITSELF under the module-scope class cell key aSym
+	(Object class >> ___grailStoreClassCell___:).  See
+	___grailModuleClassCellHit___:."
+
+	| holder |
+	(aClass ___respondsTo___: #___dynInstVars___) ifFalse: [^ false].
+	holder := aClass @env0:perform: #___dynInstVars___ env: 1.
+	holder == nil ifTrue: [^ false].
+	^ (holder @env0:dynamicInstVarAt: aSym) == aClass
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailInBodyOrder___: aDict names: order headerFirst: headerFirst [
 	"aDict, a class's __dict__ snapshot, re-keyed in CPython's order, given the
 	namespace's names in order:
@@ -12079,6 +12093,54 @@ Object >> ___grailMetaGetattribute___: aSym [
 	active @env0:addLast: pair.
 	^ [Array @env0:with: (self @env0:with: aSym @env0:asString performMethod: m)]
 		@env0:ensure: [active @env0:removeIdentical: pair ifAbsent: [nil]]
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailModuleClassCellHit___: aSym [
+	"The class whose own ``__class__'' cell is aSym, found on the receiver's
+	class chain, or nil.  The fast path of the module-scope class cell readers
+	(___moduleClassCell___:, ___moduleClassCellForSuper___:,
+	___moduleDunderClassCell___:), which fall back to the general readers on
+	nil.
+
+	A module-scope class's cell holds the class ITSELF, under a key that names
+	its class statement (ClassDefAst >> ___moduleClassCellKey___), stored when
+	the class is built (Object class >> ___grailStoreClassCell___:).  So a hit
+	is exactly a class on the chain that holds itself under the key, and the
+	general walk's rules do not apply to it: no Python method is named
+	``___cell_...@...___'' (___methodDefinedFrom___:upTo:name:), and a build's
+	store is definitional, never a session-overlay value.  Those rules made
+	every hit cost a few microseconds PER CLASS between the receiver's class
+	and the defining one, twice for super() -- measured +63% on a super()
+	call three subclasses down.
+
+	A SECONDARY base is not on the Smalltalk chain: a multiple-inheritance
+	class is one class whose superclass is its primary base, with the other
+	bases' methods recompiled onto it (importlib ___mergeSecondaryBases___).
+	So a miss on the chain searches the C3 MRO for the same thing, as
+	___classCell___: does -- but once, where the general readers walked the
+	chain three times and the MRO once before the receiver check.
+
+	A hit also settles super()'s receiver check: the class is on the
+	receiver's MRO, so the receiver is an instance (or, a class, a subclass)
+	of it.  What is on neither -- a metaclass's cell read from a class, a def
+	copied onto another class -- is nil here, and the general reader recovers
+	it as it always did."
+
+	| start walker holder chain |
+	start := (self @env0:isKindOf: Behavior)
+		ifTrue: [self]
+		ifFalse: [self @env0:class].
+	walker := start.
+	[walker == nil] whileFalse: [
+		(self ___grailHoldsOwnModuleClassCell___: walker key: aSym) ifTrue: [^ walker].
+		walker := walker @env0:superClass].
+	chain := [importlib @env0:___methodLookupChainFor___: start]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	chain == nil ifTrue: [^ nil].
+	^ chain @env0:detect: [:c | self ___grailHoldsOwnModuleClassCell___: c key: aSym]
+		ifNone: [nil]
 
 ]
 
@@ -14838,6 +14900,43 @@ Object >> ___methodDefinedFrom___: startClass upTo: attrClass name: aSym [
 		(self ___definesPythonMethod___: walker name: aSym) ifTrue: [^ true].
 		walker := walker @env0:superClass].
 	^ false
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleClassCell___: aSym [
+	"___classCell___: for a MODULE-SCOPE class's own cell: the fast hit
+	(___grailModuleClassCellHit___:), else the general reader."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___classCell___: aSym
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleClassCellForSuper___: aSym [
+	"___classCellForSuper___: for a MODULE-SCOPE class's own cell: the fast
+	hit (___grailModuleClassCellHit___:, which needs no receiver check), else
+	the general reader, whose miss path checks the receiver (#2176)."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___classCellForSuper___: aSym
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleDunderClassCell___: aSym [
+	"___dunderClassCell___: for a MODULE-SCOPE class's own cell: the fast hit
+	(___grailModuleClassCellHit___:), else the general reader."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___dunderClassCell___: aSym
 
 ]
 

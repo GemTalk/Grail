@@ -1312,7 +1312,7 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	class (CallAst class >> ___irModuleClassCellKeyFor___:, #2388)."
 	(CallAst ___irModuleClassCellKeyFor___: aBuilder) ifNotNil: [:key |
 		^ aBuilder
-			send: #'___classCell___:'
+			send: #'___moduleClassCell___:'
 			to: aBuilder selfNode
 			with: { aBuilder obj: key }
 			env: 1].
