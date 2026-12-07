@@ -31,6 +31,19 @@ ModuleClassesIRTestCase >> ___disagreementsIn___: aModule [
 ]
 
 { #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___loadCellIR: irBoolean [
+	"The ``__class__'' cell fixture, fresh, with the IR arm forced on or off."
+
+	self ___reset___.
+	importlib ___irCodegenForce___: irBoolean.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_class_cell_ir.py'
+		name: 'module_class_cell_ir'
+
+]
+
+{ #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___loadFramesIR: irBoolean [
 	"The frames driver and its body, fresh, with the IR arm forced on or off."
 
@@ -59,7 +72,7 @@ ModuleClassesIRTestCase >> ___loadIR: irBoolean [
 { #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___reset___ [
 	#('module_classes_ir' 'module_classes_ir_body' 'module_class_frames_ir'
-	  'module_class_frames_ir_body' 'module_class_frames_ir_raise') do: [:n |
+	  'module_class_frames_ir_body' 'module_class_frames_ir_raise' 'module_class_cell_ir') do: [:n |
 		(importlib @env1:modules) removeKey: n asSymbol ifAbsent: [].
 		self ___forgetCanonicalModule___: n]
 
@@ -93,6 +106,44 @@ ModuleClassesIRTestCase >> testAgreesWithCPythonThroughIR [
 	mod := self ___loadIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testClassCellAgreesWithCPythonThroughIR [
+	"P4.4d: a module-level class's methods read the class its statement built
+	out of the ``__class__'' cell stored on it, not the module's name for it
+	(#2388) -- ``class B(B)'', a decorator returning a wrapper or a subclass,
+	the name rebound, a second class of the name, a class in an ``if'' and in
+	a loop -- and zero-argument super() checks its receiver (#2176).  Strict,
+	so an IR build that fails raises."
+
+	| mod |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	mod := self ___loadCellIR: true.
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	"The fixture's KNOWN: a @dataclass(slots=True) class's new copies of its
+	methods, and the second class a loop builds from one statement."
+	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
+		equals: '[''dataclass_slots'', ''in_loop'']'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testClassCellOnTheTextArm [
+	"The text arm still reads a module-level class's ``__class__'' and its
+	zero-argument super()'s class by NAME off the module (decision D3 of the
+	P4.4 design): every check in which that name no longer holds the class
+	disagrees there (``during_build'' too: a metaclass or __init_subclass__
+	calls the method before the name is bound), and so does the receiver
+	check, which that read cannot make.  The rest agree."
+
+	| mod |
+	mod := self ___loadCellIR: false.
+	self assert: (self ___disagreementsIn___: mod)
+		equals: '[''class_body'', ''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''rebound_later'', ''receiver_check'', ''same_name'', ''second_same_name'']'
 
 ]
 
