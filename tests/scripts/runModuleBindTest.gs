@@ -101,6 +101,13 @@ conflicting at commit."
 ((UserGlobals at: #'GrailCanonicalClassSet' ifAbsent: [nil]) isKindOf: RcIdentityBag)
   ifFalse: [^ self error: 'setup: canonical class set is not reduced-conflict'].
 
+"#2362: the body's ``del'' of its own def left the marker in the fresh module."
+((mod @env1:call_deleted_by_body) = 'NameError')
+  ifFalse: [^ self error: 'setup: a body-deleted def still answered a bare call cold: ' ,
+    (mod @env1:call_deleted_by_body) printString].
+((mod dynamicInstVarAt: #'deleted_by_body') class == GrailUnboundDef)
+  ifFalse: [^ self error: 'setup: no marker in the body-deleted def''s slot'].
+
 "Post-import module-state mutation: the bind-vs-re-run discriminator."
 (mod @env1:events) @env1:append: 'A'.
 
@@ -215,6 +222,16 @@ check := [:label :bool | bool ifTrue: [results add: label] ifFalse: [failures ad
   check value: 'decorator registry has exactly one entry'
     value: (((mod @env1:REGISTRY) @env1:__len__) = 1).
 
+  "#2362: the deploy's body run deleted a def in a module built fresh, so the
+  marker committed with the module: a bare call in a BINDING session raises
+  NameError, as CPython's does, and the name is gone for reads."
+  check value: 'DELETED DEF: the committed marker holds in a binding session'
+    value: ((mod dynamicInstVarAt: #'deleted_by_body') class == GrailUnboundDef).
+  check value: 'DELETED DEF: a bare call of the body-deleted def raises NameError'
+    value: ((mod @env1:call_deleted_by_body) = 'NameError').
+  check value: 'DELETED DEF: and it is no attribute of the module'
+    value: ((mod @env1:___bindsGlobal___: #'deleted_by_body') not).
+
   "par.4.3: the MI bases/MRO record and the direct-subclass links are the two
   things ONLY the class build writes, so before they were restored from the
   committed side a warm-bound MI class reported just its Smalltalk superclass
@@ -258,6 +275,16 @@ check := [:label :bool | bool ifTrue: [results add: label] ifFalse: [failures ad
     value: (((widgetCls @env1:value: { } value: nil) @env1:describe) = 'unnamed:0').
   check value: 'reload: __session_init__ re-ran after the body (init_count = 0 + 1)'
     value: ((mod @env1:init_count) = 1).
+  "#2362: a reload re-runs the body over the COMMITTED instance, where a
+  delete stores no marker (module >> ___mayMarkDeletedDef___): the name is
+  tombstoned for this session, and a bare call reaches the method -- the
+  divergence kept for committed modules."
+  check value: 'reload: the body-deleted def is still gone for reads'
+    value: ((mod @env1:___bindsGlobal___: #'deleted_by_body') not).
+  check value: 'reload: no marker is stored over the committed instance'
+    value: ((mod dynamicInstVarAt: #'deleted_by_body') isNil).
+  check value: 'reload: a bare call reaches the method there (the committed-module divergence)'
+    value: ((mod @env1:call_deleted_by_body) = 'deleted_by_body').
 
   "par.10.5 guard: del sys.modules + re-import of a DEPLOYED module raises
   with instructions instead of silently binding stale-looking state."
