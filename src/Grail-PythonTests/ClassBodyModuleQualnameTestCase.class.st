@@ -49,9 +49,10 @@ ClassBodyModuleQualnameTestCase >> ___helpersOf___: aClass [
 ClassBodyModuleQualnameTestCase >> ___keys___ [
 
 	^ #('comprehension_l' 'comprehension_m' 'decorator_l' 'del_except_as_l' 'del_except_as_m'
-		'del_l' 'del_m' 'del_qualname_l' 'del_qualname_m' 'del_read_l' 'del_rebind_l'
-		'del_try_l' 'del_twice_l' 'dir_l' 'dir_m' 'exec_l' 'firstlineno_m' 'global_shadow'
-		'in_body_if_m' 'in_if_l' 'in_if_m' 'in_try_m' 'lambda_default_l' 'lambda_default_m'
+		'del_for_m' 'del_if_m' 'del_l' 'del_m' 'del_qualname_l' 'del_qualname_m' 'del_read_l'
+		'del_rebind_l' 'del_try_l' 'del_twice_l' 'dir_l' 'dir_m' 'exec_l' 'firstlineno_m'
+		'global_shadow' 'in_body_if_m' 'in_for_m' 'in_if_l' 'in_if_m' 'in_try_m'
+		'lambda_default_l' 'lambda_default_m'
 		'locals_l' 'locals_m' 'meta_ns_l' 'method_m' 'nested_l' 'nested_m' 'prepare_l'
 		'prepare_m' 'read_l' 'read_m' 'rebind_l' 'rebind_m')
 
@@ -104,7 +105,13 @@ ClassBodyModuleQualnameTestCase >> testTheFixtureAgreesWithCPython [
 			, helpers keys asArray printString.
 	helpers keysAndValuesDo: [:sel :meth |
 		self assert: (BaseException ___isIRPythonMethod___: meth)
-			description: sel , ' was compiled from text']
+			description: sel , ' was compiled from text'].
+	"The classes in a module-level if, try and for are built by IR class
+	helpers of their own too (P4.4c), so their body reads go through IR."
+	helpers := helpers keys asArray collect: [:sel |
+		BaseException ___classBodyHelperClassNameFor___: sel].
+	#('InIfM' 'InTryM' 'InForM' 'DelForM' 'DelIfM') do: [:n |
+		self assert: (helpers includes: n) description: n , ' has no IR class helper']
 
 ]
 

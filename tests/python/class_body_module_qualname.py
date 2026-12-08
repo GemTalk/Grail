@@ -16,8 +16,11 @@ is checked for a module-level class (``_m``) and a method-local one (``_l``)
 where both apply.
 
 * ``read``: both names read in the body; the class's attributes after.
-* ``nested`` / ``in_if`` / ``in_try``: a class in a class, and classes
-  defined under an ``if`` and a ``try`` at the same level.
+* ``nested`` / ``in_if`` / ``in_try`` / ``in_for``: a class in a class, and
+  classes defined under an ``if``, a ``try`` and a ``for`` at the same level
+  (at module level, built through IR's module-class helper since P4.4c);
+  ``del_for_m`` and ``del_if_m`` unbind ``__module__`` in such a class, and
+  every iteration of the loop gets it back.
 * ``rebind``: the body rebinds each name, reads it back, and the class keeps
   the rebound ``__module__`` and ``__qualname__``.
 * ``del_*``: the body deletes a name and reads it again (NameError, the
@@ -135,6 +138,39 @@ except Exception as exc:
     InTryM = exc
 
 record('in_try_m', lambda: (InTryM.q, InTryM.m))
+
+_in_for = []
+for _i in range(2):
+    class InForM:
+        q = __qualname__
+        m = __module__
+        f = __firstlineno__
+        n = _i
+    _in_for.append((InForM.q, InForM.m, InForM.f == InForM.__firstlineno__, InForM.n))
+
+record('in_for_m', lambda: _in_for)
+
+_del_for = []
+for _i in range(2):
+    class DelForM:
+        del __module__
+        try:
+            m = __module__
+        except NameError as exc:
+            m = str(exc)
+    _del_for.append((DelForM.m, attrs(DelForM), '__module__' in vars(DelForM)))
+
+record('del_for_m', lambda: _del_for)
+
+if True:
+    class DelIfM:
+        try:
+            raise KeyError
+        except KeyError as __module__:
+            pass
+        q = __qualname__
+
+record('del_if_m', lambda: (attrs(DelIfM), DelIfM.q, '__module__' in vars(DelIfM)))
 
 
 def in_if_l(flag=True):
@@ -521,6 +557,9 @@ EXPECTED = {
     'decorator_l': ['deco_l.<locals>.D', '<mod>'],
     'del_except_as_l': (('<mod>', 'del_except_as_l.<locals>.DelExcept', 'DelExcept'), True),
     'del_except_as_m': ('<mod>', 'DelExceptM', 'DelExceptM'),
+    'del_for_m': [("name '__module__' is not defined", ('<mod>', 'DelForM', 'DelForM'), True),
+                  ("name '__module__' is not defined", ('<mod>', 'DelForM', 'DelForM'), True)],
+    'del_if_m': (('<mod>', 'DelIfM', 'DelIfM'), 'DelIfM', True),
     'del_l': (('<mod>', 'del_l.<locals>.DelL', 'DelL'), True),
     'del_m': (('<mod>', 'DelM', 'DelM'), True),
     'del_qualname_l': ("name '__qualname__' is not defined", ('<mod>', 'DelQ', 'DelQ')),
@@ -535,6 +574,7 @@ EXPECTED = {
     'firstlineno_m': True,
     'global_shadow': ('global_shadow.<locals>.Shadow', 'module-global', ('<mod>', 'Shadow', 'Shadow')),
     'in_body_if_m': ('InBodyIfM', '<mod>'),
+    'in_for_m': [('InForM', '<mod>', True, 0), ('InForM', '<mod>', True, 1)],
     'in_if_l': ('in_if_l.<locals>.InIfL', '<mod>', 'in_if_l.<locals>.InTryL', '<mod>'),
     'in_if_m': ('InIfM', '<mod>'),
     'in_try_m': ('InTryM', '<mod>'),
