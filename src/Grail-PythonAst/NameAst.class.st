@@ -668,6 +668,15 @@ NameAst >> ___emitClassBodyValueWith___: e [
 	"``__debug__'' folds at optimize >= 1."
 	((id asString = '__debug__') and: [self ___grailOptimizeLevel___ >= 1])
 		ifTrue: [^ e var: 'false'].
+	"A name the class body declared ``global'' is an explicit global of the
+	scope and reads the globals only (Python/symtable.c:743-746), past a
+	same-named local of the enclosing function, which the branches below
+	would read: ``def f(): x = 1; class C: global x; y = x'' gave C.y the
+	local 1 (#2353).  The annotation-scope read already knew it
+	(___emitAnnotationScopeClassReadOn___:on:)."
+	(self ___classBodyScope___ notNil
+		and: [(self ___classBodyScope___ body globalNames ifNil: [#()]) includes: id asSymbol])
+			ifTrue: [^ self ___emitModuleInstanceLoadOf___: id with: e].
 	"The enclosing method's own receiver parameter."
 	((CallAst isSelfReference: id)
 		and: [(self ___namesNoReceiver___: id) not
