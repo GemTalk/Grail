@@ -1308,6 +1308,14 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	module instance; a METHOD-LOCAL class comes out of the closure cell keyed
 	``___cell_<ClassName>___'', which only the defining class carries."
 
+	"A module-scope class's method: the cell its class statement stored on the
+	class (CallAst class >> ___irModuleClassCellKeyFor___:, #2388)."
+	(CallAst ___irModuleClassCellKeyFor___: aBuilder) ifNotNil: [:key |
+		^ aBuilder
+			send: #'___moduleClassCell___:'
+			to: aBuilder selfNode
+			with: { aBuilder obj: key }
+			env: 1].
 	CallAst classDefIsModuleScope == false ifFalse: [
 		^ aBuilder
 			send: CallAst classBeingCompiled asSymbol

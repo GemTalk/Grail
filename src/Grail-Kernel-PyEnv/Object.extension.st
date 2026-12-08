@@ -5079,6 +5079,28 @@ Object class >> ___grailSnapshotNamespace___: ns [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailStoreClassCell___: aSym [
+	"Store the ``__class__'' cell of a MODULE-SCOPE class whose methods read it
+	(ClassDefAst >> ___moduleClassCellKey___, #2388): the class itself, under
+	aSym, where the class's methods find it through their receiver's class
+	chain (___classCellForSuper___:, ___dunderClassCell___:).
+
+	The class itself and not a ``[C]'' block, as a method-local class's cell
+	is: a canonical class's holder is committed, and a block would commit its
+	home context.  Object >> value answers the receiver, so the readers'
+	``value'' of the cell is the class.
+
+	Written only when the class does not hold it already, so rebuilding a
+	reused canonical class (a reload, an abort and re-import) rewrites nothing
+	of it."
+
+	(self ___dynamicClassAttr___: aSym) == self ifTrue: [^ self].
+	self ___pyAttrStore___: aSym put: self.
+	^ self
+
+]
+
 { #category : 'Grail-Instantiation' }
 Object class >> ___grailTakesNoArgumentsError___ [
 	"CPython's ``C() takes no arguments'', named by the class's __name__."
@@ -8508,9 +8530,14 @@ Object >> ___classCell___: aSym [
 	stack instead; see ___grailClassCellFromFrames___:, including why this is
 	affordable only on the miss."
 	v == nil ifTrue: [v := self ___grailClassCellFromFrames___: aSym].
-	v == nil ifTrue: [
-		NameError @env0:___signalUnboundFree___:
-			(aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3)].
+	"A module-scope class's cell names its module: see
+	___grailClassCellFromModule___:."
+	v == nil ifTrue: [v := self ___grailClassCellFromModule___: aSym].
+	v == nil ifTrue: [ | free |
+		free := aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3.
+		"A module-scope class's own cell (``<Name>@<module>@<offset>'')."
+		(free @env0:indexOf: $@) @env0:> 0 ifTrue: [free := '__class__'].
+		NameError @env0:___signalUnboundFree___: free].
 	^ v
 
 ]
@@ -10462,6 +10489,11 @@ Object >> ___grailClassCellFromFrames___: aSym [
 		and: [(want @env0:copyFrom: 1 to: 8) @env0:= '___cell_'])
 		ifFalse: [^ nil].
 	want := want @env0:copyFrom: 9 to: want @env0:size - 3.
+	"A module-scope class's cell is keyed by its statement as well
+	(``___cell_<Name>@<module>@<offset>___'', ClassDefAst >>
+	___moduleClassCellKey___); the name stops at the first ``@''."
+	(want @env0:indexOf: $@) @env0:> 0 ifTrue: [
+		want := want @env0:copyFrom: 1 to: (want @env0:indexOf: $@) @env0:- 1].
 	"@env0: -- ___ensureStackCapture___ is compiled in env 0 (BaseException.gs
 	files it under ``set compile_env: 0''), so an env-1 send is a
 	MessageNotUnderstood on Metaclass3."
@@ -10504,6 +10536,51 @@ Object >> ___grailClassCellFromFrames___: aSym [
 					v == nil ifFalse: [^ v]]]].
 		i := i @env0:+ 3].
 	^ nil
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailClassCellFromModule___: aSym [
+	"The class a MODULE-SCOPE class's own cell names, found through its module,
+	or nil.  The last recovery before ___classCell___: raises.
+
+	A module-scope class's cell key names its class statement
+	(``___cell_<Name>@<module>@<offset>___'', ClassDefAst >>
+	___moduleClassCellKey___), so it says where to look even when nothing on
+	the receiver's chain or the stack carries it: a def copied onto an
+	unrelated class (``Stranger.f = C.f'', importlib ___irRegenerate___:onto:)
+	runs compiled IN that class, on an instance of it, and both ordinary
+	recoveries see only Stranger.  CPython's cell is closed over by the
+	function, so it answers C there, and super() then raises TypeError on its
+	receiver check.  Reading ``<module>.<Name>'' gives the same answer, as
+	long as the name still holds the class.
+
+	ACCEPTED ONLY when that class carries this very cell holding itself: a
+	module name is not an identity, and a name rebound since (``C = 42'', a
+	second class statement of the same name) must not answer.  Then the
+	caller raises NameError, as before this recovery existed."
+
+	| want at name modName mod cls |
+	want := aSym @env0:asString.
+	(want @env0:size @env0:> 11
+		and: [(want @env0:copyFrom: 1 to: 8) @env0:= '___cell_'])
+		ifFalse: [^ nil].
+	want := want @env0:copyFrom: 9 to: want @env0:size - 3.
+	at := want @env0:indexOf: $@.
+	at @env0:= 0 ifTrue: [^ nil].
+	name := want @env0:copyFrom: 1 to: at @env0:- 1.
+	want := want @env0:copyFrom: at @env0:+ 1 to: want @env0:size.
+	at := want @env0:indexOf: $@.
+	at @env0:= 0 ifTrue: [^ nil].
+	modName := want @env0:copyFrom: 1 to: at @env0:- 1.
+	mod := [(importlib @env1:modules) @env0:at: modName @env0:asSymbol otherwise: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	mod == nil ifTrue: [^ nil].
+	cls := [mod @env1:___pyAttrLoad___: name @env0:asSymbol]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	(cls ___dynamicClassAttr___: aSym) == cls ifFalse: [^ nil].
+	^ cls
 
 ]
 
@@ -11035,6 +11112,20 @@ Object >> ___grailHeaderBases___ [
 	tbl @env0:removeKey: self ifAbsent: [nil].
 	arr @env0:isEmpty ifFalse: [^ nil].
 	^ tuple @env0:withAll: arr
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailHoldsOwnModuleClassCell___: aClass key: aSym [
+	"Whether aClass holds ITSELF under the module-scope class cell key aSym
+	(Object class >> ___grailStoreClassCell___:).  See
+	___grailModuleClassCellHit___:."
+
+	| holder |
+	(aClass ___respondsTo___: #___dynInstVars___) ifFalse: [^ false].
+	holder := aClass @env0:perform: #___dynInstVars___ env: 1.
+	holder == nil ifTrue: [^ false].
+	^ (holder @env0:dynamicInstVarAt: aSym) == aClass
 
 ]
 
@@ -12002,6 +12093,54 @@ Object >> ___grailMetaGetattribute___: aSym [
 	active @env0:addLast: pair.
 	^ [Array @env0:with: (self @env0:with: aSym @env0:asString performMethod: m)]
 		@env0:ensure: [active @env0:removeIdentical: pair ifAbsent: [nil]]
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailModuleClassCellHit___: aSym [
+	"The class whose own ``__class__'' cell is aSym, found on the receiver's
+	class chain, or nil.  The fast path of the module-scope class cell readers
+	(___moduleClassCell___:, ___moduleClassCellForSuper___:,
+	___moduleDunderClassCell___:), which fall back to the general readers on
+	nil.
+
+	A module-scope class's cell holds the class ITSELF, under a key that names
+	its class statement (ClassDefAst >> ___moduleClassCellKey___), stored when
+	the class is built (Object class >> ___grailStoreClassCell___:).  So a hit
+	is exactly a class on the chain that holds itself under the key, and the
+	general walk's rules do not apply to it: no Python method is named
+	``___cell_...@...___'' (___methodDefinedFrom___:upTo:name:), and a build's
+	store is definitional, never a session-overlay value.  Those rules made
+	every hit cost a few microseconds PER CLASS between the receiver's class
+	and the defining one, twice for super() -- measured +63% on a super()
+	call three subclasses down.
+
+	A SECONDARY base is not on the Smalltalk chain: a multiple-inheritance
+	class is one class whose superclass is its primary base, with the other
+	bases' methods recompiled onto it (importlib ___mergeSecondaryBases___).
+	So a miss on the chain searches the C3 MRO for the same thing, as
+	___classCell___: does -- but once, where the general readers walked the
+	chain three times and the MRO once before the receiver check.
+
+	A hit also settles super()'s receiver check: the class is on the
+	receiver's MRO, so the receiver is an instance (or, a class, a subclass)
+	of it.  What is on neither -- a metaclass's cell read from a class, a def
+	copied onto another class -- is nil here, and the general reader recovers
+	it as it always did."
+
+	| start walker holder chain |
+	start := (self @env0:isKindOf: Behavior)
+		ifTrue: [self]
+		ifFalse: [self @env0:class].
+	walker := start.
+	[walker == nil] whileFalse: [
+		(self ___grailHoldsOwnModuleClassCell___: walker key: aSym) ifTrue: [^ walker].
+		walker := walker @env0:superClass].
+	chain := [importlib @env0:___methodLookupChainFor___: start]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	chain == nil ifTrue: [^ nil].
+	^ chain @env0:detect: [:c | self ___grailHoldsOwnModuleClassCell___: c key: aSym]
+		ifNone: [nil]
 
 ]
 
@@ -14761,6 +14900,43 @@ Object >> ___methodDefinedFrom___: startClass upTo: attrClass name: aSym [
 		(self ___definesPythonMethod___: walker name: aSym) ifTrue: [^ true].
 		walker := walker @env0:superClass].
 	^ false
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleClassCell___: aSym [
+	"___classCell___: for a MODULE-SCOPE class's own cell: the fast hit
+	(___grailModuleClassCellHit___:), else the general reader."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___classCell___: aSym
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleClassCellForSuper___: aSym [
+	"___classCellForSuper___: for a MODULE-SCOPE class's own cell: the fast
+	hit (___grailModuleClassCellHit___:, which needs no receiver check), else
+	the general reader, whose miss path checks the receiver (#2176)."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___classCellForSuper___: aSym
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleDunderClassCell___: aSym [
+	"___dunderClassCell___: for a MODULE-SCOPE class's own cell: the fast hit
+	(___grailModuleClassCellHit___:), else the general reader."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___dunderClassCell___: aSym
 
 ]
 
