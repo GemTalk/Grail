@@ -82,8 +82,17 @@ ExceptHandlerAst >> name: newValue [
 ExceptHandlerAst >> setParent: aNode [
 
 	super setParent: aNode.
+	"Not for a name the enclosing function declares ``nonlocal'': the handler
+	binds the ENCLOSING scope's variable, so a temp of this scope would shadow
+	it.  The parser already leaves such a name out of the scope's variables
+	(popScope); declaring it here put it back, and ``nonlocal x; ... except E
+	as x'' then bound and unbound a temp nobody else reads, leaving the
+	enclosing x as it was where CPython unbinds it.  In a method of a
+	function-local class the IR arm also read the stray temp instead of the
+	class's cell (#2332)."
 	name ifNotNil: [
-		self declareVariable: name.
+		(self ___nearestEnclosingFunctionDeclaresNonlocal___: name asSymbol)
+			ifFalse: [self declareVariable: name]
 	].
 
 ]

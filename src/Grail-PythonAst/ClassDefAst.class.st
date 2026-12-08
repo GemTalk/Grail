@@ -1747,7 +1747,7 @@ ClassDefAst >> ___emitIRCallerClassCellsOn___: aBuilder class: clsLeaf carried: 
 ]
 
 { #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried: carried cells: aPair toModule: toModule on: aBuilder [
+ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried: carried cells: aPair toModule: toModule toCell: toCell on: aBuilder [
 	"The rest of a DECORATED method-local class statement, after the helper
 	send aCall: the decorators applied HERE, in the enclosing frame, bottom-up,
 	each at its own line; then the closure cells' post-decorator emit; then the
@@ -1816,9 +1816,16 @@ ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried:
 				with: { aBuilder obj: name asSymbol. aBuilder var: clsLeaf }
 				env: 0)]
 		ifFalse: [
-			aBuilder add: (aBuilder
-				assign: (aBuilder leafFor: (self ___manglePrivate___: name) asSymbol)
-				from: (aBuilder var: clsLeaf))].
+			toCell
+				ifTrue: [
+					"A ``nonlocal'' name past a method-local class (#2332)."
+					aBuilder add: (self
+						___emitIRClassCellStoreOf___: (self ___manglePrivate___: name) asSymbol
+						from: (aBuilder var: clsLeaf) on: aBuilder)]
+				ifFalse: [
+					aBuilder add: (aBuilder
+						assign: (aBuilder leafFor: (self ___manglePrivate___: name) asSymbol)
+						from: (aBuilder var: clsLeaf))]].
 	^ self
 
 ]
@@ -2116,7 +2123,7 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	(___irMethodLocalClassReason___:), so the def is compiled from text,
 	class and all, as on the text arm."
 
-	| sel src carried args routesToModule helperReason preNodes preValues decoValues call |
+	| sel src carried args routesToModule routesToCell helperReason preNodes preValues decoValues call |
 	"A class a class-body loop, ``try'' or ``with'' binds (plan P3.7): built as
 	the class-body ``if'' builds one, and stored on the class."
 	self ___inClassBodyRuntimeScope___
@@ -2136,6 +2143,11 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	assigned a temp while every read of the name went to the module instance
 	-- NameError under the flag, correct on text."
 	routesToModule := self ___nameStoreRoutesToModule___: (self ___manglePrivate___: name) asSymbol.
+	"``nonlocal C; class C: ...'' in a method of a function-local class binds
+	the function's C through the class's setter cell (#2332).  Asked here for
+	the same reason; the module route wins."
+	routesToCell := routesToModule not
+		and: [self ___nameStoreRoutesToClassCell___: (self ___manglePrivate___: name) asSymbol].
 	carried := self ___irCarriedCaptureNames___: (aBuilder localNameSet).
 	"Eligibility refused every class the IR helper cannot build
 	(___irMethodLocalClassReason___:), so a reason HERE means the two drifted
@@ -2202,7 +2214,7 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	decoValues isEmpty ifFalse: [
 		^ self ___emitIRCallerDecorationOf___: call values: decoValues
 			carried: carried cells: src classBuildEmitter callerCellNames
-			toModule: routesToModule on: aBuilder].
+			toModule: routesToModule toCell: routesToCell on: aBuilder].
 	"``global C; class C: ...'' binds the MODULE's C, not a temp of the
 	enclosing scope -- the same rule and the same store the assignment, the
 	for-target and the import alias all route through.  Only the binding
@@ -2221,6 +2233,11 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 			path emits no outer store here either; this is the same shape."
 			aBuilder add: call.
 			^ self].
+	routesToCell ifTrue: [
+		aBuilder add: (self
+			___emitIRClassCellStoreOf___: (self ___manglePrivate___: name) asSymbol
+			from: call on: aBuilder).
+		^ self].
 	aBuilder add: (aBuilder
 		assign: (aBuilder leafFor: (self ___manglePrivate___: name) asSymbol)
 		from: call).
@@ -4112,8 +4129,11 @@ ClassDefAst >> ___irMethodLocalClassReason___: localNames [
 	``global C'' said so, which is what makes ``localNames includes:'' false
 	here.  The nested-def cut met the identical guard one level over and
 	answered it the same way (nestedDef:nameNotLocal)."
+	"...nor when it binds the enclosing function's name past a method-local
+	class, through the class's setter cell (#2332)."
 	((localNames includes: bound)
-		or: [self ___nameStoreRoutesToModule___: bound asSymbol])
+		or: [(self ___nameStoreRoutesToModule___: bound asSymbol)
+		or: [self ___nameStoreRoutesToClassCell___: bound asSymbol]])
 			ifFalse: [^ #'classDef:nameNotLocal'].
 	^ nil
 
@@ -6916,7 +6936,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCellRebindable
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
-	  clsVar superclass entryDepth callerDecorates bindsModuleHere callerGuards |
+	  clsVar superclass entryDepth callerDecorates bindsModuleHere bindsCellHere callerGuards |
 	clsVar := [e var: self ___stVarName___].
 	entryDepth := e depth.
 	"Built as an IR helper whose CALLER applies the class decorators (#2387,
@@ -6934,6 +6954,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	callerGuards := e leavesModuleStatementToCaller.
 	bindsModuleHere := self ___bindsClassNameToModule___
 		and: [callerDecorates not and: [callerGuards not]].
+	"``nonlocal C; class C: ...'' in a method of a function-local class, or in
+	a def nested in one: the function's C, through the class's setter cell
+	(#2332) -- a bare ``C := ...'' named an undeclared temp.  Asked before this
+	class becomes classBeingCompiled, and registered on the ENCLOSING class,
+	whose setter it is.  The text arm only: the IR helper binds its own temp
+	and answers it, and its caller makes the store (___emitIRStatementOn___:)."
+	bindsCellHere := bindsModuleHere not
+		and: [(e isKindOf: ClassBuildTextEmitter)
+		and: [self ___nameStoreRoutesToClassCell___: (self ___manglePrivate___: name) asSymbol]].
+	bindsCellHere ifTrue: [
+		CallAst addCapturedWriteName: (self ___manglePrivate___: name) asSymbol].
 	"Every class-body statement is emitted as text, wherever the class is:
 	inline in a module body or doit, inside a method's text, or under a
 	method-local class's IR helper."
@@ -9889,7 +9920,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 				"The class is complete: bind the enclosing def's local, and only
 				now, so a body, metaclass or decorator that raised left it as it
 				was."
-				e statementWithoutNewline: [e assign: self ___stBindName___ from: clsVar].
+				bindsCellHere
+					ifTrue: [
+						e statementWithoutNewline: [
+							e send: #'value:' env: nil
+								to: [e paren: [
+									e send: #'___classCellSetter___:' env: 1 to: [e var: 'self']
+										with: {[e symbol: '___cellSetter_'
+											, (self ___manglePrivate___: name) asString , '___']}]]
+								with: {clsVar}]]
+					ifFalse: [
+						e statementWithoutNewline: [e assign: self ___stBindName___ from: clsVar]].
 				e closeValueBlock]
 			ifFalse: [
 				"No binding of its own, but the block was still opened above to

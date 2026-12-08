@@ -122,8 +122,15 @@ AssignAst >> ___emitIRChainOn___: aBuilder [
 						aBuilder add: (self
 							___emitIRClassBodyRuntimeStoreOf___: t id
 							from: (aBuilder var: chainLeaf) on: aBuilder)]
-					ifFalse: [aBuilder add: (aBuilder
-						assign: (aBuilder leafFor: t id asSymbol) from: (aBuilder var: chainLeaf))]]].
+					ifFalse: [(t ___nameStoreRoutesToClassCell___: t id asSymbol)
+						ifTrue: [
+							"``nonlocal x; x = y = v'' past a method-local class:
+							the setter cell, from the chain temp (#2332)."
+							aBuilder add: (self
+								___emitIRClassCellStoreOf___: t id
+								from: (aBuilder var: chainLeaf) on: aBuilder)]
+						ifFalse: [aBuilder add: (aBuilder
+							assign: (aBuilder leafFor: t id asSymbol) from: (aBuilder var: chainLeaf))]]]].
 		(t isKindOf: AttributeAst) ifTrue: [
 			t ___irIsClassChangeTarget___
 				ifTrue: [
@@ -432,19 +439,24 @@ AssignAst >> ___irChainTargetKind___: aTarget locals: localNames [
 	target takes, as a Symbol, or nil when the text's branch is one the IR
 	does not emit: #local (a body-local / parameter name), #moduleStore (a name
 	bound to the MODULE -- ``global n'' or a module-level chain -- stored
-	through ___emitIRModuleStoreOf___:to:on:; the class-body-runtime and
-	closure-cell stores still stay on text), #attrSelf,
+	through ___emitIRModuleStoreOf___:to:on:), #classBodyRuntime,
+	#classCell (a ``nonlocal'' name past a method-local class, #2332), #attrSelf,
 	#attrForeign (a receiver that is an emittable value), #subscript, #unpack (a tuple / list target the
 	unpack emitter handles, from the chain temp), #attrClass (``o.__class__'',
 	the type change)."
 
 	(aTarget isKindOf: NameAst) ifTrue: [
 		((aTarget ctx) isKindOf: StoreAst) ifFalse: [^ nil].
-		"THE CLOSURE-CELL STORE IS ASKED FIRST and still refuses: ``nonlocal x''
-		reached past a class writes a setter cell, which is neither a module
-		route nor a temp, and it stays on text."
+		"THE CLOSURE-CELL STORE IS ASKED FIRST: ``nonlocal x'' reached past a
+		class writes the class's setter cell, which is neither a module route
+		nor a temp (#2332).  Anything else reached past a class -- a module
+		route among them -- still refuses and stays on text."
 		(CallAst classBeingCompiled notNil
-			and: [aTarget ___enclosingFunctionLocalBeyondClass___: aTarget id]) ifTrue: [^ nil].
+			and: [aTarget ___enclosingFunctionLocalBeyondClass___: aTarget id]) ifTrue: [
+				^ ((self isModuleScopeStoreTarget: aTarget) not
+					and: [aTarget ___nameStoreRoutesToClassCell___: aTarget id asSymbol])
+						ifTrue: [#classCell]
+						ifFalse: [nil]].
 		"``global n; a = n = expr'' -- and a module-level chain, where the
 		targets are module variables rather than locals.  Both used to die on
 		the localNames test below, which a name bound to the module never
@@ -1179,8 +1191,15 @@ AssignAst >> printSmalltalkOn: aStream [
 									nextPutAll: ''' put: ' , chain , '. '
 							]
 							ifFalse: [
-								eachTgt printSmalltalkOn: aStream.
-								aStream nextPutAll: ' := ' , chain , '. '
+								"``nonlocal x; x = y = v'' past a method-local
+								class: the setter cell (#2332)."
+								(eachTgt ___nameStoreRoutesToClassCell___: eachTgt id asSymbol)
+									ifTrue: [
+										self ___printClassCellStoreOf___: eachTgt id from: chain on: aStream.
+										aStream nextPutAll: '. ']
+									ifFalse: [
+										eachTgt printSmalltalkOn: aStream.
+										aStream nextPutAll: ' := ' , chain , '. ']
 							]
 					]
 				]
