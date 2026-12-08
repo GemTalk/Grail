@@ -270,6 +270,10 @@ r asString = '((False, []), [(''changed'', ''LIMIT'')])'
   ifTrue: [out nextPutAll: '  PASS  binding a deployed module in a new session, and rebinding a __persistent__ global, are not edits; rebinding another global is'; cr]
   ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  binding a deployed module is not an edit: '; nextPutAll: r asString; cr].
 [GsFile removeServerFile: root , '/a/' , (UserGlobals at: #'Grail_srcreg_mod') , '_bind.py'] on: Error do: [:e | e return: nil].
+"Its __persistent__ store entry outlives forget(), and runPersistentStateTest.gs
+counts the modules in that store: take out this one, and only this one."
+(UserGlobals at: #'GrailPersistentModuleState' ifAbsent: [nil]) ifNotNil: [:store |
+  store removeKey: (UserGlobals at: #'Grail_srcreg_mod') , '_bind' ifAbsent: []].
 modName := (UserGlobals at: #'Grail_srcreg_mod') , '_app'.
 app := 'grail_srcreg_app_' , System myUserProfile userId asString.
 [GsFile createServerDirectory: root , '/b'] on: Error do: [:e | e return: nil].
