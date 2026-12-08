@@ -790,58 +790,54 @@ time >> ___tzFileBytesFor___: zoneName [
 
 { #category : 'Grail-Private' }
 time >> ___tzGlobalsFromTable___ [
-	"Publish timezone / altzone / daylight / tzname from the tz database.
-	Answers false when no table applies, leaving the rule-based path.
+	"Publish timezone / altzone / daylight / tzname from the tz database, as
+	CPython would for the current year.  Answers false when no table applies,
+	leaving the rule-based path."
 
-	CPython reports the zone as it stands NOW, so the std/dst pair is taken
-	from the types actually in use around the present instant rather than
-	from every type the file has ever carried -- a zone that abandoned DST
-	decades ago must report daylight=0 today."
-
-	| table types now entry stdOff dstOff stdName dstName transitions typeIdx cutoff |
-	table := self ___tzTable___.
-	table == nil ifTrue: [^ false].
-	transitions := table @env0:at: 1.
-	typeIdx := table @env0:at: 2.
-	types := table @env0:at: 3.
-	now := self time @env0:truncated.
-	entry := self ___tzEntryAt___: now.
-	entry == nil ifTrue: [^ false].
-	"Standard = the current entry when it is not DST, else the entry the
-	zone falls back to."
-	stdOff := entry @env0:at: 1.
-	stdName := entry @env0:at: 3.
-	dstOff := nil.
-	dstName := nil.
-	(entry @env0:at: 2) @env0:= 0
-		ifFalse: [
-			dstOff := entry @env0:at: 1.
-			dstName := entry @env0:at: 3.
-			stdOff := nil].
-	"Scan the transitions of roughly the last two years for the other half."
-	cutoff := now @env0:- (86400 @env0:* 800).
-	1 @env0:to: transitions @env0:size do: [:k |
-		| t idx off isdst nm |
-		t := transitions @env0:at: k.
-		(t @env0:>= cutoff @env0:and: [t @env0:<= (now @env0:+ (86400 @env0:* 400))]) ifTrue: [
-			idx := (typeIdx @env0:at: k) @env0:+ 1.
-			off := (types @env0:at: 1) @env0:at: idx.
-			isdst := (types @env0:at: 2) @env0:at: idx.
-			nm := (types @env0:at: 3) @env0:at: idx.
-			isdst @env0:= 0
-				ifTrue: [stdOff @env0:isNil ifTrue: [stdOff := off. stdName := nm]]
-				ifFalse: [dstOff @env0:isNil ifTrue: [dstOff := off. dstName := nm]]]].
-	stdOff @env0:isNil ifTrue: [stdOff := entry @env0:at: 1. stdName := entry @env0:at: 3].
-	"No DST type in current use -- CPython reports the standard name twice
-	and daylight 0."
-	dstOff @env0:isNil ifTrue: [dstOff := stdOff. dstName := stdName].
+	| globals |
+	globals := self ___tzGlobalsFromTableAt___: self time @env0:truncated.
+	globals == nil ifTrue: [^ false].
 	self @env0:dynamicInstVarAt: #tzname
-		put: (tuple @env0:withAll: { stdName. dstName }).
-	self @env0:dynamicInstVarAt: #timezone put: stdOff @env0:negated.
-	self @env0:dynamicInstVarAt: #altzone put: dstOff @env0:negated.
-	self @env0:dynamicInstVarAt: #daylight
-		put: (dstOff @env0:= stdOff ifTrue: [0] ifFalse: [1]).
+		put: (tuple @env0:withAll: (globals @env0:at: 1)).
+	self @env0:dynamicInstVarAt: #timezone put: (globals @env0:at: 2).
+	self @env0:dynamicInstVarAt: #altzone put: (globals @env0:at: 3).
+	self @env0:dynamicInstVarAt: #daylight put: (globals @env0:at: 4).
 	^ true
+
+]
+
+{ #category : 'Grail-Private' }
+time >> ___tzGlobalsFromTableAt___: epochSeconds [
+	"{ { stdName. dstName }. timezone. altzone. daylight } as CPython computes
+	them in the year holding epochSeconds, or nil when no table applies.
+
+	CPython's init_timezone: the offsets in effect near 1 January and half a
+	year later, the larger one west of UTC being standard time -- which is
+	what puts a southern-hemisphere zone's DST in altzone.  Same YEAR constant
+	(365 days 6 hours) and the same rounding down to a multiple of it, so the
+	two instants are the ones CPython reads.
+
+	This used to take standard time from the rule in force NOW and DST from
+	any DST type in the last two years.  The two agree until a zone changes its
+	rules: America/Vancouver went to UTC-7 all year on 2026-11-01, and for the
+	rest of 2026 that answered timezone 25200, altzone 25200, tzname
+	('MST','PDT') where CPython answers 28800, 25200, ('PST','PDT')."
+
+	| year t jan jul janZone julZone |
+	year := 365 @env0:* 24 @env0:+ 6 @env0:* 3600.
+	t := epochSeconds @env0:// year @env0:* year.
+	jan := self ___tzEntryAt___: t.
+	jul := self ___tzEntryAt___: t @env0:+ (year @env0:// 2).
+	(jan == nil @env0:or: [jul == nil]) ifTrue: [^ nil].
+	janZone := (jan @env0:at: 1) @env0:negated.
+	julZone := (jul @env0:at: 1) @env0:negated.
+	^ janZone @env0:< julZone
+		ifTrue: [
+			{ { jul @env0:at: 3. jan @env0:at: 3 }. julZone. janZone.
+			  janZone @env0:= julZone ifTrue: [0] ifFalse: [1] }]
+		ifFalse: [
+			{ { jan @env0:at: 3. jul @env0:at: 3 }. janZone. julZone.
+			  janZone @env0:= julZone ifTrue: [0] ifFalse: [1] }]
 
 ]
 

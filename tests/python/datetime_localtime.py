@@ -217,11 +217,16 @@ def _fromtimestamp_of_mktime_is_that_date():
 
 
 def _time_offset_matches_datetime_offset(ts):
-    """time.timezone/altzone describe the SAME offset datetime uses: the one
-    tm_isdst selects at ts.  2026 instants only -- the two globals describe
-    the zone's current rules, not its history."""
-    expected = time.altzone if time.localtime(ts).tm_isdst == 1 else time.timezone
-    return _offset_west(ts) == expected
+    """The time module and datetime agree on the offset at ts.
+
+    Against tm_gmtoff, the offset actually in effect, and not against
+    timezone/altzone picked by tm_isdst: those two summarise the zone as of
+    the CURRENT year (testTimezoneGlobalsFollowCPythonsYearProbe pins them),
+    so against them this check depended on the date it ran.  In
+    America/Vancouver, UTC-7 all year from 2026-11-01, CPython itself answers
+    timezone 25200 from 2027, and the 2026-01-15 instant here (UTC-8) would
+    fail under it."""
+    return _offset_west(ts) == -time.localtime(ts).tm_gmtoff
 
 
 def _tzname_is_a_pair_of_names():
@@ -235,13 +240,13 @@ def _daylight_flag_is_consistent():
 
 
 def _localtime_and_gmtime_differ_by_the_offset(ts):
-    """Same instant, two field sets, the tm_isdst-selected offset apart."""
+    """Same instant, two field sets, the offset in effect (tm_gmtoff) apart.
+    Not timezone/altzone: see _time_offset_matches_datetime_offset."""
     lt = time.localtime(ts)
     gt = time.gmtime(ts)
     local = dt(lt.tm_year, lt.tm_mon, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec)
     utc = dt(gt.tm_year, gt.tm_mon, gt.tm_mday, gt.tm_hour, gt.tm_min, gt.tm_sec)
-    expected = time.altzone if lt.tm_isdst == 1 else time.timezone
-    return (utc - local).total_seconds() == expected
+    return (local - utc).total_seconds() == lt.tm_gmtoff
 
 
 def _gmtime_is_still_utc(ts):

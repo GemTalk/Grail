@@ -11,7 +11,9 @@ name stayed in globals() and dir(), and still called the function.  The name
 is now tombstoned, and the method kept: a function handle is the module plus
 a selector, so a handle taken before the del (typing registers one with
 copyreg) has to go on working, as CPython's function object outlives its
-name.  What Grail still does differently is pinned in KNOWN_DIVERGENCES.
+name.  A compiled bare CALL of the name raises NameError too, or reaches the
+builtin of that name: in a module built fresh the slot holds the marker a def
+whose statement has not run holds (GrailUnboundDef, #2362).
 
 Every EXPECTED check holds under CPython 3.14, which is what makes it
 evidence.
@@ -102,24 +104,15 @@ EXPECTED = {
     'a def after the del rebinds the name': ('ok', 'second'),
     'the module object has no attribute': ('ok', False),
     'a handle taken before the del still works': ('ok', 7),
-}
-
-KNOWN_DIVERGENCES = {
-    # CPython: NameError, name 'helper' / 'nullary' is not defined; and
-    # ('shadow', 3), builtins.abs once the module's abs is deleted.  A
-    # compiled bare CALL of a module function is a send of the def's
-    # selector to the module -- the same send a handle makes -- so it still
-    # reaches the method the del left in place.  Reads, globals(), dir() and
-    # attribute access all see the name gone.
-    'a call raises NameError': ('ok', 3),
-    'a call with no arguments raises NameError': ('ok', 'nullary'),
-    'a deleted def that shadowed a builtin': ('ok', ('shadow', 'shadow')),
+    'a call raises NameError': ('NameError', "name 'helper' is not defined"),
+    'a call with no arguments raises NameError': ('NameError', "name 'nullary' is not defined"),
+    'a deleted def that shadowed a builtin': ('ok', ('shadow', 3)),
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])
 SUMMARY = '%d checks, %d disagreeing %r, keys match: %s' % (
     len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS,
-    sorted(r) == sorted(list(EXPECTED) + list(KNOWN_DIVERGENCES)))
+    sorted(r) == sorted(EXPECTED))
 
 
 if __name__ == '__main__':
@@ -128,8 +121,4 @@ if __name__ == '__main__':
         ok = actual == EXPECTED[key]
         print('%-5s %-44s -> %s' % ('OK' if ok else 'FAIL', key,
                                     'as expected' if ok else repr(actual)))
-    for key, expected in KNOWN_DIVERGENCES.items():
-        actual = r[key]
-        print('%-5s %-44s -> %r' % ('OK' if actual == expected else 'XFAIL',
-                                    key, actual))
     print(SUMMARY)

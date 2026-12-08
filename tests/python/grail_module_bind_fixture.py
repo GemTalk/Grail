@@ -104,3 +104,25 @@ def class_structure():
         'mixin_subclasses': ','.join(sorted(c.__name__ for c in Mixin.__subclasses__())),
         'both_subclasses': ','.join(sorted(c.__name__ for c in Both.__subclasses__())),
     }
+
+
+# #2362: a def the BODY deletes.  The deploy runs the body in a module built
+# fresh, so the delete stores the marker a def whose statement has not run
+# holds (GrailUnboundDef), and that commits with the module: a warm-bound
+# session's bare call then raises NameError, as CPython's does.  A reload()
+# re-runs the body over the COMMITTED instance, which keeps the session-local
+# tombstone instead -- reads see the name gone, a bare call still reaches the
+# method (the divergence kept for committed modules).
+def deleted_by_body():
+    return 'deleted_by_body'
+
+
+deleted_by_body_result = deleted_by_body()
+del deleted_by_body
+
+
+def call_deleted_by_body():
+    try:
+        return deleted_by_body()
+    except NameError:
+        return 'NameError'

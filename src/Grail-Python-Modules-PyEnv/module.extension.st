@@ -356,7 +356,13 @@ module >> ___deleteGlobal___: aSym [
 	(Python/bytecodes.c:1536-1553, 1683-1695)."
 
 	(self ___bindsGlobal___: aSym) ifFalse: [^ NameError @env0:___signalUndefined___: aSym].
-	self @env0:removeDynamicInstVar: aSym
+	self @env0:removeDynamicInstVar: aSym.
+	"...and when the name is one of the module's own top-level defs, its METHOD
+	still answers it once the slot is empty, so the def would come back: for a
+	bare call after ``del f'' (#2362), for ``global f; del f'' in a function,
+	which did nothing at all (#2390), and for a call above ``def f'' after
+	``f = ...; del f'' (#2411).  ___unbindDeletedDef___: makes it unbound."
+	self @env0:___unbindDeletedDef___: aSym
 
 ]
 
@@ -368,14 +374,25 @@ module >> ___deleteOwnDef___: aSym [
 	nothing, so the slot removal every other delete does found nothing to
 	remove: the name stayed in globals(), dir() and vars().
 
-	TOMBSTONED, like ``del m.x'' (___markGlobalDeleted___:), so every read
-	through ___globalAt___:otherwise: and every enumeration treats the name as
-	gone.  NOT unfiled: a function handle is a BoundMethod holding the module
-	and the SELECTOR, so a handle the body took before the del -- typing's
+	NOT unfiled: a function handle is a BoundMethod holding the module and the
+	SELECTOR, so a handle the body took before the del -- typing's
 	``copyreg.pickle(ParamSpecArgs, _pickle_psargs)'' -- would stop working,
-	where CPython's function object outlives its name.  The same limit leaves
-	one divergence: a compiled bare CALL of the deleted name still reaches the
-	method, because it is the same send a handle makes.
+	where CPython's function object outlives its name.
+
+	In a module built FRESH -- a script, an import, a deploy's body run --
+	___deleteGlobal___: stores a GrailUnboundDef in the slot
+	(module >> ___unbindDeletedDef___:), so a compiled bare CALL of the name
+	raises NameError, or calls the builtin of that name, as CPython's does
+	(#2362).  In a COMMITTED module re-running its body -- an app's
+	``__main__'' under gemdb (on its first run too), a deployed module
+	rebuilt in place -- no marker is stored, because a run there must not
+	write the shared module for a delete; such a module keeps one
+	divergence: the bare call still reaches the method, the same send a
+	handle makes.
+
+	The name is also TOMBSTONED, like ``del m.x'' (___markGlobalDeleted___:),
+	in every module, so every read through ___globalAt___:otherwise: and every
+	enumeration treats it as gone wherever the marker is not stored.
 
 	The tombstone is session-local, and a DEPLOYED module runs its body once,
 	at deploy; so the deletion is also recorded, committed, for every session
@@ -1234,8 +1251,17 @@ module >> ___pyAttrDelete___: aName [
 	REVEALS the method underneath, so ``sys.stdout = f; del sys.stdout''
 	quietly restored the original stdout and reported success."
 	(self ___hasMethodBackedGlobal___: sym) ifTrue: [
-		self ___markGlobalDeleted___: sym.
-		removed := true].
+		self ___clearWrappedGlobal___: sym.
+		"One of the module's own top-level defs, in a module built fresh, gets
+		the marker instead (module >> ___unbindDeletedDef___:): a compiled bare
+		call of the name then raises NameError too, which a tombstone cannot
+		make it do (#2362), and a later def statement of the name binds it
+		again, which a tombstone would outlive."
+		((self @env0:___isOwnTopLevelDef___: sym)
+			and: [self @env0:___mayMarkDeletedDef___])
+				ifTrue: [self @env0:___unbindDeletedDef___: sym]
+				ifFalse: [self ___markGlobalDeleted___: sym].
+		^ None].
 	removed ifTrue: [
 		self ___clearWrappedGlobal___: sym.
 		^ None].

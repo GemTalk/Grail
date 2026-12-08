@@ -242,6 +242,26 @@ PyModuleDict >> ___moduleValueAt___: key ifAbsent: aBlock [
 
 ]
 
+{ #category : 'Grail-Python-Protocol' }
+PyModuleDict >> ___popOwnDef___: aSymbol [
+	"``globals().pop('f')'' / ``del globals()['f']'' of a top-level def whose
+	statement has run: its function is a METHOD of the module class, in
+	neither store pop: looks in, so it raised KeyError although ``'f' in
+	globals()'' was True (#2390).  Answers the function and makes the name
+	unbound (module >> ___unbindDeletedDef___:), or answers nil when aSymbol is
+	no such def or the delete cannot take effect -- a committed module's body
+	re-run, which keeps the KeyError it raised before."
+
+	| val |
+	(source isKindOf: module) ifFalse: [^ nil].
+	(source ___isOwnTopLevelDef___: aSymbol) ifFalse: [^ nil].
+	val := source @env1:___globalAt___: aSymbol otherwise: [nil].
+	val == nil ifTrue: [^ nil].
+	(source ___unbindDeletedDef___: aSymbol) ifFalse: [^ nil].
+	^ val
+
+]
+
 { #category : 'Grail-Doit Scope' }
 PyModuleDict >> ___rawAt___: key [
 	"Inherited from PyInstanceDict, which reads a dynamic instVar off the
@@ -297,6 +317,17 @@ PyModuleDict >> ___stringKeysDo___: aBlock [
 	[(source @env1:__dir__) do: [:k |
 		(k isKindOf: CharacterCollection) ifTrue: [aBlock value: k asSymbol]]]
 		on: AbstractException do: [:ex | ex return: nil]
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
+PyModuleDict >> ___unbindDeletedDef___: aSymbol [
+	"pop: has just removed aSymbol's slot, which can have held the handle a read
+	of a top-level def cached there: the def's METHOD answers the name again
+	unless it is made unbound (module >> ___unbindDeletedDef___:)."
+
+	(source isKindOf: module) ifFalse: [^ false].
+	^ source ___unbindDeletedDef___: aSymbol
 
 ]
 

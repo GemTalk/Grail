@@ -204,13 +204,74 @@ time.tzset()' with: {#prior -> prior}]
 
 { #category : 'Grail-Tests-DatetimeLocalTime' }
 DatetimeLocalTimeTestCase >> testTimeOffsetMatchesDatetimeOffset [
-	"time.timezone/altzone must describe the SAME offset datetime uses --
-	the invariant whose absence caused the original bug.  Derived from
-	datetime and checked against whichever applies per tm_isdst, so it holds
-	at any offset including zero."
+	"The time module must describe the SAME offset datetime uses -- the
+	invariant whose absence caused the original bug.  Derived from datetime
+	and checked against tm_gmtoff, the offset in effect, so it holds at any
+	offset including zero.  It used to check against timezone/altzone picked
+	by tm_isdst, but those describe the zone as of the current year, so the
+	answer depended on when it ran: in America/Vancouver (UTC-7 all year from
+	2026-11-01) it would fail under CPython from 2027.  The globals are checked
+	on their own, at fixed years, by testTimezoneGlobalsFollowCPythonsYearProbe."
 
 	self assert: self loadFixture @env1:time_offset_matches_datetime_offset
 		equals: true
+
+]
+
+{ #category : 'Grail-Tests-DatetimeLocalTime' }
+DatetimeLocalTimeTestCase >> testTimezoneGlobalsFollowCPythonsYearProbe [
+	"timezone / altzone / daylight / tzname are what CPython computes for a
+	given year: the offsets near 1 January and half a year later.  Asked of
+	fixed years under pinned zones, so neither today's date nor the host's
+	zone decides the answer.
+
+	America/Vancouver is the case that found it: UTC-7 all year from
+	2026-11-01, so for the rest of 2026 CPython still answers PST/PDT, and
+	from 2027 MST twice.  Grail took standard time from the rule in force
+	now and answered ('MST','PDT') 25200 25200 0 in December 2026.  The
+	expected values for 2026 are CPython 3.14's under the same TZ; 2027's
+	follow from its rule.  Sydney checks the southern swap (DST in January),
+	Phoenix and Sao Paulo zones without DST."
+
+	| timeInst prior globalsIn mid2026 mid2027 |
+	timeInst := time @env1:instance.
+	mid2026 := 1784030400.	"2026-07-14 12:00 UTC"
+	mid2027 := 1815566400.	"2027-07-14 12:00 UTC"
+	prior := self eval: 'import os
+os.environ.get(''TZ'', ''<unset>'')'.
+	globalsIn := [:zoneName :epoch |
+		| g out |
+		self eval: 'import os, time
+os.environ[''TZ''] = zone
+time.tzset()' with: {#zone -> zoneName}.
+		g := timeInst @env1:___tzGlobalsFromTableAt___: epoch.
+		out := WriteStream on: String new.
+		g == nil
+			ifTrue: [out nextPutAll: 'nil']
+			ifFalse: [
+				out nextPutAll: (g at: 1) first asString; space;
+					nextPutAll: (g at: 1) last asString; space;
+					print: (g at: 2); space; print: (g at: 3); space; print: (g at: 4)].
+		out contents].
+	[self assert: (globalsIn value: 'America/Vancouver' value: mid2026)
+		equals: 'PST PDT 28800 25200 1'.
+	 self assert: (globalsIn value: 'America/Vancouver' value: mid2027)
+		equals: 'MST MST 25200 25200 0'.
+	 self assert: (globalsIn value: 'Australia/Sydney' value: mid2026)
+		equals: 'AEST AEDT -36000 -39600 1'.
+	 self assert: (globalsIn value: 'Europe/London' value: mid2026)
+		equals: 'GMT BST 0 -3600 1'.
+	 self assert: (globalsIn value: 'America/Phoenix' value: mid2026)
+		equals: 'MST MST 25200 25200 0'.
+	 self assert: (globalsIn value: 'America/Sao_Paulo' value: mid2026)
+		equals: '-03 -03 10800 10800 0']
+		ensure: [
+			self eval: 'import os, time
+if prior == ''<unset>'':
+    os.environ.pop(''TZ'', None)
+else:
+    os.environ[''TZ''] = prior
+time.tzset()' with: {#prior -> prior}]
 
 ]
 
