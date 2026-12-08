@@ -46,6 +46,10 @@ P4.4b builds a class at the top of a module body through IR: its statement
 is IR, and the class build is an IR helper of its own on the module class
 (``___irClassDef_<offset>_<C>___''), so these fixtures' bodies, whose one
 text helper used to hold their class, now have none.
+
+P4.4c does the same for a class nested in a module-level if, try, with, loop
+or match case: the statement holding it is IR, alone in its group, and holds
+only the class's header; the class helper is measured against the budget.
 "
 Class {
 	#name : 'ModuleBodySeamTestCase',
@@ -243,7 +247,8 @@ ModuleBodySeamTestCase >> tearDown [
 	self ___reset___: #('module_body_frames_across_helpers' 'module_body_frames_big'
 		'seam_reimport_probe' 'module_statements_ir' 'module_statements_ir_body'
 		'module_defs_ir' 'module_defs_ir_body' 'module_try_with_ir' 'module_try_with_ir_body'
-		'module_scopes_ir' 'module_scopes_ir_body' 'seam_class_budget_probe').
+		'module_scopes_ir' 'module_scopes_ir_body' 'seam_class_budget_probe'
+		'seam_nested_class_probe' 'seam_nested_class_budget_probe').
 	registrySnapshot ifNotNil: [:snap |
 		importlib ___canonicalRegistryRestore___: snap.
 		registrySnapshot := nil].
@@ -541,6 +546,74 @@ ModuleBodySeamTestCase >> testIRGroupsOverBudgetAreSplit [
 		at: 'module_statements_ir_body' ifAbsent: [KeyValueDictionary new].
 	self assert: (rows at: #'mh:split' ifAbsent: [0]) > 0 description: rows printString.
 	self assert: (rows at: #'mh:irHelper' ifAbsent: [0]) > 5 description: rows printString
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testNestedClassHelpersOverBudgetAreCounted [
+	"A class nested in a module-level ``if'' has a helper of its own as well
+	(P4.4c), which the seam measures with its blocks and counts over budget,
+	as it does a top-level class's (testClassHelpersOverBudgetAreCounted)."
+
+	| path src mod rows |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	path := self tmp: 'seam_nested_class_budget_probe.py'.
+	src := WriteStream on: String new.
+	src nextPutAll: 'a = 1'; lf; nextPutAll: 'if a:'; lf; nextPutAll: '    class Big:'; lf.
+	0 to: 199 do: [:i |
+		src nextPutAll: '        x' , i printString , ' = a + ' , i printString; lf].
+	src nextPutAll: 'b = Big.x199 + 1'; lf.
+	self ___write: src contents to: path.
+	self ___reset___: #('seam_nested_class_budget_probe').
+	importlib ___irCodegenForce___: true.
+	ModuleBodySeam limitsForce: #(nil 100 nil nil nil).
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[mod := importlib loadModuleFromPath: path name: 'seam_nested_class_budget_probe']
+		ensure: [importlib ___irCensusOn: false].
+	self assert: (mod @env1:___pyAttrLoad___: #'b') equals: 201.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	rows := (importlib ___irCensus___ at: #byModule)
+		at: 'seam_nested_class_budget_probe' ifAbsent: [KeyValueDictionary new].
+	self assert: (rows at: #'mh:overBudget' ifAbsent: [0]) equals: 1
+		description: rows printString
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleBodySeamTestCase >> testNestedClassStatementIsAloneAndHoldsOnlyTheHeader [
+	"A statement holding a class -- here an ``if'' -- is built through IR
+	(P4.4c) in a group of its own (decision D6): its build files the class's
+	helper and registers its defs, so no split may rebuild it.  Its helper's
+	Python is the ``if'' with the class's header, not the class's body, which
+	is the class helper's."
+
+	| path mod helpers ifSrc classHelpers |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	path := self tmp: 'seam_nested_class_probe.py'.
+	self ___write: 'a = 1
+b = 2
+if a:
+    class C:
+        x = a
+        y = ''the class body''
+c = C.x + b
+' to: path.
+	self ___reset___: #('seam_nested_class_probe').
+	importlib ___irCodegenForce___: true.
+	importlib ___irStrictForce___: true.
+	mod := importlib loadModuleFromPath: path name: 'seam_nested_class_probe'.
+	self assert: (mod @env1:___pyAttrLoad___: #'c') equals: 3.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	helpers := self ___helpersOf___: mod class.
+	self assert: helpers size equals: 3 description: helpers printString.
+	ifSrc := (mod class compiledMethodAt: (helpers at: 2) environmentId: 1) sourceString.
+	self assert: (ifSrc includesString: 'class C:') description: ifSrc.
+	self deny: (ifSrc includesString: 'the class body') description: ifSrc.
+	self deny: (ifSrc includesString: 'c = C.x') description: ifSrc.
+	classHelpers := (self ___classHelpersOf___: mod class) collect: [:sel |
+		BaseException ___classBodyHelperClassNameFor___: sel].
+	self assert: (classHelpers includes: 'C') description: classHelpers printString
 
 ]
 

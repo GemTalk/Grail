@@ -1851,7 +1851,12 @@ ClassDefAst >> ___emitIRClassBodyRuntimeClassOn___: aBuilder [
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
 	"A MODULE-LEVEL class statement as a statement of an IR helper of the
-	module body's seam (P4.4b): the text's inline class build, with the build
+	module body's seam -- at the top of the body (P4.4b), or nested in a
+	module-level if, try, with, loop or match case (P4.4c), where it is one
+	statement of its enclosing statement's helper and runs each time control
+	reaches it: in a loop, every iteration mints a new class (importlib >>
+	___canonicalSubclassOf:..., which reuses no identity within one body
+	run).  The text's inline class build, with the build
 	itself -- mint, body, metaclass, __init_subclass__, class keywords -- in a
 	helper method of its own, ``___irClassDef_<n>_<C>___'', which is CPython's
 	class-body frame (#2348), and the rest here:
@@ -1888,8 +1893,18 @@ ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
 	importlibNode := [aBuilder globalNamed: #'___importlib___'].
 	"The probe, the guard and what follows the decorators are the statement's
 	machinery: at the ``class'' line with no map entry, as a method-local
-	class's helper send is (___emitIRStatementOn___:)."
-	aBuilder at: self beginPosition.
+	class's helper send is (___emitIRStatementOn___:).
+
+	A class NESTED in a compound statement (P4.4c) gets an entry, the class's
+	own extent, armed by the first of those sends: the line of a step point
+	is the smallest mapped range holding its offset, and without one of its
+	own the class keyword's offset falls in the enclosing if's, match's or
+	try's range, so the ``<module>'' frame read that statement's first line
+	while the class body ran, where CPython reads the ``class'' line.  At the
+	top of the body nothing encloses the class, and it needs none."
+	self isModuleLevelClassDef
+		ifTrue: [aBuilder at: self beginPosition]
+		ifFalse: [aBuilder atNode: self].
 	aBuilder add: (aBuilder
 		assign: clsLeaf
 		from: (aBuilder
@@ -2106,9 +2121,13 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	the class-body ``if'' builds one, and stored on the class."
 	self ___inClassBodyRuntimeScope___
 		ifTrue: [^ self ___emitIRClassBodyRuntimeClassOn___: aBuilder].
-	"A class at the top of a module body, built by the module body's seam
-	(P4.4b): the statement holds the canonical-class guard and the binding."
-	(self isModuleLevelClassDef and: [self isModuleScopeClassDef])
+	"A class of MODULE scope, built by the module body's seam: at the top of
+	the body (P4.4b), or nested in a module-level if, try, with, loop or
+	match case (P4.4c).  The statement holds the canonical-class guard and
+	the binding; the class's body is its helper's.  isModuleScopeClassDef
+	answers false inside a def, a lambda or a class body, whose classes are
+	method-local (P3) or the enclosing helper's."
+	self isModuleScopeClassDef
 		ifTrue: [^ self ___emitIRModuleClassStatementOn___: aBuilder].
 	"ASK THE ROUTING QUESTION FIRST.  ___irBuildClassHelper___:carrying:pre:on:
 	below WALKS THE CLASS BODY, into the class's own scope, and the answer
