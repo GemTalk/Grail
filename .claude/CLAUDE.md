@@ -140,6 +140,7 @@ suite is ~6 minutes and grows as modules are added; a single module is ~26s and
 stays flat, so tiering keeps the common case cheap while still covering the
 changes that can actually reach across modules.
 
+* **`gemdb.modules` reads Rowan's source registry, which is newer than that floor.** Grail installs and runs on an older Rowan, but a build records nothing and `deployed()` raises `NotImplementedError` until Rowan has `Rowan sourceUnits` (masterV4 `e567b0139`, GemStone 4.0.0.a9). Per-definition `edits` need masterV4 `c11ed55ea` (4.0.0.a10); before that a module edited in the database is only marked dirty. `runSourceRegistryTest.gs` checks whichever the stone's Rowan has, and skips without a registry.
 * **Tier 1 — targeted module + `./scripts/run_tests.sh`.** The change is
   confined to one stdlib module or its Smalltalk peer (`enum`,
   `PyEnumTypes`, `operator.py`, …). Nothing outside that module can plausibly

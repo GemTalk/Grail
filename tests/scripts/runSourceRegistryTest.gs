@@ -37,9 +37,16 @@ dir ifNotNil: [
   (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
     System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
 %
+run
+"A Rowan older than its source registry (before masterV4 8bc7230dc / e567b0139,
+so before GemStone 4.0.0.a9) records nothing: skip, as run_tests.sh reports."
+importlib ___sourceUnitsAvailable___ ifFalse: [
+  GsFile stdout nextPutAll: 'GRAIL_SKIP|runSourceRegistryTest.gs|this Rowan has no source registry (Rowan sourceUnits)'; cr.
+  ExitClientError signal: 'source registry skipped' status: 0]
+%
 level 0
 run
-| out evalPython failures check root modName write load path original edited raising reloaded r registry changes |
+| out evalPython failures check root modName write load path original edited raising reloaded r registry changes perDefinition |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -155,8 +162,16 @@ gemdb.commit()
 __row = [d for d in gemdb.modules.deployed() if d["name"] == "' , modName , '"][0]
 __r = repr((__row["dirty"], [(e["kind"], e["name"], e["new"]) for e in __row["edits"]]))
 __r'.
-  check value: 'rebinding a def or global the file defines, or adding one, in the database is an edit of it, once, with a def''s text when a doit defined it'
-    value: r asString = '(True, [(''changed'', ''RATE'', None), (''changed'', ''price'', ''def __price():\n    return 1''), (''added'', ''ADDED'', None)])'.
+  "Per-definition edits need Rowan masterV4 c11ed55ea (GemStone 4.0.0.a10); before
+  it the module is only marked dirty."
+  perDefinition := (registry loadedModuleNamed: modName ifAbsent: [nil]) respondsTo: #'markEdited:text:'.
+  perDefinition
+    ifTrue: [
+      check value: 'rebinding a def or global the file defines, or adding one, in the database is an edit of it, once, with a def''s text when a doit defined it'
+        value: r asString = '(True, [(''changed'', ''RATE'', None), (''changed'', ''price'', ''def __price():\n    return 1''), (''added'', ''ADDED'', None)])']
+    ifFalse: [
+      check value: 'with a Rowan that has no per-definition edits, rebinding globals in the database marks the module dirty'
+        value: r asString = '(True, [])'].
   r := evalPython value: 'import gemdb, gemdb.modules, ' , modName , ' as __m
 del __m.ADDED
 del __m.price
@@ -164,8 +179,9 @@ gemdb.commit()
 __row = [d for d in gemdb.modules.deployed() if d["name"] == "' , modName , '"][0]
 __r = repr([(e["kind"], e["name"]) for e in __row["edits"]])
 __r'.
-  check value: 'deleting what the database added, or a rebinding of a def the file made, leaves no edit'
-    value: r asString = '[(''changed'', ''RATE'')]'.
+  perDefinition ifTrue: [
+    check value: 'deleting what the database added, or a rebinding of a def the file made, leaves no edit'
+      value: r asString = '[(''changed'', ''RATE'')]'].
 
   "Importing the edited file records the new source."
   write value: edited.
