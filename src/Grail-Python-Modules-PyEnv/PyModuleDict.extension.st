@@ -58,9 +58,13 @@ PyModuleDict >> __delitem__: key [
 	key first, so ``del globals()[0]'' raised the TypeError that belongs to a
 	non-string ATTRIBUTE NAME -- but a module dict is an ordinary dict in CPython
 	and takes any hashable key, so there is now something real to delete.  pop:
-	reaches the overflow for it."
+	reaches the overflow for it.
 
-	self pop: key
+	Answers None, as every __delitem__ does: answering the view itself made
+	``globals().__delitem__('x')'' return the module's namespace."
+
+	self pop: key.
+	^ None
 
 ]
 
@@ -189,11 +193,16 @@ PyModuleDict >> pop: key [
 	(GrailUnboundDef, #2166): its marker is no value to pop."
 	(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
 		source @env0:removeDynamicInstVar: sym.
+		self @env0:___unbindDeletedDef___: sym.
 		^ val].
 	(source @env0:includesKey: sym) ifTrue: [
 		val := source @env0:at: sym.
 		source @env0:removeKey: sym.
 		^ val].
+	"A top-level def whose statement has run is in neither store: its function
+	is a METHOD of the module class (#2390)."
+	val := self @env0:___popOwnDef___: sym.
+	val == nil ifFalse: [^ val].
 	KeyError ___signal___: key
 
 ]
@@ -219,11 +228,16 @@ PyModuleDict >> pop: key _: default [
 	(GrailUnboundDef, #2166): its marker is no value to pop."
 	(val == nil or: [val @env0:___isGrailUnboundDef___]) ifFalse: [
 		source @env0:removeDynamicInstVar: sym.
+		self @env0:___unbindDeletedDef___: sym.
 		^ val].
 	(source @env0:includesKey: sym) ifTrue: [
 		val := source @env0:at: sym.
 		source @env0:removeKey: sym.
 		^ val].
+	"A top-level def whose statement has run is in neither store: its function
+	is a METHOD of the module class (#2390)."
+	val := self @env0:___popOwnDef___: sym.
+	val == nil ifFalse: [^ val].
 	^ default
 
 ]

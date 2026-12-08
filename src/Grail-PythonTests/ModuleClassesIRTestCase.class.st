@@ -17,6 +17,12 @@ a class body is a frame of its own (#2348), its header is evaluated in
 __build_class__ order (#2257), a try in it catches in that frame, and an error
 out of it has an entry for it.  The text arm keeps the class body in the
 module frame (decision D3), and its test lists what it answers there.
+
+P4.4c does the same for a class NESTED in a module-level if, try, with, for or
+while loop or match case: tests/python/module_nested_classes_ir.py, whose
+checks also cover a new class per loop iteration, break, continue and the
+loops' else, the match cases, __exit__ and finally on an error out of the
+body, and a decorator applied once per iteration.
 "
 Class {
 	#name : 'ModuleClassesIRTestCase',
@@ -57,9 +63,25 @@ ModuleClassesIRTestCase >> ___loadIR: irBoolean [
 ]
 
 { #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___loadNestedIR: irBoolean [
+	"The nested-classes driver and its body, fresh, with the IR arm forced on
+	or off."
+
+	self ___reset___.
+	importlib ___irCodegenForce___: irBoolean.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_nested_classes_ir.py'
+		name: 'module_nested_classes_ir'
+
+]
+
+{ #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___reset___ [
 	#('module_classes_ir' 'module_classes_ir_body' 'module_class_frames_ir'
-	  'module_class_frames_ir_body' 'module_class_frames_ir_raise') do: [:n |
+	  'module_class_frames_ir_body' 'module_class_frames_ir_raise'
+	  'module_nested_classes_ir' 'module_nested_classes_ir_body'
+	  'module_nested_classes_ir_raise') do: [:n |
 		(importlib @env1:modules) removeKey: n asSymbol ifAbsent: [].
 		self ___forgetCanonicalModule___: n]
 
@@ -130,14 +152,57 @@ ModuleClassesIRTestCase >> testClassFramesOnTheTextArm [
 ]
 
 { #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testEveryNestedClassIsBuiltThroughIR [
+	"P4.4c: a class in a module-level if, try, with, loop or match case is no
+	longer a reason to keep its statement on text (``msr:nested:ClassDef''):
+	the statement is IR, and the class is built by an IR class helper of its
+	own on the module class (``th:irModuleHelper''), as a top-level class is.
+	The nested-classes body holds 33 such classes in 23 statements, and two
+	at the top, and refuses no statement;
+	the module-classes body's nine nested classes, in six statements, join its
+	30 top-level ones."
+
+	| rows body helpers |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	"Each load resets the other's modules out of sys.modules; the census rows
+	stay, and the nested body, loaded last, is the one read below."
+	[self ___loadIR: true. self ___loadNestedIR: true]
+		ensure: [importlib ___irCensusOn: false].
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_nested_classes_ir_body'.
+	self assert: ((rows keys select: [:k | k beginsWith: 'msr:']) asArray) equals: #()
+		description: rows printString.
+	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 35.
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_classes_ir_body'.
+	importlib ___irCensusReset___.
+	self assert: (rows at: #'msr:nested:ClassDef' ifAbsent: [0]) equals: 0.
+	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 39.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	body := ((importlib @env1:modules) at: #'module_nested_classes_ir_body') class.
+	helpers := ((body selectorsForEnvironment: 1) select: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) notNil
+			and: [(body categoryOfSelector: sel environmentId: 1) = #'Grail-IR Class Helpers']])
+		collect: [:sel | BaseException ___classBodyHelperClassNameFor___: sel].
+	#('InIf' 'InElif' 'InTry' 'InExcept' 'InFinally' 'InTryElse' 'InExceptStar' 'BodyRaises'
+	  'InWith' 'ReadsWithTarget' 'ReadsHandlerName' 'InFor' 'Loop2' 'ForElse' 'InWhile' 'Matched' 'MatchFrame' 'Ordered' 'Stamped'
+	  'Boomed' 'Catches' 'Comprehends' 'Outer' 'Deep')
+		do: [:n | self assert: (helpers includes: n) description: n].
+	"One helper per class STATEMENT: the four ``Matched'' are four."
+	self assert: (helpers select: [:n | n = 'Matched']) size equals: 4
+
+]
+
+{ #category : 'Grail-Tests' }
 ModuleClassesIRTestCase >> testEveryTopLevelClassIsBuiltThroughIR [
 	"P4.4b: every class at the top of the body but one is an IR module
 	statement (``msi:ClassDef''), built by an IR class helper of its own on the
 	module class (``th:irModuleHelper'').  The one is ``class Walrus'', whose
 	body binds a walrus, which no IR class helper builds yet (plan row H,
 	P4.4f): it stays text, counted as ``msr:class:walrus''.  The classes nested
-	in an if, a for, a try or a with stay text too (``msr:nested:ClassDef'',
-	P4.4c)."
+	in an if, a for, a try or a with are built through IR as well since P4.4c
+	(testEveryNestedClassIsBuiltThroughIR), so they have helpers too."
 
 	| rows body helpers |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
@@ -151,7 +216,7 @@ ModuleClassesIRTestCase >> testEveryTopLevelClassIsBuiltThroughIR [
 	self assert: (rows at: #'ms:ClassDef' ifAbsent: [0]) equals: 31.
 	self assert: (rows at: #'msi:ClassDef' ifAbsent: [0]) equals: 30.
 	self assert: (rows at: #'msr:class:walrus' ifAbsent: [0]) equals: 1.
-	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 30.
+	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 39.
 	self assert: ((rows keys select: [:k | k beginsWith: 'msr:class:']) asArray)
 		equals: #(#'msr:class:walrus').
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
@@ -166,6 +231,46 @@ ModuleClassesIRTestCase >> testEveryTopLevelClassIsBuiltThroughIR [
 	#('Later' 'Plain' 'Decorated' 'Meta' 'WithMeta' 'Colour' 'Point' 'NT' 'TD' 'Slotted' 'Annotated')
 		do: [:n | self assert: (helpers includes: n) description: n].
 	self deny: (helpers includes: 'Walrus')
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testNestedClassesAgreeWithCPythonThroughIR [
+	"P4.4c: a class in a module-level if, elif, try (body, handler, else,
+	finally, except*), with, for or while (body and else) or match case runs
+	its body in a frame of its own, at its own lines, called from ``<module>''
+	at the class line; an error out of it has an entry for it, caught or
+	walked to the importer, through __exit__ and finally; a loop builds a new
+	class every iteration; the header is evaluated in __build_class__ order
+	and the decorators are applied from the module frame.  Strict, so an IR
+	build that fails raises."
+
+	| mod |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	mod := self ___loadNestedIR: true.
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	"A frame that calls out of an except* handler reads the line of the raise
+	in its try, on both arms and for any call: not the class build's."
+	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
+		equals: '[''except_star_frame'']'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testNestedClassesOnTheTextArm [
+	"The text arm builds a nested class inline in the module body, as it
+	always has (decision D3 of the P4.4 design): its body runs in the
+	``<module>'' frame and its decorators are evaluated after the class is
+	built.  What does not read a frame agrees with CPython there: the loops'
+	new class per iteration, the match cases, a decorator per iteration and
+	a raising one."
+
+	| mod |
+	mod := self ___loadNestedIR: false.
+	self assert: (self ___disagreementsIn___: mod)
+		equals: '[''body_calls'', ''body_frame_holds'', ''body_raises'', ''deep'', ''finally_raise'', ''for'', ''for_break'', ''header_order'', ''if'', ''match_frame'', ''raise_if'', ''raise_loop'', ''raise_try'', ''raise_with'', ''try'', ''while'', ''with'']'
 
 ]
 

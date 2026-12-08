@@ -484,8 +484,15 @@ module >> ___bindModuleDef___: aSymbol [
 	setattr from another module -- which left the old value shadowing the
 	def's method for good.
 
+	A marker is also what a DELETE of the def leaves in a module built fresh
+	(___unbindDeletedDef___:), so a def statement after ``del f'' binds the
+	name again the same way.
+
 	In a COMMITTED module re-running its body (___markDefsUnbound___: stores no
-	marker there) only a marker is removed, which there is none of: its slots
+	marker there) only a marker is removed -- one its first, fresh run's
+	``del'' committed, in a deployed module now rebuilt in place, whose
+	re-run is a write anyway; an app's top file never gets one
+	(___mayMarkDeletedDef___).  Nothing else is: its slots
 	hold the last run's values, a function handle cached among them, and
 	clearing the slot for every def of such a module was tried and reverted
 	(docs/Issues.md, ``A top-level def cannot rebind a decorated name'').  So
@@ -713,6 +720,32 @@ module >> ___isInitializing___ [
 
 ]
 
+{ #category : 'Grail-Def Binding' }
+module >> ___isOwnTopLevelDef___: aSymbol [
+	"Is aSymbol one of this module's own top-level Python defs -- a method its
+	generated class compiled from the body, which answers the name whenever
+	the slot is empty -- rather than a slot binding, a method every module
+	inherits, or an attribute a Smalltalk-written module (sys) defines?  A def
+	with parameters has a varargs entry point ``_name:kw:'' beside its
+	fixed-arity one; a def with none has only ``name''.  Both are filed in
+	Grail-Methods.  Asked by a delete (___unbindDeletedDef___:), never by a
+	read or a call.
+
+	The varargs selector is looked up, not interned: ``asSymbol'' would add a
+	symbol to the shared symbol table for every data global a program
+	deletes, and costs about 0.5 us a time where the lookup costs 0.14."
+
+	| cls sel |
+	cls := self class.
+	cls == module ifTrue: [^ false].
+	sel := Symbol _existingWithAll: '_' , aSymbol , ':kw:'.
+	(sel notNil and: [cls includesSelector: sel environmentId: 1]) ifFalse: [
+		(cls includesSelector: aSymbol environmentId: 1) ifFalse: [^ false].
+		sel := aSymbol].
+	^ (cls categoryOfSelector: sel environmentId: 1) == #'Grail-Methods'
+
+]
+
 { #category : 'Grail-Phase A Dynamic InstVars' }
 module >> ___isSameImmutable___: a as: b [
 	"Are a and b equal values of an IMMUTABLE Python type -- str, an int, or
@@ -798,6 +831,37 @@ module >> ___markDefsUnbound___: someNames [
 		(self dynamicInstVarAt: each) == nil
 			ifTrue: [self dynamicInstVarAt: each put: (GrailUnboundDef named: each)]].
 	^ self
+
+]
+
+{ #category : 'Grail-Def Binding' }
+module >> ___mayMarkDeletedDef___ [
+	"May deleting one of this module's top-level defs store a GrailUnboundDef in
+	its slot (___unbindDeletedDef___:)?  Only where that store writes nothing
+	committed, now or on a later run of the body.
+
+	* Not over a COMMITTED module: a deployed one, a user's module once
+	  committed, an app's top file on a re-run.  Every session shares it, and
+	  a runtime ``del'' -- ``global f; del f'' in a function, ``del m.f'' --
+	  must not change it for all of them.  The session-local tombstone serves
+	  there.
+	* Not in an app's ``__main__'' (docs/App_Namespaces_Design.md §5.2), even
+	  on its first run, while it is still uncommitted.  Its instance is the
+	  app's persistent globals and will be committed, and every later run
+	  re-runs the body over it: the def statement removing the committed
+	  marker (___bindModuleDef___:) would then be a write, and an unchanged
+	  re-run must write nothing (#1862; runAppMainTest.gs's funcs.py deletes
+	  a def).  An app's top file therefore keeps the committed modules'
+	  behaviour.
+
+	A module built FRESH may: a script's session-local ``__main__'', any
+	import, and the body a deploy runs, whose marker then commits with the
+	module, as the deleted-def record already does (importlib
+	___recordBodyDeletedDef___:of:)."
+
+	self isCommitted ifTrue: [^ false].
+	(self at: #'__name__' otherwise: '') asString = '__main__' ifFalse: [^ true].
+	^ importlib ___isSessionLocalModule___: '__main__'
 
 ]
 
@@ -1266,6 +1330,51 @@ module >> ___transientGlobals___ [
 		d := IdentityKeyValueDictionary new.
 		reg at: self class put: d].
 	^ d
+
+]
+
+{ #category : 'Grail-Def Binding' }
+module >> ___unbindDeletedDef___: aSymbol [
+	"A delete has just emptied aSymbol's slot -- ``del f'' in the body or in a
+	function that declares it global, ``del globals()['f']'',
+	``globals().pop('f')'', ``delattr(m, 'f')'' -- and when aSymbol is one of
+	this module's own top-level defs (___isOwnTopLevelDef___:), its METHOD
+	still answers it: an empty slot means ``that method'' to a read and to the
+	compiled bare call.  So the def came back.  ``del f; f()'' ran it (#2362),
+	``global f; del f'' did nothing at all (#2390), and ``f = 1; del f'' above
+	``def f'' called the def before its statement had run (#2411).
+
+	Where ___mayMarkDeletedDef___ allows it, the slot gets the marker a def
+	whose statement has not run holds (GrailUnboundDef, #2166).  Every reader
+	already treats it as absent, and the bare call finds it in the slot and
+	resolves the builtin of that name or raises NameError, as CPython does; the
+	call's fast path reads the slot anyway, so it costs nothing there.  A
+	later ``def f'' removes it (___bindModuleDef___:), and any store replaces
+	it.  A handle taken before the delete still calls the method: it holds the
+	module and the selector, as CPython's function object outlives its name.
+
+	Elsewhere -- a COMMITTED module, or an app's ``__main__'' -- the marker
+	would be committed state, so the name is tombstoned instead, session-
+	locally, as ``del m.f'' does (___markGlobalDeleted___:).  Reads, globals()
+	and dir() then treat it as gone, while a compiled bare call still reaches
+	the method: #2362's divergence, kept there on purpose, because a runtime
+	``del'' must not change a module every session shares.  Not while such a
+	module's BODY runs, though (an app's top file, a deployed module rebuilt
+	in place): that run binds its defs from the first line, and a tombstone
+	would outlive a later def statement of the name, which clears the slot
+	and nothing else.  There the delete does what it did before.
+
+	Answers whether the name is now unbound."
+
+	(self ___isOwnTopLevelDef___: aSymbol) ifFalse: [^ false].
+	self ___mayMarkDeletedDef___ ifTrue: [
+		self dynamicInstVarAt: aSymbol put: (GrailUnboundDef named: aSymbol).
+		^ true].
+	self ___bodyIsRunning___ ifTrue: [^ false].
+	(self dynamicInstVarAt: aSymbol) == nil
+		ifFalse: [self removeDynamicInstVar: aSymbol].
+	self @env1:___markGlobalDeleted___: aSymbol.
+	^ true
 
 ]
 
