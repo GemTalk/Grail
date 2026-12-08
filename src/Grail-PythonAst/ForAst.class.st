@@ -81,8 +81,8 @@ ForAst >> ___emitIRForUnpack___: aTarget source: aSourceBlock on: aBuilder [
 		(self ___irIsClassBodyRuntimeStore___: aTarget) ifTrue: [
 			^ aBuilder add: (self ___emitIRClassBodyRuntimeStoreOf___: aTarget id
 				from: aSourceBlock value on: aBuilder)].
-		^ aBuilder add: (aBuilder
-			assign: (aBuilder leafFor: aTarget id asSymbol) from: aSourceBlock value)].
+		^ aBuilder add: (self
+			___emitIRLocalStoreOf___: aTarget id from: aSourceBlock value on: aBuilder)].
 	"A subscript or attribute LEAF -- ``for d[k], o.a in pairs'' -- takes the
 	per-leaf store AssignAst's tuple unpack makes (___emitIRUnpackStore___:
 	from:holder:on:): ``(obj) __setitem__: (idx) _: (src __getitem__: i)'',
@@ -294,8 +294,8 @@ ForAst >> ___emitIRTargetBindFrom___: stepNode on: aBuilder [
 		(self ___irIsClassBodyRuntimeStore___: target) ifTrue: [
 			^ aBuilder add: (self ___emitIRClassBodyRuntimeStoreOf___: target id
 				from: stepNode on: aBuilder)].
-		^ aBuilder add: (aBuilder
-			assign: (aBuilder leafFor: target id asSymbol) from: stepNode)].
+		^ aBuilder add: (self
+			___emitIRLocalStoreOf___: target id from: stepNode on: aBuilder)].
 	((target isKindOf: SubscriptAst) or: [target isKindOf: AttributeAst]) ifTrue: [
 		^ self ___emitIRStoreTargetBindFrom___: stepNode on: aBuilder].
 	itemSym := self ___irItemTempSymbol___.
@@ -871,7 +871,7 @@ ForAst >> isClassBodyRuntimeForTarget: aNameAst [
 	ClassDefAst is emitting verbatim -- see CallAst >> classBodyRuntimeClass."
 
 	(aNameAst isKindOf: NameAst) ifFalse: [^ false].
-	^ self ___inClassBodyRuntimeScope___
+	^ self ___isClassBodyRuntimeStoreOf___: aNameAst id
 
 ]
 
@@ -882,21 +882,10 @@ ForAst >> isModuleScopeForTarget: aNameAst [
 	the name is declared in the module body's scope, and no
 	enclosing function shadows it."
 
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
-	"``global x'' in the nearest enclosing function forces the module
-	route -- even inside a class method (the emitters pick the module-
-	instance receiver via ___moduleStoreReceiverExpr___) and past any
-	enclosing-function shadow (Python: the declaration binds the name
-	to the module for the whole declaring scope)."
-	(aNameAst ___nearestEnclosingFunctionDeclaresGlobal___: aNameAst id)
-		ifTrue: [^ true].
-	CallAst classBeingCompiled ifNotNil: [^ false].
-	(aNameAst isModuleVariableName: aNameAst id) ifFalse: [^ false].
-	"PRECISE local-shadow check (writes + params; comprehension targets
-	and global-declared names excluded) -- not the over-approximating
-	___declaredInEnclosingFunction___: variables walk."
-	(aNameAst ___pythonLocalInEnclosingFunctions___: aNameAst id) ifTrue: [^ false].
-	^ true
+	"The rule is AbstractNode >> ___nameStoreRoutesToModule___:'s, which says
+	why there is one copy of it (#2353)."
+
+	^ aNameAst ___nameStoreRoutesToModule___: aNameAst id asSymbol
 
 ]
 

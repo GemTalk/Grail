@@ -99,7 +99,8 @@ NamedExprAst >> ___emitIRValueOn___: aBuilder [
 		^ aBuilder send: #value: to: setter with: { v } env: 0].
 	v := value ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
-	(aBuilder leafFor: target id asSymbol) ifNotNil: [:leaf | ^ aBuilder assign: leaf from: v].
+	(aBuilder leafFor: target id asSymbol) ifNotNil: [:leaf |
+		^ self ___emitIRLocalStoreOf___: target id from: v on: aBuilder].
 	^ AssignAst new ___emitIRModuleStoreOf___: v to: target on: aBuilder
 
 ]

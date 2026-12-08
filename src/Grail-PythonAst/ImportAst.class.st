@@ -135,7 +135,7 @@ ImportAst >> ___irEligibleStatementLocals___: localNames [
 		(localNames includes: n)
 			or: [(self ___nameStoreRoutesToModule___: n asSymbol)
 			or: [(self ___importBindsClassCell___: n asSymbol)
-			or: [self ___inClassBodyRuntimeScope___]]]]
+			or: [self ___isClassBodyRuntimeStoreOf___: n]]]]
 
 ]
 

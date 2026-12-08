@@ -107,7 +107,8 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 				namespace -- printSmalltalkOn:'s ``<cls> @env1:
 				___classBodyDefinitionalDelete___: #x'', which it takes for every
 				name target while classBodyRuntimeClass is set."
-				CallAst classBodyRuntimeClass notNil ifTrue: [
+				(CallAst classBodyRuntimeClass notNil
+					and: [(t ___classBodyScopeDeclares___: t id) not]) ifTrue: [
 					aBuilder add: (aBuilder
 						send: #'___classBodyDefinitionalDelete___:'
 						to: (self ___emitIRClassBodyRuntimeClassOn___: aBuilder)
@@ -177,7 +178,8 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 						aBuilder add: (aBuilder
 							ifNilValue: (aBuilder localVar: t id asSymbol)
 							then: [aBuilder add: (t ___irUnboundReadSignalWith___: aBuilder)]).
-						aBuilder add: (aBuilder assign: leaf from: aBuilder nilLit)]]]]]
+						aBuilder add: (self
+							___emitIRLocalStoreOf___: t id from: aBuilder nilLit on: aBuilder)]]]]]
 			ifFalse: [
 				| objV |
 				objV := t value ___emitIRValueOn___: aBuilder.
@@ -302,8 +304,11 @@ DeleteAst >> ___irNameTargetEligible___: aNameAst locals: localNames [
 	here (cm:DeleteAst:name, test_dict's ClearOnDelete.__del__) and the
 	TEXT could not spell it either -- see printSmalltalkOn:."
 	(self ___irIsClosureCellDelete___: aNameAst) ifTrue: [^ true].
-	"A class-body ``del x'' unbinds the class attribute (P3.4)."
-	CallAst classBodyRuntimeClass notNil ifTrue: [^ true].
+	"A class-body ``del x'' unbinds the class attribute (P3.4) -- unless the
+	body declared x ``global'' or ``nonlocal'' (#2353), whose delete is the
+	module's or the enclosing function's, below."
+	(CallAst classBodyRuntimeClass notNil
+		and: [(aNameAst ___classBodyScopeDeclares___: aNameAst id) not]) ifTrue: [^ true].
 	(self isModuleScopeTarget: aNameAst) ifTrue: [^ true].
 	^ localNames includes: aNameAst id asString
 
@@ -341,7 +346,9 @@ DeleteAst >> ___irRefusalDetail___: localSet [
 	``cannot delete ...''."
 	self deletedTargets do: [:t |
 		(t isKindOf: NameAst) ifTrue: [
-			CallAst classBodyRuntimeClass notNil ifTrue: [^ #'DeleteAst:classBody'].
+			(CallAst classBodyRuntimeClass notNil
+				and: [(t ___classBodyScopeDeclares___: t id) not])
+					ifTrue: [^ #'DeleteAst:classBody'].
 			(self ___irNameTargetEligible___: t locals: localSet)
 				ifFalse: [^ #'invariant:DeleteAst-name']]].
 	^ #'invariant:DeleteAst-target'
@@ -382,21 +389,10 @@ DeleteAst >> isModuleScopeTarget: aNameAst [
 	user class method), the name was declared in the module body's
 	scope, and no enclosing function shadows it as a local."
 
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
-	"``global x'' in the nearest enclosing function forces the module
-	route -- even inside a class method (the emitters pick the module-
-	instance receiver via ___moduleStoreReceiverExpr___) and past any
-	enclosing-function shadow (Python: the declaration binds the name
-	to the module for the whole declaring scope)."
-	(aNameAst ___nearestEnclosingFunctionDeclaresGlobal___: aNameAst id)
-		ifTrue: [^ true].
-	CallAst classBeingCompiled ifNotNil: [^ false].
-	(aNameAst isModuleVariableName: aNameAst id) ifFalse: [^ false].
-	"PRECISE local-shadow check (writes + params; comprehension targets
-	and global-declared names excluded) -- not the over-approximating
-	___declaredInEnclosingFunction___: variables walk."
-	(aNameAst ___pythonLocalInEnclosingFunctions___: aNameAst id) ifTrue: [^ false].
-	^ true
+	"The rule is AbstractNode >> ___nameStoreRoutesToModule___:'s, which says
+	why there is one copy of it (#2353)."
+
+	^ aNameAst ___nameStoreRoutesToModule___: aNameAst id asSymbol
 
 ]
 
@@ -512,8 +508,15 @@ DeleteAst >> printSmalltalkOn: aStream [
 					classBodyRuntimeClass is set by ClassDefAst only around
 					class-body-level statements, which is exactly the scope this
 					applies to; a ``del'' inside a method compiles under no such
-					flag and keeps the local branch."
-					CallAst classBodyRuntimeClass ifNil: [
+					flag and keeps the local branch.
+
+					A name the body declared ``global'' or ``nonlocal'' is not the
+					class's to unbind (#2353): it takes the module or local branch,
+					as the store of it does."
+					((CallAst classBodyRuntimeClass notNil
+						and: [(target ___classBodyScopeDeclares___: target id) not])
+							ifTrue: [CallAst classBodyRuntimeClass]
+							ifFalse: [nil]) ifNil: [
 					(self isModuleScopeTarget: target) ifTrue: [
 						"Phase A: `del name` at module scope truly removes
 						the binding from the module instance's dynamic-

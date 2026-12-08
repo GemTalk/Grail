@@ -106,9 +106,8 @@ TryAst >> ___emitIRCatchTargetDeleteOf___: aName on: aBuilder [
 	(___emitIRModuleScopeStoreOf___:from:on:) bound NAME in."
 
 	(self ___catchTargetUnbindsALocal___: aName asSymbol) ifTrue: [
-		aBuilder add: (aBuilder
-			assign: (aBuilder leafFor: aName asSymbol)
-			from: aBuilder nilLit)].
+		aBuilder add: (self
+			___emitIRLocalStoreOf___: aName from: aBuilder nilLit on: aBuilder)].
 	(self ___catchTargetUnbindsAModuleName___: aName asSymbol) ifTrue: [
 		aBuilder add: (aBuilder
 			send: #removeDynamicInstVar:
@@ -754,7 +753,7 @@ TryAst >> ___irCatchTargetEligible___: aName locals: localNames [
 	(localNames includes: aName asString) ifTrue: [^ true].
 	"...or a handler of a class-body RUNTIME ``try'' (P3.4), whose as-name
 	___emitIRModuleScopeStoreOf___:from:on: binds on the class."
-	self ___inClassBodyRuntimeScope___ ifTrue: [^ true].
+	(self ___isClassBodyRuntimeStoreOf___: aName) ifTrue: [^ true].
 	^ self ___nameStoreRoutesToModule___: aName asSymbol
 
 ]
