@@ -480,7 +480,7 @@ BaseException class >> ___deriveIRNestedNameForBlock___: aBlockMethod home: aHom
 	from its first non-blank character, for ``[async ]def NAME''.  A lambda is
 	recognised at the offset itself (give or take one), since it sits mid-line.
 	A PEP 695 scope function's closure is stamped at its statement's ``class''
-	or ``type'' keyword instead (___irTypeParamScopeNameOnLine___:)."
+	or ``type'' keyword instead (___irTypeParamScopeNameOnLine___:at:)."
 
 	| home src off n lineStart lineEnd probeFrom probeTo line |
 	home := aHomeMethod.
@@ -505,8 +505,13 @@ BaseException class >> ___deriveIRNestedNameForBlock___: aBlockMethod home: aHom
 	[lineEnd @env0:<= n and: [(src @env0:at: lineEnd) @env0:~= Character lf]]
 		@env0:whileTrue: [lineEnd := lineEnd @env0:+ 1].
 	line := src @env0:copyFrom: lineStart to: lineEnd @env0:- 1.
-	^ (self ___irDefNameOnLine___: line)
-		ifNil: [self ___irTypeParamScopeNameOnLine___: line]
+	(self ___irDefNameOnLine___: line) ifNotNil: [:nm | ^ nm].
+	"Every token the rewrite adds is at the keyword -- a lazy bound's lambda
+	too, which is a block INSIDE the scope function's: only the outermost
+	block stamped on this line is the scope."
+	(self ___irBlock___: aBlockMethod isInsideABlockOf: home from: lineStart to: lineEnd)
+		ifTrue: [^ nil].
+	^ self ___irTypeParamScopeNameOnLine___: line at: off @env0:- lineStart @env0:+ 1
 
 ]
 
@@ -1441,6 +1446,28 @@ BaseException class >> ___innermostMapEntryIn___: src marker: marker containing:
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException class >> ___irBlock___: aBlockMethod isInsideABlockOf: aHomeMethod from: aStart to: anEnd [
+	"Whether aBlockMethod is nested in another block of aHomeMethod that is
+	stamped between offsets aStart and anEnd of its source (one line)."
+
+	| blocks |
+	blocks := [aHomeMethod @env0:blockLiterals] @env0:on: Error do: [:ex | ex @env0:return: #()].
+	blocks @env0:do: [:each |
+		| m off inner |
+		m := (each @env0:isKindOf: ExecBlock) ifTrue: [each @env0:method] ifFalse: [each].
+		(m @env0:== aBlockMethod) ifFalse: [
+			off := [m @env0:_firstSourceOffset] @env0:on: Error do: [:ex | ex @env0:return: nil].
+			(off ~~ nil and: [(off @env0:>= aStart) and: [off @env0:<= anEnd]]) ifTrue: [
+				inner := [m @env0:blockLiterals] @env0:on: Error do: [:ex | ex @env0:return: #()].
+				(inner @env0:detect: [:b |
+						((b @env0:isKindOf: ExecBlock) ifTrue: [b @env0:method] ifFalse: [b])
+							@env0:== aBlockMethod]
+					ifNone: [nil]) ~~ nil ifTrue: [^ true]]]].
+	^ false
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException class >> ___irCaretMarksSliceTrailer___: reportLines at: caretIdx [
 	"Does the caret at reportLines' caretIdx (a _sourceAtIp: report of an IR
 	method) mark the attached slice's ``# line <n> file <path>'' TRAILER?  Only
@@ -1842,9 +1869,9 @@ BaseException class >> ___irSoleNestedNameIn___: pythonSource [
 ]
 
 { #category : 'Grail-Traceback Building' }
-BaseException class >> ___irTypeParamScopeNameOnLine___: ln [
-	"The name of the PEP 695 scope function a closure stamped on ln opens, or
-	nil.  The parser rewrites ``class C[T]'' and ``type A[T] = V'' into a
+BaseException class >> ___irTypeParamScopeNameOnLine___: ln at: aColumn [
+	"The name of the PEP 695 scope function a closure stamped at aColumn of ln
+	opens, or nil.  The parser rewrites ``class C[T]'' and ``type A[T] = V'' into a
 	scope function ``___generic_parameters_of_C___'' whose tokens it stamps at
 	the ``class'' / ``type'' keyword (PythonParser >>
 	___rewriteTypeParamStatement___), so where that function is a CLOSURE --
@@ -1852,7 +1879,12 @@ BaseException class >> ___irTypeParamScopeNameOnLine___: ln [
 	its block's offset lands on a line that opens no ``def''.  Recognised by
 	the bracket straight after the name, which only a PEP 695 statement puts
 	there, and named as the same function is where it is a method of its own
-	(a top-level scope function's frame is named by its selector)."
+	(a top-level scope function's frame is named by its selector).
+
+	Only at the keyword itself, give or take one as for a def: a closure the
+	scope function holds -- the lambda of a lazy bound, constraint or default,
+	or of an alias's value -- is stamped on the same line, at its own
+	expression, and is not the scope."
 
 	| i n start kw |
 	n := ln @env0:size.
@@ -1864,6 +1896,7 @@ BaseException class >> ___irTypeParamScopeNameOnLine___: ln [
 			and: [(ln @env0:copyFrom: i to: i @env0:+ k @env0:size @env0:- 1) @env0:= k]]
 		ifNone: [nil].
 	kw isNil ifTrue: [^ nil].
+	(i @env0:- aColumn) @env0:abs @env0:> 1 ifTrue: [^ nil].
 	i := i @env0:+ kw @env0:size.
 	[i @env0:<= n and: [(ln @env0:at: i) @env0:= $ ]] @env0:whileTrue: [i := i @env0:+ 1].
 	start := i.

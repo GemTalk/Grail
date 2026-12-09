@@ -154,6 +154,26 @@ def lazy_bound_frames():
 
 R['lazy_bound_frames'] = lazy_bound_frames()
 
+
+def lazy_bound_not_scope():
+    # The lambda the parser makes of a lazy bound is stamped on the class's
+    # line, inside the scope function: its frame is not named for the scope
+    # (CPython names it for the parameter; see lazy_bound_frames).
+    def boom():
+        raise KeyError('bound')
+
+    class Local[T: boom()]:
+        pass
+    try:
+        Local.__type_params__[0].__bound__
+    except KeyError as e:
+        names = [fs.name for fs in traceback.extract_tb(e.__traceback__)]
+    return [n for n in names
+            if n.startswith('<generic parameters of ') or n.startswith('___generic_parameters_of_')]
+
+
+R['lazy_bound_not_scope'] = lazy_bound_not_scope()
+
 EXPECTED = {
     'plain': ('Plain', 'Plain', BODY, ['T'], ['typing.Generic[T]'], ['Generic'], True, 3,
               'Plain.get', BODY),
@@ -163,6 +183,7 @@ EXPECTED = {
               'ParamSpec', [int], 'list[T]'),
     'lazy': ([], True, ['bound']),
     'lazy_forward': True,
+    'lazy_bound_not_scope': [],
     'resolution': (True, True, True, 'module_gx', True, 'Res.n'),
     'global_store': 'stored',
     'mangled': ('__T', True),
