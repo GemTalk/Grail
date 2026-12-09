@@ -113,11 +113,11 @@ ModuleBodySeam class >> ___admitsStatement___: aStatement nested: aBoolean [
 { #category : 'private' }
 ModuleBodySeam class >> ___earliestNodeIn: aStatement [
 	"The node of aStatement that starts EARLIEST in the module source, when that
-	is before the statement itself, or nil.  A PEP 695 generic def's
-	synthesised assignment has one -- the decorator it calls precedes the def
-	it is placed at -- and so does a decorated CLASS (P4.4b), which starts at
-	its ``class'' keyword while its decorators, applied by its statement at
-	their own lines, come before it."
+	is before the statement itself, or nil.  A PEP 695 generic def's or
+	class's synthesised assignment has one -- the decorator it calls precedes
+	the def or class it is placed at (P4.3a, P4.4e) -- and so does a decorated
+	CLASS (P4.4b), which starts at its ``class'' keyword while its decorators,
+	applied by its statement at their own lines, come before it."
 
 	| best walk |
 	(aStatement isKindOf: ClassDefAst) ifTrue: [
@@ -204,8 +204,6 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	    class in an ``if'', a ``try'', a ``with'', a loop or a ``match'' case
 	    is built here since P4.4c, unless the class's own predicate refuses
 	    it (``class:<why>'');
-	  * the statements the parser synthesises for a PEP 695 class
-	    (``typeParams'');
 	  * yield and await, which module scope rejects anyway (``yield'').
 
 	A LAMBDA, a COMPREHENSION and a call that reads the calling scope --
@@ -242,16 +240,14 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 			^ ('nested:' , (importlib ___irCensusKindOf___: aValue)) asSymbol].
 		(aValue isKindOf: FunctionDefAst) ifTrue: [
 			^ self ___irRefusalInDefHeader___: aValue]].
-	"A PEP 695 ``class C[T]'' or ``def f[T]'' is rewritten by the parser into a
-	scope def, ``C = deco(___generic_parameters_of_C___())'' and a del, the last
-	two at the class's offset; the text stamps the decorator's call with the
-	decorator's line (CPython's), the IR call node has only the class's.  They
-	are the class statement's own, and go with it (P4.4).  A generic DEF's
-	(P4.3a) are built through IR: its call node is at the decorator's line."
-	(cls == NameAst and: [(aValue id asString beginsWith: '___generic_parameters_of_')
-		and: [(aValue id asString endsWith: '___')
-		and: [(self ___typeParamScopeBuildsADef___: aValue) not]]])
-			ifTrue: [^ #'typeParams'].
+	"A PEP 695 ``class C[T]'', ``def f[T]'' or ``type A[T] = V'' is rewritten
+	by the parser into a scope def, ``C = deco(___generic_parameters_of_C___())''
+	and a del (PythonParser >> ___rewriteTypeParamStatement___).  All three are
+	built through IR: the def as any top-level def is (P4.3a), the class it
+	holds as a method-local class (P3), and the assignment and the del as
+	plain statements (P4.4e).  The assignment's decorator call is at the
+	decorator's line, which the helper's slice reaches back to
+	(___earliestNodeIn:); the call of the scope function is at the class's."
 	cls == LambdaAst ifTrue: [^ self ___irRefusalInValue___: aValue args].
 	({ YieldAst. YieldFromAst. AwaitAst } includes: cls) ifTrue: [^ #'yield'].
 	^ self ___irRefusalBelow___: aValue
@@ -300,32 +296,6 @@ ModuleBodySeam class >> ___moduleClassesIn___: aStatement [
 										nm == #parent ifFalse: [walk value: (v instVarAt: i)]]]]]].
 	walk value: aStatement.
 	^ found
-
-]
-
-{ #category : 'eligibility' }
-ModuleBodySeam class >> ___typeParamScopeBuildsADef___: aNameAst [
-	"Is aNameAst, a read of a PEP 695 scope function
-	``___generic_parameters_of_<name>___'' in a module statement, the read of
-	a generic DEF's scope -- one whose body defines the function of that name,
-	not a class?  Found among the module's statements: the scope def is a
-	sibling of the statement holding the read."
-
-	| stmt block scope id generic |
-	stmt := aNameAst.
-	[stmt notNil and: [((stmt parent isKindOf: BlockAst)
-		and: [stmt parent parent isKindOf: ModuleAst]) not]]
-		whileTrue: [stmt := stmt parent].
-	stmt isNil ifTrue: [^ false].
-	block := stmt parent.
-	scope := (block body ifNil: [#()]) detect: [:each |
-		(each isKindOf: FunctionDefAst) and: [each name asString = aNameAst id asString]]
-		ifNone: [nil].
-	scope isNil ifTrue: [^ false].
-	id := aNameAst id asString.
-	generic := id copyFrom: '___generic_parameters_of_' size + 1 to: id size - 3.
-	^ (scope body body ifNil: [#()]) anySatisfy: [:each |
-		(each isKindOf: FunctionDefAst) and: [each name asString = generic]]
 
 ]
 
