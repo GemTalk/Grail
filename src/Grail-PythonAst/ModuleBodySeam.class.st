@@ -583,9 +583,14 @@ ModuleBodySeam >> ___blankBodyOf: aStatement in: aSlice from: aBegin [
 	try, a with, a loop or a match case (P4.4c): built through IR, that body
 	is its class helper's, a method of its own with its own slice, and the
 	statement holds only the class's header, as for a class at the top of
-	the body."
+	the body.
 
-	self ___blankFrom: (self ___bodyStartOf: aStatement) to: aStatement endPosition
+	A PEP 695 scope def ENDS at the keyword of the class or def it builds
+	(its own last statements are synthesised there), so the body runs to the
+	latest end beneath it (___latestEndIn:), not to the def's own end."
+
+	self ___blankFrom: (self ___bodyStartOf: aStatement)
+		to: ((self class ___latestEndIn: aStatement) ifNil: [aStatement endPosition])
 		in: aSlice from: aBegin.
 	(self class ___moduleClassesIn___: aStatement) do: [:each |
 		each == aStatement ifFalse: [
@@ -620,9 +625,15 @@ ModuleBodySeam >> ___bodyStartIn: aStatement [
 	aStatement body isNil ifTrue: [^ nil].
 	stmts := aStatement body body ifNil: [#()].
 	stmts isEmpty ifTrue: [^ nil].
-	"A def the parser SYNTHESISED -- a PEP 695 scope function -- has its body
-	at its own offset (every token of it is placed at the class or def it
-	stands for), so there is no body text to leave out."
+	"A def the parser SYNTHESISED -- a PEP 695 scope function -- has its own
+	statements at its own offset (each token it adds is placed at the class
+	or def it stands for), but the class or def it builds keeps the source's
+	tokens: its body is that one's.  The scope's header and the class's or
+	def's own header line stay, as a top-level class's do (P4.4e)."
+	(CallAst ___isTypeParamScope___: aStatement) ifTrue: [
+		^ (stmts reverse detect: [:each |
+				(each isKindOf: ClassDefAst) or: [each isKindOf: FunctionDefAst]]
+			ifNone: [nil]) ifNotNil: [:built | self ___bodyStartIn: built]].
 	(stmts first beginPosition isNil
 		or: [aStatement beginPosition isNil
 		or: [stmts first beginPosition <= aStatement beginPosition]]) ifTrue: [^ nil].
@@ -669,10 +680,14 @@ ModuleBodySeam >> ___buildIR: aSelector from: firstStmt to: lastStmt [
 	src := moduleAst source.
 	begin := stmts first beginPosition.
 	end := (stmts last endPosition ifNil: [src size]) min: src size.
-	"A statement the parser synthesised at a PEP 695 class's keyword can END
-	a compound statement whose class runs on past it: the slice reaches its
-	end, so the helper's Python holds every line its code has positions for."
-	(self class ___latestEndIn: stmts last) ifNotNil: [:p | end := p min: src size].
+	"The statements the parser synthesises for a PEP 695 class all END at its
+	``class'' keyword -- the del last, so a group ending with it stops at the
+	keyword -- and so does a compound statement whose last statement is one,
+	while the class goes on past it.  The slice reaches the latest end in the
+	group, so the helper's Python holds the class's header line and every line
+	its code has positions for; a body is blanked or cut off below."
+	stmts do: [:each |
+		(self class ___latestEndIn: each) ifNotNil: [:p | end := end max: (p min: src size)]].
 	"A TOP-LEVEL DEF'S BODY IS NOT THIS METHOD'S (P4.3a): it is the module
 	class's method, which carries it already.  Attached here, its lines would
 	be this helper's positions (BaseException class >> pythonPositionsForMethod:

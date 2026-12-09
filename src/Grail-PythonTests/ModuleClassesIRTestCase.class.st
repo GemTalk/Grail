@@ -389,9 +389,10 @@ ModuleClassesIRTestCase >> testPep695StatementsAreBuiltThroughIR [
 	and 2 aliases are each a scope def, an assignment and a del: the dels
 	alone are 24 ``msi:Delete'' rows, where they were ``msr:typeParams''.  Each
 	class is built by an IR class helper of its own, a method-local one of its
-	scope function (P3)."
+	scope function (P3), and the statement helpers' Python holds the class's
+	header line but not its body, which is that helper's (#1137)."
 
-	| rows body helpers |
+	| rows body helpers sources |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
 	importlib ___irStrictForce___: true.
 	importlib ___irCensusReset___.
@@ -415,7 +416,12 @@ ModuleClassesIRTestCase >> testPep695StatementsAreBuiltThroughIR [
 		collect: [:sel | BaseException ___classBodyHelperClassNameFor___: sel].
 	#('Plain' 'Many' 'Lazy' 'Res' 'Private' 'Sup' 'Later' 'Decorated' 'Wrapped' 'FrameProbe'
 	  'NT' 'Proto' 'WithMeta' 'DC')
-		do: [:n | self assert: (helpers includes: n) description: n]
+		do: [:n | self assert: (helpers includes: n) description: n].
+	sources := ((body selectorsForEnvironment: 1) select: [:sel | ModuleBodySeam isHelperSelector: sel])
+		collect: [:sel | (body compiledMethodAt: sel environmentId: 1) sourceString].
+	self assert: (sources anySatisfy: [:src | (src indexOfSubCollection: 'class Sup[T](Base):') > 0]).
+	self deny: (sources anySatisfy: [:src |
+		(src indexOfSubCollection: 'return ''Sup>'' + super().f()') > 0])
 
 ]
 
