@@ -254,6 +254,37 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 
 ]
 
+{ #category : 'private' }
+ModuleBodySeam class >> ___latestEndIn: aStatement [
+	"The end offset of the node of aStatement that ends LATEST in the module
+	source, when that is after the statement's own end, or nil.  A statement
+	the parser synthesised for a PEP 695 class or alias -- the scope def, the
+	assignment, the del -- is placed at the ``class'' (or ``type'') keyword,
+	so a compound statement whose LAST statement is one of them ends there,
+	while the class it builds goes on past it: in a module-level ``if'' the
+	scope def is a closure of this helper, whose code has positions up to the
+	end of the class (P4.4e)."
+
+	| best walk |
+	aStatement endPosition isNil ifTrue: [^ nil].
+	best := nil.
+	walk := nil.
+	walk := [:v |
+		(v isKindOf: SequenceableCollection)
+			ifTrue: [v isString ifFalse: [v do: [:e | walk value: e]]]
+			ifFalse: [
+				(v isKindOf: AbstractNode) ifTrue: [
+					((v respondsTo: #endPosition) and: [v endPosition notNil
+						and: [v endPosition > (best ifNil: [aStatement endPosition])]])
+							ifTrue: [best := v endPosition].
+					v class allInstVarNames doWithIndex: [:nm :i |
+						nm == #parent ifFalse: [walk value: (v instVarAt: i)]]]]].
+	aStatement class allInstVarNames doWithIndex: [:nm :i |
+		nm == #parent ifFalse: [walk value: (aStatement instVarAt: i)]].
+	^ best
+
+]
+
 { #category : 'budget' }
 ModuleBodySeam class >> ___limit: anIndex default: anInteger [
 	"The budget figure at anIndex of the session's forced limits, or
@@ -638,6 +669,10 @@ ModuleBodySeam >> ___buildIR: aSelector from: firstStmt to: lastStmt [
 	src := moduleAst source.
 	begin := stmts first beginPosition.
 	end := (stmts last endPosition ifNil: [src size]) min: src size.
+	"A statement the parser synthesised at a PEP 695 class's keyword can END
+	a compound statement whose class runs on past it: the slice reaches its
+	end, so the helper's Python holds every line its code has positions for."
+	(self class ___latestEndIn: stmts last) ifNotNil: [:p | end := p min: src size].
 	"A TOP-LEVEL DEF'S BODY IS NOT THIS METHOD'S (P4.3a): it is the module
 	class's method, which carries it already.  Attached here, its lines would
 	be this helper's positions (BaseException class >> pythonPositionsForMethod:
