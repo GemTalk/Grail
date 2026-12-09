@@ -4960,6 +4960,26 @@ ClassDefAst >> ___methodAttributeAssigns___ [
 
 ]
 
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___moduleClassCellKey___ [
+	"The key of this MODULE-SCOPE class's ``__class__'' cell, as a String:
+	``___cell_<Name>@<module>@<offset>___''.  The class statement's, not the
+	class name's: ``class B(B)'' makes two classes named B, one in the other's
+	chain, and a name-keyed cell found through the receiver's chain would hand
+	the first B's methods the second B -- the very by-name read the cell
+	replaces (#2388).  The module and the offset of the statement in its
+	source make it unique in a chain; both are what the store and every read
+	compute from the same AST, a rebuild from source included.
+
+	The ``___cell_<Name>'' prefix is the closure-cell spelling the readers'
+	stack recovery parses (Object >> ___grailClassCellFromFrames___:, which
+	stops the name at the first ``@'', a character no Python name has)."
+
+	^ '___cell_' , name asString , '@' , self ___enclosingModuleName___ asString
+		, '@' , (self beginPosition ifNil: [0]) printString , '___'
+
+]
+
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___nonlocalTargetIsAssignableHere___: aSymbol [
 	"True when aSymbol is a plain assignable Smalltalk temp in the scope this
@@ -7091,7 +7111,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCapturedNames savedCapturedWriteNames
 	  siblings savedConditionalNames decoratedFuncNames savedDecoratedFuncNames
 	  metaclassKw savedAliasTargets savedNeedsClassCell savedNeedsClassDict savedCellMethodNames
-	  savedCellRebindable
+	  savedCellRebindable moduleCellKey savedModuleCellKey
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
 	  clsVar superclass entryDepth callerDecorates bindsModuleHere callerGuards |
@@ -7322,6 +7342,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	closure-cell path."
 	savedIsModuleScope := CallAst classDefIsModuleScope.
 	CallAst classDefIsModuleScope: self isModuleScopeClassDef.
+	"A module-scope class whose defs are built through IR stores a
+	``__class__'' cell on itself (below, after ___grailBeginClassBuild___), and
+	its IR methods read their class from it (#2388).  Decided here, with the
+	module-scope flag set, because that is what the seam test reads; a nested
+	class resets it, so its own methods are not taken for this class's."
+	savedModuleCellKey := CallAst moduleClassCellKey.
+	moduleCellKey := (CallAst classDefIsModuleScope == true
+			and: [importlib ___irClassSeamEnabled___])
+		ifTrue: [self ___moduleClassCellKey___]
+		ifFalse: [nil].
+	CallAst moduleClassCellKey: moduleCellKey.
 
 	"classBeingCompiled is only used as a non-nil marker here; the
 	actual class doesn't exist until the emitted code runs."
@@ -7667,6 +7698,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst classFunctionNames: savedFuncNames.
 		CallAst classStaticFunctionNames: savedStaticFuncNames.
 		CallAst classDefIsModuleScope: savedIsModuleScope.
+		CallAst moduleClassCellKey: savedModuleCellKey.
 		CallAst classVarargsFunctionNames: savedVarargsFuncNames.
 		CallAst classDecoratedFunctionNames: savedDecoratedFuncNames.
 		CallAst classPropertyNames: savedPropertyFuncNames.
@@ -8623,6 +8655,19 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	unless the class is in GrailCanonicalClassSet, and only a module-scope class
 	is ever registered there.  So a leak cannot change any behaviour."
 	e statement: [e send: #'___grailBeginClassBuild___' env: 1 to: clsVar].
+	"THE ``__class__'' CELL of a module-scope class whose methods read it
+	(moduleCellKey, decided with the methods above): the class itself, stored
+	once, here -- after the mint and the build mark, so a rebuild's store is
+	definitional and survives the overlay reset; before the body, the metaclass
+	and __init_subclass__, any of which may call a method that reads it.  Not a
+	``[C]'' block, as a method-local class's cell is: a canonical class's
+	holder is committed, and a block would commit its home context.  Never
+	stored again after the decorators: CPython's ``__class__'' is the class
+	type.__new__ built, not what the decorators answer (#2388)."
+	moduleCellKey isNil ifFalse: [
+		e statement: [
+			e send: #'___grailStoreClassCell___:' env: 1 to: clsVar
+				with: {[e symbol: moduleCellKey]}]].
 	"The record of which annotations ran starts empty with the body, as CPython's
 	__conditional_annotations__ cell does (Python/codegen.c:1566-1569)."
 	self ___keepsExecutionRecord___ ifTrue: [
