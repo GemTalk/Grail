@@ -122,8 +122,8 @@ AssignAst >> ___emitIRChainOn___: aBuilder [
 						aBuilder add: (self
 							___emitIRClassBodyRuntimeStoreOf___: t id
 							from: (aBuilder var: chainLeaf) on: aBuilder)]
-					ifFalse: [aBuilder add: (aBuilder
-						assign: (aBuilder leafFor: t id asSymbol) from: (aBuilder var: chainLeaf))]]].
+					ifFalse: [aBuilder add: (self
+						___emitIRLocalStoreOf___: t id from: (aBuilder var: chainLeaf) on: aBuilder)]]].
 		(t isKindOf: AttributeAst) ifTrue: [
 			t ___irIsClassChangeTarget___
 				ifTrue: [
@@ -241,7 +241,7 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 	* a tuple / list target: printSmalltalkTupleStoreOn:target:'s holder +
 	  coercion + per-element stores (___emitIRUnpack___), holder ___unpack___."
 
-	| tgt v leaf objV idxV |
+	| tgt v objV idxV |
 	targets size > 1 ifTrue: [^ self ___emitIRChainOn___: aBuilder].
 	tgt := targets first.
 	"``nonlocal x; x = v'' inside a method of a METHOD-LOCAL class: the name is
@@ -273,9 +273,14 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 			aBuilder atNode: self.
 			aBuilder add: (self ___emitIRClassBodyRuntimeStoreOf___: tgt id from: v on: aBuilder).
 			^ self].
-	((tgt isKindOf: NameAst) and: [(aBuilder leafFor: tgt id asSymbol) isNil]) ifTrue: [
+	((tgt isKindOf: NameAst)
+		and: [(aBuilder leafFor: tgt id asSymbol) isNil
+			or: [(tgt ___classBodyScopeDeclares___: tgt id)
+				and: [self isModuleScopeStoreTarget: tgt]]]) ifTrue: [
 		"A module-scope store (cut 69): the target has no leaf on the builder
-		because it is not a local of this def."
+		because it is not a local of this def -- or it is a name a class body
+		declared ``global'' that the enclosing def ALSO binds as a local, whose
+		leaf is that def's and not this store's (#2353)."
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
 		aBuilder add: (self ___emitIRModuleStoreOf___: v to: tgt on: aBuilder).
@@ -333,9 +338,8 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 		self ___emitIRUnpack___: tgt from: v holder: '___unpack___' on: aBuilder.
 		^ self].
 	v := value ___emitIRValueOn___: aBuilder.
-	leaf := aBuilder leafFor: tgt id asSymbol.
 	aBuilder atNode: self.
-	aBuilder add: (aBuilder assign: leaf from: v).
+	aBuilder add: (self ___emitIRLocalStoreOf___: tgt id from: v on: aBuilder).
 	^ self
 
 ]
@@ -444,7 +448,11 @@ AssignAst >> ___irChainTargetKind___: aTarget locals: localNames [
 		reached past a class writes a setter cell, which is neither a module
 		route nor a temp, and it stays on text."
 		(CallAst classBeingCompiled notNil
-			and: [aTarget ___enclosingFunctionLocalBeyondClass___: aTarget id]) ifTrue: [^ nil].
+			and: [(aTarget ___enclosingFunctionLocalBeyondClass___: aTarget id)
+			and: [(aTarget ___classBodyScopeDeclares___: aTarget id) not]]) ifTrue: [^ nil].
+		"...but a CLASS BODY's ``nonlocal x'' is not that: the class body is
+		built in the enclosing frame's own helper, where x is the carried
+		capture's leaf (___emitIRLocalStoreOf___:from:on:, #2353)."
 		"``global n; a = n = expr'' -- and a module-level chain, where the
 		targets are module variables rather than locals.  Both used to die on
 		the localNames test below, which a name bound to the module never
@@ -811,7 +819,7 @@ AssignAst >> isClassBodyRuntimeStoreTarget: aNameAst [
 	Such a binding is a class attribute, not a block temp."
 
 	(aNameAst isKindOf: NameAst) ifFalse: [^ false].
-	^ self ___inClassBodyRuntimeScope___
+	^ self ___isClassBodyRuntimeStoreOf___: aNameAst id
 
 ]
 

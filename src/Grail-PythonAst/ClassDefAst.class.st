@@ -317,6 +317,24 @@ ClassDefAst >> ___classBodyAliasesReadInOrder___ [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyAttributePairsOf___: stmt [
+	"stmt's classBodyAttributePairs, or none when stmt is emitted as a runtime
+	statement because it binds a name the body declared ``global'' or
+	``nonlocal'' (___isClassBodyDeclaredNameStatement___:).  Such a statement
+	binds every one of its names where it runs -- the declared ones off the
+	class, the rest through the definitional store -- so a pair for any of
+	them would evaluate the value a second time.
+
+	The ONE answer classBodyAttributes and the store-position scan of
+	printSmalltalkRuntimeOn: both read: the Nth pair of a name must be the Nth
+	position recorded for it."
+
+	(self ___isClassBodyDeclaredNameStatement___: stmt) ifTrue: [^ #()].
+	^ stmt classBodyAttributePairs
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyBindsAsDefinition___: aSymbol [
 	"True when this class body binds aSymbol with a ``def'' or a nested
 	``class'' -- a binding that compiles to a Smalltalk method or a per-class
@@ -557,7 +575,83 @@ ClassDefAst >> ___classBodyConditionalNames___ [
 	AbstractNode >> emitNameStoreOn:target:rhs:); without the name here the
 	READ fell through to module scope and raised NameError one line later."
 	names addAll: self ___classBodyWalrusNames___.
+	"...but not a name the body declared ``global'' or ``nonlocal''.  Its every
+	store goes to the module or the enclosing function (#2353), never to the
+	class, so a read of it there has nothing to find: ``nonlocal v; for v in
+	...'' wrote v and the next line's read of it raised NameError."
+	(body globalNames ifNil: [#()]) do: [:n | names remove: n asSymbol ifAbsent: []].
+	(body nonlocalNames ifNil: [#()]) do: [:n | names remove: n asSymbol ifAbsent: []].
 	^ names
+
+]
+
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyDeclaredNamesBoundBy___: stmt [
+	"The names this class body declared ``global'' or ``nonlocal'' that stmt
+	binds or deletes in the class body's own scope, at any depth, as Symbols:
+	___classBodyDeclaredNamesIn___:unbindingOnly:'s, every binder counted."
+
+	^ self ___classBodyDeclaredNamesIn___: stmt unbindingOnly: false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyDeclaredNamesIn___: aNode unbindingOnly: unbindingOnly [
+	"The names this class body declared ``global'' or ``nonlocal'' that aNode
+	binds or deletes in the class body's own scope, at any depth, as Symbols.
+	With unbindingOnly, only the ones it UNBINDS: a ``del'' and an ``except
+	... as'' name, which PEP 3110 deletes when the handler ends.
+
+	Every binder counts, because each one is a store of the name and the
+	declaration decides where that store goes (#2353): an assignment or
+	unpack target, an augmented one, a ``for'' target, a ``with ... as'' or
+	walrus name (Store-context NameAsts), a ``del'' (Del-context), an
+	``except ... as'' name, an import, a match capture.  A nested def,
+	lambda, class or comprehension is a scope of its own and is not entered;
+	a ``def'' or ``class'' of a declared name is not one of these statements
+	(it compiles to a method or a nested class, not a store)."
+
+	| declared found walk note |
+	found := IdentitySet new.
+	body isNil ifTrue: [^ found].
+	declared := IdentitySet new.
+	(body globalNames ifNil: [#()]) do: [:n | declared add: n asSymbol].
+	(body nonlocalNames ifNil: [#()]) do: [:n | declared add: n asSymbol].
+	declared isEmpty ifTrue: [^ found].
+	note := [:n | (declared includes: n asSymbol) ifTrue: [found add: n asSymbol]].
+	walk := nil.
+	walk := [:node |
+		(node isKindOf: NameAst)
+			ifTrue: [
+				((node ctx isKindOf: DelAst)
+					or: [unbindingOnly not and: [node ctx isKindOf: StoreAst]])
+						ifTrue: [note value: node id]]
+			ifFalse: [
+				(node isKindOf: ExceptHandlerAst) ifTrue: [
+					node name ifNotNil: [:n | note value: n]].
+				unbindingOnly ifFalse: [
+					((node isKindOf: ImportAst) or: [node isKindOf: ImportFromAst]) ifTrue: [
+						node ___boundTargetNames___ do: [:n | note value: n]].
+					(node isKindOf: MatchAst) ifTrue: [
+						node ___capturedIds___ do: [:n | note value: n]]].
+				((node isKindOf: FunctionDefAst) or: [(node isKindOf: LambdaAst)
+					or: [(node isKindOf: ClassDefAst) or: [(node isKindOf: ListCompAst)
+					or: [(node isKindOf: SetCompAst) or: [(node isKindOf: DictCompAst)
+					or: [node isKindOf: GeneratorExpAst]]]]]]) ifFalse: [
+						2 to: node class instSize do: [:i |
+							| v |
+							v := node instVarAt: i.
+							(v isKindOf: AbstractNode)
+								ifTrue: [walk value: v]
+								ifFalse: [
+									((v isKindOf: SequenceableCollection)
+										and: [(v isKindOf: CharacterCollection) not]) ifTrue: [
+											v do: [:each |
+												(each isKindOf: AbstractNode)
+													ifTrue: [walk value: each]]]]]]]].
+	walk value: aNode.
+	^ found
 
 ]
 
@@ -732,6 +826,15 @@ ClassDefAst >> ___classBodyGlobalTargetNames___: stmt [
 		ifFalse: [(stmt isKindOf: AugAssignAst)
 			ifTrue: [Array with: stmt target]
 			ifFalse: [^ #()]].
+	"Only a statement EVERY target of which is a declared bare name: one that
+	also binds a class name (``g = y = v'') or unpacks (``g, y = v'') is a
+	runtime statement instead (___isClassBodyDeclaredNameStatement___:),
+	whose stores each find their own scope.  Emitted here, outside the
+	class-body runtime class, ``y'' had no binding at all -- an undefined
+	symbol that failed the whole module (#2353)."
+	(targets allSatisfy: [:t |
+		(t isKindOf: NameAst) and: [self ___classBodyDeclaresElsewhere___: t id asSymbol]])
+			ifFalse: [^ #()].
 	^ (targets select: [:t |
 		(t isKindOf: NameAst) and: [globals includes: t id asSymbol]])
 
@@ -867,6 +970,11 @@ ClassDefAst >> ___classBodyNonlocalTargetNames___: stmt [
 		ifFalse: [(stmt isKindOf: AugAssignAst)
 			ifTrue: [Array with: stmt target]
 			ifFalse: [^ #()]].
+	"Only when every target is a declared bare name, as
+	___classBodyGlobalTargetNames___: says."
+	(targets allSatisfy: [:t |
+		(t isKindOf: NameAst) and: [self ___classBodyDeclaresElsewhere___: t id asSymbol]])
+			ifFalse: [^ #()].
 	^ (targets select: [:t |
 		(t isKindOf: NameAst) and: [nonlocals includes: t id asSymbol]])
 
@@ -3664,6 +3772,12 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 					ifNotNil: [:r | 'runtime:' , r]]
 				ifFalse: [self ___irClassBodyRuntimeReason___: aStmt bound: boundNames].
 			^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:declared:' , reason) asSymbol]].
+	"Any other statement binding a declared name -- an import, an unpack, a
+	loop, an ``if'' -- is a runtime statement the walk emits verbatim
+	(___isClassBodyDeclaredNameStatement___:, #2353), judged as one."
+	(self ___isClassBodyDeclaredNameStatement___: aStmt) ifTrue: [
+		reason := self ___irClassBodyRuntimeReason___: aStmt bound: boundNames.
+		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:declared:' , reason) asSymbol]].
 	((aStmt isKindOf: AssignAst)
 		and: [aStmt targets allSatisfy: [:t | t isKindOf: NameAst]]) ifTrue: [
 			"A global- or nonlocal-declared target is refused below with its
@@ -3875,6 +3989,24 @@ ClassDefAst >> ___irEnclosingFunctionDef___ [
 			ifTrue: [^ node].
 		node := node parent].
 	^ nil
+
+]
+
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irFlowBound___: boundIn locals: localSet [
+	"The default rule (a class statement binds its own name), and then a name
+	the class body -- or a class nested in it -- declared ``nonlocal'' and
+	UNBINDS is no longer definitely bound in the enclosing def
+	(___irUnboundNonlocalNames___, #2353).  Without it the def read the name
+	with no unbound guard after the class statement and answered nil where
+	CPython raises."
+
+	| out |
+	out := super ___irFlowBound___: boundIn locals: localSet.
+	out isNil ifTrue: [^ out].
+	self ___irUnboundNonlocalNames___ do: [:n | out remove: n asString ifAbsent: []].
+	^ out
 
 ]
 
@@ -4401,6 +4533,25 @@ ClassDefAst >> ___irTopLevelWriteNames___: localSet [
 ]
 
 { #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irUnboundNonlocalNames___ [
+	"The names this class body declared ``nonlocal'' and UNBINDS -- ``del x'',
+	or ``except E as x'', whose handler ends by deleting it -- together with
+	those of the classes nested directly in it, whose ``nonlocal'' skips this
+	class and names the same enclosing def's variable."
+
+	| out |
+	out := Set new.
+	body isNil ifTrue: [^ out].
+	body body do: [:stmt |
+		body nonlocalNames ifNotNil: [:declared |
+			(self ___classBodyDeclaredNamesIn___: stmt unbindingOnly: true) do: [:n |
+				(declared includes: n) ifTrue: [out add: n]]].
+		(stmt isKindOf: ClassDefAst) ifTrue: [out addAll: stmt ___irUnboundNonlocalNames___]].
+	^ out
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irUncarriedCaptureNames___: localNames [
 	"The captures the helper cannot carry -- everything ___irCarriedCaptureNames___:
 	leaves behind.  Non-empty is the ``classDef:capturesLocal'' refusal.
@@ -4455,6 +4606,29 @@ ClassDefAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 	attribute or an inner scope's local."
 
 	^ self
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isClassBodyDeclaredNameStatement___: stmt [
+	"Is stmt a class-body statement that binds a name the body declared
+	``global'' or ``nonlocal'' (___classBodyDeclaredNamesBoundBy___:), other
+	than the plain declared assignment the walk already emits on its own
+	(___classBodyGlobalTargetNames___: / ___classBodyNonlocalTargetNames___:)?
+
+	Such a statement is a RUNTIME statement (#2353), emitted verbatim under the
+	class-body runtime class like a ``for'' or a ``try'': each store in it
+	then asks where its name goes (___isClassBodyRuntimeStoreOf___:,
+	___nameStoreRoutesToModule___:), so the declared names reach the module or
+	the enclosing function and every other name the class.  Without it the
+	structural compile took the statement's attribute pairs, which bound an
+	import or an unpack of the name on the class or dropped it, and a
+	class-body ``if'' stored every name its branches assign on the class."
+
+	((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst]) ifTrue: [^ false].
+	(self ___classBodyGlobalTargetNames___: stmt) isEmpty ifFalse: [^ false].
+	(self ___classBodyNonlocalTargetNames___: stmt) isEmpty ifFalse: [^ false].
+	^ (self ___classBodyDeclaredNamesBoundBy___: stmt) notEmpty
 
 ]
 
@@ -4546,6 +4720,10 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 	An augmented store through an ATTRIBUTE or a SUBSCRIPT -- ``ns.n += 1'',
 	``d['k'] += 1'' -- binds no class attribute, and CPython runs it all the
 	same: it was dropped whole, on every path (#2304, #2340)."
+	"A statement binding a name the body declared ``global'' or ``nonlocal'',
+	other than the plain declared assignment: every store in it finds its own
+	scope (#2353)."
+	(self ___isClassBodyDeclaredNameStatement___: aStatement) ifTrue: [^ true].
 	(aStatement isKindOf: AugAssignAst) ifTrue: [
 		^ (aStatement target isKindOf: NameAst) not
 			or: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
@@ -5404,7 +5582,7 @@ ClassDefAst >> classBodyAttributes [
 	class attribute like any assignment -- werkzeug's EnvironBuilder does
 	that, then ``del json''.)"
 	body body do: [:stmt |
-		stmt classBodyAttributePairs do: [:pair |
+		(self ___classBodyAttributePairsOf___: stmt) do: [:pair |
 			((aliasNames includes: pair key)
 				or: [(nonlocals includes: pair key asSymbol)
 				or: [globals includes: pair key asSymbol]])
@@ -8702,7 +8880,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			collected from these same statements in this same order, so the
 			Nth pair for a name is the Nth position recorded here
 			(___storePositionOf___:in:seen:)."
-			stmt classBodyAttributePairs do: [:pair |
+			(self ___classBodyAttributePairsOf___: stmt) do: [:pair |
 				(storePositions at: pair key asSymbol ifAbsentPut: [OrderedCollection new])
 					add: pos].
 		].
@@ -8836,7 +9014,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 												className: self ___stVarName___
 												siblingNames: (self ___decoratorScopeFor___: stmt
 													base: (self ___classBodyDecoratorScopeWith___: classAttrs))]]
-									ifFalse: [(stmt isKindOf: IfAst)
+									ifFalse: [((stmt isKindOf: IfAst)
+											and: [(self ___isClassBodyDeclaredNameStatement___: stmt) not])
 										ifTrue: [self emitClassBodyIf: stmt on: e]
 										ifFalse: [(methodAttributeAssigns includesIdentical: stmt)
 											ifTrue: [self emitMethodAttributeAssign: stmt on: e]
