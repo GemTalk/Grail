@@ -586,7 +586,7 @@ AbstractNode >> ___catchTargetUnbindsAClassBodyName___: aNameSymbol [
 	NAME''."
 
 	^ (self ___nameStoreRoutesToModule___: aNameSymbol asSymbol) not
-		and: [self ___inClassBodyRuntimeScope___]
+		and: [self ___isClassBodyRuntimeStoreOf___: aNameSymbol]
 
 ]
 
@@ -603,7 +603,7 @@ AbstractNode >> ___catchTargetUnbindsAClassCell___: aNameSymbol [
 	route and a class-body runtime statement win."
 
 	^ (self ___nameStoreRoutesToModule___: aNameSymbol asSymbol) not
-		and: [self ___inClassBodyRuntimeScope___ not
+		and: [(self ___isClassBodyRuntimeStoreOf___: aNameSymbol) not
 		and: [self ___nameStoreRoutesToClassCell___: aNameSymbol asSymbol]]
 
 ]
@@ -623,7 +623,7 @@ AbstractNode >> ___catchTargetUnbindsALocal___: aNameSymbol [
 	___catchTargetUnbindsAClassCell___:."
 
 	^ (self ___nameStoreRoutesToModule___: aNameSymbol asSymbol) not
-		and: [self ___inClassBodyRuntimeScope___ not
+		and: [(self ___isClassBodyRuntimeStoreOf___: aNameSymbol) not
 		and: [(self ___nameStoreRoutesToClassCell___: aNameSymbol asSymbol) not]]
 
 ]
@@ -636,8 +636,7 @@ AbstractNode >> ___catchTargetUnbindsAModuleName___: aNameSymbol [
 	other store route; a class-body target is
 	___catchTargetUnbindsAClassBodyName___:'s."
 
-	^ (self ___nameStoreRoutesToModule___: aNameSymbol asSymbol)
-		and: [self ___inClassBodyRuntimeScope___ not]
+	^ self ___nameStoreRoutesToModule___: aNameSymbol asSymbol
 
 ]
 
@@ -660,6 +659,21 @@ AbstractNode >> ___classBodyScope___ [
 		child := node.
 		node := node parent].
 	^ nil
+
+]
+
+{ #category : 'Grail-Class Body' }
+AbstractNode >> ___classBodyScopeDeclares___: aSymbol [
+	"Did the CLASS BODY this node is evaluated in declare aSymbol ``global'' or
+	``nonlocal''?  Then a store of it there binds the module or the enclosing
+	function, never the class (#2353), whichever binder makes it: a ``for''
+	target, an ``except ... as'' or ``with ... as'' name, an import, a match
+	capture, an unpack, a ``del''.  False outside a class body."
+
+	| cls |
+	cls := self ___classBodyScope___.
+	cls isNil ifTrue: [^ false].
+	^ cls ___classBodyDeclaresElsewhere___: aSymbol asSymbol
 
 ]
 
@@ -1354,6 +1368,14 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	module instance; a METHOD-LOCAL class comes out of the closure cell keyed
 	``___cell_<ClassName>___'', which only the defining class carries."
 
+	"A module-scope class's method: the cell its class statement stored on the
+	class (CallAst class >> ___irModuleClassCellKeyFor___:, #2388)."
+	(CallAst ___irModuleClassCellKeyFor___: aBuilder) ifNotNil: [:key |
+		^ aBuilder
+			send: #'___moduleClassCell___:'
+			to: aBuilder selfNode
+			with: { aBuilder obj: key }
+			env: 1].
 	CallAst classDefIsModuleScope == false ifFalse: [
 		^ aBuilder
 			send: CallAst classBeingCompiled asSymbol
@@ -1475,6 +1497,38 @@ AbstractNode >> ___emitIRFreeVariableRead___: aSymbol parent: aNode on: aBuilder
 ]
 
 { #category : 'Grail-IR Codegen' }
+AbstractNode >> ___emitIRLocalStoreOf___: aSymbol from: aValueNode on: aBuilder [
+	"``x := v'' into the leaf for aSymbol -- the local branch every IR binder
+	ends in.  ANSWERS THE NODE, like ___emitIRModuleScopeStoreOf___:from:on:.
+
+	One exception, and why the branch has one home: a name a class body
+	declared ``nonlocal'', stored by a class-body RUNTIME statement (a loop
+	target, an ``except ... as'' name, an import, an unpack, a match capture;
+	#2353) inside a method-local class's IR helper.  The leaf there is the
+	helper's COPY of the carried capture, while every read of the name goes
+	through the enclosing frame's reader block (ClassBuildIREmitter >>
+	carriedLeaf:cell:setter:), so the write goes out through the frame's
+	setter block too, at once: ``___irSetter_<i>___ value: (x := v)'', whose
+	answer is v.  A write-back after the statement, as the plain declared
+	assignment's (ClassDefAst >> ___emitCarriedNonlocalWriteBack___:on:), was
+	too late for a read inside it: ``except E as x: y = x.args'' read the
+	enclosing x as it was before the handler.  That assignment is emitted with
+	no runtime class, so its code is unchanged."
+
+	| leaf setter |
+	leaf := aBuilder leafFor: aSymbol asSymbol.
+	setter := (CallAst classBodyRuntimeClass notNil
+		and: [aBuilder classBuildEmitter notNil
+		and: [self ___classBodyScopeDeclares___: aSymbol]])
+			ifTrue: [aBuilder classBuildEmitter setterForCarriedLeaf: leaf].
+	setter isNil ifTrue: [^ aBuilder assign: leaf from: aValueNode].
+	^ aBuilder
+		send: #'value:' to: (aBuilder var: setter)
+		with: { aBuilder assign: leaf from: aValueNode } env: 0
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 AbstractNode >> ___emitIRMatchCaptureStore___: aNameAst from: rhsNode on: aBuilder [
 	"emitNameStoreOn:target:rhs:'s IR twin, answered as an EXPRESSION so it can
 	sit inside a pattern's and: chain.  The four-way routing is
@@ -1547,13 +1601,13 @@ AbstractNode >> ___emitIRModuleScopeStoreOf___: aNameSymbol from: aValueNode on:
 		^ aBuilder
 			send: #dynamicInstVarAt:put: to: (self ___emitIRModuleReceiverOn___: aBuilder)
 			with: { aBuilder obj: sym. aValueNode } env: 0].
-	self ___inClassBodyRuntimeScope___ ifTrue: [
+	(self ___isClassBodyRuntimeStoreOf___: sym) ifTrue: [
 		^ self ___emitIRClassBodyRuntimeStoreOf___: sym from: aValueNode on: aBuilder].
 	"``nonlocal x'' in a method of a function-local class, or in a def nested in
 	one: the function's x, through the class's setter cell (#2332)."
 	(self ___nameStoreRoutesToClassCell___: sym) ifTrue: [
 		^ self ___emitIRClassCellStoreOf___: sym from: aValueNode on: aBuilder].
-	^ aBuilder assign: (aBuilder leafFor: sym) from: aValueNode
+	^ self ___emitIRLocalStoreOf___: sym from: aValueNode on: aBuilder
 
 ]
 
@@ -1741,8 +1795,8 @@ AbstractNode >> ___emitIRUnpackStore___: aTarget from: rhsNode holder: holderNam
 		(aTarget ___nameStoreRoutesToClassCell___: aTarget id asSymbol) ifTrue: [
 			^ aBuilder add: (self
 				___emitIRClassCellStoreOf___: aTarget id from: rhsNode on: aBuilder)].
-		^ aBuilder add: (aBuilder
-			assign: (aBuilder leafFor: aTarget id asSymbol) from: rhsNode)].
+		^ aBuilder add: (self
+			___emitIRLocalStoreOf___: aTarget id from: rhsNode on: aBuilder)].
 	(aTarget isKindOf: AttributeAst) ifTrue: [
 		"A slot on self (declared __slots__, or inferred under
 		GRAIL_INFERRED_SLOTS) is the accessor send."
@@ -1809,7 +1863,7 @@ AbstractNode >> ___emitModuleScopeStoreOf___: aNameSymbol from: sourceExpr on: a
 	straight into the class-build code.  Route it to the per-class definitional
 	store, which is also where NameAst reads it from (ClassDefAst >>
 	___classBodyConditionalNames___ lists both forms)."
-	self ___inClassBodyRuntimeScope___ ifTrue: [
+	(self ___isClassBodyRuntimeStoreOf___: sym) ifTrue: [
 		aStream
 			nextPutAll: CallAst classBodyRuntimeClass;
 			nextPutAll: ' @env1:___classBodyDefinitionalStore___: #''';
@@ -2893,7 +2947,7 @@ AbstractNode >> ___irIsClassBodyRuntimeStore___: aTarget [
 	| node |
 	((aTarget isKindOf: NameAst)
 		and: [((aTarget ctx) isKindOf: StoreAst)
-		and: [aTarget ___inClassBodyRuntimeScope___]]) ifFalse: [^ false].
+		and: [aTarget ___isClassBodyRuntimeStoreOf___: aTarget id]]) ifFalse: [^ false].
 	"Not a comprehension's own target, which is a temp of the comprehension
 	however deep in the class body it sits."
 	node := aTarget parent.
@@ -2928,7 +2982,7 @@ AbstractNode >> ___irMatchCaptureEligible___: aNameAst locals: localNames [
 	(aNameAst isKindOf: NameAst) ifFalse: [^ false].
 	sym := aNameAst id asSymbol.
 	(self ___nameStoreRoutesToModule___: sym) ifTrue: [^ true].
-	self ___inClassBodyRuntimeScope___ ifTrue: [^ true].
+	(self ___isClassBodyRuntimeStoreOf___: sym) ifTrue: [^ true].
 	(self ___nameStoreRoutesToClassCell___: sym) ifTrue: [^ true].
 	^ localNames includes: sym asString
 
@@ -3174,6 +3228,25 @@ AbstractNode >> ___isAstLocationName___: aName [
 
 ]
 
+{ #category : 'Grail-Class Body' }
+AbstractNode >> ___isClassBodyRuntimeStoreOf___: aSymbol [
+	"Does a store of aSymbol here go to the class being built -- its
+	definitional store -- because a class-body RUNTIME statement makes it
+	(___inClassBodyRuntimeScope___)?
+
+	Not when the body declared the name ``global'' or ``nonlocal'' (#2353).
+	The plain assignment's own route already knew that; every other binder
+	asked only whether it was in the class body, so ``global g; for g in
+	...'' bound the class.  A ``global'' name is the module's, which
+	___nameStoreRoutesToModule___: answers first; a ``nonlocal'' one is the
+	enclosing function's binding, which falls through to the local store
+	(___emitIRLocalStoreOf___:from:on: writes it out of an IR helper)."
+
+	^ self ___inClassBodyRuntimeScope___
+		and: [(self ___classBodyScopeDeclares___: aSymbol) not]
+
+]
+
 { #category : 'Grail-testing' }
 AbstractNode >> ___isFutureImport___ [
 	"Whether this is a ``from __future__ import'' statement.  Only an
@@ -3380,18 +3453,38 @@ AbstractNode >> ___nameStoreRoutesToModule___: aNameSymbol [
 	text and IR store helpers below, and the two catch-target unbinds that have
 	to undo exactly what those stores did.  It was already written twice, once
 	per store helper, when the unbinds needed it -- a third and fourth copy of a
-	four-way scope rule is how the paths diverge silently."
+	four-way scope rule is how the paths diverge silently.
+
+	It was written five more times, and that is how they did diverge (#2353).
+	The plain assignment's copy (isModuleScopeStoreTarget:) asked the nearest
+	enclosing SCOPE, counting a class body, while this one, the for target's,
+	the aug-assign's, the annotated assign's, the del's and the import's asked
+	only the nearest enclosing FUNCTION.  So in
+
+	    class C:
+	        global g
+	        for g in range(2): pass      # and except-as, with-as, import, ...
+
+	only ``g = 1'' reached the module; every other binder bound the class.  And
+	in the other direction, ``def f(): global g; class C: for g in ...'' sent
+	the class body's loop variable to the module, where CPython binds the
+	class: a class body is a scope of its own, and only ITS declaration can
+	send its store elsewhere.  The other copies now answer this one.
+
+	A CLASS BODY's store that its body does not declare ``global'' binds the
+	class (or, declared ``nonlocal'', the enclosing function), never the
+	module, whatever the module or an enclosing function declares; so the
+	module-variable clause is not asked for one."
 
 	| sym names |
 	sym := aNameSymbol asSymbol.
+	CallAst moduleClassBeingCompiled isNil ifTrue: [^ false].
+	(self ___nearestEnclosingScopeDeclaresGlobal___: sym) ifTrue: [^ true].
+	self ___classBodyScope___ notNil ifTrue: [^ false].
 	names := CallAst moduleVariableNames.
-	(CallAst moduleClassBeingCompiled notNil
-		and: [self ___nearestEnclosingFunctionDeclaresGlobal___: sym])
-		ifTrue: [^ true].
-	^ (CallAst moduleClassBeingCompiled notNil)
-		and: [(CallAst classBeingCompiled isNil)
+	^ (CallAst classBeingCompiled isNil)
 		and: [(names notNil and: [names includes: sym])
-		and: [(self ___pythonLocalInEnclosingFunctions___: sym) not]]]
+		and: [(self ___pythonLocalInEnclosingFunctions___: sym) not]]
 
 ]
 
@@ -3477,8 +3570,11 @@ AbstractNode >> ___nearestEnclosingScopeDeclaresGlobal___: aSymbol [
 	[node notNil] whileTrue: [
 		((node isKindOf: LambdaAst) and: [node ___functionBodyHolds___: child])
 			ifTrue: [^ false].
+		"A class is the scope only for its BODY: its decorators, bases and
+		keywords are evaluated in the scope around it (___classBodyScope___), so
+		``@(w := deco)'' on a class declaring ``global w'' binds the outer w."
 		(((node isKindOf: FunctionDefAst) and: [node ___functionBodyHolds___: child])
-			or: [node isKindOf: ClassDefAst])
+			or: [(node isKindOf: ClassDefAst) and: [child == node body]])
 				ifTrue: [^ self ___scopeNodeDeclaresGlobal___: node named: aSymbol].
 		"THE MODULE BODY IS A SCOPE TOO, and it is the one that answers for a
 		declaration written at top level.  Reaching the top used to answer
@@ -4380,7 +4476,7 @@ AbstractNode >> emitNameStoreOn: aStream target: aNameAst rhs: rhsSource [
 	routes through the tuple-unpack path failed to COMPILE in a class body:
 	``with cm() as (u, v):'' reported ``undefined symbol u; undefined symbol v''
 	and took the whole enclosing module down with it."
-	self ___inClassBodyRuntimeScope___ ifTrue: [
+	(self ___isClassBodyRuntimeStoreOf___: aNameAst id) ifTrue: [
 		aStream
 			nextPutAll: CallAst classBodyRuntimeClass;
 			nextPutAll: ' @env1:___classBodyDefinitionalStore___: #''';
@@ -4402,7 +4498,8 @@ AbstractNode >> emitNameStoreOn: aStream target: aNameAst rhs: rhsSource [
 	anywhere an expression can."
 	(CallAst inClassBodyValueEmit == true
 		and: [CallAst ___classBeingCompiledVar___ notNil
-		and: [self ___inClassBodyAttributeValueScope___]]) ifTrue: [
+		and: [self ___inClassBodyAttributeValueScope___
+		and: [(self ___classBodyScopeDeclares___: aNameAst id) not]]]) ifTrue: [
 		aStream
 			nextPutAll: '(';
 			nextPutAll: CallAst ___classBeingCompiledVar___;
@@ -4678,26 +4775,10 @@ AbstractNode >> isModuleScopeStoreTarget: aNameAst [
 	scope (parser-recorded into ``CallAst moduleVariableNames''), and
 	no enclosing function shadows it as a local."
 
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
-	"``global x'' in the nearest enclosing SCOPE forces the module
-	route -- even inside a class method (the emitters pick the module-
-	instance receiver via ___moduleStoreReceiverExpr___) and past any
-	enclosing-function shadow (Python: the declaration binds the name
-	to the module for the whole declaring scope).
+	"The rule is AbstractNode >> ___nameStoreRoutesToModule___:'s, which says
+	why there is one copy of it (#2353)."
 
-	A CLASS BODY counts as that scope.  ``class C: global x; x = 13''
-	rebinds the module's x and leaves C without an ``x'' attribute;
-	asking only about enclosing FUNCTIONS missed the declaration and
-	stored a class attribute instead."
-	(aNameAst ___nearestEnclosingScopeDeclaresGlobal___: aNameAst id)
-		ifTrue: [^ true].
-	CallAst classBeingCompiled ifNotNil: [^ false].
-	(aNameAst isModuleVariableName: aNameAst id) ifFalse: [^ false].
-	"PRECISE local-shadow check (writes + params; comprehension targets
-	and global-declared names excluded) -- not the over-approximating
-	___declaredInEnclosingFunction___: variables walk."
-	(aNameAst ___pythonLocalInEnclosingFunctions___: aNameAst id) ifTrue: [^ false].
-	^ true
+	^ aNameAst ___nameStoreRoutesToModule___: aNameAst id asSymbol
 
 ]
 

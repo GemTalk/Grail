@@ -1227,6 +1227,27 @@ Object class >> ___grailDeclaresBuiltinProperty___: aSym [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+Object class >> ___grailDefaultQualname___ [
+	"The qualname of a class with no ``___qualname___'' entry of its own: its
+	name, with the Python-name mapping for built-in kernel classes.  Also what a
+	class body reads as ``__qualname__'' for a top-level class, which has no
+	entry (Object >> ___classBodyDynamicRead___:)."
+
+	| bt id |
+	bt := self ___pythonBuiltinTypeName___.
+	bt @env0:notNil ifTrue: [^ bt].
+	"Flattened module-attribute class -- same CPython name __name__ reports;
+	all of these are top-level in their module, so qualname equals name."
+	id := self ___pythonModuleAttrIdentity___.
+	id @env0:notNil ifTrue: [^ id @env0:at: 1].
+	"User classes now keep their exact Python name as the GemStone class name
+	(___asSmalltalkClassName___: no longer changes case), so the Smalltalk name
+	IS the Python name -- no mangled->original registry lookup needed."
+	^ self ___grailInternedNameString___: self @env0:name @env0:asString
+
+]
+
 { #category : 'Grail-Initialization' }
 Object class >> ___grailDefinesInitSubclass___: aClass selector: sel [
 	"Does aClass ITSELF define the hook, in either spelling?  Own only:
@@ -4706,6 +4727,7 @@ Object class >> ___grailSeedNamespace___: aNamespace [
 	few the class statement adds, put into aNamespace before a metaclass is
 	handed it (___grailDispatchMetaclass___, ___grailDispatchMetaclassCallable___:)."
 
+	| unbound |
 	"THE IMPLICIT BINDINGS FIRST.  A CPython class body begins with
 	``__module__ = __name__'' and ``__qualname__ = '...''', so every
 	namespace a metaclass is handed carries both -- and typing's
@@ -4745,8 +4767,16 @@ Object class >> ___grailSeedNamespace___: aNamespace [
 	GrailPendingOrigBases at this point (___grailInstallOrigBases___
 	stores it at the end of the statement); a multi-base one is already
 	in the class's dict."
+	"Not one the body DELETED from the namespace, though: CPython's has no
+	``__module__'' after ``del __module__'' -- type.__new__ fills the class's
+	in, not the namespace's (#2354) -- and none after ``del __qualname__''
+	(___classBodyDefinitionalDelete___: notes which)."
+	unbound := SessionTemps @env0:current
+		@env0:at: #'GrailPendingNamespaceUnbound' otherwise: nil.
+	unbound == nil ifFalse: [unbound := unbound @env0:removeKey: self otherwise: nil].
 	#( #'__module__' #'__qualname__' ) @env0:do: [:k |
-		(aNamespace @env1:__contains__: k @env0:asString) ___isTruthy___ ifFalse: [
+		((aNamespace @env1:__contains__: k @env0:asString) ___isTruthy___
+			or: [unbound ~~ nil and: [unbound @env0:includes: k]]) ifFalse: [
 			[aNamespace @env1:__setitem__: k @env0:asString _: (self ___pyAttrLoad___: k)]
 				@env0:on: AbstractException do: [:ex |
 					(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
@@ -5076,6 +5106,28 @@ Object class >> ___grailSnapshotNamespace___: ns [
 		@env0:at: #'GrailPendingNamespaceSnapshot'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: snap
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailStoreClassCell___: aSym [
+	"Store the ``__class__'' cell of a MODULE-SCOPE class whose methods read it
+	(ClassDefAst >> ___moduleClassCellKey___, #2388): the class itself, under
+	aSym, where the class's methods find it through their receiver's class
+	chain (___classCellForSuper___:, ___dunderClassCell___:).
+
+	The class itself and not a ``[C]'' block, as a method-local class's cell
+	is: a canonical class's holder is committed, and a block would commit its
+	home context.  Object >> value answers the receiver, so the readers'
+	``value'' of the cell is the class.
+
+	Written only when the class does not hold it already, so rebuilding a
+	reused canonical class (a reload, an abort and re-import) rewrites nothing
+	of it."
+
+	(self ___dynamicClassAttr___: aSym) == self ifTrue: [^ self].
+	self ___pyAttrStore___: aSym put: self.
+	^ self
 
 ]
 
@@ -6595,27 +6647,18 @@ Object class >> __qualname__ [
 	kernel classes.  CPython error messages interpolate it (e.g. textwrap.dedent's
 	``expected str object, not {type(text).__qualname__!r}'')."
 
-	| bt holder qn id |
+	| holder qn |
 	"A NESTED class carries the dotted path CPython gives it -- ``Outer.Inner'',
 	``fn.<locals>.C'', ``Outer.meth.<locals>.C'' -- recorded in its own
 	___dynInstVars___ holder at build time by its OWN ClassDefAst emit, off the
 	lexical scope stack (see CallAst >> ___scopeStack___).  Top-level classes have
-	no entry and fall back to the simple name below."
+	no entry and fall back to the simple name (___grailDefaultQualname___)."
 	(self ___respondsTo___: #___dynInstVars___) ifTrue: [
 		holder := self @env0:perform: #___dynInstVars___ env: 1.
 		holder @env0:notNil ifTrue: [
 			qn := holder @env0:dynamicInstVarAt: #'___qualname___'.
 			qn @env0:notNil ifTrue: [^ self ___grailInternedNameString___: qn @env0:asString]]].
-	bt := self ___pythonBuiltinTypeName___.
-	bt @env0:notNil ifTrue: [^ bt].
-	"Flattened module-attribute class -- same CPython name __name__ reports;
-	all of these are top-level in their module, so qualname equals name."
-	id := self ___pythonModuleAttrIdentity___.
-	id @env0:notNil ifTrue: [^ id @env0:at: 1].
-	"User classes now keep their exact Python name as the GemStone class name
-	(___asSmalltalkClassName___: no longer changes case), so the Smalltalk name
-	IS the Python name -- no mangled->original registry lookup needed."
-	^ self ___grailInternedNameString___: self @env0:name @env0:asString
+	^ self ___grailDefaultQualname___
 
 ]
 
@@ -8239,7 +8282,17 @@ Object >> ___classBodyDefinitionalDelete___: aName [
 	ns isNil ifFalse: [
 		(ns @env1:__contains__: aName @env0:asString) ___isTruthy___ ifTrue: [
 			ns @env1:__delitem__: aName @env0:asString.
-			found := true]].
+			found := true.
+			"The two names the namespace was seeded with before the body ran are
+			not seeded again for the metaclass once the body has deleted them
+			(___grailSeedNamespace___:, #2354)."
+			((aName @env0:asString @env0:= '__module__')
+				or: [aName @env0:asString @env0:= '__qualname__']) ifTrue: [
+					((SessionTemps @env0:current
+						@env0:at: #'GrailPendingNamespaceUnbound'
+						ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+							@env0:at: self ifAbsentPut: [IdentitySet @env0:new])
+								@env0:add: aName @env0:asString @env0:asSymbol]]].
 	getterSym := aName @env0:asString @env0:asSymbol.
 	setterSym := (aName @env0:asString @env0:, ':') @env0:asSymbol.
 	meta := self @env0:class.
@@ -8259,6 +8312,20 @@ Object >> ___classBodyDefinitionalDelete___: aName [
 			found := true.
 			holder @env0:removeDynamicInstVar: getterSym.
 			self ___grailRemoveProtocolForwarders___: getterSym]].
+	"``__qualname__'' is also the class's own qualname, which CPython's body
+	binds before its first statement and type.__new__ takes out of the
+	namespace: deleted, the class's __qualname__ is its bare name, and a read
+	in the body raises NameError (#2346).  Its binding is the ``___qualname___''
+	entry of a nested class, and for a top-level class the body's binding
+	record alone, until this delete takes it out (___classBodyDynamicRead___:)."
+	getterSym == #'__qualname__' ifTrue: [
+		holder == nil ifFalse: [
+			(holder @env0:dynamicInstVarAt: #'___qualname___') == nil ifFalse: [
+				found := true.
+				holder @env0:removeDynamicInstVar: #'___qualname___']].
+		(self ___classBodyBindingRecord___ ifNil: [nil] ifNotNil: [:record |
+			(record @env0:at: 1) @env0:at: #'__qualname__' otherwise: nil]) == nil
+				ifFalse: [found := true]].
 	found ifFalse: [
 		^ NameError ___signal___:
 			'name ''' @env0:, aName @env0:asString @env0:, ''' is not defined'].
@@ -8363,13 +8430,30 @@ Object >> ___classBodyDynamicRead___: aSym [
 	LOAD_NAME there consults the class body's namespace and then the enclosing
 	scopes -- never the BASES.  ___dynamicClassAttr___: walks the superclass
 	chain, so using it here would let an inherited attribute of the same name
-	outrank the module global the body is entitled to read."
+	outrank the module global the body is entitled to read.
 
-	| holder |
+	It is also how a class body reads the names CPython's class body binds
+	before its first statement -- ``__module__'', ``__qualname__'' and
+	``__firstlineno__'' (NameAst >> ___readsImplicitClassBodyName___, #2346).
+	The first and last are holder entries like any other binding.
+	``__qualname__'' is the one with a home of its own: a body that rebinds it
+	writes the holder's ``__qualname__'' entry, and otherwise the class's
+	qualname is its ``___qualname___'' entry (a nested class) or its name (a
+	top-level one) -- unless the body deleted it, which takes it out of the
+	body's binding record (___classBodyDefinitionalDelete___:)."
+
+	| holder v record |
 	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ nil].
 	holder := self @env0:perform: #___dynInstVars___ env: 1.
 	holder == nil ifTrue: [^ nil].
-	^ holder @env0:dynamicInstVarAt: aSym
+	v := holder @env0:dynamicInstVarAt: aSym.
+	(v == nil and: [aSym == #'__qualname__']) ifFalse: [^ v].
+	record := self ___classBodyBindingRecord___.
+	(record ~~ nil and: [((record @env0:at: 1) @env0:includesKey: #'__qualname__') @env0:not])
+		ifTrue: [^ nil].
+	v := holder @env0:dynamicInstVarAt: #'___qualname___'.
+	v == nil ifFalse: [^ self ___grailInternedNameString___: v @env0:asString].
+	^ self ___grailDefaultQualname___
 
 ]
 
@@ -8433,14 +8517,40 @@ Object >> ___classBodyNoteUnbinding___: aName [
 { #category : 'Grail-Class Namespace' }
 Object >> ___classBodyOpenBindingRecord___ [
 	"The receiver class's body is about to run: start its binding record
-	empty (___classBodyBindingOrder___).  Sent from ___grailBeginClassBuild___,
+	(___classBodyBindingOrder___).  Sent from ___grailBeginClassBuild___,
 	which every class statement sends before its body; a class built again
-	starts again."
+	starts again.
 
+	Not empty: CPython's class body begins by binding ``__module__'',
+	``__qualname__'' and ``__firstlineno__'', in that order, so its locals()
+	lists them first and a ``del'' of one finds it bound (#2346).  Grail
+	stores them from outside the body, before it runs."
+
+	| seq |
+	seq := IdentityKeyValueDictionary @env0:new.
+	seq @env0:at: #'__module__' put: 1.
+	seq @env0:at: #'__qualname__' put: 2.
+	seq @env0:at: #'__firstlineno__' put: 3.
 	(SessionTemps @env0:current
 		@env0:at: #'GrailClassBodyBindings'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
-			@env0:at: self put: { IdentityKeyValueDictionary @env0:new. 1 }.
+			@env0:at: self put: { seq. 4 }.
+	^ self
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___classBodyRestoreModule___: aModuleName [
+	"The receiver class's body has run and may have left ``__module__''
+	unbound -- a ``del __module__'', or ``except E as __module__'', whose
+	cleanup deletes it (#2354).  CPython's type.__new__ then fills it in from
+	the globals' ``__name__'' (type_new_set_module), as for any namespace
+	without one, so the class still has a __module__.  The same here: into the
+	class's own holder, where every class attribute lives, when the body left
+	none there.  ClassDefAst sends this only for a body that can unbind it."
+
+	(self ___classBodyDynamicRead___: #'__module__') == nil ifFalse: [^ self].
+	self ___classHolderAttrStore___: #'__module__' put: aModuleName.
 	^ self
 
 ]
@@ -8508,9 +8618,14 @@ Object >> ___classCell___: aSym [
 	stack instead; see ___grailClassCellFromFrames___:, including why this is
 	affordable only on the miss."
 	v == nil ifTrue: [v := self ___grailClassCellFromFrames___: aSym].
-	v == nil ifTrue: [
-		NameError @env0:___signalUnboundFree___:
-			(aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3)].
+	"A module-scope class's cell names its module: see
+	___grailClassCellFromModule___:."
+	v == nil ifTrue: [v := self ___grailClassCellFromModule___: aSym].
+	v == nil ifTrue: [ | free |
+		free := aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3.
+		"A module-scope class's own cell (``<Name>@<module>@<offset>'')."
+		(free @env0:indexOf: $@) @env0:> 0 ifTrue: [free := '__class__'].
+		NameError @env0:___signalUnboundFree___: free].
 	^ v
 
 ]
@@ -10462,6 +10577,11 @@ Object >> ___grailClassCellFromFrames___: aSym [
 		and: [(want @env0:copyFrom: 1 to: 8) @env0:= '___cell_'])
 		ifFalse: [^ nil].
 	want := want @env0:copyFrom: 9 to: want @env0:size - 3.
+	"A module-scope class's cell is keyed by its statement as well
+	(``___cell_<Name>@<module>@<offset>___'', ClassDefAst >>
+	___moduleClassCellKey___); the name stops at the first ``@''."
+	(want @env0:indexOf: $@) @env0:> 0 ifTrue: [
+		want := want @env0:copyFrom: 1 to: (want @env0:indexOf: $@) @env0:- 1].
 	"@env0: -- ___ensureStackCapture___ is compiled in env 0 (BaseException.gs
 	files it under ``set compile_env: 0''), so an env-1 send is a
 	MessageNotUnderstood on Metaclass3."
@@ -10504,6 +10624,51 @@ Object >> ___grailClassCellFromFrames___: aSym [
 					v == nil ifFalse: [^ v]]]].
 		i := i @env0:+ 3].
 	^ nil
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailClassCellFromModule___: aSym [
+	"The class a MODULE-SCOPE class's own cell names, found through its module,
+	or nil.  The last recovery before ___classCell___: raises.
+
+	A module-scope class's cell key names its class statement
+	(``___cell_<Name>@<module>@<offset>___'', ClassDefAst >>
+	___moduleClassCellKey___), so it says where to look even when nothing on
+	the receiver's chain or the stack carries it: a def copied onto an
+	unrelated class (``Stranger.f = C.f'', importlib ___irRegenerate___:onto:)
+	runs compiled IN that class, on an instance of it, and both ordinary
+	recoveries see only Stranger.  CPython's cell is closed over by the
+	function, so it answers C there, and super() then raises TypeError on its
+	receiver check.  Reading ``<module>.<Name>'' gives the same answer, as
+	long as the name still holds the class.
+
+	ACCEPTED ONLY when that class carries this very cell holding itself: a
+	module name is not an identity, and a name rebound since (``C = 42'', a
+	second class statement of the same name) must not answer.  Then the
+	caller raises NameError, as before this recovery existed."
+
+	| want at name modName mod cls |
+	want := aSym @env0:asString.
+	(want @env0:size @env0:> 11
+		and: [(want @env0:copyFrom: 1 to: 8) @env0:= '___cell_'])
+		ifFalse: [^ nil].
+	want := want @env0:copyFrom: 9 to: want @env0:size - 3.
+	at := want @env0:indexOf: $@.
+	at @env0:= 0 ifTrue: [^ nil].
+	name := want @env0:copyFrom: 1 to: at @env0:- 1.
+	want := want @env0:copyFrom: at @env0:+ 1 to: want @env0:size.
+	at := want @env0:indexOf: $@.
+	at @env0:= 0 ifTrue: [^ nil].
+	modName := want @env0:copyFrom: 1 to: at @env0:- 1.
+	mod := [(importlib @env1:modules) @env0:at: modName @env0:asSymbol otherwise: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	mod == nil ifTrue: [^ nil].
+	cls := [mod @env1:___pyAttrLoad___: name @env0:asSymbol]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(cls @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	(cls ___dynamicClassAttr___: aSym) == cls ifFalse: [^ nil].
+	^ cls
 
 ]
 
@@ -11035,6 +11200,20 @@ Object >> ___grailHeaderBases___ [
 	tbl @env0:removeKey: self ifAbsent: [nil].
 	arr @env0:isEmpty ifFalse: [^ nil].
 	^ tuple @env0:withAll: arr
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailHoldsOwnModuleClassCell___: aClass key: aSym [
+	"Whether aClass holds ITSELF under the module-scope class cell key aSym
+	(Object class >> ___grailStoreClassCell___:).  See
+	___grailModuleClassCellHit___:."
+
+	| holder |
+	(aClass ___respondsTo___: #___dynInstVars___) ifFalse: [^ false].
+	holder := aClass @env0:perform: #___dynInstVars___ env: 1.
+	holder == nil ifTrue: [^ false].
+	^ (holder @env0:dynamicInstVarAt: aSym) == aClass
 
 ]
 
@@ -12002,6 +12181,54 @@ Object >> ___grailMetaGetattribute___: aSym [
 	active @env0:addLast: pair.
 	^ [Array @env0:with: (self @env0:with: aSym @env0:asString performMethod: m)]
 		@env0:ensure: [active @env0:removeIdentical: pair ifAbsent: [nil]]
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailModuleClassCellHit___: aSym [
+	"The class whose own ``__class__'' cell is aSym, found on the receiver's
+	class chain, or nil.  The fast path of the module-scope class cell readers
+	(___moduleClassCell___:, ___moduleClassCellForSuper___:,
+	___moduleDunderClassCell___:), which fall back to the general readers on
+	nil.
+
+	A module-scope class's cell holds the class ITSELF, under a key that names
+	its class statement (ClassDefAst >> ___moduleClassCellKey___), stored when
+	the class is built (Object class >> ___grailStoreClassCell___:).  So a hit
+	is exactly a class on the chain that holds itself under the key, and the
+	general walk's rules do not apply to it: no Python method is named
+	``___cell_...@...___'' (___methodDefinedFrom___:upTo:name:), and a build's
+	store is definitional, never a session-overlay value.  Those rules made
+	every hit cost a few microseconds PER CLASS between the receiver's class
+	and the defining one, twice for super() -- measured +63% on a super()
+	call three subclasses down.
+
+	A SECONDARY base is not on the Smalltalk chain: a multiple-inheritance
+	class is one class whose superclass is its primary base, with the other
+	bases' methods recompiled onto it (importlib ___mergeSecondaryBases___).
+	So a miss on the chain searches the C3 MRO for the same thing, as
+	___classCell___: does -- but once, where the general readers walked the
+	chain three times and the MRO once before the receiver check.
+
+	A hit also settles super()'s receiver check: the class is on the
+	receiver's MRO, so the receiver is an instance (or, a class, a subclass)
+	of it.  What is on neither -- a metaclass's cell read from a class, a def
+	copied onto another class -- is nil here, and the general reader recovers
+	it as it always did."
+
+	| start walker holder chain |
+	start := (self @env0:isKindOf: Behavior)
+		ifTrue: [self]
+		ifFalse: [self @env0:class].
+	walker := start.
+	[walker == nil] whileFalse: [
+		(self ___grailHoldsOwnModuleClassCell___: walker key: aSym) ifTrue: [^ walker].
+		walker := walker @env0:superClass].
+	chain := [importlib @env0:___methodLookupChainFor___: start]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	chain == nil ifTrue: [^ nil].
+	^ chain @env0:detect: [:c | self ___grailHoldsOwnModuleClassCell___: c key: aSym]
+		ifNone: [nil]
 
 ]
 
@@ -14761,6 +14988,43 @@ Object >> ___methodDefinedFrom___: startClass upTo: attrClass name: aSym [
 		(self ___definesPythonMethod___: walker name: aSym) ifTrue: [^ true].
 		walker := walker @env0:superClass].
 	^ false
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleClassCell___: aSym [
+	"___classCell___: for a MODULE-SCOPE class's own cell: the fast hit
+	(___grailModuleClassCellHit___:), else the general reader."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___classCell___: aSym
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleClassCellForSuper___: aSym [
+	"___classCellForSuper___: for a MODULE-SCOPE class's own cell: the fast
+	hit (___grailModuleClassCellHit___:, which needs no receiver check), else
+	the general reader, whose miss path checks the receiver (#2176)."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___classCellForSuper___: aSym
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___moduleDunderClassCell___: aSym [
+	"___dunderClassCell___: for a MODULE-SCOPE class's own cell: the fast hit
+	(___grailModuleClassCellHit___:), else the general reader."
+
+	| c |
+	c := self ___grailModuleClassCellHit___: aSym.
+	c == nil ifFalse: [^ c].
+	^ self ___dunderClassCell___: aSym
 
 ]
 

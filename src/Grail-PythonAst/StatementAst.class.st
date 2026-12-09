@@ -136,17 +136,10 @@ StatementAst >> ___importBindsAtModuleScope___: aSymbol [
 
 	Shared by ImportAst and ImportFromAst so the two cannot drift."
 
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
-	"``global x'' in the nearest enclosing function forces the module route,
-	even inside a class method -- Python: the declaration binds the name to
-	the module for that whole scope."
-	(self ___nearestEnclosingFunctionDeclaresGlobal___: aSymbol) ifTrue: [^ true].
-	CallAst classBeingCompiled ifNotNil: [^ false].
-	CallAst moduleVariableNames ifNil: [^ false].
-	(CallAst moduleVariableNames includes: aSymbol) ifFalse: [^ false].
-	"A binding anywhere in an enclosing function SHADOWS the module global."
-	(self ___pythonLocalInEnclosingFunctions___: aSymbol) ifTrue: [^ false].
-	^ true
+	"The rule is AbstractNode >> ___nameStoreRoutesToModule___:'s, which says
+	why there is one copy of it (#2353)."
+
+	^ self ___nameStoreRoutesToModule___: aSymbol asSymbol
 
 ]
 
@@ -205,7 +198,7 @@ StatementAst >> printImportBindingOpenOn: aStream name: targetName [
 			nextPutAll: targetName;
 			nextPutAll: ''' put: ('.
 		^ true].
-	self ___inClassBodyRuntimeScope___ ifTrue: [
+	(self ___isClassBodyRuntimeStoreOf___: targetName) ifTrue: [
 		aStream
 			nextPutAll: CallAst classBodyRuntimeClass;
 			nextPutAll: ' @env1:___classBodyDefinitionalStore___: #''';
