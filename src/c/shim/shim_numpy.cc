@@ -921,8 +921,10 @@ extern "C" PyObject *PySys_GetObject(const char *);
    was built for. */
 extern "C" const unsigned long Py_Version = 0x030e08f0UL;
 
-/* The buffer of an empty bytearray: Cython's PyByteArray_AS_STRING of one. */
-extern "C" char _PyByteArray_empty_string[] = "";
+/* The buffer of an empty bytearray: Cython's PyByteArray_AS_STRING of one.
+   Braced: GCC warns on `extern "C" T x[] = ...` (an initialized declaration
+   spelled extern); the block form defines the same C-linkage symbol. */
+extern "C" { char _PyByteArray_empty_string[] = ""; }
 
 /* Types Cython tests identity against (PyMethod_Check, its range and
    traceback checks).  Nothing Grail hands C has one of these as its type --

@@ -95,7 +95,7 @@ PYTHON_INCLUDES := $(shell \
 	if command -v python3-config >/dev/null 2>&1; then \
 		python3-config --includes; \
 	else \
-		cfg=$$(ls -1 $$(echo "$$PATH" | tr ':' ' ' | xargs -n1 -I{} echo '{}/python3.*-config') 2>/dev/null \
+		cfg=$$(ls -1 $$(echo "$$PATH" | tr ':' '\n' | sed 's|$$|/python3.*-config|') 2>/dev/null \
 		      | sort -t. -k2,2nr | head -1); \
 		if [ -n "$$cfg" ] && [ -x "$$cfg" ]; then \
 			"$$cfg" --includes; \
