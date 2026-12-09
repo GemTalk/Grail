@@ -478,9 +478,11 @@ BaseException class >> ___deriveIRNestedNameForBlock___: aBlockMethod home: aHom
 	down reports a beginPosition one too high (measured: ``a'' at its ``d'',
 	``b'' inside it at its ``e'') -- so the LINE holding the offset is parsed,
 	from its first non-blank character, for ``[async ]def NAME''.  A lambda is
-	recognised at the offset itself (give or take one), since it sits mid-line."
+	recognised at the offset itself (give or take one), since it sits mid-line.
+	A PEP 695 scope function's closure is stamped at its statement's ``class''
+	or ``type'' keyword instead (___irTypeParamScopeNameOnLine___:)."
 
-	| home src off n lineStart lineEnd probeFrom probeTo |
+	| home src off n lineStart lineEnd probeFrom probeTo line |
 	home := aHomeMethod.
 	(home isNil or: [home @env0:== aBlockMethod]) ifTrue: [^ nil].
 	(self ___isIRPythonMethod___: home) ifFalse: [^ nil].
@@ -502,7 +504,9 @@ BaseException class >> ___deriveIRNestedNameForBlock___: aBlockMethod home: aHom
 	lineEnd := off.
 	[lineEnd @env0:<= n and: [(src @env0:at: lineEnd) @env0:~= Character lf]]
 		@env0:whileTrue: [lineEnd := lineEnd @env0:+ 1].
-	^ self ___irDefNameOnLine___: (src @env0:copyFrom: lineStart to: lineEnd @env0:- 1)
+	line := src @env0:copyFrom: lineStart to: lineEnd @env0:- 1.
+	^ (self ___irDefNameOnLine___: line)
+		ifNil: [self ___irTypeParamScopeNameOnLine___: line]
 
 ]
 
@@ -1834,6 +1838,40 @@ BaseException class >> ___irSoleNestedNameIn___: pythonSource [
 					count := count @env0:+ 1.
 					found := name]]].
 	^ count @env0:= 1 ifTrue: [found] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___irTypeParamScopeNameOnLine___: ln [
+	"The name of the PEP 695 scope function a closure stamped on ln opens, or
+	nil.  The parser rewrites ``class C[T]'' and ``type A[T] = V'' into a
+	scope function ``___generic_parameters_of_C___'' whose tokens it stamps at
+	the ``class'' / ``type'' keyword (PythonParser >>
+	___rewriteTypeParamStatement___), so where that function is a CLOSURE --
+	the statement in a def, or in a module-level ``if'' built through IR --
+	its block's offset lands on a line that opens no ``def''.  Recognised by
+	the bracket straight after the name, which only a PEP 695 statement puts
+	there, and named as the same function is where it is a method of its own
+	(a top-level scope function's frame is named by its selector)."
+
+	| i n start kw |
+	n := ln @env0:size.
+	i := 1.
+	[i @env0:<= n and: [(ln @env0:at: i) @env0:= $  or: [(ln @env0:at: i) @env0:= Character tab]]]
+		@env0:whileTrue: [i := i @env0:+ 1].
+	kw := #('class ' 'type ') @env0:detect: [:k |
+		(i @env0:+ k @env0:size @env0:- 1) @env0:<= n
+			and: [(ln @env0:copyFrom: i to: i @env0:+ k @env0:size @env0:- 1) @env0:= k]]
+		ifNone: [nil].
+	kw isNil ifTrue: [^ nil].
+	i := i @env0:+ kw @env0:size.
+	[i @env0:<= n and: [(ln @env0:at: i) @env0:= $ ]] @env0:whileTrue: [i := i @env0:+ 1].
+	start := i.
+	[i @env0:<= n and: [(ln @env0:at: i) @env0:isLetter
+		or: [(ln @env0:at: i) @env0:isDigit or: [(ln @env0:at: i) @env0:= $_]]]]
+		@env0:whileTrue: [i := i @env0:+ 1].
+	(i @env0:= start or: [i @env0:> n or: [(ln @env0:at: i) @env0:~= $[]]) ifTrue: [^ nil].
+	^ '___generic_parameters_of_' @env0:, (ln @env0:copyFrom: start to: i @env0:- 1) @env0:, '___'
 
 ]
 
