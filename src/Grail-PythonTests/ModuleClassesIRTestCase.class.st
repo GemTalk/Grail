@@ -316,7 +316,7 @@ ModuleClassesIRTestCase >> testEveryNestedClassIsBuiltThroughIR [
 	The nested-classes body holds 33 such classes in 23 statements, and two
 	at the top, and refuses no statement;
 	the module-classes body's nine nested classes, in six statements, join its
-	30 top-level ones."
+	31 top-level ones (30 until plan P4.4f built ``class Walrus'')."
 
 	| rows body helpers |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
@@ -334,7 +334,7 @@ ModuleClassesIRTestCase >> testEveryNestedClassIsBuiltThroughIR [
 	rows := (importlib ___irCensus___ at: #byModule) at: 'module_classes_ir_body'.
 	importlib ___irCensusReset___.
 	self assert: (rows at: #'msr:nested:ClassDef' ifAbsent: [0]) equals: 0.
-	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 39.
+	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 40.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
 	body := ((importlib @env1:modules) at: #'module_nested_classes_ir_body') class.
 	helpers := ((body selectorsForEnvironment: 1) select: [:sel |
