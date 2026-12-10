@@ -1258,6 +1258,39 @@ Object class >> ___grailDeclaresBuiltinProperty___: aSym [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailDecoratedPropertyStep___: aName kind: aKind accessor: anAccessor [
+	"One accessor of a DECORATED property, at its def: the getter (aKind
+	#getter), setter or deleter, anAccessor being its def's decorator chain
+	applied over the method it compiled to.  Stores in the class holder the
+	property so far with that accessor in it, as ``@property'' and
+	``@x.setter'' / ``@x.deleter'' leave it at each def in CPython, and
+	answers it.
+
+	The accessors were applied together after the body, as one
+	``property(fget, fset, fdel)'', so their decorators ran after every
+	other decorator of the body and after any nested class was built
+	(#2330).  Built this way the final object is the same one: the property
+	over the three decorated accessors, None for an absent one."
+
+	| current g s d |
+	current := self ___grailNsHolderValueFor___: aName.
+	(current @env0:isKindOf: AbstractPropertyDescriptor)
+		ifTrue: [
+			g := current @env0:_rawFget.
+			s := current @env0:_rawFset.
+			d := current @env0:_rawFdel]
+		ifFalse: [g := nil. s := nil. d := nil].
+	aKind == #getter ifTrue: [g := anAccessor].
+	aKind == #setter ifTrue: [s := anAccessor].
+	aKind == #deleter ifTrue: [d := anAccessor].
+	^ self ___classHolderAttrStore___: aName put: (PropertyDescriptor
+		__new__: (g == nil ifTrue: [None] ifFalse: [g])
+		_: (s == nil ifTrue: [None] ifFalse: [s])
+		_: (d == nil ifTrue: [None] ifFalse: [d]))
+
+]
+
 { #category : 'Grail-Introspection' }
 Object class >> ___grailDefaultQualname___ [
 	"The qualname of a class with no ``___qualname___'' entry of its own: its

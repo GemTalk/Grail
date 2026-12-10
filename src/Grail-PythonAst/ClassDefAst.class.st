@@ -1492,9 +1492,10 @@ ClassDefAst >> ___defsDecoratedAtTheirPosition___ [
 	``getT = T.fget'' after ``@property def T'' (numpy's matrixlib), ``btag =
 	b.tag'' after ``@tagging def b'', and a decorator's side effects ran after
 	every statement below it (#1580).  What stays in that pass: a decorator that
-	only MARKS a property accessor, a decorated property's accessors (one
-	property object, built once all of them exist), and a def a later
-	statement rebinds (___isRebindLaterInBody___:)."
+	only MARKS a property accessor and a def a later statement rebinds
+	(___isRebindLaterInBody___:).  A decorated property's accessors are applied
+	at their defs as well, by their own emit, since they build one property
+	object between them (___printDecoratedPropertyStep___:on:siblingNames:)."
 
 	| result decoratedProps |
 	result := IdentitySet new.
@@ -5160,52 +5161,43 @@ ClassDefAst >> ___nonlocalTargetIsAssignableHere___: aSymbol [
 ]
 
 { #category : 'Grail-code generation' }
-ClassDefAst >> ___printDecoratedProperty___: aName on: e siblingNames: siblingNames [
-	"Store ``property(fget, fset, fdel)'' for the decorated property aName in
-	the class holder, each accessor its def's decorator chain over the
-	method it compiled to -- the getter under the plain name, the setter and
-	deleter under their private ones.  An absent accessor is None.
+ClassDefAst >> ___printDecoratedPropertyStep___: aDef on: e siblingNames: siblingNames [
+	"At aDef, one accessor of a DECORATED property (___decoratedPropertyNames___):
+	store in the class holder the property so far with aDef's accessor in it
+	-- the getter under the plain name, the setter and deleter under their
+	private ones -- each its def's decorator chain over the method it compiled
+	to (object class >> ___grailDecoratedPropertyStep___:kind:accessor:).
+
+	At the def, because that is where CPython runs a def's decorators: in
+	source order with every other def's, before the statements below it and
+	before a nested class after it is built.  The property was built once,
+	after the body, from all its accessors, so their decorators ran after
+	every other method decorator of the body (#2330).  The object the class
+	ends up holding is the same: ``property(fget, fset, fdel)'' over the
+	decorated accessors, None for an absent one.
 
 	A decorator that raises propagates out of the class statement, as in
 	CPython.  It used to be applied inside ``on: AbstractException do:'',
 	whose handler stored the property over the UNDECORATED accessors instead
 	(issue #1369)."
 
-	| byKind |
-	byKind := Dictionary new.
-	self ___allFunctionDefs___ do: [:def |
-		def name asSymbol == aName ifTrue: [
-			byKind at: def ___propertyAccessorKind___ put: def]].
-	e statement: [
-		self ___printPropertyStore___: aName accessors: byKind
-			on: e siblingNames: siblingNames]
-
-]
-
-{ #category : 'Grail-code generation' }
-ClassDefAst >> ___printPropertyStore___: aName accessors: byKind on: e siblingNames: siblingNames [
-	"The holder store ___printDecoratedProperty___:on:siblingNames: emits, with
-	each accessor's decorator chain."
-
-	| className |
+	| className kind |
 	className := self ___stVarName___.
-	e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: className] with: {
-		[e symbol: aName].
-		[e paren: [
-			e send: #'__new__:_:_:' env: 1 to: [e var: 'PropertyDescriptor'] with:
-				(#(#getter #setter #deleter) collect: [:kind | [
-					| def |
-					def := byKind at: kind ifAbsent: [nil].
-					def isNil
-						ifTrue: [e var: 'None']
-						ifFalse: [
-							def
-								printPropertyAccessorOn: e
-								className: className
-								siblingNames: siblingNames
-								baseName: (kind == #getter
-									ifTrue: [def name asString]
-									ifFalse: [self ___redirectedAccessorNameFor___: def])]]])]]}
+	kind := aDef ___propertyAccessorKind___.
+	e statement: [
+		e send: #'___grailDecoratedPropertyStep___:kind:accessor:' env: 1
+			to: [e var: className]
+			with: {
+				[e symbol: aDef name asString].
+				[e symbol: kind asString].
+				[e paren: [
+					aDef
+						printPropertyAccessorOn: e
+						className: className
+						siblingNames: siblingNames
+						baseName: (kind == #getter
+							ifTrue: [aDef name asString]
+							ifFalse: [self ___redirectedAccessorNameFor___: aDef])]]}]
 
 ]
 
@@ -8948,7 +8940,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		(``empty_values = list(validators.EMPTY_VALUES)'' before
 		``def validators'' — django's Field)."
 		| firstBinding storePositions storesSeen pendingStmts flushPendingBefore defaultsEmitted
-		  pendingDefaults flushDefaultsBefore methodAttributeAssigns |
+		  pendingDefaults flushDefaultsBefore methodAttributeAssigns decoratedPropNames |
 		firstBinding := IdentityKeyValueDictionary new.
 		defaultsEmitted := IdentitySet new.
 		storePositions := IdentityKeyValueDictionary new.
@@ -9010,6 +9002,9 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		"Defs whose decorators run AT THE DEF, below -- see
 		___defsDecoratedAtTheirPosition___."
 		earlyDecorated := self ___defsDecoratedAtTheirPosition___.
+		"A DECORATED property's accessors, each at its def too -- see
+		___printDecoratedPropertyStep___:on:siblingNames:."
+		decoratedPropNames := self ___decoratedPropertyNames___.
 		"PARAMETER DEFAULTS, AT THE DEF -- where CPython evaluates them, once.  A
 		class body that CALLS its own helper needs them stored by then: pygments'
 		``def _make_begin_state(compound, _core_token=_core_token, ...)'' followed
@@ -9116,7 +9111,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 												decorators: stmt applicableMethodDecorators
 												className: self ___stVarName___
 												siblingNames: (self ___decoratorScopeFor___: stmt
-													base: (self ___classBodyDecoratorScopeWith___: classAttrs))]]
+													base: (self ___classBodyDecoratorScopeWith___: classAttrs))].
+										((stmt isKindOf: FunctionDefAst)
+											and: [decoratedPropNames includes: stmt name asSymbol]) ifTrue: [
+												e newline.
+												self ___printDecoratedPropertyStep___: stmt on: e
+													siblingNames: (self ___decoratorScopeFor___: stmt
+														base: (self ___classBodyDecoratorScopeWith___: classAttrs))]]
 									ifFalse: [((stmt isKindOf: IfAst)
 											and: [(self ___isClassBodyDeclaredNameStatement___: stmt) not])
 										ifTrue: [self emitClassBodyIf: stmt on: e]
@@ -9803,9 +9804,9 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						className: self ___stVarName___
 						siblingNames: (self ___decoratorScopeFor___: def base: decoratorScope)]]].
 	"A DECORATED property's accessors are not rebound one by one: together
-	they are ONE property object -- see ___decoratedPropertyNames___."
-	decoratedProps do: [:n |
-		self ___printDecoratedProperty___: n on: e siblingNames: decoratorScope].
+	they are ONE property object -- see ___decoratedPropertyNames___.  It is
+	built at each accessor's def, in the body's flush above
+	(___printDecoratedPropertyStep___:on:siblingNames:, #2330)."
 
 	"``b = a'' where ``a'' is a sibling DEF must see the DECORATED def.  CPython
 	guarantees it by applying a decorator at the def statement, so by the time
