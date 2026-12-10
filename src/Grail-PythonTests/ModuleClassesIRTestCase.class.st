@@ -23,6 +23,12 @@ while loop or match case: tests/python/module_nested_classes_ir.py, whose
 checks also cover a new class per loop iteration, break, continue and the
 loops' else, the match cases, __exit__ and finally on an error out of the
 body, and a decorator applied once per iteration.
+
+P4.4e builds the statements the parser makes of a PEP 695 class or generic
+type alias at module level -- a scope function, ``C =
+deco(___generic_parameters_of_C___())'' and a del -- through IR, where the
+assignment and the del were kept on text (``msr:typeParams''):
+tests/python/module_pep695_classes_ir.py.
 "
 Class {
 	#name : 'ModuleClassesIRTestCase',
@@ -90,11 +96,26 @@ ModuleClassesIRTestCase >> ___loadNestedIR: irBoolean [
 ]
 
 { #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___loadPep695IR: irBoolean [
+	"The PEP 695 driver and its body, fresh, with the IR arm forced on or off."
+
+	self ___reset___.
+	importlib ___irCodegenForce___: irBoolean.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_pep695_classes_ir.py'
+		name: 'module_pep695_classes_ir'
+
+]
+
+{ #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___reset___ [
 	#('module_classes_ir' 'module_classes_ir_body' 'module_class_frames_ir'
 	  'module_class_frames_ir_body' 'module_class_frames_ir_raise'
 	  'module_nested_classes_ir' 'module_nested_classes_ir_body'
-	  'module_nested_classes_ir_raise' 'module_class_cell_ir') do: [:n |
+	  'module_nested_classes_ir_raise' 'module_class_cell_ir'
+	  'module_pep695_classes_ir' 'module_pep695_classes_ir_body'
+	  'module_pep695_classes_ir_raise' 'module_pep695_classes_ir_raise_top') do: [:n |
 		(importlib @env1:modules) removeKey: n asSymbol ifAbsent: [].
 		self ___forgetCanonicalModule___: n]
 
@@ -322,6 +343,85 @@ ModuleClassesIRTestCase >> testNestedClassesOnTheTextArm [
 	mod := self ___loadNestedIR: false.
 	self assert: (self ___disagreementsIn___: mod)
 		equals: '[''body_calls'', ''body_frame_holds'', ''body_raises'', ''deep'', ''finally_raise'', ''for'', ''for_break'', ''header_order'', ''if'', ''match_frame'', ''raise_if'', ''raise_loop'', ''raise_try'', ''raise_with'', ''try'', ''while'', ''with'']'
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testPep695ClassesAgreeWithCPythonThroughIR [
+	"P4.4e: a PEP 695 class or generic type alias at module level -- its
+	parameters, generic base, lazy bounds, name resolution, __class__ cell and
+	super(), decorators at their lines, the class body's frame and the
+	tracebacks out of it, at the top of the body, in an ``if'' and in a
+	function -- agrees with CPython.  Strict, so an IR build that fails
+	raises."
+
+	| mod |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	mod := self ___loadPep695IR: true.
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	"On every arm: the scope function's frame name, ``class C[T](C)'', and
+	the frames a lazy bound is evaluated in."
+	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
+		equals: '[''lazy_bound_frames'', ''scope_frame_name'', ''self_base'']'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testPep695ClassesOnTheTextArm [
+	"The text arm builds a PEP 695 class inline in its scope function, as it
+	always has (decision D3 of the P4.4 design): the class body has no frame
+	of its own, so the checks that read it disagree.  The rest agree."
+
+	| mod |
+	mod := self ___loadPep695IR: false.
+	self assert: (self ___disagreementsIn___: mod)
+		equals: '[''body_frames'', ''in_if_frames'', ''method_local_frames'', ''raise_body'', ''raise_top'']'.
+	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
+		equals: '[''lazy_bound_frames'', ''scope_frame_name'', ''self_base'']'
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testPep695StatementsAreBuiltThroughIR [
+	"P4.4e: no statement of the PEP 695 body is kept on text.  The 22 classes
+	and 2 aliases are each a scope def, an assignment and a del: the dels
+	alone are 24 ``msi:Delete'' rows, where they were ``msr:typeParams''.  Each
+	class is built by an IR class helper of its own, a method-local one of its
+	scope function (P3), and the statement helpers' Python holds the class's
+	header line but not its body, which is that helper's (#1137)."
+
+	| rows body helpers sources |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[self ___loadPep695IR: true]
+		ensure: [importlib ___irCensusOn: false].
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_pep695_classes_ir_body'.
+	importlib ___irCensusReset___.
+	self assert: ((rows keys select: [:k | k beginsWith: 'msr:']) asArray) equals: #()
+		description: rows printString.
+	self assert: (rows at: #'msi:Delete' ifAbsent: [0]) equals: 24.
+	self assert: (rows at: #'msi:FunctionDef' ifAbsent: [0])
+		equals: (rows at: #'ms:FunctionDef') description: rows printString.
+	self assert: (rows at: #'msi:Assign' ifAbsent: [0])
+		equals: (rows at: #'ms:Assign') description: rows printString.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	body := ((importlib @env1:modules) at: #'module_pep695_classes_ir_body') class.
+	helpers := ((body selectorsForEnvironment: 1) select: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) notNil
+			and: [(body categoryOfSelector: sel environmentId: 1) = #'Grail-IR Class Helpers']])
+		collect: [:sel | BaseException ___classBodyHelperClassNameFor___: sel].
+	#('Plain' 'Many' 'Lazy' 'Res' 'Private' 'Sup' 'Later' 'Decorated' 'Wrapped' 'FrameProbe'
+	  'NT' 'Proto' 'WithMeta' 'DC')
+		do: [:n | self assert: (helpers includes: n) description: n].
+	sources := ((body selectorsForEnvironment: 1) select: [:sel | ModuleBodySeam isHelperSelector: sel])
+		collect: [:sel | (body compiledMethodAt: sel environmentId: 1) sourceString].
+	self assert: (sources anySatisfy: [:src | (src indexOfSubCollection: 'class Sup[T](Base):') > 0]).
+	self deny: (sources anySatisfy: [:src |
+		(src indexOfSubCollection: 'return ''Sup>'' + super().f()') > 0])
 
 ]
 

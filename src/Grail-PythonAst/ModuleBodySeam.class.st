@@ -113,11 +113,11 @@ ModuleBodySeam class >> ___admitsStatement___: aStatement nested: aBoolean [
 { #category : 'private' }
 ModuleBodySeam class >> ___earliestNodeIn: aStatement [
 	"The node of aStatement that starts EARLIEST in the module source, when that
-	is before the statement itself, or nil.  A PEP 695 generic def's
-	synthesised assignment has one -- the decorator it calls precedes the def
-	it is placed at -- and so does a decorated CLASS (P4.4b), which starts at
-	its ``class'' keyword while its decorators, applied by its statement at
-	their own lines, come before it."
+	is before the statement itself, or nil.  A PEP 695 generic def's or
+	class's synthesised assignment has one -- the decorator it calls precedes
+	the def or class it is placed at (P4.3a, P4.4e) -- and so does a decorated
+	CLASS (P4.4b), which starts at its ``class'' keyword while its decorators,
+	applied by its statement at their own lines, come before it."
 
 	| best walk |
 	(aStatement isKindOf: ClassDefAst) ifTrue: [
@@ -204,8 +204,6 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	    class in an ``if'', a ``try'', a ``with'', a loop or a ``match'' case
 	    is built here since P4.4c, unless the class's own predicate refuses
 	    it (``class:<why>'');
-	  * the statements the parser synthesises for a PEP 695 class
-	    (``typeParams'');
 	  * yield and await, which module scope rejects anyway (``yield'').
 
 	A LAMBDA, a COMPREHENSION and a call that reads the calling scope --
@@ -242,19 +240,48 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 			^ ('nested:' , (importlib ___irCensusKindOf___: aValue)) asSymbol].
 		(aValue isKindOf: FunctionDefAst) ifTrue: [
 			^ self ___irRefusalInDefHeader___: aValue]].
-	"A PEP 695 ``class C[T]'' or ``def f[T]'' is rewritten by the parser into a
-	scope def, ``C = deco(___generic_parameters_of_C___())'' and a del, the last
-	two at the class's offset; the text stamps the decorator's call with the
-	decorator's line (CPython's), the IR call node has only the class's.  They
-	are the class statement's own, and go with it (P4.4).  A generic DEF's
-	(P4.3a) are built through IR: its call node is at the decorator's line."
-	(cls == NameAst and: [(aValue id asString beginsWith: '___generic_parameters_of_')
-		and: [(aValue id asString endsWith: '___')
-		and: [(self ___typeParamScopeBuildsADef___: aValue) not]]])
-			ifTrue: [^ #'typeParams'].
+	"A PEP 695 ``class C[T]'', ``def f[T]'' or ``type A[T] = V'' is rewritten
+	by the parser into a scope def, ``C = deco(___generic_parameters_of_C___())''
+	and a del (PythonParser >> ___rewriteTypeParamStatement___).  All three are
+	built through IR: the def as any top-level def is (P4.3a), the class it
+	holds as a method-local class (P3), and the assignment and the del as
+	plain statements (P4.4e).  The assignment's decorator call is at the
+	decorator's line, which the helper's slice reaches back to
+	(___earliestNodeIn:); the call of the scope function is at the class's."
 	cls == LambdaAst ifTrue: [^ self ___irRefusalInValue___: aValue args].
 	({ YieldAst. YieldFromAst. AwaitAst } includes: cls) ifTrue: [^ #'yield'].
 	^ self ___irRefusalBelow___: aValue
+
+]
+
+{ #category : 'private' }
+ModuleBodySeam class >> ___latestEndIn: aStatement [
+	"The end offset of the node of aStatement that ends LATEST in the module
+	source, when that is after the statement's own end, or nil.  A statement
+	the parser synthesised for a PEP 695 class or alias -- the scope def, the
+	assignment, the del -- is placed at the ``class'' (or ``type'') keyword,
+	so a compound statement whose LAST statement is one of them ends there,
+	while the class it builds goes on past it: in a module-level ``if'' the
+	scope def is a closure of this helper, whose code has positions up to the
+	end of the class (P4.4e)."
+
+	| best walk |
+	aStatement endPosition isNil ifTrue: [^ nil].
+	best := nil.
+	walk := nil.
+	walk := [:v |
+		(v isKindOf: SequenceableCollection)
+			ifTrue: [v isString ifFalse: [v do: [:e | walk value: e]]]
+			ifFalse: [
+				(v isKindOf: AbstractNode) ifTrue: [
+					((v respondsTo: #endPosition) and: [v endPosition notNil
+						and: [v endPosition > (best ifNil: [aStatement endPosition])]])
+							ifTrue: [best := v endPosition].
+					v class allInstVarNames doWithIndex: [:nm :i |
+						nm == #parent ifFalse: [walk value: (v instVarAt: i)]]]]].
+	aStatement class allInstVarNames doWithIndex: [:nm :i |
+		nm == #parent ifFalse: [walk value: (aStatement instVarAt: i)]].
+	^ best
 
 ]
 
@@ -300,32 +327,6 @@ ModuleBodySeam class >> ___moduleClassesIn___: aStatement [
 										nm == #parent ifFalse: [walk value: (v instVarAt: i)]]]]]].
 	walk value: aStatement.
 	^ found
-
-]
-
-{ #category : 'eligibility' }
-ModuleBodySeam class >> ___typeParamScopeBuildsADef___: aNameAst [
-	"Is aNameAst, a read of a PEP 695 scope function
-	``___generic_parameters_of_<name>___'' in a module statement, the read of
-	a generic DEF's scope -- one whose body defines the function of that name,
-	not a class?  Found among the module's statements: the scope def is a
-	sibling of the statement holding the read."
-
-	| stmt block scope id generic |
-	stmt := aNameAst.
-	[stmt notNil and: [((stmt parent isKindOf: BlockAst)
-		and: [stmt parent parent isKindOf: ModuleAst]) not]]
-		whileTrue: [stmt := stmt parent].
-	stmt isNil ifTrue: [^ false].
-	block := stmt parent.
-	scope := (block body ifNil: [#()]) detect: [:each |
-		(each isKindOf: FunctionDefAst) and: [each name asString = aNameAst id asString]]
-		ifNone: [nil].
-	scope isNil ifTrue: [^ false].
-	id := aNameAst id asString.
-	generic := id copyFrom: '___generic_parameters_of_' size + 1 to: id size - 3.
-	^ (scope body body ifNil: [#()]) anySatisfy: [:each |
-		(each isKindOf: FunctionDefAst) and: [each name asString = generic]]
 
 ]
 
@@ -582,9 +583,14 @@ ModuleBodySeam >> ___blankBodyOf: aStatement in: aSlice from: aBegin [
 	try, a with, a loop or a match case (P4.4c): built through IR, that body
 	is its class helper's, a method of its own with its own slice, and the
 	statement holds only the class's header, as for a class at the top of
-	the body."
+	the body.
 
-	self ___blankFrom: (self ___bodyStartOf: aStatement) to: aStatement endPosition
+	A PEP 695 scope def ENDS at the keyword of the class or def it builds
+	(its own last statements are synthesised there), so the body runs to the
+	latest end beneath it (___latestEndIn:), not to the def's own end."
+
+	self ___blankFrom: (self ___bodyStartOf: aStatement)
+		to: ((self class ___latestEndIn: aStatement) ifNil: [aStatement endPosition])
 		in: aSlice from: aBegin.
 	(self class ___moduleClassesIn___: aStatement) do: [:each |
 		each == aStatement ifFalse: [
@@ -619,9 +625,15 @@ ModuleBodySeam >> ___bodyStartIn: aStatement [
 	aStatement body isNil ifTrue: [^ nil].
 	stmts := aStatement body body ifNil: [#()].
 	stmts isEmpty ifTrue: [^ nil].
-	"A def the parser SYNTHESISED -- a PEP 695 scope function -- has its body
-	at its own offset (every token of it is placed at the class or def it
-	stands for), so there is no body text to leave out."
+	"A def the parser SYNTHESISED -- a PEP 695 scope function -- has its own
+	statements at its own offset (each token it adds is placed at the class
+	or def it stands for), but the class or def it builds keeps the source's
+	tokens: its body is that one's.  The scope's header and the class's or
+	def's own header line stay, as a top-level class's do (P4.4e)."
+	(CallAst ___isTypeParamScope___: aStatement) ifTrue: [
+		^ (stmts reverse detect: [:each |
+				(each isKindOf: ClassDefAst) or: [each isKindOf: FunctionDefAst]]
+			ifNone: [nil]) ifNotNil: [:built | self ___bodyStartIn: built]].
 	(stmts first beginPosition isNil
 		or: [aStatement beginPosition isNil
 		or: [stmts first beginPosition <= aStatement beginPosition]]) ifTrue: [^ nil].
@@ -668,6 +680,14 @@ ModuleBodySeam >> ___buildIR: aSelector from: firstStmt to: lastStmt [
 	src := moduleAst source.
 	begin := stmts first beginPosition.
 	end := (stmts last endPosition ifNil: [src size]) min: src size.
+	"The statements the parser synthesises for a PEP 695 class all END at its
+	``class'' keyword -- the del last, so a group ending with it stops at the
+	keyword -- and so does a compound statement whose last statement is one,
+	while the class goes on past it.  The slice reaches the latest end in the
+	group, so the helper's Python holds the class's header line and every line
+	its code has positions for; a body is blanked or cut off below."
+	stmts do: [:each |
+		(self class ___latestEndIn: each) ifNotNil: [:p | end := end max: (p min: src size)]].
 	"A TOP-LEVEL DEF'S BODY IS NOT THIS METHOD'S (P4.3a): it is the module
 	class's method, which carries it already.  Attached here, its lines would
 	be this helper's positions (BaseException class >> pythonPositionsForMethod:
