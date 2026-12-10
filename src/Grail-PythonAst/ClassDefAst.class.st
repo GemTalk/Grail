@@ -4515,27 +4515,6 @@ ClassDefAst >> ___irRunsWithClassReceiver___ [
 ]
 
 { #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___irSelectorOfSource___: aMethodSource [
-	"The selector a generated method source compiles under, read off its
-	pattern line -- the first line, ``name'' or ``kw: arg kw2: arg2'' -- as a
-	String.  The key the class-method seam's registration map uses (see the
-	registration site in the instance-method loop): a Python NAME is not
-	unique in a class body (a @property getter and its @x.setter share one),
-	a selector is."
-
-	| line tokens sel nl |
-	nl := aMethodSource indexOf: Character lf.
-	line := nl = 0 ifTrue: [aMethodSource] ifFalse: [aMethodSource copyFrom: 1 to: nl - 1].
-	tokens := (line subStrings: ' ') reject: [:t | t isEmpty].
-	tokens isEmpty ifTrue: [^ ''].
-	sel := WriteStream on: String new.
-	tokens do: [:t | (t last = $:) ifTrue: [sel nextPutAll: t]].
-	sel contents isEmpty ifTrue: [^ tokens first].
-	^ sel contents
-
-]
-
-{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irTempLeaf___: aSymbol on: aBuilder [
 	"The helper temp aSymbol of aBuilder's method (or closure), made once and
 	shared by every class statement there that needs it."
@@ -7514,9 +7493,9 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	for a def's own method, the plain name for the skip bodies and the
 	@bigmemtest companion, ``_<mangled>:kw:'' for a varargs companion, the
 	redirected head for a deleter or redirected setter.  The emission loops
-	will key the IR install by it (``class>>'' + it on the class side), so it
-	must be EXACTLY the selector the source compiles under -- the one
-	___irSelectorOfSource___: reads off its pattern line today."
+	key the IR install by it (``class>>'' + it on the class side), so it must
+	be EXACTLY the selector the source compiles under: a registration whose
+	IR build compiles under any other selector is then never installed."
 	methodSources := OrderedCollection new.
 	fixedArityForwarderSources := OrderedCollection new.
 	classMethodSources := OrderedCollection new.
@@ -7648,8 +7627,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								getter's -- the getter's install statement then built the SETTER,
 								its text fallback never ran, and the unary getter was simply
 								missing (six AttributePropertyTestCase failures on the first
-								flag-on sweep of cut 48).  The emission loop derives the same
-								key from each source's selector pattern (___irSelectorOfSource___:)."
+								flag-on sweep of cut 48).  The emission loop looks it up by the
+								selector carried beside each source (see methodSources)."
 								(importlib ___irClassSeamEnabled___
 									and: [importlib ___irAdmits___: def])
 										ifTrue: [importlib ___irRegisterDef: def forClass: self
@@ -8186,7 +8165,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	class.  The source is embedded as a Smalltalk string literal."
 	methodSources do: [:assoc |
 		| irEntry irKey |
-		irKey := self ___irSelectorOfSource___: assoc value.
+		irKey := assoc key.
 		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
 		irEntry isNil
 			ifTrue: [
@@ -8263,7 +8242,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	instance-method source — only the compile target differs."
 	classMethodSources do: [:assoc |
 		| irEntry irKey |
-		irKey := 'class>>' , (self ___irSelectorOfSource___: assoc value).
+		irKey := 'class>>' , assoc key.
 		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
 		irEntry isNil
 			ifTrue: [
@@ -8290,7 +8269,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	first-param strip) is what was used to build the source."
 	staticMethodSources do: [:assoc |
 		| irEntry irKey |
-		irKey := 'class>>' , (self ___irSelectorOfSource___: assoc value).
+		irKey := 'class>>' , assoc key.
 		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
 		irEntry isNil
 			ifTrue: [
