@@ -7263,9 +7263,21 @@ importlib class >> ___irRegisterDef: aDef forClass: aClassDefAst name: aName cla
 			self ___irSharedMethodTable___ at: id
 				put: { aDef ___irSelector___ asSymbol. builder }].
 	ids := self ___irClassDefIdsFor___: aClassDefAst.
-	"{ id. the method selector } -- the selector is what the class-side text
-	source table is keyed by, and only here is the method-mode context live."
-	ids at: aName asString put: { id. aDef ___irSelector___ }.
+	"A def registered under this key EARLIER in the same class body is a def
+	the class body redefines: only the last source with a key is emitted
+	(P4.6 D2, ClassDefAst >> ___emitClassBodySource___:key:at:last:classSide:
+	emitter:), so nothing will ever install the earlier registration.  Release
+	it now rather than at the end-of-load purge -- a deferred entry holds the
+	def's AST, and through the parent chain the module's."
+	(ids at: aName asString otherwise: nil) ifNotNil: [:old |
+		(old at: 1) = id ifFalse: [
+			self ___irDefTable___ removeKey: (old at: 1) ifAbsent: [].
+			(SessionTemps current at: #'___grailIRSharedMethods___' otherwise: nil)
+				ifNotNil: [:t | t removeKey: (old at: 1) ifAbsent: []]]].
+	"{ id. the method selector. the def } -- the selector is what the class-side
+	text source table is keyed by, and only here is the method-mode context
+	live; the def is what the emission loop matches a source against (D2)."
+	ids at: aName asString put: { id. aDef ___irSelector___. aDef }.
 	^ id
 
 ]
