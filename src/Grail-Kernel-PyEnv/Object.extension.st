@@ -4659,6 +4659,55 @@ Object class >> ___grailRenameSlotSessionOnly___: oldName _: newName [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailRepointClassCell___: aCell to: newClass [
+	"``aCell.cell_contents = newClass'', where aCell is this class's own
+	``__class__'' cell (the one ``m.__closure__'' reports): make the methods
+	of newClass that came from this class's statement read newClass, as
+	CPython's shared cell does (#2428).
+
+	@dataclass(slots=True) builds a NEW class from this one's namespace, and
+	CPython 3.14's dataclasses._update_func_cell_for__class__ re-points the
+	methods' cell at it through ``f.__code__.co_freevars'' and
+	``f.__closure__''.  A module-scope class's IR methods do not read this
+	PyCell: they read the class stored under their class statement's key
+	(Object class >> ___grailStoreClassCell___:), found on the receiver's
+	chain (___grailModuleClassCellHit___:).  So each such key this class
+	holds itself under is stored on newClass too, holding newClass.  One write
+	then fixes every method of the class, as one cell does in CPython.
+
+	THIS CLASS KEEPS ITS OWN ENTRY.  In CPython its methods are the same
+	function objects and read newClass from then on; here they keep reading
+	this class, which only an instance of the old class can observe.
+
+	Definitional (the class holder, not the session overlay): the decorator
+	runs in the module body, and a canonical module's class is committed with
+	what it holds.  Nothing happens for a cell that is not this class's own,
+	nor for a class with no key (a method-local class, the text arm)."
+
+	| holder pairs |
+	newClass == self ifTrue: [^ self].
+	(newClass @env0:isKindOf: Behavior) ifFalse: [^ self].
+	((self ___respondsTo___: #___dynInstVars___)
+		and: [newClass ___respondsTo___: #___dynInstVars___]) ifFalse: [^ self].
+	holder := [self @env0:perform: #___dynInstVars___ env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	holder == nil ifTrue: [^ self].
+	([holder @env0:dynamicInstVarAt: #'___grailClassCell___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == aCell
+			ifFalse: [^ self].
+	pairs := [holder @env0:dynamicInstVarPairs]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
+	1 @env0:to: pairs @env0:size @env0:- 1 by: 2 do: [:i | | key |
+		key := pairs @env0:at: i.
+		((pairs @env0:at: i @env0:+ 1) == self
+			and: [self ___grailIsModuleClassCellKey___: key]) ifTrue: [
+				(self ___grailHoldsOwnModuleClassCell___: newClass key: key) ifFalse: [
+					newClass ___classHolderAttrStore___: key put: newClass]]].
+	^ self
+
+]
+
 { #category : 'Grail-Initialization' }
 Object class >> ___grailRunAssignedInitSubclass___: aHook kw: kwargs [
 	"Call an assigned __init_subclass__ the way CPython calls one.
@@ -11651,6 +11700,21 @@ Object >> ___grailIsInternalName___: aName [
 	(aName @env0:copyFrom: 1 to: 3) @env0:= '___' ifTrue: [^ true].
 	(aName @env0:copyFrom: size @env0:- 2 to: size) @env0:= '___' ifTrue: [^ true].
 	^ aName @env0:anySatisfy: [:character | (character @env0:isAlphaNumeric or: [character == $_]) @env0:not]
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailIsModuleClassCellKey___: aSym [
+	"Is aSym a MODULE-SCOPE class's ``__class__'' cell key,
+	``___cell_<Name>@<module>@<offset>___'' (ClassDefAst >>
+	___moduleClassCellKey___)?  A method-local class's cell is keyed
+	``___cell_<Name>___'', with no ``@'', and holds a block, not the class."
+
+	| s |
+	s := aSym @env0:asString.
+	^ (s @env0:size @env0:> 11
+		and: [(s @env0:copyFrom: 1 to: 8) @env0:= '___cell_'])
+		and: [(s @env0:indexOf: $@) @env0:> 0]
 
 ]
 

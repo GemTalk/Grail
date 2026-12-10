@@ -5906,7 +5906,8 @@ importlib class >> ___irCensusModuleClasses___: aModuleAst [
 	    class reads by NAME today (#2388).
 
 	A PEP 695 ``class C[T]'' is not among them: the parser makes it a class
-	inside a scope function, and its module statements are ``msr:typeParams''."
+	inside a scope function, and its module statements are a def, an
+	assignment and a del (P4.4e)."
 
 	| m note walk |
 	m := self ___irCensusModuleName___.

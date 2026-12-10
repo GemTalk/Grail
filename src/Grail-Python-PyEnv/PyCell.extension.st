@@ -189,10 +189,26 @@ PyCell >> __setattr__: aName _: aValue [
 	generic object path and created a DYNAMIC INSTVAR shadowing the accessor, so
 	the write appeared to succeed while the next read still answered the old
 	value -- test_funcattrs' test_set_cell saw ``12 != 9''.  Every other name is
-	refused: CPython's cell has no other writable attribute."
+	refused: CPython's cell has no other writable attribute.
 
-	(aName @env0:asString @env0:= 'cell_contents')
-		ifTrue: [^ self ___setCellContents___: aValue].
+	A CLASS cell re-pointed at another class (``f.__closure__[0].cell_contents
+	= newcls'', which is how CPython 3.14's dataclasses fixes the methods a
+	slots=True class copies, #2428) also has to reach what a module-scope
+	class's methods read: the class itself, stored on it under its class
+	statement's key, not this PyCell (Object class >>
+	___grailRepointClassCell___:to:).  Only here, on Python's write: the
+	class build fills the cell through ___setCellContents___: directly, and
+	its empty cell would cost a raised ValueError per class."
+
+	| old |
+	(aName @env0:asString @env0:= 'cell_contents') ifTrue: [
+		(aValue @env0:isKindOf: Behavior) ifFalse: [^ self ___setCellContents___: aValue].
+		old := [self @env1:cell_contents]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		self ___setCellContents___: aValue.
+		((old @env0:isKindOf: Behavior) and: [old ~~ aValue]) ifTrue: [
+			old ___grailRepointClassCell___: self to: aValue].
+		^ None].
 	^ AttributeError ___signal___:
 		('cell object has no attribute ' , aName @env0:asString)
 
