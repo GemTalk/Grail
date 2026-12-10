@@ -72,3 +72,4 @@ symbols. Only one may be used per Gem session; a runtime guard prevents loading 
 
 * [Programs](docs/Programs.md) that we could use to test our work.
 * [Development](docs/Development.md) process and notes.
+* [Performance vs CPython](docs/Performance_vs_CPython.md): measured, with the harness in [benchmarks/](benchmarks/README.md).

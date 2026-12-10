@@ -266,7 +266,7 @@ AugAssignAst >> ___emitIRStatementOn___: aBuilder [
 	is guaranteed by ___irAssignFlowSafe___: (an aug-assign READS its target),
 	so the bare local read needs no guard."
 
-	| pair rcvr v leaf augSend |
+	| pair rcvr v augSend |
 	"``nonlocal x; x op= v'' inside a method of a METHOD-LOCAL class: x is an
 	enclosing-function local reached PAST the class, so this method has no
 	lexical link to the outer temp and both halves go through the closure cells
@@ -309,13 +309,12 @@ AugAssignAst >> ___emitIRStatementOn___: aBuilder [
 		^ self].
 	rcvr := aBuilder localVar: target id asSymbol.
 	v := value ___emitIRValueOn___: aBuilder.
-	leaf := aBuilder leafFor: target id asSymbol.
 	aBuilder atNode: self.
 	augSend := aBuilder
 		send: #'___augmentedOp___:inplace:binary:'
 		to: rcvr
 		with: { v. aBuilder obj: (pair at: 1). aBuilder obj: (pair at: 2) }.
-	aBuilder add: (aBuilder assign: leaf from: augSend).
+	aBuilder add: (self ___emitIRLocalStoreOf___: target id from: augSend on: aBuilder).
 	^ self
 
 ]
@@ -549,21 +548,10 @@ AugAssignAst >> isModuleScopeAugTarget: aNameAst [
 	"Phase A: true if this aug-assign target is a module-scope name —
 	same discriminator as AssignAst's isModuleScopeStoreTarget:."
 
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
-	"``global x'' in the nearest enclosing function forces the module
-	route -- even inside a class method (the emitters pick the module-
-	instance receiver via ___moduleStoreReceiverExpr___) and past any
-	enclosing-function shadow (Python: the declaration binds the name
-	to the module for the whole declaring scope)."
-	(aNameAst ___nearestEnclosingFunctionDeclaresGlobal___: aNameAst id)
-		ifTrue: [^ true].
-	CallAst classBeingCompiled ifNotNil: [^ false].
-	(aNameAst isModuleVariableName: aNameAst id) ifFalse: [^ false].
-	"PRECISE local-shadow check (writes + params; comprehension targets
-	and global-declared names excluded) -- not the over-approximating
-	___declaredInEnclosingFunction___: variables walk."
-	(aNameAst ___pythonLocalInEnclosingFunctions___: aNameAst id) ifTrue: [^ false].
-	^ true
+	"The rule is AbstractNode >> ___nameStoreRoutesToModule___:'s, which says
+	why there is one copy of it (#2353)."
+
+	^ aNameAst ___nameStoreRoutesToModule___: aNameAst id asSymbol
 
 ]
 
@@ -812,7 +800,7 @@ AugAssignAst >> printSmalltalkOn: aStream [
 	target's ctx is Store, so printSmalltalkOn: would give a bare identifier,
 	which is not a readable name here."
 	((target isKindOf: NameAst)
-		and: [self ___inClassBodyRuntimeScope___]) ifTrue: [
+		and: [self ___isClassBodyRuntimeStoreOf___: target id]) ifTrue: [
 			aStream
 				nextPutAll: CallAst classBodyRuntimeClass;
 				nextPutAll: ' @env1:___classBodyDefinitionalStore___: #''';
