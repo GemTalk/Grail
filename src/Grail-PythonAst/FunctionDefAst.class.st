@@ -135,6 +135,22 @@ FunctionDefAst >> ___bindsOwnParameterNamed___: aSymbol [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___bindsThroughClassCell___ [
+	"Does this function-local def bind its name through a method-local class's
+	setter cell -- ``nonlocal f; def f(): ...'' in a method of a class defined
+	in a function, or in a def nested in one (#2332) -- and is it not already
+	being emitted inside the wrapper that does (___printClassCellBoundDefOn___:)?
+	Not for a def whose name the MODULE takes (``global f''), which is asked
+	first, as every store asks it."
+
+	(CallAst ___compileContext___ at: #'grailClassCellBoundDef' otherwise: nil) == self
+		ifTrue: [^ false].
+	self isModuleScopeNestedDefTarget ifTrue: [^ false].
+	^ self ___nameStoreRoutesToClassCell___: self ___mangledName___ asSymbol
+
+]
+
 { #category : 'Grail-scoping' }
 FunctionDefAst >> ___bodyHolds___: aNode [
 
@@ -2320,6 +2336,26 @@ FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
 					aBuilder inBlockDo: [aBuilder add: aBuilder nilLit] }
 				env: 0]
 			store: store.
+		^ self].
+	"``nonlocal f; def f(): ...'' in a method of a function-local class: f is
+	no temp of this method.  The function and its decorators are bound in a
+	temp of the def's own, and the result is written to the enclosing
+	function's f through the class's setter cell (#2332), once -- as the text
+	does (___printClassCellBoundDefOn___:).  After the module route, which a
+	``global f'' takes."
+	(self ___nameStoreRoutesToClassCell___: self ___mangledName___ asSymbol) ifTrue: [
+		| sym |
+		sym := ('___irCellDef_' , self ___mangledName___ , '___') asSymbol.
+		leaf := (aBuilder leafFor: sym) ifNil: [aBuilder tempNamed: sym].
+		aBuilder atNode: self.
+		aBuilder add: (aBuilder assign: leaf from: fn).
+		self ___emitIRNestedDecoratorsOn___: aBuilder
+			read: [aBuilder var: leaf]
+			store: [:v | aBuilder assign: leaf from: v].
+		aBuilder atNode: self.
+		aBuilder add: (self ___emitIRClassCellStoreOf___: self ___mangledName___
+			from: (aBuilder var: leaf) on: aBuilder).
+		aBuilder add: (aBuilder assign: leaf from: aBuilder nilLit).
 		^ self].
 	leaf := aBuilder leafFor: self ___mangledName___ asSymbol.
 	aBuilder atNode: self.
@@ -4507,10 +4543,20 @@ FunctionDefAst >> ___irNestedDefReasonUnguarded___: localNames [
 	for ``def __m[T](self)'' in class C binds ``_C__m'', a local of that
 	scope, while ``name'' is ``__m''.  Checking the unmangled name refused it
 	only after its class had been judged buildable, so the build raised."
-	((localNames includes: name asString)
-		or: [(localNames includes: self ___mangledName___ asString)
-		or: [self isModuleScopeNestedDefTarget]])
-			ifFalse: [^ #'nestedDef:nameNotLocal'].
+	"...nor when it binds the enclosing function's name past a method-local
+	class, through the class's setter cell (#2332).  Not under the
+	pre-evaluated wrapper, which is written against a leaf: that one stays on
+	text, as the module-scope one above does."
+	(self isModuleScopeNestedDefTarget not
+		and: [self ___nameStoreRoutesToClassCell___: self ___mangledName___ asSymbol])
+			ifTrue: [
+				self ___needsPreEvaluatedDecorators___
+					ifTrue: [^ #'nestedDef:classCellTargetPreDecorated']]
+			ifFalse: [
+				((localNames includes: name asString)
+					or: [(localNames includes: self ___mangledName___ asString)
+					or: [self isModuleScopeNestedDefTarget]])
+						ifFalse: [^ #'nestedDef:nameNotLocal']].
 	"PEP 695 type parameters on a NESTED def no longer refuse (this cut): the
 	closure form is an ExecBlock and CAN carry them, so the emit adds the
 	text's own cascade -- ``___pyTypeParams___: #('T' )'' -- beside the
@@ -5523,6 +5569,39 @@ FunctionDefAst >> ___preEvaluatedDecoratorIndexOf___: deco [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___printClassCellBoundDefOn___: aStream [
+	"Emit a def whose name is an enclosing function's local reached past a
+	method-local class (___bindsThroughClassCell___):
+
+	    [| f | f := <the function>.  <its decorators, rebinding f>.
+	        ((self @env1:___classCellSetter___: #'___cellSetter_f___') value: (f)).
+	    ] @env0:value.
+
+	The method is compiled apart from that function, so ``f'' is no temp of
+	it and the bare ``f := ...'' the def writes did not compile -- the whole
+	method was a codegen-gap stub (#2332).  The def is emitted as it always is,
+	into a block temp of its own name, and the finished value -- decorators
+	applied -- is written through the class's setter cell once, as CPython
+	binds the name once.  A read of ``f'' elsewhere goes through the class's
+	reader cell, so it is not affected by the temp; the def's own body is a
+	closure that reads its free ``f'' the same way.  The wrapper is
+	printSmalltalkClassBodyRuntimeDefOn:'s, for the class-body home."
+
+	| ctx previous |
+	ctx := CallAst ___compileContext___.
+	previous := ctx at: #'grailClassCellBoundDef' otherwise: nil.
+	aStream nextPutAll: '[ | '; nextPutAll: self ___mangledName___; nextPutAll: ' |'; lf.
+	ctx at: #'grailClassCellBoundDef' put: self.
+	[self printSmalltalkOn: aStream]
+		ensure: [ctx at: #'grailClassCellBoundDef' put: previous].
+	aStream lf.
+	self ___printClassCellStoreOf___: self ___mangledName___
+		from: self ___mangledName___ on: aStream.
+	aStream nextPutAll: '. ] @env0:value.'; lf
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___printDecoratorNameOn___: aStream name: aSymbol [
 	"___printDecoratorNameWith___:name: as text on aStream, for the nested-def
 	emits, which are not written through a ClassBuildEmitter."
@@ -6403,6 +6482,17 @@ FunctionDefAst >> collectDeletedNamesFrom: node into: aSet [
 		targets ifNotNil: [
 			targets do: [:t |
 				(t isKindOf: NameAst) ifTrue: [aSet add: t id asSymbol]]]].
+	"``except E as x'' ends in an implicit ``del x'' (PEP 3110).  Counted only
+	where x is an ENCLOSING function's variable -- ``nonlocal x'' in the
+	handler's function -- which is the case a nested del exists to cover: a
+	handler in a method of a function-local class unbinds the function's x
+	through the class's setter cell, and a read of x in the function must
+	keep its guard (#2332).  A handler's own local is the local flow's
+	business, as it was."
+	((node isKindOf: ExceptHandlerAst)
+		and: [node name notNil
+		and: [node ___nearestEnclosingFunctionDeclaresNonlocal___: node name asSymbol]])
+			ifTrue: [aSet add: node name asSymbol].
 	"Walk every instVar, skipping the ``parent'' back-pointer so the
 	walk cannot cycle up the tree."
 	node class allInstVarNames doWithIndex: [:nameSym :i |
@@ -10145,6 +10235,11 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 	name.  See ___printWithPreEvaluatedDecoratorsOn___:."
 	self ___needsPreEvaluatedDecorators___ ifTrue: [
 		^ self ___printWithPreEvaluatedDecoratorsOn___: aStream].
+	"``nonlocal f; def f(): ...'' in a method of a function-local class: the
+	function's f, through the class's setter cell (#2332).  See
+	___printClassCellBoundDefOn___:."
+	self ___bindsThroughClassCell___ ifTrue: [
+		^ self ___printClassCellBoundDefOn___: aStream].
 	"Block params are renamed to underscored sentinels so a user
 	parameter named ``positional`` or ``kwargs`` (Jinja2's
 	``optimizeconst`` wraps ``def new_func(self, node, frame,

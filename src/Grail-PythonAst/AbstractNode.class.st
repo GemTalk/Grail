@@ -591,6 +591,24 @@ AbstractNode >> ___catchTargetUnbindsAClassBodyName___: aNameSymbol [
 ]
 
 { #category : 'Grail-codegen helpers' }
+AbstractNode >> ___catchTargetUnbindsAClassCell___: aNameSymbol [
+	"Is ``except X as NAME'' bound through a method-local class's setter cell
+	-- ``nonlocal NAME'' in a method of a class defined in a function, or in a
+	def nested in one (#2332) -- so that PEP 3110's implicit ``del NAME'' must
+	unbind the FUNCTION's variable?  Through the same cell, with nil: the
+	enclosing name is a Smalltalk temp, where nil is unbound, which is how
+	``del NAME'' through the cell is written too (DeleteAst).
+
+	The fourth of the store routes, decided in the store's order: a module
+	route and a class-body runtime statement win."
+
+	^ (self ___nameStoreRoutesToModule___: aNameSymbol asSymbol) not
+		and: [(self ___isClassBodyRuntimeStoreOf___: aNameSymbol) not
+		and: [self ___nameStoreRoutesToClassCell___: aNameSymbol asSymbol]]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 AbstractNode >> ___catchTargetUnbindsALocal___: aNameSymbol [
 	"Is ``except X as NAME'' bound to a plain local temp, so that PEP 3110's
 	implicit ``del NAME'' can be emitted as ``NAME := nil''?
@@ -600,10 +618,13 @@ AbstractNode >> ___catchTargetUnbindsALocal___: aNameSymbol [
 	BOUND nil rather than an absent name, so storing one would answer nil to a
 	later read instead of raising.  Those are unbound by a real delete:
 	___catchTargetUnbindsAModuleName___: and
-	___catchTargetUnbindsAClassBodyName___:."
+	___catchTargetUnbindsAClassBodyName___:.  Nor is a ``nonlocal'' target
+	past a method-local class, which has no temp here at all:
+	___catchTargetUnbindsAClassCell___:."
 
 	^ (self ___nameStoreRoutesToModule___: aNameSymbol asSymbol) not
-		and: [(self ___isClassBodyRuntimeStoreOf___: aNameSymbol) not]
+		and: [(self ___isClassBodyRuntimeStoreOf___: aNameSymbol) not
+		and: [(self ___nameStoreRoutesToClassCell___: aNameSymbol asSymbol) not]]
 
 ]
 
@@ -1309,6 +1330,31 @@ AbstractNode >> ___emitIRClassBodyRuntimeStoreOf___: aNameSymbol from: aValueNod
 ]
 
 { #category : 'Grail-IR Codegen' }
+AbstractNode >> ___emitIRClassCellStoreOf___: aNameSymbol from: aValueNode on: aBuilder [
+	"``(self ___classCellSetter___: #'___cellSetter_x___') value: (v)'' -- the
+	store of a name ___nameStoreRoutesToClassCell___: sends to the enclosing
+	function past a method-local class, the IR twin of
+	___printClassCellStoreOf___:from:on:.  ``value:'' is env 0: the setter is
+	a Smalltalk one-argument block the enclosing frame handed to the class.
+	Registers the name, so the class statement makes the setter.
+
+	ANSWERS THE NODE, like ___emitIRModuleScopeStoreOf___:from:on:, whose
+	fourth route it is; a statement caller adds it."
+
+	| sym |
+	sym := aNameSymbol asSymbol.
+	CallAst addCapturedWriteName: sym.
+	^ aBuilder
+		send: #value:
+		to: (aBuilder
+			send: #'___classCellSetter___:' to: aBuilder selfNode
+			with: { aBuilder obj: ('___cellSetter_' , sym asString , '___') asSymbol }
+			env: 1)
+		with: { aValueNode } env: 0
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	"The CLASS OBJECT itself -- the IR twin of
 	CallAst>>___printClassObjectOn___:, and it has to stay in step with it.
@@ -1557,6 +1603,10 @@ AbstractNode >> ___emitIRModuleScopeStoreOf___: aNameSymbol from: aValueNode on:
 			with: { aBuilder obj: sym. aValueNode } env: 0].
 	(self ___isClassBodyRuntimeStoreOf___: sym) ifTrue: [
 		^ self ___emitIRClassBodyRuntimeStoreOf___: sym from: aValueNode on: aBuilder].
+	"``nonlocal x'' in a method of a function-local class, or in a def nested in
+	one: the function's x, through the class's setter cell (#2332)."
+	(self ___nameStoreRoutesToClassCell___: sym) ifTrue: [
+		^ self ___emitIRClassCellStoreOf___: sym from: aValueNode on: aBuilder].
 	^ self ___emitIRLocalStoreOf___: sym from: aValueNode on: aBuilder
 
 ]
@@ -1741,6 +1791,10 @@ AbstractNode >> ___emitIRUnpackStore___: aTarget from: rhsNode holder: holderNam
 		(self ___irIsClassBodyRuntimeStore___: aTarget) ifTrue: [
 			^ aBuilder add: (self
 				___emitIRClassBodyRuntimeStoreOf___: aTarget id from: rhsNode on: aBuilder)].
+		"An enclosing function's local past a method-local class (#2332)."
+		(aTarget ___nameStoreRoutesToClassCell___: aTarget id asSymbol) ifTrue: [
+			^ aBuilder add: (self
+				___emitIRClassCellStoreOf___: aTarget id from: rhsNode on: aBuilder)].
 		^ aBuilder add: (self
 			___emitIRLocalStoreOf___: aTarget id from: rhsNode on: aBuilder)].
 	(aTarget isKindOf: AttributeAst) ifTrue: [
@@ -1817,6 +1871,12 @@ AbstractNode >> ___emitModuleScopeStoreOf___: aNameSymbol from: sourceExpr on: a
 			nextPutAll: ''' put: (';
 			nextPutAll: sourceExpr;
 			nextPutAll: ').'.
+		^ self].
+	"``nonlocal x'' in a method of a function-local class, or in a def nested in
+	one: the function's x, through the class's setter cell (#2332)."
+	(self ___nameStoreRoutesToClassCell___: sym) ifTrue: [
+		self ___printClassCellStoreOf___: sym from: sourceExpr on: aStream.
+		aStream nextPut: $..
 		^ self].
 	"Under the TRANSPORT identifier, as every other local store spells it: a
 	Python name that is a Smalltalk pseudo-variable (``except E as nil'',
@@ -2923,6 +2983,7 @@ AbstractNode >> ___irMatchCaptureEligible___: aNameAst locals: localNames [
 	sym := aNameAst id asSymbol.
 	(self ___nameStoreRoutesToModule___: sym) ifTrue: [^ true].
 	(self ___isClassBodyRuntimeStoreOf___: sym) ifTrue: [^ true].
+	(self ___nameStoreRoutesToClassCell___: sym) ifTrue: [^ true].
 	^ localNames includes: sym asString
 
 ]
@@ -3027,6 +3088,9 @@ AbstractNode >> ___irUnpackLeafEligible___: aLeaf locals: localNames [
 		the same four-way rule every other store in this file consults."
 		(aLeaf ___nameStoreRoutesToModule___: aLeaf id asSymbol) ifTrue: [^ true].
 		(self ___irIsClassBodyRuntimeStore___: aLeaf) ifTrue: [^ true].
+		"...or to the setter cell of a ``nonlocal'' name past a method-local
+		class (#2332), which ___emitIRUnpackStore___: writes."
+		(aLeaf ___nameStoreRoutesToClassCell___: aLeaf id asSymbol) ifTrue: [^ true].
 		^ localNames includes: aLeaf id asString].
 	"``o.__class__'' is admitted: ___emitIRUnpackStore___: emits the type
 	change for it (and a self receiver's __setattr__), as the text leaf does."
@@ -3338,6 +3402,42 @@ AbstractNode >> ___nameNodesIn___: aNode anySatisfy: aBlock [
 ]
 
 { #category : 'Grail-codegen helpers' }
+AbstractNode >> ___nameStoreRoutesToClassCell___: aNameSymbol [
+	"Does a binding of aNameSymbol made here write an enclosing FUNCTION's
+	local reached past a method-local class -- ``nonlocal x'' in a method of a
+	class defined inside a function, or in a def nested in such a method?  The
+	method is compiled apart from that function, so x is no temp of it: the
+	store goes through the class's setter cell, ``(self ___classCellSetter___:
+	#'___cellSetter_x___') value: v'' (___printClassCellStoreOf___:from:on:,
+	___emitIRClassCellStoreOf___:from:on:).
+
+	AssignAst's ``x = v'' asked this first (___irClassCellTargetName___:) and
+	the imports next (#2233).  Every other binder -- def, class, for, with,
+	except, a match capture, an unpack leaf, a chained target -- wrote a bare
+	``x := v'', which named an undeclared temp, so the method did not compile
+	and became a codegen-gap stub on both paths (#2332).  ONE question for all
+	of them, beside ___nameStoreRoutesToModule___:, which every store asks
+	first.
+
+	Only for a binding in a FUNCTION body.  One directly in a class body binds
+	a class attribute, whatever the enclosing function binds, and is the class
+	body's own routing.  A comprehension target never reaches here: it is not
+	a local of the method, which is why it must not be asked."
+
+	| node |
+	CallAst classBeingCompiled isNil ifTrue: [^ false].
+	CallAst inClassBodyValueEmit == true ifTrue: [^ false].
+	CallAst inBasesEmit == true ifTrue: [^ false].
+	node := parent.
+	[node notNil and: [(node isKindOf: FunctionDefAst) not]] whileTrue: [
+		(node isKindOf: ClassDefAst) ifTrue: [^ false].
+		node := node parent].
+	node isNil ifTrue: [^ false].
+	^ self ___enclosingFunctionLocalBeyondClass___: aNameSymbol asSymbol
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 AbstractNode >> ___nameStoreRoutesToModule___: aNameSymbol [
 	"Does a store of the Python name aNameSymbol go to the MODULE instance
 	rather than to an enclosing-scope temp?
@@ -3514,6 +3614,26 @@ AbstractNode >> ___nodeInstVar___: aNode named: aSymbol [
 	idx := aNode class allInstVarNames indexOf: aSymbol.
 	idx = 0 ifTrue: [^ nil].
 	^ aNode instVarAt: idx
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+AbstractNode >> ___printClassCellStoreOf___: aNameSymbol from: rhsSource on: aStream [
+	"``((self @env1:___classCellSetter___: #'___cellSetter_x___') value: (v))''
+	-- the store of a name ___nameStoreRoutesToClassCell___: sends to the
+	enclosing function past a method-local class, as an EXPRESSION with no
+	trailing period: the setter block answers the value it stored, so the
+	store composes where a bare ``x := v'' would.  rhsSource is a raw
+	Smalltalk fragment.  Registers the name, so the class statement makes the
+	setter.  The IR twin is ___emitIRClassCellStoreOf___:from:on:."
+
+	CallAst addCapturedWriteName: aNameSymbol asSymbol.
+	aStream
+		nextPutAll: '((self @env1:___classCellSetter___: #''___cellSetter_';
+		nextPutAll: aNameSymbol asString;
+		nextPutAll: '___'') value: (';
+		nextPutAll: rhsSource;
+		nextPutAll: '))'
 
 ]
 
@@ -4401,6 +4521,10 @@ AbstractNode >> emitNameStoreOn: aStream target: aNameAst rhs: rhsSource [
 		ifTrue: [
 			aStream nextPut: $(; nextPutAll: rhsSource; nextPut: $).
 			^ self].
+	"An enclosing function's local past a method-local class -- a match capture
+	or an unpack leaf of a ``nonlocal'' name (#2332)."
+	(aNameAst ___nameStoreRoutesToClassCell___: aNameAst id asSymbol) ifTrue: [
+		^ self ___printClassCellStoreOf___: aNameAst id from: rhsSource on: aStream].
 	aNameAst printSmalltalkOn: aStream.
 	aStream nextPutAll: ' := '; nextPutAll: rhsSource
 

@@ -245,7 +245,7 @@ ImportFromAst >> ___irEligibleStatementLocals___: localNames [
 	(self ___irBoundNames___ allSatisfy: [:n |
 		(localNames includes: n)
 			or: [(self ___nameStoreRoutesToModule___: n asSymbol)
-			or: [(self ___importBindsClassCell___: n asSymbol)
+			or: [(self ___nameStoreRoutesToClassCell___: n asSymbol)
 			or: [self ___isClassBodyRuntimeStoreOf___: n]]]])
 		ifFalse: [^ false].
 	^ self ___irImportValueEligibleFor___: nil

@@ -81,6 +81,10 @@ ForAst >> ___emitIRForUnpack___: aTarget source: aSourceBlock on: aBuilder [
 		(self ___irIsClassBodyRuntimeStore___: aTarget) ifTrue: [
 			^ aBuilder add: (self ___emitIRClassBodyRuntimeStoreOf___: aTarget id
 				from: aSourceBlock value on: aBuilder)].
+		"A ``nonlocal'' leaf past a method-local class: its setter cell (#2332)."
+		(aTarget ___nameStoreRoutesToClassCell___: aTarget id asSymbol) ifTrue: [
+			^ aBuilder add: (self ___emitIRClassCellStoreOf___: aTarget id
+				from: aSourceBlock value on: aBuilder)].
 		^ aBuilder add: (self
 			___emitIRLocalStoreOf___: aTarget id from: aSourceBlock value on: aBuilder)].
 	"A subscript or attribute LEAF -- ``for d[k], o.a in pairs'' -- takes the
@@ -293,6 +297,11 @@ ForAst >> ___emitIRTargetBindFrom___: stepNode on: aBuilder [
 		class, as emitForTargetStore:source:on: does."
 		(self ___irIsClassBodyRuntimeStore___: target) ifTrue: [
 			^ aBuilder add: (self ___emitIRClassBodyRuntimeStoreOf___: target id
+				from: stepNode on: aBuilder)].
+		"``nonlocal i; for i in ...'' in a method of a function-local class: the
+		function's i, through the class's setter cell (#2332)."
+		(target ___nameStoreRoutesToClassCell___: target id asSymbol) ifTrue: [
+			^ aBuilder add: (self ___emitIRClassCellStoreOf___: target id
 				from: stepNode on: aBuilder)].
 		^ aBuilder add: (self
 			___emitIRLocalStoreOf___: target id from: stepNode on: aBuilder)].
@@ -534,7 +543,8 @@ ForAst >> ___irForTargetEligible___: localNames [
 	form uses.  Only the STORE differs; the loop itself is unchanged."
 	^ (localNames includes: target id asString)
 		or: [(self ___nameStoreRoutesToModule___: target id asSymbol)
-		or: [self ___irIsClassBodyRuntimeStore___: target]]
+		or: [(self ___irIsClassBodyRuntimeStore___: target)
+		or: [target ___nameStoreRoutesToClassCell___: target id asSymbol]]]
 
 ]
 
@@ -573,7 +583,8 @@ ForAst >> ___irForTupleTargetEligible___: aTarget locals: localNames [
 						and: [((t ctx) isKindOf: StoreAst)
 						and: [(localNames includes: t id asString)
 							or: [(self ___nameStoreRoutesToModule___: t id asSymbol)
-							or: [self ___irIsClassBodyRuntimeStore___: t]]]]]]]
+							or: [(self ___irIsClassBodyRuntimeStore___: t)
+							or: [t ___nameStoreRoutesToClassCell___: t id asSymbol]]]]]]]]
 
 ]
 
@@ -781,6 +792,14 @@ ForAst >> emitForTargetStore: aNameAst source: sourceExpr on: aStream [
 			nextPutAll: ''' put: (';
 			nextPutAll: sourceExpr;
 			nextPutAll: ').'; lf.
+		^ self
+	].
+	"``nonlocal i; for i in ...'' in a method of a function-local class, or in
+	a def nested in one: the function's i, through the class's setter cell
+	(#2332).  A bare ``i := ...'' named an undeclared temp."
+	(aNameAst ___nameStoreRoutesToClassCell___: aNameAst id asSymbol) ifTrue: [
+		self ___printClassCellStoreOf___: aNameAst id from: sourceExpr on: aStream.
+		aStream nextPut: $.; lf.
 		^ self
 	].
 	"The name's own STORE emit, as AssignAst writes ``x = v'', not its bare id:
