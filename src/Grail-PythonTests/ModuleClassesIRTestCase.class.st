@@ -23,6 +23,12 @@ while loop or match case: tests/python/module_nested_classes_ir.py, whose
 checks also cover a new class per loop iteration, break, continue and the
 loops' else, the match cases, __exit__ and finally on an error out of the
 body, and a decorator applied once per iteration.
+
+P4.4e builds the statements the parser makes of a PEP 695 class or generic
+type alias at module level -- a scope function, ``C =
+deco(___generic_parameters_of_C___())'' and a del -- through IR, where the
+assignment and the del were kept on text (``msr:typeParams''):
+tests/python/module_pep695_classes_ir.py.
 "
 Class {
 	#name : 'ModuleClassesIRTestCase',
@@ -31,8 +37,36 @@ Class {
 }
 
 { #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___disagreeing___: keys in: aModule [
+	"Those of keys whose R entry is not the fixture's EXPECTED one, by repr."
+
+	| r expected |
+	r := aModule @env1:___pyAttrLoad___: #'R'.
+	expected := aModule @env1:___pyAttrLoad___: #'EXPECTED'.
+	^ (keys reject: [:k |
+		((r @env1:__getitem__: k) @env1:__repr__) asString
+			= ((expected @env1:__getitem__: k) @env1:__repr__) asString]) asArray
+
+]
+
+{ #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___disagreementsIn___: aModule [
 	^ ((aModule @env1:___pyAttrLoad___: #'DISAGREEMENTS') @env1:__repr__) asString
+
+]
+
+{ #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___loadCellConfigured [
+	"The ``__class__'' cell fixture, fresh, on the arm GRAIL_IR_CODEGEN
+	selects (the IR arm by default, the text arm in the merge queue's
+	GRAIL_IR_CODEGEN=0 run)."
+
+	self ___reset___.
+	importlib ___irCodegenEnabledInvalidate___.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_class_cell_ir.py'
+		name: 'module_class_cell_ir'
 
 ]
 
@@ -90,11 +124,26 @@ ModuleClassesIRTestCase >> ___loadNestedIR: irBoolean [
 ]
 
 { #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___loadPep695IR: irBoolean [
+	"The PEP 695 driver and its body, fresh, with the IR arm forced on or off."
+
+	self ___reset___.
+	importlib ___irCodegenForce___: irBoolean.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_pep695_classes_ir.py'
+		name: 'module_pep695_classes_ir'
+
+]
+
+{ #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___reset___ [
 	#('module_classes_ir' 'module_classes_ir_body' 'module_class_frames_ir'
 	  'module_class_frames_ir_body' 'module_class_frames_ir_raise'
 	  'module_nested_classes_ir' 'module_nested_classes_ir_body'
-	  'module_nested_classes_ir_raise' 'module_class_cell_ir') do: [:n |
+	  'module_nested_classes_ir_raise' 'module_class_cell_ir'
+	  'module_pep695_classes_ir' 'module_pep695_classes_ir_body'
+	  'module_pep695_classes_ir_raise' 'module_pep695_classes_ir_raise_top') do: [:n |
 		(importlib @env1:modules) removeKey: n asSymbol ifAbsent: [].
 		self ___forgetCanonicalModule___: n]
 
@@ -145,10 +194,12 @@ ModuleClassesIRTestCase >> testClassCellAgreesWithCPythonThroughIR [
 	importlib ___irStrictForce___: true.
 	mod := self ___loadCellIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
-	"The fixture's KNOWN: a @dataclass(slots=True) class's new copies of its
-	methods, and the second class a loop builds from one statement."
+	"The fixture's KNOWN: the second class a loop builds from one statement,
+	and a re-pointed class's OLD class, which keeps its own cell -- so a
+	slots=True dataclass's staticmethod, which runs on the old class, reads
+	it too."
 	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''dataclass_slots'', ''in_loop'']'.
+		equals: '[''dataclass_slots_static'', ''in_loop'', ''repoint_old_class'']'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
@@ -160,12 +211,14 @@ ModuleClassesIRTestCase >> testClassCellOnTheTextArm [
 	P4.4 design): every check in which that name no longer holds the class
 	disagrees there (``during_build'' too: a metaclass or __init_subclass__
 	calls the method before the name is bound), and so does the receiver
-	check, which that read cannot make.  The rest agree."
+	check, which that read cannot make, and ``repoint_by_hand'''s copy of a
+	class, which reads the new class by name before its cell is re-pointed.
+	The rest agree."
 
 	| mod |
 	mod := self ___loadCellIR: false.
 	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''class_body'', ''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''mixin'', ''rebound_later'', ''receiver_check'', ''same_name'', ''second_same_name'']'
+		equals: '[''class_body'', ''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''mixin'', ''rebound_later'', ''receiver_check'', ''repoint_by_hand'', ''same_name'', ''second_same_name'']'
 
 ]
 
@@ -199,6 +252,58 @@ ModuleClassesIRTestCase >> testClassFramesOnTheTextArm [
 	mod := self ___loadFramesIR: false.
 	self assert: (self ___disagreementsIn___: mod)
 		equals: '[''body_caught'', ''body_frame'', ''comprehension_frame'', ''header_order'', ''nested_frame'', ''raise_body'', ''raise_call'']'
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testDataclassSlotsCellOnTheConfiguredArm [
+	"#2428: @dataclass(slots=True) builds a NEW class, and CPython 3.14's
+	dataclasses re-points the methods' ``__class__'' cell at it through
+	``f.__code__.co_freevars'' and ``f.__closure__''.  Its super() and
+	``__class__'' read the new class, a method that uses neither reports no
+	free variable, and one cell serves every method, a classmethod and a
+	property included -- with a mixin, in a module-level ``if'' and
+	method-local.  On whichever arm the run selects: the text arm reads the
+	name, which holds the new class, and must keep agreeing."
+
+	| mod |
+	mod := self ___loadCellConfigured.
+	self assert: (self ___disagreeing___: #('dataclass_slots' 'dataclass_slots_cell'
+			'dataclass_slots_mixin' 'dataclass_slots_in_if' 'dataclass_slots_local')
+			in: mod)
+		equals: #()
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testDataclassSlotsCellThroughIR [
+	"#2428 on the IR arm, strict and with no fallback: setting the cell
+	``__closure__'' reports re-points what the methods read -- the class,
+	stored on the NEW class under the class statement's key -- and the old
+	class keeps its own entry.  ``repoint_by_hand'' does it outside
+	dataclasses: a type() copy of the namespace fails super()'s receiver
+	check until its cell is set."
+
+	| mod old new key holder |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	mod := self ___loadCellIR: true.
+	self assert: (self ___disagreeing___: #('dataclass_slots' 'dataclass_slots_cell'
+			'dataclass_slots_mixin' 'dataclass_slots_in_if' 'dataclass_slots_local'
+			'repoint_by_hand')
+			in: mod)
+		equals: #().
+	old := mod @env1:___pyAttrLoad___: #'Repointed_old'.
+	new := mod @env1:___pyAttrLoad___: #'Repointed'.
+	self deny: old == new.
+	holder := old @env1:___dynInstVars___.
+	key := (holder dynamicInstanceVariables select: [:k |
+		old @env1:___grailIsModuleClassCellKey___: k]) asArray.
+	self assert: key size equals: 1.
+	key := key first.
+	self assert: (holder dynamicInstVarAt: key) == old.
+	self assert: ((new @env1:___dynInstVars___) dynamicInstVarAt: key) == new.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
 
@@ -322,6 +427,85 @@ ModuleClassesIRTestCase >> testNestedClassesOnTheTextArm [
 	mod := self ___loadNestedIR: false.
 	self assert: (self ___disagreementsIn___: mod)
 		equals: '[''body_calls'', ''body_frame_holds'', ''body_raises'', ''deep'', ''finally_raise'', ''for'', ''for_break'', ''header_order'', ''if'', ''match_frame'', ''raise_if'', ''raise_loop'', ''raise_try'', ''raise_with'', ''try'', ''while'', ''with'']'
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testPep695ClassesAgreeWithCPythonThroughIR [
+	"P4.4e: a PEP 695 class or generic type alias at module level -- its
+	parameters, generic base, lazy bounds, name resolution, __class__ cell and
+	super(), decorators at their lines, the class body's frame and the
+	tracebacks out of it, at the top of the body, in an ``if'' and in a
+	function -- agrees with CPython.  Strict, so an IR build that fails
+	raises."
+
+	| mod |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	mod := self ___loadPep695IR: true.
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	"On every arm: the scope function's frame name, ``class C[T](C)'', and
+	the frames a lazy bound is evaluated in."
+	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
+		equals: '[''lazy_bound_frames'', ''scope_frame_name'', ''self_base'']'.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testPep695ClassesOnTheTextArm [
+	"The text arm builds a PEP 695 class inline in its scope function, as it
+	always has (decision D3 of the P4.4 design): the class body has no frame
+	of its own, so the checks that read it disagree.  The rest agree."
+
+	| mod |
+	mod := self ___loadPep695IR: false.
+	self assert: (self ___disagreementsIn___: mod)
+		equals: '[''body_frames'', ''in_if_frames'', ''method_local_frames'', ''raise_body'', ''raise_top'']'.
+	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
+		equals: '[''lazy_bound_frames'', ''scope_frame_name'', ''self_base'']'
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testPep695StatementsAreBuiltThroughIR [
+	"P4.4e: no statement of the PEP 695 body is kept on text.  The 22 classes
+	and 2 aliases are each a scope def, an assignment and a del: the dels
+	alone are 24 ``msi:Delete'' rows, where they were ``msr:typeParams''.  Each
+	class is built by an IR class helper of its own, a method-local one of its
+	scope function (P3), and the statement helpers' Python holds the class's
+	header line but not its body, which is that helper's (#1137)."
+
+	| rows body helpers sources |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	[self ___loadPep695IR: true]
+		ensure: [importlib ___irCensusOn: false].
+	rows := (importlib ___irCensus___ at: #byModule) at: 'module_pep695_classes_ir_body'.
+	importlib ___irCensusReset___.
+	self assert: ((rows keys select: [:k | k beginsWith: 'msr:']) asArray) equals: #()
+		description: rows printString.
+	self assert: (rows at: #'msi:Delete' ifAbsent: [0]) equals: 24.
+	self assert: (rows at: #'msi:FunctionDef' ifAbsent: [0])
+		equals: (rows at: #'ms:FunctionDef') description: rows printString.
+	self assert: (rows at: #'msi:Assign' ifAbsent: [0])
+		equals: (rows at: #'ms:Assign') description: rows printString.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	body := ((importlib @env1:modules) at: #'module_pep695_classes_ir_body') class.
+	helpers := ((body selectorsForEnvironment: 1) select: [:sel |
+		(BaseException ___classBodyHelperClassNameFor___: sel) notNil
+			and: [(body categoryOfSelector: sel environmentId: 1) = #'Grail-IR Class Helpers']])
+		collect: [:sel | BaseException ___classBodyHelperClassNameFor___: sel].
+	#('Plain' 'Many' 'Lazy' 'Res' 'Private' 'Sup' 'Later' 'Decorated' 'Wrapped' 'FrameProbe'
+	  'NT' 'Proto' 'WithMeta' 'DC')
+		do: [:n | self assert: (helpers includes: n) description: n].
+	sources := ((body selectorsForEnvironment: 1) select: [:sel | ModuleBodySeam isHelperSelector: sel])
+		collect: [:sel | (body compiledMethodAt: sel environmentId: 1) sourceString].
+	self assert: (sources anySatisfy: [:src | (src indexOfSubCollection: 'class Sup[T](Base):') > 0]).
+	self deny: (sources anySatisfy: [:src |
+		(src indexOfSubCollection: 'return ''Sup>'' + super().f()') > 0])
 
 ]
 

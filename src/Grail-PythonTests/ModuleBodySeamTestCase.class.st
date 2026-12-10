@@ -362,13 +362,16 @@ ModuleBodySeamTestCase >> testDefStatementsAgreeWithCPythonThroughIR [
 	self assert: (rows at: #'msr:typeParams' ifAbsent: [0]) equals: 0 description: rows printString.
 	"A top-level def's body is its method's: no IR helper carries it, so none
 	answers its lines as positions (#1137).  The plain def's docstring and
-	return line are in no helper; the def line is."
+	return line are in no helper; the def line is.  Nor is a generic def's
+	body, which its PEP 695 scope def holds: that def ends at the inner
+	def's keyword (P4.4e)."
 	(helpers reject: [:sel | text includes: sel]) do: [:sel |
 		| src |
 		src := (body compiledMethodAt: sel environmentId: 1) sourceString.
 		self deny: (src indexOfSubCollection: 'A docstring.') > 0 description: sel.
 		self deny: (src indexOfSubCollection: 'return (a, b, args, c, d is SENTINEL, e, kw)') > 0
-			description: sel].
+			description: sel.
+		self deny: (src indexOfSubCollection: 'return (x, k)') > 0 description: sel].
 	self assert: ((helpers reject: [:sel | text includes: sel]) anySatisfy: [:sel |
 		((body compiledMethodAt: sel environmentId: 1) sourceString
 			indexOfSubCollection: 'def plain(a, b=2') > 0]).
@@ -777,11 +780,13 @@ ModuleBodySeamTestCase >> testSimpleStatementsAgreeWithCPythonOnTheTextArm [
 
 { #category : 'Grail-Tests' }
 ModuleBodySeamTestCase >> testSimpleStatementsAgreeWithCPythonThroughIR [
-	"The statements fixture's body alternates IR and text helpers, and every
-	check reads CPython's answer.  An IR helper is a ``<module>'' frame named by
-	its class's file -- its own source is Python, with no stamp -- and the
-	annotate store, which has to run before the first statement and is text,
-	has a helper of its own when that statement is IR: ``___irModStmt_0___''.
+	"Every check of the statements fixture reads CPython's answer, and every
+	statement of its body is built through IR: the last text the body had, a
+	decorated generic class's synthesised assignment and del, is IR since
+	P4.4e.  An IR helper is a ``<module>'' frame named by its class's file --
+	its own source is Python, with no stamp -- and the annotate store, which
+	has to run before the first statement and is text, has a helper of its own
+	when that statement is IR: ``___irModStmt_0___'', the one text helper left.
 	No fallback: every group built."
 
 	| mod body helpers ir text file |
@@ -802,14 +807,13 @@ ModuleBodySeamTestCase >> testSimpleStatementsAgreeWithCPythonThroughIR [
 		BaseException ___isIRPythonMethod___: (body compiledMethodAt: sel environmentId: 1)].
 	text := helpers reject: [:sel | ir includes: sel].
 	self assert: ir size >= 2 description: helpers printString.
-	self assert: text size >= 2 description: helpers printString.
+	self assert: text asArray equals: #(#'___irModStmt_0___') description: helpers printString.
 	self assert: helpers first equals: #'___irModStmt_0___'.
 	"...and the dispatcher sends each helper once: a decorated generic class's
-	synthesised statements share one offset, and their text and IR helpers
-	must not share a selector (the class would be built twice)."
+	synthesised statements share one offset, and helpers starting there must
+	not share a selector (the class would be built twice)."
 	self assert: (self ___sentHelpersOf___: (body compiledMethodAt: #initialize environmentId: 1))
 		equals: helpers.
-	self assert: (text includes: #'___irModStmt_0___').
 	file := importlib grailDir , '/tests/python/module_statements_ir_body.py'.
 	ir do: [:sel |
 		| meth |

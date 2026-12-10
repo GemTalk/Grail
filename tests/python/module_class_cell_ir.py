@@ -18,8 +18,13 @@ Every check is CPython 3.14's answer:
     secondary one (reached through the MRO, not the Smalltalk chain);
   * a metaclass's __init__ and a base's __init_subclass__ that call methods of
     the class while it is being built;
-  * an Enum and a dataclass (slots=True too, whose __class__ cell CPython
-    re-points at the new class);
+  * an Enum and a dataclass;
+  * @dataclass(slots=True), which builds a NEW class: CPython 3.14's
+    dataclasses re-points the methods' ``__class__'' cell at it
+    (_update_func_cell_for__class__, through ``f.__code__.co_freevars'' and
+    ``f.__closure__''), so super() and ``__class__'' in the new class's
+    methods read the new class -- with a mixin, in a module-level ``if'',
+    method-local, and the same re-point written by hand (#2428);
   * a class in a module-level ``if'' and in a loop (plan step P4.4c builds
     those through IR too);
   * a bare super() in a class body raises RuntimeError (#2375); a lambda in
@@ -31,13 +36,15 @@ Every check is CPython 3.14's answer:
 KNOWN holds CPython's answer where the IR arm does not give it yet, kept out
 of DISAGREEMENTS:
 
-  * ``dataclass_slots'': @dataclass(slots=True) builds a NEW class, and
-    CPython 3.14's dataclasses re-points the methods' ``__class__'' cell at it
-    (_update_func_cell_for__class__, through ``f.__code__.co_freevars'' and
-    ``f.__closure__'').  Grail's methods report no free variables, so the
-    cell keeps the class the statement built, and super() in the new class's
-    copies of the methods fails its receiver check.  The text arm reads the
-    name, which holds the new class, and so agrees.
+  * ``repoint_old_class'': in CPython the OLD class's methods are the same
+    function objects, so after the re-point they read the new class too (and
+    their super() fails its receiver check).  Grail's old class keeps its own
+    cell, so its methods still read it.  Only code that keeps the old class
+    can see the difference.
+  * ``dataclass_slots_static'': a staticmethod's ``__class__'' in a
+    slots=True dataclass still reads the class the statement built.  Its
+    method runs with the OLD class as receiver, and the old class keeps its
+    own cell, so storing the new class on the new class does not reach it.
   * ``in_loop'': a class statement run a second time in one module body (a
     loop) gets its methods compiled from text, which read the class by name.
 
@@ -387,8 +394,102 @@ class Slotted(SlotBase):
         return __class__
 
 
+    def plain(self):
+        return 'plain'
+
+    @classmethod
+    def ccls(cls):
+        return __class__
+
+    @property
+    def p(self):
+        return 'p>' + super().f()
+
+    @staticmethod
+    def st():
+        return __class__
+
+
 R['dataclass_slots'] = (attempt(lambda: Slotted().f()), Slotted().cls() is Slotted,
                         hasattr(Slotted, '__slots__'))
+# What dataclasses reads to re-point the cell (#2428): ``__class__'' in
+# co_freevars at the index of the cell __closure__ reports, one cell shared by
+# the class's methods (so one update reaches the classmethod and the property
+# too), and nothing for a method that does not use it.
+R['dataclass_slots_cell'] = (
+    Slotted.f.__code__.co_freevars, Slotted.cls.__code__.co_freevars,
+    Slotted.plain.__code__.co_freevars, Slotted.plain.__closure__,
+    Slotted.f.__closure__[0].cell_contents is Slotted,
+    Slotted.f.__closure__[0] is Slotted.cls.__closure__[0],
+    attempt(lambda: Slotted.ccls() is Slotted), attempt(lambda: Slotted().p))
+R['dataclass_slots_static'] = (Slotted.st() is Slotted, Slotted.st.__code__.co_freevars)
+
+
+class SlotMix:
+    def f(self):
+        return 'SlotMix>' + super().f()
+
+    def mcls(self):
+        return __class__
+
+
+@dataclass(slots=True, frozen=True)
+class SlottedMixed(SlotMix, SlotBase):
+    y: int = 2
+
+    def f(self):
+        return 'SlottedMixed>' + super().f()
+
+
+R['dataclass_slots_mixin'] = (attempt(lambda: SlottedMixed().f()),
+                              SlottedMixed().mcls() is SlotMix)
+
+
+# The same re-point by hand, outside dataclasses: a new class from the old
+# one's namespace reads the old class until its cell is set.
+class Repointed(SlotBase):
+    def f(self):
+        return 'Repointed>' + super().f()
+
+    def cls(self):
+        return __class__
+
+
+Repointed_old = Repointed
+Repointed = type('Repointed', Repointed_old.__bases__,
+                 {k: v for k, v in Repointed_old.__dict__.items()
+                  if k not in ('__dict__', '__weakref__')})
+_before = attempt(lambda: Repointed().f())
+_idx = attempt(lambda: Repointed.f.__code__.co_freevars.index('__class__'))
+if isinstance(_idx, int):
+    Repointed.f.__closure__[_idx].cell_contents = Repointed
+R['repoint_by_hand'] = (_before, _idx, attempt(lambda: Repointed().f()),
+                        Repointed().cls() is Repointed)
+# CPython's old class shares the function objects, so its methods read the new
+# class too (and its super() then fails the receiver check).  Grail's old class
+# keeps its own cell.
+R['repoint_old_class'] = (Repointed_old().cls() is Repointed,
+                          attempt(lambda: Repointed_old().f())[0])
+
+
+# A method-local slots dataclass: its cell is not the module-scope one.
+def _make_local_slotted():
+    @dataclass(slots=True)
+    class LocalSlotted(SlotBase):
+        w: int = 4
+
+        def f(self):
+            return 'LocalSlotted>' + super().f()
+
+        def cls(self):
+            return __class__
+    return LocalSlotted
+
+
+LocalSlotted = _make_local_slotted()
+R['dataclass_slots_local'] = (attempt(lambda: LocalSlotted().f()),
+                              LocalSlotted().cls() is LocalSlotted,
+                              LocalSlotted.f.__code__.co_freevars)
 
 
 # --- a class in an ``if'' and in a loop ------------------------------------
@@ -403,6 +504,19 @@ if True:
     InIf_orig = InIf
     InIf = None
     R['in_if'] = (attempt(lambda: InIf_orig().f()), InIf_orig().cls() is InIf_orig)
+
+    @dataclass(slots=True)
+    class SlottedInIf(SlotBase):
+        z: int = 3
+
+        def f(self):
+            return 'SlottedInIf>' + super().f()
+
+        def cls(self):
+            return __class__
+
+    R['dataclass_slots_in_if'] = (attempt(lambda: SlottedInIf().f()),
+                                  SlottedInIf().cls() is SlottedInIf)
 
 LOOPED = []
 for i in range(2):
@@ -481,6 +595,15 @@ EXPECTED = {
                      ('init_subclass', 'Registered>Registry', True)],
     'enum': ('Colour:Colour.RED', True),
     'dataclass': ('Point', 'Point3', 'Point3>Point>PointBase'),
+    'dataclass_slots': ('Slotted>SlotBase', True, True),
+    'dataclass_slots_cell': (('__class__',), ('__class__',), (), None, True, True,
+                             True, 'p>SlotBase'),
+    'dataclass_slots_mixin': ('SlottedMixed>SlotMix>SlotBase', True),
+    'dataclass_slots_in_if': ('SlottedInIf>SlotBase', True),
+    'repoint_by_hand': (('TypeError', 'super(type, obj): obj (instance of Repointed) is not '
+                                      'an instance or subtype of type (Repointed).'),
+                        0, 'Repointed>SlotBase', True),
+    'dataclass_slots_local': ('LocalSlotted>SlotBase', True, ('__class__',)),
     'in_if': ('InIfA', True),
     'class_body': (('RuntimeError', 'super(): no arguments'), 'BodyLambdaA', True),
     'receiver_check': (
@@ -494,7 +617,8 @@ EXPECTED = {
 }
 
 KNOWN = {
-    'dataclass_slots': ('Slotted>SlotBase', True, True),
+    'repoint_old_class': (True, 'TypeError'),
+    'dataclass_slots_static': (True, ('__class__',)),
     'in_loop': (['InLoop0A', 'InLoop1A'], [True, True], True),
 }
 KNOWN_DISAGREEING = sorted(k for k in KNOWN if R.get(k, '<missing>') != KNOWN[k])
