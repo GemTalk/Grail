@@ -3,7 +3,7 @@
 ## Following are some programs that we could use to test our work.
 
 ### Benchmark
-There is a [Python Benchmark Suite](https://github.com/python/performance) that "is intended to be an authoritative source of benchmarks for all Python implementations." This seems like a good target for our work.
+The [Python Benchmark Suite](https://github.com/python/pyperformance) "is intended to be an authoritative source of benchmarks for all Python implementations." Grail runs a subset of it, unchanged, beside CPython: see [benchmarks/README.md](../benchmarks/README.md) for the harness and [Performance_vs_CPython.md](Performance_vs_CPython.md) for the results.
 
 ### Regression Tests
 Python comes with a [regression test package](https://docs.python.org/3/library/test.html) that can be launched with `python3 -m test`. Grail now runs vendored modules from this package via its own harness — `scripts/run_cpython_suite.sh` drives the manifest in `scripts/cpython_suite_manifest.txt` (one topaz session per module) and writes results to [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md); stock `python3 -m test` itself cannot run because libregrtest's subprocess-worker model needs child processes, which Grail stubs out. For reference, `python3 -m test` generates a number of errors and even some crashes even on stock CPython. Following is the output from a CPython 3.14.4 test run on macOS 26.5.2:

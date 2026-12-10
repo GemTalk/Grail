@@ -66,7 +66,8 @@ stands in the way of that goal.
 
 ## Benchmark Measurements
 
-Profiling was done on [`ProfClass`](../benchmarks/ProfClass.gs). Each cell is
+Profiling was done on [`ProfClass`](https://github.com/GemTalk/Grail/blob/7b5140818/benchmarks/ProfClass.gs)
+(since removed from `benchmarks/`, which now holds the CPython comparison). Each cell is
 the average per iteration over 100,000,000 iterations of `timesRepeat:`.
 Numbers in the "Minus baseline" column subtract the empty-loop cost (3.44 ns)
 so they reflect dispatch and body work only.
