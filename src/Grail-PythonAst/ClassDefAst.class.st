@@ -3351,11 +3351,16 @@ ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames [
 	    skips the class namespace there -- except in a comprehension's first
 	    iterable, which is evaluated in the class body and is a class-body
 	    read on both paths;
-	  * NOT a walrus that binds INTO the class namespace (``x = (y := 1)'',
-	    which the whole def refuses first, as classDef:walrus), an await, or
-	    an f-string; but a walrus or a ``yield'' whose scope is a LAMBDA of
-	    the body (plan P3.7b): it binds, or suspends, the lambda's own frame,
-	    which the lambda's IR emitter builds as it does in a def;
+	  * a WALRUS, wherever it is (plan P4.4f): one whose scope is the class
+	    body (``x = (y := 1)'', in a default, a decorator, a header, a
+	    runtime statement) binds the class namespace through the definitional
+	    store (NamedExprAst >> ___emitIRClassBodyStoreOf___:in:on:), as the
+	    text does, and one whose scope is a LAMBDA of the body (plan P3.7b)
+	    binds the lambda's own frame.  One in a comprehension of the body is
+	    CPython's SyntaxError, which the parser raises first;
+	  * NOT an await or an f-string; but a ``yield'' whose scope is a LAMBDA
+	    of the body (plan P3.7b): it suspends the lambda's own frame, which
+	    the lambda's IR emitter builds as it does in a def;
 	  * ``__class__'', ``__classdict__'' and ``super'' (plan P3.7b), whose
 	    reads have branches of their own, which NameAst >> ___emitIRValueOn___:
 	    asks in the text's order: ``__class__'' in the body is the enclosing
@@ -3396,19 +3401,18 @@ ClassDefAst >> ___irClassBodyValueReason___: anExpr bound: boundNames [
 		reason isNil ifTrue: [
 			((n isKindOf: ExpressionAst)
 				and: [(allowed anySatisfy: [:c | n isKindOf: c]) not]) ifTrue: [
-					"A walrus or a yield in a LAMBDA of the body is the lambda's
-					own (plan P3.7b); one whose scope is the class body is not."
-					(((n isKindOf: NamedExprAst) or: [(n isKindOf: YieldAst)
-							or: [n isKindOf: YieldFromAst]])
-						and: [n ___frameScope___ isKindOf: LambdaAst]) ifFalse: [
-					reason := (n isKindOf: NamedExprAst)
-						ifTrue: [#walrus]
-						ifFalse: [((n isKindOf: YieldAst) or: [(n isKindOf: YieldFromAst)
+					"A walrus is built wherever its scope is (plan P4.4f).  A yield
+					in a LAMBDA of the body is the lambda's own (plan P3.7b); one
+					whose scope is the class body is not."
+					((n isKindOf: NamedExprAst)
+						or: [((n isKindOf: YieldAst) or: [n isKindOf: YieldFromAst])
+							and: [n ___frameScope___ isKindOf: LambdaAst]]) ifFalse: [
+					reason := ((n isKindOf: YieldAst) or: [(n isKindOf: YieldFromAst)
 								or: [n isKindOf: AwaitAst]])
-							ifTrue: [#yield]
-							ifFalse: [((n isKindOf: JoinedStrAst) or: [n isKindOf: TemplateStrAst])
-								ifTrue: [#fstring]
-								ifFalse: [#valueShape]]]]]]].
+						ifTrue: [#yield]
+						ifFalse: [((n isKindOf: JoinedStrAst) or: [n isKindOf: TemplateStrAst])
+							ifTrue: [#fstring]
+							ifFalse: [#valueShape]]]]]].
 	^ reason
 
 ]
@@ -4210,8 +4214,9 @@ ClassDefAst >> ___irMethodLocalClassReason___: localNames [
 	The helper is a plain unary method: it takes no arguments, so anything the
 	class statement reads out of the ENCLOSING def's locals is unreachable
 	there (``classDef:capturesLocal'').  Anything it WRITES back to an
-	enclosing binding is unreachable for the same reason -- a class-body
-	``nonlocal'' or a walrus.  A PEP 695 type parameter binds names in a scope
+	enclosing binding is unreachable for the same reason unless it is carried
+	-- a class-body ``nonlocal''.  (A class-body walrus writes the CLASS
+	namespace, not an enclosing binding, and is built since plan P4.4f.)  A PEP 695 type parameter binds names in a scope
 	of its own and is deferred.  Decorators and class keywords are NOT deferred
 	(cut 82): they are enclosing-scope expressions like the bases, and so are
 	covered by the capture tests rather than by a refusal of their own."
@@ -4255,7 +4260,9 @@ ClassDefAst >> ___irMethodLocalClassReason___: localNames [
 	nothing from the enclosing frame."
 	(self ___classBodyOuterBindingUnreachableNames___: localNames) isEmpty
 		ifFalse: [^ #'classDef:outerBinding'].
-	self ___classBodyWalrusNames___ isEmpty ifFalse: [^ #'classDef:walrus'].
+	"A class-body WALRUS no longer refuses (plan P4.4f): it binds the class
+	namespace, and the IR helper stores it there as the text does
+	(NamedExprAst >> ___emitIRClassBodyStoreOf___:in:on:)."
 	"A class the IR helper cannot build refuses its def (plan P3.7c): there is
 	no compiled-text helper to take it any more, so the whole def is compiled
 	from text, class and all.  Asked BEFORE the capture tests below, which are
@@ -4335,8 +4342,6 @@ ClassDefAst >> ___irModuleClassReason___ [
 	at module scope every name the body does not bind is a module global --
 	and the module-level refusals of their own:
 
-	  * ``walrus'': a class-body walrus (plan row H, P4.4f), which neither
-	    helper builds yet;
 	  * ``typeParams'': a PEP 695 class, which the parser rewrites before it
 	    gets here (P4.4e);
 	  * ``doit'': an exec or eval doit, which has no module class.
@@ -4347,7 +4352,6 @@ ClassDefAst >> ___irModuleClassReason___ [
 	ModuleAst compilingDoitScope notNil ifTrue: [^ #'class:doit'].
 	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'class:noModule'].
 	(type_params isNil or: [type_params isEmpty]) ifFalse: [^ #'class:typeParams'].
-	self ___classBodyWalrusNames___ isEmpty ifFalse: [^ #'class:walrus'].
 	(self ___irClassHelperReason___: Set new) ifNotNil: [:r | ^ ('class:' , r) asSymbol].
 	^ nil
 

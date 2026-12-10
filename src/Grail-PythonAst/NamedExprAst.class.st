@@ -78,6 +78,64 @@ NamedExprAst >> ___checkNotInClassBodyComprehension___ [
 ]
 
 { #category : 'Grail-IR Codegen' }
+NamedExprAst >> ___emitIRClassBodyStoreOf___: aValueNode in: aClassDef on: aBuilder [
+	"The store of a walrus whose scope is the body of aClassDef, as an
+	EXPRESSION whose value is the value bound -- the IR twin of the class-body
+	branches of AbstractNode >> emitNameStoreOn:target:rhs:, in its order
+	(plan P4.4f).  PEP 572 binds the target in the scope containing the
+	walrus, which here is the class namespace, so CPython leaves ``n'' beside
+	``z'' in C.__dict__ for ``z = (n := 7) + n''.
+
+	  * a name the body declared ``global'' (or any other module-routed
+	    name): the module store, as for a walrus anywhere else;
+	  * a name the body declared ``nonlocal'', while the class build is
+	    emitted: the enclosing function's binding.  In an IR class helper that
+	    is the helper's COPY of the carried capture, written and then pushed
+	    out through the frame's setter block at once (``___irSetter_<i>___
+	    value: (x := v)''), as AbstractNode >> ___emitIRLocalStoreOf___:from:
+	    on: writes a declared name a runtime statement binds;
+	  * in a class-body RUNTIME statement (a loop, ``try'', ``with'', ...):
+	    ``<runtime cls> ___classBodyDefinitionalStore___: #n put: v'';
+	  * in an attribute VALUE, a default, a decorator, a class-body ``if''
+	    test: ``<cls> ___classBodyDefinitionalStore___: #n put: v'' on the
+	    class the build is making, which answers the value;
+	  * emitted OUTSIDE the class build -- a class-body method's default, which
+	    the method carries again as the miss arm of its default table
+	    (FunctionDefAst >> ___irDefTimeDefault___:node:on:): the class body
+	    already bound the name when it evaluated the default, so the arm
+	    answers the value and binds nothing."
+
+	| id e leaf setter |
+	id := target id asSymbol.
+	(self isModuleScopeStoreTarget: target) ifTrue: [
+		^ AssignAst new ___emitIRModuleStoreOf___: aValueNode to: target on: aBuilder].
+	e := aBuilder classBuildEmitter.
+	(e notNil and: [CallAst inClassBodyValueEmit == true
+			or: [CallAst classBodyRuntimeClass notNil]]) ifTrue: [
+		(aClassDef ___classBodyDeclaresNonlocal___: id) ifTrue: [
+			leaf := aBuilder leafFor: id.
+			leaf isNil ifTrue: [
+				^ self error: 'IR codegen: no carried leaf for the class-body nonlocal walrus target '
+					, id printString].
+			setter := e setterForCarriedLeaf: leaf.
+			setter isNil ifTrue: [^ aBuilder assign: leaf from: aValueNode].
+			^ aBuilder
+				send: #'value:' to: (aBuilder var: setter)
+				with: { aBuilder assign: leaf from: aValueNode } env: 0].
+		(self ___isClassBodyRuntimeStoreOf___: id) ifTrue: [
+			^ self ___emitIRClassBodyRuntimeStoreOf___: id from: aValueNode on: aBuilder].
+		(CallAst inClassBodyValueEmit == true
+			and: [CallAst ___classBeingCompiledVar___ notNil
+			and: [(self ___classBodyScopeDeclares___: id) not]]) ifTrue: [
+				^ aBuilder
+					send: #'___classBodyDefinitionalStore___:put:'
+					to: (e valueOf: [e var: CallAst ___classBeingCompiledVar___])
+					with: { aBuilder obj: id. aValueNode } env: 1]].
+	^ aValueNode
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 NamedExprAst >> ___emitIRValueOn___: aBuilder [
 	"``(x := v)'' as a VALUE: the assignment node itself (an assignment is an
 	expression in the IR as in Smalltalk source), or the module store send,
@@ -99,6 +157,12 @@ NamedExprAst >> ___emitIRValueOn___: aBuilder [
 		^ aBuilder send: #value: to: setter with: { v } env: 0].
 	v := value ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
+	"A walrus whose scope is a CLASS BODY (plan P4.4f): the class-body
+	branches of the text's store (AbstractNode >> emitNameStoreOn:target:
+	rhs:), asked before the leaf because a carried capture of the same name is
+	a leaf of the helper and is not where the walrus binds."
+	self ___classBodyScope___ ifNotNil: [:cls |
+		^ self ___emitIRClassBodyStoreOf___: v in: cls on: aBuilder].
 	(aBuilder leafFor: target id asSymbol) ifNotNil: [:leaf |
 		^ self ___emitIRLocalStoreOf___: target id from: v on: aBuilder].
 	^ AssignAst new ___emitIRModuleStoreOf___: v to: target on: aBuilder
@@ -211,11 +275,13 @@ NamedExprAst >> ___irWalrusStoreKind___: localNames [
 	"#local for a body-local / parameter target (the text's ``(x := v)''),
 	#module for a module-scope store target (the text's dynamicInstVarAt:put:,
 	which answers the value), #classCell for an enclosing function's local
-	written from a method-local class's method (the setter cell), nil for the
-	class-body branches (cut 69)."
+	written from a method-local class's method (the setter cell), #classBody
+	for a walrus whose scope is a class body (plan P4.4f,
+	___emitIRClassBodyStoreOf___:in:on:), nil otherwise."
 
 	(target isKindOf: NameAst) ifFalse: [^ nil].
 	self ___irClassCellTargetName___ notNil ifTrue: [^ #classCell].
+	self ___classBodyScope___ notNil ifTrue: [^ #classBody].
 	(localNames includes: target id asString) ifTrue: [^ #local].
 	(self isModuleScopeStoreTarget: target) ifTrue: [^ #module].
 	^ nil
