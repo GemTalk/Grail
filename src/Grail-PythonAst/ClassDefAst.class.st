@@ -560,9 +560,13 @@ ClassDefAst >> ___classBodyConditionalNames___ [
 	collect := [:suite |
 		(suite notNil and: [suite body notNil]) ifTrue: [
 			suite body do: [:stmt | collectStmt value: stmt]]].
+	"A top-level plain unpack is a runtime statement (#2365) but binds its
+	names UNCONDITIONALLY, behind the accessors its pairs make, as ``x = v''
+	does."
 	body body do: [:stmt |
 		((stmt isKindOf: IfAst)
-			or: [self ___isClassBodyRuntimeStatement___: stmt]) ifTrue: [
+			or: [(self ___isClassBodyRuntimeStatement___: stmt)
+				and: [((stmt isKindOf: AssignAst) and: [stmt isPlainNameUnpack]) not]]) ifTrue: [
 			collectStmt value: stmt]].
 	"A WALRUS in the class body binds a class attribute too -- PEP 572 puts the
 	binding in the scope containing the comprehension-free expression, and for
@@ -3847,10 +3851,9 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 				ifFalse: [(aStmt isKindOf: AssignAst)
 					ifTrue: ['irHelper:assignTarget:' , reason]
 					ifFalse: ['irHelper:controlFlow:' , reason]]) asSymbol].
-	"A plain unpack, ``a, b = v'' (plan P3.7): its attribute pairs are the
-	synthetic ``v[i]'' subscripts AssignAst >> classBodyAttributePairs makes,
-	class-body values like any other.  Every other assignment is a runtime
-	statement, above."
+	"A name assignment, ``a = v'' or ``a = b = v'': its value is a class-body
+	value like any other.  Every other assignment is a runtime statement,
+	above -- a plain unpack too, since #2365."
 	(aStmt isKindOf: AssignAst) ifTrue: [
 		reason := self ___irClassBodyValueReason___: aStmt value bound: boundNames.
 		^ reason isNil ifTrue: [nil] ifFalse: [('irHelper:assign:' , reason) asSymbol]].
@@ -4748,7 +4751,7 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 		^ (aStatement target isKindOf: NameAst) not
 			or: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
 	"An ASSIGNMENT the structural compile has no attribute pair for: any
-	target that is not a name or a plain unpack of names -- ``ns.a = 1'',
+	target that is not a name -- ``ns.a = 1'',
 	``d['k'] = 1'', ``a = d['k'] = 1'', ``x, *y = v'', ``u, ns.b = v''.  It
 	binds no class attribute the pairs can express, so the compile had
 	nothing to emit for it and dropped the statement whole, silently: the
@@ -4761,9 +4764,19 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 	earlier is one of these too; the walk stores it on the method
 	(emitMethodAttributeAssign:on:) rather than through its own emitter.  A
 	target the body declared ``nonlocal'' is excluded, as for the augmented
-	store above."
+	store above.
+
+	A PLAIN UNPACK of names -- ``a, b = v'' -- is one too, though it has
+	attribute pairs (AssignAst >> isPlainNameUnpack).  Its pairs give each name
+	an accessor; the statement is what computes the values.  Emitted through
+	the pairs, as ``v[0]'', ``v[1]'', it evaluated v once per name, indexed it
+	rather than iterating it -- an iterator or a generator raised TypeError --
+	and never checked its length (#2365).  Emitted verbatim it unpacks v once,
+	as CPython does, and each name goes through the definitional store, which
+	finds the accessor (___classBodyDefinitionalStore___:put:).  The walk then
+	emits no value for its pairs (___isClassBodyRuntimeUnpackAt___:)."
 	(aStatement isKindOf: AssignAst) ifTrue: [
-		^ aStatement classBodyAttributePairs isEmpty
+		^ (aStatement classBodyAttributePairs isEmpty or: [aStatement isPlainNameUnpack])
 			and: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
 	"A bare EXPRESSION statement joins them for the same reason.  CPython
 	executes one at class-definition time -- it is how a class body calls
@@ -4802,6 +4815,22 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 		or: [(aStatement isKindOf: AssertAst)
 		or: [(aStatement isKindOf: MatchAst)
 		or: [aStatement isKindOf: TypeAliasAst]]]]]]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isClassBodyRuntimeUnpackAt___: aPosition [
+	"Is the top-level statement at aPosition of the body a plain unpack of
+	names that the flush emits as a runtime statement (#2365)?  Its attribute
+	pairs then emit no value of their own: the statement stores every name."
+
+	| stmt |
+	(aPosition isKindOf: Integer) ifFalse: [^ false].
+	(aPosition between: 1 and: body body size) ifFalse: [^ false].
+	stmt := body body at: aPosition.
+	^ (stmt isKindOf: AssignAst)
+		and: [stmt isPlainNameUnpack
+		and: [self ___isClassBodyRuntimeStatement___: stmt]]
 
 ]
 
@@ -5752,9 +5781,9 @@ ClassDefAst >> emitClassBodyIfBranch: aSuite on: e [
 		assigned two lines up.  Emitted verbatim under the class-body runtime
 		class, exactly as a for / while / try / with in the same branch is, so
 		it reaches AssignAst's own unpacking emit and each name is stored where
-		NameAst reads it from.  Most of them are runtime statements, emitted
-		above; what is left here is the plain unpack of names, which at the top
-		of the body has attribute pairs instead."
+		NameAst reads it from.  Nearly all of them are runtime statements,
+		emitted above -- the plain unpack of names too, since #2365; what is
+		left here is one whose target the body declared ``nonlocal''."
 		((stmt isKindOf: AssignAst)
 			and: [(stmt targets allSatisfy: [:t | t isKindOf: NameAst]) not
 			and: [(self ___isClassBodyRuntimeStatement___: stmt) not]]) ifTrue: [
@@ -9066,8 +9095,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			pairPos ifNotNil: [:attrPos | flushPendingBefore value: attrPos].
 			"pair value is nil for bare annotations (``x: int'' with no
 			assignment) — skip the init emit; the slot stays nil until
-			some later assignment fills it."
-			pair value ifNotNil: [
+			some later assignment fills it.  A plain unpack's pairs carry
+			no value either: the statement itself runs, from the flush, and
+			stores every name (#2365)."
+			(pair value notNil and: [(self ___isClassBodyRuntimeUnpackAt___: pairPos) not]) ifTrue: [
 				(emittedChainValues includesKey: pair value)
 					ifTrue: [
 						"A later target of a class-body chained assignment
