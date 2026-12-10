@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Move a GemStone 4.0 database to a newer engine, in place: GemStone's
 # upgradeImage, then Rowan's upgradeImageRowan.stone, with the workarounds
-# 4.0.0.a5 -> 4.0.0.a8 needs (docs/Upgrading_GemStone.md says what each is for,
-# and which GemStone defect it stands in for).
+# 4.0.0.a5 -> 4.0.0.a8 and 4.0.0.a8 -> 4.0.0.a10 need (docs/Upgrading_GemStone.md
+# says what each is for, and which GemStone or Rowan defect it stands in for).
 #
 #   scripts/upgrade_engine.sh --in-place <extent-path> <stone-name> <from-version>
 #
@@ -212,6 +212,21 @@ true
 %
 commit
 ''', 1)
+# WORKAROUND: the same defect again at a10. bom.c adds GsNMethod's
+# MixedSendEnvs_shift class variable only to a fresh image (gemstone 970aedc764,
+# 2026-12-01), and GsNMethod >> _mixedSendEnvs names it; Filein1A, which
+# compiles that method, then fails with compile error 1031. 59 is its value in a
+# fresh a10 image. It is the one class variable a10 adds to a8's kernel classes.
+# Before Filein1A, so with the old image's _addInvariantClassVar:value:.
+anchor = 'set INCONVERSION\nlogin\n'
+assert anchor in src, 'upgradeImage.topaz: INCONVERSION login anchor moved'
+src = src.replace(anchor, anchor + '''run
+(GsNMethod _classVars notNil and: [GsNMethod _classVars includesKey: #MixedSendEnvs_shift])
+	ifFalse: [GsNMethod _addInvariantClassVar: #MixedSendEnvs_shift value: 59].
+true
+%
+commit
+''', 1)
 open(sys.argv[2], 'w').write(src)
 PY
 # upgradeImage.topaz reads these from the environment, as GemStone's
@@ -296,7 +311,70 @@ fix = """\t(CharacterCollection isInUnicodeComparisonMode and: [ self gemstoneBa
 \t\tself stdout nextPutAll: 're-pointed ', fixed printString, ' Unicode-comparison LoadedMethods'; lf.
 \t\tself commit ifTrue: [ System commit ] ].
 """
-open(sys.argv[2], 'w').write(s.replace(anchor, fix + anchor))
+# WORKAROUND (Rowan, a8 -> a10): the bootstrap files in the new Rowan's classes,
+# so the reload finds a class of a package new since the old Rowan already
+# there, unpackaged, and adopts it. RwPkgAdoptTool takes the package's symbol
+# dictionary from the loaded project's package map, which is the OLD Rowan's
+# until the load ends: it has no Rowan-SourceUnits, so it answers the default,
+# RowanKernel, and the lookup of RwLoadedSourceModule (in RowanTools) fails.
+# The package's own registry, already made by then, says where it lives. And it
+# adopts every method of the class into the class's package, extensions another
+# new package defines included (Rowan-GemStone-Dependencies' defaultAction on
+# Rowan-Dependencies' notifications): the reload installs those in their own
+# package and leaves the adopted LoadedMethods behind, which the final audit
+# reports. The reload installs every method of a new class from its definition
+# anyway, so the class alone is adopted. For the reload, a copy of the method
+# that asks the registry and adopts no methods, which takes over the
+# method's LoadedMethod; the reload compiles the new Rowan's source over it
+# afterwards (the method changed since a8), and the audit would report it if it
+# did not. Skipped once Rowan asks the registry.
+fix += """\t[ | cls sel old src stale fixedSrc new |
+\t\tcls := self globalNamed: 'RwPkgAdoptTool'.
+\t\tsel := #adoptClass:classExtension:instanceSelectors:classSelectors:intoPackageNamed:.
+\t\told := cls compiledMethodAt: sel.
+\t\tsrc := old sourceString.
+\t\tstale := 'packageSymDictName := (loadedProject
+\t\tgemstoneSymbolDictNameForPackageNamed: packageName) asSymbol.
+\ttheSymbolDictionary := Rowan image symbolDictNamed: packageSymDictName.
+
+\tregistry := theSymbolDictionary rowanSymbolDictionaryRegistry.'.
+\t\t(src includesString: stale) ifTrue: [
+\t\t\tfixedSrc := src copyReplaceAll: stale with: 'registry := Rowan image loadedRegistryForPackageNamed: packageName.
+\ttheSymbolDictionary := registry _symbolDictionary.'.
+\t\t\tcls
+\t\t\t\tcompileMethod: fixedSrc
+\t\t\t\tdictionaries: System myUserProfile symbolList
+\t\t\t\tcategory: (cls categoryOfSelector: sel)
+\t\t\t\tenvironmentId: 0.
+\t\t\t"Rowan finds a method's LoadedMethod through its _origin: hand it over, so
+\t\t\t the reload's recompile of this method finds it."
+\t\t\tnew := cls compiledMethodAt: sel.
+\t\t\tnew _origin: old _origin.
+\t\t\told _origin ifNotNil: [:lm | lm handle: new ].
+\t\t\told _origin: nil.
+\t\t\tself stdout nextPutAll: 'adopting through the package registry for the reload'; lf ] ] value.
+"""
+# After the reload: the adoption above takes every method of a new class into
+# the class's package, extensions another new package defines included
+# (Rowan-GemStone-Dependencies' defaultAction on three Rowan-Dependencies
+# notifications). The reload installs each in its own package, under a
+# LoadedMethod of its own, and leaves the adopted one pointing at the method it
+# replaced, which the final audit reports. Remove a LoadedMethod of a loaded
+# class only when the method now there belongs to a different LoadedMethod.
+after = """
+\tself rowanReload ifTrue: [ | removed |
+\t\tremoved := 0.
+\t\t(Rowan image loadedProjectNamed: 'Rowan') loadedPackages do: [:pkg |
+\t\t\tpkg loadedClasses do: [:lc |
+\t\t\t\t{ lc loadedInstanceMethods -> lc handle. lc loadedClassMethods -> lc handle class } do: [:each |
+\t\t\t\t\teach key values do: [:lm | | m |
+\t\t\t\t\t\tm := each value persistentMethodAt: lm selector asSymbol otherwise: nil.
+\t\t\t\t\t\t(m notNil and: [ m ~~ lm handle and: [ m _origin notNil and: [ m _origin ~~ lm ] ] ])
+\t\t\t\t\t\t\tifTrue: [ lc removeLoadedMethod: lm. removed := removed + 1 ] ] ] ] ].
+\t\tself stdout nextPutAll: 'removed ', removed printString, ' adopted LoadedMethods another package took over'; lf.
+\t\tself commit ifTrue: [ System commit ] ].
+"""
+open(sys.argv[2], 'w').write(s.replace(anchor, fix + anchor + after))
 PYFIX
 chmod +x "$WORK/patched/upgradeImageRowan.stone"
 say "upgradeImageRowan: repairing and reloading Rowan and the base image"
