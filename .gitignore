@@ -5,7 +5,7 @@ __pycache__
 stdout.txt
 .tmp/*
 .setenv
-pyperf*
+/pyperf*
 .claude/settings.local.json
 .claude/worktrees/
 .DS_Store

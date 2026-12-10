@@ -242,8 +242,8 @@ rm -f *.out *.log
 export SHIM_LIB_PATH=""
 if [ -n "$GEMSTONE" ]; then
     echo "Building CPython shim library..."
-    case "$OSTYPE" in
-      linux*)  export SHIM_LIB_PATH="$GRAIL_DIR/src/c/shim/libcpython_ua.so" ;;
+    case "$(uname -s)" in  # not $OSTYPE: an inherited one wins in bash, and can read "Linux"
+      Linux)   export SHIM_LIB_PATH="$GRAIL_DIR/src/c/shim/libcpython_ua.so" ;;
       *)       export SHIM_LIB_PATH="$GRAIL_DIR/src/c/shim/libcpython_ua.dylib" ;;  # assume Darwin
     esac
     # uncomment to avoid rebuild of libraries if they already exist
@@ -281,8 +281,8 @@ echo "SHIM_LIB_PATH = $SHIM_LIB_PATH"
 export GRAIL_SSL_LIB_PATH=""
 echo "Building the OpenSSL callback library..."
 if make -C "$GRAIL_DIR/src/c/ssl" clean all; then
-    case "$OSTYPE" in
-      linux*)  export GRAIL_SSL_LIB_PATH="$GRAIL_DIR/src/c/ssl/libgrail_ssl.so" ;;
+    case "$(uname -s)" in  # not $OSTYPE: an inherited one wins in bash, and can read "Linux"
+      Linux)   export GRAIL_SSL_LIB_PATH="$GRAIL_DIR/src/c/ssl/libgrail_ssl.so" ;;
       *)       export GRAIL_SSL_LIB_PATH="$GRAIL_DIR/src/c/ssl/libgrail_ssl.dylib" ;;
     esac
 else

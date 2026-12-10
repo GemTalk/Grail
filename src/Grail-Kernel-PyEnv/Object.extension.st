@@ -1227,6 +1227,27 @@ Object class >> ___grailDeclaresBuiltinProperty___: aSym [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+Object class >> ___grailDefaultQualname___ [
+	"The qualname of a class with no ``___qualname___'' entry of its own: its
+	name, with the Python-name mapping for built-in kernel classes.  Also what a
+	class body reads as ``__qualname__'' for a top-level class, which has no
+	entry (Object >> ___classBodyDynamicRead___:)."
+
+	| bt id |
+	bt := self ___pythonBuiltinTypeName___.
+	bt @env0:notNil ifTrue: [^ bt].
+	"Flattened module-attribute class -- same CPython name __name__ reports;
+	all of these are top-level in their module, so qualname equals name."
+	id := self ___pythonModuleAttrIdentity___.
+	id @env0:notNil ifTrue: [^ id @env0:at: 1].
+	"User classes now keep their exact Python name as the GemStone class name
+	(___asSmalltalkClassName___: no longer changes case), so the Smalltalk name
+	IS the Python name -- no mangled->original registry lookup needed."
+	^ self ___grailInternedNameString___: self @env0:name @env0:asString
+
+]
+
 { #category : 'Grail-Initialization' }
 Object class >> ___grailDefinesInitSubclass___: aClass selector: sel [
 	"Does aClass ITSELF define the hook, in either spelling?  Own only:
@@ -4706,6 +4727,7 @@ Object class >> ___grailSeedNamespace___: aNamespace [
 	few the class statement adds, put into aNamespace before a metaclass is
 	handed it (___grailDispatchMetaclass___, ___grailDispatchMetaclassCallable___:)."
 
+	| unbound |
 	"THE IMPLICIT BINDINGS FIRST.  A CPython class body begins with
 	``__module__ = __name__'' and ``__qualname__ = '...''', so every
 	namespace a metaclass is handed carries both -- and typing's
@@ -4745,8 +4767,16 @@ Object class >> ___grailSeedNamespace___: aNamespace [
 	GrailPendingOrigBases at this point (___grailInstallOrigBases___
 	stores it at the end of the statement); a multi-base one is already
 	in the class's dict."
+	"Not one the body DELETED from the namespace, though: CPython's has no
+	``__module__'' after ``del __module__'' -- type.__new__ fills the class's
+	in, not the namespace's (#2354) -- and none after ``del __qualname__''
+	(___classBodyDefinitionalDelete___: notes which)."
+	unbound := SessionTemps @env0:current
+		@env0:at: #'GrailPendingNamespaceUnbound' otherwise: nil.
+	unbound == nil ifFalse: [unbound := unbound @env0:removeKey: self otherwise: nil].
 	#( #'__module__' #'__qualname__' ) @env0:do: [:k |
-		(aNamespace @env1:__contains__: k @env0:asString) ___isTruthy___ ifFalse: [
+		((aNamespace @env1:__contains__: k @env0:asString) ___isTruthy___
+			or: [unbound ~~ nil and: [unbound @env0:includes: k]]) ifFalse: [
 			[aNamespace @env1:__setitem__: k @env0:asString _: (self ___pyAttrLoad___: k)]
 				@env0:on: AbstractException do: [:ex |
 					(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
@@ -6617,27 +6647,18 @@ Object class >> __qualname__ [
 	kernel classes.  CPython error messages interpolate it (e.g. textwrap.dedent's
 	``expected str object, not {type(text).__qualname__!r}'')."
 
-	| bt holder qn id |
+	| holder qn |
 	"A NESTED class carries the dotted path CPython gives it -- ``Outer.Inner'',
 	``fn.<locals>.C'', ``Outer.meth.<locals>.C'' -- recorded in its own
 	___dynInstVars___ holder at build time by its OWN ClassDefAst emit, off the
 	lexical scope stack (see CallAst >> ___scopeStack___).  Top-level classes have
-	no entry and fall back to the simple name below."
+	no entry and fall back to the simple name (___grailDefaultQualname___)."
 	(self ___respondsTo___: #___dynInstVars___) ifTrue: [
 		holder := self @env0:perform: #___dynInstVars___ env: 1.
 		holder @env0:notNil ifTrue: [
 			qn := holder @env0:dynamicInstVarAt: #'___qualname___'.
 			qn @env0:notNil ifTrue: [^ self ___grailInternedNameString___: qn @env0:asString]]].
-	bt := self ___pythonBuiltinTypeName___.
-	bt @env0:notNil ifTrue: [^ bt].
-	"Flattened module-attribute class -- same CPython name __name__ reports;
-	all of these are top-level in their module, so qualname equals name."
-	id := self ___pythonModuleAttrIdentity___.
-	id @env0:notNil ifTrue: [^ id @env0:at: 1].
-	"User classes now keep their exact Python name as the GemStone class name
-	(___asSmalltalkClassName___: no longer changes case), so the Smalltalk name
-	IS the Python name -- no mangled->original registry lookup needed."
-	^ self ___grailInternedNameString___: self @env0:name @env0:asString
+	^ self ___grailDefaultQualname___
 
 ]
 
@@ -8261,7 +8282,17 @@ Object >> ___classBodyDefinitionalDelete___: aName [
 	ns isNil ifFalse: [
 		(ns @env1:__contains__: aName @env0:asString) ___isTruthy___ ifTrue: [
 			ns @env1:__delitem__: aName @env0:asString.
-			found := true]].
+			found := true.
+			"The two names the namespace was seeded with before the body ran are
+			not seeded again for the metaclass once the body has deleted them
+			(___grailSeedNamespace___:, #2354)."
+			((aName @env0:asString @env0:= '__module__')
+				or: [aName @env0:asString @env0:= '__qualname__']) ifTrue: [
+					((SessionTemps @env0:current
+						@env0:at: #'GrailPendingNamespaceUnbound'
+						ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+							@env0:at: self ifAbsentPut: [IdentitySet @env0:new])
+								@env0:add: aName @env0:asString @env0:asSymbol]]].
 	getterSym := aName @env0:asString @env0:asSymbol.
 	setterSym := (aName @env0:asString @env0:, ':') @env0:asSymbol.
 	meta := self @env0:class.
@@ -8281,6 +8312,20 @@ Object >> ___classBodyDefinitionalDelete___: aName [
 			found := true.
 			holder @env0:removeDynamicInstVar: getterSym.
 			self ___grailRemoveProtocolForwarders___: getterSym]].
+	"``__qualname__'' is also the class's own qualname, which CPython's body
+	binds before its first statement and type.__new__ takes out of the
+	namespace: deleted, the class's __qualname__ is its bare name, and a read
+	in the body raises NameError (#2346).  Its binding is the ``___qualname___''
+	entry of a nested class, and for a top-level class the body's binding
+	record alone, until this delete takes it out (___classBodyDynamicRead___:)."
+	getterSym == #'__qualname__' ifTrue: [
+		holder == nil ifFalse: [
+			(holder @env0:dynamicInstVarAt: #'___qualname___') == nil ifFalse: [
+				found := true.
+				holder @env0:removeDynamicInstVar: #'___qualname___']].
+		(self ___classBodyBindingRecord___ ifNil: [nil] ifNotNil: [:record |
+			(record @env0:at: 1) @env0:at: #'__qualname__' otherwise: nil]) == nil
+				ifFalse: [found := true]].
 	found ifFalse: [
 		^ NameError ___signal___:
 			'name ''' @env0:, aName @env0:asString @env0:, ''' is not defined'].
@@ -8385,13 +8430,30 @@ Object >> ___classBodyDynamicRead___: aSym [
 	LOAD_NAME there consults the class body's namespace and then the enclosing
 	scopes -- never the BASES.  ___dynamicClassAttr___: walks the superclass
 	chain, so using it here would let an inherited attribute of the same name
-	outrank the module global the body is entitled to read."
+	outrank the module global the body is entitled to read.
 
-	| holder |
+	It is also how a class body reads the names CPython's class body binds
+	before its first statement -- ``__module__'', ``__qualname__'' and
+	``__firstlineno__'' (NameAst >> ___readsImplicitClassBodyName___, #2346).
+	The first and last are holder entries like any other binding.
+	``__qualname__'' is the one with a home of its own: a body that rebinds it
+	writes the holder's ``__qualname__'' entry, and otherwise the class's
+	qualname is its ``___qualname___'' entry (a nested class) or its name (a
+	top-level one) -- unless the body deleted it, which takes it out of the
+	body's binding record (___classBodyDefinitionalDelete___:)."
+
+	| holder v record |
 	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ nil].
 	holder := self @env0:perform: #___dynInstVars___ env: 1.
 	holder == nil ifTrue: [^ nil].
-	^ holder @env0:dynamicInstVarAt: aSym
+	v := holder @env0:dynamicInstVarAt: aSym.
+	(v == nil and: [aSym == #'__qualname__']) ifFalse: [^ v].
+	record := self ___classBodyBindingRecord___.
+	(record ~~ nil and: [((record @env0:at: 1) @env0:includesKey: #'__qualname__') @env0:not])
+		ifTrue: [^ nil].
+	v := holder @env0:dynamicInstVarAt: #'___qualname___'.
+	v == nil ifFalse: [^ self ___grailInternedNameString___: v @env0:asString].
+	^ self ___grailDefaultQualname___
 
 ]
 
@@ -8455,14 +8517,40 @@ Object >> ___classBodyNoteUnbinding___: aName [
 { #category : 'Grail-Class Namespace' }
 Object >> ___classBodyOpenBindingRecord___ [
 	"The receiver class's body is about to run: start its binding record
-	empty (___classBodyBindingOrder___).  Sent from ___grailBeginClassBuild___,
+	(___classBodyBindingOrder___).  Sent from ___grailBeginClassBuild___,
 	which every class statement sends before its body; a class built again
-	starts again."
+	starts again.
 
+	Not empty: CPython's class body begins by binding ``__module__'',
+	``__qualname__'' and ``__firstlineno__'', in that order, so its locals()
+	lists them first and a ``del'' of one finds it bound (#2346).  Grail
+	stores them from outside the body, before it runs."
+
+	| seq |
+	seq := IdentityKeyValueDictionary @env0:new.
+	seq @env0:at: #'__module__' put: 1.
+	seq @env0:at: #'__qualname__' put: 2.
+	seq @env0:at: #'__firstlineno__' put: 3.
 	(SessionTemps @env0:current
 		@env0:at: #'GrailClassBodyBindings'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
-			@env0:at: self put: { IdentityKeyValueDictionary @env0:new. 1 }.
+			@env0:at: self put: { seq. 4 }.
+	^ self
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___classBodyRestoreModule___: aModuleName [
+	"The receiver class's body has run and may have left ``__module__''
+	unbound -- a ``del __module__'', or ``except E as __module__'', whose
+	cleanup deletes it (#2354).  CPython's type.__new__ then fills it in from
+	the globals' ``__name__'' (type_new_set_module), as for any namespace
+	without one, so the class still has a __module__.  The same here: into the
+	class's own holder, where every class attribute lives, when the body left
+	none there.  ClassDefAst sends this only for a body that can unbind it."
+
+	(self ___classBodyDynamicRead___: #'__module__') == nil ifFalse: [^ self].
+	self ___classHolderAttrStore___: #'__module__' put: aModuleName.
 	^ self
 
 ]

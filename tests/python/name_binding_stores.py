@@ -401,10 +401,7 @@ EXPECTED = {
 # * self_class_then_type: ``self.__class__ = X'' cannot change the class of the
 #   receiver on the stack (GemStone refuses), so it takes __setattr__ and
 #   ``type(self)'' keeps the old class while ``self.__class__'' reads the new.
-# * except_nonlocal_target: an ``except ... as en'' under ``nonlocal en'' in a
-#   nested def binds a temp of the nested def, not the enclosing local, so the
-#   enclosing function never sees the store or the PEP 3110 unbind.
-KNOWN_GRAIL = ('self_class_then_type', 'except_nonlocal_target')
+KNOWN_GRAIL = ('self_class_then_type',)
 
 
 KEYS = sorted(EXPECTED)

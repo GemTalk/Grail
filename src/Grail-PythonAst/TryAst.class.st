@@ -94,7 +94,14 @@ TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 			nextPutAll: CallAst classBodyRuntimeClass;
 			nextPutAll: ' @env1:___classBodyExceptTargetDelete___: #''';
 			nextPutAll: aName asString;
-			nextPutAll: '''. ']
+			nextPutAll: '''. '].
+	"A ``nonlocal'' target past a method-local class is the enclosing
+	function's variable, and the store went through the class's setter cell
+	(#2332), so the ``del'' does too, as DeleteAst's does: nil, which is
+	unbound in the function's temp."
+	(self ___catchTargetUnbindsAClassCell___: aName asSymbol) ifTrue: [
+		self ___printClassCellStoreOf___: aName asSymbol from: 'nil' on: aStream.
+		aStream nextPutAll: '. ']
 
 ]
 
@@ -106,9 +113,8 @@ TryAst >> ___emitIRCatchTargetDeleteOf___: aName on: aBuilder [
 	(___emitIRModuleScopeStoreOf___:from:on:) bound NAME in."
 
 	(self ___catchTargetUnbindsALocal___: aName asSymbol) ifTrue: [
-		aBuilder add: (aBuilder
-			assign: (aBuilder leafFor: aName asSymbol)
-			from: aBuilder nilLit)].
+		aBuilder add: (self
+			___emitIRLocalStoreOf___: aName from: aBuilder nilLit on: aBuilder)].
 	(self ___catchTargetUnbindsAModuleName___: aName asSymbol) ifTrue: [
 		aBuilder add: (aBuilder
 			send: #removeDynamicInstVar:
@@ -118,7 +124,10 @@ TryAst >> ___emitIRCatchTargetDeleteOf___: aName on: aBuilder [
 		aBuilder add: (aBuilder
 			send: #'___classBodyExceptTargetDelete___:'
 			to: (self ___emitIRClassBodyRuntimeClassOn___: aBuilder)
-			with: { aBuilder obj: aName asSymbol } env: 1)]
+			with: { aBuilder obj: aName asSymbol } env: 1)].
+	(self ___catchTargetUnbindsAClassCell___: aName asSymbol) ifTrue: [
+		aBuilder add: (self
+			___emitIRClassCellStoreOf___: aName asSymbol from: aBuilder nilLit on: aBuilder)]
 
 ]
 
@@ -754,7 +763,10 @@ TryAst >> ___irCatchTargetEligible___: aName locals: localNames [
 	(localNames includes: aName asString) ifTrue: [^ true].
 	"...or a handler of a class-body RUNTIME ``try'' (P3.4), whose as-name
 	___emitIRModuleScopeStoreOf___:from:on: binds on the class."
-	self ___inClassBodyRuntimeScope___ ifTrue: [^ true].
+	(self ___isClassBodyRuntimeStoreOf___: aName) ifTrue: [^ true].
+	"...or a ``nonlocal'' name past a method-local class, bound and unbound
+	through the class's setter cell (#2332)."
+	(self ___nameStoreRoutesToClassCell___: aName asSymbol) ifTrue: [^ true].
 	^ self ___nameStoreRoutesToModule___: aName asSymbol
 
 ]

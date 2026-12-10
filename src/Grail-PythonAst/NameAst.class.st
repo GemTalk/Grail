@@ -668,6 +668,15 @@ NameAst >> ___emitClassBodyValueWith___: e [
 	"``__debug__'' folds at optimize >= 1."
 	((id asString = '__debug__') and: [self ___grailOptimizeLevel___ >= 1])
 		ifTrue: [^ e var: 'false'].
+	"A name the class body declared ``global'' is an explicit global of the
+	scope and reads the globals only (Python/symtable.c:743-746), past a
+	same-named local of the enclosing function, which the branches below
+	would read: ``def f(): x = 1; class C: global x; y = x'' gave C.y the
+	local 1 (#2353).  The annotation-scope read already knew it
+	(___emitAnnotationScopeClassReadOn___:on:)."
+	(self ___classBodyScope___ notNil
+		and: [(self ___classBodyScope___ body globalNames ifNil: [#()]) includes: id asSymbol])
+			ifTrue: [^ self ___emitModuleInstanceLoadOf___: id with: e].
 	"The enclosing method's own receiver parameter."
 	((CallAst isSelfReference: id)
 		and: [(self ___namesNoReceiver___: id) not
@@ -682,6 +691,19 @@ NameAst >> ___emitClassBodyValueWith___: e [
 	self isFastPathBuiltinName ifTrue: [
 		id asSymbol == #'type' ifTrue: [^ e var: 'type'].
 		^ self ___emitBuiltinFirstClassRead___: id with: e].
+	"``__module__'', ``__qualname__'' and ``__firstlineno__'', which CPython's
+	class body binds before its first statement (#2346): the class's own
+	binding, read where it lives, else the enclosing scopes' as for any name
+	the namespace lacks."
+	(CallAst inClassBodyValueEmit == true and: [self ___readsImplicitClassBodyName___])
+		ifTrue: [
+			^ e paren: [
+				e send: #'ifNil:' env: 0
+					to: [e paren: [
+						e send: #'___classBodyDynamicRead___:' env: 1
+							to: [e var: CallAst ___classBeingCompiledVar___]
+							with: {[e symbol: id asString]}]]
+					with: {[e block: [self ___emitModuleInstanceLoadOf___: id with: e]]}]].
 	"A body that calls locals() or vars() asks the class first for a name bound
 	behind codegen's back (plan P3.6): ___emitClassBodyDynamicReadWith___:."
 	(CallAst classBodyDynamicLocals and: [CallAst inClassBodyValueEmit == true])
@@ -1848,6 +1870,18 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 			used to sit on this whole block, so that read fell through to a
 			bare doit identifier and the exec failed to compile: ``undefined
 			symbol i'' (#1683)."
+			"``__module__'', ``__qualname__'', ``__firstlineno__'': the class's
+			own binding, as ___emitClassBodyValueWith___: reads them (#2346)."
+			self ___readsImplicitClassBodyName___ ifTrue: [
+				aStream
+					nextPutAll: '((';
+					nextPutAll: CallAst ___classBeingCompiledVar___;
+					nextPutAll: ' @env1:___classBodyDynamicRead___: #''';
+					nextPutAll: id asString;
+					nextPutAll: ''') @env0:ifNil: ['.
+				self emitDoitEnclosingScopeLoad: id on: aStream.
+				aStream nextPutAll: '])'.
+				^ self].
 			boundBefore := CallAst classBodyBoundNames isNil
 				or: [CallAst classBodyBoundNames includes: self ___mangledId___ asSymbol].
 			(boundBefore and: [CallAst classFunctionNames notNil
@@ -3553,6 +3587,25 @@ NameAst >> ___readsFreeVariable___ [
 		child := node.
 		node := node parent].
 	^ false
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___readsImplicitClassBodyName___ [
+	"Is this a read of one of the names CPython's class body binds before its
+	first statement -- ``__module__ = __name__'', ``__qualname__ = '...''',
+	``__firstlineno__ = N'' -- so that the body reads them as its own
+	namespace's?  Asked of a class-body value read (___emitClassBodyValueWith___:).
+
+	Grail stores all three on the class from outside the body, so codegen saw
+	no binding and a read went to the module, which has none: NameError for
+	``m = __module__'' (#2346).  The class's own binding is read at run time
+	(object >> ___classBodyDynamicRead___:), which also sees the body rebind or
+	delete one; a read the namespace cannot answer goes on to the enclosing
+	scopes, as LOAD_NAME's does."
+
+	^ (ctx isKindOf: LoadAst)
+		and: [#(#'__module__' #'__qualname__' #'__firstlineno__') includes: id asSymbol]
 
 ]
 

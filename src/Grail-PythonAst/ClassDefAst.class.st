@@ -317,6 +317,24 @@ ClassDefAst >> ___classBodyAliasesReadInOrder___ [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyAttributePairsOf___: stmt [
+	"stmt's classBodyAttributePairs, or none when stmt is emitted as a runtime
+	statement because it binds a name the body declared ``global'' or
+	``nonlocal'' (___isClassBodyDeclaredNameStatement___:).  Such a statement
+	binds every one of its names where it runs -- the declared ones off the
+	class, the rest through the definitional store -- so a pair for any of
+	them would evaluate the value a second time.
+
+	The ONE answer classBodyAttributes and the store-position scan of
+	printSmalltalkRuntimeOn: both read: the Nth pair of a name must be the Nth
+	position recorded for it."
+
+	(self ___isClassBodyDeclaredNameStatement___: stmt) ifTrue: [^ #()].
+	^ stmt classBodyAttributePairs
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyBindsAsDefinition___: aSymbol [
 	"True when this class body binds aSymbol with a ``def'' or a nested
 	``class'' -- a binding that compiles to a Smalltalk method or a per-class
@@ -408,6 +426,29 @@ ClassDefAst >> ___classBodyCanBindDynamically___ [
 			and: [n ___enclosingComprehensionTargetNames___ isEmpty]]]]]])
 				ifTrue: [^ true]].
 	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyCanUnbindModule___ [
+	"Can this class body leave ``__module__'' unbound -- a ``del __module__'',
+	or ``except E as __module__'', whose cleanup deletes it?  Then the class
+	build ends by putting it back from the globals' ``__name__'', as CPython's
+	type.__new__ does for a namespace without one (#2354;
+	object >> ___classBodyRestoreModule___:).
+
+	Both forms declare a write of the name in the body's scope, which is the
+	cheap test every other class gets; the walk then tells them from an
+	ordinary ``__module__ = ...''.  It may reach into a nested scope, which
+	only costs an unneeded restore."
+
+	body isNil ifTrue: [^ false].
+	(body writes notNil and: [body writes includes: #'__module__']) ifFalse: [^ false].
+	^ body ___anyDescendantSatisfies___: [:n |
+		((n isKindOf: ExceptHandlerAst) and: [n name notNil and: [n name asString = '__module__']])
+			or: [(n isKindOf: NameAst)
+				and: [(n ctx isKindOf: DelAst)
+				and: [n id asString = '__module__']]]]
 
 ]
 
@@ -534,7 +575,83 @@ ClassDefAst >> ___classBodyConditionalNames___ [
 	AbstractNode >> emitNameStoreOn:target:rhs:); without the name here the
 	READ fell through to module scope and raised NameError one line later."
 	names addAll: self ___classBodyWalrusNames___.
+	"...but not a name the body declared ``global'' or ``nonlocal''.  Its every
+	store goes to the module or the enclosing function (#2353), never to the
+	class, so a read of it there has nothing to find: ``nonlocal v; for v in
+	...'' wrote v and the next line's read of it raised NameError."
+	(body globalNames ifNil: [#()]) do: [:n | names remove: n asSymbol ifAbsent: []].
+	(body nonlocalNames ifNil: [#()]) do: [:n | names remove: n asSymbol ifAbsent: []].
 	^ names
+
+]
+
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyDeclaredNamesBoundBy___: stmt [
+	"The names this class body declared ``global'' or ``nonlocal'' that stmt
+	binds or deletes in the class body's own scope, at any depth, as Symbols:
+	___classBodyDeclaredNamesIn___:unbindingOnly:'s, every binder counted."
+
+	^ self ___classBodyDeclaredNamesIn___: stmt unbindingOnly: false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyDeclaredNamesIn___: aNode unbindingOnly: unbindingOnly [
+	"The names this class body declared ``global'' or ``nonlocal'' that aNode
+	binds or deletes in the class body's own scope, at any depth, as Symbols.
+	With unbindingOnly, only the ones it UNBINDS: a ``del'' and an ``except
+	... as'' name, which PEP 3110 deletes when the handler ends.
+
+	Every binder counts, because each one is a store of the name and the
+	declaration decides where that store goes (#2353): an assignment or
+	unpack target, an augmented one, a ``for'' target, a ``with ... as'' or
+	walrus name (Store-context NameAsts), a ``del'' (Del-context), an
+	``except ... as'' name, an import, a match capture.  A nested def,
+	lambda, class or comprehension is a scope of its own and is not entered;
+	a ``def'' or ``class'' of a declared name is not one of these statements
+	(it compiles to a method or a nested class, not a store)."
+
+	| declared found walk note |
+	found := IdentitySet new.
+	body isNil ifTrue: [^ found].
+	declared := IdentitySet new.
+	(body globalNames ifNil: [#()]) do: [:n | declared add: n asSymbol].
+	(body nonlocalNames ifNil: [#()]) do: [:n | declared add: n asSymbol].
+	declared isEmpty ifTrue: [^ found].
+	note := [:n | (declared includes: n asSymbol) ifTrue: [found add: n asSymbol]].
+	walk := nil.
+	walk := [:node |
+		(node isKindOf: NameAst)
+			ifTrue: [
+				((node ctx isKindOf: DelAst)
+					or: [unbindingOnly not and: [node ctx isKindOf: StoreAst]])
+						ifTrue: [note value: node id]]
+			ifFalse: [
+				(node isKindOf: ExceptHandlerAst) ifTrue: [
+					node name ifNotNil: [:n | note value: n]].
+				unbindingOnly ifFalse: [
+					((node isKindOf: ImportAst) or: [node isKindOf: ImportFromAst]) ifTrue: [
+						node ___boundTargetNames___ do: [:n | note value: n]].
+					(node isKindOf: MatchAst) ifTrue: [
+						node ___capturedIds___ do: [:n | note value: n]]].
+				((node isKindOf: FunctionDefAst) or: [(node isKindOf: LambdaAst)
+					or: [(node isKindOf: ClassDefAst) or: [(node isKindOf: ListCompAst)
+					or: [(node isKindOf: SetCompAst) or: [(node isKindOf: DictCompAst)
+					or: [node isKindOf: GeneratorExpAst]]]]]]) ifFalse: [
+						2 to: node class instSize do: [:i |
+							| v |
+							v := node instVarAt: i.
+							(v isKindOf: AbstractNode)
+								ifTrue: [walk value: v]
+								ifFalse: [
+									((v isKindOf: SequenceableCollection)
+										and: [(v isKindOf: CharacterCollection) not]) ifTrue: [
+											v do: [:each |
+												(each isKindOf: AbstractNode)
+													ifTrue: [walk value: each]]]]]]]].
+	walk value: aNode.
+	^ found
 
 ]
 
@@ -709,6 +826,15 @@ ClassDefAst >> ___classBodyGlobalTargetNames___: stmt [
 		ifFalse: [(stmt isKindOf: AugAssignAst)
 			ifTrue: [Array with: stmt target]
 			ifFalse: [^ #()]].
+	"Only a statement EVERY target of which is a declared bare name: one that
+	also binds a class name (``g = y = v'') or unpacks (``g, y = v'') is a
+	runtime statement instead (___isClassBodyDeclaredNameStatement___:),
+	whose stores each find their own scope.  Emitted here, outside the
+	class-body runtime class, ``y'' had no binding at all -- an undefined
+	symbol that failed the whole module (#2353)."
+	(targets allSatisfy: [:t |
+		(t isKindOf: NameAst) and: [self ___classBodyDeclaresElsewhere___: t id asSymbol]])
+			ifFalse: [^ #()].
 	^ (targets select: [:t |
 		(t isKindOf: NameAst) and: [globals includes: t id asSymbol]])
 
@@ -844,6 +970,11 @@ ClassDefAst >> ___classBodyNonlocalTargetNames___: stmt [
 		ifFalse: [(stmt isKindOf: AugAssignAst)
 			ifTrue: [Array with: stmt target]
 			ifFalse: [^ #()]].
+	"Only when every target is a declared bare name, as
+	___classBodyGlobalTargetNames___: says."
+	(targets allSatisfy: [:t |
+		(t isKindOf: NameAst) and: [self ___classBodyDeclaresElsewhere___: t id asSymbol]])
+			ifFalse: [^ #()].
 	^ (targets select: [:t |
 		(t isKindOf: NameAst) and: [nonlocals includes: t id asSymbol]])
 
@@ -1747,7 +1878,7 @@ ClassDefAst >> ___emitIRCallerClassCellsOn___: aBuilder class: clsLeaf carried: 
 ]
 
 { #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried: carried cells: aPair toModule: toModule on: aBuilder [
+ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried: carried cells: aPair toModule: toModule toCell: toCell on: aBuilder [
 	"The rest of a DECORATED method-local class statement, after the helper
 	send aCall: the decorators applied HERE, in the enclosing frame, bottom-up,
 	each at its own line; then the closure cells' post-decorator emit; then the
@@ -1816,9 +1947,16 @@ ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried:
 				with: { aBuilder obj: name asSymbol. aBuilder var: clsLeaf }
 				env: 0)]
 		ifFalse: [
-			aBuilder add: (aBuilder
-				assign: (aBuilder leafFor: (self ___manglePrivate___: name) asSymbol)
-				from: (aBuilder var: clsLeaf))].
+			toCell
+				ifTrue: [
+					"A ``nonlocal'' name past a method-local class (#2332)."
+					aBuilder add: (self
+						___emitIRClassCellStoreOf___: (self ___manglePrivate___: name) asSymbol
+						from: (aBuilder var: clsLeaf) on: aBuilder)]
+				ifFalse: [
+					aBuilder add: (aBuilder
+						assign: (aBuilder leafFor: (self ___manglePrivate___: name) asSymbol)
+						from: (aBuilder var: clsLeaf))]].
 	^ self
 
 ]
@@ -2116,7 +2254,7 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	(___irMethodLocalClassReason___:), so the def is compiled from text,
 	class and all, as on the text arm."
 
-	| sel src carried args routesToModule helperReason preNodes preValues decoValues call |
+	| sel src carried args routesToModule routesToCell helperReason preNodes preValues decoValues call |
 	"A class a class-body loop, ``try'' or ``with'' binds (plan P3.7): built as
 	the class-body ``if'' builds one, and stored on the class."
 	self ___inClassBodyRuntimeScope___
@@ -2136,6 +2274,11 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	assigned a temp while every read of the name went to the module instance
 	-- NameError under the flag, correct on text."
 	routesToModule := self ___nameStoreRoutesToModule___: (self ___manglePrivate___: name) asSymbol.
+	"``nonlocal C; class C: ...'' in a method of a function-local class binds
+	the function's C through the class's setter cell (#2332).  Asked here for
+	the same reason; the module route wins."
+	routesToCell := routesToModule not
+		and: [self ___nameStoreRoutesToClassCell___: (self ___manglePrivate___: name) asSymbol].
 	carried := self ___irCarriedCaptureNames___: (aBuilder localNameSet).
 	"Eligibility refused every class the IR helper cannot build
 	(___irMethodLocalClassReason___:), so a reason HERE means the two drifted
@@ -2202,7 +2345,7 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	decoValues isEmpty ifFalse: [
 		^ self ___emitIRCallerDecorationOf___: call values: decoValues
 			carried: carried cells: src classBuildEmitter callerCellNames
-			toModule: routesToModule on: aBuilder].
+			toModule: routesToModule toCell: routesToCell on: aBuilder].
 	"``global C; class C: ...'' binds the MODULE's C, not a temp of the
 	enclosing scope -- the same rule and the same store the assignment, the
 	for-target and the import alias all route through.  Only the binding
@@ -2221,10 +2364,47 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 			path emits no outer store here either; this is the same shape."
 			aBuilder add: call.
 			^ self].
+	routesToCell ifTrue: [
+		aBuilder add: (self
+			___emitIRClassCellStoreOf___: (self ___manglePrivate___: name) asSymbol
+			from: call on: aBuilder).
+		^ self].
 	aBuilder add: (aBuilder
 		assign: (aBuilder leafFor: (self ___manglePrivate___: name) asSymbol)
 		from: call).
 	^ self
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___emitModuleNameValueWith___: e [
+	"The value CPython's class body binds ``__module__'' to before its first
+	statement: the globals' ``__name__''.
+
+	__module__ is the defining module's dotted NAME STRING (CPython
+	semantics), emitted as a compile-time literal via the enclosing
+	ModuleAst.  Never the module instance — see
+	___enclosingModuleName___ for the reachability rationale.
+
+	EXCEPT IN A DOIT, where the literal was always '__main__' and so
+	ignored the globals exec() was handed (GemTalk/Grail#1170).  CPython's
+	class body opens with ``__module__ = __name__'', a run-time read of
+	the globals, so a doit's class reads its ``__name__'' when it runs.
+	Still a string, so the reachability constraint holds.
+
+	And in a module that REBINDS ``__name__'' at top level, which reads it
+	too (___readsRebindableModuleName___)."
+
+	self ___readsModuleNameAtRunTime___ ifTrue: [
+		^ e paren: [
+			e send: #'___doitModuleName___:' env: nil
+				to: [self ___emitBuiltinsInstanceOn___: e]
+				with: {[e var: '___pyGlobals___']}]].
+	self ___readsRebindableModuleName___ ifTrue: [
+		^ e paren: [
+			e send: #'___moduleAttrLoad___:' env: 1 to: [e var: 'self']
+				with: {[e symbol: '__name__']}]].
+	^ e string: self ___enclosingModuleName___
 
 ]
 
@@ -3609,6 +3789,12 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 					ifNotNil: [:r | 'runtime:' , r]]
 				ifFalse: [self ___irClassBodyRuntimeReason___: aStmt bound: boundNames].
 			^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:declared:' , reason) asSymbol]].
+	"Any other statement binding a declared name -- an import, an unpack, a
+	loop, an ``if'' -- is a runtime statement the walk emits verbatim
+	(___isClassBodyDeclaredNameStatement___:, #2353), judged as one."
+	(self ___isClassBodyDeclaredNameStatement___: aStmt) ifTrue: [
+		reason := self ___irClassBodyRuntimeReason___: aStmt bound: boundNames.
+		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:declared:' , reason) asSymbol]].
 	((aStmt isKindOf: AssignAst)
 		and: [aStmt targets allSatisfy: [:t | t isKindOf: NameAst]]) ifTrue: [
 			"A global- or nonlocal-declared target is refused below with its
@@ -3820,6 +4006,24 @@ ClassDefAst >> ___irEnclosingFunctionDef___ [
 			ifTrue: [^ node].
 		node := node parent].
 	^ nil
+
+]
+
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irFlowBound___: boundIn locals: localSet [
+	"The default rule (a class statement binds its own name), and then a name
+	the class body -- or a class nested in it -- declared ``nonlocal'' and
+	UNBINDS is no longer definitely bound in the enclosing def
+	(___irUnboundNonlocalNames___, #2353).  Without it the def read the name
+	with no unbound guard after the class statement and answered nil where
+	CPython raises."
+
+	| out |
+	out := super ___irFlowBound___: boundIn locals: localSet.
+	out isNil ifTrue: [^ out].
+	self ___irUnboundNonlocalNames___ do: [:n | out remove: n asString ifAbsent: []].
+	^ out
 
 ]
 
@@ -4112,8 +4316,11 @@ ClassDefAst >> ___irMethodLocalClassReason___: localNames [
 	``global C'' said so, which is what makes ``localNames includes:'' false
 	here.  The nested-def cut met the identical guard one level over and
 	answered it the same way (nestedDef:nameNotLocal)."
+	"...nor when it binds the enclosing function's name past a method-local
+	class, through the class's setter cell (#2332)."
 	((localNames includes: bound)
-		or: [self ___nameStoreRoutesToModule___: bound asSymbol])
+		or: [(self ___nameStoreRoutesToModule___: bound asSymbol)
+		or: [self ___nameStoreRoutesToClassCell___: bound asSymbol]])
 			ifFalse: [^ #'classDef:nameNotLocal'].
 	^ nil
 
@@ -4346,6 +4553,25 @@ ClassDefAst >> ___irTopLevelWriteNames___: localSet [
 ]
 
 { #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irUnboundNonlocalNames___ [
+	"The names this class body declared ``nonlocal'' and UNBINDS -- ``del x'',
+	or ``except E as x'', whose handler ends by deleting it -- together with
+	those of the classes nested directly in it, whose ``nonlocal'' skips this
+	class and names the same enclosing def's variable."
+
+	| out |
+	out := Set new.
+	body isNil ifTrue: [^ out].
+	body body do: [:stmt |
+		body nonlocalNames ifNotNil: [:declared |
+			(self ___classBodyDeclaredNamesIn___: stmt unbindingOnly: true) do: [:n |
+				(declared includes: n) ifTrue: [out add: n]]].
+		(stmt isKindOf: ClassDefAst) ifTrue: [out addAll: stmt ___irUnboundNonlocalNames___]].
+	^ out
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irUncarriedCaptureNames___: localNames [
 	"The captures the helper cannot carry -- everything ___irCarriedCaptureNames___:
 	leaves behind.  Non-empty is the ``classDef:capturesLocal'' refusal.
@@ -4400,6 +4626,29 @@ ClassDefAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 	attribute or an inner scope's local."
 
 	^ self
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isClassBodyDeclaredNameStatement___: stmt [
+	"Is stmt a class-body statement that binds a name the body declared
+	``global'' or ``nonlocal'' (___classBodyDeclaredNamesBoundBy___:), other
+	than the plain declared assignment the walk already emits on its own
+	(___classBodyGlobalTargetNames___: / ___classBodyNonlocalTargetNames___:)?
+
+	Such a statement is a RUNTIME statement (#2353), emitted verbatim under the
+	class-body runtime class like a ``for'' or a ``try'': each store in it
+	then asks where its name goes (___isClassBodyRuntimeStoreOf___:,
+	___nameStoreRoutesToModule___:), so the declared names reach the module or
+	the enclosing function and every other name the class.  Without it the
+	structural compile took the statement's attribute pairs, which bound an
+	import or an unpack of the name on the class or dropped it, and a
+	class-body ``if'' stored every name its branches assign on the class."
+
+	((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst]) ifTrue: [^ false].
+	(self ___classBodyGlobalTargetNames___: stmt) isEmpty ifFalse: [^ false].
+	(self ___classBodyNonlocalTargetNames___: stmt) isEmpty ifFalse: [^ false].
+	^ (self ___classBodyDeclaredNamesBoundBy___: stmt) notEmpty
 
 ]
 
@@ -4491,6 +4740,10 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 	An augmented store through an ATTRIBUTE or a SUBSCRIPT -- ``ns.n += 1'',
 	``d['k'] += 1'' -- binds no class attribute, and CPython runs it all the
 	same: it was dropped whole, on every path (#2304, #2340)."
+	"A statement binding a name the body declared ``global'' or ``nonlocal'',
+	other than the plain declared assignment: every store in it finds its own
+	scope (#2353)."
+	(self ___isClassBodyDeclaredNameStatement___: aStatement) ifTrue: [^ true].
 	(aStatement isKindOf: AugAssignAst) ifTrue: [
 		^ (aStatement target isKindOf: NameAst) not
 			or: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
@@ -5349,7 +5602,7 @@ ClassDefAst >> classBodyAttributes [
 	class attribute like any assignment -- werkzeug's EnvironBuilder does
 	that, then ``del json''.)"
 	body body do: [:stmt |
-		stmt classBodyAttributePairs do: [:pair |
+		(self ___classBodyAttributePairsOf___: stmt) do: [:pair |
 			((aliasNames includes: pair key)
 				or: [(nonlocals includes: pair key asSymbol)
 				or: [globals includes: pair key asSymbol]])
@@ -6936,7 +7189,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCellRebindable moduleCellKey savedModuleCellKey
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
-	  clsVar superclass entryDepth callerDecorates bindsModuleHere callerGuards |
+	  clsVar superclass entryDepth callerDecorates bindsModuleHere bindsCellHere callerGuards |
 	clsVar := [e var: self ___stVarName___].
 	entryDepth := e depth.
 	"Built as an IR helper whose CALLER applies the class decorators (#2387,
@@ -6954,6 +7207,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	callerGuards := e leavesModuleStatementToCaller.
 	bindsModuleHere := self ___bindsClassNameToModule___
 		and: [callerDecorates not and: [callerGuards not]].
+	"``nonlocal C; class C: ...'' in a method of a function-local class, or in
+	a def nested in one: the function's C, through the class's setter cell
+	(#2332) -- a bare ``C := ...'' named an undeclared temp.  Asked before this
+	class becomes classBeingCompiled, and registered on the ENCLOSING class,
+	whose setter it is.  The text arm only: the IR helper binds its own temp
+	and answers it, and its caller makes the store (___emitIRStatementOn___:)."
+	bindsCellHere := bindsModuleHere not
+		and: [(e isKindOf: ClassBuildTextEmitter)
+		and: [self ___nameStoreRoutesToClassCell___: (self ___manglePrivate___: name) asSymbol]].
+	bindsCellHere ifTrue: [
+		CallAst addCapturedWriteName: (self ___manglePrivate___: name) asSymbol].
 	"Every class-body statement is emitted as text, wherever the class is:
 	inline in a module body or doit, inside a method's text, or under a
 	method-local class's IR helper."
@@ -8371,49 +8635,34 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	class (unless the user already declared ``__module__'' in the
 	class body — re._constants's PatternError sets ``__module__ =
 	're''').  Holder-backed, like every class attribute."
-	(classAttrs anySatisfy: [:p | p key == #'__module__']) ifFalse: [
-		self
-			emitCompileMethodOn: self ___stVarName___
-			source: '__module__
+	(classAttrs anySatisfy: [:p | p key == #'__module__'])
+		ifFalse: [
+			self
+				emitCompileMethodOn: self ___stVarName___
+				source: '__module__
 	^ self ___classAttrOwnOrInherited___: #''__module__'''
-			category: 'Grail-Class Attrs'
-			env: 1
-			classSide: true
-			emitter: e.
-		self
-			emitCompileMethodOn: self ___stVarName___
-			source: '__module__: ___1
+				category: 'Grail-Class Attrs'
+				env: 1
+				classSide: true
+				emitter: e.
+			self
+				emitCompileMethodOn: self ___stVarName___
+				source: '__module__: ___1
 	self ___classHolderAttrStore___: #''__module__'' put: ___1.'
-			category: 'Grail-Class Attrs'
-			env: 1
-			classSide: true
-			emitter: e.
-		"__module__ is the defining module's dotted NAME STRING (CPython
-		semantics), emitted as a compile-time literal via the enclosing
-		ModuleAst.  Never the module instance — see
-		___enclosingModuleName___ for the reachability rationale.
-
-		EXCEPT IN A DOIT, where the literal was always '__main__' and so
-		ignored the globals exec() was handed (GemTalk/Grail#1170).  CPython's
-		class body opens with ``__module__ = __name__'', a run-time read of
-		the globals, so a doit's class reads its ``__name__'' when it runs.
-		Still a string, so the reachability constraint holds.
-
-		And in a module that REBINDS ``__name__'' at top level, which reads it
-		too (___readsRebindableModuleName___)."
-		e statement: [e send: #'__module__:' env: nil to: clsVar with: {[
-			self ___readsModuleNameAtRunTime___
-				ifTrue: [e paren: [
-					e send: #'___doitModuleName___:' env: nil
-						to: [self ___emitBuiltinsInstanceOn___: e]
-						with: {[e var: '___pyGlobals___']}]]
-				ifFalse: [
-					self ___readsRebindableModuleName___
-						ifTrue: [e paren: [
-							e send: #'___moduleAttrLoad___:' env: 1 to: [e var: 'self']
-								with: {[e symbol: '__name__']}]]
-						ifFalse: [e string: self ___enclosingModuleName___]]]}].
-	].
+				category: 'Grail-Class Attrs'
+				env: 1
+				classSide: true
+				emitter: e.
+			e statement: [e send: #'__module__:' env: nil to: clsVar with: {[
+				self ___emitModuleNameValueWith___: e]}]]
+		ifTrue: [
+			"A body that rebinds ``__module__'' still starts with CPython's own
+			``__module__ = __name__'', which a read before the rebinding sees
+			(``m0 = __module__; __module__ = m0 + '.sub''', #2346).  Into the
+			holder directly: the body's own accessor pair reads it from there."
+			e statement: [
+				e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
+					with: {[e symbol: '__module__']. [self ___emitModuleNameValueWith___: e]}]].
 
 
 	"``___receiverlessMethods___'' is early for the SAME reason, and it is a
@@ -8662,7 +8911,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			collected from these same statements in this same order, so the
 			Nth pair for a name is the Nth position recorded here
 			(___storePositionOf___:in:seen:)."
-			stmt classBodyAttributePairs do: [:pair |
+			(self ___classBodyAttributePairsOf___: stmt) do: [:pair |
 				(storePositions at: pair key asSymbol ifAbsentPut: [OrderedCollection new])
 					add: pos].
 		].
@@ -8796,7 +9045,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 												className: self ___stVarName___
 												siblingNames: (self ___decoratorScopeFor___: stmt
 													base: (self ___classBodyDecoratorScopeWith___: classAttrs))]]
-									ifFalse: [(stmt isKindOf: IfAst)
+									ifFalse: [((stmt isKindOf: IfAst)
+											and: [(self ___isClassBodyDeclaredNameStatement___: stmt) not])
 										ifTrue: [self emitClassBodyIf: stmt on: e]
 										ifFalse: [(methodAttributeAssigns includesIdentical: stmt)
 											ifTrue: [self emitMethodAttributeAssign: stmt on: e]
@@ -9019,6 +9269,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 							with: {[e symbol: '__annotate_func__']. [e paren: [
 								e send: #'___classBodyDynamicRead___:' env: 1 to: clsVar
 									with: {[e symbol: '__annotate_func__']}]]}]]].
+		"The body has run.  One that can leave ``__module__'' unbound gets it
+		back from the globals' ``__name__'' when it did, as type.__new__ does
+		(#2354) -- before the metaclass, __init_subclass__ and the decorators
+		see the class."
+		self ___classBodyCanUnbindModule___ ifTrue: [
+			e statement: [
+				e send: #'___classBodyRestoreModule___:' env: 1 to: clsVar
+					with: {[self ___emitModuleNameValueWith___: e]}]].
 	] ensure: [
 		"RESTORE (not hardcode-off) the body-emit flags: a NESTED class
 		emits inside the OUTER class's attr-value section, and clearing
@@ -9934,7 +10192,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 				"The class is complete: bind the enclosing def's local, and only
 				now, so a body, metaclass or decorator that raised left it as it
 				was."
-				e statementWithoutNewline: [e assign: self ___stBindName___ from: clsVar].
+				bindsCellHere
+					ifTrue: [
+						e statementWithoutNewline: [
+							e send: #'value:' env: nil
+								to: [e paren: [
+									e send: #'___classCellSetter___:' env: 1 to: [e var: 'self']
+										with: {[e symbol: '___cellSetter_'
+											, (self ___manglePrivate___: name) asString , '___']}]]
+								with: {clsVar}]]
+					ifFalse: [
+						e statementWithoutNewline: [e assign: self ___stBindName___ from: clsVar]].
 				e closeValueBlock]
 			ifFalse: [
 				"No binding of its own, but the block was still opened above to

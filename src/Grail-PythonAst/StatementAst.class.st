@@ -106,28 +106,12 @@ StatementAst >> ___emitIRImportStoreOf___: aName from: v on: aBuilder [
 	name:'s rule: a module-bound name is the module store every binding form
 	takes; one a class-body ``if'' or ``try'' binds, the class's definitional
 	store; an enclosing function's local reached past a method-local class is
-	its setter cell, ``(self ___classCellSetter___: #'___cellSetter_x___')
-	value: v'' (#2233; ``value:'' is env 0, the setter is a Smalltalk block);
-	anything else the local leaf.  Shared by ImportAst and ImportFromAst."
+	its setter cell (#2233); anything else the local leaf.  That is the rule
+	of the store every other non-assignment binder shares, in the same order,
+	so the import takes that store rather than a copy of it.  Shared by
+	ImportAst and ImportFromAst."
 
-	| sym |
-	sym := aName asSymbol.
-	(self ___nameStoreRoutesToModule___: sym)
-		ifTrue: [^ self ___emitIRModuleScopeStoreOf___: sym from: v on: aBuilder].
-	"An import a class-body ``if'' or ``try'' runs (plan P3.7): the class's
-	definitional store, printImportBindingOpenOn:name:'s second branch."
-	self ___inClassBodyRuntimeScope___
-		ifTrue: [^ self ___emitIRClassBodyRuntimeStoreOf___: sym from: v on: aBuilder].
-	(self ___importBindsClassCell___: sym) ifTrue: [
-		CallAst addCapturedWriteName: sym.
-		^ aBuilder
-			send: #value:
-			to: (aBuilder
-				send: #'___classCellSetter___:' to: aBuilder selfNode
-				with: { aBuilder obj: ('___cellSetter_' , sym asString , '___') asSymbol }
-				env: 1)
-			with: { v } env: 0].
-	^ aBuilder assign: (aBuilder leafFor: sym) from: v
+	^ self ___emitIRModuleScopeStoreOf___: aName asSymbol from: v on: aBuilder
 
 ]
 
@@ -152,44 +136,10 @@ StatementAst >> ___importBindsAtModuleScope___: aSymbol [
 
 	Shared by ImportAst and ImportFromAst so the two cannot drift."
 
-	CallAst moduleClassBeingCompiled ifNil: [^ false].
-	"``global x'' in the nearest enclosing function forces the module route,
-	even inside a class method -- Python: the declaration binds the name to
-	the module for that whole scope."
-	(self ___nearestEnclosingFunctionDeclaresGlobal___: aSymbol) ifTrue: [^ true].
-	CallAst classBeingCompiled ifNotNil: [^ false].
-	CallAst moduleVariableNames ifNil: [^ false].
-	(CallAst moduleVariableNames includes: aSymbol) ifFalse: [^ false].
-	"A binding anywhere in an enclosing function SHADOWS the module global."
-	(self ___pythonLocalInEnclosingFunctions___: aSymbol) ifTrue: [^ false].
-	^ true
+	"The rule is AbstractNode >> ___nameStoreRoutesToModule___:'s, which says
+	why there is one copy of it (#2353)."
 
-]
-
-{ #category : 'Grail-code generation' }
-StatementAst >> ___importBindsClassCell___: aSymbol [
-	"True when a name bound by an IMPORT in this statement is an enclosing
-	function's local reached past a method-local class -- ``nonlocal x;
-	import os as x'' in a method of a class defined in a function.  The method
-	is compiled apart from that function, so ``x'' is no temp of it: the store
-	goes through the class's setter cell, as AssignAst's does
-	(___irClassCellTargetName___:).  The import wrote a bare ``x := ...'',
-	which did not compile (#2233).
-
-	Only for an import in a FUNCTION body.  One directly in a class body binds
-	a class attribute, whatever the enclosing function binds.  Shared by the
-	text and IR emits of ImportAst and ImportFromAst so they cannot drift."
-
-	| node |
-	CallAst classBeingCompiled isNil ifTrue: [^ false].
-	CallAst inClassBodyValueEmit == true ifTrue: [^ false].
-	CallAst inBasesEmit == true ifTrue: [^ false].
-	node := parent.
-	[node notNil and: [(node isKindOf: FunctionDefAst) not]] whileTrue: [
-		(node isKindOf: ClassDefAst) ifTrue: [^ false].
-		node := node parent].
-	node isNil ifTrue: [^ false].
-	^ self ___enclosingFunctionLocalBeyondClass___: aSymbol asSymbol
+	^ self ___nameStoreRoutesToModule___: aSymbol asSymbol
 
 ]
 
@@ -248,7 +198,7 @@ StatementAst >> printImportBindingOpenOn: aStream name: targetName [
 			nextPutAll: targetName;
 			nextPutAll: ''' put: ('.
 		^ true].
-	self ___inClassBodyRuntimeScope___ ifTrue: [
+	(self ___isClassBodyRuntimeStoreOf___: targetName) ifTrue: [
 		aStream
 			nextPutAll: CallAst classBodyRuntimeClass;
 			nextPutAll: ' @env1:___classBodyDefinitionalStore___: #''';
@@ -257,7 +207,7 @@ StatementAst >> printImportBindingOpenOn: aStream name: targetName [
 		^ true].
 	"An enclosing function's local reached past a method-local class: its
 	setter cell, AssignAst's ``nonlocal x; x = v'' branch (#2233)."
-	(self ___importBindsClassCell___: targetName) ifTrue: [
+	(self ___nameStoreRoutesToClassCell___: targetName asSymbol) ifTrue: [
 		CallAst addCapturedWriteName: targetName.
 		aStream
 			nextPutAll: '(self @env1:___classCellSetter___: #''___cellSetter_';
