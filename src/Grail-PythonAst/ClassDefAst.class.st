@@ -616,46 +616,14 @@ ClassDefAst >> ___classBodyDeclaredNamesIn___: aNode unbindingOnly: unbindingOnl
 	a ``def'' or ``class'' of a declared name is not one of these statements
 	(it compiles to a method or a nested class, not a store)."
 
-	| declared found walk note |
-	found := IdentitySet new.
-	body isNil ifTrue: [^ found].
+	| declared |
+	body isNil ifTrue: [^ IdentitySet new].
 	declared := IdentitySet new.
 	(body globalNames ifNil: [#()]) do: [:n | declared add: n asSymbol].
 	(body nonlocalNames ifNil: [#()]) do: [:n | declared add: n asSymbol].
-	declared isEmpty ifTrue: [^ found].
-	note := [:n | (declared includes: n asSymbol) ifTrue: [found add: n asSymbol]].
-	walk := nil.
-	walk := [:node |
-		(node isKindOf: NameAst)
-			ifTrue: [
-				((node ctx isKindOf: DelAst)
-					or: [unbindingOnly not and: [node ctx isKindOf: StoreAst]])
-						ifTrue: [note value: node id]]
-			ifFalse: [
-				(node isKindOf: ExceptHandlerAst) ifTrue: [
-					node name ifNotNil: [:n | note value: n]].
-				unbindingOnly ifFalse: [
-					((node isKindOf: ImportAst) or: [node isKindOf: ImportFromAst]) ifTrue: [
-						node ___boundTargetNames___ do: [:n | note value: n]].
-					(node isKindOf: MatchAst) ifTrue: [
-						node ___capturedIds___ do: [:n | note value: n]]].
-				((node isKindOf: FunctionDefAst) or: [(node isKindOf: LambdaAst)
-					or: [(node isKindOf: ClassDefAst) or: [(node isKindOf: ListCompAst)
-					or: [(node isKindOf: SetCompAst) or: [(node isKindOf: DictCompAst)
-					or: [node isKindOf: GeneratorExpAst]]]]]]) ifFalse: [
-						2 to: node class instSize do: [:i |
-							| v |
-							v := node instVarAt: i.
-							(v isKindOf: AbstractNode)
-								ifTrue: [walk value: v]
-								ifFalse: [
-									((v isKindOf: SequenceableCollection)
-										and: [(v isKindOf: CharacterCollection) not]) ifTrue: [
-											v do: [:each |
-												(each isKindOf: AbstractNode)
-													ifTrue: [walk value: each]]]]]]]].
-	walk value: aNode.
-	^ found
+	declared isEmpty ifTrue: [^ IdentitySet new].
+	^ (self ___classBodyNamesIn___: aNode unbindingOnly: unbindingOnly)
+		select: [:n | declared includes: n]
 
 ]
 
@@ -945,6 +913,73 @@ ClassDefAst >> ___classBodyName___: aSymbol isReboundAfter: aPosition [
 				and: [(stmt value isKindOf: NameAst) and: [stmt value id asSymbol == aSymbol]]) not]])
 			ifTrue: [rebound := true]].
 	^ rebound
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyNamesIn___: aNode unbindingOnly: unbindingOnly [
+	"The names aNode binds or deletes in the class body's own scope, at any
+	depth, as Symbols (as written, unmangled).  With unbindingOnly, only the
+	ones it UNBINDS: a ``del'' and an ``except ... as'' name, which PEP 3110
+	deletes when the handler ends.
+
+	Every binder counts: an assignment or unpack target, an augmented one, a
+	``for'' target, a ``with ... as'' or walrus name (Store-context NameAsts),
+	a ``del'' (Del-context), an ``except ... as'' name, an import, a match
+	capture.  A nested def, lambda, class or comprehension is a scope of its
+	own and is not entered; nor is aNode itself when it is one, so a ``def''
+	or ``class'' statement answers none (its own name is the caller's to
+	add).  ___classBodyDeclaredNamesIn___:unbindingOnly: is this, narrowed to
+	the names the body declared ``global'' or ``nonlocal''."
+
+	| found walk |
+	found := IdentitySet new.
+	walk := nil.
+	walk := [:node |
+		(node isKindOf: NameAst)
+			ifTrue: [
+				((node ctx isKindOf: DelAst)
+					or: [unbindingOnly not and: [node ctx isKindOf: StoreAst]])
+						ifTrue: [found add: node id asSymbol]]
+			ifFalse: [
+				(node isKindOf: ExceptHandlerAst) ifTrue: [
+					node name ifNotNil: [:n | found add: n asSymbol]].
+				unbindingOnly ifFalse: [
+					((node isKindOf: ImportAst) or: [node isKindOf: ImportFromAst]) ifTrue: [
+						node ___boundTargetNames___ do: [:n | found add: n asSymbol]].
+					(node isKindOf: MatchAst) ifTrue: [
+						node ___capturedIds___ do: [:n | found add: n asSymbol]]].
+				((node isKindOf: FunctionDefAst) or: [(node isKindOf: LambdaAst)
+					or: [(node isKindOf: ClassDefAst) or: [(node isKindOf: ListCompAst)
+					or: [(node isKindOf: SetCompAst) or: [(node isKindOf: DictCompAst)
+					or: [node isKindOf: GeneratorExpAst]]]]]]) ifFalse: [
+						2 to: node class instSize do: [:i |
+							| v |
+							v := node instVarAt: i.
+							(v isKindOf: AbstractNode)
+								ifTrue: [walk value: v]
+								ifFalse: [
+									((v isKindOf: SequenceableCollection)
+										and: [(v isKindOf: CharacterCollection) not]) ifTrue: [
+											v do: [:each |
+												(each isKindOf: AbstractNode)
+													ifTrue: [walk value: each]]]]]]]].
+	walk value: aNode.
+	^ found
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyNamesRebindBy___: stmt [
+	"The names the top-level class-body statement stmt binds, as written: a
+	def's or a nested class's own name, and every name a store anywhere in it
+	binds or deletes (___classBodyNamesIn___:unbindingOnly:).  What
+	___methodAttributeAssigns___ asks to tell when a def's name stops naming
+	the def."
+
+	((stmt isKindOf: FunctionDefAst) or: [(stmt isKindOf: AsyncFunctionDefAst)
+		or: [stmt isKindOf: ClassDefAst]]) ifTrue: [^ Array with: stmt name asSymbol].
+	^ self ___classBodyNamesIn___: stmt unbindingOnly: false
 
 ]
 
@@ -5044,13 +5079,21 @@ ClassDefAst >> ___methodAttributeAssigns___ [
 	"The class-body statements ``f.attr = value'' whose ``f'' is a plain
 	(undecorated, non-overload) instance DEF defined EARLIER in the body -- an
 	attribute of that function.  The source-order flush emits each at its own
-	place (emitMethodAttributeAssign:on:)."
+	place (emitMethodAttributeAssign:on:).
+
+	Only while ``f'' still NAMES that def.  A later statement that binds it
+	again -- ``f = staticmethod(f)'', ``f = wrap(f)'', a ``for f in ...'' --
+	leaves the class holding something else, and ``f.attr = value'' after it
+	marks THAT, as any other runtime statement's store does.  Taken for the
+	def's, it stored on the compiled method's UnboundMethod, which the class no
+	longer holds, so the mark was lost (#2364)."
 
 	| seen result |
 	result := OrderedCollection new.
 	body isNil ifTrue: [^ result].
 	seen := IdentitySet new.
 	body body do: [:st |
+		(self ___classBodyNamesRebindBy___: st) do: [:nm | seen remove: nm ifAbsent: []].
 		((st isKindOf: InstanceFunctionDefAst)
 				and: [st applicableMethodDecorators isEmpty and: [st isOverloadStub not]])
 			ifTrue: [seen add: st name asSymbol].
@@ -7207,7 +7250,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  methodSources fixedArityForwarderSources classMethodSources staticMethodSources
 	  initMethod initSelector classAttrs allClassInstVars staticFuncNames savedStaticFuncNames savedIsModuleScope savedDynamicLocals decoratorScope propertyFuncNames savedPropertyFuncNames
 	  savedClass savedFuncNames savedVarargsFuncNames
-	  savedSelfParam savedClassAttrNames settersByName decoratedProps
+	  savedSelfParam savedClassAttrNames settersByName decoratedProps descriptorDefNames
 	  slotNamesOrdered slotNameSet mangledSlotNames savedBackingInstVars
 	  inferredSlotNames inferredSlotNameSet savedInferredSlotNames allMangledSlotNames
 	  slotPropertyNames accessorInferredNames accessorPairsWanted renamedPairsOrdered declaresTransient
@@ -9786,11 +9829,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	store, and a plain ``Cls name'' send looks for a compiled metaclass method
 	that is not there."
 	readInOrder := self ___classBodyAliasesReadInOrder___.
+	"...but not an alias of a @staticmethod or @classmethod def.  Its value
+	was read AT the alias as the descriptor object the namespace holds
+	(object class >> ___classBodySiblingDescriptor___:wrapper:), already
+	decorated -- such a def's decorators run at the def -- and the re-point's
+	class read would replace that object with what its __get__ answers, the
+	bare function or a bound method (#2364)."
+	descriptorDefNames := IdentitySet new.
+	(self staticMethodDefs , self classMethodDefs) do: [:d |
+		descriptorDefNames add: d name asSymbol].
 	classAttrs do: [:pair |
 		(pair value notNil
 			and: [(pair value isKindOf: NameAst)
 			and: [(siblings includes: pair value id asSymbol)
-			and: [(readInOrder includes: pair key asSymbol) not]]]) ifTrue: [
+			and: [(descriptorDefNames includes: pair value id asSymbol) not
+			and: [(readInOrder includes: pair key asSymbol) not]]]]) ifTrue: [
 				"Marked store helper rather than a bare setter send -- see the
 				attribute-value emit above and ___grailClassAttrSetterDiverts___."
 				self ___emitClassAttrStore___: pair key with: [e paren: [
