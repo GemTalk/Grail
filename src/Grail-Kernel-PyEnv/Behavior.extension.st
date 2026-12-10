@@ -444,7 +444,9 @@ Behavior >> ___grailMethodCodeTable___ [
 	memo := SessionTemps @env0:current
 		@env0:at: #'GrailMethodCodeTables'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
-	^ memo @env0:at: accessor ifAbsentPut: [self @env0:perform: #'___methodCodeTable___' env: 1]
+	^ memo @env0:at: accessor ifAbsentPut: [
+		self ___grailStampClassCellFreevars___: (self @env0:perform: #'___methodCodeTable___' env: 1)
+			owner: owner]
 
 ]
 
@@ -676,6 +678,41 @@ Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 		@env0:ifNotNil: [:d | dicts @env0:insertObject: d at: 1].
 	aScopeOrNil @env0:ifNotNil: [:sc | dicts @env0:insertObject: sc at: 1].
 	^ dicts
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+Behavior >> ___grailStampClassCellFreevars___: aTable owner: aMetaclass [
+	"Give each code object in aTable, aMetaclass's ___methodCodeTable___, whose
+	def closes over the class cell -- uses ``__class__'' or a zero-argument
+	``super()'', as ___methodClassCellNames___ lists -- CPython's
+	``co_freevars'' of ('__class__',).  Answers aTable.
+
+	``m.__closure__'' already reported that cell (UnboundMethod >>
+	__closure__), at index 0, while co_freevars said the def closed over
+	nothing, so the two disagreed about the closure's length.  CPython 3.14's
+	dataclasses reads them together to re-point the cell of a slots=True
+	class's methods at the new class, and with no name to find it updated
+	nothing (#2428).
+
+	A class-body def's code has no other free variable stamped
+	(CallAst class >> ___freeVariableNamesFor___: stops at the class body), so
+	'__class__' is the only name and its index is 0.  Here rather than in the
+	generated table: the table is built once a session (___grailMethodCodeTable___),
+	so the code objects are this session's, and neither arm's codegen changes."
+
+	| names |
+	(aTable @env0:isKindOf: AbstractDictionary) ifFalse: [^ aTable].
+	(aMetaclass @env0:includesSelector: #'___methodClassCellNames___' environmentId: 1)
+		ifFalse: [^ aTable].
+	names := [aMetaclass @env0:thisClass @env0:perform: #'___methodClassCellNames___' env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	names == nil ifTrue: [^ aTable].
+	names @env0:do: [:each | | code |
+		code := aTable @env0:at: each @env0:asString ifAbsent: [nil].
+		((code @env0:isKindOf: PyCode) and: [code @env0:___freevarCount___ == 0])
+			ifTrue: [code @env0:___setFreevars___: #('__class__')]].
+	^ aTable
 
 ]
 

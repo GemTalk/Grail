@@ -37,8 +37,36 @@ Class {
 }
 
 { #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___disagreeing___: keys in: aModule [
+	"Those of keys whose R entry is not the fixture's EXPECTED one, by repr."
+
+	| r expected |
+	r := aModule @env1:___pyAttrLoad___: #'R'.
+	expected := aModule @env1:___pyAttrLoad___: #'EXPECTED'.
+	^ (keys reject: [:k |
+		((r @env1:__getitem__: k) @env1:__repr__) asString
+			= ((expected @env1:__getitem__: k) @env1:__repr__) asString]) asArray
+
+]
+
+{ #category : 'Grail-Private' }
 ModuleClassesIRTestCase >> ___disagreementsIn___: aModule [
 	^ ((aModule @env1:___pyAttrLoad___: #'DISAGREEMENTS') @env1:__repr__) asString
+
+]
+
+{ #category : 'Grail-Private' }
+ModuleClassesIRTestCase >> ___loadCellConfigured [
+	"The ``__class__'' cell fixture, fresh, on the arm GRAIL_IR_CODEGEN
+	selects (the IR arm by default, the text arm in the merge queue's
+	GRAIL_IR_CODEGEN=0 run)."
+
+	self ___reset___.
+	importlib ___irCodegenEnabledInvalidate___.
+	importlib ___irStatsReset___.
+	^ importlib
+		loadModuleFromPath: importlib grailDir , '/tests/python/module_class_cell_ir.py'
+		name: 'module_class_cell_ir'
 
 ]
 
@@ -166,10 +194,12 @@ ModuleClassesIRTestCase >> testClassCellAgreesWithCPythonThroughIR [
 	importlib ___irStrictForce___: true.
 	mod := self ___loadCellIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
-	"The fixture's KNOWN: a @dataclass(slots=True) class's new copies of its
-	methods, and the second class a loop builds from one statement."
+	"The fixture's KNOWN: the second class a loop builds from one statement,
+	and a re-pointed class's OLD class, which keeps its own cell -- so a
+	slots=True dataclass's staticmethod, which runs on the old class, reads
+	it too."
 	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''dataclass_slots'', ''in_loop'']'.
+		equals: '[''dataclass_slots_static'', ''in_loop'', ''repoint_old_class'']'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
@@ -181,12 +211,14 @@ ModuleClassesIRTestCase >> testClassCellOnTheTextArm [
 	P4.4 design): every check in which that name no longer holds the class
 	disagrees there (``during_build'' too: a metaclass or __init_subclass__
 	calls the method before the name is bound), and so does the receiver
-	check, which that read cannot make.  The rest agree."
+	check, which that read cannot make, and ``repoint_by_hand'''s copy of a
+	class, which reads the new class by name before its cell is re-pointed.
+	The rest agree."
 
 	| mod |
 	mod := self ___loadCellIR: false.
 	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''class_body'', ''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''mixin'', ''rebound_later'', ''receiver_check'', ''same_name'', ''second_same_name'']'
+		equals: '[''class_body'', ''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''mixin'', ''rebound_later'', ''receiver_check'', ''repoint_by_hand'', ''same_name'', ''second_same_name'']'
 
 ]
 
@@ -220,6 +252,58 @@ ModuleClassesIRTestCase >> testClassFramesOnTheTextArm [
 	mod := self ___loadFramesIR: false.
 	self assert: (self ___disagreementsIn___: mod)
 		equals: '[''body_caught'', ''body_frame'', ''comprehension_frame'', ''header_order'', ''nested_frame'', ''raise_body'', ''raise_call'']'
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testDataclassSlotsCellOnTheConfiguredArm [
+	"#2428: @dataclass(slots=True) builds a NEW class, and CPython 3.14's
+	dataclasses re-points the methods' ``__class__'' cell at it through
+	``f.__code__.co_freevars'' and ``f.__closure__''.  Its super() and
+	``__class__'' read the new class, a method that uses neither reports no
+	free variable, and one cell serves every method, a classmethod and a
+	property included -- with a mixin, in a module-level ``if'' and
+	method-local.  On whichever arm the run selects: the text arm reads the
+	name, which holds the new class, and must keep agreeing."
+
+	| mod |
+	mod := self ___loadCellConfigured.
+	self assert: (self ___disagreeing___: #('dataclass_slots' 'dataclass_slots_cell'
+			'dataclass_slots_mixin' 'dataclass_slots_in_if' 'dataclass_slots_local')
+			in: mod)
+		equals: #()
+
+]
+
+{ #category : 'Grail-Tests' }
+ModuleClassesIRTestCase >> testDataclassSlotsCellThroughIR [
+	"#2428 on the IR arm, strict and with no fallback: setting the cell
+	``__closure__'' reports re-points what the methods read -- the class,
+	stored on the NEW class under the class statement's key -- and the old
+	class keeps its own entry.  ``repoint_by_hand'' does it outside
+	dataclasses: a type() copy of the namespace fails super()'s receiver
+	check until its cell is set."
+
+	| mod old new key holder |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	importlib ___irStrictForce___: true.
+	mod := self ___loadCellIR: true.
+	self assert: (self ___disagreeing___: #('dataclass_slots' 'dataclass_slots_cell'
+			'dataclass_slots_mixin' 'dataclass_slots_in_if' 'dataclass_slots_local'
+			'repoint_by_hand')
+			in: mod)
+		equals: #().
+	old := mod @env1:___pyAttrLoad___: #'Repointed_old'.
+	new := mod @env1:___pyAttrLoad___: #'Repointed'.
+	self deny: old == new.
+	holder := old @env1:___dynInstVars___.
+	key := (holder dynamicInstanceVariables select: [:k |
+		old @env1:___grailIsModuleClassCellKey___: k]) asArray.
+	self assert: key size equals: 1.
+	key := key first.
+	self assert: (holder dynamicInstVarAt: key) == old.
+	self assert: ((new @env1:___dynInstVars___) dynamicInstVarAt: key) == new.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
 

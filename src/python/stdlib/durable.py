@@ -227,8 +227,11 @@ def _resume_hazard(k):
             if f.f_code.co_name == '_entry':
                 break
         else:
+            # '__class__' alone is a method's class cell (super(), #2428): it
+            # closes over the class, not over this frame's locals.
             held = sorted(name for name, value in f.f_locals.items()
-                          if getattr(getattr(value, '__code__', None), 'co_freevars', ()))
+                          if set(getattr(getattr(value, '__code__', None),
+                                         'co_freevars', ())) - {'__class__'})
             if held:
                 return ('%s holds %s, a closure over its locals; called after the '
                         'resume it would see stale ones (a GemStone defect, Kermit 52132)'
