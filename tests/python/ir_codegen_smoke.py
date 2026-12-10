@@ -133,12 +133,21 @@ def text_caller():
     # time on both paths, ``async for'' compiled, and a class nested in a class
     # body refuses only the INNER method, leaving this def eligible.)
     #
-    # It is now a METHOD-LOCAL CLASS whose body holds a walrus, which refuses
-    # the enclosing def as #'classDef:walrus'.  That is a class-body shape
-    # (bucket P3, the method-local class transport), so it is a future cut like
-    # every other -- when P3 lands, replace it again; the assertion will say so.
+    # It was then a METHOD-LOCAL CLASS whose body held a walrus, refusing the
+    # enclosing def as #'classDef:walrus', until plan P4.4f built that shape
+    # through the IR class helper -- the tripwire's fifth firing.
+    #
+    # It is now a method-local class reading an enclosing local spelled like
+    # the helper's own transport (``___irCaptured___''), which refuses the def
+    # as #'classDef:captureNameCollision'.  That one is not a missing shape but
+    # a name only Grail reserves, refused rather than shadowed, so no cut of
+    # the migration retires it.  (Measured and rejected beside it: a class
+    # reading a REASSIGNED enclosing local, once #'classDef:capturesLocal',
+    # compiles through IR now.)
+    ___irCaptured___ = 0
+
     class _TextCallerOptOut:
-        _w = (_v := 0)
+        _w = ___irCaptured___
     import traceback
     try:
         ir_raiser()
