@@ -5333,6 +5333,38 @@ FunctionDefAst >> ___mangledName___ [
 ]
 
 { #category : 'Grail-Class Method Compilation' }
+FunctionDefAst >> ___methodSourceSelector___ [
+	"The selector generateMethodSourceOn: writes on its pattern line, as a
+	String: what the class-body instance method or @classmethod compiles under.
+	ClassDefAst carries it beside the source and keys the IR install by it
+	(P4.5), so it is read from the def rather than from the generated text.  It
+	follows the generator's three heads:
+
+	  * a ``@smalltalk'' forwarder: the PLAIN name over the parameters after
+	    self (generateSmalltalkForwarderSourceOn:argCount:);
+	  * a varargs def: ``_<mangled>:kw:'';
+	  * otherwise ``<mangled>'', ``<mangled>:'', ``<mangled>:_:'', ... over the
+	    parameters after self.
+
+	Ask it AFTER generating the source: the generator can change what the def
+	compiles as (a ``@bigmemtest'' default makes it varargs).
+
+	Not ___irSelector___, which is the selector an IR build compiles under.
+	The two agree wherever the IR method is installed, and only there: the
+	install is keyed by THIS selector, so a build under another one is never
+	used (a @smalltalk forwarder's private name)."
+
+	| arity |
+	arity := self instanceMethodParameterNames size.
+	self isSmalltalkForwarder ifTrue: [
+		^ (CallAst fastPathSelectorForAttr: name arity: arity) asString].
+	self compilesAsVarargs ifTrue: [
+		^ (CallAst varargsSelectorForName: self ___mangledName___) asString].
+	^ (self fixedAritySelectorFor: arity) asString
+
+]
+
+{ #category : 'Grail-Class Method Compilation' }
 FunctionDefAst >> ___methodTempsSafeFor___: allLocals [
 	"Can this method's locals be Smalltalk METHOD temps rather than temps
 	of an outer ``^ [ ... ] value'' block?
@@ -5375,6 +5407,29 @@ FunctionDefAst >> ___moduleDefaultKeyFor___: aParamName [
 	``f.__defaults__ = t'' writes through -- so they cannot drift apart."
 
 	^ '___default_' , self name asString , '__' , aParamName asString , '___'
+
+]
+
+{ #category : 'Grail-Module Method Compilation' }
+FunctionDefAst >> ___moduleMethodSourceSelector___ [
+	"The selector generateModuleMethodSourceOn: writes on its pattern line, as a
+	String: what a @staticmethod compiles under on the metaclass.  The twin of
+	___methodSourceSelector___ (which see) for the module form, where no
+	parameter is stripped: a ``@smalltalk'' forwarder in a class body takes the
+	PLAIN name, a simple-positional def ``<mangled>'' / ``<mangled>:'' / ...,
+	any other ``_<mangled>:kw:''.
+
+	Not ___irSelector___: that answers moduleMethodSelector, the UNMANGLED name,
+	so for a private @staticmethod the two differ and the IR build is never
+	installed."
+
+	| arity |
+	arity := self allParameterNames size.
+	(self isSmalltalkForwarder and: [CallAst classBeingCompiled notNil]) ifTrue: [
+		^ (CallAst fastPathSelectorForAttr: name arity: arity) asString].
+	self isSimplePositionalArgs ifTrue: [
+		^ (self fixedAritySelectorFor: arity) asString].
+	^ (CallAst varargsSelectorForName: self ___mangledName___) asString
 
 ]
 
