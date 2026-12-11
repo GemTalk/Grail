@@ -3700,10 +3700,10 @@ importlib class >> ___frameLimitLabelForClass___: aClass method: aMethod [
 	class-build time (Behavior >> ___compileMethod:category:scope:): ``def
 	'C.m' (<file>, line <n>)''.  The Python name is the selector's
 	(BaseException class >> ___pythonFrameNameFor___:), the file is that of the
-	module the class's ``__module__'' (or the running body) names, and the
+	module whose body is building the class (else its ``__module__''), and the
 	line is that of the first ``___curPos___'' stamp, the body's first
-	statement, which is the first line a text method records.  Each part falls back rather than failing:
-	this runs only to word an error."
+	statement, which is the first line a text method records.  Each part
+	falls back rather than failing: this runs only to word an error."
 
 	| pyName cls mod path line src p where |
 	cls := [aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass]]
@@ -3711,11 +3711,14 @@ importlib class >> ___frameLimitLabelForClass___: aClass method: aMethod [
 	pyName := ([BaseException ___pythonFrameNameFor___: aMethod selector]
 		on: Error do: [:ex | ex return: nil]) ifNil: [aMethod selector].
 	pyName := ([cls name asString] on: Error do: [:ex | ex return: '?']) , '.' , pyName asString.
-	"At class-build time the class may not have its ``__module__'' yet; the
-	module whose body is running is the one building it."
-	mod := [(cls @env1:___pyAttrLoad___: #'__module__') asString]
-		on: Error, BaseException do: [:ex | ex return: nil].
-	mod isNil ifTrue: [mod := self ___initializingModuleName___].
+	"At class-build time the module whose body is running is the one building
+	the class, and the class may not have a ``__module__'' of its own yet: read
+	then, it answers a base class's (measured: a unittest.TestCase subclass
+	named ``unittest'').  Outside a body, the class's own answer."
+	mod := self ___initializingModuleName___.
+	mod isNil ifTrue: [
+		mod := [(cls @env1:___pyAttrLoad___: #'__module__') asString]
+			on: Error, BaseException do: [:ex | ex return: nil]].
 	path := mod isNil ifTrue: [nil] ifFalse: [
 		[self ___irPathOfModule___: ((self @env1:modules) at: mod asSymbol otherwise: nil) named: mod]
 			on: Error, BaseException do: [:ex | ex return: nil]].
