@@ -46,7 +46,9 @@ of DISAGREEMENTS:
     method runs with the OLD class as receiver, and the old class keeps its
     own cell, so storing the new class on the new class does not reach it.
   * ``in_loop'': a class statement run a second time in one module body (a
-    loop) gets its methods compiled from text, which read the class by name.
+    loop).  Until P4.6a its second run compiled its methods from text, which
+    read the class by name; now it builds them through IR from the session's
+    id cache, and the IR arm agrees.  The text arm still disagrees.
 
 Checked on the IR arm (ModuleClassesIRTestCase).  The text arm still reads the
 class by name (decision D3 of the P4.4 design): the test lists what it answers

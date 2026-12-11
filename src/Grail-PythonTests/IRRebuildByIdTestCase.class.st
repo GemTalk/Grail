@@ -92,7 +92,8 @@ IRRebuildByIdTestCase >> ___reasonFor___: anId check: aCheck [
 { #category : 'Grail-Private' }
 IRRebuildByIdTestCase >> ___signatureOf___: aMethod depth: anInteger [
 	"Everything a generated method holds, its block methods compared the same
-	way rather than by identity (as IRRegenerateTestCase compares them)."
+	way rather than by identity (as IRRegenerateTestCase compares them), to any
+	depth a def's closures reach."
 
 	| out |
 	out := OrderedCollection new.
@@ -101,7 +102,7 @@ IRRebuildByIdTestCase >> ___signatureOf___: aMethod depth: anInteger [
 		| e |
 		e := aMethod at: i.
 		(e isKindOf: ExecBlock) ifTrue: [e := e method].
-		((e isKindOf: GsNMethod) and: [anInteger < 6])
+		((e isKindOf: GsNMethod) and: [anInteger < 60])
 			ifTrue: [e := self ___signatureOf___: e depth: anInteger + 1].
 		out add: e].
 	^ out asArray
