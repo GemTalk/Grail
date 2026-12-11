@@ -67,6 +67,37 @@ Object class >> ___classBodyNamespaceValue___: aSym [
 ]
 
 { #category : 'Grail-Class Namespace' }
+Object class >> ___classBodySiblingDescriptor___: aSym wrapper: aDescriptorClass [
+	"What a class-body statement reads for aSym, a sibling @staticmethod
+	(aDescriptorClass is PyStaticMethod) or @classmethod (PyClassMethod) def:
+	the descriptor OBJECT the decorator made, which is what CPython's class
+	namespace holds -- ``y = sm'' binds a staticmethod, ``sm.mark = 1'' marks
+	it, and the class's __dict__ holds that same object afterwards (#2364).
+
+	Both kinds compile onto the metaclass, so there is no such object until a
+	read asks for one.  Made at the first read and STORED in the class holder
+	-- where a decorator's result goes, and what the __dict__ view and an
+	attribute read consult first -- so every later read, the class's
+	``__dict__['sm']'' and a call through the class find the same one.  It
+	answered the bare function for a @staticmethod and a bound method for a
+	@classmethod, a new one each time, so a mark went nowhere and an alias
+	called through a subclass bound the defining class.
+
+	A decorator's result already in the holder (``@deco @staticmethod def
+	sm'') is the namespace's value, as for any def."
+
+	| v |
+	v := self ___grailNsHolderValueFor___: aSym.
+	v isNil ifFalse: [^ v].
+	v := aDescriptorClass == PyStaticMethod
+		ifTrue: [PyStaticMethod __new__: (self ___pyAttrLoad___: aSym)]
+		ifFalse: [PyClassMethod __new__: (UnboundMethod
+			definingClass: self @env0:class selector: aSym)].
+	^ self ___classHolderAttrStore___: aSym put: v
+
+]
+
+{ #category : 'Grail-Class Namespace' }
 Object class >> ___classBodySiblingValue___: aSym [
 	"What a class-body statement reads for aSym, a sibling ``def'' of the body
 	-- what CPython's class namespace holds for it at that point: the
@@ -1224,6 +1255,39 @@ Object class >> ___grailDeclaresBuiltinProperty___: aSym [
 			environmentId: 1)
 		and: [[(self @env1:___grailBuiltinPropertyNames___) @env0:includes: aSym @env0:asSymbol]
 			@env0:on: AbstractException do: [:e | e @env0:return: false]]
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailDecoratedPropertyStep___: aName kind: aKind accessor: anAccessor [
+	"One accessor of a DECORATED property, at its def: the getter (aKind
+	#getter), setter or deleter, anAccessor being its def's decorator chain
+	applied over the method it compiled to.  Stores in the class holder the
+	property so far with that accessor in it, as ``@property'' and
+	``@x.setter'' / ``@x.deleter'' leave it at each def in CPython, and
+	answers it.
+
+	The accessors were applied together after the body, as one
+	``property(fget, fset, fdel)'', so their decorators ran after every
+	other decorator of the body and after any nested class was built
+	(#2330).  Built this way the final object is the same one: the property
+	over the three decorated accessors, None for an absent one."
+
+	| current g s d |
+	current := self ___grailNsHolderValueFor___: aName.
+	(current @env0:isKindOf: AbstractPropertyDescriptor)
+		ifTrue: [
+			g := current @env0:_rawFget.
+			s := current @env0:_rawFset.
+			d := current @env0:_rawFdel]
+		ifFalse: [g := nil. s := nil. d := nil].
+	aKind == #getter ifTrue: [g := anAccessor].
+	aKind == #setter ifTrue: [s := anAccessor].
+	aKind == #deleter ifTrue: [d := anAccessor].
+	^ self ___classHolderAttrStore___: aName put: (PropertyDescriptor
+		__new__: (g == nil ifTrue: [None] ifFalse: [g])
+		_: (s == nil ifTrue: [None] ifFalse: [s])
+		_: (d == nil ifTrue: [None] ifFalse: [d]))
 
 ]
 

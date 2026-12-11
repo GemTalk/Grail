@@ -797,9 +797,16 @@ AssignAst >> classBodyAttributePairs [
 	"Tuple-target class-body assignment: ``__add__, __radd__ =
 	_operator_fallbacks(_add, operator.add)'' (vendored fractions.py builds
 	every binary operator this way).  Each leaf name becomes a class attribute
-	whose value is a synthetic ``<value>[i]'' subscript.  The RHS
-	re-evaluates once per leaf -- acceptable for the factory-call idiom
-	(each call returns an equivalent fresh tuple).
+	whose value is a synthetic ``<value>[i]'' subscript.  The PAIRS give each
+	name its accessor and its store position; they are not how the value is
+	computed.  The class build emits the statement itself, at its position,
+	as a runtime statement (ClassDefAst >> ___isClassBodyRuntimeStatement___:):
+	it evaluates the value ONCE and unpacks it as an iterable, with CPython's
+	length check, and each name goes through the definitional store, which
+	finds the accessor these pairs made.  Emitting the pairs' values instead
+	evaluated the RHS once per name, indexed rather than iterated it -- an
+	iterator or a generator raised TypeError -- and never checked the length
+	(#2365).
 
 	RECURSIVE, because the target may NEST: ``(func, c), = [(1, 2)]'' is a
 	one-element tuple whose element is itself a tuple, so a flat
@@ -811,10 +818,7 @@ AssignAst >> classBodyAttributePairs [
 	takes two subscripts.  ___unpacksToNamesOnly___: keeps the shapes this
 	cannot express -- a star target, an attribute or subscript leaf -- on the
 	old path of declaring nothing, rather than binding them wrongly."
-	((targets size = 1)
-		and: [((targets first isKindOf: TupleAst)
-			or: [targets first isKindOf: ListAst])
-		and: [self ___unpacksToNamesOnly___: targets first]]) ifTrue: [
+	self isPlainNameUnpack ifTrue: [
 		self ___addClassBodyPairsFor___: targets first
 			value: value
 			path: #()
@@ -832,6 +836,19 @@ AssignAst >> isClassBodyRuntimeStoreTarget: aNameAst [
 
 	(aNameAst isKindOf: NameAst) ifFalse: [^ false].
 	^ self ___isClassBodyRuntimeStoreOf___: aNameAst id
+
+]
+
+{ #category : 'Grail-Class Body' }
+AssignAst >> isPlainNameUnpack [
+	"Is this ``a, b = v'' -- one target, a tuple or list whose every leaf (at
+	any depth) is a bare name?  The shape classBodyAttributePairs gives one
+	accessor pair per name for; no starred, attribute or subscript leaf
+	(___unpacksToNamesOnly___:)."
+
+	^ targets size = 1
+		and: [((targets first isKindOf: TupleAst) or: [targets first isKindOf: ListAst])
+		and: [self ___unpacksToNamesOnly___: targets first]]
 
 ]
 

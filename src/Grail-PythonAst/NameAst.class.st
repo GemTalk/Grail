@@ -365,6 +365,31 @@ NameAst >> ___boundInNestedFunction___: aSymbol [
 
 ]
 
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___classBodySiblingDescriptorClass___ [
+	"For a class-body read of a sibling @staticmethod or @classmethod def: the
+	name of the descriptor class CPython's namespace holds it as,
+	'PyStaticMethod' or 'PyClassMethod' (FunctionDefAst >>
+	___classBodyValueWrapper___, the parser's re-classing), else nil.  The
+	def compiled under this name -- the last of the body's defs that has it.
+
+	Not the IMPLICIT ones ___classBodyValueWrapper___ also names: CPython's
+	type.__new__ wraps a plain ``__new__'' or ``__init_subclass__'' after the
+	body has run, so the body itself reads the plain function."
+
+	| cls found |
+	cls := self ___classBodyScope___.
+	cls isNil ifTrue: [^ nil].
+	found := nil.
+	cls ___allFunctionDefs___ do: [:d |
+		d ___mangledName___ asString = self ___mangledId___ asString ifTrue: [found := d]].
+	found isNil ifTrue: [^ nil].
+	((found isKindOf: StaticFunctionDefAst) or: [found isKindOf: ClassFunctionDefAst])
+		ifFalse: [^ nil].
+	^ found ___classBodyValueWrapper___
+
+]
+
 { #category : 'other' }
 NameAst >> ___classScopeHidesReceiver___: aSymbol [
 	"True when this name, read or stored where it is, cannot be the receiver
@@ -737,6 +762,11 @@ NameAst >> ___emitClassBodyValueWith___: e [
 			and: [CallAst classBodyBoundNames isNil
 				or: [CallAst classBodyBoundNames includes: mangled asSymbol]]]))
 			ifTrue: [
+				"The staticmethod object, as CPython's namespace holds it
+				(#2364); the def's own class-side method when no def of the
+				body is found for it."
+				self ___classBodySiblingDescriptorClass___ ifNotNil: [:w |
+					^ self ___emitSiblingFunctionWith___: e].
 				^ e paren: [
 					e send: #'receiver:selector:' env: nil to: [e var: 'BoundMethod']
 						with: {[e var: clsVar]. [e plainSymbol: mangled]}]].
@@ -1370,12 +1400,22 @@ NameAst >> ___emitOrdinaryReadOn___: aStream [
 { #category : 'Grail-codegen helpers' }
 NameAst >> ___emitSiblingFunctionWith___: e [
 	"___printSiblingFunctionOn___:, through a ClassBuildEmitter: a class-body
-	read of a sibling def answers THE FUNCTION."
+	read of a sibling def answers THE FUNCTION -- or, for a @staticmethod or
+	@classmethod def, the staticmethod / classmethod object the namespace
+	holds for it (object class >> ___classBodySiblingDescriptor___:wrapper:,
+	#2364)."
 
-	^ e paren: [
-		e send: #'___classBodySiblingValue___:' env: 1
-			to: [e var: CallAst ___classBeingCompiledVar___]
-			with: {[e symbol: self ___mangledId___]}]
+	^ self ___classBodySiblingDescriptorClass___
+		ifNil: [
+			e paren: [
+				e send: #'___classBodySiblingValue___:' env: 1
+					to: [e var: CallAst ___classBeingCompiledVar___]
+					with: {[e symbol: self ___mangledId___]}]]
+		ifNotNil: [:wrapper |
+			e paren: [
+				e send: #'___classBodySiblingDescriptor___:wrapper:' env: 1
+					to: [e var: CallAst ___classBeingCompiledVar___]
+					with: {[e symbol: self ___mangledId___]. [e var: wrapper]}]]
 
 ]
 
@@ -1890,6 +1930,10 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				^self].
 			(boundBefore and: [CallAst classStaticFunctionNames notNil
 				and: [CallAst classStaticFunctionNames includes: self ___mangledId___ asSymbol]]) ifTrue: [
+				"The staticmethod object (#2364), as ___emitClassBodyValueWith___."
+				self ___classBodySiblingDescriptorClass___ ifNotNil: [:w |
+					self ___printSiblingFunctionOn___: aStream.
+					^ self].
 				aStream
 					nextPutAll: '(BoundMethod receiver: ';
 					nextPutAll: CallAst ___classBeingCompiledVar___;
@@ -1992,6 +2036,11 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				and: [CallAst classBodyBoundNames isNil
 					or: [CallAst classBodyBoundNames includes: self ___mangledId___ asSymbol]]]]])
 				ifTrue: [
+					"The staticmethod object CPython's namespace holds (#2364), as
+					___emitClassBodyValueWith___ reads it."
+					self ___classBodySiblingDescriptorClass___ ifNotNil: [:w |
+						self ___printSiblingFunctionOn___: aStream.
+						^ self].
 					aStream
 						nextPutAll: '(BoundMethod receiver: ';
 						nextPutAll: CallAst ___classBeingCompiledVar___;

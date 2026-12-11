@@ -560,9 +560,13 @@ ClassDefAst >> ___classBodyConditionalNames___ [
 	collect := [:suite |
 		(suite notNil and: [suite body notNil]) ifTrue: [
 			suite body do: [:stmt | collectStmt value: stmt]]].
+	"A top-level plain unpack is a runtime statement (#2365) but binds its
+	names UNCONDITIONALLY, behind the accessors its pairs make, as ``x = v''
+	does."
 	body body do: [:stmt |
 		((stmt isKindOf: IfAst)
-			or: [self ___isClassBodyRuntimeStatement___: stmt]) ifTrue: [
+			or: [(self ___isClassBodyRuntimeStatement___: stmt)
+				and: [((stmt isKindOf: AssignAst) and: [stmt isPlainNameUnpack]) not]]) ifTrue: [
 			collectStmt value: stmt]].
 	"A WALRUS in the class body binds a class attribute too -- PEP 572 puts the
 	binding in the scope containing the comprehension-free expression, and for
@@ -612,46 +616,14 @@ ClassDefAst >> ___classBodyDeclaredNamesIn___: aNode unbindingOnly: unbindingOnl
 	a ``def'' or ``class'' of a declared name is not one of these statements
 	(it compiles to a method or a nested class, not a store)."
 
-	| declared found walk note |
-	found := IdentitySet new.
-	body isNil ifTrue: [^ found].
+	| declared |
+	body isNil ifTrue: [^ IdentitySet new].
 	declared := IdentitySet new.
 	(body globalNames ifNil: [#()]) do: [:n | declared add: n asSymbol].
 	(body nonlocalNames ifNil: [#()]) do: [:n | declared add: n asSymbol].
-	declared isEmpty ifTrue: [^ found].
-	note := [:n | (declared includes: n asSymbol) ifTrue: [found add: n asSymbol]].
-	walk := nil.
-	walk := [:node |
-		(node isKindOf: NameAst)
-			ifTrue: [
-				((node ctx isKindOf: DelAst)
-					or: [unbindingOnly not and: [node ctx isKindOf: StoreAst]])
-						ifTrue: [note value: node id]]
-			ifFalse: [
-				(node isKindOf: ExceptHandlerAst) ifTrue: [
-					node name ifNotNil: [:n | note value: n]].
-				unbindingOnly ifFalse: [
-					((node isKindOf: ImportAst) or: [node isKindOf: ImportFromAst]) ifTrue: [
-						node ___boundTargetNames___ do: [:n | note value: n]].
-					(node isKindOf: MatchAst) ifTrue: [
-						node ___capturedIds___ do: [:n | note value: n]]].
-				((node isKindOf: FunctionDefAst) or: [(node isKindOf: LambdaAst)
-					or: [(node isKindOf: ClassDefAst) or: [(node isKindOf: ListCompAst)
-					or: [(node isKindOf: SetCompAst) or: [(node isKindOf: DictCompAst)
-					or: [node isKindOf: GeneratorExpAst]]]]]]) ifFalse: [
-						2 to: node class instSize do: [:i |
-							| v |
-							v := node instVarAt: i.
-							(v isKindOf: AbstractNode)
-								ifTrue: [walk value: v]
-								ifFalse: [
-									((v isKindOf: SequenceableCollection)
-										and: [(v isKindOf: CharacterCollection) not]) ifTrue: [
-											v do: [:each |
-												(each isKindOf: AbstractNode)
-													ifTrue: [walk value: each]]]]]]]].
-	walk value: aNode.
-	^ found
+	declared isEmpty ifTrue: [^ IdentitySet new].
+	^ (self ___classBodyNamesIn___: aNode unbindingOnly: unbindingOnly)
+		select: [:n | declared includes: n]
 
 ]
 
@@ -941,6 +913,73 @@ ClassDefAst >> ___classBodyName___: aSymbol isReboundAfter: aPosition [
 				and: [(stmt value isKindOf: NameAst) and: [stmt value id asSymbol == aSymbol]]) not]])
 			ifTrue: [rebound := true]].
 	^ rebound
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyNamesIn___: aNode unbindingOnly: unbindingOnly [
+	"The names aNode binds or deletes in the class body's own scope, at any
+	depth, as Symbols (as written, unmangled).  With unbindingOnly, only the
+	ones it UNBINDS: a ``del'' and an ``except ... as'' name, which PEP 3110
+	deletes when the handler ends.
+
+	Every binder counts: an assignment or unpack target, an augmented one, a
+	``for'' target, a ``with ... as'' or walrus name (Store-context NameAsts),
+	a ``del'' (Del-context), an ``except ... as'' name, an import, a match
+	capture.  A nested def, lambda, class or comprehension is a scope of its
+	own and is not entered; nor is aNode itself when it is one, so a ``def''
+	or ``class'' statement answers none (its own name is the caller's to
+	add).  ___classBodyDeclaredNamesIn___:unbindingOnly: is this, narrowed to
+	the names the body declared ``global'' or ``nonlocal''."
+
+	| found walk |
+	found := IdentitySet new.
+	walk := nil.
+	walk := [:node |
+		(node isKindOf: NameAst)
+			ifTrue: [
+				((node ctx isKindOf: DelAst)
+					or: [unbindingOnly not and: [node ctx isKindOf: StoreAst]])
+						ifTrue: [found add: node id asSymbol]]
+			ifFalse: [
+				(node isKindOf: ExceptHandlerAst) ifTrue: [
+					node name ifNotNil: [:n | found add: n asSymbol]].
+				unbindingOnly ifFalse: [
+					((node isKindOf: ImportAst) or: [node isKindOf: ImportFromAst]) ifTrue: [
+						node ___boundTargetNames___ do: [:n | found add: n asSymbol]].
+					(node isKindOf: MatchAst) ifTrue: [
+						node ___capturedIds___ do: [:n | found add: n asSymbol]]].
+				((node isKindOf: FunctionDefAst) or: [(node isKindOf: LambdaAst)
+					or: [(node isKindOf: ClassDefAst) or: [(node isKindOf: ListCompAst)
+					or: [(node isKindOf: SetCompAst) or: [(node isKindOf: DictCompAst)
+					or: [node isKindOf: GeneratorExpAst]]]]]]) ifFalse: [
+						2 to: node class instSize do: [:i |
+							| v |
+							v := node instVarAt: i.
+							(v isKindOf: AbstractNode)
+								ifTrue: [walk value: v]
+								ifFalse: [
+									((v isKindOf: SequenceableCollection)
+										and: [(v isKindOf: CharacterCollection) not]) ifTrue: [
+											v do: [:each |
+												(each isKindOf: AbstractNode)
+													ifTrue: [walk value: each]]]]]]]].
+	walk value: aNode.
+	^ found
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyNamesRebindBy___: stmt [
+	"The names the top-level class-body statement stmt binds, as written: a
+	def's or a nested class's own name, and every name a store anywhere in it
+	binds or deletes (___classBodyNamesIn___:unbindingOnly:).  What
+	___methodAttributeAssigns___ asks to tell when a def's name stops naming
+	the def."
+
+	((stmt isKindOf: FunctionDefAst) or: [(stmt isKindOf: AsyncFunctionDefAst)
+		or: [stmt isKindOf: ClassDefAst]]) ifTrue: [^ Array with: stmt name asSymbol].
+	^ self ___classBodyNamesIn___: stmt unbindingOnly: false
 
 ]
 
@@ -1453,9 +1492,10 @@ ClassDefAst >> ___defsDecoratedAtTheirPosition___ [
 	``getT = T.fget'' after ``@property def T'' (numpy's matrixlib), ``btag =
 	b.tag'' after ``@tagging def b'', and a decorator's side effects ran after
 	every statement below it (#1580).  What stays in that pass: a decorator that
-	only MARKS a property accessor, a decorated property's accessors (one
-	property object, built once all of them exist), and a def a later
-	statement rebinds (___isRebindLaterInBody___:)."
+	only MARKS a property accessor and a def a later statement rebinds
+	(___isRebindLaterInBody___:).  A decorated property's accessors are applied
+	at their defs as well, by their own emit, since they build one property
+	object between them (___printDecoratedPropertyStep___:on:siblingNames:)."
 
 	| result decoratedProps |
 	result := IdentitySet new.
@@ -3847,10 +3887,9 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 				ifFalse: [(aStmt isKindOf: AssignAst)
 					ifTrue: ['irHelper:assignTarget:' , reason]
 					ifFalse: ['irHelper:controlFlow:' , reason]]) asSymbol].
-	"A plain unpack, ``a, b = v'' (plan P3.7): its attribute pairs are the
-	synthetic ``v[i]'' subscripts AssignAst >> classBodyAttributePairs makes,
-	class-body values like any other.  Every other assignment is a runtime
-	statement, above."
+	"A name assignment, ``a = v'' or ``a = b = v'': its value is a class-body
+	value like any other.  Every other assignment is a runtime statement,
+	above -- a plain unpack too, since #2365."
 	(aStmt isKindOf: AssignAst) ifTrue: [
 		reason := self ___irClassBodyValueReason___: aStmt value bound: boundNames.
 		^ reason isNil ifTrue: [nil] ifFalse: [('irHelper:assign:' , reason) asSymbol]].
@@ -4727,7 +4766,7 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 		^ (aStatement target isKindOf: NameAst) not
 			or: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
 	"An ASSIGNMENT the structural compile has no attribute pair for: any
-	target that is not a name or a plain unpack of names -- ``ns.a = 1'',
+	target that is not a name -- ``ns.a = 1'',
 	``d['k'] = 1'', ``a = d['k'] = 1'', ``x, *y = v'', ``u, ns.b = v''.  It
 	binds no class attribute the pairs can express, so the compile had
 	nothing to emit for it and dropped the statement whole, silently: the
@@ -4740,9 +4779,19 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 	earlier is one of these too; the walk stores it on the method
 	(emitMethodAttributeAssign:on:) rather than through its own emitter.  A
 	target the body declared ``nonlocal'' is excluded, as for the augmented
-	store above."
+	store above.
+
+	A PLAIN UNPACK of names -- ``a, b = v'' -- is one too, though it has
+	attribute pairs (AssignAst >> isPlainNameUnpack).  Its pairs give each name
+	an accessor; the statement is what computes the values.  Emitted through
+	the pairs, as ``v[0]'', ``v[1]'', it evaluated v once per name, indexed it
+	rather than iterating it -- an iterator or a generator raised TypeError --
+	and never checked its length (#2365).  Emitted verbatim it unpacks v once,
+	as CPython does, and each name goes through the definitional store, which
+	finds the accessor (___classBodyDefinitionalStore___:put:).  The walk then
+	emits no value for its pairs (___isClassBodyRuntimeUnpackAt___:)."
 	(aStatement isKindOf: AssignAst) ifTrue: [
-		^ aStatement classBodyAttributePairs isEmpty
+		^ (aStatement classBodyAttributePairs isEmpty or: [aStatement isPlainNameUnpack])
 			and: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
 	"A bare EXPRESSION statement joins them for the same reason.  CPython
 	executes one at class-definition time -- it is how a class body calls
@@ -4781,6 +4830,22 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 		or: [(aStatement isKindOf: AssertAst)
 		or: [(aStatement isKindOf: MatchAst)
 		or: [aStatement isKindOf: TypeAliasAst]]]]]]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isClassBodyRuntimeUnpackAt___: aPosition [
+	"Is the top-level statement at aPosition of the body a plain unpack of
+	names that the flush emits as a runtime statement (#2365)?  Its attribute
+	pairs then emit no value of their own: the statement stores every name."
+
+	| stmt |
+	(aPosition isKindOf: Integer) ifFalse: [^ false].
+	(aPosition between: 1 and: body body size) ifFalse: [^ false].
+	stmt := body body at: aPosition.
+	^ (stmt isKindOf: AssignAst)
+		and: [stmt isPlainNameUnpack
+		and: [self ___isClassBodyRuntimeStatement___: stmt]]
 
 ]
 
@@ -4994,13 +5059,21 @@ ClassDefAst >> ___methodAttributeAssigns___ [
 	"The class-body statements ``f.attr = value'' whose ``f'' is a plain
 	(undecorated, non-overload) instance DEF defined EARLIER in the body -- an
 	attribute of that function.  The source-order flush emits each at its own
-	place (emitMethodAttributeAssign:on:)."
+	place (emitMethodAttributeAssign:on:).
+
+	Only while ``f'' still NAMES that def.  A later statement that binds it
+	again -- ``f = staticmethod(f)'', ``f = wrap(f)'', a ``for f in ...'' --
+	leaves the class holding something else, and ``f.attr = value'' after it
+	marks THAT, as any other runtime statement's store does.  Taken for the
+	def's, it stored on the compiled method's UnboundMethod, which the class no
+	longer holds, so the mark was lost (#2364)."
 
 	| seen result |
 	result := OrderedCollection new.
 	body isNil ifTrue: [^ result].
 	seen := IdentitySet new.
 	body body do: [:st |
+		(self ___classBodyNamesRebindBy___: st) do: [:nm | seen remove: nm ifAbsent: []].
 		((st isKindOf: InstanceFunctionDefAst)
 				and: [st applicableMethodDecorators isEmpty and: [st isOverloadStub not]])
 			ifTrue: [seen add: st name asSymbol].
@@ -5067,52 +5140,43 @@ ClassDefAst >> ___nonlocalTargetIsAssignableHere___: aSymbol [
 ]
 
 { #category : 'Grail-code generation' }
-ClassDefAst >> ___printDecoratedProperty___: aName on: e siblingNames: siblingNames [
-	"Store ``property(fget, fset, fdel)'' for the decorated property aName in
-	the class holder, each accessor its def's decorator chain over the
-	method it compiled to -- the getter under the plain name, the setter and
-	deleter under their private ones.  An absent accessor is None.
+ClassDefAst >> ___printDecoratedPropertyStep___: aDef on: e siblingNames: siblingNames [
+	"At aDef, one accessor of a DECORATED property (___decoratedPropertyNames___):
+	store in the class holder the property so far with aDef's accessor in it
+	-- the getter under the plain name, the setter and deleter under their
+	private ones -- each its def's decorator chain over the method it compiled
+	to (object class >> ___grailDecoratedPropertyStep___:kind:accessor:).
+
+	At the def, because that is where CPython runs a def's decorators: in
+	source order with every other def's, before the statements below it and
+	before a nested class after it is built.  The property was built once,
+	after the body, from all its accessors, so their decorators ran after
+	every other method decorator of the body (#2330).  The object the class
+	ends up holding is the same: ``property(fget, fset, fdel)'' over the
+	decorated accessors, None for an absent one.
 
 	A decorator that raises propagates out of the class statement, as in
 	CPython.  It used to be applied inside ``on: AbstractException do:'',
 	whose handler stored the property over the UNDECORATED accessors instead
 	(issue #1369)."
 
-	| byKind |
-	byKind := Dictionary new.
-	self ___allFunctionDefs___ do: [:def |
-		def name asSymbol == aName ifTrue: [
-			byKind at: def ___propertyAccessorKind___ put: def]].
-	e statement: [
-		self ___printPropertyStore___: aName accessors: byKind
-			on: e siblingNames: siblingNames]
-
-]
-
-{ #category : 'Grail-code generation' }
-ClassDefAst >> ___printPropertyStore___: aName accessors: byKind on: e siblingNames: siblingNames [
-	"The holder store ___printDecoratedProperty___:on:siblingNames: emits, with
-	each accessor's decorator chain."
-
-	| className |
+	| className kind |
 	className := self ___stVarName___.
-	e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: className] with: {
-		[e symbol: aName].
-		[e paren: [
-			e send: #'__new__:_:_:' env: 1 to: [e var: 'PropertyDescriptor'] with:
-				(#(#getter #setter #deleter) collect: [:kind | [
-					| def |
-					def := byKind at: kind ifAbsent: [nil].
-					def isNil
-						ifTrue: [e var: 'None']
-						ifFalse: [
-							def
-								printPropertyAccessorOn: e
-								className: className
-								siblingNames: siblingNames
-								baseName: (kind == #getter
-									ifTrue: [def name asString]
-									ifFalse: [self ___redirectedAccessorNameFor___: def])]]])]]}
+	kind := aDef ___propertyAccessorKind___.
+	e statement: [
+		e send: #'___grailDecoratedPropertyStep___:kind:accessor:' env: 1
+			to: [e var: className]
+			with: {
+				[e symbol: aDef name asString].
+				[e symbol: kind asString].
+				[e paren: [
+					aDef
+						printPropertyAccessorOn: e
+						className: className
+						siblingNames: siblingNames
+						baseName: (kind == #getter
+							ifTrue: [aDef name asString]
+							ifFalse: [self ___redirectedAccessorNameFor___: aDef])]]}]
 
 ]
 
@@ -5735,9 +5799,9 @@ ClassDefAst >> emitClassBodyIfBranch: aSuite on: e [
 		assigned two lines up.  Emitted verbatim under the class-body runtime
 		class, exactly as a for / while / try / with in the same branch is, so
 		it reaches AssignAst's own unpacking emit and each name is stored where
-		NameAst reads it from.  Most of them are runtime statements, emitted
-		above; what is left here is the plain unpack of names, which at the top
-		of the body has attribute pairs instead."
+		NameAst reads it from.  Nearly all of them are runtime statements,
+		emitted above -- the plain unpack of names too, since #2365; what is
+		left here is one whose target the body declared ``nonlocal''."
 		((stmt isKindOf: AssignAst)
 			and: [(stmt targets allSatisfy: [:t | t isKindOf: NameAst]) not
 			and: [(self ___isClassBodyRuntimeStatement___: stmt) not]]) ifTrue: [
@@ -7161,7 +7225,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  methodSources fixedArityForwarderSources classMethodSources staticMethodSources
 	  initMethod initSelector classAttrs allClassInstVars staticFuncNames savedStaticFuncNames savedIsModuleScope savedDynamicLocals decoratorScope propertyFuncNames savedPropertyFuncNames
 	  savedClass savedFuncNames savedVarargsFuncNames
-	  savedSelfParam savedClassAttrNames settersByName decoratedProps
+	  savedSelfParam savedClassAttrNames settersByName decoratedProps descriptorDefNames
 	  slotNamesOrdered slotNameSet mangledSlotNames savedBackingInstVars
 	  inferredSlotNames inferredSlotNameSet savedInferredSlotNames allMangledSlotNames
 	  slotPropertyNames accessorInferredNames accessorPairsWanted renamedPairsOrdered declaresTransient
@@ -8870,7 +8934,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		(``empty_values = list(validators.EMPTY_VALUES)'' before
 		``def validators'' — django's Field)."
 		| firstBinding storePositions storesSeen pendingStmts flushPendingBefore defaultsEmitted
-		  pendingDefaults flushDefaultsBefore methodAttributeAssigns |
+		  pendingDefaults flushDefaultsBefore methodAttributeAssigns decoratedPropNames |
 		firstBinding := IdentityKeyValueDictionary new.
 		defaultsEmitted := IdentitySet new.
 		storePositions := IdentityKeyValueDictionary new.
@@ -8932,6 +8996,9 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		"Defs whose decorators run AT THE DEF, below -- see
 		___defsDecoratedAtTheirPosition___."
 		earlyDecorated := self ___defsDecoratedAtTheirPosition___.
+		"A DECORATED property's accessors, each at its def too -- see
+		___printDecoratedPropertyStep___:on:siblingNames:."
+		decoratedPropNames := self ___decoratedPropertyNames___.
 		"PARAMETER DEFAULTS, AT THE DEF -- where CPython evaluates them, once.  A
 		class body that CALLS its own helper needs them stored by then: pygments'
 		``def _make_begin_state(compound, _core_token=_core_token, ...)'' followed
@@ -9038,7 +9105,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 												decorators: stmt applicableMethodDecorators
 												className: self ___stVarName___
 												siblingNames: (self ___decoratorScopeFor___: stmt
-													base: (self ___classBodyDecoratorScopeWith___: classAttrs))]]
+													base: (self ___classBodyDecoratorScopeWith___: classAttrs))].
+										((stmt isKindOf: FunctionDefAst)
+											and: [decoratedPropNames includes: stmt name asSymbol]) ifTrue: [
+												e newline.
+												self ___printDecoratedPropertyStep___: stmt on: e
+													siblingNames: (self ___decoratorScopeFor___: stmt
+														base: (self ___classBodyDecoratorScopeWith___: classAttrs))]]
 									ifFalse: [((stmt isKindOf: IfAst)
 											and: [(self ___isClassBodyDeclaredNameStatement___: stmt) not])
 										ifTrue: [self emitClassBodyIf: stmt on: e]
@@ -9060,8 +9133,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			pairPos ifNotNil: [:attrPos | flushPendingBefore value: attrPos].
 			"pair value is nil for bare annotations (``x: int'' with no
 			assignment) — skip the init emit; the slot stays nil until
-			some later assignment fills it."
-			pair value ifNotNil: [
+			some later assignment fills it.  A plain unpack's pairs carry
+			no value either: the statement itself runs, from the flush, and
+			stores every name (#2365)."
+			(pair value notNil and: [(self ___isClassBodyRuntimeUnpackAt___: pairPos) not]) ifTrue: [
 				(emittedChainValues includesKey: pair value)
 					ifTrue: [
 						"A later target of a class-body chained assignment
@@ -9723,9 +9798,9 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						className: self ___stVarName___
 						siblingNames: (self ___decoratorScopeFor___: def base: decoratorScope)]]].
 	"A DECORATED property's accessors are not rebound one by one: together
-	they are ONE property object -- see ___decoratedPropertyNames___."
-	decoratedProps do: [:n |
-		self ___printDecoratedProperty___: n on: e siblingNames: decoratorScope].
+	they are ONE property object -- see ___decoratedPropertyNames___.  It is
+	built at each accessor's def, in the body's flush above
+	(___printDecoratedPropertyStep___:on:siblingNames:, #2330)."
 
 	"``b = a'' where ``a'' is a sibling DEF must see the DECORATED def.  CPython
 	guarantees it by applying a decorator at the def statement, so by the time
@@ -9749,11 +9824,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	store, and a plain ``Cls name'' send looks for a compiled metaclass method
 	that is not there."
 	readInOrder := self ___classBodyAliasesReadInOrder___.
+	"...but not an alias of a @staticmethod or @classmethod def.  Its value
+	was read AT the alias as the descriptor object the namespace holds
+	(object class >> ___classBodySiblingDescriptor___:wrapper:), already
+	decorated -- such a def's decorators run at the def -- and the re-point's
+	class read would replace that object with what its __get__ answers, the
+	bare function or a bound method (#2364)."
+	descriptorDefNames := IdentitySet new.
+	(self staticMethodDefs , self classMethodDefs) do: [:d |
+		descriptorDefNames add: d name asSymbol].
 	classAttrs do: [:pair |
 		(pair value notNil
 			and: [(pair value isKindOf: NameAst)
 			and: [(siblings includes: pair value id asSymbol)
-			and: [(readInOrder includes: pair key asSymbol) not]]]) ifTrue: [
+			and: [(descriptorDefNames includes: pair value id asSymbol) not
+			and: [(readInOrder includes: pair key asSymbol) not]]]]) ifTrue: [
 				"Marked store helper rather than a bare setter send -- see the
 				attribute-value emit above and ___grailClassAttrSetterDiverts___."
 				self ___emitClassAttrStore___: pair key with: [e paren: [
