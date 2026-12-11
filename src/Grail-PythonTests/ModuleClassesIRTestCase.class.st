@@ -213,12 +213,14 @@ ModuleClassesIRTestCase >> testClassCellOnTheTextArm [
 	calls the method before the name is bound), and so does the receiver
 	check, which that read cannot make, and ``repoint_by_hand'''s copy of a
 	class, which reads the new class by name before its cell is re-pointed.
-	The rest agree."
+	The rest agree -- ``class_body'' too since #2375: a zero-argument super()
+	whose frame is the class body raises ``no arguments'' before it reads the
+	class at all."
 
 	| mod |
 	mod := self ___loadCellIR: false.
 	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''class_body'', ''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''mixin'', ''rebound_later'', ''receiver_check'', ''repoint_by_hand'', ''same_name'', ''second_same_name'']'
+		equals: '[''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''mixin'', ''rebound_later'', ''receiver_check'', ''repoint_by_hand'', ''same_name'', ''second_same_name'']'
 
 ]
 
