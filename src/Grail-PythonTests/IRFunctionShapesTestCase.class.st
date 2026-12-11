@@ -110,13 +110,14 @@ IRFunctionShapesTestCase >> ___moduleNames___ [
 IRFunctionShapesTestCase >> ___refusalsIn___: counts [
 	"Every census row that is a REFUSAL: anything but a compiled def, an
 	eligible class method, and the bookkeeping rows (nested defs counted,
-	class methods seen, and the prefixed what-is-still-text rows)."
+	class methods seen, the prefixed what-is-still-text rows, and how each
+	class-method install resolved at run time, ``ii:'')."
 
 	| allowed |
 	allowed := #(#compiled #'cm:eligible' #nestedDef #classMethod).
 	^ (counts keys select: [:k |
 		(allowed includes: k) not
-			and: [(#('ms:' 'msi:' 'msr:' 'cs:' 'th:' 'in:' 'lit:' 'by:' 'tx:' 'cp:' 'cpb:' 'cpms:' 'mh:' 'mc:')
+			and: [(#('ms:' 'msi:' 'msr:' 'cs:' 'th:' 'in:' 'lit:' 'by:' 'tx:' 'cp:' 'cpb:' 'cpms:' 'mh:' 'mc:' 'ii:')
 				anySatisfy: [:p | k asString beginsWith: p]) not]])
 		asSortedCollection asArray
 

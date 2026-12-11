@@ -194,12 +194,13 @@ ModuleClassesIRTestCase >> testClassCellAgreesWithCPythonThroughIR [
 	importlib ___irStrictForce___: true.
 	mod := self ___loadCellIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
-	"The fixture's KNOWN: the second class a loop builds from one statement,
-	and a re-pointed class's OLD class, which keeps its own cell -- so a
-	slots=True dataclass's staticmethod, which runs on the old class, reads
-	it too."
+	"The fixture's KNOWN: a re-pointed class's OLD class, which keeps its own
+	cell -- so a slots=True dataclass's staticmethod, which runs on the old
+	class, reads it too.  ``in_loop'' agrees since P4.6a: the second run of a
+	class statement finds its def ids in the session id cache and builds
+	through IR, with the class cell, where it compiled the text literal."
 	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''dataclass_slots_static'', ''in_loop'', ''repoint_old_class'']'.
+		equals: '[''dataclass_slots_static'', ''repoint_old_class'']'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
