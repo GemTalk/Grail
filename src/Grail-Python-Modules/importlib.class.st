@@ -4604,8 +4604,18 @@ importlib class >> ___grailRefuseVanishedClasses___: aModuleName [
 	registry that is not in play at all, and refusing there would fail an
 	import over a question this method cannot answer."
 
-	| prefix minted reg vanished names |
+	| prefix minted reg vanished names state |
 	(self ___vanishedAllowed___: aModuleName) ifTrue: [^ self].
+	"An UNCHANGED source cannot have stopped defining a class.  A run whose
+	source hashed equal to the committed one (state #match: an app __main__
+	re-run) binds a class its probe finds without minting it, and does not run
+	a class statement in a branch it does not take this time; either way the
+	class is still in the source.  Measured (P4.6b): a re-run that reused every
+	class but one built afresh -- its module-level ``if'' newly taken --
+	refused every reused class as vanished."
+	state := SessionTemps current at: #'GrailModuleHashState' otherwise: nil.
+	(state notNil and: [(state at: aModuleName asString asSymbol otherwise: nil) == #'match'])
+		ifTrue: [^ self].
 	minted := self ___mintedThisLoad___: aModuleName.
 	minted isEmpty ifTrue: [^ self].
 	prefix := aModuleName asString , '.'.
