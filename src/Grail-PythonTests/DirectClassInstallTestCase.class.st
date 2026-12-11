@@ -19,7 +19,8 @@ Class {
 	#name : 'DirectClassInstallTestCase',
 	#superclass : 'PythonTestCase',
 	#instVars : [
-		'registrySnapshot'
+		'registrySnapshot',
+		'savedTotals'
 	],
 	#category : 'Grail-SUnit'
 }
@@ -148,7 +149,23 @@ DirectClassInstallTestCase >> ___sourcesIn___: aHelper [
 ]
 
 { #category : 'Grail-Setup' }
+DirectClassInstallTestCase >> setUp [
+	"Two tests make a build fail on purpose, and run_tests.sh fails a strict
+	run whose shards report any fallback: keep the counts they add out of the
+	shard's session tallies (as IRStrictModeTestCase does)."
+
+	| temps |
+	super setUp.
+	temps := SessionTemps current.
+	savedTotals := {
+		temps at: #'___grailIRFallbackTotal___' otherwise: nil.
+		temps at: #'___grailIRInvariantTotal___' otherwise: nil }
+
+]
+
+{ #category : 'Grail-Setup' }
 DirectClassInstallTestCase >> tearDown [
+	| temps |
 	importlib ___irCodegenEnabledInvalidate___.
 	importlib ___irStrictForce___: nil.
 	importlib ___irFailInstallBuildsOf___: nil.
@@ -159,6 +176,11 @@ DirectClassInstallTestCase >> tearDown [
 	registrySnapshot ifNotNil: [:snap |
 		importlib ___canonicalRegistryRestore___: snap.
 		registrySnapshot := nil].
+	temps := SessionTemps current.
+	#(#'___grailIRFallbackTotal___' #'___grailIRInvariantTotal___') doWithIndex: [:k :i |
+		(savedTotals at: i)
+			ifNil: [temps removeKey: k ifAbsent: []]
+			ifNotNil: [:v | temps at: k put: v]].
 	super tearDown
 
 ]
