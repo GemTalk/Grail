@@ -545,6 +545,11 @@ timed "app-namespaces" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/r
 # __main__ in an app: persistent globals, a re-run that writes nothing,
 # __transient__, gemdb.root as the alias, abort (cut 3). Commits.
 timed "app-main" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runAppMainTest.gs < /dev/null || EXIT=$?
+# Class methods install directly, by def id, with no source literal (IR plan
+# P4.6b): an app's committed class statement run in a later session (a probe
+# miss) rebuilds its defs from the source by id; a reload and an
+# abort-and-reimport build from their own registrations. Commits.
+timed "direct-install" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDirectInstallTest.gs < /dev/null || EXIT=$?
 # A method of a class a script defined, called from another session, never
 # re-runs the script: builtins resolve, names only its body bound raise
 # NameError, and nothing is written or committed (#1662). Commits.
