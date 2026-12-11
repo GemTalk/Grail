@@ -79,6 +79,22 @@ Repository >> mark_for_collection [
 ]
 
 { #category : 'Grail-Repository Administration' }
+Repository >> modules_changes: aName _: appName [
+	"Python repository.modules_changes('models', 'shop') -- what importing a deployed module from its file now would change, definition by definition (importlib class >> ___grailModuleChanges___:app:); appName '' for the default namespace. gemdb.modules.changes() wraps it."
+
+	^ importlib @env0:___grailModuleChanges___: aName @env0:asString app: appName @env0:asString
+
+]
+
+{ #category : 'Grail-Repository Administration' }
+Repository >> modules_deployed [
+	"Python repository.modules_deployed() -- every module this user's namespaces hold, as Rowan recorded its load (importlib class >> ___grailDeployedModules___). gemdb.modules.deployed() wraps it."
+
+	^ importlib @env0:___grailDeployedModules___
+
+]
+
+{ #category : 'Grail-Repository Administration' }
 Repository >> modules_forget: aName [
 	"Python repository.modules_forget('models') -- un-deploy a module and its
 	submodules, once nothing is stored against their classes (importlib class

@@ -356,6 +356,8 @@ module >> ___deleteGlobal___: aSym [
 	(Python/bytecodes.c:1536-1553, 1683-1695)."
 
 	(self ___bindsGlobal___: aSym) ifFalse: [^ NameError @env0:___signalUndefined___: aSym].
+	self @env0:___globalStoreIsSessionLocal___ ifFalse: [
+		importlib @env0:___noteEditOf___: self global: aSym value: nil removed: true].
 	self @env0:removeDynamicInstVar: aSym.
 	"...and when the name is one of the module's own top-level defs, its METHOD
 	still answers it once the slot is empty, so the def would come back: for a
@@ -1236,6 +1238,8 @@ module >> ___pyAttrDelete___: aName [
 		self @env0:removeKey: sym.
 		removed := true].
 	((self @env0:dynamicInstVarAt: sym) @env0:== nil) ifFalse: [
+		self @env0:___globalStoreIsSessionLocal___ ifFalse: [
+			importlib @env0:___noteEditOf___: self global: sym value: nil removed: true].
 		self @env0:removeDynamicInstVar: sym.
 		removed := true].
 	"A THIRD HOME: a lazily-wrapped class METHOD.  Neither store holds it and

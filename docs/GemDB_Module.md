@@ -537,6 +537,47 @@ scans the repository like `gemdb.schema.drop_class`, so it refuses on a dirty
 session, refuses (`ValueError`) while instances of the module's classes exist,
 and commits itself.
 
+```python
+gemdb.modules.deployed()           # every deployed module, as it was built, and what changed since
+gemdb.modules.changes("models")    # what importing models.py now would change, definition by definition
+```
+
+Every build of a module from a file is recorded with Rowan, as the module's
+definitions in file order: its statements, functions, and classes with their
+methods (`GrailSourceModuleReader`; Rowan's `Rowan-SourceUnits`). A statement
+that assigns one name, such as `RATE = 3`, is named by it. That record is what
+both calls read.
+
+- **`deployed()`** lists every module in every namespace: `app`, `name`,
+  `path`, `fingerprint`, the `source` it was built from, `builtin`, and
+  whether it is `dirty`. `edits` lists what was changed *in the database*
+  since the build. A store that commits into a user module's globals is an
+  edit of the definition it replaces (`m.price = f`, `m.RATE = 5`) or an
+  addition (`m.NEW = 1`), told to Rowan again only when what it is told
+  changes (`importlib class >> ___noteEditOf___:global:value:removed:`). An
+  edit's `new` text is the `def`'s source when the new value is a function
+  that a notebook cell, a GemDB Shell line or an `exec()` of this session
+  defined (each doit's source is kept, weakly, for as long as the doit lives:
+  `ModuleAst class >> ___rememberDoitSource:for:`), and `None` for anything
+  else: data, a lambda, a function imported from elsewhere.
+  Deleting what the database added, or a rebinding of a def the file made,
+  takes the edit back. Not edits: the module's own body running, binding it
+  in a new session, a dunder, a name listed in `__persistent__` (changing
+  those is what they are for), and anything in a module that ships with
+  Grail, whose globals are session-local. Class attributes are session-local
+  too (D3 in Persistent_Modules_and_Classes.md), so patching a class records
+  nothing.
+- **`changes(name, app=None)`** reads the file the module was built from and
+  answers what importing it now would change: `kind` (`added`, `changed`,
+  `removed`), `name` (`price`, `Policy.renew`, `RATE`, `statement 3`), and the
+  `old` and `new` text. `[]` means the file is what was deployed.
+
+Building the module again, by an import that finds its file changed or by
+`importlib.reload`, records the new source and clears its edits. A Rowan older
+than the source registry (before Rowan `masterV4` `8bc7230dc`) records nothing,
+and `deployed()` raises `NotImplementedError`. A Rowan without per-definition
+edits (before `c11ed55ea`) marks the whole module `dirty` with no `edits`.
+
 ### `gemdb.use_namespace` — your globals are the database
 
 ```python

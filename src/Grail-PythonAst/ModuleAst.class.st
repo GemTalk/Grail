@@ -108,6 +108,21 @@ ModuleAst class >> ___doitScopeFor: aMethod [
 
 ]
 
+{ #category : 'Grail-evaluation' }
+ModuleAst class >> ___doitSourceFor: aMethod [
+	"The Python source of the doit aMethod belongs to, or nil -- see ___rememberDoitSource:for:. Answers for the doit's own method and for the HOME method of a block, as ___doitScopeFor: does, because what asks is usually a function the doit defined."
+
+	| sources home |
+	aMethod isNil ifTrue: [^ nil].
+	sources := SessionTemps current at: #GrailDoitSources ifAbsent: [nil].
+	sources isNil ifTrue: [^ nil].
+	(sources at: aMethod ifAbsent: [nil]) ifNotNil: [:s | ^ s].
+	home := [aMethod homeMethod] on: Error do: [:ex | ex return: nil].
+	(home isNil or: [home == aMethod]) ifTrue: [^ nil].
+	^ sources at: home ifAbsent: [nil]
+
+]
+
 { #category : 'Grail-parsing' }
 ModuleAst class >> ___firstDirectiveIn___: node naming: names [
 	"The first global or nonlocal statement under node, in source order, that
@@ -372,6 +387,22 @@ ModuleAst class >> ___rememberDoitScope: aSymbolList for: aMethod [
 			temps at: #GrailDoitFiles put: files].
 		files at: aMethod put: sp asString].
 	^ self
+
+]
+
+{ #category : 'Grail-evaluation' }
+ModuleAst class >> ___rememberDoitSource: aString for: aMethod [
+	"Record the Python source a compiled DOIT was compiled from, keyed by its method, so the text of a function it defined can be found again: when a notebook cell or a shell line rebinds a deployed module's function, Rowan is told what the function now is (importlib class >> ___definitionTextOf___:). The generated method's own sourceString is Smalltalk, not Python.
+
+	Weak, as the scope and filename beside it are (___rememberDoitScope:for:): an entry lasts exactly as long as its doit, and a doit lasts as long as a function it defined does. The string is the parser's own, so this holds no copy."
+
+	| sources |
+	(aMethod isNil or: [aString isNil]) ifTrue: [^ self].
+	sources := SessionTemps current at: #GrailDoitSources ifAbsent: [nil].
+	sources isNil ifTrue: [
+		sources := GrailMethodTable new.
+		SessionTemps current at: #GrailDoitSources put: sources].
+	sources at: aMethod put: aString
 
 ]
 
@@ -2192,6 +2223,7 @@ ModuleAst >> executeWithScope: aSymbolList as: aKind [
 	"REMEMBER WHICH SCOPE THIS DOIT RUNS IN, so a frame built from one of
 	its methods can answer f_globals.  See ___rememberDoitScope:for:."
 	ModuleAst ___rememberDoitScope: aSymbolList for: compiledMethod.
+	ModuleAst ___rememberDoitSource: self source for: compiledMethod.
 	result := compiledMethod _executeInContext: nil .
   " Add   on: AbstractException do:[:ex| self pause ]  here if you want to debug execute errors here "
 	^ result
