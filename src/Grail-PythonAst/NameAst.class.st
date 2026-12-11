@@ -365,6 +365,49 @@ NameAst >> ___boundInNestedFunction___: aSymbol [
 
 ]
 
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___classBodyBindsSpecialSpelling___ [
+	"Is this a read of ``super'' or ``__class__'' whose class body binds that
+	name itself -- an assignment, a def, a nested class, an import, a loop or
+	``with'' target, a walrus, anything the class-body read finds in the
+	class namespace (#2375)?
+
+	Both spellings have branches of their own, which answer the builtin
+	``super'' and the ENCLOSING class's ``__class__'' cell.  CPython has no such
+	branches: a class body reads every name with LOAD_NAME, so a binding the
+	body makes wins like any other, and before it runs the read goes to the
+	globals and builtins -- never to an enclosing function's cell, because a
+	name the body binds is a local of the body:
+
+	    class C:
+	        super = 1
+	        x = super + 1          # 2, not ``type + int''
+	        __class__ = 5
+	        y = __class__          # 5, not NameError
+
+	So such a read is an ordinary class-body value read
+	(___readsAsClassBodyValue___), and the spelling's own branch keeps every
+	read whose body does not bind the name.  The sets are the ones that read
+	consults, so the two cannot disagree about whether the binding exists.
+
+	A body that declares the name ``global'' reads the module's binding, which
+	that read's first branch writes: ``global __class__; __class__ = 7; x =
+	__class__'' is 7, not the enclosing class."
+
+	| sym |
+	sym := id asSymbol.
+	(sym == #'super' or: [sym == #'__class__']) ifFalse: [^ false].
+	(self ___classBodyScope___ ifNotNil: [:cls |
+		(cls body globalNames ifNil: [#()]) includes: sym]) == true ifTrue: [^ true].
+	{CallAst classAttrNames. CallAst classFunctionNames.
+		CallAst classStaticFunctionNames. CallAst classNestedClassNames.
+		CallAst classBodyConditionalNames} do: [:names |
+			(names notNil and: [names includes: sym]) ifTrue: [^ true]].
+	^ CallAst classMethodAliasTargets notNil
+		and: [CallAst classMethodAliasTargets includesKey: sym]
+
+]
+
 { #category : 'other' }
 NameAst >> ___classScopeHidesReceiver___: aSymbol [
 	"True when this name, read or stored where it is, cannot be the receiver
@@ -2595,6 +2638,34 @@ NameAst >> ___generatorIterOf___: aComprehensionAst [
 
 ]
 
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___inClassAnnotation___ [
+	"Is this read in the annotation of a class-body ``x: T = v'' -- an
+	expression PEP 649 evaluates in the class's ``__annotate__'' function,
+	lazily, after the class exists?  That function is a scope of the class, as
+	a method is, so its ``__class__'' is the class's own cell (``x: __class__''
+	answers ``{'x': C}''), where a class-body value's is the enclosing class's
+	(#2376).  Not under ``from __future__ import annotations'', which keeps
+	the annotation as a string; and not in a lambda or comprehension of it, or
+	any def, which are scopes of their own."
+
+	| child node |
+	CallAst futureAnnotations == true ifTrue: [^ false].
+	child := self.
+	node := parent.
+	[node notNil] whileTrue: [
+		((node isKindOf: AnnAssignAst) and: [child == node annotation])
+			ifTrue: [^ (node ___classBodyScope___ isKindOf: ClassDefAst)].
+		((node isKindOf: FunctionDefAst) or: [(node isKindOf: LambdaAst)
+			or: [(node isKindOf: ClassDefAst) or: [(node isKindOf: ListCompAst)
+			or: [(node isKindOf: SetCompAst) or: [(node isKindOf: DictCompAst)
+			or: [node isKindOf: GeneratorExpAst]]]]]]) ifTrue: [^ false].
+		child := node.
+		node := node parent].
+	^ false
+
+]
+
 { #category : 'other' }
 NameAst >> ___inFunctionScopeOfClassBody___ [
 	"Whether a lambda BODY or a generator-expression BODY lies between this
@@ -2709,6 +2780,26 @@ NameAst >> ___inNestedScopeWithinClassBody___ [
 		child := node.
 		node := node parent].
 	^ false
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___inValueDefHeader___ [
+	"Is this read in the HEADER -- a decorator or a parameter default -- of the
+	def a class body is building as a value (CallAst classBodyValueDefNode: a
+	def in a class-body ``if'', loop, ``try'' or ``with'')?  The class body
+	evaluates the header, so a read there is a class-body read, while the
+	window marks everything under the def as the def's own (#2376):
+
+	    class C:
+	        if True:
+	            def m(self, c=__class__): ...     # NameError, as in CPython
+
+	The IR's value read asks ___readsAsClassBodyValue___ with the window
+	closed for such a read (plan P3.7); the ``__class__'' predicates ask this."
+
+	^ CallAst classBodyValueDefNode notNil
+		and: [CallAst classBodyValueDefNode ___valueDefHeaderContains___: self]
 
 ]
 
@@ -3380,31 +3471,40 @@ NameAst >> ___readsAsClassBodyClassCell___ [
 	A method DECORATOR's ``__class__'' is one too (plan P3.7b): the decorator
 	is evaluated in the class body, and the text's class-body ``__class__''
 	branch, which this description is, wrote it -- unless the class body binds
-	``__class__'' itself, which the decorator scope's own branch reads."
+	``__class__'' itself, which the decorator scope's own branch reads.
+
+	Nor a body that binds ``__class__'' anywhere: the read is then the
+	body's own, which ___readsAsClassBodyValue___ claims (#2375).  But a read
+	in the HEADER of a def built as a value -- its decorators and defaults --
+	is one, whatever the window says: the class body evaluates them (#2376)."
 
 	^ (ctx isKindOf: LoadAst)
 		and: [id asSymbol == #'__class__'
 		and: [CallAst inClassBodyValueEmit == true
-		and: [CallAst classBodyValueDefNode isNil
+		and: [(CallAst classBodyValueDefNode isNil or: [self ___inValueDefHeader___])
 		and: [CallAst moduleClassBeingCompiled notNil
 		and: [ModuleAst compilingDoitScope isNil
+		and: [self ___classBodyBindsSpecialSpelling___ not
+		and: [self ___inClassAnnotation___ not
 		and: [(CallAst classBodyDecoratorScope isNil
 			or: [(CallAst classBodyDecoratorScope value includes: id asSymbol) not])
 		and: [(self ___declaredInEnclosingFunction___: id asSymbol) not
 		and: [self ___inFunctionScopeOfClassBody___ not
 		and: [self ___readsDoitLiveMapping___ not
 		and: [self ___readsMethodAnnotationClassScope___ not
-		and: [self ___annotationScopeClass___ isNil]]]]]]]]]]]
+		and: [self ___annotationScopeClass___ isNil]]]]]]]]]]]]]
 
 ]
 
 { #category : 'Grail-codegen helpers' }
 NameAst >> ___readsAsClassBodyOwnCell___ [
 	"Is this a read of ``__class__'' or ``__classdict__'' from a FUNCTION SCOPE
-	written directly in a class body -- a lambda, a generator expression's body
-	-- which closes over the class's implicit cells as a method does, and which
+	written directly in a class body -- a lambda, a generator expression's body,
+	a class-level annotation's ``__annotate__'' (___inClassAnnotation___) --
+	which closes over the class's implicit cells as a method does, and which
 	___emitClassBodyOwnCellWith___: describes?  Not in a def emitted as a
-	value, nor where an enclosing or nested function binds the name; and not
+	value (but in a lambda in its header, which the class body evaluates:
+	#2376), nor where an enclosing or nested function binds the name; and not
 	in the reads ___emitSmalltalkOn___: claims before this one (a doit's live
 	mapping, an annotation scope, a decorator scope's names), so the IR
 	backend, which tests it earlier, claims the same reads."
@@ -3412,11 +3512,11 @@ NameAst >> ___readsAsClassBodyOwnCell___ [
 	^ (ctx isKindOf: LoadAst)
 		and: [(id asSymbol == #'__class__' or: [id asSymbol == #'__classdict__'])
 		and: [CallAst inClassBodyValueEmit == true
-		and: [CallAst classBodyValueDefNode isNil
+		and: [(CallAst classBodyValueDefNode isNil or: [self ___inValueDefHeader___])
 		and: [CallAst classBeingCompiled notNil
 		and: [(self ___declaredInEnclosingFunction___: id asSymbol) not
 		and: [(self ___boundInNestedFunction___: id asSymbol) not
-		and: [self ___inFunctionScopeOfClassBody___
+		and: [(self ___inFunctionScopeOfClassBody___ or: [self ___inClassAnnotation___])
 		and: [self ___readsDoitLiveMapping___ not
 		and: [self ___readsMethodAnnotationClassScope___ not
 		and: [self ___annotationScopeClass___ isNil
@@ -3436,17 +3536,23 @@ NameAst >> ___readsAsClassBodyValue___ [
 	emitted as a VALUE (classBodyValueDefNode), not in a method decorator's
 	or an annotation's scope, and not one of the spellings with branches of
 	their own (``__class__'', ``__classdict__'', ``super'').  Every such read
-	keeps ___emitSmalltalkOn___:'s own branches.  A body that calls locals()
-	or vars() is included: the description writes its probe (plan P3.6)."
+	keeps ___emitSmalltalkOn___:'s own branches -- except ``super'' or
+	``__class__'' in a body that binds the name, which reads its binding as
+	any name does (___classBodyBindsSpecialSpelling___, #2375), in a value
+	def's header too (#2376).  A body that calls locals() or vars() is
+	included: the description writes its probe (plan P3.6)."
 
 	^ (ctx isKindOf: LoadAst)
 		and: [CallAst inClassBodyValueEmit == true
 		and: [CallAst classBeingCompiled notNil
 		and: [CallAst moduleClassBeingCompiled notNil
-		and: [CallAst classBodyValueDefNode isNil
+		and: [(CallAst classBodyValueDefNode isNil
+			or: [self ___classBodyBindsSpecialSpelling___
+				and: [self ___inValueDefHeader___]])
 		and: [ModuleAst compilingDoitScope isNil
 		and: [CallAst classBodyDecoratorScope isNil
-		and: [(#(#'__class__' #'__classdict__' #'super') includes: id asSymbol) not
+		and: [((#(#'__class__' #'__classdict__' #'super') includes: id asSymbol) not
+			or: [self ___classBodyBindsSpecialSpelling___])
 		and: [self ___inNestedScopeWithinClassBody___ not
 		and: [self ___readsDoitLiveMapping___ not
 		and: [self ___readsMethodAnnotationClassScope___ not

@@ -672,6 +672,27 @@ module >> ___globalNames___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+module >> ___grailBoundSuper___ [
+	"This module's own binding of ``super'', wherever it holds it, or nil while
+	it has none -- the probe a zero-argument ``super()'' asks in a module whose
+	BODY binds the name (CallAst >> ___superModuleBindingIsProbed___).
+
+	CPython reads the global when the call runs, so a method calling
+	``super()'' above a ``class super:'' still gets the builtin until that
+	statement has run, and gets it again after ``del super'' (#2375).  So the
+	question is a run-time one, asked through the full module read rather than
+	___grailShadowedSuper___'s single slot: a binding the body made may live
+	anywhere the module keeps one.  The builtin itself bound under the name is
+	no shadow, as CPython's LOAD_SUPER_ATTR treats it.  Only such a module asks
+	this, so the ordinary super() keeps the cheap probe."
+
+	| v |
+	v := self ___globalAt___: #'super' otherwise: [nil].
+	^ v == Super ifTrue: [nil] ifFalse: [v]
+
+]
+
 { #category : 'Grail-Python-Protocol' }
 module >> ___grailHasNoOwnDefs___ [
 	"True when this module's class holds no top-level defs of its own: a bare
