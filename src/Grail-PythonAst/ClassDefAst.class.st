@@ -4515,27 +4515,6 @@ ClassDefAst >> ___irRunsWithClassReceiver___ [
 ]
 
 { #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___irSelectorOfSource___: aMethodSource [
-	"The selector a generated method source compiles under, read off its
-	pattern line -- the first line, ``name'' or ``kw: arg kw2: arg2'' -- as a
-	String.  The key the class-method seam's registration map uses (see the
-	registration site in the instance-method loop): a Python NAME is not
-	unique in a class body (a @property getter and its @x.setter share one),
-	a selector is."
-
-	| line tokens sel nl |
-	nl := aMethodSource indexOf: Character lf.
-	line := nl = 0 ifTrue: [aMethodSource] ifFalse: [aMethodSource copyFrom: 1 to: nl - 1].
-	tokens := (line subStrings: ' ') reject: [:t | t isEmpty].
-	tokens isEmpty ifTrue: [^ ''].
-	sel := WriteStream on: String new.
-	tokens do: [:t | (t last = $:) ifTrue: [sel nextPutAll: t]].
-	sel contents isEmpty ifTrue: [^ tokens first].
-	^ sel contents
-
-]
-
-{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irTempLeaf___: aSymbol on: aBuilder [
 	"The helper temp aSymbol of aBuilder's method (or closure), made once and
 	shared by every class statement there that needs it."
@@ -5234,7 +5213,11 @@ ClassDefAst >> ___redirectUnarySelectorIn: sourceString from: oldName to: newNam
 	VARARGS form, whose source begins ``_x: ...'' for the selector ``_x:kw:''.
 	That keyword is renamed the same way, to ``____propDeleter_x:kw:''; left
 	alone, the deleter compiled as the plain name's varargs form and ``del
-	obj.x'' found no deleter (test_descr test_properties_plus)."
+	obj.x'' found no deleter (test_descr test_properties_plus).
+
+	The same rewrite of the def's SELECTOR (___methodSourceSelector___) gives
+	the selector the rewritten source compiles under: both begin with the same
+	head, so the two tests below decide alike on either."
 
 	| varargsOld |
 	((sourceString size >= oldName size)
@@ -7504,6 +7487,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	CallAst classCellMethodNames: IdentitySet new.
 	savedCapturedWriteNames := CallAst classCapturedWriteNames.
 	CallAst classCapturedWriteNames: IdentitySet new.
+	"Each source is carried as ``selector -> source'': the selector it compiles
+	under, answered from the def that produced it (P4.5), never read back off
+	the text -- ___methodSourceSelector___ / ___moduleMethodSourceSelector___
+	for a def's own method, the plain name for the skip bodies and the
+	@bigmemtest companion, ``_<mangled>:kw:'' for a varargs companion, the
+	redirected head for a deleter or redirected setter.  The emission loops
+	key the IR install by it (``class>>'' + it on the class side), so it must
+	be EXACTLY the selector the source compiles under: a registration whose
+	IR build compiles under any other selector is then never installed."
 	methodSources := OrderedCollection new.
 	fixedArityForwarderSources := OrderedCollection new.
 	classMethodSources := OrderedCollection new.
@@ -7572,12 +7564,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					ifTrue: [
 						"``@bigmemtest(..., dry_run=False)'' skips in a default
 						run -- see isBigmemtestWithoutDryRun."
-						methodSources add: def ___mangledName___ asString
+						methodSources add: def name asString
 							-> def generateBigmemSkipSource]
 					ifFalse: [
 				def isRequiresResourceDecorated
 					ifTrue: [
-						methodSources add: def ___mangledName___ asString
+						methodSources add: def name asString
 							-> def generateResourceSkipSource]
 					ifFalse: [
 					def isCpythonOnlyDecorated
@@ -7585,7 +7577,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						"A ``@cpython_only''-decorated test skips under an
 						alternative Python implementation (see
 						isCpythonOnlyDecorated); emit a skipping body."
-						methodSources add: def ___mangledName___ asString
+						methodSources add: def name asString
 							-> def generateCpythonOnlySkipSource]
 					ifFalse: [
 						s := PrettyWriteStream on: Unicode7 new.
@@ -7610,11 +7602,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								mRedirect := self ___redirectUnarySelectorIn: mSrc
 									from: def ___mangledName___ asString
 									to: (self ___redirectedAccessorNameFor___: def).
-								methodSources add: (self ___redirectedAccessorNameFor___: def)
+								methodSources add: (self ___redirectUnarySelectorIn: def ___methodSourceSelector___
+										from: def ___mangledName___ asString
+										to: (self ___redirectedAccessorNameFor___: def))
 									-> (mRedirect , (s mapCommentShiftedBy: mRedirect size - mSrc size))]
 							ifFalse: [
 								s writeMapAsComment.
-								methodSources add: def ___mangledName___ asString -> s contents.
+								methodSources add: def ___methodSourceSelector___ -> s contents.
 								"IR seam for class methods (cut 36): an eligible def is
 								registered for a deferred build with the compile context
 								as it stands HERE; the emission loop below then emits
@@ -7633,8 +7627,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								getter's -- the getter's install statement then built the SETTER,
 								its text fallback never ran, and the unary getter was simply
 								missing (six AttributePropertyTestCase failures on the first
-								flag-on sweep of cut 48).  The emission loop derives the same
-								key from each source's selector pattern (___irSelectorOfSource___:)."
+								flag-on sweep of cut 48).  The emission loop looks it up by the
+								selector carried beside each source (see methodSources)."
 								(importlib ___irClassSeamEnabled___
 									and: [importlib ___irAdmits___: def])
 										ifTrue: [importlib ___irRegisterDef: def forClass: self
@@ -7644,7 +7638,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						kw=v)'' binds by name rather than DNU-ing (django calls
 						view/handler methods with keyword arguments)."
 						def needsVarargsForwarder ifTrue: [
-							methodSources add: ('_' , def ___mangledName___ asString)
+							methodSources add: (CallAst varargsSelectorForName: def ___mangledName___) asString
 								-> def generateInstanceVarargsForwarderSource].
 						"The MIRROR of the above: fixed-arity entry points for a
 						method that compiled as varargs, so a fixed-arity send
@@ -7671,7 +7665,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						which hides it from dir()-based test discovery.  Emit a
 						plain unary forwarder so getTestCaseNames finds it."
 						def isBigmemtestDecorated ifTrue: [
-							methodSources add: ('bigmem_' , def ___mangledName___ asString)
+							methodSources add: def name asString
 								-> def generateBigmemtestUnaryForwarderSource]]]].
 			] ensure: [CallAst selfParameterName: savedSelfForIM].
 		].
@@ -7697,7 +7691,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					s markStartOfMethod.
 					def generateMethodSourceOn: s.
 					s writeMapAsComment.
-					classMethodSources add: def ___mangledName___ asString -> s contents.
+					classMethodSources add: def ___methodSourceSelector___ -> s contents.
 					"And the varargs ``_m:kw:'' entry an instance method gets, so a
 					KEYWORD call through ``cls'' -- ``cls.m(x, a=1)'', which compiles
 					to that send -- binds by name.  A classmethod compiled only its
@@ -7713,7 +7707,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					(def needsVarargsForwarder
 						and: [def allParameterNames size > 1
 						and: [def name asString ~= '__init_subclass__']]) ifTrue: [
-						classMethodSources add: ('_' , def ___mangledName___ asString)
+						classMethodSources add: (CallAst varargsSelectorForName: def ___mangledName___) asString
 							-> def generateInstanceVarargsForwarderSource].
 					"IR seam for @classmethods (cut 61), as for instance methods
 					above: judged and registered HERE, with selfParameterName
@@ -7755,7 +7749,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					s markStartOfMethod.
 					def generateModuleMethodSourceOn: s.
 					s writeMapAsComment.
-					staticMethodSources add: def ___mangledName___ asString -> s contents.
+					staticMethodSources add: def ___moduleMethodSourceSelector___ -> s contents.
 					"IR seam for @staticmethods (cut 67): the module-form build onto
 					the metaclass, judged and registered here with selfParameterName
 					nil as the text has it; keyed ``class>>'' + selector like the
@@ -8171,7 +8165,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	class.  The source is embedded as a Smalltalk string literal."
 	methodSources do: [:assoc |
 		| irEntry irKey |
-		irKey := self ___irSelectorOfSource___: assoc value.
+		irKey := assoc key.
 		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
 		irEntry isNil
 			ifTrue: [
@@ -8248,7 +8242,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	instance-method source — only the compile target differs."
 	classMethodSources do: [:assoc |
 		| irEntry irKey |
-		irKey := 'class>>' , (self ___irSelectorOfSource___: assoc value).
+		irKey := 'class>>' , assoc key.
 		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
 		irEntry isNil
 			ifTrue: [
@@ -8275,7 +8269,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	first-param strip) is what was used to build the source."
 	staticMethodSources do: [:assoc |
 		| irEntry irKey |
-		irKey := 'class>>' , (self ___irSelectorOfSource___: assoc value).
+		irKey := 'class>>' , assoc key.
 		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
 		irEntry isNil
 			ifTrue: [
