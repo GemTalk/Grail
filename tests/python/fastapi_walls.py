@@ -160,8 +160,12 @@ check('signal_sig_dfl_is_handler', repr(signal.SIG_DFL), '<Handlers.SIG_DFL: 0>'
 check('signal_signals_lookup', Signals(15) is signal.SIGTERM, True)
 check('signal_signals_name', Signals.SIGTERM.name, 'SIGTERM')
 check('signal_handlers_members', sorted(Handlers.__members__), ['SIG_DFL', 'SIG_IGN'])
+# CPython leaves SIGINT ignored when the process starts with it ignored (a
+# backgrounded job), so install the default handler rather than assume it.
+_old_sigint = signal.signal(signal.SIGINT, signal.default_int_handler)
 check('signal_sigint_default_handler',
       signal.getsignal(signal.SIGINT) is signal.default_int_handler, True)
+signal.signal(signal.SIGINT, _old_sigint)
 _old = signal.signal(signal.SIGTERM, signal.SIG_IGN)
 check('signal_signal_returns_enum', repr(_old), '<Handlers.SIG_DFL: 0>')
 check('signal_getsignal_returns_enum', repr(signal.getsignal(signal.SIGTERM)),
