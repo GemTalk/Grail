@@ -1155,23 +1155,91 @@ PyMethodIRBuilder >> firstLine: aLineNumber [
 ]
 
 { #category : 'generation' }
+PyMethodIRBuilder >> frameLimitKind [
+	"The census row suffix the frame-size guard counts this build under
+	(importlib ___checkFrameLimitOf___:kind:label:): a module-body statement
+	helper (ModuleBodySeam), a class statement's helper (ClassDefAst >>
+	___irHelperSelector___:), or a def."
+
+	| s |
+	s := methNode selector asString.
+	((s beginsWith: ModuleBodySeam helperPrefix) or: [s = 'initialize'])
+		ifTrue: [^ 'moduleBody'].
+	(s beginsWith: '___irClassDef_') ifTrue: [^ 'classHelper'].
+	^ 'def'
+
+]
+
+{ #category : 'generation' }
+PyMethodIRBuilder >> frameLimitLabel [
+	"How the frame-size guard names this build in its error and warning:
+	``def 'f' (<file>, line <n>)'', ``the class statement of 'C' (...)'' or
+	``module statements (...)''.  The name is read off the attached slice's
+	first ``def'' (``class'') line, the file and line off the ``# line <n> file
+	<path>'' comment that FunctionDefAst, ClassDefAst and ModuleBodySeam end
+	the slice with.  Evaluated only for a method over the limit."
+
+	| kind lines name file line tail head where |
+	kind := self frameLimitKind.
+	lines := attachedSource isNil
+		ifTrue: [#()]
+		ifFalse: [attachedSource asString subStrings: (String with: Character lf)].
+	"The trailer: the last non-blank line, when it is ``# line <n> file <path>''."
+	tail := lines reverse detect: [:ln | ln trimSeparators notEmpty] ifNone: [nil].
+	(tail notNil and: [tail trimSeparators beginsWith: '# line ']) ifTrue: [
+		| t k |
+		t := tail trimSeparators.
+		k := t indexOfSubCollection: ' file '.
+		line := [(t copyFrom: 8 to: (k > 0 ifTrue: [k - 1] ifFalse: [t size])) trimSeparators asNumber]
+			on: Error do: [:ex | ex return: nil].
+		k > 0 ifTrue: [file := t copyFrom: k + 6 to: t size]].
+	file isNil ifTrue: [file := [methNode fileName] on: Error do: [:ex | ex return: nil]].
+	"The name: the identifier after the first ``def'' (``async def'', ``class'')."
+	head := kind = 'classHelper' ifTrue: ['class '] ifFalse: ['def '].
+	lines do: [:ln |
+		| t |
+		t := ln trimSeparators.
+		(t beginsWith: 'async ') ifTrue: [t := (t copyFrom: 7 to: t size) trimSeparators].
+		(name isNil and: [t beginsWith: head]) ifTrue: [
+			| rest end |
+			rest := (t copyFrom: head size + 1 to: t size) trimSeparators.
+			end := rest findFirst: [:c | (c isAlphaNumeric or: [c = $_]) not].
+			name := end = 0 ifTrue: [rest] ifFalse: [rest copyFrom: 1 to: end - 1]]].
+	name isNil ifTrue: [name := methNode selector asString].
+	where := (file ifNil: ['<unknown file>']) asString.
+	(line isKindOf: Integer) ifTrue: [where := where , ', line ' , line printString].
+	kind = 'moduleBody' ifTrue: [^ 'module statements (' , where , ')'].
+	kind = 'classHelper' ifTrue: [^ 'the class statement of ''' , name asString , ''' (' , where , ')'].
+	^ 'def ''' , name asString , ''' (' , where , ')'
+
+]
+
+{ #category : 'generation' }
 PyMethodIRBuilder >> generatedMethod [
 	"Generate the method from the built IR (primitive 679) and answer it WITHOUT
 	installing it anywhere -- used by the capability probe, which must have no side
 	effect on any method dictionary.  With WARNINGS (e.g. ``statement with no
 	effect'' from a docstring expression statement) generateFromIR: answers an
 	Array whose first element is the method -- warnings are non-fatal, exactly
-	as they are for a source compile."
+	as they are for a source compile.
 
-	| result |
+	THE ONE generateFromIR: SITE, so it is where the IR arm's frame-size guard
+	sits (P4.6d, importlib ___checkFrameLimitOf___:kind:label:): every def,
+	class method, regenerated copy, module-body statement helper, class
+	statement helper and rebuild comes through here.  Over the limit it raises
+	a SystemError in strict mode and otherwise warns and answers the method."
+
+	| result meth |
 	self attachPositionMap.
 	result := GsNMethod generateFromIR: methNode.
-	(result isKindOf: GsNMethod) ifTrue: [^ result].
+	(result isKindOf: GsNMethod) ifTrue: [meth := result].
 	((result isKindOf: Array)
 		and: [result size >= 1
 		and: [(result at: 1) isKindOf: GsNMethod]])
-			ifTrue: [^ result at: 1].
-	^ Error signal: 'PyMethodIRBuilder generateFromIR failed: ' , result printString
+			ifTrue: [meth := result at: 1].
+	meth isNil ifTrue: [
+		^ Error signal: 'PyMethodIRBuilder generateFromIR failed: ' , result printString].
+	^ importlib ___checkFrameLimitOf___: meth kind: self frameLimitKind label: [self frameLimitLabel]
 
 ]
 

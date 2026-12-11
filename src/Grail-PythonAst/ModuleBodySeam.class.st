@@ -782,6 +782,17 @@ ModuleBodySeam >> ___compile: aSelector from: firstStmt to: lastStmt [
 		Error signal: 'module statement helper did not compile: ' , aSelector asString].
 	traceIR == true ifTrue: [
 		irSnapshots add: aSelector -> (System __sessionStateAt: 19) printString].
+	"The frame-size guard, for a text helper (P4.6d); an IR one is checked
+	where it is generated, PyMethodIRBuilder >> generatedMethod.  Raised in
+	strict mode, it is outside the seam's handler, which catches Error only."
+	importlib ___checkFrameLimitOf___: meth kind: 'moduleBody' label: [
+		| line |
+		line := firstStmt >= 1
+			ifTrue: [[((chunks at: firstStmt + 1) at: 1) beginLine] on: Error do: [:ex | ex return: nil]]
+			ifFalse: [nil].
+		'module statements ('
+			, (moduleAst path ifNil: [AbstractNode ___sourceFilename___]) asString
+			, (line isNil ifTrue: [''] ifFalse: [', line ' , line printString]) , ')'].
 	^ { src. meth }
 
 ]

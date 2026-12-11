@@ -698,7 +698,7 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 		Block temps can shadow instVars in GemStone but produce a warning."
 		irEnabled := self ___irCodegenEnabled___.
 		topLevelDefs do: [:stmt |
-			| methodStream methodSource2 usedIR |
+			| methodStream methodSource2 usedIR textMeth |
 			"Direct-to-IR path (GRAIL_IR_CODEGEN, experimental).  Try it only for
 			an ___irEligible___ def; on ANY error fall back to text compilation,
 			so a gap in eligibility or the emitter never costs correctness.  The
@@ -743,11 +743,16 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 					self ___writeMethodSource: methodSource2 on: debugStream.
 					debugStream nextPutAll: '%'; lf; lf.
 				].
-				[moduleClass compileMethod: methodSource2
+				textMeth := [moduleClass compileMethod: methodSource2
 					dictionaries: sl
 					category: 'Grail-Methods'
 					environmentId: 1.
 				] on: CompileWarning do: [:ex | ex resume].
+				"The frame-size guard, text arm (P4.6d); the IR arm's is in
+				PyMethodIRBuilder >> generatedMethod."
+				(textMeth isKindOf: GsNMethod) ifTrue: [
+					self ___checkFrameLimitOf___: textMeth kind: 'def'
+						label: ['def ' , (self ___irDefLabel___: stmt file: CallAst sourcePath)]].
 			].
 			"Keyword-call companion: a simple-positional module function
 			also gets a varargs ``_name:kw:'' forwarder so a keyword
@@ -1011,7 +1016,7 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 					(self ___openServerFile___: irPath mode: 'w')
 						nextPutAll: irs contents;
 						close] value: (PrettyWriteStream on: Unicode7 new)]].
-		methodSource notNil ifTrue: [
+		methodSource notNil ifTrue: [ | bodyMeth |
 			"Compile the body as an env-1 `initialize` method on the new class.
 			Resume CompileWarning the same way the per-def compilation above
 			does — module-level docstrings and other expression statements
@@ -1032,11 +1037,16 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 					nextPutAll: debugStream contents encodeAsUTF8;
 					close.
 			].
-			[moduleClass compileMethod: methodSource
+			bodyMeth := [moduleClass compileMethod: methodSource
 				dictionaries: sl
 				category: 'Grail-Module Body'
 				environmentId: 1.
 			] on: CompileWarning do: [:ex | ex resume].
+			"The frame-size guard (P4.6d) for the one-method body."
+			(bodyMeth isKindOf: GsNMethod) ifTrue: [
+				self ___checkFrameLimitOf___: bodyMeth kind: 'moduleBody'
+					label: ['the module body of ''' , moduleName asString , ''' ('
+						, (moduleAst path ifNil: ['<unknown file>']) asString , ')']].
 
 			"Debug aid: capture the IR tree for the body's initialize method
 			(the last thing compiled here, before the accessor sweep below).
@@ -1962,6 +1972,49 @@ importlib class >> ___carriesSlots___: b [
 	decl == nil ifTrue: [^ false].
 	^ [(decl @env1:__len__) > 0]
 		on: AbstractException do: [:ex | ex return: false]
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___checkFrameLimitOf___: aMethod kind: aKind label: aLabelBlock [
+	"The frame-size build guard (plan P4.6d, decision D9): answer aMethod, a
+	GsNMethod Grail just generated or compiled, after checking that a
+	traceback can place every frame of it.
+
+	THE LIMIT IS ON THE IP.  The kernel's debug info answers a step point for
+	an ip up to 65,535 and raises error 2258 from 65,536 on (P4.6a measured
+	it: _previousStepPointForIp:), and BaseException class >>
+	___mapSpanForMethod___:ip: answers nil on that error, so a traceback
+	through a frame paused past it loses the frame.  Whether any frame of a
+	method can get there is known when it is built: from its LAST step point's
+	ip (___frameLimitLastIpOf___:).  A block is a GsNMethod of its own with
+	its own ips, so each block method is checked too (___frameLimitOverOf___:).
+
+	Over the limit, the method is counted (___irStats___ #frameLimit, census
+	row ``fl:<aKind>''); then, in strict mode (___irStrict___: run_tests.sh and
+	CI, IR arm), a SystemError names it, and without strict mode a
+	RuntimeWarning does, once per label, and the method is kept: it runs
+	correctly and only a traceback through that frame is short.  Raising
+	always would make a module with one huge def unimportable, where it
+	otherwise imports and loses one frame.
+
+	aKind is the census row's suffix (``def'', ``classHelper'',
+	``moduleBody'', ``doit''); aLabelBlock answers how the error names the
+	method, and is evaluated only for a method over the limit (or, with the
+	census on, a new largest one).
+
+	The common case costs a size compare per method and block method: an ip is
+	a byte offset into the method object, so a method smaller than
+	___frameLimitPrefilterWords___ cannot reach the limit and its last ip is
+	never read."
+
+	| over |
+	self ___irCensusOn___ ifTrue: [
+		self ___irCensusFrameSizeOf___: aMethod kind: aKind label: aLabelBlock].
+	over := self ___frameLimitOverOf___: aMethod.
+	over isNil ifTrue: [^ aMethod].
+	self ___frameLimitExceeded___: over kind: aKind label: aLabelBlock value.
+	^ aMethod
 
 ]
 
@@ -3585,6 +3638,154 @@ importlib class >> ___forgetSubclassesFromModule___: aName [
 		bucket := self ___subclassRegistry___ at: (pair at: 1) otherwise: nil.
 		bucket isNil ifFalse: [
 			bucket removeAllSuchThat: [:c | c == (pair at: 2)]]]
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitExceeded___: anOver kind: aKind label: aLabel [
+	"A method Grail built has a frame no traceback can place
+	(___checkFrameLimitOf___:kind:label:).  anOver is { the GsNMethod over the
+	limit -- the method or one of its blocks.  its words.  its last step's ip.
+	whether it is a block }.  Count it; then raise in strict mode, or warn once
+	per label without it."
+
+	| temps log msg warned |
+	temps := SessionTemps current.
+	temps at: #'___grailIRFrameLimitCount___'
+		put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0) + 1.
+	msg := ((anOver at: 4) ifTrue: ['a block in '] ifFalse: ['']) , aLabel
+		, ' is too large for GemStone''s debug info: its last step is at ip '
+		, (anOver at: 3) printString , ' (' , (anOver at: 2) printString
+		, ' words), and a frame past ip ' , (self ___frameLimitIp___ - 1) printString
+		, ' has no line, so a traceback through it would lose that frame'.
+	log := temps at: #'___grailIRFrameLimitLog___' otherwise: nil.
+	log isNil ifTrue: [
+		log := OrderedCollection new.
+		temps at: #'___grailIRFrameLimitLog___' put: log].
+	log size < 500 ifTrue: [log add: msg].
+	self ___irCensusOn___ ifTrue: [
+		self ___irCensusNote___: ('fl:' , aKind asString) asSymbol
+			module: self ___irCensusModuleName___ def: aLabel count: 1].
+	self ___irStrict___ ifTrue: [
+		^ SystemError @env1:___signal___:
+			'Grail IR strict mode (GRAIL_IR_STRICT): ' , msg
+				, '. Split it into smaller functions; without strict mode it compiles, with a RuntimeWarning, and only that frame is lost.'].
+	warned := temps at: #'___grailIRFrameLimitWarned___' otherwise: nil.
+	warned isNil ifTrue: [
+		warned := Set new.
+		temps at: #'___grailIRFrameLimitWarned___' put: warned].
+	(warned includes: aLabel) ifTrue: [^ self].
+	warned add: aLabel.
+	[((Python at: #warnings) ___instance___)
+		@env1:warn: 'Grail: ' , msg , '.'
+		_: (Python at: #'RuntimeWarning')]
+			on: Error do: [:e | e return: nil].
+	^ self
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitIp___ [
+	"The first ip at which a traceback cannot place a frame: the kernel's
+	_previousStepPointForIp: answers up to 65,535 and raises error 2258 from
+	here on (P4.6a swept both sides, in methods of 9k to 19k words)."
+
+	^ 65536
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitLabelForClass___: aClass method: aMethod [
+	"How the frame-size guard names a class method compiled from TEXT at
+	class-build time (Behavior >> ___compileMethod:category:scope:): ``def
+	'C.m' (<file>, line <n>)''.  The Python name is the selector's
+	(BaseException class >> ___pythonFrameNameFor___:), the file is that of the
+	module the class's ``__module__'' (or the running body) names, and the
+	line is that of the first ``___curPos___'' stamp, the body's first
+	statement, which is the first line a text method records.  Each part falls back rather than failing:
+	this runs only to word an error."
+
+	| pyName cls mod path line src p where |
+	cls := [aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass]]
+		on: Error do: [:ex | ex return: aClass].
+	pyName := ([BaseException ___pythonFrameNameFor___: aMethod selector]
+		on: Error do: [:ex | ex return: nil]) ifNil: [aMethod selector].
+	pyName := ([cls name asString] on: Error do: [:ex | ex return: '?']) , '.' , pyName asString.
+	"At class-build time the class may not have its ``__module__'' yet; the
+	module whose body is running is the one building it."
+	mod := [(cls @env1:___pyAttrLoad___: #'__module__') asString]
+		on: Error, BaseException do: [:ex | ex return: nil].
+	mod isNil ifTrue: [mod := self ___initializingModuleName___].
+	path := mod isNil ifTrue: [nil] ifFalse: [
+		[self ___irPathOfModule___: ((self @env1:modules) at: mod asSymbol otherwise: nil) named: mod]
+			on: Error, BaseException do: [:ex | ex return: nil]].
+	src := [aMethod sourceString] on: Error do: [:ex | ex return: nil].
+	src isNil ifFalse: [
+		p := src indexOfSubCollection: '___curPos___ := #('.
+		p > 0 ifTrue: [
+			line := [(((src copyFrom: p + 18 to: (p + 30 min: src size)) subStrings: ' ') at: 1) asNumber]
+				on: Error do: [:ex | ex return: nil]]].
+	where := path ifNil: [mod isNil ifTrue: ['<unknown file>'] ifFalse: ['module ' , mod]].
+	(line isKindOf: Integer) ifTrue: [where := where asString , ', line ' , line printString].
+	^ 'def ''' , pyName , ''' (' , where asString , ')'
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitLastIpOf___: aMethod [
+	"The ip of aMethod's last step point: the largest ip a frame of it can be
+	paused at, and so the one that decides whether a traceback can place every
+	frame of it (P4.6a: equal to the largest entry of _ipSteps, and it does
+	not raise).  0 for a method with no step points."
+
+	| n |
+	n := aMethod _numSourceOffsets.
+	n < 1 ifTrue: [^ 0].
+	^ [(aMethod _meth_ip_ForStepPoint: n) at: 2] on: Error do: [:ex | ex return: 0]
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitOverOf___: aMethod [
+	"nil when a traceback can place every frame of aMethod and of each of its
+	block methods; else { the first GsNMethod that it cannot.  its words.  its
+	last step's ip.  whether it is a block }.
+
+	A block method is a GsNMethod of its own (blockLiterals, as ModuleBodySeam
+	class >> budgetWithBlocksOf: walks them) with its own ips: P4.6a measured a
+	``try'' body of 15,539 words lose its frame inside a 19-word home method.
+	Only a method of ___frameLimitPrefilterWords___ words or more has its last
+	ip read."
+
+	| todo seen words limit |
+	words := self ___frameLimitPrefilterWords___.
+	limit := self ___frameLimitIp___.
+	todo := OrderedCollection with: aMethod.
+	seen := IdentitySet new.
+	[todo isEmpty] whileFalse: [
+		| m |
+		m := todo removeFirst.
+		(seen includes: m) ifFalse: [
+			seen add: m.
+			m basicSize >= words ifTrue: [
+				| ip |
+				ip := self ___frameLimitLastIpOf___: m.
+				ip >= limit ifTrue: [^ { m. m basicSize. ip. m ~~ aMethod }]].
+			m blockLiterals do: [:blk | todo add: blk method]]].
+	^ nil
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitPrefilterWords___ [
+	"The size below which a method cannot reach ___frameLimitIp___, so its
+	last ip need not be read.  An ip is a byte offset into the method object,
+	which is 4 named slots and basicSize indexed ones: a method of 8,000 words
+	is at most 64,032 bytes.  Measured (P4.6a, P4.6d): the last ip runs at
+	about 73% of the method's bytes, and no method under 11k words reached
+	the limit."
+
+	^ 8000
 
 ]
 
@@ -5919,6 +6120,35 @@ importlib class >> ___irCensusCopy___: aSite route: aRoute source: aSourceOrNil 
 
 ]
 
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___irCensusFrameSizeOf___: aMethod kind: aKind label: aLabelBlock [
+	"With the census on, record how close aMethod and its blocks come to the
+	frame limit: per kind, the largest last-step ip of a HOME method and of a
+	BLOCK method, with its words and label, in the census's #frameMax, which
+	___irStats___ shows.  Every method's last ip is read here, without the
+	pre-filter, which is why only the census does it."
+
+	| census table todo seen |
+	census := self ___irCensus___.
+	table := census at: #frameMax ifAbsent: [census at: #frameMax put: KeyValueDictionary new].
+	todo := OrderedCollection with: aMethod.
+	seen := IdentitySet new.
+	[todo isEmpty] whileFalse: [
+		| m key ip prev |
+		m := todo removeFirst.
+		(seen includes: m) ifFalse: [
+			seen add: m.
+			key := aKind asString , ((m == aMethod) ifTrue: [':home'] ifFalse: [':block']).
+			ip := self ___frameLimitLastIpOf___: m.
+			prev := table at: key otherwise: nil.
+			(prev isNil or: [ip > (prev at: 1)]) ifTrue: [
+				table at: key put: { ip. m basicSize.
+					[aLabelBlock value] on: Error, BaseException do: [:ex | ex return: '?'] }].
+			m blockLiterals do: [:blk | todo add: blk method]]].
+	^ aMethod
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irCensusKindOf___: aNode [
 	"A statement's census kind: its AST class name without the ``Ast''
@@ -7732,7 +7962,13 @@ importlib class >> ___irStats___ [
 	outcome (``deferred'', ``memo'', ``id-cache'', ``rebuilt'',
 	``fallback-text'', ``literal:flag-off'', ``rebuild-refused:<reason>''; see
 	___irInstallDef:on:or:category:), the first since ___irStatsReset___, the
-	second for the session (P4.6a)."
+	second for the session (P4.6a).
+
+	#frameLimit counts the methods built since ___irStatsReset___ that a
+	traceback could not place a frame of, and #frameLimitLog says which
+	(___checkFrameLimitOf___:kind:label:, P4.6d).  #frameMax, with the census
+	on, is the largest last-step ip per kind of method and block
+	(___irCensusFrameSizeOf___:kind:label:), or nil."
 
 	| temps |
 	temps := SessionTemps current.
@@ -7746,6 +7982,10 @@ importlib class >> ___irStats___ [
 		at: #strict put: self ___irStrict___;
 		at: #installs put: (temps at: #'___grailIRInstalls___' otherwise: KeyValueDictionary new) copy;
 		at: #sessionInstalls put: (temps at: #'___grailIRInstallsTotal___' otherwise: KeyValueDictionary new) copy;
+		at: #frameLimit put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0);
+		at: #frameLimitLog put: (temps at: #'___grailIRFrameLimitLog___' otherwise: #());
+		at: #frameMax put: ((temps at: #'___grailIRCensus___' otherwise: nil)
+			ifNotNil: [:c | c at: #frameMax otherwise: nil]);
 		yourself
 
 ]
@@ -7762,6 +8002,8 @@ importlib class >> ___irStatsReset___ [
 	temps removeKey: #'___grailIRLastError___' ifAbsent: [].
 	temps removeKey: #'___grailIRFallbackLog___' ifAbsent: [].
 	temps removeKey: #'___grailIRInstalls___' ifAbsent: [].
+	temps at: #'___grailIRFrameLimitCount___' put: 0.
+	temps removeKey: #'___grailIRFrameLimitLog___' ifAbsent: [].
 
 ]
 
