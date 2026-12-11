@@ -230,8 +230,8 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 		"A class INSIDE a module-level compound statement -- an if, a try, a
 		with, a loop or a match case -- is built as one at the top of the body
 		is (P4.4c): judged by its header at module scope and the class's own
-		predicate, so a PEP 695 class or a class-body walrus keeps its own
-		census reason (``class:walrus'', ...) there too.  The walk does not go
+		predicate, so a class the helper cannot build keeps its own census
+		reason (``class:<why>'') there too.  The walk does not go
 		into the class: its body is its helper's."
 		(aValue isKindOf: ClassDefAst) ifTrue: [
 			^ (self ___irRefusalInClassHeader___: aValue)

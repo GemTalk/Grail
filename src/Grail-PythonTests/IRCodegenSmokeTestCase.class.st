@@ -378,9 +378,16 @@ IRCodegenSmokeTestCase >> testIRPathWasActuallyTaken [
 			The third, transient one was text_caller: its opt-out was the
 			nested bare ``super()'' the type-alias note calls durable, and the
 			same cut emits the classless super() raises, so the premise
-			assertion fired a FOURTH time.  The opt-out is now a method-local
+			assertion fired a FOURTH time.  The opt-out became a method-local
 			class whose body holds a walrus (`classDef:walrus', a P3 shape),
 			and the count went back to 645.
+
+			Plan P4.4f built that walrus through the IR class helper, and the
+			premise fired a FIFTH time.  The opt-out is now a method-local
+			class reading an enclosing local named `___irCaptured___'
+			(`classDef:captureNameCollision', a reserved name rather than a
+			missing shape), so text_caller stays text and the count is
+			unchanged at 645.
 
 			The number is exact on purpose -- it is what makes a silently dead
 			seam visible.  Expect to re-measure whenever a cut moves

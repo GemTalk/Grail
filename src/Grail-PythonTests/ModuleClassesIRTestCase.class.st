@@ -316,7 +316,7 @@ ModuleClassesIRTestCase >> testEveryNestedClassIsBuiltThroughIR [
 	The nested-classes body holds 33 such classes in 23 statements, and two
 	at the top, and refuses no statement;
 	the module-classes body's nine nested classes, in six statements, join its
-	30 top-level ones."
+	31 top-level ones (30 until plan P4.4f built ``class Walrus'')."
 
 	| rows body helpers |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
@@ -334,7 +334,7 @@ ModuleClassesIRTestCase >> testEveryNestedClassIsBuiltThroughIR [
 	rows := (importlib ___irCensus___ at: #byModule) at: 'module_classes_ir_body'.
 	importlib ___irCensusReset___.
 	self assert: (rows at: #'msr:nested:ClassDef' ifAbsent: [0]) equals: 0.
-	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 39.
+	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 40.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
 	body := ((importlib @env1:modules) at: #'module_nested_classes_ir_body') class.
 	helpers := ((body selectorsForEnvironment: 1) select: [:sel |
@@ -352,11 +352,10 @@ ModuleClassesIRTestCase >> testEveryNestedClassIsBuiltThroughIR [
 
 { #category : 'Grail-Tests' }
 ModuleClassesIRTestCase >> testEveryTopLevelClassIsBuiltThroughIR [
-	"P4.4b: every class at the top of the body but one is an IR module
-	statement (``msi:ClassDef''), built by an IR class helper of its own on the
-	module class (``th:irModuleHelper'').  The one is ``class Walrus'', whose
-	body binds a walrus, which no IR class helper builds yet (plan row H,
-	P4.4f): it stays text, counted as ``msr:class:walrus''.  The classes nested
+	"P4.4b: every class at the top of the body is an IR module statement
+	(``msi:ClassDef''), built by an IR class helper of its own on the module
+	class (``th:irModuleHelper'').  ``class Walrus'', whose body binds a walrus,
+	was the one left on text (``msr:class:walrus'') until plan P4.4f.  The classes nested
 	in an if, a for, a try or a with are built through IR as well since P4.4c
 	(testEveryNestedClassIsBuiltThroughIR), so they have helpers too."
 
@@ -370,11 +369,10 @@ ModuleClassesIRTestCase >> testEveryTopLevelClassIsBuiltThroughIR [
 	rows := (importlib ___irCensus___ at: #byModule) at: 'module_classes_ir_body'.
 	importlib ___irCensusReset___.
 	self assert: (rows at: #'ms:ClassDef' ifAbsent: [0]) equals: 31.
-	self assert: (rows at: #'msi:ClassDef' ifAbsent: [0]) equals: 30.
-	self assert: (rows at: #'msr:class:walrus' ifAbsent: [0]) equals: 1.
-	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 39.
-	self assert: ((rows keys select: [:k | k beginsWith: 'msr:class:']) asArray)
-		equals: #(#'msr:class:walrus').
+	self assert: (rows at: #'msi:ClassDef' ifAbsent: [0]) equals: 31.
+	self assert: (rows at: #'th:irModuleHelper' ifAbsent: [0]) equals: 40.
+	self assert: ((rows keys select: [:k | k beginsWith: 'msr:']) asArray)
+		equals: #().
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
 	body := ((importlib @env1:modules) at: #'module_classes_ir_body') class.
 	helpers := (body selectorsForEnvironment: 1) select: [:sel |
@@ -384,9 +382,9 @@ ModuleClassesIRTestCase >> testEveryTopLevelClassIsBuiltThroughIR [
 	method-local ones of its defs (the PEP 695 scope functions'), so the
 	module-level ones are checked by name."
 	helpers := helpers collect: [:sel | BaseException ___classBodyHelperClassNameFor___: sel].
-	#('Later' 'Plain' 'Decorated' 'Meta' 'WithMeta' 'Colour' 'Point' 'NT' 'TD' 'Slotted' 'Annotated')
-		do: [:n | self assert: (helpers includes: n) description: n].
-	self deny: (helpers includes: 'Walrus')
+	#('Later' 'Plain' 'Decorated' 'Meta' 'WithMeta' 'Colour' 'Point' 'NT' 'TD' 'Slotted' 'Annotated'
+	  'Walrus')
+		do: [:n | self assert: (helpers includes: n) description: n]
 
 ]
 
