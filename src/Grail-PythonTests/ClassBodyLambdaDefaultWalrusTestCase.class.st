@@ -9,10 +9,10 @@ had the same fault one node over.
 
 The tests load tests/python/class_body_lambda_default_walrus.py and compare
 every check with CPython's answer on the text arm (GRAIL_IR_CODEGEN=0, here its
-force) and on the IR arm.  A method-local class whose body
-holds such a walrus refuses its enclosing def as ``classDef:walrus'', exactly as
-one with a plain class-body walrus does: that def is compiled from text by
-design, not by a fallback."
+force) and on the IR arm.  Since plan P4.4f the IR class helper
+builds a class whose body holds such a walrus, as it builds one with a plain
+class-body walrus (ClassBodyWalrusIRTestCase): no def is refused for its class
+and no module-level class statement stays on text."
 Class {
 	#name : 'ClassBodyLambdaDefaultWalrusTestCase',
 	#superclass : 'PythonTestCase',
@@ -115,20 +115,19 @@ ClassBodyLambdaDefaultWalrusTestCase >> testTheFixtureAgreesWithCPythonUnderIR [
 
 { #category : 'Grail-Tests' }
 ClassBodyLambdaDefaultWalrusTestCase >> testTheIRArmDidNotFallBack [
-	"Nothing fell back to text on the IR arm.  The only class statements that
-	refuse their def are the method-local classes whose body binds a walrus
-	(``classDef:walrus'', a P3 row this change leaves as it was), and a walrus
-	in a class body is now seen in a lambda's or def's default too."
+	"Nothing fell back to text on the IR arm, and since plan P4.4f no class
+	statement refuses its def (``classDef:...'', ``classDef:walrus'' among
+	them) or stays a text statement at module level (``msr:...''): a walrus in
+	a lambda's or def's default is built by the IR class helper as a plain
+	class-body walrus is."
 
 	importlib ___irCodegenSupported___ ifFalse: [^ self].
 	self ___load___: true.
 	self assert: ((importlib ___irStats___) at: #fallbacks) = 0
 		description: 'IR fell back to text: ' , ((importlib ___irStats___) at: #lastError) printString.
-	self assert: (census at: #'classDef:walrus' otherwise: 0) >= 1
-		description: 'census: ' , census printString.
 	census keysDo: [:k |
-		((k asString includesString: 'classDef:') and: [k ~~ #'classDef:walrus'])
-			ifTrue: [self assert: false description: 'a class statement refused its def: '
+		((k asString includesString: 'classDef:') or: [k asString beginsWith: 'msr:'])
+			ifTrue: [self assert: false description: 'a class statement stayed on text: '
 				, census printString]]
 
 ]

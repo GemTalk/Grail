@@ -224,7 +224,7 @@ def f(p):
 		'Values' -> nil.
 		'Lam' -> nil.
 		'Comp' -> nil.
-		'Walrus' -> #'irHelper:assign:walrus'.
+		'Walrus' -> nil.	"built since plan P4.4f"
 		'Sibling' -> nil.
 		'Frame' -> nil.
 		'FrameLam' -> nil.
