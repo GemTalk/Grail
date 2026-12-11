@@ -1669,6 +1669,60 @@ ClassDefAst >> ___emitClassAttrStore___: aName with: aValueBlock on: e [
 
 ]
 
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last: lastByKey classSide: classSideBool emitter: e [
+	"Emit one class-body method source, aSource = { selector. source.
+	def-or-nil } (see printSmalltalkRuntimeWith:), at aPosition = { side tag.
+	index } of its collection.  irKey is its registration key: the selector,
+	``class>>'' + it on the class side.
+
+	  * No def registered irKey: the source compiles as text, as it always did.
+	    So the text arm, which never registers, is byte-identical.
+	  * Some def registered it, and a LATER source on this side carries the same
+	    key (a def redefined in the class body; lastByKey names the last): this
+	    source is not emitted at all.  Its method would only be replaced.
+	  * It is the last source with the key, and it is the registered def's own
+	    method: the IR install.
+	  * It is the last, and the registration is another def's (an earlier def
+	    of the name, or the last one's IR build failed when it registered): the
+	    text compile.  The registration is left unconsumed, so
+	    importlib ___irForgetClassDefIds___: releases it with the map.
+
+	THE LAST-SOURCE RULE (P4.6 D2).  CPython's class namespace keeps a name's
+	last binding, and Grail installs every method after the body has run, so
+	only the last source with a key ever decided what the class holds.  Before
+	it, a redefined def's FIRST source found the registration the LAST def had
+	overwritten and emitted that def's IR install with the first source as its
+	literal; the second source then compiled from text over it -- the last def
+	won, from text.  Now it is built once, through IR, with its own literal."
+
+	| irEntry |
+	irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
+	irEntry isNil ifFalse: [
+		(lastByKey at: irKey ifAbsent: [aPosition]) = aPosition ifFalse: [
+			importlib ___irCensusOn___ ifTrue: [
+				importlib ___irCensusNote___: #'in:redefined-dropped'
+					module: importlib ___irCensusModuleName___ def: name asString count: 1].
+			^ self].
+		(irEntry size >= 3 and: [(irEntry at: 3) == (aSource at: 3)]) ifTrue: [
+			self
+				emitIRInstallOn: self ___stVarName___
+				id: (irEntry at: 1)
+				source: (aSource at: 2)
+				category: 'Grail-Class Methods'
+				classSide: classSideBool
+				emitter: e.
+			^ importlib ___irClassDefIdConsumed___: self name: irKey]].
+	^ self
+		emitCompileMethodOn: self ___stVarName___
+		source: (aSource at: 2)
+		category: 'Grail-Class Methods'
+		env: 1
+		classSide: classSideBool
+		emitter: e
+
+]
+
 { #category : 'Grail-code generation' }
 ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapturedNames savedWrite: savedCapturedWriteNames [
 	"Emit the per-class closure-cell stores.  Factored out because it runs
@@ -4972,6 +5026,24 @@ ClassDefAst >> ___keepsExecutionRecord___ [
 ]
 
 { #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___lastSourceByKeyIn___: sources tag: aTag classSide: classSideBool into: aDictionary [
+	"Record in aDictionary, for each registration key the class-body method
+	sources carry (the selector; ``class>>'' + it on the class side), the
+	position { aTag. index } of the LAST source carrying it.  Called once per
+	collection, in emission order, so a later collection's source of the same
+	key wins -- the class side passes the @classmethod sources, then the
+	@staticmethod ones, into one dictionary.  See
+	___emitClassBodySource___:key:at:last:classSide:emitter:."
+
+	sources doWithIndex: [:src :i |
+		aDictionary
+			at: (classSideBool ifTrue: ['class>>' , (src at: 1)] ifFalse: [src at: 1])
+			put: { aTag. i }].
+	^ aDictionary
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___literalChunks___: entries spelledBy: aBlock [
 	"entries split, in order, into runs whose accessor literal stays inside
 	___tableLiteralBudget___.  aBlock answers an entry's text as the
@@ -7227,6 +7299,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	| methodDefs classMethodDefs staticMethodDefs selfParam
 	  funcNames varargsFuncNames
 	  methodSources fixedArityForwarderSources classMethodSources staticMethodSources
+	  lastByKey classLastByKey
 	  initMethod initSelector classAttrs allClassInstVars staticFuncNames savedStaticFuncNames savedIsModuleScope savedDynamicLocals decoratorScope propertyFuncNames savedPropertyFuncNames
 	  savedClass savedFuncNames savedVarargsFuncNames
 	  savedSelfParam savedClassAttrNames settersByName decoratedProps descriptorDefNames
@@ -7555,9 +7628,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	CallAst classCellMethodNames: IdentitySet new.
 	savedCapturedWriteNames := CallAst classCapturedWriteNames.
 	CallAst classCapturedWriteNames: IdentitySet new.
-	"Each source is carried as ``selector -> source'': the selector it compiles
-	under, answered from the def that produced it (P4.5), never read back off
-	the text -- ___methodSourceSelector___ / ___moduleMethodSourceSelector___
+	"Each source is carried as ``{ selector. source. def-or-nil }'': the
+	selector it compiles under, answered from the def that produced it (P4.5),
+	never read back off the text, and the def whose OWN method the source is --
+	nil for every companion, skip body and redirected accessor -- which is what
+	the last-source rule compares with a registration (P4.6 D2,
+	___emitClassBodySource___:key:at:last:classSide:emitter:).  The selector:
+	___methodSourceSelector___ / ___moduleMethodSourceSelector___
 	for a def's own method, the plain name for the skip bodies and the
 	@bigmemtest companion, ``_<mangled>:kw:'' for a varargs companion, the
 	redirected head for a deleter or redirected setter.  The emission loops
@@ -7632,21 +7709,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					ifTrue: [
 						"``@bigmemtest(..., dry_run=False)'' skips in a default
 						run -- see isBigmemtestWithoutDryRun."
-						methodSources add: def name asString
-							-> def generateBigmemSkipSource]
+						methodSources add: { def name asString.
+							def generateBigmemSkipSource. nil }]
 					ifFalse: [
 				def isRequiresResourceDecorated
 					ifTrue: [
-						methodSources add: def name asString
-							-> def generateResourceSkipSource]
+						methodSources add: { def name asString.
+							def generateResourceSkipSource. nil }]
 					ifFalse: [
 					def isCpythonOnlyDecorated
 					ifTrue: [
 						"A ``@cpython_only''-decorated test skips under an
 						alternative Python implementation (see
 						isCpythonOnlyDecorated); emit a skipping body."
-						methodSources add: def name asString
-							-> def generateCpythonOnlySkipSource]
+						methodSources add: { def name asString.
+							def generateCpythonOnlySkipSource. nil }]
 					ifFalse: [
 						s := PrettyWriteStream on: Unicode7 new.
 						s markStartOfMethod.
@@ -7670,13 +7747,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								mRedirect := self ___redirectUnarySelectorIn: mSrc
 									from: def ___mangledName___ asString
 									to: (self ___redirectedAccessorNameFor___: def).
-								methodSources add: (self ___redirectUnarySelectorIn: def ___methodSourceSelector___
+								methodSources add: {
+									self ___redirectUnarySelectorIn: def ___methodSourceSelector___
 										from: def ___mangledName___ asString
-										to: (self ___redirectedAccessorNameFor___: def))
-									-> (mRedirect , (s mapCommentShiftedBy: mRedirect size - mSrc size))]
+										to: (self ___redirectedAccessorNameFor___: def).
+									mRedirect , (s mapCommentShiftedBy: mRedirect size - mSrc size).
+									nil }]
 							ifFalse: [
 								s writeMapAsComment.
-								methodSources add: def ___methodSourceSelector___ -> s contents.
+								methodSources add: { def ___methodSourceSelector___. s contents. def }.
 								"IR seam for class methods (cut 36): an eligible def is
 								registered for a deferred build with the compile context
 								as it stands HERE; the emission loop below then emits
@@ -7706,8 +7785,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						kw=v)'' binds by name rather than DNU-ing (django calls
 						view/handler methods with keyword arguments)."
 						def needsVarargsForwarder ifTrue: [
-							methodSources add: (CallAst varargsSelectorForName: def ___mangledName___) asString
-								-> def generateInstanceVarargsForwarderSource].
+							methodSources add: { (CallAst varargsSelectorForName: def ___mangledName___) asString.
+								def generateInstanceVarargsForwarderSource. nil }].
 						"The MIRROR of the above: fixed-arity entry points for a
 						method that compiled as varargs, so a fixed-arity send
 						reaches it.  Without them an override written
@@ -7733,8 +7812,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						which hides it from dir()-based test discovery.  Emit a
 						plain unary forwarder so getTestCaseNames finds it."
 						def isBigmemtestDecorated ifTrue: [
-							methodSources add: def name asString
-								-> def generateBigmemtestUnaryForwarderSource]]]].
+							methodSources add: { def name asString.
+								def generateBigmemtestUnaryForwarderSource. nil }]]]].
 			] ensure: [CallAst selfParameterName: savedSelfForIM].
 		].
 		"@classmethod bodies use the same per-method source generator
@@ -7759,7 +7838,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					s markStartOfMethod.
 					def generateMethodSourceOn: s.
 					s writeMapAsComment.
-					classMethodSources add: def ___methodSourceSelector___ -> s contents.
+					classMethodSources add: { def ___methodSourceSelector___. s contents. def }.
 					"And the varargs ``_m:kw:'' entry an instance method gets, so a
 					KEYWORD call through ``cls'' -- ``cls.m(x, a=1)'', which compiles
 					to that send -- binds by name.  A classmethod compiled only its
@@ -7775,8 +7854,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					(def needsVarargsForwarder
 						and: [def allParameterNames size > 1
 						and: [def name asString ~= '__init_subclass__']]) ifTrue: [
-						classMethodSources add: (CallAst varargsSelectorForName: def ___mangledName___) asString
-							-> def generateInstanceVarargsForwarderSource].
+						classMethodSources add: { (CallAst varargsSelectorForName: def ___mangledName___) asString.
+							def generateInstanceVarargsForwarderSource. nil }].
 					"IR seam for @classmethods (cut 61), as for instance methods
 					above: judged and registered HERE, with selfParameterName
 					switched to the def's own receiver, so the snapshot the
@@ -7817,7 +7896,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					s markStartOfMethod.
 					def generateModuleMethodSourceOn: s.
 					s writeMapAsComment.
-					staticMethodSources add: def ___moduleMethodSourceSelector___ -> s contents.
+					staticMethodSources add: { def ___moduleMethodSourceSelector___. s contents. def }.
 					"IR seam for @staticmethods (cut 67): the module-form build onto
 					the metaclass, judged and registered here with selfParameterName
 					nil as the text has it; keyed ``class>>'' + selector like the
@@ -8230,28 +8309,22 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	].
 
 	"Compile each instance method as a real env-1 method on the new
-	class.  The source is embedded as a Smalltalk string literal."
-	methodSources do: [:assoc |
-		| irEntry irKey |
-		irKey := assoc key.
-		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
-		irEntry isNil
-			ifTrue: [
-				self
-					emitCompileMethodOn: self ___stVarName___
-					source: assoc value
-					category: 'Grail-Class Methods'
-					env: 1
-					classSide: false
-					emitter: e]
-			ifFalse: [
-				self
-					emitIRInstallOn: self ___stVarName___
-					id: (irEntry at: 1)
-					source: assoc value
-					category: 'Grail-Class Methods'
-					emitter: e.
-				importlib ___irClassDefIdConsumed___: self name: irKey]].
+	class.  The source is embedded as a Smalltalk string literal.
+
+	Each side's sources are emitted by ___emitClassBodySource___:key:at:last:
+	classSide:emitter:, which applies the last-source rule for a key some def
+	registered (P4.6 D2): lastByKey answers, per registration key, the position
+	of the last source carrying it -- on the class side over the @classmethod
+	sources and then the @staticmethod ones, the order they are emitted in."
+	lastByKey := self ___lastSourceByKeyIn___: methodSources tag: 1 classSide: false
+		into: Dictionary new.
+	classLastByKey := self ___lastSourceByKeyIn___: classMethodSources tag: 2 classSide: true
+		into: Dictionary new.
+	self ___lastSourceByKeyIn___: staticMethodSources tag: 3 classSide: true
+		into: classLastByKey.
+	methodSources doWithIndex: [:src :i |
+		self ___emitClassBodySource___: src key: (src at: 1) at: { 1. i } last: lastByKey
+			classSide: false emitter: e].
 	"The registration map's release moves past the @classmethod loop below
 	(cut 61): forgetting the map here, as before, left every registered
 	classmethod's install statement unemitted -- the text compiled and
@@ -8308,57 +8381,19 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the body refers to the class (matches Python's ``cls``), so the
 	source generated for class methods is identical in shape to the
 	instance-method source — only the compile target differs."
-	classMethodSources do: [:assoc |
-		| irEntry irKey |
-		irKey := 'class>>' , assoc key.
-		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
-		irEntry isNil
-			ifTrue: [
-				self
-					emitCompileMethodOn: self ___stVarName___
-					source: assoc value
-					category: 'Grail-Class Methods'
-					env: 1
-					classSide: true
-					emitter: e]
-			ifFalse: [
-				"The class-side twin of the instance loop's IR install (cut 61):
-				``importlib ___irInstallDef: <id> on: <cls> class or: ...''."
-				self
-					emitIRInstallOn: self ___stVarName___
-					id: (irEntry at: 1)
-					source: assoc value
-					category: 'Grail-Class Methods'
-					classSide: true
-					emitter: e.
-				importlib ___irClassDefIdConsumed___: self name: irKey]].
+	"The class-side twin of the instance loop's IR install (cut 61):
+	``importlib ___irInstallDef: <id> on: <cls> class or: ...''."
+	classMethodSources doWithIndex: [:src :i |
+		self ___emitClassBodySource___: src key: 'class>>' , (src at: 1) at: { 2. i }
+			last: classLastByKey classSide: true emitter: e].
 	"Compile each @staticmethod onto the metaclass.  Body has no
 	implicit ``self`` — generateModuleMethodSourceOn: (module form, no
 	first-param strip) is what was used to build the source."
-	staticMethodSources do: [:assoc |
-		| irEntry irKey |
-		irKey := 'class>>' , assoc key.
-		irEntry := (importlib ___irClassDefIdsFor___: self) at: irKey ifAbsent: [nil].
-		irEntry isNil
-			ifTrue: [
-				self
-					emitCompileMethodOn: self ___stVarName___
-					source: assoc value
-					category: 'Grail-Class Methods'
-					env: 1
-					classSide: true
-					emitter: e]
-			ifFalse: [
-				"The IR install for a @staticmethod (cut 67): class-side, like a
-				classmethod's."
-				self
-					emitIRInstallOn: self ___stVarName___
-					id: (irEntry at: 1)
-					source: assoc value
-					category: 'Grail-Class Methods'
-					classSide: true
-					emitter: e.
-				importlib ___irClassDefIdConsumed___: self name: irKey]].
+	"The IR install for a @staticmethod (cut 67) is class-side, like a
+	classmethod's, and shares its keys: ``class>>'' + selector."
+	staticMethodSources doWithIndex: [:src :i |
+		self ___emitClassBodySource___: src key: 'class>>' , (src at: 1) at: { 3. i }
+			last: classLastByKey classSide: true emitter: e].
 	"After the LAST method loop (instance, class, static): the registration
 	map is released only once every loop has read it (cut 61's lesson,
 	extended to statics)."

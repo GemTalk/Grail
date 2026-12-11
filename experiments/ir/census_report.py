@@ -3,7 +3,9 @@ S=sys.argv[1]
 STRUCT=('classMethod','nestedDef')
 # What is still TEXT (P0.2): rows importlib records beside the def reasons.
 # None of them is a top-level def, so every def total below leaves them out.
-TEXT_PREFIXES=('ms:','msi:','msr:','cs:','th:','in:','lit:','by:','tx:','cp:','cpb:','cpms:','mh:','mc:')
+# ``ii:'' rows are not text: they count each class-method install statement's
+# run-time outcome (P4.6a), and are reported in the install table.
+TEXT_PREFIXES=('ms:','msi:','msr:','cs:','th:','in:','lit:','by:','tx:','cp:','cpb:','cpms:','mh:','mc:','ii:')
 def is_text_row(k): return k.startswith(TEXT_PREFIXES)
 def is_cm(k): return k=='classMethod' or k.startswith('cm:')
 def load(files):
@@ -186,13 +188,21 @@ def statement_table(c):
     return '\n'.join(out)
 def install_table(c):
     ir=c.get('in:IR+literal',0); txt=c.get('in:Grail-Class Methods',0)
-    sup=sum(n for k,n in c.items() if k.startswith('in:') and k not in ('in:IR+literal','in:Grail-Class Methods'))
+    sup=sum(n for k,n in c.items() if k.startswith('in:') and k not in ('in:IR+literal','in:Grail-Class Methods','in:redefined-dropped'))
     out=['| install statement in a class build | count | literal MB |','| --- | ---: | ---: |']
     out.append(f'| IR build, carrying its text twin as a literal (`___irInstallDef:on:or:category:`) | {ir} | {mb(c.get("lit:IR",0))} |')
     out.append('| direct IR install, no literal (P4.6) | 0 | 0.00 |')
     out.append(f'| `Grail-Class Methods` compiled from text (a varargs/bigmem/skip forwarder, or a def the seam refuses) | {txt} | |')
     out.append(f'| synthesized support methods compiled from text (accessors, tables, instantiation, ...) | {sup} | |')
     out.append(f'| (all text-compile literals) | {txt+sup} | {mb(c.get("lit:text",0))} |')
+    out.append(f'| a redefined def\'s earlier source, not emitted (P4.6a D2: the last source with a key wins) | {c.get("in:redefined-dropped",0)} | |')
+    ii=sorted(((n,k[3:]) for k,n in c.items() if k.startswith('ii:')),key=lambda r:(-r[0],r[1]))
+    if ii:
+        out.append('')
+        out.append('How each class-method install statement resolved when it ran (`ii:`, P4.6a):\n')
+        out.append('| outcome | installs |')
+        out.append('| --- | ---: |')
+        for n,k in ii: out.append(f'| `{k}` | {n} |')
     return '\n'.join(out)
 def module_class_board(c):
     """The ``mc:'' rows (importlib class >> ___irCensusModuleClasses___:):

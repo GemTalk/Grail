@@ -3468,6 +3468,32 @@ FunctionDefAst >> ___irDefaultsReason___ [
 ]
 
 { #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___irDefCheck___ [
+	"The per-def check value of P4.6 (decision D8): a SmallInteger digest of this
+	def's Python source -- the slice of the module's source from the def's
+	first character to its last, exactly what a build attaches to its method
+	before the line trailer -- or nil when there is no source to slice.
+
+	The def id names a def by position (``<module>|<classOffset>|<defOffset>|
+	<name>|<side>''), so in a module whose staleness cannot be judged (an
+	untracked one: ___sourceIsAsBuiltOf___: answers true) a rebuild by id alone
+	could find a DIFFERENT def at the same offsets.  Carried beside the id, this
+	value lets the rebuild refuse that (importlib
+	___irBuilderForId___:check:ifRefused:).  sha1Sum digests the characters,
+	not the String's representation, so it is the same in every session; the
+	low 60 bits keep it a SmallInteger literal."
+
+	| moduleSrc defBegin defEnd |
+	moduleSrc := [self module source] on: Error do: [:ex | ex return: nil].
+	defBegin := self beginPosition.
+	(moduleSrc isNil or: [defBegin isNil]) ifTrue: [^ nil].
+	defEnd := (self endPosition ifNil: [moduleSrc size]) min: moduleSrc size.
+	(defBegin >= 1 and: [defBegin <= defEnd]) ifFalse: [^ nil].
+	^ (moduleSrc copyFrom: defBegin to: defEnd) sha1Sum \\ 1152921504606846976
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 FunctionDefAst >> ___irDefTimeDefault___: pname node: aDefaultNode on: aBuilder [
 	"emitDefTimeDefaultFor:node:on:'s two method forms.  A module-level def:
 	``(self @env0:___moduleDefaultAt: #'___default_<f>__<p>___' compute:

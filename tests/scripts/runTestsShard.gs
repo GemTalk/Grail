@@ -251,6 +251,19 @@ run_tests.sh fails a strict run whose shards report any."
       collect: [:c | (c == Character lf or: [c == Character cr]) ifTrue: [$ ] ifFalse: [c]]); lf]
   on: Error do: [:e | out nextPutAll: 'GRAIL_SHARD_IR|idx='; nextPutAll: idx printString;
     nextPutAll: '|unreadable='; nextPutAll: e messageText asString; lf].
+"Class-method install statements by outcome over the whole shard (P4.6a):
+how each ran -- built from this session's registration (deferred, memo), from
+an earlier build of the same id (id-cache), rebuilt from source by id
+(rebuilt), or compiled from its literal (fallback-text, literal:flag-off,
+rebuild-refused:<reason>).  run_tests.sh sums them."
+[| ii |
+  ii := (importlib ___irStats___ at: #sessionInstalls) .
+  out nextPutAll: 'GRAIL_SHARD_II|idx='; nextPutAll: idx printString.
+  (ii keys asSortedCollection: [:x :y | x <= y]) do: [:k |
+    out nextPutAll: '|'; nextPutAll: k asString; nextPutAll: '='; nextPutAll: (ii at: k) printString].
+  out lf]
+  on: Error do: [:e | out nextPutAll: 'GRAIL_SHARD_II|idx='; nextPutAll: idx printString;
+    nextPutAll: '|unreadable='; nextPutAll: e messageText asString; lf].
 out nextPutAll: 'GRAIL_SHARD_RESULT|idx='; nextPutAll: idx printString;
   nextPutAll: '|workers='; nextPutAll: numWorkers printString;
   nextPutAll: '|ms='; nextPutAll: (System _timeMs - shardT0) printString;

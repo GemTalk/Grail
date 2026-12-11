@@ -454,6 +454,11 @@ fi
 # compile -- and the line is printed either way so a non-strict run says what
 # it would have failed.
 echo "IR fallbacks (all shards): $IR_FALLBACKS fallback(s), $IR_INVARIANTS invariant refusal(s); strict mode in $IR_STRICT_SHARDS of $S_SEEN shard(s)"
+# Class-method install statements by outcome, summed over the shards
+# (GRAIL_SHARD_II, P4.6a): informational, nothing fails on it.
+II_SUM=$(grep -h '^GRAIL_SHARD_II|' "$PROJECT_ROOT"/out/shard_*.out 2>/dev/null | tr '|' '\n' | grep '=' | grep -v '^idx=' \
+  | awk -F= '{n[$1]+=$2} END {for (k in n) printf "%s=%d ", k, n[k]}' | tr ' ' '\n' | sort | tr '\n' ' ' || true)
+if [ -n "$II_SUM" ]; then echo "IR class-method installs (all shards): $II_SUM"; fi
 if [ "$IR_STRICT_SHARDS" -gt 0 ] && [ $((IR_FALLBACKS + IR_INVARIANTS)) -gt 0 ]; then
   echo "ERROR: strict mode is on and the IR path fell back $IR_FALLBACKS time(s) and refused $IR_INVARIANTS def(s) for a broken invariant" >&2
   EXIT=1
