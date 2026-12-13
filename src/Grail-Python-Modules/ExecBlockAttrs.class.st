@@ -590,7 +590,14 @@ ExecBlockAttrs class >> ___globalsFor___: aBlock [
 	lives in the static slot, which a runtime setattr never touches; the
 	per-object slot is the fallback for a block stamped only that way."
 
-	| mod |
+	| mod holder given |
+	"A function ``types.FunctionType'' built has the globals it was GIVEN
+	(___stampReusedFunction___:code:globals:spec:), as CPython's func_new records
+	them -- not those of the module its own def is written in."
+	holder := self slotTable at: aBlock ifAbsent: [nil].
+	holder == nil ifFalse: [
+		given := holder at: '___grailGlobals___' ifAbsent: [nil].
+		given == nil ifFalse: [^ given]].
 	mod := self staticSlotAt: aBlock attr: '__module__'.
 	mod == nil ifTrue: [mod := self slotAt: aBlock attr: '__module__'].
 	^ (Python @env0:at: #'PyModuleDict') @env0:___forModuleNamed___: mod
@@ -618,6 +625,37 @@ ExecBlockAttrs class >> ___readOnlyFunctionAttrs___ [
 	test_funcattrs reads both."
 
 	^ #( #'__closure__' #'__globals__' #'__builtins__' )
+
+]
+
+{ #category : 'Grail-Access' }
+ExecBlockAttrs class >> ___recordFunction___: aBlock forCode: aCode [
+	"Record aBlock as the function aCode was compiled for, so that
+	``types.FunctionType(aCode, globals)'' can call its compiled body
+	(PyCode >> ___noteGrailFunction___:).  ExecBlock >> __code__ calls this,
+	and that read is how a nested def's code object reaches Python at all, so
+	a function is recorded only once its code has been asked for.
+
+	Only when all of these hold, because each is a way the record could be
+	wrong or costly:
+
+	  * aCode is aBlock's OWN def-site code.  ``f.__code__ = g.__code__'' gives
+	    f g's code object, and f's body is not g's;
+	  * the def reads nothing but its arguments (PyCode >>
+	    ___readsOnlyItsArguments___), the one case where reusing a nested
+	    def's body is right whatever the globals;
+	  * a class owns aBlock's def site.  The record is strong, and a def site
+	    exec() or eval() compiled is new on every call: held, it would keep
+	    its doit alive, and every global the doit bound -- the leak
+	    GrailMethodTable exists to prevent.  An owned def site lives as long as
+	    its class, so the record adds only the one activation aBlock belongs
+	    to."
+
+	(aCode isKindOf: (self ___pyClassNamed___: #'PyCode')) ifFalse: [^ self].
+	aCode ___readsOnlyItsArguments___ ifFalse: [^ self].
+	aBlock method inClass == nil ifTrue: [^ self].
+	(self staticSlotAt: aBlock attr: '__code__') == aCode ifFalse: [^ self].
+	aCode ___noteGrailFunction___: aBlock
 
 ]
 
@@ -652,6 +690,42 @@ ExecBlockAttrs class >> ___stampClosure___: aBlock cells: cells in: holder [
 			holder at: '__closure__' put: cells]
 		ifFalse: [holder at: '___closureTemplate___' put: tmpl].
 	^ cells
+
+]
+
+{ #category : 'Grail-Access' }
+ExecBlockAttrs class >> ___stampReusedFunction___: aBlock code: aCode globals: aDict spec: aSpec [
+	"Make aBlock -- the function ``types.FunctionType(aCode, aDict)'' answers,
+	which calls the body aCode was compiled for -- report what CPython's
+	function would: aCode as its __code__, aDict as its __globals__ (and so,
+	through ___builtinsFor___:, its __builtins__), no closure, aCode's
+	parameters as its signature, and keyword defaults of its own.
+
+	Written straight into the PER-OBJECT slots, past slotAt:attr:put:'s
+	guards: CPython's func_new sets these, and two are read-only to Python
+	code afterwards.  Per object because aBlock's def site -- the one def in
+	types.py every such function comes from -- is shared by all of them:
+
+	  * the closure is an EMPTY one, which ExecBlock >> __closure__ answers
+	    as None.  aBlock does close over the function it calls, but that is
+	    how Grail spells the call; CPython's function has no free variables,
+	    and a copy made by ``FunctionType(f.__code__, f.__globals__, ...,
+	    f.__closure__)'' has to pass func_new's closure-length check;
+	  * the signature spec is aSpec, built from aCode's parameters, where
+	    the def site's would describe the ``(*args, **kwargs)'' of aBlock;
+	  * the keyword-defaults CELL is a new one.  ExecBlock >>
+	    ___setKwDefaults___: creates one at the DEF SITE for a function that
+	    has none, which would give every function made here the same
+	    __kwdefaults__."
+
+	| slots |
+	slots := self slotsFor: aBlock.
+	slots at: '__code__' put: aCode.
+	slots at: '__closure__' put: #().
+	slots at: '__signature_spec__' put: aSpec.
+	slots at: '__kwdefaults__' put: (Array new: 1).
+	slots at: '___grailGlobals___' put: aDict.
+	^ aBlock
 
 ]
 
@@ -798,7 +872,14 @@ ExecBlockAttrs class >> at: aBlock attr: aName [
 	___defaultsFor___:.  After the table, so that an explicit ``f.__defaults__
 	= X'' (and ``del f.__defaults__'', which writes None) still wins: the stamp
 	is the function's initial value, exactly as CPython has it."
-	(aName asString = '__defaults__') ifTrue: [^ self ___defaultsFor___: aBlock].
+	(aName asString = '__defaults__') ifTrue: [
+		"One the def could not take as its own is kept with the slots
+		(at:attr:put:)."
+		holder := self slotTable at: aBlock ifAbsent: [nil].
+		holder ifNotNil: [
+			v := holder at: '__defaults__' ifAbsent: [nil].
+			v ifNotNil: [^ v]].
+		^ self ___defaultsFor___: aBlock].
 	"``__globals__'' is COMPUTED too, and for a stronger reason than
 	__defaults__: it must be the SAME OBJECT ``globals()'' answers in the
 	defining module (test_funcattrs asserts identity, not equality), so storing a
@@ -829,7 +910,12 @@ ExecBlockAttrs class >> at: aBlock attr: aName put: aValue [
 	write-through accepted ``f.__defaults__ = [1]'' that CPython refuses."
 	(aName asString = '__defaults__') ifTrue: [
 		self ___checkFunctionWrite___: aName value: aValue.
-		(self ___writeDefaultsFor___: aBlock value: aValue) ifTrue: [^ aValue]].
+		(self ___writeDefaultsFor___: aBlock value: aValue) ifTrue: [^ aValue].
+		"Kept with the slots, not in the __dict__ table: CPython's __defaults__
+		is a getset, never a __dict__ entry, and functools.update_wrapper
+		copies a wrapped function's whole __dict__ onto its wrapper."
+		(self slotsFor: aBlock) at: '__defaults__' put: aValue.
+		^ aValue].
 	"``func.__dict__ = d'' REPLACES the mapping; every other name is an entry IN
 	it.  Intercepted here rather than in ExecBlock>>__setattr__ (which is where
 	the routing arguably belongs) for a reason worth recording: on a legacy 3.7
