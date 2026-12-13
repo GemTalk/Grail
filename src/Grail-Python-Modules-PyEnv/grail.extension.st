@@ -22,6 +22,25 @@ grail >> ___endFreshImport___: aName keepingInstance: keep [
 
 ]
 
+{ #category : 'Grail-Annotations' }
+grail >> _annotate_native_format: anAnnotate _: aFormat [
+	"grail._annotate_native_format(annotate, format) -- what annotationlib calls
+	annotate with to have it answer FORWARDREF or STRING itself: a private
+	stand-in when annotate is a compiler-generated annotate function, None when
+	it should simply be called with format (PyAnnotate class >>
+	___nativeFormatFor___:format:).
+
+	CPython's generated function refuses both formats, and so does Grail's when
+	called with them; annotationlib's port has no fake globals to fall back on,
+	so it asks for them this way instead."
+
+	| native |
+	native := PyAnnotate ___nativeFormatFor___: anAnnotate format: aFormat.
+	native == nil ifTrue: [^ None].
+	^ native
+
+]
+
 { #category : 'Grail-Fresh Import' }
 grail >> _begin_fresh_import: aName [
 	"grail._begin_fresh_import(name) -- the next import of ``name'' builds a

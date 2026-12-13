@@ -78,6 +78,22 @@ ClassDefAst >> ___allFunctionDefs___ [
 
 ]
 
+{ #category : 'Grail-Annotations' }
+ClassDefAst >> ___annotateQualname___ [
+	"``<class qualname>.__annotate__'' -- ``C.__annotate__'',
+	``f.<locals>.C.__annotate__'' -- as CPython names a class's generated
+	annotate function.  The class's qualname by ___emitQualnameStoreOn___:'s
+	rule: the lexical path, except where the enclosing function declares the
+	name global."
+
+	| prefix |
+	prefix := (CallAst ___isGlobalDeclaredScope___: self)
+		ifTrue: [nil]
+		ifFalse: [CallAst ___qualnamePrefixBefore___: self].
+	^ (prefix isNil ifTrue: [name asString] ifFalse: [prefix , '.' , name asString]) , '.__annotate__'
+
+]
+
 { #category : 'Grail-code generation' }
 ClassDefAst >> ___annotateScopeBoundNames___ [
 	"The class-body names the annotate block may read from the class: every
@@ -9363,7 +9379,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 											to: [e var: 'PyCode']
 											with: {
 												[e string: '__annotate__'].
-												[e string: name asString , '.__annotate__'].
+												[e string: self ___annotateQualname___].
 												[e string: AbstractNode ___sourceFilename___].
 												[e integer: self beginLine].
 												[e integer: 1]. [e integer: 1]. [e integer: 0]}]]}]]}].

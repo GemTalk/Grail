@@ -858,13 +858,24 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 	Built at the DEF SITE, outside the closure's local bindings, so the
 	expressions resolve in the enclosing scope as the text's
 	annotationOwnerDefNode makes them; each is wrapped in a thunk and not
-	evaluated until __annotations__ is read."
+	evaluated until __annotations__ is read.
 
-	| savedOwner |
+	Opened by the text's prologue and stamped as it is, ``(PyAnnotate
+	@env1:___annotateFormat___: ___annArgs___ kw: ___annKw___ name: '<q>')''
+	and ``@env0:___pyAnnotateNamed___: '<q>''' -- see emitAnnotateBlockOn:."
+
+	| savedOwner qualname blk |
+	qualname := (self ___qualifiedNameFor___: name) , '.__annotate__'.
 	savedOwner := CallAst annotationOwnerDefNode.
 	CallAst annotationOwnerDefNode: self.
-	^ [aBuilder blockWithArgs: #(#'___annArgs___' #'___annKw___') temps: #() do: [:argLeaves :tempLeaves |
+	blk := [aBuilder blockWithArgs: #(#'___annArgs___' #'___annKw___') temps: #() do: [:argLeaves :tempLeaves |
 		| specs entry |
+		aBuilder atNode: self.
+		aBuilder add: (aBuilder
+			send: #'___annotateFormat___:kw:name:'
+			to: (aBuilder globalNamed: #PyAnnotate)
+			with: { aBuilder var: (argLeaves at: 1). aBuilder var: (argLeaves at: 2). aBuilder obj: qualname }
+			env: 1).
 		specs := OrderedCollection new.
 		entry := [:key :node |
 			| thunk args names |
@@ -933,7 +944,9 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 		aBuilder add: (aBuilder
 			cascade: (aBuilder send: #new to: (aBuilder globalNamed: #PyDict) with: { } env: 0)
 			specs: specs)]]
-		ensure: [CallAst annotationOwnerDefNode: savedOwner]
+		ensure: [CallAst annotationOwnerDefNode: savedOwner].
+	aBuilder atNode: self.
+	^ aBuilder send: #'___pyAnnotateNamed___:' to: blk with: { aBuilder obj: qualname } env: 0
 
 ]
 
@@ -6719,9 +6732,20 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 	___pyCallValue___:kw: recognises by numArgs == 2.  A one-parameter
 	block is NOT callable from Python -- an env-1 ``value:value:'' send
 	finds Object's not-callable raiser before reaching block invocation --
-	and annotationlib.get_annotations does call this from Python."
-	| savedOwner |
-	aStream nextPutAll: '[:___annArgs___ :___annKw___ | ((PyDict @env0:new)'.
+	and annotationlib.get_annotations does call this from Python.
+
+	Its first statement is CPython's prologue -- the ``(format, /)'' binding and
+	the refusal of a format above VALUE_WITH_FAKE_GLOBALS (PyAnnotate class >>
+	___annotateFormat___:kw:name:) -- and the block is stamped as CPython names
+	it, ``f.__annotate__'' (ExecBlock >> ___pyAnnotateNamed___:).  Both were
+	missing: the function read ``<closure>'' with signature ``()'' and answered
+	FORWARDREF and STRING itself, where test_type_annotations'
+	test_generated_annotate expects NotImplementedError."
+	| savedOwner qualname |
+	qualname := (self ___qualifiedNameFor___: name) , '.__annotate__'.
+	aStream nextPutAll: '([:___annArgs___ :___annKw___ | PyAnnotate @env1:___annotateFormat___: ___annArgs___ kw: ___annKw___ name: '.
+	self emitStringLiteral: qualname on: aStream.
+	aStream nextPutAll: '. ((PyDict @env0:new)'.
 	"Mark this def as the annotation owner for the duration, so NameAst
 	resolves the annotation expressions in the ENCLOSING scope -- the def's
 	own parameters must not shadow (CPython evaluates annotations there)."
@@ -6736,7 +6760,9 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 		self emitOneAnnotation: returns on: aStream.
 		aStream nextPut: $;]]
 		ensure: [CallAst annotationOwnerDefNode: savedOwner].
-	aStream nextPutAll: ' @env0:yourself)]'
+	aStream nextPutAll: ' @env0:yourself)] @env0:___pyAnnotateNamed___: '.
+	self emitStringLiteral: qualname on: aStream.
+	aStream nextPut: $)
 
 ]
 
