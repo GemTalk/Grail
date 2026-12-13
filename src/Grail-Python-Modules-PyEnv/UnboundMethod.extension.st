@@ -870,6 +870,21 @@ UnboundMethod >> ___isReceiverlessFor___: aClass [
 ]
 
 { #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___lacksAnnotations___ [
+	"A built-in type's method read off the type -- ``object.__init__'',
+	``str.join'' -- is a wrapper or method descriptor, which has neither
+	__annotate__ nor __annotations__ in CPython; only a function does.  The
+	split is the one type() reports (__class__, ___isBuiltinTypeMethod___).
+
+	test_dataclasses test_slots_true_init_false checks that
+	``@dataclass(slots=True, init=False)'' leaves ``F.__init__'' --
+	object.__init__ -- without one."
+
+	^ self @env0:___isBuiltinTypeMethod___
+
+]
+
+{ #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___lookupChainFrom___: aClass [
 	"The classes to consult for this handle's class-side metadata, nearest
 	first: the C3 MRO when importlib can supply it, else the plain superclass
@@ -1657,6 +1672,9 @@ UnboundMethod >> __annotate__ [
 	wrapped share the very same object -- and None when nothing is annotated."
 
 	| store perClass cls fn |
+	self ___lacksAnnotations___ ifTrue: [
+		^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
+			@env0:, ''' object has no attribute ''__annotate__'''].
 	cls := self ___metadataClass___.
 	cls == nil ifTrue: [
 		AttributeError ___signal___: 'method has no attribute ''__annotate__'''].
@@ -1697,7 +1715,11 @@ UnboundMethod >> __annotations__ [
 	NamedTuple's __new__ then read the (empty) compiled table instead
 	(test_typing test_get_type_hints_classes)."
 	^ BoundMethod @env0:___annotationsOf___: self
-		ifNotAssigned: [self ___annotationsForClass___: self ___metadataClass___]
+		ifNotAssigned: [
+			self ___lacksAnnotations___ ifTrue: [
+				^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
+					@env0:, ''' object has no attribute ''__annotations__'''].
+			self ___annotationsForClass___: self ___metadataClass___]
 
 ]
 

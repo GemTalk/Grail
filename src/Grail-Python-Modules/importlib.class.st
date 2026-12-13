@@ -1854,12 +1854,27 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	now: a class built by a call reused this run (___builtSubclassOf:...) can
 	also be what a class statement registered -- the class a metaclass or a
 	decorator built through type() -- and handing it out twice would reset its
-	namespace in the middle of the other build."
+	namespace in the middle of the other build.
+
+	...and never a class type() built at all.  The registry records the
+	statement's DECORATED object, and ``@dataclass(slots=True)'' answers a
+	replacement type() built -- with the same superclass, so nothing above
+	tells it from the statement's own class.  Reused here, it became the
+	class the statement's body was compiled onto, still holding the forwarders
+	type() had compiled on it, so the decorator ran on its own output: S's
+	``__init__'' was the forwarder calling itself, and ``S(1)'' recursed until
+	the stack ran out on the second load of the module.  It also kept the
+	replacement from keeping its identity: the build marked it rebuilding,
+	so the decorator's type() call could not reuse it either, and every
+	rebuild minted a new class.  Its identity belongs to its own key,
+	``module.Name()'' (___builtSubclassOf:...); the statement mints afresh,
+	and type() then reuses the replacement."
 	((existing isKindOf: Behavior)
 		and: [(minted includes: key) not
 		and: [existing superclass == root
+		and: [(existing includesSelector: #'___pyTypeBuiltClass___' environmentId: 1) not
 		and: [((SessionTemps current at: #'GrailRebuildingClasses' otherwise: nil)
-			ifNil: [false] ifNotNil: [:r | r includes: existing]) not]]])
+			ifNil: [false] ifNotNil: [:r | r includes: existing]) not]]]])
 			ifTrue: [
 				minted add: key.
 				"Reused structure, fresh namespace -- see the comment above."

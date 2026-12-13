@@ -722,6 +722,19 @@ BoundMethod >> ___kwBoundArgsFor___: aReceiver args: posArgs kw: kwargs [
 ]
 
 { #category : 'Grail-Attribute Access' }
+BoundMethod >> ___lacksAnnotations___ [
+	"A built-in callable -- ``len'', ``[].append'', ``(1).__add__'' -- has neither
+	__annotate__ nor __annotations__ in CPython; only a function does.  Which
+	ones are built in is what type() reports (___pyTypeNameForError___ makes
+	the same split)."
+
+	| kind |
+	kind := self ___pyTypeNameForError___.
+	^ kind @env0:= 'builtin_function_or_method' or: [kind @env0:= 'method-wrapper']
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 BoundMethod >> ___methodAnnotationsForClass___: aClass name: aName [
 	"Walk aClass and its ancestors (see ___methodLookupChainFor___:) for the
 	first entry named aName in a
@@ -1262,6 +1275,9 @@ BoundMethod >> __annotate__ [
 	| cls fn |
 	"An assigned __annotate__ wins -- see __annotations__."
 	((self @env0:dynamicInstVarAt: #'__annotate__') @env0:ifNotNil: [:v | ^ v]).
+	self ___lacksAnnotations___ ifTrue: [
+		^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
+			@env0:, ''' object has no attribute ''__annotate__'''].
 	"A class-body sibling reference is emitted receiver-less but WITH its
 	definingClass (NameAst: ``BoundMethod receiver: nil selector: #m
 	definingClass: C''), and that is the handle a class-body decorator chain
@@ -1290,9 +1306,14 @@ BoundMethod >> __annotations__ [
 	``nm_tpl.__new__.__annotate__ = annotate'' on a class's interned handle, and
 	get_type_hints of a NamedTuple's __new__ reads it (test_typing
 	test_get_type_hints_classes).  Otherwise the compiled annotations
-	(___compiledAnnotations___)."
+	(___compiledAnnotations___).  A built-in callable has none
+	(___lacksAnnotations___)."
 
-	^ BoundMethod @env0:___annotationsOf___: self ifNotAssigned: [self ___compiledAnnotations___]
+	^ BoundMethod @env0:___annotationsOf___: self ifNotAssigned: [
+		self ___lacksAnnotations___ ifTrue: [
+			^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
+				@env0:, ''' object has no attribute ''__annotations__'''].
+		self ___compiledAnnotations___]
 
 ]
 
