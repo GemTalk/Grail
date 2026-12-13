@@ -26,7 +26,7 @@ FunctionTypeFromDefCodeTestCase >> testFunctionTypeRunsADefsCodeWhereItCan [
 		name: 'function_type_from_def_code'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '15 checks, 0 disagreeing [], keys match: True'.
+		equals: '16 checks, 0 disagreeing [], keys match: True'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #REFUSED) asString
 		equals: '4 of 4 refused as Grail refuses'

@@ -67,6 +67,11 @@ class Holder:
             return a + x
         return inner
 
+    def suggesting(self):
+        def named(first, /, color, *, width, height=2):
+            return (first, color, width, height)
+        return named
+
 
 def add(a, b):
     return a + b
@@ -122,6 +127,28 @@ def _binding_errors():
 
 r['arguments bind with CPython messages'] = _try(_binding_errors)
 
+named = Holder().suggesting()
+
+
+def _keyword_suggestions():
+    # Only parameters a keyword can bind are candidates ('frist' is not
+    # offered 'first', which is positional-only), and only within about a
+    # third of the characters ('w' is too far from 'width').
+    g = types.FunctionType(named.__code__, {})
+    calls = [
+        lambda: g(1, colr=2, width=3),
+        lambda: g(1, 2, widht=3),
+        lambda: g(1, 2, width=3, Height=4),
+        lambda: g(1, 2, width=3, frist=4),
+        lambda: g(1, 2, width=3, zzz=4),
+        lambda: g(1, 2, width=3, w=4),
+    ]
+    return [_try(call) for call in calls]
+
+
+r['an unexpected keyword names the closest parameter'] = _try(
+    _keyword_suggestions)
+
 va = Holder().collecting()
 r['varargs and keywords'] = _try(lambda: (
     lambda h: (h(), h(1, 2, 3, k=4, z=5), h(z=6)))(
@@ -173,7 +200,8 @@ EXPECTED = {
     '__globals__ and __module__ come from the globals': ('ok', (True, 'elsewhere')),
     'defaults assigned later apply': ('ok', 60),
     'arguments bind with CPython messages': ('ok', [('TypeError', "Holder.arithmetic.<locals>.ex() missing 2 required positional arguments: 'a' and 'b'"), ('TypeError', "Holder.arithmetic.<locals>.ex() missing 1 required positional argument: 'b'"), ('TypeError', "Holder.arithmetic.<locals>.ex() missing 1 required keyword-only argument: 'c'"), ('TypeError', 'Holder.arithmetic.<locals>.ex() takes 2 positional arguments but 3 positional arguments (and 1 keyword-only argument) were given'), ('TypeError', "Holder.arithmetic.<locals>.ex() got some positional-only arguments passed as keyword arguments: 'a'"), ('TypeError', "Holder.arithmetic.<locals>.ex() got an unexpected keyword argument 'd'"), ('TypeError', "Holder.arithmetic.<locals>.ex() got multiple values for argument 'b'"), ('TypeError', "Holder.arithmetic.<locals>.ex() missing 1 required keyword-only argument: 'c'"), ('TypeError', 'Holder.arithmetic.<locals>.ex() takes from 0 to 2 positional arguments but 3 were given'), ('ok', 6)]),
-    'varargs and keywords': ('ok', ((5, (), 7, {}), (1, (2, 3), 4, {'z': 5}), (5, (), 7, {'z': 6}))),
+    'an unexpected keyword names the closest parameter': ('ok', [('TypeError', "Holder.suggesting.<locals>.named() got an unexpected keyword argument 'colr'. Did you mean 'color'?"), ('TypeError', "Holder.suggesting.<locals>.named() got an unexpected keyword argument 'widht'. Did you mean 'width'?"), ('TypeError', "Holder.suggesting.<locals>.named() got an unexpected keyword argument 'Height'. Did you mean 'height'?"), ('TypeError', "Holder.suggesting.<locals>.named() got an unexpected keyword argument 'frist'"), ('TypeError', "Holder.suggesting.<locals>.named() got an unexpected keyword argument 'zzz'"), ('TypeError', "Holder.suggesting.<locals>.named() got an unexpected keyword argument 'w'")]),
+    'varargs and keywords': ('ok',((5, (), 7, {}), (1, (2, 3), 4, {'z': 5}), (5, (), 7, {'z': 6}))),
     'a module-level def reading only its arguments': ('ok', 3),
     'a module-level def copied under its own globals': ('ok', 1101),
     'a copy of the copy': ('ok', (6, 'func', True)),

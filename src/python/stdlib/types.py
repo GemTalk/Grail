@@ -306,8 +306,11 @@ def _bind_arguments(code, qualname, defaults, kwdefaults, args, kwargs):
                 raise TypeError(
                     "%s() got some positional-only arguments passed as keyword "
                     "arguments: '%s'" % (qualname, ', '.join(passed)))
-            raise TypeError("%s() got an unexpected keyword argument '%s'"
-                            % (qualname, key))
+            suggestion = _keyword_suggestion(code, key)
+            raise TypeError("%s() got an unexpected keyword argument '%s'%s"
+                            % (qualname, key,
+                               ". Did you mean '%s'?" % suggestion
+                               if suggestion else ''))
     if len(args) > argcount and not flags & _CO_VARARGS:
         raise TypeError(_too_many_positional(
             qualname, argcount, defaults, len(args), len(keywords)))
@@ -333,6 +336,29 @@ def _bind_arguments(code, qualname, defaults, kwdefaults, args, kwargs):
         raise TypeError(_missing_arguments(qualname, 'keyword-only', missing))
     keywords.update(extra_keywords)
     return slots + list(args[argcount:]), keywords
+
+
+def _keyword_suggestion(code, keyword):
+    """The parameter CPython offers as "Did you mean" for an unexpected
+    ``keyword`` (Python/ceval.c, initialize_locals), or None: of the
+    parameters a keyword can bind, the first closest within about a third of
+    the characters involved (Python/suggestions.c, _Py_CalculateSuggestions).
+    C counts UTF-8 bytes where this counts characters, so the two can differ
+    for a non-ASCII name."""
+    from traceback import _MAX_CANDIDATE_ITEMS, _MOVE_COST, _levenshtein_distance
+    candidates = code.co_varnames[code.co_posonlyargcount:
+                                  code.co_argcount + code.co_kwonlyargcount]
+    if len(candidates) >= _MAX_CANDIDATE_ITEMS:
+        return None
+    best = best_distance = None
+    for name in candidates:
+        limit = (len(keyword) + len(name) + 3) * _MOVE_COST // 6
+        if best is not None:
+            limit = min(limit, best_distance - 1)
+        distance = _levenshtein_distance(keyword, name, limit)
+        if distance <= limit:
+            best, best_distance = name, distance
+    return best
 
 
 def _too_many_positional(qualname, argcount, defaults, given, kwonly_given):
