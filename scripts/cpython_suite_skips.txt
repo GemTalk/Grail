@@ -665,6 +665,7 @@ test.test_descr|ClassPropertiesAndMethods.test_subtype_resurrection|resurrects a
 test.test_types|TypesTests.test_capsule_type|asserts _datetime.datetime_CAPI is a types.CapsuleType -- a PyCapsule exported for C extensions through the C API; Grail's _datetime is no C module and exports no capsule
 test.test_types|TypesTests.test_names|compares types imported with and without CPython 3.14's C accelerator module _types (import_fresh_module fresh=/blocked=['_types']); Grail's types is pure Python and has no _types to block, so c_types is None
 test.test_types|TypesTests.test_method_descriptor_crash|gh-132747 regression test for the C default __get__() taking None as its second argument, reached through C types _io._TextIOBase and the C module _queue, which Grail does not have
+test.test_types|TypesTests.test_internal_sizes|asserts object.__basicsize__ and tuple.__itemsize__ are positive: the sizes of CPython's C structs (tp_basicsize, tp_itemsize). Grail's objects are GemStone objects whose physicalSize rounds to 16-byte granules, so no fixed part and per-item size decompose it, and inventing CPython's numbers would be worse than not having them
 # test_signal's handler-race stress test: a thread busy-loops raise_signal()
 # while the main thread waits for at least one signal to arrive.  Grail's
 # threads are cooperative green threads, so the busy thread never yields and
