@@ -1032,3 +1032,47 @@ test.test_stat
 #
 #   codeccallbacks   43t OK
 test.test_codeccallbacks
+
+# --- Re-trial of #1382 (added 2026-12-13): ten modules that now run ---
+#
+# The 2026-10-08 trial (#1382) was re-run on 2026-12-13 over the same 43
+# modules; its results are on that issue.  These ten met the trial's rule --
+# they RUN (no IMPORTERROR, CRASH or TIMEOUT) -- and are wired as tracked
+# baselines.  Each is CPython 3.14.4's, vendored verbatim, as is
+# test/encoded_modules/, which test_source_encoding imports.  Measured on
+# Darwin arm64:
+#
+#   syntax           45t  8F       SyntaxError wording (4), SyntaxWarning not
+#                                  raised (2)
+#   source_encoding  91t  6F 1E    a SyntaxError for a non-UTF-8 byte has no
+#                                  .text (5) and one wrong lineno; importing
+#                                  the module @test_<pid>_tmp (TESTFN) is a
+#                                  Smalltalk ArgumentError, error 2149
+#   type_comments    18t 14F 1E    SyntaxError not raised (7);
+#                                  ast.parse(type_comments=True) records none (6)
+#   eof               6t  1F       a trailing backslash's error text lacks
+#                                  its final newline
+#   strtod            9t  6F       5 are float.hex(0.0): Grail answers
+#                                  0x0.0000000000000p+0, CPython 0x0.0p+0
+#   module           39t 11F 1E    repr() of a module leaves out its loader,
+#                                  spec or namespace (6); AttributeError wording
+#   genexps           1 doctest F  not yet diagnosed
+#   metaclass         1 doctest F  type object 'WeirdClass' has no attribute
+#                                  'value'
+#   pep646_syntax     1 doctest F  a SyntaxError the doctest does not expect:
+#                                  var-positional argument cannot have default
+#   math_property     2t, 2 skip   as CPython does without hypothesis installed
+#
+# A doctest module is one test, so its FAIL does not say how many examples
+# fail.  test_module was a CRASH in 2026-10 (#1233: repr() of the module's
+# __dict__ ran sys.breakpoint); it runs to the end now.
+test.test_syntax
+test.test_source_encoding
+test.test_type_comments
+test.test_eof
+test.test_strtod
+test.test_module
+test.test_genexps
+test.test_metaclass
+test.test_pep646_syntax
+test.test_math_property
