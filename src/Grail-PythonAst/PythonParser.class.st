@@ -44,7 +44,8 @@ Class {
 		'futureImports',
 		'expressionHead',
 		'openExpressions',
-		'specFieldStarts'
+		'specFieldStarts',
+		'fstringNesting'
 	],
 	#category : 'Grail-Parser'
 }
@@ -392,6 +393,18 @@ PythonParser class >> maximumFieldNesting [
 	So the three levels of f'{1:{2:{3}}}' are accepted and a fourth is not."
 
 	^ 3
+
+]
+
+{ #category : 'Grail-constants' }
+PythonParser class >> maximumFStringNesting [
+
+	"How deep f-strings and t-strings may nest, one inside another's field:
+	CPython's MAXFSTRINGLEVEL (Parser/lexer/state.h), checked in
+	Parser/lexer/lexer.c when a string opens.  149 levels parse; the 150th is
+	``too many nested f-strings or t-strings''."
+
+	^ 150
 
 ]
 
@@ -1554,6 +1567,32 @@ PythonParser >> ___formattedValueOf: exprAst conversion: conversionChar formatSp
 
 ]
 
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___fstringContentSpanOf___: aToken [
+	"The source indexes of the first and last characters between aToken's
+	quotes, the bounds of an f-string's literal text for the positions
+	ast.parse gives its parts -- or nil where they cannot be read off the
+	source, as for a format spec's synthetic token.  An empty triple-quoted
+	string is six quotes, and ``f'''' is two, which is why the length is
+	checked as well as the three characters."
+
+	| first last quote quoteSize |
+	(aToken isFormatSpec or: [aToken position isNil or: [aToken endPosition isNil]])
+		ifTrue: [^ nil].
+	first := aToken position.
+	last := aToken endPosition min: source size.
+	[first <= last and: [((source at: first) == $' or: [(source at: first) == $"]) not]]
+		whileTrue: [first := first + 1].
+	first > last ifTrue: [^ nil].
+	quote := source at: first.
+	quoteSize := (last - first + 1 >= 6
+		and: [(source at: first + 1) == quote and: [(source at: first + 2) == quote]])
+			ifTrue: [3]
+			ifFalse: [1].
+	^ { first + quoteSize. last - quoteSize }
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___fstringDebugEqualsIn___: text [
 	"Index of the trailing ``='' that makes a replacement field the
@@ -1620,6 +1659,39 @@ PythonParser >> ___fstringError___: aMessage token: aTok fieldAt: aFieldStart in
 ]
 
 { #category : 'Grail-parsing - atoms' }
+PythonParser >> ___fstringLineAt___: anIndex from: aToken [
+	"The line source index anIndex is on, counted from aToken's start, whose
+	line is known.  An f-string's parts lie inside its tokens, so the count is
+	as short as the token, where one from the top of the module is not."
+
+	| line lf |
+	line := aToken line.
+	lf := Character lf.
+	aToken position to: (anIndex min: source size + 1) - 1 do: [:i |
+		(source at: i) == lf ifTrue: [line := line + 1]].
+	^ line
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___fstringNesting___ [
+	"How many f-strings or t-strings enclose the source this parser reads: 0
+	for a module, one more for each replacement field's child parse
+	(parseFStringLiteral).  A format spec's parse is part of the same string
+	and keeps its field's count (___fstringSpecExprFor:at:)."
+
+	^ fstringNesting ifNil: [0]
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___fstringNesting___: anInteger [
+
+	fstringNesting := anInteger
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
 PythonParser >> ___fstringPartToAst: assoc from: startTok [
 	"Turn a (#literal -> string) or (#expr -> exprAst) pair into the
 	matching AST node — literals become a ConstantAst, expr-parts are
@@ -1632,6 +1704,20 @@ PythonParser >> ___fstringPartToAst: assoc from: startTok [
 			from: startTok to: startTok ; yourself
 	].
 	^ assoc value
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___fstringSpanFrom___: aStart to: anEnd in: aToken [
+	"{ first index. last index. first line. end line } of a part of aToken.
+	The end line is the one CPython's EXCLUSIVE end lies on, the line of the
+	character after the last: a part ending in a newline ends at column 0 of
+	the next line, as the text after the field in ``f'''{x}\n''''' does."
+
+	^ { aStart.
+		anEnd.
+		self ___fstringLineAt___: aStart from: aToken.
+		self ___fstringLineAt___: anEnd + 1 from: aToken }
 
 ]
 
@@ -1655,6 +1741,7 @@ PythonParser >> ___fstringSpecExprFor: spec at: locTok [
 	| innerParser specAst specToken |
 	innerParser := PythonParser basicNew source: ''.
 	innerParser ___mangleClassStack___: self ___mangleClassStack___ copy.
+	innerParser ___fstringNesting___: self ___fstringNesting___.
 	"The spec's fields, anchored in THIS source as the field scan recorded
 	them, so the child's errors and nodes are located in it -- an error in
 	``f'{10:{ }}''' had no location at all (eval reported ``None'')."
@@ -2097,25 +2184,48 @@ PythonParser >> ___isTupleFrom: first to: last [
 ]
 
 { #category : 'Grail-parsing - atoms' }
-PythonParser >> ___joinedStrFromParts___: parts from: startTok [
+PythonParser >> ___joinedStrFromParts___: parts from: startTok spans: someSpans [
 	"What ast.parse answers for an f-string: CPython's JoinedStr, holding the
 	literal text -- adjacent pieces merged into one Constant, as CPython's
 	parser merges them -- and a FormattedValue per field.  Only the ast
 	module sees it; compiled code keeps the concatenation parseFStringLiteral
-	builds, which is why the ast form answered a Call or a BinOp."
+	builds, which is why the ast form answered a Call or a BinOp.
 
-	| values literal |
+	someSpans holds the source span of each literal piece parseFStringLiteral
+	could place.  A merged Constant runs from its first piece's start to its
+	last piece's end, as CPython's does: ``f'a{x}b' 'c''' gives 'bc' the
+	columns from the b to the end of the second token, quotes included.  A
+	run with a piece that has no span is placed at the literal's first token,
+	where every part used to be (test_fstring
+	test_ast_line_numbers_multiline_fstring)."
+
+	| values literal span flush |
 	values := OrderedCollection new.
 	literal := nil.
-	parts do: [:part |
+	span := nil.
+	flush := [
+		literal isNil ifFalse: [| constant |
+			constant := self ___fstringPartToAst: #literal -> literal from: startTok.
+			span isNil ifFalse: [self ___locate___: constant span: span].
+			values add: constant.
+			literal := nil]].
+	parts do: [:part | | partSpan |
 		part key == #literal
-			ifTrue: [literal := literal isNil ifTrue: [part value] ifFalse: [literal , part value]]
+			ifTrue: [
+				partSpan := someSpans isNil ifTrue: [nil] ifFalse: [someSpans at: part otherwise: nil].
+				literal isNil
+					ifTrue: [
+						literal := part value.
+						span := partSpan]
+					ifFalse: [
+						literal := literal , part value.
+						span := (span notNil and: [partSpan notNil])
+							ifTrue: [{ span at: 1. partSpan at: 2. span at: 3. partSpan at: 4 }]
+							ifFalse: [nil]]]
 			ifFalse: [
-				literal isNil ifFalse: [
-					values add: (self ___fstringPartToAst: #literal -> literal from: startTok).
-					literal := nil].
+				flush value.
 				values add: part value]].
-	literal isNil ifFalse: [values add: (self ___fstringPartToAst: #literal -> literal from: startTok)].
+	flush value.
 	^ JoinedStrAst new
 		values: values asArray;
 		from: startTok to: self lastToken;
@@ -2168,6 +2278,51 @@ PythonParser >> ___lastTokenOfLine___ [
 	[j < tokens size and: [((tokens at: j + 1) type == #NEWLINE
 		or: [(tokens at: j + 1) type == #ENDMARKER]) not]] whileTrue: [j := j + 1].
 	^ tokens at: (j min: tokens size)
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___locate___: aNode span: aSpan [
+	"Give aNode the span ___fstringSpanFrom___:to:in: answered."
+
+	aNode
+		beginPosition: (aSpan at: 1);
+		endPosition: (aSpan at: 2);
+		beginLine: (aSpan at: 3);
+		endLine: (aSpan at: 4).
+	^ aNode
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___locateFStringField___: aFormattedValue from: anOpen to: aClose spec: aColon in: aToken [
+	"Give a field's FormattedValue the span ast.parse reports, its braces and
+	all between them, conversion and spec included; its format spec's
+	JoinedStr the text from the ``:'' up to the closing brace; and that
+	spec's literal pieces the text between its nested fields.  Those fields
+	were located by the spec's own parse, through the anchors the field scan
+	recorded for them (___specFieldStartFor:field:at:specSize:), so only the
+	literal text around them is placed here."
+
+	| spec values |
+	self ___locate___: aFormattedValue span: (self ___fstringSpanFrom___: anOpen to: aClose in: aToken).
+	spec := aFormattedValue format_spec.
+	(spec isNil or: [aColon isNil]) ifTrue: [^ self].
+	self ___locate___: spec span: (self ___fstringSpanFrom___: aColon to: aClose - 1 in: aToken).
+	values := spec values.
+	values doWithIndex: [:each :i | | start end |
+		(each isKindOf: ConstantAst) ifTrue: [
+			start := i = 1
+				ifTrue: [aColon + 1]
+				ifFalse: [(values at: i - 1) endPosition ifNotNil: [:e | e + 1]].
+			end := i = values size
+				ifTrue: [aClose - 1]
+				ifFalse: [(values at: i + 1) beginPosition ifNotNil: [:b | b - 1]].
+			(start notNil and: [end notNil
+				and: [start > aColon and: [end < aClose and: [start <= end]]]])
+					ifTrue: [
+						self ___locate___: each
+							span: (self ___fstringSpanFrom___: start to: end in: aToken)]]]
 
 ]
 
@@ -5638,11 +5793,32 @@ PythonParser >> parseFStringLiteral [
 	| startTok tok value parts pos len ch result converted
 	  innerParser exprAst exprText conversion formatSpec exprStart
 	  specBuf inSpec aTok innerSource debugEq rawExpr lead leadNewlines
-	  wrapped anchor sawT sawF uncommented hadComment |
+	  wrapped anchor sawT sawF uncommented hadComment
+	  astSpans contentSpan segStart pending addLiteral closeSegment srcOpen srcClose specColon |
 	startTok := self peek.
 	parts := OrderedCollection new.
 	sawT := false.
 	sawF := false.
+	"For ast.parse, where each part of the JoinedStr has a span of its own
+	(___joinedStrFromParts___:from:spans:), the source span of each literal
+	piece.  The literal text between two fields -- or between a quote and a
+	field -- is one SEGMENT of the source, its escapes decoded and its doubled
+	braces collapsed, so its pieces are placed when the segment ends: at the
+	next field's brace or the closing quote.  segStart nil means the segment's
+	start is not known, and its pieces keep the token's position."
+	astSpans := self ___parsingForAst___ ifTrue: [IdentityDictionary new] ifFalse: [nil].
+	astSpans notNil ifTrue: [pending := OrderedCollection new].
+	addLiteral := [:text | | part |
+		part := #literal -> text.
+		parts add: part.
+		astSpans notNil ifTrue: [pending add: part].
+		part].
+	closeSegment := [:segEnd |
+		(astSpans notNil and: [segStart notNil and: [segEnd notNil and: [segEnd >= segStart]]])
+			ifTrue: [| span |
+				span := self ___fstringSpanFrom___: segStart to: segEnd in: tok.
+				pending do: [:part | astSpans at: part put: span]].
+		astSpans notNil ifTrue: [pending := OrderedCollection new]].
 	[(aTok := self peek) notNil and: [aTok isString or: [aTok isFString or: [aTok isTString]]]] whileTrue: [
 		tok := self advance.
 		tok isTString ifTrue: [sawT := true].
@@ -5650,9 +5826,32 @@ PythonParser >> parseFStringLiteral [
 		value := tok value.
 		len := value size.
 		(tok isFString or: [tok isTString]) ifFalse: [
-			"Plain string token — append as a literal segment."
-			parts add: #literal -> value.
+			"Plain string token — append as a literal segment.  Its span is the
+			whole token, prefix and quotes included, as CPython's is."
+			(addLiteral value: value) ifNotNil: [:part |
+				(astSpans notNil and: [tok endPosition notNil]) ifTrue: [
+					astSpans at: part put: (self ___fstringSpanFrom___: tok position
+						to: tok endPosition in: tok)]].
+			astSpans notNil ifTrue: [pending := OrderedCollection new].
 		] ifTrue: [
+	"CPython's lexer refuses the string that would nest too deep as it opens,
+	at its quote.  A field's child parse reads that string, so here the error
+	is the child's, moved onto each enclosing field in turn
+	(___signalFieldError___:in:token:field:at:).  Without the limit, the
+	recursion through every child parse exhausted the stack instead."
+	(tok isFormatSpec not
+		and: [self ___fstringNesting___ + 1 >= self class maximumFStringNesting])
+			ifTrue: [| quote |
+				quote := tok position.
+				[quote < source size and: [((source at: quote) == $' or: [(source at: quote) == $"]) not]]
+					whileTrue: [quote := quote + 1].
+				^ PythonParser ___signal___: SyntaxError
+					message: 'too many nested f-strings or t-strings'
+					in: source from: quote to: nil].
+	astSpans notNil ifTrue: [
+		contentSpan := self ___fstringContentSpanOf___: tok.
+		segStart := contentSpan ifNotNil: [:span | span at: 1].
+		pending := OrderedCollection new].
 	pos := 1.
 	[pos <= len] whileTrue: [
 		ch := value at: pos.
@@ -5662,7 +5861,7 @@ PythonParser >> parseFStringLiteral [
 			``peek != '{' || in_format_spec''): ``f'{3:{{x}}}''' formats 3 with
 			the set {x}, and ``f'{3:{{>10}''' is a field with no expression."
 			((pos < len) and: [(value at: pos + 1) == ${ and: [tok isFormatSpec not]]) ifTrue: [
-				parts add: #literal -> '{'.
+				addLiteral value: '{'.
 				pos := pos + 2.
 			] ifFalse: [
 				"Placeholder: scan to the matching unescaped right-brace
@@ -5674,6 +5873,19 @@ PythonParser >> parseFStringLiteral [
 				| bracketDepth strQuote strTriple exprEnd exprStop specStarts |
 				pos := pos + 1.
 				exprStart := pos.
+				"Where the field's braces stand in the source, for ast.parse: its
+				text is verbatim, so the tokenizer's anchor for it maps the one to
+				the other (PythonToken >> fieldStarts).  The literal text before it
+				ends at its brace."
+				astSpans notNil ifTrue: [
+					srcOpen := tok fieldStarts ifNotNil: [:fs |
+						(fs detect: [:a | (a at: 1) = exprStart] ifNone: [nil])
+							ifNotNil: [:a | (a at: 2) - 1]].
+					(srcOpen notNil and: [srcOpen between: 1 and: source size]) ifTrue: [
+						(source at: srcOpen) == ${ ifFalse: [srcOpen := nil]].
+					srcOpen isNil ifTrue: [segStart := nil].
+					closeSegment value: (srcOpen ifNotNil: [srcOpen - 1])].
+				specColon := nil.
 				"CPython's invalid_fstring_replacement_field: a field whose
 				expression is missing, named by what stands in its place."
 				[| k c |
@@ -5778,6 +5990,7 @@ PythonParser >> parseFStringLiteral [
 										"Format spec opener: ``:`` at depth 0."
 										(ch == $: and: [bracketDepth == 0]) ifTrue: [
 											exprStop ifNil: [exprStop := pos - 1].
+											specColon := pos.
 											inSpec := true.
 											pos := pos + 1.
 										] ifFalse: [
@@ -5792,6 +6005,14 @@ PythonParser >> parseFStringLiteral [
 				].
 				"After loop, pos is at the position past ``}``."
 				pos := exprEnd ifNil: [pos] ifNotNil: [exprEnd + 1].
+				astSpans notNil ifTrue: [
+					srcClose := (srcOpen notNil and: [exprEnd notNil])
+						ifTrue: [srcOpen + 1 + (exprEnd - exprStart)]
+						ifFalse: [nil].
+					"A spec's escapes are decoded (PythonTokenizer >> tokenizeString),
+					so past one the value no longer tracks the source."
+					(srcClose notNil and: [srcClose <= source size
+						and: [(source at: srcClose) == $}]]) ifFalse: [srcClose := nil]].
 				"The expression stops where its conversion or spec starts, as
 				recorded when the scan met the ``!'' or ``:''.  Counting back from
 				the brace instead missed whitespace after a conversion, which is
@@ -5819,7 +6040,14 @@ PythonParser >> parseFStringLiteral [
 				inside assertion messages that a passing test never reads."
 				debugEq := self ___fstringDebugEqualsIn___: exprText.
 				debugEq == 0 ifFalse: [
-					parts add: #literal -> exprText asString.
+					"Its span is the field's text up to where the conversion or spec
+					starts, the ``='' and the whitespace after it included."
+					(addLiteral value: exprText asString) ifNotNil: [:part |
+						(astSpans notNil and: [srcOpen notNil]) ifTrue: [
+							astSpans at: part put: (self ___fstringSpanFrom___: srcOpen + 1
+								to: srcOpen + 1 + ((exprStop ifNil: [exprEnd ifNil: [pos - 1] ifNotNil: [exprEnd - 1]]) - exprStart)
+								in: tok)]].
+					astSpans notNil ifTrue: [pending := OrderedCollection new].
 					(conversion isNil and: [formatSpec isNil])
 						ifTrue: [conversion := $r].
 					exprText := exprText copyFrom: 1 to: debugEq - 1].
@@ -5873,6 +6101,7 @@ PythonParser >> parseFStringLiteral [
 				exprAst := [
 					innerParser := PythonParser basicNew source: innerSource.
 					innerParser ___mangleClassStack___: self ___mangleClassStack___ copy.
+					innerParser ___fstringNesting___: self ___fstringNesting___ + 1.
 					innerParser parseExpression]
 						on: SyntaxError
 						do: [:error |
@@ -5939,7 +6168,16 @@ PythonParser >> parseFStringLiteral [
 						converted := self ___parsingForAst___
 							ifTrue: [self ___formattedValueOf: exprAst conversion: conversion formatSpec: formatSpec at: tok]
 							ifFalse: [self ___wrapFStringExpr: exprAst conversion: conversion formatSpec: formatSpec at: tok].
+						(astSpans notNil and: [srcOpen notNil and: [srcClose notNil]]) ifTrue: [
+							self ___locateFStringField___: converted from: srcOpen to: srcClose
+								spec: (specColon ifNotNil: [:colon | srcOpen + 1 + (colon - exprStart)])
+								in: tok].
 						parts add: #expr -> converted].
+				"The literal text after the field starts past its closing brace."
+				astSpans notNil ifTrue: [
+					segStart := (contentSpan notNil and: [srcClose notNil])
+						ifTrue: [srcClose + 1]
+						ifFalse: [nil]].
 			]
 		] ifFalse: [
 			ch == $} ifTrue: [
@@ -5949,7 +6187,7 @@ PythonParser >> parseFStringLiteral [
 				an escape decoded to arrives doubled (PythonTokenizer >>
 				tokenizeString), so only a brace written as itself gets here alone."
 				((pos < len) and: [(value at: pos + 1) == $}]) ifTrue: [
-					parts add: #literal -> '}'.
+					addLiteral value: '}'.
 					pos := pos + 2.
 				] ifFalse: [
 					^ self ___syntaxError___:
@@ -5962,15 +6200,18 @@ PythonParser >> parseFStringLiteral [
 				[pos <= len
 					and: [(value at: pos) ~= ${ and: [(value at: pos) ~= $}]]]
 					whileTrue: [pos := pos + 1].
-				parts add: #literal -> (value copyFrom: runStart to: pos - 1).
+				addLiteral value: (value copyFrom: runStart to: pos - 1).
 			]
 		]
 	].
+	"The literal text after the last field ends at the closing quote."
+	astSpans notNil ifTrue: [
+		closeSegment value: (contentSpan ifNotNil: [:span | span at: 2])].
 	].
 	].
 	sawT ifTrue: [^ self ___templateFromParts___: parts from: startTok].
 	(sawF and: [self ___parsingForAst___]) ifTrue: [
-		^ self ___joinedStrFromParts___: parts from: startTok].
+		^ self ___joinedStrFromParts___: parts from: startTok spans: astSpans].
 	"Empty f-string → empty literal."
 	parts isEmpty ifTrue: [
 		result := ConstantAst new
