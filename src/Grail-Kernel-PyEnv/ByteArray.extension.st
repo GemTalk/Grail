@@ -407,8 +407,22 @@ ByteArray class >> __new__: source [
 	str / buffer / int / iterable fallbacks.  A class may also set
 	``__bytes__ = None'' to BLOCK the conversion (gh-24731 /
 	test_bytes_blocking), which is a TypeError even for a bytes subclass."
-	hook := [source @env1:___pyAttrLoad___: #'__bytes__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	"...but prove the hook ABSENT before asking for it.  A failed
+	___pyAttrLoad___: raises AttributeError, and building that exception (its
+	frame-locals snapshot above all) was ~94% of a bytes(list) call -- about
+	35 of 39 us (#1399) -- for what is by far the commonest answer.  With no
+	compiled __bytes__ anywhere in the class chain, and nothing
+	___typeDunderMayHold___: can see (a class-body value or ``None'' blocker,
+	a store in this session, a secondary base), there is no hook on the type,
+	which is the only place CPython looks for one (_PyObject_LookupSpecial).
+	That gate is str()'s, bool()'s and format()'s, with the one gap its
+	comment names: a class attribute committed by an EARLIER session."
+	hook := ((sourceClass @env0:whichClassIncludesSelector: #'__bytes__' environmentId: 1) == nil
+			and: [(source @env1:___typeDunderMayHold___: #'__bytes__') @env0:not])
+		ifTrue: [nil]
+		ifFalse: [
+			[source @env1:___pyAttrLoad___: #'__bytes__']
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"...on the TYPE (#1481): an instance attribute named __bytes__ is not the
 	hook, and the ``source __bytes__'' send below would not find it either --
 	so a stored one must not route there."
