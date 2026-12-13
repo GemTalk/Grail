@@ -4063,6 +4063,25 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 							@env0:on: AbstractException do: [:ex | ex @env0:return: nil])
 						== (Python @env0:at: #type otherwise: nil)]]])
 			ifTrue: [(Python @env0:at: #importlib) @env0:___refuseLayoutConflict___: basesArray]].
+	"A METACLASS CONFLICT is __build_class__'s refusal too, made before the body
+	runs: the keyword's metaclass, or type, and every base's own must have a
+	most derived member.  Only asked where there can be one -- two bases, or a
+	keyword and a base.
+
+	And a keyword that is a type is only where the calculation STARTS: ``class
+	D(C, metaclass=type)'' over a C of BMeta is BMeta's to build, __prepare__
+	and all, so the statement goes on as if BMeta had been named.  Only for a
+	Python metaclass; Grail's own (EnumType) reach a class by other routes."
+	((basesArray @env0:isKindOf: SequenceableCollection)
+			and: [basesArray @env0:size @env0:> 1
+				or: [aMetaclass notNil and: [basesArray @env0:size @env0:> 0]]]) ifTrue: [
+		| winner |
+		winner := type ___grailCalculateMetaclass___: basesArray from: (aMetaclass ifNil: [type]).
+		(aMetaclass notNil
+			and: [winner ~~ aMetaclass
+			and: [(winner @env0:isKindOf: Behavior)
+			and: [winner ___grailIsPythonClass___]]])
+				ifTrue: [^ self ___grailPrepareNamespace___: winner bases: basesArray keywords: kwargs]].
 	"RECORD THE METACLASS HERE.  ClassDefAst also emits a ___grailSetMetaclass___
 	from its class-keyword loop, but that runs AFTER ___pyClassDefined___: --
 	where the metaclass __new__/__init__ dispatch happens -- so a record written
@@ -6977,6 +6996,24 @@ Object >> ___allocateInstance___: positional kw: keywords [
 		args @env0:add: self.
 		positional @env0:do: [:each | args @env0:add: each].
 		^ fn @env1:value: args @env0:asArray value: keywords].
+	"A DECORATED __new__ -- ``@classmethod def __new__(*args)'' -- compiles
+	onto the METACLASS, where the instance-side probes below never look, so
+	the class was allocated by object.__new__ as if it had none (test_descr
+	test_funny_new).  CPython's slot_tp_new reads __new__ off the TYPE and
+	calls what it gets with the class first: a classmethod is bound to the
+	class already and so receives it twice, ``(C, C, 1, 2)'', and a
+	staticmethod once.  The class attribute read gives exactly that binding.
+	Gated on the marker ___grailInstallClassSideForwarders___ leaves on such
+	a class (inherited by its subclasses), then on the def being nearer than
+	any instance-side one, so an ordinary class pays one cached respondsTo:."
+	((self ___respondsTo___: #'___grailClassSideNew___')
+		and: [self ___grailClassSideDefIsNearer___: #'__new__'
+			family: (self ___selectorFamilyFor___: #'__new__' string: '__new__')]) ifTrue: [
+		| args |
+		args := OrderedCollection @env0:new.
+		args @env0:add: self.
+		positional @env0:do: [:each | args @env0:add: each].
+		^ (self ___pyAttrLoad___: #'__new__') @env1:value: args @env0:asArray value: keywords].
 	found := (self @env0:whichClassIncludesSelector: #'___new__:kw:' environmentId: 1) ~~ nil.
 	found ifFalse: [
 		n := positional @env0:size.
@@ -13471,6 +13508,29 @@ Object >> ___grailSelectorOfPattern___: aPattern [
 	(aPattern @env0:subStrings: ' ') @env0:do: [:tok |
 		(tok @env0:last @env0:= $:) ifTrue: [out @env0:nextPutAll: tok]].
 	^ out @env0:contents @env0:asSymbol
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailSetKeywordMetaclass___: aMetaclass [
+	"Record the ``metaclass='' keyword of the class statement building the
+	receiver -- or the most derived metaclass when a base's is more derived
+	than the keyword.  ``class D(C, metaclass=type)'' over a C of
+	BMeta is BMeta's class (test_descr test_metaclass): __build_class__
+	starts its calculation at the keyword, it does not stop there.
+	___grailPrepareNamespace___:bases:keywords: has already recorded that
+	winner; this send comes from the class-keyword loop, later, and recording
+	the bare keyword here demoted it again, so BMeta's __new__ never ran and
+	type(D) answered type."
+
+	| own |
+	(aMetaclass isKindOf: Behavior) ifFalse: [^ self].
+	own := self ___grailOwnMetaclass___.
+	((own ~~ nil and: [own ~~ aMetaclass])
+		and: [(own isKindOf: Behavior)
+		and: [((builtins @env1:instance) @env1:issubclass: own _: aMetaclass) ___isTruthy___]])
+		ifTrue: [^ self].
+	^ self ___grailSetMetaclass___: aMetaclass
 
 ]
 

@@ -8886,10 +8886,22 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 					with a ``__slots__ = ()'' ABC could not keep the
 					_exit_callbacks its own __init__ assigned.  CPython gives a
 					class without __slots__ a __dict__ whatever its bases say."
+					"Nor a CLASS-SIDE FORWARDER (Behavior >>
+					___grailInstallClassSideForwarders___): it is the instance-side
+					way in to the base's @classmethod, which the class-side pass
+					below copies itself.  Copied, it became an ordinary method of
+					aClass -- a Grail-MI-Inherited one, which reads as a def -- and
+					``S.__subclasshook__'' for ``class S(list, Mapping)'' answered
+					that instance method unbound, so ABCMeta's
+					``cls.__subclasshook__(C)'' raised ``type object 'S' has no
+					method''."
 					(shouldCopy and: [sel == #'___pySlotIndexFor___:'
 						or: [sel == #'___pySlotsStrict___'
-						or: [([walker categoryOfSelector: sel environmentId: 1] on: Error do: [:e | nil])
-							= #'Grail-Inferred Slots']]]) ifTrue: [shouldCopy := false].
+						or: [| srcCat |
+							srcCat := [walker categoryOfSelector: sel environmentId: 1]
+								on: Error do: [:e | nil].
+							srcCat = #'Grail-Inferred Slots'
+								or: [srcCat = #'Grail-Class Side Forwarders']]]]) ifTrue: [shouldCopy := false].
 					shouldCopy ifTrue: [
 						self ___copyMethod___: sel from: walker to: aClass
 							category: 'Grail-MI-Inherited'.
@@ -9129,6 +9141,14 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 	so Select -- and ``Select[...]'' went to typing, which refused it as not
 	generic (sqlmodel's _expression_select_cls, at import)."
 	(owner == Object class or: [owner == PythonInstance class]) ifTrue: [^ false].
+	"So is OBJECT's own instance side, which every class reaches last, through
+	Class and Behavior: a class is an object.  It is where object's
+	``__subclasshook__:'' lives, and counted as provided it kept
+	collections.abc's classmethod off ``class S(list, Mapping)'' -- whose
+	metaclass chain runs through the kernel's, not PythonInstance class --
+	so ``S.__subclasshook__'' read unbound and ABCMeta's call of it raised
+	``type object 'S' has no method''."
+	owner == Object ifTrue: [^ false].
 	owner isMeta ifFalse: [^ true].
 	(owner thisClass includesSelector: #'___pyDefinedClass___' environmentId: 1)
 		ifFalse: [^ true].

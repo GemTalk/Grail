@@ -10135,10 +10135,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						with: {[e var: (self ___hdrTempForKeyword___: kw)]}]].
 			"CLASS KEYWORD ``metaclass='': record it, so a metaclass-defined
 			comparison can be found for ``A < B''.  See object >>
-			___grailSetMetaclass___ for why it is a record, not a construction."
+			___grailSetMetaclass___ for why it is a record, not a construction,
+			and ___grailSetKeywordMetaclass___: for why a base's more derived
+			metaclass is recorded in the keyword's place."
 			(kw name notNil and: [kw name asString = 'metaclass']) ifTrue: [
 				e statement: [
-					e send: #'___grailSetMetaclass___:' env: 1 to: clsVar
+					e send: #'___grailSetKeywordMetaclass___:' env: 1 to: clsVar
 						with: {[e var: (self ___hdrTempForKeyword___: kw)]}]]]].
 
 	"RUN THE METACLASS.  Last of the class-construction steps and the one that

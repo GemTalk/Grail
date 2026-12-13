@@ -58,6 +58,78 @@ type class >> ___grailBuildWithMetaclass___: mcls as: aBlock [
 ]
 
 { #category : 'Grail-Class Construction' }
+type class >> ___grailCalculateMetaclass___: bases from: aMetaclass [
+	"The most derived of aMetaclass and the metaclasses of bases, raising
+	CPython's TypeError when they have none (Objects/typeobject.c,
+	_PyType_CalculateMetaclass): each base's type must be an ancestor or a
+	descendant of the winner so far.  Answers aMetaclass itself when it is no
+	type (see below).
+
+	The winner is what the class statement uses, not the keyword: ``class
+	D(C, metaclass=type)'' over a C of BMeta is built by BMeta, its
+	__prepare__ and __new__ included (test_descr test_metaclass).
+
+	    class M1(type): pass
+	    class M2(type): pass
+	    class B(A1, A2): pass     # A1 of M1, A2 of M2 -- refused
+
+	Grail built B anyway, as M1's, so a class whose two bases each expect
+	their own metaclass's behaviour got only one of them (test_descr
+	test_errors).  Asked by the class statement and by type.__new__, the two
+	places CPython asks.
+
+	PYTHON's subclass relation, not the Smalltalk superclass chain: a
+	metaclass Grail declares in Smalltalk need not sit under ``type'' there,
+	and a refusal on that difference would break a class CPython accepts.
+
+	Only between TYPES, and only where Grail can answer the relation.  Every
+	base whose metaclass is not one is skipped -- no refusal and no
+	substitution, which is what Grail did before it calculated anything:
+
+	  * a class that is no type.  CPython refuses ``class X(object,
+	    metaclass=M)'' for a plain ``class M'', but Grail's vendored django
+	    and jinja2 rewrote their metaclasses as plain classes (ModelBase,
+	    MediaDefiningClass, NodeType, ...) and depend on Grail ignoring them.
+	  * a metaclass Grail declares in Smalltalk: enum.EnumType is ``Enum
+	    class'', a GemStone metaclass, and a Python class over it is built
+	    over type instead, so ``issubclass(class M(EnumType), EnumType)'' is
+	    False and ``class IDEnum(StrEnum, metaclass=IDEnumMeta)'', which
+	    CPython accepts, read as a conflict.
+	  * two loads of one metaclass.  A canonical class survives a re-import
+	    with the metaclass its first load recorded, and the re-import's copy
+	    of that metaclass is a different, unrelated class."
+
+	| bi winner isType sameName |
+	(bases @env0:isKindOf: SequenceableCollection) ifFalse: [^ aMetaclass].
+	(aMetaclass @env0:isKindOf: Behavior) ifFalse: [^ aMetaclass].
+	bi := builtins @env1:instance.
+	isType := [:m |
+		m == type
+			or: [(m @env0:isKindOf: Behavior)
+				and: [m @env0:isMeta @env0:not
+				and: [(bi @env1:issubclass: m _: type) ___isTruthy___]]]].
+	sameName := [:a :b |
+		[(a @env0:name @env0:= b @env0:name)
+			and: [(a ___pyAttrLoad___: #'__module__') @env0:= (b ___pyAttrLoad___: #'__module__')]]
+			@env0:on: AbstractException do: [:e | e @env0:return: false]].
+	(isType @env0:value: aMetaclass) ifFalse: [^ aMetaclass].
+	winner := aMetaclass.
+	bases @env0:do: [:base | | candidate |
+		(base @env0:isKindOf: Behavior) ifTrue: [
+			candidate := bi @env1:type: base.
+			(candidate == winner
+				or: [(isType @env0:value: candidate) @env0:not
+				or: [(sameName @env0:value: candidate value: winner)
+				or: [(bi @env1:issubclass: winner _: candidate) ___isTruthy___]]]) ifFalse: [
+					(bi @env1:issubclass: candidate _: winner) ___isTruthy___ ifFalse: [
+						^ TypeError @env1:___signal___:
+							'metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases'].
+					winner := candidate]]].
+	^ winner
+
+]
+
+{ #category : 'Grail-Class Construction' }
 type class >> ___grailWinningMetaclassOf___: bases [
 	"The most derived of the receiver and the bases' own metaclasses, or nil
 	when two of them conflict (Objects/typeobject.c,
@@ -309,6 +381,7 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 					(___cellVal ___pyTypeNameForError___) @env0:, '''>')]].
 	(Python @env0:at: #importlib) @env0:___refuseUnacceptableBases___: bases.
 	(Python @env0:at: #importlib) @env0:___refuseDuplicateBases___: bases.
+	type ___grailCalculateMetaclass___: bases from: mcls.
 	pending := type ___classUnderConstruction___.
 	"DIFFERENT BASES BUILD A DIFFERENT CLASS.  The class under construction can
 	only be answered when the metaclass asks for the class the statement was
@@ -355,7 +428,16 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 		compiled method a data attribute holding a bound method (see
 		object class >> ___grailDispatchMetaclass___ for what that broke), so a
 		binding the metaclass left as it found it is skipped."
-		(ns @env0:isNil @env0:not and: [ns @env0:isEmpty @env0:not]) ifTrue: [
+		(ns @env0:isNil @env0:not and: [ns @env0:isEmpty @env0:not]) ifTrue: [ | own |
+			"The class's OWN names, for ``does not have it at all'' below.  An
+			attribute read answered an INHERITED value too, so a __prepare__
+			entry a base also carries -- ``class C(B)'' under BMeta, whose
+			__prepare__ adds BMeta_was_here, which B holds -- was taken as the
+			class's own and never stored (test_descr test_metaclass)."
+			own := [pending ___classDict___]
+				@env0:on: AbstractException do: [:ex |
+					(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+					ex @env0:return: nil].
 			ns @env0:keysAndValuesDo: [:k :v |
 				"``__classcell__'' is protocol, not a class attribute.  CPython
 				consumes it here and never stores it on the class -- copying it
@@ -376,12 +458,14 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 				and extra='allow' refused it as not a dict annotation."
 				((k @env0:asString @env0:= '__classcell__') @env0:not
 					and: [(pending ___grailNamespaceChanged___: k value: v)
+						or: [(own @env0:notNil
+								and: [(own @env1:__contains__: k) ___isTruthy___ @env0:not])
 						or: [([pending ___pyAttrLoad___: k @env0:asSymbol. false]
 							@env0:on: AbstractException do: [:ex | ex @env0:return: true])
 						or: [(k @env0:asString @env0:= '__annotations__')
 							and: [[((pending ___pyAttrLoad___: #'__annotations__')
 									@env1:__eq__: v) ___isTruthy___ @env0:not]
-								@env0:on: AbstractException do: [:ex | ex @env0:return: false]]]]])
+								@env0:on: AbstractException do: [:ex | ex @env0:return: false]]]]]])
 						@env0:ifTrue: [
 						[pending ___pyAttrStore___: k @env0:asSymbol put: v]
 							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]].
@@ -526,6 +610,7 @@ type class >> _new: positional kw: kwargs [
 		ns)'' is that metaclass's call.  ``type('T', (Model,), {})'' built a
 		class of Model's metaclass without running either
 		(test_types test_metaclass_new_error)."
+		type ___grailCalculateMetaclass___: (positional @env0:at: 2) from: self.
 		winner := self ___grailWinningMetaclassOf___: (positional @env0:at: 2).
 		((winner ~~ self and: [winner notNil])
 			and: [object ___grailMetaclassConstructs___: winner]) ifTrue: [

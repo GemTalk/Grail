@@ -384,10 +384,25 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	as cls and a staticmethod ignores.
 
 	Only where a Python base below the universal roots defines the selector on
-	its instance side, in a class-body category: nothing else sends it to an
-	instance.  A base's own forwarder does not count -- it already sends to
-	``self class'', which is this class for this class's instances.  __new__
-	is static by nature and never an instance method.
+	its instance side, in a class-body category -- or where ANY base, a root
+	or a builtin included, defines a DUNDER of that name.  An ordinary name a
+	root answers is plumbing no Python code sends to an instance; a dunder is
+	the Python protocol itself, and ``obj.__getstate__()'' or
+	``obj.__reduce__()'' compiles to exactly that send.  So a
+	``@classmethod def __getstate__(cls)'' was ignored for object's own, and
+	an int subclass's ``@classmethod def __getnewargs__(cls)'' for int's:
+	copy and pickle read the default state and rebuilt the wrong object
+	(test_descr test_reduce_copying), and format(), hash() and
+	sys.getsizeof() ignored a decorated __format__, __hash__ or __sizeof__.
+
+	A base's own forwarder does not count -- it already sends to ``self
+	class'', which is this class for this class's instances.
+
+	__new__ is static by nature and never an instance method, in any arity:
+	an instance-side ``__new__:_:'' is what the allocator reads as a
+	class-body ``def __new__''.  A decorated one gets the class-side marker
+	___grailClassSideNew___ instead, which sends the allocator to the class
+	attribute (object class >> ___allocateInstance___:kw:).
 
 	The forwarders are filed under their own category, and a class-side
 	marker ___grailClassSideOverrides___ records that the class has any: a
@@ -395,34 +410,52 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	(___grailClassSideDefIsNearer___:family:), which the forwarder, being an
 	instance method nearer than the base's, would otherwise shadow."
 
-	| meta sup installed md lf |
+	| meta sup installed md lf newDef |
 	meta := self @env0:class.
 	sup := self @env0:superclass.
 	sup == nil ifTrue: [^ self].
 	md := meta @env0:methodDictForEnv: 1.
 	md == nil ifTrue: [^ self].
 	installed := false.
+	newDef := false.
 	md @env0:keys @env0:asArray
-		@env0:do: [:sel | | owner |
+		@env0:do: [:sel | | owner name |
+			"The Python name: the first keyword, less the leading ``_'' of the
+			varargs spelling ``_m:kw:''."
+			name := (sel @env0:asString @env0:subStrings: ':') @env0:first.
+			((sel @env0:asString @env0:endsWith: ':kw:') and: [name @env0:beginsWith: '_'])
+				ifTrue: [name := name @env0:copyFrom: 2 to: name @env0:size].
 			((meta @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Methods'
-				and: [sel ~~ #'__new__'
+				and: [name @env0:= '__new__']) ifTrue: [newDef := true].
+			((meta @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Methods'
+				and: [(name @env0:= '__new__') @env0:not
 				and: [((sel @env0:asString @env0:copyFrom: 1 to: (3 @env0:min: sel @env0:size)) @env0:= '___') @env0:not]])
-				ifTrue: [
+				ifTrue: [ | ownerCat |
 					owner := sup @env0:whichClassIncludesSelector: sel environmentId: 1.
+					ownerCat := owner == nil
+						ifTrue: [nil]
+						ifFalse: [owner @env0:categoryOfSelector: sel environmentId: 1].
 					(owner ~~ nil
-						and: [owner ~~ PythonInstance
-						and: [owner ~~ Object
-						and: [(owner @env0:categoryOfSelector: sel environmentId: 1)
-								@env0:~= #'Grail-Class Side Forwarders'
-						and: [self ___isPythonSourceMethodCategory___:
-								(owner @env0:categoryOfSelector: sel environmentId: 1)]]]])
+						and: [ownerCat @env0:~= #'Grail-Class Side Forwarders'
+						and: [((name @env0:size @env0:> 4
+								and: [(name @env0:beginsWith: '__')
+								and: [name @env0:endsWith: '__']])
+							or: [owner ~~ PythonInstance
+								and: [owner ~~ Object
+								and: [self ___isPythonSourceMethodCategory___: ownerCat]]])]])
 						ifTrue: [
 							self ___compileMethod: (self ___grailForwarderSourceTo___: sel)
 								category: 'Grail-Class Side Forwarders'.
 							installed := true]]].
-	installed ifTrue: [
-		lf := String @env0:with: Character @env0:lf.
+	lf := String @env0:with: Character @env0:lf.
+	"A decorated __new__ needs no forwarder but does need the class READ to
+	prefer it: ``Sub.__new__'' over a base's ordinary ``def __new__'' is the
+	classmethod, and the allocator calls whatever that read answers."
+	(installed or: [newDef]) ifTrue: [
 		meta ___compileMethod: ('___grailClassSideOverrides___' @env0:, lf) @env0:, '	^ true'
+			category: 'Grail-Class Side Forwarders'].
+	newDef ifTrue: [
+		meta ___compileMethod: ('___grailClassSideNew___' @env0:, lf) @env0:, '	^ true'
 			category: 'Grail-Class Side Forwarders']
 
 ]
