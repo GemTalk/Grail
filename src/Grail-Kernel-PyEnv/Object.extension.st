@@ -21179,6 +21179,15 @@ Object >> value: positional value: kwargs [
 	(blocks, BoundMethod, UnboundMethod, partial, classes via the
 	metaclass) define their own value:value: and never reach this."
 
+	"AN INSTANCE OF A PYTHON CLASS OVER A KERNEL BASE -- ``class T(tuple)'',
+	``class L(list)'' -- is not a PythonInstance, so it never reached
+	PythonInstance's __call__ dispatch and a class defining __call__ made
+	uncallable instances.  CPython's unittest.mock.call is exactly that: a
+	tuple subclass with __call__, and ``call(1, x=2)'' raised here.  The same
+	dispatch is performed, non-virtually, so there is one."
+	(self @env0:class ___grailIsPythonClass___) ifTrue: [
+		^ self @env0:with: positional with: kwargs
+			performMethod: (PythonInstance @env0:compiledMethodAt: #'value:value:' environmentId: 1)].
 	"The PYTHON type name: the Smalltalk class name printed ``'Unicode7' object
 	is not callable'' for a str."
 	TypeError ___signal___: ('''' @env0:, self ___pyTypeNameForError___

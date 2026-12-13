@@ -9233,7 +9233,11 @@ builtins >> iter: anObject [
 	level -- so a genuine iterator (seq_iterator/str_iterator/... define a
 	real __next__) is unaffected."
 	result := anObject __iter__.
-	(result ___hasProtocol___: '__next__')
+	"...and asks it the way CPython's tp_iternext slot does, which follows a
+	CLASS ATTRIBUTE under __next__ as well as a def: a MagicMock's magic
+	methods are descriptors set on its private class, and iter() refused the
+	mock that answered itself from __iter__ (test_types test_duck_gen)."
+	(result ___hasProtocolForCall___: '__next__')
 		ifFalse: [
 			TypeError ___signal___: ('iter() returned non-iterator of type ''' @env0:,
 				(result @env0:class @env0:name @env0:asString) @env0:,
