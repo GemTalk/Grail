@@ -37,6 +37,81 @@ Class {
 	#category : 'Grail-Exceptions'
 }
 
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___adoptFrameState___: aFresh into: aFrame [
+	"Give aFrame, the frame object a stack position already had, what this
+	walk found at that position in aFresh: every name the walk wrote.  A name
+	it did NOT write is left as it was, because aFrame is by premise the same
+	activation (___frame:isActivationOf:), so what an earlier walk learned of
+	it -- its process and its level on that stack, which is how its f_locals
+	stays live -- is still true.  The walks differ in what they can learn: one
+	of another thread's stack (sys._current_frames) cannot align levels, and
+	letting it clear them stripped the thread's own frame of its live locals.
+	f_back is the caller's job (___canonicalFrameChain___:of:).  Anything else
+	on aFrame is the frame's own -- a locals view it handed out, an empty
+	locals dict it cached -- and stays."
+
+	self ___frameWalkOwnedNames___ do: [:nm |
+		(aFresh dynamicInstVarAt: nm) ifNotNil: [:v | aFrame dynamicInstVarAt: nm put: v]]
+
+]
+
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___canonicalFrameChain___: anInnermost of: aProcess [
+	"The chain from anInnermost, freshly built, with each frame replaced by
+	the frame object an earlier walk of aProcess's stack handed out for the
+	same activation, where there is one -- so that a frame is the same object
+	each time it is reached: ``sys._getframe() is sys._getframe()'', and
+	``f.f_back is sys._getframe(1)'' (test_sys test_current_frames and
+	test_getframemodulename).  CPython caches the frame object on the
+	interpreter frame; Grail rebuilds every frame from a stack capture, so
+	without this each walk answered new objects.
+
+	AN ACTIVATION IS NAMED BY POSITION.  GemStone exposes no per-activation
+	identity on a running stack -- nothing unique in it, nothing writable --
+	so a frame is named as live frames already name it to re-read their
+	locals: by its distance from the OUTER end of the stack, the end that
+	does not move, and its method (___frame:isActivationOf:).  The cost of
+	that, and the one divergence: a function that returns and is called
+	again from the same place, before any walk sees the stack shallower,
+	occupies the same position, so ``[g() for _ in range(3)]'' with g
+	answering its own frame answers ONE frame object where CPython answers
+	three, and a frame kept from the first call shows the later call's line.
+	Its locals already did, through the same name (PyFrame >>
+	___liveLocalsFromLevels___).  StackFrameIdentityTestCase pins it.
+
+	A position deeper than this walk reached is forgotten: whatever was there
+	has returned.  The table holds its frames WEAKLY, so it keeps no frame --
+	and none of the locals a frame's snapshot holds -- alive."
+
+	| frames cache n prev |
+	(anInnermost isNil or: [anInnermost == None or: [aProcess isNil]]) ifTrue: [^ anInnermost].
+	frames := OrderedCollection new.
+	prev := anInnermost.
+	[prev notNil and: [prev ~~ None]] whileTrue: [
+		frames addFirst: prev.
+		prev := prev dynamicInstVarAt: #'f_back'].
+	cache := self ___frameIdentityCacheOf___: aProcess.
+	n := frames size.
+	[cache size > n] whileTrue: [cache removeLast].
+	prev := None.
+	frames doWithIndex: [:fresh :i | | old frame |
+		old := i <= cache size ifTrue: [(cache at: i) value] ifFalse: [nil].
+		(old notNil and: [self ___frame: old isActivationOf: fresh])
+			ifTrue: [
+				self ___adoptFrameState___: fresh into: old.
+				frame := old]
+			ifFalse: [
+				frame := fresh.
+				i <= cache size
+					ifTrue: [cache at: i put: (WeakReference on: fresh)]
+					ifFalse: [cache add: (WeakReference on: fresh)]].
+		frame dynamicInstVarAt: #'f_back' put: prev.
+		prev := frame].
+	^ prev
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___capturedIpsAreNative___ [
 	"Are the ips in a _gsStack capture NATIVE code offsets?
@@ -1021,6 +1096,27 @@ BaseException class >> ___forgetMethodCaches___ [
 ]
 
 { #category : 'Grail-Live Frames' }
+BaseException class >> ___frame: aFrame isActivationOf: aFresh [
+	"Whether aFrame, handed out for a stack position by an earlier walk, is
+	the frame of the activation a new walk found there as aFresh: the same
+	method, and the same block within it where both walks know the block -- a
+	nested def is a block whose home is the enclosing function, so the home
+	alone cannot tell two of them apart.  See ___canonicalFrameChain___:of:
+	for what position cannot tell."
+
+	| mine theirs |
+	(aFrame dynamicInstVarAt: #'___liveMethod___') == (aFresh dynamicInstVarAt: #'___liveMethod___')
+		ifFalse: [^ false].
+	"The block is known only to a walk that could align the stack's levels; a
+	walk of another thread's stack cannot (___adoptFrameState___:into:), so
+	it is compared where both walks know it."
+	mine := aFrame dynamicInstVarAt: #'___liveLevelMethod___'.
+	theirs := aFresh dynamicInstVarAt: #'___liveLevelMethod___'.
+	^ mine isNil or: [theirs isNil or: [mine == theirs]]
+
+]
+
+{ #category : 'Grail-Live Frames' }
 BaseException class >> ___frameChainOfSuspendedProcess___: aProcess [
 	"The frames of a SUSPENDED process -- another thread, blocked -- as a chain
 	of PyFrames, innermost first, or nil when it cannot be read: what
@@ -1034,8 +1130,27 @@ BaseException class >> ___frameChainOfSuspendedProcess___: aProcess [
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil].
 	both isNil ifTrue: [^ nil].
-	^ self ___liveFrameChainFromTriples___: (both at: 1)
-		levels: (both at: 2) offset: 0 running: false
+	"The objects that thread's own sys._getframe() answers (___canonicalFrameChain___:of:)."
+	^ self
+		___canonicalFrameChain___: (self ___liveFrameChainFromTriples___: (both at: 1)
+			levels: (both at: 2) offset: 0 running: false)
+		of: aProcess
+
+]
+
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___frameIdentityCacheOf___: aProcess [
+	"aProcess's table of the frame objects handed out for its stack, by
+	position from the outer end (___canonicalFrameChain___:of:): an
+	OrderedCollection of WeakReferences, kept in the process's environment so
+	that it ends with the process."
+
+	| cache |
+	cache := aProcess environmentAt: #'GrailFrameIdentity' ifAbsent: [nil].
+	cache isNil ifTrue: [
+		cache := OrderedCollection new.
+		aProcess environmentAt: #'GrailFrameIdentity' put: cache].
+	^ cache
 
 ]
 
@@ -1153,6 +1268,17 @@ BaseException class >> ___framesOfSuspendedProcess___: aProcess [
 	| both |
 	both := self ___framesAndLevelsOfSuspendedProcess___: aProcess.
 	^ both isNil ifTrue: [nil] ifFalse: [both at: 1]
+
+]
+
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___frameWalkOwnedNames___ [
+	"The names a live walk writes on a frame (___liveFrameChainFromPairs___:
+	and PyFrame class >> code:lineno:back:globals:), f_back aside -- what a
+	frame re-used for its position takes from the new walk."
+
+	^ #( #'f_code' #'f_lineno' #'f_globals' #'___liveLocals___' #'___liveOuterIndex___'
+		#'___liveMethod___' #'___liveOuterLevel___' #'___liveProcess___' #'___liveLevelMethod___' )
 
 ]
 
@@ -2328,8 +2454,12 @@ BaseException class >> ___liveFrameChain___ [
 	| stack |
 	stack := self ___liveFrameStack___.
 	stack isNil ifTrue: [^ nil].
-	^ self ___liveFrameChainFromTriples___: (stack @env0:at: 1)
-		levels: (stack @env0:at: 2) offset: (stack @env0:at: 3) running: true
+	"The same frame OBJECT each time a frame is reached -- see
+	___canonicalFrameChain___:of:."
+	^ self
+		___canonicalFrameChain___: (self ___liveFrameChainFromTriples___: (stack @env0:at: 1)
+			levels: (stack @env0:at: 2) offset: (stack @env0:at: 3) running: true)
+		of: GsProcess @env0:_current
 
 ]
 
@@ -2778,8 +2908,14 @@ BaseException class >> ___liveFrameOf___: aProcess outerDepth: aDepth method: aM
 	c := n - aDepth.
 	c < 1 ifTrue: [^ nil].
 	(triples at: c * 3 - 2) == aMethod ifFalse: [^ nil].
-	chain := self ___liveFrameChainFromTriples___: triples
-		levels: (stack at: 2) offset: (stack at: 3) running: isCurrent.
+	"The CHAIN's objects are the ones sys._getframe() answers on that stack
+	(___canonicalFrameChain___:of:), so ``tb.tb_frame.f_back'' is the caller's
+	own frame object.  Not ``outward'': it is built only to be counted, from a
+	cut stack whose positions are not the stack's."
+	chain := self
+		___canonicalFrameChain___: (self ___liveFrameChainFromTriples___: triples
+			levels: (stack at: 2) offset: (stack at: 3) running: isCurrent)
+		of: aProcess.
 	outward := self ___liveFrameChainFromTriples___:
 			(triples copyFrom: c * 3 + 1 to: triples size)
 		levels: nil offset: nil running: false.
