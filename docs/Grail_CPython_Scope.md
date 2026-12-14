@@ -27,11 +27,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 75 | 13 | 2 | 90 |
+| P1 | 77 | 11 | 2 | 90 |
 | P2 | 30 | 2 | 2 | 34 |
 | P3 | 32 | 2 | 22 | 56 |
 | P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **165** | **18** | **72** | **255** |
+| **In-scope** | **167** | **16** | **72** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **165 of those score OK**.
+Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **167 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -141,12 +141,12 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 80 | 4459 | 459 | 3950 | 10% |
-| P2 | 31 | 4297 | 558 | 3739 | 13% |
-| P3 | 34 | 4260 | 555 | 3686 | 13% |
+| P1 | 88 | 4661 | 513 | 4074 | 11% |
+| P2 | 33 | 4308 | 561 | 3741 | 13% |
+| P3 | 34 | 4260 | 555 | 3696 | 13% |
 | P4 | 46 | 3781 | 145 | 3636 | 4% |
-| other | 24 | 1199 | 287 | 909 | 24% |
-| **all** | **215** | **17996** | **2004** | **15920** | **11%** |
+| other | 24 | 1199 | 287 | 911 | 24% |
+| **all** | **225** | **18209** | **2061** | **16058** | **11%** |
 
 OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_operator` 59 of 112 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_stat` 15 of 22.
 <!-- /test-tally -->
@@ -221,7 +221,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_float` | float — core type (in harness). |
 | ✅ | `test_flufl` | barry_as_FLUFL __future__ (language). |
 | ✅ | `test_format` | str formatting / format() (language). |
-| ❗ | `test_fstring` | f-strings (language). |
+| ✅ | `test_fstring` | f-strings (language). |
 | ✅ | `test_funcattrs` | Function/method attributes (language). |
 |  | `test_future_stmt` | __future__ statements (language). |
 | ✅ | `test_generator_stop` | PEP 479 StopIteration handling (language). |
@@ -268,7 +268,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_tstring` | Template strings / PEP 750 (language, new in 3.14). |
 | ✅ | `test_tuple` | tuple — core type (in harness). |
 | ✅ | `test_type_aliases` | type X = ... aliases / PEP 695 (language). |
-| ❗ | `test_type_annotations` | Annotation syntax/semantics (language). |
+| ✅ | `test_type_annotations` | Annotation syntax/semantics (language). |
 | ❗ | `test_type_comments` | # type: comments (language/ast). |
 | ✅ | `test_type_params` | PEP 695 type parameters (language). |
 | ✅ | `test_typechecks` | type()/isinstance checks (language). |
@@ -818,20 +818,26 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**10 of the 215 rows on the committed board are not OK.**
+**18 of the 225 rows on the committed board are not OK.**
 
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
 - `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_sys` FAIL, 97 tests: 3 failed, 0 errors, 64 skipped
-- `test.test_descr` ERROR, 162 tests: 24 failed, 9 errors, 15 skipped
+- `test.test_sys` FAIL, 97 tests: 1 failed, 0 errors, 64 skipped
+- `test.test_descr` ERROR, 162 tests: 13 failed, 7 errors, 15 skipped
 - `test.test_patma` ERROR, 328 tests: 6 failed, 1 errors, 0 skipped
-- `test.test_fstring` ERROR, 90 tests: 4 failed, 1 errors, 4 skipped
-- `test.test_types` ERROR, 129 tests: 1 failed, 2 errors, 6 skipped
-- `test.test_type_annotations` FAIL, 46 tests: 2 failed, 0 errors, 1 skipped
-- `test.test_dataclasses` ERROR, 280 tests: 6 failed, 5 errors, 2 skipped
+- `test.test_types` ERROR, 129 tests: 0 failed, 1 errors, 7 skipped
+- `test.test_dataclasses` FAIL, 280 tests: 1 failed, 0 errors, 2 skipped
 - `test.test_memoryio` FAIL, 182 tests: 8 failed, 0 errors, 5 skipped
-
-Wired, but not on the board until the next nightly measures them: `test_eof`, `test_genexps`, `test_math_property`, `test_metaclass`, `test_module`, `test_pep646_syntax`, `test_source_encoding`, `test_strtod`, `test_syntax`, `test_type_comments`.
+- `test.test_syntax` FAIL, 45 tests: 8 failed, 0 errors, 7 skipped
+- `test.test_source_encoding` ERROR, 91 tests: 6 failed, 1 errors, 41 skipped
+- `test.test_type_comments` ERROR, 18 tests: 14 failed, 1 errors, 1 skipped
+- `test.test_eof` FAIL, 6 tests: 1 failed, 0 errors, 2 skipped
+- `test.test_strtod` FAIL, 9 tests: 6 failed, 0 errors, 1 skipped
+- `test.test_module` ERROR, 39 tests: 11 failed, 1 errors, 1 skipped
+- `test.test_genexps` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
+- `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
+- `test.test_pep646_syntax` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
+- `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
