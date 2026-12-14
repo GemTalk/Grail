@@ -1228,6 +1228,10 @@ module >> ___pyAttrDelete___: aName [
 	sym == #'__annotate__' ifTrue: [
 		^ TypeError ___signal___: 'cannot delete __annotate__ attribute'].
 	sym == #'__annotations__' ifTrue: [^ self ___deleteAnnotations___].
+	"...and __dict__ is a read-only member, as for the store (object's
+	___pyAttrStore___:put:): ``del m.__dict__'' deleted nothing and answered as
+	though it had (test_descr test_set_dict)."
+	sym == #'__dict__' ifTrue: [^ AttributeError ___signal___: 'readonly attribute'].
 	"A def whose statement has not run is not there to delete: ``del m.f''
 	during a circular import, above ``def f''."
 	(self ___isUnboundDef___: sym) ifTrue: [
