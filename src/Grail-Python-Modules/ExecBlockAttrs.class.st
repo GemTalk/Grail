@@ -747,8 +747,8 @@ ExecBlockAttrs class >> ___stampReusedFunction___: aBlock code: aCode globals: a
 	"Make aBlock -- the function ``types.FunctionType(aCode, aDict)'' answers,
 	which calls the body aCode was compiled for -- report what CPython's
 	function would: aCode as its __code__, aDict as its __globals__ (and so,
-	through ___builtinsFor___:, its __builtins__), no closure, aCode's
-	parameters as its signature, and keyword defaults of its own.
+	through ___builtinsFor___:, its __builtins__), no closure, and aCode's
+	parameters as its signature.
 
 	Written straight into the PER-OBJECT slots, past slotAt:attr:put:'s
 	guards: CPython's func_new sets these, and two are read-only to Python
@@ -761,18 +761,18 @@ ExecBlockAttrs class >> ___stampReusedFunction___: aBlock code: aCode globals: a
 	    and a copy made by ``FunctionType(f.__code__, f.__globals__, ...,
 	    f.__closure__)'' has to pass func_new's closure-length check;
 	  * the signature spec is aSpec, built from aCode's parameters, where
-	    the def site's would describe the ``(*args, **kwargs)'' of aBlock;
-	  * the keyword-defaults CELL is a new one.  ExecBlock >>
-	    ___setKwDefaults___: creates one at the DEF SITE for a function that
-	    has none, which would give every function made here the same
-	    __kwdefaults__."
+	    the def site's would describe the ``(*args, **kwargs)'' of aBlock.
+
+	Its keyword defaults need nothing here: the ``__kwdefaults__'' assignment
+	types.FunctionType makes next gives aBlock a cell of its own, per object
+	(ExecBlock >> ___setKwDefaults___:), since aBlock declares no keyword-only
+	parameters of its own."
 
 	| slots |
 	slots := self slotsFor: aBlock.
 	slots at: '__code__' put: aCode.
 	slots at: '__closure__' put: #().
 	slots at: '__signature_spec__' put: aSpec.
-	slots at: '__kwdefaults__' put: (Array new: 1).
 	slots at: '___grailGlobals___' put: aDict.
 	^ aBlock
 

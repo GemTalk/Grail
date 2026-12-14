@@ -199,8 +199,6 @@ def _function_from_def(code, globals, name, argdefs, kwdefaults):
         function.__doc__ = original.__doc__
     else:
         function = _refusing(code)
-    # Stamped FIRST: it gives the function a keyword-defaults cell of its own,
-    # which the __kwdefaults__ assignment below then fills.
     grail._stamp_reused_function(function, code, globals,
                                  _signature_spec(code, argdefs, kwdefaults))
     function.__name__ = code.co_name if name is None else name
