@@ -469,6 +469,11 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 						@env0:ifTrue: [
 						[pending ___pyAttrStore___: k @env0:asSymbol put: v]
 							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]].
+		"THE METACLASS'S mro(), where CPython's type.__new__ calls it: after the
+		namespace is applied (type_ready), so the metaclass __new__ that called
+		here has run up to this call -- test_descr's WorkOnce sets the
+		``flag'' its mro() reads (object class >> ___grailRunDueMroHook___)."
+		pending ___grailRunDueMroHook___.
 		"BUILD THE ENUM'S MEMBERS, if this class deferred them.  CPython reaches
 		EnumType.__new__ through exactly this call -- ``super().__new__'' from
 		inside a metaclass __new__ -- and THAT is where an enum's members are
