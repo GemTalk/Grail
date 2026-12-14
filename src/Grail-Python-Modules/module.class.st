@@ -1428,19 +1428,21 @@ module >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	"GRAIL_ATTR_ACCESSORS (stage 3).  A ``___pyattr_x___'' send is a Python READ
 	of x reaching this module through a receiver codegen could not resolve
 	(``self.module.x''): answer it through the loader -- the tail of this hook
-	would otherwise answer NIL for an unknown unary selector.  And with
-	GRAIL_DIRECT_CALLS on as well, a bare unary selector is a CALL (reads have
-	their own spelling now): load the attribute and call it, instead of this
-	hook's old read protocol answering the value (the class instead of the
-	instance for ``wmod.catch_warnings()'').  Slot 27 is the flag (16 ns)."
+	would otherwise answer NIL for an unknown unary selector.  And a bare
+	unary selector is then a CALL (reads have their own spelling now): load the
+	attribute and call it, instead of this hook's old read protocol answering
+	the value (the class instead of the instance for
+	``wmod.catch_warnings()'').  That part used to need GRAIL_DIRECT_CALLS on
+	in the session as well; it no longer asks, because the call may have been
+	compiled with the flag on elsewhere (the deployed stdlib, after a default
+	install).  Slot 27 is the accessors flag (16 ns)."
 	[:rec | rec == #'___noRecover___' ifFalse: [^ rec]] value: (self ___pyattrRecover___: aSelector args: anArray).
 	acc := System __sessionStateAt: 27.
 	acc == nil ifTrue: [acc := importlib ___attrAccessorsEnabled___].
 	acc == true ifTrue: [
 		s := aSelector asString.
 		((anArray isNil or: [anArray isEmpty])
-			and: [(s size >= 3 and: [(s copyFrom: 1 to: 3) = '___']) not
-			and: [((System __sessionStateAt: 25) ifNil: [importlib ___directCallsEnabled___]) == true]]) ifTrue: [
+			and: [(s size >= 3 and: [(s copyFrom: 1 to: 3) = '___']) not]) ifTrue: [
 			^ (self @env1:___pyAttrLoad___: aSelector) @env1:___pyCallValue___: #() kw: nil]].
 	val := self dynamicInstVarAt: aSelector.
 	val == nil ifFalse: [^ val].

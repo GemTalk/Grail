@@ -3205,35 +3205,34 @@ importlib class >> ___directCallsEnabled___ [
 	"Whether the GRAIL_DIRECT_CALLS flag is on: CallAst then compiles an attribute
 	call whose receiver is not statically resolvable -- ``recv.foo(a, b)'' -- to
 	the direct env-1 keyword send ``(recv) foo: a _: b'' instead of the
-	load-then-call ``((recv) ___pyAttrLoad___: #foo) value: {a. b} value: nil'',
-	and the doesNotUnderstand:args:envId: hooks on object / PythonInstance
-	recover a miss by loading the attribute and calling it (see
-	object>>___directCallRecover___:args:).  Read from the env var once per
-	session and cached in session-state slot 25 (see below for why not
-	SessionTemps).
+	load-then-call ``((recv) ___pyAttrLoad___: #foo) value: {a. b} value: nil''.
+	Read from the env var once per session and cached in session-state slot 25
+	(see below for why not SessionTemps).
 
 	ON BY DEFAULT since #1408, read with GRAIL_IR_CODEGEN's rule
 	(___irCodegenFlagFor___:): unset or empty is on, and only ``0'' / ``false''
 	/ ``no'' / ``off'', in any case, turn it off.  So a flag-off arm has to say
 	``GRAIL_DIRECT_CALLS=0'', and ``=1'' is a no-op that still reads as the
 	flag-on arm.  ___directCallsForce___: seeds it for tests;
-	___directCallsInvalidate___ resets the cache.  Every runtime branch this flag
-	adds is gated on it too, so flag-off behaviour is that of a build without it.
+	___directCallsInvalidate___ resets the cache.
 
-	That gate is why the flag must have the SAME value at install and at run
-	time.  install.sh compiles the deployed stdlib with the install's value, so
-	turning the flag off in a session over a flag-on install runs direct sends
-	with no recovery behind them: ``a.h(x)'' on a stored callable raises
-	AttributeError.  The other mix, flag-off code run with the flag on, is what
-	every test that forces the flag on ran, over a flag-off install, before
-	the default changed."
+	The flag chooses how a call COMPILES and nothing else.  The runtime that
+	makes a direct send mean the Python call -- the doesNotUnderstand:args:envId:
+	hooks' recovery (object>>___directCallRecover___:args:), the synthesized
+	setters' divert (object class>>___grailClassAttrSetterDiverts___), and the
+	dispatchers a class-body store or a monkeypatch installs -- runs whatever
+	the flag says.  It used to be gated on the session's value, so code
+	compiled with the flag on (the deployed stdlib, after a default install)
+	answered wrongly in a session started with it off: ``a.h(x)'' on a stored
+	callable raised AttributeError, ``K.attr(x)'' stored x over the class
+	attribute.  Now any mix of install-time and run-time values runs the same
+	Python; tests/python/direct_calls_mixed.py pins it."
 
 	"ONE PRIMITIVE READ on the cached path -- ``System __sessionStateAt: 25'' (a
 	per-session slot, 16 ns measured; SessionTemps current at:otherwise: was 82)
-	-- because the doesNotUnderstand hooks ask this on every miss the flag can
-	recover, and the class-attr / property setters ask it on every store.  Slot
-	25 is otherwise unused by Grail (only 19 is, for the IR trace); nil means
-	not yet read."
+	-- because CallAst asks it for every attribute call it compiles.  Slot 25
+	is otherwise unused by Grail (only 19 is, for the IR trace); nil means not
+	yet read."
 	| on |
 	on := System __sessionStateAt: 25.
 	on == nil ifFalse: [^ on].

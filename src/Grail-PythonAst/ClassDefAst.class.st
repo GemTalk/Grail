@@ -8517,10 +8517,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		"GRAIL_DIRECT_CALLS: the setter's selector ``attr:'' is also what a Python
 		call ``Cls.attr(x)'' compiles to when the compiler cannot see that the
 		receiver is a class.  On entry the setter asks whether this send is such a
-		call (flag on, no Grail store in progress -- object class >>
-		___grailClassAttrSetterDiverts___) and then does what Python does: load
-		the attribute and call it with the argument.  Flag off: one class-side
-		flag read, then the store, as before."
+		call (no Grail store in progress -- object class >>
+		___grailClassAttrSetterDiverts___, whatever the flag says in the session)
+		and then does what Python does: load the attribute and call it with the
+		argument."
 		setterSrc := attrName , ': ___1' , lf.
 		"A PROTOCOL DUNDER's setter selector is also the PROTOCOL's own send:
 		``__eq__ = object.__eq__'' compiles ``C class >> __eq__:'', and ``C == x''
