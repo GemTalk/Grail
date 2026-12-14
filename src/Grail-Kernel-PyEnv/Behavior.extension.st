@@ -467,19 +467,41 @@ Behavior >> ___grailMethodCodeTable___ [
 	it.  The accessor ClassDefAst emits answers a NEW dictionary of new code
 	objects on every call, so ``f.__code__ is f.__code__'' was false and a
 	frame's f_code was never its function's __code__ (test_sys test_getframe).
-	Keyed by the accessor itself, so a class a re-import rebuilt is read afresh."
+	Keyed by the accessor itself, so a class a re-import rebuilt is read afresh.
 
-	| owner accessor memo |
+	STAMPED SEPARATELY (___grailStampClassCellFreevars___:owner:), once the
+	class's ___methodClassCellNames___ exists, which can be after the table is
+	first built: ClassDefAst compiles that list at the END of the class body,
+	and a decorator in the body that reads a method's __qualname__ or __doc__
+	-- functools.wraps copies both -- builds the table first.  Stamped only
+	when built, such a table was memoized without the stamp, every method of
+	the class reported no ``__class__'' free variable for the rest of the
+	session, and dataclass(slots=True) found no cell to re-point
+	(test_dataclasses' test_wrapped).  Until it is stamped the accessor stays
+	in GrailUnstampedMethodCodeTables, so a class with no such list costs one
+	set lookup and one selector lookup a call."
+
+	| owner accessor temps memo unstamped table |
 
 	owner := self @env0:class @env0:whichClassIncludesSelector: #'___methodCodeTable___' environmentId: 1.
 	owner == nil ifTrue: [^ nil].
 	accessor := owner @env0:compiledMethodAt: #'___methodCodeTable___' environmentId: 1 otherwise: nil.
-	memo := SessionTemps @env0:current
-		@env0:at: #'GrailMethodCodeTables'
+	temps := SessionTemps @env0:current.
+	memo := temps @env0:at: #'GrailMethodCodeTables'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
-	^ memo @env0:at: accessor ifAbsentPut: [
-		self ___grailStampClassCellFreevars___: (self @env0:perform: #'___methodCodeTable___' env: 1)
-			owner: owner]
+	unstamped := temps @env0:at: #'GrailUnstampedMethodCodeTables'
+		ifAbsentPut: [IdentitySet @env0:new].
+	table := memo @env0:at: accessor otherwise: nil.
+	table == nil ifTrue: [
+		table := self @env0:perform: #'___methodCodeTable___' env: 1.
+		memo @env0:at: accessor put: table.
+		unstamped @env0:add: accessor].
+	((unstamped @env0:includes: accessor)
+		and: [owner @env0:includesSelector: #'___methodClassCellNames___' environmentId: 1])
+			ifTrue: [
+				self ___grailStampClassCellFreevars___: table owner: owner.
+				unstamped @env0:remove: accessor].
+	^ table
 
 ]
 

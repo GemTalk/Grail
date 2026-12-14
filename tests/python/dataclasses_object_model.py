@@ -30,11 +30,19 @@ which Grail got wrong.
   only a module-scope class honoured the write.  The module-scope check holds
   on the IR arm only: the text arm reads a module-level class's ``__class__``
   by name off the module, and ``_ModuleA`` still names A.
+* dataclass(slots=True) finds the ``__class__`` cell it re-points through a
+  method's ``co_freevars`` and ``__closure__``.  A decorator in the class body
+  that copies a method's ``__qualname__`` -- ``functools.wraps`` -- left EVERY
+  method of the class reporting no free variable, and a property's setter and
+  deleter never reported one, so the slots class's methods answered the old
+  class, and super() in them raised TypeError.
 
 Every expected value is CPython 3.14's answer, except GRAIL_ONLY's: those
 document a deliberate difference, and CPython is expected to disagree.
 """
 
+import functools
+import inspect
 import pickle
 from dataclasses import dataclass, make_dataclass
 
@@ -300,6 +308,87 @@ GRAIL_ONLY['the_original_class_keeps_answering_itself_in_a_function'] = (
     attempt(lambda: _LocalA().cls() is _LocalA) == ('ok', True))
 GRAIL_ONLY['the_original_class_keeps_answering_itself_at_module_scope'] = (
     attempt(lambda: _ModuleA().cls() is _ModuleA) == ('ok', True))
+
+
+# -- dataclasses finds the class cell through a wrapper, a setter and a deleter
+
+def _wraps(f):
+    @functools.wraps(f)
+    def wrapper(*args, **kwargs):
+        return f(*args, **kwargs)
+    return wrapper
+
+
+class _Wrapped:
+    @_wraps
+    def foo(self):
+        return __class__
+
+    def bar(self):
+        return __class__
+
+
+class _Accessors:
+    @property
+    def x(self):
+        return __class__
+
+    @x.setter
+    def x(self, v):
+        self.seen = __class__
+
+    @x.deleter
+    def x(self):
+        self.seen = __class__
+
+
+check('a_method_beside_a_wrapped_one_has_the_class_cell',
+      _Wrapped.bar.__code__.co_freevars, ('__class__',))
+check('a_wrapped_method_has_the_class_cell',
+      inspect.unwrap(_Wrapped.__dict__['foo']).__code__.co_freevars, ('__class__',))
+check('a_property_setter_has_the_class_cell',
+      (_Accessors.x.fset.__code__.co_freevars, len(_Accessors.x.fset.__closure__ or ())),
+      (('__class__',), 1))
+check('a_property_deleter_has_the_class_cell',
+      (_Accessors.x.fdel.__code__.co_freevars, len(_Accessors.x.fdel.__closure__ or ())),
+      (('__class__',), 1))
+
+
+def _slots_wrapped():
+    @dataclass(slots=True)
+    class W:
+        @_wraps
+        def foo(self):
+            return __class__
+
+        @_wraps
+        def sup(self):
+            return super().__init_subclass__ is not None
+    return W
+
+
+def _slots_deleter():
+    @dataclass(slots=True)
+    class D:
+        foo = property()
+
+        @foo.deleter
+        def foo(slf):
+            slf_class.append(__class__)
+    slf_class = []
+
+    def deleted():
+        del D().foo
+        return slf_class[0] is D
+    return deleted
+
+
+_SlotsWrapped = _slots_wrapped()
+check('decorated_slots_class_reaches_a_wrapped_method_in_a_function',
+      (attempt(lambda: _SlotsWrapped().foo() is _SlotsWrapped), attempt(lambda: _SlotsWrapped().sup())),
+      (('ok', True), ('ok', True)))
+check('decorated_slots_class_reaches_a_deleter_in_a_function',
+      attempt(_slots_deleter()), ('ok', True))
 
 
 # -- A type()-built class pickles --------------------------------------------

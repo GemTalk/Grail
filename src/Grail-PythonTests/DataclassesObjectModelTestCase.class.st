@@ -1,10 +1,11 @@
 "tests/python/dataclasses_object_model.py: the parts of the object model
 test_dataclasses reaches -- a property deleter's fdel, the name a
 missing-argument error gives, a __setattr__ assigned after the class exists,
-built-in callables without annotations, pickling a class type() built, and
-the __class__ of a slots class built from an existing one.  Each check in
-RESULTS agrees with CPython 3.14; each in GRAIL_ONLY is a deliberate
-difference CPython is expected to disagree with."
+built-in callables without annotations, pickling a class type() built, the
+__class__ of a slots class built from an existing one, and the class cell
+dataclasses re-points, found through a wrapped method or a property's setter
+or deleter.  Each check in RESULTS agrees with CPython 3.14; each in
+GRAIL_ONLY is a deliberate difference CPython is expected to disagree with."
 Class {
 	#name : 'DataclassesObjectModelTestCase',
 	#superclass : 'PythonTestCase',
@@ -148,5 +149,25 @@ DataclassesObjectModelTestCase >> testATypeBuiltClassPickles [
 			add: 'misnamed_class_is_a_pickling_error_at_protocol_' , proto printString].
 	names add: 'type_built_instance_pickles_at_protocol_0'.
 	self assertAll: names asArray
+
+]
+
+{ #category : 'Grail-Tests' }
+DataclassesObjectModelTestCase >> testTheClassCellIsFoundThroughAWrapperASetterAndADeleter [
+	"dataclass(slots=True) re-points the cell it finds through a method's
+	co_freevars and __closure__.  A functools.wraps decorator in the class
+	body built the class's code table before its class-cell names existed,
+	and the table was memoized without the stamp (Behavior >>
+	___grailMethodCodeTable___); a property's setter and deleter were recorded
+	under the def's name, not their own selectors (CallAst class >>
+	___recordClassCellMethod___).  Either way the slots class's methods
+	answered the old class: test_dataclasses' test_wrapped and
+	test_slots_dunder_class_property_deleter."
+
+	self assertAll: #('a_method_beside_a_wrapped_one_has_the_class_cell'
+		'a_wrapped_method_has_the_class_cell' 'a_property_setter_has_the_class_cell'
+		'a_property_deleter_has_the_class_cell'
+		'decorated_slots_class_reaches_a_wrapped_method_in_a_function'
+		'decorated_slots_class_reaches_a_deleter_in_a_function')
 
 ]
