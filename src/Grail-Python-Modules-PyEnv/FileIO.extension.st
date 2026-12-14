@@ -849,9 +849,10 @@ FileIO >> ___optionalAttribute___: aName [
 
 { #category : 'Grail-Attribute Access' }
 FileIO >> ___readOnlyAttributeNames___ [
-	"mode, closed and closefd are getsets with no setter on CPython's FileIO."
+	"mode, closed, closefd and _blksize are getsets with no setter on
+	CPython's FileIO."
 
-	^ #('closed' 'closefd' 'mode')
+	^ #('closed' 'closefd' 'mode' '_blksize')
 
 ]
 

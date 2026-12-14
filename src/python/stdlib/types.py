@@ -746,17 +746,28 @@ del _derive_frame_type
 class getset_descriptor:
     """``getset_descriptor``: the ``__dict__`` and ``__weakref__`` entries a
     class's ``__dict__`` holds when the class is the one that gives its
-    instances that storage, and type's own ``__dict__`` and ``__doc__``
-    entries.  Grail keeps an instance's attributes in its own
-    storage and computes ``vars()`` from it, so instances never consult this;
-    like MemberDescriptorType it exists so the class dict says what CPython's
+    instances that storage; type's own ``__dict__``, ``__doc__``,
+    ``__name__``, ``__qualname__`` and ``__module__`` entries; and the
+    computed attributes CPython gives its built-in types as getsets --
+    ``int.real``, ``float.imag``, ``FileIO.closed`` -- which ``Cls.name``
+    answers (UnboundMethod class >> ___builtinDataDescriptorRead___:selector:).
+    Grail keeps an instance's attributes in its own storage and reaches a
+    built-in's through the built-in's own methods, so instances never consult
+    this; like MemberDescriptorType it exists so the class says what CPython's
     does.  ``__weakref__`` reads the weak reference ``weakref.ref`` shares,
     or None, as the attribute does."""
 
-    def __init__(self, name, objclass):
+    def __init__(self, name, objclass, doc=None):
         self.__name__ = name
         self.__qualname__ = f"{objclass.__qualname__}.{name}"
         self.__objclass__ = objclass
+        # The getset's own doc, where an instance would otherwise read this
+        # class's docstring through its class.  Of the instance-storage pair,
+        # CPython documents a class's and not type's.
+        if doc is None and objclass is not type:
+            doc = {'__dict__': 'dictionary for instance variables',
+                   '__weakref__': 'list of weak references to the object'}.get(name)
+        self.__doc__ = doc
 
     def __get__(self, instance, owner=None):
         if instance is None:
@@ -768,24 +779,19 @@ class getset_descriptor:
         return object.__getattribute__(instance, self.__name__)
 
     def __set__(self, instance, value):
-        # type's ``__doc__'' entry is a getset too.  It sets, and refuses, as
-        # the class's own attribute store does, which knows a built-in type
-        # from one a class statement made.
-        if self.__name__ == '__doc__' and self.__objclass__ is type:
-            if not isinstance(instance, type):
-                raise TypeError(
-                    "descriptor '__doc__' for 'type' objects doesn't apply to a "
-                    f"{type(instance).__name__!r} object")
-            type.__setattr__(instance, '__doc__', value)
-            return
-        # type's own __dict__ entry has no setter: CPython never replaces a
-        # class's namespace wholesale.  (It refuses ``C.__dict__ = {}'' for the
-        # same reason; Grail's attribute store does not yet -- #1699.)
-        if self.__name__ == '__dict__' and self.__objclass__ is not type:
-            if not isinstance(instance, self.__objclass__):
-                raise TypeError(
-                    f"descriptor '__dict__' for {self.__objclass__.__name__!r} "
-                    f"objects doesn't apply to a {type(instance).__name__!r} object")
+        if not isinstance(instance, self.__objclass__):
+            raise TypeError(
+                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
+                f"objects doesn't apply to a {type(instance).__name__!r} object")
+        if self.__objclass__ is type:
+            # type's special attributes set, and refuse, as the class's own
+            # attribute store does, which knows a built-in type from one a
+            # class statement made.  Its __dict__ entry has no setter: CPython
+            # never replaces a class's namespace wholesale.
+            if self.__name__ in ('__doc__', '__name__', '__qualname__', '__module__'):
+                type.__setattr__(instance, self.__name__, value)
+                return
+        elif self.__name__ == '__dict__':
             # A CLASS whose metaclass has this base keeps its namespace in
             # type's storage, whose __dict__ has no setter (subtype_setdict
             # defers to it).
@@ -799,16 +805,25 @@ class getset_descriptor:
             "objects is not writable")
 
     def __delete__(self, instance):
-        if self.__name__ == '__doc__' and self.__objclass__ is type:
-            if not isinstance(instance, type):
-                raise TypeError(
-                    "descriptor '__doc__' for 'type' objects doesn't apply to a "
-                    f"{type(instance).__name__!r} object")
-            type.__delattr__(instance, '__doc__')
+        # As __set__: the type check first, and the refusal in the same words,
+        # which CPython uses for a delete too.
+        if not isinstance(instance, self.__objclass__):
+            raise TypeError(
+                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
+                f"objects doesn't apply to a {type(instance).__name__!r} object")
+        if self.__objclass__ is type:
+            if self.__name__ in ('__doc__', '__name__', '__qualname__', '__module__'):
+                type.__delattr__(instance, self.__name__)
+                return
+        elif self.__name__ == '__dict__':
+            if isinstance(instance, type):
+                raise AttributeError(
+                    "attribute '__dict__' of 'type' objects is not writable")
+            object.__delattr__(instance, '__dict__')
             return
         raise AttributeError(
-            f"cannot delete attribute {self.__name__!r} of "
-            f"{self.__objclass__.__name__!r} objects")
+            f"attribute {self.__name__!r} of {self.__objclass__.__name__!r} "
+            "objects is not writable")
 
     def __repr__(self):
         return f"<attribute {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
@@ -824,12 +839,17 @@ class member_descriptor:
     slots in instance variables and reaches them through compiled accessors,
     so instances never consult this; it exists so that the class says what
     CPython's does, which is what ``inspect.getattr_static``, typing's runtime
-    protocols and ``getattr(cls, name)`` over ``cls.__slots__`` read."""
+    protocols and ``getattr(cls, name)`` over ``cls.__slots__`` read.
 
-    def __init__(self, name, objclass):
+    Also a built-in type's struct member, ``complex.real``: read-only, which
+    the instance's own store already says (``readonly attribute'')."""
+
+    def __init__(self, name, objclass, doc=None):
         self.__name__ = name
         self.__qualname__ = f"{objclass.__qualname__}.{name}"
         self.__objclass__ = objclass
+        # Its own doc, None for a slot, rather than this class's docstring.
+        self.__doc__ = doc
 
     def _check(self, instance):
         # CPython's descr_check is a TYPE check, never isinstance(): an ABC
