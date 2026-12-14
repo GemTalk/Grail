@@ -660,40 +660,48 @@ GemStone uses mark-sweep GC (no refcounting, so no deterministic __del__) and co
 | `test_weakref` | weakref — refcount/GC-driven reclamation. |
 | `test_weakset` | WeakSet — weakref-based. |
 
-The same refcount dependence decides eight tests inside one wired module. They
-check that an object refuses a resize with `BufferError` while a `memoryview`
-of it is alive: `test_getbuffer`, `test_getbuffer_empty`,
-`test_write_concurrent_export` and `test_writelines_concurrent_export`, each in
-`test_memoryio`'s `PyBytesIOTest` and `CBytesIOTest`.
+The same refcount dependence decides whether an object refuses a resize with
+`BufferError` while a `memoryview` of it is alive. Without a refcount, Grail can
+tell a view still in use from a dropped one only by running a mark-sweep: 4 ms
+in a bare session, 25 to 30 ms with Flask loaded and about 120 ms once Django is
+set up (measured 2026-12-14, `WeakReference class>>___collectUnreachable___`).
+Ordinary code drops views and then resizes: `asyncio.StreamReader.read()` and
+`readexactly()` do so on every call, so an arbitrary `memoryview` over a
+`bytearray` registers no export (`bytearray>>size:`). The refusal is modelled
+only where a view's lifetime is known or the collection's cost is confined:
 
-Without a refcount, Grail can tell a view still in use from a dropped one only
-by running a mark-sweep, which takes about 20 ms with 73 MB of live temporary objects and 50 ms with 230 MB
-(measured 2026-11-11). Ordinary code drops views and then resizes:
-`asyncio.StreamReader.read()` and `readexactly()` do so on every call, and
-Werkzeug's `send_file` and Django's `FileResponse` do so once per in-memory
-response. Each of those would either raise `BufferError` or pay a mark-sweep,
-so the refusal is left unmodelled. `bytearray>>size:` and `BytesIO>>getbuffer`
-carry the details.
+- **A view held by a `with`** is alive until the `with` releases it, so a
+  `bytearray` under such a view refuses resizes for exactly that long
+  (`memoryview>>___holdExportForWith___`). That is what
+  `test_release_buffer_with_exception_set` checks, and it passes. Not inside a
+  generator or coroutine body, though: one can be abandoned mid-`with`, which
+  CPython's refcount closes on the spot and Grail's GC only later, so an export
+  held there would refuse resizes CPython allows.
+- **A view a Python `__release_buffer__` keeps**:
+  `test_release_saves_reference_no_subclassing`, now passing, where the hook is
+  handed the view its `__buffer__` answered and stores it. A view such a hook
+  does not release is registered weakly
+  (`memoryview>>___keepExportWhileReachable___`), and a resize of the
+  `bytearray` under it, while it is still unreleased, runs one collection to see
+  whether anything reaches it (`ByteArray>>___isHeldByAKeptView___:`). Grail's
+  stdlib and bundled packages define no Python `__release_buffer__`.
+- **A view `BytesIO.getbuffer()` answers**: `test_memoryio`'s `test_getbuffer`,
+  `test_getbuffer_empty`, `test_write_concurrent_export` and
+  `test_writelines_concurrent_export`, in `CBytesIOTest` and `PyBytesIOTest`,
+  now passing. The stream lists the view weakly, and a write, truncate, close,
+  `__setstate__` or repeated `__init__` while it is unreleased runs one
+  collection and refuses if the view survives it (`BytesIO>>___checkExports`).
+  `_pyio.BytesIO.getbuffer` registers its view with its `bytearray` as a kept
+  view (`grail._export_while_reachable`). A released view costs nothing; a
+  dropped one costs that collection. In Grail's own tree only bundled
+  Werkzeug's `send_file` dropped one, so it is patched to release it; Django's
+  `FileResponse` never asks a seekable stream. Code outside the tree that sizes
+  a stream with `getbuffer().nbytes` and then writes to it pays a collection
+  per write.
 
-One case needs neither: a view held by a `with` is alive until the `with`
-releases it, so a `bytearray` under such a view refuses resizes for exactly
-that long (`memoryview>>___holdExportForWith___`). That is what
-`test_release_buffer_with_exception_set` checks, and it passes. Not inside a
-generator or coroutine body, though: one can be abandoned mid-`with`, which
-CPython's refcount closes on the spot and Grail's GC only later, so an export
-held there would refuse resizes CPython allows.
-
-The other case is rare enough to afford the mark-sweep:
-`test_release_saves_reference_no_subclassing`, now passing, where a Python
-`__release_buffer__` is handed the view its `__buffer__` answered and stores
-it. A view such a hook does not release is registered weakly
-(`memoryview>>___keepExportWhileReachable___`), and a resize of the
-`bytearray` under it, while it is still unreleased, runs one collection to see
-whether anything reaches it (`ByteArray>>___isHeldByAKeptView___:`). Grail's
-stdlib and bundled packages define no Python `__release_buffer__`, so no
-ordinary code ever registers a view and no ordinary resize pays more than
-before. Not modelled: a view DERIVED from the kept one (`buffer[1:]`) keeps
-no export, where CPython's shares the kept view's.
+Not modelled, for either kind of registered view: a view DERIVED from it
+(`view[1:]`, a cast) keeps no export, where CPython's shares the one it came
+from (`BytesioExportRefusalTestCase>>testADerivedViewKeepsNoExportIsAKnownGap`).
 
 ### Hardware / OS-platform specific  ·  18 modules
 

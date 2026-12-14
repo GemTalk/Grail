@@ -9,6 +9,27 @@ WeakReference class >> ___cannotReferenceMessageFor: anObject [
 ]
 
 { #category : 'Grail-Weak-Python' }
+WeakReference class >> ___collectUnreachable___ [
+	"Collect, so that every weak reference whose referent nothing else
+	reaches answers nil.  This is how Grail answers what CPython reads off a
+	refcount -- whether a buffer view is still alive (BytesIO >>
+	___checkExports, ByteArray >> ___isHeldByAKeptView___:).
+
+	weakref._collect()'s steps without its last one: queued finalizers are
+	left to run at their usual safe points, not inside the operation that
+	asked.
+
+	A mark-sweep, so it costs more the more temporary objects are live.
+	Measured on 4.0.0.a8, Darwin arm64, 2026-12-14: 4 ms in a bare session,
+	25 to 30 ms with Flask loaded, about 120 ms once Django is set up."
+
+	WeakReference @env0:_flushProcessStackAreas.
+	System @env0:_generationScavenge_vmMarkSweep.
+	GcFinalizeNotification @env0:new @env0:_finalizeEphemerons
+
+]
+
+{ #category : 'Grail-Weak-Python' }
 WeakReference class >> ___isRootedAtObject___: aClass [
 	"Is aClass a Python class whose first built-in ancestor is object itself?
 	Only there does the __slots__ rule decide alone: a built-in base can carry
@@ -80,9 +101,7 @@ WeakReference class >> _collect [
 	 refs fire and callbacks run synchronously. The Python equivalent of
 	 CPython's `gc.collect()` for the purpose of weakref tests."
 
-	WeakReference @env0:_flushProcessStackAreas.
-	System @env0:_generationScavenge_vmMarkSweep.
-	GcFinalizeNotification @env0:new @env0:_finalizeEphemerons.
+	self ___collectUnreachable___.
 	FinalizerEphemeron @env0:_runPending
 
 ]

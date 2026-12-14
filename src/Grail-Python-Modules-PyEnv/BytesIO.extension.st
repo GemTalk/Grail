@@ -157,6 +157,49 @@ BytesIO >> ___capacityOf: aBuffer [
 
 ]
 
+{ #category : 'Grail-Buffer Protocol' }
+BytesIO >> ___checkExports [
+	"CHECK_EXPORTS: CPython's BufferError while a view getbuffer() answered
+	is alive.  The write, truncate, close, __setstate__ and repeated
+	__init__ that would change the bytes under it are refused, as
+	bytesio.c's are.
+
+	Alive is a refcount in CPython: a view nothing holds is gone at once,
+	so ``getbuffer().nbytes'' leaves nothing exported.  Grail has no
+	refcount.  A view that was released, or that a collection has already
+	found unreachable, is forgotten for free (___hasExport); one still
+	unaccounted for costs a mark-sweep here, and refuses only if it
+	survives it (WeakReference class >> ___collectUnreachable___ has the
+	cost).  So a stream nobody called getbuffer() on pays one nil test,
+	and so does one whose views were all released."
+
+	self ___hasExport ifFalse: [^ self].
+	WeakReference ___collectUnreachable___.
+	self ___hasExport ifFalse: [^ self].
+	^ BufferError ___signal___: 'Existing exports of data: object cannot be re-sized'
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
+BytesIO >> ___hasExport [
+	"Whether a view getbuffer() answered may still be alive.  Each one
+	released, or found unreachable by a collection, is forgotten, and an
+	emptied list goes with the last of them."
+
+	| exports |
+	exports := self @env0:dynamicInstVarAt: #_exports.
+	exports @env0:isNil ifTrue: [^ false].
+	(exports @env0:select: [:ref | | view |
+		view := ref @env0:value.
+		view @env0:isNil
+			@env0:or: [(view @env0:dynamicInstVarAt: #'_released') @env0:= true]])
+		@env0:do: [:ref | exports @env0:remove: ref].
+	exports @env0:isEmpty ifFalse: [^ true].
+	self @env0:dynamicInstVarAt: #_exports put: nil.
+	^ false
+
+]
+
 { #category : 'Grail-Private' }
 BytesIO >> ___hintFrom: aHint [
 	"readlines()'s hint: -1 for None, an int as itself, and nothing else --
@@ -278,19 +321,42 @@ BytesIO >> ___ioSeek___: pos whence: whence [
 BytesIO >> ___ioTruncate___: size [
 	"truncate(size=None) -- cut the stream to at most size bytes, the current
 	position for None, leaving the position where it is
-	(_io_BytesIO_truncate_impl).  The size is an int through __index__."
+	(_io_BytesIO_truncate_impl).  The size is an int through __index__.
+	Refused while a view getbuffer() answered is alive, and checked again
+	after __index__, which runs Python code that may have taken one."
 
 	| newSize |
 	self _checkOpen.
-	newSize := (size == nil or: [size == None])
-		ifTrue: [self @env0:dynamicInstVarAt: #_pos]
-		ifFalse: [size ___asIndex___].
-	newSize @env0:< 0 ifTrue: [
-		^ ValueError ___signal___: (self @env0:class ___negativeSizeMessageFor: newSize)].
+	self ___checkExports.
+	(size == nil or: [size == None])
+		ifTrue: [newSize := self @env0:dynamicInstVarAt: #_pos]
+		ifFalse: [
+			newSize := size ___asIndex___.
+			newSize @env0:< 0 ifTrue: [
+				^ ValueError ___signal___: (self @env0:class ___negativeSizeMessageFor: newSize)].
+			self _checkOpen.
+			self ___checkExports].
 	newSize @env0:< (self @env0:dynamicInstVarAt: #_buffer) @env0:size ifTrue: [
 		self @env0:dynamicInstVarAt: #_buffer
 			put: ((self @env0:dynamicInstVarAt: #_buffer) @env0:copyFrom: 1 to: newSize)].
 	^ newSize
+
+]
+
+{ #category : 'Grail-Buffer Protocol' }
+BytesIO >> ___keepExport: aView [
+	"Count aView, which getbuffer() answered, as an export of the stream
+	until it is released or nothing reaches it (___checkExports).  Held
+	WEAKLY, so that the stream is not what keeps it alive.  A committed
+	stream commits the weak reference but not the view, so another session
+	finds it gone."
+
+	| exports |
+	exports := self @env0:dynamicInstVarAt: #_exports.
+	exports @env0:isNil ifTrue: [
+		exports := IdentitySet @env0:new.
+		self @env0:dynamicInstVarAt: #_exports put: exports].
+	exports @env0:add: (WeakReference @env0:on: aView)
 
 ]
 
@@ -300,7 +366,7 @@ BytesIO >> ___pyHiddenStateNames___ [
 	attributes of the instance: __getstate__ leaves them out of the
 	instance's dict, which holds only what was assigned."
 
-	^ #( #_buffer #_pos #_closed )
+	^ #( #_buffer #_pos #_closed #_exports )
 
 ]
 
@@ -308,8 +374,10 @@ BytesIO >> ___pyHiddenStateNames___ [
 BytesIO >> ___startOver: anInitialValue [
 	"Empty the stream, then write anInitialValue's bytes and go back to the
 	start; None leaves it empty.  What __init__ does, so it does it again on
-	a live stream (_io_BytesIO___init___impl)."
+	a live stream (_io_BytesIO___init___impl), which is refused while a view
+	getbuffer() answered is alive."
 
+	self ___checkExports.
 	self @env0:dynamicInstVarAt: #_buffer put: ByteArray @env0:new.
 	self @env0:dynamicInstVarAt: #_pos put: 0.
 	(anInitialValue == nil or: [anInitialValue == None]) ifTrue: [^ self].
@@ -401,6 +469,7 @@ BytesIO >> __setstate__: aState [
 	| position attributes |
 	((aState isKindOf: Array) and: [aState @env0:size @env0:>= 3]) ifFalse: [
 		^ TypeError ___signal___: (self @env0:class ___stateMessageFor: aState)].
+	self ___checkExports.
 	self @env0:dynamicInstVarAt: #_buffer put: ByteArray @env0:new.
 	self @env0:dynamicInstVarAt: #_pos put: 0.
 	self write: (aState @env0:at: 1).
@@ -483,6 +552,10 @@ BytesIO >> _checkWritable: msg [
 
 { #category : 'Grail-State' }
 BytesIO >> close [
+	"Refused while a view getbuffer() answered is alive, as 3.14's
+	_io_BytesIO_close_impl is: the stream would drop the bytes under it."
+
+	self ___checkExports.
 	self @env0:dynamicInstVarAt: #_closed put: (true).
 	^ None
 
@@ -545,22 +618,22 @@ BytesIO >> getbuffer [
 	nothing outside it holds a reference (__new__: copies the initial
 	value, and every reader copies out).
 
-	NOT MODELLED: CPython refuses write/truncate/close with BufferError
-	while a view is alive.  Liveness there is a refcount, and Grail cannot
-	tell a view still in use from a ``getbuffer().nbytes'' already thrown
-	away, so refusing would break the common case.  A write that GROWS the
-	stream replaces the buffer, leaving an older view on the old bytes --
-	the state CPython's BufferError exists to prevent.
+	While the view is alive the stream refuses write, truncate, close,
+	__setstate__ and a repeated __init__ with BufferError, as CPython's does
+	(___checkExports): a write that grows the stream replaces the buffer,
+	and would leave the view on the old bytes.
 
-	Telling the two apart is possible, but only a mark-sweep can do it: a
-	weakly held view dies at a mark-sweep and never at a scavenge.  Measured
-	on 4.0.0.a5, Darwin arm64, 2026-11-11: about 20 ms with 73 MB of live
-	temporary objects, 50 ms with 230 MB.  Werkzeug's send_file and Django's
-	FileResponse both size a BytesIO with ``getbuffer().nbytes'' and close
-	it when the response ends, so each such response would pay one at close.
-	bytearray has the same choice, at a worse price (bytearray>>size:).  The
-	tests this leaves failing are listed in docs/Grail_CPython_Scope.md,
-	under Refcount/GC timing."
+	Alive is a refcount in CPython, so ``getbuffer().nbytes'' leaves nothing
+	exported.  Grail decides it at the first of those operations: a view
+	that was released costs nothing, and one that was merely dropped costs
+	one mark-sweep, which finds it gone.  That is why bundled Werkzeug's
+	send_file releases the view it sizes a stream with: its close at the end
+	of the response would otherwise pay that collection (25 to 30 ms with
+	Flask loaded).  Django's FileResponse never asks a BytesIO, which is
+	seekable.
+
+	NOT MODELLED: a view DERIVED from this one (``view[2:]'', a cast) keeps
+	no export, where CPython's shares this one's."
 
 	| view |
 	self _checkOpen.
@@ -568,6 +641,7 @@ BytesIO >> getbuffer [
 		___over___: (self @env0:dynamicInstVarAt: #_buffer)
 		format: 'B'.
 	view @env0:dynamicInstVarAt: #'readonly' put: false.
+	self ___keepExport: view.
 	^ view
 
 ]
@@ -738,11 +812,16 @@ BytesIO >> write: data [
 	__buffer__ closes the stream gets the ValueError.  Writing nothing
 	changes nothing, even past the end, where an empty write used to pad the
 	stream out to the position (test_overseek).  A str or None is refused as
-	no buffer, where it used to die on an uncatchable #asByteArray."
+	no buffer, where it used to die on an uncatchable #asByteArray.  Every
+	write is refused while a view getbuffer() answered is alive, an empty
+	one too.  The check comes after the buffer is read, so a __buffer__
+	that takes a view of this stream is refused
+	(test_write_concurrent_export)."
 
 	| written position endPosition buffer |
 	written := ByteArray ___bytesOfBuffer___: data.
 	self _checkOpen.
+	self ___checkExports.
 	written @env0:isEmpty ifTrue: [^ 0].
 	position := self @env0:dynamicInstVarAt: #_pos.
 	buffer := self @env0:dynamicInstVarAt: #_buffer.

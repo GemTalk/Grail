@@ -557,13 +557,15 @@ memoryview >> ___itemValuesOfBuffer___: anObject [
 
 { #category : 'Grail-Lifetime' }
 memoryview >> ___keepExportWhileReachable___ [
-	"This view, handed to a Python __release_buffer__ that returned without
-	releasing it, stays an export of the bytearray under it while anything
-	reaches it -- the hook may have stored it (test_buffer
-	test_release_saves_reference_no_subclassing).  Whether it did is decided
-	at the bytearray's next resize, by a mark-sweep
-	(ByteArray >> ___isHeldByAKeptView___:), so a hook that merely drops it
-	costs one collection at that resize and nothing after.
+	"This view stays an export of the bytearray under it while it is
+	unreleased and anything reaches it, as every view is in CPython.  Two
+	callers: a Python __release_buffer__ that returned without releasing
+	the view it was handed, which may have stored it (test_buffer
+	test_release_saves_reference_no_subclassing), and _pyio.BytesIO's
+	getbuffer (grail._export_while_reachable).  Whether anything still
+	reaches it is decided at the bytearray's next resize, by a mark-sweep
+	(ByteArray >> ___isHeldByAKeptView___:), so a view merely dropped costs
+	one collection at that resize and nothing after.
 
 	Only a bytearray: it is the one source whose resizes check."
 
