@@ -378,8 +378,9 @@ ExecBlock >> __getattr__: name [
 ExecBlock >> __kwdefaults__ [
 	"``func.__kwdefaults__'' -- a dict mapping each keyword-only parameter that
 	has a default to that default's VALUE, or None when the function declares no
-	keyword-only defaults.  FunctionDefAst builds a CELL (a one-slot holder) each
-	time the def runs, and the body binds from it; the value read here is THIS
+	keyword-only defaults.  FunctionDefAst and LambdaAst build a CELL (a one-slot
+	holder) each time the def or lambda runs, and the body binds from it; the
+	value read here is THIS
 	function's cell's current contents (ExecBlockAttrs class >>
 	___kwDefaultsCellFor___:), so a later ``func.__kwdefaults__ = X'' (which
 	mutates the same cell) is reflected both here and in what the next call

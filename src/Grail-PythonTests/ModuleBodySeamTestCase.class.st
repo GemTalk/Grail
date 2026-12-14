@@ -695,7 +695,7 @@ ModuleBodySeamTestCase >> testScopeStatementsAgreeWithCPythonOnTheTextArm [
 	mod := self ___loadScopesIR: false.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
 	self assert: (self ___knownGapsIn___: mod)
-		equals: '[''comp_dir'', ''comp_locals'', ''genexp_frame'', ''genexp_tb'', ''lambda_frame_multiline'', ''lambda_kwdefaults'', ''uncaught_genexp'']'.
+		equals: '[''comp_dir'', ''comp_locals'', ''genexp_frame'', ''genexp_tb'', ''lambda_frame_multiline'', ''uncaught_genexp'']'.
 	self assert: (self ___helpersOf___: (mod @env1:___pyAttrLoad___: #'m') class) isEmpty
 
 ]
@@ -722,7 +722,7 @@ ModuleBodySeamTestCase >> testScopeStatementsAgreeWithCPythonThroughIR [
 	"Gaps CPython does not share, the same on the text arm (each was so before
 	P4.3c); the text arm adds a lambda's second line."
 	self assert: (self ___knownGapsIn___: mod)
-		equals: '[''comp_dir'', ''comp_locals'', ''genexp_frame'', ''genexp_tb'', ''lambda_kwdefaults'', ''uncaught_genexp'']'.
+		equals: '[''comp_dir'', ''comp_locals'', ''genexp_frame'', ''genexp_tb'', ''uncaught_genexp'']'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
 	rows := (importlib ___irCensus___ at: #byModule) at: 'module_scopes_ir_body'.
 	self assert: (rows at: #'ms:Match') >= 7 description: rows printString.
