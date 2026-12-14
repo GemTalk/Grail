@@ -87,12 +87,14 @@ ExecBlock >> ___setAnnotations___: aValue [
 
 { #category : 'Grail-Attribute Access' }
 ExecBlock >> ___setKwDefaults___: value [
-	"Backing for ``func.__kwdefaults__ = value''.  Mutates the shared def-time
-	cell in place rather than replacing the slot, so the function body -- which
-	captured that same cell object at def-time -- consults the new value on the
-	next call.  Python None clears the defaults (stored as nil, so every
-	keyword-only parameter becomes required again).  A block with no cell yet
-	(had no keyword-only params) gets one created, so the attribute round-trips.
+	"Backing for ``func.__kwdefaults__ = value''.  Mutates THIS function's cell
+	in place (ExecBlockAttrs class >> ___kwDefaultsCellFor___:) rather than
+	replacing the slot, so the function body -- which captured that same cell
+	object at def-time -- consults the new value on the next call.  Python None
+	clears the defaults (stored as nil, so every keyword-only parameter becomes
+	required again).  A block with no cell (no keyword-only params) gets one of
+	its own, per object, so the attribute round-trips: at the def site it was
+	shared by every function that def made.
 
 	Anything but None or a dict is refused, as CPython's setter refuses it:
 	Grail stored a list of pairs, and the next call failed far from here."
@@ -105,10 +107,11 @@ ExecBlock >> ___setKwDefaults___: value [
 			@env1:___isTruthy___) ifFalse: [
 				^ (System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #'TypeError')
 					___signal___: '__kwdefaults__ must be set to a dict object']].
-	cell := (ExecBlock @env0:___pyAttrsClass___) @env0:slotAt: self attr: '__kwdefaults__'.
+	cell := (ExecBlock @env0:___pyAttrsClass___) @env0:___kwDefaultsCellFor___: self.
 	cell @env0:isNil ifTrue: [
 		cell := Array @env0:new: 1.
-		(ExecBlock @env0:___pyAttrsClass___) @env0:staticSlotAt: self attr: '__kwdefaults__' put: cell].
+		((ExecBlock @env0:___pyAttrsClass___) @env0:slotsFor: self)
+			@env0:at: '__kwdefaults__' put: cell].
 	cell @env0:at: 1 put: stored.
 	^ ExecBlock @env0:___pyNone___
 
@@ -366,16 +369,18 @@ ExecBlock >> __getattr__: name [
 ExecBlock >> __kwdefaults__ [
 	"``func.__kwdefaults__'' -- a dict mapping each keyword-only parameter that
 	has a default to that default's VALUE, or None when the function declares no
-	keyword-only defaults.  FunctionDefAst stamps a def-time CELL (a one-slot
-	holder) via ___pyKwDefaults___:; the value read here is the cell's current
-	contents, so a later ``func.__kwdefaults__ = X'' (which mutates the same
-	cell) is reflected both here and in what the next call binds.  #'__kwdefaults__'
+	keyword-only defaults.  FunctionDefAst builds a CELL (a one-slot holder) each
+	time the def runs, and the body binds from it; the value read here is THIS
+	function's cell's current contents (ExecBlockAttrs class >>
+	___kwDefaultsCellFor___:), so a later ``func.__kwdefaults__ = X'' (which
+	mutates the same cell) is reflected both here and in what the next call
+	binds, and in no other function the def made.  #'__kwdefaults__'
 	is in ___pythonValueAttrs___ so this returns the dict/None value, not a
 	BoundMethod-wrapped selector.  A block that never got a cell (no keyword-only
 	params, or a synthetic block) reads None, matching CPython."
 
 	| cell |
-	cell := (ExecBlock @env0:___pyAttrsClass___) @env0:slotAt: self attr: '__kwdefaults__'.
+	cell := (ExecBlock @env0:___pyAttrsClass___) @env0:___kwDefaultsCellFor___: self.
 	cell @env0:isNil ifTrue: [^ ExecBlock @env0:___pyNone___].
 	^ (cell @env0:at: 1) ifNil: [ExecBlock @env0:___pyNone___]
 
