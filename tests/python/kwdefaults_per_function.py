@@ -186,23 +186,13 @@ EXPECTED = {
     'one def run in a loop': ('ok', [(0, {'k': 0}), (1, {'k': 1}), (2, {'k': 2})]),
     'one compiled def exec()d twice': ('ok', (1, {'k': 1}, 20, {'k': 20})),
     'a functools.wraps wrapper reports the wrapped one': ('ok', (2, None, {'k': 2}, '(*, k=2)')),
-}
-
-# A lambda keeps each keyword-only default in a temp of its own rather than in
-# a cell, and has no __kwdefaults__ to report: CPython answers
-# ('ok', (1, {'k': 1}, 2, {'k': 2})).  This is Grail's answer, not CPython's.
-KNOWN_DIVERGENCES = {
-    "a lambda's keyword-only defaults": ('ok', (1, None, 2, None)),
+    # Each lambda one expression makes, too (lambda_kwdefaults.py has the rest).
+    "a lambda's keyword-only defaults": ('ok', (1, {'k': 1}, 2, {'k': 2})),
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])
-# What the SUnit peer asserts for the divergence: Grail still answers it.
-DIVERGING = '%d of %d diverging as Grail diverges' % (
-    sum(r.get(k) == v for k, v in KNOWN_DIVERGENCES.items()),
-    len(KNOWN_DIVERGENCES))
 SUMMARY = '%d checks, %d disagreeing %r, keys match: %s' % (
-    len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS,
-    sorted(r) == sorted(list(EXPECTED) + list(KNOWN_DIVERGENCES)))
+    len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS, sorted(r) == sorted(EXPECTED))
 
 
 if __name__ == '__main__':
@@ -215,8 +205,4 @@ if __name__ == '__main__':
         ok = actual == EXPECTED[key]
         print('%-5s %-66s -> %s' % ('OK' if ok else 'FAIL', key,
                                     'as expected' if ok else repr(actual)))
-    for key, expected in KNOWN_DIVERGENCES.items():
-        actual = r[key]
-        print('%-5s %-66s -> %r' % ('OK' if actual == expected else 'XFAIL',
-                                    key, actual))
     print(SUMMARY)
