@@ -87,6 +87,12 @@ ClassBodySelfAndDecoratorsTestCase >> ___selfSendsIn___: aModule arm: aString [
 			, real asSortedCollection asArray printString.
 	self assert: ((self ___sendsOf___: #'closure' in: aModule) includes: #'hi')
 		description: aString , ': a closure over the receiver lost the self-send fast path'.
+	"Only with GRAIL_DIRECT_CALLS off does the selector pool tell the two
+	apart.  With it on, ``self.hi()'' on the nested parameter compiles to the
+	direct send ``_self hi'' -- a ``hi'' in the pool, sent to the right object --
+	so the pool cannot see which receiver it goes to.  What #2366 broke is the
+	ANSWER, and nested_self_m checks that against CPython on both arms."
+	importlib ___directCallsEnabled___ ifTrue: [^ self].
 	#(#'by_def' #'by_lambda') do: [:sel |
 		self deny: ((self ___sendsOf___: sel in: aModule) includes: #'hi')
 			description: aString , ': Nested>>' , sel , ' self-sends through a nested self parameter']

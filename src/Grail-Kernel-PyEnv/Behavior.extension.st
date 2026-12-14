@@ -776,12 +776,19 @@ Behavior >> ___grailSuperImplements___: aSelector [
 	doesNotUnderstand:args:envId: forwards to the wrapped value.  What that
 	value's class implements is implemented here too, so ``def __pow__(self,
 	other, mod=None)'' in ``class I(int)'' gets its ``__pow__:'' and ``I(2) **
-	I(3)'' runs it (test_descr test_binary_operator_override)."
+	I(3)'' runs it (test_descr test_binary_operator_override).
+
+	ClassDefAst also asks a METACLASS, for a @classmethod's forwarders: its
+	superclass is the base's metaclass, so the first test is the whole answer
+	there.  A metaclass is not a class -- ___builtinValueClass___ is a CLASS-side
+	method no metaclass understands -- and the wrapped values' builtins have no
+	class side to forward to, so it stops before that branch."
 
 	| s valueClass |
 	s := self @env0:superclass.
 	s == nil ifTrue: [^ false].
 	(s @env0:whichClassIncludesSelector: aSelector environmentId: 1) ~~ nil ifTrue: [^ true].
+	self @env0:isMeta ifTrue: [^ false].
 	valueClass := s @env0:___builtinValueClass___.
 	^ valueClass ~~ nil
 		and: [(valueClass @env0:whichClassIncludesSelector: aSelector environmentId: 1) ~~ nil]

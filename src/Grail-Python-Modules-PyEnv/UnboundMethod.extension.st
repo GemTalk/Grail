@@ -419,6 +419,15 @@ UnboundMethod >> ___callReceiverless___: positional kw: kwargs orSignal: obj [
 			kwOk: (kwargs == nil or: [kwargs @env0:isEmpty])
 			from: definingClass.
 		method == nil ifFalse: [
+			"The ORIGINAL when this handle predates a dispatcher or a rebinding,
+			as value:value:'s other paths run it (___grailPinnedMethodFor___:
+			receiver:).  A decorator that captured ``def h()'' and forwards its
+			arguments -- ``f(*a, **k)'' with none -- reaches here; under
+			GRAIL_DIRECT_CALLS the class-body store of its wrapper puts a
+			dispatcher on ``h'', and running THAT against ___noReceiver___ sent
+			the dispatcher's fall-through self-send ``___grailOrig_h'' to the
+			receiver, an Array (no_positional_def's decorated row)."
+			method := self ___grailPinnedMethodFor___: method receiver: obj.
 			(method @env0:selector @env0:asString @env0:endsWith: ':kw:') ifTrue: [
 				^ self
 					___run: [UnboundMethod @env0:___noReceiver___

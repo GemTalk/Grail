@@ -7315,6 +7315,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	| methodDefs classMethodDefs staticMethodDefs selfParam
 	  funcNames varargsFuncNames
 	  methodSources fixedArityForwarderSources classMethodSources staticMethodSources
+	  classFixedArityForwarderSources
 	  lastByKey classLastByKey
 	  initMethod initSelector classAttrs allClassInstVars staticFuncNames savedStaticFuncNames savedIsModuleScope savedDynamicLocals decoratorScope propertyFuncNames savedPropertyFuncNames
 	  savedClass savedFuncNames savedVarargsFuncNames
@@ -7659,6 +7660,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	IR build compiles under any other selector is then never installed."
 	methodSources := OrderedCollection new.
 	fixedArityForwarderSources := OrderedCollection new.
+	classFixedArityForwarderSources := OrderedCollection new.
 	classMethodSources := OrderedCollection new.
 	staticMethodSources := OrderedCollection new.
 	"This class's frame on the LEXICAL SCOPE STACK, for exactly the window in
@@ -7872,6 +7874,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						and: [def name asString ~= '__init_subclass__']]) ifTrue: [
 						classMethodSources add: { (CallAst varargsSelectorForName: def ___mangledName___) asString.
 							def generateInstanceVarargsForwarderSource. nil }].
+					"And the fixed-arity entry points an instance method gets (the
+					MIRROR above, §9.35/§9.36), on the class side: a classmethod
+					written ``def fromkeys(cls, it, value=None)'' compiles only to
+					``_fromkeys:kw:'', so a fixed-arity send to the CLASS --
+					``cls.fromkeys(x)'', which a direct call compiles to
+					``fromkeys:'' -- found the BASE's ``fromkeys:'' and the
+					override never ran (builtin_default_skips_the_override:
+					dict.fromkeys, str.maketrans, int.from_bytes, datetime.now).
+					Gated at runtime, as the instance ones are, on the METACLASS's
+					superclass answering the selector."
+					def needsFixedArityForwarders ifTrue: [
+						def fixedArityForwarderArities do: [:n |
+							classFixedArityForwarderSources
+								add: (def fixedAritySelectorFor: n)
+									-> (def generateInstanceFixedArityForwarderSource: n)]].
 					"IR seam for @classmethods (cut 61), as for instance methods
 					above: judged and registered HERE, with selfParameterName
 					switched to the def's own receiver, so the snapshot the
@@ -7913,6 +7930,16 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					def generateModuleMethodSourceOn: s.
 					s writeMapAsComment.
 					staticMethodSources add: { def ___moduleMethodSourceSelector___. s contents. def }.
+					"The class-side fixed-arity entry points a @classmethod gets
+					(above), counted over EVERY parameter: a static strips none.
+					``@staticmethod def maketrans(x, y=None, z=None)'' in a str
+					subclass compiled only ``_maketrans:kw:'', and ``cls.maketrans(a,
+					b)'' found str's own ``maketrans:_:''."
+					def compilesAsVarargs ifTrue: [
+						(def fixedArityForwarderAritiesStrippingFirst: false) do: [:n |
+							classFixedArityForwarderSources
+								add: (def fixedAritySelectorFor: n)
+									-> (def generateInstanceFixedArityForwarderSource: n)]].
 					"IR seam for @staticmethods (cut 67): the module-form build onto
 					the metaclass, judged and registered here with selfParameterName
 					nil as the text has it; keyed ``class>>'' + selector like the
@@ -8402,6 +8429,23 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	classMethodSources doWithIndex: [:src :i |
 		self ___emitClassBodySource___: src key: 'class>>' , (src at: 1) at: { 2. i }
 			last: classLastByKey classSide: true emitter: e].
+	"The @classmethods' and @staticmethods' fixed-arity forwarders, gated on the
+	METACLASS: its superclass is the base class's metaclass, so the question is
+	whether the base answers that selector on its class side."
+	classFixedArityForwarderSources do: [:assoc |
+		e openIfTrue: [e paren: [
+			e send: #'___grailSuperImplements___:' env: nil
+				to: [e paren: [e send: #'class' env: 0 to: clsVar]]
+				with: {[e symbol: assoc key]}]].
+		self
+			emitCompileMethodOn: self ___stVarName___
+			source: assoc value
+			category: 'Grail-Fixed Arity Forwarders'
+			env: 1
+			classSide: true
+			emitter: e.
+		e closeIfTrue.
+	].
 	"Compile each @staticmethod onto the metaclass.  Body has no
 	implicit ``self`` — generateModuleMethodSourceOn: (module form, no
 	first-param strip) is what was used to build the source."
@@ -8477,9 +8521,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		___grailClassAttrSetterDiverts___) and then does what Python does: load
 		the attribute and call it with the argument.  Flag off: one class-side
 		flag read, then the store, as before."
-		setterSrc := attrName , ': ___1' , lf
-			, '	(___object___ @env0:___grailClassAttrSetterDiverts___) ifTrue: [^ (self @env1:___pyAttrLoad___: #'''
-			, attrName , ''') @env1:value: { ___1 } value: nil].' , lf.
+		setterSrc := attrName , ': ___1' , lf.
 		"A PROTOCOL DUNDER's setter selector is also the PROTOCOL's own send:
 		``__eq__ = object.__eq__'' compiles ``C class >> __eq__:'', and ``C == x''
 		is exactly the send ``C __eq__: x''.  So comparing the CLASS stored x into
@@ -8488,12 +8530,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		Generic'') while every ABC check against Mapping went wrong.  Every real
 		store arrives MARKED (object class >> ___grailPerformClassAttrSetter___:
 		on:with:), so an unmarked send is the protocol acting on the class object,
-		and it gets what the class would answer without this pair."
+		and it gets what the class would answer without this pair.
+
+		This test comes BEFORE the GRAIL_DIRECT_CALLS divert below, and must:
+		an unmarked protocol-dunder send is never a Python CALL, because
+		CallAst keeps an explicit dunder call (``C.__eq__(x)'') on load-then-call
+		(___directCallSelector___, exclusion 8).  With the divert first, ``C ==
+		int'' was read as ``C.__eq__(int)'' and called object.__eq__ unbound,
+		raising its arity TypeError (fastapi_walls' class_eq_assigned)."
 		(self ___isProtocolDunderAttr___: attrName) ifTrue: [
 			setterSrc := setterSrc
 				, '	(___object___ @env0:___grailClassAttrStoring___) ifFalse: [^ super '
 				, attrName , ': ___1].' , lf].
 		setterSrc := setterSrc
+			, '	(___object___ @env0:___grailClassAttrSetterDiverts___) ifTrue: [^ (self @env1:___pyAttrLoad___: #'''
+			, attrName , ''') @env1:value: { ___1 } value: nil].' , lf
 			, '	self ___classHolderAttrStore___: #''' , attrName , ''' put: ___1.'.
 		self
 			emitCompileMethodOn: self ___stVarName___

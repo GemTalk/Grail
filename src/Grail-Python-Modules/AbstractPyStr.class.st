@@ -154,6 +154,7 @@ AbstractPyStr >> doesNotUnderstand: aSelector args: anArray envId: envId [
 		^ super doesNotUnderstand: aSelector args: anArray envId: envId
 	].
 	[:rec | rec == #'___noRecover___' ifFalse: [^ rec]] value: (self ___pyattrRecover___: aSelector args: anArray).
+	[:rec | rec == #'___noRecover___' ifFalse: [^ rec]] value: (self ___directCallRecoverPast___: self ___strValue___ selector: aSelector args: anArray).
 	unwrapped := anArray collect: [:a |
 		(a isKindOf: AbstractPyStr) ifTrue: [a ___strValue___] ifFalse: [a]].
 	^ self ___strValue___ perform: aSelector env: 1 withArguments: unwrapped
