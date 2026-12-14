@@ -22,14 +22,26 @@ which Grail got wrong.
   bound under a name other than its own is a PicklingError.  The pickling
   checks run from ``pickling_checks()``, once the module is importable by its
   own name, so they need no import during the module's own execution.
+* A slots class built from a class that ALREADY EXISTS -- ``B =
+  dataclass(slots=True)(A)``, not the decorator on the class statement --
+  answers itself for ``__class__``, and zero-argument super() works in its
+  methods.  In a function, B's methods answered A and super() raised
+  TypeError: dataclasses re-points the methods' ``__class__`` cell at B, and
+  only a module-scope class honoured the write.  The module-scope check holds
+  on the IR arm only: the text arm reads a module-level class's ``__class__``
+  by name off the module, and ``_ModuleA`` still names A.
 
-Every expected value is CPython 3.14's answer.
+Every expected value is CPython 3.14's answer, except GRAIL_ONLY's: those
+document a deliberate difference, and CPython is expected to disagree.
 """
 
 import pickle
 from dataclasses import dataclass, make_dataclass
 
 RESULTS = {}
+# name -> True when Grail's deliberate answer holds; printed as XFAIL (CPython
+# disagrees, as expected) or XPASS (it no longer does, so the check is stale).
+GRAIL_ONLY = {}
 
 
 def check(name, got, want):
@@ -218,6 +230,78 @@ class _NoInit:
 check('slots_init_false_leaves_object_init', hasattr(_NoInit.__init__, '__annotate__'), False)
 
 
+# -- A slots class built from an existing class answers itself -------------
+
+class _Plain:
+    pass
+
+
+def _slots_from_existing():
+    class A(_Plain):
+        def cls(self):
+            return __class__
+
+        def sup(self):
+            return super().__init_subclass__ is not None
+
+        @property
+        def prop(self):
+            return __class__
+    return A, dataclass(slots=True)(A)
+
+
+_LocalA, _LocalB = _slots_from_existing()
+check('manual_slots_class_answers_itself_in_a_function',
+      attempt(lambda: _LocalB().cls() is _LocalB), ('ok', True))
+check('manual_slots_class_has_zero_arg_super_in_a_function',
+      attempt(lambda: _LocalB().sup()), ('ok', True))
+check('manual_slots_property_answers_itself_in_a_function',
+      attempt(lambda: _LocalB().prop is _LocalB), ('ok', True))
+
+
+class _ModuleA(_Plain):
+    def cls(self):
+        return __class__
+
+    def sup(self):
+        return super().__init_subclass__ is not None
+
+
+_ModuleB = dataclass(slots=True)(_ModuleA)
+# IR arm only in Grail: the text arm reads __class__ here by the name, which
+# still holds A (DataclassesObjectModelTestCase pins that).
+check('manual_slots_class_answers_itself_at_module_scope',
+      attempt(lambda: _ModuleB().cls() is _ModuleB), ('ok', True))
+check('manual_slots_class_has_zero_arg_super_at_module_scope',
+      attempt(lambda: _ModuleB().sup()), ('ok', True))
+
+
+def _slots_decorated():
+    @dataclass(slots=True)
+    class D(_Plain):
+        def cls(self):
+            return __class__
+
+        def sup(self):
+            return super().__init_subclass__ is not None
+    return D
+
+
+_Decorated = _slots_decorated()
+check('decorated_slots_class_answers_itself_in_a_function',
+      attempt(lambda: _Decorated().cls() is _Decorated), ('ok', True))
+check('decorated_slots_class_has_zero_arg_super_in_a_function',
+      attempt(lambda: _Decorated().sup()), ('ok', True))
+
+# CPython's A and B share their function objects and so the one cell, and A's
+# methods answer B from then on -- the side effect test_remembered_class's own
+# comment calls undesirable.  Grail keeps A for A's methods.
+GRAIL_ONLY['the_original_class_keeps_answering_itself_in_a_function'] = (
+    attempt(lambda: _LocalA().cls() is _LocalA) == ('ok', True))
+GRAIL_ONLY['the_original_class_keeps_answering_itself_at_module_scope'] = (
+    attempt(lambda: _ModuleA().cls() is _ModuleA) == ('ok', True))
+
+
 # -- A type()-built class pickles --------------------------------------------
 
 Made = make_dataclass('Made', [('x', int)])
@@ -254,3 +338,6 @@ if __name__ == '__main__':
         _v = RESULTS[_name]
         print('%-4s %s' % ('OK' if _v is True else 'FAIL', _name),
               '' if _v is True else _v)
+    print('--- deliberate Grail differences: CPython is expected to differ ---')
+    for _name in sorted(GRAIL_ONLY):
+        print('%-5s %s' % ('XPASS' if GRAIL_ONLY[_name] is True else 'XFAIL', _name))
