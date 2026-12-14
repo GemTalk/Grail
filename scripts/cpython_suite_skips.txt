@@ -674,3 +674,11 @@ test.test_types|TypesTests.test_internal_sizes|asserts object.__basicsize__ and 
 # watchdog here and scored TIMEOUT (refresh run 40106128072).  The same shape
 # as test_itertools' test_tee_concurrent above.
 test.test_signal|StressTest.test_stress_modifying_handlers|real-thread contention: a busy raise_signal() loop in a thread never yields under Grail's cooperative green threads, so the waiting main thread hangs the session (Linux TIMEOUT at 1800s, refresh run 40106128072)
+# test_dataclasses: test_remembered_class ends by asserting a side effect its own
+# comment calls "undesirable": once dataclass(slots=True) has built B from A, A's
+# methods answer B for __class__, because in CPython the two classes share the
+# function objects and their one cell.  Grail keeps A for A's methods, at module
+# scope and in a function alike, and that is deliberate.  The part that matters,
+# that B's methods answer B and zero-argument super() works in them, is pinned by
+# tests/python/dataclasses_object_model.py (DataclassesObjectModelTestCase).
+test.test_dataclasses|TestZeroArgumentSuperWithSlots.test_remembered_class|its last assertion pins the side effect its own comment calls undesirable (A's methods answer the slots class B for __class__); Grail keeps A, deliberately, and B's half is pinned by tests/python/dataclasses_object_model.py

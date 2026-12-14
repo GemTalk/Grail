@@ -1,8 +1,10 @@
 "tests/python/dataclasses_object_model.py: the parts of the object model
 test_dataclasses reaches -- a property deleter's fdel, the name a
 missing-argument error gives, a __setattr__ assigned after the class exists,
-built-in callables without annotations, and pickling a class type() built.
-Each check agrees with CPython 3.14."
+built-in callables without annotations, pickling a class type() built, and
+the __class__ of a slots class built from an existing one.  Each check in
+RESULTS agrees with CPython 3.14; each in GRAIL_ONLY is a deliberate
+difference CPython is expected to disagree with."
 Class {
 	#name : 'DataclassesObjectModelTestCase',
 	#superclass : 'PythonTestCase',
@@ -84,6 +86,34 @@ DataclassesObjectModelTestCase >> testAPropertyDeleterIsTheDeleterFunction [
 	self assertAll: #('deleter_has_its_code' 'deleter_called_directly'
 		'deleter_is_named_for_the_property' 'deleter_code_is_not_the_getters'
 		'slots_dataclass_with_a_deleter')
+
+]
+
+{ #category : 'Grail-Tests' }
+DataclassesObjectModelTestCase >> testASlotsClassBuiltFromAnExistingClassAnswersItself [
+	"``B = dataclass(slots=True)(A)'' in a function: dataclasses re-points the
+	methods' __class__ cell at B, and B now holds A's class-cell key itself
+	(Object class >> ___grailRepointClassCell___:to:), so B's methods and its
+	property answer B and zero-argument super() works in them, as at module
+	scope and in the decorator form.
+
+	A's methods keep answering A, where CPython's answer B (its two classes
+	share one cell).  That is the side effect test_remembered_class's own
+	comment calls undesirable, kept deliberately: GRAIL_ONLY, and the
+	test_remembered_class entry in scripts/cpython_suite_skips.txt."
+
+	| grailOnly |
+	self assertAll: #('manual_slots_class_answers_itself_in_a_function'
+		'manual_slots_class_has_zero_arg_super_in_a_function'
+		'manual_slots_property_answers_itself_in_a_function'
+		'manual_slots_class_answers_itself_at_module_scope'
+		'manual_slots_class_has_zero_arg_super_at_module_scope'
+		'decorated_slots_class_answers_itself_in_a_function'
+		'decorated_slots_class_has_zero_arg_super_in_a_function').
+	grailOnly := testModule @env1:___pyAttrLoad___: #GRAIL_ONLY.
+	#('the_original_class_keeps_answering_itself_in_a_function'
+		'the_original_class_keeps_answering_itself_at_module_scope') do: [:name |
+			self assert: (grailOnly @env1:__getitem__: name) == true description: name]
 
 ]
 
