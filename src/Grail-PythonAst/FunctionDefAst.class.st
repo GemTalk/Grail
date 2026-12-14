@@ -7515,8 +7515,22 @@ FunctionDefAst >> fixedArityForwarderArities [
 	emitted in full and a base ``def m(self)'' overridden by ``def m(self,
 	flag=False)'' dispatches like every other override."""
 
+	^ self fixedArityForwarderAritiesStrippingFirst: true
+
+]
+
+{ #category : 'Grail-Class Method Compilation' }
+FunctionDefAst >> fixedArityForwarderAritiesStrippingFirst: stripFirst [
+	"""fixedArityForwarderArities, for a def whose first parameter is the
+	Smalltalk receiver (stripFirst true: an instance method's ``self'', a
+	@classmethod's ``cls'') or for one that has none (false: a @staticmethod,
+	whose every parameter is positional -- ``def maketrans(x, y=None,
+	z=None)'' is called with one to three)."""
+
 	| maxArity nDefaults minArity |
-	maxArity := self instanceMethodArity.
+	maxArity := stripFirst
+		ifTrue: [self instanceMethodArity]
+		ifFalse: [self moduleMethodArity].
 	nDefaults := args defaults isNil ifTrue: [0] ifFalse: [args defaults size].
 	minArity := (maxArity - nDefaults) max: 0.
 	"``*args'' accepts any number of positionals, so there is no maxArity to

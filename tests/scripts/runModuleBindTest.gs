@@ -113,8 +113,11 @@ conflicting at commit."
 
 "A committed instance with non-default state."
 w := widgetCls @env1:value: { 'gizmo' } value: nil.
-(w @env1:tags) @env1:append: 'x'.
-(w @env1:tags) @env1:append: 'y'.
+"Read ``tags'' as Python reads it.  A bare unary ``w @env1:tags'' is a CALL
+under GRAIL_DIRECT_CALLS (PythonInstance >> doesNotUnderstand:args:envId:),
+so it called the list."
+(w @env1:___pyAttrLoad___: #tags) @env1:append: 'x'.
+(w @env1:___pyAttrLoad___: #tags) @env1:append: 'y'.
 ((w @env1:describe) = 'gizmo:2')
   ifFalse: [^ self error: 'setup: mutated Widget broken: ' , (w @env1:describe) printString].
 
@@ -208,7 +211,7 @@ check := [:label :bool | bool ifTrue: [results add: label] ifFalse: [failures ad
   fresh := widgetCls @env1:value: { } value: nil.
   check value: 'NEW Widget() in session B: defaults apply (describe = unnamed:0)'
     value: ((fresh @env1:describe) = 'unnamed:0').
-  (fresh @env1:tags) @env1:append: 'z'.
+  (fresh @env1:___pyAttrLoad___: #tags) @env1:append: 'z'.
   check value: 'default_factory per instance: fresh mutation does not touch committed instance'
     value: ((w @env1:describe) = 'gizmo:2').
 
