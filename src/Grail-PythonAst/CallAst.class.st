@@ -506,6 +506,17 @@ CallAst class >> ___isValueAccessorCategory___: aCategory [
 
 ]
 
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> ___localDunderClassCellKey___ [
+	"The key a method-local class's ``__class__'' and zero-argument super()
+	read: its statement cell (localClassCellKey) once the class statement has
+	decided one, else the name-binding cell, as before."
+
+	^ self localClassCellKey
+		ifNil: ['___cell_' , self classBeingCompiled asString , '___']
+
+]
+
 { #category : 'Grail-Attr Accessors' }
 CallAst class >> ___moduleClassReadSelector___: aNameString [
 	"The selector codegen sends to the MODULE INSTANCE to read the module-level
@@ -597,13 +608,18 @@ CallAst class >> ___printClassObjectOn___: aStream cellSelector: aCellSelector [
 		^ aStream nextPutAll: self ___classBeingCompiledVar___].
 	(self classDefIsModuleScope == false or: [self moduleClassBeingCompiled isNil])
 		ifTrue: [
+			"``__class__'' reads the class statement's own cell, ``del __class__''
+			the name-binding cell it always emptied (localClassCellKey says why
+			the two differ)."
 			self addCapturedClassName: self classBeingCompiled.
 			aStream
 				nextPutAll: '(self @env1:';
 				nextPutAll: aCellSelector;
-				nextPutAll: ': #''___cell_';
-				nextPutAll: self classBeingCompiled asString;
-				nextPutAll: '___'')']
+				nextPutAll: ': #''';
+				nextPutAll: (aCellSelector = '___dunderClassCell___'
+					ifTrue: [self ___localDunderClassCellKey___]
+					ifFalse: ['___cell_' , self classBeingCompiled asString , '___']);
+				nextPutAll: ''')']
 		ifFalse: [
 			aStream
 				nextPutAll: '((';
@@ -1601,6 +1617,34 @@ CallAst class >> isSelfReference: aSymbol [
 	^ self classBeingCompiled notNil
 		and: [aSymbol == self selfParameterName
 		and: [self selfParameterRebound ~~ true]]
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> localClassCellKey [
+	"The key of the ``__class__'' cell a METHOD-LOCAL class stores on itself
+	(ClassDefAst >> ___moduleClassCellKey___, the same statement key a
+	module-scope class's is), while that class's methods are being compiled,
+	or nil.  ``__class__'' and zero-argument super() in those methods read it
+	(___printClassObjectOn___:cellSelector:, ___localDunderClassCellKey___).
+
+	It used to be the name-binding cell, ``___cell_<Name>___'', which is also
+	what a method's read of the class's NAME goes through, and which follows
+	the name: a class decorator's result is assigned to the variable the cell
+	reads, and the class statement then stores the cell on that result too.
+	So a decorator returning another class W gave the class's own methods W
+	for ``__class__'', and zero-argument super() in them, run on a W instance,
+	reached the very method it was called from and recursed.  CPython's
+	``__class__'' is the class the statement built, whatever the decorators
+	answer, while the name follows them: two cells, as here."
+
+	^ self ___compileContext___ at: #'localClassCellKey' otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> localClassCellKey: aSymbolOrNil [
+	self ___compileContext___ at: #'localClassCellKey' put: aSymbolOrNil
 
 ]
 
@@ -2675,10 +2719,15 @@ CallAst >> ___emitIRDefiningClassReadOn___: aBuilder cellSelector: aCellSelector
 		^ aBuilder
 			send: CallAst classBeingCompiled asSymbol
 			to: (self ___irModuleInstanceOn___: aBuilder) with: { } env: 1].
+	"Zero-argument super() reads the class statement's own cell, as the text
+	does; ``super(C, obj)'' names C and reads the name-binding cell
+	(CallAst class >> localClassCellKey)."
 	^ aBuilder
 		send: aCellSelector
 		to: aBuilder selfNode
-		with: { aBuilder obj: ('___cell_' , CallAst classBeingCompiled asString , '___') asSymbol }
+		with: { aBuilder obj: (aCellSelector == #'___classCellForSuper___:'
+			ifTrue: [CallAst ___localDunderClassCellKey___]
+			ifFalse: ['___cell_' , CallAst classBeingCompiled asString , '___']) asSymbol }
 		env: 1
 
 ]
@@ -3755,11 +3804,13 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 				(CallAst classDefIsModuleScope == false
 						or: [CallAst moduleClassBeingCompiled isNil])
 					ifTrue: [
+						"The class statement's own cell, as ``__class__'' reads
+						 (CallAst class >> localClassCellKey)."
 						CallAst addCapturedClassName: CallAst classBeingCompiled.
 						aStream
-							nextPutAll: '(self @env1:___classCellForSuper___: #''___cell_';
-							nextPutAll: CallAst classBeingCompiled asString;
-							nextPutAll: '___'')']
+							nextPutAll: '(self @env1:___classCellForSuper___: #''';
+							nextPutAll: CallAst ___localDunderClassCellKey___;
+							nextPutAll: ''')']
 					ifFalse: [
 						aStream
 							nextPutAll: '((';

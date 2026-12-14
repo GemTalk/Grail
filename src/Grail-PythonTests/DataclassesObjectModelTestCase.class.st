@@ -92,10 +92,12 @@ DataclassesObjectModelTestCase >> testAPropertyDeleterIsTheDeleterFunction [
 { #category : 'Grail-Tests' }
 DataclassesObjectModelTestCase >> testASlotsClassBuiltFromAnExistingClassAnswersItself [
 	"``B = dataclass(slots=True)(A)'' in a function: dataclasses re-points the
-	methods' __class__ cell at B, and B now holds A's class-cell key itself
-	(Object class >> ___grailRepointClassCell___:to:), so B's methods and its
-	property answer B and zero-argument super() works in them, as at module
-	scope and in the decorator form.
+	methods' __class__ cell at B, and B now holds the cell A's class statement
+	stored, under that statement's key (Object class >>
+	___grailRepointClassCell___:to:), so B's methods and its property answer B
+	and zero-argument super() works in them, as at module scope and in the
+	decorator form.  Their reads of the NAME A go through a different cell,
+	which the re-point leaves alone (tests/python/local_class_cell.py).
 
 	A's methods keep answering A, where CPython's answer B (its two classes
 	share one cell).  That is the side effect test_remembered_class's own
