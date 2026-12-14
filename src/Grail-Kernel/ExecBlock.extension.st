@@ -363,8 +363,11 @@ ExecBlock >> ___pyKwDefaults___: aCell [
 	"Stamp this closure's keyword-only-defaults CELL at def-time.  FunctionDefAst
 	builds a one-slot holder (``{ <dict-or-nil> }'') in the def's outer wrapper,
 	the function body captures it for its per-call keyword-only binding, and this
-	cascade records the SAME object in the SLOT namespace so ``func.__kwdefaults__''
-	reads it and ``func.__kwdefaults__ = X'' mutates it.  Returns self so it
+	cascade records the SAME object at the DEF SITE.  That record is kept once
+	per def site, the first evaluation's, so ``func.__kwdefaults__'' does not
+	read it: it finds each function's own cell in the function's context
+	(ExecBlockAttrs class >> ___kwDefaultsCellFor___:) and falls back to this
+	one only for a block whose method it cannot decode.  Returns self so it
 	composes in the def-time cascade alongside ___pyCode___:."
 
 	(ExecBlock ___pyAttrsClass___) staticSlotAt: self attr: '__kwdefaults__' put: aCell.

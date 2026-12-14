@@ -604,6 +604,55 @@ ExecBlockAttrs class >> ___globalsFor___: aBlock [
 
 ]
 
+{ #category : 'Grail-Defaults' }
+ExecBlockAttrs class >> ___kwDefaultsCellFor___: aBlock [
+	"THIS function's keyword-only-defaults cell -- the one-slot holder its body
+	binds keyword-only parameters from -- or nil when it has none.
+	``func.__kwdefaults__'' reads the cell's contents, and assigning or deleting
+	it mutates the cell, so the next call binds what was written.
+
+	The bug this exists for: the cell was found through the DEF-SITE stamp
+	(ExecBlock >> ___pyKwDefaults___:), which staticSlotAt:attr:put: records
+	once per def site and never again.  But the wrapper builds a NEW cell every
+	time the def runs, so every later function made by that def read the FIRST
+	one's defaults, and writing them changed the first function's calls rather
+	than its own:
+
+	    def outer(v):
+	        def f(*, k=v): return k
+	        return f
+	    f1, f2 = outer(1), outer(2)
+	    f2.__kwdefaults__               # {'k': 1}, where CPython says {'k': 2}
+	    f2.__kwdefaults__ = {'k': 20}   # then f1() answered 20, f2() still 2
+
+	Found the way __defaults__ finds its values (___defaultsFor___:): the cell is
+	the wrapper's temp ``___kwdefaults___'', the function body reads it, so the
+	block's own method says where it lives, and ``aBlock staticLink'' is the
+	wrapper activation that holds THIS function's cell.  Nothing is stored per
+	function, so the def-site table stays the bound on what defs retain.
+
+	A per-object cell comes first: one the setter made for a function with no
+	keyword-only parameters, which has no wrapper cell to write.  The def-site
+	stamp is the last resort, for a block whose method does not decode -- the old
+	answer, rather than a guess."
+
+	| holder cell d vc slot |
+	holder := self slotTable at: aBlock ifAbsent: [nil].
+	holder isNil ifFalse: [
+		cell := holder at: '__kwdefaults__' ifAbsent: [nil].
+		cell isNil ifFalse: [^ cell]].
+	d := self ___defaultSlotFor___: aBlock name: '___kwdefaults___'.
+	d isNil ifFalse: [
+		vc := [aBlock staticLink] on: Error do: [:ex | ex return: nil].
+		(d at: 1) timesRepeat: [vc := vc isNil ifTrue: [nil] ifFalse: [vc parent]].
+		slot := d at: 2.
+		(vc notNil and: [slot >= 1 and: [slot <= vc size]]) ifTrue: [
+			cell := vc at: slot.
+			((cell isKindOf: Array) and: [cell size = 1]) ifTrue: [^ cell]]].
+	^ self staticSlotAt: aBlock attr: '__kwdefaults__'
+
+]
+
 { #category : 'Grail-Write Guards' }
 ExecBlockAttrs class >> ___pyClassNamed___: aSymbol [
 	"A Python type class by name, or nil.  Looked up at RUNTIME rather than named
