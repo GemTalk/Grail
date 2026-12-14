@@ -15177,34 +15177,52 @@ Object >> ___metaChainOwnsAnyOf___: family from: metaclass [
 	"True when some TRUE METACLASS in metaclass's chain defines any selector
 	in family -- the @classmethod / @staticmethod probe in ___pyAttrLoad___.
 
-	Walks the chain meta-first and asks each true metaclass
-	includesSelector:environmentId: for each selector -- a lookup in that
-	class's OWN method dictionary, nothing copied.
+	Asks the VM, once per selector, for the NEAREST class in the chain that
+	defines it (whichClassIncludesSelector:environmentId:, the lookup a send
+	makes, in C), and answers true when that class is a metaclass.  That is
+	the same answer as asking every metaclass in turn, because a chain lists
+	all of its metaclasses first -- ``C class'', its superclasses'
+	metaclasses, ``Object class'' -- and only then the kernel's Class,
+	Behavior and Object.  A nearest owner that is not a metaclass therefore
+	means no metaclass defines the selector at all.
 
-	It deliberately does NOT read methodDictForEnv:.  On this build that
-	call builds a fresh dictionary every time, merging the persistent and
-	the transient (session method) dicts entry by entry, and every chain
-	here ends in ``Object class'', whose env-1 methods are all Grail
-	session methods -- so one walk cost one full copy of that dictionary
-	(~23 us) and made every ``obj.method'' load ~31 us.
+	This replaced a Smalltalk loop asking each metaclass
+	includesSelector:environmentId: for each selector.  For a 7-selector
+	family on an 8-deep chain the loop cost 1.65 us and the C lookups 0.30 us,
+	and the loop was the largest single share of every ``obj.method'' read
+	(#1439).
 
-	Nor does it use whichClassIncludesSelector:environmentId:, although that
-	answers the same question in one send.  That primitive caches (class,
-	selector) -> owner across classes, and with it test_decimal's
-	``issubclass(Decimal, numbers.Number)'' failed nondeterministically --
-	consistent with a dead temporary class's OOP being recycled for a new
-	class that then inherits the stale cached owner.  A per-class
-	includesSelector: probe has no such cache and passed every run."
+	The lookup is the CACHED one, the form ___pyAttrLoad___: already asks of
+	this same metaclass a few lines before it calls here.  Two things about
+	that choice:
 
-	| walker |
-	walker := metaclass.
-	[walker == nil] whileFalse: [
-		walker @env0:isMeta ifTrue: [
-			1 to: 7 do: [:i | | sel |
-				sel := family @env0:at: i.
-				(sel == nil or: [(walker @env0:includesSelector: sel environmentId: 1) not])
-					ifFalse: [^ true]]].
-		walker := walker @env0:superClass].
+	  * Do not drop the 16r10000 bit (``_whichClassIncludesSelector: sel
+	    flags: 1'') to bypass the cache.  On 4.0.0.a8 that form SIGSEGVs in
+	    om::understandsLookup when the selector is found in a COMMITTED
+	    class and the answer is not cached yet --
+	    ``GsSecureSocket class _whichClassIncludesSelector: #new flags: 0''
+	    in a fresh session is enough.  Measured: it crashed 24 CPython-suite
+	    modules and 7 of 8 SUnit shards.
+	  * An earlier comment here avoided the cached form on suspicion of a
+	    stale owner for a recycled class OOP in test_decimal.  The VM keeps
+	    that cache IN the class object (class_understands_cache_ofs), so a
+	    new class at a recycled OOP starts with none, and the test_decimal
+	    failure it described has an established cause of its own (#942,
+	    fixed by #974).
+
+	Nor does it read methodDictForEnv:.  On this build that call builds a
+	fresh dictionary every time, merging the persistent and the transient
+	(session method) dicts entry by entry, and every chain here ends in
+	``Object class'', whose env-1 methods are all Grail session methods -- so
+	one walk cost one full copy of that dictionary (~23 us)."
+
+	| sel owner |
+	1 to: 7 do: [:i |
+		sel := family @env0:at: i.
+		sel == nil ifFalse: [
+			owner := metaclass @env0:whichClassIncludesSelector: sel environmentId: 1.
+			(owner == nil or: [owner @env0:isMeta @env0:not])
+				ifFalse: [^ true]]].
 	^ false
 
 ]
@@ -17234,13 +17252,12 @@ Object >> ___pyAttrLoad___: aSym [
 		CLASS instead of the instance -- breaking every context manager
 		whose ``__exit__'' is reached through a normal call
 		(test.support.swap_item) and any ``inst.__eq__''-style dunder call."
-		"ONE walk of the metaclass chain probing all seven selectors at each
-		class, rather than seven walks probing one selector each.  Each walk
-		re-fetched every class's env-1 method dictionary, and on this build
-		that dictionary is a MERGE of the persistent and transient (session
-		method) dicts -- so the seven walks did sevenfold the expensive part.
-		whichClassIncludesSelector: was 26% of the profiled suite's total time,
-		two thirds of it from right here."
+		"One C lookup per selector (___metaChainOwnsAnyOf___: says why that
+		answers the same question as visiting every metaclass).  An earlier
+		form re-fetched every class's env-1 method dictionary per selector,
+		and on this build that dictionary is a MERGE of the persistent and
+		transient (session method) dicts: whichClassIncludesSelector: was then
+		26% of the profiled suite's total time, two thirds of it from here."
 		"...and the SAME MRO rule for the class-side wrap.  Suppressing only the
 		attribute probe above hands the name to this branch instead, which
 		answers a BoundMethod bound to the CLASS -- the same wrong answer
