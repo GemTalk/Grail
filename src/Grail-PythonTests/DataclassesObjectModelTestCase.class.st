@@ -100,16 +100,28 @@ DataclassesObjectModelTestCase >> testASlotsClassBuiltFromAnExistingClassAnswers
 	A's methods keep answering A, where CPython's answer B (its two classes
 	share one cell).  That is the side effect test_remembered_class's own
 	comment calls undesirable, kept deliberately: GRAIL_ONLY, and the
-	test_remembered_class entry in scripts/cpython_suite_skips.txt."
+	test_remembered_class entry in scripts/cpython_suite_skips.txt.
 
-	| grailOnly |
+	At module scope B answers itself on the IR arm only.  The text arm reads
+	a module-level class's __class__ by NAME off the module (decision D3 of
+	the P4.4 design; ModuleClassesIRTestCase >> testClassCellOnTheTextArm
+	lists the same disagreement for ``repoint_by_hand''), and ``_ModuleA''
+	still names A, so B's methods answer A there.  Pinned per arm, so a text
+	arm that starts reading the cell says so."
+
+	| grailOnly moduleScope |
 	self assertAll: #('manual_slots_class_answers_itself_in_a_function'
 		'manual_slots_class_has_zero_arg_super_in_a_function'
 		'manual_slots_property_answers_itself_in_a_function'
-		'manual_slots_class_answers_itself_at_module_scope'
 		'manual_slots_class_has_zero_arg_super_at_module_scope'
 		'decorated_slots_class_answers_itself_in_a_function'
 		'decorated_slots_class_has_zero_arg_super_in_a_function').
+	moduleScope := (testModule @env1:___pyAttrLoad___: #RESULTS)
+		@env1:__getitem__: 'manual_slots_class_answers_itself_at_module_scope'.
+	self assert: (moduleScope == true) == importlib ___irCodegenEnabled___
+		description: 'manual_slots_class_answers_itself_at_module_scope -> '
+			, moduleScope printString , ' with IR '
+			, importlib ___irCodegenEnabled___ printString.
 	grailOnly := testModule @env1:___pyAttrLoad___: #GRAIL_ONLY.
 	#('the_original_class_keeps_answering_itself_in_a_function'
 		'the_original_class_keeps_answering_itself_at_module_scope') do: [:name |

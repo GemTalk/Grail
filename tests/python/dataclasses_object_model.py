@@ -27,7 +27,9 @@ which Grail got wrong.
   answers itself for ``__class__``, and zero-argument super() works in its
   methods.  In a function, B's methods answered A and super() raised
   TypeError: dataclasses re-points the methods' ``__class__`` cell at B, and
-  only a module-scope class honoured the write.
+  only a module-scope class honoured the write.  The module-scope check holds
+  on the IR arm only: the text arm reads a module-level class's ``__class__``
+  by name off the module, and ``_ModuleA`` still names A.
 
 Every expected value is CPython 3.14's answer, except GRAIL_ONLY's: those
 document a deliberate difference, and CPython is expected to disagree.
@@ -266,6 +268,8 @@ class _ModuleA(_Plain):
 
 
 _ModuleB = dataclass(slots=True)(_ModuleA)
+# IR arm only in Grail: the text arm reads __class__ here by the name, which
+# still holds A (DataclassesObjectModelTestCase pins that).
 check('manual_slots_class_answers_itself_at_module_scope',
       attempt(lambda: _ModuleB().cls() is _ModuleB), ('ok', True))
 check('manual_slots_class_has_zero_arg_super_at_module_scope',
