@@ -442,8 +442,16 @@ object-model difference test_typing happened to exercise.
   hook asking `type(cls)` sees it.
 - A sole base whose `__mro_entries__` answers several classes keeps them all
   (`class T1(Tuple[T, KT])` has `Generic`).
-- `cls.__bases__ = (...)` is honoured when every current base is kept and more are
-  added (NamedTupleMeta's `(tuple, Generic)`).
+- `cls.__bases__ = (...)` is honoured for any bases of the class's layout: the class
+  is re-parented, every MRO below it recomputed with its metaclass's `mro()`, and a
+  failure anywhere undoes all of it. It used to take only NamedTupleMeta's shape
+  (every base kept, more added) and silently ignore the rest. `del cls.__bases__` is
+  refused.
+- A metaclass `mro()` runs after the metaclass `__new__`, as CPython's
+  `type.__new__` calls it; its answer is checked and orders method lookup.
+- A `__hash__`, `__init__` or `__getattribute__` assigned to a secondary base, before
+  or after the subclass exists, is found in MRO order; an assigned
+  `__getattribute__` takes over attribute reads as a class-body def does.
 - An explicit `C.__init_subclass__()` runs C's own hook.
 - `class X(*bases)` works (the header takes the multi-base path).
 - A keyword-called `__new__` (`A(cls=1)`) forwards non-virtually; it ran object's

@@ -93,6 +93,21 @@ GrailClassAttrHolder >> ___noteInherited___: aSymbol [
 
 ]
 
+{ #category : 'Grail-MI Provenance' }
+GrailClassAttrHolder >> ___removeInheritedCopies___ [
+	"Remove every entry ___noteInherited___: marked as a merge copy, keeping
+	what the class stored for itself: where a re-merge of the class's secondary
+	bases starts from (importlib ___dropMergedMethods___:, after a __bases__
+	assignment)."
+
+	| names |
+	names := super dynamicInstVarAt: #'___grailMIInherited___'.
+	names == nil ifTrue: [^ self].
+	names asArray do: [:sym | self removeDynamicInstVar: sym].
+	^ self
+
+]
+
 { #category : 'Grail-Dynamic InstVar Protocol' }
 GrailClassAttrHolder >> dynamicInstanceVariables [
 	"The stored names, as an Array of Symbols in first-store order."

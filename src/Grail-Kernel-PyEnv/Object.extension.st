@@ -622,56 +622,33 @@ Object class >> ___grailApplyDeclaredRenames___: renamedPairs assigning: assigne
 
 { #category : 'Grail-Class Namespace' }
 Object class >> ___grailApplyMroHook___: aMetaclass [
-	"Call the metaclass's ``mro()'' over this class and record what it answers.
+	"Call the metaclass's ``mro()'' over this class and keep what it answers.
 
 	CPython's mro() is not an observer -- its RETURN VALUE becomes the class's
 	__mro__, which is why the usual override ends in ``return super().mro()''.
 	Grail derives the linearization on demand rather than storing one
 	(importlib >> ___mroOf___:), so honouring the hook means recording an
-	override for that single reader to prefer.
+	override for that reader to prefer -- and, where the order differs from
+	the one the class was built for, copying methods so dispatch follows it.
+	importlib >> ___initialMroOf___: does all of that, with CPython's checks on
+	the answer.
 
 	NON-VIRTUALLY, because Grail RECORDS a metaclass rather than making the class
 	an instance of it: sending ``mro'' to the class would find Behavior's, not
 	the metaclass's.  The compiled method is fetched off the metaclass and run
 	with the class as receiver, which is what ``Meta.mro(A)'' means.
 
-	Recorded only AFTER the call returns, so the ``super().mro()'' inside it
-	still computes the ordinary linearization instead of finding this override
-	and recursing.
-
 	A hook that raises is left to propagate: CPython's does, and a class whose
-	mro() failed has no business being quietly finished."
+	mro() failed has no business being quietly finished.
 
-	| m result out seq il |
+	The answer USED to be filtered: entries that were not classes dropped, and
+	an answer not starting with the class ignored.  CPython refuses the first
+	(``mro() returned a non-class'') and keeps the second -- test_descr
+	test_altmro reverses the list and expects ``X().f()'' to follow it."
+
 	(self ___grailMetaclassOverridesMro___: aMetaclass) ifFalse: [^ self].
-	m := aMetaclass @env0:compiledMethodAt: #'mro' environmentId: 1.
-	m == nil ifTrue: [^ self].
-	result := self @env0:performMethod: m.
-	result == nil ifTrue: [^ self].
-	"Whatever sequence it answered -- CPython accepts any iterable of classes and
-	stores a tuple.  Anything that is not a class is dropped rather than stored:
-	a bad entry would poison every attribute lookup that walks the MRO, and the
-	ordinary linearization is a better answer than a corrupt one."
-	seq := (result @env0:isKindOf: SequenceableCollection)
-		@env0:ifTrue: [result]
-		@env0:ifFalse: [
-			[list @env1:__new__: result]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
-	(seq @env0:isKindOf: SequenceableCollection) ifFalse: [^ self].
-	out := OrderedCollection @env0:new.
-	seq @env0:do: [:each |
-		(each @env0:isKindOf: Behavior) ifTrue: [out @env0:add: each]].
-	out @env0:isEmpty ifTrue: [^ self].
-	"FIRST ENTRY MUST BE THIS CLASS.  CPython requires it too -- a linearization
-	that does not begin with the class itself is rejected -- and an mro() that
-	answered someone else's would otherwise redirect every attribute lookup on
-	this class.  Falling back to the derivation is the conservative reading."
-	(out @env0:first) == self ifFalse: [^ self].
-	il := Python @env0:at: #'importlib' otherwise: nil.
-	il == nil ifTrue: [^ self].
-	(il @env0:___mroOverrideRegistry___) @env0:at: self put: (Array @env0:withAll: out).
+	(Python @env0:at: #'importlib') @env0:___initialMroOf___: self.
 	^ self
-
 ]
 
 { #category : 'Grail-Initialization' }
@@ -1375,21 +1352,27 @@ Object class >> ___grailDispatchMetaclass___ [
 	"PYTHON metaclasses only; see ___grailMetaclassConstructs___: for why a
 	Smalltalk-written one (EnumMeta) must not be handed CPython's protocol."
 	(meta @env0:inheritsFrom: type) ifFalse: [^ self].
-	"THE mro() HOOK, before any of the construction protocol.  CPython calls it
-	from inside type.__new__, so it runs while the class exists but before
-	__init__ -- and before whatever __new__ returns has re-bound the name, which
-	is what lets a method called from it read ``__class__'' as the class.
+	"THE mro() HOOK is DUE.  CPython calls it from inside type.__new__, so it
+	runs while the class exists but before __init__ -- after the metaclass's
+	__new__ has run up to its ``super().__new__'', and before whatever __new__
+	returns has re-bound the name, which is what lets a method called from it
+	read ``__class__'' as the class.  type class >> __new__:_:_:_: runs it there
+	(___grailRunDueMroHook___); this method runs it itself when the dispatch
+	never got that far.
 
-	Ahead of the namespace check below on purpose: overriding mro() is a
+	Marked ahead of the namespace check below on purpose: overriding mro() is a
 	complete metaclass in itself, and such a metaclass need not override __new__
 	or __init__ at all -- test_super's test___class___mro is exactly that shape,
 	so gating it behind ``does this metaclass construct'' would skip it."
-	self ___grailApplyMroHook___: meta.
+	(self ___grailMetaclassOverridesMro___: meta) ifTrue: [
+		(SessionTemps @env0:current
+			@env0:at: #'GrailMroHookDue'
+			ifAbsentPut: [IdentitySet @env0:new]) @env0:add: self].
 	"A metaclass that does not construct got no namespace, and there is nothing
 	to dispatch.  Enum and the other Smalltalk-declared metaclasses reach the
 	class through ___pyClassDefined___ overrides instead and never get here."
 	ns := self ___grailPendingNamespace___.
-	ns == nil ifTrue: [^ self].
+	ns == nil ifTrue: [^ self ___grailRunDueMroHook___].
 	clsName := self ___pyNameOrEmpty___.
 	clsBases := self ___grailHeaderBases___.
 	clsBases == nil ifTrue: [
@@ -1450,6 +1433,9 @@ Object class >> ___grailDispatchMetaclass___ [
 		[(result @env0:perform: #'___dynInstVars___' env: 1)
 			@env0:dynamicInstVarAt: #'___grailMetaclassBuilt___' put: true]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	"The mro() hook, if __new__ never reached type.__new__ but handed this class
+	back -- a metaclass with no __new__ of its own does exactly that."
+	result == self ifTrue: [self ___grailRunDueMroHook___].
 	(result @env0:notNil and: [result isKindOf: Behavior]) ifTrue: [
 		fn := [meta ___pyAttrLoad___: #'__init__']
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
@@ -1482,7 +1468,11 @@ Object class >> ___grailDispatchMetaclass___ [
 		kwTbl == nil ifFalse: [kwTbl @env0:removeKey: self ifAbsent: [nil]].
 		kwTbl := SessionTemps @env0:current
 			@env0:at: #'GrailPendingNamespaceSnapshot' otherwise: nil.
-		kwTbl == nil ifFalse: [kwTbl @env0:removeKey: self ifAbsent: [nil]]]
+		kwTbl == nil ifFalse: [kwTbl @env0:removeKey: self ifAbsent: [nil]].
+		"...and a hook still due: this class statement is over either way."
+		kwTbl := SessionTemps @env0:current
+			@env0:at: #'GrailMroHookDue' otherwise: nil.
+		kwTbl == nil ifFalse: [kwTbl @env0:remove: self ifAbsent: [nil]]]
 
 ]
 
@@ -4770,6 +4760,27 @@ Object class >> ___grailRunDeferredInitSubclass___: kwargsOrNil [
 			@env0:removeKey: #'GrailInitSubclassExactKwargs' ifAbsent: [nil]].
 	^ true
 
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailRunDueMroHook___ [
+	"Run this class's metaclass mro() if it is still DUE (___grailDispatchMetaclass___
+	marks it), and mark it run.
+
+	CPython calls mro() from inside type.__new__, so a metaclass __new__ has run
+	up to its ``super().__new__'' by then: test_descr's WorkOnce sets
+	``self.flag = 0'' on the metaclass there and its mro() reads ``self.flag''
+	off the class.  Grail ran the hook before the metaclass's __new__, and the
+	attribute did not exist yet.  So the hook runs where type.__new__ answers
+	the class under construction (type class >> __new__:_:_:_:) -- or, for a
+	metaclass with no __new__ of its own or one that never delegates up, once
+	the dispatch has the class back."
+
+	| due |
+	due := SessionTemps @env0:current @env0:at: #'GrailMroHookDue' otherwise: nil.
+	(due == nil or: [(due @env0:includes: self) not]) ifTrue: [^ self].
+	due @env0:remove: self.
+	^ self ___grailApplyMroHook___: self ___grailMetaclass___
 ]
 
 { #category : 'Grail-Slots' }
@@ -8237,6 +8248,7 @@ Object >> ___classAttrOverlayStore___: aClass name: aSym value: aValue [
 		ov @env0:at: aClass put: inner].
 	inner @env0:at: aSym put: aValue.
 	self ___noteClassDunderStore___: aSym.
+	aClass ___noteOffChainStore___: aSym.
 	"A module BODY's store is part of what importing the module means, and a
 	session that binds the deployed module will not run the body -- record it
 	for replay (importlib >> ___recordBodyClassAttr___:name:value:)."
@@ -9516,6 +9528,7 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 
 	| holder |
 	self ___noteClassDunderStore___: aName.
+	self ___noteOffChainStore___: aName.
 	holder := self @env0:perform: #___dynInstVars___ env: 1.
 	holder == nil ifTrue: [
 		holder := GrailClassAttrHolder @env0:new.
@@ -9860,6 +9873,41 @@ Object >> ___cmpUnorderable___: other op: opString [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___compilesPythonDef___: aClass name: aSym [
+	"Does aClass compile aSym as a ``def'' -- in any of the shapes
+	___selectorFamilyFor___ names, instance-side or as a class-side
+	@staticmethod / @classmethod?  Its body's defs, the self-send dispatcher
+	that takes a def's place (both Grail-Class Methods), and a def a merge
+	copied in from a secondary base (Grail-MI-Inherited): Grail dispatches that
+	copy from aClass itself, and the chain walk and an attribute read both take
+	it as aClass's, so an MRO walk that passed over it would disagree with them.
+	typing's _no_init_or_replace_init is where they meet -- for ``class
+	D2(P[T], B)'' it compares ``cls.__init__'' with itself, reads B's copied
+	__init__, and must not have been reached instead of it (test_typing
+	test_init_called).
+
+	___definesPythonMethod___:name: counts every method of the name.  Not
+	counted here is a stand-in compiled for an ASSIGNED value
+	(Grail-Protocol Forwarders, Grail-Unhashable): that is the holder entry's,
+	which the walk reads for itself -- and a ``del'' leaves it behind."
+
+	| family |
+	family := (Array @env0:with: aSym) @env0:,
+		(self ___selectorFamilyFor___: aSym string: aSym @env0:asString).
+	(Array @env0:with: aClass with: aClass @env0:class) @env0:do: [:side |
+		| md |
+		md := side @env0:methodDictForEnv: 1.
+		md == nil ifFalse: [
+			family @env0:do: [:sel |
+				| cat |
+				(md @env0:includesKey: sel) ifTrue: [
+					cat := side @env0:categoryOfSelector: sel environmentId: 1.
+					((cat @env0:= #'Grail-Class Methods')
+						or: [cat @env0:= #'Grail-MI-Inherited']) ifTrue: [^ true]]]]].
+	^ false
+]
+
 { #category : 'Grail-Arithmetic' }
 Object >> ___concatSequenceName___ [
 	"'str', 'list' or 'tuple' when the receiver is one (or a subclass), else
@@ -10192,6 +10240,11 @@ Object >> ___dynamicClassAttr___: aSym [
 	walker := (self isKindOf: Behavior)
 		ifTrue: [self]
 		ifFalse: [self @env0:class].
+	"A name some class OFF a superclass chain holds -- a secondary base's -- is
+	looked up in MRO order, which neither chain walk below can give, the
+	overlay's included: see ___dynamicClassAttr___:inMroOf:."
+	(self ___isOffChainName___: aSym from: walker)
+		ifTrue: [^ self ___dynamicClassAttr___: aSym inMroOf: walker].
 	"Canonical-class overlay first: a runtime setattr on a canonical class
 	(e.g. ``Cls.__init__ = fn'') lands in the session overlay, which must
 	shadow the committed ___dynInstVars___ store.  The lookup walks the same
@@ -10230,6 +10283,28 @@ Object >> ___dynamicClassAttr___: aSym [
 	].
 	^ nil
 
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___dynamicClassAttr___: aSym inMroOf: aClass [
+	"___dynamicClassAttr___:'s walk in MRO ORDER, for a name a class off some
+	superclass chain holds (___isOffChainName___:from:).
+
+	The chain walk visits D, B, A for ``class D(B, C)'' and never C, so after
+	``C.__hash__ = f'' hash(d) answered A's where CPython's type lookup takes
+	C's (test_descr test_subclass_propagation).  The rules are the chain
+	walk's, applied in MRO order: a class's own holder entry first
+	(___ownHolderValue___:of:), then a def in its body, which outranks every
+	holder further on (___compilesPythonDef___:name:)."
+
+	((Python @env0:at: #'importlib') @env0:___mroOf___: aClass) @env0:do: [:k |
+		| v |
+		v := self ___ownHolderValue___: aSym of: k.
+		v == nil ifFalse: [
+			(self ___isObjectDefault___: v for: aSym) ifTrue: [^ nil].
+			^ v].
+		(self ___compilesPythonDef___: k name: aSym) ifTrue: [^ nil]].
+	^ nil
 ]
 
 { #category : 'Grail-Comparison' }
@@ -10300,24 +10375,25 @@ Object >> ___eqValue___: other [
 
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailAssignBases___: newBases [
-	"``cls.__bases__ = newBases'' for a class receiver.  Answers true when
-	the assignment was carried out, false to leave the store to the general
-	path (which is what every shape Grail cannot honour gets, as before).
+	"``cls.__bases__ = newBases'' for a class receiver.  Answers true when the
+	assignment was carried out, false to leave the store to the general path --
+	which refuses it for a class no class statement built, as an immutable
+	type, before anything else is looked at, as check_set_special_type_attr
+	does first.
 
-	CPython rebuilds the MRO.  Grail's first base is the Smalltalk superclass
-	and cannot change, and a base whose methods were merged in cannot be
-	taken out, so what is honoured is the shape a class factory uses: every
-	current base kept, in whatever order, with more ADDED -- ``(tuple,)''
-	becoming ``(tuple, Generic)'' or ``(Generic, tuple)''.  The appended bases join exactly as a class
-	statement's secondary bases do (importlib >> ___mergeSecondaryBases___:),
-	which re-records __bases__ / __mro__ and brings their methods in.
-	CPython's own refusals come first: a non-tuple, an empty tuple, a non-class,
-	a duplicate, and bases that lay instances out otherwise.  A class no class
-	statement built is left to the general path, which refuses it as an
-	immutable type before anything else is looked at, as check_set_special_type_attr
-	does first."
+	CPython's argument refusals are made here, in type_set_bases's order: a
+	non-tuple, an empty tuple, a non-class, an unacceptable or duplicated base,
+	and bases that lay instances out otherwise.  Everything after them -- the
+	inheritance-cycle check, recording the bases, recomputing every MRO below
+	the class with its metaclass's mro(), and rebuilding the class to dispatch
+	the new way -- is importlib >> ___assignBases___:to:.
 
-	| current |
+	It used to honour one shape only, a class factory's: every current base
+	kept, with more ADDED (typing's ``nm_tpl.__bases__ = (tuple, Generic)'').
+	Anything else fell to the general path and was dropped without a word,
+	because Grail's first base is the Smalltalk superclass; that superclass is
+	now re-pointed instead (importlib >> ___reparent___:to:)."
+
 	self ___grailIsPythonClass___ ifFalse: [^ false].
 	(newBases @env0:isKindOf: tuple) ifFalse: [
 		TypeError ___signal___: 'can only assign tuple to ' @env0:,
@@ -10338,12 +10414,7 @@ Object >> ___grailAssignBases___: newBases [
 	(Python @env0:at: #importlib) @env0:___refuseUnacceptableBases___: newBases.
 	(Python @env0:at: #importlib) @env0:___refuseDuplicateBases___: newBases.
 	self ___refuseBasesLaidOutOtherwise___: newBases.
-	current := self @env1:___pyAttrLoad___: #'__bases__'.
-	(current @env0:size @env0:< newBases @env0:size) ifFalse: [^ false].
-	current @env0:do: [:b |
-		(newBases @env0:includesIdentical: b) ifFalse: [^ false]].
-	(Python @env0:at: #importlib) @env0:___mergeSecondaryBases___: self
-		bases: newBases @env0:asArray.
+	(Python @env0:at: #importlib) @env0:___assignBases___: newBases @env0:asArray to: self.
 	^ true
 
 ]
@@ -10527,9 +10598,9 @@ Object >> ___grailBeginClassBuild___ [
 	consequence of failing is that the hook does not run, which is exactly the
 	behaviour that preceded it.
 
-	NARROWING: ``setattr(Cls, '__getattribute__', fn)'' after the fact does not
-	install the override, so it does not take effect.  A class-body def does,
-	which is how the protocol is spelled in practice."
+	An ASSIGNED one -- ``Cls.__getattribute__ = fn'', after the fact -- gets
+	the variant that reads the class's holder, installed by the store
+	(___grailInstallAssignedGetattributeHookAsSessionMethods:)."
 
 	((self @env0:whichClassIncludesSelector: #'__getattribute__:' environmentId: 1) == self
 		and: [(self @env0:whichClassIncludesSelector: #'___pyAttrLoad___:'
@@ -11066,10 +11137,16 @@ Object >> ___grailCompileHookForwardersFor___: nm value: aValue asSessionMethods
 			@env0:, ((self @env0:superclass @env0:whichClassIncludesSelector: (self ___grailSelectorOfPattern___: pattern) environmentId: 1) @env0:notNil
 				ifTrue: ['	___f == nil ifTrue: [^ super ' @env0:, pattern @env0:, '].']
 				ifFalse: ['	___f == nil ifTrue: [___f := self ___grailProtocolHookFor___: #''' @env0:, nm @env0:, '''].'])
-			@env0:, (String @env0:with: Character @env0:lf)
-			@env0:, '	^ ___f @env1:value: { self'.
-		1 @env0:to: n do: [:k | src := src @env0:, '. a' @env0:, k @env0:printString].
-		src := src @env0:, ' } value: nil'.
+			@env0:, (String @env0:with: Character @env0:lf).
+		"``__hash__ = None'' is CPython's PyObject_HashNotImplemented wherever the
+		MRO finds it -- an unhashable type, not a None to call -- and a None a
+		secondary base holds reaches this forwarder on the chain: ___hashBy___:."
+		(n @env0:= 0 and: [nm @env0:asString @env0:= '__hash__'])
+			ifTrue: [src := src @env0:, '	^ self ___hashBy___: ___f']
+			ifFalse: [
+				src := src @env0:, '	^ ___f @env1:value: { self'.
+				1 @env0:to: n do: [:k | src := src @env0:, '. a' @env0:, k @env0:printString].
+				src := src @env0:, ' } value: nil'].
 		self ___grailCompileForwarder___: src asSessionMethod: isSession].
 	src := '_' @env0:, nm @env0:, ': positional kw: kwargs'
 		@env0:, (String @env0:with: Character @env0:lf)
@@ -11516,6 +11593,61 @@ Object >> ___grailInjectedClassCellValue___ [
 	(v ~~ nil @env0:and: [v @env0:isBehavior]) ifTrue: [^ v].
 	^ nil
 
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailInstallAssignedGetattributeHookAsSessionMethods: isSession [
+	"``Cls.__getattribute__ = f'': make the assignment take over attribute reads
+	on the instances of the receiver -- a class -- as a class-body ``def
+	__getattribute__'' does.
+
+	That def works by giving its class its own ___pyAttrLoad___:
+	(___grailBeginClassBuild___), and an assigned function needs the same, for
+	the same reason: an attribute read is a send, and a send never sees a value
+	in the class's holder.  So this compiles the variant that looks for one
+	(___pyAttrLoadViaAssignedHook___:) on the receiver, and on every Python
+	subclass that does not already inherit it through its superclass chain --
+	one that reaches the receiver only as a secondary base.  Once there it stays
+	after a ``del'', which only costs the variant's probe: with nothing
+	assigned it reads as ___pyAttrLoadViaHook___: does.
+
+	A ___pyAttrLoad___: of the class's own that is neither hook is hand-rolled
+	and is left alone, as ___grailBeginClassBuild___ leaves it.  So is a
+	COMMITTED class, for the reason ___pyAttrStore___ gives the protocol
+	forwarders: a compiled method there is code every session shares -- unless
+	isSession, for an assignment to a CANONICAL class, which lands in the
+	session overlay: then the hooks are SESSION methods, as that class's
+	attribute-hook forwarders are.  Guarded like the class-body install: a
+	compile that refuses leaves the assignment without effect, which is what it
+	had before."
+
+	| todo seen il k owner cat src |
+	il := Python @env0:at: #'importlib'.
+	src := '___pyAttrLoad___: aSym
+	"Installed by object>>___grailInstallAssignedGetattributeHookAsSessionMethods:
+	because __getattribute__ was assigned to this class or a base.  See
+	object>>___pyAttrLoadViaAssignedHook___:."
+	^ self ___pyAttrLoadViaAssignedHook___: aSym'.
+	todo := OrderedCollection @env0:with: self.
+	seen := IdentitySet @env0:new.
+	[todo @env0:isEmpty] whileFalse: [
+		k := todo @env0:removeFirst.
+		(seen @env0:includes: k) ifFalse: [
+			seen @env0:add: k.
+			owner := k @env0:whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1.
+			cat := owner == nil
+				ifTrue: [nil]
+				ifFalse: [owner @env0:categoryOfSelector: #'___pyAttrLoad___:' environmentId: 1].
+			((cat @env0:= #'Grail-Assigned Getattribute')
+				or: [(owner == k and: [(cat @env0:= #'Grail-Attribute Access') not])
+				or: [isSession not
+					and: [k @env0:isCommitted and: [k ___grailClassIsRebuilding___ not]]]]) ifFalse: [
+					[isSession
+						ifTrue: [k ___compileSessionMethod: src category: 'Grail-Assigned Getattribute']
+						ifFalse: [k @env1:___compileMethod: src category: 'Grail-Assigned Getattribute']]
+							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+			todo @env0:addAll: (il @env0:___pythonSubclassesOf___: k)]].
+	^ self
 ]
 
 { #category : 'Grail-Class Attr Overlay' }
@@ -12767,12 +12899,18 @@ Object >> ___grailProtocolHookFor___: aSym [
 	then finds nothing either."
 
 	| c holder v |
-	"The session overlay first -- where ``C.x = f'' lands once C is a
+	c := self @env0:class.
+	"A name a class off the chain holds is read in MRO order, the overlay's
+	entries with the holders' (___isOffChainName___:from:)."
+	(self ___isOffChainName___: aSym from: c) ifTrue: [
+		v := self ___holderValue___: aSym inMroOf: c.
+		v == nil ifFalse: [^ v].
+		c := nil].
+	"Otherwise the session overlay first -- where ``C.x = f'' lands once C is a
 	canonical (already-registered) class, i.e. on every reload; see
 	___dynamicClassAttr___:, which reads the two in the same order."
-	(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
-		@env0:ifNotNil: [:___ovv | ^ ___ovv].
-	c := self @env0:class.
+	(c ~~ nil and: [(v := self ___classAttrOverlayLookup___: c name: aSym) ~~ nil])
+		ifTrue: [^ v].
 	[c ~~ nil] @env0:whileTrue: [
 		holder := [c @env0:perform: #'___dynInstVars___' env: 1]
 			@env0:on: AbstractException do: [:e | e @env0:return: nil].
@@ -12798,12 +12936,18 @@ Object >> ___grailProtocolHookOrNil___: aSym [
 	reloaded dataclass compared and printed its instances in that window."
 
 	| c holder v |
-	"The session overlay first -- where ``C.x = f'' lands once C is a
+	c := self @env0:class.
+	"A name a class off the chain holds is read in MRO order, the overlay's
+	entries with the holders' (___isOffChainName___:from:)."
+	(self ___isOffChainName___: aSym from: c) ifTrue: [
+		v := self ___holderValue___: aSym inMroOf: c.
+		v == nil ifFalse: [^ v].
+		c := nil].
+	"Otherwise the session overlay first -- where ``C.x = f'' lands once C is a
 	canonical (already-registered) class, i.e. on every reload; see
 	___dynamicClassAttr___:, which reads the two in the same order."
-	(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
-		@env0:ifNotNil: [:___ovv | ^ ___ovv].
-	c := self @env0:class.
+	(c ~~ nil and: [(v := self ___classAttrOverlayLookup___: c name: aSym) ~~ nil])
+		ifTrue: [^ v].
 	[c ~~ nil] @env0:whileTrue: [
 		holder := [c @env0:perform: #'___dynInstVars___' env: 1]
 			@env0:on: AbstractException do: [:e | e @env0:return: nil].
@@ -13980,6 +14124,20 @@ Object >> ___hasProtocolForCall___: aName [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___holderValue___: aSym inMroOf: aClass [
+	"The first value a class in aClass's MRO keeps for aSym, in the session
+	overlay or its holder (___ownHolderValue___:of:), or nil: the read a
+	protocol forwarder makes (___grailProtocolHookFor___:), in MRO order, for a
+	name ___isOffChainName___:from: says the chain can get wrong."
+
+	((Python @env0:at: #'importlib') @env0:___mroOf___: aClass) @env0:do: [:k |
+		| v |
+		v := self ___ownHolderValue___: aSym of: k.
+		v == nil ifFalse: [^ v]].
+	^ nil
+]
+
 { #category : 'Grail-Convenience Methods - Unary' }
 Object >> ___ignore___: anObject [
 	"Evaluate the receiver and the argument (for its side effect) and
@@ -14400,6 +14558,31 @@ Object >> ___isObjectDefault___: aValue for: aSym [
 	idx @env0:> 0 ifTrue: [sel := sel @env0:copyFrom: 1 to: idx @env0:- 1].
 	^ sel @env0:= aSym @env0:asString
 
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___isOffChainName___: aSym from: aClass [
+	"Must a class-attribute walk for aSym from aClass go over the MRO rather
+	than the superclass chain?  Only when both hold: a class off some chain --
+	a secondary base, or an ancestor only it brings -- has held aSym this
+	session (importlib ___noteOffChainClasses___:mro:, ___noteOffChainStore___:),
+	and a class on aClass's own chain has such a base, so its MRO is not its
+	chain.  Instantiation asks about __init__ for every class, and a typing
+	Protocol mixed in anywhere holds one: one SessionTemps read for any other
+	name, and a few set probes up the chain for that one."
+
+	| st names reachers c |
+	st := SessionTemps @env0:current.
+	names := st @env0:at: #'GrailOffChainStores' otherwise: nil.
+	names == nil ifTrue: [^ false].
+	(names @env0:includes: aSym @env0:asString @env0:asSymbol) ifFalse: [^ false].
+	reachers := st @env0:at: #'GrailOffChainReachers' otherwise: nil.
+	reachers == nil ifTrue: [^ false].
+	c := aClass.
+	[c == nil] whileFalse: [
+		(reachers @env0:includes: c) ifTrue: [^ true].
+		c := c @env0:superClass].
+	^ false
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
@@ -15379,6 +15562,25 @@ Object >> ___noteClassDunderStore___: aName [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___noteOffChainStore___: aName [
+	"Record aName, just stored on the receiver -- a class -- when some class
+	reaches the receiver off its superclass chain (importlib
+	___noteOffChainClasses___:mro:), so ___dynamicClassAttr___: looks the name
+	up in MRO order from now on.  One SessionTemps read for every other class;
+	Grail's own ``___'' names are left to the chain walk, as
+	importlib ___noteOffChainNamesOf___: leaves them."
+
+	| st classes |
+	st := SessionTemps @env0:current.
+	classes := st @env0:at: #'GrailOffChainClasses' otherwise: nil.
+	classes == nil ifTrue: [^ self].
+	(classes @env0:includes: self) ifFalse: [^ self].
+	(aName @env0:asString @env0:beginsWith: '___') ifTrue: [^ self].
+	(st @env0:at: #'GrailOffChainStores' ifAbsentPut: [IdentitySet @env0:new])
+		@env0:add: aName @env0:asString @env0:asSymbol
+]
+
 { #category : 'Grail-Arithmetic' }
 Object >> ___numericReflectedFirst___: other selector: refSelector [
 	"The answer of ``other''s REFLECTED method (__radd__ & co.) when CPython
@@ -15478,6 +15680,34 @@ Object >> ___ownChainOwnsAnyOf___: family orUnary: aSym from: aClass [
 		walker := walker @env0:superClass].
 	^ false
 
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___ownHolderValue___: aSym of: aClass [
+	"What aClass's own namespace keeps for aSym as a VALUE, or nil: the session
+	overlay's entry for it -- where a store on a CANONICAL class lands
+	(___classAttrOverlayStore___:name:value:) -- else its ___dynInstVars___
+	holder's, as ___classAttrOverlayLookup___:name: reads the two.  nil too for
+	a merge COPY in the holder (GrailClassAttrHolder >> ___isInherited___:),
+	which is the value of the class it was copied from: a walk in MRO order
+	meets that class in its own place."
+
+	| sym ov inner holder v |
+	sym := aSym @env0:asString @env0:asSymbol.
+	ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
+	ov == nil ifFalse: [
+		inner := ov @env0:at: aClass otherwise: nil.
+		inner == nil ifFalse: [
+			v := inner @env0:at: sym otherwise: nil.
+			v == nil ifFalse: [^ v]]].
+	(aClass ___respondsTo___: #'___dynInstVars___') ifFalse: [^ nil].
+	holder := aClass @env0:perform: #'___dynInstVars___' env: 1.
+	holder == nil ifTrue: [^ nil].
+	v := holder @env0:dynamicInstVarAt: sym.
+	v == nil ifTrue: [^ nil].
+	((holder @env0:isKindOf: GrailClassAttrHolder)
+		and: [holder @env0:___isInherited___: sym]) ifTrue: [^ nil].
+	^ v
 ]
 
 { #category : 'Grail-Introspection' }
@@ -15642,6 +15872,14 @@ Object >> ___pyAttrDelete___: aName [
 		sym @env0:== #'__type_params__' ifTrue: [
 			^ TypeError ___signal___: 'cannot delete ''__type_params__'' attribute of '
 				@env0:, self ___grailPythonClassNameForError___].
+		"``del Cls.__bases__'' is refused the same way, and in the same words
+		check_set_special_type_attr uses for every special type attribute -- an
+		``immutable type'' even for a class whose bases may be ASSIGNED
+		(test_descr test_mutable_bases).  It fell to the class's own dict and
+		raised an AttributeError, or deleted nothing."
+		sym @env0:== #'__bases__' ifTrue: [
+			^ TypeError ___signal___: 'cannot delete ''__bases__'' attribute of immutable type '''
+				@env0:, (self @env1:___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''''].
 		"``del Cls.__dict__'' is the store's refusal (see ___pyAttrStore___:put:):
 		type's __dict__ getset has no setter, and CPython words a delete the
 		same way (#1699)."
@@ -17384,6 +17622,37 @@ Object >> ___pyAttrLoad___: aSym [
 ]
 
 { #category : 'Grail-Attribute Access' }
+Object >> ___pyAttrLoadViaAssignedHook___: aSym [
+	"Every attribute read on an instance whose class, or a base, was ASSIGNED a
+	__getattribute__ (___grailInstallAssignedGetattributeHookAsSessionMethods:).
+
+	The assigned function is a value in a class's holder, which the send
+	___pyAttrLoadViaHook___: makes cannot reach, so this reads it as
+	instantiation reads an assigned __init__ (___dynamicInstanceDunder___:,
+	which yields to a def nearer the instance's class).  Nothing assigned --
+	deleted since, or yielding to a def -- is the class-body hook's read.
+	Otherwise it is that read with the assigned function in the def's place:
+	its AttributeError goes to __getattr__ if the type has one and travels
+	untouched if not, and the fallback runs outside the handler -- see
+	___pyAttrLoadViaHook___: for why each of those matters.
+
+	Its own method, so the class-body hook does not pay this probe on every
+	read."
+
+	| fn name marker result |
+	fn := self ___dynamicInstanceDunder___: #'__getattribute__'.
+	fn == nil ifTrue: [^ self ___pyAttrLoadViaHook___: aSym].
+	name := aSym @env0:asString.
+	self ___pyAttrHasGetattr___ ifFalse: [
+		^ self ___callTypeAttr___: fn with: { name }].
+	marker := Array @env0:new: 0.
+	result := [self ___callTypeAttr___: fn with: { name }]
+		@env0:on: AttributeError do: [:ex | ex @env0:return: marker].
+	result == marker ifTrue: [^ self ___pyAttrCallGetattr___: name].
+	^ result
+]
+
+{ #category : 'Grail-Attribute Access' }
 Object >> ___pyAttrLoadViaHook___: aSym [
 	"Every attribute read on an instance whose class defines __getattribute__.
 
@@ -17603,6 +17872,11 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		((object ___grailIsAttributeHookName___: aName)
 			and: [self ___classAttrOverlayApplies___: self])
 				ifTrue: [self ___grailInstallProtocolForwarder___: aName value: aValue asSessionMethods: true].
+		"...and an assigned __getattribute__ its read hook, as SESSION methods for
+		the same reason (the holder branch below installs the committed kind)."
+		((aName @env0:asString @env0:= '__getattribute__')
+			and: [self ___classAttrOverlayApplies___: self])
+				ifTrue: [self ___grailInstallAssignedGetattributeHookAsSessionMethods: true].
 		"Canonical-class overlay: runtime stores on a shared canonical
 		class stay session-local (docs/Persistent_Modules_and_Classes.md
 		par.7).  False (the default -- the class is not canonical) falls
@@ -17640,6 +17914,11 @@ Object >> ___pyAttrStore___: aName put: aValue [
 				((self @env0:isCommitted @env0:not or: [self ___grailClassIsRebuilding___])
 					and: [object ___grailForwardsAssignedDunder___: aName]) ifTrue: [
 						self ___grailInstallProtocolForwarder___: aName value: aValue].
+				"An assigned __getattribute__ takes over reads as a class-body def
+				does, by a ___pyAttrLoad___: of the class's own: see
+				___grailInstallAssignedGetattributeHookAsSessionMethods:."
+				(aName @env0:asString @env0:= '__getattribute__')
+					ifTrue: [self ___grailInstallAssignedGetattributeHookAsSessionMethods: false].
 				^ aValue].
 		"Built-in / non-Python class with no setter.  CPython's refusal here is
 		a TypeError naming the type as IMMUTABLE, not an AttributeError:

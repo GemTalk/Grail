@@ -1095,6 +1095,10 @@ Behavior >> __mro__ [
 	Collection above dict, the kernel Exception above BaseException -- are
 	not bases Python has, while super() and isinstance still need them."
 	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
+	"None while the class's FIRST mro() call runs, as CPython's tp_mro is NULL
+	then (importlib >> ___mroPendingSet___)."
+	(il ~~ nil and: [il @env0:___mroIsPending___: self]) ifTrue: [
+		^ System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #'None'].
 	il == nil ifFalse: [^ self ___grailAsTuple___: (il @env0:___visibleMroOf___: self)].
 	result := OrderedCollection @env0:new.
 	c := self.
@@ -1217,11 +1221,18 @@ Behavior >> mro [
 
 	Answered as a real method rather than a value, so ``cls.mro'' wraps as a
 	BoundMethod and ``cls.mro()'' calls it -- unlike __mro__, which
-	___pyAttrLoad___: lists among the dunders that always read as their value."
+	___pyAttrLoad___: lists among the dunders that always read as their value.
 
-	| lst |
+	EXCEPT while a metaclass mro() is running for the class, where the call is
+	``type.mro(cls)'' or ``super().mro()'' and wants C3 over the bases the class
+	has now -- not the hook's previous answer, and not __mro__, which reads None
+	during the first call (importlib >> ___mroForCall___:)."
+
+	| lst il order |
 	lst := Python @env0:at: #list otherwise: nil.
-	lst == nil ifTrue: [^ Array @env0:withAll: self __mro__].
-	^ lst @env0:withAll: self __mro__
+	il := Python @env0:at: #importlib otherwise: nil.
+	order := il == nil ifTrue: [self __mro__] ifFalse: [il @env0:___mroForCall___: self].
+	lst == nil ifTrue: [^ Array @env0:withAll: order].
+	^ lst @env0:withAll: order
 
 ]
