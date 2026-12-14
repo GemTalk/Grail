@@ -12,14 +12,18 @@ and one with a defaulted parameter took the first ARGUMENT as self.  The same
 value stored AFTER the class existed (``C.f = ...``) bound correctly, through
 the holder path.  What CPython leaves unbound -- a builtin function, a bound
 method, a staticmethod -- must stay unbound, and so must a function of Grail's
-own stdlib, which may be Grail's Python version of a CPython builtin
-(operator.add).
+own stdlib that is Grail's Python version of a CPython builtin
+(operator.add, and pickle.dumps, which Grail defines as ``_dumps'').  A
+top-level stdlib function CPython writes in Python binds as it does there
+(copy.copy, dataclasses._dataclass_getstate).
 
 Every expectation was measured against CPython 3.14.6.
 """
 
+import copy
 import functools
 import operator
+import pickle
 
 RESULTS = {}
 
@@ -60,6 +64,8 @@ class C:
     static = staticmethod(_outer)
     builtin = len
     stdlib_builtin = operator.add
+    stdlib_builtin_alias = pickle.dumps
+    stdlib_python_def = copy.copy
     # A function of a stdlib PACKAGE's module is CPython's own Python, and
     # email.message binds one exactly this way: ``from email.iterators
     # import walk'' in Message's body.
@@ -85,6 +91,15 @@ check('builtin_does_not_bind', attempt(lambda: c.builtin([1, 2])), ('ok', 2))
 # glob's ``concat_path = operator.add'': a C builtin in CPython, a Python
 # function in Grail's stdlib -- either way it must not bind.
 check('stdlib_builtin_does_not_bind', attempt(lambda: c.stdlib_builtin('a', 'b')), ('ok', 'ab'))
+# pickle.dumps is a C builtin in CPython and ``dumps = _dumps'' in Grail's
+# pickle: the function cannot tell which name it was read by, so it does not
+# bind under either.
+check('stdlib_builtin_alias_does_not_bind',
+      attempt(lambda: type(c.stdlib_builtin_alias(1)).__name__), ('ok', 'bytes'))
+# copy.copy is Python in CPython too, so it binds: c.stdlib_python_def() is
+# copy.copy(c).
+check('stdlib_python_def_binds',
+      attempt(lambda: type(c.stdlib_python_def()).__name__), ('ok', 'C'))
 check('stdlib_package_def_binds', attempt(lambda: type(next(c.package_def())).__name__), ('ok', 'C'))
 check('bound_method_does_not_rebind', attempt(lambda: c.bound()), ('ok', ('method', '_Other')))
 check('data_is_data', c.data, 5)

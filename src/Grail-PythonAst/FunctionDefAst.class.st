@@ -451,6 +451,27 @@ FunctionDefAst >> ___decoratorBaseIsClassSide___ [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___decoratorBaseName___ [
+	"The selector this def's method compiles under, which is what its decorator
+	chain must name as the base: the plain name, except for a property DELETER.
+	ClassDefAst compiles every ``@x.deleter'' def under ``___propDeleter_x''
+	(isDeleterDecorated), so the plain name is the getter's, or nothing.
+
+	With no @property getter declared before it -- ``x = property()'' in the
+	body -- ``x.deleter(f)'' is an ordinary decorator, and f was a handle on
+	the plain name: the property's fdel named a method that did not exist.
+	``fdel.__code__'' raised (dataclasses' slots rebuild reads it, test_
+	dataclasses test_slots_dunder_class_property_deleter), and calling fdel
+	recursed through the property it belongs to.  ``del obj.x'' worked
+	throughout, because the delete path sends ``___propDeleter_x'' itself."
+
+	^ self isDeleterDecorated
+		ifTrue: ['___propDeleter_' , self ___mangledName___ asString]
+		ifFalse: [name]
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___decoratorLineFor___: decoList index: anIndex [
 	"The source line of decoList's anIndex-th decorator, or nil.  decoList is
 	decorator_list or an order-preserving selection of it (the method
@@ -9819,7 +9840,8 @@ FunctionDefAst >> printMethodDecoratorsOn: e decorators: decoList className: aCl
 				printMethodDecoratorChainOn: e
 				decorators: decoList
 				index: 1
-				className: aClassName]
+				className: aClassName
+				baseName: self ___decoratorBaseName___]
 					ensure: [
 						CallAst classBodyDecoratorScope: nil.
 						CallAst inDecoratorEmit: ___savedDecoEmit___]].
