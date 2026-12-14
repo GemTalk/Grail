@@ -224,6 +224,10 @@ ExecBlock >> __closure__ [
 	| cells |
 	cells := (ExecBlock @env0:___pyAttrsClass___) @env0:slotAt: self attr: '__closure__'.
 	cells @env0:isNil ifTrue: [^ ExecBlock @env0:___pyNone___].
+	"An EMPTY closure is None too: no CPython function has a zero-length
+	__closure__.  It is how a function types.FunctionType built says it has
+	none (ExecBlockAttrs class >> ___stampReusedFunction___:code:globals:spec:)."
+	cells @env0:isEmpty ifTrue: [^ ExecBlock @env0:___pyNone___].
 	^ (ExecBlock @env0:___pyTupleClass___) @env0:perform: #'withAll:' env: 0 withArguments: { cells }
 
 ]
@@ -236,9 +240,14 @@ ExecBlock >> __code__ [
 	block is not one).  #'__code__' is in ___pythonValueAttrs___ so a read
 	returns the PyCode value, not a BoundMethod-wrapped selector."
 
-	| c |
-	c := (ExecBlock @env0:___pyAttrsClass___) @env0:slotAt: self attr: '__code__'.
-	c ifNotNil: [ ^ c ].
+	| attrs c |
+	attrs := ExecBlock @env0:___pyAttrsClass___.
+	c := attrs @env0:slotAt: self attr: '__code__'.
+	c ifNotNil: [
+		"So that types.FunctionType(c, globals) can find this function's
+		compiled body -- see the receiver for when it records one."
+		attrs @env0:___recordFunction___: self forCode: c.
+		^ c ].
 	"AttributeError lives in the Python dictionary, which is NOT on the symbol
 	list when this kernel-extension file is filed by install_base (SystemUser,
 	3.7.x) -- naming the class directly there is a compile-time ``undefined

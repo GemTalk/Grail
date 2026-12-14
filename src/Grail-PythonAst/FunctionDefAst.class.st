@@ -1135,6 +1135,7 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 	finished PyCode, each answering the code object --
 
 	    ((((code ___setFlags___: n)
+	        ___markReadsOnlyItsArguments___                 when ___readsOnlyItsArguments___
 	        ___setFreevars___: #(...))                      when free variables
 	        ___setConsts___: (tuple withAll: (Array with: (PyCode name:filename:
 	            firstlineno:) ...)))                        when nested scopes
@@ -1157,6 +1158,9 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 	| code freeNames varNames scopes consts text |
 	code := aBuilder send: #'___setFlags___:' to: codeNode
 		with: { aBuilder obj: (self ___coFlags___: isNested) } env: 0.
+	self ___readsOnlyItsArguments___ ifTrue: [
+		code := aBuilder send: #'___markReadsOnlyItsArguments___' to: code
+			with: { } env: 0].
 	freeNames := CallAst ___freeVariableNamesFor___: self.
 	freeNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setFreevars___:' to: code
@@ -6008,6 +6012,51 @@ FunctionDefAst >> ___readsEarlierBindingOf___: aSymbol [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___readsOnlyItsArguments___ [
+	"Whether this def's body depends on nothing but its own arguments, so that
+	its compiled body computes what CPython would under ANY globals.
+
+	``types.FunctionType(f.__code__, globals, ...)'' runs f's code against the
+	globals it is given.  Grail has no bytecode to rebind: a global read is
+	compiled against f's own module.  So it can reuse f's compiled body only
+	where that makes no difference, and this predicate, stamped onto the
+	code object (PyCode >> ___markReadsOnlyItsArguments___), is how it knows.
+
+	Every condition is about where a name could come from other than an
+	argument, and each one is a refusal when in doubt:
+
+	  * no free variables -- their cells belong to an activation, and Grail
+	    cannot hand the body different ones;
+	  * no ``global'' declaration;
+	  * every name the body mentions is a parameter or a local.  ``reads'' is
+	    the parser's whole mention set, store targets and names propagated out
+	    of nested scopes included, so a builtin (``len''), a global and the
+	    def's own name all disqualify it;
+	  * no nested def, lambda, class or generator expression: CPython takes a
+	    new function's ``__module__'', and a class's, from the globals'
+	    ``__name__'';
+	  * no import, which resolves relative names through the globals."
+
+	| names |
+	body isNil ifTrue: [^ false].
+	(CallAst ___freeVariableNamesFor___: self) isEmpty ifFalse: [^ false].
+	(body globalNames ifNil: [#()]) isEmpty ifFalse: [^ false].
+	names := IdentitySet new.
+	(body variables ifNil: [#()]) do: [:each | names add: each asSymbol].
+	self ___coVarnames___ do: [:each | names add: each asSymbol].
+	((body reads ifNil: [#()]) allSatisfy: [:each | names includes: each asSymbol])
+		ifFalse: [^ false].
+	^ (body ___anyDescendantSatisfies___: [:node |
+		(node isKindOf: FunctionDefAst)
+			or: [(node isKindOf: LambdaAst)
+			or: [(node isKindOf: ClassDefAst)
+			or: [(node isKindOf: GeneratorExpAst)
+			or: [(node isKindOf: ImportAst)
+			or: [node isKindOf: ImportFromAst]]]]]]) not
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___rebindsAnEarlierModuleBinding___ [
 	"Does an EARLIER statement of this module body store the module slot of
 	this top-level def's name?
@@ -6907,6 +6956,11 @@ FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
 		nextPutAll: ' @env0:___setFlags___: ';
 		nextPutAll: (self ___coFlags___: isNested) printString;
 		nextPutAll: ')'.
+	"UNARY, so it needs no parenthesis of its own from
+	emitCodeExtrasOpenOn:nested: -- it binds to the code object before the
+	next keyword setter does."
+	self ___readsOnlyItsArguments___ ifTrue: [
+		aStream nextPutAll: ' @env0:___markReadsOnlyItsArguments___'].
 	freeNames := CallAst ___freeVariableNamesFor___: self.
 	freeNames isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setFreevars___: #( '.

@@ -22,6 +22,36 @@ grail >> ___endFreshImport___: aName keepingInstance: keep [
 
 ]
 
+{ #category : 'Grail-Function Support' }
+grail >> ___moduleFunctionForCode___: aCode [
+	"The function a MODULE-LEVEL def compiled aCode for, or nil: its module,
+	bound to the def's selector.
+
+	Such a def is a method of its module's class, and its code object an
+	entry in that class's code table (BoundMethod >> __code__).  So the entry
+	is looked up by co_filename and co_name and accepted only by IDENTITY: a
+	later def of the same name replaces the entry, and a different code
+	object under that name belongs to a different def.  The function is
+	built from the selector rather than read as the module's attribute, which
+	a later assignment may have rebound to anything."
+
+	| file name |
+	file := aCode @env0:dynamicInstVarAt: #'co_filename'.
+	name := aCode @env0:dynamicInstVarAt: #'co_name'.
+	((file @env0:isKindOf: CharacterCollection)
+		@env0:and: [name @env0:isKindOf: CharacterCollection]) ifFalse: [^ nil].
+	(importlib @env1:modules) @env0:do: [:mod |
+		((mod @env0:isKindOf: module)
+			@env0:and: [((mod @env0:dynamicInstVarAt: #'__file__') @env0:= file) @env0:== true])
+				ifTrue: [ | table |
+					table := mod @env0:class ___grailMethodCodeTable___.
+					(table @env0:notNil
+						@env0:and: [(table @env0:at: name otherwise: nil) @env0:== aCode])
+							ifTrue: [^ BoundMethod receiver: mod selector: name @env0:asSymbol]]].
+	^ nil
+
+]
+
 { #category : 'Grail-Annotations' }
 grail >> _annotate_native_format: anAnnotate _: aFormat [
 	"grail._annotate_native_format(annotate, format) -- what annotationlib calls
@@ -64,6 +94,18 @@ grail >> _claim_built_class: aName [
 
 	importlib @env0:___claimBuiltClass___: aName.
 	^ None
+
+]
+
+{ #category : 'Grail-Function Support' }
+grail >> _code_reads_only_its_arguments: aCode [
+	"grail._code_reads_only_its_arguments(code) -- True when code is a def's,
+	and that def reads nothing but its own arguments (PyCode >>
+	___readsOnlyItsArguments___), so its compiled body computes the same
+	thing under any globals.  types.FunctionType asks."
+
+	(aCode @env0:isKindOf: PyCode) ifFalse: [^ false].
+	^ aCode @env0:___readsOnlyItsArguments___
 
 ]
 
@@ -121,6 +163,30 @@ grail >> _fresh_native_module: aName [
 	(cls @env0:inheritsFrom: NativeModule) ifFalse: [^ None].
 	cls ___hasFreshInstances___ ifFalse: [^ None].
 	^ cls ___freshInstance___
+
+]
+
+{ #category : 'Grail-Function Support' }
+grail >> _function_for_code: aCode [
+	"grail._function_for_code(code) -- the function whose compiled body code
+	describes, or None.
+
+	CPython runs a code object; Grail has no bytecode, so the only way to run
+	a def's code is to call a function compiled from that def.  Two kinds of
+	def can be found from their code: a nested def whose code has been read
+	(ExecBlockAttrs class >> ___recordFunction___:forCode: says which), and a
+	module-level def (___moduleFunctionForCode___:).  A method's compiled
+	body runs only with an instance of its class as ``self'', so a method is
+	never answered: calling it with any other first argument would not be
+	what CPython does.  A code object compile() made answers None -- it runs
+	from its source text instead."
+
+	| fn |
+	(aCode @env0:isKindOf: PyCode) ifFalse: [^ None].
+	fn := aCode @env0:___grailFunction___.
+	fn == nil ifTrue: [fn := self ___moduleFunctionForCode___: aCode].
+	fn == nil ifTrue: [^ None].
+	^ fn
 
 ]
 
@@ -232,6 +298,25 @@ grail >> _smalltalk: args kw: kw [
 		^ [:a2 :k2 | a2 @env0:at: 1]].
 	"Bare form @smalltalk applied to the function: return it unchanged."
 	^ first
+
+]
+
+{ #category : 'Grail-Function Support' }
+grail >> _stamp_reused_function: aFunction _: aCode _: aGlobals _: aSpec [
+	"grail._stamp_reused_function(function, code, globals, spec) -- make the
+	function types.FunctionType built over a reused def body report code as
+	its __code__, globals as its __globals__, spec as its signature, no
+	closure, and keyword defaults of its own, as CPython's func_new would
+	(ExecBlockAttrs class >> ___stampReusedFunction___:code:globals:spec:).
+	Answers the function."
+
+	(aFunction @env0:isKindOf: ExecBlock) ifFalse: [
+		^ TypeError ___signal___: '_stamp_reused_function() expects a function'].
+	(aCode @env0:isKindOf: PyCode) ifFalse: [
+		^ TypeError ___signal___: '_stamp_reused_function() expects a code object'].
+	^ ExecBlockAttrs
+		@env0:___stampReusedFunction___: aFunction code: aCode globals: aGlobals
+		spec: aSpec
 
 ]
 
