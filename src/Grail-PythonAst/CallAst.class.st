@@ -2302,7 +2302,19 @@ CallAst >> ___directCallSelector___ [
 	argument that rebinds recv.m.  So the direct send is taken only when no
 	argument's evaluation can be observed or changed by the lookup."
 	self ___argumentsAreUnobservable___ ifFalse: [^ nil].
-	^ self class fastPathSelectorForAttr: attrSym arity: arguments size
+	"12. A selector the compiler reserves -- the one test that keeps a class
+	body's binding from compiling as a method (ModuleAst class >>
+	___selectorIsReserved___:).  Sent, it is the same defect as exclusion 3's,
+	which named only three of them.  An inlined control selector refuses to
+	compile: ``m.ifTrue(1)'' is ``m ifTrue: 1'', and the text compiler fails
+	the whole method with 'The object was not a block'.  The IR arm sends it
+	as a real send.  A special-bytecode selector compiles to the VM's own
+	answer in both arms: ``m.isKindOf(1)'' runs the kernel's isKindOf: and
+	raises ArgumentTypeError, which no Python except catches.  So the call
+	keeps the load-then-call, as it does with the flag off
+	(tests/python/reserved_selector_names.py, reserved_methods_called)."
+	^ (self class fastPathSelectorForAttr: attrSym arity: arguments size)
+		ifNotNil: [:sel | (ModuleAst ___selectorIsReserved___: sel) ifTrue: [nil] ifFalse: [sel]]
 
 ]
 

@@ -248,9 +248,10 @@ importlib class >> ___attrAccessorsEnabled___ [
 	doesNotUnderstand hooks answer a ``___pyattr_x___'' miss through the loader;
 	and, with GRAIL_DIRECT_CALLS also on, a bare unary send is always a CALL --
 	CallAst lifts #967's exclusion 6 and module's hook calls what a unary miss
-	loads.  Same parse as GRAIL_DIRECT_CALLS; cached in session-state slot 27
-	(25 = direct calls, 26 = its selector memo).  OFF by default; every runtime
-	branch this flag adds is gated on it."
+	loads.  Cached in session-state slot 27 (25 = direct calls, 26 = its
+	selector memo).  OFF by default -- on only when set to a non-empty value
+	other than ``0'' / ``false'' / ``no'' / ``off'' -- and every runtime branch
+	this flag adds is gated on it."
 
 	| raw on |
 	on := System __sessionStateAt: 27.
@@ -3211,10 +3212,21 @@ importlib class >> ___directCallsEnabled___ [
 	session and cached in session-state slot 25 (see below for why not
 	SessionTemps).
 
-	OFF by default: true only when the env var is set to a non-empty value other
-	than ``0'' / ``false'' / ``no''.  ___directCallsForce___: seeds it for tests;
+	ON BY DEFAULT since #1408, read with GRAIL_IR_CODEGEN's rule
+	(___irCodegenFlagFor___:): unset or empty is on, and only ``0'' / ``false''
+	/ ``no'' / ``off'', in any case, turn it off.  So a flag-off arm has to say
+	``GRAIL_DIRECT_CALLS=0'', and ``=1'' is a no-op that still reads as the
+	flag-on arm.  ___directCallsForce___: seeds it for tests;
 	___directCallsInvalidate___ resets the cache.  Every runtime branch this flag
-	adds is gated on it too, so flag-off behaviour is that of a build without it."
+	adds is gated on it too, so flag-off behaviour is that of a build without it.
+
+	That gate is why the flag must have the SAME value at install and at run
+	time.  install.sh compiles the deployed stdlib with the install's value, so
+	turning the flag off in a session over a flag-on install runs direct sends
+	with no recovery behind them: ``a.h(x)'' on a stored callable raises
+	AttributeError.  The other mix, flag-off code run with the flag on, is what
+	every test that forces the flag on ran, over a flag-off install, before
+	the default changed."
 
 	"ONE PRIMITIVE READ on the cached path -- ``System __sessionStateAt: 25'' (a
 	per-session slot, 16 ns measured; SessionTemps current at:otherwise: was 82)
@@ -3222,13 +3234,10 @@ importlib class >> ___directCallsEnabled___ [
 	recover, and the class-attr / property setters ask it on every store.  Slot
 	25 is otherwise unused by Grail (only 19 is, for the IR trace); nil means
 	not yet read."
-	| raw on |
+	| on |
 	on := System __sessionStateAt: 25.
 	on == nil ifFalse: [^ on].
-	raw := System gemEnvironmentVariable: 'GRAIL_DIRECT_CALLS'.
-	on := raw notNil
-		and: [raw isEmpty not
-		and: [(#('0' 'false' 'FALSE' 'no' 'NO' 'off' 'OFF') includes: raw) not]].
+	on := self ___irCodegenFlagFor___: (System gemEnvironmentVariable: 'GRAIL_DIRECT_CALLS').
 	System __sessionStateAt: 25 put: on.
 	^ on
 
@@ -6707,7 +6716,9 @@ importlib class >> ___irCodegenFlag___ [
 importlib class >> ___irCodegenFlagFor___: rawOrNil [
 	"Does this raw GRAIL_IR_CODEGEN value ask for the IR path?  Split out from
 	___irCodegenFlag___ so the answer can be TESTED for each spelling without
-	an SUnit case having to alter the OS environment of a running gem.
+	an SUnit case having to alter the OS environment of a running gem.  It is
+	also the rule for the other on-by-default flags, GRAIL_IR_MODULE_STATEMENTS
+	and GRAIL_DIRECT_CALLS.
 
 	Unset or empty is ON; only an explicit off-word disables.  ``asLowercase''
 	rather than a list of spellings: the list this replaced held ``false'' and
