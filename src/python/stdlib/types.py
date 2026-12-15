@@ -1468,3 +1468,16 @@ NotImplementedType = type(NotImplemented)
 # DynamicClassAttribute`` resolve (test_enum test_subclass_duplicate_name_dynamic;
 # django.db.models.enums imports it as ``enum_property``).
 from enum import property as DynamicClassAttribute
+
+
+# CPython takes CapsuleType from the C module _types, the only type the
+# pure-Python fallback cannot derive from a live object. So ``types`` has it
+# when _types imports and lacks it when _types is blocked, and test_types'
+# test_names checks both. _types.py says why Grail keeps that split.
+try:
+    from _types import CapsuleType
+except ImportError:
+    pass
+
+
+__all__ = [n for n in globals() if not n.startswith('_')]  # for pydoc
