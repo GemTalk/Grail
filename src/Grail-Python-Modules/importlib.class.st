@@ -6297,11 +6297,11 @@ importlib class >> ___irCensusCopy___: aSite route: aRoute source: aSourceOrNil 
 	went with the table in P2.3b.)
 	The ``rebuild'' site is a builder rebuilt from source for a copy: ok,
 	refused, or no-id (an IR method with no def id to rebuild from).  The
-	``cp:helper:performed'' row (PyMethodIRBuilder >>
-	___irWithHelpersReachableFrom___:do:) counts the class-statement helpers
-	generated for a copy's class because that class cannot reach the def's;
-	``cp:helper:class-performed'' those of a def that runs with the class as
-	its receiver (__new__ and the implicit classmethods, P2.3b).
+	``cp:helper:performed'' row (PyMethodIRBuilder >> ___irGenerateHelper___:for:)
+	counts the class-statement helpers generated for a copy's class that has
+	none of its own; ``cp:helper:class-performed'' those of a def that runs
+	with the class as its receiver (__new__ and the implicit classmethods,
+	P2.3b).
 	A no-op unless the census is on."
 
 	^ self ___irCensusCopy___: aSite route: aRoute source: aSourceOrNil of: nil
@@ -7293,11 +7293,11 @@ importlib class >> ___irMethodFor___: aMethod on: aClass [
 	run it (UnboundMethod's special-receiver form, which needs a method
 	compiled against SmallInteger, Character, ... and must leave that class's
 	dictionary alone).  nil when the method is not IR, cannot be rebuilt, or
-	does not fit aClass (an instVar it reads that aClass lacks, a class-side
+	does not fit aClass (an instVar it reads that aClass lacks, a
 	class-statement helper whose send was not recorded): the consumer then
-	shares the method or refuses the copy (P2.3b).  A helper aClass cannot
-	reach is no reason: the method performs one generated for aClass
-	(PyMethodIRBuilder >> ___irWithHelpersReachableFrom___:do:, P2.3a)."
+	shares the method or refuses the copy (P2.3b).  A class statement in the
+	def is no reason: the method performs a helper generated for aClass
+	(PyMethodIRBuilder >> ___irPerformingHelpers___:do:, P2.3a)."
 
 	| builder |
 	builder := self ___irBuilderForMethod___: aMethod.

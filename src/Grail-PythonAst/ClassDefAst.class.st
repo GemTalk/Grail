@@ -2447,8 +2447,9 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	preNodes isEmpty ifFalse: [args := args , { aBuilder arrayOf: preValues }].
 	aBuilder at: self beginPosition.
 	"THE SEND IS RECORDED with its helper (___irNoteClassHelperSend___:selector:),
-	so a copy of this method onto a class that cannot reach the helper can
-	still build the class (PyMethodIRBuilder >> ___irWithHelpersReachableFrom___:do:)."
+	and is never made: each generation of this method performs the helper's
+	METHOD instead, so the class is built whatever receiver the method runs on
+	(PyMethodIRBuilder >> ___irPerformingHelpers___:do:)."
 	call := aBuilder ___irNoteClassHelperSend___:
 		(aBuilder send: sel to: aBuilder selfNode with: args env: 1)
 		selector: sel.
