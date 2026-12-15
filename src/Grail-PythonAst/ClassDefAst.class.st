@@ -1249,17 +1249,15 @@ ClassDefAst >> ___classHeaderTemps___ [
 ClassDefAst >> ___codeTableKeyFor___: aDef [
 	"The ___methodCodeTable___ key for aDef: the selector its UnboundMethod
 	looks itself up by.  A property's setter and deleter compile under their own
-	selectors -- ``x:'', or ``___propSetter_x'' / ``___propDeleter_x'' when
-	redirected -- and keyed by the bare name instead, a setter's entry overwrote
-	its getter's and was then never found: ``C.p.fset.__code__'' raised, so
+	selectors -- ``___propSetter_x'' / ``___propDeleter_x'' -- and keyed by the
+	bare name instead, a setter's entry overwrote its getter's and was then never
+	found: ``C.p.fset.__code__'' raised, so
 	inspect.isfunction refused the def a setter's inner decorator receives
 	(SQLAlchemy's ``@p.setter @util.deprecated(...)'', at sqlalchemy.orm
 	import), and ``C.p.fget.__code__'' was the setter's."
 
-	(aDef isDeleterDecorated or: [self ___isRedirectedPropertySetter___: aDef])
+	(self ___isRedirectedAccessor___: aDef)
 		ifTrue: [^ self ___redirectedAccessorNameFor___: aDef].
-	aDef ___propertyAccessorKind___ == #setter
-		ifTrue: [^ aDef ___mangledName___ asString , ':'].
 	^ aDef name asString
 
 ]
@@ -1396,9 +1394,9 @@ ClassDefAst >> ___decoratedPropertyNames___ [
 	Such a property is built as what CPython builds, a property OBJECT over
 	the decorated accessors, stored in the class holder where an attribute
 	read or write finds it as a data descriptor.  For that to be found, the
-	pair must not exist: the read-only setter stub is not synthesized, and an
-	explicit setter compiles as ``___propSetter_x:'' (see
-	___isRedirectedPropertySetter___:).
+	pair must not exist: no setter stub is synthesized, read-only or not, and
+	the getter compiles as ``___propGetter_x'' (see
+	___isRedirectedAccessor___:).
 
 	Conservative by construction, because every property NOT listed keeps the
 	pair it had: exactly one @property getter, at most one setter and one
@@ -5048,12 +5046,23 @@ ClassDefAst >> ___isRebindLaterInBody___: aDef [
 ]
 
 { #category : 'Grail-code generation' }
-ClassDefAst >> ___isRedirectedPropertySetter___: aDef [
-	"Is aDef the explicit setter of one of this body's decorated properties,
-	which compiles as ``___propSetter_x:'' rather than ``x:''?"
+ClassDefAst >> ___isRedirectedAccessor___: aDef [
+	"Does aDef compile under a private selector (___redirectedAccessorNameFor___:)
+	because its plain one would be taken for something else?
 
-	^ aDef ___propertyAccessorKind___ == #setter
-		and: [self ___decoratedPropertyNames___ includes: aDef name asSymbol]
+	  * A DELETER is unary, like the getter, and would replace it.
+	  * A SETTER is ``x:'', which is also what the call ``obj.x(v)'' compiles to:
+	    the call ran the setter and stored v (pytest's ``self.obj(''runTest'')'').
+	    A property this body declares gets a generated ``x:'' that tells the two
+	    apart (___propertySetterStubSourceFor___:); over any other object the
+	    accessor is an ordinary decorator's argument and ``x:'' stays free.
+	  * The GETTER of a DECORATED property, for the same reason: ``self.x()'' in
+	    a subclass ran it, undecorated, and answered its value uncalled."
+
+	^ aDef isDeleterDecorated
+		or: [aDef isSetterDecorated
+		or: [aDef ___propertyAccessorKind___ == #getter
+			and: [self ___decoratedPropertyNames___ includes: aDef name asSymbol]]]
 
 ]
 
@@ -5321,9 +5330,7 @@ ClassDefAst >> ___printDecoratedPropertyStep___: aDef on: e siblingNames: siblin
 						printPropertyAccessorOn: e
 						className: className
 						siblingNames: siblingNames
-						baseName: (kind == #getter
-							ifTrue: [aDef name asString]
-							ifFalse: [self ___redirectedAccessorNameFor___: aDef])]]}]
+						baseName: (self ___redirectedAccessorNameFor___: aDef)]]}]
 
 ]
 
@@ -5350,6 +5357,39 @@ ClassDefAst >> ___propertyNamesForSlots___ [
 				(def isPropertyAccessorDecorator: deco)
 					ifTrue: [names add: (deco value ___manglePrivate___: deco value id) asSymbol]]]].
 	^ (IdentitySet withAll: names) asOrderedCollection
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___propertySetterStubSourceFor___: aDef [
+	"Source of the public setter ``x:'' of a property whose ``@x.setter'' is
+	aDef:
+
+	    x: ___1
+	        (___object___ ___grailClassAttrSetterDiverts___)
+	            ifTrue: [^ (self ___pyAttrLoad___: #'x') value: { ___1 } value: nil].
+	        ^ self ___propSetter_x: ___1
+
+	The selector has two senders.  A STORE, ``obj.x = v'', arrives marked
+	(object class >> ___grailPerformClassAttrSetter___:on:with:) and runs the
+	def.  A CALL, ``obj.x(v)'' compiled to a direct send, is not marked, and means
+	what it does in Python: read the property, then call what it answers.  When
+	the def itself was ``x:'', the call ran it, so ``self.obj(''runTest'')''
+	replaced the object it should have called.  The def's own selector takes no
+	guard, because what runs it by name -- ``C.x.fset(obj, v)'' -- is never a
+	call of the property's value.
+
+	A def that does not take exactly one plain argument is reached through its
+	packed form, which fills in a default or refuses the count."
+
+	| lf property |
+	lf := Character lf asString.
+	property := aDef ___mangledName___ asString.
+	^ property , ': ___1' , lf ,
+		'	(___object___ @env0:___grailClassAttrSetterDiverts___) ifTrue: [^ (self @env1:___pyAttrLoad___: #''' , property , ''') @env1:value: { ___1 } value: nil].' , lf ,
+		((aDef compilesAsVarargs not and: [aDef instanceMethodParameterNames size = 1])
+			ifTrue: ['	^ self ' , (self ___redirectedAccessorNameFor___: aDef) , ': ___1']
+			ifFalse: ['	^ self _' , (self ___redirectedAccessorNameFor___: aDef) , ': { ___1 } kw: nil'])
 
 ]
 
@@ -5402,10 +5442,15 @@ ClassDefAst >> ___recordsExecutionOf___: anAnnotation [
 ClassDefAst >> ___redirectedAccessorNameFor___: aDef [
 	"The private selector base a property accessor that must not claim the
 	plain name compiles under: ``___propDeleter_x'' for a deleter (which
-	object >> ___pyAttrDelete___ looks for), ``___propSetter_x'' for a
-	decorated property's setter."
+	object >> ___pyAttrDelete___ looks for), ``___propSetter_x'' for a setter,
+	``___propGetter_x'' for a decorated property's getter
+	(___isRedirectedAccessor___:)."
 
-	^ (aDef isDeleterDecorated ifTrue: ['___propDeleter_'] ifFalse: ['___propSetter_'])
+	^ (aDef isDeleterDecorated
+		ifTrue: ['___propDeleter_']
+		ifFalse: [aDef isSetterDecorated
+			ifTrue: ['___propSetter_']
+			ifFalse: ['___propGetter_']])
 		, aDef ___mangledName___ asString
 
 ]
@@ -7507,7 +7552,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		decline, leaving the call to load the attribute and call what it
 		answers, as CPython does."
 		def ___isPropertyDef___ ifTrue: [
-			propertyFuncNames add: def name asSymbol
+			propertyFuncNames add: def ___mangledName___ asSymbol
 		].
 	].
 	"Track @classmethod-decorated funcs in the same name set so a
@@ -7846,18 +7891,19 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						s := PrettyWriteStream on: Unicode7 new.
 						s markStartOfMethod.
 						def generateMethodSourceOn: s.
-						(def isDeleterDecorated
-							or: [self ___isRedirectedPropertySetter___: def])
+						(self ___isRedirectedAccessor___: def)
 							ifTrue: [
 								"A property DELETER (``@x.deleter def x(self)'') is unary
 								like the getter; emitting it as ``x'' would clobber the
 								getter.  Redirect to ``___propDeleter_x'', invoked by
 								object>>___pyAttrDelete___ for ``del obj.x''."
-								"The SETTER of a DECORATED property goes the same way, to
-								``___propSetter_x:'': compiled as ``x:'' it would pair with
-								the getter, and the pair wins every read and write over the
-								property object that carries the decorated accessors -- see
-								___decoratedPropertyNames___."
+								"Every SETTER goes the same way, to ``___propSetter_x:'',
+								because ``x:'' is also what the call ``obj.x(v)'' sends, and
+								a DECORATED property's getter to ``___propGetter_x''; see
+								___isRedirectedAccessor___:.  For a decorated property no
+								``x:'' is compiled at all: paired with a getter, it would win
+								every read and write over the property object that carries
+								the decorated accessors (___decoratedPropertyNames___)."
 								"The one caller that edits the source after the generator
 								is done with it: the rewrite lengthens the leading selector,
 								moving every offset the map describes."
@@ -7888,9 +7934,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						method: a varargs ``_name:kw:'' forwarder so ``obj.m(a,
 						kw=v)'' binds by name rather than DNU-ing (django calls
 						view/handler methods with keyword arguments)."
+						"A redirected accessor's companion forwards to, and is named
+						after, its private selector: under the plain name it forwarded
+						to ``x:'', which no longer runs the setter's body, and replaced
+						the getter's own companion."
 						def needsVarargsForwarder ifTrue: [
-							methodSources add: { (CallAst varargsSelectorForName: def ___mangledName___) asString.
-								def generateInstanceVarargsForwarderSource. nil }].
+							| stem |
+							stem := (self ___isRedirectedAccessor___: def)
+								ifTrue: [self ___redirectedAccessorNameFor___: def]
+								ifFalse: [def ___mangledName___ asString].
+							methodSources add: { (CallAst varargsSelectorForName: stem) asString.
+								def generateInstanceVarargsForwarderSourceNamed: stem. nil }].
 						"The MIRROR of the above: fixed-arity entry points for a
 						method that compiled as varargs, so a fixed-arity send
 						reaches it.  Without them an override written
@@ -7901,8 +7955,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 
 						Kept in a SEPARATE collection because these compile into
 						their own method category, only where the superclass
-						implements the selector.  See §9.36."
-						def needsFixedArityForwarders ifTrue: [
+						implements the selector.  See §9.36.
+
+						Not for a redirected accessor: nothing sends it by arity, and
+						``x:'' belongs to the property (___isRedirectedAccessor___:)."
+						(def needsFixedArityForwarders
+							and: [(self ___isRedirectedAccessor___: def) not]) ifTrue: [
 							def fixedArityForwarderArities do: [:n |
 								fixedArityForwarderSources
 									add: (def fixedAritySelectorFor: n)
@@ -9702,11 +9760,11 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the descriptor caches in the instance's own slot, which
 	___pyAttrLoad___ probes before the class.
 
-	Skip the stub when ``@<name>.setter'' supplied an explicit setter
-	method def — the explicit setter compiles to the same ``name:''
-	selector and the stub would overwrite it.  Detect @x.setter by
-	an AttributeAst decorator whose attr is 'setter' and whose value
-	is a NameAst matching the property name."
+	With an explicit ``@<name>.setter'' def the generated setter stores
+	through that def instead of raising (___propertySetterStubSourceFor___:),
+	and is emitted just after these.  Detect @x.setter by an AttributeAst
+	decorator whose attr is 'setter' and whose value is a NameAst matching
+	the property name."
 
 	settersByName := IdentitySet new.
 	methodDefs do: [:def |
@@ -9714,7 +9772,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			def decoratorList do: [:deco |
 				((deco isKindOf: AttributeAst)
 					and: [deco attr asString = 'setter'
-					and: [deco value isKindOf: NameAst]])
+					and: [(deco value isKindOf: NameAst)
+					and: [def ___isNamed___: deco value id]]])
 					ifTrue: [settersByName add: deco value id asSymbol]
 			]
 		]
@@ -9728,9 +9787,11 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		((def decoratorList notNil
 			and: [def decoratorList includes: #'property'])
 			and: [(settersByName includes: def name asSymbol) not
-			and: [(decoratedProps includes: def name asSymbol) not]]) ifTrue: [
-			| propSetterSrc lf2 |
+			and: [(settersByName includes: def ___mangledName___ asSymbol) not
+			and: [(decoratedProps includes: def name asSymbol) not]]]) ifTrue: [
+			| propSetterSrc lf2 property |
 			lf2 := Character lf asString.
+			property := def ___mangledName___ asString.
 			"Plain @property with no explicit @x.setter is read-only —
 			match CPython by signalling AttributeError on assignment.
 			The message is built at RAISE time, not baked in here: it
@@ -9746,10 +9807,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			whether the send is a Python CALL (flag on, no Grail store in
 			progress -- object class>>___grailClassAttrSetterDiverts___) and
 			then calls the property's value with the argument, as CPython does."
-			propSetterSrc := def name , ': ___1' , lf2 ,
-				'	(___object___ @env0:___grailClassAttrSetterDiverts___) ifTrue: [^ (self @env1:___pyAttrLoad___: #''' , def name , ''') @env1:value: { ___1 } value: nil].' , lf2 ,
+			propSetterSrc := property , ': ___1' , lf2 ,
+				'	(___object___ @env0:___grailClassAttrSetterDiverts___) ifTrue: [^ (self @env1:___pyAttrLoad___: #''' , property , ''') @env1:value: { ___1 } value: nil].' , lf2 ,
 				'	^ self ___raiseReadOnlyProperty___: ''',
-				def name , ''''.
+				property , ''''.
 			self
 				emitCompileMethodOn: self ___stVarName___
 				source: propSetterSrc
@@ -9759,6 +9820,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 				emitter: e.
 		].
 	].
+	methodDefs do: [:def |
+		(def ___propertyAccessorKind___ == #setter
+			and: [(self ___isMarkedByCompiledAccessor___: def)
+			and: [(decoratedProps includes: def name asSymbol) not]]) ifTrue: [
+				self
+					emitCompileMethodOn: self ___stVarName___
+					source: (self ___propertySetterStubSourceFor___: def)
+					category: 'Grail-Property-Setter'
+					env: 1
+					classSide: false
+					emitter: e]].
 
 	"Slot accessors: the DECLARED __slots__ (always) and the INFERRED names
 	(GRAIL_INFERRED_SLOTS / GRAIL_ATTR_ACCESSORS).  One runtime line; the

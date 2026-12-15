@@ -4299,7 +4299,7 @@ Enum class >> ___grailShouldForceOutput: cls selector: sel [
 	cat := [p @env0:categoryOfSelector: sel environmentId: 1]
 		@env0:on: AbstractException do: [:e | nil].
 	(#(#'Grail-Class Methods' #'Grail-Method Aliases' #'Grail-Enum Override'
-		#'Grail-Property-ReadOnly'
+		#'Grail-Property-ReadOnly' #'Grail-Property-Setter'
 		#'Grail-CachedProperty-Setter' #'Grail-Enum Member' #'Grail-Flag Member'
 		#'Grail-IntFlag Member') @env0:includes: cat) ifFalse: [^ true].
 	"An ENUM-STYLE method (Grail-Enum/Flag/IntFlag Member and the property

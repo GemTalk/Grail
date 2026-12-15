@@ -10897,6 +10897,10 @@ importlib class >> ___pythonNameForSelector___: aSelector [
 	shape this mapping covers.  Used by ___copyDecoratorRebinding___ to find the
 	class-attribute holder key for a method it is copying.
 
+	A property accessor's private name counts as the property's: the holder keeps
+	a decorated property under ``x'', and its methods are ``___propGetter_x'' and
+	``___propSetter_x:'' (UnboundMethod class >> ___writtenNameOf___:).
+
 	The three shapes ClassDefAst emits, and only these:
 	  * ``foo''        -- ``def foo(self)'', the sole unary case  -> foo
 	  * ``foo:_:''     -- fixed-arity, simple positional params   -> foo
@@ -10912,13 +10916,13 @@ importlib class >> ___pythonNameForSelector___: aSelector [
 	| s idx |
 	s := aSelector asString.
 	idx := s indexOf: $:.
-	idx = 0 ifTrue: [^ s asSymbol].
+	idx = 0 ifTrue: [^ (UnboundMethod ___writtenNameOf___: s) asSymbol].
 	((s size > 4) and: [(s copyFrom: s size - 3 to: s size) = ':kw:'])
 		ifTrue: [
 			((s at: 1) == $_ and: [idx > 2]) ifFalse: [^ nil].
-			^ (s copyFrom: 2 to: idx - 1) asSymbol].
+			^ (UnboundMethod ___writtenNameOf___: (s copyFrom: 2 to: idx - 1)) asSymbol].
 	idx < 2 ifTrue: [^ nil].
-	^ (s copyFrom: 1 to: idx - 1) asSymbol
+	^ (UnboundMethod ___writtenNameOf___: (s copyFrom: 1 to: idx - 1)) asSymbol
 
 ]
 

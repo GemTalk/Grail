@@ -157,10 +157,23 @@ SuperBoundMethod >> __set__: anInstance _: aValue [
 	inst, which is how ssl.py's SSLContext delegates minimum_version,
 	verify_mode and the rest to _ssl._SSLContext.  The one-argument call
 	resolves to the setter half of the accessor pair (``prop:''), from the same
-	point in the MRO the super() handle was made at."
+	point in the MRO the super() handle was made at.
 
-	(SuperBoundMethod obj: anInstance resolver: resolver selector: selector)
-		@env1:value: { aValue } value: nil.
+	When the class it resolves to wrote an ``@prop.setter'', that def is run
+	itself: ``prop:'' is then a generated method that SENDS it, and inst's own
+	class may override it -- with the very setter making this call, which would
+	recurse."
+
+	| pair fset |
+	pair := resolver @env0:value: 1 value: true.
+	fset := pair == nil ifTrue: [nil] ifFalse: [
+		UnboundMethod @env0:___propertySetterOf___: (pair @env0:at: 1) @env0:inClass name: selector].
+	fset == nil ifFalse: [
+		fset @env1:value: { anInstance. aValue } value: nil.
+		^ None].
+	object @env0:___grailStoringDo___: [
+		(SuperBoundMethod obj: anInstance resolver: resolver selector: selector)
+			@env1:value: { aValue } value: nil].
 	^ None
 
 ]
