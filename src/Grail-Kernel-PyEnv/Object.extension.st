@@ -4844,27 +4844,16 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 	runs in the module body, and a canonical module's class is committed with
 	what it holds.  Nothing happens for a cell that is not this class's own.
 
-	A METHOD-LOCAL class has no such key.  Its methods read
-	``___cell_<Name>___'', a block over its class statement's variable, found
-	on the receiver's chain the same way (___classCell___:).  newClass did not
-	hold it, so a method running on an instance of newClass found the cell only
-	through the running method's frame, on this class, and answered this class:
-	``B = dataclass(slots=True)(A)'' in a function left ``B().cls()''
-	answering A, and zero-argument super() in B's methods raised TypeError
-	(test_dataclasses' test_remembered_class).  The decorator form was right
-	only because its class statement stores the cell on the decorated result
-	afterwards.  So newClass gets that key too, answering newClass, unless it
-	already holds one of its own.  ONLY the key for this class's own name: the
-	other ``___cell_<x>___'' entries are the enclosing function's locals,
-	separate cells that CPython leaves alone.
+	A METHOD-LOCAL class has such a key too (ClassDefAst stores it, holding
+	the class itself, once the metaclass has run; CallAst class >>
+	localClassCellKey), so ``B = dataclass(slots=True)(A)'' in a function
+	gives B's methods B for ``__class__'' and a working zero-argument super(),
+	as at module scope (test_dataclasses' test_remembered_class).  Its
+	name-binding cell, ``___cell_<Name>___'', is left alone: a method's read
+	of the class's NAME goes through it, and in CPython that is the enclosing
+	function's variable, which still holds A."
 
-	KNOWN COST: that key is also what a method's read of the class's NAME goes
-	through (___classCell___: on the same key), so in B's methods ``A'' now
-	answers B, where CPython answers the enclosing function's A.  The two
-	reads share one key here; a cell keyed by the class statement, as a
-	module-scope class's is, is what separates them."
-
-	| holder pairs localKey blk own |
+	| holder pairs |
 	newClass == self ifTrue: [^ self].
 	(newClass @env0:isKindOf: Behavior) ifFalse: [^ self].
 	((self ___respondsTo___: #___dynInstVars___)
@@ -4883,15 +4872,6 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 			and: [self ___grailIsModuleClassCellKey___: key]) ifTrue: [
 				(self ___grailHoldsOwnModuleClassCell___: newClass key: key) ifFalse: [
 					newClass ___classHolderAttrStore___: key put: newClass]]].
-	localKey := ('___cell_' @env0:, self ___pyNameOrEmpty___ @env0:, '___') @env0:asSymbol.
-	blk := [holder @env0:dynamicInstVarAt: localKey]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	((blk @env0:isKindOf: ExecBlock) and: [blk @env0:numArgs == 0]) ifFalse: [^ self].
-	([blk @env0:value] @env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == self
-		ifFalse: [^ self].
-	own := [(newClass @env0:perform: #___dynInstVars___ env: 1) @env0:dynamicInstVarAt: localKey]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	own == nil ifTrue: [newClass ___classHolderAttrStore___: localKey put: [newClass]].
 	^ self
 
 ]
@@ -12187,10 +12167,12 @@ Object >> ___grailIsInternalName___: aName [
 
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailIsModuleClassCellKey___: aSym [
-	"Is aSym a MODULE-SCOPE class's ``__class__'' cell key,
+	"Is aSym a class statement's ``__class__'' cell key,
 	``___cell_<Name>@<module>@<offset>___'' (ClassDefAst >>
-	___moduleClassCellKey___)?  A method-local class's cell is keyed
-	``___cell_<Name>___'', with no ``@'', and holds a block, not the class."
+	___moduleClassCellKey___)?  A module-scope class stores one, and so does a
+	method-local class (CallAst class >> localClassCellKey).  A method-local
+	class's NAME-binding cell is keyed ``___cell_<Name>___'', with no ``@'',
+	and holds a block, not the class."
 
 	| s |
 	s := aSym @env0:asString.

@@ -1196,11 +1196,12 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 				aBuilder classBuildEmitter valueOf: [
 					aBuilder classBuildEmitter var: CallAst ___classBeingCompiledVar___]]
 			ifFalse: [
+				"The class statement's own cell, not the name-binding one
+				(CallAst class >> localClassCellKey)."
 				CallAst addCapturedClassName: CallAst classBeingCompiled.
 				aBuilder
 					send: #'___moduleDunderClassCell___:' to: aBuilder selfNode
-					with: { aBuilder obj: ('___cell_' , CallAst classBeingCompiled asString
-						, '___') asSymbol }
+					with: { aBuilder obj: CallAst ___localDunderClassCellKey___ asSymbol }
 					env: 1].
 		CallAst classCellRebindable ifTrue: [
 			classRead := aBuilder

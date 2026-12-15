@@ -7327,7 +7327,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCapturedNames savedCapturedWriteNames
 	  siblings savedConditionalNames decoratedFuncNames savedDecoratedFuncNames
 	  metaclassKw savedAliasTargets savedNeedsClassCell savedNeedsClassDict savedCellMethodNames
-	  savedCellRebindable moduleCellKey savedModuleCellKey
+	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
 	  clsVar superclass entryDepth callerDecorates bindsModuleHere bindsCellHere callerGuards |
@@ -7580,6 +7580,18 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		ifTrue: [self ___moduleClassCellKey___]
 		ifFalse: [nil].
 	CallAst moduleClassCellKey: moduleCellKey.
+	"A METHOD-LOCAL class -- in a function, in another class's body, or in
+	exec'd source -- stores a ``__class__'' cell keyed by its statement too,
+	which ``__class__'' and zero-argument super() in its methods read instead of
+	the name-binding cell (CallAst class >> localClassCellKey says why).  The
+	condition is the one the readers' method-local branch tests
+	(CallAst class >> ___printClassObjectOn___:cellSelector:)."
+	savedLocalCellKey := CallAst localClassCellKey.
+	localCellKey := (CallAst classDefIsModuleScope == false
+			or: [CallAst moduleClassBeingCompiled isNil])
+		ifTrue: [self ___moduleClassCellKey___]
+		ifFalse: [nil].
+	CallAst localClassCellKey: localCellKey.
 
 	"classBeingCompiled is only used as a non-nil marker here; the
 	actual class doesn't exist until the emitted code runs."
@@ -7969,6 +7981,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst classStaticFunctionNames: savedStaticFuncNames.
 		CallAst classDefIsModuleScope: savedIsModuleScope.
 		CallAst moduleClassCellKey: savedModuleCellKey.
+		CallAst localClassCellKey: savedLocalCellKey.
 		CallAst classVarargsFunctionNames: savedVarargsFuncNames.
 		CallAst classDecoratedFunctionNames: savedDecoratedFuncNames.
 		CallAst classPropertyNames: savedPropertyFuncNames.
@@ -8903,6 +8916,19 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		e statement: [
 			e send: #'___grailStoreClassCell___:' env: 1 to: clsVar
 				with: {[e symbol: moduleCellKey]}]].
+	"...and a METHOD-LOCAL class's, under its own statement key (localCellKey),
+	when its methods read it.  Here a block over the class variable, as its
+	name-binding cell is, so a method run during the body, the metaclass or
+	__init_subclass__ reads the class being built -- and a metaclass that
+	answers something other than a class (test_super's
+	test___class___delayed) leaves a non-class here, which sends ``__class__''
+	on to the injected cell, as before.  Replaced by the class itself once the
+	metaclass has run (beside ___grailBindClassCell___ below), so the
+	decorators, which assign the same variable, never reach it."
+	(localCellKey notNil and: [CallAst classNeedsClassCell == true]) ifTrue: [
+		e statement: [
+			e send: #'___pyAttrStore___:put:' env: 1 to: clsVar
+				with: {[e symbol: localCellKey]. [e block: clsVar]}]].
 	"The record of which annotations ran starts empty with the body, as CPython's
 	__conditional_annotations__ cell does (Python/codegen.c:1566-1569)."
 	self ___keepsExecutionRecord___ ifTrue: [
@@ -10253,7 +10279,18 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		else."
 		e
 			ifTrue: [e paren: [e send: #isBehavior env: 0 to: clsVar]]
-			inline: [e send: #'___grailBindClassCell___' env: 1 to: clsVar]].
+			inline: [e send: #'___grailBindClassCell___' env: 1 to: clsVar].
+		"A METHOD-LOCAL class's statement cell (localCellKey) now holds the
+		class itself, the one the metaclass answered: the decorators below
+		assign the class variable the early block reads, and CPython's
+		``__class__'' is the undecorated class.  The class itself, not a block,
+		is also what Object class >> ___grailRepointClassCell___:to: looks for
+		when dataclasses re-points the cell at a slots class."
+		localCellKey isNil ifFalse: [
+			e
+				ifTrue: [e paren: [e send: #isBehavior env: 0 to: clsVar]]
+				inline: [e send: #'___pyAttrStore___:put:' env: 1 to: clsVar
+					with: {[e symbol: localCellKey]. clsVar}]]].
 	"``__classdict__'' read from a lambda / genexp in the body: the mapping it
 	answered is filled with the finished namespace, so a reference taken during
 	the body sees every binding once the class exists (CPython's is the
