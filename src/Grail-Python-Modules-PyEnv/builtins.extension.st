@@ -8702,6 +8702,11 @@ builtins >> callable: anObject [
 				@env0:whichClassIncludesSelector: #'__call__' environmentId: 1) notNil)
 			and: [(anObject @env0:class @env0:class
 				@env0:whichClassIncludesSelector: #'__call__:' environmentId: 1) notNil])
+				ifTrue: [^ true].
+		"...or stored after the class existed, ``Cls.__call__ = f'', which no
+		accessor pair records (Object >> ___typeDunder___:'s other sources)."
+		((anObject ___typeDunderMayHold___: #'__call__')
+			and: [(anObject ___classAttrDunder___: #'__call__') ~~ nil])
 				ifTrue: [^ true]].
 	"Same problem once more, for the OTHER shapes of Grail's call protocol.
 	functools.partial implements ``value:value:'' rather than ``__call__:'',
