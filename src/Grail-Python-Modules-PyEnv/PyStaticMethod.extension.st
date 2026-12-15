@@ -140,7 +140,7 @@ PyStaticMethod >> __annotate__ [
 	__annotate__ (not __annotations__), so a wrapper built around a
 	@classmethod / @staticmethod only inherits annotations if this answers."
 
-	^ self ___wrappedMeta___: #'__annotate__'
+	^ self ___wrappedMetaKept___: #'__annotate__'
 
 ]
 
@@ -150,7 +150,7 @@ PyStaticMethod >> __annotations__ [
 	callable's annotations must see them through the wrapper, and
 	singledispatchmethod's annotation form infers its dispatch type from them."
 
-	^ self ___wrappedMeta___: #'__annotations__'
+	^ self ___wrappedMetaKept___: #'__annotations__'
 
 ]
 

@@ -254,6 +254,7 @@ AbstractPyInt >> doesNotUnderstand: aSelector args: anArray envId: envId [
 		^ super doesNotUnderstand: aSelector args: anArray envId: envId
 	].
 	[:rec | rec == #'___noRecover___' ifFalse: [^ rec]] value: (self ___pyattrRecover___: aSelector args: anArray).
+	[:rec | rec == #'___noRecover___' ifFalse: [^ rec]] value: (self ___directCallRecoverPast___: self value selector: aSelector args: anArray).
 	unwrapped := anArray collect: [:a |
 		(a isKindOf: AbstractPyInt) ifTrue: [a value] ifFalse: [a]].
 	^ self value perform: aSelector env: 1 withArguments: unwrapped

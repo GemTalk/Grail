@@ -12,16 +12,20 @@ Python to Smalltalk methods and keeps no bytecode to rebind, and its ``ast``
 module is a stub, so neither half exists here.
 
 It does not need to for the common case.  Grail's generated annotate functions
-answer all three formats NATIVELY: FunctionDefAst / ClassDefAst / ModuleAst
+can answer all three formats NATIVELY: FunctionDefAst / ClassDefAst / ModuleAst
 hand each annotation to ``PyAnnotate >> ___annotationValue___:source:format:``
 as a block to evaluate plus its source text, so STRING is the text and
 FORWARDREF evaluates per key, marking the keys that raised NameError.
-call_annotate_function's FIRST step -- call ``annotate(format)`` directly -- is
-therefore the whole story for them, exactly as it is in CPython for an
-annotate function that implements the format itself.  Only a HAND-WRITTEN
-annotate function that raises NotImplementedError would reach the fake-globals
-path; there Grail calls it with VALUE_WITH_FAKE_GLOBALS against its REAL
-globals, then falls back to VALUE, as CPython itself does.
+
+Called as CPython's are, with ``Format.FORWARDREF`` or ``Format.STRING``, they
+refuse with NotImplementedError exactly as CPython's do (test_type_annotations
+checks).  call_annotate_function's FIRST step therefore asks them through
+``grail._annotate_native_format``, which hands back a private stand-in for the
+format that only a generated function accepts, and that is the whole story for
+them.  Only a HAND-WRITTEN annotate function that raises NotImplementedError
+reaches the fake-globals path; there Grail calls it with
+VALUE_WITH_FAKE_GLOBALS against its REAL globals, then falls back to VALUE, as
+CPython itself does.
 
 The _Stringifier half IS ported, at the source level (see the section that
 defines it): ForwardRef.evaluate(format=FORWARDREF) partially evaluates a
@@ -35,6 +39,7 @@ evaluate() still finds a variable bound after the def.
 
 import builtins
 import enum
+import grail as _grail
 import keyword
 import sys
 import types
@@ -1026,8 +1031,12 @@ def call_annotate_function(annotate, format, *, owner=None, _is_evaluate=False):
     """
     if format == Format.VALUE_WITH_FAKE_GLOBALS:
         raise ValueError("The VALUE_WITH_FAKE_GLOBALS format is for internal use only")
+    # GRAIL: a generated annotate function is asked for FORWARDREF and STRING
+    # with the stand-in it answers them for; anything else gets the format.
+    native = _grail._annotate_native_format(annotate, format)
     try:
-        return _convert_markers(annotate(format), owner, _is_evaluate)
+        return _convert_markers(annotate(format if native is None else native),
+                                owner, _is_evaluate)
     except NotImplementedError:
         pass
     # GRAIL: from here CPython re-runs the annotate function's code object

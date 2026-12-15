@@ -64,6 +64,8 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/configdata/` | `Lib/test/configdata/` | Verbatim from 3.14.4: the INI files test_configparser reads |
 | `src/python/stdlib/keyword.py` | `Lib/keyword.py` | Verbatim from 3.14.4 (CPython generates it from the grammar; identical in 3.14.8). Replaces Grail's earlier stub |
 | `src/python/stdlib/test/tokenizedata/` | `Lib/test/tokenizedata/` | Verbatim from 3.14.4: the sources and token streams the tokenizer and source-encoding tests read |
+| `src/python/stdlib/test/encoded_modules/` | `Lib/test/encoded_modules/` | Verbatim from 3.14.4: the ISO-8859-1 and KOI8-R modules test_source_encoding imports |
+| `src/python/stdlib/test/test_module/` | `Lib/test/test_module/` | Verbatim from 3.14.4: the test module and the helper modules it imports |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context

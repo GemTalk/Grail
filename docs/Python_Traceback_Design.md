@@ -3692,6 +3692,11 @@ frames.
 
 ### 9.47 Frame identity is not recoverable from `_gsStack` (2026-08-16, gs40)
 
+> **Superseded in part by §9.57 (2026-12-13).** The finding below still holds —
+> `_gsStack` cannot tell one activation walked twice from separate activations at
+> one place — but frames now HAVE identity by position, with that ambiguity
+> accepted and pinned. §9.57 says what changed and why.
+
 §9.46 left `test_walk_stack` failing on its identity assertion. The count now
 holds (`len(s2) - len(s1) == 1`); what fails is `s2[1:] == s1`. From the real
 failure, the line numbers already agree and only the object identities differ:
@@ -4496,3 +4501,55 @@ filename registry.
 reads no source line for a name in angle brackets, matching CPython, so `<stdin>`
 and `<mcp:eval#12>` frames carry no source line and no caret. An embedder that wants
 the text should pass a name without the brackets, or read Grail's own `tb_line`.
+
+### 9.57 Frame identity, by position (2026-12-13, gs40)
+
+§9.47 costed a cache of one `PyFrame` per stack position and rejected it: the key
+it can be built on — distance from the outer end of the stack, and method —
+cannot tell CASE 1 (one activation walked twice: CPython's one frame) from CASE 2
+(three calls from one place: CPython's three), and answering one object for
+case 2 is "confidently wrong". It chose value equality instead. That left
+`sys._getframe() is sys._getframe()` False, which is the whole of what kept
+test_sys's `test_current_frames` and `test_getframemodulename` failing.
+
+The cache now exists (`BaseException class >> ___canonicalFrameChain___:of:`),
+with case 2's answer accepted as a pinned divergence rather than avoided. Three
+things moved since §9.47:
+
+* **The key is already load-bearing.** §9.53 made `f_locals` live by recording
+  exactly this key on every frame (`___liveProcess___`, `___liveOuterLevel___`,
+  `___liveMethod___`) and re-reading the stack through it. So a frame kept from
+  one call ALREADY reported the locals of a later call at the same position; the
+  ambiguity §9.47 refused to expose as identity was already exposed as state.
+  Identity on the same key adds no new kind of wrongness.
+* **Eviction narrows case 2.** Each walk drops the positions deeper than the
+  stack it found: whatever was there has returned. So two calls share a frame
+  only when the second is made before ANY walk sees the stack shallower —
+  `[g() for _ in range(3)]` with `g` returning its own frame does; a caller that
+  takes its own frame between the calls does not (`frame_identity.py`
+  `a_returned_call_is_not_the_next`).
+* **Weak references remove the cost a strong cache would add.** The table is an
+  `OrderedCollection` of `WeakReference`s in the process's environment, so it
+  keeps no returned frame — and no locals its snapshot holds — alive, and ends
+  with the process (`StackFrameIdentityTestCase testTheTableKeepsNoFrameAlive`,
+  which fails with the frames held strongly).
+
+What it covers: `sys._getframe`, `inspect.currentframe`, `f_back`,
+`sys._current_frames` (the caller's own entry and other threads'), and a
+traceback frame's `f_back`. What it does not: a traceback's own `tb_frame`,
+built when the exception is raised and deliberately left out, because a
+traceback outlives its activation — exactly when a position-named frame could be
+handed to a later call. A reused frame takes every name the new walk wrote and
+keeps what it did not, so a walk of another thread's stack, which cannot align
+levels, does not strip the thread's own frame of its live locals.
+
+Pinned in `StackFrameIdentityTestCase`: case 2 (one frame, not three); a kept
+frame's `f_lineno` shows the most recent walk's line where CPython's is live
+(before, it showed the line the frame was made at — wrong the same way); and
+`tb.tb_frame is sys._getframe()` False.
+
+Cost: none measurable. `sys._getframe` at depth 13 is ~410 us with or without
+the table (one install of each, 5 runs of 2000 calls each), the raise-based walk dominating.
+That figure is far above the 6.33 us the walk's own comment records for a
+10-frame stack; the gap predates this change and is not explained here.
+

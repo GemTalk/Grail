@@ -87,6 +87,14 @@ ClassBodySelfAndDecoratorsTestCase >> ___selfSendsIn___: aModule arm: aString [
 			, real asSortedCollection asArray printString.
 	self assert: ((self ___sendsOf___: #'closure' in: aModule) includes: #'hi')
 		description: aString , ': a closure over the receiver lost the self-send fast path'.
+	"Only with GRAIL_DIRECT_CALLS off does the selector pool tell the two
+	apart.  With it on, ``self.hi()'' on the nested parameter compiles to the
+	direct send ``_self hi'' -- a ``hi'' in the pool, sent to the right object --
+	so the pool cannot see which receiver it goes to.  What #2366 broke is the
+	ANSWER, and nested_self_m checks that against CPython on both arms.  The
+	flag is on by default, so testANestedSelfIsNoReceiverWithDirectCallsOff is
+	what runs this part."
+	importlib ___directCallsEnabled___ ifTrue: [^ self].
 	#(#'by_def' #'by_lambda') do: [:sel |
 		self deny: ((self ___sendsOf___: sel in: aModule) includes: #'hi')
 			description: aString , ': Nested>>' , sel , ' self-sends through a nested self parameter']
@@ -109,10 +117,26 @@ ClassBodySelfAndDecoratorsTestCase >> ___sendsOf___: aSelector in: aModule [
 ClassBodySelfAndDecoratorsTestCase >> tearDown [
 
 	importlib ___irCodegenEnabledInvalidate___.
+	importlib ___directCallsInvalidate___.
 	importlib ___irStatsReset___.
 	(importlib @env1:modules) removeKey: #'cbsad' ifAbsent: [].
 	self ___forgetCanonicalModule___: 'cbsad'.
 	super tearDown
+
+]
+
+{ #category : 'Grail-Tests' }
+ClassBodySelfAndDecoratorsTestCase >> testANestedSelfIsNoReceiverWithDirectCallsOff [
+	"The selector-pool half of ___selfSendsIn___:arm:, which only a flag-off
+	compile can show: GRAIL_DIRECT_CALLS is on by default, and with it on
+	``self.hi()'' on a nested def's own ``self'' is a correct ``hi'' send."
+
+	| mod |
+	importlib ___directCallsForce___: false.
+	mod := self ___load___: importlib ___irCodegenSupported___.
+	self assert: (self ___disagreementsOf___: mod) isEmpty
+		description: 'checks disagreeing with CPython with GRAIL_DIRECT_CALLS off'.
+	self ___selfSendsIn___: mod arm: 'direct calls off'
 
 ]
 

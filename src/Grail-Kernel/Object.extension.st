@@ -1285,6 +1285,38 @@ Object >> ___directCallRecover___: aSelector args: anArray [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray [
+	"GRAIL_DIRECT_CALLS, for an instance of an int, float or str SUBCLASS (rooted
+	at AbstractPyInt / AbstractPyFloat / AbstractPyStr), whose
+	doesNotUnderstand:args:envId: hands an unknown env-1 send to the wrapped
+	value aValue.  That forward is how the builtin's own methods answer, so it
+	stays first for every selector aValue's class implements.  A selector it
+	does NOT implement could only end in a MessageNotUnderstood there -- which
+	Python's ``except'' cannot catch -- so for those this is a Python call that
+	missed, and it is recovered as PythonInstance's hook recovers one: load the
+	attribute and call it (object>>___directCallRecover___:args:).
+
+	Two calls took that path and died with the flag on:
+
+	    MyInt(5).from_bytes(b'\x02', 'big')   a classmethod through an instance
+	    Tagged(5).bit_length(True)            def bit_length(self, flag=False)
+
+	The second is an override whose one-argument entry point was never
+	compiled, because nothing above it answers ``bit_length:''
+	(Behavior>>___grailSuperImplements___:); the loader finds the def.
+
+	Answers #'___noRecover___' when the flag is off or aValue answers the
+	selector, so the caller forwards as it always did."
+
+	((System @env0:__sessionStateAt: 25) @env0:ifNil: [importlib @env0:___directCallsEnabled___]) == true
+		ifFalse: [^ #'___noRecover___'].
+	(aValue @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1) == nil
+		ifFalse: [^ #'___noRecover___'].
+	^ self @env0:___directCallRecover___: aSelector args: anArray
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kwOrNil [
 	"Invoke what ___grailSelfSendOverrideFor___ found, binding self only for a

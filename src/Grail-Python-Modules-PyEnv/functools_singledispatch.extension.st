@@ -66,7 +66,11 @@ functools_singledispatch >> ___annotationSourceStrings___: aFunc [
 	(annotate isKindOf: ExecBlock) ifFalse: [
 		^ [aFunc __annotations__]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
-	^ [annotate @env0:value: { 4 } value: nil]
+	"STRING natively, through the stand-in a generated annotate function
+	 answers it for: called with 4 it refuses, as CPython's does
+	 (PyAnnotate class >> ___annotateFormat___:kw:name:)."
+	^ [annotate @env0:value: { (PyAnnotate ___nativeFormatFor___: annotate format: 4) ifNil: [4] }
+			value: nil]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
 
 ]

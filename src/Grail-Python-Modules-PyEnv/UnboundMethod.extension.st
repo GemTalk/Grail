@@ -1,6 +1,83 @@
 Extension { #name : 'UnboundMethod' }
 
 { #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___builtinDataDescriptorOn___: aClass selector: aSym [
+	"The getset or member descriptor CPython's __dict__ holds under aSym for
+	the built-in type aClass -- ``float.real'', ``complex.imag'',
+	``FileIO.closed'' (___builtinDataDescriptorSpecs___) -- or nil.  Grail
+	implements each as a method, so a read off the class answered a method
+	descriptor, or for FileIO a function: callable, and without the
+	attribute's doc (test_descr test_qualname and test_descrdoc).
+
+	Built once per class and session, so ``float.real is float.real'' and
+	``float.__dict__['real'] is float.real''."
+
+	| spec |
+	(aClass @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	spec := self ___builtinDataDescriptorSpecs___
+		@env0:detect: [:each | (each @env0:at: 2) == aSym
+			and: [(each @env0:at: 1) == aClass @env0:name]]
+		ifNone: [nil].
+	spec == nil ifTrue: [^ nil].
+	aClass ___grailIsPythonClass___ ifTrue: [^ nil].
+	^ (spec @env0:at: 3) == #member
+		ifTrue: [aClass ___grailMemberDescriptor___: aSym @env0:asString doc: (spec @env0:at: 4)]
+		ifFalse: [aClass ___grailGetSetDescriptor___: aSym @env0:asString doc: (spec @env0:at: 4)]
+]
+
+{ #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___builtinDataDescriptorRead___: aClass selector: aSym definedBy: aDefiner [
+	"What a read of aSym off aClass answers when the name is a built-in's
+	computed attribute and no Python class defines it (aDefiner, the class
+	whose method the read found, is not one): the descriptor of the first
+	class in aClass's MRO that has one, as CPython's lookup finds int's
+	``real'' for bool and for a Python subclass of int.  nil otherwise, at
+	the cost of one scan of a short table for any other name."
+
+	| mro |
+	(self ___builtinDataDescriptorSpecs___
+		@env0:anySatisfy: [:each | (each @env0:at: 2) == aSym]) ifFalse: [^ nil].
+	aDefiner ___grailIsPythonClass___ ifTrue: [^ nil].
+	mro := [aClass @env1:___pyAttrLoad___: #'__mro__']
+		@env0:on: AbstractException do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+	mro == nil ifTrue: [^ self ___builtinDataDescriptorOn___: aClass selector: aSym].
+	mro @env0:do: [:each | | descriptor |
+		descriptor := self ___builtinDataDescriptorOn___: each selector: aSym.
+		descriptor == nil ifFalse: [^ descriptor]].
+	^ nil
+]
+
+{ #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
+	"CPython's built-in types whose attributes are computed rather than
+	methods: each entry is (Smalltalk class name, attribute, kind, doc), where
+	kind is #getset (a PyGetSetDef) or #member (a PyMemberDef, a struct
+	field), and doc is CPython 3.14's.  Grail implements each as a unary
+	method, which an instance read performs (___pythonValueAttrs___); a read
+	off the CLASS answers the descriptor (___builtinDataDescriptorOn___:selector:).
+
+	By class NAME, and ___builtinDataDescriptorOn___:selector: refuses a
+	Python class, so a class statement that reuses one of these names does
+	not reach it."
+
+	^ #(
+		#(#Integer #real #getset 'the real part of a complex number')
+		#(#Integer #imag #getset 'the imaginary part of a complex number')
+		#(#Integer #numerator #getset 'the numerator of a rational number in lowest terms')
+		#(#Integer #denominator #getset 'the denominator of a rational number in lowest terms')
+		#(#Float #real #getset 'the real part of a complex number')
+		#(#Float #imag #getset 'the imaginary part of a complex number')
+		#(#complex #real #member 'the real part of a complex number')
+		#(#complex #imag #member 'the imaginary part of a complex number')
+		#(#FileIO #closed #getset 'True if the file is closed')
+		#(#FileIO #closefd #getset 'True if the file descriptor will be closed by close().')
+		#(#FileIO #mode #getset 'String giving the file mode')
+		#(#FileIO #'_blksize' #getset 'Stat st_blksize if available'))
+]
+
+{ #category : 'Grail-Instance Creation' }
 UnboundMethod class >> ___forClassRead___: aClass family: family selector: aSym [
 	"What a read of a method name OFF THE CLASS answers: the interned
 	UnboundMethod (___forClassReadMethod___:family:selector:) -- or, when the
@@ -18,10 +95,18 @@ UnboundMethod class >> ___forClassRead___: aClass family: family selector: aSym 
 	answers itself, and an @enum.property or @DynamicClassAttribute def's
 	DynamicClassAttribute refuses with AttributeError unless it is abstract.
 	Answering the descriptor made ``hasattr(C, 'spam')'' True and handed a
-	class read a property (test_dynamicclassattribute test_abstract_virtual)."
+	class read a property (test_dynamicclassattribute test_abstract_virtual).
 
-	^ (self ___forClassReadMethod___: aClass family: family selector: aSym)
-		___grailPropertyOrSelf___ ___readOffClass___: aClass
+	A built-in's COMPUTED attribute -- ``float.real'', ``FileIO.closed'' -- is
+	no method either: CPython's class holds a getset or member descriptor, and
+	the read answers that (___builtinDataDescriptorRead___:selector:definedBy:)."
+
+	| handle descriptor |
+	handle := self ___forClassReadMethod___: aClass family: family selector: aSym.
+	descriptor := self ___builtinDataDescriptorRead___: aClass selector: aSym
+		definedBy: handle @env0:definingClass.
+	descriptor == nil ifFalse: [^ descriptor].
+	^ handle ___grailPropertyOrSelf___ ___readOffClass___: aClass
 
 ]
 
@@ -419,6 +504,15 @@ UnboundMethod >> ___callReceiverless___: positional kw: kwargs orSignal: obj [
 			kwOk: (kwargs == nil or: [kwargs @env0:isEmpty])
 			from: definingClass.
 		method == nil ifFalse: [
+			"The ORIGINAL when this handle predates a dispatcher or a rebinding,
+			as value:value:'s other paths run it (___grailPinnedMethodFor___:
+			receiver:).  A decorator that captured ``def h()'' and forwards its
+			arguments -- ``f(*a, **k)'' with none -- reaches here; under
+			GRAIL_DIRECT_CALLS the class-body store of its wrapper puts a
+			dispatcher on ``h'', and running THAT against ___noReceiver___ sent
+			the dispatcher's fall-through self-send ``___grailOrig_h'' to the
+			receiver, an Array (no_positional_def's decorated row)."
+			method := self ___grailPinnedMethodFor___: method receiver: obj.
 			(method @env0:selector @env0:asString @env0:endsWith: ':kw:') ifTrue: [
 				^ self
 					___run: [UnboundMethod @env0:___noReceiver___
@@ -866,6 +960,21 @@ UnboundMethod >> ___isReceiverlessFor___: aClass [
 				(names @env0:notNil @env0:and: [names @env0:includes: selector @env0:asSymbol])
 					ifTrue: [^ true]]].
 	^ false
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___lacksAnnotations___ [
+	"A built-in type's method read off the type -- ``object.__init__'',
+	``str.join'' -- is a wrapper or method descriptor, which has neither
+	__annotate__ nor __annotations__ in CPython; only a function does.  The
+	split is the one type() reports (__class__, ___isBuiltinTypeMethod___).
+
+	test_dataclasses test_slots_true_init_false checks that
+	``@dataclass(slots=True, init=False)'' leaves ``F.__init__'' --
+	object.__init__ -- without one."
+
+	^ self @env0:___isBuiltinTypeMethod___
 
 ]
 
@@ -1657,6 +1766,9 @@ UnboundMethod >> __annotate__ [
 	wrapped share the very same object -- and None when nothing is annotated."
 
 	| store perClass cls fn |
+	self ___lacksAnnotations___ ifTrue: [
+		^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
+			@env0:, ''' object has no attribute ''__annotate__'''].
 	cls := self ___metadataClass___.
 	cls == nil ifTrue: [
 		AttributeError ___signal___: 'method has no attribute ''__annotate__'''].
@@ -1697,7 +1809,11 @@ UnboundMethod >> __annotations__ [
 	NamedTuple's __new__ then read the (empty) compiled table instead
 	(test_typing test_get_type_hints_classes)."
 	^ BoundMethod @env0:___annotationsOf___: self
-		ifNotAssigned: [self ___annotationsForClass___: self ___metadataClass___]
+		ifNotAssigned: [
+			self ___lacksAnnotations___ ifTrue: [
+				^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
+					@env0:, ''' object has no attribute ''__annotations__'''].
+			self ___annotationsForClass___: self ___metadataClass___]
 
 ]
 

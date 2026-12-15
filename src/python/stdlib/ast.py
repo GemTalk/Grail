@@ -313,12 +313,6 @@ def parse(source, filename='<unknown>', mode='exec', *,
     # through it here means one place builds the tree rather than two that can
     # drift.
     tree = compile(source, filename, mode, PyCF_ONLY_AST)
-    # mode='eval' parses an expression, and CPython answers an Expression
-    # holding it; Grail's translation answers the Module it parsed into.
-    if (mode == 'eval' and type(tree).__name__ == 'Module'
-            and len(getattr(tree, 'body', ())) == 1
-            and type(tree.body[0]).__name__ == 'Expr'):
-        tree = Expression(body=tree.body[0].value)
     # CPython folds only when asked to optimise -- level 1 or 2, where
     # ``__debug__'' is False.  Grail folded at 0 as well, to True, which went
     # unnoticed while compile() of a parse ignored the tree and ran its source.

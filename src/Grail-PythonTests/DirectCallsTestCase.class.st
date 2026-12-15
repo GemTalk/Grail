@@ -18,8 +18,19 @@ DirectCallsTestCase >> assertAllChecksPassIn: aModule [
 ]
 
 { #category : 'Grail-Private' }
-DirectCallsTestCase >> loadFixtureWithFlag: aBoolean ir: irBoolean as: aName [
-	"tests/python/direct_calls.py, freshly compiled with GRAIL_DIRECT_CALLS
+DirectCallsTestCase >> assertNoDisagreementsIn: aModule [
+	"tests/python/direct_calls_flag_on.py's SUMMARY: how many checks it ran and
+	the names of those whose answer differs from CPython 3.14's."
+
+	self
+		assert: (aModule @env1:___pyAttrLoad___: #SUMMARY) asString
+		equals: '13 checks, 0 disagreeing []'.
+
+]
+
+{ #category : 'Grail-Private' }
+DirectCallsTestCase >> loadFixture: aFileName withFlag: aBoolean ir: irBoolean as: aName [
+	"tests/python/<aFileName>, freshly compiled with GRAIL_DIRECT_CALLS
 	forced to aBoolean (and GRAIL_IR_CODEGEN to irBoolean)."
 
 	(importlib @env1:modules) removeKey: aName asSymbol ifAbsent: [].
@@ -27,8 +38,17 @@ DirectCallsTestCase >> loadFixtureWithFlag: aBoolean ir: irBoolean as: aName [
 	importlib ___directCallsForce___: aBoolean.
 	importlib ___irCodegenForce___: irBoolean.
 	^ importlib
-		loadModuleFromPath: (importlib grailDir , '/tests/python/direct_calls.py')
+		loadModuleFromPath: (importlib grailDir , '/tests/python/' , aFileName)
 		name: aName
+
+]
+
+{ #category : 'Grail-Private' }
+DirectCallsTestCase >> loadFixtureWithFlag: aBoolean ir: irBoolean as: aName [
+	"tests/python/direct_calls.py, freshly compiled with GRAIL_DIRECT_CALLS
+	forced to aBoolean (and GRAIL_IR_CODEGEN to irBoolean)."
+
+	^ self loadFixture: 'direct_calls.py' withFlag: aBoolean ir: irBoolean as: aName
 
 ]
 
@@ -49,7 +69,8 @@ DirectCallsTestCase >> tearDown [
 	importlib ___attrAccessorsInvalidate___.
 	importlib ___directCallsInvalidate___.
 	importlib ___irCodegenEnabledInvalidate___.
-	#('direct_calls_on' 'direct_calls_off' 'direct_calls_ir') do: [:n |
+	#('direct_calls_on' 'direct_calls_off' 'direct_calls_ir'
+	  'direct_calls_flag_on_on' 'direct_calls_flag_on_off' 'direct_calls_flag_on_ir') do: [:n |
 		(importlib @env1:modules) removeKey: n asSymbol ifAbsent: [].
 		self ___forgetCanonicalModule___: n].
 	registrySnapshot ifNotNil: [:snap |
@@ -108,6 +129,40 @@ DirectCallsTestCase >> testFlagChangesTheEmittedShape [
 	self assert: (off includesString: 'value: nil') description: off.
 	self assert: (on includesString: ' foo: (') description: on.
 	self deny: (on includesString: '___pyAttrLoad___: #''foo''') description: on.
+
+]
+
+{ #category : 'Grail-Tests - Semantics' }
+DirectCallsTestCase >> testFlagOnShapesHoldWithDirectCallsOff [
+	"The control for the two below: every check in direct_calls_flag_on.py
+	already held on the load-then-call shape."
+
+	self assertNoDisagreementsIn:
+		(self loadFixture: 'direct_calls_flag_on.py' withFlag: false ir: false as: 'direct_calls_flag_on_off').
+
+]
+
+{ #category : 'Grail-Tests - Semantics' }
+DirectCallsTestCase >> testFlagOnShapesHoldWithDirectCallsOn [
+	"The shapes the flag broke when #1408 was re-measured: an int or str
+	subclass's miss hook, a defaulted classmethod or staticmethod override
+	called with fewer arguments, a protocol dunder assigned in a class body,
+	and a decorator that captured a receiverless def.  Before the fixes the
+	first raised an MNU no ``except'' could catch, so this one errors rather
+	than fails."
+
+	self assertNoDisagreementsIn:
+		(self loadFixture: 'direct_calls_flag_on.py' withFlag: true ir: false as: 'direct_calls_flag_on_on').
+
+]
+
+{ #category : 'Grail-Tests - Semantics' }
+DirectCallsTestCase >> testFlagOnShapesHoldWithDirectCallsOnIR [
+	"The same on the IR backend; skipped where the kernel cannot build IR."
+
+	importlib ___irCodegenSupported___ ifFalse: [^ self].
+	self assertNoDisagreementsIn:
+		(self loadFixture: 'direct_calls_flag_on.py' withFlag: true ir: true as: 'direct_calls_flag_on_ir').
 
 ]
 

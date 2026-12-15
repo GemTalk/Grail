@@ -295,7 +295,7 @@ rev = 2
     value: ([((modB @env1:Point) @env1:___pyAttrLoad___: #'x') = 9]
       on: AbstractException do: [:e | e return: false]).
   check value: 'DECORATOR RE-RAN: rebuilt __init__ uses the EDITED default (x = 9)'
-    value: ([((modB @env1:Point) @env1:___pyCallValue___: { } kw: nil) @env1:x = 9]
+    value: ([(((modB @env1:Point) @env1:___pyCallValue___: { } kw: nil) @env1:___pyAttrLoad___: #x) = 9]
       on: AbstractException do: [:e | e return: false]).
   GsFile removeServerFile: dcPath.
   ] value.

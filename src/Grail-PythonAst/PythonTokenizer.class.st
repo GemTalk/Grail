@@ -880,6 +880,16 @@ PythonTokenizer >> ___invalidCharacter___: aCharacter [
 ]
 
 { #category : 'Grail-tokenizing' }
+PythonTokenizer >> ___isCloser___: aChar of: anOpening [
+	"Whether aChar closes anOpening, { char. position. line } of a bracket."
+
+	^ ((anOpening at: 1) == $( and: [aChar == $)])
+		or: [((anOpening at: 1) == $[ and: [aChar == $]])
+		or: [(anOpening at: 1) == ${ and: [aChar == $}]]]
+
+]
+
+{ #category : 'Grail-tokenizing' }
 PythonTokenizer >> ___lineStartBefore___: aPosition [
 	"Where the indentation that ends at aPosition begins."
 
@@ -1019,6 +1029,56 @@ PythonTokenizer >> ___refuseContinuationLocatedAt___: anIndex [
 	^ PythonParser ___signalLocated___: SyntaxError
 		message: 'unexpected character after line continuation character'
 		in: source at: anIndex endOffset: 0
+
+]
+
+{ #category : 'Grail-tokenizing' }
+PythonTokenizer >> ___signalErrorOfNestedStringIn___: someRanges [
+	"Raise the first error of an f-string or t-string nested in a replacement
+	field, among someRanges -- { first. last } source index of each string
+	literal the scan passed in this literal's fields -- or answer nil when
+	they have none.
+
+	CPython's parser reads a field's tokens in order, and its lexer makes them
+	only as they are asked for, so an error INSIDE a string nested in a field
+	is met before a lexical error after it: ``F'{[F'{:'}]''' is the nested
+	field's ``valid expression required before ':''' at the colon, not the
+	brace's mismatch with the bracket (test_fstring test_missing_expression).
+	This scan pairs a nested string's quotes without reading what is between
+	them, so before it refuses what follows, each such string is parsed on its
+	own, and its error moved onto this source.  Only on the way to an error:
+	a valid literal pays for noting where its nested strings stand, no more.
+
+	The pairing is naive, so under three levels of one quote character a range
+	can straddle two strings, and its parse finds an error of its own.  That
+	reports one SyntaxError in place of another, on source that has one
+	either way."
+
+	someRanges do: [:range | | text quote error |
+		text := source copyFrom: (range at: 1) to: (range at: 2).
+		quote := (1 to: text size)
+			detect: [:i | (text at: i) == $' or: [(text at: i) == $"]]
+			ifNone: [1].
+		((1 to: quote - 1) anySatisfy: [:i | 'fFtT' includesValue: (text at: i)]) ifTrue: [
+			error := [PythonParser basicNew source: text; parseExpression. nil]
+				on: SyntaxError
+				do: [:ex | ex return: ex].
+			error isNil ifFalse: [| line offset endLine endOffset message start end |
+				line := error dynamicInstVarAt: #'lineno'.
+				offset := error dynamicInstVarAt: #'offset'.
+				((line isKindOf: Integer) and: [offset isKindOf: Integer]) ifTrue: [
+					start := (range at: 1) - 1 + (PythonParser ___indexIn___: text line: line offset: offset).
+					endLine := error dynamicInstVarAt: #'end_lineno'.
+					endOffset := error dynamicInstVarAt: #'end_offset'.
+					end := ((endLine isKindOf: Integer) and: [endOffset isKindOf: Integer])
+						ifTrue: [(range at: 1) - 1 + (PythonParser ___indexIn___: text line: endLine offset: endOffset)]
+						ifFalse: [nil].
+					message := error dynamicInstVarAt: #'msg'.
+					(message isKindOf: CharacterCollection) ifFalse: [message := error messageText].
+					^ PythonParser ___signal___: SyntaxError
+						message: message
+						in: source from: start to: ((end notNil and: [end > start]) ifTrue: [end] ifFalse: [nil])]]]].
+	^ nil
 
 ]
 
@@ -1879,7 +1939,8 @@ PythonTokenizer >> tokenizeString [
 	"Tokenize a string literal (handles prefixes, single/double/triple quotes, escapes)."
 
 	| startLine startPos prefix quoteChar triple str isFString isRaw isBytes tokenType char
-	  fields nestQuote nestTriple nestStart nestValueSize fieldStarts isTString frame bodyStart lit specEscape |
+	  fields nestQuote nestTriple nestStart nestValueSize fieldStarts isTString frame bodyStart lit specEscape
+	  nested |
 	startLine := line.
 	startPos := position.
 	prefix := Unicode7 new.
@@ -1935,6 +1996,7 @@ PythonTokenizer >> tokenizeString [
 		ran out (below)."
 		char ifNil: [
 			(isFString and: [fields notEmpty and: [nestQuote isNil]]) ifTrue: [
+				nested isNil ifFalse: [self ___signalErrorOfNestedStringIn___: nested].
 				^ self ___signalUnclosedField___: fields last].
 			(isFString and: [nestQuote notNil]) ifFalse: [
 				^ self ___unterminatedString___: triple from: startPos].
@@ -2049,7 +2111,10 @@ PythonTokenizer >> tokenizeString [
 							(char == $) or: [char == $] or: [char == $}]])
 								ifTrue: [
 									(frame at: 1) notEmpty
-										ifTrue: [self ___closeBracket___: char at: position of: (frame at: 1) removeLast]
+										ifTrue: [
+											(nested notNil and: [(self ___isCloser___: char of: (frame at: 1) last) not])
+												ifTrue: [self ___signalErrorOfNestedStringIn___: nested].
+											self ___closeBracket___: char at: position of: (frame at: 1) removeLast]
 										ifFalse: [
 											"A ``)'' or ``]'' with nothing open in the field is
 											CPython's ``f-string: unmatched ')'''; only ``}'' closes the
@@ -2057,6 +2122,7 @@ PythonTokenizer >> tokenizeString [
 											char == $}
 												ifTrue: [fields removeLast]
 												ifFalse: [
+													nested isNil ifFalse: [self ___signalErrorOfNestedStringIn___: nested].
 													^ PythonParser ___signalLexical___: SyntaxError
 														message: (isTString ifTrue: ['t-string: '] ifFalse: ['f-string: '])
 															, 'unmatched ''' , char asString , ''''
@@ -2083,7 +2149,10 @@ PythonTokenizer >> tokenizeString [
 							(char == nestQuote and: [nestTriple not or: [self ___atTripleQuote___]])
 								ifTrue: [
 									nestTriple ifTrue: [str add: self advance. str add: self advance].
-									nestQuote := nil].
+									nestQuote := nil.
+									"Where it stands, for ___signalErrorOfNestedStringIn___:."
+									(nested ifNil: [nested := OrderedCollection new])
+										add: { nestStart. position }].
 							str add: self advance]]
 		] ifFalse: [
 			triple ifTrue: [

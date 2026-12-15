@@ -3,6 +3,7 @@ gains a field with a default; everything else is as it was, so the rebuild
 reuses every class v1 built at module scope, Pair's included.
 """
 import collections
+import dataclasses
 import typing
 
 Pair = collections.namedtuple('Pair', 'left right extra', defaults=[None])
@@ -23,6 +24,13 @@ def _kind(self):
 
 
 Built = type('Built', (object,), {'kind': _kind})
+
+
+@dataclasses.dataclass(slots=True)
+class SlotsPoint:
+    x: int
+    y: int = 0
+
 
 Dup1 = collections.namedtuple('Dup', 'a')
 Dup2 = collections.namedtuple('Dup', 'b')

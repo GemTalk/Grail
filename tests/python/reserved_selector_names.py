@@ -60,6 +60,34 @@ def isKindOf(x):
     return ('module isKindOf', x)
 
 
+class Called:
+    """Methods named like a reserved selector, CALLED as ``x.name(...)``.
+    Sent directly, ``ifFalse:`` is inlined by the compiler and ``isKindOf:``
+    and ``_isInteger`` are answered by the VM without a lookup."""
+
+    def ifFalse(self, x):
+        return ('ifFalse', x)
+
+    def isKindOf(self, x):
+        return ('isKindOf', x)
+
+    def _isInteger(self):
+        return '_isInteger()'
+
+    def whileFalse(self):
+        return 'whileFalse()'
+
+    def repeat(self):
+        return 'repeat()'
+
+    def timesRepeat(self, n):
+        return ('timesRepeat', n)
+
+    def from_self(self):
+        return (self.whileFalse(), self.repeat(), self._isInteger(),
+                self.isKindOf(1), self.ifFalse(2), self.timesRepeat(3))
+
+
 def a_class_attribute_method_binds():
     m = MaskedLike()
     return m.repeat(2) == ('repeat', 'm', 2) and Sub().repeat() == ('repeat', 's')
@@ -115,6 +143,14 @@ def a_class_in_a_function():
     return (L.repeat, L().isNil()) == ('local', 'local isNil')
 
 
+def reserved_methods_called():
+    m = Called()
+    return (m.from_self(), m.isKindOf(1), m.ifFalse(2), m.timesRepeat(3)) == (
+        ('whileFalse()', 'repeat()', '_isInteger()', ('isKindOf', 1),
+         ('ifFalse', 2), ('timesRepeat', 3)),
+        ('isKindOf', 1), ('ifFalse', 2), ('timesRepeat', 3))
+
+
 def ast_parse_shows_the_source():
     tree = ast.parse('class C:\n    repeat = 1\n    def isNil(self): pass\n'
                      'def whileTrue(): pass\n')
@@ -133,6 +169,7 @@ CHECKS = [
     a_class_attribute_rebinds,
     a_module_def_calls,
     a_class_in_a_function,
+    reserved_methods_called,
     ast_parse_shows_the_source,
 ]
 

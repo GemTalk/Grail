@@ -7,6 +7,7 @@ The test loads this, rewrites the file to v2.py and loads it again: a rebuild of
 the same module, which must hand back the same class objects.
 """
 import collections
+import dataclasses
 import typing
 
 Pair = collections.namedtuple('Pair', 'left right')
@@ -27,6 +28,16 @@ def _kind(self):
 
 
 Built = type('Built', (object,), {'kind': _kind})
+
+
+# dataclass(slots=True) replaces the class statement's class with one type()
+# builds.  The registry records the replacement, so a rebuild must not reuse
+# it as the class the statement's body compiles onto.
+@dataclasses.dataclass(slots=True)
+class SlotsPoint:
+    x: int
+    y: int = 0
+
 
 # Two namedtuples with ONE name: two classes, as in CPython.  Only the first
 # keeps its identity across a rebuild; the second is new every time.

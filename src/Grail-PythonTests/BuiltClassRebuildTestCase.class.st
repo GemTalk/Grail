@@ -169,6 +169,24 @@ BuiltClassRebuildTestCase >> testASecondClassOfTheSameNameIsNew [
 ]
 
 { #category : 'Grail-Tests' }
+BuiltClassRebuildTestCase >> testASlotsDataclassKeepsItsClass [
+	"``@dataclass(slots=True) class SlotsPoint'': the statement's name is bound to
+	the class the decorator's type() call builds, and the registry records that
+	one under the statement's key.  The rebuild used to reuse it as the
+	statement's own class, so the decorator ran on its own output: the new
+	class's __init__ was a forwarder calling itself, and constructing an
+	instance recursed until the stack ran out.  It is now the decorator's
+	type() call that reuses it, so it keeps its identity and constructs."
+
+	| point |
+	point := after @env1:___pyAttrLoad___: #SlotsPoint.
+	self assert: (before @env1:___pyAttrLoad___: #SlotsPoint) == point.
+	self assert: (self repr: (point @env1:___pyCallValue___: #(1) kw: nil))
+		equals: 'SlotsPoint(x=1, y=0)'
+
+]
+
+{ #category : 'Grail-Tests' }
 BuiltClassRebuildTestCase >> testATypeCallKeepsItsClass [
 	"``Built = type('Built', (object,), {...})'' at module scope."
 
