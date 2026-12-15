@@ -133,7 +133,8 @@ Object class >> ___classBodyValueAt___: aSym [
 	and any zero-arg classmethod with a side effect had it happen at import.
 	The two kinds are told apart by METHOD CATEGORY, which is how
 	ClassDefAst already marks them: data accessors are 'Grail-Class Attrs',
-	defs are 'Grail-Class Methods' (or their forwarder/alias satellites).
+	defs are 'Grail-Class Methods' (or their forwarder/alias satellites), and
+	the merge copies only defs to a class side, as 'Grail-MI-Inherited'.
 	A def is not a class-body VALUE, and nothing a def compiles to
 	implements __set_name__, so nil is the faithful answer."
 
@@ -146,7 +147,8 @@ Object class >> ___classBodyValueAt___: aSym [
 	((cat @env0:= #'Grail-Class Methods')
 		or: [(cat @env0:= #'Grail-Fixed Arity Forwarders')
 			or: [(cat @env0:= #'Grail-Method Aliases')
-			or: [cat @env0:= #'Grail-Class Side Forwarders']]]) ifTrue: [^ nil].
+			or: [(cat @env0:= #'Grail-Class Side Forwarders')
+			or: [cat @env0:= #'Grail-MI-Inherited']]]]) ifTrue: [^ nil].
 	^ [self @env0:perform: aSym env: 1]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]
@@ -8731,7 +8733,8 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	Windows), so it could not be imported."
 	((self ___mayDispatchToSetter___: getterSym)
 		and: [(self ___respondsTo___: setterSym)
-		and: [self ___respondsTo___: getterSym]])
+		and: [(self ___respondsTo___: getterSym)
+		and: [(self ___grailIsCallForwarder___: getterSym or: setterSym in: self @env0:class) not]]])
 			ifTrue: [
 				object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: v.
 				^ v].
@@ -9404,7 +9407,8 @@ Object >> ___classDict___ [
 				and: [(allowed @env0:isNil or: [allowed @env0:includes: nm])
 				and: [(metaCls ___grailMetaclassOwnedCategory___: sel) @env0:not]]]) ifTrue: [
 				setter := (nm @env0:, ':') @env0:asSymbol.
-				(cmd @env0:includesKey: setter)
+				((cmd @env0:includesKey: setter)
+					and: [(self ___grailIsCallForwarder___: sel or: setter in: metaCls) not])
 					ifTrue: [
 						"``(d includesKey:) not'' is load-bearing now that the
 						holder is read FIRST: a per-class dynamic value must keep
@@ -11254,8 +11258,15 @@ Object >> ___grailClassLacksSynthesizedDunder___: aSym [
 
 { #category : 'Grail-Class Attr Overlay' }
 Object >> ___grailCompileForwarder___: aSource asSessionMethod: isSession [
-	isSession ifTrue: [^ self ___compileSessionMethod: aSource category: 'Grail-Protocol Forwarders'].
-	^ self ___compileMethod: aSource category: 'Grail-Protocol Forwarders'
+	"Marked <grailCallForwarder>, after the header line: see
+	___grailIsCallForwarder___:or:in:."
+
+	| headerEnd source |
+	headerEnd := aSource @env0:indexOf: Character @env0:lf.
+	source := ((aSource @env0:copyFrom: 1 to: headerEnd) @env0:, '	<grailCallForwarder>')
+		@env0:, (aSource @env0:copyFrom: headerEnd to: aSource @env0:size).
+	isSession ifTrue: [^ self ___compileSessionMethod: source category: 'Grail-Protocol Forwarders'].
+	^ self ___compileMethod: source category: 'Grail-Protocol Forwarders'
 
 ]
 
@@ -11308,9 +11319,7 @@ Object >> ___grailCompileHookForwardersFor___: nm value: aValue asSessionMethods
 	dict.__setitem__'' -- binds like a function but has no __code__ to read an
 	arity from, so nothing was compiled and the operator never found it
 	(test_descr's test_mixing_slot_wrappers).  Its arity is the protocol's;
-	ONE form, the protocol's own: a forwarder with several arities on a
-	built-in subclass makes ``x.__neg__()'' read the zero-argument form as a
-	value and call its result, as it already does for a def with defaults."
+	ONE form, the protocol's own."
 	(aValue @env0:isKindOf: UnboundMethod) ifTrue: [
 		[aValue @env1:___pyAttrLoad___: #'__code__']
 			@env0:on: AbstractException do: [:e |
@@ -11585,6 +11594,21 @@ Object >> ___grailEndClassBuild___ [
 	set == nil ifTrue: [^ self].
 	set @env0:remove: self ifAbsent: [nil].
 	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailForwardsCall___: aSelector in: aBehavior [
+	"Is the method aBehavior answers aSelector with one Grail generated to
+	forward a call to a function (___grailIsCallForwarder___:or:in:)?"
+
+	| owner method |
+	owner := aBehavior @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	owner == nil ifTrue: [^ false].
+	method := owner @env0:compiledMethodAt: aSelector environmentId: 1 otherwise: nil.
+	method == nil ifTrue: [^ false].
+	^ method @env0:pragmas @env0:anySatisfy: [:pragma |
+		pragma @env0:keyword == #grailCallForwarder]
 
 ]
 
@@ -12103,6 +12127,32 @@ Object >> ___grailIsAttrLoadHookClass___: aClass [
 	aClass == object ifTrue: [^ false].
 	^ (aClass @env0:whichClassIncludesSelector: #'__getattribute__:'
 		environmentId: 1) == aClass
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailIsCallForwarder___: getterSym or: setterSym in: aBehavior [
+	"Are ``m'' and ``m:'', as aBehavior finds them, two ARGUMENT COUNTS of one
+	function rather than a property's getter and setter?
+
+	Grail spells a call's argument count in its selector, so a function whose
+	arguments are all optional can be reached through both: ``def md(self,
+	a=5)'' answers ``md'' and ``md:''.  Every test for a property asks for that
+	same pair.  Taken for one, reading ``obj.md'' RAN md and answered its
+	result, and ``obj.md = v'' ran ``md(v)'' and dropped v.
+
+	Either half decides.  ``m'' alone is a forwarder when ``def m(self, *,
+	k=1)'' overrides a property, whose setter the chain still answers; ``m:''
+	alone, when ``def m(self, a, b=2)'' overrides an ``m'' of no arguments.
+
+	Such a forwarder carries the pragma <grailCallForwarder>, which Grail adds to
+	every one it generates.  A pragma and not a method category, because it is
+	part of the SOURCE: the copy a multiple-inheritance merge makes keeps it,
+	where its category becomes 'Grail-MI-Inherited', and a session method has no
+	category to read."
+
+	^ (self ___grailForwardsCall___: setterSym in: aBehavior)
+		or: [self ___grailForwardsCall___: getterSym in: aBehavior]
 
 ]
 
@@ -12684,7 +12734,7 @@ Object >> ___grailMetaclassPropertyOwner___: aSym [
 	pair ClassDefAst compiles for @property (a read-only one's setter refuses)
 	-- or nil.  Nil fast for a class with no metaclass, which is nearly all."
 
-	| meta owner |
+	| meta owner setter |
 	(self @env0:isKindOf: Behavior) ifFalse: [^ nil].
 	meta := self ___grailMetaclass___.
 	(meta @env0:notNil and: [meta @env0:isKindOf: Behavior]) ifFalse: [^ nil].
@@ -12692,9 +12742,10 @@ Object >> ___grailMetaclassPropertyOwner___: aSym [
 	owner @env0:isNil ifTrue: [^ nil].
 	(owner @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
 		ifFalse: [^ nil].
-	(owner @env0:includesSelector: (aSym @env0:asString @env0:, ':') @env0:asSymbol
-			environmentId: 1)
+	setter := (aSym @env0:asString @env0:, ':') @env0:asSymbol.
+	(owner @env0:includesSelector: setter environmentId: 1)
 		ifFalse: [^ nil].
+	(self ___grailIsCallForwarder___: aSym or: setter in: meta) ifTrue: [^ nil].
 	^ owner
 
 ]
@@ -14702,11 +14753,11 @@ Object >> ___instanceDataDescriptorFor___: aName [
 	aSym := aName @env0:asString @env0:asSymbol.
 	raw := self ___classAttrOverlayLookup___: self @env0:class name: aSym.
 	(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw].
-	(self @env0:class @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1) ~~ nil
-		ifTrue: [
-			raw := [self @env0:class @env0:perform: aSym env: 1]
-				@env0:on: AbstractException do: [:e | nil].
-			(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw]].
+	"Its VALUE only: the metaclass holds @classmethods under the same spelling,
+	and performing one RAN it -- ``c.make = 1'' called a ``make'' that takes no
+	arguments before storing 1."
+	raw := self @env0:class ___classBodyValueAt___: aSym.
+	(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw].
 	walker := self @env0:class.
 	[walker == nil] @env0:whileFalse: [
 		(walker ___respondsTo___: #___dynInstVars___) ifTrue: [
@@ -17256,7 +17307,8 @@ Object >> ___pyAttrLoad___: aSym [
 				and: [owner notNil
 				and: [owner @env0:== (self @env0:class @env0:whichClassIncludesSelector: sym1 environmentId: 1)
 				and: [(self ___respondsTo___: sym1)
-				and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]]]])
+				and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: self @env0:class) not
+				and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]]]]])
 			ifTrue: [
 				^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)
 		].
@@ -17512,15 +17564,9 @@ Object >> ___pyAttrLoad___: aSym [
 	receiver's own ``methodDictForEnv:'' dict misses inherited
 	pairs and wraps the unary as a BoundMethod instead of treating
 	it as a property read."
-	"A FIXED-ARITY FORWARDER is not a setter.  ``m:'' generated by ClassDefAst
-	as an arity-1 entry point into a varargs body (§9.36) is shape-identical to
-	a synthesized property setter, so without this the pair test fires on an
-	ordinary method and PERFORMS the unary getter -- answering its RESULT where
-	Python answers a bound method.  Measured, not reasoned: it broke ``import
-	werkzeug.local'' through re/_parser's ``State.opengroup(self, name=None)'',
-	whose result is a group id that the call site then tried to call.  The
-	forwarders carry their own method category precisely so they can be told
-	apart here, and the probe runs only when both spellings exist."
+	"A CALL FORWARDER is not a setter, nor a getter: ``m'' and ``m:'' are then
+	two argument counts of one function (___grailIsCallForwarder___:or:in:).
+	Asked only when both spellings exist."
 	"AN ARITY-WIDENING OVERRIDE IS NOT A SETTER EITHER.  ``def f(self, x)'' in a
 	subclass of a class defining ``def f(self)'' compiles to ``f:'' over an
 	inherited ``f'' -- the same two spellings a property pair has, so the pair
@@ -17534,15 +17580,7 @@ Object >> ___pyAttrLoad___: aSym [
 		and: [(self ___respondsTo___: sym1)
 			and: [(self ___respondsTo___: aSym)
 				and: [(self ___unaryGetterShadowedBySetter___: aSym setter: sym1) not
-					and: [ | ___setterOwner |
-						___setterOwner := self @env0:class
-							@env0:whichClassIncludesSelector: sym1 environmentId: 1.
-						___setterOwner == nil
-							or: [| ___setterCat |
-								___setterCat := (___setterOwner @env0:categoryOfSelector: sym1
-									environmentId: 1) @env0:asString.
-								___setterCat @env0:~= 'Grail-Fixed Arity Forwarders'
-									and: [___setterCat @env0:~= 'Grail-Class Side Forwarders']]]]]])
+					and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: self @env0:class) not]]]])
 		ifTrue: [
 			| instVal metaclass derived |
 			"A DATA DESCRIPTOR stored on a class at least as derived as the
@@ -17628,7 +17666,8 @@ Object >> ___pyAttrLoad___: aSym [
 		owner := metaclass @env0:whichClassIncludesSelector: aSym environmentId: 1.
 		(owner notNil
 			and: [owner @env0:== (metaclass @env0:whichClassIncludesSelector: sym1 environmentId: 1)
-			and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]) ifTrue: [
+			and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: metaclass) not
+			and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]) ifTrue: [
 			"Same descriptor treatment as the overlay path just above: a callable
 			class attribute (function/UnboundMethod/lambda) read through an
 			instance binds self via a MethodBinding, so a class-body ``m =
@@ -18346,7 +18385,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		___dynInstVars___ so object>>__eq__ can find it."
 		((self ___mayDispatchToSetter___: getterSym)
 			and: [(self ___respondsTo___: setterSym)
-			and: [self ___respondsTo___: getterSym]])
+			and: [(self ___respondsTo___: getterSym)
+			and: [(self ___grailIsCallForwarder___: getterSym or: setterSym in: self @env0:class) not]]])
 			ifTrue: [^ object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: aValue].
 		"Python user class — store in the per-class ___dynInstVars___ dict."
 		(self ___respondsTo___: #___dynInstVars___)
@@ -18839,7 +18879,8 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 	(1) The @property DECORATOR compiles a paired unary getter + 1-arg setter as
 	    INSTANCE methods.  Their presence together is the property marker -- the
 	    SAME test the read path uses (a plain 1-arg method has no unary partner,
-	    AttributeStoreTestCase) -- so dispatch the store to the setter, which
+	    AttributeStoreTestCase; a def with both argument counts is no property,
+	    ___grailIsCallForwarder___:or:in:) -- so dispatch the store to the setter, which
 	    writes the backing or raises for a read-only property.  The receiver is
 	    an instance of a Python class: a PythonInstance, or a module whose class
 	    is a Python subclass of ModuleType (test_descr test_dir's shape, whose
@@ -18859,7 +18900,8 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 			or: [(self @env0:isKindOf: module)
 				and: [self @env0:class ___grailIsPythonClass___]])
 		and: [(self ___respondsTo___: getterSym)
-			and: [self ___respondsTo___: setterSym]])
+			and: [(self ___respondsTo___: setterSym)
+			and: [(self ___grailIsCallForwarder___: getterSym or: setterSym in: self @env0:class) not]]])
 		ifTrue: [
 			"A DATA DESCRIPTOR STORED NEARER THE RECEIVER than the class that
 			compiled the pair is what CPython's MRO meets first, so it takes the
@@ -21848,7 +21890,8 @@ Object >> __setattr__: name _: value [
 			and: [self ___classAttrOverlayApplies___: self]]) @env0:not
 		and: [(self ___mayDispatchToSetter___: sym)
 		and: [(self ___respondsTo___: sym)
-		and: [self ___respondsTo___: setterSym]]])
+		and: [(self ___respondsTo___: setterSym)
+		and: [(self ___grailIsCallForwarder___: sym or: setterSym in: self @env0:class) not]]]])
 		ifTrue: [
 			"On an INSTANCE, a data descriptor stored on a class nearer than the
 			pair's owner -- or on that class, over its methods -- is what

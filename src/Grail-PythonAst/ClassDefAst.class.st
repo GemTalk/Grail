@@ -7854,12 +7854,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						silently finds the BASE.  See §9.35.
 
 						Kept in a SEPARATE collection because these compile into
-						their own method category: an arity-1 forwarder ``m:''
-						is shape-identical to the synthesized property SETTER
-						that pairs with a unary getter ``m'', and
-						___pyAttrLoad___ reads such a pair as a property and
-						PERFORMS the getter.  The category is what tells them
-						apart.  See §9.36."
+						their own method category, only where the superclass
+						implements the selector.  See §9.36."
 						def needsFixedArityForwarders ifTrue: [
 							def fixedArityForwarderArities do: [:n |
 								fixedArityForwarderSources
@@ -8428,11 +8424,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	gate is a RUNTIME test because the base class is a runtime object that
 	codegen cannot see.
 
-	Their own category as well, because an arity-1 forwarder ``m:'' is
-	shape-identical to the synthesized property SETTER that pairs with a unary
-	getter ``m'', and ___pyAttrLoad___ reads such a pair as a property --
-	performing the getter and answering its RESULT where Python answers a bound
-	method.  The category is what distinguishes them there."
+	Their own category as well, for readers that want the def and not its
+	trampolines (UnboundMethod >> _isFixedArityForwarder:on:).  That ``m:'' is
+	no property SETTER is what the pragma in their source says: object >>
+	___grailIsCallForwarder___:or:in:."
 	fixedArityForwarderSources do: [:assoc |
 		e openIfTrue: [e paren: [
 			e send: #'___grailSuperImplements___:' env: nil to: clsVar

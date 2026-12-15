@@ -358,8 +358,7 @@ UnboundMethod >> _isFixedArityForwarder: aSelector on: aClass [
 	"True when aClass's aSelector is one of the fixed-arity trampolines
 	ClassDefAst generates for a varargs def, rather than a method somebody
 	wrote.  Told apart by CATEGORY, which is how the rest of Grail tells
-	generated companions from real methods -- ___pyAttrLoad___ uses the same
-	trick to keep an arity-0 forwarder from reading as a property getter."
+	generated companions from real methods."
 
 	^ [(aClass categoryOfSelector: aSelector environmentId: 1) asString
 		= 'Grail-Fixed Arity Forwarders']

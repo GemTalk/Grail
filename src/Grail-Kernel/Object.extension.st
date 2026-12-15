@@ -414,6 +414,12 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 				i @env0:> 1 ifTrue: [ws nextPut: $ ].
 				ws nextPutAll: (keywords @env0:at: i); nextPutAll: ': ';
 					nextPutAll: (argNames @env0:at: i)]].
+	"Standing in for a CALL FORWARDER it is marked as one: ``m'' and ``m:'' are
+	two argument counts of one function, and as two plain methods they read as
+	a property's getter and setter (___grailIsCallForwarder___:or:in:)."
+	(self @env1:___grailForwardsCall___: aSelector in: definingClass) ifTrue: [
+		ws nextPutAll: '
+	<grailCallForwarder>'].
 	"THE FAST PATH, for a NATIVE module (NativeModule): it has exactly one
 	instance, and Python cannot store on its class (``type(builtins)'' is
 	``module''), so an override there is the instance attribute and nothing
