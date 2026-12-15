@@ -740,6 +740,15 @@ TryAst >> ___exceptStarClauseSpanLiteralFor___: aHandler [
 
 ]
 
+{ #category : 'Grail-compile warnings' }
+TryAst >> ___finallyContextFor___: anInstVarName in: aContext [
+	"The finally block is the context PEP 765 warns in; the body, the
+	handlers and the else clause stay in the one the statement is in."
+
+	^ anInstVarName == #'finalbody' ifTrue: [#finally] ifFalse: [aContext]
+
+]
+
 { #category : 'Grail-code generation' }
 TryAst >> ___indentOf___: aLine [
 	"Leading whitespace of aLine, in characters."

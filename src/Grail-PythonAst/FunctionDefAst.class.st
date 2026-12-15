@@ -2941,6 +2941,15 @@ FunctionDefAst >> ___enclosingFunctionBinds___: aSymbol [
 
 ]
 
+{ #category : 'Grail-compile warnings' }
+FunctionDefAst >> ___finallyContextFor___: anInstVarName in: aContext [
+	"A function body is a context of its own: a ``return'' in it leaves the
+	function, whatever finally block the definition sits in."
+
+	^ anInstVarName == #'body' ifTrue: [#function] ifFalse: [aContext]
+
+]
+
 { #category : 'Grail-scoping' }
 FunctionDefAst >> ___functionBodyHolds___: aNode [
 	"See AbstractNode >> ___functionBodyHolds___:.  A def's scope is its

@@ -33,6 +33,16 @@ ContinueAst >> ___emitIRStatementOn___: aBuilder [
 
 ]
 
+{ #category : 'Grail-compile warnings' }
+ContinueAst >> ___finallyExitsDo___: aBlock in: aContext [
+	"PEP 765: a ``continue'' that would leave a finally block warns, as CPython's
+	before_loop_exit decides it (AbstractNode >> ___finallyExitsDo___:in:)."
+
+	aContext == #finally ifTrue: [
+		aBlock value: '''continue'' in a ''finally'' block' value: self]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ContinueAst >> ___irEligibleStatementLocals___: localNames [
 	"Always emittable where it parses -- see BreakAst."

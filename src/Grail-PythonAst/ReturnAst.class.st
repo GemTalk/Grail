@@ -63,6 +63,16 @@ ReturnAst >> ___emitIRStatementOn___: aBuilder [
 
 ]
 
+{ #category : 'Grail-compile warnings' }
+ReturnAst >> ___finallyExitsDo___: aBlock in: aContext [
+	"PEP 765: a ``return'' that would leave a finally block warns, as CPython's
+	before_return decides it (AbstractNode >> ___finallyExitsDo___:in:)."
+
+	aContext == #finally ifTrue: [
+		aBlock value: '''return'' in a ''finally'' block' value: self]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ReturnAst >> ___irEligibleStatementLocals___: localNames [
 	^ value isNil or: [value ___irEligibleValueLocals___: localNames]
