@@ -169,7 +169,7 @@ functools_singledispatchmethod >> ___pyCallValue___: positional kw: kwargs [
 		TypeError ___signal___: (self ___dispatchName___)
 			@env0:, ' requires at least 1 positional argument'].
 	impl := (self @env0:dynamicInstVarAt: #dispatcher)
-		dispatch: (positional @env0:at: at) @env0:class.
+		___dispatchFor___: (positional @env0:at: at).
 	"A registered implementation that is itself a @classmethod / @staticmethod
 	arrives as the bare descriptor: ``@A.t.register(int)'' over ``@classmethod
 	def _(cls, arg)'' registers a PyClassMethod, which no class owns because the

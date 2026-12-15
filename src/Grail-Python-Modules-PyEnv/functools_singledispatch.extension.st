@@ -211,6 +211,29 @@ functools_singledispatch >> ___clearDispatchCache___ [
 ]
 
 { #category : 'Grail-Single Dispatch' }
+functools_singledispatch >> ___dispatchFor___: anObject [
+	"The implementation for a call whose dispatch argument is anObject --
+	CPython's ``dispatch(args[0].__class__)''.  singledispatchmethod asks this
+	too.
+
+	The argument's PYTHON class, not ``anObject class''.  They differ for every
+	callable: one Smalltalk class backs several CPython types (BoundMethod is
+	``function'', ``method'' and ``builtin_function_or_method''), so an
+	implementation registered for types.FunctionType was never found and the
+	default ran.  They differ too for a class with a metaclass, and for an
+	object that reports another __class__ (a weakref proxy, Mock(spec=C)).
+
+	A C extension's object reports its C type, which is a proxy and not a class
+	a registry can hold, so it keeps dispatching on its Smalltalk class."
+
+	| cls |
+	cls := anObject ___pyAttrLoad___: #'__class__'.
+	(cls isKindOf: Behavior) ifFalse: [cls := anObject @env0:class].
+	^ self dispatch: cls
+
+]
+
+{ #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> ___dispatchName___ [
 	"The wrapped function's name for error messages, falling back to a
 	generic label if update_wrapper never ran (a wrapper built directly via
@@ -555,7 +578,7 @@ functools_singledispatch >> registry [
 
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> value: positional value: keywords [
-	"Calling the generic function: dispatch on type(args[0])."
+	"Calling the generic function: dispatch on args[0].__class__."
 
 	| impl |
 	positional @env0:isEmpty ifTrue: [
@@ -566,7 +589,7 @@ functools_singledispatch >> value: positional value: keywords [
 		``__name__'', which is not a method on this class."
 		TypeError ___signal___: (self ___dispatchName___)
 			@env0:, ' requires at least 1 positional argument'].
-	impl := self dispatch: (positional @env0:at: 1) @env0:class.
+	impl := self ___dispatchFor___: (positional @env0:at: 1).
 	^ impl value: positional value: keywords
 
 ]
