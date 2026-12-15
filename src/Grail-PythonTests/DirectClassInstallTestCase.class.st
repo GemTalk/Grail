@@ -276,6 +276,46 @@ DirectClassInstallTestCase >> testAFlagOffSessionInstallsThroughIR [
 ]
 
 { #category : 'Grail-Tests' }
+DirectClassInstallTestCase >> testAnIdOfASessionOnlyModuleIsRebuilt [
+	"A module that is neither canonical nor in sys.modules, only this session's
+	own singleton of its class, is still found by a rebuild by id
+	(importlib ___irModuleNamed___:).  That is the module ``module class >>
+	instance'' mints when committed code reaches a dependency's global with no
+	import of it in the session: its body's direct statements found no
+	deferred registration and were refused ``no-module'' (itertools' chain,
+	under AnIdIsUniqueAmongLiveObjectsTestCase in run_tests.sh).  Matched first
+	by the instance's __name__, then, as a minted instance has none, by its
+	class's name."
+
+	| mod plain id check installs |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	mod := self ___load___: 'direct_class_install_ir' ir: true.
+	plain := self ___class___: 'Plain' of: mod.
+	id := (self ___idsOf___: plain) at: 'hello:'.
+	importlib ___irBuilderCacheReset___.
+	self assert: (importlib ___irBuilderForId___: id) notNil.
+	check := ((importlib ___irRebuiltClasses___ values
+		detect: [:built | built includesKey: id asString]) at: id asString) at: 2.
+	(importlib @env1:modules) removeKey: #'direct_class_install_ir' ifAbsent: [].
+	self ___forgetCanonicalModule___: 'direct_class_install_ir'.
+	self assert: ((module ___sessionInstances___) at: mod class otherwise: nil) == mod.
+	#(true false) do: [:named |
+		named ifFalse: [mod removeKey: #'__name__' ifAbsent: []].
+		importlib ___irBuilderCacheReset___.
+		plain removeSelector: #'hello:' environmentId: 1.
+		importlib ___irStatsReset___.
+		importlib ___irInstallDef: id asSymbol on: plain check: check category: 'Grail-Class Methods'.
+		installs := importlib ___irStats___ at: #installs.
+		self assert: (installs at: 'rebuilt' otherwise: 0) equals: 1
+			description: installs printString.
+		self assert: (importlib ___irDefIdOf___: (plain compiledMethodAt: #'hello:' environmentId: 1))
+			equals: id asString.
+		self assert: (self eval: 'P().hello(7)' with: { #P -> plain }) printString
+			equals: (self eval: '(''hello'', 7)') printString]
+
+]
+
+{ #category : 'Grail-Tests' }
 DirectClassInstallTestCase >> testAnIdThatCannotBeRebuiltRaises [
 	"D4.  An id no build can serve raises ImportError naming the method, the
 	module and why, counted as a refusal: a wrong check (the def at the id's

@@ -6042,7 +6042,8 @@ importlib class >> ___irBuilderForId___: anId check: aCheckOrNil ifRefused: aBlo
 
 	The steps are ___irRebuildBuilderFor___:'s, from the id alone:
 
-	  * the module (canonical, else sys.modules) and its file: refused as
+	  * the module (canonical, else sys.modules, else this session's own
+	    singleton of it: ___irModuleNamed___:) and its file: refused as
 	    ``no-module'', ``no-file'' or ``file-gone'';
 	  * a TRACKED module's source must hash to the recorded one
 	    (``hash-mismatch''); an UNTRACKED module's cannot be judged, so the
@@ -6070,8 +6071,7 @@ importlib class >> ___irBuilderForId___: anId check: aCheckOrNil ifRefused: aBlo
 			ifTrue: ['doit'] ifFalse: ['bad-id'])].
 	modName := parts at: 1.
 	^ [
-		inst := self ___canonicalModules___ at: modName otherwise: nil.
-		inst isNil ifTrue: [inst := (self @env1:modules) at: modName ifAbsent: [nil]].
+		inst := self ___irModuleNamed___: modName.
 		inst isNil ifTrue: [^ aBlock value: 'no-module'].
 		path := self ___irPathOfModule___: inst named: modName.
 		path isNil ifTrue: [^ aBlock value: 'no-file'].
@@ -6879,8 +6879,7 @@ importlib class >> ___irDefEntryForId___: anId check: aCheckOrNil [
 	parts size = 5 ifFalse: [^ nil].
 	modName := parts at: 1.
 	^ [
-		inst := self ___canonicalModules___ at: modName otherwise: nil.
-		inst isNil ifTrue: [inst := (self @env1:modules) at: modName ifAbsent: [nil]].
+		inst := self ___irModuleNamed___: modName.
 		inst isNil ifTrue: [^ nil].
 		path := self ___irPathOfModule___: inst named: modName.
 		path isNil ifTrue: [^ nil].
@@ -7206,8 +7205,7 @@ importlib class >> ___irIdCacheKeyFor___: anId [
 	parts := anId asString subStrings: '|'.
 	parts size = 5 ifFalse: [^ nil].
 	^ [
-		inst := self ___canonicalModules___ at: (parts at: 1) otherwise: nil.
-		inst isNil ifTrue: [inst := (self @env1:modules) at: (parts at: 1) ifAbsent: [nil]].
+		inst := self ___irModuleNamed___: (parts at: 1).
 		inst isNil ifTrue: [^ nil].
 		path := self ___irPathOfModule___: inst named: (parts at: 1).
 		path isNil ifTrue: [nil] ifFalse: [anId asString , '|' , path]]
@@ -7384,6 +7382,53 @@ importlib class >> ___irMethodFor___: aMethod on: aClass as: aSelector [
 ]
 
 { #category : 'Grail-IR Regeneration' }
+importlib class >> ___irModuleNamed___: aModuleName [
+	"The module instance a rebuild from a def id reads aModuleName's source
+	through, or nil: the canonical one, else sys.modules', else this session's
+	own singleton of it (module ___sessionInstances___).
+
+	THE LAST IS NOT IN EITHER OF THE OTHERS.  Committed code that reaches a
+	dependency module's global with no import of it in this session goes
+	through ``module class >> instance'', which, when no committed canonical
+	instance applies, mints a singleton and runs the module body on it.  That
+	singleton is registered only as the session's instance of its class.  Its
+	body's class statements find no deferred registration and install by id
+	(P4.6b), so the rebuild has to find the module there: looking only in the
+	canonical modules and sys.modules refused every such install as
+	``no-module'' (itertools' chain under AnIdIsUniqueAmongLiveObjectsTestCase).
+
+	A session instance is matched by its __name__ entry, else by its class's
+	name: a minted instance has no __name__, as the body does not set one.
+	The class is named by ___asSmalltalkModuleName___:, with ``Py'' before it
+	when that would shadow the compile scope (___buildModuleClass:name:).  More
+	than one class-name match and no __name__ match answers nil rather than
+	guess."
+
+	| wanted inst named byClass className |
+	wanted := aModuleName asString.
+	inst := self ___canonicalModules___ at: wanted otherwise: nil.
+	inst isNil ifFalse: [^ inst].
+	inst := (self @env1:modules) at: wanted ifAbsent: [nil].
+	inst isNil ifFalse: [^ inst].
+	className := (self ___asSmalltalkModuleName___: wanted) asString.
+	byClass := OrderedCollection new.
+	[module ___sessionInstances___ keysAndValuesDo: [:cls :mod |
+		(named isNil and: [mod isKindOf: module]) ifTrue: [
+			((mod at: #'__name__' otherwise: nil)
+				ifNil: [false] ifNotNil: [:n | n asString = wanted])
+					ifTrue: [named := mod]
+					ifFalse: [
+						(cls name asString = className or: [cls name asString = ('Py' , className)])
+							ifTrue: [byClass add: mod]]]]]
+		on: Error do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			ex return: nil].
+	named isNil ifFalse: [^ named].
+	^ byClass size = 1 ifTrue: [byClass first] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-IR Regeneration' }
 importlib class >> ___irModuleNameOf___: aMethod [
 	"The name of the module aMethod's def came from: its def id's, else its
 	class's __module__, else nil."
@@ -7453,8 +7498,7 @@ importlib class >> ___irNoBuilderCauseOf___: aMethod for: aClass [
 	modName = '<doit>' ifTrue: [
 		^ 'it was compiled by exec(), whose source Grail does not keep, and its '
 			, 'builder is no longer cached'].
-	inst := self ___canonicalModules___ at: modName otherwise: nil.
-	inst isNil ifTrue: [inst := (self @env1:modules) at: modName ifAbsent: [nil]].
+	inst := self ___irModuleNamed___: modName.
 	inst isNil ifTrue: [^ 'module ''' , modName , ''' is not loaded'].
 	path := [inst dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil].
 	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: modName].
@@ -7718,8 +7762,7 @@ importlib class >> ___irRebuildBuilderFor___: aMethod [
 	parts size = 5 ifFalse: [^ nil].
 	modName := parts at: 1.
 	^ [
-		inst := self ___canonicalModules___ at: modName otherwise: nil.
-		inst isNil ifTrue: [inst := (self @env1:modules) at: modName ifAbsent: [nil]].
+		inst := self ___irModuleNamed___: modName.
 		inst isNil ifTrue: [^ nil].
 		modClass := inst class.
 		path := self ___irPathOfModule___: inst named: modName.
