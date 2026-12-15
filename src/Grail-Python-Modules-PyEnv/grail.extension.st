@@ -142,6 +142,21 @@ grail >> _end_fresh_import: aName [
 
 ]
 
+{ #category : 'Grail-Buffer Protocol' }
+grail >> _export_while_reachable: aView [
+	"grail._export_while_reachable(view) -- count view, a memoryview over a
+	bytearray, as an export of it while the view is unreleased and anything
+	reaches it, which is what CPython's refcount does for every view.
+	_pyio.BytesIO.getbuffer calls it, so that the bytearray under the stream
+	refuses write, truncate and close as _io's does (memoryview >>
+	___keepExportWhileReachable___).  A view over anything else is left as
+	it is."
+
+	(aView isKindOf: memoryview) ifTrue: [aView ___keepExportWhileReachable___].
+	^ None
+
+]
+
 { #category : 'Grail-Import Support' }
 grail >> _fresh_native_module: aName [
 	"A freshly built copy of the NATIVE module aName, or None.

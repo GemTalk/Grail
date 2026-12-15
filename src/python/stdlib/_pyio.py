@@ -28,6 +28,8 @@ else:
 
 import io
 from io import (SEEK_SET, SEEK_CUR, SEEK_END)  # PROBE
+# GRAIL ADAPTATION: BytesIO.getbuffer tells Grail its view is an export.
+import grail as _grail
 
 valid_seek_flags = {0, 1, 2}  # Hardwired values
 if hasattr(os, 'SEEK_HOLE') :
@@ -916,7 +918,14 @@ class BytesIO(BufferedIOBase):
         """
         if self.closed:
             raise ValueError("getbuffer on closed file")
-        return memoryview(self._buffer)
+        # GRAIL ADAPTATION: CPython's refcount keeps this view an export of
+        # the bytearray, which then refuses to be resized, until the view is
+        # released or dropped; write, truncate and close all resize it.
+        # Grail has no refcount, so the view is registered: the bytearray
+        # refuses while it is unreleased and something still reaches it.
+        view = memoryview(self._buffer)
+        _grail._export_while_reachable(view)
+        return view
 
     def close(self):
         if self._buffer is not None:

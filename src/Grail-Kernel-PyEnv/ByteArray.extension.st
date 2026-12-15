@@ -2074,26 +2074,21 @@ ByteArray >> ___isHeldByAKeptView___: aRegistry [
 	unreleased, and reachable.
 
 	Reachable is the refcount question Grail cannot otherwise answer, so it
-	is answered by a mark-sweep (20 to 50 ms; BytesIO>>getbuffer has the
-	measurement) -- but only when an unreleased kept view over the receiver
-	is still in the table.  A view the hook dropped dies at that collection
+	is answered by a mark-sweep (WeakReference class >>
+	___collectUnreachable___ has its cost) -- but only when an unreleased
+	kept view over the receiver is still in the table.  A view the hook dropped dies at that collection
 	and frees the receiver for good; one it stored keeps refusing, as
 	CPython's does until the view is released (test_buffer
 	test_release_saves_reference_no_subclassing).  Nothing else pays: no
-	shipped code defines a Python __release_buffer__, so the table exists
-	only after one has kept a view over a bytearray.
-
-	The collection is weakref._collect()'s without its last step: queued
-	finalizers are left to run at their usual safe points, not inside a
-	resize."
+	shipped code defines a Python __release_buffer__ or calls
+	_pyio.BytesIO.getbuffer, so the table exists only after one of them has
+	kept a view over a bytearray."
 
 	| kept |
 	kept := aRegistry @env0:at: #'___keptViews___' otherwise: nil.
 	kept @env0:isNil ifTrue: [^ false].
 	(self ___keptViewOverMeIn___: kept registry: aRegistry) ifFalse: [^ false].
-	WeakReference @env0:_flushProcessStackAreas.
-	System @env0:_generationScavenge_vmMarkSweep.
-	GcFinalizeNotification @env0:new @env0:_finalizeEphemerons.
+	WeakReference ___collectUnreachable___.
 	^ self ___keptViewOverMeIn___: kept registry: aRegistry
 
 ]
