@@ -371,7 +371,7 @@ Integer class >> ___parseInt: aString radix: baseInt [
 	base 0 even though the bare int() constructor otherwise tolerates
 	leading zeros)."
 
-	| chars sign idx effectiveBase result digitChars ch d pfxChar hadPrefix digitStart |
+	| chars sign idx effectiveBase result digitChars ch d pfxChar hadPrefix digitStart tooBig |
 	chars := aString.
 	idx := 1.
 	sign := 1.
@@ -424,6 +424,7 @@ Integer class >> ___parseInt: aString radix: baseInt [
 	].
 	digitStart := idx.
 	result := 0.
+	tooBig := false.
 	[idx @env0:<= chars @env0:size] @env0:whileTrue: [
 		ch := chars @env0:at: idx.
 		(ch @env0:= $_) ifTrue: [
@@ -442,10 +443,19 @@ Integer class >> ___parseInt: aString radix: baseInt [
 				d := d @env0:- 1.
 			].
 			(d @env0:>= effectiveBase) ifTrue: [^ self @env0:error: 'bad digit'].
-			result := (result @env0:* effectiveBase) @env0:+ d.
+			"25,000 digits fit a GemStone integer in any base.  Past that one
+			may not, and the kernel's NumericError read as an invalid literal.
+			Go on to the end, for a character that makes it one."
+			idx @env0:<= 25000
+				ifTrue: [result := (result @env0:* effectiveBase) @env0:+ d]
+				ifFalse: [tooBig ifFalse: [
+					result := [(result @env0:* effectiveBase) @env0:+ d]
+						@env0:on: NumericError
+						do: [:ex | tooBig := true. ex @env0:return: 0]]].
 		].
 		idx := idx @env0:+ 1.
 	].
+	tooBig ifTrue: [^ OverflowError ___signal___: 'result exceeds Grail integer capacity'].
 	^ sign @env0:* result
 
 ]

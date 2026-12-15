@@ -23,7 +23,8 @@ Class {
 		'atLineStart',
 		'sourceSize',
 		'openBrackets',
-		'endsInNewline'
+		'endsInNewline',
+		'continuedIndent'
 	],
 	#classVars : [
 		'FormFeed',
@@ -1147,15 +1148,31 @@ PythonTokenizer >> ___unicodeNameToCodePoint___: aName [
 
 { #category : 'Grail-tokenizing' }
 PythonTokenizer >> ___unterminatedString___: isTriple from: aStart [
+	"___unterminatedString___:from:escapedQuote:, for a literal no backslash
+	is known to have escaped the quote of."
+
+	^ self ___unterminatedString___: isTriple from: aStart escapedQuote: false
+
+]
+
+{ #category : 'Grail-tokenizing' }
+PythonTokenizer >> ___unterminatedString___: isTriple from: aStart escapedQuote: aBoolean [
 	"CPython's unterminated-string errors: at the start of the literal, its
 	prefix included, naming the line where the lexer found the end missing.
 	An f-string or a t-string is named as one (Parser/lexer/lexer.c:1499-1513):
 	Grail called ``f'abc'' an unterminated string literal (test_fstring
-	test_not_closing_quotes)."
+	test_not_closing_quotes).
+
+	A single-quoted literal in which a backslash escaped the quote -- the
+	usual way to end up with one that never closes, ``""blech\""'' --
+	adds ``perhaps you escaped the end quote?'' (Parser/lexer/string.c:397-403)."
 
 	^ PythonParser ___signalLexical___: SyntaxError
 		message: 'unterminated ' , (isTriple ifTrue: ['triple-quoted '] ifFalse: ['']) ,
 			(self ___literalKindAt___: aStart) , ' literal (detected at line ' , self ___detectedLine___ printString , ')'
+			, ((aBoolean and: [isTriple not])
+				ifTrue: ['; perhaps you escaped the end quote?']
+				ifFalse: [''])
 		in: source from: aStart to: nil
 
 ]
@@ -1307,7 +1324,9 @@ PythonTokenizer >> handleIndentation: indent [
 
 	| currentIndent alt |
 	currentIndent := indentStack last.
-	alt := self ___altIndentationBefore___: position.
+	"A line whose indentation a continuation split has one column for both
+	counts, the first backslash's, as CPython's altcol does (readIndentation)."
+	alt := continuedIndent ifNil: [self ___altIndentationBefore___: position].
 	indent > currentIndent ifTrue: [
 		alt <= altIndentStack last ifTrue: [self ___noteTabError___].
 		indentStack add: indent.
@@ -1435,20 +1454,43 @@ PythonTokenizer >> readIndentation [
 	"A FORM FEED resets the column, as CPython's lexer does
 	(Parser/lexer/lexer.c:529, ``For Emacs users''), so a line of spaces,
 	tabs and form feeds is blank.  It was not whitespace here at all, and
-	``timeit.Timer(stmt=' \n\t\f')'' was an IndentationError."
+	``timeit.Timer(stmt=' \n\t\f')'' was an IndentationError.
 
-	| indent ch |
+	A LINE CONTINUATION IN THE INDENTATION is read through, as CPython's lexer
+	reads it (lexer.c, the ``Indentation cannot be split over multiple
+	physical lines'' branch): the scan goes on into the next line, and the
+	column the FIRST backslash stood at is the indentation.  So a line of
+	blanks and a backslash, followed by an empty line, is one blank line --
+	``pass\n    \\\n\npass'' compiles (test_empty_line_after_linecont,
+	bpo-40847) -- where it was an unexpected indent.  CPython keeps that column
+	in an int whose 0 means unset, so a backslash in column 0 lets a later one,
+	or the next line's own indentation, decide: ``\\\n    pass'' is an
+	unexpected indent there too.  A continuation into the end of the source is
+	left where it is, for the line's tokens to refuse."
+
+	| indent ch contLineCol |
 	indent := 0.
-	[ ch := self peek . ch == $  or: [ ch == Tab or: [ ch == FormFeed ] ] ] whileTrue: [
-		ch == Tab
-			ifTrue: [indent := (indent // 8 + 1) * 8]
+	contLineCol := 0.
+	continuedIndent := nil.
+	[ ch := self peek .
+	  ch == $  or: [ ch == Tab or: [ ch == FormFeed
+		or: [ ch == $\ and: [ (source atOrNil: position + 1) == Lf
+			and: [ (source atOrNil: position + 2) notNil ] ] ] ] ] ] whileTrue: [
+		ch == $\
+			ifTrue: [
+				contLineCol = 0 ifTrue: [contLineCol := indent].
+				self advance]
 			ifFalse: [
-				ch == FormFeed
-					ifTrue: [indent := 0]
-					ifFalse: [indent := indent + 1]].
+				ch == Tab
+					ifTrue: [indent := (indent // 8 + 1) * 8]
+					ifFalse: [
+						ch == FormFeed
+							ifTrue: [indent := 0]
+							ifFalse: [indent := indent + 1]]].
 		self advance.
 	].
-	^indent
+	contLineCol = 0 ifTrue: [^ indent].
+	^ continuedIndent := contLineCol
 
 ]
 
@@ -1940,7 +1982,7 @@ PythonTokenizer >> tokenizeString [
 
 	| startLine startPos prefix quoteChar triple str isFString isRaw isBytes tokenType char
 	  fields nestQuote nestTriple nestStart nestValueSize fieldStarts isTString frame bodyStart lit specEscape
-	  nested |
+	  nested escapedQuote |
 	startLine := line.
 	startPos := position.
 	prefix := Unicode7 new.
@@ -1989,6 +2031,9 @@ PythonTokenizer >> tokenizeString [
 	fieldStarts := nil.
 	nestQuote := nil.
 	nestTriple := false.
+	"Whether a backslash escaped the delimiting quote, for the hint CPython
+	adds when such a literal never closes (Parser/lexer/string.c:418-424)."
+	escapedQuote := false.
 	[
 		char := self peek.
 		"Running out inside a replacement field is the field's error, not the
@@ -1999,7 +2044,7 @@ PythonTokenizer >> tokenizeString [
 				nested isNil ifFalse: [self ___signalErrorOfNestedStringIn___: nested].
 				^ self ___signalUnclosedField___: fields last].
 			(isFString and: [nestQuote notNil]) ifFalse: [
-				^ self ___unterminatedString___: triple from: startPos].
+				^ self ___unterminatedString___: triple from: startPos escapedQuote: escapedQuote].
 			"A string inside a field that runs out (Parser/lexer/lexer.c:1170-1192):
 			one opening with the f-string's own quote is where the f-string really
 			ended, leaving the field open -- CPython's ``f-string: expecting
@@ -2171,7 +2216,7 @@ PythonTokenizer >> tokenizeString [
 					^self
 				].
 				char == Lf ifTrue: [
-					^ self ___unterminatedString___: false from: startPos
+					^ self ___unterminatedString___: false from: startPos escapedQuote: escapedQuote
 				].
 			].
 			"Raw strings: backslash followed by anything is a two-char
@@ -2200,6 +2245,7 @@ PythonTokenizer >> tokenizeString [
 				self advance.
 				nextCh := self advance.
 				nextCh ifNil:[ ^ self ___unterminatedString___: triple from: startPos ].
+				nextCh == quoteChar ifTrue: [escapedQuote := true].
 				str add: $\; add: nextCh
 			] ifFalse: [
 			"Handle escape sequences"
@@ -2212,6 +2258,7 @@ PythonTokenizer >> tokenizeString [
 				self advance.
 				escaped := self advance.
 	      escaped ifNil:[ ^ self ___unterminatedString___: triple from: startPos ].
+				escaped == quoteChar ifTrue: [escapedQuote := true].
 				escaped == $n ifTrue: [ str lf ]
 				ifFalse: [escaped == $t ifTrue: [ str add: Tab ]
 				ifFalse: [escaped == $r ifTrue: [ str addCodePoint: 13 ]

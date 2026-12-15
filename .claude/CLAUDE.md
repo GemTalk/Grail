@@ -413,12 +413,12 @@ reports two arms that agree.
 
 **`GRAIL_DIRECT_CALLS` is ON by default too (#1408), with the same rule**: unset
 or empty is on, and only `0`/`false`/`no`/`off` turn it off. Its flag-off arm is
-`GRAIL_DIRECT_CALLS=0`; `=1` is a no-op. **Unlike the IR flag, it has to be
-the same at install and at run time.** The deployed stdlib is compiled with
-the install's value, and the miss hooks that make a direct send correct are
-gated on the session's value. So `GRAIL_DIRECT_CALLS=0` at run time over a
-default install answers wrongly: `a.h(x)` on a stored callable raises
-AttributeError. A flag-off arm is `GRAIL_DIRECT_CALLS=0 ./install.sh`, then
+`GRAIL_DIRECT_CALLS=0`; `=1` is a no-op. It chooses only how a call
+compiles: the runtime that makes a direct send correct (the miss recovery, the
+setter divert, the dispatchers) runs whatever the flag says. So a flag-off
+session over a default install still runs the deployed stdlib's direct sends
+correctly (`tests/python/direct_calls_mixed.py`), and a full flag-off arm, where
+the stdlib is compiled without them, is `GRAIL_DIRECT_CALLS=0 ./install.sh` then
 every run with it.
 
 On a tight budget the lock has to wrap the CPython suite too, not just

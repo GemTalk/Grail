@@ -33,6 +33,16 @@ BreakAst >> ___emitIRStatementOn___: aBuilder [
 
 ]
 
+{ #category : 'Grail-compile warnings' }
+BreakAst >> ___finallyExitsDo___: aBlock in: aContext [
+	"PEP 765: a ``break'' that would leave a finally block warns, as CPython's
+	before_loop_exit decides it (AbstractNode >> ___finallyExitsDo___:in:)."
+
+	aContext == #finally ifTrue: [
+		aBlock value: '''break'' in a ''finally'' block' value: self]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 BreakAst >> ___irEligibleStatementLocals___: localNames [
 	"Always emittable where it parses: the parser only accepts ``break'' inside

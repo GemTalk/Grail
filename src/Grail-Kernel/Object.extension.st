@@ -50,16 +50,19 @@ Object class >> ___grailClassAttrSetterDiverts___ [
 	Attrs') and the instance-side read-only-@property / @cached_property
 	setters ('Grail-Property-ReadOnly' / 'Grail-CachedProperty-Setter'), all
 	emitted by ClassDefAst: true when the send that reached it is a Python CALL
-	rather than a store -- GRAIL_DIRECT_CALLS is on and no Grail store
+	rather than a store -- no Grail store
 	(___grailPerformClassAttrSetter___:on:with:) is in progress.  The setter then
 	answers ``(self ___pyAttrLoad___: #attr) value: {arg} value: nil'', which is
 	what ``Cls.attr(x)'' / ``obj.prop(x)'' means in Python, instead of storing the
 	argument or raising ``no setter''.  A USER-WRITTEN @x.setter is an ordinary
 	compiled method and is not guarded: ``obj.x(5)'' on a property that has one
-	stores (documented residual).  Flag off: always false, one SessionTemps
-	read per store."
+	stores (documented residual).
+	NOT gated on GRAIL_DIRECT_CALLS: the call reaches the setter from code
+	compiled with the flag on, which runs in sessions started with it off too
+	(the deployed stdlib, after a default install).  There it stored the
+	argument over the attribute.  Every Grail store is marked, whatever the
+	flag, so an unmarked send is a call."
 
-	((System @env0:__sessionStateAt: 25) @env0:ifNil: [importlib ___directCallsEnabled___]) == true ifFalse: [^ false].
 	^ (SessionTemps @env0:current @env0:at: #'GrailClassAttrStoring' otherwise: nil) == nil
 
 ]
@@ -84,25 +87,22 @@ Object class >> ___grailClassBodyStoreShadows___: aValue name: aName [
 	decorator that sets an attribute and returns its argument store a Bound /
 	UnboundMethod for aName's OWN selector, and a dispatcher would only re-send
 	to the method it shadows -- at ~0.8 ms of compiles per install, on every
-	such def in every stdlib class.  The flag test comes first so the flag-off
-	path pays one primitive read."
+	such def in every stdlib class.
 
-	| sel base fn nm |
-	"A DUNDER is shadowed whatever the flag says.  The flag decides how an
-	ordinary ``obj.m()'' call compiles -- with it off, the call loads the
-	attribute first and so finds a stored wrapper on its own.  A special
-	method is never reached that way: repr(), len(), ``a + b'' send the
-	compiled selector (CPython looks special methods up on the TYPE, which is
-	the same thing), so with the flag off a decorated ``__repr__'' was stored
-	and never run -- reprlib.recursive_repr's wrapper sat on the class while
-	repr() recursed through the raw method (test_reprlib's
+	NOT gated on the flag, for any name.  The flag decides how an ordinary
+	``obj.m()'' call compiles, but this runs when the CLASS is created, and the
+	calls that will reach it may have been compiled either way: a class created
+	in a session started with GRAIL_DIRECT_CALLS=0 is still called by the
+	deployed stdlib, compiled with the install's value, where ``o.m(x)'' is the
+	direct send that only a dispatcher routes to the stored wrapper.  A DUNDER
+	was shadowed whatever the flag said even before: repr(), len(), ``a + b''
+	send the compiled selector (CPython looks special methods up on the TYPE,
+	which is the same thing), so with the flag off a decorated ``__repr__'' was
+	stored and never run -- reprlib.recursive_repr's wrapper sat on the class
+	while repr() recursed through the raw method (test_reprlib's
 	test_recursive_repr, a hard stack overflow rather than a RecursionError)."
-	nm := aName @env0:asString.
-	(((System @env0:__sessionStateAt: 25) @env0:ifNil: [importlib @env0:___directCallsEnabled___]) == true
-		or: [nm @env0:size @env0:> 4
-			and: [(nm @env0:at: 1) == $_ and: [(nm @env0:at: 2) == $_
-			and: [(nm @env0:last) == $_ and: [(nm @env0:at: nm @env0:size @env0:- 1) == $_]]]]])
-		ifFalse: [^ false].
+
+	| sel base fn |
 	"__init_subclass__ is run ON THE CLASS through performMethod: (PEP 487's
 	implicit classmethod) and has its own DNU dispatch; a dispatcher's
 	fall-through ``self ___grailOrig___init_subclass__:'' would be a virtual
@@ -681,15 +681,16 @@ Object class >> ___grailKernelSelectorIsPatchable___: aSelector on: ownerClass f
 	``member.__reduce_ex__(p)'' compiles to a direct send that lands on
 	object>>__reduce_ex__: -- a Grail runtime method, not a class-body def, so
 	the Python-source category filter skipped it and nothing shadowed it; the
-	legacy load-then-call had found the stored f.  Flag on, and the owner is not
+	legacy load-then-call had found the stored f.  Yes when the owner is not
 	a Python-defined class (those are covered by the category rule), and the
 	selector is not one with a DNU protocol of its own: the binary-operator
 	dunders (___tryBinaryDunderDNU___'s reflected fallback), the item dunders
-	(their catchable TypeErrors), the call protocol, and Grail's ``___'' names."
+	(their catchable TypeErrors), the call protocol, and Grail's ``___'' names.
+	Whatever the flag says: the store runs in this session, but the direct
+	sends it must shadow may have been compiled with the flag on in another
+	(the deployed stdlib, after a default install)."
 
 	| s |
-	((System @env0:__sessionStateAt: 25) @env0:ifNil: [importlib ___directCallsEnabled___]) == true
-		ifFalse: [^ false].
 	(ownerClass @env0:inheritsFrom: PythonInstance) ifTrue: [^ false].
 	ownerClass == PythonInstance ifTrue: [^ false].
 	"Never onto a MODULE class: ``builtins.len = f'' would put a dispatcher on
@@ -778,8 +779,9 @@ Object class >> ___grailModuleFunctionIsPatchable___: aSelector on: ownerClass [
 	(ownerClass @env0:inheritsFrom: NativeModule) ifTrue: [
 		(self ___grailIsModuleDataAccessor___: aSelector on: ownerClass) ifTrue: [^ false].
 		^ (ownerClass == builtins or: [ownerClass @env0:inheritsFrom: builtins]) @env0:not].
-	((System @env0:__sessionStateAt: 25) @env0:ifNil: [importlib ___directCallsEnabled___]) == true
-		ifFalse: [^ false].
+	"A .py module's def, whatever GRAIL_DIRECT_CALLS says in this session: the
+	sends this store must reach may have been compiled with the flag on
+	elsewhere (the deployed stdlib, after a default install)."
 	^ ((ownerClass @env0:categoryOfSelector: aSelector environmentId: 1) @env0:ifNil: ['']) @env0:asString @env0:= 'Grail-Methods'
 
 ]
@@ -812,7 +814,7 @@ Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aV
 	``Cls.attr(x)'' compiles to when the compiler could not tell that the receiver
 	is a class, and the generated setter (ClassDefAst) then diverts to the call
 	semantics unless this marker is set -- see ___grailClassAttrSetterDiverts___.
-	Flag off: a plain perform, as before."
+	Marked whatever the flag says: the setter asks whatever it says too."
 
 	| temps |
 	temps := SessionTemps @env0:current.
@@ -1306,11 +1308,11 @@ Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray 
 	compiled, because nothing above it answers ``bit_length:''
 	(Behavior>>___grailSuperImplements___:); the loader finds the def.
 
-	Answers #'___noRecover___' when the flag is off or aValue answers the
-	selector, so the caller forwards as it always did."
+	Answers #'___noRecover___' when aValue answers the selector, so the caller
+	forwards as it always did.  Whatever the flag says in this session: the
+	send may have been compiled with it on elsewhere (the deployed stdlib,
+	after a default install), and with the recovery off it died uncaught."
 
-	((System @env0:__sessionStateAt: 25) @env0:ifNil: [importlib @env0:___directCallsEnabled___]) == true
-		ifFalse: [^ #'___noRecover___'].
 	(aValue @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1) == nil
 		ifFalse: [^ #'___noRecover___'].
 	^ self @env0:___directCallRecover___: aSelector args: anArray
@@ -2428,11 +2430,12 @@ Object >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	as before the flag existed (see ___directCallRecover___:args:).  Placed
 	after the two Behavior-only branches, which serve direct sends codegen
 	already emitted before this flag, and before every remaining probe, so a
-	stored callable on a kernel-backed or foreign receiver pays one primitive
-	flag read, the memoised name lookup, the load and the call."
-	((System @env0:__sessionStateAt: 25) @env0:ifNil: [importlib ___directCallsEnabled___]) == true ifTrue: [ | rec |
-		rec := self ___directCallRecover___: aSelector args: anArray.
-		rec == #'___noRecover___' ifFalse: [^ rec]].
+	stored callable on a kernel-backed or foreign receiver pays the memoised
+	name lookup, the load and the call.  Not gated on the flag: code compiled
+	with it on runs in sessions started with it off too (the deployed stdlib,
+	after a default install), where ``f.cb(1)'' on a function died uncaught."
+	[:rec | rec == #'___noRecover___' ifFalse: [^ rec]]
+		value: (self ___directCallRecover___: aSelector args: anArray).
 	(s size > 0 and: [s last = $:]) ifTrue: [
 		"Keyword selector like `name:_:_:` — the corresponding Python
 		function may have been compiled as varargs (`_name:kw:`) because

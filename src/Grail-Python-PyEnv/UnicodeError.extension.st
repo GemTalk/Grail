@@ -267,10 +267,24 @@ UnicodeError >> ___init__: positional kw: kwargs [
 	called explicitly.  Keywords are refused first, as BaseException_init
 	refuses them."
 
-	((kwargs @env0:notNil) and: [kwargs @env0:notEmpty]) ifFalse: [
-		self @env0:class ___checkConstructorArguments___:
-			(positional @env0:isNil ifTrue: [#()] ifFalse: [positional @env0:asArray])].
-	^ super ___init__: positional kw: kwargs
+	((kwargs @env0:notNil) and: [kwargs @env0:notEmpty]) ifTrue: [
+		^ super ___init__: positional kw: kwargs].
+	^ self ___initWithArguments___:
+		(positional @env0:isNil ifTrue: [#()] ifFalse: [positional @env0:asArray])
+
+]
+
+{ #category : 'Grail-Initialization' }
+UnicodeError >> ___initWithArguments___: anArray [
+	"What every spelling of this __init__ does.  Under a name of its own, and
+	not ___init__:kw:, because a subclass's ``def __init__(self, label)''
+	compiles to that selector as well: __init__ and __init__: sent it to self,
+	so ``super().__init__()'' ran the SUBCLASS's __init__ again, until the
+	stack ran out (idna's IDNAError, whose every raise died)."
+
+	self @env0:class ___checkConstructorArguments___: anArray.
+	self ___args___: anArray.
+	^ None
 
 ]
 
@@ -382,18 +396,18 @@ UnicodeError >> ___unicodeErrorArg___: anIndex [
 
 { #category : 'Grail-Initialization' }
 UnicodeError >> __init__ [
-	"``UnicodeEncodeError.__init__(self)'' -- see ___init__:kw:."
+	"``UnicodeEncodeError.__init__(self)'' -- see ___initWithArguments___:."
 
-	^ self ___init__: #() kw: nil
+	^ self ___initWithArguments___: #()
 
 ]
 
 { #category : 'Grail-Initialization' }
 UnicodeError >> __init__: anArgument [
-	"``UnicodeEncodeError.__init__(self, x)'' -- see ___init__:kw:.  nil is the
-	no-argument sentinel, as for BaseException >> __init__:."
+	"``UnicodeEncodeError.__init__(self, x)'' -- see ___initWithArguments___:.
+	nil is the no-argument sentinel, as for BaseException >> __init__:."
 
-	^ self ___init__: (anArgument @env0:isNil ifTrue: [#()] ifFalse: [{ anArgument }]) kw: nil
+	^ self ___initWithArguments___: (anArgument @env0:isNil ifTrue: [#()] ifFalse: [{ anArgument }])
 
 ]
 

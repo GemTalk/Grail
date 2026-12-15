@@ -520,47 +520,55 @@ json >> _parseNull: state [
 
 { #category : 'Grail-Private' }
 json >> _parseNumber: state [
-	"Read an int/float; the JSON grammar restricts to [-]int[.frac][exp]."
+	"Read an int or a float: the longest match at the position of JSON's
+	grammar, which is CPython's NUMBER_RE,
+	    -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?
+	A 0 ends the integer part, and a '.' or an 'e' with no digit after it is
+	not part of the number.  What follows the match is the caller's to refuse:
+	'1.' and '01' are 1 and 0 with ``Extra data'' after them, and '[1.]' wants
+	a ',' where the '.' is.  They used to read as 1.0 and 1."
 
-	| src pos n start digitsStart hasFraction hasExp tokenStr value |
+	| src pos n start digitsStart hasFraction hasExp next tokenStr value |
 	src := state @env0:at: 1.
 	pos := state @env0:at: 2.
 	n := src @env0:size.
 	start := pos.
 	(src @env0:at: pos) @env0:= $- ifTrue: [pos := pos @env0:+ 1].
 	digitsStart := pos.
-	[pos @env0:<= n @env0:and: [self _isDigit: (src @env0:at: pos)]]
-		@env0:whileTrue: [pos := pos @env0:+ 1].
 	"A sign with no digits after it is not a number at all -- ``-'' alone, or
-	``[--1]''.  Such a token used to reach Number>>fromString: anyway and raise
-	a Smalltalk ImproperOperation, which is not a Python exception, so no
-	``except'' could catch it.  CPython calls this ``Expecting value'' and
-	points at the START of the token, sign included."
-	pos @env0:= digitsStart ifTrue: [
+	``[--1]''.  CPython calls this ``Expecting value'' and points at the START
+	of the token, sign included."
+	(pos @env0:<= n @env0:and: [self _isDigit: (src @env0:at: pos)]) ifFalse: [
 		^ self _decodeError: 'Expecting value' state: state at: start
 	].
-	hasFraction := false.
-	(pos @env0:<= n @env0:and: [(src @env0:at: pos) @env0:= $.]) ifTrue: [
-		hasFraction := true.
+	(src @env0:at: pos) @env0:= $0
+		ifTrue: [pos := pos @env0:+ 1]
+		ifFalse: [
+			[pos @env0:<= n @env0:and: [self _isDigit: (src @env0:at: pos)]]
+				@env0:whileTrue: [pos := pos @env0:+ 1]].
+	hasFraction := pos @env0:< n
+		@env0:and: [(src @env0:at: pos) @env0:= $.
+		@env0:and: [self _isDigit: (src @env0:at: pos @env0:+ 1)]].
+	hasFraction ifTrue: [
 		pos := pos @env0:+ 1.
 		[pos @env0:<= n @env0:and: [self _isDigit: (src @env0:at: pos)]]
 			@env0:whileTrue: [pos := pos @env0:+ 1]
 	].
 	hasExp := false.
-	(pos @env0:<= n @env0:and: [
+	(pos @env0:< n @env0:and: [
 		| c |
 		c := src @env0:at: pos.
 		c @env0:= $e @env0:or: [c @env0:= $E]
 	]) ifTrue: [
-		hasExp := true.
-		pos := pos @env0:+ 1.
-		(pos @env0:<= n @env0:and: [
-			| c |
-			c := src @env0:at: pos.
-			(c @env0:= $+) @env0:or: [c @env0:= $-]
-		]) ifTrue: [pos := pos @env0:+ 1].
-		[pos @env0:<= n @env0:and: [self _isDigit: (src @env0:at: pos)]]
-			@env0:whileTrue: [pos := pos @env0:+ 1]
+		| c |
+		next := pos @env0:+ 1.
+		c := src @env0:at: next.
+		(c @env0:= $+ @env0:or: [c @env0:= $-]) ifTrue: [next := next @env0:+ 1].
+		(next @env0:<= n @env0:and: [self _isDigit: (src @env0:at: next)]) ifTrue: [
+			hasExp := true.
+			pos := next.
+			[pos @env0:<= n @env0:and: [self _isDigit: (src @env0:at: pos)]]
+				@env0:whileTrue: [pos := pos @env0:+ 1]]
 	].
 	tokenStr := src @env0:copyFrom: start to: pos @env0:- 1.
 	state @env0:at: 2 put: pos.
@@ -572,8 +580,18 @@ json >> _parseNumber: state [
 		ifFalse: [(self _hook: 4 state: state) @env0:ifNotNil: [:h |
 			^ h ___pyCallValue___: { tokenStr } kw: nil]].
 	(hasFraction @env0:or: [hasExp])
-		ifTrue: [value := tokenStr @env0:asNumber @env0:asFloat]
-		ifFalse: [value := tokenStr @env0:asNumber].
+		ifTrue: [
+			"The numeral without its sign, through float()'s own reader: asNumber
+			clips the exponent of a very long one, and reads it as 0.0 or inf."
+			value := Float ___floatFromNumeral___: (src @env0:copyFrom: digitsStart to: pos @env0:- 1).
+			(digitsStart @env0:= start) ifFalse: [value := value @env0:negated]]
+		ifFalse: [
+			"A long one through int(), as CPython reads them all, for its digit
+			limit (640 is the lowest) and its error for one too large to hold.
+			asNumber has neither: the kernel's error ended the process."
+			value := tokenStr @env0:size @env0:> 640
+				ifTrue: [Integer ___fromText: tokenStr literal: tokenStr]
+				ifFalse: [tokenStr @env0:asNumber]].
 	^ value
 
 ]

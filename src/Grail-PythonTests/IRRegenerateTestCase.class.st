@@ -241,14 +241,12 @@ IRRegenerateTestCase >> testAMissRebuildsTheMethodTheBuildMade [
 
 { #category : 'Grail-Tests' }
 IRRegenerateTestCase >> testAnUninstalledMethodMustReachItsClassHelper [
-	"Base's with_class holds a class statement, carried as a helper the method
-	sends to its receiver.  The helper is on Base, so a method generated for a
-	subclass reaches it and sends it.  One generated for an UNRELATED class
-	cannot; since P2.3a it PERFORMS the helper generated for that class
-	instead, so ___irMethodFor___:on: -- which installs nothing, helpers
-	included -- answers a method that builds the class on a Stranger, and
-	Stranger gains neither the def nor a helper.  (It used to answer nil and
-	leave the consumer to the text twin.)"
+	"Base's with_class holds a class statement, carried as a helper method the
+	def performs on its receiver.  ___irMethodFor___:on: generates the helper
+	for the class it generates the def for, and installs neither: the method it
+	answers for an UNRELATED class builds the class on a Stranger, and Stranger
+	gains neither the def nor a helper (P2.3a; it used to answer nil and leave
+	the consumer to the text twin)."
 
 	| mod meth stranger copy |
 	mod := self ___load___: self ___fixturePath___ as: 'ir_regen_fixture'.

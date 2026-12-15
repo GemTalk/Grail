@@ -2447,8 +2447,9 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	preNodes isEmpty ifFalse: [args := args , { aBuilder arrayOf: preValues }].
 	aBuilder at: self beginPosition.
 	"THE SEND IS RECORDED with its helper (___irNoteClassHelperSend___:selector:),
-	so a copy of this method onto a class that cannot reach the helper can
-	still build the class (PyMethodIRBuilder >> ___irWithHelpersReachableFrom___:do:)."
+	and is never made: each generation of this method performs the helper's
+	METHOD instead, so the class is built whatever receiver the method runs on
+	(PyMethodIRBuilder >> ___irPerformingHelpers___:do:)."
 	call := aBuilder ___irNoteClassHelperSend___:
 		(aBuilder send: sel to: aBuilder selfNode with: args env: 1)
 		selector: sel.
@@ -4602,6 +4603,48 @@ ClassDefAst >> ___irRefusalDetail___: localNames [
 	an INVARIANT (P1.3)."
 
 	^ (self ___irMethodLocalClassReason___: localNames) ifNil: [#'invariant:ClassDefAst-noReason']
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irRegisterInstanceMethod___: aDef privateName: aStringOrNil [
+	"The IR seam for an instance method (cut 36): an eligible def is registered
+	for a deferred build with the compile context as it stands HERE, and the
+	emission loop then emits ___irInstallDef:on:or:category: in place of
+	___compileMethod:category: (___emitClassBodySource___:key:at:last:
+	classSide:emitter:).  The census rows for class methods are taken here
+	too, where the context is live.
+
+	Keyed by SELECTOR, not Python name: a @property getter and its @x.setter
+	share the name ``x'' and compile to ``x'' / ``x:'', and a name-keyed map
+	let the setter's registration overwrite the getter's -- the getter's
+	install statement then built the SETTER, its text fallback never ran, and
+	the unary getter was simply missing (six AttributePropertyTestCase
+	failures on the first flag-on sweep of cut 48).  The emission loop looks
+	it up by the selector carried beside each source (see methodSources), so
+	aDef's ___irSelector___ must be that selector.
+
+	aStringOrNil is the private name a property accessor compiles under when
+	the getter has the plain one (___redirectedAccessorNameFor___:).  It is in
+	the compile context for the registration, which is where a method-local
+	class's build happens and what a deferred build's snapshot is taken from,
+	so ___irSelector___ answers the redirected selector there (FunctionDefAst
+	>> privateAccessorName)."
+
+	| saved |
+	importlib ___irCensusOn___ ifTrue: [
+		importlib ___irCensusNote___:
+				('cm:' , ([aDef ___irIneligibilityReason___ ifNil: [#eligible]]
+					on: Error do: [:ex | ex return: #'invariant:reasonProbeRaised']) asString) asSymbol
+			module: (CallAst moduleNameBeingCompiled ifNil: ['?'])
+			def: name asString , '.' , aDef name asString count: 1].
+	saved := CallAst redirectedAccessor.
+	CallAst redirectedAccessor: (aStringOrNil ifNotNil: [aDef -> aStringOrNil]).
+	[(importlib ___irClassSeamEnabled___
+		and: [importlib ___irAdmits___: aDef])
+			ifTrue: [importlib ___irRegisterDef: aDef forClass: self
+				name: aDef ___irSelector___ asString]]
+		ensure: [CallAst redirectedAccessor: saved]
 
 ]
 
@@ -7773,6 +7816,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								"The one caller that edits the source after the generator
 								is done with it: the rewrite lengthens the leading selector,
 								moving every offset the map describes."
+								"The IR build installs under the same private name
+								(___irRegisterInstanceMethod___:privateName:), so the accessor
+								reads its class through the class statement's cell as
+								the getter does.  Compiled from text, a module-scope
+								class's accessor read ``__class__'' by NAME off the
+								module, which a dataclass(slots=True) rebuild bound to
+								the old class: ``del b.x'' saw A where the getter saw B."
 								mSrc := s contents.
 								mRedirect := self ___redirectUnarySelectorIn: mSrc
 									from: def ___mangledName___ asString
@@ -7782,34 +7832,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 										from: def ___mangledName___ asString
 										to: (self ___redirectedAccessorNameFor___: def).
 									mRedirect , (s mapCommentShiftedBy: mRedirect size - mSrc size).
-									nil }]
+									def }.
+								self ___irRegisterInstanceMethod___: def
+									privateName: (self ___redirectedAccessorNameFor___: def)]
 							ifFalse: [
 								s writeMapAsComment.
 								methodSources add: { def ___methodSourceSelector___. s contents. def }.
-								"IR seam for class methods (cut 36): an eligible def is
-								registered for a deferred build with the compile context
-								as it stands HERE; the emission loop below then emits
-								___irInstallDef:on:or:category: in place of
-								___compileMethod:category:.  The census rows for class
-								methods are taken here too, where the context is live."
-								importlib ___irCensusOn___ ifTrue: [
-									importlib ___irCensusNote___:
-											('cm:' , ([def ___irIneligibilityReason___ ifNil: [#eligible]]
-												on: Error do: [:ex | ex return: #'invariant:reasonProbeRaised']) asString) asSymbol
-										module: (CallAst moduleNameBeingCompiled ifNil: ['?'])
-										def: name asString , '.' , def name asString count: 1].
-								"Keyed by SELECTOR, not Python name: a @property getter and its
-								@x.setter share the name ``x'' and compile to ``x'' / ``x:'', and a
-								name-keyed map let the setter's registration overwrite the
-								getter's -- the getter's install statement then built the SETTER,
-								its text fallback never ran, and the unary getter was simply
-								missing (six AttributePropertyTestCase failures on the first
-								flag-on sweep of cut 48).  The emission loop looks it up by the
-								selector carried beside each source (see methodSources)."
-								(importlib ___irClassSeamEnabled___
-									and: [importlib ___irAdmits___: def])
-										ifTrue: [importlib ___irRegisterDef: def forClass: self
-											name: def ___irSelector___ asString]].
+								self ___irRegisterInstanceMethod___: def privateName: nil].
 						"Keyword-call companion for a simple-positional instance
 						method: a varargs ``_name:kw:'' forwarder so ``obj.m(a,
 						kw=v)'' binds by name rather than DNU-ing (django calls
@@ -8530,10 +8559,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		"GRAIL_DIRECT_CALLS: the setter's selector ``attr:'' is also what a Python
 		call ``Cls.attr(x)'' compiles to when the compiler cannot see that the
 		receiver is a class.  On entry the setter asks whether this send is such a
-		call (flag on, no Grail store in progress -- object class >>
-		___grailClassAttrSetterDiverts___) and then does what Python does: load
-		the attribute and call it with the argument.  Flag off: one class-side
-		flag read, then the store, as before."
+		call (no Grail store in progress -- object class >>
+		___grailClassAttrSetterDiverts___, whatever the flag says in the session)
+		and then does what Python does: load the attribute and call it with the
+		argument."
 		setterSrc := attrName , ': ___1' , lf.
 		"A PROTOCOL DUNDER's setter selector is also the PROTOCOL's own send:
 		``__eq__ = object.__eq__'' compiles ``C class >> __eq__:'', and ``C == x''

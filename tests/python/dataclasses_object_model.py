@@ -27,9 +27,11 @@ which Grail got wrong.
   answers itself for ``__class__``, and zero-argument super() works in its
   methods.  In a function, B's methods answered A and super() raised
   TypeError: dataclasses re-points the methods' ``__class__`` cell at B, and
-  only a module-scope class honoured the write.  The module-scope check holds
+  only a module-scope class honoured the write.  The module-scope checks hold
   on the IR arm only: the text arm reads a module-level class's ``__class__``
-  by name off the module, and ``_ModuleA`` still names A.
+  by name off the module, and ``_ModuleA`` still names A.  A property's
+  deleter, and a decorated property's setter, read it by name on the IR arm
+  too: they compile under a private selector, and were left to the text.
 * dataclass(slots=True) finds the ``__class__`` cell it re-points through a
   method's ``co_freevars`` and ``__closure__``.  A decorator in the class body
   that copies a method's ``__qualname__`` -- ``functools.wraps`` -- left EVERY
@@ -389,6 +391,50 @@ check('decorated_slots_class_reaches_a_wrapped_method_in_a_function',
       (('ok', True), ('ok', True)))
 check('decorated_slots_class_reaches_a_deleter_in_a_function',
       attempt(_slots_deleter()), ('ok', True))
+
+
+# -- A property's deleter, and a decorated property's setter, at module scope
+# Both compile under a private selector, the getter's being taken, and that
+# kept them on the text path, which reads __class__ by the name: A.
+
+class _ModuleAccessorsA:
+    @property
+    @_wraps
+    def x(slf):
+        return __class__
+
+    @x.setter
+    def x(slf, v):
+        raise LookupError(__class__)
+
+    @x.deleter
+    def x(slf):
+        raise LookupError(__class__)
+
+
+_ModuleAccessorsB = dataclass(slots=True)(_ModuleAccessorsA)
+
+
+def _class_raised_by(fn):
+    try:
+        fn()
+    except LookupError as e:
+        return e.args[0]
+
+
+def _set_x():
+    _ModuleAccessorsB().x = 1
+
+
+def _del_x():
+    del _ModuleAccessorsB().x
+
+
+# IR arm only in Grail, as manual_slots_class_answers_itself_at_module_scope.
+check('a_property_deleter_answers_the_slots_class_at_module_scope',
+      _class_raised_by(_del_x) is _ModuleAccessorsB, True)
+check('a_decorated_property_setter_answers_the_slots_class_at_module_scope',
+      _class_raised_by(_set_x) is _ModuleAccessorsB, True)
 
 
 # -- A type()-built class pickles --------------------------------------------

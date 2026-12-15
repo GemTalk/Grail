@@ -82,7 +82,7 @@ BoundMethod class >> ___annotationsOf___: aFunction ifNotAssigned: aBlock [
 
 { #category : 'Grail-Python Names' }
 BoundMethod class >> ___callableTypeAttributeFor___: aTypeName [
-	"The types-module name of the class CPython calls aTypeName, for
+	"The _types module's name for the class CPython calls aTypeName, for
 	___callableTypeNamed___:.  Anything else Grail implements natively is a
 	builtin_function_or_method."
 

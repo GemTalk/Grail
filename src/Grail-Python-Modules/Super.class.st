@@ -334,7 +334,8 @@ Super >> _lookupMethodAndSideFirstOf: selectors metaSelectors: metaSelectors [
 						metaSel := metaSelectors at: k.
 						sel ifNotNil: [
 							(impl compiledMethodAt: sel environmentId: 1 otherwise: nil)
-								ifNotNil: [:m | ^ { self _unforwarded: m. false }]].
+								ifNotNil: [:m | (self _unforwarded: m)
+									ifNotNil: [:run | ^ { run. false }]]].
 						(metaSel notNil and: [alsoMeta]) ifTrue: [
 							(impl class compiledMethodAt: metaSel environmentId: 1 otherwise: nil)
 								ifNotNil: [:m |
@@ -349,7 +350,8 @@ Super >> _lookupMethodAndSideFirstOf: selectors metaSelectors: metaSelectors [
 			metaSel := metaSelectors at: k.
 			sel ifNotNil: [
 				(walker compiledMethodAt: sel environmentId: 1 otherwise: nil)
-					ifNotNil: [:m | ^ { self _unforwarded: m. false }]].
+					ifNotNil: [:m | (self _unforwarded: m)
+						ifNotNil: [:run | ^ { run. false }]]].
 			(metaSel notNil and: [alsoMeta]) ifTrue: [
 				(walker class compiledMethodAt: metaSel environmentId: 1 otherwise: nil)
 					ifNotNil: [:m |
@@ -413,12 +415,20 @@ Super >> _unforwarded: aMethod [
 
 	Answering the body instead is what the forwarder would have reached had it
 	not dispatched through the receiver, and both callers already invoke a
-	``:kw:'' hit as (positional, kwargs)."
+	``:kw:'' hit as (positional, kwargs).
 
-	| owner s colon vsel |
+	nil for a CLASS-SIDE forwarder (Behavior >>
+	___grailInstallClassSideForwarders___), ``^ self class m: a'': the def is
+	on the same class's class side, where the walk looks next.  Its send is
+	virtual too, and from a @classmethod the receiver is already the class, so
+	``super().m(a)'' asked the metaclass for m -- a missing-argument TypeError,
+	or a MessageNotUnderstood nothing could catch."
+
+	| owner s colon vsel category |
 	owner := aMethod inClass.
-	((owner categoryOfSelector: aMethod selector environmentId: 1) asString = 'Grail-Fixed Arity Forwarders')
-		ifFalse: [^ aMethod].
+	category := (owner categoryOfSelector: aMethod selector environmentId: 1) asString.
+	category = 'Grail-Class Side Forwarders' ifTrue: [^ nil].
+	category = 'Grail-Fixed Arity Forwarders' ifFalse: [^ aMethod].
 	s := aMethod selector asString.
 	colon := s indexOf: $:.
 	vsel := ('_' , (colon = 0 ifTrue: [s] ifFalse: [s copyFrom: 1 to: colon - 1]) , ':kw:') asSymbol.

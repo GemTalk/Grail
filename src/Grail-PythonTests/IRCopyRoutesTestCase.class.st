@@ -7,9 +7,9 @@ and the direct copy from a builder the session has cached, else one rebuilt
 from the def's Python source): it is generated for the target from its IR
 builder, under the selector the copy is installed by (importlib
 ___irMethodFor___:on:as:, ___irRegenerate___:onto:category:).  A def that
-defines a class takes its class statement along: a copy onto a class that
-cannot reach the def's helper performs one generated for that class
-(PyMethodIRBuilder >> ___irWithHelpersReachableFrom___:do:).
+defines a class takes its class statement along: the copy performs a helper
+generated for the class it is generated for
+(PyMethodIRBuilder >> ___irPerformingHelpers___:do:).
 
 There is no text twin to fall back on since P2.3b.  A copy with no builder
 to be had -- the def's module changed on disk or is gone -- shares the method

@@ -115,9 +115,12 @@ def probe():
         "html_entities_name": _attr(html.entities, "__name__"),
         # The one instance in the set that carries __module__ in CPython...
         "placeholder_module": _attr(functools.Placeholder, "__module__"),
-        # ...and the structseq singletons, which do not.
+        # ...and a structseq singleton, which does not.
         "sys_flags_instance_absent": _absent(lambda: sys.flags.__module__),
-        "sys_impl_instance_absent": _absent(lambda: sys.implementation.__module__),
+        # A divergence: CPython raises AttributeError here, for this and for
+        # every SimpleNamespace, a C type. Grail writes the class in Python
+        # (_types.py), so its instances read the class's __module__.
+        "sys_impl_instance_module": _attr(sys.implementation, "__module__"),
         # __qualname__ tracks __name__ for these (all top-level in their module).
         "partial_qualname": _attr(functools.partial, "__qualname__"),
         "formatter_qualname": _attr(string.Formatter, "__qualname__"),

@@ -149,6 +149,67 @@ ModuleAst class >> ___firstDirectiveIn___: node naming: names [
 
 ]
 
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___forbiddenBindingOf___: aNode [
+	"CPython's refusal when aNode binds or deletes ``__debug__'', or nil
+	(___validateForbiddenNamesIn___:).  A name or an attribute refuses only
+	as a store or delete target -- reading ``__debug__'' is what it is for.
+	Every other binding form names what it binds as a string: a parameter,
+	an import's bound name, an except handler's, a capture pattern's, a def's
+	or class's own name, a type parameter's (held with its ``*'' or ``**''
+	kind prefix).  A keyword argument's is checked with the call's other
+	keywords (___validateKeywords___:)."
+
+	| isDebug ctx bound |
+	isDebug := [:aName | aName notNil and: [aName asString = '__debug__']].
+	((aNode isKindOf: NameAst) or: [aNode isKindOf: AttributeAst]) ifTrue: [
+		(isDebug value: ((aNode isKindOf: NameAst) ifTrue: [aNode id] ifFalse: [aNode attr]))
+			ifFalse: [^ nil].
+		ctx := aNode ctx.
+		(ctx isKindOf: StoreAst) ifTrue: [^ 'cannot assign to __debug__'].
+		(ctx isKindOf: DelAst) ifTrue: [^ 'cannot delete __debug__'].
+		^ nil].
+	bound := OrderedCollection new.
+	(aNode isKindOf: ArgAst) ifTrue: [bound add: aNode arg].
+	"``import a.b.c'' binds ``a''; with ``as'' it binds the alias."
+	(aNode isKindOf: AliasAst) ifTrue: [
+		bound add: (aNode asName ifNil: [aNode name ifNotNil: [:n | n asString copyUpTo: $.]])].
+	((aNode isKindOf: ExceptHandlerAst) or: [(aNode isKindOf: MatchAsAst)
+		or: [aNode isKindOf: MatchStarAst]]) ifTrue: [bound add: aNode name].
+	(aNode isKindOf: MatchMappingAst) ifTrue: [bound add: aNode rest].
+	(aNode isKindOf: MatchClassAst) ifTrue: [aNode kwdAttrs ifNotNil: [:attrs | bound addAll: attrs]].
+	(aNode isKindOf: TypeAliasAst) ifTrue: [
+		bound add: ((aNode name isKindOf: NameAst) ifTrue: [aNode name id] ifFalse: [aNode name])].
+	((aNode isKindOf: FunctionDefAst) or: [aNode isKindOf: ClassDefAst]) ifTrue: [
+		bound add: aNode name.
+		aNode type_params ifNotNil: [:params |
+			params do: [:each | bound add: (each asString reject: [:c | c = $*])]]].
+	^ (bound anySatisfy: [:each | isDebug value: each])
+		ifTrue: ['cannot assign to __debug__']
+		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___forbiddenBindingSiteOf___: aNode [
+	"Where CPython reports aNode's refusal (___forbiddenBindingOf___:): a class
+	pattern's keyword at the pattern it binds (``Foo(__debug__=1)'' at the
+	``1''), a type alias at its name, anything else at aNode itself.  A type
+	parameter's store is synthesized spanning the parameter
+	(PythonParser >> ___emitTypeParam:like:into:renaming:), so it needs nothing
+	here."
+
+	| index |
+	(aNode isKindOf: MatchClassAst) ifTrue: [
+		index := (aNode kwdAttrs ifNil: [#()]) findFirst: [:each | each asString = '__debug__'].
+		(index > 0 and: [index <= aNode kwdPatterns size])
+			ifTrue: [^ aNode kwdPatterns at: index]].
+	((aNode isKindOf: TypeAliasAst) and: [aNode name isKindOf: NameAst])
+		ifTrue: [^ aNode name].
+	^ aNode
+
+]
+
 { #category : 'Grail-evaluation' }
 ModuleAst class >> ___isDoitMethod___: aMethod [
 	"True when aMethod IS a compiled doit's own method -- the body of an exec(),
@@ -444,10 +505,34 @@ ModuleAst class >> ___resignalSyntaxError___: ex [
 	``these are None'' -- it SHADOWS the accessors that answer None, and
 	``e.lineno'' then raises AttributeError instead.  A tokenizer error has no
 	position to report (it fails before the token list exists), so this branch is
-	taken in practice, not defensively."
+	taken in practice, not defensively.
 
-	| msg lineno loc |
+	AND IT KEEPS ``_metadata'', the parser's record of where the statement it
+	failed in began (PythonParser >> ___syntaxErrorMetadata___), which
+	traceback needs to suggest a keyword for a misspelt name.  The new
+	instance is built and signalled in one step, so the record is put on it
+	by a handler that sees it go past and lets it on."
+
+	| msg lineno loc metadata |
 	msg := ex @env0:messageText ifNil: ['invalid syntax'].
+	metadata := [ex @env0:dynamicInstVarAt: #'_metadata']
+		@env0:on: AbstractException do: [:e2 | e2 @env0:return: nil].
+	metadata isNil ifFalse: [
+		^ [self ___resignalSyntaxError___: ex message: msg]
+			@env0:on: SyntaxError
+			do: [:raised |
+				raised @env0:dynamicInstVarAt: #'_metadata' put: metadata.
+				raised @env0:pass]].
+	^ self ___resignalSyntaxError___: ex message: msg
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___resignalSyntaxError___: ex message: msg [
+	"___resignalSyntaxError___:'s new SyntaxError, raised: ex's class with its
+	message and, when it has one, its location."
+
+	| lineno loc |
 	lineno := [ex @env0:dynamicInstVarAt: #'lineno']
 		@env0:on: AbstractException do: [:e2 | e2 @env0:return: nil].
 	lineno isNil ifTrue: [^ (ex @env0:class) @env1:___signal___: msg].
@@ -922,6 +1007,52 @@ ModuleAst class >> ___validateDirectivesOf___: aBody [
 			, (directive names detect: [:name | both includes: name]) asString
 			, ''' is nonlocal and global'
 		node: directive
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___validateForbiddenNamesIn___: aModule [
+	"CPython's code generator refuses every binding of ``__debug__''
+	(Python/codegen.c forbidden_name): the compiler folds the name to a
+	constant, so nothing may assign, delete or bind it.  Grail compiled them
+	all -- ``__debug__ = 1'' simply bound a global.
+
+	After the other compile-time checks, as CPython's code generator runs
+	after its symbol table: in ``(x): (__debug__ := 3)'' the annotation's own
+	refusal is the error reported (test_type_annotations).  Like those
+	checks it also runs for ast.parse, which CPython's does not."
+
+	aModule ___descendantsDo___: [:node |
+		((node isKindOf: CallAst) or: [node isKindOf: ClassDefAst]) ifTrue: [
+			self ___validateKeywords___: node keywords].
+		(self ___forbiddenBindingOf___: node) ifNotNil: [:aMessage |
+			^ self ___syntaxError___: aMessage node: (self ___forbiddenBindingSiteOf___: node)]]
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___validateKeywords___: someKeywords [
+	"CPython's codegen_validate_keywords, for a call's keywords or a class's:
+	no keyword may be ``__debug__'' -- every one is checked before any
+	repeat, so ``f(x=1, x=1, __debug__=1)'' names __debug__ -- and no name
+	may be given twice, ``keyword argument repeated: x'' at the second.
+
+	Raised here, after the parse, and not by the parser: it is the code
+	generator's error, so a syntax error later in the source is the one
+	reported -- ``dict(x=34, x=1, y=2); x $ y'' is invalid syntax."
+
+	| seen |
+	someKeywords isNil ifTrue: [^ self].
+	someKeywords do: [:each |
+		(each arg notNil and: [each arg asString = '__debug__']) ifTrue: [
+			^ self ___syntaxError___: 'cannot assign to __debug__' node: each]].
+	seen := Set new.
+	someKeywords do: [:each |
+		each arg ifNotNil: [:name |
+			(seen includes: name asString) ifTrue: [
+				^ self ___syntaxError___: 'keyword argument repeated: ' , name asString
+					node: each].
+			seen add: name asString]]
 
 ]
 
@@ -1438,6 +1569,7 @@ ModuleAst class >> parseSource: sourceString [
 	self ___validateContext___: module.
 	self ___validateAsyncPlacement___: module scope: #module.
 	self ___validatePatternsIn___: module.
+	self ___validateForbiddenNamesIn___: module.
 	self ___wrapReservedSelectorBindingsIn___: module.
 	^module
 
@@ -1488,6 +1620,7 @@ ModuleAst class >> parseSource: sourceString allowTopLevelAwait: allowAwait eval
 	self ___validateContext___: module.
 	self ___validateAsyncPlacement___: module scope: (allowAwait ifTrue: [#async] ifFalse: [#module]).
 	self ___validatePatternsIn___: module.
+	self ___validateForbiddenNamesIn___: module.
 	self ___wrapReservedSelectorBindingsIn___: module.
 	^ module
 

@@ -42,6 +42,39 @@ importlib class >> ___addMiEntry___: anEntry to: aCollection [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___adoptMovedClass___: aModuleName name: aClassName [
+	"The class a module's class statement is to rebuild when Grail has moved that
+	class into the module from another of its own (___movedClassSource___:), or
+	nil.  It leaves the other module's key in the registry for this one's.
+
+	A database made before the move holds the class under its old name, with
+	whatever is stored against it: a types.SimpleNamespace an app committed.
+	Nothing else would connect the two.  The class statement would mint a second
+	class and leave the stored instances on the first, and the old module could
+	not be rebuilt at all, for it no longer defines the class
+	(___grailRefuseVanishedClasses___:).  So every import of types failed on
+	such a database, and of everything that imports it."
+
+	| source reg oldKey cls |
+	source := self ___movedClassSource___: aModuleName.
+	source isNil ifTrue: [^ nil].
+	reg := self ___canonicalClassRegistry___.
+	oldKey := source , '.' , aClassName asString.
+	cls := reg at: oldKey otherwise: nil.
+	(cls isKindOf: Behavior) ifFalse: [^ nil].
+	reg removeKey: oldKey ifAbsent: [].
+	reg at: aModuleName asString , '.' , aClassName asString put: cls.
+	"The records kept beside the class, module first: the end of the class
+	statement writes them again under this module
+	(___canonicalClassRegister___:name:value:)."
+	{ self ___canonicalMetaclasses___. self ___canonicalClassStructure___ } do: [:records |
+		(records at: source otherwise: nil) ifNotNil: [:inner |
+			inner removeKey: aClassName asString ifAbsent: []]].
+	^ cls
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___allowBaseChange___: aKey while: aBlock [
 	"Run aBlock with the base-change refusal lifted for aKey."
 
@@ -2036,6 +2069,8 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	key := aModuleName asString , '.' , aName asString.
 	reg := self ___canonicalClassRegistry___.
 	existing := reg at: key otherwise: nil.
+	"...or the class of a module Grail has since divided (___movedClassSource___:)."
+	existing isNil ifTrue: [existing := self ___adoptMovedClass___: aModuleName name: aName].
 	"Identity-reuse applies ACROSS body executions (the edit workflow, and
 	class stability for re-imports) -- never WITHIN one: a second ``class
 	Bar`` statement in the same body run must mint a distinct class, as
@@ -3260,35 +3295,34 @@ importlib class >> ___directCallsEnabled___ [
 	"Whether the GRAIL_DIRECT_CALLS flag is on: CallAst then compiles an attribute
 	call whose receiver is not statically resolvable -- ``recv.foo(a, b)'' -- to
 	the direct env-1 keyword send ``(recv) foo: a _: b'' instead of the
-	load-then-call ``((recv) ___pyAttrLoad___: #foo) value: {a. b} value: nil'',
-	and the doesNotUnderstand:args:envId: hooks on object / PythonInstance
-	recover a miss by loading the attribute and calling it (see
-	object>>___directCallRecover___:args:).  Read from the env var once per
-	session and cached in session-state slot 25 (see below for why not
-	SessionTemps).
+	load-then-call ``((recv) ___pyAttrLoad___: #foo) value: {a. b} value: nil''.
+	Read from the env var once per session and cached in session-state slot 25
+	(see below for why not SessionTemps).
 
 	ON BY DEFAULT since #1408, read with GRAIL_IR_CODEGEN's rule
 	(___irCodegenFlagFor___:): unset or empty is on, and only ``0'' / ``false''
 	/ ``no'' / ``off'', in any case, turn it off.  So a flag-off arm has to say
 	``GRAIL_DIRECT_CALLS=0'', and ``=1'' is a no-op that still reads as the
 	flag-on arm.  ___directCallsForce___: seeds it for tests;
-	___directCallsInvalidate___ resets the cache.  Every runtime branch this flag
-	adds is gated on it too, so flag-off behaviour is that of a build without it.
+	___directCallsInvalidate___ resets the cache.
 
-	That gate is why the flag must have the SAME value at install and at run
-	time.  install.sh compiles the deployed stdlib with the install's value, so
-	turning the flag off in a session over a flag-on install runs direct sends
-	with no recovery behind them: ``a.h(x)'' on a stored callable raises
-	AttributeError.  The other mix, flag-off code run with the flag on, is what
-	every test that forces the flag on ran, over a flag-off install, before
-	the default changed."
+	The flag chooses how a call COMPILES and nothing else.  The runtime that
+	makes a direct send mean the Python call -- the doesNotUnderstand:args:envId:
+	hooks' recovery (object>>___directCallRecover___:args:), the synthesized
+	setters' divert (object class>>___grailClassAttrSetterDiverts___), and the
+	dispatchers a class-body store or a monkeypatch installs -- runs whatever
+	the flag says.  It used to be gated on the session's value, so code
+	compiled with the flag on (the deployed stdlib, after a default install)
+	answered wrongly in a session started with it off: ``a.h(x)'' on a stored
+	callable raised AttributeError, ``K.attr(x)'' stored x over the class
+	attribute.  Now any mix of install-time and run-time values runs the same
+	Python; tests/python/direct_calls_mixed.py pins it."
 
 	"ONE PRIMITIVE READ on the cached path -- ``System __sessionStateAt: 25'' (a
 	per-session slot, 16 ns measured; SessionTemps current at:otherwise: was 82)
-	-- because the doesNotUnderstand hooks ask this on every miss the flag can
-	recover, and the class-attr / property setters ask it on every store.  Slot
-	25 is otherwise unused by Grail (only 19 is, for the IR trace); nil means
-	not yet read."
+	-- because CallAst asks it for every attribute call it compiles.  Slot 25
+	is otherwise unused by Grail (only 19 is, for the IR trace); nil means not
+	yet read."
 	| on |
 	on := System __sessionStateAt: 25.
 	on == nil ifFalse: [^ on].
@@ -3660,13 +3694,14 @@ importlib class >> ___finalClassNames___ [
 
 { #category : 'Grail-Class Creation' }
 importlib class >> ___finalTypesModuleNames___ [
-	"The types module's names for the CPython types without
+	"The canonical registry's keys for the CPython types without
 	Py_TPFLAGS_BASETYPE that Grail writes in Python, as stand-ins over its own
-	callables (src/python/stdlib/types.py)."
+	callables (src/python/stdlib/_types.py)."
 
-	^ #( #FunctionType #MethodType #BuiltinFunctionType #MethodDescriptorType
-		#WrapperDescriptorType #MethodWrapperType #ClassMethodDescriptorType
-		#GetSetDescriptorType #MemberDescriptorType )
+	^ #( '_types.FunctionType' '_types.MethodType' '_types.BuiltinFunctionType'
+		'_types.MethodDescriptorType' '_types.WrapperDescriptorType'
+		'_types.MethodWrapperType' '_types.ClassMethodDescriptorType'
+		'_types.getset_descriptor' '_types.member_descriptor' )
 
 ]
 
@@ -6490,11 +6525,11 @@ importlib class >> ___irCensusCopy___: aSite route: aRoute source: aSourceOrNil 
 	went with the table in P2.3b.)
 	The ``rebuild'' site is a builder rebuilt from source for a copy: ok,
 	refused, or no-id (an IR method with no def id to rebuild from).  The
-	``cp:helper:performed'' row (PyMethodIRBuilder >>
-	___irWithHelpersReachableFrom___:do:) counts the class-statement helpers
-	generated for a copy's class because that class cannot reach the def's;
-	``cp:helper:class-performed'' those of a def that runs with the class as
-	its receiver (__new__ and the implicit classmethods, P2.3b).
+	``cp:helper:performed'' row (PyMethodIRBuilder >> ___irGenerateHelper___:for:)
+	counts the class-statement helpers generated for a copy's class that has
+	none of its own; ``cp:helper:class-performed'' those of a def that runs
+	with the class as its receiver (__new__ and the implicit classmethods,
+	P2.3b).
 	A no-op unless the census is on."
 
 	^ self ___irCensusCopy___: aSite route: aRoute source: aSourceOrNil of: nil
@@ -7515,11 +7550,11 @@ importlib class >> ___irMethodFor___: aMethod on: aClass [
 	run it (UnboundMethod's special-receiver form, which needs a method
 	compiled against SmallInteger, Character, ... and must leave that class's
 	dictionary alone).  nil when the method is not IR, cannot be rebuilt, or
-	does not fit aClass (an instVar it reads that aClass lacks, a class-side
+	does not fit aClass (an instVar it reads that aClass lacks, a
 	class-statement helper whose send was not recorded): the consumer then
-	shares the method or refuses the copy (P2.3b).  A helper aClass cannot
-	reach is no reason: the method performs one generated for aClass
-	(PyMethodIRBuilder >> ___irWithHelpersReachableFrom___:do:, P2.3a)."
+	shares the method or refuses the copy (P2.3b).  A class statement in the
+	def is no reason: the method performs a helper generated for aClass
+	(PyMethodIRBuilder >> ___irPerformingHelpers___:do:, P2.3a)."
 
 	| builder |
 	builder := self ___irBuilderForMethod___: aMethod.
@@ -8569,16 +8604,19 @@ importlib class >> ___isEnumClass___: b [
 { #category : 'Grail-Class Creation' }
 importlib class >> ___isFinalType___: aBase [
 	"Is aBase one of the types CPython lets nothing derive from?  Asked by
-	identity, never by name: a class a program defines may be called range."
+	identity, never by name: a class a program defines may be called range.
 
-	| symbols types |
+	_types' classes are asked of the registry, not of the module: a session that
+	imports a deployed types has types.FunctionType without having loaded _types."
+
+	| symbols reg |
 	(aBase isKindOf: Behavior) ifFalse: [^ false].
 	symbols := System myUserProfile symbolList.
 	(self ___finalClassNames___ anySatisfy: [:name | (symbols objectNamed: name) == aBase])
 		ifTrue: [^ true].
-	types := self @env1:modules at: #types ifAbsent: [^ false].
-	^ self ___finalTypesModuleNames___ anySatisfy: [:name |
-		([types @env1:___pyAttrLoad___: name] on: AbstractException do: [:ex | ex return: nil]) == aBase]
+	reg := self ___canonicalClassRegistry___.
+	^ self ___finalTypesModuleNames___ anySatisfy: [:key |
+		(reg at: key otherwise: nil) == aBase]
 
 ]
 
@@ -9473,12 +9511,15 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 					``S.__subclasshook__'' for ``class S(list, Mapping)'' answered
 					that instance method unbound, so ABCMeta's
 					``cls.__subclasshook__(C)'' raised ``type object 'S' has no
-					method''."
+					method''.  aClass gets a forwarder of its OWN instead, filed as
+					one, where instances need it (___grailMergeForwarder___:)."
 					(shouldCopy and: [sel == #'___pySlotIndexFor___:'
 						or: [sel == #'___pySlotsStrict___'
 						or: [| srcCat |
 							srcCat := [walker categoryOfSelector: sel environmentId: 1]
 								on: Error do: [:e | nil].
+							srcCat = #'Grail-Class Side Forwarders'
+								ifTrue: [aClass @env1:___grailMergeForwarder___: sel].
 							srcCat = #'Grail-Inferred Slots'
 								or: [srcCat = #'Grail-Class Side Forwarders']]]]) ifTrue: [shouldCopy := false].
 					shouldCopy ifTrue: [
@@ -10055,6 +10096,21 @@ importlib class >> ___moduleSpecClass___ [
 	are all the same type."
 
 	^ Python @env0:at: #'ModuleSpec'
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___movedClassSource___: aModuleName [
+	"The module that used to define the classes aModuleName does, for a Grail
+	module whose classes moved between releases, or nil.  Read by
+	___adoptMovedClass___:name:.
+
+	_types, from types: types.py wrote its own FunctionType, MethodType,
+	SimpleNamespace and the rest until December 2026, and takes them from _types
+	now, as CPython's does."
+
+	aModuleName asString = '_types' ifTrue: [^ 'types'].
+	^ nil
 
 ]
 
@@ -13372,6 +13428,25 @@ importlib class >> ___transientNamesIn___: moduleAst [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___typesModule___ [
+	"The _types module this session has loaded, or nil: Grail's classes for the
+	callables and descriptors CPython writes in C (src/python/stdlib/_types.py).
+
+	A program can hide it, sys.modules['_types'] = None, as test.support's
+	import_fresh_module does to import types without it.  What type() answers
+	must not change with that, so the module's class is asked then: it keeps its
+	instance."
+
+	| mod cls |
+	mod := self @env1:lookupModule: '_types'.
+	(mod isKindOf: module) ifTrue: [^ mod].
+	mod == None ifFalse: [^ nil].
+	cls := PythonModules at: #'_types' otherwise: nil.
+	^ cls isNil ifTrue: [nil] ifFalse: [cls ___instance___]
+
+]
+
 { #category : 'Grail-Module Registry' }
 importlib class >> ___uncommittedImportedModuleNames___ [
 	"The dotted names of the modules THIS session built and has not yet
@@ -14260,20 +14335,20 @@ importlib class >> pythonClasses [
 { #category : 'Grail-Class Enumeration' }
 importlib class >> pythonDirectSubclassesOf: aClass [
 	"PUBLIC (issue #885).  The direct subclasses of aClass that Python can see --
-	what ``cls.__subclasses__()'' answers.  Delegates to
-	functools>>___pyDirectSubclassesOf___:, which already unions GemStone's own
-	``subclasses'' scan with both Grail registries, rather than restating that
+	what ``cls.__subclasses__()'' answers, in the same order.  Delegates to
+	functools>>___pyDirectSubclassesInOrderOf___:, which already unions GemStone's
+	own ``subclasses'' scan with both Grail registries, rather than restating that
 	three-source rule here.
 
 	The send shape matters and is easy to get wrong twice over:
-	___pyDirectSubclassesOf___: is an INSTANCE method on the functools module
+	___pyDirectSubclassesInOrderOf___: is an INSTANCE method on the functools module
 	(``method: functools'', not ``classmethod:''), so it needs the module
 	instance rather than the class; and it is env 1, so it needs an explicit
 	``@env1:'' from this env-0 front door -- the kernel has ``perform:env:'' but
 	no one-argument ``perform:with:env:'' to reach it with.  Same shape as
 	Class.gs>>__subclasses__, which is the other caller."
 
-	^ functools ___instance___ @env1:___pyDirectSubclassesOf___: aClass
+	^ functools ___instance___ @env1:___pyDirectSubclassesInOrderOf___: aClass
 
 ]
 

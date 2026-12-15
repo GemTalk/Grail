@@ -2,30 +2,13 @@ Extension { #name : 'BoundMethod' }
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod class >> ___callableTypeNamed___: aTypeName [
-	"The types-module class for CPython's type name (FunctionType, MethodType,
+	"The class _types gives CPython's type name (FunctionType, MethodType,
 	BuiltinFunctionType and the descriptor types -- see
-	___callableTypeAttributeFor___:), or nil when the types module cannot supply it (see
-	BoundMethod >> __class__).  The module is imported if this session has not:
-	type() must not depend on whether something imported types first.  An
-	import already in progress -- this asked from inside types' own body --
-	answers nil rather than recursing."
+	___callableTypeAttributeFor___:), or nil when it cannot supply it: early in a
+	session, or while its own body runs (importlib class >>
+	___typesAttribute___:)."
 
-	| attr mod temps |
-	attr := self @env0:___callableTypeAttributeFor___: aTypeName.
-	mod := importlib lookupModule: 'types'.
-	mod == nil ifTrue: [
-		temps := SessionTemps @env0:current.
-		(temps @env0:at: #GrailCallableTypesImporting otherwise: false) ifTrue: [^ nil].
-		temps @env0:at: #GrailCallableTypesImporting put: true.
-		mod := [[((Python @env0:at: #builtins) @env1:instance)
-				@env1:___import__: { 'types' } kw: nil]
-			@env0:on: AbstractException do: [:ex |
-				(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
-				ex @env0:return: nil]]
-			@env0:ensure: [temps @env0:removeKey: #GrailCallableTypesImporting ifAbsent: []]].
-	mod == nil ifTrue: [^ nil].
-	^ [mod @env0:dynamicInstVarAt: attr]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+	^ importlib ___typesAttribute___: (self @env0:___callableTypeAttributeFor___: aTypeName)
 
 ]
 
@@ -60,6 +43,13 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 	(((aReceiver == BaseException) or: [aReceiver @env0:inheritsFrom: BaseException])
 		and: [(aReceiver ___pythonClassDefines: #'__new__') not])
 			ifTrue: [^ self @env0:new @env0:_setStaticExceptionNewOn: aReceiver].
+	"A MODULE CLASS'S __new__ likewise: its ``__new__:'' family is the class-call
+	constructor, whose argument is the module's NAME, so ``M.__new__(M)'' named
+	the module after the class.  module class >> ___moduleStaticNew:kw: takes
+	cls first and only allocates."
+	(((aReceiver == module) or: [aReceiver @env0:inheritsFrom: module])
+		and: [(aReceiver ___pythonClassDefines: #'__new__') not])
+			ifTrue: [^ self ___moduleStaticNew___].
 	objectMeta := object @env0:class.
 	fromObject := false.
 	#(#'__new__' #'__new__:' #'__new__:_:' #'__new__:_:_:' #'__new__:_:_:_:'
@@ -289,6 +279,25 @@ BoundMethod class >> ___internTypeSingleton: aReceiver [
 	cached @env0:_setReceiver: aReceiver selector: #'type'.
 	st @env0:at: #'GrailTypeBuiltin' put: cached.
 	^ cached
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___moduleStaticNew___ [
+	"``ModuleType.__new__'', as every module class reads it when no Python class
+	on its chain defines its own: bound to ``module'', every call reaching module
+	class >> ___moduleStaticNew:kw:, cls first.  One handle per session, because
+	CPython's is one object -- ``M.__new__ is ModuleType.__new__'' holds there, and
+	``MT.__new__ is MT.__new__'' held here before this handle replaced the
+	interned (receiver, selector) one."
+
+	| st h |
+	st := SessionTemps @env0:current.
+	h := st @env0:at: #'GrailModuleStaticNew' otherwise: nil.
+	h == nil ifTrue: [
+		h := self receiver: module selector: #'__new__' everyCallTo: #'___moduleStaticNew:kw:'.
+		st @env0:at: #'GrailModuleStaticNew' put: h].
+	^ h
 
 ]
 
@@ -1374,7 +1383,7 @@ BoundMethod >> __class__ [
 	def all answered ``<class 'BoundMethod'>'', and ``type(m) is
 	types.MethodType'' was False for a real bound method.
 
-	The types are types.py's, the classes Python code already compares
+	The types are _types.py's, the classes Python code already compares
 	against, rather than three more Smalltalk classes the module would have to
 	re-export.  Before types is importable -- early in a session, or while its
 	own body runs -- the answer is the Smalltalk class, as it always was."

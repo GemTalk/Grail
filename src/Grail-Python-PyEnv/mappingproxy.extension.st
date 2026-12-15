@@ -27,7 +27,7 @@ mappingproxy class >> __new__: aMapping [
 	use.  Both wrap the live mapping; only this one validates, because only
 	this one can be handed anything.
 
-	Reached because types.py now names this class (``MappingProxyType =
+	Reached because _types.py names this class (``MappingProxyType =
 	type(type.__dict__)'', CPython's own spelling) instead of stubbing the
 	constructor to answer its argument.  Without a __new__: here that call
 	fell through the generic instantiation path and died with ``a PyDict does

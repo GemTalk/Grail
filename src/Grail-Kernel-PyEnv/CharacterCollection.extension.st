@@ -2787,13 +2787,14 @@ CharacterCollection >> __mod__: args [
 			] ifFalse: [
 				[i @env0:<= n @env0:and: [(src @env0:at: i) @env0:isDigit]] @env0:whileTrue: [
 					width := (width @env0:* 10) @env0:+ (src @env0:at: i) @env0:digitValue.
-					i := i @env0:+ 1 ].
-				"CPython reads a literal width into a Py_ssize_t and refuses one
-				that overflows it (``'%18446744073709551616f''); Grail's Integer
-				would go on to build a result that wide.  The bound is
-				sys.maxsize, PY_SSIZE_T_MAX."
-				width @env0:> 16r7FFFFFFFFFFFFFFF ifTrue: [
-					ValueError ___signal___: 'width too big']
+					"CPython reads a literal width into a Py_ssize_t and refuses one
+					that overflows it (``'%18446744073709551616f''); Grail's Integer
+					would go on to build a result that wide, or with enough digits
+					overflow the kernel's, which no ``except'' could catch.  The
+					bound is sys.maxsize, PY_SSIZE_T_MAX."
+					width @env0:> 16r7FFFFFFFFFFFFFFF ifTrue: [
+						ValueError ___signal___: 'width too big'].
+					i := i @env0:+ 1 ]
 			].
 			"Precision: '.' then digits or '*' ('.' alone means 0)."
 			precision := nil.
@@ -2807,11 +2808,11 @@ CharacterCollection >> __mod__: args [
 					precision := 0.
 					[i @env0:<= n @env0:and: [(src @env0:at: i) @env0:isDigit]] @env0:whileTrue: [
 						precision := (precision @env0:* 10) @env0:+ (src @env0:at: i) @env0:digitValue.
-						i := i @env0:+ 1 ].
-					"A LITERAL precision past a C int is ValueError; the '*' form
-					below is OverflowError -- see the next comment."
-					precision @env0:> 2147483647 ifTrue: [
-						ValueError ___signal___: 'precision too big']
+						"A LITERAL precision past a C int is ValueError; the '*' form
+						below is OverflowError -- see the next comment."
+						precision @env0:> 2147483647 ifTrue: [
+							ValueError ___signal___: 'precision too big'].
+						i := i @env0:+ 1 ]
 				].
 				"CPython keeps the precision in a C int and validates it; Grail's is
 				an arbitrary-precision Integer, so ``'%.*d' % (sys.maxsize, 1)''
