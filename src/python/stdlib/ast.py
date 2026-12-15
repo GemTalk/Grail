@@ -312,7 +312,10 @@ def parse(source, filename='<unknown>', mode='exec', *,
     # ``ast.parse'' IS ``compile(..., PyCF_ONLY_AST)'' in CPython, and going
     # through it here means one place builds the tree rather than two that can
     # drift.
-    tree = compile(source, filename, mode, PyCF_ONLY_AST)
+    # PyCF_TYPE_COMMENTS is passed on, though Grail reads type comments only
+    # to refuse the one the grammar forbids: a bare ``*'' carrying one.
+    flags = PyCF_ONLY_AST | (PyCF_TYPE_COMMENTS if type_comments else 0)
+    tree = compile(source, filename, mode, flags)
     # CPython folds only when asked to optimise -- level 1 or 2, where
     # ``__debug__'' is False.  Grail folded at 0 as well, to True, which went
     # unnoticed while compile() of a parse ignored the tree and ran its source.

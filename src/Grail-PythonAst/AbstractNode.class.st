@@ -1125,8 +1125,14 @@ AbstractNode >> ___emitCompileWarningsIn___: aSource filename: aFilename [
 	"Emit the SyntaxWarnings CPython's code generator emits while compiling
 	this tree -- an always-true assert, ``is'' against a literal, a literal
 	called or subscripted where a comma was probably meant -- in the order
-	the code generator reaches them."
+	the code generator reaches them.
 
+	PEP 765's come first: CPython emits them from the AST preprocessor, which
+	runs before the code generator (___finallyExitsDo___:in:)."
+
+	self ___finallyExitsDo___: [:aMessage :aLocatedNode |
+			aLocatedNode ___warnSyntax___: aMessage in: aSource filename: aFilename]
+		in: nil.
 	self ___descendantsDo___: [:node |
 		node ___compileWarningsDo___: [:aMessage :aLocatedNode |
 			aLocatedNode ___warnSyntax___: aMessage in: aSource filename: aFilename]]
@@ -2156,6 +2162,51 @@ AbstractNode >> ___executionIndexOf___: anAnnotation [
 	this scope's annotated names, counted from 0 as CPython counts them."
 
 	^ (self ___scopeAnnotations___ indexOfIdentical: anAnnotation) - 1
+
+]
+
+{ #category : 'Grail-compile warnings' }
+AbstractNode >> ___finallyContextFor___: anInstVarName in: aContext [
+	"The control-flow context the child held in anInstVarName is in, when this
+	node is in aContext (___finallyExitsDo___:in:).  Most nodes open none."
+
+	^ aContext
+
+]
+
+{ #category : 'Grail-compile warnings' }
+AbstractNode >> ___finallyExitsDo___: aBlock in: aContext [
+	"Evaluate aBlock with the text and the node of each SyntaxWarning PEP 765
+	asks for in this subtree: a ``return'', ``break'' or ``continue'' that
+	would leave a ``finally'' block.
+
+	aContext is CPython's innermost control-flow context (the cf_finally stack
+	of Python/ast_preprocess.c): #finally in a finally block, #loop in a loop
+	body, #function in a function body, nil outside all three -- and only
+	#finally warns.  A loop inside the finally therefore silences a ``break''
+	in it, and a ``return'' too: CPython's before_return asks the same
+	innermost context, so ``finally: for x in y: return 1'' compiles without a
+	warning on 3.14.10 as well.  ast.parse reaches none of this, as CPython's
+	does not: it runs from compile() (___emitCompileWarningsIn___:filename:).
+
+	Reflective over the instance variables, as ___descendantsDo___: is; a node
+	that opens a context says which child is in it
+	(___finallyContextFor___:in:)."
+
+	| ivars |
+	ivars := self class allInstVarNames.
+	1 to: ivars size do: [:i |
+		| v context |
+		(ivars at: i) == #'parent' ifFalse: [
+			v := self instVarAt: i.
+			context := self ___finallyContextFor___: (ivars at: i) in: aContext.
+			(v isKindOf: AbstractNode)
+				ifTrue: [v ___finallyExitsDo___: aBlock in: context]
+				ifFalse: [
+					((v isKindOf: Collection) and: [(v isKindOf: CharacterCollection) not])
+						ifTrue: [
+							v do: [:e | (e isKindOf: AbstractNode)
+								ifTrue: [e ___finallyExitsDo___: aBlock in: context]]]]]]
 
 ]
 

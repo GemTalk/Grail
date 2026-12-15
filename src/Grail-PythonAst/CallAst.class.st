@@ -2271,6 +2271,11 @@ CallAst >> ___directCallSelector___ [
 	(function isKindOf: AttributeAst) ifFalse: [^ nil].
 	keywords isEmpty ifFalse: [^ nil].
 	self hasStarredArgument ifTrue: [^ nil].
+	"Exclusion 10: more arguments than a GemStone method takes.  A direct send
+	 with 256 is a CompileError 1001, ``too many arguments'' (measured: 255
+	 compiles), where load-then-call passes any number -- test_syntax's
+	 doctest calls ``obj.meth'' with 300."
+	arguments size > 255 ifTrue: [^ nil].
 	attrName := function ___mangledAttr___ asString.
 	(attrName size >= 3 and: [(attrName copyFrom: 1 to: 3) = '___']) ifTrue: [^ nil].
 	(#('value' 'yourself' 'isNil' 'notNil') includes: attrName) ifTrue: [^ nil].

@@ -82,6 +82,15 @@ WhileAst >> ___emitIRStatementOn___: aBuilder [
 
 ]
 
+{ #category : 'Grail-compile warnings' }
+WhileAst >> ___finallyContextFor___: anInstVarName in: aContext [
+	"The loop body is a loop context: a ``break'' or ``continue'' in it leaves
+	the loop, not an enclosing finally.  The else clause is not."
+
+	^ anInstVarName == #'body' ifTrue: [#loop] ifFalse: [aContext]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 WhileAst >> ___irEligibleStatementLocals___: localNames [
 	"A while loop with no else clause, an emittable test, and an all-emittable
