@@ -973,73 +973,51 @@ PythonParser >> ___checkStringRunFrom___: anIndex [
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___checkTypeParamsAt___: lb [
-	"A type parameter list: CPython refuses an empty one, the same name twice,
-	what its grammar does not admit in one parameter
-	(___checkTypeParamSegment___:), and -- in its code generator, so after
-	every grammar error in the list -- a parameter without a default after one
-	with a default (Python/codegen.c:1259-1297)."
+PythonParser >> ___checkTypeAliasValueAt___: anIndex params: lb [
+	"A generic type alias from token anIndex, the one after its type parameters:
+	``= V'' and the statement's end.  V is compiled as an argument of a call
+	(___rewriteTypeParamStatement___), where other things may follow it, so it
+	is checked here, as written: ``type A[T] = 5 5'' was said to lack a comma,
+	and ``type A[T]'' to be unsupported.  lb is the list's bracket."
 
-	| rb names segments sawDefault |
-	rb := self ___indexOfClose___: lb.
-	rb isNil ifTrue: [^ self].
-	rb = (lb + 1) ifTrue: [
-		^ PythonParser ___signal___: SyntaxError message: 'Type parameter list cannot be empty'
-			in: source from: (tokens at: rb) position to: nil].
-	segments := self ___segmentsFrom: lb + 1 to: rb - 1.
-	names := IdentitySet new.
-	segments do: [:seg |
-		| t |
-		t := self ___typeParamNameIn___: seg.
-		t ifNotNil: [
-			(names includes: t value asString asSymbol) ifTrue: [
-				^ self ___syntaxError___: 'duplicate type parameter ''' , t value asString , ''''
-					at: t].
-			names add: t value asString asSymbol].
-		self ___checkTypeParamSegment___: seg].
-	sawDefault := false.
-	segments do: [:seg |
-		(self ___topLevelEqualsIn___: seg) notNil
-			ifTrue: [sawDefault := true]
-			ifFalse: [
-				sawDefault ifTrue: [
-					^ self ___syntaxError___: 'non-default type parameter '''
-						, (self ___typeParamNameIn___: seg) value asString
-						, ''' follows default type parameter'
-						at: (tokens at: seg first)]]]
+	[self ___lookAheadAt___: anIndex do: [
+		| tok |
+		(self matchOp: '=') ifFalse: [
+			^ self ___syntaxError___: 'invalid syntax' at: self peek].
+		self ___parseUnstarred___.
+		tok := self peek.
+		(tok isNewline or: [tok isEndMarker or: [tok isOp: ';']]) ifFalse: [
+			^ self ___invalidSyntaxAt___: tok]]]
+		on: SyntaxError
+		do: [:ex | self ___signalTypeParamError___: ex at: lb]
 
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___checkTypeParamSegment___: seg [
-	"One type parameter, as CPython's type_param and invalid_type_param admit
-	it (Grammar/python.gram:685-695, 1230-1239): a TypeVarTuple or a ParamSpec
-	takes no bound -- ``cannot use bound with ParamSpec'', or ``constraints''
-	when the bound is a tuple, located at its colon -- and only a
-	TypeVarTuple's default may be starred, any other being invalid syntax at
-	the star.  seg is the parameter's token indexes."
+PythonParser >> ___checkTypeParams___: params [
+	"What CPython refuses in a type parameter list its grammar admits: the same
+	name twice, in its symbol table, and a parameter without a default after one
+	with a default, in its code generator (Python/codegen.c:1259-1297).  Each
+	error covers the parameter.  params is as ___typeParamsAt___: answers it."
 
-	| nameAt stars colonAt equalsAt |
-	nameAt := 1.
-	[nameAt <= seg size and: [((tokens at: (seg at: nameAt)) isOp: '*')
-		or: [(tokens at: (seg at: nameAt)) isOp: '**']]] whileTrue: [nameAt := nameAt + 1].
-	stars := nameAt = 1
-		ifTrue: [0]
-		ifFalse: [((tokens at: seg first) isOp: '**') ifTrue: [2] ifFalse: [1]].
-	equalsAt := self ___topLevelEqualsIn___: seg.
-	colonAt := (nameAt < seg size and: [(tokens at: (seg at: nameAt + 1)) isOp: ':'])
-		ifTrue: [nameAt + 1]
-		ifFalse: [nil].
-	(stars > 0 and: [colonAt notNil]) ifTrue: [
-		^ self ___syntaxError___: 'cannot use '
-			, ((self ___isTupleFrom: (seg at: colonAt + 1)
-				to: (seg at: (equalsAt ifNil: [seg size + 1]) - 1))
-					ifTrue: ['constraints'] ifFalse: ['bound'])
-			, ' with ' , (stars = 1 ifTrue: ['TypeVarTuple'] ifFalse: ['ParamSpec'])
-			at: (tokens at: (seg at: colonAt))].
-	(stars ~= 1 and: [equalsAt notNil and: [equalsAt < seg size
-		and: [(tokens at: (seg at: equalsAt + 1)) isOp: '*']]]) ifTrue: [
-			^ self ___invalidSyntaxAt___: (tokens at: (seg at: equalsAt + 1))]
+	| names sawDefault |
+	names := IdentitySet new.
+	params do: [:p |
+		| name |
+		name := (p at: 2) asSymbol.
+		(names includes: name) ifTrue: [
+			^ self ___syntaxError___: 'duplicate type parameter ''' , name asString , ''''
+				from: (tokens at: (p at: 6) first) to: (tokens at: (p at: 6) last)].
+		names add: name].
+	sawDefault := false.
+	params do: [:p |
+		(p at: 5) notNil
+			ifTrue: [sawDefault := true]
+			ifFalse: [
+				sawDefault ifTrue: [
+					^ self ___syntaxError___: 'non-default type parameter ''' , (p at: 2)
+							, ''' follows default type parameter'
+						from: (tokens at: (p at: 6) first) to: (tokens at: (p at: 6) last)]]]
 
 ]
 
@@ -1221,7 +1199,7 @@ PythonParser >> ___declarativeDecoratorSymbolFor: aDecoratorNode [
 PythonParser >> ___emitParameters: segments withDefaultsAs: aPrefix like: ref into: out [
 	"A def's parameter list, segment by segment, with the n-th default replaced
 	by the name aPrefix , n , '___' -- the scope function's parameter that
-	carries it in (___rewriteGenericFunctionAt___:decorators:)."
+	carries it in (___rewriteGenericFunctionAt___:typeParams:decorators:)."
 
 	| n |
 	n := 0.
@@ -1896,16 +1874,12 @@ PythonParser >> ___headerColonAfter___: anIndex [
 	after anIndex outside brackets -- past a def's ``-> R'' -- or nil at the
 	end of the line."
 
-	| depth k |
-	depth := 0.
-	k := anIndex + 1.
-	[k <= tokens size and: [(tokens at: k) isNewline not]] whileTrue: [
-		| t |
-		t := tokens at: k.
-		((t isOp: '(') or: [(t isOp: '[') or: [t isOp: '{']]) ifTrue: [depth := depth + 1].
-		((t isOp: ')') or: [(t isOp: ']') or: [t isOp: '}']]) ifTrue: [depth := depth - 1].
-		(depth = 0 and: [t isOp: ':']) ifTrue: [^ k].
-		k := k + 1].
+	| end |
+	end := anIndex.
+	[end < tokens size and: [(tokens at: end + 1) isNewline not]]
+		whileTrue: [end := end + 1].
+	self ___topLevelFrom: anIndex + 1 to: end do: [:k |
+		((tokens at: k) isOp: ':') ifTrue: [^ k]].
 	^ nil
 
 ]
@@ -2223,21 +2197,6 @@ PythonParser >> ___isOpenField___: aFieldStart of: anFString [
 
 ]
 
-{ #category : 'Grail-parsing - type params' }
-PythonParser >> ___isParenthesisedTuple___: aRange [
-	"Does the token range read ``( a, b )'' -- one parenthesised group with a
-	comma directly inside it?"
-
-	| close |
-	aRange isEmpty ifTrue: [^ false].
-	((tokens at: aRange first) isOp: '(') ifFalse: [^ false].
-	close := self ___indexOfClose___: aRange first.
-	close = aRange last ifFalse: [^ false].
-	^ (self ___segmentsFrom: aRange first + 1 to: aRange last - 1) size > 1
-		or: [((tokens at: aRange last - 1) isOp: ',')]
-
-]
-
 { #category : 'Grail-target validation' }
 PythonParser >> ___isParenthesized___: aNode [
 	"Is aNode written inside its own parentheses -- ``(yield)'', ``(a + b)''?
@@ -2276,23 +2235,6 @@ PythonParser >> ___isTripleQuoteIn: aString at: anIndex [
 	quote := aString at: anIndex.
 	^ anIndex + 2 <= aString size
 		and: [(aString at: anIndex + 1) == quote and: [(aString at: anIndex + 2) == quote]]
-
-]
-
-{ #category : 'Grail-parsing' }
-PythonParser >> ___isTupleFrom: first to: last [
-	"Whether tokens first..last are one parenthesised tuple -- ``()'' or a
-	group with a comma at its own depth -- which is what makes a bound a list
-	of constraints."
-
-	| close |
-	first > last ifTrue: [^ false].
-	((tokens at: first) isOp: '(') ifFalse: [^ false].
-	close := self ___indexOfClose___: first.
-	close = last ifFalse: [^ false].
-	close = (first + 1) ifTrue: [^ true].
-	^ (self ___segmentsFrom: first + 1 to: close - 1) size > 1
-		or: [(tokens at: close - 1) isOp: ',']
 
 ]
 
@@ -2436,6 +2378,35 @@ PythonParser >> ___locateFStringField___: aFormattedValue from: anOpen to: aClos
 					ifTrue: [
 						self ___locate___: each
 							span: (self ___fstringSpanFrom___: start to: end in: aToken)]]]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___lookAheadAt___: anIndex do: aBlock [
+	"The value of aBlock, evaluated with the parser at token anIndex.  Nothing
+	it parses counts: the position, the scope books and the rest of the parser's
+	state are put back, so the same tokens can be parsed again for real.  Only a
+	number refused on the way stays on record (___numberOf___:)."
+
+	| size saved |
+	size := self class allInstVarNames size.
+	saved := (1 to: size) collect: [:k | self instVarAt: k].
+	^ [1 to: size do: [:k |
+			| value |
+			value := saved at: k.
+			(value ~~ tokens and: [(value isKindOf: Array) or: [value isKindOf: OrderedCollection]]) ifTrue: [
+				self instVarAt: k put: (value collect: [:each |
+					((each isKindOf: IdentitySet) or: [each isKindOf: IdentityBag])
+						ifTrue: [each copy] ifFalse: [each]])]].
+		walrusAllowed := false.
+		walrusRefusal := nil.
+		position := anIndex.
+		aBlock value]
+			ensure: [
+				| refusal |
+				refusal := numberRefusal.
+				1 to: size do: [:k | self instVarAt: k put: (saved at: k)].
+				numberRefusal := refusal]
 
 ]
 
@@ -2992,6 +2963,81 @@ PythonParser >> ___parseTernary___ [
 
 ]
 
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___parseTypeParam___ [
+	"CPython's type_param (Grammar/python.gram:685-695, 1230-1239), as
+	___typeParamsAt___: describes one: ``NAME [: expression] [= expression]'',
+	``*NAME [= star_expression]'' or ``**NAME [= expression]''.  A bound on
+	either of the last two has an error of its own, from the colon through the
+	token after the bound."
+
+	| first kind name colon start node bound constraints default |
+	first := position.
+	kind := (self matchOp: '*')
+		ifTrue: [1]
+		ifFalse: [(self matchOp: '**') ifTrue: [2] ifFalse: [0]].
+	self peekType == #NAME ifFalse: [
+		^ self ___syntaxError___: 'invalid syntax' at: self peek].
+	name := self advance value asString.
+	(self atOp: ':') ifTrue: [
+		colon := self advance.
+		start := position.
+		node := self ___parseUnstarred___.
+		kind > 0 ifTrue: [
+			^ PythonParser ___signal___: SyntaxError
+				message: 'cannot use '
+					, ((node isKindOf: TupleAst) ifTrue: ['constraints'] ifFalse: ['bound'])
+					, ' with ' , (kind = 1 ifTrue: ['TypeVarTuple'] ifFalse: ['ParamSpec'])
+				in: source from: colon position to: self peek endPosition].
+		"An unparenthesized tuple cannot get here: a comma ends the bound."
+		(node isKindOf: TupleAst)
+			ifTrue: [constraints := (start to: position - 1) asArray]
+			ifFalse: [bound := (start to: position - 1) asArray]].
+	(self matchOp: '=') ifTrue: [
+		start := position.
+		(kind = 1 and: [self matchOp: '*'])
+			ifTrue: [
+				self ___rejectStarredOperand___.
+				self parseBitwiseOr]
+			ifFalse: [self ___parseUnstarred___].
+		default := (start to: position - 1) asArray].
+	^ {kind. name. bound. constraints. default. (first to: position - 1) asArray}
+
+]
+
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___parseTypeParams___ [
+	"CPython's type_params after its ``['': one type_param or more, between
+	commas, and perhaps a last comma.  The parser is left at the ``]''."
+
+	| params |
+	(self atOp: ']') ifTrue: [
+		^ PythonParser ___signal___: SyntaxError message: 'Type parameter list cannot be empty'
+			in: source from: self peek position to: nil].
+	params := OrderedCollection new.
+	[params add: self ___parseTypeParam___.
+	(self matchOp: ',') and: [(self atOp: ']') not]] whileTrue.
+	(self atOp: ']') ifFalse: [
+		^ self ___syntaxError___: 'invalid syntax' at: self peek].
+	^ params
+
+]
+
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___parseUnstarred___ [
+	"CPython's ``expression'' in a type parameter or an alias's value: a star
+	before it is invalid syntax, and another expression right after it may be a
+	missing comma."
+
+	| node |
+	((self atOp: '*') or: [self atOp: '**']) ifTrue: [
+		^ self ___syntaxError___: 'invalid syntax' at: self peek].
+	node := self parseExpression.
+	self ___signalMissingCommaBefore___: self peek.
+	^ node
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___parsingEvalInput___ [
 	"Whether this parse is of eval() input or compile(..., 'eval') source,
@@ -3225,7 +3271,7 @@ PythonParser >> ___retractTargetRead___: aNameAst [
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___rewriteGenericFunctionAt___: i decorators: decoRanges [
+PythonParser >> ___rewriteGenericFunctionAt___: i typeParams: params decorators: decoRanges [
 	"``[async] def f[T](params) -> R: body'' at module or function level,
 	rewritten as the class and alias forms are (___rewriteTypeParamStatement___)
 	into the annotation scope CPython's compiler builds for it:
@@ -3260,16 +3306,11 @@ PythonParser >> ___rewriteGenericFunctionAt___: i decorators: decoRanges [
 	enclosing local was lost (test_type_params test_method_access_01,
 	test_bound)."
 
-	| defAt nameTok lb rb pOpen pClose colon range params name w ref out names
+	| defAt nameTok pOpen pClose colon range name w ref out names
 	  segments defaults inClassBody |
 	defAt := ((tokens at: i) isKeyword: 'async') ifTrue: [i + 1] ifFalse: [i].
-	defAt + 2 > tokens size ifTrue: [^ false].
 	nameTok := tokens at: defAt + 1.
-	(nameTok isName and: [(tokens at: defAt + 2) isOp: '[']) ifFalse: [^ false].
-	lb := defAt + 2.
-	rb := self ___indexOfClose___: lb.
-	rb isNil ifTrue: [^ false].
-	pOpen := rb + 1.
+	pOpen := (self ___indexOfClose___: defAt + 2) + 1.
 	(pOpen <= tokens size and: [(tokens at: pOpen) isOp: '(']) ifFalse: [^ false].
 	pClose := self ___indexOfClose___: pOpen.
 	pClose isNil ifTrue: [^ false].
@@ -3279,9 +3320,7 @@ PythonParser >> ___rewriteGenericFunctionAt___: i decorators: decoRanges [
 		line: (tokens at: defAt) line.
 	range := self ___bodyRangeAfterColon___: colon.
 	range isNil ifTrue: [^ false].
-	self ___checkTypeParamsAt___: lb.
-	params := self ___typeParamsFrom: lb + 1 to: rb - 1.
-	params isEmpty ifTrue: [^ false].
+	self ___checkTypeParams___: params.
 	name := nameTok value asString.
 	w := '___generic_parameters_of_' , name , '___'.
 	ref := tokens at: i.
@@ -3404,7 +3443,7 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 	it did, the tokens at ``position'' now start the scope function's
 	statement."
 
-	| i decoRanges kwTok nameTok isClass lb rb params w ref out names c indent
+	| i decoRanges kwTok nameTok isDef isClass lb rb params w ref out names c indent
 	  bodyStart bodyEnd end name segs valueEnd inClassBody bindings |
 	i := position.
 	decoRanges := OrderedCollection new.
@@ -3413,26 +3452,25 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 		j := i + 1.
 		[j <= tokens size and: [(tokens at: j) isNewline not]] whileTrue: [j := j + 1].
 		decoRanges add: (Array with: i + 1 with: j - 1).
-		i := j + 1].
+		"A comment line after a decorator is a NEWLINE of its own."
+		[j <= tokens size and: [(tokens at: j) isNewline]] whileTrue: [j := j + 1].
+		i := j].
 	i + 2 > tokens size ifTrue: [^ false].
 	kwTok := tokens at: i.
-	"A generic FUNCTION outside a class body has a rewrite of its own."
-	((kwTok isKeyword: 'def') or: [(kwTok isKeyword: 'async')
-		and: [(tokens at: i + 1) isKeyword: 'def']]) ifTrue: [
-			self ___parsingForAst___ ifTrue: [^ false].
-			^ self ___rewriteGenericFunctionAt___: i decorators: decoRanges].
+	lb := (kwTok isKeyword: 'async') ifTrue: [i + 3] ifFalse: [i + 2].
+	isDef := (tokens at: lb - 2) isKeyword: 'def'.
 	isClass := kwTok isKeyword: 'class'.
-	(isClass and: [self ___parsingForAst___]) ifTrue: [^ false].
-	(isClass or: [decoRanges isEmpty and: [kwTok isName and: [kwTok value = 'type']]])
+	(isDef or: [isClass or: [decoRanges isEmpty and: [kwTok isName and: [kwTok value = 'type']]]])
 		ifFalse: [^ false].
-	nameTok := tokens at: i + 1.
-	(nameTok isName and: [(tokens at: i + 2) isOp: '[']) ifFalse: [^ false].
-	lb := i + 2.
+	nameTok := tokens at: lb - 1.
+	(nameTok isName and: [lb <= tokens size and: [(tokens at: lb) isOp: '[']]) ifFalse: [^ false].
 	rb := self ___indexOfClose___: lb.
 	rb isNil ifTrue: [^ false].
-	self ___checkTypeParamsAt___: lb.
-	params := self ___typeParamsFrom: lb + 1 to: rb - 1.
-	params isEmpty ifTrue: [^ false].
+	params := self ___typeParamsAt___: lb.
+	((isDef or: [isClass]) and: [self ___parsingForAst___]) ifTrue: [^ false].
+	"A generic FUNCTION has a rewrite of its own."
+	isDef ifTrue: [
+		^ self ___rewriteGenericFunctionAt___: i typeParams: params decorators: decoRanges].
 	name := nameTok value asString.
 	w := '___generic_parameters_of_' , name , '___'.
 	ref := kwTok.
@@ -3474,6 +3512,7 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 				c := close + 1].
 			((tokens at: c) isOp: ':') ifFalse: [^ false].
 			self ___expectIndentedBodyAfter___: c header: 'class definition' line: kwTok line.
+			self ___checkTypeParams___: params.
 			self ___synth: 'class ' , name , '(' like: ref into: out.
 			(segs reject: [:s | self ___isKeywordArgument___: s]) do: [:s |
 				s do: [:k | self ___addToken: k renaming: bindings into: out].
@@ -3517,7 +3556,8 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 			self ___synthType: #NEWLINE like: ref into: out.
 			self ___synth: 'return ' , name like: ref into: out]
 		ifFalse: [
-			((tokens at: rb + 1) isOp: '=') ifFalse: [^ false].
+			self ___checkTypeAliasValueAt___: rb + 1 params: lb.
+			self ___checkTypeParams___: params.
 			end := rb + 2.
 			[end <= tokens size and: [(tokens at: end) isNewline not
 				and: [((tokens at: end) isOp: ';') not]]] whileTrue: [end := end + 1].
@@ -3567,27 +3607,19 @@ PythonParser >> ___rhsAfterEqualsIsBitwiseOr___ [
 
 ]
 
-{ #category : 'Grail-parsing - type params' }
+{ #category : 'Grail-parsing' }
 PythonParser >> ___segmentsFrom: first to: last [
-	"The comma-separated pieces of tokens first..last at bracket depth 0, each
-	as an Array of token indexes.  An empty piece (a trailing comma) is
-	dropped."
+	"The comma-separated pieces of tokens first..last, each as an Array of token
+	indexes.  An empty piece (a trailing comma) is dropped."
 
-	| result current depth |
+	| result start |
 	result := OrderedCollection new.
-	current := OrderedCollection new.
-	depth := 0.
-	first to: last do: [:k |
-		| t |
-		t := tokens at: k.
-		((t isOp: '(') or: [(t isOp: '[') or: [t isOp: '{']]) ifTrue: [depth := depth + 1].
-		((t isOp: ')') or: [(t isOp: ']') or: [t isOp: '}']]) ifTrue: [depth := depth - 1].
-		(depth = 0 and: [t isOp: ','])
-			ifTrue: [
-				current isEmpty ifFalse: [result add: current asArray].
-				current := OrderedCollection new]
-			ifFalse: [current add: k]].
-	current isEmpty ifFalse: [result add: current asArray].
+	start := first.
+	self ___topLevelFrom: first to: last do: [:k |
+		((tokens at: k) isOp: ',') ifTrue: [
+			k > start ifTrue: [result add: (start to: k - 1) asArray].
+			start := k + 1]].
+	last >= start ifTrue: [result add: (start to: last) asArray].
 	^ result
 
 ]
@@ -3960,6 +3992,32 @@ PythonParser >> ___signalTryWithoutHandler___ [
 
 ]
 
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___signalTypeParamError___: anError at: lb [
+	"anError, raised by the type parameter list whose ``['' is token lb or by a
+	generic alias's value, as CPython's parser reports it.
+
+	Where a def's list does not parse, the rule asks for the ``('' that should
+	follow the name, so plain ``invalid syntax'' is ``expected '(''' at the
+	``[''.  ``type X[...]'' is read as an expression first, a legacy statement
+	of the print kind, so an error X[...] has as a subscript comes before
+	anError: ``type X[T U] = int'' is ``Perhaps you forgot a comma?''."
+
+	| head |
+	head := tokens at: lb - 2.
+	((head isKeyword: 'def') and: [(self ___messageOf___: anError) = 'invalid syntax']) ifTrue: [
+		^ self ___syntaxError___: 'expected ''(''' at: (tokens at: lb)].
+	((head isKeyword: 'def') or: [head isKeyword: 'class']) ifFalse: [
+		[self ___lookAheadAt___: lb - 1 do: [self parseStarExpressions]]
+			on: SyntaxError
+			do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax'
+					ifTrue: [ex return: nil]
+					ifFalse: [ex pass]]].
+	^ anError pass
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___sourceText___: aString [
 	"The text this parser locates its errors in, for a parse of one token cut
@@ -4240,18 +4298,38 @@ PythonParser >> ___tokensHaveTopLevelComma___: someTokens [
 
 { #category : 'Grail-parsing' }
 PythonParser >> ___topLevelEqualsIn___: seg [
-	"The position within seg of its first ``='' outside brackets -- where a type
-	parameter's default starts -- or nil."
+	"The position within seg, a run of token indexes, of its first ``='' at the
+	top level -- where a parameter's default starts -- or nil."
 
-	| depth |
-	depth := 0.
-	seg doWithIndex: [:index :at |
-		| t |
-		t := tokens at: index.
-		((t isOp: '(') or: [(t isOp: '[') or: [t isOp: '{']]) ifTrue: [depth := depth + 1].
-		((t isOp: ')') or: [(t isOp: ']') or: [t isOp: '}']]) ifTrue: [depth := depth - 1].
-		(depth = 0 and: [t isOp: '=']) ifTrue: [^ at]].
+	self ___topLevelFrom: seg first to: seg last do: [:k |
+		((tokens at: k) isOp: '=') ifTrue: [^ k - seg first + 1]].
 	^ nil
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___topLevelFrom: first to: last do: aBlock [
+	"Evaluate aBlock with the index of each token of first..last that is outside
+	every bracket and every lambda's parameters, so that a ``,'', ``='' or ``:''
+	it meets belongs to the construct and not to an expression in it:
+	``k=lambda a, b=1: a'' is one parameter with one default."
+
+	| depth lambdas |
+	depth := 0.
+	lambdas := 0.
+	first to: last do: [:k |
+		| t |
+		t := tokens at: k.
+		((t isOp: '(') or: [(t isOp: '[') or: [t isOp: '{']])
+			ifTrue: [depth := depth + 1]
+			ifFalse: [((t isOp: ')') or: [(t isOp: ']') or: [t isOp: '}']])
+				ifTrue: [depth := depth - 1]
+				ifFalse: [depth = 0 ifTrue: [
+					(t isKeyword: 'lambda')
+						ifTrue: [lambdas := lambdas + 1]
+						ifFalse: [(lambdas > 0 and: [t isOp: ':'])
+							ifTrue: [lambdas := lambdas - 1]
+							ifFalse: [lambdas = 0 ifTrue: [aBlock value: k]]]]]]]
 
 ]
 
@@ -4270,49 +4348,24 @@ PythonParser >> ___typeAliasTarget___: aToken [
 
 ]
 
-{ #category : 'Grail-parsing' }
-PythonParser >> ___typeParamNameIn___: seg [
-	"The NAME token of the type parameter seg holds, past its stars, or nil."
-
-	seg do: [:index |
-		| t |
-		t := tokens at: index.
-		((t isOp: '*') or: [t isOp: '**']) ifFalse: [^ t isName ifTrue: [t] ifFalse: [nil]]].
-	^ nil
-
-]
-
 { #category : 'Grail-parsing - type params' }
-PythonParser >> ___typeParamsFrom: first to: last [
-	"Each type parameter between the brackets, as {kind. name. boundRange.
-	constraintsRange. defaultRange. segment} -- kind 0 TypeVar, 1 TypeVarTuple
-	(``*Ts''), 2 ParamSpec (``**P''); each range an Array of token indexes, or
-	nil; the segment the indexes of the whole parameter.
+PythonParser >> ___typeParamsAt___: lb [
+	"The type parameters of the list whose ``['' is token lb, after the name of a
+	def, a class or a type alias: each {kind. name. bound. constraints. default.
+	tokens}.  kind is 0 for a TypeVar, 1 for a TypeVarTuple (``*Ts'') and 2 for a
+	ParamSpec (``**P''); the name is a String; the rest are Arrays of token
+	indexes, nil when absent.  ``T: (A, B)'' is constraints, not a bound, as in
+	CPython: the expression is a tuple.
 
-	``T: (A, B)'' is a CONSTRAINT tuple, not a bound -- CPython tells them
-	apart syntactically, by the bound being a parenthesised tuple."
+	The list is PARSED, ahead of the statement, so that one CPython refuses is
+	refused as CPython does it (___signalTypeParamError___:at:).  It used to be
+	split at its commas and first ``='': ``def f[*]()'' ended the process,
+	``def f[5]()'' compiled, and ``def f[T: g(a=1)]()'' and ``def f[T: lambda x,
+	y: 1]()'' did not."
 
-	| result |
-	result := OrderedCollection new.
-	(self ___segmentsFrom: first to: last) do: [:seg |
-		| k kind pname eq bound constraints default |
-		k := 1.
-		kind := 0.
-		((tokens at: (seg at: k)) isOp: '*') ifTrue: [kind := 1. k := k + 1].
-		((tokens at: (seg at: k)) isOp: '**') ifTrue: [kind := 2. k := k + 1].
-		pname := (tokens at: (seg at: k)) value asString.
-		k := k + 1.
-		eq := nil.
-		k to: seg size do: [:m |
-			(eq isNil and: [(tokens at: (seg at: m)) isOp: '=']) ifTrue: [eq := m]].
-		bound := nil. constraints := nil. default := nil.
-		(k <= seg size and: [(tokens at: (seg at: k)) isOp: ':']) ifTrue: [
-			bound := seg copyFrom: k + 1 to: (eq ifNil: [seg size + 1]) - 1.
-			(self ___isParenthesisedTuple___: bound)
-				ifTrue: [constraints := bound. bound := nil]].
-		eq notNil ifTrue: [default := seg copyFrom: eq + 1 to: seg size].
-		result add: {kind. pname. bound. constraints. default. seg}].
-	^ result
+	^ [self ___lookAheadAt___: lb + 1 do: [self ___parseTypeParams___]]
+		on: SyntaxError
+		do: [:ex | self ___signalTypeParamError___: ex at: lb]
 
 ]
 
@@ -9051,59 +9104,15 @@ PythonParser >> skipTypeParams [
 	placeholder, so its constraints have nothing to act on.  A consumer that
 	wants the bare name strips the stars (ExecBlock >> ___pyTypeVarNamed___:)."
 
-	| depth tok names expectName stars boundToks inBound sawAsync sawFor |
+	| lb names |
 	names := OrderedCollection new.
-	tok := self peek.
-	(tok notNil and: [tok isOp: '[']) ifFalse: [^ names asArray].
-	self ___checkTypeParamsAt___: position.
-	depth := 0.
-	expectName := false.
-	stars := ''.
-	boundToks := nil.
-	inBound := false.
-	sawAsync := false.
-	sawFor := false.
-	[
-		tok := self advance.
-		"A bound or default is DROPPED here, so it never reaches
-		ModuleAst >> ___validateAsyncPlacement___:scope:.  It runs in a type-
-		parameter scope, which is never async, so any await / async for in it
-		is CPython's SyntaxError (``def f[T=[await x for x in y]](): pass'')."
-		((tok isKeyword: 'await') or: [tok isKeyword: 'async']) ifTrue: [sawAsync := true].
-		(tok isKeyword: 'for') ifTrue: [sawFor := true].
-		"ONE depth for every bracket kind.  It counted only [ and ], so the comma
-		inside a constraint tuple -- ``[U: (int, bytes)]'' -- read as the next
-		parameter and ``bytes'' became a type parameter of its own."
-		((tok isOp: ']') or: [(tok isOp: ')') or: [tok isOp: '}']])
-			ifTrue: [depth := depth - 1].
-		"A bound or constraint: every token after the colon, up to the comma or
-		bracket that ends the parameter (or a PEP 696 ``= default'', which is
-		skipped)."
-		(inBound and: [depth >= 1 and: [((depth = 1) and: [(tok isOp: ',') or: [tok isOp: '=']]) not]])
-			ifTrue: [boundToks add: tok].
-		((depth = 1 and: [(tok isOp: ',') or: [tok isOp: '=']]) or: [depth = 0]) ifTrue: [
-			inBound ifTrue: [self ___recordTypeParamBound___: boundToks in: names].
-			inBound := false].
-		((tok isOp: '[') or: [(tok isOp: '(') or: [tok isOp: '{']]) ifTrue: [
-			depth := depth + 1.
-			(depth = 1 and: [tok isOp: '[']) ifTrue: [expectName := true. stars := '']].
-		"At depth 1 a comma starts the next parameter; the first identifier after
-		that (or after the opening bracket) is its name."
-		(depth = 1 and: [tok isOp: ',']) ifTrue: [expectName := true. stars := ''].
-		(depth = 1 and: [expectName and: [tok isOp: '*']]) ifTrue: [stars := '*'].
-		(depth = 1 and: [expectName and: [tok isOp: '**']]) ifTrue: [stars := '**'].
-		(depth = 1 and: [expectName and: [tok type == #NAME]]) ifTrue: [
-			names add: stars , tok value asString.
-			expectName := false].
-		(depth = 1 and: [expectName not and: [inBound not and: [tok isOp: ':']]]) ifTrue: [
-			inBound := true.
-			boundToks := OrderedCollection new].
-		depth = 0
-	] whileFalse.
-	sawAsync ifTrue: [
-		^ SyntaxError signal: (sawFor
-			ifTrue: ['asynchronous comprehension outside of an asynchronous function']
-			ifFalse: ['await expression cannot be used within a TypeVar bound'])].
+	(self atOp: '[') ifFalse: [^ names asArray].
+	lb := position.
+	(self ___typeParamsAt___: lb) do: [:p |
+		names add: (#('' '*' '**') at: (p at: 1) + 1) , (p at: 2).
+		((p at: 3) ifNil: [p at: 4]) ifNotNil: [:range |
+			self ___recordTypeParamBound___: (range collect: [:k | tokens at: k]) in: names]].
+	position := (self ___indexOfClose___: lb) + 1.
 	^ names asArray
 
 ]
