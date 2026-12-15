@@ -180,14 +180,10 @@ PyMethodIRBuilder >> ___irGenerateFor___: aClass [
 	    became per-class layout POSITIONS read through accessor sends,
 	    docs/Instance_Attribute_Indexed_Slots.md.  The rewrite is kept so a
 	    leaf, if one comes back, cannot carry one class's offset to another.);
-	  * a class statement's helper, which the method SENDS to its receiver.
-	    Where aClass reaches it (its own, or inherited) the send stays as it
-	    is.  Where aClass does NOT -- a special receiver's class, an unrelated
-	    class a five-argument def is moved onto -- the helper is generated for
-	    aClass too and the method PERFORMS it instead of sending its selector
-	    (___irWithHelpersReachableFrom___:do:, P2.3a).  Not installed here: a
-	    consumer that installs calls ___irRegenerateOn___:, which files the
-	    helpers.
+	  * a class statement's helper, which the method PERFORMS on its
+	    receiver (___irPerformingHelpers___:do:) and which is generated for
+	    aClass too.  Not installed here: a consumer that installs calls
+	    ___irRegenerateOn___:, which files the helpers.
 
 	Nothing else in the tree names a class.  super() reads the DEFINING class
 	through the module instance by name, globals are literal associations off
@@ -197,7 +193,9 @@ PyMethodIRBuilder >> ___irGenerateFor___: aClass [
 	targetClass := aClass.
 	methNode class: aClass.
 	self ___resolveDeferredInstVarsOn___: aClass.
-	^ self ___irWithHelpersReachableFrom___: aClass do: [self generatedMethod]
+	^ self
+		___irPerformingHelpers___: [:entry | self ___irGenerateHelper___: entry for: aClass]
+		do: [self generatedMethod]
 
 ]
 
@@ -222,12 +220,45 @@ PyMethodIRBuilder >> ___irGenerateFor___: aClass as: aSelector [
 PyMethodIRBuilder >> ___irGenerateHelper___: anEntry for: aClass [
 	"The class-statement helper anEntry ({ selector. builder.
 	alsoOnTheMetaclass }, see classHelpers) as a method of aClass, installed
-	NOWHERE -- for a copy of this method onto a class that cannot reach the
-	helper (___irWithHelpersReachableFrom___:do:).  Generated from its IR, so a
-	helper's own class statements are handled the same way, recursively.  A
-	failure raises: the consumer then keeps its old route."
+	NOWHERE -- for a copy of this method generated for aClass
+	(___irGenerateFor___:).  Generated from its IR, so a helper's own class
+	statements are handled the same way, recursively.  A failure raises: the
+	consumer then keeps its old route.
 
-	^ (anEntry at: 2) ___irGenerateFor___: aClass
+	Even where aClass has a method under the helper's selector: the selector is
+	a source offset and a class name, which two modules can share, so one found
+	by name on an unrelated class may build a different class.
+
+	The census counts the ones aClass has no such method for, its metaclass
+	asked for a def that runs with the class as its receiver."
+
+	| helper |
+	helper := (anEntry at: 2) ___irGenerateFor___: aClass.
+	(importlib ___irCensusOn___
+		and: [(((anEntry at: 3) ifTrue: [aClass class] ifFalse: [aClass])
+			whichClassIncludesSelector: (anEntry at: 1) environmentId: 1) isNil]) ifTrue: [
+				importlib ___irCensusNote___: ((anEntry at: 3)
+						ifTrue: [#'cp:helper:class-performed']
+						ifFalse: [#'cp:helper:performed'])
+					module: importlib ___irCensusModuleName___
+					def: aClass name asString , '>>' , (anEntry at: 1) asString count: 1].
+	^ helper
+
+]
+
+{ #category : 'generation' }
+PyMethodIRBuilder >> ___irInstalledHelper___: anEntry [
+	"The class-statement helper anEntry ({ selector. builder.
+	alsoOnTheMetaclass }, see classHelpers) as it was filed on targetClass for
+	this build (___compileClassHelper___:source:on:): the metaclass's where the
+	def runs with the class as its receiver.  Read from the class's own
+	dictionary, so an inherited helper of the same selector cannot stand in."
+
+	| home |
+	home := (anEntry at: 3) ifTrue: [targetClass class] ifFalse: [targetClass].
+	^ (home compiledMethodAt: (anEntry at: 1) environmentId: 1 otherwise: nil)
+		ifNil: [Error signal: 'PyMethodIRBuilder: ' , home name asString
+			, ' has no class-statement helper ' , (anEntry at: 1) printString]
 
 ]
 
@@ -285,14 +316,64 @@ PyMethodIRBuilder >> ___irNoteClassHelper___: aSelector source: aString classSid
 PyMethodIRBuilder >> ___irNoteClassHelperSend___: aSendNode selector: aSelector [
 	"Remember aSendNode as a send of the class-statement helper aSelector, and
 	answer it.  ClassDefAst >> ___emitIRStatementOn___: notes every helper send
-	it emits, so a generation for a class that cannot reach the helper can
-	turn the send into a perform of a helper generated for that class
-	(___irWithHelpersReachableFrom___:do:).  Recording writes nothing into the
-	tree: the method built here is exactly the one built before."
+	it emits, and each generation turns the send into a perform of the helper
+	that belongs to the method it generates (___irPerformingHelpers___:do:).
+	Recording writes nothing into the tree."
 
 	classHelperSends isNil ifTrue: [classHelperSends := OrderedCollection new].
 	classHelperSends add: (Array with: aSelector with: aSendNode).
 	^ aSendNode
+
+]
+
+{ #category : 'generation' }
+PyMethodIRBuilder >> ___irPerformingHelpers___: aHelperBlock do: aBlock [
+	"Evaluate aBlock -- a generation -- with every send of a class-statement
+	helper turned into a perform of the helper METHOD that aHelperBlock
+	answers for the helper's entry (see classHelpers), and answer its value.
+
+	A method never SENDS a helper: a send is looked up on the receiver, and the
+	receiver need not be an instance of the class the def was written in.
+	Python's functions take any first argument, and Grail runs the one compiled
+	method for all of them -- ``C.m(other)'', ``D.m = C.m'', the class
+	dataclass(slots=True) rebuilds from C's namespace, super() in a class whose
+	base is a merged copy -- so the send reached a class with no such helper
+	and died with a MessageNotUnderstood no Python ``except'' can see.  It
+	could also find the wrong one: the selector is a source offset and a class
+	name, which two modules can share.  The method therefore holds its helper
+	as a literal and runs it on its own receiver
+	(___irWithHelperSend___:performing:do:), whatever that is.
+
+	The helper is still FILED on the class (___irNoteClassHelper___:...), where
+	a rebuild replaces it and the module's bookkeeping finds it.
+
+	Each selector is taken once, with every send of it: a second entry under
+	the same selector would rewrite sends that are already performs.
+
+	A helper whose send was not recorded raises: the method would be left with
+	a send nothing here can fix.  The consumer then refuses the copy, or the
+	def falls back to text."
+
+	| retargets seen run |
+	classHelpers isNil ifTrue: [^ aBlock value].
+	retargets := OrderedCollection new.
+	seen := IdentitySet new.
+	classHelpers do: [:entry |
+		(seen includes: (entry at: 1)) ifFalse: [ | sends helper |
+			seen add: (entry at: 1).
+			sends := (classHelperSends ifNil: [#()])
+				select: [:pair | (pair at: 1) == (entry at: 1)].
+			sends isEmpty ifTrue: [
+				Error signal: 'PyMethodIRBuilder: no send recorded for the class-statement helper '
+					, (entry at: 1) printString].
+			helper := aHelperBlock value: entry.
+			sends do: [:pair | retargets add: (Array with: (pair at: 2) with: helper)]]].
+	run := aBlock.
+	retargets do: [:r |
+		| inner |
+		inner := run.
+		run := [self ___irWithHelperSend___: (r at: 1) performing: (r at: 2) do: inner]].
+	^ run value
 
 ]
 
@@ -363,67 +444,6 @@ PyMethodIRBuilder >> ___irWithHelperSend___: aSendNode performing: aMethod do: a
 	   aSendNode appendArgument: (GsComLiteralNode newObject: aMethod).
 	   aBlock value]
 		ensure: [1 to: n do: [:i | aSendNode instVarAt: i put: (saved at: i)]]
-
-]
-
-{ #category : 'generation' }
-PyMethodIRBuilder >> ___irWithHelpersReachableFrom___: aClass do: aBlock [
-	"Evaluate aBlock -- a generation for aClass -- with every class-statement
-	helper aClass cannot reach PERFORMED rather than sent: generated for aClass
-	(___irGenerateHelper___:for:) and run with the method's own receiver
-	through ___irWithHelperSend___:performing:do:.
-
-	This is what lets a copy onto such a class build its class statement with
-	no text (P2.3a): UnboundMethod's special-receiver form (SmallInteger,
-	Boolean, ... reach none of a Python class's methods) and its five-argument
-	``___grailDirect'' copy onto an unrelated class used to fall back to the
-	method's text twin, which built the class inline.  The helper generated
-	for aClass is that same inline build, so the copy behaves as the twin did.
-
-	A helper filed on the METACLASS too -- a __new__ or implicit classmethod
-	that defines a class (ClassDefAst >> ___irRunsWithClassReceiver___): the
-	def runs with the CLASS as its receiver, so its send looks on aClass's
-	metaclass, and where that reaches the helper (a shadow on the definer or
-	a subclass) the send stays.  Where it does not, the copy is a special
-	receiver's or a direct copy's, and its receiver is an INSTANCE of aClass
-	(``Home.__new__(3)'' runs the def with 3 for cls), so the helper is
-	generated for aClass, as for an instance-side helper, and performed
-	(P2.3b; counted as ``cp:helper:class-performed'').  Until P2.3b this case
-	refused and the copy fell back to the method's text twin.
-
-	A helper whose send was not recorded still refuses: the consumer then
-	shares the method or refuses the copy."
-
-	| retargets seen run |
-	retargets := OrderedCollection new.
-	seen := IdentitySet new.
-	classHelpers ifNotNil: [
-		classHelpers do: [:entry |
-			| receiver sends helper |
-			receiver := (entry at: 3) ifTrue: [aClass class] ifFalse: [aClass].
-			((receiver whichClassIncludesSelector: (entry at: 1) environmentId: env) isNil
-				and: [(seen includes: (entry at: 1)) not]) ifTrue: [
-					seen add: (entry at: 1).
-					sends := (classHelperSends ifNil: [#()])
-						select: [:pair | (pair at: 1) == (entry at: 1)].
-					sends isEmpty ifTrue: [
-						Error signal: 'PyMethodIRBuilder: ' , aClass name asString
-							, ' cannot reach the class-statement helper '
-							, (entry at: 1) printString].
-					helper := self ___irGenerateHelper___: entry for: aClass.
-					importlib ___irCensusOn___ ifTrue: [
-						importlib ___irCensusNote___: ((entry at: 3)
-								ifTrue: [#'cp:helper:class-performed']
-								ifFalse: [#'cp:helper:performed'])
-							module: importlib ___irCensusModuleName___
-							def: aClass name asString , '>>' , (entry at: 1) asString count: 1].
-					sends do: [:pair | retargets add: (Array with: (pair at: 2) with: helper)]]]].
-	run := aBlock.
-	retargets do: [:r |
-		| inner |
-		inner := run.
-		run := [self ___irWithHelperSend___: (r at: 1) performing: (r at: 2) do: inner]].
-	^ run value
 
 ]
 
@@ -1413,7 +1433,9 @@ PyMethodIRBuilder >> install [
 		and: [classHelpersInstalledFor ~~ targetClass]]) ifTrue: [
 		Error signal: 'PyMethodIRBuilder: deferred class helpers not installed for '
 			, targetClass name asString].
-	meth := self generatedMethod.
+	meth := self
+		___irPerformingHelpers___: [:entry | self ___irInstalledHelper___: entry]
+		do: [self generatedMethod].
 	self ensureEnvDict at: methNode selector put: meth.
 	Behavior _clearLookupCaches: env.
 	env = 0 ifFalse: [Behavior _clearLookupCaches: 0].
