@@ -1545,17 +1545,25 @@ module >> dynamicInstVarAt: aSymbol put: aValue [
 	gemdb'', every class statement and every constant, changing nothing.
 	Every module-scope store the codegen emits, and a ``global'' store from a
 	function, comes through here.  nil and _remoteNil are never skipped: they
-	are the primitive's absent and remove markers, not values."
+	are the primitive's absent and remove markers, not values.
+
+	A store that reaches the module itself, and changes it, makes the
+	deployed module differ from its file, which Rowan is told
+	(importlib class >> ___noteEditOf___:global:value:removed:)."
 
 	| current |
 	self ___globalStoreIsSessionLocal___
 		ifTrue: [^ self ___sessionGlobalAt___: aSymbol put: aValue].
 	(aValue == nil or: [aValue == _remoteNil]) ifTrue: [
 		self ___spilledGlobalRemove___: aSymbol.
+		importlib ___noteEditOf___: self global: aSymbol value: nil removed: true.
 		^ super dynamicInstVarAt: aSymbol put: aValue].
 	current := super dynamicInstVarAt: aSymbol.
-	current == nil ifTrue: [^ self ___storeNewGlobal___: aSymbol put: aValue].
+	current == nil ifTrue: [
+		importlib ___noteEditOf___: self global: aSymbol value: aValue removed: false.
+		^ self ___storeNewGlobal___: aSymbol put: aValue].
 	(current == aValue or: [self ___isSameImmutable___: current as: aValue]) ifTrue: [^ aValue].
+	importlib ___noteEditOf___: self global: aSymbol value: aValue removed: false.
 	^ super dynamicInstVarAt: aSymbol put: aValue
 
 ]

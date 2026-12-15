@@ -123,13 +123,20 @@ PyInstanceDict >> ___overflowCreate___ [
 
 	A KeyValueDictionary, which is what Grail's ``dict'' IS -- so a non-string key
 	hashes and compares exactly as it would in any other Python dict, rather than
-	by some rule peculiar to namespaces."
+	by some rule peculiar to namespaces.
+
+	An instance of a Python class with such a key gets attribute reads that
+	compare against it, as CPython's dict probe does: its class is given them
+	here, the first time (object>>___grailInstallForeignKeyLookup___)."
 
 	| d |
 	d := self ___overflow___.
 	d == nil ifTrue: [
 		d := KeyValueDictionary @env0:new.
-		source @env0:dynamicInstVarAt: self ___overflowSlot___ put: d].
+		source @env0:dynamicInstVarAt: self ___overflowSlot___ put: d.
+		(source isKindOf: PythonInstance) ifTrue: [
+			[source class @env1:___grailInstallForeignKeyLookup___]
+				on: AbstractException do: [:ex | ex return: nil]]].
 	^ d
 
 ]

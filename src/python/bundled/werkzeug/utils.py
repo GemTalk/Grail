@@ -472,7 +472,12 @@ def send_file(
         if file is None:
             file = open(path, "rb")  # type: ignore
         elif isinstance(file, io.BytesIO):
-            size = file.getbuffer().nbytes
+            # Grail-patched: release the view at once, as CPython's refcount
+            # does on this line.  Grail has no refcount, so a view merely
+            # dropped is found gone only by a collection, which the close at
+            # the end of the response would run (BytesIO >> getbuffer).
+            with file.getbuffer() as view:
+                size = view.nbytes
         elif isinstance(file, io.TextIOBase):
             raise ValueError("Files must be opened in binary mode or use BytesIO.")
 

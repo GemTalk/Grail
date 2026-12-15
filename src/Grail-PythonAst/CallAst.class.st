@@ -506,6 +506,17 @@ CallAst class >> ___isValueAccessorCategory___: aCategory [
 
 ]
 
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> ___localDunderClassCellKey___ [
+	"The key a method-local class's ``__class__'' and zero-argument super()
+	read: its statement cell (localClassCellKey) once the class statement has
+	decided one, else the name-binding cell, as before."
+
+	^ self localClassCellKey
+		ifNil: ['___cell_' , self classBeingCompiled asString , '___']
+
+]
+
 { #category : 'Grail-Attr Accessors' }
 CallAst class >> ___moduleClassReadSelector___: aNameString [
 	"The selector codegen sends to the MODULE INSTANCE to read the module-level
@@ -597,13 +608,18 @@ CallAst class >> ___printClassObjectOn___: aStream cellSelector: aCellSelector [
 		^ aStream nextPutAll: self ___classBeingCompiledVar___].
 	(self classDefIsModuleScope == false or: [self moduleClassBeingCompiled isNil])
 		ifTrue: [
+			"``__class__'' reads the class statement's own cell, ``del __class__''
+			the name-binding cell it always emptied (localClassCellKey says why
+			the two differ)."
 			self addCapturedClassName: self classBeingCompiled.
 			aStream
 				nextPutAll: '(self @env1:';
 				nextPutAll: aCellSelector;
-				nextPutAll: ': #''___cell_';
-				nextPutAll: self classBeingCompiled asString;
-				nextPutAll: '___'')']
+				nextPutAll: ': #''';
+				nextPutAll: (aCellSelector = '___dunderClassCell___'
+					ifTrue: [self ___localDunderClassCellKey___]
+					ifFalse: ['___cell_' , self classBeingCompiled asString , '___']);
+				nextPutAll: ''')']
 		ifFalse: [
 			aStream
 				nextPutAll: '((';
@@ -707,7 +723,16 @@ CallAst class >> ___recordClassCellMethod___ [
 	Recorded against the CLASS-BODY-LEVEL def, not the innermost one: a nested
 	function that reads ``__class__'' makes the method containing it close over
 	the cell too, which is what ``__closure__'' is asked about.  Silently does
-	nothing outside a class body, where there is no method to attribute it to."
+	nothing outside a class body, where there is no method to attribute it to.
+
+	Recorded under its code-table key too (ClassDefAst >>
+	___codeTableKeyFor___:), the selector its function handle looks itself up
+	by, which UnboundMethod >> ___classCellOwnerFor___: and the co_freevars
+	stamp (Behavior >> ___grailStampClassCellFreevars___:owner:) match against.
+	For a property's setter (``x:'') and deleter (``___propDeleter_x'') that is
+	not the def's name, so neither reported the cell, and dataclass(slots=True)
+	could not re-point it at the new class (test_dataclasses'
+	test_slots_dunder_class_property_deleter)."
 
 	| names node last |
 	names := self classCellMethodNames.
@@ -718,6 +743,7 @@ CallAst class >> ___recordClassCellMethod___ [
 		(node isKindOf: ClassDefAst) ifTrue: [
 			last == nil ifTrue: [^ self].
 			names add: last ___mangledName___ asSymbol.
+			names add: (node ___codeTableKeyFor___: last) asSymbol.
 			^ self].
 		(node isKindOf: FunctionDefAst) ifTrue: [last := node].
 		node := node parent].
@@ -1605,6 +1631,34 @@ CallAst class >> isSelfReference: aSymbol [
 ]
 
 { #category : 'Grail-Class Compile Context' }
+CallAst class >> localClassCellKey [
+	"The key of the ``__class__'' cell a METHOD-LOCAL class stores on itself
+	(ClassDefAst >> ___moduleClassCellKey___, the same statement key a
+	module-scope class's is), while that class's methods are being compiled,
+	or nil.  ``__class__'' and zero-argument super() in those methods read it
+	(___printClassObjectOn___:cellSelector:, ___localDunderClassCellKey___).
+
+	It used to be the name-binding cell, ``___cell_<Name>___'', which is also
+	what a method's read of the class's NAME goes through, and which follows
+	the name: a class decorator's result is assigned to the variable the cell
+	reads, and the class statement then stores the cell on that result too.
+	So a decorator returning another class W gave the class's own methods W
+	for ``__class__'', and zero-argument super() in them, run on a W instance,
+	reached the very method it was called from and recursed.  CPython's
+	``__class__'' is the class the statement built, whatever the decorators
+	answer, while the name follows them: two cells, as here."
+
+	^ self ___compileContext___ at: #'localClassCellKey' otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> localClassCellKey: aSymbolOrNil [
+	self ___compileContext___ at: #'localClassCellKey' put: aSymbolOrNil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
 CallAst class >> methodAnnotationClassScope [
 	"The names a class body binds, while ClassDefAst >>
 	emitMethodAnnotationsTableOn:className: emits that class's METHOD
@@ -2302,7 +2356,19 @@ CallAst >> ___directCallSelector___ [
 	argument that rebinds recv.m.  So the direct send is taken only when no
 	argument's evaluation can be observed or changed by the lookup."
 	self ___argumentsAreUnobservable___ ifFalse: [^ nil].
-	^ self class fastPathSelectorForAttr: attrSym arity: arguments size
+	"12. A selector the compiler reserves -- the one test that keeps a class
+	body's binding from compiling as a method (ModuleAst class >>
+	___selectorIsReserved___:).  Sent, it is the same defect as exclusion 3's,
+	which named only three of them.  An inlined control selector refuses to
+	compile: ``m.ifTrue(1)'' is ``m ifTrue: 1'', and the text compiler fails
+	the whole method with 'The object was not a block'.  The IR arm sends it
+	as a real send.  A special-bytecode selector compiles to the VM's own
+	answer in both arms: ``m.isKindOf(1)'' runs the kernel's isKindOf: and
+	raises ArgumentTypeError, which no Python except catches.  So the call
+	keeps the load-then-call, as it does with the flag off
+	(tests/python/reserved_selector_names.py, reserved_methods_called)."
+	^ (self class fastPathSelectorForAttr: attrSym arity: arguments size)
+		ifNotNil: [:sel | (ModuleAst ___selectorIsReserved___: sel) ifTrue: [nil] ifFalse: [sel]]
 
 ]
 
@@ -2675,10 +2741,15 @@ CallAst >> ___emitIRDefiningClassReadOn___: aBuilder cellSelector: aCellSelector
 		^ aBuilder
 			send: CallAst classBeingCompiled asSymbol
 			to: (self ___irModuleInstanceOn___: aBuilder) with: { } env: 1].
+	"Zero-argument super() reads the class statement's own cell, as the text
+	does; ``super(C, obj)'' names C and reads the name-binding cell
+	(CallAst class >> localClassCellKey)."
 	^ aBuilder
 		send: aCellSelector
 		to: aBuilder selfNode
-		with: { aBuilder obj: ('___cell_' , CallAst classBeingCompiled asString , '___') asSymbol }
+		with: { aBuilder obj: (aCellSelector == #'___classCellForSuper___:'
+			ifTrue: [CallAst ___localDunderClassCellKey___]
+			ifFalse: ['___cell_' , CallAst classBeingCompiled asString , '___']) asSymbol }
 		env: 1
 
 ]
@@ -3777,11 +3848,13 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 				(CallAst classDefIsModuleScope == false
 						or: [CallAst moduleClassBeingCompiled isNil])
 					ifTrue: [
+						"The class statement's own cell, as ``__class__'' reads
+						 (CallAst class >> localClassCellKey)."
 						CallAst addCapturedClassName: CallAst classBeingCompiled.
 						aStream
-							nextPutAll: '(self @env1:___classCellForSuper___: #''___cell_';
-							nextPutAll: CallAst classBeingCompiled asString;
-							nextPutAll: '___'')']
+							nextPutAll: '(self @env1:___classCellForSuper___: #''';
+							nextPutAll: CallAst ___localDunderClassCellKey___;
+							nextPutAll: ''')']
 					ifFalse: [
 						aStream
 							nextPutAll: '((';

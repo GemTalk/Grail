@@ -451,6 +451,27 @@ FunctionDefAst >> ___decoratorBaseIsClassSide___ [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___decoratorBaseName___ [
+	"The selector this def's method compiles under, which is what its decorator
+	chain must name as the base: the plain name, except for a property DELETER.
+	ClassDefAst compiles every ``@x.deleter'' def under ``___propDeleter_x''
+	(isDeleterDecorated), so the plain name is the getter's, or nothing.
+
+	With no @property getter declared before it -- ``x = property()'' in the
+	body -- ``x.deleter(f)'' is an ordinary decorator, and f was a handle on
+	the plain name: the property's fdel named a method that did not exist.
+	``fdel.__code__'' raised (dataclasses' slots rebuild reads it, test_
+	dataclasses test_slots_dunder_class_property_deleter), and calling fdel
+	recursed through the property it belongs to.  ``del obj.x'' worked
+	throughout, because the delete path sends ``___propDeleter_x'' itself."
+
+	^ self isDeleterDecorated
+		ifTrue: ['___propDeleter_' , self ___mangledName___ asString]
+		ifFalse: [name]
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___decoratorLineFor___: decoList index: anIndex [
 	"The source line of decoList's anIndex-th decorator, or nil.  decoList is
 	decorator_list or an order-preserving selection of it (the method
@@ -858,13 +879,24 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 	Built at the DEF SITE, outside the closure's local bindings, so the
 	expressions resolve in the enclosing scope as the text's
 	annotationOwnerDefNode makes them; each is wrapped in a thunk and not
-	evaluated until __annotations__ is read."
+	evaluated until __annotations__ is read.
 
-	| savedOwner |
+	Opened by the text's prologue and stamped as it is, ``(PyAnnotate
+	@env1:___annotateFormat___: ___annArgs___ kw: ___annKw___ name: '<q>')''
+	and ``@env0:___pyAnnotateNamed___: '<q>''' -- see emitAnnotateBlockOn:."
+
+	| savedOwner qualname blk |
+	qualname := (self ___qualifiedNameFor___: name) , '.__annotate__'.
 	savedOwner := CallAst annotationOwnerDefNode.
 	CallAst annotationOwnerDefNode: self.
-	^ [aBuilder blockWithArgs: #(#'___annArgs___' #'___annKw___') temps: #() do: [:argLeaves :tempLeaves |
+	blk := [aBuilder blockWithArgs: #(#'___annArgs___' #'___annKw___') temps: #() do: [:argLeaves :tempLeaves |
 		| specs entry |
+		aBuilder atNode: self.
+		aBuilder add: (aBuilder
+			send: #'___annotateFormat___:kw:name:'
+			to: (aBuilder globalNamed: #PyAnnotate)
+			with: { aBuilder var: (argLeaves at: 1). aBuilder var: (argLeaves at: 2). aBuilder obj: qualname }
+			env: 1).
 		specs := OrderedCollection new.
 		entry := [:key :node |
 			| thunk args names |
@@ -933,7 +965,9 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 		aBuilder add: (aBuilder
 			cascade: (aBuilder send: #new to: (aBuilder globalNamed: #PyDict) with: { } env: 0)
 			specs: specs)]]
-		ensure: [CallAst annotationOwnerDefNode: savedOwner]
+		ensure: [CallAst annotationOwnerDefNode: savedOwner].
+	aBuilder atNode: self.
+	^ aBuilder send: #'___pyAnnotateNamed___:' to: blk with: { aBuilder obj: qualname } env: 0
 
 ]
 
@@ -1101,6 +1135,7 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 	finished PyCode, each answering the code object --
 
 	    ((((code ___setFlags___: n)
+	        ___markReadsOnlyItsArguments___                 when ___readsOnlyItsArguments___
 	        ___setFreevars___: #(...))                      when free variables
 	        ___setConsts___: (tuple withAll: (Array with: (PyCode name:filename:
 	            firstlineno:) ...)))                        when nested scopes
@@ -1123,6 +1158,9 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 	| code freeNames varNames scopes consts text |
 	code := aBuilder send: #'___setFlags___:' to: codeNode
 		with: { aBuilder obj: (self ___coFlags___: isNested) } env: 0.
+	self ___readsOnlyItsArguments___ ifTrue: [
+		code := aBuilder send: #'___markReadsOnlyItsArguments___' to: code
+			with: { } env: 0].
 	freeNames := CallAst ___freeVariableNamesFor___: self.
 	freeNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setFreevars___:' to: code
@@ -5974,6 +6012,51 @@ FunctionDefAst >> ___readsEarlierBindingOf___: aSymbol [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___readsOnlyItsArguments___ [
+	"Whether this def's body depends on nothing but its own arguments, so that
+	its compiled body computes what CPython would under ANY globals.
+
+	``types.FunctionType(f.__code__, globals, ...)'' runs f's code against the
+	globals it is given.  Grail has no bytecode to rebind: a global read is
+	compiled against f's own module.  So it can reuse f's compiled body only
+	where that makes no difference, and this predicate, stamped onto the
+	code object (PyCode >> ___markReadsOnlyItsArguments___), is how it knows.
+
+	Every condition is about where a name could come from other than an
+	argument, and each one is a refusal when in doubt:
+
+	  * no free variables -- their cells belong to an activation, and Grail
+	    cannot hand the body different ones;
+	  * no ``global'' declaration;
+	  * every name the body mentions is a parameter or a local.  ``reads'' is
+	    the parser's whole mention set, store targets and names propagated out
+	    of nested scopes included, so a builtin (``len''), a global and the
+	    def's own name all disqualify it;
+	  * no nested def, lambda, class or generator expression: CPython takes a
+	    new function's ``__module__'', and a class's, from the globals'
+	    ``__name__'';
+	  * no import, which resolves relative names through the globals."
+
+	| names |
+	body isNil ifTrue: [^ false].
+	(CallAst ___freeVariableNamesFor___: self) isEmpty ifFalse: [^ false].
+	(body globalNames ifNil: [#()]) isEmpty ifFalse: [^ false].
+	names := IdentitySet new.
+	(body variables ifNil: [#()]) do: [:each | names add: each asSymbol].
+	self ___coVarnames___ do: [:each | names add: each asSymbol].
+	((body reads ifNil: [#()]) allSatisfy: [:each | names includes: each asSymbol])
+		ifFalse: [^ false].
+	^ (body ___anyDescendantSatisfies___: [:node |
+		(node isKindOf: FunctionDefAst)
+			or: [(node isKindOf: LambdaAst)
+			or: [(node isKindOf: ClassDefAst)
+			or: [(node isKindOf: GeneratorExpAst)
+			or: [(node isKindOf: ImportAst)
+			or: [node isKindOf: ImportFromAst]]]]]]) not
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___rebindsAnEarlierModuleBinding___ [
 	"Does an EARLIER statement of this module body store the module slot of
 	this top-level def's name?
@@ -6719,9 +6802,20 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 	___pyCallValue___:kw: recognises by numArgs == 2.  A one-parameter
 	block is NOT callable from Python -- an env-1 ``value:value:'' send
 	finds Object's not-callable raiser before reaching block invocation --
-	and annotationlib.get_annotations does call this from Python."
-	| savedOwner |
-	aStream nextPutAll: '[:___annArgs___ :___annKw___ | ((PyDict @env0:new)'.
+	and annotationlib.get_annotations does call this from Python.
+
+	Its first statement is CPython's prologue -- the ``(format, /)'' binding and
+	the refusal of a format above VALUE_WITH_FAKE_GLOBALS (PyAnnotate class >>
+	___annotateFormat___:kw:name:) -- and the block is stamped as CPython names
+	it, ``f.__annotate__'' (ExecBlock >> ___pyAnnotateNamed___:).  Both were
+	missing: the function read ``<closure>'' with signature ``()'' and answered
+	FORWARDREF and STRING itself, where test_type_annotations'
+	test_generated_annotate expects NotImplementedError."
+	| savedOwner qualname |
+	qualname := (self ___qualifiedNameFor___: name) , '.__annotate__'.
+	aStream nextPutAll: '([:___annArgs___ :___annKw___ | PyAnnotate @env1:___annotateFormat___: ___annArgs___ kw: ___annKw___ name: '.
+	self emitStringLiteral: qualname on: aStream.
+	aStream nextPutAll: '. ((PyDict @env0:new)'.
 	"Mark this def as the annotation owner for the duration, so NameAst
 	resolves the annotation expressions in the ENCLOSING scope -- the def's
 	own parameters must not shadow (CPython evaluates annotations there)."
@@ -6736,7 +6830,9 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 		self emitOneAnnotation: returns on: aStream.
 		aStream nextPut: $;]]
 		ensure: [CallAst annotationOwnerDefNode: savedOwner].
-	aStream nextPutAll: ' @env0:yourself)]'
+	aStream nextPutAll: ' @env0:yourself)] @env0:___pyAnnotateNamed___: '.
+	self emitStringLiteral: qualname on: aStream.
+	aStream nextPut: $)
 
 ]
 
@@ -6860,6 +6956,11 @@ FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
 		nextPutAll: ' @env0:___setFlags___: ';
 		nextPutAll: (self ___coFlags___: isNested) printString;
 		nextPutAll: ')'.
+	"UNARY, so it needs no parenthesis of its own from
+	emitCodeExtrasOpenOn:nested: -- it binds to the code object before the
+	next keyword setter does."
+	self ___readsOnlyItsArguments___ ifTrue: [
+		aStream nextPutAll: ' @env0:___markReadsOnlyItsArguments___'].
 	freeNames := CallAst ___freeVariableNamesFor___: self.
 	freeNames isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setFreevars___: #( '.
@@ -7468,8 +7569,22 @@ FunctionDefAst >> fixedArityForwarderArities [
 	emitted in full and a base ``def m(self)'' overridden by ``def m(self,
 	flag=False)'' dispatches like every other override."""
 
+	^ self fixedArityForwarderAritiesStrippingFirst: true
+
+]
+
+{ #category : 'Grail-Class Method Compilation' }
+FunctionDefAst >> fixedArityForwarderAritiesStrippingFirst: stripFirst [
+	"""fixedArityForwarderArities, for a def whose first parameter is the
+	Smalltalk receiver (stripFirst true: an instance method's ``self'', a
+	@classmethod's ``cls'') or for one that has none (false: a @staticmethod,
+	whose every parameter is positional -- ``def maketrans(x, y=None,
+	z=None)'' is called with one to three)."""
+
 	| maxArity nDefaults minArity |
-	maxArity := self instanceMethodArity.
+	maxArity := stripFirst
+		ifTrue: [self instanceMethodArity]
+		ifFalse: [self moduleMethodArity].
 	nDefaults := args defaults isNil ifTrue: [0] ifFalse: [args defaults size].
 	minArity := (maxArity - nDefaults) max: 0.
 	"``*args'' accepts any number of positionals, so there is no maxArity to
@@ -9819,7 +9934,8 @@ FunctionDefAst >> printMethodDecoratorsOn: e decorators: decoList className: aCl
 				printMethodDecoratorChainOn: e
 				decorators: decoList
 				index: 1
-				className: aClassName]
+				className: aClassName
+				baseName: self ___decoratorBaseName___]
 					ensure: [
 						CallAst classBodyDecoratorScope: nil.
 						CallAst inDecoratorEmit: ___savedDecoEmit___]].

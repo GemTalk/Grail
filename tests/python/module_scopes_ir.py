@@ -103,6 +103,7 @@ EXPECTED = {
     'lambda_late_global': 2,
     'lambda_defaults': ((9, 20, (), 3, []), (4, 1, (9,), 4, ['q'])),
     'lambda_meta': ('<lambda>', '<lambda>', ml('square'), True, (20,)),
+    'lambda_kwdefaults': {'z': 3},
     'lambda_sorted': ['ccc', 'bb', 'a'],
     'lambda_nested': (5, '<lambda>.<locals>.<lambda>'),
     'lambda_generator': [1],
@@ -158,7 +159,6 @@ EXPECTED = {
 # KNOWN GAPS, held apart from EXPECTED: CPython's answers, which Grail does not
 # give yet on EITHER arm (each was so before P4.3c, with the statement on text),
 # so they are printed as checks of their own and kept out of DISAGREEMENTS.
-#   lambda_kwdefaults  a lambda's __kwdefaults__ is None;
 #   comp_locals, comp_dir  locals() / dir() in a module-level comprehension list
 #                      the module's globals beside the comprehension's targets;
 #   genexp_frame, genexp_tb, uncaught_genexp  a module-level generator
@@ -167,7 +167,6 @@ EXPECTED = {
 #                      it, the text arm reads the lambda's first line (as P4.2's
 #                      MULTILINE).
 KNOWN = {
-    'lambda_kwdefaults': {'z': 3},
     'comp_locals': [['p']],
     'comp_dir': [['p']],
     'genexp_frame': '<genexpr>',

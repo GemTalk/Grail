@@ -356,6 +356,8 @@ module >> ___deleteGlobal___: aSym [
 	(Python/bytecodes.c:1536-1553, 1683-1695)."
 
 	(self ___bindsGlobal___: aSym) ifFalse: [^ NameError @env0:___signalUndefined___: aSym].
+	self @env0:___globalStoreIsSessionLocal___ ifFalse: [
+		importlib @env0:___noteEditOf___: self global: aSym value: nil removed: true].
 	self @env0:removeDynamicInstVar: aSym.
 	"...and when the name is one of the module's own top-level defs, its METHOD
 	still answers it once the slot is empty, so the def would come back: for a
@@ -1247,6 +1249,10 @@ module >> ___pyAttrDelete___: aName [
 	sym == #'__annotate__' ifTrue: [
 		^ TypeError ___signal___: 'cannot delete __annotate__ attribute'].
 	sym == #'__annotations__' ifTrue: [^ self ___deleteAnnotations___].
+	"...and __dict__ is a read-only member, as for the store (object's
+	___pyAttrStore___:put:): ``del m.__dict__'' deleted nothing and answered as
+	though it had (test_descr test_set_dict)."
+	sym == #'__dict__' ifTrue: [^ AttributeError ___signal___: 'readonly attribute'].
 	"A def whose statement has not run is not there to delete: ``del m.f''
 	during a circular import, above ``def f''."
 	(self ___isUnboundDef___: sym) ifTrue: [
@@ -1257,6 +1263,8 @@ module >> ___pyAttrDelete___: aName [
 		self @env0:removeKey: sym.
 		removed := true].
 	((self @env0:dynamicInstVarAt: sym) @env0:== nil) ifFalse: [
+		self @env0:___globalStoreIsSessionLocal___ ifFalse: [
+			importlib @env0:___noteEditOf___: self global: sym value: nil removed: true].
 		self @env0:removeDynamicInstVar: sym.
 		removed := true].
 	"A THIRD HOME: a lazily-wrapped class METHOD.  Neither store holds it and

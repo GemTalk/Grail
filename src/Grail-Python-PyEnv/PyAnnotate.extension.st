@@ -1,6 +1,54 @@
 Extension { #name : 'PyAnnotate' }
 
 { #category : 'Grail-Annotations' }
+PyAnnotate class >> ___annotateFormat___: positional kw: kwargs name: aQualname [
+	"The prologue of every compiler-generated annotate function: CPython's
+	argument binding for its signature ``(format, /)'', then its
+	``if format > VALUE_WITH_FAKE_GLOBALS: raise NotImplementedError''
+	(Python/codegen.c, codegen_setup_annotations_scope).  Answers the format.
+
+	So FORWARDREF (3) and STRING (4) are refused, as CPython's generated
+	function refuses them, and a format that does not compare with 2 raises
+	the comparison's own TypeError (``annotate(None)'').  Anything that
+	compares as not greater -- VALUE, VALUE_WITH_FAKE_GLOBALS, 0, True --
+	evaluates.  test_type_annotations' test_module and
+	test_generated_annotate call the function directly and check both.
+
+	Grail's generated functions CAN answer FORWARDREF and STRING themselves
+	(___annotationValue___:source:format:names:), which CPython's cannot: it
+	re-runs their code under fake globals instead, and Grail has no code
+	object to re-run.  Only annotationlib and functools.singledispatch ask for
+	that, with the private stand-ins ___nativeFormatFor___:format: hands out,
+	and those pass here untouched.
+
+	In ONE place at the top, not per annotation: an annotate function under
+	``from __future__ import annotations'' holds source strings and never
+	reaches ___annotationValue___:..., and CPython's refuses there too.
+	aQualname is the function's, for the messages, which CPython words with
+	it."
+
+	| count fmt |
+	count := positional @env0:size.
+	count @env0:> 1 ifTrue: [
+		^ TypeError ___signal___: (aQualname @env0:, '() takes 1 positional argument but '
+			@env0:, count @env0:printString @env0:, ' were given')].
+	kwargs @env0:== nil ifFalse: [
+		kwargs @env0:keysDo: [:k |
+			^ TypeError ___signal___: ((k @env0:asString @env0:= 'format')
+				ifTrue: [aQualname @env0:, '() got some positional-only arguments passed as keyword arguments: ''format''']
+				ifFalse: [aQualname @env0:, '() got an unexpected keyword argument '''
+					@env0:, k @env0:asString @env0:, ''''])]].
+	count @env0:= 0 ifTrue: [
+		^ TypeError ___signal___: aQualname
+			@env0:, '() missing 1 required positional argument: ''format'''].
+	fmt := positional @env0:at: 1.
+	(self ___isNativeFormat___: fmt) ifTrue: [^ fmt].
+	(fmt ___cmpGt___: 2) ___isTruthy___ ifTrue: [^ NotImplementedError ___signal___: ''].
+	^ fmt
+
+]
+
+{ #category : 'Grail-Annotations' }
 PyAnnotate class >> ___annotationValue___: aBlock source: aString format: aFormat [
 	"___annotationValue___:source:format:names:, for an annotation that reads no
 	enclosing function's names."
@@ -19,22 +67,31 @@ PyAnnotate class >> ___annotationValue___: aBlock source: aString format: aForma
 	scope; aString is the same expression's source text, computed at
 	codegen by ___annotationSourceString___.
 
-	  Format.VALUE (1)      evaluate.  A name bound nowhere raises
-	                        NameError, which is what CPython reports for
-	                        ``def f() -> nonexistent'' when the
-	                        annotations are read.
-	  Format.STRING (4)     the source text, never evaluated -- so this
-	                        format works for any annotation at all.
-	  Format.FORWARDREF (3) evaluate, but a failed evaluation yields the
-	                        marker ``('__grail_forwardref__', source,
-	                        block)'' rather than raising.  The block rides
-	                        along as the ForwardRef's evaluator -- Grail's
-	                        stand-in for CPython's __cell__, so a closure
-	                        variable bound after the def still resolves.  annotationlib.get_annotations
-	                        turns each marker into a ForwardRef; doing the
-	                        substitution THERE keeps ForwardRef a plain
-	                        Python class and keeps this method from having
-	                        to build Python objects from Smalltalk.
+	aFormat is what the function's prologue (___annotateFormat___:kw:name:)
+	let through: a private stand-in, or a format CPython's function evaluates.
+
+	  VALUE, and anything     evaluate.  A name bound nowhere raises
+	  the prologue passes     NameError, which is what CPython reports for
+	                          ``def f() -> nonexistent'' when the
+	                          annotations are read.
+	  STRING's stand-in       the source text, never evaluated -- so this
+	                          format works for any annotation at all.
+	  FORWARDREF's stand-in   evaluate, but a failed evaluation yields the
+	                          marker ``('__grail_forwardref__', source,
+	                          block)'' rather than raising.  The block rides
+	                          along as the ForwardRef's evaluator -- Grail's
+	                          stand-in for CPython's __cell__, so a closure
+	                          variable bound after the def still resolves.
+	                          annotationlib.get_annotations turns each marker
+	                          into a ForwardRef; doing the substitution THERE
+	                          keeps ForwardRef a plain Python class and keeps
+	                          this method from having to build Python objects
+	                          from Smalltalk.
+
+	The stand-ins are compared by IDENTITY, so a Format member -- a Python int
+	subclass, which a Smalltalk ``='' with 4 answers false for -- needs no
+	normalising here any more: a caller's Format.STRING never arrives, since the
+	prologue refuses it.
 
 	namePairs alternates a name the annotation reads from an ENCLOSING FUNCTION
 	with a block reading it (FunctionDefAst >> ___annotationEnclosingNamesIn___:).
@@ -48,17 +105,8 @@ PyAnnotate class >> ___annotationValue___: aBlock source: aString format: aForma
 	must answer a resolved ``int'' alongside a ForwardRef for the return,
 	which a single dict-building block that raised partway could not do."
 
-	| fmt |
-	"THE FORMAT IS NORMALISED THROUGH __index__ FIRST.  annotationlib's Format is
-	 an IntEnum, as CPython's is, and a member is a Python int SUBCLASS instance:
-	 the Smalltalk ``='' below compares it with 4 as an object and answers false,
-	 so an unnormalised Format.STRING fell through every test and was EVALUATED
-	 -- answering values where the caller asked for source text.  __index__
-	 yields the plain integer for a member and for an int alike."
-	fmt := [aFormat @env1:__index__] @env0:on: AbstractException
-		do: [:ex | ex @env0:return: aFormat].
-	fmt @env0:= 4 ifTrue: [^ aString].
-	fmt @env0:= 3 ifTrue: [
+	aFormat == self ___stringFormat___ ifTrue: [^ aString].
+	aFormat == self ___forwardRefFormat___ ifTrue: [
 		"ANY Python exception, not only NameError: CPython's FORWARDREF answers a
 		 ForwardRef for an annotation whose evaluation fails for any reason --
 		 ``obj.missing'' (AttributeError), ``1 + int'' (TypeError) -- because its
@@ -78,14 +126,6 @@ PyAnnotate class >> ___annotationValue___: aBlock source: aString format: aForma
 							ifTrue: [#()]
 							ifFalse: [{ [:positional :kwargs |
 								self ___enclosingNamesFrom___: namePairs] }])))]].
-	"VALUE (1) and VALUE_WITH_FAKE_GLOBALS (2) both evaluate -- CPython's
-	 generated annotate treats them alike.  Anything else is refused the way
-	 CPython's generated annotate refuses it, with NotImplementedError; that is
-	 what lets annotationlib.call_annotate_function answer CPython's
-	 ``ValueError: Invalid format'' for, say, 42, where evaluating it as VALUE
-	 hid the bad argument entirely."
-	((fmt @env0:= 1) @env0:or: [fmt @env0:= 2]) ifFalse: [
-		^ NotImplementedError ___signal___: ''].
 	^ aBlock @env0:value
 
 ]
@@ -105,5 +145,53 @@ PyAnnotate class >> ___enclosingNamesFrom___: namePairs [
 			@env0:on: (Python @env0:at: #'Exception')
 			do: [:ex | ex @env0:return: nil]].
 	^ d
+
+]
+
+{ #category : 'Grail-Annotations' }
+PyAnnotate class >> ___forwardRefFormat___ [
+	"The private stand-in for Format.FORWARDREF that a generated annotate
+	function answers natively (___nativeFormatFor___:format:).  A Symbol, so
+	identity tells it from any int, enum member or str a caller passes."
+
+	^ #'___grailAnnotateForwardRef___'
+
+]
+
+{ #category : 'Grail-Annotations' }
+PyAnnotate class >> ___isNativeFormat___: aFormat [
+	"Is aFormat one of the private stand-ins for FORWARDREF and STRING?"
+
+	^ (aFormat == self ___forwardRefFormat___) @env0:or: [aFormat == self ___stringFormat___]
+
+]
+
+{ #category : 'Grail-Annotations' }
+PyAnnotate class >> ___nativeFormatFor___: anAnnotate format: aFormat [
+	"What to call anAnnotate with to have it answer aFormat itself: the private
+	stand-in for FORWARDREF or STRING when anAnnotate is a compiler-generated
+	annotate function (ExecBlock >> ___pyAnnotateNamed___: marks those) and
+	aFormat is one of the two.  nil for anything else, which the caller then
+	calls with aFormat as it is.
+
+	A hand-written annotate function never gets a stand-in: it is handed the
+	format it was asked for, as CPython hands it."
+
+	| fmt |
+	(anAnnotate @env0:isKindOf: ExecBlock) ifFalse: [^ nil].
+	((ExecBlockAttrs @env0:slotAt: anAnnotate attr: '___generatedAnnotate___') == true)
+		ifFalse: [^ nil].
+	fmt := [aFormat __index__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	fmt @env0:= 3 ifTrue: [^ self ___forwardRefFormat___].
+	fmt @env0:= 4 ifTrue: [^ self ___stringFormat___].
+	^ nil
+
+]
+
+{ #category : 'Grail-Annotations' }
+PyAnnotate class >> ___stringFormat___ [
+	"The private stand-in for Format.STRING -- see ___forwardRefFormat___."
+
+	^ #'___grailAnnotateString___'
 
 ]

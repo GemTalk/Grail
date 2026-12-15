@@ -278,6 +278,16 @@ AbstractNode >> ___addScopeAnnotationsTo___: aCollection [
 
 ]
 
+{ #category : 'Grail-Annotations' }
+AbstractNode >> ___annotateQualname___ [
+	"The __qualname__ of this scope's generated annotate function: a module's
+	(and an exec() body's) is plain ``__annotate__'', as CPython's is.
+	ClassDefAst prefixes its own."
+
+	^ '__annotate__'
+
+]
+
 { #category : 'Grail-validation' }
 AbstractNode >> ___annotationScopeOffender___ [
 	"The first node of this subtree an annotation scope refuses -- a yield, an
@@ -1081,18 +1091,32 @@ AbstractNode >> ___emitAnnotateBlockWith___: e [
 	ran, as CPython's annotate function tests __conditional_annotations__
 	(Python/codegen.c:769-785).  Grail used to list only the annotations at the
 	top of the body, so one inside an if, a loop, a try, a with or a match was
-	never in the dict at all, executed or not."
+	never in the dict at all, executed or not.
 
-	e blockWithArgs: #('___annArgs___' '___annKw___') temps: #('___annotations___') do: [
-		e statementWithoutNewline: [
-			e assign: '___annotations___' from: [e send: #new env: 0 to: [e var: 'PyDict']]].
-		self ___scopeAnnotations___ do: [:annotation |
-			e space.
-			(self ___recordsExecutionOf___: annotation)
-				ifTrue: [self ___emitRecordedAnnotateEntryOf___: annotation on: e]
-				ifFalse: [annotation ___emitAnnotateEntryOn___: e]].
-		e space.
-		e var: '___annotations___']
+	Opened by CPython's prologue and stamped with CPython's name, as
+	FunctionDefAst >> emitAnnotateBlockOn: explains: ``__annotate__'' for a
+	module, ``C.__annotate__'' for a class (___annotateQualname___)."
+
+	| qualname |
+	qualname := self ___annotateQualname___.
+	e paren: [
+		e send: #'___pyAnnotateNamed___:' env: 0
+			to: [
+				e blockWithArgs: #('___annArgs___' '___annKw___') temps: #('___annotations___') do: [
+					e statementWithoutNewline: [
+						e send: #'___annotateFormat___:kw:name:' env: 1 to: [e var: 'PyAnnotate']
+							with: {[e var: '___annArgs___']. [e var: '___annKw___']. [e string: qualname]}].
+					e space.
+					e statementWithoutNewline: [
+						e assign: '___annotations___' from: [e send: #new env: 0 to: [e var: 'PyDict']]].
+					self ___scopeAnnotations___ do: [:annotation |
+						e space.
+						(self ___recordsExecutionOf___: annotation)
+							ifTrue: [self ___emitRecordedAnnotateEntryOf___: annotation on: e]
+							ifFalse: [annotation ___emitAnnotateEntryOn___: e]].
+					e space.
+					e var: '___annotations___']]
+			with: {[e string: qualname]}]
 
 ]
 

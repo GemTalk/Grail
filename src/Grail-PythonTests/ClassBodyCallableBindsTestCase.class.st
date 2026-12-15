@@ -54,6 +54,18 @@ ClassBodyCallableBindsTestCase >> testAssignedFunctionsBindSelf [
 ]
 
 { #category : 'Grail-Tests' }
+ClassBodyCallableBindsTestCase >> testAStdlibFunctionCPythonWritesInPythonBinds [
+	"Of a top-level stdlib module's functions, only those CPython provides as
+	builtins stand in for one (object >> ___grailMayStandInForABuiltin___:,
+	from the generated ___cpythonNativeStdlibFunctions___).  copy.copy is
+	Python there and binds; pickle.dumps is a builtin there and is Grail's
+	``_dumps'' under an alias, and does not."
+
+	self assertAll: #('stdlib_python_def_binds' 'stdlib_builtin_alias_does_not_bind')
+
+]
+
+{ #category : 'Grail-Tests' }
 ClassBodyCallableBindsTestCase >> testWhatCPythonLeavesUnboundStaysUnbound [
 	"A staticmethod, a builtin function and a bound method are not function
 	descriptors; ElementTree's iterparse stores a generator's bound __next__.

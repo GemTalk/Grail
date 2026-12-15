@@ -155,11 +155,12 @@ AbstractPyStr >> __lt__: other [
 
 { #category : 'Grail-Python Protocol' }
 AbstractPyStr >> __ne__: other [
-	| r |
-	r := self __eq__: other.
-	r == true ifTrue: [^ false].
-	r == false ifTrue: [^ true].
-	^ r
+	"str.__ne__: the values compared, as PyUnicode_RichCompare does, never
+	through the receiver's own __eq__ (see AbstractPyInt >> __ne__:)."
+
+	| ov |
+	ov := (other isKindOf: AbstractPyStr) ifTrue: [other @env0:___strValue___] ifFalse: [other].
+	^ self @env0:___strValue___ __ne__: ov
 
 ]
 

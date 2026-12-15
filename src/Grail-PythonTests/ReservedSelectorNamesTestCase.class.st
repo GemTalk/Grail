@@ -29,6 +29,7 @@ ReservedSelectorNamesTestCase >> testABindingNamedLikeAReservedSelectorWorks [
 	   'a_class_attribute_rebinds'
 	   'a_module_def_calls'
 	   'a_class_in_a_function'
+	   'reserved_methods_called'
 	   'ast_parse_shows_the_source' ) do: [:k |
 		| answer |
 		answer := (mod @env1:RESULTS) @env1:__getitem__: k.
