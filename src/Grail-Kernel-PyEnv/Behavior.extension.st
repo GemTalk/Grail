@@ -889,6 +889,31 @@ Behavior >> ___installSessionMethod: aMethod as: aSelector environmentId: envId 
 
 ]
 
+{ #category : 'Grail-Python Metadata' }
+Behavior >> ___pythonClassDefines: aName [
+	"Does a Python-defined class on the receiver's chain, at or below the
+	built-in it rests on, define aName itself (instance or class side)?  A
+	merged secondary base's methods are compiled into the subclass, so they
+	count as its own.
+
+	Asked of a built-in whose class-side ``__new__:'' family is a class-call
+	CONSTRUCTOR rather than CPython's cls-first __new__ -- an exception
+	(BaseException class, which had this first) and a module -- to tell
+	whether ``Cls.__new__'' is still the built-in's own."
+
+	| c family |
+	family := importlib @env0:___pythonNameFamilyOf___: aName.
+	c := self.
+	[c ~~ nil and: [(c @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
+			environmentId: 1) ~~ nil]] whileTrue: [
+		((c ___grailOwnsPythonDef___: aName family: family forwarders: true)
+			or: [c @env0:class ___grailOwnsPythonDef___: aName family: family forwarders: true])
+				ifTrue: [^ true].
+		c := c @env0:superclass].
+	^ false
+
+]
+
 { #category : 'Grail-Class Compilation' }
 Behavior >> ___removeSelector: aSelector environmentId: envId [
 	"removeSelector:environmentId: that also works on a class carrying Grail's
@@ -1153,8 +1178,9 @@ Behavior >> __subclasses__ [
 	Smalltalk descendants to Python and hides the rest -- ``dict'' has PyDict
 	beneath it, ``str'' has the Unicode variants -- so the answer has to be the
 	set CPython would name, not the raw ``subclasses''.  functools already owns
-	that computation for its ABC C3 walk (___pyDirectSubclassesOf___:), including
-	the part a plain Smalltalk walk gets WRONG: a multiple-inheritance class is
+	that computation for its ABC C3 walk (___pyDirectSubclassesOf___:, by name;
+	this answers them in definition order, ___pyDirectSubclassesInOrderOf___:),
+	including the part a plain Smalltalk walk gets WRONG: a multiple-inheritance class is
 	chained under its primary base alone, so its secondary bases have to come out
 	of importlib's MI registry or they never see it at all.  Delegated rather
 	than reimplemented, so the two cannot drift.
@@ -1168,7 +1194,7 @@ Behavior >> __subclasses__ [
 	ft := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #functools.
 	out := ft == nil
 		ifTrue: [self @env0:subclasses @env0:asOrderedCollection]
-		ifFalse: [ft @env0:___instance___ @env1:___pyDirectSubclassesOf___: self].
+		ifFalse: [ft @env0:___instance___ @env1:___pyDirectSubclassesInOrderOf___: self].
 	lst := Python @env0:at: #list otherwise: nil.
 	lst == nil ifTrue: [^ Array @env0:withAll: out].
 	^ lst @env0:withAll: out

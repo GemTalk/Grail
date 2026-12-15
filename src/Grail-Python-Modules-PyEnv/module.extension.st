@@ -60,6 +60,42 @@ module class >> ___isAnotherSessionsScript___ [
 ]
 
 { #category : 'Grail-Initialization' }
+module class >> ___moduleStaticNew: positional kw: kwargs [
+	"CPython's ``ModuleType.__new__(cls, *args, **kwargs)'' -- __new__ called
+	EXPLICITLY, with the class to build first: ``M.__new__(M)'', and
+	``super().__new__(cls)'' in a module subclass's own __new__.
+
+	The class-side ``__new__:'' family below cannot serve that call: it is the
+	class-call CONSTRUCTOR, whose argument is the module's NAME, so
+	``ModuleType.__new__(ModuleType)'' made a module named <class 'module'>.
+	CPython's __new__ only allocates: the module it answers has an EMPTY
+	__dict__ and no __name__ -- its repr is <module '?'> -- and every argument
+	after cls is ignored, since __init__ is what reads the name.  test_descr's
+	test_uninitialized_modules builds exactly that.
+
+	Reached through the __new__ a module class READ answers (BoundMethod class
+	>> ___forAttrRead___:selector:) and the one super() resolves to
+	(SuperBoundMethod >> value:value:), as BaseException class >>
+	___excStaticNew:kw: is for exceptions.  The messages name ``module'',
+	which owns the __new__ whatever class it was read from, as CPython's do."
+
+	| cls |
+	(positional @env0:isNil or: [positional @env0:isEmpty]) ifTrue: [
+		^ TypeError ___signal___: 'module.__new__(): not enough arguments'].
+	cls := positional @env0:at: 1.
+	(cls @env0:isKindOf: Behavior) ifFalse: [
+		^ TypeError ___signal___: 'module.__new__(X): X is not a type object ('
+			@env0:, (bytes ___pyTypeNameOf___: cls) @env0:, ')'].
+	((cls == module) or: [cls @env0:inheritsFrom: module]) ifFalse: [
+		| n |
+		n := (cls ___pyAttrLoad___: #'__name__') @env0:asString.
+		^ TypeError ___signal___: 'module.__new__(' @env0:, n
+			@env0:, '): ' @env0:, n @env0:, ' is not a subtype of module'].
+	^ cls @env0:new
+
+]
+
+{ #category : 'Grail-Initialization' }
 module class >> __new__ [
 	"``types.ModuleType()'' with no arguments -- a TypeError in CPython,
 	which requires the name.  The zero-argument call does NOT reach
@@ -253,6 +289,63 @@ module >> ___bindsGlobal___: aSym [
 				@env0:whichClassIncludesSelector: ('_' @env0:, aSym @env0:asString @env0:, ':kw:') @env0:asSymbol
 				environmentId: 1) notNil
 			or: [self @env0:includesKey: aSym]]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+module >> ___classDataDescriptorRead___: aSym setter: aSetter [
+	"What a DATA DESCRIPTOR (a property, or anything with __set__ / __delete__)
+	the class of this module declares as aSym answers for this module, or nil
+	when the class declares none.  Asked by object >> ___pyAttrLoad___: of
+	every module that reaches its module branch, before the namespace; only a
+	PYTHON subclass of module can declare one: CPython looks the name up on the type first, and a data
+	descriptor found there wins over the module's __dict__.  test_descr's
+	test_dir declares ``__dict__ = property(getdict)'' on a module subclass and
+	expects the property's value; Grail answered the namespace.
+
+	Four homes, as for an ordinary instance (___instanceDataDescriptorFor___:
+	and the @property branch of ___pyAttrLoad___:):
+
+	  * the session overlay a runtime ``M.x = descr'' lands in when M is
+	    canonical;
+	  * the metaclass ACCESSOR PAIR a class-body ``x = descr'' compiles to.  The
+	    pair needs its ``x:'' setter (aSetter) too, which is what a class body
+	    emits: a getter alone may be Behavior's own -- ``__dict__'' there builds
+	    the CLASS's namespace, which would be both slow and the wrong object;
+	  * a ``@property def x'', which is no stored object at all: ClassDefAst
+	    compiles x as an instance-side getter and lists it in the declaring
+	    class's ___grailOwnPropertyNames___.  It also gets a varargs forwarder,
+	    which the module read took for a module FUNCTION and answered as one;
+	  * the ___dynInstVars___ holders up to ``module''."
+
+	| cls meta raw owner walker holder |
+	cls := self @env0:class.
+	"Only a PYTHON class declares one: a built-in module's class and the class
+	importlib compiles a .py into never do, and they are the hot path."
+	cls ___grailIsPythonClass___ ifFalse: [^ nil].
+	raw := self ___classAttrOverlayLookup___: cls name: aSym.
+	(self ___isDataDescriptorValue___: raw) ifTrue: [^ self ___descriptorGet___: raw].
+	meta := cls @env0:class.
+	((meta @env0:whichClassIncludesSelector: aSym environmentId: 1) @env0:notNil
+		and: [(meta @env0:whichClassIncludesSelector: aSetter environmentId: 1) @env0:notNil])
+			ifTrue: [
+				raw := cls @env0:perform: aSym env: 1.
+				(self ___isDataDescriptorValue___: raw) ifTrue: [^ self ___descriptorGet___: raw]].
+	owner := cls @env0:whichClassIncludesSelector: aSym environmentId: 1.
+	(owner @env0:notNil
+		and: [(owner @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___'
+				environmentId: 1)
+			and: [(owner ___grailOwnPropertyNames___) @env0:includes: aSym]])
+				ifTrue: [^ self @env0:perform: aSym env: 1].
+	walker := cls.
+	[walker == nil or: [walker == module]] @env0:whileFalse: [
+		(walker ___respondsTo___: #___dynInstVars___) ifTrue: [
+			holder := walker @env0:perform: #___dynInstVars___ env: 1.
+			holder == nil ifFalse: [
+				raw := holder @env0:dynamicInstVarAt: aSym.
+				(self ___isDataDescriptorValue___: raw) ifTrue: [^ self ___descriptorGet___: raw]]].
+		walker := walker @env0:superClass].
+	^ nil
 
 ]
 
@@ -1232,6 +1325,12 @@ module >> ___pyAttrDelete___: aName [
 	___pyAttrStore___:put:): ``del m.__dict__'' deleted nothing and answered as
 	though it had (test_descr test_set_dict)."
 	sym == #'__dict__' ifTrue: [^ AttributeError ___signal___: 'readonly attribute'].
+	"A DATA DESCRIPTOR a Python SUBCLASS of module declares takes the delete,
+	ahead of the namespace, as it takes the read (object >> ___pyAttrLoad___:)
+	and the store (___pyInstanceDescriptorStore___:put:): a @property with no
+	deleter refuses, as CPython's does."
+	((self @env0:class ___grailIsPythonClass___)
+		and: [self ___pyInstanceDescriptorDelete___: aName]) ifTrue: [^ None].
 	"A def whose statement has not run is not there to delete: ``del m.f''
 	during a circular import, above ``def f''."
 	(self ___isUnboundDef___: sym) ifTrue: [
@@ -1624,6 +1723,15 @@ module >> __dir__ [
 	neither its marked slot nor its method is listed -- ___globalNames___'s rule."
 	(self @env0:dynamicInstanceVariables) @env0:do: [:k |
 		(self ___isUnboundDef___: k) ifFalse: [names @env0:add: k @env0:asString]].
+	"The class's methods are attributes only for a module whose FUNCTIONS are
+	methods: a built-in module's class, or the class importlib compiles a .py
+	into.  ``module'' itself holds the module PROTOCOL (__bool__, __class__,
+	__getitem__, ...), and a Python subclass of it holds methods of the
+	subclass, which CPython's module.__dir__ -- sorted(self.__dict__) -- does not
+	list either: dir(ModuleType.__new__(ModuleType)) is [] (test_module
+	test_uninitialized), and dir(ModuleType('m')) the five names __init__ set."
+	(cls == module or: [cls ___grailIsPythonClass___]) ifTrue: [
+		^ (names @env0:asSortedCollection: [:a :b | a @env0:<= b]) @env0:asArray].
 	(cls @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
 		| s index skip |
 		s := sel @env0:asString.
@@ -1705,6 +1813,14 @@ module >> __doc__ [
 	accessor rather than being mis-wrapped as a BoundMethod."
 
 	(self @env0:includesKey: #__doc__) ifTrue: [^ self @env0:at: #__doc__].
+	"An instance of ``module'' itself or of a Python subclass with no entry is
+	an UNINITIALIZED module (``ModuleType.__new__(ModuleType)''), and there
+	CPython's lookup falls through to the TYPE's __doc__ -- ModuleType's own
+	docstring, or the subclass's (test_module test_uninitialized)."
+	(self @env0:class == module or: [self @env0:class ___grailIsPythonClass___])
+		ifTrue: [
+			^ [self @env0:class ___pyAttrLoad___: #'__doc__']
+				@env0:on: AttributeError do: [:ex | ex @env0:return: None]].
 	^ None
 
 ]
@@ -1866,7 +1982,16 @@ module >> __name__ [
 	module).  Python-defined modules always carry the dict entry, set at
 	import time, so they never reach the fallback."
 
+	| cls |
 	(self @env0:includesKey: #__name__) ifTrue: [^ self @env0:at: #__name__].
+	"...and only a BUILT-IN module's class names it.  An instance of ``module''
+	itself, or of a Python subclass, without the entry is an UNINITIALIZED
+	module -- ``ModuleType.__new__(ModuleType)'', whose __init__ has not run --
+	and CPython says it has no __name__ (test_descr test_uninitialized_modules);
+	its repr is then <module '?'>.  The fallback named it 'module'."
+	cls := self @env0:class.
+	(cls == module or: [cls ___grailIsPythonClass___]) ifTrue: [
+		^ AttributeError ___signal___: 'module has no attribute ''__name__'''].
 	"A built-in module whose Smalltalk class name is FLATTENED (``os_path''
 	for os.path, ``html_entities'' for html.entities) must still report its
 	real dotted name -- ``os.path.__name__'' is 'posixpath' in CPython, since

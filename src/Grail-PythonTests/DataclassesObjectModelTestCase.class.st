@@ -2,9 +2,9 @@
 test_dataclasses reaches -- a property deleter's fdel, the name a
 missing-argument error gives, a __setattr__ assigned after the class exists,
 built-in callables without annotations, pickling a class type() built, the
-__class__ of a slots class built from an existing one, and the class cell
-dataclasses re-points, found through a wrapped method or a property's setter
-or deleter.  Each check in RESULTS agrees with CPython 3.14; each in
+__class__ of a slots class built from an existing one, its property
+accessors' included, and the class cell dataclasses re-points, found through
+a wrapped method or a property's setter or deleter.  Each check in RESULTS agrees with CPython 3.14; each in
 GRAIL_ONLY is a deliberate difference CPython is expected to disagree with."
 Class {
 	#name : 'DataclassesObjectModelTestCase',
@@ -23,6 +23,24 @@ DataclassesObjectModelTestCase >> assertAll: names [
 	names do: [:name | | result |
 		result := results @env1:__getitem__: name.
 		self assert: result == true description: name , ' -> ' , result printString]
+
+]
+
+{ #category : 'Grail-Helpers' }
+DataclassesObjectModelTestCase >> assertOnTheIRArmOnly: names [
+	"Each check in names agrees with CPython on the IR arm and disagrees on the
+	text arm, which reads a module-level class's __class__ by NAME off the
+	module (decision D3 of the P4.4 design; ModuleClassesIRTestCase >>
+	testClassCellOnTheTextArm).  Pinned per arm, so a text arm that starts
+	reading the cell says so."
+
+	| results ir |
+	results := testModule @env1:___pyAttrLoad___: #RESULTS.
+	ir := importlib ___irCodegenEnabled___.
+	names do: [:name | | result |
+		result := results @env1:__getitem__: name.
+		self assert: (result == true) == ir
+			description: name , ' -> ' , result printString , ' with IR ' , ir printString]
 
 ]
 
@@ -78,6 +96,21 @@ DataclassesObjectModelTestCase >> testAnAssignedSetattrSeesTheClassesOwnStores [
 ]
 
 { #category : 'Grail-Tests' }
+DataclassesObjectModelTestCase >> testAPropertyAccessorAnswersTheSlotsClassAtModuleScope [
+	"``B = dataclass(slots=True)(A)'' at module scope: a property's deleter,
+	and a decorated property's setter, answer B for __class__ as its getter
+	does.  Each compiles under a private selector, the getter's name being
+	taken (ClassDefAst >> ___redirectedAccessorNameFor___:), and that kept it
+	off the IR path, so it read __class__ by name off the module, where A is.
+	The IR build now installs under the same private selector (FunctionDefAst
+	>> privateAccessorName).  The text arm still reads by name (D3)."
+
+	self assertOnTheIRArmOnly: #('a_property_deleter_answers_the_slots_class_at_module_scope'
+		'a_decorated_property_setter_answers_the_slots_class_at_module_scope')
+
+]
+
+{ #category : 'Grail-Tests' }
 DataclassesObjectModelTestCase >> testAPropertyDeleterIsTheDeleterFunction [
 	"``foo = property()'' then ``@foo.deleter'' hands the property the method
 	the deleter compiled to (FunctionDefAst >> ___decoratorBaseName___): its
@@ -109,22 +142,17 @@ DataclassesObjectModelTestCase >> testASlotsClassBuiltFromAnExistingClassAnswers
 	a module-level class's __class__ by NAME off the module (decision D3 of
 	the P4.4 design; ModuleClassesIRTestCase >> testClassCellOnTheTextArm
 	lists the same disagreement for ``repoint_by_hand''), and ``_ModuleA''
-	still names A, so B's methods answer A there.  Pinned per arm, so a text
-	arm that starts reading the cell says so."
+	still names A, so B's methods answer A there.  Pinned per arm
+	(assertOnTheIRArmOnly:)."
 
-	| grailOnly moduleScope |
+	| grailOnly |
 	self assertAll: #('manual_slots_class_answers_itself_in_a_function'
 		'manual_slots_class_has_zero_arg_super_in_a_function'
 		'manual_slots_property_answers_itself_in_a_function'
 		'manual_slots_class_has_zero_arg_super_at_module_scope'
 		'decorated_slots_class_answers_itself_in_a_function'
 		'decorated_slots_class_has_zero_arg_super_in_a_function').
-	moduleScope := (testModule @env1:___pyAttrLoad___: #RESULTS)
-		@env1:__getitem__: 'manual_slots_class_answers_itself_at_module_scope'.
-	self assert: (moduleScope == true) == importlib ___irCodegenEnabled___
-		description: 'manual_slots_class_answers_itself_at_module_scope -> '
-			, moduleScope printString , ' with IR '
-			, importlib ___irCodegenEnabled___ printString.
+	self assertOnTheIRArmOnly: #('manual_slots_class_answers_itself_at_module_scope').
 	grailOnly := testModule @env1:___pyAttrLoad___: #GRAIL_ONLY.
 	#('the_original_class_keeps_answering_itself_in_a_function'
 		'the_original_class_keeps_answering_itself_at_module_scope') do: [:name |

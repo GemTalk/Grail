@@ -451,6 +451,264 @@ def _compute_suggestion_error(exc_value, tb, wrong_name):
     return suggestion
 
 
+# ---------------------------------------------------------------------------
+# "invalid syntax. Did you mean 'for'?" -- CPython's
+# TracebackException._find_keyword_typos (3.14), run while a SyntaxError is
+# formatted.  The parser leaves SyntaxError._metadata, (line, column, source)
+# of the last complete compound statement (PythonParser >>
+# ___syntaxErrorMetadata___); the search re-reads the lines from there to the
+# error, tries the keywords nearest each NAME in turn, and keeps the first
+# replacement that makes the code compile -- or merely INCOMPLETE, which is
+# what ``for a in b:'' is without the body after it.
+
+_TYPO_NAMES = None
+
+
+def _typo_name_pattern():
+    """The NAMEs and brackets of a piece of source, outside strings,
+    comments and number literals.  CPython walks tokenize; Grail's tokenize is
+    a stub (open and detect_encoding), and this search needs no more than each
+    NAME with its place, and the brackets left open.  One divergence:
+    CPython's tokenizer also yields the names inside an f-string's
+    replacement fields, which this skips with the rest of the literal."""
+    global _TYPO_NAMES
+    if _TYPO_NAMES is None:
+        import re
+        _TYPO_NAMES = re.compile(r"""
+            \#[^\n]*
+          | [rRbBuUfFtT]{0,2}
+            (?: '''(?:\\[\s\S]|[^\\])*?(?:'''|\Z)
+              | \"\"\"(?:\\[\s\S]|[^\\])*?(?:\"\"\"|\Z)
+              | '(?:\\[\s\S]|[^\\'\n])*(?:'|$)
+              | "(?:\\[\s\S]|[^\\"\n])*(?:"|$) )
+          | 0[xX][0-9a-fA-F_]+ | 0[oO][0-7_]+ | 0[bB][01_]+
+          | (?:[0-9][0-9_]*(?:\.[0-9_]*)? | \.[0-9][0-9_]*)
+            (?:[eE][-+]?[0-9_]+)?[jJ]?
+          | (?P<name>[^\W\d]\w*)
+          | (?P<bracket>[][(){}])
+        """, re.VERBOSE | re.MULTILINE)
+    return _TYPO_NAMES
+
+
+def _typo_names(code):
+    """(name, (row, col), (row, end_col), line) for each NAME in code, rows
+    1-based and columns 0-based, as tokenize reports them."""
+    lines = code.split('\n')
+    starts = []
+    position = 0
+    for line in lines:
+        starts.append(position)
+        position += len(line) + 1
+    row = 0
+    for match in _typo_name_pattern().finditer(code):
+        if match.group('name') is None:
+            continue
+        begin = match.start()
+        while row + 1 < len(starts) and starts[row + 1] <= begin:
+            row += 1
+        column = begin - starts[row]
+        yield (match.group('name'), (row + 1, column),
+               (row + 1, column + len(match.group('name'))), lines[row])
+
+
+def _keyword_suggestion(candidates, wrong_name):
+    """CPython's _suggestions._generate_suggestions (calculate_suggestions in
+    Python/suggestions.c): the nearest candidate by the weighted distance, no
+    more than a third of the characters changed, ties to the first.  Unlike
+    _compute_suggestion_error it has no ceiling from the name's own length --
+    the C search starts its best distance at PY_SSIZE_T_MAX.  The C code
+    measures UTF-8 bytes; this measures characters, which differs only for a
+    non-ASCII name, and no keyword is one."""
+    if len(candidates) >= _MAX_CANDIDATE_ITEMS:
+        return None
+    best_distance = sys.maxsize
+    suggestion = None
+    for item in candidates:
+        if item == wrong_name:
+            continue
+        max_distance = (len(wrong_name) + len(item) + 3) * _MOVE_COST // 6
+        max_distance = min(max_distance, best_distance - 1)
+        distance = _levenshtein_distance(wrong_name, item, max_distance)
+        if distance > max_distance:
+            continue
+        if suggestion is None or distance < best_distance:
+            suggestion = item
+            best_distance = distance
+    return suggestion
+
+
+def _blank_after(code, lineno, offset):
+    """Whether nothing but blanks and comments follows the 1-based (lineno,
+    offset) in code -- the place an error is reported."""
+    lines = code.split('\n')
+    if not isinstance(lineno, int):
+        return False
+    if lineno > len(lines):
+        return True
+    if lineno < 1:
+        return False
+    column = offset - 1 if isinstance(offset, int) and offset > 0 else 0
+    for line in [lines[lineno - 1][column:]] + lines[lineno:]:
+        line = line.strip()
+        if line and line[0] != '#':
+            return False
+    return True
+
+
+def _closing_brackets(code):
+    """The brackets that close what code leaves open, innermost first."""
+    pairs = {'(': ')', '[': ']', '{': '}'}
+    still_open = []
+    for match in _typo_name_pattern().finditer(code):
+        bracket = match.group('bracket')
+        if bracket is None:
+            continue
+        if bracket in pairs:
+            still_open.append(pairs[bracket])
+        elif still_open and still_open[-1] == bracket:
+            still_open.pop()
+    return ''.join(reversed(still_open))
+
+
+def _compiles_or_is_incomplete(code):
+    """Whether codeop.compile_command(code, symbol="exec",
+    flags=PyCF_ONLY_AST) answers without raising: the code compiles, or it is
+    only INCOMPLETE, which CPython's parser decides by where it stopped -- at
+    the end of the input, wanting the line after it.
+
+    Grail has neither codeop nor compile()'s incomplete-input mode, so that is
+    read off the error, case by case, as measured against codeop on 3.14.10:
+
+      * a block header with no body and nothing after it (``for x in y:'',
+        ``try:'') -- not one whose body is there but unindented
+        (``if x:\\npass''), which is an error;
+      * a bracket still open (``f('', ``[x for x'') -- unless the code fails
+        before the end with the bracket closed (``[x in raise(3)''), because
+        CPython's lazy tokenizer would have stopped there first;
+      * a triple-quoted string still open.
+
+    And not an error at the end of a LINE: ``x ='', ``for x in y'' and
+    ``lambda x:'' are errors, because the parser stopped at that line's
+    NEWLINE without needing another."""
+    for line in code.split('\n'):
+        line = line.strip()
+        if line and line[0] != '#':
+            break
+    else:
+        return True
+    error = _compile_error(code)
+    if error is None:
+        return True
+    message = _safe_attr(error, 'msg')
+    if not isinstance(message, str):
+        return False
+    if message.startswith('unterminated triple-quoted'):
+        return True
+    if message.endswith('was never closed'):
+        closers = _closing_brackets(code)
+        if not closers:
+            return False
+        error = _compile_error(code + closers)
+        return error is None or _blank_after(
+            code, _safe_attr(error, 'lineno'), _safe_attr(error, 'offset'))
+    if message.startswith('expected an indented block') \
+            or message == "expected 'except' or 'finally' block":
+        return _blank_after(code, _safe_attr(error, 'lineno'),
+                            _safe_attr(error, 'offset'))
+    return False
+
+
+def _compile_error(code):
+    """The SyntaxError compiling code raises, or None -- with warnings
+    silenced, as codeop silences them."""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        try:
+            compile(code, '<input>', 'exec')
+        except SyntaxError as error:
+            return error
+    return None
+
+
+def _find_keyword_typo(value, msg, lineno, filename, text):
+    """CPython's TracebackException._find_keyword_typos: (text, offset,
+    end_offset, lineno, end_lineno, msg) to render in place of the error's
+    own when a keyword in place of one NAME fixes the code, else None.
+
+    Only for a message the parser had nothing better to say than: ``invalid
+    syntax'', or one suggesting a comma.  The lineno answered counts from the
+    first line searched, as CPython's does -- it is used only to pair with
+    end_lineno, the ``File'' line having already been written with the
+    error's own."""
+    if msg != "invalid syntax" and "Perhaps you forgot a comma" not in msg:
+        return None
+    metadata = _safe_attr(value, '_metadata')
+    if not metadata:
+        return None
+    import difflib
+    import keyword
+    line, offset, source = metadata
+    end_line = int(lineno) if lineno is not None else 0
+    lines = None
+    from_filename = False
+    if source is None:
+        if filename:
+            try:
+                with open(filename) as f:
+                    lines = f.read().splitlines()
+            except Exception:
+                line, end_line, offset = 0, 1, 0
+            else:
+                from_filename = True
+        lines = lines if lines is not None else text.splitlines()
+    else:
+        lines = source.splitlines()
+
+    error_code = lines[line - 1 if line > 0 else 0:end_line]
+    error_code = textwrap.dedent('\n'.join(error_code))
+    # Do not continue if the source is too large
+    if len(error_code) > 1024:
+        return None
+
+    error_lines = error_code.splitlines()
+    tokens_left_to_process = 10
+    for wrong_name, start, end, token_line in _typo_names(error_code):
+        # Only consider NAME tokens on the same line as the error
+        the_end = end_line if line == 0 else end_line + 1
+        if from_filename and start[0] + line != the_end:
+            continue
+        if wrong_name in keyword.kwlist:
+            continue
+        # Limit the number of valid tokens to consider to not spend
+        # to much time in this function
+        tokens_left_to_process -= 1
+        if tokens_left_to_process < 0:
+            break
+        # Limit the number of possible matches to try
+        max_matches = 3
+        matches = []
+        suggestion = _keyword_suggestion(keyword.kwlist, wrong_name)
+        if suggestion:
+            matches.append(suggestion)
+        matches.extend(difflib.get_close_matches(
+            wrong_name, keyword.kwlist, n=max_matches, cutoff=0.5))
+        matches = matches[:max_matches]
+        for suggestion in matches:
+            if not suggestion or suggestion == wrong_name:
+                continue
+            # Try to replace the token with the keyword
+            the_lines = error_lines.copy()
+            chars = list(the_lines[start[0] - 1])
+            chars[start[1]:end[1]] = suggestion
+            the_lines[start[0] - 1] = ''.join(chars)
+            if not _compiles_or_is_incomplete('\n'.join(the_lines)):
+                continue
+            return (token_line, start[1] + 1, end[1] + 1, start[0], end[0],
+                    f"invalid syntax. Did you mean '{suggestion}'?")
+    return None
+
+
 def _suggestion_suffix(exc_type, value, tb=None):
     """What CPython appends to the message line, or ''.
 
@@ -619,7 +877,20 @@ def _format_exception_only(exc, value=_sentinel, show_group=False,
             # NOT text.strip(): CPython removes the trailing NEWLINE only, then
             # leading blanks.  strip() also ate trailing spaces, which shortens
             # the line the caret RANGE below is measured against.
+            end_lineno = _safe_attr(value, 'end_lineno')
+            end_offset = _safe_attr(value, 'end_offset')
             if isinstance(text, str):
+                # "invalid syntax. Did you mean 'for'?" -- after the ``File''
+                # line, which keeps the error's own line, as CPython's
+                # _format_syntax_error has it; everything below shows the
+                # misspelt name instead.  A failure in the search changes
+                # nothing (CPython's suppress(Exception)).
+                try:
+                    typo = _find_keyword_typo(value, msg, lineno, filename, text)
+                except Exception:
+                    typo = None
+                if typo is not None:
+                    text, offset, end_offset, lineno, end_lineno, msg = typo
                 rtext = text.rstrip('\n')
                 ltext = rtext.lstrip(' \n\f')
                 spaces = len(rtext) - len(ltext)
@@ -635,8 +906,6 @@ def _format_exception_only(exc, value=_sentinel, show_group=False,
                     # branch is the ORDINARY case, not an exotic one.  That is
                     # the part worth stating: it looks like a rare fallback and
                     # it is what nearly every hand-built SyntaxError takes.
-                    end_lineno = _safe_attr(value, 'end_lineno')
-                    end_offset = _safe_attr(value, 'end_offset')
                     off = offset
                     if lineno == end_lineno:
                         end_off = end_offset \

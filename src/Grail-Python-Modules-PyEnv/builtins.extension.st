@@ -7074,6 +7074,13 @@ builtins >> _compile: positional kw: kwargs [
 				put: ((args @env0:size @env0:>= 2)
 					ifTrue: [args @env0:at: 2]
 					ifFalse: ['<string>']).
+			"PyCF_TYPE_COMMENTS rides the session the same way, for the one
+			type-comment error the parser raises (PythonParser >>
+			___signalBareStarTypeCommentAfter___:)."
+			SessionTemps @env0:current @env0:at: #'GrailTypeComments'
+				put: ((args @env0:size @env0:>= 4)
+					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
+						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r1000) @env0:~= 0]]).
 			"Eval mode parses by CPython's eval rule, one expression list and
 			nothing else, so ``compile('x = 1', f, 'eval')'' is ``invalid syntax''
 			at the ``='' rather than the module parse's own error, or one with no
@@ -7085,7 +7092,9 @@ builtins >> _compile: positional kw: kwargs [
 				mode @env0:= 'eval'
 					ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
 					ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]
-					@env0:ensure: [SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil]]]
+					@env0:ensure: [
+						SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
+						SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil]]]
 				@env0:on: SyntaxError
 				do: [:ex |
 					"Re-raise so the Python ``str(e)'' carries the parser's message.

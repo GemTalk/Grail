@@ -105,7 +105,7 @@ PythonInstance >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	signature compiles to `_foo:kw:``).  Without this redirect, every
 	such call would be misinterpreted as a setter."
 
-	| s metaOwner binOp dunderBase |
+	| s metaOwner binOp dunderBase rec |
 	envId = 1 ifFalse: [
 		"NOTE: an env-0 arithmetic bridge here is DEAD CODE -- env-0
 		misses route through the kernel's 4-arg
@@ -142,13 +142,16 @@ PythonInstance >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	1121 ns with the recovery placed after the varargs redirect, against 167 ns
 	for the flag-off load-then-call.  The loader inside the recovery resolves
 	the varargs ``_name:kw:'' body and a @classmethod through the instance too,
-	so nothing below is lost -- it is only reached with the flag off, or for a
-	missing dunder (the recovery declines those; see
-	object>>___directCallRecover___:args:).  The flag is a session-state slot
-	read (16 ns) so this costs the flag-off path one primitive."
-	((System __sessionStateAt: 25) ifNil: [importlib ___directCallsEnabled___]) == true ifTrue: [ | rec |
-		rec := self ___directCallRecover___: aSelector args: anArray.
-		rec == #'___noRecover___' ifFalse: [^ rec]].
+	so nothing below is lost -- it is only reached for what the recovery
+	declines: a missing dunder, a ``___'' name, a selector no Python call
+	spells (see object>>___directCallRecover___:args:).
+	NOT gated on the flag: the flag chooses how a call COMPILES, and code
+	compiled with it on -- the deployed stdlib, after a default install -- runs
+	in sessions started with it off too.  A miss from flag-off code (a
+	self-send, a Smalltalk-side send) meets the recovery as well, as every miss
+	has since the flag became the default."
+	rec := self ___directCallRecover___: aSelector args: anArray.
+	rec == #'___noRecover___' ifFalse: [^ rec].
 	s := aSelector asString.
 	s size > 0 ifTrue: [
 		(s last = $:) ifTrue: [
