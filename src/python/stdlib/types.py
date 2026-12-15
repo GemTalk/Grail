@@ -199,8 +199,6 @@ def _function_from_def(code, globals, name, argdefs, kwdefaults):
         function.__doc__ = original.__doc__
     else:
         function = _refusing(code)
-    # Stamped FIRST: it gives the function a keyword-defaults cell of its own,
-    # which the __kwdefaults__ assignment below then fills.
     grail._stamp_reused_function(function, code, globals,
                                  _signature_spec(code, argdefs, kwdefaults))
     function.__name__ = code.co_name if name is None else name
@@ -746,7 +744,8 @@ del _derive_frame_type
 class getset_descriptor:
     """``getset_descriptor``: the ``__dict__`` and ``__weakref__`` entries a
     class's ``__dict__`` holds when the class is the one that gives its
-    instances that storage.  Grail keeps an instance's attributes in its own
+    instances that storage, and type's own ``__dict__`` and ``__doc__``
+    entries.  Grail keeps an instance's attributes in its own
     storage and computes ``vars()`` from it, so instances never consult this;
     like MemberDescriptorType it exists so the class dict says what CPython's
     does.  ``__weakref__`` reads the weak reference ``weakref.ref`` shares,
@@ -767,10 +766,30 @@ class getset_descriptor:
         return object.__getattribute__(instance, self.__name__)
 
     def __set__(self, instance, value):
+        # type's ``__doc__'' entry is a getset too.  It sets, and refuses, as
+        # the class's own attribute store does, which knows a built-in type
+        # from one a class statement made.
+        if self.__name__ == '__doc__' and self.__objclass__ is type:
+            if not isinstance(instance, type):
+                raise TypeError(
+                    "descriptor '__doc__' for 'type' objects doesn't apply to a "
+                    f"{type(instance).__name__!r} object")
+            type.__setattr__(instance, '__doc__', value)
+            return
         # type's own __dict__ entry has no setter: CPython never replaces a
         # class's namespace wholesale.  (It refuses ``C.__dict__ = {}'' for the
         # same reason; Grail's attribute store does not yet -- #1699.)
         if self.__name__ == '__dict__' and self.__objclass__ is not type:
+            if not isinstance(instance, self.__objclass__):
+                raise TypeError(
+                    f"descriptor '__dict__' for {self.__objclass__.__name__!r} "
+                    f"objects doesn't apply to a {type(instance).__name__!r} object")
+            # A CLASS whose metaclass has this base keeps its namespace in
+            # type's storage, whose __dict__ has no setter (subtype_setdict
+            # defers to it).
+            if isinstance(instance, type):
+                raise AttributeError(
+                    "attribute '__dict__' of 'type' objects is not writable")
             object.__setattr__(instance, '__dict__', value)
             return
         raise AttributeError(
@@ -778,6 +797,13 @@ class getset_descriptor:
             "objects is not writable")
 
     def __delete__(self, instance):
+        if self.__name__ == '__doc__' and self.__objclass__ is type:
+            if not isinstance(instance, type):
+                raise TypeError(
+                    "descriptor '__doc__' for 'type' objects doesn't apply to a "
+                    f"{type(instance).__name__!r} object")
+            type.__delattr__(instance, '__doc__')
+            return
         raise AttributeError(
             f"cannot delete attribute {self.__name__!r} of "
             f"{self.__objclass__.__name__!r} objects")

@@ -1904,6 +1904,33 @@ Object class >> ___grailForwardsAssignedDunder___: aName [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailHackcheckSetattr___: instance [
+	"CPython's hackcheck (Objects/typeobject.c): ``object.__setattr__'' applied
+	to a CLASS is refused, because every class's type -- type, or a metaclass
+	below it -- has a __setattr__ of its own that object's would jump over.
+
+	    object.__setattr__(cls, 'x', 1)
+	    TypeError: can't apply this __setattr__ to type object
+
+	The receiver is the class the slot was read from (object.__setattr__,
+	K.__setattr__ for a class K that defines none), so the store is fine when
+	that is type or a metaclass: type.__setattr__(cls, ...) is the legal form,
+	and test_descr's test_carloverre_multi_inherit_valid uses it.  A metaclass
+	whose own __setattr__ calls object.__setattr__(cls, ...) is the one CPython
+	stops (test_carloverre_multi_inherit_invalid); Grail let it store.
+
+	The message names the type of the class being written to, as tp_name does."
+
+	| meta |
+	(instance @env0:isKindOf: Behavior) ifFalse: [^ self].
+	(self == type or: [self @env0:inheritsFrom: type]) ifTrue: [^ self].
+	meta := [(instance @env1:___pyAttrLoad___: #'__class__') @env1:___pyAttrLoad___: #'__name__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: 'type'].
+	^ TypeError ___signal___: 'can''t apply this __setattr__ to '
+		@env0:, meta @env0:asString @env0:, ' object'
+]
+
 { #category : 'Grail-Initialization' }
 Object class >> ___grailImplicitClassmethod___: aValue [
 	"aValue wrapped in ``classmethod'', PEP 487's implicit wrap.
@@ -4815,10 +4842,29 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 
 	Definitional (the class holder, not the session overlay): the decorator
 	runs in the module body, and a canonical module's class is committed with
-	what it holds.  Nothing happens for a cell that is not this class's own,
-	nor for a class with no key (a method-local class, the text arm)."
+	what it holds.  Nothing happens for a cell that is not this class's own.
 
-	| holder pairs |
+	A METHOD-LOCAL class has no such key.  Its methods read
+	``___cell_<Name>___'', a block over its class statement's variable, found
+	on the receiver's chain the same way (___classCell___:).  newClass did not
+	hold it, so a method running on an instance of newClass found the cell only
+	through the running method's frame, on this class, and answered this class:
+	``B = dataclass(slots=True)(A)'' in a function left ``B().cls()''
+	answering A, and zero-argument super() in B's methods raised TypeError
+	(test_dataclasses' test_remembered_class).  The decorator form was right
+	only because its class statement stores the cell on the decorated result
+	afterwards.  So newClass gets that key too, answering newClass, unless it
+	already holds one of its own.  ONLY the key for this class's own name: the
+	other ``___cell_<x>___'' entries are the enclosing function's locals,
+	separate cells that CPython leaves alone.
+
+	KNOWN COST: that key is also what a method's read of the class's NAME goes
+	through (___classCell___: on the same key), so in B's methods ``A'' now
+	answers B, where CPython answers the enclosing function's A.  The two
+	reads share one key here; a cell keyed by the class statement, as a
+	module-scope class's is, is what separates them."
+
+	| holder pairs localKey blk own |
 	newClass == self ifTrue: [^ self].
 	(newClass @env0:isKindOf: Behavior) ifFalse: [^ self].
 	((self ___respondsTo___: #___dynInstVars___)
@@ -4837,6 +4883,15 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 			and: [self ___grailIsModuleClassCellKey___: key]) ifTrue: [
 				(self ___grailHoldsOwnModuleClassCell___: newClass key: key) ifFalse: [
 					newClass ___classHolderAttrStore___: key put: newClass]]].
+	localKey := ('___cell_' @env0:, self ___pyNameOrEmpty___ @env0:, '___') @env0:asSymbol.
+	blk := [holder @env0:dynamicInstVarAt: localKey]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	((blk @env0:isKindOf: ExecBlock) and: [blk @env0:numArgs == 0]) ifFalse: [^ self].
+	([blk @env0:value] @env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == self
+		ifFalse: [^ self].
+	own := [(newClass @env0:perform: #___dynInstVars___ env: 1) @env0:dynamicInstVarAt: localKey]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	own == nil ifTrue: [newClass ___classHolderAttrStore___: localKey put: [newClass]].
 	^ self
 
 ]
@@ -6659,9 +6714,9 @@ Object class >> ___setattr__: instance _: attrName _: attrValue [
 	``___setattr__:kw:'', and answers None as it does."
 
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: attrName.
+	self ___grailHackcheckSetattr___: instance.
 	instance ___pyAttrStore___: attrName put: attrValue.
 	^ None
-
 ]
 
 { #category : 'Grail-Attribute Access' }
@@ -6683,11 +6738,13 @@ Object class >> ___setattr__: args kw: kwargs [
 	"A name that is no str is CPython's TypeError (Objects/object.c:
 	1945-1952), as for the instance-side __setattr__:_:."
 	(Python @env0:at: #builtins) @env1:instance ___requireAttrName___: attrName.
+	"...and a CLASS is refused unless the slot came from type: see
+	___grailHackcheckSetattr___:."
+	self ___grailHackcheckSetattr___: instance.
 	"None, as CPython's object.__setattr__ answers (Objects/typeobject.c:
 	9592-9607, wrap_setattr); it answered the value."
 	instance ___pyAttrStore___: attrName put: attrValue.
 	^ None
-
 ]
 
 { #category : 'Grail-Initialization' }
@@ -9588,6 +9645,13 @@ Object >> ___classDict___ [
 	cls)'' (#1428)."
 	(self == type and: [d @env0:includesKey: '__dict__']) ifTrue: [
 		d @env0:at: '__dict__' put: (self ___grailGetSetDescriptor___: '__dict__')].
+	"...and so is its ``__doc__'' entry, not type's own docstring: every
+	class's __doc__ is read and set through it, and it refuses what
+	check_set_special_type_attr refuses (test_descr test_set_doc calls its
+	__set__ on list and its __delete__ on a class).  ``type.__doc__'' still
+	reads the docstring, as the getset answers it for type itself."
+	self == type ifTrue: [
+		d @env0:at: '__doc__' put: (self ___grailGetSetDescriptor___: '__doc__')].
 	"SOURCE ORDER for a class a class statement built.  The sections above
 	read the holder, then the instance-side method dictionary, then the
 	metaclass's -- two of them hash-ordered -- so ``z = 1; def b; a = 2''
@@ -9670,6 +9734,15 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 	(object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString) ifTrue: [
 			[self @env0:___grailInstallSelfSendDispatchers___: aName @env0:asString @env0:asSymbol]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	"A CLASS-BODY ``__getattribute__ = descr'' takes over reads as a def does,
+	and arrives here through the body's setter rather than ___pyAttrStore___,
+	which installs the hook for a store after the class exists.  Only for a
+	class with no def of its own: ___grailBeginClassBuild___ wires that one,
+	and a decorated def's wrapper lands here too (test_descr
+	test_getattr_hooks: a descriptor whose __get__ answers the getter)."
+	((aName @env0:size == 16 and: [aName @env0:asString @env0:= '__getattribute__'])
+		and: [(self @env0:whichClassIncludesSelector: #'__getattribute__:' environmentId: 1) ~~ self])
+			ifTrue: [self ___grailInstallAssignedGetattributeHookAsSessionMethods: false].
 	^ aValue
 
 ]
@@ -11847,6 +11920,37 @@ Object >> ___grailInstallAttrFunctionForwarder___: aName value: aValue [
 			ifTrue: [^ self].
 	^ self ___grailCompileHookForwardersFor___: nm value: aValue
 
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailInstallForeignKeyLookup___ [
+	"An instance of the receiver -- a class -- now holds a NON-STRING key in its
+	__dict__ (PyInstanceDict>>___overflowCreate___).  Give the class a
+	___pyAttrLoad___: of its own that looks at such keys, as CPython's dict
+	probe does: see ___pyAttrLoadForeignKeys___:else:.
+
+	Per class, and only once one of its instances has such a key, for the
+	reason ___pyAttrLoadViaHook___: gives: a probe on every attribute read
+	would cost every class for a case almost none has.  A class that already
+	has a ___pyAttrLoad___: of its own -- a __getattribute__ hook, or this --
+	keeps it, and its reads stay as they were.  A committed class gets a
+	SESSION method, as an assigned __getattribute__ on a canonical class does.
+	Guarded: a compile that refuses leaves reads as they were."
+
+	| src |
+	(self @env0:isKindOf: Behavior) ifFalse: [^ self].
+	(self @env0:whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1) == self
+		ifTrue: [^ self].
+	src := '___pyAttrLoad___: aSym
+	"Installed by object>>___grailInstallForeignKeyLookup___ because an instance
+	of this class holds a non-string key in its __dict__.  See
+	object>>___pyAttrLoadForeignKeys___:else:."
+	^ self ___pyAttrLoadForeignKeys___: aSym else: [super ___pyAttrLoad___: aSym]'.
+	[(self @env0:isCommitted and: [self ___grailClassIsRebuilding___ not])
+		ifTrue: [self ___compileSessionMethod: src category: 'Grail-Foreign Keys']
+		ifFalse: [self @env1:___compileMethod: src category: 'Grail-Foreign Keys']]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ self
 ]
 
 { #category : 'Grail-Class Attr Overlay' }
@@ -16122,6 +16226,13 @@ Object >> ___pyAttrDelete___: aName [
 				'cannot set ''' @env0:, aName @env0:asString @env0:,
 					''' attribute of immutable type ''' @env0:,
 					self @env0:___pyClassNameForError___ @env0:, ''''].
+		"``del Cls.__doc__'' is type's __doc__ getset refusing a delete, in
+		check_set_special_type_attr's words -- ``immutable type'' even for a
+		class whose __doc__ may be ASSIGNED, like __bases__ above.  It deleted
+		the docstring (test_descr test_set_doc, which then reads it back)."
+		sym @env0:== #'__doc__' ifTrue: [
+			^ TypeError ___signal___: 'cannot delete ''__doc__'' attribute of immutable type '''
+				@env0:, (self @env1:___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''''].
 		"Enum members are undeletable: ``del Color.RED'' raises AttributeError
 		(CPython EnumType.__delattr__), the mirror of the reassignment guard in
 		__setattr__:_:.  Needed HERE now that a member is a holder entry like
@@ -16252,6 +16363,21 @@ Object >> ___pyAttrDelete___: aName [
 	].
 	"A type's read-only attributes refuse a delete as they refuse a store."
 	self @env0:___refuseReadonlyAttribute___: aName.
+	"``del obj.__dict__'' is the __dict__ getset's delete (test_descr
+	test_set_dict).  An instance of a Python class that has a dict gets an
+	empty one, as ``obj.__dict__ = {}'' would give it; an exception's may be
+	replaced but not deleted (a module's refusal is in its own override).
+	Each fell to the miss below, an AttributeError about an attribute NAMED
+	__dict__.  A slotted instance without a dict still does, which is
+	CPython's answer for it too."
+	(sym == #'__dict__') ifTrue: [
+		(self isKindOf: BaseException) ifTrue: [
+			^ TypeError ___signal___: 'cannot delete __dict__'].
+		((self isKindOf: PythonInstance)
+			and: [(((self ___respondsTo___: #'___pySlotsStrict___') and: [self ___pySlotsStrict___])
+				or: [self @env0:class @env0:___grailInstancesHaveNoDict___]) @env0:not]) ifTrue: [
+			self ___grailReplaceInstanceDict___: KeyValueDictionary @env0:new.
+			^ self]].
 	"Enum MEMBERS are immutable: ``del member.name`` / ``del member.value``
 	raises AttributeError (CPython -- members are read-only).  A member is
 	an INSTANCE of an enum class (one carrying a registry record); deletion
@@ -17833,6 +17959,61 @@ Object >> ___pyAttrLoad___: aSym [
 ]
 
 { #category : 'Grail-Attribute Access' }
+Object >> ___pyAttrLoadForeignKeys___: aSym else: aBlock [
+	"An attribute read on an instance that holds a NON-STRING key in its
+	__dict__ (___grailInstallForeignKeyLookup___), with aBlock the class's
+	ordinary read.
+
+	CPython's instance dict is one hash table, and a lookup of ``obj.name''
+	compares every stored key whose hash matches hash(name) -- a non-string
+	key included, through its __eq__.  Grail keeps such keys apart
+	(PyInstanceDict>>___overflowSlot___), and attribute syntax never consulted
+	them: test_descr test_vicious_descriptor_nonsense stores a key hashing as
+	'attr' whose __eq__ deletes the class's attribute, and expects that to
+	run on the read.
+
+	So in CPython's order, here: the type's attribute is found first and kept
+	(_PyObject_GenericGetAttrWithDict); a DATA descriptor answers without the
+	dict; otherwise the colliding keys are compared, and one equal to the name
+	answers its value; otherwise the kept attribute answers -- even if a
+	comparison deleted it from the class meanwhile, which is the test's case.
+	A string key the instance holds is found by identity before any
+	comparison, as CPython's probe finds an interned key, so the ordinary read
+	is the answer for it and for every name no stored key collides with.
+
+	A compiled def is not a value ___classAttrDunder___: finds, so it is not
+	kept: one deleted by a comparison reads as gone.  A compiled DATA
+	descriptor -- a slot, a decorator @property -- is recognised by its shape
+	and answers first, as a stored one does."
+
+	| ov name h hits raw |
+	ov := self @env0:dynamicInstVarAt: #'___nonStringNamespaceKeys___'.
+	(ov == nil or: [ov @env0:isEmpty]) ifTrue: [^ aBlock value].
+	(self @env0:dynamicInstVarAt: aSym) == nil ifFalse: [^ aBlock value].
+	((self ___respondsTo___: #'___pyHasSlots___')
+		and: [(self ___pySlotIndexFor___: aSym) @env0:~= 0]) ifTrue: [^ aBlock value].
+	"A compiled data descriptor -- a decorator @property is a getter and
+	setter pair, a read-only one included -- answers before the dict too."
+	((self ___respondsTo___: aSym)
+		and: [self ___respondsTo___: (aSym @env0:asString @env0:, ':') @env0:asSymbol])
+			ifTrue: [^ aBlock value].
+	name := aSym @env0:asString.
+	h := name @env1:__hash__.
+	hits := OrderedCollection @env0:new.
+	ov @env0:keysDo: [:k |
+		([k @env1:__hash__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil]) @env0:= h
+			ifTrue: [hits @env0:add: k]].
+	hits @env0:isEmpty ifTrue: [^ aBlock value].
+	raw := self ___classAttrDunder___: aSym.
+	(raw ~~ nil and: [self ___isDataDescriptorValue___: raw]) ifTrue: [^ aBlock value].
+	hits @env0:do: [:k |
+		(k @env1:___cmpEq___: name) ___isTruthy___ ifTrue: [^ ov @env0:at: k]].
+	raw == nil ifTrue: [^ aBlock value].
+	(self ___classAttrDunder___: aSym) == raw ifTrue: [^ aBlock value].
+	^ self ___typeAttrBound___: raw
+]
+
+{ #category : 'Grail-Attribute Access' }
 Object >> ___pyAttrLoadViaAssignedHook___: aSym [
 	"Every attribute read on an instance whose class, or a base, was ASSIGNED a
 	__getattribute__ (___grailInstallAssignedGetattributeHookAsSessionMethods:).
@@ -17946,12 +18127,19 @@ Object >> ___pyAttrStore___: aName put: aValue [
 	"``obj.__dict__ = d'' on an INSTANCE replaces its attributes -- see
 	___grailReplaceInstanceDict___:.  Here as well as in __setattr__:_: because
 	the class-side ``object.__setattr__(inst, name, value)'' forms come
-	straight to this store.  Instances of Python classes only -- see
-	__setattr__:_:.  The size test keeps the hot path one compare."
-	((aName @env0:size == 8 and: [aName @env0:asString @env0:= '__dict__'])
-			and: [self isKindOf: PythonInstance]) ifTrue: [
-		self ___grailReplaceInstanceDict___: aValue.
-		^ aValue].
+	straight to this store.  Instances of Python classes and exceptions -- see
+	__setattr__:_:.  The size test keeps the hot path one compare.
+
+	A MODULE's __dict__ is a read-only member in CPython: ``m.__dict__ = {}''
+	and ``del m.__dict__'' are ``AttributeError: readonly attribute'', for a
+	ModuleType subclass too (test_descr test_set_dict).  Grail stored an
+	attribute NAMED __dict__, which then shadowed the module's namespace."
+	(aName @env0:size == 8 and: [aName @env0:asString @env0:= '__dict__']) ifTrue: [
+		((self isKindOf: PythonInstance) or: [self isKindOf: BaseException]) ifTrue: [
+			self ___grailReplaceInstanceDict___: aValue.
+			^ aValue].
+		(self isKindOf: module) ifTrue: [
+			^ AttributeError ___signal___: 'readonly attribute']].
 	(self isKindOf: Behavior) ifTrue: [
 		| setterSym getterSym |
 		"``Cls.x = v'' is type(Cls).__setattr__(Cls, 'x', v): a METACLASS that
@@ -21566,10 +21754,12 @@ Object >> __setattr__: name _: value [
 	fields (force_setattr), so every BaseModel instance came out empty
 	(docs/Support_Pydantic.md, Phase 5).  The copy is the approximation: a
 	later write to the ORIGINAL dict is not seen through the instance."
-	"Instances of Python classes only: a function, a module and the builtins
-	have __dict__ handling of their own (function_attr_writes.py pins
-	``f.__dict__ = {...}'' on a function)."
-	(sym == #'__dict__' and: [self isKindOf: PythonInstance]) ifTrue: [
+	"Instances of Python classes and exceptions only: a function, a module and
+	the builtins have __dict__ handling of their own (function_attr_writes.py
+	pins ``f.__dict__ = {...}'' on a function; a module's refusal is in
+	___pyAttrStore___:put:).  An exception's __dict__ is replaceable in CPython
+	(test_descr test_set_dict), and the store left ``e.a'' unset."
+	(sym == #'__dict__' and: [(self isKindOf: PythonInstance) or: [self isKindOf: BaseException]]) ifTrue: [
 		self ___grailReplaceInstanceDict___: value.
 		^ None].
 	"A CANONICAL CLASS IS NOT SHORT-CIRCUITED to its accessor setter.  Every
