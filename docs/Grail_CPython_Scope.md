@@ -27,11 +27,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 77 | 11 | 2 | 90 |
+| P1 | 78 | 10 | 2 | 90 |
 | P2 | 30 | 2 | 2 | 34 |
-| P3 | 32 | 2 | 22 | 56 |
+| P3 | 34 | 0 | 22 | 56 |
 | P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **167** | **16** | **72** | **255** |
+| **In-scope** | **170** | **13** | **72** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **167 of those score OK**.
+Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **170 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -141,12 +141,12 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 88 | 4661 | 513 | 4074 | 11% |
+| P1 | 88 | 4661 | 513 | 4084 | 11% |
 | P2 | 33 | 4308 | 561 | 3741 | 13% |
-| P3 | 34 | 4260 | 555 | 3696 | 13% |
+| P3 | 34 | 4260 | 556 | 3704 | 13% |
 | P4 | 46 | 3781 | 145 | 3636 | 4% |
 | other | 24 | 1199 | 287 | 911 | 24% |
-| **all** | **225** | **18209** | **2061** | **16058** | **11%** |
+| **all** | **225** | **18209** | **2062** | **16076** | **11%** |
 
 OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_operator` 59 of 112 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_stat` 15 of 22.
 <!-- /test-tally -->
@@ -272,7 +272,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ❗ | `test_type_comments` | # type: comments (language/ast). |
 | ✅ | `test_type_params` | PEP 695 type parameters (language). |
 | ✅ | `test_typechecks` | type()/isinstance checks (language). |
-| ❗ | `test_types` | types module — built-in type objects (language). |
+| ✅ | `test_types` | types module — built-in type objects (language). |
 | ✅ | `test_unary` | Unary operators (language). |
 | ✅ | `test_unicode_identifiers` | Unicode identifier support (language). |
 | ✅ | `test_unpack` | Sequence unpacking (language). |
@@ -345,7 +345,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_contextlib_async` | async contextlib — pure Python. |
 | ✅ | `test_copyreg` | copyreg — pickle/copy registry. |
 |  | `test_csv` | csv — reader/writer (pure semantics). |
-| ❗ | `test_dataclasses` | dataclasses — pure-Python codegen over classes. |
+| ✅ | `test_dataclasses` | dataclasses — pure-Python codegen over classes. |
 | ✅ | `test_difflib` | difflib — pure Python. |
 |  | `test_doctest` | doctest — pure-Python test framework. |
 | ✅ | `test_fnmatch` | fnmatch — pure glob-pattern matching on strings. |
@@ -357,7 +357,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 |  | `test_json` | json package (vendored) — pure-Python. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
 |  | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
-| ❗ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
+| ✅ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
 | ✅ | `test_ntpath` | ntpath — pure Windows path-string operations. |
 |  | `test_optparse` | optparse — pure (legacy CLI). |
 |  | `test_pathlib` | pathlib — pure path algebra is in-scope; stat/IO methods are OS. *(edge — see below)* |
@@ -826,16 +826,13 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**18 of the 225 rows on the committed board are not OK.**
+**15 of the 225 rows on the committed board are not OK.**
 
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
 - `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
 - `test.test_sys` FAIL, 97 tests: 1 failed, 0 errors, 64 skipped
-- `test.test_descr` ERROR, 162 tests: 13 failed, 7 errors, 15 skipped
+- `test.test_descr` ERROR, 162 tests: 6 failed, 5 errors, 15 skipped
 - `test.test_patma` ERROR, 328 tests: 6 failed, 1 errors, 0 skipped
-- `test.test_types` ERROR, 129 tests: 0 failed, 1 errors, 7 skipped
-- `test.test_dataclasses` FAIL, 280 tests: 1 failed, 0 errors, 2 skipped
-- `test.test_memoryio` FAIL, 182 tests: 8 failed, 0 errors, 5 skipped
 - `test.test_syntax` FAIL, 45 tests: 8 failed, 0 errors, 7 skipped
 - `test.test_source_encoding` ERROR, 91 tests: 6 failed, 1 errors, 41 skipped
 - `test.test_type_comments` ERROR, 18 tests: 14 failed, 1 errors, 1 skipped
