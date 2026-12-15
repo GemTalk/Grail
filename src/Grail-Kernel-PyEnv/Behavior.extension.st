@@ -333,13 +333,14 @@ Behavior >> ___grailCompileScope___ [
 { #category : 'Grail-Class Compilation' }
 Behavior >> ___grailForwarderSourceTo___: aSelector [
 	"``m:_: a1 _: a2  ^ self class m: a1 _: a2'' -- an instance method that
-	resends aSelector, arguments unchanged, to the receiver's class."
+	resends aSelector, arguments unchanged, to the receiver's class.  Marked as
+	a forwarder for Object >> ___grailIsCallForwarder___:or:in:."
 
-	| kws head send lf part |
+	| kws head send lf open part |
 	lf := String @env0:with: Character @env0:lf.
+	open := ((lf @env0:, '	<grailCallForwarder>') @env0:, lf) @env0:, '	^ self @env0:class '.
 	(aSelector @env0:includes: $:) ifFalse: [
-		^ ((aSelector @env0:asString @env0:, lf) @env0:, '	^ self @env0:class ')
-			@env0:, aSelector @env0:asString].
+		^ (aSelector @env0:asString @env0:, open) @env0:, aSelector @env0:asString].
 	"Split at each colon by hand: every keyword ends in one, and ``_'' is a
 	keyword of its own (``m:_:'')."
 	kws := OrderedCollection @env0:new.
@@ -354,8 +355,7 @@ Behavior >> ___grailForwarderSourceTo___: aSelector [
 		arg := ((kw @env0:, ': ___a') @env0:, i @env0:printString) @env0:, ' '.
 		head @env0:nextPutAll: arg.
 		send @env0:nextPutAll: arg].
-	^ ((head @env0:contents @env0:, lf) @env0:, '	^ self @env0:class ')
-		@env0:, send @env0:contents
+	^ (head @env0:contents @env0:, open) @env0:, send @env0:contents
 
 ]
 

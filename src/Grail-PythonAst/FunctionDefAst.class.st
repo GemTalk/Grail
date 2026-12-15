@@ -7564,7 +7564,7 @@ FunctionDefAst >> fixedArityForwarderArities [
 	parameters do not appear -- they are never bound positionally -- and
 	``**kwargs'' does not change the positional count.
 
-	ARITY 0 IS INCLUDED, and it is the one that needs the category guard in
+	ARITY 0 IS INCLUDED, and it is the one that needs the forwarder guard in
 	___pyAttrLoad___ (§9.36) to be safe.  ``m'' plus ``m:'' is exactly the
 	shape of a synthesized property getter/setter pair, so the attribute load
 	read an ordinary method as a property and PERFORMED it:
@@ -7578,8 +7578,8 @@ FunctionDefAst >> fixedArityForwarderArities [
 	Measured, not reasoned: that broke ``import werkzeug.local'' through
 	re/_parser's ``State >> opengroup(self, name=None)'' -- which returns a
 	group id, so ``state.opengroup(name)'' read the id and then tried to call
-	it.  Compiling the forwarders into their own method category, and having
-	the pair test consult it, tells the two apart -- so the arities can be
+	it.  Marking the forwarders with a pragma, and having the pair test consult
+	it (object >> ___grailIsCallForwarder___:or:in:), tells the two apart -- so the arities can be
 	emitted in full and a base ``def m(self)'' overridden by ``def m(self,
 	flag=False)'' dispatches like every other override."""
 
@@ -7698,6 +7698,9 @@ FunctionDefAst >> generateInstanceFixedArityForwarderSource: nArgs [
 			2 to: nArgs do: [:i |
 				stream nextPutAll: ' _: '; nextPutAll: (params at: i)]].
 	stream lf.
+	"Marked, so that ``m'' and ``m:'' are not read as a property's getter and
+	setter: see Object >> ___grailIsCallForwarder___:or:in:."
+	stream nextPutAll: '<grailCallForwarder>'; lf.
 	stream nextPutAll: '^ self _'; nextPutAll: name; nextPutAll: ': {'.
 	1 to: nArgs do: [:i |
 		i > 1 ifTrue: [stream nextPutAll: '. '].

@@ -304,7 +304,12 @@ ZlibCompress >> flush [
 ZlibCompress >> flush: aMode [
 	"flush(mode) -- Z_FINISH ends the stream and hands libz its state back; the
 	other modes emit what is pending and keep the stream open.  Z_NO_FLUSH is
-	a no-op even on a finished stream, so it is tested first, as CPython does."
+	a no-op even on a finished stream, so it is tested first, as CPython does.
+
+	Marked as the second argument count of one function, so that ``c.flush''
+	is read as a method (object >> ___grailIsCallForwarder___:or:in:)."
+
+	<grailCallForwarder>
 
 	| output |
 
