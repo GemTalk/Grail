@@ -5027,13 +5027,18 @@ FunctionDefAst >> ___irSelector___ [
 	every caller is unaffected."
 
 	^ self ___irStripsReceiver___
-		ifTrue: [
+		ifTrue: [ | head |
 			"The text's selector head is the MANGLED name (``self.__helper()''
 			inside class C compiles to ``_C__helper:''); a def that compiles as
-			varargs (instanceMethodSelector) takes ``_<name>:kw:''."
+			varargs (instanceMethodSelector) takes ``_<name>:kw:''.  A property
+			accessor the class body moves off the getter's name has its private
+			name for a head instead (privateAccessorName), as the text's
+			redirect gives it: ``___propDeleter_x'', ``____propDeleter_x:kw:'',
+			``___propSetter_x:''."
+			head := self privateAccessorName ifNil: [self ___mangledName___].
 			self compilesAsVarargs
-				ifTrue: [CallAst varargsSelectorForName: self ___mangledName___]
-				ifFalse: [CallAst fastPathSelectorForAttr: self ___mangledName___
+				ifTrue: [CallAst varargsSelectorForName: head]
+				ifFalse: [CallAst fastPathSelectorForAttr: head
 					arity: self instanceMethodArity]]
 		ifFalse: [self moduleMethodSelector]
 
@@ -10972,6 +10977,25 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 			].
 		].
 	].
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> privateAccessorName [
+	"nil, or the private name a class body compiles this property accessor
+	under because the plain one is the getter's: ``___propDeleter_x'' for a
+	deleter, ``___propSetter_x'' for a decorated property's setter
+	(ClassDefAst >> ___redirectedAccessorNameFor___:).  The class body puts it
+	in the compile context while it registers this def for an IR build
+	(CallAst class >> redirectedAccessor), and a deferred build runs under a
+	snapshot of that context, so the build installs under the selector the
+	text's redirect gives (___irSelector___)."
+
+	| redirect |
+	redirect := CallAst redirectedAccessor.
+	^ (redirect notNil and: [redirect key == self])
+		ifTrue: [redirect value]
+		ifFalse: [nil]
 
 ]
 
