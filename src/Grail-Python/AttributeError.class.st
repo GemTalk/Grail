@@ -93,15 +93,24 @@ AttributeError class >> ___signalMissing___: aName on: anObject [
 	Grail's modules are each an instance of their own class, so the generic
 	form named that class -- ``'os' object has no attribute 'x''' -- which is
 	the shape CPython uses for an instance, not for a module.  test_pickle
-	compares the full message pickle.find_class re-raises."
+	compares the full message pickle.find_class re-raises.
+
+	A module with no string __name__ -- an UNINITIALIZED one,
+	``ModuleType.__new__(ModuleType)'', whose __name__ read raises -- reads
+	``module has no attribute 'x''', as CPython's module_getattro words it
+	(test_module test_uninitialized_missing_getattr).  The guard is
+	AbstractException, since that read raises a PYTHON AttributeError, which
+	``on: Error'' does not catch: it escaped and became the message itself."
 	(anObject @env0:isKindOf: module) ifTrue: [
 		| modName |
-		modName := [anObject @env1:__name__] @env0:on: Error do: [:ex |
-			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+		modName := [anObject @env1:__name__] @env0:on: AbstractException do: [:ex |
+			((ex @env0:isKindOf: AlmostOutOfStackError)
+				or: [ex @env0:isKindOf: Notification]) ifTrue: [ex @env0:pass].
 			ex @env0:return: nil].
-		(modName @env0:isKindOf: CharacterCollection) ifTrue: [
-			msg := 'module ''' @env0:, modName @env0:asString
-				@env0:, ''' has no attribute ''' @env0:, aName @env0:asString @env0:, '''']].
+		msg := (modName @env0:isKindOf: CharacterCollection)
+			ifTrue: ['module ''' @env0:, modName @env0:asString
+				@env0:, ''' has no attribute ''' @env0:, aName @env0:asString @env0:, '''']
+			ifFalse: ['module has no attribute ''' @env0:, aName @env0:asString @env0:, '''']].
 	^ self ___signalAttr___: aName on: anObject message: msg
 
 ]

@@ -270,7 +270,13 @@ SuperBoundMethod >> value: positional value: kwargs [
 		(((owner == BaseException) or: [owner @env0:inheritsFrom: BaseException])
 			and: [(owner @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
 				environmentId: 1) == nil])
-					ifTrue: [^ owner ___excStaticNew: positional kw: kwargs]].
+					ifTrue: [^ owner ___excStaticNew: positional kw: kwargs].
+		"...and a MODULE's, whose ``__new__:'' family takes the module's name
+		(module class >> ___moduleStaticNew:kw:)."
+		(((owner == module) or: [owner @env0:inheritsFrom: module])
+			and: [(owner @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
+				environmentId: 1) == nil])
+					ifTrue: [^ owner ___moduleStaticNew: positional kw: kwargs]].
 	"A CLASS-SIDE parent method takes the CLASS as its receiver.  Grail compiles
 	a Python @classmethod onto the metaclass, so when super() from an instance
 	method reaches one -- ``def cm(cls): return super().cm()'' whose MRO

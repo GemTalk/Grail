@@ -13984,20 +13984,20 @@ importlib class >> pythonClasses [
 { #category : 'Grail-Class Enumeration' }
 importlib class >> pythonDirectSubclassesOf: aClass [
 	"PUBLIC (issue #885).  The direct subclasses of aClass that Python can see --
-	what ``cls.__subclasses__()'' answers.  Delegates to
-	functools>>___pyDirectSubclassesOf___:, which already unions GemStone's own
-	``subclasses'' scan with both Grail registries, rather than restating that
+	what ``cls.__subclasses__()'' answers, in the same order.  Delegates to
+	functools>>___pyDirectSubclassesInOrderOf___:, which already unions GemStone's
+	own ``subclasses'' scan with both Grail registries, rather than restating that
 	three-source rule here.
 
 	The send shape matters and is easy to get wrong twice over:
-	___pyDirectSubclassesOf___: is an INSTANCE method on the functools module
+	___pyDirectSubclassesInOrderOf___: is an INSTANCE method on the functools module
 	(``method: functools'', not ``classmethod:''), so it needs the module
 	instance rather than the class; and it is env 1, so it needs an explicit
 	``@env1:'' from this env-0 front door -- the kernel has ``perform:env:'' but
 	no one-argument ``perform:with:env:'' to reach it with.  Same shape as
 	Class.gs>>__subclasses__, which is the other caller."
 
-	^ functools ___instance___ @env1:___pyDirectSubclassesOf___: aClass
+	^ functools ___instance___ @env1:___pyDirectSubclassesInOrderOf___: aClass
 
 ]
 

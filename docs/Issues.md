@@ -479,6 +479,15 @@ object-model difference test_typing happened to exercise.
   the function's back.
 - `del obj.__dict__` empties an instance's dict; an exception's `__dict__` can be
   replaced but not deleted; a module's is read-only.
+- `ModuleType.__new__(cls)` takes the class first and only allocates, as CPython's
+  does: the module has no `__name__`, an empty `__dict__` and `dir()`, the repr
+  `<module '?'>` and its type's `__doc__`, and a miss reads "module has no attribute
+  'x'". It used to be named after the class it was handed. `M.__new__` is
+  `ModuleType.__new__`, and `super().__new__(cls)` in a subclass reaches it.
+- A property a ModuleType subclass declares (assigned, `@property` or inherited,
+  `__dict__` and `__name__` among them) wins over the module's namespace for reads,
+  stores and deletes. A `@property def` read as a function, and a store went to the
+  namespace without running the setter.
 - A non-string key in an instance `__dict__` is compared against the name an
   attribute read looks up, as CPython's dict probe compares it. The class gets a
   read hook when one of its instances first holds such a key, so other classes
@@ -502,6 +511,12 @@ object-model difference test_typing happened to exercise.
   attributes; a built-in's `__dict__` no longer lists Smalltalk's `new`.
 - Slots appear in the class dict as member descriptors; `__slots__` may be a dict;
   `Generic` has `__slots__ = ()`.
+- `cls.__subclasses__()` answers Python subclasses in definition order; it sorted
+  them by name. A class with `cls` as a SECONDARY base still comes after the others,
+  by name, because nothing records when it was made.
+- `dir()` of a plain module, or of an instance of a ModuleType subclass, lists only
+  its namespace; it listed `module`'s own protocol methods. `dir(Ellipsis)` equals
+  `dir(object())`: ellipsis's `__bool__` is no longer in its `__dict__`.
 - Qualnames name the nearest implementor (`A.__init__` is `A.__init__`, not
   `object.__init__`), and an inherited classmethod is qualified by its definer.
   A method's attribute miss forwards to `__func__`.

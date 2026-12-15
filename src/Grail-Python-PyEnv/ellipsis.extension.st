@@ -93,8 +93,13 @@ ellipsis >> ___pyAttrStore___: aName put: aValue [
 
 { #category : 'Grail-Special Methods' }
 ellipsis >> __bool__ [
+	<grailNotAnAttribute>
 	"CPython: ``bool(...)'' is True.  Only None, False, zero and empty
-	containers are falsy; a singleton with no contents is not one of them."
+	containers are falsy; a singleton with no contents is not one of them.
+
+	CPython gets that from object's default truth: its ellipsis type defines
+	no __bool__, so dir(Ellipsis) equals dir(object()) (test_descr test_dir).
+	Hence the pragma, which keeps this out of dir() and the class __dict__."
 	^ true
 
 ]
