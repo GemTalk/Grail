@@ -44,6 +44,18 @@ JSONDecoder >> ___init__: positional kw: kwargs [
 	"JSONDecoder(*, object_hook=None, parse_float=None, parse_int=None,
 	parse_constant=None, strict=True, object_pairs_hook=None)."
 
+	^ self ___initWith___: positional kw: kwargs
+
+]
+
+{ #category : 'Grail-Initialization' }
+JSONDecoder >> ___initWith___: positional kw: kwargs [
+	"What every spelling of this __init__ does.  Under a name of its own,
+	because a subclass's own __init__ compiles to ___init__:kw: as well: the
+	no-argument __init__ sent that to self, so a subclass calling
+	``super().__init__()'' ran its own __init__ again, until the stack ran
+	out."
+
 	| names v |
 	(positional @env0:notNil and: [positional @env0:size @env0:> 0]) ifTrue: [
 		^ TypeError ___signal___:
@@ -123,7 +135,7 @@ JSONDecoder >> ___strict___ [
 
 { #category : 'Grail-Initialization' }
 JSONDecoder >> __init__ [
-	^ self ___init__: #() kw: nil
+	^ self ___initWith___: #() kw: nil
 
 ]
 
