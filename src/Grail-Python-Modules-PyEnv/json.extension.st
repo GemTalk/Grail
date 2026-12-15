@@ -585,7 +585,13 @@ json >> _parseNumber: state [
 			clips the exponent of a very long one, and reads it as 0.0 or inf."
 			value := Float ___floatFromNumeral___: (src @env0:copyFrom: digitsStart to: pos @env0:- 1).
 			(digitsStart @env0:= start) ifFalse: [value := value @env0:negated]]
-		ifFalse: [value := tokenStr @env0:asNumber].
+		ifFalse: [
+			"A long one through int(), as CPython reads them all, for its digit
+			limit (640 is the lowest) and its error for one too large to hold.
+			asNumber has neither: the kernel's error ended the process."
+			value := tokenStr @env0:size @env0:> 640
+				ifTrue: [Integer ___fromText: tokenStr literal: tokenStr]
+				ifFalse: [tokenStr @env0:asNumber]].
 	^ value
 
 ]

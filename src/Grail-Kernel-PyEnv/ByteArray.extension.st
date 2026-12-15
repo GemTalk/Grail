@@ -3264,7 +3264,11 @@ ByteArray >> __mod__: args [
 			] ifFalse: [
 				[i @env0:<= n @env0:and: [ | c | c := fmt @env0:at: i. (c @env0:>= 48) @env0:and: [c @env0:<= 57]]]
 					@env0:whileTrue: [
-						width := (width @env0:* 10) @env0:+ ((fmt @env0:at: i) @env0:- 48). i := i @env0:+ 1 ]].
+						width := (width @env0:* 10) @env0:+ ((fmt @env0:at: i) @env0:- 48).
+						"As str's: past a Py_ssize_t, in CPython's words."
+						width @env0:> 16r7FFFFFFFFFFFFFFF ifTrue: [
+							ValueError ___signal___: 'width too big'].
+						i := i @env0:+ 1 ]].
 			"precision: '.' then digits or '*'  ('.' alone means 0)"
 			precision := nil.
 			(i @env0:<= n @env0:and: [(fmt @env0:at: i) @env0:= 46]) ifTrue: [
@@ -3278,7 +3282,12 @@ ByteArray >> __mod__: args [
 					precision := 0.
 					[i @env0:<= n @env0:and: [ | c | c := fmt @env0:at: i. (c @env0:>= 48) @env0:and: [c @env0:<= 57]]]
 						@env0:whileTrue: [
-							precision := (precision @env0:* 10) @env0:+ ((fmt @env0:at: i) @env0:- 48). i := i @env0:+ 1 ]].
+							precision := (precision @env0:* 10) @env0:+ ((fmt @env0:at: i) @env0:- 48).
+							"A literal one past a C int is a ValueError, as str's is,
+							and CPython words it differently for bytes."
+							precision @env0:> 2147483647 ifTrue: [
+								ValueError ___signal___: 'prec too big'].
+							i := i @env0:+ 1 ]].
 				"Same cap as str's %-format: an arbitrary-precision Integer here made
 				``b'%.*d' % (sys.maxsize, 1)'' try to build a sys.maxsize-digit result
 				and HANG the session.  bytes has its own %-engine, so capping str's
