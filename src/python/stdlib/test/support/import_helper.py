@@ -113,17 +113,33 @@ def _import_without_accelerators(name, blocked):
     ordinary module for py_statistics then gave test_statistics a "pure
     Python" variant whose _normal_dist_inv_cdf was the C one.  Building the
     copy only when that is the case keeps every other caller -- the
-    xml.etree.ElementTree one above most of all -- on the ordinary module."""
+    xml.etree.ElementTree one above most of all -- on the ordinary module.
+
+    A name came from a blocked module when its value says so (``__module__``),
+    or when it IS that module's public attribute of the same name: types.py
+    begins ``from _types import *``, and those types' ``__module__`` is
+    'builtins'."""
     try:
         __import__(name)
     except ImportError:
         return None
     module = sys.modules[name]
-    if not any(getattr(getattr(module, key, None), '__module__', None) in blocked
-               for key in dir(module)):
+    missing = object()
+    accelerators = [sys.modules[each] for each in blocked
+                    if sys.modules.get(each) is not None]
+
+    def from_blocked(key):
+        value = getattr(module, key, None)
+        if getattr(value, '__module__', None) in blocked:
+            return True
+        # Not a module both of them import, ``sys`` say.
+        return (not key.startswith('_') and not isinstance(value, type(sys))
+                and any(getattr(each, key, missing) is value
+                        for each in accelerators))
+
+    if not any(from_blocked(key) for key in dir(module)):
         return None
     import grail
-    missing = object()
     saved = {each: sys.modules.get(each, missing) for each in (name, *blocked)}
     del sys.modules[name]
     for each in blocked:

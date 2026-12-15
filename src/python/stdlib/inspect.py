@@ -67,7 +67,7 @@ def ismethod(obj):
         @hookimpl on a plugin class.
 
     types.MethodType's metaclass draws CPython's line from what the binding is
-    FOR (see types._MethodTypeMeta), and FunctionType's from what the callable
+    FOR (see _types._MethodTypeMeta), and FunctionType's from what the callable
     is; asking them keeps one classification rather than two."""
     return isinstance(obj, _types.MethodType)
 
@@ -78,7 +78,7 @@ def isfunction(obj):
     spellings of one: a module-level def (a BoundMethod on its module), a
     nested def or lambda (an ExecBlock), and a method read through its class
     (an UnboundMethod, which classify_class_attrs needs counted or every such
-    method reads as "data").  See types._FunctionTypeMeta."""
+    method reads as "data").  See _types._FunctionTypeMeta."""
     return isinstance(obj, _types.FunctionType)
 
 
@@ -152,7 +152,7 @@ def iscoroutine(obj):
     Was hardcoded False, which predates coroutine objects existing at all
     (async def used to compile as a plain def).  Now that it answers a real
     PythonCoroutine, the honest test is against types.CoroutineType, which
-    types.py derives from a live coroutine.
+    _types.py derives from a live coroutine.
 
     This is a dispatch decision, not introspective trivia: asgiref, anyio and
     starlette all ask ``iscoroutine(result)'' to decide whether to await what
@@ -319,7 +319,7 @@ def isroutine(obj):
     covers that Grail's stub does not: a BUILT-IN type's method read through
     the type (``str.upper'', ``object.__hash__'').  CPython reports those as
     method descriptors; Grail reports a callable carrying ``__objclass__'' and
-    no ``__code__'' -- the line types._FunctionTypeMeta draws to keep them out
+    no ``__code__'' -- the line _types._FunctionTypeMeta draws to keep them out
     of FunctionType.  Without it they read as "data" to classify_class_attrs
     and pydoc.  A method now includes a decorated one read through an
     instance (#1458)."""
@@ -1337,7 +1337,7 @@ def _signature_from_call_method(obj, **kwargs):
     raised ValueError.
 
     Grail's stand-ins for CPython's callable types are skipped: they live in
-    types.py with ``__module__`` 'builtins', and the ``__call__`` they declare
+    _types.py with ``__module__`` 'builtins', and the ``__call__`` they declare
     only answers Callable's structural check, describing no real call.  A
     function or method never gets here -- its own parameter spec has already
     answered."""

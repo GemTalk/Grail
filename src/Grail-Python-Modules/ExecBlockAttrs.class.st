@@ -753,7 +753,7 @@ ExecBlockAttrs class >> ___stampReusedFunction___: aBlock code: aCode globals: a
 	Written straight into the PER-OBJECT slots, past slotAt:attr:put:'s
 	guards: CPython's func_new sets these, and two are read-only to Python
 	code afterwards.  Per object because aBlock's def site -- the one def in
-	types.py every such function comes from -- is shared by all of them:
+	_types.py every such function comes from -- is shared by all of them:
 
 	  * the closure is an EMPTY one, which ExecBlock >> __closure__ answers
 	    as None.  aBlock does close over the function it calls, but that is

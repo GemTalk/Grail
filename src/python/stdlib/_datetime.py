@@ -8,7 +8,7 @@ imports it at module level.
 ``datetime_CAPI`` is a capsule, as CPython's is (types.CapsuleType, named
 "datetime.datetime_CAPI"), so code that checks for it finds it. It is opaque.
 C extensions get the datetime C API from the shim through
-``PyCapsule_Import``, not through this object (see _types.py).
+``PyCapsule_Import``, not through this object.
 """
 
 from datetime import (MAXYEAR, MINYEAR, UTC, date, datetime, time, timedelta,

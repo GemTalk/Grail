@@ -2,30 +2,13 @@ Extension { #name : 'BoundMethod' }
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod class >> ___callableTypeNamed___: aTypeName [
-	"The types-module class for CPython's type name (FunctionType, MethodType,
+	"The class _types gives CPython's type name (FunctionType, MethodType,
 	BuiltinFunctionType and the descriptor types -- see
-	___callableTypeAttributeFor___:), or nil when the types module cannot supply it (see
-	BoundMethod >> __class__).  The module is imported if this session has not:
-	type() must not depend on whether something imported types first.  An
-	import already in progress -- this asked from inside types' own body --
-	answers nil rather than recursing."
+	___callableTypeAttributeFor___:), or nil when it cannot supply it: early in a
+	session, or while its own body runs (importlib class >>
+	___typesAttribute___:)."
 
-	| attr mod temps |
-	attr := self @env0:___callableTypeAttributeFor___: aTypeName.
-	mod := importlib lookupModule: 'types'.
-	mod == nil ifTrue: [
-		temps := SessionTemps @env0:current.
-		(temps @env0:at: #GrailCallableTypesImporting otherwise: false) ifTrue: [^ nil].
-		temps @env0:at: #GrailCallableTypesImporting put: true.
-		mod := [[((Python @env0:at: #builtins) @env1:instance)
-				@env1:___import__: { 'types' } kw: nil]
-			@env0:on: AbstractException do: [:ex |
-				(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
-				ex @env0:return: nil]]
-			@env0:ensure: [temps @env0:removeKey: #GrailCallableTypesImporting ifAbsent: []]].
-	mod == nil ifTrue: [^ nil].
-	^ [mod @env0:dynamicInstVarAt: attr]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+	^ importlib ___typesAttribute___: (self @env0:___callableTypeAttributeFor___: aTypeName)
 
 ]
 
@@ -1374,7 +1357,7 @@ BoundMethod >> __class__ [
 	def all answered ``<class 'BoundMethod'>'', and ``type(m) is
 	types.MethodType'' was False for a real bound method.
 
-	The types are types.py's, the classes Python code already compares
+	The types are _types.py's, the classes Python code already compares
 	against, rather than three more Smalltalk classes the module would have to
 	re-export.  Before types is importable -- early in a session, or while its
 	own body runs -- the answer is the Smalltalk class, as it always was."

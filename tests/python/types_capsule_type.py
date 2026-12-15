@@ -4,8 +4,8 @@ capsule is one.
 Grail's types module had no ``__all__`` and no ``CapsuleType``, and
 ``_datetime`` had no ``datetime_CAPI``. In CPython 3.14, types.py takes every
 type from the C module ``_types``, and ``CapsuleType`` is the one type its
-pure-Python fallback cannot define. Grail now has a ``_types`` module that holds
-``CapsuleType``, the type of capsules, and types.py imports it from there.
+pure-Python fallback cannot define. Grail's is now CPython's types.py over a
+``_types`` module of its own, which has ``CapsuleType``, the type of capsules.
 ``_datetime.datetime_CAPI`` is a capsule of that type.
 
 Every EXPECTED value is what CPython 3.14 prints (``--emit``).
@@ -119,6 +119,7 @@ EXPECTED = {
     'copy.copy refuses it': ('TypeError', "cannot pickle 'PyCapsule' object"),
     'copy.deepcopy refuses it': ('TypeError', "cannot pickle 'PyCapsule' object"),
     'pickle refuses it, at every protocol': ('ok', [('TypeError', "cannot pickle 'PyCapsule' object"), ('TypeError', "cannot pickle 'PyCapsule' object"), ('TypeError', "cannot pickle 'PyCapsule' object"), ('TypeError', "cannot pickle 'PyCapsule' object"), ('TypeError', "cannot pickle 'PyCapsule' object"), ('TypeError', "cannot pickle 'PyCapsule' object")]),
+    'the pure-Python types module': ('ok', (False, False)),
 }
 
 KNOWN_DIVERGENCES = {
@@ -127,13 +128,6 @@ KNOWN_DIVERGENCES = {
     # does, but Grail's object.__new__ still builds an instance (with no name,
     # so it reads as a NULL capsule). _types._capsule relies on that.
     'object.__new__(CapsuleType)': ('ok', '<capsule object NULL at 0xADDR>'),
-    # CPython: 'the pure-Python types module': ('ok', (False, False)),
-    # Grail's import_fresh_module returns the ordinary types module for
-    # blocked=['_types'], so the "pure-Python" copy has CapsuleType too. A
-    # genuine copy would rerun types.py and make new classes for the types
-    # Grail writes in Python, where CPython's fallback derives the same
-    # objects. test_types' test_names stays skipped for this reason.
-    'the pure-Python types module': ('ok', (True, True)),
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])

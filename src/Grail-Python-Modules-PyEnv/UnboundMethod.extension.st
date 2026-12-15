@@ -1851,7 +1851,8 @@ UnboundMethod >> __class__ [
 	type's method read off the type is a METHOD DESCRIPTOR, or for a slot a
 	SLOT WRAPPER -- types.MethodDescriptorType and types.WrapperDescriptorType,
 	named 'method_descriptor' and 'wrapper_descriptor' (___isBuiltinTypeMethod___)
-	-- and anything else is a function, which this class reports as it always
+	-- and a Python class's is a function, types.FunctionType.  One with no code
+	object is neither, and this class reports it, as 'function', as it always
 	has.
 	``__new__'' is the exception CPython makes: a built-in function.
 
@@ -1860,7 +1861,9 @@ UnboundMethod >> __class__ [
 	test_method_descriptor_types, test_slot_wrapper_types)."
 
 	| kind |
-	self @env0:___isBuiltinTypeMethod___ ifFalse: [^ self @env0:class].
+	self @env0:___isBuiltinTypeMethod___ ifFalse: [
+		(self ___codeForClass___: self ___metadataClass___) == nil ifTrue: [^ self @env0:class].
+		^ (BoundMethod ___callableTypeNamed___: 'function') ifNil: [self @env0:class]].
 	kind := selector == #'__new__'
 		ifTrue: ['builtin_function_or_method']
 		ifFalse: [self @env0:___isSlotWrapper___
