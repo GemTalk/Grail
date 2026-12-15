@@ -616,8 +616,8 @@ FloatTestCase >> testHex [
 	self assert: (0.1 @env1:hex) equals: '0x1.999999999999ap-4'.
 	self assert: (-3.5 @env1:hex) equals: '-0x1.c000000000000p+1'.
 	self assert: (5e-324 @env1:hex) equals: '0x0.0000000000001p-1022'.
-	self assert: (0.0 @env1:hex) equals: '0x0.0000000000000p+0'.
-	self assert: ((0.0 negated) @env1:hex) equals: '-0x0.0000000000000p+0'.
+	self assert: (0.0 @env1:hex) equals: '0x0.0p+0'.
+	self assert: ((0.0 negated) @env1:hex) equals: '-0x0.0p+0'.
 	self assert: ((Python at: #float) @env1:fromhex: (0.1 @env1:hex)) equals: 0.1
 
 ]

@@ -572,7 +572,11 @@ json >> _parseNumber: state [
 		ifFalse: [(self _hook: 4 state: state) @env0:ifNotNil: [:h |
 			^ h ___pyCallValue___: { tokenStr } kw: nil]].
 	(hasFraction @env0:or: [hasExp])
-		ifTrue: [value := tokenStr @env0:asNumber @env0:asFloat]
+		ifTrue: [
+			"The numeral without its sign, through float()'s own reader: asNumber
+			clips the exponent of a very long one, and reads it as 0.0 or inf."
+			value := Float ___floatFromNumeral___: (src @env0:copyFrom: digitsStart to: pos @env0:- 1).
+			(digitsStart @env0:= start) ifFalse: [value := value @env0:negated]]
 		ifFalse: [value := tokenStr @env0:asNumber].
 	^ value
 

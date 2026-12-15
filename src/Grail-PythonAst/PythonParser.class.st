@@ -7698,7 +7698,10 @@ PythonParser >> parseNumberValue: aString [
 	"Complex number"
 	(str notEmpty and: [(str last == $j) or: [str last == $J]]) ifTrue: [
 		| realPart |
-		realPart := (str copyFrom: 1 to: str size - 1) asNumber.
+		realPart := str copyFrom: 1 to: str size - 1.
+		realPart := realPart size > 1000
+			ifTrue: [Float @env1:___floatFromNumeral___: realPart]
+			ifFalse: [realPart asNumber].
 		^complex @env1:__new__: 0.0 _: realPart
 	].
 
@@ -7717,6 +7720,12 @@ PythonParser >> parseNumberValue: aString [
 	"Binary"
 	(str size > 2 and: [(str copyFrom: 1 to: 2) = '0b' or: [(str copyFrom: 1 to: 2) = '0B']]) ifTrue: [
 		^PythonParser integerFrom: (str copyFrom: 3 to: str size) radix: 2
+	].
+
+	"A float whose digits run past what asNumber can read: it clips the
+	exponent without counting them, so 1000...0e-20000 came out inf."
+	(str size > 1000 and: [(str includes: $.) or: [(str includes: $e) or: [str includes: $E]]]) ifTrue: [
+		^Float @env1:___floatFromNumeral___: str
 	].
 
 	"Float or integer"
