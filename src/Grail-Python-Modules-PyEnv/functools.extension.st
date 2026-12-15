@@ -383,10 +383,53 @@ functools >> ___orderingRootsOf___: cls [
 ]
 
 { #category : 'Grail-ABC MRO' }
+functools >> ___pyDirectSubclassesInOrderOf___: aClass [
+	"aClass's direct subclasses, Python-visible ones only, in the order
+	``cls.__subclasses__()'' answers them (Behavior>>__subclasses__ delegates
+	here).  The sources are the three ___pyDirectSubclassesOf___: names.
+
+	CPython answers DEFINITION order, and test_descr asserts it of a hundred
+	``type(random_name(), (A,), {})'' classes (issue 34805).  Sorting by name,
+	as the ABC walk wants, scrambled them.  Of the three sources only
+	importlib's subclass registry has an order, and it is the right one: an
+	OrderedCollection per base, appended as each class is created.  So:
+
+	  * the KERNEL scan first, by name -- classes the install made, which a
+	    symbol-dictionary scan answers in no particular order;
+	  * then the REGISTRY, as recorded: every Python class whose primary base
+	    is aClass, in creation order;
+	  * then the MI registry's classes, by name.  A class with aClass as a
+	    SECONDARY base is recorded under its primary base only, and the
+	    identity-keyed MI registry has no order, so where such a class falls
+	    among the others is the one place this departs from CPython."
+
+	| out mi il reg |
+	out := OrderedCollection @env0:new.
+	(aClass @env0:subclasses) @env0:do: [:s |
+		(self ___pyModuleOf___: s) @env0:notNil ifTrue: [out @env0:add: s]].
+	out := self ___sortByPyName___: out.
+	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
+	(il @env0:___registeredSubclassesOf___: aClass) @env0:do: [:s |
+		((out @env0:includesIdentical: s) @env0:not
+			and: [(self ___pyModuleOf___: s) @env0:notNil])
+				ifTrue: [out @env0:add: s]].
+	mi := OrderedCollection @env0:new.
+	reg := il @env0:___miRegistry___.
+	reg @env0:keysAndValuesDo: [:sub :entry |
+		(((entry @env0:at: 1) @env0:includesIdentical: aClass)
+			and: [(out @env0:includesIdentical: sub) @env0:not
+			and: [(self ___pyModuleOf___: sub) @env0:notNil]])
+				ifTrue: [mi @env0:add: sub]].
+	out @env0:addAll: (self ___sortByPyName___: mi).
+	^ out
+
+]
+
+{ #category : 'Grail-ABC MRO' }
 functools >> ___pyDirectSubclassesOf___: aClass [
-	"aClass's direct subclasses, Python-visible ones only.  This is what
-	``cls.__subclasses__()'' answers (Class.gs's Behavior>>__subclasses__
-	delegates straight here), and what _compose_mro's ABC walk consults.
+	"aClass's direct subclasses, Python-visible ones only, by Python name --
+	what _compose_mro's ABC walk consults.  ``cls.__subclasses__()'' answers
+	the same classes in definition order (___pyDirectSubclassesInOrderOf___:).
 
 	THREE sources, and all three are needed.
 
@@ -404,28 +447,12 @@ functools >> ___pyDirectSubclassesOf___: aClass [
 	    Iterable, Container) and is chained under Sized alone, and _compose_mro's
 	    whole purpose here is finding it from Container.
 
-	Ordered by Python name.  CPython's __subclasses__ answers definition
-	order; GemStone's ``subclasses'' and the identity-keyed MI registry are
-	both unordered, so name order is substituted to make the result
-	REPRODUCIBLE.  It is only ever a tie-break: the caller sorts by useful-base
-	count, and this decides equal counts."
+	Ordered by Python name, so the result is REPRODUCIBLE: GemStone's
+	``subclasses'' and the identity-keyed MI registry are both unordered.  It
+	is only ever a tie-break: the caller sorts by useful-base count, and this
+	decides equal counts."
 
-	| out il reg |
-	out := OrderedCollection @env0:new.
-	(aClass @env0:subclasses) @env0:do: [:s |
-		(self ___pyModuleOf___: s) @env0:notNil ifTrue: [out @env0:add: s]].
-	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
-	(il @env0:___registeredSubclassesOf___: aClass) @env0:do: [:s |
-		((out @env0:includesIdentical: s) @env0:not
-			and: [(self ___pyModuleOf___: s) @env0:notNil])
-				ifTrue: [out @env0:add: s]].
-	reg := il @env0:___miRegistry___.
-	reg @env0:keysAndValuesDo: [:sub :entry |
-		(((entry @env0:at: 1) @env0:includesIdentical: aClass)
-			and: [(out @env0:includesIdentical: sub) @env0:not
-			and: [(self ___pyModuleOf___: sub) @env0:notNil]])
-				ifTrue: [out @env0:add: sub]].
-	^ self ___sortByPyName___: out
+	^ self ___sortByPyName___: (self ___pyDirectSubclassesInOrderOf___: aClass)
 
 ]
 

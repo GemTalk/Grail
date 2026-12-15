@@ -9254,13 +9254,18 @@ Object >> ___classDict___ [
 		none, so ``list.__dict__'' holds no '__dict__' in CPython.  A Python
 		subclass that has one lists it in its own namespace.
 
+		And so is a <grailNotAnAttribute>: a method Grail's own machinery
+		needs that CPython's type does not define -- ellipsis's __bool__, where
+		CPython's ellipsis has none and inherits object's default truth.
+
 		And a name must be a Python IDENTIFIER: a Smalltalk binary selector
 		(``<'', ``<='') on a kernel-backed class is no attribute of anything."
 		refusal := [| meth |
 			meth := defCls @env0:compiledMethodAt: sel environmentId: 1 otherwise: nil.
 			meth @env0:notNil and: [meth @env0:pragmas @env0:anySatisfy: [:p |
 				p @env0:keyword == #grailProtocolRefusal
-					or: [p @env0:keyword == #grailSubclassInstanceDict]]]]
+					or: [p @env0:keyword == #grailSubclassInstanceDict
+					or: [p @env0:keyword == #grailNotAnAttribute]]]]]
 			@env0:on: AbstractException do: [:e | e @env0:return: false].
 		merged := refusal or: [[(defCls @env0:categoryOfSelector: sel environmentId: 1)
 				@env0:= #'Grail-MI-Inherited']
@@ -11484,7 +11489,9 @@ Object >> ___grailDirListsSelector___: aSelector in: aBehavior [
 	than an attribute of the type, which ___classDict___ already leaves out of
 	``cls.__dict__'': a <grailProtocolRefusal> (int's __iter__, which only
 	raises CPython's TypeError), a <grailSubclassInstanceDict> (list's
-	__dict__, which only a Python subclass's instances have), object's
+	__dict__, which only a Python subclass's instances have), a
+	<grailNotAnAttribute> (ellipsis's __bool__, which CPython's ellipsis
+	lacks, so dir(Ellipsis) equals dir(object()) there), object's
 	attribute-miss fallback __getattr__:, which CPython's object does not have
 	(test_descrtut's pprint of dir(list)), or object class's permissive
 	__class_getitem__:, which no attribute read answers either
@@ -11514,7 +11521,8 @@ Object >> ___grailDirListsSelector___: aSelector in: aBehavior [
 	^ method @env0:isNil
 		or: [(method @env0:pragmas @env0:anySatisfy: [:pragma |
 			pragma @env0:keyword == #grailProtocolRefusal
-				or: [pragma @env0:keyword == #grailSubclassInstanceDict]]) @env0:not]
+				or: [pragma @env0:keyword == #grailSubclassInstanceDict
+				or: [pragma @env0:keyword == #grailNotAnAttribute]]]) @env0:not]
 
 ]
 
@@ -16667,6 +16675,17 @@ Object >> ___pyAttrLoad___: aSym [
 		  (6) AttributeError."
 
 		| dValue |
+		"A PYTHON SUBCLASS of module may declare a DATA DESCRIPTOR, and that
+		outranks every home below, as a type's data descriptor outranks an
+		instance __dict__ in CPython: ``class M2(ModuleType): __dict__ =
+		property(getdict)'' reads the property (test_descr test_dir).  The
+		helper answers nil at once for any other module class.
+
+		ONE SEND INTO AN EXISTING TEMP, no new temp and no block: this frame is
+		on every Python recursion's path, and its width bounds how deep Grail
+		can recurse."
+		dValue := self ___classDataDescriptorRead___: aSym setter: sym1.
+		dValue == nil ifFalse: [^ dValue].
 		"Phase A: dynamic-instVar storage is the canonical home for
 		module globals -- checked BEFORE the varargs-selector probe so a
 		module-level decorator's rebinding wins over the original
@@ -18823,7 +18842,10 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 	    INSTANCE methods.  Their presence together is the property marker -- the
 	    SAME test the read path uses (a plain 1-arg method has no unary partner,
 	    AttributeStoreTestCase) -- so dispatch the store to the setter, which
-	    writes the backing or raises for a read-only property.
+	    writes the backing or raises for a read-only property.  The receiver is
+	    an instance of a Python class: a PythonInstance, or a module whose class
+	    is a Python subclass of ModuleType (test_descr test_dir's shape, whose
+	    property READ object >> ___pyAttrLoad___: already honours).
 	(2) A DATA DESCRIPTOR bound as a class attribute -- the call form ``x =
 	    property(...)'', and equally a user's own ``class D: __get__/__set__''.
 	    ___instanceDataDescriptorFor___: finds it by SHAPE in all three class-
@@ -18835,7 +18857,9 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 	| getterSym setterSym descr |
 	getterSym := aName @env0:asString @env0:asSymbol.
 	setterSym := (aName @env0:asString @env0:, ':') @env0:asSymbol.
-	((self @env0:isKindOf: PythonInstance)
+	(((self @env0:isKindOf: PythonInstance)
+			or: [(self @env0:isKindOf: module)
+				and: [self @env0:class ___grailIsPythonClass___]])
 		and: [(self ___respondsTo___: getterSym)
 			and: [self ___respondsTo___: setterSym]])
 		ifTrue: [

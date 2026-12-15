@@ -517,18 +517,13 @@ BaseException class >> ___pythonClassDefines: aName [
 	"Does a Python-defined class on the receiver's chain, at or below the
 	built-in it rests on, define aName itself (instance or class side)?  A
 	merged secondary base's methods are compiled into the subclass, so they
-	count as its own."
+	count as its own.
 
-	| c family |
-	family := importlib @env0:___pythonNameFamilyOf___: aName.
-	c := self.
-	[c ~~ nil and: [(c @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
-			environmentId: 1) ~~ nil]] whileTrue: [
-		((c ___grailOwnsPythonDef___: aName family: family forwarders: true)
-			or: [c @env0:class ___grailOwnsPythonDef___: aName family: family forwarders: true])
-				ifTrue: [^ true].
-		c := c @env0:superclass].
-	^ false
+	Behavior >> ___pythonClassDefines: answers it now, for module classes too;
+	this stays only because an env-1 method cannot be removed yet (Rowan
+	floor)."
+
+	^ super ___pythonClassDefines: aName
 
 ]
 
