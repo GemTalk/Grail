@@ -18,8 +18,8 @@ which says which single fix unblocks the most packages.
 **This section is the current state; the sections below it are history.**
 It is the same 100 projects, at the same versions and in the same venv as the
 2026-10-15 measurement below, re-run on `main` two months later. The import
-and submodule levels were re-measured. The `Tests` column was not: it is still
-2026-10-16's (see "The tests column" below).
+and submodule levels were re-measured, and so was the `Tests` column, the same
+day (see "The tests column (2026-12-14)" below).
 
 Setup:
 - GemStone 4.0.0.a8, Grail `main` at `f704d6521`, Darwin arm64.
@@ -142,37 +142,103 @@ and through them beautifulsoup4 and two Google projects. pyarrow got past the
 symbol it stopped on in October, `PyArg_ValidateKeywordArguments`.
 No issue covers these symbols; #2327 (stock wheels) is the nearest.
 
+### The tests column (2026-12-14)
+
+The `Tests` column was re-measured on the same install the same day, with
+`python3.14 scripts/pypi_package_tests.py --venv <venv> --namespace
+pypi_tests_2026_12` and the default bounds: a Grail session is recycled after
+15 minutes and a project stops at 45. The run took 11 hours.
+
+**Grail passes 17,935 of the 182,774 tests CPython passes (9.8%), down from
+18,342 (10.0%) on 2026-10-16.** CPython's count and its 46 projects are
+unchanged. One row accounts for the drop: idna fell from 6,420 to 38. Without
+idna, Grail gained 5,975 passes. Without botocore, click and sqlalchemy the
+total is 16,459 / 42,223 (39.0%, was 42.6%).
+
+27 rows moved, 23 up and 4 down. Why each gain happened was not traced.
+- **The largest gains:**
+  - packaging: 6,532 → 8,526 / 8,528.
+  - click: 346 → 1,476 / 32,990. It now finishes inside the budget.
+  - wrapt: 0 → 1,081 / 1,363. Its collection error was #1428's.
+  - pyyaml: 330 → 1,229 / 2,606. It also finishes inside the budget now.
+  - tomlkit: 265 → 605 / 1,051.
+  - requests: 183 → 400 / 414.
+  - google-auth: 0 → 179 / 1,674.
+- **Now passing all of CPython's tests:** typing-inspection, markupsafe and
+  aiohappyeyeballs.
+- **Four rows went down. Two are new Grail bugs**, and neither has an issue
+  yet:
+  - **idna, 6,420 → 38 / 6,424.** A `UnicodeError` subclass whose `__init__`
+    calls `super().__init__()` (or `UnicodeError.__init__(self, ...)`)
+    re-enters its own `__init__` until `RecursionError`. A plain
+    `ValueError` or `Exception` subclass does not.
+
+    ```python
+    class IDNAError(UnicodeError):
+        def __init__(self, *args, code=None):
+            super().__init__(*args)
+            self.code = code
+    IDNAError("bad label")   # CPython: an instance.  Grail: RecursionError
+    ```
+
+    idna's `IDNAError` has this shape, so every test that expects it fails.
+    After 48 failures, pytest's unittest traceback filter reads
+    `frame.f_globals` from a frame where it is `None`. That is an
+    INTERNALERROR, which ends the session. The resumed sessions ran ten more
+    tests in what was left of the 45 minutes, and 6,327 were not run.
+    `UnicodeError`'s construction changed after 2026-10-16 (47ec1ec3f,
+    88b264a71). That is the likely cause, but it was not bisected.
+  - **pyasn1, 289 → 10 / 1,242.** All 251 failures are in
+    `tests/codec/ber/test_decoder.py`, with `TypeError: 'Decoder' object is not
+    callable`. pyasn1 defines `Decoder.__call__` as a `classmethod`, and
+    Grail no longer calls an instance through a `__call__` that is a
+    `classmethod` or a `staticmethod`:
+
+    ```python
+    class Decoder:
+        @classmethod
+        def __call__(cls, substrate):
+            return substrate
+    Decoder()(1)   # CPython: 1.  Grail: TypeError: 'Decoder' object is not callable
+    ```
+
+  - **s3transfer, 141 → 70 / 676.** Both runs stopped at the budget. This
+    time 4 tests timed out, so fewer ran. Not looked into.
+  - **pluggy, 123 → 122 / 124.** The new failure is `AttributeError: 'int'
+    object has no attribute '__basicsize__'`.
+
 ### Every row (2026-12-14)
 
 `Submodules` is Grail's count over CPython's, for projects whose top level
 imports; `—` means a single-module wheel. `First blocker` is what stops the
 top-level import. A **bold** verdict or submodule count changed since
-2026-10-15. `Tests` is 2026-10-16's (rpds-py's is 2026-11-27's): the
-project's own tests that pass under Grail over those that pass under CPython.
-"(budget)" means the run stopped at 45 minutes.
+2026-10-15. `Tests` is the project's own tests that pass under Grail over
+those that pass under CPython, measured on 2026-12-14. A **bold** count
+changed since 2026-10-16 (rpds-py's since 2026-11-27). "(budget)" means the
+run stopped at 45 minutes.
 
 | # | Project | Version | Scope | Verdict | Submodules | Tests | First blocker |
 | ---: | --- | --- | --- | --- | ---: | ---: | --- |
 | 1 | boto3 | 1.43.106 | pure | IMPORTS | 37 / 37 | no tests |  |
-| 2 | packaging | 26.3 | pure | IMPORTS | **21 / 21** | 6,532 / 8,528 |  |
+| 2 | packaging | 26.3 | pure | IMPORTS | **21 / 21** | **8,526 / 8,528** |  |
 | 3 | typing-extensions | 4.16.0 | pure | IMPORTS | — | no tests |  |
-| 4 | idna | 3.20 | pure | IMPORTS | 8 / 8 | 6,420 / 6,424 |  |
+| 4 | idna | 3.20 | pure | IMPORTS | 8 / 8 | **38 / 6,424 (budget)** |  |
 | 5 | urllib3 | 2.8.0 | pure | IMPORTS | 27 / 27 | CPython 0 |  |
 | 6 | certifi | 2026.7.22 | pure | IMPORTS | 1 / 1 | no tests |  |
-| 7 | requests | 2.34.2 | ext-dep | IMPORTS | 18 / 18 | 183 / 414 |  |
+| 7 | requests | 2.34.2 | ext-dep | IMPORTS | 18 / 18 | **400 / 414** |  |
 | 8 | charset-normalizer | 3.5.2 | ext | IMPORTS | 9 / 9 | 297 / 298 |  |
 | 9 | cryptography | 50.0.2 | ext | IMPORTS | 17 / 77 | CPython 0 |  |
 | 10 | setuptools | 84.0.0 | pure | FAILS |  | no tests | no `_osx_support` (#1429) |
-| 11 | cffi | 2.1.1 | ext | IMPORTS | 16 / 19 | 0 / 1,673 |  |
-| 12 | pygments | 2.21.0 | pure | IMPORTS | 340 / 340 | 0 / 5,337 (budget) |  |
-| 13 | pyyaml | 6.0.3 | ext | IMPORTS | 15 / 17 | 330 / 2,606 (budget) |  |
+| 11 | cffi | 2.1.1 | ext | IMPORTS | 16 / 19 | **50 / 1,673 (budget)** |  |
+| 12 | pygments | 2.21.0 | pure | IMPORTS | 340 / 340 | **4 / 5,337 (budget)** |  |
+| 13 | pyyaml | 6.0.3 | ext | IMPORTS | 15 / 17 | **1,229 / 2,606** |  |
 | 14 | python-dateutil | 2.9.0.post0 | pure | IMPORTS | 15 / 15 | CPython 0 |  |
-| 15 | six | 1.17.0 | pure | IMPORTS | — | 166 / 182 |  |
-| 16 | pluggy | 1.6.0 | pure | IMPORTS | 7 / 7 | 123 / 124 |  |
+| 15 | six | 1.17.0 | pure | IMPORTS | — | **175 / 182** |  |
+| 16 | pluggy | 1.6.0 | pure | IMPORTS | 7 / 7 | **122 / 124** |  |
 | 17 | botocore | 1.43.106 | pure | IMPORTS | 73 / 73 | 0 / 80,607 |  |
 | 18 | pydantic | 2.14.0 | ext-dep | FAILS |  | CPython 0 | #1414 (pydantic-core extension) |
-| 19 | pycparser | 3.11 | pure | IMPORTS | 6 / 6 | 174 / 180 |  |
-| 20 | click | 8.5.0 | pure | IMPORTS | 14 / 15 | 346 / 32,990 (budget) |  |
+| 19 | pycparser | 3.11 | pure | IMPORTS | 6 / 6 | **175 / 180** |  |
+| 20 | click | 8.5.0 | pure | IMPORTS | 14 / 15 | **1,476 / 32,990** |  |
 | 21 | pydantic-core | 2.50.0 | ext | FAILS |  | CPython 0 | #1414 (pydantic-core extension) |
 | 22 | anyio | 4.15.1 | pure | IMPORTS | 44 / 44 | CPython 0 |  |
 | 23 | numpy | 2.5.4 | ext | IMPORTS | **160 / 166** | no tests |  |
@@ -180,20 +246,20 @@ project's own tests that pass under Grail over those that pass under CPython.
 | 25 | iniconfig | 2.3.1 | pure | IMPORTS | 3 / 3 | 54 / 54 |  |
 | 26 | annotated-types | 0.8.0 | pure | IMPORTS | 1 / 1 | 242 / 256 |  |
 | 27 | h11 | 0.16.0 | pure | IMPORTS | 10 / 10 | no tests |  |
-| 28 | typing-inspection | 0.4.4 | pure | IMPORTS | 2 / 2 | 93 / 96 |  |
+| 28 | typing-inspection | 0.4.4 | pure | IMPORTS | 2 / 2 | **96 / 96** |  |
 | 29 | attrs | 26.1.0 | pure | **IMPORTS** | 18 / 18 | CPython 0 |  |
-| 30 | s3transfer | 0.19.2 | pure | IMPORTS | 14 / 14 | 141 / 676 (budget) |  |
+| 30 | s3transfer | 0.19.2 | pure | IMPORTS | 14 / 14 | **70 / 676 (budget)** |  |
 | 31 | aiobotocore | 3.9.2 | ext-dep | IMPORTS | **37 / 37** | CPython 0 |  |
 | 32 | protobuf | 7.36.2 | ext | IMPORTS | **54 / 55** | no tests |  |
 | 33 | httpx | 0.28.1 | pure | IMPORTS | 21 / 22 | CPython 0 |  |
-| 34 | markupsafe | 3.0.4 | ext | **FAILS** |  | 54 / 79 | Grail's bundled copy is deployed, so the venv's is refused (#1713) |
+| 34 | markupsafe | 3.0.4 | ext | **FAILS** |  | **79 / 79** | Grail's bundled copy is deployed, so the venv's is refused (#1713) |
 | 35 | httpcore | 1.0.9 | pure | IMPORTS | 25 / 25 | 26 / 26 |  |
-| 36 | python-dotenv | 1.2.4 | pure | IMPORTS | 5 / 5 | 205 / 242 |  |
+| 36 | python-dotenv | 1.2.4 | pure | IMPORTS | 5 / 5 | **236 / 242** |  |
 | 37 | pyjwt | 2.15.1 | pure | FAILS |  | 0 / 471 | C extension (cryptography's Rust bindings) |
 | 38 | platformdirs | 4.13.0 | pure | IMPORTS | 10 / 10 | 682 / 733 |  |
 | 39 | fsspec | 2026.9.0 | pure | **IMPORTS** | 41 / 41 | no tests |  |
 | 40 | pandas | 3.0.6 | ext | FAILS |  | no tests | module-level `__doc__ +=` is a `NameError`, in `numpy.typing` (no issue yet) |
-| 41 | jinja2 | 3.1.6 | ext-dep | SHADOWED |  | 666 / 784 | Grail's bundled copy answers (#1713) |
+| 41 | jinja2 | 3.1.6 | ext-dep | SHADOWED |  | **759 / 784** | Grail's bundled copy answers (#1713) |
 | 42 | jmespath | 1.1.0 | pure | IMPORTS | 7 / 7 | 1 / 1 |  |
 | 43 | pathspec | 1.1.1 | pure | IMPORTS | 30 / 30 | 151 / 197 |  |
 | 44 | filelock | 4.1.0 | pure | FAILS |  | CPython 0 | #1413: Grail's `ctypes` cannot load a library |
@@ -205,35 +271,35 @@ project's own tests that pass under Grail over those that pass under CPython.
 | 50 | yarl | 1.25.1 | ext | IMPORTS | 7 / 7 | CPython 0 |  |
 | 51 | aiohttp | 3.14.5 | ext | **IMPORTS** | 44 / 52 | CPython 0 |  |
 | 52 | rich | 15.0.0 | pure | IMPORTS | **74 / 75** | no tests |  |
-| 53 | tomlkit | 0.15.1 | pure | IMPORTS | 11 / 11 | 265 / 1,051 (budget) |  |
+| 53 | tomlkit | 0.15.1 | pure | IMPORTS | 11 / 11 | **605 / 1,051 (budget)** |  |
 | 54 | markdown-it-py | 4.2.0 | pure | IMPORTS | 65 / 65 | no tests |  |
 | 55 | propcache | 0.5.4 | ext | IMPORTS | 3 / 3 | CPython 0 |  |
 | 56 | referencing | 0.37.0 | ext-dep | **IMPORTS** | 6 / 6 | no tests |  |
 | 57 | jsonschema-specifications | 2025.9.1 | ext-dep | **IMPORTS** | 1 / 1 | no tests |  |
 | 58 | mdurl | 0.1.2 | pure | IMPORTS | 5 / 5 | no tests |  |
 | 59 | pillow | 12.3.0 | ext | IMPORTS | **14 / 91** | CPython 0 |  |
-| 60 | opentelemetry-api | 1.45.1 | pure | IMPORTS | **29 / 29** | 168 / 256 |  |
+| 60 | opentelemetry-api | 1.45.1 | pure | IMPORTS | **29 / 29** | **234 / 256** |  |
 | 61 | frozenlist | 1.8.0 | ext | IMPORTS | — | CPython 0 |  |
-| 62 | tqdm | 4.70.1 | pure | IMPORTS | 22 / 24 | 111 / 173 |  |
+| 62 | tqdm | 4.70.1 | pure | IMPORTS | 22 / 24 | **115 / 173** |  |
 | 63 | pip | 26.2.1 | pure | IMPORTS | **188 / 383** | no tests |  |
-| 64 | googleapis-common-protos | 1.75.5 | ext-dep | **IMPORTS** | 64 / 67 | 0 / 9 |  |
-| 65 | pyasn1 | 0.6.4 | pure | IMPORTS | 31 / 31 | 289 / 1,242 (budget) |  |
+| 64 | googleapis-common-protos | 1.75.5 | ext-dep | **IMPORTS** | 64 / 67 | **5 / 9** |  |
+| 65 | pyasn1 | 0.6.4 | pure | IMPORTS | 31 / 31 | **10 / 1,242 (budget)** |  |
 | 66 | aiosignal | 1.4.0 | ext-dep | IMPORTS | — | CPython 0 |  |
-| 67 | aiohappyeyeballs | 2.7.1 | pure | IMPORTS | 4 / 4 | 16 / 18 |  |
+| 67 | aiohappyeyeballs | 2.7.1 | pure | IMPORTS | 4 / 4 | **18 / 18** |  |
 | 68 | websockets | 17.2 | ext | IMPORTS | 44 / 44 | no tests |  |
 | 69 | annotated-doc | 0.0.5 | pure | IMPORTS | 1 / 1 | 6 / 6 |  |
-| 70 | wrapt | 2.5.0 | ext | **IMPORTS** | 13 / 13 | 0 / 1,363 |  |
+| 70 | wrapt | 2.5.0 | ext | **IMPORTS** | 13 / 13 | **1,081 / 1,363** |  |
 | 71 | pytz | 2026.5 | pure | IMPORTS | 5 / 5 | no tests |  |
 | 72 | sniffio | 1.3.1 | pure | IMPORTS | 2 / 2 | no tests |  |
 | 73 | tzdata | 2026.5 | pure | IMPORTS | 21 / 21 | 30 / 30 |  |
 | 74 | fastapi | 0.143.0 | ext-dep | FAILS |  | CPython 0 | #1414 (pydantic-core extension) |
-| 75 | google-auth | 2.61.0 | ext-dep | IMPORTS | **39 / 75** | 0 / 1,674 |  |
+| 75 | google-auth | 2.61.0 | ext-dep | IMPORTS | **39 / 75** | **179 / 1,674** |  |
 | 76 | zipp | 4.1.1 | pure | IMPORTS | 6 / 6 | CPython 0 |  |
 | 77 | greenlet | 3.5.6 | ext | FAILS |  | no tests | the shim lacks `PyContext_Type` |
 | 78 | importlib-metadata | 9.0.1 | pure | IMPORTS | **11 / 11** | 0 / 56 |  |
 | 79 | pydantic-settings | 2.15.0 | ext-dep | FAILS |  | 0 / 535 | #1414 (pydantic-core extension) |
-| 80 | wheel | 0.48.0 | pure | IMPORTS | **11 / 13** | 30 / 70 |  |
-| 81 | tenacity | 9.2.1 | pure | IMPORTS | 11 / 11 | 168 / 179 |  |
+| 80 | wheel | 0.48.0 | pure | IMPORTS | **11 / 13** | **67 / 70** |  |
+| 81 | tenacity | 9.2.1 | pure | IMPORTS | 11 / 11 | **176 / 179** |  |
 | 82 | trove-classifiers | 2026.9.21.13 | pure | IMPORTS | — | 15 / 18 |  |
 | 83 | python-multipart | 0.0.32 | pure | IMPORTS | 7 / 7 | 0 / 158 |  |
 | 84 | pyasn1-modules | 0.4.2 | pure | IMPORTS | 131 / 131 | 2 / 282 |  |
@@ -242,7 +308,7 @@ project's own tests that pass under Grail over those that pass under CPython.
 | 87 | sqlalchemy | 2.1.4 | ext | FAILS |  | 0 / 26,954 | `__slots__` assigned under an `if` in a class body is ignored (no issue yet) |
 | 88 | hatchling | 1.32.4 | pure | IMPORTS | **65 / 65** | CPython 0 |  |
 | 89 | grpcio | 1.84.0 | ext | FAILS |  | no tests | the shim lacks `PyCoro_Type` |
-| 90 | pyparsing | 3.3.3 | pure | IMPORTS | 14 / 14 | 10 / 2,028 (budget) |  |
+| 90 | pyparsing | 3.3.3 | pure | IMPORTS | 14 / 14 | **25 / 2,028 (budget)** |  |
 | 91 | lxml | 6.1.3 | ext | IMPORTS | 6 / 22 | no tests |  |
 | 92 | jiter | 0.17.0 | ext | IMPORTS | — | no tests |  |
 | 93 | regex | 2026.9.29 | ext | FAILS |  | no tests | the shim lacks `PyExc_TimeoutError` |
@@ -250,7 +316,7 @@ project's own tests that pass under Grail over those that pass under CPython.
 | 95 | s3fs | 2026.9.0 | ext-dep | **IMPORTS** | 5 / 5 | no tests |  |
 | 96 | ruff | 0.17.0 | pure | IMPORTS | 1 / 1 | no tests |  |
 | 97 | scipy | 1.18.1 | ext | FAILS |  | no tests | `from . import x` before the package defines `__getattr__` is a `NameError` (no issue yet) |
-| 98 | soupsieve | 3.0.1 | pure | IMPORTS | 6 / 6 | 346 / 391 |  |
+| 98 | soupsieve | 3.0.1 | pure | IMPORTS | 6 / 6 | **347 / 391** |  |
 | 99 | beautifulsoup4 | 4.15.0 | pure | IMPORTS | 11 / 13 | no tests |  |
 | 100 | openai | 3.28.0 | ext-dep | FAILS |  | CPython 0 | #1414 (pydantic-core extension) |
 
@@ -293,8 +359,8 @@ three new Grail bugs above each block one top-level project.
 
 ## Top 100, re-measured (2026-10-15)
 
-**Superseded by the 2026-12-14 measurement above; kept as history.** Its
-tests column (2026-10-16) is still the latest one.
+**Superseded by the 2026-12-14 measurement above; kept as history.** So is
+its tests column (2026-10-16).
 It is the same 100 projects, at the same versions and in the same venv as the
 2026-10-11 measurement below, re-run on `main` after a week of fixes. Most of
 those fixes came from that measurement's gap list.
