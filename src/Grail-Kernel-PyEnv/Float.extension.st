@@ -24,6 +24,26 @@ Float class >> ___asciiDigitValue___: ch radix: radix [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+Float class >> ___boundedExponent___: aString [
+	"The integer aString spells, an optionally signed run of ASCII digits,
+	or plus or minus 10 ** 18 for one past that.  An exponent may have any
+	number of digits, and one that large decides the result whatever digits
+	precede it, so do not build an integer LargeInteger may not hold."
+
+	| i size sign |
+	size := aString @env0:size.
+	i := 1.
+	sign := 1.
+	((i @env0:<= size) and: [(aString @env0:at: i) @env0:== $-]) ifTrue: [sign := -1. i := 2].
+	((i @env0:<= size) and: [(aString @env0:at: i) @env0:== $+]) ifTrue: [i := 2].
+	[(i @env0:<= size) and: [(aString @env0:at: i) @env0:== $0]] @env0:whileTrue: [i := i @env0:+ 1].
+	(i @env0:> size) ifTrue: [^ 0].
+	((size @env0:- i) @env0:>= 18) ifTrue: [^ sign @env0:* 1000000000000000000].
+	^ sign @env0:* ((aString @env0:copyFrom: i to: size) @env0:asInteger)
+
+]
+
 { #category : 'Grail-Error Messages' }
 Float class >> ___cannotConvertMessageFor: anObject [
 
@@ -128,6 +148,73 @@ Float class >> ___fixExponentSign___: str [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+Float class >> ___floatFromLongNumeral___: aString [
+	"The Float for an unsigned decimal numeral of any length.  See
+	___floatFromNumeral___: for its form.
+
+	The kernel's reader rounds correctly, but it clips the exponent at about
+	16,260 without counting the digits that offset it, so '1', 20,000 zeros and
+	'e-20000' read as inf rather than 1.0; and an integer part of more than
+	39,177 digits overflows LargeInteger.  So hand it an equal numeral it can
+	read: 0.DDDe<point>, with no leading zeros and at most 801 digits.  No
+	double, and no midpoint between two, has more than 768 significant digits,
+	so the digits past 800 matter only as zero or not zero, which the last one
+	records."
+
+	| ePos mantissa exponent dotPos intCount digits size first last point ws |
+	ePos := aString @env0:indexOf: $e.
+	(ePos @env0:== 0) ifTrue: [ePos := aString @env0:indexOf: $E].
+	(ePos @env0:== 0)
+		ifTrue: [
+			mantissa := aString.
+			exponent := 0]
+		ifFalse: [
+			mantissa := aString @env0:copyFrom: 1 to: ePos @env0:- 1.
+			exponent := self ___boundedExponent___:
+				(aString @env0:copyFrom: ePos @env0:+ 1 to: aString @env0:size)].
+	dotPos := mantissa @env0:indexOf: $. .
+	(dotPos @env0:== 0)
+		ifTrue: [
+			digits := mantissa.
+			intCount := mantissa @env0:size]
+		ifFalse: [
+			digits := (mantissa @env0:copyFrom: 1 to: dotPos @env0:- 1)
+				@env0:, (mantissa @env0:copyFrom: dotPos @env0:+ 1 to: mantissa @env0:size).
+			intCount := dotPos @env0:- 1].
+	size := digits @env0:size.
+	first := 1.
+	[(first @env0:<= size) and: [(digits @env0:at: first) @env0:== $0]] @env0:whileTrue: [first := first @env0:+ 1].
+	(first @env0:> size) ifTrue: [^ 0.0].
+	point := ((intCount @env0:- first) @env0:+ 1) @env0:+ exponent.
+	"The largest double is 0.17...e309; half the smallest is 0.24...e-323."
+	(point @env0:> 309) ifTrue: [^ PlusInfinity].
+	(point @env0:< -323) ifTrue: [^ 0.0].
+	last := (first @env0:+ 799) @env0:min: size.
+	ws := WriteStream @env0:on: String @env0:new.
+	ws @env0:nextPutAll: '0.'.
+	ws @env0:nextPutAll: (digits @env0:copyFrom: first to: last).
+	[(last @env0:< size) and: [(digits @env0:at: last @env0:+ 1) @env0:== $0]] @env0:whileTrue: [last := last @env0:+ 1].
+	(last @env0:< size) ifTrue: [ws @env0:nextPut: $1].
+	ws @env0:nextPut: $e.
+	ws @env0:nextPutAll: (point @env0:printString).
+	^ self ___floatFromNumeral___: ws @env0:contents
+
+]
+
+{ #category : 'Grail-Initialization' }
+Float class >> ___floatFromNumeral___: aString [
+	"The Float nearest an unsigned decimal numeral: digits, an optional '.'
+	and digits, an optional 'e' or 'E' with an optionally signed exponent, all
+	ASCII with no underscores.  float() and the parser's float literals both
+	come here.  In a numeral this short an exponent the kernel's reader clips
+	already means inf or zero; ___floatFromLongNumeral___: has the rest."
+
+	(aString @env0:size @env0:> 1000) ifTrue: [^ self ___floatFromLongNumeral___: aString].
+	^ (Number @env0:fromStream: (ReadStreamPortable @env0:on: aString)) @env0:asFloat
+
+]
+
 { #category : 'Grail-Class Methods' }
 Float class >> ___fromNumberValue___: obj [
 	"Shared plain-float extraction for from_number: -- usable by both
@@ -216,10 +303,8 @@ Float class >> ___parseFloatBody___: trimmed original: original [
 	where digitpart ::= digit (['_'] digit)*  (PEP 515).  Builds an
 	ASCII-clean numeral (underscores stripped, digits normalized,
 	always at least one digit on each side of a written '.') and hands
-	it to the vendor reader for the actual IEEE-754 rounding -- rather
-	than reimplementing decimal-to-double conversion, which
-	``Number>>fromStream:'' already gets right for a well-formed
-	ASCII numeral."
+	it to ___floatFromNumeral___:, which leaves the actual IEEE-754
+	rounding to the vendor reader."
 
 	| idx size sign lower ws r1 r2 r3 intCount fracCount expCount hasDot cleaned |
 	^ [ | v |
@@ -269,7 +354,7 @@ Float class >> ___parseFloatBody___: trimmed original: original [
 		is what repr(complex(0.0, -0.0)) produces, could not round-trip
 		(test_repr_roundtrip).  inf/nan have already returned above, so v is a
 		finite magnitude here and negating it is exact."
-		v := (Number @env0:fromStream: (ReadStreamPortable @env0:on: cleaned)) @env0:asFloat.
+		v := self ___floatFromNumeral___: cleaned.
 		sign @env0:< 0 ifTrue: [v := v @env0:negated].
 		v
 	] @env0:on: Error do: [:ex | ValueError ___signal___: ('could not convert string to float: ' @env0:, (original __repr__))]
@@ -292,7 +377,7 @@ Float class >> ___parseHex___: hexString [
 	final rounding is correct (round-half-even).  A magnitude beyond
 	the float range is an OverflowError, matching CPython."
 
-	| trimmed idx size sign lower mant intCount fracCount hasDot binExp expIdx expSign r1 r2 r3 m shift mag |
+	| trimmed idx size sign lower mant intCount fracCount hasDot binExp expIdx expSign r1 r2 r3 digits first last m shift top mag |
 	trimmed := hexString @env0:trimBoth.
 	^ [ | v |
 		size := trimmed @env0:size.
@@ -336,21 +421,34 @@ Float class >> ___parseHex___: hexString [
 			r3 := self ___consumeAsciiDigitRun___: trimmed from: idx into: (AppendStream @env0:on: String @env0:new) radix: 10.
 			((r3 @env0:at: 1) @env0:== 0) ifTrue: [self @env0:error: 'invalid hexadecimal floating-point string'].
 			idx := r3 @env0:at: 2.
-			binExp := expSign @env0:* ((trimmed @env0:copyFrom: expIdx to: idx @env0:- 1) @env0:asInteger)].
+			binExp := expSign @env0:* (self ___boundedExponent___: (trimmed @env0:copyFrom: expIdx to: idx @env0:- 1))].
 		(idx @env0:<= size) ifTrue: [self @env0:error: 'invalid hexadecimal floating-point string'].
 
-		m := (mant @env0:contents) @env0:isEmpty ifTrue: [0] ifFalse: [self ___parseHexInt___: mant @env0:contents].
-		m @env0:== 0 ifTrue: [^ sign @env0:> 0 ifTrue: [0.0] ifFalse: [0.0 @env0:negated]].
+		"The digits may number more than a LargeInteger can hold, and only the
+		leading ones can matter: keep 32 (128 bits), then a 1 if any digit
+		dropped was not zero, which is all that rounding needs from the rest."
+		digits := mant @env0:contents.
+		size := digits @env0:size.
+		first := 1.
+		[(first @env0:<= size) and: [(digits @env0:at: first) @env0:== $0]] @env0:whileTrue: [first := first @env0:+ 1].
+		(first @env0:> size) ifTrue: [^ sign @env0:> 0 ifTrue: [0.0] ifFalse: [0.0 @env0:negated]].
 		shift := binExp @env0:- (4 @env0:* fracCount).
-		"An exponent letter ('p') accepts arbitrarily many decimal digits
-		(test_from_hex: '0X1p123456789123456789' must OverflowError, not
-		hang/crash) -- a shift this far outside the double range decides
-		the outcome on its own, well before ``2 raisedTo: shift'' would
-		ever approach GemStone's ~130144-bit LargeInteger ceiling, so
-		short-circuit rather than ever computing that power."
-		(shift @env0:> 2000) ifTrue: [
+		last := (first @env0:+ 31) @env0:min: size.
+		m := self ___parseHexInt___: (digits @env0:copyFrom: first to: last).
+		(last @env0:< size) ifTrue: [
+			shift := shift @env0:+ (4 @env0:* ((size @env0:- last) @env0:- 1)).
+			[(last @env0:< size) and: [(digits @env0:at: last @env0:+ 1) @env0:== $0]] @env0:whileTrue: [last := last @env0:+ 1].
+			m := (m @env0:* 16) @env0:+ ((last @env0:< size) ifTrue: [1] ifFalse: [0])].
+		"The value is in [2 ** (top - 1), 2 ** top).  Decide one outside the
+		double range here: the exponent may have any number of digits
+		(test_from_hex: '0X1p123456789123456789' must OverflowError), and
+		``2 raisedTo: shift'' must stay below GemStone's ~130144-bit
+		LargeInteger ceiling.  The digits have to be counted in: '0x1.'
+		and 600 zeros is 1.0, though its shift is -2400."
+		top := m @env0:highBit @env0:+ shift.
+		(top @env0:> 1024) ifTrue: [
 			OverflowError ___signal___: 'hexadecimal value too large to represent as a float'].
-		(shift @env0:< -2000) ifTrue: [^ sign @env0:> 0 ifTrue: [0.0] ifFalse: [0.0 @env0:negated]].
+		(top @env0:< -1074) ifTrue: [^ sign @env0:> 0 ifTrue: [0.0] ifFalse: [0.0 @env0:negated]].
 		mag := shift @env0:>= 0
 			ifTrue: [(m @env0:* (2 @env0:raisedTo: shift)) @env0:asFloat]
 			ifFalse: [(m @env0:/ (2 @env0:raisedTo: shift @env0:negated)) @env0:asFloat].
@@ -1527,7 +1625,7 @@ Float >> conjugate [
 Float >> hex [
 	"CPython float.hex(): [-]0x1.{13 hex digits}p{signed exp} for a normal,
 	[-]0x0.{13 hex digits}p-1022 for a subnormal, plus the inf/nan keywords
-	and a signed 0x0.0...0p+0 for zero.  The significand is recovered from the
+	and [-]0x0.0p+0, with ONE fraction digit, for zero.  The significand is recovered from the
 	EXACT binary Fraction (frexp is unusable: GemStone's Float>>exponent pins
 	subnormals at -1022), normalised into [1, 2) to read the leading digit."
 
@@ -1538,8 +1636,8 @@ Float >> hex [
 		^ ((self @env0:< 0) ifTrue: ['-inf'] ifFalse: ['inf']) @env0:asUnicodeString].
 	(self @env0:= 0.0) ifTrue: [
 		^ (((1.0 @env0:/ self) @env0:< 0)
-			ifTrue: ['-0x0.0000000000000p+0']
-			ifFalse: ['0x0.0000000000000p+0']) @env0:asUnicodeString].
+			ifTrue: ['-0x0.0p+0']
+			ifFalse: ['0x0.0p+0']) @env0:asUnicodeString].
 	neg := self @env0:< 0.
 	ax := self @env0:abs.
 	"normalise the exact value into mant in [1, 2), ax = mant * 2**e"
