@@ -384,10 +384,25 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	as cls and a staticmethod ignores.
 
 	Only where a Python base below the universal roots defines the selector on
-	its instance side, in a class-body category: nothing else sends it to an
-	instance.  A base's own forwarder does not count -- it already sends to
-	``self class'', which is this class for this class's instances.  __new__
-	is static by nature and never an instance method.
+	its instance side, in a class-body category -- or where ANY base, a root
+	or a builtin included, defines a DUNDER of that name.  An ordinary name a
+	root answers is plumbing no Python code sends to an instance; a dunder is
+	the Python protocol itself, and ``obj.__getstate__()'' or
+	``obj.__reduce__()'' compiles to exactly that send.  So a
+	``@classmethod def __getstate__(cls)'' was ignored for object's own, and
+	an int subclass's ``@classmethod def __getnewargs__(cls)'' for int's:
+	copy and pickle read the default state and rebuilt the wrong object
+	(test_descr test_reduce_copying), and format(), hash() and
+	sys.getsizeof() ignored a decorated __format__, __hash__ or __sizeof__.
+
+	A base's own forwarder does not count -- it already sends to ``self
+	class'', which is this class for this class's instances.
+
+	__new__ is static by nature and never an instance method, in any arity:
+	an instance-side ``__new__:_:'' is what the allocator reads as a
+	class-body ``def __new__''.  A decorated one gets the class-side marker
+	___grailClassSideNew___ instead, which sends the allocator to the class
+	attribute (object class >> ___allocateInstance___:kw:).
 
 	The forwarders are filed under their own category, and a class-side
 	marker ___grailClassSideOverrides___ records that the class has any: a
@@ -395,34 +410,52 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	(___grailClassSideDefIsNearer___:family:), which the forwarder, being an
 	instance method nearer than the base's, would otherwise shadow."
 
-	| meta sup installed md lf |
+	| meta sup installed md lf newDef |
 	meta := self @env0:class.
 	sup := self @env0:superclass.
 	sup == nil ifTrue: [^ self].
 	md := meta @env0:methodDictForEnv: 1.
 	md == nil ifTrue: [^ self].
 	installed := false.
+	newDef := false.
 	md @env0:keys @env0:asArray
-		@env0:do: [:sel | | owner |
+		@env0:do: [:sel | | owner name |
+			"The Python name: the first keyword, less the leading ``_'' of the
+			varargs spelling ``_m:kw:''."
+			name := (sel @env0:asString @env0:subStrings: ':') @env0:first.
+			((sel @env0:asString @env0:endsWith: ':kw:') and: [name @env0:beginsWith: '_'])
+				ifTrue: [name := name @env0:copyFrom: 2 to: name @env0:size].
 			((meta @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Methods'
-				and: [sel ~~ #'__new__'
+				and: [name @env0:= '__new__']) ifTrue: [newDef := true].
+			((meta @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Methods'
+				and: [(name @env0:= '__new__') @env0:not
 				and: [((sel @env0:asString @env0:copyFrom: 1 to: (3 @env0:min: sel @env0:size)) @env0:= '___') @env0:not]])
-				ifTrue: [
+				ifTrue: [ | ownerCat |
 					owner := sup @env0:whichClassIncludesSelector: sel environmentId: 1.
+					ownerCat := owner == nil
+						ifTrue: [nil]
+						ifFalse: [owner @env0:categoryOfSelector: sel environmentId: 1].
 					(owner ~~ nil
-						and: [owner ~~ PythonInstance
-						and: [owner ~~ Object
-						and: [(owner @env0:categoryOfSelector: sel environmentId: 1)
-								@env0:~= #'Grail-Class Side Forwarders'
-						and: [self ___isPythonSourceMethodCategory___:
-								(owner @env0:categoryOfSelector: sel environmentId: 1)]]]])
+						and: [ownerCat @env0:~= #'Grail-Class Side Forwarders'
+						and: [((name @env0:size @env0:> 4
+								and: [(name @env0:beginsWith: '__')
+								and: [name @env0:endsWith: '__']])
+							or: [owner ~~ PythonInstance
+								and: [owner ~~ Object
+								and: [self ___isPythonSourceMethodCategory___: ownerCat]]])]])
 						ifTrue: [
 							self ___compileMethod: (self ___grailForwarderSourceTo___: sel)
 								category: 'Grail-Class Side Forwarders'.
 							installed := true]]].
-	installed ifTrue: [
-		lf := String @env0:with: Character @env0:lf.
+	lf := String @env0:with: Character @env0:lf.
+	"A decorated __new__ needs no forwarder but does need the class READ to
+	prefer it: ``Sub.__new__'' over a base's ordinary ``def __new__'' is the
+	classmethod, and the allocator calls whatever that read answers."
+	(installed or: [newDef]) ifTrue: [
 		meta ___compileMethod: ('___grailClassSideOverrides___' @env0:, lf) @env0:, '	^ true'
+			category: 'Grail-Class Side Forwarders'].
+	newDef ifTrue: [
+		meta ___compileMethod: ('___grailClassSideNew___' @env0:, lf) @env0:, '	^ true'
 			category: 'Grail-Class Side Forwarders']
 
 ]
@@ -434,19 +467,41 @@ Behavior >> ___grailMethodCodeTable___ [
 	it.  The accessor ClassDefAst emits answers a NEW dictionary of new code
 	objects on every call, so ``f.__code__ is f.__code__'' was false and a
 	frame's f_code was never its function's __code__ (test_sys test_getframe).
-	Keyed by the accessor itself, so a class a re-import rebuilt is read afresh."
+	Keyed by the accessor itself, so a class a re-import rebuilt is read afresh.
 
-	| owner accessor memo |
+	STAMPED SEPARATELY (___grailStampClassCellFreevars___:owner:), once the
+	class's ___methodClassCellNames___ exists, which can be after the table is
+	first built: ClassDefAst compiles that list at the END of the class body,
+	and a decorator in the body that reads a method's __qualname__ or __doc__
+	-- functools.wraps copies both -- builds the table first.  Stamped only
+	when built, such a table was memoized without the stamp, every method of
+	the class reported no ``__class__'' free variable for the rest of the
+	session, and dataclass(slots=True) found no cell to re-point
+	(test_dataclasses' test_wrapped).  Until it is stamped the accessor stays
+	in GrailUnstampedMethodCodeTables, so a class with no such list costs one
+	set lookup and one selector lookup a call."
+
+	| owner accessor temps memo unstamped table |
 
 	owner := self @env0:class @env0:whichClassIncludesSelector: #'___methodCodeTable___' environmentId: 1.
 	owner == nil ifTrue: [^ nil].
 	accessor := owner @env0:compiledMethodAt: #'___methodCodeTable___' environmentId: 1 otherwise: nil.
-	memo := SessionTemps @env0:current
-		@env0:at: #'GrailMethodCodeTables'
+	temps := SessionTemps @env0:current.
+	memo := temps @env0:at: #'GrailMethodCodeTables'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
-	^ memo @env0:at: accessor ifAbsentPut: [
-		self ___grailStampClassCellFreevars___: (self @env0:perform: #'___methodCodeTable___' env: 1)
-			owner: owner]
+	unstamped := temps @env0:at: #'GrailUnstampedMethodCodeTables'
+		ifAbsentPut: [IdentitySet @env0:new].
+	table := memo @env0:at: accessor otherwise: nil.
+	table == nil ifTrue: [
+		table := self @env0:perform: #'___methodCodeTable___' env: 1.
+		memo @env0:at: accessor put: table.
+		unstamped @env0:add: accessor].
+	((unstamped @env0:includes: accessor)
+		and: [owner @env0:includesSelector: #'___methodClassCellNames___' environmentId: 1])
+			ifTrue: [
+				self ___grailStampClassCellFreevars___: table owner: owner.
+				unstamped @env0:remove: accessor].
+	^ table
 
 ]
 
@@ -743,12 +798,19 @@ Behavior >> ___grailSuperImplements___: aSelector [
 	doesNotUnderstand:args:envId: forwards to the wrapped value.  What that
 	value's class implements is implemented here too, so ``def __pow__(self,
 	other, mod=None)'' in ``class I(int)'' gets its ``__pow__:'' and ``I(2) **
-	I(3)'' runs it (test_descr test_binary_operator_override)."
+	I(3)'' runs it (test_descr test_binary_operator_override).
+
+	ClassDefAst also asks a METACLASS, for a @classmethod's forwarders: its
+	superclass is the base's metaclass, so the first test is the whole answer
+	there.  A metaclass is not a class -- ___builtinValueClass___ is a CLASS-side
+	method no metaclass understands -- and the wrapped values' builtins have no
+	class side to forward to, so it stops before that branch."
 
 	| s valueClass |
 	s := self @env0:superclass.
 	s == nil ifTrue: [^ false].
 	(s @env0:whichClassIncludesSelector: aSelector environmentId: 1) ~~ nil ifTrue: [^ true].
+	self @env0:isMeta ifTrue: [^ false].
 	valueClass := s @env0:___builtinValueClass___.
 	^ valueClass ~~ nil
 		and: [(valueClass @env0:whichClassIncludesSelector: aSelector environmentId: 1) ~~ nil]
@@ -1062,6 +1124,10 @@ Behavior >> __mro__ [
 	Collection above dict, the kernel Exception above BaseException -- are
 	not bases Python has, while super() and isinstance still need them."
 	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
+	"None while the class's FIRST mro() call runs, as CPython's tp_mro is NULL
+	then (importlib >> ___mroPendingSet___)."
+	(il ~~ nil and: [il @env0:___mroIsPending___: self]) ifTrue: [
+		^ System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #'None'].
 	il == nil ifFalse: [^ self ___grailAsTuple___: (il @env0:___visibleMroOf___: self)].
 	result := OrderedCollection @env0:new.
 	c := self.
@@ -1184,11 +1250,18 @@ Behavior >> mro [
 
 	Answered as a real method rather than a value, so ``cls.mro'' wraps as a
 	BoundMethod and ``cls.mro()'' calls it -- unlike __mro__, which
-	___pyAttrLoad___: lists among the dunders that always read as their value."
+	___pyAttrLoad___: lists among the dunders that always read as their value.
 
-	| lst |
+	EXCEPT while a metaclass mro() is running for the class, where the call is
+	``type.mro(cls)'' or ``super().mro()'' and wants C3 over the bases the class
+	has now -- not the hook's previous answer, and not __mro__, which reads None
+	during the first call (importlib >> ___mroForCall___:)."
+
+	| lst il order |
 	lst := Python @env0:at: #list otherwise: nil.
-	lst == nil ifTrue: [^ Array @env0:withAll: self __mro__].
-	^ lst @env0:withAll: self __mro__
+	il := Python @env0:at: #importlib otherwise: nil.
+	order := il == nil ifTrue: [self __mro__] ifFalse: [il @env0:___mroForCall___: self].
+	lst == nil ifTrue: [^ Array @env0:withAll: order].
+	^ lst @env0:withAll: order
 
 ]

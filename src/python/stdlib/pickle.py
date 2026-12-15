@@ -543,6 +543,22 @@ def _grail_find_by_identity(obj, name):
     return None
 
 
+def _grail_name_is_inherited(obj, name):
+    """Whether obj is a class reporting a base's name as its own -- the Grail
+    defect _grail_find_by_identity works around (a subclass of a Smalltalk
+    class inherits that class's recorded name)."""
+    if not isinstance(obj, type):
+        return False
+    try:
+        bases = obj.__mro__[1:]
+    except Exception:
+        return False
+    for base in bases:
+        if getattr(base, '__qualname__', None) == name:
+            return True
+    return False
+
+
 def _is_plain_str(obj):
     """CPython's ``type(obj) is str'', for Grail's several str classes."""
     return isinstance(obj, str) and not _is_python_subclass(obj)
@@ -558,7 +574,8 @@ def _is_python_subclass(obj):
     and a NAME
     test alone is wrong the other way, since Symbol calls itself 'str' too.
     ClassDefAst stamps every class it builds with ___pyDefinedClass___, which
-    is exactly the question being asked.
+    is exactly the question being asked -- and a three-argument type() call
+    stamps its class with ___pyTypeBuiltClass___, the same thing to CPython.
 
     Except for the types a Grail callable REPORTS (issue #1436):
     types.FunctionType, MethodType, BuiltinFunctionType and the built-in
@@ -570,7 +587,8 @@ def _is_python_subclass(obj):
     t = type(obj)
     if t in _grail_callable_types():
         return False
-    return hasattr(t, '___pyDefinedClass___')
+    return (hasattr(t, '___pyDefinedClass___')
+            or hasattr(t, '___pyTypeBuiltClass___'))
 
 
 _GRAIL_CALLABLE_TYPES = None
@@ -1858,6 +1876,12 @@ class _Pickler:
             # class's recorded __name__ (a functools.partial subclass calls
             # itself 'partial').  Find it where it IS bound, by identity, as
             # Grail's previous pickle did; failing that, CPython's error.
+            # Only for such a name: a class whose OWN name is not where it is
+            # bound -- ``W = make_dataclass('Wrong', ...)'' -- is CPython's
+            # PicklingError, found or not (test_dataclasses
+            # test_cannot_be_pickled).
+            if not _grail_name_is_inherited(obj, name):
+                raise
             found = _grail_find_by_identity(obj, name)
             if found is None:
                 raise

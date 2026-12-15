@@ -300,6 +300,30 @@ ExecBlock class >> ___slotNames___ [
 ]
 
 { #category : 'Grail-Attribute Access' }
+ExecBlock >> ___pyAnnotateNamed___: aQualname [
+	"Stamp a compiler-generated PEP 649 annotate function as CPython's: named
+	``__annotate__'', qualified by its owner (``f.__annotate__'',
+	``C.__annotate__'', bare at module level), with the signature
+	``(format, /)'', and marked as generated -- the mark is how
+	PyAnnotate class >> ___nativeFormatFor___:format: knows it may ask this
+	block for a format natively.  FunctionDefAst and AbstractNode cascade it
+	onto the block they emit.
+
+	DEF-SITE storage, like ___pyNamed___: and ___pySig___: beside it: each
+	annotate block literal is its own method, so the stamps are per def site,
+	and a def evaluated again finds them already there.  Returns self."
+
+	| attrs |
+	attrs := ExecBlock ___pyAttrsClass___.
+	attrs staticSlotAt: self attr: '__name__' put: '__annotate__'.
+	attrs staticSlotAt: self attr: '__qualname__' put: aQualname.
+	attrs staticSlotAt: self attr: '__signature_spec__' put: #( #('format' 0) ).
+	attrs staticSlotAt: self attr: '___generatedAnnotate___' put: true.
+	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 ExecBlock >> ___pyClosure___: anArrayOfCells [
 	"Stamp this closure's ``__closure__'' cells at def-time.  Stored as the raw
 	Array; ``__closure__'' wraps it as a tuple per read, which keeps the stamp
@@ -339,8 +363,11 @@ ExecBlock >> ___pyKwDefaults___: aCell [
 	"Stamp this closure's keyword-only-defaults CELL at def-time.  FunctionDefAst
 	builds a one-slot holder (``{ <dict-or-nil> }'') in the def's outer wrapper,
 	the function body captures it for its per-call keyword-only binding, and this
-	cascade records the SAME object in the SLOT namespace so ``func.__kwdefaults__''
-	reads it and ``func.__kwdefaults__ = X'' mutates it.  Returns self so it
+	cascade records the SAME object at the DEF SITE.  That record is kept once
+	per def site, the first evaluation's, so ``func.__kwdefaults__'' does not
+	read it: it finds each function's own cell in the function's context
+	(ExecBlockAttrs class >> ___kwDefaultsCellFor___:) and falls back to this
+	one only for a block whose method it cannot decode.  Returns self so it
 	composes in the def-time cascade alongside ___pyCode___:."
 
 	(ExecBlock ___pyAttrsClass___) staticSlotAt: self attr: '__kwdefaults__' put: aCell.

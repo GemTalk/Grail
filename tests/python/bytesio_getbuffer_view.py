@@ -10,9 +10,9 @@ and window from that view, not from the source: a slice of a read-only view
 over a bytearray accepted writes, a slice of getbuffer()'s view refused them,
 and a cast of a slice covered the whole source.
 
-Not covered: CPython refuses write/truncate/close with BufferError while a
-view is alive.  Liveness there is a refcount, which Grail does not have, so
-these rows release every view (or let it go) before resizing.
+Not covered here: CPython refuses write/truncate/close with BufferError while
+a view is alive.  These rows release every view (or let it go) before
+resizing; bytesio_export_refusal.py checks the refusals.
 
 EXPECTED is CPython 3.14's output; mismatches() is what the Smalltalk test case
 asserts is empty.

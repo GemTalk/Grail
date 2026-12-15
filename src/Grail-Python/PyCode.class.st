@@ -244,11 +244,73 @@ PyCode >> ___grailCompiledSource___ [
 ]
 
 { #category : 'Grail-Attribute Access' }
+PyCode >> ___grailFunction___ [
+	"The function this code object was compiled for, as
+	PyCode >> ___noteGrailFunction___: recorded it in this session, or nil."
+
+	| table |
+	table := SessionTemps current at: #'GrailCodeFunctions' otherwise: nil.
+	table == nil ifTrue: [^ nil].
+	^ table at: self otherwise: nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 PyCode >> ___grailOptimizeLevel___ [
 	"The optimize level this code object was compiled with, or nil."
 
 	^ [self dynamicInstVarAt: #'___grailOptimize___']
 		on: AbstractException do: [:ex | ex return: nil]
+
+]
+
+{ #category : 'Instance Creation' }
+PyCode >> ___markReadsOnlyItsArguments___ [
+	"Record that the def this code describes reads nothing but its own
+	arguments (FunctionDefAst >> ___readsOnlyItsArguments___), and answer
+	self, so the emitters can chain it onto the constructor.
+
+	That is what lets ``types.FunctionType(code, globals)'' reuse the def's
+	compiled body under globals other than its own module's: a body that
+	reads no global computes the same thing under any.  Under a
+	Grail-internal name, as CPython's code object has no such field."
+
+	self dynamicInstVarAt: #'___grailReadsOnlyArgs___' put: true.
+	^ self
+
+]
+
+{ #category : 'Instance Creation' }
+PyCode >> ___noteGrailFunction___: aFunction [
+	"Record aFunction as the function this code object was compiled for,
+	unless one is recorded already, and answer self.
+
+	The caller vouches that aFunction's compiled body IS this code: a nested
+	def reports its own def-site code (ExecBlockAttrs class >>
+	___recordFunction___:forCode:), never a code object assigned to it later.
+
+	SESSION-LOCAL, NOT A FIELD.  A code object can be stored somewhere
+	durable -- a module-level ``_CODE = (lambda: None).__code__'' in a
+	deployed module is committed with it -- and a field would then commit
+	the function too, with the context it was created in.  The def-site code
+	this maps from is itself session-local (ExecBlockAttrs class >>
+	staticSlotTable), so nothing outlives what it describes."
+
+	(SessionTemps current
+		at: #'GrailCodeFunctions'
+		ifAbsentPut: [IdentityKeyValueDictionary new])
+			at: self ifAbsentPut: [aFunction].
+	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyCode >> ___readsOnlyItsArguments___ [
+	"Whether the def this code describes reads nothing but its own arguments
+	(PyCode >> ___markReadsOnlyItsArguments___).  False for a code object
+	compile() made, and for one compiled before the mark existed."
+
+	^ (self dynamicInstVarAt: #'___grailReadsOnlyArgs___') == true
 
 ]
 

@@ -45,6 +45,7 @@ PyStaticMethod class >> ___pythonValueAttrs___ [
 		add: #'__module__';
 		add: #'__wrapped__';
 		add: #'__annotations__';
+		add: #'__annotate__';
 		yourself
 
 ]

@@ -2086,7 +2086,7 @@ builtins >> ___astTreeFor___: aSource mode: aMode optimized: wantOptimized level
 	own helper, beside the node classes it rewrites -- a tree walk belongs with
 	the tree."
 
-	| tree astMod |
+	| tree module |
 	"THE TREE IS THE SOURCE'S, NOT THE REWRITE'S.  A generic def, class or
 	type alias is rewritten in the token stream into the annotation scope
 	CPython's compiler builds (PythonParser >> ___rewriteTypeParamStatement___),
@@ -2094,15 +2094,26 @@ builtins >> ___astTreeFor___: aSource mode: aMode optimized: wantOptimized level
 	PARSER answers, a FunctionDef / ClassDef / TypeAlias carrying its
 	type_params.  The flag rides the session for the parse, as
 	#GrailCompileFilename does for compile()."
+	"...FOR THE PARSE ALONE.  The export imports the ast module and reads its
+	node classes, and either can COMPILE Python: an ``ast'' whose deployed
+	build is stale is rebuilt from source by the import that first reaches it.
+	Compiled under the flag, its f-strings stayed JoinedStr nodes, which code
+	generation cannot emit (``AbstractNode is abstract ... offender =
+	JoinedStrAst''); the import failed, the export answered nil, and
+	``compile(src, f, 'eval', PyCF_ONLY_AST)'' raised the TypeError below in
+	any session that had not imported ast first.  So ast is imported before
+	the flag is set -- a failure there is raised as itself -- and the tree is
+	exported after it is cleared."
+	self ___import__: { 'ast' } kw: nil.
+	module := [
+		SessionTemps @env0:current @env0:at: #'GrailParsingForAst' put: true.
+		ModuleAst @env0:parseSource: aSource]
+			@env0:ensure: [SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]].
 	"PARENTS BEFORE THE EXPORT: a node reaches its source text through them
 	(AbstractLocationNode >> sourceString), and its columns come from that text.
 	The compile path sets them in ensureModuleScope:, which this one never ran."
-	tree := [| module |
-		SessionTemps @env0:current @env0:at: #'GrailParsingForAst' put: true.
-		module := ModuleAst @env0:parseSource: aSource.
-		module @env0:setParent: nil.
-		module @env0:___asPythonAst___]
-			@env0:ensure: [SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]].
+	module @env0:setParent: nil.
+	tree := module @env0:___asPythonAst___.
 	tree @env0:isNil ifTrue: [
 		^ TypeError ___signal___: 'compile(): cannot build an AST for this source'].
 	"THE TREE REMEMBERS ITS SOURCE.  ``compile(ast.parse(src), f, mode)'' has to
@@ -2118,13 +2129,14 @@ builtins >> ___astTreeFor___: aSource mode: aMode optimized: wantOptimized level
 	"THE ROOT NODE FOLLOWS THE MODE.  CPython's ``exec'' parse is a Module and
 	its ``eval'' parse an Expression, and compile() REFUSES the wrong one --
 	``compile(ast.parse(s), f, 'eval')'' is a TypeError naming both.  Grail's
-	parser always builds a module body, so the eval form is re-rooted here."
-	aMode @env0:= 'eval' ifTrue: [
+	parser always builds a module body, so the eval form is re-rooted here.
+
+	As a STRING: compile() hands the mode over as a Symbol, and ``#eval =
+	'eval''' is false, so compile(s, f, 'eval', PyCF_ONLY_AST) answered the
+	Module; ast.parse, which passes a str, was the only caller re-rooted."
+	aMode @env0:asString @env0:= 'eval' ifTrue: [
 		tree := self ___asExpressionTree___: tree source: aSource].
 	wantOptimized ifFalse: [^ tree].
-	astMod := [self ___import__: { 'ast' } kw: nil]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	astMod @env0:isNil ifTrue: [^ tree].
 	^ self ___foldAstDebug___: tree optimize: aLevel
 
 ]
@@ -9233,7 +9245,11 @@ builtins >> iter: anObject [
 	level -- so a genuine iterator (seq_iterator/str_iterator/... define a
 	real __next__) is unaffected."
 	result := anObject __iter__.
-	(result ___hasProtocol___: '__next__')
+	"...and asks it the way CPython's tp_iternext slot does, which follows a
+	CLASS ATTRIBUTE under __next__ as well as a def: a MagicMock's magic
+	methods are descriptors set on its private class, and iter() refused the
+	mock that answered itself from __iter__ (test_types test_duck_gen)."
+	(result ___hasProtocolForCall___: '__next__')
 		ifFalse: [
 			TypeError ___signal___: ('iter() returned non-iterator of type ''' @env0:,
 				(result @env0:class @env0:name @env0:asString) @env0:,

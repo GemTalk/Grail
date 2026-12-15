@@ -212,14 +212,35 @@ class ready_to_import:
 
 
 class CleanImport:
-    def __init__(self, *module_names):
-        self.module_names = module_names
+    """Context manager to force import to return a new module reference.
+
+    CPython 3.14's, less the frozen-importer override (``usefrozen'' is
+    accepted and ignored: Grail has no frozen modules).  The names leave
+    sys.modules for the block and the original modules come back after it, so
+    a test can assert that something does NOT import a module --
+    test_dataclasses test_no_types_no_typing_import does, for typing.  This
+    was a stub that removed nothing, and that assertion failed on its first
+    line whenever typing was already imported.
+    """
+
+    def __init__(self, *module_names, usefrozen=False):
+        self.original_modules = sys.modules.copy()
+        for module_name in module_names:
+            if module_name in sys.modules:
+                module = sys.modules[module_name]
+                # It is possible that module_name is just an alias for
+                # another module (e.g. stub for modules renamed in 3.x).
+                # In that case, we also need delete the real module to clear
+                # the import cache.
+                if module.__name__ != module_name:
+                    del sys.modules[module.__name__]
+                del sys.modules[module_name]
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
-        return False
+    def __exit__(self, *ignore_exc):
+        sys.modules.update(self.original_modules)
 
 
 class DirsOnSysPath:

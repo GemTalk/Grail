@@ -72,17 +72,21 @@ class _FunctionTypeMeta(type):
         CPython's function type is constructible, and that is the documented
         way to run a module compiled with PyCF_ALLOW_TOP_LEVEL_AWAIT: the code
         object carries CO_COROUTINE, so calling the function it wraps answers a
-        coroutine to drive.  Grail has no bytecode to bind, so the callable
-        re-enters the code object through eval(), which is the same execution
-        path and answers the same thing -- including that coroutine.
+        coroutine to drive.  Grail has no bytecode to bind, so for a code
+        object compile() made the callable re-enters it through eval(), which
+        is the same execution path and answers the same thing -- including
+        that coroutine.  A DEF's code object has no source to re-enter; the
+        callable calls the def's own compiled body where that is right, and
+        refuses where it is not (_function_from_def).
 
         The arguments are bound and checked as func_new binds and checks them
         (Objects/funcobject.c, through its Argument Clinic parser), with
         CPython's messages, and the name and the defaults are kept on the
-        callable.  The closure is checked but not bound: the code object Grail
-        can hand here is a module's, which has no free variables for it to
-        fill.  There is no fall-through to ordinary instantiation because
-        CPython has none either: a function is never made any other way."""
+        callable.  The closure is checked but never bound: Grail cannot give a
+        compiled body cells other than the ones it closed over, so a code
+        object with free variables is one _function_from_def refuses.  There
+        is no fall-through to ordinary instantiation because CPython has none
+        either: a function is never made any other way."""
         return _function_from(**_function_arguments(args, kwargs))
 
 
@@ -130,15 +134,263 @@ def _function_from(code, globals, name=None, argdefs=None, closure=None,
         raise TypeError('arg 3 (name) must be None or string')
     if argdefs is not None and not isinstance(argdefs, tuple):
         raise TypeError('arg 4 (defaults) must be None or tuple')
-    if closure is not None and not isinstance(closure, tuple):
-        raise TypeError('arg 5 (closure) must be None or tuple')
+    freevars = len(code.co_freevars)
+    if not isinstance(closure, tuple):
+        if freevars and closure is None:
+            raise TypeError('arg 5 (closure) must be tuple')
+        if closure is not None:
+            raise TypeError('arg 5 (closure) must be None or tuple')
     if kwdefaults is not None and not isinstance(kwdefaults, dict):
         raise TypeError('arg 6 (kwdefaults) must be None or dict')
+    given = 0 if closure is None else len(closure)
+    if given != freevars:
+        raise ValueError('%s requires closure of length %d, not %d'
+                         % (code.co_name, freevars, given))
+    for cell in closure or ():
+        if not isinstance(cell, CellType):
+            raise TypeError('arg 5 (closure) expected cell, found %s'
+                            % type(cell).__name__)
+    if code.co_flags & _CO_NEWLOCALS:
+        return _function_from_def(code, globals, name, argdefs, kwdefaults)
     function = lambda *a, **k: eval(code, globals)
     function.__name__ = code.co_name if name is None else name
     function.__defaults__ = argdefs
     function.__kwdefaults__ = kwdefaults
     return function
+
+
+# The co_flags bits read here (Include/cpython/code.h).  NEWLOCALS is set on
+# every function's code object and on no module's, so it is what tells a def's
+# code from one compile() made -- in CPython as in Grail.
+_CO_NEWLOCALS = 0x0002
+_CO_VARARGS = 0x0004
+_CO_VARKEYWORDS = 0x0008
+
+
+def _function_from_def(code, globals, name, argdefs, kwdefaults):
+    """FunctionType over a DEF's code object.
+
+    CPython runs the code under the globals it is given.  Grail has no
+    bytecode to do that with: a def compiles to a Smalltalk method or block
+    whose global reads are bound to its own module.  So the function built
+    here calls the def's own compiled body, and only where that computes what
+    CPython would:
+
+      * the def reads nothing but its arguments -- no global, no builtin, no
+        free variable, no nested scope, no import -- so no globals can change
+        what it does; or
+      * the globals given are the def's own, which is the usual way of copying
+        a function: ``FunctionType(f.__code__, f.__globals__, ...)``.
+
+    Anything else gets a function that refuses when called, rather than one
+    that would quietly read the wrong module's names.  Refusing at the CALL
+    keeps construction CPython's: nothing about the code object is wrong, and
+    a caller may only want the function's attributes.
+
+    The arguments are bound as CPython binds them for this code, with the new
+    function's own __defaults__ and __kwdefaults__ and its messages, and every
+    parameter is then passed to the reused body explicitly -- so the original
+    def's defaults, which are not this function's, never apply."""
+    import grail
+    original = grail._function_for_code(code)
+    if original is not None and (grail._code_reads_only_its_arguments(code)
+                                 or globals is original.__globals__):
+        function = _calling(original, code)
+        function.__doc__ = original.__doc__
+    else:
+        function = _refusing(code)
+    grail._stamp_reused_function(function, code, globals,
+                                 _signature_spec(code, argdefs, kwdefaults))
+    function.__name__ = code.co_name if name is None else name
+    function.__qualname__ = code.co_qualname
+    function.__module__ = globals.get('__name__')
+    function.__defaults__ = argdefs
+    function.__kwdefaults__ = kwdefaults
+    return function
+
+
+def _calling(original, code):
+    """A function calling ``original``, the def ``code`` was compiled from,
+    with the arguments a call of ``code`` binds (_bind_arguments)."""
+    def function(*args, **kwargs):
+        positional, keywords = _bind_arguments(
+            code, function.__qualname__, function.__defaults__,
+            function.__kwdefaults__, args, kwargs)
+        return original(*positional, **keywords)
+    return function
+
+
+def _refusing(code):
+    """A function that says, when called, why Grail cannot run ``code`` under
+    the globals it was given (_function_from_def)."""
+    def function(*args, **kwargs):
+        raise TypeError(
+            'Grail cannot run the code of %s() under these globals: it can '
+            'reuse a compiled def only under that def\'s own module globals, '
+            'or for a def that reads nothing but its arguments'
+            % code.co_qualname)
+    return function
+
+
+def _signature_spec(code, argdefs, kwdefaults):
+    """The parameter spec inspect.signature reads for a function over
+    ``code`` with these defaults -- ``(name, kind)``, or ``(name, kind,
+    default text)`` for a parameter with a default, in declaration order, as
+    FunctionDefAst stamps one on a def (inspect._signature_from_spec).  The
+    values themselves are read from __defaults__ and __kwdefaults__; the text
+    is only their fallback."""
+    names = code.co_varnames
+    argcount = code.co_argcount
+    posonly = code.co_posonlyargcount
+    kwonly = code.co_kwonlyargcount
+    argdefs = argdefs or ()
+    first_default = argcount - len(argdefs)
+    spec = []
+    for index, name in enumerate(names[:argcount]):
+        kind = 0 if index < posonly else 1
+        if index >= first_default:
+            spec.append((name, kind, repr(argdefs[index - first_default])))
+        else:
+            spec.append((name, kind))
+    extra = argcount + kwonly
+    if code.co_flags & _CO_VARARGS:
+        spec.append((names[extra], 2))
+        extra += 1
+    for name in names[argcount:argcount + kwonly]:
+        if kwdefaults is not None and name in kwdefaults:
+            spec.append((name, 3, repr(kwdefaults[name])))
+        else:
+            spec.append((name, 3))
+    if code.co_flags & _CO_VARKEYWORDS:
+        spec.append((names[extra], 4))
+    return tuple(spec)
+
+
+_UNBOUND = object()
+
+
+def _bind_arguments(code, qualname, defaults, kwdefaults, args, kwargs):
+    """``(positional, keywords)``: every parameter of ``code`` bound for a call
+    with ``args`` and ``kwargs`` -- extra positionals after the positional
+    parameters, extra keywords among the keyword-only ones -- as CPython binds
+    them (Python/ceval.c, initialize_locals), refused with its messages and in
+    its order: the keywords one by one, then too many positionals, then the
+    missing positionals, then the missing keyword-only ones."""
+    argcount = code.co_argcount
+    posonly = code.co_posonlyargcount
+    flags = code.co_flags
+    names = code.co_varnames
+    positional_names = names[:argcount]
+    kwonly_names = names[argcount:argcount + code.co_kwonlyargcount]
+    slots = list(args[:argcount])
+    given = len(slots)
+    slots.extend([_UNBOUND] * (argcount - given))
+    keywords = {}
+    extra_keywords = {}
+    for key, value in kwargs.items():
+        if key in kwonly_names:
+            keywords[key] = value
+        elif key in positional_names[posonly:]:
+            index = positional_names.index(key)
+            if slots[index] is not _UNBOUND:
+                raise TypeError("%s() got multiple values for argument '%s'"
+                                % (qualname, key))
+            slots[index] = value
+        elif flags & _CO_VARKEYWORDS:
+            extra_keywords[key] = value
+        else:
+            passed = [n for n in positional_names[:posonly] if n in kwargs]
+            if passed:
+                raise TypeError(
+                    "%s() got some positional-only arguments passed as keyword "
+                    "arguments: '%s'" % (qualname, ', '.join(passed)))
+            suggestion = _keyword_suggestion(code, key)
+            raise TypeError("%s() got an unexpected keyword argument '%s'%s"
+                            % (qualname, key,
+                               ". Did you mean '%s'?" % suggestion
+                               if suggestion else ''))
+    if len(args) > argcount and not flags & _CO_VARARGS:
+        raise TypeError(_too_many_positional(
+            qualname, argcount, defaults, len(args), len(keywords)))
+    if given < argcount:
+        defaults = defaults or ()
+        required = argcount - len(defaults)
+        missing = [positional_names[index] for index in range(given, required)
+                   if slots[index] is _UNBOUND]
+        if missing:
+            raise TypeError(_missing_arguments(qualname, 'positional', missing))
+        for index in range(max(given, required), argcount):
+            if slots[index] is _UNBOUND:
+                slots[index] = defaults[index - required]
+    missing = []
+    for key in kwonly_names:
+        if key in keywords:
+            continue
+        if kwdefaults is not None and key in kwdefaults:
+            keywords[key] = kwdefaults[key]
+        else:
+            missing.append(key)
+    if missing:
+        raise TypeError(_missing_arguments(qualname, 'keyword-only', missing))
+    keywords.update(extra_keywords)
+    return slots + list(args[argcount:]), keywords
+
+
+def _keyword_suggestion(code, keyword):
+    """The parameter CPython offers as "Did you mean" for an unexpected
+    ``keyword`` (Python/ceval.c, initialize_locals), or None: of the
+    parameters a keyword can bind, the first closest within about a third of
+    the characters involved (Python/suggestions.c, _Py_CalculateSuggestions).
+    C counts UTF-8 bytes where this counts characters, so the two can differ
+    for a non-ASCII name."""
+    from traceback import _MAX_CANDIDATE_ITEMS, _MOVE_COST, _levenshtein_distance
+    candidates = code.co_varnames[code.co_posonlyargcount:
+                                  code.co_argcount + code.co_kwonlyargcount]
+    if len(candidates) >= _MAX_CANDIDATE_ITEMS:
+        return None
+    best = best_distance = None
+    for name in candidates:
+        limit = (len(keyword) + len(name) + 3) * _MOVE_COST // 6
+        if best is not None:
+            limit = min(limit, best_distance - 1)
+        distance = _levenshtein_distance(keyword, name, limit)
+        if distance <= limit:
+            best, best_distance = name, distance
+    return best
+
+
+def _too_many_positional(qualname, argcount, defaults, given, kwonly_given):
+    """CPython's too_many_positional message (Python/ceval.c)."""
+    defcount = len(defaults) if defaults else 0
+    if defcount:
+        signature = 'from %d to %d' % (argcount - defcount, argcount)
+        plural = True
+    else:
+        signature = '%d' % argcount
+        plural = argcount != 1
+    if kwonly_given:
+        kwonly = ' positional argument%s (and %d keyword-only argument%s)' % (
+            's' if given != 1 else '', kwonly_given,
+            's' if kwonly_given != 1 else '')
+    else:
+        kwonly = ''
+    return '%s() takes %s positional argument%s but %d%s %s given' % (
+        qualname, signature, 's' if plural else '', given, kwonly,
+        'was' if given == 1 and not kwonly_given else 'were')
+
+
+def _missing_arguments(qualname, kind, names):
+    """CPython's missing_arguments message (Python/ceval.c, format_missing)."""
+    quoted = [repr(name) for name in names]
+    if len(quoted) == 1:
+        listed = quoted[0]
+    elif len(quoted) == 2:
+        listed = '%s and %s' % (quoted[0], quoted[1])
+    else:
+        listed = '%s, %s, and %s' % (', '.join(quoted[:-2]), quoted[-2],
+                                     quoted[-1])
+    return '%s() missing %d required %s argument%s: %s' % (
+        qualname, len(names), kind, '' if len(names) == 1 else 's', listed)
 
 
 class FunctionType(metaclass=_FunctionTypeMeta):
@@ -492,16 +744,28 @@ del _derive_frame_type
 class getset_descriptor:
     """``getset_descriptor``: the ``__dict__`` and ``__weakref__`` entries a
     class's ``__dict__`` holds when the class is the one that gives its
-    instances that storage.  Grail keeps an instance's attributes in its own
-    storage and computes ``vars()`` from it, so instances never consult this;
-    like MemberDescriptorType it exists so the class dict says what CPython's
+    instances that storage; type's own ``__dict__``, ``__doc__``,
+    ``__name__``, ``__qualname__`` and ``__module__`` entries; and the
+    computed attributes CPython gives its built-in types as getsets --
+    ``int.real``, ``float.imag``, ``FileIO.closed`` -- which ``Cls.name``
+    answers (UnboundMethod class >> ___builtinDataDescriptorRead___:selector:).
+    Grail keeps an instance's attributes in its own storage and reaches a
+    built-in's through the built-in's own methods, so instances never consult
+    this; like MemberDescriptorType it exists so the class says what CPython's
     does.  ``__weakref__`` reads the weak reference ``weakref.ref`` shares,
     or None, as the attribute does."""
 
-    def __init__(self, name, objclass):
+    def __init__(self, name, objclass, doc=None):
         self.__name__ = name
         self.__qualname__ = f"{objclass.__qualname__}.{name}"
         self.__objclass__ = objclass
+        # The getset's own doc, where an instance would otherwise read this
+        # class's docstring through its class.  Of the instance-storage pair,
+        # CPython documents a class's and not type's.
+        if doc is None and objclass is not type:
+            doc = {'__dict__': 'dictionary for instance variables',
+                   '__weakref__': 'list of weak references to the object'}.get(name)
+        self.__doc__ = doc
 
     def __get__(self, instance, owner=None):
         if instance is None:
@@ -513,10 +777,25 @@ class getset_descriptor:
         return object.__getattribute__(instance, self.__name__)
 
     def __set__(self, instance, value):
-        # type's own __dict__ entry has no setter: CPython never replaces a
-        # class's namespace wholesale.  (It refuses ``C.__dict__ = {}'' for the
-        # same reason; Grail's attribute store does not yet -- #1699.)
-        if self.__name__ == '__dict__' and self.__objclass__ is not type:
+        if not isinstance(instance, self.__objclass__):
+            raise TypeError(
+                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
+                f"objects doesn't apply to a {type(instance).__name__!r} object")
+        if self.__objclass__ is type:
+            # type's special attributes set, and refuse, as the class's own
+            # attribute store does, which knows a built-in type from one a
+            # class statement made.  Its __dict__ entry has no setter: CPython
+            # never replaces a class's namespace wholesale.
+            if self.__name__ in ('__doc__', '__name__', '__qualname__', '__module__'):
+                type.__setattr__(instance, self.__name__, value)
+                return
+        elif self.__name__ == '__dict__':
+            # A CLASS whose metaclass has this base keeps its namespace in
+            # type's storage, whose __dict__ has no setter (subtype_setdict
+            # defers to it).
+            if isinstance(instance, type):
+                raise AttributeError(
+                    "attribute '__dict__' of 'type' objects is not writable")
             object.__setattr__(instance, '__dict__', value)
             return
         raise AttributeError(
@@ -524,9 +803,25 @@ class getset_descriptor:
             "objects is not writable")
 
     def __delete__(self, instance):
+        # As __set__: the type check first, and the refusal in the same words,
+        # which CPython uses for a delete too.
+        if not isinstance(instance, self.__objclass__):
+            raise TypeError(
+                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
+                f"objects doesn't apply to a {type(instance).__name__!r} object")
+        if self.__objclass__ is type:
+            if self.__name__ in ('__doc__', '__name__', '__qualname__', '__module__'):
+                type.__delattr__(instance, self.__name__)
+                return
+        elif self.__name__ == '__dict__':
+            if isinstance(instance, type):
+                raise AttributeError(
+                    "attribute '__dict__' of 'type' objects is not writable")
+            object.__delattr__(instance, '__dict__')
+            return
         raise AttributeError(
-            f"cannot delete attribute {self.__name__!r} of "
-            f"{self.__objclass__.__name__!r} objects")
+            f"attribute {self.__name__!r} of {self.__objclass__.__name__!r} "
+            "objects is not writable")
 
     def __repr__(self):
         return f"<attribute {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
@@ -542,12 +837,17 @@ class member_descriptor:
     slots in instance variables and reaches them through compiled accessors,
     so instances never consult this; it exists so that the class says what
     CPython's does, which is what ``inspect.getattr_static``, typing's runtime
-    protocols and ``getattr(cls, name)`` over ``cls.__slots__`` read."""
+    protocols and ``getattr(cls, name)`` over ``cls.__slots__`` read.
 
-    def __init__(self, name, objclass):
+    Also a built-in type's struct member, ``complex.real``: read-only, which
+    the instance's own store already says (``readonly attribute'')."""
+
+    def __init__(self, name, objclass, doc=None):
         self.__name__ = name
         self.__qualname__ = f"{objclass.__qualname__}.{name}"
         self.__objclass__ = objclass
+        # Its own doc, None for a slot, rather than this class's docstring.
+        self.__doc__ = doc
 
     def _check(self, instance):
         # CPython's descr_check is a TYPE check, never isinstance(): an ABC

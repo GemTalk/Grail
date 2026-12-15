@@ -90,14 +90,15 @@ bytearray >> size: anInteger [
 	bytes>>join:, which holds an export across the materialisation of its
 	iterable -- see ___beginBufferExport___ for why a join that mutates its
 	own separator otherwise answers silently wrong -- a memoryview entered by
-	``with'' (memoryview >> ___holdExportForWith___), and a view a Python
-	__release_buffer__ kept, while anything reaches it
-	(memoryview >> ___keepExportWhileReachable___).
+	``with'' (memoryview >> ___holdExportForWith___), and, while anything
+	reaches it, a view a Python __release_buffer__ kept or _pyio.BytesIO's
+	getbuffer answered (memoryview >> ___keepExportWhileReachable___).
 
 	Any OTHER memoryview over a bytearray registers no export, although
 	CPython refuses a resize while one is alive.  Grail keeps no refcount, so
-	it cannot tell a live view from a dropped one without a mark-sweep (20 to
-	50 ms; BytesIO>>getbuffer has the measurement).  asyncio's
+	it cannot tell a live view from a dropped one without a mark-sweep (4 ms
+	in a bare session to about 120 ms with Django set up; WeakReference
+	class >> ___collectUnreachable___).  asyncio's
 	StreamReader.read() and readexactly() take
 	``bytes(memoryview(self._buffer)[:n])'' and then ``del self._buffer[:n]''
 	on every call, so registering the view would make every such call either

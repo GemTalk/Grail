@@ -259,10 +259,10 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 	        ifFalse: [(kwargs isNil not and: [kwargs includesKey: 'a'])
 	            ifTrue: [kwargs at: 'a'] ifFalse: [<default temp> | <raise>]].
 	    rest := tuple withAll: (positional copyFrom: n + 1 to: positional size).
-	    TypeError ___checkMissingKeywordOnly___: kwargs defaults: nil names: #(...)
-	        qualifiedName: '<lambda>'.                                (required ones)
-	    k := (kwargs isNil not and: [kwargs includesKey: 'k'])
-	        ifTrue: [kwargs at: 'k'] ifFalse: [<default temp> | <raise>].
+	    TypeError ___checkMissingKeywordOnly___: kwargs
+	        defaults: (___kwdefaults___ at: 1) names: #(...) qualifiedName: '<lambda>'.
+	    k := kwargs ifNil: [<cell lookup>]
+	        ifNotNil: [kwargs at: 'k' ifAbsent: [<cell lookup>]].     (every kwonly)
 	    kw := kwargs isNil ifTrue: [PyDict new] ifFalse: [kwargs copy].
 	    kw removeKey: 'a' ifAbsent: [].  ...                         (args + kwonly)
 
@@ -271,11 +271,10 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 	parameter takes no kwargs gate: a keyword spelled like one is refused by the
 	guard, or belongs to **kwargs when there is one."
 
-	| posArgs posNames defaults kwDefaults firstWithDefault suffix posSize kwGate raise qual nPosonly |
+	| posArgs posNames defaults firstWithDefault suffix posSize kwGate raise qual nPosonly |
 	posArgs := (args posonlyargs ifNil: [#()]) , (args args ifNil: [#()]).
 	posNames := posArgs collect: [:a | a name asString].
 	defaults := args defaults ifNil: [#()].
-	kwDefaults := args kw_defaults ifNil: [#()].
 	firstWithDefault := posNames size - defaults size + 1.
 	suffix := self defaultTempSuffix.
 	qual := CallAst ___qualnameFor___: self name: '<lambda>'.
@@ -332,30 +331,14 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 			assign: (aBuilder leafFor: v name asString asSymbol)
 			from: (aBuilder send: #withAll: to: (aBuilder globalNamed: #tuple)
 				with: { tail } env: 0))].
-	[
-		| required |
-		required := OrderedCollection new.
-		(args kwonlyargs ifNil: [#()]) doWithIndex: [:k :i |
-			(kwDefaults at: i ifAbsent: [nil]) isNil ifTrue: [required add: k name asString]].
-		required isEmpty ifFalse: [
-			aBuilder add: (aBuilder
-				send: #'___checkMissingKeywordOnly___:defaults:names:qualifiedName:'
-				to: (aBuilder globalNamed: #TypeError)
-				with: { aBuilder var: kwLeaf. aBuilder nilLit. aBuilder obj: required asArray. aBuilder obj: qual })].
-		(args kwonlyargs ifNil: [#()]) doWithIndex: [:k :i |
-			| pname def |
-			pname := k name asString.
-			def := kwDefaults at: i ifAbsent: [nil].
-			aBuilder add: (aBuilder
-				assign: (aBuilder leafFor: pname asSymbol)
-				from: (aBuilder
-					ifValue: (kwGate value: pname)
-					then: [aBuilder add: (aBuilder send: #at: to: (aBuilder var: kwLeaf)
-						with: { aBuilder obj: pname } env: 0)]
-					else: [aBuilder add: (def isNil
-						ifTrue: [raise value: pname value: 'keyword-only']
-						ifFalse: [aBuilder localVar: ('___lamdef_' , pname , suffix) asSymbol])]))]
-	] value.
+	"Keyword-only parameters bind from the wrapper's LIVE cell by the nested
+	def's own emitter, as printSmalltalkOn: does -- gated on THIS lambda
+	declaring some, since an enclosing def's or lambda's ``___kwdefaults___''
+	is visible here too (PyMethodIRBuilder >> nestedFunctionDo:)."
+	(args kwonlyargs ifNil: [#()]) isEmpty ifFalse: [
+		self ___argCountCheckDef___ ___emitIRNestedKeywordOnlyBindingOn___: aBuilder
+			kw: kwLeaf cell: (aBuilder leafFor: #'___kwdefaults___').
+		aBuilder atNode: self].
 	args kwarg ifNotNil: [:k |
 		| leaf |
 		leaf := aBuilder leafFor: k name asString asSymbol.
@@ -372,15 +355,18 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 { #category : 'Grail-IR Codegen' }
 LambdaAst >> ___emitIRValueOn___: aBuilder [
 	"The lambda's function object, printSmalltalkOn:'s shape send for send
-	(see ___irLambdaReasonUnguarded___:).  Defaults are evaluated once into
-	the ``___lamdef_<p><suffix>___'' temps of an immediately-evaluated wrapper
-	block, which the parameter bindings read; the stamps are cascaded onto the
-	inner block (inside the wrapper), whose value the cascade answers."
+	(see ___irLambdaReasonUnguarded___:).  Positional defaults are evaluated
+	once into the ``___lamdef_<p><suffix>___'' temps of an immediately-evaluated
+	wrapper block, which the parameter bindings read; keyword-only parameters
+	get a def's ``___kwdefaults___'' cell in the same wrapper, built by the
+	def's own emitter, so ``__kwdefaults__'' has a mapping to report and to
+	replace (see printSmalltalkOn:).  The stamps are cascaded onto the inner
+	block (inside the wrapper), whose value the cascade answers."
 
-	| defaults kwDefaults hasOuter posNames firstWithDefault suffix inner |
+	| defaults hasKwonly hasOuter posNames firstWithDefault suffix inner |
 	defaults := args defaults ifNil: [#()].
-	kwDefaults := args kw_defaults ifNil: [#()].
-	hasOuter := defaults notEmpty or: [kwDefaults anySatisfy: [:d | d notNil]].
+	hasKwonly := (args kwonlyargs ifNil: [#()]) notEmpty.
+	hasOuter := defaults notEmpty or: [hasKwonly].
 	posNames := ((args posonlyargs ifNil: [#()]) , (args args ifNil: [#()])) collect: [:a | a name asString].
 	firstWithDefault := posNames size - defaults size + 1.
 	suffix := self defaultTempSuffix.
@@ -393,10 +379,7 @@ LambdaAst >> ___emitIRValueOn___: aBuilder [
 		defaults doWithIndex: [:d :i |
 			names add: ('___lamdef_' , (posNames at: firstWithDefault + i - 1) , suffix) asSymbol.
 			exprs add: d].
-		(args kwonlyargs ifNil: [#()]) doWithIndex: [:k :i |
-			(kwDefaults at: i ifAbsent: [nil]) ifNotNil: [:d |
-				names add: ('___lamdef_' , k name asString , suffix) asSymbol.
-				exprs add: d]].
+		hasKwonly ifTrue: [names add: #'___kwdefaults___'].
 		outer := aBuilder blockWithTemps: names asArray do: [:leaves |
 			aBuilder withLocals: ((1 to: names size) collect: [:i | (names at: i) -> (leaves at: i)]) do: [
 				exprs doWithIndex: [:d :i |
@@ -404,6 +387,9 @@ LambdaAst >> ___emitIRValueOn___: aBuilder [
 					v := d ___emitIRValueOn___: aBuilder.
 					aBuilder atNode: self.
 					aBuilder add: (aBuilder assign: (leaves at: i) from: v)].
+				hasKwonly ifTrue: [
+					self ___argCountCheckDef___ ___emitIRKwDefaultsCellOn___: aBuilder into: leaves last.
+					aBuilder atNode: self].
 				aBuilder add: (self ___emitIRLambdaBlockOn___: aBuilder)]].
 		aBuilder atNode: self.
 		^ aBuilder send: #value to: outer with: { } env: 0
@@ -507,10 +493,11 @@ LambdaAst >> ___irLambdaReasonUnguarded___: localNames [
 	'<lambda>'; ___pyModuleNamed___:; ___pyQualname___:; ___pyCode___:''
 	cascaded onto the block inside the defaults wrapper when there is one:
 
-	    ([| ___lamdef_b_L_C___ | ___lamdef_b_L_C___ := <expr>.
+	    ([| ___lamdef_b_L_C___ ___kwdefaults___ | ___lamdef_b_L_C___ := <expr>.
+	      ___kwdefaults___ := { <dict of keyword-only defaults, or nil> }.
 	      [:___positional___ :___kwargs___ | | a b rest kw |
 	        <missing-positional check>  a := positional[1] / kwargs['a'] / default / raise.
-	        rest := <positional tail as tuple>.  <keyword-only bindings>.
+	        rest := <positional tail as tuple>.  <keyword-only bindings, from the cell>.
 	        kw := <a copy of kwargs minus the bound names>.
 	        <body expression>
 	      ] ___pyNamed___: '<lambda>'; ...; ___pyCode___: (PyCode ...)] value)
@@ -947,11 +934,13 @@ LambdaAst >> printSmalltalkOn: aStream [
 	the wrong binding.  See defaultTempSuffix for why the temps carry a
 	source position.
 
-	The unpacking mirrors FunctionDefAst's printPositionalUnpackingOn:... and
-	its keyword-only sibling, deliberately duplicated rather than shared:
-	those also carry the module-level-def and class-body cases (caching a
-	default on the module instance, ``self isModuleLevelDef''), none of which
-	a lambda has.  The two must stay in step.
+	The POSITIONAL unpacking mirrors FunctionDefAst's
+	printPositionalUnpackingOn:..., deliberately duplicated rather than
+	shared: that also carries the module-level-def and class-body cases
+	(caching a default on the module instance, ``self isModuleLevelDef''),
+	none of which a lambda has.  The two must stay in step.  The KEYWORD-ONLY
+	binding is the closure form's own (emitKeywordOnlyBindingOn:, with its
+	cell), which has no such cases to carry, so it is shared.
 
 	ARITY GUARDS (#1493).  The too-many-positional and unexpected-keyword
 	checks are FunctionDefAst's own, emitted by a stand-in def carrying this
@@ -962,7 +951,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 	``f.<locals>.<lambda>() takes 1 positional argument but 2 were given''."
 
 	| posArgs transport kwonlyNames varargName kwargName
-	  defaults kwDefaults firstWithDefault suffix hasOuter requiredKwonly
+	  defaults firstWithDefault suffix hasOuter hasKwonly
 	  qualified bodyLocals bodyLit outerLit savedScopeDepth |
 	"The lambda's BODY is its frame's ``current statement'': CPython underlines
 	``foo(*args)'' in ``(lambda *args: foo(*args))(1,2,3,4)'' for the <lambda>
@@ -992,26 +981,35 @@ LambdaAst >> printSmalltalkOn: aStream [
 	positional sequence (CPython semantics): the LAST n parameters have
 	defaults, the earlier ones are required."
 	defaults := args defaults ifNil: [#()].
-	kwDefaults := args kw_defaults ifNil: [#()].
 	firstWithDefault := transport size - defaults size + 1.
 	suffix := self defaultTempSuffix.
-	hasOuter := defaults notEmpty
-		or: [kwDefaults anySatisfy: [:d | d notNil]].
+	hasKwonly := kwonlyNames notEmpty.
+	hasOuter := defaults notEmpty or: [hasKwonly].
 
 	"Def-time default capture: an outer block that evaluates every default
 	once and answers the inner block.  Parenthesised so the trailing
-	``value'' send can't be captured by a surrounding binary/keyword message."
+	``value'' send can't be captured by a surrounding binary/keyword message.
+
+	KEYWORD-ONLY PARAMETERS GET A DEF'S CELL, ``___kwdefaults___ := { <dict
+	or nil> }'', built by the def's own emitter (emitKwDefaultsCellInitOn:)
+	and read by the binding below, so they need the wrapper even with no
+	default at all.  Each keyword-only default used to be a ``___lamdef_''
+	temp of its own, which the binding read directly: there was no mapping
+	for ``__kwdefaults__'' to report, so it was None for every lambda, and
+	assigning or deleting it changed nothing a call did.  The cell is the
+	wrapper's temp, so each evaluation of the lambda has its own, and
+	ExecBlockAttrs class >> ___kwDefaultsCellFor___: finds it through the
+	block's method as it does a def's.  No ``___pyKwDefaults___:'' stamp:
+	that def-site record is only the def's fallback, and it would cost a
+	table write per evaluation.  The plain name can shadow an enclosing
+	def's or lambda's cell, because each lives in its own wrapper block."
 	hasOuter ifTrue: [
 		aStream nextPutAll: '(['; lf; nextPutAll: '| '.
 		1 to: defaults size do: [:i |
 			aStream nextPutAll: '___lamdef_';
 				nextPutAll: (transport at: firstWithDefault + i - 1);
 				nextPutAll: suffix; space].
-		1 to: kwonlyNames size do: [:i |
-			(kwDefaults at: i ifAbsent: [nil]) ifNotNil: [
-				aStream nextPutAll: '___lamdef_';
-					nextPutAll: (kwonlyNames at: i);
-					nextPutAll: suffix; space]].
+		hasKwonly ifTrue: [aStream nextPutAll: '___kwdefaults___ '].
 		aStream nextPut: $|; lf.
 		1 to: defaults size do: [:i |
 			aStream nextPutAll: '___lamdef_';
@@ -1019,15 +1017,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 				nextPutAll: suffix; nextPutAll: ' := '.
 			(defaults at: i) printSmalltalkOn: aStream.
 			aStream nextPut: $.; lf].
-		1 to: kwonlyNames size do: [:i |
-			| def |
-			def := kwDefaults at: i ifAbsent: [nil].
-			def ifNotNil: [
-				aStream nextPutAll: '___lamdef_';
-					nextPutAll: (kwonlyNames at: i);
-					nextPutAll: suffix; nextPutAll: ' := '.
-				def printSmalltalkOn: aStream.
-				aStream nextPut: $.; lf]]].
+		hasKwonly ifTrue: [self ___argCountCheckDef___ emitKwDefaultsCellInitOn: aStream]].
 
 	"Underscored sentinels, not bare ``positional''/``keywords'': a lambda
 	parameter spelled like the dispatch temp would otherwise collide with it."
@@ -1171,44 +1161,13 @@ LambdaAst >> printSmalltalkOn: aStream [
 			lf.
 	].
 
-	"Bind keyword-only args from the kwargs dict, else their default, else a
-	catchable TypeError (a nil kw_defaults entry means the arg is required)."
-	"Required keyword-only parameters, reported together and after the positional
-	ones -- CPython's order.  Unguarded: a keyword-only parameter is filled by
-	name, so there is no count that proves them all present."
-	requiredKwonly := OrderedCollection new.
-	kwonlyNames doWithIndex: [:n :i |
-		(kwDefaults at: i ifAbsent: [nil]) isNil ifTrue: [
-			requiredKwonly add: (args kwonlyargs at: i) name asString]].
-	requiredKwonly isEmpty ifFalse: [
-		aStream nextPutAll: 'TypeError ___checkMissingKeywordOnly___: ___kwargs___ defaults: nil names: #( '.
-		requiredKwonly do: [:each |
-			aStream nextPut: $'; nextPutAll: each; nextPutAll: ''' '].
-		aStream nextPutAll: ') qualifiedName: '''; nextPutAll: qualified; nextPutAll: '''.'; lf].
-	kwonlyNames doWithIndex: [:n :i |
-		| pyName def |
-		pyName := (args kwonlyargs at: i) name asString.
-		def := kwDefaults at: i ifAbsent: [nil].
-		aStream
-			nextPutAll: n;
-			nextPutAll: ' := (___kwargs___ @env0:isNil @env0:not and: [';
-			nextPutAll: '___kwargs___ @env0:includesKey: ''';
-			nextPutAll: pyName;
-			nextPutAll: ''']) ifTrue: [___kwargs___ @env0:at: ''';
-			nextPutAll: pyName;
-			nextPutAll: '''] ifFalse: ['.
-		def isNil
-			ifTrue: [
-				aStream
-					nextPutAll: 'TypeError ___signalMissingArguments___: #( ''';
-					nextPutAll: pyName;
-					nextPutAll: ''' ) kind: ''keyword-only'' qualifiedName: ''';
-					nextPutAll: qualified; nextPut: $']
-			ifFalse: [
-				aStream nextPutAll: '___lamdef_'; nextPutAll: n;
-					nextPutAll: suffix].
-		aStream nextPutAll: '].'; lf.
-	].
+	"Bind keyword-only parameters as a nested def's are, by the def's own
+	emitter: the passed keyword, else the LIVE cell's entry, else a catchable
+	TypeError -- and the all-at-once missing check, after the positional one
+	(CPython's order), names EVERY keyword-only parameter, because which of
+	them have a default is decided by the cell at call time, not here.  So
+	``del f.__kwdefaults__['k']'' makes k required, as in CPython."
+	hasKwonly ifTrue: [self ___argCountCheckDef___ emitKeywordOnlyBindingOn: aStream].
 
 	"Bind **kwargs.  Python's ``**kwargs'' collects only the keywords that did
 	NOT match a named parameter, and the incoming dict belongs to the caller

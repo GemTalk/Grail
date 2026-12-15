@@ -82,6 +82,107 @@ importlib class >> ___allowVanished___: aModuleName while: aBlock [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___applyMroOverrideDispatch___: aClass [
+	"Make aClass's instances find their methods in the order its metaclass's
+	mro() answered, where that is not the C3 order the class was built for.
+	``class X(D, B, C, A, metaclass=PerverseMetaType)'', whose mro() reverses
+	the list, finds A's ``f'' first (test_descr test_altmro).
+
+	Grail dispatches through the Smalltalk chain plus the methods
+	___mergeSecondaryBases___: copies onto a class, so another order is another
+	round of copies.  For each def name, the first class in the answered order
+	that DEFINES it -- a Python class, and its own def, not a copy some merge
+	made -- wins, and its method is copied onto aClass unless the chain already
+	reaches it there.
+
+	Two things a copy cannot do are left as they were: aClass's own defs stay
+	first wherever the order puts aClass itself, and a Smalltalk-written class
+	in the order (object, dict) takes nothing away from the chain."
+
+	| mro natural decided own |
+	mro := self ___mroOverrideRegistry___ at: aClass otherwise: nil.
+	mro isNil ifTrue: [^ self].
+	natural := [self ___c3Linearize___: aClass bases: (self ___basesOf___: aClass)]
+		on: Error, BaseException do: [:ex | ex return: nil].
+	natural = mro ifTrue: [^ self].
+	decided := IdentitySet new.
+	own := aClass methodDictForEnv: 1.
+	mro do: [:k |
+		((k ~~ aClass and: [k isKindOf: Behavior])
+			and: [k includesSelector: #'___pyDefinedClass___' environmentId: 1]) ifTrue: [
+				(k methodDictForEnv: 1) ifNotNil: [:md |
+					md keysDo: [:sel |
+						((decided includes: sel) not
+							and: [(k categoryOfSelector: sel environmentId: 1) = #'Grail-Class Methods'])
+								ifTrue: [
+									decided add: sel.
+									((own notNil and: [own includesKey: sel])
+										and: [(aClass categoryOfSelector: sel environmentId: 1) ~= #'Grail-MI-Inherited'])
+											ifFalse: [
+												(aClass whichClassIncludesSelector: sel environmentId: 1) == k
+													ifFalse: [
+														self ___copyMethod___: sel from: k to: aClass
+															category: 'Grail-MI-Inherited']]]]]]].
+	^ self
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___assignBases___: newBases to: aClass [
+	"``aClass.__bases__ = newBases'', once Object >> ___grailAssignBases___: has
+	made CPython's argument checks: the rest of type_set_bases
+	(Objects/typeobject.c).
+
+	The new bases are recorded FIRST, as tp_bases is set first.  Then every MRO
+	from aClass down is recomputed (___mroHierarchy___:into:visited:), which
+	runs a metaclass's mro() for each class that has one -- and an mro() may
+	itself assign __bases__.  Only when all of that has succeeded is anything
+	rebuilt to dispatch the new way: aClass re-rooted at its new solid base, and
+	the classes that copy methods in (multiple inheritance, a custom mro())
+	merged again (___restructureForBases___:).
+
+	A FAILURE ANYWHERE puts every MRO it recomputed and the bases back BEFORE
+	the exception reaches a handler.  A Python ``except'' runs on top of the
+	stack, before anything unwinds, so putting things back from an ensure: block
+	would come too late for it: test_mutable_bases_with_failing_mro checks
+	E.__mro__ inside its ``except RuntimeError''.
+
+	A REENTRANT assignment -- an mro() that assigns aClass.__bases__ again --
+	replaces the record this one made, and then this one leaves everything as
+	the inner one left it.  CPython tells the two apart the same way
+	(``lookup_tp_bases(type) == new_bases''), and it is what keeps the inner,
+	later assignment the one that stands (MroTest
+	test_tp_subclasses_cycle_in_update_slots and its error-path twin)."
+
+	| reg newArray oldEntry records |
+	reg := self ___miRegistry___.
+	newArray := Array withAll: newBases.
+	newArray do: [:b |
+		(self ___base___: b reaches: aClass) ifTrue: [
+			^ TypeError @env1:___signal___: 'a __bases__ item causes an inheritance cycle']].
+	self ___rootForBases___: newArray of: aClass.
+	oldEntry := reg at: aClass otherwise: nil.
+	reg at: aClass put: {
+		newArray.
+		oldEntry isNil ifTrue: [self ___mroOf___: aClass] ifFalse: [oldEntry at: 2] }.
+	records := OrderedCollection new.
+	[self ___mroHierarchy___: aClass into: records visited: IdentitySet new]
+		on: Error, BaseException
+		do: [:ex |
+			records reverseDo: [:each | self ___restoreMro___: each].
+			(self ___basesRecordOf___: aClass) == newArray ifTrue: [
+				oldEntry isNil
+					ifTrue: [reg removeKey: aClass ifAbsent: [nil]]
+					ifFalse: [reg at: aClass put: oldEntry]].
+			ex pass].
+	(self ___basesRecordOf___: aClass) == newArray ifFalse: [^ self].
+	self ___restructureForBases___: aClass.
+	records do: [:each |
+		(each at: 1) == aClass ifFalse: [self ___restructureForBases___: (each at: 1)]].
+	self ___rehomeSubclass___: aClass.
+	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0
+]
+
 { #category : 'Grail-Naming' }
 importlib class >> ___asSmalltalkClassName___: aPythonName [
 	"Encode a Python CLASS name as its GemStone class name (ClassDefAst, the
@@ -147,9 +248,10 @@ importlib class >> ___attrAccessorsEnabled___ [
 	doesNotUnderstand hooks answer a ``___pyattr_x___'' miss through the loader;
 	and, with GRAIL_DIRECT_CALLS also on, a bare unary send is always a CALL --
 	CallAst lifts #967's exclusion 6 and module's hook calls what a unary miss
-	loads.  Same parse as GRAIL_DIRECT_CALLS; cached in session-state slot 27
-	(25 = direct calls, 26 = its selector memo).  OFF by default; every runtime
-	branch this flag adds is gated on it."
+	loads.  Cached in session-state slot 27 (25 = direct calls, 26 = its
+	selector memo).  OFF by default -- on only when set to a non-empty value
+	other than ``0'' / ``false'' / ``no'' / ``off'' -- and every runtime branch
+	this flag adds is gated on it."
 
 	| raw on |
 	on := System __sessionStateAt: 27.
@@ -233,6 +335,37 @@ importlib class >> ___awaitModuleInit___: aName [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___base___: aBase reaches: aClass [
+	"Would naming aBase as one of aClass's bases make a cycle?  True when aBase
+	is aClass, has it in its MRO, or reaches it through the bases each class has
+	NOW.
+
+	The last clause is the one CPython adds for reentrance
+	(type_is_subtype_base_chain in type_set_bases): an mro() running inside
+	another class's assignment sees that class's new bases recorded but its MRO
+	not recomputed yet, so the MRO alone would let ``B1.__bases__ = (B2,)''
+	through while B2's new base is B1 (MroTest
+	test_reent_set_bases_tp_base_cycle)."
+
+	| seen todo |
+	aBase == aClass ifTrue: [^ true].
+	(aBase isKindOf: Behavior) ifFalse: [^ false].
+	((self ___mroOf___: aBase) includesIdentical: aClass) ifTrue: [^ true].
+	seen := IdentitySet new.
+	todo := OrderedCollection with: aBase.
+	[todo isEmpty] whileFalse: [ | k entry |
+		k := todo removeFirst.
+		k == aClass ifTrue: [^ true].
+		((k isKindOf: Behavior) and: [(seen includes: k) not]) ifTrue: [
+			seen add: k.
+			entry := self ___miRegistry___ at: k otherwise: nil.
+			entry isNil
+				ifTrue: [k superclass ifNotNil: [:s | todo add: s]]
+				ifFalse: [todo addAll: (entry at: 1)]]].
+	^ false
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___baseChangeAllowed___: aKey [
 	"Whether the base-change refusal is lifted for this registry key -- set for
@@ -245,6 +378,27 @@ importlib class >> ___baseChangeAllowed___: aKey [
 	allowed isNil ifTrue: [^ false].
 	^ allowed includes: aKey asString
 
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___basesOf___: aClass [
+	"aClass's bases: the ones recorded for it -- a multiple-inheritance class, or
+	one whose __bases__ were assigned -- else the ones __bases__ derives."
+
+	| entry |
+	entry := self ___miRegistry___ at: aClass otherwise: nil.
+	entry isNil ifFalse: [^ entry at: 1].
+	^ Array withAll: aClass @env1:__bases__
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___basesRecordOf___: aClass [
+	"The bases Array recorded for aClass, or nil.  Compared BY IDENTITY to tell
+	whether a reentrant assignment replaced it (___assignBases___:to:)."
+
+	| entry |
+	entry := self ___miRegistry___ at: aClass otherwise: nil.
+	^ entry isNil ifTrue: [nil] ifFalse: [entry at: 1]
 ]
 
 { #category : 'Grail-Canonical Classes' }
@@ -1300,6 +1454,41 @@ importlib class >> ___c3Linearize___: aClass bases: basesArray [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___callMroOf___: aClass hooked: hooked [
+	"aClass's linearization, as CPython's mro_invoke and mro_check produce it:
+	what its metaclass's mro() answers when hooked, else type.mro's C3 over the
+	bases aClass has now.
+
+	CPython stores whatever ITERABLE of classes the hook answers, as a tuple --
+	it need not start with the class, and need not contain it (that is refused
+	later, at class creation only: ___initialMroOf___:) -- and refuses the rest
+	with its own words: tuple()'s TypeError for something not iterable,
+	``mro() returned a non-class ('int')'', and ``mro() returned base with
+	unsuitable layout ('dict')'' for a class whose instances aClass's could not
+	stand in for (test_descr test_altmro)."
+
+	| method result seq out running |
+	method := hooked ifTrue: [self ___mroHookMethodFor___: aClass] ifFalse: [nil].
+	method isNil ifTrue: [
+		^ self ___c3Linearize___: aClass bases: (self ___basesOf___: aClass)].
+	"Running, for ___mroForCall___:, until it answers."
+	running := SessionTemps current at: #'GrailMroRunning' ifAbsentPut: [IdentityBag new].
+	result := [running add: aClass. aClass performMethod: method]
+		ensure: [running remove: aClass ifAbsent: [nil]].
+	seq := tuple @env1:___pyCallValue___: { result } kw: nil.
+	out := OrderedCollection new.
+	seq do: [:each |
+		(each isKindOf: Behavior) ifFalse: [
+			^ TypeError @env1:___signal___: 'mro() returned a non-class ('''
+				, (each @env1:___pyTypeNameForError___) asString , ''')'].
+		(self ___layoutOf___: aClass suits: each) ifFalse: [
+			^ TypeError @env1:___signal___: 'mro() returned base with unsuitable layout ('''
+				, (each @env1:___grailPyNameForError___) asString , ''')'].
+		out add: each].
+	^ Array withAll: out
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___canonicalClassKnown___: aClass [
 	"Whether aClass is a canonical class -- a module-level class the registry
@@ -1854,12 +2043,27 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	now: a class built by a call reused this run (___builtSubclassOf:...) can
 	also be what a class statement registered -- the class a metaclass or a
 	decorator built through type() -- and handing it out twice would reset its
-	namespace in the middle of the other build."
+	namespace in the middle of the other build.
+
+	...and never a class type() built at all.  The registry records the
+	statement's DECORATED object, and ``@dataclass(slots=True)'' answers a
+	replacement type() built -- with the same superclass, so nothing above
+	tells it from the statement's own class.  Reused here, it became the
+	class the statement's body was compiled onto, still holding the forwarders
+	type() had compiled on it, so the decorator ran on its own output: S's
+	``__init__'' was the forwarder calling itself, and ``S(1)'' recursed until
+	the stack ran out on the second load of the module.  It also kept the
+	replacement from keeping its identity: the build marked it rebuilding,
+	so the decorator's type() call could not reuse it either, and every
+	rebuild minted a new class.  Its identity belongs to its own key,
+	``module.Name()'' (___builtSubclassOf:...); the statement mints afresh,
+	and type() then reuses the replacement."
 	((existing isKindOf: Behavior)
 		and: [(minted includes: key) not
 		and: [existing superclass == root
+		and: [(existing includesSelector: #'___pyTypeBuiltClass___' environmentId: 1) not
 		and: [((SessionTemps current at: #'GrailRebuildingClasses' otherwise: nil)
-			ifNil: [false] ifNotNil: [:r | r includes: existing]) not]]])
+			ifNil: [false] ifNotNil: [:r | r includes: existing]) not]]]])
 			ifTrue: [
 				minted add: key.
 				"Reused structure, fresh namespace -- see the comment above."
@@ -1963,6 +2167,18 @@ importlib class >> ___carriesSlots___: b [
 	^ [(decl @env1:__len__) > 0]
 		on: AbstractException do: [:ex | ex return: false]
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___changeRowsOf___: changes [
+	"Rowan source changes as Python reads them: { kind ('added', 'changed', 'removed') . qualified name . text before, or None . text after, or None }"
+
+	^ (changes
+		collect: [ :change |
+			{(change kind asString).
+			(change qualifiedName).
+			(change oldText ifNil: [ None ]).
+			(change newText ifNil: [ None ])} ]) asArray
 ]
 
 { #category : 'Grail-Module Loading' }
@@ -2843,6 +3059,40 @@ importlib class >> ___decode___: someBytes as: anEncoding callingHandler: aHandl
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___defaultMroOf___: aClass [
+	"``type.mro(aClass)'': C3 over the bases aClass has NOW, as Python reports it.
+
+	For almost every class that is simply its __mro__.  It is not for a class
+	whose metaclass mro() answered something else -- and that is the class
+	whose mro() asks for this, to start from: answering the stored answer would
+	hand the hook its own previous result, and after a __bases__ assignment the
+	order of the bases it no longer has (MroTest)."
+
+	(self ___mroOverrideRegistry___ includesKey: aClass)
+		ifFalse: [^ self ___visibleMroOf___: aClass].
+	^ self ___visibleMro___: (self ___c3Linearize___: aClass bases: (self ___basesOf___: aClass))
+		of: aClass
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___definitionTextOf___: aValue [
+	"The source text of the def that made aValue, when aValue is a function a doit of this session defined -- a notebook cell, a shell line, an exec() -- or nil: any other value, a lambda, or a function whose doit is gone (ModuleAst class >> ___doitSourceFor:). Reparses that doit's source, so it is paid once per edit, never per call."
+
+	| code source |
+	(aValue isKindOf: ExecBlock) ifFalse: [ ^ nil ].
+	code := ExecBlock ___pyAttrsClass___ slotAt: aValue attr: '__code__'.
+	code isNil ifTrue: [ ^ nil ].
+	source := ModuleAst ___doitSourceFor: aValue method.
+	source isNil ifTrue: [ ^ nil ].
+	^ [ GrailSourceModuleReader
+		definitionTextIn: (ModuleAst parseSource: source)
+		named: (code dynamicInstVarAt: #'co_name') asString
+		line: (code dynamicInstVarAt: #'co_firstlineno') ]
+		on: AbstractException
+		do: [ :ex | ex return: nil ]
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___depCollectorStack___ [
 	"Session-local stack of { moduleName . namesImported } for the module
@@ -2962,10 +3212,21 @@ importlib class >> ___directCallsEnabled___ [
 	session and cached in session-state slot 25 (see below for why not
 	SessionTemps).
 
-	OFF by default: true only when the env var is set to a non-empty value other
-	than ``0'' / ``false'' / ``no''.  ___directCallsForce___: seeds it for tests;
+	ON BY DEFAULT since #1408, read with GRAIL_IR_CODEGEN's rule
+	(___irCodegenFlagFor___:): unset or empty is on, and only ``0'' / ``false''
+	/ ``no'' / ``off'', in any case, turn it off.  So a flag-off arm has to say
+	``GRAIL_DIRECT_CALLS=0'', and ``=1'' is a no-op that still reads as the
+	flag-on arm.  ___directCallsForce___: seeds it for tests;
 	___directCallsInvalidate___ resets the cache.  Every runtime branch this flag
-	adds is gated on it too, so flag-off behaviour is that of a build without it."
+	adds is gated on it too, so flag-off behaviour is that of a build without it.
+
+	That gate is why the flag must have the SAME value at install and at run
+	time.  install.sh compiles the deployed stdlib with the install's value, so
+	turning the flag off in a session over a flag-on install runs direct sends
+	with no recovery behind them: ``a.h(x)'' on a stored callable raises
+	AttributeError.  The other mix, flag-off code run with the flag on, is what
+	every test that forces the flag on ran, over a flag-off install, before
+	the default changed."
 
 	"ONE PRIMITIVE READ on the cached path -- ``System __sessionStateAt: 25'' (a
 	per-session slot, 16 ns measured; SessionTemps current at:otherwise: was 82)
@@ -2973,13 +3234,10 @@ importlib class >> ___directCallsEnabled___ [
 	recover, and the class-attr / property setters ask it on every store.  Slot
 	25 is otherwise unused by Grail (only 19 is, for the IR trace); nil means
 	not yet read."
-	| raw on |
+	| on |
 	on := System __sessionStateAt: 25.
 	on == nil ifFalse: [^ on].
-	raw := System gemEnvironmentVariable: 'GRAIL_DIRECT_CALLS'.
-	on := raw notNil
-		and: [raw isEmpty not
-		and: [(#('0' 'false' 'FALSE' 'no' 'NO' 'off' 'OFF') includes: raw) not]].
+	on := self ___irCodegenFlagFor___: (System gemEnvironmentVariable: 'GRAIL_DIRECT_CALLS').
 	System __sessionStateAt: 25 put: on.
 	^ on
 
@@ -3024,6 +3282,26 @@ importlib class >> ___discardBodyRecordsOf___: aModuleName [
 	entry := pend at: aModuleName asString otherwise: nil.
 	entry isNil ifFalse: [entry at: 3 put: true]
 
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___dropMergedMethods___: aClass [
+	"Remove what ___mergeSecondaryBases___: and ___applyMroOverrideDispatch___:
+	copied onto aClass, so it can be made again for bases that have changed: the
+	methods, from both sides -- both file their copies under
+	``Grail-MI-Inherited'', which nothing else uses -- and the attribute VALUES
+	the merge copied into the class's holder, which it marks as copies
+	(GrailClassAttrHolder >> ___noteInherited___:).  A value the class stored
+	for itself is not marked, and stays."
+
+	| holder |
+	{ aClass. aClass class } do: [:side |
+		(side methodDictForEnv: 1) ifNotNil: [:md |
+			(md keys select: [:sel |
+				(side categoryOfSelector: sel environmentId: 1) = #'Grail-MI-Inherited'])
+					do: [:sel | side removeSelector: sel environmentId: 1]]].
+	holder := [aClass perform: #'___dynInstVars___' env: 1] on: Error do: [:e | nil].
+	(holder isKindOf: GrailClassAttrHolder) ifTrue: [holder ___removeInheritedCopies___]
 ]
 
 { #category : 'Grail-Canonical Classes' }
@@ -3451,6 +3729,7 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	self ___canonicalModuleHashes___ removeKey: modName ifAbsent: [].
 	"Per-module records, keyed by the module name."
 	self ___canonicalModuleDeps___ ifNotNil: [:deps | deps removeKey: modName ifAbsent: []].
+	self ___sourceRegistry___ ifNotNil: [:sources | sources forget: modName].
 	self ___forgetBodyDeletedDefsOf___: modName.
 	self ___canonicalMetaclasses___ removeKey: modName ifAbsent: [].
 	self ___canonicalClassStructure___ removeKey: modName ifAbsent: [].
@@ -3830,6 +4109,41 @@ importlib class >> ___grailCurrentAppName___ [
 
 ]
 
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___grailDeployedModules___ [
+	"What every namespace this user has holds, module by module, as Rowan recorded each load: one Array per module of { app name, or '' for the default namespace . module name . source path . fingerprint . source . dirty . ships with Grail . edits made in the database since (___changeRowsOf___:) }, by app then name. Modules loaded before the source registry existed are not in it until they are next built. gemdb.modules.deployed() wraps it (Repository >> modules_deployed)."
+
+	| rows add |
+	self ___sourceUnitsAvailable___
+		ifFalse: [ ^ NotImplementedError @env1:___signal___: 'this database''s Rowan predates the source registry, so it records no deployed modules; a GemStone whose Rowan has Rowan class >> sourceUnits does' ].
+	rows := OrderedCollection new.
+	add := [ :appName :ns |
+	(ns at: #'GrailSourceRegistry' otherwise: nil)
+		ifNotNil: [ :registry |
+			registry loadedModules
+				do: [ :loaded |
+					| module |
+					module := loaded module.
+					rows
+						add:
+							{appName.
+							(module name).
+							(module path).
+							(module fingerprint).
+							(module fullText).
+							(loaded isDirty).
+							(self ___grailSharedSource___: module path).
+							(self
+								___changeRowsOf___:
+									((loaded respondsTo: #'edits')
+										ifTrue: [ loaded edits ]
+										ifFalse: [ #() ]))} ] ] ].
+	add value: '' value: UserGlobals.
+	self ___grailAppNames___
+		do: [ :appName | (self ___grailAppNamed___: appName create: false) ifNotNil: [ :ns | add value: appName value: ns ] ].
+	^ rows asArray
+]
+
 { #category : 'Grail-Deploy Audit' }
 importlib class >> ___grailDescribeChain___: aChain [
 	"___grailPathOfChain___: with, when the chain ends INSIDE the last
@@ -4155,6 +4469,26 @@ importlib class >> ___grailMemberLabelFrom___: holder to: member [
 				^ '.' , (n copyFrom: 9 to: n size - 3)]].
 	^ nil
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___grailModuleChanges___: aName app: appNameOrNil [
+	"What importing module aName from its file now would change in the deployed module, definition by definition (___changeRowsOf___:), in the namespace of app appNameOrNil (nil or empty for the default one). Reads the file the module was built from; nil when the module is not deployed there. gemdb.modules.changes() wraps it."
+
+	| registry loaded path |
+	registry := self ___sourceRegistryOfApp___: appNameOrNil.
+	registry isNil ifTrue: [ ^ nil ].
+	loaded := registry loadedModuleNamed: aName asString ifAbsent: [ ^ nil ].
+	path := loaded module path.
+	^ self
+		___changeRowsOf___:
+			(registry
+				changesToLoad:
+					(GrailSourceModuleReader
+						moduleFrom: (self astForPath: path)
+						name: aName asString
+						path: path
+						fingerprint: ''))
 ]
 
 { #category : 'Grail-App Namespaces' }
@@ -5168,6 +5502,17 @@ importlib class >> ___hasBuiltinStorage___: b [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___hasMroHook___: aClass [
+	"Does aClass's metaclass define an mro() of its own, written in Python?"
+
+	| meta |
+	(aClass isKindOf: Behavior) ifFalse: [^ false].
+	meta := aClass @env1:___grailMetaclass___.
+	meta isNil ifTrue: [^ false].
+	^ aClass @env1:___grailMetaclassOverridesMro___: meta
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___importCodecsForLookup___ [
 	"Import the codecs module so a SHIPPED codec is reachable from
@@ -5325,6 +5670,35 @@ importlib class >> ___initializingModuleStack___ [
 		@env0:at: #'GrailInitializingModules'
 		ifAbsentPut: [OrderedCollection @env0:new]
 
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___initialMroOf___: aClass [
+	"type_ready's mro_internal, for a class whose metaclass defines mro(): run
+	the hook while the class's __mro__ still reads None, as CPython runs it
+	before tp_mro is set, and keep what it answers -- unless the hook assigned
+	the class's __bases__, whose own recomputation then stands (MroTest
+	test_incomplete_set_bases_on_self).
+
+	An answer that does not contain the class is refused, with the TypeError
+	CPython raises for it: not from the MRO check, which allows it, but from the
+	``super(type, type)'' its __init_subclass__ call makes next, which asks
+	issubclass(cls, cls) of that very MRO (MroTest
+	test_disappearing_custom_mro).  An answer that merely does not START with
+	the class -- test_altmro's reversed list -- stands, and dispatch follows it
+	(___applyMroOverrideDispatch___:)."
+
+	| pending mro pyName |
+	pending := self ___mroPendingSet___.
+	pending add: aClass.
+	[self ___mroInternal___: aClass]
+		ensure: [pending remove: aClass ifAbsent: [nil]].
+	mro := self ___storedMroOf___: aClass.
+	(mro isNil or: [mro includesIdentical: aClass]) ifFalse: [
+		pyName := (aClass @env1:___pyAttrLoad___: #'__name__') asString.
+		^ TypeError @env1:___signal___: 'super(type, obj): obj (type ' , pyName
+			, ') is not an instance or subtype of type (' , pyName , ').'].
+	self ___applyMroOverrideDispatch___: aClass
 ]
 
 { #category : 'Grail-Module Registry' }
@@ -6352,7 +6726,9 @@ importlib class >> ___irCodegenFlag___ [
 importlib class >> ___irCodegenFlagFor___: rawOrNil [
 	"Does this raw GRAIL_IR_CODEGEN value ask for the IR path?  Split out from
 	___irCodegenFlag___ so the answer can be TESTED for each spelling without
-	an SUnit case having to alter the OS environment of a running gem.
+	an SUnit case having to alter the OS environment of a running gem.  It is
+	also the rule for the other on-by-default flags, GRAIL_IR_MODULE_STATEMENTS
+	and GRAIL_DIRECT_CALLS.
 
 	Unset or empty is ON; only an explicit off-word disables.  ``asLowercase''
 	rather than a list of spellings: the list this replaced held ``false'' and
@@ -8350,6 +8726,20 @@ importlib class >> ___lastPathComponentOf___: aPath [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___layoutOf___: aClass suits: aBase [
+	"mro_check's solid-base test: may aBase stand in aClass's MRO?  Only when
+	aBase's instances are laid out as a prefix of aClass's -- for Grail, when
+	aBase stands on object, or on the builtin aClass stands on or one above it."
+
+	| mine theirs |
+	theirs := aBase @env1:___grailBuiltinStorage___.
+	theirs == Object ifTrue: [^ true].
+	mine := aClass @env1:___grailBuiltinStorage___.
+	mine == theirs ifTrue: [^ true].
+	^ (mine isKindOf: Behavior) and: [(theirs isKindOf: Behavior) and: [mine inheritsFrom: theirs]]
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___lazyBindIsStale___: aName [
 	"Whether the committed module aName, reached by the lazy first-touch bind
@@ -8777,6 +9167,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	"A re-run of unchanged source has the record it was committed with."
 	rerun ifTrue: [^ moduleInstance].
 	self ___recordDepsOf___: moduleName srcHash: srcHash names: imported changed: buildChanged.
+	"...and Rowan's record of the source it was built from (___recordSourceOf___:ast:path:hash:)."
+	self ___recordSourceOf___: moduleName ast: moduleAst path: pathString hash: srcHash.
 	"Phase-5 (doc par.10): record this cold import's instance in the
 	canonical-module registry, IN-TRANSACTION (import never commits).  It
 	persists -- with its whole globals graph, via reachability -- when the
@@ -9018,10 +9410,22 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 					with a ``__slots__ = ()'' ABC could not keep the
 					_exit_callbacks its own __init__ assigned.  CPython gives a
 					class without __slots__ a __dict__ whatever its bases say."
+					"Nor a CLASS-SIDE FORWARDER (Behavior >>
+					___grailInstallClassSideForwarders___): it is the instance-side
+					way in to the base's @classmethod, which the class-side pass
+					below copies itself.  Copied, it became an ordinary method of
+					aClass -- a Grail-MI-Inherited one, which reads as a def -- and
+					``S.__subclasshook__'' for ``class S(list, Mapping)'' answered
+					that instance method unbound, so ABCMeta's
+					``cls.__subclasshook__(C)'' raised ``type object 'S' has no
+					method''."
 					(shouldCopy and: [sel == #'___pySlotIndexFor___:'
 						or: [sel == #'___pySlotsStrict___'
-						or: [([walker categoryOfSelector: sel environmentId: 1] on: Error do: [:e | nil])
-							= #'Grail-Inferred Slots']]]) ifTrue: [shouldCopy := false].
+						or: [| srcCat |
+							srcCat := [walker categoryOfSelector: sel environmentId: 1]
+								on: Error do: [:e | nil].
+							srcCat = #'Grail-Inferred Slots'
+								or: [srcCat = #'Grail-Class Side Forwarders']]]]) ifTrue: [shouldCopy := false].
 					shouldCopy ifTrue: [
 						self ___copyMethod___: sel from: walker to: aClass
 							category: 'Grail-MI-Inherited'.
@@ -9261,6 +9665,14 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 	so Select -- and ``Select[...]'' went to typing, which refused it as not
 	generic (sqlmodel's _expression_select_cls, at import)."
 	(owner == Object class or: [owner == PythonInstance class]) ifTrue: [^ false].
+	"So is OBJECT's own instance side, which every class reaches last, through
+	Class and Behavior: a class is an object.  It is where object's
+	``__subclasshook__:'' lives, and counted as provided it kept
+	collections.abc's classmethod off ``class S(list, Mapping)'' -- whose
+	metaclass chain runs through the kernel's, not PythonInstance class --
+	so ``S.__subclasshook__'' read unbound and ABCMeta's call of it raised
+	``type object 'S' has no method''."
+	owner == Object ifTrue: [^ false].
 	owner isMeta ifFalse: [^ true].
 	(owner thisClass includesSelector: #'___pyDefinedClass___' environmentId: 1)
 		ifFalse: [^ true].
@@ -9658,6 +10070,102 @@ importlib class >> ___mroDefinerOf___: aSelector forClass: aClass precedes: aWal
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___mroForCall___: aClass [
+	"What ``aClass.mro()'' answers (Behavior >> mro).
+
+	In CPython that is a call of the METACLASS's mro(), and Grail cannot make it
+	one: the metaclass is recorded, not the class's class, so the send finds
+	Behavior's.  So it answers what that mro() last made __mro__ -- except while
+	the hook is running for aClass (___callMroOf___:hooked:), where the calls
+	that reach here are ``type.mro(cls)'' and ``super().mro()'': they want C3
+	over the bases aClass has now (___defaultMroOf___:), not the hook's previous
+	answer, which after a __bases__ assignment orders bases the class no longer
+	has, and which does not exist yet during the first call."
+
+	| running |
+	running := SessionTemps current at: #'GrailMroRunning' otherwise: nil.
+	(running notNil and: [running includes: aClass])
+		ifTrue: [^ self ___defaultMroOf___: aClass].
+	^ self ___visibleMroOf___: aClass
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___mroHierarchy___: aClass into: records visited: seen [
+	"CPython's mro_hierarchy: recompute aClass's MRO, then its subclasses', depth
+	first and each subclass in name order, adding a record of each to records so
+	a failure can put them back (___restoreMro___:).  A REENTRANT recomputation
+	of aClass -- its mro() assigned its bases again, and that assignment did
+	this whole walk itself -- ends this one, as mro_internal's zero does.
+
+	A class whose MRO is not STORED -- single inheritance, no metaclass mro() --
+	derives it from its base's on every read (___mroOf___:), so there is nothing
+	to recompute for it.  Its subclasses are still walked: one of them may be a
+	multiple-inheritance class, whose C3 merge can now fail
+	(test_mutable_bases_catch_mro_conflict).
+
+	seen stops a walk that meets a class twice, which a diamond does."
+
+	| record |
+	(seen includes: aClass) ifTrue: [^ self].
+	seen add: aClass.
+	(self ___mroIsStored___: aClass) ifTrue: [
+		record := self ___mroInternal___: aClass.
+		record isNil ifTrue: [^ self].
+		records add: record].
+	(self ___pythonSubclassesOf___: aClass) do: [:sub |
+		self ___mroHierarchy___: sub into: records visited: seen]
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___mroHookMethodFor___: aClass [
+	"The compiled mro() of aClass's metaclass -- defined there or inherited from
+	a metaclass above it -- or nil when there is none any more."
+
+	| meta owner |
+	meta := aClass @env1:___grailMetaclass___.
+	meta isNil ifTrue: [^ nil].
+	owner := meta whichClassIncludesSelector: #mro environmentId: 1.
+	owner isNil ifTrue: [^ nil].
+	^ owner compiledMethodAt: #mro environmentId: 1 otherwise: nil
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___mroInternal___: aClass [
+	"CPython's mro_internal: ask for aClass's linearization (___callMroOf___:hooked:)
+	and record it.  Answers { aClass. the new MRO. what it replaced } for a
+	rollback, or nil when the call RE-ENTERED and recorded an MRO of its own,
+	which then stands: the recorded MRO is compared by identity before and after,
+	as mro_internal compares tp_mro."
+
+	| snapshot old hooked new |
+	snapshot := self ___mroSnapshotOf___: aClass.
+	old := self ___storedMroOf___: aClass.
+	hooked := self ___hasMroHook___: aClass.
+	new := self ___callMroOf___: aClass hooked: hooked.
+	(self ___storedMroOf___: aClass) == old ifFalse: [^ nil].
+	self ___recordMro___: new for: aClass hooked: hooked.
+	^ { aClass. new. snapshot }
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___mroIsPending___: aClass [
+	"Is aClass's first mro() call running (___mroPendingSet___)?  One probe of
+	SessionTemps when no class is pending, which is almost always."
+
+	| pending |
+	pending := SessionTemps current at: #GrailMroPending otherwise: nil.
+	^ pending notNil and: [pending includes: aClass]
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___mroIsStored___: aClass [
+	"Does aClass have an MRO of its own to recompute -- a stored one, or a
+	metaclass mro() to ask?"
+
+	^ (self ___storedMroOf___: aClass) notNil or: [self ___hasMroHook___: aClass]
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___mroOf___: aClass [
 	"aClass's method resolution order as an Array.  Registered
@@ -9738,6 +10246,27 @@ importlib class >> ___mroOverrideRegistry___ [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___mroPendingSet___ [
+	"The classes whose FIRST mro() call is running: CPython's tp_mro is still
+	NULL then, so ``cls.__mro__'' reads None (MroTest
+	test_incomplete_set_bases_on_self) and the class cannot be subclassed yet
+	(test_incomplete_extend).  Session-local, like every registry here."
+
+	^ SessionTemps current at: #GrailMroPending ifAbsentPut: [IdentitySet new]
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___mroSnapshotOf___: aClass [
+	"What ___restoreMro___: needs to put aClass's stored MRO back: { its
+	metaclass mro()'s answer or nil. its record's MRO or nil }."
+
+	| entry |
+	entry := self ___miRegistry___ at: aClass otherwise: nil.
+	^ { self ___mroOverrideRegistry___ at: aClass otherwise: nil.
+		entry isNil ifTrue: [nil] ifFalse: [entry at: 2] }
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___namesARegisteredHandler___: anErrorsName [
 	"Whether anErrorsName is not one of the eight handlers str.encode and
@@ -9810,6 +10339,52 @@ importlib class >> ___noteCodecFailure___: ex for: aSelector named: aName [
 
 ]
 
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___noteEditOf___: aModule global: aSymbol value: aValue removed: isRemoval [
+	"A store into, or delete from, the globals of a deployed module that commits with the session (module >> dynamicInstVarAt:put:): the module in the database no longer matches the file it was built from, so tell Rowan which definition changed, and to what: a function defined by a doit of this session carries its def's text (___definitionTextOf___:), and anything else carries none.
+
+	Not an edit: a store while the module's body runs (that is the build, which Rowan records whole), Grail's own restores of persistent state, a dunder (__file__, __persistent__ and the rest are the module's machinery), a name the module lists in __persistent__ (changing those is their job), and a module Rowan has no record of. A name is told to Rowan again only when what it is told changes, so a global a program rebinds on every request costs a lookup, not a write."
+
+	| globalName registry modName loaded persistentNames existing text |
+	aModule ___bodyIsRunning___ ifTrue: [ ^ self ].
+	(SessionTemps current at: #'GrailPersistentGlobalStores' otherwise: nil) == true
+		ifTrue: [ ^ self ].
+	globalName := aSymbol asString.
+	((globalName beginsWith: '__') and: [ globalName endsWith: '__' ])
+		ifTrue: [ ^ self ].
+	registry := self ___sourceRegistry___.
+	registry isNil ifTrue: [ ^ self ].
+	modName := aModule at: #'__name__' otherwise: nil.
+	modName isNil ifTrue: [ ^ self ].
+	modName := modName asString.
+	loaded := registry loadedModuleNamed: modName ifAbsent: [ ^ self ].
+	persistentNames := aModule dynamicInstVarAt: #'__persistent__'.
+	((persistentNames isKindOf: Collection) and: [ persistentNames anySatisfy: [ :each | each asString = globalName ] ])
+		ifTrue: [ ^ self ].
+	"A Rowan that can only mark a whole module dirty"
+	(loaded respondsTo: #'markEdited:text:')
+		ifFalse: [
+			loaded isDirty ifFalse: [ registry markDirty: modName ].
+			^ self ].
+	existing := loaded edits detect: [ :change | change qualifiedName = globalName ] ifNone: [ nil ].
+	"Removing a rebinding of a def the file made shows that def again: the module is back to its file there"
+	(isRemoval and: [ aModule @env1:___hasMethodBackedGlobal___: aSymbol ])
+		ifTrue: [
+			(loaded module segmentNamed: globalName ifAbsent: [ nil ])
+				ifNotNil: [ :segment | registry markEdited: globalName in: modName text: segment fullText ].
+			^ self ].
+	isRemoval
+		ifTrue: [
+			(existing notNil and: [ existing isRemoval ]) ifTrue: [ ^ self ].
+			registry markRemoved: globalName in: modName ]
+		ifFalse: [
+			text := self ___definitionTextOf___: aValue.
+			(existing notNil
+				and: [ existing isRemoval not and: [ self ___text: existing newText sameAs: text ] ])
+				ifTrue: [ ^ self ].
+			registry markEdited: globalName in: modName text: text ]
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___noteImport___: absoluteName fromlist: fromlist [
 	"An import statement just produced absoluteName: note it, its parent
@@ -9833,6 +10408,71 @@ importlib class >> ___noteImport___: absoluteName fromlist: fromlist [
 			sub := absoluteName asString , '.' , each asString.
 			(self @env1:lookupModule: sub) notNil ifTrue: [names add: sub]]]
 
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___noteOffChainClasses___: aClass mro: anArray [
+	"Record, for this session, every class in anArray -- aClass's MRO -- that
+	aClass does not reach through its Smalltalk superclass chain: a secondary
+	base, or one of its ancestors that the primary base lacks.
+
+	Grail's per-class attribute walks follow that chain, so ``D.__mro__'' and
+	what those walks see agree everywhere except at these classes.  A value one
+	of them holds is the only one a chain walk can get wrong -- ``class D(B,
+	C)'', then ``C.__hash__ = f'': hash(d) must find C's before A's, and the
+	chain D, B, A never reaches C.  So the names such a class holds are
+	recorded too (___noteOffChainNamesOf___:), and ___classHolderAttrStore___:
+	records each name stored on one later; ___dynamicClassAttr___: walks the
+	MRO for those names alone, and only from a class whose superclass chain
+	has such a base.
+
+	Only ever added to: a class that stops being off-chain merely costs an MRO
+	walk the chain would have answered the same way."
+
+	| set |
+	anArray isNil ifTrue: [^ self].
+	anArray do: [:k |
+		((k isKindOf: Behavior)
+			and: [k ~~ aClass
+			and: [(aClass inheritsFrom: k) not]]) ifTrue: [
+				set isNil ifTrue: [
+					set := SessionTemps current at: #'GrailOffChainClasses'
+						ifAbsentPut: [IdentitySet new].
+					"...and aClass as a class with such a base, so the MRO walk is
+					taken only from a class whose chain has one (Object >>
+					___isOffChainName___:from:)."
+					(SessionTemps current at: #'GrailOffChainReachers'
+						ifAbsentPut: [IdentitySet new]) add: aClass].
+				(set includes: k) ifFalse: [
+					set add: k.
+					self ___noteOffChainNamesOf___: k]]]
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___noteOffChainNamesOf___: aClass [
+	"Record the names aClass, newly off some class's superclass chain, already
+	holds (see ___noteOffChainClasses___:mro:): a value stored on it BEFORE the
+	class that reaches it off-chain was defined is missed by a chain walk as
+	surely as one stored after.  Its holder's, and the session overlay's for a
+	canonical class.  Not a merge copy, which belongs to the class it came
+	from, and not one of Grail's own ``___'' names, which are per-class
+	plumbing rather than attributes anything inherits."
+
+	| holder names ov note |
+	note := [:sym |
+		(sym asString beginsWith: '___') ifFalse: [
+			names isNil ifTrue: [
+				names := SessionTemps current at: #'GrailOffChainStores'
+					ifAbsentPut: [IdentitySet new]].
+			names add: sym asSymbol]].
+	ov := SessionTemps current at: #'GrailClassAttrOverlay' otherwise: nil.
+	ov isNil ifFalse: [(ov at: aClass otherwise: nil) ifNotNil: [:inner | inner keysDo: note]].
+	(aClass class whichClassIncludesSelector: #'___dynInstVars___' environmentId: 1)
+		isNil ifTrue: [^ self].
+	holder := [aClass perform: #'___dynInstVars___' env: 1] on: Error do: [:e | nil].
+	(holder isKindOf: GrailClassAttrHolder) ifFalse: [^ self].
+	holder dynamicInstanceVariables do: [:sym |
+		(holder ___isInherited___: sym) ifFalse: [note value: sym]]
 ]
 
 { #category : 'Grail-Private' }
@@ -10177,6 +10817,25 @@ importlib class >> ___pythonNameOf___: aClass [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___pythonSubclassesOf___: aClass [
+	"aClass's direct subclasses, in name order, from the two registries a Python
+	class is found in -- under its primary root, and by its record for any other
+	base.  Not functools >> ___pyDirectSubclassesOf___:, which also scans the
+	symbol dictionaries for Smalltalk-written classes: that is slow, and no
+	class it finds there can be below a class whose __bases__ are assigned."
+
+	| out |
+	out := OrderedCollection new.
+	(self ___registeredSubclassesOf___: aClass) do: [:sub |
+		(out includesIdentical: sub) ifFalse: [out add: sub]].
+	self ___miRegistry___ keysAndValuesDo: [:sub :entry |
+		(((entry at: 1) includesIdentical: aClass) and: [(out includesIdentical: sub) not])
+			ifTrue: [out add: sub]].
+	^ (out asSortedCollection: [:a :b |
+		(self ___pythonNameOf___: a) asString <= (self ___pythonNameOf___: b) asString]) asArray
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___pythonThreadOf___: aProcess [
 	"The GsProcess that is aProcess's Python THREAD.  A generator (or
@@ -10494,6 +11153,42 @@ importlib class >> ___recordedGenerationOf___: aName [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___recordMro___: anArray for: aClass hooked: hooked [
+	"Store anArray as aClass's MRO: as its metaclass mro()'s answer when hooked,
+	in its bases record otherwise (dropping an answer from an mro() the
+	metaclass no longer has).  aClass's MRO is no longer pending."
+
+	| entry |
+	hooked
+		ifTrue: [self ___mroOverrideRegistry___ at: aClass put: anArray]
+		ifFalse: [
+			self ___mroOverrideRegistry___ removeKey: aClass ifAbsent: [nil].
+			entry := self ___miRegistry___ at: aClass otherwise: nil.
+			entry isNil
+				ifTrue: [self ___miRegistry___ at: aClass put: { self ___basesOf___: aClass. anArray }]
+				ifFalse: [entry at: 2 put: anArray]].
+	self ___noteOffChainClasses___: aClass mro: anArray.
+	(SessionTemps current at: #GrailMroPending otherwise: nil)
+		ifNotNil: [:pending | pending remove: aClass ifAbsent: [nil]]
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___recordSourceOf___: moduleName ast: aModuleAst path: pathString hash: srcHash [
+	"Rowan's record of this load (Rowan-SourceUnits): the module as its segments, in the source registry of the namespace it was built in. Called where a build that ran its body to completion is recorded, beside ___recordDepsOf___:srcHash:names:changed:, so a load that raised records nothing. Recorded in-transaction, like the rest of the import, and committed with it."
+
+	aModuleAst isNil ifTrue: [ ^ self ].
+	"A Rowan older than its source registry records nothing, rather than failing every import"
+	self ___sourceUnitsAvailable___ ifFalse: [ ^ self ].
+	self ___sourceRegistryForWrite___
+		recordLoad:
+			(GrailSourceModuleReader
+				moduleFrom: aModuleAst
+				name: moduleName
+				path: pathString
+				fingerprint: srcHash printString)
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___redeployPlanFor___: aModuleName [
 	"What install's redeploy (scripts/redeployModules.gs) does with the stale
@@ -10767,9 +11462,16 @@ importlib class >> ___refuseUnacceptableBases___: bases [
 	A wheel's type is asked in C, for Py_TPFLAGS_BASETYPE, and named by its
 	tp_name, as CPython's message does: ``type 'rpds.List' is not an
 	acceptable base type'' (#2315).  A PyO3 #[pyclass] lacks the flag unless
-	declared with `subclass`."
+	declared with `subclass`.
+
+	A class whose FIRST mro() call is still running has no MRO yet, and CPython
+	refuses to extend it: ``Cannot extend an incomplete type 'A''' (mro_implementation;
+	MroTest test_incomplete_extend).  See ___mroPendingSet___."
 
 	((bases isKindOf: Behavior) ifTrue: [{ bases }] ifFalse: [bases]) do: [:base |
+		((base isKindOf: Behavior) and: [self ___mroIsPending___: base]) ifTrue: [
+			^ TypeError @env1:___signal___: 'Cannot extend an incomplete type '''
+				, (base @env1:___pyAttrLoad___: #'__name__') asString , ''''].
 		(self ___isFinalType___: base) ifTrue: [
 			^ TypeError @env1:___signal___: (self ___notAnAcceptableBaseMessageFor:
 				(base @env1:___pyAttrLoad___: #'__name__'))].
@@ -10820,6 +11522,7 @@ importlib class >> ___registerBases___: aClass bases: basesArray resolved: resol
 	mro := self ___c3Linearize___: aClass bases: resolved.
 	self ___miRegistry___ at: aClass put: { Array withAll: resolved. mro }.
 	self ___registerMiExceptionBases___: aClass mro: mro.
+	self ___noteOffChainClasses___: aClass mro: mro.
 	^ mro
 
 ]
@@ -10990,6 +11693,20 @@ importlib class >> ___registerSubclass___: aClass of: aBase origin: aModuleNameO
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___rehomeSubclass___: aClass [
+	"Move aClass to the __subclasses__ of the bases it has now, as type_set_bases
+	does once an assignment has succeeded.  Its record in the
+	multiple-inheritance registry already names those bases, which is how each
+	one that is not its primary root finds it (functools >>
+	___pyDirectSubclassesOf___:); the subclass registry keeps it under that root
+	alone, as Class >> ___subclass___: registered it."
+
+	self ___subclassRegistry___ valuesDo: [:bucket |
+		bucket removeAllSuchThat: [:c | c == aClass]].
+	self ___registerSubclass___: aClass of: aClass superclass
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___releaseModuleInit___: aName [
 	| owners |
@@ -11157,6 +11874,25 @@ importlib class >> ___removeStaleModuleMethods___: previousMethods from: aModule
 						ifTrue: [b @env1:___removeSelector: sel environmentId: 1]]].
 	^ aModuleClass
 
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___reparent___: aClass to: aRoot [
+	"Make aRoot aClass's Smalltalk superclass, on the class and the metaclass, so
+	the VM's method lookup in every environment, and every walk of the
+	superclass chain -- isKindOf:, an ``except'' clause's handles: -- follow the
+	new base.
+
+	The kernel has no message that changes a superclass (``instVarAt:put:'' on a
+	class's own slots is refused), so the slot is written directly.  That is
+	sound only between classes of the same shape, which ___rootForBases___:of:
+	has established; the method lookup caches, which remember the old answers,
+	are cleared once the whole assignment is done (___assignBases___:to:)."
+
+	| slot |
+	slot := Behavior allInstVarNames indexOf: #superClass.
+	aClass _unsafeAt: slot put: aRoot.
+	aClass class _unsafeAt: slot put: aRoot class
 ]
 
 { #category : 'Grail-Canonical Classes' }
@@ -11502,7 +12238,10 @@ importlib class >> ___restoreCanonicalClassStructure___: aModuleName [
 					self ___miRegistry___ at: cls put: rec.
 					"And the exception-handler filter the class body would have
 					populated had it run -- see ___registerMiExceptionBases___:mro:."
-					self ___registerMiExceptionBases___: cls mro: (rec at: 2)]]].
+					self ___registerMiExceptionBases___: cls mro: (rec at: 2).
+					"...and which of its bases a superclass-chain walk misses
+					(___noteOffChainClasses___:mro:)."
+					self ___noteOffChainClasses___: cls mro: (rec at: 2)]]].
 	^ self
 
 ]
@@ -11626,6 +12365,26 @@ importlib class >> ___restoreCompileFilename___: aFilenameOrNil [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___restoreMro___: aRecord [
+	"Undo one ___mroInternal___: -- unless the class has been given a newer MRO
+	since, which then stands (``Do not rollback if cls has a newer version of
+	MRO'', type_set_bases)."
+
+	| cls snapshot entry |
+	cls := aRecord at: 1.
+	(self ___storedMroOf___: cls) == (aRecord at: 2) ifFalse: [^ self].
+	snapshot := aRecord at: 3.
+	(snapshot at: 1) isNil
+		ifTrue: [self ___mroOverrideRegistry___ removeKey: cls ifAbsent: [nil]]
+		ifFalse: [self ___mroOverrideRegistry___ at: cls put: (snapshot at: 1)].
+	entry := self ___miRegistry___ at: cls otherwise: nil.
+	entry isNil ifTrue: [^ self].
+	(snapshot at: 2) isNil
+		ifTrue: [self ___miRegistry___ removeKey: cls ifAbsent: [nil]]
+		ifFalse: [entry at: 2 put: (snapshot at: 2)]
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___restoreParentBinding___: aBinding of: aModule [
 	"Undo, after aModule's body FAILED, the binding that registering it made on
@@ -11655,6 +12414,56 @@ importlib class >> ___restoreParentBinding___: aBinding of: aModule [
 				ifNil: [parent removeDynamicInstVar: sym]
 				ifNotNil: [:previous | parent dynamicInstVarAt: sym put: previous]]]
 
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___restructureForBases___: aClass [
+	"Rebuild aClass's dispatch for the bases now recorded for it: re-rooted at
+	their solid base, what an earlier merge copied in taken out, the secondary
+	bases' merged in again, and a metaclass mro()'s order applied over that --
+	what a class statement with these bases would have built.
+
+	Re-rooting changes which classes aClass reaches through its superclass
+	chain, so they are noted again (___noteOffChainClasses___:mro:): the MRO
+	was recorded while the old chain still stood."
+
+	| bases root |
+	bases := self ___basesOf___: aClass.
+	root := self ___rootForBases___: bases of: aClass.
+	aClass superclass == root ifFalse: [self ___reparent___: aClass to: root].
+	self ___dropMergedMethods___: aClass.
+	bases size > 1 ifTrue: [self ___mergeSecondaryBases___: aClass bases: bases].
+	self ___applyMroOverrideDispatch___: aClass.
+	self ___noteOffChainClasses___: aClass mro: (self ___mroOf___: aClass)
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___rootForBases___: bases of: aClass [
+	"The Smalltalk superclass a class statement with these bases roots its class
+	at -- the solid base, with the substitutions Class >> ___subclass___: makes
+	-- refused when it lays its instances out differently from the superclass
+	aClass has now.
+
+	The caller has already refused bases whose BUILTIN storage differs
+	(Object >> ___refuseBasesLaidOutOtherwise___:, compatible_for_assignment's
+	message).  This is the backstop ___reparent___:to: depends on: the slot it
+	writes is only sound between classes whose instances, and whose class
+	objects, have the same shape."
+
+	| root old |
+	root := self ___subclassRootOf___: (self ___selectStorageBase___: bases).
+	root == Object ifTrue: [root := PythonInstance].
+	old := aClass superclass.
+	root == old ifTrue: [^ root].
+	((root instSize = old instSize
+		and: [root class instSize = old class instSize])
+		and: [root isBytes = old isBytes and: [root isIndexable = old isIndexable]])
+			ifFalse: [
+				^ TypeError @env1:___signal___: '__bases__ assignment: '''
+					, (root @env1:___grailPyNameForError___) asString
+					, ''' object layout differs from '''
+					, (old @env1:___grailPyNameForError___) asString , ''''].
+	^ root
 ]
 
 { #category : 'Grail-Module Loading' }
@@ -12003,6 +12812,38 @@ importlib class >> ___sourceIsAsBuiltOf___: aName [
 
 ]
 
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___sourceRegistry___ [
+	"The current namespace's Rowan source registry (RwSourceRegistry), or nil before anything was recorded in it. Read-only, as ___canonicalModuleDeps___ is: a read never creates it."
+
+	^ self ___grailNamespace___ at: #'GrailSourceRegistry' otherwise: nil
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___sourceRegistryForWrite___ [
+	"Reduced-conflict, like the namespace's other module registries: two sessions recording different modules both commit."
+
+	| reg |
+	reg := self ___sourceRegistry___.
+	reg isNil
+		ifTrue: [
+			reg := Rowan sourceUnits registryOn: RcKeyValueDictionary new.
+			self ___grailNamespace___ at: #'GrailSourceRegistry' put: reg ].
+	^ reg
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___sourceRegistryOfApp___: appNameOrNil [
+	"The source registry of app appNameOrNil's namespace -- the default namespace for nil or an empty name -- or nil when there is none"
+
+	| ns |
+	ns := (appNameOrNil isNil or: [ appNameOrNil asString isEmpty ])
+		ifTrue: [ UserGlobals ]
+		ifFalse: [ self ___grailAppNamed___: appNameOrNil asString create: false ].
+	ns isNil ifTrue: [ ^ nil ].
+	^ ns at: #'GrailSourceRegistry' otherwise: nil
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___sourceStringForPath___: pathString [
 	"The decoded source text of a .py file -- the read half of astForPath:,
@@ -12028,6 +12869,13 @@ importlib class >> ___sourceStringForPath___: pathString [
 	^ self ___compilingFile___: pathString do: [
 		builtinsModule ___decodedSource___: contents asByteArray]
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___sourceUnitsAvailable___ [
+	"Does this database's Rowan have the source registry (Rowan class >> sourceUnits, Rowan masterV4 8bc7230dc and later)?"
+
+	^ Rowan respondsTo: #'sourceUnits'
 ]
 
 { #category : 'Grail-Module Registry' }
@@ -12220,6 +13068,19 @@ importlib class >> ___starExportNamesFor___: aModuleAst [
 
 ]
 
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___storedMroOf___: aClass [
+	"The linearization STORED for aClass -- its metaclass mro()'s answer, else
+	its multiple-inheritance or reassigned-bases record's -- or nil when it has
+	none and ___mroOf___: derives one from the superclass chain.  Compared by
+	identity to detect reentrance (___mroInternal___:)."
+
+	| entry |
+	(self ___mroOverrideRegistry___ at: aClass otherwise: nil) ifNotNil: [:mro | ^ mro].
+	entry := self ___miRegistry___ at: aClass otherwise: nil.
+	^ entry isNil ifTrue: [nil] ifFalse: [entry at: 2]
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___subclassOriginRegistry___ [
 	"Module name -> the {base. subclass} pairs registered while THAT module's
@@ -12382,6 +13243,15 @@ importlib class >> ___syncPersistentState___: aModule [
 				current == nil ifFalse: [inner at: nameStr put: current]]].
 	^ aModule
 
+]
+
+{ #category : 'Grail-Source Registry' }
+importlib class >> ___text: aString sameAs: anotherString [
+	"Compared as Unicode, so a String and a Unicode string of the same characters are the same text in either comparison mode; nil is the same only as nil"
+
+	(aString isNil or: [ anotherString isNil ])
+		ifTrue: [ ^ aString == anotherString ].
+	^ aString asUnicodeString = anotherString asUnicodeString
 ]
 
 { #category : 'Grail-Class Compilation' }
@@ -12629,10 +13499,10 @@ importlib class >> ___vanishedAllowed___: aModuleName [
 ]
 
 { #category : 'Grail-Module Loading' }
-importlib class >> ___visibleMroOf___: aClass [
-	"aClass's MRO as PYTHON reports it -- what ``cls.__mro__'' and ``cls.mro()''
-	answer.  ___mroOf___: minus the kernel classes a built-in type happens to be
-	implemented on.
+importlib class >> ___visibleMro___: anArray of: aClass [
+	"anArray, aClass's MRO, as PYTHON reports it -- what ``cls.__mro__'' and
+	``cls.mro()'' answer: ___mroOf___:'s answer, or type.mro's, minus the kernel
+	classes a built-in type happens to be implemented on.
 
 	The gap ___withoutImplementationRoots___:for: left open.  A built-in is a
 	Smalltalk class with a Smalltalk ancestry, and every link of it was reported:
@@ -12668,7 +13538,7 @@ importlib class >> ___visibleMroOf___: aClass [
 	isinstance, metaclass resolution and the enum mix-in scans read it too."
 
 	| mro out skip |
-	mro := self ___mroOf___: aClass.
+	mro := anArray.
 	mro := mro reject: [:k | self ___isHiddenBase___: k of: aClass].
 	"A class that STANDS IN for a builtin is reported AS that builtin.  A user
 	``class Y(int)'' is built on AbstractPyInt, a sibling of Integer (which is
@@ -12694,7 +13564,14 @@ importlib class >> ___visibleMroOf___: aClass [
 					(exMro includesIdentical: c) ifFalse: [skip add: c].
 					c := c superclass]]].
 	^ self ___withPythonOnlyBases___: out
+]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___visibleMroOf___: aClass [
+	"aClass's MRO as PYTHON reports it -- what ``cls.__mro__'' and ``cls.mro()''
+	answer.  See ___visibleMro___:of:."
+
+	^ self ___visibleMro___: (self ___mroOf___: aClass) of: aClass
 ]
 
 { #category : 'Grail-Module Loading' }

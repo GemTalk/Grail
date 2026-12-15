@@ -39,8 +39,13 @@ def _reconstructor(cls, base, state):
 
 
 def _is_python_defined(cls):
-    # ClassDefAst stamps every class it builds; see pickle._is_python_subclass.
-    return hasattr(cls, '___pyDefinedClass___')
+    # ClassDefAst stamps every class it builds, and a three-argument type()
+    # call stamps its own -- to CPython both are heap types.  Without the
+    # second, the MRO walk below stopped AT a class make_dataclass or
+    # dataclass(slots=True) built, and refused it as "cannot pickle".  See
+    # pickle._is_python_subclass.
+    return (hasattr(cls, '___pyDefinedClass___')
+            or hasattr(cls, '___pyTypeBuiltClass___'))
 
 
 _PUBLIC_BUILTINS = (int, float, complex, str, bytes, bytearray, tuple,

@@ -210,6 +210,41 @@ BaseException class >> ___isInFlight___: excValue [
 ]
 
 { #category : 'Grail-Argument Binding' }
+BaseException class >> ___liveQualifiedName___: qname [
+	"The name a missing-argument error gives the function being called.  CPython
+	names func.__qualname__ as it is NOW, and dataclasses depends on that: it
+	builds __init__ as a nested def of ``__create_fn__'' and then assigns
+	``__init__.__qualname__ = 'A.__init__''', so ``A()'' reads ``A.__init__()
+	missing 2 required positional arguments'' (test_dataclasses
+	test_dataclasses_qualnames).  The def bakes qname in at compile time, the
+	name ``__create_fn__.<locals>.__init__''.
+
+	The function is the first frame above this class's own helpers.  When it is a
+	nested def, the frame's receiver is the ExecBlock itself -- the function
+	object -- and an assigned __qualname__ is stamped on it.  A method or a
+	module-level def has no such frame (its receiver is the instance or the
+	module), so it keeps qname.
+
+	Error path only: the walk costs nothing on a call that binds."
+
+	| level fc meth rcvr stamped |
+	level := 2.
+	[(fc := GsProcess @env0:_frameContentsAt: level) ~~ nil
+		and: [level @env0:< 10]] whileTrue: [
+			meth := fc @env0:at: 1.
+			(meth ~~ nil and: [(meth @env0:inClass) == (BaseException @env0:class)]) ifFalse: [
+				rcvr := fc @env0:at: 10.
+				((rcvr @env0:isKindOf: ExecBlock) and: [rcvr @env0:method == meth]) ifFalse: [^ qname].
+				stamped := (ExecBlock @env0:___pyAttrsClass___) @env0:slotAt: rcvr attr: '__qualname__'.
+				^ (stamped @env0:isKindOf: CharacterCollection)
+					ifTrue: [stamped]
+					ifFalse: [qname]].
+			level := level @env0:+ 1].
+	^ qname
+
+]
+
+{ #category : 'Grail-Argument Binding' }
 BaseException class >> ___missingArgumentsText___: names kind: kind qualifiedName: qname [
 	"CPython's format_missing() text, for the argument names in ``names''.
 
@@ -595,7 +630,8 @@ BaseException class >> ___signalMissingArguments___: names kind: kind qualifiedN
 	of them still reports CPython's wording rather than a second, older one."
 
 	^ TypeError ___signal___:
-		(self ___missingArgumentsText___: names kind: kind qualifiedName: qname)
+		(self ___missingArgumentsText___: names kind: kind
+			qualifiedName: (self ___liveQualifiedName___: qname))
 
 ]
 

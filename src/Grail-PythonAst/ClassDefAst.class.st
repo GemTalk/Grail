@@ -78,6 +78,22 @@ ClassDefAst >> ___allFunctionDefs___ [
 
 ]
 
+{ #category : 'Grail-Annotations' }
+ClassDefAst >> ___annotateQualname___ [
+	"``<class qualname>.__annotate__'' -- ``C.__annotate__'',
+	``f.<locals>.C.__annotate__'' -- as CPython names a class's generated
+	annotate function.  The class's qualname by ___emitQualnameStoreOn___:'s
+	rule: the lexical path, except where the enclosing function declares the
+	name global."
+
+	| prefix |
+	prefix := (CallAst ___isGlobalDeclaredScope___: self)
+		ifTrue: [nil]
+		ifFalse: [CallAst ___qualnamePrefixBefore___: self].
+	^ (prefix isNil ifTrue: [name asString] ifFalse: [prefix , '.' , name asString]) , '.__annotate__'
+
+]
+
 { #category : 'Grail-code generation' }
 ClassDefAst >> ___annotateScopeBoundNames___ [
 	"The class-body names the annotate block may read from the class: every
@@ -7344,6 +7360,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	| methodDefs classMethodDefs staticMethodDefs selfParam
 	  funcNames varargsFuncNames
 	  methodSources fixedArityForwarderSources classMethodSources staticMethodSources
+	  classFixedArityForwarderSources
 	  lastByKey classLastByKey
 	  initMethod initSelector classAttrs allClassInstVars staticFuncNames savedStaticFuncNames savedIsModuleScope savedDynamicLocals decoratorScope propertyFuncNames savedPropertyFuncNames
 	  savedClass savedFuncNames savedVarargsFuncNames
@@ -7355,7 +7372,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCapturedNames savedCapturedWriteNames
 	  siblings savedConditionalNames decoratedFuncNames savedDecoratedFuncNames
 	  metaclassKw savedAliasTargets savedNeedsClassCell savedNeedsClassDict savedCellMethodNames
-	  savedCellRebindable moduleCellKey savedModuleCellKey
+	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
 	  clsVar superclass entryDepth callerDecorates bindsModuleHere bindsCellHere callerGuards |
@@ -7608,6 +7625,18 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		ifTrue: [self ___moduleClassCellKey___]
 		ifFalse: [nil].
 	CallAst moduleClassCellKey: moduleCellKey.
+	"A METHOD-LOCAL class -- in a function, in another class's body, or in
+	exec'd source -- stores a ``__class__'' cell keyed by its statement too,
+	which ``__class__'' and zero-argument super() in its methods read instead of
+	the name-binding cell (CallAst class >> localClassCellKey says why).  The
+	condition is the one the readers' method-local branch tests
+	(CallAst class >> ___printClassObjectOn___:cellSelector:)."
+	savedLocalCellKey := CallAst localClassCellKey.
+	localCellKey := (CallAst classDefIsModuleScope == false
+			or: [CallAst moduleClassBeingCompiled isNil])
+		ifTrue: [self ___moduleClassCellKey___]
+		ifFalse: [nil].
+	CallAst localClassCellKey: localCellKey.
 
 	"classBeingCompiled is only used as a non-nil marker here; the
 	actual class doesn't exist until the emitted code runs."
@@ -7688,6 +7717,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	IR build compiles under any other selector is then never installed."
 	methodSources := OrderedCollection new.
 	fixedArityForwarderSources := OrderedCollection new.
+	classFixedArityForwarderSources := OrderedCollection new.
 	classMethodSources := OrderedCollection new.
 	staticMethodSources := OrderedCollection new.
 	"This class's frame on the LEXICAL SCOPE STACK, for exactly the window in
@@ -7901,6 +7931,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						and: [def name asString ~= '__init_subclass__']]) ifTrue: [
 						classMethodSources add: { (CallAst varargsSelectorForName: def ___mangledName___) asString.
 							def generateInstanceVarargsForwarderSource. nil }].
+					"And the fixed-arity entry points an instance method gets (the
+					MIRROR above, §9.35/§9.36), on the class side: a classmethod
+					written ``def fromkeys(cls, it, value=None)'' compiles only to
+					``_fromkeys:kw:'', so a fixed-arity send to the CLASS --
+					``cls.fromkeys(x)'', which a direct call compiles to
+					``fromkeys:'' -- found the BASE's ``fromkeys:'' and the
+					override never ran (builtin_default_skips_the_override:
+					dict.fromkeys, str.maketrans, int.from_bytes, datetime.now).
+					Gated at runtime, as the instance ones are, on the METACLASS's
+					superclass answering the selector."
+					def needsFixedArityForwarders ifTrue: [
+						def fixedArityForwarderArities do: [:n |
+							classFixedArityForwarderSources
+								add: (def fixedAritySelectorFor: n)
+									-> (def generateInstanceFixedArityForwarderSource: n)]].
 					"IR seam for @classmethods (cut 61), as for instance methods
 					above: judged and registered HERE, with selfParameterName
 					switched to the def's own receiver, so the snapshot the
@@ -7942,6 +7987,16 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					def generateModuleMethodSourceOn: s.
 					s writeMapAsComment.
 					staticMethodSources add: { def ___moduleMethodSourceSelector___. s contents. def }.
+					"The class-side fixed-arity entry points a @classmethod gets
+					(above), counted over EVERY parameter: a static strips none.
+					``@staticmethod def maketrans(x, y=None, z=None)'' in a str
+					subclass compiled only ``_maketrans:kw:'', and ``cls.maketrans(a,
+					b)'' found str's own ``maketrans:_:''."
+					def compilesAsVarargs ifTrue: [
+						(def fixedArityForwarderAritiesStrippingFirst: false) do: [:n |
+							classFixedArityForwarderSources
+								add: (def fixedAritySelectorFor: n)
+									-> (def generateInstanceFixedArityForwarderSource: n)]].
 					"IR seam for @staticmethods (cut 67): the module-form build onto
 					the metaclass, judged and registered here with selfParameterName
 					nil as the text has it; keyed ``class>>'' + selector like the
@@ -7971,6 +8026,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst classStaticFunctionNames: savedStaticFuncNames.
 		CallAst classDefIsModuleScope: savedIsModuleScope.
 		CallAst moduleClassCellKey: savedModuleCellKey.
+		CallAst localClassCellKey: savedLocalCellKey.
 		CallAst classVarargsFunctionNames: savedVarargsFuncNames.
 		CallAst classDecoratedFunctionNames: savedDecoratedFuncNames.
 		CallAst classPropertyNames: savedPropertyFuncNames.
@@ -8431,6 +8487,23 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	classMethodSources doWithIndex: [:src :i |
 		self ___emitClassBodySource___: src key: 'class>>' , (src at: 1) at: { 2. i }
 			last: classLastByKey classSide: true emitter: e].
+	"The @classmethods' and @staticmethods' fixed-arity forwarders, gated on the
+	METACLASS: its superclass is the base class's metaclass, so the question is
+	whether the base answers that selector on its class side."
+	classFixedArityForwarderSources do: [:assoc |
+		e openIfTrue: [e paren: [
+			e send: #'___grailSuperImplements___:' env: nil
+				to: [e paren: [e send: #'class' env: 0 to: clsVar]]
+				with: {[e symbol: assoc key]}]].
+		self
+			emitCompileMethodOn: self ___stVarName___
+			source: assoc value
+			category: 'Grail-Fixed Arity Forwarders'
+			env: 1
+			classSide: true
+			emitter: e.
+		e closeIfTrue.
+	].
 	"Compile each @staticmethod onto the metaclass.  Body has no
 	implicit ``self`` — generateModuleMethodSourceOn: (module form, no
 	first-param strip) is what was used to build the source."
@@ -8506,9 +8579,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		___grailClassAttrSetterDiverts___) and then does what Python does: load
 		the attribute and call it with the argument.  Flag off: one class-side
 		flag read, then the store, as before."
-		setterSrc := attrName , ': ___1' , lf
-			, '	(___object___ @env0:___grailClassAttrSetterDiverts___) ifTrue: [^ (self @env1:___pyAttrLoad___: #'''
-			, attrName , ''') @env1:value: { ___1 } value: nil].' , lf.
+		setterSrc := attrName , ': ___1' , lf.
 		"A PROTOCOL DUNDER's setter selector is also the PROTOCOL's own send:
 		``__eq__ = object.__eq__'' compiles ``C class >> __eq__:'', and ``C == x''
 		is exactly the send ``C __eq__: x''.  So comparing the CLASS stored x into
@@ -8517,12 +8588,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		Generic'') while every ABC check against Mapping went wrong.  Every real
 		store arrives MARKED (object class >> ___grailPerformClassAttrSetter___:
 		on:with:), so an unmarked send is the protocol acting on the class object,
-		and it gets what the class would answer without this pair."
+		and it gets what the class would answer without this pair.
+
+		This test comes BEFORE the GRAIL_DIRECT_CALLS divert below, and must:
+		an unmarked protocol-dunder send is never a Python CALL, because
+		CallAst keeps an explicit dunder call (``C.__eq__(x)'') on load-then-call
+		(___directCallSelector___, exclusion 8).  With the divert first, ``C ==
+		int'' was read as ``C.__eq__(int)'' and called object.__eq__ unbound,
+		raising its arity TypeError (fastapi_walls' class_eq_assigned)."
 		(self ___isProtocolDunderAttr___: attrName) ifTrue: [
 			setterSrc := setterSrc
 				, '	(___object___ @env0:___grailClassAttrStoring___) ifFalse: [^ super '
 				, attrName , ': ___1].' , lf].
 		setterSrc := setterSrc
+			, '	(___object___ @env0:___grailClassAttrSetterDiverts___) ifTrue: [^ (self @env1:___pyAttrLoad___: #'''
+			, attrName , ''') @env1:value: { ___1 } value: nil].' , lf
 			, '	self ___classHolderAttrStore___: #''' , attrName , ''' put: ___1.'.
 		self
 			emitCompileMethodOn: self ___stVarName___
@@ -8881,6 +8961,19 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		e statement: [
 			e send: #'___grailStoreClassCell___:' env: 1 to: clsVar
 				with: {[e symbol: moduleCellKey]}]].
+	"...and a METHOD-LOCAL class's, under its own statement key (localCellKey),
+	when its methods read it.  Here a block over the class variable, as its
+	name-binding cell is, so a method run during the body, the metaclass or
+	__init_subclass__ reads the class being built -- and a metaclass that
+	answers something other than a class (test_super's
+	test___class___delayed) leaves a non-class here, which sends ``__class__''
+	on to the injected cell, as before.  Replaced by the class itself once the
+	metaclass has run (beside ___grailBindClassCell___ below), so the
+	decorators, which assign the same variable, never reach it."
+	(localCellKey notNil and: [CallAst classNeedsClassCell == true]) ifTrue: [
+		e statement: [
+			e send: #'___pyAttrStore___:put:' env: 1 to: clsVar
+				with: {[e symbol: localCellKey]. [e block: clsVar]}]].
 	"The record of which annotations ran starts empty with the body, as CPython's
 	__conditional_annotations__ cell does (Python/codegen.c:1566-1569)."
 	self ___keepsExecutionRecord___ ifTrue: [
@@ -9408,7 +9501,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 											to: [e var: 'PyCode']
 											with: {
 												[e string: '__annotate__'].
-												[e string: name asString , '.__annotate__'].
+												[e string: self ___annotateQualname___].
 												[e string: AbstractNode ___sourceFilename___].
 												[e integer: self beginLine].
 												[e integer: 1]. [e integer: 1]. [e integer: 0]}]]}]]}].
@@ -10180,10 +10273,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						with: {[e var: (self ___hdrTempForKeyword___: kw)]}]].
 			"CLASS KEYWORD ``metaclass='': record it, so a metaclass-defined
 			comparison can be found for ``A < B''.  See object >>
-			___grailSetMetaclass___ for why it is a record, not a construction."
+			___grailSetMetaclass___ for why it is a record, not a construction,
+			and ___grailSetKeywordMetaclass___: for why a base's more derived
+			metaclass is recorded in the keyword's place."
 			(kw name notNil and: [kw name asString = 'metaclass']) ifTrue: [
 				e statement: [
-					e send: #'___grailSetMetaclass___:' env: 1 to: clsVar
+					e send: #'___grailSetKeywordMetaclass___:' env: 1 to: clsVar
 						with: {[e var: (self ___hdrTempForKeyword___: kw)]}]]]].
 
 	"RUN THE METACLASS.  Last of the class-construction steps and the one that
@@ -10229,7 +10324,18 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		else."
 		e
 			ifTrue: [e paren: [e send: #isBehavior env: 0 to: clsVar]]
-			inline: [e send: #'___grailBindClassCell___' env: 1 to: clsVar]].
+			inline: [e send: #'___grailBindClassCell___' env: 1 to: clsVar].
+		"A METHOD-LOCAL class's statement cell (localCellKey) now holds the
+		class itself, the one the metaclass answered: the decorators below
+		assign the class variable the early block reads, and CPython's
+		``__class__'' is the undecorated class.  The class itself, not a block,
+		is also what Object class >> ___grailRepointClassCell___:to: looks for
+		when dataclasses re-points the cell at a slots class."
+		localCellKey isNil ifFalse: [
+			e
+				ifTrue: [e paren: [e send: #isBehavior env: 0 to: clsVar]]
+				inline: [e send: #'___pyAttrStore___:put:' env: 1 to: clsVar
+					with: {[e symbol: localCellKey]. clsVar}]]].
 	"``__classdict__'' read from a lambda / genexp in the body: the mapping it
 	answered is filled with the finished namespace, so a reference taken during
 	the body sees every binding once the class exists (CPython's is the

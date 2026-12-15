@@ -301,14 +301,17 @@ AbstractPyInt >> __lt__: other [
 
 { #category : 'Grail-Python Protocol' }
 AbstractPyInt >> __ne__: other [
-	"Punts where __eq__: punts -- see Int.gs's twin __ne__: for why
-	negating the singleton instead is an uncatchable error."
+	"int.__ne__: the values compared, as long_richcompare does
+	(Objects/longobject.c), never through the receiver's own __eq__, which
+	a subclass may have replaced.  Negating that one answered for CPython's
+	``class A(int): __eq__ = str.__eq__'' a TypeError where ``a != a'' is
+	False (test_descr test_wrong_class_slot_wrapper), and for a __eq__
+	answering a non-bool an uncatchable doesNotUnderstand #not.  Punts where
+	Integer's __ne__: punts."
 
-	| equal |
-
-	equal := self __eq__: other.
-	(equal @env0:== NotImplemented) ifTrue: [^ equal].
-	^ equal @env0:not
+	(other isKindOf: AbstractPyInt) ifTrue: [
+		^ self @env0:value __ne__: (other @env0:value)].
+	^ self @env0:value __ne__: other
 
 ]
 

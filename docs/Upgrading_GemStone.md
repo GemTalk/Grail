@@ -4,7 +4,8 @@ A database written by one GemStone 4.0 alpha does not run on the next one's
 engine: a 4.0.0.a8 gem refuses an a5 extent with *"The Gem and dbf versions are
 incompatible"*. Moving it takes GemStone's own upgrade, then Rowan's, then a
 Grail install with the new product. This is how to do it, as measured going from
-**4.0.0.a5 to 4.0.0.a8**, and what had to be worked around on the way.
+**4.0.0.a5 to 4.0.0.a8** and from **4.0.0.a8 to 4.0.0.a10**, and what had to be
+worked around on the way.
 [Releases_and_Rowan.md](Releases_and_Rowan.md) covers the other kind of upgrade:
 a newer Grail on the same engine.
 
@@ -123,6 +124,14 @@ on the same config, the a5-era key included. As `gemdb`, a5 → a8: `noop`
 copy of that 10,240 MB a5 extent upgraded in 59 s; a failed run on it (wrong
 `<from-version>`) restored it byte for byte.
 
+**a8 → a10**, measured on Darwin arm64, 2026-12-09, on main `f162b611b` with
+this branch's workarounds 9-11, as `gemdb` with `GRAIL_UPGRADE_GEMDB_STONE=1`:
+`noop` 287 / 0 and `synthetic` 296 / 0, no known gaps (12 minutes for both).
+`upgrade_engine.sh --in-place` on its own, on a copy of a stock-a8 GemDB Code
+database with Grail installed: about 80 seconds, exit 0, and a final audit with 0
+errors. GemDB Code's own engine-upgrade integration test passes a8 → a10 and
+a5 → a10 on a database shaped like its own (pre-grown to 10,240 MB).
+
 No known gaps are left: the namedtuple identity gap closed with #1833 (before
 it, the same runs read 232 and 231 passed, 0 failed, with 2 known gaps).
 `noop.classes_kept` passes for both users, so no Grail class is a new object
@@ -159,15 +168,17 @@ container has one product. It no longer needs a gemstone checkout.
 ## The workarounds, and the defects behind them
 
 Each workaround is marked `WORKAROUND` in `scripts/upgrade_engine.sh`. Items
-1 and 3-6 are GemStone or Rowan defects, to report to GemTalk; 2, 7 and 8 are by
-design. Each workaround should go when a release fixes its defect.
+1, 3-6 and 9-11 are GemStone or Rowan defects, to report to GemTalk; 2, 7 and 8
+are by design. Items 1-8 were found going from a5 to a8, 9-11 from a8 to a10. Each workaround should go when a release fixes its defect.
 
 1. **4.0 ships no upgradeImage.** GemTalk stopped shipping `bin/upgradeImage`
    and `upgrade/upgradeImage.topaz` in the alphas, deliberately (gemstone commit
    `f7cd54f4cf`, "Do not ship upgradeImage scripts in Alpha releases"). As a
    temporary measure (decided 2026-10-27), Grail carries a pinned copy of
    `image/upgradeImage.topaz` from tag `4.0.0.a8`, in
-   `scripts/upgrade/4.0.0.a8/` with a README naming the commit. Every file it
+   `scripts/upgrade/4.0.0.a8/` with a README naming the commit, and the same
+   from tag `4.0.0.a10` in `scripts/upgrade/4.0.0.a10/` (byte for byte the a8
+   copy: the file has not changed since 2026-09-09). Every file it
    inputs is in the a8 product, so nothing else is bundled. The script prefers
    the product's own copy, so the bundled one goes once GemTalk ships it again.
    It also exports `upgradeDir`, which the shipped wrapper would have set
@@ -225,6 +236,44 @@ design. Each workaround should go when a release fixes its defect.
    and for every other user disables only the `GsPackagePolicy`. The pre-load
    re-enables Grail's package and policy either way; the harness proves both
    (`GRAIL_UPGRADE_USER`, below).
+
+9. **The kernel fails to file in at a10: compile error 1031 in
+   `GsNMethod >> _mixedSendEnvs`.** Item 3's defect again. a10 added
+   `GsNMethod`'s `MixedSendEnvs_shift` class variable (gemstone `970aedc764`,
+   2026-12-01), which `bom.c` adds only to a fresh image, and `Filein1A`
+   compiles a method that names it. It is the only class variable a10 adds to
+   a8's kernel classes (every kernel class's class variables compared, fresh a8
+   against fresh a10). The script adds it, with 59, its value in a fresh a10
+   image, just before `Filein1A`, with the old image's
+   `_addInvariantClassVar:value:`.
+10. **Rowan's reload cannot adopt the classes of a new package that lives
+    outside `RowanKernel`.** `upgradeImageRowan.stone` files in the new Rowan's
+    classes first (`upgrade/bootstrap/RowanV3.gs`), so its reload finds each
+    class new since the old Rowan already there, unpackaged, and adopts it.
+    `RwPkgAdoptTool` takes the package's symbol dictionary from the loaded
+    project's package map, which is the old Rowan's until the load ends. a8's
+    has no `Rowan-SourceUnits`, so it answers the default, `RowanKernel`, and
+    the lookup of `RwLoadedSourceModule`, in `RowanTools`, fails with a
+    `LookupError`. (The new `Rowan-Dependencies` classes are in `RowanKernel`,
+    so the wrong answer happens to be right for them.) The package's own
+    registry, made by then, says where it lives. For the reload, the script
+    compiles a copy of the adopt method that asks the registry, and hands it
+    the method's LoadedMethod so the reload's recompile finds it. The reload
+    then compiles a10's source over it (the method changed since a8), and the
+    final audit would report it if it had not. Fixed in Rowan masterV4
+    `9f485fca5`, which no engine ships yet; the workaround skips itself once
+    the adopt method no longer asks the map.
+11. **That adoption takes extension methods into the wrong package.** It adopts
+    every method of the class into the class's package, including
+    `defaultAction` on three `Rowan-Dependencies` notifications, which
+    `Rowan-GemStone-Dependencies` defines as extensions. The reload installs
+    each in its own package, under a LoadedMethod of its own, and leaves the
+    adopted one pointing at the method it replaced; the final audit reports the
+    three as not identical. Adopting the class without its methods is no answer:
+    the reload's recompile then finds no LoadedMethod for the old methods. After
+    the reload, the script removes a LoadedMethod of a loaded class of Rowan's
+    only when the method now in the class belongs to a different LoadedMethod
+    (these three).
 
 Do not file in `upgrade/bootstrap/UpgradeRowanV3.gs` by hand after upgradeImage.
 It restores Rowan's kernel extensions but not Rowan's records, and the next

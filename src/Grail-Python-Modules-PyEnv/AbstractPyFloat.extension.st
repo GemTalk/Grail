@@ -252,14 +252,13 @@ AbstractPyFloat >> __lt__: other [
 
 { #category : 'Grail-Python Protocol' }
 AbstractPyFloat >> __ne__: other [
-	"Punts where __eq__: punts -- see Int.gs's twin __ne__: for why
-	negating the singleton instead is an uncatchable error."
+	"float.__ne__: the values compared, as float_richcompare does, never
+	through the receiver's own __eq__ (see AbstractPyInt >> __ne__:).
+	Punts where Float's __ne__: punts."
 
-	| equal |
-
-	equal := self __eq__: other.
-	(equal @env0:== NotImplemented) ifTrue: [^ equal].
-	^ equal @env0:not
+	(other isKindOf: AbstractPyFloat) ifTrue: [
+		^ self @env0:value __ne__: (other @env0:value)].
+	^ self @env0:value __ne__: other
 
 ]
 

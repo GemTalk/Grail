@@ -140,6 +140,7 @@ suite is ~6 minutes and grows as modules are added; a single module is ~26s and
 stays flat, so tiering keeps the common case cheap while still covering the
 changes that can actually reach across modules.
 
+* **`gemdb.modules` reads Rowan's source registry, which is newer than that floor.** Grail installs and runs on an older Rowan, but a build records nothing and `deployed()` raises `NotImplementedError` until Rowan has `Rowan sourceUnits` (masterV4 `e567b0139`, GemStone 4.0.0.a9). Per-definition `edits` need masterV4 `c11ed55ea` (4.0.0.a10); before that a module edited in the database is only marked dirty. `runSourceRegistryTest.gs` checks whichever the stone's Rowan has, and skips without a registry.
 * **Tier 1 — targeted module + `./scripts/run_tests.sh`.** The change is
   confined to one stdlib module or its Smalltalk peer (`enum`,
   `PyEnumTypes`, `operator.py`, …). Nothing outside that module can plausibly
@@ -409,6 +410,16 @@ DISABLES the IR path.** The text path is `GRAIL_IR_CODEGEN=0`; setting it to
 `1` is a no-op that still reads as "the IR arm". So a two-arm comparison has
 to spell the OFF arm explicitly, and one that forgets measures IR twice and
 reports two arms that agree.
+
+**`GRAIL_DIRECT_CALLS` is ON by default too (#1408), with the same rule**: unset
+or empty is on, and only `0`/`false`/`no`/`off` turn it off. Its flag-off arm is
+`GRAIL_DIRECT_CALLS=0`; `=1` is a no-op. **Unlike the IR flag, it has to be
+the same at install and at run time.** The deployed stdlib is compiled with
+the install's value, and the miss hooks that make a direct send correct are
+gated on the session's value. So `GRAIL_DIRECT_CALLS=0` at run time over a
+default install answers wrongly: `a.h(x)` on a stored callable raises
+AttributeError. A flag-off arm is `GRAIL_DIRECT_CALLS=0 ./install.sh`, then
+every run with it.
 
 On a tight budget the lock has to wrap the CPython suite too, not just
 `run_tests.sh`: it opens `GRAIL_CPYTHON_WORKERS` sessions of its own (four by

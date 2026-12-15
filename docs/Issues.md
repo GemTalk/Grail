@@ -442,8 +442,47 @@ object-model difference test_typing happened to exercise.
   hook asking `type(cls)` sees it.
 - A sole base whose `__mro_entries__` answers several classes keeps them all
   (`class T1(Tuple[T, KT])` has `Generic`).
-- `cls.__bases__ = (...)` is honoured when every current base is kept and more are
-  added (NamedTupleMeta's `(tuple, Generic)`).
+- `cls.__bases__ = (...)` is honoured for any bases of the class's layout: the class
+  is re-parented, every MRO below it recomputed with its metaclass's `mro()`, and a
+  failure anywhere undoes all of it. It used to take only NamedTupleMeta's shape
+  (every base kept, more added) and silently ignore the rest. `del cls.__bases__` is
+  refused.
+- A metaclass `mro()` runs after the metaclass `__new__`, as CPython's
+  `type.__new__` calls it; its answer is checked and orders method lookup.
+- A `__hash__`, `__init__` or `__getattribute__` assigned to a secondary base, before
+  or after the subclass exists, is found in MRO order; an assigned
+  `__getattribute__` takes over attribute reads as a class-body def does.
+- So does a class-body `__getattribute__ = descr` that is a descriptor rather than
+  a def.
+- `object.__setattr__(cls, ...)` on a class is refused unless the slot came from
+  `type` or a metaclass ("can't apply this __setattr__ to type object").
+  `object.__delattr__` is not: it and `type.__delattr__` are one handle in Grail.
+- `type.__dict__['__doc__']`, `['__name__']`, `['__qualname__']` and
+  `['__module__']` are getset descriptors that set and refuse as the class store
+  does. Deleting any of them, `__bases__` or `__type_params__` from a class raises
+  CPython's TypeError ("cannot delete '__qualname__' attribute of immutable
+  type"). Storing `__name__` or `__qualname__` on a built-in type is refused; it
+  was an uncatchable doesNotUnderstand.
+- `int`'s, `float`'s and `complex`'s `real`, `imag`, `numerator` and `denominator`
+  in the class `__dict__` are getset or member descriptors with CPython's
+  docstrings, and so are FileIO's `closed`, `closefd`, `mode` and `_blksize`. They
+  were method descriptors (a function for FileIO) with no docstring. An
+  instance still reads the value. `_blksize` refuses a store.
+- A built-in method assigned in a class body to a class it does not apply to
+  (`class A(int): __eq__ = str.__eq__`) raises CPython's TypeError when the
+  operator reaches it. It used to be ignored, so int's own `__eq__` ran.
+- A subclass of int, float or str gets `!=` from its base's values, never through
+  a replaced `__eq__`, as CPython's `__ne__` does. A `__eq__` answering a non-bool
+  made `!=` an uncatchable doesNotUnderstand #not.
+- A classmethod's or staticmethod's `__annotations__` and `__annotate__` are kept
+  in its `__dict__` when first read, so a store replaces them and a delete brings
+  the function's back.
+- `del obj.__dict__` empties an instance's dict; an exception's `__dict__` can be
+  replaced but not deleted; a module's is read-only.
+- A non-string key in an instance `__dict__` is compared against the name an
+  attribute read looks up, as CPython's dict probe compares it. The class gets a
+  read hook when one of its instances first holds such a key, so other classes
+  pay nothing.
 - An explicit `C.__init_subclass__()` runs C's own hook.
 - `class X(*bases)` works (the header takes the multi-base path).
 - A keyword-called `__new__` (`A(cls=1)`) forwards non-virtually; it ran object's

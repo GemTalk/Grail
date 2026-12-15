@@ -54,6 +54,25 @@ PythonInstance >> ___wrappedMeta___: aName [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+PythonInstance >> ___wrappedMetaKept___: aName [
+	"___wrappedMeta___:, kept in the receiver's own __dict__ as CPython's
+	classmethod and staticmethod keep their __annotations__ and __annotate__
+	(descriptor_get_wrapped_attribute, Objects/funcobject.c): the first read
+	stores what it found, so ``'__annotations__' in cm.__dict__'' is True
+	after it, a store replaces it and a delete brings the function's back
+	(test_descr test_classmethod_staticmethod_annotations).  Shared by both
+	wrappers."
+
+	| sym value |
+	sym := aName @env0:asSymbol.
+	value := self @env0:dynamicInstVarAt: sym.
+	value == nil ifFalse: [^ value].
+	value := self ___wrappedMeta___: aName.
+	self @env0:dynamicInstVarAt: sym put: value.
+	^ value
+]
+
 { #category : 'Grail-Reflection' }
 PythonInstance >> ___wrapperRepr___: aTypeName [
 	"``<staticmethod(<function f at 0x...>)>'' -- CPython's form, naming the

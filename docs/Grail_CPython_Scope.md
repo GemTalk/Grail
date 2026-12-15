@@ -27,16 +27,16 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 75 | 5 | 10 | 90 |
-| P2 | 30 | 0 | 4 | 34 |
-| P3 | 32 | 2 | 22 | 56 |
+| P1 | 78 | 10 | 2 | 90 |
+| P2 | 30 | 2 | 2 | 34 |
+| P3 | 34 | 0 | 22 | 56 |
 | P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **165** | **8** | **82** | **255** |
+| **In-scope** | **170** | **13** | **72** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
 so far: `test_asyncio` is ✅ because its five wired submodules pass, which is 250
-of the package's 2,701 tests. The tests table below shows how much of a row that
+of the package's 2,856 tests. The tests table below shows how much of a row that
 is.
 
 The out-of-scope tables carry **no** Status column at all, on purpose: those
@@ -54,8 +54,8 @@ python3 scripts/sync_scope_status.py --check    # exit 1 if it is stale
 
 ### Sizing the blank cells
 
-A blank Status is 145 of the 255 in-scope rows, so most of what this document
-describes is still unknown rather than measured. Wiring a module means vendoring its
+A blank Status is a module nobody has measured, and the tally at the top counts
+them tier by tier. Wiring a module means vendoring its
 test file into `src/python/stdlib/test/` first, which is why the measured set
 grows slowly — but whether the module a test *exercises* can be imported at all
 is one import away, and that is what says whether vendoring the test file is
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **173 are wired into the harness** (P1 80 · P2 30 · P3 34 · P4 29) and **165 of those score OK**.
+Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **170 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -103,24 +103,29 @@ arguable — see [Judgment calls](#judgment-calls).
 
 Modules are the unit this document plans in; **tests** are the unit progress is
 made in, and the two are not proportional — `test_augassign` is 7 tests and
-`test_asyncio` is 2701. The scoreboard can only count what Grail can *import*:
+`test_asyncio` is 2,856. The scoreboard can only count what Grail can *import*:
 a module that fails at import scores IMPORTERROR and reports `tests=0`, which is
 indistinguishable from a module with no tests in it. So the denominator has to
 come from somewhere else.
 
-`scripts/count_cpython_tests.py` supplies it. Against CPython 3.14.6, with the
-committed board of 2026-09-28:
+`scripts/count_cpython_tests.py` supplies it. Against CPython 3.14.10, with the
+committed board of 2026-11-20:
 
 | tier | modules | wired | tests | passing | remaining | done |
 |------|--------:|------:|------:|--------:|----------:|-----:|
-| P1 | 90 | 56 | 4,697 | 2,532 | 2,165 | 53.9% |
-| P2 | 34 | 17 | 9,086 | 2,831 | 6,255 | 31.2% |
-| P3 | 56 | 13 | 13,722 | 2,015 | 11,707 | 14.7% |
-| P4 | 75 | 14 | 12,255 | 1,159 | 11,096 | 9.5% |
-| **all** | **255** | **100** | **39,760** | **8,537** | **31,223** | **21.5%** |
+| P1 | 90 | 80 | 4,764 | 3,950 | 814 | 82.9% |
+| P2 | 34 | 29 | 9,118 | 3,685 | 5,433 | 40.4% |
+| P3 | 56 | 34 | 13,911 | 3,686 | 10,225 | 26.5% |
+| P4 | 75 | 27 | 12,649 | 1,615 | 11,034 | 12.8% |
+| **all** | **255** | **170** | **40,442** | **12,936** | **27,506** | **32.0%** |
 
-*wired* here counts modules with a row on the board, so the nine wired on
-2026-09-28 join it at the next nightly.
+*wired* here counts modules with a row of their own on the board. That leaves
+out `test_asyncio`, `test_email` and `test_string`, which are wired a submodule
+at a time, and the ten modules wired on 2026-12-13 until the next nightly gives
+them rows.
+
+The previous snapshot, against CPython 3.14.6 and the board of 2026-09-28, read
+100 wired and 8,537 of 39,760 tests passing (21.5%).
 
 *passing* is `tests − failures − errors − skipped` from
 [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md): a skip is not a pass,
@@ -136,12 +141,12 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 80 | 4459 | 459 | 3950 | 10% |
-| P2 | 31 | 4297 | 558 | 3739 | 13% |
-| P3 | 34 | 4260 | 555 | 3686 | 13% |
+| P1 | 88 | 4661 | 513 | 4084 | 11% |
+| P2 | 33 | 4308 | 561 | 3741 | 13% |
+| P3 | 34 | 4260 | 556 | 3704 | 13% |
 | P4 | 46 | 3781 | 145 | 3636 | 4% |
-| other | 24 | 1199 | 287 | 909 | 24% |
-| **all** | **215** | **17996** | **2004** | **15920** | **11%** |
+| other | 24 | 1199 | 287 | 911 | 24% |
+| **all** | **225** | **18209** | **2062** | **16076** | **11%** |
 
 OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_operator` 59 of 112 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_stat` 15 of 22.
 <!-- /test-tally -->
@@ -206,7 +211,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_dictviews` | dict keys/values/items views (language). |
 | ✅ | `test_dynamic` | Dynamic name binding / exec (language). |
 | ✅ | `test_enumerate` | enumerate builtin (language). |
-|  | `test_eof` | Parser EOF handling (language). |
+| ❗ | `test_eof` | Parser EOF handling (language). |
 | ✅ | `test_except_star` | except* / PEP 654 (language). |
 | ✅ | `test_exception_group` | ExceptionGroup (language). |
 | ✅ | `test_exception_hierarchy` | Built-in exception hierarchy (language). |
@@ -216,13 +221,13 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_float` | float — core type (in harness). |
 | ✅ | `test_flufl` | barry_as_FLUFL __future__ (language). |
 | ✅ | `test_format` | str formatting / format() (language). |
-| ❗ | `test_fstring` | f-strings (language). |
+| ✅ | `test_fstring` | f-strings (language). |
 | ✅ | `test_funcattrs` | Function/method attributes (language). |
 |  | `test_future_stmt` | __future__ statements (language). |
 | ✅ | `test_generator_stop` | PEP 479 StopIteration handling (language). |
 | ✅ | `test_generators` | Generators (language). |
 | ✅ | `test_genericclass` | __class_getitem__ / generic classes (language). |
-|  | `test_genexps` | Generator expressions (language). |
+| ❗ | `test_genexps` | Generator expressions (language). |
 | ✅ | `test_global` | global statement (language). |
 | ✅ | `test_grammar` | Grammar (language). |
 | ✅ | `test_hash` | hash() protocol (language). |
@@ -237,11 +242,11 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_listcomps` | List comprehensions (language). |
 | ✅ | `test_long` | Arbitrary-precision int (language). |
 | ✅ | `test_longexp` | Very long expressions (parser stress). |
-|  | `test_metaclass` | Metaclasses (language). |
-|  | `test_module` | Module objects & namespace (language). |
+| ❗ | `test_metaclass` | Metaclasses (language). |
+| ❗ | `test_module` | Module objects & namespace (language). |
 | ✅ | `test_named_expressions` | Walrus := operator (language). |
 | ❗ | `test_patma` | Structural pattern matching (language). |
-|  | `test_pep646_syntax` | Variadic generics syntax / PEP 646 (language). |
+| ❗ | `test_pep646_syntax` | Variadic generics syntax / PEP 646 (language). |
 | ✅ | `test_positional_only_arg` | Positional-only args / (language). |
 | ✅ | `test_pow` | pow() / ** (language). |
 | ✅ | `test_print` | print() (language/builtin). |
@@ -254,20 +259,20 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_setcomps` | Set comprehensions (language). |
 | ✅ | `test_slice` | slice objects (language). |
 | ✅ | `test_sort` | list.sort / sorted (language/builtin). |
-|  | `test_source_encoding` | Source-file encoding declarations (parser). |
+| ❗ | `test_source_encoding` | Source-file encoding declarations (parser). |
 | ✅ | `test_str` | str — core type (language). |
 | ✅ | `test_string_literals` | String-literal syntax (language). |
 | ✅ | `test_subclassinit` | __init_subclass__ (language). |
 | ✅ | `test_super` | super() (language). |
-|  | `test_syntax` | SyntaxError coverage (language). |
+| ❗ | `test_syntax` | SyntaxError coverage (language). |
 | ✅ | `test_tstring` | Template strings / PEP 750 (language, new in 3.14). |
 | ✅ | `test_tuple` | tuple — core type (in harness). |
 | ✅ | `test_type_aliases` | type X = ... aliases / PEP 695 (language). |
-| ❗ | `test_type_annotations` | Annotation syntax/semantics (language). |
-|  | `test_type_comments` | # type: comments (language/ast). |
+| ✅ | `test_type_annotations` | Annotation syntax/semantics (language). |
+| ❗ | `test_type_comments` | # type: comments (language/ast). |
 | ✅ | `test_type_params` | PEP 695 type parameters (language). |
 | ✅ | `test_typechecks` | type()/isinstance checks (language). |
-| ❗ | `test_types` | types module — built-in type objects (language). |
+| ✅ | `test_types` | types module — built-in type objects (language). |
 | ✅ | `test_unary` | Unary operators (language). |
 | ✅ | `test_unicode_identifiers` | Unicode identifier support (language). |
 | ✅ | `test_unpack` | Sequence unpacking (language). |
@@ -302,7 +307,7 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_itertools` | itertools — core (in harness). |
 | ✅ | `test_keyword` | keyword module — language keyword set. |
 | ✅ | `test_math` | math — core (in harness). |
-|  | `test_math_property` | math invariants — pure. |
+| ❗ | `test_math_property` | math invariants — pure. |
 | ✅ | `test_numeric_tower` | Numeric coercion tower (language/numbers). |
 | ✅ | `test_operator` | operator — core (in harness). |
 |  | `test_ordered_dict` | OrderedDict. |
@@ -310,7 +315,7 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_re` | re — core (in harness). |
 | ✅ | `test_statistics` | statistics — pure Python. |
 | ✅ | `test_string` | string module (vendored) — Formatter/Template (pure). |
-|  | `test_strtod` | String→double conversion (float parsing). |
+| ❗ | `test_strtod` | String→double conversion (float parsing). |
 | ✅ | `test_textwrap` | textwrap — core (in harness). |
 |  | `test_unittest` | unittest (vendored) — the test framework itself. |
 | ✅ | `test_userdict` | collections.UserDict (vendored). |
@@ -340,7 +345,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_contextlib_async` | async contextlib — pure Python. |
 | ✅ | `test_copyreg` | copyreg — pickle/copy registry. |
 |  | `test_csv` | csv — reader/writer (pure semantics). |
-| ❗ | `test_dataclasses` | dataclasses — pure-Python codegen over classes. |
+| ✅ | `test_dataclasses` | dataclasses — pure-Python codegen over classes. |
 | ✅ | `test_difflib` | difflib — pure Python. |
 |  | `test_doctest` | doctest — pure-Python test framework. |
 | ✅ | `test_fnmatch` | fnmatch — pure glob-pattern matching on strings. |
@@ -352,7 +357,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 |  | `test_json` | json package (vendored) — pure-Python. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
 |  | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
-| ❗ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
+| ✅ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
 | ✅ | `test_ntpath` | ntpath — pure Windows path-string operations. |
 |  | `test_optparse` | optparse — pure (legacy CLI). |
 |  | `test_pathlib` | pathlib — pure path algebra is in-scope; stat/IO methods are OS. *(edge — see below)* |
@@ -655,40 +660,48 @@ GemStone uses mark-sweep GC (no refcounting, so no deterministic __del__) and co
 | `test_weakref` | weakref — refcount/GC-driven reclamation. |
 | `test_weakset` | WeakSet — weakref-based. |
 
-The same refcount dependence decides eight tests inside one wired module. They
-check that an object refuses a resize with `BufferError` while a `memoryview`
-of it is alive: `test_getbuffer`, `test_getbuffer_empty`,
-`test_write_concurrent_export` and `test_writelines_concurrent_export`, each in
-`test_memoryio`'s `PyBytesIOTest` and `CBytesIOTest`.
+The same refcount dependence decides whether an object refuses a resize with
+`BufferError` while a `memoryview` of it is alive. Without a refcount, Grail can
+tell a view still in use from a dropped one only by running a mark-sweep: 4 ms
+in a bare session, 25 to 30 ms with Flask loaded and about 120 ms once Django is
+set up (measured 2026-12-14, `WeakReference class>>___collectUnreachable___`).
+Ordinary code drops views and then resizes: `asyncio.StreamReader.read()` and
+`readexactly()` do so on every call, so an arbitrary `memoryview` over a
+`bytearray` registers no export (`bytearray>>size:`). The refusal is modelled
+only where a view's lifetime is known or the collection's cost is confined:
 
-Without a refcount, Grail can tell a view still in use from a dropped one only
-by running a mark-sweep, which takes about 20 ms with 73 MB of live temporary objects and 50 ms with 230 MB
-(measured 2026-11-11). Ordinary code drops views and then resizes:
-`asyncio.StreamReader.read()` and `readexactly()` do so on every call, and
-Werkzeug's `send_file` and Django's `FileResponse` do so once per in-memory
-response. Each of those would either raise `BufferError` or pay a mark-sweep,
-so the refusal is left unmodelled. `bytearray>>size:` and `BytesIO>>getbuffer`
-carry the details.
+- **A view held by a `with`** is alive until the `with` releases it, so a
+  `bytearray` under such a view refuses resizes for exactly that long
+  (`memoryview>>___holdExportForWith___`). That is what
+  `test_release_buffer_with_exception_set` checks, and it passes. Not inside a
+  generator or coroutine body, though: one can be abandoned mid-`with`, which
+  CPython's refcount closes on the spot and Grail's GC only later, so an export
+  held there would refuse resizes CPython allows.
+- **A view a Python `__release_buffer__` keeps**:
+  `test_release_saves_reference_no_subclassing`, now passing, where the hook is
+  handed the view its `__buffer__` answered and stores it. A view such a hook
+  does not release is registered weakly
+  (`memoryview>>___keepExportWhileReachable___`), and a resize of the
+  `bytearray` under it, while it is still unreleased, runs one collection to see
+  whether anything reaches it (`ByteArray>>___isHeldByAKeptView___:`). Grail's
+  stdlib and bundled packages define no Python `__release_buffer__`.
+- **A view `BytesIO.getbuffer()` answers**: `test_memoryio`'s `test_getbuffer`,
+  `test_getbuffer_empty`, `test_write_concurrent_export` and
+  `test_writelines_concurrent_export`, in `CBytesIOTest` and `PyBytesIOTest`,
+  now passing. The stream lists the view weakly, and a write, truncate, close,
+  `__setstate__` or repeated `__init__` while it is unreleased runs one
+  collection and refuses if the view survives it (`BytesIO>>___checkExports`).
+  `_pyio.BytesIO.getbuffer` registers its view with its `bytearray` as a kept
+  view (`grail._export_while_reachable`). A released view costs nothing; a
+  dropped one costs that collection. In Grail's own tree only bundled
+  Werkzeug's `send_file` dropped one, so it is patched to release it; Django's
+  `FileResponse` never asks a seekable stream. Code outside the tree that sizes
+  a stream with `getbuffer().nbytes` and then writes to it pays a collection
+  per write.
 
-One case needs neither: a view held by a `with` is alive until the `with`
-releases it, so a `bytearray` under such a view refuses resizes for exactly
-that long (`memoryview>>___holdExportForWith___`). That is what
-`test_release_buffer_with_exception_set` checks, and it passes. Not inside a
-generator or coroutine body, though: one can be abandoned mid-`with`, which
-CPython's refcount closes on the spot and Grail's GC only later, so an export
-held there would refuse resizes CPython allows.
-
-The other case is rare enough to afford the mark-sweep:
-`test_release_saves_reference_no_subclassing`, now passing, where a Python
-`__release_buffer__` is handed the view its `__buffer__` answered and stores
-it. A view such a hook does not release is registered weakly
-(`memoryview>>___keepExportWhileReachable___`), and a resize of the
-`bytearray` under it, while it is still unreleased, runs one collection to see
-whether anything reaches it (`ByteArray>>___isHeldByAKeptView___:`). Grail's
-stdlib and bundled packages define no Python `__release_buffer__`, so no
-ordinary code ever registers a view and no ordinary resize pays more than
-before. Not modelled: a view DERIVED from the kept one (`buffer[1:]`) keeps
-no export, where CPython's shares the kept view's.
+Not modelled, for either kind of registered view: a view DERIVED from it
+(`view[1:]`, a cast) keeps no export, where CPython's shares the one it came
+from (`BytesioExportRefusalTestCase>>testADerivedViewKeepsNoExportIsAKnownGap`).
 
 ### Hardware / OS-platform specific  ·  18 modules
 
@@ -798,8 +811,10 @@ re-tier. Grouped by the call to make:
 ## Where the harness stands
 
 The manifest grew 19 → 32 → 50 modules in phases 1–4, then to 105 entries by
-2026-09-27, 114 with the tracked baselines below, and 115 with
-`test_contextlib`. Live per-module rows are
+2026-09-27, 114 with the tracked baselines below, 115 with
+`test_contextlib`, 215 by 2026-11-10, and 225 with the ten modules wired after
+the re-trial of 2026-12-13 ([Trialed and deferred](#trialed-and-deferred)).
+Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
 
@@ -811,18 +826,23 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**10 of the 215 rows on the committed board are not OK.**
+**15 of the 225 rows on the committed board are not OK.**
 
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
 - `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_sys` FAIL, 97 tests: 3 failed, 0 errors, 64 skipped
-- `test.test_descr` ERROR, 162 tests: 24 failed, 9 errors, 15 skipped
+- `test.test_sys` FAIL, 97 tests: 1 failed, 0 errors, 64 skipped
+- `test.test_descr` ERROR, 162 tests: 6 failed, 5 errors, 15 skipped
 - `test.test_patma` ERROR, 328 tests: 6 failed, 1 errors, 0 skipped
-- `test.test_fstring` ERROR, 90 tests: 4 failed, 1 errors, 4 skipped
-- `test.test_types` ERROR, 129 tests: 1 failed, 2 errors, 6 skipped
-- `test.test_type_annotations` FAIL, 46 tests: 2 failed, 0 errors, 1 skipped
-- `test.test_dataclasses` ERROR, 280 tests: 6 failed, 5 errors, 2 skipped
-- `test.test_memoryio` FAIL, 182 tests: 8 failed, 0 errors, 5 skipped
+- `test.test_syntax` FAIL, 45 tests: 8 failed, 0 errors, 7 skipped
+- `test.test_source_encoding` ERROR, 91 tests: 6 failed, 1 errors, 41 skipped
+- `test.test_type_comments` ERROR, 18 tests: 14 failed, 1 errors, 1 skipped
+- `test.test_eof` FAIL, 6 tests: 1 failed, 0 errors, 2 skipped
+- `test.test_strtod` FAIL, 9 tests: 6 failed, 0 errors, 1 skipped
+- `test.test_module` ERROR, 39 tests: 11 failed, 1 errors, 1 skipped
+- `test.test_genexps` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
+- `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
+- `test.test_pep646_syntax` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
+- `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
@@ -880,13 +900,22 @@ should trace to one or two causes.
 
 ### Trialed and deferred
 
-The tables that stood here are superseded by a re-trial on 2026-10-08: all
-unmeasured P1 and P2 modules plus `test_argparse` and `test_array`, 43 in all,
-on CPython 3.14.8's own test files. #1382 has the results, and each blocker it
-found has its own issue (#1374–#1381, plus #1233). The tables went stale in ten
-days: `test_str`'s missing `_string` and `test_fstring`'s `\N{...}` had been
-fixed, and `test_grammar` stopped somewhere else. So record the next trial in an
-issue as well, not here.
+The latest trial is a re-run on 2026-12-13 of #1382's 43 modules (all the P1
+and P2 modules then unmeasured, plus `test_argparse` and `test_array`), at
+`main` 298997e1b. Its results are in
+[a comment on #1382](https://github.com/GemTalk/Grail/issues/1382#issuecomment-7677700777):
+22 of the 43 now score OK, where the 2026-10-08 run had none, and none crashes
+or times out. 27 had been wired in between. Ten more run and were wired then;
+their scores and causes are in their comment in
+`scripts/cpython_suite_manifest.txt`. Six remain unwired: `test_argparse`,
+`test_array`, `test_ordered_dict` and `test_class` still fail at import on the
+blockers #1382 named, and `test_future_stmt` and `test_unittest` load no tests
+until `TestLoader.discover` exists (#1237).
+
+The tables that stood here before #1382 went stale in ten days: `test_str`'s
+missing `_string` and `test_fstring`'s `\N{...}` had been fixed, and
+`test_grammar` stopped somewhere else. So record the next trial in an issue as
+well, not here.
 
 **How to re-run this trial.** Copy candidates out of a local CPython 3.14
 `Lib/test/` (a Homebrew build ships one under `lib/python3.14/test/`) into `src/python/stdlib/test/`, then
