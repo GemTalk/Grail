@@ -8,7 +8,7 @@ from what the binding is FOR -- a module __self__ is Grail's spelling of a
 plain function, a __func__ owned by the Smalltalk kernel (qualname beginning
 ``Object class.') is its spelling of a C builtin, and everything else
 carrying both is a real method.  Both checks live as __instancecheck__ on
-metaclasses in types.py, pure Python.
+metaclasses in _types.py, pure Python.
 
 Two Smalltalk changes feed them.  Reading a class-DEFINED __init_subclass__
 through its class now answers a method BOUND to that class -- PEP 487 makes

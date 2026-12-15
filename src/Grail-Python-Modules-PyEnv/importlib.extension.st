@@ -1206,6 +1206,33 @@ importlib class >> ___sysPathRoots___ [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___typesAttribute___: aSymbol [
+	"What _types binds aSymbol to -- FunctionType, SimpleNamespace,
+	GetSetDescriptorType -- or nil when it cannot supply it.  _types is imported
+	if this session has not: type() must not depend on whether something imported
+	types first.  An import already in progress -- this asked from inside _types'
+	own body -- answers nil rather than recursing."
+
+	| mod temps |
+	mod := self @env0:___typesModule___.
+	mod == nil ifTrue: [
+		temps := SessionTemps @env0:current.
+		(temps @env0:at: #GrailCallableTypesImporting otherwise: false) ifTrue: [^ nil].
+		temps @env0:at: #GrailCallableTypesImporting put: true.
+		[[((Python @env0:at: #builtins) @env1:instance)
+				@env1:___import__: { '_types' } kw: nil]
+			@env0:on: AbstractException do: [:ex |
+				(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
+				ex @env0:return: nil]]
+			@env0:ensure: [temps @env0:removeKey: #GrailCallableTypesImporting ifAbsent: []].
+		mod := self @env0:___typesModule___].
+	mod == nil ifTrue: [^ nil].
+	^ [mod @env0:dynamicInstVarAt: aSymbol]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> addSearchRoot: aDir [
 	"Append aDir to the sys.path-like extra search roots (idempotent)."

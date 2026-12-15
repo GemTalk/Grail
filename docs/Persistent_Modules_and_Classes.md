@@ -475,6 +475,18 @@ followed a source edit:
   members, which are pointer-format (`AbstractPyStr`), and a `str` or `bytes`
   mixin's, which are byte-format and take the new member's contents (#1974).
 
+- **a class Grail moved to another of its own modules**. Classes are keyed by
+  module, so a database made before the move holds the class under the old
+  module's key. Left alone, the new module would mint a second class and leave
+  the stored instances on the first, and the old module could not be rebuilt at
+  all: its source no longer defines the class, which is refused as a vanished
+  one. `importlib ___movedClassSource___:` names the old module for each new one,
+  and the first build of the new module takes each class over under its own key
+  (`___adoptMovedClass___:name:`). `_types` is the one entry: `FunctionType`,
+  `SimpleNamespace` and the other types Grail writes in Python were in `types`
+  until December 2026. This is for Grail's own modules only. No `gemdb.schema`
+  command moves an app's class from one module to another.
+
 Details and the failure table are in the history log, §B.
 
 ### D3. Runtime class-attribute mutation is session-local

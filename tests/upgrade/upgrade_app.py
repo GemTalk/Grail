@@ -18,6 +18,7 @@ import decimal
 import email.message
 import enum
 import fractions
+import types
 import typing
 
 # werkzeug.routing builds dataclasses with field(default_factory=...) at import
@@ -234,6 +235,8 @@ def build():
         'ordereddict': collections.OrderedDict([('z', 1), ('a', 2)]),
         'counter': collections.Counter('abracadabra'),
         'deque': collections.deque([1, 2, 3]),
+        # Its class moved from Grail's types.py to _types.py in December 2026.
+        'namespace': types.SimpleNamespace(city='Portland', tags=[1, 2]),
         'account': acct,
         'slotted': Slotted(3, 4),
         'error': AppError('boom', 17),
@@ -307,6 +310,7 @@ def expected_types():
         'date': datetime.date, 'datetime': datetime.datetime,
         'timedelta': datetime.timedelta, 'ordereddict': collections.OrderedDict,
         'counter': collections.Counter, 'deque': collections.deque,
+        'namespace': types.SimpleNamespace,
         'account': Account, 'slotted': Slotted, 'error': AppError,
         'registry': Registry, 'point': Point, 'bag': Bag, 'tagged': Tagged, 'color': Color,
         'mode': Mode, 'level': Level,
@@ -343,6 +347,7 @@ def describe(stored):
         'ordereddict': list(s['ordereddict'].items()),
         'counter': sorted(s['counter'].items()),
         'deque': list(s['deque']),
+        'namespace': [s['namespace'].city, sorted(vars(s['namespace']).items())],
         'account': [s['account'].name, s['account'].balance, s['account'].describe()],
         'slotted': [s['slotted'].x, s['slotted'].y, s['slotted'].total()],
         'error': [str(s['error']), s['error'].code, list(s['error'].args)],

@@ -42,6 +42,39 @@ importlib class >> ___addMiEntry___: anEntry to: aCollection [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___adoptMovedClass___: aModuleName name: aClassName [
+	"The class a module's class statement is to rebuild when Grail has moved that
+	class into the module from another of its own (___movedClassSource___:), or
+	nil.  It leaves the other module's key in the registry for this one's.
+
+	A database made before the move holds the class under its old name, with
+	whatever is stored against it: a types.SimpleNamespace an app committed.
+	Nothing else would connect the two.  The class statement would mint a second
+	class and leave the stored instances on the first, and the old module could
+	not be rebuilt at all, for it no longer defines the class
+	(___grailRefuseVanishedClasses___:).  So every import of types failed on
+	such a database, and of everything that imports it."
+
+	| source reg oldKey cls |
+	source := self ___movedClassSource___: aModuleName.
+	source isNil ifTrue: [^ nil].
+	reg := self ___canonicalClassRegistry___.
+	oldKey := source , '.' , aClassName asString.
+	cls := reg at: oldKey otherwise: nil.
+	(cls isKindOf: Behavior) ifFalse: [^ nil].
+	reg removeKey: oldKey ifAbsent: [].
+	reg at: aModuleName asString , '.' , aClassName asString put: cls.
+	"The records kept beside the class, module first: the end of the class
+	statement writes them again under this module
+	(___canonicalClassRegister___:name:value:)."
+	{ self ___canonicalMetaclasses___. self ___canonicalClassStructure___ } do: [:records |
+		(records at: source otherwise: nil) ifNotNil: [:inner |
+			inner removeKey: aClassName asString ifAbsent: []]].
+	^ cls
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___allowBaseChange___: aKey while: aBlock [
 	"Run aBlock with the base-change refusal lifted for aKey."
 
@@ -2026,6 +2059,8 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 	key := aModuleName asString , '.' , aName asString.
 	reg := self ___canonicalClassRegistry___.
 	existing := reg at: key otherwise: nil.
+	"...or the class of a module Grail has since divided (___movedClassSource___:)."
+	existing isNil ifTrue: [existing := self ___adoptMovedClass___: aModuleName name: aName].
 	"Identity-reuse applies ACROSS body executions (the edit workflow, and
 	class stability for re-imports) -- never WITHIN one: a second ``class
 	Bar`` statement in the same body run must mint a distinct class, as
@@ -3604,13 +3639,14 @@ importlib class >> ___finalClassNames___ [
 
 { #category : 'Grail-Class Creation' }
 importlib class >> ___finalTypesModuleNames___ [
-	"The types module's names for the CPython types without
+	"The canonical registry's keys for the CPython types without
 	Py_TPFLAGS_BASETYPE that Grail writes in Python, as stand-ins over its own
-	callables (src/python/stdlib/types.py)."
+	callables (src/python/stdlib/_types.py)."
 
-	^ #( #FunctionType #MethodType #BuiltinFunctionType #MethodDescriptorType
-		#WrapperDescriptorType #MethodWrapperType #ClassMethodDescriptorType
-		#GetSetDescriptorType #MemberDescriptorType )
+	^ #( '_types.FunctionType' '_types.MethodType' '_types.BuiltinFunctionType'
+		'_types.MethodDescriptorType' '_types.WrapperDescriptorType'
+		'_types.MethodWrapperType' '_types.ClassMethodDescriptorType'
+		'_types.getset_descriptor' '_types.member_descriptor' )
 
 ]
 
@@ -8293,16 +8329,19 @@ importlib class >> ___isEnumClass___: b [
 { #category : 'Grail-Class Creation' }
 importlib class >> ___isFinalType___: aBase [
 	"Is aBase one of the types CPython lets nothing derive from?  Asked by
-	identity, never by name: a class a program defines may be called range."
+	identity, never by name: a class a program defines may be called range.
 
-	| symbols types |
+	_types' classes are asked of the registry, not of the module: a session that
+	imports a deployed types has types.FunctionType without having loaded _types."
+
+	| symbols reg |
 	(aBase isKindOf: Behavior) ifFalse: [^ false].
 	symbols := System myUserProfile symbolList.
 	(self ___finalClassNames___ anySatisfy: [:name | (symbols objectNamed: name) == aBase])
 		ifTrue: [^ true].
-	types := self @env1:modules at: #types ifAbsent: [^ false].
-	^ self ___finalTypesModuleNames___ anySatisfy: [:name |
-		([types @env1:___pyAttrLoad___: name] on: AbstractException do: [:ex | ex return: nil]) == aBase]
+	reg := self ___canonicalClassRegistry___.
+	^ self ___finalTypesModuleNames___ anySatisfy: [:key |
+		(reg at: key otherwise: nil) == aBase]
 
 ]
 
@@ -9779,6 +9818,21 @@ importlib class >> ___moduleSpecClass___ [
 	are all the same type."
 
 	^ Python @env0:at: #'ModuleSpec'
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___movedClassSource___: aModuleName [
+	"The module that used to define the classes aModuleName does, for a Grail
+	module whose classes moved between releases, or nil.  Read by
+	___adoptMovedClass___:name:.
+
+	_types, from types: types.py wrote its own FunctionType, MethodType,
+	SimpleNamespace and the rest until December 2026, and takes them from _types
+	now, as CPython's does."
+
+	aModuleName asString = '_types' ifTrue: [^ 'types'].
+	^ nil
 
 ]
 
@@ -13093,6 +13147,25 @@ importlib class >> ___transientNamesIn___: moduleAst [
 						and: [e value allSatisfy: [:c | c isAlphaNumeric or: [c = $_]]]]])
 							ifTrue: [names add: e value asString asSymbol]]]].
 	^ names asArray
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___typesModule___ [
+	"The _types module this session has loaded, or nil: Grail's classes for the
+	callables and descriptors CPython writes in C (src/python/stdlib/_types.py).
+
+	A program can hide it, sys.modules['_types'] = None, as test.support's
+	import_fresh_module does to import types without it.  What type() answers
+	must not change with that, so the module's class is asked then: it keeps its
+	instance."
+
+	| mod cls |
+	mod := self @env1:lookupModule: '_types'.
+	(mod isKindOf: module) ifTrue: [^ mod].
+	mod == None ifFalse: [^ nil].
+	cls := PythonModules at: #'_types' otherwise: nil.
+	^ cls isNil ifTrue: [nil] ifFalse: [cls ___instance___]
 
 ]
 

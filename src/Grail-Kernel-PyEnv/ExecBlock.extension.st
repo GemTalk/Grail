@@ -208,6 +208,19 @@ ExecBlock >> __call__: anArgument [
 
 ]
 
+{ #category : 'Grail-Reflection' }
+ExecBlock >> __class__ [
+	"``type(f)'' for a nested def or a lambda is types.FunctionType, the class a
+	module-level def already answers (BoundMethod >> __class__).  It answered
+	this class, whose name is 'function' too but which is another class: so
+	``type(lambda: None) is types.FunctionType'' was False, and a table keyed by
+	type found no entry for one.  Before _types can supply it -- early in a
+	session, or while its own body runs -- the answer is this class."
+
+	^ (BoundMethod ___callableTypeNamed___: 'function') ifNil: [self @env0:class]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 ExecBlock >> __closure__ [
 	"``func.__closure__'' -- a tuple of PyCell, one per FREE VARIABLE of the

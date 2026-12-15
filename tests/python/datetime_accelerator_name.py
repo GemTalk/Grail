@@ -5,8 +5,8 @@ so the two modules hold the SAME classes.  Grail's datetime is native and had
 no module of that name, so test_types -- which imports it at module level --
 could not be imported at all.
 
-The C API capsule, ``datetime_CAPI``, has no Grail counterpart; that row is a
-known divergence rather than an expectation.
+The C API capsule, ``datetime_CAPI``, is a ``types.CapsuleType`` here too
+(tests/python/types_capsule_type.py checks what it does).
 
 Every EXPECTED check holds under CPython 3.14, which is what makes it
 evidence.
@@ -66,18 +66,13 @@ EXPECTED = {
     'its public names, the capsule aside': (
         'ok', ['MAXYEAR', 'MINYEAR', 'UTC', 'date', 'datetime', 'time',
                'timedelta', 'timezone', 'tzinfo']),
-}
-
-KNOWN_DIVERGENCES = {
-    # CPython: ('ok', True) -- a PyCapsule holding the C API.  Grail's datetime
-    # is native and has no C API to export.
-    'the C API capsule': ('ok', False),
+    'the C API capsule': ('ok', True),
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])
 SUMMARY = '%d checks, %d disagreeing %r, keys match: %s' % (
     len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS,
-    sorted(r) == sorted(list(EXPECTED) + list(KNOWN_DIVERGENCES)))
+    sorted(r) == sorted(EXPECTED))
 
 
 if __name__ == '__main__':
@@ -86,8 +81,4 @@ if __name__ == '__main__':
         ok = actual == EXPECTED[key]
         print('%-5s %-40s -> %s' % ('OK' if ok else 'FAIL', key,
                                     'as expected' if ok else repr(actual)))
-    for key, expected in KNOWN_DIVERGENCES.items():
-        actual = r[key]
-        print('%-5s %-40s -> %r' % ('OK' if actual == expected else 'XFAIL',
-                                    key, actual))
     print(SUMMARY)

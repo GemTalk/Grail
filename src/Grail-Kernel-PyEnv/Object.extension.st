@@ -11658,8 +11658,7 @@ Object >> ___grailGetSetDescriptor___: aName doc: aDoc [
 	per := cache @env0:at: self ifAbsentPut: [KeyValueDictionary @env0:new].
 	desc := per @env0:at: aName otherwise: nil.
 	desc == nil ifFalse: [^ desc].
-	desc := (((importlib @env0:___instance___) @env1:import_module: 'types')
-		@env1:___pyAttrLoad___: #'GetSetDescriptorType')
+	desc := (importlib @env1:___typesAttribute___: #'GetSetDescriptorType')
 			@env1:value: (aDoc == nil ifTrue: [{ aName. self }] ifFalse: [{ aName. self. aDoc }])
 			value: nil.
 	per @env0:at: aName put: desc.
@@ -12352,8 +12351,7 @@ Object >> ___grailMemberDescriptor___: aName doc: aDoc [
 	per := cache @env0:at: self ifAbsentPut: [KeyValueDictionary @env0:new].
 	desc := per @env0:at: aName otherwise: nil.
 	desc == nil ifFalse: [^ desc].
-	desc := (((importlib @env0:___instance___) @env1:import_module: 'types')
-		@env1:___pyAttrLoad___: #'MemberDescriptorType')
+	desc := (importlib @env1:___typesAttribute___: #'MemberDescriptorType')
 			@env1:value: (aDoc == nil ifTrue: [{ aName. self }] ifFalse: [{ aName. self. aDoc }])
 			value: nil.
 	per @env0:at: aName put: desc.

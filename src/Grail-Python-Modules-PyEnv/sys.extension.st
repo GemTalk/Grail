@@ -1493,7 +1493,28 @@ sys >> hexversion [
 
 { #category : 'Grail-Accessors' }
 sys >> implementation [
-	^ self ___dataGlobalAt___: #implementation
+	"A types.SimpleNamespace, as CPython's is: CPython's types.py names the class
+	by asking for this object's type.  It was the sys_implementation module
+	itself, under the class's name, so it repr'd as a module, hashed, and had a
+	__name__.
+
+	Built at the first read, because the class is written in Python (_types.py)
+	and cannot be had while sys initializes.  Read from inside _types' own
+	import, it is still the module."
+
+	| value cls names keywords |
+	value := self ___dataGlobalAt___: #implementation.
+	(value @env0:isKindOf: sys_implementation) ifFalse: [^ value].
+	cls := importlib ___typesAttribute___: #SimpleNamespace.
+	cls == nil ifTrue: [^ value].
+	names := #(#name #'cache_tag' #version #hexversion #'_multiarch'
+		#'supports_isolated_interpreters').
+	keywords := dict ___new___.
+	names @env0:do: [:each |
+		keywords __setitem__: each @env0:asString _: (value @env0:dynamicInstVarAt: each)].
+	value := cls ___pyCallValue___: #() kw: keywords.
+	self ___dataGlobalAt___: #implementation put: value.
+	^ value
 
 ]
 
