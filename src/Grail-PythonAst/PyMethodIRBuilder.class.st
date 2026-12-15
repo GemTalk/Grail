@@ -1227,7 +1227,8 @@ PyMethodIRBuilder >> generatedMethod [
 	sits (P4.6d, importlib ___checkFrameLimitOf___:kind:label:): every def,
 	class method, regenerated copy, module-body statement helper, class
 	statement helper and rebuild comes through here.  Over the limit it raises
-	a SystemError in strict mode and otherwise warns and answers the method."
+	a SystemError in strict mode and otherwise warns and answers the method;
+	a module-body statement helper (or ``initialize'') is only counted."
 
 	| result meth |
 	self attachPositionMap.

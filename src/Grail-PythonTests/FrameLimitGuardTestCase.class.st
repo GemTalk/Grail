@@ -8,7 +8,9 @@ dropped.  Whether a method can get there is known when it is built, from its
 last step point's ip, and a block method has its own.  The guard checks every
 method Grail builds, on both arms, and over the limit it raises a SystemError
 in strict mode (GRAIL_IR_STRICT, IR arm) or else counts the method
-(___irStats___ #frameLimit) and gives one RuntimeWarning per def.
+(___irStats___ #frameLimit) and gives one RuntimeWarning per def.  A
+module-body statement over the limit is only counted (#frameLimitModuleBody):
+a large data display, as _ssl_data's ERR_CODES, until displays are split.
 
 Each test generates a module whose ``body'' has N statements of P0.7's
 ``code'' shape (experiments/ir/15_module_body_scale.tpz), the arm forced:
@@ -17,6 +19,8 @@ Each test generates a module whose ``body'' has N statements of P0.7's
     90k on text);
   * 900 inside a ``try'': the home method is tiny, the try body's BLOCK
     method is past the limit;
+  * a 1,500-entry dict display: its accumulator block is past the limit on
+    both arms, as a module-body statement (counted only) and in a def (D9);
   * 660 statements: over the 8,000-word pre-filter, so the last ip is read,
     and under the limit (about 50k) -- no error, and the frame is in the
     traceback.
@@ -32,6 +36,29 @@ Class {
 	],
 	#category : 'Grail-SUnit'
 }
+
+{ #category : 'Grail-Private' }
+FrameLimitGuardTestCase >> ___displaySource___: n inDef: defBoolean [
+	"A module with a dict display of n entries in the shape of _ssl_data's
+	ERR_CODES, ``(3, i): 'Ei''', either as a module-body statement (``ERR =
+	{...}'') or returned by ``def table()''.  Both arms build a display as one
+	accumulator block, so 1,500 entries put that block past the limit on
+	both.  ``n_entries()'' answers the dict's length."
+
+	| ws ind |
+	ws := WriteStream on: String new.
+	ind := defBoolean ifTrue: ['    '] ifFalse: [''].
+	defBoolean
+		ifTrue: [ws nextPutAll: 'def table():'; lf; nextPutAll: '    return {'; lf]
+		ifFalse: [ws nextPutAll: 'ERR = {'; lf].
+	1 to: n do: [:i |
+		ws nextPutAll: ind , '    (3, '; print: i; nextPutAll: '): ''E'; print: i; nextPutAll: ''','; lf].
+	ws nextPutAll: ind , '}'; lf; lf;
+		nextPutAll: 'def n_entries():'; lf;
+		nextPutAll: (defBoolean ifTrue: ['    return len(table())'] ifFalse: ['    return len(ERR)']); lf.
+	^ ws contents
+
+]
 
 { #category : 'Grail-Private' }
 FrameLimitGuardTestCase >> ___failureOf___: aBlock [
@@ -288,6 +315,29 @@ FrameLimitGuardTestCase >> testDefOverLimitWarnsOnceWithoutStrictMode [
 ]
 
 { #category : 'Grail-Tests' }
+FrameLimitGuardTestCase >> testDisplayInDefKeepsTheGuard [
+	"The display that is only counted as a module-body statement keeps D9
+	inside a def: IR strict raises naming the def, and the text arm counts
+	it under #frameLimit and warns once."
+
+	| src msg warnings stats |
+	src := self ___displaySource___: 1500 inDef: true.
+	importlib ___irStatsReset___.
+	msg := self ___failureOf___: [self ___load___: src as: 'flg_disp_def_ir' ir: true strict: true].
+	self assert: msg notNil description: 'strict mode did not raise for an oversized display in a def'.
+	self assert: (msg includesString: 'def ''table'' (') description: msg.
+	importlib ___irStatsReset___.
+	warnings := self ___recordWarningsOf___: [
+		self ___load___: src as: 'flg_disp_def_text' ir: false strict: false].
+	stats := importlib ___irStats___.
+	self assert: (stats at: #frameLimit) equals: 1.
+	self assert: (stats at: #frameLimitModuleBody) equals: 0.
+	self assert: (warnings select: [:w | w includesString: 'def ''table'' (']) size equals: 1
+		description: warnings printString
+
+]
+
+{ #category : 'Grail-Tests' }
 FrameLimitGuardTestCase >> testJustUnderTheLimitKeepsItsFrame [
 	"660 statements: over the pre-filter, so the last ip is read, and under
 	the limit on both arms.  Strict mode raises nothing, nothing is counted,
@@ -308,6 +358,38 @@ FrameLimitGuardTestCase >> testJustUnderTheLimitKeepsItsFrame [
 		tb := (mod perform: #tb env: 1) asString.
 		self assert: (tb includesString: 'line ' , line printString , ', in body')
 			description: name , ': ' , tb]
+
+]
+
+{ #category : 'Grail-Tests' }
+FrameLimitGuardTestCase >> testModuleBodyStatementIsOnlyCounted [
+	"A module-body statement over the limit (a 1,500-entry dict display, the
+	shape of _ssl_data's ERR_CODES) is counted under #frameLimitModuleBody and
+	nothing else: no SystemError even in strict mode, no RuntimeWarning,
+	nothing under #frameLimit, and the module runs.  On IR, not strict and
+	strict; on text."
+
+	| src |
+	src := self ___displaySource___: 1500 inDef: false.
+	#( #(true false 'flg_mod_ir') #(true true 'flg_mod_ir_strict') #(false true 'flg_mod_text') ) do: [:arm |
+		| ir strict name mod msg warnings stats |
+		ir := arm at: 1.
+		strict := arm at: 2.
+		name := arm at: 3.
+		importlib ___irStatsReset___.
+		SessionTemps current removeKey: #'___grailIRFrameLimitWarned___' ifAbsent: [].
+		warnings := self ___recordWarningsOf___: [
+			msg := self ___failureOf___: [mod := self ___load___: src as: name ir: ir strict: strict]].
+		self assert: msg isNil description: name , ': ' , msg printString.
+		stats := importlib ___irStats___.
+		self assert: (stats at: #frameLimitModuleBody) >= 1
+			description: name , ': not counted ' , (stats at: #frameLimitLog) printString.
+		self assert: ((stats at: #frameLimitModuleBodyLog) reject: [:m | m includesString: 'is too large']) isEmpty
+			description: name , ': ' , (stats at: #frameLimitModuleBodyLog) printString.
+		self assert: (stats at: #frameLimit) equals: 0.
+		self assert: (warnings select: [:w | w includesString: 'is too large']) isEmpty
+			description: name , ': ' , warnings printString.
+		self assert: (mod perform: #n_entries env: 1) equals: 1500]
 
 ]
 

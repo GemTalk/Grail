@@ -783,8 +783,9 @@ ModuleBodySeam >> ___compile: aSelector from: firstStmt to: lastStmt [
 	traceIR == true ifTrue: [
 		irSnapshots add: aSelector -> (System __sessionStateAt: 19) printString].
 	"The frame-size guard, for a text helper (P4.6d); an IR one is checked
-	where it is generated, PyMethodIRBuilder >> generatedMethod.  Raised in
-	strict mode, it is outside the seam's handler, which catches Error only."
+	where it is generated, PyMethodIRBuilder >> generatedMethod.  A
+	module-body statement over the limit is only counted, never raised
+	(importlib ___frameLimitExceeded___:kind:label:)."
 	importlib ___checkFrameLimitOf___: meth kind: 'moduleBody' label: [
 		| line |
 		line := firstStmt >= 1

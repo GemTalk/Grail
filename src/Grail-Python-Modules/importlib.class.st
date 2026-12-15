@@ -2207,7 +2207,9 @@ importlib class >> ___checkFrameLimitOf___: aMethod kind: aKind label: aLabelBlo
 	its own ips, so each block method is checked too (___frameLimitOverOf___:).
 
 	Over the limit, the method is counted (___irStats___ #frameLimit, census
-	row ``fl:<aKind>''); then, in strict mode (___irStrict___: run_tests.sh and
+	row ``fl:<aKind>''); a module-body statement is ONLY counted, in rows of its
+	own (#frameLimitModuleBody; ___frameLimitExceeded___:kind:label: says
+	why).  Any other kind, then, in strict mode (___irStrict___: run_tests.sh and
 	CI, IR arm), a SystemError names it, and without strict mode a
 	RuntimeWarning does, once per label, and the method is kept: it runs
 	correctly and only a traceback through that frame is short.  Raising
@@ -3926,25 +3928,47 @@ importlib class >> ___frameLimitExceeded___: anOver kind: aKind label: aLabel [
 	(___checkFrameLimitOf___:kind:label:).  anOver is { the GsNMethod over the
 	limit -- the method or one of its blocks.  its words.  its last step's ip.
 	whether it is a block }.  Count it; then raise in strict mode, or warn once
-	per label without it."
+	per label without it.
 
-	| temps log msg warned |
+	A MODULE-BODY STATEMENT (aKind ``moduleBody'': an IR statement helper, the
+	IR or text ``initialize'', a text seam helper) is only counted, in rows of
+	its own (___irStats___ #frameLimitModuleBody and #frameLimitModuleBodyLog,
+	census row ``fl:moduleBody''): it neither raises nor warns.  The one real
+	crossing found is a data display of that kind, _ssl_data's ERR_CODES
+	(about 1,800 entries, one accumulator block of 18k words on IR), and
+	raising would make a strict cold ``import ssl'' fail.  Its frame is
+	``<module>'' and its only sends are the display's stores.  Splitting large
+	displays into bounded blocks is the follow-up that removes this exemption;
+	defs, class methods, class statement helpers and doits keep D9."
+
+	| temps log msg warned moduleBody |
 	temps := SessionTemps current.
-	temps at: #'___grailIRFrameLimitCount___'
-		put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0) + 1.
+	moduleBody := aKind asString = 'moduleBody'.
 	msg := ((anOver at: 4) ifTrue: ['a block in '] ifFalse: ['']) , aLabel
 		, ' is too large for GemStone''s debug info: its last step is at ip '
 		, (anOver at: 3) printString , ' (' , (anOver at: 2) printString
 		, ' words), and a frame past ip ' , (self ___frameLimitIp___ - 1) printString
 		, ' has no line, so a traceback through it would lose that frame'.
-	log := temps at: #'___grailIRFrameLimitLog___' otherwise: nil.
-	log isNil ifTrue: [
-		log := OrderedCollection new.
-		temps at: #'___grailIRFrameLimitLog___' put: log].
+	moduleBody
+		ifTrue: [
+			temps at: #'___grailIRFrameLimitModuleBodyCount___'
+				put: (temps at: #'___grailIRFrameLimitModuleBodyCount___' otherwise: 0) + 1.
+			log := temps at: #'___grailIRFrameLimitModuleBodyLog___' otherwise: nil.
+			log isNil ifTrue: [
+				log := OrderedCollection new.
+				temps at: #'___grailIRFrameLimitModuleBodyLog___' put: log]]
+		ifFalse: [
+			temps at: #'___grailIRFrameLimitCount___'
+				put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0) + 1.
+			log := temps at: #'___grailIRFrameLimitLog___' otherwise: nil.
+			log isNil ifTrue: [
+				log := OrderedCollection new.
+				temps at: #'___grailIRFrameLimitLog___' put: log]].
 	log size < 500 ifTrue: [log add: msg].
 	self ___irCensusOn___ ifTrue: [
 		self ___irCensusNote___: ('fl:' , aKind asString) asSymbol
 			module: self ___irCensusModuleName___ def: aLabel count: 1].
+	moduleBody ifTrue: [^ self].
 	self ___irStrict___ ifTrue: [
 		^ SystemError @env1:___signal___:
 			'Grail IR strict mode (GRAIL_IR_STRICT): ' , msg
@@ -8345,7 +8369,9 @@ importlib class >> ___irStats___ [
 
 	#frameLimit counts the methods built since ___irStatsReset___ that a
 	traceback could not place a frame of, and #frameLimitLog says which
-	(___checkFrameLimitOf___:kind:label:, P4.6d).  #frameMax, with the census
+	(___checkFrameLimitOf___:kind:label:, P4.6d); #frameLimitModuleBody and
+	#frameLimitModuleBodyLog the same for module-body statements, which are
+	counted only (___frameLimitExceeded___:kind:label:).  #frameMax, with the census
 	on, is the largest last-step ip per kind of method and block
 	(___irCensusFrameSizeOf___:kind:label:), or nil."
 
@@ -8363,6 +8389,8 @@ importlib class >> ___irStats___ [
 		at: #sessionInstalls put: (temps at: #'___grailIRInstallsTotal___' otherwise: KeyValueDictionary new) copy;
 		at: #frameLimit put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0);
 		at: #frameLimitLog put: (temps at: #'___grailIRFrameLimitLog___' otherwise: #());
+		at: #frameLimitModuleBody put: (temps at: #'___grailIRFrameLimitModuleBodyCount___' otherwise: 0);
+		at: #frameLimitModuleBodyLog put: (temps at: #'___grailIRFrameLimitModuleBodyLog___' otherwise: #());
 		at: #frameMax put: ((temps at: #'___grailIRCensus___' otherwise: nil)
 			ifNotNil: [:c | c at: #frameMax otherwise: nil]);
 		yourself
@@ -8383,6 +8411,8 @@ importlib class >> ___irStatsReset___ [
 	temps removeKey: #'___grailIRInstalls___' ifAbsent: [].
 	temps at: #'___grailIRFrameLimitCount___' put: 0.
 	temps removeKey: #'___grailIRFrameLimitLog___' ifAbsent: [].
+	temps at: #'___grailIRFrameLimitModuleBodyCount___' put: 0.
+	temps removeKey: #'___grailIRFrameLimitModuleBodyLog___' ifAbsent: [].
 
 ]
 
