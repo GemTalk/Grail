@@ -52,6 +52,21 @@ DirectCallsTestCase >> loadFixtureWithFlag: aBoolean ir: irBoolean as: aName [
 
 ]
 
+{ #category : 'Grail-Private' }
+DirectCallsTestCase >> mixedSummaryIr: irBoolean runWith: aBoolean as: aName [
+	"tests/python/direct_calls_mixed.py compiled with GRAIL_DIRECT_CALLS ON
+	(and GRAIL_IR_CODEGEN forced to irBoolean), then its summary() run with the
+	flag forced to aBoolean.  Every check runs inside summary(), so the classes,
+	stores and patches it makes happen under aBoolean too.  A fresh module per
+	call: a dispatcher one run installs must not answer for another."
+
+	| mod |
+	mod := self loadFixture: 'direct_calls_mixed.py' withFlag: true ir: irBoolean as: aName.
+	importlib ___directCallsForce___: aBoolean.
+	^ ((mod @env1:___pyAttrLoad___: #summary) @env1:___pyCallValue___: #() kw: nil) asString
+
+]
+
 { #category : 'Grail-Setup' }
 DirectCallsTestCase >> setUp [
 	"Snapshot the canonical-class registry: the fixture is loaded once per flag
@@ -70,7 +85,8 @@ DirectCallsTestCase >> tearDown [
 	importlib ___directCallsInvalidate___.
 	importlib ___irCodegenEnabledInvalidate___.
 	#('direct_calls_on' 'direct_calls_off' 'direct_calls_ir'
-	  'direct_calls_flag_on_on' 'direct_calls_flag_on_off' 'direct_calls_flag_on_ir') do: [:n |
+	  'direct_calls_flag_on_on' 'direct_calls_flag_on_off' 'direct_calls_flag_on_ir'
+	  'direct_calls_mixed_on' 'direct_calls_mixed_off' 'direct_calls_mixed_off_ir') do: [:n |
 		(importlib @env1:modules) removeKey: n asSymbol ifAbsent: [].
 		self ___forgetCanonicalModule___: n].
 	registrySnapshot ifNotNil: [:snap |
@@ -129,6 +145,44 @@ DirectCallsTestCase >> testFlagChangesTheEmittedShape [
 	self assert: (off includesString: 'value: nil') description: off.
 	self assert: (on includesString: ' foo: (') description: on.
 	self deny: (on includesString: '___pyAttrLoad___: #''foo''') description: on.
+
+]
+
+{ #category : 'Grail-Tests - Semantics' }
+DirectCallsTestCase >> testFlagOnCodeRunsWithDirectCallsOff [
+	"Code compiled with the flag on, run in a session with it off -- the
+	deployed stdlib after a default install, in a session started with
+	GRAIL_DIRECT_CALLS=0.  While the runtime behind a direct send (the miss
+	recovery, the setter divert, the class-body and monkeypatch dispatchers)
+	was gated on the session's flag, 8 of direct_calls_mixed.py's 10 checks
+	answered wrongly or died with an MNU no ``except'' could catch; one stored
+	its argument over a class attribute."
+
+	self
+		assert: (self mixedSummaryIr: false runWith: false as: 'direct_calls_mixed_off')
+		equals: '10 checks, 0 disagreeing []'
+
+]
+
+{ #category : 'Grail-Tests - Semantics' }
+DirectCallsTestCase >> testFlagOnCodeRunsWithDirectCallsOffIR [
+	"The same on the IR backend; skipped where the kernel cannot build IR."
+
+	importlib ___irCodegenSupported___ ifFalse: [^ self].
+	self
+		assert: (self mixedSummaryIr: true runWith: false as: 'direct_calls_mixed_off_ir')
+		equals: '10 checks, 0 disagreeing []'
+
+]
+
+{ #category : 'Grail-Tests - Semantics' }
+DirectCallsTestCase >> testFlagOnCodeRunsWithDirectCallsOn [
+	"The control for the two above: compiled and run with the flag on, as a
+	default install runs it."
+
+	self
+		assert: (self mixedSummaryIr: false runWith: true as: 'direct_calls_mixed_on')
+		equals: '10 checks, 0 disagreeing []'
 
 ]
 
