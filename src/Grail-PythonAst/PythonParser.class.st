@@ -46,7 +46,8 @@ Class {
 		'openExpressions',
 		'specFieldStarts',
 		'fstringNesting',
-		'lastCompoundStmt'
+		'lastCompoundStmt',
+		'numberRefusal'
 	],
 	#category : 'Grail-Parser'
 }
@@ -433,6 +434,11 @@ PythonParser class >> parse: aString evalInput: isEvalInput [
 	the parser finds before that line stands, and anything else -- an error at
 	or after it, or a parse that succeeds -- is the TabError.
 
+	A refused number (___numberOf___:) is the error whatever the parser said
+	after it, as CPython's parser stops at one.  Grail's tries a parse here and
+	there only to word another error, and drops what it raised: ``print N'' was
+	a missing parenthesis.
+
 	The source is read with universal newlines, as the tokenizer reads it, so
 	that an error is located in the text its tokens' positions count
 	(PythonParser >> source:)."
@@ -449,6 +455,7 @@ PythonParser class >> parse: aString evalInput: isEvalInput [
 		on: SyntaxError
 		do: [:ex |
 			(parser ___tabErrorPrecedes___: ex) ifTrue: [parser ___signalPendingTabError___].
+			(parser ___numberRefusalPrecedes___: ex) ifTrue: [parser ___signalNumberRefusal___].
 			self ___fillSyntaxErrorLocation___: ex
 				source: text
 				at: parser ___currentSourcePosition___.
@@ -1526,17 +1533,29 @@ PythonParser >> ___fieldIndexOf___: anError line: aLineName offset: anOffsetName
 ]
 
 { #category : 'Grail-parsing - atoms' }
+PythonParser >> ___fieldOffset___: aFieldStart of: aTok [
+	"What an index into the field of aTok, an f-string, that starts at
+	aFieldStart takes to be an index into the source, or nil when the
+	tokenizer recorded no start for it."
+
+	| anchor |
+	anchor := aTok fieldStarts ifNil: [nil] ifNotNil: [:fs |
+		fs detect: [:a | (a at: 1) = aFieldStart] ifNone: [nil]].
+	anchor isNil ifTrue: [^ nil].
+	^ (anchor at: 2) - (anchor at: 1)
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
 PythonParser >> ___fieldSyntaxError___: aMessage token: aTok fieldAt: aFieldStart from: aStartIndex to: anEndIndex [
 	"A SyntaxError about an f-string (or t-string) field's text from
 	aStartIndex to the EXCLUSIVE anEndIndex, nil for a point.  The text is
 	verbatim source, so an index into it maps to the source through the
 	field's recorded start."
 
-	| anchor offset |
-	anchor := aTok fieldStarts ifNil: [nil] ifNotNil: [:fs |
-		fs detect: [:a | (a at: 1) = aFieldStart] ifNone: [nil]].
-	anchor isNil ifTrue: [^ SyntaxError signal: aMessage].
-	offset := (anchor at: 2) - (anchor at: 1).
+	| offset |
+	offset := self ___fieldOffset___: aFieldStart of: aTok.
+	offset isNil ifTrue: [^ SyntaxError signal: aMessage].
 	^ PythonParser ___signal___: SyntaxError
 		message: aMessage
 		in: source from: aStartIndex + offset to: (anEndIndex ifNotNil: [:end | end + offset])
@@ -2538,6 +2557,40 @@ PythonParser >> ___messageOf___: aSyntaxError [
 	^ (message isKindOf: CharacterCollection)
 		ifTrue: [message]
 		ifFalse: [aSyntaxError messageText]
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___numberOf___: aToken [
+	"The number aToken, a NUMBER, spells.  One of too many digits has none, and
+	is a SyntaxError: past sys.set_int_max_str_digits, in CPython's words, and
+	past what a GemStone integer holds (~130144 bits), which CPython has no
+	limit for.  Both compiled, or ended the process: the kernel's NumericError
+	is not a Python exception, so no ``except'' could catch it."
+
+	| text refusal value |
+	text := aToken value.
+	text size > 640 ifFalse: [^ self parseNumberValue: text].
+	value := [self parseNumberValue: text]
+		on: ValueError , NumericError
+		do: [:ex |
+			refusal := (ex isKindOf: ValueError)
+				ifTrue: [(self ___messageOf___: ex)
+					, ' - Consider hexadecimal for huge integer literals to avoid decimal conversion limits.']
+				ifFalse: ['integer literal exceeds Grail integer capacity'].
+			ex return: nil].
+	refusal isNil ifTrue: [^ value].
+	numberRefusal isNil ifTrue: [numberRefusal := Array with: refusal with: aToken position].
+	^ self ___signalOnLine___: refusal at: aToken position
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
+	"Whether a number was refused (___numberOf___:) and aSyntaxError is some
+	other error, raised since.  An offset of 0 is the refusal's own."
+
+	^ numberRefusal notNil and: [(aSyntaxError dynamicInstVarAt: #'offset') ~= 0]
 
 ]
 
@@ -3630,6 +3683,16 @@ PythonParser >> ___signalFieldError___: anError in: aWrappedSource token: aTok f
 
 	| message |
 	message := self ___messageOf___: anError.
+	"An error with a line and no column (___signalOnLine___:at:) keeps to its
+	line.  Two on from column 0 is past the parenthesis Grail wrote before the
+	expression, which may itself stand for the newline before it."
+	(anError dynamicInstVarAt: #'offset') = 0 ifTrue: [
+		| index offset |
+		index := self ___fieldIndexOf___: anError line: #'lineno' offset: #'offset'
+			in: aWrappedSource at: anExpressionStart.
+		offset := self ___fieldOffset___: aFieldStart of: aTok.
+		^ self ___signalOnLine___: message
+			at: (offset isNil ifTrue: [nil] ifFalse: [index + 2 + offset])].
 	"A bracket the field leaves open, in a field the f-string ended inside of:
 	CPython's parser asks for the token after it and meets its lexer's error
 	first (``f'{a(''').  The parentheses the field is parsed in close a ``(''
@@ -3741,6 +3804,30 @@ PythonParser >> ___signalNoFStringConversionIn___: aFieldText at: anIndex token:
 		^ self ___fstringError___: 'conversion type must come right after the exclamation mark'
 			token: aTok fieldAt: aFieldStart from: anIndex to: nameEnd].
 	^ self ___fstringError___: 'invalid conversion character' token: aTok fieldAt: aFieldStart index: next
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalNumberRefusal___ [
+	"The error of the first number refused (___numberOf___:)."
+
+	^ self ___signalOnLine___: (numberRefusal at: 1) at: (numberRefusal at: 2)
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalOnLine___: aMessage at: aPosition [
+	"A SyntaxError on the line aPosition is on, at no column of it: CPython's
+	answer for an integer literal past the digit limit, ``to avoid a wall of
+	1000s of digits'' (Parser/pegen.c, _PyPegen_number_token).  Its offset and
+	end_offset are 0."
+
+	| location |
+	location := PythonParser ___locationIn___: source from: aPosition to: nil.
+	location ifNotNil: [
+		location @env0:at: 3 put: 0.
+		location @env0:at: 6 put: 0].
+	^ PythonParser ___signal___: SyntaxError message: aMessage located: location
 
 ]
 
@@ -4929,7 +5016,7 @@ PythonParser >> parseAtom [
 	tok isNumber ifTrue: [
 		self advance.
 		^ConstantAst new
-			value: (self parseNumberValue: tok value);
+			value: (self ___numberOf___: tok);
 			kind: nil;
 			token: tok ; yourself
 	].
@@ -7698,10 +7785,9 @@ PythonParser >> parseNumberValue: aString [
 	"Complex number"
 	(str notEmpty and: [(str last == $j) or: [str last == $J]]) ifTrue: [
 		| realPart |
-		realPart := str copyFrom: 1 to: str size - 1.
-		realPart := realPart size > 1000
-			ifTrue: [Float @env1:___floatFromNumeral___: realPart]
-			ifFalse: [realPart asNumber].
+		"A float whatever it looks like: 400 digits and a ``j'' is infj, where
+		the integer they spell is too large to convert."
+		realPart := Float @env1:___floatFromNumeral___: (str copyFrom: 1 to: str size - 1).
 		^complex @env1:__new__: 0.0 _: realPart
 	].
 
@@ -7722,10 +7808,18 @@ PythonParser >> parseNumberValue: aString [
 		^PythonParser integerFrom: (str copyFrom: 3 to: str size) radix: 2
 	].
 
-	"A float whose digits run past what asNumber can read: it clips the
-	exponent without counting them, so 1000...0e-20000 came out inf."
-	(str size > 1000 and: [(str includes: $.) or: [(str includes: $e) or: [str includes: $E]]]) ifTrue: [
-		^Float @env1:___floatFromNumeral___: str
+	str size > 640 ifTrue: [
+		"A float whose digits run past what asNumber can read: it clips the
+		exponent without counting them, so 1000...0e-20000 came out inf."
+		((str includes: $.) or: [(str includes: $e) or: [str includes: $E]]) ifTrue: [
+			^Float @env1:___floatFromNumeral___: str
+		].
+		"An integer that starts with a 0 is all zeros (the tokenizer refuses any
+		other), and CPython reads it with no limit on its length."
+		str first == $0 ifTrue: [^0].
+		"sys.set_int_max_str_digits applies to a literal as it does to int().
+		640 is the lowest limit it takes."
+		Integer @env1:___checkStrDigitLimit___: str
 	].
 
 	"Float or integer"

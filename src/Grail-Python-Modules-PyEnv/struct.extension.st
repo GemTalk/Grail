@@ -895,6 +895,11 @@ struct >> _parse: format [
 			(digit @env0:>= 0) @env0:and: [digit @env0:<= 9]
 		]] @env0:whileTrue: [
 			count := count @env0:* 10 @env0:+ digit.
+			"Refused as the digits are read, as CPython refuses it, whatever
+			follows them.  40,000 of them overflowed the kernel's integer, an
+			error no ``except'' could catch."
+			count @env0:> 9223372036854775807 ifTrue: [
+				^ self _raiseError: 'total struct size too long'].
 			sawDigit := true.
 			i := i @env0:+ 1
 		].
