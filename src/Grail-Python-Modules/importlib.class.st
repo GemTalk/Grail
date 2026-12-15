@@ -9198,12 +9198,15 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 					``S.__subclasshook__'' for ``class S(list, Mapping)'' answered
 					that instance method unbound, so ABCMeta's
 					``cls.__subclasshook__(C)'' raised ``type object 'S' has no
-					method''."
+					method''.  aClass gets a forwarder of its OWN instead, filed as
+					one, where instances need it (___grailMergeForwarder___:)."
 					(shouldCopy and: [sel == #'___pySlotIndexFor___:'
 						or: [sel == #'___pySlotsStrict___'
 						or: [| srcCat |
 							srcCat := [walker categoryOfSelector: sel environmentId: 1]
 								on: Error do: [:e | nil].
+							srcCat = #'Grail-Class Side Forwarders'
+								ifTrue: [aClass @env1:___grailMergeForwarder___: sel].
 							srcCat = #'Grail-Inferred Slots'
 								or: [srcCat = #'Grail-Class Side Forwarders']]]]) ifTrue: [shouldCopy := false].
 					shouldCopy ifTrue: [

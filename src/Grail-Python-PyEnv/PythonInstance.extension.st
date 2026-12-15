@@ -1,5 +1,23 @@
 Extension { #name : 'PythonInstance' }
 
+{ #category : 'Grail-Callable' }
+PythonInstance >> ___callSelectorBelow___: aClass [
+	"The form of __call__ a subclass of aClass, nearer to the receiver, defines
+	for itself, or nil when none does: the varargs form, which every def has
+	except one taking nothing but self, or else __call__."
+
+	| cls owner |
+	cls := self @env0:class.
+	owner := cls @env0:whichClassIncludesSelector: #'___call__:kw:' environmentId: 1.
+	(owner ~~ aClass and: [owner ~~ nil and: [owner @env0:inheritsFrom: aClass]])
+		ifTrue: [^ #'___call__:kw:'].
+	owner := cls @env0:whichClassIncludesSelector: #'__call__' environmentId: 1.
+	(owner ~~ aClass and: [owner ~~ nil and: [owner @env0:inheritsFrom: aClass]])
+		ifTrue: [^ #'__call__'].
+	^ nil
+
+]
+
 { #category : 'Python-Callable' }
 PythonInstance >> ___pyCallValue___: positional kw: kwargs [
 	"Forward the INDIRECT call protocol to ``value:value:'' above, which
@@ -271,7 +289,7 @@ PythonInstance >> value: positional value: kwargs [
 	varargs if present.  Raises a TypeError-shaped DNU if the
 	class doesn't implement ``__call__`` at all."
 
-	| nargs cls callSel varargsSel |
+	| nargs cls callSel varargsSel owner |
 	cls := self @env0:class.
 	(kwargs == nil or: [kwargs @env0:isEmpty]) ifTrue: [
 		nargs := positional @env0:size.
@@ -283,8 +301,17 @@ PythonInstance >> value: positional value: kwargs [
 				s @env0:nextPutAll: '__call__:'.
 				2 @env0:to: nargs do: [:i | s @env0:nextPutAll: '_:'].
 				s @env0:contents @env0:asSymbol].
-		((cls @env0:whichClassIncludesSelector: callSel environmentId: 1) notNil) ifTrue: [
-			^ self @env0:perform: callSel env: 1 withArguments: positional
+		owner := cls @env0:whichClassIncludesSelector: callSel environmentId: 1.
+		owner == nil ifFalse: [
+			"An INHERITED form of this arity is the method to run only when no
+			subclass between redefined __call__ with another: CPython finds the
+			nearest one and refuses the count.  Its varargs form does that, and
+			so does the bound method for a def with none."
+			(owner == cls or: [(self ___callSelectorBelow___: owner) == nil]) ifTrue: [
+				^ self @env0:perform: callSel env: 1 withArguments: positional].
+			(self ___callSelectorBelow___: owner) == #'__call__' ifTrue: [
+				^ (BoundMethod receiver: self selector: #'__call__')
+					value: positional value: kwargs]
 		].
 	].
 	"Three underscore prefix from BoundMethod's ``'_' , '__call__'

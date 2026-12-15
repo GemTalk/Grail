@@ -277,6 +277,18 @@ Behavior >> ___grailAsTuple___: aCollection [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailCallByReadSource___ [
+	"The varargs __call__ of a class whose class-side __call__ may have no
+	such form to forward to: call what the CLASS attribute reads as, which is
+	bound and checks its arguments by name and count."
+
+	^ '___call__: ___a1 kw: ___a2
+	^ (self @env0:class @env1:___pyAttrLoad___: #''__call__'')
+		@env1:value: ___a1 value: ___a2'
+
+]
+
 { #category : 'Grail-Reflection' }
 Behavior >> ___grailClassSideDefIsNearer___: aSym family: family [
 	"Does a class-side def (@staticmethod / @classmethod) of this name sit at
@@ -297,6 +309,10 @@ Behavior >> ___grailClassSideDefIsNearer___: aSym family: family [
 	[c ~~ nil and: [c ~~ PythonInstance and: [c ~~ Object]]] whileTrue: [
 		(c @env0:class ___grailOwnsPythonDef___: aSym family: family forwarders: false)
 			ifTrue: [^ true].
+		"The forwarder without the def beside it: a class-side def a SECONDARY
+		base supplied, whose copy here is filed as merged, not as a def
+		(importlib >> ___mergeSecondaryBases___:bases:resolved:)."
+		(c ___grailOwnsForwarder___: aSym family: family) ifTrue: [^ true].
 		(c ___grailOwnsPythonDef___: aSym family: family forwarders: false)
 			ifTrue: [^ false].
 		c := c @env0:superclass].
@@ -340,6 +356,20 @@ Behavior >> ___grailForwarderSourceTo___: aSelector [
 		send @env0:nextPutAll: arg].
 	^ ((head @env0:contents @env0:, lf) @env0:, '	^ self @env0:class ')
 		@env0:, send @env0:contents
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailForwardsDunder___: aName [
+	"Is the dunder aName one CPython looks up on an object's TYPE and binds
+	before it calls it, so that a @classmethod or @staticmethod spelling works
+	on instances?  Not those that are about the class itself, which no
+	instance is asked for, nor __get__, which slot_tp_descr_get calls
+	UNBOUND: a classmethod __get__ is ``'classmethod' object is not
+	callable''."
+
+	^ (#('__new__' '__get__' '__init_subclass__' '__class_getitem__'
+		'__subclasshook__' '__prepare__') @env0:includes: aName @env0:asString) not
 
 ]
 
@@ -395,8 +425,21 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	(test_descr test_reduce_copying), and format(), hash() and
 	sys.getsizeof() ignored a decorated __format__, __hash__ or __sizeof__.
 
+	And where NO base defines the name, for a dunder CPython looks up on the
+	type (___grailForwardsDunder___:).  Every reader of such a protocol asks
+	whether an instance answers the selector, and nothing answers __call__,
+	__add__ or __index__ by default, so ``@classmethod def __call__(cls, x)''
+	left its instances ``not callable'' (pyasn1's encoder and decoder) and
+	``@staticmethod def __add__(x)'' an unsupported operand.
+
 	A base's own forwarder does not count -- it already sends to ``self
-	class'', which is this class for this class's instances.
+	class'', which is this class for this class's instances.  Such a dunder
+	gets one of its own all the same: an instance call asks which class
+	defines __call__ nearest (PythonInstance >> ___callSelectorBelow___:).
+
+	The varargs spelling ``___call__:kw:'' is forwarded like the others,
+	although it begins as an internal name does: without it a base's ordinary
+	__call__ of another arity answered the calls the fixed forms did not.
 
 	__new__ is static by nature and never an instance method, in any arity:
 	an instance-side ``__new__:_:'' is what the allocator reads as a
@@ -419,34 +462,42 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	installed := false.
 	newDef := false.
 	md @env0:keys @env0:asArray
-		@env0:do: [:sel | | owner name |
+		@env0:do: [:sel | | owner name isDunder forwards |
 			"The Python name: the first keyword, less the leading ``_'' of the
 			varargs spelling ``_m:kw:''."
 			name := (sel @env0:asString @env0:subStrings: ':') @env0:first.
 			((sel @env0:asString @env0:endsWith: ':kw:') and: [name @env0:beginsWith: '_'])
 				ifTrue: [name := name @env0:copyFrom: 2 to: name @env0:size].
+			isDunder := name @env0:size @env0:> 4
+				and: [(name @env0:beginsWith: '__')
+				and: [(name @env0:endsWith: '__')
+				and: [(name @env0:beginsWith: '___') not
+				and: [(name @env0:endsWith: '___') not]]]].
+			forwards := isDunder and: [self ___grailForwardsDunder___: name].
 			((meta @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Methods'
 				and: [name @env0:= '__new__']) ifTrue: [newDef := true].
 			((meta @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Methods'
 				and: [(name @env0:= '__new__') @env0:not
-				and: [((sel @env0:asString @env0:copyFrom: 1 to: (3 @env0:min: sel @env0:size)) @env0:= '___') @env0:not]])
+				and: [forwards or: [(sel @env0:asString @env0:beginsWith: '___') not]]])
 				ifTrue: [ | ownerCat |
 					owner := sup @env0:whichClassIncludesSelector: sel environmentId: 1.
 					ownerCat := owner == nil
 						ifTrue: [nil]
 						ifFalse: [owner @env0:categoryOfSelector: sel environmentId: 1].
-					(owner ~~ nil
+					(forwards or: [owner ~~ nil
 						and: [ownerCat @env0:~= #'Grail-Class Side Forwarders'
-						and: [((name @env0:size @env0:> 4
-								and: [(name @env0:beginsWith: '__')
-								and: [name @env0:endsWith: '__']])
-							or: [owner ~~ PythonInstance
-								and: [owner ~~ Object
-								and: [self ___isPythonSourceMethodCategory___: ownerCat]]])]])
+						and: [isDunder
+						or: [owner ~~ PythonInstance
+							and: [owner ~~ Object
+							and: [self ___isPythonSourceMethodCategory___: ownerCat]]]]]])
 						ifTrue: [
 							self ___compileMethod: (self ___grailForwarderSourceTo___: sel)
 								category: 'Grail-Class Side Forwarders'.
 							installed := true]]].
+	(self ___grailNeedsCallByRead___) ifTrue: [
+		self ___compileMethod: self ___grailCallByReadSource___
+			category: 'Grail-Class Side Forwarders'.
+		installed := true].
 	lf := String @env0:with: Character @env0:lf.
 	"A decorated __new__ needs no forwarder but does need the class READ to
 	prefer it: ``Sub.__new__'' over a base's ordinary ``def __new__'' is the
@@ -457,6 +508,28 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	newDef ifTrue: [
 		meta ___compileMethod: ('___grailClassSideNew___' @env0:, lf) @env0:, '	^ true'
 			category: 'Grail-Class Side Forwarders']
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailMergeForwarder___: aSelector [
+	"The receiver merged a secondary base whose class-side def answers
+	aSelector on that base's instances through a forwarder
+	(___grailInstallClassSideForwarders___).  Give the receiver its own, which
+	reaches the def the merge copies onto the receiver's class side."
+
+	| name lf |
+	name := (aSelector @env0:asString @env0:subStrings: ':') @env0:first.
+	((aSelector @env0:asString @env0:endsWith: ':kw:') and: [name @env0:beginsWith: '_'])
+		ifTrue: [name := name @env0:copyFrom: 2 to: name @env0:size].
+	(self ___grailForwardsDunder___: name) ifFalse: [^ self].
+	lf := String @env0:with: Character @env0:lf.
+	self ___compileMethod: (aSelector == #'___call__:kw:'
+			ifTrue: [self ___grailCallByReadSource___]
+			ifFalse: [self ___grailForwarderSourceTo___: aSelector])
+		category: 'Grail-Class Side Forwarders'.
+	self @env0:class ___compileMethod: ('___grailClassSideOverrides___' @env0:, lf) @env0:, '	^ true'
+		category: 'Grail-Class Side Forwarders'
 
 ]
 
@@ -502,6 +575,42 @@ Behavior >> ___grailMethodCodeTable___ [
 				self ___grailStampClassCellFreevars___: table owner: owner.
 				unstamped @env0:remove: accessor].
 	^ table
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailNeedsCallByRead___ [
+	"Does the receiver's class body define __call__ on the class side in fixed
+	forms only?  A @staticmethod, and a @classmethod taking nothing but cls,
+	have no ``___call__:kw:'', so a call of an instance with a keyword or a
+	wrong count found no __call__ at all."
+
+	| meta md |
+	meta := self @env0:class.
+	md := meta @env0:methodDictForEnv: 1.
+	(md == nil or: [md @env0:includesKey: #'___call__:kw:']) ifTrue: [^ false].
+	^ #(#'__call__' #'__call__:' #'__call__:_:' #'__call__:_:_:' #'__call__:_:_:_:'
+		#'__call__:_:_:_:_:' #'__call__:_:_:_:_:_:') @env0:anySatisfy: [:sel |
+			(md @env0:includesKey: sel)
+				and: [(meta @env0:categoryOfSelector: sel environmentId: 1)
+					@env0:= #'Grail-Class Methods']]
+
+]
+
+{ #category : 'Grail-Reflection' }
+Behavior >> ___grailOwnsForwarder___: aSym family: family [
+	"Does the receiver's own env-1 method dictionary hold a class-side
+	forwarder for aSym, or for a spelling of it in family?"
+
+	| md hit |
+	md := self @env0:methodDictForEnv: 1.
+	md == nil ifTrue: [^ false].
+	hit := [:sel | (md @env0:includesKey: sel)
+		and: [(self @env0:categoryOfSelector: sel environmentId: 1)
+			@env0:= #'Grail-Class Side Forwarders']].
+	(hit @env0:value: aSym) ifTrue: [^ true].
+	family == nil ifTrue: [^ false].
+	^ family @env0:anySatisfy: [:sel | sel ~~ nil and: [hit @env0:value: sel]]
 
 ]
 
