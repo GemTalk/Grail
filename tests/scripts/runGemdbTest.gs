@@ -39,7 +39,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out evalPython failures check r |
+| out evalPython failures check r passed |
 out := GsFile stdout.
 evalPython := [:src |
   | moduleScope scope module |
@@ -261,11 +261,25 @@ gemdb.root["gemdb_test"]["n"]
 §6.2).  A generator reaches a Semaphore, which is instancesNonPersistent, so the
 kernel refuses the commit with TransactionError 2407 -- and that Smalltalk error
 used to tear through gemdb.commit() uncaught, ending this statement.  Now it is
-gemdb.SessionStateError (a TypeError too).  The refused transaction cannot
-commit again even without the generator (the kernel wants an abort first), and
-says so as a GemDBError; the abort then restores commits."
+gemdb.SessionStateError (a TypeError too).
+
+Taking the generator out does not make the transaction committable; only an
+abort restores commits.  HOW the second commit fails depends on the kernel:
+* up to the 4.0.0.a10 built 2026-12-11 (so a8, the floor), the refusal came
+  partway through the flush, and any commit before an abort is a GemDBError
+  (2403/2424);
+* the a10 built 2026-12-14 refuses before it flushes (GemStone bug 52136), and a
+  session may fix the reference and retry.  That works when the reference to the
+  non-persistable object itself is cleared, but not when the new object HOLDING
+  it is dropped, as a generator holds its Semaphore: the dropped object is still
+  in the commit, which is refused again with 2407, a SessionStateError.
+A kernel that finishes 52136 would commit the retry, so that answer is accepted
+too.  Both a10 builds have one version string, so the test cannot pick the answer
+by kernel; it holds each to its consequence instead: ``kept'', stored beside the
+generator, is in the repository exactly when the retry committed."
 r := evalPython value: '
 import gemdb
+gemdb.root["gemdb_test"]["kept"] = 1
 gemdb.root["gemdb_test"]["gen"] = (x for x in ())
 try:
     gemdb.commit()
@@ -283,9 +297,12 @@ except gemdb.SessionStateError:
 except gemdb.GemDBError:
     r2 = "needs-abort"
 gemdb.abort()
+kept = "kept" in gemdb.root["gemdb_test"]
+if kept:
+    del gemdb.root["gemdb_test"]["kept"]
 gemdb.root["gemdb_test"]["n"] = 5
 gemdb.commit()
-r + "/" + r2 + "/" + str("gen" in gemdb.root["gemdb_test"]) + "/" + p + "/" + str("(a generator) holds a Semaphore" in m)
+r + "/" + r2 + ":" + str(kept) + "/" + str("gen" in gemdb.root["gemdb_test"]) + "/" + p + "/" + str("(a generator) holds a Semaphore" in m)
 '.
 "When the refusal names no path, print what the search saw: the miss has
 happened only inside full run_tests.sh runs, never alone, so the log of the
@@ -294,10 +311,14 @@ run it happens in is the only evidence (importlib >> ___grailRefusalPathTo___:).
   out nextPutAll: 'REFUSAL TRACE (no path found) r=', r printString; cr.
   (SessionTemps current at: #GrailRefusalTrace otherwise: #()) do: [:l |
     out nextPutAll: 'REFUSAL TRACE ', l; cr]].
+"The answer on a failure: a kernel that changes this again shows in the log."
+passed := #( 'needs-abort:False' 'sessionstate:False' 'committed:True' ) anySatisfy: [:second |
+  r at: 1 equals: 'refused:True:False/' , second , '/False/'].
+passed ifFalse: [out nextPutAll: 'REFUSED COMMIT r=', r printString; cr].
 check value: 'explicit commit of a generator: SessionStateError, then abort, then commits'
-  value: (r copyFrom: 1 to: 37) = 'refused:True:False/needs-abort/False/'.
+  value: passed.
 check value: 'the refusal names where the generator is held, in Python terms'
-  value: r = 'refused:True:False/needs-abort/False/gemdb.root[''gemdb_test''][''gen'']/True'.
+  value: (r endsWith: '/gemdb.root[''gemdb_test''][''gen'']/True').
 
 "A C EXTENSION'S OBJECT IS NEVER COMMITTED either.  Its proxy holds a pointer
 into this gem's process, which a later session would read as garbage, and the
