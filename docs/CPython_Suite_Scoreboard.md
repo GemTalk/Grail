@@ -183,7 +183,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_fileio | OK | 99 | 0 | 0 | 3 |  |
 | test.test_defaultdict | OK | 13 | 0 | 0 | 0 |  |
 | test.test_exceptions | OK | 107 | 0 | 0 | 37 |  |
-| test.test_descr | ERROR | 162 | 13 | 7 | 15 |  |
+| test.test_descr | ERROR | 162 | 6 | 5 | 15 |  |
 | test.test_cmd | OK | 7 | 0 | 0 | 3 |  |
 | test.test_sched | OK | 11 | 0 | 0 | 0 |  |
 | test.test_fileinput | OK | 57 | 0 | 0 | 1 |  |
@@ -217,7 +217,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_fstring | OK | 90 | 0 | 0 | 5 |  |
 | test.test_type_aliases | OK | 30 | 0 | 0 | 0 |  |
 | test.test_type_params | OK | 108 | 0 | 0 | 0 |  |
-| test.test_types | ERROR | 129 | 0 | 1 | 7 |  |
+| test.test_types | OK | 129 | 0 | 0 | 7 |  |
 | test.test_cmath | OK | 33 | 0 | 0 | 1 |  |
 | test.test_graphlib | OK | 17 | 0 | 0 | 1 |  |
 | test.test_genericalias | OK | 36 | 0 | 0 | 0 |  |
@@ -235,8 +235,8 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_structseq | OK | 25 | 0 | 0 | 1 |  |
 | test.test_calendar | OK | 78 | 0 | 0 | 17 |  |
 | test.test_context | OK | 56 | 0 | 0 | 23 |  |
-| test.test_dataclasses | FAIL | 280 | 1 | 0 | 2 |  |
-| test.test_memoryio | FAIL | 182 | 8 | 0 | 5 |  |
+| test.test_dataclasses | OK | 280 | 0 | 0 | 3 |  |
+| test.test_memoryio | OK | 182 | 0 | 0 | 5 |  |
 | test.test_unpack_ex | OK | 1 | 0 | 0 | 0 |  |
 | test.test_extcall | OK | 1 | 0 | 0 | 0 |  |
 | test.test_charmapcodec | OK | 4 | 0 | 0 | 0 |  |
