@@ -1880,6 +1880,24 @@ CallAst class >> printEnclosingClassOn: aStream [
 
 ]
 
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> redirectedAccessor [
+	"def -> name while ClassDefAst registers a property accessor it compiles
+	under a private name -- ``___propDeleter_x'', ``___propSetter_x'' -- for
+	an IR build, or nil (FunctionDefAst >> privateAccessorName).  Keyed by the
+	def, so a def nested in the accessor, which a method-local class's build
+	compiles during the registration, keeps its own name."
+
+	^ self ___compileContext___ at: #'redirectedAccessor' otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> redirectedAccessor: anAssociationOrNil [
+	self ___compileContext___ at: #'redirectedAccessor' put: anAssociationOrNil
+
+]
+
 { #category : 'Grail-Class-Call Fast Path' }
 CallAst class >> resolveClassForName: aReceiverName [
 	"Return the GemStone class registered under `aReceiverName` in the
