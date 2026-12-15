@@ -457,8 +457,26 @@ object-model difference test_typing happened to exercise.
 - `object.__setattr__(cls, ...)` on a class is refused unless the slot came from
   `type` or a metaclass ("can't apply this __setattr__ to type object").
   `object.__delattr__` is not: it and `type.__delattr__` are one handle in Grail.
-- `type.__dict__['__doc__']` is a getset descriptor that sets and refuses as the
-  class store does; `del Cls.__doc__` raises CPython's TypeError.
+- `type.__dict__['__doc__']`, `['__name__']`, `['__qualname__']` and
+  `['__module__']` are getset descriptors that set and refuse as the class store
+  does. Deleting any of them, `__bases__` or `__type_params__` from a class raises
+  CPython's TypeError ("cannot delete '__qualname__' attribute of immutable
+  type"). Storing `__name__` or `__qualname__` on a built-in type is refused; it
+  was an uncatchable doesNotUnderstand.
+- `int`'s, `float`'s and `complex`'s `real`, `imag`, `numerator` and `denominator`
+  in the class `__dict__` are getset or member descriptors with CPython's
+  docstrings, and so are FileIO's `closed`, `closefd`, `mode` and `_blksize`. They
+  were method descriptors (a function for FileIO) with no docstring. An
+  instance still reads the value. `_blksize` refuses a store.
+- A built-in method assigned in a class body to a class it does not apply to
+  (`class A(int): __eq__ = str.__eq__`) raises CPython's TypeError when the
+  operator reaches it. It used to be ignored, so int's own `__eq__` ran.
+- A subclass of int, float or str gets `!=` from its base's values, never through
+  a replaced `__eq__`, as CPython's `__ne__` does. A `__eq__` answering a non-bool
+  made `!=` an uncatchable doesNotUnderstand #not.
+- A classmethod's or staticmethod's `__annotations__` and `__annotate__` are kept
+  in its `__dict__` when first read, so a store replaces them and a delete brings
+  the function's back.
 - `del obj.__dict__` empties an instance's dict; an exception's `__dict__` can be
   replaced but not deleted; a module's is read-only.
 - A non-string key in an instance `__dict__` is compared against the name an

@@ -9323,8 +9323,14 @@ Object >> ___classDict___ [
 			member-shadowed ``property'' that it keeps otherwise, so a property
 			there put ``first'' in dir(MainEnum.second).  It was the getter
 			function, which a subclass's ``spam = Base.__dict__['spam']''
-			copied with no ``getter'' to call (test_dynamicclassattribute)."
-			d @env0:at: nm put: um ___grailPropertyOrSelf___]].
+			copied with no ``getter'' to call (test_dynamicclassattribute).
+
+			A built-in's computed attribute is entered as the getset or member
+			descriptor CPython's dict holds, the one a read off the class answers
+			(UnboundMethod class >> ___builtinDataDescriptorOn___:selector:)."
+			d @env0:at: nm put: ((UnboundMethod ___builtinDataDescriptorOn___: self
+					selector: nm @env0:asSymbol)
+				@env0:ifNil: [um ___grailPropertyOrSelf___])]].
 	"(c) own instance-side methods."
 	imd := [self @env0:methodDictForEnv: 1] @env0:on: AbstractException do: [:e | e @env0:return: nil].
 	imd == nil ifFalse: [
@@ -9649,9 +9655,14 @@ Object >> ___classDict___ [
 	class's __doc__ is read and set through it, and it refuses what
 	check_set_special_type_attr refuses (test_descr test_set_doc calls its
 	__set__ on list and its __delete__ on a class).  ``type.__doc__'' still
-	reads the docstring, as the getset answers it for type itself."
+	reads the docstring, as the getset answers it for type itself.
+
+	Its ``__name__'', ``__qualname__'' and ``__module__'' entries are getsets
+	under the same rule, which test_descr test_qualname calls on str; they
+	were missing, so ``type.__dict__['__qualname__']'' was a KeyError."
 	self == type ifTrue: [
-		d @env0:at: '__doc__' put: (self ___grailGetSetDescriptor___: '__doc__')].
+		#('__doc__' '__name__' '__qualname__' '__module__') @env0:do: [:nm |
+			d @env0:at: nm put: (self ___grailGetSetDescriptor___: nm)]].
 	"SOURCE ORDER for a class a class statement built.  The sections above
 	read the holder, then the instance-side method dictionary, then the
 	metaclass's -- two of them hash-ordered -- so ``z = 1; def b; a = 2''
@@ -10709,13 +10720,27 @@ Object >> ___grailAttrMethodShadow___: aSym [
 	 normally'' -- for every other object in the system.  The directed send is the
 	 same ``with:performMethod:'' idiom object>>__getattribute__: already uses to
 	 avoid calling the hook back into itself."
+	"A TypeError from the read is no deleted attribute: it is a built-in's
+	method refusing to bind this instance -- ``__eq__ = str.__eq__'' in an
+	int subclass, whose ``a == a'' CPython refuses as ``descriptor '__eq__'
+	requires a 'str' object but received a 'A''' (test_descr
+	test_wrong_class_slot_wrapper).  Answering nil ran int's own comparison
+	instead.  The class's method is called with this instance, and refuses it
+	there in those words."
 	| v m |
 	m := self ___grailAttrLoadSkippingHooks___.
 	v := [m == nil
 			ifTrue: [self ___pyAttrLoad___: aSym]
 			ifFalse: [self @env0:with: aSym @env0:performMethod: m]]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		@env0:on: AbstractException do: [:ex |
+			ex @env0:return: ((ex @env0:isKindOf: TypeError)
+				ifTrue: [#'___refused___']
+				ifFalse: [nil])].
 	v == nil ifTrue: [^ nil].
+	v == #'___refused___' ifTrue: [
+		^ ((self ___typeDunder___: aSym) @env0:isKindOf: UnboundMethod)
+			ifTrue: [MethodBinding instance: self callable: (self ___typeDunder___: aSym)]
+			ifFalse: [nil]].
 	((v isKindOf: BoundMethod) and: [(v @env0:receiver) == self]) ifTrue: [^ nil].
 	(v isKindOf: MethodBinding) ifTrue: [^ v].
 	"Bind by what the CLASS holds, not by what the read answered.  The read
@@ -11627,6 +11652,17 @@ Object >> ___grailGetSetDescriptor___: aName [
 	once per class and session so ``C.__dict__['__dict__'] is
 	C.__dict__['__dict__']'' as in CPython."
 
+	^ self ___grailGetSetDescriptor___: aName doc: nil
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailGetSetDescriptor___: aName doc: aDoc [
+	"___grailGetSetDescriptor___: carrying the getset's own docstring, as a
+	built-in's computed attribute does (``float.real.__doc__''); nil leaves
+	the descriptor to pick CPython's.  The first build for a class and name is
+	the one every later read answers."
+
 	| cache per desc |
 	cache := SessionTemps @env0:current
 		@env0:at: #'GrailGetSetDescriptors'
@@ -11636,7 +11672,8 @@ Object >> ___grailGetSetDescriptor___: aName [
 	desc == nil ifFalse: [^ desc].
 	desc := (((importlib @env0:___instance___) @env1:import_module: 'types')
 		@env1:___pyAttrLoad___: #'GetSetDescriptorType')
-			@env1:value: { aName. self } value: nil.
+			@env1:value: (aDoc == nil ifTrue: [{ aName. self }] ifFalse: [{ aName. self. aDoc }])
+			value: nil.
 	per @env0:at: aName put: desc.
 	^ desc
 
@@ -12307,6 +12344,17 @@ Object >> ___grailMemberDescriptor___: aName [
 	session, so ``K.a is K.__dict__['a']'' as in CPython (#1694).
 	Instances never consult it: a slot is an instVar reached by index."
 
+	^ self ___grailMemberDescriptor___: aName doc: nil
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailMemberDescriptor___: aName doc: aDoc [
+	"___grailMemberDescriptor___: carrying the member's own docstring, as a
+	built-in type's struct member does (``complex.real.__doc__''); a slot's is
+	None.  The first build for a class and name is the one every later read
+	answers."
+
 	| cache per desc |
 	cache := SessionTemps @env0:current
 		@env0:at: #'GrailMemberDescriptors'
@@ -12316,7 +12364,8 @@ Object >> ___grailMemberDescriptor___: aName [
 	desc == nil ifFalse: [^ desc].
 	desc := (((importlib @env0:___instance___) @env1:import_module: 'types')
 		@env1:___pyAttrLoad___: #'MemberDescriptorType')
-			@env1:value: { aName. self } value: nil.
+			@env1:value: (aDoc == nil ifTrue: [{ aName. self }] ifFalse: [{ aName. self. aDoc }])
+			value: nil.
 	per @env0:at: aName put: desc.
 	^ desc
 
@@ -16177,25 +16226,6 @@ Object >> ___pyAttrDelete___: aName [
 	| sym owned enumCls rec |
 	sym := aName @env0:asSymbol.
 	(self isKindOf: Behavior) ifTrue: [
-		"``__type_params__'' CANNOT BE DELETED.  CPython refuses with a
-		TypeError -- not the AttributeError a missing attribute gets -- because
-		the slot is part of the type rather than an entry in its namespace: it
-		always reads, as an empty tuple for a class that declares no type
-		parameters, so there is nothing for a delete to remove.  A class may
-		ASSIGN over it, which test_builtin's test_type_typeparams does
-		immediately before trying the delete and then checks the assignment
-		SURVIVED the refusal."
-		sym @env0:== #'__type_params__' ifTrue: [
-			^ TypeError ___signal___: 'cannot delete ''__type_params__'' attribute of '
-				@env0:, self ___grailPythonClassNameForError___].
-		"``del Cls.__bases__'' is refused the same way, and in the same words
-		check_set_special_type_attr uses for every special type attribute -- an
-		``immutable type'' even for a class whose bases may be ASSIGNED
-		(test_descr test_mutable_bases).  It fell to the class's own dict and
-		raised an AttributeError, or deleted nothing."
-		sym @env0:== #'__bases__' ifTrue: [
-			^ TypeError ___signal___: 'cannot delete ''__bases__'' attribute of immutable type '''
-				@env0:, (self @env1:___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''''].
 		"``del Cls.__dict__'' is the store's refusal (see ___pyAttrStore___:put:):
 		type's __dict__ getset has no setter, and CPython words a delete the
 		same way (#1699)."
@@ -16226,13 +16256,22 @@ Object >> ___pyAttrDelete___: aName [
 				'cannot set ''' @env0:, aName @env0:asString @env0:,
 					''' attribute of immutable type ''' @env0:,
 					self @env0:___pyClassNameForError___ @env0:, ''''].
-		"``del Cls.__doc__'' is type's __doc__ getset refusing a delete, in
-		check_set_special_type_attr's words -- ``immutable type'' even for a
-		class whose __doc__ may be ASSIGNED, like __bases__ above.  It deleted
-		the docstring (test_descr test_set_doc, which then reads it back)."
-		sym @env0:== #'__doc__' ifTrue: [
-			^ TypeError ___signal___: 'cannot delete ''__doc__'' attribute of immutable type '''
-				@env0:, (self @env1:___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''''].
+		"type's special attributes CANNOT BE DELETED from a class, even one that
+		may ASSIGN them: CPython's getsets for __name__, __qualname__, __module__,
+		__bases__, __doc__ and __type_params__ refuse a delete in
+		check_set_special_type_attr's words, ``immutable type'' and all.  Each
+		is part of the type rather than an entry in its namespace, so there is
+		nothing for a delete to remove.  Grail deleted __doc__ and __module__,
+		and answered an AttributeError for __name__ and __qualname__ (test_descr
+		test_set_doc, test_qualname and test_mutable_bases; test_builtin
+		test_type_typeparams checks that an assigned __type_params__ SURVIVES the
+		refusal).  A built-in type took the refusal above, which CPython words
+		``cannot set''."
+		(#(#'__name__' #'__qualname__' #'__module__' #'__bases__' #'__doc__' #'__type_params__')
+			@env0:includes: sym) ifTrue: [
+				^ TypeError ___signal___: 'cannot delete ''' @env0:, sym @env0:asString
+					@env0:, ''' attribute of immutable type '''
+					@env0:, (self @env1:___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''''].
 		"Enum members are undeletable: ``del Color.RED'' raises AttributeError
 		(CPython EnumType.__delattr__), the mirror of the reassignment guard in
 		__setattr__:_:.  Needed HERE now that a member is a holder entry like
@@ -18201,6 +18240,18 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		NamedTuple its Generic base, its __class_getitem__ and its
 		__parameters__.  The class-side read performs the getter, so the store
 		was silently lost.  See ___grailAssignBases___:."
+		"A BUILT-IN type's names are as immutable as the rest of it: ``str.__name__
+		= 'x''' is the immutable-type TypeError every other store on it raises.
+		The branches below route a Python class's store to its holder, which a
+		built-in has none of, so the store died on a MessageNotUnderstood no
+		Python code could catch -- ``type.__dict__['__qualname__'].__set__(str,
+		'Oink')'' (test_descr test_qualname) ended the run."
+		(((aName @env0:asString @env0:= '__qualname__') or: [aName @env0:asString @env0:= '__name__'])
+			and: [(self ___respondsTo___: #___dynInstVars___) @env0:not]) ifTrue: [
+				^ TypeError ___signal___:
+					'cannot set ''' @env0:, aName @env0:asString @env0:,
+						''' attribute of immutable type ''' @env0:,
+						self @env0:___pyClassNameForError___ @env0:, ''''].
 		(aName @env0:asString @env0:= '__bases__') ifTrue: [
 			(self ___grailAssignBases___: aValue) ifTrue: [^ aValue]].
 		(aName @env0:asString @env0:= '__qualname__') ifTrue: [
