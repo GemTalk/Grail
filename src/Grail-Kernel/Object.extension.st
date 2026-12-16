@@ -1353,9 +1353,16 @@ Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray 
 
 { #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kwOrNil [
-	"Invoke what ___grailSelfSendOverrideFor___ found, binding self only for a
-	class-level override -- an instance attribute is a plain function and
-	CPython does not pass the instance to it.
+	"Invoke what ___grailSelfSendOverrideFor___ found.  An instance attribute
+	is called as it is: CPython does not pass the instance to it.  A class-level
+	override is what ``type(obj).__dict__['m']'' holds, and ___typeAttrBound___:
+	decides what becomes of it, as for any value found on a type: a function
+	binds self, a descriptor (functools.singledispatchmethod, a user __get__
+	class) is asked, and anything else -- a Mock, an object with __call__, a
+	builtin function, a method already bound -- is called with the arguments
+	alone.  This used to prepend self to all of the last group, so under
+	``mock.patch.object(C, 'm')'' a method's own ``self.m(x)'' was recorded as
+	``call(self, x)''.
 
 	Nothing is marked, recorded or unwound here.  A ``wraps='' mock re-enters the
 	method it wrapped, and what stops that becoming a loop is the selector PIN
@@ -1365,20 +1372,8 @@ Object >> ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kw
 
 	| fn |
 	fn := anOverride @env0:at: 2.
-	"A class-level DESCRIPTOR (functools.singledispatchmethod, a user __get__
-	class) binds through __get__ rather than by prepending self: CPython's
-	``obj.m(x)'' is ``type(obj).__dict__['m'].__get__(obj, type(obj))(x)''.
-	Functions, blocks and method wrappers keep the prepend (GRAIL_DIRECT_CALLS
-	installs dispatchers for class-body descriptors too -- see
-	___grailClassBodyStoreShadows___:name:)."
-	((anOverride @env0:at: 1)
-		and: [object @env0:___grailIsBindingDescriptor___: fn]) ifTrue: [
-			^ ((fn @env1:___pyAttrLoad___: #'__get__')
-				@env1:value: { self. self @env0:class } value: nil)
-				@env1:value: posArgs @env0:asArray value: kwOrNil].
-	^ (anOverride @env0:at: 1)
-		ifTrue: [fn @env1:value: ({ self } @env0:, posArgs @env0:asArray) value: kwOrNil]
-		ifFalse: [fn @env1:value: posArgs @env0:asArray value: kwOrNil]
+	(anOverride @env0:at: 1) ifTrue: [fn := self @env1:___typeAttrBound___: fn].
+	^ fn @env1:value: posArgs @env0:asArray value: kwOrNil
 
 ]
 

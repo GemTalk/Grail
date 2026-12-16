@@ -6254,10 +6254,10 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 	``cls.__init__ = synth_fn'' lands in the class''s ___dynInstVars___
 	store.  Probe for it BEFORE the static dispatch so dataclass-
 	style synthesis (or any runtime mutation of __init__) takes
-	effect.  When found, prepend the instance to ___pos___ args and
-	forward via ___pyCallValue___ — matches CPython''s descriptor
-	read.  When absent (the common case), fall through to the
-	statically-compiled dispatch below.
+	effect.  When found, bind it as CPython''s descriptor read does
+	(object >> ___typeAttrBound___:: a function takes the instance, a
+	Mock does not) and forward via ___pyCallValue___.  When absent (the
+	common case), fall through to the statically-compiled dispatch below.
 
 	Whichever __init__ runs, what it answers is checked: CPython refuses
 	one that returns anything but None (Object >> ___checkInitResult___)."
@@ -6265,7 +6265,7 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 		nextPutAll: 'dynInit := self @env1:___dynamicClassAttr___: #''__init__''.';
 		nextPutAll: lf;
 		nextPutAll: 'dynInit == nil ifFalse: [';
-		nextPutAll: '(dynInit @env1:___pyCallValue___: ({ instance } @env0:, ___pos___) kw: ___kw___) @env0:___checkInitResult___.';
+		nextPutAll: '((instance @env1:___typeAttrBound___: dynInit) @env1:___pyCallValue___: ___pos___ kw: ___kw___) @env0:___checkInitResult___.';
 		nextPutAll: '^ instance].';
 		nextPutAll: lf.
 	initSelector ifNotNil: [

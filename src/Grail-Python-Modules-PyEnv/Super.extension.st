@@ -342,14 +342,17 @@ Super >> ___bindHolderValue___: v [
 	functools.cached_property, Werkzeug's or Django's -- is asked the same way
 	(object >> ___isValueDescriptor___:, the test the instance read uses).
 	``super().p'' over a parent's cached_property answered a MethodBinding
-	around the descriptor instead of the parent's value."
+	around the descriptor instead of the parent's value.
+
+	Of the rest only a function binds obj; a Mock, a builtin function or a
+	method already bound comes back as it is (object >> ___typeAttrBound___:)."
 
 	| inst owner |
 	((v @env0:isKindOf: PyClassMethod)
 		or: [(v @env0:isKindOf: PyStaticMethod)
 		or: [(v @env0:isKindOf: PropertyDescriptor)
 		or: [obj ___isValueDescriptor___: v]]])
-			ifFalse: [^ MethodBinding instance: obj callable: v].
+			ifFalse: [^ obj ___typeAttrBound___: v].
 	(obj @env0:isKindOf: Behavior)
 		ifTrue: [inst := None. owner := obj]
 		ifFalse: [inst := obj. owner := obj @env0:class].
