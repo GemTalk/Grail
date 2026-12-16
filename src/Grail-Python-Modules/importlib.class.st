@@ -3073,6 +3073,28 @@ importlib class >> ___copySessionMethod___: sel from: aProvider to: aClass prefi
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___copyShadowsOf___: selectors in: methodDict from: aProvider to: aClass [
+	"Give aClass the ``___grailOrig_'' shadows of those of selectors that
+	aProvider, whose env-1 methods are methodDict, holds as self-send
+	dispatchers.
+
+	A dispatcher falls through to the shadow of its own class's method (object
+	class >> ___grailInstallOneDispatcher___:definedIn:name:), so the merge
+	copies the two together or not at all.  Copied alone, beside a method of
+	aClass's own or one merged from another base, the shadow passed for that
+	method's saved original: with ``S.m'' patched before ``class D(P, S)''
+	defines its own m, the first override put on D made every other D run S's
+	m."
+
+	selectors do: [:sel | | shadow |
+		shadow := ('___grailOrig_' , sel asString) asSymbol.
+		(methodDict includesKey: shadow) ifTrue: [
+			self ___copyMethod___: shadow from: aProvider to: aClass
+				category: 'Grail-MI-Inherited']]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___currencyMemo___ [
 	"Session-local (module name -> Boolean) verdicts of ___isCurrentModule___:."
@@ -8578,6 +8600,15 @@ importlib class >> ___isDatetimeValueClass___: b [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+importlib class >> ___isDispatcherShadow___: aSelector [
+	"Is aSelector one a self-send dispatcher keeps the original under:
+	``___grailOrig_'' and the selector it stands for?"
+
+	^ aSelector asString beginsWith: '___grailOrig_'
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___isEnumClass___: b [
 	"Is b Enum or a subclass (Grail's Enum is a Smalltalk class)?"
@@ -9457,9 +9488,10 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 			and: [(walker isKindOf: Behavior)
 			and: [(walker whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) ~~ nil]]]]]
 			whileTrue: [
-			| md mdc kernelSlots ownMd |
+			| md mdc kernelSlots ownMd copied |
 			ownMd := aClass methodDictForEnv: 1.
 			md := walker methodDictForEnv: 1.
+			copied := IdentitySet new.
 			md ~~ nil ifTrue: [
 				md keys do: [:sel |
 					| shouldCopy |
@@ -9501,16 +9533,20 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 					``cls.__subclasshook__(C)'' raised ``type object 'S' has no
 					method''.  aClass gets a forwarder of its OWN instead, filed as
 					one, where instances need it (___grailMergeForwarder___:)."
+					"Nor a self-send dispatcher's SHADOW on its own: see
+					___copyShadowsOf___:from:to:."
 					(shouldCopy and: [sel == #'___pySlotIndexFor___:'
 						or: [sel == #'___pySlotsStrict___'
+						or: [(self ___isDispatcherShadow___: sel)
 						or: [| srcCat |
 							srcCat := [walker categoryOfSelector: sel environmentId: 1]
 								on: Error do: [:e | nil].
 							srcCat = #'Grail-Class Side Forwarders'
 								ifTrue: [aClass @env1:___grailMergeForwarder___: sel].
 							srcCat = #'Grail-Inferred Slots'
-								or: [srcCat = #'Grail-Class Side Forwarders']]]]) ifTrue: [shouldCopy := false].
+								or: [srcCat = #'Grail-Class Side Forwarders']]]]]) ifTrue: [shouldCopy := false].
 					shouldCopy ifTrue: [
+						copied add: sel.
 						self ___copyMethod___: sel from: walker to: aClass
 							category: 'Grail-MI-Inherited'.
 						"A class-body DECORATOR rebinds the name it decorates:
@@ -9534,7 +9570,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 							from: walker
 							to: aClass
 					]
-				]
+				].
+				self ___copyShadowsOf___: copied in: md from: walker to: aClass
 			].
 			"Class-side merge: a secondary base's class attributes live in
 			class-side accessor pairs plus per-metaclass instVar VALUES
@@ -9709,15 +9746,19 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 				and: [(base == Enum) or: [base inheritsFrom: Enum]]) ifTrue: [
 				eWalker := base.
 				[(eWalker ~~ nil) and: [(eWalker ~~ PythonInstance) and: [eWalker ~~ Object]]] whileTrue: [
-					| emd |
+					| emd copied |
 					emd := eWalker methodDictForEnv: 1.
+					copied := IdentitySet new.
 					emd ~~ nil ifTrue: [
 						emd keys do: [:sel |
-							((self ___primaryChainProvides___: sel forClass: aClass mergingFrom: eWalker) not) ifTrue: [
+							((self ___isDispatcherShadow___: sel) not
+								and: [(self ___primaryChainProvides___: sel forClass: aClass mergingFrom: eWalker) not]) ifTrue: [
 								| cat |
 								cat := [(eWalker categoryOfSelector: sel environmentId: 1) asString]
 									on: Error do: [:e | 'Grail-MI-Inherited'].
-								self ___copyMethod___: sel from: eWalker to: aClass category: cat]]].
+								copied add: sel.
+								self ___copyMethod___: sel from: eWalker to: aClass category: cat]].
+						self ___copyShadowsOf___: copied in: emd from: eWalker to: aClass].
 					eWalker := eWalker superClass]]]]
 
 ]
@@ -10525,10 +10566,14 @@ importlib class >> ___noteOffChainClasses___: aClass mro: anArray [
 	MRO for those names alone, and only from a class whose superclass chain
 	has such a base.
 
+	Every class of that MRO, on the chain or off it, is also given aClass in
+	#GrailMroReachers (Object >> ___mergedCopyHolders___:): a store on any of
+	them may supersede a method or value the merge copied onto aClass.
+
 	Only ever added to: a class that stops being off-chain merely costs an MRO
 	walk the chain would have answered the same way."
 
-	| set |
+	| set byClass |
 	anArray isNil ifTrue: [^ self].
 	anArray do: [:k |
 		((k isKindOf: Behavior)
@@ -10544,7 +10589,17 @@ importlib class >> ___noteOffChainClasses___: aClass mro: anArray [
 						ifAbsentPut: [IdentitySet new]) add: aClass].
 				(set includes: k) ifFalse: [
 					set add: k.
-					self ___noteOffChainNamesOf___: k]]]
+					self ___noteOffChainNamesOf___: k]]].
+	set isNil ifTrue: [^ self].
+	byClass := SessionTemps current at: #'GrailMroReachers'
+		ifAbsentPut: [IdentityKeyValueDictionary new].
+	anArray do: [:k |
+		((k isKindOf: Behavior) and: [k ~~ aClass and: [k @env1:___grailIsPythonClass___]])
+			ifTrue: [ | entry |
+				entry := byClass at: k ifAbsentPut: [{ IdentitySet new. IdentitySet new }].
+				(entry at: 1) add: aClass.
+				"aClass may hold a copy of a name none held before."
+				entry at: 2 put: IdentitySet new]]
 ]
 
 { #category : 'Grail-Bases Assignment' }
