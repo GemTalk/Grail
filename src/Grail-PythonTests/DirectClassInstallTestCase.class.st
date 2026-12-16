@@ -366,7 +366,7 @@ DirectClassInstallTestCase >> testModuleClassesInstallDirectly [
 	plainIds := self ___idsOf___: (self ___class___: 'Plain' of: mod).
 	self assert: (plainIds includesKey: 'hello:').
 	sides := self ___idsOf___: (self ___class___: 'Sides' of: mod).
-	#('p' 'p:') do: [:s | self assert: (sides includesKey: s) description: s].
+	#('p' '___propSetter_p:') do: [:s | self assert: (sides includesKey: s) description: s].
 	self assert: (sides keys select: [:k | (k indexOfSubCollection: 'class>>') = 1]) size >= 2
 		description: sides printString
 

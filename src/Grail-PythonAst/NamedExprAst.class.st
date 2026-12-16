@@ -310,6 +310,14 @@ NamedExprAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+NamedExprAst >> ___noteNamesIn___: aScope [
+
+	aScope visit: value.
+	aScope bindByWalrus: target id
+
+]
+
 { #category : 'Grail-traceback' }
 NamedExprAst >> printSmalltalkOn: aStream [
 	"Recorded, then emitted -- see AbstractNode >> ___recordingPrintSmalltalkOn___:."

@@ -97,6 +97,44 @@ m, _ = rebuilt('method', 'class K:\n    def m(self, a):\n        return "old"\n'
                'class K:\n    def m(self, a=None):\n        return "new"\n')
 r['method_gains_default'] = (_call(lambda: m.K().m(1)), _call(lambda: m.K().m()))
 
+# A property the edit drops takes its setter with it.
+_PROP = ('    @property\n    def x(self): return ("old", self._x)\n'
+         '    @x.setter\n    def x(self, v): self._x = v\n')
+_READONLY = '    @property\n    def x(self): return "old"\n'
+_CACHED = ('    @functools.cached_property\n    def x(self): return "old"\n')
+
+
+def _stored(o):
+    o.x = 1
+    return o.x, o.__dict__
+
+
+for _stem, _body in (('setter', _PROP), ('readonly', _READONLY), ('cached', _CACHED)):
+    _old = 'import functools\nclass K:\n' + _body
+    m, _ = rebuilt(_stem + '_gone', _old, 'class K:\n    pass\n')
+    r[_stem + '_property_dropped'] = (_call(lambda: m.K().x), _call(lambda: _stored(m.K())))
+    m, _ = rebuilt(_stem + '_def', _old, 'class K:\n    def x(self, a=0): return "new", a\n')
+    r[_stem + '_property_becomes_method'] = (
+        _call(lambda: m.K().x()), _call(lambda: m.K().x(1)), _call(lambda: _stored(m.K())))
+_BASE = 'import functools\nclass A:\n' + _PROP.replace('old', 'base')
+m, _ = rebuilt('setter_sub', _BASE + 'class K(A):\n' + _PROP, _BASE + 'class K(A):\n    pass\n')
+r['property_dropped_over_a_base_property'] = _call(lambda: _stored(m.K()))
+
+# A property keeps taking ``self.x = 1'' whichever class the edit changed.
+_STORES = 'class A:\n    def store(self):\n        self.x = 1\n        return self.x, self.__dict__\n'
+_IDLE = 'class A:\n    def store(self): return "nothing"\n'
+_SUB = 'class K(A):\n'
+_PASS = '    pass\n'
+for _stem, _old, _new in (
+        ('base_starts_storing_a_property', _IDLE + _SUB + _PROP, _STORES + _SUB + _PROP),
+        ('stored_name_becomes_a_property', _STORES + _SUB + _PASS, _STORES + _SUB + _PROP),
+        ('store_and_property_arrive_together', _IDLE + _SUB + _PASS, _STORES + _SUB + _PROP),
+        ('property_arrives_between', _STORES + 'class B(A):\n' + _PASS + _SUB.replace('A', 'B') + _PASS,
+         _STORES + 'class B(A):\n' + _PROP + _SUB.replace('A', 'B') + _PASS),
+        ('property_becomes_a_stored_name', _STORES + _SUB + _PROP, _STORES + _SUB + _PASS)):
+    m, _ = rebuilt('kept', _old, _new)
+    r[_stem] = _call(lambda: m.K().store())
+
 # A caller compiled against the OLD shape, in another module.
 _callee = _fresh_name('callee')
 _caller = _fresh_name('caller')
@@ -130,6 +168,18 @@ EXPECTED = {
     'deleted_def_kept': ('2', True, "'old'"),
     'method_gains_default': ("'new'", "'new'"),
     'other_module_caller': ("'old'", "'new'", "'new'"),
+    'setter_property_dropped': ("AttributeError: 'K' object has no attribute 'x'", "(1, {'x': 1})"),
+    'setter_property_becomes_method': ("('new', 0)", "('new', 1)", "(1, {'x': 1})"),
+    'readonly_property_dropped': ("AttributeError: 'K' object has no attribute 'x'", "(1, {'x': 1})"),
+    'readonly_property_becomes_method': ("('new', 0)", "('new', 1)", "(1, {'x': 1})"),
+    'cached_property_dropped': ("AttributeError: 'K' object has no attribute 'x'", "(1, {'x': 1})"),
+    'cached_property_becomes_method': ("('new', 0)", "('new', 1)", "(1, {'x': 1})"),
+    'property_dropped_over_a_base_property': "(('base', 1), {'_x': 1})",
+    'base_starts_storing_a_property': "(('old', 1), {'_x': 1})",
+    'stored_name_becomes_a_property': "(('old', 1), {'_x': 1})",
+    'store_and_property_arrive_together': "(('old', 1), {'_x': 1})",
+    'property_arrives_between': "(('old', 1), {'_x': 1})",
+    'property_becomes_a_stored_name': "(1, {'x': 1})",
 }
 
 KNOWN_DIVERGENCES = {

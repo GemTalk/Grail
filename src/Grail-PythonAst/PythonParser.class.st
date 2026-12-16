@@ -22,10 +22,6 @@ Class {
 		'variableStack',
 		'classNesting',
 		'writeStack',
-		'paramStack',
-		'annotatedStack',
-		'compTargetStack',
-		'ownReadStack',
 		'blockingStack',
 		'nonlocalStack',
 		'globalStack',
@@ -42,6 +38,7 @@ Class {
 		'evalInput',
 		'tabErrorPosition',
 		'futureImports',
+		'hasDeclarations',
 		'expressionHead',
 		'openExpressions',
 		'specFieldStarts',
@@ -88,8 +85,8 @@ PythonParser class >> ___fillSyntaxErrorLocation___: anError source: aSource at:
 	fixed individually.
 
 	IDEMPOTENT, and that is what makes it safe to layer over the sites that DO
-	report a location: ___signalDeclarationSyntaxError___ builds its own, and a
-	present lineno is left alone.  So a site can be given a precise location
+	report a location: ___syntaxError___:at: builds its own, and a present
+	lineno is left alone.  So a site can be given a precise location
 	later without this having to change.
 
 	end_lineno / end_offset are set, not left nil, and the reason is the
@@ -317,11 +314,11 @@ PythonParser class >> ___sourceLocationIn___: aSource at: aPosition [
 	newline.  For ``    return x!'' CPython reports offset 13 -- the ``!'' at
 	column 13 of the indented line, not column 9 of the stripped one.
 
-	The existing ___signalDeclarationSyntaxError___ reported the raw source INDEX as
-	the offset, with a comment that a real column ``would need a line-start
-	table''.  This is that table, computed on demand: a syntax error is raised
-	at most once per parse, so one scan of the source costs nothing worth
-	optimising, and nothing needs to be maintained as the parser advances.
+	The first site to report a location gave the raw source INDEX as the offset,
+	with a comment that a real column ``would need a line-start table''.  This is
+	that table, computed on demand: a syntax error is raised at most once per
+	parse, so one scan of the source costs nothing worth optimising, and nothing
+	needs to be maintained as the parser advances.
 
 	A position one past the end is legal and common -- it is how CPython points
 	at end-of-line for a statement that ran out of tokens (``x = 5 | 4 |''
@@ -578,27 +575,6 @@ PythonParser >> ___canStartExpression___: aTok [
 
 ]
 
-{ #category : 'Grail-parsing - simple statements' }
-PythonParser >> ___checkAnnotatedNameLegal___: aName at: aToken [
-	"The other order of ___checkDeclarationLegal___:kind:at:'s annotation
-	test: a SIMPLE annotation of a name this function already declared
-	``global'' or ``nonlocal'' is refused with the same message
-	(Python/symtable.c:2015-2023)."
-
-	| declared |
-	self ___inFunctionScope___ ifFalse: [^ self].
-	declared := self ___mangle___: aName.
-	((globalStack last) includes: declared) ifTrue: [
-		^ self ___signalDeclarationSyntaxError___: 'annotated name ''' , aName asString
-			, ''' can''t be global' at: aToken
-	].
-	((nonlocalStack last) includes: declared) ifTrue: [
-		^ self ___signalDeclarationSyntaxError___: 'annotated name ''' , aName asString
-			, ''' can''t be nonlocal' at: aToken
-	]
-
-]
-
 { #category : 'Grail-target validation' }
 PythonParser >> ___checkAnnotationTarget___: expr [
 	"CPython's invalid_assignment rules for an annotated target: only a name,
@@ -707,50 +683,6 @@ PythonParser >> ___checkComprehension___: node generators: gens [
 	(self ___comprehensionElementsOf___: node) do: [:elt |
 		self ___checkNamedExprsIn___: elt
 			boundUpTo: boundUpTo boundAfter: OrderedCollection new]
-
-]
-
-{ #category : 'Grail-parsing - simple statements' }
-PythonParser >> ___checkDeclarationLegal___: aName kind: aKind at: aToken [
-	"CPython's symtable rejects ``global x'' -- and ``nonlocal x'', with the
-	same four messages naming that keyword -- when x is already a parameter
-	of, read in, annotated in or bound in THIS scope, testing in that order
-	(Python/symtable.c:2137-2147, 2170-2180).  Grail accepted all four
-	silently, so code CPython refuses to compile ran here with the name
-	quietly meaning something else; ``nonlocal'' was not checked at all.
-
-	Only inside a FUNCTION scope (___inFunctionScope___): at module level
-	``global x'' is legal and a no-op, and a CLASS body permits it too
-	(``class C: global x'' rebinds the module's x, which Grail already relies
-	on)."
-
-	self ___inFunctionScope___ ifFalse: [^ self].
-	((paramStack last) includes: aName) ifTrue: [
-		^ self ___signalDeclarationSyntaxError___: 'name ''' , aName asString
-			, ''' is parameter and ' , aKind at: aToken
-	].
-	"ownReadStack, NOT readStack: the latter carries free names propagated
-	OUT of nested scopes, so a read inside a nested def counted as a read
-	here.  That rejected test_builtin's ``global all, any, tuple'', where
-	every use of ``all'' is inside a nested def -- CPython compiles it,
-	and a whole module failed to import.
-
-	The check also skips comprehension TARGETS, and only here: a genuine
-	assignment puts the name in writeStack, which is tested below, so
-	skipping cannot hide a real ``assigned to before''."
-	(((ownReadStack last) includes: aName)
-		and: [((compTargetStack last) includes: aName) @env0:not]) ifTrue: [
-		^ self ___signalDeclarationSyntaxError___: 'name ''' , aName asString
-			, ''' is used prior to ' , aKind , ' declaration' at: aToken
-	].
-	((annotatedStack last) includes: aName) ifTrue: [
-		^ self ___signalDeclarationSyntaxError___: 'annotated name ''' , aName asString
-			, ''' can''t be ' , aKind at: aToken
-	].
-	((writeStack last) includes: aName) ifTrue: [
-		^ self ___signalDeclarationSyntaxError___: 'name ''' , aName asString
-			, ''' is assigned to before ' , aKind , ' declaration' at: aToken
-	]
 
 ]
 
@@ -1298,6 +1230,24 @@ PythonParser >> ___endOfNextExpression___ [
 	^ [[self parseExpression. self lastToken]
 		on: SyntaxError do: [:ex | ex return: (tokens at: saved)]]
 		ensure: [position := saved]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endParameterBefore___: endOp [
+	"One entry of a parameter list has been read: a parameter, ``*'' or ``/''.
+	A comma follows it, or endOp, which ends the list.  The comma used to be
+	taken when it was there and not missed when it was not, so ``lambda x y: 1''
+	and ``def f(*a b): pass'' compiled.
+
+	After a default or an annotation the error can be CPython's hint about the
+	comma instead (___signalMissingCommaBefore___:)."
+
+	| next |
+	(self matchOp: ',') ifTrue: [^ self].
+	next := self peek.
+	(next notNil and: [next isOp: endOp]) ifTrue: [^ self].
+	^ self ___invalidSyntaxAt___: next
 
 ]
 
@@ -1968,16 +1918,6 @@ PythonParser >> ___indexOfMatchingDedent___: indentIndex [
 
 ]
 
-{ #category : 'Grail-parsing - simple statements' }
-PythonParser >> ___inFunctionScope___ [
-	"Whether the statement being parsed is in a function's own scope: neither
-	the module's (variableStack holds one scope there) nor a class body's
-	(classNesting, which every def body zeroes)."
-
-	^ variableStack size @env0:> 1 and: [classNesting @env0:= 0]
-
-]
-
 { #category : 'Grail-parsing' }
 PythonParser >> ___invalidStarExpressionIn___: aBlock [
 	"Evaluate aBlock, which parses the operand of a ``*'' standing where
@@ -2568,22 +2508,13 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 { #category : 'Grail-parsing - simple statements' }
 PythonParser >> ___parseDeclaredNames___ [
 	"The names of a global or nonlocal statement, as Symbols:
-	NAME (',' NAME)*, and then the statement's end.  Whatever token stood
-	where a name belongs was taken as one, so ``global 5'', ``global x,'' and
-	``global'' alone all compiled.
+	NAME (',' NAME)*.  Whatever token stood where a name belongs was taken as
+	one, so ``global 5'', ``global x,'' and ``global'' alone all compiled."
 
-	The end is checked here, not left to checkSimpleStatementTerminator:,
-	because the caller goes on to refuse a name already used in this scope.
-	CPython finds that in its symbol table, after the whole source has parsed,
-	so ``global x 5'' is invalid syntax there whatever came before it."
-
-	| names tok |
+	| names |
 	names := Array new.
 	[names add: (self expectType: #NAME) value asSymbol.
 	self matchOp: ','] whileTrue.
-	tok := self peek.
-	(tok isNil or: [tok isNewline or: [tok isEndMarker or: [tok isOp: ';']]]) ifFalse: [
-		^ self ___invalidSyntaxAt___: tok].
 	^ names
 
 ]
@@ -3283,16 +3214,6 @@ PythonParser >> ___resignalInvalidSyntax___: anError as: aMessage [
 
 ]
 
-{ #category : 'Grail-scope tracking' }
-PythonParser >> ___retractTargetRead___: aNameAst [
-	"aNameAst was parsed as a load, and counted as a read of this scope, before
-	its statement made it a target: take that one mention back (see
-	ownReadStack in pushScope)."
-
-	ownReadStack last remove: aNameAst id ifAbsent: []
-
-]
-
 { #category : 'Grail-parsing' }
 PythonParser >> ___rewriteGenericFunctionAt___: i typeParams: params decorators: decoRanges [
 	"``[async] def f[T](params) -> R: body'' at module or function level,
@@ -3702,23 +3623,6 @@ PythonParser >> ___signalBytesMixAt___: aToken [
 	^ PythonParser ___signal___: SyntaxError
 		message: 'cannot mix bytes and nonbytes literals'
 		in: source from: aToken position to: openingEnd
-
-]
-
-{ #category : 'Grail-parsing - simple statements' }
-PythonParser >> ___signalDeclarationSyntaxError___: aMessage at: aToken [
-	"A declaration CPython's symbol table refuses (``name 'x' is parameter and
-	global''), located as it locates it: the whole global, nonlocal or
-	annotated statement."
-
-	| i j |
-	i := self ___tokenIndexAt___: aToken position.
-	i = 0 ifTrue: [^ SyntaxError signal: aMessage].
-	j := i.
-	[j < tokens size and: [((tokens at: j + 1) type == #NEWLINE
-		or: [((tokens at: j + 1) isOp: ';') or: [(tokens at: j + 1) type == #ENDMARKER]]) not]]
-			whileTrue: [j := j + 1].
-	^ self ___syntaxError___: aMessage from: aToken to: (tokens at: j)
 
 ]
 
@@ -4779,21 +4683,6 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 ]
 
 { #category : 'Grail-node construction' }
-PythonParser >> declareParameter: aSymbol [
-	"Register a parameter: in scope exactly as declareVariable: does, and
-	additionally in the scope's PARAMETER set.
-
-	The extra set exists for one caller -- ``global x'' has to report
-	``name 'x' is parameter and global'' rather than one of the other
-	three diagnostics, and declareVariable: alone cannot say which names
-	were parameters (it is also used for f-string name propagation)."
-
-	self declareVariable: aSymbol.
-	paramStack last add: (self ___mangle___: aSymbol)
-
-]
-
-{ #category : 'Grail-node construction' }
 PythonParser >> declareVariable: aSymbol [
 	"Register a name as ``in scope'' here — used for name resolution.
 	Adds to the current scope's variable set only.  Use this for
@@ -4845,16 +4734,7 @@ PythonParser >> declareWrite: aSymbol [
 	It rebinds the name, so a later read of ``_'' must see it rather than a
 	numbered def -- see underscoreDefName."
 	aSymbol == #'___unused___' ifTrue: [underscoreCurrentName := #'___unused___'].
-	inCompTarget == true ifTrue: [
-		"Remember it: a comprehension is its own SCOPE in Python 3, so its
-		target neither binds nor reads in the enclosing function -- and
-		``global c'' after ``[c for c in ...]'' is therefore legal.  The
-		reads emitted inside the comprehension do land in this scope's
-		readStack, which without this would report ``used prior to global
-		declaration'' for code CPython accepts."
-		compTargetStack last add: (self ___mangle___: aSymbol).
-		^ self
-	].
+	inCompTarget == true ifTrue: [^ self].
 	"Mangled here as well as at each name's source: def, class and import
 	 names reach this helper as RAW tokens, and their NODES keep the raw
 	 spelling on purpose -- CPython mangles the BINDING (_C__m) but leaves
@@ -5162,7 +5042,6 @@ PythonParser >> parseAtom [
 		setStoreCtx: -- but a name this scope binds is filtered out when the
 		set is used, so the imprecision is harmless."
 		readStack last add: nameSym.
-		ownReadStack last add: nameSym.
 		^NameAst new
 			id: nameSym;
 			writtenId: (written == nameSym ifTrue: [nil] ifFalse: [written]);
@@ -6092,17 +5971,8 @@ PythonParser >> parseExpressionOrAssignment [
 			failed to compile: ``undefined symbol x''."
 			((expr isKindOf: NameAst) and: [value isNil
 				and: [simple = 0 or: [classNesting > 0]]])
-				ifTrue: [
-					self ___retractTargetRead___: expr.
-					expr ctx: self storeCtx]
+				ifTrue: [expr ctx: self storeCtx]
 				ifFalse: [self setStoreCtx: expr].
-			"Remember the ANNOTATED name: it makes a later ``global x'' or
-			``nonlocal x'' an error with its own wording, and an earlier one
-			makes this statement one.  Only a SIMPLE annotation counts, as
-			only it sets the symtable's DEF_ANNOT."
-			simple = 1 ifTrue: [
-				self ___checkAnnotatedNameLegal___: expr id asSymbol at: startTok.
-				annotatedStack last add: expr id asSymbol].
 			^AnnAssignAst new
 				target: expr;
 				annotation: annotation;
@@ -6746,11 +6616,11 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 	(scope-only) rather than declareWrite: so the params don't show up
 	in body.writes — the writeSet is meant to flag *body* rebinds, not
 	parameter declarations."
-	args posonlyargs do: [:a | self declareParameter: a name asSymbol].
-	args args do: [:a | self declareParameter: a name asSymbol].
-	args kwonlyargs do: [:a | self declareParameter: a name asSymbol].
-	args vararg ifNotNil: [self declareParameter: args vararg name asSymbol].
-	args kwarg ifNotNil: [self declareParameter: args kwarg name asSymbol].
+	args posonlyargs do: [:a | self declareVariable: a name asSymbol].
+	args args do: [:a | self declareVariable: a name asSymbol].
+	args kwonlyargs do: [:a | self declareVariable: a name asSymbol].
+	args vararg ifNotNil: [self declareVariable: args vararg name asSymbol].
+	args kwarg ifNotNil: [self declareVariable: args kwarg name asSymbol].
 	"Save + zero classNesting around the body parse so nested ``def
 	c(x):`` inside a method body doesn't get re-classed as an
 	InstanceFunctionDefAst (which would emit instance-style
@@ -6898,7 +6768,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					and CPython names it, at the star."
 					(self atOp: '*') ifTrue: [
 						^ self ___syntaxError___: 'expected comma between / and *' at: self peek].
-					self matchOp: ','.
+					self ___endParameterBefore___: endOp.
 				] ifFalse: [
 				"Check for * (keyword-only separator or *args)"
 				(tok isOp: '*') ifTrue: [
@@ -6917,7 +6787,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					].
 					(vararg isNil and: [allowAnnotations and: [self atOp: ',']]) ifTrue: [
 						self ___signalBareStarTypeCommentAfter___: self peek].
-					self matchOp: ','.
+					self ___endParameterBefore___: endOp.
 				] ifFalse: [
 				"Check for **kwargs"
 				(tok isOp: '**') ifTrue: [
@@ -6926,7 +6796,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					(self atOp: '=') ifTrue: [
 						^ self ___syntaxError___: 'var-keyword argument cannot have default value'
 							at: self peek].
-					self matchOp: ','.
+					self ___endParameterBefore___: endOp.
 				] ifFalse: [
 					"Regular parameter"
 					| param default paramTok |
@@ -6955,13 +6825,16 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 						default isNil
 							ifTrue: [
 								sawDefault ifTrue: [
+									"Only of a parameter that is complete: in
+									``x=1, y z'' the error is the missing comma."
+									self ___endParameterBefore___: endOp.
 									^ self ___syntaxError___: 'parameter without a default follows parameter with a default'
 										at: paramTok]]
 							ifFalse: [sawDefault := true].
 						args add: param.
 						default ifNotNil: [defaults add: default].
 					].
-					self matchOp: ','.
+					self ___endParameterBefore___: endOp.
 				]]].
 				true
 			]
@@ -7019,7 +6892,7 @@ PythonParser >> parseGlobal [
 	The latter also makes ``global x; x = 1'' create a brand-new module
 	binding even when no module-level assignment to ``x'' exists."
 
-	| tok names |
+	| tok names written |
 	tok := self advance. "consume 'global'"
 	names := self ___parseDeclaredNames___.
 	"``global __x'' inside a class declares _C__x -- the same name every mangled
@@ -7028,14 +6901,16 @@ PythonParser >> parseGlobal [
 	 test_named_expression_scope_mangled_names, where the global was declared
 	 under the raw spelling and a walrus writing the pre-mangled one reached a
 	 different variable."
+	written := names.
 	names := names collect: [:n | self ___mangle___: n].
-	names do: [:n | self ___checkDeclarationLegal___: n kind: 'global' at: tok].
+	hasDeclarations := true.
 	names do: [:n |
 		globalStack last add: n.
 		variableStack first add: n.
 	].
 	^GlobalAst new
 		names: names;
+		writtenNames: written;
 		from: tok to: self lastToken ; yourself
 
 ]
@@ -7796,6 +7671,7 @@ PythonParser >> parseModule [
 		path: nil;
 		source: source;
 		useTempsForBlock: true;
+		hasDeclarations: hasDeclarations;
 		setBlock: block.
 	^module
 
@@ -7813,11 +7689,12 @@ PythonParser >> parseNonlocal [
 	the opposite (assignments should reach the enclosing scope's
 	location)."
 
-	| tok names |
+	| tok names written |
 	tok := self advance. "consume 'nonlocal'"
 	names := self ___parseDeclaredNames___.
+	written := names.
 	names := names collect: [:n | self ___mangle___: n].
-	names do: [:n | self ___checkDeclarationLegal___: n kind: 'nonlocal' at: tok].
+	hasDeclarations := true.
 	names do: [:n | nonlocalStack last add: n].
 	"A nonlocal name is FREE in this scope, and so in every scope out to its
 	binding (popScope's free-name propagation), whether or not a NameAst
@@ -7825,11 +7702,11 @@ PythonParser >> parseNonlocal [
 	first; an import alias, a def or class name and an ``except ... as'' name
 	never do.  So ``nonlocal x; import os as x'' in a method of a
 	method-local class left x out of the class scope's reads, and the class
-	statement was refused IR as classDef:nonlocalNotCarried (#2233).
-	readStack only: ownReadStack is the ``used prior to declaration'' check."
+	statement was refused IR as classDef:nonlocalNotCarried (#2233)."
 	names do: [:n | readStack last add: n].
 	^NonlocalAst new
 		names: names;
+		writtenNames: written;
 		from: tok to: self lastToken ; yourself
 
 ]
@@ -8873,11 +8750,6 @@ PythonParser >> popScope [
 	nonlocals := nonlocalStack removeLast.
 	globals := globalStack removeLast.
 	reads := readStack removeLast.
-	paramStack removeLast.
-	annotatedStack removeLast.
-	compTargetStack removeLast.
-	"NOT propagated to the enclosing scope -- that is the whole point."
-	ownReadStack removeLast.
 	nonlocals do: [:n |
 		"...with ONE exception: ``__class__''.
 
@@ -8976,30 +8848,6 @@ PythonParser >> pushScope [
 	nonlocalStack add: IdentitySet new.
 	globalStack add: IdentitySet new.
 	readStack add: IdentitySet new.
-	"Two sets kept SEPARATE from variables/writes because ``global'' has
-	to tell four situations apart that those two conflate.  A PARAMETER
-	registers via declareVariable:, which is also used for unrelated
-	scope hints (f-string name propagation), so ``in variables but not in
-	writes'' would misidentify them.  An ANNOTATION without a value
-	(``x: int'') binds nothing, so it is not a write at all -- yet it
-	still makes a later ``global x'' an error, with its own message."
-	paramStack add: IdentitySet new.
-	annotatedStack add: IdentitySet new.
-	compTargetStack add: IdentitySet new.
-	"Reads made by THIS scope's own statements.  Deliberately NOT the same
-	as readStack, which popScope grows by FREE-NAME PROPAGATION: every
-	name an inner scope mentions without binding is added to the enclosing
-	scope's readStack so closures and locals() work.  That makes readStack
-	the TRANSITIVE read set, and using it to answer ``was this name used
-	before the global declaration?'' reports reads that happened inside a
-	nested def -- a different scope, and legal.
-
-	A BAG, one occurrence per mention, because a store target is parsed as a
-	load and counted here before setStoreCtx: retargets it; the retarget
-	takes its occurrence back (___retractTargetRead___:), so what is left is
-	CPython's USE -- loads only (Python/symtable.c, Name_kind).  ``x = 2;
-	global x'' is therefore ``assigned to before'', not ``used prior''."
-	ownReadStack add: IdentityBag new.
 
 ]
 
@@ -9030,7 +8878,6 @@ PythonParser >> setDelCtx: anExpr [
 
 	| varNames index |
 	(anExpr isKindOf: NameAst) ifTrue: [
-		self ___retractTargetRead___: anExpr.
 		self declareWrite: anExpr id asSymbol].
 	varNames := anExpr class allInstVarNames.
 	index := varNames indexOf: #ctx.
@@ -9067,7 +8914,6 @@ PythonParser >> setStoreCtx: anExpr [
 	context (assignment target, for-loop target, augmented-assign
 	target, walrus, except-as, with-as, ...)."
 	(anExpr isKindOf: NameAst) ifTrue: [
-		self ___retractTargetRead___: anExpr.
 		self declareWrite: anExpr id.
 	].
 	"Recurse into tuples and lists (use instVarAt for elts)"
@@ -9172,18 +9018,11 @@ PythonParser >> source: aString [
 	globalStack add: IdentitySet new.
 	readStack := Array new.
 	readStack add: IdentitySet new.
-	paramStack := Array new.
-	paramStack add: IdentitySet new.
-	compTargetStack := Array new.
-	compTargetStack add: IdentitySet new.
-	ownReadStack := Array new.
-	ownReadStack add: IdentityBag new.
-	annotatedStack := Array new.
-	annotatedStack add: IdentitySet new.
 	classNesting := 0.
 	mangleClassStack := OrderedCollection new.
 	inCompTarget := false.
 	futureImports := OrderedCollection new.
+	hasDeclarations := false.
 	expressionHead := 1 to: 0.
 	openExpressions := OrderedCollection new.
 	specFieldStarts := IdentityKeyValueDictionary new.

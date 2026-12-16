@@ -591,7 +591,8 @@ KeyValueDictionary >> __delitem__: key [
 	absent := self ___absentMarker___.
 	(self ___removeStoredKey___: key) == absent ifTrue: [
 		KeyError ___signal___: key
-	]
+	].
+	^ None
 
 ]
 
@@ -827,10 +828,12 @@ KeyValueDictionary >> __or__: other [
 	"PEP 584 ``self | other'' — a new dict with other's entries merged over
 	self's (other wins on key conflicts).  Only mappings merge; a non-mapping
 	yields NotImplemented (so the ``|'' operator raises TypeError, but a direct
-	``d.__or__(x)'' answers NotImplemented, per test_dict.test_merge_operator)."
+	``d.__or__(x)'' answers NotImplemented, per test_dict.test_merge_operator).
+	An instance's __dict__ is a dict too, though its view is no
+	AbstractDictionary."
 
 	| result |
-	(other isKindOf: AbstractDictionary) ifFalse: [
+	((other isKindOf: AbstractDictionary) or: [other isKindOf: PyInstanceDict]) ifFalse: [
 		^ Python @env0:at: #'NotImplemented' otherwise: nil].
 	result := dict ___new___.
 	result update: self.
@@ -907,7 +910,7 @@ KeyValueDictionary >> __ror__: other [
 	"PEP 584 reflected merge ``other | self'' — self wins on conflicts."
 
 	| result |
-	(other isKindOf: AbstractDictionary) ifFalse: [
+	((other isKindOf: AbstractDictionary) or: [other isKindOf: PyInstanceDict]) ifFalse: [
 		^ Python @env0:at: #'NotImplemented' otherwise: nil].
 	result := dict ___new___.
 	result update: other.
@@ -951,7 +954,8 @@ KeyValueDictionary >> _update: positional kw: kwargs [
 { #category : 'Grail-Mutation Methods' }
 KeyValueDictionary >> clear [
 	"Remove all items from the dictionary"
-	self @env0:removeAllKeys: (self @env0:keys)
+	self @env0:removeAllKeys: (self @env0:keys).
+	^ None
 
 ]
 
@@ -1132,7 +1136,8 @@ KeyValueDictionary >> update: other [
 		pair := dict ___updateSeqPairAt___: idx from: iter __next__.
 		self @env0:at: (pair @env0:at: 1) put: (pair @env0:at: 2).
 		idx := idx @env0:+ 1]
-			@env0:on: StopIteration do: [:ex | done := true]]
+			@env0:on: StopIteration do: [:ex | done := true]].
+	^ None
 
 ]
 

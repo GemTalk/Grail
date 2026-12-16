@@ -25,7 +25,8 @@ Class {
 		'path',
 		'source',
 		'type_ignore',
-		'useTempsForBlock'
+		'useTempsForBlock',
+		'hasDeclarations'
 	],
 	#category : 'Grail-Parser'
 }
@@ -325,6 +326,31 @@ ModuleAst class >> ___nameIsReservedSelector___: aName [
 	aName isNil ifTrue: [^ false].
 	str := aName asString.
 	^ (self ___selectorIsReserved___: str) or: [self ___selectorIsReserved___: str , ':']
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___parse___: text evalInput: isEvalInput [
+	"text parsed, with none of the checks that it compiles.
+
+	The text is recorded before the parse, not after it: the parser raises one of
+	the compiler's errors itself, for a parameter named twice, and it was located
+	in the source parsed before this one (___syntaxError___:node:)."
+
+	| module |
+	AbstractNode ___currentModuleSource___: text.
+	module := isEvalInput
+		ifTrue: [PythonParser parseEvalInput: text]
+		ifFalse: [PythonParser parse: text].
+	"THE MODULE REMEMBERS ITS SOURCE.  A def's body text is not recoverable
+	from the tree -- Grail has no unparse -- and exec() of a def's code object
+	with a substituted closure has to run that text.  Recording it here, on the
+	root, is the one place every entry (import, exec, eval, compile) passes
+	through, and it costs a reference rather than a copy."
+	module source isNil ifTrue: [module source: text].
+	"Again: the parse may have warned, and a warning can run Python."
+	AbstractNode ___currentModuleSource___: text.
+	^ module
 
 ]
 
@@ -989,6 +1015,19 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 ]
 
 { #category : 'Grail-parsing' }
+ModuleAst class >> ___validateDeclarations___: aModule [
+	"Refuse a ``global'' or ``nonlocal'' of a name its scope has already used
+	(DeclarationCheck).  First of the checks, because CPython finds it in its
+	symbol table and the others in its code generator, or in the symbol table
+	once every scope has been visited.  A source that declares nothing is not
+	walked."
+
+	aModule hasDeclarations ifFalse: [^ self].
+	(DeclarationCheck scope: #module className: nil) visit: aModule body
+
+]
+
+{ #category : 'Grail-parsing' }
 ModuleAst class >> ___validateDirectivesOf___: aBody [
 	"CPython's analyze_name: a name one scope declares both global and
 	nonlocal is ``name 'x' is nonlocal and global'', over the first statement
@@ -1019,8 +1058,7 @@ ModuleAst class >> ___validateForbiddenNamesIn___: aModule [
 
 	After the other compile-time checks, as CPython's code generator runs
 	after its symbol table: in ``(x): (__debug__ := 3)'' the annotation's own
-	refusal is the error reported (test_type_annotations).  Like those
-	checks it also runs for ast.parse, which CPython's does not."
+	refusal is the error reported (test_type_annotations)."
 
 	aModule ___descendantsDo___: [:node |
 		((node isKindOf: CallAst) or: [node isKindOf: ClassDefAst]) ifTrue: [
@@ -1556,22 +1594,7 @@ ModuleAst class >> parseSource: sourceString [
 	the same refusals, inside the callers' existing on: SyntaxError
 	rescue."
 
-	| text module |
-	text := PythonTokenizer translateNewlines: sourceString.
-	module := PythonParser parse: text.
-	"THE MODULE REMEMBERS ITS SOURCE.  A def's body text is not recoverable
-	from the tree -- Grail has no unparse -- and exec() of a def's code object
-	with a substituted closure has to run that text.  Recording it here, on the
-	root, is the one place every entry (import, exec, eval, compile) passes
-	through, and it costs a reference rather than a copy."
-	module source isNil ifTrue: [module source: text].
-	AbstractNode ___currentModuleSource___: text.
-	self ___validateContext___: module.
-	self ___validateAsyncPlacement___: module scope: #module.
-	self ___validatePatternsIn___: module.
-	self ___validateForbiddenNamesIn___: module.
-	self ___wrapReservedSelectorBindingsIn___: module.
-	^module
+	^ self parseSource: sourceString allowTopLevelAwait: false evalInput: false
 
 ]
 
@@ -1589,7 +1612,6 @@ ModuleAst class >> parseSource: sourceString allowTopLevelAwait: allowAwait [
 	it by wrapping the source in an async def -- but it cannot decide until it
 	has a tree to look at, which is what this is for."
 
-	allowAwait ifFalse: [^ self parseSource: sourceString].
 	^ self parseSource: sourceString allowTopLevelAwait: allowAwait evalInput: false
 
 ]
@@ -1610,19 +1632,27 @@ ModuleAst class >> parseSource: sourceString allowTopLevelAwait: allowAwait eval
 	the one parser instance that parses this source, it reaches neither a
 	nested parse nor one made from a handler."
 
-	| text module |
-	text := PythonTokenizer translateNewlines: sourceString.
-	module := isEvalInput
-		ifTrue: [PythonParser parseEvalInput: text]
-		ifFalse: [PythonParser parse: text].
-	module source isNil ifTrue: [module source: text].
-	AbstractNode ___currentModuleSource___: text.
+	| module |
+	module := self ___parse___: (PythonTokenizer translateNewlines: sourceString)
+		evalInput: isEvalInput.
+	self ___validateDeclarations___: module.
 	self ___validateContext___: module.
 	self ___validateAsyncPlacement___: module scope: (allowAwait ifTrue: [#async] ifFalse: [#module]).
 	self ___validatePatternsIn___: module.
 	self ___validateForbiddenNamesIn___: module.
 	self ___wrapReservedSelectorBindingsIn___: module.
 	^ module
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> parseSourceForAst: sourceString evalInput: isEvalInput [
+	"The parse behind ast.parse and compile(..., PyCF_ONLY_AST): the tree, and no
+	check that it compiles.  CPython answers what its parser built, so ``return''
+	at module level or ``x = 1; global x'' is a tree there; parseSource: raises
+	the compiler's errors for both."
+
+	^ self ___parse___: (PythonTokenizer translateNewlines: sourceString) evalInput: isEvalInput
 
 ]
 
@@ -2389,6 +2419,20 @@ ModuleAst >> executeWithScope: aSymbolList as: aKind filename: aStringOrNil [
 ModuleAst >> globals [
 
 	^body
+
+]
+
+{ #category : 'Grail-other' }
+ModuleAst >> hasDeclarations [
+	"Whether the source has a global or nonlocal statement anywhere in it."
+
+	^ hasDeclarations
+
+]
+
+{ #category : 'Grail-other' }
+ModuleAst >> hasDeclarations: aBoolean [
+	hasDeclarations := aBoolean
 
 ]
 

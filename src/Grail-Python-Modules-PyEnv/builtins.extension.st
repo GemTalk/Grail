@@ -2107,7 +2107,7 @@ builtins >> ___astTreeFor___: aSource mode: aMode optimized: wantOptimized level
 	self ___import__: { 'ast' } kw: nil.
 	module := [
 		SessionTemps @env0:current @env0:at: #'GrailParsingForAst' put: true.
-		ModuleAst @env0:parseSource: aSource]
+		ModuleAst @env0:parseSourceForAst: aSource evalInput: false]
 			@env0:ensure: [SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]].
 	"PARENTS BEFORE THE EXPORT: a node reaches its source text through them
 	(AbstractLocationNode >> sourceString), and its columns come from that text.
@@ -4522,6 +4522,11 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		il := Python @env0:at: #importlib otherwise: nil.
 		il == nil ifFalse: [
 			result := (il @env0:___mroOf___: anObject @env0:class) @env0:includes: aClass]].
+	"The built-ins a C type inherits, for an instance of a Python class built on
+	one: ``class F(numpy.float64)'' is a float."
+	(result not and: [anObject isKindOf: ShimForeignSubclass]) ifTrue: [
+		result := (ShimForeignSubclass @env0:___foreignMroOf: anObject @env0:class)
+			@env0:includesIdentical: aClass].
 	result ifFalse: [
 		"A CLASS receiver is judged by its METACLASS: CPython's isinstance(C, M)
 		is issubclass(type(C), M), and for a class ``type(C)'' is the metaclass,
@@ -4841,6 +4846,10 @@ builtins >> ___isSubclassSingle___: sub of: target [
 	il := Python @env0:at: #importlib otherwise: nil.
 	il == nil ifFalse: [
 		((il @env0:___mroOf___: sub) @env0:includes: target) ifTrue: [^ true]].
+	"The built-ins a C type inherits -- see ___isInstanceSingle___:of:."
+	((sub @env0:inheritsFrom: ShimForeignSubclass)
+		and: [(ShimForeignSubclass @env0:___foreignMroOf: sub) @env0:includesIdentical: target])
+			ifTrue: [^ true].
 	"``__subclasscheck__:'' hook -- the issubclass analog of isinstance's
 	``__instancecheck__:'' probe above.  ABCs (collections.abc, numbers)
 	define it once on a shared base and every concrete ABC inherits it, so
@@ -7089,9 +7098,14 @@ builtins >> _compile: positional kw: kwargs [
 				allowAwait := (args @env0:size @env0:>= 4)
 					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r2000) @env0:~= 0]].
-				mode @env0:= 'eval'
-					ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
-					ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]
+				((args @env0:size @env0:>= 4)
+					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
+						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]])
+					ifTrue: ["A tree is wanted, not code, so only the parse can fail."
+						ModuleAst @env0:parseSourceForAst: source evalInput: mode @env0:= 'eval']
+					ifFalse: [mode @env0:= 'eval'
+						ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
+						ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]]
 					@env0:ensure: [
 						SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
 						SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil]]]

@@ -202,7 +202,14 @@ jobs:
     needs: [queue-current]
     if: ${{ !cancelled() && needs.queue-current.result != 'failure' }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    # These take 36 minutes at the median and 44 at the 99th percentile (275
+    # passing merge-queue jobs, 2026-12-15 and 16), and a slow runner takes about
+    # 1.4 times as long.  At 45 that cancelled three jobs on 2026-12-16 after
+    # every SUnit test had passed, and each time the queue ejected the PR.  The
+    # queue itself gives up on a check after 60 minutes
+    # (check_response_timeout_minutes, a repository setting), so going higher
+    # here needs that raised too.
+    timeout-minutes: 60
     # actions: write lets a shard cancel a stale run (the first step after
     # checkout).  A job-level block REPLACES the workflow's, so contents: read
     # has to be restated beside it.

@@ -613,12 +613,17 @@ Object class >> ___grailAdoptInheritedSlotLayout___ [
 	name in it: the parent's indexed pairs answer only for the parent's own
 	instances (the owner guard, ___grailCompileIndexedPair___:), so without its
 	own pairs every attribute of such a class would take the generic path.  A
-	parent without a layout -- every stdlib class, and every class with the
-	positions off -- leaves nothing to do."
+	parent without a layout -- every stdlib class, every class over a built-in
+	and every class with the positions off -- leaves only the names this body
+	bound to a property or another data descriptor (``p = property(...)''): an
+	ancestor's pair for one of those would store past it."
 
 	((self @env0:inheritsFrom: PythonInstance)
 		@env0:and: [(self @env0:superclass @env0:class @env0:whichClassIncludesSelector: #'___pySlotLayout___' environmentId: 1) @env0:notNil])
-			ifFalse: [^ self].
+			ifFalse: [
+				(self @env0:___grailNamesDataDescriptorsTake___: (self @env0:___grailForwardingCandidates___: #()))
+					@env0:do: [:n | self @env0:___grailCompileForwardingPair___: n].
+				^ self].
 	^ self ___grailInstallInferredSlots___: #() declared: #() properties: #() indexed: true
 
 ]
@@ -1994,9 +1999,7 @@ Object class >> ___grailInheritedPropertySetterOwner___: aName [
 	lookup stops at the first class in the MRO holding the name, so a class
 	attribute shadows the property entirely.  The CATEGORY is what tells them
 	apart, because ClassDefAst files a generated property setter under its own
-	name.  A property whose setter the user WROTE is an ordinary method in an
-	ordinary category and is not recognised here -- it keeps the old
-	behaviour rather than guessing."
+	name, whether the property is read-only or has an ``@x.setter''."
 
 	| setterSym mro |
 
@@ -2013,7 +2016,7 @@ Object class >> ___grailInheritedPropertySetterOwner___: aName [
 		(cls @env0:== self) ifFalse: [
 			((cls @env0:isKindOf: Behavior)
 				@env0:and: [cls @env0:includesSelector: setterSym environmentId: 1]) ifTrue: [
-					^ (#('Grail-Property-ReadOnly' 'Grail-CachedProperty-Setter')
+					^ (#('Grail-Property-ReadOnly' 'Grail-Property-Setter' 'Grail-CachedProperty-Setter')
 						@env0:includes: (cls @env0:categoryOfSelector: setterSym environmentId: 1) @env0:asString)
 							ifTrue: [cls]
 							ifFalse: [nil]]]].
@@ -2685,6 +2688,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	     data-descriptor precedence has it:
 	         ___pyattr_p___       ^ self ___pyAttrLoad___: #p
 	         ___pyattr_p___: v    self __setattr__: 'p' _: v
+	     The same pair, whatever the ancestors implement, for each name that a
+	     data descriptor takes (___grailDataDescriptorTakes___:in:): an INFERRED
+	     one, for a property inherited from a base above all; one this body bound
+	     to a descriptor over an ancestor's pair; and, on a rebuild, one whose
+	     pair the class still has (___grailForwardingCandidates___:).  A base
+	     after the first is not merged yet:
+	     ___grailForwardMergedDataDescriptors___ asks again then.
 
 	  4. This body defines __setattr__ -> every INHERITED inferred-slot setter
 	     is forwarded to it, so a parent's ``self.x = v'' reaches the hook as
@@ -2702,7 +2712,7 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	survives in the layout and the pair is what serves it
 	(docs/Schema_Evolution_Design.md)."
 
-	| ivNames compileGuarded ownerOf lf slotted hookOwner hookInChain setattrHookOwner setattrHookInChain layout hadLayout parentLayout layoutNames inferredNames transient propertyNames storedProps |
+	| ivNames compileGuarded ownerOf lf slotted hookOwner hookInChain setattrHookOwner setattrHookInChain layout hadLayout parentLayout layoutNames inferredNames transient propertyNames descriptorNames |
 	"Class-level __transient__ names (___grailInstallTransientAttrs___, run
 	just before this) never get a position: they are kept out of the
 	inferred names, and below get the DYNAMIC pair, whose storage the
@@ -2711,27 +2721,24 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	conflicts with a class variable."
 	transient := self ___grailTransientAttrNames___.
 	inferredNames := rawInferredNames.
-	"A PROPERTY THE BODY STORED rather than declared -- a @property under an
-	``if'', or ``p = property(...)'' -- is a data descriptor in this class's
-	own dict, and CPython's ``self.p = v'' must reach its __set__ (#1407).
-	ClassDefAst sees only top-level decorated properties, so it inferred p as
-	a plain attribute; the body has run by now, so ask the class.  Such a name
-	gets no raw pair (its sends fall back to ___pyAttrStore___:put:, which
-	honours the descriptor) and is treated as one of this body's properties
-	below (step 3), so an ancestor's inferred pair is forwarded."
-	storedProps := inferredNames @env0:select: [:n |
-		self ___isDataDescriptorValue___:
-			(self ___nearestStoredClassAttrFrom___: self through: self name: n @env0:asSymbol)].
-	propertyNames := storedProps @env0:isEmpty
+	"A PROPERTY TAKES THE STORE, and so does any other data descriptor: CPython's
+	``self.p = v'' must reach its __set__.  ClassDefAst inferred p as a plain
+	attribute wherever it could not see the property: an ANCESTOR's, or one this
+	body stored rather than declared -- a @property under an ``if'', or ``p =
+	property(...)'' (#1407).  The body has run by now and the ancestors are here,
+	so ask.  Such a name gets no position, and the forwarders of step 3 below."
+	descriptorNames := self @env0:___grailNamesDataDescriptorsTake___:
+		(self @env0:___grailForwardingCandidates___: inferredNames).
+	propertyNames := descriptorNames @env0:isEmpty
 		ifTrue: [rawPropertyNames]
-		ifFalse: [rawPropertyNames @env0:, storedProps @env0:asArray].
-	inferredNames := inferredNames @env0:reject: [:n | storedProps @env0:includes: n].
+		ifFalse: [rawPropertyNames @env0:, descriptorNames @env0:asArray].
+	inferredNames := inferredNames @env0:reject: [:n | descriptorNames @env0:includes: n].
 	transient @env0:isEmpty ifFalse: [
 		declaredNames @env0:do: [:n |
 			(transient @env0:includes: n @env0:asSymbol) ifTrue: [
 				^ ValueError ___signal___: '''' @env0:, n @env0:asString
 					@env0:, ''' in __slots__ conflicts with __transient__']].
-		inferredNames := rawInferredNames @env0:reject: [:n | transient @env0:includes: n @env0:asSymbol]].
+		inferredNames := inferredNames @env0:reject: [:n | transient @env0:includes: n @env0:asSymbol]].
 	lf := Character @env0:lf @env0:asString.
 	ivNames := self @env0:allInstVarNames @env0:collect: [:n | n @env0:asString].
 	compileGuarded := [:src |
@@ -2801,9 +2808,8 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	own), and otherwise whenever the pair it would inherit is an indexed one,
 	whose owner guard answers only for the parent's own instances.  An
 	inherited @property / hook forwarder at the same position keeps winning:
-	it reads no position.  Nor does this body's OWN @property of that name,
-	which step 3 below turns into the forwarder; a pair compiled here first
-	would make step 3 see this class as the owner and skip it."
+	it reads no position.  Nor does a name in propertyNames, which step 3 below
+	gives the forwarder."
 	layout @env0:doWithIndex: [:n :pos | | inheritedOwner |
 		((layoutNames @env0:includes: n) @env0:not
 			@env0:and: [(transient @env0:includes: n) @env0:not
@@ -2917,15 +2923,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 					'	self __setattr__: ''' @env0:, n @env0:, ''' _: ___1']
 				ifFalse: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 					'	self @env0:dynamicInstVarAt: #''' @env0:, n @env0:, ''' put: ___1']]].
-	propertyNames @env0:do: [:each | | n getter owner |
-		n := each @env0:asString.
-		getter := '___pyattr_' @env0:, n @env0:, '___'.
-		owner := ownerOf @env0:value: getter @env0:asSymbol.
-		(owner @env0:notNil @env0:and: [owner @env0:~~ self]) ifTrue: [
-			compileGuarded @env0:value: getter @env0:, lf @env0:,
-				'	^ self ___pyAttrLoad___: #''' @env0:, n @env0:, ''''.
-			compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
-				'	self __setattr__: ''' @env0:, n @env0:, ''' _: ___1']].
+	"The owner may be this class itself, on a rebuild: its pair is then the one
+	the previous body needed, or the one its parent's rebuild handed down
+	(___grailPropagateSlotLayoutToSubclasses___), and reads a slot."
+	propertyNames @env0:do: [:each |
+		((ownerOf @env0:value: ('___pyattr_' @env0:, each @env0:asString @env0:, '___') @env0:asSymbol) @env0:notNil
+			@env0:or: [descriptorNames @env0:includes: each]) ifTrue: [
+				self @env0:___grailCompileForwardingPair___: each]].
 	((ownerOf @env0:value: #'__setattr__:_:') == self
 		or: [(ownerOf @env0:value: #'__getattribute__:') == self]) ifTrue: [
 		| forwardSetters forwardGetters sup |
@@ -4442,7 +4446,9 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 
 	The pairs honour each subclass's own hooks: a Python __getattribute__ /
 	__setattr__ in ITS chain must see every read / store, as the installer
-	arranges for its own names.
+	arranges for its own names.  And its properties: a name one of those takes
+	gets the forwarding pair, or the parent's ``self.x = v'' would write the
+	slot past the subclass's setter.
 
 	Nothing is ever RETIRED here: a name a class stopped assigning survives in
 	every layout (docs/Schema_Evolution_Design.md), and a hole a drop left is
@@ -4469,7 +4475,7 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 		(sub ~~ self
 			@env0:and: [(sub @env0:class @env0:includesSelector: #'___pySlotLayout___' environmentId: 1)
 			@env0:and: [(sub @env0:superclass @env0:class @env0:whichClassIncludesSelector: #'___pySlotLayout___' environmentId: 1) @env0:notNil]])
-				ifTrue: [ | parent own changed needPair src |
+				ifTrue: [ | parent own changed needPair forwarded src |
 			parent := sub @env0:superclass @env0:perform: #'___pySlotLayout___' env: 1.
 			own := OrderedCollection @env0:withAll: (sub @env0:perform: #'___pySlotLayout___' env: 1).
 			changed := false.
@@ -4491,10 +4497,14 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 				[sub @env0:class ___compileMethod: src category: 'Grail-Slot Layout']
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 				sub ___grailCompileSlotIndexTable___].
+			forwarded := sub @env0:___grailNamesDataDescriptorsTake___: needPair.
 			needPair @env0:do: [:n |
-				sub ___grailCompileIndexedPair___: n position: (own @env0:indexOf: n)
-					forwardGetter: (hookInChainOf @env0:value: sub)
-					forwardSetter: (setattrHookInChainOf @env0:value: sub)]]].
+				(forwarded @env0:includes: n)
+					ifTrue: [sub @env0:___grailCompileForwardingPair___: n]
+					ifFalse: [
+						sub ___grailCompileIndexedPair___: n position: (own @env0:indexOf: n)
+							forwardGetter: (hookInChainOf @env0:value: sub)
+							forwardSetter: (setattrHookInChainOf @env0:value: sub)]]]].
 	^ self
 
 ]
@@ -5513,6 +5523,34 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 	((Python @env0:at: #builtins) @env0:___instance___)
 		___validateSlots___: ns bases: (self ___pyAttrLoad___: #'__bases__').
 	^ self
+
+]
+
+{ #category : 'Grail-Initialization' }
+Object class >> ___grailWriterOf___: aSelector [
+	"The class that WROTE the instance-side method my instances run for
+	aSelector, or nil when they have none.
+
+	A class with several bases holds copies of the methods of all but the first,
+	every one filed under 'Grail-MI-Inherited' (importlib class >>
+	___mergeSecondaryBases___), so a property it inherits through a later base
+	did not look like one.  The MRO names the class the copy came from: the
+	STORED one, which every class holding copies has, because deriving it again
+	costs more than the rest of this on each property read."
+
+	| owner mro |
+	owner := self @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	(owner ~~ nil and: [(owner @env0:categoryOfSelector: aSelector environmentId: 1)
+		@env0:= #'Grail-MI-Inherited']) ifFalse: [^ owner].
+	mro := (Python @env0:at: #importlib) @env0:___storedMroOf___: owner.
+	mro == nil ifTrue: [^ owner].
+	mro @env0:do: [:cls |
+		(cls ~~ owner
+			and: [(cls @env0:isKindOf: Behavior)
+			and: [(cls @env0:includesSelector: aSelector environmentId: 1)
+			and: [((cls @env0:categoryOfSelector: aSelector environmentId: 1)
+				@env0:= #'Grail-MI-Inherited') not]]]) ifTrue: [^ cls]].
+	^ owner
 
 ]
 
@@ -7018,7 +7056,7 @@ Object class >> value: positional value: kwargs [
 		instance ___pyBuiltinSubclassInit___: positional kw: kwargs new: false.
 		dynInit := self ___dynamicClassAttr___: #'__init__'.
 		dynInit == nil ifFalse: [
-			(dynInit ___pyCallValue___: ({ instance } @env0:, positional) kw: kwargs)
+			((instance ___typeAttrBound___: dynInit) ___pyCallValue___: positional kw: kwargs)
 				@env0:___checkInitResult___.
 			^ instance].
 		([instance @env0:perform: #'___init__:kw:' env: 1
@@ -10378,6 +10416,27 @@ Object >> ___descriptorSet___: descr value: aValue [
 	setter := descr ___typeDunder___: #'__set__'.
 	setter isNil ifFalse: [^ descr ___callTypeAttr___: setter with: { self. aValue }].
 	^ AttributeError ___signal___: '__set__'
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___directCallPaired___: aSym [
+	"``self.m()'' compiled to a direct send, for a receiver that answers ``m:''
+	too (CallAst >> ___directCallMayReadProperty___).  When the class that wrote
+	``m'' declared it a property, the send would run its getter, and the call
+	means what it does in Python: read the property, then call what it answers.
+	Otherwise ``m:'' is a method's one-argument form -- ``pop:'' beside ``pop''
+	-- or belongs to a property a subclass replaced with a plain ``def m'', and
+	the call is the send.  With no ``m'' at all (``self.append()'') the send
+	would miss, so that is load-then-call too, which names the missing argument."
+
+	| writer |
+	writer := self @env0:class ___grailWriterOf___: aSym.
+	(writer == nil
+		or: [(writer @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+			and: [(writer ___grailOwnPropertyNames___) @env0:includes: aSym]])
+				ifTrue: [^ (self ___pyAttrLoad___: aSym) value: {} value: nil].
+	^ self @env0:perform: aSym env: 1
 
 ]
 
@@ -13840,7 +13899,7 @@ Object >> ___grailResetClassMethods___ [
 	traceback and signature tables, the MI merge's copies -- and by NAME they
 	are indistinguishable from a def.  Clearing by name would delete the very
 	machinery the rebuild reads.  ClassDefAst files each kind under its own
-	category, so the three cleared here are named rather than guessed at:
+	category, so those cleared here are named rather than guessed at:
 
 	  - ``Grail-Class Methods'' -- a class-body def and its varargs entry point,
 	    on the instance side; and, on the METACLASS side, the same for
@@ -13856,6 +13915,11 @@ Object >> ___grailResetClassMethods___ [
 
 	  - ``Grail-Method Aliases'' -- a class-body ``__lt__ = __eq__'', compiled
 	    as a real delegating method.  Derived the same way.
+
+	  - ``Grail-Property-Setter'' and ``Grail-Property-ReadOnly'' -- the store
+	    half ClassDefAst generates for a property.  Left behind, it paired up
+	    with a plain method of the same name, or stood alone and answered a
+	    read of the dropped property with a bound method.
 
 	NOT cleared, and deliberately: the tables the rebuild re-emits
 	UNCONDITIONALLY (``Grail-Slots'', ``Grail-Signatures'', ``Grail-Tracebacks''),
@@ -13881,7 +13945,9 @@ Object >> ___grailResetClassMethods___ [
 			or: [(cat @env0:= #'Grail-Fixed Arity Forwarders')
 				or: [(cat @env0:= #'Grail-Method Aliases')
 				or: [(cat @env0:= #'Grail-Class Side Forwarders')
-				or: [cat @env0:= #'Grail-Dynamic Rebinding Originals']]]])
+				or: [(cat @env0:= #'Grail-Dynamic Rebinding Originals')
+				or: [(cat @env0:= #'Grail-Property-Setter')
+				or: [cat @env0:= #'Grail-Property-ReadOnly']]]]]])
 					ifTrue: [self @env1:___removeSelector: sel environmentId: 1]].
 	(meta @env0:methodDictForEnv: 1) @env0:keys @env0:asArray @env0:do: [:sel | | cat |
 		cat := meta @env0:categoryOfSelector: sel environmentId: 1.
@@ -15029,13 +15095,14 @@ Object >> ___isPropertyGetterSelector___: aSym [
 	``return self._obj'' holding ``TestClass.test_method'' -- came back BOUND
 	to the property's own instance (#1456).  A @property getter is the one
 	member of an instance-side pair compiled as a def: 'Grail-Class Methods',
-	with its setter there too or in 'Grail-Property-ReadOnly'.  Kept out of
-	___pyAttrLoad___: itself, whose frame width is load-bearing."
+	with its generated setter in 'Grail-Property-ReadOnly' or
+	'Grail-Property-Setter'.  Kept out of ___pyAttrLoad___: itself, whose frame
+	width is load-bearing."
 
-	| owner |
-	owner := self @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1.
-	owner == nil ifTrue: [^ false].
-	^ (owner @env0:categoryOfSelector: aSym environmentId: 1) @env0:asString
+	| writer |
+	writer := self @env0:class ___grailWriterOf___: aSym.
+	writer == nil ifTrue: [^ false].
+	^ (writer @env0:categoryOfSelector: aSym environmentId: 1) @env0:asString
 		@env0:= 'Grail-Class Methods'
 
 ]
@@ -18376,8 +18443,9 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		in ___pyAttrLoad___)."
 		(self ___grailMetaclassPropertyOwner___: aName @env0:asString @env0:asSymbol)
 			@env0:ifNotNil: [:___po |
-				self @env0:with: aValue performMethod: (___po @env0:compiledMethodAt:
-					(aName @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1).
+				object @env0:___grailStoringDo___: [
+					self @env0:with: aValue performMethod: (___po @env0:compiledMethodAt:
+						(aName @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1)].
 				^ aValue].
 		"``Cls.__dict__ = d'' is refused: type's __dict__ getset has no setter,
 		so CPython never replaces a class's namespace wholesale.  Grail stored
@@ -18491,9 +18559,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		defined in a deployed module takes -- and a hook after them fires for
 		some classes and not others.  Order does not matter: the dispatcher reads
 		the stored value when it is CALLED, not when it is installed."
-		((object @env0:___grailIsPatchableCallable___: aValue)
-			and: [(object @env0:___grailStoredValueIsAProperty___: aValue) not])
-				ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		(object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
+			ifTrue: [self ___installDispatchersForStoreOf___: aName].
 		"``C.__hash__ = None'' has to beat a compiled __hash__ too, and is ahead of
 		the store for the same reason -- C's, and a copy of it merged onto a class
 		that has C as a secondary base."
@@ -19544,10 +19611,12 @@ Object >> ___raiseReadOnlyProperty___: aName [
 	  property 'x' of 'C' object has no setter
 
 	The owner is the RECEIVER's class, so a subclass inheriting the property
-	names the subclass, as CPython does."
+	names the subclass, as CPython does.  A class's own class is its Python
+	metaclass, not the Smalltalk one."
 
 	| owner |
-	owner := [(self @env0:class ___pyAttrLoad___: #'__qualname__') @env0:asString]
+	owner := [(((self @env0:isKindOf: Behavior) ifTrue: [self __class__] ifFalse: [self @env0:class])
+			___pyAttrLoad___: #'__qualname__') @env0:asString]
 		@env0:on: AbstractException do: [:e | self @env0:class @env0:name @env0:asString].
 	^ AttributeError ___signal___:
 		'property ''' @env0:, aName @env0:asString @env0:, ''' of ''' @env0:, owner
@@ -20513,10 +20582,9 @@ Object >> ___unaryGetterShadowedBySetter___: getterSym setter: setterSym [
 	the call site had Base.f's STRING in hand and tried to call it.
 
 	Ownership is the discriminator a category test cannot supply, because both
-	halves of an override are ordinary ``Grail-Class Methods'' -- the same
-	category an explicit ``@x.setter'' carries.  A property pair declared on
-	one class, or inherited intact from one ancestor, has EQUAL owners and is
-	unaffected.
+	halves of an override are ordinary ``Grail-Class Methods''.  A property pair
+	declared on one class, or inherited intact from one ancestor, has EQUAL
+	owners and is unaffected.
 
 	WHY ONLY THIS DIRECTION.  The mirror shape -- a subclass NARROWING an
 	inherited ``name:'' down to a unary ``name'' -- is still read as a pair and
@@ -20526,9 +20594,9 @@ Object >> ___unaryGetterShadowedBySetter___: getterSym setter: setterSym [
 	``@BaseClass.spam.getter''.  In both, the unary is the more derived half,
 	so ownership cannot separate them and a symmetric rule regresses
 	test_property (measured, not reasoned).  Telling those apart needs
-	PROPERTY PROVENANCE that Grail does not record today: an explicit setter
-	is compiled as a plain method, and only the SYNTHESIZED read-only stub
-	carries a distinguishing category (``Grail-Property-ReadOnly'').
+	PROPERTY PROVENANCE.  A generated setter's category records it
+	(``Grail-Property-ReadOnly'' / ``Grail-Property-Setter''), but nothing here
+	uses it yet.
 
 	Answers false when either spelling has no owner, so this guard only ever
 	narrows the branch it protects."

@@ -10,6 +10,15 @@ SuperBoundMethod class >> obj: anObj resolver: aResolver selector: aSym [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+SuperBoundMethod >> ___call__: positional kw: kwargs [
+	"``super().m.__call__(x)'' is ``super().m(x)'' -- see UnboundMethod >>
+	___call__:kw:."
+
+	^ self value: positional value: kwargs
+
+]
+
 { #category : 'Grail-Printing' }
 SuperBoundMethod >> ___reprName___ [
 	"The __qualname__ of the function the resolver finds for some arity --
@@ -157,10 +166,23 @@ SuperBoundMethod >> __set__: anInstance _: aValue [
 	inst, which is how ssl.py's SSLContext delegates minimum_version,
 	verify_mode and the rest to _ssl._SSLContext.  The one-argument call
 	resolves to the setter half of the accessor pair (``prop:''), from the same
-	point in the MRO the super() handle was made at."
+	point in the MRO the super() handle was made at.
 
-	(SuperBoundMethod obj: anInstance resolver: resolver selector: selector)
-		@env1:value: { aValue } value: nil.
+	When the class it resolves to wrote an ``@prop.setter'', that def is run
+	itself: ``prop:'' is then a generated method that SENDS it, and inst's own
+	class may override it -- with the very setter making this call, which would
+	recurse."
+
+	| pair fset |
+	pair := resolver @env0:value: 1 value: true.
+	fset := pair == nil ifTrue: [nil] ifFalse: [
+		UnboundMethod @env0:___propertySetterOf___: (pair @env0:at: 1) @env0:inClass name: selector].
+	fset == nil ifFalse: [
+		fset @env1:value: { anInstance. aValue } value: nil.
+		^ None].
+	object @env0:___grailStoringDo___: [
+		(SuperBoundMethod obj: anInstance resolver: resolver selector: selector)
+			@env1:value: { aValue } value: nil].
 	^ None
 
 ]
@@ -253,8 +275,12 @@ SuperBoundMethod >> value: positional value: kwargs [
 				a copy of a secondary base's, which the chain does not reach."
 				found := obj ___mroStoredAttr___: selector @env0:asSymbol
 					of: ((obj @env0:isKindOf: Behavior) ifTrue: [obj] ifFalse: [obj @env0:class])
-					from: method @env0:inClass.
+					from: method @env0:inClass @env0:thisClass.
 				found @env0:notNil ifTrue: [
+					"A @classmethod's dispatcher is on the metaclass, and what it
+					finds is bound as a read off the class binds it."
+					method @env0:inClass @env0:isMeta ifTrue: [
+						^ (obj ___classChainValue___: found) value: positional value: kwargs].
 					^ obj @env0:___grailCallOverride___: { true. found }
 						name: selector @env0:asSymbol args: positional kw: kwargs].
 				method := shadow]].

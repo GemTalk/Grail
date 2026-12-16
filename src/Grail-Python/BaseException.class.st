@@ -1333,6 +1333,15 @@ BaseException class >> ___generatorStackFor___: anException [
 
 ]
 
+{ #category : 'Grail-Slots' }
+BaseException class >> ___grailAttributesSetByType___ [
+	"``self.args = x'' stores tuple(x) where str() and repr() read it
+	(___pyAttrStore___:put:)."
+
+	^ #('args')
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___handledException___ [
 	"The exception currently being HANDLED -- what CPython sys.exc_info() /
@@ -4590,7 +4599,9 @@ BaseException class >> ___pythonFrameNameFor___: aSelector [
 	((idx @env0:> 0) and: [(base @env0:at: 1) @env0:= $_]) ifTrue: [
 		((s @env0:endsWith: ':kw:') and: [base @env0:size @env0:> 1])
 			ifTrue: [base := base @env0:copyFrom: 2 to: base @env0:size]].
-	^ base
+	"A property's setter or deleter runs under a private name, and its frame is
+	``x'' in CPython."
+	^ UnboundMethod @env0:___writtenNameOf___: base
 
 ]
 

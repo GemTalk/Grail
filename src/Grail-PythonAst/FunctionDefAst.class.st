@@ -453,9 +453,11 @@ FunctionDefAst >> ___decoratorBaseIsClassSide___ [
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___decoratorBaseName___ [
 	"The selector this def's method compiles under, which is what its decorator
-	chain must name as the base: the plain name, except for a property DELETER.
-	ClassDefAst compiles every ``@x.deleter'' def under ``___propDeleter_x''
-	(isDeleterDecorated), so the plain name is the getter's, or nothing.
+	chain must name as the base: the plain name, except for a property DELETER
+	or SETTER.  ClassDefAst compiles every ``@x.deleter'' def under
+	``___propDeleter_x'' (isDeleterDecorated) and every ``@x.setter'' one under
+	``___propSetter_x'' (isSetterDecorated), so the plain name is the getter's,
+	or nothing.
 
 	With no @property getter declared before it -- ``x = property()'' in the
 	body -- ``x.deleter(f)'' is an ordinary decorator, and f was a handle on
@@ -465,9 +467,9 @@ FunctionDefAst >> ___decoratorBaseName___ [
 	recursed through the property it belongs to.  ``del obj.x'' worked
 	throughout, because the delete path sends ``___propDeleter_x'' itself."
 
-	^ self isDeleterDecorated
-		ifTrue: ['___propDeleter_' , self ___mangledName___ asString]
-		ifFalse: [name]
+	self isDeleterDecorated ifTrue: [^ '___propDeleter_' , self ___mangledName___ asString].
+	self isSetterDecorated ifTrue: [^ '___propSetter_' , self ___mangledName___ asString].
+	^ name
 
 ]
 
@@ -5326,6 +5328,16 @@ FunctionDefAst >> ___isForeignAccessorDecorator___: deco [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___isNamed___: anIdentifier [
+	"Whether anIdentifier is this def's own name.  A class body reads a private
+	one MANGLED: the decorator of ``@__x.setter def __x'' names ``_C__x''."
+
+	^ anIdentifier asString = name asString
+		or: [anIdentifier asString = self ___mangledName___ asString]
+
+]
+
 { #category : 'Grail-Decorators' }
 FunctionDefAst >> ___isPropertyDef___ [
 	"Whether this def declares a @property, the
@@ -5678,6 +5690,21 @@ FunctionDefAst >> ___node: aValue readsName: aString [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+FunctionDefAst >> ___noteNamesIn___: aScope [
+
+	| inner |
+	aScope bind: name.
+	aScope visit: args.
+	"The parser keeps a decorator that is only a name as a Symbol."
+	decorator_list do: [:each |
+		(each isKindOf: Symbol) ifTrue: [aScope use: each] ifFalse: [aScope visit: each]].
+	inner := aScope functionScope.
+	args ___noteParametersIn___: inner.
+	inner visit: body
+
+]
+
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___parserReclassedThisDef___ [
 	"Did PythonParser convert this node into one of its class-body subclasses?
@@ -5889,8 +5916,9 @@ FunctionDefAst >> ___propertyAccessorKind___ [
 	"Which accessor of a property this def is, read off its OUTERMOST
 	decorator: #getter for ``@property'', #setter / #deleter for
 	``@<name>.setter'' / ``@<name>.deleter'' naming this def's own name, #other
-	for any other accessor shape (``@<name>.getter'', a mismatched name), and
-	nil for a def whose outermost decorator is not a property form at all.
+	for ``@<name>.getter'', and nil for a def whose outermost decorator is not
+	a property form at all -- nor one naming ANOTHER property, which is an
+	ordinary decorator (isPropertyAccessorDecorator:).
 
 	Only the outermost counts because that is the object the class ends up
 	holding: ``@property @deco def x'' is property(deco(x)).  A property form
@@ -5903,7 +5931,6 @@ FunctionDefAst >> ___propertyAccessorKind___ [
 	(first isKindOf: Symbol) ifTrue: [
 		^ first asSymbol == #'property' ifTrue: [#getter] ifFalse: [nil]].
 	(self isPropertyAccessorDecorator: first) ifFalse: [^ nil].
-	first value id asString = name asString ifFalse: [^ #other].
 	first attr asString = 'setter' ifTrue: [^ #setter].
 	first attr asString = 'deleter' ifTrue: [^ #deleter].
 	^ #other
@@ -6249,7 +6276,7 @@ FunctionDefAst >> ___varargForwarderReach___ [
 ]
 
 { #category : 'Grail-Module Method Compilation' }
-FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf [
+FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 	"Shared body for the varargs forwarders.  paramNames is the list of
 	Python parameters that become call arguments (self stripped for
 	instance methods).  Emit:
@@ -6261,9 +6288,9 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf [
 	  ^ self name: p1 _: p2 ...       (module: bare selector)
 	  ^ self <sel>                    (instance: env-1 fixed selector)
 
-	An instance method's selectors are built from its MANGLED name, as the
-	method itself and every call site are: ``def __m(self, x)'' in class C
-	compiles to ``_C__m:'', and ``self.__m(x=1)'' sends ``__C__m:kw:''.  The
+	stem is the name both selectors are built from.  An instance method's is its
+	MANGLED name, as the method itself and every call site are: ``def __m(self,
+	x)'' in class C compiles to ``_C__m:'', and ``self.__m(x=1)'' sends ``__C__m:kw:''.  The
 	raw name here gave the companion ``___m:kw:'' forwarding to ``__m:'', so
 	a keyword call to a private method was an uncatchable DNU (#1422).
 
@@ -6272,9 +6299,8 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf [
 	forwarder from a packed method that holds the body by its first argument
 	name, because only the latter can be recompiled for a special receiver."
 
-	| stream callParams allParams defaults firstDefault posonlyNames stem |
+	| stream callParams allParams defaults firstDefault posonlyNames |
 	stream := AppendStream on: Unicode7 new.
-	stem := stripSelf ifTrue: [self ___mangledName___ asString] ifFalse: [name].
 	allParams := self allParameterNames.
 	callParams := stripSelf
 		ifTrue: [allParams copyFrom: 2 to: allParams size]
@@ -7722,7 +7748,17 @@ FunctionDefAst >> generateInstanceVarargsForwarderSource [
 	method: the first Python parameter (self) is stripped — the
 	Smalltalk receiver IS self."
 
-	^ self ___varargsForwarderSourceStripSelf___: true
+	^ self generateInstanceVarargsForwarderSourceNamed: self ___mangledName___ asString
+
+]
+
+{ #category : 'Module Method Compilation' }
+FunctionDefAst >> generateInstanceVarargsForwarderSourceNamed: aString [
+	"The forwarder of a method compiled under aString: the def's mangled name, or
+	the private name a property accessor takes (ClassDefAst >>
+	___redirectedAccessorNameFor___:)."
+
+	^ self ___varargsForwarderSourceStripSelf___: true stem: aString
 
 ]
 
@@ -8631,7 +8667,7 @@ FunctionDefAst >> generateModuleMethodVarargsForwarderSource [
 	module method.  Lets keyword call sites reach a simple-positional
 	module function."
 
-	^ self ___varargsForwarderSourceStripSelf___: false
+	^ self ___varargsForwarderSourceStripSelf___: false stem: name
 
 ]
 
@@ -9041,6 +9077,10 @@ FunctionDefAst >> isPropertyAccessorDecorator: deco [
 	(deco value isKindOf: NameAst) ifFalse: [^ false].
 	a := deco attr asString.
 	(a = 'setter' or: [a = 'getter' or: [a = 'deleter']]) ifFalse: [^ false].
+	"And only under the property's own name.  ``@foo.setter def oof(self, v)''
+	binds a SECOND property, oof, and leaves foo as it was (test_property
+	test_property_name): an ordinary decorator call again."
+	(self ___isNamed___: deco value id) ifFalse: [^ false].
 	"Only over a property this class declared; over anything else it is an
 	ordinary decorator call (___isForeignAccessorDecorator___:)."
 	^ (self ___classBodyNamesAProperty___: deco value id asSymbol)
@@ -9070,6 +9110,23 @@ FunctionDefAst >> isRequiresResourceDecorated [
 			or: [(fn isKindOf: AttributeAst)
 				and: [fn attr asString = 'requires_resource']]
 	]
+
+]
+
+{ #category : 'Grail-other' }
+FunctionDefAst >> isSetterDecorated [
+	"True when this def is a property SETTER, ``@x.setter def x(self, v)'' -- or
+	``@Base.x.setter'', which reads the property off another class.  Compiled
+	under the plain name it would be ``x:'', the selector a call ``obj.x(v)''
+	sends; ClassDefAst gives it ``___propSetter_x:'' instead
+	(___isRedirectedAccessor___:).
+
+	Over ANY object, a declared @property or not, as isDeleterDecorated: the
+	class holds what the decorator answers, and the def is only its argument."
+
+	decorator_list isNil ifTrue: [^ false].
+	^ decorator_list anySatisfy: [:deco |
+		(deco isKindOf: AttributeAst) and: [deco attr asString = 'setter']]
 
 ]
 
@@ -9773,21 +9830,16 @@ FunctionDefAst >> printMarkingDecoratorsOn: e decorators: decoList className: aC
 	@abstractmethod'' def stored its SETTER there.  With no store the class
 	read answers the property (UnboundMethod >> ___grailPropertyOrSelf___),
 	built from the very handles marked here: the chain's base is this
-	accessor's OWN selector -- ``name:'' for a setter, ``___propDeleter_name''
-	for a deleter -- so an abstract setter marks the property's fset, as
+	accessor's OWN selector -- ``___propSetter_name'' for a setter,
+	``___propDeleter_name'' for a deleter (___decoratorBaseName___) -- so an
+	abstract setter marks the property's fset, as
 	CPython's property(fget, fset).__isabstractmethod__ requires.  (A
 	metaclass's namespace gets the property from ClassDefAst's re-read after
 	___grailOwnPropertyNames___ is compiled.)
 
 	A decorator that raises propagates, as in CPython (issue #1369)."
 
-	| saved kind base |
-	kind := self ___propertyAccessorKind___.
-	base := kind == #setter
-		ifTrue: [name asString , ':']
-		ifFalse: [kind == #deleter
-			ifTrue: ['___propDeleter_' , name asString]
-			ifFalse: [name asString]].
+	| saved |
 	CallAst classBodyDecoratorScope: aClassName -> siblingNames.
 	saved := CallAst inDecoratorEmit.
 	CallAst inDecoratorEmit: true.
@@ -9797,7 +9849,7 @@ FunctionDefAst >> printMarkingDecoratorsOn: e decorators: decoList className: aC
 			decorators: decoList
 			index: 1
 			className: aClassName
-			baseName: base]
+			baseName: self ___decoratorBaseName___ asString]
 				ensure: [
 					CallAst classBodyDecoratorScope: nil.
 					CallAst inDecoratorEmit: saved]]
@@ -10993,7 +11045,8 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 FunctionDefAst >> privateAccessorName [
 	"nil, or the private name a class body compiles this property accessor
 	under because the plain one is the getter's: ``___propDeleter_x'' for a
-	deleter, ``___propSetter_x'' for a decorated property's setter
+	deleter, ``___propSetter_x'' for a setter, ``___propGetter_x'' for a
+	decorated property's getter
 	(ClassDefAst >> ___redirectedAccessorNameFor___:).  The class body puts it
 	in the compile context while it registers this def for an IR build
 	(CallAst class >> redirectedAccessor), and a deferred build runs under a

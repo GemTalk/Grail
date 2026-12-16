@@ -15,14 +15,15 @@ Object
   AbstractNode(parent)
     AbstractLocationNode(beginLine beginColumn endLine endColumn)
       StatementAst
-        GlobalAst(names)
+        GlobalAst(names writtenNames)
 
 "
 Class {
 	#name : 'GlobalAst',
 	#superclass : 'StatementAst',
 	#instVars : [
-		'names'
+		'names',
+		'writtenNames'
 	],
 	#category : 'Grail-Parser'
 }
@@ -39,6 +40,13 @@ GlobalAst >> ___irEligibleStatementLocals___: localNames [
 	already routed the names to the module scope), and so does the IR (cut 69)."
 
 	^ true
+
+]
+
+{ #category : 'Grail-declaration checks' }
+GlobalAst >> ___noteNamesIn___: aScope [
+
+	aScope declareGlobal: self
 
 ]
 
@@ -69,5 +77,20 @@ GlobalAst >> printSmalltalkOn: aStream [
 	declaration statement itself therefore emits nothing."
 
 	"Emit nothing — the statement is a parse-time declaration only."
+
+]
+
+{ #category : 'Grail-name mangling' }
+GlobalAst >> writtenNames [
+	"The names as the source spells them, which an error message quotes.  In a
+	class, names holds ``__x'' mangled."
+
+	^ writtenNames
+
+]
+
+{ #category : 'Grail-name mangling' }
+GlobalAst >> writtenNames: newValue [
+	writtenNames := newValue
 
 ]

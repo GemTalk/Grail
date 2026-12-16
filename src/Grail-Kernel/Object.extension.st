@@ -43,27 +43,49 @@ Object class >> ___directCallParse___: aSelector [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object class >> ___grailAttributesSetByType___ [
+	"The attributes of this BUILT-IN type whose assignment the type decides for
+	itself, in an override of __setattr__:_: or ___pyAttrStore___:put: -- an
+	exception's ``args'', which CPython's setter turns into a tuple.  A Python
+	subclass that assigns one through ``self'' must get there too, so it never
+	gets a slot (___grailDataDescriptorTakes___:in:).  The ones that are only
+	refused are in ___grailReadonlyAttributes___ and
+	___grailUnwritableAttributes___."
+
+	^ #()
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailClassAttrSetterDiverts___ [
 	"Asked on entry by every SYNTHESIZED setter whose selector a Python call can
 	also spell -- the class-side class-attribute accessor ``attr:'' ('Grail-Class
-	Attrs') and the instance-side read-only-@property / @cached_property
-	setters ('Grail-Property-ReadOnly' / 'Grail-CachedProperty-Setter'), all
-	emitted by ClassDefAst: true when the send that reached it is a Python CALL
-	rather than a store -- no Grail store
+	Attrs') and the instance-side @property / @cached_property setters
+	('Grail-Property-ReadOnly' / 'Grail-Property-Setter' /
+	'Grail-CachedProperty-Setter'), all emitted by ClassDefAst: true when the
+	send that reached it is a Python CALL rather than a store -- no Grail store
 	(___grailPerformClassAttrSetter___:on:with:) is in progress.  The setter then
 	answers ``(self ___pyAttrLoad___: #attr) value: {arg} value: nil'', which is
 	what ``Cls.attr(x)'' / ``obj.prop(x)'' means in Python, instead of storing the
-	argument or raising ``no setter''.  A USER-WRITTEN @x.setter is an ordinary
-	compiled method and is not guarded: ``obj.x(5)'' on a property that has one
-	stores (documented residual).
+	argument or raising ``no setter''.  A user-written @x.setter compiles under
+	a selector of its own, which only the generated ``x:'' sends (ClassDefAst >>
+	___propertySetterStubSourceFor___:).
+
+	ANSWERING FALSE TAKES THE MARK.  It says that THIS send is a store, and a
+	user's setter body runs inside it: left set, the mark made a call in that
+	body, ``self.other(x)'', a store into ``other''.
 	NOT gated on GRAIL_DIRECT_CALLS: the call reaches the setter from code
 	compiled with the flag on, which runs in sessions started with it off too
 	(the deployed stdlib, after a default install).  There it stored the
 	argument over the attribute.  Every Grail store is marked, whatever the
 	flag, so an unmarked send is a call."
 
-	^ (SessionTemps @env0:current @env0:at: #'GrailClassAttrStoring' otherwise: nil) == nil
+	| temps |
+	temps := SessionTemps @env0:current.
+	(temps @env0:at: #'GrailClassAttrStoring' otherwise: nil) == nil ifTrue: [^ true].
+	temps @env0:removeKey: #'GrailClassAttrStoring' ifAbsent: [].
+	^ false
 
 ]
 
@@ -103,22 +125,7 @@ Object class >> ___grailClassBodyStoreShadows___: aValue name: aName [
 	test_recursive_repr, a hard stack overflow rather than a RecursionError)."
 
 	| sel base fn |
-	"__init_subclass__ is run ON THE CLASS through performMethod: (PEP 487's
-	implicit classmethod) and has its own DNU dispatch; a dispatcher's
-	fall-through ``self ___grailOrig___init_subclass__:'' would be a virtual
-	send on the class -- ``a Metaclass does not understand''."
-	(aName @env0:asString @env0:= '__init_subclass__') ifTrue: [^ false].
-	"Never for a SUNDER name (``_generate_next_value_'', ``_missing_'',
-	``_value_''): those are enum-protocol hooks that PyEnumTypes performs on a
-	FOREIGN receiver (``name'' is the member's name string) through
-	with:with:with:performMethod: -- a dispatcher's fall-through is a self-send,
-	so on that receiver it is ``a String class does not understand
-	#___grailOrig__generate_next_value_:_:_:'' (every test_enum test after the
-	first such class, 107 errors on the 9th cut)."
-	((aName @env0:asString @env0:size @env0:> 2
-		and: [(aName @env0:asString @env0:at: 1) == $_
-		and: [(aName @env0:asString @env0:at: 2) ~~ $_
-		and: [(aName @env0:asString @env0:last) == $_]]])) ifTrue: [^ false].
+	(self ___grailDescriptorNameKeepsItsMethod___: aName) ifTrue: [^ false].
 	(self ___grailStoredValueIsAProperty___: aValue) ifTrue: [^ false].
 	"Descriptors stored by a class body (functools.singledispatchmethod, a
 	user __get__ class) shadow the compiled method too -- ___grailCallOverride___
@@ -142,6 +149,41 @@ Object class >> ___grailClassBodyStoreShadows___: aValue name: aName [
 			ifTrue: [base := base @env0:copyFrom: 2 to: base @env0:size].
 		base @env0:= aName @env0:asString ifTrue: [^ false]].
 	^ true
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailClassSideSelectorsForPythonName___: aSymbol [
+	"___grailCompiledSelectorsForPythonName___: for a @classmethod or
+	@staticmethod: the selectors it compiled to on this class's metaclass, or on
+	the nearest one above that has it, as { selector. definingMetaclass } pairs.
+
+	``cls.make(x)'' inside another classmethod is a direct send of make: to the
+	class, so it ran the compiled method whatever C.make had been assigned, while
+	the attribute read cls.make answered the assigned value.
+
+	Only Python classes' own defs: a built-in's class-side methods are Grail's.
+	Not a dunder, nor an enum's _sunder_ hook: the runtime performs the compiled
+	method of those itself, some on a receiver that is not of this class (see
+	___grailClassBodyStoreShadows___:name:)."
+
+	| pyName found seen walker |
+	pyName := aSymbol @env0:asString.
+	((pyName @env0:at: 1) == $_ and: [pyName @env0:last == $_]) ifTrue: [^ #()].
+	found := OrderedCollection @env0:new.
+	seen := IdentitySet @env0:new.
+	walker := self.
+	[walker ~~ nil and: [walker @env1:___grailIsPythonClass___]] @env0:whileTrue: [ | meta |
+		meta := walker @env0:class.
+		(meta @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
+			((seen @env0:includes: sel) not
+				and: [(self ___grailSelectorMatchesPythonName___: sel name: pyName)
+				and: [self @env1:___isPythonSourceMethodCategory___:
+					(object @env0:___grailDefCategoryOf___: sel on: meta)]]) ifTrue: [
+						seen @env0:add: sel.
+						found @env0:add: { sel. meta }]].
+		walker := walker @env0:superclass].
+	^ found @env0:asArray
 
 ]
 
@@ -207,11 +249,8 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 	whatever the original was, so its category is the original's
 	(___grailDefCategoryOf___:on:).
 
-	KNOWN GAP, recorded rather than papered over: @classmethod and @staticmethod
-	compile onto the METACLASS, and this walks only the instance-side chain, so
-	patching either installs nothing.  A self-send to a classmethod does not
-	reach a plain Smalltalk send in the first place, so the gap costs nothing
-	today; it would have to be closed by walking ``self class'' in parallel."
+	@classmethod and @staticmethod compile onto the METACLASS, which this does
+	not walk: ___grailClassSideSelectorsForPythonName___: does."
 
 	| found pyName seen walker |
 	pyName := aSymbol @env0:asString.
@@ -242,6 +281,56 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object class >> ___grailCompileForwardingPair___: aName [
+	"Compile, on this class, the accessor pair for aName that has no storage of
+	its own: ``self.p'' and ``self.p = v'', which the methods of this class and
+	its ancestors spell as ``self ___pyattr_p___'' and ``self ___pyattr_p___: v'',
+	take the attribute protocol, and so reach a property's getter and setter."
+
+	| n getter lf |
+	n := aName asString.
+	getter := '___pyattr_' , n , '___'.
+	lf := Character lf asString.
+	{ getter , lf , '	^ self ___pyAttrLoad___: #''' , n , ''''.
+	  getter , ': ___1' , lf , '	self __setattr__: ''' , n , ''' _: ___1' } do: [:src |
+		[self @env1:___compileMethod: src category: 'Grail-Inferred Slots']
+			on: AbstractException do: [:ex | ex return: nil]].
+	^ self
+
+]
+
+{ #category : 'Grail-Slots' }
+Object class >> ___grailDataDescriptorTakes___: aSym in: anMro [
+	"Does ``obj.<aSym> = v'', on an instance of mine, go to a DATA DESCRIPTOR
+	instead of the instance's own storage?  anMro is my linearization.
+
+	The first class there that holds the name decides, as in CPython
+	(Objects/typeobject.c _PyType_Lookup, Objects/object.c
+	_PyObject_GenericSetAttrWithDict).  A property, or any other value with a
+	__set__ or a __delete__, takes the store; a method, a plain value or a
+	descriptor with only a __get__ leaves it to the instance.  A name in
+	__slots__ is a descriptor as well, but its accessor pair IS its store, so it
+	answers false."
+
+	| attr |
+	attr := aSym asString.
+	anMro do: [:cls | (cls isKindOf: Behavior) ifTrue: [ | stored |
+		stored := cls @env1:___nearestStoredClassAttrFrom___: cls through: cls name: aSym.
+		stored == nil ifFalse: [^ cls @env1:___isDataDescriptorValue___: stored].
+		((cls class includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+			and: [cls @env1:___grailOwnPropertyNames___ includes: aSym]) ifTrue: [^ true].
+		((cls class includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+			and: [cls @env1:___pyDeclaredSlotNames___ includes: aSym]) ifTrue: [^ false].
+		((cls includesSelector: #'___pyDefinedClass___' environmentId: 1) not
+			and: [(cls ___grailAttributesSetByType___ includes: attr)
+				or: [(cls ___grailReadonlyAttributes___ includes: attr)
+				or: [cls ___grailUnwritableAttributes___ includes: attr]]]) ifTrue: [^ true].
+		(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ false]]].
+	^ false
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
 	"The category aClass's own env-1 method aSelector is filed under -- or, for
@@ -252,7 +341,10 @@ Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
 	| category mro |
 	category := aClass @env0:categoryOfSelector: aSelector environmentId: 1.
 	category == #'Grail-MI-Inherited' ifFalse: [^ category].
-	mro := importlib @env0:___mroOf___: aClass.
+	mro := aClass @env0:isMeta
+		ifTrue: [(importlib @env0:___mroOf___: aClass @env0:thisClass)
+			@env0:collect: [:each | each @env0:class]]
+		ifFalse: [importlib @env0:___mroOf___: aClass].
 	mro @env0:do: [:each |
 		(each ~~ aClass
 			and: [(each @env0:isKindOf: Behavior)
@@ -260,6 +352,33 @@ Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
 				category := each @env0:categoryOfSelector: aSelector environmentId: 1.
 				category == #'Grail-MI-Inherited' ifFalse: [^ category]]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailDescriptorNameKeepsItsMethod___: aName [
+	"Is aName one whose compiled method the runtime itself runs, so that a
+	classmethod, staticmethod or other descriptor stored over it gets no
+	dispatcher?"
+
+	| str |
+	str := aName @env0:asString.
+	"__init_subclass__ is run ON THE CLASS through performMethod: (PEP 487's
+	implicit classmethod) and has its own DNU dispatch; a dispatcher's
+	fall-through ``self ___grailOrig___init_subclass__:'' would be a virtual
+	send on the class -- ``a Metaclass does not understand''."
+	(str @env0:= '__init_subclass__') ifTrue: [^ true].
+	"Never for a SUNDER name (``_generate_next_value_'', ``_missing_'',
+	``_value_''): those are enum-protocol hooks that PyEnumTypes performs on a
+	FOREIGN receiver (``name'' is the member's name string) through
+	with:with:with:performMethod: -- a dispatcher's fall-through is a self-send,
+	so on that receiver it is ``a String class does not understand
+	#___grailOrig__generate_next_value_:_:_:'' (every test_enum test after the
+	first such class, 107 errors on the 9th cut)."
+	^ str @env0:size @env0:> 2
+		and: [(str @env0:at: 1) == $_
+		and: [(str @env0:at: 2) ~~ $_
+		and: [str @env0:last == $_]]]
 
 ]
 
@@ -342,9 +461,64 @@ Object class >> ___grailForgetPendingSelfSendOverrides___ [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object class >> ___grailForwardingCandidates___: inferredNames [
+	"The attributes whose accessor pair on this class may have to forward to a
+	data descriptor (___grailNamesDataDescriptorsTake___:): the ones its methods
+	assign through ``self''; the ones whose pair it already has, on a rebuild,
+	since the edit may have made one a property here or in an ancestor; and the
+	ones its body bound to a value where an ancestor has a pair, as in
+	``p = property(...)'' below a class whose methods assign self.p."
+
+	| names meta holder overAPair |
+	names := IdentitySet withAll: (inferredNames collect: [:n | n asSymbol]).
+	names addAll: self ___grailOwnAccessorPairNames___.
+	overAPair := [:n | | getter |
+		getter := Symbol _existingWithAll: '___pyattr_' , n , '___'.
+		(getter ~~ nil and: [(self whichClassIncludesSelector: getter environmentId: 1) ~~ nil])
+			ifTrue: [names add: n]].
+	meta := self class.
+	(meta selectorsForEnvironment: 1) do: [:sel |
+		(sel numArgs = 0
+			and: [(meta categoryOfSelector: sel environmentId: 1) = #'Grail-Class Attrs'])
+				ifTrue: [overAPair value: sel]].
+	holder := [self @env1:___dynInstVars___] on: AbstractException do: [:ex | ex return: nil].
+	holder == nil ifFalse: [holder dynamicInstanceVariables do: overAPair].
+	^ names asArray
+
+]
+
+{ #category : 'Grail-Slots' }
+Object class >> ___grailForwardMergedDataDescriptors___ [
+	"Put right the slots of a class with several bases, once
+	___mergeSecondaryBases___:bases:resolved: has recorded its MRO.
+
+	Its accessor pairs are compiled while the first base is the only one it has
+	(___grailInstallInferredSlots___:declared:properties:indexed:), so an
+	attribute that a LATER base holds as a property had a slot, and
+	``self.p = v'' stored there past the setter.  So did one the first base's
+	methods assign, of a class where a later base has the property."
+
+	| mro seen walker |
+	mro := (Python at: #importlib) ___mroOf___: self.
+	seen := IdentitySet new.
+	walker := self.
+	[walker == nil or: [walker == Object]] whileFalse: [
+		walker ___grailOwnAccessorPairNames___ do: [:attr |
+			(seen includes: attr) ifFalse: [
+				seen add: attr.
+				(self ___grailDataDescriptorTakes___: attr in: mro)
+					ifTrue: [self ___grailCompileForwardingPair___: attr]]].
+		walker := walker superclass].
+	^ self
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
-Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingClass name: aSymbol [
-	"Compile the shadow copy and the dispatcher for one selector.
+Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingClass name: aSymbol on: target [
+	"Compile the shadow copy and the dispatcher for one selector, on target: this
+	class, or its metaclass for a @classmethod or @staticmethod, which Grail
+	compiles there (___grailClassSideSelectorsForPythonName___:).
 
 	THE SHADOW IS ``___grailOrig_'', the same name and the same mechanism
 	``del D.m'' uses (___pyAttrDelete___, and BoundMethod >>
@@ -361,7 +535,7 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	happen at all.  The generation stamped on each BoundMethod is what keeps a
 	capture made AFTER the patch seeing the patch."
 
-	| orig shadowSel keywords nargs ws argNames fast |
+	| orig shadowSel keywords nargs ws argNames fast classSide kwPart |
 	orig := definingClass @env0:compiledMethodAt: aSelector environmentId: 1.
 	orig == nil ifTrue: [^ self].
 	"A Grail-generated method's SELECTOR PATTERN is the first token of its
@@ -385,9 +559,9 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	shadow is the DEFINER's method shared under the shadow key, on the
 	definer or on a subclass alike (importlib ___copySessionMethod___:...,
 	P2.3b)."
-	(self @env0:includesSelector: shadowSel environmentId: 1)
+	(target @env0:includesSelector: shadowSel environmentId: 1)
 		ifFalse: [
-			importlib @env0:___copySessionMethod___: aSelector from: definingClass to: self
+			importlib @env0:___copySessionMethod___: aSelector from: definingClass to: target
 				prefix: '___grailOrig_'].
 	"NO SHADOW, NO DISPATCHER.  The copier compiles nothing for a method whose
 	source is not Grail-generated text (a kernel .gs method); a dispatcher
@@ -396,9 +570,9 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	place instead -- the store is still visible through the loader.  Owned
 	in this class's own dictionary, as above: a shadow shared from the
 	definer answers the definer to whichClassIncludesSelector:."
-	(self @env0:includesSelector: shadowSel environmentId: 1)
+	(target @env0:includesSelector: shadowSel environmentId: 1)
 		ifFalse: [^ self].
-	BoundMethod @env1:___grailPinSelector___: aSelector in: self.
+	BoundMethod @env1:___grailPinSelector___: aSelector in: target.
 	"A VARARGS def ``_m: pos kw: kw'' ends in the forward ``^ self m: a b'' to its
 	fixed-arity twin.  In the shadow that forward must reach the twin's SHADOW,
 	not the dispatcher now answering to ``m:'' -- otherwise a decorator that
@@ -410,7 +584,7 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	((aSelector @env0:asString @env0:endsWith: ':kw:')
 		and: [(aSelector @env0:asString @env0:at: 1) == $_]) ifTrue: [
 		| sh src marker idx last |
-		sh := self @env0:compiledMethodAt: shadowSel environmentId: 1 otherwise: nil.
+		sh := target @env0:compiledMethodAt: shadowSel environmentId: 1 otherwise: nil.
 		(sh @env0:notNil and: [(sh @env0:sourceString) @env0:notNil]) ifTrue: [
 			src := sh @env0:sourceString @env0:asString.
 			marker := '^ self ' @env0:, aSymbol @env0:asString.
@@ -426,7 +600,7 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 					@env0:, (src @env0:copyFrom: last @env0:+ 7 to: src @env0:size).
 				"With the original's scope: a method from exec'd source reads the
 				exec's globals through it (Behavior >> ___grailRememberCompileScope___:)."
-				self @env1:___compileSessionMethod: src category: 'Grail-Dynamic Rebinding Originals'
+				target @env1:___compileSessionMethod: src category: 'Grail-Dynamic Rebinding Originals'
 					scope: definingClass @env1:___grailCompileScope___]]].
 	keywords := aSelector @env0:asString @env0:subStrings: $:.
 	nargs := aSelector @env0:asString @env0:occurrencesOf: $:.
@@ -454,13 +628,16 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	keeps current -- instead of walking the instance and every class in the
 	chain on each call.  Everywhere else the full probe stays, because an
 	instance attribute on ONE object must not reach its siblings."
-	fast := self @env0:___grailFastOverrideHolderFor___: aSymbol.
+	classSide := target ~~ self.
+	fast := classSide ifTrue: [nil] ifFalse: [self @env0:___grailFastOverrideHolderFor___: aSymbol].
 	ws nextPutAll: '
 	| ___ov___ |
 	___ov___ := '.
 	fast == nil
 		ifTrue: [
-			ws nextPutAll: 'self @env0:___grailSelfSendOverrideFor___: #'''.
+			ws nextPutAll: (classSide
+				ifTrue: ['self @env0:___grailClassSideOverrideFor___: #''']
+				ifFalse: ['self @env0:___grailSelfSendOverrideFor___: #''']).
 			ws nextPutAll: aSymbol @env0:asString.
 			ws nextPutAll: '''']
 		ifFalse: [ws nextPutAll: '___grailFastOverride___'].
@@ -476,27 +653,32 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 				ws nextPutAll: (skw @env0:at: i); nextPutAll: ': ';
 					nextPutAll: (argNames @env0:at: i)]].
 	ws nextPutAll: '].
-	^ self @env0:___grailCallOverride___: '.
-	ws nextPutAll: (fast == nil ifTrue: ['___ov___'] ifFalse: ['{ false. ___ov___ }']).
-	ws nextPutAll: ' name: #'''.
-	ws nextPutAll: aSymbol @env0:asString.
-	ws nextPutAll: ''' args: '.
+	^ '.
+	classSide
+		ifTrue: [ws nextPutAll: '(self @env1:___classChainValue___: (___ov___ @env0:at: 2)) @env1:value: ']
+		ifFalse: [
+			ws nextPutAll: 'self @env0:___grailCallOverride___: '.
+			ws nextPutAll: (fast == nil ifTrue: ['___ov___'] ifFalse: ['{ false. ___ov___ }']).
+			ws nextPutAll: ' name: #'''.
+			ws nextPutAll: aSymbol @env0:asString.
+			ws nextPutAll: ''' args: '].
+	kwPart := classSide ifTrue: [' value: '] ifFalse: [' kw: '].
 	"The varargs selector already HAS the positional array and the keyword dict
 	as its two arguments; every other shape passes its arguments positionally."
 	(aSelector @env0:asString @env0:endsWith: ':kw:')
 		ifTrue: [
-			ws nextPutAll: (argNames @env0:at: 1); nextPutAll: ' kw: ';
+			ws nextPutAll: (argNames @env0:at: 1); nextPutAll: kwPart;
 				nextPutAll: (argNames @env0:at: 2)]
 		ifFalse: [
 			ws nextPut: ${; nextPut: $ .
 			1 to: nargs do: [:i |
 				ws nextPutAll: (argNames @env0:at: i); nextPutAll: '. '].
-			ws nextPutAll: '} kw: nil'].
+			ws nextPutAll: '}'; nextPutAll: kwPart; nextPutAll: 'nil'].
 	"A SESSION method (Behavior >> ___compileSessionMethod:category:scope:):
 	the patch that asked for it is this session's, so the dispatcher is too.
 	Nothing is committed, no other session pays for it, and two sessions
 	patching one class cannot conflict."
-	self @env1:___compileSessionMethod: ws contents category: 'Grail-Class Methods' scope: fast.
+	target @env1:___compileSessionMethod: ws contents category: 'Grail-Class Methods' scope: fast.
 	"Per-session tally of installs, so a fixture or a suite run can report how
 	often a callable store actually shadowed a compiled method."
 	SessionTemps @env0:current @env0:at: #'GrailSelfSendDispatcherInstalls'
@@ -579,15 +761,19 @@ Object class >> ___grailInstallSelfSendDispatchers___: aSymbol [
 	suite, not this method, is what tells you the mechanism has stopped
 	working."
 
-	| sym pairs |
+	| sym pairs classPairs |
 	sym := aSymbol @env0:asSymbol.
 	(self ___grailSelfSendNameConsidered___: sym) ifTrue: [^ false].
 	self ___grailNoteSelfSendNameConsidered___: sym.
 	pairs := self ___grailCompiledSelectorsForPythonName___: sym.
-	pairs @env0:isEmpty ifTrue: [^ false].
+	classPairs := self ___grailClassSideSelectorsForPythonName___: sym.
+	(pairs @env0:isEmpty and: [classPairs @env0:isEmpty]) ifTrue: [^ false].
 	pairs @env0:do: [:each |
 		self ___grailInstallOneDispatcher___: (each @env0:at: 1)
-			definedIn: (each @env0:at: 2) name: sym].
+			definedIn: (each @env0:at: 2) name: sym on: self].
+	classPairs @env0:do: [:each |
+		self ___grailInstallOneDispatcher___: (each @env0:at: 1)
+			definedIn: (each @env0:at: 2) name: sym on: self @env0:class].
 	(self @env0:inheritsFrom: NativeModule) ifTrue: [
 		self ___grailRelinkNativeShadows___: pairs].
 	self ___grailRecordSelfSendOverride___: sym.
@@ -686,13 +872,6 @@ Object class >> ___grailIsPatchableCallable___: aValue [
 	(aValue @env0:isKindOf: ExecBlock) ifTrue: [^ true].
 	(aValue @env0:isKindOf: BoundMethod) ifTrue: [^ true].
 	(aValue @env0:isKindOf: UnboundMethod) ifTrue: [^ true].
-	"functools.lru_cache's wrapper is a Smalltalk object whose call entry is
-	spelled ``___call___:kw:'' (Grail-internal), not the Python ``__call__''
-	family probed below -- so a class-body ``@lru_cache def f'' stored no
-	dispatcher and, under GRAIL_DIRECT_CALLS, ``a.f(x)'' reached the RAW method:
-	test_functools test_lru_method counted 10 body runs for 6 (cache_info stayed
-	at 0/0).  Reproduced standalone; see scratchpad/attr-accessors-log.md."
-	(aValue @env0:isKindOf: LruCacheWrapper) ifTrue: [^ true].
 	"A CLASS stored over a name is not the shape this serves, and
 	``self.cls = SomeClass'' is common enough that scanning selectors for it
 	would be a real cost for no benefit."
@@ -818,6 +997,18 @@ Object class >> ___grailModuleFunctionIsPatchable___: aSelector on: ownerClass [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object class >> ___grailNamesDataDescriptorsTake___: names [
+	"Those of names that a property or another data descriptor, mine or an
+	ancestor's, takes (___grailDataDescriptorTakes___:in:)."
+
+	| mro |
+	names isEmpty ifTrue: [^ #()].
+	mro := (Python at: #importlib) ___mroOf___: self.
+	^ names select: [:n | self ___grailDataDescriptorTakes___: n asSymbol in: mro]
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailNoteSelfSendNameConsidered___: aSymbol [
 	"Record that this class has been asked about aSymbol -- whether or not a
@@ -838,6 +1029,23 @@ Object class >> ___grailNoteSelfSendNameConsidered___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object class >> ___grailOwnAccessorPairNames___ [
+	"The attributes whose accessor pair (``___pyattr_x___'' and
+	``___pyattr_x___:'') this class itself holds, as
+	___grailInstallInferredSlots___:declared:properties:indexed: compiles them.
+	Empty for a class being built for the first time."
+
+	| names |
+	names := OrderedCollection new.
+	(self selectorsForEnvironment: 1) do: [:sel |
+		(sel last == $: and: [(sel beginsWith: '___pyattr_')
+			and: [(self categoryOfSelector: sel environmentId: 1) = #'Grail-Inferred Slots']])
+				ifTrue: [names add: (sel copyFrom: 11 to: sel size - 4) asSymbol]].
+	^ names asArray
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aValue [
 	"Store aValue through aClass's class-side accessor SETTER (``attr:'', category
@@ -848,11 +1056,7 @@ Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aV
 	semantics unless this marker is set -- see ___grailClassAttrSetterDiverts___.
 	Marked whatever the flag says: the setter asks whatever it says too."
 
-	| temps |
-	temps := SessionTemps @env0:current.
-	temps @env0:at: #'GrailClassAttrStoring' put: true.
-	^ [aClass @env0:perform: setterSym env: 1 withArguments: { aValue }]
-		@env0:ensure: [temps @env0:removeKey: #'GrailClassAttrStoring' ifAbsent: []]
+	^ self ___grailStoringDo___: [aClass @env0:perform: setterSym env: 1 withArguments: { aValue }]
 
 ]
 
@@ -944,6 +1148,27 @@ Object class >> ___grailRelinkNativeShadows___: pairs [
 				[self @env1:___compileSessionMethod: src
 					category: 'Grail-Dynamic Rebinding Originals']
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailRuntimeStoreShadows___: aValue name: aName [
+	"Does ``C.<aName> = aValue'', run after C's class statement, take the place
+	of the methods compiled under that name, so that dispatchers go over them?
+
+	A function or other callable does, and so does a classmethod, a staticmethod
+	or any other descriptor, although it is not itself callable: on a class from
+	an imported module, ``C.make = classmethod(f)'' was seen by a read of C.make
+	and ignored by cls.make(x).
+
+	A class body asks ___grailClassBodyStoreShadows___:name:, which lets a
+	classmethod around a function of the same name pass: there it is the def the
+	statement has just compiled.  Here it can be another class's."
+
+	(self ___grailStoredValueIsAProperty___: aValue) ifTrue: [^ false].
+	(self ___grailIsPatchableCallable___: aValue) ifTrue: [^ true].
+	^ (self ___grailIsBindingDescriptor___: aValue)
+		and: [(self ___grailDescriptorNameKeepsItsMethod___: aName) not]
 
 ]
 
@@ -1114,6 +1339,21 @@ Object class >> ___grailStoredValueIsAProperty___: aValue [
 	exclusion 10)."
 
 	^ aValue @env0:isKindOf: AbstractPropertyDescriptor
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailStoringDo___: aBlock [
+	"Run aBlock, whose one send of a generated setter is a STORE: mark the
+	session so that setter does not take it for a call
+	(___grailClassAttrSetterDiverts___).  For a store that runs the setter as a
+	method rather than by selector; any other goes through
+	___grailPerformClassAttrSetter___:on:with:."
+
+	| temps |
+	temps := SessionTemps @env0:current.
+	temps @env0:at: #'GrailClassAttrStoring' put: true.
+	^ aBlock @env0:ensure: [temps @env0:removeKey: #'GrailClassAttrStoring' ifAbsent: []]
 
 ]
 
@@ -1353,9 +1593,16 @@ Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray 
 
 { #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kwOrNil [
-	"Invoke what ___grailSelfSendOverrideFor___ found, binding self only for a
-	class-level override -- an instance attribute is a plain function and
-	CPython does not pass the instance to it.
+	"Invoke what ___grailSelfSendOverrideFor___ found.  An instance attribute
+	is called as it is: CPython does not pass the instance to it.  A class-level
+	override is what ``type(obj).__dict__['m']'' holds, and ___typeAttrBound___:
+	decides what becomes of it, as for any value found on a type: a function
+	binds self, a descriptor (functools.singledispatchmethod, a user __get__
+	class) is asked, and anything else -- a Mock, an object with __call__, a
+	builtin function, a method already bound -- is called with the arguments
+	alone.  This used to prepend self to all of the last group, so under
+	``mock.patch.object(C, 'm')'' a method's own ``self.m(x)'' was recorded as
+	``call(self, x)''.
 
 	Nothing is marked, recorded or unwound here.  A ``wraps='' mock re-enters the
 	method it wrapped, and what stops that becoming a loop is the selector PIN
@@ -1365,20 +1612,8 @@ Object >> ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kw
 
 	| fn |
 	fn := anOverride @env0:at: 2.
-	"A class-level DESCRIPTOR (functools.singledispatchmethod, a user __get__
-	class) binds through __get__ rather than by prepending self: CPython's
-	``obj.m(x)'' is ``type(obj).__dict__['m'].__get__(obj, type(obj))(x)''.
-	Functions, blocks and method wrappers keep the prepend (GRAIL_DIRECT_CALLS
-	installs dispatchers for class-body descriptors too -- see
-	___grailClassBodyStoreShadows___:name:)."
-	((anOverride @env0:at: 1)
-		and: [object @env0:___grailIsBindingDescriptor___: fn]) ifTrue: [
-			^ ((fn @env1:___pyAttrLoad___: #'__get__')
-				@env1:value: { self. self @env0:class } value: nil)
-				@env1:value: posArgs @env0:asArray value: kwOrNil].
-	^ (anOverride @env0:at: 1)
-		ifTrue: [fn @env1:value: ({ self } @env0:, posArgs @env0:asArray) value: kwOrNil]
-		ifFalse: [fn @env1:value: posArgs @env0:asArray value: kwOrNil]
+	(anOverride @env0:at: 1) ifTrue: [fn := self @env1:___typeAttrBound___: fn].
+	^ fn @env1:value: posArgs @env0:asArray value: kwOrNil
 
 ]
 
@@ -1445,6 +1680,20 @@ Object >> ___grailClassDefaultPut___: aSymbol compute: aBlock [
 	name cannot collide with a Python attribute either."
 
 	^ module @env0:___classDefaultFor: self at: aSymbol compute: aBlock
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailClassSideOverrideFor___: aSymbol [
+	"What was stored over the @classmethod or @staticmethod aSymbol, for the
+	receiver, a class: { true. value }, or nil when the first class in its MRO
+	that has the name has it as a def.  Asked by a dispatcher on a metaclass,
+	which binds the value as a read off the class does
+	(object >> ___classChainValue___:)."
+
+	| v |
+	v := self @env1:___mroStoredAttr___: aSymbol of: self from: self.
+	^ v == nil ifTrue: [nil] ifFalse: [{ true. v }]
 
 ]
 

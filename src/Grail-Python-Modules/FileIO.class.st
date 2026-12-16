@@ -18,6 +18,14 @@ Class {
 	#category : 'Grail-Modules'
 }
 
+{ #category : 'Grail-Slots' }
+FileIO class >> ___grailAttributesSetByType___ [
+	"The read-only ones: see FileIO >> __setattr__:_:."
+
+	^ #('closed' 'closefd' 'mode' '_blksize')
+
+]
+
 { #category : 'Grail-Introspection' }
 FileIO class >> ___pythonValueAttrs___ [
 	^ IdentitySet new

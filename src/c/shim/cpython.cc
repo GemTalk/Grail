@@ -3153,12 +3153,15 @@ static OopType take_result(PyObject *r) {
 }
 
 /* A type's tp_mro, read inline when it is a real-layout tuple -- the one
-   grail_set_mro builds -- and nothing otherwise: PyType_IsSubtype runs on
-   every type check, and asking the server for a Grail tuple's items there
-   recursed until the stack ran out. */
+   grail_set_mro builds, or the one a subtype mirror is born with
+   (CPythonShim>>___mroTupleFor:base:), which Smalltalk builds and so nothing
+   registers -- and nothing otherwise: PyType_IsSubtype runs on every type
+   check, and asking the server for a Grail tuple's items there recursed until
+   the stack ran out. */
 static Py_ssize_t real_mro_items(PyTypeObject *t, PyObject *const **items) {
     PyObject *mro = t ? t->tp_mro : NULL;
-    if (mro == NULL || mro->ob_type != &PyTuple_Type || !is_real_layout(mro)) return 0;
+    if (mro == NULL || mro->ob_type != &PyTuple_Type) return 0;
+    if (!is_real_layout(mro) && !is_subtype_mirror(t)) return 0;
     *items = ((ShimTupleObject *)mro)->ob_item;
     return ((ShimTupleObject *)mro)->ob_size;
 }
@@ -8185,9 +8188,8 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
     return 0;
 }
 
-/* Walk the tp_base chain (single inheritance — the shim does not build
-   tp_mro).  Sufficient for numpy's metaclasses (PyArrayDTypeMeta_Type
-   subclasses type) and the PyObject_TypeCheck paths numpy relies on. */
+/* The tp_base chain first, which answers most checks and is all there is for
+   a type nobody readied, then the MRO. */
 extern "C" int PyType_IsSubtype(PyTypeObject *a, PyTypeObject *b) {
     if (a == NULL || b == NULL) return 0;
     for (PyTypeObject *t = a; t != NULL; t = t->tp_base)
@@ -9608,6 +9610,11 @@ static OopType shimTypeMirrorLayout(OopType ignored)
         (int64)(intptr_t)PyNumber_Long,
         (int64)(intptr_t)PyNumber_Float,
         (int64)(intptr_t)PyNumber_Index,
+        /* 37-39: tp_repr, tp_str and tp_hash, which Smalltalk asks a C type
+           for (CPythonShim>>foreignType:hasOwn:). */
+        (int64)offsetof(PyTypeObject, tp_repr),
+        (int64)offsetof(PyTypeObject, tp_str),
+        (int64)offsetof(PyTypeObject, tp_hash),
     };
     int n = (int)(sizeof(vals) / sizeof(vals[0]));
     OopType sizeOop = GciI64ToOop(n);

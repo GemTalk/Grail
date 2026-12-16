@@ -9,13 +9,7 @@ MethodBinding class >> __module__ [
 	Class-side because the instance-side __module__ below forwards to the wrapped
 	callable: reading __module__ on the CLASS found that instance method and
 	wrapped it as an UnboundMethod, so ``type(a.meth).__module__'' answered a
-	callable rather than any module name.
-
-	Known divergence: for a bound singledispatchmethod CPython answers
-	'functools', because its __get__ returns a functools-specific wrapper rather
-	than a generic bound method.  Grail returns a MethodBinding for every bound
-	access, so test_method_wrapping_attributes still fails on that one assertion
-	-- claiming 'functools' here would be wrong for every other bound method."
+	callable rather than any module name."
 
 	^ 'builtins'
 

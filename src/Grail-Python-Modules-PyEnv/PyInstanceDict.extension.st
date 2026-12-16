@@ -1,6 +1,19 @@
 Extension { #name : 'PyInstanceDict' }
 
 { #category : 'Grail-Private' }
+PyInstanceDict >> ___bindsUnboundCallOf___: anUnboundMethod [
+	"``dict.pop(obj.__dict__, key)'' is ``obj.__dict__.pop(key)'' in CPython,
+	whose __dict__ is a dict.  This view is no KeyValueDictionary, so dict's
+	compiled methods sent it messages it has no answer to (removeKey:,
+	keysDo:, ___popLast___), and the MessageNotUnderstood ended the session
+	without reaching any Python ``except''.  This class answers dict's methods
+	itself, so the call is made bound."
+
+	^ anUnboundMethod ___isBuiltinDictMethod___
+
+]
+
+{ #category : 'Grail-Private' }
 PyInstanceDict >> ___dictGet___: key _: default [
 
 	"``dict.get(obj.__dict__, key)'' runs KeyValueDictionary's get: on this
@@ -58,6 +71,24 @@ PyInstanceDict >> ___keySymbolFor___: key [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyInstanceDict >> ___rightOperandIsSubtype___: other [
+	"Is other's type a proper subtype of this operand's, so that its reflected
+	method is tried first?  This operand's type is dict, whatever class holds
+	it: ``obj.__dict__ | OrderedDict(...)'' is an OrderedDict."
+
+	^ (other @env0:isKindOf: dict) and: [other @env0:class ~~ dict]
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
+PyInstanceDict >> __class_getitem__: item [
+	"dict's classmethod, read through an instance."
+
+	^ dict __class_getitem__: item
+
+]
+
 { #category : 'Grail-Python-Protocol' }
 PyInstanceDict >> __contains__: key [
 	^ (self @env0:___rawAt___: key) ~~ nil
@@ -96,6 +127,20 @@ PyInstanceDict >> __deepcopy__: memo [
 		memo @env1:__setitem__: (((Python @env0:at: #builtins) @env0:___instance___)
 			@env1:id: self) _: result].
 	^ result
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
+PyInstanceDict >> __delitem__: key [
+	"``del obj.__dict__[key]'' -- remove the attribute; KeyError when absent.
+
+	Missing, it raised ``'dict' object doesn't support item deletion'' for
+	every instance, so a __delattr__ written as ``del self.__dict__[name]'' and
+	the documented way to reset a functools.cached_property both failed.  The
+	removal is pop:'s, which PyModuleDict answers for a module's stores."
+
+	self pop: key.
+	^ None
 
 ]
 
@@ -141,6 +186,16 @@ PyInstanceDict >> __getitem__: key [
 ]
 
 { #category : 'Grail-Python-Protocol' }
+PyInstanceDict >> __ior__: other [
+	"PEP 584 ``obj.__dict__ |= other'' -- merged in place, as update() merges it,
+	so the instance gets the attributes."
+
+	self update: other.
+	^ self
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
 PyInstanceDict >> __iter__ [
 	"Iterating a dict yields its KEYS in Python (the values come from
 	indexing).  Match by yielding the dict-keys list's iterator."
@@ -163,6 +218,15 @@ PyInstanceDict >> __ne__: other [
 	r := self __eq__: other.
 	(r @env0:== NotImplemented) ifTrue: [^ r].
 	^ r @env0:not
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
+PyInstanceDict >> __or__: other [
+	"PEP 584 ``obj.__dict__ | other'' -- a new plain dict, the instance
+	untouched; NotImplemented when other is no dict."
+
+	^ self copy __or__: other
 
 ]
 
@@ -203,6 +267,15 @@ PyInstanceDict >> __reversed__ [
 ]
 
 { #category : 'Grail-Python-Protocol' }
+PyInstanceDict >> __ror__: other [
+	"PEP 584 ``other | obj.__dict__'' -- a new plain dict in which this one's
+	entries win; NotImplemented when other is no dict."
+
+	^ self copy __ror__: other
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
 PyInstanceDict >> __setitem__: key _: value [
 	"A NON-STRING key is stored rather than refused.  ``inst.__dict__[0] = 1'' is
 	legal Python -- CPython's instance dict is an ordinary dict -- and it used to
@@ -211,7 +284,7 @@ PyInstanceDict >> __setitem__: key _: value [
 	message.  See ___overflowSlot___."
 
 	self @env0:___rawAt___: key put: value.
-	^ value
+	^ None
 
 ]
 
@@ -269,6 +342,21 @@ PyInstanceDict >> copy [
 	d := (Python @env0:at: #dict) @env0:new.
 	self @env0:keysAndValuesDo: [:k :v | d @env1:__setitem__: (self @env0:___pythonKeyFor___: k) _: v].
 	^ d
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
+PyInstanceDict >> fromkeys: iterable [
+	"dict's classmethod, read through an instance."
+
+	^ dict fromkeys: iterable
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
+PyInstanceDict >> fromkeys: iterable _: value [
+
+	^ dict fromkeys: iterable _: value
 
 ]
 
@@ -336,6 +424,20 @@ PyInstanceDict >> pop: key _: default [
 	val == nil ifTrue: [^ default].
 	self @env0:___rawRemoveKey___: key.
 	^ val
+
+]
+
+{ #category : 'Grail-Python-Protocol' }
+PyInstanceDict >> popitem [
+	"Python ``dict.popitem()'' -- remove and return the last (key, value) pair;
+	KeyError when empty."
+
+	| keys key |
+	keys := self ___keysList___.
+	keys @env0:isEmpty ifTrue: [
+		^ KeyError ___signal___: 'popitem(): dictionary is empty'].
+	key := keys @env0:last.
+	^ tuple @env0:with: key with: (self pop: key)
 
 ]
 

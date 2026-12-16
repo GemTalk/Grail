@@ -310,6 +310,20 @@ UnboundMethod >> ___appliesTo___: anObject [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+UnboundMethod >> ___call__: positional kw: kwargs [
+	"``C.m.__call__(o, x)'' is ``C.m(o, x)''.
+
+	A function read off a class had no __call__ to read, so ``hasattr(C.m,
+	'__call__')'' was False.  mock decides from exactly that whether an autospec
+	is callable, and asks it of a classmethod's and a bound method's __func__
+	too, so ``patch.object(C, 'm', autospec=True)'' made a mock that refused
+	every call: ``'NonCallableMagicMock' object is not callable''."
+
+	^ self ___pyCallValue___: positional kw: kwargs
+
+]
+
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs [
 	"``Cls.m(x, ...)'' run as ``x.m(...)'': the method x answers under this
@@ -828,18 +842,18 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	"The property a declarative @property compiled to, when this handle is its
 	getter; else the receiver.
 
-	fget is the receiver; fset the ``name:'' setter unless the property is
-	read-only (that selector then only raises, filed under
-	'Grail-Property-ReadOnly'); fdel the ``___propDeleter_name'' method when
-	there is one.  Cached per (class, name) for the session, so ``C.foo is
-	C.foo'' as in CPython, and rebuilt when the getter is recompiled.
+	fget is the receiver; fset the ``___propSetter_name'' method when there is
+	one (``name:'' is then a generated setter that stores through it, and for a
+	read-only property one that only raises); fdel the ``___propDeleter_name''
+	method when there is one.  Cached per (class, name) for the session, so
+	``C.foo is C.foo'' as in CPython, and rebuilt when the getter is recompiled.
 
 	A DynamicClassAttribute for a def declared with @enum.property or
 	@DynamicClassAttribute, which compile to the same accessor pair: that is
 	what CPython's class __dict__ holds for them, and it is no ``property''
 	(___grailDeclaredDescriptorClass___)."
 
-	| owner getter setSel delSel cache per entry fset fdel prop |
+	| owner getter delSel cache per entry fset fdel prop |
 	owner := definingClass.
 	(owner @env0:isKindOf: Behavior) ifFalse: [^ self].
 	owner @env0:isMeta ifTrue: [^ self].
@@ -855,12 +869,8 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	per := cache @env0:at: owner ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
 	entry := per @env0:at: selector otherwise: nil.
 	(entry ~~ nil and: [(entry @env0:at: 1) == getter]) ifTrue: [^ entry @env0:at: 2].
-	setSel := (selector @env0:asString @env0:, ':') @env0:asSymbol.
-	fset := ((owner @env0:includesSelector: setSel environmentId: 1)
-		and: [(owner @env0:categoryOfSelector: setSel environmentId: 1)
-			@env0:~= #'Grail-Property-ReadOnly'])
-		ifTrue: [UnboundMethod definingClass: owner selector: setSel]
-		ifFalse: [None].
+	fset := UnboundMethod @env0:___propertySetterOf___: owner name: selector.
+	fset == nil ifTrue: [fset := None].
 	delSel := ('___propDeleter_' @env0:, selector @env0:asString) @env0:asSymbol.
 	fdel := (owner @env0:includesSelector: delSel environmentId: 1)
 		ifTrue: [UnboundMethod definingClass: owner selector: delSel]
@@ -910,6 +920,15 @@ UnboundMethod >> ___grailVarargsSelector___ [
 	reaches."
 
 	^ ('_' @env0:, selector @env0:asString @env0:, ':kw:') @env0:asSymbol
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___isBuiltinDictMethod___ [
+	"Is this a method of dict itself -- not one a subclass of dict defines, nor
+	one dict inherits from object?"
+
+	^ definingClass == dict or: [definingClass == KeyValueDictionary]
 
 ]
 

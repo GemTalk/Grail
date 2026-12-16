@@ -102,9 +102,11 @@ numbers >> registerBuiltinTypes [
 	"Register bool (Boolean) with Integral (bool is subclass of int in Python)"
 	numbers_Integral register: Boolean.
 
-	"Register float (Float and subclasses) with Real"
+	"Register float (Float and subclasses) with Real, and the storage base of
+	a Python subclass of float, as for int above"
 	numbers_Real register: Float.
 	numbers_Real register: SmallDouble.
+	numbers_Real register: AbstractPyFloat.
 
 	"Register Fraction with Rational"
 	numbers_Rational register: Fraction.
