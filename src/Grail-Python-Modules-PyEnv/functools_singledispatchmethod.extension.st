@@ -169,7 +169,7 @@ functools_singledispatchmethod >> ___pyCallValue___: positional kw: kwargs [
 		TypeError ___signal___: (self ___dispatchName___)
 			@env0:, ' requires at least 1 positional argument'].
 	impl := (self @env0:dynamicInstVarAt: #dispatcher)
-		dispatch: (positional @env0:at: at) @env0:class.
+		___dispatchFor___: (positional @env0:at: at).
 	"A registered implementation that is itself a @classmethod / @staticmethod
 	arrives as the bare descriptor: ``@A.t.register(int)'' over ``@classmethod
 	def _(cls, arg)'' registers a PyClassMethod, which no class owns because the
@@ -358,8 +358,14 @@ functools_singledispatchmethod >> __set_name__: owner _: aName [
 
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatchmethod >> _register: positional kw: kwargs [
+	"``register(cls, method=None)'' -- the second parameter is ``func'' on the
+	function singledispatch makes, so the keyword is bound here."
 
-	^ (self @env0:dynamicInstVarAt: #dispatcher) _register: positional kw: kwargs
+	| arguments |
+	arguments := TypeError @env0:___argumentsOf___: positional keywords: kwargs
+		named: #('cls' 'method') positionalOnly: 0 required: 1 for: 'register'.
+	^ self register: (arguments @env0:at: 1)
+		_: ((arguments @env0:at: 2) @env0:ifNil: [None])
 
 ]
 

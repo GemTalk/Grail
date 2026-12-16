@@ -133,7 +133,8 @@ Object class >> ___classBodyValueAt___: aSym [
 	and any zero-arg classmethod with a side effect had it happen at import.
 	The two kinds are told apart by METHOD CATEGORY, which is how
 	ClassDefAst already marks them: data accessors are 'Grail-Class Attrs',
-	defs are 'Grail-Class Methods' (or their forwarder/alias satellites).
+	defs are 'Grail-Class Methods' (or their forwarder/alias satellites), and
+	the merge copies only defs to a class side, as 'Grail-MI-Inherited'.
 	A def is not a class-body VALUE, and nothing a def compiles to
 	implements __set_name__, so nil is the faithful answer."
 
@@ -146,7 +147,8 @@ Object class >> ___classBodyValueAt___: aSym [
 	((cat @env0:= #'Grail-Class Methods')
 		or: [(cat @env0:= #'Grail-Fixed Arity Forwarders')
 			or: [(cat @env0:= #'Grail-Method Aliases')
-			or: [cat @env0:= #'Grail-Class Side Forwarders']]]) ifTrue: [^ nil].
+			or: [(cat @env0:= #'Grail-Class Side Forwarders')
+			or: [cat @env0:= #'Grail-MI-Inherited']]]]) ifTrue: [^ nil].
 	^ [self @env0:perform: aSym env: 1]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]
@@ -8320,8 +8322,14 @@ Object >> ___classAttrOverlayLookup___: aClass name: aSym [
 	looked right for a non-canonical class and still let an ancestor's attribute
 	shadow a subclass's method for an imported one."
 
-	| st ov walker inner v |
+	| st ov walker inner v names |
 	st := SessionTemps @env0:current.
+	"A name a secondary base holds is looked up in MRO order, which the chain
+	walk below cannot give: see ___secondaryBaseAttr___:name:."
+	names := st @env0:at: #'GrailOffChainValues' otherwise: nil.
+	(names ~~ nil and: [names @env0:includes: aSym]) ifTrue: [
+		v := self ___secondaryBaseAttr___: aClass name: aSym.
+		v == nil ifFalse: [^ v]].
 	ov := st @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
 	ov == nil ifTrue: [^ nil].
 	walker := aClass.
@@ -8731,7 +8739,8 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	Windows), so it could not be imported."
 	((self ___mayDispatchToSetter___: getterSym)
 		and: [(self ___respondsTo___: setterSym)
-		and: [self ___respondsTo___: getterSym]])
+		and: [(self ___respondsTo___: getterSym)
+		and: [(self ___grailIsCallForwarder___: getterSym or: setterSym in: self @env0:class) not]]])
 			ifTrue: [
 				object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: v.
 				^ v].
@@ -9102,8 +9111,9 @@ Object >> ___classChainAttrLookup___: aSym [
 		].
 		walker := walker @env0:superClass
 	].
-	"A secondary base's store, which the chain does not reach (multiple
-	inheritance) -- see ___secondaryBaseAttr___:name:."
+	"A secondary base's store, which the chain does not reach.  An attribute
+	read has asked already (___classAttrOverlayLookup___:name:); this is for a
+	caller that asks for the chain alone."
 	v := self ___secondaryBaseAttr___: start name: aSym.
 	v == nil ifTrue: [^ nil].
 	^ self ___classChainValue___: v
@@ -9404,7 +9414,8 @@ Object >> ___classDict___ [
 				and: [(allowed @env0:isNil or: [allowed @env0:includes: nm])
 				and: [(metaCls ___grailMetaclassOwnedCategory___: sel) @env0:not]]]) ifTrue: [
 				setter := (nm @env0:, ':') @env0:asSymbol.
-				(cmd @env0:includesKey: setter)
+				((cmd @env0:includesKey: setter)
+					and: [(self ___grailIsCallForwarder___: sel or: setter in: metaCls) not])
 					ifTrue: [
 						"``(d includesKey:) not'' is load-bearing now that the
 						holder is read FIRST: a per-class dynamic value must keep
@@ -9727,9 +9738,8 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 	legacy load-then-call found the stored wrapper first; the direct send finds
 	the compiled raw method unless it is shadowed.  Installed at the store, once
 	per (class, name), flag on only."
-	(object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString) ifTrue: [
-			[self @env0:___grailInstallSelfSendDispatchers___: aName @env0:asString @env0:asSymbol]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	(object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
+		ifTrue: [self ___installDispatchersForStoreOf___: aName].
 	"A CLASS-BODY ``__getattribute__ = descr'' takes over reads as a def does,
 	and arrives here through the body's setter rather than ___pyAttrStore___,
 	which installs the hook for a store after the class exists.  Only for a
@@ -10068,36 +10078,42 @@ Object >> ___cmpUnorderable___: other op: opString [
 
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___compilesPythonDef___: aClass name: aSym [
-	"Does aClass compile aSym as a ``def'' -- in any of the shapes
+	"Does aClass ITSELF have aSym as a ``def'' -- in any of the shapes
 	___selectorFamilyFor___ names, instance-side or as a class-side
-	@staticmethod / @classmethod?  Its body's defs, the self-send dispatcher
-	that takes a def's place (both Grail-Class Methods), and a def a merge
-	copied in from a secondary base (Grail-MI-Inherited): Grail dispatches that
-	copy from aClass itself, and the chain walk and an attribute read both take
-	it as aClass's, so an MRO walk that passed over it would disagree with them.
-	typing's _no_init_or_replace_init is where they meet -- for ``class
-	D2(P[T], B)'' it compares ``cls.__init__'' with itself, reads B's copied
-	__init__, and must not have been reached instead of it (test_typing
-	test_init_called).
+	@staticmethod / @classmethod?  Its body's defs, and the self-send dispatcher
+	that takes a def's place (both Grail-Class Methods).
+
+	NOT a def a merge copied in from a secondary base (Grail-MI-Inherited).
+	That is the def of the class it came from, which an MRO walk meets in its own
+	place -- and which may since have been assigned something else: ``S.m = f''
+	after ``class MI(Plain, S)'' left MI running the copy of the old one.
 
 	___definesPythonMethod___:name: counts every method of the name.  Not
 	counted here is a stand-in compiled for an ASSIGNED value
 	(Grail-Protocol Forwarders, Grail-Unhashable): that is the holder entry's,
-	which the walk reads for itself -- and a ``del'' leaves it behind."
+	which the walk reads for itself -- and a ``del'' leaves it behind.
+
+	A BUILT-IN class keeps its methods in Grail's own categories, and some of
+	them on hidden ancestors (dict's on KeyValueDictionary), so for one of those
+	any method of the name short of object's counts: ``class MD(Plain, dict, S)''
+	reads dict's keys() whatever S has."
 
 	| family |
 	family := (Array @env0:with: aSym) @env0:,
 		(self ___selectorFamilyFor___: aSym string: aSym @env0:asString).
+	aClass ___grailIsPythonClass___ ifFalse: [
+		aClass == object ifTrue: [^ false].
+		^ family @env0:anySatisfy: [:sel | | owner |
+			owner := aClass @env0:whichClassIncludesSelector: sel environmentId: 1.
+			owner ~~ nil and: [owner ~~ object]]].
 	(Array @env0:with: aClass with: aClass @env0:class) @env0:do: [:side |
 		| md |
 		md := side @env0:methodDictForEnv: 1.
 		md == nil ifFalse: [
 			family @env0:do: [:sel |
-				| cat |
-				(md @env0:includesKey: sel) ifTrue: [
-					cat := side @env0:categoryOfSelector: sel environmentId: 1.
-					((cat @env0:= #'Grail-Class Methods')
-						or: [cat @env0:= #'Grail-MI-Inherited']) ifTrue: [^ true]]]]].
+				((md @env0:includesKey: sel)
+					and: [(side @env0:categoryOfSelector: sel environmentId: 1)
+						@env0:= #'Grail-Class Methods']) ifTrue: [^ true]]]].
 	^ false
 ]
 
@@ -11254,8 +11270,15 @@ Object >> ___grailClassLacksSynthesizedDunder___: aSym [
 
 { #category : 'Grail-Class Attr Overlay' }
 Object >> ___grailCompileForwarder___: aSource asSessionMethod: isSession [
-	isSession ifTrue: [^ self ___compileSessionMethod: aSource category: 'Grail-Protocol Forwarders'].
-	^ self ___compileMethod: aSource category: 'Grail-Protocol Forwarders'
+	"Marked <grailCallForwarder>, after the header line: see
+	___grailIsCallForwarder___:or:in:."
+
+	| headerEnd source |
+	headerEnd := aSource @env0:indexOf: Character @env0:lf.
+	source := ((aSource @env0:copyFrom: 1 to: headerEnd) @env0:, '	<grailCallForwarder>')
+		@env0:, (aSource @env0:copyFrom: headerEnd to: aSource @env0:size).
+	isSession ifTrue: [^ self ___compileSessionMethod: source category: 'Grail-Protocol Forwarders'].
+	^ self ___compileMethod: source category: 'Grail-Protocol Forwarders'
 
 ]
 
@@ -11308,9 +11331,7 @@ Object >> ___grailCompileHookForwardersFor___: nm value: aValue asSessionMethods
 	dict.__setitem__'' -- binds like a function but has no __code__ to read an
 	arity from, so nothing was compiled and the operator never found it
 	(test_descr's test_mixing_slot_wrappers).  Its arity is the protocol's;
-	ONE form, the protocol's own: a forwarder with several arities on a
-	built-in subclass makes ``x.__neg__()'' read the zero-argument form as a
-	value and call its result, as it already does for a def with defaults."
+	ONE form, the protocol's own."
 	(aValue @env0:isKindOf: UnboundMethod) ifTrue: [
 		[aValue @env1:___pyAttrLoad___: #'__code__']
 			@env0:on: AbstractException do: [:e |
@@ -11453,7 +11474,11 @@ Object >> ___grailDerivedDataDescriptorFor: aSym [
 	Each class's SESSION OVERLAY is asked before its holder: a runtime
 	``Cls.p = v'' on a canonical class lands there instead (see
 	___classAttrOverlayLookup___:name:), which is every class of a module the
-	test harness loads."
+	test harness loads.
+
+	The getter may also be a merged COPY of a secondary base's, whose property
+	``S.p = property(...)'' has replaced since.  The chain never reaches S; the
+	MRO does."
 
 	| owner walker holder v isData ov inner |
 	owner := self @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1.
@@ -11463,6 +11488,9 @@ Object >> ___grailDerivedDataDescriptorFor: aSym [
 			and: [(x ___respondsTo___: #'__set__:_:')
 			or: [(x ___respondsTo___: #'___set__:kw:')
 			or: [x ___respondsTo___: #'__delete__:']]]]]].
+	(self ___isOffChainName___: aSym from: self @env0:class) ifTrue: [
+		v := self ___mroStoredAttr___: aSym of: self @env0:class from: self @env0:class.
+		^ (isData @env0:value: v) ifTrue: [v] ifFalse: [nil]].
 	ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
 	walker := self @env0:class.
 	[walker == nil] whileFalse: [
@@ -11585,6 +11613,21 @@ Object >> ___grailEndClassBuild___ [
 	set == nil ifTrue: [^ self].
 	set @env0:remove: self ifAbsent: [nil].
 	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailForwardsCall___: aSelector in: aBehavior [
+	"Is the method aBehavior answers aSelector with one Grail generated to
+	forward a call to a function (___grailIsCallForwarder___:or:in:)?"
+
+	| owner method |
+	owner := aBehavior @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	owner == nil ifTrue: [^ false].
+	method := owner @env0:compiledMethodAt: aSelector environmentId: 1 otherwise: nil.
+	method == nil ifTrue: [^ false].
+	^ method @env0:pragmas @env0:anySatisfy: [:pragma |
+		pragma @env0:keyword == #grailCallForwarder]
 
 ]
 
@@ -12103,6 +12146,32 @@ Object >> ___grailIsAttrLoadHookClass___: aClass [
 	aClass == object ifTrue: [^ false].
 	^ (aClass @env0:whichClassIncludesSelector: #'__getattribute__:'
 		environmentId: 1) == aClass
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailIsCallForwarder___: getterSym or: setterSym in: aBehavior [
+	"Are ``m'' and ``m:'', as aBehavior finds them, two ARGUMENT COUNTS of one
+	function rather than a property's getter and setter?
+
+	Grail spells a call's argument count in its selector, so a function whose
+	arguments are all optional can be reached through both: ``def md(self,
+	a=5)'' answers ``md'' and ``md:''.  Every test for a property asks for that
+	same pair.  Taken for one, reading ``obj.md'' RAN md and answered its
+	result, and ``obj.md = v'' ran ``md(v)'' and dropped v.
+
+	Either half decides.  ``m'' alone is a forwarder when ``def m(self, *,
+	k=1)'' overrides a property, whose setter the chain still answers; ``m:''
+	alone, when ``def m(self, a, b=2)'' overrides an ``m'' of no arguments.
+
+	Such a forwarder carries the pragma <grailCallForwarder>, which Grail adds to
+	every one it generates.  A pragma and not a method category, because it is
+	part of the SOURCE: the copy a multiple-inheritance merge makes keeps it,
+	where its category becomes 'Grail-MI-Inherited', and a session method has no
+	category to read."
+
+	^ (self ___grailForwardsCall___: setterSym in: aBehavior)
+		or: [self ___grailForwardsCall___: getterSym in: aBehavior]
 
 ]
 
@@ -12684,7 +12753,7 @@ Object >> ___grailMetaclassPropertyOwner___: aSym [
 	pair ClassDefAst compiles for @property (a read-only one's setter refuses)
 	-- or nil.  Nil fast for a class with no metaclass, which is nearly all."
 
-	| meta owner |
+	| meta owner setter |
 	(self @env0:isKindOf: Behavior) ifFalse: [^ nil].
 	meta := self ___grailMetaclass___.
 	(meta @env0:notNil and: [meta @env0:isKindOf: Behavior]) ifFalse: [^ nil].
@@ -12692,9 +12761,10 @@ Object >> ___grailMetaclassPropertyOwner___: aSym [
 	owner @env0:isNil ifTrue: [^ nil].
 	(owner @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
 		ifFalse: [^ nil].
-	(owner @env0:includesSelector: (aSym @env0:asString @env0:, ':') @env0:asSymbol
-			environmentId: 1)
+	setter := (aSym @env0:asString @env0:, ':') @env0:asSymbol.
+	(owner @env0:includesSelector: setter environmentId: 1)
 		ifFalse: [^ nil].
+	(self ___grailIsCallForwarder___: aSym or: setter in: meta) ifTrue: [^ nil].
 	^ owner
 
 ]
@@ -14473,6 +14543,21 @@ Object >> ___holderValue___: aSym inMroOf: aClass [
 	^ nil
 ]
 
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___holdsMergedCopyOf___: aSym [
+	"Does the receiver, a class, hold aSym as importlib ___mergeSecondaryBases___
+	copied it from a secondary base: a method, instance-side or class-side
+	('Grail-MI-Inherited'), or a class-body attribute's value
+	(GrailClassAttrHolder >> ___isInherited___:)?"
+
+	| holder |
+	(self ___mergedMethodsHold___: aSym) ifTrue: [^ true].
+	(self ___respondsTo___: #'___dynInstVars___') ifFalse: [^ false].
+	holder := self @env0:perform: #'___dynInstVars___' env: 1.
+	^ (holder @env0:isKindOf: GrailClassAttrHolder)
+		and: [holder @env0:___isInherited___: aSym]
+]
+
 { #category : 'Grail-Convenience Methods - Unary' }
 Object >> ___ignore___: anObject [
 	"Evaluate the receiver and the argument (for its side effect) and
@@ -14617,6 +14702,21 @@ Object >> ___init_subclass__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___installDispatchersForStoreOf___: aName [
+	"The receiver, a class, is given a value for aName that a compiled method of
+	that name must give way to.  Install the self-send dispatchers (object class
+	>> ___grailInstallSelfSendDispatchers___:) on it, and on each class that runs
+	its own merged COPY of a secondary base's method, which the store may
+	supersede (___mergedCopyHolders___:)."
+
+	| sym |
+	sym := aName @env0:asString @env0:asSymbol.
+	((Array @env0:with: self) @env0:, (self ___mergedCopyHolders___: sym)) @env0:do: [:each |
+		[each @env0:___grailInstallSelfSendDispatchers___: sym]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___instanceClassAttrGet___: aValue [
 	"Resolve a CLASS-level attribute read THROUGH AN INSTANCE (self), applying
@@ -14702,11 +14802,11 @@ Object >> ___instanceDataDescriptorFor___: aName [
 	aSym := aName @env0:asString @env0:asSymbol.
 	raw := self ___classAttrOverlayLookup___: self @env0:class name: aSym.
 	(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw].
-	(self @env0:class @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1) ~~ nil
-		ifTrue: [
-			raw := [self @env0:class @env0:perform: aSym env: 1]
-				@env0:on: AbstractException do: [:e | nil].
-			(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw]].
+	"Its VALUE only: the metaclass holds @classmethods under the same spelling,
+	and performing one RAN it -- ``c.make = 1'' called a ``make'' that takes no
+	arguments before storing 1."
+	raw := self @env0:class ___classBodyValueAt___: aSym.
+	(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw].
 	walker := self @env0:class.
 	[walker == nil] @env0:whileFalse: [
 		(walker ___respondsTo___: #___dynInstVars___) ifTrue: [
@@ -14906,18 +15006,13 @@ Object >> ___isOffChainName___: aSym from: aClass [
 	Protocol mixed in anywhere holds one: one SessionTemps read for any other
 	name, and a few set probes up the chain for that one."
 
-	| st names reachers c |
-	st := SessionTemps @env0:current.
-	names := st @env0:at: #'GrailOffChainStores' otherwise: nil.
+	| names |
+	names := SessionTemps @env0:current @env0:at: #'GrailOffChainStores' otherwise: nil.
 	names == nil ifTrue: [^ false].
-	(names @env0:includes: aSym @env0:asString @env0:asSymbol) ifFalse: [^ false].
-	reachers := st @env0:at: #'GrailOffChainReachers' otherwise: nil.
-	reachers == nil ifTrue: [^ false].
-	c := aClass.
-	[c == nil] whileFalse: [
-		(reachers @env0:includes: c) ifTrue: [^ true].
-		c := c @env0:superClass].
-	^ false
+	(names @env0:includes: (aSym @env0:isSymbol
+			ifTrue: [aSym] ifFalse: [aSym @env0:asString @env0:asSymbol]))
+		ifFalse: [^ false].
+	^ self ___reachesOffChain___: aClass
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
@@ -15496,6 +15591,47 @@ Object >> ___mayDispatchToSetter___: aSym [
 
 ]
 
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___mergedCopyHolders___: aName [
+	"The classes that have the receiver, a class, in their MRO and hold a merged
+	copy of aName (___holdsMergedCopyOf___:), which a store of aName on the
+	receiver may supersede.
+
+	#GrailMroReachers is keyed by the receiver (importlib
+	___noteOffChainClasses___:mro:): { those classes. the names none of them
+	holds a copy of }.  The second is a memo: abc stores its cache attributes
+	on a collections ABC again and again, and some thirty classes have one in
+	their MRO."
+
+	| byClass entry sym found |
+	byClass := SessionTemps @env0:current @env0:at: #'GrailMroReachers' otherwise: nil.
+	byClass == nil ifTrue: [^ #()].
+	entry := byClass @env0:at: self otherwise: nil.
+	entry == nil ifTrue: [^ #()].
+	sym := aName @env0:asString @env0:asSymbol.
+	((entry @env0:at: 2) @env0:includes: sym) ifTrue: [^ #()].
+	found := (entry @env0:at: 1) @env0:asArray
+		@env0:select: [:each | each ___holdsMergedCopyOf___: sym].
+	found @env0:isEmpty ifTrue: [(entry @env0:at: 2) @env0:add: sym].
+	^ found
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___mergedMethodsHold___: aSym [
+	"Is a method of the Python name aSym, in any of its spellings and on either
+	side of the receiver, one that importlib ___mergeSecondaryBases___ copied
+	from a secondary base?"
+
+	| family |
+	family := (Array @env0:with: aSym) @env0:,
+		(self ___selectorFamilyFor___: aSym string: aSym @env0:asString).
+	^ (Array @env0:with: self with: self @env0:class) @env0:anySatisfy: [:side |
+		family @env0:anySatisfy: [:sel |
+			(side @env0:includesSelector: sel environmentId: 1)
+				and: [(side @env0:categoryOfSelector: sel environmentId: 1)
+					== #'Grail-MI-Inherited']]]
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___metaChainOwnsAnyOf___: family from: metaclass [
 	"True when some TRUE METACLASS in metaclass's chain defines any selector
@@ -15752,6 +15888,39 @@ Object >> ___moduleDunderClassCell___: aSym [
 
 ]
 
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___mroStoredAttr___: aSym of: aClass from: firstClass [
+	"The value STORED for aSym on the first class that has the name in aClass's
+	MRO, from firstClass on; or nil when that class has it as a def, or none
+	has it.
+
+	CPython's type lookup takes the first class whose dict has the name, and
+	one dict holds both kinds; Grail keeps a stored value apart from a compiled
+	def, so a walk for one has to stop at the other.  A class's own value comes
+	first (___ownHolderValue___:of:, ___ownBodyAttr___:of:), because one it has
+	beside a def was assigned over it.  A method or a value merged in from a
+	secondary base is neither: the MRO reaches the class it belongs to.
+
+	firstClass is aClass itself for an ordinary read, and the class whose
+	method super() found for that one.  If the MRO does not list firstClass, its
+	own is walked."
+
+	| mro start |
+	mro := importlib @env0:___mroOf___: aClass.
+	start := mro @env0:indexOfIdentical: firstClass.
+	start @env0:= 0 ifTrue: [
+		mro := importlib @env0:___mroOf___: firstClass.
+		start := 1].
+	start @env0:to: mro @env0:size do: [:i | | each v |
+		each := mro @env0:at: i.
+		(each @env0:isKindOf: Behavior) ifTrue: [
+			v := (self ___ownHolderValue___: aSym of: each)
+				@env0:ifNil: [self ___ownBodyAttr___: aSym of: each].
+			v == nil ifFalse: [^ v].
+			(self ___compilesPythonDef___: each name: aSym) ifTrue: [^ nil]]].
+	^ nil
+]
+
 { #category : 'Grail-Attribute Protocol' }
 Object >> ___nearerClassHolds___: aName before: aSelector [
 	"Does a class between the receiver's own and the one that compiles
@@ -15791,6 +15960,11 @@ Object >> ___nearestStoredClassAttrFrom___: startClass through: lastClass name: 
 
 	| ov walker raw |
 	lastClass == nil ifTrue: [^ nil].
+	"A pair lastClass holds only as a merged copy belongs to a secondary base,
+	which the chain below does not reach: the MRO's answer, for a name one such
+	base holds a value of."
+	(self ___isOffChainName___: aSym from: startClass)
+		ifTrue: [^ self ___mroStoredAttr___: aSym of: startClass from: startClass].
 	ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
 	walker := startClass.
 	[walker == nil] @env0:whileFalse: [
@@ -15917,21 +16091,32 @@ Object >> ___noteClassDunderStore___: aName [
 
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___noteOffChainStore___: aName [
-	"Record aName, just stored on the receiver -- a class -- when some class
-	reaches the receiver off its superclass chain (importlib
-	___noteOffChainClasses___:mro:), so ___dynamicClassAttr___: looks the name
-	up in MRO order from now on.  One SessionTemps read for every other class;
-	Grail's own ``___'' names are left to the chain walk, as
-	importlib ___noteOffChainNamesOf___: leaves them."
+	"Record aName, just stored on the receiver -- a class -- when a walk up some
+	class's superclass chain would give the wrong answer for it, so that
+	___dynamicClassAttr___: and an attribute read (___secondaryBaseAttr___:name:)
+	look the name up in MRO order from now on.  Two cases:
 
-	| st classes |
+	  - some class reaches the receiver off its superclass chain (importlib
+	    ___noteOffChainClasses___:mro:);
+	  - some class has the receiver in its MRO and holds a merged copy of aName
+	    (___mergedCopyHolders___:).  ``class MI(Plain, S)'' has a copy of S's m,
+	    which is nearer than anything Plain, on the chain, is given later; the
+	    MRO puts Plain first.
+
+	One or two SessionTemps reads for every other class; Grail's own ``___''
+	names are left to the chain walk, as importlib ___noteOffChainNamesOf___:
+	leaves them."
+
+	| st classes sym |
 	st := SessionTemps @env0:current.
 	classes := st @env0:at: #'GrailOffChainClasses' otherwise: nil.
 	classes == nil ifTrue: [^ self].
-	(classes @env0:includes: self) ifFalse: [^ self].
 	(aName @env0:asString @env0:beginsWith: '___') ifTrue: [^ self].
-	(st @env0:at: #'GrailOffChainStores' ifAbsentPut: [IdentitySet @env0:new])
-		@env0:add: aName @env0:asString @env0:asSymbol
+	((classes @env0:includes: self)
+		or: [(self ___mergedCopyHolders___: aName) @env0:notEmpty]) ifFalse: [^ self].
+	sym := aName @env0:asString @env0:asSymbol.
+	(st @env0:at: #'GrailOffChainStores' ifAbsentPut: [IdentitySet @env0:new]) @env0:add: sym.
+	(st @env0:at: #'GrailOffChainValues' ifAbsentPut: [IdentitySet @env0:new]) @env0:add: sym
 ]
 
 { #category : 'Grail-Arithmetic' }
@@ -15996,6 +16181,21 @@ Object >> ___numericReflectedFirst___: other selector: refSelector [
 	result == NotImplemented ifTrue: [^ nil].
 	^ result
 
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___ownBodyAttr___: aSym of: aClass [
+	"The value aClass's own BODY bound aSym to, or nil: the accessor pair
+	ClassDefAst compiles for a class-body assignment ('Grail-Class Attrs').
+	With ___ownHolderValue___:of:, the homes of a class's own values."
+
+	| meta |
+	meta := aClass @env0:class.
+	((meta @env0:includesSelector: aSym environmentId: 1)
+		and: [(meta @env0:categoryOfSelector: aSym environmentId: 1) @env0:= #'Grail-Class Attrs'])
+			ifFalse: [^ nil].
+	^ [aClass @env0:perform: aSym env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
@@ -17256,7 +17456,8 @@ Object >> ___pyAttrLoad___: aSym [
 				and: [owner notNil
 				and: [owner @env0:== (self @env0:class @env0:whichClassIncludesSelector: sym1 environmentId: 1)
 				and: [(self ___respondsTo___: sym1)
-				and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]]]])
+				and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: self @env0:class) not
+				and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]]]]])
 			ifTrue: [
 				^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)
 		].
@@ -17512,15 +17713,9 @@ Object >> ___pyAttrLoad___: aSym [
 	receiver's own ``methodDictForEnv:'' dict misses inherited
 	pairs and wraps the unary as a BoundMethod instead of treating
 	it as a property read."
-	"A FIXED-ARITY FORWARDER is not a setter.  ``m:'' generated by ClassDefAst
-	as an arity-1 entry point into a varargs body (§9.36) is shape-identical to
-	a synthesized property setter, so without this the pair test fires on an
-	ordinary method and PERFORMS the unary getter -- answering its RESULT where
-	Python answers a bound method.  Measured, not reasoned: it broke ``import
-	werkzeug.local'' through re/_parser's ``State.opengroup(self, name=None)'',
-	whose result is a group id that the call site then tried to call.  The
-	forwarders carry their own method category precisely so they can be told
-	apart here, and the probe runs only when both spellings exist."
+	"A CALL FORWARDER is not a setter, nor a getter: ``m'' and ``m:'' are then
+	two argument counts of one function (___grailIsCallForwarder___:or:in:).
+	Asked only when both spellings exist."
 	"AN ARITY-WIDENING OVERRIDE IS NOT A SETTER EITHER.  ``def f(self, x)'' in a
 	subclass of a class defining ``def f(self)'' compiles to ``f:'' over an
 	inherited ``f'' -- the same two spellings a property pair has, so the pair
@@ -17534,15 +17729,7 @@ Object >> ___pyAttrLoad___: aSym [
 		and: [(self ___respondsTo___: sym1)
 			and: [(self ___respondsTo___: aSym)
 				and: [(self ___unaryGetterShadowedBySetter___: aSym setter: sym1) not
-					and: [ | ___setterOwner |
-						___setterOwner := self @env0:class
-							@env0:whichClassIncludesSelector: sym1 environmentId: 1.
-						___setterOwner == nil
-							or: [| ___setterCat |
-								___setterCat := (___setterOwner @env0:categoryOfSelector: sym1
-									environmentId: 1) @env0:asString.
-								___setterCat @env0:~= 'Grail-Fixed Arity Forwarders'
-									and: [___setterCat @env0:~= 'Grail-Class Side Forwarders']]]]]])
+					and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: self @env0:class) not]]]])
 		ifTrue: [
 			| instVal metaclass derived |
 			"A DATA DESCRIPTOR stored on a class at least as derived as the
@@ -17628,7 +17815,8 @@ Object >> ___pyAttrLoad___: aSym [
 		owner := metaclass @env0:whichClassIncludesSelector: aSym environmentId: 1.
 		(owner notNil
 			and: [owner @env0:== (metaclass @env0:whichClassIncludesSelector: sym1 environmentId: 1)
-			and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]) ifTrue: [
+			and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: metaclass) not
+			and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]]]) ifTrue: [
 			"Same descriptor treatment as the overlay path just above: a callable
 			class attribute (function/UnboundMethod/lambda) read through an
 			instance binds self via a MethodBinding, so a class-body ``m =
@@ -18305,14 +18493,16 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		the stored value when it is CALLED, not when it is installed."
 		((object @env0:___grailIsPatchableCallable___: aValue)
 			and: [(object @env0:___grailStoredValueIsAProperty___: aValue) not])
-				ifTrue: [
-					[self @env0:___grailInstallSelfSendDispatchers___: aName @env0:asSymbol]
-						@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+				ifTrue: [self ___installDispatchersForStoreOf___: aName].
 		"``C.__hash__ = None'' has to beat a compiled __hash__ too, and is ahead of
-		the store for the same reason."
+		the store for the same reason -- C's, and a copy of it merged onto a class
+		that has C as a secondary base."
 		((aValue == None and: [aName @env0:asString @env0:= '__hash__'])
 			and: [self ___respondsTo___: #___dynInstVars___])
-				ifTrue: [self ___grailCompileHashByClassAttribute___].
+				ifTrue: [
+					self ___grailCompileHashByClassAttribute___.
+					(self ___mergedCopyHolders___: aName) @env0:do: [:each |
+						each ___grailCompileHashByClassAttribute___]].
 		"A function assigned as an attribute hook of a CANONICAL class -- one an
 		imported module defined -- goes to the session overlay below, past the
 		holder branch's forwarder install, so ``C.__setattr__ = hook'' was never
@@ -18346,7 +18536,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		___dynInstVars___ so object>>__eq__ can find it."
 		((self ___mayDispatchToSetter___: getterSym)
 			and: [(self ___respondsTo___: setterSym)
-			and: [self ___respondsTo___: getterSym]])
+			and: [(self ___respondsTo___: getterSym)
+			and: [(self ___grailIsCallForwarder___: getterSym or: setterSym in: self @env0:class) not]]])
 			ifTrue: [^ object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: aValue].
 		"Python user class — store in the per-class ___dynInstVars___ dict."
 		(self ___respondsTo___: #___dynInstVars___)
@@ -18839,7 +19030,8 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 	(1) The @property DECORATOR compiles a paired unary getter + 1-arg setter as
 	    INSTANCE methods.  Their presence together is the property marker -- the
 	    SAME test the read path uses (a plain 1-arg method has no unary partner,
-	    AttributeStoreTestCase) -- so dispatch the store to the setter, which
+	    AttributeStoreTestCase; a def with both argument counts is no property,
+	    ___grailIsCallForwarder___:or:in:) -- so dispatch the store to the setter, which
 	    writes the backing or raises for a read-only property.  The receiver is
 	    an instance of a Python class: a PythonInstance, or a module whose class
 	    is a Python subclass of ModuleType (test_descr test_dir's shape, whose
@@ -18859,7 +19051,8 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 			or: [(self @env0:isKindOf: module)
 				and: [self @env0:class ___grailIsPythonClass___]])
 		and: [(self ___respondsTo___: getterSym)
-			and: [self ___respondsTo___: setterSym]])
+			and: [(self ___respondsTo___: setterSym)
+			and: [(self ___grailIsCallForwarder___: getterSym or: setterSym in: self @env0:class) not]]])
 		ifTrue: [
 			"A DATA DESCRIPTOR STORED NEARER THE RECEIVER than the class that
 			compiled the pair is what CPython's MRO meets first, so it takes the
@@ -19423,6 +19616,22 @@ Object >> ___rbinOpFallback___: other op: opString [
 
 ]
 
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___reachesOffChain___: aClass [
+	"Does aClass's MRO have a class its superclass chain does not: is aClass, or
+	a class it inherits from, one that named a secondary base (importlib
+	___noteOffChainClasses___:mro:)?"
+
+	| reachers c |
+	reachers := SessionTemps @env0:current @env0:at: #'GrailOffChainReachers' otherwise: nil.
+	reachers == nil ifTrue: [^ false].
+	c := aClass.
+	[c == nil] whileFalse: [
+		(reachers @env0:includes: c) ifTrue: [^ true].
+		c := c @env0:superClass].
+	^ false
+]
+
 { #category : 'Grail-Arithmetic' }
 Object >> ___reflectedArithFirst___: other reflected: refSelector [
 	"CPython's priority rule for a binary operator, the arithmetic half of
@@ -19748,59 +19957,38 @@ Object >> ___roundHalfToEven___ [
 
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___secondaryBaseAttr___: aClass name: aSym [
-
-	"aSym from a SECONDARY base of aClass -- a base on its C3 MRO but not on
-	its Smalltalk superclass chain -- or nil.
+	"aSym's value as aClass's MRO has it, for a name that a SECONDARY base -- a
+	class on the MRO but not on the Smalltalk superclass chain -- holds; or nil.
 
 	A multiple-inheritance class inherits only its primary base through
-	Smalltalk; the other bases' compiled methods and declared class attributes
-	are COPIED onto it when it is made (importlib ___mergeSecondaryBases___).
-	An attribute set on such a base with setattr was not copied, and not seen
-	either, before or after the subclass existed: test_email's @parameterize
-	adds test methods to a mixin base that way, and ``class
-	TestBytesGenerator(TestGeneratorBase, TestEmailBase)'' found none of them.
-	CPython reads every class on the MRO.
+	Smalltalk.  The other bases' compiled methods and declared class attributes
+	are COPIED onto it when it is made (importlib ___mergeSecondaryBases___),
+	but not what such a base keeps as a VALUE: an attribute set after its class
+	statement -- by a decorator, so a @dataclass's fields, or ``S.m = f'' over
+	the def that was copied -- and the whole namespace of a class type() built.
+	For ``class D(B, C)'' the superclass chain of D, and of every subclass of D,
+	never reaches C.
 
-	Walked in MRO ORDER, stopping at the first class that has aSym.  A METHOD
-	there answers nil, and so does a value aClass or its primary chain holds
-	itself, in its committed store or its session overlay: the caller's own
-	readers serve those, in their order.  A value a secondary base holds -- in
-	its overlay first, a runtime store on a canonical class landing there, then
-	in its committed store -- is the answer.
+	Walked in MRO order, as CPython's type lookup is, and the first class that
+	has the name decides (___mroStoredAttr___:of:from:).  A def there answers
+	nil, and the caller's method path serves it.
 
-	Not for a DUNDER: a class's store carries its own bookkeeping under those
-	names (__doc__, __init__ overrides, ABC state), which CPython keeps per class
-	and a subclass does not inherit through this route; letting them through
-	regressed sixteen CPython modules.  Asked only after the primary chain's
-	stores miss, and only of a registered multiple-inheritance class, so the
-	ordinary miss costs one identity probe."
+	Only for a name some such base has held this session, read from a class that
+	has one (___isOffChainName___:from:): for every other read the chain is the
+	MRO.
 
-	| entry overlay |
-	(aSym @env0:size @env0:> 1 and: [(aSym @env0:at: 1) @env0:= $_
-		and: [(aSym @env0:at: 2) @env0:= $_]]) ifTrue: [^ nil].
-	entry := (importlib @env0:___miRegistry___) @env0:at: aClass otherwise: nil.
-	entry == nil ifTrue: [^ nil].
-	overlay := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
-	(entry @env0:at: 2) @env0:do: [:each |
-		(each @env0:isKindOf: Behavior) ifTrue: [
-			| overlaid holder held |
-			"Every arity form of a def counts: ``def m(self, x=None)'' compiles
-			to keyword selectors, never to the unary #m."
-			(self ___definesPythonMethod___: each name: aSym) ifTrue: [^ nil].
-			overlaid := overlay == nil
-				ifTrue: [nil]
-				ifFalse: [(overlay @env0:at: each otherwise: nil)
-					@env0:ifNotNil: [:values | values @env0:at: aSym otherwise: nil]].
-			held := ((each ___respondsTo___: #___dynInstVars___)
-				and: [(holder := each @env0:perform: #___dynInstVars___ env: 1) ~~ nil])
-					ifTrue: [holder @env0:dynamicInstVarAt: aSym]
-					ifFalse: [nil].
-			(each == aClass or: [aClass @env0:inheritsFrom: each])
-				ifTrue: [(overlaid ~~ nil or: [held ~~ nil]) ifTrue: [^ nil]]
-				ifFalse: [
-					overlaid ~~ nil ifTrue: [^ overlaid].
-					held ~~ nil ifTrue: [^ held]]]].
-	^ nil
+	Of the DUNDERS, the special methods, __init__, and the ones dataclasses
+	keeps on a class.  A class's store carries Grail's own bookkeeping under
+	other such names (__doc__, ABC state), which CPython keeps per class and a
+	subclass does not inherit this way."
+
+	(self ___isOffChainName___: aSym from: aClass) ifFalse: [^ nil].
+	((aSym @env0:size @env0:> 1 and: [(aSym @env0:at: 1) @env0:= $_
+		and: [(aSym @env0:at: 2) @env0:= $_]])
+		and: [(#(#'__init__' #'__dataclass_fields__' #'__dataclass_params__' #'__match_args__')
+			@env0:includes: aSym) not
+		and: [(object ___grailIsProtocolDunderName___: aSym) not]]) ifTrue: [^ nil].
+	^ self ___mroStoredAttr___: aSym of: aClass from: aClass
 
 ]
 
@@ -21848,7 +22036,8 @@ Object >> __setattr__: name _: value [
 			and: [self ___classAttrOverlayApplies___: self]]) @env0:not
 		and: [(self ___mayDispatchToSetter___: sym)
 		and: [(self ___respondsTo___: sym)
-		and: [self ___respondsTo___: setterSym]]])
+		and: [(self ___respondsTo___: setterSym)
+		and: [(self ___grailIsCallForwarder___: sym or: setterSym in: self @env0:class) not]]]])
 		ifTrue: [
 			"On an INSTANCE, a data descriptor stored on a class nearer than the
 			pair's owner -- or on that class, over its methods -- is what

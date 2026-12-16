@@ -3142,6 +3142,28 @@ importlib class >> ___copySessionMethod___: sel from: aProvider to: aClass prefi
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___copyShadowsOf___: selectors in: methodDict from: aProvider to: aClass [
+	"Give aClass the ``___grailOrig_'' shadows of those of selectors that
+	aProvider, whose env-1 methods are methodDict, holds as self-send
+	dispatchers.
+
+	A dispatcher falls through to the shadow of its own class's method (object
+	class >> ___grailInstallOneDispatcher___:definedIn:name:), so the merge
+	copies the two together or not at all.  Copied alone, beside a method of
+	aClass's own or one merged from another base, the shadow passed for that
+	method's saved original: with ``S.m'' patched before ``class D(P, S)''
+	defines its own m, the first override put on D made every other D run S's
+	m."
+
+	selectors do: [:sel | | shadow |
+		shadow := ('___grailOrig_' , sel asString) asSymbol.
+		(methodDict includesKey: shadow) ifTrue: [
+			self ___copyMethod___: shadow from: aProvider to: aClass
+				category: 'Grail-MI-Inherited']]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___currencyMemo___ [
 	"Session-local (module name -> Boolean) verdicts of ___isCurrentModule___:."
@@ -5271,8 +5293,18 @@ importlib class >> ___grailRefuseVanishedClasses___: aModuleName [
 	registry that is not in play at all, and refusing there would fail an
 	import over a question this method cannot answer."
 
-	| prefix minted reg vanished names |
+	| prefix minted reg vanished names state |
 	(self ___vanishedAllowed___: aModuleName) ifTrue: [^ self].
+	"An UNCHANGED source cannot have stopped defining a class.  A run whose
+	source hashed equal to the committed one (state #match: an app __main__
+	re-run) binds a class its probe finds without minting it, and does not run
+	a class statement in a branch it does not take this time; either way the
+	class is still in the source.  Measured (P4.6b): a re-run that reused every
+	class but one built afresh -- its module-level ``if'' newly taken --
+	refused every reused class as vanished."
+	state := SessionTemps current at: #'GrailModuleHashState' otherwise: nil.
+	(state notNil and: [(state at: aModuleName asString asSymbol otherwise: nil) == #'match'])
+		ifTrue: [^ self].
 	minted := self ___mintedThisLoad___: aModuleName.
 	minted isEmpty ifTrue: [^ self].
 	prefix := aModuleName asString , '.'.
@@ -6365,7 +6397,8 @@ importlib class >> ___irBuilderForId___: anId check: aCheckOrNil ifRefused: aBlo
 
 	The steps are ___irRebuildBuilderFor___:'s, from the id alone:
 
-	  * the module (canonical, else sys.modules) and its file: refused as
+	  * the module (canonical, else sys.modules, else this session's own
+	    singleton of it: ___irModuleNamed___:) and its file: refused as
 	    ``no-module'', ``no-file'' or ``file-gone'';
 	  * a TRACKED module's source must hash to the recorded one
 	    (``hash-mismatch''); an UNTRACKED module's cannot be judged, so the
@@ -6393,8 +6426,7 @@ importlib class >> ___irBuilderForId___: anId check: aCheckOrNil ifRefused: aBlo
 			ifTrue: ['doit'] ifFalse: ['bad-id'])].
 	modName := parts at: 1.
 	^ [
-		inst := self ___canonicalModules___ at: modName otherwise: nil.
-		inst isNil ifTrue: [inst := (self @env1:modules) at: modName ifAbsent: [nil]].
+		inst := self ___irModuleNamed___: modName.
 		inst isNil ifTrue: [^ aBlock value: 'no-module'].
 		path := self ___irPathOfModule___: inst named: modName.
 		path isNil ifTrue: [^ aBlock value: 'no-file'].
@@ -7214,6 +7246,50 @@ importlib class >> ___irCopySiteDescription___: aSite onto: aClass [
 
 ]
 
+{ #category : 'Grail-IR Regeneration' }
+importlib class >> ___irDefEntryForId___: anId check: aCheckOrNil [
+	"{ the FunctionDefAst. its compile-context snapshot } for the class-body
+	def anId names, harvested afresh from its module's source -- what a direct
+	install needs to generate the def's text (___irTextOfDef___:) when an IR
+	generation from a cached or rebuilt builder raised and there is no deferred
+	registration to take it from.  nil when the module, its file or the def
+	cannot be found, or when the source is not the one compiled: a tracked
+	module's hash must match, and with aCheckOrNil the def's check must too.
+	Only the failure path asks, so it parses each time.  Nothing persistent is
+	written."
+
+	| parts modName inst path ast harvested entry |
+	parts := anId asString subStrings: '|'.
+	parts size = 5 ifFalse: [^ nil].
+	modName := parts at: 1.
+	^ [
+		inst := self ___irModuleNamed___: modName.
+		inst isNil ifTrue: [^ nil].
+		path := self ___irPathOfModule___: inst named: modName.
+		path isNil ifTrue: [^ nil].
+		(GsFile existsOnServer: path) == true ifFalse: [^ nil].
+		((self ___isTrackedModule___: modName)
+			and: [(self ___sourceIsAsBuiltOf___: modName) not]) ifTrue: [^ nil].
+		ast := (self ___compilingFile___: path do: [
+				ModuleAst parseSource: (self ___sourceStringForPath___: path)])
+			path: path;
+			yourself.
+		ast name: modName.
+		ast useTempsForBlock: false.
+		ast setParent: nil.
+		self expandStarImports: ast.
+		harvested := self ___irHarvestDefsFor___: anId asString from: ast name: modName
+			moduleClass: inst class.
+		entry := harvested isNil ifTrue: [nil] ifFalse: [harvested at: anId asSymbol otherwise: nil].
+		(entry notNil and: [aCheckOrNil notNil
+			and: [(entry at: 1) ___irDefCheck___ ~= aCheckOrNil]]) ifTrue: [entry := nil].
+		entry]
+		on: Error do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			ex return: nil]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irDefIdFor___: aDef inClass: aClassDefAst name: aName classSide: classSideBool [
 	"The registration id for a class-body def: DETERMINISTIC and
@@ -7336,6 +7412,35 @@ importlib class >> ___irErrorText___: anException [
 
 	^ [anException messageText asString]
 		on: Error do: [:e | e return: anException class name asString]
+
+]
+
+{ #category : 'Grail-IR Strict Mode' }
+importlib class >> ___irFailInstallBuildHook___: aDef [
+	"TEST HOOK (DirectClassInstallTestCase): raise, as a failed IR build would,
+	when a deferred install builds a def whose name ___irFailInstallBuildsOf___:
+	listed.  One SessionTemps probe when no test set it."
+
+	| names |
+	names := SessionTemps current at: #'___grailIRFailInstallBuilds___' otherwise: nil.
+	names isNil ifTrue: [^ self].
+	(names includes: aDef name asString) ifTrue: [
+		^ self error: 'test hook: the IR build of ' , aDef name asString , ' was made to fail']
+
+]
+
+{ #category : 'Grail-IR Strict Mode' }
+importlib class >> ___irFailInstallBuildsOf___: aCollectionOrNil [
+	"TEST HOOK: make every deferred install of a def named in aCollectionOrNil
+	(Strings) fail its IR build, so a test can reach the build-failure path of
+	a direct install (P4.6 D4b) without a def the IR backend really refuses.
+	nil turns it off; pair a seed with ``___irFailInstallBuildsOf___: nil'' in
+	tearDown."
+
+	aCollectionOrNil isNil
+		ifTrue: [SessionTemps current removeKey: #'___grailIRFailInstallBuilds___' ifAbsent: []]
+		ifFalse: [SessionTemps current at: #'___grailIRFailInstallBuilds___'
+			put: (aCollectionOrNil collect: [:n | n asString]) asSet]
 
 ]
 
@@ -7484,8 +7589,7 @@ importlib class >> ___irIdCacheKeyFor___: anId [
 	parts := anId asString subStrings: '|'.
 	parts size = 5 ifFalse: [^ nil].
 	^ [
-		inst := self ___canonicalModules___ at: (parts at: 1) otherwise: nil.
-		inst isNil ifTrue: [inst := (self @env1:modules) at: (parts at: 1) ifAbsent: [nil]].
+		inst := self ___irModuleNamed___: (parts at: 1).
 		inst isNil ifTrue: [^ nil].
 		path := self ___irPathOfModule___: inst named: (parts at: 1).
 		path isNil ifTrue: [nil] ifFalse: [anId asString , '|' , path]]
@@ -7496,11 +7600,13 @@ importlib class >> ___irIdCacheKeyFor___: anId [
 ]
 
 { #category : 'Grail-Class Compilation' }
-importlib class >> ___irInstall___: aBuilder selector: aSelector on: aClass category: aCategory outcome: anOutcome id: anId or: aSource [
+importlib class >> ___irInstall___: aBuilder selector: aSelector on: aClass category: aCategory outcome: anOutcome id: anId text: aTextBlock [
 	"Generate aBuilder's method for aClass and install it under aCategory,
 	counting the install as anOutcome; if the generation raises (counted as a
 	fallback, raised in strict mode: ___irRegenerateMethod___:selector:on:
-	category:), compile aSource instead and count ``fallback-text''."
+	category:), compile the text ``aTextBlock value: nil'' answers instead and
+	count ``fallback-text'' -- the statement's literal for the old statement,
+	text generated now for a direct one (___irInstallDef:on:check:category:)."
 
 	(self ___irRegenerateMethod___: aBuilder selector: aSelector on: aClass category: aCategory)
 		ifTrue: [
@@ -7511,104 +7617,110 @@ importlib class >> ___irInstall___: aBuilder selector: aSelector on: aClass cate
 			self ___irNoteInstall___: anOutcome id: anId.
 			^ aClass].
 	self ___irNoteInstall___: 'fallback-text' id: anId.
-	^ aClass @env1:___compileMethod: aSource category: aCategory
+	^ aClass @env1:___compileMethod: (aTextBlock value: nil) category: aCategory
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irInstallDef: anId on: aClass check: aCheckOrNil category: aCategory [
+	"The DIRECT class-method install (P4.6b), what a module-scope class's build
+	runs for each IR def: ``importlib @env0:___irInstallDef: #'<id>' on: <cls>
+	check: <n> category: '<cat>''' (ClassDefAst >> emitIRDirectInstallOn:...).
+	There is NO source literal: the committed class build holds the def's id
+	and its check value (P4.6 D8, FunctionDefAst >> ___irDefCheck___), not its
+	text.
+
+	Resolved as ___irResolveInstall___:... resolves every install -- this
+	session's deferred registration, the memo, the id cache, a rebuild by id
+	from the module's source (with aCheckOrNil) -- and:
+
+	  * IR whatever this session's GRAIL_IR_CODEGEN says (P4.6 D6): the code
+	    running is IR-arm code, and the flag decides how NEW code is generated;
+	  * a build or generation that raises is counted as a fallback (strict mode
+	    raises there) and then compiles TEXT GENERATED NOW from the def and its
+	    compile context (D4b, ___irTextOfDef___:) -- the text the text arm
+	    compiles for the def;
+	  * an id that cannot be rebuilt raises ImportError naming the method, its
+	    class and module, why, and the remedy (D4), counted as
+	    ``rebuild-refused:<reason>''."
+
+	^ self ___irResolveInstall___: anId on: aClass check: aCheckOrNil category: aCategory
+		text: [:entryOrNil |
+			| entry |
+			entry := entryOrNil ifNil: [self ___irDefEntryForId___: anId check: aCheckOrNil].
+			entry isNil ifTrue: [^ self ___irInstallRefused___: anId on: aClass reason: 'no-text'].
+			self ___irTextOfDef___: entry]
+		refused: [:why | self ___irInstallRefused___: anId on: aClass reason: why]
 
 ]
 
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irInstallDef: anId on: aClass or: aSource category: aCategory [
-	"The class-method seam's RUNTIME half.  ClassDefAst emits, in place of
-	``<cls> ___compileMethod: '<source>' category: '<cat>''' for a def it found
-	IR-eligible, ``importlib @env0:___irInstallDef: <id> on: <cls> or: '<source>'
-	category: '<cat>'''.  Here the class exists, so the def is built through
-	GsNMethod generateFromIR: onto it; on any failure the text source compiles
-	exactly as it always did.
+	"The class-method seam's RUNTIME half with a LITERAL: ``importlib
+	@env0:___irInstallDef: <id> on: <cls> or: '<source>' category: '<cat>'''.
+	Since P4.6b only a method-local, nested or PEP 695 class's memo id and a
+	doit's id are emitted this way (ClassDefAst >> emitIRInstallOn:...), and
+	class builds committed before P4.6 still send it (P4.6 D7).
 
-	The id is resolved cheapest and freshest first (P4.6a):
+	The id is resolved first (___irResolveInstall___:..., ``memo'',
+	``deferred'', ``id-cache'', ``rebuilt''), exactly as a direct install's;
+	aSource is compiled only when that fails -- a build that raised
+	(``fallback-text'', counted as a fallback and raised in strict mode) or an
+	id it could not rebuild (``rebuild-refused:<reason>'') -- or with IR
+	codegen off in this session (``literal:flag-off''), which P4.6c revisits
+	with these ids' own direct statement."
 
-	  memo       a method-local class's builder, built at emit time (cut 79);
-	  deferred   a module-scope class's registration -- the def AST and the
-	             compile context snapshotted at emit time -- built here, once;
-	  id-cache   the builder an earlier install of the same id built in this
-	             session: a class statement run again (a loop, a retry);
-	  rebuilt    a builder made from the module's source by id alone
-	             (___irBuilderForId___:), for an id this session never
-	             registered -- a committed class statement run in a later one.
-
-	Every install's outcome is counted (___irNoteInstall___:id:): those four,
-	``fallback-text'' when a build or generation raised (counted as a fallback
-	too, and raised in strict mode), ``literal:flag-off'' with the flag off,
-	and ``rebuild-refused:<reason>'' when the rebuild refused.  The last three
-	compile the literal; before P4.6 the unknown-id case did so uncounted."
-
-	| entry ok shared builder idKey why |
-	shared := self ___irSharedMethodTable___ at: anId otherwise: nil.
-	"Release a deferred registration now: a class-build statement runs once per
-	execution of the module body, and holding every def AST and context
-	snapshot for the session filled a cold flag-on shard's temporary object
-	memory (4 x ``VM temporary object memory is full'' on the first sweep).
-	A re-executed body finds the id cache instead."
-	entry := self ___irRegisteredDef___: anId.
-	entry notNil ifTrue: [self ___irDefTable___ removeKey: anId ifAbsent: []].
 	self ___irCodegenEnabled___ ifFalse: [
+		"Release a deferred registration all the same."
+		self ___irDefTable___ removeKey: anId ifAbsent: [].
 		self ___irNoteInstall___: 'literal:flag-off' id: anId.
 		^ aClass @env1:___compileMethod: aSource category: aCategory].
-	"A METHOD-LOCAL class's method had its IR built at emit time (cut 79): the
-	memo holds the builder, and generating from it gives THIS class its own
-	method.  The memo is NOT released -- this statement runs again on the next
-	call of the enclosing def, on a class that does not exist yet -- and nothing
-	is counted as compiled again either, because the build was counted where it
-	happened."
-	shared notNil ifTrue: [
-		^ self ___irInstall___: (shared at: 2) selector: (shared at: 1) on: aClass
-			category: aCategory outcome: 'memo' id: anId or: aSource].
-	idKey := self ___irIdCacheKeyFor___: anId.
-	entry notNil ifTrue: [
-		"Built as a REUSABLE builder (P2.1) -- instVar offsets and class-statement
-		helpers deferred, exactly as a method-local class's shared build -- and
-		then generated for aClass.  The method that lands is the one
-		___installIRMethodOn___:category: installed, but the builder survives
-		it, in the session cache, carrying the def id in the method; so a
-		consumer copying this method onto another class can regenerate it there
-		(___irRegenerate___:onto:category:) instead of recompiling its text
-		twin, and the same statement run again finds it by id."
-		ok := [CallAst ___withCompileContext___: (entry at: 2) do: [
-				| meth |
-				builder := (entry at: 1) ___irBuilderFor___: aClass.
-				builder defId: anId asString.
-				meth := builder ___irRegenerateOn___: aClass.
-				[aClass addCategory: aCategory environmentId: 1] on: Error do: [:ex | ex return: nil].
-				aClass moveMethod: builder selector toCategory: aCategory environmentId: 1.
-				self ___irCacheBuilder___: builder forMethod: meth.
-				self ___irCacheBuilder___: builder forIdKey: idKey.
-				true]]
-			on: Error do: [:ex |
-				"The snapshot's file: the live context is the module body
-				that is running this statement, not the one the def came from."
-				self ___irNoteFallback___: (entry at: 1) error: ex
-					file: ((entry at: 2) at: #'sourcePath' otherwise: nil).
-				ex return: false].
-		ok ifTrue: [
-			self ___irNoteCompiled___: (entry at: 1).
-			self ___irNoteInstall___: 'deferred' id: anId.
-			^ aClass].
-		self ___irNoteInstall___: 'fallback-text' id: anId.
-		^ aClass @env1:___compileMethod: aSource category: aCategory].
-	"Unknown here: this session's earlier build of the id, else a rebuild from
-	the module's source."
-	builder := idKey isNil ifTrue: [nil] ifFalse: [self ___irIdCache___ at: idKey otherwise: nil].
-	builder notNil ifTrue: [
-		^ self ___irInstall___: builder selector: builder selector on: aClass
-			category: aCategory outcome: 'id-cache' id: anId or: aSource].
-	builder := self ___irBuilderForId___: anId check: nil ifRefused: [:reason |
-		why := reason.
-		nil].
-	builder notNil ifTrue: [
-		self ___irCacheBuilder___: builder forIdKey: idKey.
-		^ self ___irInstall___: builder selector: builder selector on: aClass
-			category: aCategory outcome: 'rebuilt' id: anId or: aSource].
-	self ___irNoteInstall___: 'rebuild-refused:' , why asString id: anId.
-	^ aClass @env1:___compileMethod: aSource category: aCategory
+	^ self ___irResolveInstall___: anId on: aClass check: nil category: aCategory
+		text: [:entryOrNil | aSource]
+		refused: [:why | aClass @env1:___compileMethod: aSource category: aCategory]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irInstallRefused___: anId on: aClass reason: aReason [
+	"A direct install (___irInstallDef:on:check:category:) whose def cannot be
+	built from anything this session has: raise ImportError naming the method,
+	its class, its module, why, and what to do (P4.6 D4).  The outcome was
+	counted by the caller."
+
+	| parts what why |
+	parts := anId asString subStrings: '|'.
+	what := parts size = 5
+		ifTrue: ['method ''' , (parts at: 4) , ''' of class ''' , aClass name asString
+			, ''' from module ''' , (parts at: 1) , '''']
+		ifFalse: ['a method of class ''' , aClass name asString , ''''].
+	why := aReason = 'no-module' ifTrue: ['its module is not loaded in this session']
+		ifFalse: [aReason = 'no-file' ifTrue: ['its module has no source file']
+		ifFalse: [aReason = 'file-gone' ifTrue: ['its source file is gone']
+		ifFalse: [aReason = 'hash-mismatch' ifTrue: ['its source file has changed since the class statement was compiled']
+		ifFalse: [aReason = 'check-mismatch' ifTrue: ['the def at its position in the source is not the one compiled']
+		ifFalse: [aReason = 'not-found' ifTrue: ['the def is no longer in its source']
+		ifFalse: [aReason = 'untracked' ifTrue: ['its module''s source is not tracked and the statement carries no check']
+		ifFalse: [aReason = 'no-text' ifTrue: ['its IR build failed and its text could not be generated']
+		ifFalse: ['it could not be rebuilt from its source']]]]]]]].
+	^ ImportError @env1:___signal___:
+		'cannot install ' , what , ' (def id ' , anId asString , '): ' , why , ' ('
+			, aReason asString , '). Re-import the module (importlib.reload) or reinstall Grail.'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irInstallsDirect___: anId [
+	"Whether ClassDefAst emits the DIRECT install statement for anId
+	(emitIRDirectInstallOn:..., P4.6b): a DEFERRED registration -- a
+	module-scope class's def, built when its statement runs -- whose id names
+	a module.  A memo id (a method-local, nested or PEP 695 class, whose
+	enclosing def's build registered it) and a doit's ``<doit>|n'' keep the
+	literal (P4.6c, P5)."
+
+	anId isNil ifTrue: [^ false].
+	(self ___irDefTable___ includesKey: anId) ifFalse: [^ false].
+	^ (anId asString subStrings: '|') size = 5
 
 ]
 
@@ -7650,6 +7762,53 @@ importlib class >> ___irMethodFor___: aMethod on: aClass as: aSelector [
 		on: Error do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil]
+
+]
+
+{ #category : 'Grail-IR Regeneration' }
+importlib class >> ___irModuleNamed___: aModuleName [
+	"The module instance a rebuild from a def id reads aModuleName's source
+	through, or nil: the canonical one, else sys.modules', else this session's
+	own singleton of it (module ___sessionInstances___).
+
+	THE LAST IS NOT IN EITHER OF THE OTHERS.  Committed code that reaches a
+	dependency module's global with no import of it in this session goes
+	through ``module class >> instance'', which, when no committed canonical
+	instance applies, mints a singleton and runs the module body on it.  That
+	singleton is registered only as the session's instance of its class.  Its
+	body's class statements find no deferred registration and install by id
+	(P4.6b), so the rebuild has to find the module there: looking only in the
+	canonical modules and sys.modules refused every such install as
+	``no-module'' (itertools' chain under AnIdIsUniqueAmongLiveObjectsTestCase).
+
+	A session instance is matched by its __name__ entry, else by its class's
+	name: a minted instance has no __name__, as the body does not set one.
+	The class is named by ___asSmalltalkModuleName___:, with ``Py'' before it
+	when that would shadow the compile scope (___buildModuleClass:name:).  More
+	than one class-name match and no __name__ match answers nil rather than
+	guess."
+
+	| wanted inst named byClass className |
+	wanted := aModuleName asString.
+	inst := self ___canonicalModules___ at: wanted otherwise: nil.
+	inst isNil ifFalse: [^ inst].
+	inst := (self @env1:modules) at: wanted ifAbsent: [nil].
+	inst isNil ifFalse: [^ inst].
+	className := (self ___asSmalltalkModuleName___: wanted) asString.
+	byClass := OrderedCollection new.
+	[module ___sessionInstances___ keysAndValuesDo: [:cls :mod |
+		(named isNil and: [mod isKindOf: module]) ifTrue: [
+			((mod at: #'__name__' otherwise: nil)
+				ifNil: [false] ifNotNil: [:n | n asString = wanted])
+					ifTrue: [named := mod]
+					ifFalse: [
+						(cls name asString = className or: [cls name asString = ('Py' , className)])
+							ifTrue: [byClass add: mod]]]]]
+		on: Error do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			ex return: nil].
+	named isNil ifFalse: [^ named].
+	^ byClass size = 1 ifTrue: [byClass first] ifFalse: [nil]
 
 ]
 
@@ -7723,8 +7882,7 @@ importlib class >> ___irNoBuilderCauseOf___: aMethod for: aClass [
 	modName = '<doit>' ifTrue: [
 		^ 'it was compiled by exec(), whose source Grail does not keep, and its '
 			, 'builder is no longer cached'].
-	inst := self ___canonicalModules___ at: modName otherwise: nil.
-	inst isNil ifTrue: [inst := (self @env1:modules) at: modName ifAbsent: [nil]].
+	inst := self ___irModuleNamed___: modName.
 	inst isNil ifTrue: [^ 'module ''' , modName , ''' is not loaded'].
 	path := [inst dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil].
 	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: modName].
@@ -7988,8 +8146,7 @@ importlib class >> ___irRebuildBuilderFor___: aMethod [
 	parts size = 5 ifFalse: [^ nil].
 	modName := parts at: 1.
 	^ [
-		inst := self ___canonicalModules___ at: modName otherwise: nil.
-		inst isNil ifTrue: [inst := (self @env1:modules) at: modName ifAbsent: [nil]].
+		inst := self ___irModuleNamed___: modName.
 		inst isNil ifTrue: [^ nil].
 		modClass := inst class.
 		path := self ___irPathOfModule___: inst named: modName.
@@ -8346,6 +8503,99 @@ importlib class >> ___irRegisteredDef___: anId [
 ]
 
 { #category : 'Grail-Class Compilation' }
+importlib class >> ___irResolveInstall___: anId on: aClass check: aCheckOrNil category: aCategory text: aTextBlock refused: aRefusedBlock [
+	"Install the class-body def anId names on aClass, through IR, resolving
+	the id cheapest and freshest first (P4.6a, P4.6 design §2.2):
+
+	  memo       a method-local class's builder, built at emit time (cut 79);
+	  deferred   a module-scope class's registration -- the def AST and the
+	             compile context snapshotted at emit time -- built here, once;
+	  id-cache   the builder an earlier install of the same id built in this
+	             session: a class statement run again (a loop, a retry);
+	  rebuilt    a builder made from the module's source by id alone
+	             (___irBuilderForId___:check:ifRefused:, with aCheckOrNil), for
+	             an id this session never registered -- a committed class
+	             statement run in a later one.
+
+	Every install's outcome is counted (___irNoteInstall___:id:).  A build or
+	generation that raises is counted as a fallback (raised in strict mode),
+	then ``fallback-text'': the source ``aTextBlock value: entryOrNil''
+	answers is compiled, given the deferred registration when there was one.
+	An id that cannot be rebuilt is counted ``rebuild-refused:<reason>'' and
+	answers ``aRefusedBlock value: reason''.  The two install statements differ
+	only in those blocks (___irInstallDef:on:or:category:, ___irInstallDef:on:
+	check:category:)."
+
+	| entry ok shared builder idKey why |
+	shared := self ___irSharedMethodTable___ at: anId otherwise: nil.
+	"Release a deferred registration now: a class-build statement runs once per
+	execution of the module body, and holding every def AST and context
+	snapshot for the session filled a cold flag-on shard's temporary object
+	memory (4 x ``VM temporary object memory is full'' on the first sweep).
+	A re-executed body finds the id cache instead."
+	entry := self ___irRegisteredDef___: anId.
+	entry notNil ifTrue: [self ___irDefTable___ removeKey: anId ifAbsent: []].
+	"A METHOD-LOCAL class's method had its IR built at emit time (cut 79): the
+	memo holds the builder, and generating from it gives THIS class its own
+	method.  The memo is NOT released -- this statement runs again on the next
+	call of the enclosing def, on a class that does not exist yet -- and nothing
+	is counted as compiled again either, because the build was counted where it
+	happened."
+	shared notNil ifTrue: [
+		^ self ___irInstall___: (shared at: 2) selector: (shared at: 1) on: aClass
+			category: aCategory outcome: 'memo' id: anId text: aTextBlock].
+	idKey := self ___irIdCacheKeyFor___: anId.
+	entry notNil ifTrue: [
+		"Built as a REUSABLE builder (P2.1) -- instVar offsets and class-statement
+		helpers deferred, exactly as a method-local class's shared build -- and
+		then generated for aClass.  The method that lands is the one
+		___installIRMethodOn___:category: installed, but the builder survives
+		it, in the session cache, carrying the def id in the method; so a
+		consumer copying this method onto another class can regenerate it there
+		(___irRegenerate___:onto:category:) instead of recompiling its text
+		twin, and the same statement run again finds it by id."
+		ok := [CallAst ___withCompileContext___: (entry at: 2) do: [
+				| meth |
+				self ___irFailInstallBuildHook___: (entry at: 1).
+				builder := (entry at: 1) ___irBuilderFor___: aClass.
+				builder defId: anId asString.
+				meth := builder ___irRegenerateOn___: aClass.
+				[aClass addCategory: aCategory environmentId: 1] on: Error do: [:ex | ex return: nil].
+				aClass moveMethod: builder selector toCategory: aCategory environmentId: 1.
+				self ___irCacheBuilder___: builder forMethod: meth.
+				self ___irCacheBuilder___: builder forIdKey: idKey.
+				true]]
+			on: Error do: [:ex |
+				"The snapshot's file: the live context is the module body
+				that is running this statement, not the one the def came from."
+				self ___irNoteFallback___: (entry at: 1) error: ex
+					file: ((entry at: 2) at: #'sourcePath' otherwise: nil).
+				ex return: false].
+		ok ifTrue: [
+			self ___irNoteCompiled___: (entry at: 1).
+			self ___irNoteInstall___: 'deferred' id: anId.
+			^ aClass].
+		self ___irNoteInstall___: 'fallback-text' id: anId.
+		^ aClass @env1:___compileMethod: (aTextBlock value: entry) category: aCategory].
+	"Unknown here: this session's earlier build of the id, else a rebuild from
+	the module's source."
+	builder := idKey isNil ifTrue: [nil] ifFalse: [self ___irIdCache___ at: idKey otherwise: nil].
+	builder notNil ifTrue: [
+		^ self ___irInstall___: builder selector: builder selector on: aClass
+			category: aCategory outcome: 'id-cache' id: anId text: aTextBlock].
+	builder := self ___irBuilderForId___: anId check: aCheckOrNil ifRefused: [:reason |
+		why := reason.
+		nil].
+	builder notNil ifTrue: [
+		self ___irCacheBuilder___: builder forIdKey: idKey.
+		^ self ___irInstall___: builder selector: builder selector on: aClass
+			category: aCategory outcome: 'rebuilt' id: anId text: aTextBlock].
+	self ___irNoteInstall___: 'rebuild-refused:' , why asString id: anId.
+	^ aRefusedBlock value: why
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 importlib class >> ___irSendCensus___ [
 	"The IR send census (issue #1155): nil while off, else an OrderedCollection
 	of { targetClass. methodSelector. sends } with one entry per IR method
@@ -8602,6 +8852,41 @@ importlib class >> ___irStrictForce___: aBooleanOrNil [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irTextOfDef___: anEntry [
+	"The Smalltalk text of a class-body def's method, generated NOW from anEntry
+	= { the FunctionDefAst. its compile-context snapshot } exactly as the class
+	body's emit generates it (ClassDefAst >> printSmalltalkRuntimeWith:): the
+	module-method form for a @staticmethod, the method form otherwise, with the
+	position map as a comment.  What a direct install compiles when the def's
+	IR build fails (P4.6 D4b), in place of the literal it no longer carries.
+
+	Generated with the IR helper's ``no ___curPos___'' flag cleared: the text is
+	a whole method, which declares ___curPos___, and the flag a class helper's
+	emit sets would suppress its line stores (P4.6a Q3).  So the text equals
+	what the text arm compiles for the def."
+
+	| def temps had |
+	def := anEntry at: 1.
+	temps := SessionTemps current.
+	had := temps at: #'___grailIRHelperHasCurPos___' otherwise: #'___none___'.
+	temps removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: [].
+	^ [CallAst ___withCompileContext___: (anEntry at: 2) do: [
+			| s |
+			s := PrettyWriteStream on: Unicode7 new.
+			s markStartOfMethod.
+			(def isKindOf: StaticFunctionDefAst)
+				ifTrue: [def generateModuleMethodSourceOn: s]
+				ifFalse: [def generateMethodSourceOn: s].
+			s writeMapAsComment.
+			s contents]]
+		ensure: [
+			had == #'___none___'
+				ifTrue: [temps removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: []]
+				ifFalse: [temps at: #'___grailIRHelperHasCurPos___' put: had]]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___isCurrentModule___: aName [
 	"Whether aName was built under the current runtime generation (an install
@@ -8657,6 +8942,15 @@ importlib class >> ___isDatetimeValueClass___: b [
 		| root |
 		root := Python at: rootName otherwise: nil.
 		root ~~ nil and: [(b == root) or: [b inheritsFrom: root]]]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+importlib class >> ___isDispatcherShadow___: aSelector [
+	"Is aSelector one a self-send dispatcher keeps the original under:
+	``___grailOrig_'' and the selector it stands for?"
+
+	^ aSelector asString beginsWith: '___grailOrig_'
 
 ]
 
@@ -9539,9 +9833,10 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 			and: [(walker isKindOf: Behavior)
 			and: [(walker whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) ~~ nil]]]]]
 			whileTrue: [
-			| md mdc kernelSlots ownMd |
+			| md mdc kernelSlots ownMd copied |
 			ownMd := aClass methodDictForEnv: 1.
 			md := walker methodDictForEnv: 1.
+			copied := IdentitySet new.
 			md ~~ nil ifTrue: [
 				md keys do: [:sel |
 					| shouldCopy |
@@ -9583,16 +9878,20 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 					``cls.__subclasshook__(C)'' raised ``type object 'S' has no
 					method''.  aClass gets a forwarder of its OWN instead, filed as
 					one, where instances need it (___grailMergeForwarder___:)."
+					"Nor a self-send dispatcher's SHADOW on its own: see
+					___copyShadowsOf___:from:to:."
 					(shouldCopy and: [sel == #'___pySlotIndexFor___:'
 						or: [sel == #'___pySlotsStrict___'
+						or: [(self ___isDispatcherShadow___: sel)
 						or: [| srcCat |
 							srcCat := [walker categoryOfSelector: sel environmentId: 1]
 								on: Error do: [:e | nil].
 							srcCat = #'Grail-Class Side Forwarders'
 								ifTrue: [aClass @env1:___grailMergeForwarder___: sel].
 							srcCat = #'Grail-Inferred Slots'
-								or: [srcCat = #'Grail-Class Side Forwarders']]]]) ifTrue: [shouldCopy := false].
+								or: [srcCat = #'Grail-Class Side Forwarders']]]]]) ifTrue: [shouldCopy := false].
 					shouldCopy ifTrue: [
+						copied add: sel.
 						self ___copyMethod___: sel from: walker to: aClass
 							category: 'Grail-MI-Inherited'.
 						"A class-body DECORATOR rebinds the name it decorates:
@@ -9616,7 +9915,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 							from: walker
 							to: aClass
 					]
-				]
+				].
+				self ___copyShadowsOf___: copied in: md from: walker to: aClass
 			].
 			"Class-side merge: a secondary base's class attributes live in
 			class-side accessor pairs plus per-metaclass instVar VALUES
@@ -9791,15 +10091,19 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 				and: [(base == Enum) or: [base inheritsFrom: Enum]]) ifTrue: [
 				eWalker := base.
 				[(eWalker ~~ nil) and: [(eWalker ~~ PythonInstance) and: [eWalker ~~ Object]]] whileTrue: [
-					| emd |
+					| emd copied |
 					emd := eWalker methodDictForEnv: 1.
+					copied := IdentitySet new.
 					emd ~~ nil ifTrue: [
 						emd keys do: [:sel |
-							((self ___primaryChainProvides___: sel forClass: aClass mergingFrom: eWalker) not) ifTrue: [
+							((self ___isDispatcherShadow___: sel) not
+								and: [(self ___primaryChainProvides___: sel forClass: aClass mergingFrom: eWalker) not]) ifTrue: [
 								| cat |
 								cat := [(eWalker categoryOfSelector: sel environmentId: 1) asString]
 									on: Error do: [:e | 'Grail-MI-Inherited'].
-								self ___copyMethod___: sel from: eWalker to: aClass category: cat]]].
+								copied add: sel.
+								self ___copyMethod___: sel from: eWalker to: aClass category: cat]].
+						self ___copyShadowsOf___: copied in: emd from: eWalker to: aClass].
 					eWalker := eWalker superClass]]]]
 
 ]
@@ -10607,10 +10911,14 @@ importlib class >> ___noteOffChainClasses___: aClass mro: anArray [
 	MRO for those names alone, and only from a class whose superclass chain
 	has such a base.
 
+	Every class of that MRO, on the chain or off it, is also given aClass in
+	#GrailMroReachers (Object >> ___mergedCopyHolders___:): a store on any of
+	them may supersede a method or value the merge copied onto aClass.
+
 	Only ever added to: a class that stops being off-chain merely costs an MRO
 	walk the chain would have answered the same way."
 
-	| set |
+	| set byClass |
 	anArray isNil ifTrue: [^ self].
 	anArray do: [:k |
 		((k isKindOf: Behavior)
@@ -10626,7 +10934,17 @@ importlib class >> ___noteOffChainClasses___: aClass mro: anArray [
 						ifAbsentPut: [IdentitySet new]) add: aClass].
 				(set includes: k) ifFalse: [
 					set add: k.
-					self ___noteOffChainNamesOf___: k]]]
+					self ___noteOffChainNamesOf___: k]]].
+	set isNil ifTrue: [^ self].
+	byClass := SessionTemps current at: #'GrailMroReachers'
+		ifAbsentPut: [IdentityKeyValueDictionary new].
+	anArray do: [:k |
+		((k isKindOf: Behavior) and: [k ~~ aClass and: [k @env1:___grailIsPythonClass___]])
+			ifTrue: [ | entry |
+				entry := byClass at: k ifAbsentPut: [{ IdentitySet new. IdentitySet new }].
+				(entry at: 1) add: aClass.
+				"aClass may hold a copy of a name none held before."
+				entry at: 2 put: IdentitySet new]]
 ]
 
 { #category : 'Grail-Bases Assignment' }
@@ -10637,15 +10955,31 @@ importlib class >> ___noteOffChainNamesOf___: aClass [
 	surely as one stored after.  Its holder's, and the session overlay's for a
 	canonical class.  Not a merge copy, which belongs to the class it came
 	from, and not one of Grail's own ``___'' names, which are per-class
-	plumbing rather than attributes anything inherits."
+	plumbing rather than attributes anything inherits.
 
-	| holder names ov note |
+	Those the merge does NOT copy go in a second set, #GrailOffChainValues, for
+	the attribute read (Object >> ___secondaryBaseAttr___:name:): an attribute
+	the class BODY binds has an accessor pair, and ___mergeSecondaryBases___
+	copies its value onto the class that reaches this one, so a read finds it on
+	the chain and need not walk the MRO."
+
+	| holder names ov note values |
 	note := [:sym |
 		(sym asString beginsWith: '___') ifFalse: [
 			names isNil ifTrue: [
 				names := SessionTemps current at: #'GrailOffChainStores'
 					ifAbsentPut: [IdentitySet new]].
-			names add: sym asSymbol]].
+			names add: sym asSymbol.
+			((holder isNil not
+				and: [aClass class includesSelector: sym asSymbol environmentId: 1])
+				and: [(aClass class categoryOfSelector: sym asSymbol environmentId: 1)
+					= #'Grail-Class Attrs']) ifFalse: [
+				values isNil ifTrue: [
+					values := SessionTemps current at: #'GrailOffChainValues'
+						ifAbsentPut: [IdentitySet new]].
+				values add: sym asSymbol]]].
+	"The overlay's first, while holder is nil: a runtime store over a body's
+	attribute is not what the merge copies."
 	ov := SessionTemps current at: #'GrailClassAttrOverlay' otherwise: nil.
 	ov isNil ifFalse: [(ov at: aClass otherwise: nil) ifNotNil: [:inner | inner keysDo: note]].
 	(aClass class whichClassIncludesSelector: #'___dynInstVars___' environmentId: 1)

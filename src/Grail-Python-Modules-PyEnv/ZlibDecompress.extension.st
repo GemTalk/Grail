@@ -330,8 +330,12 @@ ZlibDecompress >> flush [
 { #category : 'Grail-Fixed Arity Forwarders' }
 ZlibDecompress >> flush: length [
 	"flush([length]) - run the remaining input to completion.  libz's
-	window is released afterwards, so the object is spent."
+	window is released afterwards, so the object is spent.
 
+	Marked as the second argument count of one function, so that ``d.flush''
+	is read as a method (object >> ___grailIsCallForwarder___:or:in:)."
+
+	<grailCallForwarder>
 	"A length below one is CPython's ValueError (zlib_Decompress_flush_impl),
 	checked before anything else."
 

@@ -460,7 +460,11 @@ Super >> ___pyAttrLoad___: aSym [
 			holder := walker @env0:perform: #___dynInstVars___ env: 1.
 			holder == nil ifFalse: [
 				v := holder @env0:dynamicInstVarAt: aSym.
-				v == nil ifFalse: [^ self ___bindHolderValue___: v]
+				"Not a value merged in from a secondary base: the walk comes to
+				that base, whose own may have been replaced since."
+				(v == nil or: [(holder @env0:isKindOf: GrailClassAttrHolder)
+						and: [holder @env0:___isInherited___: aSym]])
+					ifFalse: [^ self ___bindHolderValue___: v]
 			]
 		].
 		"THE NEAREST CLASS DEFINING THE NAME ENDS THE WALK.  A class that
@@ -471,8 +475,13 @@ Super >> ___pyAttrLoad___: aSym [
 		skipped PyCollector's own collect and answered Collector's
 		@abc.abstractmethod -- a decorated def, so its value sits in the
 		holder -- and every test file failed to collect with ``abstract''.
-		The compiled-method lookup below answers the nearer method."
-		(self @env0:___definesAnyFormOf___: aSym in: walker) ifTrue: [
+		The compiled-method lookup below answers the nearer method.
+
+		A method merged in from a secondary base is that base's, which the walk
+		comes to in its turn."
+		((self @env0:___definesAnyFormOf___: aSym in: walker)
+			and: [((self ___reachesOffChain___: walker)
+				and: [walker ___mergedMethodsHold___: aSym]) not]) ifTrue: [
 			^ self ___pyAttrLoadCompiled___: aSym]].
 	"PAST THE PYTHON CLASSES, A C BASE.  For an instance of a Python subclass
 	of a C type the MRO ends in that type -- ``super().dtype'' in numpy.ma's

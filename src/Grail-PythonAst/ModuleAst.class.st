@@ -1144,7 +1144,7 @@ ModuleAst class >> ___validateTypeScopesOf___: node [
 	"The PEP 695 scopes node opens, each checked as CPython's symbol table
 	checks it (___validateTypeScope___:within:comprehension:).  They are found in
 	the shapes PythonParser >> ___rewriteTypeParamStatement___ and
-	___rewriteGenericFunctionAt___:decorators: leave: a plain alias's value; the
+	___rewriteGenericFunctionAt___:typeParams:decorators: leave: a plain alias's value; the
 	lambdas a ``___typing___._grail_type_param'' or ``_grail_type_alias'' call
 	takes for a bound, constraints, default or alias value; and the bases and
 	keywords of a class that carries the synthesized ``_grail_generic_base''.

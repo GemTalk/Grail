@@ -1698,7 +1698,9 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 	    key (a def redefined in the class body; lastByKey names the last): this
 	    source is not emitted at all.  Its method would only be replaced.
 	  * It is the last source with the key, and it is the registered def's own
-	    method: the IR install.
+	    method: the IR install -- DIRECT, by id and check with no literal, for a
+	    module-scope class (P4.6b, emitIRDirectInstallOn:...); with the source
+	    as its literal for a memo or doit id (emitIRInstallOn:...).
 	  * It is the last, and the registration is another def's (an earlier def
 	    of the name, or the last one's IR build failed when it registered): the
 	    text compile.  The registration is left unconsumed, so
@@ -1721,13 +1723,23 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 					module: importlib ___irCensusModuleName___ def: name asString count: 1].
 			^ self].
 		(irEntry size >= 3 and: [(irEntry at: 3) == (aSource at: 3)]) ifTrue: [
-			self
-				emitIRInstallOn: self ___stVarName___
-				id: (irEntry at: 1)
-				source: (aSource at: 2)
-				category: 'Grail-Class Methods'
-				classSide: classSideBool
-				emitter: e.
+			(importlib ___irInstallsDirect___: (irEntry at: 1))
+				ifTrue: [
+					self
+						emitIRDirectInstallOn: self ___stVarName___
+						id: (irEntry at: 1)
+						check: (aSource at: 3) ___irDefCheck___
+						category: 'Grail-Class Methods'
+						classSide: classSideBool
+						emitter: e]
+				ifFalse: [
+					self
+						emitIRInstallOn: self ___stVarName___
+						id: (irEntry at: 1)
+						source: (aSource at: 2)
+						category: 'Grail-Class Methods'
+						classSide: classSideBool
+						emitter: e].
 			^ importlib ___irClassDefIdConsumed___: self name: irKey]].
 	^ self
 		emitCompileMethodOn: self ___stVarName___
@@ -6289,6 +6301,37 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 ]
 
 { #category : 'Grail-IR Codegen' }
+ClassDefAst >> emitIRDirectInstallOn: classVarName id: anId check: aCheckOrNil category: categoryString classSide: classSideBool emitter: e [
+	"The DIRECT install statement (P4.6b) of a module-scope class's def:
+	  importlib @env0:___irInstallDef: #'<id>' on: <cls>[ class] check: <n> category: '<cat>'
+	-- the id and the def's check value (P4.6 D8, FunctionDefAst >>
+	___irDefCheck___), and NO source literal.  At run time importlib builds the
+	def from this session's registration, its id cache or a rebuild by id from
+	the module's source; a build that fails compiles text generated then, and an
+	id it cannot rebuild raises (importlib ___irInstallDef:on:check:category:).
+
+	Only for an id ___irInstallsDirect___: admits: a deferred registration that
+	names its module.  A method-local, nested or PEP 695 class's memo id and a
+	doit's id keep emitIRInstallOn:'s literal (P4.6c, P5).  The text arm never
+	registers a def, so it never writes this either."
+
+	importlib ___irCensusOn___ ifTrue: [
+		importlib ___irCensusNote___: #'in:IR'
+			module: importlib ___irCensusModuleName___ def: name asString count: 1].
+	e statement: [
+		e send: #'___irInstallDef:on:check:category:' env: 0
+			to: [e var: '___importlib___']
+			with: {
+				[e integer: anId].
+				[classSideBool
+					ifTrue: [e send: #class env: 0 to: [e var: classVarName]]
+					ifFalse: [e var: classVarName]].
+				[aCheckOrNil isNil ifTrue: [e nilLiteral] ifFalse: [e integer: aCheckOrNil]].
+				[e string: categoryString]}]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> emitIRInstallOn: classVarName id: anId source: sourceString category: categoryString classSide: classSideBool emitter: e [
 	"emitIRInstallOn:... with the install target chosen as emitCompileMethodOn:
 	chooses it: the class, or ``<cls> @env0:class'' for a @classmethod (cut
@@ -6297,7 +6340,9 @@ ClassDefAst >> emitIRInstallOn: classVarName id: anId source: sourceString categ
 
 	"The census row P4.6 retires: an IR install still carries the method's
 	text twin as a literal, compiled into the class build and kept as the
-	fallback.  A direct install (by id alone) does not exist yet."
+	fallback.  Since P4.6b only a memo id (a method-local, nested or PEP 695
+	class) or a doit's id comes here; a module-scope class's def installs
+	directly (emitIRDirectInstallOn:..., census row ``in:IR'')."
 	importlib ___irCensusOn___ ifTrue: [
 		| m |
 		m := importlib ___irCensusModuleName___.
@@ -7855,12 +7900,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						silently finds the BASE.  See §9.35.
 
 						Kept in a SEPARATE collection because these compile into
-						their own method category: an arity-1 forwarder ``m:''
-						is shape-identical to the synthesized property SETTER
-						that pairs with a unary getter ``m'', and
-						___pyAttrLoad___ reads such a pair as a property and
-						PERFORMS the getter.  The category is what tells them
-						apart.  See §9.36."
+						their own method category, only where the superclass
+						implements the selector.  See §9.36."
 						def needsFixedArityForwarders ifTrue: [
 							def fixedArityForwarderArities do: [:n |
 								fixedArityForwarderSources
@@ -8429,11 +8470,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	gate is a RUNTIME test because the base class is a runtime object that
 	codegen cannot see.
 
-	Their own category as well, because an arity-1 forwarder ``m:'' is
-	shape-identical to the synthesized property SETTER that pairs with a unary
-	getter ``m'', and ___pyAttrLoad___ reads such a pair as a property --
-	performing the getter and answering its RESULT where Python answers a bound
-	method.  The category is what distinguishes them there."
+	Their own category as well, for readers that want the def and not its
+	trampolines (UnboundMethod >> _isFixedArityForwarder:on:).  That ``m:'' is
+	no property SETTER is what the pragma in their source says: object >>
+	___grailIsCallForwarder___:or:in:."
 	fixedArityForwarderSources do: [:assoc |
 		e openIfTrue: [e paren: [
 			e send: #'___grailSuperImplements___:' env: nil to: clsVar

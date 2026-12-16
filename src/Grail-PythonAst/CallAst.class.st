@@ -598,7 +598,7 @@ CallAst class >> ___printClassObjectOn___: aStream cellSelector: aCellSelector [
 
 	Neither route is right in a def the class build emits INLINE -- one in a
 	class-body ``if'', and the method a PEP 695 scope function there returns
-	(PythonParser >> ___rewriteGenericFunctionAt___:decorators:).  The cell read
+	(PythonParser >> ___rewriteGenericFunctionAt___:typeParams:decorators:).  The cell read
 	went to Smalltalk ``self'', which there is the receiver of the function the
 	class is built in, so zero-argument super() in a class defined in a
 	function saw None (test_type_params test_super).  The class's own build
@@ -2663,7 +2663,7 @@ CallAst >> ___emitIRClassBodyLambdaSuperOn___: aBuilder [
 				send: #value:value: to: (aBuilder var: supLeaf)
 				with: { aBuilder arrayOf: #(). aBuilder nilLit } env: 1)]].
 	probeVal := aBuilder
-		send: #'___grailShadowedSuper___'
+		send: self ___superProbeSelector___
 		to: (self ___irModuleInstanceOn___: aBuilder) with: { } env: 1.
 	^ aBuilder send: #value: to: probeBlk with: { probeVal } env: 0
 
@@ -3365,8 +3365,12 @@ CallAst >> ___emitIRSuperZeroOn___: aBuilder [
 				(P4.4b) -- CPython's RuntimeError, where the proxy below read
 				the class by name before it was bound and raised TypeError
 				(#2375)."
+				"And a class body's frame is the same fact wherever the class
+				sits: a method-local class's body is no frame of the def that
+				encloses it, whose receiver the proxy would have bound."
 				(CallAst functionBeingCompiled isNil
-					or: [CallAst functionBeingCompiled ___receiverParamName___ isNil])
+					or: [(self ___frameScope___ isKindOf: ClassDefAst)
+					or: [CallAst functionBeingCompiled ___receiverParamName___ isNil]])
 					ifTrue: [
 						aBuilder add: (aBuilder
 							send: #'___noArguments___' to: (aBuilder globalNamed: #Super)
@@ -3442,7 +3446,7 @@ CallAst >> ___emitIRSuperZeroOn___: aBuilder [
 					send: #value:value: to: (aBuilder var: supLeaf)
 					with: { aBuilder arrayOf: #(). aBuilder nilLit } env: 1)]].
 	probeVal := aBuilder
-		send: #'___grailShadowedSuper___'
+		send: self ___superProbeSelector___
 		to: (self ___irModuleInstanceOn___: aBuilder) with: { } env: 1.
 	^ aBuilder send: #value: to: probeBlk with: { probeVal } env: 0
 
@@ -3671,6 +3675,24 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 	self ___classBodyLambdaOfSuper___ ifNotNil: [:lam |
 		^ self printClassBodyLambdaSuperOn: aStream lambda: lam].
 
+	"A zero-argument ``super()'' whose frame is a CLASS BODY -- ``class D: s =
+	super()'' -- has no argument 0, so CPython raises ``super(): no
+	arguments'' whatever surrounds the class (#2375).  The arms below ask the
+	def being compiled instead, which is the ENCLOSING one for a method-local
+	class, or none for a module-level class: they built a proxy over the
+	enclosing method's receiver, or read the class by name before it was
+	bound and raised TypeError.  Inside the shadow probe, as every arm is."
+	((function isKindOf: NameAst)
+		and: [function id = #'super'
+		and: [arguments isEmpty
+		and: [keywords isEmpty
+		and: [self ___superCallIsShadowed___ not
+		and: [self ___frameScope___ isKindOf: ClassDefAst]]]]])
+		ifTrue: [
+			self ___printShadowableSuperOn___: aStream arm: [
+				aStream nextPutAll: 'Super @env1:___noArguments___'].
+			^ self].
+
 	"CPYTHON'S PRECONDITIONS, ahead of the rewrite that assumes they hold.
 	``super()'' with no arguments does not guess -- it inspects the running
 	frame and reports which of four things was missing, in a fixed order that
@@ -3696,7 +3718,7 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 		and: [function id = #'super'
 			and: [arguments isEmpty
 				and: [keywords isEmpty
-					and: [self ___superNameIsShadowed___ not
+					and: [self ___superCallIsShadowed___ not
 						and: [CallAst moduleClassBeingCompiled notNil
 							and: [CallAst functionBeingCompiled notNil
 								and: [CallAst functionBeingCompiled
@@ -3725,7 +3747,7 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 		and: [function id = #'super'
 			and: [arguments isEmpty
 				and: [keywords isEmpty
-					and: [self ___superNameIsShadowed___ not
+					and: [self ___superCallIsShadowed___ not
 						and: [CallAst moduleClassBeingCompiled notNil
 							and: [CallAst functionBeingCompiled notNil
 								and: [CallAst classBeingCompiled == nil]]]]]]])
@@ -3754,7 +3776,7 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 		and: [function id = #'super'
 			and: [arguments isEmpty
 				and: [keywords isEmpty
-					and: [self ___superNameIsShadowed___ not
+					and: [self ___superCallIsShadowed___ not
 						and: [CallAst classBeingCompiled notNil
 							and: [CallAst moduleClassBeingCompiled notNil
 								or: [ModuleAst compilingDoitScope notNil]]]]]]])
@@ -3890,7 +3912,7 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 		and: [function id = #'super'
 			and: [arguments size = 2
 				and: [keywords isEmpty
-					and: [self ___superNameIsShadowed___ not
+					and: [self ___superCallIsShadowed___ not
 						and: [((arguments at: 1) isKindOf: NameAst)
 							and: [CallAst classBeingCompiled notNil
 								and: [CallAst moduleClassBeingCompiled notNil]]]]]]])
@@ -4895,7 +4917,7 @@ CallAst >> ___irRefusalDetail___: localSet [
 			arguments or keywords ___irSuperStaysOnText___ answers false
 			(``REASON 2 IS GONE''), so it could not be reached."
 			((arguments isEmpty and: [keywords isEmpty])
-				and: [self ___superNameIsShadowed___ not]) ifTrue: [
+				and: [self ___superCallIsShadowed___ not]) ifTrue: [
 					CallAst moduleClassBeingCompiled isNil
 						ifTrue: [^ #'CallAst:super-doitScopeClass'].
 					^ #'invariant:CallAst-superZeroShape']].
@@ -5057,7 +5079,7 @@ CallAst >> ___irSuperShape___ [
 
 	((function isKindOf: NameAst) and: [function id = #'super']) ifFalse: [^ nil].
 	keywords isEmpty ifFalse: [^ nil].
-	self ___superNameIsShadowed___ ifTrue: [^ nil].
+	self ___superCallIsShadowed___ ifTrue: [^ nil].
 	"In a lambda written in a class body (#2342): printSmalltalkOn: takes it
 	before any of the shapes below."
 	self ___classBodyLambdaOfSuper___ ifNotNil: [:lam | ^ #classBodyLambdaSuper].
@@ -5129,7 +5151,7 @@ CallAst >> ___irSuperStaysOnText___ [
 	and kept it on text (`CallAst:super-shadowed'); test_super's
 	test_shadowed_local -- ``class super:'' in the enclosing method, then a
 	method-local class calling ``super()'' -- is that shape."
-	self ___superNameIsShadowed___ ifTrue: [^ false].
+	self ___superCallIsShadowed___ ifTrue: [^ false].
 	"ZERO POSITIONALS AND NO KEYWORDS.  A keyword -- ``super(x=1)'' -- is not
 	the rewrite: every one of printSmalltalkOn:'s zero-argument arms tests
 	``keywords isEmpty'', so the text emits the ordinary call and the builtin
@@ -5432,7 +5454,9 @@ CallAst >> ___printShadowableSuperOn___: aStream arm: aBlock [
 	aStream
 		nextPutAll: '] ifFalse: [___sup___ @env1:value: { } value: nil]] @env0:value: ((';
 		nextPutAll: CallAst moduleClassBeingCompiled name;
-		nextPutAll: ' @env0:___instance___) @env1:___grailShadowedSuper___))'
+		nextPutAll: ' @env0:___instance___) @env1:';
+		nextPutAll: self ___superProbeSelector___;
+		nextPutAll: '))'
 
 ]
 
@@ -5678,6 +5702,25 @@ CallAst >> ___superArgZeroGuardName___ [
 ]
 
 { #category : 'Grail-super' }
+CallAst >> ___superCallIsShadowed___ [
+	"Does a program binding of ``super'' stand this call's rewrites down?
+
+	For every spelling but a zero-argument call, that is
+	___superNameIsShadowed___.  A zero-argument ``super()'' in a module whose
+	BODY binds the name is the exception: CPython reads the global when the
+	call RUNS, so a method calling it before ``class super:'' has run, or after
+	``del super'', still gets the builtin -- where declining the rewrite at
+	compile time called the builtin with no frame and raised ``super(): no
+	arguments'' (#2375).  That call keeps the rewrite and asks the module at
+	run time instead (___superModuleBindingIsProbed___)."
+
+	(arguments isEmpty and: [keywords isEmpty]) ifFalse: [^ self ___superNameIsShadowed___].
+	^ self ___superNameIsShadowed___
+		and: [self ___superModuleBindingIsProbed___ not]
+
+]
+
+{ #category : 'Grail-super' }
 CallAst >> ___superLambdaInClassBody___ [
 	"___classBodyLambdaOfSuper___'s answer read off the tree alone, the half
 	that needs no emit window."
@@ -5687,7 +5730,7 @@ CallAst >> ___superLambdaInClassBody___ [
 		and: [function id = #'super'
 		and: [arguments isEmpty
 		and: [keywords isEmpty]]]) ifFalse: [^ nil].
-	self ___superNameIsShadowed___ ifTrue: [^ nil].
+	self ___superCallIsShadowed___ ifTrue: [^ nil].
 	lam := self ___frameScope___.
 	(lam isKindOf: LambdaAst) ifFalse: [^ nil].
 	"Out through enclosing lambdas, which pass the cell down, to the class
@@ -5698,6 +5741,23 @@ CallAst >> ___superLambdaInClassBody___ [
 		scope ___classBodyScope___ ifNotNil: [:cls | ^ lam].
 		scope := scope ___frameScope___].
 	^ nil
+
+]
+
+{ #category : 'Grail-super' }
+CallAst >> ___superModuleBindingIsProbed___ [
+	"Is this ``super'' shadowed ONLY by its MODULE's binding of the name, in a
+	module compile -- so a zero-argument call asks the module for its current
+	binding when it runs (module >> ___grailBoundSuper___) rather than being
+	declined at compile time?  An enclosing function's binding still declines
+	it: that one is the function's local, which the call reads as it reads
+	any other.  A doit has no module to ask, so it keeps the static rule."
+
+	^ (function isKindOf: NameAst)
+		and: [function id = #'super'
+		and: [CallAst moduleClassBeingCompiled notNil
+		and: [(function ___declaredInEnclosingFunction___: #'super') not
+		and: [function isModuleVariableName: #'super']]]]
 
 ]
 
@@ -5764,7 +5824,7 @@ CallAst >> ___superObjTempName___ [
 
 	Only for the value-form def ITSELF, and for the method a PEP 695 scope
 	function in that position returns, which is the method the class body
-	binds (PythonParser >> ___rewriteGenericFunctionAt___:decorators:).  Any
+	binds (PythonParser >> ___rewriteGenericFunctionAt___:typeParams:decorators:).  Any
 	other def nested inside it keeps the outer-receiver rule the method case
 	has (see printSmalltalkOn:'s precondition-2 comment), which this does not
 	change."
@@ -5778,6 +5838,21 @@ CallAst >> ___superObjTempName___ [
 			and: [compiledDef notNil and: [valueDef ___bodyHolds___: compiledDef parent]]])
 				ifFalse: [^ nil].
 	^ self ___superArgZeroGuardName___
+
+]
+
+{ #category : 'Grail-super' }
+CallAst >> ___superProbeSelector___ [
+	"The module selector a zero-argument ``super()'' asks, at run time, for a
+	binding of ``super'' that displaces the builtin: ___grailShadowedSuper___,
+	the one-slot probe for a name patched on after the body compiled, or --
+	in a module whose body binds the name (___superModuleBindingIsProbed___)
+	-- ___grailBoundSuper___, which reads the binding wherever the module holds
+	it.  The full read costs more on a miss, and only such a module pays it."
+
+	^ self ___superModuleBindingIsProbed___
+		ifTrue: [#'___grailBoundSuper___']
+		ifFalse: [#'___grailShadowedSuper___']
 
 ]
 

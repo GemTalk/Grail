@@ -3,7 +3,8 @@
 GRAIL_CODEGEN_TRACE_DIR dump.  A 'unit' is a method the image compiles: every
 method in a .tpz, plus every method SOURCE the generated code compiles at run
 time (the string argument of ___compileMethod: / ___irInstallDef:...or:),
-recursively.  A string literal is a '...' token outside comments, symbols and
+recursively.  A direct install (___irInstallDef:on:check:category:, P4.6b)
+carries no source, so it adds no unit.  A string literal is a '...' token outside comments, symbols and
 literal arrays.  A class build is a depth-0 statement of a unit that mints a
 class (___canonicalSubclassOf: / ___subclass___:); nested builds count in it."""
 import os, re, sys

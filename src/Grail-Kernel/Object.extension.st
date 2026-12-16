@@ -202,6 +202,11 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 	``Grail-Method Aliases'' -- a class-body ``wrapped = m'' -- is the same
 	argument.
 
+	A MERGED COPY COUNTS AS WHAT IT IS A COPY OF.  A class with several bases
+	runs its own copy of a secondary base's def, filed as 'Grail-MI-Inherited'
+	whatever the original was, so its category is the original's
+	(___grailDefCategoryOf___:on:).
+
 	KNOWN GAP, recorded rather than papered over: @classmethod and @staticmethod
 	compile onto the METACLASS, and this walks only the instance-side chain, so
 	patching either installs nothing.  A self-send to a classmethod does not
@@ -226,7 +231,7 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 				(self ___grailSelectorMatchesPythonName___: sel name: pyName)
 					ifTrue: [
 						((self @env1:___isPythonSourceMethodCategory___:
-							(walker @env0:categoryOfSelector: sel environmentId: 1))
+							(object @env0:___grailDefCategoryOf___: sel on: walker))
 							or: [(object @env0:___grailModuleFunctionIsPatchable___: sel on: walker)
 							or: [object @env0:___grailKernelSelectorIsPatchable___: sel on: walker for: self]])
 							ifTrue: [
@@ -234,6 +239,27 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 								found @env0:add: { sel. walker }]]]].
 		walker := walker @env0:superclass].
 	^ found @env0:asArray
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
+	"The category aClass's own env-1 method aSelector is filed under -- or, for
+	a copy merged in from a secondary base ('Grail-MI-Inherited'), the category
+	of the method it was copied from, on the first class after aClass in its MRO
+	that has one; nil when none has any longer."
+
+	| category mro |
+	category := aClass @env0:categoryOfSelector: aSelector environmentId: 1.
+	category == #'Grail-MI-Inherited' ifFalse: [^ category].
+	mro := importlib @env0:___mroOf___: aClass.
+	mro @env0:do: [:each |
+		(each ~~ aClass
+			and: [(each @env0:isKindOf: Behavior)
+			and: [each @env0:includesSelector: aSelector environmentId: 1]]) ifTrue: [
+				category := each @env0:categoryOfSelector: aSelector environmentId: 1.
+				category == #'Grail-MI-Inherited' ifFalse: [^ category]]].
+	^ nil
 
 ]
 
@@ -414,6 +440,12 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 				i @env0:> 1 ifTrue: [ws nextPut: $ ].
 				ws nextPutAll: (keywords @env0:at: i); nextPutAll: ': ';
 					nextPutAll: (argNames @env0:at: i)]].
+	"Standing in for a CALL FORWARDER it is marked as one: ``m'' and ``m:'' are
+	two argument counts of one function, and as two plain methods they read as
+	a property's getter and setter (___grailIsCallForwarder___:or:in:)."
+	(self @env1:___grailForwardsCall___: aSelector in: definingClass) ifTrue: [
+		ws nextPutAll: '
+	<grailCallForwarder>'].
 	"THE FAST PATH, for a NATIVE module (NativeModule): it has exactly one
 	instance, and Python cannot store on its class (``type(builtins)'' is
 	``module''), so an override there is the instance attribute and nothing
@@ -1441,7 +1473,7 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 	re-enters the override.  Pinning the selector at install time removes the
 	re-entrance itself, so nothing has to be declined."
 
-	| sym v cls ov |
+	| sym v cls ov start |
 	sym := aSymbol @env0:asSymbol.
 	v := self @env0:dynamicInstVarAt: sym.
 	"The receiver's OWN bound method for this very def is not an override.  A
@@ -1456,13 +1488,30 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 		and: [object @env0:___grailSelectorMatchesPythonName___: v @env0:selector name: sym]]])
 			ifTrue: [v := nil].
 	v == nil ifFalse: [^ { false. v }].
-	cls := self @env0:class.
+	start := cls := self @env0:class.
+	"WITH A SECONDARY BASE the chain is not the MRO.  The dispatcher may stand
+	over a copy of that base's method, and the store it must find is on the
+	base itself, which the chain does not reach."
+	(self @env1:___reachesOffChain___: cls) ifTrue: [
+		v := self @env1:___mroStoredAttr___: sym of: cls from: cls.
+		^ v == nil ifTrue: [nil] ifFalse: [{ true. v }]].
 	"One overlay read for the whole chain -- see ___grailStoredClassAttrIn___."
 	ov := SessionTemps @env0:current
 		@env0:at: #'GrailClassAttrOverlay' otherwise: nil.
 	[cls ~~ nil] @env0:whileTrue: [
 		v := object @env0:___grailStoredClassAttrIn___: cls named: sym overlay: ov.
-		v == nil ifFalse: [^ { true. v }].
+		v == nil ifFalse: [
+			"A NEARER CLASS'S OWN DEF WINS over what an ancestor was assigned:
+			with ``A.m = f'' and a def m in its subclass B, the dispatcher that
+			``b.m = g'' puts on B must still run B's m for every other B.  Asked
+			only of a class that was given a dispatcher: the def of any other
+			would have been run instead of this one, and the whole test costs
+			three times what a patched call does."
+			[start == cls] @env0:whileFalse: [
+				((start @env0:___grailSelfSendNameConsidered___: sym)
+					and: [self @env1:___compilesPythonDef___: start name: sym]) ifTrue: [^ nil].
+				start := start @env0:superclass].
+			^ { true. v }].
 		cls := cls @env0:superclass].
 	^ nil
 
