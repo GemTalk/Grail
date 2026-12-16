@@ -1,16 +1,9 @@
-"``@functools.singledispatchmethod' -- singledispatch for a METHOD,
-dispatching on the first argument AFTER the receiver.
+"``@functools.singledispatchmethod' -- singledispatch for a METHOD.
 
 Holds a functools_singledispatch over the decorated method (all the
 registry, MRO walk and annotation inference live there) plus the method
-itself, and answers ``___pyBindsSelf___' so that reading it off an
-instance binds the receiver the way CPython's ``__get__' does.
-
-Applies to a plain instance method.  The
-``@singledispatchmethod @classmethod' / ``@singledispatchmethod
-@staticmethod' stacks are NOT supported: Grail consumes those inner
-decorators at PARSE time by re-classing the def, so by the time this
-decorator runs there is no instance-side method for it to wrap."
+itself.  It is a descriptor and is not callable: reading it answers a
+functools_singledispatchmethod_get, which dispatches and binds."
 Class {
 	#name : 'functools_singledispatchmethod',
 	#superclass : 'PythonInstance',

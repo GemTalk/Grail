@@ -2,38 +2,15 @@ Extension { #name : 'functools_singledispatchmethod_get' }
 
 { #category : 'Grail-Instance Creation' }
 functools_singledispatchmethod_get class >> ___on: aDescriptor obj: anObj cls: aCls [
-	"Metadata is copied into DYNAMIC INSTVARS here, not served by instance-side
-	__name__ / __module__ / ... methods.
-
-	___pyAttrLoad___: probes the dynamic-instVar store first and answers what it
-	finds as a VALUE, but an instance-side dunder METHOD reaches the generic
-	branch and comes back wrapped as a BoundMethod -- only a CLASS receiver gets
-	these read as values.  Defining them as methods therefore made
-	``meth.__module__'' answer <BoundMethod object>; __doc__ alone worked,
-	because object >> ___pyAttrLoad___: special-cases it.  The descriptor itself
-	carries its metadata the same way, which is why reading it off the
-	descriptor already worked.
-
-	CPython stamps __module__ and __doc__ in __init__ for the same class of
-	reason (they ``conflict with type descriptors'') and resolves the rest in
-	__getattr__.  Grail copies all of them: the wrapper is built fresh on every
-	attribute read, so a snapshot cannot go stale."
+	"Made on every read of the method, so it holds only what the call needs.  The
+	metadata is read from the wrapped callable when asked for, as CPython does
+	``to speed up creation'': copying it here was most of the cost of a call."
 
 	| inst |
 	inst := self ___new___.
 	inst @env0:dynamicInstVarAt: #unbound put: aDescriptor.
 	inst @env0:dynamicInstVarAt: #obj put: anObj.
 	inst @env0:dynamicInstVarAt: #cls put: aCls.
-	#( #'__name__' #'__qualname__' #'__module__' #'__doc__'
-	   #'__annotations__' #'__isabstractmethod__' #'__type_params__' )
-		@env0:do: [:each |
-			| v |
-			v := inst ___forwardAttr___: each.
-			v == nil ifFalse: [inst @env0:dynamicInstVarAt: each put: v]].
-	"__wrapped__ is stored, not served by a method, for the same reason: an
-	instance-side dunder method comes back BoundMethod-wrapped."
-	inst @env0:dynamicInstVarAt: #'__wrapped__'
-		put: inst ___wrappedCallable___.
 	^ inst
 
 ]
@@ -73,61 +50,73 @@ functools_singledispatchmethod_get >> ___boundInstance___ [
 
 { #category : 'Grail-Attribute Access' }
 functools_singledispatchmethod_get >> ___forwardAttr___: aSym [
-	"Metadata is FORWARDED to the descriptor, not copied.  The descriptor
-	already resolves each of these off whatever it wraps -- a plain def, a
-	@classmethod, a callable object -- so copying them here would be a second
-	place to keep correct.
+	"CPython's ``getattr(self._unbound.func, name)'', so a callable without the
+	attribute raises its own AttributeError.
 
-	Read off the WRAPPED CALLABLE through the attribute protocol -- CPython's
-	``getattr(self._unbound.func, name)'' -- rather than by sending the
-	descriptor's own __name__ / __qualname__ accessors.
+	Through the attribute protocol rather than by sending the descriptor's own
+	__name__ / __qualname__ accessors: those send __name__ DIRECTLY to what they
+	wrap, which is an uncatchable env-1 MessageNotUnderstood for a callable that
+	has none (test_method_repr wraps one)."
 
-	Those accessors send __name__ DIRECTLY to what they wrap, which is an
-	uncatchable env-1 MessageNotUnderstood for a callable that has none.
-	``singledispatchmethod(SomeCallable())'' is exactly that case and
-	test_method_repr covers it, expecting the label to degrade to __name__ and
-	then to ``?''.  ___pyAttrLoad___: raises a catchable AttributeError
-	instead, so a missing name answers nil here and the repr falls back.
+	^ (self ___unbound___ @env0:dynamicInstVarAt: #func) ___pyAttrLoad___: aSym
 
-	__annotations__ is the exception: the descriptor's own accessor is the one
-	that answers the right dict (it sends __annotations__ to the wrapped
-	callable, which resolves through the wrapper chain), where the attribute
-	protocol answers a dict missing the parameters -- a KeyError on the
-	subscript the test does.  Tried under a broad guard, since it too is a
-	direct send and the callable may have nothing to answer."
+]
 
-	| f viaDescriptor |
-	f := self ___unbound___ @env0:dynamicInstVarAt: #func.
-	f == nil ifTrue: [^ nil].
-	aSym == #'__annotations__' ifTrue: [
-		viaDescriptor := [self ___unbound___ __annotations__]
-			@env0:on: AbstractException
-			do: [:ex | ex @env0:return: nil].
-		viaDescriptor == nil ifFalse: [^ viaDescriptor]].
-	^ [f ___pyAttrLoad___: aSym]
-		@env0:on: AbstractException
-		do: [:ex | ex @env0:return: nil]
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> ___forwardAttr___: aSym otherwise: aValue [
+	"getattr(self._unbound.func, name, aValue)."
+
+	^ [self ___forwardAttr___: aSym]
+		@env0:on: AttributeError
+		do: [:ex | ex @env0:return: aValue]
 
 ]
 
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatchmethod_get >> ___pyCallValue___: positional kw: kwargs [
-	"Delegate the call to the descriptor, prepending the instance exactly
-	when the descriptor says it binds one.
+	"CPython's
 
-	A @classmethod or @staticmethod takes the SAME argument array through
-	either access path -- ``a.static_func(0)'' and ``A.static_func(0)'' both
-	reach the function as (0) -- so the prepend is conditional on
-	___wrapsClassSideMethod___ rather than merely on an instance being
-	present.  That is the property the old ___pyBindsSelf___ arrangement
-	provided, and several passing tests depend on it."
+	    self._dispatch(args[0].__class__).__get__(self._obj, self._cls)(*args, **kwargs)
 
-	| obj args |
+	The first argument the CALLER passed chooses, whichever way the method was
+	read: ``A.m(a, x)'' dispatches on a.  Then the chosen implementation binds
+	itself, so each kind gets what it would as a method of the class: a function
+	the instance, if there is one; a classmethod the class the method was read
+	through; a staticmethod nothing.  This used to decide both from the DEFAULT
+	implementation: ``A.m(a, x)'' chose by x, and a staticmethod registered on an
+	ordinary method was passed self.
+
+	A function is called with the instance in front, which is what binding it and
+	calling the result would do."
+
+	| unbound impl obj bound |
+	unbound := self ___unbound___.
+	positional @env0:size @env0:= 0 ifTrue: [
+		TypeError ___signal___: (unbound ___dispatchName___)
+			@env0:, ' requires at least 1 positional argument'].
+	impl := (unbound dispatcher) ___dispatchFor___: (positional @env0:at: 1).
+	(unbound ___isBoundToItsClass___: impl)
+		ifTrue: [^ impl ___pyCallValue___: positional kw: kwargs].
 	obj := self ___boundInstance___.
-	args := (obj == nil or: [self ___unbound___ ___wrapsClassSideMethod___])
-		ifTrue: [positional]
-		ifFalse: [(Array @env0:with: obj) @env0:, positional].
-	^ self ___unbound___ ___pyCallValue___: args kw: kwargs
+	(unbound ___isFunction___: impl) ifTrue: [
+		^ impl
+			___pyCallValue___: (obj == nil
+				ifTrue: [positional]
+				ifFalse: [(Array @env0:with: obj) @env0:, positional])
+			kw: kwargs].
+	bound := (impl ___pyAttrLoad___: #'__get__') ___pyCallValue___: {
+			obj == nil ifTrue: [None] ifFalse: [obj].
+			self ___readThroughClass___ }
+		kw: nil.
+	^ bound ___pyCallValue___: positional kw: kwargs
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> ___readThroughClass___ [
+	"The class __get__ was given, or None."
+
+	^ (self @env0:dynamicInstVarAt: #cls) @env0:ifNil: [None]
 
 ]
 
@@ -150,11 +139,7 @@ functools_singledispatchmethod_get >> ___wrappedCallable___ [
 	class-body decorator hands the descriptor a BoundMethod, whose spec is
 	bound-shaped and therefore missing the receiver.  Answer the interned
 	UnboundMethod for the same method instead, which reports the whole
-	parameter list.
-
-	Stored into a dynamic instVar by the constructor rather than served from
-	here: an instance-side dunder METHOD comes back BoundMethod-wrapped from the
-	attribute protocol -- the same trap __module__ and friends hit."
+	parameter list."
 
 	| fn cls |
 	fn := self ___unbound___ @env0:dynamicInstVarAt: #func.
@@ -164,6 +149,54 @@ functools_singledispatchmethod_get >> ___wrappedCallable___ [
 		(cls @env0:isKindOf: Behavior) ifTrue: [
 			^ UnboundMethod definingClass: cls selector: fn @env0:selector]].
 	^ fn
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __annotations__ [
+	"Asked of the descriptor, whose accessor resolves them through the wrapper
+	chain; the attribute protocol answers a dict missing the parameters.  It is a
+	direct send, so a callable with none falls back to the protocol's refusal."
+
+	^ [self ___unbound___ __annotations__]
+		@env0:on: AbstractException
+		do: [:ex | ex @env0:return: (self ___forwardAttr___: #'__annotations__')]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __doc__ [
+
+	^ self ___forwardAttr___: #'__doc__' otherwise: None
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __isabstractmethod__ [
+
+	^ self ___forwardAttr___: #'__isabstractmethod__'
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __module__ [
+	"The class's own when the callable has none, as CPython leaves it."
+
+	^ self ___forwardAttr___: #'__module__' otherwise: 'functools'
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __name__ [
+
+	^ self ___forwardAttr___: #'__name__'
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __qualname__ [
+
+	^ self ___forwardAttr___: #'__qualname__'
 
 ]
 
@@ -183,6 +216,20 @@ functools_singledispatchmethod_get >> __repr__ [
 		ifFalse: ['<bound single dispatch method ' @env0:, label
 			@env0:, ' of ' @env0:, (obj __repr__) @env0:asString @env0:, '>'])
 				@env0:asUnicodeString
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __type_params__ [
+
+	^ self ___forwardAttr___: #'__type_params__'
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __wrapped__ [
+
+	^ self ___wrappedCallable___
 
 ]
 

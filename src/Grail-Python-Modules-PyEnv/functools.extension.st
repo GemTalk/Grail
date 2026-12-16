@@ -228,14 +228,24 @@ functools >> ___cpythonClassRepr___: aClass [
 { #category : 'Grail-ABC MRO' }
 functools >> ___findImplFor___: aClass registry: reg [
 	"CPython's functools._find_impl: the most specific registered
-	implementation for aClass, chosen over the mro _compose_mro builds -- so
-	ABC registrations are ordered by specificity rather than by hash order.
+	implementation for aClass, or None when nothing matches.  ``reg'' may be the
+	read-only view a singledispatch function's ``registry'' is."
 
-	Answers nil when nothing matches.  CPython answers None there, but only
-	reaches it when its registry lacks an ``object'' entry; its registry
-	always has one, because singledispatch seeds the registry with the
-	default.  Grail keeps the default in its own slot, so nil is the normal
-	``fall through to the default'' answer and the caller supplies it.
+	| registry match |
+	registry := (reg isKindOf: mappingproxy) ifTrue: [reg ___mapping___] ifFalse: [reg].
+	match := self ___findMatchFor___: aClass registry: registry.
+	^ match == nil
+		ifTrue: [None]
+		ifFalse: [registry @env0:at: match otherwise: None]
+
+]
+
+{ #category : 'Grail-ABC MRO' }
+functools >> ___findMatchFor___: aClass registry: reg [
+	"The key of reg that _find_impl chooses for aClass, or nil -- chosen over the
+	mro _compose_mro builds, so ABC registrations are ordered by specificity.
+	The keys are considered in reg's own order, which for a Python dict is the
+	order of registration.
 
 	Raises RuntimeError for an ambiguous dispatch exactly where CPython does:
 	once a match is found, the NEXT registered class in the linearization
@@ -243,9 +253,10 @@ functools >> ___findImplFor___: aClass registry: reg [
 	(an explicit base wins outright), or the match is a subclass of it (more
 	specific, so it legitimately wins)."
 
-	| mro ownMro match |
-	mro := self ___composeMroOf___: aClass
-		types: (self ___sortByPyName___: reg @env0:keys).
+	| keys mro ownMro match |
+	keys := OrderedCollection @env0:new.
+	reg @env0:keysDo: [:each | keys @env0:add: each].
+	mro := self ___composeMroOf___: aClass types: keys.
 	ownMro := [aClass __mro__]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: #()].
@@ -263,8 +274,8 @@ functools >> ___findImplFor___: aClass registry: reg [
 								@env0:, (self ___cpythonClassRepr___: match)
 								@env0:, ' or '
 								@env0:, (self ___cpythonClassRepr___: t)].
-				^ reg @env0:at: match otherwise: nil]].
-	^ match == nil ifTrue: [nil] ifFalse: [reg @env0:at: match otherwise: nil]
+				^ match]].
+	^ match
 
 ]
 
@@ -1052,17 +1063,9 @@ functools >> singledispatch: aFunc [
 functools >> singledispatchmethod: aFunc [
 	"functools.singledispatchmethod(func) -- singledispatch for a METHOD.
 
-	Same generic-function machinery as singledispatch, dispatching on the
-	first argument AFTER the receiver rather than on the receiver itself.
-
-	Applies to a plain instance method.  ``@singledispatchmethod
-	@classmethod'' and ``@singledispatchmethod @staticmethod'' are not
-	supported: Grail consumes those inner decorators at PARSE time by
-	re-classing the def onto the metaclass, so no instance-side method
-	survives for this decorator to wrap.  Those stacks keep the behaviour
-	they had while this decorator did not exist at all -- the class-body
-	decorator handler drops the application and the undecorated method
-	stays in place."
+	Same generic-function machinery as singledispatch, behind a descriptor: the
+	first argument the caller passes chooses the implementation, which then binds
+	as a method of the class would (functools_singledispatchmethod_get)."
 
 	^ functools_singledispatchmethod ___on: aFunc
 

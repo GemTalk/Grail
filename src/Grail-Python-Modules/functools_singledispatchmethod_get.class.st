@@ -10,18 +10,33 @@ generic MethodBinding for a bound plain method -- so ``repr(A.m)' named
 a descriptor and ``type(a.m).__module__' was 'builtins' rather than
 'functools'.
 
-Metadata is FORWARDED to the descriptor rather than copied: the
-descriptor already resolves __name__ / __qualname__ / __module__ /
-__doc__ / __annotations__ off whatever it wraps, through the attribute
-protocol, and duplicating that here would be a second thing to keep
-correct.
+Metadata is read from the wrapped callable when it is asked for, not
+copied: one of these is made on every read of the method.
 
-Calling delegates to the descriptor too, prepending the instance exactly
-when the descriptor says it binds one.  That keeps ONE call shape serving
-plain methods, @classmethod and @staticmethod -- the property the old
-___pyBindsSelf___ arrangement provided and which several tests rely on."
+Calling one picks the implementation by the first argument passed and
+then binds THAT implementation through its own __get__, as CPython does,
+so a function, a classmethod and a staticmethod each receive what they
+would as a method of the class."
 Class {
 	#name : 'functools_singledispatchmethod_get',
 	#superclass : 'PythonInstance',
 	#category : 'Grail-Modules'
 }
+
+{ #category : 'Grail-Python Attribute Hook' }
+functools_singledispatchmethod_get class >> ___pythonValueAttrs___ [
+	"Read as values, not as methods: CPython's __getattr__ and its __wrapped__
+	property answer them from the wrapped callable."
+
+	^ IdentitySet new
+		add: #'__name__';
+		add: #'__doc__';
+		add: #'__qualname__';
+		add: #'__module__';
+		add: #'__annotations__';
+		add: #'__isabstractmethod__';
+		add: #'__type_params__';
+		add: #'__wrapped__';
+		yourself
+
+]
