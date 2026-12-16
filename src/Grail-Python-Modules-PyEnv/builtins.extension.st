@@ -10234,6 +10234,8 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	it does for a class body's assignments.  Sent directly, like the two PEP
 	487 halves below and for the reason given above."
 	newClass @env1:___grailInstallAttrMethodShadows___: ownAttrNames @env0:asArray.
+	"...and its first: a base's ``self.m = f'' over a method of this class."
+	newClass @env0:___grailNoteOverridingStores___.
 	"A TUPLE SUBCLASS given as the bases is what __bases__ answers, the very
 	object: CPython stores the argument (test_types'
 	test_tuple_subclass_as_bases).  Behavior >> __bases__ reads it back."

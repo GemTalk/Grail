@@ -1225,6 +1225,9 @@ Object class >> ___grailCompileIndexedPair___: aName position: pos forwardGetter
 	forwardSetter: likewise a Python __setattr__ in the chain must see every
 	store, so the setter half forwards to ``self __setattr__: 'x' _: v'' --
 	whose default tail writes the position by index, not through this pair.
+	And the setter of a name that a METHOD of this class or an ancestor has too
+	says so after its store, for ``self.x()'' to find the attribute
+	(___grailNoteOverridingStores___).
 	Guarded compiles, category ``Grail-Inferred Slots'', like the rest.
 
 	THE OWNER GUARD.  The position literal is right for THIS class's layout
@@ -1265,7 +1268,7 @@ Object class >> ___grailCompileIndexedPair___: aName position: pos forwardGetter
 			ifFalse: [getter @env0:, ': ___1' @env0:, lf @env0:,
 			guard @env0:, 'self ___pyAttrStore___: #''' @env0:, n @env0:, ''' put: ___1.  ^ self].' @env0:, lf @env0:,
 			'	' @env0:, p @env0:, ' @env0:> self @env0:_basicSize ifTrue: [self @env0:size: ' @env0:, p @env0:, '].' @env0:, lf @env0:,
-			'	self @env0:at: ' @env0:, p @env0:, ' put: ___1'])
+			'	self @env0:at: ' @env0:, p @env0:, ' put: ___1' @env0:, (self @env0:___grailOverrideNoteFor___: n)])
 		category: 'Grail-Inferred Slots'
 		scope: scope]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
@@ -6165,6 +6168,7 @@ Object class >> ___pyClassDefined___: attrNames [
 	itself; none of the in-tree ones has an entry that wants __set_name__."
 
 	self ___grailInstallOrigBases___.
+	self @env0:___grailNoteOverridingStores___.
 	self ___grailInstallAttrMethodShadows___: attrNames.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
 	^ self ___invokeSetNameHooks___: attrNames
@@ -12047,7 +12051,9 @@ Object >> ___grailInstallAttrFunctionForwarder___: aName value: aValue [
 	(family @env0:anySatisfy: [:sel |
 		(self @env0:whichClassIncludesSelector: sel environmentId: 1) @env0:notNil])
 			ifTrue: [^ self].
-	^ self ___grailCompileHookForwardersFor___: nm value: aValue
+	self ___grailCompileHookForwardersFor___: nm value: aValue.
+	"The store that put the function in the class found no method to override."
+	^ self @env0:___grailForgetSelfSendNameConsidered___: nm @env0:asSymbol
 
 ]
 
@@ -18916,6 +18922,7 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			resurface on a later del (docs/Schema_Evolution_Design.md, cut 1)."
 			(self @env0:dynamicInstVarAt: aName @env0:asSymbol) == nil ifFalse: [
 				self @env0:removeDynamicInstVar: aName @env0:asSymbol].
+			self @env0:___grailNoteInstanceOverride___: aName @env0:asSymbol value: aValue.
 			^ aValue
 		].
 		"The marker's VALUE, not merely its presence: a class declaring no
@@ -18946,23 +18953,7 @@ Object >> ___pyAttrStore___: aName put: aValue [
 				'__class__ assignment only supported for mutable types or ModuleType subclasses'].
 		^ self ___refuseAttrWithoutDict___: aName].
 	self ___pyStoreDynamic___: aName @env0:asSymbol put: aValue.
-	"AN INSTANCE ATTRIBUTE THAT SHADOWS A METHOD has to be visible to that
-	object's own ``self.<name>(...)'' calls, and a self-send is a plain
-	Smalltalk send that consults nothing.  Replace the compiled method it
-	resolves to -- on THIS object's class, which is also what keeps
-	``super().<name>()'' correct -- so the cost lands here, once, instead of on
-	every intra-object call in the corpus.  Callables only: the shape this
-	serves is monkey-patching, and it keeps every ordinary ``self.x = 1'' out of
-	the probe.
-
-	NOT a protocol dunder (#1481): len(o), -o and bool(o) send #__len__,
-	#__neg__ and #__bool__ too, and CPython looks those up on the TYPE, so an
-	instance's own ``o.__len__ = f'' must not reach them.  An explicit
-	``o.__len__()'' still finds it: that is an attribute load, not this send."
-	((object @env0:___grailIsPatchableCallable___: aValue)
-		and: [(self ___typeDunderBaseOf___: aName @env0:asSymbol) == nil]) ifTrue: [
-		[self @env0:class @env0:___grailInstallSelfSendDispatchers___: aName @env0:asSymbol]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	self @env0:___grailNoteInstanceOverride___: aName @env0:asSymbol value: aValue.
 	^ aValue
 
 ]

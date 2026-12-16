@@ -248,16 +248,22 @@ PyInstanceDict >> ___slotOrDynamicAt___: sym [
 { #category : 'Grail-Non-String Keys' }
 PyInstanceDict >> ___slotOrDynamicAt___: sym put: value [
 	"Store under a string key: the INFERRED slot when sym names one, else the
-	dynamic instVar -- so ``obj.__dict__['x'] = v'' and ``obj.x'' agree."
+	dynamic instVar -- so ``obj.__dict__['x'] = v'' and ``obj.x'' agree.
+
+	Over a METHOD it is an override, as ``obj.m = f'' is, and the object's own
+	``self.m()'' must find it too (object >>
+	___grailNoteInstanceOverride___:value:)."
 
 	| idx |
 	idx := source @env1:___pyInferredSlotIndexFor___: sym.
-	idx ~~ 0 ifTrue: [
-		source @env1:___pySlotAt___: idx put: value.
-		"One home per name: a promotion leftover is superseded."
-		(source dynamicInstVarAt: sym) == nil ifFalse: [source removeDynamicInstVar: sym].
-		^ value].
-	^ source dynamicInstVarAt: sym put: value
+	idx ~~ 0
+		ifTrue: [
+			source @env1:___pySlotAt___: idx put: value.
+			"One home per name: a promotion leftover is superseded."
+			(source dynamicInstVarAt: sym) == nil ifFalse: [source removeDynamicInstVar: sym]]
+		ifFalse: [source dynamicInstVarAt: sym put: value].
+	source ___grailNoteInstanceOverride___: sym value: value.
+	^ value
 
 ]
 
