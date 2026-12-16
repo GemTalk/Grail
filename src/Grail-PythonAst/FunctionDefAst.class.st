@@ -1943,8 +1943,14 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 			argsList add: (aBuilder obj: doc)].
 		specs add: { sel asSymbol. argsList asArray. 0 }
 	] value.
+	"A COPY per closure (P4.6b): ``asString'' answers the same object for every
+	closure when the load's module name is a String, which the literal frame then
+	shares, and a new one each when it is a Unicode string.  A rebuild by id
+	(always a String) and a load by a Smalltalk-literal name (Unicode7) then
+	generated methods differing by literal slots; one copy each makes them
+	identical, whatever the caller's name class."
 	CallAst moduleNameBeingCompiled ifNotNil: [:modName |
-		specs add: { #'___pyModuleNamed___:'. { aBuilder obj: modName asString }. 0 }].
+		specs add: { #'___pyModuleNamed___:'. { aBuilder obj: modName asString copy }. 0 }].
 	qual := self ___qualifiedNameFor___: name.
 	qual = name asString ifFalse: [
 		specs add: { #'___pyQualname___:'. { aBuilder obj: qual asString }. 0 }].
