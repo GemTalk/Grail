@@ -122,7 +122,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_netrc | OK | 24 | 0 | 0 | 1 |  |
 | test.test_pulldom | OK | 11 | 0 | 0 | 0 |  |
 | test.test_sax | OK | 191 | 0 | 0 | 0 |  |
-| test.test_ssl | OK | 203 | 0 | 0 | 22 |  |
+| test.test_ssl | OK | 203 | 0 | 0 | 23 |  |
 | test.test_urllib2_localnet | OK | 21 | 0 | 0 | 0 |  |
 | test.test_wave | OK | 113 | 0 | 0 | 0 |  |
 | test.test_xml_etree | OK | 233 | 0 | 0 | 7 |  |
@@ -183,7 +183,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_fileio | OK | 99 | 0 | 0 | 3 |  |
 | test.test_defaultdict | OK | 13 | 0 | 0 | 0 |  |
 | test.test_exceptions | OK | 107 | 0 | 0 | 37 |  |
-| test.test_descr | ERROR | 162 | 6 | 5 | 15 |  |
+| test.test_descr | ERROR | 162 | 3 | 5 | 15 |  |
 | test.test_cmd | OK | 7 | 0 | 0 | 3 |  |
 | test.test_sched | OK | 11 | 0 | 0 | 0 |  |
 | test.test_fileinput | OK | 57 | 0 | 0 | 1 |  |
@@ -217,7 +217,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_fstring | OK | 90 | 0 | 0 | 5 |  |
 | test.test_type_aliases | OK | 30 | 0 | 0 | 0 |  |
 | test.test_type_params | OK | 108 | 0 | 0 | 0 |  |
-| test.test_types | OK | 129 | 0 | 0 | 7 |  |
+| test.test_types | OK | 129 | 0 | 0 | 5 |  |
 | test.test_cmath | OK | 33 | 0 | 0 | 1 |  |
 | test.test_graphlib | OK | 17 | 0 | 0 | 1 |  |
 | test.test_genericalias | OK | 36 | 0 | 0 | 0 |  |
@@ -242,12 +242,12 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_charmapcodec | OK | 4 | 0 | 0 | 0 |  |
 | test.test_stat | OK | 22 | 0 | 0 | 15 |  |
 | test.test_codeccallbacks | OK | 43 | 0 | 0 | 0 |  |
-| test.test_syntax | FAIL | 45 | 8 | 0 | 7 |  |
+| test.test_syntax | OK | 45 | 0 | 0 | 7 |  |
 | test.test_source_encoding | ERROR | 91 | 6 | 1 | 41 |  |
 | test.test_type_comments | ERROR | 18 | 14 | 1 | 1 |  |
 | test.test_eof | FAIL | 6 | 1 | 0 | 2 |  |
-| test.test_strtod | FAIL | 9 | 6 | 0 | 1 |  |
-| test.test_module | ERROR | 39 | 11 | 1 | 1 |  |
+| test.test_strtod | OK | 9 | 0 | 0 | 1 |  |
+| test.test_module | ERROR | 39 | 9 | 1 | 1 |  |
 | test.test_genexps | FAIL | 1 | 1 | 0 | 0 |  |
 | test.test_metaclass | FAIL | 1 | 1 | 0 | 0 |  |
 | test.test_pep646_syntax | FAIL | 1 | 1 | 0 | 0 |  |
