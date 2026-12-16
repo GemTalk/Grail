@@ -13,15 +13,18 @@ functools_singledispatchmethod class >> ___on: aFunc [
 ]
 
 { #category : 'Grail-Reflection' }
-functools_singledispatchmethod class >> __module__ [
-	"``type(meth).__module__'' -- the module the DESCRIPTOR CLASS lives in, which
-	is functools, not the module that defined the decorated method.  Same
-	class-side pattern functools_partial uses.
+functools_singledispatchmethod class >> __doc__ [
+	^ 'Single-dispatch generic method descriptor.
 
-	Needed because the instance-side __module__ below delegates to the wrapped
-	function: reading __module__ on the CLASS found that instance method and
-	wrapped it as an UnboundMethod, so ``type(meth).__module__'' answered a
-	callable instead of 'functools'."
+Supports wrapping existing descriptors.
+'
+
+]
+
+{ #category : 'Grail-Reflection' }
+functools_singledispatchmethod class >> __module__ [
+	"``type(meth).__module__'', which is functools and not the module that defined
+	the decorated method.  Same class-side pattern functools_partial uses."
 
 	^ 'functools'
 
@@ -58,6 +61,38 @@ functools_singledispatchmethod >> ___dispatchName___ [
 	^ [((self @env0:dynamicInstVarAt: #func) ___pyAttrLoad___: #'__name__') @env0:asString]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: 'singledispatchmethod method']
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod >> ___functionQualname___ [
+	"The decorated method's ``Cls.meth'', for the reprs.  An UnboundMethod already
+	qualifies itself; a class-side BoundMethod answers the bare selector, so
+	qualify it here from the receiver it is bound to -- which for these IS the
+	defining class.
+
+	That receiver's __qualname__, not its Smalltalk ``name'': a class defined in
+	a function is ``TestSingleDispatch.test_method_repr.<locals>.A'', and
+	test_method_repr builds its expected repr out of ``A.__qualname__'' -- so a
+	label built from the bare name only agreed while Grail could not see lexical
+	nesting on either side of the comparison."
+
+	| fn cls owner |
+	fn := self @env0:dynamicInstVarAt: #func.
+	"A @classmethod / @staticmethod DESCRIPTOR -- what the class body now hands
+	an outer decorator -- forwards __qualname__ to the function it wraps,
+	which is already qualified."
+	((fn @env0:isKindOf: BoundMethod)
+		and: [fn @env0:receiver @env0:isKindOf: Behavior])
+		ifFalse: [^ fn @env1:___pyAttrLoad___: #'__qualname__'].
+	self ___wrapsClassSideMethod___ ifTrue: [
+		cls := fn @env0:receiver.
+		owner := [(cls __qualname__) @env0:asString]
+			@env0:on: AbstractException
+			do: [:ex | ex @env0:return: cls @env0:name @env0:asString].
+		^ (owner @env0:, '.' @env0:, fn @env0:selector @env0:asString)
+			@env0:asUnicodeString].
+	^ fn __qualname__
 
 ]
 
@@ -178,10 +213,10 @@ functools_singledispatchmethod >> ___reprLabel___ [
 
 	| func label |
 	func := self @env0:dynamicInstVarAt: #func.
-	"``self __qualname__'', not the wrapped callable's: it qualifies a
+	"Not the wrapped callable's own __qualname__: this qualifies a
 	class-side BoundMethod as ``Cls.meth'' from the receiver it is bound to,
 	which is what the @classmethod / @staticmethod cases depend on."
-	label := [self __qualname__ @env0:asString]
+	label := [self ___functionQualname___ @env0:asString]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil].
 	label @env0:isNil ifTrue: [
@@ -217,13 +252,17 @@ functools_singledispatchmethod >> ___wrapsClassSideMethod___ [
 
 { #category : 'Grail-Attribute Access' }
 functools_singledispatchmethod >> __annotations__ [
-	^ (self @env0:dynamicInstVarAt: #func) __annotations__
+	"See __name__."
+
+	^ AttributeError @env0:___signalMissing___: '__annotations__' on: self
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 functools_singledispatchmethod >> __doc__ [
-	^ (self @env0:dynamicInstVarAt: #func) __doc__
+	"See __name__."
+
+	^ self @env0:class __doc__
 
 ]
 
@@ -262,44 +301,31 @@ functools_singledispatchmethod >> __isabstractmethod__ [
 
 { #category : 'Grail-Attribute Access' }
 functools_singledispatchmethod >> __module__ [
-	^ (self @env0:dynamicInstVarAt: #func) __module__
+	"See __name__."
+
+	^ 'functools'
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 functools_singledispatchmethod >> __name__ [
-	^ (self @env0:dynamicInstVarAt: #func) __name__
+	"The descriptor is an object of its own, with no name: CPython's copies nothing
+	from the method it decorates, so ``A.__dict__['m'].__doc__'' is this class's
+	docstring.  It is what a READ answers, functools_singledispatchmethod_get,
+	that reports the method's name, doc, module and annotations.
+
+	Refused by a method because an incremental install cannot remove one
+	(rowan/needs-newer-rowan.txt)."
+
+	^ AttributeError @env0:___signalMissing___: '__name__' on: self
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 functools_singledispatchmethod >> __qualname__ [
-	"``Cls.meth''.  An UnboundMethod already qualifies itself; a class-side
-	BoundMethod answers the bare selector, so qualify it here from the receiver
-	it is bound to -- which for these IS the defining class.
+	"See __name__."
 
-	That receiver's __qualname__, not its Smalltalk ``name'': a class defined in
-	a function is ``TestSingleDispatch.test_method_repr.<locals>.A'', and
-	test_method_repr builds its expected repr out of ``A.__qualname__'' -- so a
-	label built from the bare name only agreed while Grail could not see lexical
-	nesting on either side of the comparison."
-
-	| fn cls owner |
-	fn := self @env0:dynamicInstVarAt: #func.
-	"A @classmethod / @staticmethod DESCRIPTOR -- what the class body now hands
-	an outer decorator -- forwards __qualname__ to the function it wraps,
-	which is already qualified."
-	((fn @env0:isKindOf: BoundMethod)
-		and: [fn @env0:receiver @env0:isKindOf: Behavior])
-		ifFalse: [^ fn @env1:___pyAttrLoad___: #'__qualname__'].
-	self ___wrapsClassSideMethod___ ifTrue: [
-		cls := fn @env0:receiver.
-		owner := [(cls __qualname__) @env0:asString]
-			@env0:on: AbstractException
-			do: [:ex | ex @env0:return: cls @env0:name @env0:asString].
-		^ (owner @env0:, '.' @env0:, fn @env0:selector @env0:asString)
-			@env0:asUnicodeString].
-	^ fn __qualname__
+	^ AttributeError @env0:___signalMissing___: '__qualname__' on: self
 
 ]
 

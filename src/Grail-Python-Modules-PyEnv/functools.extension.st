@@ -954,6 +954,9 @@ functools >> initialize [
 	method of that name SHADOWS the entry -- and a method cannot be
 	subclassed or instantiated through Grail's __new__ protocol."
 	self @env0:at: #partialmethod put: functools_partialmethod.
+	"What reading a singledispatchmethod answers.  inspect.isroutine names it, as
+	CPython's does."
+	self @env0:at: #'_singledispatchmethod_get' put: functools_singledispatchmethod_get.
 	self @env0:at: #'_CacheInfo' put: functools_CacheInfo.
 	"Placeholder: the singleton sentinel for reserved positional slots
 	in partial (Python 3.14).  Its type is functools_Placeholder;

@@ -154,13 +154,22 @@ functools_singledispatchmethod_get >> ___wrappedCallable___ [
 
 { #category : 'Grail-Attribute Access' }
 functools_singledispatchmethod_get >> __annotations__ [
-	"Asked of the descriptor, whose accessor resolves them through the wrapper
-	chain; the attribute protocol answers a dict missing the parameters.  It is a
-	direct send, so a callable with none falls back to the protocol's refusal."
+	"Sent, because the method resolves them through the wrapper chain; the
+	attribute protocol answers a dict missing the parameters.  A callable with no
+	such method falls back to the protocol's refusal."
 
-	^ [self ___unbound___ __annotations__]
+	^ [(self ___unbound___ @env0:dynamicInstVarAt: #func) __annotations__]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: (self ___forwardAttr___: #'__annotations__')]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+functools_singledispatchmethod_get >> __call_signature__ [
+	"What inspect.signature reports when it does not follow __wrapped__: CPython
+	reads it from ``def __call__(self, /, *args, **kwargs)''."
+
+	^ '(*args, **kwargs)'
 
 ]
 
