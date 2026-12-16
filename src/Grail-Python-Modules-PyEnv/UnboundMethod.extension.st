@@ -910,6 +910,15 @@ UnboundMethod >> ___grailVarargsSelector___ [
 ]
 
 { #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___isBuiltinDictMethod___ [
+	"Is this a method of dict itself -- not one a subclass of dict defines, nor
+	one dict inherits from object?"
+
+	^ definingClass == dict or: [definingClass == KeyValueDictionary]
+
+]
+
+{ #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___isBuiltinStrMethod___ [
 	"Is this a method of str itself -- a built-in str class's, not one a
 	Python subclass of str defines?"

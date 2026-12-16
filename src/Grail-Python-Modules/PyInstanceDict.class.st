@@ -308,8 +308,14 @@ PyInstanceDict >> ___stringKeyEqualTo___: key [
 	any path the corpus exercises.  Equality is asked through the PYTHON protocol
 	and guarded: a key whose __eq__ raises is treated as equal to nothing, since a
 	namespace lookup must not propagate an exception from a comparison it made on
-	the caller's behalf."
+	the caller's behalf.
 
+	Every lookup, store and removal under a non-string key asks this first, so an
+	UNHASHABLE one is refused here, as CPython's hash() refuses it before it
+	compares anything: ``[] in obj.__dict__'' answered False, and
+	``obj.__dict__[[]] = 1'' stored the list as a key."
+
+	key @env1:___requireHashableAsDictKey___.
 	self ___stringKeysDo___: [:sym |
 		([(key @env1:___cmpEq___: sym asString) == true]
 			on: AbstractException do: [:ex | ex return: false])

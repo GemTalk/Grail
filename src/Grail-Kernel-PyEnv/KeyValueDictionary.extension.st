@@ -827,10 +827,12 @@ KeyValueDictionary >> __or__: other [
 	"PEP 584 ``self | other'' — a new dict with other's entries merged over
 	self's (other wins on key conflicts).  Only mappings merge; a non-mapping
 	yields NotImplemented (so the ``|'' operator raises TypeError, but a direct
-	``d.__or__(x)'' answers NotImplemented, per test_dict.test_merge_operator)."
+	``d.__or__(x)'' answers NotImplemented, per test_dict.test_merge_operator).
+	An instance's __dict__ is a dict too, though its view is no
+	AbstractDictionary."
 
 	| result |
-	(other isKindOf: AbstractDictionary) ifFalse: [
+	((other isKindOf: AbstractDictionary) or: [other isKindOf: PyInstanceDict]) ifFalse: [
 		^ Python @env0:at: #'NotImplemented' otherwise: nil].
 	result := dict ___new___.
 	result update: self.
@@ -907,7 +909,7 @@ KeyValueDictionary >> __ror__: other [
 	"PEP 584 reflected merge ``other | self'' — self wins on conflicts."
 
 	| result |
-	(other isKindOf: AbstractDictionary) ifFalse: [
+	((other isKindOf: AbstractDictionary) or: [other isKindOf: PyInstanceDict]) ifFalse: [
 		^ Python @env0:at: #'NotImplemented' otherwise: nil].
 	result := dict ___new___.
 	result update: other.
