@@ -85,7 +85,7 @@ Behavior >> ___compileMethod: aSource category: aCategory scope: aScopeOrNil [
 	would fail to compile here.  The user-profile symbol list is the
 	same value importlib's helper would return."
 
-	| dicts |
+	| dicts meth importlibClass |
 	"The census's runtime rows (importlib ___irCensusText:kind:), keyed by
 	method category: every class build compiles its text methods here.  The
 	flag is read straight from SessionTemps so a census that is off costs one
@@ -105,7 +105,7 @@ Behavior >> ___compileMethod: aSource category: aCategory scope: aScopeOrNil [
 			(System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib)
 				@env0:___irCensusText: aSource kind: kind].
 	dicts := self ___grailRuntimeCompileDictionaries___: aScopeOrNil.
-	[[self @env0:compileMethod: aSource
+	[[meth := self @env0:compileMethod: aSource
 		dictionaries: dicts
 		category: aCategory
 		environmentId: 1.
@@ -142,6 +142,14 @@ Behavior >> ___compileMethod: aSource category: aCategory scope: aScopeOrNil [
 							@env0:, (pattern @env0:copyFrom: 1 to: (pattern @env0:size @env0:min: 80)) @env0:asString
 							@env0:, ']: '
 							@env0:, (ex @env0:messageText @env0:ifNil: ['(no details)']))]].
+	"The frame-size guard, for a method compiled from text at class-build time
+	(P4.6d, importlib ___checkFrameLimitOf___:kind:label:); an IR-built one is
+	checked where it is generated.  meth is the method only when the source
+	compiled: a codegen-gap stub is small and is not checked."
+	(meth @env0:isKindOf: GsNMethod) @env0:ifTrue: [
+		importlibClass := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
+		importlibClass @env0:___checkFrameLimitOf___: meth kind: 'def'
+			label: [importlibClass @env0:___frameLimitLabelForClass___: self method: meth]].
 	^ self
 
 ]
