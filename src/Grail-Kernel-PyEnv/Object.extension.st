@@ -7018,7 +7018,7 @@ Object class >> value: positional value: kwargs [
 		instance ___pyBuiltinSubclassInit___: positional kw: kwargs new: false.
 		dynInit := self ___dynamicClassAttr___: #'__init__'.
 		dynInit == nil ifFalse: [
-			(dynInit ___pyCallValue___: ({ instance } @env0:, positional) kw: kwargs)
+			((instance ___typeAttrBound___: dynInit) ___pyCallValue___: positional kw: kwargs)
 				@env0:___checkInitResult___.
 			^ instance].
 		([instance @env0:perform: #'___init__:kw:' env: 1
