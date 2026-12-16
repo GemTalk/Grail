@@ -1324,6 +1324,24 @@ PythonParser >> ___endOfNextExpression___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___endParameterBefore___: endOp [
+	"One entry of a parameter list has been read: a parameter, ``*'' or ``/''.
+	A comma follows it, or endOp, which ends the list.  The comma used to be
+	taken when it was there and not missed when it was not, so ``lambda x y: 1''
+	and ``def f(*a b): pass'' compiled.
+
+	After a default or an annotation the error can be CPython's hint about the
+	comma instead (___signalMissingCommaBefore___:)."
+
+	| next |
+	(self matchOp: ',') ifTrue: [^ self].
+	next := self peek.
+	(next notNil and: [next isOp: endOp]) ifTrue: [^ self].
+	^ self ___invalidSyntaxAt___: next
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___evalInput___: aBoolean [
 	"Parse by CPython's eval rule rather than as a module (PythonParser class
 	>> parseEvalInput:)."
@@ -6822,7 +6840,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					and CPython names it, at the star."
 					(self atOp: '*') ifTrue: [
 						^ self ___syntaxError___: 'expected comma between / and *' at: self peek].
-					self matchOp: ','.
+					self ___endParameterBefore___: endOp.
 				] ifFalse: [
 				"Check for * (keyword-only separator or *args)"
 				(tok isOp: '*') ifTrue: [
@@ -6841,7 +6859,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					].
 					(vararg isNil and: [allowAnnotations and: [self atOp: ',']]) ifTrue: [
 						self ___signalBareStarTypeCommentAfter___: self peek].
-					self matchOp: ','.
+					self ___endParameterBefore___: endOp.
 				] ifFalse: [
 				"Check for **kwargs"
 				(tok isOp: '**') ifTrue: [
@@ -6850,7 +6868,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					(self atOp: '=') ifTrue: [
 						^ self ___syntaxError___: 'var-keyword argument cannot have default value'
 							at: self peek].
-					self matchOp: ','.
+					self ___endParameterBefore___: endOp.
 				] ifFalse: [
 					"Regular parameter"
 					| param default paramTok |
@@ -6879,13 +6897,16 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 						default isNil
 							ifTrue: [
 								sawDefault ifTrue: [
+									"Only of a parameter that is complete: in
+									``x=1, y z'' the error is the missing comma."
+									self ___endParameterBefore___: endOp.
 									^ self ___syntaxError___: 'parameter without a default follows parameter with a default'
 										at: paramTok]]
 							ifFalse: [sawDefault := true].
 						args add: param.
 						default ifNotNil: [defaults add: default].
 					].
-					self matchOp: ','.
+					self ___endParameterBefore___: endOp.
 				]]].
 				true
 			]
