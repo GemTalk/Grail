@@ -211,7 +211,7 @@ PyInstanceDict >> __setitem__: key _: value [
 	message.  See ___overflowSlot___."
 
 	self @env0:___rawAt___: key put: value.
-	^ value
+	^ None
 
 ]
 
