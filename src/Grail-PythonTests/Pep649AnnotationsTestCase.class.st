@@ -123,9 +123,7 @@ Pep649AnnotationsTestCase >> testModuleLevelAndMethodAnnotationsAreValues [
 { #category : 'Grail-Tests - formats' }
 Pep649AnnotationsTestCase >> testStringFormatIsStillAvailable [
 	"Format.STRING evaluates nothing, so it renders an annotation no other
-	format could.  functools.singledispatch.register reads THIS rather than
-	__annotations__: it has to tell ``list[int]'' from ``list'', and the
-	value cannot -- Grail's __class_getitem__ is an identity stub."
+	format could."
 
 	self assert: testModule @env1:string_format_is_still_available asArray
 		equals: #( 'int' 'nowhere_at_all' ).

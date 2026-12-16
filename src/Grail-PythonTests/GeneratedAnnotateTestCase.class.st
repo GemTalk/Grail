@@ -2,8 +2,8 @@
 and a module is CPython 3.14's: named ``__annotate__'' and qualified by its
 owner, signature ``(format, /)'', and refusing FORWARDREF and STRING with
 NotImplementedError (PyAnnotate class >> ___annotateFormat___:kw:name:).
-annotationlib and functools.singledispatch still get those two formats, from
-the stand-ins PyAnnotate class >> ___nativeFormatFor___:format: hands out.
+annotationlib still gets those two formats, from the stand-ins PyAnnotate
+class >> ___nativeFormatFor___:format: hands out.
 
 tests/python/generated_annotate.py holds the checks with CPython's answers.
 It is loaded under each codegen arm, because a nested def's annotate block
