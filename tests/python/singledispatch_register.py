@@ -1,9 +1,8 @@
 """functools.singledispatch: wrapper metadata and annotation-form register().
 
-Grail keeps annotations as PEP 563 SOURCE STRINGS, which is what makes most of
-this both possible and delicate: the register() decorator has to resolve a
-string to a class, decide when it cannot, and distinguish "never a class" from
-"not resolvable here" from "valid but unsupported".
+register() evaluates the first annotation and has to distinguish a class, or a
+union of classes, from "never a class" and "not resolvable here".  See
+singledispatch_register_values.py for the program's own classes and for unions.
 """
 
 import functools
@@ -74,12 +73,7 @@ def unresolved_forward_reference_raises():
 
 
 def subscripted_annotation_raises():
-    """A subscripted generic is never a class, so register() must reject it.
-
-    Detectable ONLY because annotations are source strings: the runtime value
-    would not help, since Grail's __class_getitem__ is an identity stub and
-    ``list[int] is list``.
-    """
+    """A subscripted generic is never a class, so register() must reject it."""
     @functools.singledispatch
     def f(arg):
         return "default"
@@ -94,9 +88,6 @@ def subscripted_annotation_raises():
             if "Invalid annotation for 'arg'" not in str(e):
                 results.append('wrong message for %s: %s' % (label, e))
 
-    # Written out rather than exec'd: annotations are never evaluated, so even
-    # ``list[int] | str`` is safe here (Grail records the source text), and an
-    # exec'd def does not land in the namespace dict anyway.
     def a(arg: list[int]):
         return 'generic'
 

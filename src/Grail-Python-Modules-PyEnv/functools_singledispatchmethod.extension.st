@@ -358,8 +358,14 @@ functools_singledispatchmethod >> __set_name__: owner _: aName [
 
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatchmethod >> _register: positional kw: kwargs [
+	"``register(cls, method=None)'' -- the second parameter is ``func'' on the
+	function singledispatch makes, so the keyword is bound here."
 
-	^ (self @env0:dynamicInstVarAt: #dispatcher) _register: positional kw: kwargs
+	| arguments |
+	arguments := TypeError @env0:___argumentsOf___: positional keywords: kwargs
+		named: #('cls' 'method') positionalOnly: 0 required: 1 for: 'register'.
+	^ self register: (arguments @env0:at: 1)
+		_: ((arguments @env0:at: 2) @env0:ifNil: [None])
 
 ]
 
