@@ -87,6 +87,14 @@ TypeAliasAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+TypeAliasAst >> ___noteNamesIn___: aScope [
+	"The value is a scope of its own, evaluated when it is asked for."
+
+	aScope visit: name
+
+]
+
 { #category : 'Grail-other' }
 TypeAliasAst >> assign [
 	^assign

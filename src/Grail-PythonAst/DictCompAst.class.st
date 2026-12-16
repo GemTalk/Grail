@@ -115,6 +115,13 @@ DictCompAst >> ___irRefusalDetail___: localSet [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+DictCompAst >> ___noteNamesIn___: aScope [
+
+	aScope visitComprehension: self
+
+]
+
 { #category : 'code generation' }
 DictCompAst >> generators [
 	^generators

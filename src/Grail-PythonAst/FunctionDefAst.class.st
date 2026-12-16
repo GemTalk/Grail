@@ -5678,6 +5678,21 @@ FunctionDefAst >> ___node: aValue readsName: aString [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+FunctionDefAst >> ___noteNamesIn___: aScope [
+
+	| inner |
+	aScope bind: name.
+	aScope visit: args.
+	"The parser keeps a decorator that is only a name as a Symbol."
+	decorator_list do: [:each |
+		(each isKindOf: Symbol) ifTrue: [aScope use: each] ifFalse: [aScope visit: each]].
+	inner := aScope functionScope.
+	args ___noteParametersIn___: inner.
+	inner visit: body
+
+]
+
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___parserReclassedThisDef___ [
 	"Did PythonParser convert this node into one of its class-body subclasses?

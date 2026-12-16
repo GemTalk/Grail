@@ -2107,7 +2107,7 @@ builtins >> ___astTreeFor___: aSource mode: aMode optimized: wantOptimized level
 	self ___import__: { 'ast' } kw: nil.
 	module := [
 		SessionTemps @env0:current @env0:at: #'GrailParsingForAst' put: true.
-		ModuleAst @env0:parseSource: aSource]
+		ModuleAst @env0:parseSourceForAst: aSource evalInput: false]
 			@env0:ensure: [SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]].
 	"PARENTS BEFORE THE EXPORT: a node reaches its source text through them
 	(AbstractLocationNode >> sourceString), and its columns come from that text.
@@ -7089,9 +7089,14 @@ builtins >> _compile: positional kw: kwargs [
 				allowAwait := (args @env0:size @env0:>= 4)
 					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r2000) @env0:~= 0]].
-				mode @env0:= 'eval'
-					ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
-					ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]
+				((args @env0:size @env0:>= 4)
+					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
+						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]])
+					ifTrue: ["A tree is wanted, not code, so only the parse can fail."
+						ModuleAst @env0:parseSourceForAst: source evalInput: mode @env0:= 'eval']
+					ifFalse: [mode @env0:= 'eval'
+						ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
+						ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]]
 					@env0:ensure: [
 						SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
 						SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil]]]

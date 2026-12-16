@@ -3692,6 +3692,17 @@ AbstractNode >> ___nodeInstVar___: aNode named: aSymbol [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+AbstractNode >> ___noteNamesIn___: aScope [
+	"Note what this node does to each name in aScope, a DeclarationCheck, and
+	what the nodes inside it do, in the order CPython's symbol table visits
+	them.  A node that neither names anything nor opens a scope only passes it
+	on."
+
+	aScope visitFieldsOf: self
+
+]
+
 { #category : 'Grail-codegen helpers' }
 AbstractNode >> ___printClassCellStoreOf___: aNameSymbol from: rhsSource on: aStream [
 	"``((self @env1:___classCellSetter___: #'___cellSetter_x___') value: (v))''
