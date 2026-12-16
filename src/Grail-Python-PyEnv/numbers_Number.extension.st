@@ -198,35 +198,28 @@ numbers_Number class >> __subclasscheck__: aClass [
 
 { #category : 'Grail-ABC' }
 numbers_Number class >> isClassRegistered: aClass [
-	"Check if aClass or any of its superclasses is registered with this ABC or any ABC subclass of this ABC."
+	"Did this ABC, or one below it, register aClass or a class it inherits from?"
 
-	| currentClass abcSubclasses |
-
-	"Check if any superclass of aClass is registered directly with us.  A C
-	extension's type has none here: __subclasscheck__: walks its __mro__."
-	currentClass := aClass.
-	[currentClass notNil] whileTrue: [
-		(self registeredTypes @env0:includes: currentClass) ifTrue: [^ true].
-		currentClass := (currentClass @env0:isBehavior)
-			ifTrue: [currentClass @env0:superclass] ifFalse: [nil].
-	].
-
-	"Check if aClass is registered with any of our ABC subclasses"
-	abcSubclasses := self @env0:subclasses.
-	abcSubclasses @env0:do: [:subABC |
-		(subABC isClassRegistered: aClass) ifTrue: [^ true].
-	].
-
-	^ false
+	^ self @env0:___hasRegistered___: aClass
 
 ]
 
 { #category : 'Grail-ABC' }
 numbers_Number class >> register: aClass [
-	"Register a class as a virtual subclass of this ABC.
-	After registration, isinstance(instance, ABC) returns True."
+	"Register aClass as a virtual subclass of this ABC, so that isinstance() and
+	issubclass() count it as one.  The steps of CPython's ABCMeta.register; it
+	answers the class, which is what lets it be used as a decorator."
 
-	self registeredTypes @env0:add: aClass
+	| bi |
+	bi := builtins instance.
+	(bi isinstance: aClass _: type) == true ifFalse: [
+		TypeError ___signal___: 'Can only register classes'].
+	(bi issubclass: aClass _: self) == true ifTrue: [^ aClass].
+	(bi issubclass: self _: aClass) == true ifTrue: [
+		RuntimeError ___signal___: 'Refusing to create an inheritance cycle'].
+	self registeredTypes @env0:add: aClass.
+	self @env0:___noteRegistered___: aClass.
+	^ aClass
 
 ]
 
