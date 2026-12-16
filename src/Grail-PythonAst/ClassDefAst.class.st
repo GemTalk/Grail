@@ -1362,6 +1362,28 @@ ClassDefAst >> ___compileClassSide___: aSource on: classVarName emitter: e [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___compiledDefsOfKind___: aDefClass [
+	"This body's defs of one kind -- instance, class or static -- that compile
+	as methods, in source order: not @typing.overload's stubs, and not a def a
+	later one of the name replaces before anything has read it
+	(___isReplacedUnread___:)."
+
+	| seen repeated |
+	seen := IdentitySet new.
+	repeated := IdentitySet new.
+	body body do: [:stmt |
+		(stmt isKindOf: FunctionDefAst) ifTrue: [ | nm |
+			nm := stmt name asSymbol.
+			(seen includes: nm) ifTrue: [repeated add: nm] ifFalse: [seen add: nm]]].
+	^ body body select: [:stmt |
+		(stmt isKindOf: aDefClass)
+			and: [stmt isOverloadStub not
+			and: [((repeated includes: stmt name asSymbol)
+				and: [self ___isReplacedUnread___: stmt]) not]]]
+
+]
+
 { #category : 'Grail-code generation' }
 ClassDefAst >> ___declaresPropertyGetter___: aName before: aDef [
 	"Is there a top-level ``@property def <aName>'' in this body before aDef?"
@@ -2733,6 +2755,19 @@ ClassDefAst >> ___executionRecordExpression___ [
 	either."
 
 	^ '___executedAnnotations___'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___hasOnlyConstantDefaults___: aDef [
+	"Are aDef's parameter defaults all literals, so that leaving the def out
+	skips no evaluation the program could notice?"
+
+	| args |
+	args := aDef args.
+	args isNil ifTrue: [^ true].
+	^ ((args defaults ifNil: [#()]) , (args kw_defaults ifNil: [#()]))
+		allSatisfy: [:each | each isNil or: [each isKindOf: ConstantAst]]
 
 ]
 
@@ -5067,6 +5102,60 @@ ClassDefAst >> ___isRedirectedAccessor___: aDef [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isReplacedUnread___: aDef [
+	"Does a LATER def of this class body take aDef's name before anything in the
+	body reads it?  Then no part of the program can reach aDef, and it is not
+	compiled.
+
+	CPython's class dict has one entry for a name and the last def wins.  Grail
+	spells the argument count in a method's selector, and compiles a
+	@staticmethod or @classmethod onto the metaclass, so both defs stood side
+	by side whenever they differed in either:
+
+	    class C:
+	        def m(self): ...
+	        def m(self, a): ...      # C().m(1) raised TypeError
+
+	and a @staticmethod followed by an ordinary def of the name was still the
+	one that ``C().m()'' ran.
+
+	Only what cannot be told apart from running it: aDef has no decorator but
+	@staticmethod or @classmethod, and no default that is computed; what stands
+	between is another def, an assignment, an import, a bare expression or
+	``pass''; and nothing there, and no decorator or default of the def that
+	replaces it, mentions the name -- ``@m.setter'', ``old = m'' -- or asks for
+	the body's namespace."
+
+	| stmts nm |
+	(aDef decorator_list isNil
+		or: [aDef decorator_list allSatisfy: [:deco |
+			deco == #'staticmethod' or: [deco == #'classmethod']]]) ifFalse: [^ false].
+	(self ___hasOnlyConstantDefaults___: aDef) ifFalse: [^ false].
+	stmts := body body.
+	nm := aDef name asSymbol.
+	(stmts indexOfIdentical: aDef) + 1 to: stmts size do: [:i | | st |
+		st := stmts at: i.
+		(st isKindOf: FunctionDefAst)
+			ifTrue: [
+				((st decorator_list ifNil: [#()]) anySatisfy: [:deco |
+					deco == nm or: [self ___readsBodyName___: nm in: deco]])
+						ifTrue: [^ false].
+				(self ___readsBodyName___: nm in: st args) ifTrue: [^ false].
+				(st name asSymbol == nm and: [st isOverloadStub not]) ifTrue: [^ true]]
+			ifFalse: [
+				((st isKindOf: AssignAst)
+					or: [(st isKindOf: AnnAssignAst)
+					or: [(st isKindOf: ExprAst)
+					or: [(st isKindOf: ImportAst)
+					or: [(st isKindOf: ImportFromAst)
+					or: [st isKindOf: PassAst]]]]]) ifFalse: [^ false].
+				((st ___boundTargetNames___ includes: nm)
+					or: [self ___readsBodyName___: nm in: st]) ifTrue: [^ false]]].
+	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isSlotIdentifier___: aString [
 	"Is aString a Python identifier, and so a name slotNames may turn into an
 	instVar?  The tokenizer's XID_Start / XID_Continue tests, as the runtime's
@@ -5401,6 +5490,28 @@ ClassDefAst >> ___propertySetterStubSourceFor___: aDef [
 		((aDef compilesAsVarargs not and: [aDef instanceMethodParameterNames size = 1])
 			ifTrue: ['	^ self ' , (self ___redirectedAccessorNameFor___: aDef) , ': ___1']
 			ifFalse: ['	^ self _' , (self ___redirectedAccessorNameFor___: aDef) , ': { ___1 } kw: nil'])
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___readsBodyName___: aSymbol in: aValue [
+	"Does aValue, part of a class-body statement, mention the bare name aSymbol,
+	or a function that could read it out of the body's namespace?  The walk over
+	each node's instance variables is FunctionDefAst >> ___node:readsName:'s."
+
+	(aValue isNil or: [aValue isString]) ifTrue: [^ false].
+	(aValue isKindOf: NameAst) ifTrue: [ | id |
+		id := aValue id asSymbol.
+		^ id == aSymbol
+			or: [#( #'locals' #'vars' #'globals' #'dir' #'eval' #'exec' ) includesIdentical: id]].
+	(aValue isKindOf: AbstractNode) ifTrue: [
+		aValue class allInstVarNames doWithIndex: [:nameSym :i |
+			nameSym == #'parent' ifFalse: [
+				(self ___readsBodyName___: aSymbol in: (aValue instVarAt: i)) ifTrue: [^ true]]].
+		^ false].
+	(aValue isKindOf: Collection) ifTrue: [
+		^ aValue anySatisfy: [:each | self ___readsBodyName___: aSymbol in: each]].
+	^ false
 
 ]
 
@@ -5869,9 +5980,7 @@ ClassDefAst >> classMethodDefs [
 	parseFunctionDefWithDecorators:).  ``@overload''-decorated stubs
 	skipped — see instanceMethodDefs."
 
-	^ body body select: [:stmt |
-		(stmt isKindOf: ClassFunctionDefAst)
-			and: [stmt isOverloadStub not]]
+	^ self ___compiledDefsOfKind___: ClassFunctionDefAst
 
 ]
 
@@ -7059,11 +7168,10 @@ ClassDefAst >> instanceMethodDefs [
 	Skip ``@typing.overload''-decorated stubs — those are type-checker
 	annotations only and should not be compiled into the class method
 	dict (they would otherwise overwrite the real implementation's
-	fixed-arity entries; see FunctionDefAst >> isOverloadStub)."
+	fixed-arity entries; see FunctionDefAst >> isOverloadStub) -- and a def a
+	later one replaces (___isReplacedUnread___:)."
 
-	^ body body select: [:stmt |
-		(stmt isKindOf: InstanceFunctionDefAst)
-			and: [stmt isOverloadStub not]]
+	^ self ___compiledDefsOfKind___: InstanceFunctionDefAst
 
 ]
 
@@ -10952,9 +11060,7 @@ ClassDefAst >> staticMethodDefs [
 	to a class-side Smalltalk method with the same arity.
 	``@overload''-decorated stubs skipped — see instanceMethodDefs."
 
-	^ body body select: [:stmt |
-		(stmt isKindOf: StaticFunctionDefAst)
-			and: [stmt isOverloadStub not]]
+	^ self ___compiledDefsOfKind___: StaticFunctionDefAst
 
 ]
 

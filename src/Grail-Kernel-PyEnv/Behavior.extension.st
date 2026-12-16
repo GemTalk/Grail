@@ -307,24 +307,10 @@ Behavior >> ___grailClassSideDefIsNearer___: aSym family: family [
 	find_class resolved to the BASE's method -- the instance-side search runs
 	first and found it -- and raised a missing-argument TypeError.
 
-	At one class, the class side is asked first: an instance method there
-	under ``Grail-Class Side Forwarders'' is the forwarder for that very def.
 	Only reached for a class carrying ___grailClassSideOverrides___, so the
-	common read pays one cached respondsTo: and no walk."
+	common read pays one cached respondsTo: and no search."
 
-	| c |
-	c := self.
-	[c ~~ nil and: [c ~~ PythonInstance and: [c ~~ Object]]] whileTrue: [
-		(c @env0:class ___grailOwnsPythonDef___: aSym family: family forwarders: false)
-			ifTrue: [^ true].
-		"The forwarder without the def beside it: a class-side def a SECONDARY
-		base supplied, whose copy here is filed as merged, not as a def
-		(importlib >> ___mergeSecondaryBases___:bases:resolved:)."
-		(c ___grailOwnsForwarder___: aSym family: family) ifTrue: [^ true].
-		(c ___grailOwnsPythonDef___: aSym family: family forwarders: false)
-			ifTrue: [^ false].
-		c := c @env0:superclass].
-	^ false
+	^ (self ___grailNearestDefSide___: aSym family: family) == #class
 
 ]
 
@@ -335,6 +321,40 @@ Behavior >> ___grailCompileScope___ [
 
 	^ (SessionTemps @env0:current @env0:at: #'GrailClassCompileScopes' otherwise: nil)
 		@env0:ifNotNil: [:d | d @env0:at: self otherwise: nil]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailForwarderByReadSourceFor___: aSelector name: aName [
+	"``m: a1 _: a2  ^ (self class ___pyAttrLoad___: #m) value: {a1. a2} value:
+	nil'' -- an instance method that calls what the receiver's CLASS answers for
+	aName, whatever its argument count.  The varargs spelling passes its two
+	arrays on."
+
+	| s head args read |
+	s := aSelector @env0:asString.
+	read := '	^ (self @env0:class @env1:___pyAttrLoad___: #''' @env0:, aName @env0:asString
+		@env0:, ''') @env1:value: '.
+	head := WriteStream @env0:on: String @env0:new.
+	args := WriteStream @env0:on: String @env0:new.
+	((s @env0:endsWith: ':kw:') and: [s @env0:beginsWith: '_'])
+		ifTrue: [
+			head @env0:nextPutAll: (s @env0:copyFrom: 1 to: s @env0:size @env0:- 3);
+				@env0:nextPutAll: ' ___a1 kw: ___a2'.
+			args @env0:nextPutAll: '___a1 value: ___a2']
+		ifFalse: [ | n |
+			n := s @env0:occurrencesOf: $:.
+			head @env0:nextPutAll: aName @env0:asString.
+			args @env0:nextPutAll: '{'.
+			1 @env0:to: n do: [:i | | arg |
+				arg := '___a' @env0:, i @env0:printString.
+				head @env0:nextPutAll: (i @env0:= 1 ifTrue: [': '] ifFalse: [' _: ']);
+					@env0:nextPutAll: arg.
+				args @env0:nextPutAll: arg; @env0:nextPutAll: '. '].
+			args @env0:nextPutAll: '} value: nil'].
+	head @env0:lf; @env0:nextPutAll: '	<grailCallForwarder>'; @env0:lf;
+		@env0:nextPutAll: read; @env0:nextPutAll: args @env0:contents.
+	^ head @env0:contents
 
 ]
 
@@ -368,6 +388,31 @@ Behavior >> ___grailForwarderSourceTo___: aSelector [
 ]
 
 { #category : 'Grail-Class Compilation' }
+Behavior >> ___grailForwardMergedClassSide___: selectors [
+	"A merge has copied selectors, a secondary base's class-side defs, onto the
+	receiver's class side (importlib >> ___mergeSecondaryBases___:bases:
+	resolved:).  One that shadows an ordinary def of the PRIMARY chain needs
+	what the receiver's own would have: an instance-side entry point, and the
+	marker that has a class read ask which side is nearer."
+
+	| names lf installed |
+	names := IdentitySet @env0:new.
+	selectors @env0:do: [:sel | | family |
+		family := importlib @env0:___pythonNameFamilyOf___: sel.
+		(family @env0:size @env0:> 1
+			and: [((family @env0:at: 1) @env0:asString @env0:beginsWith: '__') not])
+				ifTrue: [names @env0:add: (family @env0:at: 1)]].
+	installed := false.
+	names @env0:do: [:name |
+		(self ___grailForwardSpellingsOf___: name) ifTrue: [installed := true]].
+	installed ifFalse: [^ self].
+	lf := String @env0:with: Character @env0:lf.
+	self @env0:class ___compileMethod: ('___grailClassSideOverrides___' @env0:, lf) @env0:, '	^ true'
+		category: 'Grail-Class Side Forwarders'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 Behavior >> ___grailForwardsDunder___: aName [
 	"Is the dunder aName one CPython looks up on an object's TYPE and binds
 	before it calls it, so that a @classmethod or @staticmethod spelling works
@@ -378,6 +423,38 @@ Behavior >> ___grailForwardsDunder___: aName [
 
 	^ (#('__new__' '__get__' '__init_subclass__' '__class_getitem__'
 		'__subclasshook__' '__prepare__') @env0:includes: aName @env0:asString) not
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailForwardSpellingsOf___: aName [
+	"The receiver's class side defines aName.  Give it an instance-side entry
+	point for each spelling -- each argument count -- under which a Python base's
+	ordinary def of that name still answers; true when it has one.
+
+	Grail spells a method's argument count in its selector, so ``@classmethod
+	def m(cls)'' over ``def m(self, a)'' leaves ``m:'' to the base.  ``C().m(1)''
+	ran the base's method where CPython raises TypeError, and with ``def m(cls,
+	*args)'', compiled to ``_m:kw:'' alone, so did every call CPython allows.
+
+	The entry point reads the name off the class and calls what it finds, which
+	checks the arguments and names them in the error.  One the receiver has
+	already, ___grailInstallClassSideForwarders___'s direct resend, stands."
+
+	| sup installed |
+	sup := self @env0:superclass.
+	installed := false.
+	(importlib @env0:___pythonNameFamilyOf___: aName) @env0:do: [:sel | | owner |
+		owner := sup @env0:whichClassIncludesSelector: sel environmentId: 1.
+		(owner ~~ nil
+			and: [(self ___grailIsDefCategory___:
+				(owner @env0:categoryOfSelector: sel environmentId: 1))
+			and: [(self @env0:includesSelector: sel environmentId: 1) not]])
+				ifTrue: [
+					self ___compileMethod: (self ___grailForwarderByReadSourceFor___: sel name: aName)
+						category: 'Grail-Class Side Forwarders'.
+					installed := true]].
+	^ installed
 
 ]
 
@@ -445,6 +522,11 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	gets one of its own all the same: an instance call asks which class
 	defines __call__ nearest (PythonInstance >> ___callSelectorBelow___:).
 
+	THE BASE'S OTHER SPELLINGS of such a name are forwarded as well
+	(___grailForwardSpellingsOf___:).  The argument count is part of a
+	selector, so ``@classmethod def m(cls)'' over a base's ``def m(self, a)''
+	compiles to ``m'' and leaves ``m:'' answering with the base's method.
+
 	The varargs spelling ``___call__:kw:'' is forwarded like the others,
 	although it begins as an internal name does: without it a base's ordinary
 	__call__ of another arity answered the calls the fixed forms did not.
@@ -461,7 +543,7 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	(___grailClassSideDefIsNearer___:family:), which the forwarder, being an
 	instance method nearer than the base's, would otherwise shadow."
 
-	| meta sup installed md lf newDef |
+	| meta sup installed md lf newDef names |
 	meta := self @env0:class.
 	sup := self @env0:superclass.
 	sup == nil ifTrue: [^ self].
@@ -469,6 +551,7 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	md == nil ifTrue: [^ self].
 	installed := false.
 	newDef := false.
+	names := IdentitySet @env0:new.
 	md @env0:keys @env0:asArray
 		@env0:do: [:sel | | owner name isDunder forwards |
 			"The Python name: the first keyword, less the leading ``_'' of the
@@ -488,6 +571,7 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 				and: [(name @env0:= '__new__') @env0:not
 				and: [forwards or: [(sel @env0:asString @env0:beginsWith: '___') not]]])
 				ifTrue: [ | ownerCat |
+					names @env0:add: name @env0:asSymbol.
 					owner := sup @env0:whichClassIncludesSelector: sel environmentId: 1.
 					ownerCat := owner == nil
 						ifTrue: [nil]
@@ -502,6 +586,8 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 							self ___compileMethod: (self ___grailForwarderSourceTo___: sel)
 								category: 'Grail-Class Side Forwarders'.
 							installed := true]]].
+	names @env0:do: [:name |
+		(self ___grailForwardSpellingsOf___: name) ifTrue: [installed := true]].
 	(self ___grailNeedsCallByRead___) ifTrue: [
 		self ___compileMethod: self ___grailCallByReadSource___
 			category: 'Grail-Class Side Forwarders'.
@@ -516,6 +602,20 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	newDef ifTrue: [
 		meta ___compileMethod: ('___grailClassSideNew___' @env0:, lf) @env0:, '	^ true'
 			category: 'Grail-Class Side Forwarders']
+
+]
+
+{ #category : 'Grail-Reflection' }
+Behavior >> ___grailIsDefCategory___: aCategory [
+	"Is aCategory one a Python def is compiled under: its own, an alternative
+	spelling of it, or the copy a multiple-inheritance merge made?  Not a
+	class-side forwarder's, which only leads to a def."
+
+	^ aCategory ~~ nil
+		and: [aCategory @env0:= #'Grail-Class Methods'
+		or: [aCategory @env0:= #'Grail-MI-Inherited'
+		or: [aCategory @env0:= #'Grail-Fixed Arity Forwarders'
+		or: [aCategory @env0:= #'Grail-Method Aliases']]]]
 
 ]
 
@@ -583,6 +683,56 @@ Behavior >> ___grailMethodCodeTable___ [
 				self ___grailStampClassCellFreevars___: table owner: owner.
 				unstamped @env0:remove: accessor].
 	^ table
+
+]
+
+{ #category : 'Grail-Reflection' }
+Behavior >> ___grailNearestDefSide___: aSym family: family [
+	"On which side is the receiver chain's NEAREST def of the Python name
+	aSym: #class for a @staticmethod or @classmethod, #instance for an
+	ordinary one, nil when no Python class on the chain defines the name?
+
+	CPython keeps all three in one class dict and takes the nearest class that
+	has the name.  Grail compiles the decorated ones onto the metaclass and an
+	ordinary one onto the class, under a selector that spells its argument
+	count, so a lookup that asks one side first, or one spelling, finds a def
+	a nearer class has overridden: ``f = obj.m; f()'' ran a base's @staticmethod
+	m over the ordinary ``def m'' of obj's own class.
+
+	C lookups and no walk (___metaChainOwnsAnyOf___:from: says why the cached
+	form, and why not methodDictForEnv:).  Each answers the nearest class for
+	one spelling on one side; the nearest of those owners decides.  The
+	instance side is asked first: a classmethod seldom has an ordinary def of
+	its name beside it, and then the first one found class-side is the answer.
+	That spares most ``obj.classmethod'' reads seven of the sixteen lookups.
+
+	A class with the name on both sides holds a def and the forwarder for it
+	(___grailInstallClassSideForwarders___), which is no def: the class side."
+
+	| meta inst cls |
+	1 @env0:to: 8 do: [:i | | sel owner |
+		sel := i == 8 ifTrue: [aSym] ifFalse: [family @env0:at: i].
+		sel == nil ifFalse: [
+			owner := self @env0:whichClassIncludesSelector: sel environmentId: 1.
+			(owner ~~ nil
+				and: [(inst == nil or: [owner @env0:inheritsFrom: inst])
+				and: [self ___grailIsDefCategory___:
+					(owner @env0:categoryOfSelector: sel environmentId: 1)]])
+						ifTrue: [inst := owner]]].
+	meta := self @env0:class.
+	1 @env0:to: 8 do: [:i | | sel owner |
+		sel := i == 8 ifTrue: [aSym] ifFalse: [family @env0:at: i].
+		sel == nil ifFalse: [
+			owner := meta @env0:whichClassIncludesSelector: sel environmentId: 1.
+			(owner ~~ nil
+				and: [owner @env0:isMeta
+				and: [(cls == nil or: [owner @env0:thisClass @env0:inheritsFrom: cls])
+				and: [self ___grailIsDefCategory___:
+					(owner @env0:categoryOfSelector: sel environmentId: 1)]]]) ifTrue: [
+						inst == nil ifTrue: [^ #class].
+						cls := owner @env0:thisClass]]].
+	cls == nil ifTrue: [^ inst == nil ifTrue: [nil] ifFalse: [#instance]].
+	^ (inst @env0:inheritsFrom: cls) ifTrue: [#instance] ifFalse: [#class]
 
 ]
 

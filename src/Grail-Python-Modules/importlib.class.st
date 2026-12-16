@@ -9830,7 +9830,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 	behaviour there.  A method defined directly on aClass always wins;
 	an earlier secondary base still beats a later one (copies land on
 	aClass's own dict)."
-	| storageBase storageIdx overrideEligible bases |
+	| storageBase storageIdx overrideEligible bases classSideNames |
+	classSideNames := IdentitySet new.
 	"Phase 0 of real multiple inheritance: record the TRUE bases and the
 	exact C3 linearization before any method merging.  __mro__ /
 	__bases__ / isinstance / issubclass / super() all consult this
@@ -9906,6 +9907,12 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						ifTrue: [(ownMd isNil or: [(ownMd includesKey: sel) not])
 							and: [(self ___mroDefinerOf___: sel forClass: aClass precedes: walker) not]]
 						ifFalse: [(self ___primaryChainProvides___: sel forClass: aClass mergingFrom: walker) not].
+					"Nor one an earlier class of the MRO hides: its def may be on the
+					class side, or of another argument count, where the tests above
+					do not look."
+					(shouldCopy and: [self ___mroDefines___: sel
+						forClass: aClass precedes: walker])
+							ifTrue: [shouldCopy := false].
 					"Never copy a base's SLOT machinery: its ___pySlotIndexFor___:
 					table holds the BASE's instVar indices, and its inferred-slot
 					accessors (``Grail-Inferred Slots'') read the base's
@@ -10001,7 +10008,11 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						it would hand aClass positions from another hierarchy
 						(docs/Instance_Attribute_Indexed_Slots.md).  Same reason the
 						instance pass never copies ___pySlotIndexFor___:."
-						and: [cat ~~ #'Grail-Slot Layout']]]) ifTrue: [
+						and: [cat ~~ #'Grail-Slot Layout'
+						"Nor one an earlier class of the MRO hides, as the instance pass."
+						and: [(self ___mroDefines___: sel
+							forClass: aClass precedes: walker) not]]]]) ifTrue: [
+						classSideNames add: sel.
 						"Through the copier, as the instance pass: a class-side
 						IR-built @classmethod (cut 61) carries its PYTHON as
 						sourceCodeAt:, which recompiled here as ``method compile
@@ -10164,6 +10175,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 								self ___copyMethod___: sel from: eWalker to: aClass category: cat]].
 						self ___copyShadowsOf___: copied in: emd from: eWalker to: aClass].
 					eWalker := eWalker superClass]]]].
+	"A class-side def copied here over an ordinary one of the primary chain."
+	aClass @env1:___grailForwardMergedClassSide___: classSideNames.
 	"A property one of those bases holds takes the stores this class's methods
 	make, which have had a slot until now."
 	aClass ___grailForwardMergedDataDescriptors___
@@ -10617,6 +10630,51 @@ importlib class >> ___mroDefinerOf___: aSelector forClass: aClass precedes: aWal
 						cat ~= #'Grail-MI-Inherited'
 							and: [cat ~= #'Grail-Protocol Forwarders']]]])
 				ifTrue: [^ true]]].
+	^ false
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___mroDefines___: aSelector forClass: aClass precedes: aWalker [
+	"Does a Python class before aWalker in aClass's MRO, aClass itself included,
+	have a def of aSelector's NAME, on either side and in any spelling?  Then
+	aWalker's is hidden, and the merge must not copy it.
+
+	A name is one entry in CPython's class dict.  Grail files a @staticmethod or
+	@classmethod on the metaclass and an ordinary def on the class, under a
+	selector that spells its argument count, and each pass of the merge asked
+	about its own side, and aClass itself about one exact selector.  So with
+
+	    class A:
+	        @staticmethod
+	        def m(a): ...
+	    class B:
+	        def m(self, a): ...
+	    class C(A, B): pass
+
+	B's was copied onto C's instance side, and ``C().m(1)'', a send to the
+	instance, ran it; and a base's ``def m(self)'' was copied beside C's own
+	``def m(self, *, k=1)'' and answered ``C().m()''.
+
+	A def, not a merge's copy of one: the MRO reaches the class it came from.
+	And only a class written in Python, for the reason ___primaryChainProvides___:
+	forClass:mergingFrom: gives."
+
+	| mro family |
+	family := self ___pythonNameFamilyOf___: aSelector.
+	family size = 1 ifTrue: [^ false].
+	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
+	1 to: (mro indexOf: aWalker) - 1 do: [:i | | each |
+		each := mro at: i.
+		((each isKindOf: Behavior)
+			and: [(each includesSelector: #'___pyDefinedClass___' environmentId: 1)
+			and: [{ each. each class } anySatisfy: [:side |
+				family anySatisfy: [:sel |
+					(side includesSelector: sel environmentId: 1) and: [ | cat |
+						cat := side categoryOfSelector: sel environmentId: 1.
+						(side @env1:___grailIsDefCategory___: cat)
+							and: [cat ~= #'Grail-MI-Inherited']]]]]])
+				ifTrue: [^ true]].
 	^ false
 
 ]

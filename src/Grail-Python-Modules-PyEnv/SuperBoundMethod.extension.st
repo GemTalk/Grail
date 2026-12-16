@@ -379,10 +379,8 @@ SuperBoundMethod >> value: positional value: kwargs [
 			with: (args @env0:at: 3)
 			with: (args @env0:at: 4)
 			performMethod: method].
-	"5+ args: no performMethod primitive variant.  Fall through to
-	plain perform — works when the parent method doesn't itself
-	call super() (which would otherwise re-dispatch through obj's
-	override and infinite-recurse)."
-	^ recv @env0:perform: resolvedSel env: 1 withArguments: args
+	"5+ args: no performMethod primitive variant.  A send of the name would
+	find recv's own override, the method making this very call, and recurse."
+	^ UnboundMethod @env0:new ___performMethod___: method on: recv args: args
 
 ]
