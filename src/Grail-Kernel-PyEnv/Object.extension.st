@@ -13875,7 +13875,7 @@ Object >> ___grailResetClassMethods___ [
 	traceback and signature tables, the MI merge's copies -- and by NAME they
 	are indistinguishable from a def.  Clearing by name would delete the very
 	machinery the rebuild reads.  ClassDefAst files each kind under its own
-	category, so the three cleared here are named rather than guessed at:
+	category, so those cleared here are named rather than guessed at:
 
 	  - ``Grail-Class Methods'' -- a class-body def and its varargs entry point,
 	    on the instance side; and, on the METACLASS side, the same for
@@ -13891,6 +13891,11 @@ Object >> ___grailResetClassMethods___ [
 
 	  - ``Grail-Method Aliases'' -- a class-body ``__lt__ = __eq__'', compiled
 	    as a real delegating method.  Derived the same way.
+
+	  - ``Grail-Property-Setter'' and ``Grail-Property-ReadOnly'' -- the store
+	    half ClassDefAst generates for a property.  Left behind, it paired up
+	    with a plain method of the same name, or stood alone and answered a
+	    read of the dropped property with a bound method.
 
 	NOT cleared, and deliberately: the tables the rebuild re-emits
 	UNCONDITIONALLY (``Grail-Slots'', ``Grail-Signatures'', ``Grail-Tracebacks''),
@@ -13916,7 +13921,9 @@ Object >> ___grailResetClassMethods___ [
 			or: [(cat @env0:= #'Grail-Fixed Arity Forwarders')
 				or: [(cat @env0:= #'Grail-Method Aliases')
 				or: [(cat @env0:= #'Grail-Class Side Forwarders')
-				or: [cat @env0:= #'Grail-Dynamic Rebinding Originals']]]])
+				or: [(cat @env0:= #'Grail-Dynamic Rebinding Originals')
+				or: [(cat @env0:= #'Grail-Property-Setter')
+				or: [cat @env0:= #'Grail-Property-ReadOnly']]]]]])
 					ifTrue: [self @env1:___removeSelector: sel environmentId: 1]].
 	(meta @env0:methodDictForEnv: 1) @env0:keys @env0:asArray @env0:do: [:sel | | cat |
 		cat := meta @env0:categoryOfSelector: sel environmentId: 1.
