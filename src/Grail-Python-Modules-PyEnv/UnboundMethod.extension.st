@@ -845,7 +845,10 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	fget is the receiver; fset the ``___propSetter_name'' method when there is
 	one (``name:'' is then a generated setter that stores through it, and for a
 	read-only property one that only raises); fdel the ``___propDeleter_name''
-	method when there is one.  Cached per (class, name) for the session, so
+	method when there is one.  A property made from an inherited one,
+	``@Base.p.getter def p(self)'', compiles no ``name:'' (ClassDefAst >>
+	___startsAnAccessorChain___:) and keeps the accessors of the base that it does
+	not define.  Cached per (class, name) for the session, so
 	``C.foo is C.foo'' as in CPython, and rebuilt when the getter is recompiled.
 
 	A DynamicClassAttribute for a def declared with @enum.property or
@@ -853,7 +856,7 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	what CPython's class __dict__ holds for them, and it is no ``property''
 	(___grailDeclaredDescriptorClass___)."
 
-	| owner getter delSel cache per entry fset fdel prop |
+	| owner getter delSel cache per entry fset fdel prop holders |
 	owner := definingClass.
 	(owner @env0:isKindOf: Behavior) ifFalse: [^ self].
 	owner @env0:isMeta ifTrue: [^ self].
@@ -869,12 +872,20 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	per := cache @env0:at: owner ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
 	entry := per @env0:at: selector otherwise: nil.
 	(entry ~~ nil and: [(entry @env0:at: 1) == getter]) ifTrue: [^ entry @env0:at: 2].
-	fset := UnboundMethod @env0:___propertySetterOf___: owner name: selector.
+	"The classes whose accessors are the property's: owner alone, or its
+	superclasses too."
+	holders := (owner @env0:includesSelector: (selector @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1)
+		ifTrue: [{ owner }]
+		ifFalse: [{ owner } @env0:, owner @env0:allSuperClasses].
+	fset := nil.
+	holders @env0:do: [:each |
+		fset == nil ifTrue: [fset := UnboundMethod @env0:___propertySetterOf___: each name: selector]].
 	fset == nil ifTrue: [fset := None].
 	delSel := ('___propDeleter_' @env0:, selector @env0:asString) @env0:asSymbol.
-	fdel := (owner @env0:includesSelector: delSel environmentId: 1)
-		ifTrue: [UnboundMethod definingClass: owner selector: delSel]
-		ifFalse: [None].
+	fdel := holders @env0:detect: [:each | each @env0:includesSelector: delSel environmentId: 1] ifNone: [nil].
+	fdel := fdel == nil
+		ifTrue: [None]
+		ifFalse: [UnboundMethod definingClass: fdel selector: delSel].
 	prop := self ___grailDeclaredDescriptorClass___ __new__: self _: fset _: fdel.
 	per @env0:at: selector put: (Array @env0:with: getter with: prop).
 	^ prop

@@ -5513,6 +5513,26 @@ ClassDefAst >> ___scopeAnnotations___ [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___startsAnAccessorChain___: aDef [
+	"Is aDef the getter of a property this class compiles from an inherited one:
+	``@Base.p.getter def p(self)'', with a ``@p.setter'' or ``@p.deleter'' after
+	it?  The compiled methods are then the property.  With nothing after it, the
+	getter's decorator is applied, and the class holds the property it answers."
+
+	| stmts idx |
+	(aDef ___declaresPropertyBinding___
+		and: [aDef ___propertyAccessorKind___ isNil]) ifFalse: [^ false].
+	stmts := body body.
+	idx := stmts indexOf: aDef.
+	idx = 0 ifTrue: [^ false].
+	^ (stmts copyFrom: idx + 1 to: stmts size) anySatisfy: [:each |
+		(each isKindOf: FunctionDefAst)
+			and: [each name asSymbol == aDef name asSymbol
+			and: [#(#setter #deleter) includes: each ___propertyAccessorKind___]]]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___staticAttributeNames___ [
 	"CPython 3.13's __static_attributes__, as sorted Strings: every X in a
@@ -9102,7 +9122,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	missing this early."
 	[:propNames |
 	self instanceMethodDefs do: [:def |
-		(def ___isPropertyDef___ and: [(propNames includes: def name asSymbol) not])
+		((def ___isPropertyDef___ or: [self ___startsAnAccessorChain___: def])
+			and: [(propNames includes: def name asSymbol) not])
 			ifTrue: [propNames add: def name asSymbol]].
 	propNames isEmpty ifFalse: [
 		| src |
@@ -9130,7 +9151,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	runs."
 	[:builtinNames |
 	self instanceMethodDefs do: [:def |
-		(def ___isBuiltinPropertyDef___ and: [(builtinNames includes: def name asSymbol) not])
+		((def ___isBuiltinPropertyDef___ or: [self ___startsAnAccessorChain___: def])
+			and: [(builtinNames includes: def name asSymbol) not])
 			ifTrue: [builtinNames add: def name asSymbol]].
 	builtinNames isEmpty ifFalse: [
 		| src |

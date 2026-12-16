@@ -252,8 +252,10 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 	@classmethod and @staticmethod compile onto the METACLASS, which this does
 	not walk: ___grailClassSideSelectorsForPythonName___: does."
 
-	| found pyName seen walker |
+	| found pyName sym setterSym seen walker |
 	pyName := aSymbol @env0:asString.
+	sym := pyName @env0:asSymbol.
+	setterSym := (pyName @env0:, ':') @env0:asSymbol.
 	found := OrderedCollection @env0:new.
 	seen := IdentitySet @env0:new.
 	"UP THE CHAIN, nearest first.  ``selectorsForEnvironment:'' answers a class's
@@ -265,6 +267,16 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 	same selector is skipped."
 	walker := self.
 	[walker ~~ nil] @env0:whileTrue: [
+		"A PROPERTY's methods are not call shapes of a def: attribute reads and
+		stores perform them, and a call of the property's value loads it first.  A
+		dispatcher over the getter CALLED what
+		``C.p = f'' had stored when p was read, and went on doing so once the
+		property was back (``'int' object is not callable'')."
+		((walker @env0:includesSelector: sym environmentId: 1)
+			and: [(walker @env1:___grailWriterOf___: sym)
+				@env0:___grailOwnsProperty___: sym setter: setterSym]) ifTrue: [
+				seen @env0:add: sym; add: setterSym;
+					add: ('_' @env0:, pyName @env0:, ':kw:') @env0:asSymbol].
 		(walker @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
 			(seen @env0:includes: sel) ifFalse: [
 				(self ___grailSelectorMatchesPythonName___: sel name: pyName)
@@ -328,6 +340,18 @@ Object class >> ___grailDataDescriptorTakes___: aSym in: anMro [
 				or: [cls ___grailUnwritableAttributes___ includes: attr]]]) ifTrue: [^ true].
 		(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ false]]].
 	^ false
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailDeclaresProperty___: aSym [
+	"Does my own class body declare aSym a @property, by the list ClassDefAst
+	records (___grailOwnPropertyNames___)?  A private name is in the list as
+	written, not as compiled: ___grailWritesPropertySetter___: is the full
+	answer, and takes ten times as long."
+
+	^ (self @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+		and: [(self @env1:___grailOwnPropertyNames___) @env0:includesIdentical: aSym]
 
 ]
 
@@ -1047,6 +1071,17 @@ Object class >> ___grailOwnAccessorPairNames___ [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailOwnsProperty___: aSym setter: setterSym [
+	"Did my own class body compile a @property aSym, setterSym being ``p:''?
+	Either question alone misses some: the list of names has a private one as it
+	was written, and ``@Base.p.getter'' then ``@p.setter'' compile no ``p:''."
+
+	^ (self ___grailDeclaresProperty___: aSym)
+		or: [self ___grailWritesPropertySetter___: setterSym]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aValue [
 	"Store aValue through aClass's class-side accessor SETTER (``attr:'', category
 	'Grail-Class Attrs'), marking the session so the setter knows this is a
@@ -1417,6 +1452,19 @@ Object class >> ___grailWriteSelfSendOverride___: aSymbol [
 		reg @env0:at: self put: names].
 	names @env0:add: aSymbol @env0:asSymbol.
 	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailWritesPropertySetter___: setterSym [
+	"Does my own class body declare a @property whose setter is setterSym,
+	``p:''?  ClassDefAst compiles a setter for every property, read-only ones
+	included, under a category of its own, where the getter is an ordinary def.
+	One merged in from a secondary base is that base's (___grailWriterOf___:)."
+
+	^ (self @env0:includesSelector: setterSym environmentId: 1)
+		and: [#(#'Grail-Property-ReadOnly' #'Grail-Property-Setter') @env0:includesIdentical:
+			(self @env0:categoryOfSelector: setterSym environmentId: 1)]
 
 ]
 
