@@ -1083,7 +1083,9 @@ Object class >> ___grailNoteOverridingStores___ [
 						or: [walker ~~ self and: [source includesString: '___grailSlotPairOwner___']]]) ifFalse: [
 							[self @env1:___compileMethod: source , note
 								category: 'Grail-Inferred Slots' scope: scope]
-								on: AbstractException do: [:ex | ex return: nil]]]]].
+								on: AbstractException do: [:ex |
+									(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+									ex return: nil]]]]].
 		walker := walker superclass].
 	^ self
 
@@ -1821,7 +1823,9 @@ Object >> ___grailNoteInstanceOverride___: aSymbol value: aValue [
 	(self class ___grailSelfSendNameConsidered___: aSymbol) ifTrue: [^ self].
 	[(self ___grailTypeAnswersFor___: aSymbol) ifFalse: [
 		self class ___grailInstallSelfSendDispatchers___: aSymbol]]
-			on: AbstractException do: [:ex | ex return: nil]
+			on: AbstractException do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: nil]
 
 ]
 
