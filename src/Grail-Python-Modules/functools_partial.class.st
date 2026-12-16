@@ -10,3 +10,11 @@ Class {
 	#superclass : 'PythonInstance',
 	#category : 'Grail-Modules'
 }
+
+{ #category : 'Grail-Slots' }
+functools_partial class >> ___grailAttributesSetByType___ [
+	"The read-only ones: see functools_partial >> __setattr__:_:."
+
+	^ #('args' 'func' 'keywords')
+
+]

@@ -613,12 +613,17 @@ Object class >> ___grailAdoptInheritedSlotLayout___ [
 	name in it: the parent's indexed pairs answer only for the parent's own
 	instances (the owner guard, ___grailCompileIndexedPair___:), so without its
 	own pairs every attribute of such a class would take the generic path.  A
-	parent without a layout -- every stdlib class, and every class with the
-	positions off -- leaves nothing to do."
+	parent without a layout -- every stdlib class, every class over a built-in
+	and every class with the positions off -- leaves only the names this body
+	bound to a property or another data descriptor (``p = property(...)''): an
+	ancestor's pair for one of those would store past it."
 
 	((self @env0:inheritsFrom: PythonInstance)
 		@env0:and: [(self @env0:superclass @env0:class @env0:whichClassIncludesSelector: #'___pySlotLayout___' environmentId: 1) @env0:notNil])
-			ifFalse: [^ self].
+			ifFalse: [
+				(self @env0:___grailNamesDataDescriptorsTake___: (self @env0:___grailForwardingCandidates___: #()))
+					@env0:do: [:n | self @env0:___grailCompileForwardingPair___: n].
+				^ self].
 	^ self ___grailInstallInferredSlots___: #() declared: #() properties: #() indexed: true
 
 ]
@@ -2683,6 +2688,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	     data-descriptor precedence has it:
 	         ___pyattr_p___       ^ self ___pyAttrLoad___: #p
 	         ___pyattr_p___: v    self __setattr__: 'p' _: v
+	     The same pair, whatever the ancestors implement, for each name that a
+	     data descriptor takes (___grailDataDescriptorTakes___:in:): an INFERRED
+	     one, for a property inherited from a base above all; one this body bound
+	     to a descriptor over an ancestor's pair; and, on a rebuild, one whose
+	     pair the class still has (___grailForwardingCandidates___:).  A base
+	     after the first is not merged yet:
+	     ___grailForwardMergedDataDescriptors___ asks again then.
 
 	  4. This body defines __setattr__ -> every INHERITED inferred-slot setter
 	     is forwarded to it, so a parent's ``self.x = v'' reaches the hook as
@@ -2700,7 +2712,7 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	survives in the layout and the pair is what serves it
 	(docs/Schema_Evolution_Design.md)."
 
-	| ivNames compileGuarded ownerOf lf slotted hookOwner hookInChain setattrHookOwner setattrHookInChain layout hadLayout parentLayout layoutNames inferredNames transient propertyNames storedProps |
+	| ivNames compileGuarded ownerOf lf slotted hookOwner hookInChain setattrHookOwner setattrHookInChain layout hadLayout parentLayout layoutNames inferredNames transient propertyNames descriptorNames |
 	"Class-level __transient__ names (___grailInstallTransientAttrs___, run
 	just before this) never get a position: they are kept out of the
 	inferred names, and below get the DYNAMIC pair, whose storage the
@@ -2709,27 +2721,24 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	conflicts with a class variable."
 	transient := self ___grailTransientAttrNames___.
 	inferredNames := rawInferredNames.
-	"A PROPERTY THE BODY STORED rather than declared -- a @property under an
-	``if'', or ``p = property(...)'' -- is a data descriptor in this class's
-	own dict, and CPython's ``self.p = v'' must reach its __set__ (#1407).
-	ClassDefAst sees only top-level decorated properties, so it inferred p as
-	a plain attribute; the body has run by now, so ask the class.  Such a name
-	gets no raw pair (its sends fall back to ___pyAttrStore___:put:, which
-	honours the descriptor) and is treated as one of this body's properties
-	below (step 3), so an ancestor's inferred pair is forwarded."
-	storedProps := inferredNames @env0:select: [:n |
-		self ___isDataDescriptorValue___:
-			(self ___nearestStoredClassAttrFrom___: self through: self name: n @env0:asSymbol)].
-	propertyNames := storedProps @env0:isEmpty
+	"A PROPERTY TAKES THE STORE, and so does any other data descriptor: CPython's
+	``self.p = v'' must reach its __set__.  ClassDefAst inferred p as a plain
+	attribute wherever it could not see the property: an ANCESTOR's, or one this
+	body stored rather than declared -- a @property under an ``if'', or ``p =
+	property(...)'' (#1407).  The body has run by now and the ancestors are here,
+	so ask.  Such a name gets no position, and the forwarders of step 3 below."
+	descriptorNames := self @env0:___grailNamesDataDescriptorsTake___:
+		(self @env0:___grailForwardingCandidates___: inferredNames).
+	propertyNames := descriptorNames @env0:isEmpty
 		ifTrue: [rawPropertyNames]
-		ifFalse: [rawPropertyNames @env0:, storedProps @env0:asArray].
-	inferredNames := inferredNames @env0:reject: [:n | storedProps @env0:includes: n].
+		ifFalse: [rawPropertyNames @env0:, descriptorNames @env0:asArray].
+	inferredNames := inferredNames @env0:reject: [:n | descriptorNames @env0:includes: n].
 	transient @env0:isEmpty ifFalse: [
 		declaredNames @env0:do: [:n |
 			(transient @env0:includes: n @env0:asSymbol) ifTrue: [
 				^ ValueError ___signal___: '''' @env0:, n @env0:asString
 					@env0:, ''' in __slots__ conflicts with __transient__']].
-		inferredNames := rawInferredNames @env0:reject: [:n | transient @env0:includes: n @env0:asSymbol]].
+		inferredNames := inferredNames @env0:reject: [:n | transient @env0:includes: n @env0:asSymbol]].
 	lf := Character @env0:lf @env0:asString.
 	ivNames := self @env0:allInstVarNames @env0:collect: [:n | n @env0:asString].
 	compileGuarded := [:src |
@@ -2799,9 +2808,8 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	own), and otherwise whenever the pair it would inherit is an indexed one,
 	whose owner guard answers only for the parent's own instances.  An
 	inherited @property / hook forwarder at the same position keeps winning:
-	it reads no position.  Nor does this body's OWN @property of that name,
-	which step 3 below turns into the forwarder; a pair compiled here first
-	would make step 3 see this class as the owner and skip it."
+	it reads no position.  Nor does a name in propertyNames, which step 3 below
+	gives the forwarder."
 	layout @env0:doWithIndex: [:n :pos | | inheritedOwner |
 		((layoutNames @env0:includes: n) @env0:not
 			@env0:and: [(transient @env0:includes: n) @env0:not
@@ -2915,15 +2923,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 					'	self __setattr__: ''' @env0:, n @env0:, ''' _: ___1']
 				ifFalse: [compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
 					'	self @env0:dynamicInstVarAt: #''' @env0:, n @env0:, ''' put: ___1']]].
-	propertyNames @env0:do: [:each | | n getter owner |
-		n := each @env0:asString.
-		getter := '___pyattr_' @env0:, n @env0:, '___'.
-		owner := ownerOf @env0:value: getter @env0:asSymbol.
-		(owner @env0:notNil @env0:and: [owner @env0:~~ self]) ifTrue: [
-			compileGuarded @env0:value: getter @env0:, lf @env0:,
-				'	^ self ___pyAttrLoad___: #''' @env0:, n @env0:, ''''.
-			compileGuarded @env0:value: getter @env0:, ': ___1' @env0:, lf @env0:,
-				'	self __setattr__: ''' @env0:, n @env0:, ''' _: ___1']].
+	"The owner may be this class itself, on a rebuild: its pair is then the one
+	the previous body needed, or the one its parent's rebuild handed down
+	(___grailPropagateSlotLayoutToSubclasses___), and reads a slot."
+	propertyNames @env0:do: [:each |
+		((ownerOf @env0:value: ('___pyattr_' @env0:, each @env0:asString @env0:, '___') @env0:asSymbol) @env0:notNil
+			@env0:or: [descriptorNames @env0:includes: each]) ifTrue: [
+				self @env0:___grailCompileForwardingPair___: each]].
 	((ownerOf @env0:value: #'__setattr__:_:') == self
 		or: [(ownerOf @env0:value: #'__getattribute__:') == self]) ifTrue: [
 		| forwardSetters forwardGetters sup |
@@ -4440,7 +4446,9 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 
 	The pairs honour each subclass's own hooks: a Python __getattribute__ /
 	__setattr__ in ITS chain must see every read / store, as the installer
-	arranges for its own names.
+	arranges for its own names.  And its properties: a name one of those takes
+	gets the forwarding pair, or the parent's ``self.x = v'' would write the
+	slot past the subclass's setter.
 
 	Nothing is ever RETIRED here: a name a class stopped assigning survives in
 	every layout (docs/Schema_Evolution_Design.md), and a hole a drop left is
@@ -4467,7 +4475,7 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 		(sub ~~ self
 			@env0:and: [(sub @env0:class @env0:includesSelector: #'___pySlotLayout___' environmentId: 1)
 			@env0:and: [(sub @env0:superclass @env0:class @env0:whichClassIncludesSelector: #'___pySlotLayout___' environmentId: 1) @env0:notNil]])
-				ifTrue: [ | parent own changed needPair src |
+				ifTrue: [ | parent own changed needPair forwarded src |
 			parent := sub @env0:superclass @env0:perform: #'___pySlotLayout___' env: 1.
 			own := OrderedCollection @env0:withAll: (sub @env0:perform: #'___pySlotLayout___' env: 1).
 			changed := false.
@@ -4489,10 +4497,14 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 				[sub @env0:class ___compileMethod: src category: 'Grail-Slot Layout']
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 				sub ___grailCompileSlotIndexTable___].
+			forwarded := sub @env0:___grailNamesDataDescriptorsTake___: needPair.
 			needPair @env0:do: [:n |
-				sub ___grailCompileIndexedPair___: n position: (own @env0:indexOf: n)
-					forwardGetter: (hookInChainOf @env0:value: sub)
-					forwardSetter: (setattrHookInChainOf @env0:value: sub)]]].
+				(forwarded @env0:includes: n)
+					ifTrue: [sub @env0:___grailCompileForwardingPair___: n]
+					ifFalse: [
+						sub ___grailCompileIndexedPair___: n position: (own @env0:indexOf: n)
+							forwardGetter: (hookInChainOf @env0:value: sub)
+							forwardSetter: (setattrHookInChainOf @env0:value: sub)]]]].
 	^ self
 
 ]
