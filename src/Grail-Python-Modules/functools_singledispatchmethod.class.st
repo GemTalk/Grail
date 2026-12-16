@@ -12,10 +12,11 @@ Class {
 
 { #category : 'Grail-Python Attribute Hook' }
 functools_singledispatchmethod class >> ___pythonValueAttrs___ [
-	"Identifying metadata copied off the wrapped method: name strings and a
-	docstring, not callables.  ``__isabstractmethod__'' is a @property in
-	CPython, so it too must READ as a value -- abc consults it with getattr
-	and a callable would test truthy no matter what it wrapped."
+	"Read as values, not as methods: the descriptor's own docstring and module,
+	and the names it refuses, as an object with no name does.
+	``__isabstractmethod__'' is a @property in CPython, so it too must READ as a
+	value -- abc consults it with getattr and a callable would test truthy no
+	matter what it wrapped."
 
 	^ IdentitySet new
 		add: #'__name__';

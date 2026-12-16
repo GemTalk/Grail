@@ -37,6 +37,7 @@ functools_singledispatchmethod_get class >> ___pythonValueAttrs___ [
 		add: #'__isabstractmethod__';
 		add: #'__type_params__';
 		add: #'__wrapped__';
+		add: #'__call_signature__';
 		yourself
 
 ]

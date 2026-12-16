@@ -8,6 +8,7 @@
 
 # Underscored so ``from inspect import *`` does not re-export them, which is
 # what CPython's own inspect does with its imports.
+import functools as _functools
 import sys as _sys
 import types as _types
 # CPython 3.14 re-exports annotationlib's get_annotations as inspect's own:
@@ -315,19 +316,22 @@ def isawaitable(obj):
 
 
 def isroutine(obj):
-    """CPython's definition, plus the one case its ismethoddescriptor term
-    covers that Grail's stub does not: a BUILT-IN type's method read through
-    the type (``str.upper'', ``object.__hash__'').  CPython reports those as
-    method descriptors; Grail reports a callable carrying ``__objclass__'' and
-    no ``__code__'' -- the line _types._FunctionTypeMeta draws to keep them out
-    of FunctionType.  Without it they read as "data" to classify_class_attrs
-    and pydoc.  A method now includes a decorated one read through an
-    instance (#1458)."""
+    """CPython's definition, plus one case: a method of a built-in CALLABLE type
+    read through the type (``types.FunctionType.__call__'').  CPython's is a slot
+    wrapper, which its ismethoddescriptor term covers; Grail's is a callable
+    carrying ``__objclass__'' and no ``__code__'', of a type with no ``__get__''.
+
+    The last term of CPython's is a singledispatchmethod read through its class
+    or an instance.  It binds, so it is no descriptor, and it is an instance of a
+    plain class, so it is no function either: without its own term it is "data"
+    to classify_class_attrs, and pydoc prints its repr in place of its
+    signature."""
     return (isbuiltin(obj)
             or isfunction(obj)
             or ismethod(obj)
             or ismethoddescriptor(obj)
             or ismethodwrapper(obj)
+            or isinstance(obj, _functools._singledispatchmethod_get)
             or _is_builtin_method_read_through_type(obj))
 
 
@@ -719,7 +723,9 @@ def _signature_from_spec(func, annotation_format=None):
     only a def has one, and every def with parameters has a spec -- so
     ``def f() -> User'' is ``() -> User''.  It answered ``()'' with the
     annotation lost, and FastAPI, which takes a route's response model from
-    it, validated nothing.
+    it, validated nothing.  Only where func IS a def, though: an instance that
+    functools.update_wrapper gave a function's annotations has a ``return'' too,
+    and what it takes is its class's ``__call__''.
     """
     spec = getattr(func, '__signature_spec__', None)
     if spec is not None and not spec:
@@ -736,7 +742,7 @@ def _signature_from_spec(func, annotation_format=None):
     else:
         ann = _annotations_for_render(func)
     if spec is None:
-        if 'return' in ann:
+        if 'return' in ann and (isfunction(func) or ismethod(func)):
             return Signature(parameters=[],
                              return_annotation=ann['return'])
         return None
@@ -1053,7 +1059,12 @@ def signature(obj, *args, **kwargs):
 
     Step 2 is what makes ``.parameters`` non-empty and ``str(sig)`` real;
     before it, every Python-defined callable landed on step 4.
+
+    An object that is not callable has no signature, and that is CPython's
+    TypeError.  It landed on step 4 too, so ``signature(3)`` was ``()``.
     """
+    if not callable(obj):
+        raise TypeError('{!r} is not a callable object'.format(obj))
     sig = getattr(obj, '__signature__', None)
     if isinstance(sig, Signature):
         return sig
@@ -1062,7 +1073,6 @@ def signature(obj, *args, **kwargs):
     # partial supplies, as CPython's _signature_from_callable does.  It
     # answered ``()'', so FastAPI saw no parameters on ``partial(main, "foo")''
     # and never read the query string (test_callable_endpoint).
-    import functools as _functools
     if isinstance(obj, _functools.partial):
         return _signature_get_partial(signature(obj.func, **kwargs), obj)
 
@@ -1105,7 +1115,12 @@ def signature(obj, *args, **kwargs):
             if sig is not None:
                 return sig
         text = getattr(obj, '__call_signature__', None)
-        if not isinstance(text, str):
+        if isinstance(text, str):
+            # Real Parameters, so getfullargspec can read them.
+            sig = _signature_from_text(text)
+            if sig is not None:
+                return sig
+        else:
             call = getattr(type(obj), '__call__', None)
             text = getattr(call, '__text_signature__', None) if call is not None else None
         if not isinstance(text, str):
@@ -1391,7 +1406,7 @@ class Signature:
             out[p.name] = p
         return out
 
-    def _rendered_parts(self):
+    def _rendered_parts(self, quote_annotation_strings=True):
         """The parameter list as CPython renders it, ONE ENTRY PER ELEMENT --
         the ``/`` and bare ``*`` separators included as entries of their own.
 
@@ -1418,7 +1433,9 @@ class Signature:
 
             annotated = p.annotation is not Parameter.empty
             if annotated:
-                text = text + ': ' + formatannotation(p.annotation)
+                text = text + ': ' + formatannotation(
+                    p.annotation,
+                    quote_annotation_strings=quote_annotation_strings)
             if p.default is not Parameter.empty:
                 text = text + (' = ' if annotated else '=') + repr(p.default)
             rendered.append(text)
@@ -1452,22 +1469,22 @@ class Signature:
         described the class as though it were a plain value
         (``Color = <enum 'Color'>'').
 
-        *quote_annotation_strings* is accepted and ignored: it asks for a string
-        annotation to be rendered WITHOUT its quotes, and Grail's
-        formatannotation has no such mode.  Ignoring it renders a string
-        annotation quoted, which is what this module already did everywhere
-        else -- consistent, and wrong only for a signature built with the
-        STRING annotation format, which Grail does not produce.
+        With *quote_annotation_strings* false a string annotation is rendered
+        without its quotes.  pydoc asks for that, having read the annotations in
+        the STRING format: it was ignored, so help() of any annotated function
+        read ``f(x: 'int') -> 'str'``.
         """
 
         if self._text is not None:
             return self._text
-        parts = self._rendered_parts()
+        parts = self._rendered_parts(quote_annotation_strings)
         rendered = '(' + ', '.join(parts) + ')'
         if max_width is not None and len(rendered) > max_width:
             rendered = '(\n    ' + ',\n    '.join(parts) + '\n)'
         if self.return_annotation is not Parameter.empty:
-            rendered = rendered + ' -> ' + formatannotation(self.return_annotation)
+            rendered = rendered + ' -> ' + formatannotation(
+                self.return_annotation,
+                quote_annotation_strings=quote_annotation_strings)
         return rendered
 
     def __repr__(self):
@@ -2638,22 +2655,27 @@ def isdatadescriptor(object):
     return hasattr(tp, "__set__") or hasattr(tp, "__delete__")
 
 
-def ismethoddescriptor(obj):
-    # STILL A STUB, deliberately, unlike isdatadescriptor above.  CPython's test
-    # is ``hasattr(type(obj), "__get__") and not hasattr(type(obj), "__set__")'',
-    # which in Grail would answer True for every UnboundMethod and BoundMethod --
-    # both are reached through a __get__ -- and so would reroute pydoc.docroutine
-    # and pydoc.render_doc for every ordinary method in the corpus.  Nothing
-    # measured needs it, so it keeps the conservative answer until something does.
-    #
-    # The one exception is a built-in type's class method as its __dict__
-    # holds it, ``dict.__dict__['fromkeys'']'': Grail has the real
-    # classmethod_descriptor for that, which CPython's test calls a method
-    # descriptor, and doctest's _from_module raises "object must be a class
-    # or function" for a routine that is none of the kinds it knows -- so
-    # every DocTestSuite over a module holding a built-in type failed to load
-    # (test_builtin, test_enum).
-    return isinstance(obj, _types.ClassMethodDescriptorType)
+def ismethoddescriptor(object):
+    """Return true if the object is a method descriptor.
+
+    But not if ismethod() or isclass() or isfunction() are true.
+
+    CPython's own test: the TYPE has a __get__ and neither a __set__ nor a
+    __delete__.  So a staticmethod, classmethod, partialmethod, cached_property
+    or singledispatchmethod as a class's __dict__ holds it, a built-in type's
+    method read through the type, and an instance of any user class with only a
+    __get__.
+
+    It was a stub that answered True for one built-in kind, because the test
+    would have been True for every ordinary method.  isfunction and ismethod
+    have since come to tell the truth about those, and they are excluded first."""
+    if isclass(object) or ismethod(object) or isfunction(object):
+        # mutual exclusion
+        return False
+    tp = type(object)
+    return (hasattr(tp, "__get__")
+            and not hasattr(tp, "__set__")
+            and not hasattr(tp, "__delete__"))
 
 
 def isabstract(object):
