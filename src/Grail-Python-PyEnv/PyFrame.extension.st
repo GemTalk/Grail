@@ -41,6 +41,104 @@ PyFrame >> ___adoptSuspendedGenerator___ [
 ]
 
 { #category : 'Grail-Tracebacks' }
+PyFrame >> ___classBodyClassNamed___: aName [
+	"The class whose body this class-body frame is running, or nil when it
+	cannot be told.  Kept once found, so a later read does not have to find it
+	again.
+
+	The class is not among the frame's variables in every shape (a
+	method-local class is built in a temp the walk does not report), so it is
+	found where every running class body records itself: the binding record
+	table (Object >> ___classBodyOpenBindingRecord___), keyed by the class.  A
+	class there whose name is the frame's is the one, when it is the only
+	one.  With several -- two bodies of one name running at once, or a record
+	a raising body left behind -- the one the frame holds as a variable wins,
+	and otherwise nil: the frame keeps the answer it had rather than guess."
+
+	| kept table found snap |
+	kept := [self @env0:dynamicInstVarAt: #'___classBodyClass___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	kept isNil ifFalse: [^ kept].
+	table := SessionTemps @env0:current @env0:at: #'GrailClassBodyBindings' otherwise: nil.
+	table isNil ifTrue: [^ nil].
+	found := OrderedCollection @env0:new.
+	table @env0:keysDo: [:cls | | nm |
+		nm := [cls __name__] @env0:on: Error do: [:e |
+			(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+			e @env0:return: nil].
+		(nm ~~ nil and: [(nm @env0:asString @env0:= aName) == true])
+			ifTrue: [found @env0:add: cls]].
+	(found @env0:size @env0:> 1) ifTrue: [
+		snap := self ___liveLocalsSnapshot___.
+		found := snap isNil
+			ifTrue: [#()]
+			ifFalse: [found @env0:select: [:cls | | hit |
+				hit := false.
+				snap @env0:keysAndValuesDo: [:k :v | v == cls ifTrue: [hit := true]].
+				hit]]].
+	(found @env0:size @env0:= 1) ifFalse: [^ nil].
+	self @env0:dynamicInstVarAt: #'___classBodyClass___' put: (found @env0:at: 1).
+	^ found @env0:at: 1
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame >> ___classBodyNamespace___ [
+	"f_locals for a CLASS BODY's frame (#2410), or nil when this is not one or
+	its class cannot be found.
+
+	On the IR arm a class body runs in a method of its own, the class's helper
+	``___irClassDef_<n>_<C>___'', and its temps are not the body's names: those
+	are bindings of the class being built.  CPython's f_locals there IS the
+	class namespace, and so is what locals(), vars() and dir() read from the
+	frame (builtins >> locals).  So the answer is the mapping the class body's
+	own locals() answers (builtins >> ___classBodyLocals___:forClass:): the names
+	the body has bound so far, in order, and writes through it bind the class.
+
+	It has no compiled read of each name, as a locals() written in the body
+	does, so each value is read off the class: the body's dynamic binding
+	(Object >> ___classBodyDynamicRead___:), else the class's own attribute
+	(Object >> ___classDict___).
+
+	Rebuilt on every read while the body runs, as it grows; once the body has
+	finished, the last answer is kept.  Only for the frame named for the class:
+	a lambda in the body runs as a block of the same method and is a frame of
+	its own."
+
+	| meth name code cls order dict thunks answer |
+	meth := [self @env0:dynamicInstVarAt: #'___liveMethod___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	meth isNil ifTrue: [^ nil].
+	name := BaseException @env0:___classBodyHelperClassNameFor___: meth @env0:selector.
+	name isNil ifTrue: [^ nil].
+	code := [self @env0:dynamicInstVarAt: #'f_code']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	code isNil ifTrue: [^ nil].
+	(([code @env0:dynamicInstVarAt: #'co_name']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil]) @env0:= name) == true
+			ifFalse: [^ nil].
+	answer := [self @env0:dynamicInstVarAt: #'___classBodyLocals___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	cls := self ___classBodyClassNamed___: name.
+	cls isNil ifTrue: [^ answer].
+	order := cls ___classBodyBindingOrder___.
+	order isNil ifTrue: [^ answer].
+	dict := nil.
+	thunks := order @env0:collect: [:sym |
+		{ sym. [(cls ___classBodyDynamicRead___: sym) ifNil: [
+			dict isNil ifTrue: [
+				dict := [cls ___classDict___] @env0:on: Error do: [:e |
+					(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+					e @env0:return: PyDict @env0:new]].
+			dict @env0:at: sym @env0:asString otherwise: nil]] }].
+	answer := ((Python @env0:at: #builtins) @env0:___instance___)
+		___classBodyLocals___: thunks forClass: cls.
+	self @env0:dynamicInstVarAt: #'___classBodyLocals___' put: answer.
+	^ answer
+
+]
+
+{ #category : 'Grail-Tracebacks' }
 PyFrame >> ___frameGenerator___ [
 	"The generator this frame is the gi_frame of, while that generator is
 	alive; nil otherwise.  Held weakly -- see PyGeneratorBase >> ___genFrame___."
@@ -613,10 +711,14 @@ PyFrame >> f_locals [
 	the method chain.  The probe below is for that same slot being set after this
 	method was found, and costs one read."
 
-	| stored cached |
+	| stored cached classNs |
 	stored := [self @env0:dynamicInstVarAt: #'f_locals']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	stored isNil ifFalse: [^ stored].
+	"A CLASS BODY's frame answers the class namespace, not its helper method's
+	temps (#2410)."
+	classNs := self ___classBodyNamespace___.
+	classNs isNil ifFalse: [^ classNs].
 	cached := [self @env0:dynamicInstVarAt: #'___liveLocalsView___']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	cached isNil ifFalse: [^ cached].

@@ -316,14 +316,15 @@ EXPECTED = {
 }
 
 # KNOWN GAPS, held apart from EXPECTED: CPython's answers, which Grail does not
-# give yet on either arm, for reasons other than #2374.
+# give yet, for reasons other than #2374.
 #   module.module_comprehension_unbound  vars() in a module-level comprehension
 #                      lists the module's globals beside the targets (#2396).
 #   moddef.class_module_def_before  dir() in a class body, in a module whose
 #                      def named dir has not run yet: the call is the module's
 #                      (a method of the module), which hands it to the builtin's
-#                      value, and that reads the frame -- which does not see a
-#                      class body (builtins.locals() there is the same gap).
+#                      value, and that reads the frame.  On the IR arm the class
+#                      body's frame answers the class namespace (#2410), so it
+#                      agrees there; the text arm has no class-body frame (P6).
 #   module.class_def_named  a class-body def named like a builtin does not shadow
 #                      it in a class-body call (``def len'' too): the builtin
 #                      fast path's shadow test reads class attributes only.
