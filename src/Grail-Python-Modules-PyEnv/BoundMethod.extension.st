@@ -219,12 +219,19 @@ BoundMethod class >> ___grailShadowHolder___: aShadowSelector from: aClass [
 	whichClassIncludesSelector: answered it while every shadow was compiled
 	or generated for the class holding it; since P2.3b an IR shadow is the
 	DEFINER's method shared under the shadow key, on a subclass too, and that
-	primitive answers a method's inClass.  Asked only for a pinned selector."
+	primitive answers a method's inClass.  Asked only for a pinned selector.
 
-	| c |
+	nil when a class with a method of its own comes first: what that class
+	answers is not what was pinned above it.  ``f = o.m'', where o's class
+	overrides m, ran the BASE's m once the base's had been patched."
+
+	| c original |
+	original := (aShadowSelector @env0:asString @env0:copyFrom: 14
+		to: aShadowSelector @env0:size) @env0:asSymbol.
 	c := aClass.
 	[c ~~ nil] whileTrue: [
 		(c @env0:includesSelector: aShadowSelector environmentId: 1) ifTrue: [^ c].
+		(c @env0:includesSelector: original environmentId: 1) ifTrue: [^ nil].
 		c := c @env0:superclass].
 	^ nil
 
