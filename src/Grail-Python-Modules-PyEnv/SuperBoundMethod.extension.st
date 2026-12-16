@@ -236,7 +236,7 @@ SuperBoundMethod >> value: positional value: kwargs [
 	in the same class, so run that.  Gated on this session having installed a
 	dispatcher at all, so an ordinary super() call pays one lookup."
 	((SessionTemps @env0:current @env0:at: #'GrailSelfSendDispatcherInstalls' otherwise: 0) @env0:> 0)
-		ifTrue: [ | shadow cls ov found |
+		ifTrue: [ | shadow found |
 			shadow := method @env0:inClass
 				@env0:compiledMethodAt: ('___grailOrig_' @env0:, method @env0:selector @env0:asString) @env0:asSymbol
 				environmentId: 1 otherwise: nil.
@@ -248,12 +248,12 @@ SuperBoundMethod >> value: positional value: kwargs [
 				as the dispatcher would call it (test_htmlparser's
 				test_base_class_methods_called patches ParserBase.__init__ and
 				expects HTMLParser's ``super().__init__()'' to reach the mock)."
-				cls := method @env0:inClass.
-				ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
-				[cls ~~ nil and: [found == nil]] @env0:whileTrue: [
-					found := object @env0:___grailStoredClassAttrIn___: cls
-						named: selector @env0:asSymbol overlay: ov.
-					cls := cls @env0:superclass].
+				"In MRO order from the class whose method this is, and no
+				further than the first class that has the name: that method may be
+				a copy of a secondary base's, which the chain does not reach."
+				found := obj ___mroStoredAttr___: selector @env0:asSymbol
+					of: ((obj @env0:isKindOf: Behavior) ifTrue: [obj] ifFalse: [obj @env0:class])
+					from: method @env0:inClass.
 				found @env0:notNil ifTrue: [
 					^ obj @env0:___grailCallOverride___: { true. found }
 						name: selector @env0:asSymbol args: positional kw: kwargs].

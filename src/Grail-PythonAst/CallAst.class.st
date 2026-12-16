@@ -598,7 +598,7 @@ CallAst class >> ___printClassObjectOn___: aStream cellSelector: aCellSelector [
 
 	Neither route is right in a def the class build emits INLINE -- one in a
 	class-body ``if'', and the method a PEP 695 scope function there returns
-	(PythonParser >> ___rewriteGenericFunctionAt___:decorators:).  The cell read
+	(PythonParser >> ___rewriteGenericFunctionAt___:typeParams:decorators:).  The cell read
 	went to Smalltalk ``self'', which there is the receiver of the function the
 	class is built in, so zero-argument super() in a class defined in a
 	function saw None (test_type_params test_super).  The class's own build
@@ -5824,7 +5824,7 @@ CallAst >> ___superObjTempName___ [
 
 	Only for the value-form def ITSELF, and for the method a PEP 695 scope
 	function in that position returns, which is the method the class body
-	binds (PythonParser >> ___rewriteGenericFunctionAt___:decorators:).  Any
+	binds (PythonParser >> ___rewriteGenericFunctionAt___:typeParams:decorators:).  Any
 	other def nested inside it keeps the outer-receiver rule the method case
 	has (see printSmalltalkOn:'s precondition-2 comment), which this does not
 	change."
