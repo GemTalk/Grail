@@ -10,6 +10,15 @@ SuperBoundMethod class >> obj: anObj resolver: aResolver selector: aSym [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+SuperBoundMethod >> ___call__: positional kw: kwargs [
+	"``super().m.__call__(x)'' is ``super().m(x)'' -- see UnboundMethod >>
+	___call__:kw:."
+
+	^ self value: positional value: kwargs
+
+]
+
 { #category : 'Grail-Printing' }
 SuperBoundMethod >> ___reprName___ [
 	"The __qualname__ of the function the resolver finds for some arity --

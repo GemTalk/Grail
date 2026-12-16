@@ -71,6 +71,15 @@ functools_singledispatchmethod_get >> ___boundInstance___ [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+functools_singledispatchmethod_get >> ___call__: positional kw: kwargs [
+	"``o.m.__call__(x)'' is ``o.m(x)'' -- see UnboundMethod >>
+	___call__:kw:."
+
+	^ self value: positional value: kwargs
+
+]
+
 { #category : 'Grail-Attribute Access' }
 functools_singledispatchmethod_get >> ___forwardAttr___: aSym [
 	"Metadata is FORWARDED to the descriptor, not copied.  The descriptor

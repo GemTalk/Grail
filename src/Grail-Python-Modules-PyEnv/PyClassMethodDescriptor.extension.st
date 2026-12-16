@@ -62,6 +62,15 @@ PyClassMethodDescriptor >> ___boundTo: aClass [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+PyClassMethodDescriptor >> ___call__: positional kw: kwargs [
+	"``vars(dict)['fromkeys'].__call__(dict, x)'' is the call itself -- see
+	UnboundMethod >> ___call__:kw:."
+
+	^ self value: positional value: kwargs
+
+]
+
 { #category : 'Grail-Descriptor Protocol' }
 PyClassMethodDescriptor >> ___call: positional kw: keywords [
 	"descr(cls, *args, **kwargs) is descr.__get__(None, cls)(*args, **kwargs)
