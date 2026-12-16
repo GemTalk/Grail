@@ -6205,6 +6205,22 @@ FunctionDefAst >> ___reservedParamRebound___: aName assigned: assignedNames [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___staticMethodIsOutermost___ [
+	"Is ``@staticmethod'' the OUTERMOST decorator on this def, so that the
+	class must hold staticmethod(deco(f))?  The same question
+	___classMethodIsOutermost___ asks, with the same answer for the other
+	positions: ``@deco @staticmethod def f'' is deco(staticmethod(f)), and what
+	deco returns is what the class holds."
+
+	| first |
+	decorator_list isNil ifTrue: [^ false].
+	decorator_list isEmpty ifTrue: [^ false].
+	first := decorator_list at: 1.
+	^ (first isKindOf: Symbol) and: [first asSymbol == #'staticmethod']
+
+]
+
 { #category : 'Grail-Module Method Compilation' }
 FunctionDefAst >> ___stmtEndsWithInlineReturn___: stmt [
 	"True when emitting stmt in a ``^''-return mode leaves a caret
@@ -10000,7 +10016,12 @@ FunctionDefAst >> printMethodDecoratorsOn: e decorators: decoList className: aCl
 	``cls'' (see printMethodDecoratorChainOn:), so re-apply the classmethod
 	descriptor over the result -- classmethod(deco(m)), CPython's order.
 	PyClassMethod already answers __get__, which the class-attribute read
-	paths honour, so the class gets bound on every access shape."
+	paths honour, so the class gets bound on every access shape.
+
+	The same for an outermost @staticmethod: staticmethod(deco(f)).  Stored
+	bare, the wrapper deco returned was an ordinary function in the class, and
+	an instance bound itself to it -- ``self.f(1)'' under ``@staticmethod
+	@lru_cache'' raised ``takes 1 positional argument but 2 were given''."
 	e statement: [
 		e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: aClassName] with: {
 			[e symbol: name].
@@ -10017,7 +10038,9 @@ FunctionDefAst >> printMethodDecoratorsOn: e decorators: decoList className: aCl
 			(self ___decoratorBaseIsClassMethod___
 				and: [self ___classMethodIsOutermost___])
 				ifTrue: [e paren: [e send: #'__new__:' env: 1 to: [e var: 'PyClassMethod'] with: {chain}]]
-				ifFalse: [chain value]]}].
+				ifFalse: [self ___staticMethodIsOutermost___
+					ifTrue: [e paren: [e send: #'__new__:' env: 1 to: [e var: 'PyStaticMethod'] with: {chain}]]
+					ifFalse: [chain value]]]}].
 	"The namespace a metaclass is handed must hold the DECORATED object; see
 	object class >> ___grailNsRebind___:."
 	e statement: [
