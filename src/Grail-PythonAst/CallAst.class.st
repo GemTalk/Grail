@@ -729,7 +729,7 @@ CallAst class >> ___recordClassCellMethod___ [
 	___codeTableKeyFor___:), the selector its function handle looks itself up
 	by, which UnboundMethod >> ___classCellOwnerFor___: and the co_freevars
 	stamp (Behavior >> ___grailStampClassCellFreevars___:owner:) match against.
-	For a property's setter (``x:'') and deleter (``___propDeleter_x'') that is
+	For a property's setter (``___propSetter_x'') and deleter (``___propDeleter_x'') that is
 	not the def's name, so neither reported the cell, and dataclass(slots=True)
 	could not re-point it at the new class (test_dataclasses'
 	test_slots_dunder_class_property_deleter)."
@@ -2247,6 +2247,26 @@ CallAst >> ___compileWarningsDo___: aBlock [
 ]
 
 { #category : 'Grail-Direct Calls' }
+CallAst >> ___directCallMayReadProperty___ [
+	"Whether this direct call is ``self.m()'', whose selector is also the GETTER
+	of a property ``m''.  The class's own properties take another path (exclusion
+	10 of ___directCallSelector___), but one it inherits is not known until it
+	runs: the send ran the getter and answered its value, never called.
+
+	So the call asks first whether self answers ``m:'', which every property
+	does, and only then looks closer (object >> ___directCallPaired___:).  The
+	question costs about 12 ns, however deep the class; load-then-call for every
+	such call would cost 4 us.  With arguments there is nothing to ask: ``m:'' of
+	a property tells a call from a store itself (ClassDefAst >>
+	___propertySetterStubSourceFor___:), and it has no ``m:_:''."
+
+	^ arguments isEmpty
+		and: [(function value isKindOf: NameAst)
+		and: [self class isSelfReference: function value id]]
+
+]
+
+{ #category : 'Grail-Direct Calls' }
 CallAst >> ___directCallSelector___ [
 	"The fixed-arity env-1 selector for a direct attribute call, or nil when this
 	call keeps the legacy load-then-call shape.  Behind GRAIL_DIRECT_CALLS; see
@@ -2361,9 +2381,11 @@ CallAst >> ___directCallSelector___ [
 	attrSym := attrName asSymbol.
 	"10. ``self.p(args)'' where p is one of this class's OWN @property or
 	decorated defs -- the exclusions classSelfSendSelector makes, for the same
-	reasons.  A property's getter is the unary ``p'' and its setter ``p:'', so
-	``self.factory()'' read the property instead of calling its value and
-	``self.p(x)'' would store x; a decorated def's selector is the RAW
+	reasons.  A property's getter is the unary ``p'', so ``self.factory()''
+	read the property instead of calling its value.  (An INHERITED property is
+	not known here: its ``p:'' tells a call from a store as it runs, and a
+	zero-argument call looks for one first, ___directCallMayReadProperty___.)
+	A decorated def's selector is the RAW
 	function, and the class-body store of a property over its own def installs
 	no dispatcher to redirect it (object class >>
 	___grailClassBodyStore___:name:shadowsIn:)."
@@ -3544,6 +3566,26 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 		recv := function value ___emitIRValueOn___: aBuilder.
 		argVals := arguments collect: [:a | a ___emitIRValueOn___: aBuilder].
 		aBuilder atNode: self.
+		self ___directCallMayReadProperty___ ifTrue: [
+			| name |
+			name := self ___directCallSelector___.
+			^ aBuilder
+				ifValue: (aBuilder
+					send: #'___respondsTo___:' to: recv
+					with: { aBuilder obj: (name , ':') asSymbol } env: 1)
+				then: [ | again |
+					again := function value ___emitIRValueOn___: aBuilder.
+					"Reading self again labels the builder with it, and a
+					traceback pointed at ``self'' rather than the call
+					(test_with testExceptionLocation)."
+					aBuilder atNode: self.
+					aBuilder add: (aBuilder
+						send: #'___directCallPaired___:' to: again
+						with: { aBuilder obj: name } env: 1)]
+				else: [ | again |
+					again := function value ___emitIRValueOn___: aBuilder.
+					aBuilder atNode: self.
+					aBuilder add: (aBuilder send: name to: again with: #() env: 1)]].
 		^ aBuilder send: self ___directCallSelector___ to: recv with: argVals env: 1].
 	shape == #classBodySiblingCall ifTrue: [^ self ___emitIRClassBodySiblingCallOn___: aBuilder].
 	shape == #classBodyEvalExec ifTrue: [^ self ___classBodyEvalExecCall___ ___emitIRValueOn___: aBuilder].
@@ -6874,11 +6916,27 @@ CallAst >> printDirectAttributeCallOn: aStream selector: aSelector [
 	"Emit the direct keyword send for an attribute call:
 	    ((receiver) attr: arg1 _: arg2 ...)     or     ((receiver) attr)
 	Same shape as printAttributeCallFastPathOn:selector:, for a receiver that
-	could NOT be resolved at compile time."
+	could NOT be resolved at compile time.  A zero-argument call on ``self''
+	looks for a property first (___directCallMayReadProperty___):
+	    ((self ___respondsTo___: #'attr:')
+	        ifTrue: [self ___directCallPaired___: #'attr'] ifFalse: [self attr])"
 
 	| attrName nargs |
 	attrName := function ___mangledAttr___ asString.
 	nargs := arguments size.
+	self ___directCallMayReadProperty___ ifTrue: [
+		| recv |
+		recv := PrettyWriteStream on: Unicode7 new.
+		function value printSmalltalkWithParenthesisOn: recv.
+		recv := recv contents.
+		aStream
+			nextPutAll: '(('; nextPutAll: recv;
+			nextPutAll: ' @env1:___respondsTo___: #'''; nextPutAll: attrName;
+			nextPutAll: ':'') ifTrue: ['; nextPutAll: recv;
+			nextPutAll: ' @env1:___directCallPaired___: #'''; nextPutAll: attrName;
+			nextPutAll: '''] ifFalse: ['; nextPutAll: recv;
+			space; nextPutAll: attrName; nextPutAll: '])'.
+		^ self].
 	aStream nextPut: $(.
 	function value printSmalltalkWithParenthesisOn: aStream.
 	aStream space; nextPutAll: attrName.

@@ -148,19 +148,21 @@ IR_METHODS = [
     ('C', 'i', '___init__:kw:'),
     ('C', 'i', '_C__priv'), ('C', 'i', '_C__priv1:'), ('C', 'i', '__C__priv2:kw:'),
     ('C', 'i', 'callpriv'), ('C', 'i', '__add__:'), ('C', 'i', '__eq__:'),
-    ('C', 'i', 'p'), ('C', 'i', 'p:'),
+    ('C', 'i', 'p'), ('C', 'i', '___propSetter_p:'),
     ('C', 'c', 'cm'), ('C', 'c', 'cm1:'), ('C', 'c', '_cm2:kw:'), ('C', 'c', '_C__cmp:'),
     ('C', 'c', 'sm0'), ('C', 'c', 'sm:'), ('C', 'c', 'sm2:_:'), ('C', 'c', '_smk:kw:'),
-    ('E', 'i', 'p'), ('E', 'i', 'p:'),
+    ('E', 'i', 'p'), ('E', 'i', '___propSetter_p:'),
     ('G', 'i', 'get:'), ('G', 'c', 'mk'), ('G', 'c', 's'),
     ('L', 'i', 'm'), ('L', 'i', '_L__lp'), ('L', 'i', 'lp'), ('L', 'c', '_lc:kw:'),
-    ('L', 'i', 'q'), ('L', 'i', 'q:'),
+    ('L', 'i', 'q'), ('L', 'i', '___propSetter_q:'),
     ('T', 'i', 'test_a'),
 ]
 
 # Companions compiled from text beside them, under selectors of their own: a
-# redirected deleter in both forms, and the keyword-call forwarders.
+# redirected deleter in both forms, the keyword-call forwarders, and the public
+# setter, which tells a store from the call ``c.p(v)'' before it runs the def.
 TEXT_METHODS = [
+    ('C', 'i', 'p:'), ('E', 'i', 'p:'), ('L', 'i', 'q:'),
     ('C', 'i', '___propDeleter_p'), ('E', 'i', '____propDeleter_p:kw:'),
     ('C', 'i', '_plain:kw:'), ('C', 'i', '_one:kw:'), ('C', 'i', '__C__priv1:kw:'),
     ('C', 'c', '_cm1:kw:'),
