@@ -1254,11 +1254,17 @@ ClassDefAst >> ___codeTableKeyFor___: aDef [
 	found: ``C.p.fset.__code__'' raised, so
 	inspect.isfunction refused the def a setter's inner decorator receives
 	(SQLAlchemy's ``@p.setter @util.deprecated(...)'', at sqlalchemy.orm
-	import), and ``C.p.fget.__code__'' was the setter's."
+	import), and ``C.p.fget.__code__'' was the setter's.
+
+	Any other def by its MANGLED name, which is its selector: ``def __m'' in
+	``class P'' compiles to ``_P__m''.  Keyed by the name as written, a private
+	method's entry was never found and ``P._P__m.__code__'' raised (#2406).
+	The doc, signature and other per-method tables were keyed this way
+	already."
 
 	(self ___isRedirectedAccessor___: aDef)
 		ifTrue: [^ self ___redirectedAccessorNameFor___: aDef].
-	^ aDef name asString
+	^ aDef ___mangledName___ asString
 
 ]
 
