@@ -21,8 +21,9 @@ CPython 3.14's answer:
     decorator's when it has one, module-level and method-local (#2412);
   * the class-body frame's f_locals is the class namespace, live, and so is
     what builtins.locals(), vars() and dir() called as values read there,
-    module-level and method-local; a write through locals() binds the class
-    (#2410).
+    module-level and method-local, also after a body of the same name raised
+    and while one of the same name is running further out; a write through
+    locals() binds the class (#2410).
 
 KNOWN holds CPython's answer where Grail's IR arm does not give it yet, kept
 out of DISAGREEMENTS.  It is empty now.
@@ -108,6 +109,7 @@ EXPECTED = {
     'local_class_body_locals': (['b', 'm'], ['b', 'by_locals', 'm'], ['b', 'by_locals', 'by_vars', 'm'],
                                 ['b', 'by_dir', 'by_locals', 'by_vars', 'm']),
     'class_body_locals_write': 3,
+    'recursive_class_body_locals': (['c', 'inner'], 2),
 }
 
 KNOWN = {}

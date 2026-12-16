@@ -164,6 +164,29 @@ R['class_body_locals'] = (Namespace.by_locals, Namespace.by_vars, Namespace.by_d
                           Namespace.by_frame, Namespace.values, Namespace.later)
 
 
+def raises_in_body():
+    class K:
+        z = 0
+        raise ValueError
+
+
+try:
+    raises_in_body()
+except ValueError:
+    pass
+
+
+def recursive_namespace(n):
+    class K:
+        c = n
+        inner = recursive_namespace(n - 1) if n else None
+        seen = (public(builtins.locals()), c)
+    return K.seen
+
+
+R['recursive_class_body_locals'] = recursive_namespace(2)
+
+
 def local_namespace():
     x = 5
 

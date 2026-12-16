@@ -259,7 +259,7 @@ ModuleClassesIRTestCase >> testClassFramesOnTheTextArm [
 	| mod |
 	mod := self ___loadFramesIR: false.
 	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''body_caught'', ''body_frame'', ''class_body_locals'', ''class_body_locals_write'', ''comprehension_frame'', ''decorated_first_line'', ''header_order'', ''local_class_body_locals'', ''local_first_lines'', ''nested_frame'', ''plain_first_line'', ''raise_body'', ''raise_call'']'
+		equals: '[''body_caught'', ''body_frame'', ''class_body_locals'', ''class_body_locals_write'', ''comprehension_frame'', ''decorated_first_line'', ''header_order'', ''local_class_body_locals'', ''local_first_lines'', ''nested_frame'', ''plain_first_line'', ''raise_body'', ''raise_call'', ''recursive_class_body_locals'']'
 
 ]
 
