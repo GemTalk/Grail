@@ -82,7 +82,8 @@ json >> _dump: positional kw: kwargs [
 	fp := positional @env0:at: 2.
 	dumpsArgs := Array @env0:with: obj.
 	text := self _dumps: dumpsArgs kw: kwargs.
-	^ fp write: text
+	fp write: text.
+	^ None
 
 ]
 

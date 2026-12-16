@@ -591,7 +591,8 @@ KeyValueDictionary >> __delitem__: key [
 	absent := self ___absentMarker___.
 	(self ___removeStoredKey___: key) == absent ifTrue: [
 		KeyError ___signal___: key
-	]
+	].
+	^ None
 
 ]
 
@@ -951,7 +952,8 @@ KeyValueDictionary >> _update: positional kw: kwargs [
 { #category : 'Grail-Mutation Methods' }
 KeyValueDictionary >> clear [
 	"Remove all items from the dictionary"
-	self @env0:removeAllKeys: (self @env0:keys)
+	self @env0:removeAllKeys: (self @env0:keys).
+	^ None
 
 ]
 
@@ -1132,7 +1134,8 @@ KeyValueDictionary >> update: other [
 		pair := dict ___updateSeqPairAt___: idx from: iter __next__.
 		self @env0:at: (pair @env0:at: 1) put: (pair @env0:at: 2).
 		idx := idx @env0:+ 1]
-			@env0:on: StopIteration do: [:ex | done := true]]
+			@env0:on: StopIteration do: [:ex | done := true]].
+	^ None
 
 ]
 
