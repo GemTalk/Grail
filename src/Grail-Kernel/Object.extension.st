@@ -43,6 +43,20 @@ Object class >> ___directCallParse___: aSelector [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object class >> ___grailAttributesSetByType___ [
+	"The attributes of this BUILT-IN type whose assignment the type decides for
+	itself, in an override of __setattr__:_: or ___pyAttrStore___:put: -- an
+	exception's ``args'', which CPython's setter turns into a tuple.  A Python
+	subclass that assigns one through ``self'' must get there too, so it never
+	gets a slot (___grailDataDescriptorTakes___:in:).  The ones that are only
+	refused are in ___grailReadonlyAttributes___ and
+	___grailUnwritableAttributes___."
+
+	^ #()
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailClassAttrSetterDiverts___ [
 	"Asked on entry by every SYNTHESIZED setter whose selector a Python call can
@@ -250,6 +264,56 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object class >> ___grailCompileForwardingPair___: aName [
+	"Compile, on this class, the accessor pair for aName that has no storage of
+	its own: ``self.p'' and ``self.p = v'', which the methods of this class and
+	its ancestors spell as ``self ___pyattr_p___'' and ``self ___pyattr_p___: v'',
+	take the attribute protocol, and so reach a property's getter and setter."
+
+	| n getter lf |
+	n := aName asString.
+	getter := '___pyattr_' , n , '___'.
+	lf := Character lf asString.
+	{ getter , lf , '	^ self ___pyAttrLoad___: #''' , n , ''''.
+	  getter , ': ___1' , lf , '	self __setattr__: ''' , n , ''' _: ___1' } do: [:src |
+		[self @env1:___compileMethod: src category: 'Grail-Inferred Slots']
+			on: AbstractException do: [:ex | ex return: nil]].
+	^ self
+
+]
+
+{ #category : 'Grail-Slots' }
+Object class >> ___grailDataDescriptorTakes___: aSym in: anMro [
+	"Does ``obj.<aSym> = v'', on an instance of mine, go to a DATA DESCRIPTOR
+	instead of the instance's own storage?  anMro is my linearization.
+
+	The first class there that holds the name decides, as in CPython
+	(Objects/typeobject.c _PyType_Lookup, Objects/object.c
+	_PyObject_GenericSetAttrWithDict).  A property, or any other value with a
+	__set__ or a __delete__, takes the store; a method, a plain value or a
+	descriptor with only a __get__ leaves it to the instance.  A name in
+	__slots__ is a descriptor as well, but its accessor pair IS its store, so it
+	answers false."
+
+	| attr |
+	attr := aSym asString.
+	anMro do: [:cls | (cls isKindOf: Behavior) ifTrue: [ | stored |
+		stored := cls @env1:___nearestStoredClassAttrFrom___: cls through: cls name: aSym.
+		stored == nil ifFalse: [^ cls @env1:___isDataDescriptorValue___: stored].
+		((cls class includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+			and: [cls @env1:___grailOwnPropertyNames___ includes: aSym]) ifTrue: [^ true].
+		((cls class includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+			and: [cls @env1:___pyDeclaredSlotNames___ includes: aSym]) ifTrue: [^ false].
+		((cls includesSelector: #'___pyDefinedClass___' environmentId: 1) not
+			and: [(cls ___grailAttributesSetByType___ includes: attr)
+				or: [(cls ___grailReadonlyAttributes___ includes: attr)
+				or: [cls ___grailUnwritableAttributes___ includes: attr]]]) ifTrue: [^ true].
+		(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ false]]].
+	^ false
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailDefCategoryOf___: aSelector on: aClass [
 	"The category aClass's own env-1 method aSelector is filed under -- or, for
@@ -346,6 +410,59 @@ Object class >> ___grailForgetPendingSelfSendOverrides___ [
 
 	SessionTemps @env0:current
 		@env0:removeKey: #'GrailPendingSelfSendOverrides' otherwise: nil.
+	^ self
+
+]
+
+{ #category : 'Grail-Slots' }
+Object class >> ___grailForwardingCandidates___: inferredNames [
+	"The attributes whose accessor pair on this class may have to forward to a
+	data descriptor (___grailNamesDataDescriptorsTake___:): the ones its methods
+	assign through ``self''; the ones whose pair it already has, on a rebuild,
+	since the edit may have made one a property here or in an ancestor; and the
+	ones its body bound to a value where an ancestor has a pair, as in
+	``p = property(...)'' below a class whose methods assign self.p."
+
+	| names meta holder overAPair |
+	names := IdentitySet withAll: (inferredNames collect: [:n | n asSymbol]).
+	names addAll: self ___grailOwnAccessorPairNames___.
+	overAPair := [:n | | getter |
+		getter := Symbol _existingWithAll: '___pyattr_' , n , '___'.
+		(getter ~~ nil and: [(self whichClassIncludesSelector: getter environmentId: 1) ~~ nil])
+			ifTrue: [names add: n]].
+	meta := self class.
+	(meta selectorsForEnvironment: 1) do: [:sel |
+		(sel numArgs = 0
+			and: [(meta categoryOfSelector: sel environmentId: 1) = #'Grail-Class Attrs'])
+				ifTrue: [overAPair value: sel]].
+	holder := [self @env1:___dynInstVars___] on: AbstractException do: [:ex | ex return: nil].
+	holder == nil ifFalse: [holder dynamicInstanceVariables do: overAPair].
+	^ names asArray
+
+]
+
+{ #category : 'Grail-Slots' }
+Object class >> ___grailForwardMergedDataDescriptors___ [
+	"Put right the slots of a class with several bases, once
+	___mergeSecondaryBases___:bases:resolved: has recorded its MRO.
+
+	Its accessor pairs are compiled while the first base is the only one it has
+	(___grailInstallInferredSlots___:declared:properties:indexed:), so an
+	attribute that a LATER base holds as a property had a slot, and
+	``self.p = v'' stored there past the setter.  So did one the first base's
+	methods assign, of a class where a later base has the property."
+
+	| mro seen walker |
+	mro := (Python at: #importlib) ___mroOf___: self.
+	seen := IdentitySet new.
+	walker := self.
+	[walker == nil or: [walker == Object]] whileFalse: [
+		walker ___grailOwnAccessorPairNames___ do: [:attr |
+			(seen includes: attr) ifFalse: [
+				seen add: attr.
+				(self ___grailDataDescriptorTakes___: attr in: mro)
+					ifTrue: [self ___grailCompileForwardingPair___: attr]]].
+		walker := walker superclass].
 	^ self
 
 ]
@@ -826,6 +943,18 @@ Object class >> ___grailModuleFunctionIsPatchable___: aSelector on: ownerClass [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object class >> ___grailNamesDataDescriptorsTake___: names [
+	"Those of names that a property or another data descriptor, mine or an
+	ancestor's, takes (___grailDataDescriptorTakes___:in:)."
+
+	| mro |
+	names isEmpty ifTrue: [^ #()].
+	mro := (Python at: #importlib) ___mroOf___: self.
+	^ names select: [:n | self ___grailDataDescriptorTakes___: n asSymbol in: mro]
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailNoteSelfSendNameConsidered___: aSymbol [
 	"Record that this class has been asked about aSymbol -- whether or not a
@@ -843,6 +972,23 @@ Object class >> ___grailNoteSelfSendNameConsidered___: aSymbol [
 		reg @env0:at: self put: inner].
 	inner @env0:add: aSymbol @env0:asSymbol.
 	^ self
+
+]
+
+{ #category : 'Grail-Slots' }
+Object class >> ___grailOwnAccessorPairNames___ [
+	"The attributes whose accessor pair (``___pyattr_x___'' and
+	``___pyattr_x___:'') this class itself holds, as
+	___grailInstallInferredSlots___:declared:properties:indexed: compiles them.
+	Empty for a class being built for the first time."
+
+	| names |
+	names := OrderedCollection new.
+	(self selectorsForEnvironment: 1) do: [:sel |
+		(sel last == $: and: [(sel beginsWith: '___pyattr_')
+			and: [(self categoryOfSelector: sel environmentId: 1) = #'Grail-Inferred Slots']])
+				ifTrue: [names add: (sel copyFrom: 11 to: sel size - 4) asSymbol]].
+	^ names asArray
 
 ]
 

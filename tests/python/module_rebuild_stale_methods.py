@@ -120,6 +120,21 @@ _BASE = 'import functools\nclass A:\n' + _PROP.replace('old', 'base')
 m, _ = rebuilt('setter_sub', _BASE + 'class K(A):\n' + _PROP, _BASE + 'class K(A):\n    pass\n')
 r['property_dropped_over_a_base_property'] = _call(lambda: _stored(m.K()))
 
+# A property keeps taking ``self.x = 1'' whichever class the edit changed.
+_STORES = 'class A:\n    def store(self):\n        self.x = 1\n        return self.x, self.__dict__\n'
+_IDLE = 'class A:\n    def store(self): return "nothing"\n'
+_SUB = 'class K(A):\n'
+_PASS = '    pass\n'
+for _stem, _old, _new in (
+        ('base_starts_storing_a_property', _IDLE + _SUB + _PROP, _STORES + _SUB + _PROP),
+        ('stored_name_becomes_a_property', _STORES + _SUB + _PASS, _STORES + _SUB + _PROP),
+        ('store_and_property_arrive_together', _IDLE + _SUB + _PASS, _STORES + _SUB + _PROP),
+        ('property_arrives_between', _STORES + 'class B(A):\n' + _PASS + _SUB.replace('A', 'B') + _PASS,
+         _STORES + 'class B(A):\n' + _PROP + _SUB.replace('A', 'B') + _PASS),
+        ('property_becomes_a_stored_name', _STORES + _SUB + _PROP, _STORES + _SUB + _PASS)):
+    m, _ = rebuilt('kept', _old, _new)
+    r[_stem] = _call(lambda: m.K().store())
+
 # A caller compiled against the OLD shape, in another module.
 _callee = _fresh_name('callee')
 _caller = _fresh_name('caller')
@@ -160,6 +175,11 @@ EXPECTED = {
     'cached_property_dropped': ("AttributeError: 'K' object has no attribute 'x'", "(1, {'x': 1})"),
     'cached_property_becomes_method': ("('new', 0)", "('new', 1)", "(1, {'x': 1})"),
     'property_dropped_over_a_base_property': "(('base', 1), {'_x': 1})",
+    'base_starts_storing_a_property': "(('old', 1), {'_x': 1})",
+    'stored_name_becomes_a_property': "(('old', 1), {'_x': 1})",
+    'store_and_property_arrive_together': "(('old', 1), {'_x': 1})",
+    'property_arrives_between': "(('old', 1), {'_x': 1})",
+    'property_becomes_a_stored_name': "(1, {'x': 1})",
 }
 
 KNOWN_DIVERGENCES = {

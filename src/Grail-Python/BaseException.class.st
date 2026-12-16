@@ -1333,6 +1333,15 @@ BaseException class >> ___generatorStackFor___: anException [
 
 ]
 
+{ #category : 'Grail-Slots' }
+BaseException class >> ___grailAttributesSetByType___ [
+	"``self.args = x'' stores tuple(x) where str() and repr() read it
+	(___pyAttrStore___:put:)."
+
+	^ #('args')
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___handledException___ [
 	"The exception currently being HANDLED -- what CPython sys.exc_info() /

@@ -9759,7 +9759,10 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 								copied add: sel.
 								self ___copyMethod___: sel from: eWalker to: aClass category: cat]].
 						self ___copyShadowsOf___: copied in: emd from: eWalker to: aClass].
-					eWalker := eWalker superClass]]]]
+					eWalker := eWalker superClass]]]].
+	"A property one of those bases holds takes the stores this class's methods
+	make, which have had a slot until now."
+	aClass ___grailForwardMergedDataDescriptors___
 
 ]
 

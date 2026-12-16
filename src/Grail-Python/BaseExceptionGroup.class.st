@@ -17,6 +17,14 @@ Class {
 	#category : 'Grail-Exceptions'
 }
 
+{ #category : 'Grail-Slots' }
+BaseExceptionGroup class >> ___grailAttributesSetByType___ [
+	"``message'' and ``exceptions'' are read-only (___pyAttrStore___:put:)."
+
+	^ #('args' 'exceptions' 'message')
+
+]
+
 { #category : 'Grail-Python Attribute Hook' }
 BaseExceptionGroup class >> ___pythonValueAttrs___ [
 	"``eg.message'' / ``eg.exceptions'' are VALUE attributes in CPython, not
