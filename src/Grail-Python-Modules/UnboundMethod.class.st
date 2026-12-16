@@ -65,6 +65,21 @@ UnboundMethod class >> ___noReceiver___ [
 
 ]
 
+{ #category : 'Grail-Descriptor' }
+UnboundMethod class >> ___propertySetterOf___: aClass name: aName [
+	"A handle on the ``@x.setter'' def aClass itself holds for its property
+	aName, or nil: the property is read-only, or was not compiled from a
+	class body (ClassDefAst >> ___redirectedAccessorNameFor___:)."
+
+	| base |
+	base := '___propSetter_' , aName asString.
+	((aClass includesSelector: (base , ':') asSymbol environmentId: 1)
+		or: [aClass includesSelector: ('_' , base , ':kw:') asSymbol environmentId: 1])
+			ifFalse: [^ nil].
+	^ self @env1:definingClass: aClass selector: base asSymbol
+
+]
+
 { #category : 'Grail-Python Names' }
 UnboundMethod class >> ___pyDisplayNameOf___: aSelector forClass: aClass [
 	"The name a PRIVATE method was WRITTEN with, or nil.
@@ -88,18 +103,11 @@ UnboundMethod class >> ___pyDisplayNameOf___: aSelector forClass: aClass [
 	| s sym c |
 	aClass isNil ifTrue: [^ nil].
 	s := aSelector asString.
-	"A property ACCESSOR compiled under a private selector -- a deleter as
-	``___propDeleter_x'', a decorated property's setter as ``___propSetter_x''
-	(ClassDefAst >> ___redirectedAccessorNameFor___:) -- was written ``def x''.
-	Only ClassDefAst emits either prefix, so stripping it renames nothing
-	written by hand, and a decorator's functools.wraps then copies the name
-	CPython would (test_warnings DeprecatedTests.test_property)."
-	#('___propSetter_' '___propDeleter_') do: [:prefix |
-		(s size > prefix size and: [(s copyFrom: 1 to: prefix size) = prefix])
-			ifTrue: [
-				| rest |
-				rest := s copyFrom: prefix size + 1 to: s size.
-				^ (self ___pyDisplayNameOf___: rest forClass: aClass) ifNil: [rest]]].
+	"A property ACCESSOR compiled under a private selector was written ``def x'',
+	and a decorator's functools.wraps then copies the name CPython would
+	(test_warnings DeprecatedTests.test_property)."
+	sym := self ___writtenNameOf___: s.
+	sym == s ifFalse: [^ (self ___pyDisplayNameOf___: sym forClass: aClass) ifNil: [sym]].
 	(s size > 3 and: [(s at: 1) == $_ and: [(s at: 2) ~~ $_]]) ifFalse: [^ nil].
 	(s indexOfSubCollection: '__' startingAt: 3) = 0 ifTrue: [^ nil].
 	sym := s asSymbol.
@@ -212,6 +220,23 @@ UnboundMethod class >> ___slotWrapperNames___ [
 		#'__rrshift__' #'__rshift__' #'__rsub__' #'__rtruediv__' #'__rxor__'
 		#'__set__' #'__setattr__' #'__setitem__' #'__str__' #'__sub__'
 		#'__truediv__' #'__xor__')
+
+]
+
+{ #category : 'Grail-Python Attribute Hook' }
+UnboundMethod class >> ___writtenNameOf___: aString [
+	"aString without the prefix of a property accessor's private selector -- a
+	deleter compiles as ``___propDeleter_x'', a setter as ``___propSetter_x'', a
+	decorated property's getter as ``___propGetter_x'' (ClassDefAst >>
+	___redirectedAccessorNameFor___:) -- and aString itself when it has none.
+	Only ClassDefAst emits these prefixes, so nothing written by hand is
+	renamed."
+
+	(aString size > 14 and: [(aString copyFrom: 1 to: 7) = '___prop']) ifFalse: [^ aString].
+	#('___propSetter_' '___propDeleter_' '___propGetter_') do: [:prefix |
+		(aString size > prefix size and: [(aString copyFrom: 1 to: prefix size) = prefix])
+			ifTrue: [^ aString copyFrom: prefix size + 1 to: aString size]].
+	^ aString
 
 ]
 

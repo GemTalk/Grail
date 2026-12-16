@@ -3424,6 +3424,13 @@ NameAst >> ___namesNoReceiver___: aSymbol [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+NameAst >> ___noteNamesIn___: aScope [
+
+	(ctx isKindOf: LoadAst) ifTrue: [aScope use: id] ifFalse: [aScope bind: id]
+
+]
+
 { #category : 'Grail-code generation' }
 NameAst >> ___printSiblingFunctionOn___: aStream [
 	"A class-body read of a sibling def's name answers THE FUNCTION -- the

@@ -694,6 +694,14 @@ LambdaAst >> ___nameIsBoundBetween___: aNameAst [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+LambdaAst >> ___noteNamesIn___: aScope [
+	"Its defaults.  The body is a scope that can declare nothing."
+
+	aScope visit: args
+
+]
+
 { #category : 'Grail-scoping' }
 LambdaAst >> ___snapshotFreeVariableNames___ [
 	"The FREE VARIABLES of this lambda, sorted: names its body reads -- at any

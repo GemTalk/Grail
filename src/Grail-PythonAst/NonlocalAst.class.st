@@ -15,14 +15,15 @@ Object
   AbstractNode(parent)
     AbstractLocationNode(beginLine beginColumn endLine endColumn)
       StatementAst
-        NonlocalAst(names)
+        NonlocalAst(names writtenNames)
 
 "
 Class {
 	#name : 'NonlocalAst',
 	#superclass : 'StatementAst',
 	#instVars : [
-		'names'
+		'names',
+		'writtenNames'
 	],
 	#category : 'Grail-Parser'
 }
@@ -132,6 +133,13 @@ NonlocalAst >> ___irRefusalDetail___: localSet [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+NonlocalAst >> ___noteNamesIn___: aScope [
+
+	aScope declareNonlocal: self
+
+]
+
 { #category : 'Grail-other' }
 NonlocalAst >> names [
 	^names
@@ -161,5 +169,20 @@ NonlocalAst >> printSmalltalkOn: aStream [
 	this pattern."
 
 	"Emit nothing — declaration-only."
+
+]
+
+{ #category : 'Grail-name mangling' }
+NonlocalAst >> writtenNames [
+	"The names as the source spells them, which an error message quotes.  In a
+	class, names holds ``__x'' mangled."
+
+	^ writtenNames
+
+]
+
+{ #category : 'Grail-name mangling' }
+NonlocalAst >> writtenNames: newValue [
+	writtenNames := newValue
 
 ]

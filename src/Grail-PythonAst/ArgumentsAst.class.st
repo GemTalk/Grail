@@ -31,6 +31,26 @@ ArgumentsAst >> ___bindsParameterNamed___: aSymbol [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+ArgumentsAst >> ___noteNamesIn___: aScope [
+	"The defaults are evaluated in the scope the def or lambda is in.  The
+	parameters belong to the one it opens (___noteParametersIn___:), and the
+	annotations to scopes of their own."
+
+	aScope visit: defaults.
+	aScope visit: kw_defaults
+
+]
+
+{ #category : 'Grail-declaration checks' }
+ArgumentsAst >> ___noteParametersIn___: aScope [
+	"Note every parameter in aScope, the scope of the def these belong to."
+
+	posonlyargs , args , { vararg } , kwonlyargs , { kwarg } do: [:each |
+		each isNil ifFalse: [aScope parameter: each name]]
+
+]
+
 { #category : 'Grail-other' }
 ArgumentsAst >> appendDefault: aNode [
 	"Append a synthetic trailing default expression.  Used by the

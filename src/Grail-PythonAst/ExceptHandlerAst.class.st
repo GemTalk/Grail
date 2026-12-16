@@ -32,6 +32,15 @@ ExceptHandlerAst >> ___addScopeAnnotationsTo___: aCollection [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+ExceptHandlerAst >> ___noteNamesIn___: aScope [
+
+	aScope visit: type.
+	name isNil ifFalse: [aScope bind: name].
+	aScope visit: body
+
+]
+
 { #category : 'Grail-other' }
 ExceptHandlerAst >> body [
 

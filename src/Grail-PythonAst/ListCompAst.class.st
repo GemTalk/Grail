@@ -120,6 +120,13 @@ ListCompAst >> ___irRefusalDetail___: localSet [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+ListCompAst >> ___noteNamesIn___: aScope [
+
+	aScope visitComprehension: self
+
+]
+
 { #category : 'code generation' }
 ListCompAst >> elt [
 	^elt

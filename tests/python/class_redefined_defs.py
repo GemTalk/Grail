@@ -142,7 +142,7 @@ record('method_local_companion_last', lambda: L().g(1, b=2))
 # Python source holds IR_MARKERS[selector-key].
 IR_METHODS = [
     ('R', 'i', 'f', "'f2'"), ('R', 'i', '_h:kw:', "'h2'"),
-    ('R', 'i', 'spam', "'spam2'"), ('R', 'i', 'spam:', "'set2'"),
+    ('R', 'i', 'spam', "'spam2'"), ('R', 'i', '___propSetter_spam:', "'set2'"),
     ('R', 'c', 'c', "'c2'"), ('R', 'c', 's', "'s2'"), ('R', 'c', 'y', "'y-static'"),
     ('R', 'c', '_k:kw:', "'k2'"), ('R', 'c', 'm:', "'m2'"), ('R', 'i', 'g:', "'g2'"),
     ('L', 'i', 'f', "'Lf2'"), ('L', 'i', '_h:kw:', "'Lh2'"), ('L', 'i', 'g:', "'Lg2'"),
@@ -150,9 +150,10 @@ IR_METHODS = [
     ('L', 'c', '_k:kw:', "'Lk2'"),
 ]
 
-# The keyword companions that come LAST for their selector: compiled from text.
+# The keyword companions that come LAST for their selector, and a property's
+# public setter: compiled from text.
 TEXT_METHODS = [
-    ('R', 'i', '_g:kw:'), ('R', 'c', '_m:kw:'), ('L', 'i', '_g:kw:'),
+    ('R', 'i', '_g:kw:'), ('R', 'c', '_m:kw:'), ('L', 'i', '_g:kw:'), ('R', 'i', 'spam:'),
 ]
 
 EXPECTED = {

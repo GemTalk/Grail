@@ -319,6 +319,12 @@ ImportFromAst >> ___isRelativeInDoit___ [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+ImportFromAst >> ___noteNamesIn___: aScope [
+	"Nothing, as for ImportAst."
+
+]
+
 { #category : 'Grail-accessing' }
 ImportFromAst >> ___starNameMayBeAbsent___ [
 	"True for the names of an expanded star import that were guessed, not

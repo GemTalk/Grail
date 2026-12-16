@@ -47,23 +47,31 @@ Object class >> ___directCallParse___: aSelector [
 Object class >> ___grailClassAttrSetterDiverts___ [
 	"Asked on entry by every SYNTHESIZED setter whose selector a Python call can
 	also spell -- the class-side class-attribute accessor ``attr:'' ('Grail-Class
-	Attrs') and the instance-side read-only-@property / @cached_property
-	setters ('Grail-Property-ReadOnly' / 'Grail-CachedProperty-Setter'), all
-	emitted by ClassDefAst: true when the send that reached it is a Python CALL
-	rather than a store -- no Grail store
+	Attrs') and the instance-side @property / @cached_property setters
+	('Grail-Property-ReadOnly' / 'Grail-Property-Setter' /
+	'Grail-CachedProperty-Setter'), all emitted by ClassDefAst: true when the
+	send that reached it is a Python CALL rather than a store -- no Grail store
 	(___grailPerformClassAttrSetter___:on:with:) is in progress.  The setter then
 	answers ``(self ___pyAttrLoad___: #attr) value: {arg} value: nil'', which is
 	what ``Cls.attr(x)'' / ``obj.prop(x)'' means in Python, instead of storing the
-	argument or raising ``no setter''.  A USER-WRITTEN @x.setter is an ordinary
-	compiled method and is not guarded: ``obj.x(5)'' on a property that has one
-	stores (documented residual).
+	argument or raising ``no setter''.  A user-written @x.setter compiles under
+	a selector of its own, which only the generated ``x:'' sends (ClassDefAst >>
+	___propertySetterStubSourceFor___:).
+
+	ANSWERING FALSE TAKES THE MARK.  It says that THIS send is a store, and a
+	user's setter body runs inside it: left set, the mark made a call in that
+	body, ``self.other(x)'', a store into ``other''.
 	NOT gated on GRAIL_DIRECT_CALLS: the call reaches the setter from code
 	compiled with the flag on, which runs in sessions started with it off too
 	(the deployed stdlib, after a default install).  There it stored the
 	argument over the attribute.  Every Grail store is marked, whatever the
 	flag, so an unmarked send is a call."
 
-	^ (SessionTemps @env0:current @env0:at: #'GrailClassAttrStoring' otherwise: nil) == nil
+	| temps |
+	temps := SessionTemps @env0:current.
+	(temps @env0:at: #'GrailClassAttrStoring' otherwise: nil) == nil ifTrue: [^ true].
+	temps @env0:removeKey: #'GrailClassAttrStoring' ifAbsent: [].
+	^ false
 
 ]
 
@@ -909,11 +917,7 @@ Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aV
 	semantics unless this marker is set -- see ___grailClassAttrSetterDiverts___.
 	Marked whatever the flag says: the setter asks whatever it says too."
 
-	| temps |
-	temps := SessionTemps @env0:current.
-	temps @env0:at: #'GrailClassAttrStoring' put: true.
-	^ [aClass @env0:perform: setterSym env: 1 withArguments: { aValue }]
-		@env0:ensure: [temps @env0:removeKey: #'GrailClassAttrStoring' ifAbsent: []]
+	^ self ___grailStoringDo___: [aClass @env0:perform: setterSym env: 1 withArguments: { aValue }]
 
 ]
 
@@ -1196,6 +1200,21 @@ Object class >> ___grailStoredValueIsAProperty___: aValue [
 	exclusion 10)."
 
 	^ aValue @env0:isKindOf: AbstractPropertyDescriptor
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailStoringDo___: aBlock [
+	"Run aBlock, whose one send of a generated setter is a STORE: mark the
+	session so that setter does not take it for a call
+	(___grailClassAttrSetterDiverts___).  For a store that runs the setter as a
+	method rather than by selector; any other goes through
+	___grailPerformClassAttrSetter___:on:with:."
+
+	| temps |
+	temps := SessionTemps @env0:current.
+	temps @env0:at: #'GrailClassAttrStoring' put: true.
+	^ aBlock @env0:ensure: [temps @env0:removeKey: #'GrailClassAttrStoring' ifAbsent: []]
 
 ]
 
