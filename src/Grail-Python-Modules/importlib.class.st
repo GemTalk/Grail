@@ -9875,6 +9875,22 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___methodDefiner___: aName from: aClass [
+	"The class whose BODY holds the def that aName means on aClass: the first
+	along ___methodLookupChainFor___: whose ___methodCodeTable___ names it.  nil
+	when no class statement defines it -- a built-in type's method.
+
+	That table is the one that can say so: ClassDefAst enters every def in it.
+	The tables that list only SOME defs (the static ones, those that read
+	__class__) are asked of this class alone; a class further on listing the
+	name speaks for a method this one overrides."
+
+	^ (self ___methodTable___: #'___methodCodeTable___' entryFor: aName from: aClass)
+		ifNotNil: [:found | found at: 1]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___methodLookupChainFor___: aClass [
 	"The classes to search, nearest first, for one of the per-class
 	___method*Table___ dictionaries (___methodCodeTable___, ___methodDocTable___,
@@ -9887,10 +9903,11 @@ importlib class >> ___methodLookupChainFor___: aClass [
 	body, so the copied method's PyCode / docstring / signature stays behind in
 	the base's table -- which no superclass walk from the subclass can reach.
 
-	Chain first, MRO only if that misses: the chain is a cheap pointer walk and
-	is the whole answer under single inheritance, so the C3 computation is paid
-	only where a chain-only walk was about to answer nil anyway.  Answers a
-	collection; never nil.
+	THE MRO FIRST, then whatever the superclass chain has that it leaves out
+	(Grail's own roots).  The chain used to come first, and in a diamond it
+	reaches the shared base before the second base that overrides it: for
+	``class D(B, C)'' over one A, D.m ran C.m while its name, docstring, code
+	and signature were A.m's.  Answers a collection; never nil.
 
 	Lives here rather than on BoundMethod (where it started, for test_gettext's
 	``'method' object has no attribute '__code__''') because there are now three
@@ -9899,18 +9916,49 @@ importlib class >> ___methodLookupChainFor___: aClass [
 	TracebackFormatMixin)'' put every mixin method's frame at file ``<grail>''
 	while the bound method's __code__ beside it reported the real path."
 
-	| chain c mro |
+	| chain c |
 	chain := OrderedCollection new.
+	chain addAll: ([self ___mroOf___: aClass] on: Error do: [:ex | ex return: #()]).
 	c := aClass.
 	[c == nil] whileFalse: [
-		chain add: c.
+		(chain includesIdentical: c) ifFalse: [chain add: c].
 		c := c superclass].
-	mro := [self ___mroOf___: aClass] on: Error do: [:ex | ex return: nil].
-	mro == nil ifTrue: [^ chain].
-	"Append only what the chain missed, keeping nearest-first order."
-	mro do: [:each |
-		(chain includesIdentical: each) ifFalse: [chain add: each]].
 	^ chain
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___methodTable___: aTableSelector entryFor: aName from: aClass [
+	"What the class-side per-method table aTableSelector records for the method
+	aName means on aClass: ``{ class. entry }'', the class being the one whose
+	table it is, or nil when nothing is recorded for that method.
+
+	THE SEARCH ENDS AT THE CLASS THAT DEFINES THE METHOD.  Most tables list only
+	the defs that have the thing -- annotations, defaults, type parameters, a
+	receiver -- so an absent entry means ``has none''.  Reading it as ``look
+	further up'' gave an override its BASE's: with ``def m(self, x: int = 1) ->
+	str'' in the base, an override ``def m(self, x)'' reported those annotations
+	and that default, and inspect.signature and help() showed them.  The doc
+	table had the same fault and records nil to stop the search (#1650); here
+	___methodCodeTable___, which names every def, stops it for every table.
+
+	Each class is asked for its OWN table, never one its metaclass inherits: the
+	chain reaches that class anyway, and an annotate block reads its class's
+	namespace through ``self''.
+
+	BoundMethod, UnboundMethod, PyFrame and BaseException each had their own
+	copy of this walk."
+
+	| key |
+	aClass isNil ifTrue: [^ nil].
+	key := aName asString.
+	(self ___methodLookupChainFor___: aClass) do: [:each |
+		| table |
+		table := self ___ownMethodTable___: aTableSelector of: each.
+		(table notNil and: [table includesKey: key]) ifTrue: [^ { each. table at: key }].
+		table := self ___ownMethodTable___: #'___methodCodeTable___' of: each.
+		(table notNil and: [table includesKey: key]) ifTrue: [^ nil]].
+	^ nil
 
 ]
 
@@ -10743,6 +10791,30 @@ importlib class >> ___openServerFile___: pathString mode: modeString [
 				ifTrue: ['no server error string available']
 				ifFalse: [why])].
 	^ file
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___ownMethodTable___: aTableSelector of: aClass [
+	"The class-side per-method table aTableSelector that aClass's OWN body
+	compiled, or nil.  The code table through its per-session memo, so a method's
+	__code__ is the same object each time it is asked for.  A table that cannot be
+	built reads as absent: this runs while a stack is being reported.
+
+	Not a COPY: ___mergeSecondaryBases___: copies a second base's class-side
+	methods onto the class, the tables among them, and that copy describes the
+	base's defs.  Taken for the class's own, it put the class where the method
+	was not defined, so ``class D(A, B)'' found none of B's parameter defaults,
+	which are kept on B."
+
+	"Compiled in environment 1: an env-0 probe would never see it."
+	(aClass class includesSelector: aTableSelector environmentId: 1) ifFalse: [^ nil].
+	(aClass class categoryOfSelector: aTableSelector environmentId: 1)
+		== #'Grail-MI-Inherited' ifTrue: [^ nil].
+	^ [aTableSelector == #'___methodCodeTable___'
+			ifTrue: [aClass @env1:___grailMethodCodeTable___]
+			ifFalse: [aClass perform: aTableSelector env: 1]]
+		on: AbstractException do: [:ex | ex return: nil]
 
 ]
 
