@@ -9,8 +9,9 @@ last step point's ip, and a block method has its own.  The guard checks every
 method Grail builds, on both arms, and over the limit it raises a SystemError
 in strict mode (GRAIL_IR_STRICT, IR arm) or else counts the method
 (___irStats___ #frameLimit) and gives one RuntimeWarning per def.  A
-module-body statement over the limit is only counted (#frameLimitModuleBody):
-a large data display, as _ssl_data's ERR_CODES, until displays are split.
+module-body statement over the limit, and code compiled by exec or eval, is
+only counted (#frameLimitCountOnly): a large data display, as _ssl_data's
+ERR_CODES, until displays are split, and code generated at run time.
 
 Each test generates a module whose ``body'' has N statements of P0.7's
 ``code'' shape (experiments/ir/15_module_body_scale.tpz), the arm forced:
@@ -21,6 +22,8 @@ Each test generates a module whose ``body'' has N statements of P0.7's
     method is past the limit;
   * a 1,500-entry dict display: its accumulator block is past the limit on
     both arms, as a module-body statement (counted only) and in a def (D9);
+  * a def of 600 parameters (its argument binding is past the limit), exec'd
+    (counted only) and in a file (D9);
   * 660 statements: over the 8,000-word pre-filter, so the last ip is read,
     and under the limit (about 50k) -- no error, and the frame is in the
     traceback.
@@ -98,6 +101,23 @@ FrameLimitGuardTestCase >> ___loadPath___: aPath as: aName ir: irBoolean strict:
 	importlib ___irCodegenForce___: irBoolean.
 	importlib ___irStrictForce___: strictBoolean.
 	^ importlib loadModuleFromPath: aPath name: aName
+
+]
+
+{ #category : 'Grail-Private' }
+FrameLimitGuardTestCase >> ___manyParametersDef___ [
+	"``def many(a0, ..., a599, last=0): return a0 + a599'', as
+	tests/python/duplicate_argument_binding.py execs it: binding 600
+	parameters puts the def past the limit on both arms (IR, in a file: last
+	ip about 116k).  A def of more than 255 parameters is a block, not a
+	method, so it is called through ``call()''."
+
+	| ws |
+	ws := WriteStream on: String new.
+	ws nextPutAll: 'def many('.
+	0 to: 599 do: [:i | ws nextPutAll: 'a'; print: i; nextPutAll: ', '].
+	ws nextPutAll: 'last=0):'; lf; nextPutAll: '    return a0 + a599'; lf.
+	^ ws contents
 
 ]
 
@@ -228,6 +248,76 @@ FrameLimitGuardTestCase >> tearDown [
 ]
 
 { #category : 'Grail-Tests' }
+FrameLimitGuardTestCase >> testADefOfManyParametersInAFileKeepsTheGuard [
+	"The def the exec test runs, written in a file instead: it is a def, so
+	it keeps D9.  IR strict raises naming it; without strict mode the module
+	imports, the def runs, and one RuntimeWarning names it; the text arm
+	counts it under #frameLimit."
+
+	| src msg mod warnings stats |
+	src := self ___manyParametersDef___ , '
+def call():
+    return many(*range(600))
+'.
+	importlib ___irStatsReset___.
+	msg := self ___failureOf___: [self ___load___: src as: 'flg_many_file_strict' ir: true strict: true].
+	self assert: msg notNil description: 'strict mode did not raise for a def of 600 parameters'.
+	self assert: (msg includesString: 'def ''many'' (' , (self tmp: 'flg_many_file_strict.py') , ', line 1)')
+		description: msg.
+	importlib ___irStatsReset___.
+	warnings := self ___recordWarningsOf___: [
+		mod := self ___load___: src as: 'flg_many_file_ir' ir: true strict: false].
+	stats := importlib ___irStats___.
+	self assert: (stats at: #frameLimit) equals: 1.
+	self assert: (stats at: #frameLimitCountOnly) equals: 0.
+	self assert: (stats at: #fallbacks) equals: 0.
+	self assert: (warnings select: [:w | w includesString: 'def ''many'' (']) size equals: 1
+		description: warnings printString.
+	self assert: (mod perform: #call env: 1) equals: 599.
+	importlib ___irStatsReset___.
+	self ___load___: src as: 'flg_many_file_text' ir: false strict: true.
+	self assert: (importlib ___irStats___ at: #frameLimit) equals: 1
+
+]
+
+{ #category : 'Grail-Tests' }
+FrameLimitGuardTestCase >> testAnExecdDefIsOnlyCounted [
+	"Code compiled by exec or eval is only counted: the same def of 600
+	parameters, exec'd, raises nothing even in strict mode and warns
+	nothing, on IR, IR strict and text, and runs.  A def inside exec'd code is
+	a block of the exec, so it is counted as one."
+
+	| src |
+	src := 'SRC = """' , self ___manyParametersDef___ , '"""
+ns = {}
+exec(SRC, ns)
+
+def call():
+    return ns[''many''](*range(600))
+'.
+	#( #(true false 'flg_exec_ir') #(true true 'flg_exec_ir_strict') #(false true 'flg_exec_text') ) do: [:arm |
+		| ir strict name mod msg warnings stats |
+		ir := arm at: 1.
+		strict := arm at: 2.
+		name := arm at: 3.
+		importlib ___irStatsReset___.
+		SessionTemps current removeKey: #'___grailIRFrameLimitWarned___' ifAbsent: [].
+		warnings := self ___recordWarningsOf___: [
+			msg := self ___failureOf___: [mod := self ___load___: src as: name ir: ir strict: strict]].
+		self assert: msg isNil description: name , ': ' , msg printString.
+		stats := importlib ___irStats___.
+		self assert: (stats at: #frameLimitCountOnly) >= 1
+			description: name , ': not counted ' , (stats at: #frameLimitLog) printString.
+		self assert: ((stats at: #frameLimitCountOnlyLog) anySatisfy: [:m | m includesString: 'a block in the exec of '])
+			description: name , ': ' , (stats at: #frameLimitCountOnlyLog) printString.
+		self assert: (stats at: #frameLimit) equals: 0.
+		self assert: (warnings select: [:w | w includesString: 'is too large']) isEmpty
+			description: name , ': ' , warnings printString.
+		self assert: (mod perform: #call env: 1) equals: 599]
+
+]
+
+{ #category : 'Grail-Tests' }
 FrameLimitGuardTestCase >> testBlockOverLimitRaisesInStrictMode [
 	"The try body is a block method of its own, past the limit, inside a
 	home method of a few words: the error says it is a block of the def."
@@ -331,7 +421,7 @@ FrameLimitGuardTestCase >> testDisplayInDefKeepsTheGuard [
 		self ___load___: src as: 'flg_disp_def_text' ir: false strict: false].
 	stats := importlib ___irStats___.
 	self assert: (stats at: #frameLimit) equals: 1.
-	self assert: (stats at: #frameLimitModuleBody) equals: 0.
+	self assert: (stats at: #frameLimitCountOnly) equals: 0.
 	self assert: (warnings select: [:w | w includesString: 'def ''table'' (']) size equals: 1
 		description: warnings printString
 
@@ -364,7 +454,7 @@ FrameLimitGuardTestCase >> testJustUnderTheLimitKeepsItsFrame [
 { #category : 'Grail-Tests' }
 FrameLimitGuardTestCase >> testModuleBodyStatementIsOnlyCounted [
 	"A module-body statement over the limit (a 1,500-entry dict display, the
-	shape of _ssl_data's ERR_CODES) is counted under #frameLimitModuleBody and
+	shape of _ssl_data's ERR_CODES) is counted under #frameLimitCountOnly and
 	nothing else: no SystemError even in strict mode, no RuntimeWarning,
 	nothing under #frameLimit, and the module runs.  On IR, not strict and
 	strict; on text."
@@ -382,10 +472,10 @@ FrameLimitGuardTestCase >> testModuleBodyStatementIsOnlyCounted [
 			msg := self ___failureOf___: [mod := self ___load___: src as: name ir: ir strict: strict]].
 		self assert: msg isNil description: name , ': ' , msg printString.
 		stats := importlib ___irStats___.
-		self assert: (stats at: #frameLimitModuleBody) >= 1
+		self assert: (stats at: #frameLimitCountOnly) >= 1
 			description: name , ': not counted ' , (stats at: #frameLimitLog) printString.
-		self assert: ((stats at: #frameLimitModuleBodyLog) reject: [:m | m includesString: 'is too large']) isEmpty
-			description: name , ': ' , (stats at: #frameLimitModuleBodyLog) printString.
+		self assert: ((stats at: #frameLimitCountOnlyLog) reject: [:m | m includesString: 'is too large']) isEmpty
+			description: name , ': ' , (stats at: #frameLimitCountOnlyLog) printString.
 		self assert: (stats at: #frameLimit) equals: 0.
 		self assert: (warnings select: [:w | w includesString: 'is too large']) isEmpty
 			description: name , ': ' , warnings printString.

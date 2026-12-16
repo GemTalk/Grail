@@ -2336,7 +2336,9 @@ ModuleAst >> executeWithScope: aSymbolList as: aKind [
 	gap ifNotNil: [
 		^ SystemError @env1:___signal___:
 			'Grail could not compile this code (codegen gap): ' , gap].
-	"The frame-size guard (P4.6d, importlib ___checkFrameLimitOf___:kind:label:)."
+	"The frame-size guard (P4.6d, importlib ___checkFrameLimitOf___:kind:label:).
+	exec/eval code over the limit is only counted, never raised or warned
+	(importlib ___frameLimitCountOnlyKinds___)."
 	(compiledMethod isKindOf: GsNMethod) ifTrue: [
 		importlib ___checkFrameLimitOf___: compiledMethod kind: 'doit'
 			label: ['the ' , aKind asString , ' of ''' , name asString , '''']].

@@ -681,13 +681,26 @@ importlib class >> ___buildModuleClass: moduleAst name: moduleName [
 	whose body imports another) puts its parent's path back on the way out.
 
 	A thin wrapper rather than an indented block around the 260-line body: the
-	re-indent would have swamped the change."
+	re-indent would have swamped the change.  It also counts the builds in
+	progress, for the frame-size guard's warnings (P4.6d,
+	___frameLimitFlushWarnings___)."
 
-	| saved |
+	| saved temps result |
 	saved := CallAst sourcePath.
 	CallAst sourcePath: moduleAst path.
-	^ [self ___buildModuleClassBody: moduleAst name: moduleName]
-		ensure: [CallAst sourcePath: saved]
+	"Builds in progress, so the frame-size guard queues its warnings until
+	the build ends (___frameLimitFlushWarnings___)."
+	temps := SessionTemps current.
+	temps at: #'___grailIRFrameLimitBuildDepth___'
+		put: (temps at: #'___grailIRFrameLimitBuildDepth___' otherwise: 0) + 1.
+	result := [self ___buildModuleClassBody: moduleAst name: moduleName]
+		ensure: [
+			CallAst sourcePath: saved.
+			temps at: #'___grailIRFrameLimitBuildDepth___'
+				put: ((temps at: #'___grailIRFrameLimitBuildDepth___' otherwise: 1) - 1 max: 0)].
+	(temps at: #'___grailIRFrameLimitBuildDepth___' otherwise: 0) = 0
+		ifTrue: [self ___frameLimitFlushWarnings___].
+	^ result
 
 ]
 
@@ -2242,9 +2255,10 @@ importlib class >> ___checkFrameLimitOf___: aMethod kind: aKind label: aLabelBlo
 	its own ips, so each block method is checked too (___frameLimitOverOf___:).
 
 	Over the limit, the method is counted (___irStats___ #frameLimit, census
-	row ``fl:<aKind>''); a module-body statement is ONLY counted, in rows of its
-	own (#frameLimitModuleBody; ___frameLimitExceeded___:kind:label: says
-	why).  Any other kind, then, in strict mode (___irStrict___: run_tests.sh and
+	row ``fl:<aKind>''); a module-body statement or exec/eval code is ONLY
+	counted, in rows of its own (#frameLimitCountOnly;
+	___frameLimitExceeded___:kind:label: says why).  Any other kind, then, in
+	strict mode (___irStrict___: run_tests.sh and
 	CI, IR arm), a SystemError names it, and without strict mode a
 	RuntimeWarning does, once per label, and the method is kept: it runs
 	correctly and only a traceback through that frame is short.  Raising
@@ -3958,6 +3972,16 @@ importlib class >> ___forgetSubclassesFromModule___: aName [
 ]
 
 { #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitCountOnlyKinds___ [
+	"The kinds of method the frame-size guard only COUNTS over the limit, and
+	never raises or warns for (___frameLimitExceeded___:kind:label:): a
+	module-body statement and code compiled by exec/eval."
+
+	^ #( 'moduleBody' 'doit' )
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
 importlib class >> ___frameLimitExceeded___: anOver kind: aKind label: aLabel [
 	"A method Grail built has a frame no traceback can place
 	(___checkFrameLimitOf___:kind:label:).  anOver is { the GsNMethod over the
@@ -3965,33 +3989,44 @@ importlib class >> ___frameLimitExceeded___: anOver kind: aKind label: aLabel [
 	whether it is a block }.  Count it; then raise in strict mode, or warn once
 	per label without it.
 
-	A MODULE-BODY STATEMENT (aKind ``moduleBody'': an IR statement helper, the
-	IR or text ``initialize'', a text seam helper) is only counted, in rows of
-	its own (___irStats___ #frameLimitModuleBody and #frameLimitModuleBodyLog,
-	census row ``fl:moduleBody''): it neither raises nor warns.  The one real
-	crossing found is a data display of that kind, _ssl_data's ERR_CODES
-	(about 1,800 entries, one accumulator block of 18k words on IR), and
-	raising would make a strict cold ``import ssl'' fail.  Its frame is
-	``<module>'' and its only sends are the display's stores.  Splitting large
-	displays into bounded blocks is the follow-up that removes this exemption;
-	defs, class methods, class statement helpers and doits keep D9."
+	Two kinds are only COUNTED (___frameLimitCountOnlyKinds___), in rows of
+	their own (___irStats___ #frameLimitCountOnly and #frameLimitCountOnlyLog;
+	census rows ``fl:moduleBody'' and ``fl:doit'' as for every kind), and
+	neither raise nor warn:
 
-	| temps log msg warned moduleBody |
+	  * a MODULE-BODY STATEMENT (``moduleBody'': an IR statement helper, the IR
+	    or text ``initialize'', a text seam helper).  The one real crossing
+	    found is a data display, _ssl_data's ERR_CODES (about 1,800 entries,
+	    one accumulator block of 18k words on IR), and raising would make a
+	    strict cold ``import ssl'' fail.  Its frame is ``<module>'' and its
+	    only sends are the display's stores;
+	  * code compiled by EXEC or EVAL (``doit'', the method and its blocks).
+	    It is generated at run time, at whatever size its caller chose: Grail's
+	    own fixtures exec a 5,000-field f-string, a display of thousands of
+	    elements and a def of 600 parameters to show such code works.  A def
+	    inside exec'd code is a block of the doit, so it is counted only too,
+	    where the same def in a file keeps D9.
+
+	Splitting large displays into bounded blocks is the follow-up that
+	removes the module-body exemption.  Defs, class methods and class
+	statement helpers keep D9."
+
+	| temps log msg warned countOnly |
 	temps := SessionTemps current.
-	moduleBody := aKind asString = 'moduleBody'.
+	countOnly := self ___frameLimitCountOnlyKinds___ includes: aKind asString.
 	msg := ((anOver at: 4) ifTrue: ['a block in '] ifFalse: ['']) , aLabel
 		, ' is too large for GemStone''s debug info: its last step is at ip '
 		, (anOver at: 3) printString , ' (' , (anOver at: 2) printString
 		, ' words), and a frame past ip ' , (self ___frameLimitIp___ - 1) printString
 		, ' has no line, so a traceback through it would lose that frame'.
-	moduleBody
+	countOnly
 		ifTrue: [
-			temps at: #'___grailIRFrameLimitModuleBodyCount___'
-				put: (temps at: #'___grailIRFrameLimitModuleBodyCount___' otherwise: 0) + 1.
-			log := temps at: #'___grailIRFrameLimitModuleBodyLog___' otherwise: nil.
+			temps at: #'___grailIRFrameLimitCountOnlyCount___'
+				put: (temps at: #'___grailIRFrameLimitCountOnlyCount___' otherwise: 0) + 1.
+			log := temps at: #'___grailIRFrameLimitCountOnlyLog___' otherwise: nil.
 			log isNil ifTrue: [
 				log := OrderedCollection new.
-				temps at: #'___grailIRFrameLimitModuleBodyLog___' put: log]]
+				temps at: #'___grailIRFrameLimitCountOnlyLog___' put: log]]
 		ifFalse: [
 			temps at: #'___grailIRFrameLimitCount___'
 				put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0) + 1.
@@ -4003,7 +4038,7 @@ importlib class >> ___frameLimitExceeded___: anOver kind: aKind label: aLabel [
 	self ___irCensusOn___ ifTrue: [
 		self ___irCensusNote___: ('fl:' , aKind asString) asSymbol
 			module: self ___irCensusModuleName___ def: aLabel count: 1].
-	moduleBody ifTrue: [^ self].
+	countOnly ifTrue: [^ self].
 	self ___irStrict___ ifTrue: [
 		^ SystemError @env1:___signal___:
 			'Grail IR strict mode (GRAIL_IR_STRICT): ' , msg
@@ -4014,10 +4049,45 @@ importlib class >> ___frameLimitExceeded___: anOver kind: aKind label: aLabel [
 		temps at: #'___grailIRFrameLimitWarned___' put: warned].
 	(warned includes: aLabel) ifTrue: [^ self].
 	warned add: aLabel.
-	[((Python at: #warnings) ___instance___)
-		@env1:warn: 'Grail: ' , msg , '.'
-		_: (Python at: #'RuntimeWarning')]
-			on: Error do: [:e | e return: nil].
+	"Not warned here when a module is being built: the warning is queued and
+	given when the build ends (___frameLimitFlushWarnings___)."
+	(temps at: #'___grailIRFrameLimitPending___' otherwise: nil)
+		ifNil: [temps at: #'___grailIRFrameLimitPending___' put: (OrderedCollection with: msg)]
+		ifNotNil: [:pending | pending add: msg].
+	(temps at: #'___grailIRFrameLimitBuildDepth___' otherwise: 0) > 0
+		ifFalse: [self ___frameLimitFlushWarnings___].
+	^ self
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitFlushWarnings___ [
+	"Give the frame-size guard's queued RuntimeWarnings
+	(___frameLimitExceeded___:kind:label:), in the order they were found.
+
+	A warning is never given while a module is being BUILT
+	(___buildModuleClass:name: counts the builds in progress): Python's
+	warnings.warn runs Python code, and showing a warning imports linecache
+	(and what it imports) on first use.  A module compiled in the middle of
+	another's build leaves the outer build's compile state wrong: measured, a
+	top-level def of 600 parameters, over the limit on the IR arm, then failed
+	its module with ``undefined symbol many'' and two fallbacks, where the same
+	build with the warning suppressed, or with linecache already imported,
+	succeeded.  So the warning is queued and given here, when the build has
+	ended and before the module body runs -- where an import is an ordinary
+	one.  Outside a build (a class built at run time, a rebuild) it is given at
+	once."
+
+	| temps pending |
+	temps := SessionTemps current.
+	pending := temps at: #'___grailIRFrameLimitPending___' otherwise: nil.
+	(pending isNil or: [pending isEmpty]) ifTrue: [^ self].
+	temps removeKey: #'___grailIRFrameLimitPending___' ifAbsent: [].
+	pending do: [:msg |
+		[((Python at: #warnings) ___instance___)
+			@env1:warn: 'Grail: ' , msg , '.'
+			_: (Python at: #'RuntimeWarning')]
+				on: Error do: [:e | e return: nil]].
 	^ self
 
 ]
@@ -8404,9 +8474,9 @@ importlib class >> ___irStats___ [
 
 	#frameLimit counts the methods built since ___irStatsReset___ that a
 	traceback could not place a frame of, and #frameLimitLog says which
-	(___checkFrameLimitOf___:kind:label:, P4.6d); #frameLimitModuleBody and
-	#frameLimitModuleBodyLog the same for module-body statements, which are
-	counted only (___frameLimitExceeded___:kind:label:).  #frameMax, with the census
+	(___checkFrameLimitOf___:kind:label:, P4.6d); #frameLimitCountOnly and
+	#frameLimitCountOnlyLog the same for module-body statements and exec/eval
+	code, which are counted only (___frameLimitCountOnlyKinds___).  #frameMax, with the census
 	on, is the largest last-step ip per kind of method and block
 	(___irCensusFrameSizeOf___:kind:label:), or nil."
 
@@ -8424,8 +8494,8 @@ importlib class >> ___irStats___ [
 		at: #sessionInstalls put: (temps at: #'___grailIRInstallsTotal___' otherwise: KeyValueDictionary new) copy;
 		at: #frameLimit put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0);
 		at: #frameLimitLog put: (temps at: #'___grailIRFrameLimitLog___' otherwise: #());
-		at: #frameLimitModuleBody put: (temps at: #'___grailIRFrameLimitModuleBodyCount___' otherwise: 0);
-		at: #frameLimitModuleBodyLog put: (temps at: #'___grailIRFrameLimitModuleBodyLog___' otherwise: #());
+		at: #frameLimitCountOnly put: (temps at: #'___grailIRFrameLimitCountOnlyCount___' otherwise: 0);
+		at: #frameLimitCountOnlyLog put: (temps at: #'___grailIRFrameLimitCountOnlyLog___' otherwise: #());
 		at: #frameMax put: ((temps at: #'___grailIRCensus___' otherwise: nil)
 			ifNotNil: [:c | c at: #frameMax otherwise: nil]);
 		yourself
@@ -8446,8 +8516,8 @@ importlib class >> ___irStatsReset___ [
 	temps removeKey: #'___grailIRInstalls___' ifAbsent: [].
 	temps at: #'___grailIRFrameLimitCount___' put: 0.
 	temps removeKey: #'___grailIRFrameLimitLog___' ifAbsent: [].
-	temps at: #'___grailIRFrameLimitModuleBodyCount___' put: 0.
-	temps removeKey: #'___grailIRFrameLimitModuleBodyLog___' ifAbsent: [].
+	temps at: #'___grailIRFrameLimitCountOnlyCount___' put: 0.
+	temps removeKey: #'___grailIRFrameLimitCountOnlyLog___' ifAbsent: [].
 
 ]
 
