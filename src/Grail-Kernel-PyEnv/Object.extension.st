@@ -8322,8 +8322,14 @@ Object >> ___classAttrOverlayLookup___: aClass name: aSym [
 	looked right for a non-canonical class and still let an ancestor's attribute
 	shadow a subclass's method for an imported one."
 
-	| st ov walker inner v |
+	| st ov walker inner v names |
 	st := SessionTemps @env0:current.
+	"A name a secondary base holds is looked up in MRO order, which the chain
+	walk below cannot give: see ___secondaryBaseAttr___:name:."
+	names := st @env0:at: #'GrailOffChainValues' otherwise: nil.
+	(names ~~ nil and: [names @env0:includes: aSym]) ifTrue: [
+		v := self ___secondaryBaseAttr___: aClass name: aSym.
+		v == nil ifFalse: [^ v]].
 	ov := st @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
 	ov == nil ifTrue: [^ nil].
 	walker := aClass.
@@ -9105,8 +9111,9 @@ Object >> ___classChainAttrLookup___: aSym [
 		].
 		walker := walker @env0:superClass
 	].
-	"A secondary base's store, which the chain does not reach (multiple
-	inheritance) -- see ___secondaryBaseAttr___:name:."
+	"A secondary base's store, which the chain does not reach.  An attribute
+	read has asked already (___classAttrOverlayLookup___:name:); this is for a
+	caller that asks for the chain alone."
 	v := self ___secondaryBaseAttr___: start name: aSym.
 	v == nil ifTrue: [^ nil].
 	^ self ___classChainValue___: v
@@ -15971,18 +15978,20 @@ Object >> ___noteOffChainStore___: aName [
 	"Record aName, just stored on the receiver -- a class -- when some class
 	reaches the receiver off its superclass chain (importlib
 	___noteOffChainClasses___:mro:), so ___dynamicClassAttr___: looks the name
-	up in MRO order from now on.  One SessionTemps read for every other class;
-	Grail's own ``___'' names are left to the chain walk, as
+	up in MRO order from now on, and so does an attribute read
+	(___secondaryBaseAttr___:name:).  One SessionTemps read for every other
+	class; Grail's own ``___'' names are left to the chain walk, as
 	importlib ___noteOffChainNamesOf___: leaves them."
 
-	| st classes |
+	| st classes sym |
 	st := SessionTemps @env0:current.
 	classes := st @env0:at: #'GrailOffChainClasses' otherwise: nil.
 	classes == nil ifTrue: [^ self].
 	(classes @env0:includes: self) ifFalse: [^ self].
 	(aName @env0:asString @env0:beginsWith: '___') ifTrue: [^ self].
-	(st @env0:at: #'GrailOffChainStores' ifAbsentPut: [IdentitySet @env0:new])
-		@env0:add: aName @env0:asString @env0:asSymbol
+	sym := aName @env0:asString @env0:asSymbol.
+	(st @env0:at: #'GrailOffChainStores' ifAbsentPut: [IdentitySet @env0:new]) @env0:add: sym.
+	(st @env0:at: #'GrailOffChainValues' ifAbsentPut: [IdentitySet @env0:new]) @env0:add: sym
 ]
 
 { #category : 'Grail-Arithmetic' }
@@ -16047,6 +16056,21 @@ Object >> ___numericReflectedFirst___: other selector: refSelector [
 	result == NotImplemented ifTrue: [^ nil].
 	^ result
 
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___ownBodyAttr___: aSym of: aClass [
+	"The value aClass's own BODY bound aSym to, or nil: the accessor pair
+	ClassDefAst compiles for a class-body assignment ('Grail-Class Attrs').
+	With ___ownHolderValue___:of:, the homes of a class's own values."
+
+	| meta |
+	meta := aClass @env0:class.
+	((meta @env0:includesSelector: aSym environmentId: 1)
+		and: [(meta @env0:categoryOfSelector: aSym environmentId: 1) @env0:= #'Grail-Class Attrs'])
+			ifFalse: [^ nil].
+	^ [aClass @env0:perform: aSym env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
@@ -19790,58 +19814,41 @@ Object >> ___roundHalfToEven___ [
 
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___secondaryBaseAttr___: aClass name: aSym [
-
-	"aSym from a SECONDARY base of aClass -- a base on its C3 MRO but not on
-	its Smalltalk superclass chain -- or nil.
+	"aSym's value as aClass's MRO has it, for a name that a SECONDARY base -- a
+	class on the MRO but not on the Smalltalk superclass chain -- holds; or nil.
 
 	A multiple-inheritance class inherits only its primary base through
-	Smalltalk; the other bases' compiled methods and declared class attributes
-	are COPIED onto it when it is made (importlib ___mergeSecondaryBases___).
-	An attribute set on such a base with setattr was not copied, and not seen
-	either, before or after the subclass existed: test_email's @parameterize
-	adds test methods to a mixin base that way, and ``class
-	TestBytesGenerator(TestGeneratorBase, TestEmailBase)'' found none of them.
-	CPython reads every class on the MRO.
+	Smalltalk.  The other bases' compiled methods and declared class attributes
+	are COPIED onto it when it is made (importlib ___mergeSecondaryBases___),
+	but not what such a base keeps as a VALUE: an attribute set after its class
+	statement -- by a decorator, so a @dataclass's fields -- and the whole
+	namespace of a class type() built.  For ``class D(B, C)'' the superclass
+	chain of D, and of every subclass of D, never reaches C.
 
-	Walked in MRO ORDER, stopping at the first class that has aSym.  A METHOD
-	there answers nil, and so does a value aClass or its primary chain holds
-	itself, in its committed store or its session overlay: the caller's own
-	readers serve those, in their order.  A value a secondary base holds -- in
-	its overlay first, a runtime store on a canonical class landing there, then
-	in its committed store -- is the answer.
+	Walked in MRO order, as CPython's type lookup is, and the first class that
+	has the name decides.  Its own value is the answer (___ownHolderValue___:of:,
+	___ownBodyAttr___:of:); a def there answers nil, and the caller's method
+	path serves it.
 
-	Not for a DUNDER: a class's store carries its own bookkeeping under those
-	names (__doc__, __init__ overrides, ABC state), which CPython keeps per class
-	and a subclass does not inherit through this route; letting them through
-	regressed sixteen CPython modules.  Asked only after the primary chain's
-	stores miss, and only of a registered multiple-inheritance class, so the
-	ordinary miss costs one identity probe."
+	Only for a name some such base has held this session, read from a class that
+	has one (___isOffChainName___:from:): for every other read the chain is the
+	MRO.
 
-	| entry overlay |
-	(aSym @env0:size @env0:> 1 and: [(aSym @env0:at: 1) @env0:= $_
-		and: [(aSym @env0:at: 2) @env0:= $_]]) ifTrue: [^ nil].
-	entry := (importlib @env0:___miRegistry___) @env0:at: aClass otherwise: nil.
-	entry == nil ifTrue: [^ nil].
-	overlay := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
-	(entry @env0:at: 2) @env0:do: [:each |
+	Of the DUNDERS, only the ones dataclasses keeps on a class.  A class's store
+	carries Grail's own bookkeeping under other such names (__doc__, ABC state),
+	which CPython keeps per class and a subclass does not inherit this way."
+
+	((aSym @env0:size @env0:> 1 and: [(aSym @env0:at: 1) @env0:= $_
+		and: [(aSym @env0:at: 2) @env0:= $_]])
+		and: [(#(#'__dataclass_fields__' #'__dataclass_params__' #'__match_args__')
+			@env0:includes: aSym) not]) ifTrue: [^ nil].
+	(self ___isOffChainName___: aSym from: aClass) ifFalse: [^ nil].
+	(importlib @env0:___mroOf___: aClass) @env0:do: [:each | | v |
 		(each @env0:isKindOf: Behavior) ifTrue: [
-			| overlaid holder held |
-			"Every arity form of a def counts: ``def m(self, x=None)'' compiles
-			to keyword selectors, never to the unary #m."
-			(self ___definesPythonMethod___: each name: aSym) ifTrue: [^ nil].
-			overlaid := overlay == nil
-				ifTrue: [nil]
-				ifFalse: [(overlay @env0:at: each otherwise: nil)
-					@env0:ifNotNil: [:values | values @env0:at: aSym otherwise: nil]].
-			held := ((each ___respondsTo___: #___dynInstVars___)
-				and: [(holder := each @env0:perform: #___dynInstVars___ env: 1) ~~ nil])
-					ifTrue: [holder @env0:dynamicInstVarAt: aSym]
-					ifFalse: [nil].
-			(each == aClass or: [aClass @env0:inheritsFrom: each])
-				ifTrue: [(overlaid ~~ nil or: [held ~~ nil]) ifTrue: [^ nil]]
-				ifFalse: [
-					overlaid ~~ nil ifTrue: [^ overlaid].
-					held ~~ nil ifTrue: [^ held]]]].
+			v := (self ___ownHolderValue___: aSym of: each)
+				@env0:ifNil: [self ___ownBodyAttr___: aSym of: each].
+			v == nil ifFalse: [^ v].
+			(self ___compilesPythonDef___: each name: aSym) ifTrue: [^ nil]]].
 	^ nil
 
 ]

@@ -10292,15 +10292,31 @@ importlib class >> ___noteOffChainNamesOf___: aClass [
 	surely as one stored after.  Its holder's, and the session overlay's for a
 	canonical class.  Not a merge copy, which belongs to the class it came
 	from, and not one of Grail's own ``___'' names, which are per-class
-	plumbing rather than attributes anything inherits."
+	plumbing rather than attributes anything inherits.
 
-	| holder names ov note |
+	Those the merge does NOT copy go in a second set, #GrailOffChainValues, for
+	the attribute read (Object >> ___secondaryBaseAttr___:name:): an attribute
+	the class BODY binds has an accessor pair, and ___mergeSecondaryBases___
+	copies its value onto the class that reaches this one, so a read finds it on
+	the chain and need not walk the MRO."
+
+	| holder names ov note values |
 	note := [:sym |
 		(sym asString beginsWith: '___') ifFalse: [
 			names isNil ifTrue: [
 				names := SessionTemps current at: #'GrailOffChainStores'
 					ifAbsentPut: [IdentitySet new]].
-			names add: sym asSymbol]].
+			names add: sym asSymbol.
+			((holder isNil not
+				and: [aClass class includesSelector: sym asSymbol environmentId: 1])
+				and: [(aClass class categoryOfSelector: sym asSymbol environmentId: 1)
+					= #'Grail-Class Attrs']) ifFalse: [
+				values isNil ifTrue: [
+					values := SessionTemps current at: #'GrailOffChainValues'
+						ifAbsentPut: [IdentitySet new]].
+				values add: sym asSymbol]]].
+	"The overlay's first, while holder is nil: a runtime store over a body's
+	attribute is not what the merge copies."
 	ov := SessionTemps current at: #'GrailClassAttrOverlay' otherwise: nil.
 	ov isNil ifFalse: [(ov at: aClass otherwise: nil) ifNotNil: [:inner | inner keysDo: note]].
 	(aClass class whichClassIncludesSelector: #'___dynInstVars___' environmentId: 1)
