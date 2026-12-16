@@ -223,6 +223,13 @@ GeneratorExpAst >> ___isAsyncGenexp___ [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+GeneratorExpAst >> ___noteNamesIn___: aScope [
+
+	aScope visitComprehension: self
+
+]
+
 { #category : 'code generation' }
 GeneratorExpAst >> ___subtreeHasAsyncConstruct___: node [
 	| isScope |

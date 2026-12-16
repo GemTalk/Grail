@@ -5286,6 +5286,17 @@ ClassDefAst >> ___nonlocalTargetIsAssignableHere___: aSymbol [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+ClassDefAst >> ___noteNamesIn___: aScope [
+
+	aScope bind: name.
+	aScope visit: decorator_list.
+	aScope visit: bases.
+	aScope visit: keywords.
+	(aScope classScope: name) visit: body
+
+]
+
 { #category : 'Grail-code generation' }
 ClassDefAst >> ___printDecoratedPropertyStep___: aDef on: e siblingNames: siblingNames [
 	"At aDef, one accessor of a DECORATED property (___decoratedPropertyNames___):

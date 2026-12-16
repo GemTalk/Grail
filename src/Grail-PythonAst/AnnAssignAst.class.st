@@ -312,6 +312,22 @@ AnnAssignAst >> ___isSimpleAnnotation___ [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+AnnAssignAst >> ___noteNamesIn___: aScope [
+	"The annotation is a scope of its own (PEP 649), so what it reads is not a
+	use here.  ``(x): int'' alone does nothing to x (Python/symtable.c,
+	AnnAssign_kind)."
+
+	(target isKindOf: NameAst)
+		ifTrue: [
+			simple = 1
+				ifTrue: [aScope annotate: target in: self]
+				ifFalse: [value isNil ifFalse: [aScope bind: target id]]]
+		ifFalse: [aScope visit: target].
+	aScope visit: value
+
+]
+
 { #category : 'Grail-other' }
 AnnAssignAst >> ___plainAssign___ [
 	"``obj.attr: T = v'' stores exactly as ``obj.attr = v'' does, and

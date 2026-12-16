@@ -74,6 +74,14 @@ SuiteAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+SuiteAst >> ___noteNamesIn___: aScope [
+	"The statements.  A BlockAst's other instance variables are sets of names."
+
+	aScope visit: body
+
+]
+
 { #category : 'Grail-other' }
 SuiteAst >> body [
 

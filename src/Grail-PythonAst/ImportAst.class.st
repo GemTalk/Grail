@@ -164,6 +164,13 @@ ImportAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 
 ]
 
+{ #category : 'Grail-declaration checks' }
+ImportAst >> ___noteNamesIn___: aScope [
+	"Nothing.  CPython records an import apart from the other bindings, and a
+	later ``global x'' does not ask about it: ``import x; global x'' is legal."
+
+]
+
 { #category : 'Grail-Class Body' }
 ImportAst >> boundNameFor: anAlias [
 	"The single name ``import <anAlias>'' binds: the alias if given,
