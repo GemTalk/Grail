@@ -10,6 +10,16 @@ numbers_Integral class >> ___grailBuiltinPropertyNames___ [
 ]
 
 { #category : 'Grail-Mixins' }
+numbers_Integral class >> ___grailDataDescriptorNamed___: aSym [
+	"As a Python class with these properties would answer
+	(Object class >> ___grailMarkDataDescriptors___)."
+
+	^ (self ___grailOwnPropertyNames___ @env0:includesIdentical: aSym)
+		or: [super ___grailDataDescriptorNamed___: aSym]
+
+]
+
+{ #category : 'Grail-Mixins' }
 numbers_Integral class >> ___grailOwnPropertyNames___ [
 	"numerator and denominator are properties in CPython's numbers.Integral;
 	see numbers_Real class >> ___grailOwnPropertyNames___."

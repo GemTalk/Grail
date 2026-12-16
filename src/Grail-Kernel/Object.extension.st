@@ -152,6 +152,32 @@ Object class >> ___grailClassBodyStoreShadows___: aValue name: aName [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailClassesBelow___ [
+	"This class and every class below it on the superclass chain that a Python
+	class statement or type() made, in no particular order: the canonical ones,
+	imported in this session or not, and the ones this session made.
+
+	What ___grailSlotSubtree___ answers, but without its parents-first order and
+	without __subclasses__, whose search for Smalltalk-defined subclasses is
+	nearly all of the 4 ms that takes.  Those have no accessor pairs."
+
+	| il found queue |
+	il := Python at: #'importlib'.
+	found := IdentitySet with: self.
+	il ___grailSessionNamespacesDo___: [:ns |
+		il ___canonicalClassRegistry___ valuesDo: [:each |
+			((each isKindOf: Behavior) and: [each inheritsFrom: self]) ifTrue: [found add: each]]].
+	queue := OrderedCollection withAll: found.
+	[queue isEmpty] whileFalse: [
+		(il ___registeredSubclassesOf___: queue removeFirst) do: [:each |
+			((found includes: each) or: [(each inheritsFrom: self) not]) ifFalse: [
+				found add: each.
+				queue add: each]]].
+	^ found
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailClassSideSelectorsForPythonName___: aSymbol [
 	"___grailCompiledSelectorsForPythonName___: for a @classmethod or
@@ -209,6 +235,25 @@ Object class >> ___grailCommittedSelfSendOverrides___ [
 	merge; a name already recorded is not written again."
 
 	^ UserGlobals @env0:at: #'GrailCommittedSelfSendOverrides' otherwise: nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailCompileDataDescriptorNames___: names [
+	"Compile this class's own ___grailDataDescriptorNamed___:, true for each of
+	names and otherwise what the superclass answers, so that a descriptor a base
+	is given later is seen from here too."
+
+	| src lf |
+	lf := Character lf asString.
+	src := '___grailDataDescriptorNamed___: aSym' , lf.
+	names do: [:n |
+		src := src , '	aSym == #''' , (n asString copyReplaceAll: '''' with: '''''')
+			, ''' ifTrue: [^ true].' , lf].
+	src := src , '	^ aSym @env0:isSymbol
+		ifTrue: [super ___grailDataDescriptorNamed___: aSym]
+		ifFalse: [self ___grailDataDescriptorNamed___: aSym @env0:asSymbol]'.
+	^ self ___grailCompileWithStores___: src on: self class category: 'Grail-Data Descriptors'
 
 ]
 
@@ -288,15 +333,23 @@ Object class >> ___grailCompileForwardingPair___: aName [
 	its ancestors spell as ``self ___pyattr_p___'' and ``self ___pyattr_p___: v'',
 	take the attribute protocol, and so reach a property's getter and setter."
 
-	| n getter lf |
-	n := aName asString.
-	getter := '___pyattr_' , n , '___'.
-	lf := Character lf asString.
-	{ getter , lf , '	^ self ___pyAttrLoad___: #''' , n , ''''.
-	  getter , ': ___1' , lf , '	self __setattr__: ''' , n , ''' _: ___1' } do: [:src |
+	(self ___grailForwardingPairSources___: aName) do: [:src |
 		[self @env1:___compileMethod: src category: 'Grail-Inferred Slots']
 			on: AbstractException do: [:ex | ex return: nil]].
 	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailCompileWithStores___: aSource on: aSide category: aCategory [
+	"Compile aSource on aSide -- this class or its metaclass -- for as long as
+	what a store on this class leaves there: a session method when the store is
+	session state (Object >> ___classAttrOverlayApplies___:), else a method of the
+	class."
+
+	^ (self @env1:___classAttrOverlayApplies___: self)
+		ifTrue: [aSide @env1:___compileSessionMethod: aSource category: aCategory]
+		ifFalse: [aSide @env1:___compileMethod: aSource category: aCategory]
 
 ]
 
@@ -488,6 +541,20 @@ Object class >> ___grailForwardingCandidates___: inferredNames [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailForwardingPairSources___: aName [
+	"The source of the accessor pair for aName that has no storage of its own:
+	its getter, then its setter."
+
+	| n getter lf |
+	n := aName asString.
+	getter := '___pyattr_' , n , '___'.
+	lf := Character lf asString.
+	^ { getter , lf , '	^ self ___pyAttrLoad___: #''' , n , ''''.
+	  getter , ': ___1' , lf , '	self __setattr__: ''' , n , ''' _: ___1' }
+
+]
+
 { #category : 'Grail-Slots' }
 Object class >> ___grailForwardMergedDataDescriptors___ [
 	"Put right the slots of a class with several bases, once
@@ -511,6 +578,49 @@ Object class >> ___grailForwardMergedDataDescriptors___ [
 					ifTrue: [self ___grailCompileForwardingPair___: attr]]].
 		walker := walker superclass].
 	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailForwardRawPairs___: aSym [
+	"This class has been given a data descriptor for aSym after it was built.
+	``self.<aSym>'' in a method is a send of an accessor pair, and the pair of a
+	class whose methods assign the attribute reads and writes its position in the
+	object.  Give this class, and every class below it with such a pair of its
+	own, one that takes the attribute protocol instead
+	(___grailForwardingPairSources___:), which finds the descriptor.
+
+	NOT a pair over a named instVar, which a __slots__ name of a class derived
+	from a kernel one has (``class S(Exception): __slots__ = 'x''').  Its setter
+	is the one way to store there (Object >> ___pySlotAt___:put:), and the slot's
+	own descriptor, which what replaced it may well call, stores by it."
+
+	| getter sources slot |
+	getter := Symbol _existingWithAll: '___pyattr_' , aSym asString , '___'.
+	getter == nil ifTrue: [^ self].
+	sources := self ___grailForwardingPairSources___: aSym.
+	slot := '___slot_' , aSym asString , '___'.
+	self ___grailClassesBelow___ do: [:cls | | owner |
+		owner := cls == self
+			ifTrue: [cls whichClassIncludesSelector: getter environmentId: 1]
+			ifFalse: [(cls includesSelector: getter environmentId: 1) ifTrue: [cls] ifFalse: [nil]].
+		(owner == nil
+			or: [(owner compiledMethodAt: getter environmentId: 1) sourceString = (sources at: 1)
+			or: [cls allInstVarNames anySatisfy: [:n | n asString = slot]]]) ifFalse: [
+				sources do: [:src |
+					cls ___grailCompileWithStores___: src on: cls category: 'Grail-Inferred Slots']]].
+	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailHasDescriptorGet___: aValue [
+	"Does aValue's type have a __get__, in any of the shapes Object >>
+	___descriptorGet___: calls?"
+
+	^ (aValue @env1:___respondsTo___: #'__get__:_:')
+		or: [(aValue @env1:___respondsTo___: #'___get__:kw:')
+		or: [(aValue @env1:___typeDunder___: #'__get__') notNil]]
 
 ]
 
@@ -811,6 +921,22 @@ Object class >> ___grailIsBindingDescriptor___: aValue [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailIsDataDescriptor___: aValue [
+	"Is aValue, bound as a class attribute, a data descriptor (Object >>
+	___isDataDescriptorValue___:)?  Asked of every value a class binds, so
+	whatever cannot be one is turned away first: only a property and an instance
+	of a Python class can."
+
+	(aValue isKindOf: AbstractPropertyDescriptor) ifTrue: [^ true].
+	(aValue isKindOf: PythonInstance) ifFalse: [
+		(aValue == nil or: [aValue isSpecial
+			or: [(aValue isKindOf: Behavior)
+			or: [aValue class @env1:___grailIsPythonClass___ not]]]) ifTrue: [^ false]].
+	^ aValue @env1:___isDataDescriptorValue___: aValue
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailIsModuleDataAccessor___: aSelector on: ownerClass [
 	"Is aSelector a native module's DATA ACCESSOR -- the unary method that
@@ -949,6 +1075,29 @@ Object class >> ___grailKernelSelectorIsPatchable___: aSelector on: ownerClass f
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailMarkDataDescriptors___ [
+	"Record which names this class holds a data descriptor for, when it has just
+	been built or its bases have changed (___grailDataDescriptorNamed___:).
+
+	The record is a class-side method, so a subclass inherits it.  It does not
+	reach a class through a SECONDARY base, whose metaclass is off the chain, so
+	the names of every class in the MRO that the chain misses are included."
+
+	| names reachers |
+	names := self ___grailOwnDataDescriptorNames___.
+	reachers := SessionTemps current at: #'GrailOffChainReachers' otherwise: nil.
+	(reachers ~~ nil and: [reachers includes: self]) ifTrue: [
+		((Python at: #'importlib') ___mroOf___: self) do: [:each |
+			((each isKindOf: Behavior)
+				and: [(self == each or: [self inheritsFrom: each]) not
+				and: [each class includesSelector: #'___grailDataDescriptorNamed___:' environmentId: 1]])
+					ifTrue: [names addAll: each ___grailOwnDataDescriptorNames___]]].
+	names isEmpty ifFalse: [self ___grailCompileDataDescriptorNames___: names].
+	^ self
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailModuleFunctionIsPatchable___: aSelector on: ownerClass [
 	"GRAIL_DIRECT_CALLS: is aSelector a top-level ``def'' of a .py MODULE, so
@@ -1009,6 +1158,27 @@ Object class >> ___grailNamesDataDescriptorsTake___: names [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailNoteDataDescriptorStore___: aName [
+	"A data descriptor is about to be stored on this class as aName, after the
+	class was built.  Instances made before it keep their own value under the
+	name, and from now on the descriptor is what a read finds: record the name
+	here, and on each class that has this one in its MRO without reaching it by
+	the superclass chain, then see to the accessor pairs the store takes over."
+
+	| sym byClass reachers |
+	sym := aName asString asSymbol.
+	byClass := SessionTemps current at: #'GrailMroReachers' otherwise: nil.
+	reachers := byClass == nil ifTrue: [nil] ifFalse: [byClass at: self otherwise: nil].
+	(Array with: self) , (reachers == nil ifTrue: [#()] ifFalse: [(reachers at: 1) asArray]) do: [:cls |
+		(cls @env1:___grailDataDescriptorNamed___: sym) ifFalse: [
+			cls ___grailCompileDataDescriptorNames___: (cls ___grailOwnDataDescriptorNames___
+				add: sym; yourself)].
+		cls ___grailForwardRawPairs___: sym].
+	^ self
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailNoteSelfSendNameConsidered___: aSymbol [
 	"Record that this class has been asked about aSymbol -- whether or not a
@@ -1043,6 +1213,35 @@ Object class >> ___grailOwnAccessorPairNames___ [
 			and: [(self categoryOfSelector: sel environmentId: 1) = #'Grail-Inferred Slots']])
 				ifTrue: [names add: (sel copyFrom: 11 to: sel size - 4) asSymbol]].
 	^ names asArray
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailOwnDataDescriptorNames___ [
+	"The names this class's own dict binds to a data descriptor, an IdentitySet:
+	its body's @property defs, and, of the values in the three homes of a class
+	attribute -- assigned in its body, in its holder, stored on it in this
+	session -- those that are one."
+
+	| names note meta ov holder |
+	names := IdentitySet new.
+	note := [:sym :value |
+		(Object ___grailIsDataDescriptor___: value) ifTrue: [names add: sym]].
+	meta := self class.
+	(meta includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+		ifTrue: [names addAll: self @env1:___grailOwnPropertyNames___].
+	(meta methodDictForEnv: 1) keys do: [:sel |
+		(sel numArgs = 0
+			and: [(meta categoryOfSelector: sel environmentId: 1) = #'Grail-Class Attrs'
+			and: [(sel asString beginsWith: '___') not]]) ifTrue: [
+				note value: sel value: (self @env1:___ownBodyAttr___: sel of: self)]].
+	holder := [self @env1:___dynInstVars___] on: AbstractException do: [:ex | ex return: nil].
+	holder == nil ifFalse: [
+		holder dynamicInstanceVariables do: [:sym | note value: sym value: (holder dynamicInstVarAt: sym)]].
+	ov := SessionTemps current at: #'GrailClassAttrOverlay' otherwise: nil.
+	ov == nil ifFalse: [
+		(ov at: self otherwise: nil) ifNotNil: [:inner | inner keysAndValuesDo: note]].
+	^ names
 
 ]
 
@@ -1697,6 +1896,37 @@ Object >> ___grailClassSideOverrideFor___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailDataDescriptorRead___: aSym stored: aValue [
+	"What ``obj.<aSym>'' reads when this object holds aValue for the name and a
+	class of its MRO has been given a data descriptor for it
+	(___grailDataDescriptorNamed___:).  Nil when a @property has the name, which
+	the caller's own branch for one reads.
+
+	The first class of the MRO with the name decides (Objects/object.c
+	_PyObject_GenericGetAttrWithDict).  A data descriptor there is asked, and
+	what the object holds is never looked at; one with no __get__ has nothing to
+	ask, and any other kind of value leaves the name to the object.  A name in
+	__slots__ is a data descriptor too, and aValue is what it reads."
+
+	((Python at: #'importlib') ___mroOf___: self class) do: [:cls |
+		(cls isKindOf: Behavior) ifTrue: [ | stored |
+			stored := (self @env1:___ownHolderValue___: aSym of: cls)
+				ifNil: [self @env1:___ownBodyAttr___: aSym of: cls].
+			stored == nil ifFalse: [
+				^ ((Object ___grailIsDataDescriptor___: stored)
+					and: [Object ___grailHasDescriptorGet___: stored])
+						ifTrue: [self @env1:___descriptorGet___: stored]
+						ifFalse: [aValue]].
+			((cls class includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+				and: [cls @env1:___grailOwnPropertyNames___ includes: aSym]) ifTrue: [^ nil].
+			((cls class includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+				and: [cls @env1:___pyDeclaredSlotNames___ includes: aSym]) ifTrue: [^ aValue].
+			(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ aValue]]].
+	^ aValue
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailSelfSendOverrideFor___: aSymbol [
 	"The override a self-send to aSymbol should run instead of this class's
@@ -1911,11 +2141,12 @@ Object >> ___pyattrRecover___: aSelector args: anArray [
 	the receiver's ___pyAttrLoad___: is object's own -- a class whose body
 	defines __getattribute__ gets its own override at class build, and every
 	read must reach it.  A special object (SmallInteger, nil) answers nil to the
-	probe and falls through."
+	probe and falls through.  A name the class has a data descriptor for is the
+	loader's as well (___grailDataDescriptorNamed___:)."
 	((self class whichClassIncludesSelector: #'___pyAttrLoad___:' environmentId: 1) == Object)
 		ifTrue: [ | v |
 			v := self dynamicInstVarAt: name.
-			v == nil ifFalse: [^ v]].
+			(v == nil or: [self class @env1:___grailDataDescriptorNamed___: name]) ifFalse: [^ v]].
 	^ self @env1:___pyAttrLoad___: name
 
 ]
@@ -2843,11 +3074,17 @@ Object >> dynamicInstVarAt: aSymbol ifAbsent: absentBlock [
 
 	Used by Phase A NameAst codegen to raise NameError when a
 	module-scope read names a binding that ``del'' removed (or that
-	was never created)."
+	was never created).
+
+	``self.x'' compiles to this too, with ___pyAttrLoad___: in the block.  A
+	class that was given a data descriptor for the name reads that first
+	(___grailDataDescriptorNamed___:), so the object's own value is no answer
+	and the block is what finds one."
 
 	| val |
 	val := self dynamicInstVarAt: aSymbol.
-	val == nil ifTrue: [^ absentBlock value].
+	(val == nil or: [self class @env1:___grailDataDescriptorNamed___: aSymbol])
+		ifTrue: [^ absentBlock value].
 	^ val
 
 ]

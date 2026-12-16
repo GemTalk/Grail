@@ -10241,6 +10241,7 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 		[(newClass @env0:perform: #'___dynInstVars___' env: 1)
 			@env0:dynamicInstVarAt: #'___basesObject___' put: bases]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	newClass @env0:___grailMarkDataDescriptors___.
 	newClass @env1:___invokeSetNameHooks___: ownAttrNames @env0:asArray.
 	newClass @env1:___grailInitSubclass___: classKeywords.
 	^ newClass
