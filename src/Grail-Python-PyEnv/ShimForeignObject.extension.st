@@ -313,6 +313,16 @@ ShimForeignObject >> __and__: other [
 
 ]
 
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __bases__ [
+	"``T.__bases__'' of a C type, for a sender that has a class and need not ask
+	whose: functools walks the bases of every class it dispatches on, and a
+	Python class built on a C type names the type there."
+
+	^ self ___pyAttrLoad___: #'__bases__'
+
+]
+
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> __bool__ [
 	"nb_bool, else the length, else true -- CPython's truth test.  An ndarray of more than one element raises, as it does in CPython."
@@ -580,6 +590,14 @@ ShimForeignObject >> __matmul__: other [
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> __mod__: other [
 	^ self ___foreignOp: '__mod__' with: other with: nil
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __mro__ [
+	"``T.__mro__'' of a C type -- see __bases__."
+
+	^ self ___pyAttrLoad___: #'__mro__'
 
 ]
 

@@ -119,6 +119,68 @@ repr((d.sig_demo.__doc__, d.sig_demo.__text_signature__, str(inspect.signature(d
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAClassOnACTypeHasTheTypesWholeMro [
+	"A Python class built on a C type inherits everything the type does, and its
+	__mro__ says so.  numpy.float64's subclasses read (F, float64, object): no
+	floating, no float.  So issubclass(F, float) was False, numbers.Real did not
+	know one, singledispatch took the default for it, and a class made by type()
+	had an MRO of itself alone.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, numbers, functools, abc
+class F(d.Dual): pass
+class G(F): pass
+class Z(d.DualC): pass
+class S(d.Text): pass
+T = type(''T'', (d.Dual,), {''x'': 1})
+@functools.singledispatch
+def kind(v): return ''object''
+kind.register(float, lambda v: ''float'')
+kind.register(d.Cell, lambda v: ''cell'')
+class Tagged(abc.ABC): pass
+Tagged.register(d.Marker)
+n = lambda c: [k.__name__ for k in c.__mro__]
+f = G(2.5)
+repr((n(F), n(G), n(Z), n(S), n(T), [k.__name__ for k in type.mro(G)], F.__bases__ == (d.Dual,), F.__mro__[1] is d.Dual, [issubclass(G, c) for c in (d.Dual, d.Marker, float, complex, numbers.Real, Tagged)], [isinstance(f, c) for c in (d.Dual, d.Marker, float, complex, numbers.Real, Tagged)], isinstance(Z(1j), numbers.Complex), isinstance(S(''a''), str), kind(f), kind(d.Dual(1.5)), kind(d.Cell(1)), kind(S(''a'')), f.hex(), hash(f) == hash(2.5), d.float_inline(f), T.x))') equals: '([''F'', ''Dual'', ''Marker'', ''float'', ''object''], [''G'', ''F'', ''Dual'', ''Marker'', ''float'', ''object''], [''Z'', ''DualC'', ''Marker'', ''complex'', ''object''], [''S'', ''Text'', ''str'', ''object''], [''T'', ''Dual'', ''Marker'', ''float'', ''object''], [''G'', ''F'', ''Dual'', ''Marker'', ''float'', ''object''], True, True, [True, True, True, False, True, True], [True, True, True, False, True, True], True, True, ''float'', ''float'', ''cell'', ''object'', ''0x1.4000000000000p+1'', True, 2.5, 1)'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAClassOnACTypeMayHaveOtherBases [
+	"A C type beside a Python class is the base whose layout the new class has,
+	wherever it stands; what each gives follows the MRO.  ``class A(Dual, Mix)''
+	was built on Mix with nothing of Dual in it.  Then Mix supplies only what
+	the C type has not -- its __init__ and __len__, not its conjugate or
+	__repr__ -- and everything when it comes first.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class Mix:
+    tag = ''mix''
+    def __init__(self, *a): self.seen = a
+    def __len__(self): return 7
+    def __repr__(self): return ''Mix()''
+    def conjugate(self): return ''mixed''
+    def hi(self): return ''hi''
+    @classmethod
+    def fromhex(cls, s): return ''mixed '' + s
+class A(d.Dual, Mix): pass
+class B(Mix, d.Dual): pass
+class C(A): pass
+class Base(d.Dual): pass
+class D(Base, Mix): pass
+def row(c):
+    x = c(2.5)
+    return ([k.__name__ for k in c.__mro__], [k.__name__ for k in c.__bases__], isinstance(x, float), isinstance(x, Mix), x.seen, len(x), repr(x), x.conjugate(), x.hi(), c.tag)
+repr([row(c) for c in (A, B, C, D)])') equals: '[([''A'', ''Dual'', ''Marker'', ''float'', ''Mix'', ''object''], [''Dual'', ''Mix''], True, True, (2.5,), 7, ''2.5'', 2.5, ''hi'', ''mix''), ([''B'', ''Mix'', ''Dual'', ''Marker'', ''float'', ''object''], [''Mix'', ''Dual''], True, True, (2.5,), 7, ''Mix()'', ''mixed'', ''hi'', ''mix''), ([''C'', ''A'', ''Dual'', ''Marker'', ''float'', ''Mix'', ''object''], [''A''], True, True, (2.5,), 7, ''2.5'', 2.5, ''hi'', ''mix''), ([''D'', ''Base'', ''Dual'', ''Marker'', ''float'', ''Mix'', ''object''], [''Base'', ''Mix''], True, True, (2.5,), 7, ''2.5'', 2.5, ''hi'', ''mix'')]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Stage 3' }
 CPythonShimTestCase >> testAClassStatementMaySubclassAWheelType [
 	"Step 1 of docs/Shim_Foreign_Subclassing.md (option C): ``class Sub(Box)'' succeeds,
@@ -459,6 +521,32 @@ repr((d.Dispatcher(None, lambda x: x * 3)(5), err()))') equals: '(15, ''_disp() 
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAMetaclassMroOnACTypeNamesItsClasses [
+	"A metaclass's mro() over type.mro(cls) sees the C type's classes and may
+	answer them; super() still reaches the C type.  It saw Grail's
+	ShimForeignSubclass.  A generic base beside a C type is accepted, and an
+	MRO that cannot be made names the C type.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, typing
+class Upper(type):
+    def mro(cls):
+        cls.saw = [k.__name__ for k in type.mro(cls)]
+        return type.mro(cls)
+class M(d.Dual, metaclass=Upper):
+    def hex(self): return ''M '' + super().hex()
+class P(d.Text, typing.Generic[typing.TypeVar(''V'')]): pass
+def bad(*bases):
+    try: return type(''Bad'', bases, {}).__mro__
+    except TypeError as e: return str(e)
+class F(d.Dual): pass
+repr((M.saw, [k.__name__ for k in M.__mro__], M(2.5).hex(), [k.__name__ for k in P.__mro__], bad(d.Dual, F).replace(''\n'', '' '')))') equals: '([''M'', ''Dual'', ''Marker'', ''float'', ''object''], [''M'', ''Dual'', ''Marker'', ''float'', ''object''], ''M 0x1.4000000000000p+1'', [''P'', ''Text'', ''str'', ''Generic'', ''object''], ''Cannot create a consistent method resolution order (MRO) for bases Dual, F'')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Printing' }
 CPythonShimTestCase >> testAMetatypeGetsetIsReadOffTheType [
 	"On a TYPE, a getset of its metatype is a data descriptor and comes first, as in
@@ -609,6 +697,25 @@ CPythonShimTestCase >> testANativeTypeInstanceIsItsTypesSubtype [
 		with: (pair at: 1) with: (pair at: 2)) equals: true.
 	self assert: (shim callModule: '_shimtest' method: 'test_type_check'
 		with: (pair at: 1) with: (pair at: 3)) equals: false
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAnEnumOnACTypeIsRefused [
+	"CPython makes this enum.  Grail cannot yet -- a member would need a body in
+	the C type's layout -- and says so, where it ended the process with a
+	MessageNotUnderstood no Python code could catch."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, enum
+def t():
+    try:
+        class E(d.Dual, enum.Enum):
+            X = 2.5
+    except TypeError as e: return str(e)
+repr(t())') equals: '"Grail cannot yet make an Enum of the C type ''Dual''"'
 
 ]
 

@@ -151,10 +151,11 @@ functools >> ___composeMroOf___: aClass types: types [
 
 	Three filters, then the C3 walk:
 	  * drop anything already in aClass's own mro, anything that is not a
-	    class, and anything aClass is not a subclass of.  Requiring a class
-	    is what drops a bare builtin-type name -- ``str'' reaches a registry
-	    as a BoundMethod, not a class -- and stands in for CPython's
-	    hasattr(typ, '__mro__') and its GenericAlias check;
+	    class (a C extension's type is one), and anything aClass is not a
+	    subclass of.  Requiring a class is what drops a bare builtin-type
+	    name -- ``str'' reaches a registry as a BoundMethod, not a class --
+	    and stands in for CPython's hasattr(typ, '__mro__') and its
+	    GenericAlias check;
 	  * drop entries that are strict bases of other entries: they arrive in
 	    the linearization anyway, via the entry that supersedes them;
 	  * stabilize the ORDER of the survivors.  Two ABCs that are unrelated to
@@ -168,7 +169,7 @@ functools >> ___composeMroOf___: aClass types: types [
 	related := OrderedCollection @env0:new.
 	types == nil ifFalse: [
 		types @env0:do: [:t |
-			((t isKindOf: Behavior)
+			((self ___isClass___: t)
 				and: [(bases @env0:includesIdentical: t) @env0:not
 				and: [(related @env0:includesIdentical: t) @env0:not
 				and: [self ___issubclassOf___: aClass of: t]]])
@@ -285,6 +286,17 @@ functools >> ___isAbcClass___: aClass [
 ]
 
 { #category : 'Grail-ABC MRO' }
+functools >> ___isClass___: anObject [
+	"Is anObject a class: one of Grail's, or the proxy of a C extension's type,
+	such as numpy.ndarray, which has a __mro__ and __bases__ of its own."
+
+	^ (anObject isKindOf: Behavior)
+		or: [(anObject isKindOf: ShimForeignObject)
+		and: [(anObject ___grailForeignTypeCheck___: anObject subclass: true) @env0:notNil]]
+
+]
+
+{ #category : 'Grail-ABC MRO' }
 functools >> ___isHiddenBase___: aBase of: aClass [
 	"True when aBase is a Smalltalk ancestor CPython has no class for, so the
 	C3 walk must look THROUGH it at its own bases.  Two kinds:
@@ -298,7 +310,7 @@ functools >> ___isHiddenBase___: aBase of: aClass [
 	    linearization would begin (dict, dict)."
 
 	| baseModule ownModule |
-	(aBase isKindOf: Behavior) ifFalse: [^ true].
+	(aBase isKindOf: Behavior) ifFalse: [^ (self ___isClass___: aBase) not].
 	baseModule := self ___pyModuleOf___: aBase.
 	baseModule == nil ifTrue: [^ true].
 	ownModule := self ___pyModuleOf___: aClass.
