@@ -2594,6 +2594,29 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 
 ]
 
+{ #category : 'Grail-parsing - simple statements' }
+PythonParser >> ___parseDeclaredNames___ [
+	"The names of a global or nonlocal statement, as Symbols:
+	NAME (',' NAME)*, and then the statement's end.  Whatever token stood
+	where a name belongs was taken as one, so ``global 5'', ``global x,'' and
+	``global'' alone all compiled.
+
+	The end is checked here, not left to checkSimpleStatementTerminator:,
+	because the caller goes on to refuse a name already used in this scope.
+	CPython finds that in its symbol table, after the whole source has parsed,
+	so ``global x 5'' is invalid syntax there whatever came before it."
+
+	| names tok |
+	names := Array new.
+	[names add: (self expectType: #NAME) value asSymbol.
+	self matchOp: ','] whileTrue.
+	tok := self peek.
+	(tok isNil or: [tok isNewline or: [tok isEndMarker or: [tok isOp: ';']]]) ifFalse: [
+		^ self ___invalidSyntaxAt___: tok].
+	^ names
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___parseDictOrSetDisplay___ [
 
@@ -6945,11 +6968,7 @@ PythonParser >> parseGlobal [
 
 	| tok names |
 	tok := self advance. "consume 'global'"
-	names := Array new.
-	names add: self advance value asSymbol.
-	[self matchOp: ','] whileTrue: [
-		names add: self advance value asSymbol.
-	].
+	names := self ___parseDeclaredNames___.
 	"``global __x'' inside a class declares _C__x -- the same name every mangled
 	 reference to __x in that scope now uses.  This line is the one the whole
 	 change exists for: test_named_expressions'
@@ -7071,9 +7090,10 @@ PythonParser >> parseImportFrom [
 	(self peek notNil and: [self peekType == #NAME]) ifTrue: [
 		moduleStr := self advance value.
 		[self matchOp: '.'] whileTrue: [
-			moduleStr := moduleStr , '.' , self advance value.
+			moduleStr := moduleStr , '.' , (self expectType: #NAME) value.
 		].
 	].
+	(level = 0 and: [moduleStr isNil]) ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 	self expect: #KEYWORD value: 'import'.
 	(self peek notNil and: [self peek type == #NEWLINE]) ifTrue: [
 		^ PythonParser ___signal___: SyntaxError
@@ -7142,7 +7162,7 @@ PythonParser >> parseImportName [
 	nameTok := self expectType: #NAME.
 	nameStr := nameTok value.
 	[self matchOp: '.'] whileTrue: [
-		nameStr := nameStr , '.' , self advance value.
+		nameStr := nameStr , '.' , (self expectType: #NAME) value.
 	].
 	asName := nil.
 	(self matchKeyword: 'as') ifTrue: [
@@ -7742,11 +7762,7 @@ PythonParser >> parseNonlocal [
 
 	| tok names |
 	tok := self advance. "consume 'nonlocal'"
-	names := Array new.
-	names add: self advance value asSymbol.
-	[self matchOp: ','] whileTrue: [
-		names add: self advance value asSymbol.
-	].
+	names := self ___parseDeclaredNames___.
 	names := names collect: [:n | self ___mangle___: n].
 	names do: [:n | self ___checkDeclarationLegal___: n kind: 'nonlocal' at: tok].
 	names do: [:n | nonlocalStack last add: n].
