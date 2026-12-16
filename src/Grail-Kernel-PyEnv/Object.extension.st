@@ -19793,7 +19793,7 @@ Object >> ___reflectedFirst___: other selector: refSelector kwSelector: kwSelect
 	which CPython reaches once the left side's answers NotImplemented -- as a
 	builtin's does for an operand it does not know.  ``3 < box'' raised
 	TypeError instead of asking box.__gt__."
-	((other @env0:isKindOf: ShimForeignObject) and: [(self @env0:isKindOf: ShimForeignObject) not])
+	(other @env0:___foreignProxy___ @env0:notNil and: [self @env0:___foreignProxy___ @env0:isNil])
 		ifTrue: [^ other @env0:perform: refSelector env: 1 withArguments: { self }].
 	(self ___rightOperandIsSubtype___: other) ifFalse: [^ nil].
 	otherClass := other @env0:class.

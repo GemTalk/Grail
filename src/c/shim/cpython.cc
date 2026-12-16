@@ -119,6 +119,8 @@ static const char *freed_type_name_ext(const void *p);   /* "?" when never quara
 static void report_freed_use(const char *where, PyObject *op);
 static OopType foreign_number_oop(PyObject *obj, int want_float); /* nb_* slot */
 static OopType foreign_proxy_oop(PyObject *obj);   /* reverse proxy bridge */
+extern "C" PyObject *PyErr_GetRaisedException(void);        /* shim_pyo3.cc */
+extern "C" void PyErr_SetRaisedException(PyObject *exc);
 static int is_foreign_type(PyObject *obj);         /* a wheel's type object */
 static inline int plausible_pyobj(const void *p);  /* could this be a PyObject*? */
 static void report_bad_pyobj(const char *where, const void *p);
@@ -2180,6 +2182,16 @@ static PyObject *foreign_str_value(PyObject *obj) {
     if ((kind != 1 && kind != 2 && kind != 4) || data == NULL) n = 0, kind = 1, data = "";
     return PyUnicode_FromKindAndData(kind, data, n);
 }
+/* The content of a wheel's bytes SUBTYPE instance (numpy.bytes_), as a Grail
+   bytes; NULL for anything else. */
+static PyObject *foreign_bytes_value(PyObject *obj) {
+    if (!is_foreign(obj) || !plausible_pyobj(Py_TYPE(obj)) ||
+        !PyType_IsSubtype(Py_TYPE(obj), &PyBytes_Type)) return NULL;
+    return PyBytes_FromStringAndSize((char *)obj + GRAIL_BYTES_SVAL_OFFSET, Py_SIZE(obj));
+}
+static int is_text_subtype(PyTypeObject *t) {
+    return PyType_IsSubtype(t, &PyUnicode_Type) || PyType_IsSubtype(t, &PyBytes_Type);
+}
 static OopType foreign_str_value_oop(PyObject *obj) {
     PyObject *w = foreign_str_value(obj);
     return w ? pyobj_oop(w) : OOP_ILLEGAL;
@@ -2732,6 +2744,7 @@ static void foreign_class_method_names(PyTypeObject *type, char *buf, size_t cap
    ``setattr(dtypes, DType.__name__, DType)'' wrote one attribute 24 times
    and np.dtypes.BoolDType never existed. */
 static int64 foreign_compare_hash_bits(PyObject *obj);   /* see below */
+static OopType foreign_text_value_oop(PyObject *obj);
 static OopType foreign_proxy_oop(PyObject *obj) {
     if (g_diag_on == 1) diag_foreign(obj);
 
@@ -2788,9 +2801,19 @@ static OopType foreign_proxy_oop(PyObject *obj) {
             "foreignExceptionTypeForPointer:typeName:baseName:isShimType:classMethods:",
             args, 5);
     }
-    OopType args[3] = { GciI64ToOop((int64)(intptr_t)obj), GciNewString(nm),
-                        GciI64ToOop(foreign_compare_hash_bits(obj)) };
-    return GciPerform(server, "foreignProxyForPointer:typeName:ops:", args, 3);
+    int64 bits = foreign_compare_hash_bits(obj);
+    if (!is_type && mt != NULL
+            && (mt->tp_flags & (Py_TPFLAGS_UNICODE_SUBCLASS | Py_TPFLAGS_BYTES_SUBCLASS)))
+        bits |= 8;
+    OopType args[4] = { GciI64ToOop((int64)(intptr_t)obj), GciNewString(nm),
+                        GciI64ToOop(bits), OOP_NIL };
+    OopType r = GciPerform(server, "foreignProxyForPointer:typeName:ops:", args, 3);
+    if (!(bits & 8) || r != GciI64ToOop(0)) return r;
+    /* A str or bytes of the type's own, crossing for the first time: it goes
+       as a string that stands for the C object, so it is built from the
+       value (CPythonShim>>foreignProxyForPointer:typeName:ops:value:). */
+    args[3] = foreign_text_value_oop(obj);
+    return GciPerform(server, "foreignProxyForPointer:typeName:ops:value:", args, 4);
 }
 
 /* ABI-identical to CPython 3.14's PyTupleObject: PyObject_VAR_HEAD, then a
@@ -4331,9 +4354,9 @@ static int64 foreign_compare_hash_bits(PyObject *obj) {
     if (foreign_tp_richcompare(t) != NULL) bits |= 1;
     if (foreign_tp_hash(t, &unhashable) != NULL) bits |= 2;
     if (unhashable) bits |= 4;
-    /* A subclass of float compares and hashes as float does
-       (float_subtype_op), whatever slots its own type lacks. */
-    if (PyType_IsSubtype(t, &PyFloat_Type) || PyType_IsSubtype(t, &PyUnicode_Type)) {
+    /* A subclass of float, str or bytes compares and hashes as they do
+       (float_subtype_op, text_subtype_op), whatever slots its own type lacks. */
+    if (PyType_IsSubtype(t, &PyFloat_Type) || is_text_subtype(t)) {
         bits |= 1;
         if (!unhashable) bits |= 2;
     }
@@ -4451,14 +4474,16 @@ static PyObject *float_subtype_op(PyObject *self, const ForeignOpDef *d, PyObjec
     return NULL;
 }
 
-/* An instance of a str subtype (numpy.str_) as str does it, on the text it
-   carries in str's layout, for an operation its own type has no slot for:
-   + and * are str's sq_concat and sq_repeat, which CPython also falls back
-   to when the type's nb_add / nb_multiply answers NotImplemented (numpy's
-   generic scalar arithmetic does for a str). */
-static PyObject *str_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
+/* An instance of a str or bytes subtype (numpy.str_, numpy.bytes_) as str or
+   bytes does it, on the content it carries in the built-in's layout, for an
+   operation its own type has no slot for: + and * are the built-in's sq_concat
+   and sq_repeat, which CPython also falls back to when the type's nb_add /
+   nb_multiply answers NotImplemented (numpy's generic scalar arithmetic does
+   for a str). */
+static PyObject *text_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
     (void)b;
     PyObject *s = foreign_str_value(self);
+    if (s == NULL) s = foreign_bytes_value(self);
     if (s == NULL) return NULL;
     switch (d->kind) {
         case FOP_BIN: case FOP_RBIN: case FOP_IBIN: {
@@ -4495,7 +4520,7 @@ static PyObject *str_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject 
     return NULL;
 }
 
-static int is_str_concat_op(const ForeignOpDef *d) {
+static int is_text_concat_op(const ForeignOpDef *d) {
     return (d->kind == FOP_BIN || d->kind == FOP_RBIN || d->kind == FOP_IBIN)
         && (d->off == (int)offsetof(PyNumberMethods, nb_add) || d->off == (int)offsetof(PyNumberMethods, nb_inplace_add)
             || d->off == (int)offsetof(PyNumberMethods, nb_multiply) || d->off == (int)offsetof(PyNumberMethods, nb_inplace_multiply));
@@ -4504,14 +4529,14 @@ static int is_str_concat_op(const ForeignOpDef *d) {
 static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b);
 static PyObject *foreign_op_invoke(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
     PyTypeObject *t = Py_TYPE(self);
-    if (t != NULL && PyType_IsSubtype(t, &PyUnicode_Type) && !is_foreign_type(self)) {
+    if (t != NULL && is_text_subtype(t) && !is_foreign_type(self)) {
         if (!foreign_op_present(t, d)) {
-            PyObject *r = str_subtype_op(self, d, a, b);
+            PyObject *r = text_subtype_op(self, d, a, b);
             if (r != NULL || PyErr_Occurred()) return r;
-        } else if (is_str_concat_op(d)) {
+        } else if (is_text_concat_op(d)) {
             PyObject *r = foreign_op_invoke_slots(self, d, a, b);
             if (r != Py_NotImplemented) return r;
-            return str_subtype_op(self, d, a, b);
+            return text_subtype_op(self, d, a, b);
         }
     }
     return foreign_op_invoke_slots(self, d, a, b);
@@ -5016,13 +5041,53 @@ static int value_type_defines(PyTypeObject *t, const char *name) {
     return own;
 }
 
+/* Does a C type in t's MRO, before the str or bytes it derives from, redefine
+   one of that built-in's methods?  Operators are not asked about: they go to
+   the type's slots whatever stands for the object. */
+static int overrides_value_method(PyTypeObject *t, PyTypeObject *value_base) {
+#define GRAIL_OVERRIDES(n) ((n)[0] != '_' && value_type_defines(value_base, (n)))
+    MroWalk w;
+    for (PyTypeObject *c = mro_first(&w, t); c != NULL && c != value_base; c = mro_next(&w)) {
+        for (PyMethodDef *m = c->tp_methods; m && m->ml_name; m++)
+            if (GRAIL_OVERRIDES(m->ml_name)) return 1;
+        for (PyMemberDef *m = c->tp_members; m && m->name; m++)
+            if (GRAIL_OVERRIDES(m->name)) return 1;
+        for (PyGetSetDef *g = c->tp_getset; g && g->name; g++)
+            if (GRAIL_OVERRIDES(g->name)) return 1;
+        PyObject *keys = c->tp_dict ? PyDict_Keys(c->tp_dict) : NULL;
+        for (Py_ssize_t i = 0; keys != NULL && i < PyList_Size(keys); i++) {
+            const char *k = PyUnicode_AsUTF8(PyList_GetItem(keys, i));
+            if (k != NULL && GRAIL_OVERRIDES(k)) { Py_DECREF(keys); return 1; }
+        }
+        Py_XDECREF(keys);
+    }
+#undef GRAIL_OVERRIDES
+    return 0;
+}
+
+/* The value of obj, an instance of a C subtype of str or bytes, as Grail's own
+   str or bytes.  nil when its type redefines one of the built-in's methods: a
+   call Grail compiles as a direct send would run the built-in's, so such an
+   object crosses as a plain proxy, which asks C. */
+static OopType foreign_text_value_oop(PyObject *obj) {
+    PyTypeObject *t = Py_TYPE(obj);
+    int is_str = (t->tp_flags & Py_TPFLAGS_UNICODE_SUBCLASS) != 0;
+    PyTypeObject *base = is_str ? &PyUnicode_Type : &PyBytes_Type;
+    if (!PyType_IsSubtype(t, base)) return OOP_NIL;
+    /* The object may be crossing as part of an error C has already set. */
+    PyObject *pending = PyErr_GetRaisedException();
+    PyObject *v = overrides_value_method(t, base) ? NULL
+        : is_str ? foreign_str_value(obj) : foreign_bytes_value(obj);
+    if (pending != NULL) PyErr_SetRaisedException(pending);
+    return v == NULL ? OOP_NIL : pyobj_oop(v);
+}
+
 /* An attribute of obj, an instance of a C subtype of t, read off the plain
    str, bytes, float or complex it is. */
 static PyObject *foreign_value_attr(PyObject *obj, PyTypeObject *t, const char *name) {
     const double *d = (const double *)((char *)obj + 16);
     PyObject *val = t == &PyUnicode_Type ? foreign_str_value(obj)
-                  : t == &PyBytes_Type ? PyBytes_FromStringAndSize((char *)obj + GRAIL_BYTES_SVAL_OFFSET,
-                                                                   Py_SIZE(obj))
+                  : t == &PyBytes_Type ? foreign_bytes_value(obj)
                   : t == &PyFloat_Type ? PyFloat_FromDouble(d[0])
                                        : PyComplex_FromDoubles(d[0], d[1]);
     return val == NULL ? NULL : PyObject_GetAttrString(val, name);
@@ -8796,8 +8861,6 @@ static OopType shimDynLoad(OopType pathOop, OopType nameOop)
    numpy.random's would nest three deep, past the two in flight GemStone
    allowed before 4.0.0.a8 (64 since).  A load the server would do as a user
    action of its own still costs one more. */
-extern "C" PyObject *PyErr_GetRaisedException(void);        /* shim_pyo3.cc */
-extern "C" void PyErr_SetRaisedException(PyObject *exc);
 extern "C" PyObject *_grail_import_level(PyObject *name, PyObject *globals, PyObject *locals,
                                          PyObject *fromlist, int level) {
     if (name == NULL || !PyUnicode_Check(name)) {
