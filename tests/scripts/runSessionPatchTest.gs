@@ -23,6 +23,8 @@ output pushnew runSessionPatchTest.out
 !   original, and the COMMITTED instance's own self-send still reaches its
 !   committed override: an override stored on an object that is committed is
 !   data, and the session re-installs its dispatcher from the record.
+!   A classmethod patched on an imported CLASS is A's alone, as any store on
+!   such a class is: ``cls.make(x)'' runs the patch in A, the original in B.
 !   That raw commit wrote the record (GrailCommitCoordinator), so B finds it.
 !   A store on a throwaway instance of a class nobody recorded writes nothing
 !   and leaves ``needsCommit'' as it was.
@@ -92,6 +94,30 @@ def wrap_fresh():
         g.word = lambda saved=saved: "wrapped(" + saved() + ")"
         out.append(g.greet())
     return repr(out)
+
+class Maker:
+    @classmethod
+    def make(cls, x):
+        return ("made", x)
+    @staticmethod
+    def st(x):
+        return ("st", x)
+    def m(self, x):
+        return ("m", x)
+    @classmethod
+    def via(cls, x):
+        return cls.make(x), cls.st(x), cls().callm(x)
+    def callm(self, x):
+        return self.m(x)
+
+def patch_class():
+    Maker.make = classmethod(lambda cls, x: ("new", cls.__name__, x))
+    Maker.st = staticmethod(lambda x: ("new st", x))
+    Maker.m = staticmethod(lambda x: ("new m", x))
+    return probe_class()
+
+def probe_class():
+    return repr(Maker.via(1))
 '.
 f close.
 UserGlobals at: #'Grail_patch_dir' put: dir.
@@ -122,6 +148,12 @@ out nextPutAll: 'sessionA: '; nextPutAll: (UserGlobals at: #'Grail_patch_result'
   ifFalse: [failures add: 'A: both patches work, and the instance patch reaches only its instance'].
 stray isEmpty ifFalse: [failures add: 'A: the patch wrote a persistent object: ' , (stray collect: [:o | o class name]) asArray printString].
 UserGlobals at: #'Grail_patch_mod' put: mod.
+"A classmethod or staticmethod object is not itself callable, and the store of
+one on an imported class installed no dispatcher."
+result := ((mod @env1:___pyAttrLoad___: #patch_class) @env1:___pyCallValue___: #() kw: nil) asString.
+out nextPutAll: 'sessionA: a patched class, called through cls: '; nextPutAll: result; cr.
+(result = '((''new'', ''Maker'', 1), (''new st'', 1), (''new m'', 1))')
+  ifFalse: [failures add: 'A: cls.make(x) runs a classmethod patched on an imported class'].
 UserGlobals at: #'Grail_patch_failures' put: failures asArray.
 System commit.
 %
@@ -153,6 +185,11 @@ probe := ((UserGlobals at: #'Grail_patch_mod') @env1:___pyAttrLoad___: #probe)
 out nextPutAll: 'sessionB: committed instance and a fresh one greet: '; nextPutAll: probe asString; cr.
 (probe asString = '(''patched'', ''hello'')')
   ifFalse: [failures add: 'B: the committed override reaches its own self-send, and only its own'].
+probe := (((UserGlobals at: #'Grail_patch_mod') @env1:___pyAttrLoad___: #probe_class)
+  @env1:___pyCallValue___: #() kw: nil) asString.
+out nextPutAll: 'sessionB: the class session A patched, called through cls: '; nextPutAll: probe; cr.
+(probe = '((''made'', 1), (''st'', 1), (''m'', 1))')
+  ifFalse: [failures add: 'B: a patch session A made on an imported class is gone'].
 reg := UserGlobals at: #'GrailCommittedSelfSendOverrides' ifAbsent: [nil].
 ((reg ~~ nil and: [(reg at: cls ifAbsent: [#()]) includes: #word]))
   ifFalse: [failures add: 'B: session A''s raw System commit wrote the override record (#1466)'].
@@ -185,7 +222,8 @@ out nextPutAll: 'sessionB: wrapping two fresh instances: '; nextPutAll: wrapped 
 (wrapped asString = '[''wrapped(hello)'', ''wrapped(hello)'']')
   ifFalse: [failures add: 'B: a wrapper calling its saved bound method runs the class function on every instance (#1226)'].
 (UserGlobals at: #'GrailCommittedSelfSendOverrides' ifAbsent: [nil])
-  ifNotNil: [:r | r removeKey: cls ifAbsent: []. r removeKey: fresh ifAbsent: []].
+  ifNotNil: [:r | r removeKey: cls ifAbsent: []. r removeKey: fresh ifAbsent: [].
+    r removeKey: (mod @env1:___pyAttrLoad___: #Maker) ifAbsent: []].
 GsFile removeServerFile: (UserGlobals at: #'Grail_patch_dir') , '/grail_session_patch.py'.
 importlib ___forgetCanonicalModule___: 'grail_session_patch'.
 #(#'Grail_patch_dir' #'Grail_patch_result' #'Grail_patch_mod' #'Grail_patch_failures') do: [:k |

@@ -253,8 +253,12 @@ SuperBoundMethod >> value: positional value: kwargs [
 				a copy of a secondary base's, which the chain does not reach."
 				found := obj ___mroStoredAttr___: selector @env0:asSymbol
 					of: ((obj @env0:isKindOf: Behavior) ifTrue: [obj] ifFalse: [obj @env0:class])
-					from: method @env0:inClass.
+					from: method @env0:inClass @env0:thisClass.
 				found @env0:notNil ifTrue: [
+					"A @classmethod's dispatcher is on the metaclass, and what it
+					finds is bound as a read off the class binds it."
+					method @env0:inClass @env0:isMeta ifTrue: [
+						^ (obj ___classChainValue___: found) value: positional value: kwargs].
 					^ obj @env0:___grailCallOverride___: { true. found }
 						name: selector @env0:asSymbol args: positional kw: kwargs].
 				method := shadow]].

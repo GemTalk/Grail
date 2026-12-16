@@ -18491,9 +18491,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		defined in a deployed module takes -- and a hook after them fires for
 		some classes and not others.  Order does not matter: the dispatcher reads
 		the stored value when it is CALLED, not when it is installed."
-		((object @env0:___grailIsPatchableCallable___: aValue)
-			and: [(object @env0:___grailStoredValueIsAProperty___: aValue) not])
-				ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		(object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
+			ifTrue: [self ___installDispatchersForStoreOf___: aName].
 		"``C.__hash__ = None'' has to beat a compiled __hash__ too, and is ahead of
 		the store for the same reason -- C's, and a copy of it merged onto a class
 		that has C as a secondary base."
