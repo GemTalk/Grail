@@ -872,13 +872,6 @@ Object class >> ___grailIsPatchableCallable___: aValue [
 	(aValue @env0:isKindOf: ExecBlock) ifTrue: [^ true].
 	(aValue @env0:isKindOf: BoundMethod) ifTrue: [^ true].
 	(aValue @env0:isKindOf: UnboundMethod) ifTrue: [^ true].
-	"functools.lru_cache's wrapper is a Smalltalk object whose call entry is
-	spelled ``___call___:kw:'' (Grail-internal), not the Python ``__call__''
-	family probed below -- so a class-body ``@lru_cache def f'' stored no
-	dispatcher and, under GRAIL_DIRECT_CALLS, ``a.f(x)'' reached the RAW method:
-	test_functools test_lru_method counted 10 body runs for 6 (cache_info stayed
-	at 0/0).  Reproduced standalone; see scratchpad/attr-accessors-log.md."
-	(aValue @env0:isKindOf: LruCacheWrapper) ifTrue: [^ true].
 	"A CLASS stored over a name is not the shape this serves, and
 	``self.cls = SomeClass'' is common enough that scanning selectors for it
 	would be a real cost for no benefit."

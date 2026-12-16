@@ -85,9 +85,18 @@ LruCacheWrapper >> ___cacheKeyFor___: positional kw: kwargs [
 
 { #category : 'Grail-Calling' }
 LruCacheWrapper >> ___call___: positional kw: kwargs [
-	"Same dispatch via the Python varargs convention — Grail's
-	CallAst fast path tries ``___call___:kw:`` when the receiver
-	doesn't match a simpler shape."
+	"A misspelling of ___call__:kw: below, which nothing sends.  It stays because
+	a method cannot yet be removed from a -PyEnv package
+	(rowan/needs-newer-rowan.txt, env1_removal)."
+
+	^ self value: positional value: kwargs
+
+]
+
+{ #category : 'Grail-Python protocol' }
+LruCacheWrapper >> ___call__: positional kw: kwargs [
+	"``f.__call__(x)'' is ``f(x)'', through the cache -- see UnboundMethod >>
+	___call__:kw:."
 
 	^ self value: positional value: kwargs
 

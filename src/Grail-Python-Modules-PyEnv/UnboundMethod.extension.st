@@ -310,6 +310,20 @@ UnboundMethod >> ___appliesTo___: anObject [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+UnboundMethod >> ___call__: positional kw: kwargs [
+	"``C.m.__call__(o, x)'' is ``C.m(o, x)''.
+
+	A function read off a class had no __call__ to read, so ``hasattr(C.m,
+	'__call__')'' was False.  mock decides from exactly that whether an autospec
+	is callable, and asks it of a classmethod's and a bound method's __func__
+	too, so ``patch.object(C, 'm', autospec=True)'' made a mock that refused
+	every call: ``'NonCallableMagicMock' object is not callable''."
+
+	^ self ___pyCallValue___: positional kw: kwargs
+
+]
+
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs [
 	"``Cls.m(x, ...)'' run as ``x.m(...)'': the method x answers under this

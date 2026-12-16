@@ -67,6 +67,15 @@ functools_singledispatch >> ___annotationUnionOfClasses___: aText [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+functools_singledispatch >> ___call__: positional kw: kwargs [
+	"``f.__call__(x)'' is ``f(x)'', dispatched -- see UnboundMethod >>
+	___call__:kw:."
+
+	^ self value: positional value: kwargs
+
+]
+
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> ___checkAbcCacheToken___ [
 	"Drop the cache when abc.get_cache_token() has moved, i.e. when SOMETHING
