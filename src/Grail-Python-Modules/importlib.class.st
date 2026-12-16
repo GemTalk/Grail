@@ -1460,15 +1460,21 @@ importlib class >> ___c3Linearize___: aClass bases: basesArray [
 	At each step take the head of the first sequence that appears in no
 	other sequence's TAIL; failure to find one means the hierarchy has
 	no consistent linearization (CPython raises TypeError at class
-	creation)."
+	creation).
 
-	| seqs result head |
-	seqs := OrderedCollection new.
+	A C extension's type among the bases is no Behavior.  ShimForeignSubclass
+	stands for it here, as it does in the MRO of a class built on one;
+	left out, ``type('T', (numpy.float64,), {})'' had an MRO of T alone."
+
+	| bases seqs result head |
+	bases := OrderedCollection new.
 	basesArray do: [:b |
-		(b isKindOf: Behavior) ifTrue: [
-			seqs add: (OrderedCollection withAll: (self ___mroOf___: b))]].
-	seqs add: (OrderedCollection withAll:
-		(basesArray select: [:b | b isKindOf: Behavior])).
+		(b isKindOf: Behavior) ifTrue: [bases add: b].
+		((b isKindOf: ShimForeignObject) and: [(bases includesIdentical: ShimForeignSubclass) not])
+			ifTrue: [bases add: ShimForeignSubclass]].
+	seqs := OrderedCollection new.
+	bases do: [:b | seqs add: (OrderedCollection withAll: (self ___mroOf___: b))].
+	seqs add: bases.
 	result := OrderedCollection with: aClass.
 	[seqs anySatisfy: [:s | s isEmpty not]] whileTrue: [
 		head := nil.
@@ -1479,7 +1485,11 @@ importlib class >> ___c3Linearize___: aClass bases: basesArray [
 				inTail := seqs anySatisfy: [:t | (t indexOf: cand) > 1].
 				inTail ifFalse: [head := cand]]].
 		head == nil ifTrue: [
-			TypeError @env1:___signal___: (self ___mroConflictMessageFor___: seqs)].
+			TypeError @env1:___signal___: (self ___mroConflictMessageFor___:
+				(seqs collect: [:s | s collect: [:each |
+					each == ShimForeignSubclass
+						ifTrue: [self ___foreignTypeAmong___: basesArray]
+						ifFalse: [each]]]))].
 		result add: head.
 		seqs do: [:s |
 			(s isEmpty not and: [s first == head]) ifTrue: [s removeFirst]]].
@@ -1509,7 +1519,8 @@ importlib class >> ___callMroOf___: aClass hooked: hooked [
 	running := SessionTemps current at: #'GrailMroRunning' ifAbsentPut: [IdentityBag new].
 	result := [running add: aClass. aClass performMethod: method]
 		ensure: [running remove: aClass ifAbsent: [nil]].
-	seq := tuple @env1:___pyCallValue___: { result } kw: nil.
+	seq := self ___withoutForeignMro___: (tuple @env1:___pyCallValue___: { result } kw: nil)
+		of: aClass.
 	out := OrderedCollection new.
 	seq do: [:each |
 		(each isKindOf: Behavior) ifFalse: [
@@ -3721,6 +3732,51 @@ importlib class >> ___flushPersistentState___ [
 					current == nil ifFalse: [
 						inner at: each asString put: current]]]]].
 	^ self
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___foreignBaseProvides___: aName forClass: aClass mergingFrom: aSource [
+	"Does the C type aClass is built on have aName, from a place the MRO puts
+	ahead of aSource?  Then aSource's is not merged.
+
+	Asked of each class the type inherits: reading the type follows its first
+	base only.  One that only has object's has none of its own, and aSource
+	comes before object.  __new__ is always the type's: nothing else can make
+	its instances.  A C type's repr, str and hash are asked for by slot
+	(CPythonShim >> foreignType:hasOwn:), for reading them answers object's.
+	And a built-in's __init__ is not asked for: Grail's str has one, where
+	CPython's has object's."
+
+	| mro sourceIdx types objects |
+	(aClass inheritsFrom: ShimForeignSubclass) ifFalse: [^ false].
+	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
+	sourceIdx := mro indexOf: aSource.
+	(sourceIdx > 0 and: [(mro indexOf: ShimForeignSubclass) > sourceIdx]) ifTrue: [^ false].
+	aName == #'__new__' ifTrue: [^ true].
+	types := ShimForeignSubclass ___foreignMroOf: aClass.
+	types isEmpty ifTrue: [^ ShimForeignSubclass includesSelector: aName environmentId: 1].
+	objects := [Object @env1:___pyAttrLoad___: aName]
+		on: AbstractException do: [:ex | ex return: nil].
+	^ types anySatisfy: [:each |
+		(each ~~ Object and: [aName ~~ #'__init__' or: [each isKindOf: ShimForeignObject]]) and: [
+			((each isKindOf: ShimForeignObject)
+				and: [CPythonShim current foreignType: each cPtr hasOwn: aName])
+			or: [
+				[(objects @env1:__eq__: (each @env1:___pyAttrLoad___: aName)) ~~ true]
+					on: AbstractException do: [:ex | ex return: false]]]]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___foreignTypeAmong___: someBases [
+	"The C type the first of someBases to have one is, or is built on."
+
+	someBases do: [:each |
+		(each isKindOf: ShimForeignObject) ifTrue: [^ each].
+		((each isKindOf: Behavior) and: [each inheritsFrom: ShimForeignSubclass])
+			ifTrue: [^ ShimForeignSubclass ___foreignBaseOf: each]].
+	^ nil
 
 ]
 
@@ -9450,6 +9506,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 	bases := resolvedBases.
 	storageBase := self ___selectStorageBase___: bases.
 	storageIdx := bases indexOf: storageBase.
+	"A C type is no Behavior: aClass's superclass is what stands for it."
+	(storageBase isKindOf: ShimForeignObject) ifTrue: [storageBase := ShimForeignSubclass].
 	overrideEligible := (storageBase isKindOf: Behavior)
 		and: [(storageBase inheritsFrom: Collection) not].
 	bases doWithIndex: [:base :baseIdx |
@@ -9628,11 +9686,12 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						and: [(kernelSlots includes: sel) not
 						and: [sel ~~ #'__module__'
 						and: [sel ~~ #'___dynInstVars___'
+						and: [(self ___foreignBaseProvides___: sel forClass: aClass mergingFrom: walker) not
 						and: [(aClass class whichClassIncludesSelector: sel environmentId: 1) isNil
 							or: [(self ___classAttrBinding___: sel ofClass: aClass comesAfter: walker)
 							or: [overrideMode
 								and: [walker ~~ storageBase
-								and: [(storageBase inheritsFrom: walker) not]]]]]]]]]) ifTrue: [
+								and: [(storageBase inheritsFrom: walker) not]]]]]]]]]]) ifTrue: [
 						| v holder |
 						"Read the value AS SEEN FROM ``base'' -- the class actually
 						named in the class header -- not from ``walker'', which is
@@ -9781,7 +9840,11 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 	universal roots, kernel metaclasses -- still counts, as before, and so does
 	one not written in Python, for the reason the instance-side twin gives."
 
-	| owner mro sourceIdx ownerIdx |
+	| owner mro sourceIdx ownerIdx family |
+	family := self ___pythonNameFamilyOf___: aSelector.
+	(family size > 1
+		and: [self ___foreignBaseProvides___: family first forClass: aClass mergingFrom: aSource])
+			ifTrue: [^ true].
 	owner := aClass class whichClassIncludesSelector: aSelector environmentId: 1.
 	owner isNil ifTrue: [^ false].
 	owner == aClass class ifTrue: [^ true].
@@ -10823,6 +10886,11 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	copied (``_register:kw:'') refused the rest -- the varargs forwarder then
 	performed a fixed selector that never arrived.
 
+	THE C TYPE a class is built on is asked itself, in ShimForeignSubclass's
+	place.  That class forwards every operator there is, so a mixin's __len__
+	was refused for numpy.float64, which has no length; and it names none of the
+	type's methods, so a mixin's conjugate() was copied over float64's.
+
 	AND ONLY AN ANCESTOR THE MRO PUTS BEFORE aSource COUNTS AT ALL.  The shared-
 	ancestor rule above went from ``by name'' to ``by exact selector'' and no
 	further, so an ancestor that comes after aSource in aClass's MRO still
@@ -10864,6 +10932,8 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	[(walker ~~ nil) and: [(walker ~~ PythonInstance) and: [walker ~~ Object]]]
 		whileTrue: [
 		| md |
+		(walker == ShimForeignSubclass and: [family size > 1]) ifTrue: [
+			^ self ___foreignBaseProvides___: family first forClass: aClass mergingFrom: aSource].
 		md := walker methodDictForEnv: 1.
 		md ~~ nil ifTrue: [ | has |
 			"A PROTOCOL FORWARDER on an ancestor is not a method that ancestor
@@ -12217,7 +12287,9 @@ importlib class >> ___resolveMroEntries___: basesArray [
 	any ifTrue: [
 		out size > 1 ifTrue: [
 			out do: [:each |
-				((each @env0:isKindOf: Behavior) or: [each @env0:isKindOf: BoundMethod])
+				((each @env0:isKindOf: Behavior) or: [(each @env0:isKindOf: BoundMethod)
+					or: [(each @env0:isKindOf: ShimForeignObject)
+						and: [(each @env1:___grailForeignTypeCheck___: each subclass: true) @env0:notNil]]])
 					ifFalse: [^ TypeError @env1:___signal___: 'bases must be types']]].
 		^ out asArray].
 	^ basesArray
@@ -12831,7 +12903,7 @@ importlib class >> ___selectStorageBase___: rawBases [
 	An EMPTY resolution means every base removed itself; that is
 	``class C:'' , which is rooted at PythonInstance."
 
-	| bases layoutBase |
+	| bases layoutBase foreign |
 	bases := self ___resolveMroEntries___: rawBases.
 	"``object'' NAMED AS A BASE is the same root as no base at all.  A class
 	statement maps ``class R(object):'' to PythonInstance, but
@@ -12842,6 +12914,21 @@ importlib class >> ___selectStorageBase___: rawBases [
 	``(object,)'' for a class with none) refused its own fields."
 	bases := bases reject: [:b | b == Object].
 	bases isEmpty ifTrue: [^ PythonInstance].
+	"A C EXTENSION'S TYPE, or a class built on one, is the solid base whatever
+	stands beside it: an instance is a body in the type's C layout, which only
+	ShimForeignSubclass's chain makes.  ``class M(numpy.float64, Mixin)'' was
+	built on Mixin, and nothing of float64 was left in it.
+
+	An enum must stay on Enum's chain, as below, where its members would have
+	no such body.  Refused: building them ended the process."
+	foreign := bases
+		detect: [:b | (b isKindOf: ShimForeignObject)
+			or: [(b isKindOf: Behavior) and: [b inheritsFrom: ShimForeignSubclass]]]
+		ifNone: [nil].
+	foreign ifNotNil: [
+		(bases anySatisfy: [:b | self ___isEnumClass___: b]) ifFalse: [^ foreign].
+		TypeError @env1:___signal___: 'Grail cannot yet make an Enum of the C type '''
+			, (self ___pythonNameOf___: (self ___foreignTypeAmong___: bases)) , ''''].
 	bases do: [:b |
 		(self ___hasBuiltinStorage___: b)
 			ifTrue: [^ self ___widenStrBase___: b]
@@ -13759,7 +13846,7 @@ importlib class >> ___visibleMro___: anArray of: aClass [
 				[c notNil] whileTrue: [
 					(exMro includesIdentical: c) ifFalse: [skip add: c].
 					c := c superclass]]].
-	^ self ___withPythonOnlyBases___: out
+	^ self ___withForeignMro___: (self ___withPythonOnlyBases___: out)
 ]
 
 { #category : 'Grail-Module Loading' }
@@ -13823,6 +13910,55 @@ importlib class >> ___withEnclosingPackages___: dottedNames below: aPrefix [
 			enclosing size > aPrefix size ifTrue: [namesAndPackages add: enclosing]]].
 	^ namesAndPackages
 
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___withForeignMro___: aMro [
+	"aMro, an MRO as Python reports it, with the C type a class in it is built on
+	in its place: ShimForeignSubclass stands there, and the type brings its own
+	MRO, so ``class F(numpy.float64)'' reads (F, float64, floating, inexact,
+	number, generic, float, object).  Only the type itself was named, so no
+	class F inherited through it was in F.__mro__.
+
+	A class that comes later as well stays there, as C3 has it: object always,
+	and float for ``class G(F, AFloatSubclass)''.
+
+	Reporting only, as ___visibleMroOf___: is: super() and method lookup stop at
+	ShimForeignSubclass and ask C from there."
+
+	| at above builder rest foreign |
+	at := aMro indexOf: ShimForeignSubclass.
+	at <= 1 ifTrue: [^ aMro].
+	above := aMro copyFrom: 1 to: at - 1.
+	builder := above detect: [:each | each inheritsFrom: ShimForeignSubclass] ifNone: [^ aMro].
+	foreign := ShimForeignSubclass ___foreignMroOf: builder.
+	foreign isEmpty ifTrue: [^ aMro].
+	rest := aMro copyFrom: at + 1 to: aMro size.
+	^ above , ((Array withAll: foreign) reject: [:each | rest includesIdentical: each]) , rest
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___withoutForeignMro___: aMro of: aClass [
+	"___withForeignMro___: undone, for the MRO a metaclass's mro() answered:
+	``type.mro(cls)'' names the C types, and ___mroOf___: keeps
+	ShimForeignSubclass in their place, where super() looks for it.
+
+	Only what aClass's own C type brings goes.  A C type from elsewhere stays,
+	to be refused, and so does a built-in past the next class, which that one
+	brings too."
+
+	| foreign out |
+	(aMro allSatisfy: [:each | each isKindOf: Behavior]) ifTrue: [^ aMro].
+	foreign := ShimForeignSubclass ___foreignMroOf: aClass.
+	out := OrderedCollection new.
+	aMro do: [:each |
+		((foreign includesIdentical: each) and: [each ~~ Object])
+			ifTrue: [
+				(each isKindOf: Behavior)
+					ifTrue: [(out isEmpty not and: [out last == ShimForeignSubclass]) ifFalse: [out add: each]]
+					ifFalse: [(out includesIdentical: ShimForeignSubclass) ifFalse: [out add: ShimForeignSubclass]]]
+			ifFalse: [out add: each]].
+	^ out
 ]
 
 { #category : 'Grail-Module Loading' }

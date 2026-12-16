@@ -854,28 +854,57 @@ CPythonShim >> ___mirrorNameFor: aClass [
 CPythonShim >> ___mroTupleFor: aMirror base: baseAddr [
 	"A subtype mirror's tp_mro: a tuple in CPython's layout -- refcount,
 	PyTuple_Type, size, the 3.14 hash cache, then the items inline -- holding
-	the mirror and each type along its tp_base chain.  numpy reads it inline
-	for a subclass of one of its scalar types (_descr_from_subtype takes item
-	1), and the shim's PyType_Ready computes no tp_mro, so the copy of the
-	base's was NULL and np.dtype(F) for ``class F(np.float64)'' crashed the
-	gem."
+	the mirror and then the base's MRO, which is the C3 order for one base.
+	numpy reads it inline for a subclass of one of its scalar types
+	(_descr_from_subtype takes item 1), and the shim's PyType_Ready computes no
+	tp_mro for a mirror, so the copy of the base's was NULL and np.dtype(F) for
+	``class F(np.float64)'' crashed the gem.
 
-	| lay size chain addr t |
+	Following tp_base instead lost the base's other bases: numpy.float64 is
+	(floating, float), so PyType_IsSubtype(F, &PyFloat_Type) was 0 and C took
+	F(1.5) for no float -- no hash, no hex().  That chain is what is left for a
+	base with no MRO of its own."
+
+	| lay size mros addr t |
 	lay := self ___mirrorLayout.
 	size := lay at: 1.
-	chain := OrderedCollection with: aMirror memoryAddress.
-	addr := baseAddr.
-	[addr ~= 0] whileTrue: [
-		chain add: addr.
-		addr := (CByteArray fromCPointer: (CPointer forAddress: addr) numBytes: size)
-			int64At: (lay at: 5)].
-	t := CByteArray gcMalloc: 32 + (8 * chain size).
+	mros := OrderedCollection with: aMirror memoryAddress.
+	(self ___mroTypeAddrsOf: baseAddr) ifNil: [
+		addr := baseAddr.
+		[addr ~= 0] whileTrue: [
+			mros add: addr.
+			addr := (CByteArray fromCPointer: (CPointer forAddress: addr) numBytes: size)
+				int64At: (lay at: 5)]]
+	ifNotNil: [:addrs | mros addAll: addrs].
+	t := CByteArray gcMalloc: 32 + (8 * mros size).
 	t int64At: 0 put: 16rC0000000.
 	t int64At: 8 put: (lay at: 22).
-	t int64At: 16 put: chain size.
+	t int64At: 16 put: mros size.
 	t int64At: 24 put: -1.
-	chain doWithIndex: [:a :i | t int64At: 24 + (8 * i) put: a].
+	mros doWithIndex: [:a :i | t int64At: 24 + (8 * i) put: a].
 	^ t
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> ___mroTypeAddrsOf: typeAddr [
+	"The addresses in a C type's tp_mro, or nil when it has none to read: a
+	type nobody readied, or a tuple that is not in CPython's layout.  An MRO
+	begins with its own type, which a Grail tuple's wrapper, with an OOP where
+	the size is, does not."
+
+	| lay mroAddr head count items |
+	lay := self ___mirrorLayout.
+	mroAddr := (CByteArray fromCPointer: (CPointer forAddress: typeAddr) numBytes: (lay at: 1))
+		int64At: (lay at: 21).
+	mroAddr = 0 ifTrue: [^ nil].
+	head := CByteArray fromCPointer: (CPointer forAddress: mroAddr) numBytes: 32.
+	(head int64At: 8) = (lay at: 22) ifFalse: [^ nil].
+	count := head int64At: 16.
+	(count between: 1 and: 1000) ifFalse: [^ nil].
+	items := CByteArray fromCPointer: (CPointer forAddress: mroAddr) numBytes: 32 + (8 * count).
+	(items int64At: 32) = typeAddr ifFalse: [^ nil].
+	^ (1 to: count) collect: [:i | items int64At: 24 + (8 * i)]
 
 ]
 
@@ -2422,6 +2451,22 @@ CPythonShim >> foreignSubclassGetAttr: anObject name: aString [
 		missed
 			ifTrue: [false]
 			ifFalse: [(self wrap: v) memoryAddress]]
+
+]
+
+{ #category : 'Grail-CPython API' }
+CPythonShim >> foreignType: typeAddr hasOwn: aName [
+	"Whether the C type at typeAddr has a slot of its own for aName -- one of
+	__repr__, __str__ and __hash__, which every type answers, object's if it has
+	none.  Reading the attribute does not tell them apart: the shim keeps no
+	slot wrapper for a C type's repr."
+
+	| lay index type |
+	index := #(#'__repr__' #'__str__' #'__hash__') indexOf: aName asSymbol.
+	index = 0 ifTrue: [^ false].
+	lay := self ___mirrorLayout.
+	type := CByteArray fromCPointer: (CPointer forAddress: typeAddr) numBytes: (lay at: 1).
+	^ (type int64At: (lay at: 36 + index)) ~= 0
 
 ]
 

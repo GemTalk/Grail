@@ -4522,6 +4522,11 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		il := Python @env0:at: #importlib otherwise: nil.
 		il == nil ifFalse: [
 			result := (il @env0:___mroOf___: anObject @env0:class) @env0:includes: aClass]].
+	"The built-ins a C type inherits, for an instance of a Python class built on
+	one: ``class F(numpy.float64)'' is a float."
+	(result not and: [anObject isKindOf: ShimForeignSubclass]) ifTrue: [
+		result := (ShimForeignSubclass @env0:___foreignMroOf: anObject @env0:class)
+			@env0:includesIdentical: aClass].
 	result ifFalse: [
 		"A CLASS receiver is judged by its METACLASS: CPython's isinstance(C, M)
 		is issubclass(type(C), M), and for a class ``type(C)'' is the metaclass,
@@ -4841,6 +4846,10 @@ builtins >> ___isSubclassSingle___: sub of: target [
 	il := Python @env0:at: #importlib otherwise: nil.
 	il == nil ifFalse: [
 		((il @env0:___mroOf___: sub) @env0:includes: target) ifTrue: [^ true]].
+	"The built-ins a C type inherits -- see ___isInstanceSingle___:of:."
+	((sub @env0:inheritsFrom: ShimForeignSubclass)
+		and: [(ShimForeignSubclass @env0:___foreignMroOf: sub) @env0:includesIdentical: target])
+			ifTrue: [^ true].
 	"``__subclasscheck__:'' hook -- the issubclass analog of isinstance's
 	``__instancecheck__:'' probe above.  ABCs (collections.abc, numbers)
 	define it once on a shared base and every concrete ABC inherits it, so

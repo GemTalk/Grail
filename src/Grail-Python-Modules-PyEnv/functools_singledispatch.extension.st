@@ -143,12 +143,14 @@ functools_singledispatch >> ___dispatchFor___: anObject [
 	default ran.  They differ too for a class with a metaclass, and for an
 	object that reports another __class__ (a weakref proxy, Mock(spec=C)).
 
-	A C extension's object reports its C type, which is a proxy and not a class
-	a registry can hold, so it keeps dispatching on its Smalltalk class."
+	A C extension's object reports its C type, whose proxy is one object for the
+	whole session, so a registry can hold it.  Anything else that is no class
+	dispatches on the object's Smalltalk class."
 
 	| cls |
 	cls := anObject ___pyAttrLoad___: #'__class__'.
-	(cls isKindOf: Behavior) ifFalse: [cls := anObject @env0:class].
+	((functools @env0:___instance___) ___isClass___: cls)
+		ifFalse: [cls := anObject @env0:class].
 	^ self dispatch: cls
 
 ]
@@ -249,11 +251,12 @@ functools_singledispatch >> ___registrableClasses___: anObject [
 	class nor a union of classes -- CPython's _is_valid_dispatch_type.  A union is
 	registered once per member; the union itself never goes into the registry."
 
-	| members |
-	(anObject isKindOf: Behavior) ifTrue: [^ { anObject }].
+	| members module |
+	module := functools @env0:___instance___.
+	(module ___isClass___: anObject) ifTrue: [^ { anObject }].
 	(anObject isKindOf: PyUnionType) ifFalse: [^ nil].
 	members := (anObject ___pyAttrLoad___: #'__args__') @env0:asArray.
-	^ (members @env0:allSatisfy: [:each | each isKindOf: Behavior])
+	^ (members @env0:allSatisfy: [:each | module ___isClass___: each])
 		ifTrue: [members]
 		ifFalse: [nil]
 
