@@ -20,7 +20,7 @@ Class {
 
 { #category : 'Grail-Private' }
 PrivateMethodCodeTestCase >> ___expectedSummary___ [
-	^ '7 checks, 0 disagreeing [], keys match: True'
+	^ '8 checks, 0 disagreeing [], keys match: True'
 
 ]
 

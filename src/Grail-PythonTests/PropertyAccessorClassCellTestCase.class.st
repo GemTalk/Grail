@@ -20,7 +20,7 @@ Class {
 
 { #category : 'Grail-Private' }
 PropertyAccessorClassCellTestCase >> ___expectedSummary___ [
-	^ '9 checks, 0 disagreeing [], keys match: True'
+	^ '10 checks, 0 disagreeing [], keys match: True'
 
 ]
 

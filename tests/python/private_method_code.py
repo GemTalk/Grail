@@ -11,14 +11,6 @@ keyed by the mangled name already.
 
 Every expectation is CPython 3.14's, verified by running this file directly.
 
-KNOWN holds CPython's answer where Grail does not give it yet, kept out of
-DISAGREEMENTS: a property with a private name (``def __p`` under
-``@property``) reads from its class as its getter FUNCTION, not as a
-property, so its accessors cannot be reached through ``fget``/``fset``.
-The class records its property names as written (``__p``) while the
-attribute is looked up by the mangled name (``_Prop__p``), the same mismatch
-as #2406 in a different table.
-
 * ``plain``: the issue's repro, through the class and through an instance.
 * ``kinds``: @classmethod, @staticmethod, a def with defaults, a
   ``__m_`` that mangles and a ``__m__`` that does not.
@@ -178,23 +170,17 @@ EXPECTED = {
     'function_local': ('_function_local.<locals>.L.__m', 1),
     'class_cell': (('__class__',), True, (), None, 'base'),
     'probes': (True, True, 'P.__m', '(self, a, b=2, *, c=3)'),
+    'private_property': ('Prop.__p', 'Prop.__p', 'Prop.__p', 2),
 }
-
-KNOWN = {'private_property': ('Prop.__p', 'Prop.__p', 'Prop.__p', 2)}
-KNOWN_DISAGREEING = sorted(k for k in KNOWN if r.get(k, '<missing>') != KNOWN[k])
 
 KEYS = sorted(EXPECTED)
 DISAGREEMENTS = sorted(k for k in KEYS if r.get(k, '<missing>') != EXPECTED[k])
 SUMMARY = '%d checks, %d disagreeing %r, keys match: %s' % (
-    len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS,
-    sorted(r) == sorted(list(EXPECTED) + list(KNOWN)))
+    len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS, sorted(r) == KEYS)
 
 
 if __name__ == '__main__':
     for key in KEYS:
         actual = r.get(key, '<missing>')
         print('%-5s %-20s -> %r' % ('OK' if actual == EXPECTED[key] else 'FAIL', key, actual))
-    for key in KNOWN:
-        actual = r.get(key, '<missing>')
-        print('%-5s %-20s -> %r' % ('OK' if actual == KNOWN[key] else 'KNOWN', key, actual))
     print(SUMMARY)
