@@ -32,6 +32,24 @@ CPythonShimTestCase >> testA128BitIntRoundTripsTheAbi3Way [
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testABytesTypeHasItsSecondBasesAttributes [
+	"The same for numpy.bytes_, which is (bytes, character); here GenericBytes
+	is (bytes, Generic).  An instance had none of bytes' own methods either,
+	and its repr, which calls bytes' tp_repr as numpy does, killed the
+	process: the slot was NULL.  bytes() of one finds __bytes__ and calls
+	it.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+B = d.GenericBytes
+b = B(b''ab'')
+repr((b.dtype, b.item(), B.make(), B.item(b), b.upper(), b.hex(), b.decode(), b.startswith(b''a''), b.__len__(), b.__eq__(b''ab''), b.__hash__() == hash(b''ab''), hasattr(b, ''nosuch''), b.__bytes__(), bytes(b), type(bytes(b)).__name__, bytearray(b), repr(b), str(b), ''%r'' % (b,), len(b), bytes(B(b''''))))') equals: '(''dtype of GenericBytes'', ''item of GenericBytes'', ''made by GenericBytes'', ''item of GenericBytes'', b''AB'', ''6162'', ''ab'', True, 2, True, True, False, b''ab'', b''ab'', ''bytes'', bytearray(b''ab''), "GenericBytes(b''ab'')", "b''ab''", "GenericBytes(b''ab'')", 2, b'''')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testACallAnswersCAListItCanReadInline [
 	"A list or tuple a Grail callable answers to C is in CPython's layout, so C
@@ -1032,6 +1050,30 @@ ascii((str(x), repr(x), x.upper(), str.upper(x), t(str.split, d.Text(''a b'')), 
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAStrTypeHasItsSecondBasesAttributes [
+	"A C type has the attributes of every type in its MRO.  numpy.str_ is
+	(str, character) and str is its tp_base, so what numpy.generic defines --
+	dtype, item, about eighty names -- was an AttributeError: the search
+	followed tp_base alone.  str still comes first, for its __format__ as for
+	upper, and its operators are there to read off an instance.  Here
+	GenericStr is (str, Generic).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def t(f, *a, **k):
+    try:
+        return f(*a, **k)
+    except Exception as e:
+        return (''raised'', type(e).__name__)
+S = d.GenericStr
+x = S(''ab'')
+repr(([c.__name__ for c in S.__mro__], x.dtype, x.item(), x.make(), S.make(), S.item(x), S.dtype is d.Generic.dtype, S.item is d.Generic.item, S.dtype.__get__(x), x.upper(), S.upper(x), x.__len__(), x.__eq__(''ab''), x.__lt__(''b''), x.__hash__() == hash(''ab''), hasattr(x, ''nosuch''), hasattr(S, ''nosuch''), format(x, ''>4''), x.__format__(''>4''), S.__format__(x, ''>4''), d.Generic.__format__(x, ''''), [n in dir(x) for n in (''dtype'', ''item'', ''make'')], t(setattr, x, ''dtype'', 1), x.dtype))') equals: '([''GenericStr'', ''str'', ''Generic'', ''object''], ''dtype of GenericStr'', ''item of GenericStr'', ''made by GenericStr'', ''made by GenericStr'', ''item of GenericStr'', True, True, ''dtype of GenericStr'', ''AB'', ''AB'', 2, True, True, True, False, False, ''  ab'', ''  ab'', ''  ab'', "Generic''s format", [True, True, True], (''raised'', ''AttributeError''), ''dtype of GenericStr'')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testATupleReadFromADictHasCPythonsLayout [
 	"A tuple Python stored in a dict reaches C in CPython's layout, so C can read
@@ -1064,6 +1106,27 @@ Values are CPython's."
 	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
 	self assert: (self eval: 'import _grail_demo as d
 repr([d.capi(''tuple_slice_inline'', t) for t in ((''x'', ''i4'', (2,)), (), (1,), tuple(range(6)))])') equals: '[[(2, [''i4'', (2,)]), (3, [''x'', ''i4'', (2,)]), (2, [''x'', ''i4'']), (0, [])], [(0, []), (0, []), (0, []), (0, [])], [(0, []), (1, [1]), (1, [1]), (0, [])], [(2, [1, 2]), (6, [0, 1, 2, 3, 4, 5]), (2, [0, 1]), (0, [])]]'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testATypesOwnNewIsFoundBeforeItsBases [
+	"T.__new__ is T's own tp_new even after a base's __new__ was read and
+	cached: numpy.float32.__new__(numpy.float32, 1.5) was 0.0 once
+	numpy.generic.__new__ had been read.  And C reading an attribute of str or
+	float has Grail's: it had object's __format__ and __repr__.  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def made(c, v):
+    r = c.__new__(c, v)
+    return type(r).__name__, str(r)
+g = d.Generic.__new__
+first = made(d.GenericStr, ''ab''), made(d.GenericBytes, b''ab'')
+repr((g(d.Generic), first, d.GenericStr.__new__ is g, d.getattr_in_c(str, ''__format__'')(''ab'', ''>4''), d.getattr_in_c(str, ''__repr__'')(''ab''), d.getattr_in_c(str, ''upper'')(''ab''), d.getattr_in_c(float, ''__format__'')(1.5, ''.2f''), d.getattr_in_c(float, ''__name__''), d.getattr_in_c(d.GenericStr(''ab''), ''dtype''), d.getattr_in_c(d.GenericStr, ''dtype'') is d.Generic.dtype))') equals: '(None, ((''GenericStr'', ''ab''), (''GenericBytes'', "b''ab''")), False, ''  ab'', "''ab''", ''AB'', ''1.50'', ''float'', ''dtype of GenericStr'', True)'
 
 ]
 

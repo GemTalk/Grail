@@ -1176,6 +1176,13 @@ Several Grail-side checks now follow a C type's MRO as well:
 * `complex()`, which asks a C object for `__complex__`.
 * Attribute reads: an instance whose MRO reaches `float` or `complex` gets that
   type's own methods (`hex`, `__complex__`, `__format__`), bound to its value.
+* Since 2026-12-16, every attribute read off a C type or its instance.
+  `numpy.str_` is `(str, character)` and `str` is its `tp_base`, so whatever
+  `numpy.generic` defines was an AttributeError on it: `dtype`, `item`,
+  `astype`, and `__reduce__`, without which it could not be pickled.
+  `numpy.bytes_` was the same, and `numpy.float64.hex` was missing.
+  A builtin keeps its place in the order, so `str`'s `__format__` comes before
+  `generic`'s. Operator slots are still looked for along `tp_base`.
 
 Two more fixes turned up along the way:
 * A native `'l'` in `memoryview` is 8 bytes, not 4.

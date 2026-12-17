@@ -350,6 +350,86 @@ static PyTypeObject Text_Type = {
     .tp_repr = text_repr,
 };
 
+/* Generic, GenericStr and GenericBytes: numpy.generic, numpy.str_ and
+   numpy.bytes_ in miniature.  GenericStr is (str, Generic) with str as its
+   tp_base, so Generic is in its MRO and not on its tp_base chain, and what
+   Generic defines -- a getset, a method, a class method -- is found only by
+   the MRO.  __format__ is here because str, which comes first, has one too.
+   Generic's tp_new answers None: a subtype that ran it instead of its own
+   would show. */
+static PyObject *generic_item(PyObject *self, PyObject *ignored) {
+    (void)ignored;
+    return PyUnicode_FromFormat("item of %s", strrchr(Py_TYPE(self)->tp_name, '.') + 1);
+}
+static PyObject *generic_make(PyObject *cls, PyObject *ignored) {
+    (void)ignored;
+    return PyUnicode_FromFormat("made by %s", strrchr(((PyTypeObject *)cls)->tp_name, '.') + 1);
+}
+static PyObject *generic_format(PyObject *self, PyObject *spec) {
+    (void)self; (void)spec;
+    return PyUnicode_FromString("Generic's format");
+}
+static PyObject *generic_dtype(PyObject *self, void *closure) {
+    (void)closure;
+    return PyUnicode_FromFormat("dtype of %s", strrchr(Py_TYPE(self)->tp_name, '.') + 1);
+}
+static PyObject *generic_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    (void)type; (void)args; (void)kwds;
+    Py_RETURN_NONE;
+}
+static PyMethodDef generic_methods[] = {
+    {"item", generic_item, METH_NOARGS, NULL},
+    {"make", generic_make, METH_NOARGS | METH_CLASS, NULL},
+    {"__format__", generic_format, METH_O, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static PyGetSetDef generic_getset[] = {
+    {"dtype", generic_dtype, NULL, NULL, NULL},
+    {NULL, NULL, NULL, NULL, NULL}
+};
+static PyTypeObject Generic_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.Generic",
+    .tp_basicsize = sizeof(PyObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = generic_new,
+    .tp_methods = generic_methods,
+    .tp_getset = generic_getset,
+};
+static PyTypeObject GenericStr_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.GenericStr",
+    .tp_basicsize = sizeof(PyUnicodeObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = text_new,
+};
+/* numpy.bytes_'s repr and str are bytes' own slots, called on fresh bytes
+   for one and here on the instance for the other. */
+static PyObject *genericbytes_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    return PyBytes_Type.tp_new(type, args, kwds);
+}
+static PyObject *genericbytes_repr(PyObject *self) {
+    PyObject *fresh = PyBytes_FromStringAndSize(PyBytes_AsString(self), PyBytes_Size(self));
+    if (fresh == NULL) return NULL;
+    PyObject *r = PyBytes_Type.tp_repr(fresh);
+    Py_DECREF(fresh);
+    if (r == NULL) return NULL;
+    PyObject *w = PyUnicode_FromFormat("GenericBytes(%U)", r);
+    Py_DECREF(r);
+    return w;
+}
+static PyObject *genericbytes_str(PyObject *self) { return PyBytes_Type.tp_str(self); }
+static PyTypeObject GenericBytes_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.GenericBytes",
+    .tp_basicsize = sizeof(PyBytesObject),
+    .tp_itemsize = 1,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = genericbytes_new,
+    .tp_repr = genericbytes_repr,
+    .tp_str = genericbytes_str,
+};
+
 /* Buf: an object exporting a writable buffer of three C ints. */
 typedef struct {
     PyObject_HEAD
@@ -2197,6 +2277,18 @@ grail_demo_exec(PyObject *mod) {
         return -1;
     Text_Type.tp_base = &PyUnicode_Type;
     if (PyType_Ready(&Text_Type) < 0 || PyModule_AddObjectRef(mod, "Text", (PyObject *)&Text_Type) < 0)
+        return -1;
+    GenericStr_Type.tp_base = &PyUnicode_Type;
+    GenericStr_Type.tp_bases = PyTuple_Pack(2, (PyObject *)&PyUnicode_Type, (PyObject *)&Generic_Type);
+    GenericBytes_Type.tp_base = &PyBytes_Type;
+    GenericBytes_Type.tp_bases = PyTuple_Pack(2, (PyObject *)&PyBytes_Type, (PyObject *)&Generic_Type);
+    if (GenericStr_Type.tp_bases == NULL || GenericBytes_Type.tp_bases == NULL) return -1;
+    if (PyType_Ready(&Generic_Type) < 0 || PyType_Ready(&GenericStr_Type) < 0
+            || PyType_Ready(&GenericBytes_Type) < 0)
+        return -1;
+    if (PyModule_AddObjectRef(mod, "Generic", (PyObject *)&Generic_Type) < 0
+            || PyModule_AddObjectRef(mod, "GenericStr", (PyObject *)&GenericStr_Type) < 0
+            || PyModule_AddObjectRef(mod, "GenericBytes", (PyObject *)&GenericBytes_Type) < 0)
         return -1;
     if (PyModule_AddObjectRef(mod, "Marker", (PyObject *)&Marker_Type) < 0
             || PyModule_AddObjectRef(mod, "Dual", (PyObject *)&Dual_Type) < 0
