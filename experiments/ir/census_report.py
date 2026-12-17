@@ -190,8 +190,8 @@ def install_table(c):
     ir=c.get('in:IR+literal',0); direct=c.get('in:IR',0); txt=c.get('in:Grail-Class Methods',0)
     sup=sum(n for k,n in c.items() if k.startswith('in:') and k not in ('in:IR+literal','in:IR','in:Grail-Class Methods','in:redefined-dropped'))
     out=['| install statement in a class build | count | literal MB |','| --- | ---: | ---: |']
-    out.append(f'| IR build, carrying its text twin as a literal (`___irInstallDef:on:or:category:`; since P4.6b a method-local, nested or PEP 695 class) | {ir} | {mb(c.get("lit:IR",0))} |')
-    out.append(f'| direct IR install, no literal (`___irInstallDef:on:check:category:`, P4.6b: a module-scope class) | {direct} | 0.00 |')
+    out.append(f'| IR build, carrying its text twin as a literal (`___irInstallDef:on:or:category:`; since P4.6c only a doit's id) | {ir} | {mb(c.get("lit:IR",0))} |')
+    out.append(f'| direct IR install, no literal (`___irInstallDef:on:check:category:`, P4.6b: a module-scope class; P4.6c: a method-local, nested or PEP 695 class) | {direct} | 0.00 |')
     out.append(f'| `Grail-Class Methods` compiled from text (a varargs/bigmem/skip forwarder, or a def the seam refuses) | {txt} | |')
     out.append(f'| synthesized support methods compiled from text (accessors, tables, instantiation, ...) | {sup} | |')
     out.append(f'| (all text-compile literals) | {txt+sup} | {mb(c.get("lit:text",0))} |')
