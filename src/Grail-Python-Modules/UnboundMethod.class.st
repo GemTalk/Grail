@@ -43,6 +43,13 @@ UnboundMethod class >> ___isFixedArityForwarder___: aSelector on: aClass [
 	wrote.  Told apart by CATEGORY, which is how the rest of Grail tells
 	generated companions from real methods.
 
+	So is a forwarder to a VALUE the class body stored under this name
+	(Object class >> ___grailInstallAttrMethodShadows___:).  Beside a def of
+	the name the value is what decorated it, and the decorator calls this
+	handle: ``b = deco(b)'' called with the wrong number of arguments went
+	round that circle until the stack ran out, instead of reaching the def's
+	own count of them.
+
 	A class of several bases holds COPIES of its later bases' methods, all in
 	one category, trampolines included; the pragma tells those apart.  Taken
 	for a method, a copy sent ``m'' back to the override that had asked for
@@ -51,7 +58,7 @@ UnboundMethod class >> ___isFixedArityForwarder___: aSelector on: aClass [
 	| category method |
 	category := [(aClass categoryOfSelector: aSelector environmentId: 1) asString]
 		on: AbstractException do: [:ex | ex return: ''].
-	category = 'Grail-Fixed Arity Forwarders' ifTrue: [^ true].
+	(#('Grail-Fixed Arity Forwarders' 'Grail-Attr Method Shadows') includes: category) ifTrue: [^ true].
 	category = 'Grail-MI-Inherited' ifFalse: [^ false].
 	method := aClass compiledMethodAt: aSelector environmentId: 1 otherwise: nil.
 	^ method notNil
@@ -404,26 +411,6 @@ UnboundMethod >> _boxedNumberRootFor: obj [
 				@env0:objectNamed: #'AbstractPyFloat'.
 			(boxed @env0:notNil and: [obj @env0:isKindOf: boxed]) ifTrue: [^ boxed]].
 	^ nil
-
-]
-
-{ #category : 'Grail-Dispatch' }
-UnboundMethod >> _isFixedArityForwarder: aSelector on: aClass [
-	"True when aClass's aSelector is one of the fixed-arity trampolines
-	ClassDefAst generates for a varargs def, rather than a method somebody
-	wrote.  Told apart by CATEGORY, which is how the rest of Grail tells
-	generated companions from real methods.
-
-	So is a forwarder to a VALUE the class body stored under this name
-	(Object class >> ___grailInstallAttrMethodShadows___:).  Beside a def of
-	the name the value is what decorated it, and the decorator calls this
-	handle: ``b = deco(b)'' called with the wrong number of arguments went
-	round that circle until the stack ran out, instead of reaching the def's
-	own count of them."
-
-	^ [#('Grail-Fixed Arity Forwarders' 'Grail-Attr Method Shadows') includes:
-		(aClass categoryOfSelector: aSelector environmentId: 1) asString]
-			on: AbstractException do: [:ex | ex return: false]
 
 ]
 
