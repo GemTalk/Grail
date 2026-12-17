@@ -254,9 +254,14 @@ ModuleAst class >> ___isTypingHelperCall___: aNode named: aString [
 ModuleAst class >> ___namedExpressionIn___: aValue insideComprehension: aBoolean [
 	"A named expression in aValue that stands inside a comprehension -- past the
 	comprehension's outermost iterable, which runs in the scope around it -- and
-	not inside a lambda, or nil.  PEP 572 binds such a target in the scope that
-	encloses the comprehension, which is what CPython refuses for a PEP 695
-	scope (___validateTypeScope___:within:comprehension:)."
+	not inside a lambda's body, or nil.  PEP 572 binds such a target in the
+	scope that encloses the comprehension, which is what CPython refuses for a
+	PEP 695 scope (___validateTypeScope___:within:comprehension:).
+
+	A lambda's DEFAULTS are searched: they are evaluated where the lambda is
+	written, so ``type X = [lambda v=(w := 1): v for _ in y]'' binds w in the
+	alias's scope (#2403).  Only the body is a scope of its own, as
+	PythonParser >> ___classBodyNamedExprIn___:top: has it for a class body."
 
 	aValue isNil ifTrue: [^ nil].
 	aValue isString ifTrue: [^ nil].
@@ -266,7 +271,8 @@ ModuleAst class >> ___namedExpressionIn___: aValue insideComprehension: aBoolean
 				ifNotNil: [:offender | ^ offender]].
 		^ nil].
 	(aValue isKindOf: AbstractNode) ifFalse: [^ nil].
-	(aValue isKindOf: LambdaAst) ifTrue: [^ nil].
+	(aValue isKindOf: LambdaAst) ifTrue: [
+		^ self ___namedExpressionIn___: aValue args insideComprehension: aBoolean].
 	(aBoolean and: [aValue isKindOf: NamedExprAst]) ifTrue: [^ aValue].
 	aValue ___comprehensionScopeName___ ifNotNil: [:ignored |
 		^ self ___namedExpressionInComprehension___: aValue insideComprehension: aBoolean].
@@ -713,9 +719,10 @@ ModuleAst class >> ___validateAnnotation___: anExpression [
 	(PEP 649) -- a function's, a module's, a class's, a local variable's --
 	and its symbol table refuses a yield, an await or a named expression
 	there: ``named expression cannot be used within an annotation''
-	(Python/symtable.c:3109-3134).  A lambda in it is a function of its own,
-	and a comprehension past its outermost iterable a scope of its own, so
-	neither is searched."
+	(Python/symtable.c:3109-3134).  A lambda's body in it is a function of its
+	own, and a comprehension past its outermost iterable a scope of its own, so
+	neither is searched; a lambda's defaults are (LambdaAst >>
+	___annotationScopeOffender___)."
 
 	anExpression isNil ifTrue: [^ self].
 	anExpression ___annotationScopeOffender___ ifNotNil: [:offender |
@@ -1161,8 +1168,8 @@ ModuleAst class >> ___validateTypeScope___: anExpression within: aPhrase compreh
 	be used within <aPhrase>'' (Python/symtable.c:3128-3153), and a named
 	expression in a comprehension, which would bind in that scope, is
 	``assignment expression within a comprehension cannot be used
-	<aComprehensionPhrase>'' (Python/symtable.c:2368-2392).  A lambda is a
-	function of its own and is not searched."
+	<aComprehensionPhrase>'' (Python/symtable.c:2368-2392).  A lambda's body is
+	a function of its own and is not searched; its defaults are."
 
 	anExpression isNil ifTrue: [^ self].
 	anExpression ___annotationScopeOffender___ ifNotNil: [:offender |
