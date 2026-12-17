@@ -333,10 +333,16 @@ MethodLocalClassRebuildTestCase >> testEveryShapeInstallsDirectly [
 		{ c. c class } do: [:side |
 			(side methodDictForEnv: 1) do: [:m | self ___methodsIn___: m into: methods]]].
 	literalSends := methods select: [:m | m _selectorPool includes: #'___irInstallDef:on:or:category:'].
-	directSends := methods select: [:m | m _selectorPool includes: #'___irInstallDef:on:check:category:'].
+	directSends := methods select: [:m |
+		m _selectorPool includes: #'___irInstallDef:on:check:module:file:category:'].
 	self assert: literalSends isEmpty
 		description: (literalSends collect: [:m | m selector]) asArray printString.
 	self assert: directSends notEmpty.
+	"A memo id's statement names its module by the module CLASS, a literal,
+	and the file it was compiled from -- never by the module's name."
+	self assert: (directSends allSatisfy: [:m |
+		(m literals includesIdentical: mod class)
+			and: [m literals anySatisfy: [:lit | lit = path]]])
 	self deny: (methods anySatisfy: [:m |
 		m literals anySatisfy: [:lit |
 			(lit isKindOf: String) and: [(lit isKindOf: Symbol) not
@@ -379,6 +385,36 @@ MethodLocalClassRebuildTestCase >> testRebuiltMethodsAreTheOnesTheLoadBuilt [
 					depth: 0) = sig
 						ifFalse: [bad add: id asString , ' differs']]].
 	self assert: bad isEmpty description: bad asArray printString
+
+]
+
+{ #category : 'Grail-Tests' }
+MethodLocalClassRebuildTestCase >> testTheModuleIsFoundByItsClassNotItsName [
+	"Committed code that defines a local class runs in sessions where its
+	module's NAME finds another module or none: one that never joined the
+	app, one whose __main__ is another file.  So a memo id's install finds the
+	module by the statement's module class, else reads the file it names --
+	never by name.  Here, with the memo forgotten, the module gone from
+	sys.modules and the canonical registry, and ANOTHER module registered
+	under its name, every enclosing statement is still rebuilt from this
+	module's own file, and the values are CPython's."
+
+	| mod impostor installs |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	mod := self ___load___: true.
+	(importlib @env1:modules) removeKey: self ___moduleName___ asSymbol ifAbsent: [].
+	self ___forgetCanonicalModule___: self ___moduleName___.
+	impostor := importlib ___instance___.
+	(importlib @env1:modules) at: self ___moduleName___ asSymbol put: impostor.
+	self assert: (importlib ___irModuleNamed___: self ___moduleName___) == impostor.
+	self ___forgetMemo___.
+	self ___call___: 'run' of: mod with: #().
+	installs := importlib ___irStats___ at: #installs.
+	self assert: (installs at: 'rebuilt' otherwise: 0) equals: 5 description: installs printString.
+	self assert: (installs keys allSatisfy: [:k | #('rebuilt' 'memo') includes: k])
+		description: installs printString.
+	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
+	self assert: (self ___disagreementsIn___: mod) equals: '[]'
 
 ]
 

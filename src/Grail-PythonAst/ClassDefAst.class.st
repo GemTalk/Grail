@@ -1759,7 +1759,9 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 					module: importlib ___irCensusModuleName___ def: name asString count: 1].
 			^ self].
 		(irEntry size >= 3 and: [(irEntry at: 3) == (aSource at: 3)]) ifTrue: [
-			(importlib ___irInstallsDirect___: (irEntry at: 1))
+			((importlib ___irInstallsDirect___: (irEntry at: 1))
+				and: [(importlib ___irIsMemoId___: (irEntry at: 1)) not
+					or: [e isKindOf: ClassBuildIREmitter]])
 				ifTrue: [
 					self
 						emitIRDirectInstallOn: self ___stVarName___
@@ -6598,20 +6600,49 @@ ClassDefAst >> emitIRDirectInstallOn: classVarName id: anId check: aCheckOrNil c
 	method-local, nested or PEP 695 class's (P4.6c), which a later session
 	makes again by rebuilding the enclosing def.  A doit's id keeps
 	emitIRInstallOn:'s literal (P5).  The text arm never registers a def, so
-	it never writes this either."
+	it never writes this either.  A memo id's statement also carries its
+	module class and file, and is built only on the IR emitter: a text class
+	build (a def that fell back to text after registering) keeps the literal
+	for one (___emitClassBodySource___:...)."
 
+	| modClass path target check |
 	importlib ___irCensusOn___ ifTrue: [
 		importlib ___irCensusNote___: #'in:IR'
 			module: importlib ___irCensusModuleName___ def: name asString count: 1].
+	target := [classSideBool
+		ifTrue: [e send: #class env: 0 to: [e var: classVarName]]
+		ifFalse: [e var: classVarName]].
+	check := [aCheckOrNil isNil ifTrue: [e nilLiteral] ifFalse: [e integer: aCheckOrNil]].
+	"A MEMO id's statement (P4.6c) runs on every call of the enclosing def, in
+	any later session, wherever that code is reached from -- a session that
+	never ran or joined the module's namespace, or one whose ``__main__'' is
+	another file.  So it names its module by the module CLASS, a literal (not
+	a name: every app's top file is ``__main__''), and the file it was
+	compiled from, which a rebuild reads when no instance of that class is
+	loaded (importlib ___irInstallDef:on:check:module:file:category:).  A
+	module-scope class's statement runs only in its module's body, whose
+	module the session has by name (P4.6b)."
+	modClass := CallAst moduleClassBeingCompiled.
+	path := CallAst sourcePath.
+	((importlib ___irIsMemoId___: anId) and: [modClass notNil and: [path notNil]])
+		ifTrue: [
+			^ e statement: [
+				e send: #'___irInstallDef:on:check:module:file:category:' env: 0
+					to: [e var: '___importlib___']
+					with: {
+						[e integer: anId].
+						target.
+						check.
+						[e node: (e builder obj: modClass)].
+						[e string: path asString].
+						[e string: categoryString]}]].
 	e statement: [
 		e send: #'___irInstallDef:on:check:category:' env: 0
 			to: [e var: '___importlib___']
 			with: {
 				[e integer: anId].
-				[classSideBool
-					ifTrue: [e send: #class env: 0 to: [e var: classVarName]]
-					ifFalse: [e var: classVarName]].
-				[aCheckOrNil isNil ifTrue: [e nilLiteral] ifFalse: [e integer: aCheckOrNil]].
+				target.
+				check.
 				[e string: categoryString]}]
 
 ]
