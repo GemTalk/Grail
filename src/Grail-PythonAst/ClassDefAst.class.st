@@ -2465,15 +2465,6 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 	src := self ___irBuildClassHelper___: sel carrying: carried pre: preNodes on: aBuilder.
 	aBuilder ___irNoteClassHelper___: sel source: src
 		classSide: self ___irRunsWithClassReceiver___.
-	"``at:'', not ``atNode:'': the OFFSET (so the frame reports the ``class''
-	line) without a position-map ENTRY.  A class statement's extent is its whole
-	suite, so recording it would put carets under every line of the class body
-	for any error raised while the class is built -- and, because the node's
-	endPosition runs to the end of the enclosing statement list, one line past
-	it.  With no entry the reader falls through to the line-only answer, which
-	is the line CPython names for this frame (measured: CPython reports the
-	``class Bad:'' line here, where the TEXT path reports the failing class-body
-	line instead)."
 	"THE ARGUMENT ARRAY IS BUILT BEFORE THE STAMP.  Each captured read stamps
 	the builder itself, so a stamp set before them would be overwritten by the
 	LAST one and the send would inherit that read's position (cut 73's rule)."
@@ -2492,7 +2483,26 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 			  aBuilder arrayOf: (carried collect: [:c |
 					self ___irCarriedSetterBlockFor___: c on: aBuilder]) }].
 	preNodes isEmpty ifFalse: [args := args , { aBuilder arrayOf: preValues }].
-	aBuilder at: self beginPosition.
+	"``atNode:'': the class's OFFSET, so the enclosing frame reports the
+	``class'' line while the body runs, AND its extent as a position-map
+	entry.  The entry is what a class nested in a compound statement of the
+	def -- an if, loop, try, with or match case -- needs (#2420): a step
+	point's line is read from the smallest mapped range holding its offset,
+	and without a range of its own the class keyword's offset fell in the
+	enclosing statement's, so the def's frame read that statement's first
+	line, where CPython reads the ``class'' line.  It is the entry
+	___emitIRModuleClassStatementOn___: arms for a module-level class nested
+	the same way (P4.4c).
+
+	At the top of the body too, where nothing encloses the class: the extent
+	is the span CPython gives this frame's entry in a traceback through the
+	class build -- the ``class'' line through the end of the suite, measured
+	on 3.14 for a raising body, a raising metaclass and a raising
+	__init_subclass__ alike, with a statement after the class and with the
+	class last in the def.  This used to stamp the offset alone, for fear
+	the extent ran one line past the suite; it does not, and the traceback
+	showed the ``class'' line by itself."
+	aBuilder atNode: self.
 	"THE SEND IS RECORDED with its helper (___irNoteClassHelperSend___:selector:),
 	and is never made: each generation of this method performs the helper's
 	METHOD instead, so the class is built whatever receiver the method runs on
