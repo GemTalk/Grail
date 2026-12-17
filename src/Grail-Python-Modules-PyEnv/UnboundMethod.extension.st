@@ -336,6 +336,72 @@ UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs 
 ]
 
 { #category : 'Grail-Calling' }
+UnboundMethod >> ___callKeywordForm___: aMethod on: obj args: rest kw: kwargs [
+	"Run aMethod, a def's keyword form (``_m: ___pos___ kw: ___kw___'', FunctionDefAst
+	>> ___varargsForwarderSourceStripSelf___:stem:), on obj for a caller that has
+	CHOSEN the class: ``super().m(a, b=b)'', ``Base.m(self, a, b=b)''.
+
+	The form holds no body.  It checks the arguments and sends ``self m: a _: b'',
+	which starts over at obj's own class, so from inside an override of the same
+	arguments it called the override again, without end; one that takes other
+	arguments answered with a TypeError of its own.  So match the keywords to the
+	parameters here, which the form declares by name after its two arguments, and
+	run the method itself, found where the form is.
+
+	A call that does not fit goes to the form, whose check raises CPython's
+	TypeError before it sends anything.  A positional-only parameter is declared
+	under another name, so a keyword for one does not fit."
+
+	| names n args name prefix spelling fixed |
+	names := aMethod @env0:argsAndTemps.
+	n := names @env0:size @env0:- 2.
+	(kwargs == nil or: [kwargs @env0:isEmpty])
+		ifTrue: [rest @env0:size @env0:= n ifTrue: [args := rest]]
+		ifFalse: [
+			rest @env0:size @env0:+ kwargs @env0:size @env0:= n ifTrue: [
+				args := Array @env0:new: n.
+				args @env0:replaceFrom: 1 to: rest @env0:size with: rest startingAt: 1.
+				kwargs @env0:keysAndValuesDo: [:key :value | | i |
+					i := (key @env0:isKindOf: CharacterCollection)
+						ifTrue: [names @env0:indexOf:
+							(NameAst @env0:___transportIdentifierFor___: key) @env0:asSymbol]
+						ifFalse: [0].
+					(args ~~ nil and: [i @env0:> (rest @env0:size @env0:+ 2)])
+						ifTrue: [args @env0:at: i @env0:- 2 put: value]
+						ifFalse: [args := nil]]]].
+	args == nil ifFalse: [
+		"A self-send dispatcher's original is kept under a prefix, both forms alike."
+		name := aMethod @env0:selector @env0:asString.
+		prefix := (name @env0:beginsWith: '___grailOrig_') ifTrue: ['___grailOrig_'] ifFalse: [''].
+		spelling := prefix @env0:, (name
+			@env0:copyFrom: prefix @env0:size @env0:+ 2 to: name @env0:size @env0:- 4).
+		1 @env0:to: n do: [:i |
+			spelling := spelling @env0:, (i @env0:= 1 ifTrue: [':'] ifFalse: ['_:'])].
+		fixed := aMethod @env0:inClass
+			@env0:compiledMethodAt: spelling @env0:asSymbol environmentId: 1 otherwise: nil].
+	fixed == nil ifTrue: [^ obj @env0:with: rest with: kwargs performMethod: aMethod].
+	n @env0:= 0 ifTrue: [^ obj @env0:performMethod: fixed].
+	n @env0:= 1 ifTrue: [^ obj @env0:with: (args @env0:at: 1) performMethod: fixed].
+	n @env0:= 2 ifTrue: [
+		^ obj @env0:with: (args @env0:at: 1) with: (args @env0:at: 2) performMethod: fixed].
+	n @env0:= 3 ifTrue: [
+		^ obj
+			@env0:with: (args @env0:at: 1)
+			with: (args @env0:at: 2)
+			with: (args @env0:at: 3)
+			performMethod: fixed].
+	n @env0:= 4 ifTrue: [
+		^ obj
+			@env0:with: (args @env0:at: 1)
+			with: (args @env0:at: 2)
+			with: (args @env0:at: 3)
+			with: (args @env0:at: 4)
+			performMethod: fixed].
+	^ self ___performMethod___: fixed on: obj args: args
+
+]
+
+{ #category : 'Grail-Calling' }
 UnboundMethod >> ___callKeywordsBound___: obj rest: rest kw: kwargs [
 	"value:value: found no method to take this call.  With keywords, that is a
 	fixed-arity def with no ``_name:kw:'' companion to bind them -- which is
@@ -2478,10 +2544,14 @@ UnboundMethod >> value: positional value: kwargs [
 	].
 	(resolvedSel @env0:asString @env0:endsWith: ':kw:') ifTrue: [
 		"An instance keeps the direct path, and the common call pays one
-		isKindOf: for the others -- see ___callPacked___:onForeign:rest:kw:.  No
-		temp: see the frame-width note above."
-		(obj @env0:isKindOf: method @env0:inClass)
-			ifTrue: [^ obj @env0:with: rest with: kwargs performMethod: method].
+		isKindOf: for the others -- see ___callPacked___:onForeign:rest:kw: --
+		and a look at what kind of packed form it is: one that only leads to the
+		fixed form would find it on obj's class, not the one named.  No temp: see
+		the frame-width note above."
+		(obj @env0:isKindOf: method @env0:inClass) ifTrue: [
+			(method @env0:argsAndTemps @env0:first) == #'___pos___'
+				ifTrue: [^ self ___callKeywordForm___: method on: obj args: rest kw: kwargs].
+			^ obj @env0:with: rest with: kwargs performMethod: method].
 		^ self ___callPacked___: method onForeign: obj rest: rest kw: kwargs
 	].
 	nargs @env0:= 0 ifTrue: [^ obj @env0:performMethod: method].

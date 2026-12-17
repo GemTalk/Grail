@@ -5280,6 +5280,18 @@ ClassDefAst >> ___mangleSlotName___: aName [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___methodAliasKeywordSourceFor___: aliasName def: origDef [
+	"The keyword form, ``_m:kw:'', of the method ___methodAliasSourceFor___:def:
+	answers: what a call that names an argument sends, and where an override's
+	entry points for its base's other argument counts lead
+	(Behavior >> ___grailCoverInheritedSpellings___)."
+
+	^ '_' , aliasName asString , ': ___pos kw: ___kw' , (String with: Character lf)
+		, '	^ self _' , origDef name asString , ': ___pos kw: ___kw'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___methodAliasSourceFor___: aliasName def: origDef [
 	"Source of an instance method that aliases origDef: the same (non-varargs)
 	selector arity, delegating to origDef's selector with the same arguments.
@@ -8167,13 +8179,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					``cls.settings_customise_sources(cls, init_settings=..., ...)''
 					left every BaseSettings model empty.
 
-					Not for a def whose only parameter is ``cls'' -- the forwarder
-					would bind nothing -- and never for __init_subclass__, whose
+					A def whose only parameter is ``cls'' has one too, for the
+					argument it refuses: ``cls.m(k=1)'' was that same uncatchable
+					error, and an override's entry points for the argument counts
+					of its base call this form (Behavior >>
+					___grailCoverInheritedSpellings___).
+
+					Never for __init_subclass__, whose
 					``___init_subclass__:kw:'' is the packed body the subclass hook
 					machinery (object class >> ___grailInitSubclass___:) calls."
 					(def needsVarargsForwarder
-						and: [def allParameterNames size > 1
-						and: [def name asString ~= '__init_subclass__']]) ifTrue: [
+						and: [def name asString ~= '__init_subclass__']) ifTrue: [
 						classMethodSources add: { (CallAst varargsSelectorForName: def ___mangledName___) asString.
 							def generateInstanceVarargsForwarderSource. nil }].
 					"And the fixed-arity entry points an instance method gets (the
@@ -8232,6 +8248,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 					def generateModuleMethodSourceOn: s.
 					s writeMapAsComment.
 					staticMethodSources add: { def ___moduleMethodSourceSelector___. s contents. def }.
+					"And the varargs ``_m:kw:'' entry a @classmethod gets (above), for
+					the same calls.  Not for __new__, whose ``___new__:kw:'' the
+					allocator looks for."
+					(def isSimplePositionalArgs
+						and: [def compilesAsVarargs not
+						and: [def isSmalltalkForwarder not
+						and: [def name asString ~= '__new__']]]) ifTrue: [
+						staticMethodSources add: { (CallAst varargsSelectorForName: def ___mangledName___) asString.
+							def generateStaticVarargsForwarderSource. nil }].
 					"The class-side fixed-arity entry points a @classmethod gets
 					(above), counted over EVERY parameter: a static strips none.
 					``@staticmethod def maketrans(x, y=None, z=None)'' in a str
@@ -8713,14 +8738,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	class-attribute BoundMethod is invisible to ``a < b''s #__lt__: send and
 	mis-binds when called through an instance (test_heapq test_cmp_err)."
 	self ___classBodyMethodAliases___ do: [:assoc |
-		self
-			emitCompileMethodOn: self ___stVarName___
-			source: (self ___methodAliasSourceFor___: assoc key def: assoc value)
-			category: 'Grail-Method Aliases'
-			env: 1
-			classSide: false
-			emitter: e.
-	].
+		{ self ___methodAliasSourceFor___: assoc key def: assoc value.
+			self ___methodAliasKeywordSourceFor___: assoc key def: assoc value } do: [:src |
+				self
+					emitCompileMethodOn: self ___stVarName___
+					source: src
+					category: 'Grail-Method Aliases'
+					env: 1
+					classSide: false
+					emitter: e]].
 
 	"Compile each @classmethod onto the metaclass.  ``self`` inside
 	the body refers to the class (matches Python's ``cls``), so the
@@ -8769,6 +8795,11 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	emitted only for a body that has such defs and decides there."
 	(staticMethodSources notEmpty or: [classMethodSources notEmpty]) ifTrue: [
 		e statement: [e send: #'___grailInstallClassSideForwarders___' env: nil to: clsVar]].
+	"And a def that overrides one taking other arguments answers for the argument
+	counts of its base too."
+	(staticMethodSources notEmpty or: [classMethodSources notEmpty
+		or: [methodSources notEmpty]]) ifTrue: [
+			e statement: [e send: #'___grailCoverInheritedSpellings___' env: nil to: clsVar]].
 
 	"Compile a class-side unary accessor + 1-arg setter for each class
 	attribute (``class Color: RED = 1'').  The pair is the PROTOCOL, not the

@@ -6313,9 +6313,13 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 	The parameter NAMES ``___pos___'' and ``___kw___'' are read at run time:
 	UnboundMethod >> ___callPacked___:onSpecial:positional:kw: tells this
 	forwarder from a packed method that holds the body by its first argument
-	name, because only the latter can be recompiled for a special receiver."
+	name, because only the latter can be recompiled for a special receiver.
 
-	| stream callParams allParams defaults firstDefault posonlyNames |
+	So are the TEMPS, one per parameter and in order: super() matches keywords to
+	them (UnboundMethod >> ___callKeywordForm___:on:args:kw:).  A positional-only
+	parameter takes no keyword, and its temp a name no keyword has."
+
+	| stream callParams allParams defaults firstDefault posonlyNames tempFor |
 	stream := AppendStream on: Unicode7 new.
 	allParams := self allParameterNames.
 	callParams := stripSelf
@@ -6328,6 +6332,9 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 	double-applying while the equivalent module-level function was correct."
 	posonlyNames := (args posonlyargs ifNil: [#()])
 		collect: [:a | a name asString].
+	tempFor := [:p | (posonlyNames includes: p asString)
+		ifTrue: ['___posonly_' , p asString]
+		ifFalse: [self transportParamName: p]].
 	"Defaults align to the TAIL of args (posonly+args)."
 	defaults := args defaults.
 	firstDefault := (args posonlyargs size + args args size)
@@ -6336,7 +6343,7 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 	stream nextPut: $_; nextPutAll: stem; nextPutAll: ': ___pos___ kw: ___kw___'; lf.
 	callParams isEmpty ifFalse: [
 		stream nextPutAll: '| '.
-		callParams do: [:p | stream nextPutAll: (self transportParamName: p); space].
+		callParams do: [:p | stream nextPutAll: (tempFor value: p); space].
 		stream nextPut: $|; lf.
 	].
 	"Reject extra positional / unexpected keyword args BEFORE binding (the
@@ -6364,7 +6371,7 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 		align with the fixed selector's positional order."
 		absoluteIdx := stripSelf ifTrue: [i + 1] ifFalse: [i].
 		isPosOnly := posonlyNames includes: p asString.
-		stream nextPutAll: (self transportParamName: p);
+		stream nextPutAll: (tempFor value: p);
 			nextPutAll: ' := (___pos___ @env0:size @env0:>= '; print: i;
 			nextPutAll: ') ifTrue: [___pos___ @env0:at: '; print: i;
 			nextPutAll: '] ifFalse: ['.
@@ -6410,7 +6417,7 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 				2 to: callParams size do: [:i | fixedSel := fixedSel , '_:']].
 			stream nextPutAll: '^ self @env0:'.
 			callParams do: [:p |
-				stream nextPutAll: 'with: '; nextPutAll: (self transportParamName: p); space].
+				stream nextPutAll: 'with: '; nextPutAll: (tempFor value: p); space].
 			stream
 				nextPutAll: 'performMethod: ';
 				nextPutAll: '((self @env0:whichClassIncludesSelector: #''';
@@ -6425,16 +6432,16 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 			callParams isEmpty
 				ifTrue: [stream nextPutAll: stem]
 				ifFalse: [
-					stream nextPutAll: stem; nextPutAll: ': '; nextPutAll: (self transportParamName: (callParams at: 1)).
+					stream nextPutAll: stem; nextPutAll: ': '; nextPutAll: (tempFor value: (callParams at: 1)).
 					2 to: callParams size do: [:i |
-						stream nextPutAll: ' _: '; nextPutAll: (self transportParamName: (callParams at: i))]] ]
+						stream nextPutAll: ' _: '; nextPutAll: (tempFor value: (callParams at: i))]] ]
 		ifFalse: [
 			callParams isEmpty
-				ifTrue: [stream nextPutAll: name]
+				ifTrue: [stream nextPutAll: stem]
 				ifFalse: [
-					stream nextPutAll: name; nextPutAll: ': '; nextPutAll: (self transportParamName: (callParams at: 1)).
+					stream nextPutAll: stem; nextPutAll: ': '; nextPutAll: (tempFor value: (callParams at: 1)).
 					2 to: callParams size do: [:i |
-						stream nextPutAll: ' _: '; nextPutAll: (self transportParamName: (callParams at: i))]] ].
+						stream nextPutAll: ' _: '; nextPutAll: (tempFor value: (callParams at: i))]] ].
 	^ stream contents
 
 ]
@@ -8755,6 +8762,16 @@ FunctionDefAst >> generateSmalltalkForwarderSourceOn: aStream argCount: argCount
 	1 to: argCount do: [:i | aStream nextPutAll: '___' , i printString , '. '].
 	aStream nextPutAll: '}.'; lf.
 	aStream nextPutAll: '^ ___stResult___ == nil ifTrue: [None] ifFalse: [___stResult___]'
+
+]
+
+{ #category : 'Grail-Class Method Compilation' }
+FunctionDefAst >> generateStaticVarargsForwarderSource [
+	"As generateInstanceVarargsForwarderSource but for a @staticmethod, which has
+	no receiver to strip: every parameter is the caller's."
+
+	^ self ___varargsForwarderSourceStripSelf___: false
+		stem: self ___mangledName___ asString
 
 ]
 
