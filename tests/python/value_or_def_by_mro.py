@@ -22,6 +22,10 @@ method of an earlier base, and for a built-in's (``class D(dict, Q)`` with
 Every expectation was measured against CPython 3.14.
 """
 
+import io
+import pickle
+import types
+
 RESULTS = {}
 
 
@@ -497,6 +501,76 @@ def own(cls):
 
 check('vars() leaves out what a base has', lambda: (own(Copies), own(CopiesAndHas), own(Wide)),
       ([], ['n'], ['m', 'n', 'c']))
+
+
+# --- what a built-in first base does NOT have ----------------------------------
+#
+# It hides a later base's value only under a name of its own.  Grail's built-ins
+# answer more than CPython's: a method that is there to raise the right
+# TypeError, the dict methods of the dictionary a module is stored in, and those
+# of an ancestor that a Python class comes before.
+
+class Settings:
+    get = 'Settings.get'
+    items = 5
+
+    __setitem__ = lambda self, index, value: self.log.append((index, value))
+
+
+class SettingsModule(types.ModuleType, Settings):
+    pass
+
+
+class Logged(tuple, Settings):
+    log = []
+
+
+class Described(Exception):
+    add_note = 'Described.add_note'
+    args = 'Described.args'
+
+
+class BadValue(ValueError, Described):
+    pass
+
+
+class NotThere(KeyError, Described):
+    pass
+
+
+def a_refusal():
+    Logged((1, 2))[0] = 'x'
+    return Logged.log
+
+
+check('a name ModuleType does not have',
+      lambda: (SettingsModule.get, SettingsModule('m').get, SettingsModule('m').items),
+      ('Settings.get', 'Settings.get', 5))
+check('an operation tuple refuses', a_refusal, [(0, 'x')])
+check("an ancestor's, with a Python class before it",
+      lambda: (BadValue('x').add_note, BadValue.args, NotThere('x').add_note, NotThere.args),
+      ('Described.add_note', 'Described.args') * 2)
+
+
+# The hook of a pickler, in a mixin after the Pickler: CPython's has no
+# reducer_override of its own (test_pickle test_pickler_hook).
+
+class SavesSetsAsCounts:
+    def reducer_override(self, obj):
+        return (int, (len(obj),)) if type(obj) is set else NotImplemented
+
+
+class CountingPickler(pickle._Pickler, SavesSetsAsCounts):
+    pass
+
+
+def a_pickler_hook():
+    out = io.BytesIO()
+    CountingPickler(out, 4).dump([{1, 2, 3}, 'a'])
+    return pickle.loads(out.getvalue()), hasattr(pickle._Pickler, 'reducer_override')
+
+
+check("a mixin's reducer_override", a_pickler_hook, ([3, 'a'], False))
 
 
 def mismatches():

@@ -1101,15 +1101,6 @@ class _Pickler:
         self.fast = 0
         self.fix_imports = fix_imports and protocol < 3
 
-    # GRAIL: save() asks ``getattr(self, "reducer_override", _NoValue)'' for
-    # EVERY object, and a MISSING attribute read costs Grail about 50us -- the
-    # miss is raised and caught internally -- a third of the whole cost of
-    # saving an int.  The class-level sentinel makes the common case a hit that
-    # answers _NoValue, which save() already treats as "no override"; a
-    # subclass's method, or an instance attribute set later (None or 10 in
-    # test_pickle_invalid_reducer_override), is still found first.
-    reducer_override = _NoValue
-
     def clear_memo(self):
         """Clears the pickler's "memo".
 

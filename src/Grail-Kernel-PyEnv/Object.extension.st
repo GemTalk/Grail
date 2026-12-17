@@ -10171,19 +10171,22 @@ Object >> ___compilesPythonDef___: aClass name: aSym [
 	(Grail-Protocol Forwarders, Grail-Unhashable): that is the holder entry's,
 	which the walk reads for itself -- and a ``del'' leaves it behind.
 
-	A BUILT-IN class keeps its methods in Grail's own categories, and some of
-	them on hidden ancestors (dict's on KeyValueDictionary), so for one of those
-	any method of the name short of object's counts: ``class MD(Plain, dict, S)''
-	reads dict's keys() whatever S has."
+	A BUILT-IN class keeps its methods in Grail's own categories, so for one of
+	those any method of its own counts, but for a protocol refusal, which is no
+	attribute (___grailDirListsSelector___:in:): tuple has no __setitem__.  Only
+	its OWN: an MRO lists the ancestors a built-in's methods may be on, hidden
+	ones too (dict's keys() is KeyValueDictionary's), and may have a Python class
+	before them.  In ``class E(ValueError, Mixin)'' with a Mixin(Exception), the
+	mixin's ``args = ()'' comes before BaseException's."
 
 	| family |
 	family := (Array @env0:with: aSym) @env0:,
 		(self ___selectorFamilyFor___: aSym string: aSym @env0:asString).
 	aClass ___grailIsPythonClass___ ifFalse: [
 		aClass == object ifTrue: [^ false].
-		^ family @env0:anySatisfy: [:sel | | owner |
-			owner := aClass @env0:whichClassIncludesSelector: sel environmentId: 1.
-			owner ~~ nil and: [owner ~~ object]]].
+		^ family @env0:anySatisfy: [:sel |
+			(aClass @env0:whichClassIncludesSelector: sel environmentId: 1) == aClass
+				and: [self ___grailDirListsSelector___: sel in: aClass]]].
 	(Array @env0:with: aClass with: aClass @env0:class) @env0:do: [:side |
 		| md |
 		md := side @env0:methodDictForEnv: 1.
@@ -16334,7 +16337,11 @@ Object >> ___mroStoredAttr___: aSym of: aClass from: firstClass [
 			v := (self ___ownHolderValue___: aSym of: each)
 				@env0:ifNil: [self ___ownBodyAttr___: aSym of: each].
 			v == nil ifFalse: [^ v].
-			(self ___compilesPythonDef___: each name: aSym) ifTrue: [^ nil]]].
+			"A module is a SymbolDictionary for storage; the dict methods that
+			gives it are no attributes of ModuleType."
+			((self ___compilesPythonDef___: each name: aSym)
+				and: [((module @env0:inheritsFrom: each)
+					and: [aClass @env0:inheritsFrom: module]) not]) ifTrue: [^ nil]]].
 	^ nil
 ]
 

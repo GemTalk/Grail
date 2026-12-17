@@ -24,7 +24,7 @@ ValueOrDefByMroTestCase >> ___checkFixtureUnderIR___: irCodegen [
 	mod := importlib
 		loadModuleFromPath: importlib grailDir , '/tests/python/value_or_def_by_mro.py'
 		name: 'valueordefbymro'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 25.
+	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 29.
 	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
 	self
 		assert: bad size = 0
