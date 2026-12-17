@@ -443,18 +443,29 @@ BaseException class >> ___codeForBlockMethod___: aBlockMethod name: aName [
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___codeNamingFrameOfBlock___: aBlockMethod [
 	"The PyCode stamped on the function whose block aBlockMethod compiles, when
-	that code names its frame itself -- its ``___grailNamesFrame___'' is true,
-	as _typing marks the lazy evaluation of a PEP 695 value it renames
-	(_evaluate_function, #2442) -- or nil."
+	that code names its frame itself, or nil.  Two do:
 
-	| table code |
+	  * one whose ``___grailNamesFrame___'' is true, as _typing marks the lazy
+	    evaluation of a PEP 695 value it renames (_evaluate_function, #2442);
+	  * a PEP 695 scope function's, whose co_name is already CPython's
+	    ``<generic parameters of C>'' (___reportedFunctionName___:, #2440).
+	    The source cannot always say which block is the scope: every token
+	    the rewrite adds sits at the statement's keyword, and in a class
+	    body the synthesized ``if True:'' around it does too."
+
+	| table code nm |
 	aBlockMethod isNil ifTrue: [^ nil].
 	table := SessionTemps current at: #'GrailBlockMethodCodes' otherwise: nil.
 	table isNil ifTrue: [^ nil].
 	code := table at: aBlockMethod otherwise: nil.
 	code isNil ifTrue: [^ nil].
-	^ ([code @env0:dynamicInstVarAt: #'___grailNamesFrame___']
+	([code @env0:dynamicInstVarAt: #'___grailNamesFrame___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == true
+			ifTrue: [^ code].
+	nm := [code @env0:dynamicInstVarAt: #'co_name']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ ((nm isKindOf: CharacterCollection)
+		and: [nm asString beginsWith: '<generic parameters of '])
 			ifTrue: [code]
 			ifFalse: [nil]
 
@@ -2062,7 +2073,8 @@ BaseException class >> ___irTypeParamScopeNameOnLine___: ln at: aColumn [
 	its block's offset lands on a line that opens no ``def''.  Recognised by
 	the bracket straight after the name, which only a PEP 695 statement puts
 	there, and named as the same function is where it is a method of its own
-	(a top-level scope function's frame is named by its selector).
+	(a top-level scope function's frame is named by its selector), and named
+	as CPython names it, ``<generic parameters of C>'' (#2440).
 
 	Only at the keyword itself, give or take one as for a def: a closure the
 	scope function holds -- the lambda of a lazy bound, constraint or default,
@@ -2087,7 +2099,7 @@ BaseException class >> ___irTypeParamScopeNameOnLine___: ln at: aColumn [
 		or: [(ln @env0:at: i) @env0:isDigit or: [(ln @env0:at: i) @env0:= $_]]]]
 		@env0:whileTrue: [i := i @env0:+ 1].
 	(i @env0:= start or: [i @env0:> n or: [(ln @env0:at: i) @env0:~= $[]]) ifTrue: [^ nil].
-	^ '___generic_parameters_of_' @env0:, (ln @env0:copyFrom: start to: i @env0:- 1) @env0:, '___'
+	^ '<generic parameters of ' @env0:, (ln @env0:copyFrom: start to: i @env0:- 1) @env0:, '>'
 
 ]
 
@@ -3873,7 +3885,8 @@ BaseException class >> ___nestedFunctionNameFor___: aMethod line: aLine [
 	key := { aMethod. aLine }.
 	^ cache @env0:at: key ifAbsent: [
 		| name |
-		name := self ___deriveNestedFunctionNameFor___: aMethod line: aLine.
+		name := self ___reportedFunctionName___:
+			(self ___deriveNestedFunctionNameFor___: aMethod line: aLine).
 		cache @env0:at: key put: name.
 		name]
 
@@ -4683,7 +4696,7 @@ BaseException class >> ___pythonFrameNameFor___: aSelector [
 	| key |
 	key := self ___methodTableKeyFor___: aSelector.
 	key isNil ifTrue: [^ nil].
-	^ UnboundMethod @env0:___writtenNameOf___: key
+	^ self ___reportedFunctionName___: (UnboundMethod @env0:___writtenNameOf___: key)
 
 ]
 
@@ -5065,6 +5078,30 @@ BaseException class >> ___registerMiSecondaryBase___: aBase for: aClass [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___reportedFunctionName___: aName [
+	"The name CPython reports for a function Grail generated under another
+	one, else aName.  The PEP 695 annotation scope the parser writes as ``def
+	___generic_parameters_of_C___'' (PythonParser >>
+	___rewriteTypeParamStatement___) is ``<generic parameters of C>'' in a
+	frame, a traceback and its code object's co_name (#2440).  A qualified
+	name is answered with its last part renamed."
+
+	| s n prefix k |
+	(aName isNil or: [(aName isKindOf: CharacterCollection) not]) ifTrue: [^ aName].
+	s := aName asString.
+	prefix := '___generic_parameters_of_'.
+	n := s size.
+	(n > (prefix size + 3) and: [s endsWith: '___']) ifFalse: [^ aName].
+	k := s indexOfSubCollection: prefix.
+	k = 0 ifTrue: [^ aName].
+	(k = 1 or: [(s at: k - 1) == $.]) ifFalse: [^ aName].
+	((s copyFrom: k to: n) includes: $.) ifTrue: [^ aName].
+	^ (s copyFrom: 1 to: k - 1) , '<generic parameters of '
+		, (s copyFrom: k + prefix size to: n - 3) , '>'
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___reRaise___: lexicalException [
 	"A bare ``raise''.  ``lexicalException'' is the ___ex of the textually
@@ -5404,7 +5441,8 @@ BaseException class >> ___soleNestedFunctionNameIn___: aMethod [
 	key := aMethod.
 	^ cache at: key ifAbsent: [
 		| name |
-		name := self ___deriveSoleNestedFunctionNameIn___: aMethod.
+		name := self ___reportedFunctionName___:
+			(self ___deriveSoleNestedFunctionNameIn___: aMethod).
 		cache at: key put: name.
 		name]
 
@@ -5525,7 +5563,8 @@ BaseException class >> ___stampedNameForBlock___: aBlockMethod [
 		SessionTemps current at: #'GrailBlockStampCache' put: cache].
 	^ cache at: aBlockMethod ifAbsent: [
 		| name |
-		name := self ___deriveStampedNameForBlock___: aBlockMethod.
+		name := self ___reportedFunctionName___:
+			(self ___deriveStampedNameForBlock___: aBlockMethod).
 		cache at: aBlockMethod put: name.
 		name]
 
