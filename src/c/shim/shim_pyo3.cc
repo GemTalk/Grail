@@ -821,12 +821,14 @@ void _grail_raised_token_set_exc(PyObject *o, PyObject *exc) {
     if (r) r->grail_exc = exc;
 }
 
-void _grail_raised_token_recycle(PyObject *o) {
+/* Whether o was a token nobody but the caller holds, and so is one to reuse. */
+int _grail_raised_token_recycle(PyObject *o) {
     GrailRaisedException *r = as_raised(o);
-    if (r == NULL) return;
+    if (r == NULL || r->ob_refcnt > 1) return 0;
     r->magic = 0;
     r->context = (PyObject *)g_raised_free;
     g_raised_free = r;
+    return 1;
 }
 
 /* cpython.cc's error indicator: the wheel's own exception instance behind
@@ -888,18 +890,12 @@ PyObject *PyException_GetTraceback(PyObject *exc) {
     return NULL;
 }
 
-/* No sys.stderr / traceback machinery on this side, so print what the
-   indicator holds -- the type's name and the message -- and clear it, which
-   is the part of PyErr_PrintEx a caller relies on.  (PyErr_Print itself is a
-   shim_numpy.cc stub, so delegating would print nothing.) */
+/* The argument asks for sys.last_exc to be set as well, which the shim does
+   not do. */
+void PyErr_Print(void);                              /* shim_numpy.cc */
 void PyErr_PrintEx(int set_sys_last_vars) {
     (void)set_sys_last_vars;
-    PyObject *ptype = NULL, *pvalue = NULL, *ptb = NULL;
-    PyErr_Fetch(&ptype, &pvalue, &ptb);
-    if (ptype == NULL) return;
-    const char *msg = pvalue ? PyUnicode_AsUTF8(pvalue) : NULL;
-    fprintf(stderr, "%s: %s\n", tp_name_of((PyTypeObject *)ptype), msg ? msg : "");
-    fflush(stderr);
+    PyErr_Print();
 }
 
 int PyTraceBack_Print(PyObject *tb, PyObject *f) {

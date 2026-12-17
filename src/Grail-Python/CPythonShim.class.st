@@ -1020,8 +1020,13 @@ CPythonShim >> ___noteForeignException: instPtr type: typePtr typeName: nameStr 
 	of an error whose indicator holds a wheel's exception INSTANCE: remember it,
 	so ___translateShimError: raises a Grail exception built around it rather
 	than a bare one of the base class the text names.  Session state, consumed
-	by the very next translation."
+	by the very next translation.
 
+	The proxy is made here, not there: it takes Grail's reference to the
+	instance, and the shim gives up C's, often the only other one, as soon as
+	this returns."
+
+	self foreignProxyForPointer: instPtr typeName: nameStr.
 	SessionTemps current at: #'GrailShimPendingForeignException'
 		put: { instPtr. typePtr. nameStr }
 
@@ -1084,6 +1089,17 @@ CPythonShim >> ___noteShimEntry [
 	(shimEntryProcess isNil
 		or: [shimEntryProcess ~~ p or: [d <= shimEntryDepth]])
 			ifTrue: [shimEntryProcess := p. shimEntryDepth := d]
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> ___noteStaticException: aClass args: anArray [
+	"C is raising an exception it made of aClass, one of Python's own, with
+	anArray as its arguments (note_static_exc_instance in cpython.cc): have
+	___translateShimError: raise it."
+
+	SessionTemps current at: #'GrailShimPendingReraise'
+		put: (aClass @env1:value: anArray value: nil)
 
 ]
 

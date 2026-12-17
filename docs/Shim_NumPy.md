@@ -1395,11 +1395,41 @@ Still open in `numpy.random`:
 * Keyword arguments to a Cython type crash the process
   (`SeedSequence(5, spawn_key=(1,))`, and so `spawn()`). Cython reads the keyword
   dict's `ma_used` inline, where a Grail dict wrapper holds its OOP.
-* An error raised from Cython can crash the process: `integers(5, 1)`, `choice`
-  with probabilities that do not sum to 1, `generate_state(2, np.float64)`.
 * An integer too wide for a signed 64-bit C integer raises OverflowError: `PCG64().state`,
   pickling a `PCG64`, all of `Philox`, `choice(10, 4, replace=False)`.
 * `repr(SeedSequence(5))` is the foreign object's proxy text.
+
+## Stage 14 (2026-12-17): an invalid argument to `numpy.random` raises
+
+`default_rng().integers(5, 1)` killed the process instead of raising
+ValueError, as did most invalid arguments. Three causes:
+
+* **The pending exception was freed while it was pending.** In CPython the
+  thread state's `current_exception` owns a reference. The shim's only pointed
+  at the exception. Cython raises with `PyErr_SetObject(type, exc)` and then
+  releases its own reference, which was the last one. The next deallocation
+  saves and restores the pending error, and read freed memory. The slot now
+  owns its reference, and every `PyErr_*` function takes, borrows or hands out
+  references as CPython's does. The rules are in a comment above `err_publish`
+  in `cpython.cc`.
+* **`PyFloat_Type.tp_repr` was NULL**, and so were int's and bool's. Cython
+  calls it for a number in an f-string, as in the message for
+  `default_rng(1.5)`.
+* **The pending exception had no traceback.** Cython leaves a `with` block on an
+  exception by packing type, value and traceback for `__exit__`, with no test
+  for NULL: `RandomState(-1)`, which fails under its lock.
+  `PyTraceBack_Here` now sets one.
+
+An error C makes of one of Python's own exception types also arrives as that
+type, with its arguments. It was an instance of a class built for it, a subclass
+of ValueError also called ValueError.
+
+608 calls of `numpy.random` functions with invalid arguments now give the class,
+text and MRO CPython gives, in the normal and the quarantine freeing modes. An
+error retains no more memory than a call that succeeds.
+
+Still open: `raise X from Y` in C loses the cause. The gaps listed under Stage
+13 remain.
 
 ## Repro
 

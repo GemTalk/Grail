@@ -61,6 +61,7 @@ static void shim_stub_log(const char*n){fprintf(stderr,"SHIM-STUB-HIT: %s\n",n);
 extern "C" PyObject *PyObject_CallMethod(PyObject *, const char *, const char *, ...);  /* cpython.cc */
 extern "C" PyObject *PyNumber_Add(PyObject *, PyObject *);                              /* cpython.cc */
 extern "C" PyObject *PyNumber_Multiply(PyObject *, PyObject *);                         /* cpython.cc */
+extern "C" void _grail_release(PyObject *o);                                            /* cpython.cc */
 
 /* builtins.<name>(*args) / <module>.<attr>(*args), Py_BuildValue-style. */
 static PyObject *grail_call_attr_v(const char *module, const char *attr, const char *fmt, va_list va) {
@@ -324,6 +325,7 @@ extern "C" void PyErr_NormalizeException(PyObject **exc, PyObject **val, PyObjec
     PyObject *inst = grail_new_exception(*exc, args);
     Py_DECREF(args);
     if (inst == NULL) { PyErr_Clear(); return; }
+    _grail_release(*val);
     *val = inst;
 }
 extern "C" void PyErr_Print(void) {
@@ -332,6 +334,8 @@ extern "C" void PyErr_Print(void) {
     if (t == NULL) return;
     PyErr_NormalizeException(&t, &v, &tb);
     grail_report_exception(NULL, t, v);
+    _grail_release(t);
+    _grail_release(v);
 }
 extern "C" PyObject * PyErr_SetFromErrno(PyObject *type) {
     int e = errno;
@@ -362,6 +366,8 @@ extern "C" void PyErr_WriteUnraisable(PyObject *obj) {
     if (t == NULL) return;
     PyErr_NormalizeException(&t, &v, &tb);
     grail_report_exception(obj == NULL ? Py_None : obj, t, v);
+    _grail_release(t);
+    _grail_release(v);
 }
 /* vars(builtins): PyModule_GetDict of Grail's builtins module holds none of
    its functions.  Kept, because the reference is borrowed, as in CPython. */
@@ -986,7 +992,8 @@ extern "C" void _Py_FatalErrorFunc(const char *func, const char *msg) {
    frame for it, and a traceback entry -- writing the frame's f_lineno
    INLINE.  The shim keeps no Python frames, so each is an inert, zeroed
    object of its type, large enough for any field Cython touches, and
-   PyTraceBack_Here adds nothing: the traceback Grail shows is its own. */
+   PyTraceBack_Here adds only a stand-in: the traceback Grail shows is its
+   own. */
 static PyObject *grail_inert_object(PyTypeObject *type) {
     PyObject *o = (PyObject *)calloc(1, 512);
     if (o == NULL) return PyErr_NoMemory();
@@ -1020,8 +1027,10 @@ extern "C" PyObject *PyFrame_New(PyThreadState *tstate, PyObject *code, PyObject
     (void)tstate; (void)code; (void)globals; (void)locals;
     return grail_inert_object(&GrailFrame_Type);
 }
+extern "C" void _grail_err_add_traceback(void);   /* cpython.cc */
 extern "C" int PyTraceBack_Here(PyObject *frame) {
     (void)frame;
+    _grail_err_add_traceback();
     return 0;
 }
 /* No Python frame is executing as far as C can tell. */
