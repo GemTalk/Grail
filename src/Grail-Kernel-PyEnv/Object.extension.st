@@ -14168,7 +14168,7 @@ Object >> ___grailResetClassMethods___ [
 	    RUNTIME on the superclass implementing that selector.  The gate means a
 	    rebuild does not remove one whose def is gone: no source is emitted, so
 	    nothing overwrites it.  Wholly derived from the body, so it goes with
-	    the body.
+	    the body.  Both sides again: a @classmethod has them on the METACLASS.
 
 	  - ``Grail-Method Aliases'' -- a class-body ``__lt__ = __eq__'', compiled
 	    as a real delegating method.  Derived the same way.
@@ -14213,8 +14213,9 @@ Object >> ___grailResetClassMethods___ [
 	(meta @env0:methodDictForEnv: 1) @env0:keys @env0:asArray @env0:do: [:sel | | cat |
 		cat := meta @env0:categoryOfSelector: sel environmentId: 1.
 		((cat @env0:= #'Grail-Class Methods')
+			or: [(cat @env0:= #'Grail-Fixed Arity Forwarders')
 			or: [(cat @env0:= #'Grail-Transient Attrs')
-			or: [cat @env0:= #'Grail-Data Descriptors']])
+			or: [cat @env0:= #'Grail-Data Descriptors']]])
 				ifTrue: [meta @env1:___removeSelector: sel environmentId: 1]].
 	"A rebuilt body that no longer declares __transient__ must commit those
 	attributes again, so its env-0 overrides go with the class-side list; one
@@ -16794,7 +16795,7 @@ Object >> ___pyAttrDelete___: aName [
 	Add a class-side delete mechanism alongside the metaclass dynamic
 	store (see [[___dynInstVars___-on-metaclass]]) if/when that lands."
 
-	| sym owned enumCls rec |
+	| sym owned enumCls rec isDef |
 	sym := aName @env0:asSymbol.
 	(self isKindOf: Behavior) ifTrue: [
 		"``del Cls.__dict__'' is the store's refusal (see ___pyAttrStore___:put:):
@@ -16862,6 +16863,11 @@ Object >> ___pyAttrDelete___: aName [
 		being undone) before consulting the committed store."
 		(self ___classAttrOverlayRemove___: self name: sym)
 			ifTrue: [^ self].
+		"A def, or the method a class body's ``m = n'' compiled for one."
+		isDef := [:sel | | category |
+			category := self @env0:categoryOfSelector: sel environmentId: 1.
+			category @env0:= #'Grail-Class Methods'
+				or: [category @env0:= #'Grail-Method Aliases']].
 		"Class receiver — remove from ___dynInstVars___ dict (Python user
 		class).  Built-in / non-Python classes have no ___dynInstVars___
 		slot and immediately AttributeError."
@@ -16900,8 +16906,7 @@ Object >> ___pyAttrDelete___: aName [
 						((self @env0:selectorsForEnvironment: 1) @env0:detect: [:sel |
 							(self @env0:___grailSelectorMatchesPythonName___: sel
 								name: aName @env0:asString)
-								and: [((self @env0:categoryOfSelector: sel environmentId: 1)
-									@env0:= #'Grail-Class Methods')
+								and: [(isDef @env0:value: sel)
 								and: [(self @env0:whichClassIncludesSelector: sel environmentId: 1) == self]]]
 							ifNone: [nil]) == nil ifTrue: [^ self]
 					]
@@ -16927,7 +16932,7 @@ Object >> ___pyAttrDelete___: aName [
 			unrelated def ``spam''."
 			(self @env0:___grailSelectorMatchesPythonName___: sel
 				name: aName @env0:asString)
-				and: [((self @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Methods')
+				and: [(isDef @env0:value: sel)
 				and: [(self @env0:whichClassIncludesSelector: sel environmentId: 1) == self]]].
 		owned @env0:isEmpty ifFalse: [
 			(owned @env0:asArray @env0:, (self ___grailPropertyAccessorsOf___: sym)) @env0:do: [:sel |
@@ -16964,6 +16969,15 @@ Object >> ___pyAttrDelete___: aName [
 				  BoundMethod @env1:___grailPinSelector___: sel in: self ]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 				self @env1:___removeSelector: sel environmentId: 1].
+			"Its entry points for other argument counts go with it.  Each calls the
+			def's keyword form, so one left behind reached the base's, which sent
+			the entry point's own selector again and recursed."
+			((self @env0:selectorsForEnvironment: 1) @env0:select: [:sel |
+				((self @env0:categoryOfSelector: sel environmentId: 1)
+					@env0:= #'Grail-Fixed Arity Forwarders')
+						and: [self @env0:___grailSelectorMatchesPythonName___: sel
+							name: aName @env0:asString]])
+				@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1].
 			^ self].
 		^ AttributeError ___signal___:
 			'type object ''' @env0:, self @env0:name @env0:asString @env0:,

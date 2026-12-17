@@ -354,7 +354,11 @@ SuperBoundMethod >> value: positional value: kwargs [
 	primitive, regardless of the call-site arity."
 	resolvedSel := method @env0:selector.
 	(resolvedSel @env0:asString @env0:endsWith: ':kw:') ifTrue: [
-		^ recv @env0:with: args with: (kwargs ifNil: [nil]) performMethod: method
+		"The keyword form of a def with fixed parameters is no body: it sends the
+		name to recv, and recv's class has the override making this call."
+		(method @env0:argsAndTemps @env0:first) == #'___pos___' ifTrue: [
+			^ UnboundMethod @env0:new ___callKeywordForm___: method on: recv args: args kw: kwargs].
+		^ recv @env0:with: args with: kwargs performMethod: method
 	].
 	"Fixed-arity parent: pick the primitive variant matching the
 	call-site positional count."
