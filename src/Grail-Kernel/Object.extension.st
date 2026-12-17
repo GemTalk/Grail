@@ -2060,8 +2060,9 @@ Object >> ___grailDataDescriptorRead___: aSym stored: aValue [
 					and: [Object ___grailHasDescriptorGet___: stored])
 						ifTrue: [self @env1:___descriptorGet___: stored]
 						ifFalse: [aValue]].
-			((cls class includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
-				and: [cls @env1:___grailOwnPropertyNames___ includes: aSym]) ifTrue: [^ nil].
+			"``del C.p'' removes the property's methods; the list still has the name."
+			((cls ___grailDeclaresProperty___: aSym)
+				and: [cls includesSelector: aSym environmentId: 1]) ifTrue: [^ nil].
 			((cls class includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
 				and: [cls @env1:___pyDeclaredSlotNames___ includes: aSym]) ifTrue: [^ aValue].
 			(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ aValue]]].

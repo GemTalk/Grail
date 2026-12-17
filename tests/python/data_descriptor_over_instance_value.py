@@ -622,6 +622,33 @@ def a_slots_own_descriptor():
 
 
 @record
+def once_the_property_is_deleted():
+    """The next class of the MRO answers, and then the object itself."""
+    class A(Reads):
+        @property
+        def x(self):
+            return 'A'
+
+    class B(A):
+        @property
+        def x(self):
+            return 'B'
+
+    obj = B()
+    obj.__dict__['x'] = 1
+    out = [set(reads(obj))]
+    del B.x
+    out.append(set(reads(obj)))
+    del A.x
+    out.append(set(reads(obj)))
+    obj.x = 2
+    out.append(set(reads(obj)))
+    del obj.x
+    out.append(hasattr(obj, 'x'))
+    return out
+
+
+@record
 def a_property_around_a_slot():
     out = []
     for cls in slotted(), type('S', (slotted(),), {}):
@@ -686,6 +713,7 @@ EXPECTED = {
     'names_that_are_not_identifiers': [GET] + [('get', 2)] * 3,
     'a_slots_own_descriptor': [
         every('mocked'), every(1), every(2), (every(1), 3)],
+    'once_the_property_is_deleted': [{'B'}, {'A'}, {1}, {2}, False],
     'a_property_around_a_slot': [
         {('around', 2)}, {('around', 10)}, 'empty', 'empty', 'empty'] * 2,
 }

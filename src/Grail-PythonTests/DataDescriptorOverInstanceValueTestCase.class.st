@@ -27,7 +27,7 @@ DataDescriptorOverInstanceValueTestCase >> testADataDescriptorIsReadAheadOfTheIn
 
 	importlib @env1:modules removeKey: #'data_descriptor_over_instance_value' ifAbsent: [].
 	2 timesRepeat: [
-		self assert: self fixtureSummary equals: '26 checks, 0 disagreeing [], keys match: True'.
+		self assert: self fixtureSummary equals: '27 checks, 0 disagreeing [], keys match: True'.
 		importlib @env1:modules removeKey: #'data_descriptor_over_instance_value' ifAbsent: []]
 
 ]
