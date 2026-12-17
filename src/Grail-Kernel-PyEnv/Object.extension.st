@@ -8561,6 +8561,12 @@ Object >> ___classBodyAttrOutrankedByMethod___: aSym [
 		(aSym @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1.
 	owner == nil ifTrue: [^ false].
 	owner @env0:isMeta ifFalse: [^ false].
+	"And ``mk:'' a setter: a base's ``@classmethod def mk(cls, a)'' is ``mk:''
+	too, beside a subclass's ``@classmethod def mk(cls)''.  No attribute is
+	there to outrank, and calling it one sent the read past the class side."
+	(self @env0:class ___grailIsDefCategory___:
+		(owner @env0:categoryOfSelector: (aSym @env0:asString @env0:, ':') @env0:asSymbol
+			environmentId: 1)) ifTrue: [^ false].
 	^ self ___methodDefinedFrom___: startClass
 		upTo: owner @env0:thisClass name: aSym
 
@@ -13862,6 +13868,52 @@ Object >> ___grailRawSlotValue___: aName [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___grailReadsClassSide___: aSym family: family [
+	"``obj.m'', where obj's metaclass chain has a method spelled m: is that
+	method -- a @staticmethod or @classmethod -- what the read answers?
+
+	The NEAREST class that has the name decides, whichever kind it has
+	(Behavior >> ___grailNearestDefSide___:family:).  Finding one class-side
+	was taken for the answer, however far up the chain it was, so with
+
+	    class Base:
+	        @staticmethod
+	        def m(*args): ...
+	    class Sub(Base):
+	        def m(self): ...
+
+	``f = Sub().m; f()'' ran Base's, and so did ``Sub().m()'' from outside the
+	class, a call with no arguments being a read and then a call.  On a subclass
+	of a built-in the rule was the other way round, with the same fault: an
+	inherited ordinary method beat the class's own @staticmethod.
+
+	With no Python def of the name the method is Grail's own, and two old tests
+	stand.  object class's unbound helper for __setattr__ is not one
+	(___metaVarargsIsUnboundDunderHelper___:).  And on a built-in, whose
+	Smalltalk class side has names its instances have too, a method the
+	instance itself answers is not class-side, nor is a protocol refusal.
+
+	__new__ and __init_subclass__ are class-side whatever their def says, and
+	keep those tests too."
+
+	| side meta |
+	(aSym == #'__new__' or: [aSym == #'__init_subclass__']) ifFalse: [
+		side := self @env0:class ___grailNearestDefSide___: aSym family: family.
+		side == nil ifFalse: [^ side == #class]].
+	(self ___metaVarargsIsUnboundDunderHelper___: family) ifTrue: [^ false].
+	meta := self @env0:class @env0:class.
+	(self isKindOf: PythonInstance)
+		ifTrue: [^ self ___metaChainOwnsAnyOf___: family from: meta].
+	1 @env0:to: 7 do: [:i | | sel owner |
+		sel := family @env0:at: i.
+		owner := meta @env0:whichClassIncludesSelector: sel environmentId: 1.
+		(owner ~~ nil and: [owner @env0:isMeta and: [(self ___respondsTo___: sel) not]])
+			ifTrue: [^ (self ___isProtocolFallback___: aSym family: family in: meta) not]].
+	^ false
+
+]
+
 { #category : 'Grail-Argument Binding' }
 Object >> ___grailReboundCall___: aSelector pos: aPos kw: aKw [
 	"A call of a function whose defaults were REBOUND to another shape
@@ -18175,10 +18227,15 @@ Object >> ___pyAttrLoad___: aSym [
 		up to thirteen hierarchy probes.  Ahead of the walk it ran on every
 		attribute load that got this far and cost real wall clock (four of
 		the heaviest CPython suite modules went from OK to TIMEOUT); behind
-		it, it runs only for a name that was about to bind to the class."
+		it, it runs only for a name that was about to bind to the class.
+
+		AND LAST, WHICH SIDE IS NEARER: an ordinary ``def m'' below a base's
+		@staticmethod or @classmethod m is the one CPython finds
+		(___grailReadsClassSide___:family:).  ``owner'' is the class side's
+		unary spelling, looked up above, which the family leaves out."
 		((self ___classBodyAttrOutrankedByMethod___: aSym) not
-			and: [(self ___metaChainOwnsAnyOf___: family from: metaclass)
-			and: [(self ___metaVarargsIsUnboundDunderHelper___: family) not]])
+			and: [(owner ~~ nil or: [self ___metaChainOwnsAnyOf___: family from: metaclass])
+			and: [self ___grailReadsClassSide___: aSym family: family]])
 			ifTrue: [
 				"...unless a class-attribute store has REPLACED it.  In CPython a
 				``@classmethod def m'' is a class-dict entry, so a later
@@ -18254,7 +18311,7 @@ Object >> ___pyAttrLoad___: aSym [
 	(a ``dict'' subclass) reads ``session.accessed'' / ``modified''
 	through here."
 	(self isKindOf: Behavior) ifFalse: [
-		| attrOwner metaOwns |
+		| attrOwner |
 		attrOwner := self @env0:class @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1.
 		"...and the MRO rule once more -- see ___classBodyAttrOutrankedByMethod___:.
 		This is the THIRD reader of the class-body accessor for an instance (the
@@ -18301,31 +18358,24 @@ Object >> ___pyAttrLoad___: aSym [
 		bound to the class.  Return a BoundMethod on the class so
 		``d.fromkeys(x)'' dispatches as ``type(d).fromkeys(x)'' (test_dict
 		test_fromkeys); this mirrors the PythonInstance branch above."
-		metaOwns := [:sel | | o |
-			o := self @env0:class @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1.
-			o notNil and: [o @env0:isMeta and: [(self ___respondsTo___: sel) not]]].
 		"The MRO rule again -- see ___classBodyAttrOutrankedByMethod___:.  The
 		``x:'' this branch matches on can be the SETTER half of a class-body
 		accessor pair rather than a class method, and then a subclass ``def x''
 		outranks it.  Without this the name escapes the two gates in the
 		PythonInstance branch only to be answered here, bound to the CLASS."
-		"The unbound-dunder-helper collision again -- see
-		___metaVarargsIsUnboundDunderHelper___:.  symVA below is exactly the
-		selector object class serves ``object.__setattr__(inst, n, v)'' with,
-		and the veto is again LAST so it costs nothing until one of the
-		metaOwns probes has already matched."
+		"Which side is nearer, and the tests for a built-in's own class side, are
+		___grailReadsClassSide___:family:'s.  It is asked last: a plain str or
+		list read, which has nothing class-side under the name, stops before it.
+
+		A Python class answers through its own load, which sees what a decorator
+		or a later ``C.m = f'' put in the class's holder."
 		((self ___classBodyAttrOutrankedByMethod___: aSym) not
-			and: [((metaOwns @env0:value: sym1)
-			or: [(metaOwns @env0:value: sym2)
-				or: [(metaOwns @env0:value: sym3)
-					or: [(metaOwns @env0:value: sym4)
-						or: [(metaOwns @env0:value: sym5)
-							or: [(metaOwns @env0:value: sym6)
-								or: [metaOwns @env0:value: symVA]]]]]])
-			and: [(self ___metaVarargsIsUnboundDunderHelper___: family) not
-			and: [(self ___isProtocolFallback___: aSym family: family
-				in: self @env0:class @env0:class) not]]])
-			ifTrue: [^ BoundMethod receiver: self @env0:class selector: aSym].
+			and: [(attrOwner ~~ nil
+				or: [self ___metaChainOwnsAnyOf___: family from: self @env0:class @env0:class])
+			and: [self ___grailReadsClassSide___: aSym family: family]])
+			ifTrue: [^ (self @env0:class ___respondsTo___: #___dynInstVars___)
+				ifTrue: [self @env0:class ___pyAttrLoad___: aSym]
+				ifFalse: [BoundMethod receiver: self @env0:class selector: aSym]].
 	].
 	"Other classes (built-in collections, strings, ...): if any class
 	in the receiver's class chain implements a same-named callable
