@@ -1573,6 +1573,22 @@ BaseException class >> ___hasUserNew___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___hideFrameCode___: aCode [
+	"Leave the frames that run aCode out of tracebacks and of the live frame
+	chain for the rest of this session (___isHiddenFrameCode___:).  An
+	IdentitySet in SessionTemps: a session's own, so nothing persistent is
+	written, and gone with the session as every frame it could hide is."
+
+	| hidden |
+	hidden := SessionTemps current at: #'GrailHiddenFrameCodes' otherwise: nil.
+	hidden isNil ifTrue: [
+		hidden := IdentitySet new.
+		SessionTemps current at: #'GrailHiddenFrameCodes' put: hidden].
+	hidden add: aCode
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___inheritedException___ [
 	"The resumer's handled exception, installed while a generator body runs --
@@ -2314,14 +2330,16 @@ BaseException class >> ___isGeneratedPythonMethod___: aMethod [
 BaseException class >> ___isHiddenFrameCode___: aCode [
 	"Whether a frame running aCode is left out of tracebacks and of the live
 	frame chain: Grail's own Python standing in for C, which CPython runs with
-	no frame at all.  Marked by the module that defines the function, on its
-	code object (``f.__code__.___grailHiddenFrame___ = True''): _typing's lazy
-	evaluation of a PEP 695 bound, constraint, default or alias value, whose
-	frames CPython does not have (#2442)."
+	no frame at all -- _typing's lazy evaluation of a PEP 695 bound,
+	constraint, default or alias value (#2442).  Registered per session
+	(___hideFrameCode___:, grail._hide_frame), not marked on the code: a
+	method's code object is persistent, and a mark written on it would be a
+	write every session that reads a lazy value could conflict over."
 
+	| hidden |
 	(aCode isNil or: [aCode == None]) ifTrue: [^ false].
-	^ ([aCode @env0:dynamicInstVarAt: #'___grailHiddenFrame___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == true
+	hidden := SessionTemps current at: #'GrailHiddenFrameCodes' otherwise: nil.
+	^ hidden notNil and: [hidden includes: aCode]
 
 ]
 

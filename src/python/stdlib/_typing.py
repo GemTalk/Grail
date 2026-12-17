@@ -547,7 +547,7 @@ def _evaluate_function(name, thunk, module):
     ``Z.__type_params__[0].__bound__`` reports ``T`` and ``boom`` below the
     reader (#2442).  Grail's is three Python functions -- the ``__getattr__``
     hook, this wrapper and the thunk -- so the first two are frames Grail
-    hides (_hide_frame) and the thunk's code is renamed for its frame
+    hides (_hide_lazy_frames) and the thunk's code is renamed for its frame
     (_name_frame): one frame per value, as in CPython."""
     def evaluate(format=1, /):
         if format > 2:
@@ -555,17 +555,21 @@ def _evaluate_function(name, thunk, module):
         return thunk()
     evaluate.__name__ = evaluate.__qualname__ = name
     evaluate.__module__ = module
-    _hide_frame(evaluate)
+    _hide_lazy_frames(evaluate)
     _name_frame(thunk, name)
     return evaluate
 
 
-def _hide_frame(function):
-    """Leave ``function``'s frames out of tracebacks and of the live frame
-    chain, as CPython has none for the C it stands in for (BaseException
-    class >> ___isHiddenFrameCode___:).  The mark is on the code object, which
-    every closure of one def shares."""
-    function.__code__.___grailHiddenFrame___ = True
+def _hide_lazy_frames(evaluate):
+    """Leave the frames of ``evaluate`` and of the ``__getattr__`` hooks out
+    of tracebacks and of the live frame chain, as CPython has none for the C
+    they stand in for (grail._hide_frame).  Registered per session, so it is
+    done here, where every lazy value is made, and not once in the module
+    body: a session can bind this module without running it."""
+    import grail
+    grail._hide_frame(evaluate.__code__)
+    grail._hide_frame(_Common.__getattr__.__code__)
+    grail._hide_frame(TypeAliasType.__getattr__.__code__)
 
 
 def _name_frame(thunk, name):
@@ -584,10 +588,6 @@ def _name_frame(thunk, name):
     code.co_qualname = name
     code.___grailNamesFrame___ = True
 
-
-# The hooks that read a lazy value on first use: C getters in CPython.
-_hide_frame(_Common.__getattr__)
-_hide_frame(TypeAliasType.__getattr__)
 
 
 def _type_repr(value):
