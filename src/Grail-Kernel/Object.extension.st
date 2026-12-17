@@ -43,6 +43,18 @@ Object class >> ___directCallParse___: aSelector [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailAttributeHidesMethod___: aName [
+	"Does an attribute aName on one of my instances hide a METHOD, mine or an
+	ancestor's?  In any of the selectors a def can compile to."
+
+	| sym |
+	sym := aName asSymbol.
+	^ ((Array with: sym) , (self @env1:___selectorFamilyFor___: sym string: aName asString))
+		anySatisfy: [:sel | (self whichClassIncludesSelector: sel environmentId: 1) ~~ nil]
+
+]
+
 { #category : 'Grail-Slots' }
 Object class >> ___grailAttributesSetByType___ [
 	"The attributes of this BUILT-IN type whose assignment the type decides for
@@ -289,6 +301,13 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 	``Grail-Method Aliases'' -- a class-body ``wrapped = m'' -- is the same
 	argument.
 
+	So does the stand-in for a FUNCTION that type() stored in a class it built
+	(___grailInstallAttrFunctionForwarder___:value:), @dataclass(slots=True)'s
+	among them: it fetches the class's function and knows of no instance.  It
+	shares 'Grail-Protocol Forwarders' with the special methods' stand-ins,
+	which an instance does not override (___grailTypeAnswersFor___:), hence the
+	test of the name.
+
 	A MERGED COPY COUNTS AS WHAT IT IS A COPY OF.  A class with several bases
 	runs its own copy of a secondary base's def, filed as 'Grail-MI-Inherited'
 	whatever the original was, so its category is the original's
@@ -297,8 +316,11 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 	@classmethod and @staticmethod compile onto the METACLASS, which this does
 	not walk: ___grailClassSideSelectorsForPythonName___: does."
 
-	| found pyName seen walker |
+	| found pyName sym setterSym seen walker special |
 	pyName := aSymbol @env0:asString.
+	sym := pyName @env0:asSymbol.
+	setterSym := (pyName @env0:, ':') @env0:asSymbol.
+	special := pyName @env0:beginsWith: '__'.
 	found := OrderedCollection @env0:new.
 	seen := IdentitySet @env0:new.
 	"UP THE CHAIN, nearest first.  ``selectorsForEnvironment:'' answers a class's
@@ -310,14 +332,26 @@ Object class >> ___grailCompiledSelectorsForPythonName___: aSymbol [
 	same selector is skipped."
 	walker := self.
 	[walker ~~ nil] @env0:whileTrue: [
+		"A PROPERTY's methods are not call shapes of a def: attribute reads and
+		stores perform them, and a call of the property's value loads it first.  A
+		dispatcher over the getter CALLED what
+		``C.p = f'' had stored when p was read, and went on doing so once the
+		property was back (``'int' object is not callable'')."
+		((walker @env0:includesSelector: sym environmentId: 1)
+			and: [(walker @env1:___grailWriterOf___: sym)
+				@env0:___grailOwnsProperty___: sym setter: setterSym]) ifTrue: [
+				seen @env0:add: sym; add: setterSym;
+					add: ('_' @env0:, pyName @env0:, ':kw:') @env0:asSymbol].
 		(walker @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
 			(seen @env0:includes: sel) ifFalse: [
 				(self ___grailSelectorMatchesPythonName___: sel name: pyName)
 					ifTrue: [
-						((self @env1:___isPythonSourceMethodCategory___:
-							(object @env0:___grailDefCategoryOf___: sel on: walker))
+						| category |
+						category := object @env0:___grailDefCategoryOf___: sel on: walker.
+						((self @env1:___isPythonSourceMethodCategory___: category)
+							or: [(special not and: [category == #'Grail-Protocol Forwarders'])
 							or: [(object @env0:___grailModuleFunctionIsPatchable___: sel on: walker)
-							or: [object @env0:___grailKernelSelectorIsPatchable___: sel on: walker for: self]])
+							or: [object @env0:___grailKernelSelectorIsPatchable___: sel on: walker for: self]]])
 							ifTrue: [
 								seen @env0:add: sel.
 								found @env0:add: { sel. walker }]]]].
@@ -381,6 +415,18 @@ Object class >> ___grailDataDescriptorTakes___: aSym in: anMro [
 				or: [cls ___grailUnwritableAttributes___ includes: attr]]]) ifTrue: [^ true].
 		(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ false]]].
 	^ false
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailDeclaresProperty___: aSym [
+	"Does my own class body declare aSym a @property, by the list ClassDefAst
+	records (___grailOwnPropertyNames___)?  A private name is in the list as
+	written, not as compiled: ___grailWritesPropertySetter___: is the full
+	answer, and takes ten times as long."
+
+	^ (self @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+		and: [(self @env1:___grailOwnPropertyNames___) @env0:includesIdentical: aSym]
 
 ]
 
@@ -510,6 +556,20 @@ Object class >> ___grailForgetPendingSelfSendOverrides___ [
 
 	SessionTemps @env0:current
 		@env0:removeKey: #'GrailPendingSelfSendOverrides' otherwise: nil.
+	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailForgetSelfSendNameConsidered___: aSymbol [
+	"I have just been given a method for aSymbol that I lacked when a store of
+	the name was considered (___grailSelfSendNameConsidered___:), so the next
+	store has to look again."
+
+	| reg |
+	reg := SessionTemps current at: self ___grailSelfSendDispatcherKey___ otherwise: nil.
+	reg == nil ifTrue: [^ self].
+	(reg at: self otherwise: nil) ifNotNil: [:names | names remove: aSymbol ifAbsent: []].
 	^ self
 
 ]
@@ -1180,6 +1240,52 @@ Object class >> ___grailNoteDataDescriptorStore___: aName [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailNoteOverridingStores___ [
+	"Make ``self.m = f'', in a method of mine or of an ancestor, an override of
+	the METHOD m that I have too.
+
+	A method's ``self.x = v'' is the send ``self ___pyattr_x___: v'', whose setter
+	writes the instance's slot and tells nobody.  Over a method that is not
+	enough: ``self.m()'' went on running the method, though ``obj.m()'' ran f.
+	Such a name's setter stores as it did and then tells
+	___grailNoteInstanceOverride___:value: (___grailOverrideNoteFor___:); every
+	other attribute's keeps the bare store.
+
+	Sent when my body has run and my other bases' methods are merged in, since
+	the method can come from any of them, and the setter from an ancestor that
+	has no such method.  Two setters of an ancestor's get there already: one that
+	forwards to __setattr__, and the one of an indexed slot, which for an
+	instance of mine stores through ___pyAttrStore___:put: (the owner guard,
+	___grailCompileIndexedPair___:position:forwardGetter:forwardSetter:)."
+
+	| seen scope walker |
+	seen := IdentitySet new.
+	scope := SymbolDictionary new.
+	scope at: #'___grailSlotPairOwner___' put: self.
+	walker := self.
+	[walker ~~ nil and: [walker @env1:___grailIsPythonClass___]] whileTrue: [
+		walker ___grailOwnAccessorPairNames___ do: [:name |
+			(seen includes: name) ifFalse: [
+				| note source |
+				seen add: name.
+				note := self ___grailOverrideNoteFor___: name.
+				note isEmpty ifFalse: [
+					source := (walker compiledMethodAt: ('___pyattr_' , name , '___:') asSymbol
+						environmentId: 1) sourceString.
+					((source includesString: '___grailNoteInstanceOverride___:')
+						or: [(source includesString: '__setattr__:')
+						or: [walker ~~ self and: [source includesString: '___grailSlotPairOwner___']]]) ifFalse: [
+							[self @env1:___compileMethod: source , note
+								category: 'Grail-Inferred Slots' scope: scope]
+								on: AbstractException do: [:ex |
+									(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+									ex return: nil]]]]].
+		walker := walker superclass].
+	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailNoteSelfSendNameConsidered___: aSymbol [
 	"Record that this class has been asked about aSymbol -- whether or not a
 	dispatcher was installed for it."
@@ -1196,6 +1302,18 @@ Object class >> ___grailNoteSelfSendNameConsidered___: aSymbol [
 		reg @env0:at: self put: inner].
 	inner @env0:add: aSymbol @env0:asSymbol.
 	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailOverrideNoteFor___: aName [
+	"The statement that ends the setter of the attribute aName, when the
+	attribute hides a method of mine; '' when it hides none.  The setter's
+	argument is ___1."
+
+	(self ___grailAttributeHidesMethod___: aName) ifFalse: [^ ''].
+	^ '.
+	self @env0:___grailNoteInstanceOverride___: #''' , aName asString , ''' value: ___1'
 
 ]
 
@@ -1242,6 +1360,17 @@ Object class >> ___grailOwnDataDescriptorNames___ [
 	ov == nil ifFalse: [
 		(ov at: self otherwise: nil) ifNotNil: [:inner | inner keysAndValuesDo: note]].
 	^ names
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailOwnsProperty___: aSym setter: setterSym [
+	"Did my own class body compile a @property aSym, setterSym being ``p:''?
+	Either question alone misses some: the list of names has a private one as it
+	was written, and ``@Base.p.getter'' then ``@p.setter'' compile no ``p:''."
+
+	^ (self ___grailDeclaresProperty___: aSym)
+		or: [self ___grailWritesPropertySetter___: setterSym]
 
 ]
 
@@ -1619,6 +1748,19 @@ Object class >> ___grailWriteSelfSendOverride___: aSymbol [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailWritesPropertySetter___: setterSym [
+	"Does my own class body declare a @property whose setter is setterSym,
+	``p:''?  ClassDefAst compiles a setter for every property, read-only ones
+	included, under a category of its own, where the getter is an ordinary def.
+	One merged in from a secondary base is that base's (___grailWriterOf___:)."
+
+	^ (self @env0:includesSelector: setterSym environmentId: 1)
+		and: [#(#'Grail-Property-ReadOnly' #'Grail-Property-Setter') @env0:includesIdentical:
+			(self @env0:categoryOfSelector: setterSym environmentId: 1)]
+
+]
+
 { #category : 'Grail-Bridge' }
 Object class >> ___new___: arg [
 	"Convenience method: self perform: #__new__: env: 1 withArguments: {arg}"
@@ -1928,6 +2070,44 @@ Object >> ___grailDataDescriptorRead___: aSym stored: aValue [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailNoteInstanceOverride___: aSymbol value: aValue [
+	"aValue has just become this object's own attribute aSymbol, by whichever
+	route: ``obj.m = f'', ``self.m = f'' in a method, ``obj.__dict__['m'] = f''.
+
+	AN INSTANCE ATTRIBUTE THAT SHADOWS A METHOD has to be visible to that
+	object's own ``self.<name>(...)'' calls, and a self-send is a plain
+	Smalltalk send that consults nothing.  Replace the compiled method it
+	resolves to -- on THIS object's class, which is also what keeps
+	``super().<name>()'' correct -- so the cost lands here, once, instead of on
+	every intra-object call in the corpus.  Callables only: the shape this
+	serves is monkey-patching, and it keeps every ordinary ``self.x = 1'' out of
+	the probe.
+
+	A CLASS is a callable too -- ``parser.optionxform = str'' is how configparser
+	is told to keep the case of its keys -- but ``self.kind = SomeClass'' is
+	ordinary data, so one counts only where a method has the name.  Not on a
+	module, where a class is just another global.
+
+	NOT a special method, nor a name that a property or another data descriptor
+	of the type answers for: what the instance holds under either is not what
+	the send must run (___grailTypeAnswersFor___:)."
+
+	(aValue isKindOf: Behavior)
+		ifTrue: [
+			((self isKindOf: module)
+				or: [(self class ___grailAttributeHidesMethod___: aSymbol) not]) ifTrue: [^ self]]
+		ifFalse: [
+			(object ___grailIsPatchableCallable___: aValue) ifFalse: [^ self]].
+	(self class ___grailSelfSendNameConsidered___: aSymbol) ifTrue: [^ self].
+	[(self ___grailTypeAnswersFor___: aSymbol) ifFalse: [
+		self class ___grailInstallSelfSendDispatchers___: aSymbol]]
+			on: AbstractException do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: nil]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailSelfSendOverrideFor___: aSymbol [
 	"The override a self-send to aSymbol should run instead of this class's
 	compiled method, as { bindSelf. callable }, or nil when there is none.
@@ -1952,9 +2132,14 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 	re-enters the override.  Pinning the selector at install time removes the
 	re-entrance itself, so nothing has to be declined."
 
-	| sym v cls ov start |
+	| sym v cls ov start idx |
 	sym := aSymbol @env0:asSymbol.
-	v := self @env0:dynamicInstVarAt: sym.
+	"The attribute's slot, when its class gives it one (``self.m = f'' in a
+	method of the class), else the dynamic instVar -- where the attribute load
+	looks, in its order."
+	idx := self @env1:___pySlotIndexFor___: sym.
+	v := idx == 0 ifTrue: [nil] ifFalse: [self @env1:___pySlotAt___: idx].
+	v == nil ifTrue: [v := self @env0:dynamicInstVarAt: sym].
 	"The receiver's OWN bound method for this very def is not an override.  A
 	module caches one under each function's name (a bare ``f'' read hands it
 	out), and an instance can be given its own (``c.m = c.m'', or a patch
@@ -1993,6 +2178,38 @@ Object >> ___grailSelfSendOverrideFor___: aSymbol [
 			^ { true. v }].
 		cls := cls @env0:superclass].
 	^ nil
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailTypeAnswersFor___: aSymbol [
+	"Does CPython find aSymbol on my TYPE, whatever my own __dict__ holds under
+	that name?
+
+	A SPECIAL METHOD is looked up there by the syntax that uses it (#1481):
+	len(o), -o, o == p and o + 1 send #__len__, #__neg__, #__eq__: and
+	#__add__:, and an instance's own ``o.__eq__ = f'' must not reach them.
+
+	A DATA DESCRIPTOR of the type comes before the instance's __dict__
+	(Objects/object.c, _PyObject_GenericGetAttrWithDict).  ``self.__dict__['p']
+	= v'' in the setter of a property p is the usual way to store its value,
+	and ``self.p'' must go on running the getter."
+
+	(#( #'__eq__' #'__ne__' #'__lt__' #'__le__' #'__gt__' #'__ge__' #'__hash__'
+		#'__add__' #'__sub__' #'__mul__' #'__matmul__' #'__truediv__' #'__floordiv__'
+		#'__mod__' #'__divmod__' #'__pow__' #'__lshift__' #'__rshift__' #'__and__'
+		#'__xor__' #'__or__'
+		#'__radd__' #'__rsub__' #'__rmul__' #'__rmatmul__' #'__rtruediv__' #'__rfloordiv__'
+		#'__rmod__' #'__rdivmod__' #'__rpow__' #'__rlshift__' #'__rrshift__' #'__rand__'
+		#'__rxor__' #'__ror__'
+		#'__iadd__' #'__isub__' #'__imul__' #'__imatmul__' #'__itruediv__' #'__ifloordiv__'
+		#'__imod__' #'__ipow__' #'__ilshift__' #'__irshift__' #'__iand__' #'__ixor__' #'__ior__'
+		#'__getattr__' #'__getattribute__' #'__setattr__' #'__delattr__' #'__dir__' #'__sizeof__'
+		#'__get__' #'__set__' #'__delete__' #'__del__')
+			includesIdentical: aSymbol) ifTrue: [^ true].
+	(self @env1:___typeDunderBaseOf___: aSymbol) == nil ifFalse: [^ true].
+	^ self class ___grailDataDescriptorTakes___: aSymbol
+		in: ((Python at: #importlib) ___mroOf___: self class)
 
 ]
 

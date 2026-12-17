@@ -1258,7 +1258,10 @@ ClassDefAst >> ___codeTableKeyFor___: aDef [
 
 	(self ___isRedirectedAccessor___: aDef)
 		ifTrue: [^ self ___redirectedAccessorNameFor___: aDef].
-	^ aDef name asString
+	"The name as the class binds it, so a private def's is mangled: under the
+	written ``__p'' its handle, whose selector is ``_C__p'', never found it, and
+	``C._C__p.__code__'' raised."
+	^ aDef ___mangledName___ asString
 
 ]
 
@@ -1359,6 +1362,28 @@ ClassDefAst >> ___compileClassSide___: aSource on: classVarName emitter: e [
 		e send: #'___compileMethod:category:' env: nil
 			to: [e send: #class env: 0 to: [e var: classVarName]]
 			with: {[e string: aSource]. [e string: 'Grail-IR Text Sources']}]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___compiledDefsOfKind___: aDefClass [
+	"This body's defs of one kind -- instance, class or static -- that compile
+	as methods, in source order: not @typing.overload's stubs, and not a def a
+	later one of the name replaces before anything has read it
+	(___isReplacedUnread___:)."
+
+	| seen repeated |
+	seen := IdentitySet new.
+	repeated := IdentitySet new.
+	body body do: [:stmt |
+		(stmt isKindOf: FunctionDefAst) ifTrue: [ | nm |
+			nm := stmt name asSymbol.
+			(seen includes: nm) ifTrue: [repeated add: nm] ifFalse: [seen add: nm]]].
+	^ body body select: [:stmt |
+		(stmt isKindOf: aDefClass)
+			and: [stmt isOverloadStub not
+			and: [((repeated includes: stmt name asSymbol)
+				and: [self ___isReplacedUnread___: stmt]) not]]]
 
 ]
 
@@ -2733,6 +2758,19 @@ ClassDefAst >> ___executionRecordExpression___ [
 	either."
 
 	^ '___executedAnnotations___'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___hasOnlyConstantDefaults___: aDef [
+	"Are aDef's parameter defaults all literals, so that leaving the def out
+	skips no evaluation the program could notice?"
+
+	| args |
+	args := aDef args.
+	args isNil ifTrue: [^ true].
+	^ ((args defaults ifNil: [#()]) , (args kw_defaults ifNil: [#()]))
+		allSatisfy: [:each | each isNil or: [each isKindOf: ConstantAst]]
 
 ]
 
@@ -5067,6 +5105,60 @@ ClassDefAst >> ___isRedirectedAccessor___: aDef [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isReplacedUnread___: aDef [
+	"Does a LATER def of this class body take aDef's name before anything in the
+	body reads it?  Then no part of the program can reach aDef, and it is not
+	compiled.
+
+	CPython's class dict has one entry for a name and the last def wins.  Grail
+	spells the argument count in a method's selector, and compiles a
+	@staticmethod or @classmethod onto the metaclass, so both defs stood side
+	by side whenever they differed in either:
+
+	    class C:
+	        def m(self): ...
+	        def m(self, a): ...      # C().m(1) raised TypeError
+
+	and a @staticmethod followed by an ordinary def of the name was still the
+	one that ``C().m()'' ran.
+
+	Only what cannot be told apart from running it: aDef has no decorator but
+	@staticmethod or @classmethod, and no default that is computed; what stands
+	between is another def, an assignment, an import, a bare expression or
+	``pass''; and nothing there, and no decorator or default of the def that
+	replaces it, mentions the name -- ``@m.setter'', ``old = m'' -- or asks for
+	the body's namespace."
+
+	| stmts nm |
+	(aDef decorator_list isNil
+		or: [aDef decorator_list allSatisfy: [:deco |
+			deco == #'staticmethod' or: [deco == #'classmethod']]]) ifFalse: [^ false].
+	(self ___hasOnlyConstantDefaults___: aDef) ifFalse: [^ false].
+	stmts := body body.
+	nm := aDef name asSymbol.
+	(stmts indexOfIdentical: aDef) + 1 to: stmts size do: [:i | | st |
+		st := stmts at: i.
+		(st isKindOf: FunctionDefAst)
+			ifTrue: [
+				((st decorator_list ifNil: [#()]) anySatisfy: [:deco |
+					deco == nm or: [self ___readsBodyName___: nm in: deco]])
+						ifTrue: [^ false].
+				(self ___readsBodyName___: nm in: st args) ifTrue: [^ false].
+				(st name asSymbol == nm and: [st isOverloadStub not]) ifTrue: [^ true]]
+			ifFalse: [
+				((st isKindOf: AssignAst)
+					or: [(st isKindOf: AnnAssignAst)
+					or: [(st isKindOf: ExprAst)
+					or: [(st isKindOf: ImportAst)
+					or: [(st isKindOf: ImportFromAst)
+					or: [st isKindOf: PassAst]]]]]) ifFalse: [^ false].
+				((st ___boundTargetNames___ includes: nm)
+					or: [self ___readsBodyName___: nm in: st]) ifTrue: [^ false]]].
+	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isSlotIdentifier___: aString [
 	"Is aString a Python identifier, and so a name slotNames may turn into an
 	instVar?  The tokenizer's XID_Start / XID_Continue tests, as the runtime's
@@ -5243,6 +5335,28 @@ ClassDefAst >> ___methodAttributeAssigns___ [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___methodTableDefs___ [
+	"``key -> def'' for each def the per-method tables describe, in source order.
+	The key is what the method's function handle looks itself up by
+	(___codeTableKeyFor___:), so a property's getter, setter and deleter each
+	have an entry; keyed by name they shared one, and C.p.fget reported the
+	setter's annotations and parameters.
+
+	The LAST def of a key is the method.  An annotated ``def m'' followed by a
+	plain one has no annotations, and selecting the annotated defs first kept the
+	replaced def's.  An overload stub is not the implementation."
+
+	| last |
+	last := Dictionary new.
+	self ___allFunctionDefs___ do: [:def |
+		def isOverloadStub ifFalse: [last at: (self ___codeTableKeyFor___: def) put: def]].
+	^ (self ___allFunctionDefs___ select: [:def |
+			(last at: (self ___codeTableKeyFor___: def) otherwise: nil) == def])
+		collect: [:def | (self ___codeTableKeyFor___: def) -> def]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___moduleClassCellKey___ [
 	"The key of this MODULE-SCOPE class's ``__class__'' cell, as a String:
@@ -5405,6 +5519,28 @@ ClassDefAst >> ___propertySetterStubSourceFor___: aDef [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___readsBodyName___: aSymbol in: aValue [
+	"Does aValue, part of a class-body statement, mention the bare name aSymbol,
+	or a function that could read it out of the body's namespace?  The walk over
+	each node's instance variables is FunctionDefAst >> ___node:readsName:'s."
+
+	(aValue isNil or: [aValue isString]) ifTrue: [^ false].
+	(aValue isKindOf: NameAst) ifTrue: [ | id |
+		id := aValue id asSymbol.
+		^ id == aSymbol
+			or: [#( #'locals' #'vars' #'globals' #'dir' #'eval' #'exec' ) includesIdentical: id]].
+	(aValue isKindOf: AbstractNode) ifTrue: [
+		aValue class allInstVarNames doWithIndex: [:nameSym :i |
+			nameSym == #'parent' ifFalse: [
+				(self ___readsBodyName___: aSymbol in: (aValue instVarAt: i)) ifTrue: [^ true]]].
+		^ false].
+	(aValue isKindOf: Collection) ifTrue: [
+		^ aValue anySatisfy: [:each | self ___readsBodyName___: aSymbol in: each]].
+	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___readsModuleNameAtRunTime___ [
 	"True when ``__module__'' must be read from ``__name__'' as the class
 	statement runs rather than compiled in: a DOIT (exec, eval, the REPL, an
@@ -5510,6 +5646,26 @@ ClassDefAst >> ___scopeAnnotations___ [
 	annotations := OrderedCollection new.
 	body ___addScopeAnnotationsTo___: annotations.
 	^ annotations
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___startsAnAccessorChain___: aDef [
+	"Is aDef the getter of a property this class compiles from an inherited one:
+	``@Base.p.getter def p(self)'', with a ``@p.setter'' or ``@p.deleter'' after
+	it?  The compiled methods are then the property.  With nothing after it, the
+	getter's decorator is applied, and the class holds the property it answers."
+
+	| stmts idx |
+	(aDef ___declaresPropertyBinding___
+		and: [aDef ___propertyAccessorKind___ isNil]) ifFalse: [^ false].
+	stmts := body body.
+	idx := stmts indexOf: aDef.
+	idx = 0 ifTrue: [^ false].
+	^ (stmts copyFrom: idx + 1 to: stmts size) anySatisfy: [:each |
+		(each isKindOf: FunctionDefAst)
+			and: [each name asSymbol == aDef name asSymbol
+			and: [#(#setter #deleter) includes: each ___propertyAccessorKind___]]]
 
 ]
 
@@ -5869,9 +6025,7 @@ ClassDefAst >> classMethodDefs [
 	parseFunctionDefWithDecorators:).  ``@overload''-decorated stubs
 	skipped — see instanceMethodDefs."
 
-	^ body body select: [:stmt |
-		(stmt isKindOf: ClassFunctionDefAst)
-			and: [stmt isOverloadStub not]]
+	^ self ___compiledDefsOfKind___: ClassFunctionDefAst
 
 ]
 
@@ -6469,16 +6623,15 @@ ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName [
 	rather than to a subclass that inherits the method."
 
 	| annotated entries savedScope |
-	annotated := self ___allFunctionDefs___ select: [:def |
-		def isOverloadStub not and: [def hasAnnotations]].
+	annotated := self ___methodTableDefs___ select: [:each | each value hasAnnotations].
 	annotated isEmpty ifTrue: [^ self].
 	entries := OrderedCollection new.
 	savedScope := CallAst methodAnnotationClassScope.
 	CallAst methodAnnotationClassScope: self ___annotationScopeNames___.
-	[annotated do: [:def | | src |
+	[annotated do: [:each | | src |
 		src := PrettyWriteStream on: Unicode7 new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: def ___mangledName___ asString; nextPutAll: ''' put: '.
-		def emitAnnotateBlockOn: src.
+		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
+		each value emitAnnotateBlockOn: src.
 		src nextPut: $;.
 		entries add: src contents]]
 		ensure: [CallAst methodAnnotationClassScope: savedScope].
@@ -6567,7 +6720,9 @@ ClassDefAst >> emitMethodCodeTableOn: e className: aClassName [
 	EVERY def, including @classmethod / @staticmethod / @property: CPython gives
 	each a code object, and the reader is usually asking for co_firstlineno.
 	Overload stubs stay out -- the stub is not the implementation, matching the
-	sibling tables.
+	sibling tables.  That it names every def is also how a reader of the SIBLING
+	tables knows this class defines the method, so that a missing entry there
+	means ``has none'' (importlib class >> ___methodTable___:entryFor:from:).
 
 	Unconditional otherwise (no ``isEmpty ifTrue: [^ self]'' guard beyond the
 	no-defs case): unlike a docstring, EVERY def has a line number, so there is
@@ -6582,14 +6737,14 @@ ClassDefAst >> emitMethodCodeTableOn: e className: aClassName [
 	or a later ``C.__qualname__ = ...'' cannot change, as in CPython (#2331)."
 
 	| defs entries classQualname |
-	defs := self ___allFunctionDefs___ reject: [:def | def isOverloadStub].
+	defs := self ___methodTableDefs___.
 	defs isEmpty ifTrue: [^ self].
 	classQualname := CallAst ___qualnameFor___: self name: aClassName.
 	entries := OrderedCollection new.
-	defs do: [:def | | src |
+	defs do: [:each | | src |
 		src := WriteStream on: String new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: (self ___codeTableKeyFor___: def); nextPutAll: ''' put: '.
-		def emitPyCodeExprOn: src qualname: classQualname , '.' , def name asString.
+		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
+		each value emitPyCodeExprOn: src qualname: classQualname , '.' , each value name asString.
 		src nextPut: $;.
 		entries add: src contents].
 	self ___emitTable___: '___methodCodeTable___' entries: entries category: 'Grail-Tracebacks' emitter: e
@@ -6615,12 +6770,14 @@ ClassDefAst >> emitMethodDefaultKeysTableOn: e className: aClassName [
 	same ___classDefaultKeyFor___:className: spelling."
 
 	| defs entries |
-	defs := self ___allFunctionDefs___ select: [:def | self ___storesDefaultsFor___: def].
+	defs := self ___methodTableDefs___ select: [:each |
+		self ___storesDefaultsFor___: each value].
 	defs isEmpty ifTrue: [^ self].
 	entries := OrderedCollection new.
-	defs do: [:def | | src |
+	defs do: [:each | | src def |
+		def := each value.
 		src := WriteStream on: String new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: def ___mangledName___ asString;
+		src nextPutAll: ' @env0:at: '''; nextPutAll: each key;
 			nextPutAll: ''' put: #( #('.
 		def ___defaultedPositionalParams___ do: [:pair |
 			src nextPutAll: ' #'''; nextPutAll: (def ___classDefaultKeyFor___: (pair at: 1)
@@ -6694,24 +6851,22 @@ ClassDefAst >> emitMethodDocTableOn: e className: aClassName [
 	one: whether a base documents the same name is not known until the bases
 	are."
 
-	| last entries |
-	"The LAST def of a name is the method, so its docstring -- or its lack of
-	one -- is the one: a documented def followed by an undocumented def of
-	the same name has __doc__ None, and the first def's entry used to
-	survive.  Except a property's setter or deleter, which keeps the
-	property's docstring (FunctionDefAst >> ___keepsThePropertyDocstring___)."
-	last := Dictionary new.
-	(self ___allFunctionDefs___ reject: [:def |
-		def isOverloadStub or: [def ___keepsThePropertyDocstring___]])
-			do: [:def | last at: def ___mangledName___ asString put: def].
-	last isEmpty ifTrue: [^ self].
+	| defs entries |
+	"``@Base.p.setter def p'' over a property this body does not declare: where
+	the def has no key of its own, CPython's property.setter carries the
+	property's docstring over, so it records nothing
+	(FunctionDefAst >> ___keepsThePropertyDocstring___)."
+	defs := self ___methodTableDefs___ reject: [:each |
+		each value ___keepsThePropertyDocstring___
+			and: [(self ___isRedirectedAccessor___: each value) not]].
+	defs isEmpty ifTrue: [^ self].
 	entries := OrderedCollection new.
-	last values do: [:def | | src |
+	defs do: [:each | | src |
 		src := WriteStream on: String new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: def ___mangledName___ asString; nextPutAll: ''' put: '.
-		def ___docString___ isNil
+		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
+		each value ___docString___ isNil
 			ifTrue: [src nextPutAll: 'nil']
-			ifFalse: [def emitStringLiteral: def ___docString___ on: src].
+			ifFalse: [each value emitStringLiteral: each value ___docString___ on: src].
 		src nextPut: $;.
 		entries add: src contents].
 	self ___emitTable___: '___methodDocTable___' entries: entries category: 'Grail-Docstrings' emitter: e
@@ -6735,17 +6890,16 @@ ClassDefAst >> emitMethodReceiverTableOn: e className: aClassName [
 	read stays exactly as it is."
 
 	| withReceiver entries |
-	withReceiver := self ___allFunctionDefs___ select: [:def |
-		def isOverloadStub not
-			and: [def hasSignatureSpec
-			and: [(def isKindOf: StaticFunctionDefAst) not
-			and: [def ___receiverParamName___ notNil]]]].
+	withReceiver := self ___methodTableDefs___ select: [:each |
+		each value hasSignatureSpec
+			and: [(each value isKindOf: StaticFunctionDefAst) not
+			and: [each value ___receiverParamName___ notNil]]].
 	withReceiver isEmpty ifTrue: [^ self].
 	entries := OrderedCollection new.
-	withReceiver do: [:def | | src |
+	withReceiver do: [:each | | src |
 		src := WriteStream on: String new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: def ___mangledName___ asString;
-			nextPutAll: ''' put: '''; nextPutAll: def ___receiverParamName___;
+		src nextPutAll: ' @env0:at: '''; nextPutAll: each key;
+			nextPutAll: ''' put: '''; nextPutAll: each value ___receiverParamName___;
 			nextPutAll: ''''; nextPut: $;.
 		entries add: src contents].
 	self ___emitTable___: '___methodReceiverTable___' entries: entries category: 'Grail-Signatures' emitter: e
@@ -6768,13 +6922,12 @@ ClassDefAst >> emitMethodSignatureTableOn: e className: aClassName [
 	pay for the extra class-side method."
 
 	| withParams entries |
-	withParams := self ___allFunctionDefs___ select: [:def |
-		def isOverloadStub not and: [def hasSignatureSpec]].
+	withParams := self ___methodTableDefs___ select: [:each | each value hasSignatureSpec].
 	withParams isEmpty ifTrue: [^ self].
 	entries := OrderedCollection new.
-	withParams do: [:def | | src |
+	withParams do: [:each | | src |
 		src := WriteStream on: String new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: def ___mangledName___ asString; nextPutAll: ''' put: '.
+		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
 		"Skip ``self''/``cls'' for an instance method or classmethod: what this
 		table feeds is a BOUND access (``instance.method'', or a classmethod
 		reached through its class), where the receiver is already supplied and
@@ -6785,8 +6938,8 @@ ClassDefAst >> emitMethodSignatureTableOn: e className: aClassName [
 		serves both accesses.  Nothing in the corpus reads that form; a method
 		wrapped by a descriptor (singledispatchmethod) reports through
 		``__wrapped__'' and the raw def's own spec, which keeps ``self''."
-		def emitSignatureSpecOn: src
-			skipReceiver: (def isKindOf: StaticFunctionDefAst) not.
+		each value emitSignatureSpecOn: src
+			skipReceiver: (each value isKindOf: StaticFunctionDefAst) not.
 		src nextPut: $;.
 		entries add: src contents].
 	self ___emitTable___: '___methodSignatureTable___' entries: entries category: 'Grail-Signatures' emitter: e
@@ -6807,15 +6960,14 @@ ClassDefAst >> emitMethodTypeParamsTableOn: e className: aClassName [
 	No-op when no method is generic."
 
 	| generic entries |
-	generic := self ___allFunctionDefs___ select: [:def |
-		def isOverloadStub not
-			and: [def type_params notNil and: [def type_params notEmpty]]].
+	generic := self ___methodTableDefs___ select: [:each |
+		each value type_params notNil and: [each value type_params notEmpty]].
 	generic isEmpty ifTrue: [^ self].
 	entries := OrderedCollection new.
-	generic do: [:def | | src |
+	generic do: [:each | | src |
 		src := WriteStream on: String new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: def ___mangledName___ asString; nextPutAll: ''' put: #('.
-		def type_params do: [:n | src nextPut: $'; nextPutAll: n asString; nextPutAll: ''' '].
+		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: #('.
+		each value type_params do: [:n | src nextPut: $'; nextPutAll: n asString; nextPutAll: ''' '].
 		src nextPutAll: ');'.
 		entries add: src contents].
 	self ___emitTable___: '___methodTypeParamsTable___' entries: entries category: 'Grail-Python Metadata' emitter: e
@@ -6899,11 +7051,10 @@ ClassDefAst >> emitReceiverlessMethodTableOn: e className: aClassName [
 	its errors can only be a refusal to fix, never a wrong answer."
 
 	| callable src |
-	callable := self ___allFunctionDefs___ select: [:def |
-		def isOverloadStub not
-			and: [(def isKindOf: StaticFunctionDefAst) not
+	callable := (self ___methodTableDefs___ collect: [:each | each value]) select: [:def |
+		(def isKindOf: StaticFunctionDefAst) not
 			and: [def ___receiverParamName___ == nil
-			and: [(def ___namesEnclosingReceiver___: CallAst selfParameterName) not]]]].
+			and: [(def ___namesEnclosingReceiver___: CallAst selfParameterName) not]]].
 	callable isEmpty ifTrue: [^ self].
 	src := WriteStream on: String new.
 	src nextPutAll: '___receiverlessMethods___'; lf.
@@ -6945,7 +7096,8 @@ ClassDefAst >> emitStaticMethodTableOn: e className: aClassName [
 	it pay for the extra class-side method."
 
 	| statics src |
-	statics := self staticMethodDefs.
+	statics := (self ___methodTableDefs___ collect: [:each | each value])
+		select: [:def | self staticMethodDefs includesIdentical: def].
 	statics isEmpty ifTrue: [^ self].
 	src := WriteStream on: String new.
 	src nextPutAll: '___staticMethodNames___'; lf.
@@ -7059,11 +7211,10 @@ ClassDefAst >> instanceMethodDefs [
 	Skip ``@typing.overload''-decorated stubs — those are type-checker
 	annotations only and should not be compiled into the class method
 	dict (they would otherwise overwrite the real implementation's
-	fixed-arity entries; see FunctionDefAst >> isOverloadStub)."
+	fixed-arity entries; see FunctionDefAst >> isOverloadStub) -- and a def a
+	later one replaces (___isReplacedUnread___:)."
 
-	^ body body select: [:stmt |
-		(stmt isKindOf: InstanceFunctionDefAst)
-			and: [stmt isOverloadStub not]]
+	^ self ___compiledDefsOfKind___: InstanceFunctionDefAst
 
 ]
 
@@ -9102,7 +9253,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	missing this early."
 	[:propNames |
 	self instanceMethodDefs do: [:def |
-		(def ___isPropertyDef___ and: [(propNames includes: def name asSymbol) not])
+		((def ___isPropertyDef___ or: [self ___startsAnAccessorChain___: def])
+			and: [(propNames includes: def name asSymbol) not])
 			ifTrue: [propNames add: def name asSymbol]].
 	propNames isEmpty ifFalse: [
 		| src |
@@ -9130,7 +9282,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	runs."
 	[:builtinNames |
 	self instanceMethodDefs do: [:def |
-		(def ___isBuiltinPropertyDef___ and: [(builtinNames includes: def name asSymbol) not])
+		((def ___isBuiltinPropertyDef___ or: [self ___startsAnAccessorChain___: def])
+			and: [(builtinNames includes: def name asSymbol) not])
 			ifTrue: [builtinNames add: def name asSymbol]].
 	builtinNames isEmpty ifFalse: [
 		| src |
@@ -10952,9 +11105,7 @@ ClassDefAst >> staticMethodDefs [
 	to a class-side Smalltalk method with the same arity.
 	``@overload''-decorated stubs skipped — see instanceMethodDefs."
 
-	^ body body select: [:stmt |
-		(stmt isKindOf: StaticFunctionDefAst)
-			and: [stmt isOverloadStub not]]
+	^ self ___compiledDefsOfKind___: StaticFunctionDefAst
 
 ]
 

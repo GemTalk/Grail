@@ -521,9 +521,7 @@ BoundMethod >> ___compiledAnnotations___ [
 	receiver == nil ifTrue: [^ KeyValueDictionary @env0:new].
 	(receiver isKindOf: module)
 		ifTrue: [^ receiver @env0:___functionAnnotationsFor___: selector @env0:asString].
-	cls := (receiver isKindOf: Class)
-		ifTrue: [receiver]
-		ifFalse: [receiver @env0:class].
+	cls := self ___metadataClass___.
 	^ self ___methodAnnotationsForClass___: cls name: selector @env0:asString
 
 ]
@@ -674,21 +672,19 @@ BoundMethod >> ___isPythonBoundMethod___ [
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___isStaticMethodOnClass___: aClass name: aName [
-	"Whether aName was defined @staticmethod on aClass or an ancestor.
+	"Whether the method aName means on aClass was defined @staticmethod: the
+	class that defines it lists it in the ___staticMethodNames___ table
+	ClassDefAst compiles.  Only that class is asked.  Any ancestor's listing used
+	to do, so an instance method overriding a static one was called static, and
+	its argument counts left ``self'' out.
 
-	Reads the ___staticMethodNames___ table ClassDefAst compiles, walking the
-	same lookup chain as the doc and signature reads beside it, and with the
-	same env-1 probe -- the table is compiled in environment 1, so an env-0
-	``canUnderstand:'' would never see it.
+	aName is the name as the class binds it, so a private one is mangled."
 
-	False when no class in the chain has the table at all, which is the common
-	case: it is compiled only for a class body that HAS a @staticmethod."
-
-	aClass == nil ifTrue: [^ false].
-	(self ___methodLookupChainFor___: aClass) @env0:do: [:c |
-		((c @env0:class @env0:whichClassIncludesSelector: #'___staticMethodNames___' environmentId: 1) ~~ nil) ifTrue: [
-			(c ___staticMethodNames___ @env0:includes: aName @env0:asSymbol) ifTrue: [^ true]]].
-	^ false
+	| definer names |
+	definer := importlib @env0:___methodDefiner___: aName from: aClass.
+	definer == nil ifTrue: [^ false].
+	names := importlib @env0:___ownMethodTable___: #'___staticMethodNames___' of: definer.
+	^ names ~~ nil and: [names @env0:includes: aName @env0:asSymbol]
 
 ]
 
@@ -751,86 +747,96 @@ BoundMethod >> ___lacksAnnotations___ [
 ]
 
 { #category : 'Grail-Attribute Access' }
-BoundMethod >> ___methodAnnotationsForClass___: aClass name: aName [
-	"Walk aClass and its ancestors (see ___methodLookupChainFor___:) for the
-	first entry named aName in a
-	``___methodAnnotationsTable___'' (compiled class-side by ClassDefAst
-	for classes that declare annotated methods).  The entry is a PEP 649
-	annotate FUNCTION, so call it with Format.VALUE to get the dict.
-	Empty dict when none is found.  The table is compiled in ENVIRONMENT 1
-	(like every Grail method), so probe for it with
-	``whichClassIncludesSelector:environmentId: 1'' on the metaclass and
-	invoke it with an env-1 send — an env-0 ``canUnderstand:'' would never
-	see it."
+BoundMethod >> ___metadataClass___ [
+	"The class a search for this handle's per-method tables starts at, or nil for
+	a handle bound to nothing.  A module function's are on its module's class.  A
+	class-body sibling reference has no receiver yet, and carries its class.
 
-	| tbl v |
-	aClass == nil ifTrue: [^ KeyValueDictionary @env0:new].
-	"Sent to the class that COMPILED the table, never to one inheriting it:
-	 its annotate blocks read that class's namespace through ``self''
-	 (ClassDefAst >> emitMethodAnnotationsTableOn:className:), and the chain
-	 reaches the compiling class anyway."
-	(self ___methodLookupChainFor___: aClass) @env0:do: [:c |
-		(c @env0:class @env0:includesSelector: #'___methodAnnotationsTable___' environmentId: 1) ifTrue: [
-			tbl := c ___methodAnnotationsTable___.
-			v := tbl @env0:at: aName otherwise: nil.
-			v == nil ifFalse: [^ v @env0:value: { 1 } value: nil]]].
-	^ KeyValueDictionary @env0:new
+	A ``del C.m'' removes the method and leaves C's tables, so C().m, which runs
+	the inherited method, was described as the one deleted.  After one, the
+	search starts where the method now is.  A handle taken before the ``del''
+	still runs the deleted method and is still described by it.  Asked only for a
+	name something in this session has replaced or deleted."
+
+	| cls family since definer builtin |
+	receiver == nil ifTrue: [^ definingClass].
+	(receiver @env0:isKindOf: module) ifTrue: [^ receiver @env0:class].
+	cls := (receiver @env0:isKindOf: Class)
+		ifTrue: [receiver]
+		ifFalse: [receiver @env0:class].
+	"No stamp: taken when this session had replaced and deleted nothing, which is
+	nearly every handle."
+	pinGeneration == nil ifTrue: [^ cls].
+	family := importlib @env0:___pythonNameFamilyOf___: selector.
+	since := nil.
+	family @env0:do: [:each |
+		(BoundMethod ___grailPinnedAt___: each) ifNotNil: [:at |
+			(since == nil or: [at @env0:> since]) ifTrue: [since := at]]].
+	"A stamp above the current generation is another session's, and older."
+	(since == nil or: [pinGeneration @env0:< since
+			or: [pinGeneration @env0:> BoundMethod ___grailPinGeneration___]])
+		ifTrue: [^ cls].
+	receiver == cls
+		ifTrue: [
+			definer := UnboundMethod definerOf: cls @env0:class family: family selector: selector.
+			definer := definer @env0:isMeta ifTrue: [definer @env0:thisClass] ifFalse: [cls]]
+		ifFalse: [definer := UnboundMethod definerOf: cls family: family selector: selector].
+	"A built-in type's method is compiled on a class Python has no name for --
+	dict's ``pop'' on KeyValueDictionary -- and its docstring is filed under the
+	type: start at the nearest class that no class statement made."
+	builtin := [:each | (each @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
+		environmentId: 1) @env0:isNil].
+	(builtin @env0:value: definer) ifFalse: [^ definer].
+	^ (importlib @env0:___methodLookupChainFor___: cls)
+		@env0:detect: builtin ifNone: [definer]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___methodAnnotationsForClass___: aClass name: aName [
+	"The annotations of the method aName means on aClass: what its entry in
+	``___methodAnnotationsTable___'', a PEP 649 annotate FUNCTION, answers for
+	Format.VALUE.  An empty dict when it has none."
+
+	| annotate |
+	annotate := self ___rawAnnotateForClass___: aClass name: aName.
+	annotate == nil ifTrue: [^ KeyValueDictionary @env0:new].
+	^ annotate @env0:value: { 1 } value: nil
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___methodCodeForClass___: aClass name: aName [
-	"First ___methodCodeTable___ entry named aName along the lookup chain, or
-	nil.  Mirrors ___methodDocForClass___:name:, including the env-1 probe --
-	the table is compiled in environment 1, so an env-0 ``canUnderstand:'' would
-	never see it."
+	"The PyCode of the method aName means on aClass, from
+	___methodCodeTable___, or nil."
 
-	| tbl v |
-	aClass == nil ifTrue: [^ nil].
-	(self ___methodLookupChainFor___: aClass) @env0:do: [:c |
-		((c @env0:class @env0:whichClassIncludesSelector: #'___methodCodeTable___' environmentId: 1) ~~ nil) ifTrue: [
-			tbl := c ___grailMethodCodeTable___.
-			v := tbl @env0:at: aName otherwise: nil.
-			v == nil ifFalse: [^ v]]].
-	^ nil
+	^ self ___methodTableEntryForClass___: aClass table: #'___methodCodeTable___' name: aName
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___methodDefaultKeysForClass___: aClass name: aName [
-	"First ___methodDefaultKeysTable___ entry named aName along the lookup chain,
-	or nil -- the walk ___methodSignatureForClass___:name: makes."
+	"``{ class. keys }'' for the method aName means on aClass: the class whose
+	body defines it, which is where its default values are stored, and its
+	___methodDefaultKeysTable___ entry.  nil when it has no defaults."
 
-	| tbl v |
-	aClass == nil ifTrue: [^ nil].
-	(self ___methodLookupChainFor___: aClass) @env0:do: [:c |
-		((c @env0:class @env0:whichClassIncludesSelector: #'___methodDefaultKeysTable___' environmentId: 1) ~~ nil) ifTrue: [
-			tbl := c ___methodDefaultKeysTable___.
-			v := tbl @env0:at: aName otherwise: nil.
-			v == nil ifFalse: [^ v]]].
-	^ nil
+	^ importlib @env0:___methodTable___: #'___methodDefaultKeysTable___'
+		entryFor: aName from: aClass
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___methodDocForClass___: aClass name: aName [
-	"First ___methodDocTable___ entry named aName along the lookup chain
-	(see ___methodLookupChainFor___:), or nil.  Mirrors ___methodSignatureForClass___:name:, including the env-1
-	probe -- the table is compiled in environment 1, so an env-0
-	``canUnderstand:'' would never see it.
+	"The docstring of the method aName means on aClass, from
+	___methodDocTable___, or nil.  ClassDefAst records an undocumented def as
+	nil, so an override without a docstring answers None rather than its base's
+	(#1650)."
 
-	The walk stops at the first table that HAS the name, even when the entry
-	is nil: ClassDefAst records an undocumented def as nil, so an override
-	without a docstring answers None rather than its base's docstring (#1650).
-	A table without the name -- a hand-written one such as Flag's -- still
-	passes the read on to the next class."
-
-	| tbl |
+	| found |
 	aClass == nil ifTrue: [^ nil].
-	(self ___methodLookupChainFor___: aClass) @env0:do: [:c |
-		((c @env0:class @env0:whichClassIncludesSelector: #'___methodDocTable___' environmentId: 1) ~~ nil) ifTrue: [
-			tbl := c ___methodDocTable___.
-			(tbl @env0:includesKey: aName) ifTrue: [^ tbl @env0:at: aName]]].
+	found := importlib @env0:___methodTable___: #'___methodDocTable___'
+		entryFor: aName from: aClass.
+	found == nil ifFalse: [^ found @env0:at: 2].
 	"No class statement documents it: a builtin type's method -- ``'a'.split'' --
 	has CPython's docstring in a generated table instead."
 	^ aClass ___builtinMethodDocstringFor: aName
@@ -839,77 +845,29 @@ BoundMethod >> ___methodDocForClass___: aClass name: aName [
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___methodLookupChainFor___: aClass [
-	"The classes to search, nearest first, for one of the per-class
-	___method*Table___ dictionaries.
+	"The classes a search for a method's metadata visits, nearest first: see
+	importlib >> ___methodLookupChainFor___:, which this delegates to."
 
-	The raw Smalltalk superclass chain is NOT enough.  A Python class with
-	several bases is one Smalltalk class whose superclass is only its PRIMARY
-	base; the rest live in the C3 MRO, so a method inherited from a MIXIN was
-	invisible to a superclass walk.  test.test_gettext hits this squarely --
-	``class GNUTranslationsPluralFormsTestCase(PluralFormsTests,
-	GettextBaseTest)'' inherits the helper that reads
-	``self._test_plural_forms.__code__'', and 13 tests reported
-	``'method' object has no attribute '__code__''' for a method that plainly
-	exists.
-
-	Chain first, MRO only if that misses: the chain is a cheap pointer walk and
-	is the whole answer under single inheritance, so the C3 computation is paid
-	only where the old code was about to answer nil anyway.  Answers a
-	collection; never nil.
-
-	The walk itself now lives on importlib, which owns the MI registry ___mroOf___
-	reads, because BaseException's live-frame filename derivation needs the same
-	chain -- and had the same bug for the same reason.  Kept here as a delegating
-	method so the three ___method*ForClass___:name: senders below read unchanged."
-
-	| chain c il |
-	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
-	il == nil ifFalse: [
-		chain := [il @env0:___methodLookupChainFor___: aClass]
-			@env0:on: Error do: [:ex | nil].
-		chain == nil ifFalse: [^ chain]].
-	"No importlib (or it refused): the superclass chain, which is the whole
-	 answer under single inheritance."
-	chain := OrderedCollection @env0:new.
-	c := aClass.
-	[c == nil] whileFalse: [
-		chain @env0:add: c.
-		c := c @env0:superclass].
-	^ chain
+	^ importlib @env0:___methodLookupChainFor___: aClass
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___methodSignatureForClass___: aClass name: aName [
-	"First ___methodSignatureTable___ entry named aName along the lookup
-	chain (see ___methodLookupChainFor___:), or nil.  Mirrors ___methodAnnotationsForClass___:name:, including the env-1
-	probe -- the table is compiled in environment 1, so an env-0
-	``canUnderstand:'' would never see it."
+	"The parameter spec of the method aName means on aClass, from
+	___methodSignatureTable___, or nil."
 
-	| tbl v |
-	aClass == nil ifTrue: [^ nil].
-	(self ___methodLookupChainFor___: aClass) @env0:do: [:c |
-		((c @env0:class @env0:whichClassIncludesSelector: #'___methodSignatureTable___' environmentId: 1) ~~ nil) ifTrue: [
-			tbl := c ___methodSignatureTable___.
-			v := tbl @env0:at: aName otherwise: nil.
-			v == nil ifFalse: [^ v]]].
-	^ nil
+	^ self ___methodTableEntryForClass___: aClass table: #'___methodSignatureTable___' name: aName
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___methodTableEntryForClass___: aClass table: aTableSelector name: aName [
-	"First entry named aName in the class-side table aTableSelector along the
-	lookup chain, or nil -- ___methodCodeForClass___:name: for any table."
+	"What the class-side table aTableSelector records for the method aName means
+	on aClass, or nil (importlib >> ___methodTable___:entryFor:from:)."
 
-	| tbl v |
-	aClass == nil ifTrue: [^ nil].
-	(self ___methodLookupChainFor___: aClass) @env0:do: [:c |
-		((c @env0:class @env0:whichClassIncludesSelector: aTableSelector environmentId: 1) ~~ nil) ifTrue: [
-			tbl := c @env0:perform: aTableSelector env: 1.
-			v := tbl @env0:at: aName otherwise: nil.
-			v == nil ifFalse: [^ v]]].
-	^ nil
+	^ (importlib @env0:___methodTable___: aTableSelector entryFor: aName from: aClass)
+		ifNotNil: [:found | found @env0:at: 2]
 
 ]
 
@@ -1065,7 +1023,7 @@ BoundMethod >> ___pyTypeNameForError___ [
 			ifTrue: ['builtin_function_or_method']
 			ifFalse: ['function']].
 	(receiver @env0:isKindOf: Class) ifTrue: [
-		(self ___isStaticMethodOnClass___: receiver name: (self __name__))
+		(self ___isStaticMethodOnClass___: receiver name: selector)
 			ifTrue: [^ 'function'].
 		"By the METHOD, not the class: a Python class reaches the kernel's own
 		``Object class >> __init_subclass__'' when it defines none, and CPython
@@ -1082,20 +1040,11 @@ BoundMethod >> ___pyTypeNameForError___ [
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___rawAnnotateForClass___: aClass name: aName [
-	"Superclass walk for the annotate FUNCTION itself, where
-	___methodAnnotationsForClass___:name: walks for the dict it computes.  Same
-	env-1 probe, for the same reason: the table is compiled in environment 1, so
-	an env-0 canUnderstand: would never see it."
+	"The annotate FUNCTION of the method aName means on aClass, where
+	___methodAnnotationsForClass___:name: answers the dict it computes, or nil."
 
-	| tbl v |
-	aClass == nil ifTrue: [^ nil].
-	"The class that compiled the table, as ___methodAnnotationsForClass___:name:
-	 asks it; the superclass recursion reaches that class."
-	(aClass @env0:class @env0:includesSelector: #'___methodAnnotationsTable___' environmentId: 1) ifTrue: [
-		tbl := aClass ___methodAnnotationsTable___.
-		v := tbl @env0:at: aName otherwise: nil.
-		v == nil ifFalse: [^ v]].
-	^ self ___rawAnnotateForClass___: (aClass @env0:superclass) name: aName
+	^ self ___methodTableEntryForClass___: aClass
+		table: #'___methodAnnotationsTable___' name: aName
 
 ]
 
@@ -1107,12 +1056,10 @@ BoundMethod >> ___rawDefaults___ [
 	receiver == nil ifTrue: [^ nil].
 	(receiver isKindOf: module) ifTrue: [
 		^ receiver @env0:___functionDefaultsFor___: selector @env0:asString].
-	cls := (receiver isKindOf: Class)
-		ifTrue: [receiver]
-		ifFalse: [receiver @env0:class].
+	cls := self ___metadataClass___.
 	entry := self ___methodDefaultKeysForClass___: cls name: selector @env0:asString.
 	entry == nil ifTrue: [^ nil].
-	^ ExecBlock @env0:___pyDefaultsFromKeys___: entry on: cls
+	^ ExecBlock @env0:___pyDefaultsFromKeys___: (entry @env0:at: 2) on: (entry @env0:at: 1)
 
 ]
 
@@ -1307,9 +1254,7 @@ BoundMethod >> __annotate__ [
 	(receiver isKindOf: module) ifTrue: [
 		fn := receiver @env0:___functionAnnotateFor___: selector @env0:asString.
 		^ fn == nil ifTrue: [None] ifFalse: [fn]].
-	cls := (receiver isKindOf: Class)
-		ifTrue: [receiver]
-		ifFalse: [receiver @env0:class].
+	cls := self ___metadataClass___.
 	^ self ___internedAnnotateForClass___: cls name: selector @env0:asString
 
 ]
@@ -1420,14 +1365,7 @@ BoundMethod >> __closure__ [
 	``is this a function'' probe."
 
 	| cls |
-	cls := (receiver == nil and: [definingClass @env0:notNil])
-		ifTrue: [definingClass]
-		ifFalse: [
-			receiver == nil
-				ifTrue: [nil]
-				ifFalse: [(receiver isKindOf: Class)
-					ifTrue: [receiver]
-					ifFalse: [receiver @env0:class]]].
+	cls := self ___metadataClass___.
 	cls == nil ifTrue: [^ ExecBlock @env0:___pyNone___].
 	^ (UnboundMethod @env1:definingClass: cls selector: selector) @env1:__closure__
 
@@ -1453,14 +1391,7 @@ BoundMethod >> __code__ [
 	a value would make every BoundMethod look like one."
 
 	| cls code |
-	cls := (receiver == nil and: [definingClass @env0:notNil])
-		ifTrue: [definingClass]
-		ifFalse: [
-			receiver == nil
-				ifTrue: [nil]
-				ifFalse: [(receiver isKindOf: Class)
-					ifTrue: [receiver]
-					ifFalse: [receiver @env0:class]]].
+	cls := self ___metadataClass___.
 	code := cls == nil
 		ifTrue: [nil]
 		ifFalse: [self ___methodCodeForClass___: cls name: selector @env0:asString].
@@ -1598,14 +1529,7 @@ BoundMethod >> __doc__ [
 		^ self __func__ ___pyAttrLoad___: #'__doc__'].
 	"A C extension's function: its ml_doc, without the signature line."
 	(self ___shimFunctionAttr___: '__doc__') @env0:ifNotNil: [:assoc | ^ assoc @env0:value].
-	cls := (receiver == nil and: [definingClass @env0:notNil])
-		ifTrue: [definingClass]
-		ifFalse: [
-			receiver == nil
-				ifTrue: [nil]
-				ifFalse: [(receiver isKindOf: Class)
-					ifTrue: [receiver]
-					ifFalse: [receiver @env0:class]]].
+	cls := self ___metadataClass___.
 	cls == nil ifTrue: [^ ExecBlock @env0:___pyNone___].
 	doc := self ___methodDocForClass___: cls name: selector @env0:asString.
 	^ doc ifNil: [ExecBlock @env0:___pyNone___]
@@ -1686,8 +1610,10 @@ BoundMethod >> __func__ [
 				family: (importlib @env0:___pythonNameFamilyOf___: selector)
 				selector: selector)
 			selector: selector].
+	"From the class that still has the method, if a ``del'' removed the
+	receiver's own."
 	self ___isPythonBoundMethod___ ifTrue: [
-		^ UnboundMethod definingClass: receiver @env0:class selector: selector].
+		^ UnboundMethod definingClass: self ___metadataClass___ selector: selector].
 	^ self
 
 ]
@@ -1748,7 +1674,7 @@ BoundMethod >> __get__: obj _: objtype [
 		obj == receiver ifTrue: [^ self].
 		^ MethodBinding instance: obj callable: self].
 	(receiver @env0:isKindOf: Behavior) ifFalse: [^ self].
-	(self ___isStaticMethodOnClass___: receiver name: self __name__) ifTrue: [
+	(self ___isStaticMethodOnClass___: receiver name: selector) ifTrue: [
 		^ MethodBinding instance: obj callable: self].
 	"An implicit classmethod (a class-defined __init_subclass__) is compiled
 	 instance-side on its class, so the definer test below would take it for
@@ -2053,7 +1979,7 @@ BoundMethod >> __repr__ [
 	runtime, so the compiler''''s record is what tells them apart: a
 	@staticmethod is bound to nothing and takes the FUNCTION form."
 	(receiver @env0:isKindOf: Class) ifTrue: [
-		(self ___isStaticMethodOnClass___: receiver name: (self __name__))
+		(self ___isStaticMethodOnClass___: receiver name: selector)
 			ifTrue: [
 				^ ('<function ' @env0:, q @env0:, ' at 0x' @env0:, addr @env0:, '>')
 					@env0:asUnicodeString]].
@@ -2173,9 +2099,7 @@ BoundMethod >> __signature_spec__ [
 			ifNil: [self ___methodSignatureForClass___: receiver @env0:class
 				name: selector @env0:asString])
 			ifNil: [ExecBlock @env0:___pyNone___]].
-	cls := (receiver isKindOf: Class)
-		ifTrue: [receiver]
-		ifFalse: [receiver @env0:class].
+	cls := self ___metadataClass___.
 	spec := self ___methodSignatureForClass___: cls name: selector @env0:asString.
 	"Already BOUND-shaped: ClassDefAst omits ``self''/``cls'' when it builds the
 	table, because that is what a bound access reports and a @staticmethod has no
@@ -2211,20 +2135,12 @@ BoundMethod >> __type_params__ [
 	Used to be absent altogether, an AttributeError on a module-level def: the
 	XFAIL tests/python/type_params.py pinned."
 
-	| cls tbl |
-	cls := (receiver == nil and: [definingClass @env0:notNil])
-		ifTrue: [definingClass]
-		ifFalse: [
-			receiver == nil
-				ifTrue: [nil]
-				ifFalse: [(receiver isKindOf: Class)
-					ifTrue: [receiver]
-					ifFalse: [receiver @env0:class]]].
-	tbl := cls == nil ifTrue: [nil] ifFalse: [
-		self ___methodTableEntryForClass___: cls
-			table: #'___methodTypeParamsTable___'
-			name: selector @env0:asString].
-	^ ExecBlock @env0:___pyTypeParamsForClass___: cls name: selector table: tbl
+	| found |
+	found := importlib @env0:___methodTable___: #'___methodTypeParamsTable___'
+		entryFor: selector from: self ___metadataClass___.
+	found == nil ifTrue: [found := { nil. nil }].
+	^ ExecBlock @env0:___pyTypeParamsForClass___: (found @env0:at: 1)
+		name: selector table: (found @env0:at: 2)
 
 ]
 

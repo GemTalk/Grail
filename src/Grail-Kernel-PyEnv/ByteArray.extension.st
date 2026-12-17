@@ -446,7 +446,13 @@ ByteArray class >> __new__: source [
 		or: [(source @env0:class @env0:whichClassIncludesSelector: #'__bytes__' environmentId: 1)
 			@env0:~~ ByteArray]]) ifTrue: [
 		| converted |
-		converted := source @env1:__bytes__.
+		"The attribute that was found, for an object whose class has no
+		compiled __bytes__ to send: numpy.bytes_'s is bytes' own, read through
+		C, and the send was a doesNotUnderstand: no Python except sees."
+		converted := (hook @env0:~~ true
+				and: [(sourceClass @env0:whichClassIncludesSelector: #'__bytes__' environmentId: 1) == nil])
+			ifTrue: [hook @env1:___pyCallValue___: #() kw: nil]
+			ifFalse: [source @env1:__bytes__].
 		(converted isKindOf: bytes) ifFalse: [
 			TypeError ___signal___: ('__bytes__ returned non-bytes (type '
 				@env0:, (bytes ___pyTypeNameOf___: converted) @env0:, ')')].
