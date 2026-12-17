@@ -176,10 +176,8 @@ proposed (`CPythonShim>>___prefixedWrapperFor:`).
   String and Symbol hashes differ for the same text.
 * **`True` and `False` are static, in the same int layout** (`cpython.h`).
 
-What it did not change: other Grail values (lists, dicts, floats and the rest)
-still cross as before. A dict read inline (`PyDict_GET_SIZE`) still reads the
-OOP. The workaround is calling a vectorcall type through vectorcall, so
-keywords travel as a tuple of names.
+What it did not change: other Grail values (lists, sets and the rest) still
+cross as before. Dicts have since changed, below.
 
 Tested by `CPythonShimTestCase`'s `Grail-Tests - Cython` category, against
 `_grail_demo.cython()`, which does each inline read Cython compiles to.
@@ -196,3 +194,29 @@ points at that copy, rewritten at each crossing -- the semantics C saw
 before, now at the offsets a wheel reads.  A bytearray also stopped crossing
 typed `bytes`, which had let a wheel's `PyBytes_Check` pass and its
 `PyBytes_GET_SIZE` read the OOP.
+
+### A dict's size (2026-12-17)
+
+A dict is mutable, so it gets no body of its own. Its wrapper only puts the one
+field a wheel reads inline, `ma_used`, where CPython has it, and moves the OOP
+past the end of the struct (`GRAIL_DICT_MAGIC` in `cpython.cc`):
+
+| offset | CPython 3.14 | Grail |
+| --- | --- | --- |
+| 16 | `ma_used` | the size |
+| 24 | `_ma_watcher_tag` | magic "GRAILDT1" |
+| 32 | `ma_keys` | NULL |
+| 40 | `ma_values` | copies of the lists passed by keyword, during a call |
+| 48 | | OOP |
+
+The magic stays at 24, where every other wrapper has it. Only CPython's own dict
+code reads the fields from 24 on.
+
+The server writes the size whenever the dict crosses into C, after each C API
+call that changes a dict, and after each call C makes, for any dict among the
+arguments and for the dict a bound method belongs to.
+
+**What that misses:** C keeps a dict, Python changes it with no C call on the
+way, and C reads the size inline before the dict crosses again. Writing every
+size at every call would close it. A numpy session holds about 900 dicts in C,
+so each call would pay for 900 dicts to find none changed.
