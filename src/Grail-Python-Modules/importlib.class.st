@@ -4489,6 +4489,13 @@ importlib class >> ___grailCompileSymbolList___ [
 	| prof sl ns |
 	prof := System myUserProfile symbolList.
 	sl := SymbolList new.
+	"A rebuild from source (___irWithRebuildContextFor___:...) whose module
+	class's NAME does not resolve to that class here -- a session-local
+	``__main__'' of an earlier session, another file's ``__main__'', an app's
+	module from outside the app -- names it first, so the code rebuilt reaches
+	its own module (P4.6c).  Absent otherwise: one SessionTemps probe."
+	(SessionTemps current at: #'___grailIRRebuildModuleScope___' otherwise: nil)
+		ifNotNil: [:d | sl add: d].
 	sl add: (prof objectNamed: #Python).
 	"Session-local module classes (``__main__''), AHEAD of PythonModules so a
 	stale persistent ``__main__'' from an older extent is shadowed.  Only when
@@ -9366,7 +9373,7 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 	the rebuild of a memo id's enclosing statement (___irRebuildMemoIdsFor___:
 	parts:module:path:moduleClass:).  Nothing persistent is written."
 
-	| table before temps saved savedIR savedCensus savedRebuilding |
+	| table before temps saved savedIR savedCensus savedRebuilding savedScope scope resolved |
 	table := self ___irDefTable___.
 	before := IdentityKeyValueDictionary new.
 	table keysAndValuesDo: [:k :v | before at: k put: v].
@@ -9376,6 +9383,28 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 		temps at: #'___grailIRCodegenChecked___' otherwise: nil }.
 	savedCensus := temps at: #'___grailIRCensusOn___' otherwise: nil.
 	savedRebuilding := temps at: #'___grailIRMemoRebuilding___' otherwise: nil.
+	savedScope := temps at: #'___grailIRRebuildModuleScope___' otherwise: nil.
+	"Generated code reaches its module instance through the module class's
+	NAME on the compile symbol list (AbstractNode >>
+	___emitIRModuleReceiverOn___:), which resolves to the class being built
+	while its module loads -- and in a later session may resolve to nothing
+	(a session-local ``__main__'', an app's module from outside the app) or to
+	another module (another file's ``__main__'').  Then the rebuild names
+	aModuleClass itself, first (___grailCompileSymbolList___).  When the name
+	resolves to it already, nothing is added, and the code is the load's."
+	scope := nil.
+	aModuleClass isNil ifFalse: [
+		temps removeKey: #'___grailIRRebuildModuleScope___' ifAbsent: [].
+		resolved := [self ___grailCompileSymbolList___ resolveSymbol: aModuleClass name asSymbol]
+			on: Error do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: nil].
+		(resolved isNil or: [resolved value ~~ aModuleClass]) ifTrue: [
+			scope := SymbolDictionary new.
+			scope at: aModuleClass name asSymbol put: aModuleClass]].
+	scope isNil
+		ifTrue: [temps removeKey: #'___grailIRRebuildModuleScope___' ifAbsent: []]
+		ifFalse: [temps at: #'___grailIRRebuildModuleScope___' put: scope].
 	temps at: #'GrailCompileContext' put: KeyValueDictionary new.
 	self ___irCodegenForce___: true.
 	temps removeKey: #'___grailIRCensusOn___' ifAbsent: [].
@@ -9412,7 +9441,10 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 			savedCensus isNil ifFalse: [temps at: #'___grailIRCensusOn___' put: savedCensus].
 			savedRebuilding isNil
 				ifTrue: [temps removeKey: #'___grailIRMemoRebuilding___' ifAbsent: []]
-				ifFalse: [temps at: #'___grailIRMemoRebuilding___' put: savedRebuilding]]
+				ifFalse: [temps at: #'___grailIRMemoRebuilding___' put: savedRebuilding].
+			savedScope isNil
+				ifTrue: [temps removeKey: #'___grailIRRebuildModuleScope___' ifAbsent: []]
+				ifFalse: [temps at: #'___grailIRRebuildModuleScope___' put: savedScope]]
 
 ]
 

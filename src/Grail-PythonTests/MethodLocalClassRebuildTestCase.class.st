@@ -342,7 +342,7 @@ MethodLocalClassRebuildTestCase >> testEveryShapeInstallsDirectly [
 	and the file it was compiled from -- never by the module's name."
 	self assert: (directSends allSatisfy: [:m |
 		(m literals includesIdentical: mod class)
-			and: [m literals anySatisfy: [:lit | lit = path]]])
+			and: [m literals anySatisfy: [:lit | lit = path]]]).
 	self deny: (methods anySatisfy: [:m |
 		m literals anySatisfy: [:lit |
 			(lit isKindOf: String) and: [(lit isKindOf: Symbol) not
