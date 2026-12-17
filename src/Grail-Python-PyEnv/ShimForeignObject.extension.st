@@ -41,9 +41,10 @@ ShimForeignObject >> ___callArrayDispatch: parts args: args kwargs: kwargs [
 		@env0:on: Error @env0:, BaseException do: [:ex | ex @env0:return: nil].
 	relevant == nil ifTrue: [^ nil].
 	shim := CPythonShim @env0:current.
-	relevant @env0:do: [:a |
-		(a @env0:isKindOf: ShimForeignObject)
-			ifTrue: [(shim @env0:arrayFunctionKind: a @env0:cPtr) == 2 ifTrue: [^ nil]]
+	relevant @env0:do: [:a | | p |
+		p := a @env0:___foreignProxy___.
+		p @env0:notNil
+			ifTrue: [(shim @env0:arrayFunctionKind: p @env0:cPtr) == 2 ifTrue: [^ nil]]
 			ifFalse: [
 				(((builtins @env1:instance) @env1:hasattr: ((builtins @env1:instance) @env1:type: a)
 					_: '__array_function__') @env1:___isTruthy___) ifTrue: [^ nil]]].
@@ -112,9 +113,8 @@ ShimForeignObject >> ___grailForeignTypeCheck___: aCandidate subclass: aBoolean 
 	everything else is asked as 0.  nil when the receiver is not a type."
 
 	| ptr |
-	ptr := (aCandidate @env0:isKindOf: ShimForeignObject)
-		ifTrue: [aCandidate @env0:cPtr]
-		ifFalse: [0].
+	ptr := aCandidate @env0:___foreignProxy___
+		@env0:ifNil: [0] ifNotNil: [:p | p @env0:cPtr].
 	"An instance of a Python subclass of a C type is its body, typed by the
 	class's subtype mirror, whose tp_base chain reaches the C type."
 	((ptr @env0:= 0) and: [aCandidate @env0:isKindOf: ShimForeignSubclass]) ifTrue: [
@@ -282,9 +282,10 @@ ShimForeignObject >> ___subclass___: aSymbol instVarNames: ivarNames classInstVa
 ShimForeignObject >> ___unboundSelfFor: aClass [
 	"The receiver as ``self'' for ``aClass.method(self, ...)'' (UnboundMethod>>
 	value:value:).  An instance of a wheel's str subtype is a str, and str's
-	methods read its characters -- ``str.upper(np.str_(''ab''))'' is ''AB'' in
-	CPython, and np.char calls str's methods so on every element -- so a str
-	method runs on its text.  Anything else is itself."
+	methods read its characters, so a str method runs on its text.  Most are
+	a ShimForeignStr, which has the characters; this is for one that is a proxy
+	alone (CPythonShim>>foreignProxyForPointer:typeName:ops:value:).  Anything
+	else is itself."
 
 	| v |
 	(aClass @env0:isBehavior and: [aClass @env0:isSubclassOf: CharacterCollection])
@@ -594,6 +595,14 @@ ShimForeignObject >> __mod__: other [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __module__ [
+	"``T.__module__'' of a C type -- see __name__."
+
+	^ self ___pyAttrLoad___: #'__module__'
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ShimForeignObject >> __mro__ [
 	"``T.__mro__'' of a C type -- see __bases__."
 
@@ -604,6 +613,17 @@ ShimForeignObject >> __mro__ [
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> __mul__: other [
 	^ self ___foreignOp: '__mul__' with: other with: nil
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __name__ [
+	"``T.__name__'' of a C type, for a sender that has a class and need not ask
+	whose, as __bases__ is: an error message names an operand's type with
+	``x __class__ __name__'', and a wheel's own str or bytes answers its C type
+	for __class__."
+
+	^ self ___pyAttrLoad___: #'__name__'
 
 ]
 
@@ -650,6 +670,14 @@ ShimForeignObject >> __pow__: other [
 { #category : 'Grail-Python Operators' }
 ShimForeignObject >> __pow__: other _: modulus [
 	^ self ___foreignOp: '__pow__' with: other with: modulus
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ShimForeignObject >> __qualname__ [
+	"``T.__qualname__'' of a C type -- see __name__."
+
+	^ self ___pyAttrLoad___: #'__qualname__'
 
 ]
 

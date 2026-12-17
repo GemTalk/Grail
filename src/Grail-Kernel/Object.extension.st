@@ -1733,6 +1733,19 @@ Object >> ___directCallRecoverPast___: aValue selector: aSelector args: anArray 
 
 ]
 
+{ #category : 'Grail-Testing' }
+Object >> ___foreignProxy___ [
+	"The ShimForeignObject that asks C about the receiver, when the receiver
+	stands for a C extension's own object; nil for everything else.
+
+	Ask this of a value rather than isKindOf: ShimForeignObject: a C type's
+	own str or bytes is a ShimForeignStr or ShimForeignBytes, a real string
+	over a proxy."
+
+	^ nil
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kwOrNil [
 	"Invoke what ___grailSelfSendOverrideFor___ found.  An instance attribute

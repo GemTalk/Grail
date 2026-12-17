@@ -1884,7 +1884,8 @@ sys >> intern: aString [
 		^ TypeError ___signal___: 'intern() argument must be str, not '
 			@env0:, aString ___pyTypeNameForError___ @env0:asString].
 	((aString @env0:class @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
-			environmentId: 1) @env0:notNil) ifTrue: [
+			environmentId: 1) @env0:notNil
+		or: [aString @env0:___foreignProxy___ @env0:notNil]) ifTrue: [
 		^ TypeError ___signal___: 'can''t intern ' @env0:, aString ___pyTypeNameForError___ @env0:asString].
 	^ (aString @env0:asSymbol) @env0:___pyInternedAs___:
 		((aString @env0:isKindOf: Symbol) ifTrue: [aString @env0:asString] ifFalse: [aString])

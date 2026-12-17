@@ -351,6 +351,63 @@ repr((repr(d.Cell), str(d.Vec), repr([d.Init]), repr(d.WithMeta), repr(type(d.Ce
 ]
 
 { #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testACTypesBytesIsABytesToGrail [
+	"The same for numpy.bytes_, which had no operators either: neither + nor []
+	nor iteration, and == to a bytes was False.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, os, re, base64, hashlib, struct
+B = d.GenericBytes
+x = B(b''ab'')
+def t(f, *a):
+    try:
+        return f(*a)
+    except Exception as e:
+        return type(e).__name__
+repr((os.path.join(b''x'', x), os.path.join(x, x), re.match(b''a'', x).group(), re.compile(x).sub(b''z'', b''xab''), b''-''.join([x, b''c'']), b''xab''.find(x), b''xabx''.split(x), b''xab''.replace(x, b''c''), x in b''xab'', x[0], x[0:1], list(x), list(reversed(x)), 97 in x, b''a'' in x, x + b''c'', b''c'' + x, x + x, x * 2, 2 * x, B(b''%s'') % x, x == b''ab'', b''ab'' == x, x < b''b'', b''b'' > x, hash(x) == hash(b''ab''), {x: 1}[b''ab''], {b''ab'': 1}[x], base64.b64encode(x), hashlib.md5(x).hexdigest(), struct.unpack(''2s'', x), bytes(memoryview(x)), x.decode(), type(x.upper()).__name__, type(x).__name__, x.dtype, isinstance(x, bytes), isinstance(x, d.Generic), t(lambda: x + ''c''), t(lambda: x + 1), t(lambda: x < ''c''), all(x)))') equals: '(b''x/ab'', b''ab/ab'', b''a'', b''xz'', b''ab-c'', 1, [b''x'', b''x''], b''xc'', True, 97, b''a'', [97, 98], [98, 97], True, True, b''abc'', b''cab'', b''abab'', b''abab'', b''abab'', b''ab'', True, True, True, True, True, 1, 1, b''YWI='', ''187ef4436122d1cc2f40dc2b92f0eba0'', (b''ab'',), b''ab'', ''ab'', ''bytes'', ''GenericBytes'', ''dtype of GenericBytes'', True, True, ''TypeError'', ''TypeError'', ''TypeError'', True)'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testACTypesStrIsAStrToGrail [
+	"Grail's own code can use a C type's str as the str it is.  numpy.str_ was
+	an opaque proxy, which no test for a string accepted and no primitive
+	took: '-'.join raised a TypeError, and os.path.join, re.match, html.escape
+	and str.strip ended the process.  It is still the C object to C, and has
+	the C type's own attributes.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, os, re, json, html, string, enum
+S = d.GenericStr
+x, y = S(''ab''), S(''a<b'')
+m = re.match(''(a)'', x)
+repr((os.path.join(''x'', x), os.path.join(x, ''x''), os.path.join(x, x), re.match(''a'', x).group(), re.match(x, ''abc'').group(), m.string is x, re.sub(''a'', ''z'', x), re.split(S('',''), S(''a,b'')), ''-''.join([x, ''c'']), ''xab''.find(x), ''xabx''.split(x), ''abx''.strip(x), ''xab''.replace(x, ''c''), x in ''xab'', ''xab''.startswith((x, ''q'')), html.escape(y), html.unescape(S(''&lt;'')), json.dumps({x: x}), string.Template(S(''$a'')).substitute(a=x), enum.Enum(S(''E''), S(''A B'')).A.name, int(S(''12'')), float(S(''1.5'')), getattr(''x'', S(''upper''))(), {x: 1}[''ab''], {''ab'': 1}[x], sorted([x, ''aa'']), ''%s'' % x, x == ''ab'', ''ab'' == x, ''ab'' < S(''b''), type(x).__name__, type(x.upper()).__name__, type(str(x)).__name__, x.dtype, isinstance(x, str), isinstance(x, S), isinstance(x, d.Generic), isinstance(''ab'', S), [c for c in str.__subclasses__() if ''Foreign'' in c.__name__]))') equals: '(''x/ab'', ''ab/x'', ''ab/ab'', ''a'', ''ab'', True, ''zb'', [''a'', ''b''], ''ab-c'', 1, [''x'', ''x''], ''x'', ''xc'', True, False, ''a&lt;b'', ''<'', ''{"ab": "ab"}'', ''ab'', ''A'', 12, 1.5, ''X'', 1, 1, [''aa'', ''ab''], ''ab'', True, True, True, ''GenericStr'', ''str'', ''str'', ''dtype of GenericStr'', True, True, True, False, [])'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testACTypesStrThatHasItsOwnUpperKeepsIt [
+	"A C type that redefines one of str's methods is asked for it: Grail
+	compiles x.upper() as a message a plain string would answer.  And a copy
+	of a C type's str is text, not the C object: html.escape changes a copy
+	in place, and its answer read as the text it was copied from.  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, html
+x = d.LoudStr(''ab'')
+y = d.GenericStr(''a<b'')
+repr((x.upper(), x.lower(), len(x), x + ''c'', x == ''ab'', isinstance(x, str), type(x).__name__, html.escape(y), y, y.replace(''<'', ''x''), y, str(y)))') equals: '("LoudStr''s upper of ab", ''ab'', 2, ''abc'', True, True, ''LoudStr'', ''a&lt;b'', ''a<b'', ''axb'', ''a<b'', ''a<b'')'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testACTypeWithTwoBasesHasItsC3Mro [
 	"A C type whose second base is float or complex -- numpy.float64 is
 	(numpy.floating, float) -- has CPython's C3 MRO, so it is a float to

@@ -1183,6 +1183,16 @@ Several Grail-side checks now follow a C type's MRO as well:
   `numpy.bytes_` was the same, and `numpy.float64.hex` was missing.
   A builtin keeps its place in the order, so `str`'s `__format__` comes before
   `generic`'s. Operator slots are still looked for along `tp_base`.
+* A `numpy.str_` or `numpy.bytes_` is now a string in Grail, a `ShimForeignStr`
+  or `ShimForeignBytes` over the proxy every other C object is. The proxy alone
+  failed wherever Grail's own code takes a str: `'-'.join` and `getattr` raised
+  a TypeError, and `os.path.join`, `str.strip` and `html.escape` ended the
+  process. C still sees the same object, and the type's attributes and operators
+  are still C's. `numpy.bytes_` also gained its operators; it had no `+` or
+  `[]`, and `==` to a bytes was False.
+  Three kinds stay a proxy alone, and still fail in those ways: a str with a lone
+  surrogate, an instance of a Python subclass of `numpy.str_`, and a C type that
+  redefines one of str's own methods.
 
 Two more fixes turned up along the way:
 * A native `'l'` in `memoryview` is 8 bytes, not 4.

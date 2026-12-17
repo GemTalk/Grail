@@ -1446,7 +1446,7 @@ CPythonShim >> ___takeCallbackError [
 			ifFalse: [cls := cls superclass]].
 	text := [(ex @env1:__str__) asString] on: Error do: [:e | e return: ''].
 	fo := [ex dynamicInstVarAt: #'___grailForeign___'] on: Error do: [:e | e return: nil].
-	ptr := (fo isKindOf: ShimForeignObject) ifTrue: [fo cPtr] ifFalse: [0].
+	ptr := fo ___foreignProxy___ ifNil: [0] ifNotNil: [:p | p cPtr].
 	"The exception's OWN class as C sees it -- a builtin's static type, any
 	other class's type mirror -- so C can match it.  The nearest builtin alone
 	made ``decimal.InvalidOperation'' an ArithmeticError: pydantic_core's
@@ -2375,7 +2375,11 @@ CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr [
 CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr ops: anInteger [
 	"foreignProxyForPointer:typeName:, recording what the object's C type does
 	for == and hash (see ShimForeignObject>>___compareHashBits) -- the shim's
-	foreign_proxy_oop computes it as the object first crosses."
+	foreign_proxy_oop computes it as the object first crosses.
+
+	Bit 8 says the object is a str or bytes of a C type's own.  One that has
+	not crossed yet answers 0, for the shim to ask again with its value
+	(foreignProxyForPointer:typeName:ops:value:)."
 
 	| p |
 	"A module function's C object (___functionObjectFor:) comes back as the
@@ -2383,9 +2387,38 @@ CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr ops: anInteger [
 	round trip through C, as pickle's save_global checks."
 	(SessionTemps current at: #'GrailFunctionObjects' otherwise: nil) ifNotNil: [:fns |
 		(fns at: ptrInt otherwise: nil) ifNotNil: [:fn | ^ fn]].
-	p := self foreignProxyForPointer: ptrInt typeName: nameStr.
+	(anInteger bitAnd: 8) = 0 ifFalse: [
+		p := (SessionTemps current at: #'GrailForeignProxies' otherwise: nil)
+			ifNotNil: [:map | map at: ptrInt otherwise: nil].
+		p isNil ifTrue: [^ 0]].
+	p isNil ifTrue: [p := self foreignProxyForPointer: ptrInt typeName: nameStr].
 	p ___compareHashBits: anInteger.
 	^ p
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr ops: anInteger value: aValue [
+	"What stands for a C extension's own str or bytes -- numpy's str_ and
+	bytes_ -- as it first crosses: a ShimForeignStr or ShimForeignBytes with
+	aValue's content, so that Grail's code can use it as the str or bytes it
+	is, over the proxy that asks C for the rest.
+
+	The proxy alone when aValue is neither: nil, for a type the shim says
+	must be asked for the built-in's own methods too, or a str with a lone
+	surrogate, which no string of the kernel's can hold."
+
+	| p s |
+	p := self foreignProxyForPointer: ptrInt typeName: nameStr.
+	p ___compareHashBits: anInteger.
+	s := (aValue isKindOf: CharacterCollection)
+		ifTrue: [ShimForeignStr]
+		ifFalse: [(aValue isKindOf: ByteArray) ifTrue: [ShimForeignBytes] ifFalse: [^ p]].
+	s := s withAll: aValue.
+	s ___foreignProxy___: p.
+	p ___standIn___: s.
+	(SessionTemps current at: #'GrailForeignProxies') at: ptrInt put: s.
+	^ s
 
 ]
 
@@ -3934,7 +3967,7 @@ CPythonShim >> wrap: aValue [
 	sentinel can.  See is_foreign()/GRAIL_WRAP_MAGIC in cpython.cc."
 	"A reverse proxy round-trips straight back to its original foreign
 	PyObject* — numpy must get its own DType pointer again, not a wrapper."
-	(aValue isKindOf: ShimForeignObject) ifTrue: [ ^ aValue pyObjectView ].
+	aValue ___foreignProxy___ ifNotNil: [:p | ^ p pyObjectView ].
 	"An instance of a Python subclass of a C type goes as its body, re-entered
 	in the wrapper map and revived as a wrapper is below."
 	(aValue isKindOf: ShimForeignSubclass) ifTrue: [

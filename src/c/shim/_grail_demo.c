@@ -429,6 +429,24 @@ static PyTypeObject GenericBytes_Type = {
     .tp_repr = genericbytes_repr,
     .tp_str = genericbytes_str,
 };
+/* A str whose type has an upper of its own: Grail must not take it for a plain
+   str, whose upper a direct call would run. */
+static PyObject *loudstr_upper(PyObject *self, PyObject *ignored) {
+    (void)ignored;
+    return PyUnicode_FromFormat("LoudStr's upper of %U", self);
+}
+static PyMethodDef loudstr_methods[] = {
+    {"upper", loudstr_upper, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static PyTypeObject LoudStr_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.LoudStr",
+    .tp_basicsize = sizeof(PyUnicodeObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = text_new,
+    .tp_methods = loudstr_methods,
+};
 
 /* Buf: an object exporting a writable buffer of three C ints. */
 typedef struct {
@@ -2283,12 +2301,14 @@ grail_demo_exec(PyObject *mod) {
     GenericBytes_Type.tp_base = &PyBytes_Type;
     GenericBytes_Type.tp_bases = PyTuple_Pack(2, (PyObject *)&PyBytes_Type, (PyObject *)&Generic_Type);
     if (GenericStr_Type.tp_bases == NULL || GenericBytes_Type.tp_bases == NULL) return -1;
+    LoudStr_Type.tp_base = &PyUnicode_Type;
     if (PyType_Ready(&Generic_Type) < 0 || PyType_Ready(&GenericStr_Type) < 0
-            || PyType_Ready(&GenericBytes_Type) < 0)
+            || PyType_Ready(&GenericBytes_Type) < 0 || PyType_Ready(&LoudStr_Type) < 0)
         return -1;
     if (PyModule_AddObjectRef(mod, "Generic", (PyObject *)&Generic_Type) < 0
             || PyModule_AddObjectRef(mod, "GenericStr", (PyObject *)&GenericStr_Type) < 0
-            || PyModule_AddObjectRef(mod, "GenericBytes", (PyObject *)&GenericBytes_Type) < 0)
+            || PyModule_AddObjectRef(mod, "GenericBytes", (PyObject *)&GenericBytes_Type) < 0
+            || PyModule_AddObjectRef(mod, "LoudStr", (PyObject *)&LoudStr_Type) < 0)
         return -1;
     if (PyModule_AddObjectRef(mod, "Marker", (PyObject *)&Marker_Type) < 0
             || PyModule_AddObjectRef(mod, "Dual", (PyObject *)&Dual_Type) < 0
