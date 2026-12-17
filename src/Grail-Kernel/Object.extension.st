@@ -1635,9 +1635,13 @@ Object class >> ___grailStoredClassAttrIn___: aClass named: aSymbol overlay: ov 
 	definitional store writes the slot through the setter, not the holder --
 	``def m'' followed by ``m = other'' in the same body.  Read the getter when
 	the pair exists; the category test keeps compiled methods and Grail's own
-	class-side machinery out."
-	owner := aClass @env0:class @env0:whichClassIncludesSelector: aSymbol environmentId: 1.
-	(owner ~~ nil
+	class-side machinery out.
+
+	aClass's OWN pair: an inherited one is the attribute of the class that has
+	it, which the caller's walk asks in its turn.  Found from here, a base's
+	``m = None'' came before the ``def m'' of the class that was asked."
+	owner := aClass @env0:class.
+	((owner @env0:includesSelector: aSymbol environmentId: 1)
 		and: [(owner @env0:categoryOfSelector: aSymbol environmentId: 1) @env0:= #'Grail-Class Attrs'])
 		ifTrue: [
 			^ [aClass @env0:perform: aSymbol env: 1]

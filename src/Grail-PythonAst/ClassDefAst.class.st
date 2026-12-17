@@ -318,16 +318,20 @@ ClassDefAst >> ___classBlockNeedsTemps___ [
 ClassDefAst >> ___classBodyAliasesReadInOrder___ [
 	"The alias names (``b'' of ``b = a'', a a sibling def) whose target is
 	rebound by a later statement -- see ___classBodyName___:isReboundAfter:.
-	The post-decorator re-pointing skips these."
+	The post-decorator re-pointing skips these.
+
+	And those the body binds to something else after the alias: ``b = a'' and
+	then ``def b'', or ``b = 3''.  Re-pointed, ``b'' would end as a."
 
 	| names |
 	names := IdentitySet new.
 	body body doWithIndex: [:stmt :pos |
-		((stmt isKindOf: AssignAst)
-			and: [(stmt value isKindOf: NameAst)
-			and: [self ___classBodyName___: stmt value id asSymbol isReboundAfter: pos]])
-			ifTrue: [stmt targets do: [:t |
-				(t isKindOf: NameAst) ifTrue: [names add: t id asSymbol]]]].
+		((stmt isKindOf: AssignAst) and: [stmt value isKindOf: NameAst]) ifTrue: [ | moved |
+			moved := self ___classBodyName___: stmt value id asSymbol isReboundAfter: pos.
+			stmt targets do: [:t |
+				((t isKindOf: NameAst)
+					and: [moved or: [self ___classBodyName___: t ___mangledId___ asSymbol isReboundAfter: pos]])
+						ifTrue: [names add: t ___mangledId___ asSymbol]]]].
 	^ names
 
 ]
@@ -772,10 +776,14 @@ ClassDefAst >> ___classBodyDeletedNames___ [
 	routes every assignment of it through the definitional store, which asks at
 	runtime which home the name has.  Over-approximating is free here (the
 	store does the same work the accessor send would) and a position-sensitive
-	version would have to model which branch ran."
+	version would have to model which branch ran.
+
+	A name a later ``def'' takes is here too: the def drops what the name held
+	(___defsTakingABoundName___), so a value of it has no pair either."
 
 	| names walk |
 	names := IdentitySet new.
+	self ___defsTakingABoundName___ do: [:def | names add: def ___mangledName___ asSymbol].
 	walk := nil.
 	walk := [:stmt |
 		(stmt isKindOf: DeleteAst) ifTrue: [
@@ -905,10 +913,12 @@ ClassDefAst >> ___classBodyMethodAliases___ [
 				origDef := defsByName at: stmt value id asSymbol ifAbsent: [nil].
 				origDef ifNotNil: [
 					stmt targets do: [:t |
-						"skip a self-alias, and a name that is itself a def (the
-						real method wins)"
+						"skip a self-alias, a name that is itself a def (the real
+						method wins), and one a later statement binds again (``b = a''
+						and then ``@staticmethod def b'')"
 						((t id asSymbol == stmt value id asSymbol)
-							or: [defsByName includesKey: t id asSymbol]) ifFalse: [
+							or: [(defsByName includesKey: t id asSymbol)
+							or: [self ___classBodyName___: t ___mangledId___ asSymbol isReboundAfter: pos]]) ifFalse: [
 								aliases add: t id asSymbol -> origDef]]]]].
 	^ aliases
 
@@ -999,15 +1009,23 @@ ClassDefAst >> ___classBodyNamesIn___: aNode unbindingOnly: unbindingOnly [
 
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyNamesRebindBy___: stmt [
-	"The names the top-level class-body statement stmt binds, as written: a
-	def's or a nested class's own name, and every name a store anywhere in it
-	binds or deletes (___classBodyNamesIn___:unbindingOnly:).  What
+	"The names the top-level class-body statement stmt binds or deletes, as the
+	class holds them (private ones mangled): the names of the defs and nested
+	classes in it, at any depth of ``if'', loop, ``try'' and ``with'', and every
+	name a store in it binds (___classBodyNamesIn___:unbindingOnly:).  What
 	___methodAttributeAssigns___ asks to tell when a def's name stops naming
-	the def."
+	the def, and ___defsTakingABoundName___ to tell what a def replaces."
 
-	((stmt isKindOf: FunctionDefAst) or: [(stmt isKindOf: AsyncFunctionDefAst)
-		or: [stmt isKindOf: ClassDefAst]]) ifTrue: [^ Array with: stmt ___mangledName___ asSymbol].
-	^ self ___classBodyNamesIn___: stmt unbindingOnly: false
+	| names |
+	((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
+		ifTrue: [^ stmt ___boundTargetNames___].
+	names := (self ___classBodyNamesIn___: stmt unbindingOnly: false)
+		collect: [:n | (stmt ___manglePrivate___: n) asSymbol].
+	stmt ___descendantsDo___: [:node |
+		(((node isKindOf: FunctionDefAst) or: [node isKindOf: ClassDefAst])
+			and: [node ___frameScope___ == self])
+				ifTrue: [names addAll: node ___boundTargetNames___]].
+	^ names
 
 ]
 
@@ -1556,6 +1574,55 @@ ClassDefAst >> ___defsDecoratedAtTheirPosition___ [
 		((stmt isKindOf: FunctionDefAst)
 			and: [self ___decoratorStoresOver___: stmt decoratedProps: decoratedProps])
 				ifTrue: [result add: stmt]].
+	^ result
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___defsTakingABoundName___ [
+	"The top-level defs of this body whose name an earlier statement may have
+	bound, in source order:
+
+	    class C:
+	        handler = None
+	        def handler(self): ...
+
+	CPython's class dict has one entry for a name, so the def replaces whatever
+	was there.  Grail compiles the def to a method before the body runs and
+	stores a value in the class holder, which every read asks first, so the value
+	stood for good and the def was never found.  At such a def the body drops
+	what the name holds (object class >> ___classBodyDefTakesName___:).
+
+	The earlier binding is anything that leaves a value: an assignment, an
+	import, a nested class, a loop or ``with'' target, a def under an ``if'', a
+	walrus, or a write through locals().  Also a @staticmethod or @classmethod
+	def, which a read stores as its descriptor object
+	(___classBodySiblingDescriptor___:wrapper:).
+
+	Not a def whose decorators store their result: that replaces the value by
+	itself, and the decorator may read it (``b = property(get)'' and then
+	``@b.setter def b'').  Nor an accessor of a property this body declares."
+
+	| result bound dynamic decoratedProps |
+	result := OrderedCollection new.
+	body isNil ifTrue: [^ result].
+	bound := IdentitySet new.
+	dynamic := self ___classBodyCanBindDynamically___.
+	decoratedProps := self ___decoratedPropertyNames___.
+	body body do: [:stmt |
+		(stmt isKindOf: FunctionDefAst)
+			ifFalse: [bound addAll: (self ___classBodyNamesRebindBy___: stmt)]
+			ifTrue: [ | nm |
+				nm := stmt ___mangledName___ asSymbol.
+				stmt isOverloadStub ifFalse: [
+					((dynamic or: [bound includes: nm])
+						and: [(decoratedProps includes: nm) not
+						and: [(stmt applicableMethodDecorators isEmpty
+							or: [self ___isMarkedByCompiledAccessor___: stmt])
+						and: [(#( nil #getter ) includes: stmt ___propertyAccessorKind___)]]])
+							ifTrue: [result add: stmt].
+					((stmt isKindOf: StaticFunctionDefAst) or: [stmt isKindOf: ClassFunctionDefAst])
+						ifTrue: [bound add: nm]]]].
 	^ result
 
 ]
@@ -5134,22 +5201,34 @@ ClassDefAst >> ___isReplacedUnread___: aDef [
 	and a @staticmethod followed by an ordinary def of the name was still the
 	one that ``C().m()'' ran.
 
-	Only what cannot be told apart from running it: aDef has no decorator but
-	@staticmethod or @classmethod, and no default that is computed; what stands
-	between is another def, an assignment, an import, a bare expression or
-	``pass''; and nothing there, and no decorator or default of the def that
-	replaces it, mentions the name -- ``@m.setter'', ``old = m'' -- or asks for
-	the body's namespace."
+	A @property is replaced the same way, its ``@m.setter'' and ``@m.deleter''
+	with it; left compiled, it kept the name in the class's list of properties,
+	and the def was read as one.
 
-	| stmts nm |
-	(aDef decorator_list isNil
+	Only what cannot be told apart from running it: aDef has no decorator but
+	@staticmethod, @classmethod or @property, or is an accessor of such a
+	property, and no default that is computed; and nothing between the two, and
+	no decorator or default of the def that replaces it, reads the name --
+	``old = m'' -- or asks for the body's namespace.  A statement there may bind
+	the name (``m = 3''): that replaces aDef sooner."
+
+	| stmts nm isAccessor |
+	nm := aDef ___mangledName___ asSymbol.
+	isAccessor := [:def |
+		def ___mangledName___ asSymbol == nm
+			and: [(#( nil #getter ) includes: def ___propertyAccessorKind___) not
+			and: [def decorator_list size == 1
+			and: [(self ___declaresPropertyGetter___: nm before: def)
+			and: [self ___hasOnlyConstantDefaults___: def]]]]].
+	((aDef decorator_list isNil
 		or: [aDef decorator_list allSatisfy: [:deco |
-			deco == #'staticmethod' or: [deco == #'classmethod']]]) ifFalse: [^ false].
+			#( #'staticmethod' #'classmethod' #'property' ) includesIdentical: deco]])
+		or: [isAccessor value: aDef]) ifFalse: [^ false].
 	(self ___hasOnlyConstantDefaults___: aDef) ifFalse: [^ false].
 	stmts := body body.
-	nm := aDef ___mangledName___ asSymbol.
 	(stmts indexOfIdentical: aDef) + 1 to: stmts size do: [:i | | st |
 		st := stmts at: i.
+		((st isKindOf: FunctionDefAst) and: [isAccessor value: st]) ifFalse: [
 		(st isKindOf: FunctionDefAst)
 			ifTrue: [
 				((st decorator_list ifNil: [#()]) anySatisfy: [:deco |
@@ -5157,15 +5236,7 @@ ClassDefAst >> ___isReplacedUnread___: aDef [
 						ifTrue: [^ false].
 				(self ___readsBodyName___: nm in: st args) ifTrue: [^ false].
 				(st ___mangledName___ asSymbol == nm and: [st isOverloadStub not]) ifTrue: [^ true]]
-			ifFalse: [
-				((st isKindOf: AssignAst)
-					or: [(st isKindOf: AnnAssignAst)
-					or: [(st isKindOf: ExprAst)
-					or: [(st isKindOf: ImportAst)
-					or: [(st isKindOf: ImportFromAst)
-					or: [st isKindOf: PassAst]]]]]) ifFalse: [^ false].
-				((st ___boundTargetNames___ includes: nm)
-					or: [self ___readsBodyName___: nm in: st]) ifTrue: [^ false]]].
+			ifFalse: [(self ___readsBodyName___: nm in: st) ifTrue: [^ false]]]].
 	^ false
 
 ]
@@ -5570,15 +5641,20 @@ ClassDefAst >> ___propertySetterStubSourceFor___: aDef [
 
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___readsBodyName___: aSymbol in: aValue [
-	"Does aValue, part of a class-body statement, mention the bare name aSymbol,
-	or a function that could read it out of the body's namespace?  The walk over
-	each node's instance variables is FunctionDefAst >> ___node:readsName:'s."
+	"Does aValue, part of a class-body statement, mention the bare name aSymbol
+	other than to bind it, or a function that could read it out of the body's
+	namespace?  The walk over each node's instance variables is FunctionDefAst >>
+	___node:readsName:'s.  ``b += 1'' reads what it binds, and ``del b'' needs it
+	bound."
 
 	(aValue isNil or: [aValue isString]) ifTrue: [^ false].
 	(aValue isKindOf: NameAst) ifTrue: [ | id |
 		id := aValue id asSymbol.
-		^ id == aSymbol
+		^ (id == aSymbol and: [(aValue ctx isKindOf: StoreAst) not])
 			or: [#( #'locals' #'vars' #'globals' #'dir' #'eval' #'exec' ) includesIdentical: id]].
+	((aValue isKindOf: AugAssignAst)
+		and: [(aValue target isKindOf: NameAst)
+		and: [aValue target id asSymbol == aSymbol]]) ifTrue: [^ true].
 	(aValue isKindOf: AbstractNode) ifTrue: [
 		aValue class allInstVarNames doWithIndex: [:nameSym :i |
 			nameSym == #'parent' ifFalse: [
@@ -7687,6 +7763,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
+	  defsTakingANameInOrder namesTakenByDefs deletedNames
 	  clsVar superclass entryDepth callerDecorates bindsModuleHere bindsCellHere callerGuards |
 	clsVar := [e var: self ___stVarName___].
 	entryDepth := e depth.
@@ -8883,8 +8960,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	every reader of a pair answered that nil: ``C.x'' was a raw
 	UndefinedObject, hasattr was True, and typing's runtime protocols found
 	an ``x'' on every instance of an annotated class.  The name still reaches
-	___bareAnnotatedFields___, which is what NamedTuple and dataclasses read."
-	(classAttrs reject: [:pair | pair value isNil]) do: [:pair |
+	___bareAnnotatedFields___, which is what NamedTuple and dataclasses read.
+
+	NOR FOR A NAME A LATER DEF TAKES.  ``b = None'' and then ``def b(self)''
+	leaves the class with the method alone, and a pair would answer for the
+	name in its place (___defsTakingABoundName___)."
+	defsTakingANameInOrder := self ___defsTakingABoundName___.
+	namesTakenByDefs := (defsTakingANameInOrder collect: [:def | def ___mangledName___ asSymbol]) asIdentitySet.
+	(classAttrs reject: [:pair |
+		pair value isNil or: [namesTakenByDefs includes: pair key asSymbol]]) do: [:pair |
 		| attrName lf accessorSrc setterSrc |
 		attrName := pair key asString.
 		lf := Character lf asString.
@@ -9493,6 +9577,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		= g'' in a class body must leave y == 2 (test_listcomps
 		test_explicit_global), and with a trailing pass it answered 1."
 		pendingStmts := self ___classBodyOrderedRuntimeStatements___.
+		deletedNames := self ___classBodyDeletedNames___.
 		methodAttributeAssigns := self ___methodAttributeAssigns___.
 		"Defs whose decorators run AT THE DEF, below -- see
 		___defsDecoratedAtTheirPosition___."
@@ -9594,6 +9679,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 										(stmt isKindOf: ClassDefAst) ifTrue: [
 											self emitNestedClass: stmt on: e.
 											e newline].
+										"A def over a name the body has bound takes it: what the
+										name held goes now, once the def's own defaults have read
+										it (``def b(self, x=b)'')."
+										(defsTakingANameInOrder includesIdentical: stmt) ifTrue: [
+											flushDefaultsBefore value: entry key + 1.
+											CallAst classBodyBoundNames: bound.
+											e statement: [
+												e send: #'___classBodyDefTakesName___:' env: 1 to: clsVar
+													with: {[e symbol: stmt ___mangledName___ asString]}]].
 										e statementWithoutNewline: [
 											e send: #'___grailNsBind___:' env: 1 to: clsVar
 												with: {[e string: stmt ___mangledName___ asString]}].
@@ -9644,13 +9738,19 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						(``first = primero = auto()'').  Read the FIRST target's
 						already-stored class attribute rather than re-emitting the
 						RHS, so every name shares the single evaluation -- one
-						GrailEnumAuto marker, which the enum builder then aliases."
-						(self ___classBodyDeletedNames___ includes: pair key asSymbol)
+						GrailEnumAuto marker, which the enum builder then aliases.
+						A name a later def takes has no accessor to read it with."
+						| readFirstTarget |
+						readFirstTarget := [:name |
+							(namesTakenByDefs includes: name asSymbol)
+								ifTrue: [e send: #'___classBodyDynamicRead___:' env: 1 to: clsVar with: {[e symbol: name asString]}]
+								ifFalse: [e send: name env: nil to: clsVar]].
+						(deletedNames includes: pair key asSymbol)
 							ifTrue: [
 								e statement: [
 									e send: #'___classBodyDefinitionalStore___:put:' env: 1 to: clsVar
 										with: {[e symbol: pair key asString]. [e paren: [
-											e send: (emittedChainValues at: pair value) env: nil to: clsVar]]}]]
+											readFirstTarget value: (emittedChainValues at: pair value)]]}]]
 							ifFalse: [
 								"Through the marked store helper, not a bare ``Cls attr: v'' send:
 								under GRAIL_DIRECT_CALLS the class-attr setter treats an unmarked
@@ -9658,7 +9758,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								self ___emitClassAttrStore___: pair key with: [e paren: [
 									e send: #'___grailNsStore___:value:' env: 1 to: clsVar
 										with: {[e string: pair key asString]. [e paren: [
-											e send: (emittedChainValues at: pair value) env: nil to: clsVar]]}]]
+											readFirstTarget value: (emittedChainValues at: pair value)]]}]]
 									on: e]]
 					ifFalse: [
 						| myPos bound |
@@ -9678,7 +9778,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						after the del ran -- route it through the definitional
 						store, which asks at runtime which home it has.  See
 						___classBodyDeletedNames___."
-						(self ___classBodyDeletedNames___ includes: pair key asSymbol)
+						(deletedNames includes: pair key asSymbol)
 							ifTrue: [
 								e statement: [
 									e send: #'___classBodyDefinitionalStore___:put:' env: 1 to: clsVar
@@ -10539,11 +10639,19 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		e statement: [
 			e send: #'___grailValidateStatementSlots___:' env: 1 to: clsVar
 				with: {[e quotedSymbolArray: bound]}]].
+	"Not a name whose last binding is a def (``m = None'' and then ``def m''):
+	the class holds no value of it for the hook to find."
+	[ | methodNames |
+	methodNames := IdentitySet new.
+	self ___defsTakingABoundName___ do: [:def |
+		(self ___classBodyName___: def ___mangledName___ asSymbol isReboundAfter: (body body indexOfIdentical: def))
+			ifFalse: [methodNames add: def ___mangledName___ asSymbol]].
 	e statement: [
 		e assign: self ___stVarName___ from: [
 			e send: #'___pyClassDefined___:' env: 1 to: clsVar
-				with: {[e braceArray: (self classBodyAttributes
-					collect: [:pair | [e symbol: pair key asString]])]}]].
+				with: {[e braceArray: ((self classBodyAttributes
+					reject: [:pair | methodNames includes: pair key asSymbol])
+					collect: [:pair | [e symbol: pair key asString]])]}]]] value.
 
 	"The namespace is torn down by ___grailDispatchMetaclass___ below, which is
 	the LAST class-construction step and so the last thing entitled to see it.
