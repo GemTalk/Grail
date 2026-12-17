@@ -23,8 +23,9 @@ CPython 3.14's answer:
   * an uncaught error from such a body, walked to the importer.
 
 KNOWN holds CPython's answer where Grail does not give it yet, kept out of
-DISAGREEMENTS: a frame that calls out of an ``except*'' handler reads the line
-of the raise in its ``try'' (both arms, any call, not only a class's).
+DISAGREEMENTS.  It is empty: its one entry, ``except_star_frame'' -- a frame
+that called out of an ``except*'' handler read the line of the raise in its
+``try'' -- is an ordinary check since #2419 was fixed.
 
 Checked on the IR arm (ModuleClassesIRTestCase).  The text arm keeps a class
 body in the module frame and evaluates the header as it did (decision D3 of
@@ -133,11 +134,10 @@ EXPECTED = {
                                     ('InWith', rl('raise_with'))], ['exit:RuntimeError']),
     'raise_try': ('LookupError', [('<module>', rl('raise_try_class')),
                                   ('InTry', rl('raise_try'))], ['exit:None', 'finally']),
-}
-
-KNOWN = {
     'except_star_frame': framed('InExceptStar'),
 }
+
+KNOWN = {}
 KNOWN_DISAGREEING = sorted(k for k in KNOWN if r.get(k, '<missing>') != KNOWN[k])
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])
