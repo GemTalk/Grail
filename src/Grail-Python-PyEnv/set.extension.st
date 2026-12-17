@@ -211,9 +211,14 @@ set >> _update: positional kw: kwargs [
 { #category : 'Grail-Mutation Methods' }
 set >> add: item [
 	"Python set.add(x).  The facade @env0:add: performs the hashability check
-	(set-element message) and the table store."
+	(set-element message) and the table store.
 
-	^ self @env0:add: item
+	Answers None, not the element the Smalltalk add: answers: the usual way to
+	drop duplicates, ``[x for x in xs if not (x in seen or seen.add(x))]'',
+	relies on it, and kept nothing while add answered a true value."
+
+	self @env0:add: item.
+	^ None
 
 ]
 
@@ -221,7 +226,8 @@ set >> add: item [
 set >> clear [
 	"Remove all elements from the set."
 
-	self @env0:removeAll: self
+	self @env0:removeAll: self.
+	^ None
 
 ]
 
@@ -262,9 +268,10 @@ set >> discard: item [
 		helper does identity-first, then the full rich ==, then coerces."
 		(each ___pyRichEqBool___: probe) ifTrue: [
 			self @env0:remove: each.
-			^ nil
+			^ None
 		]
-	]
+	].
+	^ None
 
 ]
 
@@ -321,22 +328,17 @@ set >> remove: item [
 	mutable-set argument is matched as the equivalent frozenset (CPython
 	set-membership rule); a list/dict/bytearray argument raises TypeError."
 
-	| probe removed |
+	| probe |
 	probe := (item isKindOf: set) ifTrue: [frozenset @env1:__new__: item] ifFalse: [item].
 	probe ___requireHashableAsSetElement___.
-	removed := false.
 	self @env0:do: [:each |
 		"See discard: -- the raw dunder can answer NotImplemented."
 		(each ___pyRichEqBool___: probe) ifTrue: [
 			self @env0:remove: each.
-			removed := true.
-			^ nil
+			^ None
 		]
 	].
-
-	removed ifFalse: [
-		KeyError ___signal___: item
-	]
+	^ KeyError ___signal___: item
 
 ]
 

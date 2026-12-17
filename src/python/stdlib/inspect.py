@@ -8,6 +8,7 @@
 
 # Underscored so ``from inspect import *`` does not re-export them, which is
 # what CPython's own inspect does with its imports.
+import functools as _functools
 import sys as _sys
 import types as _types
 # CPython 3.14 re-exports annotationlib's get_annotations as inspect's own:
@@ -315,25 +316,89 @@ def isawaitable(obj):
 
 
 def isroutine(obj):
-    """CPython's definition, plus the one case its ismethoddescriptor term
-    covers that Grail's stub does not: a BUILT-IN type's method read through
-    the type (``str.upper'', ``object.__hash__'').  CPython reports those as
-    method descriptors; Grail reports a callable carrying ``__objclass__'' and
-    no ``__code__'' -- the line _types._FunctionTypeMeta draws to keep them out
-    of FunctionType.  Without it they read as "data" to classify_class_attrs
-    and pydoc.  A method now includes a decorated one read through an
-    instance (#1458)."""
+    """CPython's definition, plus one case: a method of a built-in CALLABLE type
+    read through the type (``types.FunctionType.__call__'').  CPython's is a slot
+    wrapper, which its ismethoddescriptor term covers; Grail's is a callable
+    carrying ``__objclass__'' and no ``__code__'', of a type with no ``__get__''.
+
+    The last term of CPython's is a singledispatchmethod read through its class
+    or an instance.  It binds, so it is no descriptor, and it is an instance of a
+    plain class, so it is no function either: without its own term it is "data"
+    to classify_class_attrs, and pydoc prints its repr in place of its
+    signature."""
     return (isbuiltin(obj)
             or isfunction(obj)
             or ismethod(obj)
             or ismethoddescriptor(obj)
             or ismethodwrapper(obj)
+            or isinstance(obj, _functools._singledispatchmethod_get)
             or _is_builtin_method_read_through_type(obj))
 
 
 def _is_builtin_method_read_through_type(obj):
     return (not isinstance(obj, type) and callable(obj)
             and hasattr(obj, '__objclass__') and not hasattr(obj, '__code__'))
+
+
+ClosureVars = _namedtuple('ClosureVars', 'nonlocals globals builtins unbound')
+
+
+def getclosurevars(func):
+    """
+    Get the mapping of free variables to their current values.
+
+    Returns a named tuple of dicts mapping the current nonlocal, global
+    and builtin references as seen by the body of the function. A final
+    set of unbound names that could not be resolved is also provided.
+
+    GRAIL: ``nonlocals`` is CPython's answer -- co_freevars paired with
+    __closure__, which Grail reports for a nested function's free variables
+    and for a method's class cell.  CPython finds the other three fields' names
+    in the bytecode (LOAD_GLOBAL, LOAD_ATTR); a Grail code object has none, and
+    no ``co_names`` either, so they are empty unless the code carries
+    ``co_names``, which is then resolved as CPython 3.12 did.
+    """
+
+    if ismethod(func):
+        func = func.__func__
+
+    if not isfunction(func):
+        raise TypeError("{!r} is not a Python function".format(func))
+
+    code = func.__code__
+    # Nonlocal references are named in co_freevars and resolved
+    # by looking them up in __closure__ by positional index
+    if func.__closure__ is None:
+        nonlocal_vars = {}
+    else:
+        nonlocal_vars = {
+            var: cell.cell_contents
+            for var, cell in zip(code.co_freevars, func.__closure__)
+        }
+
+    global_vars = {}
+    builtin_vars = {}
+    unbound_names = set()
+    names = getattr(code, 'co_names', None)
+    if names:
+        import builtins as _builtins
+        global_ns = func.__globals__
+        builtin_ns = global_ns.get("__builtins__", _builtins.__dict__)
+        if ismodule(builtin_ns):
+            builtin_ns = builtin_ns.__dict__
+        for name in names:
+            if name in ("None", "True", "False"):
+                continue
+            try:
+                global_vars[name] = global_ns[name]
+            except KeyError:
+                try:
+                    builtin_vars[name] = builtin_ns[name]
+                except KeyError:
+                    unbound_names.add(name)
+
+    return ClosureVars(nonlocal_vars, global_vars,
+                       builtin_vars, unbound_names)
 
 
 Arguments = _namedtuple('Arguments', 'args, varargs, varkw')
@@ -694,9 +759,18 @@ def _unwrap(obj):
     functools.wraps sets it, so ``signature(lru_cache(f))`` reports f's
     parameters rather than the wrapper's ``(*args, **kwargs)``.  Bounded in
     case a wrapper ever points at itself.
+
+    It stops, as CPython's does, at an object with a ``__signature__'' of its
+    own, at a bound method (``functools.wraps(o.m)'' over a def wraps the BOUND
+    method, whose signature has no ``self''), and at a class: the
+    ``__wrapped__'' of the class classmethod is a descriptor for its instances.
     """
     seen = 0
     while seen < 32:
+        if (isinstance(obj, type)
+                or isinstance(getattr(obj, '__signature__', None), Signature)
+                or _is_bound_method(obj)):
+            return obj
         nxt = getattr(obj, '__wrapped__', None)
         if nxt is None or nxt is obj:
             return obj
@@ -715,15 +789,17 @@ def _signature_from_spec(func, annotation_format=None):
     it already knows instead.
 
     A def with NO parameters carries no spec, so "no spec" alone cannot tell
-    it from a callable nothing is known about.  A ``return`` annotation can:
-    only a def has one, and every def with parameters has a spec -- so
-    ``def f() -> User'' is ``() -> User''.  It answered ``()'' with the
-    annotation lost, and FastAPI, which takes a route's response model from
-    it, validated nothing.
+    it from a callable nothing is known about; its code object can (see
+    _declares_no_parameters).  Read as unknown, ``def f()'' had a signature
+    that bound whatever it was given, so mock's autospec of one refused no
+    call, and ``def f() -> User'' lost the annotation FastAPI takes a route's
+    response model from.
     """
     spec = getattr(func, '__signature_spec__', None)
-    if spec is not None and not spec:
-        return None
+    if spec is None:
+        if not _declares_no_parameters(func):
+            return None
+        spec = ()
     if annotation_format is not None:
         # ``signature(f, annotation_format=Format.FORWARDREF)'': the
         # annotations in the format asked for, as CPython's signature reads
@@ -735,11 +811,6 @@ def _signature_from_spec(func, annotation_format=None):
         ann = annotationlib.get_annotations(func, format=annotation_format)
     else:
         ann = _annotations_for_render(func)
-    if spec is None:
-        if 'return' in ann:
-            return Signature(parameters=[],
-                             return_annotation=ann['return'])
-        return None
     values = _default_values(func, spec)
     params = []
     for index, entry in enumerate(spec):
@@ -759,6 +830,20 @@ def _signature_from_spec(func, annotation_format=None):
     return Signature(parameters=params,
                      return_annotation=ann.get('return', _empty))
 
+
+def _declares_no_parameters(func):
+    """Is func a def that takes nothing, rather than a callable Grail knows no
+    parameters of?
+
+    Both have no ``__signature_spec__''.  Only a def has a code object, and it
+    counts the parameters.  Asked of functions alone: an instance that
+    functools.update_wrapper gave a function's attributes takes what its
+    class's ``__call__'' takes.
+    """
+    code = getattr(func, '__code__', None) if isfunction(func) else None
+    return code is not None and not (
+        code.co_argcount or code.co_kwonlyargcount
+        or code.co_flags & (CO_VARARGS | CO_VARKEYWORDS))
 
 
 def _default_values(func, spec):
@@ -917,9 +1002,10 @@ def _signature_get_user_defined_method(cls, method_name):
     CPython's test is "not a builtin slot wrapper", which is how it declines to
     read a signature off ``type.__call__`` or ``object.__init__`` -- those exist
     on every class and describe nothing about it.  Grail's equivalent is the
-    def-time parameter SPEC: the compiler stamps ``__signature_spec__`` on
-    every def and on nothing else, so having one IS being a Python-level
-    definition, and ``object.__init__`` has none.
+    def-time parameter SPEC or the code object: only a def has either.  They
+    are asked of the function a decorator WRAPS, but the method answered is the
+    decorated one: signature() follows ``__wrapped__'' itself, or does not when
+    it is told not to.
 
     Deliberately not ``method_name in cls.__dict__``, which is CPython's own
     spelling: Grail compiles a class-body def to a Smalltalk METHOD, so it is
@@ -937,11 +1023,12 @@ def _signature_get_user_defined_method(cls, method_name):
     # test_docstring_with_no_signature, gh-103449).
     if isinstance(meth, type):
         return meth
-    for attr in ('__func__', '__wrapped__'):
-        inner = getattr(meth, attr, None)
-        if inner is not None:
-            meth = inner
-    if getattr(meth, '__signature_spec__', None) is None:
+    func = getattr(meth, '__func__', None)
+    if func is not None:
+        meth = func
+    target = _unwrap(meth)
+    if (getattr(target, '__signature_spec__', None) is None
+            and getattr(target, '__code__', None) is None):
         return None
     return meth
 
@@ -1002,7 +1089,7 @@ def _signature_from_class(cls, **kwargs):
         # __get__ -- so its own signature is the whole of it.
         return signature(call, **kwargs)
     if call is not None:
-        return _drop_leading_parameter(signature(call, **kwargs))
+        return _known(_signature_bound_method(signature(call, **kwargs)))
     new = _signature_get_user_defined_method(cls, '__new__')
     init = _signature_get_user_defined_method(cls, '__init__')
     if new is not None and _defines_own_method(cls, '__new__'):
@@ -1015,62 +1102,150 @@ def _signature_from_class(cls, **kwargs):
         factory = init
     if factory is None:
         return None
-    return _drop_leading_parameter(signature(factory, **kwargs))
+    return _known(_signature_bound_method(signature(factory, **kwargs)))
 
 
-def _drop_leading_parameter(sig):
-    """Drop ``self``/``cls`` from a signature read off an unbound factory, or
-    None when there was nothing to read.
+def _takes_no_arguments(cls):
+    """Is cls a class with object's own ``__init__'' and ``__new__'', which is
+    called with nothing?  CPython gives such a class object's signature.
 
-    A signature with NO parameters is not a bound-method signature with its
-    receiver removed -- it is a def that was never introspectable -- and
-    returning an empty Signature on that evidence would CLAIM the class takes
-    no arguments.  None instead, so signature() falls through."""
-    if sig is None:
-        return None
+    Every class between it and object has to be written in Python as well: a
+    native one (json.JSONEncoder) can take arguments and show neither method.
+    """
+    mro = cls.__mro__
+    return (type not in mro
+            and _unwrap(cls.__init__) is object.__init__
+            and _unwrap(cls.__new__) is object.__new__
+            and all(hasattr(base, '___pyDefinedClass___') for base in mro[:-1]))
+
+
+def _is_bound_method(obj):
+    """Is obj a method bound to a receiver, so that its signature is that of its
+    ``__func__`` less the receiver?
+
+    types.MethodType, without what Grail answers that for and CPython does not:
+    types.MethodType itself, and the ``__call__'' of a builtin, of a function or
+    of a bound method, which are method-wrappers.  signature() reads those as
+    builtins."""
+    return (ismethod(obj)
+            and not isinstance(obj, type)
+            and not isinstance(obj, _types.MethodWrapperType)
+            and not _is_builtin_method_read_through_type(obj))
+
+
+def _signature_bound_method(sig):
+    """``sig'', the signature of a function, as the signature of a method bound
+    from it: without the parameter the receiver fills.  CPython's, so a leading
+    ``*args'' stays -- it takes the receiver with whatever else is passed -- and
+    a function with no place for a receiver is a ValueError.
+
+    Nothing is dropped from a signature whose parameters are not known."""
+    if sig._unknown_parameters():
+        return sig
     params = list(sig.parameters.values())
-    if not params:
-        return None
-    return Signature(parameters=params[1:],
-                     return_annotation=sig.return_annotation)
+    if not params or params[0].kind in (_VAR_KEYWORD, _KEYWORD_ONLY):
+        raise ValueError('invalid method signature')
+    if params[0].kind is not _VAR_POSITIONAL:
+        del params[0]
+    return sig.replace(parameters=params)
+
+
+def _known(sig):
+    """sig, or None when it is the last resort, which says nothing about what
+    is taken: the caller then tries its next source."""
+    return None if sig._unknown_parameters() else sig
+
+
+def _unknown_signature():
+    """The signature of a callable Grail knows no parameters of.  It prints as
+    ``()'' and binds any call; see Signature._bind."""
+    sig = Signature()
+    sig._unknown = True
+    return sig
+
+
+def _signature_from_partialmethod(method, **kwargs):
+    """The signature of a functools.partialmethod read through its class: the
+    wrapped function's less what the partialmethod supplies, still with the
+    ``self'' or ``cls'' the call has to pass.  CPython's rule; Grail answers the
+    partialmethod object itself where CPython answers a function that names it
+    in ``__partialmethod__''.
+
+    Over a classmethod it is read already bound to the class, so ``cls'' stays
+    here and signature() drops it as any receiver.  Over a staticmethod nothing
+    is passed, and there is no such parameter to keep."""
+    func = method.func
+    if isinstance(func, staticmethod):
+        return _signature_get_partial(signature(func.__func__, **kwargs), method)
+    if isinstance(func, classmethod):
+        func = func.__func__
+    wrapped_sig = signature(func, **kwargs)
+    sig = _signature_get_partial(wrapped_sig, method, (None,))
+    if sig._unknown_parameters():
+        return sig
+    first = next(iter(wrapped_sig.parameters.values()))
+    if first.kind is _VAR_POSITIONAL:
+        return sig
+    if method.args.count(_functools.Placeholder):
+        first = first.replace(kind=_POSITIONAL_ONLY)
+    return sig.replace(parameters=[first, *sig.parameters.values()])
 
 
 def signature(obj, *args, **kwargs):
     """Return a Signature for ``obj``.
 
-    Resolution order, most specific first:
+    Resolution order, CPython's:
 
-      1. an explicit ``__signature__``;
-      2. the def-time parameter SPEC the compiler stamped on the function --
-         real parameter names, kinds and defaults (see _signature_from_spec),
-         reached through the ``__wrapped__`` chain so a decorated function
+      1. a bound method: the signature of its ``__func__'', less the parameter
+         the receiver fills.  Before anything else, because the function may be
+         a decorator's wrapper: unwrapping the METHOD answered the def under it
+         whole, so ``signature(o.m)'' began with ``self'' wherever m was under
+         functools.wraps, lru_cache or contextmanager;
+      2. whatever the ``__wrapped__`` chain leads to, so a decorated function
          reports the signature of what it wraps rather than
          ``(*args, **kwargs)``;
-      3. the CPython ``__text_signature__`` convention, for callables that
-         advertise one (operator.attrgetter/itemgetter/methodcaller, and the
-         C-implemented functools helpers);
-      4. an empty Signature.
+      3. an explicit ``__signature__``;
+      4. a functools.partialmethod or functools.partial, from what it wraps;
+      5. the def-time parameter SPEC the compiler stamped on the function --
+         real parameter names, kinds and defaults (see _signature_from_spec);
+      6. for a class, its ``__init__'', ``__new__'' or metaclass ``__call__'';
+         for a builtin, CPython's own text; for an instance, its class's
+         ``__call__'';
+      7. a signature that says nothing is known (_unknown_signature), where
+         CPython raises ValueError.
 
-    Step 2 is what makes ``.parameters`` non-empty and ``str(sig)`` real;
-    before it, every Python-defined callable landed on step 4.
+    An object that is not callable has no signature, and that is CPython's
+    TypeError.
     """
+    if not callable(obj):
+        raise TypeError('{!r} is not a callable object'.format(obj))
+
+    if _is_bound_method(obj):
+        return _signature_bound_method(signature(obj.__func__, **kwargs))
+
+    if kwargs.get('follow_wrapped', True):
+        obj = _unwrap(obj)
+        if _is_bound_method(obj):
+            return signature(obj, **kwargs)
+
     sig = getattr(obj, '__signature__', None)
     if isinstance(sig, Signature):
         return sig
+
+    if isinstance(obj, _functools.partialmethod):
+        return _signature_from_partialmethod(obj, **kwargs)
 
     # A functools.partial: the wrapped callable's signature less what the
     # partial supplies, as CPython's _signature_from_callable does.  It
     # answered ``()'', so FastAPI saw no parameters on ``partial(main, "foo")''
     # and never read the query string (test_callable_endpoint).
-    import functools as _functools
     if isinstance(obj, _functools.partial):
         return _signature_get_partial(signature(obj.func, **kwargs), obj)
 
-    target = _unwrap(obj) if kwargs.get('follow_wrapped', True) else obj
-    from_spec = _signature_from_spec(target, kwargs.get('annotation_format'))
+    from_spec = _signature_from_spec(obj, kwargs.get('annotation_format'))
     if from_spec is not None:
         if kwargs.get('eval_str'):
-            from_spec = _signature_eval_str(from_spec, target,
+            from_spec = _signature_eval_str(from_spec, obj,
                                             kwargs.get('globals'),
                                             kwargs.get('locals'))
         return from_spec
@@ -1085,6 +1260,8 @@ def signature(obj, *args, **kwargs):
         if sig is not None:
             return sig
         text = getattr(obj, '__text_signature__', None)
+        if not isinstance(text, str) and _takes_no_arguments(obj):
+            return Signature()
     else:
         # A builtin's own __text_signature__, as CPython's
         # _signature_from_builtin reads it -- a C extension's function carries
@@ -1096,16 +1273,21 @@ def signature(obj, *args, **kwargs):
                 sig = _signature_from_text(text)
                 if sig is not None:
                     return sig
-        # The UNWRAPPED callable, as CPython's _signature_from_callable asks:
-        # ``functools.wraps(object.__new__)'' over a def (warnings.deprecated
-        # wraps __new__ so) reports the builtin's parameters.
-        if _signature_is_builtin(target):
-            bound = getattr(target, '__self__', None) is not None
-            sig = _signature_from_builtins_table(target, 'builtin', bound)
+        # ``sorted.__call__'' is (*args, **kwargs), from the table too; mock
+        # asks it what an autospec of sorted takes.
+        if (_signature_is_builtin(obj)
+                or _is_builtin_method_read_through_type(obj)):
+            bound = getattr(obj, '__self__', None) is not None
+            sig = _signature_from_builtins_table(obj, 'builtin', bound)
             if sig is not None:
                 return sig
         text = getattr(obj, '__call_signature__', None)
-        if not isinstance(text, str):
+        if isinstance(text, str):
+            # Real Parameters, so getfullargspec can read them.
+            sig = _signature_from_text(text)
+            if sig is not None:
+                return sig
+        else:
             call = getattr(type(obj), '__call__', None)
             text = getattr(call, '__text_signature__', None) if call is not None else None
         if not isinstance(text, str):
@@ -1114,9 +1296,7 @@ def signature(obj, *args, **kwargs):
                 return sig
     if isinstance(text, str):
         return Signature(text=text)
-    sig = Signature()
-    sig._unknown = True
-    return sig
+    return _unknown_signature()
 
 
 def _signature_get_partial(wrapped_sig, partial, extra_args=()):
@@ -1124,8 +1304,12 @@ def _signature_get_partial(wrapped_sig, partial, extra_args=()):
     look like after applying a 'functools.partial' object (or alike)
     on it.
 
-    CPython 3.14's.
+    CPython 3.14's, but for a function Grail knows no parameters of: what is
+    left of those is not known either.
     """
+    if wrapped_sig._unknown_parameters():
+        return _unknown_signature()
+
     import functools
     from collections import OrderedDict
     placeholder = getattr(functools, 'Placeholder', object())
@@ -1347,7 +1531,7 @@ def _signature_from_call_method(obj, **kwargs):
     call = _signature_get_user_defined_method(cls, '__call__')
     if call is None:
         return None
-    return _drop_leading_parameter(signature(call, **kwargs))
+    return _known(_signature_bound_method(signature(call, **kwargs)))
 
 
 class Signature:
@@ -1391,7 +1575,7 @@ class Signature:
             out[p.name] = p
         return out
 
-    def _rendered_parts(self):
+    def _rendered_parts(self, quote_annotation_strings=True):
         """The parameter list as CPython renders it, ONE ENTRY PER ELEMENT --
         the ``/`` and bare ``*`` separators included as entries of their own.
 
@@ -1418,7 +1602,9 @@ class Signature:
 
             annotated = p.annotation is not Parameter.empty
             if annotated:
-                text = text + ': ' + formatannotation(p.annotation)
+                text = text + ': ' + formatannotation(
+                    p.annotation,
+                    quote_annotation_strings=quote_annotation_strings)
             if p.default is not Parameter.empty:
                 text = text + (' = ' if annotated else '=') + repr(p.default)
             rendered.append(text)
@@ -1452,22 +1638,22 @@ class Signature:
         described the class as though it were a plain value
         (``Color = <enum 'Color'>'').
 
-        *quote_annotation_strings* is accepted and ignored: it asks for a string
-        annotation to be rendered WITHOUT its quotes, and Grail's
-        formatannotation has no such mode.  Ignoring it renders a string
-        annotation quoted, which is what this module already did everywhere
-        else -- consistent, and wrong only for a signature built with the
-        STRING annotation format, which Grail does not produce.
+        With *quote_annotation_strings* false a string annotation is rendered
+        without its quotes.  pydoc asks for that, having read the annotations in
+        the STRING format: it was ignored, so help() of any annotated function
+        read ``f(x: 'int') -> 'str'``.
         """
 
         if self._text is not None:
             return self._text
-        parts = self._rendered_parts()
+        parts = self._rendered_parts(quote_annotation_strings)
         rendered = '(' + ', '.join(parts) + ')'
         if max_width is not None and len(rendered) > max_width:
             rendered = '(\n    ' + ',\n    '.join(parts) + '\n)'
         if self.return_annotation is not Parameter.empty:
-            rendered = rendered + ' -> ' + formatannotation(self.return_annotation)
+            rendered = rendered + ' -> ' + formatannotation(
+                self.return_annotation,
+                quote_annotation_strings=quote_annotation_strings)
         return rendered
 
     def __repr__(self):
@@ -1509,11 +1695,13 @@ class Signature:
 
         A signature whose parameters Grail does not know -- the text-only form,
         or the empty fallback for a callable with no recoverable signature --
-        still binds to nothing rather than refusing a call it cannot judge.
-        CPython has no such signature to bind: it raises ValueError from
-        signature() instead."""
+        binds any call, as ``(*args, **kwargs)'', rather than refusing one it
+        cannot judge.  The arguments are kept: bound to nothing, every call
+        looked like every other, and a mock specced on such a callable passed
+        assert_called_with whatever it was asked.  CPython has no such
+        signature to bind: it raises ValueError from signature() instead."""
         if self._unknown_parameters():
-            return BoundArguments(self, {})
+            return _ANY_CALL._bind(args, kwargs, partial=partial)
 
         arguments = {}
 
@@ -1658,6 +1846,10 @@ class Signature:
 # The old private name, kept because Grail code and third-party call sites
 # both reference it.
 _Signature = Signature
+
+# What a signature whose parameters are not known binds a call as.
+_ANY_CALL = Signature([Parameter('args', Parameter.VAR_POSITIONAL),
+                       Parameter('kwargs', Parameter.VAR_KEYWORD)])
 
 
 _POSITIONAL_ONLY = Parameter.POSITIONAL_ONLY
@@ -2638,22 +2830,27 @@ def isdatadescriptor(object):
     return hasattr(tp, "__set__") or hasattr(tp, "__delete__")
 
 
-def ismethoddescriptor(obj):
-    # STILL A STUB, deliberately, unlike isdatadescriptor above.  CPython's test
-    # is ``hasattr(type(obj), "__get__") and not hasattr(type(obj), "__set__")'',
-    # which in Grail would answer True for every UnboundMethod and BoundMethod --
-    # both are reached through a __get__ -- and so would reroute pydoc.docroutine
-    # and pydoc.render_doc for every ordinary method in the corpus.  Nothing
-    # measured needs it, so it keeps the conservative answer until something does.
-    #
-    # The one exception is a built-in type's class method as its __dict__
-    # holds it, ``dict.__dict__['fromkeys'']'': Grail has the real
-    # classmethod_descriptor for that, which CPython's test calls a method
-    # descriptor, and doctest's _from_module raises "object must be a class
-    # or function" for a routine that is none of the kinds it knows -- so
-    # every DocTestSuite over a module holding a built-in type failed to load
-    # (test_builtin, test_enum).
-    return isinstance(obj, _types.ClassMethodDescriptorType)
+def ismethoddescriptor(object):
+    """Return true if the object is a method descriptor.
+
+    But not if ismethod() or isclass() or isfunction() are true.
+
+    CPython's own test: the TYPE has a __get__ and neither a __set__ nor a
+    __delete__.  So a staticmethod, classmethod, partialmethod, cached_property
+    or singledispatchmethod as a class's __dict__ holds it, a built-in type's
+    method read through the type, and an instance of any user class with only a
+    __get__.
+
+    It was a stub that answered True for one built-in kind, because the test
+    would have been True for every ordinary method.  isfunction and ismethod
+    have since come to tell the truth about those, and they are excluded first."""
+    if isclass(object) or ismethod(object) or isfunction(object):
+        # mutual exclusion
+        return False
+    tp = type(object)
+    return (hasattr(tp, "__get__")
+            and not hasattr(tp, "__set__")
+            and not hasattr(tp, "__delete__"))
 
 
 def isabstract(object):

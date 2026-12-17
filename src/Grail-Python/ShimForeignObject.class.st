@@ -3,6 +3,10 @@ extension (e.g. a numpy DType).  Holds the raw pointer (cPtr) and the name
 its Python __name__ reports (typeName).  Created by
 CPythonShim>>foreignProxyForPointer:typeName:.
 
+A C type's own str or bytes is a ShimForeignStr or ShimForeignBytes over one of
+these, so ask ___foreignProxy___, not isKindOf:, whether a VALUE is a C object.
+A C type is always one of these.
+
 Instances are never committed: the pointer is into this gem's process, so a
 committed proxy would point at nothing in the next session, and a C object
 can be released only while its proxy is temporary (docs/Shim_Memory.md).  A
@@ -16,7 +20,8 @@ Class {
 		'typeName',
 		'view',
 		'compareHash',
-		'arrayDispatch'
+		'arrayDispatch',
+		'standIn'
 	],
 	#gs_options : [
 		'instancesNonPersistent'
@@ -36,6 +41,30 @@ ShimForeignObject >> ___compareHashBits: anInteger [
 	crosses; nil (a proxy built by hand) means ask C every time."
 
 	compareHash := anInteger
+
+]
+
+{ #category : 'Grail-Private' }
+ShimForeignObject >> ___foreignProxy___ [
+	"Itself -- see object >> ___foreignProxy___."
+
+	^ self
+
+]
+
+{ #category : 'Grail-Private' }
+ShimForeignObject >> ___standIn___ [
+	"The ShimForeignStr or ShimForeignBytes that stands for this proxy's C
+	object; nil for an object that is neither a str nor a bytes."
+
+	^ standIn
+
+]
+
+{ #category : 'Grail-Private' }
+ShimForeignObject >> ___standIn___: aString [
+
+	standIn := aString
 
 ]
 

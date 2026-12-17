@@ -93,8 +93,9 @@ ScopeCallShadowingTestCase >> testAgreesWithCPythonThroughIR [
 	"Every check reads CPython's answer through IR, in strict mode, with no
 	fallback: a bound name is an ordinary call on both paths, and a module
 	global's probe is built as the text writes it.  The KNOWN gaps are
-	CPython's answers Grail does not give for other reasons (#2396, the
-	builtin's frame walk in a class body)."
+	CPython's answers Grail does not give for other reasons (#2396).  The
+	builtin's frame walk in a class body reads the class namespace here
+	(#2410), so the module's dir() handed to it agrees."
 
 	| mod |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
@@ -102,7 +103,7 @@ ScopeCallShadowingTestCase >> testAgreesWithCPythonThroughIR [
 	mod := self ___load: true.
 	self assert: (self ___repr: #'DISAGREEMENTS' in: mod) equals: '[]'.
 	self assert: (self ___repr: #'KNOWN_DISAGREEING' in: mod)
-		equals: '[''moddef.class_module_def_before'', ''module.module_comprehension_unbound'']'.
+		equals: '[''module.module_comprehension_unbound'']'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]

@@ -725,14 +725,19 @@ CallAst class >> ___recordClassCellMethod___ [
 	the cell too, which is what ``__closure__'' is asked about.  Silently does
 	nothing outside a class body, where there is no method to attribute it to.
 
-	Recorded under its code-table key too (ClassDefAst >>
-	___codeTableKeyFor___:), the selector its function handle looks itself up
-	by, which UnboundMethod >> ___classCellOwnerFor___: and the co_freevars
-	stamp (Behavior >> ___grailStampClassCellFreevars___:owner:) match against.
-	For a property's setter (``___propSetter_x'') and deleter (``___propDeleter_x'') that is
-	not the def's name, so neither reported the cell, and dataclass(slots=True)
+	Recorded under its code-table key (ClassDefAst >> ___codeTableKeyFor___:),
+	the selector its function handle looks itself up by, which UnboundMethod >>
+	___classCellOwnerFor___: and the co_freevars stamp (Behavior >>
+	___grailStampClassCellFreevars___:owner:) match against.  For a property's
+	setter (``___propSetter_x'') and deleter (``___propDeleter_x'') that is not
+	the def's name, so neither reported the cell, and dataclass(slots=True)
 	could not re-point it at the new class (test_dataclasses'
-	test_slots_dunder_class_property_deleter)."
+	test_slots_dunder_class_property_deleter).
+
+	ONLY under that key, not the def's name as well.  A property's getter,
+	setter and deleter are three defs with one name, and the getter's key IS
+	that name, so recording the name too gave the getter the cell whichever
+	accessor used it (#2445)."
 
 	| names node last |
 	names := self classCellMethodNames.
@@ -742,7 +747,6 @@ CallAst class >> ___recordClassCellMethod___ [
 	[node notNil] whileTrue: [
 		(node isKindOf: ClassDefAst) ifTrue: [
 			last == nil ifTrue: [^ self].
-			names add: last ___mangledName___ asSymbol.
 			names add: (node ___codeTableKeyFor___: last) asSymbol.
 			^ self].
 		(node isKindOf: FunctionDefAst) ifTrue: [last := node].

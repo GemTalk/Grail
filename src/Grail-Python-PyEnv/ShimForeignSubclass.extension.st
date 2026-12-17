@@ -3,12 +3,17 @@ Extension { #name : 'ShimForeignSubclass' }
 { #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass class >> ___grailDefinesBelowForeignBase___: aName [
 	"Does a Python class between this one and the foreign base define aName
-	in its own __dict__?"
+	in its own __dict__ -- or hold another base's, which __dict__ leaves out?
+	``class C(np.float64, Mixin)'' runs Mixin's __init__, for float64 has none
+	(importlib class >> ___mergeSecondaryBases___:bases:resolved:)."
 
-	| c |
+	| c family |
+	family := importlib @env0:___pythonNameFamilyOf___: aName @env0:asSymbol.
 	c := self.
 	[c @env0:notNil and: [c ~~ ShimForeignSubclass]] whileTrue: [
 		((c ___pyAttrLoad___: #'__dict__') __contains__: aName) == true ifTrue: [^ true].
+		(family @env0:anySatisfy: [:sel | c @env0:includesSelector: sel environmentId: 1])
+			ifTrue: [^ true].
 		c := c @env0:superclass].
 	^ false
 
@@ -73,29 +78,24 @@ ShimForeignSubclass class >> __base__ [
 
 { #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass class >> __bases__ [
-	"The foreign type for a class built directly on it, as CPython has it."
+	"The foreign type for a class built directly on it, as CPython has it.  One
+	with other bases beside it has them all recorded, where super looks."
 
-	| base |
-	base := ShimForeignSubclass @env0:___foreignBaseOf: self.
+	((importlib @env0:___miRegistry___) @env0:includesKey: self) ifTrue: [^ super __bases__].
 	((ShimForeignSubclass @env0:___foreignBases) @env0:includesKey: self) ifTrue: [
-		^ self ___grailAsTuple___: (Array @env0:with: base)].
+		^ self ___grailAsTuple___:
+			(Array @env0:with: (ShimForeignSubclass @env0:___foreignBaseOf: self))].
 	^ super __bases__
 
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass class >> __mro__ [
-	"The Smalltalk chain with this class in it replaced by the foreign type,
-	so ``class Sub(Box)'' reads (Sub, Box, object) as in CPython (the foreign
-	type's own C bases are not walked)."
+	"The C type's own MRO takes this class's place in a subclass's, where every
+	reader of an MRO has it (importlib class >> ___withForeignMro___:).  Kept
+	because an installed Grail cannot drop an env-1 method."
 
-	| base out |
-	base := ShimForeignSubclass @env0:___foreignBaseOf: self.
-	base @env0:isNil ifTrue: [^ super __mro__].
-	out := Array @env0:new.
-	(super __mro__) @env0:do: [:c |
-		out @env0:add: (c == ShimForeignSubclass ifTrue: [base] ifFalse: [c])].
-	^ self ___grailAsTuple___: out
+	^ super __mro__
 
 ]
 

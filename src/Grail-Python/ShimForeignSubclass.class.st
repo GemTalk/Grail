@@ -47,6 +47,21 @@ ShimForeignSubclass class >> ___foreignBases [
 ]
 
 { #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass class >> ___foreignMroOf: aClass [
+	"The MRO of the C type aClass descends from, as C has it: the type, then
+	every class it inherits -- proxies for C types, Grail's own for the
+	built-ins among them, as numpy.float64's ends with float and object.  Empty
+	when aClass has no C type in this session."
+
+	| base |
+	base := self ___foreignBaseOf: aClass.
+	base isNil ifTrue: [^ #()].
+	^ [base @env1:___pyAttrLoad___: #'__mro__']
+		on: AbstractException do: [:ex | ex return: {base. Object}]
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass class >> ___grailForeignBaseProxy___ [
 	"The proxy of the C type this class descends from (see ___foreignBaseOf:)."
 

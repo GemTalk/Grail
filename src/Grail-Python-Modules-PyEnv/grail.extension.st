@@ -52,6 +52,19 @@ grail >> ___moduleFunctionForCode___: aCode [
 
 ]
 
+{ #category : 'Grail-Slots' }
+grail >> ___slotValue___: aSym of: anObject [
+	"What anObject keeps in the slot, nil when it is empty.  Kept per object when
+	the slot has no position -- a str subclass has no room for one -- or had none
+	when the value was stored."
+
+	| idx value |
+	idx := anObject ___pySlotIndexFor___: aSym.
+	value := idx == 0 ifTrue: [nil] ifFalse: [anObject ___pySlotAt___: idx].
+	^ value == nil ifTrue: [anObject @env0:dynamicInstVarAt: aSym] ifFalse: [value]
+
+]
+
 { #category : 'Grail-Annotations' }
 grail >> _annotate_native_format: anAnnotate _: aFormat [
 	"grail._annotate_native_format(annotate, format) -- what annotationlib calls
@@ -106,6 +119,17 @@ grail >> _code_reads_only_its_arguments: aCode [
 
 	(aCode @env0:isKindOf: PyCode) ifFalse: [^ false].
 	^ aCode @env0:___readsOnlyItsArguments___
+
+]
+
+{ #category : 'Grail-Slots' }
+grail >> _declares_slot: anObject _: aName [
+	"grail._declares_slot(obj, name) -- is name in the __slots__ of obj's class or
+	of one it inherits from?  Then _slot_read, _slot_store and _slot_delete reach
+	what obj keeps there."
+
+	^ (anObject @env0:isKindOf: Behavior) @env0:not
+		@env0:and: [anObject @env0:class ___pyDeclaredSlotInChain___: aName @env0:asSymbol]
 
 ]
 
@@ -227,6 +251,55 @@ grail >> _methods_named_by_type: aClass [
 	(aClass @env0:isKindOf: Behavior) ifFalse: [
 		^ TypeError ___signal___: '_methods_named_by_type() expects a class'].
 	aClass ___classHolderAttrStore___: #'___methodsNamedByType___' put: true.
+	^ None
+
+]
+
+{ #category : 'Grail-Slots' }
+grail >> _slot_delete: anObject _: aName [
+	"grail._slot_delete(obj, name) -- empty the slot; AttributeError when it is
+	empty already, in the words of CPython's member descriptor."
+
+	| sym idx |
+	sym := aName @env0:asSymbol.
+	(self ___slotValue___: sym of: anObject) == nil
+		ifTrue: [^ AttributeError ___signal___: aName].
+	idx := anObject ___pySlotIndexFor___: sym.
+	idx == 0 ifFalse: [anObject ___pySlotAt___: idx put: nil].
+	(anObject @env0:dynamicInstVarAt: sym) == nil
+		ifFalse: [anObject @env0:removeDynamicInstVar: sym].
+	^ None
+
+]
+
+{ #category : 'Grail-Slots' }
+grail >> _slot_read: anObject _: aName [
+	"grail._slot_read(obj, name) -- what obj keeps in its slot, or
+	AttributeError.  NOT ``obj.name'', which is whatever the class has under the
+	name now: a property put over the slot, say, whose getter reads the slot."
+
+	| value |
+	value := self ___slotValue___: aName @env0:asSymbol of: anObject.
+	value == nil ifTrue: [^ AttributeError @env0:___signalMissing___: aName on: anObject].
+	^ value
+
+]
+
+{ #category : 'Grail-Slots' }
+grail >> _slot_store: anObject _: aName _: aValue [
+	"grail._slot_store(obj, name, value) -- fill the slot, past whatever the
+	class has under the name now (_slot_read)."
+
+	| sym idx |
+	sym := aName @env0:asSymbol.
+	idx := anObject ___pySlotIndexFor___: sym.
+	idx == 0 ifTrue: [
+		anObject ___pyStoreDynamic___: sym put: aValue.
+		^ None].
+	anObject ___pySlotAt___: idx put: aValue.
+	"One home per name, as Object >> ___pyAttrStore___:put: keeps it."
+	(anObject @env0:dynamicInstVarAt: sym) == nil
+		ifFalse: [anObject @env0:removeDynamicInstVar: sym].
 	^ None
 
 ]

@@ -10,6 +10,16 @@ numbers_Real class >> ___grailBuiltinPropertyNames___ [
 ]
 
 { #category : 'Grail-Mixins' }
+numbers_Real class >> ___grailDataDescriptorNamed___: aSym [
+	"As a Python class with these properties would answer
+	(Object class >> ___grailMarkDataDescriptors___)."
+
+	^ (self ___grailOwnPropertyNames___ @env0:includesIdentical: aSym)
+		or: [super ___grailDataDescriptorNamed___: aSym]
+
+]
+
+{ #category : 'Grail-Mixins' }
 numbers_Real class >> ___grailOwnPropertyNames___ [
 	"real and imag are properties in CPython's numbers.Real, so a class read
 	(``numbers.Real.real'', ``vars(numbers.Real)'') answers a property object,

@@ -1225,6 +1225,9 @@ Object class >> ___grailCompileIndexedPair___: aName position: pos forwardGetter
 	forwardSetter: likewise a Python __setattr__ in the chain must see every
 	store, so the setter half forwards to ``self __setattr__: 'x' _: v'' --
 	whose default tail writes the position by index, not through this pair.
+	And the setter of a name that a METHOD of this class or an ancestor has too
+	says so after its store, for ``self.x()'' to find the attribute
+	(___grailNoteOverridingStores___).
 	Guarded compiles, category ``Grail-Inferred Slots'', like the rest.
 
 	THE OWNER GUARD.  The position literal is right for THIS class's layout
@@ -1265,7 +1268,7 @@ Object class >> ___grailCompileIndexedPair___: aName position: pos forwardGetter
 			ifFalse: [getter @env0:, ': ___1' @env0:, lf @env0:,
 			guard @env0:, 'self ___pyAttrStore___: #''' @env0:, n @env0:, ''' put: ___1.  ^ self].' @env0:, lf @env0:,
 			'	' @env0:, p @env0:, ' @env0:> self @env0:_basicSize ifTrue: [self @env0:size: ' @env0:, p @env0:, '].' @env0:, lf @env0:,
-			'	self @env0:at: ' @env0:, p @env0:, ' put: ___1'])
+			'	self @env0:at: ' @env0:, p @env0:, ' put: ___1' @env0:, (self @env0:___grailOverrideNoteFor___: n)])
 		category: 'Grail-Inferred Slots'
 		scope: scope]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
@@ -1326,6 +1329,22 @@ Object class >> ___grailCompileSlotIndexTable___ [
 	[self ___compileMethod: src category: 'Grail-Slots']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailDataDescriptorNamed___: aSym [
+	"Has this class, or one it inherits from, been given a data descriptor for
+	aSym?  Such a class compiles its own answer (object class >>
+	___grailCompileDataDescriptorNames___:); every other one answers here.
+
+	CPython reads a data descriptor ahead of the instance's own dict, so a read
+	that has found a value in the object asks this before answering it: one
+	method-cached send.  ``Yes'' is only that the MRO has to be looked at
+	(___grailDataDescriptorRead___:stored:), since a nearer class may have
+	bound the name to something else."
+
+	^ false
 
 ]
 
@@ -2530,7 +2549,11 @@ Object class >> ___grailInstallAttrMethodShadows___: attrNames [
 					so the class attribute shadows the property entirely; a
 					getter that ANSWERS the value is what that takes, and the
 					call forwarder below would call the value instead."
-					(self ___grailInheritedPropertySetterOwner___: s) == nil
+					"...and only when the body gave the name a value: ``p: int''
+					alone declares it and binds nothing, so the property stands."
+					((self ___grailInheritedPropertySetterOwner___: s) == nil
+						or: [(self ___nearestStoredClassAttrFrom___: self through: self
+							name: s @env0:asSymbol) == nil])
 						ifTrue: [shadowed := Array @env0:new]
 						ifFalse: [
 							self
@@ -4545,8 +4568,7 @@ Object class >> ___grailPropertyShadowSourceFor___: aName [
 	@property:
 
 	    kind
-	        ^ self ___descriptorGet___:
-	            (self @env0:class ___classAttrOwnOrInherited___: #'kind')
+	        ^ self ___instanceClassAttrGet___: (self ___dynamicClassAttr___: #'kind')
 
 	It RETURNS the value where the method-shadow forwarder CALLS it
 	(___grailShadowSourceFor___:nargs:).  That is the whole difference between
@@ -4555,9 +4577,9 @@ Object class >> ___grailPropertyShadowSourceFor___: aName [
 
 	It must not read through ___pyAttrLoad___: that load resolves an instance
 	read by performing this very selector, so going back through it would
-	recurse.  ___descriptorGet___: is the step the ordinary class-attribute
-	branch of the load applies, so a function stored as the attribute still
-	reads as a bound method.
+	recurse.  ___instanceClassAttrGet___: is the step the ordinary
+	class-attribute branch of the load applies, so a function stored as the
+	attribute still reads as a bound method.
 
 	IT READS THROUGH ___dynamicClassAttr___, NOT THE RAW HOLDER.  This used
 	to emit ___classAttrOwnOrInherited___ -- the raw committed reader, which
@@ -4577,7 +4599,7 @@ Object class >> ___grailPropertyShadowSourceFor___: aName [
 
 	lf := Character @env0:lf @env0:asString.
 	^ aName @env0:, lf
-		@env0:, '	^ self ___descriptorGet___: (self ___dynamicClassAttr___: #'''
+		@env0:, '	^ self ___instanceClassAttrGet___: (self ___dynamicClassAttr___: #'''
 		@env0:, aName @env0:, ''')'
 
 ]
@@ -6162,8 +6184,10 @@ Object class >> ___pyClassDefined___: attrNames [
 	itself; none of the in-tree ones has an entry that wants __set_name__."
 
 	self ___grailInstallOrigBases___.
+	self @env0:___grailNoteOverridingStores___.
 	self ___grailInstallAttrMethodShadows___: attrNames.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
+	self @env0:___grailMarkDataDescriptors___.
 	^ self ___invokeSetNameHooks___: attrNames
 
 ]
@@ -8554,6 +8578,12 @@ Object >> ___classBodyAttrOutrankedByMethod___: aSym [
 		(aSym @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1.
 	owner == nil ifTrue: [^ false].
 	owner @env0:isMeta ifFalse: [^ false].
+	"And ``mk:'' a setter: a base's ``@classmethod def mk(cls, a)'' is ``mk:''
+	too, beside a subclass's ``@classmethod def mk(cls)''.  No attribute is
+	there to outrank, and calling it one sent the read past the class side."
+	(self @env0:class ___grailIsDefCategory___:
+		(owner @env0:categoryOfSelector: (aSym @env0:asString @env0:, ':') @env0:asSymbol
+			environmentId: 1)) ifTrue: [^ false].
 	^ self ___methodDefinedFrom___: startClass
 		upTo: owner @env0:thisClass name: aSym
 
@@ -12044,7 +12074,9 @@ Object >> ___grailInstallAttrFunctionForwarder___: aName value: aValue [
 	(family @env0:anySatisfy: [:sel |
 		(self @env0:whichClassIncludesSelector: sel environmentId: 1) @env0:notNil])
 			ifTrue: [^ self].
-	^ self ___grailCompileHookForwardersFor___: nm value: aValue
+	self ___grailCompileHookForwardersFor___: nm value: aValue.
+	"The store that put the function in the class found no method to override."
+	^ self @env0:___grailForgetSelfSendNameConsidered___: nm @env0:asSymbol
 
 ]
 
@@ -12487,6 +12519,42 @@ Object >> ___grailMemberDescriptor___: aName doc: aDoc [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailMergedPairEntry___: aSym setter: setterSym owner: owner setterOwner: setterOwner [
+	"___grailPairEntry___:setter: where owner's aSym is a COPY of a secondary
+	base's method (importlib ___mergeSecondaryBases___).  It stands where the
+	class it came from stands in the MRO, so a class before that one, or that one
+	itself, may hold a value of the name:
+
+	    class A: p = 5                      # M().p is 5, whatever S has
+	    class S:
+	        @property
+	        def p(self): ...
+	    class M(A, S): pass"
+
+	| stored mro |
+	stored := self ___nearestStoredClassAttrFrom___: self @env0:class through: owner name: aSym.
+	stored == nil ifFalse: [^ self ___grailStoredPairEntry___: stored].
+	"owner's own ``def p(self, x)'' beside the copied getter."
+	(owner == setterOwner
+		and: [(owner @env0:categoryOfSelector: setterSym environmentId: 1) == #'Grail-MI-Inherited'])
+			ifFalse: [^ #def].
+	mro := importlib @env0:___storedMroOf___: owner.
+	mro == nil ifTrue: [^ #property].
+	mro @env0:do: [:each |
+		(each ~~ owner and: [each @env0:isKindOf: Behavior]) ifTrue: [
+			stored := self ___nearestStoredClassAttrFrom___: each through: each name: aSym.
+			stored == nil ifFalse: [^ self ___grailStoredPairEntry___: stored].
+			(each @env0:includesSelector: aSym environmentId: 1) ifTrue: [
+				(each @env0:___grailDeclaresProperty___: aSym) ifTrue: [^ #property].
+				(each @env0:categoryOfSelector: aSym environmentId: 1) == #'Grail-MI-Inherited' ifFalse: [
+					^ (each @env0:___grailWritesPropertySetter___: setterSym)
+						ifTrue: [#property]
+						ifFalse: [#def]]]]].
+	^ #property
+
+]
+
 { #category : 'Grail-Metaclass' }
 Object >> ___grailMetaclass___ [
 	"The ``metaclass='' in effect for this class, or nil.  SESSION-LOCAL and keyed
@@ -12753,6 +12821,25 @@ Object >> ___grailMetaclassOwnedCategory___: aSym [
 ]
 
 { #category : 'Grail-Class Namespace' }
+Object >> ___grailMetaclassPropertyDelete___: aSym [
+	"``del Cls.x'' where Cls's metaclass compiled a property x: has its deleter,
+	or the data descriptor that has replaced it, taken the delete?"
+
+	| entry deleter |
+	(self ___grailMetaclass___) == nil ifTrue: [^ false].
+	entry := self ___grailMetaclassPropertyEntry___: aSym.
+	(entry ~~ nil and: [entry @env0:isKindOf: Array]) ifTrue: [
+		(self ___isDataDescriptorValue___: (entry @env0:at: 1)) ifFalse: [^ false].
+		self ___descriptorDelete___: (entry @env0:at: 1).
+		^ true].
+	deleter := self ___grailMetaclassPropertyDeleter___: aSym.
+	deleter == nil ifTrue: [^ false].
+	self @env0:performMethod: deleter.
+	^ true
+
+]
+
+{ #category : 'Grail-Class Namespace' }
 Object >> ___grailMetaclassPropertyDeleter___: aSym [
 	"The compiled DELETER of a @property this class's recorded metaclass chain
 	holds under aSym -- the ``___propDeleter_<name>'' selector ClassDefAst
@@ -12767,6 +12854,22 @@ Object >> ___grailMetaclassPropertyDeleter___: aSym [
 	owner := meta @env0:whichClassIncludesSelector: deleterSym environmentId: 1.
 	owner @env0:isNil ifTrue: [^ nil].
 	^ owner @env0:compiledMethodAt: deleterSym environmentId: 1
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailMetaclassPropertyEntry___: aSym [
+	"What this class's recorded metaclass has under aSym, when a class on its
+	chain compiled a property of that name: that class, while the property is
+	what the name holds; { value }, raw, once the metaclass has been given
+	something else (``Meta.p = 5''); or nil for no such property."
+
+	| owner stored |
+	owner := self ___grailMetaclassPropertyOwner___: aSym.
+	owner == nil ifTrue: [^ nil].
+	stored := self ___nearestStoredClassAttrFrom___: self ___grailMetaclass___
+		through: owner name: aSym.
+	^ stored == nil ifTrue: [owner] ifFalse: [{ stored }]
 
 ]
 
@@ -12879,6 +12982,25 @@ Object >> ___grailMetaclassPropertyRole___: aSym [
 	((owner @env0:categoryOfSelector: aSym environmentId: 1)
 		@env0:= #'Grail-Enum Metaclass Property') ifTrue: [^ 1].
 	^ 0
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailMetaclassPropertyStore___: aName value: aValue [
+	"``Cls.x = v'' where Cls's metaclass compiled a property x: does the
+	property, or the data descriptor that has replaced it, take the store?"
+
+	| entry |
+	entry := self ___grailMetaclassPropertyEntry___: aName @env0:asString @env0:asSymbol.
+	entry == nil ifTrue: [^ false].
+	(entry @env0:isKindOf: Array) ifTrue: [
+		(self ___isDataDescriptorValue___: (entry @env0:at: 1)) ifFalse: [^ false].
+		self ___descriptorSet___: (entry @env0:at: 1) value: aValue.
+		^ true].
+	object @env0:___grailStoringDo___: [
+		self @env0:with: aValue performMethod: (entry @env0:compiledMethodAt:
+			(aName @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1)].
+	^ true
 
 ]
 
@@ -13281,6 +13403,68 @@ Object >> ___grailOwnsCommittedAttr___: aClass name: aSym [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailPairEntry___: aSym setter: setterSym [
+	"My class answers both aSym and setterSym, ``p'' and ``p:'', the two
+	selectors a @property compiles to.  What is the attribute itself?  CPython
+	takes the first class in the MRO that holds the name, whatever it holds, so
+	a property's methods count only while nothing nearer has the name:
+
+	  #property    the property they were compiled for
+	  { value }    a value some class was given instead, raw: ``C.p = 5'',
+	               ``mock.patch.object(C, 'p', 5)'', a decorated def
+	  #def         a method: ``def p(self)'' over an inherited property, or two
+	               defs of a name that differ in their argument count
+	  #slot        a __slots__ name declared over an inherited property
+	  #accessor    a pair no @property wrote: a built-in's, or the shadow a class
+	               body's ``p = 5'' compiles over an inherited property
+	               (___grailInstallAttrMethodShadows___:)
+
+	Reads, stores and deletes all ask here, so they cannot disagree.
+
+	This method answers for a property its class declares, on every read of one;
+	the rest are ___grailReplacedPairEntry___:setter:owner:setterOwner:.  The
+	setter may be inherited: ``@Base.p.getter'' then ``@p.setter'' compile p and
+	the def Base's setter sends, but no setter.  The
+	list of declared names is what keeps it quick: looking up a method's category
+	takes as long as the rest of this."
+
+	| cls owner setterOwner stored |
+	cls := self @env0:class.
+	owner := cls @env0:whichClassIncludesSelector: aSym environmentId: 1.
+	setterOwner := cls @env0:whichClassIncludesSelector: setterSym environmentId: 1.
+	((owner == setterOwner or: [owner @env0:inheritsFrom: setterOwner])
+		and: [owner @env0:___grailDeclaresProperty___: aSym]) ifFalse: [
+			^ self ___grailReplacedPairEntry___: aSym setter: setterSym owner: owner setterOwner: setterOwner].
+	stored := self ___nearestStoredClassAttrFrom___: cls through: owner name: aSym.
+	stored == nil ifFalse: [^ self ___grailStoredPairEntry___: stored].
+	((self ___pySlotIndexFor___: aSym) @env0:~= 0
+		and: [self ___grailSlotDeclaredBefore___: owner name: aSym]) ifTrue: [^ #slot].
+	^ #property
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailPropertyAccessorsOf___: aSym [
+	"The selectors, besides the getter's, that my own property aSym compiled to;
+	empty when I declare none of that name.  ``del C.p'' removes them with the
+	getter: a setter alone reads as a method ``p'' of one argument, and a base
+	class's property stores through whatever ___propSetter_p: it finds."
+
+	| name |
+	name := aSym @env0:asString.
+	(self @env0:___grailOwnsProperty___: aSym setter: (name @env0:, ':') @env0:asSymbol)
+		ifFalse: [^ #()].
+	^ ({ name @env0:, ':'.
+		'___propSetter_' @env0:, name @env0:, ':'.
+		'____propSetter_' @env0:, name @env0:, ':kw:'.
+		'___propDeleter_' @env0:, name.
+		'____propDeleter_' @env0:, name @env0:, ':kw:' }
+			@env0:collect: [:each | each @env0:asSymbol])
+				@env0:select: [:each | self @env0:includesSelector: each environmentId: 1]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailPropertyOwns___: aSym [
 	"Whether the nearest class that defines ``aSym'' on the instance side
@@ -13492,11 +13676,9 @@ Object >> ___grailPyDefinedAccessorPair___: getterSym setter: setterSym [
 	leaves on that first line.
 
 	NOT covered, deliberately: a pair whose getter and setter are declared on
-	DIFFERENT classes -- ``@Base.p.getter'' in a subclass.  That shape is
-	indistinguishable from an arity-widening override without property
-	provenance Grail does not record; see
-	___unaryGetterShadowedBySetter___:setter:, which declines the mirror case
-	for the same reason."
+	DIFFERENT classes -- ``@Base.p.getter'' in a subclass, or a ``def p'' over an
+	inherited property.  This test only admits a receiver to ___pyAttrLoad___:'s
+	pair branch; what the pair is, ___grailPairEntry___:setter: says there."
 
 	| owner |
 	(self ___respondsTo___: #'___pyDefinedClass___') ifFalse: [^ false].
@@ -13703,6 +13885,52 @@ Object >> ___grailRawSlotValue___: aName [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___grailReadsClassSide___: aSym family: family [
+	"``obj.m'', where obj's metaclass chain has a method spelled m: is that
+	method -- a @staticmethod or @classmethod -- what the read answers?
+
+	The NEAREST class that has the name decides, whichever kind it has
+	(Behavior >> ___grailNearestDefSide___:family:).  Finding one class-side
+	was taken for the answer, however far up the chain it was, so with
+
+	    class Base:
+	        @staticmethod
+	        def m(*args): ...
+	    class Sub(Base):
+	        def m(self): ...
+
+	``f = Sub().m; f()'' ran Base's, and so did ``Sub().m()'' from outside the
+	class, a call with no arguments being a read and then a call.  On a subclass
+	of a built-in the rule was the other way round, with the same fault: an
+	inherited ordinary method beat the class's own @staticmethod.
+
+	With no Python def of the name the method is Grail's own, and two old tests
+	stand.  object class's unbound helper for __setattr__ is not one
+	(___metaVarargsIsUnboundDunderHelper___:).  And on a built-in, whose
+	Smalltalk class side has names its instances have too, a method the
+	instance itself answers is not class-side, nor is a protocol refusal.
+
+	__new__ and __init_subclass__ are class-side whatever their def says, and
+	keep those tests too."
+
+	| side meta |
+	(aSym == #'__new__' or: [aSym == #'__init_subclass__']) ifFalse: [
+		side := self @env0:class ___grailNearestDefSide___: aSym family: family.
+		side == nil ifFalse: [^ side == #class]].
+	(self ___metaVarargsIsUnboundDunderHelper___: family) ifTrue: [^ false].
+	meta := self @env0:class @env0:class.
+	(self isKindOf: PythonInstance)
+		ifTrue: [^ self ___metaChainOwnsAnyOf___: family from: meta].
+	1 @env0:to: 7 do: [:i | | sel owner |
+		sel := family @env0:at: i.
+		owner := meta @env0:whichClassIncludesSelector: sel environmentId: 1.
+		(owner ~~ nil and: [owner @env0:isMeta and: [(self ___respondsTo___: sel) not]])
+			ifTrue: [^ (self ___isProtocolFallback___: aSym family: family in: meta) not]].
+	^ false
+
+]
+
 { #category : 'Grail-Argument Binding' }
 Object >> ___grailReboundCall___: aSelector pos: aPos kw: aKw [
 	"A call of a function whose defaults were REBOUND to another shape
@@ -13848,6 +14076,35 @@ Object >> ___grailReplaceBinding___: key _: value [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailReplacedPairEntry___: aSym setter: setterSym owner: owner setterOwner: setterOwner [
+	"___grailPairEntry___:setter: for two selectors that are not plainly a
+	property's: owner, the class my class finds aSym on, does not declare one of
+	that name, or setterSym is a nearer class's."
+
+	| category stored |
+	(owner ~~ setterOwner
+		and: [self ___unaryGetterShadowedBySetter___: aSym setter: setterSym]) ifTrue: [^ #def].
+	category := owner @env0:categoryOfSelector: aSym environmentId: 1.
+	category == #'Grail-MI-Inherited' ifTrue: [
+		^ self ___grailMergedPairEntry___: aSym setter: setterSym owner: owner setterOwner: setterOwner].
+	"A session method has no category, and on a Python class it is the self-send
+	dispatcher standing in for a def (___grailInstallOneDispatcher___:definedIn:name:on:)."
+	(category == #'Grail-Class Methods'
+		or: [category == nil and: [owner ___grailIsPythonClass___]]) ifFalse: [
+			^ (self ___grailIsCallForwarder___: aSym or: setterSym in: self @env0:class)
+				ifTrue: [#def]
+				ifFalse: [#accessor]].
+	stored := self ___nearestStoredClassAttrFrom___: self @env0:class through: owner name: aSym.
+	stored == nil ifFalse: [^ self ___grailStoredPairEntry___: stored].
+	"``def p(self)'': the setter is the property's it replaced.  A property whose
+	name is private is listed under the name as written, and has its setter."
+	^ (owner @env0:___grailWritesPropertySetter___: setterSym)
+		ifTrue: [#property]
+		ifFalse: [#def]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailReplaceInstanceDict___: aDict [
 	"``obj.__dict__ = aDict'' for an instance: CPython's TypeError for a
@@ -13911,7 +14168,7 @@ Object >> ___grailResetClassMethods___ [
 	    RUNTIME on the superclass implementing that selector.  The gate means a
 	    rebuild does not remove one whose def is gone: no source is emitted, so
 	    nothing overwrites it.  Wholly derived from the body, so it goes with
-	    the body.
+	    the body.  Both sides again: a @classmethod has them on the METACLASS.
 
 	  - ``Grail-Method Aliases'' -- a class-body ``__lt__ = __eq__'', compiled
 	    as a real delegating method.  Derived the same way.
@@ -13920,6 +14177,10 @@ Object >> ___grailResetClassMethods___ [
 	    half ClassDefAst generates for a property.  Left behind, it paired up
 	    with a plain method of the same name, or stood alone and answered a
 	    read of the dropped property with a bound method.
+
+	  - ``Grail-Data Descriptors'' -- the class-side test for the names the
+	    body bound to a data descriptor (___grailDataDescriptorNamed___:).  A
+	    body that binds none compiles no new one.
 
 	NOT cleared, and deliberately: the tables the rebuild re-emits
 	UNCONDITIONALLY (``Grail-Slots'', ``Grail-Signatures'', ``Grail-Tracebacks''),
@@ -13951,7 +14212,10 @@ Object >> ___grailResetClassMethods___ [
 					ifTrue: [self @env1:___removeSelector: sel environmentId: 1]].
 	(meta @env0:methodDictForEnv: 1) @env0:keys @env0:asArray @env0:do: [:sel | | cat |
 		cat := meta @env0:categoryOfSelector: sel environmentId: 1.
-		((cat @env0:= #'Grail-Class Methods') or: [cat @env0:= #'Grail-Transient Attrs'])
+		((cat @env0:= #'Grail-Class Methods')
+			or: [(cat @env0:= #'Grail-Fixed Arity Forwarders')
+			or: [(cat @env0:= #'Grail-Transient Attrs')
+			or: [cat @env0:= #'Grail-Data Descriptors']]])
 				ifTrue: [meta @env1:___removeSelector: sel environmentId: 1]].
 	"A rebuilt body that no longer declares __transient__ must commit those
 	attributes again, so its env-0 overrides go with the class-side list; one
@@ -14191,6 +14455,23 @@ Object >> ___grailSetMetaclassCallable___: aCallable [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailSetterTakesStore___: aSym setter: setterSym [
+	"My class answers both aSym and setterSym.  Does ``self.<aSym> = v'' run
+	setterSym, as it does for the property that was compiled for?  False once
+	something else has the name (#1407): ___pyAttrStore___:put: then finds what
+	CPython would, through ___pyInstanceDescriptorStore___:put:."
+
+	| entry |
+	entry := self ___grailPairEntry___: aSym setter: setterSym.
+	entry == #property ifTrue: [^ true].
+	entry == #accessor ifFalse: [^ false].
+	^ (self ___nearestStoredClassAttrFrom___: self @env0:class
+		through: (self @env0:class @env0:whichClassIncludesSelector: setterSym environmentId: 1)
+		name: aSym) == nil
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailShadowRuntimeDunder___: aName [
 	"``Cls.__str__ = f'' after the class exists must beat a method Cls
@@ -14229,6 +14510,22 @@ Object >> ___grailShadowRuntimeDunder___: aName [
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 			ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailSlotDeclaredBefore___: aClass name: aSym [
+	"Does a class from mine up to, but not including, aClass name aSym in its
+	__slots__?  ``__slots__ = ('p',)'' below a property p replaces it with the
+	slot's descriptor, as an abstract property is often implemented."
+
+	| walker |
+	walker := self @env0:class.
+	[walker == nil or: [walker == aClass]] whileFalse: [
+		((walker @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+			and: [walker ___pyDeclaredSlotNames___ @env0:includes: aSym]) ifTrue: [^ true].
+		walker := walker @env0:superClass].
+	^ false
 
 ]
 
@@ -14300,6 +14597,22 @@ Object >> ___grailSlotValuesOf___: anInstance [
 				(anInstance @env0:at: pos) ifNotNil: [:v |
 					values @env0:add: (e @env0:asSymbol @env0:-> v)]]].
 	^ values
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailStoredPairEntry___: stored [
+	"___grailPairEntry___:setter:'s answer where a nearer class holds stored under
+	the property's name: { stored } -- unless it is one of my enum class's own
+	MEMBERS.  CPython's descriptor for a member named like an inherited property
+	keeps that property's getter, so ``Main.first'' is the member and
+	``Main.first.first'' runs the getter (Lib/enum.py, _add_member_)."
+
+	^ (stored @env0:class == self @env0:class
+		and: [(Python @env0:at: #Enum otherwise: nil) @env0:notNil
+		and: [(Enum ___grailRecordFor: self @env0:class) @env0:notNil]])
+			ifTrue: [#property]
+			ifFalse: [{ stored }]
 
 ]
 
@@ -14867,19 +15180,30 @@ Object >> ___instanceDataDescriptorFor___: aName [
 	| aSym raw walker holder |
 	aSym := aName @env0:asString @env0:asSymbol.
 	raw := self ___classAttrOverlayLookup___: self @env0:class name: aSym.
-	(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw].
+	"That lookup answers in MRO order, so what it finds decides: a plain value
+	has replaced the property."
+	raw == nil ifFalse: [
+		^ (self ___isDataDescriptorValue___: raw) ifTrue: [raw] ifFalse: [nil]].
 	"Its VALUE only: the metaclass holds @classmethods under the same spelling,
 	and performing one RAN it -- ``c.make = 1'' called a ``make'' that takes no
 	arguments before storing 1."
 	raw := self @env0:class ___classBodyValueAt___: aSym.
-	(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw].
+	((self ___isDataDescriptorValue___: raw)
+		and: [(self ___classBodyAttrOutrankedByMethod___: aSym) not]) ifTrue: [^ raw].
 	walker := self @env0:class.
 	[walker == nil] @env0:whileFalse: [
 		(walker ___respondsTo___: #___dynInstVars___) ifTrue: [
 			holder := walker @env0:perform: #___dynInstVars___ env: 1.
 			holder == nil ifFalse: [
 				raw := holder @env0:dynamicInstVarAt: aSym.
-				(self ___isDataDescriptorValue___: raw) ifTrue: [^ raw]]].
+				"The FIRST class with the name decides: a plain value here, or a
+				``def'' on a class below, has replaced an ancestor's property."
+				raw == nil ifFalse: [
+					^ ((self ___isDataDescriptorValue___: raw)
+						and: [(self ___methodDefinedFrom___: self @env0:class
+							upTo: walker name: aSym) not])
+								ifTrue: [raw]
+								ifFalse: [nil]]]].
 		walker := walker @env0:superClass].
 	^ nil
 
@@ -15083,21 +15407,12 @@ Object >> ___isOffChainName___: aSym from: aClass [
 
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___isPropertyGetterSelector___: aSym [
-	"Is the receiver's instance-side unary aSym a @property GETTER -- a def
-	compiled into the class body's own category -- rather than a synthesized
-	accessor?
+	"Is the receiver's instance-side unary aSym a def compiled into a class body
+	-- as a @property GETTER is -- rather than a synthesized accessor?
 
-	___pyAttrLoad___:'s accessor-pair branch passes what the getter answers
-	through ___descriptorGet___:, which is right for an accessor answering a
-	stored CLASS-LEVEL value (Django's LocaleRegexDescriptor is why it is
-	there) and wrong for a property: a property's value is the getter's
-	result, used as it is.  So a getter returning a plain function --
-	``return self._obj'' holding ``TestClass.test_method'' -- came back BOUND
-	to the property's own instance (#1456).  A @property getter is the one
-	member of an instance-side pair compiled as a def: 'Grail-Class Methods',
-	with its generated setter in 'Grail-Property-ReadOnly' or
-	'Grail-Property-Setter'.  Kept out of ___pyAttrLoad___: itself, whose frame
-	width is load-bearing."
+	Nothing sends this now: ___grailPairEntry___:setter: says what a pair of
+	selectors is.  It stays only because an env-1 method cannot be removed yet
+	(rowan/needs-newer-rowan.txt, env1_removal)."
 
 	| writer |
 	writer := self @env0:class ___grailWriterOf___: aSym.
@@ -15990,18 +16305,21 @@ Object >> ___mroStoredAttr___: aSym of: aClass from: firstClass [
 
 { #category : 'Grail-Attribute Protocol' }
 Object >> ___nearerClassHolds___: aName before: aSelector [
-	"Does a class between the receiver's own and the one that compiles
-	aSelector hold a value of its own under aName -- ``foo =
-	C.foo.deleter(f)'', the store a subclass's @C.foo.deleter makes -- which
-	CPython's MRO reaches first?"
+	"Does a class that my MRO reaches before the one that wrote aSelector, a
+	property's deleter, hold aName itself?  Then aSelector belongs to a property
+	that has been replaced: by a value (``foo = C.foo.deleter(f)'', the store a
+	subclass's @C.foo.deleter makes), or by a @property of its own, which need
+	not have a deleter at all."
 
-	| owner sym walker |
-	owner := self @env0:class @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	| writer sym setter |
+	writer := self @env0:class ___grailWriterOf___: aSelector.
 	sym := aName @env0:asString @env0:asSymbol.
-	walker := self @env0:class.
-	[walker ~~ nil and: [walker ~~ owner]] whileTrue: [
-		(walker ___grailNsHolderValueFor___: sym) ~~ nil ifTrue: [^ true].
-		walker := walker @env0:superClass].
+	setter := (aName @env0:asString @env0:, ':') @env0:asSymbol.
+	(importlib @env0:___mroOf___: self @env0:class) @env0:do: [:each |
+		each == writer ifTrue: [^ false].
+		((each @env0:isKindOf: Behavior)
+			and: [(each ___grailNsHolderValueFor___: sym) ~~ nil
+				or: [each @env0:___grailWritesPropertySetter___: setter]]) ifTrue: [^ true]].
 	^ false
 
 ]
@@ -16042,8 +16360,7 @@ Object >> ___nearestStoredClassAttrFrom___: startClass through: lastClass name: 
 			inner == nil ifFalse: [raw := inner @env0:at: aSym otherwise: nil]].
 		raw == nil ifTrue: [
 			(walker ___respondsTo___: #___dynInstVars___) ifTrue: [
-				holder := [walker @env0:perform: #___dynInstVars___ env: 1]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+				holder := walker @env0:perform: #___dynInstVars___ env: 1.
 				holder == nil ifFalse: [
 					raw := holder @env0:dynamicInstVarAt: aSym]]].
 		(raw == nil
@@ -16478,7 +16795,7 @@ Object >> ___pyAttrDelete___: aName [
 	Add a class-side delete mechanism alongside the metaclass dynamic
 	store (see [[___dynInstVars___-on-metaclass]]) if/when that lands."
 
-	| sym owned enumCls rec |
+	| sym owned enumCls rec isDef |
 	sym := aName @env0:asSymbol.
 	(self isKindOf: Behavior) ifTrue: [
 		"``del Cls.__dict__'' is the store's refusal (see ___pyAttrStore___:put:):
@@ -16490,9 +16807,7 @@ Object >> ___pyAttrDelete___: aName [
 		"``del Cls.x'' through a metaclass @property's deleter, as ``Cls.x = v''
 		goes through its setter (___pyAttrStore___:put:).  Grail had no such
 		branch, so the delete fell to the class's own dict and missed."
-		(self ___grailMetaclassPropertyDeleter___: sym) @env0:ifNotNil: [:deleter |
-			self @env0:performMethod: deleter.
-			^ self].
+		(self ___grailMetaclassPropertyDelete___: sym) ifTrue: [^ self].
 		"``del Cls.__annotations__'' is the deleter of type's getset, as loads and
 		stores of it are its getter and setter (see object class >>
 		___pyClassAnnotate___) -- unless a metaclass defines the name itself."
@@ -16548,6 +16863,11 @@ Object >> ___pyAttrDelete___: aName [
 		being undone) before consulting the committed store."
 		(self ___classAttrOverlayRemove___: self name: sym)
 			ifTrue: [^ self].
+		"A def, or the method a class body's ``m = n'' compiled for one."
+		isDef := [:sel | | category |
+			category := self @env0:categoryOfSelector: sel environmentId: 1.
+			category @env0:= #'Grail-Class Methods'
+				or: [category @env0:= #'Grail-Method Aliases']].
 		"Class receiver — remove from ___dynInstVars___ dict (Python user
 		class).  Built-in / non-Python classes have no ___dynInstVars___
 		slot and immediately AttributeError."
@@ -16586,8 +16906,7 @@ Object >> ___pyAttrDelete___: aName [
 						((self @env0:selectorsForEnvironment: 1) @env0:detect: [:sel |
 							(self @env0:___grailSelectorMatchesPythonName___: sel
 								name: aName @env0:asString)
-								and: [((self @env0:categoryOfSelector: sel environmentId: 1)
-									@env0:= #'Grail-Class Methods')
+								and: [(isDef @env0:value: sel)
 								and: [(self @env0:whichClassIncludesSelector: sel environmentId: 1) == self]]]
 							ifNone: [nil]) == nil ifTrue: [^ self]
 					]
@@ -16613,10 +16932,10 @@ Object >> ___pyAttrDelete___: aName [
 			unrelated def ``spam''."
 			(self @env0:___grailSelectorMatchesPythonName___: sel
 				name: aName @env0:asString)
-				and: [((self @env0:categoryOfSelector: sel environmentId: 1) @env0:= #'Grail-Class Methods')
+				and: [(isDef @env0:value: sel)
 				and: [(self @env0:whichClassIncludesSelector: sel environmentId: 1) == self]]].
 		owned @env0:isEmpty ifFalse: [
-			owned @env0:do: [:sel |
+			(owned @env0:asArray @env0:, (self ___grailPropertyAccessorsOf___: sym)) @env0:do: [:sel |
 				"KEEP THE FUNCTION ALIVE FOR ANYTHING THAT ALREADY HOLDS IT.  CPython's
 				``del D.m'' removes the class-dict entry, but a bound method captured
 				beforehand holds the FUNCTION and still runs it.  Grail's BoundMethod
@@ -16650,6 +16969,15 @@ Object >> ___pyAttrDelete___: aName [
 				  BoundMethod @env1:___grailPinSelector___: sel in: self ]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 				self @env1:___removeSelector: sel environmentId: 1].
+			"Its entry points for other argument counts go with it.  Each calls the
+			def's keyword form, so one left behind reached the base's, which sent
+			the entry point's own selector again and recursed."
+			((self @env0:selectorsForEnvironment: 1) @env0:select: [:sel |
+				((self @env0:categoryOfSelector: sel environmentId: 1)
+					@env0:= #'Grail-Fixed Arity Forwarders')
+						and: [self @env0:___grailSelectorMatchesPythonName___: sel
+							name: aName @env0:asString]])
+				@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1].
 			^ self].
 		^ AttributeError ___signal___:
 			'type object ''' @env0:, self @env0:name @env0:asString @env0:,
@@ -16859,28 +17187,34 @@ Object >> ___pyAttrLoad___: aSym [
 	slotIdx := self ___pySlotIndexFor___: aSym.
 	slotIdx @env0:~= 0 ifTrue: [
 		dynValue := self ___pySlotAt___: slotIdx.
-		dynValue == nil ifFalse: [^ dynValue]].
+		dynValue == nil ifFalse: [
+			"...unless the class was given a data descriptor for the name after
+			it got the slot, which is read first -- as below."
+			(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
+			dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
+			dynValue == nil ifFalse: [^ dynValue]]].
 	dynValue := self @env0:dynamicInstVarAt: aSym.
-	"A stored value is the answer unless a @property owns the name: CPython's
-	property is a DATA descriptor, so it outranks the instance dict whether or
-	not it has a setter (#1660).  ImportError.__init__ stores ``name'' on every
-	instance, which is how importlib.metadata's PackageNotFoundError, whose
-	``name'' is a property, read None.  The first test is an ordinary,
-	method-cached send answering the nearest declaring class's list -- object
-	class >> ___grailOwnPropertyNames___ answers #() -- so a class whose chain
-	declares no property keeps the cheap exit it had.  NOT ``___respondsTo___:''
-	of that selector: the primitive caches only a HIT, so a miss re-walks the
-	whole metaclass chain, and on an exception class that nearly doubled every
-	attribute read (235 -> 430 ns).  The property case falls through to the
-	accessor-pair branch below, which runs the getter."
+	"A stored value is the answer unless the type has a DATA descriptor for the
+	name -- a @property, with a setter or without one (#1660), or an object with
+	a __set__ or a __delete__ -- which CPython reads ahead of the instance dict.
+	ImportError.__init__ stores ``name'' on every instance, which is how
+	importlib.metadata's PackageNotFoundError, whose ``name'' is a property,
+	read None.  The test is one ordinary, method-cached send, false at once for
+	a class that has none (___grailDataDescriptorNamed___:).  NOT
+	``___respondsTo___:'' of a selector such a class would have: the primitive
+	caches only a HIT, so a miss re-walks the whole metaclass chain, and on an
+	exception class that nearly doubled every attribute read (235 -> 430 ns).
+	Nil from the reader says a @property has the name, and the accessor-pair
+	branch below runs its getter."
 	dynValue == nil ifFalse: [
 		"A module's top-level def whose statement has not run (#2166): its slot
 		holds a GrailUnboundDef, and the name is not there yet -- a read through
 		a circular import.  One send, on a hit only."
 		dynValue @env0:___isGrailUnboundDef___ ifTrue: [
 			^ self ___unboundDefAttrLoad___: aSym].
-		((self @env0:class ___grailOwnPropertyNames___) @env0:isEmpty
-			or: [(self ___grailPropertyOwns___: aSym) not]) ifTrue: [^ dynValue]].
+		(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
+		dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
+		dynValue == nil ifFalse: [^ dynValue]].
 	"``__class_getitem__'' is read as the subscript would find it
 	(___grailClassGetitemRead___).  Tested by SIZE first, as __weakref__ is, so
 	the common read pays one comparison."
@@ -17601,9 +17935,11 @@ Object >> ___pyAttrLoad___: aSym [
 			type, and answers first: ``class Meta(type): @property def
 			__final__(self)'' makes ``WithMeta.__final__'' the property's value
 			(test_typing test_dunder_final)."
-			(self ___grailMetaclassPropertyOwner___: aSym)
-				@env0:ifNotNil: [:___po | ^ self @env0:performMethod:
-					(___po @env0:compiledMethodAt: aSym environmentId: 1)].
+			(self ___grailMetaclassPropertyEntry___: aSym)
+				@env0:ifNotNil: [:___po | ^ (___po @env0:isKindOf: Array)
+					ifTrue: [self ___descriptorGet___: (___po @env0:at: 1)]
+					ifFalse: [self @env0:performMethod:
+						(___po @env0:compiledMethodAt: aSym environmentId: 1)]].
 			(___meta ___classChainAttrLookup___: aSym)
 				@env0:ifNotNil: [:___mv | ^ self ___descriptorGet___: ___mv].
 			"A CLASS-BODY ASSIGNMENT IN THE METACLASS -- ``class Meta(type):
@@ -17780,51 +18116,51 @@ Object >> ___pyAttrLoad___: aSym [
 	receiver's own ``methodDictForEnv:'' dict misses inherited
 	pairs and wraps the unary as a BoundMethod instead of treating
 	it as a property read."
-	"A CALL FORWARDER is not a setter, nor a getter: ``m'' and ``m:'' are then
-	two argument counts of one function (___grailIsCallForwarder___:or:in:).
-	Asked only when both spellings exist."
-	"AN ARITY-WIDENING OVERRIDE IS NOT A SETTER EITHER.  ``def f(self, x)'' in a
-	subclass of a class defining ``def f(self)'' compiles to ``f:'' over an
-	inherited ``f'' -- the same two spellings a property pair has, so the pair
-	test fired and PERFORMED the unary, answering a RETURN VALUE where Python
-	answers a bound method.  Both defs are ordinary ``Grail-Class Methods'', so
-	the category probe above cannot separate them; their OWNERS can, since a
-	real pair is declared together on one class.  See
-	``___unaryGetterShadowedBySetter___:setter:'', which also records why the
-	MIRROR shape (a subclass narrowing to a unary) is deliberately left alone."
+	"BOTH SPELLINGS ARE NOT ENOUGH.  They are also what two argument counts of
+	one method look like, and what is left of a property once a nearer class, or
+	this one, has been given something else of the name.  ___grailPairEntry___:
+	says which, asked only when both exist."
 	(isGenerated
 		and: [(self ___respondsTo___: sym1)
-			and: [(self ___respondsTo___: aSym)
-				and: [(self ___unaryGetterShadowedBySetter___: aSym setter: sym1) not
-					and: [(self ___grailIsCallForwarder___: aSym or: sym1 in: self @env0:class) not]]]])
+			and: [self ___respondsTo___: aSym]])
 		ifTrue: [
-			| instVal metaclass derived |
-			"A DATA DESCRIPTOR stored on a class at least as derived as the
-			pair's getter wins, as CPython's MRO walk has it -- see
-			___grailDerivedDataDescriptorFor:."
-			derived := self ___grailDerivedDataDescriptorFor: aSym.
-			derived == nil ifFalse: [^ self ___descriptorGet___: derived].
-			instVal := self @env0:perform: aSym env: 1.
-			"If the per-instance slot is still nil, fall back to the
-			class-side accessor for the class-level default — matches
-			Python's instance.__dict__-then-class lookup for any name
-			declared as a class attribute (``X: type = expr`` body) AND
-			discovered as an instance attribute through ``self.X = …``
-			writes.  Without the fallback the instance-slot nil masks
-			the class-level default."
-			instVal == nil ifTrue: [
-				metaclass := self @env0:class @env0:class.
-				((metaclass @env0:whichClassIncludesSelector: aSym environmentId: 1) notNil
-					and: [(metaclass @env0:whichClassIncludesSelector: sym1 environmentId: 1) notNil])
-					ifTrue: [^ self ___descriptorGet___: (self @env0:class @env0:perform: aSym env: 1)].
-			].
+			| entry instVal metaclass |
+			entry := self ___grailPairEntry___: aSym setter: sym1.
 			"A PROPERTY's value is what its getter returned -- CPython never
 			runs __get__ on it.  Binding it turned a property that hands back
 			a function into a method bound to the property's OWN instance
-			(#1456; pytest's FunctionDefinition.obj).  See
-			___isPropertyGetterSelector___:."
-			(self ___isPropertyGetterSelector___: aSym) ifTrue: [^ instVal].
-			^ self ___descriptorGet___: instVal
+			(#1456; pytest's FunctionDefinition.obj)."
+			entry == #property ifTrue: [^ self @env0:perform: aSym env: 1].
+			"What replaced it, read as any class attribute is.  An instance's own
+			value of the name, which wins over all but a data descriptor, was
+			answered by the probes above."
+			(entry @env0:isKindOf: Array) ifTrue: [
+				^ self ___instanceClassAttrGet___: (entry @env0:at: 1)].
+			entry == #accessor ifTrue: [
+				"A DATA DESCRIPTOR stored on a class at least as derived as the
+				pair's getter wins, as CPython's MRO walk has it -- see
+				___grailDerivedDataDescriptorFor:."
+				entry := self ___grailDerivedDataDescriptorFor: aSym.
+				entry == nil ifFalse: [^ self ___descriptorGet___: entry].
+				instVal := self @env0:perform: aSym env: 1.
+				"If the per-instance slot is still nil, fall back to the
+				class-side accessor for the class-level default — matches
+				Python's instance.__dict__-then-class lookup for any name
+				declared as a class attribute (``X: type = expr`` body) AND
+				discovered as an instance attribute through ``self.X = …``
+				writes.  Without the fallback the instance-slot nil masks
+				the class-level default."
+				instVal == nil ifTrue: [
+					metaclass := self @env0:class @env0:class.
+					((metaclass @env0:whichClassIncludesSelector: aSym environmentId: 1) notNil
+						and: [(metaclass @env0:whichClassIncludesSelector: sym1 environmentId: 1) notNil])
+						ifTrue: [^ self ___descriptorGet___: (self @env0:class @env0:perform: aSym env: 1)].
+				].
+				^ self ___descriptorGet___: instVal].
+			"An UNSET slot: the property is not behind it."
+			entry == #slot ifTrue: [
+				self ___pyAttrHasGetattr___ ifTrue: [^ self ___pyAttrCallGetattr___: s].
+				^ AttributeError @env0:___signalMissing___: s on: self]
 	].
 	"Instance falling through to a class-side attribute.  When the
 	receiver is an instance of a Python user class and the attribute
@@ -17934,10 +18270,15 @@ Object >> ___pyAttrLoad___: aSym [
 		up to thirteen hierarchy probes.  Ahead of the walk it ran on every
 		attribute load that got this far and cost real wall clock (four of
 		the heaviest CPython suite modules went from OK to TIMEOUT); behind
-		it, it runs only for a name that was about to bind to the class."
+		it, it runs only for a name that was about to bind to the class.
+
+		AND LAST, WHICH SIDE IS NEARER: an ordinary ``def m'' below a base's
+		@staticmethod or @classmethod m is the one CPython finds
+		(___grailReadsClassSide___:family:).  ``owner'' is the class side's
+		unary spelling, looked up above, which the family leaves out."
 		((self ___classBodyAttrOutrankedByMethod___: aSym) not
-			and: [(self ___metaChainOwnsAnyOf___: family from: metaclass)
-			and: [(self ___metaVarargsIsUnboundDunderHelper___: family) not]])
+			and: [(owner ~~ nil or: [self ___metaChainOwnsAnyOf___: family from: metaclass])
+			and: [self ___grailReadsClassSide___: aSym family: family]])
 			ifTrue: [
 				"...unless a class-attribute store has REPLACED it.  In CPython a
 				``@classmethod def m'' is a class-dict entry, so a later
@@ -18013,7 +18354,7 @@ Object >> ___pyAttrLoad___: aSym [
 	(a ``dict'' subclass) reads ``session.accessed'' / ``modified''
 	through here."
 	(self isKindOf: Behavior) ifFalse: [
-		| attrOwner metaOwns |
+		| attrOwner |
 		attrOwner := self @env0:class @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1.
 		"...and the MRO rule once more -- see ___classBodyAttrOutrankedByMethod___:.
 		This is the THIRD reader of the class-body accessor for an instance (the
@@ -18060,31 +18401,24 @@ Object >> ___pyAttrLoad___: aSym [
 		bound to the class.  Return a BoundMethod on the class so
 		``d.fromkeys(x)'' dispatches as ``type(d).fromkeys(x)'' (test_dict
 		test_fromkeys); this mirrors the PythonInstance branch above."
-		metaOwns := [:sel | | o |
-			o := self @env0:class @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1.
-			o notNil and: [o @env0:isMeta and: [(self ___respondsTo___: sel) not]]].
 		"The MRO rule again -- see ___classBodyAttrOutrankedByMethod___:.  The
 		``x:'' this branch matches on can be the SETTER half of a class-body
 		accessor pair rather than a class method, and then a subclass ``def x''
 		outranks it.  Without this the name escapes the two gates in the
 		PythonInstance branch only to be answered here, bound to the CLASS."
-		"The unbound-dunder-helper collision again -- see
-		___metaVarargsIsUnboundDunderHelper___:.  symVA below is exactly the
-		selector object class serves ``object.__setattr__(inst, n, v)'' with,
-		and the veto is again LAST so it costs nothing until one of the
-		metaOwns probes has already matched."
+		"Which side is nearer, and the tests for a built-in's own class side, are
+		___grailReadsClassSide___:family:'s.  It is asked last: a plain str or
+		list read, which has nothing class-side under the name, stops before it.
+
+		A Python class answers through its own load, which sees what a decorator
+		or a later ``C.m = f'' put in the class's holder."
 		((self ___classBodyAttrOutrankedByMethod___: aSym) not
-			and: [((metaOwns @env0:value: sym1)
-			or: [(metaOwns @env0:value: sym2)
-				or: [(metaOwns @env0:value: sym3)
-					or: [(metaOwns @env0:value: sym4)
-						or: [(metaOwns @env0:value: sym5)
-							or: [(metaOwns @env0:value: sym6)
-								or: [metaOwns @env0:value: symVA]]]]]])
-			and: [(self ___metaVarargsIsUnboundDunderHelper___: family) not
-			and: [(self ___isProtocolFallback___: aSym family: family
-				in: self @env0:class @env0:class) not]]])
-			ifTrue: [^ BoundMethod receiver: self @env0:class selector: aSym].
+			and: [(attrOwner ~~ nil
+				or: [self ___metaChainOwnsAnyOf___: family from: self @env0:class @env0:class])
+			and: [self ___grailReadsClassSide___: aSym family: family]])
+			ifTrue: [^ (self @env0:class ___respondsTo___: #___dynInstVars___)
+				ifTrue: [self @env0:class ___pyAttrLoad___: aSym]
+				ifFalse: [BoundMethod receiver: self @env0:class selector: aSym]].
 	].
 	"Other classes (built-in collections, strings, ...): if any class
 	in the receiver's class chain implements a same-named callable
@@ -18441,12 +18775,7 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		"...and a metaclass @property takes the store through its setter -- a
 		read-only one refuses it, which typing.final swallows (see the read side
 		in ___pyAttrLoad___)."
-		(self ___grailMetaclassPropertyOwner___: aName @env0:asString @env0:asSymbol)
-			@env0:ifNotNil: [:___po |
-				object @env0:___grailStoringDo___: [
-					self @env0:with: aValue performMethod: (___po @env0:compiledMethodAt:
-						(aName @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1)].
-				^ aValue].
+		(self ___grailMetaclassPropertyStore___: aName value: aValue) ifTrue: [^ aValue].
 		"``Cls.__dict__ = d'' is refused: type's __dict__ getset has no setter,
 		so CPython never replaces a class's namespace wholesale.  Grail stored
 		the value in the class holder, where the class-side read never looked,
@@ -18561,6 +18890,11 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		the stored value when it is CALLED, not when it is installed."
 		(object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		"A data descriptor is read ahead of what an instance holds under the name,
+		so the class has to say it has one -- ahead of the store as well."
+		((self ___respondsTo___: #___dynInstVars___)
+			and: [object @env0:___grailIsDataDescriptor___: aValue])
+				ifTrue: [self @env0:___grailNoteDataDescriptorStore___: aName].
 		"``C.__hash__ = None'' has to beat a compiled __hash__ too, and is ahead of
 		the store for the same reason -- C's, and a copy of it merged onto a class
 		that has C as a secondary base."
@@ -18686,6 +19020,7 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			resurface on a later del (docs/Schema_Evolution_Design.md, cut 1)."
 			(self @env0:dynamicInstVarAt: aName @env0:asSymbol) == nil ifFalse: [
 				self @env0:removeDynamicInstVar: aName @env0:asSymbol].
+			self @env0:___grailNoteInstanceOverride___: aName @env0:asSymbol value: aValue.
 			^ aValue
 		].
 		"The marker's VALUE, not merely its presence: a class declaring no
@@ -18716,23 +19051,7 @@ Object >> ___pyAttrStore___: aName put: aValue [
 				'__class__ assignment only supported for mutable types or ModuleType subclasses'].
 		^ self ___refuseAttrWithoutDict___: aName].
 	self ___pyStoreDynamic___: aName @env0:asSymbol put: aValue.
-	"AN INSTANCE ATTRIBUTE THAT SHADOWS A METHOD has to be visible to that
-	object's own ``self.<name>(...)'' calls, and a self-send is a plain
-	Smalltalk send that consults nothing.  Replace the compiled method it
-	resolves to -- on THIS object's class, which is also what keeps
-	``super().<name>()'' correct -- so the cost lands here, once, instead of on
-	every intra-object call in the corpus.  Callables only: the shape this
-	serves is monkey-patching, and it keeps every ordinary ``self.x = 1'' out of
-	the probe.
-
-	NOT a protocol dunder (#1481): len(o), -o and bool(o) send #__len__,
-	#__neg__ and #__bool__ too, and CPython looks those up on the TYPE, so an
-	instance's own ``o.__len__ = f'' must not reach them.  An explicit
-	``o.__len__()'' still finds it: that is an attribute load, not this send."
-	((object @env0:___grailIsPatchableCallable___: aValue)
-		and: [(self ___typeDunderBaseOf___: aName @env0:asSymbol) == nil]) ifTrue: [
-		[self @env0:class @env0:___grailInstallSelfSendDispatchers___: aName @env0:asSymbol]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	self @env0:___grailNoteInstanceOverride___: aName @env0:asSymbol value: aValue.
 	^ aValue
 
 ]
@@ -19044,46 +19363,51 @@ Object >> ___pyInstanceDescriptorDelete___: aName [
 	"True when a @property claims ``del obj.<aName>''.
 
 	The DECORATOR deleter lives under a private ``___propDeleter_x'' selector
-	(ClassDefAst redirects it there so it does not clobber the unary getter);
-	its presence alone means ``run the deleter''.  Deliberately NOT gated on the
-	getter+setter pairing: a read-only @property or a @cached_property has that
-	pairing but no deleter, and CPython's cached_property is a NON-data
-	descriptor whose ``del'' drops the cached instance value -- so those fall
-	through to the ordinary instance-attribute delete rather than raising here.
+	(ClassDefAst redirects it there so it does not clobber the unary getter).
+	It runs while its property is what the class has under the name
+	(___grailPairEntry___:setter:), and a property without one refuses.
 	The DESCRIPTOR-OBJECT form asks the descriptor to __delete__ -- a
 	PropertyDescriptor (which raises ``has no deleter'' when fdel is absent), or
 	a user data descriptor found by shape in any of the three class-attribute
-	homes (___instanceDataDescriptorFor___:).
+	homes (___instanceDataDescriptorFor___:).  Anything else, a cached_property
+	among it, leaves the delete to the instance.
 
 	NOT gated on the receiver being a PythonInstance either, and that gate is
 	what used to make ``del obj.prop'' on a subclass of a BUILT-IN raise
 	``AttributeError: 'prop''' while the identical class body worked on a plain
 	class -- the deleter half of the @property defect the read path had (see
-	___grailPyDefinedAccessorPair___:setter:).  Nothing is lost by dropping it:
-	``___propDeleter_x'' is a private selector only ClassDefAst ever emits, so
-	responding to it IS the marker, whatever built-in the class is rooted at."
+	___grailPyDefinedAccessorPair___:setter:)."
 
-	| delSym varargsDelSym descr |
-	delSym := ('___propDeleter_' @env0:, aName @env0:asString) @env0:asSymbol.
-	"...unless a nearer class binds the name itself: a subclass's
-	``@C.foo.deleter def foo'' holds its own property, whose deleter is the
-	one CPython runs.  The inherited selector ran C's (test_descr
-	test_properties_plus)."
-	((self ___respondsTo___: delSym)
-			and: [(self ___nearerClassHolds___: aName before: delSym) not])
-		ifTrue: [self @env0:perform: delSym env: 1. ^ true].
-	"A deleter with a default compiles in the varargs form (ClassDefAst >>
-	___redirectUnarySelectorIn:from:to:), called with no arguments."
-	varargsDelSym := ('_' @env0:, delSym @env0:asString @env0:, ':kw:') @env0:asSymbol.
-	((self ___respondsTo___: varargsDelSym)
-			and: [(self ___nearerClassHolds___: aName before: varargsDelSym) not])
-		ifTrue: [self @env0:perform: varargsDelSym env: 1 withArguments: { #(). nil }. ^ true].
-	"A decorator @property with NO deleter refuses, as CPython's does: it is a
-	data descriptor, so ``del obj.x'' reaches it rather than the instance dict
-	(#1660).  cached_property is not in ___grailOwnPropertyNames___, so its
-	``del'' still drops the cached value."
-	(self ___grailPropertyOwns___: aName @env0:asString @env0:asSymbol)
-		ifTrue: [^ self ___raiseUndeletableProperty___: aName].
+	| getterSym setterSym entry delSym varargsDelSym descr |
+	getterSym := aName @env0:asString @env0:asSymbol.
+	setterSym := (aName @env0:asString @env0:, ':') @env0:asSymbol.
+	((self ___respondsTo___: getterSym) and: [self ___respondsTo___: setterSym]) ifTrue: [
+		entry := self ___grailPairEntry___: getterSym setter: setterSym.
+		entry == #slot ifTrue: [^ false].
+		(entry @env0:isKindOf: Array) ifTrue: [
+			descr := entry @env0:at: 1.
+			(self ___isDataDescriptorValue___: descr) ifFalse: [^ false].
+			self ___descriptorDelete___: descr.
+			^ true].
+		entry == #property ifTrue: [
+			"An ancestor's deleter belongs to the property this one replaced, so
+			it is asked whether a nearer class has the name.  A deleter with a
+			default compiles in the varargs form (ClassDefAst >>
+			___redirectUnarySelectorIn:from:to:), called with no arguments."
+			delSym := ('___propDeleter_' @env0:, aName @env0:asString) @env0:asSymbol.
+			((self ___respondsTo___: delSym)
+				and: [(self ___nearerClassHolds___: aName before: delSym) not]) ifTrue: [
+					self @env0:perform: delSym env: 1.
+					^ true].
+			varargsDelSym := ('_' @env0:, delSym @env0:asString @env0:, ':kw:') @env0:asSymbol.
+			((self ___respondsTo___: varargsDelSym)
+				and: [(self ___nearerClassHolds___: aName before: varargsDelSym) not]) ifTrue: [
+					self @env0:perform: varargsDelSym env: 1 withArguments: { #(). nil }.
+					^ true].
+			"With NO deleter it refuses, as CPython's does: it is a data
+			descriptor, so ``del obj.x'' reaches it rather than the instance dict
+			(#1660)."
+			^ self ___raiseUndeletableProperty___: aName]].
 	descr := self ___instanceDataDescriptorFor___: aName.
 	descr ~~ nil ifTrue: [self ___descriptorDelete___: descr. ^ true].
 	^ false
@@ -19097,8 +19421,8 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 	(1) The @property DECORATOR compiles a paired unary getter + 1-arg setter as
 	    INSTANCE methods.  Their presence together is the property marker -- the
 	    SAME test the read path uses (a plain 1-arg method has no unary partner,
-	    AttributeStoreTestCase; a def with both argument counts is no property,
-	    ___grailIsCallForwarder___:or:in:) -- so dispatch the store to the setter, which
+	    AttributeStoreTestCase), while nothing nearer holds the name
+	    (___grailPairEntry___:setter:) -- so dispatch the store to the setter, which
 	    writes the backing or raises for a read-only property.  The receiver is
 	    an instance of a Python class: a PythonInstance, or a module whose class
 	    is a Python subclass of ModuleType (test_descr test_dir's shape, whose
@@ -19111,37 +19435,37 @@ Object >> ___pyInstanceDescriptorStore___: aName put: aValue [
 	    A NON-data descriptor (only __get__) is deliberately not found: CPython
 	    lets the instance store shadow it."
 
-	| getterSym setterSym descr |
+	| getterSym setterSym entry descr |
 	getterSym := aName @env0:asString @env0:asSymbol.
 	setterSym := (aName @env0:asString @env0:, ':') @env0:asSymbol.
 	(((self @env0:isKindOf: PythonInstance)
 			or: [(self @env0:isKindOf: module)
 				and: [self @env0:class ___grailIsPythonClass___]])
 		and: [(self ___respondsTo___: getterSym)
-			and: [(self ___respondsTo___: setterSym)
-			and: [(self ___grailIsCallForwarder___: getterSym or: setterSym in: self @env0:class) not]]])
+			and: [self ___respondsTo___: setterSym]])
 		ifTrue: [
-			"A DATA DESCRIPTOR STORED NEARER THE RECEIVER than the class that
-			compiled the pair is what CPython's MRO meets first, so it takes the
-			store (#1407): a subclass's ``if ...: @property'' or a runtime
-			``Sub.p = property(...)'' over a base's @property.  The pair's own
-			class counts as nearer too -- a property stored on it was assigned
-			over its methods, and the class dict holds the new one."
-			descr := self ___nearestStoredClassAttrFrom___: self @env0:class
-				through: (self @env0:class @env0:whichClassIncludesSelector: setterSym
-					environmentId: 1)
-				name: getterSym.
-			descr ~~ nil ifTrue: [
-				"A nearer plain value or non-data descriptor: CPython stores
-				into the instance dict, which is the caller's next step."
-				(self ___isDataDescriptorValue___: descr) ifFalse: [^ false].
-				self ___descriptorSet___: descr value: aValue.
-				^ true].
+			entry := self ___grailPairEntry___: getterSym setter: setterSym.
+			entry == #accessor ifTrue: [
+				descr := self ___nearestStoredClassAttrFrom___: self @env0:class
+					through: (self @env0:class @env0:whichClassIncludesSelector: setterSym
+						environmentId: 1)
+					name: getterSym.
+				entry := descr == nil ifTrue: [#property] ifFalse: [{ descr }]].
 			"Marked as a STORE: a synthesized read-only / cached_property setter
 			reads an unmarked ``prop:'' send as a Python call under
 			GRAIL_DIRECT_CALLS (___grailClassAttrSetterDiverts___)."
-			object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: aValue.
-			^ true].
+			entry == #property ifTrue: [
+				object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: aValue.
+				^ true].
+			"What replaced the property (#1407): a data descriptor takes the
+			store.  Past a plain value, a non-data descriptor or a slot it goes
+			into the instance, which is the caller's next step."
+			entry == #slot ifTrue: [^ false].
+			(entry @env0:isKindOf: Array) ifTrue: [
+				descr := entry @env0:at: 1.
+				(self ___isDataDescriptorValue___: descr) ifFalse: [^ false].
+				self ___descriptorSet___: descr value: aValue.
+				^ true]].
 	descr := self ___instanceDataDescriptorFor___: aName.
 	descr ~~ nil ifTrue: [
 		self ___descriptorSet___: descr value: aValue.
@@ -19793,7 +20117,7 @@ Object >> ___reflectedFirst___: other selector: refSelector kwSelector: kwSelect
 	which CPython reaches once the left side's answers NotImplemented -- as a
 	builtin's does for an operand it does not know.  ``3 < box'' raised
 	TypeError instead of asking box.__gt__."
-	((other @env0:isKindOf: ShimForeignObject) and: [(self @env0:isKindOf: ShimForeignObject) not])
+	(other @env0:___foreignProxy___ @env0:notNil and: [self @env0:___foreignProxy___ @env0:isNil])
 		ifTrue: [^ other @env0:perform: refSelector env: 1 withArguments: { self }].
 	(self ___rightOperandIsSubtype___: other) ifFalse: [^ nil].
 	otherClass := other @env0:class.
@@ -20586,17 +20910,11 @@ Object >> ___unaryGetterShadowedBySetter___: getterSym setter: setterSym [
 	declared on one class, or inherited intact from one ancestor, has EQUAL
 	owners and is unaffected.
 
-	WHY ONLY THIS DIRECTION.  The mirror shape -- a subclass NARROWING an
-	inherited ``name:'' down to a unary ``name'' -- is still read as a pair and
-	still broken.  It is not an oversight: it is shape-identical to a property
-	whose getter alone is overridden while the setter is inherited, which is
-	what test_property's ``PropertySubNewGetter'' does with
-	``@BaseClass.spam.getter''.  In both, the unary is the more derived half,
-	so ownership cannot separate them and a symmetric rule regresses
-	test_property (measured, not reasoned).  Telling those apart needs
-	PROPERTY PROVENANCE.  A generated setter's category records it
-	(``Grail-Property-ReadOnly'' / ``Grail-Property-Setter''), but nothing here
-	uses it yet.
+	ONLY THIS DIRECTION.  Of the mirror shape, a unary ``name'' below an
+	inherited ``name:'', ownership says nothing: it is a subclass NARROWING a
+	method, or one replacing just the getter of a property.  What tells those
+	apart is who wrote the setter, which
+	___grailReplacedPairEntry___:setter:owner:setterOwner: asks.
 
 	Answers false when either spelling has no owner, so this guard only ever
 	narrows the branch it protects."
@@ -22105,21 +22423,15 @@ Object >> __setattr__: name _: value [
 		and: [(self ___mayDispatchToSetter___: sym)
 		and: [(self ___respondsTo___: sym)
 		and: [(self ___respondsTo___: setterSym)
-		and: [(self ___grailIsCallForwarder___: sym or: setterSym in: self @env0:class) not]]]])
+		and: [(self @env0:isKindOf: Behavior)
+			ifTrue: [(self ___grailIsCallForwarder___: sym or: setterSym in: self @env0:class) not]
+			ifFalse: [self ___grailSetterTakesStore___: sym setter: setterSym]]]]])
 		ifTrue: [
-			"On an INSTANCE, a data descriptor stored on a class nearer than the
-			pair's owner -- or on that class, over its methods -- is what
-			CPython's MRO meets first (#1407): ___pyAttrStore___: decides it, through
-			___pyInstanceDescriptorStore___:."
-			((self @env0:isKindOf: Behavior) not
-				and: [(self ___nearestStoredClassAttrFrom___: self @env0:class
-					through: (self @env0:class @env0:whichClassIncludesSelector: setterSym
-						environmentId: 1)
-					name: sym) ~~ nil])
-				ifTrue: [self ___pyAttrStore___: name put: value. ^ None].
 			"Through the marked helper: on a CLASS receiver the setter is a
 			'Grail-Class Attrs' accessor that, under GRAIL_DIRECT_CALLS, reads an
 			unmarked send as a Python call (___grailClassAttrSetterDiverts___)."
+			((self isKindOf: Behavior) and: [object @env0:___grailIsDataDescriptor___: value])
+				ifTrue: [self @env0:___grailNoteDataDescriptorStore___: sym].
 			object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: value.
 			^ None].
 	"Every path answers None, as CPython's slot wrapper does

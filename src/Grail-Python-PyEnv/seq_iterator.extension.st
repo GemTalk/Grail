@@ -144,9 +144,9 @@ seq_iterator >> __setstate__: aState [
 	``it.__setstate__(-42)'' then next(it) yields 0, 1, ...  A no-op once
 	exhausted (CPython leaves a spent iterator spent)."
 
-	exhausted @env0:ifTrue: [^ self].
+	exhausted @env0:ifTrue: [^ None].
 	index := (aState @env0:< 0) @env0:ifTrue: [0] @env0:ifFalse: [aState].
-	^ self
+	^ None
 
 ]
 

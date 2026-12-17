@@ -242,7 +242,7 @@ FunctionDefAst >> ___classBodyNamesAProperty___: aSymbol [
 	prior := nil.
 	1 to: idx - 1 do: [:i | | st |
 		st := stmts at: i.
-		((st isKindOf: FunctionDefAst) and: [st name asSymbol == aSymbol])
+		((st isKindOf: FunctionDefAst) and: [st ___mangledName___ asSymbol == aSymbol])
 			ifTrue: [prior := st].
 		((st isKindOf: AssignAst)
 				and: [st targets anySatisfy: [:t | (t isKindOf: NameAst) and: [t id asSymbol == aSymbol]]])
@@ -469,7 +469,7 @@ FunctionDefAst >> ___decoratorBaseName___ [
 
 	self isDeleterDecorated ifTrue: [^ '___propDeleter_' , self ___mangledName___ asString].
 	self isSetterDecorated ifTrue: [^ '___propSetter_' , self ___mangledName___ asString].
-	^ name
+	^ self ___mangledName___
 
 ]
 
@@ -6205,6 +6205,22 @@ FunctionDefAst >> ___reservedParamRebound___: aName assigned: assignedNames [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___staticMethodIsOutermost___ [
+	"Is ``@staticmethod'' the OUTERMOST decorator on this def, so that the
+	class must hold staticmethod(deco(f))?  The same question
+	___classMethodIsOutermost___ asks, with the same answer for the other
+	positions: ``@deco @staticmethod def f'' is deco(staticmethod(f)), and what
+	deco returns is what the class holds."
+
+	| first |
+	decorator_list isNil ifTrue: [^ false].
+	decorator_list isEmpty ifTrue: [^ false].
+	first := decorator_list at: 1.
+	^ (first isKindOf: Symbol) and: [first asSymbol == #'staticmethod']
+
+]
+
 { #category : 'Grail-Module Method Compilation' }
 FunctionDefAst >> ___stmtEndsWithInlineReturn___: stmt [
 	"True when emitting stmt in a ``^''-return mode leaves a caret
@@ -6297,9 +6313,13 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 	The parameter NAMES ``___pos___'' and ``___kw___'' are read at run time:
 	UnboundMethod >> ___callPacked___:onSpecial:positional:kw: tells this
 	forwarder from a packed method that holds the body by its first argument
-	name, because only the latter can be recompiled for a special receiver."
+	name, because only the latter can be recompiled for a special receiver.
 
-	| stream callParams allParams defaults firstDefault posonlyNames |
+	So are the TEMPS, one per parameter and in order: super() matches keywords to
+	them (UnboundMethod >> ___callKeywordForm___:on:args:kw:).  A positional-only
+	parameter takes no keyword, and its temp a name no keyword has."
+
+	| stream callParams allParams defaults firstDefault posonlyNames tempFor |
 	stream := AppendStream on: Unicode7 new.
 	allParams := self allParameterNames.
 	callParams := stripSelf
@@ -6312,6 +6332,9 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 	double-applying while the equivalent module-level function was correct."
 	posonlyNames := (args posonlyargs ifNil: [#()])
 		collect: [:a | a name asString].
+	tempFor := [:p | (posonlyNames includes: p asString)
+		ifTrue: ['___posonly_' , p asString]
+		ifFalse: [self transportParamName: p]].
 	"Defaults align to the TAIL of args (posonly+args)."
 	defaults := args defaults.
 	firstDefault := (args posonlyargs size + args args size)
@@ -6320,7 +6343,7 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 	stream nextPut: $_; nextPutAll: stem; nextPutAll: ': ___pos___ kw: ___kw___'; lf.
 	callParams isEmpty ifFalse: [
 		stream nextPutAll: '| '.
-		callParams do: [:p | stream nextPutAll: (self transportParamName: p); space].
+		callParams do: [:p | stream nextPutAll: (tempFor value: p); space].
 		stream nextPut: $|; lf.
 	].
 	"Reject extra positional / unexpected keyword args BEFORE binding (the
@@ -6348,7 +6371,7 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 		align with the fixed selector's positional order."
 		absoluteIdx := stripSelf ifTrue: [i + 1] ifFalse: [i].
 		isPosOnly := posonlyNames includes: p asString.
-		stream nextPutAll: (self transportParamName: p);
+		stream nextPutAll: (tempFor value: p);
 			nextPutAll: ' := (___pos___ @env0:size @env0:>= '; print: i;
 			nextPutAll: ') ifTrue: [___pos___ @env0:at: '; print: i;
 			nextPutAll: '] ifFalse: ['.
@@ -6394,7 +6417,7 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 				2 to: callParams size do: [:i | fixedSel := fixedSel , '_:']].
 			stream nextPutAll: '^ self @env0:'.
 			callParams do: [:p |
-				stream nextPutAll: 'with: '; nextPutAll: (self transportParamName: p); space].
+				stream nextPutAll: 'with: '; nextPutAll: (tempFor value: p); space].
 			stream
 				nextPutAll: 'performMethod: ';
 				nextPutAll: '((self @env0:whichClassIncludesSelector: #''';
@@ -6409,16 +6432,16 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 			callParams isEmpty
 				ifTrue: [stream nextPutAll: stem]
 				ifFalse: [
-					stream nextPutAll: stem; nextPutAll: ': '; nextPutAll: (self transportParamName: (callParams at: 1)).
+					stream nextPutAll: stem; nextPutAll: ': '; nextPutAll: (tempFor value: (callParams at: 1)).
 					2 to: callParams size do: [:i |
-						stream nextPutAll: ' _: '; nextPutAll: (self transportParamName: (callParams at: i))]] ]
+						stream nextPutAll: ' _: '; nextPutAll: (tempFor value: (callParams at: i))]] ]
 		ifFalse: [
 			callParams isEmpty
-				ifTrue: [stream nextPutAll: name]
+				ifTrue: [stream nextPutAll: stem]
 				ifFalse: [
-					stream nextPutAll: name; nextPutAll: ': '; nextPutAll: (self transportParamName: (callParams at: 1)).
+					stream nextPutAll: stem; nextPutAll: ': '; nextPutAll: (tempFor value: (callParams at: 1)).
 					2 to: callParams size do: [:i |
-						stream nextPutAll: ' _: '; nextPutAll: (self transportParamName: (callParams at: i))]] ].
+						stream nextPutAll: ' _: '; nextPutAll: (tempFor value: (callParams at: i))]] ].
 	^ stream contents
 
 ]
@@ -8742,6 +8765,16 @@ FunctionDefAst >> generateSmalltalkForwarderSourceOn: aStream argCount: argCount
 
 ]
 
+{ #category : 'Grail-Class Method Compilation' }
+FunctionDefAst >> generateStaticVarargsForwarderSource [
+	"As generateInstanceVarargsForwarderSource but for a @staticmethod, which has
+	no receiver to strip: every parameter is the caller's."
+
+	^ self ___varargsForwarderSourceStripSelf___: false
+		stem: self ___mangledName___ asString
+
+]
+
 { #category : 'Grail-code generation' }
 FunctionDefAst >> hasAnnotations [
 	"True when any parameter or the return carries an annotation --
@@ -10000,10 +10033,15 @@ FunctionDefAst >> printMethodDecoratorsOn: e decorators: decoList className: aCl
 	``cls'' (see printMethodDecoratorChainOn:), so re-apply the classmethod
 	descriptor over the result -- classmethod(deco(m)), CPython's order.
 	PyClassMethod already answers __get__, which the class-attribute read
-	paths honour, so the class gets bound on every access shape."
+	paths honour, so the class gets bound on every access shape.
+
+	The same for an outermost @staticmethod: staticmethod(deco(f)).  Stored
+	bare, the wrapper deco returned was an ordinary function in the class, and
+	an instance bound itself to it -- ``self.f(1)'' under ``@staticmethod
+	@lru_cache'' raised ``takes 1 positional argument but 2 were given''."
 	e statement: [
 		e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: aClassName] with: {
-			[e symbol: name].
+			[e symbol: self ___mangledName___].
 			[| chain |
 			chain := [[self
 				printMethodDecoratorChainOn: e
@@ -10017,11 +10055,13 @@ FunctionDefAst >> printMethodDecoratorsOn: e decorators: decoList className: aCl
 			(self ___decoratorBaseIsClassMethod___
 				and: [self ___classMethodIsOutermost___])
 				ifTrue: [e paren: [e send: #'__new__:' env: 1 to: [e var: 'PyClassMethod'] with: {chain}]]
-				ifFalse: [chain value]]}].
+				ifFalse: [self ___staticMethodIsOutermost___
+					ifTrue: [e paren: [e send: #'__new__:' env: 1 to: [e var: 'PyStaticMethod'] with: {chain}]]
+					ifFalse: [chain value]]]}].
 	"The namespace a metaclass is handed must hold the DECORATED object; see
 	object class >> ___grailNsRebind___:."
 	e statement: [
-		e send: #'___grailNsRebind___:' env: 1 to: [e var: aClassName] with: {[e string: name]}]
+		e send: #'___grailNsRebind___:' env: 1 to: [e var: aClassName] with: {[e string: self ___mangledName___ asString]}]
 
 ]
 

@@ -18,11 +18,8 @@ class, while an override's two halves never are.  The property cases below are
 the guard on that -- they must keep reading as VALUES, including when the pair
 is inherited intact from an ancestor.
 
-Only the WIDENING direction is covered.  The mirror shape -- a subclass
-narrowing an inherited ``name:`` to a unary ``name`` -- is still broken, and
-deliberately so: it is shape-identical to a property whose getter alone is
-overridden (test_property's ``PropertySubNewGetter``), so ownership cannot
-separate the two.  See ``object >> ___unaryGetterShadowedBySetter___:setter:``.
+Only the WIDENING direction is covered here.  The mirror shape, a subclass whose
+``name`` takes fewer arguments than the base's, is narrower_override.py.
 """
 
 

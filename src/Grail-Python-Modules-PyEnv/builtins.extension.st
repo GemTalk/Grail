@@ -4522,6 +4522,11 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		il := Python @env0:at: #importlib otherwise: nil.
 		il == nil ifFalse: [
 			result := (il @env0:___mroOf___: anObject @env0:class) @env0:includes: aClass]].
+	"The built-ins a C type inherits, for an instance of a Python class built on
+	one: ``class F(numpy.float64)'' is a float."
+	(result not and: [anObject isKindOf: ShimForeignSubclass]) ifTrue: [
+		result := (ShimForeignSubclass @env0:___foreignMroOf: anObject @env0:class)
+			@env0:includesIdentical: aClass].
 	result ifFalse: [
 		"A CLASS receiver is judged by its METACLASS: CPython's isinstance(C, M)
 		is issubclass(type(C), M), and for a class ``type(C)'' is the metaclass,
@@ -4841,6 +4846,10 @@ builtins >> ___isSubclassSingle___: sub of: target [
 	il := Python @env0:at: #importlib otherwise: nil.
 	il == nil ifFalse: [
 		((il @env0:___mroOf___: sub) @env0:includes: target) ifTrue: [^ true]].
+	"The built-ins a C type inherits -- see ___isInstanceSingle___:of:."
+	((sub @env0:inheritsFrom: ShimForeignSubclass)
+		and: [(ShimForeignSubclass @env0:___foreignMroOf: sub) @env0:includesIdentical: target])
+			ifTrue: [^ true].
 	"``__subclasscheck__:'' hook -- the issubclass analog of isinstance's
 	``__instancecheck__:'' probe above.  ABCs (collections.abc, numbers)
 	define it once on a shared base and every concrete ABC inherits it, so
@@ -10225,6 +10234,8 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 	it does for a class body's assignments.  Sent directly, like the two PEP
 	487 halves below and for the reason given above."
 	newClass @env1:___grailInstallAttrMethodShadows___: ownAttrNames @env0:asArray.
+	"...and its first: a base's ``self.m = f'' over a method of this class."
+	newClass @env0:___grailNoteOverridingStores___.
 	"A TUPLE SUBCLASS given as the bases is what __bases__ answers, the very
 	object: CPython stores the argument (test_types'
 	test_tuple_subclass_as_bases).  Behavior >> __bases__ reads it back."
@@ -10232,6 +10243,7 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 		[(newClass @env0:perform: #'___dynInstVars___' env: 1)
 			@env0:dynamicInstVarAt: #'___basesObject___' put: bases]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	newClass @env0:___grailMarkDataDescriptors___.
 	newClass @env1:___invokeSetNameHooks___: ownAttrNames @env0:asArray.
 	newClass @env1:___grailInitSubclass___: classKeywords.
 	^ newClass

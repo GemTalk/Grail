@@ -1050,6 +1050,34 @@ BaseException class >> ___firstLineForFrameNamed___: aName [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException class >> ___firstLineForFrameNamed___: aName method: aMethod [
+	"___firstLineForFrameNamed___:, knowing the frame's method.  A CLASS BODY's
+	frame on the IR arm is its helper ``___irClassDef_<n>_<C>___'', and its
+	co_firstlineno is CPython's: the ``class'' line, or the first decorator's
+	when it has one (#2412).  That line is the one the helper's attached slice
+	starts on, recorded in the slice's ``# line <n> file <path>'' trailer
+	(ClassDefAst >> ___irBuildClassHelper___:carrying:pre:on:nested:module:),
+	so it is read from there.
+
+	Only for the frame NAMED for the class: a lambda in the class body runs as
+	a block of the same method and is no class-body frame."
+
+	| sel |
+	aMethod isNil ifFalse: [
+		sel := [aMethod @env0:selector] @env0:on: Error do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+		((self ___classBodyHelperClassNameFor___: sel) @env0:= aName) == true ifTrue: [
+			(self ___irSliceFirstLineIn___: ([aMethod @env0:sourceString]
+					@env0:on: Error do: [:ex |
+						(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+						ex @env0:return: nil]))
+				ifNotNil: [:n | ^ n]]].
+	^ self ___firstLineForFrameNamed___: aName
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException class >> ___firstlinenoAfter___: aString from: anIndex [
 	"The ``firstlineno:'' of the PyCode literal starting at anIndex, or nil."
 
@@ -2505,7 +2533,7 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 				self ___codeForBlockMethod___: (pair @env0:at: 7) name: name]) ifNil: [
 					PyCode @env0:name: name
 						filename: (self ___liveFrameFilenameFor___: meth)
-						firstlineno: (self ___firstLineForFrameNamed___: name)]].
+						firstlineno: (self ___firstLineForFrameNamed___: name method: meth)]].
 		"f_globals for a frame the FILENAME cannot identify.  PyFrame
 		derives globals from co_filename by finding the module whose
 		__file__ matches, and a doit has no file -- so a function built by
@@ -2631,34 +2659,21 @@ BaseException class >> ___liveFrameChainFromTriples___: triples levels: levels o
 
 { #category : 'Grail-Live Frames' }
 BaseException class >> ___liveFrameCodeFor___: aClass name: aName [
-	"First ___methodCodeTable___ entry named aName along aClass's lookup chain,
-	or nil.  The Python-visible counterpart of
-	BoundMethod>>___methodCodeForClass___:name:, over the same chain
-	(importlib ___methodLookupChainFor___:) and for the same reason -- a mixin's
-	method is recompiled onto the subclass but its PyCode is not.
+	"The PyCode of the method aName means on aClass, or nil: the Python-visible
+	counterpart of BoundMethod>>___methodCodeForClass___:name:, by the same
+	search (importlib ___methodTable___:entryFor:from:), so a mixin's method,
+	recompiled onto the subclass, is found where its PyCode stayed.  aName is the
+	table's key, ___methodTableKeyFor___:'s answer.
 
-	Each hop is guarded: this runs while a stack is being formatted, often while
-	an exception is already being reported, so a class whose table accessor
-	refuses must cost this frame its filename and nothing more."
+	Guarded: this runs while a stack is being formatted, often while an exception
+	is already being reported, so a class whose table accessor refuses must cost
+	this frame its filename and nothing more."
 
-	| chain |
-	aClass isNil ifTrue: [^ nil].
-	chain := [importlib @env0:___methodLookupChainFor___: aClass]
+	| found |
+	found := [importlib @env0:___methodTable___: #'___methodCodeTable___'
+			entryFor: aName from: aClass]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	chain isNil ifTrue: [chain := { aClass }].
-	chain @env0:do: [:c |
-		| tbl code |
-		"The table is compiled in environment 1, so an env-0 probe would never
-		 see it -- same reason BoundMethod passes environmentId: 1 here."
-		((c @env0:class @env0:whichClassIncludesSelector: #'___methodCodeTable___'
-			environmentId: 1) ~~ nil) ifTrue: [
-				tbl := [c @env1:___grailMethodCodeTable___]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-				tbl isNil ifFalse: [
-					code := [tbl @env0:at: aName otherwise: nil]
-						@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-					code isNil ifFalse: [^ code]]]].
-	^ nil
+	^ found isNil ifTrue: [nil] ifFalse: [found @env0:at: 2]
 
 ]
 
@@ -2794,7 +2809,7 @@ BaseException class >> ___liveFrameFilenameFor___: aMethod [
 	 the same method, which already walked the MRO, reported the real path."
 	"NOT ``name'': this is a CLASSMETHOD, so self is the class and GemStone's
 	 Class instVar ``name'' is already in scope -- CompileError 1030."
-	pyName := [self ___pythonFrameNameFor___: aMethod @env0:selector]
+	pyName := [self ___methodTableKeyFor___: aMethod @env0:selector]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	pyName isNil ifFalse: [
 		code := self ___liveFrameCodeFor___: cls name: pyName.
@@ -3563,6 +3578,46 @@ BaseException class >> ___matchingBracketIn___: aString from: anIndex [
 									depth @env0:= 0 ifTrue: [^ i]].
 								i := i @env0:+ 1]]]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___methodTableKeyFor___: aSelector [
+	"The key the class-side per-method tables hold for the def a generated
+	selector came from, or nil when the selector is not one.
+
+	A ``def spam'' compiles to a fixed-arity selector (``spam'', ``spam:'', ...)
+	whose base is the name, and ALSO to a varargs ``_spam:kw:'' whose base reads
+	as ``_spam'' -- the same pair Object >> ___pyAttrDelete___ matches on.  Take
+	everything before the first colon and drop one leading underscore from the
+	varargs form.
+
+	A property's setter keeps its private selector here: it has an entry of its
+	own (ClassDefAst >> ___codeTableKeyFor___:), and looked up as ``x'' it found
+	the getter's."
+
+	| s idx base |
+	aSelector isNil ifTrue: [^ nil].
+	s := aSelector @env0:asString.
+	"A self-send dispatcher's ``___grailOrig_'' SHADOW is the original def under
+	a new selector (object class >> ___grailInstallOneDispatcher___:definedIn:
+	name:).  A wrapper that calls the raw function -- a decorated test method
+	under GRAIL_DIRECT_CALLS, whose class-body store installs the dispatcher --
+	runs the shadow, and its frame must still carry the def's own name:
+	test_contextlib_async's traceback test read
+	'___grailOrig_test_contextmanager_traceback'."
+	((s @env0:size @env0:> 13)
+		and: [(s @env0:copyFrom: 1 to: 13) @env0:= '___grailOrig_'])
+			ifTrue: [s := s @env0:copyFrom: 14 to: s @env0:size].
+	idx := s @env0:indexOf: $:.
+	base := (idx @env0:= 0) ifTrue: [s] ifFalse: [s @env0:copyFrom: 1 to: idx @env0:- 1].
+	base @env0:isEmpty ifTrue: [^ nil].
+	"``_spam:kw:'' -> ``spam''.  Only when a colon was present: a plain unary
+	``_spam'' is a genuine Python name beginning with an underscore."
+	((idx @env0:> 0) and: [(base @env0:at: 1) @env0:= $_]) ifTrue: [
+		((s @env0:endsWith: ':kw:') and: [base @env0:size @env0:> 1])
+			ifTrue: [base := base @env0:copyFrom: 2 to: base @env0:size]].
+	^ base
 
 ]
 
@@ -4570,38 +4625,14 @@ BaseException class >> ___pythonFilenameForMethod___: aMethod [
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___pythonFrameNameFor___: aSelector [
 	"The Python function name a generated selector came from, or nil when the
-	selector is not one.
-
-	A ``def spam'' compiles to a fixed-arity selector (``spam'', ``spam:'', ...)
-	whose base is the name, and ALSO to a varargs ``_spam:kw:'' whose base reads
-	as ``_spam'' -- the same pair Object >> ___pyAttrDelete___ matches on.  Take
-	everything before the first colon and drop one leading underscore from the
-	varargs form."
-
-	| s idx base |
-	aSelector isNil ifTrue: [^ nil].
-	s := aSelector @env0:asString.
-	"A self-send dispatcher's ``___grailOrig_'' SHADOW is the original def under
-	a new selector (object class >> ___grailInstallOneDispatcher___:definedIn:
-	name:).  A wrapper that calls the raw function -- a decorated test method
-	under GRAIL_DIRECT_CALLS, whose class-body store installs the dispatcher --
-	runs the shadow, and its frame must still carry the def's own name:
-	test_contextlib_async's traceback test read
-	'___grailOrig_test_contextmanager_traceback'."
-	((s @env0:size @env0:> 13)
-		and: [(s @env0:copyFrom: 1 to: 13) @env0:= '___grailOrig_'])
-			ifTrue: [s := s @env0:copyFrom: 14 to: s @env0:size].
-	idx := s @env0:indexOf: $:.
-	base := (idx @env0:= 0) ifTrue: [s] ifFalse: [s @env0:copyFrom: 1 to: idx @env0:- 1].
-	base @env0:isEmpty ifTrue: [^ nil].
-	"``_spam:kw:'' -> ``spam''.  Only when a colon was present: a plain unary
-	``_spam'' is a genuine Python name beginning with an underscore."
-	((idx @env0:> 0) and: [(base @env0:at: 1) @env0:= $_]) ifTrue: [
-		((s @env0:endsWith: ':kw:') and: [base @env0:size @env0:> 1])
-			ifTrue: [base := base @env0:copyFrom: 2 to: base @env0:size]].
-	"A property's setter or deleter runs under a private name, and its frame is
+	selector is not one: its table key (___methodTableKeyFor___:), except that a
+	property's setter or deleter runs under a private name, and its frame is
 	``x'' in CPython."
-	^ UnboundMethod @env0:___writtenNameOf___: base
+
+	| key |
+	key := self ___methodTableKeyFor___: aSelector.
+	key isNil ifTrue: [^ nil].
+	^ UnboundMethod @env0:___writtenNameOf___: key
 
 ]
 
@@ -4845,7 +4876,8 @@ BaseException class >> ___realCodeForMethod___: aMethod name: aName [
 	pyName := [self ___pythonFrameNameFor___: aMethod @env0:selector]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	(pyName notNil and: [pyName @env0:= aName]) ifFalse: [^ nil].
-	code := self ___liveFrameCodeFor___: cls name: pyName.
+	code := self ___liveFrameCodeFor___: cls
+		name: (self ___methodTableKeyFor___: aMethod @env0:selector).
 	code isNil ifTrue: [^ nil].
 	(([code @env0:dynamicInstVarAt: #'co_name'] @env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]) @env0:= aName) ifFalse: [^ nil].
@@ -6891,7 +6923,7 @@ BaseException >> ___codeForMethod___: aMethod name: aName ip: anIp aCode: catchC
 		((real @env0:dynamicInstVarAt: #'co_filename') @env0:= filename)
 			ifTrue: [^ real]].
 	^ PyCode @env0:name: aName filename: filename
-		firstlineno: (BaseException ___firstLineForFrameNamed___: aName)
+		firstlineno: (BaseException ___firstLineForFrameNamed___: aName method: aMethod)
 
 ]
 

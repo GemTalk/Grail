@@ -9,6 +9,10 @@ str subclass down to exact str -- the overriding __str__'s too -- and ascii()
 always rebuilt its answer.  test_str's test_conversion and test_ascii check
 both.
 
+str() of an exception with one argument is str() of that argument
+(Objects/exceptions.c, BaseException_str), so a str subclass instance's
+__str__ decides there too.  Grail answered the instance itself.
+
 Every check here holds under CPython 3.14, which is what makes it evidence.
 """
 
@@ -57,6 +61,8 @@ r['a_subclass_constructor_answers_its_class'] = described(StrSubclass(WithStr(St
 r['a_subclass_constructor_takes_its_arguments_str'] = described(StrSubclass(StrWithStr('abc')))
 r['ascii_of_an_ascii_repr'] = described(ascii(WithRepr(StrSubclass('<abc>'))))
 r['ascii_escapes_past_127'] = [ascii(WithRepr('<\x7f\x80€>')), type(ascii(WithRepr(StrSubclass('€')))).__name__]
+r['str_of_an_exception'] = described(str(ValueError(StrSubclass('abc'))))
+r['an_exceptions_argument_has_its_own_str'] = described(str(ValueError(StrWithStr('abc'))))
 
 EXPECTED = {
     'str_of_a_subclass_instance': ['str', 'abc'],
@@ -67,6 +73,8 @@ EXPECTED = {
     'a_subclass_constructor_takes_its_arguments_str': ['StrSubclass', 'abc'],
     'ascii_of_an_ascii_repr': ['StrSubclass', '<abc>'],
     'ascii_escapes_past_127': ['<\x7f\\x80\\u20ac>', 'str'],
+    'str_of_an_exception': ['str', 'abc'],
+    'an_exceptions_argument_has_its_own_str': ['str', 'abc'],
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])

@@ -461,9 +461,8 @@ Super >> doesNotUnderstand: aSelector args: anArray envId: envId [
 	Dispatch uses ``performMethod:`` / ``with:performMethod:`` —
 	the only stock GemStone primitives that invoke a *specific*
 	GsNMethod with a substituted receiver (bypassing override).
-	Arity > 1 hits the no-bypass perform fallback, which works
-	when the parent method doesn't itself call super (the common
-	Python idiom for ``object.__init__`` / leaf-class init).
+	They take four arguments at most; past that, UnboundMethod >>
+	___performMethod___:on:args: does it.
 
 	envId 0 falls through to default DNU — Smalltalk-side sends to
 	the proxy aren't part of the Python protocol."
@@ -515,10 +514,9 @@ Super >> doesNotUnderstand: aSelector args: anArray envId: envId [
 				with: (anArray at: 3)
 				with: (anArray at: 4)
 				performMethod: method].
-		"5+ args: no performMethod primitive variant.  Fall back to
-		``perform:env:withArguments:`` which re-enters dispatch — works
-		when the parent method doesn't itself call super()."
-		^ obj perform: aSelector env: 1 withArguments: anArray
+		"5+ args: no performMethod primitive variant.  A send of the name would
+		find obj's own override and recurse; see there."
+		^ UnboundMethod new @env1:___performMethod___: method on: obj args: anArray
 	].
 	^ super doesNotUnderstand: aSelector args: anArray envId: envId
 

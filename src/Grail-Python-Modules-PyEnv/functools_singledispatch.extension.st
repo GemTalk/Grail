@@ -2,12 +2,17 @@ Extension { #name : 'functools_singledispatch' }
 
 { #category : 'Grail-Instance Creation' }
 functools_singledispatch class >> ___on: aFunc [
-	| inst |
+	"``registry[object] = func'': the default is the entry for object, so it is
+	listed, read and replaced like any other.  ``registry'' is the read-only view
+	of the dict, made once, as CPython's MappingProxyType(registry) is."
+
+	| inst registry |
+	registry := PyDict @env0:new.
+	registry @env0:at: object put: aFunc.
 	inst := self ___new___.
-	inst @env0:dynamicInstVarAt: #default put: aFunc.
-	inst @env0:dynamicInstVarAt: #registry put: IdentityKeyValueDictionary @env0:new.
-	inst @env0:dynamicInstVarAt: #dispatchCache put: IdentityKeyValueDictionary @env0:new.
-	inst @env0:dynamicInstVarAt: #abcCacheToken put: nil.
+	inst @env0:dynamicInstVarAt: #'___registry___' put: registry.
+	inst @env0:dynamicInstVarAt: #registry put: (mappingproxy ___on: registry).
+	inst ___clearDispatchCache___.
 	^ inst
 
 ]
@@ -62,6 +67,15 @@ functools_singledispatch >> ___annotationUnionOfClasses___: aText [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+functools_singledispatch >> ___call__: positional kw: kwargs [
+	"``f.__call__(x)'' is ``f(x)'', dispatched -- see UnboundMethod >>
+	___call__:kw:."
+
+	^ self value: positional value: kwargs
+
+]
+
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> ___checkAbcCacheToken___ [
 	"Drop the cache when abc.get_cache_token() has moved, i.e. when SOMETHING
@@ -90,9 +104,9 @@ functools_singledispatch >> ___checkAbcCacheToken___ [
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil].
 	token == nil ifTrue: [^ self].
-	seen := self @env0:dynamicInstVarAt: #abcCacheToken.
+	seen := self @env0:dynamicInstVarAt: #'___abcCacheToken___'.
 	(seen @env0:= token) ifTrue: [^ self].
-	self @env0:dynamicInstVarAt: #abcCacheToken put: token.
+	self @env0:dynamicInstVarAt: #'___abcCacheToken___' put: token.
 	self ___clearDispatchCache___
 
 ]
@@ -102,8 +116,17 @@ functools_singledispatch >> ___clearDispatchCache___ [
 	"Every register() invalidates every cached decision: a newly registered
 	class can be more specific than one already resolved and cached."
 
-	self @env0:dynamicInstVarAt: #dispatchCache
+	self @env0:dynamicInstVarAt: #'___dispatchCache___'
 		put: IdentityKeyValueDictionary @env0:new
+
+]
+
+{ #category : 'Grail-Single Dispatch' }
+functools_singledispatch >> ___dispatchCache___ [
+
+	(self @env0:dynamicInstVarAt: #'___dispatchCache___') == nil
+		ifTrue: [self ___clearDispatchCache___].
+	^ self @env0:dynamicInstVarAt: #'___dispatchCache___'
 
 ]
 
@@ -120,12 +143,14 @@ functools_singledispatch >> ___dispatchFor___: anObject [
 	default ran.  They differ too for a class with a metaclass, and for an
 	object that reports another __class__ (a weakref proxy, Mock(spec=C)).
 
-	A C extension's object reports its C type, which is a proxy and not a class
-	a registry can hold, so it keeps dispatching on its Smalltalk class."
+	A C extension's object reports its C type, whose proxy is one object for the
+	whole session, so a registry can hold it.  Anything else that is no class
+	dispatches on the object's Smalltalk class."
 
 	| cls |
 	cls := anObject ___pyAttrLoad___: #'__class__'.
-	(cls isKindOf: Behavior) ifFalse: [cls := anObject @env0:class].
+	((functools @env0:___instance___) ___isClass___: cls)
+		ifFalse: [cls := anObject @env0:class].
 	^ self dispatch: cls
 
 ]
@@ -211,19 +236,55 @@ functools_singledispatch >> ___joinWithBars___: names [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+functools_singledispatch >> ___pyHiddenStateNames___ [
+	"CPython keeps these in the closure of the function it makes, so ``vars(g)''
+	does not list them and ``functools.wraps(g)'' does not copy them."
+
+	^ #( #'___registry___' #'___dispatchCache___' #'___abcCacheToken___' )
+
+]
+
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> ___registrableClasses___: anObject [
 	"The classes register() takes anObject to mean, or nil when it is neither a
 	class nor a union of classes -- CPython's _is_valid_dispatch_type.  A union is
 	registered once per member; the union itself never goes into the registry."
 
-	| members |
-	(anObject isKindOf: Behavior) ifTrue: [^ { anObject }].
+	| members module |
+	module := functools @env0:___instance___.
+	(module ___isClass___: anObject) ifTrue: [^ { anObject }].
 	(anObject isKindOf: PyUnionType) ifFalse: [^ nil].
 	members := (anObject ___pyAttrLoad___: #'__args__') @env0:asArray.
-	^ (members @env0:allSatisfy: [:each | each isKindOf: Behavior])
+	^ (members @env0:allSatisfy: [:each | module ___isClass___: each])
 		ifTrue: [members]
 		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-Single Dispatch' }
+functools_singledispatch >> ___registry___ [
+	"The dict behind the ``registry'' attribute, in order of registration.
+
+	An object an earlier Grail committed has another shape: ``registry'' was an
+	unordered dictionary Python could write to, and the default was kept beside it.
+	It is converted the first time it is used, in order of class name, the order
+	its entries were considered in then."
+
+	| registry old default |
+	registry := self @env0:dynamicInstVarAt: #'___registry___'.
+	registry == nil ifFalse: [^ registry].
+	old := self @env0:dynamicInstVarAt: #registry.
+	default := self @env0:dynamicInstVarAt: #default.
+	registry := PyDict @env0:new.
+	registry @env0:at: object put: default.
+	((functools @env0:___instance___) ___sortByPyName___: old @env0:keys) @env0:do: [:each |
+		registry @env0:at: each put: (old @env0:at: each)].
+	self @env0:dynamicInstVarAt: #'___registry___' put: registry.
+	self @env0:dynamicInstVarAt: #registry put: (mappingproxy ___on: registry).
+	#( #default #dispatchCache #abcCacheToken ) @env0:do: [:each |
+		self @env0:removeDynamicInstVar: each].
+	^ registry
 
 ]
 
@@ -262,6 +323,47 @@ functools_singledispatch >> ___safeRepr___: anObject [
 ]
 
 { #category : 'Grail-Single Dispatch' }
+functools_singledispatch >> ___widerMatchFor___: cls [
+	"The registered class to use for cls when CPython's search finds only
+	``object'', or nil.  These are Grail's own links, so a class CPython would have
+	ordered always comes first.
+
+	The RAW Smalltalk chain holds classes CPython has no separate name for, and
+	_find_impl cannot see them: ``int'' is the registry key Integer, but Integer
+	reports the Python name ``int'' -- the same as its SmallInteger subclass -- so
+	the composed mro collapses the two and a registration against Integer becomes
+	unreachable.
+
+	Two widenings the chain still cannot reach: isinstance(x, str) is true for
+	EVERY CharacterCollection (str maps to Unicode7, but a plain String's chain
+	never passes it), and int subclasses are AbstractPyInt siblings of Integer
+	rather than descendants."
+
+	| registry match |
+	(cls isKindOf: Behavior) ifFalse: [^ nil].
+	registry := self ___registry___.
+	(((cls == CharacterCollection) or: [cls @env0:inheritsFrom: CharacterCollection])
+		and: [registry @env0:includesKey: Unicode7]) ifTrue: [^ Unicode7].
+	match := (cls __mro__)
+		@env0:detect: [:each | (each ~~ object) and: [registry @env0:includesKey: each]]
+		ifNone: [nil].
+	(match == nil
+		and: [((cls == AbstractPyInt) or: [cls @env0:inheritsFrom: AbstractPyInt])
+		and: [registry @env0:includesKey: Integer]]) ifTrue: [^ Integer].
+	^ match
+
+]
+
+{ #category : 'Grail-Single Dispatch' }
+functools_singledispatch >> _clear_cache [
+	"CPython's ``wrapper._clear_cache = dispatch_cache.clear''."
+
+	self ___clearDispatchCache___.
+	^ None
+
+]
+
+{ #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> _register: positional kw: kwargs [
 	| arguments |
 	arguments := TypeError @env0:___argumentsOf___: positional keywords: kwargs
@@ -273,7 +375,8 @@ functools_singledispatch >> _register: positional kw: kwargs [
 
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> dispatch: cls [
-	"The most specific registered implementation for cls, else the default.
+	"The most specific registered implementation for cls; ``object'' is
+	registered too, with the default.
 
 	Resolved by _find_impl over the COMPOSED mro, as CPython does: an ABC
 	registration is ordered by SPECIFICITY rather than by whichever matching
@@ -281,54 +384,29 @@ functools_singledispatch >> dispatch: cls [
 	unrelated ABCs raise RuntimeError instead of one of them silently
 	winning.
 
-	There is deliberately NO exact-__mro__ fast path in front of this.  It
-	would be wrong, not just redundant: a class on cls's own __mro__ can lose
-	to a more specific registered ABC.  test_mro_conflicts pins it -- Sized
-	is an explicit base of O, yet once Set (a subclass of both Sized and
-	Container) is registered on O, Set wins.  The cache below is what pays
-	for composing an mro instead of walking one."
+	Only cls's OWN entry is taken without that search, again as CPython does.
+	Taking the first entry on cls's __mro__ would be wrong, not just redundant: a
+	class there can lose to a more specific registered ABC.  test_mro_conflicts
+	pins it -- Sized is an explicit base of O, yet once Set (a subclass of both
+	Sized and Container) is registered on O, Set wins.  The cache below is what
+	pays for composing an mro instead of walking one."
 
-	| reg key cache impl |
-	reg := self @env0:dynamicInstVarAt: #registry.
-	key := cls.
+	| cache registry match impl |
 	"An ABC registration can invalidate a cached decision without touching
 	this dispatcher -- ``c.Set.register(O)'' makes Set outrank the Sized entry
 	already cached for O.  CPython re-checks abc.get_cache_token() on every
 	dispatch for exactly that reason, and so does this."
 	self ___checkAbcCacheToken___.
-	cache := self @env0:dynamicInstVarAt: #dispatchCache.
-	(cache @env0:includesKey: key) ifTrue: [^ cache @env0:at: key].
-	impl := (functools @env0:___instance___) ___findImplFor___: key registry: reg.
-	(impl == nil and: [key isKindOf: Behavior]) ifTrue: [
-		"Nothing CPython would consider matched.  Fall back to the RAW
-		Smalltalk chain, which holds classes CPython has no separate name for
-		and _find_impl therefore cannot see: ``int'' normalizes to Integer as
-		a registry key, but Integer reports the Python name ``int'' -- the
-		same as its SmallInteger subclass -- so the composed mro collapses the
-		two and a registration against Integer becomes unreachable.
-
-		Ranked BELOW everything in the composed mro on purpose: these are
-		Grail's own links, so they must not outrank a class CPython would
-		have ordered.  This generalizes two widenings that used to be
-		hand-coded here for str and int."
-		(key __mro__) @env0:do: [:c |
-			(impl == nil and: [reg @env0:includesKey: c])
-				ifTrue: [impl := reg @env0:at: c]].
-		"Two widenings the chain still cannot reach: isinstance(x, str) is
-		true for EVERY CharacterCollection (str maps to Unicode7, but a plain
-		String's chain never passes it), and int subclasses are AbstractPyInt
-		siblings of Integer rather than descendants."
-		((key == CharacterCollection)
-			or: [key @env0:inheritsFrom: CharacterCollection]) ifTrue: [
-			(reg @env0:includesKey: Unicode7)
-				ifTrue: [impl := reg @env0:at: Unicode7]].
-		(impl == nil
-			and: [(key == AbstractPyInt)
-				or: [key @env0:inheritsFrom: AbstractPyInt]]) ifTrue: [
-			(reg @env0:includesKey: Integer)
-				ifTrue: [impl := reg @env0:at: Integer]]].
-	impl == nil ifTrue: [impl := self @env0:dynamicInstVarAt: #default].
-	cache @env0:at: key put: impl.
+	cache := self ___dispatchCache___.
+	(cache @env0:includesKey: cls) ifTrue: [^ cache @env0:at: cls].
+	registry := self ___registry___.
+	match := (registry @env0:includesKey: cls)
+		ifTrue: [cls]
+		ifFalse: [(functools @env0:___instance___) ___findMatchFor___: cls registry: registry].
+	(match == nil or: [match == object])
+		ifTrue: [match := (self ___widerMatchFor___: cls) @env0:ifNil: [object]].
+	impl := registry @env0:at: match.
+	cache @env0:at: cls put: impl.
 	^ impl
 
 ]
@@ -370,7 +448,7 @@ functools_singledispatch >> register: cls _: aFunc [
 					@env0:, (self ___safeRepr___: cls)
 					@env0:, ' is not a class or union type.')]].
 	classes @env0:do: [:each |
-		(self @env0:dynamicInstVarAt: #registry) @env0:at: each put: function].
+		(self ___registry___) @env0:at: each put: function].
 	self ___clearDispatchCache___.
 	^ function
 
@@ -378,6 +456,10 @@ functools_singledispatch >> register: cls _: aFunc [
 
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> registry [
+	"The read-only view.  It shows later registrations, and is the same object
+	every time, as CPython's is."
+
+	self ___registry___.
 	^ self @env0:dynamicInstVarAt: #registry
 
 ]

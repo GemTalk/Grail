@@ -212,6 +212,9 @@ importlib class >> ___assignBases___: newBases to: aClass [
 	self ___restructureForBases___: aClass.
 	records do: [:each |
 		(each at: 1) == aClass ifFalse: [self ___restructureForBases___: (each at: 1)]].
+	"A base may have brought a data descriptor for an attribute that aClass, or a
+	class below it, keeps in a slot."
+	aClass ___grailClassesBelow___ do: [:each | each ___grailForwardMergedDataDescriptors___].
 	self ___rehomeSubclass___: aClass.
 	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0
 ]
@@ -681,13 +684,26 @@ importlib class >> ___buildModuleClass: moduleAst name: moduleName [
 	whose body imports another) puts its parent's path back on the way out.
 
 	A thin wrapper rather than an indented block around the 260-line body: the
-	re-indent would have swamped the change."
+	re-indent would have swamped the change.  It also counts the builds in
+	progress, for the frame-size guard's warnings (P4.6d,
+	___frameLimitFlushWarnings___)."
 
-	| saved |
+	| saved temps result |
 	saved := CallAst sourcePath.
 	CallAst sourcePath: moduleAst path.
-	^ [self ___buildModuleClassBody: moduleAst name: moduleName]
-		ensure: [CallAst sourcePath: saved]
+	"Builds in progress, so the frame-size guard queues its warnings until
+	the build ends (___frameLimitFlushWarnings___)."
+	temps := SessionTemps current.
+	temps at: #'___grailIRFrameLimitBuildDepth___'
+		put: (temps at: #'___grailIRFrameLimitBuildDepth___' otherwise: 0) + 1.
+	result := [self ___buildModuleClassBody: moduleAst name: moduleName]
+		ensure: [
+			CallAst sourcePath: saved.
+			temps at: #'___grailIRFrameLimitBuildDepth___'
+				put: ((temps at: #'___grailIRFrameLimitBuildDepth___' otherwise: 1) - 1 max: 0)].
+	(temps at: #'___grailIRFrameLimitBuildDepth___' otherwise: 0) = 0
+		ifTrue: [self ___frameLimitFlushWarnings___].
+	^ result
 
 ]
 
@@ -885,7 +901,7 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 		Block temps can shadow instVars in GemStone but produce a warning."
 		irEnabled := self ___irCodegenEnabled___.
 		topLevelDefs do: [:stmt |
-			| methodStream methodSource2 usedIR |
+			| methodStream methodSource2 usedIR textMeth |
 			"Direct-to-IR path (GRAIL_IR_CODEGEN, experimental).  Try it only for
 			an ___irEligible___ def; on ANY error fall back to text compilation,
 			so a gap in eligibility or the emitter never costs correctness.  The
@@ -930,11 +946,16 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 					self ___writeMethodSource: methodSource2 on: debugStream.
 					debugStream nextPutAll: '%'; lf; lf.
 				].
-				[moduleClass compileMethod: methodSource2
+				textMeth := [moduleClass compileMethod: methodSource2
 					dictionaries: sl
 					category: 'Grail-Methods'
 					environmentId: 1.
 				] on: CompileWarning do: [:ex | ex resume].
+				"The frame-size guard, text arm (P4.6d); the IR arm's is in
+				PyMethodIRBuilder >> generatedMethod."
+				(textMeth isKindOf: GsNMethod) ifTrue: [
+					self ___checkFrameLimitOf___: textMeth kind: 'def'
+						label: ['def ' , (self ___irDefLabel___: stmt file: CallAst sourcePath)]].
 			].
 			"Keyword-call companion: a simple-positional module function
 			also gets a varargs ``_name:kw:'' forwarder so a keyword
@@ -1198,7 +1219,7 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 					(self ___openServerFile___: irPath mode: 'w')
 						nextPutAll: irs contents;
 						close] value: (PrettyWriteStream on: Unicode7 new)]].
-		methodSource notNil ifTrue: [
+		methodSource notNil ifTrue: [ | bodyMeth |
 			"Compile the body as an env-1 `initialize` method on the new class.
 			Resume CompileWarning the same way the per-def compilation above
 			does — module-level docstrings and other expression statements
@@ -1219,11 +1240,16 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 					nextPutAll: debugStream contents encodeAsUTF8;
 					close.
 			].
-			[moduleClass compileMethod: methodSource
+			bodyMeth := [moduleClass compileMethod: methodSource
 				dictionaries: sl
 				category: 'Grail-Module Body'
 				environmentId: 1.
 			] on: CompileWarning do: [:ex | ex resume].
+			"The frame-size guard (P4.6d) for the one-method body."
+			(bodyMeth isKindOf: GsNMethod) ifTrue: [
+				self ___checkFrameLimitOf___: bodyMeth kind: 'moduleBody'
+					label: ['the module body of ''' , moduleName asString , ''' ('
+						, (moduleAst path ifNil: ['<unknown file>']) asString , ')']].
 
 			"Debug aid: capture the IR tree for the body's initialize method
 			(the last thing compiled here, before the accessor sweep below).
@@ -1460,15 +1486,21 @@ importlib class >> ___c3Linearize___: aClass bases: basesArray [
 	At each step take the head of the first sequence that appears in no
 	other sequence's TAIL; failure to find one means the hierarchy has
 	no consistent linearization (CPython raises TypeError at class
-	creation)."
+	creation).
 
-	| seqs result head |
-	seqs := OrderedCollection new.
+	A C extension's type among the bases is no Behavior.  ShimForeignSubclass
+	stands for it here, as it does in the MRO of a class built on one;
+	left out, ``type('T', (numpy.float64,), {})'' had an MRO of T alone."
+
+	| bases seqs result head |
+	bases := OrderedCollection new.
 	basesArray do: [:b |
-		(b isKindOf: Behavior) ifTrue: [
-			seqs add: (OrderedCollection withAll: (self ___mroOf___: b))]].
-	seqs add: (OrderedCollection withAll:
-		(basesArray select: [:b | b isKindOf: Behavior])).
+		(b isKindOf: Behavior) ifTrue: [bases add: b].
+		((b isKindOf: ShimForeignObject) and: [(bases includesIdentical: ShimForeignSubclass) not])
+			ifTrue: [bases add: ShimForeignSubclass]].
+	seqs := OrderedCollection new.
+	bases do: [:b | seqs add: (OrderedCollection withAll: (self ___mroOf___: b))].
+	seqs add: bases.
 	result := OrderedCollection with: aClass.
 	[seqs anySatisfy: [:s | s isEmpty not]] whileTrue: [
 		head := nil.
@@ -1479,7 +1511,11 @@ importlib class >> ___c3Linearize___: aClass bases: basesArray [
 				inTail := seqs anySatisfy: [:t | (t indexOf: cand) > 1].
 				inTail ifFalse: [head := cand]]].
 		head == nil ifTrue: [
-			TypeError @env1:___signal___: (self ___mroConflictMessageFor___: seqs)].
+			TypeError @env1:___signal___: (self ___mroConflictMessageFor___:
+				(seqs collect: [:s | s collect: [:each |
+					each == ShimForeignSubclass
+						ifTrue: [self ___foreignTypeAmong___: basesArray]
+						ifFalse: [each]]]))].
 		result add: head.
 		seqs do: [:s |
 			(s isEmpty not and: [s first == head]) ifTrue: [s removeFirst]]].
@@ -1509,7 +1545,8 @@ importlib class >> ___callMroOf___: aClass hooked: hooked [
 	running := SessionTemps current at: #'GrailMroRunning' ifAbsentPut: [IdentityBag new].
 	result := [running add: aClass. aClass performMethod: method]
 		ensure: [running remove: aClass ifAbsent: [nil]].
-	seq := tuple @env1:___pyCallValue___: { result } kw: nil.
+	seq := self ___withoutForeignMro___: (tuple @env1:___pyCallValue___: { result } kw: nil)
+		of: aClass.
 	out := OrderedCollection new.
 	seq do: [:each |
 		(each isKindOf: Behavior) ifFalse: [
@@ -2214,6 +2251,52 @@ importlib class >> ___changeRowsOf___: changes [
 			(change qualifiedName).
 			(change oldText ifNil: [ None ]).
 			(change newText ifNil: [ None ])} ]) asArray
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___checkFrameLimitOf___: aMethod kind: aKind label: aLabelBlock [
+	"The frame-size build guard (plan P4.6d, decision D9): answer aMethod, a
+	GsNMethod Grail just generated or compiled, after checking that a
+	traceback can place every frame of it.
+
+	THE LIMIT IS ON THE IP.  The kernel's debug info answers a step point for
+	an ip up to 65,535 and raises error 2258 from 65,536 on (P4.6a measured
+	it: _previousStepPointForIp:), and BaseException class >>
+	___mapSpanForMethod___:ip: answers nil on that error, so a traceback
+	through a frame paused past it loses the frame.  Whether any frame of a
+	method can get there is known when it is built: from its LAST step point's
+	ip (___frameLimitLastIpOf___:).  A block is a GsNMethod of its own with
+	its own ips, so each block method is checked too (___frameLimitOverOf___:).
+
+	Over the limit, the method is counted (___irStats___ #frameLimit, census
+	row ``fl:<aKind>''); a module-body statement or exec/eval code is ONLY
+	counted, in rows of its own (#frameLimitCountOnly;
+	___frameLimitExceeded___:kind:label: says why).  Any other kind, then, in
+	strict mode (___irStrict___: run_tests.sh and
+	CI, IR arm), a SystemError names it, and without strict mode a
+	RuntimeWarning does, once per label, and the method is kept: it runs
+	correctly and only a traceback through that frame is short.  Raising
+	always would make a module with one huge def unimportable, where it
+	otherwise imports and loses one frame.
+
+	aKind is the census row's suffix (``def'', ``classHelper'',
+	``moduleBody'', ``doit''); aLabelBlock answers how the error names the
+	method, and is evaluated only for a method over the limit (or, with the
+	census on, a new largest one).
+
+	The common case costs a size compare per method and block method: an ip is
+	a byte offset into the method object, so a method smaller than
+	___frameLimitPrefilterWords___ cannot reach the limit and its last ip is
+	never read."
+
+	| over |
+	self ___irCensusOn___ ifTrue: [
+		self ___irCensusFrameSizeOf___: aMethod kind: aKind label: aLabelBlock].
+	over := self ___frameLimitOverOf___: aMethod.
+	over isNil ifTrue: [^ aMethod].
+	self ___frameLimitExceeded___: over kind: aKind label: aLabelBlock value.
+	^ aMethod
+
 ]
 
 { #category : 'Grail-Module Loading' }
@@ -3725,6 +3808,51 @@ importlib class >> ___flushPersistentState___ [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___foreignBaseProvides___: aName forClass: aClass mergingFrom: aSource [
+	"Does the C type aClass is built on have aName, from a place the MRO puts
+	ahead of aSource?  Then aSource's is not merged.
+
+	Asked of each class the type inherits: reading the type follows its first
+	base only.  One that only has object's has none of its own, and aSource
+	comes before object.  __new__ is always the type's: nothing else can make
+	its instances.  A C type's repr, str and hash are asked for by slot
+	(CPythonShim >> foreignType:hasOwn:), for reading them answers object's.
+	And a built-in's __init__ is not asked for: Grail's str has one, where
+	CPython's has object's."
+
+	| mro sourceIdx types objects |
+	(aClass inheritsFrom: ShimForeignSubclass) ifFalse: [^ false].
+	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
+	sourceIdx := mro indexOf: aSource.
+	(sourceIdx > 0 and: [(mro indexOf: ShimForeignSubclass) > sourceIdx]) ifTrue: [^ false].
+	aName == #'__new__' ifTrue: [^ true].
+	types := ShimForeignSubclass ___foreignMroOf: aClass.
+	types isEmpty ifTrue: [^ ShimForeignSubclass includesSelector: aName environmentId: 1].
+	objects := [Object @env1:___pyAttrLoad___: aName]
+		on: AbstractException do: [:ex | ex return: nil].
+	^ types anySatisfy: [:each |
+		(each ~~ Object and: [aName ~~ #'__init__' or: [each isKindOf: ShimForeignObject]]) and: [
+			((each isKindOf: ShimForeignObject)
+				and: [CPythonShim current foreignType: each cPtr hasOwn: aName])
+			or: [
+				[(objects @env1:__eq__: (each @env1:___pyAttrLoad___: aName)) ~~ true]
+					on: AbstractException do: [:ex | ex return: false]]]]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___foreignTypeAmong___: someBases [
+	"The C type the first of someBases to have one is, or is built on."
+
+	someBases do: [:each |
+		(each isKindOf: ShimForeignObject) ifTrue: [^ each].
+		((each isKindOf: Behavior) and: [each inheritsFrom: ShimForeignSubclass])
+			ifTrue: [^ ShimForeignSubclass ___foreignBaseOf: each]].
+	^ nil
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___forgetBodyClassAttrsOf___: aModuleName [
 	"Drop aModuleName's committed record of its body's class-attribute stores
 	-- see ___recordBodyClassAttr___:name:value:.  A body that runs again
@@ -3921,6 +4049,235 @@ importlib class >> ___forgetSubclassesFromModule___: aName [
 		bucket := self ___subclassRegistry___ at: (pair at: 1) otherwise: nil.
 		bucket isNil ifFalse: [
 			bucket removeAllSuchThat: [:c | c == (pair at: 2)]]]
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitCountOnlyKinds___ [
+	"The kinds of method the frame-size guard only COUNTS over the limit, and
+	never raises or warns for (___frameLimitExceeded___:kind:label:): a
+	module-body statement and code compiled by exec/eval."
+
+	^ #( 'moduleBody' 'doit' )
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitExceeded___: anOver kind: aKind label: aLabel [
+	"A method Grail built has a frame no traceback can place
+	(___checkFrameLimitOf___:kind:label:).  anOver is { the GsNMethod over the
+	limit -- the method or one of its blocks.  its words.  its last step's ip.
+	whether it is a block }.  Count it; then raise in strict mode, or warn once
+	per label without it.
+
+	Two kinds are only COUNTED (___frameLimitCountOnlyKinds___), in rows of
+	their own (___irStats___ #frameLimitCountOnly and #frameLimitCountOnlyLog;
+	census rows ``fl:moduleBody'' and ``fl:doit'' as for every kind), and
+	neither raise nor warn:
+
+	  * a MODULE-BODY STATEMENT (``moduleBody'': an IR statement helper, the IR
+	    or text ``initialize'', a text seam helper).  The one real crossing
+	    found is a data display, _ssl_data's ERR_CODES (about 1,800 entries,
+	    one accumulator block of 18k words on IR), and raising would make a
+	    strict cold ``import ssl'' fail.  Its frame is ``<module>'' and its
+	    only sends are the display's stores;
+	  * code compiled by EXEC or EVAL (``doit'', the method and its blocks).
+	    It is generated at run time, at whatever size its caller chose: Grail's
+	    own fixtures exec a 5,000-field f-string, a display of thousands of
+	    elements and a def of 600 parameters to show such code works.  A def
+	    inside exec'd code is a block of the doit, so it is counted only too,
+	    where the same def in a file keeps D9.
+
+	Splitting large displays into bounded blocks is the follow-up that
+	removes the module-body exemption.  Defs, class methods and class
+	statement helpers keep D9."
+
+	| temps log msg warned countOnly |
+	temps := SessionTemps current.
+	countOnly := self ___frameLimitCountOnlyKinds___ includes: aKind asString.
+	msg := ((anOver at: 4) ifTrue: ['a block in '] ifFalse: ['']) , aLabel
+		, ' is too large for GemStone''s debug info: its last step is at ip '
+		, (anOver at: 3) printString , ' (' , (anOver at: 2) printString
+		, ' words), and a frame past ip ' , (self ___frameLimitIp___ - 1) printString
+		, ' has no line, so a traceback through it would lose that frame'.
+	countOnly
+		ifTrue: [
+			temps at: #'___grailIRFrameLimitCountOnlyCount___'
+				put: (temps at: #'___grailIRFrameLimitCountOnlyCount___' otherwise: 0) + 1.
+			log := temps at: #'___grailIRFrameLimitCountOnlyLog___' otherwise: nil.
+			log isNil ifTrue: [
+				log := OrderedCollection new.
+				temps at: #'___grailIRFrameLimitCountOnlyLog___' put: log]]
+		ifFalse: [
+			temps at: #'___grailIRFrameLimitCount___'
+				put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0) + 1.
+			log := temps at: #'___grailIRFrameLimitLog___' otherwise: nil.
+			log isNil ifTrue: [
+				log := OrderedCollection new.
+				temps at: #'___grailIRFrameLimitLog___' put: log]].
+	log size < 500 ifTrue: [log add: msg].
+	self ___irCensusOn___ ifTrue: [
+		self ___irCensusNote___: ('fl:' , aKind asString) asSymbol
+			module: self ___irCensusModuleName___ def: aLabel count: 1].
+	countOnly ifTrue: [^ self].
+	self ___irStrict___ ifTrue: [
+		^ SystemError @env1:___signal___:
+			'Grail IR strict mode (GRAIL_IR_STRICT): ' , msg
+				, '. Split it into smaller functions; without strict mode it compiles, with a RuntimeWarning, and only that frame is lost.'].
+	warned := temps at: #'___grailIRFrameLimitWarned___' otherwise: nil.
+	warned isNil ifTrue: [
+		warned := Set new.
+		temps at: #'___grailIRFrameLimitWarned___' put: warned].
+	(warned includes: aLabel) ifTrue: [^ self].
+	warned add: aLabel.
+	"Not warned here when a module is being built: the warning is queued and
+	given when the build ends (___frameLimitFlushWarnings___)."
+	(temps at: #'___grailIRFrameLimitPending___' otherwise: nil)
+		ifNil: [temps at: #'___grailIRFrameLimitPending___' put: (OrderedCollection with: msg)]
+		ifNotNil: [:pending | pending add: msg].
+	(temps at: #'___grailIRFrameLimitBuildDepth___' otherwise: 0) > 0
+		ifFalse: [self ___frameLimitFlushWarnings___].
+	^ self
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitFlushWarnings___ [
+	"Give the frame-size guard's queued RuntimeWarnings
+	(___frameLimitExceeded___:kind:label:), in the order they were found.
+
+	A warning is never given while a module is being BUILT
+	(___buildModuleClass:name: counts the builds in progress): Python's
+	warnings.warn runs Python code, and showing a warning imports linecache
+	(and what it imports) on first use.  A module compiled in the middle of
+	another's build leaves the outer build's compile state wrong: measured, a
+	top-level def of 600 parameters, over the limit on the IR arm, then failed
+	its module with ``undefined symbol many'' and two fallbacks, where the same
+	build with the warning suppressed, or with linecache already imported,
+	succeeded.  So the warning is queued and given here, when the build has
+	ended and before the module body runs -- where an import is an ordinary
+	one.  Outside a build (a class built at run time, a rebuild) it is given at
+	once."
+
+	| temps pending |
+	temps := SessionTemps current.
+	pending := temps at: #'___grailIRFrameLimitPending___' otherwise: nil.
+	(pending isNil or: [pending isEmpty]) ifTrue: [^ self].
+	temps removeKey: #'___grailIRFrameLimitPending___' ifAbsent: [].
+	pending do: [:msg |
+		[((Python at: #warnings) ___instance___)
+			@env1:warn: 'Grail: ' , msg , '.'
+			_: (Python at: #'RuntimeWarning')]
+				on: Error do: [:e | e return: nil]].
+	^ self
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitIp___ [
+	"The first ip at which a traceback cannot place a frame: the kernel's
+	_previousStepPointForIp: answers up to 65,535 and raises error 2258 from
+	here on (P4.6a swept both sides, in methods of 9k to 19k words)."
+
+	^ 65536
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitLabelForClass___: aClass method: aMethod [
+	"How the frame-size guard names a class method compiled from TEXT at
+	class-build time (Behavior >> ___compileMethod:category:scope:): ``def
+	'C.m' (<file>, line <n>)''.  The Python name is the selector's
+	(BaseException class >> ___pythonFrameNameFor___:), the file is that of the
+	module whose body is building the class (else its ``__module__''), and the
+	line is that of the first ``___curPos___'' stamp, the body's first
+	statement, which is the first line a text method records.  Each part
+	falls back rather than failing: this runs only to word an error."
+
+	| pyName cls mod path line src p where |
+	cls := [aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass]]
+		on: Error do: [:ex | ex return: aClass].
+	pyName := ([BaseException ___pythonFrameNameFor___: aMethod selector]
+		on: Error do: [:ex | ex return: nil]) ifNil: [aMethod selector].
+	pyName := ([cls name asString] on: Error do: [:ex | ex return: '?']) , '.' , pyName asString.
+	"At class-build time the module whose body is running is the one building
+	the class, and the class may not have a ``__module__'' of its own yet: read
+	then, it answers a base class's (measured: a unittest.TestCase subclass
+	named ``unittest'').  Outside a body, the class's own answer."
+	mod := self ___initializingModuleName___.
+	mod isNil ifTrue: [
+		mod := [(cls @env1:___pyAttrLoad___: #'__module__') asString]
+			on: Error, BaseException do: [:ex | ex return: nil]].
+	path := mod isNil ifTrue: [nil] ifFalse: [
+		[self ___irPathOfModule___: ((self @env1:modules) at: mod asSymbol otherwise: nil) named: mod]
+			on: Error, BaseException do: [:ex | ex return: nil]].
+	src := [aMethod sourceString] on: Error do: [:ex | ex return: nil].
+	src isNil ifFalse: [
+		p := src indexOfSubCollection: '___curPos___ := #('.
+		p > 0 ifTrue: [
+			line := [(((src copyFrom: p + 18 to: (p + 30 min: src size)) subStrings: ' ') at: 1) asNumber]
+				on: Error do: [:ex | ex return: nil]]].
+	where := path ifNil: [mod isNil ifTrue: ['<unknown file>'] ifFalse: ['module ' , mod]].
+	(line isKindOf: Integer) ifTrue: [where := where asString , ', line ' , line printString].
+	^ 'def ''' , pyName , ''' (' , where asString , ')'
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitLastIpOf___: aMethod [
+	"The ip of aMethod's last step point: the largest ip a frame of it can be
+	paused at, and so the one that decides whether a traceback can place every
+	frame of it (P4.6a: equal to the largest entry of _ipSteps, and it does
+	not raise).  0 for a method with no step points."
+
+	| n |
+	n := aMethod _numSourceOffsets.
+	n < 1 ifTrue: [^ 0].
+	^ [(aMethod _meth_ip_ForStepPoint: n) at: 2] on: Error do: [:ex | ex return: 0]
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitOverOf___: aMethod [
+	"nil when a traceback can place every frame of aMethod and of each of its
+	block methods; else { the first GsNMethod that it cannot.  its words.  its
+	last step's ip.  whether it is a block }.
+
+	A block method is a GsNMethod of its own (blockLiterals, as ModuleBodySeam
+	class >> budgetWithBlocksOf: walks them) with its own ips: P4.6a measured a
+	``try'' body of 15,539 words lose its frame inside a 19-word home method.
+	Only a method of ___frameLimitPrefilterWords___ words or more has its last
+	ip read."
+
+	| todo seen words limit |
+	words := self ___frameLimitPrefilterWords___.
+	limit := self ___frameLimitIp___.
+	todo := OrderedCollection with: aMethod.
+	seen := IdentitySet new.
+	[todo isEmpty] whileFalse: [
+		| m |
+		m := todo removeFirst.
+		(seen includes: m) ifFalse: [
+			seen add: m.
+			m basicSize >= words ifTrue: [
+				| ip |
+				ip := self ___frameLimitLastIpOf___: m.
+				ip >= limit ifTrue: [^ { m. m basicSize. ip. m ~~ aMethod }]].
+			m blockLiterals do: [:blk | todo add: blk method]]].
+	^ nil
+
+]
+
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___frameLimitPrefilterWords___ [
+	"The size below which a method cannot reach ___frameLimitIp___, so its
+	last ip need not be read.  An ip is a byte offset into the method object,
+	which is 4 named slots and basicSize indexed ones: a method of 8,000 words
+	is at most 64,032 bytes.  Measured (P4.6a, P4.6d): the last ip runs at
+	about 73% of the method's bytes, and no method under 11k words reached
+	the limit."
+
+	^ 8000
 
 ]
 
@@ -6360,6 +6717,35 @@ importlib class >> ___irCensusCopy___: aSite route: aRoute source: aSourceOrNil 
 
 ]
 
+{ #category : 'Grail-IR Frame Limit' }
+importlib class >> ___irCensusFrameSizeOf___: aMethod kind: aKind label: aLabelBlock [
+	"With the census on, record how close aMethod and its blocks come to the
+	frame limit: per kind, the largest last-step ip of a HOME method and of a
+	BLOCK method, with its words and label, in the census's #frameMax, which
+	___irStats___ shows.  Every method's last ip is read here, without the
+	pre-filter, which is why only the census does it."
+
+	| census table todo seen |
+	census := self ___irCensus___.
+	table := census at: #frameMax ifAbsent: [census at: #frameMax put: KeyValueDictionary new].
+	todo := OrderedCollection with: aMethod.
+	seen := IdentitySet new.
+	[todo isEmpty] whileFalse: [
+		| m key ip prev |
+		m := todo removeFirst.
+		(seen includes: m) ifFalse: [
+			seen add: m.
+			key := aKind asString , ((m == aMethod) ifTrue: [':home'] ifFalse: [':block']).
+			ip := self ___frameLimitLastIpOf___: m.
+			prev := table at: key otherwise: nil.
+			(prev isNil or: [ip > (prev at: 1)]) ifTrue: [
+				table at: key put: { ip. m basicSize.
+					[aLabelBlock value] on: Error, BaseException do: [:ex | ex return: '?'] }].
+			m blockLiterals do: [:blk | todo add: blk method]]].
+	^ aMethod
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irCensusKindOf___: aNode [
 	"A statement's census kind: its AST class name without the ``Ast''
@@ -8393,7 +8779,15 @@ importlib class >> ___irStats___ [
 	outcome (``deferred'', ``memo'', ``id-cache'', ``rebuilt'',
 	``fallback-text'', ``literal:flag-off'', ``rebuild-refused:<reason>''; see
 	___irInstallDef:on:or:category:), the first since ___irStatsReset___, the
-	second for the session (P4.6a)."
+	second for the session (P4.6a).
+
+	#frameLimit counts the methods built since ___irStatsReset___ that a
+	traceback could not place a frame of, and #frameLimitLog says which
+	(___checkFrameLimitOf___:kind:label:, P4.6d); #frameLimitCountOnly and
+	#frameLimitCountOnlyLog the same for module-body statements and exec/eval
+	code, which are counted only (___frameLimitCountOnlyKinds___).  #frameMax, with the census
+	on, is the largest last-step ip per kind of method and block
+	(___irCensusFrameSizeOf___:kind:label:), or nil."
 
 	| temps |
 	temps := SessionTemps current.
@@ -8407,6 +8801,12 @@ importlib class >> ___irStats___ [
 		at: #strict put: self ___irStrict___;
 		at: #installs put: (temps at: #'___grailIRInstalls___' otherwise: KeyValueDictionary new) copy;
 		at: #sessionInstalls put: (temps at: #'___grailIRInstallsTotal___' otherwise: KeyValueDictionary new) copy;
+		at: #frameLimit put: (temps at: #'___grailIRFrameLimitCount___' otherwise: 0);
+		at: #frameLimitLog put: (temps at: #'___grailIRFrameLimitLog___' otherwise: #());
+		at: #frameLimitCountOnly put: (temps at: #'___grailIRFrameLimitCountOnlyCount___' otherwise: 0);
+		at: #frameLimitCountOnlyLog put: (temps at: #'___grailIRFrameLimitCountOnlyLog___' otherwise: #());
+		at: #frameMax put: ((temps at: #'___grailIRCensus___' otherwise: nil)
+			ifNotNil: [:c | c at: #frameMax otherwise: nil]);
 		yourself
 
 ]
@@ -8423,6 +8823,10 @@ importlib class >> ___irStatsReset___ [
 	temps removeKey: #'___grailIRLastError___' ifAbsent: [].
 	temps removeKey: #'___grailIRFallbackLog___' ifAbsent: [].
 	temps removeKey: #'___grailIRInstalls___' ifAbsent: [].
+	temps at: #'___grailIRFrameLimitCount___' put: 0.
+	temps removeKey: #'___grailIRFrameLimitLog___' ifAbsent: [].
+	temps at: #'___grailIRFrameLimitCountOnlyCount___' put: 0.
+	temps removeKey: #'___grailIRFrameLimitCountOnlyLog___' ifAbsent: [].
 
 ]
 
@@ -9429,7 +9833,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 	behaviour there.  A method defined directly on aClass always wins;
 	an earlier secondary base still beats a later one (copies land on
 	aClass's own dict)."
-	| storageBase storageIdx overrideEligible bases |
+	| storageBase storageIdx overrideEligible bases classSideNames |
+	classSideNames := IdentitySet new.
 	"Phase 0 of real multiple inheritance: record the TRUE bases and the
 	exact C3 linearization before any method merging.  __mro__ /
 	__bases__ / isinstance / issubclass / super() all consult this
@@ -9450,6 +9855,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 	bases := resolvedBases.
 	storageBase := self ___selectStorageBase___: bases.
 	storageIdx := bases indexOf: storageBase.
+	"A C type is no Behavior: aClass's superclass is what stands for it."
+	(storageBase isKindOf: ShimForeignObject) ifTrue: [storageBase := ShimForeignSubclass].
 	overrideEligible := (storageBase isKindOf: Behavior)
 		and: [(storageBase inheritsFrom: Collection) not].
 	bases doWithIndex: [:base :baseIdx |
@@ -9503,6 +9910,12 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						ifTrue: [(ownMd isNil or: [(ownMd includesKey: sel) not])
 							and: [(self ___mroDefinerOf___: sel forClass: aClass precedes: walker) not]]
 						ifFalse: [(self ___primaryChainProvides___: sel forClass: aClass mergingFrom: walker) not].
+					"Nor one an earlier class of the MRO hides: its def may be on the
+					class side, or of another argument count, where the tests above
+					do not look."
+					(shouldCopy and: [self ___mroDefines___: sel
+						forClass: aClass precedes: walker])
+							ifTrue: [shouldCopy := false].
 					"Never copy a base's SLOT machinery: its ___pySlotIndexFor___:
 					table holds the BASE's instVar indices, and its inferred-slot
 					accessors (``Grail-Inferred Slots'') read the base's
@@ -9598,7 +10011,16 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						it would hand aClass positions from another hierarchy
 						(docs/Instance_Attribute_Indexed_Slots.md).  Same reason the
 						instance pass never copies ___pySlotIndexFor___:."
-						and: [cat ~~ #'Grail-Slot Layout']]]) ifTrue: [
+						"Nor its list of data descriptors, which aClass makes from
+						every class of its MRO (Object class >>
+						___grailMarkDataDescriptors___) -- by name, since one
+						compiled for the session has no category."
+						and: [sel ~~ #'___grailDataDescriptorNamed___:'
+						and: [cat ~~ #'Grail-Slot Layout'
+						"Nor one an earlier class of the MRO hides, as the instance pass."
+						and: [(self ___mroDefines___: sel
+							forClass: aClass precedes: walker) not]]]]]) ifTrue: [
+						classSideNames add: sel.
 						"Through the copier, as the instance pass: a class-side
 						IR-built @classmethod (cut 61) carries its PYTHON as
 						sourceCodeAt:, which recompiled here as ``method compile
@@ -9628,11 +10050,12 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						and: [(kernelSlots includes: sel) not
 						and: [sel ~~ #'__module__'
 						and: [sel ~~ #'___dynInstVars___'
+						and: [(self ___foreignBaseProvides___: sel forClass: aClass mergingFrom: walker) not
 						and: [(aClass class whichClassIncludesSelector: sel environmentId: 1) isNil
 							or: [(self ___classAttrBinding___: sel ofClass: aClass comesAfter: walker)
 							or: [overrideMode
 								and: [walker ~~ storageBase
-								and: [(storageBase inheritsFrom: walker) not]]]]]]]]]) ifTrue: [
+								and: [(storageBase inheritsFrom: walker) not]]]]]]]]]]) ifTrue: [
 						| v holder |
 						"Read the value AS SEEN FROM ``base'' -- the class actually
 						named in the class header -- not from ``walker'', which is
@@ -9760,6 +10183,10 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 								self ___copyMethod___: sel from: eWalker to: aClass category: cat]].
 						self ___copyShadowsOf___: copied in: emd from: eWalker to: aClass].
 					eWalker := eWalker superClass]]]].
+	"A class-side def copied here over an ordinary one of the primary chain."
+	aClass @env1:___grailForwardMergedClassSide___: classSideNames.
+	"A def copied here hides the primary chain's of its name, as aClass's own do."
+	aClass @env1:___grailCoverInheritedSpellings___.
 	"A property one of those bases holds takes the stores this class's methods
 	make, which have had a slot until now."
 	aClass ___grailForwardMergedDataDescriptors___
@@ -9781,7 +10208,11 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 	universal roots, kernel metaclasses -- still counts, as before, and so does
 	one not written in Python, for the reason the instance-side twin gives."
 
-	| owner mro sourceIdx ownerIdx |
+	| owner mro sourceIdx ownerIdx family |
+	family := self ___pythonNameFamilyOf___: aSelector.
+	(family size > 1
+		and: [self ___foreignBaseProvides___: family first forClass: aClass mergingFrom: aSource])
+			ifTrue: [^ true].
 	owner := aClass class whichClassIncludesSelector: aSelector environmentId: 1.
 	owner isNil ifTrue: [^ false].
 	owner == aClass class ifTrue: [^ true].
@@ -9812,6 +10243,22 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___methodDefiner___: aName from: aClass [
+	"The class whose BODY holds the def that aName means on aClass: the first
+	along ___methodLookupChainFor___: whose ___methodCodeTable___ names it.  nil
+	when no class statement defines it -- a built-in type's method.
+
+	That table is the one that can say so: ClassDefAst enters every def in it.
+	The tables that list only SOME defs (the static ones, those that read
+	__class__) are asked of this class alone; a class further on listing the
+	name speaks for a method this one overrides."
+
+	^ (self ___methodTable___: #'___methodCodeTable___' entryFor: aName from: aClass)
+		ifNotNil: [:found | found at: 1]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___methodLookupChainFor___: aClass [
 	"The classes to search, nearest first, for one of the per-class
 	___method*Table___ dictionaries (___methodCodeTable___, ___methodDocTable___,
@@ -9824,10 +10271,11 @@ importlib class >> ___methodLookupChainFor___: aClass [
 	body, so the copied method's PyCode / docstring / signature stays behind in
 	the base's table -- which no superclass walk from the subclass can reach.
 
-	Chain first, MRO only if that misses: the chain is a cheap pointer walk and
-	is the whole answer under single inheritance, so the C3 computation is paid
-	only where a chain-only walk was about to answer nil anyway.  Answers a
-	collection; never nil.
+	THE MRO FIRST, then whatever the superclass chain has that it leaves out
+	(Grail's own roots).  The chain used to come first, and in a diamond it
+	reaches the shared base before the second base that overrides it: for
+	``class D(B, C)'' over one A, D.m ran C.m while its name, docstring, code
+	and signature were A.m's.  Answers a collection; never nil.
 
 	Lives here rather than on BoundMethod (where it started, for test_gettext's
 	``'method' object has no attribute '__code__''') because there are now three
@@ -9836,18 +10284,49 @@ importlib class >> ___methodLookupChainFor___: aClass [
 	TracebackFormatMixin)'' put every mixin method's frame at file ``<grail>''
 	while the bound method's __code__ beside it reported the real path."
 
-	| chain c mro |
+	| chain c |
 	chain := OrderedCollection new.
+	chain addAll: ([self ___mroOf___: aClass] on: Error do: [:ex | ex return: #()]).
 	c := aClass.
 	[c == nil] whileFalse: [
-		chain add: c.
+		(chain includesIdentical: c) ifFalse: [chain add: c].
 		c := c superclass].
-	mro := [self ___mroOf___: aClass] on: Error do: [:ex | ex return: nil].
-	mro == nil ifTrue: [^ chain].
-	"Append only what the chain missed, keeping nearest-first order."
-	mro do: [:each |
-		(chain includesIdentical: each) ifFalse: [chain add: each]].
 	^ chain
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___methodTable___: aTableSelector entryFor: aName from: aClass [
+	"What the class-side per-method table aTableSelector records for the method
+	aName means on aClass: ``{ class. entry }'', the class being the one whose
+	table it is, or nil when nothing is recorded for that method.
+
+	THE SEARCH ENDS AT THE CLASS THAT DEFINES THE METHOD.  Most tables list only
+	the defs that have the thing -- annotations, defaults, type parameters, a
+	receiver -- so an absent entry means ``has none''.  Reading it as ``look
+	further up'' gave an override its BASE's: with ``def m(self, x: int = 1) ->
+	str'' in the base, an override ``def m(self, x)'' reported those annotations
+	and that default, and inspect.signature and help() showed them.  The doc
+	table had the same fault and records nil to stop the search (#1650); here
+	___methodCodeTable___, which names every def, stops it for every table.
+
+	Each class is asked for its OWN table, never one its metaclass inherits: the
+	chain reaches that class anyway, and an annotate block reads its class's
+	namespace through ``self''.
+
+	BoundMethod, UnboundMethod, PyFrame and BaseException each had their own
+	copy of this walk."
+
+	| key |
+	aClass isNil ifTrue: [^ nil].
+	key := aName asString.
+	(self ___methodLookupChainFor___: aClass) do: [:each |
+		| table |
+		table := self ___ownMethodTable___: aTableSelector of: each.
+		(table notNil and: [table includesKey: key]) ifTrue: [^ { each. table at: key }].
+		table := self ___ownMethodTable___: #'___methodCodeTable___' of: each.
+		(table notNil and: [table includesKey: key]) ifTrue: [^ nil]].
+	^ nil
 
 ]
 
@@ -10209,6 +10688,51 @@ importlib class >> ___mroDefinerOf___: aSelector forClass: aClass precedes: aWal
 						cat ~= #'Grail-MI-Inherited'
 							and: [cat ~= #'Grail-Protocol Forwarders']]]])
 				ifTrue: [^ true]]].
+	^ false
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___mroDefines___: aSelector forClass: aClass precedes: aWalker [
+	"Does a Python class before aWalker in aClass's MRO, aClass itself included,
+	have a def of aSelector's NAME, on either side and in any spelling?  Then
+	aWalker's is hidden, and the merge must not copy it.
+
+	A name is one entry in CPython's class dict.  Grail files a @staticmethod or
+	@classmethod on the metaclass and an ordinary def on the class, under a
+	selector that spells its argument count, and each pass of the merge asked
+	about its own side, and aClass itself about one exact selector.  So with
+
+	    class A:
+	        @staticmethod
+	        def m(a): ...
+	    class B:
+	        def m(self, a): ...
+	    class C(A, B): pass
+
+	B's was copied onto C's instance side, and ``C().m(1)'', a send to the
+	instance, ran it; and a base's ``def m(self)'' was copied beside C's own
+	``def m(self, *, k=1)'' and answered ``C().m()''.
+
+	A def, not a merge's copy of one: the MRO reaches the class it came from.
+	And only a class written in Python, for the reason ___primaryChainProvides___:
+	forClass:mergingFrom: gives."
+
+	| mro family |
+	family := self ___pythonNameFamilyOf___: aSelector.
+	family size = 1 ifTrue: [^ false].
+	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
+	1 to: (mro indexOf: aWalker) - 1 do: [:i | | each |
+		each := mro at: i.
+		((each isKindOf: Behavior)
+			and: [(each includesSelector: #'___pyDefinedClass___' environmentId: 1)
+			and: [{ each. each class } anySatisfy: [:side |
+				family anySatisfy: [:sel |
+					(side includesSelector: sel environmentId: 1) and: [ | cat |
+						cat := side categoryOfSelector: sel environmentId: 1.
+						(side @env1:___grailIsDefCategory___: cat)
+							and: [cat ~= #'Grail-MI-Inherited']]]]]])
+				ifTrue: [^ true]].
 	^ false
 
 ]
@@ -10684,6 +11208,30 @@ importlib class >> ___openServerFile___: pathString mode: modeString [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___ownMethodTable___: aTableSelector of: aClass [
+	"The class-side per-method table aTableSelector that aClass's OWN body
+	compiled, or nil.  The code table through its per-session memo, so a method's
+	__code__ is the same object each time it is asked for.  A table that cannot be
+	built reads as absent: this runs while a stack is being reported.
+
+	Not a COPY: ___mergeSecondaryBases___: copies a second base's class-side
+	methods onto the class, the tables among them, and that copy describes the
+	base's defs.  Taken for the class's own, it put the class where the method
+	was not defined, so ``class D(A, B)'' found none of B's parameter defaults,
+	which are kept on B."
+
+	"Compiled in environment 1: an env-0 probe would never see it."
+	(aClass class includesSelector: aTableSelector environmentId: 1) ifFalse: [^ nil].
+	(aClass class categoryOfSelector: aTableSelector environmentId: 1)
+		== #'Grail-MI-Inherited' ifTrue: [^ nil].
+	^ [aTableSelector == #'___methodCodeTable___'
+			ifTrue: [aClass @env1:___grailMethodCodeTable___]
+			ifFalse: [aClass perform: aTableSelector env: 1]]
+		on: AbstractException do: [:ex | ex return: nil]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___parentBindingOf___: aDottedName [
 	"What aDottedName's registered parent holds under the last component of
 	the name, read BEFORE registering the module binds it there:
@@ -10823,6 +11371,11 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	copied (``_register:kw:'') refused the rest -- the varargs forwarder then
 	performed a fixed selector that never arrived.
 
+	THE C TYPE a class is built on is asked itself, in ShimForeignSubclass's
+	place.  That class forwards every operator there is, so a mixin's __len__
+	was refused for numpy.float64, which has no length; and it names none of the
+	type's methods, so a mixin's conjugate() was copied over float64's.
+
 	AND ONLY AN ANCESTOR THE MRO PUTS BEFORE aSource COUNTS AT ALL.  The shared-
 	ancestor rule above went from ``by name'' to ``by exact selector'' and no
 	further, so an ancestor that comes after aSource in aClass's MRO still
@@ -10864,6 +11417,8 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	[(walker ~~ nil) and: [(walker ~~ PythonInstance) and: [walker ~~ Object]]]
 		whileTrue: [
 		| md |
+		(walker == ShimForeignSubclass and: [family size > 1]) ifTrue: [
+			^ self ___foreignBaseProvides___: family first forClass: aClass mergingFrom: aSource].
 		md := walker methodDictForEnv: 1.
 		md ~~ nil ifTrue: [ | has |
 			"A PROTOCOL FORWARDER on an ancestor is not a method that ancestor
@@ -12217,7 +12772,9 @@ importlib class >> ___resolveMroEntries___: basesArray [
 	any ifTrue: [
 		out size > 1 ifTrue: [
 			out do: [:each |
-				((each @env0:isKindOf: Behavior) or: [each @env0:isKindOf: BoundMethod])
+				((each @env0:isKindOf: Behavior) or: [(each @env0:isKindOf: BoundMethod)
+					or: [(each @env0:isKindOf: ShimForeignObject)
+						and: [(each @env1:___grailForeignTypeCheck___: each subclass: true) @env0:notNil]]])
 					ifFalse: [^ TypeError @env1:___signal___: 'bases must be types']]].
 		^ out asArray].
 	^ basesArray
@@ -12611,7 +13168,8 @@ importlib class >> ___restructureForBases___: aClass [
 	self ___dropMergedMethods___: aClass.
 	bases size > 1 ifTrue: [self ___mergeSecondaryBases___: aClass bases: bases].
 	self ___applyMroOverrideDispatch___: aClass.
-	self ___noteOffChainClasses___: aClass mro: (self ___mroOf___: aClass)
+	self ___noteOffChainClasses___: aClass mro: (self ___mroOf___: aClass).
+	aClass ___grailMarkDataDescriptors___
 ]
 
 { #category : 'Grail-Bases Assignment' }
@@ -12831,7 +13389,7 @@ importlib class >> ___selectStorageBase___: rawBases [
 	An EMPTY resolution means every base removed itself; that is
 	``class C:'' , which is rooted at PythonInstance."
 
-	| bases layoutBase |
+	| bases layoutBase foreign |
 	bases := self ___resolveMroEntries___: rawBases.
 	"``object'' NAMED AS A BASE is the same root as no base at all.  A class
 	statement maps ``class R(object):'' to PythonInstance, but
@@ -12842,6 +13400,21 @@ importlib class >> ___selectStorageBase___: rawBases [
 	``(object,)'' for a class with none) refused its own fields."
 	bases := bases reject: [:b | b == Object].
 	bases isEmpty ifTrue: [^ PythonInstance].
+	"A C EXTENSION'S TYPE, or a class built on one, is the solid base whatever
+	stands beside it: an instance is a body in the type's C layout, which only
+	ShimForeignSubclass's chain makes.  ``class M(numpy.float64, Mixin)'' was
+	built on Mixin, and nothing of float64 was left in it.
+
+	An enum must stay on Enum's chain, as below, where its members would have
+	no such body.  Refused: building them ended the process."
+	foreign := bases
+		detect: [:b | (b isKindOf: ShimForeignObject)
+			or: [(b isKindOf: Behavior) and: [b inheritsFrom: ShimForeignSubclass]]]
+		ifNone: [nil].
+	foreign ifNotNil: [
+		(bases anySatisfy: [:b | self ___isEnumClass___: b]) ifFalse: [^ foreign].
+		TypeError @env1:___signal___: 'Grail cannot yet make an Enum of the C type '''
+			, (self ___pythonNameOf___: (self ___foreignTypeAmong___: bases)) , ''''].
 	bases do: [:b |
 		(self ___hasBuiltinStorage___: b)
 			ifTrue: [^ self ___widenStrBase___: b]
@@ -13759,7 +14332,7 @@ importlib class >> ___visibleMro___: anArray of: aClass [
 				[c notNil] whileTrue: [
 					(exMro includesIdentical: c) ifFalse: [skip add: c].
 					c := c superclass]]].
-	^ self ___withPythonOnlyBases___: out
+	^ self ___withForeignMro___: (self ___withPythonOnlyBases___: out)
 ]
 
 { #category : 'Grail-Module Loading' }
@@ -13823,6 +14396,55 @@ importlib class >> ___withEnclosingPackages___: dottedNames below: aPrefix [
 			enclosing size > aPrefix size ifTrue: [namesAndPackages add: enclosing]]].
 	^ namesAndPackages
 
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___withForeignMro___: aMro [
+	"aMro, an MRO as Python reports it, with the C type a class in it is built on
+	in its place: ShimForeignSubclass stands there, and the type brings its own
+	MRO, so ``class F(numpy.float64)'' reads (F, float64, floating, inexact,
+	number, generic, float, object).  Only the type itself was named, so no
+	class F inherited through it was in F.__mro__.
+
+	A class that comes later as well stays there, as C3 has it: object always,
+	and float for ``class G(F, AFloatSubclass)''.
+
+	Reporting only, as ___visibleMroOf___: is: super() and method lookup stop at
+	ShimForeignSubclass and ask C from there."
+
+	| at above builder rest foreign |
+	at := aMro indexOf: ShimForeignSubclass.
+	at <= 1 ifTrue: [^ aMro].
+	above := aMro copyFrom: 1 to: at - 1.
+	builder := above detect: [:each | each inheritsFrom: ShimForeignSubclass] ifNone: [^ aMro].
+	foreign := ShimForeignSubclass ___foreignMroOf: builder.
+	foreign isEmpty ifTrue: [^ aMro].
+	rest := aMro copyFrom: at + 1 to: aMro size.
+	^ above , ((Array withAll: foreign) reject: [:each | rest includesIdentical: each]) , rest
+]
+
+{ #category : 'Grail-Bases Assignment' }
+importlib class >> ___withoutForeignMro___: aMro of: aClass [
+	"___withForeignMro___: undone, for the MRO a metaclass's mro() answered:
+	``type.mro(cls)'' names the C types, and ___mroOf___: keeps
+	ShimForeignSubclass in their place, where super() looks for it.
+
+	Only what aClass's own C type brings goes.  A C type from elsewhere stays,
+	to be refused, and so does a built-in past the next class, which that one
+	brings too."
+
+	| foreign out |
+	(aMro allSatisfy: [:each | each isKindOf: Behavior]) ifTrue: [^ aMro].
+	foreign := ShimForeignSubclass ___foreignMroOf: aClass.
+	out := OrderedCollection new.
+	aMro do: [:each |
+		((foreign includesIdentical: each) and: [each ~~ Object])
+			ifTrue: [
+				(each isKindOf: Behavior)
+					ifTrue: [(out isEmpty not and: [out last == ShimForeignSubclass]) ifFalse: [out add: each]]
+					ifFalse: [(out includesIdentical: ShimForeignSubclass) ifFalse: [out add: ShimForeignSubclass]]]
+			ifFalse: [out add: each]].
+	^ out
 ]
 
 { #category : 'Grail-Module Loading' }

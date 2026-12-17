@@ -104,8 +104,8 @@ memoryview class >> ___isReadOnly___: anObject [
 
 	(anObject isKindOf: ByteArray) ifTrue: [^ (anObject isKindOf: bytearray) @env0:not].
 	"A C extension's object says, in its buffer."
-	(anObject ___respondsTo___: #'___grailForeignTypeCheck___:subclass:') ifTrue: [
-		^ ((((CPythonShim @env0:current) @env0:foreignBuffer: anObject @env0:cPtr
+	anObject @env0:___foreignProxy___ @env0:notNil ifTrue: [
+		^ ((((CPythonShim @env0:current) @env0:foreignBuffer: anObject @env0:___foreignProxy___ @env0:cPtr
 			mode: 0 index: 0 value: 0) @env0:subStrings: ' ') @env0:at: 3) @env0:= '1'].
 	^ (anObject ___respondsTo___: #'_grail_set_byte:_:') @env0:not
 
@@ -259,7 +259,7 @@ memoryview class >> ___overForeign___: anObject [
 	here is; a buffer of more dimensions is refused rather than flattened."
 
 	| parts fmt |
-	parts := ((CPythonShim @env0:current) @env0:foreignBuffer: anObject @env0:cPtr
+	parts := ((CPythonShim @env0:current) @env0:foreignBuffer: anObject @env0:___foreignProxy___ @env0:cPtr
 		mode: 0 index: 0 value: 0) @env0:subStrings: ' '.
 	(parts @env0:at: 4) @env0:asNumber @env0:> 1 ifTrue: [
 		^ NotImplementedError ___signal___:
@@ -320,7 +320,7 @@ memoryview class >> __new__: anObject [
 	(anObject isKindOf: memoryview) ifTrue: [^ anObject ___reexport___].
 	"A C extension's object exports its buffer in C (bf_getbuffer):
 	memoryview(ndarray) raised ``a bytes-like object is required''."
-	(anObject ___respondsTo___: #'___grailForeignTypeCheck___:subclass:') ifTrue: [
+	anObject @env0:___foreignProxy___ @env0:notNil ifTrue: [
 		^ self ___overForeign___: anObject].
 	"PEP 688: a Python class exports a buffer by defining ``__buffer__'', which
 	answers a memoryview.  pickle.PickleBuffer is one -- ``memoryview(pb).obj''
@@ -776,8 +776,8 @@ memoryview >> ___sourceBytes___ [
 	o := self @env0:dynamicInstVarAt: #'_obj'.
 	(o isKindOf: ByteArray) ifTrue: [^ o].
 	"A C extension's object: its buffer's bytes, asked of C each time."
-	(o ___respondsTo___: #'___grailForeignTypeCheck___:subclass:') ifTrue: [
-		^ (CPythonShim @env0:current) @env0:foreignBuffer: o @env0:cPtr
+	o @env0:___foreignProxy___ @env0:notNil ifTrue: [
+		^ (CPythonShim @env0:current) @env0:foreignBuffer: o @env0:___foreignProxy___ @env0:cPtr
 			mode: 1 index: 0 value: 0].
 	"array.array and anything else that can render itself as bytes."
 	^ [o @env1:tobytes]

@@ -137,6 +137,15 @@ functools_partial class >> value: positional value: keywords [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+functools_partial >> ___call__: positional kw: kwargs [
+	"``p.__call__(x)'' is ``p(x)'' -- see UnboundMethod >>
+	___call__:kw:."
+
+	^ self value: positional value: kwargs
+
+]
+
 { #category : 'Grail-String Representation' }
 functools_partial >> ___keyString___: aKey [
 	"str(key) for the repr.  A keywords dict normally holds only strings, so

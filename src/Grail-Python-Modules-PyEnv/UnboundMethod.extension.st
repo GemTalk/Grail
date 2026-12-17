@@ -310,6 +310,20 @@ UnboundMethod >> ___appliesTo___: anObject [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+UnboundMethod >> ___call__: positional kw: kwargs [
+	"``C.m.__call__(o, x)'' is ``C.m(o, x)''.
+
+	A function read off a class had no __call__ to read, so ``hasattr(C.m,
+	'__call__')'' was False.  mock decides from exactly that whether an autospec
+	is callable, and asks it of a classmethod's and a bound method's __func__
+	too, so ``patch.object(C, 'm', autospec=True)'' made a mock that refused
+	every call: ``'NonCallableMagicMock' object is not callable''."
+
+	^ self ___pyCallValue___: positional kw: kwargs
+
+]
+
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs [
 	"``Cls.m(x, ...)'' run as ``x.m(...)'': the method x answers under this
@@ -318,6 +332,72 @@ UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs 
 	^ (aReceiver ___pyAttrLoad___: selector)
 		___pyCallValue___: (positional @env0:copyFrom: 2 to: positional @env0:size)
 		kw: kwargs
+
+]
+
+{ #category : 'Grail-Calling' }
+UnboundMethod >> ___callKeywordForm___: aMethod on: obj args: rest kw: kwargs [
+	"Run aMethod, a def's keyword form (``_m: ___pos___ kw: ___kw___'', FunctionDefAst
+	>> ___varargsForwarderSourceStripSelf___:stem:), on obj for a caller that has
+	CHOSEN the class: ``super().m(a, b=b)'', ``Base.m(self, a, b=b)''.
+
+	The form holds no body.  It checks the arguments and sends ``self m: a _: b'',
+	which starts over at obj's own class, so from inside an override of the same
+	arguments it called the override again, without end; one that takes other
+	arguments answered with a TypeError of its own.  So match the keywords to the
+	parameters here, which the form declares by name after its two arguments, and
+	run the method itself, found where the form is.
+
+	A call that does not fit goes to the form, whose check raises CPython's
+	TypeError before it sends anything.  A positional-only parameter is declared
+	under another name, so a keyword for one does not fit."
+
+	| names n args name prefix spelling fixed |
+	names := aMethod @env0:argsAndTemps.
+	n := names @env0:size @env0:- 2.
+	(kwargs == nil or: [kwargs @env0:isEmpty])
+		ifTrue: [rest @env0:size @env0:= n ifTrue: [args := rest]]
+		ifFalse: [
+			rest @env0:size @env0:+ kwargs @env0:size @env0:= n ifTrue: [
+				args := Array @env0:new: n.
+				args @env0:replaceFrom: 1 to: rest @env0:size with: rest startingAt: 1.
+				kwargs @env0:keysAndValuesDo: [:key :value | | i |
+					i := (key @env0:isKindOf: CharacterCollection)
+						ifTrue: [names @env0:indexOf:
+							(NameAst @env0:___transportIdentifierFor___: key) @env0:asSymbol]
+						ifFalse: [0].
+					(args ~~ nil and: [i @env0:> (rest @env0:size @env0:+ 2)])
+						ifTrue: [args @env0:at: i @env0:- 2 put: value]
+						ifFalse: [args := nil]]]].
+	args == nil ifFalse: [
+		"A self-send dispatcher's original is kept under a prefix, both forms alike."
+		name := aMethod @env0:selector @env0:asString.
+		prefix := (name @env0:beginsWith: '___grailOrig_') ifTrue: ['___grailOrig_'] ifFalse: [''].
+		spelling := prefix @env0:, (name
+			@env0:copyFrom: prefix @env0:size @env0:+ 2 to: name @env0:size @env0:- 4).
+		1 @env0:to: n do: [:i |
+			spelling := spelling @env0:, (i @env0:= 1 ifTrue: [':'] ifFalse: ['_:'])].
+		fixed := aMethod @env0:inClass
+			@env0:compiledMethodAt: spelling @env0:asSymbol environmentId: 1 otherwise: nil].
+	fixed == nil ifTrue: [^ obj @env0:with: rest with: kwargs performMethod: aMethod].
+	n @env0:= 0 ifTrue: [^ obj @env0:performMethod: fixed].
+	n @env0:= 1 ifTrue: [^ obj @env0:with: (args @env0:at: 1) performMethod: fixed].
+	n @env0:= 2 ifTrue: [
+		^ obj @env0:with: (args @env0:at: 1) with: (args @env0:at: 2) performMethod: fixed].
+	n @env0:= 3 ifTrue: [
+		^ obj
+			@env0:with: (args @env0:at: 1)
+			with: (args @env0:at: 2)
+			with: (args @env0:at: 3)
+			performMethod: fixed].
+	n @env0:= 4 ifTrue: [
+		^ obj
+			@env0:with: (args @env0:at: 1)
+			with: (args @env0:at: 2)
+			with: (args @env0:at: 3)
+			with: (args @env0:at: 4)
+			performMethod: fixed].
+	^ self ___performMethod___: fixed on: obj args: args
 
 ]
 
@@ -579,28 +659,22 @@ UnboundMethod >> ___canonicalBuiltinFor___: aClass [
 
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___classCellOwnerFor___: aClass [
-	"The class along aClass's lookup chain whose body gave THIS method a
-	closure over the class cell, or nil.
+	"The class whose body gave THIS method a closure over the class cell, or nil.
 
 	Per method, not per class: CPython closes a method over the cell only when
 	that method asked for ``__class__'' (by name or through a zero-arg
 	``super()''), so two methods of one class legitimately disagree.  The class
-	that OWNS the answer is also the class that owns the cell -- an inherited
-	method closes over the cell of the class whose body it appeared in, not the
-	subclass it is reached through."
+	that defines the method is also the one that owns the cell, and the only one
+	asked: an override that does not read ``__class__'' has no closure, though
+	the base method it replaces has one."
 
-	| chain |
-	aClass == nil ifTrue: [^ nil].
-	chain := self ___lookupChainFrom___: aClass.
-	chain @env0:do: [:each |
-		((each @env0:class @env0:whichClassIncludesSelector: #'___methodClassCellNames___'
-			environmentId: 1) ~~ nil) ifTrue: [
-				| names |
-				names := [each @env0:perform: #'___methodClassCellNames___' env: 1]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-				(names ~~ nil and: [names @env0:includes: selector @env0:asSymbol])
-					ifTrue: [^ each]]].
-	^ nil
+	| definer names |
+	definer := importlib @env0:___methodDefiner___: selector from: aClass.
+	definer == nil ifTrue: [^ nil].
+	names := importlib @env0:___ownMethodTable___: #'___methodClassCellNames___' of: definer.
+	^ (names ~~ nil and: [names @env0:includes: selector @env0:asSymbol])
+		ifTrue: [definer]
+		ifFalse: [nil]
 
 ]
 
@@ -614,27 +688,13 @@ UnboundMethod >> ___codeForClass___: aClass [
 
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___codeTableClassFor___: aClass [
-	"The class whose ___methodCodeTable___ ___codeForClass___: would answer
-	from -- the first along aClass's lookup chain naming this handle's
-	selector -- or nil.  That is the class whose BODY the def is in, which
-	need not be the implementing class: ``class Purpose(_A, Enum)'' over a
-	namedtuple ``_A'' gets __repr__ onto Purpose itself, while its code is
-	still _A's.  __qualname__ asks it whether that body's methods are named
-	after their type (___namedByType___:)."
+	"The class whose BODY the def is in, or nil.  It need not be the implementing
+	class: ``class Purpose(_A, Enum)'' over a namedtuple ``_A'' gets __repr__
+	onto Purpose itself, while its code is still _A's.  __qualname__ asks it
+	whether that body's methods are named after their type
+	(___namedByType___:)."
 
-	| key |
-	aClass == nil ifTrue: [^ nil].
-	key := selector @env0:asString.
-	(self ___lookupChainFrom___: aClass) @env0:do: [:each |
-		(each @env0:class @env0:includesSelector: #'___methodCodeTable___'
-			environmentId: 1) ifTrue: [
-				| tbl |
-				tbl := [each ___grailMethodCodeTable___]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-				(tbl == nil or: [([tbl @env0:includesKey: key]
-						@env0:on: AbstractException do: [:ex | ex @env0:return: false]) == false])
-					ifFalse: [^ each]]].
-	^ nil
+	^ importlib @env0:___methodDefiner___: selector from: aClass
 
 ]
 
@@ -831,7 +891,10 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	fget is the receiver; fset the ``___propSetter_name'' method when there is
 	one (``name:'' is then a generated setter that stores through it, and for a
 	read-only property one that only raises); fdel the ``___propDeleter_name''
-	method when there is one.  Cached per (class, name) for the session, so
+	method when there is one.  A property made from an inherited one,
+	``@Base.p.getter def p(self)'', compiles no ``name:'' (ClassDefAst >>
+	___startsAnAccessorChain___:) and keeps the accessors of the base that it does
+	not define.  Cached per (class, name) for the session, so
 	``C.foo is C.foo'' as in CPython, and rebuilt when the getter is recompiled.
 
 	A DynamicClassAttribute for a def declared with @enum.property or
@@ -839,7 +902,7 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	what CPython's class __dict__ holds for them, and it is no ``property''
 	(___grailDeclaredDescriptorClass___)."
 
-	| owner getter delSel cache per entry fset fdel prop |
+	| owner getter delSel cache per entry fset fdel prop holders |
 	owner := definingClass.
 	(owner @env0:isKindOf: Behavior) ifFalse: [^ self].
 	owner @env0:isMeta ifTrue: [^ self].
@@ -855,12 +918,20 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	per := cache @env0:at: owner ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
 	entry := per @env0:at: selector otherwise: nil.
 	(entry ~~ nil and: [(entry @env0:at: 1) == getter]) ifTrue: [^ entry @env0:at: 2].
-	fset := UnboundMethod @env0:___propertySetterOf___: owner name: selector.
+	"The classes whose accessors are the property's: owner alone, or its
+	superclasses too."
+	holders := (owner @env0:includesSelector: (selector @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1)
+		ifTrue: [{ owner }]
+		ifFalse: [{ owner } @env0:, owner @env0:allSuperClasses].
+	fset := nil.
+	holders @env0:do: [:each |
+		fset == nil ifTrue: [fset := UnboundMethod @env0:___propertySetterOf___: each name: selector]].
 	fset == nil ifTrue: [fset := None].
 	delSel := ('___propDeleter_' @env0:, selector @env0:asString) @env0:asSymbol.
-	fdel := (owner @env0:includesSelector: delSel environmentId: 1)
-		ifTrue: [UnboundMethod definingClass: owner selector: delSel]
-		ifFalse: [None].
+	fdel := holders @env0:detect: [:each | each @env0:includesSelector: delSel environmentId: 1] ifNone: [nil].
+	fdel := fdel == nil
+		ifTrue: [None]
+		ifFalse: [UnboundMethod definingClass: fdel selector: delSel].
 	prop := self ___grailDeclaredDescriptorClass___ __new__: self _: fset _: fdel.
 	per @env0:at: selector put: (Array @env0:with: getter with: prop).
 	^ prop
@@ -910,6 +981,15 @@ UnboundMethod >> ___grailVarargsSelector___ [
 ]
 
 { #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___isBuiltinDictMethod___ [
+	"Is this a method of dict itself -- not one a subclass of dict defines, nor
+	one dict inherits from object?"
+
+	^ definingClass == dict or: [definingClass == KeyValueDictionary]
+
+]
+
+{ #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___isBuiltinStrMethod___ [
 	"Is this a method of str itself -- a built-in str class's, not one a
 	Python subclass of str defines?"
@@ -939,23 +1019,15 @@ UnboundMethod >> ___isReceiverlessFor___: aClass [
 	the table existed) answers false, so the behaviour degrades to the refusal
 	that was there before rather than to a guess.
 
-	Walks the same lookup chain the other class-side tables use, so a subclass
-	that inherits the method inherits its callability with it.  The tables are
-	compiled in environment 1 and are sent to the CLASS -- an env-0 send, or one
-	aimed at the metaclass, does not find them."
+	Asked of the class that defines the method, so a subclass that inherits it
+	inherits its callability with it, and an override that does take ``self'' does
+	not."
 
-	| chain |
-	aClass == nil ifTrue: [^ false].
-	chain := self ___lookupChainFrom___: aClass.
-	chain @env0:do: [:each |
-		((each @env0:class @env0:whichClassIncludesSelector: #'___receiverlessMethods___'
-			environmentId: 1) ~~ nil) ifTrue: [
-				| names |
-				names := [each @env0:perform: #'___receiverlessMethods___' env: 1]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-				(names @env0:notNil @env0:and: [names @env0:includes: selector @env0:asSymbol])
-					ifTrue: [^ true]]].
-	^ false
+	| definer names |
+	definer := importlib @env0:___methodDefiner___: selector from: aClass.
+	definer == nil ifTrue: [^ false].
+	names := importlib @env0:___ownMethodTable___: #'___receiverlessMethods___' of: definer.
+	^ names ~~ nil and: [names @env0:includes: selector @env0:asSymbol]
 
 ]
 
@@ -976,32 +1048,11 @@ UnboundMethod >> ___lacksAnnotations___ [
 
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___lookupChainFrom___: aClass [
-	"The classes to consult for this handle's class-side metadata, nearest
-	first: the C3 MRO when importlib can supply it, else the plain superclass
-	chain.
+	"The classes a search for this handle's class-side metadata visits, nearest
+	first: see importlib >> ___methodLookupChainFor___:, which this delegates
+	to."
 
-	The MRO matters because a Python class with several bases is ONE Smalltalk
-	class whose superclass is only its primary base -- see ___tableEntryFor___:
-	table:, which is where the reasoning lives and which was the only caller
-	until __closure__ needed the same walk over a table that is a SET rather
-	than a dict.
-
-	importlib is reached through the symbol list rather than named directly:
-	importlib.gs is filed AFTER this file, so a direct reference would be a
-	forward one."
-
-	| chain il c |
-	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
-	il == nil ifFalse: [
-		chain := [il @env0:___methodLookupChainFor___: aClass]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
-	chain == nil ifTrue: [
-		chain := OrderedCollection @env0:new.
-		c := aClass.
-		[c == nil] whileFalse: [
-			chain @env0:add: c.
-			c := c @env0:superclass]].
-	^ chain
+	^ importlib @env0:___methodLookupChainFor___: aClass
 
 ]
 
@@ -1274,6 +1325,9 @@ UnboundMethod >> ___performMethod___: aMethod on: obj args: args [
 	    held-attribute fallback, back here, until RecursionError.
 	  * an OVERRIDE -- ``Base.m5(sub, ...)'' from inside Sub's m5 ran Sub's m5
 	    again.
+	  * a DISPATCHER on aMethod's own class, which is what answers the name of a
+	    decorated def there: it calls the wrapper, and the wrapper was calling the
+	    def, so ``@wrapped def m5(self, a, b, c, d, e)'' never returned.
 
 	So the method is installed, once per session, under a selector private to
 	this compiled method (its oop is in the name) and sent under that: a
@@ -1292,8 +1346,9 @@ UnboundMethod >> ___performMethod___: aMethod on: obj args: args [
 	| sel home target direct |
 	sel := aMethod @env0:selector.
 	home := aMethod @env0:inClass.
-	(obj @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1) == home
-		ifTrue: [^ obj @env0:perform: sel env: 1 withArguments: args].
+	((obj @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1) == home
+		and: [(home @env0:compiledMethodAt: sel environmentId: 1 otherwise: nil) == aMethod])
+			ifTrue: [^ obj @env0:perform: sel env: 1 withArguments: args].
 	direct := ('___grailDirect' @env0:, aMethod @env0:asOop @env0:printString @env0:, '_'
 		@env0:, sel @env0:asString) @env0:asSymbol.
 	target := (obj @env0:isKindOf: home) ifTrue: [home] ifFalse: [obj @env0:class].
@@ -1499,12 +1554,14 @@ UnboundMethod >> ___rawAnnotateForClass___: aClass [
 
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___rawDefaults___ [
-	| cls entry |
-	cls := self ___metadataClass___.
-	cls == nil ifTrue: [^ nil].
-	entry := self ___tableEntryFor___: cls table: #'___methodDefaultKeysTable___'.
-	entry == nil ifTrue: [^ nil].
-	^ ExecBlock @env0:___pyDefaultsFromKeys___: entry on: cls
+	"``{ posValues . kwPairs }'' for this function, or nil when it has none.  The
+	values are stored on the class whose body defines it."
+
+	| found |
+	found := importlib @env0:___methodTable___: #'___methodDefaultKeysTable___'
+		entryFor: selector from: self ___metadataClass___.
+	found == nil ifTrue: [^ nil].
+	^ ExecBlock @env0:___pyDefaultsFromKeys___: (found @env0:at: 2) on: (found @env0:at: 1)
 
 ]
 
@@ -1651,68 +1708,11 @@ UnboundMethod >> ___signatureSpecForClass___: aClass [
 
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___tableEntryFor___: aClass table: aTableSelector [
-	"First entry named by this handle's selector in the class-side metadata table
-	``aTableSelector'' along aClass's LOOKUP CHAIN (superclasses, then the C3
-	MRO), or nil.
+	"What the class-side table aTableSelector records for this method as aClass
+	has it, or nil (importlib >> ___methodTable___:entryFor:from:)."
 
-	One walk for what were five copies of it -- ___methodAnnotationsTable___,
-	___methodReceiverTable___, ___methodDocTable___, ___methodCodeTable___,
-	___methodSignatureTable___ -- which differed only in the table selector and
-	shared a defect none of them could see alone.
-
-	THE SUPERCLASS CHAIN IS NOT ENOUGH.  A Python class with several bases is one
-	Smalltalk class whose superclass is only its PRIMARY base;
-	___mergeSecondaryBases___ RECOMPILES the other bases' methods onto it, but
-	every one of these tables is built by ClassDefAst from ONE class body, so the
-	copied method's metadata stays behind in the base's table -- where a walk from
-	the subclass cannot reach it.  For ``class Multi(unittest.TestCase, Mixin)'':
-
-	    Multi.meth.__code__   -> AttributeError: 'method' object has no ...
-	    Multi.meth.__doc__    -> None
-	    Multi().meth.__code__ -> the right PyCode
-
-	The last line is the tell.  BoundMethod consulted the MRO already (for
-	test_gettext), so the INSTANCE-side read of the very same method was right
-	while the CLASS-side read was wrong -- and __code__ raising is not a quiet
-	wrong answer: ``hasattr(x, '__code__')'' is how inspect and functools.wraps
-	decide whether something is a function at all.
-
-	importlib is reached through the symbol list rather than named directly, as
-	BoundMethod does: importlib.gs is filed AFTER this file, so a direct
-	reference would be a forward one.  Falls back to the plain superclass chain
-	when it is absent, which is the whole answer under single inheritance."
-
-	| chain absent |
-	aClass == nil ifTrue: [^ nil].
-	absent := Object @env0:new.
-	chain := self ___lookupChainFrom___: aClass.
-	chain @env0:do: [:each |
-		"The tables are compiled in environment 1, so an env-0 ``canUnderstand:''
-		 would never see them.  Asked of the class that COMPILED the table, not
-		 of one inheriting it: the chain reaches that class anyway, and the
-		 annotations table builds blocks that read their class's namespace
-		 through ``self'' -- run on a subclass they read the subclass's.  No
-		 other table looks at its receiver, so for them nothing changes."
-		(each @env0:class @env0:includesSelector: aTableSelector
-			environmentId: 1) ifTrue: [
-				| tbl v |
-				"The code table through its per-session memo, so a method's
-				 __code__ is the same object each time it is asked for."
-				tbl := [aTableSelector == #'___methodCodeTable___'
-						ifTrue: [each ___grailMethodCodeTable___]
-						ifFalse: [each @env0:perform: aTableSelector env: 1]]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-				"Stop at a table that HAS the name, even with a nil entry: that
-				 is how the doc table records an undocumented def, so an
-				 override without a docstring answers None rather than its
-				 base's (#1650).  No other table stores nil."
-				tbl == nil ifFalse: [
-					v := [(tbl @env0:includesKey: selector @env0:asString)
-							ifTrue: [tbl @env0:at: selector @env0:asString]
-							ifFalse: [absent]]
-						@env0:on: AbstractException do: [:ex | ex @env0:return: absent].
-					v == absent ifFalse: [^ v]]]].
-	^ nil
+	^ (importlib @env0:___methodTable___: aTableSelector entryFor: selector from: aClass)
+		ifNotNil: [:found | found @env0:at: 2]
 
 ]
 
@@ -1738,9 +1738,14 @@ UnboundMethod >> ___writeDefaultsThrough___: name value: value [
 			___grailReboundRecordAt___: self ___grailVarargsSelector___) ~~ nil]) ifTrue: [
 		self ___grailRebindDefaults___: value kw: isKw.
 		^ false].
-	entry := self ___tableEntryFor___: cls table: #'___methodDefaultKeysTable___'.
-	(entry == nil or: [(module @env0:___writeDefaults: value entry: entry kw: isKw
-		into: [:key :v | module @env0:___storeClassDefaultOwnedBy: cls at: key put: v]) @env0:not])
+	"The store of the class that DEFINES the method: CPython has one function
+	however it is reached, and an override without defaults has no entry, where
+	its base's used to be found and overwritten."
+	entry := importlib @env0:___methodTable___: #'___methodDefaultKeysTable___'
+		entryFor: selector from: cls.
+	(entry == nil or: [(module @env0:___writeDefaults: value entry: (entry @env0:at: 2) kw: isKw
+		into: [:key :v |
+			module @env0:___storeClassDefaultOwnedBy: (entry @env0:at: 1) at: key put: v]) @env0:not])
 			ifTrue: [
 				self ___grailRebindDefaults___: value kw: isKw.
 				^ false].
@@ -2277,8 +2282,7 @@ UnboundMethod >> __qualname__ [
 	agree, and an inherited or secondary-base method names the class whose
 	body defines it.
 
-	Anything without a code-table entry -- a kernel class's method, a private
-	def (its table key is the written name, not the mangled selector) -- and
+	Anything without a code-table entry -- a kernel class's method -- and
 	a method of a class standing in for a CPython built-in type under a name
 	it was given after it was built (``array'', namedtuple's ``_NT''; see
 	grail >> _methods_named_by_type:) still derives the name, from that
@@ -2430,14 +2434,12 @@ UnboundMethod >> __type_params__ [
 	class-side ___methodTypeParamsTable___, as its doc and code do.  The empty
 	tuple for a def that declares none, as in CPython."
 
-	| cls |
-	cls := self ___metadataClass___.
-	^ self ___memoizedAttr___: '__type_params__' compute: [
-		ExecBlock @env0:___pyTypeParamsForClass___: cls
-			name: selector
-			table: (cls == nil
-				ifTrue: [nil]
-				ifFalse: [self ___tableEntryFor___: cls table: #'___methodTypeParamsTable___'])]
+	^ self ___memoizedAttr___: '__type_params__' compute: [ | found |
+		found := importlib @env0:___methodTable___: #'___methodTypeParamsTable___'
+			entryFor: selector from: self ___metadataClass___.
+		found == nil ifTrue: [found := { nil. nil }].
+		ExecBlock @env0:___pyTypeParamsForClass___: (found @env0:at: 1)
+			name: selector table: (found @env0:at: 2)]
 
 ]
 
@@ -2542,10 +2544,14 @@ UnboundMethod >> value: positional value: kwargs [
 	].
 	(resolvedSel @env0:asString @env0:endsWith: ':kw:') ifTrue: [
 		"An instance keeps the direct path, and the common call pays one
-		isKindOf: for the others -- see ___callPacked___:onForeign:rest:kw:.  No
-		temp: see the frame-width note above."
-		(obj @env0:isKindOf: method @env0:inClass)
-			ifTrue: [^ obj @env0:with: rest with: kwargs performMethod: method].
+		isKindOf: for the others -- see ___callPacked___:onForeign:rest:kw: --
+		and a look at what kind of packed form it is: one that only leads to the
+		fixed form would find it on obj's class, not the one named.  No temp: see
+		the frame-width note above."
+		(obj @env0:isKindOf: method @env0:inClass) ifTrue: [
+			(method @env0:argsAndTemps @env0:first) == #'___pos___'
+				ifTrue: [^ self ___callKeywordForm___: method on: obj args: rest kw: kwargs].
+			^ obj @env0:with: rest with: kwargs performMethod: method].
 		^ self ___callPacked___: method onForeign: obj rest: rest kw: kwargs
 	].
 	nargs @env0:= 0 ifTrue: [^ obj @env0:performMethod: method].

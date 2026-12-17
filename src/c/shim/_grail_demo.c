@@ -33,6 +33,9 @@
 #else
 #include <Python.h>
 #endif
+#ifndef GRAIL_SHIM
+#include <frameobject.h>   /* PyFrame_New */
+#endif
 #include <stddef.h>   /* offsetof */
 #if defined(__APPLE__)
 #include <malloc/malloc.h>   /* malloc_zone_statistics: capi("shim_memory") */
@@ -348,6 +351,104 @@ static PyTypeObject Text_Type = {
     .tp_new = text_new,
     .tp_str = text_str,
     .tp_repr = text_repr,
+};
+
+/* Generic, GenericStr and GenericBytes: numpy.generic, numpy.str_ and
+   numpy.bytes_ in miniature.  GenericStr is (str, Generic) with str as its
+   tp_base, so Generic is in its MRO and not on its tp_base chain, and what
+   Generic defines -- a getset, a method, a class method -- is found only by
+   the MRO.  __format__ is here because str, which comes first, has one too.
+   Generic's tp_new answers None: a subtype that ran it instead of its own
+   would show. */
+static PyObject *generic_item(PyObject *self, PyObject *ignored) {
+    (void)ignored;
+    return PyUnicode_FromFormat("item of %s", strrchr(Py_TYPE(self)->tp_name, '.') + 1);
+}
+static PyObject *generic_make(PyObject *cls, PyObject *ignored) {
+    (void)ignored;
+    return PyUnicode_FromFormat("made by %s", strrchr(((PyTypeObject *)cls)->tp_name, '.') + 1);
+}
+static PyObject *generic_format(PyObject *self, PyObject *spec) {
+    (void)self; (void)spec;
+    return PyUnicode_FromString("Generic's format");
+}
+static PyObject *generic_dtype(PyObject *self, void *closure) {
+    (void)closure;
+    return PyUnicode_FromFormat("dtype of %s", strrchr(Py_TYPE(self)->tp_name, '.') + 1);
+}
+static PyObject *generic_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    (void)type; (void)args; (void)kwds;
+    Py_RETURN_NONE;
+}
+static PyMethodDef generic_methods[] = {
+    {"item", generic_item, METH_NOARGS, NULL},
+    {"make", generic_make, METH_NOARGS | METH_CLASS, NULL},
+    {"__format__", generic_format, METH_O, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static PyGetSetDef generic_getset[] = {
+    {"dtype", generic_dtype, NULL, NULL, NULL},
+    {NULL, NULL, NULL, NULL, NULL}
+};
+static PyTypeObject Generic_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.Generic",
+    .tp_basicsize = sizeof(PyObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = generic_new,
+    .tp_methods = generic_methods,
+    .tp_getset = generic_getset,
+};
+static PyTypeObject GenericStr_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.GenericStr",
+    .tp_basicsize = sizeof(PyUnicodeObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = text_new,
+};
+/* numpy.bytes_'s repr and str are bytes' own slots, called on fresh bytes
+   for one and here on the instance for the other. */
+static PyObject *genericbytes_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    return PyBytes_Type.tp_new(type, args, kwds);
+}
+static PyObject *genericbytes_repr(PyObject *self) {
+    PyObject *fresh = PyBytes_FromStringAndSize(PyBytes_AsString(self), PyBytes_Size(self));
+    if (fresh == NULL) return NULL;
+    PyObject *r = PyBytes_Type.tp_repr(fresh);
+    Py_DECREF(fresh);
+    if (r == NULL) return NULL;
+    PyObject *w = PyUnicode_FromFormat("GenericBytes(%U)", r);
+    Py_DECREF(r);
+    return w;
+}
+static PyObject *genericbytes_str(PyObject *self) { return PyBytes_Type.tp_str(self); }
+static PyTypeObject GenericBytes_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.GenericBytes",
+    .tp_basicsize = sizeof(PyBytesObject),
+    .tp_itemsize = 1,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = genericbytes_new,
+    .tp_repr = genericbytes_repr,
+    .tp_str = genericbytes_str,
+};
+/* A str whose type has an upper of its own: Grail must not take it for a plain
+   str, whose upper a direct call would run. */
+static PyObject *loudstr_upper(PyObject *self, PyObject *ignored) {
+    (void)ignored;
+    return PyUnicode_FromFormat("LoudStr's upper of %U", self);
+}
+static PyMethodDef loudstr_methods[] = {
+    {"upper", loudstr_upper, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static PyTypeObject LoudStr_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.LoudStr",
+    .tp_basicsize = sizeof(PyUnicodeObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = text_new,
+    .tp_methods = loudstr_methods,
 };
 
 /* Buf: an object exporting a writable buffer of three C ints. */
@@ -1617,6 +1718,40 @@ grail_is_cell(PyObject *mod, PyObject *const *args, Py_ssize_t nargs) {
 /* do every one of these.                                              */
 /* ------------------------------------------------------------------ */
 
+/* CodedError: an exception type of this module's own, with a field in C, as
+   pydantic_core's ValidationError is. */
+typedef struct { PyBaseExceptionObject base; Py_ssize_t code; } CodedErrorObject;
+static PyObject *
+coded_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
+{
+    PyObject *self = ((PyTypeObject *)PyExc_ValueError)->tp_new(type, args, kwds);
+    if (self != NULL) ((CodedErrorObject *)self)->code = 42;
+    return self;
+}
+static PyObject *
+coded_code(PyObject *self, void *closure)
+{
+    (void)closure;
+    return PyLong_FromSsize_t(((CodedErrorObject *)self)->code);
+}
+static PyGetSetDef coded_getset[] = { {"code", coded_code, NULL, NULL, NULL}, {0} };
+static PyTypeObject CodedError_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.CodedError",
+    .tp_basicsize = sizeof(CodedErrorObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = coded_new,
+    .tp_getset = coded_getset,
+};
+
+/* Leave a function on an error with an object of its own still to release. */
+static PyObject *
+cy_fail(PyObject *held)
+{
+    Py_DECREF(held);
+    return NULL;
+}
+
 static PyObject *
 cy_int(PyObject *x)
 {
@@ -1735,6 +1870,65 @@ grail_cython(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         Py_XDECREF(old);
         return NULL;
     }
+    /* raise type(*args) (__Pyx_Raise): the exception's only reference is the
+       pending error's once this one goes, and an object freed on the way out
+       saves and restores the error.  raise_coded takes the type from C: from
+       Python it would come as the class Grail shows for it. */
+    if (IS("raise_new") || IS("raise_coded")) {
+        if (IS("raise_coded")) a = (PyObject *)&CodedError_Type;
+        PyObject *held = PyObject_CallNoArgs((PyObject *)&Buf_Type);
+        PyObject *exc = PyObject_Call(a, b, NULL);
+        if (held == NULL || exc == NULL) return NULL;
+        PyErr_SetObject(a, exc);
+        Py_DECREF(exc);
+        return cy_fail(held);
+    }
+    /* The references to a pending exception, ours included, after each call
+       that gives the error one or takes it. */
+    if (IS("exception_refs")) {
+        PyObject *t, *v, *tb, *exc = PyObject_CallFunction(PyExc_ValueError, "s", "x");
+        if (exc == NULL) return NULL;
+        Py_ssize_t n[6];
+        PyErr_SetObject(PyExc_ValueError, exc);  n[0] = Py_REFCNT(exc);
+        PyErr_Fetch(&t, &v, &tb);                n[1] = Py_REFCNT(exc);
+        PyErr_Restore(t, v, tb);                 n[2] = Py_REFCNT(exc);
+        v = PyErr_GetRaisedException();          n[3] = Py_REFCNT(exc);
+        PyErr_SetRaisedException(v);             n[4] = Py_REFCNT(exc);
+        PyErr_Clear();                           n[5] = Py_REFCNT(exc);
+        PyObject *r = Py_BuildValue("(Onnnnnn)", v == exc ? Py_True : Py_False,
+                                    n[0], n[1], n[2], n[3], n[4], n[5]);
+        Py_DECREF(exc);
+        return r;
+    }
+    /* A callable's exception, still pending while a dict is read with the
+       lookup that hides its own errors, and while an object is freed. */
+    if (IS("call_then_release")) {
+        PyObject *held = PyObject_CallNoArgs((PyObject *)&Buf_Type);
+        PyObject *d = PyDict_New();
+        if (held == NULL || d == NULL) return NULL;
+        PyObject *r = PyObject_CallNoArgs(a);
+        if (r != NULL) { Py_DECREF(d); Py_DECREF(held); return r; }
+        (void)PyDict_GetItemString(d, "absent");
+        Py_DECREF(d);
+        return cy_fail(held);
+    }
+    /* Leaving a ``with'' block on an exception (WithStatNode): a traceback
+       entry, then __exit__'s three arguments packed with no test for NULL. */
+    if (IS("with_exit")) {
+        PyErr_SetString(PyExc_ValueError, "in the block");
+        PyObject *globals = PyDict_New();
+        PyCodeObject *code = PyCode_NewEmpty("demo.pyx", "f", 1);
+        PyFrameObject *frame = PyFrame_New(PyThreadState_GetUnchecked(), code, globals, NULL);
+        PyTraceBack_Here(frame);
+        PyObject *exc = PyErr_GetRaisedException();
+        PyObject *tb = PyException_GetTraceback(exc);
+        PyObject *r = tb == NULL ? PyUnicode_FromString("no traceback")
+            : PyObject_CallFunctionObjArgs(a, (PyObject *)Py_TYPE(exc), exc, tb, NULL);
+        Py_XDECREF(tb); Py_DECREF(exc); Py_DECREF(frame); Py_DECREF(code); Py_DECREF(globals);
+        return r;
+    }
+    /* An int or float in an f-string (__Pyx_PyObject_FormatSimple). */
+    if (IS("number_repr")) return Py_TYPE(a)->tp_repr(a);
     if (IS("err_seen")) {
         PyThreadState *ts = PyThreadState_GetUnchecked();
         PyErr_SetString(PyExc_ValueError, "set by the API");
@@ -2198,10 +2392,28 @@ grail_demo_exec(PyObject *mod) {
     Text_Type.tp_base = &PyUnicode_Type;
     if (PyType_Ready(&Text_Type) < 0 || PyModule_AddObjectRef(mod, "Text", (PyObject *)&Text_Type) < 0)
         return -1;
+    GenericStr_Type.tp_base = &PyUnicode_Type;
+    GenericStr_Type.tp_bases = PyTuple_Pack(2, (PyObject *)&PyUnicode_Type, (PyObject *)&Generic_Type);
+    GenericBytes_Type.tp_base = &PyBytes_Type;
+    GenericBytes_Type.tp_bases = PyTuple_Pack(2, (PyObject *)&PyBytes_Type, (PyObject *)&Generic_Type);
+    if (GenericStr_Type.tp_bases == NULL || GenericBytes_Type.tp_bases == NULL) return -1;
+    LoudStr_Type.tp_base = &PyUnicode_Type;
+    if (PyType_Ready(&Generic_Type) < 0 || PyType_Ready(&GenericStr_Type) < 0
+            || PyType_Ready(&GenericBytes_Type) < 0 || PyType_Ready(&LoudStr_Type) < 0)
+        return -1;
+    if (PyModule_AddObjectRef(mod, "Generic", (PyObject *)&Generic_Type) < 0
+            || PyModule_AddObjectRef(mod, "GenericStr", (PyObject *)&GenericStr_Type) < 0
+            || PyModule_AddObjectRef(mod, "GenericBytes", (PyObject *)&GenericBytes_Type) < 0
+            || PyModule_AddObjectRef(mod, "LoudStr", (PyObject *)&LoudStr_Type) < 0)
+        return -1;
     if (PyModule_AddObjectRef(mod, "Marker", (PyObject *)&Marker_Type) < 0
             || PyModule_AddObjectRef(mod, "Dual", (PyObject *)&Dual_Type) < 0
             || PyModule_AddObjectRef(mod, "DualC", (PyObject *)&DualC_Type) < 0
             || PyModule_AddObjectRef(mod, "Buf", (PyObject *)&Buf_Type) < 0)
+        return -1;
+    CodedError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
+    if (PyType_Ready(&CodedError_Type) < 0
+            || PyModule_AddObjectRef(mod, "CodedError", (PyObject *)&CodedError_Type) < 0)
         return -1;
     if (PyType_Ready(&Init_Type) < 0) return -1;
     if (PyModule_AddObjectRef(mod, "Init", (PyObject *)&Init_Type) < 0) return -1;

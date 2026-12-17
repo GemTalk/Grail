@@ -248,16 +248,22 @@ PyInstanceDict >> ___slotOrDynamicAt___: sym [
 { #category : 'Grail-Non-String Keys' }
 PyInstanceDict >> ___slotOrDynamicAt___: sym put: value [
 	"Store under a string key: the INFERRED slot when sym names one, else the
-	dynamic instVar -- so ``obj.__dict__['x'] = v'' and ``obj.x'' agree."
+	dynamic instVar -- so ``obj.__dict__['x'] = v'' and ``obj.x'' agree.
+
+	Over a METHOD it is an override, as ``obj.m = f'' is, and the object's own
+	``self.m()'' must find it too (object >>
+	___grailNoteInstanceOverride___:value:)."
 
 	| idx |
 	idx := source @env1:___pyInferredSlotIndexFor___: sym.
-	idx ~~ 0 ifTrue: [
-		source @env1:___pySlotAt___: idx put: value.
-		"One home per name: a promotion leftover is superseded."
-		(source dynamicInstVarAt: sym) == nil ifFalse: [source removeDynamicInstVar: sym].
-		^ value].
-	^ source dynamicInstVarAt: sym put: value
+	idx ~~ 0
+		ifTrue: [
+			source @env1:___pySlotAt___: idx put: value.
+			"One home per name: a promotion leftover is superseded."
+			(source dynamicInstVarAt: sym) == nil ifFalse: [source removeDynamicInstVar: sym]]
+		ifFalse: [source dynamicInstVarAt: sym put: value].
+	source ___grailNoteInstanceOverride___: sym value: value.
+	^ value
 
 ]
 
@@ -308,8 +314,14 @@ PyInstanceDict >> ___stringKeyEqualTo___: key [
 	any path the corpus exercises.  Equality is asked through the PYTHON protocol
 	and guarded: a key whose __eq__ raises is treated as equal to nothing, since a
 	namespace lookup must not propagate an exception from a comparison it made on
-	the caller's behalf."
+	the caller's behalf.
 
+	Every lookup, store and removal under a non-string key asks this first, so an
+	UNHASHABLE one is refused here, as CPython's hash() refuses it before it
+	compares anything: ``[] in obj.__dict__'' answered False, and
+	``obj.__dict__[[]] = 1'' stored the list as a key."
+
+	key @env1:___requireHashableAsDictKey___.
 	self ___stringKeysDo___: [:sym |
 		([(key @env1:___cmpEq___: sym asString) == true]
 			on: AbstractException do: [:ex | ex return: false])
