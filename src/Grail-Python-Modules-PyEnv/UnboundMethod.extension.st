@@ -1259,6 +1259,9 @@ UnboundMethod >> ___performMethod___: aMethod on: obj args: args [
 	    held-attribute fallback, back here, until RecursionError.
 	  * an OVERRIDE -- ``Base.m5(sub, ...)'' from inside Sub's m5 ran Sub's m5
 	    again.
+	  * a DISPATCHER on aMethod's own class, which is what answers the name of a
+	    decorated def there: it calls the wrapper, and the wrapper was calling the
+	    def, so ``@wrapped def m5(self, a, b, c, d, e)'' never returned.
 
 	So the method is installed, once per session, under a selector private to
 	this compiled method (its oop is in the name) and sent under that: a
@@ -1277,8 +1280,9 @@ UnboundMethod >> ___performMethod___: aMethod on: obj args: args [
 	| sel home target direct |
 	sel := aMethod @env0:selector.
 	home := aMethod @env0:inClass.
-	(obj @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1) == home
-		ifTrue: [^ obj @env0:perform: sel env: 1 withArguments: args].
+	((obj @env0:class @env0:whichClassIncludesSelector: sel environmentId: 1) == home
+		and: [(home @env0:compiledMethodAt: sel environmentId: 1 otherwise: nil) == aMethod])
+			ifTrue: [^ obj @env0:perform: sel env: 1 withArguments: args].
 	direct := ('___grailDirect' @env0:, aMethod @env0:asOop @env0:printString @env0:, '_'
 		@env0:, sel @env0:asString) @env0:asSymbol.
 	target := (obj @env0:isKindOf: home) ifTrue: [home] ifFalse: [obj @env0:class].
