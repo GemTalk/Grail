@@ -834,12 +834,25 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	A DynamicClassAttribute for a def declared with @enum.property or
 	@DynamicClassAttribute, which compile to the same accessor pair: that is
 	what CPython's class __dict__ holds for them, and it is no ``property''
-	(___grailDeclaredDescriptorClass___)."
+	(___grailDeclaredDescriptorClass___).
+
+	A getter importlib ___mergeSecondaryBases___ copied is the property of the
+	base it came from: ``R.p is Q.p'' for ``class R(P, Q)''."
 
 	| owner getter delSel cache per entry fset fdel prop holders |
 	owner := definingClass.
 	(owner @env0:isKindOf: Behavior) ifFalse: [^ self].
 	owner @env0:isMeta ifTrue: [^ self].
+	(owner @env0:categoryOfSelector: selector environmentId: 1) == #'Grail-MI-Inherited' ifTrue: [
+		| origin handle |
+		origin := (importlib @env0:___mroOf___: owner) @env0:detect: [:each |
+			(each @env0:isKindOf: Behavior)
+				and: [(each @env0:includesSelector: selector environmentId: 1)
+				and: [(each @env0:categoryOfSelector: selector environmentId: 1)
+					~~ #'Grail-MI-Inherited']]] ifNone: [^ self].
+		handle := UnboundMethod definingClass: origin selector: selector.
+		prop := handle ___grailPropertyOrSelf___.
+		^ prop == handle ifTrue: [self] ifFalse: [prop]].
 	(owner @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___'
 		environmentId: 1) ifFalse: [^ self].
 	((owner @env1:___grailOwnPropertyNames___) @env0:includes: selector @env0:asSymbol)
