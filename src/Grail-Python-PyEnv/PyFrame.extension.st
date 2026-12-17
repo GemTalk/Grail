@@ -41,6 +41,113 @@ PyFrame >> ___adoptSuspendedGenerator___ [
 ]
 
 { #category : 'Grail-Tracebacks' }
+PyFrame >> ___classBodyClassNamed___: aName [
+	"The class whose body this class-body frame is running, or nil when it
+	cannot be told.  Kept once found, so a later read does not have to find it
+	again.
+
+	The candidates are the classes whose body is running: every class body
+	records itself in the binding record table (Object >>
+	___classBodyOpenBindingRecord___), keyed by the class, and the one wanted
+	has the frame's name.  The name alone is not enough.  A body that raises
+	leaves its record behind (___classBodyCloseBindingRecord___), so an earlier
+	``class K'' that failed is still a candidate when the next ``class K'' runs,
+	and two bodies of one name can be running at once.  So the frame's own
+	activation decides: the candidate held by one of its levels' variables
+	(___liveLevelRun___), which reads every temp, including the one a
+	method-local class is built in, which f_locals does not report.  When the
+	levels cannot be read, a lone candidate is taken; otherwise nil, and the
+	frame keeps the answer it had rather than guess."
+
+	| kept table found run held |
+	kept := [self @env0:dynamicInstVarAt: #'___classBodyClass___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	kept isNil ifFalse: [^ kept].
+	table := SessionTemps @env0:current @env0:at: #'GrailClassBodyBindings' otherwise: nil.
+	table isNil ifTrue: [^ nil].
+	found := OrderedCollection @env0:new.
+	table @env0:keysDo: [:cls | | nm |
+		nm := [cls __name__] @env0:on: Error do: [:e |
+			(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+			e @env0:return: nil].
+		(nm ~~ nil and: [(nm @env0:asString @env0:= aName) == true])
+			ifTrue: [found @env0:add: cls]].
+	found @env0:isEmpty ifTrue: [^ nil].
+	run := [self ___liveLevelRun___] @env0:on: Error do: [:e |
+		(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+		e @env0:return: nil].
+	run isNil ifFalse: [
+		"Layout: 10 is the receiver, 11.. the argument and temp values
+		(PyFrame class >> ___tempsFromFrameContents___:)."
+		held := IdentitySet @env0:new.
+		run @env0:do: [:fc |
+			11 @env0:to: fc @env0:size do: [:j | | v |
+				v := fc @env0:at: j.
+				v == nil ifFalse: [held @env0:add: v]]].
+		found := found @env0:select: [:cls | held @env0:includes: cls]].
+	(found @env0:size @env0:= 1) ifFalse: [^ nil].
+	self @env0:dynamicInstVarAt: #'___classBodyClass___' put: (found @env0:at: 1).
+	^ found @env0:at: 1
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame >> ___classBodyNamespace___ [
+	"f_locals for a CLASS BODY's frame (#2410), or nil when this is not one or
+	its class cannot be found.
+
+	On the IR arm a class body runs in a method of its own, the class's helper
+	``___irClassDef_<n>_<C>___'', and its temps are not the body's names: those
+	are bindings of the class being built.  CPython's f_locals there IS the
+	class namespace, and so is what locals(), vars() and dir() read from the
+	frame (builtins >> locals).  So the answer is the mapping the class body's
+	own locals() answers (builtins >> ___classBodyLocals___:forClass:): the names
+	the body has bound so far, in order, and writes through it bind the class.
+
+	It has no compiled read of each name, as a locals() written in the body
+	does, so each value is read off the class: the body's dynamic binding
+	(Object >> ___classBodyDynamicRead___:), else the class's own attribute
+	(Object >> ___classDict___).
+
+	Rebuilt on every read while the body runs, as it grows; once the body has
+	finished, the last answer is kept.  Only for the frame named for the class:
+	a lambda in the body runs as a block of the same method and is a frame of
+	its own."
+
+	| meth name code cls order dict thunks answer |
+	meth := [self @env0:dynamicInstVarAt: #'___liveMethod___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	meth isNil ifTrue: [^ nil].
+	name := BaseException @env0:___classBodyHelperClassNameFor___: meth @env0:selector.
+	name isNil ifTrue: [^ nil].
+	code := [self @env0:dynamicInstVarAt: #'f_code']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	code isNil ifTrue: [^ nil].
+	(([code @env0:dynamicInstVarAt: #'co_name']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil]) @env0:= name) == true
+			ifFalse: [^ nil].
+	answer := [self @env0:dynamicInstVarAt: #'___classBodyLocals___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	cls := self ___classBodyClassNamed___: name.
+	cls isNil ifTrue: [^ answer].
+	order := cls ___classBodyBindingOrder___.
+	order isNil ifTrue: [^ answer].
+	dict := nil.
+	thunks := order @env0:collect: [:sym |
+		{ sym. [(cls ___classBodyDynamicRead___: sym) ifNil: [
+			dict isNil ifTrue: [
+				dict := [cls ___classDict___] @env0:on: Error do: [:e |
+					(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+					e @env0:return: PyDict @env0:new]].
+			dict @env0:at: sym @env0:asString otherwise: nil]] }].
+	answer := ((Python @env0:at: #builtins) @env0:___instance___)
+		___classBodyLocals___: thunks forClass: cls.
+	self @env0:dynamicInstVarAt: #'___classBodyLocals___' put: answer.
+	^ answer
+
+]
+
+{ #category : 'Grail-Tracebacks' }
 PyFrame >> ___frameGenerator___ [
 	"The generator this frame is the gi_frame of, while that generator is
 	alive; nil otherwise.  Held weakly -- see PyGeneratorBase >> ___genFrame___."
@@ -54,72 +161,10 @@ PyFrame >> ___frameGenerator___ [
 ]
 
 { #category : 'Grail-Tracebacks' }
-PyFrame >> ___liveLocalsAtOuterIndex___: anIndex [
-	"This frame's locals off a FRESH walk of the stack, or nil when the frame
-	cannot be found there.
-
-	Walks in from the innermost frame of a new chain to the one anIndex hops from
-	the OUTER end -- the end that does not move, since a later read is deeper and
-	never shallower -- then insists that it is running the same method this frame
-	recorded.  Without that check a returned frame would silently report whichever
-	frame now occupies its position: the same misattribution
-	BaseException class >> ___liveFrameContentsFor___ guards the level arithmetic
-	against, and just as undetectable downstream.
-
-	RE-WALKS rather than re-reading levels directly.  Locating this frame needs the
-	rule that decides which Smalltalk frames make up one Python frame -- a method
-	plus its zero-argument blocks, but a two-argument block is a nested def and a
-	frame of its own -- and a second implementation of that rule would be a second
-	thing to keep right.  The walk costs ~6 us on a ten-frame stack, paid only by a
-	reader of f_locals: exactly the trade the eager attachment could not make,
-	because sys._getframe cannot know whether the locals will be wanted and the
-	attribute read can.
-
-	Reads the found frame's snapshot slot DIRECTLY, not through its f_locals, so
-	this cannot recurse."
-
-	| chain depth f mine theirs |
-	mine := [self @env0:dynamicInstVarAt: #'___liveMethod___']
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
-	mine isNil ifTrue: [^ nil].
-	chain := [BaseException @env0:___liveFrameChain___]
-		@env0:on: Error do: [:e |
-			(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
-			e @env0:return: nil].
-	(chain isNil or: [chain == None]) ifTrue: [^ nil].
-	depth := 0.
-	f := chain.
-	[(f isNil) not and: [(f == None) not]] whileTrue: [
-		depth := depth @env0:+ 1.
-		f := [f @env0:dynamicInstVarAt: #'f_back']
-			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
-	(anIndex @env0:>= depth) ifTrue: [^ nil].
-	f := chain.
-	(depth @env0:- 1 @env0:- anIndex) @env0:timesRepeat: [
-		f := [f @env0:dynamicInstVarAt: #'f_back']
-			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
-	(f isNil or: [f == None]) ifTrue: [^ nil].
-	theirs := [f @env0:dynamicInstVarAt: #'___liveMethod___']
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
-	theirs == mine ifFalse: [^ nil].
-	"AN EMPTY DICT, NOT NIL, when the frame is there and has nothing to report.
-	The two answers mean opposite things to the caller -- nil is ``I could not
-	find it, keep what you had'' and empty is ``it has no variables now'' -- and
-	collapsing them is what made a comprehension's target survive the loop in
-	exactly the frames that had no OTHER bound local: a module body, and a
-	function whose first statement is the comprehension.  Both read True for
-	``'a' in f_locals'' while a function with one earlier local read False, which
-	is as arbitrary as it sounds and was the last thing wrong here."
-	^ ([f @env0:dynamicInstVarAt: #'___liveLocals___']
-		@env0:on: AbstractException do: [:e | e @env0:return: nil])
-			ifNil: [PyFrame @env0:___pyDictFrom___: Dictionary @env0:new]
-
-]
-
-{ #category : 'Grail-Tracebacks' }
-PyFrame >> ___liveLocalsFromLevels___ [
-	"This frame's locals read straight out of a fresh _frameContentsAt: sweep, or
-	nil when its level cannot be found and confirmed.
+PyFrame >> ___liveLevelRun___ [
+	"The _frameContentsAt: levels that make up this frame, read from a fresh
+	sweep, innermost first; nil when its level cannot be found and confirmed.
+	What ___liveLocalsFromLevels___ reads the locals from.
 
 	The sweep is the same one BaseException class >> ___liveFrameChain___ takes
 	for its locals, and it needs no raise -- ``GsProcess class >>
@@ -213,6 +258,82 @@ PyFrame >> ___liveLocalsFromLevels___ [
 							i := i @env0:- 1]
 						ifFalse: [scanning := false]]].
 	list @env0:addLast: fc.
+	^ list
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame >> ___liveLocalsAtOuterIndex___: anIndex [
+	"This frame's locals off a FRESH walk of the stack, or nil when the frame
+	cannot be found there.
+
+	Walks in from the innermost frame of a new chain to the one anIndex hops from
+	the OUTER end -- the end that does not move, since a later read is deeper and
+	never shallower -- then insists that it is running the same method this frame
+	recorded.  Without that check a returned frame would silently report whichever
+	frame now occupies its position: the same misattribution
+	BaseException class >> ___liveFrameContentsFor___ guards the level arithmetic
+	against, and just as undetectable downstream.
+
+	RE-WALKS rather than re-reading levels directly.  Locating this frame needs the
+	rule that decides which Smalltalk frames make up one Python frame -- a method
+	plus its zero-argument blocks, but a two-argument block is a nested def and a
+	frame of its own -- and a second implementation of that rule would be a second
+	thing to keep right.  The walk costs ~6 us on a ten-frame stack, paid only by a
+	reader of f_locals: exactly the trade the eager attachment could not make,
+	because sys._getframe cannot know whether the locals will be wanted and the
+	attribute read can.
+
+	Reads the found frame's snapshot slot DIRECTLY, not through its f_locals, so
+	this cannot recurse."
+
+	| chain depth f mine theirs |
+	mine := [self @env0:dynamicInstVarAt: #'___liveMethod___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	mine isNil ifTrue: [^ nil].
+	chain := [BaseException @env0:___liveFrameChain___]
+		@env0:on: Error do: [:e |
+			(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+			e @env0:return: nil].
+	(chain isNil or: [chain == None]) ifTrue: [^ nil].
+	depth := 0.
+	f := chain.
+	[(f isNil) not and: [(f == None) not]] whileTrue: [
+		depth := depth @env0:+ 1.
+		f := [f @env0:dynamicInstVarAt: #'f_back']
+			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
+	(anIndex @env0:>= depth) ifTrue: [^ nil].
+	f := chain.
+	(depth @env0:- 1 @env0:- anIndex) @env0:timesRepeat: [
+		f := [f @env0:dynamicInstVarAt: #'f_back']
+			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
+	(f isNil or: [f == None]) ifTrue: [^ nil].
+	theirs := [f @env0:dynamicInstVarAt: #'___liveMethod___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	theirs == mine ifFalse: [^ nil].
+	"AN EMPTY DICT, NOT NIL, when the frame is there and has nothing to report.
+	The two answers mean opposite things to the caller -- nil is ``I could not
+	find it, keep what you had'' and empty is ``it has no variables now'' -- and
+	collapsing them is what made a comprehension's target survive the loop in
+	exactly the frames that had no OTHER bound local: a module body, and a
+	function whose first statement is the comprehension.  Both read True for
+	``'a' in f_locals'' while a function with one earlier local read False, which
+	is as arbitrary as it sounds and was the last thing wrong here."
+	^ ([f @env0:dynamicInstVarAt: #'___liveLocals___']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil])
+			ifNil: [PyFrame @env0:___pyDictFrom___: Dictionary @env0:new]
+
+]
+
+{ #category : 'Grail-Tracebacks' }
+PyFrame >> ___liveLocalsFromLevels___ [
+	"This frame's locals read straight out of a fresh _frameContentsAt: sweep, or
+	nil when its level cannot be found and confirmed.  ___liveLevelRun___ finds
+	the levels and says how."
+
+	| list |
+	list := self ___liveLevelRun___.
+	list isNil ifTrue: [^ nil].
 	"AN EMPTY DICT AND NOT NIL once the level is confirmed: the frame is on the
 	stack and has nothing, which is a fact about it.  Nil here means only ``I
 	could not find it'', and the caller reads the two differently -- see
@@ -613,10 +734,14 @@ PyFrame >> f_locals [
 	the method chain.  The probe below is for that same slot being set after this
 	method was found, and costs one read."
 
-	| stored cached |
+	| stored cached classNs |
 	stored := [self @env0:dynamicInstVarAt: #'f_locals']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	stored isNil ifFalse: [^ stored].
+	"A CLASS BODY's frame answers the class namespace, not its helper method's
+	temps (#2410)."
+	classNs := self ___classBodyNamespace___.
+	classNs isNil ifFalse: [^ classNs].
 	cached := [self @env0:dynamicInstVarAt: #'___liveLocalsView___']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	cached isNil ifFalse: [^ cached].

@@ -407,6 +407,26 @@ UnboundMethod >> _boxedNumberRootFor: obj [
 
 ]
 
+{ #category : 'Grail-Dispatch' }
+UnboundMethod >> _isFixedArityForwarder: aSelector on: aClass [
+	"True when aClass's aSelector is one of the fixed-arity trampolines
+	ClassDefAst generates for a varargs def, rather than a method somebody
+	wrote.  Told apart by CATEGORY, which is how the rest of Grail tells
+	generated companions from real methods.
+
+	So is a forwarder to a VALUE the class body stored under this name
+	(Object class >> ___grailInstallAttrMethodShadows___:).  Beside a def of
+	the name the value is what decorated it, and the decorator calls this
+	handle: ``b = deco(b)'' called with the wrong number of arguments went
+	round that circle until the stack ran out, instead of reaching the def's
+	own count of them."
+
+	^ [#('Grail-Fixed Arity Forwarders' 'Grail-Attr Method Shadows') includes:
+		(aClass categoryOfSelector: aSelector environmentId: 1) asString]
+			on: AbstractException do: [:ex | ex return: false]
+
+]
+
 { #category : 'Grail-Private' }
 UnboundMethod >> _resolutionRootFor: obj [
 	"``int.__repr__(x)'' where x is an int SUBCLASS instance.

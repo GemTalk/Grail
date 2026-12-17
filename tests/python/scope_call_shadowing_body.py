@@ -137,6 +137,19 @@ class ClassDefNamed:
 R['class_def_named'] = ClassDefNamed.r
 
 
+class ClassEvalExecBinds:
+    # #2408: a class attribute named eval or exec is called as the attribute;
+    # before it is bound, the bare call reads the class namespace (#2341).
+    a = 2
+    early = eval('a + 1')
+    eval = lambda s: 'e-class'
+    exec = lambda s: 'x-class'
+    r = (eval('1'), exec('pass'))
+
+
+R['class_eval_exec_binds'] = (ClassEvalExecBinds.early, ClassEvalExecBinds.r)
+
+
 class ClassMethodSkipsClass:
     vars = lambda: 'class'
 
@@ -187,4 +200,115 @@ R['module_comprehension_unbound'] = [kind(vars()) for x in [1]]
 R['module_lambda_param'] = (lambda dir: dir())(lambda: 'lam-param')
 R['module_lambda_default'] = (lambda locals=lambda: 'lam-default': locals())()
 R['module_lambda_unbound'] = (lambda: kind(vars()))()
+R['module_eval_comprehension_target'] = [eval('1') for eval in [lambda s: 'e-target']]
+R['module_eval_lambda_param'] = (lambda exec: exec('pass'))(lambda s: 'x-lam-param')
+
+
+# 8. A module global named eval or exec (#2408): a def, a lambda, a
+# comprehension and a class body call it while the module holds it, and the
+# builtin, reading their own scope, when it does not.
+def evals_in_def():
+    here = 4
+    return (eval('here + 1'), [eval('t') for t in ['t-comp']])
+
+
+evals_in_lambda = lambda here=6: eval('here + 1')
+
+
+class EvalBeforeModuleBinding:
+    here = 8
+    r = eval('here + 1')
+
+
+R['eval_module_unbound'] = (evals_in_def(), evals_in_lambda(),
+                            EvalBeforeModuleBinding.r)
+eval = lambda s: 'e-module'
+
+
+class EvalAfterModuleBinding:
+    here = 8
+    r = eval('here + 1')
+
+
+R['eval_module_bound'] = (evals_in_def(), evals_in_lambda(),
+                          EvalAfterModuleBinding.r)
+del eval
+R['eval_module_deleted'] = (evals_in_def(), evals_in_lambda())
+
+
+# 9. A class-body def, @staticmethod, method alias or nested class named like
+# a builtin is called as the class's binding once its statement has run, and
+# the builtin before it (#2409).
+class ClassDefsNamedLikeBuiltins:
+    before = len([1])
+
+    def len(x):
+        return 'mine'
+    r = len([1])
+
+    @staticmethod
+    def max(*a):
+        return 'static'
+    m = max(1, 2)
+
+    def _abs(x):
+        return 'alias'
+    abs = _abs
+    a = abs(-1)
+
+    class min:
+        def __new__(cls, *a):
+            return 'nested-class'
+    n = min(1, 2)
+
+
+R['class_defs_named_like_builtins'] = (
+    ClassDefsNamedLikeBuiltins.before, ClassDefsNamedLikeBuiltins.r,
+    ClassDefsNamedLikeBuiltins.m, ClassDefsNamedLikeBuiltins.a,
+    ClassDefsNamedLikeBuiltins.n)
+
+
+# 10. A class body that binds a builtin's name in a loop, ``if'', ``try'',
+# ``with'' or a walrus reads and calls its binding (#2505), and the builtin
+# when the binding did not run.
+class WalrusBinds:
+    y = (len := 7) + 1
+    x = len
+
+
+class ForBinds:
+    for len in (lambda s: 'l-for',):
+        pass
+    x = len('ab')
+
+
+class IfBinds:
+    if True:
+        len = 11
+    x = len
+
+
+class IfDoesNotBind:
+    if False:
+        len = 11
+    x = len('abc')
+
+
+class TryBinds:
+    try:
+        len = 12
+    except Exception:
+        pass
+    x = len
+
+
+class WithBinds:
+    import contextlib
+    with contextlib.nullcontext(13) as len:
+        pass
+    x = len
+
+
+R['class_conditional_binds'] = (WalrusBinds.x, ForBinds.x, IfBinds.x,
+                                IfDoesNotBind.x, TryBinds.x, WithBinds.x)
 
