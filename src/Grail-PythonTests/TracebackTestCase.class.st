@@ -38,6 +38,16 @@ TracebackTestCase >> ___filenamesOf___: frames [
 
 ]
 
+{ #category : 'Grail-Tests - Traceback Data Model' }
+TracebackTestCase >> ___markSweep___ [
+	"Collect what nothing refers to, and clear the weak references to it.  A
+	scavenge is not enough for a compiled method: only a mark sweep frees one."
+
+	System _generationScavenge_vmMarkSweep.
+	GcFinalizeNotification new _finalizeEphemerons
+
+]
+
 { #category : 'Grail-Tests - Embedding' }
 TracebackTestCase >> ___namesAndLines___: frames [
 	"{ name. lineno } per frame, as Smalltalk strings, for comparison."
@@ -2005,110 +2015,68 @@ TracebackTestCase >> testSysPathImportAndFromImportErrors [
 { #category : 'Grail-Tests - Cache Keys Must Not Recycle' }
 TracebackTestCase >> testTheLineCacheIsNotPoisonedByRecycledMethodOops [
 	"The ip -> line cache must not answer for a method other than the one
-	asked about.  It used to: the five frame-walk caches in SessionTemps keyed
-	on ``aMethod asOop'', and a bare OOP integer retains nothing, so once the
-	GsNMethod was collected the OOP could be reused while the session-lifetime
-	entry lived on.
+	asked about.  It used to: the frame-walk caches in SessionTemps keyed on
+	``aMethod asOop'', and a bare OOP integer keeps nothing alive.  Once the
+	GsNMethod was collected its OOP could go to another method, and the old
+	entry answered for that one.  Keyed on the method itself, an entry keeps
+	its method, and a live object's OOP is never reused.
 
-	Deterministic -- no concurrency, no shards, no rate.  loadFrameDepthFixture
-	evicts and recompiles frame_depth on every call, which is the churn the
-	bug needs: 120 such generations compile 2160 methods across only 439
-	distinct OOPs.  Measured over 3000 (method, ip) pairs, the asOop keys gave
-	1624 poisoned answers and the method-object keys 0.  First poisoning lands
-	by generation 30, so 40 generations is the cheap deterministic size.
+	So this checks that the cache keeps its methods.  Methods with a cached
+	line are replaced, as a reload replaces them, and must survive a mark
+	sweep; with the cache dropped, the next sweep must take some.  The second
+	half shows that the first could have failed.  With the old keys it does
+	fail: the first sweep takes 13 of the 14 methods.
 
-	NOT the intermittent frame-walk failure, though an earlier version of this
-	comment said it was.  An instrumented pre-fix control counted the mechanism
-	firing during full run_tests.sh runs: 2 events in roughly 246,000 cache
-	hits, i.e. order 1 in 10^5.  Very rare but NOT zero -- the fix is not
-	pointless, it simply cannot account for a flake that failed 1 run in 4.  Recycling needs the
-	methods COLLECTED, and a real suite keeps its modules in sys.modules, so
-	their GsNMethods stay reachable and their OOPs are never freed -- only
-	repeated eviction of the SAME module makes them garbage, which is what this
-	test does 40 times and what the suite does about three times a run.  So the
-	1624/3000 is a property of a repeated-eviction workload and must not be
-	quoted as practical incidence; the flake itself remains unexplained.  What
-	this test guards is a real latent correctness bug, which is reason enough
-	for it to exist.
+	It does not look for a wrong line, which takes a reused OOP, and so luck.
+	An earlier version did, over 40 loads, and failed when it had seen no reuse,
+	having then tested nothing.  Only a mark sweep frees a method, never a
+	scavenge, and whether the VM ran one during those loads was chance.  In
+	three merge-queue runs on 2026-12-16 that failure removed pull requests that
+	had nothing to do with it."
 
-	Compares the CACHED accessor against the UNCACHED derivation: a mismatch
-	means the cache served a line belonging to a different method.  Note the
-	probe holds no method objects and neither should any successor: a retained
-	method cannot be collected, so its OOP cannot be recycled, and the probe
-	then measures its own grip rather than the bug.  (An earlier 25-generation
-	probe of this did find nothing; retention is the likely reason but was
-	never isolated, so do not read that zero as evidence for anything.)"
-
-	| st checked poisoned reused seen firstFew savedIRFlag |
-	st := SessionTemps current.
-	checked := 0.
-	poisoned := 0.
-	reused := 0.
-	"oop -> selector name.  INTEGERS AND STRINGS ONLY: see the comment above."
-	seen := KeyValueDictionary new.
-	firstFew := WriteStream on: String new.
-	"The derivation compared here is the TEXT path's ``___curPos___'' scan
-	 (___derivePythonLineForMethod___:ip:), which answers nil for an IR-built
-	 method -- its source is the Python def, with no such store.  Under
-	 GRAIL_IR_CODEGEN the frame_depth fixture is almost entirely IR (its defs
-	 are comprehensions over extract_tb, IR since cut 57), so the checked count
-	 fell to 280 and the vacuous-pass guard below fired.  The fixture is
-	 therefore loaded on the text path whatever the flag says, and the flag
-	 restored afterwards: the OOP-recycling bug this guards is the cache's,
-	 not either codegen path's."
+	| savedIRFlag refs alive wrong |
+	alive := [(refs select: [:each | each value notNil]) size].
+	wrong := 0.
+	refs := OrderedCollection new.
+	"The line derivation used here reads the TEXT path's ``___curPos___''
+	 stores, which an IR-built method has none of, so the fixture is compiled
+	 on the text path whatever the flag says."
 	savedIRFlag := importlib ___irCodegenFlag___.
 	importlib ___irCodegenForce___: false.
-	[1 to: 40 do: [:g |
-		| dict |
-		dict := self loadFrameDepthFixture class persistentMethodDictForEnv: 1.
-		dict keysAndValuesDo: [:sel :meth |
-			| oop prior |
-			oop := meth asOop.
-			prior := seen at: oop otherwise: nil.
-			(prior notNil and: [prior ~= sel asString]) ifTrue: [reused := reused + 1].
-			seen at: oop put: sel asString.
-			1 to: 100 by: 11 do: [:ip |
-				| truth cached |
-				truth := BaseException ___derivePythonLineForMethod___: meth ip: ip.
-				truth isNil ifFalse: [
-					cached := BaseException ___pythonLineForMethod___: meth ip: ip.
-					checked := checked + 1.
-					cached = truth ifFalse: [
-						poisoned := poisoned + 1.
-						poisoned <= 4 ifTrue: [
-							firstFew nextPutAll: ' | gen'; print: g;
-								nextPutAll: ' '; nextPutAll: sel asString;
-								nextPutAll: ' ip='; print: ip;
-								nextPutAll: ' cached='; print: cached;
-								nextPutAll: ' truth='; print: truth]]]]].
-		"Makes the reuse deterministic rather than incidental.  NOT load-bearing,
-		 measured: 477 reuses over 40 generations with this scavenge and 461
-		 without, so GemStone reclaims the abandoned generation on its own at
-		 this scale.  Kept anyway, so the test does not rest on GC timing it
-		 does not control -- but the assertion on ``reused'' below, not this
-		 line, is what stops the test going vacuous."
-		System _generationScavenge]]
-			ensure: [
-				importlib ___irCodegenForce___: savedIRFlag.
-				st removeKey: #'GrailIpLineCache' otherwise: nil.
-				st removeKey: #'GrailIpSpanCache' otherwise: nil].
-	self assert: checked > 500
-		description: 'only ' , checked printString , ' derivations checked -- the '
-			, 'fixture stopped yielding lines, so this test proves nothing'.
-	"PRECONDITION, asserted because the interesting failure of this test is not
-	 a wrong answer but a vacuous pass.  ``0 poisoned'' only means something
-	 alongside ``and the run contained real reuse''.  If a future VM stops
-	 recycling method OOPs, or the scavenge above quietly no-ops, poisoned
-	 stays 0 for entirely the wrong reason and this becomes a permanent green
-	 that tests nothing."
-	self assert: reused > 0
-		description: 'no method OOP was reused across ' , checked printString
-			, ' derivations, so this run could not have detected poisoning '
-			, 'whatever the keys were -- the test has gone vacuous, not green'.
-	self assert: poisoned equals: 0
-		description: poisoned printString , ' of ' , checked printString
-			, ' cached lines came from a different method (' , reused printString
-			, ' OOP reuses observed)' , firstFew contents
+	[BaseException ___forgetMethodCaches___.
+	"In a block of its own, so that no variable here still holds a method."
+	[(self loadFrameDepthFixture class persistentMethodDictForEnv: 1) valuesDo: [:meth |
+		| cached |
+		cached := false.
+		1 to: 100 by: 11 do: [:ip |
+			(BaseException ___derivePythonLineForMethod___: meth ip: ip) ifNotNil: [:line |
+				cached := true.
+				"Once to fill the cache, once to read it."
+				BaseException ___pythonLineForMethod___: meth ip: ip.
+				(BaseException ___pythonLineForMethod___: meth ip: ip) = line
+					ifFalse: [wrong := wrong + 1]]].
+		cached ifTrue: [refs add: (WeakReference on: meth)]]] value.
+	self assert: wrong equals: 0.
+	self assert: refs notEmpty
+		description: 'the fixture yielded no line to cache, so this test proves nothing'.
+	"The accessor fills the IR verdict's cache as well, and that one would keep
+	 the methods whatever the line cache did: leave only the line cache."
+	[ | lines |
+		lines := SessionTemps current at: #'GrailIpLineCache'.
+		BaseException ___forgetMethodCaches___.
+		SessionTemps current at: #'GrailIpLineCache' put: lines] value.
+	self loadFrameDepthFixture.
+	self ___markSweep___.
+	self assert: alive value equals: refs size
+		description: (refs size - alive value) printString , ' of ' , refs size printString
+			, ' methods were collected while the line cache had an entry for them, '
+			, 'so their OOPs can be reused and the entries answer for other methods'.
+	BaseException ___forgetMethodCaches___.
+	self ___markSweep___.
+	self assert: alive value < refs size
+		description: 'something besides the line cache holds every replaced method, '
+			, 'so this test cannot tell whether the cache does']
+		ensure: [importlib ___irCodegenForce___: savedIRFlag]
 
 ]
 

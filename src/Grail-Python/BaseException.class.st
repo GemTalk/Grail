@@ -3988,11 +3988,8 @@ BaseException class >> ___ownCurPosTableFor___: aMethod [
 	report every caller has already paid for: 1.0 ms against 38.8 ms on
 	traceback's 541 KB module body, 3.0 ms against 126.8 ms on argparse's
 	1.76 MB one.  And a cache keyed on the method would retain every method a
-	frame walk touched, including the ones it answered nil for, which is what
-	TracebackTestCase>>testTheLineCacheIsNotPoisonedByRecycledMethodOops
-	forbids: a retained method's OOP can never be recycled, so that test goes
-	vacuous.  The (method, ip) caches above this one already make a revisit
-	free."
+	frame walk touched, including the ones it answered nil for.  The (method,
+	ip) caches above this one already make a revisit free."
 
 	| src offsets lineNos line from |
 	src := [aMethod sourceString] on: Error do: [:ex |
