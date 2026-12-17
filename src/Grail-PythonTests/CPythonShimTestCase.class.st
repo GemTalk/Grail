@@ -3127,7 +3127,8 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 	self assert: methodNames asSortedCollection asArray
 		equals: #('add' 'append_to' 'append_to_kept' 'as_long_overflow' 'capi' 'cython' 'descr_def_name'
 			'dict_values_inline' 'dot_product' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
-			'interp_matches' 'is_cell' 'keep' 'kept' 'make_box' 'make_nohash' 'make_plain' 'match_kw'
+			'interp_matches' 'is_cell' 'keep' 'kept' 'kw_conv' 'kw_mixed' 'kw_plain' 'make_box' 'make_nohash'
+			'make_plain' 'match_kw'
 			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
 			'sum_inline' 'unicode_compare').
 
@@ -4836,6 +4837,30 @@ boom') with: 1]
     return (first, list(seen))
 f()'.
 	self assert: (gen @env1:__repr__) equals: '(0, [0])'
+
+]
+
+{ #category : 'Grail-Tests - C API' }
+CPythonShimTestCase >> testParseTupleAndKeywordsRefusesWhatCPythonRefuses [
+	"PyArg_ParseTupleAndKeywords accepted whatever it was given: an unknown
+	keyword, an argument given by position and by name, and positional arguments
+	past the last were ignored, so np.frombuffer(b'abcd', dtype='u1', nope=1)
+	answered an array.  It now refuses them in CPython's words.  kw_mixed is
+	(a, /, b, c=None, *, d=None), kw_plain (x=None) with no name in its format,
+	and kw_conv (n, s='-', f=0.0) converts to C values.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def t(func, *a, **k):
+    try: return func(*a, **k)
+    except TypeError as e: return str(e)
+M, P, C = d.kw_mixed, d.kw_plain, d.kw_conv
+repr([t(M, 1, 2, 3, d=4), t(M, 1, b=2, c=3, d=4), t(M, 1, 2), t(M, 1, 2, e=5), t(M, 1, 2, dd=5), t(M, 1, 2, B=5), t(M, 1, 2, b=3), t(M, b=2, a=1), t(M, 1), t(M, 1, c=3), t(M, 1, 2, 3, 4), t(M, 1, 2, 3, d=4, e=5),
+    t(P), t(P, x=2), t(P, 1, 2), t(P, y=1), t(P, x=1, y=2), t(P, xx=1),
+    t(C, f=1.5, n=7), t(C, 5, s=''a''), t(C, 1, ff=2.0), t(C, 1, abcdefghijklmnopqrstuvwxyz=1),
+    t(d.Cell, valu=1), t(d.Cell, 1, value=2)])') equals: '[(1, 2, 3, 4), (1, 2, 3, 4), (1, 2, None, None), "kw_mixed() got an unexpected keyword argument ''e''", "kw_mixed() got an unexpected keyword argument ''dd''. Did you mean ''d''?", "kw_mixed() got an unexpected keyword argument ''B''. Did you mean ''b''?", "argument for kw_mixed() given by name (''b'') and position (2)", ''kw_mixed() takes at least 1 positional argument (0 given)'', "kw_mixed() missing required argument ''b'' (pos 2)", "kw_mixed() missing required argument ''b'' (pos 2)", ''kw_mixed() takes at most 3 positional arguments (4 given)'', ''kw_mixed() takes at most 4 arguments (5 given)'', None, 2, ''function takes at most 1 argument (2 given)'', "this function got an unexpected keyword argument ''y''", ''function takes at most 1 keyword argument (2 given)'', "this function got an unexpected keyword argument ''xx''. Did you mean ''x''?", (7, ''-'', 1.5), (5, ''a'', 0.0), "kw_conv() got an unexpected keyword argument ''ff''. Did you mean ''f''?", "kw_conv() got an unexpected keyword argument ''abcdefghijklmnopqrstuvwxyz''", "Cell() got an unexpected keyword argument ''valu''. Did you mean ''value''?", ''Cell() takes at most 1 argument (2 given)'']'
 
 ]
 

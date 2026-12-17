@@ -1454,13 +1454,20 @@ normal and the quarantine freeing modes, except for three Philox calls (the
 of those comes from how keywords cross.
 
 Still open, besides the gaps under Stages 13 and 14:
-* `PyArg_ParseTupleAndKeywords` ignores a keyword it does not know, and extra
-  positional arguments: `np.frombuffer(b'abcd', dtype='u1', nope=1)` answers an
-  array where CPython raises TypeError.
 * A Python subclass of a C type runs the type's `__init__` only when it calls it
   by name. Constructing one, or `super().__init__()`, does not.
 * A list C reads from a dict that is not a call's keywords is still a wrapper, and
   so is every set. Cython reading either one inline gets garbage.
+
+## Stage 16 (2026-12-17): an unknown keyword is refused
+
+`np.frombuffer(b'abcd', dtype='u1', nope=1)` answered an array, and
+`np.frombuffer(b'abcd', dtyp='u1')` read the bytes as float64: the shim's
+`PyArg_ParseTupleAndKeywords` ignored an unknown keyword, an argument given by
+position and by name, and positional arguments past the last. It now refuses them
+as CPython 3.14 does, in CPython's words, "Did you mean" included
+(docs/Shim_API_Gaps.md, Priority 3). `frombuffer`, `ndarray` and `dtype` give
+CPython's errors.
 
 ## Repro
 
