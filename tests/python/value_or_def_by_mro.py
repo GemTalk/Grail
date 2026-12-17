@@ -231,6 +231,47 @@ check('merged over a None', lambda: (Both().make(1, 2), Both().build(3, 4), Both
       (('make', 1, 2), ('Both', 3, 4), (('make', 1, 2), ('Both', 3, 4))))
 
 
+# A value m has a setter, ``m:`` in Smalltalk, and so is a method of one argument.
+
+SIGNATURES = ('a', 'a, b=2', '*a', 'a, *, k=1')
+
+OVER_A_VALUE = '''
+class A(%s):
+    m = %s
+class B(A):
+    @%smethod
+    def m(%s): return 'B', a
+    def call(self): return self.m(1)
+    def call_on_the_class(self): return type(self).m(1)
+class C(B): pass
+class P: pass
+class D(P, B): pass
+'''
+
+
+def one_argument(base):
+    wrong = []
+    for value in ('None', "lambda *a: 'A'"):
+        for kind in ('static', 'class'):
+            for signature in SIGNATURES:
+                names = {}
+                parameters = 'cls, ' + signature if kind == 'class' else signature
+                exec(OVER_A_VALUE % (base, value, kind, parameters), names)
+                want = ('B', (1,) if signature == '*a' else 1)
+                for cls in names['B'], names['C'], names['D']:
+                    o = cls()
+                    read, read_on_the_class = outcome(lambda: o.m), outcome(lambda: cls.m)
+                    got = [outcome(lambda: read(1)), outcome(lambda: read_on_the_class(1)), outcome(lambda: o.m(1)),
+                           outcome(lambda: cls.m(1)), outcome(o.call), outcome(o.call_on_the_class)]
+                    if got != [want] * 6:
+                        wrong.append('%s over %s, %s, %s: %r' % (kind, value, signature, cls.__name__, got))
+    return wrong[:3]
+
+
+check('of one argument, over a value', lambda: one_argument('object'), [])
+check('of one argument, over a value, on a dict', lambda: one_argument('dict'), [])
+
+
 # --- what is stored after the class statement ---------------------------------
 
 class First:

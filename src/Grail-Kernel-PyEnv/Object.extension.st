@@ -8548,7 +8548,7 @@ Object >> ___classBodyAttrOutrankedByMethod___: aSym [
 	the class side is not: the branches that read the class side ask which side
 	has the nearest def (Behavior >> ___grailNearestDefSide___:family:)."
 
-	| startClass metaclass owner |
+	| startClass metaclass owner setter |
 	"Both receiver kinds, the same way ___classChainAttrLookup___: takes its
 	start: reading ``Sub.enum'' off the CLASS asks the same MRO question as
 	reading it off an instance, one level up."
@@ -8558,16 +8558,18 @@ Object >> ___classBodyAttrOutrankedByMethod___: aSym [
 	metaclass := startClass @env0:class.
 	(metaclass @env0:whichClassIncludesSelector: aSym environmentId: 1)
 		== nil ifTrue: [^ false].
-	owner := metaclass @env0:whichClassIncludesSelector:
-		(aSym @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1.
+	"And ``mk:'' a setter: a ``@classmethod def mk(cls, a)'' is ``mk:'' too.  The
+	attribute is past it, in a base that says ``mk = None''; or nowhere, and
+	then nothing is outranked."
+	setter := (aSym @env0:asString @env0:, ':') @env0:asSymbol.
+	owner := metaclass @env0:whichClassIncludesSelector: setter environmentId: 1.
+	[owner ~~ nil and: [self @env0:class ___grailIsDefCategory___:
+		(owner @env0:categoryOfSelector: setter environmentId: 1)]] @env0:whileTrue: [
+			owner := owner @env0:superClass.
+			owner == nil ifFalse: [
+				owner := owner @env0:whichClassIncludesSelector: setter environmentId: 1]].
 	owner == nil ifTrue: [^ false].
 	owner @env0:isMeta ifFalse: [^ false].
-	"And ``mk:'' a setter: a base's ``@classmethod def mk(cls, a)'' is ``mk:''
-	too, beside a subclass's ``@classmethod def mk(cls)''.  No attribute is
-	there to outrank, and calling it one sent the read past the class side."
-	(self @env0:class ___grailIsDefCategory___:
-		(owner @env0:categoryOfSelector: (aSym @env0:asString @env0:, ':') @env0:asSymbol
-			environmentId: 1)) ifTrue: [^ false].
 	^ self ___methodDefinedFrom___: startClass
 		upTo: owner @env0:thisClass name: aSym
 
