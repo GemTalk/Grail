@@ -17,10 +17,16 @@ CPython 3.14's answer:
   * an uncaught error from a class body, from a function it calls, and from
     its metaclass, walked to the importer.
 
+  * a class body's code starts at the ``class'' line, or at its first
+    decorator's when it has one, module-level and method-local (#2412);
+  * the class-body frame's f_locals is the class namespace, live, and so is
+    what builtins.locals(), vars() and dir() called as values read there,
+    module-level and method-local, also after a body of the same name raised
+    and while one of the same name is running further out; a write through
+    locals() binds the class (#2410).
+
 KNOWN holds CPython's answer where Grail's IR arm does not give it yet, kept
-out of DISAGREEMENTS: a class body's code starts at its first decorator's line
-in CPython, and a class-body frame's co_firstlineno is 0 in Grail, for a
-method-local class's frame as well.
+out of DISAGREEMENTS.  It is empty now.
 
 Checked on the IR arm (ModuleClassesIRTestCase).  The text arm keeps a class
 body in the module frame and evaluates the header as it did, decision D3 of
@@ -94,11 +100,19 @@ EXPECTED = {
     'raise_call': ('TypeError', [('<module>', rl('class_calls')), ('CallsAMethod', rl('call_method')),
                                  ('method_raises', rl('raise_method'))]),
     'raise_meta': ('ValueError', [('<module>', rl('class_built')), ('__new__', rl('raise_meta'))]),
+    'decorated_first_line': bl('deco_first'),
+    'plain_first_line': bl('plain_first'),
+    'local_first_lines': (bl('local_deco_first'), bl('local_plain_first'), 'A'),
+    'class_body_locals': (['a', 'm'], ['a', 'by_locals', 'm'], ['a', 'by_locals', 'by_vars', 'm'],
+                          ['a', 'by_dir', 'by_locals', 'by_vars', 'frame', 'm'], (1, ['a', 'm']),
+                          ['a', 'b', 'by_dir', 'by_frame', 'by_locals', 'by_vars', 'frame', 'm', 'values']),
+    'local_class_body_locals': (['b', 'm'], ['b', 'by_locals', 'm'], ['b', 'by_locals', 'by_vars', 'm'],
+                                ['b', 'by_dir', 'by_locals', 'by_vars', 'm']),
+    'class_body_locals_write': 3,
+    'recursive_class_body_locals': (['c', 'inner'], 2),
 }
 
-KNOWN = {
-    'decorated_first_line': bl('deco_first'),
-}
+KNOWN = {}
 KNOWN_DISAGREEING = sorted(k for k in KNOWN if r.get(k, '<missing>') != KNOWN[k])
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])

@@ -1050,6 +1050,34 @@ BaseException class >> ___firstLineForFrameNamed___: aName [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException class >> ___firstLineForFrameNamed___: aName method: aMethod [
+	"___firstLineForFrameNamed___:, knowing the frame's method.  A CLASS BODY's
+	frame on the IR arm is its helper ``___irClassDef_<n>_<C>___'', and its
+	co_firstlineno is CPython's: the ``class'' line, or the first decorator's
+	when it has one (#2412).  That line is the one the helper's attached slice
+	starts on, recorded in the slice's ``# line <n> file <path>'' trailer
+	(ClassDefAst >> ___irBuildClassHelper___:carrying:pre:on:nested:module:),
+	so it is read from there.
+
+	Only for the frame NAMED for the class: a lambda in the class body runs as
+	a block of the same method and is no class-body frame."
+
+	| sel |
+	aMethod isNil ifFalse: [
+		sel := [aMethod @env0:selector] @env0:on: Error do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+		((self ___classBodyHelperClassNameFor___: sel) @env0:= aName) == true ifTrue: [
+			(self ___irSliceFirstLineIn___: ([aMethod @env0:sourceString]
+					@env0:on: Error do: [:ex |
+						(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+						ex @env0:return: nil]))
+				ifNotNil: [:n | ^ n]]].
+	^ self ___firstLineForFrameNamed___: aName
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException class >> ___firstlinenoAfter___: aString from: anIndex [
 	"The ``firstlineno:'' of the PyCode literal starting at anIndex, or nil."
 
@@ -2505,7 +2533,7 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 				self ___codeForBlockMethod___: (pair @env0:at: 7) name: name]) ifNil: [
 					PyCode @env0:name: name
 						filename: (self ___liveFrameFilenameFor___: meth)
-						firstlineno: (self ___firstLineForFrameNamed___: name)]].
+						firstlineno: (self ___firstLineForFrameNamed___: name method: meth)]].
 		"f_globals for a frame the FILENAME cannot identify.  PyFrame
 		derives globals from co_filename by finding the module whose
 		__file__ matches, and a doit has no file -- so a function built by
@@ -6895,7 +6923,7 @@ BaseException >> ___codeForMethod___: aMethod name: aName ip: anIp aCode: catchC
 		((real @env0:dynamicInstVarAt: #'co_filename') @env0:= filename)
 			ifTrue: [^ real]].
 	^ PyCode @env0:name: aName filename: filename
-		firstlineno: (BaseException ___firstLineForFrameNamed___: aName)
+		firstlineno: (BaseException ___firstLineForFrameNamed___: aName method: aMethod)
 
 ]
 

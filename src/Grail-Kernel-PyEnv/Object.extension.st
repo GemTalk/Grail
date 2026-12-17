@@ -2531,57 +2531,48 @@ Object class >> ___grailInstallAttrMethodShadows___: attrNames [
 		walker := walker @env0:superClass].
 	inherited @env0:isEmpty ifTrue: [^ self].
 	pending @env0:do: [:entry |
-		| s shadowed val |
+		| s shadowed val overProperty |
 		s := entry @env0:at: 1.
 		shadowed := (entry @env0:at: 2) @env0:select: [:pair |
 			inherited @env0:includes: (pair @env0:at: 1)].
-		"A name carrying BOTH the unary and the 1-arg selector is the shape of
-		a getter/setter PAIR, which ___pyAttrLoad___ resolves by PERFORMING the
-		unary one -- installing a forwarder there would make that perform call
-		the forwarder, which loads the attribute again.  Leave such a name
-		alone; it is a data attribute in Grail's encoding, not a method."
-		((shadowed @env0:anySatisfy: [:pair | (pair @env0:at: 2) == 0])
-			and: [shadowed @env0:anySatisfy: [:pair | (pair @env0:at: 2) == 1]])
-				ifTrue: [
-					"...UNLESS the pair is an inherited @property, which wears the
-					same shape and is not a data attribute at all.  CPython's
-					lookup stops at the first class in the MRO holding the name,
-					so the class attribute shadows the property entirely; a
-					getter that ANSWERS the value is what that takes, and the
-					call forwarder below would call the value instead."
-					"...and only when the body gave the name a value: ``p: int''
-					alone declares it and binds nothing, so the property stands."
-					((self ___grailInheritedPropertySetterOwner___: s) == nil
-						or: [(self ___nearestStoredClassAttrFrom___: self through: self
-							name: s @env0:asSymbol) == nil])
-						ifTrue: [shadowed := Array @env0:new]
-						ifFalse: [
-							self
-								___compileMethod: (self ___grailPropertyShadowSourceFor___: s)
-								category: 'Grail-Attr Property Shadows'.
-							"The SETTER too: shadowing hides the whole descriptor, so
-							``obj.kind = v'' is an ordinary instance-dict store in
-							CPython, where the inherited property's setter refuses it
-							as read-only."
-							self
-								___compileMethod: (self ___grailPropertyShadowSetterSourceFor___: s)
-								category: 'Grail-Attr Property Shadows'.
-							shadowed := Array @env0:new]].
+		"An inherited @property: CPython's lookup stops at the first class in
+		the MRO holding the name, so a value here shadows the property entirely,
+		whatever the value is.  Reading, storing and deleting the name ask
+		___grailPairEntry___:setter: and find the value, so all the selectors
+		need is to mean a CALL of it -- of either one, when a def of this body
+		supplies the other.  Only when the body gave the name a value: ``p: int''
+		alone declares it and binds nothing, so the property stands."
+		overProperty := (shadowed @env0:anySatisfy: [:pair |
+				((pair @env0:at: 2) == 0) or: [(pair @env0:at: 2) == 1]])
+			and: [(self ___grailInheritedPropertySetterOwner___: s) ~~ nil].
+		overProperty
+			ifTrue: [
+				(self ___nearestStoredClassAttrFrom___: self through: self
+					name: s @env0:asSymbol) == nil ifTrue: [shadowed := #()]]
+			ifFalse: [
+				"Any other name carrying BOTH the unary and the 1-arg selector is a
+				getter/setter PAIR, a data attribute in Grail's encoding and not a
+				method: ___pyAttrLoad___ PERFORMS the unary one.  Leave it alone."
+				((shadowed @env0:anySatisfy: [:pair | (pair @env0:at: 2) == 0])
+					and: [shadowed @env0:anySatisfy: [:pair | (pair @env0:at: 2) == 1]])
+						ifTrue: [shadowed := #()]].
 		shadowed @env0:isEmpty ifFalse: [
 			"Reading the value can run a __get__; only do it for a name that is
 			really shadowing something."
-			val := [self ___pyAttrLoad___: s @env0:asSymbol]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			val := overProperty ifTrue: [nil] ifFalse: [
+				[self ___pyAttrLoad___: s @env0:asSymbol]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 			"A callable that binds self, or one that is ALREADY bound -- a
 			BoundMethod on a non-module receiver or a MethodBinding, which
 			___grailAttrMethodShadow___ hands back unbound and the forwarder
 			calls with just the arguments (``__next__ = gen.__next__'') -- or a
 			callable INSTANCE, which CPython calls with the arguments alone
 			(``__getitem__ = Lookup()''; issue #1218)."
-			((self ___isDescriptorCallable___: val)
+			(overProperty
+				or: [(self ___isDescriptorCallable___: val)
 				or: [(val isKindOf: BoundMethod) or: [(val isKindOf: MethodBinding)
 				or: [(val isKindOf: PythonInstance)
-					and: [((Python @env0:at: #builtins) @env0:___instance___ callable: val) == true]]]]) ifTrue: [
+					and: [((Python @env0:at: #builtins) @env0:___instance___ callable: val) == true]]]]]) ifTrue: [
 				shadowed @env0:do: [:pair |
 					self
 						___compileMethod: (self ___grailShadowSourceFor___: s
@@ -4534,22 +4525,11 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 
 { #category : 'Grail-Initialization' }
 Object class >> ___grailPropertyShadowSetterSourceFor___: aName [
-	"Source of the setter that goes with ___grailPropertyShadowSourceFor___::
+	"Source of a setter ``kind: v'' that stores v in the instance, past an
+	inherited property: half of the pair ___grailPropertyShadowSourceFor___:
+	says more about.
 
-	    kind: ___1
-	        (object ___grailClassAttrSetterDiverts___)
-	            ifTrue: [^ (self ___pyAttrLoad___: #'kind') value: { ___1 } value: nil].
-	        self dynamicInstVarAt: #'kind' put: ___1.
-	        ^ ___1
-
-	The store goes to the INSTANCE, which is what CPython does once the class
-	attribute has shadowed the property: with no data descriptor left in the
-	MRO there is nothing to outrank the instance dict.
-
-	The divert guard is the one ClassDefAst puts on every generated property
-	setter, for the same reason -- under GRAIL_DIRECT_CALLS this selector is
-	also what a Python CALL ``obj.kind(x)'' compiles to, and a call must not
-	silently store."
+	Nothing sends this now, for the reason given there."
 
 	| lf |
 
@@ -4564,36 +4544,16 @@ Object class >> ___grailPropertyShadowSetterSourceFor___: aName [
 
 { #category : 'Grail-Initialization' }
 Object class >> ___grailPropertyShadowSourceFor___: aName [
-	"Source of the getter that makes a class attribute shadow an inherited
-	@property:
+	"Source of a getter ``kind'' that ANSWERS the class attribute standing over
+	an inherited @property.
 
-	    kind
-	        ^ self ___instanceClassAttrGet___: (self ___dynamicClassAttr___: #'kind')
-
-	It RETURNS the value where the method-shadow forwarder CALLS it
-	(___grailShadowSourceFor___:nargs:).  That is the whole difference between
-	shadowing a method, where the unary selector means ``call me'', and
-	shadowing a property, where it means ``read me''.
-
-	It must not read through ___pyAttrLoad___: that load resolves an instance
-	read by performing this very selector, so going back through it would
-	recurse.  ___instanceClassAttrGet___: is the step the ordinary
-	class-attribute branch of the load applies, so a function stored as the
-	attribute still reads as a bound method.
-
-	IT READS THROUGH ___dynamicClassAttr___, NOT THE RAW HOLDER.  This used
-	to emit ___classAttrOwnOrInherited___ -- the raw committed reader, which
-	is right for the class-attribute GETTER PAIR (DunderNewTestCase pins that
-	the pair answers the committed value while ___pyAttrLoad___ answers the
-	overlay) and wrong HERE, because this method's whole purpose is to answer
-	what the INSTANCE sees, and CPython is last-setattr-wins.  A runtime store
-	on a canonical class lands in the session overlay, so with the raw read a
-	``setattr(Rebound, 'kind', 'rebound')'' was seen through ``Rebound.kind''
-	and not through ``Rebound().kind'', which still answered the body's
-	'first' (class_attr_shadows_inherited, and the last residue of #1240).
-	___dynamicClassAttr___ is overlay-first, then this same holder walk,
-	takes an instance receiver, and never enters ___pyAttrLoad___ -- so it
-	meets the recursion constraint above unchanged."
+	Nothing sends this now.  Such a class used to get this pair, so that
+	___pyAttrLoad___: could go on performing the property's selectors; then
+	``self.kind()'', the same send, answered the attribute instead of calling
+	it.  The load asks ___grailPairEntry___:setter: what the name stands for,
+	and the selectors only ever mean a call
+	(___grailInstallAttrMethodShadows___:).  It stays because an env-1 method
+	cannot be removed yet (rowan/needs-newer-rowan.txt, env1_removal)."
 
 	| lf |
 
@@ -10857,16 +10817,15 @@ Object >> ___grailAttrMethodShadow___: aSym [
 			ifFalse: [nil]].
 	((v isKindOf: BoundMethod) and: [(v @env0:receiver) == self]) ifTrue: [^ nil].
 	(v isKindOf: MethodBinding) ifTrue: [^ v].
+	"``obj.m = f'' is called as ``f(...)'': only what a CLASS holds is bound."
+	([self ___grailOwnAttribute___: aSym] @env0:on: Error do: [:___e | ___e @env0:return: nil])
+		== v ifTrue: [^ v].
 	"Bind by what the CLASS holds, not by what the read answered.  The read
 	has already applied the descriptor protocol -- a staticmethod comes back
 	as its bare function -- so binding its answer again passed the instance
-	to a staticmethod (``__getitem__ = staticmethod(f)'' ran f(self, key)).
-	Asked only when the instance's own store does not hold the name, which
-	is the read's other source."
-	([self @env0:dynamicInstVarAt: aSym] @env0:on: Error do: [:___e | ___e @env0:return: nil])
-			== nil ifTrue: [
-		(self ___typeDunder___: aSym) @env0:ifNotNil: [:raw |
-			^ self ___typeAttrBound___: raw]].
+	to a staticmethod (``__getitem__ = staticmethod(f)'' ran f(self, key))."
+	(self ___typeDunder___: aSym) @env0:ifNotNil: [:raw |
+		^ self ___typeAttrBound___: raw].
 	(self ___isDescriptorCallable___: v)
 		ifTrue: [^ MethodBinding instance: self callable: v].
 	^ v
@@ -13353,6 +13312,20 @@ Object >> ___grailObjectEq___: other [
 ]
 
 { #category : 'Grail-Attribute Access' }
+Object >> ___grailOwnAttribute___: aSym [
+	"What ``self.__dict__'' or one of my slots holds under aSym, or nil: the part
+	of an attribute read that asks no class."
+
+	| slotIdx value |
+	slotIdx := self ___pySlotIndexFor___: aSym.
+	slotIdx @env0:~= 0 ifTrue: [
+		value := self ___pySlotAt___: slotIdx.
+		value == nil ifFalse: [^ value]].
+	^ self @env0:dynamicInstVarAt: aSym
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 Object >> ___grailOwnDeclaredSlotNames___ [
 	"This class's OWN declared __slots__ names, as an Array of Symbols."
 
@@ -13440,9 +13413,7 @@ Object >> ___grailPairEntry___: aSym setter: setterSym [
 	  #def         a method: ``def p(self)'' over an inherited property, or two
 	               defs of a name that differ in their argument count
 	  #slot        a __slots__ name declared over an inherited property
-	  #accessor    a pair no @property wrote: a built-in's, or the shadow a class
-	               body's ``p = 5'' compiles over an inherited property
-	               (___grailInstallAttrMethodShadows___:)
+	  #accessor    a pair no @property wrote: a built-in's
 
 	Reads, stores and deletes all ask here, so they cannot disagree.
 
@@ -14062,24 +14033,26 @@ Object >> ___grailReducesAsAPythonInstance___ [
 
 { #category : 'Grail-Python Protocol' }
 Object >> ___grailRemoveProtocolForwarders___: aName [
-	"Remove the receiver CLASS's own protocol forwarders for aName -- the methods
+	"Remove the receiver CLASS's own forwarders for aName -- the methods
 	___grailInstallProtocolForwarder___:value: compiled so a send could reach a
-	function stored under a protocol dunder.  Called when that holder entry is
-	deleted.
+	function stored under a protocol dunder, and those
+	___grailInstallAttrMethodShadows___: compiled for a value over an inherited
+	name.  Called when that holder entry is deleted.
 
 	A forwarder fetches its function when CALLED, so outliving the entry it
 	served left it raising AttributeError on a name the class no longer binds:
 	``class C: __eq__ = lambda s, o: True; del __eq__'' made ``C() == C()''
-	raise, where CPython falls back to object's identity comparison.  Own
-	methods only, and only that category."
+	raise, where CPython falls back to object's identity comparison; and
+	``del C.p'' left an inherited property p unreachable behind them.  Own
+	methods only, and only those categories."
 
 	| fam |
 	(self @env0:isKindOf: Behavior) ifFalse: [^ self].
 	fam := importlib @env0:___pythonNameFamilyOf___: aName @env0:asString @env0:asSymbol.
 	fam @env0:do: [:sel |
 		((self @env0:includesSelector: sel environmentId: 1)
-			and: [(self @env0:categoryOfSelector: sel environmentId: 1)
-				@env0:= #'Grail-Protocol Forwarders'])
+			and: [#(#'Grail-Protocol Forwarders' #'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows')
+				@env0:includes: (self @env0:categoryOfSelector: sel environmentId: 1)])
 			ifTrue: [
 				[self @env1:___removeSelector: sel environmentId: 1]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
@@ -14112,6 +14085,12 @@ Object >> ___grailReplacedPairEntry___: aSym setter: setterSym owner: owner sett
 	category := owner @env0:categoryOfSelector: aSym environmentId: 1.
 	category == #'Grail-MI-Inherited' ifTrue: [
 		^ self ___grailMergedPairEntry___: aSym setter: setterSym owner: owner setterOwner: setterOwner].
+	"A forwarder that stands for a value of the class body's
+	(___grailInstallAttrMethodShadows___:): the value is the attribute.
+	Performing the forwarder would CALL it, and the call reads the attribute."
+	(category == #'Grail-Attr Method Shadows' or: [category == #'Grail-Attr Property Shadows']) ifTrue: [
+		stored := self ___nearestStoredClassAttrFrom___: self @env0:class through: owner name: aSym.
+		^ stored == nil ifTrue: [#def] ifFalse: [{ stored }]].
 	"A session method has no category, and on a Python class it is the self-send
 	dispatcher standing in for a def (___grailInstallOneDispatcher___:definedIn:name:on:)."
 	(category == #'Grail-Class Methods'

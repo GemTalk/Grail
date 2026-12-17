@@ -11,6 +11,7 @@ the body.  The text arm (GRAIL_IR_CODEGEN=0) keeps the class body in the
 module frame and evaluates the header as before (decision D3), so the
 importing fixture is checked on the IR arm.
 """
+import builtins
 import sys
 import traceback
 
@@ -115,3 +116,97 @@ class Outer:
 
 
 R['nested_frame'] = Outer.Inner.frame
+
+
+class Plain:  # @plain_first
+    code = sys._getframe(0).f_code
+
+
+R['plain_first_line'] = Plain.code.co_firstlineno
+
+
+def first_lines():
+    def d(c):
+        return c
+
+    @d  # @local_deco_first
+    class A:
+        code = sys._getframe(0).f_code
+
+    class B:  # @local_plain_first
+        code = sys._getframe(0).f_code
+    return (A.code.co_firstlineno, B.code.co_firstlineno, A.code.co_name)
+
+
+R['local_first_lines'] = first_lines()
+
+
+def public(names):
+    return sorted(k for k in names if not k.startswith('_'))
+
+
+class Namespace:
+    a = 1
+
+    def m(self):
+        pass
+    by_locals = public(builtins.locals())
+    by_vars = public(builtins.vars())
+    by_dir = [k for k in builtins.dir() if not k.startswith('_')]
+    frame = sys._getframe(0)
+    by_frame = public(frame.f_locals)
+    values = (builtins.locals().get('a'), frame.f_locals.get('by_locals'))
+    b = 2
+    later = public(frame.f_locals)
+
+
+R['class_body_locals'] = (Namespace.by_locals, Namespace.by_vars, Namespace.by_dir,
+                          Namespace.by_frame, Namespace.values, Namespace.later)
+
+
+def raises_in_body():
+    class K:
+        z = 0
+        raise ValueError
+
+
+try:
+    raises_in_body()
+except ValueError:
+    pass
+
+
+def recursive_namespace(n):
+    class K:
+        c = n
+        inner = recursive_namespace(n - 1) if n else None
+        seen = (public(builtins.locals()), c)
+    return K.seen
+
+
+R['recursive_class_body_locals'] = recursive_namespace(2)
+
+
+def local_namespace():
+    x = 5
+
+    class K:
+        b = 2
+
+        def m(self):
+            return x
+        by_locals = public(builtins.locals())
+        by_vars = public(builtins.vars())
+        by_dir = [k for k in builtins.dir() if not k.startswith('_')]
+        by_frame = public(sys._getframe(0).f_locals)
+    return (K.by_locals, K.by_vars, K.by_dir, K.by_frame)
+
+
+R['local_class_body_locals'] = local_namespace()
+
+
+class Written:
+    builtins.locals()['w'] = 3
+
+
+R['class_body_locals_write'] = getattr(Written, 'w', None)
