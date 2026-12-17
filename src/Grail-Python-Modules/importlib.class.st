@@ -10108,6 +10108,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 					eWalker := eWalker superClass]]]].
 	"A class-side def copied here over an ordinary one of the primary chain."
 	aClass @env1:___grailForwardMergedClassSide___: classSideNames.
+	"A def copied here hides the primary chain's of its name, as aClass's own do."
+	aClass @env1:___grailCoverInheritedSpellings___.
 	"A property one of those bases holds takes the stores this class's methods
 	make, which have had a slot until now."
 	aClass ___grailForwardMergedDataDescriptors___.
