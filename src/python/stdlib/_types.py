@@ -136,6 +136,11 @@ class member_descriptor:
     CPython's does, which is what ``inspect.getattr_static``, typing's runtime
     protocols and ``getattr(cls, name)`` over ``cls.__slots__`` read.
 
+    Called, it goes to the slot itself rather than by ``instance.name``.  The
+    class may have something else under the name by then -- a property whose
+    getter calls this, or this very descriptor, put back by ``mock.patch`` --
+    which ``instance.name`` would find, and ask again.
+
     Also a built-in type's struct member, ``complex.real``: read-only, which
     the instance's own store already says (``readonly attribute'')."""
 
@@ -159,15 +164,26 @@ class member_descriptor:
         if instance is None:
             return self
         self._check(instance)
+        import grail
+        if grail._declares_slot(instance, self.__name__):
+            return grail._slot_read(instance, self.__name__)
         return _attribute_of(self, instance, getattr, object.__getattribute__)
 
     def __set__(self, instance, value):
         self._check(instance)
-        _attribute_of(self, instance, setattr, object.__setattr__, value)
+        import grail
+        if grail._declares_slot(instance, self.__name__):
+            grail._slot_store(instance, self.__name__, value)
+        else:
+            _attribute_of(self, instance, setattr, object.__setattr__, value)
 
     def __delete__(self, instance):
         self._check(instance)
-        _attribute_of(self, instance, delattr, object.__delattr__)
+        import grail
+        if grail._declares_slot(instance, self.__name__):
+            grail._slot_delete(instance, self.__name__)
+        else:
+            _attribute_of(self, instance, delattr, object.__delattr__)
 
     def __repr__(self):
         return f"<member {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
