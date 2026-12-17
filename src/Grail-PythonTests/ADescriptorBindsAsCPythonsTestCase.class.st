@@ -19,6 +19,6 @@ ADescriptorBindsAsCPythonsTestCase >> testAMethodsGetBindsAndRefusesAsCPythons [
 		name: 'a_descriptor_binds_as_cpythons'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '5 checks, 0 disagreeing [], keys match: True'
+		equals: '9 checks, 0 disagreeing [], keys match: True'
 
 ]

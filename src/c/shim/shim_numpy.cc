@@ -1196,14 +1196,16 @@ extern "C" int PyObject_HasAttrWithError(PyObject *obj, PyObject *name) {
 
 /* --- Types and instance dicts ------------------------------------------ */
 
-/* The attribute type would answer for name through its MRO, borrowed, or
-   NULL with no error.  The shim's types keep no populated tp_dict, so this
-   is the type's own attribute read. */
+/* The entry for name in the dicts of type's MRO, borrowed, or NULL with no
+   error.  The shim's types keep no populated tp_dict, so this is the type's
+   own attribute read -- which, for a Grail class, has run the descriptor it
+   found; _grail_type_entry (cpython.cc) answers the descriptor. */
+extern "C" PyObject *_grail_type_entry(PyTypeObject *type, PyObject *name, PyObject *value);
 extern "C" PyObject *_PyType_Lookup(PyTypeObject *type, PyObject *name) {
     PyObject *v = PyObject_GetAttr((PyObject *)type, name);
     if (v == NULL) { PyErr_Clear(); return NULL; }
     Py_DECREF(v);
-    return v;
+    return _grail_type_entry(type, name, v);
 }
 /* &obj->__dict__ for a C object with an instance dict at tp_dictoffset;
    NULL for anything else, which sends Cython down its general path. */

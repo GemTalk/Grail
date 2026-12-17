@@ -10,8 +10,15 @@ owner, any descriptor refuses: "__get__(None, None) is invalid"
 Grail bound whatever it was handed, so ``set.add.__get__(0)'' answered a
 bound method of 0 (test_descr test_methods_in_c).
 
+The type has the method too: ``types.FunctionType.__get__(f, obj)'' binds any
+kind of function and refuses anything else.  Grail's FunctionType had no
+__get__, so ``hasattr(type(f), '__get__')'' was False.
+
 Every check here holds under CPython 3.14, which is what makes it evidence.
 """
+
+import types
+
 
 r = {}
 
@@ -61,6 +68,28 @@ set.add.__get__(sub)(2)
 r['its_own_type_and_a_subtype_bind'] = (own, sub)
 r['a_def_binds_anything'] = plain.__get__(42)()
 
+
+def nested():
+    def inner(self):
+        return self
+    return inner
+
+
+class WithAMethod:
+    def method(self):
+        return self
+
+
+bind = types.FunctionType.__get__
+r['the_function_types_own_get'] = [
+    bind(f, 42)() for f in (plain, nested(), lambda self: self, WithAMethod.method)]
+r['it_answers_the_function_for_no_instance'] = bind(plain, None, C) is plain
+r['it_refuses_what_is_no_function'] = [
+    refusal(lambda: bind(5, 1)), refusal(lambda: bind(len, 1)), refusal(lambda: bind(C, 1)),
+    refusal(lambda: bind(plain, None))]
+r['a_functions_type_is_a_descriptor_type'] = [
+    hasattr(type(f), '__get__') for f in (plain, nested(), len)]
+
 NOT_APPLY = "descriptor '%s' for '%s' objects doesn't apply to a '%s' object"
 EXPECTED = {
     'an_object_of_another_type': [
@@ -74,6 +103,15 @@ EXPECTED = {
     'no_instance_answers_the_descriptor': (True, True),
     'its_own_type_and_a_subtype_bind': ({1}, SubSet({2})),
     'a_def_binds_anything': 42,
+    'the_function_types_own_get': [42] * 4,
+    'it_answers_the_function_for_no_instance': True,
+    'it_refuses_what_is_no_function': [
+        "descriptor '__get__' requires a 'function' object but received a 'int'",
+        "descriptor '__get__' requires a 'function' object but received a 'builtin_function_or_method'",
+        "descriptor '__get__' requires a 'function' object but received a 'type'",
+        '__get__(None, None) is invalid',
+    ],
+    'a_functions_type_is_a_descriptor_type': [True, True, False],
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])

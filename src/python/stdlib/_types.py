@@ -136,6 +136,11 @@ class member_descriptor:
     CPython's does, which is what ``inspect.getattr_static``, typing's runtime
     protocols and ``getattr(cls, name)`` over ``cls.__slots__`` read.
 
+    Called, it goes to the slot itself rather than by ``instance.name``.  The
+    class may have something else under the name by then -- a property whose
+    getter calls this, or this very descriptor, put back by ``mock.patch`` --
+    which ``instance.name`` would find, and ask again.
+
     Also a built-in type's struct member, ``complex.real``: read-only, which
     the instance's own store already says (``readonly attribute'')."""
 
@@ -159,15 +164,26 @@ class member_descriptor:
         if instance is None:
             return self
         self._check(instance)
+        import grail
+        if grail._declares_slot(instance, self.__name__):
+            return grail._slot_read(instance, self.__name__)
         return _attribute_of(self, instance, getattr, object.__getattribute__)
 
     def __set__(self, instance, value):
         self._check(instance)
-        _attribute_of(self, instance, setattr, object.__setattr__, value)
+        import grail
+        if grail._declares_slot(instance, self.__name__):
+            grail._slot_store(instance, self.__name__, value)
+        else:
+            _attribute_of(self, instance, setattr, object.__setattr__, value)
 
     def __delete__(self, instance):
         self._check(instance)
-        _attribute_of(self, instance, delattr, object.__delattr__)
+        import grail
+        if grail._declares_slot(instance, self.__name__):
+            grail._slot_delete(instance, self.__name__)
+        else:
+            _attribute_of(self, instance, delattr, object.__delattr__)
 
     def __repr__(self):
         return f"<member {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
@@ -601,6 +617,17 @@ class FunctionType(metaclass=_FunctionTypeMeta):
     # every real function is one of the Grail callables the metaclass admits.
     def __call__(self, /, *args, **kwargs):
         raise TypeError("'function' object is not callable")
+
+    # A function is a descriptor: read off a class through an instance, it
+    # binds.  The work is the function's own __get__ (each kind of Grail
+    # callable has one); this is what reads it off the TYPE needs, as
+    # ``types.FunctionType.__get__(f, obj)'' does -- and what tells the C shim
+    # that C binds a function (CPythonShim >> ___callableTypeAddrFor:).
+    def __get__(self, instance, owner=None, /):
+        if not isinstance(self, FunctionType):
+            raise TypeError("descriptor '__get__' requires a 'function' object "
+                            "but received a '%s'" % type(self).__name__)
+        return getattr(self, '__get__')(instance, owner)
 
 
 # CPython's names for the type: ``type(f)`` answers this class for every Grail
