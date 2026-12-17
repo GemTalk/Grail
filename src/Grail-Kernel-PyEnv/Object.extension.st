@@ -18345,7 +18345,9 @@ Object >> ___pyAttrLoad___: aSym [
 						and: [(mv @env0:class @env0:whichClassIncludesSelector: aSym
 							environmentId: 1) @env0:notNil])
 							ifTrue: [^ mv ___pyAttrLoad___: aSym]].
-				^ self ___descriptorGet___: (self @env0:class @env0:perform: aSym env: 1)].
+				"A function binds self here as on any other class: ``class D(dict):
+				m = f'' called f with no argument."
+				^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)].
 		"@classmethod (and @staticmethod) reached through an INSTANCE of a
 		built-in-subclass — ``d.fromkeys(...)'' where d is a dict-subclass
 		instance.  Python makes a classmethod reachable from an instance,
@@ -18367,15 +18369,21 @@ Object >> ___pyAttrLoad___: aSym [
 		___grailReadsClassSide___:family:'s.  It is asked last: a plain str or
 		list read, which has nothing class-side under the name, stops before it.
 
-		A Python class answers through its own load, which sees what a decorator
-		or a later ``C.m = f'' put in the class's holder."
+		What a decorator or a later ``C.m = f'' stored over the def comes first,
+		bound to the instance as any stored function is.  Otherwise a Python
+		class answers through its own load."
 		((self ___classBodyAttrOutrankedByMethod___: aSym) not
 			and: [(attrOwner ~~ nil
 				or: [self ___metaChainOwnsAnyOf___: family from: self @env0:class @env0:class])
 			and: [self ___grailReadsClassSide___: aSym family: family]])
-			ifTrue: [^ (self @env0:class ___respondsTo___: #___dynInstVars___)
-				ifTrue: [self @env0:class ___pyAttrLoad___: aSym]
-				ifFalse: [BoundMethod receiver: self @env0:class selector: aSym]].
+			ifTrue: [
+				(self @env0:class ___respondsTo___: #___dynInstVars___)
+					ifFalse: [^ BoundMethod receiver: self @env0:class selector: aSym].
+				(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
+					@env0:ifNotNil: [:___ovv | ^ self ___instanceClassAttrGet___: ___ovv].
+				(self ___classChainAttrLookup___: aSym)
+					@env0:ifNotNil: [:___cv | ^ ___cv].
+				^ self @env0:class ___pyAttrLoad___: aSym].
 	].
 	"Other classes (built-in collections, strings, ...): if any class
 	in the receiver's class chain implements a same-named callable
