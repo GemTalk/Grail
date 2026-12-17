@@ -1367,6 +1367,40 @@ Still open:
   ids differ from CPython's.
 * hypothesis still needs a real `tokenize`.
 
+## Stage 13 (2026-12-16): `numpy.random` imports again
+
+Since 2026-12-15 (#2491) `import numpy.random` failed with "expected a sequence
+of integers or a single integer, got <class 'numpy.uint32'>". numpy wraps
+`SeedSequence.generate_state` in a nested def (`@np.errstate`), and C called
+that def with no self, so every argument was one place out.
+
+C binds a function it finds in a type's dict through the function's own C type
+(`Py_TYPE(func)->tp_descr_get`). The shim chose that type from the Smalltalk
+class, and only when Python's `type()` of the value is that class. When `type()`
+of a nested def became `types.FunctionType`, nested defs and lambdas joined the
+module-level defs that had never bound.
+
+* A function's C type is now the mirror of `type(value)`, asked of each value.
+* A class is a descriptor in C whichever selector its `__get__` compiled to:
+  `__get__:_:` for `def __get__(self, obj, owner)`, or `___get__:kw:` for the
+  usual `owner=None`. Only the first counted.
+* `_PyType_Lookup` answers the entry a class holds, not what reading it off the
+  class gives. Cython binds the answer itself, so a `@staticmethod`'s function
+  would otherwise be bound.
+
+`numpy.random` again matches CPython for `default_rng`, the legacy functions,
+every distribution probed, shuffles and `SeedSequence`.
+
+Still open in `numpy.random`:
+* Keyword arguments to a Cython type crash the process
+  (`SeedSequence(5, spawn_key=(1,))`, and so `spawn()`). Cython reads the keyword
+  dict's `ma_used` inline, where a Grail dict wrapper holds its OOP.
+* An error raised from Cython can crash the process: `integers(5, 1)`, `choice`
+  with probabilities that do not sum to 1, `generate_state(2, np.float64)`.
+* An integer too wide for a signed 64-bit C integer raises OverflowError: `PCG64().state`,
+  pickling a `PCG64`, all of `Philox`, `choice(10, 4, replace=False)`.
+* `repr(SeedSequence(5))` is the foreign object's proxy text.
+
 ## Repro
 
 ```

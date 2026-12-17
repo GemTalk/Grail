@@ -113,6 +113,7 @@ static OopType real_obj_to_oop(PyObject *obj);
 static void register_shim_type(PyTypeObject *t);   /* shim type registry */
 static int is_shim_type(PyTypeObject *t);          /* type the shim created */
 static int is_foreign(PyObject *obj);              /* not a Grail wrapper */
+static int is_grail_class_type(PyObject *callable); /* a static builtin type */
 static int dealloc_mode(void);                     /* GRAIL_SHIM_DEALLOC; 0 when off */
 static int is_freed(PyObject *op);                 /* quarantined (GRAIL_SHIM_DEALLOC) */
 static const char *freed_type_name_ext(const void *p);   /* "?" when never quarantined */
@@ -5429,6 +5430,23 @@ extern "C" PyObject *PyObject_GetAttrString(PyObject *obj, const char *name) {
     OopType addrOop = GciPerform(server, "PyObject_GetAttrString:name:", args, 2);
     if (check_gci_error()) return NULL;
     return new_ref_from(addrOop);
+}
+
+/* For _PyType_Lookup: the descriptor a Grail class holds for name, or value,
+   what reading name off the class answered, when that is the entry itself
+   (CPythonShim>>___typeEntryOf:name:value:).  A wheel's own type is read in C,
+   entries and all, by foreign_generic_getattr. */
+extern "C" PyObject *_grail_type_entry(PyTypeObject *type, PyObject *name, PyObject *value) {
+    if (is_foreign(value) || (is_foreign((PyObject *)type) && !is_type_mirror((PyObject *)type)
+                              && !is_grail_class_type((PyObject *)type)))
+        return value;
+    const char *s = PyUnicode_AsUTF8(name);
+    if (s == NULL) { PyErr_Clear(); return value; }
+    OopType args[3] = { pyobj_oop((PyObject *)type), GciNewString(s), pyobj_oop(value) };
+    OopType r = GciPerform(server, "___typeEntryOf:name:value:", args, 3);
+    if (check_gci_error()) { PyErr_Clear(); return value; }
+    PyObject *entry = addr_to_pyobj(r);
+    return entry != NULL ? entry : value;
 }
 
 extern "C" int PyObject_HasAttrString(PyObject *obj, const char *name) {
