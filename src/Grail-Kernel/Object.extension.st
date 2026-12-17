@@ -768,7 +768,7 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 			"With the original's scope: a method from exec'd source reads the
 			exec's globals through it (Behavior >> ___grailRememberCompileScope___:)."
 			target @env1:___compileSessionMethod: src category: 'Grail-Dynamic Rebinding Originals'
-				scope: definingClass @env1:___grailCompileScope___]].
+				scope: (importlib @env0:___copyScopeFor___: sh in: definingClass)]].
 	keywords := aSelector @env0:asString @env0:subStrings: $:.
 	nargs := aSelector @env0:asString @env0:occurrencesOf: $:.
 	argNames := Array @env0:new: nargs.
@@ -1996,6 +1996,7 @@ Object >> ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kw
 Object >> ___grailClassDefault___: aSymbol [
 	"This object's stored class-body default for one parameter, or nil when there
 	is none -- the signal for the caller to fall back to the inline expression.
+	The form a method compiled before ___grailClassDefault___:of: sends.
 	Sent to ``self'' from inside the method, which is a Smalltalk pseudo-variable
 	and so cannot be shadowed by a Python local; see ___grailClassDefaultPut___:.
 
@@ -2010,6 +2011,22 @@ Object >> ___grailClassDefault___: aSymbol [
 		owner isNil
 			ifTrue: [nil]
 			ifFalse: [module @env0:___classDefaultOwnedBy: owner at: aSymbol]]
+
+]
+
+{ #category : 'Grail-Method Defaults' }
+Object >> ___grailClassDefault___: aSymbol of: aClass [
+	"The default aSymbol of a parameter of a method written in aClass's body, or
+	nil when there is none -- the signal for the caller to evaluate the
+	expression.  aClass's own and no other class's: a default belongs to the
+	function, as a closure does (Object >> ___classCell___:of:).
+
+	___grailClassDefault___: looks from the RECEIVER's class up, and the key
+	names the defining class, which is not enough to tell two classes of one
+	name apart: a class statement that ran twice, or a subclass named as its
+	base is, gave the base's method the subclass's default."
+
+	^ module ___classDefaultOf: aClass at: aSymbol
 
 ]
 
@@ -2037,6 +2054,20 @@ Object >> ___grailClassDefault___: aSymbol orClassBodyName: aName [
 	cls := (self isKindOf: Behavior) ifTrue: [self] ifFalse: [self class].
 	^ [cls @env1:___pyAttrLoad___: aName]
 		on: AbstractException do: [:e | e return: nil]
+
+]
+
+{ #category : 'Grail-Method Defaults' }
+Object >> ___grailClassDefault___: aSymbol orClassBodyName: aName of: aClass [
+	"___grailClassDefault___:of:, and when no default was stored, the attribute
+	aName of aClass, whose body the default was written in -- as
+	___grailClassDefault___:orClassBodyName: explains."
+
+	^ (module ___classDefaultOf: aClass at: aSymbol) ifNil: [
+		[aClass @env1:___pyAttrLoad___: aName]
+			on: AbstractException do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: nil]]
 
 ]
 

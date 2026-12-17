@@ -114,6 +114,17 @@ module class >> ___classDefaultFor: anOwner at: aSymbol compute: aBlock [
 ]
 
 { #category : 'Grail-Module Defaults' }
+module class >> ___classDefaultOf: aClass at: aSymbol [
+	"aClass's own stored default for aSymbol, or nil (Object >>
+	___grailClassDefault___:of:)."
+
+	| inner |
+	inner := module ___moduleDefaultsTable___ at: aClass otherwise: nil.
+	^ inner isNil ifTrue: [nil] ifFalse: [inner at: aSymbol otherwise: nil]
+
+]
+
+{ #category : 'Grail-Module Defaults' }
 module class >> ___classDefaultOwnedBy: aReceiver at: aSymbol [
 	"The stored class-body default for aSymbol, found by walking outward from the
 	object the method is running on.  Answers nil when there is none, which is the
@@ -122,7 +133,8 @@ module class >> ___classDefaultOwnedBy: aReceiver at: aSymbol [
 
 	Starts at aReceiver's class for an instance and at aReceiver itself when the
 	receiver IS a class (a classmethod's), then follows superclasses.  aSymbol
-	carries the defining class's name, so at most one class in the chain answers."
+	carries the defining class's name, so one class in the chain answers unless
+	two have that name; a method's own code asks ___classDefaultOf:at: instead."
 
 	| tbl start cls |
 	aReceiver isNil ifTrue: [^ nil].

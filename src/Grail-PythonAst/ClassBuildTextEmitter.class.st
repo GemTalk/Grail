@@ -217,6 +217,15 @@ ClassBuildTextEmitter >> curPos: aLine [
 
 ]
 
+{ #category : 'Grail-class cells' }
+ClassBuildTextEmitter >> definingClass [
+	"The name the method's compile binds to its class (Behavior >>
+	___grailRuntimeCompileDictionaries___:)."
+
+	stream nextPutAll: PyMethodIRBuilder definingClassName
+
+]
+
 { #category : 'Grail-structure' }
 ClassBuildTextEmitter >> depth [
 

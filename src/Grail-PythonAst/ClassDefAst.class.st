@@ -1850,8 +1850,7 @@ ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapt
 				((self ___headerLocalBeyondClass___: cap asSymbol)
 					and: [savedCapturedNames notNil])
 					ifTrue: [
-						e send: #'___classCell___:' env: 1 to: [e var: 'self']
-							with: {[e symbol: '___cell_' , cap asString , '___']}.
+						e classCell: cap.
 						savedCapturedNames add: cap asSymbol]
 					ifFalse: [self ___emitCellReaderFor___: cap asSymbol on: e]]]]}]]].
 	"SETTER CELLS: for every enclosing-function local a method body ASSIGNS
@@ -1874,8 +1873,7 @@ ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapt
 					ifTrue: [
 						e send: #'value:' env: nil
 							to: [e paren: [
-								e send: #'___classCellSetter___:' env: 1 to: [e var: 'self']
-									with: {[e symbol: '___cellSetter_' , cap asString , '___']}]]
+								e classCellSetter: cap]]
 							with: {[e var: '___cellSetVal___']}.
 						savedCapturedWriteNames add: cap asSymbol]
 					ifFalse: [self ___emitCellSetterFor___: cap asSymbol on: e]]]}]]].
@@ -1988,12 +1986,7 @@ ClassDefAst >> ___emitIRCallerClassCellsOn___: aBuilder class: clsLeaf carried: 
 					and: [CallAst classCapturedNames notNil])
 					ifTrue: [
 						CallAst classCapturedNames add: cap asSymbol.
-						aBuilder inBlockDo: [
-							aBuilder add: (aBuilder
-								send: #'___classCell___:'
-								to: aBuilder selfNode
-								with: { aBuilder obj: ('___cell_' , cap asString , '___') asSymbol }
-								env: 1)]]
+						aBuilder inBlockDo: [aBuilder add: (aBuilder classCell: cap)]]
 					ifFalse: [
 						(self ___enclosingScopeIdentifierFor___: cap asSymbol) = 'self'
 							ifTrue: [aBuilder inBlockDo: [aBuilder add: aBuilder selfNode]]
@@ -2015,11 +2008,7 @@ ClassDefAst >> ___emitIRCallerClassCellsOn___: aBuilder class: clsLeaf carried: 
 				aBuilder blockWithArg: #'___cellSetVal___' do: [:vLeaf |
 					aBuilder add: (aBuilder
 						send: #'value:'
-						to: (aBuilder
-							send: #'___classCellSetter___:'
-							to: aBuilder selfNode
-							with: { aBuilder obj: ('___cellSetter_' , cap asString , '___') asSymbol }
-							env: 1)
+						to: (aBuilder classCellSetter: cap)
 						with: { aBuilder var: vLeaf }
 						env: 0)]]
 			ifFalse: [
@@ -4772,8 +4761,8 @@ ClassDefAst >> ___irUncarriedCaptureNames___: localNames [
 	leaves behind.  Non-empty is the ``classDef:capturesLocal'' refusal.
 
 	Since cut 78 that is only a capture reached PAST AN INTERVENING CLASS: the
-	text forwards those through the enclosing class's own cell (``self
-	___classCell___: #'___cell_x___''') and REGISTERS the name on that class's
+	text forwards those through the enclosing class's own cell
+	(ClassBuildEmitter >> classCell:) and REGISTERS the name on that class's
 	captured set as a side effect, mutating an emit that has already run.  The
 	other kind, a name the enclosing def itself binds, is carried."
 
@@ -7926,14 +7915,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	closure-cell path."
 	savedIsModuleScope := CallAst classDefIsModuleScope.
 	CallAst classDefIsModuleScope: self isModuleScopeClassDef.
-	"A module-scope class whose defs are built through IR stores a
-	``__class__'' cell on itself (below, after ___grailBeginClassBuild___), and
-	its IR methods read their class from it (#2388).  Decided here, with the
-	module-scope flag set, because that is what the seam test reads; a nested
-	class resets it, so its own methods are not taken for this class's."
+	"A module-scope class stores a ``__class__'' cell on itself (below, after
+	___grailBeginClassBuild___), and its methods read their class from it
+	(#2388).  A nested class resets it, so its own methods are not taken for
+	this class's."
 	savedModuleCellKey := CallAst moduleClassCellKey.
 	moduleCellKey := (CallAst classDefIsModuleScope == true
-			and: [importlib ___irClassSeamEnabled___])
+			and: [CallAst moduleClassBeingCompiled notNil])
 		ifTrue: [self ___moduleClassCellKey___]
 		ifFalse: [nil].
 	CallAst moduleClassCellKey: moduleCellKey.
@@ -10803,9 +10791,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						e statementWithoutNewline: [
 							e send: #'value:' env: nil
 								to: [e paren: [
-									e send: #'___classCellSetter___:' env: 1 to: [e var: 'self']
-										with: {[e symbol: '___cellSetter_'
-											, (self ___manglePrivate___: name) asString , '___']}]]
+									e classCellSetter: (self ___manglePrivate___: name)]]
 								with: {clsVar}]]
 					ifFalse: [
 						e statementWithoutNewline: [e assign: self ___stBindName___ from: clsVar]].

@@ -273,8 +273,8 @@ IRRebuildByIdTestCase >> testARebuildByIdMakesTheMethodTheBuildMade [
 		self assert: rebuilt notNil description: sel , ' could not be rebuilt by id'.
 		owner := (sel indexOfSubCollection: 'class>>') = 1 ifTrue: [base class] ifFalse: [base].
 		self
-			assert: (self ___signatureOf___: (rebuilt ___irGenerateFor___: owner) depth: 0)
-			equals: (self ___signatureOf___: ((cached at: sel) ___irGenerateFor___: owner) depth: 0)]
+			assert: (self ___signatureOf___: (rebuilt ___irGenerateFor___: owner definer: nil) depth: 0)
+			equals: (self ___signatureOf___: ((cached at: sel) ___irGenerateFor___: owner definer: nil) depth: 0)]
 
 ]
 

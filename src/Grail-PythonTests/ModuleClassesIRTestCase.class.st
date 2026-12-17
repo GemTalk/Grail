@@ -194,34 +194,18 @@ ModuleClassesIRTestCase >> testClassCellAgreesWithCPythonThroughIR [
 	importlib ___irStrictForce___: true.
 	mod := self ___loadCellIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
-	"The fixture's KNOWN: a re-pointed class's OLD class, which keeps its own
-	cell -- so a slots=True dataclass's staticmethod, which runs on the old
-	class, reads it too.  ``in_loop'' agrees since P4.6a: the second run of a
-	class statement finds its def ids in the session id cache and builds
-	through IR, with the class cell, where it compiled the text literal."
-	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''dataclass_slots_static'', ''repoint_old_class'']'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
 
 { #category : 'Grail-Tests' }
 ModuleClassesIRTestCase >> testClassCellOnTheTextArm [
-	"The text arm still reads a module-level class's ``__class__'' and its
-	zero-argument super()'s class by NAME off the module (decision D3 of the
-	P4.4 design): every check in which that name no longer holds the class
-	disagrees there (``during_build'' too: a metaclass or __init_subclass__
-	calls the method before the name is bound), and so does the receiver
-	check, which that read cannot make, and ``repoint_by_hand'''s copy of a
-	class, which reads the new class by name before its cell is re-pointed.
-	The rest agree -- ``class_body'' too since #2375: a zero-argument super()
-	whose frame is the class body raises ``no arguments'' before it reads the
-	class at all."
+	"The text arm too: its methods read the class out of the same cell, by way
+	of the class their compile names (Behavior >>
+	___grailRuntimeCompileDictionaries___:).  It used to read the class by NAME
+	off the module, and ten of these checks disagreed."
 
-	| mod |
-	mod := self ___loadCellIR: false.
-	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''decorated_subclass'', ''decorated_wrapper'', ''during_build'', ''in_if'', ''mixin'', ''rebound_later'', ''receiver_check'', ''repoint_by_hand'', ''same_name'', ''second_same_name'']'
+	self assert: (self ___disagreementsIn___: (self ___loadCellIR: false)) equals: '[]'
 
 ]
 
@@ -282,8 +266,8 @@ ModuleClassesIRTestCase >> testDataclassSlotsCellOnTheConfiguredArm [
 ModuleClassesIRTestCase >> testDataclassSlotsCellThroughIR [
 	"#2428 on the IR arm, strict and with no fallback: setting the cell
 	``__closure__'' reports re-points what the methods read -- the class,
-	stored on the NEW class under the class statement's key -- and the old
-	class keeps its own entry.  ``repoint_by_hand'' does it outside
+	stored under the class statement's key on the NEW class and on the old
+	one, whose cell the methods of both read.  ``repoint_by_hand'' does it outside
 	dataclasses: a type() copy of the namespace fails super()'s receiver
 	check until its cell is set."
 
@@ -304,7 +288,7 @@ ModuleClassesIRTestCase >> testDataclassSlotsCellThroughIR [
 		old @env1:___grailIsModuleClassCellKey___: k]) asArray.
 	self assert: key size equals: 1.
 	key := key first.
-	self assert: (holder dynamicInstVarAt: key) == old.
+	self assert: (holder dynamicInstVarAt: key) == new.
 	self assert: ((new @env1:___dynInstVars___) dynamicInstVarAt: key) == new.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 

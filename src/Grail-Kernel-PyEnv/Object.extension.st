@@ -4122,6 +4122,33 @@ Object class >> ___grailPendingNamespace___ [
 ]
 
 { #category : 'Grail-Class Namespace' }
+Object class >> ___grailPointClassCellsAt___: newClass [
+	"Make newClass what ``__class__'' and zero-argument super() read in the
+	methods this class's statement made, wherever they run; answer the keys of
+	the cells written.
+
+	The methods, and every copy of them, read the cell of the class they were
+	written in (Object >> ___dunderClassCell___:of:).  In CPython they are the
+	same function objects, with one cell between them."
+
+	| holder pairs keys |
+	keys := OrderedCollection @env0:new.
+	holder := [self @env0:perform: #___dynInstVars___ env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	holder == nil ifTrue: [^ keys].
+	pairs := [holder @env0:dynamicInstVarPairs]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
+	1 @env0:to: pairs @env0:size @env0:- 1 by: 2 do: [:i | | key |
+		key := pairs @env0:at: i.
+		((pairs @env0:at: i @env0:+ 1) == self
+			and: [self ___grailIsModuleClassCellKey___: key]) ifTrue: [
+				self ___classHolderAttrStore___: key put: newClass.
+				keys @env0:add: key]].
+	^ keys
+
+]
+
+{ #category : 'Grail-Class Namespace' }
 Object class >> ___grailPrepareBases___: basesArray [
 	"The bases tuple __prepare__ is handed: the class header's bases AFTER PEP 560
 	substitution, which is what CPython's __build_class__ passes.
@@ -4863,16 +4890,11 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 	@dataclass(slots=True) builds a NEW class from this one's namespace, and
 	CPython 3.14's dataclasses._update_func_cell_for__class__ re-points the
 	methods' cell at it through ``f.__code__.co_freevars'' and
-	``f.__closure__''.  A module-scope class's IR methods do not read this
-	PyCell: they read the class stored under their class statement's key
-	(Object class >> ___grailStoreClassCell___:), found on the receiver's
-	chain (___grailModuleClassCellHit___:).  So each such key this class
-	holds itself under is stored on newClass too, holding newClass.  One write
-	then fixes every method of the class, as one cell does in CPython.
-
-	THIS CLASS KEEPS ITS OWN ENTRY.  In CPython its methods are the same
-	function objects and read newClass from then on; here they keep reading
-	this class, which only an instance of the old class can observe.
+	``f.__closure__''.  The methods do not read this PyCell: they read the
+	class stored under their class statement's key (Object class >>
+	___grailStoreClassCell___:) on the class they were written in, which
+	___grailPointClassCellsAt___: writes.  newClass holds itself under each
+	such key too, as a class its own statement made does.
 
 	Definitional (the class holder, not the session overlay): the decorator
 	runs in the module body, and a canonical module's class is committed with
@@ -4887,25 +4909,14 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 	of the class's NAME goes through it, and in CPython that is the enclosing
 	function's variable, which still holds A."
 
-	| holder pairs |
 	newClass == self ifTrue: [^ self].
 	(newClass @env0:isKindOf: Behavior) ifFalse: [^ self].
 	((self ___respondsTo___: #___dynInstVars___)
 		and: [newClass ___respondsTo___: #___dynInstVars___]) ifFalse: [^ self].
-	holder := [self @env0:perform: #___dynInstVars___ env: 1]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	holder == nil ifTrue: [^ self].
-	([holder @env0:dynamicInstVarAt: #'___grailClassCell___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == aCell
-			ifFalse: [^ self].
-	pairs := [holder @env0:dynamicInstVarPairs]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
-	1 @env0:to: pairs @env0:size @env0:- 1 by: 2 do: [:i | | key |
-		key := pairs @env0:at: i.
-		((pairs @env0:at: i @env0:+ 1) == self
-			and: [self ___grailIsModuleClassCellKey___: key]) ifTrue: [
-				(self ___grailHoldsOwnModuleClassCell___: newClass key: key) ifFalse: [
-					newClass ___classHolderAttrStore___: key put: newClass]]].
+	(self ___grailOwnClassCell___: #'___grailClassCell___' of: self) == aCell ifFalse: [^ self].
+	(self ___grailPointClassCellsAt___: newClass) @env0:do: [:key |
+		(self ___grailHoldsOwnModuleClassCell___: newClass key: key) ifFalse: [
+			newClass ___classHolderAttrStore___: key put: newClass]].
 	^ self
 
 ]
@@ -8960,7 +8971,11 @@ Object >> ___classBodyRestoreModule___: aModuleName [
 
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___classCell___: aSym [
-	"Closure-cell read for class-method bodies.  The cell is a zero-arg block
+	"Closure-cell read for class-method bodies, from the RECEIVER: what
+	___classCell___:of: falls back on when the class the method was written in
+	holds no such cell, and the form a method compiled before it sends.
+
+	The cell is a zero-arg block
 	captured at class-DEFINITION time (see ClassDefAst / NameAst's
 	closure-cell branch) that closes over the enclosing-function local BY
 	REFERENCE; evaluating it here reads the local's CURRENT value, so a value
@@ -8969,7 +8984,7 @@ Object >> ___classCell___: aSym [
 	inherit the cells.  An absent cell, or a cell whose local is still
 	unbound (Smalltalk nil), is a NameError."
 
-	| blk v meta |
+	| blk meta |
 	blk := self ___dynamicClassAttr___: aSym.
 	"A metaclass method invoked with the USING class as self: ``isinstance(other,
 	M)'' inside M's own method reads a cell stored on M, but self is the class
@@ -9011,25 +9026,40 @@ Object >> ___classCell___: aSym [
 	UnboundMethod's ___noReceiver___ object, whose chain carries nothing.  The
 	running method's own class does carry the cell; find it from the stack."
 	blk @env0:isNil ifTrue: [blk := self ___grailCellFromReceiverFrames___: aSym].
-	v := blk @env0:isNil ifTrue: [nil] ifFalse: [blk @env0:value].
-	"MISSED.  For the cell that holds the DEFINING CLASS ITSELF -- what
-	``__class__'' and zero-arg ``super()'' read -- a miss does not mean the name
-	is unbound; it means this method is running on a receiver whose class does
-	not carry the cell.  ``X.meth(some_other_object)'' is legal Python and
-	CPython answers X regardless, because its cell is closed over by the
-	FUNCTION, not reached through the instance.  Recover the class from the call
-	stack instead; see ___grailClassCellFromFrames___:, including why this is
-	affordable only on the miss."
-	v == nil ifTrue: [v := self ___grailClassCellFromFrames___: aSym].
-	"A module-scope class's cell names its module: see
-	___grailClassCellFromModule___:."
-	v == nil ifTrue: [v := self ___grailClassCellFromModule___: aSym].
-	v == nil ifTrue: [ | free |
-		free := aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3.
-		"A module-scope class's own cell (``<Name>@<module>@<offset>'')."
-		(free @env0:indexOf: $@) @env0:> 0 ifTrue: [free := '__class__'].
-		NameError @env0:___signalUnboundFree___: free].
-	^ v
+	^ self ___classCellValue___: blk for: aSym
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classCell___: aSym of: aClass [
+	"The closure cell aSym as a method WRITTEN IN aClass's body reads it,
+	whatever the method runs on.
+
+	A cell belongs to the function in CPython: ``m.__closure__'' is fixed when
+	the def statement runs.  Grail keeps the cells of a class body's defs on
+	the class the statement made, and ___classCell___: looks for one from the
+	RECEIVER's class up, which finds the nearest class that has a cell of that
+	name rather than the method's own.  So a subclass, or the other base of a
+	joined class, that closed over a variable of the same name answered for it:
+
+	    def make(base, v):
+	        class C(base):
+	            def m(self): return v
+	        return C
+	    A = make(object, 'a');  B = make(A, 'b')
+	    A.m(B())                 # 'b', where CPython answers 'a'
+
+	aClass is a literal of the method (PyMethodIRBuilder >> definingClassNode,
+	Behavior >> ___grailRuntimeCompileDictionaries___:), and a copy of the
+	method made for another class keeps it (importlib ___definingClassOf___:).
+	A class that holds no such cell leaves the question to ___classCell___:."
+
+	| cell value |
+	cell := self ___grailOwnClassCell___: aSym of: aClass.
+	cell == nil ifTrue: [^ self ___classCell___: aSym].
+	value := cell @env0:value.
+	value == nil ifFalse: [^ value].
+	^ self ___classCellValue___: cell for: aSym
 
 ]
 
@@ -9081,6 +9111,32 @@ Object >> ___classCellForSuper___: aSym [
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classCellForSuper___: aSym of: aClass [
+	"The defining class for a zero-argument ``super()'' in a method written in
+	aClass's body: what aClass's own ``__class__'' cell holds, as
+	___dunderClassCell___:of: reads it, and CPython's check that the receiver
+	is an instance of it.
+
+	Read from the receiver instead, a class statement that ran twice with one
+	result deriving from the other -- a class decorator or a mixin factory used
+	twice, ``class K(K)'' in a loop -- gave the base's method the SUBCLASS, and
+	super() then found the method it was called from: RecursionError.
+
+	The isKindOf: answers for every ordinary call.  A receiver that is an
+	instance by a secondary base, or not at all, is ___superCheck___:'s."
+
+	| value |
+	value := self ___grailOwnClassCell___: aSym of: aClass.
+	value == nil ifFalse: [value := value @env0:value].
+	(value ~~ nil @env0:and: [value @env0:isBehavior])
+		ifFalse: [^ self ___moduleClassCellForSuper___: aSym].
+	(self @env0:isKindOf: value) ifFalse: [
+		Super ___superCheck___: self against: value].
+	^ value
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___classCellSetter___: aSym [
 	"Closure-cell WRITE for class-method bodies: the counterpart to
 	``___classCell___:'' for ``nonlocal x; x = ...'' inside a method.  The
@@ -9104,6 +9160,46 @@ Object >> ___classCellSetter___: aSym [
 			@env0:, (aSym @env0:asString @env0:copyFrom: 15 to: aSym @env0:asString @env0:size - 3)
 			@env0:, ''' has no enclosing binding to assign')].
 	^ blk
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classCellSetter___: aSym of: aClass [
+	"The setter cell aSym as a method written in aClass's body uses it: aClass's
+	own, as ___classCell___:of: reads."
+
+	| cell |
+	cell := self ___grailOwnClassCell___: aSym of: aClass.
+	cell == nil ifTrue: [^ self ___classCellSetter___: aSym].
+	^ cell
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classCellValue___: aCellOrNil for: aSym [
+	"What the closure cell aCellOrNil, read under the key aSym, holds now; a
+	NameError when there is no cell, or the variable is unbound."
+
+	| v |
+	v := aCellOrNil @env0:isNil ifTrue: [nil] ifFalse: [aCellOrNil @env0:value].
+	"MISSED.  For the cell that holds the DEFINING CLASS ITSELF -- what
+	``__class__'' and zero-arg ``super()'' read -- a miss does not mean the name
+	is unbound; it means this method is running on a receiver whose class does
+	not carry the cell.  ``X.meth(some_other_object)'' is legal Python and
+	CPython answers X regardless, because its cell is closed over by the
+	FUNCTION, not reached through the instance.  Recover the class from the call
+	stack instead; see ___grailClassCellFromFrames___:, including why this is
+	affordable only on the miss."
+	v == nil ifTrue: [v := self ___grailClassCellFromFrames___: aSym].
+	"A module-scope class's cell names its module: see
+	___grailClassCellFromModule___:."
+	v == nil ifTrue: [v := self ___grailClassCellFromModule___: aSym].
+	v == nil ifTrue: [ | free |
+		free := aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3.
+		"A module-scope class's own cell (``<Name>@<module>@<offset>'')."
+		(free @env0:indexOf: $@) @env0:> 0 ifTrue: [free := '__class__'].
+		NameError @env0:___signalUnboundFree___: free].
+	^ v
 
 ]
 
@@ -10542,6 +10638,22 @@ Object >> ___dunderClassCell___: aSym [
 	c := self ___grailInjectedClassCellValue___.
 	c == nil ifTrue: [^ v].
 	^ c
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___dunderClassCell___: aSym of: aClass [
+	"``__class__'' in a method written in aClass's body: what aClass's own
+	``__class__'' cell holds, whatever the receiver.  That is aClass itself,
+	until @dataclass(slots=True) points the cell at the class it built instead
+	(Object class >> ___grailRepointClassCell___:to:).  A cell holding no class
+	is a metaclass's doing: ___dunderClassCell___: says what is read then."
+
+	| value |
+	value := self ___grailOwnClassCell___: aSym of: aClass.
+	value == nil ifFalse: [value := value @env0:value].
+	(value ~~ nil @env0:and: [value @env0:isBehavior]) ifTrue: [^ value].
+	^ self ___moduleDunderClassCell___: aSym
 
 ]
 
@@ -13349,6 +13461,26 @@ Object >> ___grailObjectEq___: other [
 	to the reflected __eq__ instead of settling it as False."
 	(self @env0:= other) ifTrue: [^ true].
 	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailOwnClassCell___: aSym of: aClass [
+	"The closure cell aClass ITSELF keeps under aSym -- a block that reads or
+	writes the enclosing function's variable, or the class a ``__class__'' cell
+	holds -- or nil.  Nothing of a base's: the methods that ask were written in
+	aClass's body, and its class statement stored a cell for every variable
+	they close over (ClassDefAst >> ___emitClosureCellStoresOn:className:saved:
+	savedWrite:)."
+
+	| holder cell |
+	aClass == nil ifTrue: [^ nil].
+	(aClass ___respondsTo___: #___dynInstVars___) ifFalse: [^ nil].
+	holder := aClass @env0:perform: #___dynInstVars___ env: 1.
+	holder == nil ifFalse: [
+		cell := holder @env0:dynamicInstVarAt: aSym.
+		cell == nil ifFalse: [^ cell]].
+	^ self ___ownHolderValue___: aSym of: aClass
 
 ]
 
