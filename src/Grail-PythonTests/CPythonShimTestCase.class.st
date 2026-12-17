@@ -794,6 +794,42 @@ repr(t())') equals: '"Grail cannot yet make an Enum of the C type ''Dual''"'
 
 ]
 
+{ #category : 'Grail-Tests - Cython' }
+CPythonShimTestCase >> testAnExceptionCMakesIsTheOneRaised [
+	"C makes an exception of one of Python's own types, raises it and lets go of
+	it, as Cython compiles ``raise ValueError(...)''.  What arrives is that class
+	with those arguments, not a class built for the C type with the text.  One
+	of C's own exception type arrives as that type, its C fields still readable
+	(pydantic_core's ValidationError).  Both were freed while still pending, and
+	numpy.random's integers(5, 1) killed the process.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+C = d.cython
+def made(t, *a):
+    try:
+        C(''raise_new'', t, a)
+    except Exception as e:
+        return (type(e) is t, e.args)
+def renamed():
+    try:
+        C(''raise_new'', OSError, (2, ''gone''))
+    except FileNotFoundError as e:
+        return (type(e) is FileNotFoundError, e.errno)
+def coded():
+    try:
+        C(''raise_coded'', None, (''c'',))
+    except ValueError as e:
+        for i in range(50):
+            d.Buf()
+            made(ValueError, ''x'')
+        return (type(e).__name__, e.code)
+repr((made(ValueError, ''a <= 0''), made(ValueError), made(KeyError, 5), made(OverflowError, ''a'', 2), renamed(), coded()))') equals: '((True, (''a <= 0'',)), (True, ()), (True, (5,)), (True, (''a'', 2)), (True, 2), (''CodedError'', 42))'
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testAnExtensionCanBeTheParentOfADottedImport [
 	"An extension module can be the PARENT of a dotted import, and a submodule it
@@ -905,6 +941,50 @@ def t(f, *a, **k):
     except Exception as e:
         return (''raised'', type(e).__name__, str(e))
 repr(d.capi(''ulong''))') equals: '(18446744073709551615, 9223372036854775808)'
+
+]
+
+{ #category : 'Grail-Tests - Cython' }
+CPythonShimTestCase >> testAPendingExceptionHoldsAReference [
+	"The error indicator owns a reference to its exception, and each call that
+	puts one in or takes one out passes the reference on as CPython does: after
+	PyErr_SetObject, PyErr_Fetch, PyErr_Restore, PyErr_GetRaisedException and
+	PyErr_SetRaisedException there are two, the caller's and the one passed on,
+	and after PyErr_Clear the caller's alone."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+repr(d.cython(''exception_refs''))') equals: '(True, 2, 2, 2, 2, 2, 1)'
+
+]
+
+{ #category : 'Grail-Tests - Cython' }
+CPythonShimTestCase >> testAPendingExceptionOutlivesADealloc [
+	"A Python callable's exception, pending while C frees an object and reads a
+	dict with PyDict_GetItemString, is raised again as the same object.  Both
+	save the error and put it back, and it came back as a new KeyError with the
+	same text."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class E(KeyError):
+    pass
+the_error = E(''k'')
+the_error.extra = 5
+def boom():
+    raise the_error
+def same():
+    try:
+        d.cython(''call_then_release'', boom)
+    except E as e:
+        return (e is the_error, e.extra)
+    except KeyError as e:
+        return (''another'', type(e).__name__)
+repr(same())') equals: '(True, 5)'
 
 ]
 
@@ -2464,6 +2544,35 @@ class Iterable:
 it = It()
 cyc = itertools.cycle([7, 8])
 repr(([t(C, ''next'', it) for _ in range(3)], [t(C, ''next'', cyc) for _ in range(3)], t(C, ''iter'', it), t(C, ''iter'', Iterable())))') equals: '([1, 2, ''exhausted''], [7, 8, 7], (True, True), (False, True))'
+
+]
+
+{ #category : 'Grail-Tests - Cython' }
+CPythonShimTestCase >> testCythonFormatsANumberThroughItsType [
+	"Cython formats an int or a float in an f-string by calling its type's
+	tp_repr directly.  It was NULL, so numpy.random.default_rng(1.5) killed the
+	process instead of naming 1.5 in its TypeError."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+repr([d.cython(''number_repr'', x) for x in (1.5, -0.0, 7, -2**80, True)])') equals: '[''1.5'', ''-0.0'', ''7'', ''-1208925819614629174706176'', ''True'']'
+
+]
+
+{ #category : 'Grail-Tests - Cython' }
+CPythonShimTestCase >> testCythonLeavesAWithBlockOnAnException [
+	"An exception that has passed through a Cython function has a traceback, and
+	Cython hands it to __exit__ with no test for NULL.  PyTraceBack_Here added
+	none, so numpy.random.RandomState(-1), refused under a lock, killed the
+	process."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+repr(d.cython(''with_exit'', lambda t, v, tb: (t is ValueError, str(v))))') equals: '(True, ''in the block'')'
 
 ]
 

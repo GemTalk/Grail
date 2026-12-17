@@ -530,6 +530,19 @@ static PyObject *bytes_tp_repr(PyObject *self) {
     return b == NULL ? NULL : PyObject_Repr(b);
 }
 
+/* int's, bool's and float's repr, which Cython calls through the type for an
+   int or float in an f-string (PyFloat_Type.tp_repr(x)), most often the text
+   of an error.  It was NULL, so numpy.random.default_rng(1.5) killed the
+   process instead of refusing 1.5.  A wheel's own subtype of float inherits
+   it and prints as its value; one of int answers NULL with no error, and
+   Grail prints its proxy (PyObject_Repr). */
+static PyObject *number_tp_repr(PyObject *self) {
+    if (!is_foreign(self)) return PyObject_Repr(self);
+    if (!PyType_IsSubtype(self->ob_type, &PyFloat_Type)) return NULL;
+    PyObject *v = PyFloat_FromDouble(*(double *)((char *)self + 16));
+    return v == NULL ? NULL : PyObject_Repr(v);
+}
+
 /* The mapping slots of the shim's own list, tuple, str, bytes and dict: the
    server's subscript, so a wheel that calls them inline gets Python's
    answer.  Cython slices a value it cannot type as
@@ -981,6 +994,11 @@ static struct {
 } dyn_exceptions[MAX_DYN_EXCEPTIONS];
 static int dyn_exception_count = 0;
 
+static int is_dyn_exception(const void *type) {
+    return (const char *)type >= (const char *)dyn_exceptions
+        && (const char *)type < (const char *)(dyn_exceptions + MAX_DYN_EXCEPTIONS);
+}
+
 /* NotImplemented singleton.  Typed by init_types (NotImplementedType), and
    crossing both ways as Grail's NotImplemented: pyobj_oop answers its OOP,
    asked once per session of CPythonShim>>___notImplemented, and Grail hands C
@@ -1067,7 +1085,10 @@ static int  have_saved_gs_error = 0;
    Grail the object itself (check_and_raise_error), and so a Get/Set round
    trip through PyO3 answers the same instance.  Cleared with the rest of the
    indicator: every entry point that replaces or clears it goes through
-   forget_saved_gs_error(). */
+   forget_saved_gs_error().
+
+   Not a reference of its own: the thread state's slot holds one to the same
+   object (err_publish, below). */
 static PyObject *current_error_instance = NULL;
 
 /* A PYTHON EXCEPTION RAISED IN A CALLBACK -- Grail code C called (a
@@ -1108,16 +1129,25 @@ static void forget_saved_gs_error(void) {
    left there before the indicator is read: NULL clears it, a token restores
    its pair, a wheel's instance becomes the raised object.  g_err_published
    is what the shim last put there, so a difference is Cython's doing.
-   A token still in the slot when the indicator changes was never taken, so
-   it is recycled.  Offset measured against CPython 3.14.8's headers. */
+
+   THE SLOT OWNS ONE REFERENCE to the object in it, as in CPython, and C
+   relies on that: it raises with PyErr_SetObject(type, exc) and then releases
+   its own reference, so a slot that merely pointed at exc was left with a
+   freed exception.  Any dealloc in the rest of C's error path saved and
+   restored that, and the gem died (numpy.random's integers(5, 1)).  So
+   err_publish takes a reference to what it puts in, and releases what it
+   replaces; PyErr_SetObject leaves the caller's alone; PyErr_Restore and
+   PyErr_SetRaisedException take the caller's over; PyErr_Fetch and
+   PyErr_GetRaisedException hand one out.  A token nobody else holds is
+   recycled instead of freed (exc_slot_release).  Offset measured against
+   CPython 3.14.8's headers. */
 #define GRAIL_TSTATE_CURRENT_EXCEPTION_OFFSET 112
 extern "C" char *_grail_tstate_bytes(void);                                   /* shim_numpy.cc */
 extern "C" PyObject *_grail_raised_token(PyObject *type, const char *msg, int from_grail);   /* shim_pyo3.cc */
 extern "C" int _grail_raised_token_read(PyObject *o, PyObject **type, const char **msg, int *from_grail);
-extern "C" void _grail_raised_token_recycle(PyObject *o);
+extern "C" int  _grail_raised_token_recycle(PyObject *o);
 extern "C" void _grail_raised_token_set_exc(PyObject *o, PyObject *exc);
 static PyObject *g_err_published = NULL;
-static int g_err_sync_busy = 0;
 
 static PyObject **tstate_exc_slot(void) {
     return (PyObject **)(_grail_tstate_bytes() + GRAIL_TSTATE_CURRENT_EXCEPTION_OFFSET);
@@ -1127,89 +1157,136 @@ static int is_foreign_exc_instance(PyObject *v);
 static int keep_grail_exc_instance(PyObject *type, PyObject *value);
 static void foreign_exc_text(PyObject *v, char *buf, size_t cap);
 
+/* Give up the slot's reference to what was in it.  Last of all in a change to
+   the indicator: it can run a destructor, whose own dealloc saves and
+   restores the indicator. */
+static void exc_slot_release(PyObject *o) {
+    if (o == NULL || grail_owned(o)) return;
+    if (!_grail_raised_token_recycle(o)) c_release(o);
+}
+
 static void err_publish(void) {
-    if (g_err_sync_busy) return;
     PyObject **slot = tstate_exc_slot();
     PyObject *old = *slot;
     PyObject *now = NULL;
     if (current_error_type != NULL) {
-        if (current_error_instance != NULL && is_foreign_exc_instance(current_error_instance))
+        if (current_error_instance != NULL && is_foreign_exc_instance(current_error_instance)) {
             now = current_error_instance;
-        else {
+            if (now != old) Py_INCREF(now);
+        } else {
             now = _grail_raised_token(current_error_type, current_error_msg, current_error_from_grail);
             if (current_error_from_grail) _grail_raised_token_set_exc(now, current_error_grail_exc);
         }
     }
-    if (old != NULL && old == g_err_published && old != now) _grail_raised_token_recycle(old);
     *slot = now;
     g_err_published = now;
+    if (old != now) exc_slot_release(old);
+}
+
+static void err_set_none(void) {
+    forget_saved_gs_error();
+    current_error_type = NULL;
+    current_error_msg[0] = '\0';
 }
 
 static void err_adopt(void) {
-    if (g_err_sync_busy) return;
-    PyObject *cur = *tstate_exc_slot();
+    PyObject **slot = tstate_exc_slot();
+    PyObject *cur = *slot;
     if (cur == g_err_published) return;
-    g_err_published = cur;
     PyObject *type; const char *msg; int from_grail;
     if (cur == NULL) {
+        g_err_published = NULL;
+        err_set_none();
+        return;
+    }
+    int foreign = is_foreign(cur);
+    if (foreign && _grail_raised_token_read(cur, &type, &msg, &from_grail)) {
+        g_err_published = cur;
         forget_saved_gs_error();
-        current_error_type = NULL;
-        current_error_msg[0] = '\0';
-    } else if (!is_foreign(cur)) {
+        current_error_type = type;
+        snprintf(current_error_msg, sizeof(current_error_msg), "%s", msg);
+        current_error_from_grail = from_grail;
+        current_error_grail_exc = _grail_raised_token_exc(cur);
+        return;
+    }
+    /* Reading the exception runs its str(), which uses the indicator for its
+       own errors and clears it.  So the exception comes out of the slot
+       first, with no error pending, and goes back once it is read. */
+    *slot = NULL;
+    g_err_published = NULL;
+    err_set_none();
+    if (!foreign) {
         /* A Grail exception object, written into the slot from C: Cython
            re-raising one it fetched (__Pyx_ErrRestoreInState), or
            PyErr_SetRaisedException.  It is a wrapper, not a C exception
            struct, so reading it as a token or as a wheel's instance read
            past its end (a SIGSEGV).  It becomes the indicator as
            PyErr_SetObject would make it, and stays in the slot. */
-        g_err_sync_busy = 1;
-        int kept = keep_grail_exc_instance((PyObject *)cur->ob_type, cur);
-        g_err_sync_busy = 0;
-        if (!kept) {
-            forget_saved_gs_error();
+        if (!keep_grail_exc_instance((PyObject *)cur->ob_type, cur)) {
+            err_set_none();
             current_error_type = (PyObject *)cur->ob_type;
-            current_error_msg[0] = '\0';
         }
-    } else if (_grail_raised_token_read(cur, &type, &msg, &from_grail)) {
-        forget_saved_gs_error();
-        current_error_type = type;
-        snprintf(current_error_msg, sizeof(current_error_msg), "%s", msg);
-        current_error_from_grail = from_grail;
-        current_error_grail_exc = _grail_raised_token_exc(cur);
     } else {
         char text[sizeof(current_error_msg)];
-        g_err_sync_busy = 1;            /* str() may run, and clear, the indicator */
         foreign_exc_text(cur, text, sizeof(text));
-        g_err_sync_busy = 0;
         forget_saved_gs_error();
         current_error_type = (PyObject *)cur->ob_type;
         memcpy(current_error_msg, text, sizeof(current_error_msg));
         current_error_instance = cur;
     }
+    PyObject *left = *slot;     /* keep_grail_exc_instance's token, or what str() left */
+    *slot = cur;
+    g_err_published = cur;
+    if (left != cur) exc_slot_release(left);
 }
 
-/* PyErr_GetRaisedException: the object in the slot, now the caller's -- out
-   of the slot first, so clearing the indicator does not recycle it. */
+/* A wheel's own exception instance becomes the pending error.  The caller
+   keeps its reference, and needs one: str() can run anything. */
+static void err_set_c_instance(PyObject *type, PyObject *value) {
+    char text[sizeof(current_error_msg)];
+    foreign_exc_text(value, text, sizeof(text));
+    forget_saved_gs_error();
+    current_error_type = type;
+    memcpy(current_error_msg, text, sizeof(current_error_msg));
+    current_error_instance = value;
+    err_publish();
+}
+
+/* PyTraceBack_Here: the pending exception has a traceback from here on.  None
+   stands for it, since Grail makes the real one as it raises.  Cython relies
+   on there being one: leaving a ``with'' block on an exception, it packs the
+   type, value and traceback for __exit__ with no test for NULL, and
+   numpy.random.RandomState(-1), which fails under its lock, killed the
+   process. */
+extern "C" void _grail_err_add_traceback(void) {
+    err_adopt();
+    PyObject *exc = *tstate_exc_slot();
+    if (exc == NULL || !is_foreign_exc_instance(exc)) return;
+    ShimBaseExceptionObject *e = (ShimBaseExceptionObject *)exc;
+    if (e->traceback == NULL) e->traceback = Py_None;       /* immortal */
+}
+
+/* PyErr_GetRaisedException: the object in the slot, and the slot's reference
+   to it, now the caller's. */
 extern "C" PyObject *_grail_err_take_published(void) {
     err_adopt();
     PyObject **slot = tstate_exc_slot();
     PyObject *exc = *slot;
     *slot = NULL;
     g_err_published = NULL;
-    forget_saved_gs_error();
-    current_error_type = NULL;
-    current_error_msg[0] = '\0';
+    err_set_none();
     return exc;
 }
 
-/* PyErr_SetRaisedException: exc becomes the slot's object, then the
-   indicator -- the same path as Cython's own restore. */
+/* PyErr_SetRaisedException: exc, with the caller's reference, becomes the
+   slot's object, then the indicator -- the same path as Cython's own
+   restore. */
 extern "C" void _grail_err_set_published(PyObject *exc) {
-    err_adopt();
     PyObject **slot = tstate_exc_slot();
-    if (*slot != NULL && *slot == g_err_published && *slot != exc) _grail_raised_token_recycle(*slot);
+    PyObject *old = *slot;
     *slot = exc;
     err_adopt();
+    exc_slot_release(old);      /* when old is exc, the reference it had twice */
 }
 
 extern "C" int  _grail_err_from_grail(void) { err_adopt(); return current_error_from_grail; }
@@ -1253,9 +1330,7 @@ extern "C" PyObject *PyErr_Occurred(void) {
 }
 
 extern "C" void PyErr_Clear(void) {
-    forget_saved_gs_error();
-    current_error_type = NULL;
-    current_error_msg[0] = '\0';
+    err_set_none();
     err_publish();
 }
 
@@ -1263,49 +1338,40 @@ extern "C" void PyErr_SetNone(PyObject *type) {
     PyErr_SetString(type, "");
 }
 
+/* Both answers are new references, and PyErr_Restore takes both over. */
 extern "C" void PyErr_Fetch(PyObject **ptype, PyObject **pvalue, PyObject **ptb) {
     err_adopt();
-    *ptype = current_error_type;
+    *ptype = c_new_ref(current_error_type);
     /* The instance itself when there is one, so Fetch -> Restore through a
        wheel keeps its exception object; the message text otherwise. */
     if (current_error_type && current_error_instance) {
-        *pvalue = current_error_instance;
+        *pvalue = c_new_ref(current_error_instance);
+    } else if (current_error_type && current_error_grail_exc) {
+        *pvalue = current_error_grail_exc;
     } else if (current_error_type && current_error_msg[0]) {
         *pvalue = PyUnicode_FromString(current_error_msg);
     } else {
         *pvalue = NULL;
     }
     *ptb = NULL;
-    forget_saved_gs_error();
-    current_error_type = NULL;
-    current_error_msg[0] = '\0';
+    err_set_none();
     err_publish();
 }
 
-static int keep_grail_exc_instance(PyObject *type, PyObject *value);
-
-static void err_restore(PyObject *type, PyObject *value);
 extern "C" void PyErr_Restore(PyObject *type, PyObject *value, PyObject *tb) {
-    (void)tb;
-    err_restore(type, value);
-    err_publish();
-}
-static void err_restore(PyObject *type, PyObject *value) {
-    forget_saved_gs_error();
-    if (type != NULL && keep_grail_exc_instance(type, value)) return;
-    current_error_type = type;
-    if (value && is_foreign_exc_instance(value)) {
-        foreign_exc_text(value, current_error_msg, sizeof(current_error_msg));
-        current_error_instance = value;
-    } else if (value) {
-        const char *msg = PyUnicode_AsUTF8(value);
-        if (msg) {
-            strncpy(current_error_msg, msg, sizeof(current_error_msg) - 1);
-            current_error_msg[sizeof(current_error_msg) - 1] = '\0';
+    if (type == NULL) {
+        PyErr_Clear();
+    } else if (!keep_grail_exc_instance(type, value)) {
+        if (value != NULL && is_foreign_exc_instance(value)) {
+            err_set_c_instance(type, value);
+        } else {
+            const char *msg = value != NULL ? PyUnicode_AsUTF8(value) : NULL;
+            PyErr_SetString(type, msg != NULL ? msg : "");
         }
-    } else {
-        current_error_msg[0] = '\0';
     }
+    c_release(value);
+    c_release(type);
+    c_release(tb);
 }
 
 static const char *name_for_exc_type(PyObject *current_error_type);
@@ -3109,14 +3175,15 @@ static void foreign_dealloc(PyObject *op, int mode) {
     int saved_freed = g_dealloc_target_freed;
     g_dealloc_target = op;
     g_dealloc_target_freed = 0;
-    /* A destructor must not clobber an error being reported (CPython's
-       subtype_dealloc keeps it the same way). */
-    PyObject *et, *ev, *etb;
-    PyErr_Fetch(&et, &ev, &etb);
+    /* A destructor must not clobber an error being reported.  As one object,
+       as CPython's subtype_dealloc keeps it: PyErr_Fetch's type and value do
+       not say that the error came from Grail, so a KeyError raised by a
+       callback was raised again as a new one. */
+    PyObject *pending = PyErr_GetRaisedException();
     if (t->tp_dealloc != NULL) t->tp_dealloc(op);
     else if (mode == DEALLOC_QUARANTINE) g_dealloc_target_freed = 1;
     else free(op);
-    PyErr_Restore(et, ev, etb);
+    PyErr_SetRaisedException(pending);
     int freed = g_dealloc_target_freed;
     g_dealloc_target = saved;
     g_dealloc_target_freed = saved_freed;
@@ -3561,12 +3628,10 @@ static int dict_lookup(PyObject *dict, OopType keyOop, PyObject **out) {
    lookups: "absent" and "failed" both answer NULL, and an error that was
    already set when they were called survives them. */
 static PyObject *dict_lookup_suppressing(PyObject *dict, OopType keyOop) {
-    PyObject *t = NULL, *v = NULL, *tb = NULL;
-    int had = PyErr_Occurred() != NULL;
-    if (had) PyErr_Fetch(&t, &v, &tb);
+    PyObject *pending = PyErr_GetRaisedException();
     PyObject *found;
     if (dict_lookup(dict, keyOop, &found) < 0) PyErr_Clear();
-    if (had) PyErr_Restore(t, v, tb);
+    if (pending != NULL) PyErr_SetRaisedException(pending);
     return found;
 }
 
@@ -6604,6 +6669,9 @@ static void install_value_type_slots(void) {
     PyLong_Type.tp_as_number = m;
     PyBool_Type.tp_as_number = m;
     PyFloat_Type.tp_as_number = m;
+    PyLong_Type.tp_repr = number_tp_repr;
+    PyBool_Type.tp_repr = number_tp_repr;
+    PyFloat_Type.tp_repr = number_tp_repr;
 }
 
 /* An int, a float (bool included), or anything with __index__ / __float__
@@ -7726,6 +7794,27 @@ static void raise_error(const char *message) {
     GciRaiseException(&err); // unwinds C stack
 }
 
+/* An exception C made of one of the shim's own types -- Cython's
+   ``raise ValueError("a <= 0")'' -- is raised as the Grail exception of that
+   class with the same arguments.  As a wheel's own type it was raised as an
+   instance of a class built for it, a subclass of ValueError also called
+   ValueError, whose args were the message text.  The server makes it: one
+   made from here would have a wrapper, which keeps it, and the stack it
+   captures, for the session.  0 when inst is of a wheel's own type. */
+static int note_static_exc_instance(PyObject *inst) {
+    PyObject *type = (PyObject *)inst->ob_type;
+    if (is_dyn_exception(type) || _grail_static_exc_name(type) == NULL) return 0;
+    PyObject *args = ((ShimBaseExceptionObject *)inst)->args;
+    Py_ssize_t n = args != NULL && PyTuple_Check(args) ? PyTuple_Size(args) : 0;
+    OopType size = GciI64ToOop(n);
+    OopType a[2] = { pyobj_oop(type), GciPerform(OOP_CLASS_ARRAY, "new:", &size, 1) };
+    for (Py_ssize_t i = 0; i < n; i++)
+        GciStoreOop(a[1], i + 1, pyobj_oop(PyTuple_GetItem(args, i)));
+    GciPerform(server, "___noteStaticException:args:", a, 2);
+    GciErrSType e; GciErr(&e);      /* not made: the text is raised */
+    return 1;
+}
+
 /* Report whatever error is outstanding -- Python-level, GemStone-level, or
    neither -- as a GemStone exception.  Called at every user-action exit.
 
@@ -7789,7 +7878,8 @@ static void check_and_raise_error(void) {
                exception object again, not a reconstruction. */
             GciPerform(server, "___noteReraiseCallbackException", NULL, 0);
             GciErrSType tmp; GciErr(&tmp);
-        } else if (current_error_instance != NULL) {
+        } else if (current_error_instance != NULL
+                   && !note_static_exc_instance(current_error_instance)) {
             PyObject *inst = current_error_instance;
             PyTypeObject *it = inst->ob_type;
             OopType args[3] = { GciI64ToOop((int64)(intptr_t)inst),
@@ -10197,6 +10287,7 @@ static int keep_grail_exc_instance(PyObject *type, PyObject *value) {
     current_error_type = type;
     current_error_instance = value;
     current_error_from_grail = 1;
+    current_error_grail_exc = value;
     err_publish();
     return 1;
 }
@@ -10204,11 +10295,7 @@ static int keep_grail_exc_instance(PyObject *type, PyObject *value) {
 void PyErr_SetObject(PyObject *type, PyObject *value) {
     if (keep_grail_exc_instance(type, value)) return;
     if (value != NULL && is_foreign_exc_instance(value)) {
-        char text[1024];
-        foreign_exc_text(value, text, sizeof(text));
-        PyErr_SetString(type, text);
-        current_error_instance = value;
-        err_publish();
+        err_set_c_instance(type, value);
         return;
     }
     if (value != NULL && PyUnicode_Check(value)) {
