@@ -283,7 +283,8 @@ MethodLocalClassRebuildTestCase >> testAForgottenMemoIsRebuiltFromTheEnclosingDe
 	"With no memo, each enclosing top-level statement is rebuilt ONCE, at its
 	first install (``rebuilt''): a local class in an instance method and one in
 	a @classmethod (both under Host), in a top-level def, two defs deep, a PEP
-	695 class in a function, a class nested in a function's class.  Every
+	695 class in a function, a class nested in a function's class, a class in
+	a method of a local class (factory).  Every
 	other install finds the memo that rebuild made.  Nothing is counted as
 	compiled, every method carries its def id, and the values are CPython's."
 
@@ -294,7 +295,7 @@ MethodLocalClassRebuildTestCase >> testAForgottenMemoIsRebuiltFromTheEnclosingDe
 	compiled := importlib ___irStats___ at: #compiled.
 	self ___call___: 'run' of: mod with: #().
 	installs := importlib ___irStats___ at: #installs.
-	self assert: (installs at: 'rebuilt' otherwise: 0) equals: 5 description: installs printString.
+	self assert: (installs at: 'rebuilt' otherwise: 0) equals: 6 description: installs printString.
 	self assert: (installs keys allSatisfy: [:k | #('rebuilt' 'memo') includes: k])
 		description: installs printString.
 	self assert: (importlib ___irStats___ at: #compiled) equals: compiled.
@@ -322,14 +323,16 @@ MethodLocalClassRebuildTestCase >> testEveryShapeInstallsDirectly [
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
 	mod := self ___load___: true.
 	ids := self ___memoIds___.
-	"InMethod (2), InClassMethod, InDef (3), Deep, Deeper, Box, Inner,
+	"InMethod (2), InClassMethod, InDef (3), Deep, Deeper, Box, Inner, Case, C,
 	ModGenericInner, ModGeneric."
-	self assert: ids size equals: 12 description: ids printString.
+	self assert: ids size equals: 14 description: ids printString.
 	methods := IdentitySet new.
 	{ mod class.
 	  mod @env1:___pyAttrLoad___: #'Host'.
 	  mod @env1:___pyAttrLoad___: #'ModOuter'.
-	  mod @env1:___pyAttrLoad___: #'ModGeneric' } do: [:c |
+	  mod @env1:___pyAttrLoad___: #'ModGeneric'.
+	  "A Case, whose make holds C's class helper."
+	  self ___call___: 'factory_case' of: mod with: #() } do: [:c |
 		{ c. c class } do: [:side |
 			(side methodDictForEnv: 1) do: [:m | self ___methodsIn___: m into: methods]]].
 	literalSends := methods select: [:m | m _selectorPool includes: #'___irInstallDef:on:or:category:'].
@@ -339,10 +342,15 @@ MethodLocalClassRebuildTestCase >> testEveryShapeInstallsDirectly [
 		description: (literalSends collect: [:m | m selector]) asArray printString.
 	self assert: directSends notEmpty.
 	"A memo id's statement names its module by the module CLASS, a literal,
-	and the file it was compiled from -- never by the module's name."
+	and the file it was compiled from -- never by the module's name.  One the
+	text emitter writes binds the class the way text does, through its
+	association."
 	self assert: (directSends allSatisfy: [:m |
-		(m literals includesIdentical: mod class)
-			and: [m literals anySatisfy: [:lit | lit = path]]]).
+		(m literals anySatisfy: [:lit |
+			lit == mod class
+				or: [(lit isKindOf: Association) and: [lit value == mod class]]])
+			and: [m literals anySatisfy: [:lit | lit = path]]])
+		description: (directSends collect: [:m | m selector]) asArray printString.
 	self deny: (methods anySatisfy: [:m |
 		m literals anySatisfy: [:lit |
 			(lit isKindOf: String) and: [(lit isKindOf: Symbol) not
@@ -369,7 +377,7 @@ MethodLocalClassRebuildTestCase >> testRebuiltMethodsAreTheOnesTheLoadBuilt [
 		before at: id put: (self ___signatureOf___:
 			(b ___irGenerateFor___: ((id asString endsWith: '|c') ifTrue: [standIn class] ifFalse: [standIn]))
 			depth: 0)].
-	self assert: before size equals: 12.
+	self assert: before size equals: 14.
 	self ___forgetMemo___.
 	after := Dictionary new.
 	bad := OrderedCollection new.
@@ -410,7 +418,7 @@ MethodLocalClassRebuildTestCase >> testTheModuleIsFoundByItsClassNotItsName [
 	self ___forgetMemo___.
 	self ___call___: 'run' of: mod with: #().
 	installs := importlib ___irStats___ at: #installs.
-	self assert: (installs at: 'rebuilt' otherwise: 0) equals: 5 description: installs printString.
+	self assert: (installs at: 'rebuilt' otherwise: 0) equals: 6 description: installs printString.
 	self assert: (installs keys allSatisfy: [:k | #('rebuilt' 'memo') includes: k])
 		description: installs printString.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.

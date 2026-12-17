@@ -12,7 +12,8 @@ loads this file, forgets the memo and calls each maker again.
 The shapes: a local class in an instance method, in a @classmethod and in a
 top-level def; a class two defs deep and one in a method of a local class; a
 PEP 695 class in a function; a class nested in a class body, in a function
-and at module level; a PEP 695 class at module level and one nested in a
+and at module level; a class in a method of a local class whose metaclass is
+the outer def's parameter; a PEP 695 class at module level and one nested in a
 class body.  The values are CPython's (run this file).
 """
 
@@ -89,6 +90,22 @@ def nested_in_body(k):
     return Outer
 
 
+def factory(meta, k):
+    # test_abc's shape: a class in a method of a local class, whose metaclass
+    # is the outer def's parameter.
+    class Case:
+        def make(self):
+            class C(metaclass=meta):
+                def get(self):
+                    return ('factory', k)
+            return C
+    return Case
+
+
+def factory_case():
+    return factory(type, 0)
+
+
 class ModOuter:
     class ModInner:
         def get(self):
@@ -111,6 +128,7 @@ def run():
     record('two_deep', lambda: two_deep(7)().get())
     record('generic', lambda: (generic(8)().get(9), generic(8).__type_params__[0].__name__))
     record('nested_in_body', lambda: nested_in_body(10).Inner().get())
+    record('factory', lambda: factory(type, 11)().make()().get())
     record('mod_nested', lambda: (ModOuter.ModInner().get(), ModOuter.ModGenericInner().get(),
                                   ModGeneric().get()))
     return r
@@ -124,6 +142,7 @@ EXPECTED = {
     'in_def': "(('in_def', 4), 10, 3)",
     'two_deep': "(('deeper', 7, 8), 'two_deep.<locals>.middle.<locals>.Deep.get.<locals>.Deeper')",
     'generic': "(('box', 8, 9), 'T')",
+    'factory': "('factory', 11)",
     'nested_in_body': "('inner', 10)",
     'mod_nested': "('mod_inner', 'mod_generic_inner', 'mod_generic')",
 }

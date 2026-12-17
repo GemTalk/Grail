@@ -1759,9 +1759,7 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 					module: importlib ___irCensusModuleName___ def: name asString count: 1].
 			^ self].
 		(irEntry size >= 3 and: [(irEntry at: 3) == (aSource at: 3)]) ifTrue: [
-			((importlib ___irInstallsDirect___: (irEntry at: 1))
-				and: [(importlib ___irIsMemoId___: (irEntry at: 1)) not
-					or: [e isKindOf: ClassBuildIREmitter]])
+			(importlib ___irInstallsDirect___: (irEntry at: 1))
 				ifTrue: [
 					self
 						emitIRDirectInstallOn: self ___stVarName___
@@ -6601,9 +6599,7 @@ ClassDefAst >> emitIRDirectInstallOn: classVarName id: anId check: aCheckOrNil c
 	makes again by rebuilding the enclosing def.  A doit's id keeps
 	emitIRInstallOn:'s literal (P5).  The text arm never registers a def, so
 	it never writes this either.  A memo id's statement also carries its
-	module class and file, and is built only on the IR emitter: a text class
-	build (a def that fell back to text after registering) keeps the literal
-	for one (___emitClassBodySource___:...)."
+	module class and file."
 
 	| modClass path target check |
 	importlib ___irCensusOn___ ifTrue: [
@@ -6621,7 +6617,11 @@ ClassDefAst >> emitIRDirectInstallOn: classVarName id: anId check: aCheckOrNil c
 	compiled from, which a rebuild reads when no instance of that class is
 	loaded (importlib ___irInstallDef:on:check:module:file:category:).  A
 	module-scope class's statement runs only in its module's body, whose
-	module the session has by name (P4.6b)."
+	module the session has by name (P4.6b).
+	On the text emitter -- an enclosing def that fell back to text after its
+	classes' defs registered -- the class is named the way that text reaches
+	its module everywhere else (NameAst's ``<ModClass> @env0:___instance___''),
+	so it binds what the text binds."
 	modClass := CallAst moduleClassBeingCompiled.
 	path := CallAst sourcePath.
 	((importlib ___irIsMemoId___: anId) and: [modClass notNil and: [path notNil]])
@@ -6633,7 +6633,9 @@ ClassDefAst >> emitIRDirectInstallOn: classVarName id: anId check: aCheckOrNil c
 						[e integer: anId].
 						target.
 						check.
-						[e node: (e builder obj: modClass)].
+						((e isKindOf: ClassBuildIREmitter)
+							ifTrue: [[e node: (e builder obj: modClass)]]
+							ifFalse: [[e var: modClass name asString]]).
 						[e string: path asString].
 						[e string: categoryString]}]].
 	e statement: [
