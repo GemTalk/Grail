@@ -738,7 +738,7 @@ struct >> _packIntoIndexable: format _: buffer _: rawOffset args: values [
 		(signed @env0:and: [byte @env0:> 127]) ifTrue: [byte := byte @env0:- 256].
 		buffer @env1:__setitem__: offset @env0:+ k @env0:- 1 _: byte
 	].
-	^ nil
+	^ None
 
 ]
 
@@ -1287,7 +1287,7 @@ struct >> pack_into: format _: buffer _: rawOffset args: values [
 			@env0:, ' (actual buffer size is ' @env0:, buffer @env0:size @env0:printString @env0:, ')'
 	].
 	self _copyBytes: packed into: buffer at: offset.
-	^ nil
+	^ None
 
 ]
 

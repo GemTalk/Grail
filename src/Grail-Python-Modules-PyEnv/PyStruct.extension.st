@@ -49,7 +49,7 @@ PyStruct >> __init__: fmt [
 	| normalized |
 	normalized := struct instance _validatedFormat: fmt.
 	self @env0:dynamicInstVarAt: #_format put: normalized.
-	^ nil
+	^ None
 
 ]
 

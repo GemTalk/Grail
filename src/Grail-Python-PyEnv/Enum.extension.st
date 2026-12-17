@@ -1126,6 +1126,7 @@ Enum class >> ___grailClassDefinedFor: cls names: attrNames [
 	CPython builds them (EnumType.__new__), and a metaclass is entitled to add
 	entries to the classdict first; see ___grailDeferMemberBuild___:names:."
 
+	cls @env0:___grailMarkDataDescriptors___.
 	(Enum ___grailDeferMemberBuild___: cls names: attrNames) ifTrue: [^ cls].
 	^ Enum ___grailBuildMembers: cls names: attrNames
 

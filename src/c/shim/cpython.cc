@@ -113,12 +113,15 @@ static OopType real_obj_to_oop(PyObject *obj);
 static void register_shim_type(PyTypeObject *t);   /* shim type registry */
 static int is_shim_type(PyTypeObject *t);          /* type the shim created */
 static int is_foreign(PyObject *obj);              /* not a Grail wrapper */
+static int is_grail_class_type(PyObject *callable); /* a static builtin type */
 static int dealloc_mode(void);                     /* GRAIL_SHIM_DEALLOC; 0 when off */
 static int is_freed(PyObject *op);                 /* quarantined (GRAIL_SHIM_DEALLOC) */
 static const char *freed_type_name_ext(const void *p);   /* "?" when never quarantined */
 static void report_freed_use(const char *where, PyObject *op);
 static OopType foreign_number_oop(PyObject *obj, int want_float); /* nb_* slot */
 static OopType foreign_proxy_oop(PyObject *obj);   /* reverse proxy bridge */
+extern "C" PyObject *PyErr_GetRaisedException(void);        /* shim_pyo3.cc */
+extern "C" void PyErr_SetRaisedException(PyObject *exc);
 static int is_foreign_type(PyObject *obj);         /* a wheel's type object */
 static inline int plausible_pyobj(const void *p);  /* could this be a PyObject*? */
 static void report_bad_pyobj(const char *where, const void *p);
@@ -517,6 +520,16 @@ static PyObject *unicode_slot_text(PyObject *self, int want_repr) {
 static PyObject *unicode_tp_repr(PyObject *self) { return unicode_slot_text(self, 1); }
 static PyObject *unicode_tp_str(PyObject *self) { return unicode_slot_text(self, 0); }
 
+/* bytes' own, which numpy.bytes_ calls on the bytes it built
+   (stringtype_repr); both are its repr.  They were NULL, and
+   repr(np.bytes_(b'ab')) killed the process. */
+static int is_foreign_bytes(PyObject *obj);
+static PyObject *bytes_tp_repr(PyObject *self) {
+    PyObject *b = is_foreign_bytes(self)
+        ? PyBytes_FromStringAndSize((char *)self + GRAIL_BYTES_SVAL_OFFSET, Py_SIZE(self)) : self;
+    return b == NULL ? NULL : PyObject_Repr(b);
+}
+
 /* The mapping slots of the shim's own list, tuple, str, bytes and dict: the
    server's subscript, so a wheel that calls them inline gets Python's
    answer.  Cython slices a value it cannot type as
@@ -582,6 +595,8 @@ static void init_types(void) {
     init_type(&PyBytes_Type, "bytes", &PyBaseObject_Type,
               Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_BYTES_SUBCLASS);
     PyBytes_Type.tp_new = bytes_tp_new;
+    PyBytes_Type.tp_repr = bytes_tp_repr;
+    PyBytes_Type.tp_str = bytes_tp_repr;
 
     init_type(&PyList_Type, "list", &PyBaseObject_Type,
               Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE |
@@ -2168,6 +2183,16 @@ static PyObject *foreign_str_value(PyObject *obj) {
     if ((kind != 1 && kind != 2 && kind != 4) || data == NULL) n = 0, kind = 1, data = "";
     return PyUnicode_FromKindAndData(kind, data, n);
 }
+/* The content of a wheel's bytes SUBTYPE instance (numpy.bytes_), as a Grail
+   bytes; NULL for anything else. */
+static PyObject *foreign_bytes_value(PyObject *obj) {
+    if (!is_foreign(obj) || !plausible_pyobj(Py_TYPE(obj)) ||
+        !PyType_IsSubtype(Py_TYPE(obj), &PyBytes_Type)) return NULL;
+    return PyBytes_FromStringAndSize((char *)obj + GRAIL_BYTES_SVAL_OFFSET, Py_SIZE(obj));
+}
+static int is_text_subtype(PyTypeObject *t) {
+    return PyType_IsSubtype(t, &PyUnicode_Type) || PyType_IsSubtype(t, &PyBytes_Type);
+}
 static OopType foreign_str_value_oop(PyObject *obj) {
     PyObject *w = foreign_str_value(obj);
     return w ? pyobj_oop(w) : OOP_ILLEGAL;
@@ -2720,6 +2745,7 @@ static void foreign_class_method_names(PyTypeObject *type, char *buf, size_t cap
    ``setattr(dtypes, DType.__name__, DType)'' wrote one attribute 24 times
    and np.dtypes.BoolDType never existed. */
 static int64 foreign_compare_hash_bits(PyObject *obj);   /* see below */
+static OopType foreign_text_value_oop(PyObject *obj);
 static OopType foreign_proxy_oop(PyObject *obj) {
     if (g_diag_on == 1) diag_foreign(obj);
 
@@ -2776,9 +2802,19 @@ static OopType foreign_proxy_oop(PyObject *obj) {
             "foreignExceptionTypeForPointer:typeName:baseName:isShimType:classMethods:",
             args, 5);
     }
-    OopType args[3] = { GciI64ToOop((int64)(intptr_t)obj), GciNewString(nm),
-                        GciI64ToOop(foreign_compare_hash_bits(obj)) };
-    return GciPerform(server, "foreignProxyForPointer:typeName:ops:", args, 3);
+    int64 bits = foreign_compare_hash_bits(obj);
+    if (!is_type && mt != NULL
+            && (mt->tp_flags & (Py_TPFLAGS_UNICODE_SUBCLASS | Py_TPFLAGS_BYTES_SUBCLASS)))
+        bits |= 8;
+    OopType args[4] = { GciI64ToOop((int64)(intptr_t)obj), GciNewString(nm),
+                        GciI64ToOop(bits), OOP_NIL };
+    OopType r = GciPerform(server, "foreignProxyForPointer:typeName:ops:", args, 3);
+    if (!(bits & 8) || r != GciI64ToOop(0)) return r;
+    /* A str or bytes of the type's own, crossing for the first time: it goes
+       as a string that stands for the C object, so it is built from the
+       value (CPythonShim>>foreignProxyForPointer:typeName:ops:value:). */
+    args[3] = foreign_text_value_oop(obj);
+    return GciPerform(server, "foreignProxyForPointer:typeName:ops:value:", args, 4);
 }
 
 /* ABI-identical to CPython 3.14's PyTupleObject: PyObject_VAR_HEAD, then a
@@ -3153,12 +3189,15 @@ static OopType take_result(PyObject *r) {
 }
 
 /* A type's tp_mro, read inline when it is a real-layout tuple -- the one
-   grail_set_mro builds -- and nothing otherwise: PyType_IsSubtype runs on
-   every type check, and asking the server for a Grail tuple's items there
-   recursed until the stack ran out. */
+   grail_set_mro builds, or the one a subtype mirror is born with
+   (CPythonShim>>___mroTupleFor:base:), which Smalltalk builds and so nothing
+   registers -- and nothing otherwise: PyType_IsSubtype runs on every type
+   check, and asking the server for a Grail tuple's items there recursed until
+   the stack ran out. */
 static Py_ssize_t real_mro_items(PyTypeObject *t, PyObject *const **items) {
     PyObject *mro = t ? t->tp_mro : NULL;
-    if (mro == NULL || mro->ob_type != &PyTuple_Type || !is_real_layout(mro)) return 0;
+    if (mro == NULL || mro->ob_type != &PyTuple_Type) return 0;
+    if (!is_real_layout(mro) && !is_subtype_mirror(t)) return 0;
     *items = ((ShimTupleObject *)mro)->ob_item;
     return ((ShimTupleObject *)mro)->ob_size;
 }
@@ -3864,25 +3903,41 @@ static int is_foreign_type(PyObject *obj) {
     return mt != NULL && (mt == &PyType_Type || PyType_IsSubtype(mt, &PyType_Type));
 }
 
-static PyObject *foreign_type_dict_lookup(PyTypeObject *t, const char *name) {
-    for (; t != NULL; t = t->tp_base) {
-        if (t->tp_dict == NULL) continue;
-        PyObject *v = PyDict_GetItemString(t->tp_dict, name);
-        if (v != NULL) { Py_INCREF(v); return v; }
-    }
-    return NULL;
+/* The types t has attributes from, in the order CPython looks: its MRO, or
+   the tp_base chain of a type nobody readied, which has none to read.
+   tp_base alone misses a second base -- numpy.str_ is (str, character), so
+   its chain is str_, str, object, and np.str_('ab').dtype, which
+   numpy.generic defines, was an AttributeError.  A subtype mirror has none of
+   its own.
+
+       MroWalk w;
+       for (PyTypeObject *t = mro_first(&w, start); t != NULL; t = mro_next(&w))
+*/
+typedef struct { PyTypeObject *t; PyObject *const *items; Py_ssize_t n, i; } MroWalk;
+
+static PyTypeObject *mro_first(MroWalk *w, PyTypeObject *t) {
+    w->t = subtype_real_base(t);
+    w->n = real_mro_items(w->t, &w->items);
+    w->i = 0;
+    return w->t;
+}
+
+static PyTypeObject *mro_next(MroWalk *w) {
+    if (w->n > 0) return ++w->i < w->n ? (PyTypeObject *)w->items[w->i] : NULL;
+    return w->t = w->t->tp_base;
 }
 
 /* PyObject_GenericGetAttr's walk, for a wheel's own object: along the type
    chain, the type's dict, then its method table (a bound builtin function --
-   PyCMethod_New, shim_pyo3.cc), then its getset table (call the getter).  On
-   a TYPE object only METH_CLASS / METH_STATIC methods bind, to the type or to
-   nothing.  NULL with no error set means "not found here", which the caller
-   may still try elsewhere. */
+   PyCMethod_New, shim_pyo3.cc), then its getset table (call the getter) --
+   each type's before the next one's, as in CPython, where all of them are in
+   its dict.  On a TYPE object only METH_CLASS / METH_STATIC methods bind, to
+   the type or to nothing.  NULL with no error set means "not found here",
+   which the caller may still try elsewhere. */
 extern "C" PyObject *PyCMethod_New(PyMethodDef *, PyObject *, PyObject *, PyTypeObject *);
 
 /* A descriptor made for a TYPE read, kept in the defining type's tp_dict --
-   where CPython's PyType_Ready put it -- so foreign_type_dict_lookup answers
+   where CPython's PyType_Ready put it -- so foreign_generic_getattr answers
    the same object on every later read. */
 static PyObject *cache_type_descr(PyTypeObject *owner, const char *name,
                                   PyObject *descr) {
@@ -4052,16 +4107,18 @@ extern "C" int PyMember_SetOne(char *addr, PyMemberDef *m, PyObject *v) {
 }
 
 /* The PyMemberDef named ``name'' on t's chain, or NULL. */
-static PyMemberDef *foreign_member_named(PyTypeObject *t, const char *name) {
-    for (; t != NULL; t = t->tp_base)
+static PyMemberDef *foreign_member_named(PyTypeObject *start, const char *name) {
+    MroWalk w;
+    for (PyTypeObject *t = mro_first(&w, start); t != NULL; t = mro_next(&w))
         for (PyMemberDef *m = t->tp_members; m && m->name; m++)
             if (strcmp(m->name, name) == 0) return m;
     return NULL;
 }
 
 /* A getset entry -- a data descriptor -- named ``name'' on t's chain. */
-static PyGetSetDef *foreign_getset_named(PyTypeObject *t, const char *name) {
-    for (; t != NULL; t = t->tp_base)
+static PyGetSetDef *foreign_getset_named(PyTypeObject *start, const char *name) {
+    MroWalk w;
+    for (PyTypeObject *t = mro_first(&w, start); t != NULL; t = mro_next(&w))
         for (PyGetSetDef *gs = t->tp_getset; gs && gs->name; gs++)
             if (strcmp(gs->name, name) == 0) return gs;
     return NULL;
@@ -4298,9 +4355,9 @@ static int64 foreign_compare_hash_bits(PyObject *obj) {
     if (foreign_tp_richcompare(t) != NULL) bits |= 1;
     if (foreign_tp_hash(t, &unhashable) != NULL) bits |= 2;
     if (unhashable) bits |= 4;
-    /* A subclass of float compares and hashes as float does
-       (float_subtype_op), whatever slots its own type lacks. */
-    if (PyType_IsSubtype(t, &PyFloat_Type) || PyType_IsSubtype(t, &PyUnicode_Type)) {
+    /* A subclass of float, str or bytes compares and hashes as they do
+       (float_subtype_op, text_subtype_op), whatever slots its own type lacks. */
+    if (PyType_IsSubtype(t, &PyFloat_Type) || is_text_subtype(t)) {
         bits |= 1;
         if (!unhashable) bits |= 2;
     }
@@ -4418,14 +4475,16 @@ static PyObject *float_subtype_op(PyObject *self, const ForeignOpDef *d, PyObjec
     return NULL;
 }
 
-/* An instance of a str subtype (numpy.str_) as str does it, on the text it
-   carries in str's layout, for an operation its own type has no slot for:
-   + and * are str's sq_concat and sq_repeat, which CPython also falls back
-   to when the type's nb_add / nb_multiply answers NotImplemented (numpy's
-   generic scalar arithmetic does for a str). */
-static PyObject *str_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
+/* An instance of a str or bytes subtype (numpy.str_, numpy.bytes_) as str or
+   bytes does it, on the content it carries in the built-in's layout, for an
+   operation its own type has no slot for: + and * are the built-in's sq_concat
+   and sq_repeat, which CPython also falls back to when the type's nb_add /
+   nb_multiply answers NotImplemented (numpy's generic scalar arithmetic does
+   for a str). */
+static PyObject *text_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
     (void)b;
     PyObject *s = foreign_str_value(self);
+    if (s == NULL) s = foreign_bytes_value(self);
     if (s == NULL) return NULL;
     switch (d->kind) {
         case FOP_BIN: case FOP_RBIN: case FOP_IBIN: {
@@ -4462,7 +4521,7 @@ static PyObject *str_subtype_op(PyObject *self, const ForeignOpDef *d, PyObject 
     return NULL;
 }
 
-static int is_str_concat_op(const ForeignOpDef *d) {
+static int is_text_concat_op(const ForeignOpDef *d) {
     return (d->kind == FOP_BIN || d->kind == FOP_RBIN || d->kind == FOP_IBIN)
         && (d->off == (int)offsetof(PyNumberMethods, nb_add) || d->off == (int)offsetof(PyNumberMethods, nb_inplace_add)
             || d->off == (int)offsetof(PyNumberMethods, nb_multiply) || d->off == (int)offsetof(PyNumberMethods, nb_inplace_multiply));
@@ -4471,14 +4530,14 @@ static int is_str_concat_op(const ForeignOpDef *d) {
 static PyObject *foreign_op_invoke_slots(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b);
 static PyObject *foreign_op_invoke(PyObject *self, const ForeignOpDef *d, PyObject *a, PyObject *b) {
     PyTypeObject *t = Py_TYPE(self);
-    if (t != NULL && PyType_IsSubtype(t, &PyUnicode_Type) && !is_foreign_type(self)) {
+    if (t != NULL && is_text_subtype(t) && !is_foreign_type(self)) {
         if (!foreign_op_present(t, d)) {
-            PyObject *r = str_subtype_op(self, d, a, b);
+            PyObject *r = text_subtype_op(self, d, a, b);
             if (r != NULL || PyErr_Occurred()) return r;
-        } else if (is_str_concat_op(d)) {
+        } else if (is_text_concat_op(d)) {
             PyObject *r = foreign_op_invoke_slots(self, d, a, b);
             if (r != Py_NotImplemented) return r;
-            return str_subtype_op(self, d, a, b);
+            return text_subtype_op(self, d, a, b);
         }
     }
     return foreign_op_invoke_slots(self, d, a, b);
@@ -4945,6 +5004,96 @@ static int is_builtin_static_type(PyTypeObject *t) {
     return 0;
 }
 
+/* One of the builtin types whose VALUE an instance of a C subtype holds in
+   the layout it shares with them (foreign_value_attr). */
+static int is_value_type(PyTypeObject *t) {
+    return t == &PyUnicode_Type || t == &PyBytes_Type || t == &PyFloat_Type || t == &PyComplex_Type;
+}
+
+static int object_has_attr(const char *name) {
+    PyObject *own = PyObject_GetAttrString((PyObject *)&PyBaseObject_Type, name);
+    if (own == NULL) { PyErr_Clear(); return 0; }
+    Py_DECREF(own);
+    return 1;
+}
+
+/* Does Grail's str, bytes, float or complex define name, rather than have
+   object's or none?  Two calls to the server, so the answer is kept: it was
+   110 of the 120 us np.str_('ab').item took, and a builtin's attributes
+   cannot be changed.  A name too long to keep is asked every time. */
+static int value_type_defines(PyTypeObject *t, const char *name) {
+    static struct { PyTypeObject *t; char name[40]; int own; } memo[256];
+    unsigned h = (unsigned)((uintptr_t)t >> 4);
+    for (const char *p = name; *p; p++) h = h * 31 + (unsigned char)*p;
+    auto *e = &memo[h % 256];
+    if (e->t == t && strcmp(e->name, name) == 0) return e->own;
+    PyObject *v = PyObject_GetAttrString((PyObject *)t, name);
+    if (v == NULL) PyErr_Clear();
+    PyObject *o = v == NULL ? NULL : PyObject_GetAttrString((PyObject *)&PyBaseObject_Type, name);
+    if (v != NULL && o == NULL) PyErr_Clear();
+    int own = v != NULL && (o == NULL || PyObject_RichCompareBool(v, o, Py_EQ) == 0);
+    Py_XDECREF(v);
+    Py_XDECREF(o);
+    if (strlen(name) < sizeof(e->name)) {
+        e->t = t;
+        strcpy(e->name, name);
+        e->own = own;
+    }
+    return own;
+}
+
+/* Does a C type in t's MRO, before the str or bytes it derives from, redefine
+   one of that built-in's methods?  Operators are not asked about: they go to
+   the type's slots whatever stands for the object. */
+static int overrides_value_method(PyTypeObject *t, PyTypeObject *value_base) {
+#define GRAIL_OVERRIDES(n) ((n)[0] != '_' && value_type_defines(value_base, (n)))
+    MroWalk w;
+    for (PyTypeObject *c = mro_first(&w, t); c != NULL && c != value_base; c = mro_next(&w)) {
+        for (PyMethodDef *m = c->tp_methods; m && m->ml_name; m++)
+            if (GRAIL_OVERRIDES(m->ml_name)) return 1;
+        for (PyMemberDef *m = c->tp_members; m && m->name; m++)
+            if (GRAIL_OVERRIDES(m->name)) return 1;
+        for (PyGetSetDef *g = c->tp_getset; g && g->name; g++)
+            if (GRAIL_OVERRIDES(g->name)) return 1;
+        PyObject *keys = c->tp_dict ? PyDict_Keys(c->tp_dict) : NULL;
+        for (Py_ssize_t i = 0; keys != NULL && i < PyList_Size(keys); i++) {
+            const char *k = PyUnicode_AsUTF8(PyList_GetItem(keys, i));
+            if (k != NULL && GRAIL_OVERRIDES(k)) { Py_DECREF(keys); return 1; }
+        }
+        Py_XDECREF(keys);
+    }
+#undef GRAIL_OVERRIDES
+    return 0;
+}
+
+/* The value of obj, an instance of a C subtype of str or bytes, as Grail's own
+   str or bytes.  nil when its type redefines one of the built-in's methods: a
+   call Grail compiles as a direct send would run the built-in's, so such an
+   object crosses as a plain proxy, which asks C. */
+static OopType foreign_text_value_oop(PyObject *obj) {
+    PyTypeObject *t = Py_TYPE(obj);
+    int is_str = (t->tp_flags & Py_TPFLAGS_UNICODE_SUBCLASS) != 0;
+    PyTypeObject *base = is_str ? &PyUnicode_Type : &PyBytes_Type;
+    if (!PyType_IsSubtype(t, base)) return OOP_NIL;
+    /* The object may be crossing as part of an error C has already set. */
+    PyObject *pending = PyErr_GetRaisedException();
+    PyObject *v = overrides_value_method(t, base) ? NULL
+        : is_str ? foreign_str_value(obj) : foreign_bytes_value(obj);
+    if (pending != NULL) PyErr_SetRaisedException(pending);
+    return v == NULL ? OOP_NIL : pyobj_oop(v);
+}
+
+/* An attribute of obj, an instance of a C subtype of t, read off the plain
+   str, bytes, float or complex it is. */
+static PyObject *foreign_value_attr(PyObject *obj, PyTypeObject *t, const char *name) {
+    const double *d = (const double *)((char *)obj + 16);
+    PyObject *val = t == &PyUnicode_Type ? foreign_str_value(obj)
+                  : t == &PyBytes_Type ? foreign_bytes_value(obj)
+                  : t == &PyFloat_Type ? PyFloat_FromDouble(d[0])
+                                       : PyComplex_FromDoubles(d[0], d[1]);
+    return val == NULL ? NULL : PyObject_GetAttrString(val, name);
+}
+
 extern "C" PyObject *PyMethod_New(PyObject *func, PyObject *self);   /* shim_numpy.cc */
 /* A C type's own names, as its __dict__ has them in CPython: its tp_dict
    (what Cython and cache_type_descr put there) and what PyType_Ready would
@@ -5092,30 +5241,62 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         if (strcmp(name, "__doc__") == 0) return foreign_type_doc(t);
         if (strcmp(name, "__dict__") == 0) return foreign_type_dict(t);
     }
-    PyObject *v = foreign_type_dict_lookup(start, name);
-    /* A descriptor found in the type's dict binds to an instance, as in
-       CPython's PyObject_GenericGetAttr.  A type read caches one there
-       (cache_type_descr: ``dtype.char'' read for its docstring), and the next
-       read off an INSTANCE -- ``dtype('int8').char'' -- answered the member
-       descriptor itself, not the character. */
-    if (v != NULL && !is_type && Py_TYPE(v) != NULL && plausible_pyobj(Py_TYPE(v))
-            && Py_TYPE(v)->tp_descr_get != NULL)
-        return Py_TYPE(v)->tp_descr_get(v, obj, (PyObject *)start);
-    /* A GRAIL function in a C type's dict binds too, as a function's __get__
-       does: Cython 3.3 keeps a cdef class's methods there as functions, and
-       ``ss.generate_state(2)'' called the unbound function ("takes at least
-       1 positional argument (0 given)").  Through types.MethodType, which is
-       what PyMethod_New is. */
-    if (v != NULL && !is_type && !is_foreign(v) && Py_TYPE(v) != NULL
-            && Py_TYPE(v)->tp_name != NULL && strcmp(Py_TYPE(v)->tp_name, "function") == 0) {
-        PyObject *bound = PyMethod_New(v, obj);
-        Py_DECREF(v);
-        return bound;
+    /* ``T.__new__'', on T itself only: its tp_new_wrapper, kept in T's dict
+       as CPython keeps it, so every read answers the same object.  Before a
+       base's: numpy.generic.__new__, once read, answered for
+       numpy.float32.__new__ and built a 0.0. */
+    if (is_type && strcmp(name, "__new__") == 0) {
+        PyTypeObject *t = subtype_real_base(start);
+        if (t->tp_new != NULL && (t->tp_dict == NULL || PyDict_GetItemString(t->tp_dict, name) == NULL))
+            return cache_type_descr(t, name, PyCMethod_New(&grail_tp_new_def, (PyObject *)t, NULL, NULL));
     }
-    if (v != NULL) return v;
-    for (PyTypeObject *t = start; t != NULL; t = t->tp_base) {
-        for (PyMethodDef *ml = t->tp_methods; ml && ml->ml_name; ml++) {
-            if (strcmp(ml->ml_name, name) != 0) continue;
+    MroWalk w;
+    PyTypeObject *value_base = NULL;   /* the str, bytes, float or complex passed */
+    for (PyTypeObject *t = mro_first(&w, start); t != NULL; t = mro_next(&w)) {
+        if (value_base == NULL && is_value_type(t)) value_base = t;
+        PyObject *v = t->tp_dict != NULL ? PyDict_GetItemString(t->tp_dict, name) : NULL;
+        PyMethodDef *ml = v == NULL ? t->tp_methods : NULL;
+        while (ml && ml->ml_name && strcmp(ml->ml_name, name) != 0) ml++;
+        if (ml && !ml->ml_name) ml = NULL;
+        PyGetSetDef *gs = v == NULL && ml == NULL ? t->tp_getset : NULL;
+        while (gs && gs->name && (strcmp(gs->name, name) != 0 || (!is_type && gs->get == NULL))) gs++;
+        if (gs && !gs->name) gs = NULL;
+        /* A struct field (tp_members): its value off an instance, its member
+           descriptor off the type (numpy documents ``flatiter.base''). */
+        PyMemberDef *mb = v == NULL && ml == NULL && gs == NULL ? t->tp_members : NULL;
+        while (mb && mb->name && strcmp(mb->name, name) != 0) mb++;
+        if (mb && !mb->name) mb = NULL;
+        if (v == NULL && ml == NULL && gs == NULL && mb == NULL) continue;
+        /* Grail's str comes before numpy.generic in numpy.str_'s MRO, and its
+           __format__ and __sizeof__ before generic's. */
+        if (value_base != NULL && value_base != t && value_type_defines(value_base, name))
+            return is_type ? PyObject_GetAttrString((PyObject *)value_base, name)
+                           : foreign_value_attr(obj, value_base, name);
+        if (v != NULL) {
+            Py_INCREF(v);
+            if (is_type) return v;
+            /* A descriptor found in the type's dict binds to an instance, as
+               in CPython's PyObject_GenericGetAttr.  A type read caches one
+               there (cache_type_descr: ``dtype.char'' read for its docstring),
+               and the next read off an INSTANCE -- ``dtype('int8').char'' --
+               answered the member descriptor itself, not the character. */
+            PyTypeObject *vt = Py_TYPE(v);
+            if (vt != NULL && plausible_pyobj(vt) && vt->tp_descr_get != NULL)
+                return vt->tp_descr_get(v, obj, (PyObject *)start);
+            /* A GRAIL function in a C type's dict binds too, as a function's
+               __get__ does: Cython 3.3 keeps a cdef class's methods there as
+               functions, and ``ss.generate_state(2)'' called the unbound
+               function ("takes at least 1 positional argument (0 given)").
+               Through types.MethodType, which is what PyMethod_New is. */
+            if (!is_foreign(v) && vt != NULL && vt->tp_name != NULL
+                    && strcmp(vt->tp_name, "function") == 0) {
+                PyObject *bound = PyMethod_New(v, obj);
+                Py_DECREF(v);
+                return bound;
+            }
+            return v;
+        }
+        if (ml != NULL) {
             if (ml->ml_flags & METH_STATIC)
                 return PyCMethod_New(ml, NULL, NULL, t);
             if (ml->ml_flags & METH_CLASS)
@@ -5124,23 +5305,13 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
             if (is_type) return cache_type_descr(t, name, PyDescr_NewMethod(t, ml));
             return PyCMethod_New(ml, obj, NULL, t);
         }
-        for (PyGetSetDef *gs = t->tp_getset; gs && gs->name; gs++) {
-            if (strcmp(gs->name, name) != 0) continue;
+        if (gs != NULL) {
             if (is_type) return cache_type_descr(t, name, PyDescr_NewGetSet(t, gs));
-            if (gs->get) return gs->get(obj, gs->closure);
+            return gs->get(obj, gs->closure);
         }
-        /* A struct field (tp_members): its value off an instance, its member
-           descriptor off the type (numpy documents ``flatiter.base''). */
-        for (PyMemberDef *m = t->tp_members; m && m->name; m++) {
-            if (strcmp(m->name, name) != 0) continue;
-            if (is_type) return cache_type_descr(t, name, PyDescr_NewMember(t, m));
-            return PyMember_GetOne((const char *)obj, m);
-        }
+        if (is_type) return cache_type_descr(t, name, PyDescr_NewMember(t, mb));
+        return PyMember_GetOne((const char *)obj, mb);
     }
-    /* ``T.__new__'', on T itself only: its tp_new_wrapper, kept in T's dict
-       as CPython keeps it, so every read answers the same object. */
-    if (is_type && strcmp(name, "__new__") == 0 && start->tp_new != NULL)
-        return cache_type_descr(start, name, PyCMethod_New(&grail_tp_new_def, obj, NULL, NULL));
     if (!is_type && strcmp(name, "__get__") == 0 && start->tp_descr_get != NULL)
         return PyCMethod_New(&grail_descr_get_def, obj, NULL, NULL);
     if (!is_type && strcmp(name, "__set__") == 0 && start->tp_descr_set != NULL)
@@ -5172,43 +5343,32 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         "mro", "__subclasses__" };
     for (size_t i = 0; is_type && i < sizeof(type_data_descrs) / sizeof(type_data_descrs[0]); i++)
         if (strcmp(name, type_data_descrs[i]) == 0) return NULL;
+    /* The shim's own str or float is the Grail class: its caller asks that.
+       Its tp_base is object, whose __format__ and __repr__ C read as str's. */
+    if (is_type && is_builtin_static_type(start)) return NULL;
     if (is_type) {
-        for (PyTypeObject *t = start->tp_base; t != NULL && plausible_pyobj((PyObject *)t); t = t->tp_base) {
+        for (PyTypeObject *t = mro_first(&w, start); t != NULL && plausible_pyobj((PyObject *)t); t = mro_next(&w)) {
             if (!is_builtin_static_type(t)) continue;
             PyObject *v = PyObject_GetAttrString((PyObject *)t, name);
             if (v == NULL) PyErr_Clear();
             return v;
         }
     }
-    /* An INSTANCE whose chain reaches float, complex or str is one: past its
-       C chain it has that type's own methods, bound to its value -- the value
-       read from the layout it shares with float, complex and str.
+    /* An INSTANCE whose MRO has str, bytes, float or complex is one: past its
+       C types it has that type's own methods, bound to its value.
        numpy.float64 and numpy.complex128 subclass them, and
        complex(np.complex128(2-1j)) found no __complex__ and took __float__,
        answering (2+0j); np.str_('ab').upper() found no upper, and np.char
-       calls str's methods on each element.  Not a name object defines: those
-       keep their C or Grail answers. */
-    PyObject *const *mitems;
-    Py_ssize_t nm = is_type || name[0] == '\0' ? 0 : real_mro_items(start, &mitems);
-    if (nm > 0) {
-        for (Py_ssize_t mi = 1; mi < nm; mi++) {
-            PyTypeObject *t = (PyTypeObject *)mitems[mi];
-            if (t != &PyFloat_Type && t != &PyComplex_Type && t != &PyUnicode_Type) continue;
-            /* __format__ is object's too, but float's and complex's own. */
-            if (strcmp(name, "__format__") != 0) {
-                PyObject *own = PyObject_GetAttrString((PyObject *)&PyBaseObject_Type, name);
-                if (own != NULL) { Py_DECREF(own); return NULL; }
-                PyErr_Clear();
-            }
-            const double *d = (const double *)((char *)obj + 16);
-            PyObject *val = t == &PyUnicode_Type ? foreign_str_value(obj)
-                          : t == &PyFloat_Type ? PyFloat_FromDouble(d[0])
-                                               : PyComplex_FromDoubles(d[0], d[1]);
-            if (val == NULL) { PyErr_Clear(); return NULL; }
-            PyObject *v = PyObject_GetAttrString(val, name);
-            if (v == NULL) PyErr_Clear();
-            return v;
-        }
+       calls str's methods on each element.  Not a name object defines, as
+       __repr__: those keep their C or Grail answers.  __format__ and the
+       operators C has no slot for (numpy.str_'s __eq__ and __hash__) are
+       these types' own all the same. */
+    if (!is_type && value_base != NULL && name[0] != '\0'
+            && (op != NULL || strcmp(name, "__format__") == 0
+                    ? value_type_defines(value_base, name) : !object_has_attr(name))) {
+        PyObject *v = foreign_value_attr(obj, value_base, name);
+        if (v == NULL) PyErr_Clear();
+        return v;
     }
     return NULL;
 }
@@ -5270,6 +5430,23 @@ extern "C" PyObject *PyObject_GetAttrString(PyObject *obj, const char *name) {
     OopType addrOop = GciPerform(server, "PyObject_GetAttrString:name:", args, 2);
     if (check_gci_error()) return NULL;
     return new_ref_from(addrOop);
+}
+
+/* For _PyType_Lookup: the descriptor a Grail class holds for name, or value,
+   what reading name off the class answered, when that is the entry itself
+   (CPythonShim>>___typeEntryOf:name:value:).  A wheel's own type is read in C,
+   entries and all, by foreign_generic_getattr. */
+extern "C" PyObject *_grail_type_entry(PyTypeObject *type, PyObject *name, PyObject *value) {
+    if (is_foreign(value) || (is_foreign((PyObject *)type) && !is_type_mirror((PyObject *)type)
+                              && !is_grail_class_type((PyObject *)type)))
+        return value;
+    const char *s = PyUnicode_AsUTF8(name);
+    if (s == NULL) { PyErr_Clear(); return value; }
+    OopType args[3] = { pyobj_oop((PyObject *)type), GciNewString(s), pyobj_oop(value) };
+    OopType r = GciPerform(server, "___typeEntryOf:name:value:", args, 3);
+    if (check_gci_error()) { PyErr_Clear(); return value; }
+    PyObject *entry = addr_to_pyobj(r);
+    return entry != NULL ? entry : value;
 }
 
 extern "C" int PyObject_HasAttrString(PyObject *obj, const char *name) {
@@ -8185,9 +8362,8 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
     return 0;
 }
 
-/* Walk the tp_base chain (single inheritance — the shim does not build
-   tp_mro).  Sufficient for numpy's metaclasses (PyArrayDTypeMeta_Type
-   subclasses type) and the PyObject_TypeCheck paths numpy relies on. */
+/* The tp_base chain first, which answers most checks and is all there is for
+   a type nobody readied, then the MRO. */
 extern "C" int PyType_IsSubtype(PyTypeObject *a, PyTypeObject *b) {
     if (a == NULL || b == NULL) return 0;
     for (PyTypeObject *t = a; t != NULL; t = t->tp_base)
@@ -8703,8 +8879,6 @@ static OopType shimDynLoad(OopType pathOop, OopType nameOop)
    numpy.random's would nest three deep, past the two in flight GemStone
    allowed before 4.0.0.a8 (64 since).  A load the server would do as a user
    action of its own still costs one more. */
-extern "C" PyObject *PyErr_GetRaisedException(void);        /* shim_pyo3.cc */
-extern "C" void PyErr_SetRaisedException(PyObject *exc);
 extern "C" PyObject *_grail_import_level(PyObject *name, PyObject *globals, PyObject *locals,
                                          PyObject *fromlist, int level) {
     if (name == NULL || !PyUnicode_Check(name)) {
@@ -9427,7 +9601,9 @@ static OopType shimDataDescriptorNames(OopType typeOop)
     char buf[8192];
     size_t used = 0;
     buf[0] = '\0';
-    for (; t != NULL && plausible_pyobj((PyObject *)t) && !FOREIGN_SLOT_STOP(t); t = t->tp_base) {
+    MroWalk w;
+    for (t = mro_first(&w, t); t != NULL && plausible_pyobj((PyObject *)t); t = mro_next(&w)) {
+        if (FOREIGN_SLOT_STOP(t)) continue;
         for (PyGetSetDef *gs = t->tp_getset; gs && gs->name; gs++) {
             int n = snprintf(buf + used, sizeof(buf) - used, "%s ", gs->name);
             if (n < 0 || (size_t)n >= sizeof(buf) - used) break;
@@ -9472,8 +9648,9 @@ static OopType shimForeignDirNames(OopType ptrOop)
         PyObject *s = PyUnicode_FromString(d->name);
         if (s != NULL) { PyList_Append(names, s); Py_DECREF(s); }
     }
-    for (; t != NULL && plausible_pyobj((PyObject *)t) && !FOREIGN_SLOT_STOP(t); t = t->tp_base)
-        foreign_type_own_names(t, names);
+    MroWalk w;
+    for (t = mro_first(&w, t); t != NULL && plausible_pyobj((PyObject *)t); t = mro_next(&w))
+        if (!FOREIGN_SLOT_STOP(t)) foreign_type_own_names(t, names);
     PyErr_Clear();
     buffer_cache_clear();
     OopType res = pyobj_oop(names);
@@ -9608,6 +9785,11 @@ static OopType shimTypeMirrorLayout(OopType ignored)
         (int64)(intptr_t)PyNumber_Long,
         (int64)(intptr_t)PyNumber_Float,
         (int64)(intptr_t)PyNumber_Index,
+        /* 37-39: tp_repr, tp_str and tp_hash, which Smalltalk asks a C type
+           for (CPythonShim>>foreignType:hasOwn:). */
+        (int64)offsetof(PyTypeObject, tp_repr),
+        (int64)offsetof(PyTypeObject, tp_str),
+        (int64)offsetof(PyTypeObject, tp_hash),
     };
     int n = (int)(sizeof(vals) / sizeof(vals[0]));
     OopType sizeOop = GciI64ToOop(n);

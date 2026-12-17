@@ -585,10 +585,10 @@ CPythonShim >> ___buildTypeMirrorFor: aClass [
 		m int64At: (lay at: 23) put: (lay at: 25)].
 	(self ___classDefinesReal: #'__next__' in: aClass) ifTrue: [
 		m int64At: (lay at: 24) put: (lay at: 26)].
-	"tp_descr_get for a class whose instances bind -- a function, an
-	UnboundMethod, a descriptor class: Cython binds a special method it looked
-	up on the type through it (``with lock:'' in numpy.random)."
-	(self ___classDefinesReal: #'__get__:_:' in: aClass) ifTrue: [
+	"tp_descr_get for a class whose instances bind -- a function, a
+	descriptor class: Cython binds a special method it looked up on the type
+	through it (``with lock:'' in numpy.random)."
+	(self ___classBinds: aClass) ifTrue: [
 		m int64At: (lay at: 27) put: (lay at: 28)].
 	"tp_as_number with nb_int / nb_float / nb_index for a class that converts,
 	each only if the class defines it: cffi converts a non-int through an
@@ -608,6 +608,39 @@ CPythonShim >> ___buildTypeMirrorFor: aClass [
 ]
 
 { #category : 'Grail-Wrapping' }
+CPythonShim >> ___callableTypeAddrFor: aValue [
+	"The C type of a function, a method or a builtin: the mirror of what type()
+	answers for THIS value, as C's Py_TYPE is.  One Smalltalk class stands for
+	several Python types here -- a BoundMethod is a module-level def, a bound
+	method or a builtin, a block is a nested def -- so the class cannot decide
+	it, for the first instance to cross or for any other.
+
+	It matters because C binds through that type's tp_descr_get, and only a
+	function has one.  Typed as plain ``object'', a def that C found in a type's
+	dict was called with no self: numpy wraps SeedSequence.generate_state in a
+	nested def (@np.errstate), and ``import numpy.random'' failed calling it.
+
+	A method bound to an instance keeps object's type.  It is no function, so
+	C has nothing to bind, and C gets a new one from every attribute read: to
+	ask type() each time doubled the cost of Cython's ``with lock:''.
+
+	No ^ inside a block: this runs inside a user action (see typeAddrFor:)."
+
+	| addr pyType |
+	addr := typeAddresses at: Object ifAbsent: [0].
+	(typeAddresses includesKey: #'___mirrorLayout___') ifFalse: [^ addr].
+	((aValue isKindOf: BoundMethod)
+		and: [((aValue receiver isKindOf: module) or: [aValue receiver isBehavior]) not])
+			ifTrue: [^ addr].
+	pyType := [(builtins @env1:instance) @env1:type: aValue]
+		on: AbstractException do: [:e | e return: nil].
+	(pyType notNil and: [pyType isBehavior]) ifFalse: [^ addr].
+	^ [(self typeObjectFor: pyType) memoryAddress]
+		on: AbstractException do: [:e | e return: addr]
+
+]
+
+{ #category : 'Grail-Wrapping' }
 CPythonShim >> ___cBufferHolding: aByteObject [
 	"A gcMalloc'd copy of aByteObject's bytes with a NUL after them."
 
@@ -616,6 +649,17 @@ CPythonShim >> ___cBufferHolding: aByteObject [
 	self ___copyBytesOf: aByteObject into: b.
 	b uint8At: aByteObject size put: 0.
 	^ b
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> ___classBinds: aClass [
+	"Does aClass define __get__, so that its instances are descriptors?  Both
+	spellings count: ``def __get__(self, obj, owner)'' compiles to the first,
+	and the usual ``owner=None'' to the second, its varargs transport."
+
+	^ (self ___classDefinesReal: #'__get__:_:' in: aClass)
+		or: [self ___classDefinesReal: #'___get__:kw:' in: aClass]
 
 ]
 
@@ -854,28 +898,57 @@ CPythonShim >> ___mirrorNameFor: aClass [
 CPythonShim >> ___mroTupleFor: aMirror base: baseAddr [
 	"A subtype mirror's tp_mro: a tuple in CPython's layout -- refcount,
 	PyTuple_Type, size, the 3.14 hash cache, then the items inline -- holding
-	the mirror and each type along its tp_base chain.  numpy reads it inline
-	for a subclass of one of its scalar types (_descr_from_subtype takes item
-	1), and the shim's PyType_Ready computes no tp_mro, so the copy of the
-	base's was NULL and np.dtype(F) for ``class F(np.float64)'' crashed the
-	gem."
+	the mirror and then the base's MRO, which is the C3 order for one base.
+	numpy reads it inline for a subclass of one of its scalar types
+	(_descr_from_subtype takes item 1), and the shim's PyType_Ready computes no
+	tp_mro for a mirror, so the copy of the base's was NULL and np.dtype(F) for
+	``class F(np.float64)'' crashed the gem.
 
-	| lay size chain addr t |
+	Following tp_base instead lost the base's other bases: numpy.float64 is
+	(floating, float), so PyType_IsSubtype(F, &PyFloat_Type) was 0 and C took
+	F(1.5) for no float -- no hash, no hex().  That chain is what is left for a
+	base with no MRO of its own."
+
+	| lay size mros addr t |
 	lay := self ___mirrorLayout.
 	size := lay at: 1.
-	chain := OrderedCollection with: aMirror memoryAddress.
-	addr := baseAddr.
-	[addr ~= 0] whileTrue: [
-		chain add: addr.
-		addr := (CByteArray fromCPointer: (CPointer forAddress: addr) numBytes: size)
-			int64At: (lay at: 5)].
-	t := CByteArray gcMalloc: 32 + (8 * chain size).
+	mros := OrderedCollection with: aMirror memoryAddress.
+	(self ___mroTypeAddrsOf: baseAddr) ifNil: [
+		addr := baseAddr.
+		[addr ~= 0] whileTrue: [
+			mros add: addr.
+			addr := (CByteArray fromCPointer: (CPointer forAddress: addr) numBytes: size)
+				int64At: (lay at: 5)]]
+	ifNotNil: [:addrs | mros addAll: addrs].
+	t := CByteArray gcMalloc: 32 + (8 * mros size).
 	t int64At: 0 put: 16rC0000000.
 	t int64At: 8 put: (lay at: 22).
-	t int64At: 16 put: chain size.
+	t int64At: 16 put: mros size.
 	t int64At: 24 put: -1.
-	chain doWithIndex: [:a :i | t int64At: 24 + (8 * i) put: a].
+	mros doWithIndex: [:a :i | t int64At: 24 + (8 * i) put: a].
 	^ t
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> ___mroTypeAddrsOf: typeAddr [
+	"The addresses in a C type's tp_mro, or nil when it has none to read: a
+	type nobody readied, or a tuple that is not in CPython's layout.  An MRO
+	begins with its own type, which a Grail tuple's wrapper, with an OOP where
+	the size is, does not."
+
+	| lay mroAddr head count items |
+	lay := self ___mirrorLayout.
+	mroAddr := (CByteArray fromCPointer: (CPointer forAddress: typeAddr) numBytes: (lay at: 1))
+		int64At: (lay at: 21).
+	mroAddr = 0 ifTrue: [^ nil].
+	head := CByteArray fromCPointer: (CPointer forAddress: mroAddr) numBytes: 32.
+	(head int64At: 8) = (lay at: 22) ifFalse: [^ nil].
+	count := head int64At: 16.
+	(count between: 1 and: 1000) ifFalse: [^ nil].
+	items := CByteArray fromCPointer: (CPointer forAddress: mroAddr) numBytes: 32 + (8 * count).
+	(items int64At: 32) = typeAddr ifFalse: [^ nil].
+	^ (1 to: count) collect: [:i | items int64At: 24 + (8 * i)]
 
 ]
 
@@ -891,24 +964,26 @@ CPythonShim >> ___nativeTypeAddrFor: aValue [
 	PyObject_TypeCheck failed: pydantic_core's date validator refused a real
 	date with ``input_type=object'', and the date it built itself with ``'object'
 	object is not an instance of 'date'''.  A value whose Python type is some
-	OTHER class (a function is a BoundMethod or a block underneath) keeps
-	object's, as before.
+	OTHER class keeps object's, as before.
 
 	Decided once per class, since wrap: is the hot path; session state, like
 	the mirrors themselves.  No ^ inside a block: this runs inside a user
 	action (see typeAddrFor:).
 
-	UnboundMethod is the one class whose instances do not agree: a Python
-	def reports the class itself and a built-in type's method a descriptor
-	type (UnboundMethod >> __class__).  Read off whichever instance crossed
-	first, the decision typed every later one by it -- a Python class's
-	__enter__ crossed as ``object'' once a str method had, and C called it
-	unbound (CPythonShimTestCase >> testCBindsAGrailFunctionItFindsOnTheType).
-	Its mirror is a function, which the shim binds as a descriptor binds, so
-	it is the right type for both."
+	Functions and methods are the exception: instances of one class differ in
+	their Python type, so each is asked (___callableTypeAddrFor:).  Read off
+	whichever instance crossed first, the decision typed every later one by it
+	-- a Python class's __enter__ crossed as ``object'' once a str method had,
+	and C called it unbound (CPythonShimTestCase >>
+	testCBindsAGrailFunctionItFindsOnTheType)."
 
 	| cache cls addr pyType |
 	cls := aValue class.
+	"isKindOf:, not the class: a block's class changes when it is called (an
+	ExecBlock called with two arguments becomes an ExecBlock2)."
+	((aValue isKindOf: ExecBlock)
+		or: [(aValue isKindOf: BoundMethod) or: [aValue isKindOf: UnboundMethod]])
+			ifTrue: [^ self ___callableTypeAddrFor: aValue].
 	cache := SessionTemps current
 		at: #'GrailShimNativeTypeAddrs'
 		ifAbsentPut: [ IdentityKeyValueDictionary new ].
@@ -916,10 +991,8 @@ CPythonShim >> ___nativeTypeAddrFor: aValue [
 	addr notNil ifTrue: [^ addr].
 	addr := typeAddresses at: Object ifAbsent: [0].
 	(cls ~~ Object and: [typeAddresses includesKey: #'___mirrorLayout___']) ifTrue: [
-		pyType := cls == UnboundMethod
-			ifTrue: [cls]
-			ifFalse: [[(builtins @env1:instance) @env1:type: aValue]
-				on: AbstractException do: [:e | e return: nil]].
+		pyType := [(builtins @env1:instance) @env1:type: aValue]
+			on: AbstractException do: [:e | e return: nil].
 		pyType == cls ifTrue: [
 			addr := [(self typeObjectFor: cls) memoryAddress]
 				on: AbstractException do: [:e | e return: addr]]].
@@ -1417,7 +1490,7 @@ CPythonShim >> ___takeCallbackError [
 			ifFalse: [cls := cls superclass]].
 	text := [(ex @env1:__str__) asString] on: Error do: [:e | e return: ''].
 	fo := [ex dynamicInstVarAt: #'___grailForeign___'] on: Error do: [:e | e return: nil].
-	ptr := (fo isKindOf: ShimForeignObject) ifTrue: [fo cPtr] ifFalse: [0].
+	ptr := fo ___foreignProxy___ ifNil: [0] ifNotNil: [:p | p cPtr].
 	"The exception's OWN class as C sees it -- a builtin's static type, any
 	other class's type mirror -- so C can match it.  The nearest builtin alone
 	made ``decimal.InvalidOperation'' an ArithmeticError: pydantic_core's
@@ -1476,6 +1549,36 @@ CPythonShim >> ___translateShimError: ex [
 	msg := text copyFrom: idx + 1 to: text size.
 	(msg size > 0 and: [msg first == $ ]) ifTrue: [msg := msg copyFrom: 2 to: msg size].
 	^ cls @env1:___signal___: msg
+
+]
+
+{ #category : 'Grail-CPython API' }
+CPythonShim >> ___typeEntryOf: aClass name: nameString value: aValue [
+	"For _PyType_Lookup, given aValue, what reading nameString off aClass
+	answers: the address of the descriptor CPython would find instead, or 0 to
+	keep aValue.
+
+	CPython's answer is the ENTRY in a class's dict, which the caller binds
+	itself.  A read off the class has run the entry's __get__ already: a
+	@staticmethod's answers its function, which C would then bind, passing a self
+	the function does not take, and any other descriptor's answers for no
+	instance.  A def read off a class that has it is its own entry, which is the
+	usual case and costs no more; the rest are looked up in the class dicts,
+	which Grail builds on request, so it is slow.
+
+	No ^ inside a block: this runs inside a user action (see typeAddrFor:)."
+
+	| entry |
+	((aValue isKindOf: UnboundMethod)
+		and: [aValue selector asString = nameString
+		and: [aClass == aValue definingClass or: [aClass inheritsFrom: aValue definingClass]]])
+			ifTrue: [^ 0].
+	[(aClass @env1:___pyAttrLoad___: #'__mro__') do: [:cls |
+		entry isNil ifTrue: [
+			entry := (cls @env1:___pyAttrLoad___: #'__dict__') @env1:get: nameString _: nil]]]
+		on: AbstractException do: [:e | e return: nil].
+	(entry isNil or: [entry == aValue or: [(self ___classBinds: entry class) not]]) ifTrue: [^ 0].
+	^ (self wrap: entry) memoryAddress
 
 ]
 
@@ -2346,7 +2449,11 @@ CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr [
 CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr ops: anInteger [
 	"foreignProxyForPointer:typeName:, recording what the object's C type does
 	for == and hash (see ShimForeignObject>>___compareHashBits) -- the shim's
-	foreign_proxy_oop computes it as the object first crosses."
+	foreign_proxy_oop computes it as the object first crosses.
+
+	Bit 8 says the object is a str or bytes of a C type's own.  One that has
+	not crossed yet answers 0, for the shim to ask again with its value
+	(foreignProxyForPointer:typeName:ops:value:)."
 
 	| p |
 	"A module function's C object (___functionObjectFor:) comes back as the
@@ -2354,9 +2461,38 @@ CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr ops: anInteger [
 	round trip through C, as pickle's save_global checks."
 	(SessionTemps current at: #'GrailFunctionObjects' otherwise: nil) ifNotNil: [:fns |
 		(fns at: ptrInt otherwise: nil) ifNotNil: [:fn | ^ fn]].
-	p := self foreignProxyForPointer: ptrInt typeName: nameStr.
+	(anInteger bitAnd: 8) = 0 ifFalse: [
+		p := (SessionTemps current at: #'GrailForeignProxies' otherwise: nil)
+			ifNotNil: [:map | map at: ptrInt otherwise: nil].
+		p isNil ifTrue: [^ 0]].
+	p isNil ifTrue: [p := self foreignProxyForPointer: ptrInt typeName: nameStr].
 	p ___compareHashBits: anInteger.
 	^ p
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> foreignProxyForPointer: ptrInt typeName: nameStr ops: anInteger value: aValue [
+	"What stands for a C extension's own str or bytes -- numpy's str_ and
+	bytes_ -- as it first crosses: a ShimForeignStr or ShimForeignBytes with
+	aValue's content, so that Grail's code can use it as the str or bytes it
+	is, over the proxy that asks C for the rest.
+
+	The proxy alone when aValue is neither: nil, for a type the shim says
+	must be asked for the built-in's own methods too, or a str with a lone
+	surrogate, which no string of the kernel's can hold."
+
+	| p s |
+	p := self foreignProxyForPointer: ptrInt typeName: nameStr.
+	p ___compareHashBits: anInteger.
+	s := (aValue isKindOf: CharacterCollection)
+		ifTrue: [ShimForeignStr]
+		ifFalse: [(aValue isKindOf: ByteArray) ifTrue: [ShimForeignBytes] ifFalse: [^ p]].
+	s := s withAll: aValue.
+	s ___foreignProxy___: p.
+	p ___standIn___: s.
+	(SessionTemps current at: #'GrailForeignProxies') at: ptrInt put: s.
+	^ s
 
 ]
 
@@ -2422,6 +2558,22 @@ CPythonShim >> foreignSubclassGetAttr: anObject name: aString [
 		missed
 			ifTrue: [false]
 			ifFalse: [(self wrap: v) memoryAddress]]
+
+]
+
+{ #category : 'Grail-CPython API' }
+CPythonShim >> foreignType: typeAddr hasOwn: aName [
+	"Whether the C type at typeAddr has a slot of its own for aName -- one of
+	__repr__, __str__ and __hash__, which every type answers, object's if it has
+	none.  Reading the attribute does not tell them apart: the shim keeps no
+	slot wrapper for a C type's repr."
+
+	| lay index type |
+	index := #(#'__repr__' #'__str__' #'__hash__') indexOf: aName asSymbol.
+	index = 0 ifTrue: [^ false].
+	lay := self ___mirrorLayout.
+	type := CByteArray fromCPointer: (CPointer forAddress: typeAddr) numBytes: (lay at: 1).
+	^ (type int64At: (lay at: 36 + index)) ~= 0
 
 ]
 
@@ -3889,7 +4041,7 @@ CPythonShim >> wrap: aValue [
 	sentinel can.  See is_foreign()/GRAIL_WRAP_MAGIC in cpython.cc."
 	"A reverse proxy round-trips straight back to its original foreign
 	PyObject* — numpy must get its own DType pointer again, not a wrapper."
-	(aValue isKindOf: ShimForeignObject) ifTrue: [ ^ aValue pyObjectView ].
+	aValue ___foreignProxy___ ifNotNil: [:p | ^ p pyObjectView ].
 	"An instance of a Python subclass of a C type goes as its body, re-entered
 	in the wrapper map and revived as a wrapper is below."
 	(aValue isKindOf: ShimForeignSubclass) ifTrue: [

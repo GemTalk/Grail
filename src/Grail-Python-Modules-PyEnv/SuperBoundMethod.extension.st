@@ -10,6 +10,15 @@ SuperBoundMethod class >> obj: anObj resolver: aResolver selector: aSym [
 
 ]
 
+{ #category : 'Grail-Python protocol' }
+SuperBoundMethod >> ___call__: positional kw: kwargs [
+	"``super().m.__call__(x)'' is ``super().m(x)'' -- see UnboundMethod >>
+	___call__:kw:."
+
+	^ self value: positional value: kwargs
+
+]
+
 { #category : 'Grail-Printing' }
 SuperBoundMethod >> ___reprName___ [
 	"The __qualname__ of the function the resolver finds for some arity --
@@ -345,7 +354,11 @@ SuperBoundMethod >> value: positional value: kwargs [
 	primitive, regardless of the call-site arity."
 	resolvedSel := method @env0:selector.
 	(resolvedSel @env0:asString @env0:endsWith: ':kw:') ifTrue: [
-		^ recv @env0:with: args with: (kwargs ifNil: [nil]) performMethod: method
+		"The keyword form of a def with fixed parameters is no body: it sends the
+		name to recv, and recv's class has the override making this call."
+		(method @env0:argsAndTemps @env0:first) == #'___pos___' ifTrue: [
+			^ UnboundMethod @env0:new ___callKeywordForm___: method on: recv args: args kw: kwargs].
+		^ recv @env0:with: args with: kwargs performMethod: method
 	].
 	"Fixed-arity parent: pick the primitive variant matching the
 	call-site positional count."
@@ -370,10 +383,8 @@ SuperBoundMethod >> value: positional value: kwargs [
 			with: (args @env0:at: 3)
 			with: (args @env0:at: 4)
 			performMethod: method].
-	"5+ args: no performMethod primitive variant.  Fall through to
-	plain perform — works when the parent method doesn't itself
-	call super() (which would otherwise re-dispatch through obj's
-	override and infinite-recurse)."
-	^ recv @env0:perform: resolvedSel env: 1 withArguments: args
+	"5+ args: no performMethod primitive variant.  A send of the name would
+	find recv's own override, the method making this very call, and recurse."
+	^ UnboundMethod @env0:new ___performMethod___: method on: recv args: args
 
 ]

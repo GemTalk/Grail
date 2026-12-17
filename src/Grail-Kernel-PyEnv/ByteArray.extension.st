@@ -140,8 +140,8 @@ ByteArray class >> ___foreignBufferBytes___: value [
 	of bytes(): '_cffi_backend.buffer' object cannot be interpreted as an
 	integer."
 
-	(value ___respondsTo___: #'___grailForeignTypeCheck___:subclass:') ifFalse: [^ nil].
-	^ [(CPythonShim @env0:current) @env0:foreignBuffer: value @env0:cPtr
+	value @env0:___foreignProxy___ @env0:isNil ifTrue: [^ nil].
+	^ [(CPythonShim @env0:current) @env0:foreignBuffer: value @env0:___foreignProxy___ @env0:cPtr
 			mode: 1 index: 0 value: 0]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
 
@@ -267,6 +267,7 @@ ByteArray class >> ___pyTypeNameOf___: value [
 	tuple, user classes) already reports the right __name__."
 
 	(value @env0:== None) ifTrue: [^ 'NoneType'].
+	value @env0:___foreignProxy___ @env0:notNil ifTrue: [^ value ___pyTypeNameForError___].
 	(value isKindOf: Float) ifTrue: [^ 'float'].
 	(value isKindOf: Boolean) ifTrue: [^ 'bool'].
 	(value isKindOf: Integer) ifTrue: [^ 'int'].
@@ -446,7 +447,13 @@ ByteArray class >> __new__: source [
 		or: [(source @env0:class @env0:whichClassIncludesSelector: #'__bytes__' environmentId: 1)
 			@env0:~~ ByteArray]]) ifTrue: [
 		| converted |
-		converted := source @env1:__bytes__.
+		"The attribute that was found, for an object whose class has no
+		compiled __bytes__ to send: numpy.bytes_'s is bytes' own, read through
+		C, and the send was a doesNotUnderstand: no Python except sees."
+		converted := (hook @env0:~~ true
+				and: [(sourceClass @env0:whichClassIncludesSelector: #'__bytes__' environmentId: 1) == nil])
+			ifTrue: [hook @env1:___pyCallValue___: #() kw: nil]
+			ifFalse: [source @env1:__bytes__].
 		(converted isKindOf: bytes) ifFalse: [
 			TypeError ___signal___: ('__bytes__ returned non-bytes (type '
 				@env0:, (bytes ___pyTypeNameOf___: converted) @env0:, ')')].

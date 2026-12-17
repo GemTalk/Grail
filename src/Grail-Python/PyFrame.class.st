@@ -1059,28 +1059,14 @@ PyFrame class >> ___transportNamesIn___: aContentsList [
 PyFrame class >> ___uncachedReceiverNameForMethod___: aMethod [
 	"___receiverNameForMethod___:'s answer, worked out.  See that method."
 
-	| pyName cls chain |
-	aMethod isNil ifTrue: [^ nil].
-	pyName := [BaseException ___pythonFrameNameFor___: aMethod selector]
-		on: AbstractException do: [:e | e return: nil].
-	pyName isNil ifTrue: [^ nil].
-	cls := [aMethod inClass] on: AbstractException do: [:e | e return: nil].
-	cls isNil ifTrue: [^ nil].
-	chain := [importlib ___methodLookupChainFor___: cls]
-		on: AbstractException do: [:e | e return: nil].
-	chain isNil ifTrue: [chain := Array with: cls].
-	chain do: [:c |
-		"The table is compiled in environment 1, so an env-0 probe never sees it."
-		((c class whichClassIncludesSelector: #'___methodReceiverTable___'
-			environmentId: 1) ~~ nil) ifTrue: [
-				| tbl nm |
-				tbl := [c @env1:___methodReceiverTable___]
-					on: AbstractException do: [:e | e return: nil].
-				tbl isNil ifFalse: [
-					nm := [tbl at: pyName otherwise: nil]
-						on: AbstractException do: [:e | e return: nil].
-					nm isNil ifFalse: [^ nm asString]]]].
-	^ nil
+	^ [| key found |
+		key := aMethod isNil ifTrue: [nil] ifFalse: [
+			BaseException ___methodTableKeyFor___: aMethod selector].
+		found := key isNil ifTrue: [nil] ifFalse: [
+			importlib ___methodTable___: #'___methodReceiverTable___'
+				entryFor: key from: aMethod inClass].
+		found isNil ifTrue: [nil] ifFalse: [(found at: 2) asString]]
+			on: AbstractException do: [:e | e return: nil]
 
 ]
 

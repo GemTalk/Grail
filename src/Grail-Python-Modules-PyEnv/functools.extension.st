@@ -151,10 +151,11 @@ functools >> ___composeMroOf___: aClass types: types [
 
 	Three filters, then the C3 walk:
 	  * drop anything already in aClass's own mro, anything that is not a
-	    class, and anything aClass is not a subclass of.  Requiring a class
-	    is what drops a bare builtin-type name -- ``str'' reaches a registry
-	    as a BoundMethod, not a class -- and stands in for CPython's
-	    hasattr(typ, '__mro__') and its GenericAlias check;
+	    class (a C extension's type is one), and anything aClass is not a
+	    subclass of.  Requiring a class is what drops a bare builtin-type
+	    name -- ``str'' reaches a registry as a BoundMethod, not a class --
+	    and stands in for CPython's hasattr(typ, '__mro__') and its
+	    GenericAlias check;
 	  * drop entries that are strict bases of other entries: they arrive in
 	    the linearization anyway, via the entry that supersedes them;
 	  * stabilize the ORDER of the survivors.  Two ABCs that are unrelated to
@@ -168,7 +169,7 @@ functools >> ___composeMroOf___: aClass types: types [
 	related := OrderedCollection @env0:new.
 	types == nil ifFalse: [
 		types @env0:do: [:t |
-			((t isKindOf: Behavior)
+			((self ___isClass___: t)
 				and: [(bases @env0:includesIdentical: t) @env0:not
 				and: [(related @env0:includesIdentical: t) @env0:not
 				and: [self ___issubclassOf___: aClass of: t]]])
@@ -228,14 +229,24 @@ functools >> ___cpythonClassRepr___: aClass [
 { #category : 'Grail-ABC MRO' }
 functools >> ___findImplFor___: aClass registry: reg [
 	"CPython's functools._find_impl: the most specific registered
-	implementation for aClass, chosen over the mro _compose_mro builds -- so
-	ABC registrations are ordered by specificity rather than by hash order.
+	implementation for aClass, or None when nothing matches.  ``reg'' may be the
+	read-only view a singledispatch function's ``registry'' is."
 
-	Answers nil when nothing matches.  CPython answers None there, but only
-	reaches it when its registry lacks an ``object'' entry; its registry
-	always has one, because singledispatch seeds the registry with the
-	default.  Grail keeps the default in its own slot, so nil is the normal
-	``fall through to the default'' answer and the caller supplies it.
+	| registry match |
+	registry := (reg isKindOf: mappingproxy) ifTrue: [reg ___mapping___] ifFalse: [reg].
+	match := self ___findMatchFor___: aClass registry: registry.
+	^ match == nil
+		ifTrue: [None]
+		ifFalse: [registry @env0:at: match otherwise: None]
+
+]
+
+{ #category : 'Grail-ABC MRO' }
+functools >> ___findMatchFor___: aClass registry: reg [
+	"The key of reg that _find_impl chooses for aClass, or nil -- chosen over the
+	mro _compose_mro builds, so ABC registrations are ordered by specificity.
+	The keys are considered in reg's own order, which for a Python dict is the
+	order of registration.
 
 	Raises RuntimeError for an ambiguous dispatch exactly where CPython does:
 	once a match is found, the NEXT registered class in the linearization
@@ -243,9 +254,10 @@ functools >> ___findImplFor___: aClass registry: reg [
 	(an explicit base wins outright), or the match is a subclass of it (more
 	specific, so it legitimately wins)."
 
-	| mro ownMro match |
-	mro := self ___composeMroOf___: aClass
-		types: (self ___sortByPyName___: reg @env0:keys).
+	| keys mro ownMro match |
+	keys := OrderedCollection @env0:new.
+	reg @env0:keysDo: [:each | keys @env0:add: each].
+	mro := self ___composeMroOf___: aClass types: keys.
 	ownMro := [aClass __mro__]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: #()].
@@ -263,8 +275,8 @@ functools >> ___findImplFor___: aClass registry: reg [
 								@env0:, (self ___cpythonClassRepr___: match)
 								@env0:, ' or '
 								@env0:, (self ___cpythonClassRepr___: t)].
-				^ reg @env0:at: match otherwise: nil]].
-	^ match == nil ifTrue: [nil] ifFalse: [reg @env0:at: match otherwise: nil]
+				^ match]].
+	^ match
 
 ]
 
@@ -285,6 +297,17 @@ functools >> ___isAbcClass___: aClass [
 ]
 
 { #category : 'Grail-ABC MRO' }
+functools >> ___isClass___: anObject [
+	"Is anObject a class: one of Grail's, or the proxy of a C extension's type,
+	such as numpy.ndarray, which has a __mro__ and __bases__ of its own."
+
+	^ (anObject isKindOf: Behavior)
+		or: [(anObject isKindOf: ShimForeignObject)
+		and: [(anObject ___grailForeignTypeCheck___: anObject subclass: true) @env0:notNil]]
+
+]
+
+{ #category : 'Grail-ABC MRO' }
 functools >> ___isHiddenBase___: aBase of: aClass [
 	"True when aBase is a Smalltalk ancestor CPython has no class for, so the
 	C3 walk must look THROUGH it at its own bases.  Two kinds:
@@ -298,7 +321,7 @@ functools >> ___isHiddenBase___: aBase of: aClass [
 	    linearization would begin (dict, dict)."
 
 	| baseModule ownModule |
-	(aBase isKindOf: Behavior) ifFalse: [^ true].
+	(aBase isKindOf: Behavior) ifFalse: [^ (self ___isClass___: aBase) not].
 	baseModule := self ___pyModuleOf___: aBase.
 	baseModule == nil ifTrue: [^ true].
 	ownModule := self ___pyModuleOf___: aClass.
@@ -943,6 +966,9 @@ functools >> initialize [
 	method of that name SHADOWS the entry -- and a method cannot be
 	subclassed or instantiated through Grail's __new__ protocol."
 	self @env0:at: #partialmethod put: functools_partialmethod.
+	"What reading a singledispatchmethod answers.  inspect.isroutine names it, as
+	CPython's does."
+	self @env0:at: #'_singledispatchmethod_get' put: functools_singledispatchmethod_get.
 	self @env0:at: #'_CacheInfo' put: functools_CacheInfo.
 	"Placeholder: the singleton sentinel for reserved positional slots
 	in partial (Python 3.14).  Its type is functools_Placeholder;
@@ -1052,17 +1078,9 @@ functools >> singledispatch: aFunc [
 functools >> singledispatchmethod: aFunc [
 	"functools.singledispatchmethod(func) -- singledispatch for a METHOD.
 
-	Same generic-function machinery as singledispatch, dispatching on the
-	first argument AFTER the receiver rather than on the receiver itself.
-
-	Applies to a plain instance method.  ``@singledispatchmethod
-	@classmethod'' and ``@singledispatchmethod @staticmethod'' are not
-	supported: Grail consumes those inner decorators at PARSE time by
-	re-classing the def onto the metaclass, so no instance-side method
-	survives for this decorator to wrap.  Those stacks keep the behaviour
-	they had while this decorator did not exist at all -- the class-body
-	decorator handler drops the application and the undecorated method
-	stays in place."
+	Same generic-function machinery as singledispatch, behind a descriptor: the
+	first argument the caller passes chooses the implementation, which then binds
+	as a method of the class would (functools_singledispatchmethod_get)."
 
 	^ functools_singledispatchmethod ___on: aFunc
 

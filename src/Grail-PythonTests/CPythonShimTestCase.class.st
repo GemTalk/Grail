@@ -32,6 +32,24 @@ CPythonShimTestCase >> testA128BitIntRoundTripsTheAbi3Way [
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testABytesTypeHasItsSecondBasesAttributes [
+	"The same for numpy.bytes_, which is (bytes, character); here GenericBytes
+	is (bytes, Generic).  An instance had none of bytes' own methods either,
+	and its repr, which calls bytes' tp_repr as numpy does, killed the
+	process: the slot was NULL.  bytes() of one finds __bytes__ and calls
+	it.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+B = d.GenericBytes
+b = B(b''ab'')
+repr((b.dtype, b.item(), B.make(), B.item(b), b.upper(), b.hex(), b.decode(), b.startswith(b''a''), b.__len__(), b.__eq__(b''ab''), b.__hash__() == hash(b''ab''), hasattr(b, ''nosuch''), b.__bytes__(), bytes(b), type(bytes(b)).__name__, bytearray(b), repr(b), str(b), ''%r'' % (b,), len(b), bytes(B(b''''))))') equals: '(''dtype of GenericBytes'', ''item of GenericBytes'', ''made by GenericBytes'', ''item of GenericBytes'', b''AB'', ''6162'', ''ab'', True, 2, True, True, False, b''ab'', b''ab'', ''bytes'', bytearray(b''ab''), "GenericBytes(b''ab'')", "b''ab''", "GenericBytes(b''ab'')", 2, b'''')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testACallAnswersCAListItCanReadInline [
 	"A list or tuple a Grail callable answers to C is in CPython's layout, so C
@@ -116,6 +134,68 @@ CPythonShimTestCase >> testACFunctionsDocAndTextSignatureSplitAsCPythonSplitsThe
 	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
 	self assert: (self eval: 'import _grail_demo as d, inspect
 repr((d.sig_demo.__doc__, d.sig_demo.__text_signature__, str(inspect.signature(d.sig_demo)), d.add.__doc__, d.add.__text_signature__))') equals: '(''A function with a text signature.'', ''($module, a, /, b=2, *, c=None)'', ''(a, /, b=2, *, c=None)'', ''Add two integers.'', None)'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAClassOnACTypeHasTheTypesWholeMro [
+	"A Python class built on a C type inherits everything the type does, and its
+	__mro__ says so.  numpy.float64's subclasses read (F, float64, object): no
+	floating, no float.  So issubclass(F, float) was False, numbers.Real did not
+	know one, singledispatch took the default for it, and a class made by type()
+	had an MRO of itself alone.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, numbers, functools, abc
+class F(d.Dual): pass
+class G(F): pass
+class Z(d.DualC): pass
+class S(d.Text): pass
+T = type(''T'', (d.Dual,), {''x'': 1})
+@functools.singledispatch
+def kind(v): return ''object''
+kind.register(float, lambda v: ''float'')
+kind.register(d.Cell, lambda v: ''cell'')
+class Tagged(abc.ABC): pass
+Tagged.register(d.Marker)
+n = lambda c: [k.__name__ for k in c.__mro__]
+f = G(2.5)
+repr((n(F), n(G), n(Z), n(S), n(T), [k.__name__ for k in type.mro(G)], F.__bases__ == (d.Dual,), F.__mro__[1] is d.Dual, [issubclass(G, c) for c in (d.Dual, d.Marker, float, complex, numbers.Real, Tagged)], [isinstance(f, c) for c in (d.Dual, d.Marker, float, complex, numbers.Real, Tagged)], isinstance(Z(1j), numbers.Complex), isinstance(S(''a''), str), kind(f), kind(d.Dual(1.5)), kind(d.Cell(1)), kind(S(''a'')), f.hex(), hash(f) == hash(2.5), d.float_inline(f), T.x))') equals: '([''F'', ''Dual'', ''Marker'', ''float'', ''object''], [''G'', ''F'', ''Dual'', ''Marker'', ''float'', ''object''], [''Z'', ''DualC'', ''Marker'', ''complex'', ''object''], [''S'', ''Text'', ''str'', ''object''], [''T'', ''Dual'', ''Marker'', ''float'', ''object''], [''G'', ''F'', ''Dual'', ''Marker'', ''float'', ''object''], True, True, [True, True, True, False, True, True], [True, True, True, False, True, True], True, True, ''float'', ''float'', ''cell'', ''object'', ''0x1.4000000000000p+1'', True, 2.5, 1)'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAClassOnACTypeMayHaveOtherBases [
+	"A C type beside a Python class is the base whose layout the new class has,
+	wherever it stands; what each gives follows the MRO.  ``class A(Dual, Mix)''
+	was built on Mix with nothing of Dual in it.  Then Mix supplies only what
+	the C type has not -- its __init__ and __len__, not its conjugate or
+	__repr__ -- and everything when it comes first.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class Mix:
+    tag = ''mix''
+    def __init__(self, *a): self.seen = a
+    def __len__(self): return 7
+    def __repr__(self): return ''Mix()''
+    def conjugate(self): return ''mixed''
+    def hi(self): return ''hi''
+    @classmethod
+    def fromhex(cls, s): return ''mixed '' + s
+class A(d.Dual, Mix): pass
+class B(Mix, d.Dual): pass
+class C(A): pass
+class Base(d.Dual): pass
+class D(Base, Mix): pass
+def row(c):
+    x = c(2.5)
+    return ([k.__name__ for k in c.__mro__], [k.__name__ for k in c.__bases__], isinstance(x, float), isinstance(x, Mix), x.seen, len(x), repr(x), x.conjugate(), x.hi(), c.tag)
+repr([row(c) for c in (A, B, C, D)])') equals: '[([''A'', ''Dual'', ''Marker'', ''float'', ''Mix'', ''object''], [''Dual'', ''Mix''], True, True, (2.5,), 7, ''2.5'', 2.5, ''hi'', ''mix''), ([''B'', ''Mix'', ''Dual'', ''Marker'', ''float'', ''object''], [''Mix'', ''Dual''], True, True, (2.5,), 7, ''Mix()'', ''mixed'', ''hi'', ''mix''), ([''C'', ''A'', ''Dual'', ''Marker'', ''float'', ''Mix'', ''object''], [''A''], True, True, (2.5,), 7, ''2.5'', 2.5, ''hi'', ''mix''), ([''D'', ''Base'', ''Dual'', ''Marker'', ''float'', ''Mix'', ''object''], [''Base'', ''Mix''], True, True, (2.5,), 7, ''2.5'', 2.5, ''hi'', ''mix'')]'
 
 ]
 
@@ -267,6 +347,63 @@ def t(f, *a, **k):
     except Exception as e:
         return (''raised'', type(e).__name__, str(e))
 repr((repr(d.Cell), str(d.Vec), repr([d.Init]), repr(d.WithMeta), repr(type(d.Cell(1))), d.Cell.__name__, d.Cell.__qualname__, d.Cell.__module__))') equals: '("<class ''_grail_demo.Cell''>", "<class ''_grail_demo.Vec''>", "[<class ''_grail_demo.Init''>]", "<class ''_grail_demo.WithMeta''>", "<class ''_grail_demo.Cell''>", ''Cell'', ''Cell'', ''_grail_demo'')'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testACTypesBytesIsABytesToGrail [
+	"The same for numpy.bytes_, which had no operators either: neither + nor []
+	nor iteration, and == to a bytes was False.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, os, re, base64, hashlib, struct
+B = d.GenericBytes
+x = B(b''ab'')
+def t(f, *a):
+    try:
+        return f(*a)
+    except Exception as e:
+        return type(e).__name__
+repr((os.path.join(b''x'', x), os.path.join(x, x), re.match(b''a'', x).group(), re.compile(x).sub(b''z'', b''xab''), b''-''.join([x, b''c'']), b''xab''.find(x), b''xabx''.split(x), b''xab''.replace(x, b''c''), x in b''xab'', x[0], x[0:1], list(x), list(reversed(x)), 97 in x, b''a'' in x, x + b''c'', b''c'' + x, x + x, x * 2, 2 * x, B(b''%s'') % x, x == b''ab'', b''ab'' == x, x < b''b'', b''b'' > x, hash(x) == hash(b''ab''), {x: 1}[b''ab''], {b''ab'': 1}[x], base64.b64encode(x), hashlib.md5(x).hexdigest(), struct.unpack(''2s'', x), bytes(memoryview(x)), x.decode(), type(x.upper()).__name__, type(x).__name__, x.dtype, isinstance(x, bytes), isinstance(x, d.Generic), t(lambda: x + ''c''), t(lambda: x + 1), t(lambda: x < ''c''), all(x)))') equals: '(b''x/ab'', b''ab/ab'', b''a'', b''xz'', b''ab-c'', 1, [b''x'', b''x''], b''xc'', True, 97, b''a'', [97, 98], [98, 97], True, True, b''abc'', b''cab'', b''abab'', b''abab'', b''abab'', b''ab'', True, True, True, True, True, 1, 1, b''YWI='', ''187ef4436122d1cc2f40dc2b92f0eba0'', (b''ab'',), b''ab'', ''ab'', ''bytes'', ''GenericBytes'', ''dtype of GenericBytes'', True, True, ''TypeError'', ''TypeError'', ''TypeError'', True)'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testACTypesStrIsAStrToGrail [
+	"Grail's own code can use a C type's str as the str it is.  numpy.str_ was
+	an opaque proxy, which no test for a string accepted and no primitive
+	took: '-'.join raised a TypeError, and os.path.join, re.match, html.escape
+	and str.strip ended the process.  It is still the C object to C, and has
+	the C type's own attributes.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, os, re, json, html, string, enum
+S = d.GenericStr
+x, y = S(''ab''), S(''a<b'')
+m = re.match(''(a)'', x)
+repr((os.path.join(''x'', x), os.path.join(x, ''x''), os.path.join(x, x), re.match(''a'', x).group(), re.match(x, ''abc'').group(), m.string is x, re.sub(''a'', ''z'', x), re.split(S('',''), S(''a,b'')), ''-''.join([x, ''c'']), ''xab''.find(x), ''xabx''.split(x), ''abx''.strip(x), ''xab''.replace(x, ''c''), x in ''xab'', ''xab''.startswith((x, ''q'')), html.escape(y), html.unescape(S(''&lt;'')), json.dumps({x: x}), string.Template(S(''$a'')).substitute(a=x), enum.Enum(S(''E''), S(''A B'')).A.name, int(S(''12'')), float(S(''1.5'')), getattr(''x'', S(''upper''))(), {x: 1}[''ab''], {''ab'': 1}[x], sorted([x, ''aa'']), ''%s'' % x, x == ''ab'', ''ab'' == x, ''ab'' < S(''b''), type(x).__name__, type(x.upper()).__name__, type(str(x)).__name__, x.dtype, isinstance(x, str), isinstance(x, S), isinstance(x, d.Generic), isinstance(''ab'', S), [c for c in str.__subclasses__() if ''Foreign'' in c.__name__]))') equals: '(''x/ab'', ''ab/x'', ''ab/ab'', ''a'', ''ab'', True, ''zb'', [''a'', ''b''], ''ab-c'', 1, [''x'', ''x''], ''x'', ''xc'', True, False, ''a&lt;b'', ''<'', ''{"ab": "ab"}'', ''ab'', ''A'', 12, 1.5, ''X'', 1, 1, [''aa'', ''ab''], ''ab'', True, True, True, ''GenericStr'', ''str'', ''str'', ''dtype of GenericStr'', True, True, True, False, [])'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testACTypesStrThatHasItsOwnUpperKeepsIt [
+	"A C type that redefines one of str's methods is asked for it: Grail
+	compiles x.upper() as a message a plain string would answer.  And a copy
+	of a C type's str is text, not the C object: html.escape changes a copy
+	in place, and its answer read as the text it was copied from.  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, html
+x = d.LoudStr(''ab'')
+y = d.GenericStr(''a<b'')
+repr((x.upper(), x.lower(), len(x), x + ''c'', x == ''ab'', isinstance(x, str), type(x).__name__, html.escape(y), y, y.replace(''<'', ''x''), y, str(y)))') equals: '("LoudStr''s upper of ab", ''ab'', 2, ''abc'', True, True, ''LoudStr'', ''a&lt;b'', ''a<b'', ''axb'', ''a<b'', ''a<b'')'
 
 ]
 
@@ -459,6 +596,32 @@ repr((d.Dispatcher(None, lambda x: x * 3)(5), err()))') equals: '(15, ''_disp() 
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAMetaclassMroOnACTypeNamesItsClasses [
+	"A metaclass's mro() over type.mro(cls) sees the C type's classes and may
+	answer them; super() still reaches the C type.  It saw Grail's
+	ShimForeignSubclass.  A generic base beside a C type is accepted, and an
+	MRO that cannot be made names the C type.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, typing
+class Upper(type):
+    def mro(cls):
+        cls.saw = [k.__name__ for k in type.mro(cls)]
+        return type.mro(cls)
+class M(d.Dual, metaclass=Upper):
+    def hex(self): return ''M '' + super().hex()
+class P(d.Text, typing.Generic[typing.TypeVar(''V'')]): pass
+def bad(*bases):
+    try: return type(''Bad'', bases, {}).__mro__
+    except TypeError as e: return str(e)
+class F(d.Dual): pass
+repr((M.saw, [k.__name__ for k in M.__mro__], M(2.5).hex(), [k.__name__ for k in P.__mro__], bad(d.Dual, F).replace(''\n'', '' '')))') equals: '([''M'', ''Dual'', ''Marker'', ''float'', ''object''], [''M'', ''Dual'', ''Marker'', ''float'', ''object''], ''M 0x1.4000000000000p+1'', [''P'', ''Text'', ''str'', ''Generic'', ''object''], ''Cannot create a consistent method resolution order (MRO) for bases Dual, F'')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Printing' }
 CPythonShimTestCase >> testAMetatypeGetsetIsReadOffTheType [
 	"On a TYPE, a getset of its metatype is a data descriptor and comes first, as in
@@ -609,6 +772,25 @@ CPythonShimTestCase >> testANativeTypeInstanceIsItsTypesSubtype [
 		with: (pair at: 1) with: (pair at: 2)) equals: true.
 	self assert: (shim callModule: '_shimtest' method: 'test_type_check'
 		with: (pair at: 1) with: (pair at: 3)) equals: false
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAnEnumOnACTypeIsRefused [
+	"CPython makes this enum.  Grail cannot yet -- a member would need a body in
+	the C type's layout -- and says so, where it ended the process with a
+	MessageNotUnderstood no Python code could catch."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, enum
+def t():
+    try:
+        class E(d.Dual, enum.Enum):
+            X = 2.5
+    except TypeError as e: return str(e)
+repr(t())') equals: '"Grail cannot yet make an Enum of the C type ''Dual''"'
 
 ]
 
@@ -925,6 +1107,30 @@ ascii((str(x), repr(x), x.upper(), str.upper(x), t(str.split, d.Text(''a b'')), 
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAStrTypeHasItsSecondBasesAttributes [
+	"A C type has the attributes of every type in its MRO.  numpy.str_ is
+	(str, character) and str is its tp_base, so what numpy.generic defines --
+	dtype, item, about eighty names -- was an AttributeError: the search
+	followed tp_base alone.  str still comes first, for its __format__ as for
+	upper, and its operators are there to read off an instance.  Here
+	GenericStr is (str, Generic).  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def t(f, *a, **k):
+    try:
+        return f(*a, **k)
+    except Exception as e:
+        return (''raised'', type(e).__name__)
+S = d.GenericStr
+x = S(''ab'')
+repr(([c.__name__ for c in S.__mro__], x.dtype, x.item(), x.make(), S.make(), S.item(x), S.dtype is d.Generic.dtype, S.item is d.Generic.item, S.dtype.__get__(x), x.upper(), S.upper(x), x.__len__(), x.__eq__(''ab''), x.__lt__(''b''), x.__hash__() == hash(''ab''), hasattr(x, ''nosuch''), hasattr(S, ''nosuch''), format(x, ''>4''), x.__format__(''>4''), S.__format__(x, ''>4''), d.Generic.__format__(x, ''''), [n in dir(x) for n in (''dtype'', ''item'', ''make'')], t(setattr, x, ''dtype'', 1), x.dtype))') equals: '([''GenericStr'', ''str'', ''Generic'', ''object''], ''dtype of GenericStr'', ''item of GenericStr'', ''made by GenericStr'', ''made by GenericStr'', ''item of GenericStr'', True, True, ''dtype of GenericStr'', ''AB'', ''AB'', 2, True, True, True, False, False, ''  ab'', ''  ab'', ''  ab'', "Generic''s format", [True, True, True], (''raised'', ''AttributeError''), ''dtype of GenericStr'')'
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testATupleReadFromADictHasCPythonsLayout [
 	"A tuple Python stored in a dict reaches C in CPython's layout, so C can read
@@ -957,6 +1163,27 @@ Values are CPython's."
 	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
 	self assert: (self eval: 'import _grail_demo as d
 repr([d.capi(''tuple_slice_inline'', t) for t in ((''x'', ''i4'', (2,)), (), (1,), tuple(range(6)))])') equals: '[[(2, [''i4'', (2,)]), (3, [''x'', ''i4'', (2,)]), (2, [''x'', ''i4'']), (0, [])], [(0, []), (0, []), (0, []), (0, [])], [(0, []), (1, [1]), (1, [1]), (0, [])], [(2, [1, 2]), (6, [0, 1, 2, 3, 4, 5]), (2, [0, 1]), (0, [])]]'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testATypesOwnNewIsFoundBeforeItsBases [
+	"T.__new__ is T's own tp_new even after a base's __new__ was read and
+	cached: numpy.float32.__new__(numpy.float32, 1.5) was 0.0 once
+	numpy.generic.__new__ had been read.  And C reading an attribute of str or
+	float has Grail's: it had object's __format__ and __repr__.  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def made(c, v):
+    r = c.__new__(c, v)
+    return type(r).__name__, str(r)
+g = d.Generic.__new__
+first = made(d.GenericStr, ''ab''), made(d.GenericBytes, b''ab'')
+repr((g(d.Generic), first, d.GenericStr.__new__ is g, d.getattr_in_c(str, ''__format__'')(''ab'', ''>4''), d.getattr_in_c(str, ''__repr__'')(''ab''), d.getattr_in_c(str, ''upper'')(''ab''), d.getattr_in_c(float, ''__format__'')(1.5, ''.2f''), d.getattr_in_c(float, ''__name__''), d.getattr_in_c(d.GenericStr(''ab''), ''dtype''), d.getattr_in_c(d.GenericStr, ''dtype'') is d.Generic.dtype))') equals: '(None, ((''GenericStr'', ''ab''), (''GenericBytes'', "b''ab''")), False, ''  ab'', "''ab''", ''AB'', ''1.50'', ''float'', ''dtype of GenericStr'', True)'
 
 ]
 
@@ -1744,6 +1971,38 @@ repr((t(d.capi, ''lookup_special'', CM(3), ''__enter__''), t(d.capi, ''lookup_sp
 ]
 
 { #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testCBindsEveryKindOfFunction [
+	"A Python function in a C type's dict binds to the instance it is read
+	through, whatever made it: a def a decorator returned, a lambda, a
+	module-level def, a class's method.  Only the last crossed to C typed as a
+	function; the rest were plain objects there, and C called them with no self.
+	numpy wraps SeedSequence.generate_state in a nested def (@np.errstate), so
+	``import numpy.random'' failed: ``expected a sequence of integers or a single
+	integer, got <class numpy.uint32>''.  A @staticmethod and a builtin do not
+	bind.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, functools
+def deco(f):
+    @functools.wraps(f)
+    def inner(*a, **k): return (''wrapped'', f(*a, **k))
+    return inner
+def glob(*a): return [type(x).__name__ for x in a]
+class K:
+    def meth(*a): return [type(x).__name__ for x in a]
+kinds = {''wraps'': deco(glob), ''lambda'': lambda *a: len(a), ''def'': glob, ''method'': K.meth, ''static'': staticmethod(glob), ''builtin'': len}
+out = []
+v = d.Vec()
+for k, f in kinds.items():
+    d.setattr_in_c(d.Vec, ''grail_test_binds'', f)
+    out.append((k, v.grail_test_binds(''x'')))
+repr(out)') equals: '[(''wraps'', (''wrapped'', [''Vec'', ''str''])), (''lambda'', 2), (''def'', [''Vec'', ''str'']), (''method'', [''Vec'', ''str'']), (''static'', [''str'']), (''builtin'', 1)]'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testCDeletesAnAttributeBySettingNull [
 	"PyObject_SetAttr with a NULL value deletes, from a Grail object and from a C
 	module alike, and a missing name is an AttributeError.  It answered -1 with
@@ -1762,6 +2021,46 @@ def t(f, *a, **k):
 class O: pass
 o = O(); o.a = 1
 repr((t(d.capi, ''delattr'', o, ''a''), hasattr(o, ''a''), t(d.capi, ''delattr'', o, ''a'')[:2], t(d.capi, ''setattr_module'', ''_grail_scratch'', 1), t(d.capi, ''delattr_module'', ''_grail_scratch''), t(d.capi, ''delattr_module'', ''_grail_scratch'')[:2]))') equals: '(True, False, (''raised'', ''AttributeError''), True, True, (''raised'', ''AttributeError''))'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testCDescriptorFoundOnAType [
+	"_PyType_Lookup answers what the class holds, and the caller binds it.  It
+	answered what a read off the class gives, which had run the descriptor
+	already: a __get__ saw no instance, and a @staticmethod's function -- which C
+	can tell is a function -- would have been passed a self.  The usual ``def
+	__get__(self, obj, owner=None)'' was not seen as a descriptor at all.
+	Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class Fixed:
+    def __get__(self, obj, owner): return lambda: (''fixed'', type(obj).__name__, owner.__name__)
+class Defaulted:
+    def __get__(self, obj, owner=None): return lambda: (''defaulted'', type(obj).__name__, owner.__name__)
+def outer():
+    def inner(*a): return (''inner'', len(a))
+    return inner
+def glob(*a): return (''glob'', len(a))
+class T:
+    fixed = Fixed()
+    defaulted = Defaulted()
+    inner = outer()
+    gfn = glob
+    lam = lambda *a: (''lam'', len(a))
+    def meth(*a): return (''meth'', len(a))
+    @staticmethod
+    def static(*a): return (''static'', len(a))
+    static_inner = staticmethod(outer())
+    @classmethod
+    def cls(*a): return (''cls'', a[0].__name__)
+    @property
+    def prop(self): return lambda: ''prop''
+class Sub(T): pass
+repr([d.capi(''lookup_special'', o, n) for o in (T(), Sub()) for n in (''fixed'', ''defaulted'', ''inner'', ''gfn'', ''lam'', ''meth'', ''static'', ''static_inner'', ''cls'', ''prop'')])') equals: '[(''fixed'', ''T'', ''T''), (''defaulted'', ''T'', ''T''), (''inner'', 1), (''glob'', 1), (''lam'', 1), (''meth'', 1), (''static'', 0), (''inner'', 0), (''cls'', ''T''), ''prop'', (''fixed'', ''Sub'', ''Sub''), (''defaulted'', ''Sub'', ''Sub''), (''inner'', 1), (''glob'', 1), (''lam'', 1), (''meth'', 1), (''static'', 0), (''inner'', 0), (''cls'', ''Sub''), ''prop'']'
 
 ]
 

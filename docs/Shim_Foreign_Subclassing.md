@@ -321,7 +321,9 @@ The C side is in `src/c/shim/cpython.cc`; the server side is in
     half.
   * `tp_alloc` is `grail_subtype_alloc`, and `tp_free` is a no-op.
   * `tp_getattro` and `tp_setattro` are trampolines.
-  * `tp_mro` is a real tuple.
+  * `tp_mro` is a real tuple: the mirror, then the base type's whole `tp_mro`.
+    That of a type with two bases is not its `tp_base` chain
+    (`numpy.float64` is `(floating, float)`).
   * The mirror magic sits in `tp_cache`, the class OOP in `tp_weaklist`, and a
     subtype marker in `tp_subclasses`.
 * **An instance** is two halves. The body is `gcMalloc`'d with the base's
@@ -339,6 +341,16 @@ The C side is in `src/c/shim/cpython.cc`; the server side is in
   * `super()` past the Python classes reaches the base. For an instance this
     happens on a miss. For a class it happens at the MRO position the base
     occupies, which is how `super().__new__(cls, ...)` reaches `tp_new`.
+* **The MRO has two readings.** Grail's own walk (`importlib
+  class>>___mroOf___:`, behind `super()` and the merge of other bases) names
+  `ShimForeignSubclass` where the C type is, because lookup stops there and
+  asks C. What Python sees (`__mro__`, `mro()`, `type.mro`) has the C type's own
+  MRO in that place (`___withForeignMro___:`), and `isinstance`, `issubclass`,
+  the `numbers` ABCs and `singledispatch` ask it
+  (`ShimForeignSubclass class>>___foreignMroOf:`).
+* **Other bases.** The C type is the superclass wherever it stands among the
+  bases. A Python base before it overrides it, and one after it supplies only
+  what the C type has not (`___foreignBaseProvides___:forClass:mergingFrom:`).
 * **Attribute stores** go to C for the base's data descriptors. Those are
   every getset and every member, read-only ones included, which then refuse
   the store as in CPython. Every other name stays on the half.
@@ -362,5 +374,9 @@ with CPython:
   * `memmap` needs an `mmap` module.
   * `str()` and `repr()` of arrays hit the same limit as for plain arrays
     (since fixed for plain arrays; Shim_NumPy.md, Stage 9).
+  * An `Enum` on a C type is refused with a `TypeError`: its members would need
+    a C body, and an enum must stay on `Enum`'s chain.
+  * Two C types as bases: only the first is used. CPython refuses the pair
+    when their layouts conflict.
 * **Not measured:** the trampoline's cost (§7).
 

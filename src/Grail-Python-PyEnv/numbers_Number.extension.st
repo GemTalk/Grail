@@ -164,7 +164,8 @@ numbers_Number class >> __instancecheck__: instance [
 	"Check registered types in this ABC and all subclass ABCs"
 	(self isClassRegistered: instanceClass) ifTrue: [^ true].
 
-	^ false
+	^ (instance isKindOf: ShimForeignSubclass)
+		and: [self __subclasscheck__: instanceClass]
 
 ]
 
@@ -191,6 +192,12 @@ numbers_Number class >> __subclasscheck__: aClass [
 
 	"Check if aClass is registered with this ABC or any subclass ABC"
 	(self isClassRegistered: aClass) ifTrue: [^ true].
+
+	"A Python class built on a C type is what that type is: numpy registers
+	numpy.floating with numbers.Real, so ``class F(numpy.float64)'' is one."
+	(aClass @env0:inheritsFrom: ShimForeignSubclass) ifTrue: [
+		(ShimForeignSubclass @env0:___foreignBaseOf: aClass) @env0:ifNotNil: [:base |
+			^ self __subclasscheck__: base]].
 
 	^ false
 
