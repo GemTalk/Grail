@@ -540,14 +540,54 @@ def _evaluate_function(name, thunk, module):
     raises NotImplementedError for any other (Python/codegen.c:676), leaving
     those to annotationlib.  thunk is the zero-argument callable over the
     declaring scope -- the parser's lambda, or the block a plain ``type``
-    statement compiles to."""
+    statement compiles to.
+
+    CPython's evaluate function is the frame a lazy value raises from, named
+    for the parameter or alias: after ``class Z[T: boom()]``, reading
+    ``Z.__type_params__[0].__bound__`` reports ``T`` and ``boom`` below the
+    reader (#2442).  Grail's is three Python functions -- the ``__getattr__``
+    hook, this wrapper and the thunk -- so the first two are frames Grail
+    hides (_hide_frame) and the thunk's code is renamed for its frame
+    (_name_frame): one frame per value, as in CPython."""
     def evaluate(format=1, /):
         if format > 2:
             raise NotImplementedError
         return thunk()
     evaluate.__name__ = evaluate.__qualname__ = name
     evaluate.__module__ = module
+    _hide_frame(evaluate)
+    _name_frame(thunk, name)
     return evaluate
+
+
+def _hide_frame(function):
+    """Leave ``function``'s frames out of tracebacks and of the live frame
+    chain, as CPython has none for the C it stands in for (BaseException
+    class >> ___isHiddenFrameCode___:).  The mark is on the code object, which
+    every closure of one def shares."""
+    function.__code__.___grailHiddenFrame___ = True
+
+
+def _name_frame(thunk, name):
+    """Name the frames of ``thunk`` -- the parser's ``lambda:`` over a lazy
+    PEP 695 value, a code object of its own for each value written -- for the
+    parameter or alias it computes (BaseException class >>
+    ___codeNamingFrameOfBlock___:).  A thunk with no code of its own is left
+    as it is."""
+    try:
+        code = thunk.__code__
+    except AttributeError:
+        return
+    if getattr(code, '___grailNamesFrame___', None) is True:
+        return
+    code.co_name = name
+    code.co_qualname = name
+    code.___grailNamesFrame___ = True
+
+
+# The hooks that read a lazy value on first use: C getters in CPython.
+_hide_frame(_Common.__getattr__)
+_hide_frame(TypeAliasType.__getattr__)
 
 
 def _type_repr(value):
