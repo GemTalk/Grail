@@ -602,6 +602,17 @@ class FunctionType(metaclass=_FunctionTypeMeta):
     def __call__(self, /, *args, **kwargs):
         raise TypeError("'function' object is not callable")
 
+    # A function is a descriptor: read off a class through an instance, it
+    # binds.  The work is the function's own __get__ (each kind of Grail
+    # callable has one); this is what reads it off the TYPE needs, as
+    # ``types.FunctionType.__get__(f, obj)'' does -- and what tells the C shim
+    # that C binds a function (CPythonShim >> ___callableTypeAddrFor:).
+    def __get__(self, instance, owner=None, /):
+        if not isinstance(self, FunctionType):
+            raise TypeError("descriptor '__get__' requires a 'function' object "
+                            "but received a '%s'" % type(self).__name__)
+        return getattr(self, '__get__')(instance, owner)
+
 
 # CPython's names for the type: ``type(f)`` answers this class for every Grail
 # function that reports it (BoundMethod >> __class__), and its repr, __name__
