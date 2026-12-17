@@ -13,7 +13,7 @@ rebuild from the module's source by id -- whatever GRAIL_IR_CODEGEN now says
 rebuilt raises ImportError (D4).
 
 The fixture is tests/python/direct_class_install.py.  Method-local, nested and
-PEP 695 classes keep the literal statement until P4.6c.
+PEP 695 classes install directly too since P4.6c (MethodLocalClassRebuildTestCase).
 "
 Class {
 	#name : 'DirectClassInstallTestCase',
