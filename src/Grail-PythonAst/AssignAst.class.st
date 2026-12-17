@@ -529,10 +529,11 @@ AssignAst >> ___irClassCellTargetName___: tgt [
 	guard for its class-cell branch."
 
 	^ ((tgt isKindOf: NameAst)
-		and: [CallAst classBeingCompiled notNil
-		and: [CallAst inClassBodyValueEmit ~~ true
-		and: [CallAst inBasesEmit ~~ true
-		and: [tgt ___enclosingFunctionLocalBeyondClass___: tgt id]]]])
+		and: [(CallAst classBeingCompiled notNil
+			and: [CallAst inClassBodyValueEmit ~~ true
+			and: [CallAst inBasesEmit ~~ true
+			and: [tgt ___enclosingFunctionLocalBeyondClass___: tgt id]]])
+		or: [tgt ___classBodyNonlocalBeyondClass___: tgt id]])
 			ifTrue: [tgt id]
 			ifFalse: [nil]
 
@@ -1095,10 +1096,14 @@ AssignAst >> printSmalltalkOn: aStream [
 		a bare ``x := v'' would bind a fresh undeclared temp.  Mirrors the
 		AugAssignAst closure-cell branch."
 		((tgt isKindOf: NameAst)
-			and: [CallAst classBeingCompiled notNil
-			and: [CallAst inClassBodyValueEmit ~~ true
-			and: [CallAst inBasesEmit ~~ true
-			and: [tgt ___enclosingFunctionLocalBeyondClass___: tgt id]]]]) ifTrue: [
+			and: [(CallAst classBeingCompiled notNil
+				and: [CallAst inClassBodyValueEmit ~~ true
+				and: [CallAst inBasesEmit ~~ true
+				and: [tgt ___enclosingFunctionLocalBeyondClass___: tgt id]]])
+			or: [tgt ___classBodyNonlocalBeyondClass___: tgt id]]) ifTrue: [
+				"...and a CLASS BODY's ``nonlocal x'' naming such a local of a
+				function beyond the class whose method holds the class
+				statement (#2434)."
 				CallAst addCapturedWriteName: tgt id.
 				aStream
 					nextPutAll: '(self @env1:___classCellSetter___: #''___cellSetter_';

@@ -366,6 +366,43 @@ NameAst >> ___boundInNestedFunction___: aSymbol [
 ]
 
 { #category : 'Grail-codegen helpers' }
+NameAst >> ___classBodyBindsLocally___ [
+	"Does the class body this read is made in bind the name itself, anywhere --
+	an assignment or augmented one, a loop, ``with'', ``except'' or walrus
+	target, an import, a match capture, a ``del'', a def or a nested class --
+	without declaring it ``global'' or ``nonlocal''?
+
+	Then the name is a LOCAL of the class body, and CPython reads it there with
+	LOAD_NAME: the class namespace, then the globals, then the builtins.  An
+	enclosing function's binding of the same name is not consulted at all:
+
+	    def f():
+	        y = 'o'
+	        class D:
+	            r = y          # the GLOBAL y, or NameError -- never 'o'
+	            y = 1
+
+	A name the body does not bind is a free variable instead, and does read
+	the function's (#2431)."
+
+	| cls sym |
+	cls := self ___classBodyScope___.
+	cls isNil ifTrue: [^ false].
+	sym := id asSymbol.
+	(cls ___classBodyDeclaresElsewhere___: sym) ifTrue: [^ false].
+	"Defs, nested classes and method aliases, as the class build collected
+	them; then every other binder, which the body walk finds."
+	({ CallAst classFunctionNames. CallAst classStaticFunctionNames.
+		CallAst classNestedClassNames }
+			anySatisfy: [:names | names notNil and: [names includes: self ___mangledId___ asSymbol]])
+				ifTrue: [^ true].
+	(CallAst classMethodAliasTargets notNil
+		and: [CallAst classMethodAliasTargets includesKey: sym]) ifTrue: [^ true].
+	^ (cls ___classBodyNamesIn___: cls body unbindingOnly: false) includes: sym
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 NameAst >> ___classBodyBindsSpecialSpelling___ [
 	"Is this a read of ``super'' or ``__class__'' whose class body binds that
 	name itself -- an assignment, a def, a nested class, an import, a loop or
@@ -893,6 +930,16 @@ NameAst >> ___emitClassBodyValueWith___: e [
 		and: [(self ___isEnclosingComprehensionTarget___: id) not
 		and: [(self class isResolvableSymbol: id asSymbol) not]])
 		ifTrue: [
+			(self class isFastPathBuiltinName: id asSymbol)
+				ifTrue: [^ self ___emitBuiltinFirstClassRead___: id with: e].
+			^ self ___emitModuleInstanceLoadOf___: id with: e].
+	"A name the class body binds is a local of the body, whose LOAD_NAME
+	skips every enclosing function (___classBodyBindsLocally___, #2431): the
+	globals, then the builtins, as the late module-name read below."
+	((self ___readsThroughClassCell___
+		or: [self ___pythonLocalInEnclosingFunctions___: id])
+		and: [CallAst inClassBodyValueEmit == true
+		and: [self ___classBodyBindsLocally___]]) ifTrue: [
 			(self class isFastPathBuiltinName: id asSymbol)
 				ifTrue: [^ self ___emitBuiltinFirstClassRead___: id with: e].
 			^ self ___emitModuleInstanceLoadOf___: id with: e].

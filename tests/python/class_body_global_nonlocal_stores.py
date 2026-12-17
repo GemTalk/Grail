@@ -16,6 +16,12 @@
 #   incls -- whether the class got the name (it must not, when declared)
 #   read  -- the class body's own read right after the store
 # Mnone is the control: no declaration, so every name IS a class attribute.
+# Fmn is the two-hop case (#2434): the class body sits in a method of a
+# function-local class and declares the FUNCTION's names nonlocal.  The Aug and
+# Read rows have no declaration at all (#2431): a name the class body binds is
+# read with LOAD_NAME -- the class namespace, the globals, the builtins -- so
+# ``x += v'' with no class binding yet reads the global, and an enclosing
+# function's local of the same name is never seen.
 #
 # Self-running: ``python3 class_body_global_nonlocal_stores.py'' prints one
 # OK / DIFF line per check; ``--emit'' regenerates EXPECTED under CPython.
@@ -1382,6 +1388,223 @@ class H_Men:
 _cls_Men, _outer_Men = H_Men().m()
 _record('Men', _names_Men, lambda n: _outer_Men[n].replace('NameError', '<unbound>'), _cls_Men)
 
+# ---- Fmn: two hops (#2434) -- the class body is built in a METHOD of a
+# function-local class and declares the FUNCTION's names nonlocal.  The
+# method is compiled apart from the function, so the names are neither its
+# temps nor captures its class helper carries.
+_names_Fmn = [('assign', 'assign_Fmn'), ('augassign', 'augassign_Fmn'), ('chain', 'chain_Fmn'), ('tuple_unpack', 'tuple_unpack_Fmn'), ('star_unpack', 'star_unpack_Fmn'), ('for', 'for_Fmn'), ('for_unpack', 'for_unpack_Fmn'), ('if_body', 'if_body_Fmn'), ('try_body', 'try_body_Fmn'), ('while_body', 'while_body_Fmn'), ('with_as', 'with_as_Fmn'), ('except_as', 'except_as_Fmn'), ('except_body', 'except_body_Fmn'), ('import_as', 'import_as_Fmn'), ('from_as', 'from_as_Fmn'), ('from_plain', 'defpath'), ('walrus', 'walrus_Fmn'), ('del', 'del_Fmn'), ('match_capture', 'match_capture_Fmn'), ('match_star', 'match_star_Fmn'), ('match_map', 'match_map_Fmn'), ('type_alias', 'type_alias_Fmn')]
+
+
+def f_Fmn():
+    assign_Fmn = 'o'
+    augassign_Fmn = 'o'
+    chain_Fmn = 'o'
+    tuple_unpack_Fmn = 'o'
+    star_unpack_Fmn = 'o'
+    for_Fmn = 'o'
+    for_unpack_Fmn = 'o'
+    if_body_Fmn = 'o'
+    try_body_Fmn = 'o'
+    while_body_Fmn = 'o'
+    with_as_Fmn = 'o'
+    except_as_Fmn = 'o'
+    except_body_Fmn = 'o'
+    import_as_Fmn = 'o'
+    from_as_Fmn = 'o'
+    defpath = 'o'
+    walrus_Fmn = 'o'
+    del_Fmn = 'o'
+    match_capture_Fmn = 'o'
+    match_star_Fmn = 'o'
+    match_map_Fmn = 'o'
+    type_alias_Fmn = 'o'
+    class H:
+        def m(self):
+            class C:
+                nonlocal assign_Fmn
+                assign_Fmn = 'v'
+                try:
+                    _r_assign = _show(assign_Fmn)
+                except NameError:
+                    _r_assign = 'NameError'
+                nonlocal augassign_Fmn
+                augassign_Fmn += 'v'
+                try:
+                    _r_augassign = _show(augassign_Fmn)
+                except NameError:
+                    _r_augassign = 'NameError'
+                nonlocal chain_Fmn
+                chain_Fmn = _z = 'v'
+                try:
+                    _r_chain = _show(chain_Fmn)
+                except NameError:
+                    _r_chain = 'NameError'
+                nonlocal tuple_unpack_Fmn
+                tuple_unpack_Fmn, _z = 'v', 0
+                try:
+                    _r_tuple_unpack = _show(tuple_unpack_Fmn)
+                except NameError:
+                    _r_tuple_unpack = 'NameError'
+                nonlocal star_unpack_Fmn
+                *star_unpack_Fmn, _z = ['v', 0]
+                try:
+                    _r_star_unpack = _show(star_unpack_Fmn)
+                except NameError:
+                    _r_star_unpack = 'NameError'
+                nonlocal for_Fmn
+                for for_Fmn in ['v']:
+                    pass
+                try:
+                    _r_for = _show(for_Fmn)
+                except NameError:
+                    _r_for = 'NameError'
+                nonlocal for_unpack_Fmn
+                for for_unpack_Fmn, _z in [('v', 0)]:
+                    pass
+                try:
+                    _r_for_unpack = _show(for_unpack_Fmn)
+                except NameError:
+                    _r_for_unpack = 'NameError'
+                nonlocal if_body_Fmn
+                if _yes:
+                    if_body_Fmn = 'v'
+                try:
+                    _r_if_body = _show(if_body_Fmn)
+                except NameError:
+                    _r_if_body = 'NameError'
+                nonlocal try_body_Fmn
+                try:
+                    try_body_Fmn = 'v'
+                finally:
+                    pass
+                try:
+                    _r_try_body = _show(try_body_Fmn)
+                except NameError:
+                    _r_try_body = 'NameError'
+                nonlocal while_body_Fmn
+                _k = True
+                while _k:
+                    while_body_Fmn = 'v'
+                    _k = False
+                try:
+                    _r_while_body = _show(while_body_Fmn)
+                except NameError:
+                    _r_while_body = 'NameError'
+                nonlocal with_as_Fmn
+                with _CM('v') as with_as_Fmn:
+                    pass
+                try:
+                    _r_with_as = _show(with_as_Fmn)
+                except NameError:
+                    _r_with_as = 'NameError'
+                nonlocal except_as_Fmn
+                try:
+                    raise _E('v')
+                except _E as except_as_Fmn:
+                    _in_except_as_Fmn = except_as_Fmn.args[0]
+                try:
+                    _r_except_as = _show(except_as_Fmn)
+                except NameError:
+                    _r_except_as = 'NameError'
+                nonlocal except_body_Fmn
+                try:
+                    raise _E('v')
+                except _E:
+                    except_body_Fmn = 'v'
+                try:
+                    _r_except_body = _show(except_body_Fmn)
+                except NameError:
+                    _r_except_body = 'NameError'
+                nonlocal import_as_Fmn
+                import string as import_as_Fmn
+                try:
+                    _r_import_as = _show(import_as_Fmn)
+                except NameError:
+                    _r_import_as = 'NameError'
+                nonlocal from_as_Fmn
+                from os import sep as from_as_Fmn
+                try:
+                    _r_from_as = _show(from_as_Fmn)
+                except NameError:
+                    _r_from_as = 'NameError'
+                nonlocal defpath
+                from os import defpath
+                try:
+                    _r_from_plain = _show(defpath)
+                except NameError:
+                    _r_from_plain = 'NameError'
+                nonlocal walrus_Fmn
+                _w = (walrus_Fmn := 'v')
+                try:
+                    _r_walrus = _show(walrus_Fmn)
+                except NameError:
+                    _r_walrus = 'NameError'
+                nonlocal del_Fmn
+                del del_Fmn
+                try:
+                    _r_del = _show(del_Fmn)
+                except NameError:
+                    _r_del = 'NameError'
+                nonlocal match_capture_Fmn
+                match 'v':
+                    case match_capture_Fmn:
+                        pass
+                try:
+                    _r_match_capture = _show(match_capture_Fmn)
+                except NameError:
+                    _r_match_capture = 'NameError'
+                nonlocal match_star_Fmn
+                match ['v', 1]:
+                    case [*match_star_Fmn, 1]:
+                        pass
+                try:
+                    _r_match_star = _show(match_star_Fmn)
+                except NameError:
+                    _r_match_star = 'NameError'
+                nonlocal match_map_Fmn
+                match {'k': 'v'}:
+                    case {**match_map_Fmn}:
+                        pass
+                try:
+                    _r_match_map = _show(match_map_Fmn)
+                except NameError:
+                    _r_match_map = 'NameError'
+                nonlocal type_alias_Fmn
+                type type_alias_Fmn = int
+                try:
+                    _r_type_alias = _show(type_alias_Fmn)
+                except NameError:
+                    _r_type_alias = 'NameError'
+            return C
+    return H().m(), {
+        'assign_Fmn': _read(lambda: assign_Fmn),
+        'augassign_Fmn': _read(lambda: augassign_Fmn),
+        'chain_Fmn': _read(lambda: chain_Fmn),
+        'tuple_unpack_Fmn': _read(lambda: tuple_unpack_Fmn),
+        'star_unpack_Fmn': _read(lambda: star_unpack_Fmn),
+        'for_Fmn': _read(lambda: for_Fmn),
+        'for_unpack_Fmn': _read(lambda: for_unpack_Fmn),
+        'if_body_Fmn': _read(lambda: if_body_Fmn),
+        'try_body_Fmn': _read(lambda: try_body_Fmn),
+        'while_body_Fmn': _read(lambda: while_body_Fmn),
+        'with_as_Fmn': _read(lambda: with_as_Fmn),
+        'except_as_Fmn': _read(lambda: except_as_Fmn),
+        'except_body_Fmn': _read(lambda: except_body_Fmn),
+        'import_as_Fmn': _read(lambda: import_as_Fmn),
+        'from_as_Fmn': _read(lambda: from_as_Fmn),
+        'defpath': _read(lambda: defpath),
+        'walrus_Fmn': _read(lambda: walrus_Fmn),
+        'del_Fmn': _read(lambda: del_Fmn),
+        'match_capture_Fmn': _read(lambda: match_capture_Fmn),
+        'match_star_Fmn': _read(lambda: match_star_Fmn),
+        'match_map_Fmn': _read(lambda: match_map_Fmn),
+        'type_alias_Fmn': _read(lambda: type_alias_Fmn),
+    }
+
+
+_cls_Fmn, _outer_Fmn = f_Fmn()
+_record('Fmn', _names_Fmn, lambda n: _outer_Fmn[n].replace('NameError', '<unbound>'), _cls_Fmn)
+
 # ---- Mnone
 _names_Mnone = [('assign', 'assign_Mnone'), ('chain', 'chain_Mnone'), ('tuple_unpack', 'tuple_unpack_Mnone'), ('star_unpack', 'star_unpack_Mnone'), ('for', 'for_Mnone'), ('for_unpack', 'for_unpack_Mnone'), ('if_body', 'if_body_Mnone'), ('try_body', 'try_body_Mnone'), ('while_body', 'while_body_Mnone'), ('with_as', 'with_as_Mnone'), ('except_as', 'except_as_Mnone'), ('except_body', 'except_body_Mnone'), ('import_as', 'import_as_Mnone'), ('from_as', 'from_as_Mnone'), ('from_plain', 'pardir'), ('walrus', 'walrus_Mnone'), ('match_capture', 'match_capture_Mnone'), ('match_star', 'match_star_Mnone'), ('match_map', 'match_map_Mnone'), ('type_alias', 'type_alias_Mnone')]
 
@@ -1514,7 +1737,182 @@ class C_Mnone:
 _record('Mnone', _names_Mnone, _global, C_Mnone)
 
 
+# ---- Aug / Read: NO declaration (#2431).  A name the class body binds is a
+# local of the body, read with LOAD_NAME: the class namespace, then the
+# globals, then the builtins -- never an enclosing function's local, and
+# never an attribute the class only inherits.  So ``x += v'' with no class
+# binding yet reads the global (or raises NameError) and binds the class.
+
+def _cls_attr(cls, n):
+    return _show(vars(cls)[n]) if n in vars(cls) else '<none>'
+
+
+def _try(thunk):
+    try:
+        return thunk()
+    except NameError as e:
+        return 'NameError: %s' % e
+    except TypeError:
+        return 'TypeError'
+
+
+aug_Ma = 'o'
+
+
+class C_Ma:
+    aug_Ma += 'v'
+
+
+r['Aug.module'] = 'outer=%s cls=%s' % (_show(aug_Ma), _cls_attr(C_Ma, 'aug_Ma'))
+
+aug_Fg = 'o'
+
+
+def f_aug_Fg():
+    global aug_Fg
+
+    class C:
+        aug_Fg += 'v'
+    return C
+
+
+r['Aug.fn_global'] = _try(lambda: 'outer=%s cls=%s' % (
+    _show(aug_Fg), _cls_attr(f_aug_Fg(), 'aug_Fg')))
+
+aug_Fs = 'g'
+
+
+def f_aug_Fs():
+    aug_Fs = 'o'
+
+    class C:
+        aug_Fs += 'v'
+    return 'outer=%s cls=%s' % (_show(aug_Fs), _cls_attr(C, 'aug_Fs'))
+
+
+r['Aug.fn_shadow'] = _try(f_aug_Fs)
+
+
+def f_aug_Fl():
+    aug_Fl = 'o'
+
+    class C:
+        aug_Fl += 'v'
+    return 'outer=%s cls=%s' % (_show(aug_Fl), _cls_attr(C, 'aug_Fl'))
+
+
+r['Aug.fn_local'] = _try(f_aug_Fl)
+
+aug_Ml = 'g'
+
+
+class H_aug_Ml:
+    def m(self):
+        aug_Ml = 'o'
+
+        class C:
+            aug_Ml += 'v'
+        return 'outer=%s cls=%s' % (_show(aug_Ml), _cls_attr(C, 'aug_Ml'))
+
+
+r['Aug.method_shadow'] = _try(lambda: H_aug_Ml().m())
+
+
+def f_aug_bound():
+    aug_b = 'o'
+
+    class C:
+        aug_b = 'c'
+        aug_b += 'v'
+    return 'outer=%s cls=%s' % (_show(aug_b), _cls_attr(C, 'aug_b'))
+
+
+r['Aug.bound_first'] = _try(f_aug_bound)
+
+aug_i = 'g'
+
+
+class B_aug_i:
+    aug_i = 'b'
+
+
+class C_aug_i(B_aug_i):
+    aug_i += 'v'
+
+
+r['Aug.inherited'] = 'cls=%s' % _cls_attr(C_aug_i, 'aug_i')
+
+
+class C_aug_builtin:
+    try:
+        len += 1
+    except TypeError:
+        _r = 'TypeError'
+
+
+r['Aug.builtin'] = 'r=%s bound=%s' % (C_aug_builtin._r, 'len' in vars(C_aug_builtin))
+
+read_Fs = 'g'
+
+
+def f_read_Fs():
+    read_Fs = 'o'
+
+    class C:
+        _r = read_Fs
+        read_Fs = 'c'
+    return 'outer=%s r=%s' % (_show(read_Fs), _show(C._r))
+
+
+r['Read.fn_shadow'] = _try(f_read_Fs)
+
+read_Ml = 'g'
+
+
+class H_read_Ml:
+    def m(self):
+        read_Ml = 'o'
+
+        class C:
+            _r = read_Ml
+            read_Ml = 'c'
+        return 'outer=%s r=%s' % (_show(read_Ml), _show(C._r))
+
+
+r['Read.method_shadow'] = _try(lambda: H_read_Ml().m())
+
+
+def f_read_Fl():
+    read_Fl = 'o'
+
+    class C:
+        _r = read_Fl
+        read_Fl = 'c'
+    return 'r=%s' % _show(C._r)
+
+
+r['Read.fn_local'] = _try(f_read_Fl)
+
+
+def f_read_free():
+    read_free = 'o'
+
+    class C:
+        _r = read_free
+    return 'r=%s' % _show(C._r)
+
+
+r['Read.free'] = _try(f_read_free)
+
 EXPECTED = {
+    'Aug.bound_first': "outer='o' cls='cv'",
+    'Aug.builtin': 'r=TypeError bound=False',
+    'Aug.fn_global': "outer='o' cls='ov'",
+    'Aug.fn_local': "NameError: name 'aug_Fl' is not defined",
+    'Aug.fn_shadow': "outer='o' cls='gv'",
+    'Aug.inherited': "cls='gv'",
+    'Aug.method_shadow': "outer='o' cls='gv'",
+    'Aug.module': "outer='o' cls='ov'",
     'FNn.assign': "outer='v' incls=False read='v'",
     'FNn.augassign': "outer='ov' incls=False read='ov'",
     'FNn.chain': "outer='v' incls=False read='v'",
@@ -1581,6 +1979,28 @@ EXPECTED = {
     'Fgs.walrus': "outer='v' incls=False read='v'",
     'Fgs.while_body': "outer='v' incls=False read='v'",
     'Fgs.with_as': "outer='v' incls=False read='v'",
+    'Fmn.assign': "outer='v' incls=False read='v'",
+    'Fmn.augassign': "outer='ov' incls=False read='ov'",
+    'Fmn.chain': "outer='v' incls=False read='v'",
+    'Fmn.del': 'outer=<unbound> incls=False read=NameError',
+    'Fmn.except_as': 'outer=<unbound> incls=False read=NameError',
+    'Fmn.except_body': "outer='v' incls=False read='v'",
+    'Fmn.for': "outer='v' incls=False read='v'",
+    'Fmn.for_unpack': "outer='v' incls=False read='v'",
+    'Fmn.from_as': "outer='/' incls=False read='/'",
+    'Fmn.from_plain': "outer='/bin:/usr/bin' incls=False read='/bin:/usr/bin'",
+    'Fmn.if_body': "outer='v' incls=False read='v'",
+    'Fmn.import_as': 'outer=mod:string incls=False read=mod:string',
+    'Fmn.match_capture': "outer='v' incls=False read='v'",
+    'Fmn.match_map': "outer={'k': 'v'} incls=False read={'k': 'v'}",
+    'Fmn.match_star': "outer=['v'] incls=False read=['v']",
+    'Fmn.star_unpack': "outer=['v'] incls=False read=['v']",
+    'Fmn.try_body': "outer='v' incls=False read='v'",
+    'Fmn.tuple_unpack': "outer='v' incls=False read='v'",
+    'Fmn.type_alias': 'outer=alias:int incls=False read=alias:int',
+    'Fmn.walrus': "outer='v' incls=False read='v'",
+    'Fmn.while_body': "outer='v' incls=False read='v'",
+    'Fmn.with_as': "outer='v' incls=False read='v'",
     'Fn.assign': "outer='v' incls=False read='v'",
     'Fn.augassign': "outer='ov' incls=False read='ov'",
     'Fn.chain': "outer='v' incls=False read='v'",
@@ -1689,6 +2109,10 @@ EXPECTED = {
     'Ng.walrus': "outer='v' incls=False read='v'",
     'Ng.while_body': "outer='v' incls=False read='v'",
     'Ng.with_as': "outer='v' incls=False read='v'",
+    'Read.fn_local': "NameError: name 'read_Fl' is not defined",
+    'Read.fn_shadow': "outer='o' r='g'",
+    'Read.free': "r='o'",
+    'Read.method_shadow': "outer='o' r='g'",
 }
 
 
