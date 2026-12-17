@@ -8766,7 +8766,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	codegen cannot see.
 
 	Their own category as well, for readers that want the def and not its
-	trampolines (UnboundMethod >> _isFixedArityForwarder:on:).  That ``m:'' is
+	trampolines (UnboundMethod class >> ___isFixedArityForwarder___:on:).  That ``m:'' is
 	no property SETTER is what the pragma in their source says: object >>
 	___grailIsCallForwarder___:or:in:."
 	fixedArityForwarderSources do: [:assoc |

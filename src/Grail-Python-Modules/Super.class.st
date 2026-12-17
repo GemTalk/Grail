@@ -428,7 +428,9 @@ Super >> _unforwarded: aMethod [
 	owner := aMethod inClass.
 	category := (owner categoryOfSelector: aMethod selector environmentId: 1) asString.
 	category = 'Grail-Class Side Forwarders' ifTrue: [^ nil].
-	category = 'Grail-Fixed Arity Forwarders' ifFalse: [^ aMethod].
+	(category = 'Grail-Fixed Arity Forwarders' or: [category = 'Grail-MI-Inherited'
+		and: [UnboundMethod ___isFixedArityForwarder___: aMethod selector on: owner]])
+			ifFalse: [^ aMethod].
 	s := aMethod selector asString.
 	colon := s indexOf: $:.
 	vsel := ('_' , (colon = 0 ifTrue: [s] ifFalse: [s copyFrom: 1 to: colon - 1]) , ':kw:') asSymbol.

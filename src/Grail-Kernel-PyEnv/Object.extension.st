@@ -9325,7 +9325,8 @@ Object >> ___classDict___ [
 		Nor is a STAND-IN the attribute: an instance-side way in to a class-side
 		def, or to a value that is called, or an entry point of a def for another
 		argument count.  The def or the value is entered for itself, if it is the
-		class's own; after a merge it may not be."
+		class's own; after a merge it may not be.  A dispatcher is one as well, a
+		session method, which has no category."
 		"A PROTOCOL REFUSAL is not an attribute either: ``int.__iter__'' and
 		``NoneType.__len__'' exist only to raise the TypeError CPython's
 		interpreter raises, instead of an uncatchable MNU.  CPython's int has
@@ -9353,10 +9354,14 @@ Object >> ___classDict___ [
 					or: [p @env0:keyword == #grailSubclassInstanceDict
 					or: [p @env0:keyword == #grailNotAnAttribute]]]]]
 			@env0:on: AbstractException do: [:e | e @env0:return: false].
-		merged := refusal or: [[#(#'Grail-MI-Inherited' #'Grail-Class Side Forwarders'
-					#'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows'
-					#'Grail-Fixed Arity Forwarders')
-				@env0:includes: (defCls @env0:categoryOfSelector: sel environmentId: 1)]
+		merged := refusal or: [[ | category |
+				category := defCls @env0:categoryOfSelector: sel environmentId: 1.
+				category == nil
+					ifTrue: [(defCls @env0:isMeta ifTrue: [self] ifFalse: [defCls])
+						___grailIsPythonClass___]
+					ifFalse: [#(#'Grail-MI-Inherited' #'Grail-Class Side Forwarders'
+						#'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows'
+						#'Grail-Fixed Arity Forwarders') @env0:includes: category]]
 			@env0:on: AbstractException do: [:e | e @env0:return: false]].
 		"A refusal SHADOWS the hidden ancestors folded in below: bytearray's
 		__getnewargs__ refuses because its ancestor ByteArray -- bytes -- has a
@@ -10346,14 +10351,21 @@ Object >> ___definesPythonMethod___: aClass name: aSym [
 	AsyncBackend's ``@classmethod @abstractmethod'' stub (a decorated method,
 	so a holder entry), and anyio.run() answered None without running
 	anything.  Probing exactly what ___pyAttrLoad___ can find keeps the two in
-	step: a method the load path could not reach does not outrank anything."
+	step: a method the load path could not reach does not outrank anything.
+
+	Not a dispatcher over a method aClass inherits: that is its base's (Behavior
+	>> ___grailOwnerOf___:in:)."
 
 	| md family meta cmd |
 	family := self ___selectorFamilyFor___: aSym string: aSym @env0:asString.
 	md := aClass @env0:methodDictForEnv: 1.
 	md == nil ifFalse: [
-		(md @env0:includesKey: aSym) ifTrue: [^ true].
-		family @env0:do: [:sel | (md @env0:includesKey: sel) ifTrue: [^ true]]].
+		((Array @env0:with: aSym) @env0:, family) @env0:do: [:sel |
+			((md @env0:includesKey: sel)
+				and: [(aClass @env0:categoryOfSelector: sel environmentId: 1) ~~ nil
+				or: [(md @env0:includesKey:
+					('___grailOrig_' @env0:, sel @env0:asString) @env0:asSymbol) not]])
+						ifTrue: [^ true]]].
 	"A @staticmethod / @classmethod is a ``def'' too, and CPython puts it in the
 	same class dict; Grail compiles it CLASS-SIDE, on the metaclass, in category
 	Grail-Class Methods.  Count it, or a base's ``mk = None'' -- a holder entry,
@@ -15989,7 +16001,9 @@ Object >> ___mayDispatchToSetter___: aSym [
 Object >> ___mergedCopyHolders___: aName [
 	"The classes that have the receiver, a class, in their MRO and hold a merged
 	copy of aName (___holdsMergedCopyOf___:), which a store of aName on the
-	receiver may supersede.
+	receiver may supersede; and those that inherit a method of the name which the
+	MRO puts after the receiver.  In ``class C(V, W(Mid))'' C's superclass is W,
+	so ``self.m()'' ran W's m whatever V.m was given later.
 
 	#GrailMroReachers is keyed by the receiver (importlib
 	___noteOffChainClasses___:mro:): { those classes. the names none of them
@@ -16005,7 +16019,11 @@ Object >> ___mergedCopyHolders___: aName [
 	sym := aName @env0:asString @env0:asSymbol.
 	((entry @env0:at: 2) @env0:includes: sym) ifTrue: [^ #()].
 	found := (entry @env0:at: 1) @env0:asArray
-		@env0:select: [:each | each ___holdsMergedCopyOf___: sym].
+		@env0:select: [:each | (each ___holdsMergedCopyOf___: sym)
+			or: [(each @env0:inheritsFrom: self) not
+			and: [((importlib @env0:___pythonNameFamilyOf___: sym) @env0:anySatisfy: [:sel |
+				(each @env0:whichClassIncludesSelector: sel environmentId: 1) ~~ nil])
+			and: [(importlib @env0:___mroBinds___: sym forClass: each precedes: self) not]]]].
 	found @env0:isEmpty ifTrue: [(entry @env0:at: 2) @env0:add: sym].
 	^ found
 ]
@@ -16663,16 +16681,35 @@ Object >> ___ownChainOwnsAnyOf___: family orUnary: aSym from: aClass [
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___ownCommittedValue___: aSym of: aClass [
+	"What aClass's ___dynInstVars___ holder keeps for aSym, a Symbol, or nil.  For
+	an imported class that is what its body or its module gave it, and nothing a
+	session stored since (___ownHolderValue___:of:).
+
+	nil too for a merge COPY (GrailClassAttrHolder >> ___isInherited___:), which is
+	the value of the class it was copied from: a walk in MRO order meets that class
+	in its own place."
+
+	| holder v |
+	(aClass ___respondsTo___: #'___dynInstVars___') ifFalse: [^ nil].
+	holder := aClass @env0:perform: #'___dynInstVars___' env: 1.
+	holder == nil ifTrue: [^ nil].
+	v := holder @env0:dynamicInstVarAt: aSym.
+	v == nil ifTrue: [^ nil].
+	((holder @env0:isKindOf: GrailClassAttrHolder)
+		and: [holder @env0:___isInherited___: aSym]) ifTrue: [^ nil].
+	^ v
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___ownHolderValue___: aSym of: aClass [
 	"What aClass's own namespace keeps for aSym as a VALUE, or nil: the session
 	overlay's entry for it -- where a store on a CANONICAL class lands
 	(___classAttrOverlayStore___:name:value:) -- else its ___dynInstVars___
 	holder's, as ___classAttrOverlayLookup___:name: reads the two.  nil too for
-	a merge COPY in the holder (GrailClassAttrHolder >> ___isInherited___:),
-	which is the value of the class it was copied from: a walk in MRO order
-	meets that class in its own place."
+	a merge COPY in the holder, see ___ownCommittedValue___:of:."
 
-	| sym ov inner holder v |
+	| sym ov inner v |
 	sym := aSym @env0:asString @env0:asSymbol.
 	ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
 	ov == nil ifFalse: [
@@ -16680,14 +16717,7 @@ Object >> ___ownHolderValue___: aSym of: aClass [
 		inner == nil ifFalse: [
 			v := inner @env0:at: sym otherwise: nil.
 			v == nil ifFalse: [^ v]]].
-	(aClass ___respondsTo___: #'___dynInstVars___') ifFalse: [^ nil].
-	holder := aClass @env0:perform: #'___dynInstVars___' env: 1.
-	holder == nil ifTrue: [^ nil].
-	v := holder @env0:dynamicInstVarAt: sym.
-	v == nil ifTrue: [^ nil].
-	((holder @env0:isKindOf: GrailClassAttrHolder)
-		and: [holder @env0:___isInherited___: sym]) ifTrue: [^ nil].
-	^ v
+	^ self ___ownCommittedValue___: sym of: aClass
 ]
 
 { #category : 'Grail-Introspection' }
@@ -16903,9 +16933,12 @@ Object >> ___pyAttrDelete___: aName [
 						@env0:, self ___grailPythonClassNameForError___].
 		"Canonical-class overlay: ``del Cls.x'' removes the class's OWN
 		session-local overlay entry when one exists (a runtime setattr
-		being undone) before consulting the committed store."
-		(self ___classAttrOverlayRemove___: self name: sym)
-			ifTrue: [^ self].
+		being undone) before consulting the committed store.  What the class body
+		gave the name shows through again (docs/Persistent_Modules_and_Classes.md,
+		D3): it is not one session's to take from a shared class."
+		(self ___classAttrOverlayRemove___: self name: sym) ifTrue: [
+			importlib @env0:___nameDeleted___: sym from: self wasDef: false.
+			^ self].
 		"A def, or the method a class body's ``m = n'' compiled for one."
 		isDef := [:sel | | category |
 			category := self @env0:categoryOfSelector: sel environmentId: 1.
@@ -16919,7 +16952,10 @@ Object >> ___pyAttrDelete___: aName [
 				| holder meta |
 				holder := self @env0:perform: #___dynInstVars___ env: 1.
 				(holder == nil) ifFalse: [
-					(holder @env0:dynamicInstVarAt: sym) == nil ifFalse: [
+					"Not a copy of a second base's value: that is the base's to delete."
+					((holder @env0:dynamicInstVarAt: sym) == nil
+						or: [(holder @env0:isKindOf: GrailClassAttrHolder)
+							and: [holder @env0:___isInherited___: sym]]) ifFalse: [
 						holder @env0:removeDynamicInstVar: sym.
 						self ___grailRemoveProtocolForwarders___: sym.
 						"A class-BODY attribute is a Grail-Class Attrs accessor pair over
@@ -16951,7 +16987,9 @@ Object >> ___pyAttrDelete___: aName [
 								name: aName @env0:asString)
 								and: [(isDef @env0:value: sel)
 								and: [(self @env0:whichClassIncludesSelector: sel environmentId: 1) == self]]]
-							ifNone: [nil]) == nil ifTrue: [^ self]
+							ifNone: [nil]) == nil ifTrue: [
+								importlib @env0:___nameDeleted___: sym from: self wasDef: false.
+								^ self]
 					]
 				]
 			].
@@ -16986,30 +17024,11 @@ Object >> ___pyAttrDelete___: aName [
 				capture fall through to the inherited method instead -- ``D.m'' became
 				``Base.m'' for a caller that had never asked for Base.
 
-				The original survives under a ``___grailOrig_'' selector -- source
-				PREPENDED, which renames exactly the first keyword part -- and the
-				selector is pinned so BoundMethod >> ___pinnedSelectorFor___:receiver:
-				redirects to it.  The same mechanism builtins rebinding already uses,
-				and guarded the same way: a failure to preserve must cost the capture,
-				never the delete."
-				[ | src shadowSel |
-				  shadowSel := ('___grailOrig_' @env0:, sel @env0:asString) @env0:asSymbol.
-				  "AN EXISTING SHADOW IS ALREADY THE PRISTINE ORIGINAL and must be
-				  left alone.  Once a self-send dispatcher has been installed over
-				  this selector, ``sourceCodeAt:'' answers the DISPATCHER, and
-				  shadowing that would both lose the original and point the
-				  dispatcher's fall-through send at itself."
-				  "Through importlib's copier, which recompiles a TEXT method's source
-				  prefixed and regenerates or shares an IR-built method (GRAIL_IR_CODEGEN)
-				  -- its sourceString is Python and cannot be recompiled.  An existing
-				  shadow is one in this class's OWN dictionary: a dispatcher's shadow
-				  shared from the definer answers the definer to
-				  whichClassIncludesSelector: (P2.3b), and copying over it would point
-				  the dispatcher's fall-through at the dispatcher."
-				  (self @env0:includesSelector: shadowSel environmentId: 1) ifFalse: [
-					importlib @env0:___copyMethod___: sel from: self to: self
-						prefix: '___grailOrig_' category: 'Grail-Dynamic Rebinding Originals'].
-				  BoundMethod @env1:___grailPinSelector___: sel in: self ]
+				The original is set aside under a selector of its own, and the
+				selector pinned so BoundMethod >> ___pinnedSelectorFor___:receiver:
+				redirects to it.  Guarded as rebinding a builtin is: a failure to
+				preserve must cost the capture, never the delete."
+				[importlib @env0:___setAside___: sel of: self]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 				self @env1:___removeSelector: sel environmentId: 1].
 			"Its entry points for other argument counts go with it.  Each calls the
@@ -17021,6 +17040,7 @@ Object >> ___pyAttrDelete___: aName [
 						and: [self @env0:___grailSelectorMatchesPythonName___: sel
 							name: aName @env0:asString]])
 				@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1].
+			importlib @env0:___nameDeleted___: sym from: self wasDef: true.
 			^ self].
 		^ AttributeError ___signal___:
 			'type object ''' @env0:, self @env0:name @env0:asString @env0:,
@@ -18388,6 +18408,33 @@ Object >> ___pyAttrLoad___: aSym [
 				or: [(CharacterCollection @env0:whichClassIncludesSelector: sym3 environmentId: 1) notNil
 				or: [(CharacterCollection @env0:whichClassIncludesSelector: symVA environmentId: 1) notNil]]]])
 				ifTrue: [^ UnboundMethod definingClass: CharacterCollection selector: aSym]].
+	"THE SESSION OVERLAY FIRST, for an instance that is not a
+	PythonInstance -- one of a Python subclass of a built-in (tuple, list,
+	dict, str, int) or of an exception.  A runtime ``Cls.x = v'' on a
+	CANONICAL class, i.e. any class an imported module defines, lands in the
+	overlay rather than the holder (see ___classAttrOverlayLookup___:name:),
+	and only the PythonInstance branch above read it.  So ``Cls.x'' answered
+	while ``inst.x'' raised -- the asymmetry that marks a missed home.
+	urllib.parse wires its result classes together that way at import
+	(``SplitResult._encoded_counterpart = SplitResultBytes''), and every
+	encode() of a SplitResult failed.  Gated on the class HAVING a holder,
+	which only a Python-defined class has, so a plain str or int read does
+	not pay for the SessionTemps probe; the binding is the PythonInstance
+	branch's.
+
+	Ahead of the class-body accessor, as there: the overlay's lookup is also the
+	one that knows a secondary base's value, which the MRO can put before the
+	primary chain's."
+	((self isKindOf: Behavior) not
+		and: [(self isKindOf: PythonInstance) not
+		and: [self @env0:class ___respondsTo___: #___dynInstVars___]]) ifTrue: [
+		(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
+			@env0:ifNotNil: [:___ovv |
+				(self ___isValueDescriptor___: ___ovv)
+					ifTrue: [^ self ___descriptorGet___: ___ovv].
+				(self ___isDescriptorCallable___: ___ovv)
+					ifTrue: [^ MethodBinding instance: self callable: ___ovv].
+				^ ___ovv]].
 	"Instance of a Grail class that subclasses a built-in (dict, list,
 	...).  Such an instance is NOT a PythonInstance, so the
 	PythonInstance branch above was skipped — yet its class can still
@@ -18470,8 +18517,6 @@ Object >> ___pyAttrLoad___: aSym [
 			ifTrue: [
 				(self @env0:class ___respondsTo___: #___dynInstVars___)
 					ifFalse: [^ BoundMethod receiver: self @env0:class selector: aSym].
-				(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
-					@env0:ifNotNil: [:___ovv | ^ self ___instanceClassAttrGet___: ___ovv].
 				(self ___classChainAttrLookup___: aSym)
 					@env0:ifNotNil: [:___cv | ^ ___cv].
 				^ self @env0:class ___pyAttrLoad___: aSym].
@@ -18505,29 +18550,6 @@ Object >> ___pyAttrLoad___: aSym [
 	Instance receivers only.  A class receiver consulted this store in the
 	Behavior branch above, before ITS wrap, so it is already correct; probing
 	again here would be redundant."
-	"...AND THE SESSION OVERLAY FIRST, for an instance that is not a
-	PythonInstance -- one of a Python subclass of a built-in (tuple, list,
-	dict, str, int) or of an exception.  A runtime ``Cls.x = v'' on a
-	CANONICAL class, i.e. any class an imported module defines, lands in the
-	overlay rather than the holder (see ___classAttrOverlayLookup___:name:),
-	and only the PythonInstance branch above read it.  So ``Cls.x'' answered
-	while ``inst.x'' raised -- the asymmetry that marks a missed home.
-	urllib.parse wires its result classes together that way at import
-	(``SplitResult._encoded_counterpart = SplitResultBytes''), and every
-	encode() of a SplitResult failed.  Gated on the class HAVING a holder,
-	which only a Python-defined class has, so a plain str or int read does
-	not pay for the SessionTemps probe; the binding is the PythonInstance
-	branch's."
-	((self isKindOf: Behavior) not
-		and: [(self isKindOf: PythonInstance) not
-		and: [self @env0:class ___respondsTo___: #___dynInstVars___]]) ifTrue: [
-		(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
-			@env0:ifNotNil: [:___ovv |
-				(self ___isValueDescriptor___: ___ovv)
-					ifTrue: [^ self ___descriptorGet___: ___ovv].
-				(self ___isDescriptorCallable___: ___ovv)
-					ifTrue: [^ MethodBinding instance: self callable: ___ovv].
-				^ ___ovv]].
 	(self isKindOf: Behavior) ifFalse: [
 		(self ___classChainAttrLookup___: aSym)
 			@env0:ifNotNil: [:___cv | ^ ___cv]].

@@ -370,9 +370,11 @@ UnboundMethod >> ___callKeywordForm___: aMethod on: obj args: rest kw: kwargs [
 						ifTrue: [args @env0:at: i @env0:- 2 put: value]
 						ifFalse: [args := nil]]]].
 	args == nil ifFalse: [
-		"A self-send dispatcher's original is kept under a prefix, both forms alike."
+		"A self-send dispatcher's original is kept under a prefix, and a method
+		set aside under two, both forms alike."
 		name := aMethod @env0:selector @env0:asString.
-		prefix := (name @env0:beginsWith: '___grailOrig_') ifTrue: ['___grailOrig_'] ifFalse: [''].
+		prefix := #('___grailOrig____grailOrig_' '___grailOrig_')
+			@env0:detect: [:each | name @env0:beginsWith: each] ifNone: [''].
 		spelling := prefix @env0:, (name
 			@env0:copyFrom: prefix @env0:size @env0:+ 2 to: name @env0:size @env0:- 4).
 		1 @env0:to: n do: [:i |
@@ -793,7 +795,7 @@ UnboundMethod >> ___grailDeletedOriginalNargs: nargs kwOk: kwOk [
 
 	| m sel pinnedAt holder |
 	m := self @env0:_resolveMethodNargs: nargs kwOk: kwOk
-		from: definingClass prefix: '___grailOrig_'.
+		from: definingClass prefix: '___grailOrig____grailOrig_'.
 	m == nil ifTrue: [^ nil].
 	"The shadow's selector names the original -- unless the shadow SHARES the
 	original method, whose selector is the original's already (an IR method
@@ -866,7 +868,7 @@ UnboundMethod >> ___grailPinnedMethodFor___: aMethod receiver: obj [
 
 	A HANDLE MINTED AFTER THE PIN still runs the original when aMethod is a
 	self-send dispatcher, which sits on the same class as its shadow (a
-	``del'' leaves the shadow on a class that no longer has the method).  A
+	``del'' leaves none: it sets the method aside).  A
 	store on an instance changes later lookups on that instance, never what
 	``A.f(obj)'' runs (#1226) -- see BoundMethod >>
 	___pinnedSelectorFor___:receiver:, which makes the same call."
@@ -879,7 +881,10 @@ UnboundMethod >> ___grailPinnedMethodFor___: aMethod receiver: obj [
 				(home ~~ nil and: [home @env0:includesSelector: shadow environmentId: 1])
 					ifFalse: [^ aMethod].
 				^ home @env0:compiledMethodAt: shadow environmentId: 1].
-	^ owner @env0:compiledMethodAt: shadow environmentId: 1
+	^ owner
+		@env0:compiledMethodAt:
+			(BoundMethod ___grailOriginalAt___: shadow in: owner before: pinGeneration)
+		environmentId: 1
 
 ]
 
