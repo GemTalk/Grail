@@ -1971,6 +1971,38 @@ repr((t(d.capi, ''lookup_special'', CM(3), ''__enter__''), t(d.capi, ''lookup_sp
 ]
 
 { #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testCBindsEveryKindOfFunction [
+	"A Python function in a C type's dict binds to the instance it is read
+	through, whatever made it: a def a decorator returned, a lambda, a
+	module-level def, a class's method.  Only the last crossed to C typed as a
+	function; the rest were plain objects there, and C called them with no self.
+	numpy wraps SeedSequence.generate_state in a nested def (@np.errstate), so
+	``import numpy.random'' failed: ``expected a sequence of integers or a single
+	integer, got <class numpy.uint32>''.  A @staticmethod and a builtin do not
+	bind.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, functools
+def deco(f):
+    @functools.wraps(f)
+    def inner(*a, **k): return (''wrapped'', f(*a, **k))
+    return inner
+def glob(*a): return [type(x).__name__ for x in a]
+class K:
+    def meth(*a): return [type(x).__name__ for x in a]
+kinds = {''wraps'': deco(glob), ''lambda'': lambda *a: len(a), ''def'': glob, ''method'': K.meth, ''static'': staticmethod(glob), ''builtin'': len}
+out = []
+v = d.Vec()
+for k, f in kinds.items():
+    d.setattr_in_c(d.Vec, ''grail_test_binds'', f)
+    out.append((k, v.grail_test_binds(''x'')))
+repr(out)') equals: '[(''wraps'', (''wrapped'', [''Vec'', ''str''])), (''lambda'', 2), (''def'', [''Vec'', ''str'']), (''method'', [''Vec'', ''str'']), (''static'', [''str'']), (''builtin'', 1)]'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testCDeletesAnAttributeBySettingNull [
 	"PyObject_SetAttr with a NULL value deletes, from a Grail object and from a C
 	module alike, and a missing name is an AttributeError.  It answered -1 with
@@ -1989,6 +2021,46 @@ def t(f, *a, **k):
 class O: pass
 o = O(); o.a = 1
 repr((t(d.capi, ''delattr'', o, ''a''), hasattr(o, ''a''), t(d.capi, ''delattr'', o, ''a'')[:2], t(d.capi, ''setattr_module'', ''_grail_scratch'', 1), t(d.capi, ''delattr_module'', ''_grail_scratch''), t(d.capi, ''delattr_module'', ''_grail_scratch'')[:2]))') equals: '(True, False, (''raised'', ''AttributeError''), True, True, (''raised'', ''AttributeError''))'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testCDescriptorFoundOnAType [
+	"_PyType_Lookup answers what the class holds, and the caller binds it.  It
+	answered what a read off the class gives, which had run the descriptor
+	already: a __get__ saw no instance, and a @staticmethod's function -- which C
+	can tell is a function -- would have been passed a self.  The usual ``def
+	__get__(self, obj, owner=None)'' was not seen as a descriptor at all.
+	Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class Fixed:
+    def __get__(self, obj, owner): return lambda: (''fixed'', type(obj).__name__, owner.__name__)
+class Defaulted:
+    def __get__(self, obj, owner=None): return lambda: (''defaulted'', type(obj).__name__, owner.__name__)
+def outer():
+    def inner(*a): return (''inner'', len(a))
+    return inner
+def glob(*a): return (''glob'', len(a))
+class T:
+    fixed = Fixed()
+    defaulted = Defaulted()
+    inner = outer()
+    gfn = glob
+    lam = lambda *a: (''lam'', len(a))
+    def meth(*a): return (''meth'', len(a))
+    @staticmethod
+    def static(*a): return (''static'', len(a))
+    static_inner = staticmethod(outer())
+    @classmethod
+    def cls(*a): return (''cls'', a[0].__name__)
+    @property
+    def prop(self): return lambda: ''prop''
+class Sub(T): pass
+repr([d.capi(''lookup_special'', o, n) for o in (T(), Sub()) for n in (''fixed'', ''defaulted'', ''inner'', ''gfn'', ''lam'', ''meth'', ''static'', ''static_inner'', ''cls'', ''prop'')])') equals: '[(''fixed'', ''T'', ''T''), (''defaulted'', ''T'', ''T''), (''inner'', 1), (''glob'', 1), (''lam'', 1), (''meth'', 1), (''static'', 0), (''inner'', 0), (''cls'', ''T''), ''prop'', (''fixed'', ''Sub'', ''Sub''), (''defaulted'', ''Sub'', ''Sub''), (''inner'', 1), (''glob'', 1), (''lam'', 1), (''meth'', 1), (''static'', 0), (''inner'', 0), (''cls'', ''Sub''), ''prop'']'
 
 ]
 

@@ -1332,6 +1332,22 @@ Object class >> ___grailCompileSlotIndexTable___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailDataDescriptorNamed___: aSym [
+	"Has this class, or one it inherits from, been given a data descriptor for
+	aSym?  Such a class compiles its own answer (object class >>
+	___grailCompileDataDescriptorNames___:); every other one answers here.
+
+	CPython reads a data descriptor ahead of the instance's own dict, so a read
+	that has found a value in the object asks this before answering it: one
+	method-cached send.  ``Yes'' is only that the MRO has to be looked at
+	(___grailDataDescriptorRead___:stored:), since a nearer class may have
+	bound the name to something else."
+
+	^ false
+
+]
+
 { #category : 'Grail-Metaclass' }
 Object class >> ___grailDeclaredMetaclass___ [
 	"The Python metaclass this SMALLTALK-written class means to have, or nil
@@ -6171,6 +6187,7 @@ Object class >> ___pyClassDefined___: attrNames [
 	self @env0:___grailNoteOverridingStores___.
 	self ___grailInstallAttrMethodShadows___: attrNames.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
+	self @env0:___grailMarkDataDescriptors___.
 	^ self ___invokeSetNameHooks___: attrNames
 
 ]
@@ -14161,6 +14178,10 @@ Object >> ___grailResetClassMethods___ [
 	    with a plain method of the same name, or stood alone and answered a
 	    read of the dropped property with a bound method.
 
+	  - ``Grail-Data Descriptors'' -- the class-side test for the names the
+	    body bound to a data descriptor (___grailDataDescriptorNamed___:).  A
+	    body that binds none compiles no new one.
+
 	NOT cleared, and deliberately: the tables the rebuild re-emits
 	UNCONDITIONALLY (``Grail-Slots'', ``Grail-Signatures'', ``Grail-Tracebacks''),
 	because an unconditional re-emit cannot go stale; the ``Grail-Class Attrs''
@@ -14193,7 +14214,8 @@ Object >> ___grailResetClassMethods___ [
 		cat := meta @env0:categoryOfSelector: sel environmentId: 1.
 		((cat @env0:= #'Grail-Class Methods')
 			or: [(cat @env0:= #'Grail-Fixed Arity Forwarders')
-			or: [cat @env0:= #'Grail-Transient Attrs']])
+			or: [(cat @env0:= #'Grail-Transient Attrs')
+			or: [cat @env0:= #'Grail-Data Descriptors']]])
 				ifTrue: [meta @env1:___removeSelector: sel environmentId: 1]].
 	"A rebuilt body that no longer declares __transient__ must commit those
 	attributes again, so its env-0 overrides go with the class-side list; one
@@ -17165,28 +17187,34 @@ Object >> ___pyAttrLoad___: aSym [
 	slotIdx := self ___pySlotIndexFor___: aSym.
 	slotIdx @env0:~= 0 ifTrue: [
 		dynValue := self ___pySlotAt___: slotIdx.
-		dynValue == nil ifFalse: [^ dynValue]].
+		dynValue == nil ifFalse: [
+			"...unless the class was given a data descriptor for the name after
+			it got the slot, which is read first -- as below."
+			(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
+			dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
+			dynValue == nil ifFalse: [^ dynValue]]].
 	dynValue := self @env0:dynamicInstVarAt: aSym.
-	"A stored value is the answer unless a @property owns the name: CPython's
-	property is a DATA descriptor, so it outranks the instance dict whether or
-	not it has a setter (#1660).  ImportError.__init__ stores ``name'' on every
-	instance, which is how importlib.metadata's PackageNotFoundError, whose
-	``name'' is a property, read None.  The first test is an ordinary,
-	method-cached send answering the nearest declaring class's list -- object
-	class >> ___grailOwnPropertyNames___ answers #() -- so a class whose chain
-	declares no property keeps the cheap exit it had.  NOT ``___respondsTo___:''
-	of that selector: the primitive caches only a HIT, so a miss re-walks the
-	whole metaclass chain, and on an exception class that nearly doubled every
-	attribute read (235 -> 430 ns).  The property case falls through to the
-	accessor-pair branch below, which runs the getter."
+	"A stored value is the answer unless the type has a DATA descriptor for the
+	name -- a @property, with a setter or without one (#1660), or an object with
+	a __set__ or a __delete__ -- which CPython reads ahead of the instance dict.
+	ImportError.__init__ stores ``name'' on every instance, which is how
+	importlib.metadata's PackageNotFoundError, whose ``name'' is a property,
+	read None.  The test is one ordinary, method-cached send, false at once for
+	a class that has none (___grailDataDescriptorNamed___:).  NOT
+	``___respondsTo___:'' of a selector such a class would have: the primitive
+	caches only a HIT, so a miss re-walks the whole metaclass chain, and on an
+	exception class that nearly doubled every attribute read (235 -> 430 ns).
+	Nil from the reader says a @property has the name, and the accessor-pair
+	branch below runs its getter."
 	dynValue == nil ifFalse: [
 		"A module's top-level def whose statement has not run (#2166): its slot
 		holds a GrailUnboundDef, and the name is not there yet -- a read through
 		a circular import.  One send, on a hit only."
 		dynValue @env0:___isGrailUnboundDef___ ifTrue: [
 			^ self ___unboundDefAttrLoad___: aSym].
-		((self @env0:class ___grailOwnPropertyNames___) @env0:isEmpty
-			or: [(self ___grailPropertyOwns___: aSym) not]) ifTrue: [^ dynValue]].
+		(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
+		dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
+		dynValue == nil ifFalse: [^ dynValue]].
 	"``__class_getitem__'' is read as the subscript would find it
 	(___grailClassGetitemRead___).  Tested by SIZE first, as __weakref__ is, so
 	the common read pays one comparison."
@@ -18862,6 +18890,11 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		the stored value when it is CALLED, not when it is installed."
 		(object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		"A data descriptor is read ahead of what an instance holds under the name,
+		so the class has to say it has one -- ahead of the store as well."
+		((self ___respondsTo___: #___dynInstVars___)
+			and: [object @env0:___grailIsDataDescriptor___: aValue])
+				ifTrue: [self @env0:___grailNoteDataDescriptorStore___: aName].
 		"``C.__hash__ = None'' has to beat a compiled __hash__ too, and is ahead of
 		the store for the same reason -- C's, and a copy of it merged onto a class
 		that has C as a secondary base."
@@ -22397,6 +22430,8 @@ Object >> __setattr__: name _: value [
 			"Through the marked helper: on a CLASS receiver the setter is a
 			'Grail-Class Attrs' accessor that, under GRAIL_DIRECT_CALLS, reads an
 			unmarked send as a Python call (___grailClassAttrSetterDiverts___)."
+			((self isKindOf: Behavior) and: [object @env0:___grailIsDataDescriptor___: value])
+				ifTrue: [self @env0:___grailNoteDataDescriptorStore___: sym].
 			object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: value.
 			^ None].
 	"Every path answers None, as CPython's slot wrapper does

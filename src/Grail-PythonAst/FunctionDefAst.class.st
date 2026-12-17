@@ -242,7 +242,7 @@ FunctionDefAst >> ___classBodyNamesAProperty___: aSymbol [
 	prior := nil.
 	1 to: idx - 1 do: [:i | | st |
 		st := stmts at: i.
-		((st isKindOf: FunctionDefAst) and: [st name asSymbol == aSymbol])
+		((st isKindOf: FunctionDefAst) and: [st ___mangledName___ asSymbol == aSymbol])
 			ifTrue: [prior := st].
 		((st isKindOf: AssignAst)
 				and: [st targets anySatisfy: [:t | (t isKindOf: NameAst) and: [t id asSymbol == aSymbol]]])
@@ -469,7 +469,7 @@ FunctionDefAst >> ___decoratorBaseName___ [
 
 	self isDeleterDecorated ifTrue: [^ '___propDeleter_' , self ___mangledName___ asString].
 	self isSetterDecorated ifTrue: [^ '___propSetter_' , self ___mangledName___ asString].
-	^ name
+	^ self ___mangledName___
 
 ]
 
@@ -10041,7 +10041,7 @@ FunctionDefAst >> printMethodDecoratorsOn: e decorators: decoList className: aCl
 	@lru_cache'' raised ``takes 1 positional argument but 2 were given''."
 	e statement: [
 		e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: aClassName] with: {
-			[e symbol: name].
+			[e symbol: self ___mangledName___].
 			[| chain |
 			chain := [[self
 				printMethodDecoratorChainOn: e
@@ -10061,7 +10061,7 @@ FunctionDefAst >> printMethodDecoratorsOn: e decorators: decoList className: aCl
 	"The namespace a metaclass is handed must hold the DECORATED object; see
 	object class >> ___grailNsRebind___:."
 	e statement: [
-		e send: #'___grailNsRebind___:' env: 1 to: [e var: aClassName] with: {[e string: name]}]
+		e send: #'___grailNsRebind___:' env: 1 to: [e var: aClassName] with: {[e string: self ___mangledName___ asString]}]
 
 ]
 

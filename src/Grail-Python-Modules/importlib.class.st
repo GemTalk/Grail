@@ -212,6 +212,9 @@ importlib class >> ___assignBases___: newBases to: aClass [
 	self ___restructureForBases___: aClass.
 	records do: [:each |
 		(each at: 1) == aClass ifFalse: [self ___restructureForBases___: (each at: 1)]].
+	"A base may have brought a data descriptor for an attribute that aClass, or a
+	class below it, keeps in a slot."
+	aClass ___grailClassesBelow___ do: [:each | each ___grailForwardMergedDataDescriptors___].
 	self ___rehomeSubclass___: aClass.
 	Behavior _clearLookupCaches: 1; _clearLookupCaches: 0
 ]
@@ -10008,10 +10011,15 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						it would hand aClass positions from another hierarchy
 						(docs/Instance_Attribute_Indexed_Slots.md).  Same reason the
 						instance pass never copies ___pySlotIndexFor___:."
+						"Nor its list of data descriptors, which aClass makes from
+						every class of its MRO (Object class >>
+						___grailMarkDataDescriptors___) -- by name, since one
+						compiled for the session has no category."
+						and: [sel ~~ #'___grailDataDescriptorNamed___:'
 						and: [cat ~~ #'Grail-Slot Layout'
 						"Nor one an earlier class of the MRO hides, as the instance pass."
 						and: [(self ___mroDefines___: sel
-							forClass: aClass precedes: walker) not]]]]) ifTrue: [
+							forClass: aClass precedes: walker) not]]]]]) ifTrue: [
 						classSideNames add: sel.
 						"Through the copier, as the instance pass: a class-side
 						IR-built @classmethod (cut 61) carries its PYTHON as
@@ -13160,7 +13168,8 @@ importlib class >> ___restructureForBases___: aClass [
 	self ___dropMergedMethods___: aClass.
 	bases size > 1 ifTrue: [self ___mergeSecondaryBases___: aClass bases: bases].
 	self ___applyMroOverrideDispatch___: aClass.
-	self ___noteOffChainClasses___: aClass mro: (self ___mroOf___: aClass)
+	self ___noteOffChainClasses___: aClass mro: (self ___mroOf___: aClass).
+	aClass ___grailMarkDataDescriptors___
 ]
 
 { #category : 'Grail-Bases Assignment' }

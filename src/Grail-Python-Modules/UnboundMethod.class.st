@@ -97,6 +97,11 @@ UnboundMethod class >> ___pyDisplayNameOf___: aSelector forClass: aClass [
 	spelling.  Walks the superclass chain, reading each class's OWN table, so an
 	inherited private method reports the name its defining class gave it.
 
+	A classmethod's function is a handle rooted at the METACLASS, where its
+	method is compiled; the table is the class's own.  Looked for on the
+	metaclass it was never found, so ``C.__dict__['_C__m'].__name__'' was
+	'_C__m', and so was the __name__ of every decorated private classmethod.
+
 	Cheap on the common path: a selector that cannot be a mangled name -- it
 	must start with exactly one underscore and contain ``__'' -- never walks."
 
@@ -112,6 +117,7 @@ UnboundMethod class >> ___pyDisplayNameOf___: aSelector forClass: aClass [
 	(s indexOfSubCollection: '__' startingAt: 3) = 0 ifTrue: [^ nil].
 	sym := s asSymbol.
 	c := (aClass isKindOf: Behavior) ifTrue: [aClass] ifFalse: [aClass class].
+	c isMeta ifTrue: [c := c thisClass].
 	[c notNil] whileTrue: [
 		(c class compiledMethodAt: #'___pyMangledDefNames___' environmentId: 1 otherwise: nil) notNil
 			ifTrue: [ | pairs |
