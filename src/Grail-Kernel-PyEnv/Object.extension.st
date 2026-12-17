@@ -8519,12 +8519,13 @@ Object >> ___classBodyAttrOutrankedByMethod___: aSym [
 	two readers that relied on this now also gate on the getter's own category
 	being 'Grail-Class Attrs'.  See tests/python/staticmethod_shadowing.py.
 
-	Still open, same family, different mechanism: a MULTI-ARGUMENT class-side
-	method compiles to a keyword selector (``mk:_:''), so no unary getter exists,
-	those readers never fire, and lookup falls through to the inherited data
-	value -- ``Shadow.mk(1, 2)'' answers the base's None."
+	The method that outranks the attribute may be a class-side one: ``def mk(a,
+	b)'' compiles to the keyword selector ``mk:_:'', so the getter is still the
+	base's.  True here, then, says the attribute is not the answer, not that
+	the class side is not: the branches that read the class side ask which side
+	has the nearest def (Behavior >> ___grailNearestDefSide___:family:)."
 
-	| startClass metaclass owner |
+	| startClass metaclass owner setter |
 	"Both receiver kinds, the same way ___classChainAttrLookup___: takes its
 	start: reading ``Sub.enum'' off the CLASS asks the same MRO question as
 	reading it off an instance, one level up."
@@ -8534,16 +8535,18 @@ Object >> ___classBodyAttrOutrankedByMethod___: aSym [
 	metaclass := startClass @env0:class.
 	(metaclass @env0:whichClassIncludesSelector: aSym environmentId: 1)
 		== nil ifTrue: [^ false].
-	owner := metaclass @env0:whichClassIncludesSelector:
-		(aSym @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1.
+	"And ``mk:'' a setter: a ``@classmethod def mk(cls, a)'' is ``mk:'' too.  The
+	attribute is past it, in a base that says ``mk = None''; or nowhere, and
+	then nothing is outranked."
+	setter := (aSym @env0:asString @env0:, ':') @env0:asSymbol.
+	owner := metaclass @env0:whichClassIncludesSelector: setter environmentId: 1.
+	[owner ~~ nil and: [self @env0:class ___grailIsDefCategory___:
+		(owner @env0:categoryOfSelector: setter environmentId: 1)]] @env0:whileTrue: [
+			owner := owner @env0:superClass.
+			owner == nil ifFalse: [
+				owner := owner @env0:whichClassIncludesSelector: setter environmentId: 1]].
 	owner == nil ifTrue: [^ false].
 	owner @env0:isMeta ifFalse: [^ false].
-	"And ``mk:'' a setter: a base's ``@classmethod def mk(cls, a)'' is ``mk:''
-	too, beside a subclass's ``@classmethod def mk(cls)''.  No attribute is
-	there to outrank, and calling it one sent the read past the class side."
-	(self @env0:class ___grailIsDefCategory___:
-		(owner @env0:categoryOfSelector: (aSym @env0:asString @env0:, ':') @env0:asSymbol
-			environmentId: 1)) ifTrue: [^ false].
 	^ self ___methodDefinedFrom___: startClass
 		upTo: owner @env0:thisClass name: aSym
 
@@ -9277,7 +9280,12 @@ Object >> ___classDict___ [
 
 		The merge files them under its own CATEGORY, so the class already
 		records which they are -- no new bookkeeping, and it cannot drift from
-		the merge because the merge is what writes it."
+		the merge because the merge is what writes it.
+
+		Nor is a STAND-IN the attribute: an instance-side way in to a class-side
+		def, or to a value that is called, or an entry point of a def for another
+		argument count.  The def or the value is entered for itself, if it is the
+		class's own; after a merge it may not be."
 		"A PROTOCOL REFUSAL is not an attribute either: ``int.__iter__'' and
 		``NoneType.__len__'' exist only to raise the TypeError CPython's
 		interpreter raises, instead of an uncatchable MNU.  CPython's int has
@@ -9305,8 +9313,10 @@ Object >> ___classDict___ [
 					or: [p @env0:keyword == #grailSubclassInstanceDict
 					or: [p @env0:keyword == #grailNotAnAttribute]]]]]
 			@env0:on: AbstractException do: [:e | e @env0:return: false].
-		merged := refusal or: [[(defCls @env0:categoryOfSelector: sel environmentId: 1)
-				@env0:= #'Grail-MI-Inherited']
+		merged := refusal or: [[#(#'Grail-MI-Inherited' #'Grail-Class Side Forwarders'
+					#'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows'
+					#'Grail-Fixed Arity Forwarders')
+				@env0:includes: (defCls @env0:categoryOfSelector: sel environmentId: 1)]
 			@env0:on: AbstractException do: [:e | e @env0:return: false]].
 		"A refusal SHADOWS the hidden ancestors folded in below: bytearray's
 		__getnewargs__ refuses because its ancestor ByteArray -- bytes -- has a
@@ -10121,19 +10131,22 @@ Object >> ___compilesPythonDef___: aClass name: aSym [
 	(Grail-Protocol Forwarders, Grail-Unhashable): that is the holder entry's,
 	which the walk reads for itself -- and a ``del'' leaves it behind.
 
-	A BUILT-IN class keeps its methods in Grail's own categories, and some of
-	them on hidden ancestors (dict's on KeyValueDictionary), so for one of those
-	any method of the name short of object's counts: ``class MD(Plain, dict, S)''
-	reads dict's keys() whatever S has."
+	A BUILT-IN class keeps its methods in Grail's own categories, so for one of
+	those any method of its own counts, but for a protocol refusal, which is no
+	attribute (___grailDirListsSelector___:in:): tuple has no __setitem__.  Only
+	its OWN: an MRO lists the ancestors a built-in's methods may be on, hidden
+	ones too (dict's keys() is KeyValueDictionary's), and may have a Python class
+	before them.  In ``class E(ValueError, Mixin)'' with a Mixin(Exception), the
+	mixin's ``args = ()'' comes before BaseException's."
 
 	| family |
 	family := (Array @env0:with: aSym) @env0:,
 		(self ___selectorFamilyFor___: aSym string: aSym @env0:asString).
 	aClass ___grailIsPythonClass___ ifFalse: [
 		aClass == object ifTrue: [^ false].
-		^ family @env0:anySatisfy: [:sel | | owner |
-			owner := aClass @env0:whichClassIncludesSelector: sel environmentId: 1.
-			owner ~~ nil and: [owner ~~ object]]].
+		^ family @env0:anySatisfy: [:sel |
+			(aClass @env0:whichClassIncludesSelector: sel environmentId: 1) == aClass
+				and: [self ___grailDirListsSelector___: sel in: aClass]]].
 	(Array @env0:with: aClass with: aClass @env0:class) @env0:do: [:side |
 		| md |
 		md := side @env0:methodDictForEnv: 1.
@@ -10310,17 +10323,16 @@ Object >> ___definesPythonMethod___: aClass name: aSym [
 	attribute was a classInstVar the walk missed it and the method paths found
 	the staticmethod by luck of ordering.  Category-gated: the metaclass also
 	carries the Grail-Class Attrs accessor PAIRS, and a pair is the attribute
-	itself, not a method that outranks it."
+	itself, not a method that outranks it.  A merge's copy of one counts too, as
+	on the instance side."
 	meta := aClass @env0:class.
 	cmd := meta @env0:methodDictForEnv: 1.
 	cmd == nil ifTrue: [^ false].
-	((cmd @env0:includesKey: aSym)
-		and: [(meta @env0:categoryOfSelector: aSym environmentId: 1)
-			@env0:= #'Grail-Class Methods']) ifTrue: [^ true].
-	family @env0:do: [:sel |
-		((cmd @env0:includesKey: sel)
-			and: [(meta @env0:categoryOfSelector: sel environmentId: 1)
-				@env0:= #'Grail-Class Methods']) ifTrue: [^ true]].
+	((Array @env0:with: aSym) @env0:, family) @env0:do: [:sel |
+		(cmd @env0:includesKey: sel) ifTrue: [ | cat |
+			cat := meta @env0:categoryOfSelector: sel environmentId: 1.
+			(cat == #'Grail-Class Methods' or: [cat == #'Grail-MI-Inherited'])
+				ifTrue: [^ true]]].
 	^ false
 
 ]
@@ -16201,12 +16213,27 @@ Object >> ___methodDefinedFrom___: startClass upTo: attrClass name: aSym [
 	compiled method for the name has had the attribute assigned over the method
 	(``A.m = f'' on the class that defined m), and CPython's last-write-wins
 	says the attribute is the current class-dict entry.  That is the ordinary
-	monkey-patch, and it must keep working."
+	monkey-patch, and it must keep working.
+
+	A method importlib ___mergeSecondaryBases___ copied onto a class is the def
+	of the base it came from, and stands where the MRO has that base:
+
+	    class A: m = 'x'
+	    class B(A): pass
+	    class C(A):
+	        @staticmethod
+	        def m(): ...
+	    class D(B, C): pass
+
+	D's copy of C's m is nearer than A's value, and ``B.m = 1'' nearer than the
+	copy."
 
 	| walker |
 	walker := startClass.
 	[walker == nil or: [walker == attrClass]] whileFalse: [
-		(self ___definesPythonMethod___: walker name: aSym) ifTrue: [^ true].
+		(self ___definesPythonMethod___: walker name: aSym) ifTrue: [
+			(walker ___mergedMethodsHold___: aSym) ifFalse: [^ true].
+			^ self ___mroDefinesMethod___: aSym from: walker before: attrClass].
 		walker := walker @env0:superClass].
 	^ false
 
@@ -16249,6 +16276,18 @@ Object >> ___moduleDunderClassCell___: aSym [
 
 ]
 
+{ #category : 'Grail-Attribute Protocol' }
+Object >> ___mroDefinesMethod___: aSym from: aClass before: attrClass [
+	"Does a class of aClass's MRO that comes before attrClass have aSym as a def
+	of its own?"
+
+	(importlib @env0:___mroOf___: aClass) @env0:do: [:each |
+		each == attrClass ifTrue: [^ false].
+		((each @env0:isKindOf: Behavior)
+			and: [self ___compilesPythonDef___: each name: aSym]) ifTrue: [^ true]].
+	^ false
+]
+
 { #category : 'Grail-Class Attr Overlay' }
 Object >> ___mroStoredAttr___: aSym of: aClass from: firstClass [
 	"The value STORED for aSym on the first class that has the name in aClass's
@@ -16278,7 +16317,11 @@ Object >> ___mroStoredAttr___: aSym of: aClass from: firstClass [
 			v := (self ___ownHolderValue___: aSym of: each)
 				@env0:ifNil: [self ___ownBodyAttr___: aSym of: each].
 			v == nil ifFalse: [^ v].
-			(self ___compilesPythonDef___: each name: aSym) ifTrue: [^ nil]]].
+			"A module is a SymbolDictionary for storage; the dict methods that
+			gives it are no attributes of ModuleType."
+			((self ___compilesPythonDef___: each name: aSym)
+				and: [((module @env0:inheritsFrom: each)
+					and: [aClass @env0:inheritsFrom: module]) not]) ifTrue: [^ nil]]].
 	^ nil
 ]
 
@@ -18236,7 +18279,9 @@ Object >> ___pyAttrLoad___: aSym [
 		wearing a different hat.  The test is precise about which names it
 		catches: it requires the accessor PAIR a class-body ``x = v'' emits, and
 		a @classmethod has no unary setter, so real class-side methods are
-		untouched."
+		untouched.  Unless the method that outranks the attribute is itself the
+		class-side one, which is then what the read answers: ``m = 'x''' in a
+		base, and a @staticmethod m that a merge copied from an earlier one."
 		"...and stand down when the metaclass ``hit'' is only object class's
 		unbound dunder helper colliding with slot 7's spelling -- see
 		___metaVarargsIsUnboundDunderHelper___:.  Binding ``p.__setattr__''
@@ -18255,7 +18300,8 @@ Object >> ___pyAttrLoad___: aSym [
 		@staticmethod or @classmethod m is the one CPython finds
 		(___grailReadsClassSide___:family:).  ``owner'' is the class side's
 		unary spelling, looked up above, which the family leaves out."
-		((self ___classBodyAttrOutrankedByMethod___: aSym) not
+		(((self ___classBodyAttrOutrankedByMethod___: aSym) not
+				or: [(self @env0:class ___grailNearestDefSide___: aSym family: family) == #class])
 			and: [(owner ~~ nil or: [self ___metaChainOwnsAnyOf___: family from: metaclass])
 			and: [self ___grailReadsClassSide___: aSym family: family]])
 			ifTrue: [
@@ -18367,7 +18413,9 @@ Object >> ___pyAttrLoad___: aSym [
 						and: [(mv @env0:class @env0:whichClassIncludesSelector: aSym
 							environmentId: 1) @env0:notNil])
 							ifTrue: [^ mv ___pyAttrLoad___: aSym]].
-				^ self ___descriptorGet___: (self @env0:class @env0:perform: aSym env: 1)].
+				"A function binds self here as on any other class: ``class D(dict):
+				m = f'' called f with no argument."
+				^ self ___instanceClassAttrGet___: (self @env0:class @env0:perform: aSym env: 1)].
 		"@classmethod (and @staticmethod) reached through an INSTANCE of a
 		built-in-subclass — ``d.fromkeys(...)'' where d is a dict-subclass
 		instance.  Python makes a classmethod reachable from an instance,
@@ -18384,20 +18432,28 @@ Object >> ___pyAttrLoad___: aSym [
 		``x:'' this branch matches on can be the SETTER half of a class-body
 		accessor pair rather than a class method, and then a subclass ``def x''
 		outranks it.  Without this the name escapes the two gates in the
-		PythonInstance branch only to be answered here, bound to the CLASS."
+		PythonInstance branch only to be answered here, bound to the CLASS.  A
+		class-side def that outranks it is what is wanted, as in that branch."
 		"Which side is nearer, and the tests for a built-in's own class side, are
 		___grailReadsClassSide___:family:'s.  It is asked last: a plain str or
 		list read, which has nothing class-side under the name, stops before it.
 
-		A Python class answers through its own load, which sees what a decorator
-		or a later ``C.m = f'' put in the class's holder."
-		((self ___classBodyAttrOutrankedByMethod___: aSym) not
+		What a decorator or a later ``C.m = f'' stored over the def comes first,
+		bound to the instance as any stored function is.  Otherwise a Python
+		class answers through its own load."
+		(((self ___classBodyAttrOutrankedByMethod___: aSym) not
+				or: [(self @env0:class ___grailNearestDefSide___: aSym family: family) == #class])
 			and: [(attrOwner ~~ nil
 				or: [self ___metaChainOwnsAnyOf___: family from: self @env0:class @env0:class])
 			and: [self ___grailReadsClassSide___: aSym family: family]])
-			ifTrue: [^ (self @env0:class ___respondsTo___: #___dynInstVars___)
-				ifTrue: [self @env0:class ___pyAttrLoad___: aSym]
-				ifFalse: [BoundMethod receiver: self @env0:class selector: aSym]].
+			ifTrue: [
+				(self @env0:class ___respondsTo___: #___dynInstVars___)
+					ifFalse: [^ BoundMethod receiver: self @env0:class selector: aSym].
+				(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
+					@env0:ifNotNil: [:___ovv | ^ self ___instanceClassAttrGet___: ___ovv].
+				(self ___classChainAttrLookup___: aSym)
+					@env0:ifNotNil: [:___cv | ^ ___cv].
+				^ self @env0:class ___pyAttrLoad___: aSym].
 	].
 	"Other classes (built-in collections, strings, ...): if any class
 	in the receiver's class chain implements a same-named callable

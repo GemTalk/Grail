@@ -2408,87 +2408,6 @@ importlib class >> ___classAttrBinding___: aSelector ofClass: aClass comesAfter:
 
 ]
 
-{ #category : 'Grail-Module Loading' }
-importlib class >> ___classAttrValueSeenFrom___: aBase upTo: aWalker name: aSym [
-	"The value of class attribute aSym as PYTHON'S MRO SEES IT FROM aBase --
-	the class actually named in the class header of the class being merged --
-	rather than from aWalker, the ancestor whose METACLASS happens to declare
-	the Grail-Class Attrs accessor pair.  Walks aBase's chain nearest-first,
-	stopping at aWalker (the declaring class, and the last place the name can
-	live), and answers the first home that holds a value.
-
-	WHY THE DISTINCTION IS NOT COSMETIC.  A Grail-Class Attrs accessor is
-	``sel ^ sel'' over a CLASSINSTVAR, and classInstVars are PER-CLASS storage:
-	one compiled accessor on ``Base class'' serves every subclass, but each
-	subclass reads its OWN slot.  So a later ``Sub.attr = v'' -- a classmethod
-	doing ``cls.attr = ...'' at import time, say -- writes Sub's slot and leaves
-	Base's untouched, and ``aWalker perform: aSym'' answers BASE's value while
-	``aBase perform: aSym'' answers Sub's.  ___mergeSecondaryBases___ asked
-	aWalker, so the merge copied the BASE-CLASS value down into the new class's
-	___dynInstVars___ holder -- where, being nearer than anything on the
-	secondary base, it won every subsequent read.  Silently wrong data, not an
-	error.
-
-	Measured, in pyyaml 6.0.3: ``BaseResolver'' declares
-	``yaml_implicit_resolvers = {}''; ``Resolver.add_implicit_resolver'' fills
-	Resolver's slot with 30 entries at import time; then
-	``class SafeLoader(Reader, Scanner, Parser, Composer, SafeConstructor,
-	Resolver)'' copied BaseResolver's EMPTY dict onto SafeLoader.  Every YAML
-	scalar then resolved to ``tag:yaml.org,2002:str'' -- ``yaml.safe_load('a: 1')''
-	answered ``{'a': '1'}''.
-
-	Nearest-first is what makes this SAFE for the ordinary shape too: when the
-	base named in the header never assigned the attribute its own slot is nil,
-	the walk falls through to the declaring class, and the answer is the one the
-	old code gave.
-
-	ALL THREE HOMES are probed per class, in the read path's precedence
-	(overlay, then the per-class ___dynInstVars___ holder, then the accessor) --
-	the same completeness PR #739 and #750 established for the load and store
-	paths.  A hard-coded single home is exactly what produced this defect.
-
-	The value is answered RAW.  The merge stores it into the new class's holder,
-	which is where ___pyAttrLoad___ applies descriptor binding; unwrapping here
-	would bind a classmethod twice."
-
-	| w ov |
-	ov := SessionTemps current at: #'GrailClassAttrOverlay' otherwise: nil.
-	w := aBase.
-	[w ~~ nil and: [w isKindOf: Behavior]] whileTrue: [
-		| v holder inner |
-		"Home 1 -- the session-local overlay: a runtime ``Cls.x = v'' on a
-		CANONICAL class lands here instead of in the holder.  Probed per class
-		rather than through ___classAttrOverlayLookup___:name:, which does its
-		own chain walk and would reach past aWalker."
-		ov ~~ nil ifTrue: [
-			inner := ov at: w otherwise: nil.
-			inner ~~ nil ifTrue: [
-				v := inner at: aSym otherwise: nil.
-				v ~~ nil ifTrue: [^ v]]].
-		"Home 2 -- the per-class ___dynInstVars___ holder."
-		holder := [w perform: #'___dynInstVars___' env: 1] on: Error do: [:e | nil].
-		holder ~~ nil ifTrue: [
-			v := [holder dynamicInstVarAt: aSym] on: Error do: [:e | nil].
-			v ~~ nil ifTrue: [^ v]].
-		"Home 3 -- the accessor pair, reading THIS class's classInstVar slot.
-
-		AbstractException, not Error: a class attribute here is a Grail-Class
-		Attrs ACCESSOR, and one is entitled to refuse -- Enum's _all_bits_ /
-		_flag_mask_ / _singles_mask_ raise AttributeError on a non-flag enum,
-		exactly as CPython does, because answering 0 would make every enum look
-		like an empty flag.  A Python exception is not an Error subclass here,
-		so ``on: Error'' let it out and one refusing attribute took down the
-		whole class definition."
-		v := [w perform: aSym env: 1]
-			on: AbstractException do: [:e | e return: nil].
-		v ~~ nil ifTrue: [^ v].
-		w == aWalker ifTrue: [^ nil].
-		w := w superClass
-	].
-	^ nil
-
-]
-
 { #category : 'Grail-Module Registry' }
 importlib class >> ___classMethodDictsWritten___: aClass in: aWrittenSet [
 	"True when this transaction recompiled a method of aClass -- the signature
@@ -9833,8 +9752,9 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 	behaviour there.  A method defined directly on aClass always wins;
 	an earlier secondary base still beats a later one (copies land on
 	aClass's own dict)."
-	| storageBase storageIdx overrideEligible bases classSideNames |
+	| storageBase storageIdx overrideEligible bases classSideNames valueNames |
 	classSideNames := IdentitySet new.
+	valueNames := OrderedCollection new.
 	"Phase 0 of real multiple inheritance: record the TRUE bases and the
 	exact C3 linearization before any method merging.  __mro__ /
 	__bases__ / isinstance / issubclass / super() all consult this
@@ -9910,10 +9830,10 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						ifTrue: [(ownMd isNil or: [(ownMd includesKey: sel) not])
 							and: [(self ___mroDefinerOf___: sel forClass: aClass precedes: walker) not]]
 						ifFalse: [(self ___primaryChainProvides___: sel forClass: aClass mergingFrom: walker) not].
-					"Nor one an earlier class of the MRO hides: its def may be on the
-					class side, or of another argument count, where the tests above
-					do not look."
-					(shouldCopy and: [self ___mroDefines___: sel
+					"Nor one an earlier class of the MRO hides: what it has of the name
+					may be a def on the class side, or of another argument count, or a
+					value, where the tests above do not look."
+					(shouldCopy and: [self ___mroBinds___: sel
 						forClass: aClass precedes: walker])
 							ifTrue: [shouldCopy := false].
 					"Never copy a base's SLOT machinery: its ___pySlotIndexFor___:
@@ -10018,7 +9938,7 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 						and: [sel ~~ #'___grailDataDescriptorNamed___:'
 						and: [cat ~~ #'Grail-Slot Layout'
 						"Nor one an earlier class of the MRO hides, as the instance pass."
-						and: [(self ___mroDefines___: sel
+						and: [(self ___mroBinds___: sel
 							forClass: aClass precedes: walker) not]]]]]) ifTrue: [
 						classSideNames add: sel.
 						"Through the copier, as the instance pass: a class-side
@@ -10057,17 +9977,18 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 								and: [walker ~~ storageBase
 								and: [(storageBase inheritsFrom: walker) not]]]]]]]]]]) ifTrue: [
 						| v holder |
-						"Read the value AS SEEN FROM ``base'' -- the class actually
-						named in the class header -- not from ``walker'', which is
-						merely the ancestor whose METACLASS declares the accessor.
-						Those are DIFFERENT VALUES: a Grail-Class Attrs accessor
-						reads a classInstVar, and classInstVars are PER-CLASS
-						storage, so ``Resolver perform: #yaml_implicit_resolvers''
-						and ``BaseResolver perform: #yaml_implicit_resolvers'' each
-						answer their own slot even though one method serves both.
-						See ___classAttrValueSeenFrom___:upTo:name: for the defect
-						this cost."
-						v := self ___classAttrValueSeenFrom___: base upTo: walker name: sel.
+						"The value a read of the name finds in aClass's MRO, whichever
+						class has it: not the one walker's accessor answers.  That
+						reads walker's own, where a class between base and walker may
+						have been given another since (pyyaml's Resolver fills the
+						``yaml_implicit_resolvers'' its base declares, and SafeLoader
+						was built with the base's empty one).
+
+						nil when the first class that has the name has it as a def, or
+						is a built-in with a method of it: ``class R(P, Q)'' with its
+						own ``def m'' answered Q's ``m = 'x''', and ``class D(dict,
+						Q)'' Q's ``items = 5''."
+						v := self @env1:___mroStoredAttr___: sel of: aClass from: aClass.
 						v isNil ifFalse: [
 							holder := [aClass perform: #___dynInstVars___ env: 1] on: Error do: [:e | nil].
 							holder isNil ifTrue: [
@@ -10079,7 +10000,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 								holder dynamicInstVarAt: sel put: v.
 								"A COPY, not the class's own: __dict__ must not list it
 								(GrailClassAttrHolder >> ___noteInherited___:)."
-								[holder ___noteInherited___: sel] on: Error do: [:e | nil]
+								[holder ___noteInherited___: sel] on: Error do: [:e | nil].
+								valueNames add: sel
 							]
 						]
 					].
@@ -10095,7 +10017,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 					dict and of collections.abc.Iterable, as int's is."
 					(overrideMode and: [sel == #'__iter__'
 						and: [cat == #'Grail-Class Attrs'
-						and: [(self ___classAttrValueSeenFrom___: base upTo: walker name: sel) == None]]])
+						and: [(self @env1:___mroStoredAttr___: sel
+							of: aClass from: aClass) == None]]])
 						ifTrue: [
 							aClass @env1:___compileMethod: '__iter__
 	<grailProtocolRefusal>
@@ -10189,7 +10112,15 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 	aClass @env1:___grailCoverInheritedSpellings___.
 	"A property one of those bases holds takes the stores this class's methods
 	make, which have had a slot until now."
-	aClass ___grailForwardMergedDataDescriptors___
+	aClass ___grailForwardMergedDataDescriptors___.
+	"A function copied here over a method of the primary chain: ``self.m()'' in a
+	base's method is a send, which finds the method.  As for one the class's own
+	body binds (Object class >> ___pyClassDefined___:), but not over a property,
+	which every read already looks past."
+	valueNames := valueNames reject: [:each |
+		(aClass @env1:___grailInheritedPropertySetterOwner___: each asString) notNil].
+	valueNames isEmpty ifFalse: [
+		aClass @env1:___grailInstallAttrMethodShadows___: valueNames]
 
 ]
 
@@ -10626,6 +10557,56 @@ importlib class >> ___movedClassSource___: aModuleName [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___mroBinds___: aSelector forClass: aClass precedes: aWalker [
+	"Does a Python class before aWalker in aClass's MRO, aClass itself included,
+	have aSelector's NAME, as a def on either side and in any spelling, or as a
+	value?  Then aWalker's is hidden, and the merge must not copy it.
+
+	A name is one entry in CPython's class dict.  Grail files a @staticmethod or
+	@classmethod on the metaclass and an ordinary def on the class, under a
+	selector that spells its argument count, and keeps a value in a holder.
+	Each pass of the merge asked about its own home, and aClass itself about one
+	exact selector.  So with
+
+	    class A:
+	        @staticmethod
+	        def m(a): ...
+	    class B:
+	        def m(self, a): ...
+	    class C(A, B): pass
+
+	B's was copied onto C's instance side, and ``C().m(1)'', a send to the
+	instance, ran it; a base's ``def m(self)'' was copied beside C's own
+	``def m(self, *, k=1)'' and answered ``C().m()''; with ``m = 'x''' in B,
+	every read of C's m answered 'x'; and with it in A, ``self.m()'' ran B's.
+
+	A def or value of the class's own, not a merge's copy of one: the MRO
+	reaches the class it came from.  And only a class written in Python, for the
+	reason ___primaryChainProvides___:forClass:mergingFrom: gives; a class
+	type() built has values alone."
+
+	| mro family |
+	family := self ___pythonNameFamilyOf___: aSelector.
+	family size = 1 ifTrue: [^ false].
+	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
+	1 to: (mro indexOf: aWalker) - 1 do: [:i | | each |
+		each := mro at: i.
+		(each @env1:___grailIsPythonClass___ and: [
+			((each includesSelector: #'___pyDefinedClass___' environmentId: 1)
+				and: [{ each. each class } anySatisfy: [:side |
+					family anySatisfy: [:sel |
+						(side includesSelector: sel environmentId: 1) and: [ | cat |
+							cat := side categoryOfSelector: sel environmentId: 1.
+							(side @env1:___grailIsDefCategory___: cat)
+								and: [cat ~= #'Grail-MI-Inherited']]]]])
+			or: [(self @env1:___ownHolderValue___: family first of: each) notNil
+			or: [(self @env1:___ownBodyAttr___: family first of: each) notNil]]])
+				ifTrue: [^ true]].
+	^ false
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___mroConflictMessageFor___: sequences [
 	"CPython's set_mro_error (Objects/typeobject.c:3209): the head of every
 	sequence still unmerged when none can be taken, each class once, in that
@@ -10688,51 +10669,6 @@ importlib class >> ___mroDefinerOf___: aSelector forClass: aClass precedes: aWal
 						cat ~= #'Grail-MI-Inherited'
 							and: [cat ~= #'Grail-Protocol Forwarders']]]])
 				ifTrue: [^ true]]].
-	^ false
-
-]
-
-{ #category : 'Grail-Module Loading' }
-importlib class >> ___mroDefines___: aSelector forClass: aClass precedes: aWalker [
-	"Does a Python class before aWalker in aClass's MRO, aClass itself included,
-	have a def of aSelector's NAME, on either side and in any spelling?  Then
-	aWalker's is hidden, and the merge must not copy it.
-
-	A name is one entry in CPython's class dict.  Grail files a @staticmethod or
-	@classmethod on the metaclass and an ordinary def on the class, under a
-	selector that spells its argument count, and each pass of the merge asked
-	about its own side, and aClass itself about one exact selector.  So with
-
-	    class A:
-	        @staticmethod
-	        def m(a): ...
-	    class B:
-	        def m(self, a): ...
-	    class C(A, B): pass
-
-	B's was copied onto C's instance side, and ``C().m(1)'', a send to the
-	instance, ran it; and a base's ``def m(self)'' was copied beside C's own
-	``def m(self, *, k=1)'' and answered ``C().m()''.
-
-	A def, not a merge's copy of one: the MRO reaches the class it came from.
-	And only a class written in Python, for the reason ___primaryChainProvides___:
-	forClass:mergingFrom: gives."
-
-	| mro family |
-	family := self ___pythonNameFamilyOf___: aSelector.
-	family size = 1 ifTrue: [^ false].
-	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
-	1 to: (mro indexOf: aWalker) - 1 do: [:i | | each |
-		each := mro at: i.
-		((each isKindOf: Behavior)
-			and: [(each includesSelector: #'___pyDefinedClass___' environmentId: 1)
-			and: [{ each. each class } anySatisfy: [:side |
-				family anySatisfy: [:sel |
-					(side includesSelector: sel environmentId: 1) and: [ | cat |
-						cat := side categoryOfSelector: sel environmentId: 1.
-						(side @env1:___grailIsDefCategory___: cat)
-							and: [cat ~= #'Grail-MI-Inherited']]]]]])
-				ifTrue: [^ true]].
 	^ false
 
 ]

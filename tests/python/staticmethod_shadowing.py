@@ -26,12 +26,9 @@ spells its loop factory as ``@staticmethod def loop_factory()`` over the
 ``loop_factory = None`` it inherits from IsolatedAsyncioTestCase -- 48 tests,
 all failing on an attribute access with nothing to do with asyncio.
 
-NOT COVERED, because it is a different and still-open bug: the same shadowing
-with a MULTI-ARGUMENT class-side method.  Those compile to a keyword selector
-(``mk:_:``), so no unary getter exists at all, these readers never fire, and
-lookup falls through to the inherited data value -- ``Shadow.mk(1, 2)`` raises
-``'NoneType' object is not callable``.  Verified pre-existing: it fails
-identically with this fix reverted.
+The same shadowing with a MULTI-ARGUMENT class-side method, which compiles to a
+keyword selector (``mk:_:``) and has no unary getter, is in
+tests/python/value_or_def_by_mro.py.
 """
 
 
@@ -100,7 +97,7 @@ def an_unshadowed_staticmethod_is_unaffected():
 
 
 def a_multi_argument_staticmethod_is_unaffected():
-    """Not the shadowing case -- that one is still broken and documented."""
+    """Not the shadowing case: see the docstring of this file."""
     return NoShadow.two(1, 2) == (1, 2) and NoShadow().two(3, 4) == (3, 4)
 
 
