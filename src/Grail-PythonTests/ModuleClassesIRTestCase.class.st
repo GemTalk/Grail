@@ -450,10 +450,10 @@ ModuleClassesIRTestCase >> testPep695ClassesAgreeWithCPythonThroughIR [
 	importlib ___irStrictForce___: true.
 	mod := self ___loadPep695IR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
-	"On every arm: the scope function's frame name, ``class C[T](C)'', and
-	the frames a lazy bound is evaluated in."
+	"The scope function's frame name, ``class C[T](C)'' and the frames a lazy
+	bound is evaluated in agree too (#2440, #2441, #2442): KNOWN is empty."
 	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''lazy_bound_frames'', ''scope_frame_name'', ''self_base'']'.
+		equals: '[]'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
@@ -469,7 +469,7 @@ ModuleClassesIRTestCase >> testPep695ClassesOnTheTextArm [
 	self assert: (self ___disagreementsIn___: mod)
 		equals: '[''body_frames'', ''in_if_frames'', ''method_local_frames'', ''raise_body'', ''raise_top'']'.
 	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''lazy_bound_frames'', ''scope_frame_name'', ''self_base'']'
+		equals: '[]'
 
 ]
 

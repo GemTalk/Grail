@@ -29,21 +29,17 @@ at import.  Every check is CPython 3.14's answer:
     ``if'' and in a function; NamedTuple, Protocol, a metaclass
     with class keywords, a dataclass; generic type aliases;
   * tracebacks out of the class body, a decorator and a base -- at the top of
-    the module and in an ``if''.
-
-The scope function's frame is called ``<generic parameters of C>'' in
-CPython.  Grail calls it ``___generic_parameters_of_C___'', on every arm; the
-traceback checks name it SCOPE, and KNOWN holds the name itself.
+    the module and in an ``if'';
+  * the scope function's frame, ``<generic parameters of C>'' as CPython
+    names it (#2440): the traceback checks name it SCOPE, and
+    ``scope_frame_name'' holds the name itself;
+  * ``class C[T](C)'', which reads the EARLIER C, since the annotation scope
+    does not bind the class's name (#2441);
+  * a lazy bound that raises, from a frame named for the parameter (``T'')
+    and nothing of the TypeVar's machinery (#2442).
 
 KNOWN holds CPython's answer where Grail does not give it yet, on every arm,
-kept out of DISAGREEMENTS:
-
-  * ``scope_frame_name'': see above;
-  * ``self_base'': ``class C[T](C)'' reads the EARLIER C, since CPython's
-    annotation scope does not bind the class's name; Grail's scope function
-    binds it, and its base read raises UnboundLocalError;
-  * ``lazy_bound_frames'': CPython evaluates a lazy bound in a frame named
-    for the parameter (``T''); Grail's runs inside the TypeVar's machinery.
+kept out of DISAGREEMENTS.  It is empty.
 
 Checked by ModuleClassesIRTestCase.  The text arm runs the class body in the
 scope function's frame (decision D3 of the P4.4 design): the test lists what
@@ -158,7 +154,7 @@ R['lazy_bound_frames'] = lazy_bound_frames()
 def lazy_bound_not_scope():
     # The lambda the parser makes of a lazy bound is stamped on the class's
     # line, inside the scope function: its frame is not named for the scope
-    # (CPython names it for the parameter; see lazy_bound_frames).
+    # but for the parameter, as CPython's is (see lazy_bound_frames).
     def boom():
         raise KeyError('bound')
 
@@ -215,13 +211,12 @@ EXPECTED = {
                                           ('bad_base', rl('base_raise'))]),
     'raise_top': ('KeyError', [('<module>', tl('top_class')), ('SCOPE', tl('top_class')),
                                ('TopRaises', tl('top_body_call')), ('helper', tl('top_helper_raise'))]),
-}
-
-KNOWN = {
     'scope_frame_name': ['<generic parameters of C>'],
     'self_base': ('LookupError', 'S2>S1', [('<module>', rl('self_raise'))]),
     'lazy_bound_frames': ['T', 'boom'],
 }
+
+KNOWN = {}
 KNOWN_DISAGREEING = sorted(k for k in KNOWN if R.get(k, '<missing>') != KNOWN[k])
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if R.get(k, '<missing>') != EXPECTED[k])
