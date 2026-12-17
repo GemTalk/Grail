@@ -1069,6 +1069,17 @@ PyMethodIRBuilder >> deferInstVars [
 
 ]
 
+{ #category : 'building' }
+PyMethodIRBuilder >> defersInstVars [
+	"Whether this is a SHARED build (deferInstVars): one that is generated for
+	a class later, so nothing it builds may be filed on its target class now
+	-- a class-statement helper included (___irNoteClassHelper___:source:
+	classSide:)."
+
+	^ deferredInstVars notNil
+
+]
+
 { #category : 'accessing' }
 PyMethodIRBuilder >> defId [
 	"The class-method registration id this build was made for (importlib

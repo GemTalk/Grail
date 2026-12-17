@@ -6466,10 +6466,14 @@ importlib class >> ___irBuilderForId___: anId check: aCheckOrNil ifRefused: aBlo
 	  * the class statement is parsed and re-emitted once per session and file
 	    (___irRebuildClassFor___:parts:module:path:moduleClass:), memoized with
 	    ___irRebuildBuilderFor___:'s own rebuilds;
-	  * the builder for anId, refused as ``memo-id'' when the class registers
-	    nothing in the module's own emit -- a method-local class, a class nested
-	    in a class body or a PEP 695 class, whose ids the enclosing def's build
-	    registers (P4.6c) -- and ``not-found'' when the class has no such def;
+	  * the builder for anId.  A def the class does not register in the
+	    module's own emit -- a method-local class, a class nested in a class
+	    body or a PEP 695 class, whose ids the build of the ENCLOSING statement
+	    registers in the memo -- is found by rebuilding that statement
+	    (___irRebuildMemoIdsFor___:parts:module:path:moduleClass:, P4.6c), and
+	    the memo it makes answers; refused as ``memo-id'' when that build does
+	    not register it either and the class statement registers nothing, and
+	    ``not-found'' when the class has no such def;
 	  * with aCheckOrNil, the def found must have that check (``check-mismatch'').
 
 	A ``<doit>|n'' id names nothing a later session can find (``doit'').
@@ -6502,6 +6506,20 @@ importlib class >> ___irBuilderForId___: anId check: aCheckOrNil ifRefused: aBlo
 			path: path moduleClass: inst class.
 		built isNil ifTrue: [^ aBlock value: 'not-harvested'].
 		pair := built at: anId asString otherwise: nil.
+		"Not a def the class statement registers in the module's own emit: a
+		memo id (P4.6c) -- a method-local class, a class nested in a class
+		body, a PEP 695 class -- which the build of its ENCLOSING statement
+		registers.  Rebuild that statement: it makes the memo again, for this
+		id and every other one below it -- unless an earlier rebuild of it
+		already did, and the memo holds this def."
+		pair isNil ifTrue: [ | memo |
+			memo := self ___irSharedMethodTable___ at: anId asSymbol otherwise: nil.
+			(memo isNil or: [aCheckOrNil notNil and: [(memo size >= 3 ifTrue: [memo at: 3] ifFalse: [nil]) ~= aCheckOrNil]])
+				ifTrue: [
+					(self ___irRebuildMemoIdsFor___: anId parts: parts module: modName path: path
+						moduleClass: inst class)
+							ifTrue: [memo := self ___irSharedMethodTable___ at: anId asSymbol otherwise: nil]].
+			memo notNil ifTrue: [pair := { memo at: 2. memo size >= 3 ifTrue: [memo at: 3] ifFalse: [nil] }]].
 		why := pair isNil
 			ifTrue: [built isEmpty ifTrue: ['memo-id'] ifFalse: ['not-found']]
 			ifFalse: [
@@ -7340,6 +7358,17 @@ importlib class >> ___irDefEntryForId___: anId check: aCheckOrNil [
 		harvested := self ___irHarvestDefsFor___: anId asString from: ast name: modName
 			moduleClass: inst class.
 		entry := harvested isNil ifTrue: [nil] ifFalse: [harvested at: anId asSymbol otherwise: nil].
+		"A memo id (P4.6c) is registered by its enclosing statement's build,
+		not by the class emit the harvest runs: rebuild that statement and
+		take the def and its context as it registers (___irRegisterDef:...)."
+		entry isNil ifTrue: [ | cap temps |
+			cap := Array with: anId asSymbol with: nil.
+			temps := SessionTemps current.
+			temps at: #'___grailIRMemoCapture___' put: cap.
+			[self ___irRebuildMemoIdsFor___: anId asString parts: parts module: modName
+				path: path moduleClass: inst class]
+				ensure: [temps removeKey: #'___grailIRMemoCapture___' ifAbsent: []].
+			entry := cap at: 2].
 		(entry notNil and: [aCheckOrNil notNil
 			and: [(entry at: 1) ___irDefCheck___ ~= aCheckOrNil]]) ifTrue: [entry := nil].
 		entry]
@@ -7503,6 +7532,38 @@ importlib class >> ___irFailInstallBuildsOf___: aCollectionOrNil [
 
 ]
 
+{ #category : 'Grail-IR Strict Mode' }
+importlib class >> ___irFailInstallGenerationHook___: aBuilder [
+	"TEST HOOK (MethodLocalClassRebuildTestCase): raise, as a failed IR
+	generation would, when an install generates a method from a builder -- the
+	memo, the id cache, a rebuild -- whose def id's name ___irFailInstall
+	GenerationsOf___: listed.  One SessionTemps probe when no test set it."
+
+	| names parts |
+	names := SessionTemps current at: #'___grailIRFailInstallGenerations___' otherwise: nil.
+	names isNil ifTrue: [^ self].
+	aBuilder defId isNil ifTrue: [^ self].
+	parts := aBuilder defId subStrings: '|'.
+	(parts size = 5 and: [names includes: (parts at: 4)]) ifTrue: [
+		^ self error: 'test hook: the IR generation of ' , (parts at: 4) , ' was made to fail']
+
+]
+
+{ #category : 'Grail-IR Strict Mode' }
+importlib class >> ___irFailInstallGenerationsOf___: aCollectionOrNil [
+	"TEST HOOK: make every install that generates from a builder (the memo, the
+	id cache, a rebuild by id) of a def whose id names it in aCollectionOrNil
+	(Strings: the id's name part, ``get'' or ``class>>name'') fail, so a test
+	can reach a direct install's failure path for a method-local class (P4.6
+	D4b) without a def the IR backend really refuses.  nil turns it off."
+
+	aCollectionOrNil isNil
+		ifTrue: [SessionTemps current removeKey: #'___grailIRFailInstallGenerations___' ifAbsent: []]
+		ifFalse: [SessionTemps current at: #'___grailIRFailInstallGenerations___'
+			put: (aCollectionOrNil collect: [:n | n asString]) asSet]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irForgetClassDefIds___: aClassDefAst [
 	"Drop the per-class map, AND every registration in it the emission loop did
@@ -7553,10 +7614,7 @@ importlib class >> ___irHarvestDefsFor___: anId from: aModuleAst name: aModuleNa
 	added and puts back any entry that was there before under the same id (a
 	load of that very module may be in flight)."
 
-	| table before stmt classOff saved temps result savedIR savedCensus harvested |
-	table := self ___irDefTable___.
-	before := IdentityKeyValueDictionary new.
-	table keysAndValuesDo: [:k :v | before at: k put: v].
+	| table stmt classOff |
 	classOff := Integer fromString: ((anId subStrings: '|') at: 2).
 	stmt := aModuleAst body body
 		detect: [:s |
@@ -7564,63 +7622,21 @@ importlib class >> ___irHarvestDefsFor___: anId from: aModuleAst name: aModuleNa
 				and: [classOff <= (s endPosition ifNil: [0])]]
 		ifNone: [nil].
 	stmt isNil ifTrue: [^ nil].
-	temps := SessionTemps current.
-	saved := temps at: #'GrailCompileContext' otherwise: nil.
-	savedIR := { temps at: #'___grailIRCodegenEnabled___' otherwise: nil.
-		temps at: #'___grailIRCodegenChecked___' otherwise: nil }.
-	savedCensus := temps at: #'___grailIRCensusOn___' otherwise: nil.
-	"A fresh context, as a module build starts with: nothing an enclosing
-	compile left in it may leak into the emit."
-	temps at: #'GrailCompileContext' put: KeyValueDictionary new.
-	"The def is IR -- that is why it is being rebuilt -- so the seam must
-	register it whatever this session's flag now says, and a census running
-	must not count the emit a second time."
-	self ___irCodegenForce___: true.
-	temps removeKey: #'___grailIRCensusOn___' ifAbsent: [].
-	result := [
-		CallAst sourcePath: aModuleAst path.
-		CallAst moduleClassBeingCompiled: aModuleClass.
-		CallAst moduleNameBeingCompiled: aModuleName.
-		CallAst moduleFunctionNames: (IdentitySet withAll:
-			((aModuleAst body body select: [:s | s isKindOf: FunctionDefAst])
-				collect: [:s | s name asSymbol])).
-		CallAst moduleVariableNames: aModuleAst body variables.
-		CallAst moduleClassNames: (IdentitySet withAll:
-			((aModuleAst body body select: [:s | s isKindOf: ClassDefAst])
-				collect: [:s | s name asSymbol])).
-		CallAst moduleImportNames: (aModuleAst body ___importBoundNamesInto___: IdentitySet new).
-		CallAst futureAnnotations: aModuleAst ___hasFutureAnnotations___.
-		CallAst moduleBodyBeingCompiled: true.
-		[| ws |
-		ws := PrettyWriteStream on: Unicode7 new.
-		ws markStartOfMethod.
-		stmt printSmalltalkOn: ws]
-			on: CompileWarning do: [:ex | ex resume].
-		harvested := IdentityKeyValueDictionary new.
-		table keysAndValuesDo: [:k :v |
-			((before includesKey: k) not or: [(before at: k) ~~ v])
-				ifTrue: [harvested at: k put: v]].
-		harvested]
-		ensure: [
-			| t |
-			"Everything the emit added goes; everything that was there before is
-			put back, including an entry the emit's own release
-			(___irForgetClassDefIds___:) removed because it shared an id."
-			t := self ___irDefTable___.
-			t keys do: [:k | (before includesKey: k) ifFalse: [t removeKey: k ifAbsent: []]].
-			before keysAndValuesDo: [:k :v | t at: k put: v].
-			saved isNil
-				ifTrue: [temps removeKey: #'GrailCompileContext' ifAbsent: []]
-				ifFalse: [temps at: #'GrailCompileContext' put: saved].
-			(savedIR at: 2) isNil
-				ifTrue: [
-					temps removeKey: #'___grailIRCodegenEnabled___' ifAbsent: [].
-					temps removeKey: #'___grailIRCodegenChecked___' ifAbsent: []]
-				ifFalse: [
-					temps at: #'___grailIRCodegenEnabled___' put: (savedIR at: 1).
-					temps at: #'___grailIRCodegenChecked___' put: (savedIR at: 2)].
-			savedCensus isNil ifFalse: [temps at: #'___grailIRCensusOn___' put: savedCensus]].
-	^ result
+	table := self ___irDefTable___.
+	^ self ___irWithRebuildContextFor___: aModuleAst name: aModuleName moduleClass: aModuleClass
+		do: [:before |
+			| harvested |
+			CallAst moduleBodyBeingCompiled: true.
+			[| ws |
+			ws := PrettyWriteStream on: Unicode7 new.
+			ws markStartOfMethod.
+			stmt printSmalltalkOn: ws]
+				on: CompileWarning do: [:ex | ex resume].
+			harvested := IdentityKeyValueDictionary new.
+			table keysAndValuesDo: [:k :v |
+				((before includesKey: k) not or: [(before at: k) ~~ v])
+					ifTrue: [harvested at: k put: v]].
+			harvested]
 
 ]
 
@@ -7717,17 +7733,19 @@ importlib class >> ___irInstallDef: anId on: aClass check: aCheckOrNil category:
 importlib class >> ___irInstallDef: anId on: aClass or: aSource category: aCategory [
 	"The class-method seam's RUNTIME half with a LITERAL: ``importlib
 	@env0:___irInstallDef: <id> on: <cls> or: '<source>' category: '<cat>'''.
-	Since P4.6b only a method-local, nested or PEP 695 class's memo id and a
-	doit's id are emitted this way (ClassDefAst >> emitIRInstallOn:...), and
-	class builds committed before P4.6 still send it (P4.6 D7).
+	Since P4.6c only a doit's id (``<doit>|n'', which names no module to
+	rebuild from) is emitted this way (ClassDefAst >> emitIRInstallOn:...),
+	and class builds committed before P4.6 still send it (P4.6 D7).
 
 	The id is resolved first (___irResolveInstall___:..., ``memo'',
 	``deferred'', ``id-cache'', ``rebuilt''), exactly as a direct install's;
 	aSource is compiled only when that fails -- a build that raised
 	(``fallback-text'', counted as a fallback and raised in strict mode) or an
 	id it could not rebuild (``rebuild-refused:<reason>'') -- or with IR
-	codegen off in this session (``literal:flag-off''), which P4.6c revisits
-	with these ids' own direct statement."
+	codegen off in this session (``literal:flag-off'').  Since P4.6c a memo id
+	that names its module installs directly too, so the flag-off rule is left
+	to the statements this one is still emitted for: a doit's, and code
+	committed before P4.6."
 
 	self ___irCodegenEnabled___ ifFalse: [
 		"Release a deferred registration all the same."
@@ -7771,14 +7789,17 @@ importlib class >> ___irInstallRefused___: anId on: aClass reason: aReason [
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irInstallsDirect___: anId [
 	"Whether ClassDefAst emits the DIRECT install statement for anId
-	(emitIRDirectInstallOn:..., P4.6b): a DEFERRED registration -- a
-	module-scope class's def, built when its statement runs -- whose id names
-	a module.  A memo id (a method-local, nested or PEP 695 class, whose
-	enclosing def's build registered it) and a doit's ``<doit>|n'' keep the
-	literal (P4.6c, P5)."
+	(emitIRDirectInstallOn:..., P4.6b): a registration whose id names a
+	module -- DEFERRED, a module-scope class's def, built when its statement
+	runs, or a MEMO (P4.6c), a method-local, nested or PEP 695 class's def,
+	built when its enclosing def was, which a later session without the memo
+	makes again by rebuilding that def (___irRebuildMemoIdsFor___:...).  A
+	doit's ``<doit>|n'' names no module, so nothing can rebuild it: it keeps
+	the literal (P5)."
 
 	anId isNil ifTrue: [^ false].
-	(self ___irDefTable___ includesKey: anId) ifFalse: [^ false].
+	((self ___irDefTable___ includesKey: anId)
+		or: [self ___irSharedMethodTable___ includesKey: anId]) ifFalse: [^ false].
 	^ (anId asString subStrings: '|') size = 5
 
 ]
@@ -7959,10 +7980,13 @@ importlib class >> ___irNoBuilderCauseOf___: aMethod for: aClass [
 
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irNoteCompiled___: aFunctionDef [
-	"Record that aFunctionDef was compiled through the IR path."
+	"Record that aFunctionDef was compiled through the IR path.  Not while a
+	rebuild from source makes a memo again (___irWithRebuildContextFor___:
+	name:moduleClass:do:): the load that compiled the def counted it."
 
 	| temps |
 	temps := SessionTemps current.
+	(temps at: #'___grailIRMemoRebuilding___' otherwise: false) == true ifTrue: [^ self].
 	temps at: #'___grailIRCompiledCount___'
 		put: (temps at: #'___grailIRCompiledCount___' otherwise: 0) + 1.
 
@@ -7984,10 +8008,16 @@ importlib class >> ___irNoteFallback___: aFunctionDef error: anException file: a
 	strict mode's error.  Without strict mode this is only observability: the
 	def still compiles correctly via the text path.  In strict mode
 	(___irStrict___) it raises instead, after recording, so the counters still
-	say what happened."
+	say what happened.
+
+	Not while a rebuild from source makes a memo again
+	(___irWithRebuildContextFor___:name:moduleClass:do:): a def whose build
+	fails there failed when its module was compiled, was counted then, and
+	registered nothing, so no install statement names it."
 
 	| temps log |
 	temps := SessionTemps current.
+	(temps at: #'___grailIRMemoRebuilding___' otherwise: false) == true ifTrue: [^ self].
 	temps at: #'___grailIRFallbackCount___'
 		put: (temps at: #'___grailIRFallbackCount___' otherwise: 0) + 1.
 	self ___irSessionCount___: #'___grailIRFallbackTotal___'.
@@ -8272,8 +8302,8 @@ importlib class >> ___irRebuildClassFor___: anId parts: parts module: modName pa
 	___irDefCheck___ }, for every IR def the class registers in the module's
 	own emit -- or nil when the module could not be harvested.  EMPTY when the
 	class registers nothing there: a method-local class, a class nested in a
-	class body, a PEP 695 class, whose ids the build of an enclosing def
-	registers (P4.6c).
+	class body, a PEP 695 class, whose ids the build of an enclosing statement
+	registers (P4.6c: ___irRebuildMemoIdsFor___:parts:module:path:moduleClass:).
 
 	Parsed, re-emitted and built ONCE per session and file
 	(___irRebuiltClasses___, ``<module>|<path>|<class offset>''): every later
@@ -8332,6 +8362,128 @@ importlib class >> ___irRebuildClassFor___: anId parts: parts module: modName pa
 				built at: k asString put: { builder. (entry at: 1) ___irDefCheck___ }]]].
 	self ___irRebuiltClasses___ at: classKey put: built.
 	^ built
+
+]
+
+{ #category : 'Grail-IR Regeneration' }
+importlib class >> ___irRebuildMemoIdsFor___: anId parts: parts module: modName path: path moduleClass: modClass [
+	"Make the memo (___irSharedMethodTable___) again for the memo id anId -- a
+	def of a method-local class, a class nested in a class body or a PEP 695
+	class -- by rebuilding its ENCLOSING top-level statement from the module's
+	source at path; answer whether that build ran (P4.6c, design §2.4).
+
+	Such a class's defs are built, and memoized by id, while the build of what
+	encloses them runs (___irRegisterDef:forClass:name:classSide:), not when
+	the module's own class emit runs, so the harvest finds nothing for them
+	(___irRebuildClassFor___:... answers no builder).  In a session that did
+	not compile the module -- a committed module, warm-bound, whose function is
+	called again -- the memo is empty, and before P4.6c every such class's
+	install compiled its literal, on every call.  The ids are deterministic,
+	so building the enclosing statement again registers every one of them
+	again, at every depth below it, and each later install finds the memo.
+
+	Which statement, and how it is built, follows what the load did:
+
+	  * a top-level def that is the module class's METHOD (the last top-level
+	    def of its name, through IR): built as the load builds it
+	    (FunctionDefAst >> ___irBuilderFor___:, which is the load's
+	    ___installIRMethodOn___: stopped before the install).  That covers a
+	    PEP 695 class at module level, whose parser rewrite is a top-level
+	    def holding the class (``___generic_parameters_of_C___'');
+	  * any other statement the module body's seam builds through IR -- a
+	    module-level class, whose helper builds the classes nested in its body
+	    (a PEP 695 one among them), or a compound statement holding a def or a
+	    class: emitted as the seam's helper would be, into a builder that is
+	    never generated (ModuleBodySeam, ___emitIRStatementOn___:);
+	  * a statement the seam keeps on text, or whose IR emit raises (the load
+	    would have fallen back): its text emit, as the harvest's;
+
+	and then every module-scope class def that build registered for a deferred
+	build is built, as its install statement would build it: a method-local
+	class in a method registers when the METHOD is built.
+
+	Every build is SHARED (PyMethodIRBuilder >> deferInstVars): a class
+	statement's helper is not filed on the module class, which may be a
+	committed one, and nothing else is installed.  It runs in a rebuild
+	context (___irWithRebuildContextFor___:name:moduleClass:do:), which writes
+	nothing persistent and counts nothing.  The module's hash and the def's
+	check were judged by the caller (___irBuilderForId___:check:ifRefused:).
+	One parse and one statement build per statement and session: after it the
+	memo answers."
+
+	| classOff ast stmt table standIn |
+	classOff := Integer fromString: (parts at: 2).
+	ast := (self ___compilingFile___: path do: [
+			ModuleAst parseSource: (self ___sourceStringForPath___: path)])
+		path: path;
+		yourself.
+	ast name: modName.
+	ast useTempsForBlock: false.
+	ast setParent: nil.
+	self expandStarImports: ast.
+	stmt := ast body body
+		detect: [:s |
+			(s beginPosition ifNil: [0]) <= classOff
+				and: [classOff <= (s endPosition ifNil: [0])]]
+		ifNone: [nil].
+	stmt isNil ifTrue: [^ false].
+	table := self ___irDefTable___.
+	standIn := self ___irShareStandInClass___.
+	^ self ___irWithRebuildContextFor___: ast name: modName moduleClass: modClass do: [:before |
+		| isMethod built pending done |
+		isMethod := (stmt isKindOf: FunctionDefAst) and: [
+			((ast body body select: [:s |
+				(s isKindOf: FunctionDefAst) and: [s name asString = stmt name asString]])
+					last) == stmt].
+		built := false.
+		isMethod
+			ifTrue: [
+				(self ___irAdmits___: stmt) ifTrue: [
+					[stmt ___irBuilderFor___: modClass] on: CompileWarning do: [:ex | ex resume].
+					built := true]]
+			ifFalse: [
+				| b |
+				(self ___irModuleStatementsEnabled___
+					and: [(ast ___withSeamContextDo: [ModuleBodySeam irRefusalOf: stmt]) isNil])
+						ifTrue: [
+							b := PyMethodIRBuilder class: modClass selector: #'___irMemoRebuild___' env: 1.
+							b deferInstVars.
+							built := [ast ___withSeamContextDo: [
+										[stmt ___emitIRStatementOn___: b]
+											on: CompileWarning do: [:ex | ex resume]].
+									true]
+								on: Error do: [:ex |
+									(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+									ex return: false]].
+				built ifFalse: [
+					"The text emit, as the harvest runs it; a failed IR emit's
+					registrations are dropped first, as its load dropped them."
+					table keys do: [:k | (before includesKey: k) ifFalse: [table removeKey: k ifAbsent: []]].
+					ast ___withSeamContextDo: [
+						[| ws |
+						ws := PrettyWriteStream on: Unicode7 new.
+						ws markStartOfMethod.
+						stmt printSmalltalkOn: ws]
+							on: CompileWarning do: [:ex | ex resume]].
+					built := true]].
+		"Build each deferred registration the statement added -- and any its
+		builds add -- under its own snapshot, as its install would."
+		done := IdentitySet new.
+		[pending := table keys reject: [:k | (before includesKey: k) or: [done includes: k]].
+		 pending notEmpty] whileTrue: [
+			pending do: [:k |
+				| entry |
+				entry := table at: k otherwise: nil.
+				table removeKey: k ifAbsent: [].
+				done add: k.
+				entry notNil ifTrue: [
+					[CallAst ___withCompileContext___: (entry at: 2) do: [
+						(entry at: 1) ___irBuilderFor___: ((k asString subStrings: '|') last = 'c'
+							ifTrue: [standIn class] ifFalse: [standIn])]]
+						on: Error do: [:ex |
+							(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+							ex return: nil]]]].
+		built]
 
 ]
 
@@ -8456,7 +8608,8 @@ importlib class >> ___irRegenerateMethod___: aBuilder selector: aSelector on: aC
 	category, so an uncategorised method would be misread -- and the @property
 	pair test reads it too."
 
-	^ [aBuilder ___irRegenerateOn___: aClass.
+	^ [self ___irFailInstallGenerationHook___: aBuilder.
+		aBuilder ___irRegenerateOn___: aClass.
 		[aClass addCategory: aCategory environmentId: 1] on: Error do: [:e | e return: nil].
 		[aClass moveMethod: aSelector toCategory: aCategory environmentId: 1]
 			on: Error do: [:e | e return: nil].
@@ -8531,10 +8684,19 @@ importlib class >> ___irRegisterDef: aDef forClass: aClassDefAst name: aName cla
 			table := self ___irDefTable___.
 			table at: id put: { aDef. CallAst ___compileContextSnapshot___ }]
 		ifFalse: [
-			"The id goes into the method too (PyMethodIRBuilder >> defId:)."
+			"The id goes into the method too (PyMethodIRBuilder >> defId:).  The
+			def's check value (P4.6 D8) goes into the memo, so a direct install
+			statement whose check differs -- committed code from an older copy
+			of the file, run beside a newer load of it -- is not given this
+			def's method (P4.6c, ___irResolveInstall___:...)."
 			builder defId: id asString.
 			self ___irSharedMethodTable___ at: id
-				put: { aDef ___irSelector___ asSymbol. builder }].
+				put: { aDef ___irSelector___ asSymbol. builder. aDef ___irDefCheck___ }.
+			"A rebuild of the enclosing statement asked for this def's text
+			(___irMemoDefEntryForId___:check:): its def and context, now."
+			(SessionTemps current at: #'___grailIRMemoCapture___' otherwise: nil) ifNotNil: [:cap |
+				(cap at: 1) = id ifTrue: [
+					cap at: 2 put: { aDef. CallAst ___compileContextSnapshot___ }]]].
 	ids := self ___irClassDefIdsFor___: aClassDefAst.
 	"A def registered under this key EARLIER in the same class body is a def
 	the class body redefines: only the last source with a key is emitted
@@ -8585,7 +8747,8 @@ importlib class >> ___irResolveInstall___: anId on: aClass check: aCheckOrNil ca
 	only in those blocks (___irInstallDef:on:or:category:, ___irInstallDef:on:
 	check:category:)."
 
-	| entry ok shared builder idKey why |
+	| entry ok shared builder idKey why stale |
+	stale := false.
 	shared := self ___irSharedMethodTable___ at: anId otherwise: nil.
 	"Release a deferred registration now: a class-build statement runs once per
 	execution of the module body, and holding every def AST and context
@@ -8599,7 +8762,18 @@ importlib class >> ___irResolveInstall___: anId on: aClass check: aCheckOrNil ca
 	method.  The memo is NOT released -- this statement runs again on the next
 	call of the enclosing def, on a class that does not exist yet -- and nothing
 	is counted as compiled again either, because the build was counted where it
-	happened."
+	happened.
+
+	A direct statement carries its def's check (P4.6c): a memo made from a
+	DIFFERENT def under the same id -- the file was edited and reloaded in this
+	session, and committed code from the old copy is running -- is not this
+	statement's, and neither is any builder the id cache holds for it.  The
+	rebuild by id decides instead, against the file."
+	(shared notNil and: [aCheckOrNil notNil and: [shared size >= 3
+		and: [(shared at: 3) notNil and: [(shared at: 3) ~= aCheckOrNil]]]])
+			ifTrue: [
+				shared := nil.
+				stale := true].
 	shared notNil ifTrue: [
 		^ self ___irInstall___: (shared at: 2) selector: (shared at: 1) on: aClass
 			category: aCategory outcome: 'memo' id: anId text: aTextBlock].
@@ -8638,7 +8812,8 @@ importlib class >> ___irResolveInstall___: anId on: aClass check: aCheckOrNil ca
 		^ aClass @env1:___compileMethod: (aTextBlock value: entry) category: aCategory].
 	"Unknown here: this session's earlier build of the id, else a rebuild from
 	the module's source."
-	builder := idKey isNil ifTrue: [nil] ifFalse: [self ___irIdCache___ at: idKey otherwise: nil].
+	builder := (idKey isNil or: [stale])
+		ifTrue: [nil] ifFalse: [self ___irIdCache___ at: idKey otherwise: nil].
 	builder notNil ifTrue: [
 		^ self ___irInstall___: builder selector: builder selector on: aClass
 			category: aCategory outcome: 'id-cache' id: anId text: aTextBlock].
@@ -8724,7 +8899,8 @@ importlib class >> ___irShadowRefused___: aMethod onto: aClass [
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irSharedMethodTable___ [
 	"Session-side registry of METHOD-LOCAL class methods whose IR is already
-	built: id -> { the selector. the PyMethodIRBuilder }.  Filled by
+	built: id -> { the selector. the PyMethodIRBuilder. the def's check value
+	(P4.6 D8; a direct statement whose check differs does not take it, P4.6c) }.  Filled by
 	___irRegisterDef:forClass:name:classSide: at emit time, read by
 	___irInstallDef:on:or:category: every time the class-build statement runs.
 
@@ -8943,6 +9119,80 @@ importlib class >> ___irTextOfDef___: anEntry [
 			had == #'___none___'
 				ifTrue: [temps removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: []]
 				ifFalse: [temps at: #'___grailIRHelperHasCurPos___' put: had]]
+
+]
+
+{ #category : 'Grail-IR Regeneration' }
+importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName moduleClass: aModuleClass do: aBlock [
+	"Evaluate aBlock -- a rebuild from source that EMITS or BUILDS something of
+	aModuleAst only to see what it registers -- under the compile context a
+	module build sets up, and answer its value.  aBlock takes the def table as
+	it was before (id -> entry): what the emit adds to it is the block's to
+	read, and is taken out again afterwards.
+
+	The context is FRESH, as a module build starts with: nothing an enclosing
+	compile left in it may leak into the emit.  IR codegen is forced on,
+	whatever this session's flag now says, because what is rebuilt is IR-arm
+	code; the census is off, so a running census does not count the emit a
+	second time; and ___grailIRMemoRebuilding___ is set, so a def the rebuild
+	builds is not counted as compiled (___irNoteCompiled___:) or as a
+	fallback (___irNoteFallback___:error:file:) -- the load that compiled it
+	counted it.  All of it is restored on any exit, and every def-table entry
+	that was there before is put back, including one the emit's own release
+	(___irForgetClassDefIds___:) removed because it shared an id: a load of
+	this very module may be in flight.
+
+	Shared by the harvest (___irHarvestDefsFor___:from:name:moduleClass:) and
+	the rebuild of a memo id's enclosing statement (___irRebuildMemoIdsFor___:
+	parts:module:path:moduleClass:).  Nothing persistent is written."
+
+	| table before temps saved savedIR savedCensus savedRebuilding |
+	table := self ___irDefTable___.
+	before := IdentityKeyValueDictionary new.
+	table keysAndValuesDo: [:k :v | before at: k put: v].
+	temps := SessionTemps current.
+	saved := temps at: #'GrailCompileContext' otherwise: nil.
+	savedIR := { temps at: #'___grailIRCodegenEnabled___' otherwise: nil.
+		temps at: #'___grailIRCodegenChecked___' otherwise: nil }.
+	savedCensus := temps at: #'___grailIRCensusOn___' otherwise: nil.
+	savedRebuilding := temps at: #'___grailIRMemoRebuilding___' otherwise: nil.
+	temps at: #'GrailCompileContext' put: KeyValueDictionary new.
+	self ___irCodegenForce___: true.
+	temps removeKey: #'___grailIRCensusOn___' ifAbsent: [].
+	temps at: #'___grailIRMemoRebuilding___' put: true.
+	^ [
+		CallAst sourcePath: aModuleAst path.
+		CallAst moduleClassBeingCompiled: aModuleClass.
+		CallAst moduleNameBeingCompiled: aModuleName.
+		CallAst moduleFunctionNames: (IdentitySet withAll:
+			((aModuleAst body body select: [:s | s isKindOf: FunctionDefAst])
+				collect: [:s | s name asSymbol])).
+		CallAst moduleVariableNames: aModuleAst body variables.
+		CallAst moduleClassNames: (IdentitySet withAll:
+			((aModuleAst body body select: [:s | s isKindOf: ClassDefAst])
+				collect: [:s | s name asSymbol])).
+		CallAst moduleImportNames: (aModuleAst body ___importBoundNamesInto___: IdentitySet new).
+		CallAst futureAnnotations: aModuleAst ___hasFutureAnnotations___.
+		aBlock value: before]
+		ensure: [
+			| t |
+			t := self ___irDefTable___.
+			t keys do: [:k | (before includesKey: k) ifFalse: [t removeKey: k ifAbsent: []]].
+			before keysAndValuesDo: [:k :v | t at: k put: v].
+			saved isNil
+				ifTrue: [temps removeKey: #'GrailCompileContext' ifAbsent: []]
+				ifFalse: [temps at: #'GrailCompileContext' put: saved].
+			(savedIR at: 2) isNil
+				ifTrue: [
+					temps removeKey: #'___grailIRCodegenEnabled___' ifAbsent: [].
+					temps removeKey: #'___grailIRCodegenChecked___' ifAbsent: []]
+				ifFalse: [
+					temps at: #'___grailIRCodegenEnabled___' put: (savedIR at: 1).
+					temps at: #'___grailIRCodegenChecked___' put: (savedIR at: 2)].
+			savedCensus isNil ifFalse: [temps at: #'___grailIRCensusOn___' put: savedCensus].
+			savedRebuilding isNil
+				ifTrue: [temps removeKey: #'___grailIRMemoRebuilding___' ifAbsent: []]
+				ifFalse: [temps at: #'___grailIRMemoRebuilding___' put: savedRebuilding]]
 
 ]
 

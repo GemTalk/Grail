@@ -1733,9 +1733,10 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 	    key (a def redefined in the class body; lastByKey names the last): this
 	    source is not emitted at all.  Its method would only be replaced.
 	  * It is the last source with the key, and it is the registered def's own
-	    method: the IR install -- DIRECT, by id and check with no literal, for a
-	    module-scope class (P4.6b, emitIRDirectInstallOn:...); with the source
-	    as its literal for a memo or doit id (emitIRInstallOn:...).
+	    method: the IR install -- DIRECT, by id and check with no literal, for
+	    an id that names its module (P4.6b: a module-scope class; P4.6c: a
+	    method-local, nested or PEP 695 class; emitIRDirectInstallOn:...);
+	    with the source as its literal for a doit's id (emitIRInstallOn:...).
 	  * It is the last, and the registration is another def's (an earlier def
 	    of the name, or the last one's IR build failed when it registered): the
 	    text compile.  The registration is left unconsumed, so
@@ -3008,6 +3009,16 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 
 	| hb e module moduleSrc begin end bindName firstLine restOffset savedValueDefNode |
 	hb := PyMethodIRBuilder class: aBuilder targetClass selector: aSelector env: 1.
+	"A helper built inside a SHARED build -- a method-local class's def, a
+	rebuild from source (P2.1), the rebuild of an enclosing statement that
+	makes a method-local class's memo again (P4.6c, importlib
+	___irRebuildMemoIdsFor___:...) -- is shared too.  Its target class is a
+	stand-in, or a committed module class that must not be written, so a class
+	nested in its body files its own helper where the helper is generated, not
+	on the target class now (PyMethodIRBuilder >> ___irNoteClassHelper___:
+	source:classSide:).  Generating it files them either way
+	(___installDeferredClassHelpersOn___:)."
+	aBuilder defersInstVars ifTrue: [hb deferInstVars].
 	module := self module.
 	moduleSrc := module source.
 	"From the FIRST DECORATOR, not the ``class'' keyword: a decorator's
@@ -6582,10 +6593,12 @@ ClassDefAst >> emitIRDirectInstallOn: classVarName id: anId check: aCheckOrNil c
 	the module's source; a build that fails compiles text generated then, and an
 	id it cannot rebuild raises (importlib ___irInstallDef:on:check:category:).
 
-	Only for an id ___irInstallsDirect___: admits: a deferred registration that
-	names its module.  A method-local, nested or PEP 695 class's memo id and a
-	doit's id keep emitIRInstallOn:'s literal (P4.6c, P5).  The text arm never
-	registers a def, so it never writes this either."
+	Only for an id ___irInstallsDirect___: admits: a registration that names
+	its module -- deferred, a module-scope class's (P4.6b), or a memo, a
+	method-local, nested or PEP 695 class's (P4.6c), which a later session
+	makes again by rebuilding the enclosing def.  A doit's id keeps
+	emitIRInstallOn:'s literal (P5).  The text arm never registers a def, so
+	it never writes this either."
 
 	importlib ___irCensusOn___ ifTrue: [
 		importlib ___irCensusNote___: #'in:IR'
@@ -6612,9 +6625,9 @@ ClassDefAst >> emitIRInstallOn: classVarName id: anId source: sourceString categ
 
 	"The census row P4.6 retires: an IR install still carries the method's
 	text twin as a literal, compiled into the class build and kept as the
-	fallback.  Since P4.6b only a memo id (a method-local, nested or PEP 695
-	class) or a doit's id comes here; a module-scope class's def installs
-	directly (emitIRDirectInstallOn:..., census row ``in:IR'')."
+	fallback.  Since P4.6c only a doit's id comes here: every id that names its
+	module installs directly (emitIRDirectInstallOn:..., census row
+	``in:IR'')."
 	importlib ___irCensusOn___ ifTrue: [
 		| m |
 		m := importlib ___irCensusModuleName___.
