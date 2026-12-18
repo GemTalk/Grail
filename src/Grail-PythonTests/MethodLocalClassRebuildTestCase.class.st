@@ -407,7 +407,7 @@ MethodLocalClassRebuildTestCase >> testRebuiltMethodsAreTheOnesTheLoadBuilt [
 		| b |
 		b := (importlib ___irSharedMethodTable___ at: id) at: 2.
 		before at: id put: (self ___signatureOf___:
-			(b ___irGenerateFor___: ((id asString endsWith: '|c') ifTrue: [standIn class] ifFalse: [standIn]))
+			(b ___irGenerateFor___: ((id asString endsWith: '|c') ifTrue: [standIn class] ifFalse: [standIn]) definer: nil)
 			depth: 0)].
 	self assert: before size equals: 14.
 	self ___forgetMemo___.
@@ -421,7 +421,7 @@ MethodLocalClassRebuildTestCase >> testRebuiltMethodsAreTheOnesTheLoadBuilt [
 			ifTrue: [bad add: id asString , ' refused: ' , why printString]
 			ifFalse: [
 				(self ___signatureOf___:
-					(b ___irGenerateFor___: ((id asString endsWith: '|c') ifTrue: [standIn class] ifFalse: [standIn]))
+					(b ___irGenerateFor___: ((id asString endsWith: '|c') ifTrue: [standIn class] ifFalse: [standIn]) definer: nil)
 					depth: 0) = sig
 						ifFalse: [bad add: id asString , ' differs']]].
 	self assert: bad isEmpty description: bad asArray printString
