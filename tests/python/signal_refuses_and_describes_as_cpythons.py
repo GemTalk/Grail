@@ -3,7 +3,8 @@
 Modules/signalmodule.c refuses a signal number outside 1..NSIG-1 ("signal
 number out of range") in signal(), getsignal() and strsignal(); refuses a
 handler that is neither callable nor SIG_IGN/SIG_DFL; reports sigaction's
-EINVAL for SIGKILL; answers strsignal(3)'s description; and has
+EINVAL for SIGKILL; starts SIGINT with default_int_handler; answers
+strsignal(3)'s description; and has
 set_wakeup_fd(fd, /, *, warn_on_full_buffer=True), which refuses a
 descriptor that is not open and answers the one it replaces.
 
@@ -15,6 +16,7 @@ differ from Darwin's.
 Every check here holds under CPython 3.14, which is what makes it evidence.
 """
 
+import _signal
 import os
 import signal
 import socket
@@ -39,6 +41,22 @@ def round_trip():
         return signal.getsignal(signal.SIGUSR2) is handler
     finally:
         signal.signal(signal.SIGUSR2, old)
+
+
+def sigint_starts_with_default_int_handler():
+    # _signal's own default_int_handler, which is signal's under CPython.  In
+    # a fresh Grail session where signal is deployed, signal's star-imported
+    # copy is a different object (as every function it star-imports from
+    # _signal is), so comparing with it would test that, not the handler.
+    startup = _signal.default_int_handler
+    started = signal.getsignal(signal.SIGINT) is startup
+    old = signal.signal(signal.SIGINT, signal.SIG_DFL)
+    try:
+        results = [started, old is startup,
+                   signal.getsignal(signal.SIGINT) == signal.SIG_DFL]
+    finally:
+        signal.signal(signal.SIGINT, old)
+    return results + [signal.getsignal(signal.SIGINT) is startup]
 
 
 def wakeup_results():
@@ -69,6 +87,7 @@ r['a_number_out_of_range_is_refused'] = [
 r['a_handler_must_be_callable_or_a_constant'] = outcome(lambda: signal.signal(signal.SIGUSR1, None))
 r['sigkill_cannot_be_caught'] = outcome(lambda: signal.signal(signal.SIGKILL, handler))
 r['a_handler_round_trips'] = round_trip()
+r['sigint_starts_with_default_int_handler'] = sigint_starts_with_default_int_handler()
 r['strsignal_describes'] = [
     'Interrupt' in signal.strsignal(signal.SIGINT), 'Terminated' in signal.strsignal(signal.SIGTERM),
     'Hangup' in signal.strsignal(signal.SIGHUP)]
@@ -84,6 +103,7 @@ EXPECTED = {
         'TypeError: signal handler must be signal.SIG_IGN, signal.SIG_DFL, or a callable object',
     'sigkill_cannot_be_caught': 'OSError: [Errno 22] Invalid argument',
     'a_handler_round_trips': True,
+    'sigint_starts_with_default_int_handler': [True, True, True, True],
     'strsignal_describes': [True, True, True],
     'set_wakeup_fd_answers_the_one_it_replaces': [True, True, True, -1],
     'set_wakeup_fd_refuses_as_cpythons': [True, True, True],
