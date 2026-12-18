@@ -21,7 +21,8 @@
 # Read rows have no declaration at all (#2431): a name the class body binds is
 # read with LOAD_NAME -- the class namespace, the globals, the builtins -- so
 # ``x += v'' with no class binding yet reads the global, and an enclosing
-# function's local of the same name is never seen.
+# function's local of the same name is never seen.  The Exec rows are the same
+# reads in a class body compiled by exec().
 #
 # Self-running: ``python3 class_body_global_nonlocal_stores.py'' prints one
 # OK / DIFF line per check; ``--emit'' regenerates EXPECTED under CPython.
@@ -1904,6 +1905,29 @@ def f_read_free():
 
 r['Read.free'] = _try(f_read_free)
 
+# ---- Exec: the same reads in a class body compiled by exec().  A name the
+# body binds, which neither the class nor the exec's globals have bound yet,
+# raises NameError when the read runs -- not a failure to compile the exec.
+
+def _exec_row(src, g=None):
+    g = {} if g is None else g
+    try:
+        exec(src, g)
+    except NameError as e:
+        return 'NameError: %s' % e
+    return 'ok' if 'r' not in g else 'r=%s' % _show(g['r'])
+
+
+r['Exec.self_read'] = _exec_row("class F:\n    q = q\n")
+r['Exec.augassign'] = _exec_row("class F:\n    q += 1\n")
+r['Exec.augassign_not_run'] = _exec_row("class F:\n    if False:\n        q += 1\n")
+r['Exec.read_then_bind'] = _exec_row("class F:\n    r = q\n    q = 1\n")
+r['Exec.free_read'] = _exec_row("class F:\n    r = q\n")
+r['Exec.bound_first'] = _exec_row("class F:\n    x = 1\n    x += 1\nr = F.x\n")
+r['Exec.source_global'] = _exec_row("z = 'g'\nclass F:\n    z += 'v'\nr = (F.z, z)\n")
+r['Exec.passed_global'] = _exec_row("class F:\n    q += 1\nr = F.q\n", {'q': 10})
+r['Exec.builtin'] = _exec_row("class F:\n    len = len\nr = F.len is len\n")
+
 EXPECTED = {
     'Aug.bound_first': "outer='o' cls='cv'",
     'Aug.builtin': 'r=TypeError bound=False',
@@ -1913,6 +1937,15 @@ EXPECTED = {
     'Aug.inherited': "cls='gv'",
     'Aug.method_shadow': "outer='o' cls='gv'",
     'Aug.module': "outer='o' cls='ov'",
+    'Exec.augassign': "NameError: name 'q' is not defined",
+    'Exec.augassign_not_run': 'ok',
+    'Exec.bound_first': 'r=2',
+    'Exec.builtin': 'r=True',
+    'Exec.free_read': "NameError: name 'q' is not defined",
+    'Exec.passed_global': 'r=11',
+    'Exec.read_then_bind': "NameError: name 'q' is not defined",
+    'Exec.self_read': "NameError: name 'q' is not defined",
+    'Exec.source_global': "r=('gv', 'g')",
     'FNn.assign': "outer='v' incls=False read='v'",
     'FNn.augassign': "outer='ov' incls=False read='ov'",
     'FNn.chain': "outer='v' incls=False read='v'",

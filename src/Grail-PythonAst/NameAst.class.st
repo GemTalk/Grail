@@ -2131,6 +2131,25 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				self emitDoitEnclosingScopeLoad: id on: aStream.
 				aStream nextPutAll: '])'.
 				^self].
+			"A name the body binds but has not bound by now, which the doit's
+			scope does not bind either: LOAD_NAME's remaining path, the class
+			namespace (a binding made behind codegen's back) and then the
+			globals and builtins, else NameError.  It fell through to the bare
+			doit identifier below, which names no slot here, so ``q = q'' or
+			``q += 1'' in an exec'd class body failed to compile the whole
+			exec (``undefined symbol q'') rather than raise when it ran."
+			((NameAst ___doitScopeBinds___: (NameAst doitScopeNameFor: id asSymbol)) not
+				and: [(self isModuleVariableName: id) not
+				and: [self ___classBodyBindsLocally___]]) ifTrue: [
+				aStream
+					nextPutAll: '((';
+					nextPutAll: CallAst ___classBeingCompiledVar___;
+					nextPutAll: ' @env1:___classBodyDynamicRead___: #''';
+					nextPutAll: self ___mangledId___;
+					nextPutAll: ''') @env0:ifNil: ['.
+				self emitDoitEnclosingScopeLoad: id on: aStream.
+				aStream nextPutAll: '])'.
+				^self].
 		].
 	((ctx isKindOf: LoadAst)
 		and: [CallAst classBeingCompiled notNil
