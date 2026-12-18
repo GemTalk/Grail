@@ -690,6 +690,45 @@ Object class >> ___grailHasDescriptorGet___: aValue [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailHasPythonDefNamed___: aName [
+	"Does this class, or a class above it, compile a Python DEF named aName, in
+	a class that does not declare aName a @property?  Such a def is what
+	``self.k(...)'' in its class is compiled to send directly: ``self k'',
+	``self k: x'', or ``self _k: {...} kw: nil'' for a def with defaults or
+	``*args''.  Asked when a VALUE takes the name
+	(___grailValueTakesADefsCalls___:name:).
+
+	A class that declares the property is passed over, not the end of the walk:
+	a property's own accessors are what reads perform, so no dispatcher goes
+	over them for a value, and the value-over-property stores take care of it.
+
+	Every def compiles its calling-convention selector ``_k:kw:''
+	(CallAst >> varargsSelectorForName:), on the class for an instance method
+	and on the metaclass for a @classmethod or @staticmethod, so that one
+	selector is the test, and one that was never interned answers at once,
+	without making it a Symbol: this is asked for every class-body constant.
+	Python classes only, whose methods are the only ones dispatchers go over;
+	and never a dunder, which the runtime sends itself
+	(___grailDescriptorNameKeepsItsMethod___:)."
+
+	| pyName sym vaSel walker |
+	pyName := aName @env0:asString.
+	((pyName @env0:beginsWith: '__') and: [pyName @env0:endsWith: '__']) ifTrue: [^ false].
+	vaSel := Symbol @env0:_existingWithAll: '_' @env0:, pyName @env0:, ':kw:'.
+	vaSel == nil ifTrue: [^ false].
+	sym := pyName @env0:asSymbol.
+	walker := self.
+	[walker ~~ nil and: [walker @env1:___grailIsPythonClass___]] @env0:whileTrue: [
+		((walker @env0:___grailDeclaresProperty___: sym) not
+			and: [(walker @env0:includesSelector: vaSel environmentId: 1)
+				or: [walker @env0:class @env0:includesSelector: vaSel environmentId: 1]])
+			ifTrue: [^ true].
+		walker := walker @env0:superclass].
+	^ false
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingClass name: aSymbol on: target [
 	"Compile the shadow copy and the dispatcher for one selector, on target: this
 	class, or its metaclass for a @classmethod or @staticmethod, which Grail
@@ -713,6 +752,17 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	| orig shadowSel keywords nargs ws argNames fast classSide kwPart |
 	orig := definingClass @env0:compiledMethodAt: aSelector environmentId: 1.
 	orig == nil ifTrue: [^ self].
+	"NOT OVER THE CLASS'S OWN DATA ACCESSOR.  A class body that binds the name
+	compiles a class-side accessor pair for it (``m'', ``m:'', Grail-Class
+	Attrs), and that setter is a store and a call at once: a Grail store marks
+	the session, and anything else diverts to calling the value
+	(___grailClassAttrSetterDiverts___).  A dispatcher in front of it took the
+	body's next store for a call.  Over a base's @classmethod ``m(cls, p)'',
+	``class C(B): m = f; m = g'' left f, and ``m = 1; m = 2'' raised TypeError
+	while C was built."
+	((target @env0:includesSelector: aSelector environmentId: 1)
+		and: [(target @env0:categoryOfSelector: aSelector environmentId: 1) == #'Grail-Class Attrs'])
+			ifTrue: [^ self].
 	"A Grail-generated method's SELECTOR PATTERN is the first token of its
 	source, so prefixing the whole source renames the first keyword and leaves
 	the argument names, the body and every other keyword untouched.  The copy
@@ -1746,6 +1796,34 @@ Object class >> ___grailUnwritableOwnerName___ [
 	"The Python name of the type that declares ___grailUnwritableAttributes___."
 
 	^ 'object'
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailValueTakesADefsCalls___: aValue name: aName [
+	"Is aValue, stored on this class under aName, a value that is neither a
+	callable nor a descriptor, over a Python def of that name -- so that
+	self-send dispatchers have to go over the def?
+
+	``def b(self, p)'' then ``b = 3'' in one class body, ``C.b = 3'' after the
+	class statement, or ``b = list'' in a subclass of a class with that def.
+	CPython's ``o.b(7)'' and ``self.b(7)'' read the attribute and call what
+	they find, so they raise ``TypeError: 'int' object is not callable'' (or
+	call list).  Grail compiles ``self.b(7)'' to the send ``self b: 7'', which
+	ran the def, and so did ``o.b(7)'' where the def's arity matched.
+
+	The callables and descriptors have their own tests
+	(___grailClassBodyStoreShadows___:name:, ___grailRuntimeStoreShadows___:name:),
+	and ___grailIsPatchableCallable___: keeps every other value away from them
+	because an INSTANCE store asks it too, and ``self.count = 0'' must cost
+	nothing.  This is asked only for a store on a class, and answers false at
+	the first test for a name that no def has (___grailHasPythonDefNamed___:)."
+
+	(self ___grailIsPatchableCallable___: aValue) ifTrue: [^ false].
+	(self ___grailIsBindingDescriptor___: aValue) ifTrue: [^ false].
+	(self ___grailStoredValueIsAProperty___: aValue) ifTrue: [^ false].
+	(self ___grailDescriptorNameKeepsItsMethod___: aName) ifTrue: [^ false].
+	^ self ___grailHasPythonDefNamed___: aName
 
 ]
 
