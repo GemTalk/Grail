@@ -286,6 +286,31 @@ Behavior >> ___grailAsTuple___: aCollection [
 ]
 
 { #category : 'Grail-Class Compilation' }
+Behavior >> ___grailBaseAnswersAsMethod___: aName classSide: alsoClassSide [
+	"Does a Python base of mine answer aName as a METHOD -- its def, or an entry
+	point to one -- rather than as a property of its own?  A base's property is
+	never sent: its class's code reads it, then calls what it answers.
+	alsoClassSide counts a @classmethod or @staticmethod too, which is compiled
+	on the metaclass and which the base's ``self.k()'' reaches there.
+
+	Asked of two spellings: the keyword form ``_k:kw:'', which every def has
+	and its other argument counts lead to, and the unary one."
+
+	| sup s |
+	sup := self @env0:superclass.
+	sup == nil ifTrue: [^ false].
+	s := aName @env0:asString.
+	^ { '_' @env0:, s @env0:, ':kw:'. s } @env0:anySatisfy: [:each | | sel owner |
+		sel := Symbol @env0:_existingWithAll: each.
+		sel ~~ nil
+			and: [((self ___grailIsMethodSpelling___: sel in: sup)
+				and: [owner := sup @env0:whichClassIncludesSelector: sel environmentId: 1.
+					(owner @env0:___grailDeclaresProperty___: s @env0:asSymbol) not])
+			or: [alsoClassSide and: [self ___grailIsMethodSpelling___: sel in: sup @env0:class]]]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 Behavior >> ___grailCallByReadSource___ [
 	"The varargs __call__ of a class whose class-side __call__ may have no
 	such form to forward to: call what the CLASS attribute reads as, which is
@@ -294,6 +319,64 @@ Behavior >> ___grailCallByReadSource___ [
 	^ '___call__: ___a1 kw: ___a2
 	^ (self @env0:class @env1:___pyAttrLoad___: #''__call__'')
 		@env1:value: ___a1 value: ___a2'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailCallThroughProperty___: aName [
+	"aName is a property of mine over a Python base's METHOD.  Make the base's
+	own calls of it, ``self.k()'' and ``self.k(*args, **kw)'', call what the
+	property answers, as CPython's attribute load and call do:
+
+	    class A:
+	        def k(self): ...
+	        def run(self): return self.k()
+	    class B(A):
+	        @property
+	        def k(self): return f
+
+	``B().run()'' calls f.  Compiled in A, where k is a method, ``self.k()'' is
+	the send ``self k'', and B's ``k'' is the getter, so it answered f uncalled;
+	``self.k(1)'' with a *args k is ``self _k: {1} kw: nil'', the getter's
+	keyword form, which refused the argument.
+
+	The getter goes on running for every READ under the private selector a
+	decorated property's has, ``___propGetter_k'', the SAME compiled method:
+	it was compiled for this class, so nothing in it changes.  ``k'' becomes
+	a method that tells a call from a read by its sender
+	(object class >> ___grailGetterSentAsCall___), and ``_k:kw:'' always
+	calls: no read sends it.  The other argument counts lead to ``_k:kw:''
+	already (___grailCoverInheritedSpellings___), and ``k:'' is the property's
+	setter stub, which tells a call from a store itself."
+
+	| sym getterSym getter lf quoted entry cache |
+	sym := aName @env0:asSymbol.
+	getterSym := ('___propGetter_' @env0:, aName @env0:asString) @env0:asSymbol.
+	getter := self @env0:compiledMethodAt: sym environmentId: 1 otherwise: nil.
+	getter == nil ifTrue: [^ self].
+	importlib @env0:___installMethod___: getter in: self as: getterSym
+		category: 'Grail-Class Methods'.
+	(self @env0:includesSelector: getterSym environmentId: 1) ifFalse: [^ self].
+	lf := String @env0:with: Character @env0:lf.
+	quoted := '#''' @env0:, aName @env0:asString @env0:, ''''.
+	self ___compileMethod: aName @env0:asString @env0:, lf
+			@env0:, '	(object ___grailGetterSentAsCall___) ifTrue: [' @env0:, lf
+			@env0:, '		^ (self ___pyAttrLoad___: ' @env0:, quoted @env0:, ') value: {} value: nil].' @env0:, lf
+			@env0:, '	^ self ' @env0:, getterSym @env0:asString
+		category: 'Grail-Class Methods'.
+	self ___compileMethod: '_' @env0:, aName @env0:asString @env0:, ': ___a1 kw: ___a2' @env0:, lf
+			@env0:, '	^ (self ___pyAttrLoad___: ' @env0:, quoted @env0:, ') value: ___a1 value: ___a2'
+		category: 'Grail-Class Methods'.
+	"The property object a class read has handed out already stays the one it
+	hands out: UnboundMethod >> ___grailPropertyOrSelf___ keys it by the
+	getter, and its fget runs ``k'', which reads."
+	cache := SessionTemps @env0:current @env0:at: #'GrailClassReadProperties' otherwise: nil.
+	cache == nil ifTrue: [^ self].
+	entry := (cache @env0:at: self otherwise: nil) @env0:ifNotNil: [:per |
+		per @env0:at: sym otherwise: nil].
+	(entry ~~ nil and: [(entry @env0:at: 1) == getter]) ifTrue: [
+		entry @env0:at: 1 put: (self @env0:compiledMethodAt: sym environmentId: 1)].
+	^ self
 
 ]
 
@@ -409,6 +492,36 @@ Behavior >> ___grailCoverInheritedSpellingsOf___: aName [
 			and: [self ___grailIsMethodSpelling___: sel in: sup]]) ifTrue: [
 				self ___compileMethod: (self ___grailForwarderToKeywordForm___: aName count: n)
 					category: 'Grail-Fixed Arity Forwarders']]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailCoverInheritedSpellingsOfProperties___ [
+	"My class body is built.  A property it declares over a Python base's
+	METHOD is called by the base's own code, which sends the method's
+	selectors: ___grailCallThroughProperty___: says how they are made to call
+	what the property answers.
+
+	Here rather than in ___grailCoverInheritedSpellings___, which runs before
+	the list of my properties is compiled.  Not for a dunder, which a protocol
+	send reaches as well, nor for a decorated property, whose getter is
+	already ``___propGetter_k'' and whose object the class holds."
+
+	| names |
+	(self @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+		ifFalse: [^ self].
+	names := [self ___grailOwnPropertyNames___]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
+	names @env0:do: [:each | | s |
+		s := each @env0:asString.
+		((object ___grailShadowableName___: s)
+			and: [((s @env0:beginsWith: '__') and: [s @env0:endsWith: '__']) not
+			and: [(self @env0:includesSelector: s @env0:asSymbol environmentId: 1)
+			and: [(self @env0:includesSelector: ('___propGetter_' @env0:, s) @env0:asSymbol
+					environmentId: 1) not
+			and: [self ___grailBaseAnswersAsMethod___: s classSide: true]]]]) ifTrue: [
+				self ___grailCallThroughProperty___: s]].
+	^ self
 
 ]
 

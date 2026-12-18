@@ -1930,6 +1930,32 @@ Object class >> ___grailForwardsAssignedDunder___: aName [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailGetterSentAsCall___ [
+	"Asked on entry by the unary method of a property that overrides a Python
+	base's METHOD (Behavior >> ___grailCallThroughProperty___:): is the send
+	that reached it a CALL, rather than a read of the property?
+
+	The selector has two senders, and nothing in the send tells them apart.
+	The base, where the name is a method, compiles ``self.k()'' to the plain
+	send ``self k'' -- the hottest shape there is, so it carries no guard.
+	Every READ is Grail's runtime performing the getter: the attribute load,
+	``fget(obj)'', a super() read.  Python code never reads a property by
+	sending its getter; a class's own reads and a subclass's go through the
+	loader.  So the sender's METHOD answers: one compiled from Python means a
+	call.
+
+	Level 1 is this method, 2 the property's unary method, 3 its sender.  The
+	frame read is paid only by a property over a method, on each of its reads
+	and calls."
+
+	| fc |
+	fc := GsProcess @env0:_frameContentsAt: 3.
+	fc == nil ifTrue: [^ false].
+	^ BaseException @env0:___isGeneratedPythonMethod___: (fc @env0:at: 1)
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object class >> ___grailHackcheckSetattr___: instance [
 	"CPython's hackcheck (Objects/typeobject.c): ``object.__setattr__'' applied
@@ -6145,6 +6171,7 @@ Object class >> ___pyClassDefined___: attrNames [
 
 	self ___grailInstallOrigBases___.
 	self @env0:___grailNoteOverridingStores___.
+	self ___grailCoverInheritedSpellingsOfProperties___.
 	self ___grailInstallAttrMethodShadows___: attrNames.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
 	self @env0:___grailMarkDataDescriptors___.
@@ -8753,7 +8780,8 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	class-body store of a callable over a compiled method installs the
 	self-send dispatchers so a direct send reaches the stored value.  Here for
 	the accessor-pair branch below (the holder branch installs its own)."
-	(object @env0:___grailClassBodyStoreShadows___: v name: aName @env0:asString) ifTrue: [
+	((object @env0:___grailClassBodyStoreShadows___: v name: aName @env0:asString)
+		or: [self ___grailPropertyOverBaseMethod___: v name: aName]) ifTrue: [
 			[self @env0:___grailInstallSelfSendDispatchers___: getterSym]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"Answers the VALUE, not the receiver.  Both stores below answer something
@@ -9776,8 +9804,9 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 	legacy load-then-call found the stored wrapper first; the direct send finds
 	the compiled raw method unless it is shadowed.  Installed at the store, once
 	per (class, name), flag on only."
-	(object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
-		ifTrue: [self ___installDispatchersForStoreOf___: aName].
+	((object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
+		or: [self ___grailPropertyOverBaseMethod___: aValue name: aName])
+			ifTrue: [self ___installDispatchersForStoreOf___: aName].
 	"A CLASS-BODY ``__getattribute__ = descr'' takes over reads as a def does,
 	and arrives here through the body's setter rather than ___pyAttrStore___,
 	which installs the hook for a store after the class exists.  Only for a
@@ -13445,6 +13474,26 @@ Object >> ___grailPropertyAccessorsOf___: aSym [
 		'____propDeleter_' @env0:, name @env0:, ':kw:' }
 			@env0:collect: [:each | each @env0:asSymbol])
 				@env0:select: [:each | self @env0:includesSelector: each environmentId: 1]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailPropertyOverBaseMethod___: aValue name: aName [
+	"Does a class-body store of aValue under aName put a PROPERTY over a method
+	a Python base of mine has -- ``k = property(get)'', or a decorated
+	``@property'' the class holds -- so that the base's ``self.k()'' has to call
+	what the property answers?  object class >> ___grailClassBodyStoreShadows___:
+	name: turns every property down, for the property over a base's PROPERTY,
+	whose selectors every read performs; nothing reads through a method's.
+
+	Not over a classmethod: the base's call misses this class and is recovered
+	by reading the attribute, which finds the property.  A dispatcher there is
+	on the metaclass, over the selector the class attribute's own getter has,
+	and took every read of it for a call."
+
+	^ (object @env0:___grailStoredValueIsAProperty___: aValue)
+		and: [(self @env0:isKindOf: Behavior)
+		and: [self ___grailBaseAnswersAsMethod___: aName @env0:asString classSide: false]]
 
 ]
 
