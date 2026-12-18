@@ -1926,6 +1926,69 @@ Object class >> ___grailFinishNamespace___ [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailForwarderSourceFor___: aName nargs: n through: aReader [
+	"Source of a forwarding method over the selector the Python name aName has
+	for n arguments (-1: the varargs ``_name:kw:''), which asks the one-argument
+	reader aReader for what to call, and sends to super when it answers nil:
+
+	    m: ___a1
+	        | ___f |
+	        ___f := self <aReader> #'m'.
+	        ___f == nil ifTrue: [^ super m: ___a1].
+	        ^ ___f value: { ___a1 } value: nil
+
+	___grailShadowSourceFor___:nargs: reads with ___grailAttrMethodShadow___:,
+	___grailInstallPropertyCallForwarders___ with ___grailPropertyCallTarget___:."
+
+	| ws header |
+	ws := WriteStream @env0:on: String @env0:new.
+	"The method pattern, reused verbatim as the super send's arguments."
+	header := WriteStream @env0:on: String @env0:new.
+	n @env0:= -1
+		ifTrue: [
+			header @env0:nextPut: $_.
+			header @env0:nextPutAll: aName.
+			header @env0:nextPutAll: ': ___args kw: ___kw']
+		ifFalse: [
+			header @env0:nextPutAll: aName.
+			n @env0:> 0 ifTrue: [
+				header @env0:nextPutAll: ': ___a1'.
+				2 to: n do: [:k |
+					header @env0:nextPutAll: ' _: ___a'.
+					header @env0:nextPutAll: k @env0:printString]]].
+	ws @env0:nextPutAll: header @env0:contents.
+	ws @env0:nextPut: Character @env0:lf.
+	ws @env0:nextPutAll: '	| ___f |'.
+	ws @env0:nextPut: Character @env0:lf.
+	ws @env0:nextPutAll: '	___f := self '.
+	ws @env0:nextPutAll: aReader.
+	ws @env0:nextPutAll: ' #'''.
+	ws @env0:nextPutAll: aName.
+	ws @env0:nextPutAll: '''.'.
+	ws @env0:nextPut: Character @env0:lf.
+	ws @env0:nextPutAll: '	___f == nil ifTrue: [^ super '.
+	ws @env0:nextPutAll: header @env0:contents.
+	ws @env0:nextPutAll: '].'.
+	ws @env0:nextPut: Character @env0:lf.
+	ws @env0:nextPutAll: '	^ ___f value: '.
+	n @env0:= -1
+		ifTrue: [ws @env0:nextPutAll: '___args value: ___kw'.
+			^ ws @env0:contents].
+	n @env0:= 0
+		ifTrue: [ws @env0:nextPutAll: '#()']
+		ifFalse: [
+			ws @env0:nextPutAll: '{ '.
+			1 to: n do: [:k |
+				k @env0:> 1 ifTrue: [ws @env0:nextPutAll: '. '].
+				ws @env0:nextPutAll: '___a'.
+				ws @env0:nextPutAll: k @env0:printString].
+			ws @env0:nextPutAll: ' }'].
+	ws @env0:nextPutAll: ' value: nil'.
+	^ ws @env0:contents
+
+]
+
 { #category : 'Grail-Python Protocol' }
 Object class >> ___grailForwardsAssignedDunder___: aName [
 	"Does an ASSIGNED function under aName get an instance-side forwarder?  The
@@ -2580,12 +2643,18 @@ Object class >> ___grailInstallAttrMethodShadows___: attrNames [
 			___grailAttrMethodShadow___ hands back unbound and the forwarder
 			calls with just the arguments (``__next__ = gen.__next__'') -- or a
 			callable INSTANCE, which CPython calls with the arguments alone
-			(``__getitem__ = Lookup()''; issue #1218)."
+			(``__getitem__ = Lookup()''; issue #1218).  Or a PROPERTY,
+			``k = property(f)'': the base's ``self.k()'' reads it and calls what
+			its getter answers, and the forwarder's read does the same.  The
+			self-send dispatchers that serve every other descriptor leave a
+			property out (___grailStoredValueIsAProperty___:), so without this the
+			base's method ran."
 			(overProperty
+				or: [(val @env0:isKindOf: AbstractPropertyDescriptor)
 				or: [(self ___isDescriptorCallable___: val)
 				or: [(val isKindOf: BoundMethod) or: [(val isKindOf: MethodBinding)
 				or: [(val isKindOf: PythonInstance)
-					and: [((Python @env0:at: #builtins) @env0:___instance___ callable: val) == true]]]]]) ifTrue: [
+					and: [((Python @env0:at: #builtins) @env0:___instance___ callable: val) == true]]]]]]) ifTrue: [
 				shadowed @env0:do: [:pair |
 					self
 						___compileMethod: (self ___grailShadowSourceFor___: s
@@ -3050,6 +3119,93 @@ Object class >> ___grailInstallOrigBases___ [
 	origTuple == nil ifTrue: [^ self].
 	tbl @env0:removeKey: self ifAbsent: [nil].
 	self ___classHolderAttrStore___: #'__orig_bases__' put: origTuple.
+	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailInstallPropertyCallForwarders___ [
+	"Forwarders for the calls a base's code makes of a METHOD k that my own
+	@property k replaces.
+
+	    class A:
+	        def k(self, x=0): ...
+	        def call(self): return self.k(1)
+
+	    class B(A):
+	        @property
+	        def k(self): return func
+
+	A's compiler chose the sends while k was a method: ``self _k: {1} kw: nil''
+	for a def with a default, ``*args'' or a keyword, and ``self k: 1 _: 2'' for
+	two arguments.  The first reached the getter's own wrapper, which refused
+	the argument (``B.k() takes 1 positional argument but 2 were given''), and
+	the second A's method.  Python reads the property and calls what it
+	answers, which is what the forwarder over each of those spellings does
+	(___grailPropertyCallTarget___:).
+
+	Not over ``k'' or ``k:'' when they are the property's own getter and setter,
+	which reads and stores perform.  A call of no argument asks before it sends
+	(CallAst >> ___directCallMayReadProperty___), and ``k:'' tells a call from a
+	store itself (ClassDefAst >> ___propertySetterStubSourceFor___:).  A
+	DECORATED property (``@property'' over ``@wraps'') has neither: it is a
+	property object in the class holder over ``___propGetter_k''
+	(ClassDefAst >> ___decoratedPropertyNames___), so the base's ``self.k()''
+	and ``self.k(1)'' reached the base's method, and an outside ``o.k(1)'' too.
+	It gets forwarders over those two spellings as well.
+
+	Only over a method a base WROTE: every def has the ``_k:kw:'' form, and a
+	base's property is read through load-then-call by its own class's code, so it
+	compiled none of these sends.  A base's @classmethod counts: it is compiled
+	on the base's class side, and the base's instances reach it with the same
+	sends."
+
+	| own |
+	(self @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+		ifFalse: [^ self].
+	own := self @env0:methodDictForEnv: 1.
+	self ___grailOwnPropertyNames___ @env0:do: [:nm | | s |
+		s := nm @env0:asString.
+		(self ___grailShadowableName___: s) ifTrue: [
+			self ___grailInstallPropertyCallForwardersFor___: s
+				except: (((self ___grailShadowFamilyFor___: s) @env0:select: [:pair |
+						((pair @env0:at: 2) == 0 or: [(pair @env0:at: 2) == 1])
+							and: [own ~~ nil and: [own @env0:includesKey: (pair @env0:at: 1)]]])
+					@env0:collect: [:pair | pair @env0:at: 2])]].
+	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailInstallPropertyCallForwardersFor___: s except: arities [
+	"The forwarders of ___grailInstallPropertyCallForwarders___ for the one name
+	s, a shadowable one: over each spelling of a base's METHOD s that takes a
+	number of arguments not in arities (-1 is ``_s:kw:'').  Nothing when what a
+	base has under s is not a method it wrote."
+
+	| sup supMeta varargs writer |
+	sup := self @env0:superclass.
+	sup == nil ifTrue: [^ self].
+	supMeta := sup @env0:class.
+	varargs := ('_' @env0:, s @env0:, ':kw:') @env0:asSymbol.
+	writer := sup ___grailWriterOf___: varargs.
+	((writer ~~ nil
+		and: [((writer @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___'
+				environmentId: 1)
+			and: [(writer ___grailOwnPropertyNames___) @env0:includes: s @env0:asSymbol]) not])
+		or: [(supMeta @env0:whichClassIncludesSelector: varargs environmentId: 1) ~~ nil])
+		ifFalse: [^ self].
+	(self ___grailShadowFamilyFor___: s) @env0:do: [:pair | | sel n |
+		sel := pair @env0:at: 1.
+		n := pair @env0:at: 2.
+		((arities @env0:includes: n) @env0:not
+			and: [(sup @env0:whichClassIncludesSelector: sel environmentId: 1) ~~ nil
+				or: [(supMeta @env0:whichClassIncludesSelector: sel environmentId: 1) ~~ nil]])
+			ifTrue: [
+				self
+					___compileMethod: (self ___grailForwarderSourceFor___: s nargs: n
+						through: '___grailPropertyCallTarget___:')
+					category: 'Grail-Attr Method Shadows']].
 	^ self
 
 ]
@@ -5262,49 +5418,7 @@ Object class >> ___grailShadowSourceFor___: aName nargs: n [
 	(``del Cls.m''), and is always reachable -- a forwarder is compiled only
 	for a selector the superclass chain implements."
 
-	| ws header |
-	ws := WriteStream @env0:on: String @env0:new.
-	"The method pattern, reused verbatim as the super send's arguments."
-	header := WriteStream @env0:on: String @env0:new.
-	n @env0:= -1
-		ifTrue: [
-			header @env0:nextPut: $_.
-			header @env0:nextPutAll: aName.
-			header @env0:nextPutAll: ': ___args kw: ___kw']
-		ifFalse: [
-			header @env0:nextPutAll: aName.
-			n @env0:> 0 ifTrue: [
-				header @env0:nextPutAll: ': ___a1'.
-				2 to: n do: [:k |
-					header @env0:nextPutAll: ' _: ___a'.
-					header @env0:nextPutAll: k @env0:printString]]].
-	ws @env0:nextPutAll: header @env0:contents.
-	ws @env0:nextPut: Character @env0:lf.
-	ws @env0:nextPutAll: '	| ___f |'.
-	ws @env0:nextPut: Character @env0:lf.
-	ws @env0:nextPutAll: '	___f := self ___grailAttrMethodShadow___: #'''.
-	ws @env0:nextPutAll: aName.
-	ws @env0:nextPutAll: '''.'.
-	ws @env0:nextPut: Character @env0:lf.
-	ws @env0:nextPutAll: '	___f == nil ifTrue: [^ super '.
-	ws @env0:nextPutAll: header @env0:contents.
-	ws @env0:nextPutAll: '].'.
-	ws @env0:nextPut: Character @env0:lf.
-	ws @env0:nextPutAll: '	^ ___f value: '.
-	n @env0:= -1
-		ifTrue: [ws @env0:nextPutAll: '___args value: ___kw'.
-			^ ws @env0:contents].
-	n @env0:= 0
-		ifTrue: [ws @env0:nextPutAll: '#()']
-		ifFalse: [
-			ws @env0:nextPutAll: '{ '.
-			1 to: n do: [:k |
-				k @env0:> 1 ifTrue: [ws @env0:nextPutAll: '. '].
-				ws @env0:nextPutAll: '___a'.
-				ws @env0:nextPutAll: k @env0:printString].
-			ws @env0:nextPutAll: ' }'].
-	ws @env0:nextPutAll: ' value: nil'.
-	^ ws @env0:contents
+	^ self ___grailForwarderSourceFor___: aName nargs: n through: '___grailAttrMethodShadow___:'
 
 ]
 
@@ -6170,6 +6284,7 @@ Object class >> ___pyClassDefined___: attrNames [
 	self ___grailInstallOrigBases___.
 	self @env0:___grailNoteOverridingStores___.
 	self ___grailInstallAttrMethodShadows___: attrNames.
+	self ___grailInstallPropertyCallForwarders___.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
 	self @env0:___grailMarkDataDescriptors___.
 	^ self ___invokeSetNameHooks___: attrNames
@@ -10545,7 +10660,8 @@ Object >> ___descriptorSet___: descr value: aValue [
 { #category : 'Grail-Attribute Access' }
 Object >> ___directCallPaired___: aSym [
 	"``self.m()'' compiled to a direct send, for a receiver that answers ``m:''
-	too (CallAst >> ___directCallMayReadProperty___).  When the class that wrote
+	too (CallAst >> ___directCallMayReadProperty___): a call of an inherited
+	name, or of a sibling def a subclass may have made a property.  When the class that wrote
 	``m'' declared it a property, the send would run its getter, and the call
 	means what it does in Python: read the property, then call what it answers.
 	Otherwise ``m:'' is a method's one-argument form -- ``pop:'' beside ``pop''
@@ -13606,6 +13722,40 @@ Object >> ___grailPropertyAccessorsOf___: aSym [
 ]
 
 { #category : 'Grail-Attribute Access' }
+Object >> ___grailPropertyCallTarget___: aSym [
+	"What a forwarder of ___grailInstallPropertyCallForwarders___ calls: what
+	``self.k'' reads, as it is, which is what Python calls.  While a property
+	has the name aSym -- the one the class body declared, or one stored later,
+	``C.k = property(f)'' -- that is the value its getter answers, and a
+	function it hands back is not bound to me, as one stored on the class would
+	be.  After that, what a descriptor stored in its place answers, or a value
+	stored in its place, which the read binds.
+
+	Or nil, when the read finds only a compiled method of mine: after ``del
+	C.k'' the forwarder itself.  The forwarder then sends to super, and so
+	reaches the base's method again.  Not while a property has the name,
+	whose getter may answer a method of mine (``return self.other'').
+
+	Not ___grailAttrMethodShadow___:, which binds what the read answers by what
+	the class holds, and binds it anyway when it cannot find that: under the
+	canonical overlay, for a name that is not a dunder.  So a function that a
+	descriptor stored after the property answered was called with me first.
+	The read skips a user __getattribute__, as that one's does, for its reason."
+
+	| m v |
+	((self ___grailPropertyOwns___: aSym)
+		or: [(self ___classAttrDunder___: aSym) @env0:isKindOf: AbstractPropertyDescriptor])
+			ifTrue: [^ self ___pyAttrLoad___: aSym].
+	m := self ___grailAttrLoadSkippingHooks___.
+	v := m == nil
+		ifTrue: [self ___pyAttrLoad___: aSym]
+		ifFalse: [self @env0:with: aSym @env0:performMethod: m].
+	((v @env0:isKindOf: BoundMethod) and: [(v @env0:receiver) == self]) ifTrue: [^ nil].
+	^ v
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 Object >> ___grailPropertyOwns___: aSym [
 	"Whether the nearest class that defines ``aSym'' on the instance side
 	declared it a @property (its class-side ___grailOwnPropertyNames___, recorded
@@ -14655,6 +14805,39 @@ Object >> ___grailShadowRuntimeDunder___: aName [
 	is a KERNEL method -- tuple's __str__ and __add__ under a namedtuple."
 	(self ___grailNearestImplementorIsBuiltin___: s) ifFalse: [^ self].
 	[self ___grailInstallAttrMethodShadows___: { s }]
+		@env0:on: AbstractException do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailShadowRuntimeProperty___: aName value: aValue [
+	"``Cls.k = property(f)'' after the class exists must beat a METHOD k that
+	Cls inherits, for the base's own ``self.k()'' as well, as the same
+	assignment in the class body does (___grailInstallAttrMethodShadows___:).
+	The self-send dispatchers that serve every other value a store binds leave
+	a property out (___grailStoredValueIsAProperty___:), so the base's method
+	ran.  The forwarders are the ones a class body's @property gets
+	(___grailInstallPropertyCallForwarders___), over every spelling here, the
+	getter's and setter's too, because a store compiles neither.  Not over a
+	method of the class's own.
+
+	On a class of an imported module too, whose store stays in this session
+	(the canonical overlay), so the forwarders are code its other sessions run.
+	They read the property when called, as the dispatchers read the value, and
+	without one they send to super, which is the base's method again."
+
+	| s own |
+	(aValue @env0:isKindOf: AbstractPropertyDescriptor) ifFalse: [^ self].
+	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ self].
+	s := aName @env0:asString.
+	(self ___grailShadowableName___: s) ifFalse: [^ self].
+	own := self @env0:methodDictForEnv: 1.
+	[self ___grailInstallPropertyCallForwardersFor___: s
+		except: (((self ___grailShadowFamilyFor___: s) @env0:select: [:pair |
+				own ~~ nil and: [own @env0:includesKey: (pair @env0:at: 1)]])
+			@env0:collect: [:pair | pair @env0:at: 2])]
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 			ex @env0:return: nil]
@@ -17164,6 +17347,11 @@ Object >> ___pyAttrDelete___: aName [
 						and: [self @env0:___grailSelectorMatchesPythonName___: sel
 							name: aName @env0:asString]])
 				@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1].
+			"So do the forwarders a property put over the spellings of a base's
+			method (___grailInstallPropertyCallForwarders___).  Left behind, a read
+			took one for a def of mine: after ``del C.m'' over a base's
+			@classmethod m, ``C.m'' answered it and ``C.m(2)'' ran it on 2."
+			self ___grailRemoveProtocolForwarders___: sym.
 			importlib @env0:___nameDeleted___: sym from: self wasDef: true.
 			^ self].
 		^ AttributeError ___signal___:
@@ -19092,6 +19280,8 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		the stored value when it is CALLED, not when it is installed."
 		(object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		"...and a PROPERTY over a method of a base, which they leave out."
+		self ___grailShadowRuntimeProperty___: aName value: aValue.
 		"A data descriptor is read ahead of what an instance holds under the name,
 		so the class has to say it has one -- ahead of the store as well."
 		((self ___respondsTo___: #___dynInstVars___)
