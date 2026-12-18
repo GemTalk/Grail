@@ -477,6 +477,27 @@ NameAst >> ___classBodyHasBound___: aSymbol [
 ]
 
 { #category : 'Grail-codegen helpers' }
+NameAst >> ___classBodyNameHasAccessor___ [
+	"Does the class being compiled have an accessor pair for this name, which a
+	class-body read may ask?  A name with an unconditional assignment does --
+	unless the body has a def of the name too.  Then the class's method of that
+	name is the def, and a read that stands before both must not find it:
+
+	    class C:
+	        b = wrap(b)          # the b outside, or NameError
+	        def b(self): ...
+
+	The holder, which the caller asks first, has the value once there is one."
+
+	| nm |
+	nm := self ___mangledId___ asSymbol.
+	(CallAst classAttrNames notNil and: [CallAst classAttrNames includes: nm]) ifFalse: [^ false].
+	^ ({ CallAst classFunctionNames. CallAst classStaticFunctionNames }
+		anySatisfy: [:names | names notNil and: [names includes: nm]]) not
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 NameAst >> ___classBodySiblingDescriptorClass___ [
 	"For a class-body read of a sibling @staticmethod or @classmethod def: the
 	name of the descriptor class CPython's namespace holds it as,
@@ -893,8 +914,7 @@ NameAst >> ___emitClassBodyValueWith___: e [
 			and: [CallAst classBodyConditionalNames includes: mangled asSymbol])
 			ifTrue: [
 				| alsoStatic |
-				alsoStatic := CallAst classAttrNames notNil
-					and: [CallAst classAttrNames includes: mangled asSymbol].
+				alsoStatic := self ___classBodyNameHasAccessor___.
 				^ e paren: [
 					e send: #'ifNil:' env: 0
 						to: [e paren: [
@@ -2078,8 +2098,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 			(CallAst classBodyConditionalNames notNil
 				and: [CallAst classBodyConditionalNames includes: self ___mangledId___ asSymbol]) ifTrue: [
 				| alsoStatic |
-				alsoStatic := CallAst classAttrNames notNil
-					and: [CallAst classAttrNames includes: self ___mangledId___ asSymbol].
+				alsoStatic := self ___classBodyNameHasAccessor___.
 				aStream
 					nextPutAll: '((';
 					nextPutAll: CallAst ___classBeingCompiledVar___;
@@ -2215,8 +2234,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				and: [CallAst classBodyConditionalNames includes: self ___mangledId___ asSymbol]]])
 				ifTrue: [
 					| alsoStatic |
-					alsoStatic := CallAst classAttrNames notNil
-						and: [CallAst classAttrNames includes: self ___mangledId___ asSymbol].
+					alsoStatic := self ___classBodyNameHasAccessor___.
 					aStream
 						nextPutAll: '((';
 						nextPutAll: CallAst ___classBeingCompiledVar___;

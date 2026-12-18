@@ -596,6 +596,32 @@ repr((d.Dispatcher(None, lambda x: x * 3)(5), err()))') equals: '(15, ''_disp() 
 
 ]
 
+{ #category : 'Grail-Tests - Cython' }
+CPythonShimTestCase >> testAListPassedByKeywordIsTheCallersList [
+	"A list passed by keyword reaches C as one passed by position does: in
+	CPython's layout, which C reads inline, and as the caller's list when C keeps
+	it or appends to it.  C read it from the keyword dict as a Grail wrapper, so
+	numpy.random.SeedSequence(entropy=[1, 2, 3]) never came back.  KwInit's last
+	item is the length of each list or tuple.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class Sub(d.KwInit):
+    def __init__(self, **k):
+        d.KwInit.__init__(self, **k)
+L = [1]
+r = [d.KwInit(a=[1, 2, 3], b=(1, 2), c=''x'', d=[]).seen, d.KwInit(a=[[1, 2], (3,)], b=([1],)).seen]
+r.append((d.KwInit(grow=L).seen[2][0] is L, L[:]))
+r.append((Sub(grow=L).seen[3], d.Vec()(grow=L), L[:]))
+both = d.KwInit(a=L, b=L)
+L.append(''later'')
+r.append((both.seen[2][0] is L, both.seen[2][1] is L, both.seen[2][0][-1]))
+repr(r)') equals: '[((), [''a'', ''b'', ''c'', ''d''], [[1, 2, 3], (1, 2), ''x'', []], [3, 2, -1, 0]), ((), [''a'', ''b''], [[[1, 2], (3,)], ([1],)], [2, 1]), (True, [1, None]), ([2], (''vectorcall'', 0, (''grow'',)), [1, None, None, None]), (True, True, ''later'')]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testAMetaclassMroOnACTypeNamesItsClasses [
 	"A metaclass's mro() over type.mro(cls) sees the C type's classes and may
@@ -2548,6 +2574,24 @@ repr(([t(C, ''next'', it) for _ in range(3)], [t(C, ''next'', cyc) for _ in rang
 ]
 
 { #category : 'Grail-Tests - Cython' }
+CPythonShimTestCase >> testCythonCountsKeywordsInline [
+	"Cython takes the number of keywords of an __init__ from the dict's ma_used,
+	read inline.  A Grail dict held its OOP there, so
+	numpy.random.SeedSequence(5, spawn_key=(1,)) killed the process.  Values are
+	CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class Sub(d.KwInit):
+    def __init__(self, *a, **k):
+        d.KwInit.__init__(self, *a, extra=1, **k)
+repr([x.seen for x in (d.KwInit(1, 2), d.KwInit(1, b=2), d.KwInit(a=1, b=''x''), d.KwInit(**{}), d.KwInit(**{''a'': 1, ''b'': 2}), Sub(1, z=3))])') equals: '[((1, 2), [], [], []), ((1,), [''b''], [2], [-1]), ((), [''a'', ''b''], [1, ''x''], [-1, -1]), ((), [], [], []), ((), [''a'', ''b''], [1, 2], [-1, -1]), ((1,), [''extra'', ''z''], [1, 3], [-1, -1])]'
+
+]
+
+{ #category : 'Grail-Tests - Cython' }
 CPythonShimTestCase >> testCythonFormatsANumberThroughItsType [
 	"Cython formats an int or a float in an f-string by calling its type's
 	tp_repr directly.  It was NULL, so numpy.random.default_rng(1.5) killed the
@@ -2593,6 +2637,30 @@ def t(f, *a, **k):
     except Exception as e:
         return (''raised'', type(e).__name__, str(e))
 repr((t(d.match_kw, alpha=1, beta=2, gamma=3), t(d.match_kw, **{''al'' + ''pha'': 1})))') equals: '([(''alpha'', 0), (''beta'', 1), (''gamma'', -1)], [(''alpha'', 0)])'
+
+]
+
+{ #category : 'Grail-Tests - Cython' }
+CPythonShimTestCase >> testCythonReadsADictsSizeInline [
+	"Cython reads ma_used for ``if d:'' too, so the size is kept where C reads
+	it: when a dict crosses, after each call of C's that changes one, and after a
+	call C makes of Python code that does.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d, collections
+C = d.cython
+class D(dict): pass
+class P: pass
+p = P(); p.x = 1
+def add(x): x[''new''] = 1
+def clear(x): x.clear(); raise ValueError(''after'')
+g = {''a'': 1}
+r = [C(''dict_size'', x) for x in ({}, {1: 2}, D(a=1, b=2), collections.OrderedDict(a=1), p.__dict__)]
+r += [C(''dict_changes'', {''p'': 1, ''q'': 2}), C(''dict_call'', add, g), C(''dict_call'', clear, g)]
+g[''again''] = 1
+repr((r, C(''dict_size'', g), C(''dict_size'', vars(collections)) == len(vars(collections))))') equals: '([0, 1, 2, 1, 1, [0, 1, 1, 2, 3, 5, 4, 3, 4, 3, 4, 4, 0, 2], 2, 0], 1, True)'
 
 ]
 
