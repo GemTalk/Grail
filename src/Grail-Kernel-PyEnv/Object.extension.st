@@ -50,6 +50,19 @@ Object class >> ___binaryOpStringFor___: bSel [
 ]
 
 { #category : 'Grail-Class Namespace' }
+Object class >> ___classBodyDefTakesName___: aName [
+	"The class body has reached a ``def aName'' whose name an earlier statement
+	may have bound (ClassDefAst >> ___defsTakingABoundName___).  The def's method
+	is compiled already; drop the value, and the forwarders a stored special
+	method got, so that the name is the method's."
+
+	(self ___removeOwnHolderEntry___: aName) ifTrue: [
+		self ___grailRemoveProtocolForwarders___: aName].
+	^ self
+
+]
+
+{ #category : 'Grail-Class Namespace' }
 Object class >> ___classBodyNamespaceValue___: aSym [
 	"What a class-body METHOD DECORATOR reads for aSym, a name the body binds:
 	the namespace's value, raw.  A class read ran the value's __get__ --
@@ -1913,6 +1926,69 @@ Object class >> ___grailFinishNamespace___ [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailForwarderSourceFor___: aName nargs: n through: aReader [
+	"Source of a forwarding method over the selector the Python name aName has
+	for n arguments (-1: the varargs ``_name:kw:''), which asks the one-argument
+	reader aReader for what to call, and sends to super when it answers nil:
+
+	    m: ___a1
+	        | ___f |
+	        ___f := self <aReader> #'m'.
+	        ___f == nil ifTrue: [^ super m: ___a1].
+	        ^ ___f value: { ___a1 } value: nil
+
+	___grailShadowSourceFor___:nargs: reads with ___grailAttrMethodShadow___:,
+	___grailInstallPropertyCallForwarders___ with ___grailPropertyCallTarget___:."
+
+	| ws header |
+	ws := WriteStream @env0:on: String @env0:new.
+	"The method pattern, reused verbatim as the super send's arguments."
+	header := WriteStream @env0:on: String @env0:new.
+	n @env0:= -1
+		ifTrue: [
+			header @env0:nextPut: $_.
+			header @env0:nextPutAll: aName.
+			header @env0:nextPutAll: ': ___args kw: ___kw']
+		ifFalse: [
+			header @env0:nextPutAll: aName.
+			n @env0:> 0 ifTrue: [
+				header @env0:nextPutAll: ': ___a1'.
+				2 to: n do: [:k |
+					header @env0:nextPutAll: ' _: ___a'.
+					header @env0:nextPutAll: k @env0:printString]]].
+	ws @env0:nextPutAll: header @env0:contents.
+	ws @env0:nextPut: Character @env0:lf.
+	ws @env0:nextPutAll: '	| ___f |'.
+	ws @env0:nextPut: Character @env0:lf.
+	ws @env0:nextPutAll: '	___f := self '.
+	ws @env0:nextPutAll: aReader.
+	ws @env0:nextPutAll: ' #'''.
+	ws @env0:nextPutAll: aName.
+	ws @env0:nextPutAll: '''.'.
+	ws @env0:nextPut: Character @env0:lf.
+	ws @env0:nextPutAll: '	___f == nil ifTrue: [^ super '.
+	ws @env0:nextPutAll: header @env0:contents.
+	ws @env0:nextPutAll: '].'.
+	ws @env0:nextPut: Character @env0:lf.
+	ws @env0:nextPutAll: '	^ ___f value: '.
+	n @env0:= -1
+		ifTrue: [ws @env0:nextPutAll: '___args value: ___kw'.
+			^ ws @env0:contents].
+	n @env0:= 0
+		ifTrue: [ws @env0:nextPutAll: '#()']
+		ifFalse: [
+			ws @env0:nextPutAll: '{ '.
+			1 to: n do: [:k |
+				k @env0:> 1 ifTrue: [ws @env0:nextPutAll: '. '].
+				ws @env0:nextPutAll: '___a'.
+				ws @env0:nextPutAll: k @env0:printString].
+			ws @env0:nextPutAll: ' }'].
+	ws @env0:nextPutAll: ' value: nil'.
+	^ ws @env0:contents
+
+]
+
 { #category : 'Grail-Python Protocol' }
 Object class >> ___grailForwardsAssignedDunder___: aName [
 	"Does an ASSIGNED function under aName get an instance-side forwarder?  The
@@ -2567,12 +2643,18 @@ Object class >> ___grailInstallAttrMethodShadows___: attrNames [
 			___grailAttrMethodShadow___ hands back unbound and the forwarder
 			calls with just the arguments (``__next__ = gen.__next__'') -- or a
 			callable INSTANCE, which CPython calls with the arguments alone
-			(``__getitem__ = Lookup()''; issue #1218)."
+			(``__getitem__ = Lookup()''; issue #1218).  Or a PROPERTY,
+			``k = property(f)'': the base's ``self.k()'' reads it and calls what
+			its getter answers, and the forwarder's read does the same.  The
+			self-send dispatchers that serve every other descriptor leave a
+			property out (___grailStoredValueIsAProperty___:), so without this the
+			base's method ran."
 			(overProperty
+				or: [(val @env0:isKindOf: AbstractPropertyDescriptor)
 				or: [(self ___isDescriptorCallable___: val)
 				or: [(val isKindOf: BoundMethod) or: [(val isKindOf: MethodBinding)
 				or: [(val isKindOf: PythonInstance)
-					and: [((Python @env0:at: #builtins) @env0:___instance___ callable: val) == true]]]]]) ifTrue: [
+					and: [((Python @env0:at: #builtins) @env0:___instance___ callable: val) == true]]]]]]) ifTrue: [
 				shadowed @env0:do: [:pair |
 					self
 						___compileMethod: (self ___grailShadowSourceFor___: s
@@ -3037,6 +3119,93 @@ Object class >> ___grailInstallOrigBases___ [
 	origTuple == nil ifTrue: [^ self].
 	tbl @env0:removeKey: self ifAbsent: [nil].
 	self ___classHolderAttrStore___: #'__orig_bases__' put: origTuple.
+	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailInstallPropertyCallForwarders___ [
+	"Forwarders for the calls a base's code makes of a METHOD k that my own
+	@property k replaces.
+
+	    class A:
+	        def k(self, x=0): ...
+	        def call(self): return self.k(1)
+
+	    class B(A):
+	        @property
+	        def k(self): return func
+
+	A's compiler chose the sends while k was a method: ``self _k: {1} kw: nil''
+	for a def with a default, ``*args'' or a keyword, and ``self k: 1 _: 2'' for
+	two arguments.  The first reached the getter's own wrapper, which refused
+	the argument (``B.k() takes 1 positional argument but 2 were given''), and
+	the second A's method.  Python reads the property and calls what it
+	answers, which is what the forwarder over each of those spellings does
+	(___grailPropertyCallTarget___:).
+
+	Not over ``k'' or ``k:'' when they are the property's own getter and setter,
+	which reads and stores perform.  A call of no argument asks before it sends
+	(CallAst >> ___directCallMayReadProperty___), and ``k:'' tells a call from a
+	store itself (ClassDefAst >> ___propertySetterStubSourceFor___:).  A
+	DECORATED property (``@property'' over ``@wraps'') has neither: it is a
+	property object in the class holder over ``___propGetter_k''
+	(ClassDefAst >> ___decoratedPropertyNames___), so the base's ``self.k()''
+	and ``self.k(1)'' reached the base's method, and an outside ``o.k(1)'' too.
+	It gets forwarders over those two spellings as well.
+
+	Only over a method a base WROTE: every def has the ``_k:kw:'' form, and a
+	base's property is read through load-then-call by its own class's code, so it
+	compiled none of these sends.  A base's @classmethod counts: it is compiled
+	on the base's class side, and the base's instances reach it with the same
+	sends."
+
+	| own |
+	(self @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+		ifFalse: [^ self].
+	own := self @env0:methodDictForEnv: 1.
+	self ___grailOwnPropertyNames___ @env0:do: [:nm | | s |
+		s := nm @env0:asString.
+		(self ___grailShadowableName___: s) ifTrue: [
+			self ___grailInstallPropertyCallForwardersFor___: s
+				except: (((self ___grailShadowFamilyFor___: s) @env0:select: [:pair |
+						((pair @env0:at: 2) == 0 or: [(pair @env0:at: 2) == 1])
+							and: [own ~~ nil and: [own @env0:includesKey: (pair @env0:at: 1)]]])
+					@env0:collect: [:pair | pair @env0:at: 2])]].
+	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailInstallPropertyCallForwardersFor___: s except: arities [
+	"The forwarders of ___grailInstallPropertyCallForwarders___ for the one name
+	s, a shadowable one: over each spelling of a base's METHOD s that takes a
+	number of arguments not in arities (-1 is ``_s:kw:'').  Nothing when what a
+	base has under s is not a method it wrote."
+
+	| sup supMeta varargs writer |
+	sup := self @env0:superclass.
+	sup == nil ifTrue: [^ self].
+	supMeta := sup @env0:class.
+	varargs := ('_' @env0:, s @env0:, ':kw:') @env0:asSymbol.
+	writer := sup ___grailWriterOf___: varargs.
+	((writer ~~ nil
+		and: [((writer @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___'
+				environmentId: 1)
+			and: [(writer ___grailOwnPropertyNames___) @env0:includes: s @env0:asSymbol]) not])
+		or: [(supMeta @env0:whichClassIncludesSelector: varargs environmentId: 1) ~~ nil])
+		ifFalse: [^ self].
+	(self ___grailShadowFamilyFor___: s) @env0:do: [:pair | | sel n |
+		sel := pair @env0:at: 1.
+		n := pair @env0:at: 2.
+		((arities @env0:includes: n) @env0:not
+			and: [(sup @env0:whichClassIncludesSelector: sel environmentId: 1) ~~ nil
+				or: [(supMeta @env0:whichClassIncludesSelector: sel environmentId: 1) ~~ nil]])
+			ifTrue: [
+				self
+					___compileMethod: (self ___grailForwarderSourceFor___: s nargs: n
+						through: '___grailPropertyCallTarget___:')
+					category: 'Grail-Attr Method Shadows']].
 	^ self
 
 ]
@@ -4113,6 +4282,33 @@ Object class >> ___grailPendingNamespace___ [
 ]
 
 { #category : 'Grail-Class Namespace' }
+Object class >> ___grailPointClassCellsAt___: newClass [
+	"Make newClass what ``__class__'' and zero-argument super() read in the
+	methods this class's statement made, wherever they run; answer the keys of
+	the cells written.
+
+	The methods, and every copy of them, read the cell of the class they were
+	written in (Object >> ___dunderClassCell___:of:).  In CPython they are the
+	same function objects, with one cell between them."
+
+	| holder pairs keys |
+	keys := OrderedCollection @env0:new.
+	holder := [self @env0:perform: #___dynInstVars___ env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	holder == nil ifTrue: [^ keys].
+	pairs := [holder @env0:dynamicInstVarPairs]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
+	1 @env0:to: pairs @env0:size @env0:- 1 by: 2 do: [:i | | key |
+		key := pairs @env0:at: i.
+		((pairs @env0:at: i @env0:+ 1) == self
+			and: [self ___grailIsModuleClassCellKey___: key]) ifTrue: [
+				self ___classHolderAttrStore___: key put: newClass.
+				keys @env0:add: key]].
+	^ keys
+
+]
+
+{ #category : 'Grail-Class Namespace' }
 Object class >> ___grailPrepareBases___: basesArray [
 	"The bases tuple __prepare__ is handed: the class header's bases AFTER PEP 560
 	substitution, which is what CPython's __build_class__ passes.
@@ -4823,16 +5019,11 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 	@dataclass(slots=True) builds a NEW class from this one's namespace, and
 	CPython 3.14's dataclasses._update_func_cell_for__class__ re-points the
 	methods' cell at it through ``f.__code__.co_freevars'' and
-	``f.__closure__''.  A module-scope class's IR methods do not read this
-	PyCell: they read the class stored under their class statement's key
-	(Object class >> ___grailStoreClassCell___:), found on the receiver's
-	chain (___grailModuleClassCellHit___:).  So each such key this class
-	holds itself under is stored on newClass too, holding newClass.  One write
-	then fixes every method of the class, as one cell does in CPython.
-
-	THIS CLASS KEEPS ITS OWN ENTRY.  In CPython its methods are the same
-	function objects and read newClass from then on; here they keep reading
-	this class, which only an instance of the old class can observe.
+	``f.__closure__''.  The methods do not read this PyCell: they read the
+	class stored under their class statement's key (Object class >>
+	___grailStoreClassCell___:) on the class they were written in, which
+	___grailPointClassCellsAt___: writes.  newClass holds itself under each
+	such key too, as a class its own statement made does.
 
 	Definitional (the class holder, not the session overlay): the decorator
 	runs in the module body, and a canonical module's class is committed with
@@ -4847,25 +5038,14 @@ Object class >> ___grailRepointClassCell___: aCell to: newClass [
 	of the class's NAME goes through it, and in CPython that is the enclosing
 	function's variable, which still holds A."
 
-	| holder pairs |
 	newClass == self ifTrue: [^ self].
 	(newClass @env0:isKindOf: Behavior) ifFalse: [^ self].
 	((self ___respondsTo___: #___dynInstVars___)
 		and: [newClass ___respondsTo___: #___dynInstVars___]) ifFalse: [^ self].
-	holder := [self @env0:perform: #___dynInstVars___ env: 1]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	holder == nil ifTrue: [^ self].
-	([holder @env0:dynamicInstVarAt: #'___grailClassCell___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == aCell
-			ifFalse: [^ self].
-	pairs := [holder @env0:dynamicInstVarPairs]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: #()].
-	1 @env0:to: pairs @env0:size @env0:- 1 by: 2 do: [:i | | key |
-		key := pairs @env0:at: i.
-		((pairs @env0:at: i @env0:+ 1) == self
-			and: [self ___grailIsModuleClassCellKey___: key]) ifTrue: [
-				(self ___grailHoldsOwnModuleClassCell___: newClass key: key) ifFalse: [
-					newClass ___classHolderAttrStore___: key put: newClass]]].
+	(self ___grailOwnClassCell___: #'___grailClassCell___' of: self) == aCell ifFalse: [^ self].
+	(self ___grailPointClassCellsAt___: newClass) @env0:do: [:key |
+		(self ___grailHoldsOwnModuleClassCell___: newClass key: key) ifFalse: [
+			newClass ___classHolderAttrStore___: key put: newClass]].
 	^ self
 
 ]
@@ -5238,49 +5418,7 @@ Object class >> ___grailShadowSourceFor___: aName nargs: n [
 	(``del Cls.m''), and is always reachable -- a forwarder is compiled only
 	for a selector the superclass chain implements."
 
-	| ws header |
-	ws := WriteStream @env0:on: String @env0:new.
-	"The method pattern, reused verbatim as the super send's arguments."
-	header := WriteStream @env0:on: String @env0:new.
-	n @env0:= -1
-		ifTrue: [
-			header @env0:nextPut: $_.
-			header @env0:nextPutAll: aName.
-			header @env0:nextPutAll: ': ___args kw: ___kw']
-		ifFalse: [
-			header @env0:nextPutAll: aName.
-			n @env0:> 0 ifTrue: [
-				header @env0:nextPutAll: ': ___a1'.
-				2 to: n do: [:k |
-					header @env0:nextPutAll: ' _: ___a'.
-					header @env0:nextPutAll: k @env0:printString]]].
-	ws @env0:nextPutAll: header @env0:contents.
-	ws @env0:nextPut: Character @env0:lf.
-	ws @env0:nextPutAll: '	| ___f |'.
-	ws @env0:nextPut: Character @env0:lf.
-	ws @env0:nextPutAll: '	___f := self ___grailAttrMethodShadow___: #'''.
-	ws @env0:nextPutAll: aName.
-	ws @env0:nextPutAll: '''.'.
-	ws @env0:nextPut: Character @env0:lf.
-	ws @env0:nextPutAll: '	___f == nil ifTrue: [^ super '.
-	ws @env0:nextPutAll: header @env0:contents.
-	ws @env0:nextPutAll: '].'.
-	ws @env0:nextPut: Character @env0:lf.
-	ws @env0:nextPutAll: '	^ ___f value: '.
-	n @env0:= -1
-		ifTrue: [ws @env0:nextPutAll: '___args value: ___kw'.
-			^ ws @env0:contents].
-	n @env0:= 0
-		ifTrue: [ws @env0:nextPutAll: '#()']
-		ifFalse: [
-			ws @env0:nextPutAll: '{ '.
-			1 to: n do: [:k |
-				k @env0:> 1 ifTrue: [ws @env0:nextPutAll: '. '].
-				ws @env0:nextPutAll: '___a'.
-				ws @env0:nextPutAll: k @env0:printString].
-			ws @env0:nextPutAll: ' }'].
-	ws @env0:nextPutAll: ' value: nil'.
-	^ ws @env0:contents
+	^ self ___grailForwarderSourceFor___: aName nargs: n through: '___grailAttrMethodShadow___:'
 
 ]
 
@@ -6146,6 +6284,7 @@ Object class >> ___pyClassDefined___: attrNames [
 	self ___grailInstallOrigBases___.
 	self @env0:___grailNoteOverridingStores___.
 	self ___grailInstallAttrMethodShadows___: attrNames.
+	self ___grailInstallPropertyCallForwarders___.
 	self ___grailInstallAssignedProtocolForwarders___: attrNames.
 	self @env0:___grailMarkDataDescriptors___.
 	^ self ___invokeSetNameHooks___: attrNames
@@ -8752,8 +8891,11 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	"GRAIL_DIRECT_CALLS: same rule as ___classHolderAttrStore___:put: -- a
 	class-body store of a callable over a compiled method installs the
 	self-send dispatchers so a direct send reaches the stored value.  Here for
-	the accessor-pair branch below (the holder branch installs its own)."
-	(object @env0:___grailClassBodyStoreShadows___: v name: aName @env0:asString) ifTrue: [
+	the accessor-pair branch below (the holder branch installs its own).  A
+	value that is not callable over a def as well, ``def b'' then ``b = 3''
+	(object class >> ___grailValueTakesADefsCalls___:name:)."
+	((object @env0:___grailClassBodyStoreShadows___: v name: aName @env0:asString)
+		or: [self @env0:___grailValueTakesADefsCalls___: v name: aName]) ifTrue: [
 			[self @env0:___grailInstallSelfSendDispatchers___: getterSym]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"Answers the VALUE, not the receiver.  Both stores below answer something
@@ -8920,7 +9062,11 @@ Object >> ___classBodyRestoreModule___: aModuleName [
 
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___classCell___: aSym [
-	"Closure-cell read for class-method bodies.  The cell is a zero-arg block
+	"Closure-cell read for class-method bodies, from the RECEIVER: what
+	___classCell___:of: falls back on when the class the method was written in
+	holds no such cell, and the form a method compiled before it sends.
+
+	The cell is a zero-arg block
 	captured at class-DEFINITION time (see ClassDefAst / NameAst's
 	closure-cell branch) that closes over the enclosing-function local BY
 	REFERENCE; evaluating it here reads the local's CURRENT value, so a value
@@ -8929,7 +9075,7 @@ Object >> ___classCell___: aSym [
 	inherit the cells.  An absent cell, or a cell whose local is still
 	unbound (Smalltalk nil), is a NameError."
 
-	| blk v meta |
+	| blk meta |
 	blk := self ___dynamicClassAttr___: aSym.
 	"A metaclass method invoked with the USING class as self: ``isinstance(other,
 	M)'' inside M's own method reads a cell stored on M, but self is the class
@@ -8971,25 +9117,40 @@ Object >> ___classCell___: aSym [
 	UnboundMethod's ___noReceiver___ object, whose chain carries nothing.  The
 	running method's own class does carry the cell; find it from the stack."
 	blk @env0:isNil ifTrue: [blk := self ___grailCellFromReceiverFrames___: aSym].
-	v := blk @env0:isNil ifTrue: [nil] ifFalse: [blk @env0:value].
-	"MISSED.  For the cell that holds the DEFINING CLASS ITSELF -- what
-	``__class__'' and zero-arg ``super()'' read -- a miss does not mean the name
-	is unbound; it means this method is running on a receiver whose class does
-	not carry the cell.  ``X.meth(some_other_object)'' is legal Python and
-	CPython answers X regardless, because its cell is closed over by the
-	FUNCTION, not reached through the instance.  Recover the class from the call
-	stack instead; see ___grailClassCellFromFrames___:, including why this is
-	affordable only on the miss."
-	v == nil ifTrue: [v := self ___grailClassCellFromFrames___: aSym].
-	"A module-scope class's cell names its module: see
-	___grailClassCellFromModule___:."
-	v == nil ifTrue: [v := self ___grailClassCellFromModule___: aSym].
-	v == nil ifTrue: [ | free |
-		free := aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3.
-		"A module-scope class's own cell (``<Name>@<module>@<offset>'')."
-		(free @env0:indexOf: $@) @env0:> 0 ifTrue: [free := '__class__'].
-		NameError @env0:___signalUnboundFree___: free].
-	^ v
+	^ self ___classCellValue___: blk for: aSym
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classCell___: aSym of: aClass [
+	"The closure cell aSym as a method WRITTEN IN aClass's body reads it,
+	whatever the method runs on.
+
+	A cell belongs to the function in CPython: ``m.__closure__'' is fixed when
+	the def statement runs.  Grail keeps the cells of a class body's defs on
+	the class the statement made, and ___classCell___: looks for one from the
+	RECEIVER's class up, which finds the nearest class that has a cell of that
+	name rather than the method's own.  So a subclass, or the other base of a
+	joined class, that closed over a variable of the same name answered for it:
+
+	    def make(base, v):
+	        class C(base):
+	            def m(self): return v
+	        return C
+	    A = make(object, 'a');  B = make(A, 'b')
+	    A.m(B())                 # 'b', where CPython answers 'a'
+
+	aClass is a literal of the method (PyMethodIRBuilder >> definingClassNode,
+	Behavior >> ___grailRuntimeCompileDictionaries___:), and a copy of the
+	method made for another class keeps it (importlib ___definingClassOf___:).
+	A class that holds no such cell leaves the question to ___classCell___:."
+
+	| cell value |
+	cell := self ___grailOwnClassCell___: aSym of: aClass.
+	cell == nil ifTrue: [^ self ___classCell___: aSym].
+	value := cell @env0:value.
+	value == nil ifFalse: [^ value].
+	^ self ___classCellValue___: cell for: aSym
 
 ]
 
@@ -9041,6 +9202,32 @@ Object >> ___classCellForSuper___: aSym [
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classCellForSuper___: aSym of: aClass [
+	"The defining class for a zero-argument ``super()'' in a method written in
+	aClass's body: what aClass's own ``__class__'' cell holds, as
+	___dunderClassCell___:of: reads it, and CPython's check that the receiver
+	is an instance of it.
+
+	Read from the receiver instead, a class statement that ran twice with one
+	result deriving from the other -- a class decorator or a mixin factory used
+	twice, ``class K(K)'' in a loop -- gave the base's method the SUBCLASS, and
+	super() then found the method it was called from: RecursionError.
+
+	The isKindOf: answers for every ordinary call.  A receiver that is an
+	instance by a secondary base, or not at all, is ___superCheck___:'s."
+
+	| value |
+	value := self ___grailOwnClassCell___: aSym of: aClass.
+	value == nil ifFalse: [value := value @env0:value].
+	(value ~~ nil @env0:and: [value @env0:isBehavior])
+		ifFalse: [^ self ___moduleClassCellForSuper___: aSym].
+	(self @env0:isKindOf: value) ifFalse: [
+		Super ___superCheck___: self against: value].
+	^ value
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___classCellSetter___: aSym [
 	"Closure-cell WRITE for class-method bodies: the counterpart to
 	``___classCell___:'' for ``nonlocal x; x = ...'' inside a method.  The
@@ -9064,6 +9251,46 @@ Object >> ___classCellSetter___: aSym [
 			@env0:, (aSym @env0:asString @env0:copyFrom: 15 to: aSym @env0:asString @env0:size - 3)
 			@env0:, ''' has no enclosing binding to assign')].
 	^ blk
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classCellSetter___: aSym of: aClass [
+	"The setter cell aSym as a method written in aClass's body uses it: aClass's
+	own, as ___classCell___:of: reads."
+
+	| cell |
+	cell := self ___grailOwnClassCell___: aSym of: aClass.
+	cell == nil ifTrue: [^ self ___classCellSetter___: aSym].
+	^ cell
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classCellValue___: aCellOrNil for: aSym [
+	"What the closure cell aCellOrNil, read under the key aSym, holds now; a
+	NameError when there is no cell, or the variable is unbound."
+
+	| v |
+	v := aCellOrNil @env0:isNil ifTrue: [nil] ifFalse: [aCellOrNil @env0:value].
+	"MISSED.  For the cell that holds the DEFINING CLASS ITSELF -- what
+	``__class__'' and zero-arg ``super()'' read -- a miss does not mean the name
+	is unbound; it means this method is running on a receiver whose class does
+	not carry the cell.  ``X.meth(some_other_object)'' is legal Python and
+	CPython answers X regardless, because its cell is closed over by the
+	FUNCTION, not reached through the instance.  Recover the class from the call
+	stack instead; see ___grailClassCellFromFrames___:, including why this is
+	affordable only on the miss."
+	v == nil ifTrue: [v := self ___grailClassCellFromFrames___: aSym].
+	"A module-scope class's cell names its module: see
+	___grailClassCellFromModule___:."
+	v == nil ifTrue: [v := self ___grailClassCellFromModule___: aSym].
+	v == nil ifTrue: [ | free |
+		free := aSym @env0:asString @env0:copyFrom: 9 to: aSym @env0:asString @env0:size - 3.
+		"A module-scope class's own cell (``<Name>@<module>@<offset>'')."
+		(free @env0:indexOf: $@) @env0:> 0 ifTrue: [free := '__class__'].
+		NameError @env0:___signalUnboundFree___: free].
+	^ v
 
 ]
 
@@ -9285,7 +9512,8 @@ Object >> ___classDict___ [
 		Nor is a STAND-IN the attribute: an instance-side way in to a class-side
 		def, or to a value that is called, or an entry point of a def for another
 		argument count.  The def or the value is entered for itself, if it is the
-		class's own; after a merge it may not be."
+		class's own; after a merge it may not be.  A dispatcher is one as well, a
+		session method, which has no category."
 		"A PROTOCOL REFUSAL is not an attribute either: ``int.__iter__'' and
 		``NoneType.__len__'' exist only to raise the TypeError CPython's
 		interpreter raises, instead of an uncatchable MNU.  CPython's int has
@@ -9313,10 +9541,14 @@ Object >> ___classDict___ [
 					or: [p @env0:keyword == #grailSubclassInstanceDict
 					or: [p @env0:keyword == #grailNotAnAttribute]]]]]
 			@env0:on: AbstractException do: [:e | e @env0:return: false].
-		merged := refusal or: [[#(#'Grail-MI-Inherited' #'Grail-Class Side Forwarders'
-					#'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows'
-					#'Grail-Fixed Arity Forwarders')
-				@env0:includes: (defCls @env0:categoryOfSelector: sel environmentId: 1)]
+		merged := refusal or: [[ | category |
+				category := defCls @env0:categoryOfSelector: sel environmentId: 1.
+				category == nil
+					ifTrue: [(defCls @env0:isMeta ifTrue: [self] ifFalse: [defCls])
+						___grailIsPythonClass___]
+					ifFalse: [#(#'Grail-MI-Inherited' #'Grail-Class Side Forwarders'
+						#'Grail-Attr Method Shadows' #'Grail-Attr Property Shadows'
+						#'Grail-Fixed Arity Forwarders') @env0:includes: category]]
 			@env0:on: AbstractException do: [:e | e @env0:return: false]].
 		"A refusal SHADOWS the hidden ancestors folded in below: bytearray's
 		__getnewargs__ refuses because its ancestor ByteArray -- bytes -- has a
@@ -9775,8 +10007,11 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 	___pyAttrStore___ Behavior branch installs the same dispatchers).  The
 	legacy load-then-call found the stored wrapper first; the direct send finds
 	the compiled raw method unless it is shadowed.  Installed at the store, once
-	per (class, name), flag on only."
-	(object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
+	per (class, name), flag on only.  So is a value that is not callable,
+	over a def: ``self.b(7)'' after ``def b'' then ``b = 3'' raises TypeError
+	in CPython (object class >> ___grailValueTakesADefsCalls___:name:)."
+	((object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
+		or: [self @env0:___grailValueTakesADefsCalls___: aValue name: aName])
 		ifTrue: [self ___installDispatchersForStoreOf___: aName].
 	"A CLASS-BODY ``__getattribute__ = descr'' takes over reads as a def does,
 	and arrives here through the body's setter rather than ___pyAttrStore___,
@@ -10306,14 +10541,21 @@ Object >> ___definesPythonMethod___: aClass name: aSym [
 	AsyncBackend's ``@classmethod @abstractmethod'' stub (a decorated method,
 	so a holder entry), and anyio.run() answered None without running
 	anything.  Probing exactly what ___pyAttrLoad___ can find keeps the two in
-	step: a method the load path could not reach does not outrank anything."
+	step: a method the load path could not reach does not outrank anything.
+
+	Not a dispatcher over a method aClass inherits: that is its base's (Behavior
+	>> ___grailOwnerOf___:in:)."
 
 	| md family meta cmd |
 	family := self ___selectorFamilyFor___: aSym string: aSym @env0:asString.
 	md := aClass @env0:methodDictForEnv: 1.
 	md == nil ifFalse: [
-		(md @env0:includesKey: aSym) ifTrue: [^ true].
-		family @env0:do: [:sel | (md @env0:includesKey: sel) ifTrue: [^ true]]].
+		((Array @env0:with: aSym) @env0:, family) @env0:do: [:sel |
+			((md @env0:includesKey: sel)
+				and: [(aClass @env0:categoryOfSelector: sel environmentId: 1) ~~ nil
+				or: [(md @env0:includesKey:
+					('___grailOrig_' @env0:, sel @env0:asString) @env0:asSymbol) not]])
+						ifTrue: [^ true]]].
 	"A @staticmethod / @classmethod is a ``def'' too, and CPython puts it in the
 	same class dict; Grail compiles it CLASS-SIDE, on the metaclass, in category
 	Grail-Class Methods.  Count it, or a base's ``mk = None'' -- a holder entry,
@@ -10424,7 +10666,8 @@ Object >> ___descriptorSet___: descr value: aValue [
 { #category : 'Grail-Attribute Access' }
 Object >> ___directCallPaired___: aSym [
 	"``self.m()'' compiled to a direct send, for a receiver that answers ``m:''
-	too (CallAst >> ___directCallMayReadProperty___).  When the class that wrote
+	too (CallAst >> ___directCallMayReadProperty___): a call of an inherited
+	name, or of a sibling def a subclass may have made a property.  When the class that wrote
 	``m'' declared it a property, the send would run its getter, and the call
 	means what it does in Python: read the property, then call what it answers.
 	Otherwise ``m:'' is a method's one-argument form -- ``pop:'' beside ``pop''
@@ -10490,6 +10733,22 @@ Object >> ___dunderClassCell___: aSym [
 	c := self ___grailInjectedClassCellValue___.
 	c == nil ifTrue: [^ v].
 	^ c
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___dunderClassCell___: aSym of: aClass [
+	"``__class__'' in a method written in aClass's body: what aClass's own
+	``__class__'' cell holds, whatever the receiver.  That is aClass itself,
+	until @dataclass(slots=True) points the cell at the class it built instead
+	(Object class >> ___grailRepointClassCell___:to:).  A cell holding no class
+	is a metaclass's doing: ___dunderClassCell___: says what is read then."
+
+	| value |
+	value := self ___grailOwnClassCell___: aSym of: aClass.
+	value == nil ifFalse: [value := value @env0:value].
+	(value ~~ nil @env0:and: [value @env0:isBehavior]) ifTrue: [^ value].
+	^ self ___moduleDunderClassCell___: aSym
 
 ]
 
@@ -13519,6 +13778,26 @@ Object >> ___grailOwnAttribute___: aSym [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailOwnClassCell___: aSym of: aClass [
+	"The closure cell aClass ITSELF keeps under aSym -- a block that reads or
+	writes the enclosing function's variable, or the class a ``__class__'' cell
+	holds -- or nil.  Nothing of a base's: the methods that ask were written in
+	aClass's body, and its class statement stored a cell for every variable
+	they close over (ClassDefAst >> ___emitClosureCellStoresOn:className:saved:
+	savedWrite:)."
+
+	| holder cell |
+	aClass == nil ifTrue: [^ nil].
+	(aClass ___respondsTo___: #___dynInstVars___) ifFalse: [^ nil].
+	holder := aClass @env0:perform: #___dynInstVars___ env: 1.
+	holder == nil ifFalse: [
+		cell := holder @env0:dynamicInstVarAt: aSym.
+		cell == nil ifFalse: [^ cell]].
+	^ self ___ownHolderValue___: aSym of: aClass
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailOwnDeclaredSlotNames___ [
 	"This class's OWN declared __slots__ names, as an Array of Symbols."
@@ -13651,6 +13930,40 @@ Object >> ___grailPropertyAccessorsOf___: aSym [
 		'____propDeleter_' @env0:, name @env0:, ':kw:' }
 			@env0:collect: [:each | each @env0:asSymbol])
 				@env0:select: [:each | self @env0:includesSelector: each environmentId: 1]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailPropertyCallTarget___: aSym [
+	"What a forwarder of ___grailInstallPropertyCallForwarders___ calls: what
+	``self.k'' reads, as it is, which is what Python calls.  While a property
+	has the name aSym -- the one the class body declared, or one stored later,
+	``C.k = property(f)'' -- that is the value its getter answers, and a
+	function it hands back is not bound to me, as one stored on the class would
+	be.  After that, what a descriptor stored in its place answers, or a value
+	stored in its place, which the read binds.
+
+	Or nil, when the read finds only a compiled method of mine: after ``del
+	C.k'' the forwarder itself.  The forwarder then sends to super, and so
+	reaches the base's method again.  Not while a property has the name,
+	whose getter may answer a method of mine (``return self.other'').
+
+	Not ___grailAttrMethodShadow___:, which binds what the read answers by what
+	the class holds, and binds it anyway when it cannot find that: under the
+	canonical overlay, for a name that is not a dunder.  So a function that a
+	descriptor stored after the property answered was called with me first.
+	The read skips a user __getattribute__, as that one's does, for its reason."
+
+	| m v |
+	((self ___grailPropertyOwns___: aSym)
+		or: [(self ___classAttrDunder___: aSym) @env0:isKindOf: AbstractPropertyDescriptor])
+			ifTrue: [^ self ___pyAttrLoad___: aSym].
+	m := self ___grailAttrLoadSkippingHooks___.
+	v := m == nil
+		ifTrue: [self ___pyAttrLoad___: aSym]
+		ifFalse: [self @env0:with: aSym @env0:performMethod: m].
+	((v @env0:isKindOf: BoundMethod) and: [(v @env0:receiver) == self]) ifTrue: [^ nil].
+	^ v
 
 ]
 
@@ -14704,6 +15017,39 @@ Object >> ___grailShadowRuntimeDunder___: aName [
 	is a KERNEL method -- tuple's __str__ and __add__ under a namedtuple."
 	(self ___grailNearestImplementorIsBuiltin___: s) ifFalse: [^ self].
 	[self ___grailInstallAttrMethodShadows___: { s }]
+		@env0:on: AbstractException do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object >> ___grailShadowRuntimeProperty___: aName value: aValue [
+	"``Cls.k = property(f)'' after the class exists must beat a METHOD k that
+	Cls inherits, for the base's own ``self.k()'' as well, as the same
+	assignment in the class body does (___grailInstallAttrMethodShadows___:).
+	The self-send dispatchers that serve every other value a store binds leave
+	a property out (___grailStoredValueIsAProperty___:), so the base's method
+	ran.  The forwarders are the ones a class body's @property gets
+	(___grailInstallPropertyCallForwarders___), over every spelling here, the
+	getter's and setter's too, because a store compiles neither.  Not over a
+	method of the class's own.
+
+	On a class of an imported module too, whose store stays in this session
+	(the canonical overlay), so the forwarders are code its other sessions run.
+	They read the property when called, as the dispatchers read the value, and
+	without one they send to super, which is the base's method again."
+
+	| s own |
+	(aValue @env0:isKindOf: AbstractPropertyDescriptor) ifFalse: [^ self].
+	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ self].
+	s := aName @env0:asString.
+	(self ___grailShadowableName___: s) ifFalse: [^ self].
+	own := self @env0:methodDictForEnv: 1.
+	[self ___grailInstallPropertyCallForwardersFor___: s
+		except: (((self ___grailShadowFamilyFor___: s) @env0:select: [:pair |
+				own ~~ nil and: [own @env0:includesKey: (pair @env0:at: 1)]])
+			@env0:collect: [:pair | pair @env0:at: 2])]
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 			ex @env0:return: nil]
@@ -16174,7 +16520,9 @@ Object >> ___mayDispatchToSetter___: aSym [
 Object >> ___mergedCopyHolders___: aName [
 	"The classes that have the receiver, a class, in their MRO and hold a merged
 	copy of aName (___holdsMergedCopyOf___:), which a store of aName on the
-	receiver may supersede.
+	receiver may supersede; and those that inherit a method of the name which the
+	MRO puts after the receiver.  In ``class C(V, W(Mid))'' C's superclass is W,
+	so ``self.m()'' ran W's m whatever V.m was given later.
 
 	#GrailMroReachers is keyed by the receiver (importlib
 	___noteOffChainClasses___:mro:): { those classes. the names none of them
@@ -16190,7 +16538,11 @@ Object >> ___mergedCopyHolders___: aName [
 	sym := aName @env0:asString @env0:asSymbol.
 	((entry @env0:at: 2) @env0:includes: sym) ifTrue: [^ #()].
 	found := (entry @env0:at: 1) @env0:asArray
-		@env0:select: [:each | each ___holdsMergedCopyOf___: sym].
+		@env0:select: [:each | (each ___holdsMergedCopyOf___: sym)
+			or: [(each @env0:inheritsFrom: self) not
+			and: [((importlib @env0:___pythonNameFamilyOf___: sym) @env0:anySatisfy: [:sel |
+				(each @env0:whichClassIncludesSelector: sel environmentId: 1) ~~ nil])
+			and: [(importlib @env0:___mroBinds___: sym forClass: each precedes: self) not]]]].
 	found @env0:isEmpty ifTrue: [(entry @env0:at: 2) @env0:add: sym].
 	^ found
 ]
@@ -16848,16 +17200,35 @@ Object >> ___ownChainOwnsAnyOf___: family orUnary: aSym from: aClass [
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___ownCommittedValue___: aSym of: aClass [
+	"What aClass's ___dynInstVars___ holder keeps for aSym, a Symbol, or nil.  For
+	an imported class that is what its body or its module gave it, and nothing a
+	session stored since (___ownHolderValue___:of:).
+
+	nil too for a merge COPY (GrailClassAttrHolder >> ___isInherited___:), which is
+	the value of the class it was copied from: a walk in MRO order meets that class
+	in its own place."
+
+	| holder v |
+	(aClass ___respondsTo___: #'___dynInstVars___') ifFalse: [^ nil].
+	holder := aClass @env0:perform: #'___dynInstVars___' env: 1.
+	holder == nil ifTrue: [^ nil].
+	v := holder @env0:dynamicInstVarAt: aSym.
+	v == nil ifTrue: [^ nil].
+	((holder @env0:isKindOf: GrailClassAttrHolder)
+		and: [holder @env0:___isInherited___: aSym]) ifTrue: [^ nil].
+	^ v
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___ownHolderValue___: aSym of: aClass [
 	"What aClass's own namespace keeps for aSym as a VALUE, or nil: the session
 	overlay's entry for it -- where a store on a CANONICAL class lands
 	(___classAttrOverlayStore___:name:value:) -- else its ___dynInstVars___
 	holder's, as ___classAttrOverlayLookup___:name: reads the two.  nil too for
-	a merge COPY in the holder (GrailClassAttrHolder >> ___isInherited___:),
-	which is the value of the class it was copied from: a walk in MRO order
-	meets that class in its own place."
+	a merge COPY in the holder, see ___ownCommittedValue___:of:."
 
-	| sym ov inner holder v |
+	| sym ov inner v |
 	sym := aSym @env0:asString @env0:asSymbol.
 	ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
 	ov == nil ifFalse: [
@@ -16865,14 +17236,7 @@ Object >> ___ownHolderValue___: aSym of: aClass [
 		inner == nil ifFalse: [
 			v := inner @env0:at: sym otherwise: nil.
 			v == nil ifFalse: [^ v]]].
-	(aClass ___respondsTo___: #'___dynInstVars___') ifFalse: [^ nil].
-	holder := aClass @env0:perform: #'___dynInstVars___' env: 1.
-	holder == nil ifTrue: [^ nil].
-	v := holder @env0:dynamicInstVarAt: sym.
-	v == nil ifTrue: [^ nil].
-	((holder @env0:isKindOf: GrailClassAttrHolder)
-		and: [holder @env0:___isInherited___: sym]) ifTrue: [^ nil].
-	^ v
+	^ self ___ownCommittedValue___: sym of: aClass
 ]
 
 { #category : 'Grail-Introspection' }
@@ -17088,9 +17452,12 @@ Object >> ___pyAttrDelete___: aName [
 						@env0:, self ___grailPythonClassNameForError___].
 		"Canonical-class overlay: ``del Cls.x'' removes the class's OWN
 		session-local overlay entry when one exists (a runtime setattr
-		being undone) before consulting the committed store."
-		(self ___classAttrOverlayRemove___: self name: sym)
-			ifTrue: [^ self].
+		being undone) before consulting the committed store.  What the class body
+		gave the name shows through again (docs/Persistent_Modules_and_Classes.md,
+		D3): it is not one session's to take from a shared class."
+		(self ___classAttrOverlayRemove___: self name: sym) ifTrue: [
+			importlib @env0:___nameDeleted___: sym from: self wasDef: false.
+			^ self].
 		"A def, or the method a class body's ``m = n'' compiled for one."
 		isDef := [:sel | | category |
 			category := self @env0:categoryOfSelector: sel environmentId: 1.
@@ -17104,7 +17471,10 @@ Object >> ___pyAttrDelete___: aName [
 				| holder meta |
 				holder := self @env0:perform: #___dynInstVars___ env: 1.
 				(holder == nil) ifFalse: [
-					(holder @env0:dynamicInstVarAt: sym) == nil ifFalse: [
+					"Not a copy of a second base's value: that is the base's to delete."
+					((holder @env0:dynamicInstVarAt: sym) == nil
+						or: [(holder @env0:isKindOf: GrailClassAttrHolder)
+							and: [holder @env0:___isInherited___: sym]]) ifFalse: [
 						holder @env0:removeDynamicInstVar: sym.
 						self ___grailRemoveProtocolForwarders___: sym.
 						"A class-BODY attribute is a Grail-Class Attrs accessor pair over
@@ -17136,7 +17506,9 @@ Object >> ___pyAttrDelete___: aName [
 								name: aName @env0:asString)
 								and: [(isDef @env0:value: sel)
 								and: [(self @env0:whichClassIncludesSelector: sel environmentId: 1) == self]]]
-							ifNone: [nil]) == nil ifTrue: [^ self]
+							ifNone: [nil]) == nil ifTrue: [
+								importlib @env0:___nameDeleted___: sym from: self wasDef: false.
+								^ self]
 					]
 				]
 			].
@@ -17171,30 +17543,11 @@ Object >> ___pyAttrDelete___: aName [
 				capture fall through to the inherited method instead -- ``D.m'' became
 				``Base.m'' for a caller that had never asked for Base.
 
-				The original survives under a ``___grailOrig_'' selector -- source
-				PREPENDED, which renames exactly the first keyword part -- and the
-				selector is pinned so BoundMethod >> ___pinnedSelectorFor___:receiver:
-				redirects to it.  The same mechanism builtins rebinding already uses,
-				and guarded the same way: a failure to preserve must cost the capture,
-				never the delete."
-				[ | src shadowSel |
-				  shadowSel := ('___grailOrig_' @env0:, sel @env0:asString) @env0:asSymbol.
-				  "AN EXISTING SHADOW IS ALREADY THE PRISTINE ORIGINAL and must be
-				  left alone.  Once a self-send dispatcher has been installed over
-				  this selector, ``sourceCodeAt:'' answers the DISPATCHER, and
-				  shadowing that would both lose the original and point the
-				  dispatcher's fall-through send at itself."
-				  "Through importlib's copier, which recompiles a TEXT method's source
-				  prefixed and regenerates or shares an IR-built method (GRAIL_IR_CODEGEN)
-				  -- its sourceString is Python and cannot be recompiled.  An existing
-				  shadow is one in this class's OWN dictionary: a dispatcher's shadow
-				  shared from the definer answers the definer to
-				  whichClassIncludesSelector: (P2.3b), and copying over it would point
-				  the dispatcher's fall-through at the dispatcher."
-				  (self @env0:includesSelector: shadowSel environmentId: 1) ifFalse: [
-					importlib @env0:___copyMethod___: sel from: self to: self
-						prefix: '___grailOrig_' category: 'Grail-Dynamic Rebinding Originals'].
-				  BoundMethod @env1:___grailPinSelector___: sel in: self ]
+				The original is set aside under a selector of its own, and the
+				selector pinned so BoundMethod >> ___pinnedSelectorFor___:receiver:
+				redirects to it.  Guarded as rebinding a builtin is: a failure to
+				preserve must cost the capture, never the delete."
+				[importlib @env0:___setAside___: sel of: self]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 				self @env1:___removeSelector: sel environmentId: 1].
 			"Its entry points for other argument counts go with it.  Each calls the
@@ -17206,6 +17559,12 @@ Object >> ___pyAttrDelete___: aName [
 						and: [self @env0:___grailSelectorMatchesPythonName___: sel
 							name: aName @env0:asString]])
 				@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1].
+			"So do the forwarders a property put over the spellings of a base's
+			method (___grailInstallPropertyCallForwarders___).  Left behind, a read
+			took one for a def of mine: after ``del C.m'' over a base's
+			@classmethod m, ``C.m'' answered it and ``C.m(2)'' ran it on 2."
+			self ___grailRemoveProtocolForwarders___: sym.
+			importlib @env0:___nameDeleted___: sym from: self wasDef: true.
 			^ self].
 		^ AttributeError ___signal___:
 			'type object ''' @env0:, self @env0:name @env0:asString @env0:,
@@ -18573,6 +18932,33 @@ Object >> ___pyAttrLoad___: aSym [
 				or: [(CharacterCollection @env0:whichClassIncludesSelector: sym3 environmentId: 1) notNil
 				or: [(CharacterCollection @env0:whichClassIncludesSelector: symVA environmentId: 1) notNil]]]])
 				ifTrue: [^ UnboundMethod definingClass: CharacterCollection selector: aSym]].
+	"THE SESSION OVERLAY FIRST, for an instance that is not a
+	PythonInstance -- one of a Python subclass of a built-in (tuple, list,
+	dict, str, int) or of an exception.  A runtime ``Cls.x = v'' on a
+	CANONICAL class, i.e. any class an imported module defines, lands in the
+	overlay rather than the holder (see ___classAttrOverlayLookup___:name:),
+	and only the PythonInstance branch above read it.  So ``Cls.x'' answered
+	while ``inst.x'' raised -- the asymmetry that marks a missed home.
+	urllib.parse wires its result classes together that way at import
+	(``SplitResult._encoded_counterpart = SplitResultBytes''), and every
+	encode() of a SplitResult failed.  Gated on the class HAVING a holder,
+	which only a Python-defined class has, so a plain str or int read does
+	not pay for the SessionTemps probe; the binding is the PythonInstance
+	branch's.
+
+	Ahead of the class-body accessor, as there: the overlay's lookup is also the
+	one that knows a secondary base's value, which the MRO can put before the
+	primary chain's."
+	((self isKindOf: Behavior) not
+		and: [(self isKindOf: PythonInstance) not
+		and: [self @env0:class ___respondsTo___: #___dynInstVars___]]) ifTrue: [
+		(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
+			@env0:ifNotNil: [:___ovv |
+				(self ___isValueDescriptor___: ___ovv)
+					ifTrue: [^ self ___descriptorGet___: ___ovv].
+				(self ___isDescriptorCallable___: ___ovv)
+					ifTrue: [^ MethodBinding instance: self callable: ___ovv].
+				^ ___ovv]].
 	"Instance of a Grail class that subclasses a built-in (dict, list,
 	...).  Such an instance is NOT a PythonInstance, so the
 	PythonInstance branch above was skipped — yet its class can still
@@ -18655,8 +19041,6 @@ Object >> ___pyAttrLoad___: aSym [
 			ifTrue: [
 				(self @env0:class ___respondsTo___: #___dynInstVars___)
 					ifFalse: [^ BoundMethod receiver: self @env0:class selector: aSym].
-				(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
-					@env0:ifNotNil: [:___ovv | ^ self ___instanceClassAttrGet___: ___ovv].
 				(self ___classChainAttrLookup___: aSym)
 					@env0:ifNotNil: [:___cv | ^ ___cv].
 				^ self @env0:class ___pyAttrLoad___: aSym].
@@ -18690,29 +19074,6 @@ Object >> ___pyAttrLoad___: aSym [
 	Instance receivers only.  A class receiver consulted this store in the
 	Behavior branch above, before ITS wrap, so it is already correct; probing
 	again here would be redundant."
-	"...AND THE SESSION OVERLAY FIRST, for an instance that is not a
-	PythonInstance -- one of a Python subclass of a built-in (tuple, list,
-	dict, str, int) or of an exception.  A runtime ``Cls.x = v'' on a
-	CANONICAL class, i.e. any class an imported module defines, lands in the
-	overlay rather than the holder (see ___classAttrOverlayLookup___:name:),
-	and only the PythonInstance branch above read it.  So ``Cls.x'' answered
-	while ``inst.x'' raised -- the asymmetry that marks a missed home.
-	urllib.parse wires its result classes together that way at import
-	(``SplitResult._encoded_counterpart = SplitResultBytes''), and every
-	encode() of a SplitResult failed.  Gated on the class HAVING a holder,
-	which only a Python-defined class has, so a plain str or int read does
-	not pay for the SessionTemps probe; the binding is the PythonInstance
-	branch's."
-	((self isKindOf: Behavior) not
-		and: [(self isKindOf: PythonInstance) not
-		and: [self @env0:class ___respondsTo___: #___dynInstVars___]]) ifTrue: [
-		(self ___classAttrOverlayLookup___: self @env0:class name: aSym)
-			@env0:ifNotNil: [:___ovv |
-				(self ___isValueDescriptor___: ___ovv)
-					ifTrue: [^ self ___descriptorGet___: ___ovv].
-				(self ___isDescriptorCallable___: ___ovv)
-					ifTrue: [^ MethodBinding instance: self callable: ___ovv].
-				^ ___ovv]].
 	(self isKindOf: Behavior) ifFalse: [
 		(self ___classChainAttrLookup___: aSym)
 			@env0:ifNotNil: [:___cv | ^ ___cv]].
@@ -19128,9 +19489,15 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		returns -- the canonical overlay below is one, and it is the one a class
 		defined in a deployed module takes -- and a hook after them fires for
 		some classes and not others.  Order does not matter: the dispatcher reads
-		the stored value when it is CALLED, not when it is installed."
-		(object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
+		the stored value when it is CALLED, not when it is installed.
+		A value that is not callable gets them only over a def (object class >>
+		___grailValueTakesADefsCalls___:name:): after ``C.b = 3'', ``self.b(7)''
+		raises TypeError in CPython."
+		((object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
+			or: [self @env0:___grailValueTakesADefsCalls___: aValue name: aName])
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
+		"...and a PROPERTY over a method of a base, which they leave out."
+		self ___grailShadowRuntimeProperty___: aName value: aValue.
 		"A data descriptor is read ahead of what an instance holds under the name,
 		so the class has to say it has one -- ahead of the store as well."
 		((self ___respondsTo___: #___dynInstVars___)

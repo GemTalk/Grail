@@ -112,3 +112,29 @@ ShimForeignSubclass >> ___grailForeignBody___: aCByteArray [
 	grailForeignBody := aCByteArray
 
 ]
+
+{ #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___grailForeignInit___: positional kw: kwargs [
+	"Run the C base's __init__ on this instance -- its tp_init, which a CPython
+	subtype inherits -- and answer what it answers (None).  nil, having run
+	nothing, when the base has no tp_init of its own (ndarray: object's, a
+	no-op here), or when this instance has no body or its class no C base
+	this session.
+
+	ShimForeignSubclass>>___init__:kw: and __init__ call this rather than each
+	other: a Python ``def __init__(self, *a, **k)'' below compiles to
+	``___init__:kw:'', so ``super().__init__()'' reaching the zero-argument
+	one and sending that came back into the subclass's own __init__, and
+	recursed."
+
+	| base init |
+	grailForeignBody isNil ifTrue: [^ nil].
+	base := self class ___grailForeignBaseProxy___.
+	base isNil ifTrue: [^ nil].
+	init := base @env1:___pyAttrLoad___: #'__init__'.
+	(init isKindOf: ShimForeignObject) ifFalse: [^ nil].
+	^ init
+		@env1:value: ((Array with: self) , (positional ifNil: [#()]))
+		value: kwargs
+
+]

@@ -508,6 +508,13 @@ ClassBuildIREmitter >> curPos: aLine [
 
 ]
 
+{ #category : 'Grail-class cells' }
+ClassBuildIREmitter >> definingClass [
+
+	^ self ___push___: builder definingClassNode
+
+]
+
 { #category : 'Grail-structure' }
 ClassBuildIREmitter >> depth [
 

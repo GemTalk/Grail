@@ -440,6 +440,27 @@ NameAst >> ___classBodyHasBound___: aSymbol [
 ]
 
 { #category : 'Grail-codegen helpers' }
+NameAst >> ___classBodyNameHasAccessor___ [
+	"Does the class being compiled have an accessor pair for this name, which a
+	class-body read may ask?  A name with an unconditional assignment does --
+	unless the body has a def of the name too.  Then the class's method of that
+	name is the def, and a read that stands before both must not find it:
+
+	    class C:
+	        b = wrap(b)          # the b outside, or NameError
+	        def b(self): ...
+
+	The holder, which the caller asks first, has the value once there is one."
+
+	| nm |
+	nm := self ___mangledId___ asSymbol.
+	(CallAst classAttrNames notNil and: [CallAst classAttrNames includes: nm]) ifFalse: [^ false].
+	^ ({ CallAst classFunctionNames. CallAst classStaticFunctionNames }
+		anySatisfy: [:names | names notNil and: [names includes: nm]]) not
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 NameAst >> ___classBodySiblingDescriptorClass___ [
 	"For a class-body read of a sibling @staticmethod or @classmethod def: the
 	name of the descriptor class CPython's namespace holds it as,
@@ -856,8 +877,7 @@ NameAst >> ___emitClassBodyValueWith___: e [
 			and: [CallAst classBodyConditionalNames includes: mangled asSymbol])
 			ifTrue: [
 				| alsoStatic |
-				alsoStatic := CallAst classAttrNames notNil
-					and: [CallAst classAttrNames includes: mangled asSymbol].
+				alsoStatic := self ___classBodyNameHasAccessor___.
 				^ e paren: [
 					e send: #'ifNil:' env: 0
 						to: [e paren: [
@@ -899,9 +919,7 @@ NameAst >> ___emitClassBodyValueWith___: e [
 	"A local of a function beyond the enclosing method's class: its cell."
 	self ___readsThroughClassCell___ ifTrue: [
 		CallAst addCapturedClassName: id.
-		^ e paren: [
-			e send: #'___classCell___:' env: 1 to: [e var: 'self']
-				with: {[e symbol: '___cell_' , id asString , '___']}]].
+		^ e paren: [e classCell: id]].
 	"A local of the enclosing method (a temp of the helper)."
 	(self ___pythonLocalInEnclosingFunctions___: id) ifTrue: [
 		^ self ___emitLocalRead___: id asString
@@ -1230,15 +1248,16 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 				"In a method of the class, the cell its class statement stored
 				(#2388), read as a method-local class's ``__class__'' is."
 				aBuilder
-					send: #'___moduleDunderClassCell___:' to: aBuilder selfNode
-					with: { aBuilder obj: key }
+					send: #'___dunderClassCell___:of:' to: aBuilder selfNode
+					with: { aBuilder obj: key. aBuilder definingClassNode }
 					env: 1].
 		CallAst classCellRebindable ifTrue: [
 			classRead := aBuilder send: #'___grailClassCellValue___' to: classRead with: { } env: 1].
 		^ classRead].
 	kind == #dunderClassCell ifTrue: [
-		"``(self @env1:___dunderClassCell___: #'___cell_<Cls>___')'' --
-		printClassObjectOn:cellSelector:'s method-local branch.
+		"``(self @env1:___dunderClassCell___: #'___cell_<Cls>___' of: <the
+		defining class>)'' -- printClassObjectOn:cellSelector:'s method-local
+		branch.
 
 		addCapturedClassName: is what makes ClassDefAst emit the cell store, so
 		it fires here exactly as it does on the text branch; without it the
@@ -1274,8 +1293,10 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 				(CallAst class >> localClassCellKey)."
 				CallAst addCapturedClassName: CallAst classBeingCompiled.
 				aBuilder
-					send: #'___moduleDunderClassCell___:' to: aBuilder selfNode
-					with: { aBuilder obj: CallAst ___localDunderClassCellKey___ asSymbol }
+					send: #'___dunderClassCell___:of:' to: aBuilder selfNode
+					with: {
+						aBuilder obj: CallAst ___localDunderClassCellKey___ asSymbol.
+						aBuilder definingClassNode }
 					env: 1].
 		CallAst classCellRebindable ifTrue: [
 			classRead := aBuilder
@@ -1302,8 +1323,8 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		"A CLASS-METHOD CLOSURE CELL: a read of an enclosing function's local
 		from inside a class method's body.  The method has no home context, so
 		the enclosing temp is unreachable; the class emit stores each captured
-		name on the class at DEFINITION time and the read goes back through the
-		receiver's class chain -- ``(self @env1:___classCell___: #'___cell_x___')''.
+		name on the class at DEFINITION time and the read takes it from there
+		(PyMethodIRBuilder >> classCell:).
 
 		NO ``CallAst addCapturedClassName:'' here, deliberately, and the reason
 		is a sequencing one worth stating.  That registration is what makes the
@@ -1315,11 +1336,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		___irInstallDef: statement), and the text branch fires the registration
 		as it runs.  Same argument as #dunderClass above; if the twin ever stops
 		being generated, both break together."
-		^ aBuilder
-			send: #'___classCell___:'
-			to: aBuilder selfNode
-			with: { aBuilder obj: ('___cell_' , id asString , '___') asSymbol }
-			env: 1].
+		^ aBuilder classCell: id].
 	kind == #global ifTrue: [^ aBuilder globalNamed: id asSymbol].
 	Error signal: 'IR codegen: unhandled name load ' , id asString
 
@@ -2031,8 +2048,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 			(CallAst classBodyConditionalNames notNil
 				and: [CallAst classBodyConditionalNames includes: self ___mangledId___ asSymbol]) ifTrue: [
 				| alsoStatic |
-				alsoStatic := CallAst classAttrNames notNil
-					and: [CallAst classAttrNames includes: self ___mangledId___ asSymbol].
+				alsoStatic := self ___classBodyNameHasAccessor___.
 				aStream
 					nextPutAll: '((';
 					nextPutAll: CallAst ___classBeingCompiledVar___;
@@ -2168,8 +2184,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				and: [CallAst classBodyConditionalNames includes: self ___mangledId___ asSymbol]]])
 				ifTrue: [
 					| alsoStatic |
-					alsoStatic := CallAst classAttrNames notNil
-						and: [CallAst classAttrNames includes: self ___mangledId___ asSymbol].
+					alsoStatic := self ___classBodyNameHasAccessor___.
 					aStream
 						nextPutAll: '((';
 						nextPutAll: CallAst ___classBeingCompiledVar___;
@@ -2326,8 +2341,8 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 	unreachable (``class CustomInt(int)`` referencing its own name in
 	a method, test_functools' sibling fixtures).  The classdef
 	emission stores each captured VALUE on the class's per-class
-	dynamic attrs at DEFINITION time; read it back through the
-	receiver's class chain.  Attr-VALUE expressions
+	dynamic attrs at DEFINITION time; read it back from that class
+	(Object >> ___classCell___:of:).  Attr-VALUE expressions
 	(inClassBodyValueEmit), BASE expressions (inBasesEmit) and
 	DECORATOR expressions (inDecoratorEmit) all emit inline in the
 	enclosing method where the temps ARE reachable -- excluded.  A class
@@ -2337,10 +2352,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 	perfectly well."
 	self ___readsThroughClassCell___ ifTrue: [
 		CallAst addCapturedClassName: id.
-		aStream
-			nextPutAll: '(self @env1:___classCell___: #''___cell_';
-			nextPutAll: id;
-			nextPutAll: '___'')'.
+		aStream nextPutAll: (CallAst ___classCellReadOf___: id).
 		^self
 	].
 	"``ifNil:'' rather than a send of ___checkLocal:named:.  ifNil: is an
@@ -3063,7 +3075,7 @@ NameAst >> ___irNonLocalLoadKind___: localNames [
 				"A reserved-name load THAT READS THROUGH THE CLASS CELL is a
 				 captured enclosing-function local, not this method's receiver,
 				 and the cell read is correct whatever the name is spelled --
-				 ``(self ___classCell___: #'___cell_self___')'' is name-agnostic.
+				 ___classCell___:of: is name-agnostic.
 				 The text says so itself: ___readsThroughClassCell___'s comment
 				 records that its second caller is the reserved-name transport
 				 rename, which ``must stand down for exactly the same reads''.
@@ -3217,7 +3229,7 @@ NameAst >> ___irSuperLoadKind___ [
 		read spells it.  ``super'' is a Smalltalk reserved identifier, so it
 		would have taken ___irNonLocalLoadKind___:'s reserved-name branch --
 		which already answers #classCell for exactly this shape, and whose
-		comment records that ``(self ___classCell___: #'___cell_x___')'' is
+		comment records that the cell read is
 		NAME-AGNOSTIC -- except that the ``super'' test above it claims the
 		name first and refused outright.
 

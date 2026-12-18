@@ -229,6 +229,19 @@ grail >> _function_for_code: aCode [
 
 ]
 
+{ #category : 'Grail-Function Support' }
+grail >> _hide_frame: aCode [
+	"grail._hide_frame(code) -- leave the frames that run code out of
+	tracebacks and of the live frame chain, for the rest of this session
+	(BaseException class >> ___hideFrameCode___:).  For Grail's own Python
+	standing in for C, which has no frame in CPython: _typing's lazy
+	evaluation of a PEP 695 value (#2442).  Answers None."
+
+	(aCode @env0:isKindOf: PyCode) ifTrue: [BaseException @env0:___hideFrameCode___: aCode].
+	^ None
+
+]
+
 { #category : 'Grail-Import Support' }
 grail >> _methods_named_by_type: aClass [
 	"grail._methods_named_by_type(cls) -- cls stands in for one of CPython's

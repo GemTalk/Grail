@@ -7,8 +7,7 @@ class is built:
 * a patch of a method a class's own methods self-send (``Sub.label = ...``)
   keeps the original under a ``___grailOrig_`` shadow on the patched class --
   a SUBCLASS of the definer here -- and dispatches through it;
-* ``del D.m`` keeps the deleted method under the same kind of shadow, on the
-  SAME class, for a bound method captured before the delete -- and a capture
+* ``del D.m`` sets the deleted method aside, on the SAME class, for a bound method captured before the delete -- and a capture
   of a method nothing else defines still runs, even with ``None`` for self;
 * ``Home.f(3)``, a class-body def called on an int, runs the def with a
   special receiver, which needs the method compiled for ``int``'s class --

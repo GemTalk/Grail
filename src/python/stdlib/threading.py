@@ -19,6 +19,7 @@
 # Thread/RLock methods call those helpers instead of touching ``_thread``.
 
 from time import monotonic as _monotonic
+from _grail_session import SessionDict
 
 TIMEOUT_MAX = 600.0
 
@@ -37,6 +38,11 @@ def get_ident():
     """Identifier of the calling thread (the active GsProcess)."""
     import _thread
     return _thread.get_ident()
+
+
+def _get_main_thread_ident():
+    import _thread
+    return _thread._get_main_thread_ident()
 
 
 def allocate_lock():
@@ -301,7 +307,16 @@ class Event:
 class _MainThreadClass:
     name = "MainThread"
     daemon = False
-    ident = None
+
+    @property
+    def ident(self):
+        # Asked each time, where CPython keeps it from startup: the main
+        # thread is not one GsProcess for the life of a session, and a kept
+        # value was the identifier of whichever session ran this module's
+        # body -- for a deployed threading, the installer's, so no session's
+        # get_ident() matched it and signal.raise_signal refused to run a
+        # handler on "another thread".
+        return _get_main_thread_ident()
 
     def is_alive(self):
         return True
@@ -317,12 +332,19 @@ class _MainThreadClass:
 # pre-emptive.  Grail's are cooperative GsProcess green threads sharing one OS
 # thread, and neither a dict store nor a dict delete yields, so a lock here
 # would protect nothing -- the same reasoning ``local'' below is built on.
-_active = {}    # ident -> Thread, for threads that are running
-_limbo = {}     # Thread -> Thread, started but not yet running
+#
+# Each session has its own, as each CPython process does.  A deployed module's
+# dict is database state, so a plain dict here was one registry for every
+# session: a commit made while a thread ran stored that Thread in it, and every
+# later session then listed it as alive.
+#
+# The main thread is in neither: its identifier is not fixed (see
+# _MainThreadClass.ident), so it is not a key.  current_thread() falls back to
+# it, and active_count() and enumerate() add it.
+_active = SessionDict("threading._active")  # ident -> Thread, running
+_limbo = SessionDict("threading._limbo")    # Thread -> Thread, not yet running
 
 _MainThread = _MainThreadClass()
-_MainThread.ident = get_ident()
-_active[_MainThread.ident] = _MainThread
 
 
 # threading's own exit hooks, which CPython runs from _shutdown() BEFORE the
@@ -369,7 +391,7 @@ def active_count():
     Equal to the length of enumerate(), as CPython documents and as
     test.support.threading_helper.threading_setup() relies on."""
 
-    return len(_active) + len(_limbo)
+    return 1 + len(_active) + len(_limbo)
 
 
 def enumerate():
@@ -378,7 +400,7 @@ def enumerate():
     Shadows the builtin of the same name for the rest of this module, exactly
     as CPython's threading does; nothing below needs the builtin."""
 
-    return list(_active.values()) + list(_limbo.values())
+    return [_MainThread] + list(_active.values()) + list(_limbo.values())
 
 
 class local:

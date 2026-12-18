@@ -823,13 +823,14 @@ Behavior >> ___grailNearestDefSide___: aSym family: family [
 	That spares most ``obj.classmethod'' reads seven of the sixteen lookups.
 
 	A class with the name on both sides holds a def and the forwarder for it
-	(___grailInstallClassSideForwarders___), which is no def: the class side."
+	(___grailInstallClassSideForwarders___), which is no def: the class side.
+	Nor is a dispatcher over an inherited method (___grailOwnerOf___:in:)."
 
 	| meta inst cls |
 	1 @env0:to: 8 do: [:i | | sel owner |
 		sel := i == 8 ifTrue: [aSym] ifFalse: [family @env0:at: i].
 		sel == nil ifFalse: [
-			owner := self @env0:whichClassIncludesSelector: sel environmentId: 1.
+			owner := self ___grailOwnerOf___: sel in: self.
 			(owner ~~ nil
 				and: [(inst == nil or: [owner @env0:inheritsFrom: inst])
 				and: [self ___grailIsDefCategory___:
@@ -839,7 +840,7 @@ Behavior >> ___grailNearestDefSide___: aSym family: family [
 	1 @env0:to: 8 do: [:i | | sel owner |
 		sel := i == 8 ifTrue: [aSym] ifFalse: [family @env0:at: i].
 		sel == nil ifFalse: [
-			owner := meta @env0:whichClassIncludesSelector: sel environmentId: 1.
+			owner := self ___grailOwnerOf___: sel in: meta.
 			(owner ~~ nil
 				and: [owner @env0:isMeta
 				and: [(cls == nil or: [owner @env0:thisClass @env0:inheritsFrom: cls])
@@ -868,6 +869,36 @@ Behavior >> ___grailNeedsCallByRead___ [
 			(md @env0:includesKey: sel)
 				and: [(meta @env0:categoryOfSelector: sel environmentId: 1)
 					@env0:= #'Grail-Class Methods']]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Behavior >> ___grailOwnerOf___: aSelector in: aClass [
+	"The class that defines what aClass answers aSelector with; nil when nothing
+	does.
+
+	whichClassIncludesSelector: says it, but for a self-send DISPATCHER.  A store
+	of the name on a class or an object puts one on that class, over the method
+	it inherits (Object class >>
+	___grailInstallOneDispatcher___:definedIn:name:on:), and the method is
+	still the base's.  Taken for the class's own it was nearer than whatever came
+	between: with A's ``def m'', ``m = f'' in B(A) and an empty C(B), ``o.m = g''
+	on one C made every other C run A's m.
+
+	A dispatcher over the class's own def has the def's category, one over an
+	inherited method none, and its original is beside it."
+
+	| owner |
+	owner := aClass @env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	[owner ~~ nil
+		and: [(owner @env0:categoryOfSelector: aSelector environmentId: 1) == nil
+		and: [(owner @env0:superclass) ~~ nil
+		and: [owner @env0:includesSelector:
+			('___grailOrig_' @env0:, aSelector @env0:asString) @env0:asSymbol
+			environmentId: 1]]]] whileTrue: [
+				owner := owner @env0:superclass
+					@env0:whichClassIncludesSelector: aSelector environmentId: 1].
+	^ owner
 
 ]
 
@@ -1086,7 +1117,14 @@ Behavior >> ___grailRememberCompileScope___: aScope [
 Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 	"The symbol list a method compiled at RUNTIME -- a class-body def, a
 	session method, a re-bound UnboundMethod -- resolves names against: a copy
-	of the user profile's, with aScopeOrNil (a doit's names) first.
+	of the user profile's, with aScopeOrNil (a doit's names, or a SymbolList
+	of several scopes) first.
+
+	The receiver is one of the names: ``___grailDefiningClass___'' is the class
+	a method is written in, whose closure cells and defaults it reads
+	(PyMethodIRBuilder class >> definingClassName).  A copy compiled for
+	another class brings the original's in its scope, ahead of this one
+	(importlib ___copyScopeFor___:in:).
 
 	Plus the SESSION-LOCAL module classes (``__main__'', issue #851), ahead
 	of the profile's entries.  importlib files a script's backing class there
@@ -1097,7 +1135,7 @@ Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 	not through importlib: Class.gs files in before importlib exists.  Only when
 	present -- composing a list must not create it."
 
-	| dicts temps ns stack |
+	| dicts temps ns stack own |
 	dicts := System @env0:myUserProfile @env0:symbolList @env0:copy.
 	"An app's module classes (docs/App_Namespaces_Design.md §3.3), for the
 	same reason: the profile list holds PythonModules, not an app's
@@ -1114,7 +1152,15 @@ Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 				@env0:ifNotNil: [:d | dicts @env0:insertObject: d at: 1]]].
 	(temps @env0:at: #'GrailSessionModuleClasses' otherwise: nil)
 		@env0:ifNotNil: [:d | dicts @env0:insertObject: d at: 1].
-	aScopeOrNil @env0:ifNotNil: [:sc | dicts @env0:insertObject: sc at: 1].
+	own := SymbolDictionary @env0:new.
+	own @env0:at: #'___grailDefiningClass___'
+		put: (self @env0:isMeta ifTrue: [self @env0:thisClass] ifFalse: [self]).
+	dicts @env0:insertObject: own at: 1.
+	aScopeOrNil == nil ifTrue: [^ dicts].
+	(aScopeOrNil @env0:isKindOf: SymbolList) ifFalse: [
+		dicts @env0:insertObject: aScopeOrNil at: 1.
+		^ dicts].
+	aScopeOrNil @env0:reverseDo: [:scope | dicts @env0:insertObject: scope at: 1].
 	^ dicts
 
 ]
@@ -1130,17 +1176,11 @@ Behavior >> ___grailSpellingCategory___: aSelector in: aClass [
 	___grailInstallOneDispatcher___:definedIn:name:on:).  The dispatcher has no
 	category.  It stands for the def, so it answers the def's."
 
-	| owner category |
-	owner := aClass @env0:whichClassIncludesSelector: aSelector environmentId: 1.
-	owner == nil ifTrue: [^ nil].
-	category := owner @env0:categoryOfSelector: aSelector environmentId: 1.
-	(category == nil
-		and: [(owner @env0:superclass) ~~ nil
-		and: [owner @env0:includesSelector:
-			('___grailOrig_' @env0:, aSelector @env0:asString) @env0:asSymbol
-			environmentId: 1]])
-				ifTrue: [^ self ___grailSpellingCategory___: aSelector in: owner @env0:superclass].
-	^ category
+	| owner |
+	owner := self ___grailOwnerOf___: aSelector in: aClass.
+	^ owner == nil
+		ifTrue: [nil]
+		ifFalse: [owner @env0:categoryOfSelector: aSelector environmentId: 1]
 
 ]
 

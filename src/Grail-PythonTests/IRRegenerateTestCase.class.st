@@ -234,8 +234,8 @@ IRRegenerateTestCase >> testAMissRebuildsTheMethodTheBuildMade [
 		rebuilt := importlib ___irRebuildBuilderFor___: m.
 		self assert: rebuilt notNil description: m inClass name , '>>' , m selector , ' could not be rebuilt'.
 		self
-			assert: (self ___signatureOf___: (rebuilt ___irGenerateFor___: m inClass) depth: 0)
-			equals: (self ___signatureOf___: (cached ___irGenerateFor___: m inClass) depth: 0)]
+			assert: (self ___signatureOf___: (rebuilt ___irGenerateFor___: m inClass definer: nil) depth: 0)
+			equals: (self ___signatureOf___: (cached ___irGenerateFor___: m inClass definer: nil) depth: 0)]
 
 ]
 

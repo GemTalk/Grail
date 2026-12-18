@@ -69,6 +69,26 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 ]
 
 { #category : 'Grail-Dynamic Rebinding' }
+BoundMethod class >> ___grailOriginalAt___: aShadowSelector in: aClass before: aGeneration [
+	"The selector of the method that a handle stamped aGeneration, which predates
+	the pin on aClass, was taken from.
+
+	The shadow a self-send dispatcher falls through to -- unless the class has
+	lost a method of the name since the handle was taken, by ``del'' or with the
+	base it came from.  That one was set aside (importlib ___setAside___:of:)
+	and the shadow, if there is one, is a later method's."
+
+	| pinnedAt |
+	pinnedAt := self ___grailPinnedAt___: aShadowSelector in: aClass.
+	pinnedAt == nil ifTrue: [^ aShadowSelector].
+	(aGeneration ~~ nil and: [aGeneration @env0:>= pinnedAt
+		and: [aGeneration @env0:<= self ___grailPinGeneration___]])
+			ifTrue: [^ aShadowSelector].
+	^ ('___grailOrig_' @env0:, aShadowSelector @env0:asString) @env0:asSymbol
+
+]
+
+{ #category : 'Grail-Dynamic Rebinding' }
 BoundMethod class >> ___grailPinGeneration___ [
 	"The current pin generation, for stamping a handle at construction.  nil
 	until something is pinned, which reads as ``older than every pin''."
@@ -213,7 +233,8 @@ BoundMethod class >> ___grailSessionPinHolder___ [
 { #category : 'Grail-Dynamic Rebinding' }
 BoundMethod class >> ___grailShadowHolder___: aShadowSelector from: aClass [
 	"The first class from aClass up whose OWN env-1 dictionary holds
-	aShadowSelector -- a ``___grailOrig_'' shadow -- or nil.
+	aShadowSelector -- a ``___grailOrig_'' shadow -- or the shadow's own shadow, a
+	method set aside (importlib ___setAside___:of:); or nil.
 
 	The pins and the dispatcher are recorded against that class.
 	whichClassIncludesSelector: answered it while every shadow was compiled
@@ -231,6 +252,10 @@ BoundMethod class >> ___grailShadowHolder___: aShadowSelector from: aClass [
 	c := aClass.
 	[c ~~ nil] whileTrue: [
 		(c @env0:includesSelector: aShadowSelector environmentId: 1) ifTrue: [^ c].
+		((self ___grailPinnedAt___: aShadowSelector in: c) ~~ nil
+			and: [c @env0:includesSelector:
+				('___grailOrig_' @env0:, aShadowSelector @env0:asString) @env0:asSymbol
+				environmentId: 1]) ifTrue: [^ c].
 		(c @env0:includesSelector: original environmentId: 1) ifTrue: [^ nil].
 		c := c @env0:superclass].
 	^ nil
@@ -949,11 +974,11 @@ BoundMethod >> ___pinnedSelectorFor___: aSelector receiver: actualReceiver [
 	"A CAPTURE OLDER THAN THE PIN REDIRECTS, whatever the change was."
 	(pinGeneration ~~ nil and: [pinGeneration @env0:>= pinnedAt
 		and: [pinGeneration @env0:<= GrailPinGeneration]])
-			ifFalse: [^ shadow].
+			ifFalse: [^ BoundMethod ___grailOriginalAt___: shadow in: owner before: pinGeneration].
 	"A LATER LOOKUP SEES A CHANGE TO THE CLASS, but not a store on an instance
 	(#1226).  The two leave different marks.  ``del D.m'' removes D's method and
-	keeps the shadow, so the selector now resolves ABOVE the shadow's owner, and
-	a fresh ``d.m'' must find that inherited method.  A self-send dispatcher
+	sets it aside (importlib ___setAside___:of:), so the selector now resolves
+	ABOVE that class, and a fresh ``d.m'' must find that inherited method.  A self-send dispatcher
 	(object class >> ___grailInstallOneDispatcher___:definedIn:name:) sits on
 	the SAME class as its shadow -- and no lookup answers a handle on it when an
 	override exists, because a lookup that finds an instance or class override
@@ -961,9 +986,14 @@ BoundMethod >> ___pinnedSelectorFor___: aSelector receiver: actualReceiver [
 	looked up when nothing overrode the name, and is the class's function: it
 	runs the original, like CPython's bound method holding its function.  Sent
 	to the dispatcher instead it ran whatever the instance stored LATER, so a
-	wrapper calling its saved ``obj.m'' called itself."
-	(cls @env0:whichClassIncludesSelector: aSelector environmentId: 1) == owner
-		ifTrue: [^ shadow].
+	wrapper calling its saved ``obj.m'' called itself.
+
+	No shadow beside it, and the method is no dispatcher: the owner's own was
+	deleted and a second base's has taken its place (importlib
+	___remergeName___:into:without:)."
+	((cls @env0:whichClassIncludesSelector: aSelector environmentId: 1) == owner
+		and: [owner @env0:includesSelector: shadow environmentId: 1])
+			ifTrue: [^ shadow].
 	^ aSelector
 
 ]

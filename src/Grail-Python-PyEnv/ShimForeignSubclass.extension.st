@@ -24,8 +24,11 @@ ShimForeignSubclass class >> ___grailMetaclassCall___: positional kw: kwargs [
 	"``cls(...)'' -- type_call for a class whose base is a C type: its __new__
 	(a Python one, or the base's tp_new through ``base.__new__'', which
 	allocates through the class's subtype mirror: CPythonShim>>
-	PyType_AllocForeignSubclass:type:basicSize:), then a Python __init__ when
-	a class below the base defines one and the result is an instance."
+	PyType_AllocForeignSubclass:type:basicSize:), then __init__ when the
+	result is an instance: a Python one when a class below the base defines
+	one, else the base's, its tp_init, as a CPython subtype inherits it
+	(ShimForeignSubclass>>___grailForeignInit___:kw:).  Skipping the base's
+	left ``class P(PCG64): pass'' unseeded and with no lock."
 
 	| newFn obj base |
 	"A C base with no tp_new cannot make instances, and no subtype of it can
@@ -38,9 +41,11 @@ ShimForeignSubclass class >> ___grailMetaclassCall___: positional kw: kwargs [
 				('cannot create ''' @env0:, (self ___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''' instances')]].
 	newFn := self ___pyAttrLoad___: #'__new__'.
 	obj := newFn value: ((Array @env0:with: self) @env0:, positional) value: kwargs.
-	((obj @env0:isKindOf: self) and: [self ___grailDefinesBelowForeignBase___: '__init__'])
-		ifTrue: [((obj ___pyAttrLoad___: #'__init__') value: positional value: kwargs)
-			@env0:___checkInitResult___].
+	(obj @env0:isKindOf: self) ifTrue: [
+		(self ___grailDefinesBelowForeignBase___: '__init__')
+			ifTrue: [((obj ___pyAttrLoad___: #'__init__') value: positional value: kwargs)
+				@env0:___checkInitResult___]
+			ifFalse: [obj @env0:___grailForeignInit___: positional kw: kwargs]].
 	^ obj
 
 ]
@@ -50,12 +55,14 @@ ShimForeignSubclass class >> ___pyAttrLoad___: aSym [
 	"A class attribute the Python classes do not define is the foreign base's:
 	``memmap.sum'', and the ``__array_finalize__'' numpy reads off the TYPE and
 	compares with ndarray's own.  ``__new__'' too, unless a Python class below
-	the base defines it: object's would make an instance with no body."
+	the base defines it: object's would make an instance with no body.  And
+	``__init__'', which object defines as well: ``Sub.__init__(self, seed)''
+	ran object's, a no-op, where CPython runs the base's tp_init."
 
 	| found v noFallback |
 	noFallback := ShimForeignSubclass @env0:___grailNoFallbackFor: self name: aSym.
-	(aSym == #'__new__' and: [noFallback not]) ifTrue: [
-		(self ___grailDefinesBelowForeignBase___: '__new__') ifFalse: [
+	((aSym == #'__new__' or: [aSym == #'__init__']) and: [noFallback not]) ifTrue: [
+		(self ___grailDefinesBelowForeignBase___: aSym @env0:asString) ifFalse: [
 			^ self @env0:___grailForeignBaseProxy___ ___pyAttrLoad___: aSym]].
 	found := true.
 	v := [super ___pyAttrLoad___: aSym]
@@ -96,6 +103,28 @@ ShimForeignSubclass class >> __mro__ [
 	because an installed Grail cannot drop an env-1 method."
 
 	^ super __mro__
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> ___init__: positional kw: kwargs [
+	<grailNotAnAttribute>
+	"The C base's __init__, its tp_init, which a CPython subtype inherits
+	(ShimForeignSubclass>>___grailForeignInit___:kw:): what ``self.__init__(
+	seed)'' and ``super().__init__(seed)'' reach when no Python class between
+	defines one.  object's answered both, a no-op, ahead of the base, so
+	``super().__init__(seed)'' in a subclass of numpy.random.PCG64 left it
+	unseeded and with no lock, and its first use failed with AttributeError
+	__exit__.  A C type with no tp_init of its own (ndarray) has object's, as
+	in CPython.
+
+	The pragma keeps it out of a subclass's __dict__, where it would read as
+	the subclass's own __init__, and ``Sub.__init__'' would answer it rather
+	than the base's slot wrapper (ShimForeignSubclass class>>
+	___pyAttrLoad___:)."
+
+	^ (self @env0:___grailForeignInit___: positional kw: kwargs)
+		@env0:ifNil: [super ___init__: positional kw: kwargs]
 
 ]
 
@@ -269,6 +298,15 @@ ShimForeignSubclass >> __imul__: other [
 { #category : 'Grail-Foreign Subclassing' }
 ShimForeignSubclass >> __index__ [
 	^ self @env0:___grailBodyProxy___ __index__
+
+]
+
+{ #category : 'Grail-Foreign Subclassing' }
+ShimForeignSubclass >> __init__ [
+	<grailNotAnAttribute>
+	"See ___init__:kw:."
+
+	^ (self @env0:___grailForeignInit___: #() kw: nil) @env0:ifNil: [super __init__]
 
 ]
 
