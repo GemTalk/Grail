@@ -6428,6 +6428,7 @@ importlib class >> ___irBuilderCacheReset___ [
 	SessionTemps current removeKey: #'___grailIRIdCache___' ifAbsent: [].
 	SessionTemps current removeKey: #'___grailIRRebuildByIdRefusals___' ifAbsent: [].
 	SessionTemps current removeKey: #'___grailIRRebuildRanges___' ifAbsent: [].
+	SessionTemps current removeKey: #'___grailIRRebuildAst___' ifAbsent: [].
 	^ self
 
 ]
@@ -8416,6 +8417,49 @@ importlib class >> ___irRangeKindOf___: anOffset in: ranges [
 ]
 
 { #category : 'Grail-IR Regeneration' }
+importlib class >> ___irRebuildAstOf___: path name: modName at: anOffset [
+	"The parsed module at path, prepared as ___irRebuildMemoIdsFor___:parts:
+	module:path:moduleClass: builds from it, and its top-level statement
+	spanning anOffset: { ast. statement }, or nil when no statement spans it.
+
+	PARSED ONCE for consecutive rebuilds from one file (P4.6c).  Each memo id
+	misses until its ENCLOSING statement is rebuilt, and a module with several
+	such statements had its whole source parsed again for each.  The last
+	file's AST is kept for the session, one entry only, so what is held is
+	bounded by the largest module; it is reused while the file reads the same
+	and the module name is the same, and never for a statement already built
+	from it -- a second build of one statement (a forgotten memo) gets a fresh
+	parse, as the load's emit is never run twice over one tree."
+
+	| src temps cached ast stmt |
+	src := self ___sourceStringForPath___: path.
+	temps := SessionTemps current.
+	cached := temps at: #'___grailIRRebuildAst___' otherwise: nil.
+	(cached notNil
+		and: [(cached at: 1) = path
+		and: [(cached at: 2) = modName
+		and: [(cached at: 3) = src]]]) ifTrue: [
+			ast := cached at: 4.
+			stmt := self ___irStatementOf___: ast at: anOffset.
+			(stmt notNil and: [((cached at: 5) includes: stmt) not]) ifTrue: [
+				(cached at: 5) add: stmt.
+				^ { ast. stmt }]].
+	ast := (self ___compilingFile___: path do: [ModuleAst parseSource: src])
+		path: path;
+		yourself.
+	ast name: modName.
+	ast useTempsForBlock: false.
+	ast setParent: nil.
+	self expandStarImports: ast.
+	stmt := self ___irStatementOf___: ast at: anOffset.
+	stmt isNil ifTrue: [^ nil].
+	temps at: #'___grailIRRebuildAst___' put: { path. modName. src. ast.
+		IdentitySet new add: stmt; yourself }.
+	^ { ast. stmt }
+
+]
+
+{ #category : 'Grail-IR Regeneration' }
 importlib class >> ___irRebuildBuilderFor___: aMethod [
 	"A builder for aMethod made afresh from its def's Python source, or nil.
 	The cache-miss half of ___irBuilderForMethod___: -- a builder evicted, or
@@ -8616,25 +8660,16 @@ importlib class >> ___irRebuildMemoIdsFor___: anId parts: parts module: modName 
 	context (___irWithRebuildContextFor___:name:moduleClass:do:), which writes
 	nothing persistent and counts nothing.  The module's hash and the def's
 	check were judged by the caller (___irBuilderForId___:check:ifRefused:).
-	One parse and one statement build per statement and session: after it the
-	memo answers."
+	One statement build per statement and session: after it the memo answers.
+	Consecutive rebuilds from one file share its parse
+	(___irRebuildAstOf___:name:at:)."
 
-	| classOff ast stmt table standIn |
+	| classOff found ast stmt table standIn |
 	classOff := Integer fromString: (parts at: 2).
-	ast := (self ___compilingFile___: path do: [
-			ModuleAst parseSource: (self ___sourceStringForPath___: path)])
-		path: path;
-		yourself.
-	ast name: modName.
-	ast useTempsForBlock: false.
-	ast setParent: nil.
-	self expandStarImports: ast.
-	stmt := ast body body
-		detect: [:s |
-			(s beginPosition ifNil: [0]) <= classOff
-				and: [classOff <= (s endPosition ifNil: [0])]]
-		ifNone: [nil].
-	stmt isNil ifTrue: [^ false].
+	found := self ___irRebuildAstOf___: path name: modName at: classOff.
+	found isNil ifTrue: [^ false].
+	ast := found at: 1.
+	stmt := found at: 2.
 	table := self ___irDefTable___.
 	standIn := self ___irShareStandInClass___.
 	^ self ___irWithRebuildContextFor___: ast name: modName moduleClass: modClass do: [:before |
@@ -9163,6 +9198,18 @@ importlib class >> ___irShareStandInClass___ [
 	compiled in env 0."
 
 	^ System myUserProfile symbolList objectNamed: #'PythonInstance'
+
+]
+
+{ #category : 'Grail-IR Regeneration' }
+importlib class >> ___irStatementOf___: aModuleAst at: anOffset [
+	"The top-level statement of aModuleAst whose span holds anOffset, or nil."
+
+	^ aModuleAst body body
+		detect: [:s |
+			(s beginPosition ifNil: [0]) <= anOffset
+				and: [anOffset <= (s endPosition ifNil: [0])]]
+		ifNone: [nil]
 
 ]
 

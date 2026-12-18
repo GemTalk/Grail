@@ -288,7 +288,7 @@ MethodLocalClassRebuildTestCase >> testAForgottenMemoIsRebuiltFromTheEnclosingDe
 	other install finds the memo that rebuild made.  Nothing is counted as
 	compiled, every method carries its def id, and the values are CPython's."
 
-	| mod compiled installs classes |
+	| mod compiled installs classes cached |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
 	mod := self ___load___: true.
 	self ___forgetMemo___.
@@ -301,6 +301,11 @@ MethodLocalClassRebuildTestCase >> testAForgottenMemoIsRebuiltFromTheEnclosingDe
 	self assert: (importlib ___irStats___ at: #compiled) equals: compiled.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
+	"The six statements were rebuilt from ONE parse of the file
+	(importlib ___irRebuildAstOf___:name:at:)."
+	cached := SessionTemps current at: #'___grailIRRebuildAst___' otherwise: nil.
+	self assert: cached notNil.
+	self assert: (cached at: 5) size equals: 6.
 	importlib ___irStatsReset___.
 	classes := self ___shapeClassesOf___: mod.
 	installs := importlib ___irStats___ at: #installs.
@@ -309,6 +314,33 @@ MethodLocalClassRebuildTestCase >> testAForgottenMemoIsRebuiltFromTheEnclosingDe
 		self assert: (self ___idsOf___: cls) notEmpty description: n].
 	self assert: (((self ___idsOf___: (classes at: 'InDef')) keys) asSortedCollection asArray)
 		equals: #('class>>add:_:' 'get' 'twice')
+
+]
+
+{ #category : 'Grail-Tests' }
+MethodLocalClassRebuildTestCase >> testConsecutiveRebuildsShareOneParse [
+	"A rebuild reuses the last file's parse for another of its statements, and
+	parses again for a statement already built from it, or once the file
+	reads differently."
+
+	| name ids offsets first second again |
+	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
+	self ___load___: true.
+	ids := self ___memoIds___ asArray.
+	self ___forgetMemo___.
+	name := self ___moduleName___.
+	offsets := (ids collect: [:id | Integer fromString: ((id asString subStrings: '|') at: 2)]) asSet asSortedCollection asArray.
+	first := importlib ___irRebuildAstOf___: path name: name at: offsets first.
+	second := importlib ___irRebuildAstOf___: path name: name at: offsets last.
+	self assert: first notNil.
+	self assert: second notNil.
+	self deny: (first at: 2) == (second at: 2).
+	self assert: (first at: 1) == (second at: 1) description: 'two statements, two parses'.
+	again := importlib ___irRebuildAstOf___: path name: name at: offsets first.
+	self deny: (again at: 1) == (first at: 1) description: 'one statement built twice from one parse'.
+	(GsFile openAppendOnServer: path) nextPutAll: (String with: Character lf); close.
+	second := importlib ___irRebuildAstOf___: path name: name at: offsets last.
+	self deny: (second at: 1) == (again at: 1) description: 'a changed file kept its old parse'
 
 ]
 
