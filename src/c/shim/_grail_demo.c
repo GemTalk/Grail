@@ -2390,6 +2390,36 @@ static PyObject *grail_append_to(PyObject *self, PyObject *const *args, Py_ssize
     if (PyList_Append(args[0], args[1]) < 0) return NULL;
     Py_RETURN_NONE;
 }
+
+/* PyArg_ParseTupleAndKeywords, as a wheel calls it; each answers what it
+   parsed, None for an argument not given.
+     kw_mixed(a, /, b, c=None, *, d=None)   a positional-only, d keyword-only
+     kw_plain(x=None)                         no name in the format
+     kw_conv(n, s='-', f=0.0)                 converted to C values */
+static PyObject *grail_kw_mixed(PyObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"", "b", "c", "d", NULL};
+    PyObject *a, *b, *c = NULL, *d = NULL;
+    (void)self;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|O$O:kw_mixed", kwlist, &a, &b, &c, &d))
+        return NULL;
+    return Py_BuildValue("(OOOO)", a, b, c ? c : Py_None, d ? d : Py_None);
+}
+static PyObject *grail_kw_plain(PyObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"x", NULL};
+    PyObject *x = NULL;
+    (void)self;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kwlist, &x)) return NULL;
+    return Py_NewRef(x ? x : Py_None);
+}
+static PyObject *grail_kw_conv(PyObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"n", "s", "f", NULL};
+    int n;
+    const char *s = "-";
+    double f = 0.0;
+    (void)self;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "i|sd:kw_conv", kwlist, &n, &s, &f)) return NULL;
+    return Py_BuildValue("(isd)", n, s, f);
+}
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -2436,6 +2466,9 @@ static PyMethodDef grail_demo_methods[] = {
     {"kept", (PyCFunction)(void *)grail_kept, METH_FASTCALL, NULL},
     {"append_to_kept", (PyCFunction)(void *)grail_append_to_kept, METH_FASTCALL, NULL},
     {"append_to", (PyCFunction)(void *)grail_append_to, METH_FASTCALL, NULL},
+    {"kw_mixed", (PyCFunction)(void *)grail_kw_mixed, METH_VARARGS | METH_KEYWORDS, NULL},
+    {"kw_plain", (PyCFunction)(void *)grail_kw_plain, METH_VARARGS | METH_KEYWORDS, NULL},
+    {"kw_conv", (PyCFunction)(void *)grail_kw_conv, METH_VARARGS | METH_KEYWORDS, NULL},
 #endif
     {NULL, NULL, 0, NULL}
 };

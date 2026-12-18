@@ -7235,40 +7235,196 @@ static void skip_one_unit(const char **pf, va_list *va) {
     *pf = f;
 }
 
-/* Shared positional+keyword argument parser (CPython's vgetargskeywords).
-   kwlist/kwds may be NULL for positional-only parsing (PyArg_ParseTuple). */
+/* The keyword closest to `key' among kwlist[pos..len), as a TypeError's "Did
+   you mean" names it, or NULL: CPython's _Py_CalculateSuggestions (Python/
+   suggestions.c), over C strings. */
+static size_t kw_edit_cost(char a, char b) {
+    if ((a & 31) != (b & 31)) return 2;     /* not the same, not a case flip */
+    if (a == b) return 0;
+    if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+    if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+    return a == b ? 1 : 2;
+}
+static size_t kw_distance(const char *a, size_t na, const char *b, size_t nb, size_t max) {
+    size_t row[40];
+    while (na && nb && a[0] == b[0]) { a++; na--; b++; nb--; }
+    while (na && nb && a[na - 1] == b[nb - 1]) { na--; nb--; }
+    if (na == 0 || nb == 0) return (na + nb) * 2;
+    if (na > 40 || nb > 40) return max + 1;
+    if (nb < na) { const char *t = a; a = b; b = t; size_t n = na; na = nb; nb = n; }
+    if ((nb - na) * 2 > max) return max + 1;
+    for (size_t i = 0; i < na; i++) row[i] = (i + 1) * 2;
+    size_t result = 0;
+    for (size_t j = 0; j < nb; j++) {
+        size_t distance = result = j * 2, minimum = (size_t)-1;
+        for (size_t i = 0; i < na; i++) {
+            size_t substitute = distance + kw_edit_cost(b[j], a[i]);
+            distance = row[i];
+            size_t insert_delete = (result < distance ? result : distance) + 2;
+            result = insert_delete < substitute ? insert_delete : substitute;
+            row[i] = result;
+            if (result < minimum) minimum = result;
+        }
+        if (minimum > max) return max + 1;
+    }
+    return result;
+}
+static const char *kw_suggestion(const char *key, char **kwlist, int pos, int len) {
+    const char *best = NULL;
+    size_t best_distance = (size_t)-1, nkey = strlen(key);
+    for (int i = pos; i < len; i++) {
+        size_t n = strlen(kwlist[i]);
+        size_t max = (nkey + n + 3) * 2 / 6;
+        if (best_distance - 1 < max) max = best_distance - 1;
+        size_t d = kw_distance(key, nkey, kwlist[i], n, max);
+        if (d <= max && (best == NULL || d < best_distance)) { best = kwlist[i]; best_distance = d; }
+    }
+    return best;
+}
+
+/* PyArg_ParseTupleAndKeywords: CPython's vgetargskeywords (Python/getargs.c),
+   its checks and its messages.  It accepted whatever it was given: an unknown
+   keyword, an argument given both by position and by name, and positional
+   arguments past the last one were all ignored, so
+   np.frombuffer(b'abcd', dtype='u1', nope=1) answered an array.  Leading ""
+   names in kwlist are positional-only, and '$' starts the keyword-only ones. */
 static int vparse_kw(PyObject *args, PyObject *kwds, const char *format,
                      char **kwlist, va_list *va) {
-    Py_ssize_t nargs = args ? PyTuple_Size(args) : 0;
-    const char *f = format;
-    const char *fname = strchr(format, ':');
-    if (!fname) fname = strchr(format, ';');
-    fname = fname ? fname + 1 : "function";
+    if (format == NULL || kwlist == NULL) {
+        PyErr_SetString(PyExc_SystemError, "bad argument to internal function");
+        return 0;
+    }
+    const char *named = strchr(format, ':');
+    named = named ? named + 1 : NULL;
+    /* The name this parser has always put in a conversion error's text. */
+    const char *semi = strchr(format, ';');
+    const char *uname = named ? named : semi ? semi + 1 : "function";
+    /* Messages of its own, as CPython words them: "f()", else "function". */
+    const char *fn = named ? named : "function", *fp = named ? "()" : "";
+    const char *tfn = named ? named : "this function";
 
-    Py_ssize_t i = 0;          /* argument-unit index (also kwlist index) */
-    int required = 1;
-    while (*f) {
-        if (*f == '|' || *f == '$') { required = 0; f++; continue; }
-        if (*f == ':' || *f == ';') break;
-        if (*f == ' ') { f++; continue; }
-
-        const char *kwname = kwlist ? kwlist[i] : NULL;
-        PyObject *item = NULL;
-        if (i < nargs) item = PyTuple_GetItem(args, i);
-        else if (kwds && kwname) item = PyDict_GetItemString(kwds, kwname);
-
-        if (item != NULL) {
-            if (!parse_one_unit(item, &f, va, fname, i + 1)) return 0;
-        } else if (required) {
-            PyErr_Format(PyExc_TypeError,
-                "%s missing required argument '%s' (pos %zd)",
-                fname, kwname ? kwname : "?", i + 1);
+    int pos, len, i;
+    for (pos = 0; kwlist[pos] && !*kwlist[pos]; pos++) {}
+    for (len = pos; kwlist[len]; len++)
+        if (!*kwlist[len]) {
+            PyErr_SetString(PyExc_SystemError, "Empty keyword parameter name");
             return 0;
-        } else {
-            skip_one_unit(&f, va);
         }
+    Py_ssize_t nargs = args ? PyTuple_Size(args) : 0;
+    Py_ssize_t nkwargs = kwds ? PyDict_Size(kwds) : 0;
+    if (nkwargs < 0) return 0;
+    if (nargs + nkwargs > len) {
+        PyErr_Format(PyExc_TypeError, "%.200s%s takes at most %d %sargument%s (%zd given)",
+                     fn, fp, len, nargs == 0 ? "keyword " : "", len == 1 ? "" : "s",
+                     nargs + nkwargs);
+        return 0;
+    }
+    const char *f = format;
+    int min = INT32_MAX, max = INT32_MAX, skip = 0;
+    for (i = 0; i < len; i++) {
+        while (*f == ' ') f++;
+        if (*f == '|') { min = i; f++; }
+        if (*f == '$') {
+            max = i;
+            f++;
+            if (skip) break;    /* the message below knows the bounds now */
+            if (max < nargs) {
+                if (max == 0)
+                    PyErr_Format(PyExc_TypeError, "%.200s%s takes no positional arguments", fn, fp);
+                else
+                    PyErr_Format(PyExc_TypeError,
+                                 "%.200s%s takes %s %d positional argument%s (%zd given)",
+                                 fn, fp, min != INT32_MAX ? "at most" : "exactly", max,
+                                 max == 1 ? "" : "s", nargs);
+                return 0;
+            }
+        }
+        if (*f == '\0' || *f == ':' || *f == ';') {
+            PyErr_Format(PyExc_SystemError,
+                         "More keyword list entries (%d) than format specifiers (%d)", len, i);
+            return 0;
+        }
+        if (!skip) {
+            PyObject *item = NULL;
+            if (i < nargs) {
+                item = PyTuple_GetItem(args, i);
+                Py_XINCREF(item);
+            } else if (nkwargs && i >= pos) {
+                if (PyDict_GetItemStringRef(kwds, kwlist[i], &item) < 0) return 0;
+                if (item != NULL) nkwargs--;
+            }
+            if (item != NULL) {
+                int ok = parse_one_unit(item, &f, va, uname, i + 1);
+                Py_DECREF(item);
+                if (!ok) return 0;
+                f++;
+                continue;
+            }
+            if (i < min) {
+                if (i < pos) {
+                    skip = 1;   /* a positional-only one is missing: say how many */
+                } else {
+                    PyErr_Format(PyExc_TypeError, "%.200s%s missing required argument '%s' (pos %d)",
+                                 fn, fp, kwlist[i], i + 1);
+                    return 0;
+                }
+            }
+            if (!nkwargs && !skip) return 1;
+        }
+        skip_one_unit(&f, va);
         f++;
-        i++;
+    }
+    if (skip) {
+        int least = pos < min ? pos : min;
+        PyErr_Format(PyExc_TypeError, "%.200s%s takes %s %d positional argument%s (%zd given)",
+                     fn, fp, least < i ? "at least" : "exactly", least, least == 1 ? "" : "s",
+                     nargs);
+        return 0;
+    }
+    while (*f == ' ') f++;
+    if (*f != '\0' && *f != ':' && *f != ';' && *f != '|' && *f != '$') {
+        PyErr_Format(PyExc_SystemError,
+                     "more argument specifiers than keyword list entries (remaining format:'%s')", f);
+        return 0;
+    }
+    if (nkwargs > 0) {
+        /* Given by name and by position. */
+        for (i = pos; i < nargs; i++) {
+            PyObject *both = NULL;
+            if (PyDict_GetItemStringRef(kwds, kwlist[i], &both) < 0) return 0;
+            if (both != NULL) {
+                Py_DECREF(both);
+                PyErr_Format(PyExc_TypeError,
+                             "argument for %.200s%s given by name ('%s') and position (%d)",
+                             fn, fp, kwlist[i], i + 1);
+                return 0;
+            }
+        }
+        /* A name it does not take. */
+        Py_ssize_t j = 0;
+        PyObject *key;
+        while (PyDict_Next(kwds, &j, &key, NULL)) {
+            if (!PyUnicode_Check(key)) {
+                PyErr_SetString(PyExc_TypeError, "keywords must be strings");
+                return 0;
+            }
+            const char *name = PyUnicode_AsUTF8(key);
+            if (name == NULL) return 0;
+            int match = 0;
+            for (i = pos; i < len && !match; i++) match = strcmp(name, kwlist[i]) == 0;
+            if (match) continue;
+            const char *near = kw_suggestion(name, kwlist, pos, len);
+            if (near != NULL)
+                PyErr_Format(PyExc_TypeError,
+                             "%.200s%s got an unexpected keyword argument '%s'. Did you mean '%s'?",
+                             tfn, fp, name, near);
+            else
+                PyErr_Format(PyExc_TypeError, "%.200s%s got an unexpected keyword argument '%s'",
+                             tfn, fp, name);
+            return 0;
+        }
+        PyErr_Format(PyExc_TypeError, "invalid keyword argument for %.200s%s", tfn, fp);
+        return 0;
     }
     return 1;
 }
