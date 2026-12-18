@@ -2925,6 +2925,39 @@ importlib class >> ___copyMethod___: sel from: aProvider to: aClass category: aC
 ]
 
 { #category : 'Grail-Class Compilation' }
+importlib class >> ___copyMethod___: sel of: aClass prefix: aPrefix category: aCategory [
+	"Give aClass a copy of its own env-1 method sel under the selector
+	aPrefix , sel, under aCategory: the getter of a plain @property that gives
+	its name up (object class >> ___grailMovePropertyOffItsName___:), which
+	removes the original.
+
+	As ___copyMethod___:from:to:category:, under another selector.  An
+	IR-built method is generated under it from its builder, or shared on its
+	own class when no builder can be had
+	(___copyIRMethod___:as:from:to:category:site:).  A text method is
+	recompiled with the prefix on its source: a Grail-generated method's
+	selector pattern is the source's first token, so that renames exactly
+	its first keyword.  One whose source cannot be read is shared."
+
+	| meth newSel src |
+	meth := [aClass compiledMethodAt: sel environmentId: 1] on: Error do: [:e | e return: nil].
+	meth isNil ifTrue: [^ self].
+	newSel := (aPrefix , sel asString) asSymbol.
+	(BaseException ___isIRPythonMethod___: meth) ifTrue: [
+		^ self ___copyIRMethod___: meth as: newSel
+			from: aClass to: aClass category: aCategory site: 'property'].
+	src := self ___textSourceFor___: meth in: aClass selector: sel.
+	self ___irCensusCopy___: 'property' route: (src isNil ifTrue: ['shared'] ifFalse: ['text'])
+		source: src of: meth.
+	src notNil ifTrue: [
+		^ [aClass perform: #'___compileMethod:category:scope:' env: 1
+			withArguments: { aPrefix , src. aCategory. self ___copyScopeFor___: meth in: aClass }]
+				on: Error do: [:e | e return: nil]].
+	^ self ___installMethod___: meth in: aClass as: newSel category: aCategory
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 importlib class >> ___copyScopeFor___: aMethod in: aClass [
 	"What a recompile of aMethod's text, a method of aClass, resolves names in
 	first (Behavior >> ___grailRuntimeCompileDictionaries___:): the class the
@@ -6706,7 +6739,7 @@ importlib class >> ___irCensusCopy___: aSite route: aRoute source: aSourceOrNil 
 	``cp:<site>:<route>'' counts the copies and ``cpb:<site>:<route>'' adds the
 	characters of Smalltalk source recompiled for them.  The site says which
 	consumer made the copy (mi, mi-class, enum, del-shadow, dispatch-shadow,
-	direct, special, st-class); the route says how:
+	direct, special, st-class, property); the route says how:
 	  regen   regenerated from the method's IR builder (no text)
 	  shared  the same GsNMethod installed under the new key (no text): an
 	          IR method with no builder, on its own class (P2.3b), or one a

@@ -690,6 +690,47 @@ Object class >> ___grailHasDescriptorGet___: aValue [
 ]
 
 { #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailHasPythonDefNamed___: aName [
+	"Does this class, or a class above it, compile a Python DEF named aName in
+	a class that does not declare aName a @property?  Such a def is what a
+	base's ``self.k()'' can be compiled to send directly: ``self k'', or
+	``self _k: {...} kw: nil'' for a def with defaults or ``*args''.
+
+	Asked when a property is given the name (___grailPropertyShadowsADef___:name:
+	and ___grailPropertiesOverInheritedDefs___).  CPython's ``self.k()'' reads
+	the attribute and calls what it finds, so the base's direct send has to
+	reach a property that a subclass, or the class itself later, put there.
+
+	A class that declares the property is passed over rather than ending the
+	walk.  Once a property over a def has its dispatchers, those dispatchers
+	are what answer the name's selectors on that class, and the def they
+	stand over is still above it.
+
+	Every def compiles its calling-convention selector ``_k:kw:''
+	(CallAst >> varargsSelectorForName:), on the class for an instance
+	method and on the metaclass for a @classmethod or @staticmethod, so that
+	one selector is the test.  Python classes only, as for
+	___grailClassSideSelectorsForPythonName___:, whose methods are the only
+	ones dispatchers go over; and never a dunder, which the runtime sends
+	itself (___grailDescriptorNameKeepsItsMethod___:)."
+
+	| pyName sym vaSel walker |
+	pyName := aName @env0:asString.
+	((pyName @env0:beginsWith: '__') and: [pyName @env0:endsWith: '__']) ifTrue: [^ false].
+	sym := pyName @env0:asSymbol.
+	vaSel := ('_' @env0:, pyName @env0:, ':kw:') @env0:asSymbol.
+	walker := self.
+	[walker ~~ nil and: [walker @env1:___grailIsPythonClass___]] @env0:whileTrue: [
+		((walker @env0:___grailDeclaresProperty___: sym) not
+			and: [(walker @env0:includesSelector: vaSel environmentId: 1)
+				or: [walker @env0:class @env0:includesSelector: vaSel environmentId: 1]])
+			ifTrue: [^ true].
+		walker := walker @env0:superclass].
+	^ false
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingClass name: aSymbol on: target [
 	"Compile the shadow copy and the dispatcher for one selector, on target: this
 	class, or its metaclass for a @classmethod or @staticmethod, which Grail
@@ -1403,6 +1444,27 @@ Object class >> ___grailPerformClassAttrSetter___: setterSym on: aClass with: aV
 	Marked whatever the flag says: the setter asks whatever it says too."
 
 	^ self ___grailStoringDo___: [aClass @env0:perform: setterSym env: 1 withArguments: { aValue }]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailPropertyShadowsADef___: aValue name: aName [
+	"Is aValue, stored on this class under aName, a property that takes the
+	place of a Python def of that name, so that self-send dispatchers have to
+	go over the def?  ``C.k = property(f)'' over a base's ``def k(self)'', a
+	class-body ``k = property(f)'', a decorated @property, and a plain one
+	that gave its name up (___grailPropertiesOverInheritedDefs___).  The base
+	compiled ``self.k()'' to a send of its own def; CPython reads the
+	property and calls its value.
+
+	___grailStoredValueIsAProperty___: keeps dispatchers off every other
+	property, because a property's own accessor selectors are what reads and
+	stores perform, and a dispatcher over them took each read for a call.  A
+	def's selectors are only ever called, so a dispatcher over them takes
+	nothing for a call that is not one."
+
+	^ (self @env0:___grailStoredValueIsAProperty___: aValue)
+		and: [self @env0:___grailHasPythonDefNamed___: aName]
 
 ]
 

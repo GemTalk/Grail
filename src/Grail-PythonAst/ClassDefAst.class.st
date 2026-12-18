@@ -10228,6 +10228,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		(importlib ___inferredSlotsEnabledForSource___: CallAst sourcePath) ifTrue: [
 			e statement: [e send: #'___grailAdoptInheritedSlotLayout___' env: nil to: clsVar]]].
 
+	"A @property over a BASE'S DEF gives up its selectors, which the base's
+	own ``self.k()'' sends (object class >> ___grailPropertiesOverInheritedDefs___).
+	Whether a base has such a def is known only at run time.  After the setter
+	stubs and the slot accessors, whose questions about what the class
+	implements it changes the answers to; only for a body that declares a
+	builtin @property, so every other body generates the same source as before."
+	(self instanceMethodDefs anySatisfy: [:def | def ___isBuiltinPropertyDef___]) ifTrue: [
+		e statement: [e send: #'___grailPropertiesOverInheritedDefs___' env: 1 to: clsVar]].
+
 	"Read accessors for the class's METHODS and class-body DATA attributes
 	(GRAIL_ATTR_ACCESSORS, stage 3): ``c.foo'' / ``c.MAX'' from anywhere
 	compile to ``(c) ___pyattr_foo___'', so every name the body defines gets

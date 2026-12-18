@@ -1728,10 +1728,23 @@ UnboundMethod >> ___signatureSpecForClass___: aClass [
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___tableEntryFor___: aClass table: aTableSelector [
 	"What the class-side table aTableSelector records for this method as aClass
-	has it, or nil (importlib >> ___methodTable___:entryFor:from:)."
+	has it, or nil (importlib >> ___methodTable___:entryFor:from:).
 
-	^ (importlib @env0:___methodTable___: aTableSelector entryFor: selector from: aClass)
-		ifNotNil: [:found | found @env0:at: 2]
+	A property accessor under its PRIVATE name is looked for under the name
+	its def was written with when no class records the private one.  A
+	decorated property's tables are keyed by ``___propGetter_x'', but a plain
+	@property that gave its name up after the class was built (object class >>
+	___grailPropertiesOverInheritedDefs___) has the tables ClassDefAst wrote
+	for ``x''; without this its getter had no docstring, and nor did the
+	property."
+
+	| found written |
+	found := importlib @env0:___methodTable___: aTableSelector entryFor: selector from: aClass.
+	found == nil ifTrue: [
+		written := UnboundMethod @env0:___writtenNameOf___: selector @env0:asString.
+		(written @env0:= selector @env0:asString) ifFalse: [
+			found := importlib @env0:___methodTable___: aTableSelector entryFor: written from: aClass]].
+	^ found == nil ifTrue: [nil] ifFalse: [found @env0:at: 2]
 
 ]
 

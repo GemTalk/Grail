@@ -3588,6 +3588,52 @@ Object class >> ___grailMetaclassOverridesMro___: aMetaclass [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailMovePropertyOffItsName___: aName [
+	"Give up the selectors of my plain @property aName, for
+	___grailPropertiesOverInheritedDefs___.  Its getter is copied to
+	``___propGetter_<aName>''; ``<aName>'', ``_<aName>:kw:'' and the setter stub
+	``<aName>:'' are removed; and the property over the private accessors --
+	the copy, ``___propSetter_<aName>:'' and ``___propDeleter_<aName>'', where
+	the body wrote them -- is stored in my holder.  That is what a decorated
+	property is (ClassDefAst >> ___decoratedPropertyNames___), so reads,
+	stores and deletes find it as they find one of those, and the store is
+	what gives the base's def its dispatchers (___classHolderAttrStore___:put:).
+
+	Through importlib >> ___copyMethod___:of:prefix:category:, which recompiles
+	a text method under the new selector and generates an IR-built one for
+	it.  If no copy results, the pair is left as it was."
+
+	| pyName getterSel setterSel deleterSel g s d |
+	pyName := aName @env0:asString.
+	getterSel := ('___propGetter_' @env0:, pyName) @env0:asSymbol.
+	importlib @env0:___copyMethod___: pyName @env0:asSymbol of: self
+		prefix: '___propGetter_' category: 'Grail-Class Methods'.
+	(self @env0:includesSelector: getterSel environmentId: 1) ifFalse: [^ self].
+	{ pyName. '_' @env0:, pyName @env0:, ':kw:'. pyName @env0:, ':' } @env0:do: [:each |
+		| sel |
+		sel := each @env0:asSymbol.
+		(self @env0:includesSelector: sel environmentId: 1)
+			ifTrue: [self ___removeSelector: sel environmentId: 1]].
+	"Each accessor is a handle on its private BASE name, the setter's without
+	its colon, as ClassDefAst >> ___printDecoratedPropertyStep___:on:siblingNames:
+	gives a decorated property's; the handle finds the arity itself, and
+	answers the written name as its __name__."
+	setterSel := ('___propSetter_' @env0:, pyName) @env0:asSymbol.
+	deleterSel := ('___propDeleter_' @env0:, pyName) @env0:asSymbol.
+	g := UnboundMethod definingClass: self selector: getterSel.
+	s := (self @env0:includesSelector: (setterSel @env0:, ':') @env0:asSymbol environmentId: 1)
+		ifTrue: [UnboundMethod definingClass: self selector: setterSel]
+		ifFalse: [None].
+	d := (self @env0:includesSelector: deleterSel environmentId: 1)
+		ifTrue: [UnboundMethod definingClass: self selector: deleterSel]
+		ifFalse: [None].
+	self ___classHolderAttrStore___: pyName @env0:asSymbol
+		put: (PropertyDescriptor __new__: g _: s _: d).
+	^ self
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___grailNamespaceChanged___: aKey value: aValue [
 	"Did the metaclass bind aKey to aValue -- a key the namespace did not have
@@ -4559,6 +4605,49 @@ Object class >> ___grailPropagateSlotLayoutToSubclasses___ [
 						sub ___grailCompileIndexedPair___: n position: (own @env0:indexOf: n)
 							forwardGetter: (hookInChainOf @env0:value: sub)
 							forwardSetter: (setattrHookInChainOf @env0:value: sub)]]]].
+	^ self
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailPropertiesOverInheritedDefs___ [
+	"Rebuild each @property this class body declared over a base's def as the
+	property OBJECT a decorated property is, so that the base's own calls of
+	the def reach it.
+
+	``class A: def k(self)'' compiles ``self.k()'' in A's methods to the send
+	``self k''.  A plain @property compiles to an accessor pair whose getter
+	has that same selector, so with ``class B(A): @property def k(self):
+	return f'' A's call answered f UNCALLED; and a def with a default or
+	``*args'', called ``_k:kw:'', reached the getter's argument check instead
+	(``B.k() takes 1 positional argument but 2 were given'').  CPython reads
+	the property and calls its value.
+
+	The getter cannot keep the selector and the call have it too: a read
+	PERFORMS the getter by that name (___grailPairEntry___:setter:), and so does
+	super() (Super >> ___pyAttrLoad___:).  So the property gives the name up
+	(___grailMovePropertyOffItsName___:), and the property object it is
+	stored as gives the base's def the dispatchers any property over a def
+	gets (object class >> ___grailPropertyShadowsADef___:name:), which read
+	the attribute and call its value.
+
+	Emitted by ClassDefAst after the body's defs, setter stubs and slot
+	accessors, for a body that declares a builtin @property: whether a base
+	has a def of the name is known only once the class exists.  A property
+	over nothing, or over a base's property, keeps its pair; so does one
+	whose getter is not a plain one-argument def."
+
+	| sup |
+	(self @env0:class @env0:includesSelector: #'___grailBuiltinPropertyNames___' environmentId: 1)
+		ifFalse: [^ self].
+	sup := self @env0:superclass.
+	(sup ~~ nil and: [sup ___grailIsPythonClass___]) ifFalse: [^ self].
+	self ___grailBuiltinPropertyNames___ @env0:do: [:p |
+		((self @env0:___grailDeclaresProperty___: p)
+			and: [(self @env0:includesSelector: p environmentId: 1)
+			and: [(self @env0:categoryOfSelector: p environmentId: 1) == #'Grail-Class Methods'
+			and: [sup @env0:___grailHasPythonDefNamed___: p]]])
+				ifTrue: [self ___grailMovePropertyOffItsName___: p]].
 	^ self
 
 ]
@@ -8776,8 +8865,11 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	"GRAIL_DIRECT_CALLS: same rule as ___classHolderAttrStore___:put: -- a
 	class-body store of a callable over a compiled method installs the
 	self-send dispatchers so a direct send reaches the stored value.  Here for
-	the accessor-pair branch below (the holder branch installs its own)."
-	(object @env0:___grailClassBodyStoreShadows___: v name: aName @env0:asString) ifTrue: [
+	the accessor-pair branch below (the holder branch installs its own).  A
+	property over a base's def as well (object class >>
+	___grailPropertyShadowsADef___:name:)."
+	((object @env0:___grailClassBodyStoreShadows___: v name: aName @env0:asString)
+		or: [self @env0:___grailPropertyShadowsADef___: v name: aName]) ifTrue: [
 			[self @env0:___grailInstallSelfSendDispatchers___: getterSym]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"Answers the VALUE, not the receiver.  Both stores below answer something
@@ -9889,8 +9981,12 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 	___pyAttrStore___ Behavior branch installs the same dispatchers).  The
 	legacy load-then-call found the stored wrapper first; the direct send finds
 	the compiled raw method unless it is shadowed.  Installed at the store, once
-	per (class, name), flag on only."
-	(object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
+	per (class, name), flag on only.  So is a PROPERTY stored over a base's
+	def -- a decorated @property, ``k = property(f)'' -- which the base's
+	``self.k()'' must read and call (object class >>
+	___grailPropertyShadowsADef___:name:)."
+	((object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
+		or: [self @env0:___grailPropertyShadowsADef___: aValue name: aName])
 		ifTrue: [self ___installDispatchersForStoreOf___: aName].
 	"A CLASS-BODY ``__getattribute__ = descr'' takes over reads as a def does,
 	and arrives here through the body's setter rather than ___pyAttrStore___,
@@ -19089,8 +19185,12 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		returns -- the canonical overlay below is one, and it is the one a class
 		defined in a deployed module takes -- and a hook after them fires for
 		some classes and not others.  Order does not matter: the dispatcher reads
-		the stored value when it is CALLED, not when it is installed."
-		(object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
+		the stored value when it is CALLED, not when it is installed.
+		A PROPERTY gets them only over a def (object class >>
+		___grailPropertyShadowsADef___:name:): ``C.k = property(f)'' over a
+		base's ``def k(self)'' is what the base's ``self.k()'' reads and calls."
+		((object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
+			or: [self @env0:___grailPropertyShadowsADef___: aValue name: aName])
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
 		"A data descriptor is read ahead of what an instance holds under the name,
 		so the class has to say it has one -- ahead of the store as well."
