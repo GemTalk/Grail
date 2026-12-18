@@ -4,8 +4,8 @@ missing-argument error gives, a __setattr__ assigned after the class exists,
 built-in callables without annotations, pickling a class type() built, the
 __class__ of a slots class built from an existing one, its property
 accessors' included, and the class cell dataclasses re-points, found through
-a wrapped method or a property's setter or deleter.  Each check in RESULTS agrees with CPython 3.14; each in
-GRAIL_ONLY is a deliberate difference CPython is expected to disagree with."
+a wrapped method or a property's setter or deleter.  Each check agrees with
+CPython 3.14."
 Class {
 	#name : 'DataclassesObjectModelTestCase',
 	#superclass : 'PythonTestCase',
@@ -23,24 +23,6 @@ DataclassesObjectModelTestCase >> assertAll: names [
 	names do: [:name | | result |
 		result := results @env1:__getitem__: name.
 		self assert: result == true description: name , ' -> ' , result printString]
-
-]
-
-{ #category : 'Grail-Helpers' }
-DataclassesObjectModelTestCase >> assertOnTheIRArmOnly: names [
-	"Each check in names agrees with CPython on the IR arm and disagrees on the
-	text arm, which reads a module-level class's __class__ by NAME off the
-	module (decision D3 of the P4.4 design; ModuleClassesIRTestCase >>
-	testClassCellOnTheTextArm).  Pinned per arm, so a text arm that starts
-	reading the cell says so."
-
-	| results ir |
-	results := testModule @env1:___pyAttrLoad___: #RESULTS.
-	ir := importlib ___irCodegenEnabled___.
-	names do: [:name | | result |
-		result := results @env1:__getitem__: name.
-		self assert: (result == true) == ir
-			description: name , ' -> ' , result printString , ' with IR ' , ir printString]
 
 ]
 
@@ -103,9 +85,9 @@ DataclassesObjectModelTestCase >> testAPropertyAccessorAnswersTheSlotsClassAtMod
 	taken (ClassDefAst >> ___redirectedAccessorNameFor___:), and that kept it
 	off the IR path, so it read __class__ by name off the module, where A is.
 	The IR build now installs under the same private selector (FunctionDefAst
-	>> privateAccessorName).  The text arm still reads by name (D3)."
+	>> privateAccessorName)."
 
-	self assertOnTheIRArmOnly: #('a_property_deleter_answers_the_slots_class_at_module_scope'
+	self assertAll: #('a_property_deleter_answers_the_slots_class_at_module_scope'
 		'a_decorated_property_setter_answers_the_slots_class_at_module_scope')
 
 ]
@@ -125,38 +107,25 @@ DataclassesObjectModelTestCase >> testAPropertyDeleterIsTheDeleterFunction [
 
 { #category : 'Grail-Tests' }
 DataclassesObjectModelTestCase >> testASlotsClassBuiltFromAnExistingClassAnswersItself [
-	"``B = dataclass(slots=True)(A)'' in a function: dataclasses re-points the
-	methods' __class__ cell at B, and B now holds the cell A's class statement
-	stored, under that statement's key (Object class >>
-	___grailRepointClassCell___:to:), so B's methods and its property answer B
-	and zero-argument super() works in them, as at module scope and in the
-	decorator form.  Their reads of the NAME A go through a different cell,
-	which the re-point leaves alone (tests/python/local_class_cell.py).
+	"``B = dataclass(slots=True)(A)'': dataclasses re-points the methods'
+	__class__ cell at B (Object class >> ___grailRepointClassCell___:to:), so
+	B's methods and its property answer B and zero-argument super() works in
+	them, in a function and at module scope, as in the decorator form.  A's
+	methods answer B from then on too: they are the same functions, with the
+	one cell.  (They kept answering A until closure cells were read from the
+	class a method was written in, which is A for both.)  Their reads of the
+	NAME A go through a different cell, which the re-point leaves alone
+	(tests/python/local_class_cell.py)."
 
-	A's methods keep answering A, where CPython's answer B (its two classes
-	share one cell).  That is the side effect test_remembered_class's own
-	comment calls undesirable, kept deliberately: GRAIL_ONLY, and the
-	test_remembered_class entry in scripts/cpython_suite_skips.txt.
-
-	At module scope B answers itself on the IR arm only.  The text arm reads
-	a module-level class's __class__ by NAME off the module (decision D3 of
-	the P4.4 design; ModuleClassesIRTestCase >> testClassCellOnTheTextArm
-	lists the same disagreement for ``repoint_by_hand''), and ``_ModuleA''
-	still names A, so B's methods answer A there.  Pinned per arm
-	(assertOnTheIRArmOnly:)."
-
-	| grailOnly |
 	self assertAll: #('manual_slots_class_answers_itself_in_a_function'
 		'manual_slots_class_has_zero_arg_super_in_a_function'
 		'manual_slots_property_answers_itself_in_a_function'
+		'manual_slots_class_answers_itself_at_module_scope'
 		'manual_slots_class_has_zero_arg_super_at_module_scope'
 		'decorated_slots_class_answers_itself_in_a_function'
-		'decorated_slots_class_has_zero_arg_super_in_a_function').
-	self assertOnTheIRArmOnly: #('manual_slots_class_answers_itself_at_module_scope').
-	grailOnly := testModule @env1:___pyAttrLoad___: #GRAIL_ONLY.
-	#('the_original_class_keeps_answering_itself_in_a_function'
-		'the_original_class_keeps_answering_itself_at_module_scope') do: [:name |
-			self assert: (grailOnly @env1:__getitem__: name) == true description: name]
+		'decorated_slots_class_has_zero_arg_super_in_a_function'
+		'the_original_class_answers_the_slots_class_in_a_function'
+		'the_original_class_answers_the_slots_class_at_module_scope')
 
 ]
 

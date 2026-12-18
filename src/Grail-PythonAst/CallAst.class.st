@@ -66,6 +66,27 @@ CallAst class >> ___classBeingCompiledVar___ [
 
 ]
 
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> ___classCellReadOf___: aName [
+	"The text of the read of aName, a variable of a function enclosing the
+	class whose method is being compiled (PyMethodIRBuilder >> classCell:
+	builds the IR arm's)."
+
+	^ '(self @env1:___classCell___: #''___cell_' , aName asString , '___'' of: '
+		, PyMethodIRBuilder definingClassName , ')'
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> ___classCellSetterOf___: aName [
+	"The text of the one-argument block that writes aName, a variable
+	___classCellReadOf___: reads."
+
+	^ '(self @env1:___classCellSetter___: #''___cellSetter_' , aName asString , '___'' of: '
+		, PyMethodIRBuilder definingClassName , ')'
+
+]
+
 { #category : 'Grail-Module Compile Context' }
 CallAst class >> ___compileContext___ [
 	"SESSION-LOCAL storage backing every compile-context accessor below.
@@ -126,9 +147,7 @@ CallAst class >> ___emitEnclosingClassRead___: aRead on: e [
 			e send: (aRead at: 2) env: 1
 				to: [e paren: [e send: #'___instance___' env: 0 to: [e var: (aRead at: 3)]]]]].
 	(aRead at: 3) add: (aRead at: 2) asSymbol.
-	^ e paren: [
-		e send: #'___classCell___:' env: 1 to: [e var: 'self']
-			with: {[e symbol: '___cell_' , (aRead at: 2) asString , '___']}]
+	^ e paren: [e classCell: (aRead at: 2)]
 
 ]
 
@@ -419,13 +438,11 @@ CallAst class >> ___irModuleClassCellKeyFor___: aBuilder [
 	reads its MODULE-SCOPE defining class (moduleClassCellKey), or nil when it
 	reads the class by name off the module instance, as it always did.
 
-	Only a method of the class reads the cell: there Smalltalk ``self'' is the
-	receiver, an instance (or, class-side, a subclass) of the class, and the
-	cell is reached through its class chain, as a method-local class's closure
-	cell is (Object >> ___classCell___:).  Code the class helper builds -- a
-	lambda, a default or a comprehension in the class BODY -- runs with the
-	module instance as ``self'', whose chain carries no cell, so it keeps the
-	by-name read.  A builder whose target is the module class is that code."
+	Only a method of the class reads the cell, which the class it was written
+	in holds (PyMethodIRBuilder >> definingClassNode).  Code the class helper
+	builds -- a lambda, a default or a comprehension in the class BODY -- is a
+	method of the module class, so it keeps the by-name read.  A builder whose
+	target is the module class is that code."
 
 	| key modClass target |
 	key := self moduleClassCellKey.
@@ -535,6 +552,23 @@ CallAst class >> ___moduleClassReadSelector___: aNameString [
 ]
 
 { #category : 'Grail-Class Compile Context' }
+CallAst class >> ___printClassCellKey___: aKey selector: aCellSelector on: aStream [
+	"The read of the cell aKey of the class whose method is being compiled, by
+	the ``...of:'' form of aCellSelector (PyMethodIRBuilder >>
+	definingClassNode builds the IR arm's)."
+
+	aStream
+		nextPutAll: '(self @env1:';
+		nextPutAll: aCellSelector;
+		nextPutAll: ': #''';
+		nextPutAll: aKey asString;
+		nextPutAll: ''' of: ';
+		nextPutAll: PyMethodIRBuilder definingClassName;
+		nextPut: $)
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
 CallAst class >> ___printClassCellReadOn___: aStream around: aBlock [
 	"Emit the class expression aBlock writes, wrapped in the cell read when this
 	class's cell can be rebound.
@@ -612,21 +646,14 @@ CallAst class >> ___printClassObjectOn___: aStream cellSelector: aCellSelector [
 			the name-binding cell it always emptied (localClassCellKey says why
 			the two differ)."
 			self addCapturedClassName: self classBeingCompiled.
-			aStream
-				nextPutAll: '(self @env1:';
-				nextPutAll: aCellSelector;
-				nextPutAll: ': #''';
-				nextPutAll: (aCellSelector = '___dunderClassCell___'
+			self
+				___printClassCellKey___: (aCellSelector = '___dunderClassCell___'
 					ifTrue: [self ___localDunderClassCellKey___]
-					ifFalse: ['___cell_' , self classBeingCompiled asString , '___']);
-				nextPutAll: ''')']
+					ifFalse: ['___cell_' , self classBeingCompiled asString , '___'])
+				selector: aCellSelector on: aStream]
 		ifFalse: [
-			aStream
-				nextPutAll: '((';
-				nextPutAll: self moduleClassBeingCompiled name;
-				nextPutAll: ' @env0:___instance___) @env1:';
-				nextPutAll: (CallAst ___moduleClassReadSelector___: self classBeingCompiled asString);
-				nextPutAll: ')']
+			self ___printClassCellKey___: self moduleClassCellKey
+				selector: aCellSelector on: aStream]
 
 ]
 
@@ -1718,16 +1745,13 @@ CallAst class >> moduleClassBeingCompiled: aClassOrNil [
 CallAst class >> moduleClassCellKey [
 	"The key of the ``__class__'' cell a MODULE-SCOPE class stores on itself
 	(ClassDefAst >> ___moduleClassCellKey___), while that class's methods are
-	being compiled, or nil.  Set only where the class's defs are built through
-	IR (importlib ___irClassSeamEnabled___), so the text arm never sees it.
+	being compiled, or nil.
 
-	The class's IR methods read their defining class out of that cell, as a
+	The class's methods read their defining class out of that cell, as a
 	method-local class's read its closure cell, instead of reading the class's
 	NAME off the module (#2388): a class decorator that returns another object,
 	a later rebinding of the name, or a second class of the same name
-	(``class B(B)'') changed what the by-name read answered.  The key names the
-	class STATEMENT, not just the class, so the two classes of ``class B(B)''
-	do not find each other's cell through the receiver's chain."
+	(``class B(B)'') changed what the by-name read answered."
 
 	^ self ___compileContext___ at: #'moduleClassCellKey' otherwise: nil
 
@@ -2745,18 +2769,17 @@ CallAst >> ___emitIRDefiningClassReadOn___: aBuilder cellSelector: aCellSelector
 	the cell that statement stored on it (CallAst class >>
 	___irModuleClassCellKeyFor___:), with the same reader, and so the same
 	supercheck on the miss path, as a method-local class's (#2388, #2176).
-	Elsewhere -- the class body, or a class whose defs are not built through
-	IR -- the class is read by name off the module instance."
+	Elsewhere -- in the class body -- the class is read by name off the module
+	instance."
 	(CallAst ___irModuleClassCellKeyFor___: aBuilder) ifNotNil: [:key |
-		"The module-scope readers try the class's own cell on the receiver's
-		chain first, then fall back to aCellSelector's reader (Object >>
-		___grailModuleClassCellHit___:)."
+		"Out of the class the method was written in, whatever it runs on
+		(PyMethodIRBuilder >> definingClassNode)."
 		^ aBuilder
 			send: (aCellSelector == #'___classCellForSuper___:'
-				ifTrue: [#'___moduleClassCellForSuper___:']
-				ifFalse: [#'___moduleClassCell___:'])
+				ifTrue: [#'___classCellForSuper___:of:']
+				ifFalse: [#'___classCell___:of:'])
 			to: aBuilder selfNode
-			with: { aBuilder obj: key }
+			with: { aBuilder obj: key. aBuilder definingClassNode }
 			env: 1].
 	CallAst classDefIsModuleScope == false ifFalse: [
 		^ aBuilder
@@ -2766,11 +2789,13 @@ CallAst >> ___emitIRDefiningClassReadOn___: aBuilder cellSelector: aCellSelector
 	does; ``super(C, obj)'' names C and reads the name-binding cell
 	(CallAst class >> localClassCellKey)."
 	^ aBuilder
-		send: aCellSelector
+		send: (aCellSelector , 'of:') asSymbol
 		to: aBuilder selfNode
-		with: { aBuilder obj: (aCellSelector == #'___classCellForSuper___:'
-			ifTrue: [CallAst ___localDunderClassCellKey___]
-			ifFalse: ['___cell_' , CallAst classBeingCompiled asString , '___']) asSymbol }
+		with: {
+			aBuilder obj: (aCellSelector == #'___classCellForSuper___:'
+				ifTrue: [CallAst ___localDunderClassCellKey___]
+				ifFalse: ['___cell_' , CallAst classBeingCompiled asString , '___']) asSymbol.
+			aBuilder definingClassNode }
 		env: 1
 
 ]
@@ -3896,17 +3921,11 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 						"The class statement's own cell, as ``__class__'' reads
 						 (CallAst class >> localClassCellKey)."
 						CallAst addCapturedClassName: CallAst classBeingCompiled.
-						aStream
-							nextPutAll: '(self @env1:___classCellForSuper___: #''';
-							nextPutAll: CallAst ___localDunderClassCellKey___;
-							nextPutAll: ''')']
+						CallAst ___printClassCellKey___: CallAst ___localDunderClassCellKey___
+							selector: '___classCellForSuper___' on: aStream]
 					ifFalse: [
-						aStream
-							nextPutAll: '((';
-							nextPutAll: CallAst moduleClassBeingCompiled name;
-							nextPutAll: ' @env0:___instance___) @env1:';
-							nextPutAll: (CallAst ___moduleClassReadSelector___: CallAst classBeingCompiled asString);
-							nextPutAll: ')']]].
+						CallAst ___printClassCellKey___: CallAst moduleClassCellKey
+							selector: '___classCellForSuper___' on: aStream]]].
 			aStream nextPutAll: ' obj: ';
 				nextPutAll: (self ___superObjTempName___ ifNil: ['self']);
 				nextPutAll: ')'.
@@ -3957,9 +3976,9 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 				ifTrue: [
 					CallAst addCapturedClassName: CallAst classBeingCompiled.
 					aStream
-						nextPutAll: '(Super @env1:checkedCls: (self @env1:___classCell___: #''___cell_';
-						nextPutAll: CallAst classBeingCompiled asString;
-						nextPutAll: '___'') obj: '.
+						nextPutAll: '(Super @env1:checkedCls: ';
+						nextPutAll: (CallAst ___classCellReadOf___: CallAst classBeingCompiled);
+						nextPutAll: ' obj: '.
 					(arguments at: 2) printSmalltalkWithParenthesisOn: aStream.
 					aStream nextPutAll: ')'.
 					^self].

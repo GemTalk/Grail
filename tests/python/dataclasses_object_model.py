@@ -27,11 +27,10 @@ which Grail got wrong.
   answers itself for ``__class__``, and zero-argument super() works in its
   methods.  In a function, B's methods answered A and super() raised
   TypeError: dataclasses re-points the methods' ``__class__`` cell at B, and
-  only a module-scope class honoured the write.  The module-scope checks hold
-  on the IR arm only: the text arm reads a module-level class's ``__class__``
-  by name off the module, and ``_ModuleA`` still names A.  A property's
-  deleter, and a decorated property's setter, read it by name on the IR arm
-  too: they compile under a private selector, and were left to the text.
+  only a module-scope class honoured the write.  A's own methods answer B from
+  then on too.  A property's deleter, and a decorated property's setter, read
+  it by name off the module: they compile under a private selector, and were
+  left to the text.
 * dataclass(slots=True) finds the ``__class__`` cell it re-points through a
   method's ``co_freevars`` and ``__closure__``.  A decorator in the class body
   that copies a method's ``__qualname__`` -- ``functools.wraps`` -- left EVERY
@@ -39,8 +38,7 @@ which Grail got wrong.
   deleter never reported one, so the slots class's methods answered the old
   class, and super() in them raised TypeError.
 
-Every expected value is CPython 3.14's answer, except GRAIL_ONLY's: those
-document a deliberate difference, and CPython is expected to disagree.
+Every expected value is CPython 3.14's answer.
 """
 
 import functools
@@ -49,9 +47,6 @@ import pickle
 from dataclasses import dataclass, make_dataclass
 
 RESULTS = {}
-# name -> True when Grail's deliberate answer holds; printed as XFAIL (CPython
-# disagrees, as expected) or XPASS (it no longer does, so the check is stale).
-GRAIL_ONLY = {}
 
 
 def check(name, got, want):
@@ -278,8 +273,6 @@ class _ModuleA(_Plain):
 
 
 _ModuleB = dataclass(slots=True)(_ModuleA)
-# IR arm only in Grail: the text arm reads __class__ here by the name, which
-# still holds A (DataclassesObjectModelTestCase pins that).
 check('manual_slots_class_answers_itself_at_module_scope',
       attempt(lambda: _ModuleB().cls() is _ModuleB), ('ok', True))
 check('manual_slots_class_has_zero_arg_super_at_module_scope',
@@ -303,13 +296,12 @@ check('decorated_slots_class_answers_itself_in_a_function',
 check('decorated_slots_class_has_zero_arg_super_in_a_function',
       attempt(lambda: _Decorated().sup()), ('ok', True))
 
-# CPython's A and B share their function objects and so the one cell, and A's
-# methods answer B from then on -- the side effect test_remembered_class's own
-# comment calls undesirable.  Grail keeps A for A's methods.
-GRAIL_ONLY['the_original_class_keeps_answering_itself_in_a_function'] = (
-    attempt(lambda: _LocalA().cls() is _LocalA) == ('ok', True))
-GRAIL_ONLY['the_original_class_keeps_answering_itself_at_module_scope'] = (
-    attempt(lambda: _ModuleA().cls() is _ModuleA) == ('ok', True))
+# A and B share their function objects and so the one cell, and A's methods
+# answer B from then on (test_dataclasses' test_remembered_class).
+check('the_original_class_answers_the_slots_class_in_a_function',
+      attempt(lambda: _LocalA().cls() is _LocalB), ('ok', True))
+check('the_original_class_answers_the_slots_class_at_module_scope',
+      attempt(lambda: _ModuleA().cls() is _ModuleB), ('ok', True))
 
 
 # -- dataclasses finds the class cell through a wrapper, a setter and a deleter
@@ -430,7 +422,6 @@ def _del_x():
     del _ModuleAccessorsB().x
 
 
-# IR arm only in Grail, as manual_slots_class_answers_itself_at_module_scope.
 check('a_property_deleter_answers_the_slots_class_at_module_scope',
       _class_raised_by(_del_x) is _ModuleAccessorsB, True)
 check('a_decorated_property_setter_answers_the_slots_class_at_module_scope',
@@ -473,6 +464,3 @@ if __name__ == '__main__':
         _v = RESULTS[_name]
         print('%-4s %s' % ('OK' if _v is True else 'FAIL', _name),
               '' if _v is True else _v)
-    print('--- deliberate Grail differences: CPython is expected to differ ---')
-    for _name in sorted(GRAIL_ONLY):
-        print('%-5s %s' % ('XPASS' if GRAIL_ONLY[_name] is True else 'XFAIL', _name))

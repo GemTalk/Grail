@@ -1226,7 +1226,8 @@ UnboundMethod >> ___methodForSpecialReceiver___: aMethod class: aClass [
 	___curPos___ shadows method temp'' -- and Class >> ___compileMethod:category:
 	resumes it for the same reason on the ordinary compile path."
 	compiled := [[aClass @env0:_compileMethod: src
-		symbolList: (aClass ___grailRuntimeCompileDictionaries___: nil)
+		symbolList: (aClass ___grailRuntimeCompileDictionaries___:
+			((Python @env0:at: #importlib) @env0:___copyScopeFor___: aMethod in: home))
 		environmentId: 1]
 		@env0:on: CompileWarning do: [:wx | wx @env0:resume]]
 		@env0:on: Error do: [:ex |

@@ -17,6 +17,12 @@ class GrailSTestTarget:
     def grail_side(cls):
         return 'class side'
 
+    def grail_dunder_class(self):
+        return __class__
+
+    def grail_super(self):
+        return super().__repr__() == object.__repr__(self)
+
     def grail_local_class(self):
         class Local:
             def f(self):

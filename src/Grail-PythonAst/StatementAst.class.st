@@ -210,9 +210,8 @@ StatementAst >> printImportBindingOpenOn: aStream name: targetName [
 	(self ___nameStoreRoutesToClassCell___: targetName asSymbol) ifTrue: [
 		CallAst addCapturedWriteName: targetName.
 		aStream
-			nextPutAll: '(self @env1:___classCellSetter___: #''___cellSetter_';
-			nextPutAll: targetName;
-			nextPutAll: '___'') value: ('.
+			nextPutAll: (CallAst ___classCellSetterOf___: targetName);
+			nextPutAll: ' value: ('.
 		^ true].
 	aStream nextPutAll: targetName; nextPutAll: ' := '.
 	^ false

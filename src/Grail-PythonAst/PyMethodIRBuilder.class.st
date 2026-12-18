@@ -30,7 +30,9 @@ Class {
 		'markerNode',
 		'defId',
 		'cacheTick',
-		'classBuildEmitter'
+		'classBuildEmitter',
+		'definingClass',
+		'definingClassLeaf'
 	]
 }
 
@@ -46,6 +48,17 @@ PyMethodIRBuilder class >> defIdLiteralPrefix [
 	under (see defId:).  importlib ___irDefIdOf___: reads it back."
 
 	^ '___grailIRDef___:'
+
+]
+
+{ #category : 'accessing' }
+PyMethodIRBuilder class >> definingClassName [
+	"The name a method's code gives the class it was written in: the key of the
+	association it holds the class in (definingClassNode; for a method compiled
+	from text, Behavior >> ___grailRuntimeCompileDictionaries___:), which is
+	how importlib ___definingClassOf___: finds it."
+
+	^ #'___grailDefiningClass___'
 
 ]
 
@@ -75,8 +88,28 @@ PyMethodIRBuilder class >> supportedOnThisPlatform [
 ]
 
 { #category : 'generation' }
+PyMethodIRBuilder >> ___bindDefiningClass___ [
+	"Point the tree's defining-class leaf (definingClassNode) at the class this
+	generation's method belongs to: the one a copy was told
+	(___irGenerateFor___:definer:), else the class it is generated for.
+
+	A fresh association each time.  A generated method keeps the association
+	it was given, so the ones made before from this tree keep their class."
+
+	| cls |
+	definingClassLeaf isNil ifTrue: [^ self].
+	cls := definingClass ifNil: [targetClass].
+	cls isMeta ifTrue: [cls := cls thisClass].
+	definingClassLeaf literalVariable:
+		(SymbolAssociation newWithKey: self class definingClassName value: cls)
+
+]
+
+{ #category : 'generation' }
 PyMethodIRBuilder >> ___compileClassHelper___: aSelector source: aBuilder on: aClass [
 	"File one class-statement helper onto aClass, env 1, and prove it landed.
+	The helper runs as part of this method, so its defining class is this
+	method's (definingClassNode).
 
 	The helper is a PyMethodIRBuilder holding the class build as IR
 	(ClassDefAst >> ___irBuildClassHelper___:...), generated for aClass.
@@ -90,7 +123,7 @@ PyMethodIRBuilder >> ___compileClassHelper___: aSelector source: aBuilder on: aC
 	it under the helper's selector; the build names no class but the one it
 	is generated for, so one tree serves every class a shared build installs
 	it on."
-	aBuilder ___irRegenerateOn___: aClass.
+	aBuilder ___irRegenerateOn___: aClass definer: definingClass.
 	[aClass addCategory: 'Grail-IR Class Helpers' environmentId: 1]
 		on: Error do: [:ex | ex return: nil].
 	aClass moveMethod: aSelector toCategory: 'Grail-IR Class Helpers' environmentId: 1.
@@ -162,12 +195,33 @@ PyMethodIRBuilder >> ___installDeferredClassHelpersOn___: aClass [
 ]
 
 { #category : 'generation' }
-PyMethodIRBuilder >> ___irGenerateFor___: aClass [
+PyMethodIRBuilder >> ___irGenerateFor___: aClass as: aSelector definer: aDefiner [
+	"___irGenerateFor___:definer:, the method generated under aSelector instead of the
+	def's own -- a ``___grailOrig_'' or ``___grailDirect'' copy (P2.2).  The
+	copy must carry the selector it is installed under, as the prefixed text
+	twin's recompile gave it: UnboundMethod and the traceback read the shadow's
+	original name back from its selector.  aSelector has the def's arity (a
+	prefix on the first keyword).  The builder keeps its own selector."
+
+	| original |
+	original := methNode selector.
+	^ [methNode selector: aSelector.
+	   self ___irGenerateFor___: aClass definer: aDefiner]
+		ensure: [methNode selector: original]
+
+]
+
+{ #category : 'generation' }
+PyMethodIRBuilder >> ___irGenerateFor___: aClass definer: aDefiner [
 	"Generate the already-built IR for aClass and answer the GsNMethod WITHOUT
 	installing it anywhere -- the regenerate API's core (P2.1), for a consumer
 	that installs the method itself (under another selector, or as a session
 	method) or not at all (UnboundMethod's special-receiver form, which only
 	runs it).
+
+	The method is a COPY, so the class it was written in is another: aDefiner,
+	which its closure cells and parameter defaults are read from
+	(definingClassNode, importlib ___definingClassOf___:); nil for aClass.
 
 	What of a finished IR method depends on the class it is generated for is
 	exactly three things, and this rewrites all three:
@@ -185,12 +239,13 @@ PyMethodIRBuilder >> ___irGenerateFor___: aClass [
 	    aClass too.  Not installed here: a consumer that installs calls
 	    ___irRegenerateOn___:, which files the helpers.
 
-	Nothing else in the tree names a class.  super() reads the DEFINING class
-	through the module instance by name, globals are literal associations off
-	the symbol list, and the position map is SmallIntegers, so a method
-	generated for another class still answers as the def it came from."
+	Nothing else in the tree names a class.  super() and __class__ read the
+	DEFINING class, globals are literal associations off the symbol list, and
+	the position map is SmallIntegers, so a method generated for another class
+	still answers as the def it came from."
 
 	targetClass := aClass.
+	definingClass := aDefiner.
 	methNode class: aClass.
 	self ___resolveDeferredInstVarsOn___: aClass.
 	^ self
@@ -200,28 +255,11 @@ PyMethodIRBuilder >> ___irGenerateFor___: aClass [
 ]
 
 { #category : 'generation' }
-PyMethodIRBuilder >> ___irGenerateFor___: aClass as: aSelector [
-	"___irGenerateFor___:, the method generated under aSelector instead of the
-	def's own -- a ``___grailOrig_'' or ``___grailDirect'' copy (P2.2).  The
-	copy must carry the selector it is installed under, as the prefixed text
-	twin's recompile gave it: UnboundMethod and the traceback read the shadow's
-	original name back from its selector.  aSelector has the def's arity (a
-	prefix on the first keyword).  The builder keeps its own selector."
-
-	| original |
-	original := methNode selector.
-	^ [methNode selector: aSelector.
-	   self ___irGenerateFor___: aClass]
-		ensure: [methNode selector: original]
-
-]
-
-{ #category : 'generation' }
 PyMethodIRBuilder >> ___irGenerateHelper___: anEntry for: aClass [
 	"The class-statement helper anEntry ({ selector. builder.
 	alsoOnTheMetaclass }, see classHelpers) as a method of aClass, installed
 	NOWHERE -- for a copy of this method generated for aClass
-	(___irGenerateFor___:).  Generated from its IR, so a helper's own class
+	(___irGenerateFor___:definer:).  Generated from its IR, so a helper's own class
 	statements are handled the same way, recursively.  A failure raises: the
 	consumer then keeps its old route.
 
@@ -233,7 +271,7 @@ PyMethodIRBuilder >> ___irGenerateHelper___: anEntry for: aClass [
 	asked for a def that runs with the class as its receiver."
 
 	| helper |
-	helper := (anEntry at: 2) ___irGenerateFor___: aClass.
+	helper := (anEntry at: 2) ___irGenerateFor___: aClass definer: definingClass.
 	(importlib ___irCensusOn___
 		and: [(((anEntry at: 3) ifTrue: [aClass class] ifFalse: [aClass])
 			whichClassIncludesSelector: (anEntry at: 1) environmentId: 1) isNil]) ifTrue: [
@@ -296,7 +334,7 @@ PyMethodIRBuilder >> ___irNoteClassHelper___: aSelector source: aString classSid
 	until plan P3.7c it could also be a compiled-text helper's source."
 
 	"Every helper is RECORDED, whichever way it is installed: a regeneration
-	onto another class (___irGenerateFor___:) has to find the class statement's
+	onto another class (___irGenerateFor___:definer:) has to find the class statement's
 	helper where the method will look for it, and an ordinary build compiled
 	it only onto the class it was built for."
 	classHelpers isNil ifTrue: [classHelpers := OrderedCollection new].
@@ -404,7 +442,18 @@ PyMethodIRBuilder >> ___irRegenerateOn___: aClass [
 	node tree, against the source compile of the whole method text that the
 	flag-off path does on every one of those calls."
 
+	^ self ___irRegenerateOn___: aClass definer: nil
+
+]
+
+{ #category : 'generation' }
+PyMethodIRBuilder >> ___irRegenerateOn___: aClass definer: aDefiner [
+	"___irRegenerateOn___:, for a method whose defining class is aDefiner: a
+	copy of one written in another class's body (___irGenerateFor___:definer:),
+	or a helper of such a copy.  nil for aClass."
+
 	targetClass := aClass.
+	definingClass := aDefiner.
 	methNode class: aClass.
 	self ___resolveDeferredInstVarsOn___: aClass.
 	self ___installDeferredClassHelpersOn___: aClass.
@@ -965,6 +1014,33 @@ PyMethodIRBuilder >> classBuildEmitter: aClassBuildIREmitter [
 
 ]
 
+{ #category : 'nodes' }
+PyMethodIRBuilder >> classCell: aName [
+	"The read of aName, a variable of a function enclosing the class whose
+	method this is: ``self ___classCell___: #'___cell_<aName>___' of:
+	<defining class>''.  The text arm's is CallAst class >>
+	___classCellReadOf___:."
+
+	^ self
+		send: #'___classCell___:of:'
+		to: self selfNode
+		with: { self obj: ('___cell_' , aName asString , '___') asSymbol. self definingClassNode }
+		env: 1
+
+]
+
+{ #category : 'nodes' }
+PyMethodIRBuilder >> classCellSetter: aName [
+	"The one-argument block that writes aName, a variable classCell: reads."
+
+	^ self
+		send: #'___classCellSetter___:of:'
+		to: self selfNode
+		with: { self obj: ('___cellSetter_' , aName asString , '___') asSymbol. self definingClassNode }
+		env: 1
+
+]
+
 { #category : 'accessing' }
 PyMethodIRBuilder >> classHelpers [
 	"Every class-statement helper this build noted, as { selector. helper
@@ -1104,6 +1180,25 @@ PyMethodIRBuilder >> defId: aString [
 		dest: (self leafFor: #'___grailPython___')
 		source: (GsComLiteralNode newString: self class defIdLiteralPrefix , aString asString).
 	^ self
+
+]
+
+{ #category : 'nodes' }
+PyMethodIRBuilder >> definingClassNode [
+	"The class whose body this method was written in, as a literal of the
+	method: a variable bound to an association the generation makes
+	(___bindDefiningClass___), so one tree serves every class the statement
+	builds and every copy.
+
+	What a def closes over and its defaults belong to the function in CPython.
+	Grail keeps them on the class, and the method has to say which class
+	without asking its receiver, which can be an instance of a subclass with
+	cells of the same names (Object >> ___classCell___:of:)."
+
+	definingClassLeaf isNil ifTrue: [
+		definingClassLeaf := GsComVarLeaf new literalVariable:
+			(SymbolAssociation newWithKey: self class definingClassName value: nil)].
+	^ self setSourcePosition: (GsComVariableNode new leaf: definingClassLeaf)
 
 ]
 
@@ -1252,6 +1347,7 @@ PyMethodIRBuilder >> generatedMethod [
 
 	| result meth |
 	self attachPositionMap.
+	self ___bindDefiningClass___.
 	result := GsNMethod generateFromIR: methNode.
 	(result isKindOf: GsNMethod) ifTrue: [meth := result].
 	((result isKindOf: Array)
