@@ -76,13 +76,16 @@ def the_same_descriptor_may_serve_two_classes():
         counter.append(1)
         return len(counter)
 
-    cp = functools.cached_property(_next)
+    # Under its own name, as CPython's test does: ``cp = cp'' in a class body
+    # reads the GLOBAL cp (LOAD_NAME skips the function's locals, #2431), and
+    # raises NameError.
+    _cp = functools.cached_property(_next)
 
     class A:
-        cp = cp
+        cp = _cp
 
     class B:
-        cp = cp
+        cp = _cp
 
     a = A()
     b = B()
