@@ -712,10 +712,19 @@ Object class >> ___grailHasPythonDefNamed___: aName [
 	(___grailDescriptorNameKeepsItsMethod___:)."
 
 	| pyName sym vaSel walker |
+	vaSel := Symbol @env0:_existingWithAll: '_' @env0:, aName @env0:, ':kw:'.
+	vaSel == nil ifTrue: [^ false].
+	"A name that some OTHER class defs (``x'', ``name'') is interned, and the
+	walk below costs about a microsecond for it.  The method dictionaries'
+	own lookup says no in a few dozen nanoseconds, which matters because an
+	instance store of any value that is not callable asks this
+	(___grailInstanceValueTakesADefsCalls___:).  So the string tests come
+	after it."
+	((self @env0:whichClassIncludesSelector: vaSel environmentId: 1) == nil
+		and: [(self @env0:class @env0:whichClassIncludesSelector: vaSel environmentId: 1) == nil])
+			ifTrue: [^ false].
 	pyName := aName @env0:asString.
 	((pyName @env0:beginsWith: '__') and: [pyName @env0:endsWith: '__']) ifTrue: [^ false].
-	vaSel := Symbol @env0:_existingWithAll: '_' @env0:, pyName @env0:, ':kw:'.
-	vaSel == nil ifTrue: [^ false].
 	sym := pyName @env0:asSymbol.
 	walker := self.
 	[walker ~~ nil and: [walker @env1:___grailIsPythonClass___]] @env0:whileTrue: [
@@ -1009,6 +1018,40 @@ Object class >> ___grailInstancesHaveNoDict___ [
 	test_object_class)."
 
 	^ self == Object
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailInstanceValueTakesADefsCalls___: aName [
+	"Does a value that is NOT callable, stored on one of my instances under
+	aName, stand over a Python def of that name, so that the def's calls have
+	to find it?
+
+	``o.b = 3'', ``self.b = None'' in a method, or ``o.__dict__['b'] = 'x''',
+	over ``def b(self, p)'': CPython's ``o.b(7)'' and ``self.b(7)'' find the
+	instance's own attribute first and call it, so they raise ``TypeError:
+	'int' object is not callable''.  Grail compiles both to the send
+	``o b: 7'', which ran the def.
+
+	Every such value counts, unlike a store on the class
+	(___grailValueTakesADefsCalls___:name:): an instance attribute is never
+	bound, so a classmethod or a property held by the instance is called as it
+	is, and is no more callable than 3.  Callables and classes have already
+	gone their own way (Object >> ___grailNoteInstanceOverride___:value:).
+
+	CHEAP FOR A NAME NO DEF HAS.  This is asked for every non-callable stored
+	through ___pyAttrStore___:put: -- ``o.x = 1'' outside a method, setattr, a
+	``__dict__'' store -- and ___grailHasPythonDefNamed___: answers it in a
+	symbol-table probe and two method lookups when no class of mine defs the
+	name (about 0.2 us, against about 2 us for the store).  Never a dunder,
+	which the runtime sends itself.
+
+	A SUNDER name counts, as it does for a callable stored on an instance.  A
+	store on a CLASS leaves those alone because enum performs its hooks there
+	on a foreign receiver (___grailDescriptorNameKeepsItsMethod___:), but an
+	instance's own attribute is never what such a hook is."
+
+	^ self ___grailHasPythonDefNamed___: aName
 
 ]
 
@@ -2227,9 +2270,15 @@ Object >> ___grailNoteInstanceOverride___: aSymbol value: aValue [
 	Smalltalk send that consults nothing.  Replace the compiled method it
 	resolves to -- on THIS object's class, which is also what keeps
 	``super().<name>()'' correct -- so the cost lands here, once, instead of on
-	every intra-object call in the corpus.  Callables only: the shape this
-	serves is monkey-patching, and it keeps every ordinary ``self.x = 1'' out of
-	the probe.
+	every intra-object call in the corpus.  A callable is the shape that
+	monkey-patching stores.
+
+	A VALUE THAT IS NOT CALLABLE counts only over a Python def of its name:
+	after ``self.b = None'' over ``def b'', CPython's ``self.b(7)'' raises
+	TypeError, and Grail's send ran the def.  The test answers at once for a
+	name that no def has, so an ordinary ``self.x = 1'' stays out of the probe
+	(___grailInstanceValueTakesADefsCalls___:).  Not on a module, whose own
+	functions the runtime calls by sends of its own.
 
 	A CLASS is a callable too -- ``parser.optionxform = str'' is how configparser
 	is told to keep the case of its keys -- but ``self.kind = SomeClass'' is
@@ -2245,7 +2294,9 @@ Object >> ___grailNoteInstanceOverride___: aSymbol value: aValue [
 			((self isKindOf: module)
 				or: [(self class ___grailAttributeHidesMethod___: aSymbol) not]) ifTrue: [^ self]]
 		ifFalse: [
-			(object ___grailIsPatchableCallable___: aValue) ifFalse: [^ self]].
+			((object ___grailIsPatchableCallable___: aValue)
+				or: [(self class ___grailInstanceValueTakesADefsCalls___: aSymbol)
+					and: [(self isKindOf: module) not]]) ifFalse: [^ self]].
 	(self class ___grailSelfSendNameConsidered___: aSymbol) ifTrue: [^ self].
 	[(self ___grailTypeAnswersFor___: aSymbol) ifFalse: [
 		self class ___grailInstallSelfSendDispatchers___: aSymbol]]
