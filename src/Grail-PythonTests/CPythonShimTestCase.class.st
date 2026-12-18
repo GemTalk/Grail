@@ -199,6 +199,52 @@ repr([row(c) for c in (A, B, C, D)])') equals: '[([''A'', ''Dual'', ''Marker'', 
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAClassOnACTypeRunsTheTypesInit [
+	"A Python class on a C type runs the type's __init__, its tp_init, as a
+	CPython subtype inherits it: when called, through ``super().__init__()''
+	and ``self.__init__()'', and as ``Sub.__init__'', which is the type's slot
+	wrapper.  object's ran instead, a no-op, so a subclass of
+	numpy.random.PCG64 was left unseeded.  A C type with an __init__ of its own
+	on another (InitChild on Init, PCG64 on BitGenerator) runs its own, even
+	after the base's has been read.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class A(d.KwInit): pass
+class B(d.KwInit):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+class C(A): pass
+class Mix:
+    def __init__(self, *a, **k):
+        self.mixed = True
+        super().__init__(*a, **k)
+class D(Mix, d.KwInit): pass
+class E(d.KwInit, Mix): pass
+d.Init.__init__
+class G(d.InitChild): pass
+class H(d.InitChild):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.h = 1
+def again():
+    o = A(1)
+    o.__init__(9, z=2)
+    r = [o.seen[0]]
+    o.__init__()
+    r.append(o.seen[0])
+    A.__init__(o, 4)
+    return r + [o.seen[0]]
+def fails(f):
+    try: f()
+    except ValueError as e: return str(e)
+repr([A(1, b=2).seen, A().seen, B(1, b=2).seen, B().seen, C(3).seen, again(), A.__init__ is d.KwInit.__init__, ''__init__'' in A.__dict__, D(5).seen, D(5).mixed, E(5).seen, hasattr(E(5), ''mixed''), (G(1, k=2).args, G(1, k=2).kw, G(1).mark), (H(2).mark, H(2).h), fails(lambda: G(fail=1))])') equals: '[((1,), [''b''], [2], [-1]), ((), [], [], []), ((1,), [''b''], [2], [-1]), ((), [], [], []), ((3,), [], [], []), [(9,), (), (4,)], True, False, ((5,), [], [], []), True, ((5,), [], [], []), False, ((1,), {''k'': 2}, ''child''), (''child'', 1), ''InitChild refuses fail'']'
+
+]
+
 { #category : 'Grail-Tests - NumPy Stage 3' }
 CPythonShimTestCase >> testAClassStatementMaySubclassAWheelType [
 	"Step 1 of docs/Shim_Foreign_Subclassing.md (option C): ``class Sub(Box)'' succeeds,
