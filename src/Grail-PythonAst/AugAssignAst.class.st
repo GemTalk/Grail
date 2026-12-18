@@ -36,8 +36,8 @@ Class {
 
 { #category : 'Grail-IR Codegen' }
 AugAssignAst >> ___emitIRClassCellAugOn___: aBuilder name: nm [
-	"(self ___classCellSetter___: #'___cellSetter_x___') value:
-	    ((self ___classCell___: #'___cell_x___')
+	"(self ___classCellSetter___: #'___cellSetter_x___' of: <the defining class>) value:
+	    ((self ___classCell___: #'___cell_x___' of: <the defining class>)
 	        ___augmentedOp___: (v) inplace: #'__ixxx__:' binary: #'__xxx__:')
 
 	The ``value:'' is env 0: the setter is a Smalltalk one-argument block the
@@ -50,12 +50,8 @@ AugAssignAst >> ___emitIRClassCellAugOn___: aBuilder name: nm [
 	pair := self ___irSelectorPair___.
 	v := value ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
-	cell := aBuilder
-		send: #'___classCell___:' to: aBuilder selfNode
-		with: { aBuilder obj: ('___cell_' , nm asString , '___') asSymbol } env: 1.
-	setter := aBuilder
-		send: #'___classCellSetter___:' to: aBuilder selfNode
-		with: { aBuilder obj: ('___cellSetter_' , nm asString , '___') asSymbol } env: 1.
+	cell := aBuilder classCell: nm.
+	setter := aBuilder classCellSetter: nm.
 	aBuilder add: (aBuilder
 		send: #value: to: setter
 		with: { aBuilder
@@ -831,11 +827,10 @@ AugAssignAst >> printSmalltalkOn: aStream [
 			CallAst addCapturedClassName: target id.
 			CallAst addCapturedWriteName: target id.
 			aStream
-				nextPutAll: '(self @env1:___classCellSetter___: #''___cellSetter_';
-				nextPutAll: target id;
-				nextPutAll: '___'') value: ((self @env1:___classCell___: #''___cell_';
-				nextPutAll: target id;
-				nextPutAll: '___'') @env1:___augmentedOp___: '.
+				nextPutAll: (CallAst ___classCellSetterOf___: target id);
+				nextPutAll: ' value: (';
+				nextPutAll: (CallAst ___classCellReadOf___: target id);
+				nextPutAll: ' @env1:___augmentedOp___: '.
 			value printSmalltalkWithParenthesisOn: aStream.
 			aStream nextPutAll: ' inplace: #'''; nextPutAll: iSel;
 				nextPutAll: ''' binary: #'''; nextPutAll: binSel; nextPutAll: ''').'.

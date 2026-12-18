@@ -440,6 +440,37 @@ BaseException class >> ___codeForBlockMethod___: aBlockMethod name: aName [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___codeNamingFrameOfBlock___: aBlockMethod [
+	"The PyCode stamped on the function whose block aBlockMethod compiles, when
+	that code names its frame itself, or nil.  Two do:
+
+	  * one whose ``___grailNamesFrame___'' is true, as _typing marks the lazy
+	    evaluation of a PEP 695 value it renames (_evaluate_function, #2442);
+	  * a PEP 695 scope function's, whose co_name is already CPython's
+	    ``<generic parameters of C>'' (___reportedFunctionName___:, #2440).
+	    The source cannot always say which block is the scope: every token
+	    the rewrite adds sits at the statement's keyword, and in a class
+	    body the synthesized ``if True:'' around it does too."
+
+	| table code nm |
+	aBlockMethod isNil ifTrue: [^ nil].
+	table := SessionTemps current at: #'GrailBlockMethodCodes' otherwise: nil.
+	table isNil ifTrue: [^ nil].
+	code := table at: aBlockMethod otherwise: nil.
+	code isNil ifTrue: [^ nil].
+	([code @env0:dynamicInstVarAt: #'___grailNamesFrame___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) == true
+			ifTrue: [^ code].
+	nm := [code @env0:dynamicInstVarAt: #'co_name']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ ((nm isKindOf: CharacterCollection)
+		and: [nm asString beginsWith: '<generic parameters of '])
+			ifTrue: [code]
+			ifFalse: [nil]
+
+]
+
 { #category : 'Grail-Python Positions' }
 BaseException class >> ___codeOccurrencesOf___: aPattern in: src [
 	"Every index at which aPattern starts in src's CODE, as an Array in source
@@ -1542,6 +1573,22 @@ BaseException class >> ___hasUserNew___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___hideFrameCode___: aCode [
+	"Leave the frames that run aCode out of tracebacks and of the live frame
+	chain for the rest of this session (___isHiddenFrameCode___:).  An
+	IdentitySet in SessionTemps: a session's own, so nothing persistent is
+	written, and gone with the session as every frame it could hide is."
+
+	| hidden |
+	hidden := SessionTemps current at: #'GrailHiddenFrameCodes' otherwise: nil.
+	hidden isNil ifTrue: [
+		hidden := IdentitySet new.
+		SessionTemps current at: #'GrailHiddenFrameCodes' put: hidden].
+	hidden add: aCode
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___inheritedException___ [
 	"The resumer's handled exception, installed while a generator body runs --
@@ -2042,7 +2089,8 @@ BaseException class >> ___irTypeParamScopeNameOnLine___: ln at: aColumn [
 	its block's offset lands on a line that opens no ``def''.  Recognised by
 	the bracket straight after the name, which only a PEP 695 statement puts
 	there, and named as the same function is where it is a method of its own
-	(a top-level scope function's frame is named by its selector).
+	(a top-level scope function's frame is named by its selector), and named
+	as CPython names it, ``<generic parameters of C>'' (#2440).
 
 	Only at the keyword itself, give or take one as for a def: a closure the
 	scope function holds -- the lambda of a lazy bound, constraint or default,
@@ -2067,7 +2115,7 @@ BaseException class >> ___irTypeParamScopeNameOnLine___: ln at: aColumn [
 		or: [(ln @env0:at: i) @env0:isDigit or: [(ln @env0:at: i) @env0:= $_]]]]
 		@env0:whileTrue: [i := i @env0:+ 1].
 	(i @env0:= start or: [i @env0:> n or: [(ln @env0:at: i) @env0:~= $[]]) ifTrue: [^ nil].
-	^ '___generic_parameters_of_' @env0:, (ln @env0:copyFrom: start to: i @env0:- 1) @env0:, '___'
+	^ '<generic parameters of ' @env0:, (ln @env0:copyFrom: start to: i @env0:- 1) @env0:, '>'
 
 ]
 
@@ -2275,6 +2323,23 @@ BaseException class >> ___isGeneratedPythonMethod___: aMethod [
 			^ false].
 		cache @env0:at: key put: answer.
 		answer]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___isHiddenFrameCode___: aCode [
+	"Whether a frame running aCode is left out of tracebacks and of the live
+	frame chain: Grail's own Python standing in for C, which CPython runs with
+	no frame at all -- _typing's lazy evaluation of a PEP 695 bound,
+	constraint, default or alias value (#2442).  Registered per session
+	(___hideFrameCode___:, grail._hide_frame), not marked on the code: a
+	method's code object is persistent, and a mark written on it would be a
+	write every session that reads a lazy value could conflict over."
+
+	| hidden |
+	(aCode isNil or: [aCode == None]) ifTrue: [^ false].
+	hidden := SessionTemps current at: #'GrailHiddenFrameCodes' otherwise: nil.
+	^ hidden notNil and: [hidden includes: aCode]
 
 ]
 
@@ -2534,78 +2599,82 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 					PyCode @env0:name: name
 						filename: (self ___liveFrameFilenameFor___: meth)
 						firstlineno: (self ___firstLineForFrameNamed___: name method: meth)]].
-		"f_globals for a frame the FILENAME cannot identify.  PyFrame
-		derives globals from co_filename by finding the module whose
-		__file__ matches, and a doit has no file -- so a function built by
-		exec() answered None, and every stacklevel walk in the stdlib that
-		reads f_globals to decide how far to climb stopped there.  The doit
-		registry knows the namespace; see ModuleAst class >>
-		___rememberDoitScope:for:.  nil leaves the derivation to
-		PyFrame, unchanged, for every ordinary module frame."
-		frame := PyFrame @env0:code: code lineno: (line ifNil: [0]) back: prev
-			globals: (self ___doitGlobalsFor___: meth).
-		"f_locals.  STORED ONLY WHEN THERE ARE SOME: traceback.py reads it as
-		``getattr(frame, ''f_locals'', None)'', so an absent dynamic instVar already
-		means ``this frame cannot say'' -- the honest answer for a frame whose levels
-		could not be aligned, for a suspended consumer process, and for a gem where the
-		temporaries were not readable at all.  Storing an empty dict instead would have
-		the frame assert, positively, that it has no variables.
+		"A frame Grail's own Python stands in for C with is no frame at all
+		(___isHiddenFrameCode___:): its caller's f_back is the frame below it,
+		and sys._getframe counts past it."
+		(self ___isHiddenFrameCode___: code) ifFalse: [
+			"f_globals for a frame the FILENAME cannot identify.  PyFrame
+			derives globals from co_filename by finding the module whose
+			__file__ matches, and a doit has no file -- so a function built by
+			exec() answered None, and every stacklevel walk in the stdlib that
+			reads f_globals to decide how far to climb stopped there.  The doit
+			registry knows the namespace; see ModuleAst class >>
+			___rememberDoitScope:for:.  nil leaves the derivation to
+			PyFrame, unchanged, for every ordinary module frame."
+			frame := PyFrame @env0:code: code lineno: (line ifNil: [0]) back: prev
+				globals: (self ___doitGlobalsFor___: meth).
+			"f_locals.  STORED ONLY WHEN THERE ARE SOME: traceback.py reads it as
+			``getattr(frame, ''f_locals'', None)'', so an absent dynamic instVar already
+			means ``this frame cannot say'' -- the honest answer for a frame whose levels
+			could not be aligned, for a suspended consumer process, and for a gem where the
+			temporaries were not readable at all.  Storing an empty dict instead would have
+			the frame assert, positively, that it has no variables.
 
-		EVERY frame gets one, and THE COST IS REAL: this roughly DOUBLES sys._getframe.
-		Measured on a ~10-frame stack, 3000 calls, repeatable to the digit -- 3.33
-		us/call before, 6.33 us/call after.  An earlier draft of this comment claimed
-		410 us/call before, which made the addition look like rounding error; that
-		figure was wrong, and it is mentioned only because the argument it supported --
-		``too cheap to bother bounding'' -- is not the argument that survives.
+			EVERY frame gets one, and THE COST IS REAL: this roughly DOUBLES sys._getframe.
+			Measured on a ~10-frame stack, 3000 calls, repeatable to the digit -- 3.33
+			us/call before, 6.33 us/call after.  An earlier draft of this comment claimed
+			410 us/call before, which made the addition look like rounding error; that
+			figure was wrong, and it is mentioned only because the argument it supported --
+			``too cheap to bother bounding'' -- is not the argument that survives.
 
-		What survives is that the ORDER is unchanged.  This walk was already O(depth) in
-		allocations: a PyFrame and a PyCode per frame, before this change.  One locals
-		dictionary per frame keeps both the order and the lifetime, and CPython's frames
-		carry their locals too.  Bounding attachment to the innermost N was tried and
-		rejected -- at any stack shallow enough to measure it saves nothing (6.33 us/call
-		at N=8 and unbounded alike, because the bound never binds), and on a deep stack
-		it buys that saving by silently dropping the outer frames' locals."
-		locals := PyFrame @env0:___pyLocalsFromFrameContentsList___: (pair @env0:atOrNil: 5).
-		"NOT INTO ``f_locals''.  ___pyAttrLoad___ probes dynamic instVars BEFORE the
-		method chain, so a stored one would shadow PyFrame >> f_locals -- and that
-		method is what makes a LIVE frame's locals live.
+			What survives is that the ORDER is unchanged.  This walk was already O(depth) in
+			allocations: a PyFrame and a PyCode per frame, before this change.  One locals
+			dictionary per frame keeps both the order and the lifetime, and CPython's frames
+			carry their locals too.  Bounding attachment to the innermost N was tried and
+			rejected -- at any stack shallow enough to measure it saves nothing (6.33 us/call
+			at N=8 and unbounded alike, because the bound never binds), and on a deep stack
+			it buys that saving by silently dropping the outer frames' locals."
+			locals := PyFrame @env0:___pyLocalsFromFrameContentsList___: (pair @env0:atOrNil: 5).
+			"NOT INTO ``f_locals''.  ___pyAttrLoad___ probes dynamic instVars BEFORE the
+			method chain, so a stored one would shadow PyFrame >> f_locals -- and that
+			method is what makes a LIVE frame's locals live.
 
-		CPython's frame.f_locals is a view, not a copy (PEP 667), and the difference
-		is observable the moment an inlined comprehension ends: its iteration
-		variable is in the frame while the loop runs and gone afterwards, so
-		``'a' in [sys._getframe().f_locals for a in [0]][0]'' is False -- the read
-		happens after the comprehension.  A snapshot taken when sys._getframe() ran
-		answers True and cannot do otherwise, which is test_listcomps'
-		test_frame_locals in every one of its three scopes.
+			CPython's frame.f_locals is a view, not a copy (PEP 667), and the difference
+			is observable the moment an inlined comprehension ends: its iteration
+			variable is in the frame while the loop runs and gone afterwards, so
+			``'a' in [sys._getframe().f_locals for a in [0]][0]'' is False -- the read
+			happens after the comprehension.  A snapshot taken when sys._getframe() ran
+			answers True and cannot do otherwise, which is test_listcomps'
+			test_frame_locals in every one of its three scopes.
 
-		So the snapshot becomes the FALLBACK and the two things needed to re-derive
-		it are recorded instead: which method this frame is running, and how far it
-		is from the OUTER end of the chain.  Outer and not inner because that is the
-		end that does not move -- a later read is deeper, never shallower, so the
-		frames beneath are the same frames at the same distance from the bottom."
-		locals isNil ifFalse: [
-			frame @env0:dynamicInstVarAt: #'___liveLocals___' put: locals].
-		frame @env0:dynamicInstVarAt: #'___liveOuterIndex___'
-			put: pairs @env0:size @env0:- k.
-		frame @env0:dynamicInstVarAt: #'___liveMethod___' put: meth.
-		"...and the same distance measured in _frameContentsAt: LEVELS, which is
-		what lets a re-read skip the walk entirely -- see PyFrame >>
-		___liveLocalsFromLevels___.  The chain index above stays as the fallback
-		route, for a frame whose levels could not be aligned."
-		(pair @env0:atOrNil: 6) ifNotNil: [:ol |
-			frame @env0:dynamicInstVarAt: #'___liveOuterLevel___' put: ol.
-			"AND WHOSE STACK IT IS.  A generator's body runs on a process of its
-			own, so a frame built inside it is re-read after the body has yielded,
-			from the consumer's process -- whose stack it is not on.  The levels to
-			re-read are the owner's (PyFrame >> ___liveLocalsFromLevels___)."
-			frame @env0:dynamicInstVarAt: #'___liveProcess___' put: GsProcess @env0:_current.
-			"THE LEVEL'S OWN METHOD, which is not always ``meth'' above: a nested def
-			is a two-argument BLOCK and the pair identifies it by its HOME, so the
-			method to confirm a level against and the method to identify a frame by
-			are different objects for exactly that shape."
-			(pair @env0:atOrNil: 7) ifNotNil: [:am |
-				frame @env0:dynamicInstVarAt: #'___liveLevelMethod___' put: am]].
-		prev := frame].
+			So the snapshot becomes the FALLBACK and the two things needed to re-derive
+			it are recorded instead: which method this frame is running, and how far it
+			is from the OUTER end of the chain.  Outer and not inner because that is the
+			end that does not move -- a later read is deeper, never shallower, so the
+			frames beneath are the same frames at the same distance from the bottom."
+			locals isNil ifFalse: [
+				frame @env0:dynamicInstVarAt: #'___liveLocals___' put: locals].
+			frame @env0:dynamicInstVarAt: #'___liveOuterIndex___'
+				put: pairs @env0:size @env0:- k.
+			frame @env0:dynamicInstVarAt: #'___liveMethod___' put: meth.
+			"...and the same distance measured in _frameContentsAt: LEVELS, which is
+			what lets a re-read skip the walk entirely -- see PyFrame >>
+			___liveLocalsFromLevels___.  The chain index above stays as the fallback
+			route, for a frame whose levels could not be aligned."
+			(pair @env0:atOrNil: 6) ifNotNil: [:ol |
+				frame @env0:dynamicInstVarAt: #'___liveOuterLevel___' put: ol.
+				"AND WHOSE STACK IT IS.  A generator's body runs on a process of its
+				own, so a frame built inside it is re-read after the body has yielded,
+				from the consumer's process -- whose stack it is not on.  The levels to
+				re-read are the owner's (PyFrame >> ___liveLocalsFromLevels___)."
+				frame @env0:dynamicInstVarAt: #'___liveProcess___' put: GsProcess @env0:_current.
+				"THE LEVEL'S OWN METHOD, which is not always ``meth'' above: a nested def
+				is a two-argument BLOCK and the pair identifies it by its HOME, so the
+				method to confirm a level against and the method to identify a frame by
+				are different objects for exactly that shape."
+				(pair @env0:atOrNil: 7) ifNotNil: [:am |
+					frame @env0:dynamicInstVarAt: #'___liveLevelMethod___' put: am]].
+			prev := frame]].
 	^ frame
 
 ]
@@ -3757,6 +3826,13 @@ BaseException class >> ___nestedFrameNameFor___: aMethod line: aLine block: aBlo
 	this can only ADD precision, never remove a name that used to resolve."
 
 	| exact byLine |
+	"A function whose code object was RENAMED for its frame -- _typing's lazy
+	PEP 695 bound, constraint, default or alias value, which CPython evaluates
+	in a function named for the parameter or alias (#2442) -- is named by it,
+	whatever its source says: the parser's ``lambda:'' is stamped at the
+	statement's keyword and reads as ``<lambda>'' or not at all."
+	(self ___codeNamingFrameOfBlock___: aBlockMethod) ifNotNil: [:code |
+		^ code @env0:dynamicInstVarAt: #'co_name'].
 	exact := aBlockMethod isNil
 		ifTrue: [nil]
 		ifFalse: [self ___stampedNameForBlock___: aBlockMethod].
@@ -3856,7 +3932,8 @@ BaseException class >> ___nestedFunctionNameFor___: aMethod line: aLine [
 	key := { aMethod. aLine }.
 	^ cache @env0:at: key ifAbsent: [
 		| name |
-		name := self ___deriveNestedFunctionNameFor___: aMethod line: aLine.
+		name := self ___reportedFunctionName___:
+			(self ___deriveNestedFunctionNameFor___: aMethod line: aLine).
 		cache @env0:at: key put: name.
 		name]
 
@@ -3973,7 +4050,12 @@ BaseException class >> ___noteCode___: aCode forBlockMethod: aBlockMethod [
 	Session-local, and keyed by the METHOD OBJECT, so an entry can never answer
 	for a recycled OOP.  It holds one entry per distinct def site, however many
 	closures that site makes: every closure of one def shares its compiled
-	method, and the latest code wins.
+	method, and the FIRST code wins, as it does for the def site's
+	``__code__'' (ExecBlockAttrs class >> staticSlotAt:attr:put:).  So a
+	frame's f_code is its function's __code__ however often the def ran.  The
+	latest used to win, and a mark set on ``f.__code__'' -- _typing's
+	(___isHiddenFrameCode___:, ___codeNamingFrameOfBlock___:) -- was then on a
+	code no frame of a second closure reported.
 
 	A GrailMethodTable, so a def site no class owns -- a function exec()
 	defined -- is held only as long as it lives.  Held strongly, its block led
@@ -3985,7 +4067,7 @@ BaseException class >> ___noteCode___: aCode forBlockMethod: aBlockMethod [
 	table isNil ifTrue: [
 		table := GrailMethodTable new.
 		SessionTemps current at: #'GrailBlockMethodCodes' put: table].
-	table at: aBlockMethod put: aCode
+	(table includesKey: aBlockMethod) ifFalse: [table at: aBlockMethod put: aCode]
 
 ]
 
@@ -4661,7 +4743,7 @@ BaseException class >> ___pythonFrameNameFor___: aSelector [
 	| key |
 	key := self ___methodTableKeyFor___: aSelector.
 	key isNil ifTrue: [^ nil].
-	^ UnboundMethod @env0:___writtenNameOf___: key
+	^ self ___reportedFunctionName___: (UnboundMethod @env0:___writtenNameOf___: key)
 
 ]
 
@@ -5043,6 +5125,30 @@ BaseException class >> ___registerMiSecondaryBase___: aBase for: aClass [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___reportedFunctionName___: aName [
+	"The name CPython reports for a function Grail generated under another
+	one, else aName.  The PEP 695 annotation scope the parser writes as ``def
+	___generic_parameters_of_C___'' (PythonParser >>
+	___rewriteTypeParamStatement___) is ``<generic parameters of C>'' in a
+	frame, a traceback and its code object's co_name (#2440).  A qualified
+	name is answered with its last part renamed."
+
+	| s n prefix k |
+	(aName isNil or: [(aName isKindOf: CharacterCollection) not]) ifTrue: [^ aName].
+	s := aName asString.
+	prefix := '___generic_parameters_of_'.
+	n := s size.
+	(n > (prefix size + 3) and: [s endsWith: '___']) ifFalse: [^ aName].
+	k := s indexOfSubCollection: prefix.
+	k = 0 ifTrue: [^ aName].
+	(k = 1 or: [(s at: k - 1) == $.]) ifFalse: [^ aName].
+	((s copyFrom: k to: n) includes: $.) ifTrue: [^ aName].
+	^ (s copyFrom: 1 to: k - 1) , '<generic parameters of '
+		, (s copyFrom: k + prefix size to: n - 3) , '>'
+
+]
+
 { #category : 'Grail-Current Exception' }
 BaseException class >> ___reRaise___: lexicalException [
 	"A bare ``raise''.  ``lexicalException'' is the ___ex of the textually
@@ -5382,7 +5488,8 @@ BaseException class >> ___soleNestedFunctionNameIn___: aMethod [
 	key := aMethod.
 	^ cache at: key ifAbsent: [
 		| name |
-		name := self ___deriveSoleNestedFunctionNameIn___: aMethod.
+		name := self ___reportedFunctionName___:
+			(self ___deriveSoleNestedFunctionNameIn___: aMethod).
 		cache at: key put: name.
 		name]
 
@@ -5503,7 +5610,8 @@ BaseException class >> ___stampedNameForBlock___: aBlockMethod [
 		SessionTemps current at: #'GrailBlockStampCache' put: cache].
 	^ cache at: aBlockMethod ifAbsent: [
 		| name |
-		name := self ___deriveStampedNameForBlock___: aBlockMethod.
+		name := self ___reportedFunctionName___:
+			(self ___deriveStampedNameForBlock___: aBlockMethod).
 		cache at: aBlockMethod put: name.
 		name]
 
@@ -6365,6 +6473,7 @@ BaseException >> ___buildFramesFromCapturedStack___: aCode pos: posArray freshRa
 	answered ifTrue: [
 		self ___attachFrameLocalsFrom___: pushedFrames
 			capture: (walkable @env0:at: 1).
+		self ___dropHiddenTracebackFramesDownTo___: before.
 		self ___linkTracebackFramesDownTo___: before.
 		self ___noteCatcherPosition___: pushedFrames
 			capture: (walkable @env0:at: 1) code: aCode].
@@ -6953,6 +7062,33 @@ BaseException >> ___codeForMethod___: aMethod name: aName ip: anIp aCode: catchC
 			ifTrue: [^ real]].
 	^ PyCode @env0:name: aName filename: filename
 		firstlineno: (BaseException ___firstLineForFrameNamed___: aName method: aMethod)
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___dropHiddenTracebackFramesDownTo___: aNode [
+	"Unlink, from the nodes the walk just made -- the head down to aNode, as
+	___linkTracebackFramesDownTo___: has them -- every node whose frame runs a
+	hidden code object (BaseException class >> ___isHiddenFrameCode___:).
+	After the locals are attached, which pair each pushed frame with its own
+	node, and before the frames are linked, so a kept frame's f_back skips the
+	hidden ones as its caller's would in CPython."
+
+	| prev tb next |
+	prev := nil.
+	tb := tracebackObj.
+	[tb notNil and: [tb ~~ None and: [tb ~~ aNode]]] whileTrue: [
+		next := tb @env0:dynamicInstVarAt: #'tb_next'.
+		(BaseException ___isHiddenFrameCode___:
+				((tb @env0:dynamicInstVarAt: #'tb_frame') @env0:dynamicInstVarAt: #'f_code'))
+			ifTrue: [
+				prev isNil
+					ifTrue: [tracebackObj := next]
+					ifFalse: [prev @env0:dynamicInstVarAt: #'tb_next' put: next]]
+			ifFalse: [prev := tb].
+		tb := next].
+	tracebackObj == None ifTrue: [tracebackObj := nil].
+	^ self
 
 ]
 

@@ -2917,10 +2917,27 @@ importlib class >> ___copyMethod___: sel from: aProvider to: aClass category: aC
 		source reads the exec's globals through it (Behavior >>
 		___grailRememberCompileScope___:)."
 		^ [aClass perform: #'___compileMethod:category:scope:' env: 1
-			withArguments: { src. aCategory. aProvider @env1:___grailCompileScope___ }]
+			withArguments: { src. aCategory. self ___copyScopeFor___: meth in: aProvider }]
 				on: Error do: [:e | e return: nil]].
 	"A text method whose source cannot be read: share the method object."
 	^ self ___installMethod___: meth in: aClass as: sel category: aCategory
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___copyScopeFor___: aMethod in: aClass [
+	"What a recompile of aMethod's text, a method of aClass, resolves names in
+	first (Behavior >> ___grailRuntimeCompileDictionaries___:): the class the
+	def was written in, which the copy reads its closure cells and defaults
+	from, and an exec's globals when aClass was defined in exec'd source
+	(Behavior >> ___grailRememberCompileScope___:)."
+
+	| scopes |
+	scopes := SymbolList with: (SymbolDictionary new
+		at: PyMethodIRBuilder definingClassName put: (self ___definingClassOf___: aMethod);
+		yourself).
+	(aClass @env1:___grailCompileScope___) ifNotNil: [:scope | scopes add: scope].
+	^ scopes
 
 ]
 
@@ -3033,7 +3050,7 @@ importlib class >> ___copySessionMethod___: sel from: aProvider to: aClass prefi
 		"With the original's scope, as ___copyMethod___:from:to:category:."
 		^ [aClass perform: #'___compileSessionMethod:category:scope:' env: 1
 			withArguments: { aPrefix , src. 'Grail-Dynamic Rebinding Originals'.
-				aProvider @env1:___grailCompileScope___ }]
+				self ___copyScopeFor___: meth in: aProvider }]
 				on: Error do: [:e | e return: nil]].
 	[aClass perform: #'___installSessionMethod:as:' env: 1
 		withArguments: { meth. ownShadow }]
@@ -3098,6 +3115,36 @@ importlib class >> ___defaultMroOf___: aClass [
 		ifFalse: [^ self ___visibleMroOf___: aClass].
 	^ self ___visibleMro___: (self ___c3Linearize___: aClass bases: (self ___basesOf___: aClass))
 		of: aClass
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___definingClassNamedIn___: aMethod [
+	"The class aMethod's code names as the one it was written in, or nil when
+	it names none -- it reads no closure cell and no default.  A block's
+	literals are its own, and a class statement's helper is a literal of the
+	method that performs it, so both are asked."
+
+	aMethod literals do: [:literal |
+		((literal isKindOf: SymbolAssociation)
+			and: [literal key == PyMethodIRBuilder definingClassName])
+				ifTrue: [^ literal value].
+		(literal isKindOf: GsNMethod) ifTrue: [
+			(self ___definingClassNamedIn___: literal) ifNotNil: [:aClass | ^ aClass]]].
+	^ nil
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___definingClassOf___: aMethod [
+	"The class whose body the def of aMethod was written in: the one its code
+	names, which a copy on another class keeps (PyMethodIRBuilder >>
+	definingClassNode), else the class it was compiled for."
+
+	| aClass |
+	aClass := (self ___definingClassNamedIn___: aMethod)
+		ifNil: [self @env1:___grailDefiningClassOf___: aMethod].
+	^ aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass]
+
 ]
 
 { #category : 'Grail-Source Registry' }
@@ -3712,7 +3759,11 @@ importlib class >> ___foreignBaseProvides___: aName forClass: aClass mergingFrom
 	(sourceIdx > 0 and: [(mro indexOf: ShimForeignSubclass) > sourceIdx]) ifTrue: [^ false].
 	aName == #'__new__' ifTrue: [^ true].
 	types := ShimForeignSubclass ___foreignMroOf: aClass.
-	types isEmpty ifTrue: [^ ShimForeignSubclass includesSelector: aName environmentId: 1].
+	"With no C type to ask, ShimForeignSubclass's own operators stand for it --
+	but not its __init__, which is the type's only when the type has one
+	(ShimForeignSubclass>>___init__:kw:)."
+	types isEmpty ifTrue: [
+		^ aName ~~ #'__init__' and: [ShimForeignSubclass includesSelector: aName environmentId: 1]].
 	objects := [Object @env1:___pyAttrLoad___: aName]
 		on: AbstractException do: [:ex | ex return: nil].
 	^ types anySatisfy: [:each |
@@ -5822,7 +5873,9 @@ importlib class >> ___has___: aName of: aBase givenTo: aClass [
 	another's.  aClass holds nothing when its superclass chain leads to aBase.
 
 	Of the methods compiled on either, not the dispatchers over them.  A class
-	type() made may have no dictionary of those."
+	type() made may have no dictionary of those.  Two classes one function made
+	hold methods of one text, so a copy of the right one's is told by the class
+	it names too (___definingClassNamedIn___:)."
 
 	| holder value compiled copies given methods |
 	holder := aClass @env1:___dynInstVars___.
@@ -5849,10 +5902,11 @@ importlib class >> ___has___: aName of: aBase givenTo: aClass [
 		ours := (copies value: sides value) select: [:sel |
 			(sides value categoryOfSelector: sel environmentId: 1) == #'Grail-MI-Inherited'].
 		methods := methods + ours size.
-		ours size = theirs size and: [theirs allSatisfy: [:sel | | mine |
+		ours size = theirs size and: [theirs allSatisfy: [:sel | | mine his |
 			mine := (compiled value: sides value) at: sel otherwise: nil.
-			mine ~~ nil and: [mine sourceString
-				= ((compiled value: sides key) at: sel) sourceString]]]])
+			his := (compiled value: sides key) at: sel.
+			mine ~~ nil and: [mine sourceString = his sourceString
+				and: [(self ___definingClassNamedIn___: mine) == (self ___definingClassNamedIn___: his)]]]]])
 					and: [given ~~ nil or: [methods > 0]]
 
 ]
@@ -7935,7 +7989,7 @@ importlib class >> ___irMethodFor___: aMethod on: aClass [
 	| builder |
 	builder := self ___irBuilderForMethod___: aMethod.
 	builder isNil ifTrue: [^ nil].
-	^ [builder ___irGenerateFor___: aClass]
+	^ [builder ___irGenerateFor___: aClass definer: (self ___definingClassOf___: aMethod)]
 		on: Error do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil]
@@ -7946,13 +8000,14 @@ importlib class >> ___irMethodFor___: aMethod on: aClass [
 importlib class >> ___irMethodFor___: aMethod on: aClass as: aSelector [
 	"___irMethodFor___:on:, generated under aSelector -- the prefixed key a
 	shadow or direct copy is installed under, which it must also answer as
-	its own selector (PyMethodIRBuilder >> ___irGenerateFor___:as:).  nil
+	its own selector (PyMethodIRBuilder >> ___irGenerateFor___:as:definer:).  nil
 	when it cannot be generated."
 
 	| builder |
 	builder := self ___irBuilderForMethod___: aMethod.
 	builder isNil ifTrue: [^ nil].
-	^ [builder ___irGenerateFor___: aClass as: aSelector]
+	^ [builder ___irGenerateFor___: aClass as: aSelector
+			definer: (self ___definingClassOf___: aMethod)]
 		on: Error do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil]
@@ -8829,7 +8884,7 @@ importlib class >> ___irRegenerate___: aMethod onto: aClass category: aCategory 
 	builder := self ___irBuilderForMethod___: aMethod.
 	builder isNil ifTrue: [^ nil].
 	sel := aMethod selector.
-	meth := [builder ___irRegenerateOn___: aClass]
+	meth := [builder ___irRegenerateOn___: aClass definer: (self ___definingClassOf___: aMethod)]
 		on: Error do: [:ex |
 			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 			ex return: nil].
@@ -14235,7 +14290,7 @@ importlib class >> ___setAside___: aSelector of: aClass [
 			ifFalse: [
 				aClass @env1:___compileSessionMethod: more , source
 					category: 'Grail-Dynamic Rebinding Originals'
-					scope: aClass @env1:___grailCompileScope___].
+					scope: (self ___copyScopeFor___: original in: aClass)].
 		BoundMethod @env1:___grailPinSelector___: shadow in: aClass.
 		BoundMethod @env1:___grailPinSelector___: aSelector in: aClass].
 	(aClass includesSelector: shadow environmentId: 1)

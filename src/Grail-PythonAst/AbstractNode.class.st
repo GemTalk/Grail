@@ -1361,7 +1361,7 @@ AbstractNode >> ___emitIRClassBodyRuntimeStoreOf___: aNameSymbol from: aValueNod
 
 { #category : 'Grail-IR Codegen' }
 AbstractNode >> ___emitIRClassCellStoreOf___: aNameSymbol from: aValueNode on: aBuilder [
-	"``(self ___classCellSetter___: #'___cellSetter_x___') value: (v)'' -- the
+	"``<PyMethodIRBuilder >> classCellSetter: x> value: (v)'' -- the
 	store of a name ___nameStoreRoutesToClassCell___: sends to the enclosing
 	function past a method-local class, the IR twin of
 	___printClassCellStoreOf___:from:on:.  ``value:'' is env 0: the setter is
@@ -1376,10 +1376,7 @@ AbstractNode >> ___emitIRClassCellStoreOf___: aNameSymbol from: aValueNode on: a
 	CallAst addCapturedWriteName: sym.
 	^ aBuilder
 		send: #value:
-		to: (aBuilder
-			send: #'___classCellSetter___:' to: aBuilder selfNode
-			with: { aBuilder obj: ('___cellSetter_' , sym asString , '___') asSymbol }
-			env: 1)
+		to: (aBuilder classCellSetter: sym)
 		with: { aValueNode } env: 0
 
 ]
@@ -1402,9 +1399,9 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	class (CallAst class >> ___irModuleClassCellKeyFor___:, #2388)."
 	(CallAst ___irModuleClassCellKeyFor___: aBuilder) ifNotNil: [:key |
 		^ aBuilder
-			send: #'___moduleClassCell___:'
+			send: #'___classCell___:of:'
 			to: aBuilder selfNode
-			with: { aBuilder obj: key }
+			with: { aBuilder obj: key. aBuilder definingClassNode }
 			env: 1].
 	CallAst classDefIsModuleScope == false ifFalse: [
 		^ aBuilder
@@ -1416,11 +1413,7 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 			with: { } env: 1].
 	CallAst addCapturedClassName: CallAst classBeingCompiled.
 	CallAst classNeedsClassCell: true.
-	^ aBuilder
-		send: #'___classCell___:'
-		to: aBuilder selfNode
-		with: { aBuilder obj: ('___cell_' , CallAst classBeingCompiled asString , '___') asSymbol }
-		env: 1
+	^ aBuilder classCell: CallAst classBeingCompiled
 
 ]
 
@@ -3705,7 +3698,7 @@ AbstractNode >> ___noteNamesIn___: aScope [
 
 { #category : 'Grail-codegen helpers' }
 AbstractNode >> ___printClassCellStoreOf___: aNameSymbol from: rhsSource on: aStream [
-	"``((self @env1:___classCellSetter___: #'___cellSetter_x___') value: (v))''
+	"``(<CallAst class >> ___classCellSetterOf___: x> value: (v))''
 	-- the store of a name ___nameStoreRoutesToClassCell___: sends to the
 	enclosing function past a method-local class, as an EXPRESSION with no
 	trailing period: the setter block answers the value it stored, so the
@@ -3715,9 +3708,9 @@ AbstractNode >> ___printClassCellStoreOf___: aNameSymbol from: rhsSource on: aSt
 
 	CallAst addCapturedWriteName: aNameSymbol asSymbol.
 	aStream
-		nextPutAll: '((self @env1:___classCellSetter___: #''___cellSetter_';
-		nextPutAll: aNameSymbol asString;
-		nextPutAll: '___'') value: (';
+		nextPut: $(;
+		nextPutAll: (CallAst ___classCellSetterOf___: aNameSymbol);
+		nextPutAll: ' value: (';
 		nextPutAll: rhsSource;
 		nextPutAll: '))'
 

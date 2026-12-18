@@ -476,6 +476,24 @@ PythonParser class >> parseEvalInput: aString [
 ]
 
 { #category : 'Grail-parsing - type params' }
+PythonParser >> ___addHeaderToken: anIndex renaming: aDictionary reading: aName as: anOuterName into: out [
+	"___addToken:renaming:into: for a token of a generic class's bases and
+	keywords, where a READ of the class's own name aName is spelled anOuterName
+	instead, when that is not nil (___rewriteTypeParamStatement___).  Only a
+	read: an attribute after a dot and a keyword's name before its ``='' are
+	not the class's name."
+
+	| token |
+	token := tokens at: anIndex.
+	(anOuterName notNil and: [token isName and: [token value asString = aName
+		and: [(anIndex > 1 and: [(tokens at: anIndex - 1) isOp: '.']) not
+		and: [(anIndex < tokens size and: [(tokens at: anIndex + 1) isOp: '=']) not]]]])
+			ifTrue: [^ self ___synth: anOuterName like: token into: out].
+	self ___addToken: anIndex renaming: aDictionary into: out
+
+]
+
+{ #category : 'Grail-parsing - type params' }
 PythonParser >> ___addToken: anIndex renaming: aDictionary into: out [
 	"Append the token at anIndex -- or, for a NAME aDictionary renames, its new
 	spelling, placed where the token was."
@@ -1014,6 +1032,28 @@ PythonParser >> ___classBodyNamedExprIn___: node top: isTop [
 			(self ___classBodyNamedExprIn___: (node instVarAt: i) top: false)
 				ifNotNil: [:found | ^ found]]].
 	^ nil
+
+]
+
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___classHeaderAfter___: rb reads: aName [
+	"Whether the bases and keywords of a generic class whose type parameters
+	close at rb read the class's own name aName: a NAME that is neither an
+	attribute after a dot nor a keyword's name before its ``=''
+	(___rewriteTypeParamStatement___, #2441)."
+
+	| open close |
+	open := rb + 1.
+	(open <= tokens size and: [(tokens at: open) isOp: '(']) ifFalse: [^ false].
+	close := self ___indexOfClose___: open.
+	close isNil ifTrue: [^ false].
+	open + 1 to: close - 1 do: [:k |
+		| t |
+		t := tokens at: k.
+		(t isName and: [t value asString = aName
+			and: [((tokens at: k - 1) isOp: '.') not
+			and: [((tokens at: k + 1) isOp: '=') not]]]) ifTrue: [^ true]].
+	^ false
 
 ]
 
@@ -3388,7 +3428,7 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 	statement."
 
 	| i decoRanges kwTok nameTok isDef isClass lb rb params w ref out names c indent
-	  bodyStart bodyEnd end name segs valueEnd inClassBody bindings |
+	  bodyStart bodyEnd end name segs valueEnd inClassBody bindings outer |
 	i := position.
 	decoRanges := OrderedCollection new.
 	[i <= tokens size and: [(tokens at: i) isOp: '@']] whileTrue: [
@@ -3434,13 +3474,39 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 	params do: [:p | names := names , (bindings at: (p at: 2) ifAbsent: [p at: 2]) , ','].
 	out := OrderedCollection new.
 	inClassBody := classNesting > 0.
+	"THE CLASS'S OWN NAME is not bound in CPython's annotation scope: the
+	 statement's result is stored in the enclosing scope after the scope
+	 returns, so ``class C[T](C)'' reads the EARLIER C (#2441).  The ``class C''
+	 in the scope function binds C, which made every read of C there -- the base
+	 first, before the statement bound it -- an UnboundLocalError.  At module or
+	 function level it is declared global or nonlocal, as the generic-def
+	 rewrite declares its function's name, so the class statement binds the
+	 enclosing C and a read before it finds the earlier one.  In a CLASS BODY no
+	 declaration reaches the class namespace, so a header that reads the name
+	 is given it as the scope function's default, evaluated in the class body
+	 where CPython's scope reads it (through __classdict__)."
+	outer := nil.
+	(isClass and: [inClassBody
+		and: [(params anySatisfy: [:p | (p at: 2) = name]) not
+		and: [self ___classHeaderAfter___: rb reads: name]]])
+			ifTrue: [outer := '___tpouter___'].
 	inClassBody ifTrue: [
 		self ___synth: 'if True:' like: ref into: out.
 		self ___synthType: #NEWLINE like: ref into: out.
 		self ___synthType: #INDENT like: ref into: out].
-	self ___synth: 'def ' , w , '():' like: ref into: out.
+	outer isNil
+		ifTrue: [self ___synth: 'def ' , w , '():' like: ref into: out]
+		ifFalse: [
+			self ___synth: 'def ' , w , '(' , outer , '=' like: ref into: out.
+			self ___synthType: #NAME value: name like: nameTok into: out.
+			self ___synth: '):' like: ref into: out].
 	self ___synthType: #NEWLINE like: ref into: out.
 	self ___synthType: #INDENT like: ref into: out.
+	(isClass and: [inClassBody not]) ifTrue: [
+		self ___synth: (((variableStack size > 1) and: [((globalStack last) includes: name asSymbol) not])
+				ifTrue: ['nonlocal '] ifFalse: ['global ']) , name
+			like: ref into: out.
+		self ___synthType: #NEWLINE like: ref into: out].
 	self ___synth: '___typing___ = __import__(''_typing'')' like: ref into: out.
 	self ___synthType: #NEWLINE like: ref into: out.
 	params do: [:p | self ___emitTypeParam: p like: ref into: out renaming: bindings].
@@ -3459,12 +3525,12 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 			self ___checkTypeParams___: params.
 			self ___synth: 'class ' , name , '(' like: ref into: out.
 			(segs reject: [:s | self ___isKeywordArgument___: s]) do: [:s |
-				s do: [:k | self ___addToken: k renaming: bindings into: out].
+				s do: [:k | self ___addHeaderToken: k renaming: bindings reading: name as: outer into: out].
 				self ___synth: ',' like: ref into: out].
 			self ___synth: '___typing___._grail_generic_base((' , names , '))' like: ref into: out.
 			(segs select: [:s | self ___isKeywordArgument___: s]) do: [:s |
 				self ___synth: ',' like: ref into: out.
-				s do: [:k | self ___addToken: k renaming: bindings into: out]].
+				s do: [:k | self ___addHeaderToken: k renaming: bindings reading: name as: outer into: out]].
 			self ___synth: '):' like: ref into: out.
 			self ___synthType: #NEWLINE like: ref into: out.
 			self ___synthType: #INDENT like: ref into: out.

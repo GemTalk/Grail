@@ -136,8 +136,9 @@ PyCode class >> name: aName qualname: aQualname filename: aFilename firstlineno:
 
 	| inst |
 	inst := self new.
-	inst dynamicInstVarAt: #'co_name' put: aName.
-	inst dynamicInstVarAt: #'co_qualname' put: aQualname.
+	"A PEP 695 scope function's name is CPython's (#2440)."
+	inst dynamicInstVarAt: #'co_name' put: (BaseException ___reportedFunctionName___: aName).
+	inst dynamicInstVarAt: #'co_qualname' put: (BaseException ___reportedFunctionName___: aQualname).
 	inst dynamicInstVarAt: #'co_filename' put: aFilename.
 	inst dynamicInstVarAt: #'co_firstlineno' put: aLine.
 	^ inst
@@ -179,7 +180,7 @@ PyCode class >> name: aName qualname: aQualname firstlineno: aLine argcount: arg
 	| inst |
 	inst := self name: aName firstlineno: aLine argcount: argc
 		posonlyargcount: poargc kwonlyargcount: kwargc.
-	inst dynamicInstVarAt: #'co_qualname' put: aQualname.
+	inst dynamicInstVarAt: #'co_qualname' put: (BaseException ___reportedFunctionName___: aQualname).
 	^ inst
 
 ]

@@ -183,7 +183,7 @@ AssignAst >> ___emitIRChainOn___: aBuilder [
 
 { #category : 'Grail-IR Codegen' }
 AssignAst >> ___emitIRClassCellStoreOn___: aBuilder name: nm [
-	"(self ___classCellSetter___: #'___cellSetter_x___') value: (v)
+	"<PyMethodIRBuilder >> classCellSetter: x> value: (v)
 
 	``value:'' is env 0: the setter is a Smalltalk one-argument block the
 	enclosing frame handed to the class, and an env-1 value: cannot exist on
@@ -193,9 +193,7 @@ AssignAst >> ___emitIRClassCellStoreOn___: aBuilder name: nm [
 	CallAst addCapturedWriteName: nm.
 	v := value ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
-	setter := aBuilder
-		send: #'___classCellSetter___:' to: aBuilder selfNode
-		with: { aBuilder obj: ('___cellSetter_' , nm asString , '___') asSymbol } env: 1.
+	setter := aBuilder classCellSetter: nm.
 	aBuilder add: (aBuilder send: #value: to: setter with: { v } env: 0).
 	^ self
 
@@ -1101,9 +1099,8 @@ AssignAst >> printSmalltalkOn: aStream [
 			and: [tgt ___enclosingFunctionLocalBeyondClass___: tgt id]]]]) ifTrue: [
 				CallAst addCapturedWriteName: tgt id.
 				aStream
-					nextPutAll: '(self @env1:___classCellSetter___: #''___cellSetter_';
-					nextPutAll: tgt id;
-					nextPutAll: '___'') value: '.
+					nextPutAll: (CallAst ___classCellSetterOf___: tgt id);
+					nextPutAll: ' value: '.
 				value printSmalltalkWithParenthesisOn: aStream.
 				aStream nextPut: $..
 				^ self
