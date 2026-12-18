@@ -3404,9 +3404,12 @@ ByteArray >> __mul__: count [
 
 { #category : 'Grail-Comparison' }
 ByteArray >> __ne__: other [
-	"Compare bytes for inequality"
+	"Compare bytes for inequality: the bytes type's own comparison, never a
+	subclass's __eq__ (___builtinEq___:), and a punt passed on for the
+	reflected operand rather than negated."
 	| result |
-	result := self __eq__: other.
+	result := self ___builtinEq___: other.
+	(result @env0:== NotImplemented) ifTrue: [^ result].
 	^ result @env0:not
 
 ]

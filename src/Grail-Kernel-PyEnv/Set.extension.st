@@ -255,9 +255,14 @@ Set >> __lt__: other [
 
 { #category : 'Grail-Comparison' }
 Set >> __ne__: other [
-	"True iff self and other differ."
+	"True iff self and other differ: the set type's own comparison, never a
+	subclass's __eq__ (___builtinEq___:), and a punt passed on for the
+	reflected operand rather than negated."
 
-	^ (self __eq__: other) @env0:not
+	| eqr |
+	eqr := self ___builtinEq___: other.
+	(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
+	^ eqr @env0:not
 
 ]
 

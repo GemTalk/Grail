@@ -993,7 +993,6 @@ Float >> __eq__: other [
 	0.40625 == Fraction(13, 32) was wrongly False.  A plain object with only
 	the inherited identity __eq__ keeps the kernel = (identity) answer."
 
-	| refOwner |
 	(other isKindOf: complex) ifTrue: [^ other __eq__: self].
 	"bool is an int subclass in Python (True == 1.0, False == 0.0), but Grail's
 	bool maps to the kernel Boolean (not a Number), so ``self = other'' would
@@ -1009,11 +1008,8 @@ Float >> __eq__: other [
 	"...and so does a Python class over a kernel container, ``class C(list)''
 	with its own __eq__, which is not a PythonInstance (test_descr
 	test_rich_comparisons)."
-	(other isKindOf: Number) ifFalse: [
-		refOwner := other @env0:class @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1.
-		(refOwner ~~ nil and: [refOwner ~~ object
-			and: [(other isKindOf: PythonInstance) or: [refOwner ___grailIsPythonClass___]]])
-				ifTrue: [^ other @env0:perform: #'__eq__:' env: 1 withArguments: { self }]].
+	(self ___cmpOperandOwnsEq___: other)
+		ifTrue: [^ other @env0:perform: #'__eq__:' env: 1 withArguments: { self }].
 	^ self @env0:= (self ___comparandFor___: other)
 
 ]
@@ -1244,7 +1240,17 @@ Float >> __ne__: other [
 	spells NotImplemented, which is what made this hard to see."
 
 	| equal |
-
+	"An operand that __eq__: hands the comparison to -- a complex, a wheel's
+	object, a Python object with its own __eq__ (___cmpOperandOwnsEq___:) --
+	gets its REFLECTED __ne__ instead, as in CPython, where this type's own
+	comparison answers NotImplemented for it: ___cmpNe___ then asks that
+	operand's __ne__, which is object.__ne__ negating the TRUTH of its
+	__eq__ unless it has one of its own.  Negating its __eq__ here skipped
+	such a __ne__ (``1 != E()'') and sent Smalltalk #not to whatever the
+	__eq__ answered, a str or an array: an uncatchable MessageNotUnderstood."
+	((other isKindOf: complex) or: [(other isKindOf: ShimForeignObject)
+			or: [self ___cmpOperandOwnsEq___: other]])
+		ifTrue: [^ NotImplemented].
 	equal := self __eq__: other.
 	(equal @env0:== NotImplemented) ifTrue: [^ equal].
 	^ equal @env0:not

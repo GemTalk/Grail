@@ -563,10 +563,11 @@ SequenceableCollection >> __ne__: other [
 	"Return True if sequences are not equal.  Mirror __eq__:'s NotImplemented
 	fall-through: when __eq__: punts (a non-sequence operand), return the
 	sentinel so the ``!='' operator (___cmpNe___) tries the reflected
-	comparison rather than negating a non-Boolean."
+	comparison rather than negating a non-Boolean.  The comparison is the
+	sequence type's own, never a subclass's __eq__ (___builtinEq___:)."
 
 	| eqr |
-	eqr := self __eq__: other.
+	eqr := self ___builtinEq___: other.
 	(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
 	^ eqr @env0:not
 
