@@ -6157,12 +6157,17 @@ importlib class >> ___installMethod___: aMethod in: aClass as: aSelector categor
 	method's inClass, not the class whose dictionary holds it.  Errors are
 	swallowed, as every copier's are."
 
-	| md |
+	| md old |
 	[md := aClass persistentMethodDictForEnv: 1.
 	 md isNil ifTrue: [^ self].
+	 old := md at: aSelector otherwise: nil.
 	 md at: aSelector put: aMethod.
-	 Behavior _clearLookupCaches: 1.
-	 Behavior _clearLookupCaches: 0.
+	 "This selector's lookup caches, of aClass and the classes below it, as a
+	 source compile refreshes them; not every cache in the VM, which made
+	 every send that ran next look its method up again (#2587,
+	 PyMethodIRBuilder >> install)."
+	 aClass _refreshLookupCache: aSelector oldMethod: old env: 1.
+	 aClass _refreshLookupCache: aSelector oldMethod: nil env: 0.
 	 [aClass addCategory: aCategory environmentId: 1] on: Error do: [:e | e return: nil].
 	 aClass moveMethod: aSelector toCategory: aCategory environmentId: 1]
 		on: Error do: [:e | e return: nil]
