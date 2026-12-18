@@ -1538,9 +1538,12 @@ PyMethodIRBuilder >> install [
 	each install every send anywhere had to look its method up again.  An IR
 	install runs for every def of every class a method-local class statement
 	makes, so a namedtuple paid for it some twenty times over, spread across
-	whatever ran next (#2587).  Env 0 as well, as before, for the selector."
+	whatever ran next (#2587).
+	Only env's caches: a lookup in env 0 never reads an env-1 dictionary, and
+	a source compile into env 1 does not touch env 0's.  The env-0 refresh
+	this did as well cost twice the env-1 one (0.09 against 0.05 ms,
+	measured), a millisecond per namedtuple."
 	targetClass _refreshLookupCache: sel oldMethod: old env: env.
-	env = 0 ifFalse: [targetClass _refreshLookupCache: sel oldMethod: nil env: 0].
 	^ meth
 
 ]

@@ -6165,9 +6165,8 @@ importlib class >> ___installMethod___: aMethod in: aClass as: aSelector categor
 	 "This selector's lookup caches, of aClass and the classes below it, as a
 	 source compile refreshes them; not every cache in the VM, which made
 	 every send that ran next look its method up again (#2587,
-	 PyMethodIRBuilder >> install)."
+	 PyMethodIRBuilder >> install).  Env 1 only: the dictionary is env 1's."
 	 aClass _refreshLookupCache: aSelector oldMethod: old env: 1.
-	 aClass _refreshLookupCache: aSelector oldMethod: nil env: 0.
 	 [aClass addCategory: aCategory environmentId: 1] on: Error do: [:e | e return: nil].
 	 aClass moveMethod: aSelector toCategory: aCategory environmentId: 1]
 		on: Error do: [:e | e return: nil]
