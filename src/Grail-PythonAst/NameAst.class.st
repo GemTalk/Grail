@@ -408,6 +408,58 @@ NameAst >> ___classBodyBindsSpecialSpelling___ [
 
 ]
 
+{ #category : 'Grail-scoping' }
+NameAst >> ___classBodyHasBound___: aSymbol [
+	"Has the class body being emitted bound aSymbol by now -- the class-namespace
+	half of its LOAD_NAME?  The same name sets, gated the same way, that
+	___emitClassBodyValueWith___: reads a class-body name from: a sibling def or
+	its alias, a @staticmethod, a nested class or a class attribute once the
+	statement binding it has run (classBodyBoundNames), and a name bound in a
+	class-body loop, ``if'', ``try'', ``with'' or walrus, whose binding is a
+	run-time fact that read answers with the module global or the builtin when
+	it did not run.
+
+	Asked only within the class body's own emit window, never from a scope
+	nested in it: by CallAst >> ___scopeCallNameIsBound___ for the scope-reading
+	calls and a bare eval / exec (#2374, #2408), and by ___pythonBindingShadows___:
+	for every builtin fast path (#2409, #2505).  Those names are builtins', which
+	private-name mangling never touches."
+
+	| boundByNow |
+	boundByNow := CallAst classBodyBoundNames isNil
+		or: [CallAst classBodyBoundNames includes: aSymbol].
+	(CallAst classBodyConditionalNames notNil
+		and: [CallAst classBodyConditionalNames includes: aSymbol]) ifTrue: [^ true].
+	boundByNow ifFalse: [^ false].
+	(CallAst classMethodAliasTargets notNil
+		and: [CallAst classMethodAliasTargets includesKey: aSymbol]) ifTrue: [^ true].
+	^ { CallAst classFunctionNames. CallAst classStaticFunctionNames.
+		CallAst classNestedClassNames. CallAst classAttrNames }
+			anySatisfy: [:names | names notNil and: [names includes: aSymbol]]
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+NameAst >> ___classBodyNameHasAccessor___ [
+	"Does the class being compiled have an accessor pair for this name, which a
+	class-body read may ask?  A name with an unconditional assignment does --
+	unless the body has a def of the name too.  Then the class's method of that
+	name is the def, and a read that stands before both must not find it:
+
+	    class C:
+	        b = wrap(b)          # the b outside, or NameError
+	        def b(self): ...
+
+	The holder, which the caller asks first, has the value once there is one."
+
+	| nm |
+	nm := self ___mangledId___ asSymbol.
+	(CallAst classAttrNames notNil and: [CallAst classAttrNames includes: nm]) ifFalse: [^ false].
+	^ ({ CallAst classFunctionNames. CallAst classStaticFunctionNames }
+		anySatisfy: [:names | names notNil and: [names includes: nm]]) not
+
+]
+
 { #category : 'Grail-codegen helpers' }
 NameAst >> ___classBodySiblingDescriptorClass___ [
 	"For a class-body read of a sibling @staticmethod or @classmethod def: the
@@ -825,8 +877,7 @@ NameAst >> ___emitClassBodyValueWith___: e [
 			and: [CallAst classBodyConditionalNames includes: mangled asSymbol])
 			ifTrue: [
 				| alsoStatic |
-				alsoStatic := CallAst classAttrNames notNil
-					and: [CallAst classAttrNames includes: mangled asSymbol].
+				alsoStatic := self ___classBodyNameHasAccessor___.
 				^ e paren: [
 					e send: #'ifNil:' env: 0
 						to: [e paren: [
@@ -2000,8 +2051,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 			(CallAst classBodyConditionalNames notNil
 				and: [CallAst classBodyConditionalNames includes: self ___mangledId___ asSymbol]) ifTrue: [
 				| alsoStatic |
-				alsoStatic := CallAst classAttrNames notNil
-					and: [CallAst classAttrNames includes: self ___mangledId___ asSymbol].
+				alsoStatic := self ___classBodyNameHasAccessor___.
 				aStream
 					nextPutAll: '((';
 					nextPutAll: CallAst ___classBeingCompiledVar___;
@@ -2137,8 +2187,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				and: [CallAst classBodyConditionalNames includes: self ___mangledId___ asSymbol]]])
 				ifTrue: [
 					| alsoStatic |
-					alsoStatic := CallAst classAttrNames notNil
-						and: [CallAst classAttrNames includes: self ___mangledId___ asSymbol].
+					alsoStatic := self ___classBodyNameHasAccessor___.
 					aStream
 						nextPutAll: '((';
 						nextPutAll: CallAst ___classBeingCompiledVar___;
@@ -3479,11 +3528,17 @@ NameAst >> ___pythonBindingShadows___: aSymbol [
 	(CallAst moduleFunctionNames notNil
 		and: [CallAst moduleFunctionNames includes: aSymbol asSymbol]) ifTrue: [^ true].
 	"Not from inside a nested scope, where the class namespace is not visible
-	-- see ___inNestedScopeWithinClassBody___."
+	-- see ___inNestedScopeWithinClassBody___.  A class attribute of the name
+	anywhere in the body; and whatever else the body has bound by now
+	(___classBodyHasBound___:): a sibling def, a @staticmethod, a method alias
+	or a nested class once its statement has run (#2409), and a name bound in
+	a loop, ``if'', ``try'', ``with'' or walrus (#2505), whose class-body read
+	falls back to the builtin when the binding did not run."
 	(CallAst inClassBodyValueEmit
-		and: [CallAst classAttrNames notNil
-		and: [(CallAst classAttrNames includes: aSymbol asSymbol)
-		and: [self ___inNestedScopeWithinClassBody___ not]]]) ifTrue: [^ true].
+		and: [self ___inNestedScopeWithinClassBody___ not
+		and: [(CallAst classAttrNames notNil
+				and: [CallAst classAttrNames includes: aSymbol asSymbol])
+			or: [self ___classBodyHasBound___: aSymbol asSymbol]]]) ifTrue: [^ true].
 	"A DOIT (exec/eval) compiles against CALLER-PROVIDED globals, and a name
 	seeded from that dict shadows the builtin exactly as a module global
 	would: eval('lambda: len([])', {'len': fake}) must read fake

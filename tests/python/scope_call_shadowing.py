@@ -1,10 +1,12 @@
-"""Fixture (#2374): a binding named ``globals'', ``locals'', ``vars'' or
-``dir'' shadows the builtin, and a call of it calls the binding.
+"""Fixture (#2374, #2408): a binding named ``globals'', ``locals'', ``vars'',
+``dir'', ``eval'' or ``exec'' shadows the builtin, and a call of it calls the
+binding.
 
 CPython has no ``globals()'' form: the compiler loads the NAME, as for any
 call, and only the builtin function itself reads the calling frame.  Grail
-rewrites a bare no-argument call of each of the four at compile time, so the
-rewrite has to stand down wherever the name is not the builtin:
+rewrites a bare no-argument call of each of the four, and a bare one-argument
+``eval(src)'' / ``exec(src)'', at compile time, so the rewrite has to stand
+down wherever the name is not the builtin:
 
   * a local, parameter, import, def or class of a def or lambda, an enclosing
     def's binding (a closure, ``nonlocal'' too), and a comprehension target:
@@ -17,7 +19,11 @@ rewrite has to stand down wherever the name is not the builtin:
 
 Where the name is not bound, the builtin's answer is unchanged, and
 ``builtins.locals()'' / ``builtins.globals()'' still read the caller.  The
-module-level and class-body shapes are scope_call_shadowing_body.py.
+module-level and class-body shapes are scope_call_shadowing_body.py, which
+also holds a class body's def, @staticmethod, alias or nested class named like
+a builtin (#2409) and a class body binding one in a loop, ``if'', ``try'',
+``with'' or walrus (#2505): every builtin call and read in a class body asks
+the same class-namespace question.
 
 Both arms (IR, and GRAIL_IR_CODEGEN=0) must agree with CPython.
 """
@@ -188,6 +194,57 @@ def def_match():
             return vars()
 
 
+# eval and exec (#2408).
+
+def def_eval_exec_locals():
+    eval = lambda s: 'e-local'
+    exec = lambda s: 'x-local'
+    return (eval('1'), exec('pass'))
+
+
+def def_eval_exec_params(eval, exec):
+    return (eval('1'), exec('pass'))
+
+
+def def_eval_closure():
+    exec = lambda s: 'x-outer'
+
+    def inner():
+        return exec('pass')
+    return inner()
+
+
+def def_eval_comprehension_target():
+    return [eval('1') for eval in [lambda s: 'e-target']]
+
+
+def def_eval_lambda_param():
+    return (lambda eval: eval('1'))(lambda s: 'e-lam-param')
+
+
+def def_eval_unbound_local():
+    try:
+        eval('1')
+    except UnboundLocalError:
+        return 'UnboundLocalError'
+    eval = 1
+
+
+def def_eval_class_body_binds():
+    class K:
+        eval = lambda s: 'e-mine'
+        r = eval('1')
+    return K.r
+
+
+def def_eval_not_shadowed():
+    here = 2
+    ns = {}
+    exec('there = 3', ns)
+    return (eval('here + 1'), exec('here'), ns['there'],
+            [eval('x') for x in ['comp']], (lambda p: eval('p'))('lam'))
+
+
 # The builtins, where nothing binds the name.
 
 def def_not_shadowed():
@@ -236,10 +293,14 @@ for fn in (def_locals, def_import, def_def_and_class, def_closure, def_nonlocal,
            def_lambda_closure, def_class_body_sees_local, def_class_body_binds,
            def_walrus, def_match, def_not_shadowed, def_builtins_attribute,
            def_builtins_alias, def_builtins_values, def_global_alias, lambda_not_shadowed,
-           comprehension_not_shadowed):
+           comprehension_not_shadowed, def_eval_exec_locals, def_eval_closure,
+           def_eval_comprehension_target, def_eval_lambda_param,
+           def_eval_unbound_local, def_eval_class_body_binds, def_eval_not_shadowed):
     r[fn.__name__] = summarize(guarded(fn))
 r['def_params'] = summarize(guarded(lambda: def_params(
     lambda: 'g-param', lambda: 'l-param', lambda: 'v-param', lambda: 'd-param')))
+r['def_eval_exec_params'] = summarize(guarded(lambda: def_eval_exec_params(
+    lambda s: 'e-param', lambda s: 'x-param')))
 
 for name, prefix in ((BODY, 'module.'), (MODDEF, 'moddef.')):
     sys.modules.pop(name, None)
@@ -313,6 +374,23 @@ EXPECTED = {
     'moddef.class_module_def_after': 'd-def',
     'def_builtins_values': (('list', ['d', 'here', 'v']), ('dict', ['d', 'here', 'v']),
                             ('list', ['d', 'here', 'v']), ('dict', ['d', 'here', 'v'])),
+    'def_eval_exec_locals': ('e-local', 'x-local'),
+    'def_eval_exec_params': ('e-param', 'x-param'),
+    'def_eval_closure': 'x-outer',
+    'def_eval_comprehension_target': ['e-target'],
+    'def_eval_lambda_param': 'e-lam-param',
+    'def_eval_unbound_local': 'UnboundLocalError',
+    'def_eval_class_body_binds': 'e-mine',
+    'def_eval_not_shadowed': (3, None, 3, ['comp'], 'lam'),
+    'module.class_def_named': 'd-method',
+    'module.class_eval_exec_binds': (3, ('e-class', 'x-class')),
+    'module.module_eval_comprehension_target': ['e-target'],
+    'module.module_eval_lambda_param': 'x-lam-param',
+    'module.eval_module_unbound': ((5, ['t-comp']), 7, 9),
+    'module.eval_module_bound': (('e-module', ['e-module']), 'e-module', 'e-module'),
+    'module.eval_module_deleted': ((5, ['t-comp']), 7),
+    'module.class_defs_named_like_builtins': (1, 'mine', 'static', 'alias', 'nested-class'),
+    'module.class_conditional_binds': (7, 'l-for', 11, 3, 12, 13),
 }
 
 # KNOWN GAPS, held apart from EXPECTED: CPython's answers, which Grail does not
@@ -325,12 +403,8 @@ EXPECTED = {
 #                      value, and that reads the frame.  On the IR arm the class
 #                      body's frame answers the class namespace (#2410), so it
 #                      agrees there; the text arm has no class-body frame (P6).
-#   module.class_def_named  a class-body def named like a builtin does not shadow
-#                      it in a class-body call (``def len'' too): the builtin
-#                      fast path's shadow test reads class attributes only.
 KNOWN = {
     'module.module_comprehension_unbound': [('dict', ['x'])],
-    'module.class_def_named': 'd-method',
     'moddef.class_module_def_before': ('list', ['b']),
 }
 KNOWN_ACTUAL = {k: r.pop(k, '<missing>') for k in KNOWN}

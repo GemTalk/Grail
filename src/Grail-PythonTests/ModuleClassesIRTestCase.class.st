@@ -412,10 +412,10 @@ ModuleClassesIRTestCase >> testNestedClassesAgreeWithCPythonThroughIR [
 	importlib ___irStrictForce___: true.
 	mod := self ___loadNestedIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
-	"A frame that calls out of an except* handler reads the line of the raise
-	in its try, on both arms and for any call: not the class build's."
+	"Nothing is KNOWN any more: a frame calling out of an except* handler
+	reads the handler's line (#2419)."
 	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''except_star_frame'']'.
+		equals: '[]'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
@@ -432,7 +432,7 @@ ModuleClassesIRTestCase >> testNestedClassesOnTheTextArm [
 	| mod |
 	mod := self ___loadNestedIR: false.
 	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''body_calls'', ''body_frame_holds'', ''body_raises'', ''deep'', ''finally_raise'', ''for'', ''for_break'', ''header_order'', ''if'', ''match_frame'', ''raise_if'', ''raise_loop'', ''raise_try'', ''raise_with'', ''try'', ''while'', ''with'']'
+		equals: '[''body_calls'', ''body_frame_holds'', ''body_raises'', ''deep'', ''except_star_frame'', ''finally_raise'', ''for'', ''for_break'', ''header_order'', ''if'', ''match_frame'', ''raise_if'', ''raise_loop'', ''raise_try'', ''raise_with'', ''try'', ''while'', ''with'']'
 
 ]
 

@@ -1015,6 +1015,17 @@ CPythonShim >> ___noteCallbackExceptionInstance: anObject [
 ]
 
 { #category : 'Grail-Wrapping' }
+CPythonShim >> ___noteDictsIn: anArrayOrNil of: callable [
+	"C called callable with these arguments, and the call can have changed the
+	size of any dict among them, or of the one a bound method is of
+	(``d.pop(k)'')."
+
+	anArrayOrNil ifNotNil: [anArrayOrNil do: [:each | self ___noteIfDict: each]].
+	callable class == BoundMethod ifTrue: [self ___noteIfDict: callable receiver]
+
+]
+
+{ #category : 'Grail-Wrapping' }
 CPythonShim >> ___noteForeignException: instPtr type: typePtr typeName: nameStr [
 	"Called by the shim's check_and_raise_error just before it raises the text
 	of an error whose indicator holds a wheel's exception INSTANCE: remember it,
@@ -1029,6 +1040,31 @@ CPythonShim >> ___noteForeignException: instPtr type: typePtr typeName: nameStr 
 	self foreignProxyForPointer: instPtr typeName: nameStr.
 	SessionTemps current at: #'GrailShimPendingForeignException'
 		put: { instPtr. typePtr. nameStr }
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> ___noteIfDict: aValue [
+	"aValue may be a dict C holds, and C has just done something that can change
+	its size: write the size where C reads it."
+
+	((aValue isKindOf: KeyValueDictionary) or: [aValue isKindOf: PyInstanceDict]) ifFalse: [^ self].
+	(self valueToPyObject at: aValue otherwise: nil)
+		ifNotNil: [:pyObj | self ___noteIfDict: aValue wrapper: pyObj]
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> ___noteIfDict: aValue wrapper: pyObj [
+	"If aValue is a dict, write its size into its wrapper, as ma_used: C reads
+	that inline, with no call (GRAIL_DICT_MAGIC in cpython.cc).
+
+	Python code that changes a dict C has kept does not come through here.  C
+	sees the new size the next time that dict crosses."
+
+	((aValue isKindOf: KeyValueDictionary) or: [aValue isKindOf: PyInstanceDict]) ifFalse: [^ self].
+	(typeAddresses notNil and: [(pyObj int64At: 8) = (typeAddresses at: #dict otherwise: -1)])
+		ifTrue: [pyObj int64At: 16 put: aValue size]
 
 ]
 
@@ -2931,6 +2967,7 @@ CPythonShim >> PyContextVar_Set: aVar value: aValue [
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyDict_Clear: aDictionary [
 	aDictionary removeAllKeys: aDictionary keys.
+	self ___noteIfDict: aDictionary.
 
 ]
 
@@ -2965,6 +3002,7 @@ CPythonShim >> PyDict_DelItem: aDictionary key: aKey [
 	(aDictionary isKindOf: PyInstanceDict)
 		ifTrue: [aDictionary @env1:__delitem__: aKey]
 		ifFalse: [aDictionary removeKey: aKey].
+	self ___noteIfDict: aDictionary.
 
 ]
 
@@ -3027,6 +3065,7 @@ CPythonShim >> PyDict_Merge: aDictionary with: otherDictionary override: aBoolea
 			aDictionary at: k put: v.
 		].
 	].
+	self ___noteIfDict: aDictionary.
 
 ]
 
@@ -3083,6 +3122,7 @@ CPythonShim >> PyDict_SetDefault: aDictionary key: aKey default: aDefault [
 	].
 	value := aDefault ifNil: [ None ].
 	aDictionary at: aKey put: value.
+	self ___noteIfDict: aDictionary.
 	^ (self wrap: value) memoryAddress
 
 ]
@@ -3090,12 +3130,14 @@ CPythonShim >> PyDict_SetDefault: aDictionary key: aKey default: aDefault [
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyDict_SetItem: aDictionary key: aKey value: aValue [
 	aDictionary at: aKey put: aValue.
+	self ___noteIfDict: aDictionary.
 
 ]
 
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyDict_SetItemString: aDictionary key: aString value: aValue [
 	aDictionary at: aString put: aValue.
+	self ___noteIfDict: aDictionary.
 
 ]
 
@@ -3406,7 +3448,10 @@ CPythonShim >> PyObject_Call: callable args: argsArray [
 	"Guarded: a Python exception raised by the Grail code this runs
 	becomes C's pending error -- see ___guardCallback:."
 
-	^ self ___guardCallback: [self ___ug_PyObject_Call: callable args: argsArray]
+	| result |
+	result := self ___guardCallback: [self ___ug_PyObject_Call: callable args: argsArray].
+	self ___noteDictsIn: argsArray of: callable.
+	^ result
 
 ]
 
@@ -3415,7 +3460,10 @@ CPythonShim >> PyObject_Call: callable args: argsArray kwargs: kwDict [
 	"Guarded: a Python exception raised by the Grail code this runs
 	becomes C's pending error -- see ___guardCallback:."
 
-	^ self ___guardCallback: [self ___ug_PyObject_Call: callable args: argsArray kwargs: kwDict]
+	| result |
+	result := self ___guardCallback: [self ___ug_PyObject_Call: callable args: argsArray kwargs: kwDict].
+	self ___noteDictsIn: argsArray of: callable.
+	^ result
 
 ]
 
@@ -3548,7 +3596,10 @@ CPythonShim >> PyObject_SetItem: obj key: aKey value: aValue [
 	"Guarded: a Python exception raised by the Grail code this runs
 	becomes C's pending error -- see ___guardCallback:."
 
-	^ self ___guardCallback: [self ___ug_PyObject_SetItem: obj key: aKey value: aValue]
+	| result |
+	result := self ___guardCallback: [self ___ug_PyObject_SetItem: obj key: aKey value: aValue].
+	self ___noteIfDict: obj.
+	^ result
 
 ]
 
@@ -4048,7 +4099,7 @@ CPythonShim >> wrap: aValue [
 	wrapper, but the embedded OOP is the singleton — so a round-trip
 	through C yields ``None``, not nil."
 
-	| pyObj |
+	| pyObj typeAddr |
 	"Wrappers are 32 bytes: [refcnt:0][ob_type:8][oop:16][magic:24].  The
 	magic sentinel at offset 24 lets the C shim positively identify a
 	Grail-backed wrapper — a prebuilt wheel's own objects (e.g. numpy's
@@ -4120,6 +4171,8 @@ CPythonShim >> wrap: aValue [
 		(typeAddresses notNil
 				and: [(pyObj int64At: 8) = (typeAddresses at: #bytearray otherwise: -1)])
 			ifTrue: [self PyBytes_Buffer: aValue].
+		"And a dict's carries its size."
+		self ___noteIfDict: aValue wrapper: pyObj.
 		^ pyObj].
 	"An exact int or str crosses in CPython's own layout, its OOP in a hidden
 	prefix (___prefixedWrapperFor:)."
@@ -4127,9 +4180,21 @@ CPythonShim >> wrap: aValue [
 	pyObj notNil ifTrue: [
 		self valueToPyObject at: aValue put: pyObj.
 		^ pyObj].
+	typeAddr := self typeAddrFor: aValue.
+	"A dict keeps its size where C reads it inline, and its OOP after the
+	struct (GRAIL_DICT_MAGIC in cpython.cc)."
+	(typeAddresses notNil and: [typeAddr = (typeAddresses at: #dict otherwise: -1)]) ifTrue: [
+		pyObj := CByteArray gcMalloc: 56.
+		pyObj int64At: 0 put: 1.
+		pyObj int64At: 8 put: typeAddr.
+		pyObj int64At: 16 put: aValue size.
+		pyObj int64At: 24 put: 16r475241494C445431.
+		self storeOop: aValue asOop in: pyObj at: 48.
+		self valueToPyObject at: aValue put: pyObj.
+		^ pyObj].
 	pyObj := CByteArray gcMalloc: 32.
 	pyObj int64At: 0 put: 1.
-	pyObj int64At: 8 put: (self typeAddrFor: aValue).
+	pyObj int64At: 8 put: typeAddr.
 	"A FLOAT crosses as its value, in CPython's PyFloatObject layout (ob_fval
 	at 16), marked GRAILFV1: a wheel reads it with the inline
 	PyFloat_AS_DOUBLE, which read the OOP below as a double -- numpy answered

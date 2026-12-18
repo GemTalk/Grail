@@ -2152,34 +2152,6 @@ CallAst >> ___classBodyEvalExecCall___ [
 
 ]
 
-{ #category : 'Grail-scoping' }
-CallAst >> ___classBodyHasBound___: aSymbol [
-	"Has the class body being emitted bound aSymbol by now -- the class-namespace
-	half of its LOAD_NAME?  The same name sets, gated the same way, that
-	NameAst >> ___emitClassBodyValueWith___: reads a class-body name from: a
-	sibling def or its alias, a @staticmethod, a nested class or a class
-	attribute once the statement binding it has run (classBodyBoundNames), and a
-	name bound in a class-body ``if'', whose binding is a run-time fact that read
-	answers with the module global when it did not run.
-
-	Asked by ___scopeCallNameIsBound___ only within the class body's own emit
-	window, never from a scope nested in it, and for the four scope-reading
-	names, which private-name mangling never touches."
-
-	| boundByNow |
-	boundByNow := CallAst classBodyBoundNames isNil
-		or: [CallAst classBodyBoundNames includes: aSymbol].
-	(CallAst classBodyConditionalNames notNil
-		and: [CallAst classBodyConditionalNames includes: aSymbol]) ifTrue: [^ true].
-	boundByNow ifFalse: [^ false].
-	(CallAst classMethodAliasTargets notNil
-		and: [CallAst classMethodAliasTargets includesKey: aSymbol]) ifTrue: [^ true].
-	^ { CallAst classFunctionNames. CallAst classStaticFunctionNames.
-		CallAst classNestedClassNames. CallAst classAttrNames }
-			anySatisfy: [:names | names notNil and: [names includes: aSymbol]]
-
-]
-
 { #category : 'Grail-super' }
 CallAst >> ___classBodyLambdaOfSuper___ [
 	"The lambda whose first parameter a zero-argument ``super()'' here binds,
@@ -3196,11 +3168,12 @@ CallAst >> ___emitIRModuleStoreReceiverOn___: aBuilder [
 
 { #category : 'Grail-IR Codegen' }
 CallAst >> ___emitIRScopeCallShape___: aShape on: aBuilder [
-	"A bare ``globals()'', ``locals()'' / ``vars()'' or ``dir()'' whose name is
-	the builtin here (___scopeCallNameIsBound___ false): the rewrite aShape
-	names, inside the probe of the module's slot when the name may be a module
-	global at run time (___scopeCallProbeName___, #2374) -- the text's
-	printGlobalShadowProbeOn:name:then: around ___printScopeCallRewriteOn___:."
+	"A bare ``globals()'', ``locals()'' / ``vars()'' or ``dir()'', or a bare
+	``eval(src)'' / ``exec(src)'', whose name is the builtin here
+	(___scopeCallNameIsBound___ false): the rewrite aShape names, inside the
+	probe of the module's slot when the name may be a module global at run time
+	(___scopeCallProbeName___, #2374, #2408) -- the text's
+	___printScopeCallProbedOn___:then: around the same rewrite."
 
 	| probe emit |
 	emit := [
@@ -3209,7 +3182,10 @@ CallAst >> ___emitIRScopeCallShape___: aShape on: aBuilder [
 		ifFalse: [aShape == #dirOfScope ifTrue: [self ___emitIRDirOfScopeOn___: aBuilder]
 		ifFalse: [aShape == #moduleComprehensionLocals
 			ifTrue: [self ___emitIRScopeNamespaceOn___: aBuilder]
-			ifFalse: [self ___emitIRClassBodyLocalsOn___: aBuilder]]]]].
+		ifFalse: [aShape == #bareEvalExec ifTrue: [self ___emitIRBareEvalExecOn___: aBuilder]
+		ifFalse: [aShape == #classBodyEvalExec
+			ifTrue: [self ___classBodyEvalExecCall___ ___emitIRValueOn___: aBuilder]
+			ifFalse: [self ___emitIRClassBodyLocalsOn___: aBuilder]]]]]]].
 	probe := self ___scopeCallProbeName___.
 	probe isNil ifTrue: [^ emit value].
 	^ self ___emitIRModuleSlotProbeOn___: aBuilder name: probe then: emit
@@ -3505,9 +3481,9 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 			with: { argsArray. kw } env: 1].
 	shape == #moduleSelfSend ifTrue: [^ self ___emitIRModuleSelfSendOn___: aBuilder varargs: false].
 	shape == #moduleSelfSendVarargs ifTrue: [^ self ___emitIRModuleSelfSendOn___: aBuilder varargs: true].
-	(#(#localsSnapshot #globalsView #dirOfScope #moduleComprehensionLocals #classBodyLocals)
+	(#(#localsSnapshot #globalsView #dirOfScope #moduleComprehensionLocals #classBodyLocals
+		#bareEvalExec #classBodyEvalExec)
 		includes: shape) ifTrue: [^ self ___emitIRScopeCallShape___: shape on: aBuilder].
-	shape == #bareEvalExec ifTrue: [^ self ___emitIRBareEvalExecOn___: aBuilder].
 	shape == #superZero ifTrue: [^ self ___emitIRSuperZeroOn___: aBuilder].
 	shape == #arityMismatch ifTrue: [^ self ___emitIRArityMismatchOn___: aBuilder].
 	shape == #superExplicit ifTrue: [^ self ___emitIRSuperExplicitOn___: aBuilder].
@@ -3592,7 +3568,6 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 					aBuilder add: (aBuilder send: name to: again with: #() env: 1)]].
 		^ aBuilder send: self ___directCallSelector___ to: recv with: argVals env: 1].
 	shape == #classBodySiblingCall ifTrue: [^ self ___emitIRClassBodySiblingCallOn___: aBuilder].
-	shape == #classBodyEvalExec ifTrue: [^ self ___classBodyEvalExecCall___ ___emitIRValueOn___: aBuilder].
 	shape == #classBodyLambdaSuper ifTrue: [^ self ___emitIRClassBodyLambdaSuperOn___: aBuilder].
 	"#attrLegacy and #general: load THEN call through the unified protocol --
 	the loaded value might be a BoundMethod, a class, or any callable."
@@ -3658,7 +3633,7 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 	  * No keyword arguments at the call site (kwargs calls use the
 	    varargs form instead)."
 
-	| fastSelector knownBuiltinName probe |
+	| fastSelector knownBuiltinName |
 	"0 / 0b / 0b'. A bare ``globals()'', ``locals()'' / ``vars()'' or ``dir()'':
 	the compile-time rewrite of a call that reads the calling scope
 	(___printScopeCallRewriteOn___:, where each of the three is described) --
@@ -3669,9 +3644,7 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 	goes as the module runs, so the rewrite is wrapped in the probe of the
 	module's slot every builtin call makes (___scopeCallProbeName___)."
 	(self ___isScopeReadingCall___ and: [self ___scopeCallNameIsBound___ not]) ifTrue: [
-		probe := self ___scopeCallProbeName___.
-		probe isNil ifTrue: [^ self ___printScopeCallRewriteOn___: aStream].
-		^ self printGlobalShadowProbeOn: aStream name: probe
+		^ self ___printScopeCallProbedOn___: aStream
 			then: [self ___printScopeCallRewriteOn___: aStream]].
 
 	"0c. Bare `eval(expr)` / `exec(src)` INSIDE A FUNCTION with NO explicit
@@ -3693,26 +3666,29 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 	"In a CLASS BODY the namespace is the class's (#2341): the bare call stands
 	for ``eval(src, globals(), locals())'' there, and each of those has its
 	class-body rewrite already (___classBodyEvalExecCall___)."
-	self ___isClassBodyBareEvalExec___ ifTrue: [
-		^ self ___classBodyEvalExecCall___ printSmalltalkOn: aStream].
-	((function isKindOf: NameAst)
-		and: [(function id = #'eval' or: [function id = #'exec'])
-			and: [arguments size = 1
-				and: [keywords isEmpty
-					and: [(CallAst functionBeingCompiled notNil
-						or: ["INSIDE A LAMBDA at module level, which has a frame
-						of its own to inject (printLambdaLocalsSnapshotOn:lambda:)."
-						self ___frameScope___ isKindOf: LambdaAst])
-						or: ["INSIDE A COMPREHENSION AT MODULE SCOPE the rewrite is
-						needed for the same reason: the comprehension's target is a
-						block temp, so the empty-scope form cannot resolve it and
-						``[eval('x') for x in l]'' raised NameError even though
-						CPython evaluates it in the caller's namespace.  Guarded on
-						there being a target to inject, so a module-scope bare eval
-						OUTSIDE a comprehension keeps the empty-scope behaviour that
-						already resolved module names."
-						self ___enclosingComprehensionTargetNames___ notEmpty]]]]])
-				ifTrue: [^ self printBareEvalExecOn: aStream].
+	"Both only where the NAME is the builtin (#2408): a binding named eval or
+	exec ahead of the module's globals makes this an ordinary call of the
+	binding, and a module global is probed at run time -- step 0's predicate
+	and probe, ___scopeCallNameIsBound___ and ___scopeCallProbeName___."
+	(self ___isBareEvalExecCall___ and: [self ___scopeCallNameIsBound___ not]) ifTrue: [
+		self ___isClassBodyBareEvalExec___ ifTrue: [
+			^ self ___printScopeCallProbedOn___: aStream
+				then: [self ___classBodyEvalExecCall___ printSmalltalkOn: aStream]].
+		((CallAst functionBeingCompiled notNil
+			or: ["INSIDE A LAMBDA at module level, which has a frame of its own
+			to inject (printLambdaLocalsSnapshotOn:lambda:)."
+			self ___frameScope___ isKindOf: LambdaAst])
+			or: ["INSIDE A COMPREHENSION AT MODULE SCOPE the rewrite is needed for
+			the same reason: the comprehension's target is a block temp, so the
+			empty-scope form cannot resolve it and ``[eval('x') for x in l]''
+			raised NameError even though CPython evaluates it in the caller's
+			namespace.  Guarded on there being a target to inject, so a
+			module-scope bare eval OUTSIDE a comprehension keeps the empty-scope
+			behaviour that already resolved module names."
+			self ___enclosingComprehensionTargetNames___ notEmpty])
+				ifTrue: [
+					^ self ___printScopeCallProbedOn___: aStream
+						then: [self printBareEvalExecOn: aStream]]].
 
 	"A zero-argument ``super()'' in a LAMBDA written in a class body takes its
 	two arguments off the lambda's frame: the class's own cell and the lambda's
@@ -4581,7 +4557,11 @@ CallAst >> ___irCallShapeUnguarded___ [
 		condition is read off the parent chain, which makes it context-free --
 		see ___irEvalExecRefusalReason___, and see the ``eval'' half of the note
 		there for why a compile-context read would not do."
-		(#(#'eval' #'exec') includes: function id) ifTrue: [
+		"A bare one whose NAME the program binds is an ordinary call of the
+		binding (#2408), as for the scope-reading calls above: printSmalltalkOn:'s
+		step 0c stands down for it on the same predicate, and so do these."
+		((#(#'eval' #'exec') includes: function id)
+			and: [self ___scopeCallNameIsBound___ not]) ifTrue: [
 			"A bare eval()/exec() directly in a class body: the call it stands
 			for, ``eval(src, globals(), locals())'' (#2341)."
 			self ___isClassBodyBareEvalExec___ ifTrue: [^ #classBodyEvalExec].
@@ -4735,6 +4715,9 @@ CallAst >> ___irEvalExecRefusalReason___ [
 	read 129 while naming a divergence that needs a nested def to happen."
 
 	| shape |
+	"A binding named eval or exec is called as the binding (#2408): no rewrite
+	to refuse."
+	self ___scopeCallNameIsBound___ ifTrue: [^ nil].
 	shape := self ___irEvalScopeShape___.
 	"A comprehension at MODULE scope (P4.3c) is step 0c's other arm, the
 	globals with the comprehension's targets, which ___emitIRBareEvalExecOn___:
@@ -5225,6 +5208,22 @@ CallAst >> ___irSuperStaysOnText___ [
 ]
 
 { #category : 'Grail-scoping' }
+CallAst >> ___isBareEvalExecCall___ [
+	"Is this a bare ``eval(src)'' / ``exec(src)'' -- the NAME, one positional, no
+	keywords -- the shape printSmalltalkOn:'s step 0c and the class-body rewrite
+	(___classBodyEvalExecCall___) take, and the IR's #bareEvalExec /
+	#classBodyEvalExec spell?  Whether the name is the builtin there is
+	___scopeCallNameIsBound___'s question (#2408), as for the four
+	scope-reading calls."
+
+	^ (function isKindOf: NameAst)
+		and: [(function id = #'eval' or: [function id = #'exec'])
+		and: [arguments size = 1
+		and: [keywords isEmpty]]]
+
+]
+
+{ #category : 'Grail-scoping' }
 CallAst >> ___isClassBodyBareEvalExec___ [
 	"Is this a bare ``eval(src)'' / ``exec(src)'' -- one positional, no keywords
 	-- written directly in a class body, outside any lambda or comprehension of
@@ -5403,6 +5402,20 @@ CallAst >> ___passesItsSplatWhole___ [
 	``h(1, *1)'' says ``Value after *''."
 
 	^ arguments size = 1 and: [arguments first isKindOf: StarredAst]
+
+]
+
+{ #category : 'Grail-other' }
+CallAst >> ___printScopeCallProbedOn___: aStream then: aBlock [
+	"Print aBlock's compile-time rewrite of a scope-reading call or a bare
+	eval / exec whose NAME is the builtin here (___scopeCallNameIsBound___
+	false), inside the probe of the module's slot when the name may be a module
+	global at run time (___scopeCallProbeName___, #2374, #2408)."
+
+	| probe |
+	probe := self ___scopeCallProbeName___.
+	probe isNil ifTrue: [^ aBlock value].
+	^ self printGlobalShadowProbeOn: aStream name: probe then: aBlock
 
 ]
 
@@ -5633,7 +5646,7 @@ CallAst >> ___scopeCallNameIsBound___ [
 	    the module;
 	  * in the class body's own emit window, and not from a lambda, comprehension
 	    or def inside it (whose reads skip the class namespace), a binding the
-	    class body has made by now (___classBodyHasBound___:);
+	    class body has made by now (NameAst >> ___classBodyHasBound___:);
 	  * a def of the module, which the module self-send calls (and probes);
 	  * in a doit, a name the caller's namespace seeded or its top level binds.
 
@@ -5645,15 +5658,22 @@ CallAst >> ___scopeCallNameIsBound___ [
 	slot every builtin call already makes.
 
 	ONE predicate, asked by printSmalltalkOn: and by ___irCallShapeUnguarded___,
-	so the two paths stand down for the same calls."
+	so the two paths stand down for the same calls.
+
+	A bare ``eval(src)'' / ``exec(src)'' is the same question (#2408): step 0c
+	and the class-body rewrite read the calling scope at compile time too, so a
+	binding named eval or exec -- ``eval = lambda s: ...'' in a def, a
+	comprehension target, a class attribute -- made the call evaluate its
+	argument instead of calling the binding."
 
 	| nm |
-	self ___isScopeReadingCall___ ifFalse: [^ false].
+	(self ___isScopeReadingCall___ or: [self ___isBareEvalExecCall___])
+		ifFalse: [^ false].
 	nm := function id asSymbol.
 	(function ___localBindingShadows___: nm) ifTrue: [^ true].
 	(CallAst inClassBodyValueEmit == true
 		and: [function ___inNestedScopeWithinClassBody___ not
-		and: [self ___classBodyHasBound___: nm]]) ifTrue: [^ true].
+		and: [function ___classBodyHasBound___: nm]]) ifTrue: [^ true].
 	(CallAst moduleFunctionNames notNil
 		and: [CallAst moduleFunctionNames includes: nm]) ifTrue: [^ true].
 	ModuleAst compilingDoitScope notNil ifTrue: [
@@ -5682,7 +5702,8 @@ CallAst >> ___scopeCallProbeName___ [
 	Nil where no module slot can be the binding: a doit, a module def's name, a
 	local binding -- ___moduleGlobalShadowName___'s own exclusions."
 
-	self ___isScopeReadingCall___ ifFalse: [^ nil].
+	(self ___isScopeReadingCall___ or: [self ___isBareEvalExecCall___])
+		ifFalse: [^ nil].
 	^ self ___moduleGlobalShadowName___
 
 ]
