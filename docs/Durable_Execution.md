@@ -6,6 +6,12 @@ workflow has been run across six gems, one of them `kill -9`ed mid-flight, and
 finished with the locals it computed in the first. The API is small and the
 limits listed in §6 are real. Nothing here is tuned for load.
 
+**The product API built on this mechanism** is proposed in
+[Durable_API.md](Durable_API.md) (2026-12-17). It keeps everything in §2–§4,
+replaces the `durable` module's surface with `gemdb.durable`, and says
+where each limit in §6 is dealt with (its §8). One claim in §5 changes
+there: see the note on the step journal below.
+
 **Related:** [GemDB_Module.md](GemDB_Module.md) (the persistence API the
 records live in), [Gemstone_Module.md](Gemstone_Module.md) (the primitives).
 Code: [durable.py](../src/python/stdlib/durable.py),
@@ -151,10 +157,15 @@ uncommitted changes back to its last successful checkpoint.
   iteration order. Nothing is replayed.
 * **No step journal.** A step's result is a local in a committed frame.
   `@step` is sugar for "run it, then `checkpoint()`, with retries" and does
-  not exist yet because nothing needs it.
+  not exist yet because nothing needs it. *Recovery still needs no journal.
+  But [Durable_API.md](Durable_API.md) §5.6 keeps a step record anyway, for
+  observability and for `fork` onto new code, with a retention policy
+  because it holds its objects by reference.*
 * **Checkpoint and application state are one transaction.** A step's writes
   to persistent objects and the record that the step happened commit together
-  or not at all. DBOS gets that only for steps that write DBOS's own Postgres.
+  or not at all. DBOS gets that only for steps that write through a
+  datasource transaction (`@datasource.transaction` in DBOS 3.8.0) to the
+  database its checkpoints live in.
 * **Versioning inverts.** A continuation references the `GsNMethod` objects it
   was executing, so an in-flight run finishes on the code it started with,
   redeploy or not. Temporal's hardest operational problem becomes the default;
