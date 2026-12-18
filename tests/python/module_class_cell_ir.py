@@ -26,33 +26,19 @@ Every check is CPython 3.14's answer:
     methods read the new class -- with a mixin, in a module-level ``if'',
     method-local, and the same re-point written by hand (#2428);
   * a class in a module-level ``if'' and in a loop (plan step P4.4c builds
-    those through IR too);
+    those through IR too), and in a loop over its own last result;
   * a bare super() in a class body raises RuntimeError (#2375); a lambda in
     a class body reads the class;
   * a zero-argument super() whose receiver is not an instance of the class
     raises TypeError, as the two-argument form does (#2176); a subclass
     instance passes.
 
-KNOWN holds CPython's answer where the IR arm does not give it yet, kept out
-of DISAGREEMENTS:
+  * after the re-point the OLD class's methods read the new class too, since
+    in CPython they are the same function objects (``repoint_old_class''), and
+    so does a staticmethod, which runs on the old class
+    (``dataclass_slots_static'').
 
-  * ``repoint_old_class'': in CPython the OLD class's methods are the same
-    function objects, so after the re-point they read the new class too (and
-    their super() fails its receiver check).  Grail's old class keeps its own
-    cell, so its methods still read it.  Only code that keeps the old class
-    can see the difference.
-  * ``dataclass_slots_static'': a staticmethod's ``__class__'' in a
-    slots=True dataclass still reads the class the statement built.  Its
-    method runs with the OLD class as receiver, and the old class keeps its
-    own cell, so storing the new class on the new class does not reach it.
-  * ``in_loop'': a class statement run a second time in one module body (a
-    loop).  Until P4.6a its second run compiled its methods from text, which
-    read the class by name; now it builds them through IR from the session's
-    id cache, and the IR arm agrees.  The text arm still disagrees.
-
-Checked on the IR arm (ModuleClassesIRTestCase).  The text arm still reads the
-class by name (decision D3 of the P4.4 design): the test lists what it answers
-there.
+Checked on both arms (ModuleClassesIRTestCase).
 """
 from dataclasses import dataclass
 from enum import Enum
@@ -468,8 +454,7 @@ if isinstance(_idx, int):
 R['repoint_by_hand'] = (_before, _idx, attempt(lambda: Repointed().f()),
                         Repointed().cls() is Repointed)
 # CPython's old class shares the function objects, so its methods read the new
-# class too (and its super() then fails the receiver check).  Grail's old class
-# keeps its own cell.
+# class too (and its super() then fails the receiver check).
 R['repoint_old_class'] = (Repointed_old().cls() is Repointed,
                           attempt(lambda: Repointed_old().f())[0])
 
@@ -534,6 +519,25 @@ for i in range(2):
 InLoop = 'rebound'
 R['in_loop'] = ([attempt(lambda c=c: c().f()) for c in LOOPED],
                 [c().cls() is c for c in LOOPED], LOOPED[0] is not LOOPED[1])
+
+
+# One statement, each class over the last: the base's methods, run on an
+# instance of the last, still read the base.
+class InStack(A):
+    pass
+
+
+STACKED = []
+for i in range(3):
+    class InStack(InStack):
+        def f(self):
+            return '%d' % STACKED.index(__class__) + super().f()
+
+        def cls(self):
+            return __class__
+    STACKED.append(InStack)
+R['stacked_in_loop'] = ([attempt(lambda c=c: c().f()) for c in STACKED],
+                        [c.cls(STACKED[2]()) is c for c in STACKED])
 
 
 # --- the class body itself (#2375) -----------------------------------------
@@ -607,6 +611,10 @@ EXPECTED = {
                         0, 'Repointed>SlotBase', True),
     'dataclass_slots_local': ('LocalSlotted>SlotBase', True, ('__class__',)),
     'in_if': ('InIfA', True),
+    'in_loop': (['InLoop0A', 'InLoop1A'], [True, True], True),
+    'stacked_in_loop': (['0A', '10A', '210A'], [True, True, True]),
+    'repoint_old_class': (True, 'TypeError'),
+    'dataclass_slots_static': (True, ('__class__',)),
     'class_body': (('RuntimeError', 'super(): no arguments'), 'BodyLambdaA', True),
     'receiver_check': (
         ('TypeError', 'super(type, obj): obj (instance of Stranger) is not an instance '
@@ -618,24 +626,14 @@ EXPECTED = {
                       'or subtype of type (CC).')),
 }
 
-KNOWN = {
-    'repoint_old_class': (True, 'TypeError'),
-    'dataclass_slots_static': (True, ('__class__',)),
-    'in_loop': (['InLoop0A', 'InLoop1A'], [True, True], True),
-}
-KNOWN_DISAGREEING = sorted(k for k in KNOWN if R.get(k, '<missing>') != KNOWN[k])
-
 DISAGREEMENTS = sorted(k for k in EXPECTED if R.get(k, '<missing>') != EXPECTED[k])
 SUMMARY = '%d checks, %d disagreeing %r, keys match: %s' % (
     len(EXPECTED), len(DISAGREEMENTS), DISAGREEMENTS,
-    sorted(R) == sorted(list(EXPECTED) + list(KNOWN)))
+    sorted(R) == sorted(EXPECTED))
 
 
 if __name__ == '__main__':
     for key in EXPECTED:
         actual = R.get(key, '<missing>')
         print('%-5s %-20s -> %r' % ('OK' if actual == EXPECTED[key] else 'FAIL', key, actual))
-    for key in KNOWN:
-        actual = R.get(key, '<missing>')
-        print('%-5s %-20s -> %r' % ('OK' if actual == KNOWN[key] else 'KNOWN', key, actual))
     print(SUMMARY)

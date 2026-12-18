@@ -355,7 +355,10 @@ The C side is in `src/c/shim/cpython.cc`; the server side is in
   every getset and every member, read-only ones included, which then refuse
   the store as in CPython. Every other name stays on the half.
 * **Calling the class** runs the base's `tp_new` (through `T.__new__`, unless
-  Python defines `__new__`), then a Python `__init__`.
+  Python defines `__new__`), then `__init__`: a Python one if a class below the
+  base defines one, else the base's `tp_init`, which a CPython subtype inherits
+  (`ShimForeignSubclass>>___grailForeignInit___:kw:`). `super().__init__()` and
+  `self.__init__()` reach the base's too, and `Sub.__init__` is its slot wrapper.
 * **Tests.** `_grail_demo.Cell` is a `BASETYPE` with its own `tp_new` and
   struct. `CPythonShimTestCase`'s `testAWheelSubclass*` and
   `testCReadsAWheelSubclassInstancesPythonAttributes` cover the points above

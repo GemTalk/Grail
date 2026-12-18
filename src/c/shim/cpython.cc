@@ -5402,6 +5402,29 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         if (t->tp_new != NULL && (t->tp_dict == NULL || PyDict_GetItemString(t->tp_dict, name) == NULL))
             return cache_type_descr(t, name, PyCMethod_New(&grail_tp_new_def, (PyObject *)t, NULL, NULL));
     }
+    /* ``T.__init__'' too: the slot wrapper of the type T's tp_init comes
+       from -- T's own, or the base's that PyType_Ready copied down -- kept in
+       that type's dict, as CPython's add_operators keeps it.  Not a wrapper an
+       earlier read left in some other base's dict: numpy reads
+       BitGenerator.__init__ at import, so PCG64.__init__ answered it and ran
+       BitGenerator's alone, and an instance of ``class P(PCG64)'' had no
+       next_raw (random_raw jumped to 0x0).  And not a new one of T's for an
+       inherited tp_init, so ``InitPlain.__init__ is Init.__init__'', as in
+       CPython.  An entry already in the dict of a type on the way up is what
+       a read answers, as the MRO walk below would. */
+    if (is_type && strcmp(name, "__init__") == 0) {
+        PyTypeObject *t = subtype_real_base(start);
+        if (t != NULL && t->tp_init != NULL && !FOREIGN_SLOT_STOP(t)) {
+            for (;;) {
+                PyObject *v = t->tp_dict != NULL ? PyDict_GetItemString(t->tp_dict, name) : NULL;
+                if (v != NULL) return Py_NewRef(v);
+                PyTypeObject *b = t->tp_base;
+                if (b == NULL || b->tp_init != t->tp_init || FOREIGN_SLOT_STOP(b)) break;
+                t = b;
+            }
+            return cache_type_descr(t, name, new_slot_wrapper(t, foreign_op_named(name)));
+        }
+    }
     MroWalk w;
     PyTypeObject *value_base = NULL;   /* the str, bytes, float or complex passed */
     for (PyTypeObject *t = mro_first(&w, start); t != NULL; t = mro_next(&w)) {
@@ -6530,7 +6553,15 @@ static PyObject *call_foreign(PyObject *callable, PyObject *args,
         }
         int kw_call = kw_call_begin(kwargs);
         PyObject *obj = t->tp_new(t, real_args, kwargs);
-        if (obj && t->tp_init && t->tp_init(obj, real_args, kwargs) < 0) obj = NULL;
+        /* Then the tp_init of the object's type, if it is an instance of t
+           (type_call).  Found along tp_base, for a type readied before the
+           base it would have inherited one from: calling a C type with no
+           tp_init of its own skipped its base's -- ``InitPlain(1).args'' was
+           None. */
+        if (obj != NULL && (Py_TYPE(obj) == t || PyType_IsSubtype(Py_TYPE(obj), t))) {
+            initproc init = (initproc)foreign_tp_init(Py_TYPE(obj));
+            if (init != NULL && init(obj, real_args, kwargs) < 0) obj = NULL;
+        }
         kw_call_end(kwargs, kw_call);
         return obj;
     }
@@ -8668,6 +8699,12 @@ extern "C" int PyType_Ready(PyTypeObject *type) {
         if (!(type->tp_flags & Py_TPFLAGS_DISALLOW_INSTANTIATION))
             INHERIT_SLOT(tp_new);
         INHERIT_SLOT(tp_free);
+        /* tp_init, as CPython's inherit_slots copies it: a wheel type that
+           defines no __init__ runs its base's, whether it is called (see
+           call_foreign) or its C calls ``T->tp_init'' itself.  None of the
+           shim's own static types has one, so object's and the built-ins'
+           stay NULL. */
+        INHERIT_SLOT(tp_init);
         INHERIT_SLOT(tp_dealloc);
         INHERIT_SLOT(tp_getattro);
         INHERIT_SLOT(tp_setattro);
@@ -9014,6 +9051,10 @@ static PyObject *type_from_spec_impl(PyObject *module, PyType_Spec *spec,
             ? type->tp_base->tp_alloc : PyType_GenericAlloc;
     if (type->tp_free == NULL && type->tp_base)
         type->tp_free = type->tp_base->tp_free;
+    /* And tp_init, as PyType_Ready inherits it: a spec with no Py_tp_init
+       slot runs its base's __init__. */
+    if (type->tp_init == NULL && type->tp_base)
+        type->tp_init = type->tp_base->tp_init;
 
     return (PyObject *)type;
 }

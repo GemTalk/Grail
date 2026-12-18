@@ -76,6 +76,20 @@ GrailModuleTestCase >> testDecoratorReturnsTargetClass [
 ]
 
 { #category : 'Grail-Tests - grail module' }
+GrailModuleTestCase >> testDunderClassIsTheSmalltalkClass [
+	"``__class__'' and zero-argument super() in a @smalltalk_class body read
+	the class its methods were put on, not the temporary one they were written
+	in (grail class >> ___installMethodsFrom:onto:), which no instance of the
+	Smalltalk class is an instance of."
+
+	| inst |
+	inst := GrailSTestTarget new.
+	self assert: inst @env1:grail_dunder_class identical: GrailSTestTarget.
+	self assert: inst @env1:grail_super
+
+]
+
+{ #category : 'Grail-Tests - grail module' }
 GrailModuleTestCase >> testMethodWithArguments [
 	"A method with positional arguments is installed and returns the correct value."
 	| inst result |

@@ -25,6 +25,20 @@ _thread >> _get_context [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+_thread >> _get_main_thread_ident [
+	"CPython's internal ``_get_main_thread_ident()'': the identifier of the
+	main thread, which threading's main thread reports as its ident (_thread
+	class >> ___mainThreadIdent___).  None only on a thread that start_new_thread
+	started in a session whose main thread has not asked, which cannot
+	happen."
+
+	| ident |
+	ident := _thread @env0:___mainThreadIdent___.
+	^ ident == nil ifTrue: [None] ifFalse: [ident]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 _thread >> _set_context: aContext [
 	"Grail-only: make aContext the calling thread's current Context.  See
 	_get_context."

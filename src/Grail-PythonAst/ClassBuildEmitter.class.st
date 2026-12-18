@@ -130,6 +130,29 @@ ClassBuildEmitter >> cascadeTo: rcvrBlock sends: specs [
 
 ]
 
+{ #category : 'Grail-class cells' }
+ClassBuildEmitter >> classCell: aName [
+	"The read of aName, a variable of a function beyond the class whose method
+	holds this class statement: ``self @env1:___classCell___:
+	#'___cell_<aName>___' of: ___grailDefiningClass___'' (Object >>
+	___classCell___:of:)."
+
+	^ self send: #'___classCell___:of:' env: 1 to: [self var: 'self'] with: {
+		[self symbol: '___cell_' , aName asString , '___'].
+		[self definingClass]}
+
+]
+
+{ #category : 'Grail-class cells' }
+ClassBuildEmitter >> classCellSetter: aName [
+	"The one-argument block that writes aName, a variable classCell: reads."
+
+	^ self send: #'___classCellSetter___:of:' env: 1 to: [self var: 'self'] with: {
+		[self symbol: '___cellSetter_' , aName asString , '___'].
+		[self definingClass]}
+
+]
+
 { #category : 'Grail-structure' }
 ClassBuildEmitter >> closeIfTrue [
 	"Close the statement openIfTrue: opened."
@@ -175,6 +198,15 @@ ClassBuildEmitter >> compactStringArray: strings [
 ClassBuildEmitter >> curPos: aLine [
 	"Note that what follows runs at Python line aLine: the text's
 	``___curPos___ := <aLine>.'' statement, a source position for IR."
+
+	^ self subclassResponsibility
+
+]
+
+{ #category : 'Grail-class cells' }
+ClassBuildEmitter >> definingClass [
+	"The class whose method holds this class statement, as a literal of the
+	method (PyMethodIRBuilder >> definingClassNode)."
 
 	^ self subclassResponsibility
 

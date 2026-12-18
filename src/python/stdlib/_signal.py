@@ -2,8 +2,8 @@
 #
 # Gems don't expose POSIX signal handling to Python code.  Django's
 # autoreload / dev-server shutdown paths and anyio import this and register
-# handlers; registration is accepted and remembered (so getsignal
-# round-trips).  The OS delivers nothing: the gem owns the process's
+# handlers; registration is accepted and remembered for the session (so
+# getsignal round-trips).  The OS delivers nothing: the gem owns the process's
 # signals (hostsignal_unix.c: SIGUSR1 prints its stack, SIGTERM shuts it
 # down, SIGALRM is ignored, and one more -- SIGUSR2 on Darwin -- interrupts
 # its threads' system calls).  The one signal that IS delivered
@@ -54,10 +54,25 @@ SIG_DFL = 0
 SIG_IGN = 1
 
 from operator import index as _index
+from _grail_session import SessionDict as _SessionDict
 
 NSIG = 32
 
-_handlers = {}
+# The handlers this session has set, by number.  CPython's table belongs to
+# the process; this one belongs to the session.  It cannot be a plain dict:
+# _signal is deployed, so its module body ran once, in the installing
+# session, and a dict it made is database state -- a handler set before a
+# commit was what every later session's getsignal answered.  A number this
+# session has not set has the handler CPython starts with (_handler).
+_handlers = _SessionDict("_signal._handlers")
+
+
+def _handler(signalnum):
+    """The handler for signalnum: the one this session set, else the one
+    CPython installs at startup -- default_int_handler for SIGINT, SIG_DFL
+    for every other signal."""
+    return _handlers.get(
+        signalnum, default_int_handler if signalnum == SIGINT else SIG_DFL)
 
 
 def _signal_number(signalnum):
@@ -77,13 +92,13 @@ def signal(signalnum, handler):
     # sigaction(2) refuses these two, and CPython reports its errno.
     if signalnum in (SIGKILL, SIGSTOP):
         raise OSError(22, 'Invalid argument')
-    old = _handlers.get(signalnum, SIG_DFL)
+    old = _handler(signalnum)
     _handlers[signalnum] = handler
     return old
 
 
 def getsignal(signalnum):
-    return _handlers.get(_signal_number(signalnum), SIG_DFL)
+    return _handler(_signal_number(signalnum))
 
 
 # The signals whose default action (SIG_DFL) discards them, as Darwin's
@@ -114,7 +129,7 @@ def raise_signal(signalnum, /):
         return None
     if signalnum < 0 or signalnum >= NSIG:
         raise OSError(22, 'Invalid argument')
-    handler = _handlers.get(signalnum, SIG_DFL)
+    handler = _handler(signalnum)
     if not callable(handler):
         if handler == SIG_IGN or signalnum in _DISCARDED_BY_DEFAULT:
             return None
@@ -192,10 +207,6 @@ def pause():
 
 def default_int_handler(signum, frame):
     raise KeyboardInterrupt
-
-
-# CPython installs default_int_handler for SIGINT at startup.
-_handlers[SIGINT] = default_int_handler
 
 
 # What strsignal(3) answers, as glibc words it; Darwin's adds the number

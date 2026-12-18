@@ -46,7 +46,8 @@ grail class >> ___installMethodsFrom: tempClass onto: targetClass [
 	no builder cannot be copied -- it keeps no text since P2.3b, and sharing
 	it would leave the temporary class its inClass -- and raises a TypeError
 	(importlib ___irCopyRefused___:site:onto:).  A text method is recompiled
-	from its text."
+	from its text.  ``__class__'' and zero-argument super() in them read
+	targetClass, the class the decorated name holds."
 
 	{ tempClass -> targetClass. tempClass class -> targetClass class } do: [:pair |
 		| md |
@@ -69,9 +70,11 @@ grail class >> ___installMethodsFrom: tempClass onto: targetClass [
 									route: (self ___censusRouteOf___: meth source: src)
 									source: src.
 								src notNil ifTrue: [
-									pair value perform: #'___compileMethod:category:'
+									pair value perform: #'___compileMethod:category:scope:'
 										env: 1
-										withArguments: { src. 'Grail-ST-Extension' }]]]]]]].
+										withArguments: { src. 'Grail-ST-Extension'.
+											importlib ___copyScopeFor___: meth in: pair key }]]]]]]].
+	tempClass @env1:___grailPointClassCellsAt___: targetClass.
 	self ___refileClassHelpersOn: targetClass
 
 ]

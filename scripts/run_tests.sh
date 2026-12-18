@@ -636,6 +636,12 @@ timed "class-attr-session-local" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests
 # object, and every miss's argument reached the repository with the next commit.
 timed "lru-cache-session-local" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runLruCacheSessionLocalTest.gs < /dev/null || EXIT=$?
 
+# A signal handler belongs to the session that set it.  _signal is deployed,
+# and its handler table was a module-level dict, so a handler set before a
+# commit was every later session's.  Its own script because the handlers under
+# test have to be COMMITTED, and the suite must not commit.
+timed "signal-handlers-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSignalHandlersSessionTest.gs < /dev/null || EXIT=$?
+
 # A WeakSet that has been COMMITTED does not grow with dead references (#1229):
 # a committed weak reference reads back dead in every later session with no
 # callback to remove it, so add() has to drop dead entries itself.
@@ -708,6 +714,13 @@ timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # leave a later session a CodecInfo whose codec module nothing deploys --
 # whose first use rebuilt that module's classes in place. Commits.
 timed "codec-cache-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCodecCacheSessionTest.gs < /dev/null || EXIT=$?
+
+# A deployed threading knows each session's main thread: main_thread().ident is
+# the caller's get_ident() on it, so signal.raise_signal delivers, and its
+# thread registries are per session, so a thread running across a commit is
+# not listed by later sessions. deployFrameworks.gs leaves threading out, so
+# nothing else here sees a deployed one. Commits.
+timed "deployed-threading-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedThreadingSessionTest.gs < /dev/null || EXIT=$?
 
 # A monkey-patch belongs to its session (docs/Persistent_Modules_and_Classes.md
 # D8): patching builtins.len and a class's method writes no persistent object,

@@ -35,9 +35,12 @@ Class {
 
 { #category : 'Grail-validation' }
 LambdaAst >> ___annotationScopeOffender___ [
-	"A lambda is a function scope of its own, where all three are allowed."
+	"A lambda's BODY is a function scope of its own, where all three are
+	allowed.  Its DEFAULTS are not: they are evaluated where the lambda is
+	written, so a yield, an await or a named expression there is the
+	enclosing scope's (``class C[T: lambda v=(w := 1): v]'', #2403)."
 
-	^ nil
+	^ args isNil ifTrue: [nil] ifFalse: [args ___annotationScopeOffender___]
 
 ]
 
