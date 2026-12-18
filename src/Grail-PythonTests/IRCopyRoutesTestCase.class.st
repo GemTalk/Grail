@@ -137,8 +137,8 @@ IRCopyRoutesTestCase >> testACopyWithNoBuilderSharesOnItsOwnClassAndRefusesElsew
 	source is gone or changed since it was built.  Until P2.3b each copy then
 	recompiled the method's Smalltalk text twin; there is none now.
 
-	  * The del shadow is on the method's own class, so it SHARES it, and the
-	    captured method still runs.
+	  * A deleted method is set aside on its own class, SHARED, with a builder
+	    or without, and the captured method still runs.
 	  * A special receiver cannot run a shared method, and the direct copy
 	    onto Away would be Home's: both raise a TypeError that names the
 	    module and says why.
@@ -187,8 +187,8 @@ IRCopyRoutesTestCase >> testADefsClassHelperIsReachedByEveryCopy [
 	copier copies a helper on its own; each copy has to REACH the def's.  The
 	dispatcher's shadow on a SUBCLASS is the definer's method itself, which
 	reaches the definer's helper by inheritance,
-	and the del shadow is on the definer itself, so both are generated with
-	no text and no helper of their own.  The direct copy onto an UNRELATED
+	and a deleted method is set aside on the definer itself, so neither has
+	text or a helper of its own.  The direct copy onto an UNRELATED
 	class cannot reach it, nor can a special receiver's class (SmallInteger,
 	SmallDouble): those copies PERFORM the helper generated for their own
 	class, installed nowhere (P2.3a), where they used to keep the def's text
@@ -215,9 +215,10 @@ IRCopyRoutesTestCase >> testADefsClassHelperIsReachedByEveryCopy [
 	self assert: shadow notNil.
 	self assert: shadow inClass == lbase.
 	self assert: (BaseException ___isIRPythonMethod___: shadow).
-	shadow := delLocal compiledMethodAt: #'___grailOrig_m' environmentId: 1 otherwise: nil.
+	shadow := delLocal compiledMethodAt: #'___grailOrig____grailOrig_m' environmentId: 1 otherwise: nil.
 	self assert: shadow notNil.
-	self assert: shadow selector equals: #'___grailOrig_m'.
+	self assert: shadow selector equals: #m.
+	self assert: shadow inClass == delLocal.
 	self assert: (BaseException ___isIRPythonMethod___: shadow).
 	self assert: (self ___count___: 'cp:direct:refused') equals: 0.
 	self assert: (self ___count___: 'cp:special:refused') equals: 0.
@@ -363,9 +364,10 @@ IRCopyRoutesTestCase >> testASubclassShadowKeepsSuperAndSlotsWithNoRebuild [
 
 { #category : 'Grail-Tests' }
 IRCopyRoutesTestCase >> testEveryRuntimeCopyAvoidsTheTextTwin [
-	"The del shadow, the special receiver and the direct copy recompile no
-	text twin: each is generated under the selector it is installed by (the
-	special receiver's is installed nowhere, and keeps the method's own).
+	"The special receiver and the direct copy recompile no text twin: each is
+	generated under the selector it is installed by (the special receiver's is
+	installed nowhere, and keeps the method's own).  A deleted method is set
+	aside as it is, and only its keyword form, which is text, is recompiled.
 	The special receiver's cases are an int, a float, True and False, and
 	#2256's lambda in a comprehension whose target shadows the receiver
 	parameter.  (None, checked beside them, does not need this form.)  A def
@@ -376,11 +378,12 @@ IRCopyRoutesTestCase >> testEveryRuntimeCopyAvoidsTheTextTwin [
 	| mod |
 	mod := self ___load___: 'ir_copies_without_text.py' as: 'ir_copies_without_text'.
 	self ___runChecksCounting___: mod.
-	#('del-shadow' 'direct' 'special') do: [:site |
+	#('direct' 'special') do: [:site |
 		self assert: (self ___count___: 'cp:' , site , ':shared') equals: 0.
 		self assert: (self ___count___: 'cp:' , site , ':refused') equals: 0].
 	self assert: (self ___count___: 'cp:dispatch-shadow:refused') equals: 0.
-	self assert: (self ___count___: 'cp:del-shadow:regen') > 0.
+	self assert: (self ___count___: 'cp:del-shadow:regen') equals: 0.
+	self assert: (self ___count___: 'cp:del-shadow:shared') > 0.
 	self assert: (self ___count___: 'cp:direct:regen') > 0.
 	self assert: (self ___count___: 'cp:special:regen') > 0
 

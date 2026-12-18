@@ -13,10 +13,12 @@ Object class >> ___builtinValueClass___ [
 { #category : 'Grail-Attribute Access' }
 Object class >> ___directCallParse___: aSelector [
 	"The Python attribute pyName a direct-call selector spells, as
-	{ nameSymbol. isDunder }, or #'___noRecover___' when the selector is not a
-	Python call shape: a bare pyName or ``name:'' / ``name:_:'' / ... (every
-	keyword after the first is ``_''); never a ``___''-prefixed Grail protocol
-	pyName; never the ``_name:kw:'' varargs spelling.  Called once per selector
+	{ nameSymbol. isDunder. isKeywordForm }, or #'___noRecover___' when the
+	selector is not a Python call shape: a bare pyName or ``name:'' / ``name:_:''
+	/ ... (every keyword after the first is ``_''), or the keyword form
+	``_name:kw:'', whose arguments are the positional ones and the keywords;
+	never a ``___''-prefixed Grail protocol pyName, so never a dunder's keyword
+	form, which Grail's own protocols probe for.  Called once per selector
 	-- ___directCallRecover___:args: memoises the answer per session, because
 	this string work measured ~900 ns and the whole recovery is on the path of
 	every call to a stored callable."
@@ -33,13 +35,16 @@ Object class >> ___directCallParse___: aSelector [
 		"``subStrings:'' keeps a trailing EMPTY part (``foo:'' -> ('foo' ''),
 		``foo:_:'' -> ('foo' '_' '')), so an empty part is accepted too."
 		parts := s @env0:subStrings: $:.
+		((parts @env0:at: 2) @env0:= 'kw' and: [pyName @env0:size @env0:> 1 and: [(pyName @env0:at: 1) == $_]])
+			ifTrue: [^ { (pyName @env0:copyFrom: 2 to: pyName @env0:size) @env0:asSymbol. false. true }].
 		2 @env0:to: parts @env0:size do: [:i | | part |
 			part := parts @env0:at: i.
 			(part @env0:isEmpty or: [part @env0:= '_']) ifFalse: [^ #'___noRecover___']]].
 	^ { pyName @env0:asSymbol.
 		pyName @env0:size @env0:> 4
 			and: [(pyName @env0:copyFrom: 1 to: 2) @env0:= '__'
-			and: [(pyName @env0:copyFrom: pyName @env0:size @env0:- 1 to: pyName @env0:size) @env0:= '__']] }
+			and: [(pyName @env0:copyFrom: pyName @env0:size @env0:- 1 to: pyName @env0:size) @env0:= '__']].
+		false }
 
 ]
 
@@ -753,25 +758,17 @@ Object class >> ___grailInstallOneDispatcher___: aSelector definedIn: definingCl
 	the marker is absent there and nothing is rewritten."
 	((aSelector @env0:asString @env0:endsWith: ':kw:')
 		and: [(aSelector @env0:asString @env0:at: 1) == $_]) ifTrue: [
-		| sh src marker idx last |
+		| sh src |
 		sh := target @env0:compiledMethodAt: shadowSel environmentId: 1 otherwise: nil.
-		(sh @env0:notNil and: [(sh @env0:sourceString) @env0:notNil]) ifTrue: [
-			src := sh @env0:sourceString @env0:asString.
-			marker := '^ self ' @env0:, aSymbol @env0:asString.
-			last := 0.
-			idx := src @env0:findString: marker startingAt: 1.
-			[idx @env0:> 0] @env0:whileTrue: [
-				last := idx.
-				idx := src @env0:findString: marker startingAt: idx @env0:+ 1].
-			(last @env0:> 0
-				and: [last @env0:+ marker @env0:size @env0:> src @env0:size
-					or: [(src @env0:at: last @env0:+ marker @env0:size) @env0:isAlphaNumeric @env0:not]]) ifTrue: [
-				src := (src @env0:copyFrom: 1 to: last @env0:+ 6) @env0:, '___grailOrig_'
-					@env0:, (src @env0:copyFrom: last @env0:+ 7 to: src @env0:size).
-				"With the original's scope: a method from exec'd source reads the
-				exec's globals through it (Behavior >> ___grailRememberCompileScope___:)."
-				target @env1:___compileSessionMethod: src category: 'Grail-Dynamic Rebinding Originals'
-					scope: definingClass @env1:___grailCompileScope___]]].
+		src := sh @env0:isNil ifTrue: [nil] ifFalse: [sh @env0:sourceString].
+		src @env0:isNil ifFalse: [
+			src := self ___grailKeywordForm___: src @env0:asString
+				forwarding: aSymbol @env0:asString under: '___grailOrig_'].
+		src @env0:isNil ifFalse: [
+			"With the original's scope: a method from exec'd source reads the
+			exec's globals through it (Behavior >> ___grailRememberCompileScope___:)."
+			target @env1:___compileSessionMethod: src category: 'Grail-Dynamic Rebinding Originals'
+				scope: definingClass @env1:___grailCompileScope___]].
 	keywords := aSelector @env0:asString @env0:subStrings: $:.
 	nargs := aSelector @env0:asString @env0:occurrencesOf: $:.
 	argNames := Array @env0:new: nargs.
@@ -1132,6 +1129,27 @@ Object class >> ___grailKernelSelectorIsPatchable___: aSelector on: ownerClass f
 		#'value:value:' #'__call__:' #'__init__' #'__new__' #'__new__:')
 			@env0:includes: aSelector) ifTrue: [^ false].
 	^ true
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+Object class >> ___grailKeywordForm___: aSource forwarding: aName under: aPrefix [
+	"aSource, a def's keyword form ``_m: pos kw: kw'', with the send it ends in,
+	``^ self m: a b'', going to aPrefix , aName instead; nil when there is no such
+	send.  One that holds the def's body has none, nor has an IR-built one, whose
+	source is Python."
+
+	| marker index last next |
+	marker := '^ self ' , aName.
+	last := 0.
+	index := aSource findString: marker startingAt: 1.
+	[index > 0] whileTrue: [
+		last := index.
+		index := aSource findString: marker startingAt: index + 1].
+	last = 0 ifTrue: [^ nil].
+	next := last + marker size.
+	(next > aSource size or: [(aSource at: next) isAlphaNumeric not]) ifFalse: [^ nil].
+	^ (aSource copyFrom: 1 to: last + 6) , aPrefix , (aSource copyFrom: last + 7 to: aSource size)
 
 ]
 
@@ -1894,6 +1912,9 @@ Object >> ___directCallRecover___: aSelector args: anArray [
 				or: [attr @env0:isKindOf: Behavior]) not]) ifTrue: [^ #'___noRecover___']]
 	ifFalse: [
 		attr := self @env1:___pyAttrLoad___: (entry @env0:at: 1)].
+	"``self.m()'' of a def that takes defaults is the send ``self _m: {} kw: nil''."
+	(entry @env0:at: 3) ifTrue: [
+		^ attr @env1:value: (anArray @env0:at: 1) value: (anArray @env0:at: 2)].
 	"anArray is handed straight through: BoundMethod coerces to an exact Array
 	itself when it must perform, and a block or class takes any collection."
 	^ attr @env1:value: anArray value: nil
