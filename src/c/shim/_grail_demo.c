@@ -1752,6 +1752,115 @@ cy_fail(PyObject *held)
     return NULL;
 }
 
+/* A list passed as ``grow='' gets one more item, through the API. */
+static int
+cy_grow(PyObject *name, PyObject *value)
+{
+    if (PyUnicode_CompareWithASCIIString(name, "grow") != 0 || !PyList_Check(value)) return 0;
+    return PyList_Append(value, Py_None);
+}
+
+/* KwInit(*args, **kwargs).seen -> (args, names, values, lengths): an __init__
+   called as Cython 3.3 calls one (__Pyx_CallTpinitAsVectorcall).  The keyword
+   count is the dict's ma_used, read inline; it sizes an array and a tuple
+   that PyDict_Next then fills.  lengths are those of the list and tuple
+   values, read inline too, and -1 for any other. */
+typedef struct { PyObject_HEAD PyObject *seen; } KwInitObject;
+static int
+kwinit_vectorcall(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames)
+{
+    Py_ssize_t nkw = kwnames == NULL ? 0 : PyTuple_GET_SIZE(kwnames);
+    PyObject *pos = PyTuple_New(nargs), *names = PyList_New(nkw), *values = PyList_New(nkw);
+    PyObject *lengths = PyList_New(nkw);
+    if (pos == NULL || names == NULL || values == NULL || lengths == NULL) return -1;
+    for (Py_ssize_t i = 0; i < nargs; i++) PyTuple_SET_ITEM(pos, i, Py_NewRef(args[i]));
+    for (Py_ssize_t i = 0; i < nkw; i++) {
+        PyList_SET_ITEM(names, i, Py_NewRef(PyTuple_GET_ITEM(kwnames, i)));
+        PyObject *v = args[nargs + i];
+        PyList_SET_ITEM(values, i, Py_NewRef(v));
+        PyList_SET_ITEM(lengths, i, PyLong_FromSsize_t(PyList_CheckExact(v) || PyTuple_CheckExact(v) ? Py_SIZE(v) : -1));
+        if (cy_grow(PyTuple_GET_ITEM(kwnames, i), v) < 0) return -1;
+    }
+    Py_XSETREF(((KwInitObject *)self)->seen, Py_BuildValue("(NNNN)", pos, names, values, lengths));
+    return ((KwInitObject *)self)->seen == NULL ? -1 : 0;
+}
+static int
+kwinit_init(PyObject *self, PyObject *a, PyObject *k)
+{
+    Py_ssize_t nkw = k ? PyDict_GET_SIZE(k) : 0, nargs = PyTuple_GET_SIZE(a);
+    if (nkw == 0) return kwinit_vectorcall(self, &PyTuple_GET_ITEM(a, 0), nargs, NULL);
+    PyObject *args[8];
+    if (nkw < 0 || nargs + nkw > 8) {       /* not Cython's: it would crash */
+        PyErr_Format(PyExc_SystemError, "ma_used is %zd for %zd keywords", nkw, PyDict_Size(k));
+        return -1;
+    }
+    for (Py_ssize_t i = 0; i < nargs; i++) args[i] = PyTuple_GET_ITEM(a, i);
+    PyObject *kwnames = PyTuple_New(nkw), *key, *value;
+    if (kwnames == NULL) return -1;
+    Py_ssize_t pos = 0, n = nargs;
+    while (PyDict_Next(k, &pos, &key, &value)) {
+        PyTuple_SET_ITEM(kwnames, n - nargs, Py_NewRef(key));
+        args[n++] = Py_NewRef(value);
+    }
+    int r = kwinit_vectorcall(self, args, nargs, kwnames);
+    Py_DECREF(kwnames);
+    while (n > nargs) Py_DECREF(args[--n]);
+    return r;
+}
+static void
+kwinit_dealloc(PyObject *self)
+{
+    Py_CLEAR(((KwInitObject *)self)->seen);
+    Py_TYPE(self)->tp_free(self);
+}
+static PyMemberDef kwinit_members[] = {
+    {"seen", Py_T_OBJECT_EX, offsetof(KwInitObject, seen), Py_READONLY, NULL},
+    {NULL, 0, 0, 0, NULL}
+};
+static PyTypeObject KwInit_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.KwInit",
+    .tp_basicsize = sizeof(KwInitObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = PyType_GenericNew,
+    .tp_init = kwinit_init,
+    .tp_dealloc = kwinit_dealloc,
+    .tp_members = kwinit_members,
+};
+
+/* The size of a dict as ``if d:'' reads it (__Pyx_PyDict_GET_SIZE), after
+   each call that can change it: C's own, a method, and an operator. */
+static PyObject *
+cy_dict_changes(PyObject *other)
+{
+    Py_ssize_t n[16];
+    int i = 0;
+    PyObject *d = PyDict_New(), *one = PyLong_FromLong(1), *k = PyUnicode_FromString("k"), *v = NULL;
+    if (d == NULL || one == NULL || k == NULL) return NULL;
+#define SIZED(call) do { if ((call) < 0) return NULL; n[i++] = PyDict_GET_SIZE(d); } while (0)
+#define SIZED_O(call) do { v = (call); if (v == NULL) return NULL; Py_DECREF(v); n[i++] = PyDict_GET_SIZE(d); } while (0)
+    SIZED(0);                                                   /* 0 */
+    SIZED(PyDict_SetItem(d, k, one));                           /* 1 */
+    SIZED(PyDict_SetItem(d, k, k));                             /* 1 */
+    SIZED(PyDict_SetItemString(d, "s", one));                   /* 2 */
+    SIZED(PyDict_SetDefaultRef(d, one, one, NULL));             /* 3 */
+    SIZED(PyDict_Update(d, other));                             /* 3 + len(other) */
+    SIZED(PyDict_DelItem(d, k));                                /* one fewer */
+    SIZED(PyDict_Pop(d, one, &v)); Py_DECREF(v);                /* one fewer */
+    SIZED(PyObject_SetItem(d, one, k));                         /* one more */
+    SIZED(PyObject_DelItem(d, one));                            /* one fewer */
+    SIZED_O(PyObject_CallMethod(d, "setdefault", "Oi", one, 5));   /* one more */
+    SIZED_O(PyNumber_InPlaceOr(d, other));                      /* the same */
+    PyDict_Clear(d); SIZED(0);                                  /* 0 */
+    SIZED_O(PyObject_CallMethod(d, "update", "O", other));      /* len(other) */
+#undef SIZED
+#undef SIZED_O
+    Py_DECREF(d); Py_DECREF(one); Py_DECREF(k);
+    PyObject *out = PyList_New(i);
+    for (int j = 0; out != NULL && j < i; j++) PyList_SET_ITEM(out, j, PyLong_FromSsize_t(n[j]));
+    return out;
+}
+
 static PyObject *
 cy_int(PyObject *x)
 {
@@ -1927,6 +2036,16 @@ grail_cython(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         Py_XDECREF(tb); Py_DECREF(exc); Py_DECREF(frame); Py_DECREF(code); Py_DECREF(globals);
         return r;
     }
+    /* len() and the truth of a dict, read inline: one Python made, one after
+       each change C makes, and one that a callable C calls is handed. */
+    if (IS("dict_size")) return PyLong_FromSsize_t(PyDict_GET_SIZE(a));
+    if (IS("dict_changes")) return cy_dict_changes(a);
+    if (IS("dict_call")) {
+        PyObject *r = PyObject_CallFunctionObjArgs(a, b, NULL);
+        PyErr_Clear();
+        Py_XDECREF(r);
+        return PyLong_FromSsize_t(PyDict_GET_SIZE(b));
+    }
     /* An int or float in an f-string (__Pyx_PyObject_FormatSimple). */
     if (IS("number_repr")) return Py_TYPE(a)->tp_repr(a);
     if (IS("err_seen")) {
@@ -2082,6 +2201,7 @@ static PyObject *vec_vectorcall(PyObject *self, PyObject *const *args, size_t na
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     for (Py_ssize_t k = 0; kwnames != NULL && k < PyTuple_GET_SIZE(kwnames); k++) {
         PyObject *v = args[nargs + k];
+        if (cy_grow(PyTuple_GET_ITEM(kwnames, k), v) < 0) return NULL;
         if (PyUnicode_CompareWithASCIIString(PyTuple_GET_ITEM(kwnames, k), "inline") == 0
                 && PyList_Check(v)) {
             PyObject *sizes = PyList_New(PyList_GET_SIZE(v));
@@ -2270,6 +2390,36 @@ static PyObject *grail_append_to(PyObject *self, PyObject *const *args, Py_ssize
     if (PyList_Append(args[0], args[1]) < 0) return NULL;
     Py_RETURN_NONE;
 }
+
+/* PyArg_ParseTupleAndKeywords, as a wheel calls it; each answers what it
+   parsed, None for an argument not given.
+     kw_mixed(a, /, b, c=None, *, d=None)   a positional-only, d keyword-only
+     kw_plain(x=None)                         no name in the format
+     kw_conv(n, s='-', f=0.0)                 converted to C values */
+static PyObject *grail_kw_mixed(PyObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"", "b", "c", "d", NULL};
+    PyObject *a, *b, *c = NULL, *d = NULL;
+    (void)self;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|O$O:kw_mixed", kwlist, &a, &b, &c, &d))
+        return NULL;
+    return Py_BuildValue("(OOOO)", a, b, c ? c : Py_None, d ? d : Py_None);
+}
+static PyObject *grail_kw_plain(PyObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"x", NULL};
+    PyObject *x = NULL;
+    (void)self;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kwlist, &x)) return NULL;
+    return Py_NewRef(x ? x : Py_None);
+}
+static PyObject *grail_kw_conv(PyObject *self, PyObject *args, PyObject *kwds) {
+    static char *kwlist[] = {"n", "s", "f", NULL};
+    int n;
+    const char *s = "-";
+    double f = 0.0;
+    (void)self;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "i|sd:kw_conv", kwlist, &n, &s, &f)) return NULL;
+    return Py_BuildValue("(isd)", n, s, f);
+}
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -2316,6 +2466,9 @@ static PyMethodDef grail_demo_methods[] = {
     {"kept", (PyCFunction)(void *)grail_kept, METH_FASTCALL, NULL},
     {"append_to_kept", (PyCFunction)(void *)grail_append_to_kept, METH_FASTCALL, NULL},
     {"append_to", (PyCFunction)(void *)grail_append_to, METH_FASTCALL, NULL},
+    {"kw_mixed", (PyCFunction)(void *)grail_kw_mixed, METH_VARARGS | METH_KEYWORDS, NULL},
+    {"kw_plain", (PyCFunction)(void *)grail_kw_plain, METH_VARARGS | METH_KEYWORDS, NULL},
+    {"kw_conv", (PyCFunction)(void *)grail_kw_conv, METH_VARARGS | METH_KEYWORDS, NULL},
 #endif
     {NULL, NULL, 0, NULL}
 };
@@ -2414,6 +2567,9 @@ grail_demo_exec(PyObject *mod) {
     CodedError_Type.tp_base = (PyTypeObject *)PyExc_ValueError;
     if (PyType_Ready(&CodedError_Type) < 0
             || PyModule_AddObjectRef(mod, "CodedError", (PyObject *)&CodedError_Type) < 0)
+        return -1;
+    if (PyType_Ready(&KwInit_Type) < 0
+            || PyModule_AddObjectRef(mod, "KwInit", (PyObject *)&KwInit_Type) < 0)
         return -1;
     if (PyType_Ready(&Init_Type) < 0) return -1;
     if (PyModule_AddObjectRef(mod, "Init", (PyObject *)&Init_Type) < 0) return -1;

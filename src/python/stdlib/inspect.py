@@ -340,6 +340,67 @@ def _is_builtin_method_read_through_type(obj):
             and hasattr(obj, '__objclass__') and not hasattr(obj, '__code__'))
 
 
+ClosureVars = _namedtuple('ClosureVars', 'nonlocals globals builtins unbound')
+
+
+def getclosurevars(func):
+    """
+    Get the mapping of free variables to their current values.
+
+    Returns a named tuple of dicts mapping the current nonlocal, global
+    and builtin references as seen by the body of the function. A final
+    set of unbound names that could not be resolved is also provided.
+
+    GRAIL: ``nonlocals`` is CPython's answer -- co_freevars paired with
+    __closure__, which Grail reports for a nested function's free variables
+    and for a method's class cell.  CPython finds the other three fields' names
+    in the bytecode (LOAD_GLOBAL, LOAD_ATTR); a Grail code object has none, and
+    no ``co_names`` either, so they are empty unless the code carries
+    ``co_names``, which is then resolved as CPython 3.12 did.
+    """
+
+    if ismethod(func):
+        func = func.__func__
+
+    if not isfunction(func):
+        raise TypeError("{!r} is not a Python function".format(func))
+
+    code = func.__code__
+    # Nonlocal references are named in co_freevars and resolved
+    # by looking them up in __closure__ by positional index
+    if func.__closure__ is None:
+        nonlocal_vars = {}
+    else:
+        nonlocal_vars = {
+            var: cell.cell_contents
+            for var, cell in zip(code.co_freevars, func.__closure__)
+        }
+
+    global_vars = {}
+    builtin_vars = {}
+    unbound_names = set()
+    names = getattr(code, 'co_names', None)
+    if names:
+        import builtins as _builtins
+        global_ns = func.__globals__
+        builtin_ns = global_ns.get("__builtins__", _builtins.__dict__)
+        if ismodule(builtin_ns):
+            builtin_ns = builtin_ns.__dict__
+        for name in names:
+            if name in ("None", "True", "False"):
+                continue
+            try:
+                global_vars[name] = global_ns[name]
+            except KeyError:
+                try:
+                    builtin_vars[name] = builtin_ns[name]
+                except KeyError:
+                    unbound_names.add(name)
+
+    return ClosureVars(nonlocal_vars, global_vars,
+                       builtin_vars, unbound_names)
+
+
 Arguments = _namedtuple('Arguments', 'args, varargs, varkw')
 
 

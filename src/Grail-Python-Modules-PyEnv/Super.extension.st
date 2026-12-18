@@ -373,7 +373,7 @@ Super >> ___pyAttrLoad___: aSym [
 	bound to obj.  We piggy-back on BoundMethod for arity dispatch
 	via a thin _Super-bound shim that exposes ``value:value:``."
 
-	| s symVA pickMethod walker holder v |
+	| s symVA pickMethod walker holder v overlay |
 	"``__class__'' is the proxy's OWN type, not a name to resolve against the
 	parent chain -- CPython answers the ``super'' type itself, and
 	``super().__class__ is super'' is how test_super___class__ checks that the
@@ -414,10 +414,11 @@ Super >> ___pyAttrLoad___: aSym [
 
 	The Smalltalk superclass chain, not the C3 MRO the compiled-method lookup
 	below uses -- a cooperative-mixin parent whose decorated method is reached
-	only through the receiver's MRO is still a gap.  Checks the committed store
-	only, not the session-local canonical overlay, so a runtime ``Parent.m = f''
-	seen through super() is likewise still a gap.  Both were gaps before too;
-	this closes the definitional case that method decorators need."
+	only through the receiver's MRO is still a gap.
+
+	A runtime ``Parent.m = f'' on an IMPORTED class is in the session overlay,
+	which is asked before the committed store, as ___ownHolderValue___:of: asks
+	the two."
 	"A proxy with NO class cannot resolve anything, and must say so CATCHABLY.
 	Every walk below starts at ``cls superClass'', which nil does not understand
 	-- an env-0 MessageNotUnderstood that Python cannot catch, so it escapes the
@@ -449,6 +450,7 @@ Super >> ___pyAttrLoad___: aSym [
 	the PRIMARY base alone.  pytest's ``Module(nodes.File, PyCollector)''
 	reaches Collector along that chain without ever passing PyCollector, whose
 	own collect the MRO puts first."
+	overlay := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
 	(self @env0:___classesAfterCls___) @env0:do: [:each |
 		walker := each.
 		"A CLASS over a C type, reached the C base: ShimForeignSubclass stands
@@ -459,6 +461,9 @@ Super >> ___pyAttrLoad___: aSym [
 		(walker == ShimForeignSubclass and: [(obj @env0:isKindOf: Behavior)
 				and: [obj @env0:inheritsFrom: ShimForeignSubclass]]) ifTrue: [
 			^ obj @env0:___grailForeignBaseProxy___ ___pyAttrLoad___: aSym].
+		(overlay == nil or: [(v := overlay @env0:at: walker otherwise: nil) == nil
+			or: [(v := v @env0:at: aSym @env0:asSymbol otherwise: nil) == nil]])
+				ifFalse: [^ self ___bindHolderValue___: v].
 		(walker @env0:_respondsTo: #___dynInstVars___ flags: 16r10001) ifTrue: [
 			holder := walker @env0:perform: #___dynInstVars___ env: 1.
 			holder == nil ifFalse: [
@@ -481,10 +486,15 @@ Super >> ___pyAttrLoad___: aSym [
 		The compiled-method lookup below answers the nearer method.
 
 		A method merged in from a secondary base is that base's, which the walk
-		comes to in its turn."
+		comes to in its turn; and so is the value a stand-in leads to, compiled
+		on a class with such a base for a name it does not define itself.
+
+		A @staticmethod or @classmethod is a def too, on the class side."
 		((self @env0:___definesAnyFormOf___: aSym in: walker)
-			and: [((self ___reachesOffChain___: walker)
-				and: [walker ___mergedMethodsHold___: aSym]) not]) ifTrue: [
+			ifTrue: [(self ___reachesOffChain___: walker) not
+				or: [self ___compilesPythonDef___: walker name: aSym]]
+			ifFalse: [(walker ___grailIsPythonClass___)
+				and: [self ___compilesPythonDef___: walker name: aSym]]) ifTrue: [
 			^ self ___pyAttrLoadCompiled___: aSym]].
 	"PAST THE PYTHON CLASSES, A C BASE.  For an instance of a Python subclass
 	of a C type the MRO ends in that type -- ``super().dtype'' in numpy.ma's
@@ -627,19 +637,21 @@ Super >> ___pyAttrLoadCompiled___: aSym [
 	A property's accessor pair is indistinguishable from a method with a
 	default argument, so the NEAREST parent that defines the name is asked
 	whether it declared it a property (___grailOwnPropertyNames___, recorded
-	at class build).  Only for an INSTANCE receiver: ``super(C, C).x'' is a
+	at class build) -- nearest in the MRO, in any of a def's forms, and not a
+	class the merge gave a copy.  Only for an INSTANCE receiver: ``super(C, C).x'' is a
 	read off the class, which in CPython answers the property object itself
 	-- the proxy stands in for it, and answers __get__ / __set__."
 	(obj @env0:isKindOf: Behavior) ifFalse: [
-		| definer |
-		definer := cls @env0:superClass.
-		[definer @env0:notNil
-			and: [(definer @env0:includesSelector: aSym @env0:asSymbol environmentId: 1) not]]
-			whileTrue: [definer := definer @env0:superClass].
-		(definer @env0:notNil
-			and: [(definer @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___'
-					environmentId: 1)
-			and: [(definer @env1:___grailOwnPropertyNames___) @env0:includes: aSym @env0:asSymbol]])
+		| sym classes property |
+		sym := aSym @env0:asSymbol.
+		classes := self @env0:___classesAfterCls___.
+		"Whether any declares one is a lookup a class; which is nearest, many."
+		property := classes @env0:detect: [:each |
+			(each @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+				and: [(each @env1:___grailOwnPropertyNames___) @env0:includes: sym]] ifNone: [nil].
+		(property ~~ nil
+			and: [(classes @env0:detect: [:each | self ___compilesPythonDef___: each name: sym]
+				ifNone: [nil]) == property])
 			ifTrue: [
 				^ (SuperBoundMethod obj: obj resolver: pickMethod selector: aSym)
 					value: #() value: nil]].

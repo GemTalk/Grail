@@ -231,7 +231,10 @@ ModuleClassesIRTestCase >> testClassFramesAgreeWithCPythonThroughIR [
 	class, at its own lines; its header is evaluated in __build_class__ order;
 	a try or a with in it catches in it; and an error out of its body, out of
 	a function it calls and out of its metaclass is walked to the importer
-	with CPython's frames.  Strict, so an IR build that fails raises."
+	with CPython's frames.  The class-body frame's code starts at the class's
+	first line (#2412), and its f_locals -- and so builtins.locals(), vars()
+	and dir() called as values -- is the class namespace (#2410), module-level
+	and method-local.  Strict, so an IR build that fails raises."
 
 	| mod |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
@@ -239,7 +242,7 @@ ModuleClassesIRTestCase >> testClassFramesAgreeWithCPythonThroughIR [
 	mod := self ___loadFramesIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
 	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''decorated_first_line'']'.
+		equals: '[]'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
@@ -249,12 +252,14 @@ ModuleClassesIRTestCase >> testClassFramesOnTheTextArm [
 	"The text arm builds a module-level class inline in the module body, as it
 	always has (decision D3 of the P4.4 design): the class body runs in the
 	``<module>'' frame and the decorators are evaluated after the class is
-	built.  Only the metaclass's traceback agrees with CPython there."
+	built.  Only the metaclass's traceback agrees with CPython there.  With no
+	class-body frame there is no class-body first line (#2412) and no frame
+	whose f_locals is the class namespace (#2410); plan step P6 retires both."
 
 	| mod |
 	mod := self ___loadFramesIR: false.
 	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''body_caught'', ''body_frame'', ''comprehension_frame'', ''header_order'', ''nested_frame'', ''raise_body'', ''raise_call'']'
+		equals: '[''body_caught'', ''body_frame'', ''class_body_locals'', ''class_body_locals_write'', ''comprehension_frame'', ''decorated_first_line'', ''header_order'', ''local_class_body_locals'', ''local_first_lines'', ''nested_frame'', ''plain_first_line'', ''raise_body'', ''raise_call'', ''recursive_class_body_locals'']'
 
 ]
 
@@ -407,10 +412,10 @@ ModuleClassesIRTestCase >> testNestedClassesAgreeWithCPythonThroughIR [
 	importlib ___irStrictForce___: true.
 	mod := self ___loadNestedIR: true.
 	self assert: (self ___disagreementsIn___: mod) equals: '[]'.
-	"A frame that calls out of an except* handler reads the line of the raise
-	in its try, on both arms and for any call: not the class build's."
+	"Nothing is KNOWN any more: a frame calling out of an except* handler
+	reads the handler's line (#2419)."
 	self assert: ((mod @env1:___pyAttrLoad___: #'KNOWN_DISAGREEING') @env1:__repr__) asString
-		equals: '[''except_star_frame'']'.
+		equals: '[]'.
 	self assert: (importlib ___irStats___ at: #fallbacks) equals: 0
 
 ]
@@ -427,7 +432,7 @@ ModuleClassesIRTestCase >> testNestedClassesOnTheTextArm [
 	| mod |
 	mod := self ___loadNestedIR: false.
 	self assert: (self ___disagreementsIn___: mod)
-		equals: '[''body_calls'', ''body_frame_holds'', ''body_raises'', ''deep'', ''finally_raise'', ''for'', ''for_break'', ''header_order'', ''if'', ''match_frame'', ''raise_if'', ''raise_loop'', ''raise_try'', ''raise_with'', ''try'', ''while'', ''with'']'
+		equals: '[''body_calls'', ''body_frame_holds'', ''body_raises'', ''deep'', ''except_star_frame'', ''finally_raise'', ''for'', ''for_break'', ''header_order'', ''if'', ''match_frame'', ''raise_if'', ''raise_loop'', ''raise_try'', ''raise_with'', ''try'', ''while'', ''with'']'
 
 ]
 

@@ -147,8 +147,21 @@ extern "C" PyObject *_grail_raised_token_exc(PyObject *o);   /* shim_pyo3.cc */
    A float is an immutable value, so the wrapper keeps no OOP at all;
    pyobj_oop rebuilds the Grail float from the double (CPythonShim>>wrap:). */
 #define GRAIL_FLOAT_MAGIC 0x475241494C465631ULL   /* "GRAILFV1" */
+/* "GRAILDT1": a Grail DICT, with its size where CPython's PyDictObject has
+   it -- [refcnt][&PyDict_Type][ma_used@16][this@24][ma_keys@32][ma_values@40]
+   [oop@48].  A Cython module takes the number of keywords it was called with,
+   and the truth of any dict, from the inline PyDict_GET_SIZE (ma_used); from
+   an ordinary wrapper it read the OOP, and
+   numpy.random.SeedSequence(5, spawn_key=(1,)) killed the process.  24 is
+   _ma_watcher_tag, which only CPython's own dict code reads, as it alone
+   reads ma_keys, NULL here, and ma_values, which holds the copies of list
+   values while the dict is the keywords of a call (kw_call_begin).  The
+   server keeps ma_used (CPythonShim>>
+   ___noteIfDict:wrapper:): it writes it whenever the dict crosses into C,
+   and after each call C makes that can change a dict. */
+#define GRAIL_DICT_MAGIC 0x475241494C445431ULL    /* "GRAILDT1" */
 static inline int is_grail_wrapper_magic(uint64_t m) {
-    return m == GRAIL_WRAP_MAGIC || m == GRAIL_FLOAT_MAGIC;
+    return m == GRAIL_WRAP_MAGIC || m == GRAIL_FLOAT_MAGIC || m == GRAIL_DICT_MAGIC;
 }
 /* "GRAILPX1": an int or str in CPython 3.14's OWN layout, with its OOP in a
    hidden PREFIX -- [magic][oop] at ptr-16 / ptr-8, before the object, as
@@ -264,8 +277,9 @@ static inline OopType pyobj_oop(PyObject *obj) {
         if (grail_exc != NULL) return pyobj_oop(grail_exc);
     }
     if (is_foreign(obj)) return foreign_proxy_oop(obj);
-    if (*(uint64_t *)((char *)obj + 24) == GRAIL_FLOAT_MAGIC)
-        return GciFltToOop(*(double *)((char *)obj + 16));
+    uint64_t magic = *(uint64_t *)((char *)obj + 24);
+    if (magic == GRAIL_FLOAT_MAGIC) return GciFltToOop(*(double *)((char *)obj + 16));
+    if (magic == GRAIL_DICT_MAGIC) return *(OopType *)((char *)obj + 48);
     return *(OopType *)((char *)obj + 16);
 }
 
@@ -1550,6 +1564,9 @@ static PyObject *call_method(PyObject *module_ptr, int method_index,
     return call_method_on(module_ptr, method, NULL, args, nargs);
 }
 
+static int kw_call_begin(PyObject *kwargs);              /* with the dict API */
+static void kw_call_end(PyObject *kwargs, int begun);
+
 /* Keyword-aware variant. `args` holds npos positionals followed by nkw
    keyword values; `kwnames` is a PyObject tuple of the keyword names
    (the METH_FASTCALL|METH_KEYWORDS vector convention). */
@@ -1593,7 +1610,10 @@ static PyObject *call_method_on_kw(PyObject *self, PyMethodDef *method,
         }
         typedef PyObject *(*VarArgsKwFunc)(PyObject *, PyObject *, PyObject *);
         VarArgsKwFunc func = (VarArgsKwFunc)(void *)method->ml_meth;
-        return func(self, tuple, kwdict);
+        int kw_call = kw_call_begin(kwdict);
+        PyObject *r = func(self, tuple, kwdict);
+        kw_call_end(kwdict, kw_call);
+        return r;
     }
 
     PyErr_Format(PyExc_TypeError,
@@ -3581,6 +3601,84 @@ extern "C" int PyDict_SetItemString(PyObject *dict, const char *key, PyObject *v
     return 0;
 }
 
+/* THE KEYWORDS OF A CALL.  A wheel reads a list it was passed with the inline
+   PyList_GET_ITEM, so a positional list goes to it as a copy in CPython's
+   layout (real_layout_arg).  One passed by keyword goes in the kwargs dict,
+   which is Grail's and holds the Grail list: what C read back from it was a
+   wrapper, and numpy.random.SeedSequence(entropy=[1, 2, 3]) read that as a
+   list of billions of items.
+
+   So between kw_call_begin and kw_call_end, a list read from the kwargs dict
+   is answered as such a copy, the same one each time.  At the end each copy
+   is released as a positional argument's is, which gives the caller's list
+   any change C made to it (release_arg_copy).
+
+   A list C reads from any OTHER dict is still the wrapper: C may append to it
+   through the API at any time, and a copy would keep that from Grail. */
+typedef struct KwCopy { PyObject *given, *copy; struct KwCopy *next; } KwCopy;
+static KwCopy kw_no_copies;         /* ends a call's copies; NULL: not a call's */
+
+static KwCopy **kw_copies(PyObject *dict) {
+    if (dict == NULL || dict->ob_type != &PyDict_Type
+            || *(uint64_t *)((char *)dict + 24) != GRAIL_DICT_MAGIC)
+        return NULL;
+    return (KwCopy **)((char *)dict + 40);
+}
+/* 0 when there is nothing to end: no keywords, or a dict whose call is
+   already in progress (a tp_init handing its own kwargs to its base's). */
+static int kw_call_begin(PyObject *kwargs) {
+    KwCopy **copies = kw_copies(kwargs);
+    if (copies == NULL || *copies != NULL) return 0;
+    *copies = &kw_no_copies;
+    return 1;
+}
+static void kw_call_end(PyObject *kwargs, int begun) {
+    if (!begun) return;
+    KwCopy *k = *kw_copies(kwargs);
+    *kw_copies(kwargs) = NULL;
+    while (k != NULL && k != &kw_no_copies) {
+        KwCopy *next = k->next;
+        release_arg_copy(k->copy, k->given);
+        free(k);
+        k = next;
+    }
+}
+extern "C" int _grail_kw_call_begin(PyObject *kwargs) { return kw_call_begin(kwargs); }
+extern "C" void _grail_kw_call_end(PyObject *kwargs, int begun) { kw_call_end(kwargs, begun); }
+
+/* A key or value found in dict, as C is given it; NULL with the error set.
+   A tuple comes back in CPython's layout: a wheel reads it inline, and
+   numpy's __array_interface__ reader takes PyTuple_GET_SIZE of "shape" and
+   "strides" -- which on the wrapper is its OOP, so as_strided(a, shape=(2,))
+   failed with "number of dimensions must be within [0, 64], got
+   1385564417".  The copy is recorded as the tuple's origin, so the next
+   lookup answers it again instead of making another.  A list only while the
+   dict is the keywords of a call (above). */
+static PyObject *dict_item_for_c(PyObject *dict, PyObject *found) {
+    if (!plausible_pyobj(found) || is_real_layout(found)) return found;
+    if (found->ob_type == &PyTuple_Type) {
+        OopType tupleOop = pyobj_oop(found);
+        PyObject *real = real_layout_arg(found, 0);
+        if (real != found) {
+            OopType note[2] = { tupleOop, GciI64ToOop((int64)(intptr_t)real) };
+            GciPerform(server, "___noteRealTuple:origin:", note, 2);
+            if (check_gci_error()) return NULL;
+        }
+        return real;
+    }
+    if (found->ob_type != &PyList_Type) return found;
+    KwCopy **copies = kw_copies(dict);
+    if (copies == NULL || *copies == NULL) return found;
+    for (KwCopy *k = *copies; k != &kw_no_copies; k = k->next)
+        if (k->given == found) return k->copy;
+    PyObject *copy = real_layout_arg(found, 0);
+    KwCopy *k = copy == found ? NULL : (KwCopy *)malloc(sizeof(KwCopy));
+    if (k == NULL) return copy;
+    *k = (KwCopy){ found, copy, *copies };
+    *copies = k;
+    return copy;
+}
+
 /* ONE dict lookup, the failure REPORTED: 1 found (*out borrowed), 0 absent,
    -1 with the Python error set.  A lookup fails for an unhashable key --
    pydantic_core's Literal validator looks every input up in a dict of the
@@ -3602,24 +3700,8 @@ static int dict_lookup(PyObject *dict, OopType keyOop, PyObject **out) {
     int64 addr = GciOopToI64(addrOop);
     if (addr == 0) return 0;
     PyObject *found = (PyObject *)(intptr_t)addr;
-    /* A tuple Python put in the dict comes back in CPython's layout: a wheel
-       reads it inline, and numpy's __array_interface__ reader takes
-       PyTuple_GET_SIZE of "shape" and "strides" -- which on the wrapper is
-       its OOP, so as_strided(a, shape=(2,)) failed with "number of
-       dimensions must be within [0, 64], got 1385564417".  Tuples only: a
-       copy of a list would hide C's changes to it from Grail.  The copy is
-       recorded as the tuple's origin, so the next lookup answers it again
-       instead of making another. */
-    if (plausible_pyobj(found) && found->ob_type == &PyTuple_Type && !is_real_layout(found)) {
-        OopType tupleOop = pyobj_oop(found);
-        PyObject *real = real_layout_arg(found, 0);
-        if (real != found) {
-            OopType note[2] = { tupleOop, GciI64ToOop((int64)(intptr_t)real) };
-            GciPerform(server, "___noteRealTuple:origin:", note, 2);
-            if (check_gci_error()) return -1;
-        }
-        found = real;
-    }
+    found = dict_item_for_c(dict, found);
+    if (found == NULL) return -1;
     *out = found;
     return 1;
 }
@@ -4834,7 +4916,9 @@ static PyObject *foreign_wrapper_call(PyObject *self, const ForeignOpDef *op,
         if (rest == NULL) return NULL;
         rest = to_real_tuple(rest);       /* the slot reads its size inline */
         if (rest == NULL) return NULL;
+        int kw_call = kw_call_begin(kw);
         int rc = f(self, rest, kw);
+        kw_call_end(kw, kw_call);
         Py_DECREF(rest);
         if (rc < 0) return NULL;
         Py_INCREF(Py_None);
@@ -4984,7 +5068,10 @@ static PyObject *grail_tp_new_wrapper(PyObject *self, PyObject *args, PyObject *
     }
     PyObject *rest = PyTuple_GetSlice(args, 1, n);
     if (rest == NULL) return NULL;
-    return type->tp_new(subtype, rest, kwds);
+    int kw_call = kw_call_begin(kwds);
+    PyObject *r = type->tp_new(subtype, rest, kwds);
+    kw_call_end(kwds, kw_call);
+    return r;
 }
 static PyObject *foreign_generic_getattr(PyObject *obj, const char *name);
 static void grail_set_mro(PyTypeObject *type);   /* with PyType_Ready */
@@ -6420,16 +6507,17 @@ static PyObject *call_foreign(PyObject *callable, PyObject *args,
     PyObject *real_args = to_real_tuple(args);
     /* A VECTORCALL type is called through its vectorcall entry, as CPython's
        PyObject_Call does (_PyVectorcall_Call): the keywords travel as a
-       kwnames tuple, never as the dict.  Cython's cyfunction tp_call sizes
-       a keyword dict with the INLINE PyDict_GET_SIZE (ma_used, offset 16),
-       which on a Grail dict read the OOP -- a keyword call crashed and a
-       positional one answered NULL with no error. */
+       kwnames tuple, never as the dict. */
     if (mt && (mt->tp_flags & Py_TPFLAGS_HAVE_VECTORCALL) && mt->tp_vectorcall_offset > 0
             && *(vectorcallfunc *)((char *)callable + mt->tp_vectorcall_offset) != NULL)
         return PyVectorcall_Call(callable, real_args, kwargs);
     /* A defined tp_call on the (meta)type handles general callables. */
-    if (mt && mt->tp_call)
-        return mt->tp_call(callable, real_args, kwargs);
+    if (mt && mt->tp_call) {
+        int kw_call = kw_call_begin(kwargs);
+        PyObject *r = mt->tp_call(callable, real_args, kwargs);
+        kw_call_end(kwargs, kw_call);
+        return r;
+    }
     /* callable is itself a type (its metatype is type or a metaclass) →
        emulate type_call: tp_new then tp_init.  The shim's PyType_Ready does
        no slot inheritance, so a metaclass like numpy._DTypeMeta has a NULL
@@ -6440,12 +6528,11 @@ static PyObject *call_foreign(PyObject *callable, PyObject *args,
             PyErr_Format(PyExc_TypeError, "cannot create '%.200s' instances", t->tp_name);
             return NULL;
         }
-        if (t->tp_new) {
-            PyObject *obj = t->tp_new(t, real_args, kwargs);
-            if (obj && t->tp_init && t->tp_init(obj, real_args, kwargs) < 0)
-                return NULL;
-            return obj;
-        }
+        int kw_call = kw_call_begin(kwargs);
+        PyObject *obj = t->tp_new(t, real_args, kwargs);
+        if (obj && t->tp_init && t->tp_init(obj, real_args, kwargs) < 0) obj = NULL;
+        kw_call_end(kwargs, kw_call);
+        return obj;
     }
     PyErr_Format(PyExc_TypeError,
                  "foreign object of type '%s' is not callable in the Grail shim",
@@ -6913,14 +7000,23 @@ static int dict_next_slot(PyObject *dict, int refresh) {
     return slot;
 }
 
+/* dict_item_for_c for PyDict_Next, which has no way to report an error. */
+static PyObject *dict_next_item(PyObject *dict, PyObject *item) {
+    PyObject *r = dict_item_for_c(dict, item);
+    if (r == NULL) PyErr_Clear();
+    return r == NULL ? item : r;
+}
+
 extern "C" int PyDict_Next(PyObject *dict, Py_ssize_t *ppos, PyObject **pkey,
                             PyObject **pvalue) {
     if (dict == NULL) return 0;
     int slot = dict_next_slot(dict, *ppos == 0);
     if (slot < 0) return 0;
     if (*ppos < 0 || *ppos >= g_dn[slot].n) return 0;
-    if (pkey)   *pkey   = (PyObject *)(intptr_t)g_dn[slot].items[2 * *ppos];
-    if (pvalue) *pvalue = (PyObject *)(intptr_t)g_dn[slot].items[2 * *ppos + 1];
+    PyObject *key = (PyObject *)(intptr_t)g_dn[slot].items[2 * *ppos];
+    PyObject *value = (PyObject *)(intptr_t)g_dn[slot].items[2 * *ppos + 1];
+    if (pkey)   *pkey   = dict_next_item(dict, key);
+    if (pvalue) *pvalue = dict_next_item(dict, value);
     (*ppos)++;
     return 1;
 }
@@ -7139,40 +7235,196 @@ static void skip_one_unit(const char **pf, va_list *va) {
     *pf = f;
 }
 
-/* Shared positional+keyword argument parser (CPython's vgetargskeywords).
-   kwlist/kwds may be NULL for positional-only parsing (PyArg_ParseTuple). */
+/* The keyword closest to `key' among kwlist[pos..len), as a TypeError's "Did
+   you mean" names it, or NULL: CPython's _Py_CalculateSuggestions (Python/
+   suggestions.c), over C strings. */
+static size_t kw_edit_cost(char a, char b) {
+    if ((a & 31) != (b & 31)) return 2;     /* not the same, not a case flip */
+    if (a == b) return 0;
+    if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+    if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+    return a == b ? 1 : 2;
+}
+static size_t kw_distance(const char *a, size_t na, const char *b, size_t nb, size_t max) {
+    size_t row[40];
+    while (na && nb && a[0] == b[0]) { a++; na--; b++; nb--; }
+    while (na && nb && a[na - 1] == b[nb - 1]) { na--; nb--; }
+    if (na == 0 || nb == 0) return (na + nb) * 2;
+    if (na > 40 || nb > 40) return max + 1;
+    if (nb < na) { const char *t = a; a = b; b = t; size_t n = na; na = nb; nb = n; }
+    if ((nb - na) * 2 > max) return max + 1;
+    for (size_t i = 0; i < na; i++) row[i] = (i + 1) * 2;
+    size_t result = 0;
+    for (size_t j = 0; j < nb; j++) {
+        size_t distance = result = j * 2, minimum = (size_t)-1;
+        for (size_t i = 0; i < na; i++) {
+            size_t substitute = distance + kw_edit_cost(b[j], a[i]);
+            distance = row[i];
+            size_t insert_delete = (result < distance ? result : distance) + 2;
+            result = insert_delete < substitute ? insert_delete : substitute;
+            row[i] = result;
+            if (result < minimum) minimum = result;
+        }
+        if (minimum > max) return max + 1;
+    }
+    return result;
+}
+static const char *kw_suggestion(const char *key, char **kwlist, int pos, int len) {
+    const char *best = NULL;
+    size_t best_distance = (size_t)-1, nkey = strlen(key);
+    for (int i = pos; i < len; i++) {
+        size_t n = strlen(kwlist[i]);
+        size_t max = (nkey + n + 3) * 2 / 6;
+        if (best_distance - 1 < max) max = best_distance - 1;
+        size_t d = kw_distance(key, nkey, kwlist[i], n, max);
+        if (d <= max && (best == NULL || d < best_distance)) { best = kwlist[i]; best_distance = d; }
+    }
+    return best;
+}
+
+/* PyArg_ParseTupleAndKeywords: CPython's vgetargskeywords (Python/getargs.c),
+   its checks and its messages.  It accepted whatever it was given: an unknown
+   keyword, an argument given both by position and by name, and positional
+   arguments past the last one were all ignored, so
+   np.frombuffer(b'abcd', dtype='u1', nope=1) answered an array.  Leading ""
+   names in kwlist are positional-only, and '$' starts the keyword-only ones. */
 static int vparse_kw(PyObject *args, PyObject *kwds, const char *format,
                      char **kwlist, va_list *va) {
-    Py_ssize_t nargs = args ? PyTuple_Size(args) : 0;
-    const char *f = format;
-    const char *fname = strchr(format, ':');
-    if (!fname) fname = strchr(format, ';');
-    fname = fname ? fname + 1 : "function";
+    if (format == NULL || kwlist == NULL) {
+        PyErr_SetString(PyExc_SystemError, "bad argument to internal function");
+        return 0;
+    }
+    const char *named = strchr(format, ':');
+    named = named ? named + 1 : NULL;
+    /* The name this parser has always put in a conversion error's text. */
+    const char *semi = strchr(format, ';');
+    const char *uname = named ? named : semi ? semi + 1 : "function";
+    /* Messages of its own, as CPython words them: "f()", else "function". */
+    const char *fn = named ? named : "function", *fp = named ? "()" : "";
+    const char *tfn = named ? named : "this function";
 
-    Py_ssize_t i = 0;          /* argument-unit index (also kwlist index) */
-    int required = 1;
-    while (*f) {
-        if (*f == '|' || *f == '$') { required = 0; f++; continue; }
-        if (*f == ':' || *f == ';') break;
-        if (*f == ' ') { f++; continue; }
-
-        const char *kwname = kwlist ? kwlist[i] : NULL;
-        PyObject *item = NULL;
-        if (i < nargs) item = PyTuple_GetItem(args, i);
-        else if (kwds && kwname) item = PyDict_GetItemString(kwds, kwname);
-
-        if (item != NULL) {
-            if (!parse_one_unit(item, &f, va, fname, i + 1)) return 0;
-        } else if (required) {
-            PyErr_Format(PyExc_TypeError,
-                "%s missing required argument '%s' (pos %zd)",
-                fname, kwname ? kwname : "?", i + 1);
+    int pos, len, i;
+    for (pos = 0; kwlist[pos] && !*kwlist[pos]; pos++) {}
+    for (len = pos; kwlist[len]; len++)
+        if (!*kwlist[len]) {
+            PyErr_SetString(PyExc_SystemError, "Empty keyword parameter name");
             return 0;
-        } else {
-            skip_one_unit(&f, va);
         }
+    Py_ssize_t nargs = args ? PyTuple_Size(args) : 0;
+    Py_ssize_t nkwargs = kwds ? PyDict_Size(kwds) : 0;
+    if (nkwargs < 0) return 0;
+    if (nargs + nkwargs > len) {
+        PyErr_Format(PyExc_TypeError, "%.200s%s takes at most %d %sargument%s (%zd given)",
+                     fn, fp, len, nargs == 0 ? "keyword " : "", len == 1 ? "" : "s",
+                     nargs + nkwargs);
+        return 0;
+    }
+    const char *f = format;
+    int min = INT32_MAX, max = INT32_MAX, skip = 0;
+    for (i = 0; i < len; i++) {
+        while (*f == ' ') f++;
+        if (*f == '|') { min = i; f++; }
+        if (*f == '$') {
+            max = i;
+            f++;
+            if (skip) break;    /* the message below knows the bounds now */
+            if (max < nargs) {
+                if (max == 0)
+                    PyErr_Format(PyExc_TypeError, "%.200s%s takes no positional arguments", fn, fp);
+                else
+                    PyErr_Format(PyExc_TypeError,
+                                 "%.200s%s takes %s %d positional argument%s (%zd given)",
+                                 fn, fp, min != INT32_MAX ? "at most" : "exactly", max,
+                                 max == 1 ? "" : "s", nargs);
+                return 0;
+            }
+        }
+        if (*f == '\0' || *f == ':' || *f == ';') {
+            PyErr_Format(PyExc_SystemError,
+                         "More keyword list entries (%d) than format specifiers (%d)", len, i);
+            return 0;
+        }
+        if (!skip) {
+            PyObject *item = NULL;
+            if (i < nargs) {
+                item = PyTuple_GetItem(args, i);
+                Py_XINCREF(item);
+            } else if (nkwargs && i >= pos) {
+                if (PyDict_GetItemStringRef(kwds, kwlist[i], &item) < 0) return 0;
+                if (item != NULL) nkwargs--;
+            }
+            if (item != NULL) {
+                int ok = parse_one_unit(item, &f, va, uname, i + 1);
+                Py_DECREF(item);
+                if (!ok) return 0;
+                f++;
+                continue;
+            }
+            if (i < min) {
+                if (i < pos) {
+                    skip = 1;   /* a positional-only one is missing: say how many */
+                } else {
+                    PyErr_Format(PyExc_TypeError, "%.200s%s missing required argument '%s' (pos %d)",
+                                 fn, fp, kwlist[i], i + 1);
+                    return 0;
+                }
+            }
+            if (!nkwargs && !skip) return 1;
+        }
+        skip_one_unit(&f, va);
         f++;
-        i++;
+    }
+    if (skip) {
+        int least = pos < min ? pos : min;
+        PyErr_Format(PyExc_TypeError, "%.200s%s takes %s %d positional argument%s (%zd given)",
+                     fn, fp, least < i ? "at least" : "exactly", least, least == 1 ? "" : "s",
+                     nargs);
+        return 0;
+    }
+    while (*f == ' ') f++;
+    if (*f != '\0' && *f != ':' && *f != ';' && *f != '|' && *f != '$') {
+        PyErr_Format(PyExc_SystemError,
+                     "more argument specifiers than keyword list entries (remaining format:'%s')", f);
+        return 0;
+    }
+    if (nkwargs > 0) {
+        /* Given by name and by position. */
+        for (i = pos; i < nargs; i++) {
+            PyObject *both = NULL;
+            if (PyDict_GetItemStringRef(kwds, kwlist[i], &both) < 0) return 0;
+            if (both != NULL) {
+                Py_DECREF(both);
+                PyErr_Format(PyExc_TypeError,
+                             "argument for %.200s%s given by name ('%s') and position (%d)",
+                             fn, fp, kwlist[i], i + 1);
+                return 0;
+            }
+        }
+        /* A name it does not take. */
+        Py_ssize_t j = 0;
+        PyObject *key;
+        while (PyDict_Next(kwds, &j, &key, NULL)) {
+            if (!PyUnicode_Check(key)) {
+                PyErr_SetString(PyExc_TypeError, "keywords must be strings");
+                return 0;
+            }
+            const char *name = PyUnicode_AsUTF8(key);
+            if (name == NULL) return 0;
+            int match = 0;
+            for (i = pos; i < len && !match; i++) match = strcmp(name, kwlist[i]) == 0;
+            if (match) continue;
+            const char *near = kw_suggestion(name, kwlist, pos, len);
+            if (near != NULL)
+                PyErr_Format(PyExc_TypeError,
+                             "%.200s%s got an unexpected keyword argument '%s'. Did you mean '%s'?",
+                             tfn, fp, name, near);
+            else
+                PyErr_Format(PyExc_TypeError, "%.200s%s got an unexpected keyword argument '%s'",
+                             tfn, fp, name);
+            return 0;
+        }
+        PyErr_Format(PyExc_TypeError, "invalid keyword argument for %.200s%s", tfn, fp);
+        return 0;
     }
     return 1;
 }
@@ -11114,24 +11366,26 @@ extern "C" PyObject *PyVectorcall_Call(PyObject *callable, PyObject *tuple, PyOb
     for (Py_ssize_t i = 0; i < nargs; i++)
         stack[i] = PyTuple_GetItem(tuple, i);
     PyObject *kwnames = NULL;
+    int kw_call = 0;
     if (nkw > 0) {
         kwnames = PyTuple_New(nkw);
         if (kwnames == NULL) { free(stack); return NULL; }
+        kw_call = kw_call_begin(kwargs);
         Py_ssize_t pos = 0, k = 0;
         PyObject *key, *value;
         while (k < nkw && PyDict_Next(kwargs, &pos, &key, &value)) {
             Py_INCREF(key);
             PyTuple_SetItem(kwnames, k, key);
-            /* As a positional argument is: real_layout_arg's copy put in
-               a Grail dict came back out a Grail list, which numpy read
-               inline -- a gufunc's ``axes=[(0,), (), (0,)]'' (np.fft, and
-               np.matmul with axes=) segfaulted. */
-            stack[nargs + k] = real_layout_arg(value, 0);
+            /* A list in CPython's layout (kw_call_begin): numpy reads a
+               gufunc's ``axes=[(0,), (), (0,)]'' inline (np.fft, and
+               np.matmul with axes=). */
+            stack[nargs + k] = value;
             k++;
         }
         kwnames = to_real_tuple(kwnames);
     }
     PyObject *r = func(callable, stack, (size_t)nargs, kwnames);
+    kw_call_end(kwargs, kw_call);
     free(stack);
     return r;
 }

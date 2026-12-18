@@ -217,6 +217,9 @@ typedef struct {
 
 extern "C" PyTypeObject PyCFunction_Type;   /* shim_numpy.cc */
 
+extern "C" int _grail_kw_call_begin(PyObject *kwargs);       /* cpython.cc */
+extern "C" void _grail_kw_call_end(PyObject *kwargs, int begun);
+
 /* Dispatch on ml_flags with positional args as an array and keyword values
    after them, kwnames naming those (the METH_FASTCALL|METH_KEYWORDS vector
    convention) -- the shape every other calling convention is built from. */
@@ -257,7 +260,10 @@ static PyObject *gcm_invoke(GrailCMethodObject *f, PyObject *const *args,
                         return NULL;
             }
             typedef PyObject *(*varkw_t)(PyObject *, PyObject *, PyObject *);
-            return ((varkw_t)(void *)ml->ml_meth)(self, tuple, kw);
+            int kw_call = _grail_kw_call_begin(kw);
+            PyObject *r = ((varkw_t)(void *)ml->ml_meth)(self, tuple, kw);
+            _grail_kw_call_end(kw, kw_call);
+            return r;
         }
         if (nkw) goto no_keywords;
         return ml->ml_meth(self, tuple);
@@ -297,10 +303,9 @@ static PyObject *gcm_vectorcall(PyObject *callable, PyObject *const *args,
 extern "C" PyObject *_grail_real_layout(PyObject *o);   /* cpython.cc */
 extern "C" void _grail_release(PyObject *o);           /* cpython.cc */
 
-/* tp_call: a tuple and a dict, flattened into the vector convention.  The
-   keyword values come out of a Grail dict as Grail objects, so a list or
-   tuple goes back to CPython's layout: numpy's ndarray.view(dtype=[...])
-   read the list's items inline and segfaulted. */
+/* tp_call: a tuple and a dict, flattened into the vector convention.  A list
+   among the keyword values is in CPython's layout (kw_call_begin in
+   cpython.cc): numpy's ndarray.view(dtype=[...]) reads it inline. */
 static PyObject *gcm_call(PyObject *callable, PyObject *args, PyObject *kwargs) {
     Py_ssize_t nargs = args ? PyTuple_Size(args) : 0;
     Py_ssize_t nkw = kwargs ? PyDict_Size(kwargs) : 0;
@@ -310,19 +315,22 @@ static PyObject *gcm_call(PyObject *callable, PyObject *args, PyObject *kwargs) 
     if (vec == NULL) return PyErr_NoMemory();
     for (Py_ssize_t i = 0; i < nargs; i++) vec[i] = PyTuple_GetItem(args, i);
     PyObject *kwnames = NULL;
+    int kw_call = 0;
     if (nkw) {
         kwnames = PyTuple_New(nkw);
         if (kwnames == NULL) { free(vec); return NULL; }
+        kw_call = _grail_kw_call_begin(kwargs);
         Py_ssize_t pos = 0, i = 0;
         PyObject *k, *v;
         while (i < nkw && PyDict_Next(kwargs, &pos, &k, &v)) {
             Py_INCREF(k);
             PyTuple_SetItem(kwnames, i, k);
-            vec[nargs + i] = _grail_real_layout(v);
+            vec[nargs + i] = v;
             i++;
         }
     }
     PyObject *r = gcm_invoke((GrailCMethodObject *)callable, vec, nargs, kwnames);
+    _grail_kw_call_end(kwargs, kw_call);
     free(vec);
     return r;
 }

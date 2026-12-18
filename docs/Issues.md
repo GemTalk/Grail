@@ -3268,6 +3268,10 @@ each step (overlay, holder, accessor). When the named base never assigned the
 attribute its slot is nil and the walk falls through to the declaring class —
 the answer the old code gave, so the ordinary shape is unchanged.
 
+(Since replaced: the merge now takes the value the attribute read itself would
+find in the new class's MRO, `Object >> ___mroStoredAttr___: aSym of: aClass
+from: firstClass`, which also sees a method of an earlier base.)
+
 Acceptance, byte-identical to CPython 3.14.6 with pyyaml 6.0.3 resolved from a
 venv (`__file__` inside `site-packages`, nothing bundled):
 

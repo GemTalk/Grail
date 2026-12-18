@@ -370,9 +370,11 @@ UnboundMethod >> ___callKeywordForm___: aMethod on: obj args: rest kw: kwargs [
 						ifTrue: [args @env0:at: i @env0:- 2 put: value]
 						ifFalse: [args := nil]]]].
 	args == nil ifFalse: [
-		"A self-send dispatcher's original is kept under a prefix, both forms alike."
+		"A self-send dispatcher's original is kept under a prefix, and a method
+		set aside under two, both forms alike."
 		name := aMethod @env0:selector @env0:asString.
-		prefix := (name @env0:beginsWith: '___grailOrig_') ifTrue: ['___grailOrig_'] ifFalse: [''].
+		prefix := #('___grailOrig____grailOrig_' '___grailOrig_')
+			@env0:detect: [:each | name @env0:beginsWith: each] ifNone: [''].
 		spelling := prefix @env0:, (name
 			@env0:copyFrom: prefix @env0:size @env0:+ 2 to: name @env0:size @env0:- 4).
 		1 @env0:to: n do: [:i |
@@ -793,7 +795,7 @@ UnboundMethod >> ___grailDeletedOriginalNargs: nargs kwOk: kwOk [
 
 	| m sel pinnedAt holder |
 	m := self @env0:_resolveMethodNargs: nargs kwOk: kwOk
-		from: definingClass prefix: '___grailOrig_'.
+		from: definingClass prefix: '___grailOrig____grailOrig_'.
 	m == nil ifTrue: [^ nil].
 	"The shadow's selector names the original -- unless the shadow SHARES the
 	original method, whose selector is the original's already (an IR method
@@ -866,7 +868,7 @@ UnboundMethod >> ___grailPinnedMethodFor___: aMethod receiver: obj [
 
 	A HANDLE MINTED AFTER THE PIN still runs the original when aMethod is a
 	self-send dispatcher, which sits on the same class as its shadow (a
-	``del'' leaves the shadow on a class that no longer has the method).  A
+	``del'' leaves none: it sets the method aside).  A
 	store on an instance changes later lookups on that instance, never what
 	``A.f(obj)'' runs (#1226) -- see BoundMethod >>
 	___pinnedSelectorFor___:receiver:, which makes the same call."
@@ -879,7 +881,10 @@ UnboundMethod >> ___grailPinnedMethodFor___: aMethod receiver: obj [
 				(home ~~ nil and: [home @env0:includesSelector: shadow environmentId: 1])
 					ifFalse: [^ aMethod].
 				^ home @env0:compiledMethodAt: shadow environmentId: 1].
-	^ owner @env0:compiledMethodAt: shadow environmentId: 1
+	^ owner
+		@env0:compiledMethodAt:
+			(BoundMethod ___grailOriginalAt___: shadow in: owner before: pinGeneration)
+		environmentId: 1
 
 ]
 
@@ -900,12 +905,25 @@ UnboundMethod >> ___grailPropertyOrSelf___ [
 	A DynamicClassAttribute for a def declared with @enum.property or
 	@DynamicClassAttribute, which compile to the same accessor pair: that is
 	what CPython's class __dict__ holds for them, and it is no ``property''
-	(___grailDeclaredDescriptorClass___)."
+	(___grailDeclaredDescriptorClass___).
+
+	A getter importlib ___mergeSecondaryBases___ copied is the property of the
+	base it came from: ``R.p is Q.p'' for ``class R(P, Q)''."
 
 	| owner getter delSel cache per entry fset fdel prop holders |
 	owner := definingClass.
 	(owner @env0:isKindOf: Behavior) ifFalse: [^ self].
 	owner @env0:isMeta ifTrue: [^ self].
+	(owner @env0:categoryOfSelector: selector environmentId: 1) == #'Grail-MI-Inherited' ifTrue: [
+		| origin handle |
+		origin := (importlib @env0:___mroOf___: owner) @env0:detect: [:each |
+			(each @env0:isKindOf: Behavior)
+				and: [(each @env0:includesSelector: selector environmentId: 1)
+				and: [(each @env0:categoryOfSelector: selector environmentId: 1)
+					~~ #'Grail-MI-Inherited']]] ifNone: [^ self].
+		handle := UnboundMethod definingClass: origin selector: selector.
+		prop := handle ___grailPropertyOrSelf___.
+		^ prop == handle ifTrue: [self] ifFalse: [prop]].
 	(owner @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___'
 		environmentId: 1) ifFalse: [^ self].
 	((owner @env1:___grailOwnPropertyNames___) @env0:includes: selector @env0:asSymbol)

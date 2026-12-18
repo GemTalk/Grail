@@ -1392,9 +1392,6 @@ module-level defs that had never bound.
 every distribution probed, shuffles and `SeedSequence`.
 
 Still open in `numpy.random`:
-* Keyword arguments to a Cython type crash the process
-  (`SeedSequence(5, spawn_key=(1,))`, and so `spawn()`). Cython reads the keyword
-  dict's `ma_used` inline, where a Grail dict wrapper holds its OOP.
 * An integer too wide for a signed 64-bit C integer raises OverflowError: `PCG64().state`,
   pickling a `PCG64`, all of `Philox`, `choice(10, 4, replace=False)`.
 * `repr(SeedSequence(5))` is the foreign object's proxy text.
@@ -1430,6 +1427,47 @@ error retains no more memory than a call that succeeds.
 
 Still open: `raise X from Y` in C loses the cause. The gaps listed under Stage
 13 remain.
+
+## Stage 15 (2026-12-17): keyword arguments to a Cython type
+
+`SeedSequence(5, spawn_key=(1,))` killed the process, and so did
+`SeedSequence(5).spawn(2)`. Cython 3.3 calls `__init__` through
+`__Pyx_CallTpinitAsVectorcall`, which takes the number of keywords from the
+inline `PyDict_GET_SIZE` and allocates that many slots. It read the dict
+wrapper's OOP.
+
+* **A dict now crosses with its size where CPython's `ma_used` is**
+  (`GRAIL_DICT_MAGIC` in `cpython.cc`, Shim_Object_Model.md §5). Cython also
+  reads it for the truth of a variable typed `dict`, which was always true.
+* **A list passed by keyword reaches C in CPython's layout**, as a positional one
+  already did. `SeedSequence(entropy=[1, 2, 3])` read the wrapper inline as a list
+  of billions of items. While a C function runs, a list it reads from its keyword
+  dict is one copy, the same each time. When the call ends, C's changes to the copy
+  go to the caller's list. Two entry points made copies of their own, which were
+  never released and whose changes were lost.
+* **`PyDict_Next` gives a tuple in CPython's layout**, as a lookup already did.
+
+101 keyword calls across `numpy` and `numpy.random` give CPython's results in the
+normal and the quarantine freeing modes, except for three Philox calls (the
+64-bit gap of Stage 13), the `()` missing from one error message, and one
+"invalid value encountered in cast" warning from `datetime64.astype(str)`. None
+of those comes from how keywords cross.
+
+Still open, besides the gaps under Stages 13 and 14:
+* A Python subclass of a C type runs the type's `__init__` only when it calls it
+  by name. Constructing one, or `super().__init__()`, does not.
+* A list C reads from a dict that is not a call's keywords is still a wrapper, and
+  so is every set. Cython reading either one inline gets garbage.
+
+## Stage 16 (2026-12-17): an unknown keyword is refused
+
+`np.frombuffer(b'abcd', dtype='u1', nope=1)` answered an array, and
+`np.frombuffer(b'abcd', dtyp='u1')` read the bytes as float64: the shim's
+`PyArg_ParseTupleAndKeywords` ignored an unknown keyword, an argument given by
+position and by name, and positional arguments past the last. It now refuses them
+as CPython 3.14 does, in CPython's words, "Did you mean" included
+(docs/Shim_API_Gaps.md, Priority 3). `frombuffer`, `ndarray` and `dtype` give
+CPython's errors.
 
 ## Repro
 
