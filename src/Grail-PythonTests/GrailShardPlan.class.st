@@ -38,6 +38,16 @@ in integers, so every worker still builds the same plan.  A class with no
 memory figure is costed at the file's mean KB per test, as for time.  With
 no memory column at all the plan is the time-only one, exactly.
 
+A SESSION OF ITS OWN for a class that asks for one (PythonTestCase class >>
+runsInAFreshSession; CPythonFixtureTestCase says why).  Such a class is still
+placed on exactly one shard -- that is how one CI job, and only one, knows to
+run it -- but its shard's session does not run it: scripts/run_tests.sh runs
+it in a new session beside the shards (tests/scripts/listFreshClasses.gs).  So
+it is placed apart, longest first by time alone against the other such classes
+(freshClassesOn:, plannedFreshMsOn:), and the shards are balanced over the
+rest.  The digest marks which classes run fresh, so a shard and the listing
+that disagree about it do not look like one plan.
+
 GrailShardPlanTestCase checks the coverage invariant on the real suite: the
 shards' union is the whole suite, with no test twice.
 "
@@ -52,7 +62,9 @@ Class {
 		'order',
 		'suiteSize',
 		'timed',
-		'memLoads'
+		'memLoads',
+		'fresh',
+		'freshLoads'
 	],
 	#category : 'Grail-SUnit'
 }
@@ -177,6 +189,16 @@ GrailShardPlan class >> reserveMsFromEnvironment [
 ]
 
 { #category : 'Grail-SUnit-Sharding' }
+GrailShardPlan class >> runsInAFreshSession: aClass [
+	"Whether aClass's tests run in a session of their own (PythonTestCase class
+	>> runsInAFreshSession).  False for a class that does not say: the
+	synthetic leaves GrailShardPlanTestCase plans with are Sets and Arrays."
+
+	^ (aClass respondsTo: #runsInAFreshSession) and: [aClass runsInAFreshSession == true]
+
+]
+
+{ #category : 'Grail-SUnit-Sharding' }
 GrailShardPlan class >> workers: n leaves: aCollection timings: aDictionary memory: aMemoryDictionary reserveMs: reserveMs [
 
 	^ self new initWorkers: n leaves: aCollection timings: aDictionary memory: aMemoryDictionary reserveMs: reserveMs
@@ -194,7 +216,8 @@ GrailShardPlan class >> workers: n leaves: aCollection timings: aDictionary rese
 
 { #category : 'Grail-SUnit-Sharding' }
 GrailShardPlan >> classesOn: anIndex [
-	"The class names placed on shard anIndex, in suite order."
+	"The class names placed on shard anIndex, in suite order -- the ones that
+	run in a fresh session included (freshClassesOn: names those)."
 
 	^ order select: [:each | (assignment at: each) = anIndex]
 
@@ -231,9 +254,26 @@ GrailShardPlan >> digest [
 	| d |
 	d := 0.
 	(assignment keys asSortedCollection: [:a :b | a <= b]) do: [:each |
-		(each , '=' , (assignment at: each) printString , ';') do: [:ch |
+		(each , '=' , (assignment at: each) printString
+				, ((fresh includes: each) ifTrue: ['*'] ifFalse: ['']) , ';') do: [:ch |
 			d := (d * 31 + ch asInteger) \\ 1000000007]].
 	^ d
+
+]
+
+{ #category : 'Grail-SUnit-Sharding' }
+GrailShardPlan >> freshClassesOn: anIndex [
+	"The classes placed on shard anIndex that run in a session of their own,
+	not in the shard's: in suite order."
+
+	^ order select: [:each | (fresh includes: each) and: [(assignment at: each) = anIndex]]
+
+]
+
+{ #category : 'Grail-SUnit-Sharding' }
+GrailShardPlan >> freshTestCountOn: anIndex [
+
+	^ (self freshClassesOn: anIndex) inject: 0 into: [:sum :each | sum + (counts at: each)]
 
 ]
 
@@ -242,15 +282,20 @@ GrailShardPlan >> initWorkers: n leaves: aCollection timings: aDictionary memory
 	"Longest processing time first.  The sort is total (cost, then name), and
 	ties between shards go to the lower index, so the result depends on
 	nothing but the inputs.  With memory known the cost is two-dimensional:
-	see the class comment."
+	see the class comment.  The classes that run in a fresh session are placed
+	first, apart, and the shards are balanced over the rest."
 
-	| costs mems totalMs totalKB sorted |
+	| costs mems totalMs totalKB sorted inShards |
 	workers := (n isNil or: [n < 1]) ifTrue: [1] ifFalse: [n].
 	counts := Dictionary new.
 	order := OrderedCollection new.
+	fresh := Set new.
 	aCollection do: [:each | | key |
 		key := each class name asString.
-		(counts includesKey: key) ifFalse: [order add: key. counts at: key put: 0].
+		(counts includesKey: key) ifFalse: [
+			order add: key.
+			counts at: key put: 0.
+			(self class runsInAFreshSession: each class) ifTrue: [fresh add: key]].
 		counts at: key put: (counts at: key) + 1].
 	suiteSize := aCollection size.
 	timed := order anySatisfy: [:each | aDictionary includesKey: each].
@@ -258,14 +303,25 @@ GrailShardPlan >> initWorkers: n leaves: aCollection timings: aDictionary memory
 	mems := self costsFrom: aMemoryDictionary.
 	loads := Array new: workers withAll: 0.
 	memLoads := Array new: workers withAll: 0.
+	freshLoads := Array new: workers withAll: 0.
 	(timed and: [reserveMs notNil and: [reserveMs > 0]])
 		ifTrue: [loads at: 1 put: reserveMs].
 	assignment := Dictionary new.
-	totalKB := mems inject: 0 into: [:sum :each | sum + each].
-	(order anySatisfy: [:each | aMemoryDictionary includesKey: each]) ifFalse: [totalKB := 0].
+	"Time alone for these: each has a session of its own, so their memory
+	does not add up, and they run beside the shards, not in them."
+	(fresh asSortedCollection: [:a :b |
+		(costs at: a) > (costs at: b)
+			or: [(costs at: a) = (costs at: b) and: [a <= b]]]) do: [:each | | best |
+		best := 1.
+		2 to: workers do: [:i | (freshLoads at: i) < (freshLoads at: best) ifTrue: [best := i]].
+		freshLoads at: best put: (freshLoads at: best) + (costs at: each).
+		assignment at: each put: best - 1].
+	inShards := order reject: [:each | fresh includes: each].
+	totalKB := inShards inject: 0 into: [:sum :each | sum + (mems at: each)].
+	(inShards anySatisfy: [:each | aMemoryDictionary includesKey: each]) ifFalse: [totalKB := 0].
 	totalKB = 0 ifTrue: [
 		"Time only -- the plan as it was before memory was measured."
-		sorted := order asSortedCollection: [:a :b |
+		sorted := inShards asSortedCollection: [:a :b |
 			(costs at: a) > (costs at: b)
 				or: [(costs at: a) = (costs at: b) and: [a <= b]]].
 		sorted do: [:each | | best |
@@ -275,9 +331,9 @@ GrailShardPlan >> initWorkers: n leaves: aCollection timings: aDictionary memory
 			assignment at: each put: best - 1].
 		^ self].
 	"Shares are compared as cross-products: t/T versus m/M is t*M versus m*T."
-	totalMs := (costs inject: 0 into: [:sum :each | sum + each]) + (loads at: 1).
+	totalMs := (inShards inject: 0 into: [:sum :each | sum + (costs at: each)]) + (loads at: 1).
 	totalMs = 0 ifTrue: [totalMs := 1].
-	sorted := order asSortedCollection: [:a :b | | ka kb |
+	sorted := inShards asSortedCollection: [:a :b | | ka kb |
 		ka := ((costs at: a) * totalKB) max: ((mems at: a) * totalMs).
 		kb := ((costs at: b) * totalKB) max: ((mems at: b) * totalMs).
 		ka > kb or: [ka = kb and: [a <= b]]].
@@ -294,11 +350,28 @@ GrailShardPlan >> initWorkers: n leaves: aCollection timings: aDictionary memory
 ]
 
 { #category : 'Grail-SUnit-Sharding' }
+GrailShardPlan >> isFresh: aClassName [
+	"Whether aClassName runs in a session of its own rather than its shard's."
+
+	^ fresh includes: aClassName asString
+
+]
+
+{ #category : 'Grail-SUnit-Sharding' }
 GrailShardPlan >> isTimed [
 	"Whether any class's cost came from the timings file, rather than every
 	class being costed by its test count."
 
 	^ timed
+
+]
+
+{ #category : 'Grail-SUnit-Sharding' }
+GrailShardPlan >> plannedFreshMsOn: anIndex [
+	"The planned time of the classes on shard anIndex that run in sessions of
+	their own: not part of plannedMsOn:, because the shard does not run them."
+
+	^ freshLoads at: anIndex + 1
 
 ]
 
@@ -313,7 +386,8 @@ GrailShardPlan >> plannedKBOn: anIndex [
 
 { #category : 'Grail-SUnit-Sharding' }
 GrailShardPlan >> plannedMsOn: anIndex [
-	"The planned time of shard anIndex, reserve included."
+	"The planned time of shard anIndex, reserve included, and the classes that
+	run in sessions of their own left out (plannedFreshMsOn:)."
 
 	^ loads at: anIndex + 1
 
@@ -335,6 +409,14 @@ GrailShardPlan >> suiteSize [
 	"How many tests the whole suite holds, across every shard."
 
 	^ suiteSize
+
+]
+
+{ #category : 'Grail-SUnit-Sharding' }
+GrailShardPlan >> testCountOf: aClassName [
+	"How many of the suite's tests aClassName holds."
+
+	^ counts at: aClassName asString ifAbsent: [0]
 
 ]
 

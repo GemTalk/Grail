@@ -463,9 +463,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           # .out logs + stone/gem logs; the extent is deliberately excluded.
+          # out/fresh_classes/ holds one log per class run in a session of its
+          # own beside the shards (PythonTestCase class >> runsInAFreshSession).
           path: |
             *.out
             out/*.out
+            out/fresh_classes/*.out
             testing/*.log
             testing/log/**
 

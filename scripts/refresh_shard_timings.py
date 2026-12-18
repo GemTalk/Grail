@@ -47,6 +47,15 @@ class's memory is the MEAN of its per-run figures (negative ones count as 0).
 Runs from before the measurement have no such lines; a class absent from all
 of them has no third column, and GrailShardPlan costs it at the mean per test.
 
+A class that runs in a session of its own, beside the shards (PythonTestCase
+class >> runsInAFreshSession, e.g. every CPythonFixtureTestCase), is timed by
+scripts/run_tests.sh instead, in out/fresh_classes.out:
+
+    GRAIL_FRESH_CLASS_TIME|<owning shard>|<class>|<ms>|<tests>
+
+Its time is written to the file like any other -- GrailShardPlan balances such
+classes among themselves -- and it is left out of the shard preview below.
+
 After writing, it prints the plan the file gives for --workers shards
 (default 8, with --reserve seconds on shard 0, default the CI value) so a
 refresh can be judged before it is committed -- and, when the file has
@@ -68,6 +77,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TIMINGS = os.path.join(ROOT, "tests", "scripts", "shard_timings.txt")
 REPO = "GemTalk/Grail"
 LINE = re.compile(r"^GRAIL_CLASS_TIME\|(\d+)\|([^|]+)\|(\d+)\|(\d+)\s*$")
+FRESH_LINE = re.compile(r"^GRAIL_FRESH_CLASS_TIME\|(\d+)\|([^|]+)\|(\d+)\|(\d+)\s*$")
 MEM_LINE = re.compile(r"^GRAIL_CLASS_MEM\|(\d+)\|([^|]+)\|(-?\d+)\|(\d+)\s*$")
 CI_RESERVE_S = 0
 
@@ -107,16 +117,22 @@ def collect(dirs):
     run; memory, the mean over the runs that measured it of the same."""
     best = {}
     tests = {}
+    fresh = set()
     mem_runs = defaultdict(list)
     files = 0
     for d in dirs:
         samples = defaultdict(list)
         mem_samples = defaultdict(list)
-        for path in glob.glob(os.path.join(d, "**", "shard_*.out"), recursive=True):
+        paths = (glob.glob(os.path.join(d, "**", "shard_*.out"), recursive=True)
+                 + glob.glob(os.path.join(d, "**", "fresh_classes.out"), recursive=True))
+        for path in paths:
             files += 1
             with open(path, errors="replace") as f:
                 for line in f:
-                    m = LINE.match(line)
+                    m = FRESH_LINE.match(line)
+                    if m:
+                        fresh.add(m.group(2))
+                    m = m or LINE.match(line)
                     if m:
                         samples[m.group(2)].append(int(m.group(3)))
                         tests[m.group(2)] = int(m.group(4))
@@ -129,7 +145,7 @@ def collect(dirs):
         for name, v in mem_samples.items():
             mem_runs[name].append(sum(v) / len(v))
     memory = {name: round(sum(v) / len(v)) for name, v in mem_runs.items()}
-    return best, tests, memory, files
+    return best, tests, memory, files, fresh
 
 
 def mean_filled(costs, tests, values):
@@ -203,7 +219,7 @@ def main():
             runs = args.runs or latest_runs()
             dirs = [download(r, tmp) for r in runs]
             source = "CI run(s) " + " ".join(runs)
-        costs, tests, memory, files = collect(dirs)
+        costs, tests, memory, files, fresh = collect(dirs)
         mem_source = source
         if args.no_memory:
             memory, mem_source = {}, "none"
@@ -243,6 +259,12 @@ def main():
         print(f"no GRAIL_CLASS_MEM lines in {mem_source}: the plan stays time-only", file=sys.stderr)
 
     reserve = ci_reserve_default() if args.reserve is None else args.reserve
+    if fresh:
+        fresh_total = sum(costs[n] for n in fresh)
+        print(f"{len(fresh)} classes run in sessions of their own, beside the shards: "
+              f"{fresh_total / 1000:.0f}s in all, left out of the preview below", file=sys.stderr)
+        costs = {n: c for n, c in costs.items() if n not in fresh}
+        total -= fresh_total
     mems = mean_filled(costs, tests, memory) if memory else {}
     previews = [("time + memory" if mems else "time only", plan(costs, args.workers, reserve * 1000, mems))]
     if mems:

@@ -88,11 +88,18 @@ plan := GrailShardPlan
   timings: (GrailShardPlan readTimings: GrailShardPlan defaultTimingsPath)
   memory: (GrailShardPlan readMemory: GrailShardPlan defaultTimingsPath)
   reserveMs: GrailShardPlan reserveMsFromEnvironment.
+"classes= and tests= are what THIS session runs.  The classes placed here that
+run in sessions of their own (PythonTestCase class >> runsInAFreshSession) are
+counted apart, in freshClasses= and freshTests=: scripts/run_tests.sh runs them
+beside the shards, from tests/scripts/listFreshClasses.gs, and adds their
+results to the suite's."
 out nextPutAll: 'GRAIL_SHARD_PLAN|idx='; nextPutAll: idx printString;
   nextPutAll: '|digest='; nextPutAll: plan digest printString;
   nextPutAll: '|timed='; nextPutAll: plan isTimed printString;
-  nextPutAll: '|classes='; nextPutAll: (plan classesOn: idx) size printString;
-  nextPutAll: '|tests='; nextPutAll: (plan testCountOn: idx) printString;
+  nextPutAll: '|classes='; nextPutAll: ((plan classesOn: idx) size - (plan freshClassesOn: idx) size) printString;
+  nextPutAll: '|tests='; nextPutAll: ((plan testCountOn: idx) - (plan freshTestCountOn: idx)) printString;
+  nextPutAll: '|freshClasses='; nextPutAll: (plan freshClassesOn: idx) size printString;
+  nextPutAll: '|freshTests='; nextPutAll: (plan freshTestCountOn: idx) printString;
   nextPutAll: '|plannedMs='; nextPutAll: (plan plannedMsOn: idx) printString;
   nextPutAll: '|plannedKB='; nextPutAll: (plan plannedKBOn: idx) printString;
   nextPutAll: '|suiteTests='; nextPutAll: plan suiteSize printString; lf.
@@ -107,7 +114,7 @@ groups := Dictionary new.
 order := OrderedCollection new.
 leaves do: [:t | | key |
   key := t class name asString.
-  ((shardOf value: key) = idx) ifTrue: [
+  ((shardOf value: key) = idx and: [(plan isFresh: key) not]) ifTrue: [
     shard addTest: t.
     (groups includesKey: key) ifFalse: [
       order add: key.

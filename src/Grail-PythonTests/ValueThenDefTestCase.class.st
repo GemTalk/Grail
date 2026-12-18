@@ -6,61 +6,31 @@ every read looks first, so the def was lost and nothing said so.  The body drops
 the value when it reaches the def (ClassDefAst >> ___defsTakingABoundName___,
 Object class >> ___classBodyDefTakesName___:).
 
-The tests load tests/python/value_then_def.py and compare every check with
-CPython's answer, on the IR arm and on the text arm."
+The test loads tests/python/value_then_def.py and compares every check with
+CPython's answer."
 Class {
 	#name : 'ValueThenDefTestCase',
-	#superclass : 'PythonTestCase',
+	#superclass : 'CPythonFixtureTestCase',
 	#category : 'Grail-SUnit'
 }
 
-{ #category : 'Grail-Helpers' }
-ValueThenDefTestCase >> ___checkFixtureUnderIR___: irCodegen [
-	"Compile the fixture on the IR arm (irCodegen true) or the text arm, and
-	assert that every check agrees with CPython."
+{ #category : 'Grail-Fixture' }
+ValueThenDefTestCase >> fixtureCheckCount [
 
-	| mod bad |
-	self ___forget___.
-	importlib ___irCodegenForce___: irCodegen.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/tests/python/value_then_def.py'
-		name: 'valuethendef'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 7588.
-	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: bad size = 0
-		description: ((1 to: (bad size min: 20)) collect: [:i | (bad at: i) asString]) printString
+	^ 7588
 
 ]
 
-{ #category : 'Grail-Helpers' }
-ValueThenDefTestCase >> ___forget___ [
+{ #category : 'Grail-Fixture' }
+ValueThenDefTestCase >> fixtureModuleName [
 
-	(importlib @env1:modules) removeKey: #'valuethendef' ifAbsent: [].
-	self ___forgetCanonicalModule___: 'valuethendef'
-
-]
-
-{ #category : 'Grail-Setup' }
-ValueThenDefTestCase >> tearDown [
-
-	importlib ___irCodegenEnabledInvalidate___.
-	self ___forget___.
-	super tearDown
+	^ 'valuethendef'
 
 ]
 
-{ #category : 'Grail-Tests' }
-ValueThenDefTestCase >> testTheFixtureAgreesWithCPython [
+{ #category : 'Grail-Fixture' }
+ValueThenDefTestCase >> fixturePath [
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___checkFixtureUnderIR___: true
-
-]
-
-{ #category : 'Grail-Tests' }
-ValueThenDefTestCase >> testTheFixtureAgreesWithCPythonOnTheTextArm [
-
-	self ___checkFixtureUnderIR___: false
+	^ 'tests/python/value_then_def.py'
 
 ]

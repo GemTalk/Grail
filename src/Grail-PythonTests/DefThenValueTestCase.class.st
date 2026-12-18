@@ -7,61 +7,31 @@ so a read found 3 and the call ran the def.  A value that is neither callable
 nor a descriptor now gets the self-send dispatchers when a def of its name is
 there to stand over (Object class >> ___grailValueTakesADefsCalls___:name:).
 
-The tests load tests/python/def_then_value.py and compare every check with
-CPython's answer, on the IR arm and on the text arm."
+The test loads tests/python/def_then_value.py and compares every check with
+CPython's answer."
 Class {
 	#name : 'DefThenValueTestCase',
-	#superclass : 'PythonTestCase',
+	#superclass : 'CPythonFixtureTestCase',
 	#category : 'Grail-SUnit'
 }
 
-{ #category : 'Grail-Helpers' }
-DefThenValueTestCase >> ___checkFixtureUnderIR___: irCodegen [
-	"Compile the fixture on the IR arm (irCodegen true) or the text arm, and
-	assert that every check agrees with CPython."
+{ #category : 'Grail-Fixture' }
+DefThenValueTestCase >> fixtureCheckCount [
 
-	| mod bad |
-	self ___forget___.
-	importlib ___irCodegenForce___: irCodegen.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/tests/python/def_then_value.py'
-		name: 'defthenvalue'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 5053.
-	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: bad size = 0
-		description: ((1 to: (bad size min: 20)) collect: [:i | (bad at: i) asString]) printString
+	^ 5053
 
 ]
 
-{ #category : 'Grail-Helpers' }
-DefThenValueTestCase >> ___forget___ [
+{ #category : 'Grail-Fixture' }
+DefThenValueTestCase >> fixtureModuleName [
 
-	(importlib @env1:modules) removeKey: #'defthenvalue' ifAbsent: [].
-	self ___forgetCanonicalModule___: 'defthenvalue'
-
-]
-
-{ #category : 'Grail-Setup' }
-DefThenValueTestCase >> tearDown [
-
-	importlib ___irCodegenEnabledInvalidate___.
-	self ___forget___.
-	super tearDown
+	^ 'defthenvalue'
 
 ]
 
-{ #category : 'Grail-Tests' }
-DefThenValueTestCase >> testTheFixtureAgreesWithCPython [
+{ #category : 'Grail-Fixture' }
+DefThenValueTestCase >> fixturePath [
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___checkFixtureUnderIR___: true
-
-]
-
-{ #category : 'Grail-Tests' }
-DefThenValueTestCase >> testTheFixtureAgreesWithCPythonOnTheTextArm [
-
-	self ___checkFixtureUnderIR___: false
+	^ 'tests/python/def_then_value.py'
 
 ]

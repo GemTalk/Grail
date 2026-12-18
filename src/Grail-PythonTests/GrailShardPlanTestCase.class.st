@@ -90,6 +90,38 @@ GrailShardPlanTestCase >> testEveryTestRunsExactlyOnce [
 ]
 
 { #category : 'tests' }
+GrailShardPlanTestCase >> testFreshSessionClassesAreOwnedButNotPlannedOnAShard [
+	"A class that runs in a session of its own (ValueOrDefByMroTestCase, a
+	CPythonFixtureTestCase) is still owned by one shard -- so one CI job runs
+	it -- but the shards are balanced without it: Set (100) -> 0, Bag (60) ->
+	1, Array (50) -> 1.  Placed by time alone among such classes, it goes to
+	shard 0, the lower index."
+
+	| leaves timings plan fresh |
+	fresh := 'ValueOrDefByMroTestCase'.
+	leaves := self leaves: {Set new -> 1. Bag new -> 1. Array new -> 1. ValueOrDefByMroTestCase new -> 2}.
+	timings := Dictionary new.
+	timings at: (self nameOf: Set new) put: 100.
+	timings at: (self nameOf: Bag new) put: 60.
+	timings at: (self nameOf: Array new) put: 50.
+	timings at: fresh put: 1000.
+	plan := GrailShardPlan workers: 2 leaves: leaves timings: timings reserveMs: 0.
+	self assert: (plan isFresh: fresh).
+	self deny: (plan isFresh: (self nameOf: Set new)).
+	self assert: (plan plannedMsOn: 0) = 100.
+	self assert: (plan plannedMsOn: 1) = 110.
+	self assert: (plan shardOf: fresh) = 0.
+	self assert: (plan freshClassesOn: 0) asArray = {fresh}.
+	self assert: (plan freshClassesOn: 1) isEmpty.
+	self assert: (plan plannedFreshMsOn: 0) = 1000.
+	self assert: (plan freshTestCountOn: 0) = 2.
+	self assert: (plan testCountOf: fresh) = 2.
+	self assert: ((plan classesOn: 0) includes: fresh).
+	self assert: (plan testCountOn: 0) = 3
+
+]
+
+{ #category : 'tests' }
 GrailShardPlanTestCase >> testLongestFirstToLeastLoaded [
 	"100 -> 0, 60 -> 1, 50 -> 1 (60 < 100), 40 -> 0 (100 < 110)."
 
