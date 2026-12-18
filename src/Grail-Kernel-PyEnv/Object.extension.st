@@ -13255,6 +13255,42 @@ Object >> ___grailNewResultSkipsInit___: anObject [
 ]
 
 { #category : 'Grail-Python Protocol' }
+Object >> ___grailObjectDefaultFor___: aMethod [
+	"The method an EXPLICIT call of object's method aMethod runs: object's
+	default for that name, or aMethod itself.
+
+	Several of object's dunders are both the VIRTUAL entry and the default.
+	A class given __repr__ after it was built -- ``C.__repr__ = f'', or
+	@dataclass, which installs its methods with setattr -- compiles no
+	__repr__, so a send of __repr__ lands in object >> __repr__, which finds
+	f in the class store and calls it.  That is right for repr(x), and wrong
+	for ``object.__repr__(x)'' and ``super().__repr__()'': CPython runs
+	object's slot there and never reads the class dict, and both answered the
+	dataclass's repr (#2427).  The same held for __str__, __format__,
+	__hash__, __eq__, __ne__ and the four orderings.  So the two explicit
+	paths -- UnboundMethod >> ___grailPinnedMethodFor___:receiver: and Super
+	>> _unforwarded: -- swap the entry for the default it falls back to.
+
+	Asked only of a method whose inClass is object, so every other explicit
+	call pays one identity test, and a virtual send pays nothing."
+
+	| sel twin |
+	sel := aMethod @env0:selector.
+	sel == #'__repr__' ifTrue: [twin := #'___grailObjectRepr___'].
+	sel == #'__str__' ifTrue: [twin := #'___grailObjectStr___'].
+	sel == #'__format__:' ifTrue: [twin := #'___grailObjectFormat___:'].
+	sel == #'__hash__' ifTrue: [twin := #'___grailObjectHash___'].
+	sel == #'__eq__:' ifTrue: [twin := #'___grailObjectEq___:'].
+	sel == #'__ne__:' ifTrue: [twin := #'___grailObjectNe___:'].
+	(sel == #'__lt__:' or: [sel == #'__le__:'
+		or: [sel == #'__gt__:' or: [sel == #'__ge__:']]])
+			ifTrue: [twin := #'___grailObjectOrder___:'].
+	twin == nil ifTrue: [^ aMethod].
+	^ Object @env0:compiledMethodAt: twin environmentId: 1
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 Object >> ___grailObjectEq___: other [
 	"object.__eq__ ITSELF -- what __eq__: answers once it has found no
 	setattr-installed ``__eq__'' to forward to, and what an EXPLICIT call of
@@ -13296,6 +13332,176 @@ Object >> ___grailObjectEq___: other [
 	to the reflected __eq__ instead of settling it as False."
 	(self @env0:= other) ifTrue: [^ true].
 	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+Object >> ___grailObjectFormat___: formatSpec [
+	"object.__format__ ITSELF: str(self) for an empty spec, else TypeError
+	(CPython 3.4+).  What __format__: answers once it has found no
+	``Cls.__format__ = f'' to forward to, and what an explicit
+	``object.__format__(x, spec)'' runs (___grailObjectDefaultFor___:).
+	str(self) is a VIRTUAL send, as CPython's PyObject_Str is."
+
+	((builtins instance) ___formatSpecArgument___: formatSpec) @env0:isEmpty ifTrue: [
+		^ self __str__ @env0:___strResult___
+	].
+	"Concatenate in env 0: Unicode7 has no env-1 ``,'', so the env-1 sends
+	this message used to build with died as an uncatchable DNU instead of
+	raising the intended TypeError."
+	TypeError ___signal___:
+		('unsupported format string passed to '
+			@env0:, (self __class__ __name__) @env0:asString
+			@env0:, '.__format__')
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+Object >> ___grailObjectHash___ [
+	"object.__hash__ ITSELF, the identity hash: what __hash__ answers once it
+	has found no ``Cls.__hash__ = f'' to honour, and what an explicit
+	``object.__hash__(x)'' or ``super().__hash__()'' runs
+	(___grailObjectDefaultFor___:)."
+
+	^ self @env0:hash
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+Object >> ___grailObjectNe___: other [
+	"object.__ne__ ITSELF: the negation of a VIRTUAL __eq__, as CPython's
+	object_richcompare(Py_NE) calls the type's __eq__ slot -- never a
+	setattr-installed __ne__.  What __ne__: answers once it has found no
+	__ne__ of the class's own, and what an explicit ``object.__ne__(a, b)''
+	or ``super().__ne__(b)'' runs (___grailObjectDefaultFor___:).
+
+	__eq__ may be setattr-installed (dataclasses synthesize only __eq__) OR a
+	class-body/compiled def -- the vendored fractions.Fraction defines
+	``def __eq__'' as a Smalltalk method, so a check limited to dynamic
+	attributes fell through to IDENTITY and made Fraction != Fraction (and
+	Fraction != int) wrongly True.  Fall through to identity only when no
+	class beyond object defines __eq__ at all.
+
+	What is negated is the TRUTH of __eq__'s answer, as CPython's ``not''
+	is: an __eq__ answering a str or a numpy array is not a Boolean, and
+	``not'' sent to it was an uncatchable MessageNotUnderstood."
+
+	| fn eqOwner eqr |
+	fn := self ___dynamicInstanceDunder___: #'__eq__'.
+	fn == nil ifFalse: [
+		"A NotImplemented __eq__ must NOT be negated (``NI not'' is an
+		uncatchable Symbol DNU); return it so ___cmpNe___ / the caller runs
+		the reflected-op / identity fallback."
+		eqr := self ___callTypeAttr___: fn with: { other }.
+		(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
+		^ eqr ___isTruthy___ @env0:not].
+	eqOwner := self @env0:class @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1.
+	"object itself implements __eq__:, so the owner is never nil for a
+	PythonInstance -- test ``is object's own'', not ``is missing'', or the
+	varargs probe below is dead code and a ``def __eq__(*args)'' class looks
+	like it has no __eq__ at all."
+	(eqOwner @env0:isNil or: [eqOwner @env0:== object]) ifTrue: [
+		eqOwner := self @env0:class @env0:whichClassIncludesSelector: #'___eq__:kw:' environmentId: 1].
+	(eqOwner @env0:notNil and: [eqOwner ~~ object]) ifTrue: [
+		eqr := self __eq__: other.
+		(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
+		^ eqr ___isTruthy___ @env0:not].
+	"No __eq__ / __ne__ of our own: answer a kernel VALUE match outright (see
+	__eq__:'s comment -- Fraction(-1, 2) != Fraction(1, -2) must stay False),
+	and otherwise punt.  CPython's object.__ne__ answers NotImplemented too
+	(its __eq__ did), leaving the reflected operand and then identity to
+	___cmpNe___ -> ___neValue___; answering identity here pre-empted the
+	reflected __ne__ / __eq__ entirely."
+	(self @env0:= other) ifTrue: [^ false].
+	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+Object >> ___grailObjectOrder___: other [
+	"object.__lt__, __le__, __gt__ and __ge__ THEMSELVES, called explicitly
+	(``object.__lt__(a, b)'', ``super().__lt__(b)''): CPython answers
+	NotImplemented and leaves the reflected operand and the TypeError to the
+	operator.  The virtual __lt__: and its kin, which the operator layer sends,
+	keep their class-attribute and metaclass probes and their fallback; an
+	explicit call ran those too, so it called ``Cls.__lt__ = f'' or raised
+	the operator's TypeError itself (___grailObjectDefaultFor___:)."
+
+	^ NotImplemented
+
+]
+
+{ #category : 'Grail-String Representation' }
+Object >> ___grailObjectRepr___ [
+	"object.__repr__ ITSELF: ``<module.QualName object at 0x...>''.  What
+	__repr__ answers once it has found no setattr-installed __repr__ to
+	forward to, and what an explicit ``object.__repr__(x)'' or
+	``super().__repr__()'' runs (___grailObjectDefaultFor___:), which in
+	CPython never consult the class dict.  A dataclass method building its
+	repr on ``super().__repr__()'' got its own repr back (#2427).
+
+	A CLASS still answers its type repr -- see __repr__."
+
+	| myClass className stream mod |
+	(self @env0:isKindOf: Behavior) ifTrue: [^ self ___typeReprString___].
+	"CPython object_repr:
+
+	    if (mod != NULL && !equal(mod, ""builtins""))
+	        ""<%U.%U object at %p>"" % (mod, qualname, self)
+	    else
+	        ""<%s object at %p>"" % (tp_name, self)
+
+	so the module qualifies the name unless it is builtins, the NAME is the
+	__qualname__ (an inner class reads ``Outer.Inner''), and the address is
+	id(self) in hex -- which is why unittest's assertRegex, not assertEqual, is
+	what CPython's own tests match a default repr with.  Grail printed
+	``<Foo object>'', naming neither the module nor the object.
+
+	id() is builtins id:, i.e. ___pyId___, so ``hex(id(x)) in repr(x)'' holds
+	the way it does in CPython.  Falls back to the class name for either part
+	that cannot be read, since a repr must not raise.
+
+	Both parts are taken only when they are STRINGS, which object_repr is
+	explicit about (``else if (!PyUnicode_Check(mod)) mod = NULL'').  It earns
+	its keep here: several of Grail's own classes answer something else
+	entirely for __module__ -- BoundMethod answers an UnboundMethod -- and
+	without the check that object printed as ``<anUnboundMethod.BoundMethod
+	object at 0x...>''."
+
+	myClass := self @env0:class.
+	className := [ | qn |
+		qn := myClass @env1:___pyAttrLoad___: #'__qualname__'.
+		(qn isKindOf: CharacterCollection)
+			ifTrue: [qn @env0:asString]
+			ifFalse: [myClass @env0:name @env0:asString] ]
+		@env0:on: AbstractException do: [:e | e @env0:return: myClass @env0:name @env0:asString].
+	mod := [ | mv |
+		mv := myClass @env1:___pyAttrLoad___: #'__module__'.
+		(mv isKindOf: CharacterCollection) ifTrue: [mv @env0:asString] ifFalse: [nil] ]
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	stream := AppendStream @env0:on: (Unicode7 ___new___).
+	stream @env0:nextPut: $<.
+	(mod @env0:notNil and: [mod @env0:~= 'builtins']) ifTrue: [
+		stream @env0:nextPutAll: mod.
+		stream @env0:nextPut: $.].
+	stream @env0:nextPutAll: className.
+	stream @env0:nextPutAll: ' object at 0x'.
+	stream @env0:nextPutAll:
+		(self ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase.
+	stream @env0:nextPut: $>.
+	^ stream @env0:contents
+
+]
+
+{ #category : 'Grail-String Representation' }
+Object >> ___grailObjectStr___ [
+	"object.__str__ ITSELF: repr(self), through the VIRTUAL __repr__ --
+	CPython's object_str calls the type's repr slot, so a dataclass's repr is
+	what ``object.__str__(x)'' answers, while a ``Cls.__str__ = f'' is not.
+	What __str__ answers once it has found no class-attribute __str__, and
+	what an explicit call runs (___grailObjectDefaultFor___:)."
+
+	^ self __repr__
 
 ]
 
@@ -21842,16 +22048,7 @@ Object >> __format__: formatSpec [
 		(self ___cmpDunderBlocked___: #'__format__') ifTrue: [^ self ___cmpBlockedError___].
 		(self ___typeDunder___: #'__format__') @env0:ifNotNil: [:___fn |
 			^ self ___callTypeAttr___: ___fn with: { formatSpec }]].
-	((builtins instance) ___formatSpecArgument___: formatSpec) @env0:isEmpty ifTrue: [
-		^ self __str__ @env0:___strResult___
-	].
-	"Concatenate in env 0: Unicode7 has no env-1 ``,'', so the env-1 sends
-	this message used to build with died as an uncatchable DNU instead of
-	raising the intended TypeError."
-	TypeError ___signal___:
-		('unsupported format string passed to '
-			@env0:, (self __class__ __name__) @env0:asString
-			@env0:, '.__format__')
+	^ self ___grailObjectFormat___: formatSpec
 
 ]
 
@@ -22082,7 +22279,7 @@ Object >> __hash__ [
 		ifTrue: [
 			dyn := self ___dynamicInstanceDunder___: #'__hash__'.
 			dyn == nil ifFalse: [^ self ___hashBy___: dyn]].
-	^ self @env0:hash
+	^ self ___grailObjectHash___
 
 ]
 
@@ -22183,7 +22380,7 @@ Object >> __ne__: other [
 	Fraction != int) wrongly True.  Fall through to identity only when no
 	class beyond object defines __eq__ at all."
 
-	| fn eqOwner eqr |
+	| fn eqr |
 	"A CLASS compares through its metaclass, as __eq__: does
 	(___grailObjectEq___:): ``A != B'' is ``type(A).__ne__(A, B)''."
 	((self @env0:isKindOf: Behavior) and: [self ___grailMetaclassDefines___: #'__ne__']) ifTrue: [
@@ -22194,33 +22391,7 @@ Object >> __ne__: other [
 	"``def __ne__(*args)'' compiles to ___ne__:kw: with no __ne__: alias."
 	eqr := self ___varargsDunder___: #'___ne__:kw:' with: other.
 	eqr == nil ifFalse: [^ eqr].
-	fn := self ___dynamicInstanceDunder___: #'__eq__'.
-	fn == nil ifFalse: [
-		"A NotImplemented __eq__ must NOT be negated (``NI not'' is an
-		uncatchable Symbol DNU); return it so ___cmpNe___ / the caller runs
-		the reflected-op / identity fallback."
-		eqr := self ___callTypeAttr___: fn with: { other }.
-		(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
-		^ eqr @env0:not].
-	eqOwner := self @env0:class @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1.
-	"object itself implements __eq__:, so the owner is never nil for a
-	PythonInstance -- test ``is object's own'', not ``is missing'', or the
-	varargs probe below is dead code and a ``def __eq__(*args)'' class looks
-	like it has no __eq__ at all."
-	(eqOwner @env0:isNil or: [eqOwner @env0:== object]) ifTrue: [
-		eqOwner := self @env0:class @env0:whichClassIncludesSelector: #'___eq__:kw:' environmentId: 1].
-	(eqOwner @env0:notNil and: [eqOwner ~~ object]) ifTrue: [
-		eqr := self __eq__: other.
-		(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
-		^ eqr @env0:not].
-	"No __eq__ / __ne__ of our own: answer a kernel VALUE match outright (see
-	__eq__:'s comment -- Fraction(-1, 2) != Fraction(1, -2) must stay False),
-	and otherwise punt.  CPython's object.__ne__ answers NotImplemented too
-	(its __eq__ did), leaving the reflected operand and then identity to
-	___cmpNe___ -> ___neValue___; answering identity here pre-empted the
-	reflected __ne__ / __eq__ entirely."
-	(self @env0:= other) ifTrue: [^ false].
-	^ NotImplemented
+	^ self ___grailObjectNe___: other
 
 ]
 
@@ -22278,9 +22449,15 @@ Object >> __repr__ [
 	(the dataclass decorator installs one via ``cls.__repr__ =
 	synth_fn'').  When present, bind self and forward; the synthesized
 	closure renders ``ClassName(field=value, ...)''.  When absent,
-	fall through to the default ``<module.QualName object at 0x...>''."
+	fall through to the default ``<module.QualName object at 0x...>''
+	(___grailObjectRepr___).
 
-	| myClass className stream fn mcOwner mod |
+	This is the VIRTUAL entry -- what a send of __repr__ reaches when the
+	class compiles none -- so it is the only place the probes belong.  An
+	explicit ``object.__repr__(x)'' or ``super().__repr__()'' runs
+	___grailObjectRepr___ instead (___grailObjectDefaultFor___:)."
+
+	| fn mcOwner |
 	"A CLASS reprs as ``<class 'module.QualName'>'' -- CPython's type_repr --
 	not as an instance of its metaclass.  Grail had no such branch, so every
 	class object fell through to the instance form below, where ``self class''
@@ -22318,52 +22495,7 @@ Object >> __repr__ [
 	mcOwner := self @env0:class @env0:class @env0:whichClassIncludesSelector: #'__repr__' environmentId: 1.
 	(mcOwner @env0:notNil and: [mcOwner @env0:== (self @env0:class @env0:class)]) ifTrue: [
 		^ self @env0:class @env0:perform: #'__repr__' env: 1].
-	"CPython object_repr:
-
-	    if (mod != NULL && !equal(mod, ""builtins""))
-	        ""<%U.%U object at %p>"" % (mod, qualname, self)
-	    else
-	        ""<%s object at %p>"" % (tp_name, self)
-
-	so the module qualifies the name unless it is builtins, the NAME is the
-	__qualname__ (an inner class reads ``Outer.Inner''), and the address is
-	id(self) in hex -- which is why unittest's assertRegex, not assertEqual, is
-	what CPython's own tests match a default repr with.  Grail printed
-	``<Foo object>'', naming neither the module nor the object.
-
-	id() is builtins id:, i.e. ___pyId___, so ``hex(id(x)) in repr(x)'' holds
-	the way it does in CPython.  Falls back to the class name for either part
-	that cannot be read, since a repr must not raise.
-
-	Both parts are taken only when they are STRINGS, which object_repr is
-	explicit about (``else if (!PyUnicode_Check(mod)) mod = NULL'').  It earns
-	its keep here: several of Grail's own classes answer something else
-	entirely for __module__ -- BoundMethod answers an UnboundMethod -- and
-	without the check that object printed as ``<anUnboundMethod.BoundMethod
-	object at 0x...>''."
-
-	myClass := self @env0:class.
-	className := [ | qn |
-		qn := myClass @env1:___pyAttrLoad___: #'__qualname__'.
-		(qn isKindOf: CharacterCollection)
-			ifTrue: [qn @env0:asString]
-			ifFalse: [myClass @env0:name @env0:asString] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: myClass @env0:name @env0:asString].
-	mod := [ | mv |
-		mv := myClass @env1:___pyAttrLoad___: #'__module__'.
-		(mv isKindOf: CharacterCollection) ifTrue: [mv @env0:asString] ifFalse: [nil] ]
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
-	stream := AppendStream @env0:on: (Unicode7 ___new___).
-	stream @env0:nextPut: $<.
-	(mod @env0:notNil and: [mod @env0:~= 'builtins']) ifTrue: [
-		stream @env0:nextPutAll: mod.
-		stream @env0:nextPut: $.].
-	stream @env0:nextPutAll: className.
-	stream @env0:nextPutAll: ' object at 0x'.
-	stream @env0:nextPutAll:
-		(self ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase.
-	stream @env0:nextPut: $>.
-	^ stream @env0:contents
+	^ self ___grailObjectRepr___
 
 ]
 
@@ -22507,7 +22639,7 @@ Object >> __str__ [
 		(self ___cmpDunderBlocked___: #'__str__') ifTrue: [^ self ___cmpBlockedError___].
 		(self ___typeDunder___: #'__str__') @env0:ifNotNil: [:___fn |
 			^ self ___callTypeAttr___: ___fn with: #()]].
-	^ self __repr__
+	^ self ___grailObjectStr___
 
 ]
 
