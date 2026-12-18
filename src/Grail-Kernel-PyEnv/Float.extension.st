@@ -1248,9 +1248,16 @@ Float >> __ne__: other [
 	__eq__ unless it has one of its own.  Negating its __eq__ here skipped
 	such a __ne__ (``1 != E()'') and sent Smalltalk #not to whatever the
 	__eq__ answered, a str or an array: an uncatchable MessageNotUnderstood."
-	((other isKindOf: complex) or: [(other isKindOf: ShimForeignObject)
-			or: [self ___cmpOperandOwnsEq___: other]])
-		ifTrue: [^ NotImplemented].
+	(other @env0:isKindOf: Number) ifFalse: [
+		((other isKindOf: complex) or: [(other isKindOf: ShimForeignObject)
+				or: [self ___cmpOperandOwnsEq___: other]])
+			ifTrue: [^ NotImplemented].
+		"Any other non-number is what __eq__: answers after those same checks:
+		a bool through bool's __eq__, anything else by the kernel's =.
+		Answered here so that ``1.5 != None'' does not ask
+		___cmpOperandOwnsEq___: twice."
+		(other isKindOf: Boolean) ifTrue: [^ (other @env1:__eq__: self) @env0:not].
+		^ (self @env0:= other) @env0:not].
 	equal := self __eq__: other.
 	(equal @env0:== NotImplemented) ifTrue: [^ equal].
 	^ equal @env0:not

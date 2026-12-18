@@ -8231,15 +8231,19 @@ Object >> ___builtinEq___: other [
 	comparison.  Sending ``self __eq__:'' ran L's and negated whatever it
 	answered: a str or a list made that an uncatchable MessageNotUnderstood
 	#not, and a dict subclass's __ne__ handed it back un-negated.  A plain
-	builtin value (the common case) is just the send.  The walk asks
-	___grailIsPythonClass___, so a type()-built subclass counts too: the
+	builtin value (the common case) is just the send: no class at or above
+	its own carries either Python-class marker (a kernel class never
+	descends from a Python one), and both lookups are cached -- asking
+	___grailIsPythonClass___ there made every list != list 45% slower.  The
+	walk asks it, so a type()-built subclass counts too: the
 	___pyDefinedClass___ marker alone is a class statement's."
 
 	| cls |
 	cls := self @env0:class.
-	cls ___grailIsPythonClass___ ifFalse: [^ self __eq__: other].
-	[cls := cls @env0:superclass.
-	 cls ___grailIsPythonClass___] whileTrue.
+	((cls @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) @env0:isNil
+		and: [(cls @env0:whichClassIncludesSelector: #'___pyTypeBuiltClass___' environmentId: 1) @env0:isNil])
+			ifTrue: [^ self __eq__: other].
+	[cls ___grailIsPythonClass___] whileTrue: [cls := cls @env0:superclass].
 	^ self @env0:with: other performMethod:
 		((cls @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1)
 			@env0:compiledMethodAt: #'__eq__:' environmentId: 1)
