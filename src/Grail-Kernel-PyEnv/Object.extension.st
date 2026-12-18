@@ -50,6 +50,19 @@ Object class >> ___binaryOpStringFor___: bSel [
 ]
 
 { #category : 'Grail-Class Namespace' }
+Object class >> ___classBodyDefTakesName___: aName [
+	"The class body has reached a ``def aName'' whose name an earlier statement
+	may have bound (ClassDefAst >> ___defsTakingABoundName___).  The def's method
+	is compiled already; drop the value, and the forwarders a stored special
+	method got, so that the name is the method's."
+
+	(self ___removeOwnHolderEntry___: aName) ifTrue: [
+		self ___grailRemoveProtocolForwarders___: aName].
+	^ self
+
+]
+
+{ #category : 'Grail-Class Namespace' }
 Object class >> ___classBodyNamespaceValue___: aSym [
 	"What a class-body METHOD DECORATOR reads for aSym, a name the body binds:
 	the namespace's value, raw.  A class read ran the value's __get__ --
