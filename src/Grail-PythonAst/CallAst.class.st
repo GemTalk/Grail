@@ -2251,7 +2251,10 @@ CallAst >> ___directCallMayReadProperty___ [
 	"Whether this direct call is ``self.m()'', whose selector is also the GETTER
 	of a property ``m''.  The class's own properties take another path (exclusion
 	10 of ___directCallSelector___), but one it inherits is not known until it
-	runs: the send ran the getter and answered its value, never called.
+	runs: the send ran the getter and answered its value, never called.  Nor is
+	one a SUBCLASS gives a name this class defines as a method: the class
+	self-send of a sibling def asks the same question
+	(printClassSelfSendOn:selector:).
 
 	So the call asks first whether self answers ``m:'', which every property
 	does, and only then looks closer (object >> ___directCallPaired___:).  The
@@ -3489,9 +3492,25 @@ CallAst >> ___emitIRValueOn___: aBuilder [
 		Error signal: 'IR codegen: call shape not emittable (' , self printString , ')'].
 	shape == #classSelfSend ifTrue: [
 		"``self.m(a, b)'' for a sibling def inside a method: the text's direct
-		self-send ``(self m: a _: b)''."
+		self-send ``(self m: a _: b)''.  With no argument it asks first whether a
+		subclass's property has the name (printClassSelfSendOn:selector:)."
 		argVals := arguments collect: [:a | a ___emitIRValueOn___: aBuilder].
 		aBuilder atNode: self.
+		self ___directCallMayReadProperty___ ifTrue: [
+			| name |
+			name := self classSelfSendSelector.
+			^ aBuilder
+				ifValue: (aBuilder
+					send: #'___respondsTo___:' to: aBuilder selfNode
+					with: { aBuilder obj: (name , ':') asSymbol } env: 1)
+				then: [
+					aBuilder atNode: self.
+					aBuilder add: (aBuilder
+						send: #'___directCallPaired___:' to: aBuilder selfNode
+						with: { aBuilder obj: name } env: 1)]
+				else: [
+					aBuilder atNode: self.
+					aBuilder add: (aBuilder send: name to: aBuilder selfNode with: #() env: 1)]].
 		^ aBuilder send: self classSelfSendSelector to: aBuilder selfNode with: argVals env: 1].
 	shape == #classSelfSendVarargs ifTrue: [
 		"printClassSelfSendVarargsOn:selector: -- ``(self _m: { args } kw: kw)'':
@@ -6919,11 +6938,29 @@ CallAst >> printClassBodyLocalsOn: aStream [
 
 { #category : 'Grail-Class Self-Send' }
 CallAst >> printClassSelfSendOn: aStream selector: aSelector [
-	"Emit a self-send: (self method: arg1 _: arg2 ...)"
+	"Emit a self-send: (self method: arg1 _: arg2 ...)
+
+	With no argument the send is also what a subclass's @property of the name
+	answers to, its getter, and that ran it: ``self.k()'' in A's method answered
+	the value of B's property k instead of calling it.  So it asks first, as a
+	direct call of an inherited name does (___directCallMayReadProperty___):
+	    ((self ___respondsTo___: #'method:')
+	        ifTrue: [self ___directCallPaired___: #'method'] ifFalse: [self method])
+	The question costs about 12 ns, and only a class with ``method:'' as well
+	-- every property has it -- goes on to ask who wrote ``method''.  The other
+	spellings need no question: ``method:'' tells a call from a store itself,
+	and the property's class forwards the rest (Object class >>
+	___grailInstallPropertyCallForwarders___)."
 
 	| attrName nargs |
 	attrName := function ___mangledAttr___ asString.
 	nargs := arguments size.
+	self ___directCallMayReadProperty___ ifTrue: [
+		aStream
+			nextPutAll: '((self @env1:___respondsTo___: #'''; nextPutAll: attrName;
+			nextPutAll: ':'') ifTrue: [self @env1:___directCallPaired___: #'''; nextPutAll: attrName;
+			nextPutAll: '''] ifFalse: [self '; nextPutAll: attrName; nextPutAll: '])'.
+		^ self].
 	aStream nextPutAll: '(self '.
 	aStream nextPutAll: attrName.
 	nargs = 0 ifTrue: [
