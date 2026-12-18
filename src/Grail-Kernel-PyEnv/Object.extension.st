@@ -9628,7 +9628,15 @@ Object >> ___classDict___ [
 
 		Walks up the Smalltalk chain until a class the MRO DOES name, and never
 		into PythonInstance or Object: those hold Grail's protocol fallbacks,
-		which no Python class dict has."
+		which no Python class dict has.
+
+		Nor into ShimForeignSubclass, the Smalltalk superclass of every class
+		on a C type (``class Sub(ndarray)''): it is no built-in's
+		implementation but Grail's way of reaching the C type's operators,
+		and it forwards all of them, whatever the type has.  Folded in, Sub's
+		__dict__ listed some 70 of them, so a class on a C type with no
+		__len__ was Sized, Iterable and Container, and one on ndarray
+		Hashable.  The C type's own __dict__ lists what it does define."
 		[ | mroSet walker |
 		mroSet := IdentitySet @env0:new.
 		[(self ___pyAttrLoad___: #'__mro__') @env0:do: [:m | mroSet @env0:add: m]]
@@ -9636,7 +9644,8 @@ Object >> ___classDict___ [
 		walker := self @env0:superclass.
 		[walker @env0:notNil
 			and: [(mroSet @env0:includes: walker) @env0:not
-			and: [walker ~~ PythonInstance and: [walker ~~ Object]]]] @env0:whileTrue: [
+			and: [walker ~~ PythonInstance and: [walker ~~ Object
+			and: [walker ~~ ShimForeignSubclass]]]]] @env0:whileTrue: [
 				(walker @env0:methodDictForEnv: 1) @env0:keys @env0:do: [:sel |
 					addSel @env0:value: sel value: walker value: allowed].
 				walker := walker @env0:superclass]]

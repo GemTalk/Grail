@@ -1495,14 +1495,7 @@ of `PCG64`, `Generator`, `ndarray` and `float64`, with and without an
 `__init__` of their own, give CPython's results too. The earlier numpy,
 `numpy.random` and pydantic comparisons are unchanged.
 
-Still open:
-* The `__dict__` of a class on a C type lists the operators `ShimForeignSubclass`
-  forwards (`__add__`, `__len__` and about 70 more), where CPython lists none.
-  A C type's own `__dict__` lists none of its slot methods: `'__len__' in
-  ndarray.__dict__` is False. So `isinstance(A(1), collections.abc.Sized)` is
-  True for a C type with no length, and a subclass of `ndarray` is `Hashable`.
-  Fixing the first alone would make subclasses of `ndarray` fail the ABCs they
-  pass now, so the two have to be fixed together.
+Still open (the `__dict__` gaps that were listed here are fixed in Stage 19):
 * An instance of a Python subclass of a C type takes about 4.5 ms to construct,
   against 5 µs for the C type itself (CPython: 0.1 µs for both).
 * A C type's slot wrapper reprs as `<ShimForeignObject wrapper_descriptor @0x…>`,
@@ -1544,6 +1537,74 @@ Still open, besides the gaps under Stage 17:
 * `str()` of a `pydantic_core.PydanticCustomError` answers its arguments as a
   tuple, `('t', 'msg {x}', {'x': 1})`, where CPython answers `msg 1`. The C
   type's `__str__` is not the one called.
+
+## Stage 19 (2026-12-18): `__dict__` of a C type and of a class on one
+
+`collections.abc` decides `Sized`, `Iterable`, `Hashable` and the rest by
+looking for the method in the `__dict__` of each class in the MRO. Both kinds of
+dict were wrong, in opposite directions:
+
+* **A class on a C type listed about 70 operators it does not define.** Its
+  `__dict__` took in every method of `ShimForeignSubclass`, the Smalltalk
+  superclass of every such class, which forwards all the operators to the C
+  type whatever the type has. So `class I(Init)`, on a type with no length, was
+  `Sized`, `Iterable` and `Container`, and a subclass of `ndarray` was
+  `Hashable`. `__dict__` no longer folds `ShimForeignSubclass` in.
+* **A C type's `__dict__` listed none of its operators.** CPython's
+  `add_operators` puts a slot wrapper in a type's dict for each slot the type
+  sets itself, and `__hash__ = None` for one that makes itself unhashable;
+  `'__len__' in ndarray.__dict__` was False, and `ndarray` was `Hashable` and
+  not `Sized`. The shim now lists them, and `__new__` for a type with a
+  `tp_new` of its own. The shim has already copied some slots down by then, so
+  a type counts as setting a slot when its answer differs from its base's. A
+  type that sets the same function as its base therefore reads as inheriting
+  it (`InitHeap.__new__`).
+* **A read answers the entry the dict lists.** `T.__add__`, `T.__hash__` and
+  `T.__new__` come from the type that defines the slot, so `BoxChild.__add__ is
+  Box.__add__` and `ndarray.__hash__ is None`, as in CPython. An inherited one
+  was a new wrapper kept in the subtype's dict, which its `__dict__` then
+  listed. Iteration through a sequence's `sq_item` still answers an `__iter__`
+  wrapper, made per read, so `Row` is not `Iterable`, as in CPython.
+* **A subtype of float, str or bytes with no hash slot is hashable.** It hashes
+  as the built-in does, so `numpy.float64.__dict__` has its own `__hash__`.
+  numpy copies `float`'s `tp_hash` into `float64`, and in the shim that copy is
+  NULL.
+* **`T.__dict__` no longer recurses on a type with a `__dict__` getset.** It read
+  each entry as `T.name`, and `T.__dict__` is the mapping itself, so
+  `_grail_demo.Box.__dict__` and `np.ufunc.__dict__` recursed until the gem ran
+  out of memory. The `__dict__` entry, and the `__doc__` entry of a type with a
+  `__doc__` getset (`np.ufunc`), are now the getset descriptor from the type's
+  own tables, as in CPython, made for the listing and not kept, so
+  `np.ufunc.__doc__` still reads the doc string.
+
+`_grail_demo.BoxChild`, a static type on `Box` that sets `__neg__` and an
+unhashable `tp_hash`, is the witness for inherited operators. A probe over 34
+types (9 demo C types, 5 Python classes on them, 16 numpy and `numpy.random`
+types, 4 subclasses of numpy types) answers 7 `collections.abc` checks as
+CPython does for every type except `ufunc`, which is not `Callable` (below).
+Before the change, 10 of the 13 types a first probe covered differed, and the
+full probe could not finish: it crashed at `ufunc.__dict__`. In each type's
+dict, every operator entry is the object a read of the name answers. The numpy
+census, and the 52 construction cases from Stage 18, give the same output
+before and after in both freeing modes.
+
+Still open (all were so before):
+* Slots outside the shim's operator table have no `__dict__` entry and no
+  wrapper: `__repr__`, `__str__`, `__buffer__`, `__call__`,
+  `__getattribute__`, `__setattr__`, `__delattr__`, and `__mul__` from a
+  sequence's `sq_repeat` (`numpy.dtype`). So `numpy.ufunc` is not
+  `collections.abc.Callable`.
+* A type from a spec has no `__module__` entry (CPython's `PyType_FromSpec`
+  sets one from the dotted name).
+* `numpy.str_`, `numpy.bytes_` and `numpy.bool_` list no comparison operators,
+  because numpy copies them from the shim's builtins, which have none. Their
+  ABCs agree with CPython's all the same.
+* A class on a C type lists `__dict__` and `__weakref__` when a base already
+  provides them (a subclass of `ndarray` lists `__weakref__`).
+* `numpy.ufunc.__name__` answers a getset descriptor, where CPython answers
+  `'ufunc'`.
+* `hash(numpy.complex128(1+2j))` raises `TypeError`: the float rule above does
+  not cover complex.
 
 ## Repro
 
