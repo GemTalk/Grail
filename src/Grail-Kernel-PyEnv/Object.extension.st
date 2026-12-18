@@ -8891,8 +8891,11 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	"GRAIL_DIRECT_CALLS: same rule as ___classHolderAttrStore___:put: -- a
 	class-body store of a callable over a compiled method installs the
 	self-send dispatchers so a direct send reaches the stored value.  Here for
-	the accessor-pair branch below (the holder branch installs its own)."
-	(object @env0:___grailClassBodyStoreShadows___: v name: aName @env0:asString) ifTrue: [
+	the accessor-pair branch below (the holder branch installs its own).  A
+	value that is not callable over a def as well, ``def b'' then ``b = 3''
+	(object class >> ___grailValueTakesADefsCalls___:name:)."
+	((object @env0:___grailClassBodyStoreShadows___: v name: aName @env0:asString)
+		or: [self @env0:___grailValueTakesADefsCalls___: v name: aName]) ifTrue: [
 			[self @env0:___grailInstallSelfSendDispatchers___: getterSym]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"Answers the VALUE, not the receiver.  Both stores below answer something
@@ -10004,8 +10007,11 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 	___pyAttrStore___ Behavior branch installs the same dispatchers).  The
 	legacy load-then-call found the stored wrapper first; the direct send finds
 	the compiled raw method unless it is shadowed.  Installed at the store, once
-	per (class, name), flag on only."
-	(object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
+	per (class, name), flag on only.  So is a value that is not callable,
+	over a def: ``self.b(7)'' after ``def b'' then ``b = 3'' raises TypeError
+	in CPython (object class >> ___grailValueTakesADefsCalls___:name:)."
+	((object @env0:___grailClassBodyStoreShadows___: aValue name: aName @env0:asString)
+		or: [self @env0:___grailValueTakesADefsCalls___: aValue name: aName])
 		ifTrue: [self ___installDispatchersForStoreOf___: aName].
 	"A CLASS-BODY ``__getattribute__ = descr'' takes over reads as a def does,
 	and arrives here through the body's setter rather than ___pyAttrStore___,
@@ -19277,8 +19283,12 @@ Object >> ___pyAttrStore___: aName put: aValue [
 		returns -- the canonical overlay below is one, and it is the one a class
 		defined in a deployed module takes -- and a hook after them fires for
 		some classes and not others.  Order does not matter: the dispatcher reads
-		the stored value when it is CALLED, not when it is installed."
-		(object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
+		the stored value when it is CALLED, not when it is installed.
+		A value that is not callable gets them only over a def (object class >>
+		___grailValueTakesADefsCalls___:name:): after ``C.b = 3'', ``self.b(7)''
+		raises TypeError in CPython."
+		((object @env0:___grailRuntimeStoreShadows___: aValue name: aName)
+			or: [self @env0:___grailValueTakesADefsCalls___: aValue name: aName])
 			ifTrue: [self ___installDispatchersForStoreOf___: aName].
 		"...and a PROPERTY over a method of a base, which they leave out."
 		self ___grailShadowRuntimeProperty___: aName value: aValue.
