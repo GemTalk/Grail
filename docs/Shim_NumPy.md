@@ -1496,10 +1496,6 @@ of `PCG64`, `Generator`, `ndarray` and `float64`, with and without an
 `numpy.random` and pydantic comparisons are unchanged.
 
 Still open:
-* A C type with no `tp_init` of its own, on one that has one, does not run its
-  base's when called: the shim's `PyType_Ready` does not inherit `tp_init`, and
-  `call_foreign` calls the type's own. A Python subclass of such a type does run
-  it now.
 * The `__dict__` of a class on a C type lists the operators `ShimForeignSubclass`
   forwards (`__add__`, `__len__` and about 70 more), where CPython lists none.
   A C type's own `__dict__` lists none of its slot methods: `'__len__' in
@@ -1512,6 +1508,42 @@ Still open:
 * A C type's slot wrapper reprs as `<ShimForeignObject wrapper_descriptor @0x…>`,
   where CPython writes `<slot wrapper '__init__' of 'numpy.random._pcg64.PCG64'
   objects>`.
+
+## Stage 18 (2026-12-18): a C type with no `__init__` runs its base's
+
+A C type that defines no `__init__`, on one that does, ran nothing when called:
+`InitPlain(1).args` was `None` where CPython answers `(1,)`. CPython's
+`type_ready` copies a base's `tp_init` down to such a type. The shim's
+`PyType_Ready` and `PyType_FromSpec` left it NULL, so calling the type skipped
+the base's, and so did a wheel's C that calls `T->tp_init` itself.
+
+* **Both now inherit `tp_init`.** `PyType_Ready` inherits it with the other slots,
+  and `type_from_spec` does too when the spec has no `Py_tp_init`. None of the
+  shim's own static types sets one, so `object` and the built-ins still have none.
+* **Calling a C type runs the `tp_init` of the object `tp_new` made**, found along
+  `tp_base` and only when the object is an instance of the type, as `type_call`
+  does it. The walk is for a type readied before the base it inherits from:
+  the shim's `PyType_Ready` does not ready the base first.
+* **`InitPlain.__init__ is Init.__init__`**, as in CPython. A read of `T.__init__`
+  answers the slot wrapper kept in the dict of the type the `tp_init` comes
+  from, so an inherited one is not a second wrapper.
+
+None of the C types in numpy, `numpy.random` or pydantic_core relies on this:
+under CPython, every one with an inherited C `__init__` is a Python class
+(`ctypes.c_long` and the like), which Stage 17 covers. `_grail_demo`'s `InitPlain`
+(static) and `InitHeap` (from a spec) are the witnesses. 14 checks through them
+give CPython's results in both freeing modes, and so do the 11 values the new
+test compares, 7 of which differed before the change. The numpy census, and 52
+cases that construct numpy, `numpy.random` and pydantic types and subclasses of
+them, give the same output before and after in both modes.
+
+Still open, besides the gaps under Stage 17:
+* A type from a spec with no `Py_tp_new` does not inherit its base's `tp_new`, so
+  calling it raises `cannot create` where CPython makes one. `InitHeap` names its
+  `tp_new` for that reason.
+* `str()` of a `pydantic_core.PydanticCustomError` answers its arguments as a
+  tuple, `('t', 'msg {x}', {'x': 1})`, where CPython answers `msg 1`. The C
+  type's `__str__` is not the one called.
 
 ## Repro
 

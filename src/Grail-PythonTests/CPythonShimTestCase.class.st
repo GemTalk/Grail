@@ -454,6 +454,30 @@ repr((x.upper(), x.lower(), len(x), x + ''c'', x == ''ab'', isinstance(x, str), 
 ]
 
 { #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testACTypeWithNoInitRunsItsBases [
+	"A C type with no tp_init of its own, on one that has one, runs its base's
+	when called, as CPython's type_ready copies tp_init down: InitPlain (static)
+	and InitHeap (from a spec) on Init.  The shim's PyType_Ready and
+	type_from_spec left it NULL, so ``InitPlain(1).args'' was None, and
+	``InitPlain.__init__'' answered object's.  inherits_init(T) reads the slot
+	off the struct, as a wheel's C does.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class Q(d.InitPlain): pass
+class R(d.InitHeap):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.r = 1
+o = d.InitPlain.__new__(d.InitPlain)
+d.InitPlain.__init__(o, 9)
+repr([(d.InitPlain(1, k=2).args, d.InitPlain(1, k=2).kw), (d.InitPlain().args, d.InitPlain().kw), (d.InitHeap(3).args, d.InitHeap(3, z=1).kw), (d.InitChild(6).args, d.InitChild(6).mark), Q(7).args, (R(8).args, R(8).r), o.args, [d.inherits_init(T) for T in (d.InitPlain, d.InitHeap, d.InitChild)], d.InitPlain.__init__ is d.Init.__init__, d.InitHeap.__init__ is d.Init.__init__, ''__init__'' in d.InitPlain.__dict__])') equals: '[((1,), {''k'': 2}), ((), None), ((3,), {''z'': 1}), ((6,), ''child''), (7,), ((8,), 1), (9,), [True, True, False], True, True, False]'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testACTypeWithTwoBasesHasItsC3Mro [
 	"A C type whose second base is float or complex -- numpy.float64 is
 	(numpy.floating, float) -- has CPython's C3 MRO, so it is a float to
@@ -3173,7 +3197,7 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 	self assert: methodNames asSortedCollection asArray
 		equals: #('add' 'append_to' 'append_to_kept' 'as_long_overflow' 'capi' 'cython' 'descr_def_name'
 			'dict_values_inline' 'dot_product' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
-			'interp_matches' 'is_cell' 'keep' 'kept' 'kw_conv' 'kw_mixed' 'kw_plain' 'make_box' 'make_nohash'
+			'inherits_init' 'interp_matches' 'is_cell' 'keep' 'kept' 'kw_conv' 'kw_mixed' 'kw_plain' 'make_box' 'make_nohash'
 			'make_plain' 'match_kw'
 			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
 			'sum_inline' 'unicode_compare').
