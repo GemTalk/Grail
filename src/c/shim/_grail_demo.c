@@ -2224,6 +2224,34 @@ static PyTypeObject InitChild_Type = {
     .tp_members = initchild_members,
 };
 
+/* InitPlain and InitHeap: types on Init with no tp_init of their own, one
+   static and one from a spec.  Each inherits Init's, as CPython's type_ready
+   copies a base's slots down, so ``InitPlain(1).args'' is (1,).  The shim
+   left both NULL, and calling either one skipped Init's __init__.
+   inherits_init(T) reads T's tp_init off the struct, as a wheel's C does.
+   InitHeap names its tp_new, which a spec type would inherit in CPython
+   too: the shim's type_from_spec does not inherit one. */
+static PyTypeObject InitPlain_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.InitPlain",
+    .tp_basicsize = sizeof(InitObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_base = &Init_Type,
+};
+static PyType_Slot initheap_slots[] = {{Py_tp_new, (void *)PyType_GenericNew}, {0, NULL}};
+static PyType_Spec initheap_spec = {
+    "_grail_demo.InitHeap", sizeof(InitObject), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, initheap_slots
+};
+static PyObject *grail_inherits_init(PyObject *module, PyObject *t) {
+    (void)module;
+    if (!PyType_Check(t)) {
+        PyErr_SetString(PyExc_TypeError, "inherits_init() takes a type");
+        return NULL;
+    }
+    return PyBool_FromLong(((PyTypeObject *)t)->tp_init == Init_Type.tp_init);
+}
+
 /* Vec: a heap type from a spec with a tuple of bases, called through
    vectorcall (its __vectorcalloffset__ member), as a Cython function is.
    Its tp_call answers differently, so the answer says which one ran; a
@@ -2508,6 +2536,7 @@ static PyMethodDef grail_demo_methods[] = {
     {"kw_mixed", (PyCFunction)(void *)grail_kw_mixed, METH_VARARGS | METH_KEYWORDS, NULL},
     {"kw_plain", (PyCFunction)(void *)grail_kw_plain, METH_VARARGS | METH_KEYWORDS, NULL},
     {"kw_conv", (PyCFunction)(void *)grail_kw_conv, METH_VARARGS | METH_KEYWORDS, NULL},
+    {"inherits_init", (PyCFunction)(void *)grail_inherits_init, METH_O, NULL},
 #endif
     {NULL, NULL, 0, NULL}
 };
@@ -2615,6 +2644,15 @@ grail_demo_exec(PyObject *mod) {
     if (PyType_Ready(&InitChild_Type) < 0
             || PyModule_AddObjectRef(mod, "InitChild", (PyObject *)&InitChild_Type) < 0)
         return -1;
+    if (PyType_Ready(&InitPlain_Type) < 0
+            || PyModule_AddObjectRef(mod, "InitPlain", (PyObject *)&InitPlain_Type) < 0)
+        return -1;
+    {
+        PyObject *bases = PyTuple_Pack(1, (PyObject *)&Init_Type);
+        PyObject *heap = bases ? PyType_FromSpecWithBases(&initheap_spec, bases) : NULL;
+        Py_XDECREF(bases);
+        if (heap == NULL || PyModule_Add(mod, "InitHeap", heap) < 0) return -1;
+    }
     {
         PyObject *bases = PyTuple_Pack(1, (PyObject *)&PyBaseObject_Type);
         PyObject *vec = bases ? PyType_FromSpecWithBases(&vec_spec, bases) : NULL;
