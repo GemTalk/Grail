@@ -709,6 +709,13 @@ timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # whose first use rebuilt that module's classes in place. Commits.
 timed "codec-cache-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCodecCacheSessionTest.gs < /dev/null || EXIT=$?
 
+# A deployed threading knows each session's main thread: main_thread().ident is
+# the caller's get_ident() on it, so signal.raise_signal delivers, and its
+# thread registries are per session, so a thread running across a commit is
+# not listed by later sessions. deployFrameworks.gs leaves threading out, so
+# nothing else here sees a deployed one. Commits.
+timed "deployed-threading-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedThreadingSessionTest.gs < /dev/null || EXIT=$?
+
 # A monkey-patch belongs to its session (docs/Persistent_Modules_and_Classes.md
 # D8): patching builtins.len and a class's method writes no persistent object,
 # and after a commit a fresh session sees both originals -- where persistent

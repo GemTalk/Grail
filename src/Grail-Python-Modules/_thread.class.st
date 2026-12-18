@@ -32,6 +32,28 @@ _thread class >> ___liveThreads___ [
 ]
 
 { #category : 'Grail-Threading' }
+_thread class >> ___mainThreadIdent___ [
+	"The main thread's identifier, get_ident() as the main thread answers it:
+	what _get_main_thread_ident() answers, and so threading.main_thread().ident.
+
+	The main thread is not one process -- a later GCI call can run on a fresh
+	one (see _thread >> _get_context) -- so asked ON it, the answer is the
+	calling process's, and is kept for the session.  Asked on a thread that
+	start_new_thread started, it is the one the main thread kept last, which it
+	did at the latest when it started the first of them (_spawnProcess:args:).
+	Kept in SessionTemps, never committed: it names a process of this session.
+	Computed once at import, as CPython does, it was the importing session's,
+	and a deployed threading is imported once, by the installer."
+
+	| p |
+	p := importlib ___pythonThreadOf___: GsProcess current.
+	(p environmentAt: #'GrailPyThread' ifAbsent: [false])
+		ifTrue: [^ SessionTemps current at: #'GrailPyMainThreadIdent' otherwise: nil].
+	^ SessionTemps current at: #'GrailPyMainThreadIdent' put: p asOop
+
+]
+
+{ #category : 'Grail-Threading' }
 _thread class >> _spawnProcess: function args: args [
 	"Fork a GsProcess that runs ``function(*args)`` and return its identifier.
 	Forking is done here, in env 0: a fork initiated from inside an env-1
@@ -41,6 +63,9 @@ _thread class >> _spawnProcess: function args: args [
 	the finer-grained handling."
 
 	| proc |
+	"Started from the main thread, keep its identifier, which a thread asking
+	for it can then be answered (___mainThreadIdent___)."
+	self ___mainThreadIdent___.
 	proc := [
 		"Marks this process as a Python THREAD, so its contextvars context is
 		its own (_thread >> _get_context).  Every other process -- the gem's
