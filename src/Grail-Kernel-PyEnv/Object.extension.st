@@ -3144,10 +3144,15 @@ Object class >> ___grailInstallPropertyCallForwarders___ [
 	answers, which is what the forwarder over each of those spellings does
 	(___grailPropertyCallTarget___:).
 
-	Not over ``k'' or ``k:'', the property's own getter and setter, which reads
-	and stores perform.  A call of no argument asks before it sends (CallAst >>
-	___directCallMayReadProperty___), and ``k:'' tells a call from a store itself
-	(ClassDefAst >> ___propertySetterStubSourceFor___:).
+	Not over ``k'' or ``k:'' when they are the property's own getter and setter,
+	which reads and stores perform.  A call of no argument asks before it sends
+	(CallAst >> ___directCallMayReadProperty___), and ``k:'' tells a call from a
+	store itself (ClassDefAst >> ___propertySetterStubSourceFor___:).  A
+	DECORATED property (``@property'' over ``@wraps'') has neither: it is a
+	property object in the class holder over ``___propGetter_k''
+	(ClassDefAst >> ___decoratedPropertyNames___), so the base's ``self.k()''
+	and ``self.k(1)'' reached the base's method, and an outside ``o.k(1)'' too.
+	It gets forwarders over those two spellings as well.
 
 	Only over a method a base WROTE: every def has the ``_k:kw:'' form, and a
 	base's property is read through load-then-call by its own class's code, so it
@@ -3155,11 +3160,18 @@ Object class >> ___grailInstallPropertyCallForwarders___ [
 	on the base's class side, and the base's instances reach it with the same
 	sends."
 
+	| own |
 	(self @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
 		ifFalse: [^ self].
-	self ___grailOwnPropertyNames___ @env0:do: [:nm |
-		(self ___grailShadowableName___: nm @env0:asString) ifTrue: [
-			self ___grailInstallPropertyCallForwardersFor___: nm @env0:asString except: #(0 1)]].
+	own := self @env0:methodDictForEnv: 1.
+	self ___grailOwnPropertyNames___ @env0:do: [:nm | | s |
+		s := nm @env0:asString.
+		(self ___grailShadowableName___: s) ifTrue: [
+			self ___grailInstallPropertyCallForwardersFor___: s
+				except: (((self ___grailShadowFamilyFor___: s) @env0:select: [:pair |
+						((pair @env0:at: 2) == 0 or: [(pair @env0:at: 2) == 1])
+							and: [own ~~ nil and: [own @env0:includesKey: (pair @env0:at: 1)]]])
+					@env0:collect: [:pair | pair @env0:at: 2])]].
 	^ self
 
 ]
@@ -17335,6 +17347,11 @@ Object >> ___pyAttrDelete___: aName [
 						and: [self @env0:___grailSelectorMatchesPythonName___: sel
 							name: aName @env0:asString]])
 				@env0:do: [:sel | self @env1:___removeSelector: sel environmentId: 1].
+			"So do the forwarders a property put over the spellings of a base's
+			method (___grailInstallPropertyCallForwarders___).  Left behind, a read
+			took one for a def of mine: after ``del C.m'' over a base's
+			@classmethod m, ``C.m'' answered it and ``C.m(2)'' ran it on 2."
+			self ___grailRemoveProtocolForwarders___: sym.
 			importlib @env0:___nameDeleted___: sym from: self wasDef: true.
 			^ self].
 		^ AttributeError ___signal___:

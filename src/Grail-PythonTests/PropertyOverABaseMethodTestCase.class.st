@@ -28,7 +28,7 @@ PropertyOverABaseMethodTestCase >> ___checkFixtureUnderIR___: irCodegen [
 	mod := importlib
 		loadModuleFromPath: importlib grailDir , '/tests/python/property_over_a_base_method.py'
 		name: 'propertyoverabasemethod'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 1340.
+	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 1604.
 	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
 	self
 		assert: bad size = 0

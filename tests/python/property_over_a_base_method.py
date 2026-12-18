@@ -17,7 +17,10 @@ reached the getter's own wrapper and raised TypeError; ``k = property(...)``
 ran A's method; two arguments ran A's method too.  Python reads the attribute
 and calls what it gets, so every one of these must too, and so must a property
 stored on B after its class statement, ``B.k = property(...)'', which ran A's
-method as well.
+method as well.  So must ``@property'' over another decorator, which Grail
+builds as a property object rather than a getter and setter, and which ran A's
+method for ``self.k()'' and ``self.k(1)''.  After ``del B.k'' A's method is
+what runs and what a read finds, on B and on its instances.
 
 Every expectation was measured against CPython 3.14.
 """
@@ -45,6 +48,13 @@ def func(*args, **kw):
 
 def other(*args, **kw):
     return 'other', args, sorted(kw)
+
+
+def wraps(f):
+    @functools.wraps(f)
+    def wrapper(*args, **kw):
+        return f(*args, **kw)
+    return wrapper
 
 
 # The base's own def of k, in each shape Grail compiles differently, and the
@@ -179,8 +189,13 @@ def overs(Base):
         @property
         def k(self): return 3
 
+    class Wrapped(Base):
+        @property
+        @wraps
+        def k(self): return func
+
     return [(Decorated, True), (Assigned, True), (WithSetter, True), (Cached, True),
-            (NonData, True), (DataDescriptor, True), (NotCallable, False)]
+            (NonData, True), (DataDescriptor, True), (NotCallable, False), (Wrapped, True)]
 
 
 def want(callable_, call, to=func):
@@ -265,6 +280,39 @@ for Base in bases():
     for call in CALLS:
         args, kw = ARGS[call]
         check(name + ' by a function ' + call, getattr(o, call), ('other', (o,) + args, kw))
+
+
+# A property of the class body deleted after the class statement: the base's
+# method is what every call runs and what a read finds, on the class too.
+def qualname(thunk):
+    return getattr(outcome(thunk), '__qualname__', None)
+
+
+def on_the_class(C, Base):
+    if Base.__name__ in ('Class', 'Static'):
+        return C.k(1)
+    return C.k(C(), 1)
+
+
+for Base in bases():
+    for wrapped in (False, True):
+        name = Base.__name__ + (' wrapped' if wrapped else ' plain') + ' deleted'
+        if wrapped:
+            class Deleted(Base):
+                @property
+                @wraps
+                def k(self): return func
+        else:
+            class Deleted(Base):
+                @property
+                def k(self): return func
+        del Deleted.k
+        for call in CALLS:
+            check(name + ' ' + call, getattr(Deleted(), call), outcome(getattr(Base(), call)))
+        check(name + ' read', lambda: qualname(lambda: Deleted().k), qualname(lambda: Base().k))
+        check(name + ' read on the class', lambda: qualname(lambda: Deleted.k), qualname(lambda: Base.k))
+        check(name + ' called on the class', lambda: on_the_class(Deleted, Base),
+              outcome(lambda: on_the_class(Base, Base)))
 
 
 # Several bases: the property of the first base, the method of the second.
