@@ -2185,6 +2185,45 @@ static PyTypeObject Init_Type = {
     .tp_members = init_members,
 };
 
+/* InitChild: a type on Init with a tp_init of its own, which runs Init's
+   and then marks the object, as numpy.random's PCG64 runs BitGenerator's.
+   Once ``Init.__init__'' had been read, ``InitChild.__init__'' answered
+   Init's slot wrapper, and a subclass of InitChild never got its mark.  A
+   keyword ``fail'' makes it raise, as a C __init__ refusing its arguments
+   does. */
+typedef struct {
+    InitObject base;
+    PyObject *mark;
+} InitChildObject;
+
+static int initchild_init(PyObject *self, PyObject *args, PyObject *kwds) {
+    if (kwds != NULL && PyDict_GetItemString(kwds, "fail") != NULL) {
+        PyErr_SetString(PyExc_ValueError, "InitChild refuses fail");
+        return -1;
+    }
+    if (Init_Type.tp_init(self, args, kwds) < 0) return -1;
+    Py_XSETREF(((InitChildObject *)self)->mark, PyUnicode_FromString("child"));
+    return ((InitChildObject *)self)->mark == NULL ? -1 : 0;
+}
+static void initchild_dealloc(PyObject *self) {
+    Py_CLEAR(((InitChildObject *)self)->mark);
+    init_dealloc(self);
+}
+static PyMemberDef initchild_members[] = {
+    {"mark", _Py_T_OBJECT, offsetof(InitChildObject, mark), Py_READONLY, NULL},
+    {NULL, 0, 0, 0, NULL}
+};
+static PyTypeObject InitChild_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.InitChild",
+    .tp_basicsize = sizeof(InitChildObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_base = &Init_Type,
+    .tp_init = initchild_init,
+    .tp_dealloc = initchild_dealloc,
+    .tp_members = initchild_members,
+};
+
 /* Vec: a heap type from a spec with a tuple of bases, called through
    vectorcall (its __vectorcalloffset__ member), as a Cython function is.
    Its tp_call answers differently, so the answer says which one ran; a
@@ -2573,6 +2612,9 @@ grail_demo_exec(PyObject *mod) {
         return -1;
     if (PyType_Ready(&Init_Type) < 0) return -1;
     if (PyModule_AddObjectRef(mod, "Init", (PyObject *)&Init_Type) < 0) return -1;
+    if (PyType_Ready(&InitChild_Type) < 0
+            || PyModule_AddObjectRef(mod, "InitChild", (PyObject *)&InitChild_Type) < 0)
+        return -1;
     {
         PyObject *bases = PyTuple_Pack(1, (PyObject *)&PyBaseObject_Type);
         PyObject *vec = bases ? PyType_FromSpecWithBases(&vec_spec, bases) : NULL;

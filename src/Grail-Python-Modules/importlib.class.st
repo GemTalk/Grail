@@ -3712,7 +3712,11 @@ importlib class >> ___foreignBaseProvides___: aName forClass: aClass mergingFrom
 	(sourceIdx > 0 and: [(mro indexOf: ShimForeignSubclass) > sourceIdx]) ifTrue: [^ false].
 	aName == #'__new__' ifTrue: [^ true].
 	types := ShimForeignSubclass ___foreignMroOf: aClass.
-	types isEmpty ifTrue: [^ ShimForeignSubclass includesSelector: aName environmentId: 1].
+	"With no C type to ask, ShimForeignSubclass's own operators stand for it --
+	but not its __init__, which is the type's only when the type has one
+	(ShimForeignSubclass>>___init__:kw:)."
+	types isEmpty ifTrue: [
+		^ aName ~~ #'__init__' and: [ShimForeignSubclass includesSelector: aName environmentId: 1]].
 	objects := [Object @env1:___pyAttrLoad___: aName]
 		on: AbstractException do: [:ex | ex return: nil].
 	^ types anySatisfy: [:each |

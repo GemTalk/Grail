@@ -5402,6 +5402,18 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         if (t->tp_new != NULL && (t->tp_dict == NULL || PyDict_GetItemString(t->tp_dict, name) == NULL))
             return cache_type_descr(t, name, PyCMethod_New(&grail_tp_new_def, (PyObject *)t, NULL, NULL));
     }
+    /* ``T.__init__'' too, for a T with a tp_init of its own (the shim's
+       PyType_Ready does not inherit one): T's slot wrapper, which calls T's
+       tp_init, not the base's that an earlier read left in the base's dict.
+       numpy reads BitGenerator.__init__ at import, so PCG64.__init__
+       answered it and ran BitGenerator's alone: an instance of ``class
+       P(PCG64)'' had no next_raw, and random_raw jumped to 0x0. */
+    if (is_type && strcmp(name, "__init__") == 0) {
+        PyTypeObject *t = subtype_real_base(start);
+        if (t != NULL && t->tp_init != NULL && !FOREIGN_SLOT_STOP(t)
+                && (t->tp_dict == NULL || PyDict_GetItemString(t->tp_dict, name) == NULL))
+            return cache_type_descr(t, name, new_slot_wrapper(t, foreign_op_named(name)));
+    }
     MroWalk w;
     PyTypeObject *value_base = NULL;   /* the str, bytes, float or complex passed */
     for (PyTypeObject *t = mro_first(&w, start); t != NULL; t = mro_next(&w)) {
