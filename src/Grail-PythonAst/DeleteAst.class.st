@@ -141,10 +141,7 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 					ifTrue: [
 						| setter |
 						CallAst addCapturedWriteName: t id.
-						setter := aBuilder
-							send: #'___classCellSetter___:' to: aBuilder selfNode
-							with: { aBuilder obj: ('___cellSetter_' , t id asString
-								, '___') asSymbol } env: 1.
+						setter := aBuilder classCellSetter: t id.
 						aBuilder add: (aBuilder
 							send: #value: to: setter with: { aBuilder nilLit } env: 0)]
 					ifFalse: [
@@ -491,9 +488,8 @@ DeleteAst >> printSmalltalkOn: aStream [
 						ifTrue: [
 							CallAst addCapturedWriteName: target id.
 							aStream
-								nextPutAll: '(self @env1:___classCellSetter___: #''___cellSetter_';
-								nextPutAll: target id;
-								nextPutAll: '___'') value: nil.'
+								nextPutAll: (CallAst ___classCellSetterOf___: target id);
+								nextPutAll: ' value: nil.'
 						] ifFalse: [
 					"``del x'' in a CLASS BODY.  CPython's is DELETE_NAME on the
 					body's own namespace: it unbinds the class attribute, raises

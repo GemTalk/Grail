@@ -3493,7 +3493,7 @@ FunctionDefAst >> ___irDefaultsReason___ [
 			(localSet select: [:n | n ~= rcvr]) asSet]
 		ifFalse: [Set new].
 	"A METHOD's default may read the RECEIVER'S NAME after all.  The value the
-	call binds is the class-side table's (``___grailClassDefault___:''), which
+	call binds is the class-side table's (``___grailClassDefault___:of:''), which
 	ClassDefAst filled by evaluating the expression where the class statement
 	stands -- for test_descr's ``def __getattr__(self, attr, test=self)'' in a
 	method-local Checker, the ENCLOSING method's self, which is CPython's
@@ -3553,7 +3553,7 @@ FunctionDefAst >> ___irDefTimeDefault___: pname node: aDefaultNode on: aBuilder 
 	"emitDefTimeDefaultFor:node:on:'s two method forms.  A module-level def:
 	``(self @env0:___moduleDefaultAt: #'___default_<f>__<p>___' compute:
 	[expr])''.  A class-body method (cut 44): ``((self @env0:___grailClassDefault___:
-	#'___default_<Cls>__<f>__<p>___') ifNil: [expr])'' -- the class-side table
+	#'___default_<Cls>__<f>__<p>___' of: <the class>) ifNil: [expr])'' -- the class-side table
 	ClassDefAst filled while the class body ran, the inline expression the
 	fallback.  The keys are the text's (___classDefaultKeyFor___:className: for
 	the class form), so a class whose methods are split between the two paths
@@ -3585,11 +3585,12 @@ FunctionDefAst >> ___irDefTimeDefault___: pname node: aDefaultNode on: aBuilder 
 		privateName := self ___privateClassBodyNameIn___: aDefaultNode owner: owner.
 		aBuilder atNode: self.
 		probe := privateName isNil
-			ifTrue: [aBuilder send: #'___grailClassDefault___:' to: aBuilder selfNode
-				with: { aBuilder obj: key } env: 0]
-			ifFalse: [aBuilder send: #'___grailClassDefault___:orClassBodyName:'
+			ifTrue: [aBuilder send: #'___grailClassDefault___:of:' to: aBuilder selfNode
+				with: { aBuilder obj: key. aBuilder definingClassNode } env: 0]
+			ifFalse: [aBuilder send: #'___grailClassDefault___:orClassBodyName:of:'
 				to: aBuilder selfNode
-				with: { aBuilder obj: key. aBuilder obj: privateName asSymbol } env: 0].
+				with: { aBuilder obj: key. aBuilder obj: privateName asSymbol.
+					aBuilder definingClassNode } env: 0].
 		^ aBuilder ifNilValue: probe
 			then: [aBuilder add: (aBuilder withoutLocalsDo: [
 				aDefaultNode ___emitIRValueOn___: aBuilder])]].
@@ -4185,7 +4186,7 @@ FunctionDefAst >> ___irMethodLocalClassMethodReason___ [
 	method bodies are the SAME shape as a module-level class's: read off the text
 	path, the only differences are the qualname prefix in the argument-error
 	literals (``f.<locals>.C.get'' for ``C.get''), a captured enclosing local read
-	as ``self ___classCell___: #'___cell_x___''' (still refused, as
+	through the class's cell (___classCell___:of:; still refused, as
 	NameAst:classCell), and super / __class__ (refused already as
 	CallAst:super-methodLocalClass / NameAst:__class__-methodLocalClass).  So the
 	body needs no new emit; what differs is the LIFETIME, and importlib's shared
@@ -5740,7 +5741,7 @@ FunctionDefAst >> ___printClassCellBoundDefOn___: aStream [
 	method-local class (___bindsThroughClassCell___):
 
 	    [| f | f := <the function>.  <its decorators, rebinding f>.
-	        ((self @env1:___classCellSetter___: #'___cellSetter_f___') value: (f)).
+	        (<CallAst class >> ___classCellSetterOf___: f> value: (f)).
 	    ] @env0:value.
 
 	The method is compiled apart from that function, so ``f'' is no temp of
@@ -5803,9 +5804,7 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 	(CallAst classBeingCompiled notNil
 		and: [self ___headerLocalBeyondClass___: aSymbol]) ifTrue: [
 			CallAst addCapturedClassName: aSymbol.
-			^ e paren: [
-				e send: #'___classCell___:' env: 1 to: [e var: 'self']
-					with: {[e symbol: '___cell_' , aSymbol asString , '___']}]].
+			^ e paren: [e classCell: aSymbol]].
 	(self ___decoratorNameNeedsRuntimeLookup___: aSymbol) ifTrue: [
 		^ e paren: [
 			e send: #'___resolveBuiltinOrSignal___:' env: 0 to: [e var: 'NameError']
@@ -7205,6 +7204,8 @@ FunctionDefAst >> emitDefTimeDefaultFor: aParamName node: aDefaultNode on: aStre
 	privateName notNil ifTrue: [
 		aStream nextPutAll: ' orClassBodyName: #'''; nextPutAll: privateName; nextPut: $'].
 	aStream
+		nextPutAll: ' of: ';
+		nextPutAll: PyMethodIRBuilder definingClassName;
 		nextPutAll: ') ifNil: ['.
 	aDefaultNode printSmalltalkOn: aStream.
 	aStream nextPutAll: '])'

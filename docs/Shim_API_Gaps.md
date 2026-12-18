@@ -55,6 +55,20 @@ fails with a GemStone doesNotUnderstand surfaced through `GciPerform`
       string), `s#`, `y`/`y#` (bytes), `d`/`f` (float), `l`, `k`, `I`, `p`
       (bool), `c`, `O!` (typed object), `O&` (converter), `:`/`;` names in
       error messages, and `$` (keyword-only marker, treated as `|`).
+- [x] `PyArg_ParseTupleAndKeywords` accepted whatever it was given (2026-12-17).
+      An unknown keyword, an argument given both by position and by name, and
+      positional arguments past the last were all ignored:
+      `np.frombuffer(b'abcd', dtype='u1', nope=1)` answered an array. It now
+      makes CPython's checks, with CPython's messages, including the "Did you
+      mean" suggestion (`vparse_kw` in `cpython.cc`, ported from 3.14's
+      `vgetargskeywords`). Leading `""` names in kwlist are positional-only and
+      `$` starts the keyword-only arguments, as in CPython. The wheels that call
+      it include numpy, cffi, scipy, PIL, protobuf, regex, wrapt, multidict,
+      greenlet and pandas.
+      Still open: a conversion error lacks CPython's `()` after the function's
+      name (`kw_conv argument 2 must be str, not int`), in this parser and in
+      `PyArg_ParseTuple`, and a `;` custom message is used as a function name
+      where CPython makes it the whole message.
 - [x] `Py_BuildValue` supports only `""` and `"Nn"`. Added: `i`, `l`, `n`,
       `d`, `f`, `s`, `s#`, `y`, `y#`, `O`, `N`, `S`, `(...)` tuples and
       `[...]` lists.

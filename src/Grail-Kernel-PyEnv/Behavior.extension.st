@@ -1117,7 +1117,14 @@ Behavior >> ___grailRememberCompileScope___: aScope [
 Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 	"The symbol list a method compiled at RUNTIME -- a class-body def, a
 	session method, a re-bound UnboundMethod -- resolves names against: a copy
-	of the user profile's, with aScopeOrNil (a doit's names) first.
+	of the user profile's, with aScopeOrNil (a doit's names, or a SymbolList
+	of several scopes) first.
+
+	The receiver is one of the names: ``___grailDefiningClass___'' is the class
+	a method is written in, whose closure cells and defaults it reads
+	(PyMethodIRBuilder class >> definingClassName).  A copy compiled for
+	another class brings the original's in its scope, ahead of this one
+	(importlib ___copyScopeFor___:in:).
 
 	Plus the SESSION-LOCAL module classes (``__main__'', issue #851), ahead
 	of the profile's entries.  importlib files a script's backing class there
@@ -1128,7 +1135,7 @@ Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 	not through importlib: Class.gs files in before importlib exists.  Only when
 	present -- composing a list must not create it."
 
-	| dicts temps ns stack |
+	| dicts temps ns stack own |
 	dicts := System @env0:myUserProfile @env0:symbolList @env0:copy.
 	"An app's module classes (docs/App_Namespaces_Design.md §3.3), for the
 	same reason: the profile list holds PythonModules, not an app's
@@ -1145,7 +1152,15 @@ Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 				@env0:ifNotNil: [:d | dicts @env0:insertObject: d at: 1]]].
 	(temps @env0:at: #'GrailSessionModuleClasses' otherwise: nil)
 		@env0:ifNotNil: [:d | dicts @env0:insertObject: d at: 1].
-	aScopeOrNil @env0:ifNotNil: [:sc | dicts @env0:insertObject: sc at: 1].
+	own := SymbolDictionary @env0:new.
+	own @env0:at: #'___grailDefiningClass___'
+		put: (self @env0:isMeta ifTrue: [self @env0:thisClass] ifFalse: [self]).
+	dicts @env0:insertObject: own at: 1.
+	aScopeOrNil == nil ifTrue: [^ dicts].
+	(aScopeOrNil @env0:isKindOf: SymbolList) ifFalse: [
+		dicts @env0:insertObject: aScopeOrNil at: 1.
+		^ dicts].
+	aScopeOrNil @env0:reverseDo: [:scope | dicts @env0:insertObject: scope at: 1].
 	^ dicts
 
 ]

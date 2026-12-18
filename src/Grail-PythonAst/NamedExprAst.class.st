@@ -151,9 +151,7 @@ NamedExprAst >> ___emitIRValueOn___: aBuilder [
 		CallAst addCapturedWriteName: nm.
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
-		setter := aBuilder
-			send: #'___classCellSetter___:' to: aBuilder selfNode
-			with: { aBuilder obj: ('___cellSetter_' , nm asString , '___') asSymbol } env: 1.
+		setter := aBuilder classCellSetter: nm.
 		^ aBuilder send: #value: to: setter with: { v } env: 0].
 	v := value ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
@@ -209,9 +207,8 @@ NamedExprAst >> ___emitSmalltalkOn___: aStream [
 	self ___irClassCellTargetName___ ifNotNil: [:nm |
 		CallAst addCapturedWriteName: nm.
 		aStream
-			nextPutAll: '(self @env1:___classCellSetter___: #''___cellSetter_';
-			nextPutAll: nm;
-			nextPutAll: '___'') value: (';
+			nextPutAll: (CallAst ___classCellSetterOf___: nm);
+			nextPutAll: ' value: (';
 			nextPutAll: rhs contents;
 			nextPutAll: '))'.
 		^ self].

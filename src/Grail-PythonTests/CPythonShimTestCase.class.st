@@ -199,6 +199,52 @@ repr([row(c) for c in (A, B, C, D)])') equals: '[([''A'', ''Dual'', ''Marker'', 
 
 ]
 
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testAClassOnACTypeRunsTheTypesInit [
+	"A Python class on a C type runs the type's __init__, its tp_init, as a
+	CPython subtype inherits it: when called, through ``super().__init__()''
+	and ``self.__init__()'', and as ``Sub.__init__'', which is the type's slot
+	wrapper.  object's ran instead, a no-op, so a subclass of
+	numpy.random.PCG64 was left unseeded.  A C type with an __init__ of its own
+	on another (InitChild on Init, PCG64 on BitGenerator) runs its own, even
+	after the base's has been read.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class A(d.KwInit): pass
+class B(d.KwInit):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+class C(A): pass
+class Mix:
+    def __init__(self, *a, **k):
+        self.mixed = True
+        super().__init__(*a, **k)
+class D(Mix, d.KwInit): pass
+class E(d.KwInit, Mix): pass
+d.Init.__init__
+class G(d.InitChild): pass
+class H(d.InitChild):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.h = 1
+def again():
+    o = A(1)
+    o.__init__(9, z=2)
+    r = [o.seen[0]]
+    o.__init__()
+    r.append(o.seen[0])
+    A.__init__(o, 4)
+    return r + [o.seen[0]]
+def fails(f):
+    try: f()
+    except ValueError as e: return str(e)
+repr([A(1, b=2).seen, A().seen, B(1, b=2).seen, B().seen, C(3).seen, again(), A.__init__ is d.KwInit.__init__, ''__init__'' in A.__dict__, D(5).seen, D(5).mixed, E(5).seen, hasattr(E(5), ''mixed''), (G(1, k=2).args, G(1, k=2).kw, G(1).mark), (H(2).mark, H(2).h), fails(lambda: G(fail=1))])') equals: '[((1,), [''b''], [2], [-1]), ((), [], [], []), ((1,), [''b''], [2], [-1]), ((), [], [], []), ((3,), [], [], []), [(9,), (), (4,)], True, False, ((5,), [], [], []), True, ((5,), [], [], []), False, ((1,), {''k'': 2}, ''child''), (''child'', 1), ''InitChild refuses fail'']'
+
+]
+
 { #category : 'Grail-Tests - NumPy Stage 3' }
 CPythonShimTestCase >> testAClassStatementMaySubclassAWheelType [
 	"Step 1 of docs/Shim_Foreign_Subclassing.md (option C): ``class Sub(Box)'' succeeds,
@@ -404,6 +450,30 @@ CPythonShimTestCase >> testACTypesStrThatHasItsOwnUpperKeepsIt [
 x = d.LoudStr(''ab'')
 y = d.GenericStr(''a<b'')
 repr((x.upper(), x.lower(), len(x), x + ''c'', x == ''ab'', isinstance(x, str), type(x).__name__, html.escape(y), y, y.replace(''<'', ''x''), y, str(y)))') equals: '("LoudStr''s upper of ab", ''ab'', 2, ''abc'', True, True, ''LoudStr'', ''a&lt;b'', ''a<b'', ''axb'', ''a<b'', ''a<b'')'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testACTypeWithNoInitRunsItsBases [
+	"A C type with no tp_init of its own, on one that has one, runs its base's
+	when called, as CPython's type_ready copies tp_init down: InitPlain (static)
+	and InitHeap (from a spec) on Init.  The shim's PyType_Ready and
+	type_from_spec left it NULL, so ``InitPlain(1).args'' was None, and
+	``InitPlain.__init__'' answered object's.  inherits_init(T) reads the slot
+	off the struct, as a wheel's C does.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+class Q(d.InitPlain): pass
+class R(d.InitHeap):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.r = 1
+o = d.InitPlain.__new__(d.InitPlain)
+d.InitPlain.__init__(o, 9)
+repr([(d.InitPlain(1, k=2).args, d.InitPlain(1, k=2).kw), (d.InitPlain().args, d.InitPlain().kw), (d.InitHeap(3).args, d.InitHeap(3, z=1).kw), (d.InitChild(6).args, d.InitChild(6).mark), Q(7).args, (R(8).args, R(8).r), o.args, [d.inherits_init(T) for T in (d.InitPlain, d.InitHeap, d.InitChild)], d.InitPlain.__init__ is d.Init.__init__, d.InitHeap.__init__ is d.Init.__init__, ''__init__'' in d.InitPlain.__dict__])') equals: '[((1,), {''k'': 2}), ((), None), ((3,), {''z'': 1}), ((6,), ''child''), (7,), ((8,), 1), (9,), [True, True, False], True, True, False]'
 
 ]
 
@@ -3127,7 +3197,8 @@ CPythonShimTestCase >> testDynLoadGrailDemo [
 	self assert: methodNames asSortedCollection asArray
 		equals: #('add' 'append_to' 'append_to_kept' 'as_long_overflow' 'capi' 'cython' 'descr_def_name'
 			'dict_values_inline' 'dot_product' 'float_inline' 'function_name' 'getattr_in_c' 'give_singletons'
-			'interp_matches' 'is_cell' 'keep' 'kept' 'make_box' 'make_nohash' 'make_plain' 'match_kw'
+			'inherits_init' 'interp_matches' 'is_cell' 'keep' 'kept' 'kw_conv' 'kw_mixed' 'kw_plain' 'make_box' 'make_nohash'
+			'make_plain' 'match_kw'
 			'optional_attr' 'same_object' 'scale' 'seq_fast_len' 'setattr_in_c' 'sig_demo' 'singletons'
 			'sum_inline' 'unicode_compare').
 
@@ -4836,6 +4907,30 @@ boom') with: 1]
     return (first, list(seen))
 f()'.
 	self assert: (gen @env1:__repr__) equals: '(0, [0])'
+
+]
+
+{ #category : 'Grail-Tests - C API' }
+CPythonShimTestCase >> testParseTupleAndKeywordsRefusesWhatCPythonRefuses [
+	"PyArg_ParseTupleAndKeywords accepted whatever it was given: an unknown
+	keyword, an argument given by position and by name, and positional arguments
+	past the last were ignored, so np.frombuffer(b'abcd', dtype='u1', nope=1)
+	answered an array.  It now refuses them in CPython's words.  kw_mixed is
+	(a, /, b, c=None, *, d=None), kw_plain (x=None) with no name in its format,
+	and kw_conv (n, s='-', f=0.0) converts to C values.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def t(func, *a, **k):
+    try: return func(*a, **k)
+    except TypeError as e: return str(e)
+M, P, C = d.kw_mixed, d.kw_plain, d.kw_conv
+repr([t(M, 1, 2, 3, d=4), t(M, 1, b=2, c=3, d=4), t(M, 1, 2), t(M, 1, 2, e=5), t(M, 1, 2, dd=5), t(M, 1, 2, B=5), t(M, 1, 2, b=3), t(M, b=2, a=1), t(M, 1), t(M, 1, c=3), t(M, 1, 2, 3, 4), t(M, 1, 2, 3, d=4, e=5),
+    t(P), t(P, x=2), t(P, 1, 2), t(P, y=1), t(P, x=1, y=2), t(P, xx=1),
+    t(C, f=1.5, n=7), t(C, 5, s=''a''), t(C, 1, ff=2.0), t(C, 1, abcdefghijklmnopqrstuvwxyz=1),
+    t(d.Cell, valu=1), t(d.Cell, 1, value=2)])') equals: '[(1, 2, 3, 4), (1, 2, 3, 4), (1, 2, None, None), "kw_mixed() got an unexpected keyword argument ''e''", "kw_mixed() got an unexpected keyword argument ''dd''. Did you mean ''d''?", "kw_mixed() got an unexpected keyword argument ''B''. Did you mean ''b''?", "argument for kw_mixed() given by name (''b'') and position (2)", ''kw_mixed() takes at least 1 positional argument (0 given)'', "kw_mixed() missing required argument ''b'' (pos 2)", "kw_mixed() missing required argument ''b'' (pos 2)", ''kw_mixed() takes at most 3 positional arguments (4 given)'', ''kw_mixed() takes at most 4 arguments (5 given)'', None, 2, ''function takes at most 1 argument (2 given)'', "this function got an unexpected keyword argument ''y''", ''function takes at most 1 keyword argument (2 given)'', "this function got an unexpected keyword argument ''xx''. Did you mean ''x''?", (7, ''-'', 1.5), (5, ''a'', 0.0), "kw_conv() got an unexpected keyword argument ''ff''. Did you mean ''f''?", "kw_conv() got an unexpected keyword argument ''abcdefghijklmnopqrstuvwxyz''", "Cell() got an unexpected keyword argument ''valu''. Did you mean ''value''?", ''Cell() takes at most 1 argument (2 given)'']'
 
 ]
 
