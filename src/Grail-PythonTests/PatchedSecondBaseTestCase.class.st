@@ -7,61 +7,38 @@ instance: object class >> ___grailInstallSelfSendDispatchers___: did not count
 it as a def, and the attribute reads took it for the class's own.  With one base,
 an instance's override made other instances pass over a nearer class's def.
 
-The tests load tests/python/patched_second_base.py and compare every check with
-CPython's answer, on the IR arm and on the text arm."
+The test loads tests/python/patched_second_base.py and compares every check with
+CPython's answer."
 Class {
 	#name : 'PatchedSecondBaseTestCase',
-	#superclass : 'PythonTestCase',
+	#superclass : 'CPythonFixtureTestCase',
 	#category : 'Grail-SUnit'
 }
 
-{ #category : 'Grail-Helpers' }
-PatchedSecondBaseTestCase >> ___checkFixtureUnderIR___: irCodegen [
-	"Compile the fixture on the IR arm (irCodegen true) or the text arm, and
-	assert that every check agrees with CPython."
+{ #category : 'Grail-Fixture' }
+PatchedSecondBaseTestCase >> fixtureCheckCount [
 
-	| mod bad |
-	self ___forget___.
-	importlib ___irCodegenForce___: irCodegen.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/tests/python/patched_second_base.py'
-		name: 'patchedsecond'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'r') @env1:__len__) equals: 47.
-	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: bad size = 0
-		description: ((1 to: bad size) collect: [:i | (bad at: i) asString]) printString
+	^ 47
 
 ]
 
-{ #category : 'Grail-Helpers' }
-PatchedSecondBaseTestCase >> ___forget___ [
+{ #category : 'Grail-Fixture' }
+PatchedSecondBaseTestCase >> fixtureModuleName [
 
-	(importlib @env1:modules) removeKey: #'patchedsecond' ifAbsent: [].
-	self ___forgetCanonicalModule___: 'patchedsecond'
-
-]
-
-{ #category : 'Grail-Setup' }
-PatchedSecondBaseTestCase >> tearDown [
-
-	importlib ___irCodegenEnabledInvalidate___.
-	self ___forget___.
-	super tearDown
+	^ 'patchedsecond'
 
 ]
 
-{ #category : 'Grail-Tests' }
-PatchedSecondBaseTestCase >> testTheFixtureAgreesWithCPython [
+{ #category : 'Grail-Fixture' }
+PatchedSecondBaseTestCase >> fixturePath [
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___checkFixtureUnderIR___: true
+	^ 'tests/python/patched_second_base.py'
 
 ]
 
-{ #category : 'Grail-Tests' }
-PatchedSecondBaseTestCase >> testTheFixtureAgreesWithCPythonOnTheTextArm [
+{ #category : 'Grail-Fixture' }
+PatchedSecondBaseTestCase >> fixtureResultsName [
 
-	self ___checkFixtureUnderIR___: false
+	^ #'r'
 
 ]

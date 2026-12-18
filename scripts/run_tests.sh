@@ -248,6 +248,43 @@ WORKERS="${GRAIL_TEST_WORKERS:-8}"
 SHARDS="${GRAIL_TEST_SHARDS:-$(seq 0 $((WORKERS-1)))}"
 N_SHARDS=$(set -- $SHARDS; echo "$#")
 
+# CLASSES THAT RUN IN A SESSION OF THEIR OWN, beside the shards rather than in
+# them (PythonTestCase class >> runsInAFreshSession).  The CPython-fixture
+# classes build classes by the thousand, and the VM does not reclaim those, so
+# in a shard each one was slowed by everything before it and slowed everything
+# after: ValueOrDefByMroTestCase took 714s in a CI shard and 20s in a session of
+# its own (CPythonFixtureTestCase says more).  GrailShardPlan still places each
+# on one shard -- that is how this run knows which are its own -- but the shard
+# does not run it: tests/scripts/listFreshClasses.gs names them, and
+# scripts/run_isolated_classes.sh runs each in a new session WHILE the shards
+# run.  A CI runner has spare cores for them: four, against two shards.
+# Their results join the shards' below: the suite line, the coverage check,
+# the IR fallback count.  GRAIL_FRESH_JOBS caps how many run at once (default
+# the CPUs the shards leave, at least 1 and at most 4).
+FRESH_PLAN="$PROJECT_ROOT/out/fresh_classes.out"
+FRESH_OUT="$PROJECT_ROOT/out/fresh_classes"
+mkdir -p "$PROJECT_ROOT/out"
+rm -rf "$FRESH_PLAN" "$FRESH_OUT" "$PROJECT_ROOT/out/fresh_classes_run.out"
+GRAIL_DIR="$PROJECT_ROOT" GRAIL_TEST_WORKERS="$WORKERS" LC_ALL=C \
+  topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/listFreshClasses.gs < /dev/null 2>&1 \
+  | grep '^GRAIL_FRESH_' > "$FRESH_PLAN"
+FRESH_CLASSES=""
+if grep -q '^GRAIL_FRESH_PLAN|' "$FRESH_PLAN"; then
+  # This run's own, longest first (the listing's order).
+  FRESH_CLASSES=$(awk -F'|' -v shards=" $(echo $SHARDS) " \
+    '$1 == "GRAIL_FRESH_CLASS" && index(shards, " " $2 " ") { print $3 }' "$FRESH_PLAN")
+else
+  # Not a pass: the shards leave these classes out whatever happens here.
+  echo "ERROR: could not list the fresh-session classes (tests/scripts/listFreshClasses.gs); they will not run" >&2
+  EXIT=1
+fi
+FRESH_N=$(printf '%s\n' $FRESH_CLASSES | grep -c . || true)
+CPUS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 2)
+FRESH_JOBS="${GRAIL_FRESH_JOBS:-$(( CPUS - N_SHARDS ))}"
+[ "$FRESH_JOBS" -ge 1 ] 2>/dev/null || FRESH_JOBS=1
+[ "$FRESH_JOBS" -gt 4 ] && FRESH_JOBS=4
+[ "$FRESH_JOBS" -gt "$FRESH_N" ] && FRESH_JOBS=$FRESH_N
+
 # PREFLIGHT: refuse a run the stone has no room to finish.
 #
 # The stone's concurrent-session limit counts its OWN permanent gems.  Measured
@@ -272,14 +309,19 @@ if [ -z "${GRAIL_ALLOW_TIGHT_SESSIONS:-}" ]; then
   if [ -n "$BUDGET" ]; then
     # shellcheck disable=SC2086
     set -- $BUDGET
-    echo "stone sessions: max=$1 in-use=$2 free-for-shards=$3 (need $N_SHARDS)"
-    if [ "$3" -lt "$N_SHARDS" ]; then
-      echo "ERROR: only $3 session(s) free but $N_SHARDS shards are about to launch." >&2
+    echo "stone sessions: max=$1 in-use=$2 free-for-shards=$3 (need $N_SHARDS, and $FRESH_JOBS for fresh-session classes)"
+    # The fresh-session classes need one session at least; with fewer free
+    # than they asked for, they run fewer at a time.
+    if [ "$3" -lt $(( N_SHARDS + (FRESH_JOBS > 0 ? 1 : 0) )) ]; then
+      echo "ERROR: only $3 session(s) free but $N_SHARDS shards and $FRESH_JOBS fresh-session class(es) are about to launch." >&2
       echo "       $((N_SHARDS - $3)) shard(s) would fail to log in, contribute nothing," >&2
       echo "       and leave a GREEN total that is not a gate result." >&2
       echo "       Close other stone sessions (editor/MCP sessions, other worktrees)," >&2
       echo "       or set GRAIL_ALLOW_TIGHT_SESSIONS=1 to run anyway." >&2
       exit 1
+    elif [ "$3" -lt $(( N_SHARDS + FRESH_JOBS )) ]; then
+      FRESH_JOBS=$(( $3 - N_SHARDS ))
+      echo "running $FRESH_JOBS fresh-session class(es) at a time, for the sessions free"
     fi
   else
     echo "warning: could not read the stone session budget; shard logins are unverified" >&2
@@ -311,9 +353,25 @@ for i in $SHARDS; do
   ) > "$PROJECT_ROOT/out/shard_$i.out" 2>&1 &
   SHARD_PIDS+=("$!")
 done
+# Beside the shards, not after them.  GRAIL_TEST_COLD=1 only skips the runner's
+# own framework deploy: this run has already deployed (or deliberately not),
+# and that committed state is what every session binds, these included.
+FRESH_PID=""
+if [ "$FRESH_N" -gt 0 ]; then
+  ( export GRAIL_ISOLATED_OUT="$FRESH_OUT" GRAIL_ISOLATED_JOBS="$FRESH_JOBS" GRAIL_TEST_COLD=1
+    # shellcheck disable=SC2086
+    exec "$PROJECT_ROOT/scripts/run_isolated_classes.sh" $FRESH_CLASSES
+  ) > "$PROJECT_ROOT/out/fresh_classes_run.out" 2>&1 &
+  FRESH_PID=$!
+fi
 for pid in "${SHARD_PIDS[@]}"; do
   wait "$pid" || EXIT=$?
 done
+SHARDS_DONE=$SECONDS
+FRESH_RC=0
+if [ -n "$FRESH_PID" ]; then
+  wait "$FRESH_PID" || FRESH_RC=$?
+fi
 launch_gate_summary
 # Aggregate shard results into one summary line (portable: no gawk-isms) and
 # surface any per-shard failures/errors.
@@ -400,6 +458,50 @@ for i in $SHARDS; do
   SKIPS="$SKIPS$(grep -E "^GRAIL_SKIP\|" "$f" | sed 's/^GRAIL_SKIP|/  skipped: /; s/|/ -- /')
 "
 done
+# The fresh-session classes' results join the shards'.  Each class's time goes
+# to out/fresh_classes.out as GRAIL_FRESH_CLASS_TIME|<owning shard>|<class>|
+# <ms>|<tests>, for scripts/refresh_shard_timings.py.  A class that never
+# reported (crash, refused login, timeout) is NO RESULT, as a shard would be.
+F_SEEN=0; F_RUN=0; F_PASS=0; F_FAIL=0; F_ERR=0
+if [ "$FRESH_N" -gt 0 ]; then
+  echo "fresh-session classes ($FRESH_N, $FRESH_JOBS at a time, beside the shards; out/fresh_classes_run.out):"
+  grep -E '^(ok|FAILED) ' "$PROJECT_ROOT/out/fresh_classes_run.out" 2>/dev/null | sed 's/^/  /'
+fi
+for cls in $FRESH_CLASSES; do
+  f="$FRESH_OUT/$cls.out"
+  line=$(grep '^GRAIL_CLASS_RESULT|' "$f" 2>/dev/null | head -1)
+  if [ -z "$line" ]; then
+    echo "  fresh-session class $cls: NO RESULT -- see out/fresh_classes/$cls.out"; EXIT=1; continue
+  fi
+  F_SEEN=$((F_SEEN+1))
+  nums=$(echo "$line" | sed -E 's/.*\|([0-9]+) run, ([0-9]+) passed, ([0-9]+) failed, ([0-9]+) errors?.*/\1 \2 \3 \4/')
+  # shellcheck disable=SC2086
+  set -- $nums
+  F_RUN=$((F_RUN+$1)); F_PASS=$((F_PASS+$2)); F_FAIL=$((F_FAIL+$3)); F_ERR=$((F_ERR+$4))
+  owner=$(awk -F'|' -v c="$cls" '$1 == "GRAIL_FRESH_CLASS" && $3 == c { print $2; exit }' "$FRESH_PLAN")
+  ms=$(echo "$line" | sed -n -E 's/.*\|ms=([0-9]+)\|.*/\1/p')
+  tests=$(echo "$line" | sed -n -E 's/.*\|tests=([0-9]+)\|.*/\1/p')
+  echo "GRAIL_FRESH_CLASS_TIME|$owner|$cls|${ms:-0}|${tests:-0}" >> "$FRESH_PLAN"
+  grep -E "^GRAIL_DEFECT\|" "$f" | sed 's/^GRAIL_DEFECT|/  /'
+  irl=$(grep '^GRAIL_CLASS_IR|' "$f" 2>/dev/null | head -1)
+  irf=$(echo "$irl" | sed -n -E 's/.*\|fallbacks=([0-9]+)\|.*/\1/p')
+  iri=$(echo "$irl" | sed -n -E 's/.*\|invariants=([0-9]+).*/\1/p')
+  IR_FALLBACKS=$((IR_FALLBACKS + ${irf:-0})); IR_INVARIANTS=$((IR_INVARIANTS + ${iri:-0}))
+  if [ "${irf:-0}" -gt 0 ] || [ "${iri:-0}" -gt 0 ]; then
+    echo "  fresh-session class $cls: IR fell back ${irf:-0} time(s), ${iri:-0} invariant refusal(s)"
+  fi
+done
+if [ "$FRESH_N" -gt 0 ]; then
+  echo "fresh-session classes: $F_SEEN of $FRESH_N reported: $F_RUN run, $F_PASS passed, $F_FAIL failed, $F_ERR errors"
+  # The runner fails a run it judged incomplete or red on grounds the counts
+  # above do not show -- sessions that did not all start equally empty.
+  [ "$FRESH_RC" -ne 0 ] && { echo "  the fresh-session runner failed (exit $FRESH_RC): see out/fresh_classes_run.out"; EXIT=1; }
+fi
+S_RUN=$((S_RUN+F_RUN)); S_PASS=$((S_PASS+F_PASS)); S_FAIL=$((S_FAIL+F_FAIL)); S_ERR=$((S_ERR+F_ERR))
+# The listing planned what the shards planned, or a class could run twice or
+# not at all: its digest joins theirs in the check below.
+fd=$(sed -n -E 's/^GRAIL_FRESH_PLAN\|digest=([0-9]+)\|.*/\1/p' "$FRESH_PLAN" | head -1)
+[ -n "$fd" ] && DIGESTS="$DIGESTS $fd"
 # REPORT THE SHARDS THAT ANSWERED, NOT THE ONES WE ASKED FOR.  This line used
 # to print $N_SHARDS -- the count REQUESTED -- so a run in which half the shards
 # never logged in still announced "sharded: 8 of x8" above a green total.  That
@@ -409,16 +511,21 @@ done
 # the truth and only ever reached the exit code, which a scrollback does not
 # show.  An incomplete run now says so in the same breath as its total, so the
 # number can never be quoted as a gate result on its own.
-if [ "$S_SEEN" -ne "$N_SHARDS" ]; then
-  echo "main suite INCOMPLETE (only $S_SEEN of $N_SHARDS shards reported; x$WORKERS partitions): $S_RUN run, $S_PASS passed, $S_FAIL failed, $S_ERR errors"
-  echo "  NOT A GATE RESULT -- $((N_SHARDS - S_SEEN)) shard(s) contributed nothing. Check out/shard_*.out for 'Login failed' (stone session limit)."
+if [ "$S_SEEN" -ne "$N_SHARDS" ] || [ "$F_SEEN" -ne "$FRESH_N" ]; then
+  echo "main suite INCOMPLETE (only $S_SEEN of $N_SHARDS shards and $F_SEEN of $FRESH_N fresh-session classes reported; x$WORKERS partitions): $S_RUN run, $S_PASS passed, $S_FAIL failed, $S_ERR errors"
+  echo "  NOT A GATE RESULT -- $((N_SHARDS - S_SEEN)) shard(s) and $((FRESH_N - F_SEEN)) fresh-session class(es) contributed nothing. Check out/shard_*.out and out/fresh_classes/ for 'Login failed' (stone session limit)."
 else
   echo "main suite (sharded: $S_SEEN of x$WORKERS): $S_RUN run, $S_PASS passed, $S_FAIL failed, $S_ERR errors"
 fi
 # The summary line above is left exactly as it was (other tooling reads it);
 # skips get lines of their own beneath it.
 printf '%s' "$SKIPS" | grep -v '^$' || true
-printf 'TIMING | %-26s | %4ds\n' "sunit shards [$SHARDS]" "$((SECONDS - SHARD_T0))"
+printf 'TIMING | %-26s | %4ds\n' "sunit shards [$SHARDS]" "$((SHARDS_DONE - SHARD_T0))"
+if [ "$FRESH_N" -gt 0 ]; then
+  fresh_s=$(sed -n -E 's/^TIMING \| isolated classes +\| *([0-9]+)s.*/\1/p' "$PROJECT_ROOT/out/fresh_classes_run.out" | head -1)
+  printf 'TIMING | %-26s | %4ds\n' "  fresh-session classes" "${fresh_s:-0}"
+fi
+printf 'TIMING | %-26s | %4ds\n' "  shards + fresh, wall" "$((SECONDS - SHARD_T0))"
 [ -n "$SHARD_MS" ] && printf 'TIMING | %-26s |%s\n' "  per shard (concurrent)" "$SHARD_MS"
 [ -n "$PLAN_MS" ] && printf 'TIMING | %-26s |%s\n' "  planned (shard_timings)" "$PLAN_MS"
 [ -n "$SHARD_TEMP" ] && printf 'MEMORY | %-26s |%s\n' "temp objects, by shard" "$SHARD_TEMP"
@@ -442,10 +549,10 @@ if [ "$N_SUITE" -gt 1 ]; then
 elif [ "$N_SUITE" -eq 1 ] && [ "$S_SEEN" -eq "$WORKERS" ]; then
   SUITE_N=$(printf '%s\n' $SUITE_TESTS | head -1)
   if [ "$S_RUN" -ne "$SUITE_N" ]; then
-    echo "ERROR: the $WORKERS shards ran $S_RUN tests but the suite holds $SUITE_N" >&2
+    echo "ERROR: the $WORKERS shards and $FRESH_N fresh-session classes ran $S_RUN tests but the suite holds $SUITE_N" >&2
     EXIT=1
   else
-    echo "coverage: the $WORKERS shards ran all $SUITE_N tests of the suite, each once (one partition, digest$(printf '%s\n' $DIGESTS | head -1 | sed 's/^/ /'))"
+    echo "coverage: the $WORKERS shards and $FRESH_N fresh-session classes ran all $SUITE_N tests of the suite, each once (one partition, digest$(printf '%s\n' $DIGESTS | head -1 | sed 's/^/ /'))"
   fi
 fi
 # ZERO IR FALLBACKS (P1.4).  Strict mode raises each one in its test; this is
@@ -463,7 +570,7 @@ if [ "$IR_STRICT_SHARDS" -gt 0 ] && [ $((IR_FALLBACKS + IR_INVARIANTS)) -gt 0 ];
   echo "ERROR: strict mode is on and the IR path fell back $IR_FALLBACKS time(s) and refused $IR_INVARIANTS def(s) for a broken invariant" >&2
   EXIT=1
 fi
-if [ "$S_SEEN" -ne "$N_SHARDS" ] || [ "$S_FAIL" -ne 0 ] || [ "$S_ERR" -ne 0 ]; then EXIT=1; fi
+if [ "$S_SEEN" -ne "$N_SHARDS" ] || [ "$F_SEEN" -ne "$FRESH_N" ] || [ "$S_FAIL" -ne 0 ] || [ "$S_ERR" -ne 0 ]; then EXIT=1; fi
 
 # Run embedded CPython tests in a separate session (can't coexist with shim)
 timed "cpython-embedded" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCPythonTests.gs < /dev/null || EXIT=$?
