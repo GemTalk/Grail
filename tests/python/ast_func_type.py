@@ -14,11 +14,10 @@ Each source check is the tree ``ast.parse`` answers (``ast.dump`` with its
 positions), or the error it raises with its location (lineno, offset,
 end_lineno, end_offset).
 
-Two kinds of error are left out because Grail places them differently in
-every mode: one at the end of the input when nothing follows it (``()``,
-``() ->``), which CPython reports at offset 0 in eval and single mode too,
-and an unclosed bracket, which Grail's tokenizer reports before the parse
-begins.
+An error at the end of the input when nothing follows it (``()``,
+``() ->``) is located at offset 0, as CPython locates one in eval and single
+mode too.  An unclosed bracket is left out: Grail's tokenizer reports it
+before the parse begins, in every mode.
 
 Every EXPECTED value was produced by running this file under CPython 3.14.10
 (``--emit``), not written by hand.
@@ -64,6 +63,9 @@ SOURCES = [
     "() -> **x",
     "() -> yield",
     "() ->\n",
+    "()",
+    "() ->",
+    "(int, str)",
     "(int)\n-> str",
     "() -> int\n() -> int",
     "  () -> int",
@@ -178,9 +180,12 @@ EXPECTED = {
     "31 '() -> **x'": 'SyntaxError: invalid syntax (1, 7, 1, 9)',
     "32 '() -> yield'": 'SyntaxError: invalid syntax (1, 7, 1, 12)',
     "33 '() ->\\n'": 'SyntaxError: invalid syntax (1, 6, 1, 7)',
-    "34 '(int)\\n-> str'": 'SyntaxError: invalid syntax (1, 6, 1, 7)',
-    "35 '() -> int\\n() -> int'": 'SyntaxError: invalid syntax (2, 1, 2, 2)',
-    "36 '  () -> int'": 'IndentationError: unexpected indent (1, 2, 1, -1)',
+    "34 '()'": 'SyntaxError: invalid syntax (1, 0, 1, 0)',
+    "35 '() ->'": 'SyntaxError: invalid syntax (1, 0, 1, 0)',
+    "36 '(int, str)'": 'SyntaxError: invalid syntax (1, 0, 1, 0)',
+    "37 '(int)\\n-> str'": 'SyntaxError: invalid syntax (1, 6, 1, 7)',
+    "38 '() -> int\\n() -> int'": 'SyntaxError: invalid syntax (2, 1, 2, 2)',
+    "39 '  () -> int'": 'IndentationError: unexpected indent (1, 2, 1, -1)',
     'compile: the tree': "FunctionType(argtypes=[Name(id='int', ctx=Load()), Name(id='str', ctx=Load())], returns=Name(id='bool', ctx=Load()))",
     'compile: no PyCF_ONLY_AST': "ValueError: compile() mode 'func_type' requires flag PyCF_ONLY_AST",
     'compile: a bad mode, PyCF_ONLY_AST': "ValueError: compile() mode must be 'exec', 'eval', 'single' or 'func_type'",
