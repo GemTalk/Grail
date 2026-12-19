@@ -28,6 +28,26 @@ partitions.  Classes that no longer exist simply drop out; new classes are absen
 until the next refresh, and GrailShardPlan costs them by test count meanwhile,
 so nothing is ever dropped from a run.
 
+Every sample is first divided by its RUNNER'S SPEED.  CI's runners differ:
+over the 16 jobs of two merge-queue runs (2026-12-18) one job ran at 0.58 of
+the typical time and another at 1.31, and every class a job ran carries it,
+so under the largest-figure rule a class's entry records the slowest runner
+it happened to land on.  Each job's speed is fitted from the classes it
+shares with other jobs (runner_speeds) and printed, which also names the
+slow runner of a slow run.  It can be fitted only across jobs that share
+classes, so runs of different partitions are what make it work.
+
+What the division has NOT shown is a clear gain in balance.  Scored on runs
+a file was not built from, with their runners divided out, the candidates
+moved the slowest shard by a few percent either way: built from two runs and
+scored on four later ones, dividing gave 1.057 of an even split, raw times
+1.064 and the file then committed 1.094; built from three of the later ones
+and scored on the first two, the order reversed (1.056, 1.041, 1.033).  A
+class's cost also moves by up to 30% with what ran before it in its shard,
+as much as the runners move it.  So the preview below -- nearly always an
+even split -- cannot show that a refresh beats the file it replaces, and one
+comparison cannot either.
+
 MEMORY is the file's optional third column.  Every shard also prints
 
     GRAIL_CLASS_MEM|<shard>|<class>|<KB>|<liveKB>
@@ -68,6 +88,7 @@ import argparse
 import glob
 import os
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -112,21 +133,32 @@ def download(run_id, dest):
     return d
 
 
-def collect(dirs):
-    """Per class: time, the largest over the given runs of its mean within a
-    run; memory, the mean over the runs that measured it of the same."""
-    best = {}
+def job_of(run_dir, path):
+    """The runner a shard log came from.  CI uploads each job's logs as an
+    artifact of its own (grail-ci-logs-<arm>-shards-<letter>), and a job's
+    shards share its runner, so the job is the first directory under the
+    run's; a log directly in the run's directory (a local run's out/) shares
+    one machine with every other one there."""
+    parts = os.path.relpath(path, run_dir).split(os.sep)
+    return (run_dir, parts[0] if len(parts) > 1 else "")
+
+
+def read_samples(dirs):
+    """Every timing sample, as (run, job, class, ms); and per class its test
+    count, the classes that ran in sessions of their own, the memory samples
+    by run, and the number of files read."""
+    samples = []
     tests = {}
     fresh = set()
-    mem_runs = defaultdict(list)
+    mem = []
     files = 0
-    for d in dirs:
-        samples = defaultdict(list)
+    for run, d in enumerate(dirs):
         mem_samples = defaultdict(list)
         paths = (glob.glob(os.path.join(d, "**", "shard_*.out"), recursive=True)
                  + glob.glob(os.path.join(d, "**", "fresh_classes.out"), recursive=True))
         for path in paths:
             files += 1
+            job = job_of(d, path)
             with open(path, errors="replace") as f:
                 for line in f:
                     m = FRESH_LINE.match(line)
@@ -134,18 +166,112 @@ def collect(dirs):
                         fresh.add(m.group(2))
                     m = m or LINE.match(line)
                     if m:
-                        samples[m.group(2)].append(int(m.group(3)))
+                        samples.append((run, job, m.group(2), int(m.group(3))))
                         tests[m.group(2)] = int(m.group(4))
                         continue
                     m = MEM_LINE.match(line)
                     if m:
                         mem_samples[m.group(2)].append(max(0, int(m.group(3))))
-        for name, v in samples.items():
-            best[name] = max(best.get(name, 0), round(sum(v) / len(v)))
+        mem.append(mem_samples)
+    return samples, tests, fresh, mem, files
+
+
+def runner_speeds(samples, rounds=200):
+    """How slow each job's runner was: job -> a multiplier on time, fitted
+    with every class's cost as  time = cost x speed.
+
+    One job's runner can be twice as fast as another's (measured: 0.58 to
+    1.31 over the 16 jobs of two merge-queue runs), and every class a job ran
+    carries it, so an unfitted figure says as much about the runner as about
+    the class.  A class sampled in several jobs ties their speeds together:
+    the two arms of one shard pair share their classes, and runs that
+    partitioned differently link the pairs.  Speed is only relative WITHIN a
+    group of jobs linked that way, so each group is fitted on its own and
+    scaled so that its median job has speed 1 -- the typical runner, which
+    one outlier does not move.  So a lone job (a local run) keeps its raw
+    times, and so, in effect, does a group of two (one run's arms of one
+    shard pair: a class's mean over the two is what it was unfitted).
+    Answers (speeds, groups)."""
+    by_class = defaultdict(list)
+    for _, job, name, ms in samples:
+        by_class[name].append((job, ms))
+    # group jobs that share a class (union-find)
+    parent = {}
+
+    def find(j):
+        parent.setdefault(j, j)
+        while parent[j] != j:
+            parent[j] = parent[parent[j]]
+            j = parent[j]
+        return j
+    for v in by_class.values():
+        for job, _ in v:
+            parent[find(job)] = find(v[0][0])
+    groups = defaultdict(list)
+    for j in list(parent):
+        groups[find(j)].append(j)
+
+    speed = {j: 1.0 for j in parent}
+    cost = {n: sum(ms for _, ms in v) / len(v) for n, v in by_class.items()}
+    for _ in range(rounds):
+        num = defaultdict(float)
+        den = defaultdict(float)
+        for n, v in by_class.items():
+            for job, ms in v:
+                num[job] += ms
+                den[job] += cost[n]
+        speed = {j: (num[j] / den[j] if den[j] > 0 and num[j] > 0 else 1.0) for j in speed}
+        for members in groups.values():
+            typical = statistics.median(speed[j] for j in members)
+            for j in members:
+                speed[j] /= typical
+        cost = {n: sum(ms / speed[job] for job, ms in v) / len(v) for n, v in by_class.items()}
+    return speed, list(groups.values())
+
+
+def combine(samples, speeds, across=max):
+    """Per class: within each run, the mean of its samples, each divided by
+    its runner's speed; across runs, `across` of those (the largest -- see
+    the module comment)."""
+    per_run = defaultdict(lambda: defaultdict(list))
+    for run, job, name, ms in samples:
+        per_run[name][run].append(ms / speeds[job])
+    return {name: round(across(sum(v) / len(v) for v in runs.values()))
+            for name, runs in per_run.items()}
+
+
+def report_speeds(speeds, groups):
+    """Print each job's fitted speed, by group, so a slow runner is visible."""
+    if len(speeds) < 2:
+        return
+    print("runner speed by job (a multiplier on time; 1.00 = the median job of its group):",
+          file=sys.stderr)
+    for members in sorted(groups, key=sorted):
+        by_run = defaultdict(list)
+        for run, art in sorted(members):
+            by_run[run].append(f"{art.replace('grail-ci-logs-', '') or '(local)'}={speeds[(run, art)]:.2f}")
+        for run, jobs in by_run.items():
+            print(f"    {os.path.basename(run.rstrip(os.sep))}: {'  '.join(jobs)}", file=sys.stderr)
+    if len(groups) > 1:
+        print(f"    {len(groups)} groups share no class, so a speed compares only within its group "
+              "and the groups keep their raw times; runs that partitioned differently join them",
+              file=sys.stderr)
+
+
+def collect(dirs):
+    """Per class: time, the largest over the given runs of its runner-speed-
+    divided mean within a run; memory, the mean over the runs that measured
+    it of the same, undivided (a KB figure does not depend on the runner).
+    Also answers the runner speeds and their groups."""
+    samples, tests, fresh, mem, files = read_samples(dirs)
+    speeds, groups = runner_speeds(samples)
+    best = combine(samples, speeds)
+    mem_runs = defaultdict(list)
+    for mem_samples in mem:
         for name, v in mem_samples.items():
             mem_runs[name].append(sum(v) / len(v))
     memory = {name: round(sum(v) / len(v)) for name, v in mem_runs.items()}
-    return best, tests, memory, files, fresh
+    return best, tests, memory, files, fresh, (speeds, groups)
 
 
 def mean_filled(costs, tests, values):
@@ -208,6 +334,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print the preview, do not write the file")
     ap.add_argument("--memory-runs", nargs="+", metavar="ID", help="CI run(s) to read memory from; default the latest 3 scheduled ones")
     ap.add_argument("--no-memory", action="store_true", help="write times only")
+    ap.add_argument("--output", default=TIMINGS, metavar="FILE", help="write this file instead of tests/scripts/shard_timings.txt")
     args = ap.parse_args()
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -219,7 +346,8 @@ def main():
             runs = args.runs or latest_runs()
             dirs = [download(r, tmp) for r in runs]
             source = "CI run(s) " + " ".join(runs)
-        costs, tests, memory, files, fresh = collect(dirs)
+        costs, tests, memory, files, fresh, (speeds, groups) = collect(dirs)
+        report_speeds(speeds, groups)
         mem_source = source
         if args.no_memory:
             memory, mem_source = {}, "none"
@@ -234,7 +362,7 @@ def main():
     total = sum(costs.values())
 
     if not args.dry_run:
-        with open(TIMINGS, "w") as f:
+        with open(args.output, "w") as f:
             f.write(
                 "# Measured per-class SUnit costs: '<ClassName> <ms> [<KB>]'.\n"
                 "# GrailShardPlan places whole classes on the gate's shards by these numbers\n"
@@ -245,14 +373,15 @@ def main():
                 "# GENERATED -- do not edit by hand.  Refresh with\n"
                 "#     scripts/refresh_shard_timings.py [CI run id ...]\n"
                 f"# Source: {source}; {len(costs)} classes, {total / 1000:.0f}s in all\n"
-                "# (per run, the mean of a class's samples, so both arms count; across\n"
-                "# runs, the largest -- see the script for why).\n"
+                "# (each sample divided by its runner's speed; per run, the mean of a\n"
+                "# class's samples, so both arms count; across runs, the largest -- see\n"
+                "# the script for why).\n"
                 "# Third column, where measured: KB the class added to its shard's live\n"
                 f"# memory (GRAIL_CLASS_MEM), the mean over runs; from {mem_source}.\n")
             for name in sorted(costs):
                 kb = f" {memory[name]}" if name in memory else ""
                 f.write(f"{name} {costs[name]}{kb}\n")
-        print(f"wrote {os.path.relpath(TIMINGS, ROOT)}: {len(costs)} classes, "
+        print(f"wrote {os.path.relpath(args.output, ROOT)}: {len(costs)} classes, "
               f"{sum(tests.values())} tests, {total / 1000:.0f}s, "
               f"memory for {sum(1 for n in costs if n in memory)}", file=sys.stderr)
     if not memory and not args.no_memory:

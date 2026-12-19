@@ -480,8 +480,12 @@ scripts/refresh_shard_timings.py <run-id>   # or a given CI run
 ```
 
 Use CI's numbers, not a local run's (`--local` exists, but the gate's
-wall-clock is CI's). The script prints the 8-shard plan the new file gives;
-commit the file when that beats the current one. Each shard also prints a
+wall-clock is CI's). The script divides each sample by its runner's speed
+and prints the speeds: on 2026-12-18 CI's runners ran from 0.58 to 1.31 of
+the typical job, more than any plan's imbalance, so a slow job is usually a
+slow runner. Its preview of the new plan is nearly always an even split and
+cannot show that a refresh beats the current file: scored on later runs,
+refreshes moved the slowest shard a few percent either way. Each shard also prints a
 `GRAIL_SHARD_PLAN` line; `run_tests.sh` fails if shards ran different
 partitions, or if all of them ran here and did not run the whole suite.
 
