@@ -690,3 +690,12 @@ test.test_tokenize|TestRoundtrip.test_random_files|round-trips 10 randomly drawn
 # catchable: the session exits and the whole module scores CRASH.
 test.test_doctest|test_doctest.test_pdb_set_trace|pdb.set_trace() halts into the GemStone debugger (Halt, error 2709), which ends the topaz session
 test.test_doctest|test_doctest.test_pdb_set_trace_nested|pdb.set_trace() halts into the GemStone debugger, as above
+# test_class's TestInlineValues tests CPython's object layout.  Most of it asks
+# _testinternalcapi.has_inline_values, which Grail's copy of the test answers
+# with a SkipTest (a GRAIL edit, since the module is CPython's test-only C
+# extension); four of its tests ask neither and run.  These three read the
+# layout from type.__flags__ first -- the Py_TPFLAGS_INLINE_VALUES and
+# Py_TPFLAGS_MANAGED_DICT bits -- and Grail's types have no __flags__.
+test.test_class|TestInlineValues.test_no_flags_for_slots_class|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
+test.test_class|TestInlineValues.test_both_flags_for_regular_class|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
+test.test_class|TestInlineValues.test_managed_dict_only_for_varsized_subclass|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have

@@ -1271,7 +1271,7 @@ test.test_hmac
 # --- Seven packages that TestLoader.discover unblocks (added 2026-12-19) ---
 # Each package's load_tests calls test.support.load_package_tests, which calls
 # TestLoader.discover; until Grail's loader had it (#1237) each scored one
-# error and ran nothing.  Each is CPython 3.14.4's, vendored verbatim, and
+# error and ran nothing.  Each is CPython 3.14.8's, vendored verbatim, and
 # wired as one row, as `python -m test` runs it.  Measured on Darwin arm64
 # (CPython 3.14.10's test count in brackets):
 #
@@ -1294,19 +1294,27 @@ test.test_hmac
 #                                     importlib._bootstrap, importlib.readers,
 #                                     importlib.resources._adapters or
 #                                     _thread.TIMEOUT_MAX
-#   tomllib       17t 7F 3E [18]      the parser's error messages and
+#   tomllib       18t 7F 4E [18]      Grail's tomllib is its own parser, not
+#                                     CPython's: its error messages and
 #                                     positions, and two checks it does not
 #                                     make
-#   unittest      379t 118F 82E 49s [1094]  Grail's unittest is its own
+#   unittest      382t 120F 82E 49s [1094]  Grail's unittest is its own
 #                                     subset: no FunctionTestCase, BaseTestSuite,
 #                                     assertLogs, TextTestRunner(resultclass=);
 #                                     test_discovery, test_program, test_result,
 #                                     test_runner and testmock fail to import
-#   zipfile       379t 3F 18E 108s [387]  no py_compile (8); a bytes-like
+#   zipfile       386t 1F 18E 111s [387]  no py_compile (8); a bytes-like
 #                                     object is required, not 'tuple' (9)
 #   zoneinfo      24t 23E 1s [277]    Grail ships no tz database (21);
 #                                     test_zoneinfo.test_zoneinfo skips on
 #                                     import because there is no lzma
+#
+#   CI (Linux x86_64) reads importlib as 1056t 62F 638E 98s.  Four
+#   case-sensitivity tests skip on a case-sensitive filesystem; on macOS they
+#   run and fail (no importlib._bootstrap_external._os).  Six ReloadTests pass
+#   in CI's fresh extent but fail in a database where an earlier run_tests.sh
+#   deployed `types` and `marshal`: Grail refuses to re-import a deployed module
+#   that this session removed from sys.modules.  The other six rows read the same.
 #
 # Not wired, though discover now finds their tests: test_inspect needs
 # _pickle, test_pydoc needs py_compile, and test_pathlib's test_pathlib.py does
@@ -1318,3 +1326,23 @@ test.test_tomllib
 test.test_unittest
 test.test_zipfile
 test.test_zoneinfo
+# --- test_class (added 2026-12-19) ---
+#
+# P1.  CPython 3.14.8's, with one GRAIL edit: _testinternalcapi, CPython's
+# test-only C module, is imported through a guard, and a stand-in
+# has_inline_values raises SkipTest.  It needed test.support.isolation
+# (vendored verbatim) and _testlimitedcapi.object_hasattrstring (added to
+# Grail's stub).  Measured on Darwin arm64: 42t 1F 1E, 10 skipped (CPython
+# 3.14.8: 42t, OK).  The skips are TestInlineValues, which tests CPython's
+# object layout: seven ask has_inline_values, and three read type.__flags__
+# and are in cpython_suite_skips.txt.  Its other four run.
+#
+#   testDel               __del__ never runs, not even at gc.collect() (#2755)
+#   testClassWithExtCall  its metaclass is a class that is not a type, which
+#                         CPython calls like any callable and Grail ignores:
+#                         vendored jinja2 and Django stub their metaclasses as
+#                         plain classes and rely on that.  Its int bases are
+#                         also refused before a metaclass could run (#2756).
+#                         class A(**d) now reaches the ignored metaclass, and
+#                         repr(A) is then an uncatchable MNU (#2757)
+test.test_class

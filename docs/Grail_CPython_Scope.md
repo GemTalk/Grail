@@ -27,11 +27,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 80 | 9 | 1 | 90 |
+| P1 | 80 | 10 | 0 | 90 |
 | P2 | 31 | 2 | 1 | 34 |
 | P3 | 34 | 10 | 12 | 56 |
 | P4 | 28 | 23 | 24 | 75 |
-| **In-scope** | **173** | **44** | **38** | **255** |
+| **In-scope** | **173** | **45** | **37** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **217 are wired into the harness** (P1 89 · P2 33 · P3 44 · P4 51) and **173 of those score OK**.
+Of the 255 in-scope modules, **218 are wired into the harness** (P1 90 · P2 33 · P3 44 · P4 51) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -198,7 +198,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_builtin` | Built-in functions (language). |
 | ✅ | `test_bytes` | bytes / bytearray (language/core type). |
 | ✅ | `test_call` | Call protocol (language). |
-|  | `test_class` | Class definition/semantics (language). |
+| ❗ | `test_class` | Class definition/semantics (language). |
 | ✅ | `test_compare` | Object comparison protocol (language). |
 | ✅ | `test_complex` | complex type (language). |
 | ✅ | `test_contains` | Membership (`in`) protocol (language). |
@@ -821,7 +821,7 @@ and `test_zipimport_support` from that re-trial, `test_imaplib`,
 `test_pyclbr`, `test_socket` and `test_hmac` ([Trialed and deferred](#trialed-and-deferred)),
 and 259 the same day with the seven test packages that `TestLoader.discover` (#1237) let
 run: `test_doctest`, `test_future_stmt`, `test_importlib`, `test_tomllib`,
-`test_unittest`, `test_zipfile` and `test_zoneinfo`. Live per-module rows are
+`test_unittest`, `test_zipfile` and `test_zoneinfo`, and 260 with `test_class`. Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
 
@@ -848,7 +848,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_ftplib`, `test_future_stmt`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_pkg`, `test_pyclbr`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_xml_dom_xmlbuilder`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
+Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_class`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_ftplib`, `test_future_stmt`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_pkg`, `test_pyclbr`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_xml_dom_xmlbuilder`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
@@ -926,11 +926,11 @@ and P2 modules then unmeasured, plus `test_argparse` and `test_array`), at
 22 of the 43 now score OK, where the 2026-10-08 run had none, and none crashes
 or times out. 27 had been wired in between. Ten more run and were wired then;
 their scores and causes are in their comment in
-`scripts/cpython_suite_manifest.txt`. Six remain unwired: `test_argparse`,
-`test_array`, `test_ordered_dict` and `test_class` still fail at import on the
-blockers #1382 named, and `test_future_stmt` and `test_unittest` load no tests
-until `TestLoader.discover` exists (#1237; it has since 2026-12-19, and both
-are wired).
+`scripts/cpython_suite_manifest.txt`. Six remained unwired: `test_argparse`,
+`test_array`, `test_ordered_dict` and `test_class` failed at import on the
+blockers #1382 named, and `test_future_stmt` and `test_unittest` loaded no tests
+until `TestLoader.discover` existed (#1237; it has since 2026-12-19, and both
+are wired). `test_class` has since been wired too.
 
 The tables that stood here before #1382 went stale in ten days: `test_str`'s
 missing `_string` and `test_fstring`'s `\N{...}` had been fixed, and
