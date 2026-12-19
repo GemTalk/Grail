@@ -3107,7 +3107,13 @@ ByteArray >> __eq__: other [
 		by answering NotImplemented, because Grail's own code sends __eq__: and
 		expects a Boolean."
 		(other isKindOf: memoryview) ifTrue: [^ other __eq__: self].
-		^ false
+		"Anything else: NotImplemented, as CPython's bytes_richcompare answers,
+		so ___cmpEq___ gives the OTHER operand's __eq__ its turn and falls back
+		to identity when it has none -- str, list and tuple already do this.
+		Answering false skipped the reflected side: ``b'x' == Binary(b'x')''
+		(xmlrpc.client, whose __eq__ compares its data) was False, and
+		``b'x' == ALWAYS_EQ'' too."
+		^ NotImplemented
 	].
 
 	"Check sizes"

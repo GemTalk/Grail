@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 10 | 0 | 90 |
 | P2 | 31 | 2 | 1 | 34 |
 | P3 | 34 | 13 | 9 | 56 |
-| P4 | 28 | 24 | 23 | 75 |
-| **In-scope** | **173** | **49** | **33** | **255** |
+| P4 | 28 | 26 | 21 | 75 |
+| **In-scope** | **173** | **51** | **31** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **222 are wired into the harness** (P1 90 · P2 33 · P3 47 · P4 52) and **173 of those score OK**.
+Of the 255 in-scope modules, **224 are wired into the harness** (P1 90 · P2 33 · P3 47 · P4 54) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -405,7 +405,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 |  | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 |  | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 | ❗ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-|  | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
+| ❗ | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
 | ❗ | `test_ftplib` | ftplib — FTP client (net stack). |
 |  | `test_hashlib` | hashlib — crypto digests; C/OpenSSL-accelerated but pure fallbacks exist. *(edge — see below)* |
@@ -461,7 +461,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_xml_dom_minicompat` | xml.dom minicompat (vendored xml). |
 | ❗ | `test_xml_dom_xmlbuilder` | xml.dom xmlbuilder (vendored xml). |
 | ✅ | `test_xml_etree` | xml.etree.ElementTree (vendored xml). |
-|  | `test_xmlrpc` | xmlrpc — web stack. |
+| ❗ | `test_xmlrpc` | xmlrpc — web stack. |
 | ✅ | `test_zipapp` | zipapp — build/run .pyz apps (zip + exec). *(edge — see below)* |
 | ❗ | `test_zipfile` | zipfile — ZIP archives (pure-ish + zlib codec). *(edge — see below)* |
 |  | `test_zipimport` | zipimport — importing modules from ZIPs. *(edge — see below)* |
@@ -823,7 +823,8 @@ and 259 the same day with the seven test packages that `TestLoader.discover` (#1
 run: `test_doctest`, `test_future_stmt`, `test_importlib`, `test_tomllib`,
 `test_unittest`, `test_zipfile` and `test_zoneinfo`, 260 with `test_class`, and 264 with
 `test_argparse`, `test_getopt`, `test_optparse` and `test_runpy`, once `py_compile`, `optparse` and
-CPython's `getopt` were vendored. Live per-module rows are
+CPython's `getopt` were vendored, and 266 with `test_xmlrpc` and
+`test_docxmlrpc` beside CPython's `xmlrpc`. Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
 
@@ -850,7 +851,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_argparse`, `test_atexit`, `test_class`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_ftplib`, `test_future_stmt`, `test_getopt`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_optparse`, `test_pkg`, `test_pyclbr`, `test_runpy`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_xml_dom_xmlbuilder`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
+Wired, but not on the board until the next nightly measures them: `test_argparse`, `test_atexit`, `test_class`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_docxmlrpc`, `test_ftplib`, `test_future_stmt`, `test_getopt`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_optparse`, `test_pkg`, `test_pyclbr`, `test_runpy`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_xml_dom_xmlbuilder`, `test_xmlrpc`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
