@@ -834,10 +834,12 @@ NameAst >> ___emitClassBodyValueWith___: e [
 	(self ___classBodyScope___ notNil
 		and: [(self ___classBodyScope___ body globalNames ifNil: [#()]) includes: id asSymbol])
 			ifTrue: [^ self ___emitModuleInstanceLoadOf___: id with: e].
-	"The enclosing method's own receiver parameter."
-	((CallAst isSelfReference: id)
-		and: [(self ___namesNoReceiver___: id) not
-		and: [(self ___isEnclosingComprehensionTarget___: id) not]])
+	"The enclosing method's own receiver parameter, however it is spelled
+	(___readsReceiverOfEnclosingMethod___:)."
+	((((CallAst isSelfReference: id)
+			and: [(self ___namesNoReceiver___: id) not])
+		or: [self ___readsReceiverOfEnclosingMethod___: id])
+		and: [(self ___isEnclosingComprehensionTarget___: id) not])
 			ifTrue: [^ e var: 'self'].
 	"A reserved-named enclosing local, under its transport identifier."
 	((self ___enclosingFuncDeclaresReservedParam___: id)
@@ -1671,9 +1673,12 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 	iterable: ``range(x)'' and the trailing ``x'' stay the PARAMETER (self, 2 --
 	CPython restores it after an inlined comprehension), while the target and the
 	lambda's capture of it become the block temp."
-	((CallAst isSelfReference: id)
-		and: [(self ___namesNoReceiver___: id) not
-		and: [(self ___isEnclosingComprehensionTarget___: id) not]]) ifTrue: [
+	"...and the receiver of the method a class statement stands in, read past
+	that class, however it is spelled (___readsReceiverOfEnclosingMethod___:)."
+	((((CallAst isSelfReference: id)
+			and: [(self ___namesNoReceiver___: id) not])
+		or: [self ___readsReceiverOfEnclosingMethod___: id])
+		and: [(self ___isEnclosingComprehensionTarget___: id) not]) ifTrue: [
 		aStream nextPutAll: 'self'.
 		^ self
 	].
@@ -3089,9 +3094,10 @@ NameAst >> ___irIsSelfReceiver___ [
 
 	^ (ctx isKindOf: LoadAst)
 		and: [CallAst classBeingCompiled notNil
-		and: [(CallAst isSelfReference: id)
-		and: [(self ___namesNoReceiver___: id) not
-		and: [(self ___isEnclosingComprehensionTarget___: id) not]]]]
+		and: [(((CallAst isSelfReference: id)
+				and: [(self ___namesNoReceiver___: id) not])
+			or: [self ___readsReceiverOfEnclosingMethod___: id])
+		and: [(self ___isEnclosingComprehensionTarget___: id) not]]]
 
 ]
 
@@ -3917,6 +3923,70 @@ NameAst >> ___readsMethodAnnotationClassScope___ [
 	names isNil ifTrue: [^ false].
 	^ (names includes: self ___mangledId___ asSymbol)
 		and: [self ___inNestedScopeWithinClassBody___ not]
+
+]
+
+{ #category : 'other' }
+NameAst >> ___readsReceiverOfEnclosingMethod___: aSymbol [
+	"True when aSymbol, read here past a class statement, is the receiver of
+	the method that class statement stands in -- a class body, or a lambda or
+	comprehension in it, reading the enclosing method's ``self'' or a
+	classmethod's ``cls''.  That is Smalltalk ``self'' there, as it is in the
+	method itself.
+
+	CallAst >> isSelfReference: cannot say so: it compares with
+	selfParameterName, which while a method-local class is emitted is that
+	class's OWN methods' receiver name.  So the enclosing method's receiver
+	was the receiver only when it happened to be spelled the same way --
+	``self'' -- and a classmethod's ``cls'' was emitted as an undeclared
+	variable, which cost the whole method (#2585)."
+
+	^ self ___readsReceiverOfEnclosingMethod___: aSymbol pastClass: false
+
+]
+
+{ #category : 'other' }
+NameAst >> ___readsReceiverOfEnclosingMethod___: aSymbol pastClass: aBoolean [
+	"___readsReceiverOfEnclosingMethod___:, from a walk that has already
+	crossed a class when aBoolean is true -- as the closure-cell store of a
+	class statement asks it, from where the statement stands, on behalf of
+	the class's methods (ClassDefAst >> ___enclosingScopeIdentifierFor___:).
+
+	Walking out: a nested def or lambda that binds the name claims it
+	(___boundInNestedFunction___:), and so does a class body that binds it,
+	for a read in the body itself; the first method reached decides, by its
+	receiver parameter's name, when a class lay between -- without one this
+	is the method being compiled, whose receiver isSelfReference: already
+	answers, including the cases where it must not be ``self'' (a receiver
+	the body rebinds, a conditional def compiled as a block).  A static
+	method has no receiver."
+
+	| node child pastClass inFunction receiver |
+	(self ___boundInNestedFunction___: aSymbol) ifTrue: [^ false].
+	child := self.
+	node := parent.
+	pastClass := aBoolean.
+	inFunction := false.
+	[node notNil] whileTrue: [
+		(node isKindOf: StaticFunctionDefAst) ifTrue: [^ false].
+		((node isKindOf: InstanceFunctionDefAst)
+			or: [node isKindOf: ClassFunctionDefAst]) ifTrue: [
+				pastClass ifFalse: [^ false].
+				receiver := node ___receiverParamName___.
+				^ receiver notNil
+					and: [receiver asSymbol == aSymbol asSymbol
+					and: [(node assignedNamesInBody includes: aSymbol asSymbol) not]]].
+		(((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
+			and: [self ___defScopesName___: node enteredFrom: child])
+				ifTrue: [inFunction := true].
+		((node isKindOf: ClassDefAst) and: [node body == child]) ifTrue: [
+			(inFunction not
+				and: [(node body writes ifNil: [#()]) includes: aSymbol asSymbol])
+					ifTrue: [^ false].
+			pastClass := true].
+		child := node.
+		node := node parent].
+	^ false
 
 ]
 

@@ -2700,9 +2700,15 @@ ClassDefAst >> ___enclosingScopeIdentifierFor___: aSymbol [
 	the enclosing scope."
 
 	| probe |
-	(NameAst isReservedSmalltalkIdentifier: aSymbol) ifFalse: [^ aSymbol asString].
 	probe := NameAst with: aSymbol.
 	probe setParent: self parent.
+	"The receiver of the method this statement stands in, under whatever
+	name the method gives it -- a classmethod's ``cls'' is Smalltalk ``self''
+	there, and spelled bare it was an undeclared variable that cost the
+	whole method (#2585)."
+	(probe ___readsReceiverOfEnclosingMethod___: aSymbol pastClass: true)
+		ifTrue: [^ 'self'].
+	(NameAst isReservedSmalltalkIdentifier: aSymbol) ifFalse: [^ aSymbol asString].
 	^ (probe ___enclosingFuncDeclaresReservedParam___: aSymbol)
 		ifTrue: [NameAst ___transportIdentifierFor___: aSymbol]
 		ifFalse: [aSymbol asString]
