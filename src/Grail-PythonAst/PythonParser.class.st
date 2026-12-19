@@ -2446,6 +2446,23 @@ PythonParser >> ___isTripleQuoteIn: aString at: anIndex [
 
 ]
 
+{ #category : 'Grail-type comments' }
+PythonParser >> ___isTypeCommentFrom___: aStart before: aToken [
+	"Did the tokenizer read the comment from aStart, on aToken's line, as a
+	TYPE_COMMENT or a TYPE_IGNORE?  Only when type comments were asked for.
+	CPython's lexer answers either as a token of its own, so the NEWLINE
+	after it starts at the newline rather than at the comment.  A type
+	ignore is recorded by its line alone, and nothing else on a statement's
+	line can be one."
+
+	typeIgnores isNil ifTrue: [^ false].
+	(typeIgnores anySatisfy: [:each | (each at: 1) = aToken line]) ifTrue: [^ true].
+	typeComments isNil ifTrue: [^ false].
+	^ typeComments anySatisfy: [:each |
+		each position > aStart and: [each position < aToken position]]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___joinedStrFromParts___: parts from: startTok spans: someSpans [
 	"What ast.parse answers for an f-string: CPython's JoinedStr, holding the
@@ -3567,12 +3584,18 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 	tokenizer reads the comment as part of it -- and ends at the newline.
 
 	The statement ends at that NEWLINE or at the end of the input, and at
-	the end of the input nothing follows."
+	the end of the input nothing follows.
+
+	With type comments asked for, a ``# type:'' comment is a token of its own
+	in CPython, so the NEWLINE after one starts at the newline; and one the
+	statement had no place for is the parser's error, met before this check
+	(___refuseStrayTypeCommentsBefore___:)."
 
 	| tok i c start prev |
 	tok := self peek.
 	(tok isNil or: [tok isEndMarker or: [self ___isEndOfInputToken___: tok]])
 		ifTrue: [^ self].
+	self ___refuseStrayTypeCommentsBefore___: tok.
 	i := tok position + 1.
 	[i <= source size] whileTrue: [
 		c := source at: i.
@@ -3590,8 +3613,9 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 								or: [(source at: k) == Character tab
 									or: [(source at: k) codePoint == 12]]]]
 										whileTrue: [k := k + 1].
-							(k < tok position and: [(source at: k) == $#])
-								ifTrue: [start := k]].
+							(k < tok position and: [(source at: k) == $#
+								and: [(self ___isTypeCommentFrom___: k before: tok) not]])
+									ifTrue: [start := k]].
 						^ PythonParser ___signal___: SyntaxError
 							message: 'multiple statements found while compiling a single statement'
 							in: source

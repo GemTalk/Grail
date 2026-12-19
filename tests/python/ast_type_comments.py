@@ -12,6 +12,11 @@ None and every misplaced comment was accepted.
 Each check is the tree ``ast.parse`` answers (``ast.dump``), or the error it
 raises with its location (lineno, offset, end_lineno, end_offset).
 
+In 'single' mode a type comment is a token too, so the NEWLINE after one
+starts at the newline, and that is where the error for a second statement
+is placed; after an ordinary comment the NEWLINE starts at the comment.  A
+type comment the statement has no place for is refused before that check.
+
 One location is left out because Grail places it differently whether or not
 there are type comments: an unclosed bracket, which Grail's tokenizer reports
 before the parse begins.  An IndentationError at the end of the input
@@ -123,6 +128,32 @@ SOURCES = [
 ]
 
 
+SINGLE = [
+    "x = 1  # type: int\ny = 2\n",
+    "x = 1  # type: ignore\ny = 2\n",
+    "x = 1  # type: ignore[x]  \ny = 2\n",
+    "x = 1  # type: int   \ny = 2\n",
+    "x = 1  # hello\ny = 2\n",
+    "x = 1 # type:int\ny\n",
+    "import a  # type: ignore\ny\n",
+    "x = 1  # type: int # more\ny\n",
+    "x = 1  # type: int\n# c\ny\n",
+    "pass  # type: int\ny\n",
+    "f()  # type: int\ny\n",
+    "pass  # type: int\n",
+    "x = 1  # type: int\n",
+    "x = 1  # type: int\n\n# c\n",
+]
+
+
+def single(source, flags):
+    try:
+        return ast.dump(compile(source, '<s>', 'single', flags | ast.PyCF_ONLY_AST))
+    except SyntaxError as e:
+        return '%s: %s %r' % (type(e).__name__, e.msg,
+                              (e.lineno, e.offset, e.end_lineno, e.end_offset))
+
+
 def parsed(source, **kw):
     try:
         return ast.dump(ast.parse(source, **kw))
@@ -162,6 +193,14 @@ def _results():
     tree = ast.parse('a = 1  # type: ignore[attr]\n\nb = 2\n# type: ignore\n', type_comments=True)
     results['ignore lines and tags'] = [(t.lineno, t.tag) for t in tree.type_ignores]
     results['ignore class'] = [type(t).__name__ for t in tree.type_ignores]
+    # Single mode: a type comment is a token, so the NEWLINE after one starts
+    # at the newline, and the error for text after the statement is placed
+    # there; after an ordinary comment it starts at the comment.  A type
+    # comment the statement has no place for is refused before that check.
+    for src in SINGLE:
+        results['single: %r' % src] = single(src, ast.PyCF_TYPE_COMMENTS)
+    for src in SINGLE[:3]:
+        results['single, flag off: %r' % src] = single(src, 0)
     return results
 
 
@@ -263,6 +302,23 @@ EXPECTED = {
     'eval mode, an ignore': "Expression(body=Name(id='x', ctx=Load()))",
     'ignore lines and tags': [(1, '[attr]'), (4, '\n')],
     'ignore class': ['TypeIgnore', 'TypeIgnore'],
+    "single: 'x = 1  # type: int\\ny = 2\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 19, 1, 20)',
+    "single: 'x = 1  # type: ignore\\ny = 2\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 22, 1, 23)',
+    "single: 'x = 1  # type: ignore[x]  \\ny = 2\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 27, 1, 28)',
+    "single: 'x = 1  # type: int   \\ny = 2\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 22, 1, 23)',
+    "single: 'x = 1  # hello\\ny = 2\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 8, 1, 16)',
+    "single: 'x = 1 # type:int\\ny\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 17, 1, 18)',
+    "single: 'import a  # type: ignore\\ny\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 25, 1, 26)',
+    "single: 'x = 1  # type: int # more\\ny\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 26, 1, 27)',
+    "single: 'x = 1  # type: int\\n# c\\ny\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 19, 1, 20)',
+    "single: 'pass  # type: int\\ny\\n'": 'SyntaxError: invalid syntax (1, 15, 1, 18)',
+    "single: 'f()  # type: int\\ny\\n'": 'SyntaxError: invalid syntax (1, 14, 1, 17)',
+    "single: 'pass  # type: int\\n'": 'SyntaxError: invalid syntax (1, 15, 1, 18)',
+    "single: 'x = 1  # type: int\\n'": "Interactive(body=[Assign(targets=[Name(id='x', ctx=Store())], value=Constant(value=1), type_comment='int')])",
+    "single: 'x = 1  # type: int\\n\\n# c\\n'": "Interactive(body=[Assign(targets=[Name(id='x', ctx=Store())], value=Constant(value=1), type_comment='int')])",
+    "single, flag off: 'x = 1  # type: int\\ny = 2\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 8, 1, 20)',
+    "single, flag off: 'x = 1  # type: ignore\\ny = 2\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 8, 1, 23)',
+    "single, flag off: 'x = 1  # type: ignore[x]  \\ny = 2\\n'": 'SyntaxError: multiple statements found while compiling a single statement (1, 8, 1, 28)',
 }
 
 RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,)
