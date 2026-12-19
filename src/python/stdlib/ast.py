@@ -316,7 +316,16 @@ def parse(source, filename='<unknown>', mode='exec', *,
     # comment to the node it types, refuses one where the grammar has no place
     # for it, and puts each ``# type: ignore'' in Module.type_ignores.
     flags = PyCF_ONLY_AST | (PyCF_TYPE_COMMENTS if type_comments else 0)
-    tree = compile(source, filename, mode, flags)
+    # feature_version as CPython passes it on: the minor version of 3.x.
+    if feature_version is None:
+        feature_version = -1
+    elif isinstance(feature_version, tuple):
+        major, minor = feature_version  # Should be a 2-tuple.
+        if major != 3:
+            raise ValueError(f"Unsupported major version: {major}")
+        feature_version = minor
+    tree = compile(source, filename, mode, flags,
+                   _feature_version=feature_version)
     # CPython folds only when asked to optimise -- level 1 or 2, where
     # ``__debug__'' is False.  Grail folded at 0 as well, to True, which went
     # unnoticed while compile() of a parse ignored the tree and ran its source.

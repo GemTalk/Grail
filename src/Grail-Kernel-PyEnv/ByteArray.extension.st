@@ -422,8 +422,18 @@ ByteArray class >> __new__: source [
 			and: [(source @env1:___typeDunderMayHold___: #'__bytes__') @env0:not])
 		ifTrue: [nil]
 		ifFalse: [
-			[source @env1:___pyAttrLoad___: #'__bytes__']
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+			"A class attribute on the type -- ``C.__bytes__ = f'', a descriptor --
+			is the hook as CPython's _PyObject_LookupSpecial finds it: read off the
+			TYPE and bound by the descriptor protocol, so a descriptor's __get__
+			runs and what it raises propagates, and never through the instance's
+			__getattribute__ or __getattr__ (test_descr
+			test_special_method_lookup).  ``__bytes__ = None'' reads as absent
+			there, and the load below answers the None that blocks."
+			(source @env1:___typeDunder___: #'__bytes__')
+				@env0:ifNil: [
+					[source @env1:___pyAttrLoad___: #'__bytes__']
+						@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]
+				ifNotNil: [:___v | source @env1:___typeAttrBound___: ___v]].
 	"...on the TYPE (#1481): an instance attribute named __bytes__ is not the
 	hook, and the ``source __bytes__'' send below would not find it either --
 	so a stored one must not route there."

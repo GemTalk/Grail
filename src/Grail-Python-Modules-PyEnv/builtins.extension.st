@@ -4981,7 +4981,7 @@ builtins >> ___mergeCompileKeywords___: positional kw: kwargs [
 	| names args n |
 	kwargs @env0:isNil ifTrue: [^ positional].
 	names := #('source' 'filename' 'mode' 'flags' 'dont_inherit' 'optimize').
-	"``_feature_version'' is CPython's too, and accepted with no effect."
+	"``_feature_version'' is CPython's too, and read by _compile:kw: itself."
 	TypeError @env0:___refuseKeywordsIn___: kwargs
 		otherThan: (names @env0:copyWith: '_feature_version')
 		for: 'compile'.
@@ -6291,16 +6291,37 @@ builtins >> ___signalNonUtf8Source___: bytes [
 	followed by a stray 0xff is blamed on the 0xff, which Grail reported as the
 	umlaut's lead byte.  And located as 3.14.8 locates it (gh-157378): the line
 	holding that byte, and the column in CHARACTERS of the valid text before it
-	on that line, so a multi-byte character counts once."
+	on that line, so a multi-byte character counts once.
 
-	| bad lineNo lineStart offset hex |
+	WITH THAT LINE AS ITS TEXT, as CPython gives it: decoded with
+	errors='replace' and without its line end, so ``#second\xa4'' reads
+	'#second\ufffd'.  Grail gave None, which test_source_encoding's
+	check_script_error compares against the line.  Lines are counted with
+	universal newlines, because CPython translates them before it decodes: a
+	lone CR ends a line too, and a CRLF once."
+
+	| bad lineNo lineStart lineEnd i offset hex text |
 	bad := self ___firstInvalidUtf8Index___: bytes.
 	lineNo := 1.
 	lineStart := 1.
-	1 @env0:to: bad @env0:- 1 do: [:i |
-		(bytes @env0:at: i) @env0:= 10 ifTrue: [
+	i := 1.
+	[i @env0:< bad] whileTrue: [
+		| b |
+		b := bytes @env0:at: i.
+		((b @env0:= 10) @env0:or: [b @env0:= 13]) ifTrue: [
+			((b @env0:= 13) @env0:and: [((i @env0:+ 1) @env0:< bad)
+				@env0:and: [(bytes @env0:at: i @env0:+ 1) @env0:= 10]])
+					ifTrue: [i := i @env0:+ 1].
 			lineNo := lineNo @env0:+ 1.
-			lineStart := i @env0:+ 1]].
+			lineStart := i @env0:+ 1].
+		i := i @env0:+ 1].
+	lineEnd := bad.
+	[(lineEnd @env0:<= bytes @env0:size) @env0:and: [
+		(((bytes @env0:at: lineEnd) @env0:= 10)
+			@env0:or: [(bytes @env0:at: lineEnd) @env0:= 13]) @env0:not]]
+				whileTrue: [lineEnd := lineEnd @env0:+ 1].
+	text := (bytes @env0:copyFrom: lineStart to: lineEnd @env0:- 1)
+		@env1:decode: 'utf-8' _: 'replace'.
 	offset := bad @env0:> lineStart
 		ifTrue: [(((bytes @env0:copyFrom: lineStart to: bad @env0:- 1) @env1:decode)
 			@env0:size) @env0:+ 1]
@@ -6315,7 +6336,7 @@ builtins >> ___signalNonUtf8Source___: bytes [
 			''' on line ' @env0:, lineNo @env0:printString @env0:,
 			', but no encoding declared; ' @env0:,
 			'see https://peps.python.org/pep-0263/ for details')
-		@env0:with: (tuple @env0:withAll: { '<string>'. lineNo. offset. None. lineNo. offset }))
+		@env0:with: (tuple @env0:withAll: { '<string>'. lineNo. offset. text. lineNo. offset }))
 		kw: nil
 
 ]
@@ -6788,9 +6809,15 @@ builtins >> ___validateSlots___: namespace bases: bases [
 		both halves are well-formed, and it is the COMBINATION that cannot
 		work -- the slot descriptor and the class variable would occupy the
 		same name."
-		(namespace @env1:__contains__: each @env0:asString) ifTrue: [
-			^ ValueError ___signal___: '''' @env0:, each @env0:asString @env0:,
-				''' in __slots__ conflicts with class variable']].
+		"Except __qualname__ and __classcell__, as CPython excepts them: the
+		namespace holds them on the way to type.__new__, which takes both out
+		before they could be class variables, so a slot of either name has the
+		name to itself (test_descr test_slots_special2)."
+		((namespace @env1:__contains__: each @env0:asString)
+			and: [(#('__qualname__' '__classcell__') @env0:includes: each @env0:asString) @env0:not])
+				ifTrue: [
+					^ ValueError ___signal___: '''' @env0:, each @env0:asString @env0:,
+						''' in __slots__ conflicts with class variable']].
 	"__dict__ AND __weakref__ are slots a class gets at most once.  Listing
 	either twice, or listing one a base already supplies, is CPython's
 	``...slot disallowed: we already got one''.
@@ -7044,7 +7071,7 @@ builtins >> _compile: positional kw: kwargs [
 	(test_augassign.test_with_unpacking).  Only strings are parsed; a
 	non-string source (already an AST/code object) is returned as-is."
 
-	| source args mode parsed onlyAst forgetParseState |
+	| source args mode parsed onlyAst featureVersion forgetParseState |
 	"COMPILE() TAKES ITS ARGUMENTS BY KEYWORD TOO, and all six of them:
 	``compile(source='pass', filename='?', mode='exec')'' and
 	``compile(dont_inherit=False, filename='tmp', source='0', mode='eval')''
@@ -7053,6 +7080,12 @@ builtins >> _compile: positional kw: kwargs [
 	right there.  Folded into one positional array here, so everything below
 	sees the same shape whichever way it was written."
 	args := self ___mergeCompileKeywords___: positional kw: kwargs.
+	"``_feature_version'' is the minor version ast.parse's feature_version
+	names, -1 when not given: an int, as CPython's argument clinic takes it."
+	featureVersion := (kwargs @env0:notNil
+		@env0:and: [kwargs @env0:includesKey: '_feature_version'])
+			ifTrue: [(kwargs @env0:at: '_feature_version') ___asIndex___]
+			ifFalse: [-1].
 	self ___requireArgs___: args atLeast: 1
 		message: 'compile() missing required argument ''source'' (pos 1)'.
 	source := args @env0:at: 1.
@@ -7127,12 +7160,15 @@ builtins >> _compile: positional kw: kwargs [
 			the parse, and the ensure below, are still on the stack.  unittest's
 			assertRaises imports ``re'' there, and the module that compiled then
 			was parsed as a tree (#GrailParsingForAst) -- f-strings in the shape
-			its code generator cannot print -- and with the caller's type
-			comments (#GrailTypeComments), which an import never asks for."
+			its code generator cannot print -- at the caller's feature version
+			(#GrailFeatureVersion), and with its type comments (#GrailTypeComments),
+			which an import never asks for."
 			forgetParseState := [
 				SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
 				SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil].
-				SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]].
+				SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil].
+				SessionTemps @env0:current @env0:removeKey: #'GrailFeatureVersion' ifAbsent: [nil].
+				SessionTemps @env0:current @env0:removeKey: #'GrailSingleInput' ifAbsent: [nil]].
 			"THE TOKENIZER'S WARNINGS NAME THIS FILE, as CPython's name
 			tok->filename: an invalid escape, ``1if x else y''.  It cannot be
 			handed down through the parse, so it rides the session for its
@@ -7148,6 +7184,19 @@ builtins >> _compile: positional kw: kwargs [
 				put: ((args @env0:size @env0:>= 4)
 					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r1000) @env0:~= 0]]).
+			"So does the feature version, and only for a parse that builds a tree,
+			as CPython honours it only with PyCF_ONLY_AST: a negative one is the
+			current version (PythonParser >> ___requireVersion___:for:)."
+			((featureVersion @env0:>= 0)
+				@env0:and: [(args @env0:size @env0:>= 4)
+					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
+						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]]])
+				ifTrue: [SessionTemps @env0:current @env0:at: #'GrailFeatureVersion' put: featureVersion].
+			"And single mode, which parses as a module does but without the
+			newline CPython ends exec input in (PythonParser class >>
+			___execInputText___:evalInput:)."
+			SessionTemps @env0:current @env0:at: #'GrailSingleInput'
+				put: mode @env0:= 'single'.
 			"Eval mode parses by CPython's eval rule, one expression list and
 			nothing else, so ``compile('x = 1', f, 'eval')'' is ``invalid syntax''
 			at the ``='' rather than the module parse's own error, or one with no
@@ -8388,6 +8437,11 @@ builtins >> _round: positional kw: kwargs [
 			withArguments: { (ndigits @env0:isNil ifTrue: [{ }] ifFalse: [{ ndigits }]). nil }].
 	((number @env0:class @env0:whichClassIncludesSelector: #'__round__:' environmentId: 1) @env0:notNil)
 		ifTrue: [^ number perform: #'__round__:' env: 1 withArguments: { ndigits }].
+	"...or a class attribute on the TYPE, as round: finds one.  CPython calls it
+	with no argument when ndigits is None (builtin_round_impl)."
+	(number ___typeDunder___: #'__round__') @env0:ifNotNil: [:___fn |
+		^ number ___callTypeAttr___: ___fn
+			with: ((ndigits @env0:isNil or: [ndigits == None]) ifTrue: [#()] ifFalse: [{ ndigits }])].
 	"NO __round__ ON THE TYPE and not a number either: CPython's message names
 	the type and the method, and Grail fell straight into the arithmetic below
 	-- which MNU'd on ``number * multiplier'' with an UNCATCHABLE ``a
@@ -8919,11 +8973,23 @@ builtins >> dir: anObject [
 
 	The ITERATION is not protected, only the sort: a __dir__ that answers
 	something not iterable at all is a different fault, and CPython's
-	``'int' object is not iterable'' is the right report for it."
+	``'int' object is not iterable'' is the right report for it.
 
-	| lst iter done sortedArray |
+	A __dir__ that is a class attribute -- ``C.__dir__ = f'', a descriptor --
+	is found on the TYPE, as CPython's _PyObject_LookupSpecial finds it, and
+	bound by the descriptor protocol: the compiled object.__dir__ every
+	instance answers would otherwise win (test_descr
+	test_special_method_lookup).  Not for a class, whose own attributes are
+	not its type's."
+
+	| lst iter done sortedArray fn |
 	lst := list ___new___.
-	iter := anObject __dir__ __iter__.
+	fn := (anObject @env0:isKindOf: Behavior)
+		ifTrue: [nil]
+		ifFalse: [anObject ___typeDunder___: #'__dir__'].
+	iter := (fn == nil
+		ifTrue: [anObject __dir__]
+		ifFalse: [anObject ___callTypeAttr___: fn with: #()]) __iter__.
 	done := false.
 	[done] @env0:whileFalse: [
 		[lst append: iter __next__]
@@ -9831,6 +9897,11 @@ builtins >> round: aNumber [
 		ifTrue: [^ aNumber perform: #'___round__:kw:' env: 1 withArguments: { { }. nil }].
 	((aNumber @env0:class @env0:whichClassIncludesSelector: #'__round__' environmentId: 1) @env0:notNil)
 		ifTrue: [^ aNumber @env0:perform: #'__round__' env: 1].
+	"...or a class attribute on the TYPE -- ``C.__round__ = f'', a descriptor
+	-- found as CPython's _PyObject_LookupSpecial finds it and bound by the
+	descriptor protocol (test_descr test_special_method_lookup)."
+	(aNumber ___typeDunder___: #'__round__') @env0:ifNotNil: [:___fn |
+		^ aNumber ___callTypeAttr___: ___fn with: #()].
 	"A non-number reaches the kernel's #rounded, which it does not understand
 	-- an UNCATCHABLE MessageNotUnderstood where CPython raises a perfectly
 	ordinary TypeError.  gettext._as_int is built on catching exactly that
