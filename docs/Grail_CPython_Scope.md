@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 8 | 2 | 90 |
 | P2 | 31 | 1 | 2 | 34 |
 | P3 | 34 | 6 | 16 | 56 |
-| P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **173** | **16** | **66** | **255** |
+| P4 | 28 | 11 | 36 | 75 |
+| **In-scope** | **173** | **26** | **56** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **189 are wired into the harness** (P1 88 · P2 32 · P3 40 · P4 29) and **173 of those score OK**.
+Of the 255 in-scope modules, **199 are wired into the harness** (P1 88 · P2 32 · P3 40 · P4 39) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -394,12 +394,12 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test___all__` | Meta-test asserting every stdlib module's __all__; depends on importing the whole library — low-priority hygiene check. *(edge — see below)* |
 |  | `test_array` | array.array typed buffers — C-backed; a pure reimplementation is possible but non-trivial. *(edge — see below)* |
 | ✅ | `test_asyncio` | asyncio (vendored) — coroutine/task machinery is in-scope; the selector event loop needs a GemStone I/O bridge. *(edge — see below)* |
-|  | `test_codecencodings_cn` | CJK (GB*) codec tables — large, C-table-backed; low priority. *(edge — see below)* |
-|  | `test_codecencodings_hk` | CJK (HK) codec tables — large, C-table-backed; low priority. *(edge — see below)* |
-|  | `test_codecencodings_iso2022` | ISO-2022 stateful codecs — C-backed; low priority. *(edge — see below)* |
-|  | `test_codecencodings_jp` | Japanese codec tables — C-table-backed; low priority. *(edge — see below)* |
+| ❗ | `test_codecencodings_cn` | CJK (GB*) codec tables — large, C-table-backed; low priority. *(edge — see below)* |
+| ❗ | `test_codecencodings_hk` | CJK (HK) codec tables — large, C-table-backed; low priority. *(edge — see below)* |
+| ❗ | `test_codecencodings_iso2022` | ISO-2022 stateful codecs — C-backed; low priority. *(edge — see below)* |
+| ❗ | `test_codecencodings_jp` | Japanese codec tables — C-table-backed; low priority. *(edge — see below)* |
 | ✅ | `test_codecencodings_kr` | Korean codec tables — C-table-backed; low priority. *(edge — see below)* |
-|  | `test_codecencodings_tw` | Traditional-Chinese codec tables — C-table-backed; low priority. *(edge — see below)* |
+| ❗ | `test_codecencodings_tw` | Traditional-Chinese codec tables — C-table-backed; low priority. *(edge — see below)* |
 |  | `test_codecmaps_cn` | CJK codec round-trip maps (network-fetched data) — low priority. *(edge — see below)* |
 |  | `test_codecmaps_hk` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 |  | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
@@ -413,16 +413,16 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_html` | html escaping/entities — pure (web stack). |
 | ✅ | `test_htmlparser` | html.parser — pure (web stack). |
 | ✅ | `test_http_cookiejar` | http.cookiejar — pure (web stack). |
-|  | `test_http_cookies` | http.cookies — pure (web stack). |
-|  | `test_httplib` | http.client — web stack (needs socket bridge). |
+| ❗ | `test_http_cookies` | http.cookies — pure (web stack). |
+| ❗ | `test_httplib` | http.client — web stack (needs socket bridge). |
 |  | `test_httpservers` | http.server — web stack (needs socket bridge). |
 |  | `test_imaplib` | imaplib — IMAP client (net stack). |
 |  | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
 |  | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
 | ✅ | `test_ipaddress` | ipaddress — pure Python. |
-|  | `test_mailbox` | mailbox — email adjacent, but backed by filesystem mailboxes. *(edge — see below)* |
+| ❗ | `test_mailbox` | mailbox — email adjacent, but backed by filesystem mailboxes. *(edge — see below)* |
 |  | `test_mimetypes` | mimetypes — pure lookup tables (web stack). |
-|  | `test_minidom` | xml.dom.minidom (vendored xml). |
+| ❗ | `test_minidom` | xml.dom.minidom (vendored xml). |
 |  | `test_modulefinder` | modulefinder — static import graph analysis (tooling). *(edge — see below)* |
 | ✅ | `test_multibytecodec` | Multibyte codec engine — C-backed CJK; low priority. *(edge — see below)* |
 | ✅ | `test_netrc` | netrc — pure parser (net-config). |
@@ -459,7 +459,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_wave` | wave — pure WAV container parsing (audio format). *(edge — see below)* |
 |  | `test_wsgiref` | wsgiref (vendored) — WSGI reference (web stack). |
 | ✅ | `test_xml_dom_minicompat` | xml.dom minicompat (vendored xml). |
-|  | `test_xml_dom_xmlbuilder` | xml.dom xmlbuilder (vendored xml). |
+| ❗ | `test_xml_dom_xmlbuilder` | xml.dom xmlbuilder (vendored xml). |
 | ✅ | `test_xml_etree` | xml.etree.ElementTree (vendored xml). |
 |  | `test_xmlrpc` | xmlrpc — web stack. |
 | ✅ | `test_zipapp` | zipapp — build/run .pyz apps (zip + exec). *(edge — see below)* |
@@ -813,8 +813,9 @@ re-tier. Grouped by the call to make:
 The manifest grew 19 → 32 → 50 modules in phases 1–4, then to 105 entries by
 2026-09-27, 114 with the tracked baselines below, 115 with
 `test_contextlib`, 215 by 2026-11-10, 225 with the ten modules wired after
-the re-trial of 2026-12-13, and 231 with the six P3 modules wired after the
-re-trial of 2026-12-18 ([Trialed and deferred](#trialed-and-deferred)).
+the re-trial of 2026-12-13, 231 with the six P3 modules wired after the
+re-trial of 2026-12-18, and 241 with the ten P4 modules wired on 2026-12-19
+([Trialed and deferred](#trialed-and-deferred)).
 Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
@@ -842,7 +843,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_csv`, `test_strftime`, `test_strptime`, `test_ucn`, `test_univnewlines`.
+Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_http_cookies`, `test_httplib`, `test_mailbox`, `test_minidom`, `test_strftime`, `test_strptime`, `test_ucn`, `test_univnewlines`, `test_xml_dom_xmlbuilder`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
@@ -905,8 +906,10 @@ modules whose Status was blank. Its results are in
 [a comment on #1382](https://github.com/GemTalk/Grail/issues/1382#issuecomment-7859564415):
 19 run today, 29 are one missing name away, 14 are blocked by a defect
 (ten of them on `TestLoader.discover`, #1237) and 10 need the network or
-downloaded data. The six P3 modules among the 19 were wired then; their
-scores and causes are in their comment in `scripts/cpython_suite_manifest.txt`.
+downloaded data. The six P3 modules among the 19 were wired then, and ten
+P4 modules on 2026-12-19: the web, mail and `xml.dom` ones and the five CJK
+codec modules, which score OK. Their
+scores and causes are in their comments in `scripts/cpython_suite_manifest.txt`.
 
 The trial before it was a re-run on 2026-12-13 of #1382's 43 modules (all the P1
 and P2 modules then unmeasured, plus `test_argparse` and `test_array`), at
