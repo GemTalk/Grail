@@ -900,6 +900,25 @@ test.test_flufl
 test.test_unicode_identifiers
 test.test_utf8source
 
+# --- Core language (added 2026-12-19): tokenize and tabnanny ---
+#
+# test_tokenize and test_tabnanny are CPython 3.14.4's, vendored verbatim, and
+# so are tokenize.py, token.py and tabnanny.py.  tokenize.py replaces a
+# 120-line stand-in that had only open(), detect_encoding() and TokenError, and
+# there was no token module.  CPython's tokenize.py takes its tokens from the C
+# module _tokenize; _tokenize.py is that module rewritten in Python, following
+# the C lexer (3.14.10's), and its token stream matched the C module's on all
+# 37.7M tokens of CPython's Lib/ and on 545 hand-written error cases.
+# test_random_files is skipped (scripts/cpython_suite_skips.txt says why).
+# Measured on Darwin arm64:
+#
+#   tokenize   130t 1F (3 skipped)   test_max_indent: Grail's compile() accepts
+#                                    100 levels of indentation, which CPython's
+#                                    parser refuses; the tokenizer half passes
+#   tabnanny    20t OK (6 skipped)   the command-line tests start a subprocess
+test.test_tokenize
+test.test_tabnanny
+
 # --- Standard library (added 2026-11-02): configparser ---
 #
 # test_configparser is CPython 3.14.4's, vendored verbatim with the
@@ -1077,6 +1096,23 @@ test.test_metaclass
 test.test_pep646_syntax
 test.test_math_property
 
+# --- test_pyclbr (2026-12-19): one of the parser modules from the #1382
+# re-trial, which imported nothing because Grail had no pyclbr.  It is
+# CPython 3.14.4's pyclbr with its test and test/pyclbr_input.py, vendored
+# verbatim, and test/test_importlib/util.py (for uncache), with one GRAIL
+# ADAPTATION (licenses/CPYTHON.md).  Running it also needed
+# importlib.__import__ and importlib.util._find_spec_from_path.  Measured on
+# Darwin arm64:
+#
+#   pyclbr   6t 1F 2E   an ImportFrom had no col_offset (2; fixed by #2720);
+#                       Grail's rename of the name `_` leaks: class `_` is
+#                       named ___unused___, and a class __dict__ lacks
+#                       methods named `_` and `___` (1)
+#
+# Behind those, test_others stops at pickle: Grail has no _pickle, so
+# pickle.Pickler is the pure-Python class pyclbr reads as _Pickler; then
+# sre_parse's NamedIntConstant, a Grail-native class, has no __module__.
+test.test_pyclbr
 # --- Re-trial of #1382 (added 2026-12-18): the six P3 modules that run ---
 #
 # On 2026-12-18 the 72 in-scope modules with a blank Status in
@@ -1105,6 +1141,97 @@ test.test_ucn
 test.test_univnewlines
 test.test_atexit
 
+# --- Re-trial of #1382 (added 2026-12-19): ten P4 modules that run ---
+#
+# Of the 19 modules the 2026-12-18 re-trial found running (results on
+# #1382), these are the P4 web, mail and xml.dom ones, and the five CJK codec
+# modules, which score OK.  Each is CPython 3.14.4's, vendored verbatim, as
+# are the 24 test/cjkencodings/ files the codec modules read beside the six
+# test_codecencodings_kr already had.  The trial's other P4 web module,
+# test_mimetypes, is wired with the vendored mimetypes.py that fixes it.
+# test/multibytecodec_support.py moves from 3.14.0's to 3.14.4's, which adds
+# TestBase.test_null_terminator (gh-101828): every codec test class runs it,
+# so test_codecencodings_kr goes from 54 tests to 57, all passing.  Measured
+# on Darwin arm64:
+#
+#   http_cookies       32t 12F  2E  CookieError not raised (4); js_output's
+#                                   text (2)
+#   httplib           142t 33F 57E  no CONNECT tunnel or proxy (16; Grail's
+#                                   http.client refuses it by design); no
+#                                   HTTPResponse.read1 (15) or .peek (6)
+#   mailbox           376t      5E  str.endswith given bytes (5)
+#   minidom           131t         OK, with xml.dom.expatbuilder (#2729)
+#   xml_dom_xmlbuilder  4t         OK, likewise
+#   codecencodings_cn  76t          OK
+#   codecencodings_hk  19t          OK
+#   codecencodings_iso2022 95t      OK
+#   codecencodings_jp 133t          OK
+#   codecencodings_tw  19t          OK
+#
+# Together they take about 290 s of module time; the codec modules are the
+# slow ones (jp 68 s, iso2022 56 s, cn 30 s).
+test.test_http_cookies
+test.test_httplib
+test.test_mailbox
+test.test_minidom
+test.test_xml_dom_xmlbuilder
+test.test_codecencodings_cn
+test.test_codecencodings_hk
+test.test_codecencodings_iso2022
+test.test_codecencodings_jp
+test.test_codecencodings_tw
+# --- Two P4 modules from the #1382 re-trial (added 2026-12-19) ---
+# The re-trial of 2026-12-18 found 19 of the 72 unwired in-scope modules
+# running; these two are wired here, the other 17 in their own blocks. Each
+# is CPython 3.14.4's, vendored verbatim, as is the test/test_doctest/
+# package, whose sample modules test_zipimport_support imports. test_doctest
+# itself is not wired: its load_tests needs TestLoader.discover (#1237).
+# Measured on Darwin arm64:
+#
+#   pkg                8t 4F 1E    t4.py and t7.py are imported where the
+#                                  package directories t4/ and t7/ should
+#                                  win (test_4, test_7); dir() inside
+#                                  exec(code, globals, locals) lists the
+#                                  globals too (test_2, test_5); a package's
+#                                  dir() has no __cached__ or __doc__ (test_6)
+#   zipimport_support  4t 4E       zipimport has no _zip_directory_cache (4)
+test.test_pkg
+test.test_zipimport_support
+# --- test_mimetypes (added 2026-12-19): with CPython's mimetypes.py ---
+#
+# The 2026-12-18 re-trial on #1382 found it running but erroring in 26 of 29
+# tests: Grail's mimetypes was a Smalltalk module with no MimeTypes,
+# knownfiles, _main, _parse_args or __all__.  CPython 3.14.8's mimetypes.py
+# replaces it, and the test is 3.14.8's to match (3.14.4's asserts an open()
+# without the errors='surrogateescape' 3.14.8 added), with test/mime.types and
+# test/mime.types2.  Measured on Darwin arm64:
+#
+#   mimetypes   44t, 12 skip   OK; the skips: 9 command-line tests that need
+#                              a subprocess, 2 Windows-only, 1 CPython-only
+test.test_mimetypes
+# --- Mail and FTP clients (added 2026-12-19) ---
+#
+# The 2026-12-18 re-trial on #1382 found test_imaplib and test_smtplib one
+# missing module away, and test_ftplib one test.support helper away.
+# imaplib, poplib and smtplib are CPython 3.14.8's, vendored verbatim, and
+# ftplib moves from 3.14.4's to 3.14.8's; test.support gains asynchat and
+# smtpd, and test/ gains mock_socket, all verbatim.  test_imaplib and
+# test_ftplib are 3.14.8's, to match their modules.  Measured on Darwin arm64:
+#
+#   imaplib  234t, 4 skip    OK; CPython 3.14 runs the same 234
+#   smtplib   85t            OK; CPython 3.14 runs the same 85
+#   ftplib    96t 3F, 45 skip  the 3 are TestIPv6Environment (test_af,
+#                            test_makepasv, test_makeport): the client
+#                            reports AF_INET and sends PORT/PASV, not
+#                            EPRT/EPSV.  The 45 skips are the TLS tests,
+#                            which require subprocess support.
+#
+# test_poplib is not wired: it runs TestPOP3Class's 22 tests, then hangs
+# (TIMEOUT at 600 s) in the first TestPOP3_SSLClass test, whose setUp starts
+# an SSL server thread.
+test.test_imaplib
+test.test_smtplib
+test.test_ftplib
 # test_socket (added 2026-12-19)
 #
 # P4.  Measured on Darwin arm64: 749t 27F 127E, 426 skipped (CPython 3.14.8:
