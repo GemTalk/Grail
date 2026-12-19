@@ -5,7 +5,7 @@ STRUCT=('classMethod','nestedDef')
 # None of them is a top-level def, so every def total below leaves them out.
 # ``ii:'' rows are not text: they count each class-method install statement's
 # run-time outcome (P4.6a), and are reported in the install table.
-TEXT_PREFIXES=('ms:','msi:','msr:','cs:','th:','in:','lit:','by:','tx:','cp:','cpb:','cpms:','mh:','mc:','ii:')
+TEXT_PREFIXES=('ms:','msi:','msr:','cs:','th:','in:','lit:','by:','tx:','cp:','cpb:','cpms:','mh:','mc:','ii:','it:')
 def is_text_row(k): return k.startswith(TEXT_PREFIXES)
 def is_cm(k): return k=='classMethod' or k.startswith('cm:')
 def load(files):
@@ -190,12 +190,21 @@ def install_table(c):
     ir=c.get('in:IR+literal',0); direct=c.get('in:IR',0); txt=c.get('in:Grail-Class Methods',0)
     sup=sum(n for k,n in c.items() if k.startswith('in:') and k not in ('in:IR+literal','in:IR','in:Grail-Class Methods','in:redefined-dropped'))
     out=['| install statement in a class build | count | literal MB |','| --- | ---: | ---: |']
-    out.append(f'| IR build, carrying its text twin as a literal (`___irInstallDef:on:or:category:`; since P4.6c only a doit's id) | {ir} | {mb(c.get("lit:IR",0))} |')
+    out.append(f'| IR build, carrying its text twin as a literal (`___irInstallDef:on:or:category:`; since P4.6c only a doit\'s id) | {ir} | {mb(c.get("lit:IR",0))} |')
     out.append(f'| direct IR install, no literal (`___irInstallDef:on:check:category:`, P4.6b: a module-scope class; P4.6c: a method-local, nested or PEP 695 class) | {direct} | 0.00 |')
     out.append(f'| `Grail-Class Methods` compiled from text (a varargs/bigmem/skip forwarder, or a def the seam refuses) | {txt} | |')
     out.append(f'| synthesized support methods compiled from text (accessors, tables, instantiation, ...) | {sup} | |')
     out.append(f'| (all text-compile literals) | {txt+sup} | {mb(c.get("lit:text",0))} |')
     out.append(f'| a redefined def\'s earlier source, not emitted (P4.6a D2: the last source with a key wins) | {c.get("in:redefined-dropped",0)} | |')
+    it=sorted(((n,k[3:]) for k,n in c.items() if k.startswith('it:')),key=lambda r:(-r[0],r[1]))
+    out.append('')
+    out.append(f'Of the {txt} `Grail-Class Methods` text compiles, **{sum(n for n,_ in it)} are a def\'s own translated source** '
+               f'(`it:<kind>:<why>`, P4.6 D1); the other {txt-sum(n for n,_ in it)} are templated support code '
+               '(keyword companions, skip bodies, the bigmem forwarder).\n')
+    if it:
+        out.append('| def kind : why it is text | compiles |')
+        out.append('| --- | ---: |')
+        for n,k in it: out.append(f'| `{k}` | {n} |')
     ii=sorted(((n,k[3:]) for k,n in c.items() if k.startswith('ii:')),key=lambda r:(-r[0],r[1]))
     if ii:
         out.append('')

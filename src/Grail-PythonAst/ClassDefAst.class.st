@@ -1852,6 +1852,7 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 						classSide: classSideBool
 						emitter: e].
 			^ importlib ___irClassDefIdConsumed___: self name: irKey]].
+	self ___irNoteTextInstallOf___: aSource key: irKey classSide: classSideBool.
 	^ self
 		emitCompileMethodOn: self ___stVarName___
 		source: (aSource at: 2)
@@ -4695,6 +4696,85 @@ ClassDefAst >> ___irNonlocalNamesBelow___: aNode [
 ]
 
 { #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irNoteTextInstallOf___: aSource key: irKey classSide: classSideBool [
+	"CENSUS ONLY.  aSource = { selector. source. def-or-nil } is about to be
+	compiled from text at class build (___emitClassBodySource___:key:at:last:
+	classSide:emitter:).  When it is a def's OWN source -- translated Python,
+	not templated support code, whose third element is nil -- count it as
+	``it:<kind>:<why>'', so what a class build still compiles from translated
+	Python has a row of its own inside ``in:Grail-Class Methods'' (P4.6 D1).
+
+	<kind> is the shape of the def: ``redirected'' (a property accessor under
+	its private selector, ___isRedirectedAccessor___:), ``staticmethod'',
+	``classmethod'' or ``method''.  <why> is why no IR install was emitted:
+
+	  * ``other-def'': the key was registered, by another def (an earlier
+	    def of the name, P4.6 D2);
+	  * ``key-mismatch'': THIS def was registered, under another key -- the
+	    selector its registration carries is not the one its source compiles
+	    under, so the lookup missed (#2447 was this);
+	  * the reason the seam gave when it judged the def
+	    (___irNoteUnregistered___:): ``in-def'' or ``seam-off'' when the class
+	    seam was off for that emit, else the def's ineligibility reason;
+	  * ``unregistered'': none of these -- a registration that was attempted
+	    and failed (a memoized build that raised, counted as a fallback)."
+
+	| def ids why kind |
+	importlib ___irCensusOn___ ifFalse: [^ self].
+	def := aSource at: 3.
+	def isNil ifTrue: [^ self].
+	ids := importlib ___irClassDefIdsFor___: self.
+	why := (ids includesKey: irKey)
+		ifTrue: [#'other-def']
+		ifFalse: [(ids anySatisfy: [:entry | entry size >= 3 and: [(entry at: 3) == def]])
+			ifTrue: [#'key-mismatch']
+			ifFalse: [(SessionTemps current at: #'___grailIRCensusUnregistered___' otherwise: nil)
+				ifNil: [#unregistered]
+				ifNotNil: [:noted | noted at: def ifAbsent: [#unregistered]]]].
+	kind := (self ___isRedirectedAccessor___: def)
+		ifTrue: ['redirected']
+		ifFalse: [(def isKindOf: StaticFunctionDefAst)
+			ifTrue: ['staticmethod']
+			ifFalse: [classSideBool ifTrue: ['classmethod'] ifFalse: ['method']]].
+	importlib ___irCensusNote___: ('it:' , kind , ':' , why asString) asSymbol
+		module: importlib ___irCensusModuleName___
+		def: name asString , '.' , def name asString count: 1
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irNoteUnregistered___: aDef [
+	"CENSUS ONLY.  The class-method seam has just judged aDef and not registered
+	it.  Remember why, for ___irNoteTextInstallOf___:key:classSide:, which counts
+	the def's text compile at emission, where this context is gone, else the
+	def's ineligibility reason.  When the seam is off for this emit
+	(importlib ___irClassSeamEnabled___):
+
+	  * ``in-def'' for a class inside a def.  On the IR arm the emit that gets
+	    here is that def's TEXT: the text twin a class-body method's source is
+	    generated as whatever path builds it, discarded when the def is built
+	    through IR (the class's real install is then counted as ``ii:memo''),
+	    or the def's own text when it is not;
+	  * ``seam-off'' for any other class: one the census sees compiled from
+	    text because its emit does not register."
+
+	| why noted |
+	importlib ___irCensusOn___ ifFalse: [^ self].
+	why := importlib ___irClassSeamEnabled___
+		ifTrue: [[aDef ___irIneligibilityReason___ ifNil: [#unregistered]]
+			on: Error do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: #'invariant:reasonProbeRaised']]
+		ifFalse: [self ___irEnclosingFunctionDef___ isNil
+			ifTrue: [#'seam-off']
+			ifFalse: [#'in-def']].
+	noted := SessionTemps current at: #'___grailIRCensusUnregistered___' ifAbsent: [
+		SessionTemps current at: #'___grailIRCensusUnregistered___' put: IdentityKeyValueDictionary new].
+	noted at: aDef put: why
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irReachesThroughHelperCopy___: aSymbol [
 	"Is aSymbol, a local of a function beyond an intervening class, one this
 	class statement reaches as a variable of the method-local class helper it
@@ -4788,7 +4868,8 @@ ClassDefAst >> ___irRegisterInstanceMethod___: aDef privateName: aStringOrNil [
 	[(importlib ___irClassSeamEnabled___
 		and: [importlib ___irAdmits___: aDef])
 			ifTrue: [importlib ___irRegisterDef: aDef forClass: self
-				name: aDef ___irSelector___ asString]]
+				name: aDef ___irSelector___ asString]
+			ifFalse: [self ___irNoteUnregistered___: aDef]]
 		ensure: [CallAst redirectedAccessor: saved]
 
 ]
@@ -8403,7 +8484,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						and: [importlib ___irAdmits___: def])
 							ifTrue: [importlib ___irRegisterDef: def forClass: self
 								name: 'class>>' , def ___irSelector___ asString
-								classSide: true].
+								classSide: true]
+							ifFalse: [self ___irNoteUnregistered___: def].
 				] ensure: [
 					CallAst selfParameterName: savedSelfForCM.
 				].
@@ -8460,7 +8542,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						and: [importlib ___irAdmits___: def])
 							ifTrue: [importlib ___irRegisterDef: def forClass: self
 								name: 'class>>' , def ___irSelector___ asString
-								classSide: true].
+								classSide: true]
+							ifFalse: [self ___irNoteUnregistered___: def].
 				]
 			] ensure: [
 				CallAst selfParameterName: savedSelfForSM.

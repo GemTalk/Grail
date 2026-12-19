@@ -7087,7 +7087,8 @@ importlib class >> ___irCensusOn: aBoolean [
 
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irCensusReset___ [
-	SessionTemps current removeKey: #'___grailIRCensus___' ifAbsent: []
+	SessionTemps current removeKey: #'___grailIRCensus___' ifAbsent: [].
+	SessionTemps current removeKey: #'___grailIRCensusUnregistered___' ifAbsent: []
 
 ]
 
