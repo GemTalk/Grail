@@ -1,6 +1,8 @@
 In CPython this directory holds the zip/tar fixtures for test_zipfile,
-test_tarfile and friends.  None of those is vendored here yet, so Grail's
-copy carries only this README: test_contextlib's TestChdir needs the
-directory to exist (it chdir()s into it and back), and git does not track
-an empty one.  Vendor the archives from CPython's Lib/test/archivetestdata
-alongside whichever archive test first needs them.
+test_tarfile and friends.  Grail's copy holds test_zipfile's, verbatim from
+CPython 3.14.4's Lib/test/archivetestdata: the three .zip files, exe_with_zip
+and exe_with_z64, and the README.md and header.sh that say how those two were
+made.  The tar fixtures (testtar.tar, testtar.tar.xz, recursion.tar) and
+testdata_module_inside_zip.py are not vendored yet; bring them in with
+whichever test first needs them.  test_contextlib's TestChdir also needs the
+directory to exist (it chdir()s into it and back).

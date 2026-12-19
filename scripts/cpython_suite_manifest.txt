@@ -1248,3 +1248,53 @@ test.test_ftplib
 # 127.0.0.1), and a dozen errors are Smalltalk errors that reach Python
 # untranslated.
 test.test_socket
+# --- Seven packages that TestLoader.discover unblocks (added 2026-12-19) ---
+# Each package's load_tests calls test.support.load_package_tests, which calls
+# TestLoader.discover; until Grail's loader had it (#1237) each scored one
+# error and ran nothing.  Each is CPython 3.14.4's, vendored verbatim, and
+# wired as one row, as `python -m test` runs it.  Measured on Darwin arm64
+# (CPython 3.14.10's test count in brackets):
+#
+#   doctest       73t 11F 2E 4s [58]  the two pdb.set_trace tests are in
+#                                     cpython_suite_skips.txt (Grail's pdb halts
+#                                     into the GemStone debugger, which ends
+#                                     the session); a chained comparison in a
+#                                     doctest example stops it (#2754); Grail's
+#                                     doctest module has more examples of its
+#                                     own than CPython's, hence more tests
+#   future_stmt   31t 4F 2E 1s [31]   annotation strings come back as Grail's
+#                                     codegen (`___fformat___`), u'' prefix
+#                                     dropped, compile() flags
+#   importlib     1056t 62F 648E 94s [1345]  import_helper has no
+#                                     isolated_modules or frozen_modules (218);
+#                                     SmallInteger does not understand
+#                                     #asByteArray (84); ModuleSpec() takes no
+#                                     keywords (62); 8 submodules fail to
+#                                     import: no py_compile (3), _imp,
+#                                     importlib._bootstrap, importlib.readers,
+#                                     importlib.resources._adapters or
+#                                     _thread.TIMEOUT_MAX
+#   tomllib       17t 7F 3E [18]      the parser's error messages and
+#                                     positions, and two checks it does not
+#                                     make
+#   unittest      379t 118F 82E 49s [1094]  Grail's unittest is its own
+#                                     subset: no FunctionTestCase, BaseTestSuite,
+#                                     assertLogs, TextTestRunner(resultclass=);
+#                                     test_discovery, test_program, test_result,
+#                                     test_runner and testmock fail to import
+#   zipfile       379t 3F 18E 108s [387]  no py_compile (8); a bytes-like
+#                                     object is required, not 'tuple' (9)
+#   zoneinfo      24t 23E 1s [277]    Grail ships no tz database (21);
+#                                     test_zoneinfo.test_zoneinfo skips on
+#                                     import because there is no lzma
+#
+# Not wired, though discover now finds their tests: test_inspect needs
+# _pickle, test_pydoc needs py_compile, and test_pathlib's test_pathlib.py does
+# not compile (an f-string with a lone surrogate, #2674).
+test.test_doctest
+test.test_future_stmt
+test.test_importlib
+test.test_tomllib
+test.test_unittest
+test.test_zipfile
+test.test_zoneinfo

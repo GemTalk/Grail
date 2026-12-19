@@ -180,6 +180,16 @@ def requires_lzma(reason='requires lzma'):
     return unittest.skipUnless(lzma, reason)
 
 
+# Upstream's, verbatim.  Grail has no compression.zstd, so it skips, as a
+# CPython built without zstd does; test_zipfile's test_core imports it.
+def requires_zstd(reason='requires zstd'):
+    try:
+        from compression import zstd
+    except ImportError:
+        zstd = None
+    return unittest.skipUnless(zstd, reason)
+
+
 requires_IEEE_754 = _PassthroughDecorator()
 requires_docstrings = _PassthroughDecorator()
 requires_resource = _PassthroughDecorator()
@@ -433,6 +443,40 @@ def exceeds_recursion_limit():
         return sys.getrecursionlimit() + 100
     except Exception:
         return 1100
+
+
+# Upstream's pair, verbatim but for the _testinternalcapi branch, which Grail
+# has no module for: the depth is counted by walking sys._getframe(), as
+# upstream does when that module is missing.  test_tomllib reads
+# get_recursion_available() to size its deeply nested documents.
+def get_recursion_depth():
+    """Get the recursion depth of the caller function.
+
+    In the __main__ module, at the module level, it should be 1.
+    """
+    try:
+        depth = 0
+        frame = sys._getframe()
+        while frame is not None:
+            depth += 1
+            frame = frame.f_back
+    finally:
+        # Break any reference cycles.
+        frame = None
+
+    # Ignore get_recursion_depth() frame.
+    return max(depth - 1, 1)
+
+
+def get_recursion_available():
+    """Get the number of available frames before RecursionError.
+
+    It depends on the current recursion depth of the caller function and
+    sys.getrecursionlimit().
+    """
+    limit = sys.getrecursionlimit()
+    depth = get_recursion_depth()
+    return limit - depth
 
 
 # --- objects with unusual equality, used by a few tests ---------------
@@ -1477,6 +1521,15 @@ def darwin_malloc_err_warning(test_name):
 # Grail has one interpreter lock by construction (green threads on one gem),
 # so the free-threading build's flag is False, as it is on a default CPython.
 Py_GIL_DISABLED = False
+
+
+# Upstream's, verbatim; with the flag False it returns the test unchanged.
+# test_importlib's test_util decorates with it.
+def expected_failure_if_gil_disabled():
+    """Expect test failure if the GIL is disabled."""
+    if Py_GIL_DISABLED:
+        return unittest.expectedFailure
+    return lambda test_case: test_case
 
 # Upstream's, verbatim: the size of a C struct with a PyObject header, as
 # CPython lays it out on a 64-bit build.  Pure arithmetic over struct.calcsize,

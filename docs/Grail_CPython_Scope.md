@@ -27,11 +27,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 80 | 8 | 2 | 90 |
-| P2 | 31 | 1 | 2 | 34 |
-| P3 | 34 | 7 | 15 | 56 |
-| P4 | 28 | 20 | 27 | 75 |
-| **In-scope** | **173** | **36** | **46** | **255** |
+| P1 | 80 | 9 | 1 | 90 |
+| P2 | 31 | 2 | 1 | 34 |
+| P3 | 34 | 10 | 12 | 56 |
+| P4 | 28 | 22 | 25 | 75 |
+| **In-scope** | **173** | **43** | **39** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **209 are wired into the harness** (P1 88 · P2 32 · P3 41 · P4 48) and **173 of those score OK**.
+Of the 255 in-scope modules, **216 are wired into the harness** (P1 89 · P2 33 · P3 44 · P4 50) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -223,7 +223,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_format` | str formatting / format() (language). |
 | ✅ | `test_fstring` | f-strings (language). |
 | ✅ | `test_funcattrs` | Function/method attributes (language). |
-|  | `test_future_stmt` | __future__ statements (language). |
+| ❗ | `test_future_stmt` | __future__ statements (language). |
 | ✅ | `test_generator_stop` | PEP 479 StopIteration handling (language). |
 | ✅ | `test_generators` | Generators (language). |
 | ✅ | `test_genericclass` | __class_getitem__ / generic classes (language). |
@@ -317,7 +317,7 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ✅ | `test_string` | string module (vendored) — Formatter/Template (pure). |
 | ✅ | `test_strtod` | String→double conversion (float parsing). |
 | ✅ | `test_textwrap` | textwrap — core (in harness). |
-|  | `test_unittest` | unittest (vendored) — the test framework itself. |
+| ❗ | `test_unittest` | unittest (vendored) — the test framework itself. |
 | ✅ | `test_userdict` | collections.UserDict (vendored). |
 | ✅ | `test_userlist` | collections.UserList (vendored). |
 | ✅ | `test_userstring` | collections.UserString (vendored). |
@@ -347,7 +347,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ❗ | `test_csv` | csv — reader/writer (pure semantics). |
 | ✅ | `test_dataclasses` | dataclasses — pure-Python codegen over classes. |
 | ✅ | `test_difflib` | difflib — pure Python. |
-|  | `test_doctest` | doctest — pure-Python test framework. |
+| ❗ | `test_doctest` | doctest — pure-Python test framework. |
 | ✅ | `test_fnmatch` | fnmatch — pure glob-pattern matching on strings. |
 | ✅ | `test_genericpath` | genericpath — pure string path operations. |
 |  | `test_getopt` | getopt — pure CLI parsing. |
@@ -375,7 +375,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 |  | `test_time` | time — clock/sleep; pure formatting parts in-scope, OS clock parts not. *(edge — see below)* |
 | ✅ | `test_timeit` | timeit — pure timing harness. |
 | ❗ | `test_tokenize` | tokenize — pure Python tokenizer. |
-|  | `test_tomllib` | tomllib — pure-Python TOML parser. |
+| ❗ | `test_tomllib` | tomllib — pure-Python TOML parser. |
 | ✅ | `test_traceback` | traceback — needs frame/tb introspection. *(edge — see below)* |
 | ✅ | `test_typing` | typing — pure-Python type hints. |
 | ❗ | `test_ucn` | \N{...} unicode-name escapes — needs the UCD name table. |
@@ -383,7 +383,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ❗ | `test_univnewlines` | Universal newline handling (text io). |
 | ✅ | `test_warnings` | warnings — pure-Python warning framework. |
 |  | `test_xpickle` | Cross-Python-version pickle compatibility. *(edge — see below)* |
-|  | `test_zoneinfo` | zoneinfo — IANA tz database (needs the tz data files). |
+| ❗ | `test_zoneinfo` | zoneinfo — IANA tz database (needs the tz data files). |
 
 ### P4 — Web · async · net · security · advanced protocols  ·  75 modules
 
@@ -418,7 +418,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 |  | `test_httpservers` | http.server — web stack (needs socket bridge). |
 | ❗ | `test_imaplib` | imaplib — IMAP client (net stack). |
 |  | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
-|  | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
+| ❗ | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
 | ✅ | `test_ipaddress` | ipaddress — pure Python. |
 | ❗ | `test_mailbox` | mailbox — email adjacent, but backed by filesystem mailboxes. *(edge — see below)* |
 | ❗ | `test_mimetypes` | mimetypes — pure lookup tables (web stack). |
@@ -463,7 +463,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_xml_etree` | xml.etree.ElementTree (vendored xml). |
 |  | `test_xmlrpc` | xmlrpc — web stack. |
 | ✅ | `test_zipapp` | zipapp — build/run .pyz apps (zip + exec). *(edge — see below)* |
-|  | `test_zipfile` | zipfile — ZIP archives (pure-ish + zlib codec). *(edge — see below)* |
+| ❗ | `test_zipfile` | zipfile — ZIP archives (pure-ish + zlib codec). *(edge — see below)* |
 |  | `test_zipimport` | zipimport — importing modules from ZIPs. *(edge — see below)* |
 | ❗ | `test_zipimport_support` | zipimport traceback/source support. *(edge — see below)* |
 
@@ -818,8 +818,10 @@ re-trial of 2026-12-18, and 251 on 2026-12-19: ten P4 modules and `test_pkg`
 and `test_zipimport_support` from that re-trial, `test_imaplib`,
 `test_smtplib` and `test_ftplib` beside CPython's mail clients,
 `test_mimetypes` beside its `mimetypes.py`, `test_tokenize`, `test_tabnanny`,
-`test_pyclbr` and `test_socket` ([Trialed and deferred](#trialed-and-deferred)).
-Live per-module rows are
+`test_pyclbr` and `test_socket` ([Trialed and deferred](#trialed-and-deferred)),
+and 258 with the seven test packages that `TestLoader.discover` (#1237) let
+run: `test_doctest`, `test_future_stmt`, `test_importlib`, `test_tomllib`,
+`test_unittest`, `test_zipfile` and `test_zoneinfo`. Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
 
@@ -846,7 +848,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_ftplib`, `test_http_cookies`, `test_httplib`, `test_imaplib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_pkg`, `test_pyclbr`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_ucn`, `test_univnewlines`, `test_xml_dom_xmlbuilder`, `test_zipimport_support`.
+Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_ftplib`, `test_future_stmt`, `test_http_cookies`, `test_httplib`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_pkg`, `test_pyclbr`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_xml_dom_xmlbuilder`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
@@ -911,7 +913,10 @@ modules whose Status was blank. Its results are in
 (ten of them on `TestLoader.discover`, #1237) and 10 need the network or
 downloaded data. The six P3 modules among the 19 were wired then, and ten
 P4 modules on 2026-12-19: the web, mail and `xml.dom` ones and the five CJK
-codec modules, which score OK. Their
+codec modules, which score OK. Once `TestLoader.discover` existed, seven of
+the ten it blocked ran and were wired; `test_inspect` (`_pickle`),
+`test_pydoc` (`py_compile`) and `test_pathlib` (#2674) still stop at
+import. Their
 scores and causes are in their comments in `scripts/cpython_suite_manifest.txt`.
 
 The trial before it was a re-run on 2026-12-13 of #1382's 43 modules (all the P1
@@ -924,7 +929,8 @@ their scores and causes are in their comment in
 `scripts/cpython_suite_manifest.txt`. Six remain unwired: `test_argparse`,
 `test_array`, `test_ordered_dict` and `test_class` still fail at import on the
 blockers #1382 named, and `test_future_stmt` and `test_unittest` load no tests
-until `TestLoader.discover` exists (#1237).
+until `TestLoader.discover` exists (#1237; it has since 2026-12-19, and both
+are wired).
 
 The tables that stood here before #1382 went stale in ten days: `test_str`'s
 missing `_string` and `test_fstring`'s `\N{...}` had been fixed, and
