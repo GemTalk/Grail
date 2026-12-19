@@ -604,11 +604,12 @@ BoundMethod >> ___instanceSideArityMessageFor___: aReceiver given: nGiven [
 	The accepted count is the def's own co_argcount, which counts a receiver
 	parameter when there is one, so the text is right for any Python def that
 	gets here; one with no code object (a Smalltalk-native method) answers
-	nil and keeps the generic message."
+	nil and keeps the generic message.  A MODULE's def is called with no
+	receiver, so nothing is added to its count: ``__getattr__() takes 0
+	positional arguments but 1 was given''."
 
 	| code argc qname given |
-	((aReceiver @env0:isKindOf: Behavior) or: [aReceiver @env0:isKindOf: module])
-		ifTrue: [^ nil].
+	(aReceiver @env0:isKindOf: Behavior) ifTrue: [^ nil].
 	code := [self __code__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	code == nil ifTrue: [^ nil].
 	argc := [code @env1:___pyAttrLoad___: #'co_argcount']
@@ -617,7 +618,10 @@ BoundMethod >> ___instanceSideArityMessageFor___: aReceiver given: nGiven [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	((argc @env0:isKindOf: SmallInteger) and: [qname @env0:isKindOf: CharacterCollection])
 		ifFalse: [^ nil].
-	given := nGiven @env0:+ 1.
+	"A module's function is called with no receiver: ``m.f(1)'' gives f one."
+	given := (aReceiver @env0:isKindOf: module)
+		ifTrue: [nGiven]
+		ifFalse: [nGiven @env0:+ 1].
 	given @env0:> argc ifFalse: [^ nil].
 	^ qname @env0:asString @env0:, '() takes ' @env0:, argc @env0:printString
 		@env0:, ' positional argument' @env0:, ((argc @env0:= 1) ifTrue: [''] ifFalse: ['s'])
@@ -1198,6 +1202,34 @@ BoundMethod >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames
 	this message, naming the same class."
 	^ super @env1:___subclass___: aSymbol
 		instVarNames: ivarNames classInstVarNames: classIvarNames
+
+]
+
+{ #category : 'Grail-Private' }
+BoundMethod >> ___unaryDefShadows___: fixedClass in: rcvrClass [
+	"Does a PARAMETERLESS Python def of this method's name, on a class more
+	derived than fixedClass, shadow the inherited protocol method fixedClass
+	answered for the called arity?  CPython looks the name up once, so the most
+	derived definition is THE attribute whatever its signature, and calling it
+	with the wrong count is that def's TypeError.
+
+	Asked only when fixedClass is a protocol home -- object, ``module'', or one
+	of module's ancestors -- whose methods are Grail's implementation of
+	object's protocol rather than anything a Python class wrote.  The def must
+	be Python's own: a module's top-level def (category 'Grail-Methods') or a
+	method of a Python class.  A Smalltalk method of another arity (set's
+	``__init__:_:'') is an implementation detail, not a shadowing def."
+
+	| owner |
+	(fixedClass == Object or: [fixedClass == module or: [module @env0:inheritsFrom: fixedClass]])
+		ifFalse: [^ false].
+	owner := rcvrClass @env0:whichClassIncludesSelector: sel0 environmentId: 1.
+	(owner == nil or: [owner == fixedClass or: [(owner @env0:inheritsFrom: fixedClass) @env0:not]])
+		ifTrue: [^ false].
+	(owner @env0:categoryOfSelector: sel0 environmentId: 1) == #'Grail-Methods'
+		ifTrue: [^ true].
+	^ [owner ___grailIsPythonClass___ ___isTruthy___]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: false]
 
 ]
 
@@ -2282,9 +2314,29 @@ BoundMethod >> value: positional value: kwargs [
 				the fixed-arity fast path."
 				varargsClass := rcvrClass @env0:whichClassIncludesSelector: pinnedVarargs environmentId: 1.
 				(varargsClass @env0:notNil and: [varargsClass @env0:inheritsFrom: fixedClass])
-					ifFalse: [^ actualReceiver
-						perform: fixedSel
-						env: 1 withArguments: actualArgs].
+					ifFalse: [
+						"The same rule for a def that takes NO parameter: it compiles to
+						the bare unary selector and gets no ``_name:kw:'' forwarder, so
+						the check above cannot see it, and an inherited PROTOCOL method of
+						the called arity ran instead.  A module's ``def __getattr__():''
+						lost to object's ``__getattr__:'', so ``m.nope'' (PEP 562) and
+						``m.__getattr__('x')'' answered AttributeError where CPython
+						raises TypeError (test_module test_module_getattr_errors).  Only
+						protocol homes -- object, module and module's ancestors -- are
+						asked, and that identity test comes first, so an ordinary call
+						pays no method lookup: a responds-to that MISSES, the usual
+						answer, re-walks the chain uncached."
+						(nargs @env0:> 0
+							and: [sel0 @env0:notNil
+							and: [self ___unaryDefShadows___: fixedClass in: rcvrClass]]) ifTrue: [
+								^ TypeError ___signal___: ((self ___instanceSideArityMessageFor___: actualReceiver
+										given: nargs)
+									@env0:ifNil: [selector @env0:asString @env0:, '() takes 0 positional arguments but '
+										@env0:, nargs @env0:printString
+										@env0:, ((nargs @env0:= 1) ifTrue: [' was given'] ifFalse: [' were given'])])].
+						^ actualReceiver
+							perform: fixedSel
+							env: 1 withArguments: actualArgs].
 			].
 		].
 	].

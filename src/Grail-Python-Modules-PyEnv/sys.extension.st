@@ -1047,14 +1047,26 @@ sys >> _getsizeof: positional kw: kwargs [
 	CPython adds the garbage collector's header for a GC-tracked object; a
 	GemStone object has none, so nothing is added.  A TypeError from
 	__sizeof__ answers ``default'' when one is given, and the answer must be a
-	non-negative int -- CPython's checks and messages."
+	non-negative int -- CPython's checks and messages.
 
-	| obj default size |
+	A __sizeof__ that is a class attribute -- ``C.__sizeof__ = f'', a
+	descriptor -- is found on the TYPE, as CPython's _PyObject_LookupSpecial
+	finds it, and bound by the descriptor protocol: the compiled
+	object.__sizeof__ every instance answers would otherwise win (test_descr
+	test_special_method_lookup).  Not for a class, whose own attributes are
+	not its type's."
+
+	| obj default size fn |
 	obj := positional @env0:at: 1.
 	default := (positional __len__ @env0:> 1)
 		ifTrue: [positional @env0:at: 2]
 		ifFalse: [nil].
-	size := [obj @env1:__sizeof__]
+	fn := (obj @env0:isKindOf: Behavior)
+		ifTrue: [nil]
+		ifFalse: [obj @env1:___typeDunder___: #'__sizeof__'].
+	size := [fn == nil
+			ifTrue: [obj @env1:__sizeof__]
+			ifFalse: [obj @env1:___callTypeAttr___: fn with: #()]]
 		@env0:on: TypeError
 		do: [:ex |
 			default @env0:isNil ifTrue: [ex @env0:pass].
