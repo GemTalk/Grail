@@ -371,6 +371,31 @@ ImportlibTestCase >> testEncodeModuleNameKeepsCase [
 ]
 
 { #category : 'Grail-Tests - Class Name Encoding' }
+ImportlibTestCase >> testEncodeModuleNameNotAnIdentifier [
+	"A module name GemStone would refuse as a class name (ArgumentError 2149)
+	is escaped, as the ast module escapes a name source cannot hold: the
+	prefix, ``_'' doubled, any other non-alphanumeric ``_x<hex>_''.  A name
+	that begins as an escape does is escaped too, so it cannot take the class
+	of the module whose escape it spells.  A name GemStone accepts, a
+	non-ASCII letter included, keeps its spelling."
+
+	| cafe |
+	self assert: (importlib ___asSmalltalkModuleName___: '@test_1_tmp')
+		equals: #'__grail__x40_test__1__tmp'.
+	self assert: (importlib ___asSmalltalkModuleName___: 'a-b') equals: #'__grail_a_x2d_b'.
+	self assert: (importlib ___asSmalltalkModuleName___: '1abc') equals: #'__grail_1abc'.
+	self assert: (importlib ___asSmalltalkModuleName___: 'pkg.my-mod')
+		equals: #'__grail_pkg_x2e_my_x2d_mod'.
+	self assert: (importlib ___asSmalltalkModuleName___: '__grail_a_x2d_b')
+		equals: #'__grail_____grail__a__x2d__b'.
+	cafe := 'caf' , (String with: (Character codePoint: 233)).
+	self assert: (importlib ___asSmalltalkModuleName___: cafe) equals: cafe asSymbol.
+	#('@test_1_tmp' 'a-b' '1abc' 'pkg.my-mod' '__grail_a_x2d_b') do: [:each |
+		self assert: (importlib ___asSmalltalkModuleName___: each) isValidIdentifier]
+
+]
+
+{ #category : 'Grail-Tests - Class Name Encoding' }
 ImportlibTestCase >> testEncodeReturnsSymbol [
 	"Result is a Symbol regardless of input type — class-creation APIs
 	require a Symbol class name."
