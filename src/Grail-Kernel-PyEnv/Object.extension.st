@@ -369,7 +369,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 Object class >> ___cpythonNativeStdlibFunctions___ [
 	"Each top-level module of Grail's stdlib that CPython has, with the
 	module-level defs that are not Python functions there -- a builtin, a
-	bound method, a special form.  256 names in 44 modules; a module with none
+	bound method, a special form.  257 names in 44 modules; a module with none
 	is listed with an empty array, so that it is known.  See
 	___grailMayStandInForABuiltin___:.
 
@@ -394,6 +394,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'_ssl' #( 'RAND_add' 'RAND_bytes' 'RAND_status' '_test_decode_cert' 'get_default_verify_paths' 'nid2obj' 'txt2obj' )
 		'_string' #( 'formatter_field_name_split' 'formatter_parser' )
 		'_strptime' #( '_thread_allocate_lock' )
+		'_types' #()
 		'_typing' #( '_idfunc' )
 		'_warnings' #( '_acquire_lock' '_release_lock' )
 		'abc' #( 'get_cache_token' )
@@ -436,6 +437,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'locale' #( '_strcoll' '_strxfrm' 'getencoding' 'localeconv' 'setlocale' )
 		'mailbox' #()
 		'marshal' #( 'dump' 'dumps' 'load' 'loads' )
+		'mimetypes' #()
 		'netrc' #()
 		'ntpath' #()
 		'nturl2path' #()
@@ -472,7 +474,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'tarfile' #( 'open' )
 		'tempfile' #()
 		'textwrap' #()
-		'threading' #( 'Lock' 'excepthook' 'get_ident' )
+		'threading' #( 'Lock' '_get_main_thread_ident' 'excepthook' 'get_ident' )
 		'timeit' #()
 		'tokenize' #()
 		'tomllib' #()
