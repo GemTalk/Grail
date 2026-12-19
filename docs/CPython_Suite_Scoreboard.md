@@ -235,7 +235,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_structseq | OK | 25 | 0 | 0 | 1 |  |
 | test.test_calendar | OK | 78 | 0 | 0 | 17 |  |
 | test.test_context | OK | 56 | 0 | 0 | 23 |  |
-| test.test_dataclasses | OK | 280 | 0 | 0 | 3 |  |
+| test.test_dataclasses | OK | 280 | 0 | 0 | 2 |  |
 | test.test_memoryio | OK | 182 | 0 | 0 | 5 |  |
 | test.test_unpack_ex | OK | 1 | 0 | 0 | 0 |  |
 | test.test_extcall | OK | 1 | 0 | 0 | 0 |  |
@@ -250,5 +250,5 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_module | ERROR | 39 | 9 | 1 | 1 |  |
 | test.test_genexps | FAIL | 1 | 1 | 0 | 0 |  |
 | test.test_metaclass | FAIL | 1 | 1 | 0 | 0 |  |
-| test.test_pep646_syntax | FAIL | 1 | 1 | 0 | 0 |  |
+| test.test_pep646_syntax | OK | 1 | 0 | 0 | 0 |  |
 | test.test_math_property | SKIP | 2 | 0 | 0 | 2 |  |
