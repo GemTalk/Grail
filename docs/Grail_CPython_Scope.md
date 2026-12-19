@@ -27,11 +27,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 79 | 9 | 2 | 90 |
+| P1 | 80 | 8 | 2 | 90 |
 | P2 | 31 | 1 | 2 | 34 |
 | P3 | 34 | 0 | 22 | 56 |
 | P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **172** | **11** | **72** | **255** |
+| **In-scope** | **173** | **10** | **72** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **172 of those score OK**.
+Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -141,12 +141,12 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 88 | 4661 | 511 | 4099 | 11% |
+| P1 | 88 | 4661 | 511 | 4100 | 11% |
 | P2 | 33 | 4308 | 561 | 3747 | 13% |
-| P3 | 34 | 4260 | 556 | 3704 | 13% |
+| P3 | 34 | 4260 | 555 | 3705 | 13% |
 | P4 | 46 | 3781 | 146 | 3635 | 4% |
 | other | 24 | 1199 | 287 | 911 | 24% |
-| **all** | **225** | **18209** | **2061** | **16096** | **11%** |
+| **all** | **225** | **18209** | **2060** | **16098** | **11%** |
 
 OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_operator` 59 of 112 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_stat` 15 of 22.
 <!-- /test-tally -->
@@ -246,7 +246,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ❗ | `test_module` | Module objects & namespace (language). |
 | ✅ | `test_named_expressions` | Walrus := operator (language). |
 | ❗ | `test_patma` | Structural pattern matching (language). |
-| ❗ | `test_pep646_syntax` | Variadic generics syntax / PEP 646 (language). |
+| ✅ | `test_pep646_syntax` | Variadic generics syntax / PEP 646 (language). |
 | ✅ | `test_positional_only_arg` | Positional-only args / (language). |
 | ✅ | `test_pow` | pow() / ** (language). |
 | ✅ | `test_print` | print() (language/builtin). |
@@ -826,7 +826,7 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**13 of the 225 rows on the committed board are not OK.**
+**12 of the 225 rows on the committed board are not OK.**
 
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
 - `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
@@ -839,7 +839,6 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_module` ERROR, 39 tests: 9 failed, 1 errors, 1 skipped
 - `test.test_genexps` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
-- `test.test_pep646_syntax` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 <!-- /not-ok-rows -->
 
