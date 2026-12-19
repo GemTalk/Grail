@@ -8385,9 +8385,15 @@ PythonParser >> parseStringLiteral [
 { #category : 'Grail-parsing - subscript' }
 PythonParser >> parseSubscript [
 	"Parse a subscript expression which may be a slice or a regular expression.
-	Handles: expr, lower:upper, lower:upper:step, and tuples of slices."
+	Handles: expr, lower:upper, lower:upper:step, and tuples of slices.
 
-	| items first |
+	A TUPLE OF THEM STARTS AT ITS FIRST ELEMENT, as CPython's slices rule
+	spans it: ``x[a, b]'' is a Tuple from column 2.  It was located from the
+	token before the parse position once every element had been read, which is
+	the LAST element, so ast.parse put it at column 5."
+
+	| items first startTok |
+	startTok := self peek.
 	first := self parseSliceOrExpr.
 
 	"Check for tuple of slices: a[1:2, 3]"
@@ -8405,7 +8411,7 @@ PythonParser >> parseSubscript [
 		^TupleAst new
 			elts: items;
 			ctx: self loadCtx;
-			from: (tokens at: position - 1) to: self lastToken ; yourself
+			from: startTok to: self lastToken ; yourself
 	].
 
 	"``a[*b]'' is ``a[(*b,)]'' (PEP 646): a lone starred index is a one-element
@@ -8415,7 +8421,7 @@ PythonParser >> parseSubscript [
 		^ TupleAst new
 			elts: { first };
 			ctx: self loadCtx;
-			from: (tokens at: position - 1) to: self lastToken ; yourself].
+			from: startTok to: self lastToken ; yourself].
 
 	^first
 
