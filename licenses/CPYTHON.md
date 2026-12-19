@@ -63,6 +63,8 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/configparser.py` | `Lib/configparser.py` | Verbatim from **3.14.8**, not 3.14.4: 3.14.8's write() folds a value's `\r\n` and `\r` as well as `\n`, which Grail's earlier subset already did (`tests/python/stdlib_3148_fixes.py`), so 3.14.4's would have undone it. Replaces that subset |
 | `src/python/stdlib/test/configdata/` | `Lib/test/configdata/` | Verbatim from 3.14.4: the INI files test_configparser reads |
 | `src/python/stdlib/keyword.py` | `Lib/keyword.py` | Verbatim from 3.14.4 (CPython generates it from the grammar; identical in 3.14.8). Replaces Grail's earlier stub |
+| `src/python/stdlib/token.py`, `tokenize.py`, `tabnanny.py` | `Lib/token.py`, `Lib/tokenize.py`, `Lib/tabnanny.py` | Verbatim from 3.14.4. `tokenize.py` replaces Grail's earlier stand-in, which had only `open`, `detect_encoding` and `TokenError` |
+| `src/python/stdlib/_tokenize.py` | (original) | ORIGINAL Grail code: the C module `_tokenize` (`Python/Python-tokenize.c`) rewritten in Python, following the C lexer (`Parser/lexer/`) so that its `TokenizerIter` yields the same tokens and raises the same errors |
 | `src/python/stdlib/test/tokenizedata/` | `Lib/test/tokenizedata/` | Verbatim from 3.14.4: the sources and token streams the tokenizer and source-encoding tests read |
 | `src/python/stdlib/test/encoded_modules/` | `Lib/test/encoded_modules/` | Verbatim from 3.14.4: the ISO-8859-1 and KOI8-R modules test_source_encoding imports |
 | `src/python/stdlib/test/test_module/` | `Lib/test/test_module/` | Verbatim from 3.14.4: the test module and the helper modules it imports |

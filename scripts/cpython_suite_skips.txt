@@ -671,3 +671,13 @@ test.test_types|TypesTests.test_internal_sizes|asserts object.__basicsize__ and 
 # watchdog here and scored TIMEOUT (refresh run 40106128072).  The same shape
 # as test_itertools' test_tee_concurrent above.
 test.test_signal|StressTest.test_stress_modifying_handlers|real-thread contention: a busy raise_signal() loop in a thread never yields under Grail's cooperative green threads, so the waiting main thread hangs the session (Linux TIMEOUT at 1800s, refresh run 40106128072)
+# test_tokenize's test_random_files round-trips 10 random test*.py files, or
+# every one of them when the "cpu" resource is enabled -- and Grail's
+# test.support enables it for every module.  That is all 205 corpus test files,
+# 1.6M tokens, each file tokenized four times and untokenized three.  Grail's
+# tokenizer is pure Python (_tokenize.py, the C module rewritten) and measured
+# 260-600 us per token through tokenize.tokenize on the Mac, so the test alone
+# would run 30-65 minutes, and the module would score TIMEOUT, losing every
+# other test's result.  The same round trip runs on hand-picked sources in
+# TestRoundtrip's other tests.
+test.test_tokenize|TestRoundtrip.test_random_files|round-trips all 205 corpus test files (1.6M tokens, four tokenizations each) with the cpu resource on; at Grail's 260-600 us per token that is 30-65 minutes, so the module would score TIMEOUT

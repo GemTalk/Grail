@@ -900,6 +900,25 @@ test.test_flufl
 test.test_unicode_identifiers
 test.test_utf8source
 
+# --- Core language (added 2026-12-19): tokenize and tabnanny ---
+#
+# test_tokenize and test_tabnanny are CPython 3.14.4's, vendored verbatim, and
+# so are tokenize.py, token.py and tabnanny.py.  tokenize.py replaces a
+# 120-line stand-in that had only open(), detect_encoding() and TokenError, and
+# there was no token module.  CPython's tokenize.py takes its tokens from the C
+# module _tokenize; _tokenize.py is that module rewritten in Python, following
+# the C lexer (3.14.10's), and its token stream matched the C module's on all
+# 37.7M tokens of CPython's Lib/ and on 545 hand-written error cases.
+# test_random_files is skipped (scripts/cpython_suite_skips.txt says why).
+# Measured on Darwin arm64:
+#
+#   tokenize   130t 1F (3 skipped)   test_max_indent: Grail's compile() accepts
+#                                    100 levels of indentation, which CPython's
+#                                    parser refuses; the tokenizer half passes
+#   tabnanny    20t OK (6 skipped)   the command-line tests start a subprocess
+test.test_tokenize
+test.test_tabnanny
+
 # --- Standard library (added 2026-11-02): configparser ---
 #
 # test_configparser is CPython 3.14.4's, vendored verbatim with the
