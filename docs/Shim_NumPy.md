@@ -1530,10 +1530,8 @@ test compares, 7 of which differed before the change. The numpy census, and 52
 cases that construct numpy, `numpy.random` and pydantic types and subclasses of
 them, give the same output before and after in both modes.
 
-Still open, besides the gaps under Stage 17:
-* A type from a spec with no `Py_tp_new` does not inherit its base's `tp_new`, so
-  calling it raises `cannot create` where CPython makes one. `InitHeap` names its
-  `tp_new` for that reason.
+Still open, besides the gaps under Stage 17 (the spec type's `tp_new` that was
+listed here is fixed in Stage 20):
 * `str()` of a `pydantic_core.PydanticCustomError` answers its arguments as a
   tuple, `('t', 'msg {x}', {'x': 1})`, where CPython answers `msg 1`. The C
   type's `__str__` is not the one called.
@@ -1605,6 +1603,50 @@ Still open (all were so before):
   `'ufunc'`.
 * `hash(numpy.complex128(1+2j))` raises `TypeError`: the float rule above does
   not cover complex.
+
+## Stage 20 (2026-12-18): a type from a spec takes its base's `tp_new`
+
+* **A spec type with no `Py_tp_new` has its base's**, as CPython's
+  `type_ready_set_new` gives a heap type it, and `Py_TPFLAGS_DISALLOW_INSTANTIATION`
+  leaves it none, whatever the spec names. The shim's `type_from_spec` inherited
+  `tp_alloc`, `tp_free` and `tp_init` but left `tp_new` NULL, so calling such a
+  type, or a Python subclass of it with no `__new__`, raised `cannot create`.
+* **Object's `tp_new` refuses arguments when nothing takes them**, as
+  `object_new` does. A spec type on `object` with neither slot now has it, so
+  `Plain(1)` is `_grail_demo.Plain() takes no arguments`, and `S(1)` is
+  `S() takes no arguments` for a Python subclass that defines neither `__new__`
+  nor `__init__`. C cannot see a Python class's `__init__`, so for a subclass the
+  check is in `ShimForeignSubclass class>>___grailMetaclassCall___:kw:`, which
+  asks the shim (`shimForeignTypeTakesNoArgs`) whether the base qualifies.
+* **`T.__new__(S)` checks that S's nearest C base makes its instances with T's
+  `tp_new`**, as `tp_new_wrapper` does, stepping past the mirrors of Python
+  classes as CPython steps past `slot_tp_new`. A type with no `tp_new` reads
+  `__new__` as object's, and calling it made an uninitialised instance:
+  `np.flatiter.__new__(np.flatiter)` answered a `flatiter`, and
+  `np.generic.__new__(np.float64)` a zeroed `np.float64(0.0)`. They now raise
+  CPython's `cannot create 'numpy.flatiter' instances` and
+  `object.__new__(numpy.float64) is not safe, use numpy.float64.__new__()`.
+
+No spec type in the wheels at hand relies on the inheritance. A trace of every
+spec type built without `Py_tp_new` while importing numpy, `numpy.random`,
+pydantic_core, cryptography, rpds, jiter, yaml, multidict, frozenlist,
+propcache, yarl, aiohttp, charset_normalizer, wrapt and cffi found 10, every one
+with `DISALLOW_INSTANTIATION` (Cython's function and generator types, `_sre`'s,
+and `rpds`'s views); PyO3 names a `tp_new` for every class. `_grail_demo`'s
+`NewHeap` (on `Init`), `Plain` (on `object`) and `Sealed`
+(`DISALLOW_INSTANTIATION`) are the witnesses. 16 checks through them and 7
+through numpy's types give CPython's results in both freeing modes; before the
+change 10 and 2 of them differed. The numpy census, and the 52 construction
+cases from Stage 18, give the same output before and after in both modes.
+
+Still open (all were so before):
+* `object.__new__(T)` for any C type `T` raises `object.__new__(X): X is not a
+  type object (type)`: Grail's `object.__new__` does not take a C type. CPython
+  makes an instance when `T` has object's `tp_new` (`Plain`) and refuses
+  otherwise.
+* A spec type with no `Py_tp_dealloc` is freed without running its base's
+  destructor, which CPython's `subtype_dealloc` runs, so whatever the base's
+  part refers to is never released. `NewHeap` names `Init`'s for that reason.
 
 ## Repro
 

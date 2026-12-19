@@ -303,6 +303,12 @@ SOURCES = [
     '\\\npass\n        \\\n\npass\n',
     'if 1:\n    \\\n        \\\n  pass\n',
     '\\\n    pass\n',
+    # a default for *args: named, unless *args has a PEP 646 star
+    # annotation, which no refusal rule matches (test_pep646_syntax)
+    'def f(*args: *b = (1,)): pass',
+    'def f(*args: *b=1, c): pass',
+    'def f(*a: int = 3): pass',
+    'def f(*a: (*b,) = 3): pass',
 ]
 
 BYTE_SOURCES = [
@@ -609,6 +615,10 @@ EXPECTED = {
     's273': 'compiled',
     's274': 'compiled',
     's275': ('IndentationError', 'unexpected indent', 2, 4, 2, -1),
+    's276': ('SyntaxError', 'invalid syntax', 1, 17, 1, 18),
+    's277': ('SyntaxError', 'invalid syntax', 1, 16, 1, 17),
+    's278': ('SyntaxError', 'var-positional argument cannot have default value', 1, 15, 1, 16),
+    's279': ('SyntaxError', 'var-positional argument cannot have default value', 1, 17, 1, 18),
     'b000': ('SyntaxError', "Non-UTF-8 code starting with '\\x80' on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details", 1, 2, 1, 2),
     'b001': ('SyntaxError', "Non-UTF-8 code starting with '\\x80' on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details", 1, 3, 1, 3),
     'b002': ('SyntaxError', "Non-UTF-8 code starting with '\\x80' on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details", 1, 4, 1, 4),
