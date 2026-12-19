@@ -1104,3 +1104,20 @@ test.test_csv
 test.test_ucn
 test.test_univnewlines
 test.test_atexit
+
+# test_socket (added 2026-12-19)
+#
+# P4.  Measured on Darwin arm64: 749t 27F 127E, 426 skipped (CPython 3.14.8:
+# 749t, OK, 255 skipped), about 330 s.  It needed contextlib.wraps, three
+# test.support names (requires_linux_version, _get_kernel_version,
+# SOCK_MAX_SIZE), threading_helper.wait_threads_exit and _thread.exit, and its
+# run crashed on the first threaded test until an exception that leaves a
+# _thread.start_new_thread thread stopped taking the whole gem with it.
+#
+# Most of what is left is what GemStone's sockets do not have: Unix-domain
+# sockets (38, socketpair included), sendmsg/recvmsg (28; the Sendmsg*Test
+# server then waits out its timeout, 10 of the 16 rows), dup() (5) and an
+# interface table (3).  IPv6 loopback is IPv4 in GemStone (::1 binds
+# 127.0.0.1), and a dozen errors are Smalltalk errors that reach Python
+# untranslated.
+test.test_socket

@@ -42,10 +42,10 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/support/script_helper.py` | `Lib/test/support/script_helper.py` | **Rewritten**: every helper spawns a subprocess in CPython; Grail's raise `unittest.SkipTest` instead (`run_test_script` too). `make_zip_script` only writes a file, so it is CPython 3.14.4's verbatim |
 | `src/python/stdlib/test/support/numbers.py` | `Lib/test/support/numbers.py` | Verbatim (pure data) |
 | `src/python/stdlib/test/support/testcase.py` | `Lib/test/support/testcase.py` | Verbatim |
-| `src/python/stdlib/test/support/__init__.py` | `Lib/test/support/__init__.py` | **Trimmed**: only the names the corpus imports; CPython's ~3200-line original pulls in subprocess/socket/faulthandler which Grail lacks. The names the census modules needed are appended verbatim from 3.14.4 (marked `GRAIL:`), with `_opcode` and `sys._jit` read through guards because Grail has neither |
+| `src/python/stdlib/test/support/__init__.py` | `Lib/test/support/__init__.py` | **Trimmed**: only the names the corpus imports; CPython's ~3200-line original pulls in subprocess/socket/faulthandler which Grail lacks. The names the census modules needed are appended verbatim from 3.14.4, and test_socket's from 3.14.8 (marked `GRAIL:`), with `_opcode` and `sys._jit` read through guards because Grail has neither |
 | `src/python/stdlib/linecache.py` | `Lib/linecache.py` | Vendored verbatim (needed by `traceback` / `test_traceback`). `_colorize.py` alongside it is an ORIGINAL Grail stub, not derived from CPython, so it carries no PSF attribution. |
 | `src/python/stdlib/test/support/import_helper.py` | `Lib/test/support/import_helper.py` | **Trimmed** to the helpers used by the starter set (no fresh-import isolation in Grail) |
-| `src/python/stdlib/test/support/threading_helper.py` | `Lib/test/support/threading_helper.py` | **Trimmed** (Grail threading is cooperative) |
+| `src/python/stdlib/test/support/threading_helper.py` | `Lib/test/support/threading_helper.py` | **Trimmed** (Grail threading is cooperative). `wait_threads_exit` is a Grail stand-in that waits for nothing: upstream waits on `_thread._count()`, which Grail's `_thread` does not keep |
 | `src/python/stdlib/test/support/warnings_helper.py` | `Lib/test/support/warnings_helper.py` | **Trimmed** to class-based context managers over the `warnings` shim; `import_deprecated` appended verbatim from 3.14.4 |
 | `src/python/stdlib/test/support/os_helper.py` | `Lib/test/support/os_helper.py` | **Trimmed** to the names the curated set imports (`TESTFN`, `unlink`, `temp_dir`, `create_empty_file`), and Windows retry loops left out. The unicode/undecodable/unencodable TESTFN variants, `can_symlink`, `skip_unless_symlink` and `make_bad_fd` are appended verbatim from 3.14.4; `TESTFN` itself stays Grail's fixed name |
 | `src/python/stdlib/test/support/socket_helper.py` | `Lib/test/support/socket_helper.py` | 3.14.4's, without `transient_internet`'s unwrapping of a `URLError`'s `__cause__`; one GRAIL ADAPTATION in `skip_unless_bind_unix_socket`, which makes its AF_UNIX socket inside the `try` because GemStone's sockets refuse one with OSError |
@@ -67,6 +67,7 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/encoded_modules/` | `Lib/test/encoded_modules/` | Verbatim from 3.14.4: the ISO-8859-1 and KOI8-R modules test_source_encoding imports |
 | `src/python/stdlib/test/test_module/` | `Lib/test/test_module/` | Verbatim from 3.14.4: the test module and the helper modules it imports |
 | `src/python/stdlib/xml/dom/` (all eight modules) | `Lib/xml/dom/` | Verbatim from 3.14.8. `expatbuilder.py` builds through Grail's pure-Python `pyexpat` |
+| `src/python/stdlib/test/test_socket.py` | `Lib/test/test_socket.py` | Verbatim from **3.14.8**, to match `socket.py`, which is 3.14.8's |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context
