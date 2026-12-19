@@ -1278,11 +1278,15 @@ AbstractNode >> ___emitCurPosStore___: aLiteralString on: aStream [
 
 { #category : 'Grail-Annotations' }
 AbstractNode >> ___emitExecutionIncludes___: anAnnotation on: e [
-	"``<record> @env0:includes: <n>'': did anAnnotation run?"
+	"Did anAnnotation run?  Asked with Python's ``in'', as CPython's annotate
+	function asks, because user code can rebind the record
+	(PyAnnotate class >> ___annotationRan___:in:)."
 
-	e send: #'includes:' env: 0
-		to: [self ___emitExecutionRecordExpressionOn___: e]
-		with: {[e integer: (self ___executionIndexOf___: anAnnotation)]}
+	e send: #'___annotationRan___:in:' env: 1
+		to: [e var: 'PyAnnotate']
+		with: {
+			[e integer: (self ___executionIndexOf___: anAnnotation)].
+			[self ___emitExecutionRecordExpressionOn___: e]}
 
 ]
 
@@ -2036,20 +2040,18 @@ AbstractNode >> ___emitRecordedAnnotateEntryOf___: anAnnotation on: e [
 
 { #category : 'Grail-Annotations' }
 AbstractNode >> ___emitRecordingExecutionOf___: anAnnotation on: e [
-	"Add anAnnotation's number to this scope's execution record -- after
-	testing for it, so a run that finds it recorded already writes nothing.
-	That is an app's re-run over committed globals, where the record outlives
-	the run (module >> ___storeAnnotate___:, docs/App_Namespaces_Design.md
-	§5.2)."
+	"Add anAnnotation's number to this scope's execution record, through
+	PyAnnotate class >> ___recordAnnotation___:in:, which checks that the
+	record is still a set (user code can rebind it) and writes nothing when
+	the number is there already."
 
 	e space.
 	e statementWithoutNewline: [
-		e
-			ifFalse: [e paren: [self ___emitExecutionIncludes___: anAnnotation on: e]]
-			do: [
-				e send: #'add:' env: 0
-					to: [self ___emitExecutionRecordExpressionOn___: e]
-					with: {[e integer: (self ___executionIndexOf___: anAnnotation)]}]]
+		e send: #'___recordAnnotation___:in:' env: 1
+			to: [e var: 'PyAnnotate']
+			with: {
+				[e integer: (self ___executionIndexOf___: anAnnotation)].
+				[self ___emitExecutionRecordExpressionOn___: e]}]
 
 ]
 
