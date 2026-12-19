@@ -50,6 +50,39 @@ Class {
 }
 
 { #category : 'Grail-parsing' }
+PythonParser class >> ___endOfInputLocationIn___: aSource offset: anOffset endOffset: anEndOffset [
+	"The (filename, lineno, offset, text, end_lineno, end_offset) of an error
+	at a token the END of aSource supplies, not its text: the NEWLINE ending
+	eval or single input that has no newline of its own, or the ENDMARKER.
+	CPython's tokenizer gives such a token no column (col_offset -1:
+	Parser/pegen.c, initialize_token), so its line is the last one the
+	tokenizer read -- a blank or comment line counts, and no input at all is
+	line 0 -- and its text is that line as read, with its newline if it has
+	one: ``exec('@d\n\n')'' is on line 2, '\n'.
+
+	The offsets are not the token's but what the macro that raises the error
+	makes of a column of -1, so the caller gives them (PythonParser >>
+	___signalAtEndOfInput___:message:offset:endOffset:)."
+
+	| lineNo text loc locTuple |
+	(aSource isNil or: [aSource isEmpty])
+		ifTrue: [lineNo := 0. text := '']
+		ifFalse: [
+			loc := self ___sourceLocationIn___: aSource at: aSource size.
+			lineNo := loc @env0:at: 1.
+			text := loc @env0:at: 3].
+	locTuple := Array @env0:new: 6.
+	locTuple @env0:at: 1 put: '<string>'.
+	locTuple @env0:at: 2 put: lineNo.
+	locTuple @env0:at: 3 put: anOffset.
+	locTuple @env0:at: 4 put: text.
+	locTuple @env0:at: 5 put: lineNo.
+	locTuple @env0:at: 6 put: anEndOffset.
+	^ locTuple
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser class >> ___endOfLinePositionIn___: aSource at: aPosition [
 	"The index one PAST the last character of the line containing aPosition.
 
@@ -66,6 +99,28 @@ PythonParser class >> ___endOfLinePositionIn___: aSource at: aPosition [
 	[(pos <= size) and: [((aSource at: pos) == Character lf) not]]
 		whileTrue: [pos := pos + 1].
 	^ pos
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser class >> ___execInputText___: aText evalInput: isEvalInput [
+	"aText as CPython's tokenizer reads it: exec input, and a module's source,
+	end in a newline whether or not they do (Parser/tokenizer/helpers.c,
+	translate_newlines: ``if (exec_input && c != '\n' && c != '\0')''), and
+	eval and single input are read as given.  The newline is real text: a
+	SyntaxError's text is the line it is on, so one on the last line of
+	``exec('a b')'' reads 'a b\n' -- test_eof test_line_continuation_EOF,
+	``'(' was never closed'', ``unexpected indent'' -- where Grail answered
+	'a b'.
+
+	Single input is marked by compile() for its parse, as the filename is
+	(#'GrailSingleInput'), because it reaches the parser as a module parse."
+
+	(isEvalInput == true
+		or: [(SessionTemps current at: #'GrailSingleInput' otherwise: false) == true])
+			ifTrue: [^ aText].
+	(aText isEmpty or: [aText last == Character lf]) ifTrue: [^ aText].
+	^ aText , (String with: Character lf)
 
 ]
 
@@ -438,14 +493,18 @@ PythonParser class >> parse: aString evalInput: isEvalInput [
 
 	The source is read with universal newlines, as the tokenizer reads it, so
 	that an error is located in the text its tokens' positions count
-	(PythonParser >> source:)."
+	(PythonParser >> source:), and exec input with the newline CPython ends it
+	in (___execInputText___:evalInput:).  The module still records the text it
+	was given: the newline is how the input is read, not part of it."
 
-	| parser text |
-	text := PythonTokenizer translateNewlines: aString.
+	| parser given text |
+	given := PythonTokenizer translateNewlines: aString.
+	text := self ___execInputText___: given evalInput: isEvalInput.
 	parser := self basicNew.
 	parser ___evalInput___: isEvalInput.
 	^ [ | module |
 		module := parser source: text; parseModule.
+		module source: given.
 		parser ___signalPendingTabError___.
 		parser ___checkFutureImportsIn___: module.
 		module]
@@ -1238,6 +1297,19 @@ PythonParser >> ___emitTypeParam: p like: ref into: out renaming: aDictionary [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___endOfInputColumn___ [
+	"Where CPython's tokenizer stands in the last line at the end of the input
+	(p->tok->cur - p->tok->line_start, in characters): the line's length,
+	its newline included.  An error raised at the last token read, when the
+	end of the input supplied that token, is placed here
+	(Parser/pegen_errors.c, _PyPegen_raise_error)."
+
+	(source isNil or: [source isEmpty]) ifTrue: [^ 0].
+	^ (PythonParser ___sourceLocationIn___: source at: source size) @env0:at: 2
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___endOfLegacyStatementArgument___ [
 	"The last token of what follows a Python-2 ``print'' or ``exec'' when it
 	parses, else nil.  CPython's invalid_legacy_expression needs
@@ -1335,8 +1407,13 @@ PythonParser >> ___expectColon___: aHeaderName header: aHeaderTok forced: aBoole
 		blockHeader := Array with: aHeaderName
 			with: (aHeaderTok isNil ifTrue: [tok line] ifFalse: [aHeaderTok line]).
 		^ self advance].
-	(aBoolean or: [tok notNil and: [tok type == #NEWLINE]]) ifTrue: [
-		^ self ___syntaxError___: 'expected '':''' at: tok].
+	"A forced token is a known location; invalid_if_stmt and its siblings
+	raise at the last token read, which differs where the end of the input
+	supplied the NEWLINE: ``def f()'' as single input is (1, 0, 'def f()', 1,
+	0), ``if x'' is (1, 4, 'if x', 1, -1)."
+	aBoolean ifTrue: [^ self ___syntaxError___: 'expected '':''' at: tok].
+	(tok notNil and: [tok type == #NEWLINE]) ifTrue: [
+		^ self ___syntaxErrorAtLastToken___: 'expected '':''' at: tok].
 	^ self ___invalidSyntaxAt___: tok
 
 ]
@@ -1382,12 +1459,12 @@ PythonParser >> ___expectIndentedBlock___ [
 	blockHeader := nil.
 	tok := self peek.
 	(tok notNil and: [tok type == #INDENT]) ifTrue: [^ self advance].
-	^ self ___raise___: IndentationError
-		message: (header isNil
+	^ self
+		___raiseIndentedBlockExpected___: (header isNil
 			ifTrue: ['expected an indented block']
 			ifFalse: ['expected an indented block after ' , (header at: 1)
 				, ' on line ' , (header at: 2) printString])
-		from: tok to: tok
+		at: tok
 
 ]
 
@@ -1405,10 +1482,10 @@ PythonParser >> ___expectIndentedBodyAfter___: colon header: aHeaderName line: a
 	[next <= tokens size and: [(tokens at: next) isNewline]] whileTrue: [next := next + 1].
 	(next <= tokens size and: [(tokens at: next) type == #INDENT]) ifTrue: [^ self].
 	next := next <= tokens size ifTrue: [tokens at: next] ifFalse: [nil].
-	^ self ___raise___: IndentationError
-		message: 'expected an indented block after ' , aHeaderName , ' on line '
-			, aLine printString
-		from: next to: next
+	^ self
+		___raiseIndentedBlockExpected___: 'expected an indented block after ' , aHeaderName
+			, ' on line ' , aLine printString
+		at: next
 
 ]
 
@@ -2008,6 +2085,7 @@ PythonParser >> ___invalidSyntaxAt___: aTok [
 			in: source
 			at: ((k - 1) max: lineStart)
 			endOffset: -1].
+	(aTok type == #DEDENT) ifTrue: [^ self ___signalUnexpectedUnindentAt___: aTok].
 	self ___signalStringInterruptionBefore___: aTok.
 	self ___signalMissingCommaBefore___: aTok.
 	^ self ___syntaxError___: 'invalid syntax' at: aTok
@@ -2117,6 +2195,21 @@ PythonParser >> ___isConditionalAfter___: anIndex [
 		(depth = 0 and: [t isKeyword: 'else']) ifTrue: [^ true].
 		k := k + 1].
 	^ false
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isEndOfInputToken___: aTokOrNode [
+	"Whether aTokOrNode is a token the end of the input supplies, not its text:
+	the NEWLINE ending eval or single input that has no newline of its own, or
+	the ENDMARKER.  Grail places both one past the last character; CPython
+	gives them no column (col_offset -1, Parser/pegen.c, initialize_token),
+	and how it then places an error at one depends on how the error is raised
+	(___signalAtEndOfInput___:message:offset:endOffset:)."
+
+	^ (aTokOrNode isKindOf: PythonToken)
+		and: [(aTokOrNode type == #NEWLINE or: [aTokOrNode type == #ENDMARKER])
+		and: [aTokOrNode position isNil or: [aTokOrNode position > source size]]]
 
 ]
 
@@ -2479,6 +2572,7 @@ PythonParser >> ___markAsyncFunctionDef: funcNode [
 	the module-scope case only, where it costs nothing and is what
 	PythonParserTestCase pins."
 
+	self ___requireVersion___: 5 for: 'Async functions are'.
 	funcNode isAsync: true.
 	funcNode class == FunctionDefAst ifTrue: [
 		funcNode changeClassTo: AsyncFunctionDefAst].
@@ -2521,6 +2615,13 @@ PythonParser >> ___numberOf___: aToken [
 
 	| text refusal value |
 	text := aToken value.
+	"At the number, as CPython's number token check (Parser/pegen.c).  The
+	token's value has its underscores taken out, so its source is asked."
+	((aToken position notNil and: [aToken endPosition notNil
+		and: [aToken endPosition <= source size]])
+			and: [(source copyFrom: aToken position to: aToken endPosition) includes: $_])
+				ifTrue: [self ___requireVersion___: 6 for: 'Underscores in numeric literals are'
+					at: aToken].
 	text size > 640 ifFalse: [^ self parseNumberValue: text].
 	value := [self parseNumberValue: text]
 		on: ValueError , NumericError
@@ -2935,7 +3036,7 @@ PythonParser >> ___parseTernary___ [
 				from: startTok to: test].
 		self advance.
 		(self ___canStartExpression___: self peek) ifFalse: [
-			^ self ___syntaxError___:
+			^ self ___syntaxErrorAtLastToken___:
 				'expected expression after ''else'', but statement is given'
 				at: self peek].
 		"``disjunction 'if' disjunction 'else' expression'' -- the else arm
@@ -2994,6 +3095,7 @@ PythonParser >> ___parseTypeParam___ [
 				self ___rejectStarredOperand___.
 				self parseBitwiseOr]
 			ifFalse: [self ___parseUnstarred___].
+		self ___requireVersion___: 13 for: 'Type parameter defaults are'.
 		default := (start to: position - 1) asArray].
 	^ {kind. name. bound. constraints. default. (first to: position - 1) asArray}
 
@@ -3013,6 +3115,8 @@ PythonParser >> ___parseTypeParams___ [
 	(self matchOp: ',') and: [(self atOp: ']') not]] whileTrue.
 	(self atOp: ']') ifFalse: [
 		^ self ___syntaxError___: 'invalid syntax' at: self peek].
+	"At the ``]'', which CPython has just read."
+	self ___requireVersion___: 12 for: 'Type parameter lists are'.
 	^ params
 
 ]
@@ -3075,6 +3179,11 @@ PythonParser >> ___py2StatementKeywordOf___: aStmt [
 { #category : 'Grail-parsing' }
 PythonParser >> ___raise___: aClass message: aMessage from: startTokOrNode to: endTokOrNode [
 	| startPos endPos |
+	"At a token the end of the input supplies, CPython's known location is
+	offset 0 and end_offset 0 on the last line: ``1 +'' as eval input is
+	(1, 0, '1 +', 1, 0)."
+	(self ___isEndOfInputToken___: startTokOrNode) ifTrue: [
+		^ self ___signalAtEndOfInput___: aClass message: aMessage offset: 0 endOffset: 0].
 	startPos := startTokOrNode isNil ifTrue: [nil] ifFalse: [startTokOrNode position].
 	startPos isNil ifTrue: [^ aClass signal: aMessage].
 	endPos := endTokOrNode isNil ifTrue: [nil] ifFalse: [endTokOrNode endPosition].
@@ -3088,6 +3197,29 @@ PythonParser >> ___raise___: aClass message: aMessage from: startTokOrNode to: e
 			ifTrue: [endPos := endTokOrNode position].
 	^ PythonParser ___signal___: aClass message: aMessage in: source
 		from: startPos to: endPos + 1
+
+]
+
+{ #category : 'Grail-token access' }
+PythonParser >> ___raiseIndentedBlockExpected___: aMessage at: aToken [
+	"CPython's IndentationError for a missing block, at aToken, where the block
+	should have begun.  When that is the end of the input -- the end marker, or
+	a dedent the end of input closes -- CPython has no token position to give
+	and reports where its tokenizer stands (Parser/pegen_errors.c,
+	_PyPegen_raise_error, a token whose col_offset is -1): on the last line,
+	after its last character, with end_offset -1, so ``if x:\n'' is (1, 6,
+	'if x:\n', 1, -1).  Grail reported the line after the last one, with no
+	text -- for every block left open at the end of a file, and, once exec
+	input ended in its newline (PythonParser class >>
+	___execInputText___:evalInput:), for ``exec('if x:')'' too."
+
+	(aToken isNil
+		or: [(#(#ENDMARKER #DEDENT) includes: aToken type)
+			and: [aToken position isNil or: [aToken position > source size]]])
+				ifTrue: [
+					^ PythonParser ___signalLocated___: IndentationError
+						message: aMessage in: source at: source size endOffset: -1].
+	^ self ___raise___: IndentationError message: aMessage from: aToken to: aToken
 
 ]
 
@@ -3220,6 +3352,36 @@ PythonParser >> ___reportForTargetFrom___: aPosition comprehension: aBoolean [
 			^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: bad)
 				node: bad]].
 	^ self ___invalidSyntaxAt___: failTok
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___requireVersion___: minor for: aFeature [
+	"CPython's CHECK_VERSION (Parser/pegen.h): refuse a construct a later
+	Python added when the parse was asked for an older one, as
+	``ast.parse(source, feature_version=(3, N))'' asks -- compile() with
+	PyCF_ONLY_AST and _feature_version N, which builtins >> _compile:kw:
+	puts in the session as #GrailFeatureVersion for the parse.  Any other
+	parse has no version and refuses nothing.
+
+	Called as the construct is finished, which is when CPython's grammar
+	actions run, so of two constructs that are both too new the inner one is
+	named.  CPython reports the last token it has read, which by then is
+	usually the one after the construct: so is this."
+
+	^ self ___requireVersion___: minor for: aFeature at: (self peek ifNil: [self lastToken])
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___requireVersion___: minor for: aFeature at: aToken [
+	"___requireVersion___:for:, located at aToken."
+
+	| version |
+	version := SessionTemps current at: #'GrailFeatureVersion' otherwise: nil.
+	(version notNil and: [version < minor]) ifFalse: [^ self].
+	^ self ___syntaxError___: aFeature , ' only supported in Python 3.' , minor printString
+		, ' and greater' at: aToken
 
 ]
 
@@ -3635,6 +3797,32 @@ PythonParser >> ___segmentsFrom: first to: last [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalAtEndOfInput___: aClass message: aMessage offset: anOffset endOffset: anEndOffset [
+	"Raise aClass at a token the end of the input supplies
+	(___isEndOfInputToken___:).  CPython gives such a token a column of -1,
+	and the offsets it reports are what the raising macro makes of that
+	(Parser/pegen.h, Parser/pegen_errors.c), so a caller passes the pair its
+	CPython counterpart produces:
+
+	- at a known location (RAISE_SYNTAX_ERROR_KNOWN_LOCATION and _RANGE: the
+	  generic ``invalid syntax'', and a forced token such as the colon after
+	  ``def f()''), the column plus one: 0 and 0;
+	- at the last token read (RAISE_SYNTAX_ERROR, and _ON_NEXT_TOKEN), where
+	  the tokenizer stands and -1: ___endOfInputColumn___ and -1;
+	- from a token to where the tokenizer stands
+	  (RAISE_SYNTAX_ERROR_STARTING_FROM): 0 and ___endOfInputColumn___.
+
+	Grail reported all three one column past the end of the last line, and
+	the ENDMARKER on the line after it, with no text."
+
+	^ PythonParser
+		___signal___: aClass
+		message: aMessage
+		located: (PythonParser ___endOfInputLocationIn___: source offset: anOffset endOffset: anEndOffset)
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalBareStarTypeCommentAfter___: aComma [
 	"CPython's invalid_star_etc, for type comments: with them requested
 	(``ast.parse(..., type_comments=True)'', PyCF_TYPE_COMMENTS), a bare ``*''
@@ -3833,6 +4021,25 @@ PythonParser >> ___signalNoFStringConversionIn___: aFieldText at: anIndex token:
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalNoImportNamesAt___: aNewline [
+	"CPython's invalid_import and invalid_import_from_targets: ``Expected one
+	or more names after 'import''', from the NEWLINE to where the tokenizer
+	stands (RAISE_SYNTAX_ERROR_STARTING_FROM).  At a newline of the source
+	both are just past it, (1, 7, 'import\n', 1, 7).  Where the end of the
+	input supplied the NEWLINE it has no column, so the error runs from 0 to
+	the end of the line: ``import'' as single input is (1, 0, 'import', 1, 6)."
+
+	(self ___isEndOfInputToken___: aNewline) ifTrue: [
+		^ self ___signalAtEndOfInput___: SyntaxError
+			message: 'Expected one or more names after ''import'''
+			offset: 0 endOffset: self ___endOfInputColumn___].
+	^ PythonParser ___signal___: SyntaxError
+		message: 'Expected one or more names after ''import'''
+		in: source from: aNewline position to: nil
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalNumberRefusal___ [
 	"The error of the first number refused (___numberOf___:)."
 
@@ -3979,6 +4186,10 @@ PythonParser >> ___signalTryWithoutHandler___ [
 	k := position - 1.
 	[k >= 1 and: [(tokens at: k) type ~~ #NEWLINE]] whileTrue: [k := k - 1].
 	k < 1 ifTrue: [^ self ___syntaxError___: 'expected ''except'' or ''finally'' block' at: self peek].
+	(self ___isEndOfInputToken___: (tokens at: k)) ifTrue: [
+		^ self ___signalAtEndOfInput___: SyntaxError
+			message: 'expected ''except'' or ''finally'' block'
+			offset: self ___endOfInputColumn___ endOffset: -1].
 	^ PythonParser ___signalLocated___: SyntaxError
 		message: 'expected ''except'' or ''finally'' block'
 		in: source at: (tokens at: k) position endOffset: -1
@@ -4008,6 +4219,36 @@ PythonParser >> ___signalTypeParamError___: anError at: lb [
 					ifTrue: [ex return: nil]
 					ifFalse: [ex pass]]].
 	^ anError pass
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalUnexpectedUnindentAt___: aDedent [
+	"CPython's error for a parse that fails at a DEDENT: an IndentationError,
+	``unexpected unindent'' (Parser/pegen_errors.c, _Pypegen_set_syntax_error),
+	as a parse that fails at an INDENT is ``unexpected indent''.  CPython's
+	tokenizer gives a DEDENT no column, so the error is where the tokenizer
+	stands (_PyPegen_raise_error), with end_offset -1.  Mid-input that is
+	after the indentation of the line the DEDENT returns to, where Grail
+	places the token: ``if x:\n  @d\ny = 1\n'' is (3, 0, 'y = 1\n', 3, -1).
+	At the end of the input it is after the last character of the last line
+	read: ``if x:\n  @d\n'' is (2, 5, '  @d\n', 2, -1).  Grail said ``invalid
+	syntax'', on the line after the last one when the input ended there."
+
+	| pos loc locTuple |
+	pos := aDedent position.
+	(pos isNil or: [pos > source size]) ifTrue: [
+		^ PythonParser ___signalLocated___: IndentationError
+			message: 'unexpected unindent' in: source at: source size endOffset: -1].
+	loc := PythonParser ___sourceLocationIn___: source at: pos.
+	locTuple := Array @env0:new: 6.
+	locTuple @env0:at: 1 put: '<string>'.
+	locTuple @env0:at: 2 put: (loc @env0:at: 1).
+	locTuple @env0:at: 3 put: (loc @env0:at: 2) - 1.
+	locTuple @env0:at: 4 put: (loc @env0:at: 3).
+	locTuple @env0:at: 5 put: (loc @env0:at: 1).
+	locTuple @env0:at: 6 put: -1.
+	^ PythonParser ___signal___: IndentationError message: 'unexpected unindent' located: locTuple
 
 ]
 
@@ -4100,6 +4341,22 @@ PythonParser >> ___syntaxError___: aMessage node: aNode [
 	"A compile-time error about one construct, located at its node."
 
 	^ self ___syntaxError___: aMessage from: aNode to: aNode
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___syntaxErrorAtLastToken___: aMessage at: aTok [
+	"CPython's RAISE_SYNTAX_ERROR (and _ON_NEXT_TOKEN) at aTok, the last
+	token the parser read.  At a token of the source that is the whole token,
+	as ___syntaxError___:at: has it.  At one the end of the input supplied, it
+	is where the tokenizer stands, with end_offset -1: ``if x'' as single
+	input is (1, 4, 'if x', 1, -1), where the newline of ``if x\n'' gives
+	(1, 5, 'if x\n', 1, 6)."
+
+	(self ___isEndOfInputToken___: aTok) ifTrue: [
+		^ self ___signalAtEndOfInput___: SyntaxError message: aMessage
+			offset: self ___endOfInputColumn___ endOffset: -1].
+	^ self ___syntaxError___: aMessage at: aTok
 
 ]
 
@@ -4240,6 +4497,9 @@ PythonParser >> ___templateFromParts___: parts from: startTok [
 					ctx: self loadCtx;
 					from: loc to: loc; yourself).
 				templateParts add: { f at: 2. conv. spec isNil ifTrue: [nil] ifFalse: [spec asString] }]].
+	"After its fields, as CPython checks the whole t-string once it has read
+	its end."
+	self ___requireVersion___: 14 for: 't-strings are' at: self lastToken.
 	callee := AttributeAst new
 		value: (CallAst new
 			function: (NameAst new id: #'__import__'; ctx: self loadCtx; from: loc to: loc; yourself);
@@ -4738,7 +4998,7 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 			saved := position.
 			([self parseMatchSubject. self peek notNil and: [self peek type == #NEWLINE]]
 				on: SyntaxError do: [:ex | ex return: false])
-					ifTrue: [^ self ___syntaxError___: 'expected '':''' at: self peek].
+					ifTrue: [^ self ___syntaxErrorAtLastToken___: 'expected '':''' at: self peek].
 			position := saved].
 	((tok isKeyword: 'if') and: [(lastStmt isKindOf: PassAst)
 		or: [(lastStmt isKindOf: BreakAst) or: [lastStmt isKindOf: ContinueAst]]]) ifTrue: [
@@ -4990,12 +5250,14 @@ PythonParser >> parseAsync [
 	(self atKeyword: 'for') ifTrue: [
 		| forNode |
 		forNode := self parseFor.
+		self ___requireVersion___: 5 for: 'Async for loops are'.
 		forNode changeClassTo: AsyncForAst.
 		^forNode
 	].
 	(self atKeyword: 'with') ifTrue: [
 		| withNode |
 		withNode := self parseWith.
+		self ___requireVersion___: 5 for: 'Async with statements are'.
 		withNode changeClassTo: AsyncWithAst.
 		^withNode
 	].
@@ -5162,6 +5424,7 @@ PythonParser >> parseAtom [
 		(nxt notNil and: [nxt isKeyword: 'await']) ifTrue: [
 			SyntaxError signal: 'invalid syntax'].
 		value := self parsePrimary.
+		self ___requireVersion___: 5 for: 'Await expressions are'.
 		^AwaitAst new
 			value: value;
 			from: tok to: self lastToken ; yourself
@@ -5706,6 +5969,7 @@ PythonParser >> parseComprehensions [
 			self advance.
 			ifs add: self parseDisjunction.
 		].
+		isAsync = 1 ifTrue: [self ___requireVersion___: 6 for: 'Async comprehensions are'].
 		generators add: (ComprehensionAst new
 			target: target;
 			iter: iter;
@@ -5954,6 +6218,7 @@ PythonParser >> parseExpression [
 		value := self ___inWalrusValue___: true do: [
 			self ___withWalrus___: false do: [self parseExpression]].
 		self setStoreCtx: expr.
+		self ___requireVersion___: 8 for: 'Assignment expressions are'.
 		^NamedExprAst new
 			target: expr;
 			value: value;
@@ -5978,6 +6243,9 @@ PythonParser >> parseExpressionOrAssignment [
 		#('+=' '-=' '*=' '/=' '//=' '%=' '**=' '&=' '|=' '^=' '<<=' '>>=' '@=') includes: tok value]]) ifTrue: [
 		| opTok opStr opClass value |
 		opTok := self advance.
+		"CPython checks ``@='' as it reads the token (its augassign rule)."
+		opTok value = '@=' ifTrue: [
+			self ___requireVersion___: 5 for: 'The ''@'' operator is' at: opTok].
 		opStr := opTok value copyFrom: 1 to: opTok value size - 1. "Remove the '='"
 		opClass := self operatorClassFor: opStr.
 		"CPython: augassign ~ (yield_expr | star_expressions), so
@@ -6039,6 +6307,9 @@ PythonParser >> parseExpressionOrAssignment [
 				and: [simple = 0 or: [classNesting > 0]]])
 				ifTrue: [expr ctx: self storeCtx]
 				ifFalse: [self setStoreCtx: expr].
+			self ___requireVersion___: 6 for: (simple = 1
+				ifTrue: ['Variable annotation syntax is']
+				ifFalse: ['Variable annotations syntax is']).
 			^AnnAssignAst new
 				target: expr;
 				annotation: annotation;
@@ -6929,6 +7200,8 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 	CPython finds this in its symbol table, AFTER the parse, so it is raised
 	as a compiler error (ModuleAst class >> ___syntaxError___:node:): no text
 	unless the file it is reported in has that line, columns in bytes."
+	posonlyargs isEmpty ifFalse: [
+		self ___requireVersion___: 8 for: 'Positional-only parameters are'].
 	seenNames := IdentitySet new.
 	(posonlyargs, args, kwonlyargs,
 		(vararg isNil ifTrue: [#()] ifFalse: [{vararg}]),
@@ -7045,9 +7318,7 @@ PythonParser >> parseImport [
 	"``import'' and nothing else: CPython's invalid_import names what is
 	missing, from the end of the line -- as parseImportFrom does."
 	(self peek notNil and: [self peek type == #NEWLINE]) ifTrue: [
-		^ PythonParser ___signal___: SyntaxError
-			message: 'Expected one or more names after ''import'''
-			in: source from: self peek position to: nil].
+		^ self ___signalNoImportNamesAt___: self peek].
 	names := Array new.
 	names add: self parseImportName.
 	[self matchOp: ','] whileTrue: [
@@ -7097,9 +7368,7 @@ PythonParser >> parseImportFrom [
 	(level = 0 and: [moduleStr isNil]) ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 	self expect: #KEYWORD value: 'import'.
 	(self peek notNil and: [self peek type == #NEWLINE]) ifTrue: [
-		^ PythonParser ___signal___: SyntaxError
-			message: 'Expected one or more names after ''import'''
-			in: source from: self peek position to: nil].
+		^ self ___signalNoImportNamesAt___: self peek].
 	"Parse names"
 	(self matchOp: '*') ifTrue: [
 		"``from X import *'' is legal ONLY at module level.  A star import
@@ -7129,7 +7398,7 @@ PythonParser >> parseImportFrom [
 		names add: self parseFromImportName.
 		[self matchOp: ','] whileTrue: [
 			(hasParen not and: [self peek notNil and: [self peek type == #NEWLINE]]) ifTrue: [
-				^ self ___syntaxError___: 'trailing comma not allowed without surrounding parentheses'
+				^ self ___syntaxErrorAtLastToken___: 'trailing comma not allowed without surrounding parentheses'
 					at: self peek].
 			((aTok := self peek) notNil and: [ aTok isOp: ')']) ifFalse: [
 				names add: self parseFromImportName.
@@ -7292,6 +7561,7 @@ PythonParser >> parseMatch [
 	cases isEmpty ifTrue: [
 		SyntaxError signal: 'expected at least one case block at line ',
 			tok line printString].
+	self ___requireVersion___: 10 for: 'Pattern matching is'.
 	^MatchAst new
 		subject: subject;
 		cases: cases;
@@ -8336,9 +8606,15 @@ PythonParser >> parseStringLiteral [
 { #category : 'Grail-parsing - subscript' }
 PythonParser >> parseSubscript [
 	"Parse a subscript expression which may be a slice or a regular expression.
-	Handles: expr, lower:upper, lower:upper:step, and tuples of slices."
+	Handles: expr, lower:upper, lower:upper:step, and tuples of slices.
 
-	| items first |
+	A TUPLE OF THEM STARTS AT ITS FIRST ELEMENT, as CPython's slices rule
+	spans it: ``x[a, b]'' is a Tuple from column 2.  It was located from the
+	token before the parse position once every element had been read, which is
+	the LAST element, so ast.parse put it at column 5."
+
+	| items first startTok |
+	startTok := self peek.
 	first := self parseSliceOrExpr.
 
 	"Check for tuple of slices: a[1:2, 3]"
@@ -8356,7 +8632,7 @@ PythonParser >> parseSubscript [
 		^TupleAst new
 			elts: items;
 			ctx: self loadCtx;
-			from: (tokens at: position - 1) to: self lastToken ; yourself
+			from: startTok to: self lastToken ; yourself
 	].
 
 	"``a[*b]'' is ``a[(*b,)]'' (PEP 646): a lone starred index is a one-element
@@ -8366,7 +8642,7 @@ PythonParser >> parseSubscript [
 		^ TupleAst new
 			elts: { first };
 			ctx: self loadCtx;
-			from: (tokens at: position - 1) to: self lastToken ; yourself].
+			from: startTok to: self lastToken ; yourself].
 
 	^first
 
@@ -8411,6 +8687,7 @@ PythonParser >> parseTerm [
 		self ___rejectStarredOperand___.
 		self ___rejectNotOperand___: true.
 		right := self parseFactor.
+		(opTok isOp: '@') ifTrue: [self ___requireVersion___: 5 for: 'The ''@'' operator is'].
 		left := BinOpAst new
 			left: left;
 			op: opClass basicNew;
@@ -8452,7 +8729,7 @@ PythonParser >> parseTry [
 
 	"Parse except clauses"
 	[self atKeywordSkippingNewlines: 'except'] whileTrue: [
-		| exceptTok excType excName exceptBody aTok isStarClause starTok |
+		| exceptTok excType excName exceptBody aTok isStarClause starTok bareTypes |
 		exceptTok := self advance. "consume 'except'"
 		"PEP 654 ``except*''.  Consumed HERE, before the type expression:
 		left in place it parsed as a STARRED EXPRESSION -- ``except (*T)''
@@ -8472,12 +8749,13 @@ PythonParser >> parseTry [
 					'cannot have both ''except'' and ''except*'' on the same ''try'''
 					at: exceptTok]].
 		(isStarClause and: [self peek notNil and: [(self atOp: ':') or: [self peek type == #NEWLINE]]])
-			ifTrue: [^ self ___syntaxError___: 'expected one or more exception types' at: self peek].
+			ifTrue: [^ self ___syntaxErrorAtLastToken___: 'expected one or more exception types' at: self peek].
 		excType := nil.
 		excName := nil.
+		bareTypes := false.
 		"``except'' alone on its line is missing its colon (invalid_except_stmt)."
 		(self peek notNil and: [self peek type == #NEWLINE]) ifTrue: [
-			^ self ___syntaxError___: 'expected '':''' at: self peek].
+			^ self ___syntaxErrorAtLastToken___: 'expected '':''' at: self peek].
 		((aTok := self peek) notNil and: [(aTok isOp: ':') not]) ifTrue: [
 			excType := self parseExpression.
 			"PEP 758 (3.14): the types may be listed without parentheses when
@@ -8492,6 +8770,7 @@ PythonParser >> parseTry [
 					^ self ___syntaxError___:
 						'multiple exception types must be parenthesized when using ''as'''
 						from: excType to: self peek].
+				bareTypes := true.
 				excType := TupleAst new
 					elts: types asArray;
 					ctx: self loadCtx;
@@ -8539,6 +8818,8 @@ PythonParser >> parseTry [
 				ifTrue: ['''except*'' statement'] ifFalse: ['''except'' statement'])
 			header: exceptTok forced: false.
 		exceptBody := self parseBlock.
+		bareTypes ifTrue: [
+			self ___requireVersion___: 14 for: 'except expressions without parentheses are'].
 		"Checked HERE rather than at codegen: it is a SyntaxError, so it has
 		to fire while parsing the source that contains it."
 		isStarClause ifTrue: [
@@ -8574,6 +8855,8 @@ PythonParser >> parseTry [
 		self markScopeReturnBlocking.
 	].
 
+	(handlers notEmpty and: [handlers first isStar]) ifTrue: [
+		self ___requireVersion___: 11 for: 'Exception groups are'].
 	^TryAst new
 		body: (self wrapSuite: body);
 		handlers: handlers;
@@ -8604,6 +8887,7 @@ PythonParser >> parseTypeAlias [
 				, target value , '[...] = ...) at line ' , tok line printString].
 	self expect: #OP value: '='.
 	valueExpr := self parseExpression.
+	self ___requireVersion___: 12 for: 'Type statement is'.
 	nameNode := self ___typeAliasTarget___: target.
 	aliasValue := TypeAliasValueAst new
 		aliasName: target value asString;
@@ -9142,7 +9426,7 @@ PythonParser >> tryParseParenthesizedWithItems [
 	read the group as an expression and stop at the ``as'', plain invalid
 	syntax."
 	(ok and: [self peek notNil and: [self peek type == #NEWLINE]]) ifTrue: [
-		^ self ___syntaxError___: 'expected '':''' at: self peek].
+		^ self ___syntaxErrorAtLastToken___: 'expected '':''' at: self peek].
 	(ok and: [self atOp: ':']) ifFalse: [position := saved. ^ nil].
 	^ items
 

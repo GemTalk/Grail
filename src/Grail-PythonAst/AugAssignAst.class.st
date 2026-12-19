@@ -200,13 +200,15 @@ AugAssignAst >> ___emitIRModuleScopeAugOn___: aBuilder [
 
 	    <mod> dynamicInstVarAt: #'c' put: (
 	        (<mod> dynamicInstVarAt: #'c'
-	            ifAbsent: [NameError ___signal___: 'name ''c'' is not defined'])
+	            ifAbsent: [<mod> ___moduleAttrLoad___: #'c'])
 	        ___augmentedOp___: (v) inplace: #'__iadd__:' binary: #'__add__:').
 
 	THE READ IS GUARDED AND THE WRITE IS NOT, which is the asymmetry that makes
 	an unbound global raise NameError rather than answering nil -- CPython's
 	answer, and the one shape of this statement that is an error rather than a
-	value.  The receiver is ___emitIRModuleReceiverOn___: (cut: delete-global)
+	value.  The guard is the plain read's own miss path, not a bare NameError:
+	a module's __doc__, its defs and builtins are found there, so only a name
+	bound nowhere raises (#2682; printSmalltalkOn: says more).  The receiver is ___emitIRModuleReceiverOn___: (cut: delete-global)
 	because a top-level def's ``self'' IS the module while a class method's is
 	not, and spelling it twice is how the two would drift."
 
@@ -221,9 +223,9 @@ AugAssignAst >> ___emitIRModuleScopeAugOn___: aBuilder [
 		with: { aBuilder obj: nameSym.
 			aBuilder inBlockDo: [
 				aBuilder add: (aBuilder
-					send: #'___signal___:'
-					to: (aBuilder globalNamed: #NameError)
-					with: { aBuilder obj: 'name ''' , nameSym asString , ''' is not defined' })] }
+					send: #'___moduleAttrLoad___:'
+					to: (self ___emitIRModuleReceiverOn___: aBuilder)
+					with: { aBuilder obj: nameSym })] }
 		env: 0.
 	"The value's nodes first, then the operation stamped at the STATEMENT, as
 	the text's ___curPos___ store names it and CPython reports it: built
@@ -752,9 +754,19 @@ AugAssignAst >> printSmalltalkOn: aStream [
 	iSel := '__i' , (binSel copyFrom: 3 to: binSel size).
 	"Phase A: when the target is a module-scope name, emit
 	``self @env0:dynamicInstVarAt: #'x' put: ((self @env0:dynamicInstVarAt: #'x'
-	ifAbsent: [NameError]) ___augmentedOp___: value inplace: ... binary: ...).''
-	so the read AND the store both reach the module instance's dynamic-instVar
-	storage.  We emit the load form explicitly because the target's ctx is
+	ifAbsent: [self ___moduleAttrLoad___: #'x']) ___augmentedOp___: value
+	inplace: ... binary: ...).'' so the read AND the store both reach the module
+	instance's dynamic-instVar storage.
+
+	A MISS READS THE NAME AS A PLAIN READ DOES.  The read is CPython's LOAD_NAME
+	/ LOAD_GLOBAL, and a name the module dictionary does not hold is not yet an
+	error: ___moduleAttrLoad___: goes on to the module's computed dunders, its
+	defs and builtins, and raises NameError only past all three.  The bare
+	NameError this used to raise made ``__doc__ += ...'' fail at module level,
+	because a module's __doc__ is answered on demand rather than stored
+	(numpy.typing does it, so ``import pandas'' failed, #2682); a top-level def
+	and a builtin raised NameError the same way.  The stored value stays the
+	fast path.  We emit the load form explicitly because the target's ctx is
 	Store — calling printSmalltalkOn: on it would yield a bare identifier (the
 	wrong form for a read).
 
@@ -790,13 +802,10 @@ AugAssignAst >> printSmalltalkOn: aStream [
 				nextPutAll: ''' put: (('; nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env0:dynamicInstVarAt: #''';
 				nextPutAll: target id;
-				nextPutAll: ''' ifAbsent: [NameError ___signal___: ''name ';
-				nextPut: $';
-				nextPut: $';
+				nextPutAll: ''' ifAbsent: ['; nextPutAll: self ___moduleStoreReceiverExpr___;
+				nextPutAll: ' @env1:___moduleAttrLoad___: #''';
 				nextPutAll: target id;
-				nextPut: $';
-				nextPut: $';
-				nextPutAll: ' is not defined'']) @env1:___augmentedOp___: '.
+				nextPutAll: ''']) @env1:___augmentedOp___: '.
 			value printSmalltalkWithParenthesisOn: aStream.
 			aStream nextPutAll: ' inplace: #'''; nextPutAll: iSel;
 				nextPutAll: ''' binary: #'''; nextPutAll: binSel; nextPutAll: ''').'.

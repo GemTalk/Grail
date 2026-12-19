@@ -669,7 +669,8 @@ Object class >> ___grailApplyClassCell___: ns [
 	(cell @env0:isKindOf: PyCell) ifFalse: [
 		^ TypeError @env1:___signal___:
 			('__classcell__ must be a nonlocal cell, not '
-				@env0:, cell @env0:class @env0:name @env0:asString)].
+				@env0:, ((builtins @env1:instance) @env1:repr:
+					((builtins @env1:instance) @env1:type: cell)) @env0:asString)].
 	current := [cell @env1:cell_contents]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	(current @env0:notNil and: [current ~~ self]) ifTrue: [
@@ -901,6 +902,34 @@ Object class >> ___grailChainDefinesInitSubclass___: aBase [
 			selector: #'___init_subclass__:kw:') ifTrue: [^ true].
 		walker := walker @env0:superClass].
 	^ false
+
+]
+
+{ #category : 'Grail-Initialization' }
+Object class >> ___grailCheckBodyDunders___: attrNames [
+	"type.__new__'s checks of the two names a class body may bind that become
+	no class attribute: ``__qualname__'' must be a str (type_new_set_names) and
+	``__classcell__'' a cell (type_new_set_classcell).  A class statement never
+	made either, so ``class C: __qualname__ = object()'' and ``__classcell__ =
+	42'' built a class where CPython raises TypeError (test_descr
+	test_slots_special2).  type() and type.__new__ make them already.
+
+	attrNames is the names the body bound, so every other class pays two scans
+	of that short array and nothing more."
+
+	| v builtinsInst |
+	(attrNames @env0:includes: #'__qualname__') ifTrue: [
+		v := self ___classBodyValueAt___: #'__qualname__'.
+		(v == nil or: [v @env0:isKindOf: CharacterCollection]) ifFalse: [
+			^ TypeError ___signal___: 'type __qualname__ must be a str, not '
+				@env0:, v ___pyTypeNameForError___ @env0:asString]].
+	(attrNames @env0:includes: #'__classcell__') ifTrue: [
+		v := self ___classBodyValueAt___: #'__classcell__'.
+		(v == nil or: [v @env0:isKindOf: PyCell]) ifFalse: [
+			builtinsInst := (Python @env0:at: #builtins) @env1:instance.
+			^ TypeError ___signal___: '__classcell__ must be a nonlocal cell, not '
+				@env0:, (builtinsInst @env1:repr: (builtinsInst @env1:type: v)) @env0:asString]].
+	^ self
 
 ]
 
@@ -6281,6 +6310,7 @@ Object class >> ___pyClassDefined___: attrNames [
 	A metaclass that overrides this hook (Enum class) takes on that job
 	itself; none of the in-tree ones has an entry that wants __set_name__."
 
+	self ___grailCheckBodyDunders___: attrNames.
 	self ___grailInstallOrigBases___.
 	self @env0:___grailNoteOverridingStores___.
 	self ___grailInstallAttrMethodShadows___: attrNames.
@@ -14089,8 +14119,20 @@ Object >> ___grailProtocolAttr___: aSym [
 
 	The BoundMethod answered on a miss finds object's default when it is
 	called, which is where the right message comes from -- so this restores
-	the message without restoring the attribute."
+	the message without restoring the attribute.
 
+	A CLASS ATTRIBUTE on the type -- ``C.__enter__ = f'', a descriptor -- is
+	found first, as CPython's _PyObject_LookupSpecial finds it: on the TYPE,
+	bound by the descriptor protocol (a descriptor's __get__ runs, and what it
+	raises propagates), and never through the instance's __getattribute__ or
+	__getattr__, which the load below would run (test_descr
+	test_special_method_lookup).  Not for a class receiver, whose own
+	attributes are not its type's."
+
+	| fn |
+	(self @env0:isKindOf: Behavior) ifFalse: [
+		fn := self ___typeDunder___: aSym.
+		fn == nil ifFalse: [^ self ___typeAttrBound___: fn]].
 	^ [self ___pyAttrLoad___: aSym]
 		@env0:on: AttributeError
 		do: [:___ex | ___ex @env0:return: (BoundMethod receiver: self selector: aSym)]
@@ -14928,19 +14970,28 @@ Object >> ___grailSameInstanceLayoutAs___: otherClass [
 	"CPython's compatible_for_assignment for two Python classes.  Each side is
 	walked up past every class that adds no layout of its own; if that lands
 	both on one class they match, and otherwise the two classes reached must
-	share a base and add the same layout: the same own __slots__, in order,
-	and the same __dict__ / __weakref__ storage.  So ``class C'' and ``class
-	C2'' match (each adds __dict__ and __weakref__ to object), a __slots__
-	class matches only one with the same slots, and a list subclass matches
-	only another list subclass."
+	share a base and add the same layout: the same own __slots__, in any
+	order, and the same __dict__ / __weakref__ storage.  So ``class C'' and
+	``class C2'' match (each adds __dict__ and __weakref__ to object), a
+	__slots__ class matches only one with the same slots, and a list subclass
+	matches only another list subclass.
 
-	| a b |
+	IN ANY ORDER because CPython sorts a class's slot names when it builds the
+	class -- ``Sorted names are needed for __class__ assignment'', says
+	typeobject.c -- so ``__slots__ = ['a', 'b']'' and ``['b', 'a']'' are one
+	layout (test_descr test_set_class).  The values move by NAME
+	(___grailRestoreSlotValues___:into:from:), so the order Grail keeps them in
+	does not matter to the assignment."
+
+	| a b sorted |
 	a := self ___grailLayoutBase___.
 	b := otherClass ___grailLayoutBase___.
 	a == b ifTrue: [^ true].
 	(a ___grailIsPythonClass___ and: [b ___grailIsPythonClass___]) ifFalse: [^ false].
 	a @env0:superclass == b @env0:superclass ifFalse: [^ false].
-	^ (a ___grailOwnDeclaredSlotNames___ @env0:= b ___grailOwnDeclaredSlotNames___)
+	sorted := [:cls | (cls ___grailOwnDeclaredSlotNames___
+		@env0:asSortedCollection: [:x :y | x @env0:asString @env0:<= y @env0:asString]) @env0:asArray].
+	^ ((sorted value: a) @env0:= (sorted value: b))
 		and: [(a ___grailIntroducesInstanceSlot___: '__dict__')
 				== (b ___grailIntroducesInstanceSlot___: '__dict__')
 			and: [(a ___grailIntroducesInstanceSlot___: '__weakref__')
@@ -17333,13 +17384,22 @@ Object >> ___presizeLengthHint___ [
 	CPython's two special cases are kept: a TypeError from __len__ is CLEARED
 	(an object may legitimately have no length, and PyObject_Length reports
 	that as TypeError), and a __length_hint__ answering the NotImplemented
-	singleton means ``no estimate''."
+	singleton means ``no estimate''.
 
-	| v ni |
+	A __length_hint__ that is a class attribute -- ``C.__length_hint__ = f'', a
+	descriptor -- is found on the TYPE, as CPython's _PyObject_LookupSpecial
+	finds it, and bound by the descriptor protocol: its __get__ runs and what
+	it raises escapes too (test_descr test_special_method_lookup)."
+
+	| v ni fn |
 	(self ___respondsTo___: #'__len__') ifTrue: [
 		^ [self __len__] @env0:on: TypeError do: [:ex | ex @env0:return: nil]].
-	(self ___respondsTo___: #'__length_hint__') ifFalse: [^ nil].
-	v := self __length_hint__.
+	(self ___respondsTo___: #'__length_hint__')
+		ifTrue: [v := self __length_hint__]
+		ifFalse: [
+			fn := self ___typeDunder___: #'__length_hint__'.
+			fn == nil ifTrue: [^ nil].
+			v := self ___callTypeAttr___: fn with: #()].
 	ni := Python @env0:at: #NotImplemented otherwise: nil.
 	(ni @env0:notNil @env0:and: [v @env0:== ni]) ifTrue: [^ nil].
 	^ v
@@ -21152,6 +21212,25 @@ Object >> ___signal___: message [
 
 ]
 
+{ #category : 'Grail-Serialization' }
+Object >> ___slotNameMangled___: aName in: aClass [
+	"aName as copyreg._slotnames records a __slots__ entry of aClass: a private
+	name (``__x'', not ``__x__'') becomes ``_C__x'' after the class name with
+	its leading underscores stripped, which is the attribute the instance
+	holds."
+
+	| cname |
+	((aName @env0:size @env0:> 2 and: [(aName @env0:copyFrom: 1 to: 2) @env0:= '__'])
+		and: [(aName @env0:size @env0:>= 4
+			and: [(aName @env0:copyFrom: aName @env0:size @env0:- 1 to: aName @env0:size) @env0:= '__']) @env0:not])
+		ifFalse: [^ aName].
+	cname := (aClass ___pyAttrLoad___: #'__name__') @env0:asString.
+	[cname @env0:size @env0:> 0 and: [(cname @env0:at: 1) == $_]]
+		@env0:whileTrue: [cname := cname @env0:copyFrom: 2 to: cname @env0:size].
+	^ '_' @env0:, cname @env0:, aName
+
+]
+
 { #category : 'Grail-Instantiation' }
 Object >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: classIvarNames [
 	"``class X(base)`` where base is NOT a class (a BoundMethod --
@@ -22602,18 +22681,7 @@ Object >> __getstate__ [
 	when there are none, matching CPython (an empty __dict__ with no slots
 	getstates to None so the reconstructor skips restoring state)."
 
-	| names d slotDict inferredPairs hidden |
-	names := self @env0:dynamicInstanceVariables.
-	"Leave out a builtin root's own storage -- see ___pyHiddenStateNames___."
-	(self ___respondsTo___: #'___pyHiddenStateNames___') ifTrue: [
-		hidden := self ___pyHiddenStateNames___.
-		names := names @env0:reject: [:nm | hidden @env0:includes: nm]].
-	d := nil.
-	names @env0:isEmpty ifFalse: [
-		d := dict ___new___.
-		names @env0:do: [:nm |
-			d __setitem__: (nm @env0:asString @env0:asUnicodeString)
-				_: (self @env0:dynamicInstVarAt: nm)]].
+	| names d slotDict inferredPairs hidden explicit slotStored |
 	"__slots__ values do not live in dynamicInstanceVariables, so they were
 	absent from the state entirely and a slotted instance came back from a
 	pickle with every slot unset -- utcoffset() answered None after a round
@@ -22623,23 +22691,97 @@ Object >> __getstate__ [
 	names come from the ___pyDeclaredSlotNames___ tables up the chain and are
 	read through the slot index table, which serves a POSITION in the indexed
 	part (a PythonInstance-rooted class) and a named ``___slot_x___'' instVar (a
-	kernel-rooted one) alike -- docs/Instance_Attribute_Indexed_Slots.md."
+	kernel-rooted one) alike -- docs/Instance_Attribute_Indexed_Slots.md.
+
+	A declared slot with NO position is kept per object, as a dynamic instVar
+	(object >> ___pyAttrStore___:put:).  It is still a slot, so it goes in the
+	slots half and not the dict half.  So are the names of a __slots__ the
+	compiler could not read at all -- ``__slots__ = tuple(state)'', which lays
+	out no slots and leaves no table: copyreg._slotnames, CPython's definition
+	of this half, reads each class's OWN __slots__, and so does this.  CPython's
+	state for test_descr test_reduce's C14 is ``(None, {'cheese': -401})'', and
+	Grail answered the bare dict.
+
+	An explicit ``__slotnames__'' in the class's own namespace replaces the
+	declared names, as copyreg._slotnames lets it, and each name is read as an
+	attribute -- __getattr__ included -- as CPython's object_getstate_default
+	reads it (test_descr test_issue24097)."
 	slotDict := nil.
-	(self ___respondsTo___: #'___pyHasSlots___') ifTrue: [
-		| cls chain |
-		chain := OrderedCollection @env0:new.
-		cls := self @env0:class.
-		[cls @env0:notNil] @env0:whileTrue: [
-			chain @env0:addFirst: cls.
-			cls := cls @env0:superclass].
-		chain @env0:do: [:c |
-			(c @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1) ifTrue: [
-				c ___pyDeclaredSlotNames___ @env0:do: [:pyName | | idx val |
-					idx := self ___pySlotIndexFor___: pyName @env0:asSymbol.
-					val := idx @env0:= 0 ifTrue: [nil] ifFalse: [self ___pySlotAt___: idx].
-					val @env0:isNil ifFalse: [
-						slotDict @env0:isNil ifTrue: [slotDict := dict ___new___].
-						slotDict __setitem__: pyName @env0:asString @env0:asUnicodeString _: val]]]]].
+	slotStored := nil.
+	explicit := (self @env0:class @env0:isKindOf: Behavior)
+		ifTrue: [self @env0:class ___grailOwnClassAttr___: '__slotnames__']
+		ifFalse: [nil].
+	(explicit ~~ nil and: [explicit ~~ None])
+		ifTrue: [
+			(list @env1:__new__: explicit) @env0:do: [:pyName | | val |
+				val := [self ___pyAttrLoad___: pyName @env0:asString @env0:asSymbol]
+					@env0:on: AttributeError do: [:ex | ex @env0:return: self].
+				val == self ifFalse: [
+					slotDict @env0:isNil ifTrue: [slotDict := dict ___new___].
+					slotDict __setitem__: pyName _: val]]]
+		ifFalse: [
+			(self ___respondsTo___: #'___pyHasSlots___') ifTrue: [
+				| cls chain |
+				chain := OrderedCollection @env0:new.
+				cls := self @env0:class.
+				[cls @env0:notNil] @env0:whileTrue: [
+					chain @env0:addFirst: cls.
+					cls := cls @env0:superclass].
+				chain @env0:do: [:c |
+					(c @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1) ifTrue: [
+						c ___pyDeclaredSlotNames___ @env0:do: [:pyName | | idx val sym |
+							sym := pyName @env0:asSymbol.
+							idx := self ___pySlotIndexFor___: sym.
+							idx @env0:= 0
+								ifTrue: [
+									(#(#'__dict__' #'__weakref__') @env0:includes: sym)
+										ifTrue: [val := nil]
+										ifFalse: [
+											val := self @env0:dynamicInstVarAt: sym.
+											val @env0:isNil ifFalse: [
+												slotStored @env0:isNil ifTrue: [slotStored := IdentitySet @env0:new].
+												slotStored @env0:add: sym]]]
+								ifFalse: [val := self ___pySlotAt___: idx].
+							val @env0:isNil ifFalse: [
+								slotDict @env0:isNil ifTrue: [slotDict := dict ___new___].
+								slotDict __setitem__: pyName @env0:asString @env0:asUnicodeString _: val]]]]].
+			"A computed __slots__'s values are dynamic instVars, so an object with
+			none is kept out of the walk."
+			(self @env0:dynamicInstanceVariables @env0:isEmpty) ifFalse: [
+					| c |
+					c := self @env0:class.
+					[c @env0:notNil and: [c ~~ PythonInstance and: [c ~~ Object]]] @env0:whileTrue: [
+						"An unreadable __slots__ still compiles a table: an EMPTY one."
+						((c @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1) not
+							or: [c ___pyDeclaredSlotNames___ @env0:isEmpty]) ifTrue: [
+							| own |
+							own := c ___grailOwnClassAttr___: '__slots__'.
+							(own ~~ nil and: [own ~~ None]) ifTrue: [
+								((own @env0:isKindOf: CharacterCollection)
+									ifTrue: [{ own }]
+									ifFalse: [list @env1:__new__: own]) @env0:do: [:pyName | | nm sym val |
+										nm := self ___slotNameMangled___: pyName @env0:asString in: c.
+										sym := nm @env0:asSymbol.
+										((#(#'__dict__' #'__weakref__') @env0:includes: sym) not
+											and: [(val := self @env0:dynamicInstVarAt: sym) @env0:notNil]) ifTrue: [
+												slotStored @env0:isNil ifTrue: [slotStored := IdentitySet @env0:new].
+												slotStored @env0:add: sym.
+												slotDict @env0:isNil ifTrue: [slotDict := dict ___new___].
+												slotDict __setitem__: nm @env0:asUnicodeString _: val]]]].
+						c := c @env0:superclass]]].
+	names := self @env0:dynamicInstanceVariables.
+	"Leave out a builtin root's own storage -- see ___pyHiddenStateNames___."
+	(self ___respondsTo___: #'___pyHiddenStateNames___') ifTrue: [
+		hidden := self ___pyHiddenStateNames___.
+		names := names @env0:reject: [:nm | hidden @env0:includes: nm]].
+	slotStored @env0:isNil ifFalse: [
+		names := names @env0:reject: [:nm | slotStored @env0:includes: nm @env0:asSymbol]].
+	d := nil.
+	names @env0:isEmpty ifFalse: [
+		d := dict ___new___.
+		names @env0:do: [:nm |
+			d __setitem__: (nm @env0:asString @env0:asUnicodeString)
+				_: (self @env0:dynamicInstVarAt: nm)]].
 	"INFERRED slots live in the indexed part too and are ordinary instance
 	attributes, so they join the DICT half."
 	inferredPairs := self ___pyInferredSlotPairs___.

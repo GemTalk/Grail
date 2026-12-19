@@ -265,9 +265,22 @@ importlib class >> ___asSmalltalkModuleName___: aPythonName [
 	Globals is no longer in that list (see ___grailCompileSymbolList___), so the
 	one remaining hazard -- a name that shadows a builtin or curated kernel class
 	-- is handled at the call site (___buildModuleClass:name:), not by mangling
-	every module name."
+	every module name.
 
-	^ self ___asSmalltalkClassName___: aPythonName
+	A module name need not be an identifier, and GemStone takes only
+	identifiers as class names: ``__import__('@test_1_tmp')'' was ArgumentError
+	2149 (test_source_encoding test_file_parse), as was any module named
+	``my-module''.  Such a name is escaped (___escapedModuleName___:), and so
+	is a name that already starts as an escaped one does, so that no module
+	takes the class another's escape names; every other name GemStone accepts
+	keeps its spelling."
+
+	| encoded |
+	encoded := self ___asSmalltalkClassName___: aPythonName.
+	((self ___isLegalClassName___: encoded)
+		and: [(encoded asString beginsWith: self ___escapedModulePrefix___) not])
+			ifTrue: [^ encoded].
+	^ (self ___escapedModuleName___: aPythonName) asSymbol
 
 ]
 
@@ -3595,6 +3608,41 @@ importlib class >> ___ensureStackErrorFlavour___ [
 	(verdict == false and: [(st @env0:at: #'GrailStackErrorFlavour' otherwise: nil) notNil])
 		ifFalse: [st @env0:at: #'GrailStackErrorFlavour' put: verdict].
 	^ self
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___escapedModuleName___: aPythonName [
+	"A class name GemStone accepts for a module whose name it would refuse:
+	the prefix (___escapedModulePrefix___) and the name, with ``_'' doubled
+	and every character that is not an ASCII letter or digit spelled
+	``_x<hex>_'' -- the spelling the ast module gives a name source cannot
+	hold (_grail_identifier).  Two names never meet in one spelling, and it
+	starts with ``_'', so it is always legal: test_source_encoding imports a
+	module named ``@test_<pid>_tmp''."
+
+	| out |
+	out := WriteStream on: String new.
+	out nextPutAll: self ___escapedModulePrefix___.
+	aPythonName asString do: [:each | | k |
+		k := each codePoint.
+		k = 95
+			ifTrue: [out nextPutAll: '__']
+			ifFalse: [
+				((k between: 65 and: 90) or: [(k between: 97 and: 122) or: [k between: 48 and: 57]])
+					ifTrue: [out nextPut: each]
+					ifFalse: [out nextPutAll: '_x'; nextPutAll: (k printStringRadix: 16) asLowercase; nextPut: $_]]].
+	^ out contents
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___escapedModulePrefix___ [
+	"How the class name of a module whose name GemStone refuses begins
+	(___escapedModuleName___:).  A module whose own name begins so is escaped
+	as well (___asSmalltalkModuleName___:), so the two can never share a class."
+
+	^ '__grail_'
 
 ]
 
@@ -9704,6 +9752,18 @@ importlib class >> ___isHiddenBase___: k of: aClass [
 	^ ba notNil
 		and: [k == ba superclass
 		and: [aClass == ba or: [aClass inheritsFrom: ba]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___isLegalClassName___: aString [
+	"Would GemStone accept aString as a class name?  Its own test, which a
+	class definition applies: an underscore or a letter, then underscores,
+	letters or digits, where letter and digit are Unicode's (a Greek letter is
+	legal) -- anything else is ArgumentError 2149, ``An illegal identifier ...
+	was used to name an instance variable or class''."
+
+	^ aString isValidIdentifier
 
 ]
 

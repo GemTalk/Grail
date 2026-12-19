@@ -845,8 +845,15 @@ def check_disallow_instantiation(testcase, tp, *args, **kw):
 
 # --- resource gating ---------------------------------------------------
 
-# Resources that are "always on" without a network / display / subprocess.
-_ENABLED_RESOURCES = ["cpu", "decimal"]
+# The resources a Grail run enables, as regrtest's ``-u`` would.  CPython's
+# default ``python -m test`` enables none, and Grail follows it for ``cpu``:
+# codegen already skips every ``@requires_resource(...)`` test method (see
+# FunctionDefAst >> isRequiresResourceDecorated), so listing ``cpu`` here
+# made the two ways of asking disagree.  test_unicodedata then walked all
+# 1,114,112 code points while skipping its own ``cpu`` tests (#2675).
+# ``decimal`` stays on: without it test_decimal evaluates a random 10% of
+# its .decTest equations, and its row would change from run to run.
+_ENABLED_RESOURCES = ["decimal"]
 
 
 def is_resource_enabled(resource):

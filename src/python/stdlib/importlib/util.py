@@ -3,6 +3,8 @@
 # package, which is itself a stub over Grail's Smalltalk loader.
 
 from . import find_spec, spec_from_loader, ModuleSpec, _ModuleSpec, _Loader
+# pyclbr reads a module by it, as CPython's importlib.util re-exports it.
+from . import _find_spec_from_path
 
 
 # CPython 3.14's bytecode magic.  Grail writes no bytecode; pytest writes this
