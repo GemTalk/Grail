@@ -3476,6 +3476,21 @@ AbstractNode >> ___markFragmentPositions___ [
 
 ]
 
+{ #category : 'Grail-other' }
+AbstractNode >> ___moduleAst___ [
+	"The ModuleAst this node was parsed in, found by walking ``parent'' up.
+
+	NOT ``module'', which ImportFromAst answers with the NAME it imports from:
+	``from a import b'' read its source text, to place its columns, by sending
+	``source'' to the String 'a', and the export swallowed the error, so an
+	ImportFrom and each of its aliases (whose ``module'' asked the ImportFrom)
+	had a line and no col_offset.  pyclbr tells a nested import from a top-level
+	one by that col_offset."
+
+	^ parent ___moduleAst___
+
+]
+
 { #category : 'Grail-codegen helpers' }
 AbstractNode >> ___moduleStoreReceiverExpr___ [
 	"___emitModuleStoreReceiverOn___: as Smalltalk source, for the text
@@ -4880,7 +4895,7 @@ AbstractNode >> emitUnpackCoercionAndStoresOn: aStream elts: elts holder: holder
 { #category : 'Grail-other' }
 AbstractNode >> globals [
 
-	^self module globals
+	^ self ___moduleAst___ globals
 
 ]
 
@@ -4964,8 +4979,9 @@ AbstractNode >> locals [
 
 { #category : 'Grail-other' }
 AbstractNode >> module [
+	"The ModuleAst this node was parsed in (___moduleAst___)."
 
-	^parent module
+	^ self ___moduleAst___
 
 ]
 
