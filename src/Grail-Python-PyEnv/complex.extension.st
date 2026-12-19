@@ -5,10 +5,18 @@ complex class >> ___complexHookOn___: v [
 	"v.__complex__(), validated as CPython validates it: an exact complex is
 	used as is, a strict SUBCLASS is used but deprecated, anything else is a
 	TypeError.  An exception raised INSIDE __complex__ propagates untouched
-	(test_constructor's evilcomplex)."
+	(test_constructor's evilcomplex).
 
-	| c |
-	c := v __complex__.
+	A compiled __complex__ is sent; a class attribute is read off the TYPE and
+	bound by the descriptor protocol (___hasDunder___:named:)."
+
+	| c fn |
+	fn := ((v @env0:class @env0:whichClassIncludesSelector: #'__complex__' environmentId: 1) @env0:isNil)
+		ifTrue: [v @env1:___typeDunder___: #'__complex__']
+		ifFalse: [nil].
+	c := fn == nil
+		ifTrue: [v __complex__]
+		ifFalse: [v @env1:___callTypeAttr___: fn with: #()].
 	(c @env0:class @env0:== complex) ifTrue: [^ c].
 	(c isKindOf: complex) ifTrue: [
 		self ___warnDeprecated___: ('__complex__ returned non-complex (type '
@@ -105,9 +113,12 @@ complex class >> ___fromParts___: re _: im [
 
 { #category : 'Grail-Initialization' }
 complex class >> ___hasDunder___: v named: aSymbol [
-	"True when v's class defines aSymbol as a compiled env-1 method."
+	"True when v's TYPE defines aSymbol: a compiled env-1 method, or a class
+	attribute -- ``C.__complex__ = f'', a descriptor -- as CPython's
+	_PyObject_LookupSpecial finds one (test_descr test_special_method_lookup)."
 
 	^ (v @env0:class @env0:whichClassIncludesSelector: aSymbol environmentId: 1) @env0:notNil
+		or: [(v @env1:___typeDunder___: aSymbol) @env0:notNil]
 
 ]
 
