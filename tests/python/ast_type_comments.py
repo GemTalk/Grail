@@ -12,10 +12,11 @@ None and every misplaced comment was accepted.
 Each check is the tree ``ast.parse`` answers (``ast.dump``), or the error it
 raises with its location (lineno, offset, end_lineno, end_offset).
 
-Two locations are left out because Grail places them differently whether or
-not there are type comments: an IndentationError at the end of the input
-(``def f():`` and nothing after it), and an unclosed bracket, which Grail's
-tokenizer reports before the parse begins.
+One location is left out because Grail places it differently whether or not
+there are type comments: an unclosed bracket, which Grail's tokenizer reports
+before the parse begins.  An IndentationError at the end of the input
+(``def f():`` and nothing after it) was left out too, until #2677 placed it
+as CPython does; the last group checks it after a type comment.
 
 Every EXPECTED value was produced by running this file under CPython 3.14.10
 (``--emit``), not written by hand.
@@ -110,6 +111,15 @@ SOURCES = [
     "def f():  # type: () -> None\n    # type: () -> int\n    pass\n",
     "def f():  # type: () -> None\n    # type: () -> int\n    # type: () -> str\n    pass\n",
     "def f():  # type: () -> None\n    # type: () -> int\npass\n",
+    # a body missing at the end of the input
+    "def f():  # type: () -> None\n",
+    "def f():  # type: () -> None",
+    "for x in y:  # type: int\n",
+    "for x in y:  # type: int",
+    "with a:  # type: int\n",
+    "def f():  # type: () -> None\n\n",
+    "def f():  # type: () -> None\n# c\n",
+    "def f():\n  # type: () -> None\n",
 ]
 
 
@@ -235,6 +245,14 @@ EXPECTED = {
     "76 'def f():  # type: () -> None\\n    # type: () -> int\\n    pass\\n'": 'SyntaxError: Cannot have two type comments on def (3, 4, 3, -1)',
     "77 'def f():  # type: () -> None\\n    # type: () -> int\\n    # type: () -> str\\n    pass\\n'": 'IndentationError: expected an indented block (3, 13, 3, 22)',
     "78 'def f():  # type: () -> None\\n    # type: () -> int\\npass\\n'": 'IndentationError: expected an indented block (3, 1, 3, 5)',
+    "79 'def f():  # type: () -> None\\n'": 'IndentationError: expected an indented block (1, 29, 1, -1)',
+    "80 'def f():  # type: () -> None'": 'IndentationError: expected an indented block (1, 29, 1, -1)',
+    "81 'for x in y:  # type: int\\n'": 'IndentationError: expected an indented block (1, 25, 1, -1)',
+    "82 'for x in y:  # type: int'": 'IndentationError: expected an indented block (1, 25, 1, -1)',
+    "83 'with a:  # type: int\\n'": 'IndentationError: expected an indented block (1, 21, 1, -1)',
+    "84 'def f():  # type: () -> None\\n\\n'": 'IndentationError: expected an indented block (2, 1, 2, -1)',
+    "85 'def f():  # type: () -> None\\n# c\\n'": 'IndentationError: expected an indented block (2, 4, 2, -1)',
+    "86 'def f():\\n  # type: () -> None\\n'": 'IndentationError: expected an indented block after function definition on line 1 (2, 21, 2, -1)',
     'off: an assignment': "Module(body=[Assign(targets=[Name(id='x', ctx=Store())], value=Constant(value=1))])",
     'off: misplaced': "Module(body=[Assign(targets=[Name(id='x', ctx=Store())], value=Constant(value=1))])",
     'off: an ignore': "Module(body=[Assign(targets=[Name(id='x', ctx=Store())], value=Constant(value=1))])",
