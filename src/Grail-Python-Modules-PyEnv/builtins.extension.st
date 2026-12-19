@@ -2014,6 +2014,34 @@ builtins >> ___asExpressionTree___: aModuleTree source: aSource [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___asInteractiveTree___: aModuleTree source: aSource [
+	"An ``Interactive'' root around a module tree's statements -- what
+	``ast.parse(s, mode='single')'' answers, and what compile() wants for
+	``single''.
+
+	Made here for the reason ___asExpressionTree___:source: is: Grail's parser
+	always builds a module body, and the root is what tells the modes apart.
+	Interactive has only ``body'' (no ``type_ignores''), so the statements are
+	moved across rather than the Module re-classed."
+
+	| astMod cls out body |
+	astMod := [self ___import__: { 'ast' } kw: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	astMod @env0:isNil ifTrue: [^ aModuleTree].
+	cls := [astMod @env1:___pyAttrLoad___: #'Interactive']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	cls @env0:isNil ifTrue: [^ aModuleTree].
+	body := [aModuleTree @env1:___pyAttrLoad___: #'body']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	body @env0:isNil ifTrue: [^ aModuleTree].
+	out := cls @env1:___pyCallValue___: #() kw: nil.
+	out @env1:___pyAttrStore___: #'body' put: body.
+	out @env1:___pyAttrStore___: #'___grailSource___' put: aSource.
+	^ out
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___asIterator___: anIterator [
 	"Return anIterator itself when it is already an iterator (answers
 	``__next__''), else its ``__iter__''.  Bridges Grail's eager
@@ -2149,8 +2177,14 @@ builtins >> ___astTreeFrom___: module source: aSource mode: aMode optimized: wan
 	As a STRING: compile() hands the mode over as a Symbol, and ``#eval =
 	'eval''' is false, so compile(s, f, 'eval', PyCF_ONLY_AST) answered the
 	Module; ast.parse, which passes a str, was the only caller re-rooted."
+	"AND THE ``single'' FORM, an Interactive.  It answered the Module, so
+	``ast.dump(ast.parse(s, mode='single'))'' printed the wrong root, and
+	compile() had to let a Module through for ``single'' and an Interactive
+	(had anything built one) through for ``exec''."
 	aMode @env0:asString @env0:= 'eval' ifTrue: [
 		tree := self ___asExpressionTree___: tree source: aSource].
+	aMode @env0:asString @env0:= 'single' ifTrue: [
+		tree := self ___asInteractiveTree___: tree source: aSource].
 	wantOptimized ifFalse: [^ tree].
 	^ self ___foldAstDebug___: tree optimize: aLevel
 
@@ -5903,10 +5937,9 @@ builtins >> ___requireAstRoot___: aTree forMode: aMode [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	got @env0:isNil ifTrue: [^ self].
 	got @env0:asString @env0:= wanted ifTrue: [^ self].
-	"``single'' has no separate root here -- Grail parses it as a module -- so
-	only the eval/exec mismatch is refused, which is the one CPython's own
-	tests exercise."
-	(wanted @env0:= 'Interactive') ifTrue: [^ self].
+	"``single'' is checked too, now that a single-mode parse answers an
+	Interactive (___asInteractiveTree___:source:).  Before, it answered a
+	Module, so this check had to let a Module through for ``single''."
 	^ TypeError ___signal___: 'expected ' @env0:, wanted @env0:,
 		' node, got ' @env0:, got @env0:asString
 
