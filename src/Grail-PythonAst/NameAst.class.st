@@ -1304,12 +1304,12 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 			classRead := aBuilder send: #'___grailClassCellValue___' to: classRead with: { } env: 1].
 		^ classRead].
 	kind == #dunderClassCell ifTrue: [
-		"``(self @env1:___dunderClassCell___: #'___cell_<Cls>___' of: <the
+		"``(self @env1:___dunderClassCell___: #'<the statement key>' of: <the
 		defining class>)'' -- printClassObjectOn:cellSelector:'s method-local
 		branch.
 
-		addCapturedClassName: is what makes ClassDefAst emit the cell store, so
-		it fires here exactly as it does on the text branch; without it the
+		___localDunderClassCellRead___ is what makes ClassDefAst emit the cell
+		store, so it fires here exactly as it does on the text branch; without it the
 		class carries no ___cell_<Cls>___ and the read finds nothing.
 
 		AND THE REBINDABLE WRAPPER APPLIES HERE TOO.  This arm used to

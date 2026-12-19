@@ -158,6 +158,22 @@ def deco_raises():
     return (C, bad.cls().me())
 
 
+def deco_from_beyond_class():
+    # The decorator is a variable of the function beyond the enclosing method's
+    # class: the method reads it through that class's cell.
+    def deco(c):
+        c.tag = 'd'
+        return c
+
+    class C:
+        def m(self):
+            @deco
+            class K:
+                def who(self): return K
+            return (K.tag, K().who() is K)
+    return C().m()
+
+
 # ---------------------------------------------------------- class B(B), super
 
 def shadow_one_level():
@@ -448,7 +464,7 @@ def receiver_shadowed():
 
 CHECKS = [
     deco_identity, deco_function, deco_no_dict, deco_subclass,
-    deco_other_class, deco_stacked, deco_raises,
+    deco_other_class, deco_stacked, deco_raises, deco_from_beyond_class,
     shadow_one_level, shadow_two_levels, shadow_explicit_super,
     construction_reads,
     nested_in_class_body, nested_class_in_method, pep695, pep695_rebound,
@@ -473,6 +489,7 @@ EXPECTED = {
     'deco_other_class': ('Other', 'other', False),
     'deco_stacked': (['d2', 'd1'], True, '<lambda>'),
     'deco_raises': ('prev', 'prev'),
+    'deco_from_beyond_class': ('d', True),
     'shadow_one_level': ('B2BA', 'BFalse', True, 'BA'),
     'shadow_two_levels': ('B3B2BA', True, True, True, 'BA'),
     'shadow_explicit_super': ('BA', 'B2A'),

@@ -2726,6 +2726,32 @@ ClassDefAst >> ___executionRecordExpression___ [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___forwardCapturesBeyondClassTo: savedCapturedNames writes: savedCapturedWriteNames [
+	"Register on the ENCLOSING class's captured sets every name this class
+	statement's captured sets hold that the statement reads from beyond that
+	class -- as ___emitClosureCellStoresOn:className:saved:savedWrite: does
+	for each cell it stores, without storing anything.
+
+	For the names the class's DECORATORS read, which register while the
+	decorators are emitted, inside this class's window and after both cell
+	emits.  A decorator is evaluated where the class statement stands, so a
+	name from beyond the enclosing method's class is a cell of THAT class
+	(AbstractNode >> ___headerLocalBeyondClass___:, FunctionDefAst >>
+	___printDecoratorNameWith___:name:).  The cell emit made after the decorators
+	used to forward them, and went with #2400."
+
+	savedCapturedNames isNil ifFalse: [
+		(CallAst classCapturedNames ifNil: [#()]) do: [:cap |
+			(self ___headerLocalBeyondClass___: cap asSymbol)
+				ifTrue: [savedCapturedNames add: cap asSymbol]]].
+	savedCapturedWriteNames isNil ifFalse: [
+		(CallAst classCapturedWriteNames ifNil: [#()]) do: [:cap |
+			(self ___headerLocalBeyondClass___: cap asSymbol)
+				ifTrue: [savedCapturedWriteNames add: cap asSymbol]]]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___hasOnlyConstantDefaults___: aDef [
 	"Are aDef's parameter defaults all literals, so that leaving the def out
@@ -10718,7 +10744,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	"No closure cells after the decorators: the two emits above stored every
 	cell on the class the statement built, each reading its variable by
 	reference, so what the decorators answered needs none of its own (#2400;
-	___emitClosureCellStoresOn:className:saved:savedWrite: says why)."
+	___emitClosureCellStoresOn:className:saved:savedWrite: says why).  A name
+	the decorators themselves read from beyond an enclosing class is that
+	class's capture, though, and is forwarded to it."
+	self
+		___forwardCapturesBeyondClassTo: savedCapturedNames
+		writes: savedCapturedWriteNames.
 	CallAst classCapturedNames: savedCapturedNames.
 	CallAst classCapturedWriteNames: savedCapturedWriteNames.
 	CallAst classNeedsClassCell: savedNeedsClassCell.

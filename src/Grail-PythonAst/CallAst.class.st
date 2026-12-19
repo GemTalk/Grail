@@ -2755,9 +2755,10 @@ CallAst >> ___emitIRDefiningClassReadOn___: aBuilder cellSelector: aCellSelector
 	twin of ___printClassObjectOn___:cellSelector:.
 
 	A module-scope class is a module attribute, read off the module instance.
-	A METHOD-LOCAL class is not, so it comes out of the closure cell holding it,
-	keyed ``___cell_<ClassName>___'' -- name-specific on purpose: that key is
-	carried only by the defining class, so the read still answers correctly when
+	A METHOD-LOCAL class is not, so it comes out of the cell its class statement
+	stored on it (localClassCellKey) -- or, for ``super(C, obj)'', the cell C's
+	name is read through.  Read from the class the method was written in
+	(``...of:''), so the read still answers correctly when
 	the method runs on a SUBCLASS instance.  `__class__' is the class the method
 	was DEFINED in, not type(self), and a read of type(self) would agree with it
 	on every flat test and diverge the moment a subclass inherits the method.
@@ -2769,8 +2770,9 @@ CallAst >> ___emitIRDefiningClassReadOn___: aBuilder cellSelector: aCellSelector
 	___classCell___:, since its text twin puts the check on `Super checkedCls:'
 	instead.
 
-	The text branch also calls `CallAst addCapturedClassName:', which is what
-	makes ClassDefAst emit the cell STORE.  Not repeated here, for the reason
+	The text branch also registers the read (___localDunderClassCellRead___,
+	or addCapturedClassName: for ``super(C, obj)''), which is what makes
+	ClassDefAst emit the cell STORE.  Not repeated here, for the reason
 	___emitIRSuperZeroOn___ gives about the other compile-time side effects: the
 	text twin of every seam method is generated first, so the registration has
 	already fired under the same context by the time this build runs.  That is
@@ -3868,12 +3870,11 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 			"A METHOD-LOCAL class (defined in a function body) is not a
 			module attribute, so the module-instance-by-name lookup below
 			returns nil and Super walks nil's superClass.  Resolve the
-			defining class through the closure cell that holds the class
-			object instead: ___classCell___ chain-walks by the NAME-
-			SPECIFIC key ``___cell_<ClassName>___'', which only the
-			defining class carries, so it resolves correctly even when
-			the method runs on a subclass instance.  Register the class's
-			own name as captured so ClassDefAst emits the cell store."
+			defining class through the cell its class statement stored on
+			it (localClassCellKey), read from the class the method was
+			written in, so it resolves correctly even when the method runs
+			on a subclass instance, and register the read so ClassDefAst
+			emits the cell store (___localDunderClassCellRead___)."
 			"A zero-arg ``super()'' needs ``__class__'', so CPython's compiler
 			injects __classcell__ for it exactly as it does for the bare name.
 			Flagged HERE and not in printDefiningClassOn:, which this path does
