@@ -131,6 +131,18 @@ NativeModule class >> ___installFastAccessor___: aSelector answering: aDictionar
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+NativeModule class >> ___isPythonPackage___ [
+	"Is the module this class implements a PACKAGE in CPython -- one with a
+	``__path__'', whose submodules are imported from it?  False for almost
+	every Smalltalk-implemented module, as for CPython's C modules; json and
+	html, which CPython ships as directories, answer true.  Read by
+	importlib class >> ___nativePackageLocationsFor___:named:."
+
+	^ false
+
+]
+
 { #category : 'Grail-Session State' }
 NativeModule class >> ___sessionMethodsAvailable___ [
 	"Whether Behavior's session-method helpers (Class.gs) are filed yet.  They
