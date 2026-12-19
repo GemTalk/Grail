@@ -66,6 +66,9 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/tokenizedata/` | `Lib/test/tokenizedata/` | Verbatim from 3.14.4: the sources and token streams the tokenizer and source-encoding tests read |
 | `src/python/stdlib/test/encoded_modules/` | `Lib/test/encoded_modules/` | Verbatim from 3.14.4: the ISO-8859-1 and KOI8-R modules test_source_encoding imports |
 | `src/python/stdlib/test/test_module/` | `Lib/test/test_module/` | Verbatim from 3.14.4: the test module and the helper modules it imports |
+| `src/python/stdlib/pyclbr.py` | `Lib/pyclbr.py` | Verbatim from 3.14.4 |
+| `src/python/stdlib/test/pyclbr_input.py` | `Lib/test/pyclbr_input.py` | Verbatim from 3.14.4: the module test_pyclbr browses |
+| `src/python/stdlib/test/test_importlib/__init__.py`, `util.py` | `Lib/test/test_importlib/` | 3.14.4's, with one `GRAIL ADAPTATION` in `util.py`: its module-level `import_helper.import_module("_testmultiphase")`, which makes every importer skip without that C test extension, is dropped. Only test_pyclbr imports it, for `uncache`; test_importlib itself is not in the corpus |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context

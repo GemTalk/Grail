@@ -15,6 +15,12 @@
 
 import os as _os
 
+# ``importlib.__import__`` is CPython's own implementation of the built-in
+# (Lib/importlib/_bootstrap.py).  Grail has one import system, the builtin's,
+# so this is that function; test.test_importlib.util reads it as its "Source"
+# importer.
+from builtins import __import__
+
 
 def _resolve_name(name, package, level):
     """CPython's ``importlib._bootstrap._resolve_name``: a relative name's
@@ -217,10 +223,40 @@ def find_spec(name, package=None, target=None):
         if spec is None:
             raise ValueError('%s.__spec__ is None' % name)
         return spec
-    parts = name.split('.')
-    sub = _os.path.join(*parts)
-    candidates = [_os.path.join(root, sub) for root in _search_roots()]
-    for base in candidates:
+    sub = _os.path.join(*name.split('.'))
+    return _spec_under(name, [_os.path.join(root, sub) for root in _search_roots()])
+
+
+def _find_spec_from_path(name, path=None):
+    """CPython's ``importlib._bootstrap._find_spec_from_path``, which pyclbr
+    reads a module by: a module already in sys.modules answers its own
+    ``__spec__``, and anything else is searched for WITHOUT importing a
+    parent.  ``path`` is the parent package's ``__path__``, in which the last
+    component of ``name`` is looked for, as PathFinder does; None searches
+    from the top, by the whole dotted name."""
+    import sys as _sys
+    if name in _sys.modules:
+        module = _sys.modules[name]
+        if module is None:
+            return None
+        try:
+            spec = module.__spec__
+        except AttributeError:
+            raise ValueError(f'{name}.__spec__ is not set') from None
+        if spec is None:
+            raise ValueError(f'{name}.__spec__ is None')
+        return spec
+    if path is None:
+        return find_spec(name)
+    tail = name.rpartition('.')[2]
+    return _spec_under(name, [_os.path.join(str(entry), tail) for entry in path])
+
+
+def _spec_under(name, bases):
+    """The spec of module ``name`` at the first of ``bases`` that is one: a
+    directory with an ``__init__.py`` (a package) or ``<base>.py``.  None when
+    none is."""
+    for base in bases:
         if _os.path.isdir(base):
             init = _os.path.join(base, '__init__.py')
             if _os.path.isfile(init):

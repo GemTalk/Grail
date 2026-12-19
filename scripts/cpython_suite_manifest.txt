@@ -1076,3 +1076,21 @@ test.test_genexps
 test.test_metaclass
 test.test_pep646_syntax
 test.test_math_property
+
+# --- test_pyclbr (2026-12-19): one of the parser modules from the #1382
+# re-trial, which imported nothing because Grail had no pyclbr.  It is
+# CPython 3.14.4's pyclbr with its test and test/pyclbr_input.py, vendored
+# verbatim, and test/test_importlib/util.py (for uncache), with one GRAIL
+# ADAPTATION (licenses/CPYTHON.md).  Running it also needed
+# importlib.__import__ and importlib.util._find_spec_from_path.  Measured on
+# Darwin arm64:
+#
+#   pyclbr   6t 1F 2E   an ImportFrom had no col_offset (2; fixed by #2720);
+#                       Grail's rename of the name `_` leaks: class `_` is
+#                       named ___unused___, and a class __dict__ lacks
+#                       methods named `_` and `___` (1)
+#
+# Behind those, test_others stops at pickle: Grail has no _pickle, so
+# pickle.Pickler is the pure-Python class pyclbr reads as _Pickler; then
+# sre_parse's NamedIntConstant, a Grail-native class, has no __module__.
+test.test_pyclbr
