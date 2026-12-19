@@ -1094,3 +1094,30 @@ test.test_math_property
 # pickle.Pickler is the pure-Python class pyclbr reads as _Pickler; then
 # sre_parse's NamedIntConstant, a Grail-native class, has no __module__.
 test.test_pyclbr
+# --- Re-trial of #1382 (added 2026-12-18): the six P3 modules that run ---
+#
+# On 2026-12-18 the 72 in-scope modules with a blank Status in
+# docs/Grail_CPython_Scope.md were trialed; the results are on #1382.  19 run
+# today (no IMPORTERROR, CRASH or TIMEOUT); these are its six P3 modules.
+# Each is CPython 3.14.4's, vendored verbatim, as is test/_test_atexit.py,
+# the script test_atexit names (its test skips: it needs a subprocess).
+# Measured on Darwin arm64:
+#
+#   strftime          4t           OK
+#   strptime         57t           OK; the 81 skips are subtests, one per
+#                                  locale Grail lacks (only the C locale)
+#   csv             127t 22F 73E   reader() and writer() take no dialect=
+#                                  (36); no Dialect, Sniffer or list_dialects
+#                                  (20); _Writer has no .dialect (8); #1235
+#   ucn              18t  3E       unicodedata.ucd_3_2_0 has no lookup (2);
+#                                  one \N{...} name is unknown
+#   univnewlines     34t 12F 4E    TextIOWrapper has no .newlines (4);
+#                                  newline translation (12)
+#   atexit            8t, 8 skip   4 CPython-only, 3 need a subprocess, 1
+#                                  requires_resource('cpu'); CPython runs 7
+test.test_strftime
+test.test_strptime
+test.test_csv
+test.test_ucn
+test.test_univnewlines
+test.test_atexit
