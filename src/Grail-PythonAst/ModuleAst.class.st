@@ -2139,6 +2139,13 @@ ModuleAst >> ___moduleAnnotationStatements___ [
 
 ]
 
+{ #category : 'Grail-other' }
+ModuleAst >> ___moduleAst___ [
+
+	^ self
+
+]
+
 { #category : 'Grail-evaluation' }
 ModuleAst >> ___rebindsName___ [
 	"True when a top-level statement of the module assigns ``__name__''.

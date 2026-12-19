@@ -1976,9 +1976,9 @@ Signature._bound_arguments_cls = BoundArguments
 def getblock(lines):
     """Extract the block of code at the top of the given list of lines.
 
-    CPython feeds tokenize's tokens to BlockFinder; Grail's tokenize is a stub
-    with no generate_tokens, so the end is found with the parser instead: the
-    block ends before the first later line indented no deeper than its first
+    CPython feeds tokenize's tokens to BlockFinder.  This finds the end with
+    the parser instead, written when Grail's tokenize was a stub with no
+    generate_tokens: the block ends before the first later line indented no deeper than its first
     line at which what came before PARSES -- so a decorator, a signature split
     over lines, or a body ending in a dedented bracket do not end it early.
     Trailing blank lines are not part of it, as in CPython.  A block that never
@@ -2090,11 +2090,10 @@ class BlockFinder:
 
     CPython's, verbatim.  pytest's getstatementrange_ast constructs one to
     find where a failing statement ends, then feeds it tokenize's tokens
-    inside ``except Exception: pass''.  Grail's tokenize is a stub with no
-    generate_tokens, so that feeding fails and pytest keeps the range the AST
-    gave it -- but the construction is outside the try, and a missing class
-    ended the run with an INTERNALERROR.  tokenize is imported per call, as
-    the class only reads its token-type constants once it is fed.
+    inside ``except Exception: pass''.  The construction is outside the try,
+    so while this class was missing, the run ended with an INTERNALERROR.
+    tokenize is imported per call, as the class only reads its token-type
+    constants once it is fed.
     """
     def __init__(self):
         self.indent = 0
