@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 8 | 2 | 90 |
 | P2 | 31 | 1 | 2 | 34 |
 | P3 | 34 | 6 | 16 | 56 |
-| P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **173** | **16** | **66** | **255** |
+| P4 | 28 | 4 | 43 | 75 |
+| **In-scope** | **173** | **19** | **63** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **189 are wired into the harness** (P1 88 · P2 32 · P3 40 · P4 29) and **173 of those score OK**.
+Of the 255 in-scope modules, **192 are wired into the harness** (P1 88 · P2 32 · P3 40 · P4 32) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -407,7 +407,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ❗ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 |  | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
-|  | `test_ftplib` | ftplib — FTP client (net stack). |
+| ❗ | `test_ftplib` | ftplib — FTP client (net stack). |
 |  | `test_hashlib` | hashlib — crypto digests; C/OpenSSL-accelerated but pure fallbacks exist. *(edge — see below)* |
 |  | `test_hmac` | hmac — pure-Python over a hash. |
 | ✅ | `test_html` | html escaping/entities — pure (web stack). |
@@ -416,7 +416,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 |  | `test_http_cookies` | http.cookies — pure (web stack). |
 |  | `test_httplib` | http.client — web stack (needs socket bridge). |
 |  | `test_httpservers` | http.server — web stack (needs socket bridge). |
-|  | `test_imaplib` | imaplib — IMAP client (net stack). |
+| ❗ | `test_imaplib` | imaplib — IMAP client (net stack). |
 |  | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
 |  | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
 | ✅ | `test_ipaddress` | ipaddress — pure Python. |
@@ -440,7 +440,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 |  | `test_runpy` | runpy — -m module execution (import/exec machinery). *(edge — see below)* |
 | ✅ | `test_sax` | xml.sax (vendored xml). |
 | ✅ | `test_secrets` | secrets — crypto-strong tokens (web/security). |
-|  | `test_smtplib` | smtplib — SMTP client (net stack). |
+| ❗ | `test_smtplib` | smtplib — SMTP client (net stack). |
 |  | `test_smtpnet` | smtplib against a live external server (needs real network). *(edge — see below)* |
 |  | `test_socket` | socket — net transport; requires a GemStone GsSocket bridge. *(edge — see below)* |
 |  | `test_socketserver` | socketserver — atop sockets. *(edge — see below)* |
@@ -813,8 +813,10 @@ re-tier. Grouped by the call to make:
 The manifest grew 19 → 32 → 50 modules in phases 1–4, then to 105 entries by
 2026-09-27, 114 with the tracked baselines below, 115 with
 `test_contextlib`, 215 by 2026-11-10, 225 with the ten modules wired after
-the re-trial of 2026-12-13, and 231 with the six P3 modules wired after the
-re-trial of 2026-12-18 ([Trialed and deferred](#trialed-and-deferred)).
+the re-trial of 2026-12-13, 231 with the six P3 modules wired after the
+re-trial of 2026-12-18 ([Trialed and deferred](#trialed-and-deferred)), and 234
+with `test_imaplib`, `test_smtplib` and `test_ftplib`, wired beside CPython's
+mail clients.
 Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
@@ -842,7 +844,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_csv`, `test_strftime`, `test_strptime`, `test_ucn`, `test_univnewlines`.
+Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_csv`, `test_ftplib`, `test_imaplib`, `test_smtplib`, `test_strftime`, `test_strptime`, `test_ucn`, `test_univnewlines`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

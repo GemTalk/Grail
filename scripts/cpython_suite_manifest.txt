@@ -1104,3 +1104,27 @@ test.test_csv
 test.test_ucn
 test.test_univnewlines
 test.test_atexit
+
+# --- Mail and FTP clients (added 2026-12-19) ---
+#
+# The 2026-12-18 re-trial on #1382 found test_imaplib and test_smtplib one
+# missing module away, and test_ftplib one test.support helper away.
+# imaplib, poplib and smtplib are CPython 3.14.8's, vendored verbatim, and
+# ftplib moves from 3.14.4's to 3.14.8's; test.support gains asynchat and
+# smtpd, and test/ gains mock_socket, all verbatim.  test_imaplib and
+# test_ftplib are 3.14.8's, to match their modules.  Measured on Darwin arm64:
+#
+#   imaplib  234t, 4 skip    OK; CPython 3.14 runs the same 234
+#   smtplib   85t            OK; CPython 3.14 runs the same 85
+#   ftplib    96t 3F, 45 skip  the 3 are TestIPv6Environment (test_af,
+#                            test_makepasv, test_makeport): the client
+#                            reports AF_INET and sends PORT/PASV, not
+#                            EPRT/EPSV.  The 45 skips are the TLS tests,
+#                            which require subprocess support.
+#
+# test_poplib is not wired: it runs TestPOP3Class's 22 tests, then hangs
+# (TIMEOUT at 600 s) in the first TestPOP3_SSLClass test, whose setUp starts
+# an SSL server thread.
+test.test_imaplib
+test.test_smtplib
+test.test_ftplib
