@@ -188,6 +188,11 @@ _HANDLER_NAMES = (
 _DEFAULT_SLOT = ('DefaultHandler', 'DefaultHandlerExpand')
 
 
+# ParserCreate's `intern` when the caller passes none: CPython then gives the
+# parser a dict of its own, where an explicit None turns interning off.
+_NO_INTERN_ARG = object()
+
+
 class xmlparser:
     """One parse in progress. Handlers are ASSIGNED onto the instance.
 
@@ -222,7 +227,24 @@ class xmlparser:
         self._dhe = handler
         self._dflt, self._dflt_expand = handler, True
 
-    def __init__(self, encoding=None, namespace_separator=None, intern=None):
+    @property
+    def intern(self):
+        """The dict element and attribute names are interned in, so a name
+        reported twice is one string; None when interning is off.  Read-only,
+        as in CPython."""
+        return self._intern
+
+    @intern.setter
+    def intern(self, value):
+        raise AttributeError('readonly attribute')
+
+    def _interned(self, name):
+        if self._intern is None:
+            return name
+        return self._intern.setdefault(name, name)
+
+    def __init__(self, encoding=None, namespace_separator=None,
+                 intern=_NO_INTERN_ARG):
         if namespace_separator is not None:
             if not isinstance(namespace_separator, str):
                 raise TypeError(
@@ -232,6 +254,14 @@ class xmlparser:
                 raise ValueError(
                     'namespace_separator must be at most one character, '
                     'omitted, or None')
+        # As CPython's ParserCreate: no `intern` means a dict of its own, an
+        # explicit None means no interning, and anything else must be a dict.
+        # xml.dom.expatbuilder interns attribute names through it.
+        if intern is _NO_INTERN_ARG:
+            intern = {}
+        elif intern is not None and not isinstance(intern, dict):
+            raise TypeError('intern must be a dictionary')
+        self._intern = intern
         self.encoding = encoding
         self._ns_sep = namespace_separator
         self.buffer_text = False
@@ -522,7 +552,7 @@ class xmlparser:
         context is an opaque string it re-parses; here the new parser simply
         takes what it needs from this one -- the handlers, the namespace
         bindings in scope, and the DTD itself, shared rather than copied."""
-        sub = xmlparser(encoding or self.encoding, self._ns_sep)
+        sub = xmlparser(encoding or self.encoding, self._ns_sep, self._intern)
         # expat's new parser inherits the default slot as it stands; CPython
         # then re-installs each handler that is set, in its table's order, so
         # a set DefaultHandlerExpand wins over a set DefaultHandler.
@@ -1843,7 +1873,7 @@ class xmlparser:
                 self._call('StartNamespaceDeclHandler', prefix or None, uri)
         self._ns_stack.append(decls)
 
-        name = self._expand_name(raw_name, is_attr=False)
+        name = self._interned(self._expand_name(raw_name, is_attr=False))
         attrs = self._build_attrs(attrs_raw)
         self._stack.append((name, raw_name))
         if self.StartElementHandler is not None:
@@ -1912,7 +1942,8 @@ class xmlparser:
             if self._ns_sep is not None and (
                     an == 'xmlns' or an.startswith('xmlns:')):
                 continue
-            pairs.append((self._expand_name(an, is_attr=True), av))
+            pairs.append((self._interned(self._expand_name(an, is_attr=True)),
+                          av))
         if self.ordered_attributes:
             flat = []
             for an, av in pairs:
@@ -2390,7 +2421,8 @@ def _xml_decl_value_char(c):
     return c.isascii() and (c.isalnum() or c in '._-')
 
 
-def ParserCreate(encoding=None, namespace_separator=None, intern=None):
+def ParserCreate(encoding=None, namespace_separator=None,
+                 intern=_NO_INTERN_ARG):
     """expat.ParserCreate -- the one entry point callers use."""
     return xmlparser(encoding, namespace_separator, intern)
 
