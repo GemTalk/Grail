@@ -369,7 +369,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 Object class >> ___cpythonNativeStdlibFunctions___ [
 	"Each top-level module of Grail's stdlib that CPython has, with the
 	module-level defs that are not Python functions there -- a builtin, a
-	bound method, a special form.  257 names in 44 modules; a module with none
+	bound method, a special form.  258 names in 45 modules; a module with none
 	is listed with an empty array, so that it is known.  See
 	___grailMayStandInForABuiltin___:.
 
@@ -386,6 +386,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'_codecs_tw' #( 'getcodec' )
 		'_colorize' #()
 		'_multibytecodec' #()
+		'_operator' #( '_compare_digest' )
 		'_py_warnings' #()
 		'_pydatetime' #()
 		'_pydecimal' #()
@@ -394,6 +395,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'_ssl' #( 'RAND_add' 'RAND_bytes' 'RAND_status' '_test_decode_cert' 'get_default_verify_paths' 'nid2obj' 'txt2obj' )
 		'_string' #( 'formatter_field_name_split' 'formatter_parser' )
 		'_strptime' #( '_thread_allocate_lock' )
+		'_tokenize' #()
 		'_types' #()
 		'_typing' #( '_idfunc' )
 		'_warnings' #( '_acquire_lock' '_release_lock' )
@@ -429,7 +431,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'glob' #( '_compile_pattern' )
 		'gzip' #()
 		'heapq' #( 'heapify' 'heapify_max' 'heappop' 'heappop_max' 'heappush' 'heappush_max' 'heappushpop' 'heappushpop_max' 'heapreplace' 'heapreplace_max' )
-		'hmac' #( 'compare_digest' )
+		'hmac' #()
 		'imaplib' #()
 		'inspect' #( '_static_getmro' )
 		'ipaddress' #()
@@ -451,6 +453,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'plistlib' #()
 		'posixpath' #( 'normpath' 'splitroot' )
 		'pprint' #()
+		'pyclbr' #()
 		'pydoc' #()
 		'pyexpat' #( 'ErrorString' 'ParserCreate' )
 		'quopri' #()
@@ -473,12 +476,14 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'stringprep' #()
 		'subprocess' #()
 		'sysconfig' #()
+		'tabnanny' #()
 		'tarfile' #( 'open' )
 		'tempfile' #()
 		'textwrap' #()
 		'threading' #( 'Lock' '_get_main_thread_ident' 'excepthook' 'get_ident' )
 		'timeit' #()
-		'tokenize' #()
+		'token' #()
+		'tokenize' #( '_compile' )
 		'tomllib' #()
 		'traceback' #()
 		'types' #()
@@ -1951,6 +1956,9 @@ Object class >> ___grailFinishNamespace___ [
 	the metaclass hook, which is the last thing entitled to see it."
 
 	| tbl |
+	tbl := SessionTemps @env0:current
+		@env0:at: #'GrailPendingNsImplicit' otherwise: nil.
+	tbl isNil ifFalse: [tbl @env0:removeKey: self ifAbsent: []].
 	tbl := SessionTemps @env0:current
 		@env0:at: #'GrailPendingClassNamespace' otherwise: nil.
 	tbl isNil ifTrue: [^ self].
@@ -4101,6 +4109,33 @@ Object class >> ___grailNsStore___: aName value: aValue [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object class >> ___grailNsStoreImplicit___: aName [
+	"Offer the class's pending namespace aName, one of the names CPython's
+	compiler binds in a class body outside its statements, as read from the
+	class: ``__static_attributes__'', the body's last write (ClassDefAst emits
+	this send after the body).  Only a namespace that took the body's first
+	implicit bindings (___grailPrepareNamespace___:bases:keywords: marks it),
+	so Grail's own enum namespace is left as it was; for a class with no
+	namespace this is one lookup.  A namespace that refuses the write raises
+	out of here, as it would in CPython."
+
+	| tbl ns v |
+	tbl := SessionTemps @env0:current
+		@env0:at: #'GrailPendingNsImplicit' otherwise: nil.
+	(tbl ~~ nil and: [(tbl @env0:at: self otherwise: false) == true]) ifFalse: [^ self].
+	ns := self ___grailPendingNamespace___.
+	ns isNil ifTrue: [^ self].
+	v := [self ___pyAttrLoad___: aName]
+		@env0:on: AbstractException do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+	v isNil ifTrue: [^ self].
+	ns @env1:__setitem__: aName @env0:asString _: v.
+	^ self
+
+]
+
 { #category : 'Grail-Initialization' }
 Object class >> ___grailOwnAssignedInitSubclass___: aClass [
 	"The ASSIGNED __init_subclass__ that aClass ITSELF supplies, or nil.
@@ -4489,7 +4524,9 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	a class with a Python metaclass dispatched to the PREVIOUS import's
 	metaclass object, and type(E2) answered it.  A fresh class has no record,
 	so this costs a fresh class two absent-key removals."
-	#( #'GrailClassMetaclass' #'GrailClassMetaclassCallable' ) @env0:do: [:key |
+	"...and whether an earlier build's namespace took the implicit bindings
+	(___grailNsStoreImplicit___:), which this build decides afresh below."
+	#( #'GrailClassMetaclass' #'GrailClassMetaclassCallable' #'GrailPendingNsImplicit' ) @env0:do: [:key |
 		| own |
 		own := SessionTemps @env0:current @env0:at: key otherwise: nil.
 		own == nil ifFalse: [own @env0:removeKey: self ifAbsent: [nil]]].
@@ -4642,12 +4679,21 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	never binds them, so they are written here, before it runs.  Not into the
 	namespace Grail's Smalltalk enum machinery supplies, which is not a Python
 	mapping's write protocol."
+	"``__firstlineno__'' is the third, since CPython 3.13, and the body's LAST
+	write is the fourth, ``__static_attributes__'': the class is marked here so
+	that the store after the body offers it too (___grailNsStoreImplicit___:).
+	The class holds both before the body runs (ClassDefAst stamps them first),
+	so each is read from it; test_metaclass prints all four."
 	(prep notNil or: [ns @env0:isKindOf: dict]) ifTrue: [
-		#( #'__module__' #'__qualname__' ) @env0:do: [:k |
+		#( #'__module__' #'__qualname__' #'__firstlineno__' ) @env0:do: [:k |
 			[ns @env1:__setitem__: k @env0:asString _: (self ___pyAttrLoad___: k)]
 				@env0:on: AbstractException do: [:ex |
 					(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
-					ex @env0:return: nil]]].
+					ex @env0:return: nil]].
+		(SessionTemps @env0:current
+			@env0:at: #'GrailPendingNsImplicit'
+			ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
+				@env0:at: self put: true].
 	tbl := SessionTemps @env0:current
 		@env0:at: #'GrailPendingClassNamespace'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
@@ -9047,6 +9093,38 @@ Object >> ___classBodyExceptTargetDelete___: aName [
 
 	self ___classBodyDefinitionalStore___: aName put: None.
 	^ self ___classBodyDefinitionalDelete___: aName
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___classBodyNameRead___: aSym [
+	"A class-body READ of the name aSym that codegen could not see bound, as
+	LOAD_NAME makes it: the namespace from __prepare__ first, then what the body
+	bound dynamically on the receiver class (___classBodyDynamicRead___:), else
+	nil, and the caller goes on to the enclosing scopes.
+
+	The namespace can hold a name no statement binds -- a __prepare__ that sets
+	``d['hello'] = 42'' before answering d (test_metaclass) -- and it is what
+	LOAD_NAME reads.  Only a KeyError means it has none; anything else its
+	__getitem__ raises is the body's error, as PyMapping_GetOptionalItem lets it
+	through.
+
+	Apart from ___classBodyDynamicRead___:, which the class's own accessors use
+	to read its holder: those must not answer the namespace's copy of a value
+	while it is pending.  type.__new__ compares the class's __annotations__ with
+	the namespace's to see whether a metaclass cleared them in place, and read
+	through the namespace the two were always equal (pydantic's ModelMetaclass,
+	tests/python/pydantic_phase6_walls.py)."
+
+	| ns v |
+	ns := (self ___respondsTo___: #'___grailPendingNamespace___')
+		ifTrue: [self ___grailPendingNamespace___]
+		ifFalse: [nil].
+	ns == nil ifFalse: [
+		v := [ns @env1:__getitem__: aSym @env0:asString]
+			@env0:on: KeyError do: [:ex | ex @env0:return: nil].
+		v == nil ifFalse: [^ v]].
+	^ self ___classBodyDynamicRead___: aSym
 
 ]
 
@@ -20897,17 +20975,25 @@ Object >> ___secondaryBaseAttr___: aClass name: aSym [
 	has one (___isOffChainName___:from:): for every other read the chain is the
 	MRO.
 
-	Of the DUNDERS, the special methods, __init__, and the ones dataclasses
-	keeps on a class.  A class's store carries Grail's own bookkeeping under
-	other such names (__doc__, ABC state), which CPython keeps per class and a
-	subclass does not inherit this way."
+	A DUNDER is inherited this way like any other name -- CPython's lookup does
+	not care how a name is spelled -- except the ones CPython keeps per class:
+	the names type creation puts in every class's own dict (__doc__,
+	__module__, __firstlineno__, ...), the type getsets that read only that dict
+	(__abstractmethods__, __annotations__, __type_params__, ...), and those
+	abc and the class cell consume.  Grail's store keeps those per class too,
+	and a subclass that does not have its own must not find a base's here.
+
+	The rule was the other way round, a short list of dunders let through, so
+	``@unittest.skipIf(...)'' on a mixin that a TestCase names second never
+	skipped it: __unittest_skip__ was not on the list (test_hmac's
+	OpenSSLConstructorTestCase, tests/python/second_base_values.py)."
 
 	(self ___isOffChainName___: aSym from: aClass) ifFalse: [^ nil].
-	((aSym @env0:size @env0:> 1 and: [(aSym @env0:at: 1) @env0:= $_
-		and: [(aSym @env0:at: 2) @env0:= $_]])
-		and: [(#(#'__init__' #'__dataclass_fields__' #'__dataclass_params__' #'__match_args__')
-			@env0:includes: aSym) not
-		and: [(object ___grailIsProtocolDunderName___: aSym) not]]) ifTrue: [^ nil].
+	(#(#'__doc__' #'__module__' #'__qualname__' #'__name__' #'__dict__' #'__weakref__'
+		#'__firstlineno__' #'__static_attributes__' #'__abstractmethods__'
+		#'__annotations__' #'__annotate__' #'__annotations_cache__' #'__annotate_func__'
+		#'__type_params__' #'__text_signature__' #'__abc_tpflags__'
+		#'__classcell__' #'__classdictcell__') @env0:includes: aSym) ifTrue: [^ nil].
 	^ self ___mroStoredAttr___: aSym of: aClass from: aClass
 
 ]

@@ -1248,6 +1248,26 @@ test.test_ftplib
 # 127.0.0.1), and a dozen errors are Smalltalk errors that reach Python
 # untranslated.
 test.test_socket
+# --- test_hmac (added 2026-12-19) ---
+#
+# CPython 3.14.8's, vendored verbatim, as are hmac.py and test_hmac's helper
+# hashlib_helper.py (already identical).  Grail has no _hashlib, _hmac or the
+# HACL* modules, so the OpenSSL and builtin classes skip, as they would on a
+# CPython built without them; the pure-Python ones run, over Grail's native
+# hashlib and a pure-Python _operator._compare_digest.  Measured on Darwin
+# arm64:
+#
+#   hmac            145t 1F 1E 110 skip hmac.digest(key, msg, 1234) should
+#                                       fail on ``1234 .new''; Grail's int
+#                                       has a ``new'' (its class-call entry
+#                                       _new:kw: reads as one).  And once
+#                                       hmac is deployed, hmac.compare_digest
+#                                       is not _operator._compare_digest: a
+#                                       function a deployed module imports is
+#                                       a copy (os.path.join is not
+#                                       posixpath.join either).  CPython,
+#                                       with OpenSSL: OK, 3 skip
+test.test_hmac
 # --- Seven packages that TestLoader.discover unblocks (added 2026-12-19) ---
 # Each package's load_tests calls test.support.load_package_tests, which calls
 # TestLoader.discover; until Grail's loader had it (#1237) each scored one

@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 9 | 1 | 90 |
 | P2 | 31 | 2 | 1 | 34 |
 | P3 | 34 | 10 | 12 | 56 |
-| P4 | 28 | 22 | 25 | 75 |
-| **In-scope** | **173** | **43** | **39** | **255** |
+| P4 | 28 | 23 | 24 | 75 |
+| **In-scope** | **173** | **44** | **38** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **216 are wired into the harness** (P1 89 · P2 33 · P3 44 · P4 50) and **173 of those score OK**.
+Of the 255 in-scope modules, **217 are wired into the harness** (P1 89 · P2 33 · P3 44 · P4 51) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -409,7 +409,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
 | ❗ | `test_ftplib` | ftplib — FTP client (net stack). |
 |  | `test_hashlib` | hashlib — crypto digests; C/OpenSSL-accelerated but pure fallbacks exist. *(edge — see below)* |
-|  | `test_hmac` | hmac — pure-Python over a hash. |
+| ❗ | `test_hmac` | hmac — pure-Python over a hash. |
 | ✅ | `test_html` | html escaping/entities — pure (web stack). |
 | ✅ | `test_htmlparser` | html.parser — pure (web stack). |
 | ✅ | `test_http_cookiejar` | http.cookiejar — pure (web stack). |
@@ -814,12 +814,12 @@ The manifest grew 19 → 32 → 50 modules in phases 1–4, then to 105 entries 
 2026-09-27, 114 with the tracked baselines below, 115 with
 `test_contextlib`, 215 by 2026-11-10, 225 with the ten modules wired after
 the re-trial of 2026-12-13, 231 with the six P3 modules wired after the
-re-trial of 2026-12-18, and 251 on 2026-12-19: ten P4 modules and `test_pkg`
+re-trial of 2026-12-18, 252 on 2026-12-19 with ten P4 modules and `test_pkg`
 and `test_zipimport_support` from that re-trial, `test_imaplib`,
 `test_smtplib` and `test_ftplib` beside CPython's mail clients,
 `test_mimetypes` beside its `mimetypes.py`, `test_tokenize`, `test_tabnanny`,
-`test_pyclbr` and `test_socket` ([Trialed and deferred](#trialed-and-deferred)),
-and 258 with the seven test packages that `TestLoader.discover` (#1237) let
+`test_pyclbr`, `test_socket` and `test_hmac` ([Trialed and deferred](#trialed-and-deferred)),
+and 259 the same day with the seven test packages that `TestLoader.discover` (#1237) let
 run: `test_doctest`, `test_future_stmt`, `test_importlib`, `test_tomllib`,
 `test_unittest`, `test_zipfile` and `test_zoneinfo`. Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
@@ -848,7 +848,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_ftplib`, `test_future_stmt`, `test_http_cookies`, `test_httplib`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_pkg`, `test_pyclbr`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_xml_dom_xmlbuilder`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
+Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_ftplib`, `test_future_stmt`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_pkg`, `test_pyclbr`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_xml_dom_xmlbuilder`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
