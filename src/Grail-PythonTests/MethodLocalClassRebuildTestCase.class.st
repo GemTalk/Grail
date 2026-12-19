@@ -356,8 +356,9 @@ MethodLocalClassRebuildTestCase >> testEveryShapeInstallsDirectly [
 	mod := self ___load___: true.
 	ids := self ___memoIds___.
 	"InMethod (2), InClassMethod, InDef (3), Deep, Deeper, Box, Inner, Case, C,
-	ModGenericInner, ModGeneric."
-	self assert: ids size equals: 14 description: ids printString.
+	ModInner, ModGenericInner, ModGeneric.  ModInner, a plain class nested in a
+	module-level class, registered nothing before P4.6e: it compiled from text."
+	self assert: ids size equals: 15 description: ids printString.
 	methods := IdentitySet new.
 	{ mod class.
 	  mod @env1:___pyAttrLoad___: #'Host'.
@@ -394,8 +395,8 @@ MethodLocalClassRebuildTestCase >> testEveryShapeInstallsDirectly [
 { #category : 'Grail-Tests' }
 MethodLocalClassRebuildTestCase >> testRebuiltMethodsAreTheOnesTheLoadBuilt [
 	"For every memo id -- the shapes a later call re-runs and the ones only the
-	module body runs (a PEP 695 class at module level and one nested in a
-	class body) -- the rebuild by id generates the method the load's build
+	module body runs (a PEP 695 class at module level, and a plain and a PEP
+	695 class nested in a module-level class's body) -- the rebuild by id generates the method the load's build
 	generated, literal for literal and block for block."
 
 	| mod standIn before after bad |
@@ -409,7 +410,7 @@ MethodLocalClassRebuildTestCase >> testRebuiltMethodsAreTheOnesTheLoadBuilt [
 		before at: id put: (self ___signatureOf___:
 			(b ___irGenerateFor___: ((id asString endsWith: '|c') ifTrue: [standIn class] ifFalse: [standIn]) definer: nil)
 			depth: 0)].
-	self assert: before size equals: 14.
+	self assert: before size equals: 15.
 	self ___forgetMemo___.
 	after := Dictionary new.
 	bad := OrderedCollection new.
