@@ -1338,7 +1338,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 			ifFalse: [
 				"The class statement's own cell, not the name-binding one
 				(CallAst class >> localClassCellKey)."
-				CallAst addCapturedClassName: CallAst classBeingCompiled.
+				CallAst ___localDunderClassCellRead___.
 				aBuilder
 					send: #'___dunderClassCell___:of:' to: aBuilder selfNode
 					with: {

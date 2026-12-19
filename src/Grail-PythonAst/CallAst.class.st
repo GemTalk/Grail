@@ -534,6 +534,26 @@ CallAst class >> ___localDunderClassCellKey___ [
 
 ]
 
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> ___localDunderClassCellRead___ [
+	"A method of a method-local class is about to read the cell
+	___localDunderClassCellKey___ names -- for ``__class__'', zero-argument
+	super(), or the class itself that ``del __class__'' and a ``nonlocal
+	__class__'' store act on.  Make the class statement store it.
+
+	The statement cell is stored when a method needs ``__class__''
+	(classNeedsClassCell), which each of those reads does in CPython too.  Not
+	the name-binding cell, which these reads used to share: that one reads the
+	enclosing variable the class statement assigns, which is the class only
+	until the decorators or a later statement rebind it (#2400, #2426).  The
+	name cell is the fallback only where no statement key was decided."
+
+	self localClassCellKey isNil
+		ifTrue: [self addCapturedClassName: self classBeingCompiled]
+		ifFalse: [self classNeedsClassCell: true]
+
+]
+
 { #category : 'Grail-Attr Accessors' }
 CallAst class >> ___moduleClassReadSelector___: aNameString [
 	"The selector codegen sends to the MODULE INSTANCE to read the module-level
@@ -642,14 +662,12 @@ CallAst class >> ___printClassObjectOn___: aStream cellSelector: aCellSelector [
 		^ aStream nextPutAll: self ___classBeingCompiledVar___].
 	(self classDefIsModuleScope == false or: [self moduleClassBeingCompiled isNil])
 		ifTrue: [
-			"``__class__'' reads the class statement's own cell, ``del __class__''
-			the name-binding cell it always emptied (localClassCellKey says why
-			the two differ)."
-			self addCapturedClassName: self classBeingCompiled.
+			"The class statement's own cell, for ``__class__'' and for the class
+			``del __class__'' empties alike (localClassCellKey says why it is not
+			the name-binding cell)."
+			self ___localDunderClassCellRead___.
 			self
-				___printClassCellKey___: (aCellSelector = '___dunderClassCell___'
-					ifTrue: [self ___localDunderClassCellKey___]
-					ifFalse: ['___cell_' , self classBeingCompiled asString , '___'])
+				___printClassCellKey___: self ___localDunderClassCellKey___
 				selector: aCellSelector on: aStream]
 		ifFalse: [
 			self ___printClassCellKey___: self moduleClassCellKey
@@ -3939,7 +3957,7 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 					ifTrue: [
 						"The class statement's own cell, as ``__class__'' reads
 						 (CallAst class >> localClassCellKey)."
-						CallAst addCapturedClassName: CallAst classBeingCompiled.
+						CallAst ___localDunderClassCellRead___.
 						CallAst ___printClassCellKey___: CallAst ___localDunderClassCellKey___
 							selector: '___classCellForSuper___' on: aStream]
 					ifFalse: [

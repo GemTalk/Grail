@@ -84,7 +84,6 @@ Class {
 		'helperLocals',
 		'carriedCells',
 		'leavesDecoratorsToCaller',
-		'callerCellNames',
 		'leavesModuleStatementToCaller'
 	],
 	#category : 'Grail-Parser'
@@ -382,24 +381,6 @@ ClassBuildIREmitter >> builder [
 	"The PyMethodIRBuilder the helper is built on."
 
 	^ builder
-
-]
-
-{ #category : 'Grail-children' }
-ClassBuildIREmitter >> callerCellNames [
-	"{ captured names. written names } of the class this helper builds, as the
-	walk left them for the closure cells' post-decorator emit, which the
-	CALLER makes when it applies the decorators (leavesDecoratorsToCaller);
-	nil until the walk has run, and for a helper whose walk makes that emit."
-
-	^ callerCellNames
-
-]
-
-{ #category : 'Grail-children' }
-ClassBuildIREmitter >> callerCellNames: aPair [
-
-	callerCellNames := aPair
 
 ]
 
