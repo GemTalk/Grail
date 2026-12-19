@@ -283,8 +283,9 @@ class OrderedDict(dict):
 
     # Order-sensitive too, as the C OrderedDict's odict_richcompare makes it
     # (Objects/odictobject.c:1488); the pure-Python class inherits dict's.
+    # OrderedDict's own __eq__, not a subclass's: the C type never calls one.
     def __ne__(self, other):
-        result = self.__eq__(other)
+        result = OrderedDict.__eq__(self, other)
         if result is NotImplemented:
             return result
         return not result
@@ -721,8 +722,9 @@ class deque:
             return self._items == other._items
         return NotImplemented
 
+    # deque's own __eq__, not a subclass's: the C deque never calls one.
     def __ne__(self, other):
-        result = self.__eq__(other)
+        result = deque.__eq__(self, other)
         if result is NotImplemented:
             return result
         return not result

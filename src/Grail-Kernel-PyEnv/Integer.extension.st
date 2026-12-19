@@ -1245,7 +1245,6 @@ Integer >> __eq__: other [
 	implements ``__index__'' is not an int and compares unequal, as in
 	CPython (object >> ___isPyIntOperand___:)."
 
-	| refOwner |
 	"complex first: kernel env-0 = would try GemStone Number coercion
 	and send the internal #_getKind to complex (DNU).  complex knows
 	how to compare against reals."
@@ -1267,11 +1266,8 @@ Integer >> __eq__: other [
 	"...and so does a Python class over a kernel container, ``class C(list)''
 	with its own __eq__, which is not a PythonInstance (test_descr
 	test_rich_comparisons)."
-	(other isKindOf: Number) ifFalse: [
-		refOwner := other @env0:class @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1.
-		(refOwner ~~ nil and: [refOwner ~~ object
-			and: [(other isKindOf: PythonInstance) or: [refOwner ___grailIsPythonClass___]]])
-				ifTrue: [^ other @env0:perform: #'__eq__:' env: 1 withArguments: { self }]].
+	(self ___cmpOperandOwnsEq___: other)
+		ifTrue: [^ other @env0:perform: #'__eq__:' env: 1 withArguments: { self }].
 	^ false
 
 ]
@@ -1594,7 +1590,23 @@ Integer >> __ne__: other [
 	whole point of a punt."
 
 	| equal |
-
+	"An operand that __eq__: hands the comparison to -- a complex, a wheel's
+	object, a Python object with its own __eq__ (___cmpOperandOwnsEq___:) --
+	gets its REFLECTED __ne__ instead, as in CPython, where this type's own
+	comparison answers NotImplemented for it: ___cmpNe___ then asks that
+	operand's __ne__, which is object.__ne__ negating the TRUTH of its
+	__eq__ unless it has one of its own.  Negating its __eq__ here skipped
+	such a __ne__ (``1 != E()'') and sent Smalltalk #not to whatever the
+	__eq__ answered, a str or an array: an uncatchable MessageNotUnderstood."
+	(other @env0:isKindOf: Number) ifFalse: [
+		((other isKindOf: complex) or: [(other isKindOf: ShimForeignObject)
+				or: [self ___cmpOperandOwnsEq___: other]])
+			ifTrue: [^ NotImplemented].
+		"Any other non-number is what __eq__: answers after those same checks:
+		an int in another shape (a bool) by its value, anything else unequal.
+		Answered here so that ``1 != None'' does not ask
+		___cmpOperandOwnsEq___: twice."
+		^ ((self ___isPyIntOperand___: other) and: [self @env0:= (other __index__)]) @env0:not].
 	equal := self __eq__: other.
 	(equal @env0:== NotImplemented) ifTrue: [^ equal].
 	^ equal @env0:not
