@@ -2034,6 +2034,7 @@ PythonParser >> ___invalidSyntaxAt___: aTok [
 			in: source
 			at: ((k - 1) max: lineStart)
 			endOffset: -1].
+	(aTok type == #DEDENT) ifTrue: [^ self ___signalUnexpectedUnindentAt___: aTok].
 	self ___signalStringInterruptionBefore___: aTok.
 	self ___signalMissingCommaBefore___: aTok.
 	^ self ___syntaxError___: 'invalid syntax' at: aTok
@@ -4057,6 +4058,36 @@ PythonParser >> ___signalTypeParamError___: anError at: lb [
 					ifTrue: [ex return: nil]
 					ifFalse: [ex pass]]].
 	^ anError pass
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___signalUnexpectedUnindentAt___: aDedent [
+	"CPython's error for a parse that fails at a DEDENT: an IndentationError,
+	``unexpected unindent'' (Parser/pegen_errors.c, _Pypegen_set_syntax_error),
+	as a parse that fails at an INDENT is ``unexpected indent''.  CPython's
+	tokenizer gives a DEDENT no column, so the error is where the tokenizer
+	stands (_PyPegen_raise_error), with end_offset -1.  Mid-input that is
+	after the indentation of the line the DEDENT returns to, where Grail
+	places the token: ``if x:\n  @d\ny = 1\n'' is (3, 0, 'y = 1\n', 3, -1).
+	At the end of the input it is after the last character of the last line
+	read: ``if x:\n  @d\n'' is (2, 5, '  @d\n', 2, -1).  Grail said ``invalid
+	syntax'', on the line after the last one when the input ended there."
+
+	| pos loc locTuple |
+	pos := aDedent position.
+	(pos isNil or: [pos > source size]) ifTrue: [
+		^ PythonParser ___signalLocated___: IndentationError
+			message: 'unexpected unindent' in: source at: source size endOffset: -1].
+	loc := PythonParser ___sourceLocationIn___: source at: pos.
+	locTuple := Array @env0:new: 6.
+	locTuple @env0:at: 1 put: '<string>'.
+	locTuple @env0:at: 2 put: (loc @env0:at: 1).
+	locTuple @env0:at: 3 put: (loc @env0:at: 2) - 1.
+	locTuple @env0:at: 4 put: (loc @env0:at: 3).
+	locTuple @env0:at: 5 put: (loc @env0:at: 1).
+	locTuple @env0:at: 6 put: -1.
+	^ PythonParser ___signal___: IndentationError message: 'unexpected unindent' located: locTuple
 
 ]
 
