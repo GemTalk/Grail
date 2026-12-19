@@ -4958,7 +4958,7 @@ builtins >> ___mergeCompileKeywords___: positional kw: kwargs [
 	| names args n |
 	kwargs @env0:isNil ifTrue: [^ positional].
 	names := #('source' 'filename' 'mode' 'flags' 'dont_inherit' 'optimize').
-	"``_feature_version'' is CPython's too, and accepted with no effect."
+	"``_feature_version'' is CPython's too, and read by _compile:kw: itself."
 	TypeError @env0:___refuseKeywordsIn___: kwargs
 		otherThan: (names @env0:copyWith: '_feature_version')
 		for: 'compile'.
@@ -7046,7 +7046,7 @@ builtins >> _compile: positional kw: kwargs [
 	(test_augassign.test_with_unpacking).  Only strings are parsed; a
 	non-string source (already an AST/code object) is returned as-is."
 
-	| source args mode parsed |
+	| source args mode parsed featureVersion forgetParseState |
 	"COMPILE() TAKES ITS ARGUMENTS BY KEYWORD TOO, and all six of them:
 	``compile(source='pass', filename='?', mode='exec')'' and
 	``compile(dont_inherit=False, filename='tmp', source='0', mode='eval')''
@@ -7055,6 +7055,12 @@ builtins >> _compile: positional kw: kwargs [
 	right there.  Folded into one positional array here, so everything below
 	sees the same shape whichever way it was written."
 	args := self ___mergeCompileKeywords___: positional kw: kwargs.
+	"``_feature_version'' is the minor version ast.parse's feature_version
+	names, -1 when not given: an int, as CPython's argument clinic takes it."
+	featureVersion := (kwargs @env0:notNil
+		@env0:and: [kwargs @env0:includesKey: '_feature_version'])
+			ifTrue: [(kwargs @env0:at: '_feature_version') ___asIndex___]
+			ifFalse: [-1].
 	self ___requireArgs___: args atLeast: 1
 		message: 'compile() missing required argument ''source'' (pos 1)'.
 	source := args @env0:at: 1.
@@ -7102,6 +7108,19 @@ builtins >> _compile: positional kw: kwargs [
 			this one: a module-level await is a SyntaxError to the ordinary
 			parser, so without the relaxation compile() refuses the source here
 			and never reaches the branch that would wrap it."
+			"WHAT RIDES THE SESSION FOR THE PARSE IS FORGOTTEN BEFORE ITS ERROR IS
+			RAISED, not only when the parse unwinds.  A handler runs on top of the
+			signal: a Python ``with'' around this compile runs its __exit__ while
+			the parse, and the ensure below, are still on the stack.  unittest's
+			assertRaises imports ``re'' there, and a module that compiled then
+			was parsed at the caller's feature version (#GrailFeatureVersion), and
+			with its type comments (#GrailTypeComments), which an import never
+			asks for."
+			forgetParseState := [
+				SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
+				SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil].
+				SessionTemps @env0:current @env0:removeKey: #'GrailFeatureVersion' ifAbsent: [nil].
+				SessionTemps @env0:current @env0:removeKey: #'GrailSingleInput' ifAbsent: [nil]].
 			"THE TOKENIZER'S WARNINGS NAME THIS FILE, as CPython's name
 			tok->filename: an invalid escape, ``1if x else y''.  It cannot be
 			handed down through the parse, so it rides the session for its
@@ -7117,6 +7136,14 @@ builtins >> _compile: positional kw: kwargs [
 				put: ((args @env0:size @env0:>= 4)
 					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r1000) @env0:~= 0]]).
+			"So does the feature version, and only for a parse that builds a tree,
+			as CPython honours it only with PyCF_ONLY_AST: a negative one is the
+			current version (PythonParser >> ___requireVersion___:for:)."
+			((featureVersion @env0:>= 0)
+				@env0:and: [(args @env0:size @env0:>= 4)
+					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
+						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]]])
+				ifTrue: [SessionTemps @env0:current @env0:at: #'GrailFeatureVersion' put: featureVersion].
 			"And single mode, which parses as a module does but without the
 			newline CPython ends exec input in (PythonParser class >>
 			___execInputText___:evalInput:)."
@@ -7138,12 +7165,10 @@ builtins >> _compile: positional kw: kwargs [
 					ifFalse: [mode @env0:= 'eval'
 						ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
 						ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]]
-					@env0:ensure: [
-						SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
-						SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil].
-						SessionTemps @env0:current @env0:removeKey: #'GrailSingleInput' ifAbsent: [nil]]]
+					@env0:ensure: forgetParseState]
 				@env0:on: SyntaxError
 				do: [:ex |
+					forgetParseState @env0:value.
 					"Re-raise so the Python ``str(e)'' carries the parser's message.
 					The env-0 parser can set only GemStone's messageText, but the
 					constructor form below populates the ``args'' tuple

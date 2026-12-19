@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 80 | 8 | 2 | 90 |
 | P2 | 31 | 1 | 2 | 34 |
-| P3 | 34 | 1 | 21 | 56 |
+| P3 | 34 | 7 | 15 | 56 |
 | P4 | 28 | 2 | 45 | 75 |
-| **In-scope** | **173** | **12** | **70** | **255** |
+| **In-scope** | **173** | **18** | **64** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **185 are wired into the harness** (P1 88 · P2 32 · P3 35 · P4 30) and **173 of those score OK**.
+Of the 255 in-scope modules, **191 are wired into the harness** (P1 88 · P2 32 · P3 41 · P4 30) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -144,9 +144,9 @@ keeps it current:
 | P1 | 88 | 4661 | 511 | 4100 | 11% |
 | P2 | 33 | 4308 | 561 | 3747 | 13% |
 | P3 | 34 | 4260 | 555 | 3705 | 13% |
-| P4 | 46 | 3781 | 146 | 3635 | 4% |
+| P4 | 46 | 3781 | 145 | 3636 | 4% |
 | other | 24 | 1199 | 287 | 911 | 24% |
-| **all** | **225** | **18209** | **2060** | **16098** | **11%** |
+| **all** | **225** | **18209** | **2059** | **16099** | **11%** |
 
 OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_operator` 59 of 112 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_stat` 15 of 22.
 <!-- /test-tally -->
@@ -330,7 +330,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 |:------:|--------|-----------|
 | ✅ | `test_annotationlib` | PEP 649 deferred annotations (new in 3.14) — annotation evaluation semantics. |
 |  | `test_argparse` | argparse — pure-Python CLI parsing. |
-|  | `test_atexit` | atexit callbacks — pure-ish, but 'interpreter exit' semantics differ in a persistent DB VM. *(edge — see below)* |
+| ❗ | `test_atexit` | atexit callbacks — pure-ish, but 'interpreter exit' semantics differ in a persistent DB VM. *(edge — see below)* |
 | ✅ | `test_base64` | base64 — pure-Python encoding. |
 | ✅ | `test_binascii` | binascii encodings — pure semantics. |
 | ✅ | `test_bufio` | Buffered I/O layer — in-scope for StringIO/BytesIO; real-file backing is OS. *(edge — see below)* |
@@ -344,7 +344,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_contextlib` | contextlib — pure Python. |
 | ✅ | `test_contextlib_async` | async contextlib — pure Python. |
 | ✅ | `test_copyreg` | copyreg — pickle/copy registry. |
-|  | `test_csv` | csv — reader/writer (pure semantics). |
+| ❗ | `test_csv` | csv — reader/writer (pure semantics). |
 | ✅ | `test_dataclasses` | dataclasses — pure-Python codegen over classes. |
 | ✅ | `test_difflib` | difflib — pure Python. |
 |  | `test_doctest` | doctest — pure-Python test framework. |
@@ -369,8 +369,8 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_reprlib` | reprlib — pure Python. |
 | ✅ | `test_sched` | sched — pure event scheduler. |
 | ✅ | `test_shlex` | shlex — pure lexer. |
-|  | `test_strftime` | time.strftime formatting — pure. |
-|  | `test_strptime` | _strptime parsing — pure. |
+| ❗ | `test_strftime` | time.strftime formatting — pure. |
+| ❗ | `test_strptime` | _strptime parsing — pure. |
 | ✅ | `test_struct` | struct — binary packing; C-accelerated but pure semantics. *(edge — see below)* |
 |  | `test_time` | time — clock/sleep; pure formatting parts in-scope, OS clock parts not. *(edge — see below)* |
 | ✅ | `test_timeit` | timeit — pure timing harness. |
@@ -378,9 +378,9 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 |  | `test_tomllib` | tomllib — pure-Python TOML parser. |
 | ✅ | `test_traceback` | traceback — needs frame/tb introspection. *(edge — see below)* |
 | ✅ | `test_typing` | typing — pure-Python type hints. |
-|  | `test_ucn` | \N{...} unicode-name escapes — needs the UCD name table. |
+| ❗ | `test_ucn` | \N{...} unicode-name escapes — needs the UCD name table. |
 |  | `test_unicodedata` | unicodedata — large UCD tables (C-backed). *(edge — see below)* |
-|  | `test_univnewlines` | Universal newline handling (text io). |
+| ❗ | `test_univnewlines` | Universal newline handling (text io). |
 | ✅ | `test_warnings` | warnings — pure-Python warning framework. |
 |  | `test_xpickle` | Cross-Python-version pickle compatibility. *(edge — see below)* |
 |  | `test_zoneinfo` | zoneinfo — IANA tz database (needs the tz data files). |
@@ -812,8 +812,9 @@ re-tier. Grouped by the call to make:
 
 The manifest grew 19 → 32 → 50 modules in phases 1–4, then to 105 entries by
 2026-09-27, 114 with the tracked baselines below, 115 with
-`test_contextlib`, 215 by 2026-11-10, and 225 with the ten modules wired after
-the re-trial of 2026-12-13 ([Trialed and deferred](#trialed-and-deferred)).
+`test_contextlib`, 215 by 2026-11-10, 225 with the ten modules wired after
+the re-trial of 2026-12-13, and 231 with the six P3 modules wired after the
+re-trial of 2026-12-18 ([Trialed and deferred](#trialed-and-deferred)).
 Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
@@ -841,7 +842,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_tabnanny`, `test_tokenize`.
+Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_csv`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_ucn`, `test_univnewlines`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
@@ -899,7 +900,15 @@ should trace to one or two causes.
 
 ### Trialed and deferred
 
-The latest trial is a re-run on 2026-12-13 of #1382's 43 modules (all the P1
+The latest trial, on 2026-12-18 at `main` c60f37c21, covers all 72 in-scope
+modules whose Status was blank. Its results are in
+[a comment on #1382](https://github.com/GemTalk/Grail/issues/1382#issuecomment-7859564415):
+19 run today, 29 are one missing name away, 14 are blocked by a defect
+(ten of them on `TestLoader.discover`, #1237) and 10 need the network or
+downloaded data. The six P3 modules among the 19 were wired then; their
+scores and causes are in their comment in `scripts/cpython_suite_manifest.txt`.
+
+The trial before it was a re-run on 2026-12-13 of #1382's 43 modules (all the P1
 and P2 modules then unmeasured, plus `test_argparse` and `test_array`), at
 `main` 298997e1b. Its results are in
 [a comment on #1382](https://github.com/GemTalk/Grail/issues/1382#issuecomment-7677700777):
@@ -921,7 +930,11 @@ well, not here.
 `./scripts/run_cpython_suite.sh test.test_foo test.test_bar`. Explicit
 arguments override the manifest, and a partial run leaves the committed board
 alone ("Scoreboard: NOT rewritten"); the per-module results are in
-`out/cpython/scoreboard.json`. To wire a module, add it to
+`out/cpython/scoreboard.json`. Each run starts by deleting the logs of every
+module not in the manifest and rewrites that JSON, so copy `out/cpython/`
+aside between trial runs. Copy a test package's data directory whole: a
+partly vendored one fails at import with a bare `2` (FileNotFoundError's
+errno). To wire a module, add it to
 `scripts/cpython_suite_manifest.txt`, then run
 `python3 scripts/sync_scope_status.py` (CI checks it). When a module
 IMPORTERRORs on a `test.support` name, add it to
