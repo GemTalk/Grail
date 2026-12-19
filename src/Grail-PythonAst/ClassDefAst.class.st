@@ -3199,7 +3199,7 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 		ifTrue: [self ___irModuleHelperEmitContextDo___: [self printSmalltalkRuntimeWith: e]]
 		ifFalse: [
 			isNested
-				ifTrue: [self printSmalltalkRuntimeWith: e]
+				ifTrue: [self ___irNestedHelperEmitContextDo___: [self printSmalltalkRuntimeWith: e]]
 				ifFalse: [
 					self ___irHelperEmitContext___: carriedNames do: [
 						self printSmalltalkRuntimeWith: e]]]]
@@ -4674,6 +4674,32 @@ ClassDefAst >> ___irNestedClassReason___: aClassDef bound: boundNames [
 	aClassDef ___irClassHelperBodyReason___ ifNotNil: [:r |
 		^ ('irHelper:nestedClass:' , (r asString copyFrom: 'irHelper:' size + 1 to: r size)) asSymbol].
 	^ nil
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irNestedHelperEmitContextDo___: aBlock [
+	"Evaluate aBlock, which emits this class's build for its own IR helper,
+	nested in the body of a class whose helper is being built
+	(___emitIRNestedClassWith___:), with the class-method seam set for a class
+	that is not module-scope: its defs are registered and built NOW, memoized
+	(cut 79), and installed by the direct memo statement (P4.6c), as a
+	method-local class's are.
+
+	A nested class inherits the outer build's emit context.  In a method-local
+	class's helper that is already this one.  In a MODULE-LEVEL class's helper
+	(P4.4b) it is the module body's own (___irModuleHelperEmitContextDo___:),
+	where the seam registers only module-scope classes
+	(importlib class >> ___irClassSeamEnabled___) -- so a class nested in a
+	module-level class registered nothing, and every one of its methods was
+	compiled from translated text.  The census is left as it is: this emit
+	is the only one the nested class gets."
+
+	| saved |
+	saved := SessionTemps current at: #'___grailIRSeamSuppressed___' otherwise: false.
+	SessionTemps current at: #'___grailIRSeamSuppressed___' put: true.
+	^ aBlock ensure: [
+		SessionTemps current at: #'___grailIRSeamSuppressed___' put: saved]
 
 ]
 
