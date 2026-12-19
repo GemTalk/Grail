@@ -2151,6 +2151,14 @@ builtins >> ___astTreeFrom___: module source: aSource mode: aMode optimized: wan
 	Module; ast.parse, which passes a str, was the only caller re-rooted."
 	aMode @env0:asString @env0:= 'eval' ifTrue: [
 		tree := self ___asExpressionTree___: tree source: aSource].
+	"A func_type parse is a FunctionType, which the parser hands over as the
+	one statement of a module (PythonParser >> ___parseFuncTypeInput___).
+	It is answered unfolded whatever the optimize level: CPython's AST
+	optimizer folds a Module, an Interactive or an Expression and leaves a
+	FunctionType alone (Python/ast_preprocess.c), so ``() -> __debug__''
+	keeps its Name."
+	aMode @env0:asString @env0:= 'func_type' ifTrue: [
+		^ (tree @env1:___pyAttrLoad___: #'body') @env1:__getitem__: 0].
 	wantOptimized ifFalse: [^ tree].
 	^ self ___foldAstDebug___: tree optimize: aLevel
 
@@ -5876,7 +5884,9 @@ builtins >> ___requireAstRoot___: aTree forMode: aMode [
 	| wanted got |
 	wanted := aMode @env0:= 'eval'
 		ifTrue: ['Expression']
-		ifFalse: [aMode @env0:= 'single' ifTrue: ['Interactive'] ifFalse: ['Module']].
+		ifFalse: [aMode @env0:= 'single'
+			ifTrue: ['Interactive']
+			ifFalse: [aMode @env0:= 'func_type' ifTrue: ['FunctionType'] ifFalse: ['Module']]].
 	got := [(aTree @env1:__class__) @env1:__name__]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	got @env0:isNil ifTrue: [^ self].
@@ -7064,8 +7074,13 @@ builtins >> _compile: positional kw: kwargs [
 		ifTrue: [(args @env0:at: 3) @env0:asString]
 		ifFalse: ['exec'].
 	(#('exec' 'eval' 'single' 'func_type') @env0:includes: mode) ifFalse: [
-		^ ValueError ___signal___:
-			'compile() mode must be ''exec'', ''eval'' or ''single'''].
+		"CPython names func_type only to a caller asking for a tree, the one
+		kind of compile that takes it (Python/bltinmodule.c)."
+		^ ValueError ___signal___: (((args @env0:size @env0:>= 4)
+				@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
+					@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]])
+			ifTrue: ['compile() mode must be ''exec'', ''eval'', ''single'' or ''func_type''']
+			ifFalse: ['compile() mode must be ''exec'', ''eval'' or ''single'''])].
 	"AND SO ARE THE FLAGS.  ``compile(src, '<string>', 'single', 0xff)'' is a
 	ValueError in CPython: 0xff is made of CO_ bits, which describe a code
 	object and are not compiler directives.  Only the PyCF_ bits and the
@@ -7087,6 +7102,11 @@ builtins >> _compile: positional kw: kwargs [
 	onlyAst := (args @env0:size @env0:>= 4)
 		@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 			@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]].
+	"A FUNCTION'S TYPE COMMENT PARSES TO A TREE AND NOTHING ELSE: there is no
+	code for ``(int, str) -> bool'', so CPython refuses func_type without
+	PyCF_ONLY_AST rather than compile something it cannot run."
+	((mode @env0:= 'func_type') @env0:and: [onlyAst @env0:not]) ifTrue: [
+		^ ValueError ___signal___: 'compile() mode ''func_type'' requires flag PyCF_ONLY_AST'].
 	(source isKindOf: CharacterCollection)
 		ifTrue: [
 			"PyCF_ONLY_AST PARSES ONCE, FOR THE TREE, under the flags below: the tree
@@ -7142,7 +7162,9 @@ builtins >> _compile: positional kw: kwargs [
 						generic def, class or alias as written, not as Grail
 						rewrites it to compile it (#GrailParsingForAst)."
 						SessionTemps @env0:current @env0:at: #'GrailParsingForAst' put: true.
-						ModuleAst @env0:parseSourceForAst: source evalInput: mode @env0:= 'eval']
+						mode @env0:= 'func_type'
+							ifTrue: [ModuleAst @env0:parseFuncTypeForAst: source]
+							ifFalse: [ModuleAst @env0:parseSourceForAst: source evalInput: mode @env0:= 'eval']]
 					ifFalse: [mode @env0:= 'eval'
 						ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
 						ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]]
@@ -7283,6 +7305,13 @@ builtins >> _compile: positional kw: kwargs [
 			mode: mode flags: flags)
 				@env0:___setOptimize___: ((args @env0:size @env0:>= 6)
 					ifTrue: [args @env0:at: 6] ifFalse: [-1])].
+	"A FunctionType TREE IS HANDED BACK AS IT IS, its root checked first:
+	func_type compiles to nothing but a tree, and CPython's optimizer does
+	not fold one (___astTreeFrom___:source:mode:optimized:level:).  The flag
+	it needs was checked above."
+	mode @env0:= 'func_type' ifTrue: [
+		self ___requireAstRoot___: source forMode: mode.
+		^ source].
 	"AN AST ARGUMENT WITH PyCF_OPTIMIZED_AST IS FOLDED AND HANDED BACK.
 	``compile(ast.parse(src), f, mode, flags=PyCF_OPTIMIZED_AST)'' is how a
 	caller asks to see an already-parsed tree AFTER the optimiser, and

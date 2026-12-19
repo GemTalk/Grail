@@ -36,6 +36,7 @@ Class {
 		'blockHeader',
 		'barryAsFlufl',
 		'evalInput',
+		'funcTypeInput',
 		'tabErrorPosition',
 		'futureImports',
 		'hasDeclarations',
@@ -205,6 +206,32 @@ PythonParser class >> ___locationIn___: aSource from: aStart to: anEnd [
 	locTuple @env0:at: 5 put: endLine.
 	locTuple @env0:at: 6 put: endOffset.
 	^ locTuple
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser class >> ___parse___: aString with: parser [
+	"aString parsed by parser, already told what kind of input it reads
+	(parse:evalInput:, parseFuncTypeInput:): the module, or the SyntaxError
+	located as parse:evalInput: describes."
+
+	| text |
+	text := PythonTokenizer translateNewlines: aString.
+	^ [ | module |
+		module := parser source: text; parseModule.
+		parser ___signalPendingTabError___.
+		parser ___checkFutureImportsIn___: module.
+		module]
+		on: SyntaxError
+		do: [:ex |
+			(parser ___tabErrorPrecedes___: ex) ifTrue: [parser ___signalPendingTabError___].
+			(parser ___numberRefusalPrecedes___: ex) ifTrue: [parser ___signalNumberRefusal___].
+			self ___fillSyntaxErrorLocation___: ex
+				source: text
+				at: parser ___currentSourcePosition___.
+			[ex dynamicInstVarAt: #'_metadata' put: parser ___syntaxErrorMetadata___]
+				on: Error do: [:metadataError | metadataError return: nil].
+			ex pass]
 
 ]
 
@@ -443,25 +470,7 @@ PythonParser class >> parse: aString evalInput: isEvalInput [
 	that an error is located in the text its tokens' positions count
 	(PythonParser >> source:)."
 
-	| parser text |
-	text := PythonTokenizer translateNewlines: aString.
-	parser := self basicNew.
-	parser ___evalInput___: isEvalInput.
-	^ [ | module |
-		module := parser source: text; parseModule.
-		parser ___signalPendingTabError___.
-		parser ___checkFutureImportsIn___: module.
-		module]
-		on: SyntaxError
-		do: [:ex |
-			(parser ___tabErrorPrecedes___: ex) ifTrue: [parser ___signalPendingTabError___].
-			(parser ___numberRefusalPrecedes___: ex) ifTrue: [parser ___signalNumberRefusal___].
-			self ___fillSyntaxErrorLocation___: ex
-				source: text
-				at: parser ___currentSourcePosition___.
-			[ex dynamicInstVarAt: #'_metadata' put: parser ___syntaxErrorMetadata___]
-				on: Error do: [:metadataError | metadataError return: nil].
-			ex pass]
+	^ self ___parse___: aString with: (self basicNew ___evalInput___: isEvalInput; yourself)
 
 ]
 
@@ -475,6 +484,18 @@ PythonParser class >> parseEvalInput: aString [
 	parseSource:allowTopLevelAwait:evalInput:)."
 
 	^ self parse: aString evalInput: true
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser class >> parseFuncTypeInput: aString [
+	"Parse compile(..., 'func_type', PyCF_ONLY_AST) source by CPython's
+	func_type rule, ``'(' [type_expressions] ')' '->' expression NEWLINE*
+	ENDMARKER'' (___parseFuncTypeInput___), into a ModuleAst whose body is
+	the one FunctionTypeAst.  Like eval input, it is read without the
+	newline CPython adds to exec input."
+
+	^ self ___parse___: aString with: (self basicNew ___funcTypeInput___: true; yourself)
 
 ]
 
@@ -1921,6 +1942,15 @@ PythonParser >> ___ftstringExprWithoutComments___: text [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___funcTypeInput___: aBoolean [
+	"Parse by CPython's func_type rule rather than as a module (PythonParser
+	class >> parseFuncTypeInput:)."
+
+	funcTypeInput := aBoolean
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___hasTopLevelLambda___: anExpressionText [
 	"Whether a lambda opens anExpressionText or one of its top-level
@@ -2828,6 +2858,33 @@ PythonParser >> ___parseFStringLiteralToken___: aToken [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___parseFuncTypeInput___ [
+	"CPython's func_type rule: ``'(' [type_expressions] ')' '->' expression
+	NEWLINE* ENDMARKER'', a function's type as a ``# type:'' comment writes
+	it.  Anything else is ``invalid syntax'' where the rule stopped."
+
+	| argtypes returns |
+	(self atOp: '(') ifFalse: [^ self ___invalidSyntaxAt___: self peek].
+	self advance.
+	argtypes := (self atOp: ')')
+		ifTrue: [#()]
+		ifFalse: [self ___parseTypeExpressions___].
+	(self atOp: ')') ifFalse: [^ self ___invalidSyntaxAt___: self peek].
+	self advance.
+	(self atOp: '->') ifFalse: [^ self ___invalidSyntaxAt___: self peek].
+	self advance.
+	returns := self ___parseTypeExpression___.
+	self skipNewlines.
+	(self peek notNil and: [self peek isEndMarker]) ifFalse: [
+		^ self ___invalidSyntaxAt___: self peek].
+	^ FunctionTypeAst new
+		argtypes: argtypes;
+		returns: returns;
+		yourself
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___parseLeadingAtom___ [
 	"The shortest prefix of an expression that PEG backtracking can leave
 	parsed: its unary operators and ``not''s, then one atom."
@@ -3046,6 +3103,47 @@ PythonParser >> ___parseTernary___ [
 			from: startTok to: self lastToken ; yourself
 	].
 	^expr
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseTypeExpression___ [
+	"One of func_type's expressions, which is CPython's ``expression'': a
+	star cannot open one.  parseExpression reads ``*x'' as a starred item,
+	so ``() -> *x'' and ``(* *a) -> x'' are refused here, at the star, where
+	CPython's parser stops."
+
+	| tok |
+	tok := self peek.
+	(tok notNil and: [(tok isOp: '*') or: [tok isOp: '**']]) ifTrue: [
+		^ self ___invalidSyntaxAt___: tok].
+	^ self parseExpression
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseTypeExpressions___ [
+	"CPython's type_expressions: expressions separated by commas, then at
+	most one ``*'' expression, then at most one ``**'' expression, the last
+	ending the list; at least one in all, and no trailing comma.  The starred
+	ones are listed as their expressions, unmarked, as CPython lists them."
+
+	| items stage tok |
+	items := OrderedCollection new.
+	stage := 0.
+	[tok := self peek.
+	 (tok notNil and: [tok isOp: '**'])
+		ifTrue: [
+			self advance.
+			stage := 2]
+		ifFalse: [
+			stage > 0 ifTrue: [^ self ___invalidSyntaxAt___: tok].
+			(tok notNil and: [tok isOp: '*']) ifTrue: [
+				self advance.
+				stage := 1]].
+	 items add: self ___parseTypeExpression___.
+	 stage < 2 and: [self matchOp: ',']] whileTrue.
+	^ items asArray
 
 ]
 
@@ -7909,7 +8007,9 @@ PythonParser >> parseModule [
 	self skipNewlines.
 	body := self ___parsingEvalInput___
 		ifTrue: [self ___parseEvalInput___]
-		ifFalse: [self parseStatements].
+		ifFalse: [funcTypeInput == true
+			ifTrue: [{self ___parseFuncTypeInput___}]
+			ifFalse: [self parseStatements]].
 	self ___refuseStrayTypeCommentsBefore___: nil.
 	"PEP 572's comprehension restrictions, checked over the finished tree --
 	see ___validateComprehensions___: for why this cannot run at construction
@@ -9257,7 +9357,8 @@ PythonParser >> source: aString [
 	source := PythonTokenizer translateNewlines: aString.
 	"Eval input is read without the newline CPython adds to exec input
 	(PythonTokenizer class >> on:endsInNewline:)."
-	tokenizer := PythonTokenizer on: source endsInNewline: evalInput ~~ true.
+	tokenizer := PythonTokenizer on: source
+		endsInNewline: (evalInput ~~ true and: [funcTypeInput ~~ true]).
 	"PyCF_TYPE_COMMENTS (``ast.parse(..., type_comments=True)''): the tokenizer
 	reads ``# type:'' comments instead of skipping them, and this parse gives
 	each to the node it types or refuses it (PythonTypeComment)."

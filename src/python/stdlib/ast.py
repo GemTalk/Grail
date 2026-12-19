@@ -320,7 +320,9 @@ def parse(source, filename='<unknown>', mode='exec', *,
     # CPython folds only when asked to optimise -- level 1 or 2, where
     # ``__debug__'' is False.  Grail folded at 0 as well, to True, which went
     # unnoticed while compile() of a parse ignored the tree and ran its source.
-    if optimize is not None and optimize > 0:
+    # A FunctionType is never folded: CPython's optimiser leaves that root
+    # alone (Python/ast_preprocess.c), so ``() -> __debug__'' keeps its Name.
+    if optimize is not None and optimize > 0 and mode != 'func_type':
         tree = __grail_fold_debug__(tree, False)
     return tree
 

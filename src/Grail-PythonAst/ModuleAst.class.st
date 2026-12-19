@@ -336,8 +336,8 @@ ModuleAst class >> ___nameIsReservedSelector___: aName [
 ]
 
 { #category : 'Grail-parsing' }
-ModuleAst class >> ___parse___: text evalInput: isEvalInput [
-	"text parsed, with none of the checks that it compiles.
+ModuleAst class >> ___parse___: text by: aBlock [
+	"text parsed by aBlock, with none of the checks that it compiles.
 
 	The text is recorded before the parse, not after it: the parser raises one of
 	the compiler's errors itself, for a parameter named twice, and it was located
@@ -345,9 +345,7 @@ ModuleAst class >> ___parse___: text evalInput: isEvalInput [
 
 	| module |
 	AbstractNode ___currentModuleSource___: text.
-	module := isEvalInput
-		ifTrue: [PythonParser parseEvalInput: text]
-		ifFalse: [PythonParser parse: text].
+	module := aBlock value: text.
 	"THE MODULE REMEMBERS ITS SOURCE.  A def's body text is not recoverable
 	from the tree -- Grail has no unparse -- and exec() of a def's code object
 	with a substituted closure has to run that text.  Recording it here, on the
@@ -357,6 +355,18 @@ ModuleAst class >> ___parse___: text evalInput: isEvalInput [
 	"Again: the parse may have warned, and a warning can run Python."
 	AbstractNode ___currentModuleSource___: text.
 	^ module
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___parse___: text evalInput: isEvalInput [
+	"text parsed as a module, or by CPython's eval rule when isEvalInput is
+	true (___parse___:by:)."
+
+	^ self ___parse___: text by: [:aText |
+		isEvalInput
+			ifTrue: [PythonParser parseEvalInput: aText]
+			ifFalse: [PythonParser parse: aText]]
 
 ]
 
@@ -1583,6 +1593,16 @@ ModuleAst class >> parseEvalSource: sourceString allowTopLevelAwait: allowAwait 
 	list and nothing else (PythonParser >> ___parseEvalInput___)."
 
 	^ self parseSource: sourceString allowTopLevelAwait: allowAwait evalInput: true
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> parseFuncTypeForAst: sourceString [
+	"The parse behind compile(..., 'func_type', PyCF_ONLY_AST): a module whose
+	body is the one FunctionTypeAst (PythonParser class >> parseFuncTypeInput:)."
+
+	^ self ___parse___: (PythonTokenizer translateNewlines: sourceString)
+		by: [:aText | PythonParser parseFuncTypeInput: aText]
 
 ]
 
