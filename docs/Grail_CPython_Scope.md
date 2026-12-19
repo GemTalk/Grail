@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 8 | 2 | 90 |
 | P2 | 31 | 1 | 2 | 34 |
 | P3 | 34 | 6 | 16 | 56 |
-| P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **173** | **16** | **66** | **255** |
+| P4 | 28 | 2 | 45 | 75 |
+| **In-scope** | **173** | **17** | **65** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **189 are wired into the harness** (P1 88 · P2 32 · P3 40 · P4 29) and **173 of those score OK**.
+Of the 255 in-scope modules, **190 are wired into the harness** (P1 88 · P2 32 · P3 40 · P4 30) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -421,7 +421,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 |  | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
 | ✅ | `test_ipaddress` | ipaddress — pure Python. |
 |  | `test_mailbox` | mailbox — email adjacent, but backed by filesystem mailboxes. *(edge — see below)* |
-|  | `test_mimetypes` | mimetypes — pure lookup tables (web stack). |
+| ❗ | `test_mimetypes` | mimetypes — pure lookup tables (web stack). |
 |  | `test_minidom` | xml.dom.minidom (vendored xml). |
 |  | `test_modulefinder` | modulefinder — static import graph analysis (tooling). *(edge — see below)* |
 | ✅ | `test_multibytecodec` | Multibyte codec engine — C-backed CJK; low priority. *(edge — see below)* |
@@ -813,8 +813,9 @@ re-tier. Grouped by the call to make:
 The manifest grew 19 → 32 → 50 modules in phases 1–4, then to 105 entries by
 2026-09-27, 114 with the tracked baselines below, 115 with
 `test_contextlib`, 215 by 2026-11-10, 225 with the ten modules wired after
-the re-trial of 2026-12-13, and 231 with the six P3 modules wired after the
-re-trial of 2026-12-18 ([Trialed and deferred](#trialed-and-deferred)).
+the re-trial of 2026-12-13, 231 with the six P3 modules wired after the
+re-trial of 2026-12-18 ([Trialed and deferred](#trialed-and-deferred)), and 232
+with `test_mimetypes`, wired beside CPython's `mimetypes.py`.
 Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
@@ -842,7 +843,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_csv`, `test_strftime`, `test_strptime`, `test_ucn`, `test_univnewlines`.
+Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_csv`, `test_mimetypes`, `test_strftime`, `test_strptime`, `test_ucn`, `test_univnewlines`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

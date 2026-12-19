@@ -1104,3 +1104,16 @@ test.test_csv
 test.test_ucn
 test.test_univnewlines
 test.test_atexit
+
+# --- test_mimetypes (added 2026-12-19): with CPython's mimetypes.py ---
+#
+# The 2026-12-18 re-trial on #1382 found it running but erroring in 26 of 29
+# tests: Grail's mimetypes was a Smalltalk module with no MimeTypes,
+# knownfiles, _main, _parse_args or __all__.  CPython 3.14.8's mimetypes.py
+# replaces it, and the test is 3.14.8's to match (3.14.4's asserts an open()
+# without the errors='surrogateescape' 3.14.8 added), with test/mime.types and
+# test/mime.types2.  Measured on Darwin arm64:
+#
+#   mimetypes   44t, 12 skip   OK; the skips: 9 command-line tests that need
+#                              a subprocess, 2 Windows-only, 1 CPython-only
+test.test_mimetypes

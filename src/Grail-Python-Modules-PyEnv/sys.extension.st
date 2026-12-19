@@ -199,7 +199,10 @@ sys class >> initializeBuiltinModules [
 		@env0:at: #secrets 		put: secrets 	instance;
 		@env0:at: #warnings 	put: warnings 	instance;
 		@env0:at: #struct 		put: struct 	instance;
-		@env0:at: #mimetypes 	put: mimetypes 	instance;
+		"mimetypes is not seeded: ``import mimetypes'' resolves to the
+		vendored CPython mimetypes.py (MimeTypes, knownfiles, init's file
+		reading, guess_file_type), which the hand-written Smalltalk module
+		it replaced never had."
 		"ipaddress deliberately NOT seeded, as fractions is not: ``import
 		ipaddress'' resolves to the vendored CPython ipaddress.py, whose
 		IPv4Interface, ip_network() strictness and address arithmetic the
