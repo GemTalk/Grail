@@ -162,7 +162,7 @@ AbstractLocationNode >> ___pyPositionLiteralArray [
 	``sourceLine'' is the RAW line including its indentation, because colno is
 	ABSOLUTE and traceback.FrameSummary strips the text itself -- so the
 	consumer's ``line[colno - indent : end_colno - indent]'' lines up.  It is
-	guarded because it reads ``self module source'', and a node parsed outside
+	guarded because it reads its ModuleAst's source, and a node parsed outside
 	a module (PythonParser parse: leaves every parent nil) has no module to
 	ask; a nil source line degrades the frame, it must not break codegen."
 
@@ -359,7 +359,7 @@ AbstractLocationNode >> sourceLine [
 	| i j string lf |
 	"A line-mapped module's text is an unparse whose lines the node's numbers
 	no longer refer to: no line is better than the wrong one."
-	([self module ___isLineMapped___] on: Error do: [:ex | false]) ifTrue: [^ nil].
+	([self ___moduleAst___ ___isLineMapped___] on: Error do: [:ex | false]) ifTrue: [^ nil].
 	string := self sourceString .
 	i := 0.
   lf := Character lf .
@@ -380,7 +380,7 @@ AbstractLocationNode >> sourceString [
 	"``source'' may be raw Bytes (Utf8 needs decoding) , Utf16, or already a
 	CharacterCollection (Unicoded16/Unicode7, e.g. a module loaded from a decoded
 	string) -- decodeToUnicode only exists on the former."
-  src := self module source.  
+  src := self ___moduleAst___ source.
   src _isString ifFalse:[ src := src decodeToUnicode ].
   ^ src
 
