@@ -1600,7 +1600,7 @@ PyMethodIRBuilder >> install [
 	generatedMethod) and install it in the target class's env-`env` method
 	dictionary, replacing the arity stub.  Answer the GsNMethod."
 
-	| meth |
+	| meth dict sel old |
 	"A deferred build (see deferInstVars) carries named-instVar leaves whose
 	offsets are placeholders until ___resolveDeferredInstVarsOn___: rewrites them for the
 	class actually being installed on.  Generating before that would bake the
@@ -1623,9 +1623,23 @@ PyMethodIRBuilder >> install [
 	meth := self
 		___irPerformingHelpers___: [:entry | self ___irInstalledHelper___: entry]
 		do: [self generatedMethod].
-	self ensureEnvDict at: methNode selector put: meth.
-	Behavior _clearLookupCaches: env.
-	env = 0 ifFalse: [Behavior _clearLookupCaches: 0].
+	dict := self ensureEnvDict.
+	sel := methNode selector.
+	old := dict at: sel otherwise: nil.
+	dict at: sel put: meth.
+	"Refresh the lookup caches for THIS selector of THIS class (and the classes
+	below it), as a source compile does, not every cache in the VM.  This used
+	to be ``Behavior _clearLookupCaches:'' for env and env 0, which invalidates
+	every method lookup cache and every send-site cache of the session: after
+	each install every send anywhere had to look its method up again.  An IR
+	install runs for every def of every class a method-local class statement
+	makes, so a namedtuple paid for it some twenty times over, spread across
+	whatever ran next (#2587).
+	Only env's caches: a lookup in env 0 never reads an env-1 dictionary, and
+	a source compile into env 1 does not touch env 0's.  The env-0 refresh
+	this did as well cost twice the env-1 one (0.09 against 0.05 ms,
+	measured), a millisecond per namedtuple."
+	targetClass _refreshLookupCache: sel oldMethod: old env: env.
 	^ meth
 
 ]

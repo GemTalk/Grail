@@ -6211,12 +6211,16 @@ importlib class >> ___installMethod___: aMethod in: aClass as: aSelector categor
 	method's inClass, not the class whose dictionary holds it.  Errors are
 	swallowed, as every copier's are."
 
-	| md |
+	| md old |
 	[md := aClass persistentMethodDictForEnv: 1.
 	 md isNil ifTrue: [^ self].
+	 old := md at: aSelector otherwise: nil.
 	 md at: aSelector put: aMethod.
-	 Behavior _clearLookupCaches: 1.
-	 Behavior _clearLookupCaches: 0.
+	 "This selector's lookup caches, of aClass and the classes below it, as a
+	 source compile refreshes them; not every cache in the VM, which made
+	 every send that ran next look its method up again (#2587,
+	 PyMethodIRBuilder >> install).  Env 1 only: the dictionary is env 1's."
+	 aClass _refreshLookupCache: aSelector oldMethod: old env: 1.
 	 [aClass addCategory: aCategory environmentId: 1] on: Error do: [:e | e return: nil].
 	 aClass moveMethod: aSelector toCategory: aCategory environmentId: 1]
 		on: Error do: [:e | e return: nil]
@@ -8482,12 +8486,7 @@ importlib class >> ___irRebuildAstOf___: path name: modName at: anOffset [
 			(stmt notNil and: [((cached at: 5) includes: stmt) not]) ifTrue: [
 				(cached at: 5) add: stmt.
 				^ { ast. stmt }]].
-	ast := (self ___compilingFile___: path do: [ModuleAst parseSource: src])
-		path: path;
-		yourself.
-	ast name: modName.
-	ast useTempsForBlock: false.
-	ast setParent: nil.
+	ast := self ___irRebuildParseOf___: path name: modName source: src.
 	self expandStarImports: ast.
 	stmt := self ___irStatementOf___: ast at: anOffset.
 	stmt isNil ifTrue: [^ nil].
@@ -8603,7 +8602,7 @@ importlib class >> ___irRebuildClassFor___: anId parts: parts module: modName pa
 	class's own, is known to be a method-local or nested class without parsing
 	or emitting anything."
 
-	| classKey built classOff rangesKey ranges kind ast harvested |
+	| classKey built classOff rangesKey ranges kind ast harvested src |
 	classKey := modName , '|' , path , '|' , (parts at: 2).
 	built := self ___irRebuiltClasses___ at: classKey otherwise: nil.
 	built notNil ifTrue: [^ built].
@@ -8612,13 +8611,8 @@ importlib class >> ___irRebuildClassFor___: anId parts: parts module: modName pa
 	ranges := self ___irRebuildRanges___ at: rangesKey otherwise: nil.
 	kind := ranges isNil ifTrue: [nil] ifFalse: [self ___irRangeKindOf___: classOff in: ranges].
 	kind == #local ifFalse: [
-		ast := (self ___compilingFile___: path do: [
-				ModuleAst parseSource: (self ___sourceStringForPath___: path)])
-			path: path;
-			yourself.
-		ast name: modName.
-		ast useTempsForBlock: false.
-		ast setParent: nil.
+		src := self ___sourceStringForPath___: path.
+		ast := self ___irRebuildParseOf___: path name: modName source: src.
 		ranges isNil ifTrue: [
 			ranges := (ast body body collect: [:s |
 				{ s beginPosition ifNil: [0].
@@ -8627,12 +8621,21 @@ importlib class >> ___irRebuildClassFor___: anId parts: parts module: modName pa
 					ifTrue: [#def]
 					ifFalse: [(s isKindOf: ClassDefAst) ifTrue: [#class] ifFalse: [#other]] }]) asArray.
 			self ___irRebuildRanges___ at: rangesKey put: ranges.
-			kind := self ___irRangeKindOf___: classOff in: ranges]].
+			kind := self ___irRangeKindOf___: classOff in: ranges].
+		self expandStarImports: ast].
 	kind == #local ifTrue: [
+		"The parse that found the offset in a top-level def or a class body is
+		the one the memo rebuild of the enclosing statement needs, which comes
+		next (___irBuilderForId___:check:module:ifRefused:): hand it over
+		rather than have ___irRebuildAstOf___:name:at: parse the file again.
+		Nothing has been emitted over it.  It was half the cost of a
+		session's first install of a method-local class (#2587)."
+		ast notNil ifTrue: [
+			SessionTemps current at: #'___grailIRRebuildAst___'
+				put: { path. modName. src. ast. IdentitySet new }].
 		built := Dictionary new.
 		self ___irRebuiltClasses___ at: classKey put: built.
 		^ built].
-	self expandStarImports: ast.
 	harvested := self ___irHarvestDefsFor___: anId from: ast name: modName moduleClass: modClass.
 	harvested isNil ifTrue: [^ nil].
 	built := Dictionary new.
@@ -8765,6 +8768,25 @@ importlib class >> ___irRebuildMemoIdsFor___: anId parts: parts module: modName 
 							(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
 							ex return: nil]]]].
 		built]
+
+]
+
+{ #category : 'Grail-IR Regeneration' }
+importlib class >> ___irRebuildParseOf___: path name: modName source: src [
+	"The module source src, read from path, parsed and prepared as a rebuild
+	by id emits and builds from it, star imports not yet expanded.  One
+	preparation for ___irRebuildClassFor___:parts:module:path:moduleClass:
+	and ___irRebuildAstOf___:name:at:, so the first can hand its parse to the
+	second."
+
+	| ast |
+	ast := (self ___compilingFile___: path do: [ModuleAst parseSource: src])
+		path: path;
+		yourself.
+	ast name: modName.
+	ast useTempsForBlock: false.
+	ast setParent: nil.
+	^ ast
 
 ]
 
