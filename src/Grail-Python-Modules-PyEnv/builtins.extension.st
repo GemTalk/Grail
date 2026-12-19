@@ -2075,7 +2075,10 @@ builtins >> ___astSourceOf___: anObject [
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> ___astTreeFor___: aSource mode: aMode optimized: wantOptimized level: aLevel [
-	"The Python ``ast'' tree for a source, as PyCF_ONLY_AST asks for.
+	"The Python ``ast'' tree for a source, as PyCF_ONLY_AST asks for: the
+	source parsed for a tree, then ___astTreeFrom___:source:mode:optimized:level:.
+	compile() does not come here any more -- it parses once, under its own
+	flags, and builds the tree from that parse.
 
 	Grail's parser builds its own node hierarchy;
 	AbstractNode >> ___asPythonAst___ maps it onto the classes the ast module
@@ -2086,7 +2089,7 @@ builtins >> ___astTreeFor___: aSource mode: aMode optimized: wantOptimized level
 	own helper, beside the node classes it rewrites -- a tree walk belongs with
 	the tree."
 
-	| tree module |
+	| module |
 	"THE TREE IS THE SOURCE'S, NOT THE REWRITE'S.  A generic def, class or
 	type alias is rewritten in the token stream into the annotation scope
 	CPython's compiler builds (PythonParser >> ___rewriteTypeParamStatement___),
@@ -2109,6 +2112,18 @@ builtins >> ___astTreeFor___: aSource mode: aMode optimized: wantOptimized level
 		SessionTemps @env0:current @env0:at: #'GrailParsingForAst' put: true.
 		ModuleAst @env0:parseSourceForAst: aSource evalInput: false]
 			@env0:ensure: [SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]].
+	^ self ___astTreeFrom___: module source: aSource mode: aMode optimized: wantOptimized
+		level: aLevel
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___astTreeFrom___: module source: aSource mode: aMode optimized: wantOptimized level: aLevel [
+	"The Python ``ast'' tree for module, a parse of aSource made for a tree
+	(#GrailParsingForAst), as PyCF_ONLY_AST asks for.  The ast module must
+	be imported already: the export reads its node classes."
+
+	| tree |
 	"PARENTS BEFORE THE EXPORT: a node reaches its source text through them
 	(AbstractLocationNode >> sourceString), and its columns come from that text.
 	The compile path sets them in ensureModuleScope:, which this one never ran."
@@ -7019,7 +7034,7 @@ builtins >> _compile: positional kw: kwargs [
 	(test_augassign.test_with_unpacking).  Only strings are parsed; a
 	non-string source (already an AST/code object) is returned as-is."
 
-	| source args mode parsed |
+	| source args mode parsed onlyAst |
 	"COMPILE() TAKES ITS ARGUMENTS BY KEYWORD TOO, and all six of them:
 	``compile(source='pass', filename='?', mode='exec')'' and
 	``compile(dont_inherit=False, filename='tmp', source='0', mode='eval')''
@@ -7069,8 +7084,19 @@ builtins >> _compile: positional kw: kwargs [
 			(f @env0:isKindOf: Integer) ifTrue: [
 				((f @env0:bitAnd: 16r3FF) @env0:= 0) ifFalse: [
 					^ ValueError ___signal___: 'compile(): unrecognised flags']]].
+	onlyAst := (args @env0:size @env0:>= 4)
+		@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
+			@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]].
 	(source isKindOf: CharacterCollection)
 		ifTrue: [
+			"PyCF_ONLY_AST PARSES ONCE, FOR THE TREE, under the flags below: the tree
+			is built from this parse (___astTreeFrom___:source:mode:optimized:level:).
+			It used to be built from a second parse, outside them, so every
+			tokenizer warning came twice and the tree knew nothing of the flags.
+			The ast module is imported first, outside them, because the tree is
+			made of its classes and importing it can compile Python, which must
+			not be parsed under a caller's flags."
+			onlyAst ifTrue: [self ___import__: { 'ast' } kw: nil].
 			"PyCF_ALLOW_TOP_LEVEL_AWAIT RELAXES THIS PARSE, and it has to be
 			this one: a module-level await is a SyntaxError to the ordinary
 			parser, so without the relaxation compile() refuses the source here
@@ -7098,17 +7124,20 @@ builtins >> _compile: positional kw: kwargs [
 				allowAwait := (args @env0:size @env0:>= 4)
 					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r2000) @env0:~= 0]].
-				((args @env0:size @env0:>= 4)
-					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
-						@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]])
-					ifTrue: ["A tree is wanted, not code, so only the parse can fail."
+				onlyAst
+					ifTrue: ["A tree is wanted, not code, so only the parse can fail.
+						It is the tree's own parse: CPython's parser answers a
+						generic def, class or alias as written, not as Grail
+						rewrites it to compile it (#GrailParsingForAst)."
+						SessionTemps @env0:current @env0:at: #'GrailParsingForAst' put: true.
 						ModuleAst @env0:parseSourceForAst: source evalInput: mode @env0:= 'eval']
 					ifFalse: [mode @env0:= 'eval'
 						ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
 						ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]]
 					@env0:ensure: [
 						SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
-						SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil]]]
+						SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil].
+						SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]]]
 				@env0:on: SyntaxError
 				do: [:ex |
 					"Re-raise so the Python ``str(e)'' carries the parser's message.
@@ -7150,8 +7179,10 @@ builtins >> _compile: positional kw: kwargs [
 			"THE CODE GENERATOR'S WARNINGS, which CPython emits while compiling and
 			a filter may make errors: ``assert (x, 'msg')'', ``x is 1'', a literal
 			called or subscripted where a comma was meant (Python/codegen.c).
-			test_grammar checks each through warnings_helper.check_syntax_warning."
-			parsed @env0:notNil ifTrue: [
+			test_grammar checks each through warnings_helper.check_syntax_warning.
+			A parse for a tree compiles nothing, so it has none of them: CPython's
+			ast.parse is silent about ``x is 1''."
+			(parsed @env0:notNil and: [onlyAst not]) ifTrue: [
 				parsed @env0:___emitCompileWarningsIn___: source
 					filename: ((args @env0:size @env0:>= 2)
 						ifTrue: [args @env0:at: 2]
@@ -7216,10 +7247,8 @@ builtins >> _compile: positional kw: kwargs [
 		runs, and PyCF_OPTIMIZED_AST is how a caller asks to see the tree after
 		that.  The fold is written in Python, beside the node classes it
 		rewrites."
-		((args @env0:size @env0:>= 4)
-			@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
-				@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]])
-			ifTrue: [^ self ___astTreeFor___: copy mode: mode optimized:
+		onlyAst
+			ifTrue: [^ self ___astTreeFrom___: parsed source: copy mode: mode optimized:
 				(((args @env0:at: 4) @env0:bitAnd: 16r8000) @env0:~= 0)
 				level: ((args @env0:size @env0:>= 6) ifTrue: [args @env0:at: 6] ifFalse: [-1])].
 		flags := ((args @env0:size @env0:>= 4)
