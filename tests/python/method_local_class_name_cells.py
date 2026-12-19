@@ -361,7 +361,12 @@ def local_enum():
             return obj
 
         def me(self): return Color
-    return (Color.RED.me() is Color, Color(1) is Color.RED)
+
+        def sup(self): return super().__repr__ is not None
+    r = (Color.RED.me() is Color, Color(1) is Color.RED, Color.RED.sup())
+    red = Color.RED
+    Color = 'rebound'
+    return r + (red.me(),)
 
 
 # ------------------------------------------- the enclosing method's receiver
@@ -485,7 +490,7 @@ EXPECTED = {
     'global_name': True,
     'nonlocal_name': True,
     'exec_class': True,
-    'local_enum': (True, True),
+    'local_enum': (True, True, True, 'rebound'),
     'receiver_classmethod': ('_Host', '_SubHost'),
     'receiver_class_body': (True, True, True),
     'receiver_nested_function': (True, True),
