@@ -1076,3 +1076,21 @@ test.test_genexps
 test.test_metaclass
 test.test_pep646_syntax
 test.test_math_property
+
+# --- Two P4 modules from the #1382 re-trial (added 2026-12-19) ---
+# The re-trial of 2026-12-18 found 19 of the 72 unwired in-scope modules
+# running; these two are wired here, the other 17 in their own blocks. Each
+# is CPython 3.14.4's, vendored verbatim, as is the test/test_doctest/
+# package, whose sample modules test_zipimport_support imports. test_doctest
+# itself is not wired: its load_tests needs TestLoader.discover (#1237).
+# Measured on Darwin arm64:
+#
+#   pkg                8t 4F 1E    t4.py and t7.py are imported where the
+#                                  package directories t4/ and t7/ should
+#                                  win (test_4, test_7); dir() inside
+#                                  exec(code, globals, locals) lists the
+#                                  globals too (test_2, test_5); a package's
+#                                  dir() has no __cached__ or __doc__ (test_6)
+#   zipimport_support  4t 4E       zipimport has no _zip_directory_cache (4)
+test.test_pkg
+test.test_zipimport_support

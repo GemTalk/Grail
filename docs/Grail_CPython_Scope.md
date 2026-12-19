@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 8 | 2 | 90 |
 | P2 | 31 | 1 | 2 | 34 |
 | P3 | 34 | 0 | 22 | 56 |
-| P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **173** | **10** | **72** | **255** |
+| P4 | 28 | 3 | 44 | 75 |
+| **In-scope** | **173** | **12** | **70** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **173 of those score OK**.
+Of the 255 in-scope modules, **185 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 31) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -427,7 +427,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_multibytecodec` | Multibyte codec engine — C-backed CJK; low priority. *(edge — see below)* |
 | ✅ | `test_netrc` | netrc — pure parser (net-config). |
 | ✅ | `test_nturl2path` | nturl2path — url<->path conversion (pure). |
-|  | `test_pkg` | Package import semantics — import system. *(edge — see below)* |
+| ❗ | `test_pkg` | Package import semantics — import system. *(edge — see below)* |
 |  | `test_pkgutil` | pkgutil — package discovery utilities. |
 | ✅ | `test_plistlib` | plistlib — pure XML/binary plist parsing (Apple format). *(edge — see below)* |
 |  | `test_poplib` | poplib — POP3 client (net stack). |
@@ -465,7 +465,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_zipapp` | zipapp — build/run .pyz apps (zip + exec). *(edge — see below)* |
 |  | `test_zipfile` | zipfile — ZIP archives (pure-ish + zlib codec). *(edge — see below)* |
 |  | `test_zipimport` | zipimport — importing modules from ZIPs. *(edge — see below)* |
-|  | `test_zipimport_support` | zipimport traceback/source support. *(edge — see below)* |
+| ❗ | `test_zipimport_support` | zipimport traceback/source support. *(edge — see below)* |
 
 ---
 
@@ -812,8 +812,10 @@ re-tier. Grouped by the call to make:
 
 The manifest grew 19 → 32 → 50 modules in phases 1–4, then to 105 entries by
 2026-09-27, 114 with the tracked baselines below, 115 with
-`test_contextlib`, 215 by 2026-11-10, and 225 with the ten modules wired after
-the re-trial of 2026-12-13 ([Trialed and deferred](#trialed-and-deferred)).
+`test_contextlib`, 215 by 2026-11-10, 225 with the ten modules wired after
+the re-trial of 2026-12-13, and 227 with `test_pkg` and
+`test_zipimport_support` from the re-trial of 2026-12-18
+([Trialed and deferred](#trialed-and-deferred)).
 Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
@@ -840,6 +842,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_genexps` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_pkg`, `test_zipimport_support`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
