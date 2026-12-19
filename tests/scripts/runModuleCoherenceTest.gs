@@ -28,7 +28,15 @@ output pushnew runModuleCoherenceTest.out
 !   Commit.
 ! Session D: nothing changed since C, so a warm import rebuilds nothing --
 !   the dependency record converged instead of churning.
-! Session E: cleanup (registry snapshot restore, files), report the verdict.
+! Session E: un-register leaf the way scripts/deployFrameworks.gs does the
+!   modules the suite resets (instance and hash dropped, dependency record
+!   kept), commit.
+! Session F: import leaf again, cold.  Its source and dependencies are the
+!   ones recorded, so it keeps its generation and mid stays current: a warm
+!   import of top re-runs neither.  (It used to get a new generation, which
+!   made everything that recorded it stale -- random recording itertools made
+!   all of flask stale after every framework deploy.)
+! Session G: cleanup (registry snapshot restore, files), report the verdict.
 iferr 1 where
 iferr 2 output pop
 iferr 3 where
@@ -220,7 +228,67 @@ out nextPutAll: 'sessionD: RUNS '; nextPutAll: runs printString; nextPutAll: ', 
 logout
 
 ! ===========================================================================
-! Session E -- cleanup (always), then report the recorded verdict
+! Session E -- un-register leaf, as deployFrameworks.gs does
+! ===========================================================================
+login
+run
+| out failures gen |
+out := GsFile stdout.
+failures := OrderedCollection withAll: (UserGlobals at: #'Grail_coh_failures').
+gen := importlib ___recordedGenerationOf___: 'grail_coh_leaf'.
+gen isNil ifTrue: [failures add: 'E: leaf has a recorded generation before it is un-registered'].
+UserGlobals at: #'Grail_coh_leaf_gen' put: gen.
+"deployFrameworks.gs's removal: the instance and the source hash, nothing else."
+importlib ___canonicalModules___ removeKey: 'grail_coh_leaf' ifAbsent: [].
+importlib ___canonicalModuleHashes___ removeKey: 'grail_coh_leaf' ifAbsent: [].
+(importlib ___isCurrentModule___: 'grail_coh_mid')
+  ifFalse: [failures add: 'E: an un-registered dependency does not make mid stale'].
+UserGlobals at: #'Grail_coh_failures' put: failures asArray.
+System commit.
+out nextPutAll: 'sessionE: leaf un-registered at generation '; print: gen; cr.
+%
+logout
+
+! ===========================================================================
+! Session F -- leaf imported again, cold: same generation, mid still current
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out dir leaf gen failures runs |
+out := GsFile stdout.
+failures := OrderedCollection withAll: (UserGlobals at: #'Grail_coh_failures').
+dir := UserGlobals at: #'Grail_coh_dir'.
+importlib @env1:addSearchRoot: dir.
+leaf := importlib loadModuleFromPath: dir , '/grail_coh_leaf.py' name: 'grail_coh_leaf'.
+((leaf @env1:___pyAttrLoad___: #RUNS) = 1)
+  ifFalse: [failures add: 'F: the un-registered leaf was built again, cold'].
+gen := importlib ___recordedGenerationOf___: 'grail_coh_leaf'.
+(gen = (UserGlobals at: #'Grail_coh_leaf_gen'))
+  ifFalse: [failures add: 'F: leaf, built again from the recorded inputs, kept its generation'].
+(importlib ___isCurrentModule___: 'grail_coh_mid')
+  ifFalse: [failures add: 'F: mid is still current after leaf was built again'].
+importlib loadModuleFromPath: dir , '/grail_coh_top.py' name: 'grail_coh_top'.
+runs := { #'Grail_coh_top' . #'Grail_coh_mid' } collect: [:k |
+  (UserGlobals at: k) @env1:___pyAttrLoad___: #RUNS].
+(runs = #(2 2)) ifFalse: [failures add: 'F: neither top nor mid re-ran (RUNS ' , runs printString , ')'].
+"Nothing here is committed: a later session finds leaf un-registered again."
+System abort.
+UserGlobals at: #'Grail_coh_failures' put: failures asArray.
+System commit.
+out nextPutAll: 'sessionF: leaf generation '; print: gen; nextPutAll: ', top/mid RUNS '; nextPutAll: runs printString; cr.
+%
+logout
+
+! ===========================================================================
+! Session G -- cleanup (always), then report the recorded verdict
 ! ===========================================================================
 login
 run
@@ -234,7 +302,7 @@ dir ifNotNil: [
   #('grail_coh_leaf' 'grail_coh_mid' 'grail_coh_top') do: [:n |
     GsFile removeServerFile: dir , '/' , n , '.py']].
 #( #'Grail_coh_snap' #'Grail_coh_dir' #'Grail_coh_top' #'Grail_coh_mid'
-   #'Grail_coh_leaf' #'Grail_coh_failures' ) do: [:k | UserGlobals removeKey: k ifAbsent: []].
+   #'Grail_coh_leaf' #'Grail_coh_leaf_gen' #'Grail_coh_failures' ) do: [:k | UserGlobals removeKey: k ifAbsent: []].
 System commit.
 out cr.
 failures isEmpty
