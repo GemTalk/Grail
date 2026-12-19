@@ -2479,6 +2479,7 @@ PythonParser >> ___markAsyncFunctionDef: funcNode [
 	the module-scope case only, where it costs nothing and is what
 	PythonParserTestCase pins."
 
+	self ___requireVersion___: 5 for: 'Async functions are'.
 	funcNode isAsync: true.
 	funcNode class == FunctionDefAst ifTrue: [
 		funcNode changeClassTo: AsyncFunctionDefAst].
@@ -2521,6 +2522,13 @@ PythonParser >> ___numberOf___: aToken [
 
 	| text refusal value |
 	text := aToken value.
+	"At the number, as CPython's number token check (Parser/pegen.c).  The
+	token's value has its underscores taken out, so its source is asked."
+	((aToken position notNil and: [aToken endPosition notNil
+		and: [aToken endPosition <= source size]])
+			and: [(source copyFrom: aToken position to: aToken endPosition) includes: $_])
+				ifTrue: [self ___requireVersion___: 6 for: 'Underscores in numeric literals are'
+					at: aToken].
 	text size > 640 ifFalse: [^ self parseNumberValue: text].
 	value := [self parseNumberValue: text]
 		on: ValueError , NumericError
@@ -2994,6 +3002,7 @@ PythonParser >> ___parseTypeParam___ [
 				self ___rejectStarredOperand___.
 				self parseBitwiseOr]
 			ifFalse: [self ___parseUnstarred___].
+		self ___requireVersion___: 13 for: 'Type parameter defaults are'.
 		default := (start to: position - 1) asArray].
 	^ {kind. name. bound. constraints. default. (first to: position - 1) asArray}
 
@@ -3013,6 +3022,8 @@ PythonParser >> ___parseTypeParams___ [
 	(self matchOp: ',') and: [(self atOp: ']') not]] whileTrue.
 	(self atOp: ']') ifFalse: [
 		^ self ___syntaxError___: 'invalid syntax' at: self peek].
+	"At the ``]'', which CPython has just read."
+	self ___requireVersion___: 12 for: 'Type parameter lists are'.
 	^ params
 
 ]
@@ -3220,6 +3231,36 @@ PythonParser >> ___reportForTargetFrom___: aPosition comprehension: aBoolean [
 			^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: bad)
 				node: bad]].
 	^ self ___invalidSyntaxAt___: failTok
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___requireVersion___: minor for: aFeature [
+	"CPython's CHECK_VERSION (Parser/pegen.h): refuse a construct a later
+	Python added when the parse was asked for an older one, as
+	``ast.parse(source, feature_version=(3, N))'' asks -- compile() with
+	PyCF_ONLY_AST and _feature_version N, which builtins >> _compile:kw:
+	puts in the session as #GrailFeatureVersion for the parse.  Any other
+	parse has no version and refuses nothing.
+
+	Called as the construct is finished, which is when CPython's grammar
+	actions run, so of two constructs that are both too new the inner one is
+	named.  CPython reports the last token it has read, which by then is
+	usually the one after the construct: so is this."
+
+	^ self ___requireVersion___: minor for: aFeature at: (self peek ifNil: [self lastToken])
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___requireVersion___: minor for: aFeature at: aToken [
+	"___requireVersion___:for:, located at aToken."
+
+	| version |
+	version := SessionTemps current at: #'GrailFeatureVersion' otherwise: nil.
+	(version notNil and: [version < minor]) ifFalse: [^ self].
+	^ self ___syntaxError___: aFeature , ' only supported in Python 3.' , minor printString
+		, ' and greater' at: aToken
 
 ]
 
@@ -4240,6 +4281,9 @@ PythonParser >> ___templateFromParts___: parts from: startTok [
 					ctx: self loadCtx;
 					from: loc to: loc; yourself).
 				templateParts add: { f at: 2. conv. spec isNil ifTrue: [nil] ifFalse: [spec asString] }]].
+	"After its fields, as CPython checks the whole t-string once it has read
+	its end."
+	self ___requireVersion___: 14 for: 't-strings are' at: self lastToken.
 	callee := AttributeAst new
 		value: (CallAst new
 			function: (NameAst new id: #'__import__'; ctx: self loadCtx; from: loc to: loc; yourself);
@@ -4990,12 +5034,14 @@ PythonParser >> parseAsync [
 	(self atKeyword: 'for') ifTrue: [
 		| forNode |
 		forNode := self parseFor.
+		self ___requireVersion___: 5 for: 'Async for loops are'.
 		forNode changeClassTo: AsyncForAst.
 		^forNode
 	].
 	(self atKeyword: 'with') ifTrue: [
 		| withNode |
 		withNode := self parseWith.
+		self ___requireVersion___: 5 for: 'Async with statements are'.
 		withNode changeClassTo: AsyncWithAst.
 		^withNode
 	].
@@ -5162,6 +5208,7 @@ PythonParser >> parseAtom [
 		(nxt notNil and: [nxt isKeyword: 'await']) ifTrue: [
 			SyntaxError signal: 'invalid syntax'].
 		value := self parsePrimary.
+		self ___requireVersion___: 5 for: 'Await expressions are'.
 		^AwaitAst new
 			value: value;
 			from: tok to: self lastToken ; yourself
@@ -5706,6 +5753,7 @@ PythonParser >> parseComprehensions [
 			self advance.
 			ifs add: self parseDisjunction.
 		].
+		isAsync = 1 ifTrue: [self ___requireVersion___: 6 for: 'Async comprehensions are'].
 		generators add: (ComprehensionAst new
 			target: target;
 			iter: iter;
@@ -5954,6 +6002,7 @@ PythonParser >> parseExpression [
 		value := self ___inWalrusValue___: true do: [
 			self ___withWalrus___: false do: [self parseExpression]].
 		self setStoreCtx: expr.
+		self ___requireVersion___: 8 for: 'Assignment expressions are'.
 		^NamedExprAst new
 			target: expr;
 			value: value;
@@ -5978,6 +6027,9 @@ PythonParser >> parseExpressionOrAssignment [
 		#('+=' '-=' '*=' '/=' '//=' '%=' '**=' '&=' '|=' '^=' '<<=' '>>=' '@=') includes: tok value]]) ifTrue: [
 		| opTok opStr opClass value |
 		opTok := self advance.
+		"CPython checks ``@='' as it reads the token (its augassign rule)."
+		opTok value = '@=' ifTrue: [
+			self ___requireVersion___: 5 for: 'The ''@'' operator is' at: opTok].
 		opStr := opTok value copyFrom: 1 to: opTok value size - 1. "Remove the '='"
 		opClass := self operatorClassFor: opStr.
 		"CPython: augassign ~ (yield_expr | star_expressions), so
@@ -6039,6 +6091,9 @@ PythonParser >> parseExpressionOrAssignment [
 				and: [simple = 0 or: [classNesting > 0]]])
 				ifTrue: [expr ctx: self storeCtx]
 				ifFalse: [self setStoreCtx: expr].
+			self ___requireVersion___: 6 for: (simple = 1
+				ifTrue: ['Variable annotation syntax is']
+				ifFalse: ['Variable annotations syntax is']).
 			^AnnAssignAst new
 				target: expr;
 				annotation: annotation;
@@ -6929,6 +6984,8 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 	CPython finds this in its symbol table, AFTER the parse, so it is raised
 	as a compiler error (ModuleAst class >> ___syntaxError___:node:): no text
 	unless the file it is reported in has that line, columns in bytes."
+	posonlyargs isEmpty ifFalse: [
+		self ___requireVersion___: 8 for: 'Positional-only parameters are'].
 	seenNames := IdentitySet new.
 	(posonlyargs, args, kwonlyargs,
 		(vararg isNil ifTrue: [#()] ifFalse: [{vararg}]),
@@ -7292,6 +7349,7 @@ PythonParser >> parseMatch [
 	cases isEmpty ifTrue: [
 		SyntaxError signal: 'expected at least one case block at line ',
 			tok line printString].
+	self ___requireVersion___: 10 for: 'Pattern matching is'.
 	^MatchAst new
 		subject: subject;
 		cases: cases;
@@ -8411,6 +8469,7 @@ PythonParser >> parseTerm [
 		self ___rejectStarredOperand___.
 		self ___rejectNotOperand___: true.
 		right := self parseFactor.
+		(opTok isOp: '@') ifTrue: [self ___requireVersion___: 5 for: 'The ''@'' operator is'].
 		left := BinOpAst new
 			left: left;
 			op: opClass basicNew;
@@ -8452,7 +8511,7 @@ PythonParser >> parseTry [
 
 	"Parse except clauses"
 	[self atKeywordSkippingNewlines: 'except'] whileTrue: [
-		| exceptTok excType excName exceptBody aTok isStarClause starTok |
+		| exceptTok excType excName exceptBody aTok isStarClause starTok bareTypes |
 		exceptTok := self advance. "consume 'except'"
 		"PEP 654 ``except*''.  Consumed HERE, before the type expression:
 		left in place it parsed as a STARRED EXPRESSION -- ``except (*T)''
@@ -8475,6 +8534,7 @@ PythonParser >> parseTry [
 			ifTrue: [^ self ___syntaxError___: 'expected one or more exception types' at: self peek].
 		excType := nil.
 		excName := nil.
+		bareTypes := false.
 		"``except'' alone on its line is missing its colon (invalid_except_stmt)."
 		(self peek notNil and: [self peek type == #NEWLINE]) ifTrue: [
 			^ self ___syntaxError___: 'expected '':''' at: self peek].
@@ -8492,6 +8552,7 @@ PythonParser >> parseTry [
 					^ self ___syntaxError___:
 						'multiple exception types must be parenthesized when using ''as'''
 						from: excType to: self peek].
+				bareTypes := true.
 				excType := TupleAst new
 					elts: types asArray;
 					ctx: self loadCtx;
@@ -8539,6 +8600,8 @@ PythonParser >> parseTry [
 				ifTrue: ['''except*'' statement'] ifFalse: ['''except'' statement'])
 			header: exceptTok forced: false.
 		exceptBody := self parseBlock.
+		bareTypes ifTrue: [
+			self ___requireVersion___: 14 for: 'except expressions without parentheses are'].
 		"Checked HERE rather than at codegen: it is a SyntaxError, so it has
 		to fire while parsing the source that contains it."
 		isStarClause ifTrue: [
@@ -8574,6 +8637,8 @@ PythonParser >> parseTry [
 		self markScopeReturnBlocking.
 	].
 
+	(handlers notEmpty and: [handlers first isStar]) ifTrue: [
+		self ___requireVersion___: 11 for: 'Exception groups are'].
 	^TryAst new
 		body: (self wrapSuite: body);
 		handlers: handlers;
@@ -8604,6 +8669,7 @@ PythonParser >> parseTypeAlias [
 				, target value , '[...] = ...) at line ' , tok line printString].
 	self expect: #OP value: '='.
 	valueExpr := self parseExpression.
+	self ___requireVersion___: 12 for: 'Type statement is'.
 	nameNode := self ___typeAliasTarget___: target.
 	aliasValue := TypeAliasValueAst new
 		aliasName: target value asString;
