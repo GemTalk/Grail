@@ -28,6 +28,14 @@ first cut got wrong: CPython takes the starting frame AS IT COMES and lets
 the first hop advance past it; skipping it separately double-counts and
 lands one frame too far out.
 
+FILTERS SEE THE BLAMED FRAME.  A filter's ``module=`` and ``lineno=`` are
+matched against the frame stacklevel chose, not the warn() call site.  Grail
+matched ``module=`` against the call site and passed line 0, so a library
+warning with stacklevel=2 was matched as the library: test_argparse's
+``ignore`` of argparse.FileType's deprecation, scoped to its own module,
+never applied, and test___all__, which imports test_argparse with every
+other warning made visible, failed on it.
+
 Also here: ``_deprecated``'s ``_version`` keyword.  test.test_warnings
 drives every branch of the removal rule with synthetic versions, and
 ignoring the keyword judged them all against the real interpreter.  The
@@ -135,6 +143,78 @@ def _prefixes_must_be_a_tuple_of_str():
 
 check('prefixes_must_be_a_tuple_of_str', _prefixes_must_be_a_tuple_of_str,
       'TypeError')
+
+
+# ------------------------------------------------- filters see the blamed frame
+
+def _recorded_with(*filter_args, **filter_kw):
+    """How many warnings a stacklevel=2 library call records under one filter."""
+    from stacklevel_helpers import lib_warns
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        warnings.filterwarnings(*filter_args, **filter_kw)
+        lib_warns.deprecated_api()
+        return len(w)
+
+
+check('a_module_filter_matches_the_blamed_module',
+      lambda: _recorded_with('ignore', module=__name__), 0)
+check('a_module_filter_does_not_match_the_warn_call_site',
+      lambda: _recorded_with('ignore', module='stacklevel_helpers'), 1)
+
+
+def _the_test_argparse_wrapper():
+    # test_argparse's FileType wrapper, run the way test___all__ imports it:
+    # under an outer recorder that makes every warning visible.
+    from stacklevel_helpers import lib_warns
+
+    def wrapper():
+        with warnings.catch_warnings():
+            warnings.filterwarnings('ignore', 'lib api is deprecated',
+                                    PendingDeprecationWarning, __name__)
+            return lib_warns.deprecated_api()
+
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        wrapper()
+        return len(w)
+
+
+check('a_wrapper_can_ignore_a_library_warning_it_causes',
+      _the_test_argparse_wrapper, 0)
+
+
+def _a_lineno_filter_matches_the_blamed_line():
+    from stacklevel_helpers import lib_warns
+
+    def call():
+        lib_warns.deprecated_api()
+
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        call()
+        blamed = w[0].lineno
+        warnings.filterwarnings('ignore', lineno=blamed + 1000)
+        call()
+        warnings.filterwarnings('ignore', lineno=blamed)
+        call()
+        return len(w)
+
+
+# The first two calls are recorded; the one under the matching filter is not.
+check('a_lineno_filter_matches_the_blamed_line',
+      _a_lineno_filter_matches_the_blamed_line, 2)
+
+
+def _an_overrun_is_matched_as_sys():
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        warnings.filterwarnings('ignore', module='sys')
+        warnings.warn('too deep', stacklevel=9999)
+        return len(w)
+
+
+check('an_overrun_is_matched_as_module_sys', _an_overrun_is_matched_as_sys, 0)
 
 
 # ------------------------------------------------- _deprecated's _version
