@@ -671,3 +671,16 @@ test.test_types|TypesTests.test_internal_sizes|asserts object.__basicsize__ and 
 # watchdog here and scored TIMEOUT (refresh run 40106128072).  The same shape
 # as test_itertools' test_tee_concurrent above.
 test.test_signal|StressTest.test_stress_modifying_handlers|real-thread contention: a busy raise_signal() loop in a thread never yields under Grail's cooperative green threads, so the waiting main thread hangs the session (Linux TIMEOUT at 1800s, refresh run 40106128072)
+# test_tokenize's test_random_files round-trips 10 test*.py files picked at
+# random, or every one of them when the "cpu" resource is enabled.  Grail's
+# tokenizer is pure Python (_tokenize.py, the C module rewritten), and each
+# file is tokenized four times and untokenized three.  Measured on the Mac
+# with "cpu" off: the module took 133s and 205s against about 30s with the
+# test skipped, so the 10 files cost 100-175s.  The sample is what makes it
+# unsafe, not the average: the corpus averages 7.7k tokens a file, but the
+# ten largest (test_typing, test_decimal, test_descr, ...) hold 456k, so a
+# draw of a few of them passes the 600s module limit and the module scores
+# TIMEOUT, losing every other test's result.  With "cpu" on it is all 211
+# files, 1.6M tokens, 30-65 minutes.  The same round trip runs on hand-picked
+# sources in TestRoundtrip's other tests.
+test.test_tokenize|TestRoundtrip.test_random_files|round-trips 10 randomly drawn corpus test files through Grail's pure-Python tokenizer: measured 100-175s for an average draw, and a draw that includes a few of the largest files (the top ten hold 456k of the corpus's 1.6M tokens) passes the 600s module limit, so the module would score TIMEOUT at random
