@@ -369,7 +369,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 Object class >> ___cpythonNativeStdlibFunctions___ [
 	"Each top-level module of Grail's stdlib that CPython has, with the
 	module-level defs that are not Python functions there -- a builtin, a
-	bound method, a special form.  256 names in 44 modules; a module with none
+	bound method, a special form.  257 names in 44 modules; a module with none
 	is listed with an empty array, so that it is known.  See
 	___grailMayStandInForABuiltin___:.
 
@@ -386,6 +386,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'_codecs_tw' #( 'getcodec' )
 		'_colorize' #()
 		'_multibytecodec' #()
+		'_operator' #( '_compare_digest' )
 		'_py_warnings' #()
 		'_pydatetime' #()
 		'_pydecimal' #()
@@ -394,6 +395,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'_ssl' #( 'RAND_add' 'RAND_bytes' 'RAND_status' '_test_decode_cert' 'get_default_verify_paths' 'nid2obj' 'txt2obj' )
 		'_string' #( 'formatter_field_name_split' 'formatter_parser' )
 		'_strptime' #( '_thread_allocate_lock' )
+		'_types' #()
 		'_typing' #( '_idfunc' )
 		'_warnings' #( '_acquire_lock' '_release_lock' )
 		'abc' #( 'get_cache_token' )
@@ -428,7 +430,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'glob' #( '_compile_pattern' )
 		'gzip' #()
 		'heapq' #( 'heapify' 'heapify_max' 'heappop' 'heappop_max' 'heappush' 'heappush_max' 'heappushpop' 'heappushpop_max' 'heapreplace' 'heapreplace_max' )
-		'hmac' #( 'compare_digest' )
+		'hmac' #()
 		'inspect' #( '_static_getmro' )
 		'ipaddress' #()
 		'itertools' #( 'tee' )
@@ -472,7 +474,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'tarfile' #( 'open' )
 		'tempfile' #()
 		'textwrap' #()
-		'threading' #( 'Lock' 'excepthook' 'get_ident' )
+		'threading' #( 'Lock' '_get_main_thread_ident' 'excepthook' 'get_ident' )
 		'timeit' #()
 		'tokenize' #()
 		'tomllib' #()
@@ -20893,17 +20895,25 @@ Object >> ___secondaryBaseAttr___: aClass name: aSym [
 	has one (___isOffChainName___:from:): for every other read the chain is the
 	MRO.
 
-	Of the DUNDERS, the special methods, __init__, and the ones dataclasses
-	keeps on a class.  A class's store carries Grail's own bookkeeping under
-	other such names (__doc__, ABC state), which CPython keeps per class and a
-	subclass does not inherit this way."
+	A DUNDER is inherited this way like any other name -- CPython's lookup does
+	not care how a name is spelled -- except the ones CPython keeps per class:
+	the names type creation puts in every class's own dict (__doc__,
+	__module__, __firstlineno__, ...), the type getsets that read only that dict
+	(__abstractmethods__, __annotations__, __type_params__, ...), and those
+	abc and the class cell consume.  Grail's store keeps those per class too,
+	and a subclass that does not have its own must not find a base's here.
+
+	The rule was the other way round, a short list of dunders let through, so
+	``@unittest.skipIf(...)'' on a mixin that a TestCase names second never
+	skipped it: __unittest_skip__ was not on the list (test_hmac's
+	OpenSSLConstructorTestCase, tests/python/second_base_values.py)."
 
 	(self ___isOffChainName___: aSym from: aClass) ifFalse: [^ nil].
-	((aSym @env0:size @env0:> 1 and: [(aSym @env0:at: 1) @env0:= $_
-		and: [(aSym @env0:at: 2) @env0:= $_]])
-		and: [(#(#'__init__' #'__dataclass_fields__' #'__dataclass_params__' #'__match_args__')
-			@env0:includes: aSym) not
-		and: [(object ___grailIsProtocolDunderName___: aSym) not]]) ifTrue: [^ nil].
+	(#(#'__doc__' #'__module__' #'__qualname__' #'__name__' #'__dict__' #'__weakref__'
+		#'__firstlineno__' #'__static_attributes__' #'__abstractmethods__'
+		#'__annotations__' #'__annotate__' #'__annotations_cache__' #'__annotate_func__'
+		#'__type_params__' #'__text_signature__' #'__abc_tpflags__'
+		#'__classcell__' #'__classdictcell__') @env0:includes: aSym) ifTrue: [^ nil].
 	^ self ___mroStoredAttr___: aSym of: aClass from: aClass
 
 ]

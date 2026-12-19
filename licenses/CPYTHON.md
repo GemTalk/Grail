@@ -67,6 +67,8 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/encoded_modules/` | `Lib/test/encoded_modules/` | Verbatim from 3.14.4: the ISO-8859-1 and KOI8-R modules test_source_encoding imports |
 | `src/python/stdlib/test/test_module/` | `Lib/test/test_module/` | Verbatim from 3.14.4: the test module and the helper modules it imports |
 | `src/python/stdlib/xml/dom/` (all eight modules) | `Lib/xml/dom/` | Verbatim from 3.14.8. `expatbuilder.py` builds through Grail's pure-Python `pyexpat` |
+| `src/python/stdlib/hmac.py`, `src/python/stdlib/test/test_hmac.py` | `Lib/hmac.py`, `Lib/test/test_hmac.py` | Verbatim from 3.14.8. Replaces Grail's earlier minimal port of `hmac` |
+| `src/python/stdlib/_operator.py` | `Modules/_operator.c` | Grail-authored. It re-exports `operator`'s names and adds `_compare_digest`, written in Python after the C function's `_operator__compare_digest_impl` and `_tscmp` |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context
