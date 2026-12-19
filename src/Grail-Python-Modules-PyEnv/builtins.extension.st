@@ -3237,6 +3237,28 @@ builtins >> ___foldAstDebug___: aTree optimize: aLevel [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___foldedAstCopy___: aTree optimize: aLevel [
+	"compile(tree, f, mode, flags=PyCF_OPTIMIZED_AST) for a tree: the tree
+	folded as ___foldAstDebug___:optimize: folds one, but a NEW tree, as
+	CPython's is -- it converts the argument to its C form and back, so no
+	node of the answer is the caller's.  Folding the caller's tree in place
+	changed it under them, so a second compile of the same tree at another
+	optimize level found it folded already, to the first level's value.
+
+	A failure answers the tree unchanged, as ___foldAstDebug___:optimize:
+	does."
+
+	| astMod |
+	astMod := [self ___import__: { 'ast' } kw: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	astMod @env0:isNil ifTrue: [^ aTree].
+	^ [(astMod @env1:___pyAttrLoad___: #'__grail_optimized_copy__')
+		@env1:___pyCallValue___: { aTree. ((aLevel @env0:isKindOf: Integer) @env0:not) @env0:or: [aLevel @env0:< 1] } kw: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: aTree]
+
+]
+
 { #category : 'Grail-Format Spec Engine' }
 builtins >> ___formatComplexParts___: aComplex parsed: p [
 	"``real'' + signed ``imag'' + 'j' for a complex whose spec names a
@@ -7282,12 +7304,19 @@ builtins >> _compile: positional kw: kwargs [
 	caller asks to see an already-parsed tree AFTER the optimiser, and
 	test_compile_ast checks it against the tree compiled from source directly
 	-- the two must agree.  Without this the tree came back untouched and its
-	``__debug__'' was still a Name where the other was a Constant."
+	``__debug__'' was still a Name where the other was a Constant.
+
+	The root is checked first, as for an AST compiled to code: the answer
+	is ``expected Expression node, got Module'' for a module tree in eval
+	mode, which Grail folded and answered.  And the answer is a NEW tree
+	(___foldedAstCopy___:optimize:)."
 	((args @env0:size @env0:>= 4)
 		@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 			@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r8000) @env0:~= 0]])
-		ifTrue: [^ self ___foldAstDebug___: source
-			optimize: ((args @env0:size @env0:>= 6) ifTrue: [args @env0:at: 6] ifFalse: [-1])].
+		ifTrue: [
+			self ___requireAstRoot___: source forMode: mode.
+			^ self ___foldedAstCopy___: source
+				optimize: ((args @env0:size @env0:>= 6) ifTrue: [args @env0:at: 6] ifFalse: [-1])].
 	"AN AST WITHOUT THAT FLAG IS COMPILED, not handed back, and Grail compiles
 	from text: the ast module answers the text for the tree.  A tree parsed
 	and left alone is the very source it came from.  One that was BUILT, or
