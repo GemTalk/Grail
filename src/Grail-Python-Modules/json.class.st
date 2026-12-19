@@ -30,3 +30,13 @@ Class {
 	#superclass : 'NativeModule',
 	#category : 'Grail-Modules'
 }
+
+{ #category : 'Grail-Module Registry' }
+json class >> ___isPythonPackage___ [
+	"CPython's json is a package (json/__init__.py, decoder.py, encoder.py,
+	scanner.py, tool.py), so ``json.__path__'' is a list.  Grail implements it
+	here and has no json directory, so the list is empty."
+
+	^ true
+
+]

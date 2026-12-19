@@ -6242,9 +6242,14 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 		ifFalse: [aModule @env0:dynamicInstVarAt: #'__file__' put: none].
 	locs := self @env1:___specAttr___: aSpec named: #'submodule_search_locations'.
 	"A Python list, as CPython's is: a package's __init__.py may append to its
-	own __path__ (pkgutil.extend_path's idiom), and an Array has no append."
+	own __path__ (pkgutil.extend_path's idiom), and an Array has no append.
+	The spec's own list when it holds one -- ModuleSpec makes every list it is
+	given one -- since CPython's ``module.__path__ =
+	spec.submodule_search_locations'' is one object, not a copy."
 	(locs notNil and: [locs ~~ none]) ifTrue: [
-		aModule @env1:__path__: (list withAll: (self @env1:___stringListFrom___: locs))].
+		aModule @env1:__path__: ((locs isKindOf: list)
+			ifTrue: [locs]
+			ifFalse: [list withAll: (self @env1:___stringListFrom___: locs)])].
 	^ aModule
 
 ]
@@ -11685,6 +11690,33 @@ importlib class >> ___namesNoFile___: aSyntaxError [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___nativePackageLocationsFor___: aModule named: aName [
+	"nil unless aModule is a Smalltalk-implemented module that CPython ships as
+	a PACKAGE (NativeModule class >> ___isPythonPackage___); for one that is,
+	a list of the directories in Grail's own tree its submodules are imported
+	from -- the spec's submodule_search_locations and the module's __path__.
+
+	The directories are the ones that exist: html's names the ported
+	html/parser.py, and json's is empty, because Grail implements every part of
+	json it has here.  Empty still makes json a package, as CPython's is, and
+	searching an empty __path__ finds nothing; None, which the package used to
+	answer, means ``search sys.path'', so pkgutil.iter_modules(json.__path__)
+	listed every top-level module there is (#2709)."
+
+	| rel dirs |
+	((aModule isKindOf: NativeModule) and: [aModule class ___isPythonPackage___])
+		ifFalse: [^ nil].
+	rel := '/' join: ($. split: aName asString).
+	dirs := OrderedCollection new.
+	(self @env1:___grailOwnRoots___) do: [:root | | dir |
+		dir := root , '/' , rel.
+		"isServerDirectory: answers nil, not false, for a path that does not exist."
+		(GsFile isServerDirectory: dir) == true ifTrue: [dirs add: dir]].
+	^ list withAll: dirs
+
+]
+
 { #category : 'Grail-Error Messages' }
 importlib class >> ___notAnAcceptableBaseMessageFor: aTypeName [
 
@@ -14616,16 +14648,27 @@ importlib class >> ___stampBuiltinSpecOn___: aModule [
 	rewrite a None the module chose into '' on the strength of a spec this
 	method just invented.
 
+	EXCEPT ``__path__'', for the few such modules that are packages (json,
+	html: ___nativePackageLocationsFor___:named:).  No loader sets it and the
+	module has no value of its own to lose, so it is the spec's list itself, as
+	CPython's _init_module_attrs makes it -- and only when the module has not
+	set one.
+
 	Never overwrites: a module that already has a spec came from a loader path
 	that knew its real origin."
 
-	| nm |
+	| nm locs |
 	aModule isNil ifTrue: [^ self].
 	[(aModule @env0:dynamicInstVarAt: #'__spec__') isNil ifFalse: [^ self].
 	nm := [aModule @env1:__name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	nm isNil ifTrue: [^ self].
+	locs := self ___nativePackageLocationsFor___: aModule named: nm.
 	aModule @env0:dynamicInstVarAt: #'__spec__'
-		put: (self ___specFor___: nm origin: 'built-in' loader: nil locations: nil)]
+		put: (self ___specFor___: nm origin: 'built-in' loader: nil locations: locs).
+	(locs notNil
+		and: [(aModule @env0:includesKey: #'__path__') not
+		and: [(aModule @env0:dynamicInstVarAt: #'__path__') isNil]])
+			ifTrue: [aModule @env1:__path__: locs]]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 
 ]

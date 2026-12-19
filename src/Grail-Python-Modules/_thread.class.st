@@ -54,13 +54,33 @@ _thread class >> ___mainThreadIdent___ [
 ]
 
 { #category : 'Grail-Threading' }
+_thread class >> ___reprForReport___: anObject [
+	"repr(anObject) for the message of a thread's uncaught exception.  Guarded,
+	as PyGeneratorBase >> ___safeReprOf___: is: the report must not raise a
+	second exception from a __repr__ that fails."
+
+	^ [(((Python at: #builtins) @env1:instance) @env1:repr: anObject) asString]
+		on: AbstractException
+		do: [:ex | ex return: '<unprintable object>']
+
+]
+
+{ #category : 'Grail-Threading' }
 _thread class >> _spawnProcess: function args: args [
 	"Fork a GsProcess that runs ``function(*args)`` and return its identifier.
 	Forking is done here, in env 0: a fork initiated from inside an env-1
 	method leaves the new process unschedulable (the scheduler deadlocks when
 	the parent later waits on it).  An unhandled error in the new thread
 	terminates only that GsProcess; the Python bootstrap in ``threading`` does
-	the finer-grained handling."
+	the finer-grained handling.
+
+	A PYTHON exception that leaves the function is handled as CPython's
+	thread_run (Modules/_threadmodule.c) handles it: a SystemExit, which is what
+	``_thread.exit()'' raises, ends the thread quietly, and any other goes to
+	sys.unraisablehook as ``Exception ignored in thread started by <function>''.
+	The handler used to name only Error, which no Python exception is under, so
+	one escaped the GsProcess unhandled and took the whole gem with it: in
+	test_socket, the first client thread that called ``thread.exit()''."
 
 	| proc |
 	"Started from the main thread, keep its identifier, which a thread asking
@@ -76,7 +96,7 @@ _thread class >> _spawnProcess: function args: args [
 		being handled (BaseException class >> ___threadExceptionState___)."
 		GsProcess current environmentAt: #'GrailExcState' put: Dictionary new.
 		_thread ___liveThreads___ add: GsProcess current.
-		[[function @env1:value: args value: nil] on: Error do: [:e |
+		[[[function @env1:value: args value: nil] on: Error do: [:e |
 			"REPORTED, not swallowed.  threading's bootstrap reports every
 			Python exception through excepthook; what reaches here is a
 			GemStone error below it, and dropping it silently made a thread
@@ -88,6 +108,16 @@ _thread class >> _spawnProcess: function args: args [
 				nextPutAll: (GsProcess stackReportToLevel: 200); lf]
 					on: Error do: [:e2 | nil].
 			nil]]
+				on: BaseException do: [:e | | exc |
+					exc := BaseException ___payloadOf___: e.
+					(exc isKindOf: SystemExit) ifFalse: [
+						[(sys @env1:instance)
+							@env1:___callUnraisableHook___: exc
+							object: nil
+							errMsg: 'Exception ignored in thread started by '
+								, (self ___reprForReport___: function)]
+								on: AbstractException do: [:e2 | e2 return: nil]].
+					e return: nil]]
 				ensure: [_thread ___liveThreads___ remove: GsProcess current ifAbsent: []]
 	] fork.
 	^ proc asOop

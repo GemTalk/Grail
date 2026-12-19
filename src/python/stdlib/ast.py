@@ -362,6 +362,18 @@ def __grail_fold_debug__(node, folded_value=True):
     return node
 
 
+def __grail_optimized_copy__(node, folded_value=True):
+    """``compile(tree, f, mode, flags=PyCF_OPTIMIZED_AST)`` for a tree: a NEW
+    tree, folded.  CPython converts the argument to its C form and back
+    (PyAST_obj2mod, then PyAST_mod2obj), so every node of the answer is new
+    and the caller's tree is left as it was.  Folding the caller's tree in
+    place changed it under them: a second compile of the same tree at another
+    optimize level found it already folded, to the first level's value.
+    """
+    import copy
+    return __grail_fold_debug__(copy.deepcopy(node), folded_value)
+
+
 # ---------------------------------------------------------------------------
 # Compiler flags.
 #

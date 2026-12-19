@@ -124,18 +124,23 @@ PackageImportTestCase >> testModuleNameToPathPrefersFile [
 
 { #category : 'Grail-Tests - Import Package' }
 PackageImportTestCase >> testNonPackageNoPath [
-	"Regular (non-package) module should not have __path__ — accessing it
-	yields the Python ``None`` singleton (Grail does not raise
-	AttributeError here, but the value should not be Smalltalk nil)."
+	"A regular (non-package) module has no __path__: reading it raises
+	CPython's AttributeError, naming the module (#2709).  It answered None,
+	which made ``hasattr(m, '__path__')'' -- CPython's test for a package --
+	true of every module."
 
-	| helloModule path |
+	| helloModule |
 	importlib
 		loadModuleFromPath: (importlib grailDir , '/src/python/hello.py')
 		name: 'python.hello'.
 	helloModule := importlib ___lookupModule___: 'python.hello'.
 
-	path := helloModule @env1:__path__.
-	self assert: path equals: None
+	[helloModule @env1:__path__]
+		on: AttributeError do: [:ex |
+			self assert: ex messageText
+				equals: 'module ''python.hello'' has no attribute ''__path__'''.
+			^ self].
+	self assert: false description: 'a plain module answered a __path__'
 
 ]
 

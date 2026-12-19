@@ -75,6 +75,24 @@ class _StartThreads:
         return False
 
 
+class wait_threads_exit:
+    """GRAIL: upstream is a context manager that, on exit, waits until
+    ``_thread._count()`` drops back to its value on entry, so that threads the
+    block started with ``_thread.start_new_thread`` have left their bootstrap.
+    Grail's ``_thread`` keeps no such count, so this waits for nothing.  Its
+    callers (test_socket's ThreadableTest) also wait on an Event the thread
+    sets as it finishes, which is what orders them here."""
+
+    def __init__(self, timeout=None):
+        self.timeout = timeout
+
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *exc):
+        return False
+
+
 def join_thread(thread, timeout=None):
     thread.join(timeout)
 

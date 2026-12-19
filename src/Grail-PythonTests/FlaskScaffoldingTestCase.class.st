@@ -3824,22 +3824,28 @@ FlaskScaffoldingTestCase >> testMimetypesGuessPng [
 
 { #category : 'Grail-Tests - mimetypes' }
 FlaskScaffoldingTestCase >> testMimetypesInited [
-	"mimetypes.inited is True after the module loads."
+	"mimetypes.inited is True once a guess has run: init() reads the type
+	maps on first use.  (Straight after import it is False, as in CPython.)"
 
 	| mod |
 	mod := self loadFixture: 'use_mimetypes'.
+	mod @env1:guess_html.
 	self assert: mod @env1:inited_after_import equals: true
 
 ]
 
 { #category : 'Grail-Tests - mimetypes' }
 FlaskScaffoldingTestCase >> testMimetypesStripsQuery [
-	"Query-string suffixes do not block extension detection."
+	"A path with a query string is guessed from its last suffix, '.css?v=12',
+	which names no type: CPython answers (None, None).  Grail's hand-written
+	mimetypes stripped the query and answered text/css; the vendored module
+	answers as CPython does."
 
 	| mod result |
 	mod := self loadFixture: 'use_mimetypes'.
 	result := mod @env1:guess_through_query.
-	self assert: (result @env1:__getitem__: 0) equals: 'text/css'
+	self assert: (result @env1:__getitem__: 0) equals: None.
+	self assert: (result @env1:__getitem__: 1) equals: None
 
 ]
 
