@@ -1375,9 +1375,10 @@ class TestSuite:
 
 # ---- loader ----------------------------------------------------------------
 #
-# CPython 3.14.4's unittest/loader.py, ported into the TestLoader Grail already
+# CPython 3.14.8's unittest/loader.py, ported into the TestLoader Grail already
 # had: loadTestsFromName, loadTestsFromNames and discover, with the helpers they
-# share, keep upstream's logic and messages (#1237).  Before them Grail's loader
+# share, keep upstream's logic and messages (#1237), and an abstract TestCase
+# subclass loads no tests, as upstream's does.  Before them Grail's loader
 # could only load a module or a class it was handed, so every test package whose
 # load_tests calls test.support.load_package_tests -- which calls discover --
 # ran no tests at all.
@@ -1501,6 +1502,11 @@ class TestLoader:
         return names
 
     def loadTestsFromTestCase(self, testCaseClass):
+        # Upstream (3.14.8) loads no tests from an abstract base class, which
+        # cannot be instantiated -- and getTestCaseNames instantiates one.
+        import inspect
+        if inspect.isabstract(testCaseClass):
+            return self.suiteClass([])
         names = self.getTestCaseNames(testCaseClass)
         tests = []
         for name in names:
@@ -1508,6 +1514,7 @@ class TestLoader:
         return self.suiteClass(tests)
 
     def loadTestsFromModule(self, module, *, pattern=None):
+        import inspect
         suite = self.suiteClass()
         for name in dir(module):
             # Skip dunders: a TestCase subclass never has a dunder
@@ -1529,7 +1536,7 @@ class TestLoader:
                 continue
             if obj is TestCase:
                 continue
-            if issubclass(obj, TestCase):
+            if issubclass(obj, TestCase) and not inspect.isabstract(obj):
                 suite.addTests(self.loadTestsFromTestCase(obj))
         # The load_tests protocol, as CPython's loader runs it: the module gets
         # the suite found so far and answers the suite to run.  This is how a
@@ -1608,6 +1615,10 @@ class TestLoader:
         elif (isinstance(obj, types.FunctionType) and
               isinstance(parent, type) and
               issubclass(parent, TestCase)):
+            import inspect
+            if inspect.isabstract(parent):
+                raise TypeError(
+                    "Cannot instantiate abstract test case %s" % parent.__name__)
             name = parts[-1]
             inst = parent(name)
             # static methods follow a different path

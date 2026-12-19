@@ -1,6 +1,6 @@
 In CPython this directory holds the zip/tar fixtures for test_zipfile,
 test_tarfile and friends.  Grail's copy holds test_zipfile's, verbatim from
-CPython 3.14.4's Lib/test/archivetestdata: the three .zip files, exe_with_zip
+CPython 3.14.8's Lib/test/archivetestdata: the three .zip files, exe_with_zip
 and exe_with_z64, and the README.md and header.sh that say how those two were
 made.  The tar fixtures (testtar.tar, testtar.tar.xz, recursion.tar) and
 testdata_module_inside_zip.py are not vendored yet; bring them in with
