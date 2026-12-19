@@ -1583,7 +1583,10 @@ module >> ___unboundDefAttrLoad___: aSym [
 		hook := self @env0:dynamicInstVarAt: #'__getattr__'.
 		hook @env0:___isGrailUnboundDef___ ifTrue: [hook := nil]].
 	hook @env0:isNil ifFalse: [^ hook @env1:___pyCallValue___: { aSym @env0:asString } kw: nil].
-	nm := ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: ['?']) @env0:asString.
+	"A Smalltalk-implemented module keeps no __name__ entry -- its class names it
+	(module >> __name__) -- so the entry alone named json.decoder '?'."
+	nm := ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: [
+		[self __name__] @env0:on: AbstractException do: [:ex | ex @env0:return: '?']]) @env0:asString.
 	^ AttributeError ___signal___: (self @env0:___isInitializing___
 		ifTrue: ['partially initialized module ''' @env0:, nm @env0:, ''' has no attribute '''
 			@env0:, aSym @env0:asString @env0:, ''' (most likely due to a circular import)']
@@ -2109,14 +2112,26 @@ module >> __package__: aValue [
 
 { #category : 'Grail-Accessors' }
 module >> __path__ [
-	"Return the module's __path__ if it has been set, else None. Modules
-	that are packages have a __path__; plain modules do not. (CPython
-	raises AttributeError instead, but None-as-absent is what existing
-	Grail callers rely on.)"
+	"The module's __path__: a loader's (module >> __path__:, in the
+	dictionary) or one the module body assigned (a dynamic instVar).  Only a
+	package has one.
 
-	^ (self @env0:includesKey: #__path__)
-		ifTrue: [self @env0:at: #__path__]
-		ifFalse: [None]
+	ANY OTHER MODULE HAS NONE, and reading it misses as any absent name does
+	(___unboundDefAttrLoad___:): the module's own __getattr__ if it has one,
+	else CPython's ``module 'x' has no attribute '__path__''' AttributeError.
+	It answered None, so ``hasattr(m, '__path__')'' -- CPython's test for a
+	package -- was true of every module, and a reader handed the None searched
+	sys.path instead: pkgutil.iter_modules(json.decoder.__path__) listed every
+	top-level module there is, pydoc and django's module_has_submodule took a
+	module for a package, and doctest iterated None (#2709).  Grail's own
+	readers (importlib class >> ___isPackageForFromlist___:,
+	___parentSearchPathFor___:, builtins >> ___isPackage___:) catch the error."
+
+	| v |
+	(self @env0:includesKey: #'__path__') ifTrue: [^ self @env0:at: #'__path__'].
+	v := self @env0:dynamicInstVarAt: #'__path__'.
+	v == nil ifFalse: [^ v].
+	^ self ___unboundDefAttrLoad___: #'__path__'
 
 ]
 
