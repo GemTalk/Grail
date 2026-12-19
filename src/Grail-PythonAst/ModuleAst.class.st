@@ -2028,6 +2028,28 @@ ModuleAst >> ___emitUnboundDefMarksOn___: aStream [
 
 ]
 
+{ #category : 'Grail-AST export' }
+ModuleAst >> ___fixUpPythonAst___: pyNode [
+	"CPython's Module carries the ``# type: ignore'' comments, which no
+	statement owns, as TypeIgnore(lineno, tag) nodes in type_ignores.  The
+	tokenizer collects them, each { line. tag }, when type comments are asked
+	for (PythonTokenizer >> ___noteTypeCommentFrom___:ownLine:)."
+
+	| astMod ignoreClass nodes |
+	(type_ignore isNil or: [type_ignore isEmpty]) ifTrue: [^ self].
+	astMod := self ___grailAstModule___.
+	astMod isNil ifTrue: [^ self].
+	ignoreClass := astMod @env1:___pyAttrLoad___: #'TypeIgnore'.
+	nodes := type_ignore collect: [:each |
+		| node |
+		node := ignoreClass @env1:___pyCallValue___: #() kw: nil.
+		node @env1:___pyAttrStore___: #'lineno' put: (each at: 1).
+		node @env1:___pyAttrStore___: #'tag' put: (each at: 2).
+		node].
+	pyNode @env1:___pyAttrStore___: #'type_ignores' put: (list @env1:__new__: nodes asArray)
+
+]
+
 { #category : 'Grail-code generation' }
 ModuleAst >> ___hasFutureAnnotations___ [
 	"True when the module begins with ``from __future__ import annotations'' --

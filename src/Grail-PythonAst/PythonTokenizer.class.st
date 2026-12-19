@@ -24,7 +24,9 @@ Class {
 		'sourceSize',
 		'openBrackets',
 		'endsInNewline',
-		'continuedIndent'
+		'continuedIndent',
+		'typeComments',
+		'typeIgnores'
 	],
 	#classVars : [
 		'FormFeed',
@@ -969,6 +971,51 @@ PythonTokenizer >> ___noteTabError___ [
 ]
 
 { #category : 'Grail-tokenizing' }
+PythonTokenizer >> ___noteTypeCommentFrom___: aStart ownLine: aBoolean [
+	"The comment from aStart (its ``#'') to position, which skipComment has
+	just passed, read as CPython's lexer reads one with type comments asked
+	for (Parser/lexer/lexer.c): it is one when it begins ``# type: '', where a
+	blank in that prefix matches any run of spaces and tabs, none included.
+
+	``type: ignore'' followed by the end of the comment or by an ASCII
+	character that is not alphanumeric is a TYPE_IGNORE, which CPython's
+	parser never sees: it becomes a TypeIgnore of the Module, tagged with the
+	rest of the comment.  On a line of its own the lexer takes the newline into
+	the tag as well.  Any other is a TYPE_COMMENT, recorded with the index of
+	the token that will follow it (PythonTypeComment)."
+
+	| end pos skipBlanks textStart ignoreEnd |
+	end := position.
+	pos := aStart + 1.
+	skipBlanks := [[pos < end and: [(source at: pos) == $  or: [(source at: pos) == Tab]]]
+		whileTrue: [pos := pos + 1]].
+	skipBlanks value.
+	(pos + 4 < end and: [(source copyFrom: pos to: pos + 4) = 'type:']) ifFalse: [^ self].
+	pos := pos + 5.
+	skipBlanks value.
+	textStart := pos.
+	ignoreEnd := textStart + 6.
+	(ignoreEnd <= end
+		and: [(source copyFrom: textStart to: ignoreEnd - 1) = 'ignore'
+		and: [ignoreEnd = end
+			or: [(source at: ignoreEnd) codePoint < 128
+				and: [(source at: ignoreEnd) isAlphaNumeric not]]]]) ifTrue: [
+		| tag |
+		tag := source copyFrom: ignoreEnd to: end - 1.
+		aBoolean ifTrue: [tag := tag , (String with: Lf)].
+		typeIgnores add: { line. tag }.
+		^ self].
+	typeComments add: (PythonTypeComment
+		text: (source copyFrom: textStart to: end - 1)
+		line: line
+		position: textStart
+		endPosition: end
+		ownLine: aBoolean
+		nextIndex: tokens size + 1)
+
+]
+
+{ #category : 'Grail-tokenizing' }
 PythonTokenizer >> ___numberError___: aMessage [
 	"CPython's _PyTokenizer_syntaxerror: offset and end_offset both the number
 	of characters of the line before the lexer's cursor."
@@ -1297,6 +1344,16 @@ PythonTokenizer >> atEnd [
 
 ]
 
+{ #category : 'Grail-accessing' }
+PythonTokenizer >> collectTypeComments [
+	"Read ``# type:'' comments as CPython's lexer does when type comments are
+	asked for, rather than skipping them (___noteTypeCommentFrom___:ownLine:)."
+
+	typeComments := OrderedCollection new.
+	typeIgnores := OrderedCollection new
+
+]
+
 { #category : 'Grail-private' }
 PythonTokenizer >> currentChar [
 
@@ -1496,11 +1553,17 @@ PythonTokenizer >> readIndentation [
 
 { #category : 'Grail-tokenizing' }
 PythonTokenizer >> skipComment [
-	"Skip a comment (from # to end of line)."
+	"Skip a comment (from # to end of line).  With type comments asked for,
+	note one (___noteTypeCommentFrom___:ownLine:): the comment is on a line of
+	its own when tokenizeLine is still at the line's start."
 
+	| start |
+	start := position.
 	[self atEnd not and: [self peek ~~ Lf ]] whileTrue: [
 		self advance.
 	].
+	typeComments isNil ifFalse: [
+		self ___noteTypeCommentFrom___: start ownLine: atLineStart].
 
 ]
 
@@ -1597,6 +1660,8 @@ PythonTokenizer >> tokenize [
 			in: source
 			at: (entry at: 2)].
 	self addToken: #ENDMARKER value: '' line: line position: position .
+	typeComments isNil ifFalse: [
+		typeComments do: [:each | each resolveNextTokenIn: tokens]].
 	^tokens
 
 ]
@@ -2423,5 +2488,23 @@ PythonTokenizer >> tokenizeString [
 		].
 		true
 	] whileTrue.
+
+]
+
+{ #category : 'Grail-accessing' }
+PythonTokenizer >> typeComments [
+	"The type comments read, each a PythonTypeComment, or nil when they were
+	not asked for (collectTypeComments)."
+
+	^ typeComments
+
+]
+
+{ #category : 'Grail-accessing' }
+PythonTokenizer >> typeIgnores [
+	"The ``# type: ignore'' comments read, each { line. tag }, or nil when
+	type comments were not asked for."
+
+	^ typeIgnores
 
 ]
