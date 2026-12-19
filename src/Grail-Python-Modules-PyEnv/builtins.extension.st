@@ -7212,9 +7212,9 @@ builtins >> _compile: positional kw: kwargs [
 				put: ((args @env0:size @env0:>= 2)
 					ifTrue: [args @env0:at: 2]
 					ifFalse: ['<string>']).
-			"PyCF_TYPE_COMMENTS rides the session the same way, for the one
-			type-comment error the parser raises (PythonParser >>
-			___signalBareStarTypeCommentAfter___:)."
+			"PyCF_TYPE_COMMENTS rides the session the same way: the tokenizer then
+			reads ``# type:'' comments, and the parser gives each to the node it
+			types or refuses it (PythonTypeComment)."
 			SessionTemps @env0:current @env0:at: #'GrailTypeComments'
 				put: ((args @env0:size @env0:>= 4)
 					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)

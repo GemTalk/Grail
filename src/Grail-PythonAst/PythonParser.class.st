@@ -45,7 +45,10 @@ Class {
 		'fstringNesting',
 		'lastCompoundStmt',
 		'numberRefusal',
-		'singleInput'
+		'singleInput',
+		'typeComments',
+		'typeIgnores',
+		'typeCommentCursor'
 	],
 	#category : 'Grail-Parser'
 }
@@ -1088,6 +1091,68 @@ PythonParser >> ___checkUnparenthesizedComprehension___: aMessage elements: anAr
 
 ]
 
+{ #category : 'Grail-type comments' }
+PythonParser >> ___claimDefTypeComment___ [
+	"The type comment of the def whose header's colon was just read, or nil.
+	CPython's func_type_comment takes one on the header's own line, or one on a
+	line of its own directly before the body (NEWLINE TYPE_COMMENT &(NEWLINE
+	INDENT)), blank and comment lines between them aside.  Both is
+	invalid_double_type_comments: ``Cannot have two type comments on def'', at
+	the body's indentation.  Two or more on lines of their own match neither,
+	and are left for the body's IndentationError
+	(___refuseTypeCommentsBeforeBody___:header:)."
+
+	| sameLine k indent ownLine |
+	typeComments isNil ifTrue: [^ nil].
+	sameLine := self ___claimHeaderTypeComment___.
+	k := position.
+	[k <= tokens size and: [(tokens at: k) type == #NEWLINE]] whileTrue: [k := k + 1].
+	(k > position and: [k <= tokens size and: [(tokens at: k) type == #INDENT]])
+		ifFalse: [^ sameLine].
+	indent := tokens at: k.
+	ownLine := typeComments select: [:each |
+		each isClaimed not and: [each isOwnLine and: [each nextToken == indent]]].
+	ownLine size = 1 ifFalse: [^ sameLine].
+	sameLine isNil ifFalse: [
+		^ self ___raise___: SyntaxError
+			message: 'Cannot have two type comments on def'
+			atIndent: indent].
+	ownLine first claim.
+	^ ownLine first text
+
+]
+
+{ #category : 'Grail-type comments' }
+PythonParser >> ___claimHeaderTypeComment___ [
+	"The type comment directly after the colon of a ``for'', ``with'' or
+	``def'' header, claimed, or nil.  Taken, it makes a body that is not
+	indented CPython's plain ``expected an indented block'' (invalid_block):
+	the header's own rule, which names it, wants the colon followed by
+	NEWLINE, not by a TYPE_COMMENT (___indentedBlockMessage___:)."
+
+	| text |
+	text := self ___claimTypeCommentBefore___: self peek.
+	(text notNil and: [blockHeader notNil]) ifTrue: [
+		blockHeader := blockHeader copyWith: #typeComment].
+	^ text
+
+]
+
+{ #category : 'Grail-type comments' }
+PythonParser >> ___claimTypeCommentBefore___: aToken [
+	"The text of the type comment directly before aToken, claimed for the node
+	being built -- an assignment, a ``for'' or ``with'' header, a parameter --
+	or nil when there is none (PythonTypeComment)."
+
+	typeComments isNil ifTrue: [^ nil].
+	typeComments do: [:each |
+		(each isClaimed not and: [each nextToken == aToken]) ifTrue: [
+			each claim.
+			^ each text]].
+	^ nil
+
+]
+
 { #category : 'Grail-validation' }
 PythonParser >> ___classBodyNamedExprIn___: node top: isTop [
 	"The first walrus ___checkClassBodyComprehension___: refuses under node, or
@@ -1371,6 +1436,32 @@ PythonParser >> ___endOfNextExpression___ [
 
 ]
 
+{ #category : 'Grail-type comments' }
+PythonParser >> ___endParameter___: anArg before: endOp [
+	"___endParameterBefore___:, claiming the type comment of the def parameter
+	anArg just read.  CPython's grammar takes one after the parameter's comma,
+	or after the parameter itself when the parameter list ends there, with
+	the closing parenthesis next; before anything else -- the comma, on the
+	next line -- it is ``invalid syntax'' at that token.  A lambda's parameters
+	(endOp ``:'') take none."
+
+	| text |
+	(typeComments isNil or: [endOp ~= ')']) ifTrue: [^ self ___endParameterBefore___: endOp].
+	(typeComments anySatisfy: [:each | each isClaimed not and: [each nextToken == self peek]])
+		ifTrue: [
+			"CPython's param took the comment, and its lookahead for the
+			parenthesis failed on this token: the error is here."
+			(self atOp: ')') ifFalse: [
+				^ self ___raise___: SyntaxError message: 'invalid syntax'
+					from: self peek to: self peek].
+			^ anArg type_comment: (self ___claimTypeCommentBefore___: self peek)].
+	self ___endParameterBefore___: endOp.
+	(self lastToken isOp: ',') ifFalse: [^ self].
+	text := self ___claimTypeCommentBefore___: self peek.
+	text isNil ifFalse: [anArg type_comment: text]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___endParameterBefore___: endOp [
 	"One entry of a parameter list has been read: a parameter, ``*'' or ``/''.
@@ -1484,13 +1575,9 @@ PythonParser >> ___expectIndentedBlock___ [
 	header := blockHeader.
 	blockHeader := nil.
 	tok := self peek.
+	self ___refuseTypeCommentsBeforeBody___: tok header: header.
 	(tok notNil and: [tok type == #INDENT]) ifTrue: [^ self advance].
-	^ self
-		___raiseIndentedBlockExpected___: (header isNil
-			ifTrue: ['expected an indented block']
-			ifFalse: ['expected an indented block after ' , (header at: 1)
-				, ' on line ' , (header at: 2) printString])
-		at: tok
+	^ self ___raiseIndentedBlockExpected___: (self ___indentedBlockMessage___: header) at: tok
 
 ]
 
@@ -2028,6 +2115,19 @@ PythonParser >> ___illegalStoreTargetDesc___: anExpr [
 
 ]
 
+{ #category : 'Grail-type comments' }
+PythonParser >> ___indentedBlockMessage___: aHeader [
+	"CPython's IndentationError for a block that is not indented, naming the
+	header ___expectColon___:header:forced: recorded -- ``expected an indented
+	block after 'if' statement on line 1'' -- or not, with no header or when a
+	type comment followed its colon (___claimHeaderTypeComment___)."
+
+	(aHeader isNil or: [aHeader size > 2]) ifTrue: [^ 'expected an indented block'].
+	^ 'expected an indented block after ' , (aHeader at: 1)
+		, ' on line ' , (aHeader at: 2) printString
+
+]
+
 { #category : 'Grail-parsing - type params' }
 PythonParser >> ___indexOfClose___: openIndex [
 	"The index of the bracket closing the one at openIndex, counting all three
@@ -2117,19 +2217,9 @@ PythonParser >> ___invalidSyntaxAt___: aTok [
 	left to report here."
 
 	aTok isNil ifTrue: [^ SyntaxError signal: 'invalid syntax'].
+	self ___refuseTypeCommentBefore___: aTok.
 	(aTok type == #INDENT) ifTrue: [
-		"CPython 3.14.8 places it at the indentation's last column: offset
-		equal to its width, end_offset -1."
-		| lineStart k |
-		lineStart := PythonParser ___lineStartPositionIn___: source at: aTok position.
-		k := lineStart.
-		[k <= source size and: [(source at: k) == $  or: [(source at: k) == Character tab]]]
-			whileTrue: [k := k + 1].
-		^ PythonParser ___signalLocated___: IndentationError
-			message: 'unexpected indent'
-			in: source
-			at: ((k - 1) max: lineStart)
-			endOffset: -1].
+		^ self ___raise___: IndentationError message: 'unexpected indent' atIndent: aTok].
 	(aTok type == #DEDENT) ifTrue: [^ self ___signalUnexpectedUnindentAt___: aTok].
 	self ___signalStringInterruptionBefore___: aTok.
 	self ___signalMissingCommaBefore___: aTok.
@@ -2353,6 +2443,23 @@ PythonParser >> ___isTripleQuoteIn: aString at: anIndex [
 	quote := aString at: anIndex.
 	^ anIndex + 2 <= aString size
 		and: [(aString at: anIndex + 1) == quote and: [(aString at: anIndex + 2) == quote]]
+
+]
+
+{ #category : 'Grail-type comments' }
+PythonParser >> ___isTypeCommentFrom___: aStart before: aToken [
+	"Did the tokenizer read the comment from aStart, on aToken's line, as a
+	TYPE_COMMENT or a TYPE_IGNORE?  Only when type comments were asked for.
+	CPython's lexer answers either as a token of its own, so the NEWLINE
+	after it starts at the newline rather than at the comment.  A type
+	ignore is recorded by its line alone, and nothing else on a statement's
+	line can be one."
+
+	typeIgnores isNil ifTrue: [^ false].
+	(typeIgnores anySatisfy: [:each | (each at: 1) = aToken line]) ifTrue: [^ true].
+	typeComments isNil ifTrue: [^ false].
+	^ typeComments anySatisfy: [:each |
+		each position > aStart and: [each position < aToken position]]
 
 ]
 
@@ -3330,6 +3437,25 @@ PythonParser >> ___py2StatementKeywordOf___: aStmt [
 
 ]
 
+{ #category : 'Grail-type comments' }
+PythonParser >> ___raise___: aClass message: aMessage atIndent: anIndent [
+	"Raise aClass where CPython's parser locates an error at an INDENT token:
+	at the indentation's last column, offset equal to its width, with an
+	end_offset of -1 (3.14.8)."
+
+	| lineStart k |
+	lineStart := PythonParser ___lineStartPositionIn___: source at: anIndent position.
+	k := lineStart.
+	[k <= source size and: [(source at: k) == $  or: [(source at: k) == Character tab]]]
+		whileTrue: [k := k + 1].
+	^ PythonParser ___signalLocated___: aClass
+		message: aMessage
+		in: source
+		at: ((k - 1) max: lineStart)
+		endOffset: -1
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___raise___: aClass message: aMessage from: startTokOrNode to: endTokOrNode [
 	| startPos endPos |
@@ -3423,6 +3549,28 @@ PythonParser >> ___recordTypeParamBound___: someTokens in: names [
 
 ]
 
+{ #category : 'Grail-type comments' }
+PythonParser >> ___refuseStrayTypeCommentsBefore___: aToken [
+	"Every type comment before aToken must have been claimed by now, the
+	statements it could have belonged to being finished; one that was not is
+	CPython's ``invalid syntax'', over the comment's text, where its grammar
+	met a TYPE_COMMENT token it had no place for.  aToken nil means the end of
+	the input."
+
+	| limit comment |
+	typeComments isNil ifTrue: [^ self].
+	limit := aToken isNil ifTrue: [source size + 2] ifFalse: [aToken position].
+	[typeCommentCursor <= typeComments size
+		and: [(comment := typeComments at: typeCommentCursor) position < limit]]
+			whileTrue: [
+				comment isClaimed ifFalse: [
+					^ PythonParser ___signal___: SyntaxError
+						message: 'invalid syntax'
+						in: source from: comment position to: comment endPosition].
+				typeCommentCursor := typeCommentCursor + 1]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___refuseTextAfterSingleStatement___ [
 	"After single input's one SIMPLE statement, only whitespace, blank lines
@@ -3436,12 +3584,18 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 	tokenizer reads the comment as part of it -- and ends at the newline.
 
 	The statement ends at that NEWLINE or at the end of the input, and at
-	the end of the input nothing follows."
+	the end of the input nothing follows.
+
+	With type comments asked for, a ``# type:'' comment is a token of its own
+	in CPython, so the NEWLINE after one starts at the newline; and one the
+	statement had no place for is the parser's error, met before this check
+	(___refuseStrayTypeCommentsBefore___:)."
 
 	| tok i c start prev |
 	tok := self peek.
 	(tok isNil or: [tok isEndMarker or: [self ___isEndOfInputToken___: tok]])
 		ifTrue: [^ self].
+	self ___refuseStrayTypeCommentsBefore___: tok.
 	i := tok position + 1.
 	[i <= source size] whileTrue: [
 		c := source at: i.
@@ -3459,8 +3613,9 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 								or: [(source at: k) == Character tab
 									or: [(source at: k) codePoint == 12]]]]
 										whileTrue: [k := k + 1].
-							(k < tok position and: [(source at: k) == $#])
-								ifTrue: [start := k]].
+							(k < tok position and: [(source at: k) == $#
+								and: [(self ___isTypeCommentFrom___: k before: tok) not]])
+									ifTrue: [start := k]].
 						^ PythonParser ___signal___: SyntaxError
 							message: 'multiple statements found while compiling a single statement'
 							in: source
@@ -3468,6 +3623,53 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 							to: tok position + 1].
 					[i <= source size and: [(source at: i) ~~ Character lf]]
 						whileTrue: [i := i + 1]]]
+
+]
+
+{ #category : 'Grail-type comments' }
+PythonParser >> ___refuseTypeCommentBefore___: aToken [
+	"An error is about to be raised at aToken.  When a type comment that no
+	rule took comes directly before it, CPython's parser met that
+	TYPE_COMMENT first, had no place for it, and reported ``invalid syntax''
+	over it instead: ``x = 1 +  # type: int'' fails at the comment, not at
+	the end of the line."
+
+	| comment |
+	(typeComments isNil or: [aToken isNil]) ifTrue: [^ self].
+	comment := typeComments
+		detect: [:each | each isClaimed not and: [each nextToken == aToken]]
+		ifNone: [^ self].
+	^ PythonParser ___signal___: SyntaxError
+		message: 'invalid syntax'
+		in: source from: comment position to: comment endPosition
+
+]
+
+{ #category : 'Grail-type comments' }
+PythonParser >> ___refuseTypeCommentsBeforeBody___: aToken header: aHeader [
+	"Before the body of a compound statement, at aToken (its INDENT, when it
+	is indented), no type comment may be left unclaimed.  One on the header's
+	line that the header does not take is ``invalid syntax''.  One on a line
+	of its own, which only a def takes, is CPython's IndentationError for the
+	block (invalid_block and its siblings: NEWLINE !INDENT), at the furthest
+	token its parser read: that comment, or for a def the token after it --
+	func_type_comment looked past it for the INDENT -- which is the second
+	such comment or, with none, aToken, where the error is raised as for any
+	block that is not indented."
+
+	| stray |
+	(typeComments isNil or: [aToken isNil]) ifTrue: [^ self].
+	stray := typeComments select: [:each |
+		each isClaimed not and: [each position < aToken position]].
+	stray isEmpty ifTrue: [^ self].
+	(stray first isOwnLine and: [stray first nextToken == aToken])
+		ifFalse: [^ self ___refuseStrayTypeCommentsBefore___: aToken].
+	(aHeader notNil and: [(aHeader at: 1) = 'function definition']) ifTrue: [
+		stray size = 1 ifTrue: [^ self].
+		stray := stray allButFirst].
+	^ PythonParser ___signal___: IndentationError
+		message: (self ___indentedBlockMessage___: aHeader)
+		in: source from: stray first position to: stray first endPosition
 
 ]
 
@@ -4031,8 +4233,9 @@ PythonParser >> ___signalBareStarTypeCommentAfter___: aComma [
 	whose comma is followed on its line by a ``# type:'' comment is ``bare *
 	has associated type comment'', over the comment's text after ``type:''.
 	Matched as CPython's tokenizer matches the prefix: blanks optional after
-	the ``#'' and the colon.  ``# type: ignore'' is not a type comment.  Grail
-	reads type comments for nothing else; the parse otherwise ignores them."
+	the ``#'' and the colon.  ``# type: ignore'' is not a type comment.  Read
+	from the source, as it was before the tokenizer recorded type comments
+	(PythonTypeComment): a bare ``*'' has no parameter to claim one."
 
 	| size pos start end skipBlanks ignoreEnd |
 	(SessionTemps current at: #'GrailTypeComments' otherwise: false) == true
@@ -4531,8 +4734,12 @@ PythonParser >> ___stringsMixBytesFrom___: aStartIndex to: anEndIndex [
 
 { #category : 'Grail-parsing' }
 PythonParser >> ___syntaxError___: aMessage at: aTok [
-	"CPython's RAISE_SYNTAX_ERROR_KNOWN_LOCATION on a token: the whole token."
+	"CPython's RAISE_SYNTAX_ERROR_KNOWN_LOCATION on a token: the whole token.
+	Unless a type comment no rule took comes directly before it: CPython's
+	parser met that TYPE_COMMENT first and stopped there
+	(___refuseTypeCommentBefore___:)."
 
+	self ___refuseTypeCommentBefore___: aTok.
 	^ self ___syntaxError___: aMessage from: aTok to: aTok
 
 ]
@@ -6556,7 +6763,7 @@ PythonParser >> parseExpressionOrAssignment [
 		^AssignAst new
 			targets: targets;
 			value: value;
-			type_comment: nil;
+			type_comment: (self ___claimTypeCommentBefore___: self peek);
 			from: startTok to: self lastToken ; yourself
 	].
 
@@ -6617,7 +6824,7 @@ PythonParser >> parseFactor [
 PythonParser >> parseFor [
 	"Parse: for target in iter: body [else: body]"
 
-	| tok target iter body orelse targetPos |
+	| tok target iter body orelse targetPos typeComment |
 	tok := self advance. "consume 'for'"
 	targetPos := position.
 	target := self parseStarTargets.
@@ -6627,6 +6834,7 @@ PythonParser >> parseFor [
 	self expect: #KEYWORD value: 'in'.
 	iter := self parseStarExpressions.
 	self ___expectColon___: '''for'' statement' header: tok forced: false.
+	typeComment := self ___claimHeaderTypeComment___.
 	body := self parseBlock.
 	orelse := Array new.
 	"SkippingNewlines -- see parseIf.  A single-line suite leaves its trailing
@@ -6641,7 +6849,7 @@ PythonParser >> parseFor [
 		iter: iter;
 		body: (self wrapSuite: body);
 		orelse: (self wrapSuite: orelse);
-		type_comment: nil;
+		type_comment: typeComment;
 		from: tok to: self lastSpanToken ; yourself
 
 ]
@@ -7138,7 +7346,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 	"Parse a function definition with already-parsed decorators."
 
 	| tok nameTok args returns body block funcNode decoratorNames variables writes blocking scope
-	  savedNesting typeParamNames decoNodes |
+	  savedNesting typeParamNames decoNodes typeComment |
 	decoNodes := decorators.
 	tok := self advance. "consume 'def'"
 	nameTok := self expectType: #NAME.
@@ -7156,6 +7364,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 		returns := self parseExpression.
 	].
 	self ___expectColon___: 'function definition' header: tok forced: true.
+	typeComment := self ___claimDefTypeComment___.
 	self pushScope.
 	"Declare parameter names in the function body's scope so name
 	resolution treats parameters as locals (Python LEGB).  Without
@@ -7225,7 +7434,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 		body: block;
 		decorator_list: decoratorNames;
 		returns: returns;
-		type_comment: nil;
+		type_comment: typeComment;
 		type_params: typeParamNames;
 		from: tok to: self lastSpanToken.
 	"Convert to appropriate subclass when inside a class"
@@ -7342,7 +7551,9 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					].
 					(vararg isNil and: [allowAnnotations and: [self atOp: ',']]) ifTrue: [
 						self ___signalBareStarTypeCommentAfter___: self peek].
-					self ___endParameterBefore___: endOp.
+					vararg isNil
+						ifTrue: [self ___endParameterBefore___: endOp]
+						ifFalse: [self ___endParameter___: vararg before: endOp].
 				] ifFalse: [
 				"Check for **kwargs"
 				(tok isOp: '**') ifTrue: [
@@ -7351,7 +7562,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 					(self atOp: '=') ifTrue: [
 						^ self ___syntaxError___: 'var-keyword argument cannot have default value'
 							at: self peek].
-					self ___endParameterBefore___: endOp.
+					self ___endParameter___: kwarg before: endOp.
 				] ifFalse: [
 					"Regular parameter"
 					| param default paramTok |
@@ -7389,7 +7600,7 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 						args add: param.
 						default ifNotNil: [defaults add: default].
 					].
-					self ___endParameterBefore___: endOp.
+					self ___endParameter___: param before: endOp.
 				]]].
 				true
 			]
@@ -8204,6 +8415,7 @@ PythonParser >> parseModule [
 		ifFalse: [self ___parsingSingleInput___
 			ifTrue: [self ___parseSingleInput___]
 			ifFalse: [self parseStatements]].
+	self ___refuseStrayTypeCommentsBefore___: nil.
 	"PEP 572's comprehension restrictions, checked over the finished tree --
 	see ___validateComprehensions___: for why this cannot run at construction
 	time."
@@ -8228,6 +8440,7 @@ PythonParser >> parseModule [
 		source: source;
 		useTempsForBlock: true;
 		hasDeclarations: hasDeclarations;
+		type_ignore: typeIgnores;
 		setBlock: block.
 	^module
 
@@ -8784,7 +8997,8 @@ PythonParser >> parseStatements [
 	| stmts aTok|
 	stmts := Array new.
 	self skipNewlines.
-	[(aTok := self peek) notNil and: [aTok isEndMarker not and: [aTok type ~~ #DEDENT ]]] whileTrue: [
+	[self ___refuseStrayTypeCommentsBefore___: (aTok := self peek).
+	 aTok notNil and: [aTok isEndMarker not and: [aTok type ~~ #DEDENT ]]] whileTrue: [
 		stmts addAll: self parseStatement.
 		self skipNewlines.
 	].
@@ -9151,7 +9365,7 @@ PythonParser >> parseWith [
 	"Parse: with expr [as target], ...: body -- also handles the PEP 617
 	parenthesized form: with (expr [as target], ...): body."
 
-	| tok items body |
+	| tok items body typeComment |
 	tok := self advance. "consume 'with'"
 	"Flag the enclosing scope as ``return-blocking'' — WithAst's
 	codegen emits the context manager's __exit__ call AFTER the
@@ -9168,11 +9382,12 @@ PythonParser >> parseWith [
 		].
 	].
 	self ___expectColon___: '''with'' statement' header: tok forced: false.
+	typeComment := self ___claimHeaderTypeComment___.
 	body := self parseBlock.
 	^WithAst new
 		items: items;
 		body: (self wrapSuite: body);
-		type_comment: nil;
+		type_comment: typeComment;
 		from: tok to: self lastSpanToken ; yourself
 
 ]
@@ -9562,6 +9777,11 @@ PythonParser >> source: aString [
 	"Eval input is read without the newline CPython adds to exec input
 	(PythonTokenizer class >> on:endsInNewline:)."
 	tokenizer := PythonTokenizer on: source endsInNewline: evalInput ~~ true.
+	"PyCF_TYPE_COMMENTS (``ast.parse(..., type_comments=True)''): the tokenizer
+	reads ``# type:'' comments instead of skipping them, and this parse gives
+	each to the node it types or refuses it (PythonTypeComment)."
+	(SessionTemps current at: #'GrailTypeComments' otherwise: false) == true
+		ifTrue: [tokenizer collectTypeComments].
 	"An error the TOKENIZER raises comes after any TabError it noted, which is
 	on an earlier line, so CPython's lexer would have stopped at the TabError."
 	tokens := [tokenizer tokenize]
@@ -9572,6 +9792,10 @@ PythonParser >> source: aString [
 				ifTrue: [self ___signalPendingTabError___].
 			ex pass].
 	tabErrorPosition := tokenizer tabErrorPosition.
+	typeComments := tokenizer typeComments.
+	(typeComments notNil and: [typeComments isEmpty]) ifTrue: [typeComments := nil].
+	typeIgnores := tokenizer typeIgnores.
+	typeCommentCursor := 1.
 	position := 1.
 	walrusAllowed := false.
 	inWalrusValue := false.

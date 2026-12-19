@@ -312,8 +312,9 @@ def parse(source, filename='<unknown>', mode='exec', *,
     # ``ast.parse'' IS ``compile(..., PyCF_ONLY_AST)'' in CPython, and going
     # through it here means one place builds the tree rather than two that can
     # drift.
-    # PyCF_TYPE_COMMENTS is passed on, though Grail reads type comments only
-    # to refuse the one the grammar forbids: a bare ``*'' carrying one.
+    # PyCF_TYPE_COMMENTS is passed on: the parse then gives each ``# type:''
+    # comment to the node it types, refuses one where the grammar has no place
+    # for it, and puts each ``# type: ignore'' in Module.type_ignores.
     flags = PyCF_ONLY_AST | (PyCF_TYPE_COMMENTS if type_comments else 0)
     # feature_version as CPython passes it on: the minor version of 3.x.
     if feature_version is None:
