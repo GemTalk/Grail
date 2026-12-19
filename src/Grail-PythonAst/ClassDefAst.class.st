@@ -1709,11 +1709,19 @@ ClassDefAst >> ___emitCarriedNonlocalWriteBack___: targets on: e [
 	map := SessionTemps current at: #'___grailIRCaptureCells___' otherwise: nil.
 	map ifNil: [^ self].
 	targets do: [:t |
-		(map at: t id asString ifAbsent: [nil]) ifNotNil: [:i |
-			e newline.
-			e statementWithoutNewline: [
-				e send: #'value:' env: 0 to: [e var: '___irSetter_' , i printString , '___']
-					with: {[e tempVar: t id asString]}]]]
+		"Not a name the statement already wrote through the class's setter
+		cell (AbstractNode >> ___classBodyNonlocalBeyondClass___:, #2434): it
+		is no carried capture of this class build, whatever the map -- an
+		enclosing helper's, still current while a method of its class is
+		compiled -- holds under that name."
+		((t ___classBodyNonlocalBeyondClass___: t id) not
+			and: [(map at: t id asString ifAbsent: [nil]) notNil]) ifTrue: [
+				| i |
+				i := map at: t id asString.
+				e newline.
+				e statementWithoutNewline: [
+					e send: #'value:' env: 0 to: [e var: '___irSetter_' , i printString , '___']
+						with: {[e tempVar: t id asString]}]]]
 
 ]
 
