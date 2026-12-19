@@ -6763,9 +6763,15 @@ builtins >> ___validateSlots___: namespace bases: bases [
 		both halves are well-formed, and it is the COMBINATION that cannot
 		work -- the slot descriptor and the class variable would occupy the
 		same name."
-		(namespace @env1:__contains__: each @env0:asString) ifTrue: [
-			^ ValueError ___signal___: '''' @env0:, each @env0:asString @env0:,
-				''' in __slots__ conflicts with class variable']].
+		"Except __qualname__ and __classcell__, as CPython excepts them: the
+		namespace holds them on the way to type.__new__, which takes both out
+		before they could be class variables, so a slot of either name has the
+		name to itself (test_descr test_slots_special2)."
+		((namespace @env1:__contains__: each @env0:asString)
+			and: [(#('__qualname__' '__classcell__') @env0:includes: each @env0:asString) @env0:not])
+				ifTrue: [
+					^ ValueError ___signal___: '''' @env0:, each @env0:asString @env0:,
+						''' in __slots__ conflicts with class variable']].
 	"__dict__ AND __weakref__ are slots a class gets at most once.  Listing
 	either twice, or listing one a base already supplies, is CPython's
 	``...slot disallowed: we already got one''.
@@ -8326,6 +8332,11 @@ builtins >> _round: positional kw: kwargs [
 			withArguments: { (ndigits @env0:isNil ifTrue: [{ }] ifFalse: [{ ndigits }]). nil }].
 	((number @env0:class @env0:whichClassIncludesSelector: #'__round__:' environmentId: 1) @env0:notNil)
 		ifTrue: [^ number perform: #'__round__:' env: 1 withArguments: { ndigits }].
+	"...or a class attribute on the TYPE, as round: finds one.  CPython calls it
+	with no argument when ndigits is None (builtin_round_impl)."
+	(number ___typeDunder___: #'__round__') @env0:ifNotNil: [:___fn |
+		^ number ___callTypeAttr___: ___fn
+			with: ((ndigits @env0:isNil or: [ndigits == None]) ifTrue: [#()] ifFalse: [{ ndigits }])].
 	"NO __round__ ON THE TYPE and not a number either: CPython's message names
 	the type and the method, and Grail fell straight into the arithmetic below
 	-- which MNU'd on ``number * multiplier'' with an UNCATCHABLE ``a
@@ -8857,11 +8868,23 @@ builtins >> dir: anObject [
 
 	The ITERATION is not protected, only the sort: a __dir__ that answers
 	something not iterable at all is a different fault, and CPython's
-	``'int' object is not iterable'' is the right report for it."
+	``'int' object is not iterable'' is the right report for it.
 
-	| lst iter done sortedArray |
+	A __dir__ that is a class attribute -- ``C.__dir__ = f'', a descriptor --
+	is found on the TYPE, as CPython's _PyObject_LookupSpecial finds it, and
+	bound by the descriptor protocol: the compiled object.__dir__ every
+	instance answers would otherwise win (test_descr
+	test_special_method_lookup).  Not for a class, whose own attributes are
+	not its type's."
+
+	| lst iter done sortedArray fn |
 	lst := list ___new___.
-	iter := anObject __dir__ __iter__.
+	fn := (anObject @env0:isKindOf: Behavior)
+		ifTrue: [nil]
+		ifFalse: [anObject ___typeDunder___: #'__dir__'].
+	iter := (fn == nil
+		ifTrue: [anObject __dir__]
+		ifFalse: [anObject ___callTypeAttr___: fn with: #()]) __iter__.
 	done := false.
 	[done] @env0:whileFalse: [
 		[lst append: iter __next__]
@@ -9769,6 +9792,11 @@ builtins >> round: aNumber [
 		ifTrue: [^ aNumber perform: #'___round__:kw:' env: 1 withArguments: { { }. nil }].
 	((aNumber @env0:class @env0:whichClassIncludesSelector: #'__round__' environmentId: 1) @env0:notNil)
 		ifTrue: [^ aNumber @env0:perform: #'__round__' env: 1].
+	"...or a class attribute on the TYPE -- ``C.__round__ = f'', a descriptor
+	-- found as CPython's _PyObject_LookupSpecial finds it and bound by the
+	descriptor protocol (test_descr test_special_method_lookup)."
+	(aNumber ___typeDunder___: #'__round__') @env0:ifNotNil: [:___fn |
+		^ aNumber ___callTypeAttr___: ___fn with: #()].
 	"A non-number reaches the kernel's #rounded, which it does not understand
 	-- an UNCATCHABLE MessageNotUnderstood where CPython raises a perfectly
 	ordinary TypeError.  gettext._as_int is built on catching exactly that
