@@ -438,11 +438,69 @@ class AST:
             self.ctx = Load()
 
     def __repr__(self):
+        return _repr_max_depth(self, 3)
+
+
+# CPython 3.14's repr of a node (ast_repr_max_depth in Python/Python-ast.c):
+# three levels of nodes, then ``Name(...)'', and a list or tuple field shows
+# only its first and last items, ``[first, ..., last]''.  So a repr stays one
+# readable line however big the tree, and a node that contains itself shows as
+# ``List(...)'' where it recurs instead of recursing until the stack runs out.
+#
+# Every field is read, as CPython reads it: a node missing a required field
+# (``ast.Name()'') raises AttributeError rather than leaving the field out.
+# Only an AST, or a list or tuple directly in a field, counts against the
+# depth; any other value is its own repr, so a node inside a nested list starts
+# again at three.  A one-item tuple shows as ``(x)'', with no comma: that is
+# CPython's output too.  The guard against a cycle is per thread, as CPython's
+# Py_ReprEnter is: another thread's repr of the same node is not a recursion.
+from _thread import get_ident as _get_ident
+
+_repr_running = set()
+
+
+def _repr_max_depth(node, depth):
+    name = type(node).__name__
+    if depth <= 0:
+        return '%s(...)' % name
+    key = id(node), _get_ident()
+    if key in _repr_running:
+        return '%s(...)' % name
+    _repr_running.add(key)
+    try:
+        fields = type(node)._fields
+        if len(fields) == 0:
+            return '%s()' % name
         shown = []
-        for name in self._fields:
-            if hasattr(self, name):
-                shown.append('%s=%r' % (name, getattr(self, name)))
-        return '%s(%s)' % (type(self).__name__, ', '.join(shown))
+        for field in fields:
+            value = getattr(node, field)
+            if isinstance(value, (list, tuple)):
+                text = _repr_list(value, depth)
+            elif isinstance(value, AST):
+                text = _repr_max_depth(value, depth - 1)
+            else:
+                text = repr(value)
+            shown.append('%s=%s' % (field, text))
+        return '%s(%s)' % (name, ', '.join(shown))
+    finally:
+        _repr_running.discard(key)
+
+
+def _repr_list(value, depth):
+    length = len(value)
+    if length == 0:
+        return repr(value)
+    items = [value[0]] if length == 1 else [value[0], value[length - 1]]
+    shown = []
+    for item in items:
+        if isinstance(item, AST):
+            shown.append(_repr_max_depth(item, depth - 1))
+        else:
+            shown.append(repr(item))
+    text = (', ..., ' if length > 2 else ', ').join(shown)
+    if isinstance(value, list):
+        return '[%s]' % text
+    return '(%s)' % text
 
 
 # CPython's abstract node categories, with the location attributes each
