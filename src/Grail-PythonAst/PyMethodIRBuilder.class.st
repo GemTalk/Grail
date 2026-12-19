@@ -18,6 +18,7 @@ Class {
 		'closureStack',
 		'positionMap',
 		'attachedSource',
+		'attachedMapSize',
 		'pendingPos',
 		'deferredInstVars',
 		'instVarsResolvedFor',
@@ -786,6 +787,14 @@ PyMethodIRBuilder >> attachPositionMap [
 
 	| full name |
 	(attachedSource isNil or: [positionMap isNil]) ifTrue: [^ self].
+	"ATTACHED ONCE PER SOURCE AND MAP.  A memoized build is generated again for
+	every class its class statement makes (___irRegenerateOn___:), and only
+	``class:'' changes between those generations: the source and the map do
+	not.  Writing the map's comment and re-deriving the node's offsets was 100
+	microseconds of each such generation (P4.6c, measured over namedtuple), so
+	it is skipped while the map is the size it was attached at.  Every setter of
+	the node's source sets attachedSource too, and clears this."
+	attachedMapSize = positionMap size ifTrue: [^ self].
 	full := attachedSource , self positionMapComment.
 	"source: NOT fileName:source: -- only source: re-derives endSrcOffset (and
 	srcOffset/sourceInfo) from the new string, which is the whole point of
@@ -796,6 +805,7 @@ PyMethodIRBuilder >> attachPositionMap [
 	name := methNode fileName.
 	methNode source: full.
 	methNode fileName: name.
+	attachedMapSize := positionMap size.
 	^ self
 
 ]
@@ -1145,6 +1155,17 @@ PyMethodIRBuilder >> deferInstVars [
 
 ]
 
+{ #category : 'building' }
+PyMethodIRBuilder >> defersInstVars [
+	"Whether this is a SHARED build (deferInstVars): one that is generated for
+	a class later, so nothing it builds may be filed on its target class now
+	-- a class-statement helper included (___irNoteClassHelper___:source:
+	classSide:)."
+
+	^ deferredInstVars notNil
+
+]
+
 { #category : 'accessing' }
 PyMethodIRBuilder >> defId [
 	"The class-method registration id this build was made for (importlib
@@ -1250,6 +1271,7 @@ PyMethodIRBuilder >> fileName: aName source: aString [
 	into a kernel node by instVarAt:put: is exactly what this builder should not
 	be doing.  fileName is set separately because source: does not carry it."
 	attachedSource := aString.
+	attachedMapSize := nil.
 	methNode source: (aString ifNil: ['']).
 	methNode fileName: aName.
 	^ self
@@ -1984,6 +2006,7 @@ PyMethodIRBuilder >> sourceString: aString fileName: pathString line: anInt [
    attachPositionMap has nothing to append."
 
   attachedSource := aString.
+  attachedMapSize := nil.
   methNode source: aString ; fileName: pathString; lineNumber: anInt  .
   ^ self
 

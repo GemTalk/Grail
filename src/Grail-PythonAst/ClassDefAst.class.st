@@ -1808,9 +1808,10 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 	    key (a def redefined in the class body; lastByKey names the last): this
 	    source is not emitted at all.  Its method would only be replaced.
 	  * It is the last source with the key, and it is the registered def's own
-	    method: the IR install -- DIRECT, by id and check with no literal, for a
-	    module-scope class (P4.6b, emitIRDirectInstallOn:...); with the source
-	    as its literal for a memo or doit id (emitIRInstallOn:...).
+	    method: the IR install -- DIRECT, by id and check with no literal, for
+	    an id that names its module (P4.6b: a module-scope class; P4.6c: a
+	    method-local, nested or PEP 695 class; emitIRDirectInstallOn:...);
+	    with the source as its literal for a doit's id (emitIRInstallOn:...).
 	  * It is the last, and the registration is another def's (an earlier def
 	    of the name, or the last one's IR build failed when it registered): the
 	    text compile.  The registration is left unconsumed, so
@@ -3082,6 +3083,16 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 
 	| hb e module moduleSrc begin end bindName firstLine restOffset savedValueDefNode |
 	hb := PyMethodIRBuilder class: aBuilder targetClass selector: aSelector env: 1.
+	"A helper built inside a SHARED build -- a method-local class's def, a
+	rebuild from source (P2.1), the rebuild of an enclosing statement that
+	makes a method-local class's memo again (P4.6c, importlib
+	___irRebuildMemoIdsFor___:...) -- is shared too.  Its target class is a
+	stand-in, or a committed module class that must not be written, so a class
+	nested in its body files its own helper where the helper is generated, not
+	on the target class now (PyMethodIRBuilder >> ___irNoteClassHelper___:
+	source:classSide:).  Generating it files them either way
+	(___installDeferredClassHelpersOn___:)."
+	aBuilder defersInstVars ifTrue: [hb deferInstVars].
 	module := self module.
 	moduleSrc := module source.
 	"From the FIRST DECORATOR, not the ``class'' keyword: a decorator's
@@ -6665,23 +6676,58 @@ ClassDefAst >> emitIRDirectInstallOn: classVarName id: anId check: aCheckOrNil c
 	the module's source; a build that fails compiles text generated then, and an
 	id it cannot rebuild raises (importlib ___irInstallDef:on:check:category:).
 
-	Only for an id ___irInstallsDirect___: admits: a deferred registration that
-	names its module.  A method-local, nested or PEP 695 class's memo id and a
-	doit's id keep emitIRInstallOn:'s literal (P4.6c, P5).  The text arm never
-	registers a def, so it never writes this either."
+	Only for an id ___irInstallsDirect___: admits: a registration that names
+	its module -- deferred, a module-scope class's (P4.6b), or a memo, a
+	method-local, nested or PEP 695 class's (P4.6c), which a later session
+	makes again by rebuilding the enclosing def.  A doit's id keeps
+	emitIRInstallOn:'s literal (P5).  The text arm never registers a def, so
+	it never writes this either.  A memo id's statement also carries its
+	module class and file."
 
+	| modClass path target check |
 	importlib ___irCensusOn___ ifTrue: [
 		importlib ___irCensusNote___: #'in:IR'
 			module: importlib ___irCensusModuleName___ def: name asString count: 1].
+	target := [classSideBool
+		ifTrue: [e send: #class env: 0 to: [e var: classVarName]]
+		ifFalse: [e var: classVarName]].
+	check := [aCheckOrNil isNil ifTrue: [e nilLiteral] ifFalse: [e integer: aCheckOrNil]].
+	"A MEMO id's statement (P4.6c) runs on every call of the enclosing def, in
+	any later session, wherever that code is reached from -- a session that
+	never ran or joined the module's namespace, or one whose ``__main__'' is
+	another file.  So it names its module by the module CLASS, a literal (not
+	a name: every app's top file is ``__main__''), and the file it was
+	compiled from, which a rebuild reads when no instance of that class is
+	loaded (importlib ___irInstallDef:on:check:module:file:category:).  A
+	module-scope class's statement runs only in its module's body, whose
+	module the session has by name (P4.6b).
+	On the text emitter -- an enclosing def that fell back to text after its
+	classes' defs registered -- the class is named the way that text reaches
+	its module everywhere else (NameAst's ``<ModClass> @env0:___instance___''),
+	so it binds what the text binds."
+	modClass := CallAst moduleClassBeingCompiled.
+	path := CallAst sourcePath.
+	((importlib ___irIsMemoId___: anId) and: [modClass notNil and: [path notNil]])
+		ifTrue: [
+			^ e statement: [
+				e send: #'___irInstallDef:on:check:module:file:category:' env: 0
+					to: [e var: '___importlib___']
+					with: {
+						[e integer: anId].
+						target.
+						check.
+						((e isKindOf: ClassBuildIREmitter)
+							ifTrue: [[e node: (e builder obj: modClass)]]
+							ifFalse: [[e var: modClass name asString]]).
+						[e string: path asString].
+						[e string: categoryString]}]].
 	e statement: [
 		e send: #'___irInstallDef:on:check:category:' env: 0
 			to: [e var: '___importlib___']
 			with: {
 				[e integer: anId].
-				[classSideBool
-					ifTrue: [e send: #class env: 0 to: [e var: classVarName]]
-					ifFalse: [e var: classVarName]].
-				[aCheckOrNil isNil ifTrue: [e nilLiteral] ifFalse: [e integer: aCheckOrNil]].
+				target.
+				check.
 				[e string: categoryString]}]
 
 ]
@@ -6695,9 +6741,9 @@ ClassDefAst >> emitIRInstallOn: classVarName id: anId source: sourceString categ
 
 	"The census row P4.6 retires: an IR install still carries the method's
 	text twin as a literal, compiled into the class build and kept as the
-	fallback.  Since P4.6b only a memo id (a method-local, nested or PEP 695
-	class) or a doit's id comes here; a module-scope class's def installs
-	directly (emitIRDirectInstallOn:..., census row ``in:IR'')."
+	fallback.  Since P4.6c only a doit's id comes here: every id that names its
+	module installs directly (emitIRDirectInstallOn:..., census row
+	``in:IR'')."
 	importlib ___irCensusOn___ ifTrue: [
 		| m |
 		m := importlib ___irCensusModuleName___.

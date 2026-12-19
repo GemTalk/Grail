@@ -24,10 +24,13 @@ output pushnew runDirectInstallTest.out
 ! global the late class's ``if'' reads and re-runs it again (that class is
 ! rebuilt by id), reloads the helper module (cold: direct installs from this
 ! session's registrations), and imports a module, aborts and imports it again
-! (cold both times).  Session 3 is P4.6c's: method-local, nested and PEP 695
-! classes (the PEP 695 class is in the helper module: a re-run of a top file
-! holding one rebuilds and rewrites it every time).  The last session cleans
-! up and reports.
+! (cold both times).  Session 3 is P4.6c's: it calls committed functions that
+! define a method-local class and a PEP 695 class, with no memo of their
+! builds -- the enclosing def is rebuilt from its source, then the memo serves
+! -- and edits the helper module's file; session 4 calls the edited module's
+! committed code and gets the D4 ImportError.  (The module-level PEP 695 class
+! is in the helper module: a re-run of a top file holding one rebuilds and
+! rewrites it every time.)  The last session cleans up and reports.
 !
 ! The IR checks apply on the IR arm; with GRAIL_IR_CODEGEN=0 a module-scope
 ! class keeps its text path, and only the values are checked.
@@ -84,6 +87,17 @@ def helped_value():
 class Box[T]:
     def get(self):
         return "box"
+
+
+def make_generic(n):
+    class G[T]:
+        def get(self):
+            return ("g", n)
+    return G
+
+
+def use_generic(n):
+    return make_generic(n)().get()
 '.
 write value: root , '/helper2.py' value: 'class Again:
     def three(self):
@@ -148,6 +162,10 @@ def make_local(n):
         def m(self):
             return ("local", n)
     return Local
+
+
+def use_local(n):
+    return make_local(n)().m()
 
 
 def values():
@@ -242,8 +260,22 @@ ir ifTrue: [
     value: (literalFree value: helper value: #('Helped')).
   check value: 'the redefined def installed is the last one, through IR'
     value: ((idsOf value: (main @env1:___pyAttrLoad___: #'Redefined')) includes: #'f').
-  "P4.6c: Local (a function's class) and Box (PEP 695) still carry their
-  literal; session 3 is where they go direct."].
+  "P4.6c: method-local and PEP 695 classes install directly too, so no
+  method of either module, nor any block or class helper below one, sends
+  the literal statement."
+  check value: 'no method of either module sends the literal install statement'
+    value: ({ main. helper } allSatisfy: [:mod | | walk seen |
+      seen := IdentitySet new.
+      walk := nil.
+      walk := [:m |
+        (seen includesIdentical: m) ifFalse: [
+          seen add: m.
+          m literals do: [:lit | | x |
+            x := (lit isKindOf: ExecBlock) ifTrue: [lit method] ifFalse: [lit].
+            (x isKindOf: GsNMethod) ifTrue: [walk value: x]]]].
+      { mod class. mod class class } do: [:c | (c methodDictForEnv: 1) do: [:m | walk value: m]].
+      (seen anySatisfy: [:m | m _selectorPool includes: #'___irInstallDef:on:or:category:']) not
+        and: [seen anySatisfy: [:m | m _selectorPool includes: #'___irInstallDef:on:check:category:']]])].
 check value: 'the first run commits' value: System commitTransaction.
 
 failures isEmpty ifFalse: [
@@ -378,13 +410,165 @@ System commit
 logout
 
 ! ===========================================================================
-! Session 3 -- P4.6c: method-local, nested and PEP 695 classes.
+! Session 3 -- P4.6c: method-local and PEP 695 classes from committed code,
+! in a session that has no memo of their builds.
 ! ===========================================================================
-! To come with P4.6c: in a fresh session, call the committed make_local (a
-! function's class) and Box (a PEP 695 class): the first install rebuilds the
-! enclosing def (``rebuilt''), later ones read the memo; the methods are IR,
-! the values CPython's.  Then edit helper.py and call into the committed code
-! that builds a class from it: the D5 error, naming the module.
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check root app ns main helper ir installs idsOf local generic r stats write src |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+idsOf := [:cls | | sels |
+  sels := Set new.
+  { cls. cls class } do: [:c |
+    (c methodDictForEnv: 1) keysAndValuesDo: [:sel :meth |
+      ((importlib ___irDefIdOf___: meth) notNil
+        and: [(BaseException ___classBodyHelperClassNameFor___: sel) isNil]) ifTrue: [sels add: sel]]].
+  sels].
+root := UserGlobals at: #'Grail_directinstall_root'.
+app := UserGlobals at: #'Grail_directinstall_app'.
+ir := importlib ___irCodegenEnabled___.
+ns := importlib ___grailAppNamed___: app create: false.
+main := (ns at: #'GrailCanonicalModules') at: '__main__'.
+helper := (ns at: #'GrailCanonicalModules') at: 'helper'.
+System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+"A session that joins the app without running its top file, as a worker does."
+importlib ___grailSetApp___: app.
+"Session setup, as session 2's: the reinstall of committed dispatchers is not
+the call."
+object ___grailInstallRecordedSelfSendOverrides___.
+importlib ___irStatsReset___.
+importlib ___irBuilderCacheReset___.
+check value: 'the session starts with no memo'
+  value: ((SessionTemps current at: #'___grailIRSharedMethods___' otherwise: nil)
+    ifNil: [true] ifNotNil: [:t | t isEmpty]).
+
+"1. A committed function's local class: the first call rebuilds the function
+from its source, which makes the memo; the next ones find the memo."
+r := (main @env1:___pyAttrLoad___: #'use_local') @env1:__call__: 5.
+check value: 'the local class is CPython''s' value: (r @env1:__repr__) asString = '(''local'', 5)'.
+ir ifTrue: [
+  installs := (importlib ___irStats___ at: #installs) copy.
+  out nextPutAll: '  installs: ' , installs printString; cr.
+  check value: 'the first call rebuilt the enclosing def, once'
+    value: (installs size = 1 and: [(installs at: 'rebuilt' otherwise: 0) = 1])].
+local := (main @env1:___pyAttrLoad___: #'make_local') @env1:__call__: 6.
+r := (main @env1:___pyAttrLoad___: #'use_local') @env1:__call__: 6.
+check value: 'and again' value: (r @env1:__repr__) asString = '(''local'', 6)'.
+ir ifTrue: [
+  installs := importlib ___irStats___ at: #installs.
+  out nextPutAll: '  installs: ' , installs printString; cr.
+  check value: 'the later calls found the memo'
+    value: (installs size = 2 and: [(installs at: 'rebuilt' otherwise: 0) = 1
+      and: [(installs at: 'memo' otherwise: 0) = 2]]).
+  check value: 'its method is IR, with its def id' value: ((idsOf value: local) includes: #'m')].
+
+"2. A committed function's PEP 695 class, in the helper module: the same."
+importlib ___irStatsReset___.
+r := (helper @env1:___pyAttrLoad___: #'use_generic') @env1:__call__: 7.
+check value: 'the PEP 695 class is CPython''s' value: (r @env1:__repr__) asString = '(''g'', 7)'.
+generic := (helper @env1:___pyAttrLoad___: #'make_generic') @env1:__call__: 8.
+ir ifTrue: [
+  installs := importlib ___irStats___ at: #installs.
+  out nextPutAll: '  installs: ' , installs printString; cr.
+  check value: 'rebuilt once, then the memo'
+    value: (installs size = 2 and: [(installs at: 'rebuilt' otherwise: 0) = 1
+      and: [(installs at: 'memo' otherwise: 0) = 1]]).
+  check value: 'its method is IR, with its def id' value: ((idsOf value: generic) includes: #'get')].
+stats := importlib ___irStats___.
+check value: 'nothing was compiled or fell back'
+  value: ((stats at: #compiled) = 0 and: [(stats at: #fallbacks) = 0]).
+check value: 'and nothing persistent was written' value: System needsCommit not.
+
+"3. The helper module's file changes -- the PEP 695 class's method, to a
+text of the same length, so every offset stays -- and session 4 runs its
+committed code."
+src := (GsFile openReadOnServer: root , '/helper.py') contents.
+write := [:path :text | | f | f := GsFile openWriteOnServer: path. f nextPutAll: text. f close].
+write value: root , '/helper.py' value: (src copyReplaceAll: 'return ("g", n)' with: 'return ("G", n)').
+System abortTransaction.
+
+failures isEmpty ifFalse: [
+  out nextPutAll: 'Session 3 failures:'; cr.
+  failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+UserGlobals at: #'Grail_directinstall_failures'
+  put: (UserGlobals at: #'Grail_directinstall_failures' otherwise: 1) + failures size.
+System commit
+%
+logout
+
+! ===========================================================================
+! Session 4 -- the edited module's committed code builds its class (P4.6 D4,
+! the behaviour change D5 accepts): with no memo, the class cannot be rebuilt
+! from a source that is no longer the one compiled, and the install raises.
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check app ns helper ir raised r installs |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+app := UserGlobals at: #'Grail_directinstall_app'.
+ir := importlib ___irCodegenEnabled___.
+ns := importlib ___grailAppNamed___: app create: false.
+helper := (ns at: #'GrailCanonicalModules') at: 'helper'.
+System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+"A session that joins the app without running its top file, as a worker does."
+importlib ___grailSetApp___: app.
+object ___grailInstallRecordedSelfSendOverrides___.
+importlib ___irStatsReset___.
+raised := nil.
+r := [(helper @env1:___pyAttrLoad___: #'use_generic') @env1:__call__: 9]
+  on: BaseException do: [:ex | raised := ex. ex return: nil].
+ir
+  ifTrue: [
+    installs := importlib ___irStats___ at: #installs.
+    out nextPutAll: '  installs: ' , installs printString; cr.
+    raised ifNotNil: [out nextPutAll: '  raised: ' , raised messageText asString; cr].
+    check value: 'the install raises ImportError'
+      value: (raised notNil and: [raised class == ImportError]).
+    check value: 'naming the method, the module, why, and the remedy'
+      value: (raised notNil and: [
+        #('''get''' '''helper''' 'hash-mismatch' 'importlib.reload')
+          allSatisfy: [:s | raised messageText asString includesString: s]]).
+    check value: 'counted as a refusal'
+      value: (installs at: 'rebuild-refused:hash-mismatch' otherwise: 0) = 1]
+  ifFalse: [
+    "The text arm compiled the class's text into the def: it runs the old code."
+    check value: 'the text arm runs the committed code' value: (raised isNil and: [r notNil])].
+System abortTransaction.
+
+failures isEmpty ifFalse: [
+  out nextPutAll: 'Session 4 failures:'; cr.
+  failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+UserGlobals at: #'Grail_directinstall_failures'
+  put: (UserGlobals at: #'Grail_directinstall_failures' otherwise: 1) + failures size.
+System commit
+%
+logout
 
 ! ===========================================================================
 ! Cleanup and report.
