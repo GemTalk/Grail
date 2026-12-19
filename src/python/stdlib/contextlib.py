@@ -26,13 +26,15 @@
 #
 # Also covered, at the end of the file: redirect_stdout / redirect_stderr.
 #
-# NOTE for anyone adding an import here: this file has NO module-level imports
-# on purpose.  contextlib is a DEPLOYED module, so a module-level ``import sys''
-# is bound once, at deploy time, to the DEPLOY session's sys instance -- and
-# that is not the object a later session's print() consults.  Measured:
-# ``contextlib.sys is sys'' answers False from a script, and a redirect written
-# against the module-level name silently retargeted the wrong sys.  The redirect
-# managers below import sys INSIDE their methods for exactly that reason.
+# NOTE for anyone adding an import here: this file imports nothing with state of
+# its own per session at module level, on purpose; the two imports it has are
+# further down, each with why it is safe.  contextlib is a DEPLOYED module, so a
+# module-level ``import sys'' is bound once, at deploy time, to the DEPLOY
+# session's sys instance -- and that is not the object a later session's print()
+# consults.  Measured: ``contextlib.sys is sys'' answers False from a script, and
+# a redirect written against the module-level name silently retargeted the wrong
+# sys.  The redirect managers below import sys INSIDE their methods for exactly
+# that reason.
 
 
 class _GeneratorContextManagerBase:
@@ -198,13 +200,18 @@ class AsyncContextDecorator:
 #     a subclass, and one that sets either to None is not;
 #   * ``__slots__ = ()'' -- with the base slotless too, a slotted subclass has
 #     no __dict__ and refuses a stray attribute.
-# This is the one module-level import in the file, because a class statement
-# needs its metaclass at creation and cannot defer it into a method.  It is
+# This import is at module level because a class statement needs its metaclass
+# at creation and cannot defer it into a method.  It is
 # safe where ``import sys'' was not: the
 # NOTE at the top is about a deploy-time binding to a SESSION-specific instance,
 # and ABCMeta / abstractmethod are classes and functions, identical in every
 # session -- the abstractness gate matches ABCMeta by name in any case.
 from abc import ABCMeta as _ABCMeta, abstractmethod as _abstractmethod
+# CPython's contextlib has ``from functools import wraps'' at module level, so
+# ``contextlib.wraps'' is functools.wraps, and test_socket decorates with it.
+# Safe here for the same reason as the abc import above: wraps is a function,
+# the same in every session.
+from functools import wraps
 
 
 def _check_methods(C, *methods):
