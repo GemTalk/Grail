@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 8 | 2 | 90 |
 | P2 | 31 | 1 | 2 | 34 |
 | P3 | 34 | 0 | 22 | 56 |
-| P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **173** | **10** | **72** | **255** |
+| P4 | 28 | 2 | 45 | 75 |
+| **In-scope** | **173** | **11** | **71** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **183 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 29) and **173 of those score OK**.
+Of the 255 in-scope modules, **184 are wired into the harness** (P1 88 · P2 32 · P3 34 · P4 30) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
