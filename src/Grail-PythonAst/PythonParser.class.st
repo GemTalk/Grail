@@ -70,6 +70,28 @@ PythonParser class >> ___endOfLinePositionIn___: aSource at: aPosition [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser class >> ___execInputText___: aText evalInput: isEvalInput [
+	"aText as CPython's tokenizer reads it: exec input, and a module's source,
+	end in a newline whether or not they do (Parser/tokenizer/helpers.c,
+	translate_newlines: ``if (exec_input && c != '\n' && c != '\0')''), and
+	eval and single input are read as given.  The newline is real text: a
+	SyntaxError's text is the line it is on, so one on the last line of
+	``exec('a b')'' reads 'a b\n' -- test_eof test_line_continuation_EOF,
+	``'(' was never closed'', ``unexpected indent'' -- where Grail answered
+	'a b'.
+
+	Single input is marked by compile() for its parse, as the filename is
+	(#'GrailSingleInput'), because it reaches the parser as a module parse."
+
+	(isEvalInput == true
+		or: [(SessionTemps current at: #'GrailSingleInput' otherwise: false) == true])
+			ifTrue: [^ aText].
+	(aText isEmpty or: [aText last == Character lf]) ifTrue: [^ aText].
+	^ aText , (String with: Character lf)
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser class >> ___fillSyntaxErrorLocation___: anError source: aSource at: aPosition [
 	"Give a location-less SyntaxError one, from a position in the source.
 
@@ -438,14 +460,18 @@ PythonParser class >> parse: aString evalInput: isEvalInput [
 
 	The source is read with universal newlines, as the tokenizer reads it, so
 	that an error is located in the text its tokens' positions count
-	(PythonParser >> source:)."
+	(PythonParser >> source:), and exec input with the newline CPython ends it
+	in (___execInputText___:evalInput:).  The module still records the text it
+	was given: the newline is how the input is read, not part of it."
 
-	| parser text |
-	text := PythonTokenizer translateNewlines: aString.
+	| parser given text |
+	given := PythonTokenizer translateNewlines: aString.
+	text := self ___execInputText___: given evalInput: isEvalInput.
 	parser := self basicNew.
 	parser ___evalInput___: isEvalInput.
 	^ [ | module |
 		module := parser source: text; parseModule.
+		module source: given.
 		parser ___signalPendingTabError___.
 		parser ___checkFutureImportsIn___: module.
 		module]
@@ -1382,12 +1408,12 @@ PythonParser >> ___expectIndentedBlock___ [
 	blockHeader := nil.
 	tok := self peek.
 	(tok notNil and: [tok type == #INDENT]) ifTrue: [^ self advance].
-	^ self ___raise___: IndentationError
-		message: (header isNil
+	^ self
+		___raiseIndentedBlockExpected___: (header isNil
 			ifTrue: ['expected an indented block']
 			ifFalse: ['expected an indented block after ' , (header at: 1)
 				, ' on line ' , (header at: 2) printString])
-		from: tok to: tok
+		at: tok
 
 ]
 
@@ -1405,10 +1431,10 @@ PythonParser >> ___expectIndentedBodyAfter___: colon header: aHeaderName line: a
 	[next <= tokens size and: [(tokens at: next) isNewline]] whileTrue: [next := next + 1].
 	(next <= tokens size and: [(tokens at: next) type == #INDENT]) ifTrue: [^ self].
 	next := next <= tokens size ifTrue: [tokens at: next] ifFalse: [nil].
-	^ self ___raise___: IndentationError
-		message: 'expected an indented block after ' , aHeaderName , ' on line '
-			, aLine printString
-		from: next to: next
+	^ self
+		___raiseIndentedBlockExpected___: 'expected an indented block after ' , aHeaderName
+			, ' on line ' , aLine printString
+		at: next
 
 ]
 
@@ -3099,6 +3125,29 @@ PythonParser >> ___raise___: aClass message: aMessage from: startTokOrNode to: e
 			ifTrue: [endPos := endTokOrNode position].
 	^ PythonParser ___signal___: aClass message: aMessage in: source
 		from: startPos to: endPos + 1
+
+]
+
+{ #category : 'Grail-token access' }
+PythonParser >> ___raiseIndentedBlockExpected___: aMessage at: aToken [
+	"CPython's IndentationError for a missing block, at aToken, where the block
+	should have begun.  When that is the end of the input -- the end marker, or
+	a dedent the end of input closes -- CPython has no token position to give
+	and reports where its tokenizer stands (Parser/pegen_errors.c,
+	_PyPegen_raise_error, a token whose col_offset is -1): on the last line,
+	after its last character, with end_offset -1, so ``if x:\n'' is (1, 6,
+	'if x:\n', 1, -1).  Grail reported the line after the last one, with no
+	text -- for every block left open at the end of a file, and, once exec
+	input ended in its newline (PythonParser class >>
+	___execInputText___:evalInput:), for ``exec('if x:')'' too."
+
+	(aToken isNil
+		or: [(#(#ENDMARKER #DEDENT) includes: aToken type)
+			and: [aToken position isNil or: [aToken position > source size]]])
+				ifTrue: [
+					^ PythonParser ___signalLocated___: IndentationError
+						message: aMessage in: source at: source size endOffset: -1].
+	^ self ___raise___: IndentationError message: aMessage from: aToken to: aToken
 
 ]
 
@@ -8394,9 +8443,15 @@ PythonParser >> parseStringLiteral [
 { #category : 'Grail-parsing - subscript' }
 PythonParser >> parseSubscript [
 	"Parse a subscript expression which may be a slice or a regular expression.
-	Handles: expr, lower:upper, lower:upper:step, and tuples of slices."
+	Handles: expr, lower:upper, lower:upper:step, and tuples of slices.
 
-	| items first |
+	A TUPLE OF THEM STARTS AT ITS FIRST ELEMENT, as CPython's slices rule
+	spans it: ``x[a, b]'' is a Tuple from column 2.  It was located from the
+	token before the parse position once every element had been read, which is
+	the LAST element, so ast.parse put it at column 5."
+
+	| items first startTok |
+	startTok := self peek.
 	first := self parseSliceOrExpr.
 
 	"Check for tuple of slices: a[1:2, 3]"
@@ -8414,7 +8469,7 @@ PythonParser >> parseSubscript [
 		^TupleAst new
 			elts: items;
 			ctx: self loadCtx;
-			from: (tokens at: position - 1) to: self lastToken ; yourself
+			from: startTok to: self lastToken ; yourself
 	].
 
 	"``a[*b]'' is ``a[(*b,)]'' (PEP 646): a lone starred index is a one-element
@@ -8424,7 +8479,7 @@ PythonParser >> parseSubscript [
 		^ TupleAst new
 			elts: { first };
 			ctx: self loadCtx;
-			from: (tokens at: position - 1) to: self lastToken ; yourself].
+			from: startTok to: self lastToken ; yourself].
 
 	^first
 

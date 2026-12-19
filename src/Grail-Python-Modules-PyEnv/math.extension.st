@@ -46,21 +46,36 @@ math >> ___domainError___: aMessage got: f [
 { #category : 'Grail-Rounding' }
 math >> ___dunderRound___: x selector: dunder default: fallback coerceFloat: coerceFloat [
 	"ceil/floor/trunc first honour the CORRESPONDING dunder defined on x's
-	TYPE -- either a method def (whichClassIncludesSelector) or a class-body
-	assignment / descriptor (the metaclass carries an accessor for it, e.g.
-	``__ceil__ = BadDescr()'').  An instance attribute of that name is NOT a
-	type slot, so it is ignored (CPython).  When a type slot exists, load it
-	as an attribute of x -- which fires a descriptor's __get__ (BadDescr
-	raises ValueError) -- and call the result.
+	TYPE -- either a method def (whichClassIncludesSelector) or a class
+	attribute / descriptor (``__ceil__ = BadDescr()'' in the body, or stored
+	after).  An instance attribute of that name is NOT a type slot, so it is
+	ignored (CPython).  A class attribute goes through the descriptor protocol
+	-- which fires a descriptor's __get__ (BadDescr raises ValueError) -- and
+	the result is called.
 
 	With no type slot the two families diverge: ceil/floor (coerceFloat)
 	coerce through __float__ and apply the Smalltalk fallback, but trunc
 	(NOT coerceFloat) requires __trunc__ -- a bare __float__ is a TypeError,
 	so only a genuine Smalltalk Number is truncated."
 
-	(((x @env0:class @env0:whichClassIncludesSelector: dunder environmentId: 1) ~~ nil)
-		or: [(x @env0:class @env0:class @env0:whichClassIncludesSelector: dunder environmentId: 1) ~~ nil])
-		ifTrue: [^ (x ___pyAttrLoad___: dunder) value: { } value: nil].
+	| cls compiled fn |
+	cls := x @env0:class.
+	compiled := (cls @env0:whichClassIncludesSelector: dunder environmentId: 1) ~~ nil.
+	"A class attribute -- a class-body value, ``C.__floor__ = f'', a descriptor
+	-- is found on the TYPE and bound by the descriptor protocol, as CPython's
+	_PyObject_LookupSpecial finds it: never as an attribute of x, which ran
+	the instance's __getattribute__ (test_descr test_special_method_lookup),
+	and missed a value stored on the class after it was built.  It outranks a
+	compiled method where a class-body one can be (its accessor pair on the
+	metaclass): ``__floor__ = None'' in a float subclass blocks float's own,
+	and calling that None is the TypeError (test_math testFloor)."
+	(compiled not or: [(cls @env0:class @env0:whichClassIncludesSelector: dunder environmentId: 1) ~~ nil])
+		ifTrue: [
+			fn := x ___typeDunder___: dunder.
+			fn == nil ifFalse: [^ x ___callTypeAttr___: fn with: #()].
+			((x ___typeDunderMayHold___: dunder) and: [(x ___classAttrDunder___: dunder) == None])
+				ifTrue: [^ TypeError ___signal___: '''NoneType'' object is not callable']].
+	compiled ifTrue: [^ x @env0:perform: dunder env: 1].
 	coerceFloat ifTrue: [^ (self ___real___: x) @env0:perform: fallback].
 	(x isKindOf: Number) ifTrue: [^ x @env0:perform: fallback].
 	TypeError ___signal___: ('type '

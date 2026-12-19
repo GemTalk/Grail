@@ -377,10 +377,25 @@ static void install_value_type_slots(void);   /* below, with the number protocol
    through the subtype's allocator.  PyO3 creates EVERY pyclass instance whose
    base is object by calling PyBaseObject_Type's tp_new with the subtype, and
    with it NULL answered ``TypeError: base type without tp_new'' for the first
-   instance pydantic_core makes at import. */
+   instance pydantic_core makes at import.
+
+   Arguments are refused as object_new refuses them, for a C type that has
+   object's tp_new and no __init__ to take them: ``T(1)'' is "T() takes no
+   arguments".  A spec type on object with neither slot is one.  A subtype
+   mirror is not checked: whether its Python class has an __init__ is the
+   class's to say (ShimForeignSubclass class>>___grailMetaclassCall___:kw:). */
 extern "C" PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);
+static void *foreign_tp_init(PyTypeObject *t);
+static PyObject *object_tp_new(PyTypeObject *subtype, PyObject *args, PyObject *kwds);
+static int type_takes_no_args(PyTypeObject *t) {
+    return t->tp_new == object_tp_new && foreign_tp_init(t) == NULL;
+}
 static PyObject *object_tp_new(PyTypeObject *subtype, PyObject *args, PyObject *kwds) {
-    (void)args; (void)kwds;
+    if (((args != NULL && PyTuple_Size(args) > 0) || (kwds != NULL && PyDict_Size(kwds) > 0))
+            && !is_subtype_mirror(subtype) && type_takes_no_args(subtype)) {
+        PyErr_Format(PyExc_TypeError, "%.200s() takes no arguments", subtype->tp_name);
+        return NULL;
+    }
     allocfunc alloc = subtype->tp_alloc ? subtype->tp_alloc : PyType_GenericAlloc;
     return alloc(subtype, 0);
 }
@@ -5126,7 +5141,14 @@ static PyObject *foreign_own_op_entry(PyTypeObject *t, const ForeignOpDef *d) {
    which add_tp_new_wrapper puts in every such type's dict.  It takes the
    class to make first -- ``ndarray.__new__(memmap, shape, ...)'', how numpy's
    own subclasses build themselves -- checks that it is a subtype of T, and
-   calls T's tp_new with it. */
+   calls T's tp_new with it.
+
+   And that T's tp_new is the class's own, as tp_new_wrapper checks it: the
+   class's nearest C base (past the mirrors of Python classes, as CPython
+   steps past slot_tp_new) must make its instances with the same tp_new.  A
+   type with none -- Py_TPFLAGS_DISALLOW_INSTANTIATION, or a static type on
+   object that names none -- reads ``T.__new__'' as object's, and calling it
+   made an uninitialised instance where CPython answers "cannot create". */
 static PyObject *grail_tp_new_wrapper(PyObject *self, PyObject *args, PyObject *kwds) {
     PyTypeObject *type = (PyTypeObject *)self;
     Py_ssize_t n = args ? PyTuple_Size(args) : 0;
@@ -5149,6 +5171,15 @@ static PyObject *grail_tp_new_wrapper(PyObject *self, PyObject *args, PyObject *
     }
     if (type->tp_new == NULL) {
         PyErr_Format(PyExc_TypeError, "cannot create '%.200s' instances", subtype->tp_name);
+        return NULL;
+    }
+    PyTypeObject *staticbase = subtype_real_base(subtype);
+    if (staticbase != NULL && staticbase->tp_new != type->tp_new) {
+        if (staticbase->tp_new == NULL)
+            PyErr_Format(PyExc_TypeError, "cannot create '%.200s' instances", subtype->tp_name);
+        else
+            PyErr_Format(PyExc_TypeError, "%.200s.__new__(%.200s) is not safe, use %.200s.__new__()",
+                         type->tp_name, subtype->tp_name, staticbase->tp_name);
         return NULL;
     }
     PyObject *rest = PyTuple_GetSlice(args, 1, n);
@@ -9205,6 +9236,16 @@ static PyObject *type_from_spec_impl(PyObject *module, PyType_Spec *spec,
        slot runs its base's __init__. */
     if (type->tp_init == NULL && type->tp_base)
         type->tp_init = type->tp_base->tp_init;
+    /* And tp_new, as type_ready_set_new gives a heap type it: a spec with no
+       Py_tp_new gets its base's -- object's too, so a spec type on object
+       can be called -- and Py_TPFLAGS_DISALLOW_INSTANTIATION leaves it none,
+       whatever the spec names.  It was left NULL, so such a type, and every
+       Python subclass of it that defines no __new__, answered "cannot
+       create 'T' instances". */
+    if (type->tp_flags & Py_TPFLAGS_DISALLOW_INSTANTIATION)
+        type->tp_new = NULL;
+    else if (type->tp_new == NULL && type->tp_base)
+        type->tp_new = type->tp_base->tp_new;
 
     return (PyObject *)type;
 }
@@ -9910,6 +9951,18 @@ static OopType shimForeignTypeCheck(OopType objOop, OopType typeOop, OopType wan
     }
     if (sub == (PyTypeObject *)t) return OOP_TRUE;
     return PyType_IsSubtype(sub, (PyTypeObject *)t) ? OOP_TRUE : OOP_FALSE;
+}
+
+/* shimForeignTypeTakesNoArgs: whether the C type at typeOop makes its
+   instances with object's tp_new and has no tp_init along its bases, so that
+   a Python subclass defining neither __new__ nor __init__ takes no arguments,
+   as object_new has it (ShimForeignSubclass class>>___grailMetaclassCall___:
+   kw:).  object_tp_new checks a call of the type itself. */
+static OopType shimForeignTypeTakesNoArgs(OopType typeOop)
+{
+    PyObject *t = (PyObject *)(intptr_t)GciOopToI64(typeOop);
+    if (!plausible_pyobj(t)) return OOP_FALSE;
+    return type_takes_no_args((PyTypeObject *)t) ? OOP_TRUE : OOP_FALSE;
 }
 
 /* shimForeignSequenceCheck: CPython's PySequence_Check for a wheel's own
@@ -12330,6 +12383,7 @@ extern "C" void GciUserActionInit(void) {
     GCI_DECLARE_ACTION("shimForeignStr", shimForeignStr, 2);
     GCI_DECLARE_ACTION("shimForeignStrValue", shimForeignStrValue, 1);
     GCI_DECLARE_ACTION("shimForeignTypeCheck", shimForeignTypeCheck, 3);
+    GCI_DECLARE_ACTION("shimForeignTypeTakesNoArgs", shimForeignTypeTakesNoArgs, 1);
     GCI_DECLARE_ACTION("shimForeignSequenceCheck", shimForeignSequenceCheck, 1);
     GCI_DECLARE_ACTION("shimForeignIsBaseType", shimForeignIsBaseType, 1);
     GCI_DECLARE_ACTION("shimArrayDispatcherParts", shimArrayDispatcherParts, 1);

@@ -237,18 +237,28 @@ builtins >> ___firstTwoLinesOf___: bytes [
 	"A source's first two lines, or its only one, read byte for byte: a
 	declaration is ASCII, and Latin-1 gives every byte a character.  The
 	bytes after them are never read, since the import path asks this of
-	every module it loads."
+	every module it loads.
 
-	| lines line |
+	Lines end as CPython's do, with universal newlines -- LF, CRLF or a lone
+	CR -- which it translates before it looks for a declaration: in
+	``\r# coding: latin-1\r'' the declaration is on the second line.  The
+	line end is not part of the line."
+
+	| lines line afterCr |
 	lines := OrderedCollection new.
 	line := WriteStream on: String new.
+	afterCr := false.
 	bytes do: [:each |
-		each = 10
-			ifTrue: [
-				lines add: line contents.
-				lines size = 2 ifTrue: [^ lines asArray].
-				line := WriteStream on: String new]
-			ifFalse: [line nextPut: (Character codePoint: each)]].
+		(each = 10 and: [afterCr])
+			ifTrue: [afterCr := false]
+			ifFalse: [
+				afterCr := each = 13.
+				(each = 10 or: [each = 13])
+					ifTrue: [
+						lines add: line contents.
+						lines size = 2 ifTrue: [^ lines asArray].
+						line := WriteStream on: String new]
+					ifFalse: [line nextPut: (Character codePoint: each)]]].
 	lines add: line contents.
 	^ lines asArray
 
@@ -310,13 +320,25 @@ builtins >> ___normalEncodingName___: aName [
 { #category : 'Grail-Source Encoding' }
 builtins >> ___signalEncoding___: anEncoding withBomIn: bytes [
 	"CPython's refusal of a UTF-8 BOM beside a declaration of any other
-	encoding, over the first line (Parser/tokenizer/helpers.c:425-435)."
+	encoding (Parser/tokenizer/helpers.c:425-435), on the line that declares
+	it -- the second when the first holds no code -- with that line as its
+	text, decoded as UTF-8 with errors='replace'.  Grail reported the first
+	line whichever it was (test_source_encoding
+	test_utf8_bom_and_non_utf8_second_coding_line).
 
-	| line |
-	line := (self ___firstTwoLinesOf___: bytes) first.
+	The end offset is CPython's as measured on 3.14.10, in bytes: the line's
+	length on the first line and one more on the second."
+
+	| lines lineNo line text |
+	lines := self ___firstTwoLinesOf___: bytes.
+	lineNo := (self ___codingSpecIn___: lines first) isNil ifTrue: [2] ifFalse: [1].
+	line := lines at: lineNo.
+	text := (ByteArray withAll: (line asArray collect: [:each | each codePoint]))
+		@env1:decode: 'utf-8' _: 'replace'.
 	^ SyntaxError @env1:___signalNew___: (Array
 			with: 'encoding problem: ' , anEncoding , ' with BOM'
-			with: (tuple withAll: { '<string>'. 1. 0. line. 1. line size }))
+			with: (tuple withAll: { '<string>'. lineNo. 0. text. lineNo.
+				lineNo = 1 ifTrue: [line size] ifFalse: [line size + 1] }))
 		kw: nil
 
 ]

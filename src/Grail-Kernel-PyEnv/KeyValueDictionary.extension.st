@@ -723,6 +723,12 @@ KeyValueDictionary >> __getitem__: key [
 		__missing__ is (correctly) ignored -- this is a method-dict lookup."
 		(self @env0:class @env0:whichClassIncludesSelector: #'__missing__:' environmentId: 1) notNil
 			ifTrue: [^ self __missing__: key].
+		"...or a class attribute on the TYPE -- ``D.__missing__ = f'', a
+		descriptor -- found as CPython's _PyObject_LookupSpecial finds it and
+		bound by the descriptor protocol (test_descr
+		test_special_method_lookup)."
+		(self ___typeDunder___: #'__missing__') @env0:ifNotNil: [:___fn |
+			^ self ___callTypeAttr___: ___fn with: { key }].
 		KeyError ___signal___: key
 	].
 	^ self @env0:at: key
