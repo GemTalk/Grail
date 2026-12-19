@@ -15,6 +15,7 @@ Every check holds under CPython 3.14.
 import collections.abc
 import dataclasses
 import inspect
+import unittest
 
 
 r = {}
@@ -324,6 +325,81 @@ check('dataclass', lambda: (
 
 check('getmembers', lambda: [n for n, v in inspect.getmembers(SubDiamond())
                              if not n.startswith('_')], ['only', 'w'])
+
+
+# A DUNDER is inherited the same way.  test_hmac's shape: a decorated mixin
+# that shares bases with the next one, so the class that names both has the
+# second on its superclass chain and the mixin off it.
+class Creator:
+    pass
+
+
+class Digester:
+    pass
+
+
+@unittest.skipIf(True, 'mixin skips')
+class SkipMixin(Creator, Digester):
+    pass
+
+
+class Ctor(Creator):
+    pass
+
+
+class Ext(Ctor, Digester):
+    pass
+
+
+class Skipped(SkipMixin, Ext, unittest.TestCase):
+    def test_it(self):
+        pass
+
+
+class SkippedSub(Skipped):
+    pass
+
+
+def skipped_count(cls):
+    result = unittest.TestResult()
+    unittest.defaultTestLoader.loadTestsFromTestCase(cls).run(result)
+    return (result.testsRun, len(result.skipped))
+
+
+check('dunder_skip', lambda: (
+    getattr(Skipped, '__unittest_skip__', None), Skipped.__unittest_skip_why__,
+    getattr(SkippedSub, '__unittest_skip__', None), skipped_count(Skipped)),
+    (True, 'mixin skips', True, (1, 1)))
+
+
+class Later(Creator, Digester):
+    pass
+
+
+class Named(Later, Ext):
+    """Named's own."""
+
+
+class NamedSub(Named):
+    pass
+
+
+Later.__later__ = 'later'
+Ext.__later__ = 'ext'
+Ext.__ext_only__ = 'ext only'
+Later.__doc__ = 'Later doc'
+Later.__module__ = 'elsewhere'
+
+check('dunder_after', lambda: (
+    Named.__later__, Named().__later__, NamedSub.__later__, NamedSub().__ext_only__,
+    getattr(Named, '__missing_dunder__', 'absent')),
+    ('later', 'later', 'later', 'ext only', 'absent'))
+
+# ...but not the ones CPython keeps per class.
+check('dunder_per_class', lambda: (
+    Named.__doc__, NamedSub.__doc__, NamedSub.__module__ == __name__,
+    Later.__module__),
+    ("Named's own.", None, True, 'elsewhere'))
 
 
 def mismatches():

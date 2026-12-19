@@ -47,7 +47,7 @@ Hash >> _digestBytes [
 	((self dynamicInstVarAt: #algo) == #sha224 or: [(self dynamicInstVarAt: #algo) == #sha384])
 		ifTrue: [^ self _pythonDigest: ((self dynamicInstVarAt: #algo) asString , '_digest')].
 	ValueError @env1:___signal___:
-		'unsupported hash algorithm ''' , (self dynamicInstVarAt: #algo) asString , ''''
+		'unsupported hash type ' , (self dynamicInstVarAt: #algo) asString
 
 ]
 

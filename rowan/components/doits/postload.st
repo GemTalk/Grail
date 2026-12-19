@@ -279,7 +279,6 @@ Transcript show: ''===============================================''.
 (sys @env1:modules) at: #''secrets'' put: secrets @env1:instance.
 (sys @env1:modules) at: #''warnings'' put: warnings @env1:instance.
 (sys @env1:modules) at: #''struct'' put: struct @env1:instance.
-(sys @env1:modules) at: #''mimetypes'' put: mimetypes @env1:instance.
 (sys @env1:modules) at: #''datetime'' put: datetime @env1:instance.
 (sys @env1:modules) at: #''json'' put: json @env1:instance.
 (sys @env1:modules) at: #''io'' put: io @env1:instance.

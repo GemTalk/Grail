@@ -16,7 +16,7 @@ Class {
 { #category : 'Grail-Fixture' }
 SecondBaseValuesTestCase >> fixtureCheckCount [
 
-	^ 44
+	^ 47
 
 ]
 

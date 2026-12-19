@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 AstTypeCommentsTestCase >> fixtureCheckCount [
 
-	^ 97
+	^ 114
 
 ]
 

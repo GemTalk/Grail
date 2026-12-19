@@ -845,11 +845,12 @@ UnboundMethod >> ___grailPinnedMethodFor___: aMethod receiver: obj [
 	almost every program is forever."
 
 	| pinnedAt shadow owner |
-	"``object.__eq__(a, b)'' called explicitly runs object's comparison, not
-	__eq__:'s dispatch to a setattr-installed __eq__ -- see object >>
-	___grailObjectEq___:."
-	((aMethod @env0:selector == #'__eq__:') and: [aMethod @env0:inClass == Object])
-		ifTrue: [^ Object @env0:compiledMethodAt: #'___grailObjectEq___:' environmentId: 1].
+	"``object.__eq__(a, b)'' or ``object.__repr__(x)'' called explicitly runs
+	object's default, not the virtual entry's dispatch to a setattr-installed
+	method -- see object >> ___grailObjectDefaultFor___:."
+	aMethod @env0:inClass == Object ifTrue: [ | default |
+		default := self ___grailObjectDefaultFor___: aMethod.
+		default == aMethod ifFalse: [^ default]].
 	(BoundMethod ___grailPinnedAt___: aMethod @env0:selector) == nil ifTrue: [^ aMethod].
 	shadow := ('___grailOrig_' @env0:, aMethod @env0:selector @env0:asString)
 		@env0:asSymbol.

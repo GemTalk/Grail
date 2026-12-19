@@ -49,8 +49,9 @@ TypePrepareDefaultTestCase >> setUp [
 TypePrepareDefaultTestCase >> testAMetaclassesOwnPrepareStillSuppliesOne [
 	"The control for the guard: a metaclass that DEFINES __prepare__ is still
 	asked, and what it answers is the namespace -- seeded through super().
-	The body's implicit __module__ and __qualname__ follow the metaclass's own
-	entry, as they do in CPython, where the body writes them first."
+	The body's implicit __module__, __qualname__ and __firstlineno__ (the
+	scratch class's line in the fixture) follow the metaclass's own entry, as
+	they do in CPython, where the body writes them first."
 
 	| ns |
 	ns := self ___namespaceFor___: #ScratchForSeeding
@@ -58,7 +59,7 @@ TypePrepareDefaultTestCase >> testAMetaclassesOwnPrepareStillSuppliesOne [
 	self deny: ns isNil.
 	self
 		assert: ((builtins @env1:instance) @env1:repr: ns) asString
-		equals: '{''seeded'': ''by Seeding'', ''__module__'': ''type_prepare_default'', ''__qualname__'': ''ScratchForSeeding''}'
+		equals: '{''seeded'': ''by Seeding'', ''__module__'': ''type_prepare_default'', ''__qualname__'': ''ScratchForSeeding'', ''__firstlineno__'': 140}'
 
 ]
 

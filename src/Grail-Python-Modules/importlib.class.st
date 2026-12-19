@@ -115,6 +115,21 @@ importlib class >> ___allowVanished___: aModuleName while: aBlock [
 
 ]
 
+{ #category : 'Grail-Class Keywords' }
+importlib class >> ___applyClassKeywords___: aDict to: aClass [
+	"What the class-keyword loop does for a named ``boundary='' and
+	``metaclass='', for a header with a ``**splat'' (ClassDefAst >>
+	___hasKeywordSplat___): aDict is the header's one keyword dict
+	(___classKeywordsFrom___:), so whether either is there is asked now."
+
+	(aDict @env0:includesKey: 'boundary') ifTrue: [
+		aClass @env1:___grailSetClassBoundary___: (aDict @env0:at: 'boundary')].
+	(aDict @env0:includesKey: 'metaclass') ifTrue: [
+		aClass @env1:___grailSetKeywordMetaclass___: (aDict @env0:at: 'metaclass')].
+	^ aClass
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___applyMroOverrideDispatch___: aClass [
 	"Make aClass's instances find their methods in the order its metaclass's
@@ -2418,6 +2433,69 @@ importlib class >> ___classAttrBinding___: aSelector ofClass: aClass comesAfter:
 	linearization := [self ___mroOf___: aClass] on: Error do: [:error | error return: #()].
 	sourceIndex := linearization indexOf: aSource.
 	^ sourceIndex > 0 and: [(linearization indexOf: owner thisClass) > sourceIndex]
+
+]
+
+{ #category : 'Grail-Class Keywords' }
+importlib class >> ___classKeyword___: aName in: aDict [
+	"The value of the class keyword aName in a header with a ``**splat''
+	(___classKeywordsFrom___:), or nil when the header has none -- what
+	ClassDefAst reads from the keyword's own temp when every name is written."
+
+	^ aDict @env0:at: aName otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Keywords' }
+importlib class >> ___classKeywords___: aDict withholding: someNames [
+	"The keywords of a header with a ``**splat'' (___classKeywordsFrom___:)
+	other than someNames, as a new dict in header order, or nil when none are
+	left -- what ClassDefAst >> printClassKeywordsDictOn:withholding: writes
+	out at compile time when every keyword has a name.  A new dict each time:
+	__prepare__ and __init_subclass__ are each handed their own, as CPython
+	hands each its own copy."
+
+	| d |
+	d := PyDict @env0:new.
+	aDict @env0:keysAndValuesDo: [:k :v |
+		(someNames @env0:includes: k) ifFalse: [d @env0:at: k put: v]].
+	d @env0:isEmpty ifTrue: [^ nil].
+	^ d
+
+]
+
+{ #category : 'Grail-Class Keywords' }
+importlib class >> ___classKeywordsFrom___: pairs [
+	"Every keyword of a class header that has a ``**splat'' -- ``class
+	C(*bases, metaclass=M, **kwds)'' -- as one new dict (ClassDefAst >>
+	___hasKeywordSplat___).  pairs is {name. value. name. value ...} in header
+	order, the name nil for a splat.
+
+	Built as CPython's compiler builds a call's keywords and with its errors,
+	named for __build_class__ as CPython names them: a splat must be a mapping
+	(``argument after ** must be a mapping, not int''), its keys strings
+	(``keywords must be strings''), and a name given twice is refused
+	(``got multiple values for keyword argument 'metaclass'''), however the
+	two were written.  The splatted mapping is the caller's and is only read:
+	test_metaclass checks that ``class C(**kwds)'' leaves kwds as it was."
+
+	| d callee |
+	callee := (builtins @env1:instance) @env1:___pyAttrLoad___: #'__build_class__'.
+	d := PyDict @env0:new.
+	1 to: pairs @env0:size by: 2 do: [:i |
+		| k v |
+		k := pairs @env0:at: i.
+		v := pairs @env0:at: i + 1.
+		k == nil
+			ifTrue: [
+				| m |
+				m := v @env1:___pyKwargsSplatFor___: callee.
+				m @env0:keysDo: [:key |
+					(key @env0:isKindOf: CharacterCollection) ifFalse: [
+						^ TypeError @env1:___signal___: 'keywords must be strings']].
+				d @env1:___pyMergeKeywords___: m for: callee]
+			ifFalse: [d @env1:___pyKeyword___: k put: v for: callee]].
+	^ d
 
 ]
 
@@ -6242,9 +6320,14 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 		ifFalse: [aModule @env0:dynamicInstVarAt: #'__file__' put: none].
 	locs := self @env1:___specAttr___: aSpec named: #'submodule_search_locations'.
 	"A Python list, as CPython's is: a package's __init__.py may append to its
-	own __path__ (pkgutil.extend_path's idiom), and an Array has no append."
+	own __path__ (pkgutil.extend_path's idiom), and an Array has no append.
+	The spec's own list when it holds one -- ModuleSpec makes every list it is
+	given one -- since CPython's ``module.__path__ =
+	spec.submodule_search_locations'' is one object, not a copy."
 	(locs notNil and: [locs ~~ none]) ifTrue: [
-		aModule @env1:__path__: (list withAll: (self @env1:___stringListFrom___: locs))].
+		aModule @env1:__path__: ((locs isKindOf: list)
+			ifTrue: [locs]
+			ifFalse: [list withAll: (self @env1:___stringListFrom___: locs)])].
 	^ aModule
 
 ]
@@ -11685,6 +11768,33 @@ importlib class >> ___namesNoFile___: aSyntaxError [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___nativePackageLocationsFor___: aModule named: aName [
+	"nil unless aModule is a Smalltalk-implemented module that CPython ships as
+	a PACKAGE (NativeModule class >> ___isPythonPackage___); for one that is,
+	a list of the directories in Grail's own tree its submodules are imported
+	from -- the spec's submodule_search_locations and the module's __path__.
+
+	The directories are the ones that exist: html's names the ported
+	html/parser.py, and json's is empty, because Grail implements every part of
+	json it has here.  Empty still makes json a package, as CPython's is, and
+	searching an empty __path__ finds nothing; None, which the package used to
+	answer, means ``search sys.path'', so pkgutil.iter_modules(json.__path__)
+	listed every top-level module there is (#2709)."
+
+	| rel dirs |
+	((aModule isKindOf: NativeModule) and: [aModule class ___isPythonPackage___])
+		ifFalse: [^ nil].
+	rel := '/' join: ($. split: aName asString).
+	dirs := OrderedCollection new.
+	(self @env1:___grailOwnRoots___) do: [:root | | dir |
+		dir := root , '/' , rel.
+		"isServerDirectory: answers nil, not false, for a path that does not exist."
+		(GsFile isServerDirectory: dir) == true ifTrue: [dirs add: dir]].
+	^ list withAll: dirs
+
+]
+
 { #category : 'Grail-Error Messages' }
 importlib class >> ___notAnAcceptableBaseMessageFor: aTypeName [
 
@@ -14616,16 +14726,27 @@ importlib class >> ___stampBuiltinSpecOn___: aModule [
 	rewrite a None the module chose into '' on the strength of a spec this
 	method just invented.
 
+	EXCEPT ``__path__'', for the few such modules that are packages (json,
+	html: ___nativePackageLocationsFor___:named:).  No loader sets it and the
+	module has no value of its own to lose, so it is the spec's list itself, as
+	CPython's _init_module_attrs makes it -- and only when the module has not
+	set one.
+
 	Never overwrites: a module that already has a spec came from a loader path
 	that knew its real origin."
 
-	| nm |
+	| nm locs |
 	aModule isNil ifTrue: [^ self].
 	[(aModule @env0:dynamicInstVarAt: #'__spec__') isNil ifFalse: [^ self].
 	nm := [aModule @env1:__name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	nm isNil ifTrue: [^ self].
+	locs := self ___nativePackageLocationsFor___: aModule named: nm.
 	aModule @env0:dynamicInstVarAt: #'__spec__'
-		put: (self ___specFor___: nm origin: 'built-in' loader: nil locations: nil)]
+		put: (self ___specFor___: nm origin: 'built-in' loader: nil locations: locs).
+	(locs notNil
+		and: [(aModule @env0:includesKey: #'__path__') not
+		and: [(aModule @env0:dynamicInstVarAt: #'__path__') isNil]])
+			ifTrue: [aModule @env1:__path__: locs]]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 
 ]
