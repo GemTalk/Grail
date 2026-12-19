@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 8 | 2 | 90 |
 | P2 | 31 | 1 | 2 | 34 |
 | P3 | 34 | 6 | 16 | 56 |
-| P4 | 28 | 1 | 46 | 75 |
-| **In-scope** | **173** | **16** | **66** | **255** |
+| P4 | 28 | 2 | 45 | 75 |
+| **In-scope** | **173** | **17** | **65** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **189 are wired into the harness** (P1 88 · P2 32 · P3 40 · P4 29) and **173 of those score OK**.
+Of the 255 in-scope modules, **190 are wired into the harness** (P1 88 · P2 32 · P3 40 · P4 30) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -842,7 +842,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_pyclbr`.
+Wired, but not on the board until the next nightly measures them: `test_atexit`, `test_csv`, `test_pyclbr`, `test_strftime`, `test_strptime`, `test_ucn`, `test_univnewlines`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
