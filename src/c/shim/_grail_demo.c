@@ -266,6 +266,22 @@ static PyTypeObject Box_Type = {
     .tp_iter = box_iter,
 };
 
+/* BoxChild: a type on Box that defines one operator of its own, __neg__,
+   and makes itself unhashable, as ndarray does.  Its __dict__ has those
+   two -- ``__hash__'' as None -- and none of the operators it inherits from
+   Box: CPython's add_operators lists the slots a type sets itself. */
+static PyObject *boxchild_neg(PyObject *a) { return PyNumber_Positive(BOX_VALUE(a)); }
+static PyNumberMethods boxchild_as_number = { .nb_negative = boxchild_neg };
+static PyTypeObject BoxChild_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_grail_demo.BoxChild",
+    .tp_basicsize = sizeof(BoxObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_base = &Box_Type,
+    .tp_as_number = &boxchild_as_number,
+    .tp_hash = PyObject_HashNotImplemented,
+};
+
 /* Plain: no slots at all -- == is identity and hash is object's, as for a
    numpy DType class.  NoHash: compares, never hashes -- ndarray's case. */
 typedef struct { PyObject_HEAD } PlainObject;
@@ -2582,6 +2598,9 @@ grail_demo_exec(PyObject *mod) {
 #ifndef GRAIL_SHIM
     if (PyType_Ready(&Box_Type) < 0) return -1;
     if (PyModule_AddObjectRef(mod, "Box", (PyObject *)&Box_Type) < 0) return -1;
+    if (PyType_Ready(&BoxChild_Type) < 0
+            || PyModule_AddObjectRef(mod, "BoxChild", (PyObject *)&BoxChild_Type) < 0)
+        return -1;
     if (PyType_Ready(&Plain_Type) < 0 || PyType_Ready(&NoHash_Type) < 0) return -1;
     MyFloat_Type.tp_base = &PyFloat_Type;
     if (PyType_Ready(&MyFloat_Type) < 0) return -1;
