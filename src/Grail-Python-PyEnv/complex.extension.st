@@ -1234,10 +1234,12 @@ complex >> __ne__: other [
 	__eq__: answers the ___NotImplemented___ sentinel for a non-numeric
 	operand (so the reflected __eq__ gets its turn); negating THAT is a
 	Symbol DNU that escapes Python try/except, so pass it through and let
-	___cmpNe___ -> ___neValue___ run the reflected/identity fallback."
+	___cmpNe___ -> ___neValue___ run the reflected/identity fallback.  The
+	comparison is complex's own, never a subclass's __eq__
+	(___builtinEq___:)."
 
 	| r |
-	r := self __eq__: other.
+	r := self ___builtinEq___: other.
 	(r @env0:== NotImplemented) ifTrue: [^ r].
 	^ r @env0:not
 

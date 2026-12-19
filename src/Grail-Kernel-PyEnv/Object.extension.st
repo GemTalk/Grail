@@ -8220,6 +8220,36 @@ Object >> ___buildSelectorFamily___: aString [
 
 ]
 
+{ #category : 'Grail-Comparison' }
+Object >> ___builtinEq___: other [
+	"``self == other'' as the BUILTIN type has it -- the __eq__: of the
+	nearest class above the Python-defined ones -- for a builtin's own
+	__ne__.  CPython computes ``!='' for a list, tuple, bytes, set, dict,
+	complex or date from that type's own comparison (its tp_richcompare
+	with Py_NE) and never calls a subclass's __eq__, so with
+	``class L(list): def __eq__ ...'', ``L() != [1]'' is still a list
+	comparison.  Sending ``self __eq__:'' ran L's and negated whatever it
+	answered: a str or a list made that an uncatchable MessageNotUnderstood
+	#not, and a dict subclass's __ne__ handed it back un-negated.  A plain
+	builtin value (the common case) is just the send: no class at or above
+	its own carries either Python-class marker (a kernel class never
+	descends from a Python one), and both lookups are cached -- asking
+	___grailIsPythonClass___ there made every list != list 45% slower.  The
+	walk asks it, so a type()-built subclass counts too: the
+	___pyDefinedClass___ marker alone is a class statement's."
+
+	| cls |
+	cls := self @env0:class.
+	((cls @env0:whichClassIncludesSelector: #'___pyDefinedClass___' environmentId: 1) @env0:isNil
+		and: [(cls @env0:whichClassIncludesSelector: #'___pyTypeBuiltClass___' environmentId: 1) @env0:isNil])
+			ifTrue: [^ self __eq__: other].
+	[cls ___grailIsPythonClass___] whileTrue: [cls := cls @env0:superclass].
+	^ self @env0:with: other performMethod:
+		((cls @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1)
+			@env0:compiledMethodAt: #'__eq__:' environmentId: 1)
+
+]
+
 { #category : 'Grail-Introspection' }
 Object >> ___builtinMethodDocstringFor: aName [
 
@@ -9628,7 +9658,15 @@ Object >> ___classDict___ [
 
 		Walks up the Smalltalk chain until a class the MRO DOES name, and never
 		into PythonInstance or Object: those hold Grail's protocol fallbacks,
-		which no Python class dict has."
+		which no Python class dict has.
+
+		Nor into ShimForeignSubclass, the Smalltalk superclass of every class
+		on a C type (``class Sub(ndarray)''): it is no built-in's
+		implementation but Grail's way of reaching the C type's operators,
+		and it forwards all of them, whatever the type has.  Folded in, Sub's
+		__dict__ listed some 70 of them, so a class on a C type with no
+		__len__ was Sized, Iterable and Container, and one on ndarray
+		Hashable.  The C type's own __dict__ lists what it does define."
 		[ | mroSet walker |
 		mroSet := IdentitySet @env0:new.
 		[(self ___pyAttrLoad___: #'__mro__') @env0:do: [:m | mroSet @env0:add: m]]
@@ -9636,7 +9674,8 @@ Object >> ___classDict___ [
 		walker := self @env0:superclass.
 		[walker @env0:notNil
 			and: [(mroSet @env0:includes: walker) @env0:not
-			and: [walker ~~ PythonInstance and: [walker ~~ Object]]]] @env0:whileTrue: [
+			and: [walker ~~ PythonInstance and: [walker ~~ Object
+			and: [walker ~~ ShimForeignSubclass]]]]] @env0:whileTrue: [
 				(walker @env0:methodDictForEnv: 1) @env0:keys @env0:do: [:sel |
 					addSel @env0:value: sel value: walker value: allowed].
 				walker := walker @env0:superclass]]
@@ -10317,6 +10356,25 @@ Object >> ___cmpNe___: other [
 		pri @env0:== nil ifTrue: [^ self ___neValue___: other].
 		^ (self @env0:== other) @env0:not].
 	^ r
+
+]
+
+{ #category : 'Grail-Comparison' }
+Object >> ___cmpOperandOwnsEq___: other [
+	"Does a number hand ``self == other'' to OTHER's own __eq__ -- the
+	reflected == CPython makes once int's or float's comparison has
+	answered NotImplemented?  Yes for a Python object carrying its own
+	__eq__ (Fraction, Decimal, a user Rational) and for a Python class over
+	a kernel container with one (``class C(list)'', which is not a
+	PythonInstance: test_descr test_rich_comparisons).  A plain object with
+	only the inherited identity __eq__ is not asked.  Integer and Float ask
+	it in __eq__: (to forward) and in __ne__: (to punt)."
+
+	| refOwner |
+	(other isKindOf: Number) ifTrue: [^ false].
+	refOwner := other @env0:class @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1.
+	^ refOwner ~~ nil and: [refOwner ~~ object
+		and: [(other isKindOf: PythonInstance) or: [refOwner ___grailIsPythonClass___]]]
 
 ]
 
@@ -16786,7 +16844,10 @@ Object >> ___neValue___: other [
 	object.__ne__ derives that from ITS __eq__, which is what ___eqValue___
 	(reflected __eq__, else identity) computes."
 	tried ifTrue: [^ (self @env0:== other) @env0:not].
-	^ (self ___eqValue___: other) @env0:not
+	"The reflected __eq__ may answer anything (a str, a list, an array): negate
+	its TRUTH, as object.__ne__ does (PyObject_IsTrue), not the object itself --
+	Smalltalk #not on a str was an uncatchable MessageNotUnderstood."
+	^ (self ___eqValue___: other) ___isTruthy___ @env0:not
 
 ]
 
@@ -22568,7 +22629,7 @@ Object >> __ne__: other [
 		the reflected-op / identity fallback."
 		eqr := self ___callTypeAttr___: fn with: { other }.
 		(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
-		^ eqr @env0:not].
+		^ eqr ___isTruthy___ @env0:not].
 	eqOwner := self @env0:class @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1.
 	"object itself implements __eq__:, so the owner is never nil for a
 	PythonInstance -- test ``is object's own'', not ``is missing'', or the
@@ -22579,7 +22640,11 @@ Object >> __ne__: other [
 	(eqOwner @env0:notNil and: [eqOwner ~~ object]) ifTrue: [
 		eqr := self __eq__: other.
 		(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
-		^ eqr @env0:not].
+		"__eq__ may answer any object: negate its truth, as CPython's
+		object.__ne__ does (PyObject_IsTrue, so a __bool__ that raises
+		propagates), not the object -- Smalltalk #not on ``'yes''' was an
+		uncatchable MessageNotUnderstood that ended the session."
+		^ eqr ___isTruthy___ @env0:not].
 	"No __eq__ / __ne__ of our own: answer a kernel VALUE match outright (see
 	__eq__:'s comment -- Fraction(-1, 2) != Fraction(1, -2) must stay False),
 	and otherwise punt.  CPython's object.__ne__ answers NotImplemented too

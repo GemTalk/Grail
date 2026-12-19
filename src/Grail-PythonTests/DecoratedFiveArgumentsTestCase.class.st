@@ -5,61 +5,31 @@ name.  In a class with a decorated def the name is answered by the dispatcher th
 calls the wrapper, so the wrapper called itself (UnboundMethod >>
 ___performMethod___:on:args:).
 
-The tests load tests/python/decorated_five_arguments.py and compare every check
-with CPython's answer, on the IR arm and on the text arm."
+The test loads tests/python/decorated_five_arguments.py and compares every check
+with CPython's answer."
 Class {
 	#name : 'DecoratedFiveArgumentsTestCase',
-	#superclass : 'PythonTestCase',
+	#superclass : 'CPythonFixtureTestCase',
 	#category : 'Grail-SUnit'
 }
 
-{ #category : 'Grail-Helpers' }
-DecoratedFiveArgumentsTestCase >> ___checkFixtureUnderIR___: irCodegen [
-	"Compile the fixture on the IR arm (irCodegen true) or the text arm, and
-	assert that every check agrees with CPython."
+{ #category : 'Grail-Fixture' }
+DecoratedFiveArgumentsTestCase >> fixtureCheckCount [
 
-	| mod bad |
-	self ___forget___.
-	importlib ___irCodegenForce___: irCodegen.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/tests/python/decorated_five_arguments.py'
-		name: 'decoratedfivearguments'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 21.
-	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: bad size = 0
-		description: ((1 to: bad size) collect: [:i | (bad at: i) asString]) printString
+	^ 21
 
 ]
 
-{ #category : 'Grail-Helpers' }
-DecoratedFiveArgumentsTestCase >> ___forget___ [
+{ #category : 'Grail-Fixture' }
+DecoratedFiveArgumentsTestCase >> fixtureModuleName [
 
-	(importlib @env1:modules) removeKey: #'decoratedfivearguments' ifAbsent: [].
-	self ___forgetCanonicalModule___: 'decoratedfivearguments'
-
-]
-
-{ #category : 'Grail-Setup' }
-DecoratedFiveArgumentsTestCase >> tearDown [
-
-	importlib ___irCodegenEnabledInvalidate___.
-	self ___forget___.
-	super tearDown
+	^ 'decoratedfivearguments'
 
 ]
 
-{ #category : 'Grail-Tests' }
-DecoratedFiveArgumentsTestCase >> testTheFixtureAgreesWithCPython [
+{ #category : 'Grail-Fixture' }
+DecoratedFiveArgumentsTestCase >> fixturePath [
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___checkFixtureUnderIR___: true
-
-]
-
-{ #category : 'Grail-Tests' }
-DecoratedFiveArgumentsTestCase >> testTheFixtureAgreesWithCPythonOnTheTextArm [
-
-	self ___checkFixtureUnderIR___: false
+	^ 'tests/python/decorated_five_arguments.py'
 
 ]

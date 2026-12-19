@@ -534,8 +534,11 @@ PyDate >> __lt__: other [
 
 { #category : 'Grail-Equality' }
 PyDate >> __ne__: other [
+	"This type's own comparison, never a subclass's __eq__ (see
+	___builtinEq___:), as the C type's tp_richcompare has it."
+
 	| eq |
-	eq := self __eq__: other.
+	eq := self ___builtinEq___: other.
 	(eq @env0:== NotImplemented) ifTrue: [^ eq].
 	^ eq @env0:not
 

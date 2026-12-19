@@ -485,6 +485,19 @@ commit the file when that beats the current one. Each shard also prints a
 `GRAIL_SHARD_PLAN` line; `run_tests.sh` fails if shards ran different
 partitions, or if all of them ran here and did not run the whole suite.
 
+**Some classes run beside the shards, each in a session of its own**
+(`PythonTestCase class >> runsInAFreshSession`). Every `CPythonFixtureTestCase`
+does: those fixtures build thousands of classes, the VM never reclaims them,
+and in a shard each one slowed everything after it. `ValueOrDefByMroTestCase`
+took 714s in a CI shard and 20s alone, and in four days (2026-12-15 to 18) 23
+such classes took CI's median job from 30 minutes to 45 and its slowest to the
+60-minute limit. A
+new fixture compared with CPython subclasses `CPythonFixtureTestCase` (three
+methods: `fixturePath`, `fixtureModuleName`, `fixtureCheckCount`), and its one
+test runs on the session's arm, so CI's text job covers the text arm.
+`run_tests.sh` prints their results under `fresh-session classes:` and counts
+them in the suite line.
+
 **The plan balances MEMORY too.** A shard is one session with a capped
 temporary object memory, and the gem's `AlmostOutOfMemory` notification (at
 85% after a mark sweep) fails whichever test is running — a different,

@@ -90,6 +90,19 @@ PythonTestCase class >> runEx [
 ]
 
 { #category : 'Grail-Testing' }
+PythonTestCase class >> runsInAFreshSession [
+	"Whether the gate runs this class in a new session of its own, beside the
+	shards, instead of in the shard GrailShardPlan places it on.  For a class
+	that a long-lived session makes slow, or that makes the rest of a session
+	slow -- see CPythonFixtureTestCase, the reason this exists.  A class that
+	answers true is still placed on one shard, so exactly one CI job runs it
+	(scripts/run_tests.sh, tests/scripts/listFreshClasses.gs)."
+
+	^ false
+
+]
+
+{ #category : 'Grail-Testing' }
 PythonTestCase class >> skippedTests [
 	"Tests of this class to leave out of the suite ON THIS GEM: a Dictionary of
 	selector -> reason.  Override per class; the reason is printed in every

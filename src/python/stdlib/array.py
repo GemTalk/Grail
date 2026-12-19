@@ -199,6 +199,14 @@ class _array:
             return self._data == other._data and self.typecode == other.typecode
         return NotImplemented
 
+    # array's own __eq__, not a subclass's: the C type's array_richcompare
+    # never calls one, so ``class A(array): def __eq__'' leaves != alone.
+    def __ne__(self, other):
+        result = _array.__eq__(self, other)
+        if result is NotImplemented:
+            return result
+        return not result
+
     def __repr__(self):
         # CPython omits the initializer of an EMPTY array: array('i'), not
         # array('i', []) (test_reprlib's test_container).

@@ -651,6 +651,47 @@ AbstractNode >> ___catchTargetUnbindsAModuleName___: aNameSymbol [
 ]
 
 { #category : 'Grail-Class Body' }
+AbstractNode >> ___classBodyNonlocalBeyondClass___: aSymbol [
+	"Is aSymbol a name the CLASS BODY this node is evaluated in declared
+	``nonlocal'', whose binding is a local of a function beyond the class that
+	holds the method this class statement sits in (#2434)?
+
+	    def f():
+	        x = 0
+	        class C:
+	            def m(self):
+	                class D:
+	                    nonlocal x
+	                    x = 5      # f's x
+
+	m is compiled apart from f, so x is no temp of m, nor a capture m's class
+	helper carries: the class body reaches it as m's own body would, through
+	C's cells -- it reads ``___cell_x___'' already (NameAst >>
+	___readsThroughClassCell___), and every store of it writes
+	``___cellSetter_x___'' (___nameStoreRoutesToClassCell___:).
+
+	Asked from m, the function nearest the class statement: a ``nonlocal'' of
+	m's own local is a temp of m and stays the class body's local store, and
+	so does one in a class nested in a class of a plain function, whose body
+	is emitted in that function (``def f(): x = 0; class O: class C: nonlocal
+	x''), where no class lies between the function and its local."
+
+	| cls sym fn |
+	CallAst classBeingCompiled isNil ifTrue: [^ false].
+	cls := self ___classBodyScope___.
+	cls isNil ifTrue: [^ false].
+	sym := aSymbol asSymbol.
+	(cls ___classBodyDeclaresNonlocal___: sym) ifFalse: [^ false].
+	fn := cls parent.
+	[fn notNil and: [((fn isKindOf: FunctionDefAst) or: [fn isKindOf: LambdaAst]) not]]
+		whileTrue: [fn := fn parent].
+	fn isNil ifTrue: [^ false].
+	(cls ___functionBindsPythonLocal___: fn named: sym) ifTrue: [^ false].
+	^ fn ___enclosingFunctionLocalBeyondClass___: sym
+
+]
+
+{ #category : 'Grail-Class Body' }
 AbstractNode >> ___classBodyScope___ [
 	"The ClassDefAst whose BODY is the scope this node is evaluated in, or nil
 	when a def's or lambda's body comes first.  A def's decorators and defaults
@@ -3494,6 +3535,10 @@ AbstractNode >> ___nameStoreRoutesToClassCell___: aNameSymbol [
 
 	| node |
 	CallAst classBeingCompiled isNil ifTrue: [^ false].
+	"...except a class body's ``nonlocal x'' naming such a local of a function
+	beyond the class whose method holds the class statement: the class body
+	is built inside that method, so it reaches x the same way (#2434)."
+	(self ___classBodyNonlocalBeyondClass___: aNameSymbol) ifTrue: [^ true].
 	CallAst inClassBodyValueEmit == true ifTrue: [^ false].
 	CallAst inBasesEmit == true ifTrue: [^ false].
 	node := parent.

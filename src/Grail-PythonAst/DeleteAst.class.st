@@ -259,13 +259,17 @@ DeleteAst >> ___irIsClosureCellDelete___: aNameAst [
 	___classCellSetter___?  One predicate, read by the eligibility test and
 	by the emit, so the two cannot disagree about which branch a target
 	takes.  ``__class__'' is NOT this: it is the class's own implicit cell
-	and is claimed first, by ___irIsClassCellDelete___:ifTrue:."
+	and is claimed first, by ___irIsClassCellDelete___:ifTrue:.
+
+	A CLASS BODY's ``nonlocal x; del x'' is this too when x is a local of a
+	function beyond the class whose method holds the class statement (#2434)."
 
 	^ (aNameAst id asSymbol ~~ #'__class__')
-		and: [CallAst classBeingCompiled notNil
-		and: [CallAst classBodyRuntimeClass == nil
-		and: [CallAst inClassBodyValueEmit ~~ true
-		and: [aNameAst ___enclosingFunctionLocalBeyondClass___: aNameAst id]]]]
+		and: [(CallAst classBeingCompiled notNil
+			and: [CallAst classBodyRuntimeClass == nil
+			and: [CallAst inClassBodyValueEmit ~~ true
+			and: [aNameAst ___enclosingFunctionLocalBeyondClass___: aNameAst id]]])
+		or: [aNameAst ___classBodyNonlocalBeyondClass___: aNameAst id]]
 
 ]
 
@@ -476,10 +480,11 @@ DeleteAst >> printSmalltalkOn: aStream [
 					___signalUnbound___: #x]'') raises the right error afterwards
 					without a second mechanism.  Checked BEFORE the class-body and
 					module branches, exactly as the assignment checks it."
-					((CallAst classBeingCompiled notNil)
+					(((CallAst classBeingCompiled notNil)
 						and: [CallAst classBodyRuntimeClass == nil
 						and: [CallAst inClassBodyValueEmit ~~ true
 						and: [target ___enclosingFunctionLocalBeyondClass___: target id]]])
+						or: [target ___classBodyNonlocalBeyondClass___: target id])
 						ifTrue: [
 							CallAst addCapturedWriteName: target id.
 							aStream

@@ -166,6 +166,29 @@ repr((n(F), n(G), n(Z), n(S), n(T), [k.__name__ for k in type.mro(G)], F.__bases
 
 ]
 
+{ #category : 'Grail-Tests - C Type Introspection' }
+CPythonShimTestCase >> testAClassOnACTypeListsOnlyItsOwnNames [
+	"A Python class on a C type has only its own names in its __dict__, as any
+	class has.  It listed some 70 operators besides -- every one Grail's
+	ShimForeignSubclass forwards to the C type, whatever the type defines -- so a
+	class on a type with no __len__ was Sized, Iterable and Container, and one
+	on ndarray Hashable.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+from collections.abc import Sized, Hashable, Iterable, Container
+own = lambda T: sorted(k for k in T.__dict__ if k.startswith(''__'') and k not in (''__doc__'', ''__module__'', ''__dict__'', ''__weakref__'', ''__firstlineno__'', ''__static_attributes__''))
+abcs = lambda T: [A.__name__ for A in (Sized, Hashable, Iterable, Container) if issubclass(T, A)]
+class I(d.Init): pass
+class L(d.Init):
+    def __len__(self): return 0
+class J(I): pass
+repr([own(I), own(L), own(J), abcs(I), abcs(L), abcs(J), isinstance(I(), Sized), isinstance(I(), Iterable), isinstance(L(), Sized), len(L())])') equals: '[[], [''__len__''], [], [''Hashable''], [''Sized'', ''Hashable''], [''Hashable''], False, False, True, 0]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testAClassOnACTypeMayHaveOtherBases [
 	"A C type beside a Python class is the base whose layout the new class has,
@@ -349,6 +372,30 @@ def store():
     d.Cell.__dict__[''x''] = 1
 D = d.Cell.__dict__
 repr((type(D).__name__, sorted(k for k in D if not k.startswith(''__'')), type(D[''get'']).__name__, D[''get''](d.Cell(4)), t(store)[:2], d.Cell.get.__doc__, d.Cell.__doc__, sorted(k for k in vars(d.Cell) if not k.startswith(''__'')), t(vars, d.Cell(1)), vars(d.make_box(1))))') equals: '(''mappingproxy'', [''describe'', ''get'', ''value''], ''method_descriptor'', 4, (''raised'', ''TypeError''), ''the value'', None, [''describe'', ''get'', ''value''], (''raised'', ''TypeError'', ''vars() argument must have __dict__ attribute''), {})'
+
+]
+
+{ #category : 'Grail-Tests - C Type Introspection' }
+CPythonShimTestCase >> testACTypeDictListsTheOperatorsItDefines [
+	"A C type's __dict__ has a slot wrapper for each operator slot the type sets
+	itself, and ``__hash__ = None'' when it makes itself unhashable, as CPython's
+	add_operators puts them there; not the ones it inherits, which a read finds
+	on the base that defines them.  BoxChild, on Box, sets __neg__ and an
+	unhashable tp_hash.  None of them were listed, so collections.abc, which
+	reads these dicts, called ndarray Hashable and neither Sized nor Iterable.
+	A sequence's sq_item answers iter() but is no __iter__.  And Box.__dict__,
+	whose getset table names __dict__, recursed until the gem ran out of
+	memory.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+from collections.abc import Sized, Hashable, Iterable, Container
+own = lambda T: sorted(k for k in T.__dict__ if k.startswith(''__'') and k not in (''__doc__'', ''__module__''))
+abcs = lambda T: [A.__name__ for A in (Sized, Hashable, Iterable, Container) if issubclass(T, A)]
+it = iter(d.Row([1, 2]))
+repr([own(d.Box), own(d.BoxChild), own(d.Init), own(d.InitPlain), own(d.Row), d.BoxChild.__dict__[''__hash__''], d.BoxChild.__hash__, d.BoxChild.__add__ is d.Box.__add__, d.Box.__dict__[''__len__''] is d.Box.__len__, d.InitPlain.__new__ is d.Init.__new__, type(d.Box.__dict__[''__dict__'']).__name__, [abcs(T) for T in (d.Box, d.BoxChild, d.Init, d.Row)], next(it), ''__iter__'' in d.Row.__dict__])') equals: '[[''__add__'', ''__bool__'', ''__contains__'', ''__dict__'', ''__eq__'', ''__ge__'', ''__getitem__'', ''__gt__'', ''__hash__'', ''__iter__'', ''__le__'', ''__len__'', ''__lt__'', ''__ne__'', ''__neg__'', ''__radd__''], [''__hash__'', ''__neg__''], [''__init__'', ''__new__''], [], [''__getitem__'', ''__len__'', ''__new__''], None, None, True, True, True, ''getset_descriptor'', [[''Sized'', ''Hashable'', ''Iterable'', ''Container''], [''Sized'', ''Iterable'', ''Container''], [''Hashable''], [''Sized'', ''Hashable'']], 1, False]'
 
 ]
 

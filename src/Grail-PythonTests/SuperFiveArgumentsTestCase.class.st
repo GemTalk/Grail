@@ -4,61 +4,31 @@ GemStone runs a given method on a given receiver with up to four arguments.
 With five or more, super() sent the name to the object, which found the
 override making the call and recursed.
 
-The tests load tests/python/super_five_arguments.py and compare every check
-with CPython's answer, on the IR arm and on the text arm."
+The test loads tests/python/super_five_arguments.py and compares every check
+with CPython's answer."
 Class {
 	#name : 'SuperFiveArgumentsTestCase',
-	#superclass : 'PythonTestCase',
+	#superclass : 'CPythonFixtureTestCase',
 	#category : 'Grail-SUnit'
 }
 
-{ #category : 'Grail-Helpers' }
-SuperFiveArgumentsTestCase >> ___checkFixtureUnderIR___: irCodegen [
-	"Compile the fixture on the IR arm (irCodegen true) or the text arm, and
-	assert that every check agrees with CPython."
+{ #category : 'Grail-Fixture' }
+SuperFiveArgumentsTestCase >> fixtureCheckCount [
 
-	| mod bad |
-	self ___forget___.
-	importlib ___irCodegenForce___: irCodegen.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/tests/python/super_five_arguments.py'
-		name: 'superfivearguments'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 96.
-	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: bad size = 0
-		description: ((1 to: bad size) collect: [:i | (bad at: i) asString]) printString
+	^ 96
 
 ]
 
-{ #category : 'Grail-Helpers' }
-SuperFiveArgumentsTestCase >> ___forget___ [
+{ #category : 'Grail-Fixture' }
+SuperFiveArgumentsTestCase >> fixtureModuleName [
 
-	(importlib @env1:modules) removeKey: #'superfivearguments' ifAbsent: [].
-	self ___forgetCanonicalModule___: 'superfivearguments'
-
-]
-
-{ #category : 'Grail-Setup' }
-SuperFiveArgumentsTestCase >> tearDown [
-
-	importlib ___irCodegenEnabledInvalidate___.
-	self ___forget___.
-	super tearDown
+	^ 'superfivearguments'
 
 ]
 
-{ #category : 'Grail-Tests' }
-SuperFiveArgumentsTestCase >> testTheFixtureAgreesWithCPython [
+{ #category : 'Grail-Fixture' }
+SuperFiveArgumentsTestCase >> fixturePath [
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___checkFixtureUnderIR___: true
-
-]
-
-{ #category : 'Grail-Tests' }
-SuperFiveArgumentsTestCase >> testTheFixtureAgreesWithCPythonOnTheTextArm [
-
-	self ___checkFixtureUnderIR___: false
+	^ 'tests/python/super_five_arguments.py'
 
 ]
