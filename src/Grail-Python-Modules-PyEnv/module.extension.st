@@ -1019,6 +1019,25 @@ module >> ___isGrailInternalSelector___: aSelectorString [
 
 ]
 
+{ #category : 'Grail-Printing' }
+module >> ___isNamespaceLoader___: aLoader [
+	"Is aLoader a namespace package's loader -- CPython's ``isinstance(loader,
+	_bootstrap_external.NamespaceLoader)'' in _module_repr_from_spec?  Grail's
+	NamespaceLoader is importlib.machinery's, and like CPython's check (which is
+	skipped while _bootstrap_external is None) this does not import anything:
+	a module that machinery has not been imported for cannot have one."
+
+	| machinery cls |
+	machinery := importlib modules @env0:at: 'importlib.machinery' ifAbsent: [nil].
+	machinery == nil ifTrue: [^ false].
+	cls := [machinery ___pyAttrLoad___: #'NamespaceLoader']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	cls == nil ifTrue: [^ false].
+	^ [((Python @env0:at: #builtins) @env1:instance @env1:isinstance: aLoader _: cls) ___isTruthy___]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: false]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 module >> ___isUnboundDef___: aSym [
 	"Is aSym a top-level def of this module whose statement has not run yet
@@ -1283,6 +1302,29 @@ module >> ___moduleAttrLoad___: aSym [
 	it signals the identical NameError."
 	^ self ___globalAt___: aSym otherwise: [
 		NameError @env0:___resolveBuiltinOrSignal___: aSym @env0:asString]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+module >> ___ownDirHook___ [
+	"The module's own ``__dir__'' binding other than a parameterless def, or nil
+	-- what CPython's module_dir finds with ``__dict__.get('__dir__')''.  A
+	value stored in the namespace (its dictionary or a dynamic instVar), or a
+	def taking parameters, which compiles to ``__dir__:'' and its ``___dir__:kw:''
+	forwarder on this module's class.  A parameterless def is not looked for:
+	it is the unary ``__dir__'' method, which overrides module >> __dir__."
+
+	| v cls |
+	v := self @env0:at: #'__dir__' otherwise: nil.
+	v == nil ifFalse: [^ v].
+	v := self @env0:dynamicInstVarAt: #'__dir__'.
+	(v ~~ nil and: [v @env0:___isGrailUnboundDef___ @env0:not]) ifTrue: [^ v].
+	cls := self @env0:class.
+	cls == module ifTrue: [^ nil].
+	((cls @env0:whichClassIncludesSelector: #'___dir__:kw:' environmentId: 1) ~~ nil
+		and: [(self ___isUnboundDef___: #'__dir__') @env0:not])
+			ifTrue: [^ self ___functionHandleFor___: #'__dir__'].
+	^ nil
 
 ]
 
@@ -1714,7 +1756,7 @@ module >> __dir__ [
 	their side effects.  unittest.TestLoader.loadTestsFromModule was
 	the first caller to trip over this."
 
-	| names cls declared |
+	| names cls declared hook |
 	"CPython's module.__dir__ reads self.__dict__ and REFUSES when it is not a
 	dictionary -- ``class Foo(ModuleType): __dict__ = 8'' is a real shape
 	(test_builtin test_dir builds exactly it) and a module whose __dict__ has
@@ -1737,6 +1779,14 @@ module >> __dir__ [
 			@env0:or: [(declared @env0:isKindOf: KeyValueDictionary)
 			@env0:or: [declared @env0:isKindOf: mappingproxy]]) @env0:not]) ifTrue: [
 		^ TypeError ___signal___: '<module>.__dict__ is not a dictionary'].
+	"CPython's module_dir calls the namespace's own ``__dir__'' when it has one,
+	with no arguments, and lists the dictionary only when it has none.  A
+	``def __dir__()'' compiles to a unary method that overrides this one, so it
+	never gets here; every other binding did, and was ignored: ``__dir__ =
+	'Surprise again!''' and ``def __dir__(bad_sig)'' both listed the names where
+	CPython raises TypeError (test_module test_module_dir_errors)."
+	hook := self ___ownDirHook___.
+	hook == nil ifFalse: [^ hook ___pyCallValue___: #() kw: nil].
 	names := Set @env0:new.
 	cls := self @env0:class.
 	self @env0:keysDo: [:k | names @env0:add: k @env0:asString].
@@ -2081,10 +2131,18 @@ module >> __repr__ [
 	"CPython's module repr -- importlib._bootstrap._module_repr and
 	_module_repr_from_spec, branch for branch:
 
-	    <module 'sys' (built-in)>          spec with an origin, no location
-	    <module 'p.p.p' from '/.../p.py'>  spec with a location
-	    <module 'x'>                       spec with neither
-	    <module 'x' from '/path'>          no spec, but a __file__
+	    <module 'sys' (built-in)>                 spec with an origin, no location
+	    <module 'p.p.p' from '/.../p.py'>         spec with a location
+	    <module 'x' (namespace) from ['a']>       spec, no origin, a NamespaceLoader
+	    <module 'x' (<loader repr>)>              spec, no origin, any other loader
+	    <module 'x'>                              spec with neither origin nor loader
+	    <module 'x' from '/path'>                 no spec, but a __file__
+	    <module 'x' (<loader repr>)>              no spec, no __file__, a __loader__
+
+	The loader branches were missing, so a module that names its loader printed
+	as a bare ``<module 'x'>'' (test_module's six test_module_repr_with_*loader*
+	tests).  A spec with no name prints '?', as CPython's does, rather than the
+	module's own __name__.
 
 	A module is a SymbolDictionary underneath, so without this it printed its
 	whole namespace as a dict -- repr(sys) was two thousand characters of
@@ -2092,34 +2150,44 @@ module >> __repr__ [
 	shapes.  Each read is guarded, as CPython's is: a repr must not raise
 	because a module's dunders are odd."
 
-	| rep name spec origin file |
-	rep := [:obj | (Python @env0:at: #builtins) @env1:instance @env1:repr: obj].
-	name := [self ___pyAttrLoad___: #'__name__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: '?'].
-	spec := [self ___pyAttrLoad___: #'__spec__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	spec == None ifFalse: [
-		| specName hasLocation |
-		specName := [spec ___pyAttrLoad___: #name]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-		specName == None ifTrue: [specName := name].
-		origin := [spec ___pyAttrLoad___: #origin]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: None].
+	| rep read name spec loader origin file |
+	rep := [:obj | ((Python @env0:at: #builtins) @env1:instance @env1:repr: obj) @env0:asString].
+	read := [:obj :sym :default | [obj ___pyAttrLoad___: sym]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: default]].
+	loader := read value: self value: #'__loader__' value: None.
+	spec := read value: self value: #'__spec__' value: None.
+	(spec ___isTruthy___) ifTrue: [
+		| specName |
+		specName := read value: spec value: #name value: None.
+		specName == None ifTrue: [specName := '?'].
+		origin := read value: spec value: #origin value: None.
 		origin == None ifTrue: [
-			^ '<module ' @env0:, (rep value: specName) @env0:asString @env0:, '>'].
-		hasLocation := [spec ___pyAttrLoad___: #'has_location']
-			@env0:on: AbstractException do: [:ex | ex @env0:return: false].
-		(hasLocation == true or: [hasLocation == True]) ifTrue: [
-			^ '<module ' @env0:, (rep value: specName) @env0:asString
-				@env0:, ' from ' @env0:, (rep value: origin) @env0:asString @env0:, '>'].
-		^ '<module ' @env0:, (rep value: specName) @env0:asString
-			@env0:, ' (' @env0:, origin @env0:asString @env0:, ')>'].
+			loader := read value: spec value: #loader value: None.
+			loader == None ifTrue: [
+				^ '<module ' @env0:, (rep value: specName) @env0:, '>'].
+			(self ___isNamespaceLoader___: loader) ifTrue: [
+				| path |
+				path := list ___new___.
+				path extend: (read value: loader value: #'_path' value: #()).
+				^ '<module ' @env0:, (rep value: specName) @env0:, ' (namespace) from '
+					@env0:, (rep value: path) @env0:, '>'].
+			^ '<module ' @env0:, (rep value: specName) @env0:, ' ('
+				@env0:, (rep value: loader) @env0:, ')>'].
+		((read value: spec value: #'has_location' value: false) ___isTruthy___) ifTrue: [
+			^ '<module ' @env0:, (rep value: specName)
+				@env0:, ' from ' @env0:, (rep value: origin) @env0:, '>'].
+		"CPython's own last branch prints spec.name, not the '?' it substituted."
+		^ '<module ' @env0:, (rep value: (read value: spec value: #name value: None))
+			@env0:, ' (' @env0:, (origin __str__) @env0:asString
+			@env0:, ')>'].
+	name := read value: self value: #'__name__' value: '?'.
 	file := [self ___pyAttrLoad___: #'__file__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
-	file == None ifFalse: [
-		^ '<module ' @env0:, (rep value: name) @env0:asString
-			@env0:, ' from ' @env0:, (rep value: file) @env0:asString @env0:, '>'].
-	^ '<module ' @env0:, (rep value: name) @env0:asString @env0:, '>'
+		@env0:on: AbstractException do: [:ex | ex @env0:return: self].
+	file == self ifFalse: [
+		^ '<module ' @env0:, (rep value: name)
+			@env0:, ' from ' @env0:, (rep value: file) @env0:, '>'].
+	loader == None ifTrue: [^ '<module ' @env0:, (rep value: name) @env0:, '>'].
+	^ '<module ' @env0:, (rep value: name) @env0:, ' (' @env0:, (rep value: loader) @env0:, ')>'
 
 ]
 
