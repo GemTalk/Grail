@@ -11,12 +11,22 @@ generator's warnings as well.
 Each check lists the warnings one call gives, as (category, message, line),
 or the exception it raises when warnings are errors.
 
+What a parse sets up for itself also ends with it when it fails.  A
+with-statement's __exit__ runs before the failed parse has unwound, and
+unittest's assertRaises imports ``re`` there: a module compiled then was
+parsed as a tree, and with the caller's type comments.  The last checks
+import a module from such an __exit__.
+
 Every EXPECTED value was produced by running this file under CPython 3.14.10
 (``--emit``), not written by hand.
 """
 
 import ast
+import importlib
+import os
+import shutil
 import sys
+import tempfile
 import warnings
 
 SOURCES = [
@@ -58,6 +68,53 @@ def as_error(fn):
             return '%s: %s' % (type(e).__name__, getattr(e, 'msg', e))
 
 
+# Modules imported from an __exit__, each sensitive to one piece of a parse's
+# state: a bare ``*'' with a type comment is refused only when type comments
+# were asked for, and an f-string parsed as a tree is not one Grail's code
+# generator can compile.
+IMPORTED = {
+    'bare * with a type comment':
+        "def f(*,  # type: int\n         a):\n    return a\nresult = f(a=1)\n",
+    'an f-string in a function':
+        "def h(x):\n    for i in range(x):\n        if i > 5:\n"
+        "            raise ValueError(f'bad {i}')\n    return x\nresult = h(3)\n",
+}
+
+
+class _ImportOnExit:
+    def __init__(self, name):
+        self.name = name
+        self.result = 'no exception reached __exit__'
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, typ, exc, tb):
+        if typ is None:
+            return False
+        try:
+            self.result = importlib.import_module(self.name).result
+        except BaseException as e:
+            self.result = '%s: %s' % (type(e).__name__, getattr(e, 'msg', e))
+        return True
+
+
+def imported_on_exit(index, source, **parse_kw):
+    directory = tempfile.mkdtemp()
+    name = '_ast_parse_state_%d_%d' % (os.getpid(), index)
+    with open(os.path.join(directory, name + '.py'), 'w') as f:
+        f.write(source)
+    sys.path.insert(0, directory)
+    try:
+        with _ImportOnExit(name) as cm:
+            ast.parse('x = = 1', **parse_kw)
+        return cm.result
+    finally:
+        sys.path.remove(directory)
+        sys.modules.pop(name, None)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def _results():
     results = {}
     for i, src in enumerate(SOURCES):
@@ -76,6 +133,10 @@ def _results():
         results['tree'] = ast.dump(ast.parse("x = '\\d' if y is 1 else z"))
         results['eval tree'] = ast.dump(ast.parse('a + b', mode='eval'))
         results['round trip'] = eval(compile(ast.parse('1 + 2', mode='eval'), '<s>', 'eval'))
+    # a failed parse leaves nothing behind for a handler's import
+    for i, (what, source) in enumerate(IMPORTED.items()):
+        results['imported in __exit__: ' + what] = imported_on_exit(
+            i, source, type_comments=True)
     return results
 
 
@@ -145,6 +206,8 @@ EXPECTED = {
     'tree': "Module(body=[Assign(targets=[Name(id='x', ctx=Store())], value=IfExp(test=Compare(left=Name(id='y', ctx=Load()), ops=[Is()], comparators=[Constant(value=1)]), body=Constant(value='\\\\d'), orelse=Name(id='z', ctx=Load())))])",
     'eval tree': "Expression(body=BinOp(left=Name(id='a', ctx=Load()), op=Add(), right=Name(id='b', ctx=Load())))",
     'round trip': 3,
+    'imported in __exit__: bare * with a type comment': 1,
+    'imported in __exit__: an f-string in a function': 3,
 }
 
 RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,)

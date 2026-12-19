@@ -7034,7 +7034,7 @@ builtins >> _compile: positional kw: kwargs [
 	(test_augassign.test_with_unpacking).  Only strings are parsed; a
 	non-string source (already an AST/code object) is returned as-is."
 
-	| source args mode parsed onlyAst |
+	| source args mode parsed onlyAst forgetParseState |
 	"COMPILE() TAKES ITS ARGUMENTS BY KEYWORD TOO, and all six of them:
 	``compile(source='pass', filename='?', mode='exec')'' and
 	``compile(dont_inherit=False, filename='tmp', source='0', mode='eval')''
@@ -7101,6 +7101,18 @@ builtins >> _compile: positional kw: kwargs [
 			this one: a module-level await is a SyntaxError to the ordinary
 			parser, so without the relaxation compile() refuses the source here
 			and never reaches the branch that would wrap it."
+			"WHAT RIDES THE SESSION FOR THE PARSE IS FORGOTTEN BEFORE ITS ERROR IS
+			RAISED, not only when the parse unwinds.  A handler runs on top of the
+			signal: a Python ``with'' around this compile runs its __exit__ while
+			the parse, and the ensure below, are still on the stack.  unittest's
+			assertRaises imports ``re'' there, and the module that compiled then
+			was parsed as a tree (#GrailParsingForAst) -- f-strings in the shape
+			its code generator cannot print -- and with the caller's type
+			comments (#GrailTypeComments), which an import never asks for."
+			forgetParseState := [
+				SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
+				SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil].
+				SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]].
 			"THE TOKENIZER'S WARNINGS NAME THIS FILE, as CPython's name
 			tok->filename: an invalid escape, ``1if x else y''.  It cannot be
 			handed down through the parse, so it rides the session for its
@@ -7134,12 +7146,10 @@ builtins >> _compile: positional kw: kwargs [
 					ifFalse: [mode @env0:= 'eval'
 						ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
 						ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]]
-					@env0:ensure: [
-						SessionTemps @env0:current @env0:removeKey: #'GrailCompileFilename' ifAbsent: [nil].
-						SessionTemps @env0:current @env0:removeKey: #'GrailTypeComments' ifAbsent: [nil].
-						SessionTemps @env0:current @env0:removeKey: #'GrailParsingForAst' ifAbsent: [nil]]]
+					@env0:ensure: forgetParseState]
 				@env0:on: SyntaxError
 				do: [:ex |
+					forgetParseState @env0:value.
 					"Re-raise so the Python ``str(e)'' carries the parser's message.
 					The env-0 parser can set only GemStone's messageText, but the
 					constructor form below populates the ``args'' tuple

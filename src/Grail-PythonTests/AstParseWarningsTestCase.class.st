@@ -5,6 +5,10 @@ once each and none of the code generator's.  Grail parsed the source twice
 for a tree, so each parser warning came twice, and gave the code generator's
 warnings as well (builtins >> _compile:kw:, ___astTreeFrom___:source:mode:optimized:level:).
 
+What the parse sets in the session ends before its SyntaxError is raised, so
+a with-statement's __exit__, which runs before the parse unwinds, imports
+modules as ordinary code.
+
 The test loads tests/python/ast_parse_warnings.py and compares every check
 with CPython's answer."
 Class {
@@ -16,7 +20,7 @@ Class {
 { #category : 'Grail-Fixture' }
 AstParseWarningsTestCase >> fixtureCheckCount [
 
-	^ 65
+	^ 67
 
 ]
 
