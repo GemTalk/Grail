@@ -2654,6 +2654,18 @@ CPythonShim >> foreignTypeHasNew: typeAddr [
 ]
 
 { #category : 'Grail-CPython API' }
+CPythonShim >> foreignTypeTakesNoArguments: typeAddr [
+	"Whether the C type at typeAddr makes its instances with object's tp_new
+	and has no tp_init, so that a Python subclass of it defining neither
+	__new__ nor __init__ takes no arguments, as CPython's object_new has it
+	(ShimForeignSubclass class>>___grailMetaclassCall___:kw:).  See
+	shimForeignTypeTakesNoArgs in cpython.cc."
+
+	^ self ___shimUserAction: #shimForeignTypeTakesNoArgs withArgs: { typeAddr }
+
+]
+
+{ #category : 'Grail-CPython API' }
 CPythonShim >> importGetAttr: modName name: attrName [
 	"Backs _PyImport_GetModuleAttrString: import a module by name and
 	return one attribute of it."

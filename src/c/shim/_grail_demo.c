@@ -2245,8 +2245,7 @@ static PyTypeObject InitChild_Type = {
    copies a base's slots down, so ``InitPlain(1).args'' is (1,).  The shim
    left both NULL, and calling either one skipped Init's __init__.
    inherits_init(T) reads T's tp_init off the struct, as a wheel's C does.
-   InitHeap names its tp_new, which a spec type would inherit in CPython
-   too: the shim's type_from_spec does not inherit one. */
+   InitHeap names Init's tp_new as its own. */
 static PyTypeObject InitPlain_Type = {
     PyVarObject_HEAD_INIT(NULL, 0)
     .tp_name = "_grail_demo.InitPlain",
@@ -2258,6 +2257,28 @@ static PyType_Slot initheap_slots[] = {{Py_tp_new, (void *)PyType_GenericNew}, {
 static PyType_Spec initheap_spec = {
     "_grail_demo.InitHeap", sizeof(InitObject), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, initheap_slots
+};
+/* NewHeap, Plain and Sealed: spec types that name no tp_new.  NewHeap (on
+   Init) and Plain (on object) get their base's, as CPython's
+   type_ready_set_new gives a heap type it: ``NewHeap(1).args'' is (1,),
+   ``Plain()'' is an instance, and ``Plain(1)'' is object's "Plain() takes
+   no arguments".  Sealed sets Py_TPFLAGS_DISALLOW_INSTANTIATION, which
+   leaves it none.  The shim gave NewHeap and Plain none either, so calling
+   either one, or a Python subclass of it, answered "cannot create".  NewHeap
+   names Init's destructor: the shim's type_from_spec does not inherit one. */
+static PyType_Slot newheap_slots[] = {{Py_tp_dealloc, (void *)init_dealloc}, {0, NULL}};
+static PyType_Spec newheap_spec = {
+    "_grail_demo.NewHeap", sizeof(InitObject), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, newheap_slots
+};
+static PyType_Slot plain_slots[] = {{0, NULL}};
+static PyType_Spec plain_spec = {
+    "_grail_demo.Plain", sizeof(PyObject), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, plain_slots
+};
+static PyType_Spec sealed_spec = {
+    "_grail_demo.Sealed", sizeof(PyObject), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION, plain_slots
 };
 static PyObject *grail_inherits_init(PyObject *module, PyObject *t) {
     (void)module;
@@ -2671,7 +2692,13 @@ grail_demo_exec(PyObject *mod) {
         PyObject *heap = bases ? PyType_FromSpecWithBases(&initheap_spec, bases) : NULL;
         Py_XDECREF(bases);
         if (heap == NULL || PyModule_Add(mod, "InitHeap", heap) < 0) return -1;
+        bases = PyTuple_Pack(1, (PyObject *)&Init_Type);
+        heap = bases ? PyType_FromSpecWithBases(&newheap_spec, bases) : NULL;
+        Py_XDECREF(bases);
+        if (heap == NULL || PyModule_Add(mod, "NewHeap", heap) < 0) return -1;
     }
+    if (PyModule_Add(mod, "Plain", PyType_FromSpec(&plain_spec)) < 0) return -1;
+    if (PyModule_Add(mod, "Sealed", PyType_FromSpec(&sealed_spec)) < 0) return -1;
     {
         PyObject *bases = PyTuple_Pack(1, (PyObject *)&PyBaseObject_Type);
         PyObject *vec = bases ? PyType_FromSpecWithBases(&vec_spec, bases) : NULL;

@@ -38,7 +38,16 @@ ShimForeignSubclass class >> ___grailMetaclassCall___: positional kw: kwargs [
 		base := ShimForeignSubclass @env0:___foreignBaseOf: self.
 		(base @env0:notNil and: [(CPythonShim @env0:current @env0:foreignTypeHasNew: base @env0:cPtr) not])
 			ifTrue: [^ TypeError ___signal___:
-				('cannot create ''' @env0:, (self ___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''' instances')]].
+				('cannot create ''' @env0:, (self ___pyAttrLoad___: #'__name__') @env0:asString @env0:, ''' instances')].
+		"Nor can it take arguments when it has its __init__ from there too, and
+		the base makes instances with object's tp_new and has no tp_init: that
+		is object_new's ``S() takes no arguments''."
+		(base @env0:notNil
+			and: [(positional @env0:isEmpty @env0:not or: [kwargs ~~ nil and: [kwargs @env0:isEmpty @env0:not]])
+			and: [(self ___grailDefinesBelowForeignBase___: '__init__') @env0:not
+			and: [CPythonShim @env0:current @env0:foreignTypeTakesNoArguments: base @env0:cPtr]]])
+			ifTrue: [^ TypeError ___signal___:
+				((self ___pyAttrLoad___: #'__name__') @env0:asString @env0:, '() takes no arguments')]].
 	newFn := self ___pyAttrLoad___: #'__new__'.
 	obj := newFn value: ((Array @env0:with: self) @env0:, positional) value: kwargs.
 	(obj @env0:isKindOf: self) ifTrue: [

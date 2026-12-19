@@ -1285,6 +1285,46 @@ repr((t(v, 1, 2), t(v, 1, k=2), type(v).__name__, d.Vec.__bases__ == (object,), 
 ]
 
 { #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testASpecTypeWithNoNewTakesItsBases [
+	"A C type from a spec that names no tp_new has its base's, as CPython's
+	type_ready_set_new gives a heap type it: NewHeap (on Init) makes instances
+	and runs Init's __init__, Plain (on object) makes them with object's, which
+	refuses arguments when there is no __init__ to take them (``Plain(1)'',
+	and ``S(1)'' for a Python subclass defining neither), and Sealed, with
+	Py_TPFLAGS_DISALLOW_INSTANTIATION, has none.  The shim's type_from_spec
+	left every one NULL, so each of them, and every Python subclass of one,
+	answered ``cannot create''.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def tryit(f):
+    try:
+        return f()
+    except Exception as e:
+        return f''{type(e).__name__}: {e}''
+class S(d.Plain): pass
+class SI(d.Plain):
+    def __init__(self, x):
+        self.x = x
+class N(d.NewHeap): pass
+class Q(d.Sealed): pass
+repr([
+    type(tryit(lambda: d.Plain())).__name__, tryit(lambda: d.Plain(1)), tryit(lambda: d.Plain(k=1)),
+    tryit(lambda: (d.NewHeap(1, k=2).args, d.NewHeap(1, k=2).kw)), d.inherits_init(d.NewHeap),
+    tryit(lambda: d.Sealed()), tryit(lambda: Q()),
+    type(tryit(lambda: S())).__name__, tryit(lambda: S(1)), tryit(lambda: SI(5).x),
+    tryit(lambda: N(3).args), tryit(lambda: type(N(3)).__name__),
+    [''__new__'' in T.__dict__ for T in (d.NewHeap, d.Plain, d.Sealed)],
+    d.NewHeap.__new__ is d.Init.__new__,
+    tryit(lambda: type(d.NewHeap.__new__(d.NewHeap)).__name__),
+    tryit(lambda: type(d.Plain.__new__(d.Plain)).__name__),
+])') equals: '[''Plain'', ''TypeError: _grail_demo.Plain() takes no arguments'', ''TypeError: _grail_demo.Plain() takes no arguments'', ((1,), {''k'': 2}), True, "TypeError: cannot create ''_grail_demo.Sealed'' instances", "TypeError: cannot create ''Q'' instances", ''S'', ''TypeError: S() takes no arguments'', 5, (3,), ''N'', [False, False, False], True, ''NewHeap'', ''Plain'']'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testAStringToDoubleSetsItsEndAsCPythonDoes [
 	"PyOS_string_to_double sets *endptr, as CPython's does: numpy's loadtxt
 	compares it with the start of its buffer.  It was never set, so loadtxt
