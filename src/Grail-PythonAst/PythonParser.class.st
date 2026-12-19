@@ -6847,7 +6847,14 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 						| argNode |
 						argNode := self parseSingleParamWithAnnotations: allowAnnotations starred: true.
 						vararg := argNode.
+						"CPython's refusal is the rule ``'*' param '='``, and its
+						param's annotation is an expression, which a PEP 646
+						``*args: *Ts`` star annotation is not: with one,
+						``def f(*args: *Ts = ())`` matches no rule and is plain
+						invalid syntax at the ``=`` (test_pep646_syntax)."
 						(self atOp: '=') ifTrue: [
+							(argNode annotation isKindOf: StarredAst) ifTrue: [
+								^ self ___invalidSyntaxAt___: self peek].
 							^ self ___syntaxError___: 'var-positional argument cannot have default value'
 								at: self peek].
 					].

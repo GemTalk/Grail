@@ -34,6 +34,31 @@ Class {
 	#category : 'Grail-Parser'
 }
 
+{ #category : 'Grail-other' }
+AugAssignAst >> ___classBodyTargetRead___ [
+	"The READ half of a class-body ``x op= v'': a load of x made where this
+	statement stands, so it resolves as any class-body read of x does
+	(NameAst >> ___emitClassBodyValueWith___:) -- CPython's LOAD_NAME: the
+	class namespace, then the globals, then the builtins (#2431).
+
+	It used to be ``<cls> ___pyAttrLoad___: #x'', a CLASS ATTRIBUTE read, which
+	raised AttributeError whenever the class had not bound x yet -- ``x = 'o';
+	class C: x += 'v''' is ``C.x == 'ov''' in CPython, with the module's x
+	untouched -- and which also found an attribute the class only INHERITED,
+	which LOAD_NAME never sees.
+
+	Positioned at the target, as every synthesized read is: the IR path stamps
+	the nodes it emits (AbstractNode >> ___emitIRFreeVariableRead___:parent:on:)."
+
+	| read |
+	read := NameAst with: target id.
+	read ctx: LoadAst basicNew.
+	read setParent: self.
+	read setPositionFrom: target.
+	^ read
+
+]
+
 { #category : 'Grail-IR Codegen' }
 AugAssignAst >> ___emitIRClassCellAugOn___: aBuilder name: nm [
 	"(self ___classCellSetter___: #'___cellSetter_x___' of: <the defining class>) value:
@@ -286,14 +311,13 @@ AugAssignAst >> ___emitIRStatementOn___: aBuilder [
 	pair := self ___irSelectorPair___.
 	"CLASS-BODY LEVEL ``x += 1'' (P3.4): the read and the store both go to the
 	class -- printSmalltalkOn:'s class-body branch, send for send:
-	``<cls> ___classBodyDefinitionalStore___: #x put: ((<cls> ___pyAttrLoad___:
-	#x) ___augmentedOp___: (v) inplace: ... binary: ...)''."
+	``<cls> ___classBodyDefinitionalStore___: #x put: ((<read of x>)
+	___augmentedOp___: (v) inplace: ... binary: ...)''."
 	(self ___irIsClassBodyRuntimeStore___: target) ifTrue: [
 		| read |
-		read := aBuilder
-			send: #'___pyAttrLoad___:'
-			to: (self ___emitIRClassBodyRuntimeClassOn___: aBuilder)
-			with: { aBuilder obj: target id asSymbol } env: 1.
+		"The read is the class body's LOAD_NAME of x (#2431,
+		___classBodyTargetRead___)."
+		read := self ___classBodyTargetRead___ ___emitIRValueOn___: aBuilder.
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
 		augSend := aBuilder
@@ -322,10 +346,11 @@ AugAssignAst >> ___irClassCellTargetName___ [
 	printSmalltalkOn:'s guard for its class-cell branch."
 
 	^ ((target isKindOf: NameAst)
-		and: [CallAst classBeingCompiled notNil
-		and: [CallAst inClassBodyValueEmit ~~ true
-		and: [CallAst inBasesEmit ~~ true
-		and: [target ___enclosingFunctionLocalBeyondClass___: target id]]]])
+		and: [(CallAst classBeingCompiled notNil
+			and: [CallAst inClassBodyValueEmit ~~ true
+			and: [CallAst inBasesEmit ~~ true
+			and: [target ___enclosingFunctionLocalBeyondClass___: target id]]])
+		or: [target ___classBodyNonlocalBeyondClass___: target id]])
 			ifTrue: [target id]
 			ifFalse: [nil]
 
@@ -792,20 +817,21 @@ AugAssignAst >> printSmalltalkOn: aStream [
 	NAMESPACE (PEP 3115 __prepare__) observes, so an augmented assignment is
 	recorded there like any other binding rather than bypassing it.
 
-	The READ is emitted as an explicit ___pyAttrLoad___ on the class: the
-	target's ctx is Store, so printSmalltalkOn: would give a bare identifier,
-	which is not a readable name here."
+	The READ is a load of the name made here (___classBodyTargetRead___):
+	the target's ctx is Store, so printSmalltalkOn: would give a bare
+	identifier, which is not a readable name here.  It reads as any class-body
+	read does -- the class namespace, then the globals and builtins -- not as
+	a class attribute, which raised AttributeError for a name the class had
+	not bound yet (#2431)."
 	((target isKindOf: NameAst)
 		and: [self ___isClassBodyRuntimeStoreOf___: target id]) ifTrue: [
 			aStream
 				nextPutAll: CallAst classBodyRuntimeClass;
 				nextPutAll: ' @env1:___classBodyDefinitionalStore___: #''';
 				nextPutAll: target id;
-				nextPutAll: ''' put: ((';
-				nextPutAll: CallAst classBodyRuntimeClass;
-				nextPutAll: ' @env1:___pyAttrLoad___: #''';
-				nextPutAll: target id;
-				nextPutAll: ''') @env1:___augmentedOp___: '.
+				nextPutAll: ''' put: ('.
+			self ___classBodyTargetRead___ printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ' @env1:___augmentedOp___: '.
 			value printSmalltalkWithParenthesisOn: aStream.
 			aStream nextPutAll: ' inplace: #'''; nextPutAll: iSel;
 				nextPutAll: ''' binary: #'''; nextPutAll: binSel; nextPutAll: ''').'.
@@ -820,10 +846,11 @@ AugAssignAst >> printSmalltalkOn: aStream [
 	the store and the (parenthesised) load; emit the cell forms explicitly.
 	test_dict test_str_nonstr's Key3.__eq__ does exactly ``eq_count += 1''."
 	((target isKindOf: NameAst)
-		and: [CallAst classBeingCompiled notNil
-		and: [CallAst inClassBodyValueEmit ~~ true
-		and: [CallAst inBasesEmit ~~ true
-		and: [target ___enclosingFunctionLocalBeyondClass___: target id]]]]) ifTrue: [
+		and: [(CallAst classBeingCompiled notNil
+			and: [CallAst inClassBodyValueEmit ~~ true
+			and: [CallAst inBasesEmit ~~ true
+			and: [target ___enclosingFunctionLocalBeyondClass___: target id]]])
+		or: [target ___classBodyNonlocalBeyondClass___: target id]]) ifTrue: [
 			CallAst addCapturedClassName: target id.
 			CallAst addCapturedWriteName: target id.
 			aStream

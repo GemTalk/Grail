@@ -18,6 +18,7 @@ Class {
 		'closureStack',
 		'positionMap',
 		'attachedSource',
+		'attachedMapSize',
 		'pendingPos',
 		'deferredInstVars',
 		'instVarsResolvedFor',
@@ -786,6 +787,14 @@ PyMethodIRBuilder >> attachPositionMap [
 
 	| full name |
 	(attachedSource isNil or: [positionMap isNil]) ifTrue: [^ self].
+	"ATTACHED ONCE PER SOURCE AND MAP.  A memoized build is generated again for
+	every class its class statement makes (___irRegenerateOn___:), and only
+	``class:'' changes between those generations: the source and the map do
+	not.  Writing the map's comment and re-deriving the node's offsets was 100
+	microseconds of each such generation (P4.6c, measured over namedtuple), so
+	it is skipped while the map is the size it was attached at.  Every setter of
+	the node's source sets attachedSource too, and clears this."
+	attachedMapSize = positionMap size ifTrue: [^ self].
 	full := attachedSource , self positionMapComment.
 	"source: NOT fileName:source: -- only source: re-derives endSrcOffset (and
 	srcOffset/sourceInfo) from the new string, which is the whole point of
@@ -796,6 +805,7 @@ PyMethodIRBuilder >> attachPositionMap [
 	name := methNode fileName.
 	methNode source: full.
 	methNode fileName: name.
+	attachedMapSize := positionMap size.
 	^ self
 
 ]
@@ -1145,6 +1155,17 @@ PyMethodIRBuilder >> deferInstVars [
 
 ]
 
+{ #category : 'building' }
+PyMethodIRBuilder >> defersInstVars [
+	"Whether this is a SHARED build (deferInstVars): one that is generated for
+	a class later, so nothing it builds may be filed on its target class now
+	-- a class-statement helper included (___irNoteClassHelper___:source:
+	classSide:)."
+
+	^ deferredInstVars notNil
+
+]
+
 { #category : 'accessing' }
 PyMethodIRBuilder >> defId [
 	"The class-method registration id this build was made for (importlib
@@ -1250,6 +1271,7 @@ PyMethodIRBuilder >> fileName: aName source: aString [
 	into a kernel node by instVarAt:put: is exactly what this builder should not
 	be doing.  fileName is set separately because source: does not carry it."
 	attachedSource := aString.
+	attachedMapSize := nil.
 	methNode source: (aString ifNil: ['']).
 	methNode fileName: aName.
 	^ self
@@ -1578,7 +1600,7 @@ PyMethodIRBuilder >> install [
 	generatedMethod) and install it in the target class's env-`env` method
 	dictionary, replacing the arity stub.  Answer the GsNMethod."
 
-	| meth |
+	| meth dict sel old |
 	"A deferred build (see deferInstVars) carries named-instVar leaves whose
 	offsets are placeholders until ___resolveDeferredInstVarsOn___: rewrites them for the
 	class actually being installed on.  Generating before that would bake the
@@ -1601,9 +1623,23 @@ PyMethodIRBuilder >> install [
 	meth := self
 		___irPerformingHelpers___: [:entry | self ___irInstalledHelper___: entry]
 		do: [self generatedMethod].
-	self ensureEnvDict at: methNode selector put: meth.
-	Behavior _clearLookupCaches: env.
-	env = 0 ifFalse: [Behavior _clearLookupCaches: 0].
+	dict := self ensureEnvDict.
+	sel := methNode selector.
+	old := dict at: sel otherwise: nil.
+	dict at: sel put: meth.
+	"Refresh the lookup caches for THIS selector of THIS class (and the classes
+	below it), as a source compile does, not every cache in the VM.  This used
+	to be ``Behavior _clearLookupCaches:'' for env and env 0, which invalidates
+	every method lookup cache and every send-site cache of the session: after
+	each install every send anywhere had to look its method up again.  An IR
+	install runs for every def of every class a method-local class statement
+	makes, so a namedtuple paid for it some twenty times over, spread across
+	whatever ran next (#2587).
+	Only env's caches: a lookup in env 0 never reads an env-1 dictionary, and
+	a source compile into env 1 does not touch env 0's.  The env-0 refresh
+	this did as well cost twice the env-1 one (0.09 against 0.05 ms,
+	measured), a millisecond per namedtuple."
+	targetClass _refreshLookupCache: sel oldMethod: old env: env.
 	^ meth
 
 ]
@@ -1984,6 +2020,7 @@ PyMethodIRBuilder >> sourceString: aString fileName: pathString line: anInt [
    attachPositionMap has nothing to append."
 
   attachedSource := aString.
+  attachedMapSize := nil.
   methNode source: aString ; fileName: pathString; lineNumber: anInt  .
   ^ self
 

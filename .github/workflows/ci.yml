@@ -154,6 +154,11 @@ jobs:
       - name: isolated-classes report self-test
         run: tests/scripts/test_isolated_classes_report.sh
 
+      # A timings refresh that kept a slow runner's times would still look
+      # like a plausible file; it would only balance the shards worse.
+      - name: shard-timings refresh self-test
+        run: tests/scripts/test_refresh_shard_timings.sh
+
       # The fixture gate runs tests/python's self-running fixtures under real
       # CPython, so it needs the version the fixtures were written against --
       # the runner's system python3 is 3.10 and predates ExceptionGroup.  This
@@ -463,9 +468,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           # .out logs + stone/gem logs; the extent is deliberately excluded.
+          # out/fresh_classes/ holds one log per class run in a session of its
+          # own beside the shards (PythonTestCase class >> runsInAFreshSession).
           path: |
             *.out
             out/*.out
+            out/fresh_classes/*.out
             testing/*.log
             testing/log/**
 

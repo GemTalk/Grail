@@ -231,14 +231,19 @@ NamedExprAst >> ___irClassCellTargetName___ [
 	decorators or keywords (``@d := deco'', ``class C(metaclass=(m := M))''),
 	which evaluate in the scope ENCLOSING the class statement and are emitted
 	under inDecoratorEmit: there ``d'' is the enclosing function's own local,
-	not a cell, so the guard stands down as it does for inBasesEmit."
+	not a cell, so the guard stands down as it does for inBasesEmit.
+
+	A walrus in a CLASS BODY that declared the name ``nonlocal'', where the
+	name is a local of a function beyond the class whose method holds the
+	class statement, writes the cell too (#2434)."
 
 	^ ((target isKindOf: NameAst)
-		and: [CallAst classBeingCompiled notNil
-		and: [CallAst inClassBodyValueEmit ~~ true
-		and: [CallAst inBasesEmit ~~ true
-		and: [CallAst inDecoratorEmit ~~ true
-		and: [target ___enclosingFunctionLocalBeyondClass___: target id]]]]])
+		and: [(CallAst classBeingCompiled notNil
+			and: [CallAst inClassBodyValueEmit ~~ true
+			and: [CallAst inBasesEmit ~~ true
+			and: [CallAst inDecoratorEmit ~~ true
+			and: [target ___enclosingFunctionLocalBeyondClass___: target id]]]])
+		or: [target ___classBodyNonlocalBeyondClass___: target id]])
 			ifTrue: [target id]
 			ifFalse: [nil]
 

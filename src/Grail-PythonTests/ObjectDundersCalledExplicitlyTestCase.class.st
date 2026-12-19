@@ -13,8 +13,9 @@ ObjectDundersCalledExplicitlyTestCase >> testObjectsDundersCalledExplicitlyAreTh
 	"tests/python/object_dunders_called_explicitly_are_the_defaults.py: the
 	explicit and super() forms of object's dunders answer object's defaults,
 	whatever the class was given after it was built; repr(), str(), format(),
-	``!r'' and ``%r'' still reach the installed method; object.__ne__ negates
-	the truth of __eq__'s answer.  Each check agrees with CPython 3.14."
+	``!r'' and ``%r'' still reach the installed method.  Each check agrees
+	with CPython 3.14.  (object.__ne__ negating the truth of a non-bool
+	__eq__ is ne_from_a_non_bool_eq.py's, NeFromANonBoolEqTestCase.)"
 
 	| fixture |
 	importlib @env1:modules removeKey: #'object_dunders_called_explicitly_are_the_defaults' ifAbsent: [].
@@ -23,6 +24,6 @@ ObjectDundersCalledExplicitlyTestCase >> testObjectsDundersCalledExplicitlyAreTh
 		name: 'object_dunders_called_explicitly_are_the_defaults'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '14 checks, 0 disagreeing [], keys match: True'
+		equals: '13 checks, 0 disagreeing [], keys match: True'
 
 ]

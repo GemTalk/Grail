@@ -6,46 +6,38 @@ not found from a subclass of the class that names that base, and lost to a
 later base's where it was: Object >> ___secondaryBaseAttr___:name:.
 
 The tests load tests/python/second_base_values.py and compare every check with
-CPython's answer, on the IR arm and on the text arm."
+CPython's answer."
 Class {
 	#name : 'SecondBaseValuesTestCase',
-	#superclass : 'PythonTestCase',
+	#superclass : 'CPythonFixtureTestCase',
 	#category : 'Grail-SUnit'
 }
 
-{ #category : 'Grail-Helpers' }
-SecondBaseValuesTestCase >> ___checkFixtureUnderIR___: irCodegen [
-	"Compile the fixture on the IR arm (irCodegen true) or the text arm, and
-	assert that every check agrees with CPython."
+{ #category : 'Grail-Fixture' }
+SecondBaseValuesTestCase >> fixtureCheckCount [
 
-	| mod bad |
-	self ___forget___.
-	importlib ___irCodegenForce___: irCodegen.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/tests/python/second_base_values.py'
-		name: 'secondbase'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'r') @env1:__len__) equals: 44.
-	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: bad size = 0
-		description: ((1 to: bad size) collect: [:i | (bad at: i) asString]) printString
+	^ 44
 
 ]
 
-{ #category : 'Grail-Helpers' }
-SecondBaseValuesTestCase >> ___forget___ [
+{ #category : 'Grail-Fixture' }
+SecondBaseValuesTestCase >> fixtureModuleName [
 
-	(importlib @env1:modules) removeKey: #'secondbase' ifAbsent: [].
-	self ___forgetCanonicalModule___: 'secondbase'
+	^ 'secondbase'
 
 ]
 
-{ #category : 'Grail-Setup' }
-SecondBaseValuesTestCase >> tearDown [
+{ #category : 'Grail-Fixture' }
+SecondBaseValuesTestCase >> fixturePath [
 
-	importlib ___irCodegenEnabledInvalidate___.
-	self ___forget___.
-	super tearDown
+	^ 'tests/python/second_base_values.py'
+
+]
+
+{ #category : 'Grail-Fixture' }
+SecondBaseValuesTestCase >> fixtureResultsName [
+
+	^ #'r'
 
 ]
 
@@ -64,20 +56,5 @@ SecondBaseValuesTestCase >> testAClassBodyAttributeNeedsNoMroWalk [
 	values := SessionTemps current at: #'GrailOffChainValues' otherwise: nil.
 	self assert: (values includes: #'lam').
 	self deny: (values includes: #'bodyOnly')
-
-]
-
-{ #category : 'Grail-Tests' }
-SecondBaseValuesTestCase >> testTheFixtureAgreesWithCPython [
-
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___checkFixtureUnderIR___: true
-
-]
-
-{ #category : 'Grail-Tests' }
-SecondBaseValuesTestCase >> testTheFixtureAgreesWithCPythonOnTheTextArm [
-
-	self ___checkFixtureUnderIR___: false
 
 ]

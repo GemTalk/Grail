@@ -69,6 +69,17 @@ out nextPutAll: 'GRAIL_CLASS_RESULT|class='; nextPutAll: name;
   nextPutAll: '|ms='; nextPutAll: (System _timeMs - t0) printString;
   nextPutAll: '|tests='; nextPutAll: leaves size printString;
   nextPutAll: '|'; nextPutAll: result printString; lf.
+"IR fallbacks over the class's session, as runTestsShard.gs's GRAIL_SHARD_IR
+for a shard: scripts/run_tests.sh holds a strict run to zero, and runs some
+classes in sessions of their own (PythonTestCase class >> runsInAFreshSession)."
+[| st |
+  st := importlib ___irStats___.
+  out nextPutAll: 'GRAIL_CLASS_IR|class='; nextPutAll: name;
+    nextPutAll: '|strict='; nextPutAll: (st at: #strict) printString;
+    nextPutAll: '|fallbacks='; nextPutAll: (st at: #sessionFallbacks) printString;
+    nextPutAll: '|invariants='; nextPutAll: (st at: #sessionInvariants) printString; lf]
+  on: Error do: [:e | out nextPutAll: 'GRAIL_CLASS_IR|class='; nextPutAll: name;
+    nextPutAll: '|unreadable='; nextPutAll: e messageText asString; lf].
 result hasPassed
   ifTrue: [ExitClientError signal: 'class passed' status: 0]
   ifFalse: [

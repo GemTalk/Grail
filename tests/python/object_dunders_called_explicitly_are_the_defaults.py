@@ -133,14 +133,6 @@ r['dataclass_super_eq_and_hash'] = [
 ]
 
 
-class NonBoolEq:
-    def __eq__(self, other):
-        return 'truthy'
-
-
-r['ne_negates_the_truth_of_eq'] = [NonBoolEq() != 1, object.__ne__(NonBoolEq(), 1)]
-
-
 class D:
     pass
 
@@ -166,7 +158,6 @@ EXPECTED = {
     'explicit_eq_ne_ignore_installed_ones': ['Ceq', 'Cne', NotImplemented, False],
     'explicit_orderings_answer_not_implemented': ['Clt', True, True, True, True],
     'dataclass_super_eq_and_hash': [True, True, True, True],
-    'ne_negates_the_truth_of_eq': [False, False],
     'assigning_object_repr_is_the_default': [True, True],
 }
 

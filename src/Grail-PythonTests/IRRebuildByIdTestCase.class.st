@@ -160,20 +160,23 @@ IRRebuildByIdTestCase >> testAGoneFileIsRefused [
 ]
 
 { #category : 'Grail-Tests' }
-IRRebuildByIdTestCase >> testAMethodLocalIdIsRefusedAsMemo [
+IRRebuildByIdTestCase >> testAMethodLocalIdIsRebuiltFromItsEnclosingDef [
 	"A method-local class's ids are registered by the build of its enclosing
-	def, not by the module's own emit, so a rebuild by id does not find them
-	(P4.6c's rebuild of the enclosing def will)."
+	def, not by the module's own emit, so the harvest does not find them.
+	With no memo, a rebuild by id rebuilds that def (P4.6c), which makes the
+	memo again: the id's builder, carrying the id."
 
-	| mod local id |
+	| mod local id builder |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
 	mod := self ___load___.
 	local := (mod @env1:___pyAttrLoad___: #'local') @env1:__call__: 7.
 	id := (self ___idsOf___: local) at: 'm'.
 	importlib ___irBuilderCacheReset___.
-	self assert: (self ___reasonFor___: id check: nil) equals: 'memo-id'.
-	"Memoized: asked again, it is refused the same way."
-	self assert: (self ___reasonFor___: id check: nil) equals: 'memo-id'
+	SessionTemps current removeKey: #'___grailIRSharedMethods___' ifAbsent: [].
+	self assert: (self ___reasonFor___: id check: nil) isNil.
+	builder := importlib ___irBuilderForId___: id.
+	self assert: builder defId equals: id asString.
+	self assert: ((importlib ___irSharedMethodTable___ at: id asSymbol) at: 2) == builder
 
 ]
 
@@ -193,7 +196,7 @@ IRRebuildByIdTestCase >> testAnUnknownIdInstallsTheRebuiltDef [
 	(``rebuilt''); run again, it regenerates from that build (``id-cache'').
 	An id it cannot rebuild compiles the statement's literal and says why."
 
-	| mod base local id installs |
+	| mod base local id installs parts |
 	importlib ___irCodegenSupported___ ifFalse: [^ self assert: true].
 	mod := self ___load___.
 	base := self ___class___: 'Base' of: mod.
@@ -210,10 +213,15 @@ IRRebuildByIdTestCase >> testAnUnknownIdInstallsTheRebuiltDef [
 	self deny: (base includesSelector: #'p46_unused' environmentId: 1).
 	self assert: (self eval: 'B().plain(5)' with: { #B -> base }) printString
 		equals: (self eval: '(''plain'', 5)') printString.
-	"A method-local class's id: refused as memo-id, the literal compiled."
+	"An id in a method-local class that its enclosing def does not register
+	(P4.6c rebuilds that def, and the memo it makes has no such id): refused
+	as memo-id, the literal compiled."
 	local := (mod @env1:___pyAttrLoad___: #'local') @env1:__call__: 3.
-	importlib ___irInstallDef: ((self ___idsOf___: local) at: 'm') on: local
-		or: 'p46_literal ^ 42' category: 'Grail-Class Methods'.
+	parts := ((self ___idsOf___: local) at: 'm') asString subStrings: '|'.
+	parts at: 4 put: 'nosuch'.
+	importlib ___irInstallDef: (String new: 0) , (parts inject: '' into: [:acc :p |
+			acc isEmpty ifTrue: [p] ifFalse: [acc , '|' , p]])
+		on: local or: 'p46_literal ^ 42' category: 'Grail-Class Methods'.
 	installs := importlib ___irStats___ at: #installs.
 	self assert: (installs at: 'rebuild-refused:memo-id' otherwise: 0) equals: 1.
 	self assert: (local includesSelector: #'p46_literal' environmentId: 1)

@@ -8,8 +8,15 @@ plain assignment only.
 tests/python/class_body_global_nonlocal_stores.py holds the checks -- every
 form in a module-level class, a class in a class, a function-local class (and
 one whose function binds the same names), a class in a class in a function,
-a class in a method, and the undeclared control -- and agrees with CPython
-3.14.  Its DIFFS lists the checks that disagree.
+a class in a method, a class in a method of a function-local class declaring
+the function's names nonlocal (#2434), and the undeclared control -- and
+agrees with CPython 3.14.  Its DIFFS lists the checks that disagree.
+
+The fixture's Aug and Read rows declare nothing (#2431): a name the class body
+binds is a local of the body, read with LOAD_NAME -- the class namespace, the
+globals, the builtins.  ``x += v'' with no class binding yet read x as a CLASS
+ATTRIBUTE and raised AttributeError, and a read of a name the body binds later
+answered an enclosing function's local of that name.
 "
 Class {
 	#name : 'ClassBodyGlobalNonlocalStoresTestCase',

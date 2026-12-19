@@ -813,10 +813,13 @@ KeyValueDictionary >> __ne__: other [
 	"Return True if dictionaries do not have the same (key, value) pairs.
 	Forwards the PUNT rather than negating it: __eq__ now answers
 	NotImplemented for a non-mapping, and sending ``not'' to that
-	symbol is a doesNotUnderstand.  Same shape as AbstractPyStr>>__ne__."
+	symbol is a doesNotUnderstand.  Same shape as AbstractPyStr>>__ne__.
+	The comparison is dict's own, never a subclass's __eq__
+	(___builtinEq___:): through that one, ``class D(dict)'' whose __eq__
+	answered 'yes' had ``D() != {}'' answer 'yes'."
 
 	| r |
-	r := self __eq__: other.
+	r := self ___builtinEq___: other.
 	r == true ifTrue: [^ false].
 	r == false ifTrue: [^ true].
 	^ r

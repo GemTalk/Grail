@@ -51,7 +51,7 @@ out nextPutAll: 'GRAIL_ISOLATED_PLAN|partition='; nextPutAll: idx printString;
   nextPutAll: '|digest='; nextPutAll: plan digest printString;
   nextPutAll: '|classes='; nextPutAll: mine size printString;
   nextPutAll: '|tests='; nextPutAll: (plan testCountOn: idx) printString;
-  nextPutAll: '|plannedMs='; nextPutAll: (plan plannedMsOn: idx) printString;
+  nextPutAll: '|plannedMs='; nextPutAll: ((plan plannedMsOn: idx) + (plan plannedFreshMsOn: idx)) printString;
   nextPutAll: '|suiteClasses='; nextPutAll: suiteClasses printString;
   nextPutAll: '|suiteTests='; nextPutAll: plan suiteSize printString; lf.
 mine do: [:each |

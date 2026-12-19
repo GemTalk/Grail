@@ -377,10 +377,25 @@ static void install_value_type_slots(void);   /* below, with the number protocol
    through the subtype's allocator.  PyO3 creates EVERY pyclass instance whose
    base is object by calling PyBaseObject_Type's tp_new with the subtype, and
    with it NULL answered ``TypeError: base type without tp_new'' for the first
-   instance pydantic_core makes at import. */
+   instance pydantic_core makes at import.
+
+   Arguments are refused as object_new refuses them, for a C type that has
+   object's tp_new and no __init__ to take them: ``T(1)'' is "T() takes no
+   arguments".  A spec type on object with neither slot is one.  A subtype
+   mirror is not checked: whether its Python class has an __init__ is the
+   class's to say (ShimForeignSubclass class>>___grailMetaclassCall___:kw:). */
 extern "C" PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);
+static void *foreign_tp_init(PyTypeObject *t);
+static PyObject *object_tp_new(PyTypeObject *subtype, PyObject *args, PyObject *kwds);
+static int type_takes_no_args(PyTypeObject *t) {
+    return t->tp_new == object_tp_new && foreign_tp_init(t) == NULL;
+}
 static PyObject *object_tp_new(PyTypeObject *subtype, PyObject *args, PyObject *kwds) {
-    (void)args; (void)kwds;
+    if (((args != NULL && PyTuple_Size(args) > 0) || (kwds != NULL && PyDict_Size(kwds) > 0))
+            && !is_subtype_mirror(subtype) && type_takes_no_args(subtype)) {
+        PyErr_Format(PyExc_TypeError, "%.200s() takes no arguments", subtype->tp_name);
+        return NULL;
+    }
     allocfunc alloc = subtype->tp_alloc ? subtype->tp_alloc : PyType_GenericAlloc;
     return alloc(subtype, 0);
 }
@@ -4532,6 +4547,75 @@ static int foreign_op_present(PyTypeObject *t, const ForeignOpDef *d) {
     return 0;
 }
 
+/* What answers op on t along its tp_base chain, for comparing a type with
+   its base: the slot (two, for an op a mapping or a sequence can answer)
+   and, for __hash__, whether t is unhashable.  Only the slots CPython's
+   add_operators makes a wrapper for: __iter__ is tp_iter alone, not a
+   sequence's sq_item, and __len__ is not the length a str or bytes
+   subtype has from its builtin base. */
+typedef struct { void *a, *b; int unhashable; } ForeignOpSlots;
+static ForeignOpSlots foreign_op_slots(PyTypeObject *t, const ForeignOpDef *d) {
+    ForeignOpSlots s = {NULL, NULL, 0};
+    if (t == NULL || FOREIGN_SLOT_STOP(t)) return s;
+    switch (d->kind) {
+        case FOP_BIN: case FOP_RBIN: case FOP_IBIN: case FOP_UNARY: case FOP_BOOL:
+            s.a = foreign_nb_slot(t, d->off); break;
+        case FOP_CMP:      s.a = foreign_tp_richcompare(t); break;
+        case FOP_LEN:
+            s.a = foreign_mp_length(t);
+            s.b = FOREIGN_SLOT(t, T->tp_as_sequence ? (void *)T->tp_as_sequence->sq_length : NULL);
+            break;
+        case FOP_HASH:
+            s.a = (void *)foreign_tp_hash(t, &s.unhashable);
+            /* A subtype of float, str or bytes that compares but has no hash
+               slot hashes as the built-in does (float_subtype_op,
+               text_subtype_op), so it is hashable, by a hash of its own
+               where its base has none: numpy.float64's tp_hash is a copy of
+               float's, which CPython's dict lists as float64's own, and
+               which is NULL in the shim.  &PyFloat_Type stands for that
+               hash. */
+            if (s.a == NULL && s.unhashable
+                    && (PyType_IsSubtype(t, &PyFloat_Type) || is_text_subtype(t))) {
+                s.a = (void *)&PyFloat_Type;
+                s.unhashable = 0;
+            }
+            break;
+        case FOP_ITER:     s.a = foreign_tp_iter(t); break;
+        case FOP_NEXT:     s.a = foreign_tp_iternext(t); break;
+        case FOP_GETITEM:  s.a = foreign_mp_subscript(t); s.b = foreign_sq_item(t); break;
+        case FOP_SETITEM:
+        case FOP_DELITEM:  s.a = foreign_mp_ass(t); s.b = foreign_sq_ass_item(t); break;
+        case FOP_CONTAINS: s.a = foreign_sq_contains(t); break;
+        case FOP_INIT:     s.a = foreign_tp_init(t); break;
+        default: break;
+    }
+    return s;
+}
+
+/* Does t define op ITSELF, so that CPython's add_operators put an entry for
+   it in t's own __dict__ when PyType_Ready ran?  That ran before
+   inherit_slots, so it saw only the slots t's C set.  Here the shim has
+   copied some down already (tp_init, tp_hash, tp_richcompare, ...) and
+   finds the suites along tp_base, so the test is that what answers op on t
+   is not what answers it on t's base.  A type that sets the very function
+   its base has reads as inheriting it. */
+static int foreign_owns_op(PyTypeObject *t, const ForeignOpDef *d) {
+    if (t == NULL || FOREIGN_SLOT_STOP(t) || d->kind == FOP_CONCAT) return 0;
+    ForeignOpSlots mine = foreign_op_slots(t, d), base = foreign_op_slots(t->tp_base, d);
+    if (mine.a == base.a && mine.b == base.b && mine.unhashable == base.unhashable) return 0;
+    return mine.a != NULL || mine.b != NULL || (d->kind == FOP_HASH && mine.unhashable);
+}
+
+/* Does t have a tp_new of its own, for which CPython's type_ready_set_new
+   put a ``__new__'' in t's dict -- not none, and not the one PyType_Ready
+   copied down from its base? */
+static int foreign_owns_new(PyTypeObject *t) {
+    if (t == NULL || FOREIGN_SLOT_STOP(t) || t->tp_new == NULL
+            || (t->tp_flags & Py_TPFLAGS_DISALLOW_INSTANTIATION))
+        return 0;
+    return t->tp_base == NULL || t->tp_base->tp_new != t->tp_new;
+}
+
 static PyObject *foreign_not_implemented(void) {
     Py_INCREF(Py_NotImplemented);
     return Py_NotImplemented;
@@ -5037,11 +5121,34 @@ static PyObject *new_method_wrapper(PyObject *self, const ForeignOpDef *op) {
     return (PyObject *)m;
 }
 
+/* t's own entry for op, as CPython's add_operators put it in t's dict: the
+   slot wrapper for a slot t defines itself (foreign_owns_op), and None as
+   __hash__ for a type that makes itself unhashable -- ndarray's
+   ``__hash__ = None'', which collections.abc.Hashable reads.  Kept in t's
+   tp_dict like every descriptor a type read makes, so the dict and the
+   attribute answer one object.  New reference, or NULL with no error: not
+   t's own. */
+static PyObject *foreign_own_op_entry(PyTypeObject *t, const ForeignOpDef *d) {
+    if (!foreign_owns_op(t, d)) return NULL;
+    PyObject *v = t->tp_dict != NULL ? PyDict_GetItemString(t->tp_dict, d->name) : NULL;
+    if (v != NULL) return Py_NewRef(v);
+    if (d->kind == FOP_HASH && foreign_op_slots(t, d).unhashable)
+        return cache_type_descr(t, d->name, Py_NewRef(Py_None));
+    return cache_type_descr(t, d->name, new_slot_wrapper(t, d));
+}
+
 /* ``T.__new__'' for a wheel's type with a tp_new: CPython's tp_new_wrapper,
    which add_tp_new_wrapper puts in every such type's dict.  It takes the
    class to make first -- ``ndarray.__new__(memmap, shape, ...)'', how numpy's
    own subclasses build themselves -- checks that it is a subtype of T, and
-   calls T's tp_new with it. */
+   calls T's tp_new with it.
+
+   And that T's tp_new is the class's own, as tp_new_wrapper checks it: the
+   class's nearest C base (past the mirrors of Python classes, as CPython
+   steps past slot_tp_new) must make its instances with the same tp_new.  A
+   type with none -- Py_TPFLAGS_DISALLOW_INSTANTIATION, or a static type on
+   object that names none -- reads ``T.__new__'' as object's, and calling it
+   made an uninitialised instance where CPython answers "cannot create". */
 static PyObject *grail_tp_new_wrapper(PyObject *self, PyObject *args, PyObject *kwds) {
     PyTypeObject *type = (PyTypeObject *)self;
     Py_ssize_t n = args ? PyTuple_Size(args) : 0;
@@ -5064,6 +5171,15 @@ static PyObject *grail_tp_new_wrapper(PyObject *self, PyObject *args, PyObject *
     }
     if (type->tp_new == NULL) {
         PyErr_Format(PyExc_TypeError, "cannot create '%.200s' instances", subtype->tp_name);
+        return NULL;
+    }
+    PyTypeObject *staticbase = subtype_real_base(subtype);
+    if (staticbase != NULL && staticbase->tp_new != type->tp_new) {
+        if (staticbase->tp_new == NULL)
+            PyErr_Format(PyExc_TypeError, "cannot create '%.200s' instances", subtype->tp_name);
+        else
+            PyErr_Format(PyExc_TypeError, "%.200s.__new__(%.200s) is not safe, use %.200s.__new__()",
+                         type->tp_name, subtype->tp_name, staticbase->tp_name);
         return NULL;
     }
     PyObject *rest = PyTuple_GetSlice(args, 1, n);
@@ -5249,8 +5365,13 @@ static PyObject *foreign_value_attr(PyObject *obj, PyTypeObject *t, const char *
 extern "C" PyObject *PyMethod_New(PyObject *func, PyObject *self);   /* shim_numpy.cc */
 /* A C type's own names, as its __dict__ has them in CPython: its tp_dict
    (what Cython and cache_type_descr put there) and what PyType_Ready would
-   have added from the method, member and getset tables.  Each name once,
-   appended to the list ``into''. */
+   have added -- from the method, member and getset tables, add_operators'
+   wrapper for each slot the type defines itself (with ``__hash__ = None''
+   for one that makes itself unhashable), and type_ready_set_new's
+   ``__new__''.  Without the slots, ``'__len__' in ndarray.__dict__'' was
+   False, and collections.abc, which reads these dicts, called ndarray
+   neither Sized nor Iterable but Hashable.  Each name once, appended to the
+   list ``into''. */
 static void foreign_type_own_names(PyTypeObject *t, PyObject *into) {
     PyObject *seen = PyDict_New();
     if (seen == NULL) { PyErr_Clear(); return; }
@@ -5272,6 +5393,9 @@ static void foreign_type_own_names(PyTypeObject *t, PyObject *into) {
         if (m->name[0] != '_' || m->name[1] != '_' || strstr(m->name, "offset__") == NULL)
             GRAIL_ADD_NAME(m->name);
     for (PyGetSetDef *g = t->tp_getset; g && g->name; g++) GRAIL_ADD_NAME(g->name);
+    for (const ForeignOpDef *d = g_foreign_ops; d->name != NULL; d++)
+        if (foreign_owns_op(t, d)) GRAIL_ADD_NAME(d->name);
+    if (foreign_owns_new(t)) GRAIL_ADD_NAME("__new__");
 #undef GRAIL_ADD_NAME
     Py_DECREF(seen);
     PyErr_Clear();
@@ -5289,10 +5413,37 @@ static PyObject *foreign_type_doc(PyTypeObject *t) {
     return _grail_doc_from_internal_doc(t->tp_name, t->tp_doc);
 }
 
+/* ``T.__dict__[k]'' for a name foreign_type_own_names listed: what T's
+   dict holds, T's own operator entry, or what a read of ``T.k'' answers --
+   except for ``__dict__'' and ``__doc__'', which a read off the type answers
+   for the type itself.  A type with a tp_dictoffset declares a getset named
+   __dict__, and reading that answers this mapping: asking for it here
+   recursed until the gem ran out of memory (``_grail_demo.Box.__dict__'',
+   ``numpy.ufunc.__dict__'').  ``T.__doc__'' is the type's doc string, while
+   CPython's entry for a type with a __doc__ getset (``numpy.ufunc'') is the
+   getset.  Either entry is the descriptor from T's own tables, made here
+   and not kept: kept in T's dict, it would be what ``T.__doc__'' and an
+   instance's ``__dict__'' read find first.  Without one there is no entry,
+   and foreign_type_dict adds the doc string. */
+static PyObject *foreign_type_own_value(PyTypeObject *t, const char *k) {
+    PyObject *v = t->tp_dict != NULL ? PyDict_GetItemString(t->tp_dict, k) : NULL;
+    if (v != NULL) return Py_NewRef(v);
+    const ForeignOpDef *op = foreign_op_named(k);
+    if (op != NULL && (v = foreign_own_op_entry(t, op)) != NULL) return v;
+    if (strcmp(k, "__dict__") == 0 || strcmp(k, "__doc__") == 0) {
+        for (PyGetSetDef *g = t->tp_getset; g && g->name; g++)
+            if (strcmp(g->name, k) == 0) return PyDescr_NewGetSet(t, g);
+        for (PyMemberDef *m = t->tp_members; m && m->name; m++)
+            if (strcmp(m->name, k) == 0) return PyDescr_NewMember(t, m);
+        return NULL;
+    }
+    return foreign_generic_getattr((PyObject *)t, k);
+}
+
 /* ``T.__dict__'': a read-only view of the type's own entries, each the
    object ``T.name'' answers (a method or member descriptor, a getset, a
-   value), plus __doc__.  It was a miss, so vars(T) listed the proxy's
-   Smalltalk instance variables and inspect saw no methods. */
+   slot wrapper, a value), plus __doc__.  It was a miss, so vars(T) listed
+   the proxy's Smalltalk instance variables and inspect saw no methods. */
 static PyObject *foreign_type_dict(PyTypeObject *t) {
     PyObject *names = PyList_New(0);
     PyObject *d = PyDict_New();
@@ -5302,9 +5453,7 @@ static PyObject *foreign_type_dict(PyTypeObject *t) {
         PyObject *n = PyList_GetItem(names, i);
         const char *k = PyUnicode_AsUTF8(n);
         if (k == NULL) continue;
-        PyObject *v = t->tp_dict != NULL ? PyDict_GetItemString(t->tp_dict, k) : NULL;
-        if (v != NULL) Py_INCREF(v);
-        else v = foreign_generic_getattr((PyObject *)t, k);
+        PyObject *v = foreign_type_own_value(t, k);
         if (v == NULL) { PyErr_Clear(); continue; }
         PyDict_SetItem(d, n, v);
         Py_DECREF(v);
@@ -5393,14 +5542,29 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         if (strcmp(name, "__doc__") == 0) return foreign_type_doc(t);
         if (strcmp(name, "__dict__") == 0) return foreign_type_dict(t);
     }
-    /* ``T.__new__'', on T itself only: its tp_new_wrapper, kept in T's dict
-       as CPython keeps it, so every read answers the same object.  Before a
-       base's: numpy.generic.__new__, once read, answered for
-       numpy.float32.__new__ and built a 0.0. */
+    /* ``T.__new__'': the tp_new_wrapper of the type T's tp_new comes from,
+       kept in that type's dict as CPython keeps it, so every read answers
+       the same object.  Not a base's with another tp_new: numpy.generic.__new__,
+       once read, answered for numpy.float32.__new__ and built a 0.0.  Not a
+       new one of T's for a tp_new PyType_Ready copied down either: that left
+       a ``__new__'' in T's __dict__ that CPython's has not, once anything had
+       read it.  A tp_new copied from one of the shim's builtins (a float
+       subtype that sets none) has no wheel type to keep it, and is made per
+       read. */
     if (is_type && strcmp(name, "__new__") == 0) {
         PyTypeObject *t = subtype_real_base(start);
-        if (t->tp_new != NULL && (t->tp_dict == NULL || PyDict_GetItemString(t->tp_dict, name) == NULL))
+        if (t != NULL && t->tp_new != NULL) {
+            for (;;) {
+                PyObject *v = t->tp_dict != NULL ? PyDict_GetItemString(t->tp_dict, name) : NULL;
+                if (v != NULL) return Py_NewRef(v);
+                PyTypeObject *b = t->tp_base;
+                if (b == NULL || b->tp_new != t->tp_new) break;
+                if (FOREIGN_SLOT_STOP(b))
+                    return PyCMethod_New(&grail_tp_new_def, (PyObject *)t, NULL, NULL);
+                t = b;
+            }
             return cache_type_descr(t, name, PyCMethod_New(&grail_tp_new_def, (PyObject *)t, NULL, NULL));
+        }
     }
     /* ``T.__init__'' too: the slot wrapper of the type T's tp_init comes
        from -- T's own, or the base's that PyType_Ready copied down -- kept in
@@ -5425,6 +5589,8 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
             return cache_type_descr(t, name, new_slot_wrapper(t, foreign_op_named(name)));
         }
     }
+    const ForeignOpDef *op = NULL;      /* looked up once a level misses */
+    int op_known = 0;
     MroWalk w;
     PyTypeObject *value_base = NULL;   /* the str, bytes, float or complex passed */
     for (PyTypeObject *t = mro_first(&w, start); t != NULL; t = mro_next(&w)) {
@@ -5441,6 +5607,17 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         PyMemberDef *mb = v == NULL && ml == NULL && gs == NULL ? t->tp_members : NULL;
         while (mb && mb->name && strcmp(mb->name, name) != 0) mb++;
         if (mb && !mb->name) mb = NULL;
+        /* An operator t defines itself is in t's dict, as add_operators put
+           it there: its slot wrapper, or ndarray's ``__hash__ = None''.  So
+           a read answers the entry ``T.__dict__'' lists, from the type that
+           defines the slot -- ``ndarray.__hash__'' was object's, and a C
+           subtype's ``__add__'' a wrapper of its own that its __dict__ then
+           listed although its base's slot answered it. */
+        PyObject *own = NULL;
+        if (v == NULL && ml == NULL && gs == NULL && mb == NULL) {
+            if (!op_known) { op = foreign_op_named(name); op_known = 1; }
+            if (op != NULL && (own = foreign_own_op_entry(t, op)) != NULL) v = own;
+        }
         if (v == NULL && ml == NULL && gs == NULL && mb == NULL) continue;
         /* Grail's str comes before numpy.generic in numpy.str_'s MRO, and its
            __format__ and __sizeof__ before generic's. */
@@ -5448,7 +5625,7 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
             return is_type ? PyObject_GetAttrString((PyObject *)value_base, name)
                            : foreign_value_attr(obj, value_base, name);
         if (v != NULL) {
-            Py_INCREF(v);
+            if (own == NULL) Py_INCREF(v);
             if (is_type) return v;
             /* A descriptor found in the type's dict binds to an instance, as
                in CPython's PyObject_GenericGetAttr.  A type read caches one
@@ -5493,10 +5670,14 @@ static PyObject *foreign_generic_getattr(PyObject *obj, const char *name) {
         return PyCMethod_New(&grail_descr_set_def, obj, NULL, NULL);
     if (is_type && strcmp(name, "__getattribute__") == 0)
         return cache_type_descr(start, name, PyCMethod_New(&grail_getattribute_def, obj, NULL, NULL));
-    /* An operator dunder the type implements as a slot: its slot wrapper. */
-    const ForeignOpDef *op = foreign_op_named(name);
+    /* An operator the type answers that no type defines in CPython's sense
+       -- iteration through a sequence's sq_item, a str subtype's length --
+       still has a wrapper, made per read: kept in the type's dict, it would
+       join T.__dict__ and make ``Row'' Iterable once anything had read
+       ``Row.__iter__''.  Every other operator was found above. */
+    if (!op_known) op = foreign_op_named(name);
     if (op != NULL && foreign_op_present(start, op)) {
-        if (is_type) return cache_type_descr(start, name, new_slot_wrapper(start, op));
+        if (is_type) return new_slot_wrapper(start, op);
         return new_method_wrapper(obj, op);
     }
     /* PAST THE C CHAIN, GRAIL'S.  A wheel's type whose tp_base chain reaches
@@ -9055,6 +9236,16 @@ static PyObject *type_from_spec_impl(PyObject *module, PyType_Spec *spec,
        slot runs its base's __init__. */
     if (type->tp_init == NULL && type->tp_base)
         type->tp_init = type->tp_base->tp_init;
+    /* And tp_new, as type_ready_set_new gives a heap type it: a spec with no
+       Py_tp_new gets its base's -- object's too, so a spec type on object
+       can be called -- and Py_TPFLAGS_DISALLOW_INSTANTIATION leaves it none,
+       whatever the spec names.  It was left NULL, so such a type, and every
+       Python subclass of it that defines no __new__, answered "cannot
+       create 'T' instances". */
+    if (type->tp_flags & Py_TPFLAGS_DISALLOW_INSTANTIATION)
+        type->tp_new = NULL;
+    else if (type->tp_new == NULL && type->tp_base)
+        type->tp_new = type->tp_base->tp_new;
 
     return (PyObject *)type;
 }
@@ -9760,6 +9951,18 @@ static OopType shimForeignTypeCheck(OopType objOop, OopType typeOop, OopType wan
     }
     if (sub == (PyTypeObject *)t) return OOP_TRUE;
     return PyType_IsSubtype(sub, (PyTypeObject *)t) ? OOP_TRUE : OOP_FALSE;
+}
+
+/* shimForeignTypeTakesNoArgs: whether the C type at typeOop makes its
+   instances with object's tp_new and has no tp_init along its bases, so that
+   a Python subclass defining neither __new__ nor __init__ takes no arguments,
+   as object_new has it (ShimForeignSubclass class>>___grailMetaclassCall___:
+   kw:).  object_tp_new checks a call of the type itself. */
+static OopType shimForeignTypeTakesNoArgs(OopType typeOop)
+{
+    PyObject *t = (PyObject *)(intptr_t)GciOopToI64(typeOop);
+    if (!plausible_pyobj(t)) return OOP_FALSE;
+    return type_takes_no_args((PyTypeObject *)t) ? OOP_TRUE : OOP_FALSE;
 }
 
 /* shimForeignSequenceCheck: CPython's PySequence_Check for a wheel's own
@@ -12180,6 +12383,7 @@ extern "C" void GciUserActionInit(void) {
     GCI_DECLARE_ACTION("shimForeignStr", shimForeignStr, 2);
     GCI_DECLARE_ACTION("shimForeignStrValue", shimForeignStrValue, 1);
     GCI_DECLARE_ACTION("shimForeignTypeCheck", shimForeignTypeCheck, 3);
+    GCI_DECLARE_ACTION("shimForeignTypeTakesNoArgs", shimForeignTypeTakesNoArgs, 1);
     GCI_DECLARE_ACTION("shimForeignSequenceCheck", shimForeignSequenceCheck, 1);
     GCI_DECLARE_ACTION("shimForeignIsBaseType", shimForeignIsBaseType, 1);
     GCI_DECLARE_ACTION("shimArrayDispatcherParts", shimArrayDispatcherParts, 1);

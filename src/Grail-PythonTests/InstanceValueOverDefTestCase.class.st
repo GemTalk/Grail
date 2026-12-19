@@ -7,61 +7,31 @@ store on an instance gave the send's self-send dispatchers only a callable, so
 the def ran.  A value that is not callable now gets them too when a def of its
 name is there to stand over (Object class >> ___grailInstanceValueTakesADefsCalls___:).
 
-The tests load tests/python/instance_value_over_def.py and compare every check
-with CPython's answer, on the IR arm and on the text arm."
+The test loads tests/python/instance_value_over_def.py and compares every check
+with CPython's answer."
 Class {
 	#name : 'InstanceValueOverDefTestCase',
-	#superclass : 'PythonTestCase',
+	#superclass : 'CPythonFixtureTestCase',
 	#category : 'Grail-SUnit'
 }
 
-{ #category : 'Grail-Helpers' }
-InstanceValueOverDefTestCase >> ___checkFixtureUnderIR___: irCodegen [
-	"Compile the fixture on the IR arm (irCodegen true) or the text arm, and
-	assert that every check agrees with CPython."
+{ #category : 'Grail-Fixture' }
+InstanceValueOverDefTestCase >> fixtureCheckCount [
 
-	| mod bad |
-	self ___forget___.
-	importlib ___irCodegenForce___: irCodegen.
-	mod := importlib
-		loadModuleFromPath: importlib grailDir , '/tests/python/instance_value_over_def.py'
-		name: 'instancevalueoverdef'.
-	self assert: ((mod @env1:___pyAttrLoad___: #'RESULTS') @env1:__len__) equals: 6409.
-	bad := (mod @env1:___pyAttrLoad___: #'mismatches') @env1:___pyCallValue___: #() kw: nil.
-	self
-		assert: bad size = 0
-		description: ((1 to: (bad size min: 20)) collect: [:i | (bad at: i) asString]) printString
+	^ 6409
 
 ]
 
-{ #category : 'Grail-Helpers' }
-InstanceValueOverDefTestCase >> ___forget___ [
+{ #category : 'Grail-Fixture' }
+InstanceValueOverDefTestCase >> fixtureModuleName [
 
-	(importlib @env1:modules) removeKey: #'instancevalueoverdef' ifAbsent: [].
-	self ___forgetCanonicalModule___: 'instancevalueoverdef'
-
-]
-
-{ #category : 'Grail-Setup' }
-InstanceValueOverDefTestCase >> tearDown [
-
-	importlib ___irCodegenEnabledInvalidate___.
-	self ___forget___.
-	super tearDown
+	^ 'instancevalueoverdef'
 
 ]
 
-{ #category : 'Grail-Tests' }
-InstanceValueOverDefTestCase >> testTheFixtureAgreesWithCPython [
+{ #category : 'Grail-Fixture' }
+InstanceValueOverDefTestCase >> fixturePath [
 
-	importlib ___irCodegenSupported___ ifFalse: [^ self].
-	self ___checkFixtureUnderIR___: true
-
-]
-
-{ #category : 'Grail-Tests' }
-InstanceValueOverDefTestCase >> testTheFixtureAgreesWithCPythonOnTheTextArm [
-
-	self ___checkFixtureUnderIR___: false
+	^ 'tests/python/instance_value_over_def.py'
 
 ]

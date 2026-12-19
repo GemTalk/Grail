@@ -166,6 +166,29 @@ repr((n(F), n(G), n(Z), n(S), n(T), [k.__name__ for k in type.mro(G)], F.__bases
 
 ]
 
+{ #category : 'Grail-Tests - C Type Introspection' }
+CPythonShimTestCase >> testAClassOnACTypeListsOnlyItsOwnNames [
+	"A Python class on a C type has only its own names in its __dict__, as any
+	class has.  It listed some 70 operators besides -- every one Grail's
+	ShimForeignSubclass forwards to the C type, whatever the type defines -- so a
+	class on a type with no __len__ was Sized, Iterable and Container, and one
+	on ndarray Hashable.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+from collections.abc import Sized, Hashable, Iterable, Container
+own = lambda T: sorted(k for k in T.__dict__ if k.startswith(''__'') and k not in (''__doc__'', ''__module__'', ''__dict__'', ''__weakref__'', ''__firstlineno__'', ''__static_attributes__''))
+abcs = lambda T: [A.__name__ for A in (Sized, Hashable, Iterable, Container) if issubclass(T, A)]
+class I(d.Init): pass
+class L(d.Init):
+    def __len__(self): return 0
+class J(I): pass
+repr([own(I), own(L), own(J), abcs(I), abcs(L), abcs(J), isinstance(I(), Sized), isinstance(I(), Iterable), isinstance(L(), Sized), len(L())])') equals: '[[], [''__len__''], [], [''Hashable''], [''Sized'', ''Hashable''], [''Hashable''], False, False, True, 0]'
+
+]
+
 { #category : 'Grail-Tests - NumPy Census Gaps' }
 CPythonShimTestCase >> testAClassOnACTypeMayHaveOtherBases [
 	"A C type beside a Python class is the base whose layout the new class has,
@@ -349,6 +372,30 @@ def store():
     d.Cell.__dict__[''x''] = 1
 D = d.Cell.__dict__
 repr((type(D).__name__, sorted(k for k in D if not k.startswith(''__'')), type(D[''get'']).__name__, D[''get''](d.Cell(4)), t(store)[:2], d.Cell.get.__doc__, d.Cell.__doc__, sorted(k for k in vars(d.Cell) if not k.startswith(''__'')), t(vars, d.Cell(1)), vars(d.make_box(1))))') equals: '(''mappingproxy'', [''describe'', ''get'', ''value''], ''method_descriptor'', 4, (''raised'', ''TypeError''), ''the value'', None, [''describe'', ''get'', ''value''], (''raised'', ''TypeError'', ''vars() argument must have __dict__ attribute''), {})'
+
+]
+
+{ #category : 'Grail-Tests - C Type Introspection' }
+CPythonShimTestCase >> testACTypeDictListsTheOperatorsItDefines [
+	"A C type's __dict__ has a slot wrapper for each operator slot the type sets
+	itself, and ``__hash__ = None'' when it makes itself unhashable, as CPython's
+	add_operators puts them there; not the ones it inherits, which a read finds
+	on the base that defines them.  BoxChild, on Box, sets __neg__ and an
+	unhashable tp_hash.  None of them were listed, so collections.abc, which
+	reads these dicts, called ndarray Hashable and neither Sized nor Iterable.
+	A sequence's sq_item answers iter() but is no __iter__.  And Box.__dict__,
+	whose getset table names __dict__, recursed until the gem ran out of
+	memory.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+from collections.abc import Sized, Hashable, Iterable, Container
+own = lambda T: sorted(k for k in T.__dict__ if k.startswith(''__'') and k not in (''__doc__'', ''__module__''))
+abcs = lambda T: [A.__name__ for A in (Sized, Hashable, Iterable, Container) if issubclass(T, A)]
+it = iter(d.Row([1, 2]))
+repr([own(d.Box), own(d.BoxChild), own(d.Init), own(d.InitPlain), own(d.Row), d.BoxChild.__dict__[''__hash__''], d.BoxChild.__hash__, d.BoxChild.__add__ is d.Box.__add__, d.Box.__dict__[''__len__''] is d.Box.__len__, d.InitPlain.__new__ is d.Init.__new__, type(d.Box.__dict__[''__dict__'']).__name__, [abcs(T) for T in (d.Box, d.BoxChild, d.Init, d.Row)], next(it), ''__iter__'' in d.Row.__dict__])') equals: '[[''__add__'', ''__bool__'', ''__contains__'', ''__dict__'', ''__eq__'', ''__ge__'', ''__getitem__'', ''__gt__'', ''__hash__'', ''__iter__'', ''__le__'', ''__len__'', ''__lt__'', ''__ne__'', ''__neg__'', ''__radd__''], [''__hash__'', ''__neg__''], [''__init__'', ''__new__''], [], [''__getitem__'', ''__len__'', ''__new__''], None, None, True, True, True, ''getset_descriptor'', [[''Sized'', ''Hashable'', ''Iterable'', ''Container''], [''Sized'', ''Iterable'', ''Container''], [''Hashable''], [''Sized'', ''Hashable'']], 1, False]'
 
 ]
 
@@ -1234,6 +1281,46 @@ def t(f, *a, **k):
         return (''raised'', type(e).__name__, str(e))
 v = d.Vec()
 repr((t(v, 1, 2), t(v, 1, k=2), type(v).__name__, d.Vec.__bases__ == (object,), d.Vec.__mro__ == (d.Vec, object)))') equals: '((''vectorcall'', 2, None), (''vectorcall'', 1, (''k'',)), ''Vec'', True, True)'
+
+]
+
+{ #category : 'Grail-Tests - NumPy Census Gaps' }
+CPythonShimTestCase >> testASpecTypeWithNoNewTakesItsBases [
+	"A C type from a spec that names no tp_new has its base's, as CPython's
+	type_ready_set_new gives a heap type it: NewHeap (on Init) makes instances
+	and runs Init's __init__, Plain (on object) makes them with object's, which
+	refuses arguments when there is no __init__ to take them (``Plain(1)'',
+	and ``S(1)'' for a Python subclass defining neither), and Sealed, with
+	Py_TPFLAGS_DISALLOW_INSTANTIATION, has none.  The shim's type_from_spec
+	left every one NULL, so each of them, and every Python subclass of one,
+	answered ``cannot create''.  Values are CPython's."
+
+	| soPath |
+	soPath := importlib grailDir , '/lib/_grail_demo.so'.
+	(GsFile existsOnServer: soPath) ifFalse: [^ self skip: 'lib/_grail_demo.so not built'].
+	self assert: (self eval: 'import _grail_demo as d
+def tryit(f):
+    try:
+        return f()
+    except Exception as e:
+        return f''{type(e).__name__}: {e}''
+class S(d.Plain): pass
+class SI(d.Plain):
+    def __init__(self, x):
+        self.x = x
+class N(d.NewHeap): pass
+class Q(d.Sealed): pass
+repr([
+    type(tryit(lambda: d.Plain())).__name__, tryit(lambda: d.Plain(1)), tryit(lambda: d.Plain(k=1)),
+    tryit(lambda: (d.NewHeap(1, k=2).args, d.NewHeap(1, k=2).kw)), d.inherits_init(d.NewHeap),
+    tryit(lambda: d.Sealed()), tryit(lambda: Q()),
+    type(tryit(lambda: S())).__name__, tryit(lambda: S(1)), tryit(lambda: SI(5).x),
+    tryit(lambda: N(3).args), tryit(lambda: type(N(3)).__name__),
+    [''__new__'' in T.__dict__ for T in (d.NewHeap, d.Plain, d.Sealed)],
+    d.NewHeap.__new__ is d.Init.__new__,
+    tryit(lambda: type(d.NewHeap.__new__(d.NewHeap)).__name__),
+    tryit(lambda: type(d.Plain.__new__(d.Plain)).__name__),
+])') equals: '[''Plain'', ''TypeError: _grail_demo.Plain() takes no arguments'', ''TypeError: _grail_demo.Plain() takes no arguments'', ((1,), {''k'': 2}), True, "TypeError: cannot create ''_grail_demo.Sealed'' instances", "TypeError: cannot create ''Q'' instances", ''S'', ''TypeError: S() takes no arguments'', 5, (3,), ''N'', [False, False, False], True, ''NewHeap'', ''Plain'']'
 
 ]
 
