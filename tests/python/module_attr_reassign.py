@@ -2,8 +2,8 @@
 # to be what SMALLTALK reads back through the module's accessor too (issues
 # #1953 and #1954).
 #
-# These modules keep their data attributes (math.pi, enum.Enum, os.sep,
-# mimetypes.types_map, ...) as DICTIONARY ENTRIES behind one-line accessors.
+# These modules keep their data attributes (math.pi, enum.Enum, os.sep, ...)
+# as DICTIONARY ENTRIES behind one-line accessors.
 # A Python assignment stores a DYNAMIC INSTVAR, which Python's own read probes
 # first, so Python always read back what it wrote.  Two things went wrong on
 # the Smalltalk side:
@@ -40,7 +40,6 @@ import html
 import html.entities
 import io
 import math
-import mimetypes
 import numbers
 import os
 import zlib
@@ -65,8 +64,6 @@ ACCESSORS = {
            'BufferedWriter', 'IncrementalNewlineDecoder', 'IOBase', 'RawIOBase',
            'Reader', 'TextIOBase', 'Writer'],
     'math': ['e', 'inf', 'nan', 'pi', 'tau'],
-    'mimetypes': ['common_types', 'encodings_map', 'inited', 'suffix_map',
-                  'types_map'],
     'numbers': ['Complex', 'Integral', 'Number', 'Rational', 'Real'],
     'os': ['_walk_symlinks_as_files', 'environ', 'linesep', 'path', 'pathsep',
            'sep'],

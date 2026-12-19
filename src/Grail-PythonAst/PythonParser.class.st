@@ -45,6 +45,7 @@ Class {
 		'fstringNesting',
 		'lastCompoundStmt',
 		'numberRefusal',
+		'singleInput',
 		'typeComments',
 		'typeIgnores',
 		'typeCommentCursor'
@@ -498,13 +499,20 @@ PythonParser class >> parse: aString evalInput: isEvalInput [
 	that an error is located in the text its tokens' positions count
 	(PythonParser >> source:), and exec input with the newline CPython ends it
 	in (___execInputText___:evalInput:).  The module still records the text it
-	was given: the newline is how the input is read, not part of it."
+	was given: the newline is how the input is read, not part of it.
+
+	Single input, which compile() marks for its parse (#'GrailSingleInput'),
+	is parsed by CPython's interactive rule (___parseSingleInput___).  The
+	parser takes the mark here, once, as it takes the eval rule: an inner
+	parser (an f-string's) is made another way and never sees it."
 
 	| parser given text |
 	given := PythonTokenizer translateNewlines: aString.
 	text := self ___execInputText___: given evalInput: isEvalInput.
 	parser := self basicNew.
 	parser ___evalInput___: isEvalInput.
+	parser ___singleInput___: (isEvalInput ~~ true
+		and: [(SessionTemps current at: #'GrailSingleInput' otherwise: false) == true]).
 	^ [ | module |
 		module := parser source: text; parseModule.
 		module source: given.
@@ -565,6 +573,24 @@ PythonParser >> ___addToken: anIndex renaming: aDictionary into: out [
 	(token isName and: [aDictionary includesKey: token value asString])
 		ifTrue: [self ___synth: (aDictionary at: token value asString) like: token into: out]
 		ifFalse: [out add: token]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___atCompoundStatement___ [
+	"Whether the statement at the parse position is a compound one: the
+	dispatch parseStatement makes, asked before it parses rather than after,
+	because the single-input checks (___parseSingleInput___) differ for the two
+	and a compound statement whose body is on its header line ends at a NEWLINE
+	exactly as a simple one does."
+
+	| tok |
+	tok := self peek.
+	tok isNil ifTrue: [^ false].
+	(#('if' 'while' 'for' 'def' 'class' 'try' 'with' 'async')
+		anySatisfy: [:each | tok isKeyword: each]) ifTrue: [^ true].
+	(tok isOp: '@') ifTrue: [^ true].
+	^ self atMatchStatement
 
 ]
 
@@ -2136,6 +2162,25 @@ PythonParser >> ___indexOfMatchingDedent___: indentIndex [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___inputEndsInCommentLine___ [
+	"Whether the input's last line is only a comment, after any indentation,
+	and has no newline of its own.  Exec input always ends in a newline
+	(PythonParser class >> ___execInputText___:evalInput:); single input is
+	read as given."
+
+	| i c |
+	(source isEmpty or: [source last == Character lf]) ifTrue: [^ false].
+	i := source size.
+	[i >= 1 and: [(source at: i) ~~ Character lf]] whileTrue: [i := i - 1].
+	i := i + 1.
+	[i <= source size and: [(c := source at: i) == Character space
+		or: [c == Character tab or: [c codePoint == 12]]]]
+			whileTrue: [i := i + 1].
+	^ i <= source size and: [(source at: i) == $#]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___invalidStarExpressionIn___: aBlock [
 	"Evaluate aBlock, which parses the operand of a ``*'' standing where
 	CPython's grammar has a starred_expression -- an argument, a subscript
@@ -3009,6 +3054,48 @@ PythonParser >> ___parseListDisplay___ [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseOneSourceStatement___ [
+	"parseStatement for single input, which must parse ONE SOURCE STATEMENT
+	and leave the position where that statement's tokens end.
+
+	A generic def, class or type alias breaks both (___rewriteTypeParamStatement___):
+	its tokens are replaced by those of three statements -- the scope function,
+	the binding of its result, and the ``del'' of the function -- and the one
+	that ended it, a NEWLINE, a DEDENT or a type alias's ``;'', is dropped.  A
+	module parse simply goes on to the next two.  Here they are parsed too,
+	because they are this statement, and then the parse goes back to the
+	tokens it was given.  The rewrite builds a NEW token array and keeps every
+	token after the statement as it was, so the next original token is the
+	one at the same distance from the end of both arrays.  Back there, the
+	statement's last token is the one the rewrite dropped, and a NEWLINE is
+	left unconsumed, as a simple statement's parse leaves it.  A type alias's
+	``;'' ends its rewrite but not its line, so the rest of the line is parsed
+	as well."
+
+	| stmts original delta |
+	stmts := Array new.
+	[original := tokens.
+	stmts := stmts , self parseStatement.
+	tokens == original ifTrue: [^ stmts].
+	delta := tokens size - original size.
+	[| i |
+		i := position - delta.
+		(i between: 1 and: original size) and: [(original at: i) == self peek]]
+			whileFalse: [
+				self peek type == #NEWLINE
+					ifTrue: [self advance]
+					ifFalse: [stmts := stmts , self parseStatement]].
+	tokens := original.
+	position := position - delta.
+	self lastToken type == #NEWLINE ifTrue: [position := position - 1].
+	(self lastToken isOp: ';')
+		and: [self peek notNil and: [self peek isNewline not and: [self peek isEndMarker not]]]]
+			whileTrue.
+	^ stmts
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___parseParenExpr___ [
 
@@ -3089,6 +3176,63 @@ PythonParser >> ___parseParenExpr___ [
 		self expect: #OP value: ')'.
 		^expr
 	].
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseSingleInput___ [
+	"The body of single input, compile(..., 'single'): CPython's ``interactive:
+	statement_newline'' rule, ONE statement, and the checks Parser/pegen.c
+	makes of what follows it.  Grail parsed single input as a module, so it
+	accepted any number of statements, and none.
+
+	- NO STATEMENT -- empty, blank or comment-only input -- is the generic
+	  ``invalid syntax'' at the end of the input: the rule meets the ENDMARKER.
+	- A SIMPLE STATEMENT (one logical line, ``;''-separated parts and all) may
+	  be followed only by whitespace, blank lines and comments.  Anything else
+	  is ``multiple statements found while compiling a single statement'' at
+	  the NEWLINE ending it (___refuseTextAfterSingleStatement___).
+	- A COMPOUND STATEMENT must end the input, which CPython's grammar spells
+	  ``compound_stmt NEWLINE'': the NEWLINE is the one _PyPegen_fill_token
+	  makes of the first ENDMARKER.  So anything after the statement is
+	  ``invalid syntax'' at its first token.  And a body on the header line
+	  that ends the input with no newline of its own is ``invalid syntax'' at
+	  the end of the input: the body takes that NEWLINE, and the next
+	  ENDMARKER stays one.  An indented body is not: its DEDENT comes between,
+	  and any token but an ENDMARKER re-arms the conversion.
+
+	The rest of the input is not parsed.  CPython never reads past the
+	statement, so an error there is not the error.  Grail's tokenizer has
+	already read it, though, so a TOKENIZER error there still wins."
+
+	| tok compound stmts last |
+	tok := self peek.
+	(tok isNil or: [tok isEndMarker]) ifTrue: [^ self ___invalidSyntaxAt___: tok].
+	compound := self ___atCompoundStatement___.
+	stmts := self ___parseOneSourceStatement___.
+	compound ifFalse: [
+		self ___refuseTextAfterSingleStatement___.
+		^ stmts].
+	"A body on the header line has not consumed its NEWLINE, unless the parse
+	looked past it for an ``elif'', ``else'', ``except'' or ``finally''."
+	last := self lastToken.
+	last type == #DEDENT ifFalse: [
+		((tok := self peek) notNil and: [tok type == #NEWLINE]) ifTrue: [
+			last := self advance]].
+	(last type == #NEWLINE and: [self ___isEndOfInputToken___: last])
+		ifTrue: [^ self ___invalidSyntaxAt___: self peek].
+	"So does an indented body left open by a last line that is only a comment
+	and has no newline.  A comment line is blank to CPython's tokenizer, so it
+	computes no DEDENT, and the ENDMARKER becomes a NEWLINE while the body is
+	still open, where the body wants its DEDENT."
+	(last type == #DEDENT
+		and: [(last position isNil or: [last position > source size])
+		and: [self ___inputEndsInCommentLine___]])
+			ifTrue: [^ self ___invalidSyntaxAt___: self peek].
+	self skipNewlines.
+	tok := self peek.
+	(tok isNil or: [tok isEndMarker]) ifTrue: [^ stmts].
+	^ self ___invalidSyntaxAt___: tok
 
 ]
 
@@ -3249,6 +3393,16 @@ PythonParser >> ___parsingForAst___ [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parsingSingleInput___ [
+	"Whether this parse is of compile(..., 'single') source, which CPython
+	parses with its interactive rule rather than as a module
+	(___parseSingleInput___)."
+
+	^ singleInput == true
+
+]
+
 { #category : 'Grail-parsing - statements' }
 PythonParser >> ___py2StatementKeywordOf___: aStmt [
 	"``print'' or ``exec'' when aStmt is an expression statement that is exactly
@@ -3397,6 +3551,54 @@ PythonParser >> ___refuseStrayTypeCommentsBefore___: aToken [
 						message: 'invalid syntax'
 						in: source from: comment position to: comment endPosition].
 				typeCommentCursor := typeCommentCursor + 1]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___refuseTextAfterSingleStatement___ [
+	"After single input's one SIMPLE statement, only whitespace, blank lines
+	and comments may follow.  CPython checks the raw text after the parse
+	(Parser/pegen.c, bad_single_statement: spaces, tabs, newlines and form
+	feeds are skipped, and a ``#'' up to the end of its line), and raises at
+	the last token it read, the NEWLINE ending the statement's logical line.
+	That is its RAISE_SYNTAX_ERROR, so the offsets are that token's own: from
+	its first character plus one to one past its last.  The NEWLINE token
+	starts at a comment before the newline, if there is one -- CPython's
+	tokenizer reads the comment as part of it -- and ends at the newline.
+
+	The statement ends at that NEWLINE or at the end of the input, and at
+	the end of the input nothing follows."
+
+	| tok i c start prev |
+	tok := self peek.
+	(tok isNil or: [tok isEndMarker or: [self ___isEndOfInputToken___: tok]])
+		ifTrue: [^ self].
+	i := tok position + 1.
+	[i <= source size] whileTrue: [
+		c := source at: i.
+		(c == $  or: [c == Character tab or: [c == Character lf
+			or: [c codePoint == 12]]])
+				ifTrue: [i := i + 1]
+				ifFalse: [
+					c == $# ifFalse: [
+						start := tok position.
+						prev := self lastToken.
+						(prev notNil and: [prev endPosition notNil]) ifTrue: [
+							| k |
+							k := prev endPosition + 1.
+							[k < tok position and: [(source at: k) == Character space
+								or: [(source at: k) == Character tab
+									or: [(source at: k) codePoint == 12]]]]
+										whileTrue: [k := k + 1].
+							(k < tok position and: [(source at: k) == $#])
+								ifTrue: [start := k]].
+						^ PythonParser ___signal___: SyntaxError
+							message: 'multiple statements found while compiling a single statement'
+							in: source
+							from: start
+							to: tok position + 1].
+					[i <= source size and: [(source at: i) ~~ Character lf]]
+						whileTrue: [i := i + 1]]]
 
 ]
 
@@ -4428,6 +4630,15 @@ PythonParser >> ___signalUnexpectedUnindentAt___: aDedent [
 	locTuple @env0:at: 5 put: (loc @env0:at: 1).
 	locTuple @env0:at: 6 put: -1.
 	^ PythonParser ___signal___: IndentationError message: 'unexpected unindent' located: locTuple
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___singleInput___: aBoolean [
+	"Parse by CPython's interactive rule rather than as a module (PythonParser
+	class >> parse:evalInput:)."
+
+	singleInput := aBoolean
 
 ]
 
@@ -8177,7 +8388,9 @@ PythonParser >> parseModule [
 	self skipNewlines.
 	body := self ___parsingEvalInput___
 		ifTrue: [self ___parseEvalInput___]
-		ifFalse: [self parseStatements].
+		ifFalse: [self ___parsingSingleInput___
+			ifTrue: [self ___parseSingleInput___]
+			ifFalse: [self parseStatements]].
 	self ___refuseStrayTypeCommentsBefore___: nil.
 	"PEP 572's comprehension restrictions, checked over the finished tree --
 	see ___validateComprehensions___: for why this cannot run at construction

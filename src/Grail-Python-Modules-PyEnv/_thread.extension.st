@@ -69,6 +69,25 @@ _thread >> allocate_lock [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+_thread >> exit [
+	"``_thread.exit()'' is ``raise SystemExit''.  A thread that does not catch it
+	ends quietly, because _thread class >> _spawnProcess:args: drops a
+	SystemExit, as CPython's thread_run does.  test_socket's client threads end
+	with it."
+
+	^ SystemExit ___signalNew___: #() kw: nil
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_thread >> exit_thread [
+	"CPython's obsolete synonym for ``exit''."
+
+	^ SystemExit ___signalNew___: #() kw: nil
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 _thread >> get_ident [
 	"Identifier of the calling THREAD.  A generator or coroutine body runs on a
 	GsProcess of its own, but in Python it runs on the thread that resumed it,

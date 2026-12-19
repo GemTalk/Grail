@@ -17,3 +17,13 @@ Class {
 	#superclass : 'NativeModule',
 	#category : 'Grail-Modules'
 }
+
+{ #category : 'Grail-Module Registry' }
+html class >> ___isPythonPackage___ [
+	"CPython's html is a package (html/__init__.py, entities.py, parser.py), so
+	``html.__path__'' is a list.  Grail implements html here and ports
+	html/parser.py, so the list names the directory that holds it."
+
+	^ true
+
+]
