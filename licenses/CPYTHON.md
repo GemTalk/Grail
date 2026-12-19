@@ -79,6 +79,8 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/ftplib.py`, `imaplib.py`, `poplib.py`, `smtplib.py` | `Lib/` | Verbatim from 3.14.8. `ftplib.py` was 3.14.4's; 3.14.8 no longer trusts the address in a PASV reply (the SSRF fix `test_ftplib` checks). `imaplib.py` adds a `# grail-tmp-ok` comment to five lines of its `__main__` demo, whose `/tmp/...` strings are IMAP mailbox names on the server, so that Grail's guard against fixed `/tmp` paths (`GrailTmpDirTestCase`) passes them |
 | `src/python/stdlib/test/test_imaplib.py`, `test_ftplib.py`, `test/support/asynchat.py`, `support/smtpd.py`, `test/mock_socket.py` | `Lib/test/` | Verbatim from **3.14.8**: the two tests match their modules (`imaplib` changed substantially after 3.14.4), and the helpers are the mail tests' servers and fake socket, identical in 3.14.4 |
 | `src/python/stdlib/test/test_socket.py` | `Lib/test/test_socket.py` | Verbatim from **3.14.8**, to match `socket.py`, which is 3.14.8's |
+| `src/python/stdlib/hmac.py`, `src/python/stdlib/test/test_hmac.py` | `Lib/hmac.py`, `Lib/test/test_hmac.py` | Verbatim from 3.14.8. Replaces Grail's earlier minimal port of `hmac` |
+| `src/python/stdlib/_operator.py` | `Modules/_operator.c` | Grail-authored. It re-exports `operator`'s names and adds `_compare_digest`, written in Python after the C function's `_operator__compare_digest_impl` and `_tscmp` |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context
