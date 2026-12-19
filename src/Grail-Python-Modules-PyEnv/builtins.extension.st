@@ -6266,16 +6266,37 @@ builtins >> ___signalNonUtf8Source___: bytes [
 	followed by a stray 0xff is blamed on the 0xff, which Grail reported as the
 	umlaut's lead byte.  And located as 3.14.8 locates it (gh-157378): the line
 	holding that byte, and the column in CHARACTERS of the valid text before it
-	on that line, so a multi-byte character counts once."
+	on that line, so a multi-byte character counts once.
 
-	| bad lineNo lineStart offset hex |
+	WITH THAT LINE AS ITS TEXT, as CPython gives it: decoded with
+	errors='replace' and without its line end, so ``#second\xa4'' reads
+	'#second\ufffd'.  Grail gave None, which test_source_encoding's
+	check_script_error compares against the line.  Lines are counted with
+	universal newlines, because CPython translates them before it decodes: a
+	lone CR ends a line too, and a CRLF once."
+
+	| bad lineNo lineStart lineEnd i offset hex text |
 	bad := self ___firstInvalidUtf8Index___: bytes.
 	lineNo := 1.
 	lineStart := 1.
-	1 @env0:to: bad @env0:- 1 do: [:i |
-		(bytes @env0:at: i) @env0:= 10 ifTrue: [
+	i := 1.
+	[i @env0:< bad] whileTrue: [
+		| b |
+		b := bytes @env0:at: i.
+		((b @env0:= 10) @env0:or: [b @env0:= 13]) ifTrue: [
+			((b @env0:= 13) @env0:and: [((i @env0:+ 1) @env0:< bad)
+				@env0:and: [(bytes @env0:at: i @env0:+ 1) @env0:= 10]])
+					ifTrue: [i := i @env0:+ 1].
 			lineNo := lineNo @env0:+ 1.
-			lineStart := i @env0:+ 1]].
+			lineStart := i @env0:+ 1].
+		i := i @env0:+ 1].
+	lineEnd := bad.
+	[(lineEnd @env0:<= bytes @env0:size) @env0:and: [
+		(((bytes @env0:at: lineEnd) @env0:= 10)
+			@env0:or: [(bytes @env0:at: lineEnd) @env0:= 13]) @env0:not]]
+				whileTrue: [lineEnd := lineEnd @env0:+ 1].
+	text := (bytes @env0:copyFrom: lineStart to: lineEnd @env0:- 1)
+		@env1:decode: 'utf-8' _: 'replace'.
 	offset := bad @env0:> lineStart
 		ifTrue: [(((bytes @env0:copyFrom: lineStart to: bad @env0:- 1) @env1:decode)
 			@env0:size) @env0:+ 1]
@@ -6290,7 +6311,7 @@ builtins >> ___signalNonUtf8Source___: bytes [
 			''' on line ' @env0:, lineNo @env0:printString @env0:,
 			', but no encoding declared; ' @env0:,
 			'see https://peps.python.org/pep-0263/ for details')
-		@env0:with: (tuple @env0:withAll: { '<string>'. lineNo. offset. None. lineNo. offset }))
+		@env0:with: (tuple @env0:withAll: { '<string>'. lineNo. offset. text. lineNo. offset }))
 		kw: nil
 
 ]
