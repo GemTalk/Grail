@@ -1328,6 +1328,16 @@ PythonTokenizer >> handleIndentation: indent [
 	counts, the first backslash's, as CPython's altcol does (readIndentation)."
 	alt := continuedIndent ifNil: [self ___altIndentationBefore___: position].
 	indent > currentIndent ifTrue: [
+		"CPython's lexer keeps at most 100 indentation levels, the base one
+		 included (MAXINDENT, Parser/lexer/state.h): the indent that would make a
+		 hundredth is E_TOODEEP, an IndentationError at the start of its line with
+		 end_offset 0, as CPython reports it.  Grail kept indenting."
+		indentStack size >= 100 ifTrue: [
+			PythonParser ___signalLocated___: IndentationError
+				message: 'too many levels of indentation'
+				in: source
+				at: (self ___lineStartBefore___: position)
+				endOffset: 0].
 		alt <= altIndentStack last ifTrue: [self ___noteTabError___].
 		indentStack add: indent.
 		altIndentStack add: alt.
