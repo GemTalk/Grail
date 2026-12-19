@@ -20,7 +20,11 @@ Every EXPECTED value was produced by running this file under CPython 3.14.10
 """
 
 import ast
+import importlib
+import os
+import shutil
 import sys
+import tempfile
 
 SOURCES = [
     # one construct each
@@ -105,6 +109,43 @@ def call(fn):
         return '%s: %s' % (type(e).__name__, e)
 
 
+class _ImportOnExit:
+    """Import a module from __exit__, which runs before a failed parse has
+    unwound: unittest's assertRaises imports ``re`` there."""
+
+    def __init__(self, name):
+        self.name = name
+        self.result = 'no exception reached __exit__'
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, typ, exc, tb):
+        if typ is None:
+            return False
+        try:
+            self.result = importlib.import_module(self.name).result
+        except BaseException as e:
+            self.result = '%s: %s' % (type(e).__name__, e)
+        return True
+
+
+def imported_on_exit(source, version):
+    directory = tempfile.mkdtemp()
+    name = '_ast_feature_version_%d' % os.getpid()
+    with open(os.path.join(directory, name + '.py'), 'w') as f:
+        f.write(source)
+    sys.path.insert(0, directory)
+    try:
+        with _ImportOnExit(name) as cm:
+            ast.parse('a @ b', feature_version=version)
+        return cm.result
+    finally:
+        sys.path.remove(directory)
+        sys.modules.pop(name, None)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def _results():
     results = {}
     for i, src in enumerate(SOURCES):
@@ -137,6 +178,10 @@ def _results():
     except SyntaxError:
         pass
     results['after a refused parse'] = call(lambda: compile('a @ b', '<s>', 'eval'))
+    # Nor while its error is being handled: a module imported then parses as
+    # an import does, at the current version.
+    results['imported in __exit__ of a refused parse'] = imported_on_exit(
+        'def f(x):\n    if (y := x) > 0:\n        return y\nresult = f(3)\n', (3, 4))
     return results
 
 
@@ -203,6 +248,7 @@ EXPECTED = {
     'compile, a str version': "TypeError: 'str' object cannot be interpreted as an integer",
     'after a low parse': 'ok',
     'after a refused parse': 'ok',
+    'imported in __exit__ of a refused parse': 3,
 }
 
 RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,)
