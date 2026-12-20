@@ -31,7 +31,9 @@ but never expanded -- as expat itself behaves under its default
 XML_PARAM_ENTITY_PARSING_NEVER.
 
 Character data arrives in expat's own pieces, which callers see: without
-buffer_text every newline, and every reference, is a call of its own.
+buffer_text every newline, and every reference, is a call of its own; input
+in any encoding but UTF-8 comes in pieces of at most 1024 UTF-8 bytes; and
+the text a Parse call ends in is delivered at the end of that call.
 
 Positions are 0-based columns and 1-based lines, as expat reports them.
 """
@@ -44,6 +46,7 @@ version_info = (2, 6, 0)
 native_encoding = 'UTF-8'
 
 import codecs
+import operator
 import re
 
 XML_PARAM_ENTITY_PARSING_NEVER = 0
@@ -72,7 +75,6 @@ error = ExpatError
 
 
 class _Errors:
-    XML_ERROR_NONE = 'no error'
     XML_ERROR_NO_MEMORY = 'out of memory'
     XML_ERROR_SYNTAX = 'syntax error'
     XML_ERROR_NO_ELEMENTS = 'no element found'
@@ -89,13 +91,34 @@ class _Errors:
     XML_ERROR_BAD_CHAR_REF = 'reference to invalid character number'
     XML_ERROR_BINARY_ENTITY_REF = 'reference to binary entity'
     XML_ERROR_ATTRIBUTE_EXTERNAL_ENTITY_REF = 'reference to external entity in attribute'
-    XML_ERROR_EXTERNAL_ENTITY_HANDLING = 'error in processing external entity reference'
-    XML_ERROR_UNCLOSED_CDATA_SECTION = 'unclosed CDATA section'
-    XML_ERROR_UNBOUND_PREFIX = 'unbound prefix'
-    XML_ERROR_XML_DECL = 'XML declaration not well-formed'
-    XML_ERROR_TEXT_DECL = 'text declaration not well-formed'
+    XML_ERROR_MISPLACED_XML_PI = 'XML or text declaration not at start of entity'
     XML_ERROR_UNKNOWN_ENCODING = 'unknown encoding'
     XML_ERROR_INCORRECT_ENCODING = 'encoding specified in XML declaration is incorrect'
+    XML_ERROR_UNCLOSED_CDATA_SECTION = 'unclosed CDATA section'
+    XML_ERROR_EXTERNAL_ENTITY_HANDLING = 'error in processing external entity reference'
+    XML_ERROR_NOT_STANDALONE = 'document is not standalone'
+    XML_ERROR_UNEXPECTED_STATE = 'unexpected parser state - please send a bug report'
+    XML_ERROR_ENTITY_DECLARED_IN_PE = 'entity declared in parameter entity'
+    XML_ERROR_FEATURE_REQUIRES_XML_DTD = 'requested feature requires XML_DTD support in Expat'
+    XML_ERROR_CANT_CHANGE_FEATURE_ONCE_PARSING = 'cannot change setting once parsing has begun'
+    XML_ERROR_UNBOUND_PREFIX = 'unbound prefix'
+    XML_ERROR_UNDECLARING_PREFIX = 'must not undeclare prefix'
+    XML_ERROR_INCOMPLETE_PE = 'incomplete markup in parameter entity'
+    XML_ERROR_XML_DECL = 'XML declaration not well-formed'
+    XML_ERROR_TEXT_DECL = 'text declaration not well-formed'
+    XML_ERROR_PUBLICID = 'illegal character(s) in public id'
+    XML_ERROR_SUSPENDED = 'parser suspended'
+    XML_ERROR_NOT_SUSPENDED = 'parser not suspended'
+    XML_ERROR_ABORTED = 'parsing aborted'
+    XML_ERROR_FINISHED = 'parsing finished'
+    XML_ERROR_SUSPEND_PE = 'cannot suspend in external parameter entity'
+    XML_ERROR_RESERVED_PREFIX_XML = 'reserved prefix (xml) must not be undeclared or bound to another namespace name'
+    XML_ERROR_RESERVED_PREFIX_XMLNS = 'reserved prefix (xmlns) must not be declared or undeclared'
+    XML_ERROR_RESERVED_NAMESPACE_URI = 'prefix must not be bound to one of the reserved namespace names'
+    XML_ERROR_INVALID_ARGUMENT = 'invalid argument'
+    XML_ERROR_NO_BUFFER = 'a successful prior call to function XML_GetBuffer is required'
+    XML_ERROR_AMPLIFICATION_LIMIT_BREACH = 'limit on input amplification factor (from DTD and entities) breached'
+    XML_ERROR_NOT_STARTED = 'parser not started'
 
     # expat's own numbering, so a caller comparing `err.code` to
     # `errors.codes[errors.XML_ERROR_x]` gets what it does upstream.
@@ -116,15 +139,35 @@ class _Errors:
         'reference to invalid character number': 14,
         'reference to binary entity': 15,
         'reference to external entity in attribute': 16,
-        'unclosed CDATA section': 20,
-        'error in processing external entity reference': 21,
-        'unbound prefix': 27,
-        'XML declaration not well-formed': 30,
-        'text declaration not well-formed': 31,
+        'XML or text declaration not at start of entity': 17,
         'unknown encoding': 18,
         'encoding specified in XML declaration is incorrect': 19,
+        'unclosed CDATA section': 20,
+        'error in processing external entity reference': 21,
+        'document is not standalone': 22,
+        'unexpected parser state - please send a bug report': 23,
+        'entity declared in parameter entity': 24,
+        'requested feature requires XML_DTD support in Expat': 25,
+        'cannot change setting once parsing has begun': 26,
+        'unbound prefix': 27,
+        'must not undeclare prefix': 28,
+        'incomplete markup in parameter entity': 29,
+        'XML declaration not well-formed': 30,
+        'text declaration not well-formed': 31,
+        'illegal character(s) in public id': 32,
+        'parser suspended': 33,
+        'parser not suspended': 34,
+        'parsing aborted': 35,
+        'parsing finished': 36,
+        'cannot suspend in external parameter entity': 37,
+        'reserved prefix (xml) must not be undeclared or bound to another namespace name': 38,
+        'reserved prefix (xmlns) must not be declared or undeclared': 39,
+        'prefix must not be bound to one of the reserved namespace names': 40,
+        'invalid argument': 41,
+        'a successful prior call to function XML_GetBuffer is required': 42,
+        'limit on input amplification factor (from DTD and entities) breached': 43,
+        'parser not started': 44,
     }
-
 
 errors = _Errors()
 errors.messages = {v: k for k, v in errors.codes.items()}
@@ -187,6 +230,26 @@ _HANDLER_NAMES = (
 
 _DEFAULT_SLOT = ('DefaultHandler', 'DefaultHandlerExpand')
 
+# CPython's character-data buffer, in UTF-8 bytes (pyexpat.c's
+# CHARACTER_DATA_BUFFER_SIZE), and the bounds its buffer_size setter checks.
+_DEFAULT_BUFFER_SIZE = 8192
+_INT_MAX = 2 ** 31 - 1
+_LONG_MIN, _LONG_MAX = -2 ** 63, 2 ** 63 - 1
+
+# expat's conversion buffer (INIT_DATA_BUF_SIZE): input in any encoding but
+# UTF-8 is converted into it, so character data reaches a handler in pieces
+# of at most this many UTF-8 bytes.
+_CONVERT_BUFFER = 1024
+
+# expat's billion-laughs defaults (EXPAT_BILLION_LAUGHS_ATTACK_PROTECTION_*):
+# the output, in bytes, before the check starts, and the factor it allows.
+_BLAP_ACTIVATION_THRESHOLD = 8 * 1024 * 1024
+_BLAP_MAXIMUM_AMPLIFICATION = 100.0
+
+# accountingGetCurrentAmplification's stand-in for a document read no bytes
+# of yet: the length of the shortest declaration that can include one.
+_SHORTEST_INCLUDE = len("<!ENTITY a SYSTEM 'b'>")
+
 
 # ParserCreate's `intern` when the caller passes none: CPython then gives the
 # parser a dict of its own, where an explicit None turns interning off.
@@ -199,7 +262,117 @@ class xmlparser:
     Expat's own object is likewise a plain attribute bag: `expatreader` writes
     `self._parser.StartElementHandler = self.start_element`, so an unset
     handler must simply be absent/None rather than raising.
+
+    But a CLOSED bag: CPython's type has no __dict__, so assigning a name it
+    does not define -- `returns_unicode`, which Python 3 dropped, or a
+    misspelt handler that would never be called -- is an AttributeError
+    (test_pyexpat's SetAttributeTest).  Hence __slots__.
     """
+
+    # Written out, not computed: Grail makes a class strict -- no __dict__ --
+    # only for a literal __slots__ (#2722).  The handlers are _HANDLER_NAMES
+    # but the two default ones, which are properties.
+    __slots__ = (
+        'StartElementHandler', 'EndElementHandler', 'CharacterDataHandler',
+        'ProcessingInstructionHandler', 'CommentHandler',
+        'StartCdataSectionHandler', 'EndCdataSectionHandler',
+        'StartNamespaceDeclHandler', 'EndNamespaceDeclHandler',
+        'StartDoctypeDeclHandler', 'EndDoctypeDeclHandler',
+        'UnparsedEntityDeclHandler', 'NotationDeclHandler',
+        'SkippedEntityHandler', 'ExternalEntityRefHandler',
+        'NotStandaloneHandler', 'XmlDeclHandler', 'ElementDeclHandler',
+        'AttlistDeclHandler', 'EntityDeclHandler', '_abs', '_acct',
+        '_attlists', '_base', '_bom', '_buf', '_buffer_size', '_buffer_text',
+        '_buffer_used', '_byte_len_enc', '_byte_len_fn', '_ck', '_col',
+        '_conv', '_crlf', '_decoder', '_deferred', '_dflt', '_dflt_expand',
+        '_dh', '_dhe', '_done', '_dtd_mode', '_dtd_skips', '_encoding_col',
+        '_encoding_used', '_entities', '_err', '_error_code', '_ev',
+        '_external', '_foreign_dtd', '_fragment', '_frozen', '_intern',
+        '_is_root', '_keep_decls', '_line', '_ns_map', '_ns_prefixes',
+        '_ns_sep', '_ns_stack', '_open_entities', '_ordered', '_param_parsing',
+        '_finished', '_partial_before', '_pe_names', '_pe_read', '_pending_cr',
+        '_pos', '_protocol_encoding', '_rawhead', '_rd', '_ref_pos',
+        '_reparse_deferral', '_seen_root', '_specified', '_stack',
+        '_standalone', '_started', '_textbuf', '_unparsed', '_xend', '_xptr',
+        '_xsize',
+    )
+
+    # The flags read back as bools whatever was assigned, as CPython's getters
+    # answer them (PyBool_FromLong).
+    @property
+    def ordered_attributes(self):
+        return self._ordered
+
+    @ordered_attributes.setter
+    def ordered_attributes(self, value):
+        self._ordered = bool(value)
+
+    @property
+    def specified_attributes(self):
+        return self._specified
+
+    @specified_attributes.setter
+    def specified_attributes(self, value):
+        self._specified = bool(value)
+
+    @property
+    def namespace_prefixes(self):
+        return self._ns_prefixes
+
+    @namespace_prefixes.setter
+    def namespace_prefixes(self, value):
+        self._ns_prefixes = bool(value)
+
+    # buffer_text, buffer_size and buffer_used are CPython's character-data
+    # buffer (pyexpat.c), measured as it measures it: in UTF-8 bytes.  Text is
+    # held until another handler is called, the end of a Parse call, or a
+    # piece that would overflow it -- which flushes what is held first, and
+    # goes out on its own if it is bigger than the whole buffer (see
+    # _buffer_piece).  So a size limits the CALLS a handler sees, which
+    # test_pyexpat's ChardataBufferTest counts.
+    @property
+    def buffer_text(self):
+        return self._buffer_text
+
+    @buffer_text.setter
+    def buffer_text(self, value):
+        if bool(value):
+            self._buffer_text = True
+        elif self._buffer_text:
+            self._flush_text()
+            self._buffer_text = False
+
+    @property
+    def buffer_size(self):
+        return self._buffer_size
+
+    @buffer_size.setter
+    def buffer_size(self, value):
+        # In CPython's order: the type, the conversion to a C long, the sign,
+        # then -- once it is a change -- the int limit.  A new size gives the
+        # parser a buffer, so it turns buffer_text on.
+        if not isinstance(value, int):
+            raise TypeError('buffer_size must be an integer')
+        if not _LONG_MIN <= value <= _LONG_MAX:
+            raise OverflowError('Python int too large to convert to C long')
+        if value <= 0:
+            raise ValueError('buffer_size must be greater than zero')
+        if value == self._buffer_size:
+            return
+        if value > _INT_MAX:
+            raise ValueError(
+                'buffer_size must not be greater than %d' % _INT_MAX)
+        self._flush_text()
+        self._buffer_text = True
+        self._buffer_size = int(value)
+
+    @property
+    def buffer_used(self):
+        return self._buffer_used
+
+    @property
+    def ErrorCode(self):
+        return self._error_code
 
     # DefaultHandler and DefaultHandlerExpand are ONE slot in expat: each
     # assignment installs its own callback there (XML_SetDefaultHandler /
@@ -262,17 +435,31 @@ class xmlparser:
         elif intern is not None and not isinstance(intern, dict):
             raise TypeError('intern must be a dictionary')
         self._intern = intern
-        self.encoding = encoding
+        self._protocol_encoding = encoding
         self._ns_sep = namespace_separator
-        self.buffer_text = False
-        self.ordered_attributes = False
-        self.specified_attributes = False
-        self.namespace_prefixes = False
-        self.returns_unicode = True
+        self._buffer_text = False
+        self._buffer_size = _DEFAULT_BUFFER_SIZE
+        self._buffer_used = 0
+        self._ordered = False
+        self._specified = False
+        self._ns_prefixes = False
         for name in _HANDLER_NAMES:
             setattr(self, name, None)
+        self._started = False     # a Parse call has been made
+        self._finished = False    # ... and the final one has returned
+        self._conv = False        # input is converted to UTF-8 (_CONVERT_BUFFER)
+        self._foreign_dtd = False # UseForeignDTD
+        # Shared with every parser ExternalEntityParserCreate makes from this
+        # one, as expat keeps them on the DTD and the root parser:
+        # whether an external parameter entity was parsed (paramEntityRead),
+        # and the billion-laughs accounting -- [direct bytes, indirect bytes,
+        # activation threshold, maximum amplification].
+        self._pe_read = [False]
+        self._acct = [0, 0, _BLAP_ACTIVATION_THRESHOLD,
+                      _BLAP_MAXIMUM_AMPLIFICATION]
+        self._is_root = True
         # position reporting: see CurrentLineNumber below
-        self.ErrorCode = 0
+        self._error_code = 0
         self._ev = (1, 0, None)   # the event pointer: (line, col, stream offset)
         self._err = None          # (line, col, byte index) a failure pinned
         self._frozen = None       # the reference's, during an entity expansion
@@ -328,6 +515,15 @@ class xmlparser:
     def Parse(self, data, isfinal=False):
         """Feed a chunk. Text is accumulated, so a token split across two
         chunks is handled by leaving it unconsumed until more arrives."""
+        # One document per parser, as expat: a call after the final one is
+        # refused (test_pyexpat's test_parse_again, bpo-6676).
+        if self._finished:
+            self._fail(errors.XML_ERROR_FINISHED)
+        self._started = True
+        if self._dtd_mode:
+            # expat's paramEntityRead: the parser an ExternalEntityRefHandler
+            # was given for the external subset has been fed.
+            self._pe_read[0] = True
         if isinstance(data, (bytes, bytearray)):
             data = bytes(data)
             nbytes = len(data)
@@ -354,6 +550,12 @@ class xmlparser:
             if invalid is not None:
                 self._fail_at_undecodable(
                     _UndecodableBytes(piece[:invalid.start()], False))
+            # Billion-laughs accounting: the document's own input is direct,
+            # an external entity's -- fed to a parser made for it -- indirect.
+            if self._is_root:
+                self._acct[0] += len(piece)
+            elif piece:
+                self._account(len(piece))
             self._buf += self._normalise_newlines(piece, final)
         if self._dtd_mode:
             self._advance(self._subset(self._buf[self._pos:], isfinal, True))
@@ -382,6 +584,7 @@ class xmlparser:
                 if self._stack:
                     self._fail(errors.XML_ERROR_NO_ELEMENTS)
             self._done = True
+            self._finished = True
         return 1
 
     def _normalise_newlines(self, data, isfinal):
@@ -483,8 +686,8 @@ class xmlparser:
         would have consumed, and remember the bytes on hand if that was none.
 
         Consumed as expat counts it, not as this scanner does: a text run at
-        the end of the buffer is held back here for want of a ``<'', but expat
-        has already delivered it.  What expat leaves is the incomplete token
+        the end of the buffer outside any element is held back here for want
+        of a ``<'', but expat has already taken it.  What expat leaves is the incomplete token
         -- from the first ``<'', or ``&'' without its ``;'', on -- plus a
         trailing CR and any bytes not yet decoded."""
         rest = self._buf[self._pos:]
@@ -552,7 +755,8 @@ class xmlparser:
         context is an opaque string it re-parses; here the new parser simply
         takes what it needs from this one -- the handlers, the namespace
         bindings in scope, and the DTD itself, shared rather than copied."""
-        sub = xmlparser(encoding or self.encoding, self._ns_sep, self._intern)
+        sub = xmlparser(encoding or self._protocol_encoding, self._ns_sep,
+                        self._intern)
         # expat's new parser inherits the default slot as it stands; CPython
         # then re-installs each handler that is set, in its table's order, so
         # a set DefaultHandlerExpand wins over a set DefaultHandler.
@@ -561,9 +765,11 @@ class xmlparser:
             h = getattr(self, name, None)
             if h is not None or name not in _DEFAULT_SLOT:
                 setattr(sub, name, h)
-        for name in ('buffer_text', 'ordered_attributes',
-                     'specified_attributes', 'namespace_prefixes'):
-            setattr(sub, name, getattr(self, name))
+        sub._buffer_text = self._buffer_text
+        sub._buffer_size = self._buffer_size
+        sub._ordered = self._ordered
+        sub._specified = self._specified
+        sub._ns_prefixes = self._ns_prefixes
         sub._base = self._base
         sub._entities = self._entities
         sub._pe_names = self._pe_names
@@ -572,6 +778,9 @@ class xmlparser:
         sub._param_parsing = self._param_parsing
         sub._standalone = self._standalone
         sub._reparse_deferral = self._reparse_deferral
+        sub._pe_read = self._pe_read
+        sub._acct = self._acct
+        sub._is_root = False
         if context is None:
             sub._dtd_mode = True
         else:
@@ -581,7 +790,104 @@ class xmlparser:
         return sub
 
     def UseForeignDTD(self, flag=True):
-        return None
+        """Read an external subset even when the document names none: at the
+        end of a DOCTYPE without a system id, or at the root element when
+        there is no DOCTYPE, ExternalEntityRefHandler is asked for it with
+        None for both ids (see _read_external_subset).  Refused once parsing
+        has begun, as expat refuses it."""
+        if self._started and not self._finished:
+            self._setting_error(errors.XML_ERROR_CANT_CHANGE_FEATURE_ONCE_PARSING)
+        self._foreign_dtd = bool(flag)
+
+    def SetBillionLaughsAttackProtectionActivationThreshold(self, threshold, /):
+        """The output, in bytes -- the document plus what entity expansion
+        adds -- below which the billion-laughs check stays off."""
+        threshold = _unsigned_long_long(threshold)
+        if not self._is_root:
+            self._invalid_argument('parser must be a root parser')
+        self._acct[2] = threshold
+
+    def SetBillionLaughsAttackProtectionMaximumAmplification(self, max_factor, /):
+        """The largest amplification -- (direct + indirect) / direct bytes --
+        tolerated once the activation threshold is reached."""
+        max_factor = _c_float(max_factor)
+        if max_factor != max_factor or max_factor < 1.0:
+            self._invalid_argument("'max_factor' must be at least 1.0")
+        if not self._is_root:
+            self._invalid_argument('parser must be a root parser')
+        self._acct[3] = max_factor
+
+    def _setting_error(self, message):
+        """CPython's set_error for a call expat refused: an ExpatError at the
+        current position, which does not become the parser's own error."""
+        line, col = self.CurrentLineNumber, self.CurrentColumnNumber
+        raise ExpatError('%s: line %d, column %d' % (message, line, col),
+                         errors.codes[message], line, col)
+
+    def _invalid_argument(self, text):
+        """CPython's set_invalid_arg: the bare message, with
+        XML_ERROR_INVALID_ARGUMENT's code."""
+        raise ExpatError(text, errors.codes[errors.XML_ERROR_INVALID_ARGUMENT],
+                         self.CurrentLineNumber, self.CurrentColumnNumber)
+
+    def _account(self, nbytes, line=None, col=None):
+        """Billion-laughs protection (expat's accountingDiffTolerated):
+        `nbytes` more of indirect output -- an entity's replacement text, or
+        an external entity's input -- and the parse fails once the output
+        reaches the activation threshold with the amplification over the
+        maximum.  Shared with sub-parsers, which count against the root."""
+        acct = self._acct
+        acct[1] += nbytes
+        total = acct[0] + acct[1]
+        if total < acct[2]:
+            return
+        if acct[0]:
+            factor = total / acct[0]
+        else:
+            factor = (_SHORTEST_INCLUDE + acct[1]) / _SHORTEST_INCLUDE
+        if factor > acct[3]:
+            self._fail(errors.XML_ERROR_AMPLIFICATION_LIMIT_BREACH, line, col)
+
+    def _not_standalone(self, line=None, col=None):
+        """expat's NotStandaloneHandler, asked wherever the DTD depends on
+        something this parser does not read -- an external subset it was not
+        told to load, a parameter-entity reference -- unless the document
+        declared standalone="yes".  A zero answer is XML_ERROR_NOT_STANDALONE.
+        CPython reads the answer with PyLong_AsLong, so anything but an int
+        is a TypeError (test_pyexpat's test_trigger_leak returns a float)."""
+        if self._standalone == 1:
+            return
+        h = self.NotStandaloneHandler
+        if h is None:
+            return
+        self._flush_text()
+        if operator.index(h()) == 0:
+            self._fail(errors.XML_ERROR_NOT_STANDALONE, line, col)
+
+    def _read_external_subset(self, sysid, pubid):
+        """The external subset, through ExternalEntityRefHandler with a None
+        context, when parameter-entity parsing allows it -- at the end of the
+        DOCTYPE, or for UseForeignDTD with no DOCTYPE at the root element,
+        with None for both ids.  As expat's DOCTYPE_CLOSE and INSTANCE_START
+        roles: once it has been parsed the document is not standalone unless
+        it said so; and a foreign DTD the handler did not parse leaves
+        undefined entities errors, as they were."""
+        had = self._dtd_skips
+        self._dtd_skips = True
+        h = self.ExternalEntityRefHandler
+        wanted = self._param_parsing == XML_PARAM_ENTITY_PARSING_ALWAYS or (
+            self._param_parsing == XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE
+            and self._standalone != 1)
+        if h is not None and wanted:
+            self._pe_read[0] = False
+            self._flush_text()
+            if _refused(h(None, self._base, sysid, pubid)):
+                self._fail(errors.XML_ERROR_EXTERNAL_ENTITY_HANDLING)
+            if self._pe_read[0]:
+                self._not_standalone()
+            elif sysid is None:
+                self._dtd_skips = had
+        self._foreign_dtd = False
 
     # ------------------------------------------------------------ internals
 
@@ -628,12 +934,20 @@ class xmlparser:
                            self._encoding_col or 0)
             self._decoder = codecs.getincrementaldecoder(enc)()
             self._encoding_used = enc
+            # Only UTF-8 (and its ASCII subset) is expat's own encoding: any
+            # other is converted, through _CONVERT_BUFFER.
+            self._conv = codecs.lookup(enc).name not in (
+                'utf-8', 'utf-8-sig', 'ascii')
         try:
             return self._decoder.decode(raw, isfinal)
         except UnicodeDecodeError as exc:
             good = codecs.decode(exc.object[:exc.start], self._encoding_used)
             partial = isfinal and exc.reason.startswith('unexpected end')
-            raise _UndecodableBytes(good, partial)
+            # An odd byte left over at the end of UTF-16 input: expat's
+            # tokenizer sees less than one unit there, an unclosed token
+            # (test_pyexpat's MalformedInputTest).
+            truncated = isfinal and exc.reason == 'truncated data'
+            raise _UndecodableBytes(good, partial, truncated)
 
     def _fail_at_undecodable(self, bad):
         """Report bytes the encoding cannot decode as expat does: the text
@@ -653,8 +967,13 @@ class xmlparser:
         line, col = self._offset_pos(self._line, self._col,
                                      self._buf[self._pos:],
                                      len(self._buf) - self._pos)
-        self._fail(errors.XML_ERROR_PARTIAL_CHAR if bad.partial
-                   else errors.XML_ERROR_INVALID_TOKEN, line, col)
+        if bad.truncated:
+            message = errors.XML_ERROR_UNCLOSED_TOKEN
+        elif bad.partial:
+            message = errors.XML_ERROR_PARTIAL_CHAR
+        else:
+            message = errors.XML_ERROR_INVALID_TOKEN
+        self._fail(message, line, col)
 
     def _sniff_encoding(self, head, isfinal):
         """The encoding to decode with, or None while `head` is too short to
@@ -662,8 +981,8 @@ class xmlparser:
         the first bytes show -- a byte-order mark, or a BOM-less UTF-16
         ``<'' -- and within an 8-bit encoding the XML declaration's
         ``encoding='', then UTF-8."""
-        if self.encoding:
-            return self.encoding
+        if self._protocol_encoding:
+            return self._protocol_encoding
         for sig, enc in _SIGNATURES:
             if head.startswith(sig):
                 if enc == 'utf-8-sig':
@@ -671,6 +990,13 @@ class xmlparser:
                 return self._checked_wide(head, enc, isfinal)
         if not isfinal and any(sig.startswith(head) for sig, _ in _SIGNATURES):
             return None
+        # A zero byte in either of the first two can only be UTF-16 to expat
+        # (initScan): first, big-endian; second, little-endian.  So b'\0\r\n'
+        # is a CR and half a unit -- an unclosed token on line 2.
+        if len(head) >= 2 and head[0] == 0:
+            return self._checked_wide(head, 'utf-16-be', isfinal)
+        if len(head) >= 2 and head[1] == 0:
+            return self._checked_wide(head, 'utf-16-le', isfinal)
         if not head.startswith(b'<?xml'):
             if not isfinal and b'<?xml'.startswith(head):
                 return None
@@ -723,7 +1049,7 @@ class xmlparser:
             nbytes = self._byte_index(self._offset_at(lineno, offset))
         if lineno == 1:
             offset += self._bom
-        self.ErrorCode = code
+        self._error_code = code
         # Current and Error positions both become the failure's, as in expat.
         self._err = (lineno, offset, nbytes)
         raise ExpatError('%s: line %d, column %d' % (message, lineno, offset),
@@ -928,7 +1254,12 @@ class xmlparser:
         CDATAHandlerTest compares each call against the text between two
         newlines.  With buffer_text the pieces are held and joined, and go
         out as one call before the next other event or at the end of Parse --
-        which is what ElementTree and minidom, both of which set it, see."""
+        which is what ElementTree and minidom, both of which set it, see --
+        unless the buffer fills first (buffer_size).
+
+        Input in any encoding but UTF-8 is converted through expat's
+        1024-byte buffer, and a run longer than that reaches the handler in
+        pieces that fit it (_CONVERT_BUFFER)."""
         if at is not None:
             line, col, off = at
             after = self._position_after(line, col, text) + (off + len(text),)
@@ -941,34 +1272,84 @@ class xmlparser:
             if h is None:
                 return None if at is None else after
             self._flush_text()
-        elif self.buffer_text:
-            self._textbuf.append(text)
+        elif self._buffer_text:
+            n = _utf8_len(text)
+            if self._buffer_used + n <= self._buffer_size:
+                # Every piece fits, so none would flush: held as one.
+                self._textbuf.append(text)
+                self._buffer_used += n
+            else:
+                for piece in self._expat_pieces(text):
+                    self._buffer_piece(piece)
             return None if at is None else after
+        conv = self._conv
         start = 0
         while True:
             nl = text.find('\n', start)
-            if nl < 0:
-                if start < len(text):
+            end = len(text) if nl < 0 else nl
+            if end > start:
+                run = text[start:end]
+                if conv and len(run) * 4 > _CONVERT_BUFFER:
+                    pieces = _utf8_pieces(run, _CONVERT_BUFFER)
+                else:
+                    pieces = (run,)
+                for piece in pieces:
                     if at is not None:
                         self._ev = (line, col, off)
-                    h(text[start:])
+                        col += len(piece)
+                        off += len(piece)
+                    h(piece)
+            if nl < 0:
                 return None if at is None else after
-            if nl > start:
-                if at is not None:
-                    self._ev = (line, col, off)
-                    col += nl - start
-                    off += nl - start
-                h(text[start:nl])
             if at is not None:
                 self._ev = (line, col, off)
                 line, col, off = line + 1, 0, off + 1
             h('\n')
             start = nl + 1
 
+    def _expat_pieces(self, text):
+        """`text` as expat hands it to a character-data handler: each newline
+        a piece of its own, and with converted input each run of the rest cut
+        to fit the conversion buffer."""
+        out, start = [], 0
+        while True:
+            nl = text.find('\n', start)
+            run = text[start:] if nl < 0 else text[start:nl]
+            if run:
+                if self._conv:
+                    out.extend(_utf8_pieces(run, _CONVERT_BUFFER))
+                else:
+                    out.append(run)
+            if nl < 0:
+                return out
+            out.append('\n')
+            start = nl + 1
+
+    def _buffer_piece(self, piece):
+        """One of expat's pieces into the character-data buffer, as CPython's
+        my_CharacterDataHandler takes it: what is held goes out first when the
+        piece would overflow the buffer, and a piece bigger than the whole
+        buffer goes straight to the handler."""
+        n = _utf8_len(piece)
+        if self._buffer_used + n > self._buffer_size:
+            self._flush_text()
+            if self.CharacterDataHandler is None:
+                return
+        if n > self._buffer_size:
+            self.CharacterDataHandler(piece)
+        else:
+            self._textbuf.append(piece)
+            self._buffer_used += n
+
     def _flush_text(self):
+        # Emptied before the handler runs, so a handler that changes the
+        # buffering -- which flushes again -- cannot see the same text twice
+        # (CPython 3.14.10's flush_character_buffer; 3.14.8 zeroed
+        # buffer_used only after the call).
         if self._textbuf:
             text = ''.join(self._textbuf)
             self._textbuf = []
+            self._buffer_used = 0
             h = self.CharacterDataHandler
             if h is not None:
                 h(text)
@@ -1108,6 +1489,15 @@ class xmlparser:
             # Text to the end of the buffer: only final if no more is coming,
             # because the next chunk may continue the same run.
             if not isfinal:
+                # But inside an element expat delivers what it has: its
+                # tokenizer ends a run of character data at the end of the
+                # input, and keeps back only what may yet be a token -- a
+                # reference without its ``;'', a ``]'' or ``]]'' that may
+                # start ``]]>''.  So a run split across Parse calls reaches
+                # the handler in two calls, the first at the end of the first
+                # Parse (test_pyexpat's ChardataBufferTest).
+                if (self._stack or self._fragment) and not self._dtd_mode:
+                    self._scan_text_so_far(buf, i)
                 return False
             end = len(buf)
         if end == i:
@@ -1128,6 +1518,25 @@ class xmlparser:
         else:
             self._default(raw)
         return True
+
+    def _scan_text_so_far(self, buf, i):
+        """Deliver the text from `i` to the end of the buffer, less any tail
+        that may still become a token: see _scan_text."""
+        cut = len(buf)
+        amp = buf.rfind('&', i)
+        if amp >= 0 and buf.find(';', amp) < 0:
+            cut = amp
+        else:
+            while cut > i and len(buf) - cut < 2 and buf[cut - 1] == ']':
+                cut -= 1
+        if cut <= i:
+            return
+        raw = buf[i:cut]
+        if ']]>' in raw:
+            self._fail(errors.XML_ERROR_INVALID_TOKEN)
+        tline, tcol = self._line, self._col
+        self._advance(cut - i)
+        self._content(raw, tline, tcol, self._abs + i)
 
     def _junk_error(self, raw, end, message):
         """Fail on text outside the root element the way expat's prolog
@@ -1171,7 +1580,7 @@ class xmlparser:
         # Held by buffer_text, the pieces go out joined before the next
         # event, whose position is the one reported then: none to track here.
         at = (None if off is None or self._frozen is not None
-              or (self.buffer_text and self.CharacterDataHandler is not None)
+              or (self._buffer_text and self.CharacterDataHandler is not None)
               else (line, col, off))
         while i < n:
             amp = raw.find('&', i)
@@ -1213,6 +1622,7 @@ class xmlparser:
                 self._report_skipped(name, line, col, skipped=True)
                 return
             text = self._entities[name]
+            self._account(len(text), line, col)
             if '<' in text or '&' in text:
                 self._expand_entity_text(name, text, line, col)
             else:
@@ -1458,6 +1868,19 @@ class xmlparser:
             self._fail(errors.XML_ERROR_SYNTAX)
         name = toks[0][1]
         sysid, pubid, _ = self._external_id(toks, 1)
+        pieces = _doctype_pieces(head)
+        # expat's DOCTYPE_SYSTEM_ID role: a system id ends any UseForeignDTD
+        # wish, and unless parameter-entity parsing is on -- when the subset
+        # may yet be read -- asks NotStandaloneHandler there and then, at the
+        # literal, before StartDoctypeDeclHandler.
+        ask_at = None
+        if sysid is not None:
+            self._foreign_dtd = False
+            if self._param_parsing == XML_PARAM_ENTITY_PARSING_NEVER:
+                ask_at = max(k for k, p in enumerate(pieces) if p[:1] in '"\'')
+                ask_pos = self._offset_pos(
+                    self._line, self._col, buf[i:j],
+                    9 + sum(len(p) for p in pieces[:ask_at]))
         self._advance(j + 1 - i)
         # With no StartDoctypeDeclHandler to claim it, expat hands the
         # declaration to the default handler a token at a time -- markup,
@@ -1470,10 +1893,14 @@ class xmlparser:
                      and self._dflt is not None)
         if piecewise:
             self._default('<!DOCTYPE')
-            for piece in _doctype_pieces(head):
+            for k, piece in enumerate(pieces):
+                if k == ask_at:
+                    self._not_standalone(*ask_pos)
                 self._default(piece)
             if subset is not None:
                 self._default('[')
+        elif ask_at is not None:
+            self._not_standalone(*ask_pos)
         self._call('StartDoctypeDeclHandler', name, sysid, pubid,
                    0 if subset is None else 1)
         if subset is not None:
@@ -1490,16 +1917,8 @@ class xmlparser:
         close_to_default = not (
             (self.StartDoctypeDeclHandler is not None and subset is None)
             or self.EndDoctypeDeclHandler is not None)
-        if sysid is not None:
-            self._dtd_skips = True
-            h = self.ExternalEntityRefHandler
-            wanted = self._param_parsing == XML_PARAM_ENTITY_PARSING_ALWAYS or (
-                self._param_parsing == XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE
-                and self._standalone != 1)
-            if h is not None and wanted:
-                self._flush_text()
-                if _refused(h(None, self._base, sysid, pubid)):
-                    self._fail(errors.XML_ERROR_EXTERNAL_ENTITY_HANDLING)
+        if sysid is not None or self._foreign_dtd:
+            self._read_external_subset(sysid, pubid)
         self._call('EndDoctypeDeclHandler')
         if close_to_default:
             self._default('>')
@@ -1575,6 +1994,11 @@ class xmlparser:
                 self._dtd_skips = True
                 if self._standalone != 1:
                     self._keep_decls = False
+                # expat's PARAM_ENTITY_REF role asks NotStandaloneHandler
+                # here; with PE parsing on it would read the entity first,
+                # and only an external one it read reaches that call.
+                if self._param_parsing == XML_PARAM_ENTITY_PARSING_NEVER:
+                    self._not_standalone()
                 self._default(piece)
             else:
                 self._fail(errors.XML_ERROR_SYNTAX)
@@ -1693,7 +2117,7 @@ class xmlparser:
             if decl is not None and decl[0] != 'CDATA':
                 av = _collapse_spaces(av)
             out.append((an, av))
-        if not self.specified_attributes:
+        if not self._specified:
             for an, (type_str, value) in table.items():
                 if value is not None and an not in present:
                     out.append((an, value))
@@ -1854,6 +2278,11 @@ class xmlparser:
             self._fail(errors.XML_ERROR_INVALID_TOKEN)
         if self._done and not self._fragment:
             self._fail(errors.XML_ERROR_JUNK_AFTER_DOC_ELEMENT)
+        if self._foreign_dtd and not self._seen_root and not self._fragment:
+            # expat's INSTANCE_START role: with no DOCTYPE, the last chance
+            # to read the foreign DTD -- before the root's attributes, which
+            # it may give defaults.
+            self._read_external_subset(None, None)
         attrs_raw = self._apply_attlist(raw_name, self._parse_attrs(body, k))
         self._advance(consumed)
         self._seen_root = True
@@ -1944,7 +2373,7 @@ class xmlparser:
                 continue
             pairs.append((self._interned(self._expand_name(an, is_attr=True)),
                           av))
-        if self.ordered_attributes:
+        if self._ordered:
             flat = []
             for an, av in pairs:
                 flat.append(an)
@@ -1970,7 +2399,7 @@ class xmlparser:
                 uri = self._ns_map[-1].get(prefix)
                 if uri is None:
                     self._fail(errors.XML_ERROR_UNBOUND_PREFIX)
-            if self.namespace_prefixes:
+            if self._ns_prefixes:
                 return uri + self._ns_sep + local + self._ns_sep + prefix
             return uri + self._ns_sep + local
         if is_attr:
@@ -2035,6 +2464,7 @@ class xmlparser:
                 if ref in self._open_entities:
                     self._fail(errors.XML_ERROR_RECURSIVE_ENTITY_REF,
                                eline, ecol)
+                self._account(len(self._entities[ref]), eline, ecol)
                 self._open_entities.append(ref)
                 try:
                     out.append(self._expand(self._entities[ref],
@@ -2062,10 +2492,55 @@ class xmlparser:
         return chr(cp)
 
 
+# CPython's module exports the parser type under this name.
+XMLParserType = xmlparser
+
+
 def _normalise_space(text):
     if '\n' in text or '\t' in text or '\r' in text:
         return text.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
     return text
+
+
+def _unsigned_long_long(value):
+    """Argument Clinic's unsigned_long_long converter, with its errors."""
+    value = operator.index(value)
+    if value < 0:
+        raise ValueError('Cannot convert negative int')
+    if value > 2 ** 64 - 1:
+        raise OverflowError('Python int too large for C unsigned long long')
+    return value
+
+
+def _c_float(value):
+    """Argument Clinic's float converter: a real number, or a TypeError."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    for name in ('__float__', '__index__'):
+        conv = getattr(type(value), name, None)
+        if conv is not None:
+            return float(conv(value))
+    raise TypeError('must be real number, not %s' % type(value).__name__)
+
+
+def _utf8_pieces(text, limit):
+    """`text` cut into pieces of at most `limit` UTF-8 bytes, no character
+    split: what expat's conversion buffer hands a handler at a time."""
+    if text.isascii():
+        if len(text) <= limit:
+            return [text]
+        return [text[k:k + limit] for k in range(0, len(text), limit)]
+    data = text.encode('utf-8', 'surrogatepass')
+    if len(data) <= limit:
+        return [text]
+    out, k, n = [], 0, len(data)
+    while k < n:
+        end = min(k + limit, n)
+        while end < n and (data[end] & 0xC0) == 0x80:
+            end -= 1
+        out.append(data[k:end].decode('utf-8', 'surrogatepass'))
+        k = end
+    return out
 
 
 def _refused(result):
@@ -2325,9 +2800,10 @@ class _UndecodableBytes(Exception):
     text decoded before them, and whether the input ended inside a
     sequence."""
 
-    def __init__(self, good, partial):
+    def __init__(self, good, partial, truncated=False):
         self.good = good
         self.partial = partial
+        self.truncated = truncated
 
 
 # What the first bytes of a document can show about its encoding, as expat
@@ -2364,13 +2840,21 @@ def _check_supported_encoding(name):
     expat then refuses -- answered here as False, for the caller to report as
     ``unknown encoding'' -- a codec that moves any byte of XML's syntax
     (cp864's ``%''), which is how an EBCDIC declaration fails
-    (test_xml_etree ElementTreeTest.test_encoding)."""
+    (test_xml_etree ElementTreeTest.test_encoding) -- or that maps any OTHER
+    byte onto one of them (mac_arabic's 0xA0-0xAF are a second space to
+    ``/''), as XmlInitUnknownEncoding also checks.
+
+    Decoded through bytes.decode, as PyUnicode_Decode does, so a codec that
+    is not a text encoding (hex_codec, rot_13) is a LookupError."""
     if name.upper() in _EXPAT_BUILTIN_ENCODINGS:
         return True
-    table = codecs.decode(bytes(range(256)), name, 'replace')
+    table = bytes(range(256)).decode(name, 'replace')
     if len(table) != 256:
         raise ValueError('multi-byte encodings are not supported')
-    return all(table[b] == chr(b) for b in _EXPAT_FIXED_ASCII)
+    if not all(table[b] == chr(b) for b in _EXPAT_FIXED_ASCII):
+        return False
+    return not any(ord(c) in _EXPAT_FIXED_ASCII and ord(c) != b
+                   for b, c in enumerate(table))
 
 
 def _is_wide_encoding(name):

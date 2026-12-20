@@ -1463,3 +1463,21 @@ test.test_httpservers
 #                                too) and subprocess (test_http_body_pipe)
 test.test_wsgiref
 test.test_urllib2
+
+# --- test_pyexpat (added 2026-12-20) ---
+#
+# P4.  CPython 3.14.8's, vendored verbatim.  It tests Grail's own pyexpat, a
+# pure-Python stand-in for the C module, which reports expat 2.6.0.  It could
+# not import until pyexpat exported XMLParserType; with that alone it failed
+# 30 of 81.  The parser now matches CPython's: a closed attribute set,
+# buffer_size, expat's character-data pieces, NotStandaloneHandler,
+# UseForeignDTD, XML_ERROR_FINISHED and the billion-laughs protection
+# (docs/Issues.md; tests/python/pyexpat_parser_object.py).  Measured on
+# Darwin arm64 (CPython 3.14.8's test count in brackets):
+#
+#   pyexpat       81t 16s [81]       OK.  CPython skips 1, the bigmem test.
+#                                   Grail also skips MemoryProtectionTest
+#                                   (12), expat 2.7.2's allocation tracker;
+#                                   two tests that need _testcapi; and one
+#                                   cpython_only test.
+test.test_pyexpat
