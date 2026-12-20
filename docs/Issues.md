@@ -1,5 +1,53 @@
 # Known Issues
 
+## FIXED: test_pyexpat runs, and the parser object is CPython's
+
+`test.test_pyexpat` could not import: Grail's pyexpat had no `XMLParserType`.
+With that one name it ran, and failed 30 of 81. Each gap is now measured
+against CPython 3.14's pyexpat:
+
+- **The parser is a closed attribute set.** CPython's type has no `__dict__`,
+  so `p.returns_unicode = 1` (a name Python 3 dropped) or a misspelt handler
+  is an AttributeError. `xmlparser` now has `__slots__`. The four flags read
+  back as bools, and `ErrorCode` is read-only.
+- **buffer_text has a size.** `buffer_size` (8192 by default) and
+  `buffer_used` count UTF-8 bytes, as CPython does. Held text is flushed when
+  the next piece would overflow the buffer, and a piece bigger than the
+  buffer goes to the handler alone. Setting `buffer_size` turns buffering on.
+- **Converted input arrives in expat's pieces.** Any encoding but UTF-8 is
+  converted through expat's 1024-byte buffer, so a long text run reaches the
+  handler 1024 UTF-8 bytes at a time. Latin-1 `é` text comes in 512-character
+  pieces.
+- **Character data split across Parse calls arrives as expat delivers it.**
+  Inside an element, the text a Parse call ends in goes to the handler at the
+  end of that call. Only a reference without its `;` and a trailing `]` or
+  `]]` wait for more. This was the first entry in the list below.
+- **NotStandaloneHandler and UseForeignDTD work.** The handler is asked at a
+  DOCTYPE's system id and at each parameter-entity reference when PE parsing
+  is off, and after an external or foreign subset is read when it is on. It
+  is not asked for a `standalone="yes"` document. A zero answer is
+  XML_ERROR_NOT_STANDALONE, and an answer that is not an int is a TypeError.
+  UseForeignDTD asks ExternalEntityRefHandler for a subset with no ids. It is
+  refused once parsing has begun.
+- **One document per parser.** A Parse after the final one raises
+  XML_ERROR_FINISHED. `errors` now has all 44 of expat's codes.
+- **The billion-laughs protection.** Entity expansion is accounted as expat
+  accounts it, against the root parser. Past the activation threshold
+  (8 MiB), an amplification over the maximum (100) raises
+  XML_ERROR_AMPLIFICATION_LIMIT_BREACH. The two setters take CPython's
+  arguments and raise its errors.
+- **Encodings expat refuses.** A codec that maps another byte onto XML's
+  syntax, such as mac_arabic's second space, is an unknown encoding, as in
+  expat's XmlInitUnknownEncoding. Checked against expat for all 118 codecs.
+  A non-text codec (hex_codec) is a LookupError, and a document whose first
+  two bytes hold a zero is read as UTF-16.
+
+`tests/python/pyexpat_parser_object.py` pins each of these against CPython.
+It scores OK, 81 tests, with 16 skipped where CPython skips 1. Twelve are
+MemoryProtectionTest, expat 2.7.2's allocation tracker: this stand-in
+reports expat 2.6.0 and does not have it. Two need `_testcapi`, one is
+`cpython_only`, and one is the bigmem test that CPython skips too.
+
 ## FIXED: the three items test_xml_etree left open
 
 The xml_etree section's *Still open* list (below) had three entries. Each is
@@ -53,9 +101,6 @@ bundled expat 2.7.4 for pyexpat, driven through the same handlers.
 
 - `S('abc').format()`, `.format_map({})` and `S('abc') % ()` answer an
   equal `str`. CPython returns `self` when there is nothing to format.
-- Character data split across Parse calls arrives in different pieces.
-  expat delivers the part of a text run it has, while this scanner waits for
-  the `<` that ends it. Element events are unaffected, as measured above.
 - The default handler sees newline-normalised text. expat hands it the raw
   bytes, so a CRLF arrives as `\r\n` there.
 
