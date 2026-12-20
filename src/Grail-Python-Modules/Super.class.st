@@ -426,6 +426,10 @@ Super >> _unforwarded: aMethod [
 
 	| owner s colon vsel category |
 	owner := aMethod inClass.
+	"object's own: its DEFAULT, not the virtual entry, which forwards to a
+	setattr-installed method -- ``super().__repr__()'' in a dataclass ran the
+	dataclass's repr (#2427).  See object >> ___grailObjectDefaultFor___:."
+	owner == Object ifTrue: [^ Object @env1:___grailObjectDefaultFor___: aMethod].
 	category := (owner categoryOfSelector: aMethod selector environmentId: 1) asString.
 	category = 'Grail-Class Side Forwarders' ifTrue: [^ nil].
 	(category = 'Grail-Fixed Arity Forwarders' or: [category = 'Grail-MI-Inherited'

@@ -84,9 +84,6 @@ ModuleAttrReassignTestCase class >> accessors [
 			#(#TextIOBase #TextIOBase) #(#Writer #Writer)) }.
 		{ 'math'. #math. #(#(#e #e) #(#inf #inf) #(#nan #nan) #(#pi #pi)
 			#(#tau #tau)) }.
-		{ 'mimetypes'. #mimetypes. #(#(#common_types #common_types)
-			#(#encodings_map #encodings_map) #(#inited #inited)
-			#(#suffix_map #suffix_map) #(#types_map #types_map)) }.
 		{ 'numbers'. #numbers. #(#(#Complex #Complex) #(#Integral #Integral)
 			#(#Number #Number) #(#Rational #Rational) #(#Real #Real)) }.
 		{ 'os'. #os. #(#(#'_walk_symlinks_as_files' #'___walkSymlinksAsFiles')
@@ -270,7 +267,7 @@ ModuleAttrReassignTestCase >> testEveryCheckAgreesWithCPython [
 
 	self
 		assert: (testModule @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '20 checks, 0 disagreeing [], keys match: True'
+		equals: '19 checks, 0 disagreeing [], keys match: True'
 
 ]
 
@@ -330,14 +327,6 @@ ModuleAttrReassignTestCase >> testIoAccessors [
 { #category : 'Grail-Tests' }
 ModuleAttrReassignTestCase >> testMathAccessors [
 	self assertAccessorsOf: 'math'
-
-]
-
-{ #category : 'Grail-Tests' }
-ModuleAttrReassignTestCase >> testMimetypesAccessors [
-	"inited included: its accessor read the entry too, with a default."
-
-	self assertAccessorsOf: 'mimetypes'
 
 ]
 

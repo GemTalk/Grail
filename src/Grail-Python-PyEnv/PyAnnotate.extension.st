@@ -49,6 +49,18 @@ PyAnnotate class >> ___annotateFormat___: positional kw: kwargs name: aQualname 
 ]
 
 { #category : 'Grail-Annotations' }
+PyAnnotate class >> ___annotationRan___: anIndex in: aRecord [
+	"Did the annotation numbered anIndex run?  The annotate function asks
+	``anIndex in __conditional_annotations__'' (Python/codegen.c, CONTAINS_OP),
+	so the record need not be a set by then: a list holding the index
+	answers true, and an int raises ``argument of type 'int' is not a
+	container or iterable''."
+
+	^ (aRecord ___pyContains___: anIndex) ___isTruthy___
+
+]
+
+{ #category : 'Grail-Annotations' }
 PyAnnotate class >> ___annotationValue___: aBlock source: aString format: aFormat [
 	"___annotationValue___:source:format:names:, for an annotation that reads no
 	enclosing function's names."
@@ -185,6 +197,26 @@ PyAnnotate class >> ___nativeFormatFor___: anAnnotate format: aFormat [
 	fmt @env0:= 3 ifTrue: [^ self ___forwardRefFormat___].
 	fmt @env0:= 4 ifTrue: [^ self ___stringFormat___].
 	^ nil
+
+]
+
+{ #category : 'Grail-Annotations' }
+PyAnnotate class >> ___recordAnnotation___: anIndex in: aRecord [
+	"Note that the annotation numbered anIndex ran, in aRecord: a scope's
+	``__conditional_annotations__'', which user code can rebind.  CPython's
+	SET_ADD checks for an exact set (gh-154902, 3.14.8) and raises ``'int'
+	object is not a set'', naming the type as %T does; a set subclass is
+	refused too.  Grail sent the record add: unchecked, and a rebound one
+	stopped the program with a MessageNotUnderstood no except could catch.
+
+	An index already there is not added again.  That is an app's re-run over
+	committed globals, where the record outlives the run (module >>
+	___storeAnnotate___:, docs/App_Namespaces_Design.md section 5.2)."
+
+	(aRecord @env0:class @env0:== set) @env0:ifFalse: [
+		^ TypeError ___signal___: ('''' @env0:, (ByteArray ___pyQualifiedTypeNameOf___: aRecord)
+			@env0:, ''' object is not a set')].
+	(aRecord @env0:includes: anIndex) @env0:ifFalse: [aRecord @env0:add: anIndex]
 
 ]
 

@@ -180,6 +180,16 @@ def requires_lzma(reason='requires lzma'):
     return unittest.skipUnless(lzma, reason)
 
 
+# Upstream's, verbatim.  Grail has no compression.zstd, so it skips, as a
+# CPython built without zstd does; test_zipfile's test_core imports it.
+def requires_zstd(reason='requires zstd'):
+    try:
+        from compression import zstd
+    except ImportError:
+        zstd = None
+    return unittest.skipUnless(zstd, reason)
+
+
 requires_IEEE_754 = _PassthroughDecorator()
 requires_docstrings = _PassthroughDecorator()
 requires_resource = _PassthroughDecorator()
@@ -433,6 +443,40 @@ def exceeds_recursion_limit():
         return sys.getrecursionlimit() + 100
     except Exception:
         return 1100
+
+
+# Upstream's pair, verbatim but for the _testinternalcapi branch, which Grail
+# has no module for: the depth is counted by walking sys._getframe(), as
+# upstream does when that module is missing.  test_tomllib reads
+# get_recursion_available() to size its deeply nested documents.
+def get_recursion_depth():
+    """Get the recursion depth of the caller function.
+
+    In the __main__ module, at the module level, it should be 1.
+    """
+    try:
+        depth = 0
+        frame = sys._getframe()
+        while frame is not None:
+            depth += 1
+            frame = frame.f_back
+    finally:
+        # Break any reference cycles.
+        frame = None
+
+    # Ignore get_recursion_depth() frame.
+    return max(depth - 1, 1)
+
+
+def get_recursion_available():
+    """Get the number of available frames before RecursionError.
+
+    It depends on the current recursion depth of the caller function and
+    sys.getrecursionlimit().
+    """
+    limit = sys.getrecursionlimit()
+    depth = get_recursion_depth()
+    return limit - depth
 
 
 # --- objects with unusual equality, used by a few tests ---------------
@@ -1478,6 +1522,15 @@ def darwin_malloc_err_warning(test_name):
 # so the free-threading build's flag is False, as it is on a default CPython.
 Py_GIL_DISABLED = False
 
+
+# Upstream's, verbatim; with the flag False it returns the test unchanged.
+# test_importlib's test_util decorates with it.
+def expected_failure_if_gil_disabled():
+    """Expect test failure if the GIL is disabled."""
+    if Py_GIL_DISABLED:
+        return unittest.expectedFailure
+    return lambda test_case: test_case
+
 # Upstream's, verbatim: the size of a C struct with a PyObject header, as
 # CPython lays it out on a 64-bit build.  Pure arithmetic over struct.calcsize,
 # so it answers the same here.  Most callers hand the result to check_sizeof,
@@ -2133,3 +2186,55 @@ def reset_code(f: types.FunctionType) -> types.FunctionType:
     """Clear all specializations, local instrumentation, and JIT code for the given function."""
     f.__code__ = f.__code__.replace()
     return f
+
+
+# GRAIL: CPython 3.14.8's, verbatim, for test_socket: the kernel-version
+# skips and the largest message it sends.
+def _get_kernel_version(sysname="Linux"):
+    import platform
+    if platform.system() != sysname:
+        return None
+    version_txt = platform.release().split('-', 1)[0]
+    try:
+        return tuple(map(int, version_txt.split('.')))
+    except ValueError:
+        return None
+
+def _requires_unix_version(sysname, min_version):
+    """Decorator raising SkipTest if the OS is `sysname` and the version is less
+    than `min_version`.
+
+    For example, @_requires_unix_version('FreeBSD', (7, 2)) raises SkipTest if
+    the FreeBSD version is less than 7.2.
+    """
+    import platform
+    min_version_txt = '.'.join(map(str, min_version))
+    version_txt = platform.release().split('-', 1)[0]
+    if platform.system() == sysname:
+        try:
+            version = tuple(map(int, version_txt.split('.')))
+        except ValueError:
+            skip = False
+        else:
+            skip = version < min_version
+    else:
+        skip = False
+
+    return unittest.skipIf(
+        skip,
+        f"{sysname} version {min_version_txt} or higher required, not "
+        f"{version_txt}"
+    )
+
+def requires_linux_version(*min_version):
+    """Decorator raising SkipTest if the OS is Linux and the Linux version is
+    less than `min_version`.
+
+    For example, @requires_linux_version(2, 6, 32) raises SkipTest if the Linux
+    version is less than 2.6.32.
+    """
+    return _requires_unix_version('Linux', min_version)
+
+
+# A size big enough that a send of it blocks (CPython's comment, abridged).
+SOCK_MAX_SIZE = 16 * 1024 * 1024 + 1

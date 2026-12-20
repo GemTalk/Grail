@@ -446,6 +446,16 @@ def _pickle(p):
 
 copyreg.pickle(Pattern, _pickle, _compile)
 
+# GRAIL: copyreg's dispatch table is session-local, and a deployed module is
+# BOUND by a later session rather than re-run, so the registration above runs
+# only in the session that built this module.  Every other session could not
+# pickle a Pattern (#2765).  __session_init__ runs once per session whenever
+# the session acquires the module -- cold run, warm bind or reload
+# (docs/Persistent_Modules_and_Classes.md D5) -- and registering twice
+# replaces an entry with the same one.
+def __session_init__():
+    copyreg.pickle(Pattern, _pickle, _compile)
+
 # --------------------------------------------------------------------
 # experimental stuff (see python-dev discussions for details)
 

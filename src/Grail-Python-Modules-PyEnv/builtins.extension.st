@@ -2014,6 +2014,34 @@ builtins >> ___asExpressionTree___: aModuleTree source: aSource [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___asInteractiveTree___: aModuleTree source: aSource [
+	"An ``Interactive'' root around a module tree's statements -- what
+	``ast.parse(s, mode='single')'' answers, and what compile() wants for
+	``single''.
+
+	Made here for the reason ___asExpressionTree___:source: is: Grail's parser
+	always builds a module body, and the root is what tells the modes apart.
+	Interactive has only ``body'' (no ``type_ignores''), so the statements are
+	moved across rather than the Module re-classed."
+
+	| astMod cls out body |
+	astMod := [self ___import__: { 'ast' } kw: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	astMod @env0:isNil ifTrue: [^ aModuleTree].
+	cls := [astMod @env1:___pyAttrLoad___: #'Interactive']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	cls @env0:isNil ifTrue: [^ aModuleTree].
+	body := [aModuleTree @env1:___pyAttrLoad___: #'body']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	body @env0:isNil ifTrue: [^ aModuleTree].
+	out := cls @env1:___pyCallValue___: #() kw: nil.
+	out @env1:___pyAttrStore___: #'body' put: body.
+	out @env1:___pyAttrStore___: #'___grailSource___' put: aSource.
+	^ out
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___asIterator___: anIterator [
 	"Return anIterator itself when it is already an iterator (answers
 	``__next__''), else its ``__iter__''.  Bridges Grail's eager
@@ -2149,8 +2177,22 @@ builtins >> ___astTreeFrom___: module source: aSource mode: aMode optimized: wan
 	As a STRING: compile() hands the mode over as a Symbol, and ``#eval =
 	'eval''' is false, so compile(s, f, 'eval', PyCF_ONLY_AST) answered the
 	Module; ast.parse, which passes a str, was the only caller re-rooted."
+	"AND THE ``single'' FORM, an Interactive.  It answered the Module, so
+	``ast.dump(ast.parse(s, mode='single'))'' printed the wrong root, and
+	compile() had to let a Module through for ``single'' and an Interactive
+	(had anything built one) through for ``exec''."
 	aMode @env0:asString @env0:= 'eval' ifTrue: [
 		tree := self ___asExpressionTree___: tree source: aSource].
+	"A func_type parse is a FunctionType, which the parser hands over as the
+	one statement of a module (PythonParser >> ___parseFuncTypeInput___).
+	It is answered unfolded whatever the optimize level: CPython's AST
+	optimizer folds a Module, an Interactive or an Expression and leaves a
+	FunctionType alone (Python/ast_preprocess.c), so ``() -> __debug__''
+	keeps its Name."
+	aMode @env0:asString @env0:= 'func_type' ifTrue: [
+		^ (tree @env1:___pyAttrLoad___: #'body') @env1:__getitem__: 0].
+	aMode @env0:asString @env0:= 'single' ifTrue: [
+		tree := self ___asInteractiveTree___: tree source: aSource].
 	wantOptimized ifFalse: [^ tree].
 	^ self ___foldAstDebug___: tree optimize: aLevel
 
@@ -3247,6 +3289,28 @@ builtins >> ___foldAstDebug___: aTree optimize: aLevel [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	astMod @env0:isNil ifTrue: [^ aTree].
 	^ [(astMod @env1:___pyAttrLoad___: #'__grail_fold_debug__')
+		@env1:___pyCallValue___: { aTree. ((aLevel @env0:isKindOf: Integer) @env0:not) @env0:or: [aLevel @env0:< 1] } kw: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: aTree]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___foldedAstCopy___: aTree optimize: aLevel [
+	"compile(tree, f, mode, flags=PyCF_OPTIMIZED_AST) for a tree: the tree
+	folded as ___foldAstDebug___:optimize: folds one, but a NEW tree, as
+	CPython's is -- it converts the argument to its C form and back, so no
+	node of the answer is the caller's.  Folding the caller's tree in place
+	changed it under them, so a second compile of the same tree at another
+	optimize level found it folded already, to the first level's value.
+
+	A failure answers the tree unchanged, as ___foldAstDebug___:optimize:
+	does."
+
+	| astMod |
+	astMod := [self ___import__: { 'ast' } kw: nil]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	astMod @env0:isNil ifTrue: [^ aTree].
+	^ [(astMod @env1:___pyAttrLoad___: #'__grail_optimized_copy__')
 		@env1:___pyCallValue___: { aTree. ((aLevel @env0:isKindOf: Integer) @env0:not) @env0:or: [aLevel @env0:< 1] } kw: nil]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: aTree]
 
@@ -5876,15 +5940,16 @@ builtins >> ___requireAstRoot___: aTree forMode: aMode [
 	| wanted got |
 	wanted := aMode @env0:= 'eval'
 		ifTrue: ['Expression']
-		ifFalse: [aMode @env0:= 'single' ifTrue: ['Interactive'] ifFalse: ['Module']].
+		ifFalse: [aMode @env0:= 'single'
+			ifTrue: ['Interactive']
+			ifFalse: [aMode @env0:= 'func_type' ifTrue: ['FunctionType'] ifFalse: ['Module']]].
 	got := [(aTree @env1:__class__) @env1:__name__]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	got @env0:isNil ifTrue: [^ self].
 	got @env0:asString @env0:= wanted ifTrue: [^ self].
-	"``single'' has no separate root here -- Grail parses it as a module -- so
-	only the eval/exec mismatch is refused, which is the one CPython's own
-	tests exercise."
-	(wanted @env0:= 'Interactive') ifTrue: [^ self].
+	"``single'' is checked too, now that a single-mode parse answers an
+	Interactive (___asInteractiveTree___:source:).  Before, it answered a
+	Module, so this check had to let a Module through for ``single''."
 	^ TypeError ___signal___: 'expected ' @env0:, wanted @env0:,
 		' node, got ' @env0:, got @env0:asString
 
@@ -7097,8 +7162,13 @@ builtins >> _compile: positional kw: kwargs [
 		ifTrue: [(args @env0:at: 3) @env0:asString]
 		ifFalse: ['exec'].
 	(#('exec' 'eval' 'single' 'func_type') @env0:includes: mode) ifFalse: [
-		^ ValueError ___signal___:
-			'compile() mode must be ''exec'', ''eval'' or ''single'''].
+		"CPython names func_type only to a caller asking for a tree, the one
+		kind of compile that takes it (Python/bltinmodule.c)."
+		^ ValueError ___signal___: (((args @env0:size @env0:>= 4)
+				@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
+					@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]])
+			ifTrue: ['compile() mode must be ''exec'', ''eval'', ''single'' or ''func_type''']
+			ifFalse: ['compile() mode must be ''exec'', ''eval'' or ''single'''])].
 	"AND SO ARE THE FLAGS.  ``compile(src, '<string>', 'single', 0xff)'' is a
 	ValueError in CPython: 0xff is made of CO_ bits, which describe a code
 	object and are not compiler directives.  Only the PyCF_ bits and the
@@ -7120,6 +7190,11 @@ builtins >> _compile: positional kw: kwargs [
 	onlyAst := (args @env0:size @env0:>= 4)
 		@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 			@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]].
+	"A FUNCTION'S TYPE COMMENT PARSES TO A TREE AND NOTHING ELSE: there is no
+	code for ``(int, str) -> bool'', so CPython refuses func_type without
+	PyCF_ONLY_AST rather than compile something it cannot run."
+	((mode @env0:= 'func_type') @env0:and: [onlyAst @env0:not]) ifTrue: [
+		^ ValueError ___signal___: 'compile() mode ''func_type'' requires flag PyCF_ONLY_AST'].
 	(source isKindOf: CharacterCollection)
 		ifTrue: [
 			"PyCF_ONLY_AST PARSES ONCE, FOR THE TREE, under the flags below: the tree
@@ -7157,9 +7232,9 @@ builtins >> _compile: positional kw: kwargs [
 				put: ((args @env0:size @env0:>= 2)
 					ifTrue: [args @env0:at: 2]
 					ifFalse: ['<string>']).
-			"PyCF_TYPE_COMMENTS rides the session the same way, for the one
-			type-comment error the parser raises (PythonParser >>
-			___signalBareStarTypeCommentAfter___:)."
+			"PyCF_TYPE_COMMENTS rides the session the same way: the tokenizer then
+			reads ``# type:'' comments, and the parser gives each to the node it
+			types or refuses it (PythonTypeComment)."
 			SessionTemps @env0:current @env0:at: #'GrailTypeComments'
 				put: ((args @env0:size @env0:>= 4)
 					@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
@@ -7191,7 +7266,9 @@ builtins >> _compile: positional kw: kwargs [
 						generic def, class or alias as written, not as Grail
 						rewrites it to compile it (#GrailParsingForAst)."
 						SessionTemps @env0:current @env0:at: #'GrailParsingForAst' put: true.
-						ModuleAst @env0:parseSourceForAst: source evalInput: mode @env0:= 'eval']
+						mode @env0:= 'func_type'
+							ifTrue: [ModuleAst @env0:parseFuncTypeForAst: source]
+							ifFalse: [ModuleAst @env0:parseSourceForAst: source evalInput: mode @env0:= 'eval']]
 					ifFalse: [mode @env0:= 'eval'
 						ifTrue: [ModuleAst @env0:parseEvalSource: source allowTopLevelAwait: allowAwait]
 						ifFalse: [ModuleAst @env0:parseSource: source allowTopLevelAwait: allowAwait]]]
@@ -7332,17 +7409,31 @@ builtins >> _compile: positional kw: kwargs [
 			mode: mode flags: flags)
 				@env0:___setOptimize___: ((args @env0:size @env0:>= 6)
 					ifTrue: [args @env0:at: 6] ifFalse: [-1])].
+	"A FunctionType TREE IS HANDED BACK AS IT IS, its root checked first:
+	func_type compiles to nothing but a tree, and CPython's optimizer does
+	not fold one (___astTreeFrom___:source:mode:optimized:level:).  The flag
+	it needs was checked above."
+	mode @env0:= 'func_type' ifTrue: [
+		self ___requireAstRoot___: source forMode: mode.
+		^ source].
 	"AN AST ARGUMENT WITH PyCF_OPTIMIZED_AST IS FOLDED AND HANDED BACK.
 	``compile(ast.parse(src), f, mode, flags=PyCF_OPTIMIZED_AST)'' is how a
 	caller asks to see an already-parsed tree AFTER the optimiser, and
 	test_compile_ast checks it against the tree compiled from source directly
 	-- the two must agree.  Without this the tree came back untouched and its
-	``__debug__'' was still a Name where the other was a Constant."
+	``__debug__'' was still a Name where the other was a Constant.
+
+	The root is checked first, as for an AST compiled to code: the answer
+	is ``expected Expression node, got Module'' for a module tree in eval
+	mode, which Grail folded and answered.  And the answer is a NEW tree
+	(___foldedAstCopy___:optimize:)."
 	((args @env0:size @env0:>= 4)
 		@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 			@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r8000) @env0:~= 0]])
-		ifTrue: [^ self ___foldAstDebug___: source
-			optimize: ((args @env0:size @env0:>= 6) ifTrue: [args @env0:at: 6] ifFalse: [-1])].
+		ifTrue: [
+			self ___requireAstRoot___: source forMode: mode.
+			^ self ___foldedAstCopy___: source
+				optimize: ((args @env0:size @env0:>= 6) ifTrue: [args @env0:at: 6] ifFalse: [-1])].
 	"AN AST WITHOUT THAT FLAG IS COMPILED, not handed back, and Grail compiles
 	from text: the ast module answers the text for the tree.  A tree parsed
 	and left alone is the very source it came from.  One that was BUILT, or

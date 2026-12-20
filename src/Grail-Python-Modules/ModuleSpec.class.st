@@ -73,8 +73,16 @@ ModuleSpec class >> name: aName loader: aLoader origin: anOrigin submoduleSearch
 	inst dynamicInstVarAt: #'name' put: aName.
 	inst dynamicInstVarAt: #'loader' put: (aLoader isNil ifTrue: [none] ifFalse: [aLoader]).
 	inst dynamicInstVarAt: #'origin' put: (anOrigin isNil ifTrue: [none] ifFalse: [anOrigin]).
+	"A Python list, as CPython's is: Grail's loaders pass an Array, which
+	answered type 'Array' to ``spec.submodule_search_locations'' and has no
+	append.  Anything else -- a list already, or an object Python code built --
+	is kept as it is."
 	inst dynamicInstVarAt: #'submodule_search_locations'
-		put: (isPkg ifTrue: [locsOrNil] ifFalse: [none]).
+		put: (isPkg
+			ifTrue: [(locsOrNil isKindOf: Array)
+				ifTrue: [list withAll: locsOrNil]
+				ifFalse: [locsOrNil]]
+			ifFalse: [none]).
 	inst dynamicInstVarAt: #'parent' put: parent.
 	"``has_location'' is CPython's ``the origin names a real place you could
 	read this module from''.  A namespace package has origin None and

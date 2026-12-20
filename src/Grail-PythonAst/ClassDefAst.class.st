@@ -448,6 +448,14 @@ ClassDefAst >> ___classBodyCanBindDynamically___ [
 
 	| reads |
 	body ifNil: [^ false].
+	"A ``metaclass='' keyword, or a ``**splat'' that may carry one, can hand
+	the body a namespace from __prepare__ that ALREADY holds names -- a
+	``d['hello'] = 42'' before returning it -- and LOAD_NAME reads them
+	(test_metaclass).  So its reads probe the namespace too
+	(object >> ___classBodyNameRead___:).  A class whose metaclass is only
+	inherited is not covered: nothing at compile time says a base has one."
+	(keywords notNil and: [keywords anySatisfy: [:kw |
+		kw name isNil or: [kw name asString = 'metaclass']]]) ifTrue: [^ true].
 	reads := body reads.
 	reads ifNil: [^ false].
 	((reads includes: #'locals') or: [reads includes: #'vars']) ifTrue: [^ true].
@@ -1388,6 +1396,7 @@ ClassDefAst >> ___classHeaderTemps___ [
 		ifTrue: [temps add: '___hdrResolved___'].
 	keywords isNil ifFalse: [
 		1 to: keywords size do: [:i | temps add: (self ___hdrKeywordTempAt___: i)]].
+	self ___hasKeywordSplat___ ifTrue: [temps add: '___hdrKwAll___'].
 	^ temps
 
 ]
@@ -3089,6 +3098,20 @@ ClassDefAst >> ___executionRecordExpression___ [
 	either."
 
 	^ '___executedAnnotations___'
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___hasKeywordSplat___ [
+	"``class C(**kwds)'' -- a header with a keyword whose NAME is known only at
+	run time.  Its keywords are then gathered into one dict when the header is
+	evaluated (``___hdrKwAll___'', importlib class >> ___classKeywordsFrom___:)
+	and every consumer reads that: ``metaclass'' and ``boundary'' may be among
+	a splat's keys, so neither can be split off by name at compile time.  A
+	splat carrying ``metaclass'' used to reach __init_subclass__ as a keyword
+	and the class was built by type (test_metaclass)."
+
+	^ keywords notNil and: [keywords anySatisfy: [:kw | kw name isNil]]
 
 ]
 
@@ -7971,6 +7994,22 @@ ClassDefAst >> printClassHeaderOn: e [
 			e statement: [e assign: (self ___hdrKeywordTempAt___: i) from: [
 				e parenthesizedNode: (keywords at: i) value]]]]
 			ensure: [CallAst inDecoratorEmit: (savedDeco == true)]].
+	"A ``**splat'' among them: gather them all into one dict, in header order,
+	refusing a key given twice as CPython does (___hasKeywordSplat___).  After
+	every keyword is evaluated, because CPython evaluates them all before
+	__build_class__ looks at any."
+	self ___hasKeywordSplat___ ifTrue: [
+		e statement: [e assign: '___hdrKwAll___' from: [
+			e send: #'___classKeywordsFrom___:' env: 0
+				to: [self ___emitImportlibOn___: e]
+				with: {[e braceArray: ((1 to: keywords size) inject: #() into: [:acc :i |
+					| kw |
+					kw := keywords at: i.
+					acc , {
+						kw name isNil
+							ifTrue: [[e nilLiteral]]
+							ifFalse: [[e string: kw name asString]].
+						[e var: (self ___hdrKeywordTempAt___: i)]}])]}]]].
 	(bases notNil and: [bases size > 1 or: [self ___hasStarredBase___]]) ifTrue: [
 		e statement: [e assign: '___hdrResolved___' from: [
 			e send: #'___resolveMroEntries___:' env: 0
@@ -8014,6 +8053,15 @@ ClassDefAst >> printClassKeywordsDictOn: e withholding: someNames [
 
 	| forwarded |
 	keywords isNil ifTrue: [^ e nilLiteral].
+	"With a ``**splat'' the names are known only at run time, so the split is
+	made there, from the header's one dict (___hasKeywordSplat___)."
+	self ___hasKeywordSplat___ ifTrue: [
+		^ e paren: [
+			e send: #'___classKeywords___:withholding:' env: 0
+				to: [self ___emitImportlibOn___: e]
+				with: {
+					[e var: '___hdrKwAll___'].
+					[e braceArray: (someNames asArray collect: [:nm | [e string: nm]])]}]].
 	forwarded := keywords reject: [:kw |
 		kw name notNil and: [someNames includes: kw name asString]].
 	forwarded isEmpty ifTrue: [^ e nilLiteral].
@@ -9941,9 +9989,16 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	but ``metaclass''."
 	[e statement: [
 		e send: #'___grailPrepareNamespace___:bases:keywords:' env: 1 to: clsVar with: {
-			[metaclassKw
-				ifNil: [e nilLiteral]
-				ifNotNil: [e var: (self ___hdrTempForKeyword___: metaclassKw)]].
+			[self ___hasKeywordSplat___
+				ifTrue: [
+					e paren: [
+						e send: #'___classKeyword___:in:' env: 0
+							to: [self ___emitImportlibOn___: e]
+							with: {[e string: 'metaclass']. [e var: '___hdrKwAll___']}]]
+				ifFalse: [
+					metaclassKw
+						ifNil: [e nilLiteral]
+						ifNotNil: [e var: (self ___hdrTempForKeyword___: metaclassKw)]]].
 			[bases isEmpty
 				ifTrue: [e emptyArray]
 				ifFalse: [e var: ((bases size = 1 and: [self ___hasStarredBase___ not])
@@ -10397,6 +10452,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 							with: {[e symbol: '__annotate_func__']. [e paren: [
 								e send: #'___classBodyDynamicRead___:' env: 1 to: clsVar
 									with: {[e symbol: '__annotate_func__']}]]}]]].
+		"The body has run, and CPython's ends with one more store of its own:
+		``__static_attributes__'', which a namespace from __prepare__ sees as its
+		last write (object class >> ___grailNsStoreImplicit___:, test_metaclass).
+		A no-op for the class with no namespace, which is nearly every class."
+		e statement: [
+			e send: #'___grailNsStoreImplicit___:' env: 1 to: clsVar
+				with: {[e symbol: '__static_attributes__']}].
 		"The body has run.  One that can leave ``__module__'' unbound gets it
 		back from the globals' ``__name__'' when it did, as type.__new__ does
 		(#2354) -- before the metaclass, __init_subclass__ and the decorators
@@ -10970,13 +11032,26 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 
 	Emitted as a separate class-side method so the hook's own argument, and
 	therefore Enum, is untouched.  Object >> ___invokeSetNameHooks___: consults
-	it when present and falls back to the old two-store walk when it is not."
-	[:orderNames :repeated |
+	it when present and falls back to the old two-store walk when it is not.
+
+	A top-level ``del x'' takes x OUT of the namespace, so a later binding of x
+	puts it back at the END, as re-inserting a dict key does: ``a = 1; b = 2;
+	del a; a = 3'' orders the class's __dict__ b, a (test_class
+	test_definition_order_after_deletion).  Such a name still counts as bound
+	twice, as it does for CPython's _EnumDict, whose member list a del does
+	not touch."
+	[:orderNames :repeated | | seen |
+	seen := Set new.
 	body body do: [:stmt |
+		(stmt isKindOf: DeleteAst) ifTrue: [
+			stmt targets do: [:tgt |
+				(tgt isKindOf: NameAst) ifTrue: [
+					orderNames remove: tgt ___mangledId___ asSymbol ifAbsent: []]]].
 		stmt ___boundTargetNames___ do: [:nm |
-			(orderNames includes: nm)
+			(seen includes: nm)
 				ifTrue: [(repeated includes: nm) ifFalse: [repeated add: nm]]
-				ifFalse: [orderNames add: nm]]].
+				ifFalse: [seen add: nm].
+			(orderNames includes: nm) ifFalse: [orderNames add: nm]]].
 	orderNames isEmpty ifFalse: [
 		| src |
 		src := WriteStream on: String new.
@@ -11169,7 +11244,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		e send: #'___grailInitSubclass___:' env: 1 to: clsVar
 			with: {[self printClassKeywordsDictOn: e]}].
 
-	keywords notNil ifTrue: [
+	"With a ``**splat'', whether either keyword is there at all is known only
+	at run time, so the header's one dict is asked (___hasKeywordSplat___)."
+	self ___hasKeywordSplat___ ifTrue: [
+		e statement: [
+			e send: #'___applyClassKeywords___:to:' env: 0
+				to: [self ___emitImportlibOn___: e]
+				with: {[e var: '___hdrKwAll___']. clsVar}]].
+	(keywords notNil and: [self ___hasKeywordSplat___ not]) ifTrue: [
 		keywords do: [:kw |
 			(kw name notNil and: [kw name asString = 'boundary']) ifTrue: [
 				e statement: [
