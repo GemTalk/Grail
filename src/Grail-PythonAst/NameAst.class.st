@@ -4394,7 +4394,8 @@ NameAst >> setTo: aValue scope: aScope [
 { #category : 'Grail-name mangling' }
 NameAst >> writtenId [
 	"The name as it appears in the SOURCE -- differs from ``id'' only when the
-	parser private-name mangled it (``__x'' in class Foo has id _Foo__x).
+	parser private-name mangled it (``__x'' in class Foo has id _Foo__x) or
+	renamed the wildcard (``_'' has id ___unused___, or a numbered def's).
 
 	For DIAGNOSTICS, never for resolution: every scope decision compares ``id'',
 	the mangled spelling, because that is what CPython binds.  But some of

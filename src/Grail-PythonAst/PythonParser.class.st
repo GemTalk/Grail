@@ -5945,11 +5945,16 @@ PythonParser >> parseAtom [
 		| nameSym written |
 		self advance.
 		nameSym := tok value asSymbol.
+		"The SOURCE spelling, taken before either rename: the generated code
+		 needs ``___unused___'' (or a numbered def) for ``_'', but text built
+		 from the node -- the future import's annotation, a message quoting
+		 the name -- says ``_'', as CPython's does.  It was taken after the
+		 rename, so ``x: _'' was stored as ``___unused___''."
+		written := nameSym.
 		nameSym = #'_' ifTrue: [nameSym := self underscoreReadName].
 		"Private-name mangling for every bare-name reference, loads and stores
 		 alike -- this is the single funnel for both, so one line covers for /
 		 with / walrus / comprehension targets and del as well."
-		written := nameSym.
 		nameSym := self ___mangle___: nameSym.
 		"Record the MENTION in this scope's read set.  This is the single
 		funnel for every bare-name reference, which is what makes the free-
