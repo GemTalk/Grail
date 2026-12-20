@@ -2215,6 +2215,36 @@ PythonParser >> ___inputEndsInCommentLine___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___inputEndsInIndentedLine___ [
+	"Whether the input's last line has no newline of its own and is only
+	whitespace at a column past the left margin, counted as CPython's lexer
+	counts it (PythonTokenizer >> readIndentation): a tab to the next multiple
+	of eight, a form feed back to zero.  Such a line is indented, not blank,
+	because the end of the input follows it (PythonTokenizer >> tokenizeLine);
+	exec input always ends in a newline (PythonParser class >>
+	___execInputText___:evalInput:), so only eval, single and func_type input
+	can end this way."
+
+	| i c col |
+	(source isEmpty or: [source last == Character lf]) ifTrue: [^ false].
+	i := source size.
+	[i >= 1 and: [(source at: i) ~~ Character lf]] whileTrue: [i := i - 1].
+	col := 0.
+	[(i := i + 1) <= source size] whileTrue: [
+		c := source at: i.
+		c == Character space
+			ifTrue: [col := col + 1]
+			ifFalse: [
+				c == Character tab
+					ifTrue: [col := (col // 8 + 1) * 8]
+					ifFalse: [
+						c codePoint == 12
+							ifTrue: [col := 0]
+							ifFalse: [^ false]]]].
+	^ col > 0
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___invalidStarExpressionIn___: aBlock [
 	"Evaluate aBlock, which parses the operand of a ``*'' standing where
 	CPython's grammar has a starred_expression -- an argument, a subscript
@@ -3302,10 +3332,16 @@ PythonParser >> ___parseSingleInput___ [
 	"So does an indented body left open by a last line that is only a comment
 	and has no newline.  A comment line is blank to CPython's tokenizer, so it
 	computes no DEDENT, and the ENDMARKER becomes a NEWLINE while the body is
-	still open, where the body wants its DEDENT."
+	still open, where the body wants its DEDENT.  A last line of only
+	whitespace, with no newline, is not blank (PythonTokenizer >>
+	tokenizeLine): it dedents to its own column, and when that column is a
+	block's, not the left margin, that block is still open at the ENDMARKER --
+	``if x:\n  pass\n  ''.  (A deeper column is an INDENT, and one between
+	levels does not match any, and both are met before this.)"
 	(last type == #DEDENT
 		and: [(last position isNil or: [last position > source size])
-		and: [self ___inputEndsInCommentLine___]])
+		and: [self ___inputEndsInCommentLine___
+			or: [self ___inputEndsInIndentedLine___]]])
 			ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 	self skipNewlines.
 	tok := self peek.
@@ -3558,8 +3594,12 @@ PythonParser >> ___raise___: aClass message: aMessage atIndent: anIndent [
 	| lineStart k |
 	lineStart := PythonParser ___lineStartPositionIn___: source at: anIndent position.
 	k := lineStart.
-	[k <= source size and: [(source at: k) == $  or: [(source at: k) == Character tab]]]
-		whileTrue: [k := k + 1].
+	"A form feed counts: it resets the indentation's column, not its width
+	(PythonTokenizer >> readIndentation), and CPython's offset is where its
+	lexer's cursor stopped, so `` \f x'' is offset 3, not 1."
+	[k <= source size and: [(source at: k) == $  or: [(source at: k) == Character tab
+		or: [(source at: k) codePoint == 12]]]]
+			whileTrue: [k := k + 1].
 	^ PythonParser ___signalLocated___: aClass
 		message: aMessage
 		in: source
@@ -9888,10 +9928,15 @@ PythonParser >> source: aString [
 
 	| tokenizer |
 	source := PythonTokenizer translateNewlines: aString.
-	"Eval input is read without the newline CPython adds to exec input
-	(PythonTokenizer class >> on:endsInNewline:)."
+	"Eval, single and func_type input are read without the newline CPython adds
+	to exec input (PythonTokenizer class >> on:endsInNewline:).  Single input
+	reached the parser without it (PythonParser class >> ___execInputText___:evalInput:)
+	but the tokenizer was told it had one, so a backslash ending it was
+	``unexpected EOF while parsing'' where CPython, reading on into nothing,
+	reports the backslash itself, and a last line of only whitespace was blank."
 	tokenizer := PythonTokenizer on: source
-		endsInNewline: (evalInput ~~ true and: [funcTypeInput ~~ true]).
+		endsInNewline: (evalInput ~~ true
+			and: [singleInput ~~ true and: [funcTypeInput ~~ true]]).
 	"PyCF_TYPE_COMMENTS (``ast.parse(..., type_comments=True)''): the tokenizer
 	reads ``# type:'' comments instead of skipping them, and this parse gives
 	each to the node it types or refuses it (PythonTypeComment)."
