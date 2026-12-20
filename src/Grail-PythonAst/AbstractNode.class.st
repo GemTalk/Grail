@@ -4416,15 +4416,21 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 		self ___up___: (self ___upIv___: #operand) on: aStream prec: p.
 		prec > p ifTrue: [aStream nextPut: $)].
 		^ self].
-	(self isKindOf: BoolOpAst) ifTrue: [ | word p q |
+	(self isKindOf: BoolOpAst) ifTrue: [ | word p |
 		(self isKindOf: AndAst) ifTrue: [word := ' and '. p := 6] ifFalse: [word := ' or '. p := 5].
 		prec > p ifTrue: [aStream nextPut: $(].
-		q := p.
+		"EVERY operand one level above the operator, as Python/ast_unparse.c's
+		append_ast_boolop writes it: ``a or b and c'' and ``a and not b'' need
+		no parentheses.  ast._Unparser raises the level for each operand in
+		turn instead, and writes ``a or (b and c)'' -- but this text only
+		reaches the future import's annotations, which CPython builds with
+		the C unparser.  The STRING format never shows a BoolOp: CPython
+		evaluates ``and'' and ``or'' on its stringifiers, down to one operand.
+		Grail had the ast._Unparser rule (test_future_stmt's
+		test_annotations)."
 		(self ___upIv___: #values) doWithIndex: [:v :i |
 			i > 1 ifTrue: [aStream nextPutAll: word].
-			"ast._Unparser raises the precedence for EACH operand in turn."
-			q := q + 1.
-			self ___up___: v on: aStream prec: q].
+			self ___up___: v on: aStream prec: p + 1].
 		prec > p ifTrue: [aStream nextPut: $)].
 		^ self].
 	(self isKindOf: CompareAst) ifTrue: [ | ops comps |
