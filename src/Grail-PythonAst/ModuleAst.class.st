@@ -336,8 +336,8 @@ ModuleAst class >> ___nameIsReservedSelector___: aName [
 ]
 
 { #category : 'Grail-parsing' }
-ModuleAst class >> ___parse___: text evalInput: isEvalInput [
-	"text parsed, with none of the checks that it compiles.
+ModuleAst class >> ___parse___: text by: aBlock [
+	"text parsed by aBlock, with none of the checks that it compiles.
 
 	The text is recorded before the parse, not after it: the parser raises one of
 	the compiler's errors itself, for a parameter named twice, and it was located
@@ -345,9 +345,7 @@ ModuleAst class >> ___parse___: text evalInput: isEvalInput [
 
 	| module |
 	AbstractNode ___currentModuleSource___: text.
-	module := isEvalInput
-		ifTrue: [PythonParser parseEvalInput: text]
-		ifFalse: [PythonParser parse: text].
+	module := aBlock value: text.
 	"THE MODULE REMEMBERS ITS SOURCE.  A def's body text is not recoverable
 	from the tree -- Grail has no unparse -- and exec() of a def's code object
 	with a substituted closure has to run that text.  Recording it here, on the
@@ -357,6 +355,18 @@ ModuleAst class >> ___parse___: text evalInput: isEvalInput [
 	"Again: the parse may have warned, and a warning can run Python."
 	AbstractNode ___currentModuleSource___: text.
 	^ module
+
+]
+
+{ #category : 'Grail-parsing' }
+ModuleAst class >> ___parse___: text evalInput: isEvalInput [
+	"text parsed as a module, or by CPython's eval rule when isEvalInput is
+	true (___parse___:by:)."
+
+	^ self ___parse___: text by: [:aText |
+		isEvalInput
+			ifTrue: [PythonParser parseEvalInput: aText]
+			ifFalse: [PythonParser parse: aText]]
 
 ]
 
@@ -1587,6 +1597,16 @@ ModuleAst class >> parseEvalSource: sourceString allowTopLevelAwait: allowAwait 
 ]
 
 { #category : 'Grail-parsing' }
+ModuleAst class >> parseFuncTypeForAst: sourceString [
+	"The parse behind compile(..., 'func_type', PyCF_ONLY_AST): a module whose
+	body is the one FunctionTypeAst (PythonParser class >> parseFuncTypeInput:)."
+
+	^ self ___parse___: (PythonTokenizer translateNewlines: sourceString)
+		by: [:aText | PythonParser parseFuncTypeInput: aText]
+
+]
+
+{ #category : 'Grail-parsing' }
 ModuleAst class >> parseSource: sourceString [
 	"Parse Python source code and return a ModuleAst.
 
@@ -1786,14 +1806,20 @@ ModuleAst >> ___displayInteractiveExpressions___ [
 ModuleAst >> ___displayValueOf___: anExprAst [
 	"anExprAst's value becomes the argument of a displayhook call, parsed from
 	a template so the node is built exactly as the parser builds one.  The
-	value keeps its own positions, so an error in it still reports its line."
+	value keeps its own positions, so an error in it still reports its line.
+
+	The call is not linked to its parent here: ensureModuleScope:, which
+	evaluateParsed: runs next, links the whole tree.  Linking it now ran each
+	node's setParent: before the tree had any parents, so the walk up from
+	the call stopped at anExprAst.  A chained comparison allocates its temps
+	in setParent: (CompareAst), and asking nil for one stopped the program
+	with a MessageNotUnderstood no except could catch (GemTalk/Grail#2754)."
 
 	| call |
 	call := (ModuleAst parseSource: '__import__(''sys'').___printExpression___(None)')
 		body body first value.
 	call arguments at: 1 put: anExprAst value.
-	anExprAst value: call.
-	call setParent: anExprAst
+	anExprAst value: call
 
 ]
 

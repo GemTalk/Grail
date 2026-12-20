@@ -10625,13 +10625,26 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 
 	Emitted as a separate class-side method so the hook's own argument, and
 	therefore Enum, is untouched.  Object >> ___invokeSetNameHooks___: consults
-	it when present and falls back to the old two-store walk when it is not."
-	[:orderNames :repeated |
+	it when present and falls back to the old two-store walk when it is not.
+
+	A top-level ``del x'' takes x OUT of the namespace, so a later binding of x
+	puts it back at the END, as re-inserting a dict key does: ``a = 1; b = 2;
+	del a; a = 3'' orders the class's __dict__ b, a (test_class
+	test_definition_order_after_deletion).  Such a name still counts as bound
+	twice, as it does for CPython's _EnumDict, whose member list a del does
+	not touch."
+	[:orderNames :repeated | | seen |
+	seen := Set new.
 	body body do: [:stmt |
+		(stmt isKindOf: DeleteAst) ifTrue: [
+			stmt targets do: [:tgt |
+				(tgt isKindOf: NameAst) ifTrue: [
+					orderNames remove: tgt ___mangledId___ asSymbol ifAbsent: []]]].
 		stmt ___boundTargetNames___ do: [:nm |
-			(orderNames includes: nm)
+			(seen includes: nm)
 				ifTrue: [(repeated includes: nm) ifFalse: [repeated add: nm]]
-				ifFalse: [orderNames add: nm]]].
+				ifFalse: [seen add: nm].
+			(orderNames includes: nm) ifFalse: [orderNames add: nm]]].
 	orderNames isEmpty ifFalse: [
 		| src |
 		src := WriteStream on: String new.

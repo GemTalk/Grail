@@ -27,17 +27,22 @@ GemStone's UTF-8 representation.
 
 ## Vendored Regression-Test Suite
 
-The tree under `src/python/stdlib/test/` is vendored from CPython 3.14.4
-(`Lib/test/`) so Grail can run CPython's own regression-test modules and
-score its conformance (see `docs/CPython_Suite_Scoreboard.md`). It is
-redistributed under the same Python Software Foundation License Version 2.
+The tree under `src/python/stdlib/test/` is vendored from CPython 3.14.8
+(`Lib/test/`), the release CI pins, so Grail can run CPython's own
+regression-test modules and score its conformance (see
+`docs/CPython_Suite_Scoreboard.md`). Copy new files from the `v3.14.8` tag:
+rows below that say 3.14.4 are older copies, and #2760 lists the ones that
+still differ from 3.14.8. It is redistributed under the same Python Software
+Foundation License Version 2.
 
 | Path | CPython Source | Notes |
 |------|---------------|-------|
 | `src/python/stdlib/test/test_*.py` | `Lib/test/test_*.py` | The curated set wired into `scripts/cpython_suite_manifest.txt` (phases 1–4), vendored verbatim |
 | `src/python/stdlib/test/test_decimal.py` | `Lib/test/test_decimal.py` | **One deviation** from the verbatim row above: the `os.listdir(directory)` in `load_tests` is guarded by the `skip_expected` flag the file already computes, because Grail does not vendor the multi-megabyte `Lib/test/decimaltestdata/` corpus |
 | `src/python/stdlib/test/test_tstring.py` | `Lib/test/test_tstring.py` | Verbatim from **3.14.8**, not 3.14.4. 3.14.4's `test_debug_specifier` expected the expression `'value'` for `t"{value = }"`; 3.14.8 corrected it to `'value '`, and added tests of the expression text and of many t-strings in one module |
+| `src/python/stdlib/test/test_type_annotations.py` | `Lib/test/test_type_annotations.py` | Verbatim from **3.14.8**, not 3.14.4 (#2760). 3.14.8 adds `test_conditional_annotations_rebound` (gh-154902): a module that rebinds `__conditional_annotations__` gets a TypeError at its next annotation |
 | `src/python/stdlib/test/test_mimetypes.py`, `test/mime.types`, `test/mime.types2` | `Lib/test/` | Verbatim from **3.14.8**, not 3.14.4, to match `mimetypes.py`: 3.14.8's module opens its map files with `errors='surrogateescape'` (gh-117807), and 3.14.4's `test_read_mime_types` asserts the call without it. 3.14.8's tests read `mime.types2` too |
+| `src/python/stdlib/test/test_syntax.py`, `test_tokenize.py`, `test_fstring.py`, `test_source_encoding.py`, `test_type_params.py`, `test_tabnanny.py` | `Lib/test/` | Verbatim from **3.14.8**, not 3.14.4, the version CI's fixture gate pins (#2760). They came in as 3.14.4 copies, which lack the tests 3.14.8 added beside its own fixes |
 | `src/python/stdlib/test/test_dataclasses/` | `Lib/test/test_dataclasses/` | Verbatim from **3.14.8**, not 3.14.4: Grail's `dataclasses.py` is 3.14.8's, whose frozen `__setattr__`/`__delattr__` reach their class through a `__class__` cell, and 3.14.8's tests are the ones written against it (six more than 3.14.4's, all passing) |
 | `src/python/stdlib/test/list_tests.py`, `seq_tests.py`, `mapping_tests.py`, `string_tests.py` | `Lib/test/*.py` | Sibling test mixins, vendored verbatim |
 | `src/python/stdlib/test/support/script_helper.py` | `Lib/test/support/script_helper.py` | **Rewritten**: every helper spawns a subprocess in CPython; Grail's raise `unittest.SkipTest` instead (`run_test_script` too). `make_zip_script` only writes a file, so it is CPython 3.14.4's verbatim |
@@ -45,12 +50,13 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/support/testcase.py` | `Lib/test/support/testcase.py` | Verbatim |
 | `src/python/stdlib/test/support/__init__.py` | `Lib/test/support/__init__.py` | **Trimmed**: only the names the corpus imports; CPython's ~3200-line original pulls in subprocess/socket/faulthandler which Grail lacks. The names the census modules needed are appended verbatim from 3.14.4, and test_socket's from 3.14.8 (marked `GRAIL:`), with `_opcode` and `sys._jit` read through guards because Grail has neither |
 | `src/python/stdlib/linecache.py` | `Lib/linecache.py` | Vendored verbatim (needed by `traceback` / `test_traceback`). `_colorize.py` alongside it is an ORIGINAL Grail stub, not derived from CPython, so it carries no PSF attribution. |
-| `src/python/stdlib/test/support/import_helper.py` | `Lib/test/support/import_helper.py` | **Trimmed** to the helpers used by the starter set (no fresh-import isolation in Grail) |
+| `src/python/stdlib/test/support/import_helper.py` | `Lib/test/support/import_helper.py` | **Trimmed** to the helpers used by the starter set (no fresh-import isolation in Grail). `make_legacy_pyc` is appended from 3.14.8, importing `shutil` where it is used |
 | `src/python/stdlib/test/support/threading_helper.py` | `Lib/test/support/threading_helper.py` | **Trimmed** (Grail threading is cooperative). `wait_threads_exit` is a Grail stand-in that waits for nothing: upstream waits on `_thread._count()`, which Grail's `_thread` does not keep |
 | `src/python/stdlib/test/support/warnings_helper.py` | `Lib/test/support/warnings_helper.py` | **Trimmed** to class-based context managers over the `warnings` shim; `import_deprecated` appended verbatim from 3.14.4 |
-| `src/python/stdlib/test/support/os_helper.py` | `Lib/test/support/os_helper.py` | **Trimmed** to the names the curated set imports (`TESTFN`, `unlink`, `temp_dir`, `create_empty_file`), and Windows retry loops left out. The unicode/undecodable/unencodable TESTFN variants, `can_symlink`, `skip_unless_symlink` and `make_bad_fd` are appended verbatim from 3.14.4; `TESTFN` itself stays Grail's fixed name |
+| `src/python/stdlib/test/support/os_helper.py` | `Lib/test/support/os_helper.py` | **Trimmed** to the names the curated set imports (`TESTFN`, `unlink`, `temp_dir`, `create_empty_file`), and Windows retry loops left out. The unicode/undecodable/unencodable TESTFN variants, `can_symlink`, `skip_unless_symlink` and `make_bad_fd` are appended verbatim from 3.14.4, and `fd_count` from 3.14.8 without its Windows branch; `can_dac_override`, `skip_if_dac_override` and `skip_unless_dac_override` are appended verbatim from 3.14.8; `TESTFN` itself stays Grail's fixed name |
 | `src/python/stdlib/test/support/socket_helper.py` | `Lib/test/support/socket_helper.py` | 3.14.4's, without `transient_internet`'s unwrapping of a `URLError`'s `__cause__`; one GRAIL ADAPTATION in `skip_unless_bind_unix_socket`, which makes its AF_UNIX socket inside the `try` because GemStone's sockets refuse one with OSError |
-| `src/python/stdlib/test/support/{ast,bytecode,hypothesis,i18n,pty,strace}_helper.py`, `support/venv.py`, `support/_hypothesis_stubs/` | `Lib/test/support/` | Verbatim from 3.14.4 |
+| `src/python/stdlib/test/support/{ast,bytecode,hypothesis,pty,strace}_helper.py`, `support/venv.py`, `support/_hypothesis_stubs/` | `Lib/test/support/` | Verbatim from 3.14.4 |
+| `src/python/stdlib/test/support/i18n_helper.py` | `Lib/test/support/i18n_helper.py` | 3.14.8's, with one `GRAIL ADAPTATION`: `test.test_tools` raises `SkipTest` as it is imported when there is no subprocess, so the import of `skip_if_missing` catches that and defines a stand-in that raises it when called |
 | `src/python/stdlib/test/fork_wait.py`, `lock_tests.py`, `testcodec.py`, `_test_atexit.py` | `Lib/test/` | Verbatim from 3.14.4 (sibling helpers of test modules) |
 | `src/python/stdlib/platform.py` | `Lib/platform.py` | Verbatim from 3.14.4 (identical in 3.14.8) but for one `GRAIL ADAPTATION`: `_sys_version` parses Grail's `sys.version`, `'Grail 0.1.0 (GemStone/S 4.0.0.a5)'`, which CPython's parser refuses. Replaces Grail's earlier hand-written stub, which answered `'Darwin'` on every host |
 | `src/python/stdlib/test/mathdata/math_testcases.txt`, `cmath_testcases.txt` | `Lib/test/mathdata/*.txt` | Verbatim (pure test-vector data for `test_math`) |
@@ -64,7 +70,7 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/configparser.py` | `Lib/configparser.py` | Verbatim from **3.14.8**, not 3.14.4: 3.14.8's write() folds a value's `\r\n` and `\r` as well as `\n`, which Grail's earlier subset already did (`tests/python/stdlib_3148_fixes.py`), so 3.14.4's would have undone it. Replaces that subset |
 | `src/python/stdlib/test/configdata/` | `Lib/test/configdata/` | Verbatim from 3.14.4: the INI files test_configparser reads |
 | `src/python/stdlib/keyword.py` | `Lib/keyword.py` | Verbatim from 3.14.4 (CPython generates it from the grammar; identical in 3.14.8). Replaces Grail's earlier stub |
-| `src/python/stdlib/token.py`, `tokenize.py`, `tabnanny.py` | `Lib/token.py`, `Lib/tokenize.py`, `Lib/tabnanny.py` | Verbatim from 3.14.4. `tokenize.py` replaces Grail's earlier stand-in, which had only `open`, `detect_encoding` and `TokenError` |
+| `src/python/stdlib/token.py`, `tokenize.py`, `tabnanny.py` | `Lib/token.py`, `Lib/tokenize.py`, `Lib/tabnanny.py` | From 3.14.8 (`token.py` and `tokenize.py` are the same in 3.14.4). `token.py` and `tabnanny.py` are verbatim. `tokenize.py` has **one adaptation**, marked GRAIL ADAPTATION: `import _tokenize` is moved from the top of the module into `_generate_tokens_from_c_tokenizer`, because Grail's `_tokenize` is Python and costs about 0.45s to compile, and `linecache` imports `tokenize` on a session's first traceback. `tokenize.py` replaces Grail's earlier stand-in, which had only `open`, `detect_encoding` and `TokenError` |
 | `src/python/stdlib/_tokenize.py` | (original) | ORIGINAL Grail code: the C module `_tokenize` (`Python/Python-tokenize.c`) rewritten in Python, following the C lexer (`Parser/lexer/`) so that its `TokenizerIter` yields the same tokens and raises the same errors |
 | `src/python/stdlib/test/tokenizedata/` | `Lib/test/tokenizedata/` | Verbatim from 3.14.4: the sources and token streams the tokenizer and source-encoding tests read |
 | `src/python/stdlib/test/encoded_modules/` | `Lib/test/encoded_modules/` | Verbatim from 3.14.4: the ISO-8859-1 and KOI8-R modules test_source_encoding imports |
@@ -74,13 +80,22 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/test_importlib/__init__.py`, `util.py` | `Lib/test/test_importlib/` | 3.14.4's, with one `GRAIL ADAPTATION` in `util.py`: its module-level `import_helper.import_module("_testmultiphase")`, which makes every importer skip without that C test extension, is dropped. Only test_pyclbr imports it, for `uncache`; test_importlib itself is not in the corpus |
 | `src/python/stdlib/xml/dom/` (all eight modules) | `Lib/xml/dom/` | Verbatim from 3.14.8. `expatbuilder.py` builds through Grail's pure-Python `pyexpat` |
 | `src/python/stdlib/test/multibytecodec_support.py`, `test/cjkencodings/` | `Lib/test/` | Verbatim from 3.14.4: the codec tests' shared base classes, and the encoded texts and their UTF-8 twins the `test_codecencodings_*` modules read |
-| `src/python/stdlib/test/test_doctest/` | `Lib/test/test_doctest/` | Verbatim from 3.14.4: the package test_zipimport_support imports its sample modules from. Not itself wired (its `load_tests` needs `TestLoader.discover`, #1237) |
+| `src/python/stdlib/test/test_doctest/` | `Lib/test/test_doctest/` | Verbatim from 3.14.8. Wired as a package since `TestLoader.discover` exists (#1237); test_zipimport_support also imports its sample modules |
 | `src/python/stdlib/mimetypes.py` | `Lib/mimetypes.py` | Verbatim from 3.14.8. Replaces Grail's earlier Smalltalk `mimetypes`, which had no `MimeTypes`, `knownfiles`, `read_mime_types` or command line |
 | `src/python/stdlib/ftplib.py`, `imaplib.py`, `poplib.py`, `smtplib.py` | `Lib/` | Verbatim from 3.14.8. `ftplib.py` was 3.14.4's; 3.14.8 no longer trusts the address in a PASV reply (the SSRF fix `test_ftplib` checks). `imaplib.py` adds a `# grail-tmp-ok` comment to five lines of its `__main__` demo, whose `/tmp/...` strings are IMAP mailbox names on the server, so that Grail's guard against fixed `/tmp` paths (`GrailTmpDirTestCase`) passes them |
 | `src/python/stdlib/test/test_imaplib.py`, `test_ftplib.py`, `test/support/asynchat.py`, `support/smtpd.py`, `test/mock_socket.py` | `Lib/test/` | Verbatim from **3.14.8**: the two tests match their modules (`imaplib` changed substantially after 3.14.4), and the helpers are the mail tests' servers and fake socket, identical in 3.14.4 |
 | `src/python/stdlib/test/test_socket.py` | `Lib/test/test_socket.py` | Verbatim from **3.14.8**, to match `socket.py`, which is 3.14.8's |
 | `src/python/stdlib/hmac.py`, `src/python/stdlib/test/test_hmac.py` | `Lib/hmac.py`, `Lib/test/test_hmac.py` | Verbatim from 3.14.8. Replaces Grail's earlier minimal port of `hmac` |
 | `src/python/stdlib/_operator.py` | `Modules/_operator.c` | Grail-authored. It re-exports `operator`'s names and adds `_compare_digest`, written in Python after the C function's `_operator__compare_digest_impl` and `_tscmp` |
+| `src/python/stdlib/unittest/case.py` (`TestLoader`'s `loadTestsFromName`, `loadTestsFromNames` and `discover`, and the helpers they share) | `Lib/unittest/loader.py` | Ported from 3.14.8 into Grail's own `TestLoader`, keeping upstream's logic and messages, and its skipping of abstract `TestCase` subclasses. The modules discovery needs are imported where they are used, and `getTestCaseNames` still reads an instance's `dir()` |
+| `src/python/stdlib/test/test_future_stmt/`, `test_importlib/` (all but `__init__.py` and `util.py`, above), `test_tomllib/`, `test_unittest/`, `test_zipfile/`, `test_zoneinfo/` | `Lib/test/` | Verbatim from 3.14.8. Wired as packages: each one's `load_tests` calls `TestLoader.discover` (#1237) |
+| `src/python/stdlib/test/archivetestdata/` (`README.md`, `header.sh`, `exe_with_zip`, `exe_with_z64`, `zip_cp437_header.zip`, `zipdir.zip`, `zipdir_backslash.zip`) | `Lib/test/archivetestdata/` | Verbatim from 3.14.8: test_zipfile's fixtures. `README` is Grail's |
+| `src/python/stdlib/test/archiver_tests.py` | `Lib/test/archiver_tests.py` | Verbatim from 3.14.8. test_zipfile's test_core imports it |
+| `src/python/stdlib/test/test_class.py` | `Lib/test/test_class.py` | From **3.14.8**, with one GRAIL edit: the import of `_testinternalcapi.has_inline_values` is guarded, and Grail's stand-in raises `unittest.SkipTest`, so `TestInlineValues`'s layout tests skip and the rest of the module runs |
+| `src/python/stdlib/test/support/isolation.py` | `Lib/test/support/isolation.py` | Verbatim from 3.14.8 |
+| `src/python/stdlib/py_compile.py`, `optparse.py`, `modulefinder.py` | `Lib/` | Verbatim from 3.14.8. Grail had none of them. `py_compile.compile` raises `PyCompileError`, because Grail compiles no bytecode to write; `modulefinder` is there for test_importlib's `test_threaded_import`, which imports it |
+| `src/python/stdlib/getopt.py` | `Lib/getopt.py` | Verbatim from 3.14.8. Replaces Grail's own 134-line version, which lacked 3.14's optional arguments (`--opt=?`, `o::`) |
+| `src/python/stdlib/test/test_tools/__init__.py` | `Lib/test/test_tools/__init__.py` | Verbatim from 3.14.8: `test.support.i18n_helper` imports it. Without subprocess support it raises `SkipTest` as it is imported |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context

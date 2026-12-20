@@ -8005,12 +8005,12 @@ Object >> ___binOpFallback___: other op: opString reflected: refSelector [
 		result == nil ifFalse: [^ result]].
 	fn := self ___classAttrDunder___: fwdBase.
 	fn == nil ifFalse: [
-		result := self ___callTypeAttr___: fn with: { other }.
+		result := self ___callTypeAttrMaybe___: fn with: { other }.
 		result == (Python @env0:at: #NotImplemented otherwise: nil)
 			ifFalse: [^ result]].
 	fn := other ___classAttrDunder___: refBase.
 	fn == nil ifFalse: [
-		result := other ___callTypeAttr___: fn with: { self }.
+		result := other ___callTypeAttrMaybe___: fn with: { self }.
 		result == (Python @env0:at: #NotImplemented otherwise: nil)
 			ifFalse: [^ result]].
 	"Unlike ___cmpFallback___ (whose lt<->gt selector symmetry could
@@ -8406,6 +8406,30 @@ Object >> ___callTypeAttr___: aValue with: args [
 ]
 
 { #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___callTypeAttrMaybe___: aValue with: args [
+	"___callTypeAttr___:with: for an OPERATOR -- a comparison or a binary
+	operator -- which CPython looks up with lookup_maybe_method: when the value
+	is a descriptor whose __get__ raises AttributeError, the method is taken as
+	absent and the operator answers NotImplemented, so the reflected operand
+	and then the default get their turn (Objects/typeobject.c lookup_method_ex).
+	``__eq__ = property(f)'' with an f that raises AttributeError makes
+	``E() == E()'' False, not an error (test_class
+	testForExceptionsRaisedInInstanceGetattr2).
+
+	Only the binding is guarded: an AttributeError the CALL raises is the
+	method's own and propagates."
+
+	| bound missing |
+	missing := false.
+	bound := [self ___typeAttrBound___: aValue]
+		@env0:on: AttributeError
+		do: [:e | missing := true. e @env0:return: nil].
+	missing ifTrue: [^ NotImplemented].
+	^ bound ___pyCallValue___: args kw: nil
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___chainOwnsAnyOf___: family orUnary: aSym from: aClass [
 	"True when any class in aClass's chain defines the unary aSym or any
 	selector in family, in env 1.
@@ -8479,7 +8503,7 @@ Object >> ___classAttrCmp___: baseSym with: other [
 	TypeError CPython raises."
 	((fn @env0:isKindOf: UnboundMethod) and: [(fn @env0:definingClass) == object])
 		ifTrue: [^ nil].
-	r := self ___callTypeAttr___: fn with: { other }.
+	r := self ___callTypeAttrMaybe___: fn with: { other }.
 	(r == (Python @env0:at: #NotImplemented otherwise: nil)
 		or: [r @env0:== NotImplemented]) ifTrue: [^ nil].
 	^ r
@@ -10363,7 +10387,7 @@ Object >> ___cmpFallback___: other op: opString reflected: refSelector [
 			to: refSelector @env0:asString @env0:size - 1) @env0:asSymbol.
 		fn := other ___classAttrDunder___: refBase.
 		fn == nil ifFalse: [
-			rr := other ___callTypeAttr___: fn with: { self }.
+			rr := other ___callTypeAttrMaybe___: fn with: { self }.
 			(rr == (Python @env0:at: #NotImplemented otherwise: nil)) ifFalse: [^ rr]]].
 	^ self ___cmpUnorderable___: other op: opString
 
@@ -13821,7 +13845,7 @@ Object >> ___grailObjectNe___: other [
 		"A NotImplemented __eq__ must NOT be negated (``NI not'' is an
 		uncatchable Symbol DNU); return it so ___cmpNe___ / the caller runs
 		the reflected-op / identity fallback."
-		eqr := self ___callTypeAttr___: fn with: { other }.
+		eqr := self ___callTypeAttrMaybe___: fn with: { other }.
 		(eqr @env0:== NotImplemented) ifTrue: [^ eqr].
 		^ eqr ___isTruthy___ @env0:not].
 	eqOwner := self @env0:class @env0:whichClassIncludesSelector: #'__eq__:' environmentId: 1.
@@ -15421,6 +15445,24 @@ Object >> ___grailTypeDescriptorsCleared___ [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object >> ___grailTypeDictsHold___: aName [
+	"Does a class on this object's TYPE's MRO hold aName in its own namespace?
+	CPython's _PyType_Lookup: it reads the MRO's dicts and not the metaclass,
+	so a class's own __name__ is not a name its instances find there.
+
+	Asked only on a refusal path, where it chooses between two messages, so
+	reading each class's __dict__ view is affordable.  Anything that goes wrong
+	answers false, which leaves the refusal as it was."
+
+	| key |
+	key := aName @env0:asString.
+	^ [(self @env0:class ___pyAttrLoad___: #'__mro__') @env0:anySatisfy: [:k |
+			((k ___pyAttrLoad___: #'__dict__') __contains__: key) ___isTruthy___]]
+		@env0:on: AbstractException do: [:e | e @env0:return: false]
+
+]
+
 { #category : 'Grail-Hashability' }
 Object >> ___grailTypeHashIsNone___ [
 	"True when the receiver's type -- the receiver itself, when it is a class --
@@ -16195,7 +16237,12 @@ Object >> ___isProtocolFallback___: aSym family: aFamily in: aBehavior [
 		and: [(name @env0:first == $_)
 		and: [(name @env0:at: 2) == $_
 		and: [name @env0:last == $_]]]) ifFalse: [^ false].
-	(Object ___grailIsProtocolDunderName___: aSym) ifFalse: [^ false].
+	"__getattr__ too, though it is no protocol dunder: object's is the miss
+	path's default (Object >> __getattr__:), and CPython's object has none, so
+	``hasattr(object(), '__getattr__')'' is False (test_class
+	testPredefinedAttrs).  A class that defines one owns it below object."
+	((aSym @env0:asSymbol == #'__getattr__')
+		or: [Object ___grailIsProtocolDunderName___: aSym]) ifFalse: [^ false].
 	(Object ___cpythonObjectDictNames___ @env0:includes: aSym) ifTrue: [^ false].
 	^ ({ aSym } @env0:, aFamily) @env0:allSatisfy: [:selector |
 		self ___isProtocolFallbackSelector___: selector in: aBehavior]
@@ -18993,6 +19040,14 @@ Object >> ___pyAttrLoad___: aSym [
 				(self ___isDescriptorCallable___: ___ovv)
 					ifTrue: [^ MethodBinding instance: self callable: ___ovv].
 				^ ___ovv].
+		"__new__ is a static method of the TYPE, so an instance reads exactly
+		what its class does: ``c.__new__ is C.__new__'' in CPython.  The pair
+		test below cannot be asked about it -- object's unary __new__ and its
+		__new__: are two arities of one allocator, not a getter and a setter
+		(the class-side reader excludes it for the same reason), and taken for a
+		pair ``c.__new__'' ALLOCATED an instance (test_class
+		testPredefinedAttrs)."
+		aSym == #'__new__' ifTrue: [^ self @env0:class ___pyAttrLoad___: aSym].
 		metaclass := self @env0:class @env0:class.
 		"The pair test asks whether a GETTER and a SETTER both exist somewhere in
 		the metaclass chain, which is how a class-body DATA attribute is told
@@ -20994,8 +21049,18 @@ Object >> ___refuseAttrWithoutDict___: aName [
 	can be neither stored nor deleted.  CPython's generic setattr says so in
 	those words, with the name and the object stamped on the error; a type
 	with its own __setattr__ or __delattr__ gets the plain ``has no attribute''
-	(Objects/object.c:1989-1999)."
+	(Objects/object.c:1989-1999).
 
+	A name the TYPE holds is a different refusal.  CPython found it
+	(_PyType_Lookup) -- a class attribute, a method, any descriptor without
+	__set__ -- and cannot shadow it per object without a dict, so it says the
+	attribute is read-only, whatever the type's __setattr__
+	(Objects/object.c:2104-2107): ``B().y = 0'' for a slotted B with ``y = 0''
+	in its body (test_class testObjectAttributeAccessErrorMessages)."
+
+	(self ___grailTypeDictsHold___: aName) ifTrue: [
+		^ AttributeError ___signal___: '''' @env0:, self @env0:___pyDnuTypeName___ @env0:asString
+			@env0:, ''' object attribute ''' @env0:, aName @env0:asString @env0:, ''' is read-only'].
 	^ self ___pyHasGenericSetattr___
 		ifTrue: [AttributeError @env0:___signalNoDict___: aName on: self]
 		ifFalse: [AttributeError @env0:___signalMissing___: aName on: self]
@@ -22607,7 +22672,7 @@ Object >> __eq__: other [
 
 	| fn r |
 	fn := self ___dynamicInstanceDunder___: #'__eq__'.
-	fn == nil ifFalse: [^ self ___callTypeAttr___: fn with: { other }].
+	fn == nil ifFalse: [^ self ___callTypeAttrMaybe___: fn with: { other }].
 	"A ``def __eq__(*args)'' compiles only the varargs form, so the fixed
 	``__eq__:'' send lands here.  Probed HERE, on the virtual path, and not in
 	___grailObjectEq___:, which is also what an EXPLICIT ``object.__eq__(a, b)''
@@ -23051,7 +23116,7 @@ Object >> __ne__: other [
 		eqr := self ___grailMetaclassCmp___: #'__ne__' with: other.
 		eqr == nil ifFalse: [^ eqr]].
 	fn := self ___dynamicInstanceDunder___: #'__ne__'.
-	fn == nil ifFalse: [^ self ___callTypeAttr___: fn with: { other }].
+	fn == nil ifFalse: [^ self ___callTypeAttrMaybe___: fn with: { other }].
 	"``def __ne__(*args)'' compiles to ___ne__:kw: with no __ne__: alias."
 	eqr := self ___varargsDunder___: #'___ne__:kw:' with: other.
 	eqr == nil ifFalse: [^ eqr].
