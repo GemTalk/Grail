@@ -279,6 +279,33 @@ def local_classes():
 r.update(local_classes())
 
 
+def last_in_function(out):
+    """A generic def LAST in a function: the function's span used to end at
+    its keyword."""
+    out.append(lambda: g())
+
+    def g[T]():
+        def inner():
+            return here()
+        return (here(), inner())
+
+
+def local_class_last_generic():
+    class Loc:
+        def a(self):
+            return here()
+
+        def b[T](self):
+            return here()
+    return (Loc().a(), Loc().b())
+
+
+calls = []
+last_in_function(calls)
+r['generic_def_last_in_function'] = calls[0]()
+r['local_class_last_generic_method'] = local_class_last_generic()
+
+
 EXPECTED = {
     'classmethod_locals': ['cls'],
     'staticmethod_locals': ['a'],
@@ -319,6 +346,10 @@ EXPECTED = {
                       ('__s', 'local_classes.<locals>.L.__s')),
     'local_classmethod': (('k', 'local_classes.<locals>.L.k'), ['cls']),
     'local_generic_method': ('g', 'local_classes.<locals>.L.g'),
+    'generic_def_last_in_function': (('g', 'last_in_function.<locals>.g'),
+                                     ('inner', 'last_in_function.<locals>.g.<locals>.inner')),
+    'local_class_last_generic_method': (('a', 'local_class_last_generic.<locals>.Loc.a'),
+                                        ('b', 'local_class_last_generic.<locals>.Loc.b')),
 }
 
 RESULTS = {k: (r.get(k, '<missing>') == v) or 'got: %r' % (r.get(k, '<missing>'),)

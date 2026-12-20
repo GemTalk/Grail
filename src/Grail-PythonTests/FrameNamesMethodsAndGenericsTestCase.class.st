@@ -25,7 +25,7 @@ Class {
 { #category : 'Grail-Fixture' }
 FrameNamesMethodsAndGenericsTestCase >> fixtureCheckCount [
 
-	^ 38
+	^ 40
 
 ]
 
