@@ -259,6 +259,40 @@ class CleanImport:
         sys.modules.update(self.original_modules)
 
 
+def modules_setup():
+    return sys.modules.copy(),
+
+
+def modules_cleanup(oldmodules):
+    """CPython 3.14's effect: every module imported since modules_setup()
+    leaves sys.modules, but for ``encodings.*'' (the codec registry caches
+    their functions), and the saved modules come back.  GRAIL: done by
+    deleting the new names rather than by clearing sys.modules and refilling
+    it, so the importer never sees an empty sys.modules."""
+    for name in list(sys.modules):
+        if name not in oldmodules and not name.startswith('encodings.'):
+            del sys.modules[name]
+    sys.modules.update(oldmodules)
+
+
+class isolated_modules:
+    """Save modules on entry and cleanup on exit.
+
+    CPython 3.14's ``@contextlib.contextmanager'' over modules_setup() and
+    modules_cleanup(), written as a class like the other helpers here.
+    test_httpservers' TestSSLDisabled sets ``sys.modules['ssl'] = None''
+    inside it.
+    """
+
+    def __enter__(self):
+        (self._saved,) = modules_setup()
+        return None
+
+    def __exit__(self, *exc):
+        modules_cleanup(self._saved)
+        return False
+
+
 class DirsOnSysPath:
     def __init__(self, *paths):
         self.paths = paths
