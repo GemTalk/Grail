@@ -6895,6 +6895,9 @@ importlib class >> ___irCensus___ [
 	  in:IR+literal / in:<category>  a class-build install statement: an IR
 	             build carrying its text twin as a literal, or a text compile
 	  lit:IR / lit:text  the characters of those literals
+	  it:<kind>:<why>  which of those text compiles is a def's own source,
+	             translated Python rather than templated support code
+	             (ClassDefAst >> ___irNoteTextInstallOf___:key:classSide:)
 	  tx:<kind> / by:<kind>  compiles of generated Smalltalk and their size
 	             (___irCensusText:kind:)"
 
@@ -7222,7 +7225,8 @@ importlib class >> ___irCensusOn: aBoolean [
 
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___irCensusReset___ [
-	SessionTemps current removeKey: #'___grailIRCensus___' ifAbsent: []
+	SessionTemps current removeKey: #'___grailIRCensus___' ifAbsent: [].
+	SessionTemps current removeKey: #'___grailIRCensusUnregistered___' ifAbsent: []
 
 ]
 

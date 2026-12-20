@@ -3,7 +3,10 @@ P4.5 of the IR-only codegen plan: ClassDefAst keys a class-body method's IR
 install by the selector it carries beside the method's source, answered from
 the def (FunctionDefAst >> ___methodSourceSelector___ and
 ___moduleMethodSourceSelector___) where it used to be parsed off the generated
-text.
+text.  P4.6e added the heads a class build still compiled from translated
+text: a property's setter and deleter under their private selectors (whose
+frames still read the property's name), a private @staticmethod (#2447), and
+every method of a class nested in a module-level class's body.
 
 A carried selector that drifts from the one the source compiles under raises
 nothing: the lookup misses and the method compiles from text, every value
@@ -31,7 +34,7 @@ ClassMethodSelectorsIRTestCase >> ___disagreementsIn___: aModule [
 	expected := aModule @env1:___pyAttrLoad___: #'EXPECTED'.
 	r := aModule @env1:___pyAttrLoad___: #'r'.
 	#('instance' 'private' 'operators' 'property' 'classmethod' 'staticmethod'
-	  'pep695' 'method_local' 'testcase') do: [:k |
+	  'private_static' 'frames' 'pep695' 'method_local' 'nested' 'testcase') do: [:k |
 		| got want |
 		got := (r @env1:__getitem__: k) @env0:asString.
 		want := (expected @env1:__getitem__: k) @env0:asString.
@@ -58,7 +61,8 @@ ClassMethodSelectorsIRTestCase >> ___load___: aModuleName ir: irBoolean [
 { #category : 'Grail-Private' }
 ClassMethodSelectorsIRTestCase >> ___methodsNamed___: aListName in: aModule [
 	"{ label. method or nil } for each (class, side, selector) in the fixture's
-	list aListName; side 'c' is the metaclass."
+	list aListName; side 'c' is the metaclass.  A dotted class name is a class
+	nested in a class body (``O.N'')."
 
 	| out |
 	out := OrderedCollection new.
@@ -67,7 +71,9 @@ ClassMethodSelectorsIRTestCase >> ___methodsNamed___: aListName in: aModule [
 		clsName := (t @env1:__getitem__: 0) @env0:asString.
 		side := (t @env1:__getitem__: 1) @env0:asString.
 		sel := (t @env1:__getitem__: 2) @env0:asString.
-		cls := aModule @env1:___pyAttrLoad___: clsName asSymbol.
+		cls := aModule.
+		(clsName subStrings: '.') do: [:part |
+			cls := cls @env1:___pyAttrLoad___: part asSymbol].
 		side = 'c' ifTrue: [cls := cls class].
 		out add: { clsName , (side = 'c' ifTrue: [' class>>'] ifFalse: ['>>']) , sel.
 		  cls compiledMethodAt: sel asSymbol environmentId: 1 otherwise: nil }].
