@@ -8,7 +8,8 @@ Class {
 		'hasReturnBlocking',
 		'globalNames',
 		'reads',
-		'nonlocalNames'
+		'nonlocalNames',
+		'cellNames'
 	],
 	#category : 'Grail-Parser'
 }
@@ -77,6 +78,22 @@ BlockAst >> allocateTemp [
 	name := ('___t_' , tempCount printString) asSymbol.
 	variables add: name.
 	^name
+
+]
+
+{ #category : 'Grail-other' }
+BlockAst >> cellNames [
+	"The names this scope binds that a scope nested in it reads as free --
+	CPython's cell variables, as a set of Symbols (PythonParser >> popScope).
+	Recorded for a def's body only; nil for any other block."
+
+	^ cellNames
+
+]
+
+{ #category : 'Grail-other' }
+BlockAst >> cellNames: aSetOrNil [
+	cellNames := aSetOrNil
 
 ]
 

@@ -63,6 +63,7 @@ PyCode class >> ___pythonValueAttrs___ [
 
 	^ IdentitySet new
 		add: #'co_freevars';
+		add: #'co_cellvars';
 		add: #'co_consts';
 		add: #'co_varnames';
 		add: #'co_argcount';
@@ -329,6 +330,18 @@ PyCode >> ___setBodySource___: aString [
 	it must not surface as an attribute of one."
 
 	self dynamicInstVarAt: #'___grailBodySource___' put: aString.
+	^ self
+
+]
+
+{ #category : 'Instance Creation' }
+PyCode >> ___setCellvars___: anArrayOfNames [
+	"Record the def's CELL VARIABLE names for ``co_cellvars'' -- the ones it
+	binds that a function nested in it reads -- in CPython's order, and answer
+	self for the emitters' chain (FunctionDefAst >> ___coCellvarsFrom___:)."
+
+	anArrayOfNames isNil ifTrue: [^ self].
+	self dynamicInstVarAt: #'___cellvars___' put: anArrayOfNames.
 	^ self
 
 ]

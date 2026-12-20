@@ -317,6 +317,39 @@ FunctionDefAst >> ___classMethodIsOutermost___ [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___coCellvars___ [
+	"The names ``co_cellvars'' reports for this def, as Strings
+	(___coCellvarsFrom___:)."
+
+	body isNil ifTrue: [^ #()].
+	^ self ___coCellvarsFrom___: body cellNames
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___coCellvarsFrom___: aSetOrNil [
+	"The cell variables in aSetOrNil as ``co_cellvars'' reports them, as Strings:
+	first the ones that are parameters, in ___coVarnames___'s order, then the
+	rest by code point -- Python's string order, where GemStone's own compares
+	by collation.  That is CPython's order: a cell that is a parameter keeps
+	its slot among the parameters, and the others come after them sorted
+	(Python/compile.c, dictbytype).  Measured: ``def f(zz, aa): yy = 1; bb = 2;
+	def g(): return bb, yy, zz'' has co_cellvars ('zz', 'bb', 'yy')."
+
+	| out rest |
+	(aSetOrNil isNil or: [aSetOrNil isEmpty]) ifTrue: [^ #()].
+	out := OrderedCollection new.
+	self ___coVarnames___ do: [:p |
+		(aSetOrNil includes: p asSymbol) ifTrue: [out add: p]].
+	rest := (aSetOrNil asArray collect: [:each | each asString])
+		reject: [:each | out includes: each].
+	(rest asSortedCollection: [:a :b | (a @env1:___codePointCompare___: b) <= 0])
+		do: [:each | out add: each].
+	^ out asArray
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___codeConstScopes___ [
 	"The nested scopes this def contributes to its own co_consts, in source
 	order.  Capped at four: ``Array with:...'' has no five-argument form, and a
@@ -1157,7 +1190,7 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 	___codeConstScopes___ and ___emitsBodySource___ decide here exactly as
 	they decide there."
 
-	| code freeNames varNames scopes consts text |
+	| code freeNames varNames cellNames scopes consts text |
 	code := aBuilder send: #'___setFlags___:' to: codeNode
 		with: { aBuilder obj: (self ___coFlags___: isNested) } env: 0.
 	self ___readsOnlyItsArguments___ ifTrue: [
@@ -1172,6 +1205,10 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 	varNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setVarnames___:' to: code
 			with: { aBuilder obj: varNames } env: 0].
+	cellNames := self ___coCellvars___.
+	cellNames isEmpty ifFalse: [
+		code := aBuilder send: #'___setCellvars___:' to: code
+			with: { aBuilder obj: cellNames } env: 0].
 	scopes := self ___codeConstScopes___.
 	scopes isEmpty ifFalse: [
 		"PyCode objects are built at RUN time, as the text builds them -- a code
@@ -7031,7 +7068,7 @@ FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
 	code object, so ``((code setFlags: n) setFreevars: names)'' reads back as
 	the code object without a trailing ``yourself''."
 
-	| freeNames varNames |
+	| freeNames varNames cellNames |
 	aStream
 		nextPutAll: ' @env0:___setFlags___: ';
 		nextPutAll: (self ___coFlags___: isNested) printString;
@@ -7051,6 +7088,12 @@ FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
 	varNames isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setVarnames___: #( '.
 		varNames do: [:each |
+			aStream nextPutAll: ''''; nextPutAll: each; nextPutAll: ''' '].
+		aStream nextPutAll: '))'].
+	cellNames := self ___coCellvars___.
+	cellNames isEmpty ifFalse: [
+		aStream nextPutAll: ' @env0:___setCellvars___: #( '.
+		cellNames do: [:each |
 			aStream nextPutAll: ''''; nextPutAll: each; nextPutAll: ''' '].
 		aStream nextPutAll: '))'].
 	self emitCodeConstsOn: aStream.
@@ -7078,6 +7121,8 @@ FunctionDefAst >> emitCodeExtrasOpenOn: aStream nested: isNested [
 	(CallAst ___freeVariableNamesFor___: self) isEmpty ifFalse: [
 		aStream nextPutAll: '('].
 	self ___coVarnames___ isEmpty ifFalse: [
+		aStream nextPutAll: '('].
+	self ___coCellvars___ isEmpty ifFalse: [
 		aStream nextPutAll: '('].
 	self ___codeConstScopes___ isEmpty ifFalse: [
 		aStream nextPutAll: '('].
