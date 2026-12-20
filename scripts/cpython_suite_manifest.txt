@@ -1463,3 +1463,25 @@ test.test_httpservers
 #                                too) and subprocess (test_http_body_pipe)
 test.test_wsgiref
 test.test_urllib2
+# --- test_ordered_dict (added 2026-12-20): CPython's pure-Python OrderedDict ---
+#
+# P2.  CPython 3.14.8's, with three lines guarded (GRAIL): it builds its C
+# variant's classes from the C _collections at import, which Grail does not
+# have, so it was an IMPORTERROR.  collections.OrderedDict is now CPython's
+# pure-Python class, linked directly rather than through weakref proxies,
+# replacing Grail's dict-plus-key-list.  A dict subclass's own __new__ now
+# runs (it was bypassed when the base was written ``dict''), and
+# dict.update refuses a second positional.  Measured on Darwin arm64
+# (CPython 3.14.8's count in brackets):
+#
+#   ordered_dict  299t 2F 4E 162 skip [299]
+#                                155 skips are the C-variant classes; 7 are
+#                                the harness's (cpython_suite_skips.txt:
+#                                __del__ and cycle collection).  The 4
+#                                errors are PySimpleLRUCacheTests: a mixin
+#                                listed before OrderedDict loses the
+#                                methods dict also defines (#2832).  The 2
+#                                failures are test_issue119004_attribute_error:
+#                                a colliding key's __eq__ runs twice in
+#                                dict.__eq__ (#2833)
+test.test_ordered_dict
