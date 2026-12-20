@@ -354,11 +354,14 @@ CallAst class >> ___freeVariableNamesFor___: aFunctionDefAst [
 					"Parameters live on the args node, not in body variables."
 					node allParameterNames do: [:p | bound add: p asSymbol]]].
 			node := node parent]].
+	"Sorted by CODE POINT, as CPython sorts co_freevars (Python/compile.c,
+	dictbytype): GemStone's own String compare is a collation, which ignores
+	case, so ('B', 'Z', '_b', 'a') came out ('_b', 'a', 'B', 'Z') (#2821)."
 	^ (mentions select: [:n |
 		(bound includes: n)
 			and: [(own includes: n) not
 			and: [(globals includes: n) not]]])
-				asSortedCollection: [:a :b | a asString <= b asString]
+				asSortedCollection: [:a :b | (a asString @env1:___codePointCompare___: b asString) <= 0]
 
 ]
 
