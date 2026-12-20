@@ -12630,10 +12630,25 @@ importlib class >> ___recordDepsOf___: aName srcHash: srcHash names: importedNam
 	got a different value from the first, and 46 of 156 freshly deployed
 	modules read as stale in every later session.
 
+	NOR DOES A BUILD WHOSE INPUTS ARE THE RECORDED ONES -- the same source
+	hash, the same dependencies at the same generations, under the same
+	runtime generation -- even though it counts as a change.  That is a module
+	deployFrameworks un-registered (itertools, threading, re, dataclasses: it
+	drops their instance and hash so the suite can reset them, and keeps this
+	record), imported again: with no hash it is a first build, so it used to
+	get a new generation every time.  random records itertools, so a
+	framework deploy that re-imported itertools before importing random
+	rebuilt random under a new generation, and every deployed module that had
+	recorded the old one -- werkzeug.test, so all of flask -- read as stale
+	in the next session, which rebuilt them and moved random again: the
+	Flask deploy acceptance's warm bind wrote 5,739 objects.  The source hash
+	is kept in the fourth slot for this comparison; a record without one
+	moves, once.
+
 	A dependency still executing -- an ancestor on the collector stack, i.e.
 	a circular import -- is left out: it has no final generation yet."
 
-	| inProgress seen deps rec gen stream |
+	| inProgress seen deps rec gen stream runtimeGen |
 	inProgress := Set new.
 	self ___depCollectorStack___ do: [:e | inProgress add: (e at: 1)].
 	seen := Set new.
@@ -12645,7 +12660,12 @@ importlib class >> ___recordDepsOf___: aName srcHash: srcHash names: importedNam
 			g := self ___recordedGenerationOf___: ns.
 			g isNil ifFalse: [deps add: { ns . g }]]].
 	rec := self ___canonicalModuleDeps___ ifNotNil: [:reg | reg at: aName asString otherwise: nil].
-	(aBoolean not and: [rec notNil])
+	runtimeGen := UserGlobals at: #'GrailRuntimeGeneration' otherwise: 0.
+	(rec notNil and: [aBoolean not or: [
+			rec size >= 4
+				and: [(rec at: 4) = srcHash
+				and: [(rec at: 3) = runtimeGen
+				and: [(rec at: 2) = deps asArray]]]]])
 		ifTrue: [gen := rec at: 1]
 		ifFalse: [
 			"Deterministic in its inputs, so two sessions rebuilding the same
@@ -12657,10 +12677,11 @@ importlib class >> ___recordDepsOf___: aName srcHash: srcHash names: importedNam
 			deps do: [:pair | stream nextPut: $|; nextPutAll: (pair at: 1); nextPut: $=; nextPutAll: (pair at: 2) asString].
 			gen := stream contents sha1Sum].
 	"The third slot is the runtime generation it was built under: an install
-	moves that, and ___isCurrentModule___: then reads the module as stale."
+	moves that, and ___isCurrentModule___: then reads the module as stale.  The
+	fourth is the source hash it was built from (above)."
 	self ___canonicalModuleDepsForWrite___
 		at: aName asString
-		put: { gen . deps asArray . UserGlobals at: #'GrailRuntimeGeneration' otherwise: 0 }.
+		put: { gen . deps asArray . runtimeGen . srcHash }.
 	"Built here, so current for the rest of the session; and every OTHER
 	module's verdict may have depended on the old version."
 	SessionTemps current removeKey: #'GrailModuleCurrency' ifAbsent: [].
