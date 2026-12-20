@@ -1171,6 +1171,11 @@ test.test_atexit
 #
 # Together they take about 290 s of module time; the codec modules are the
 # slow ones (jp 68 s, iso2022 56 s, cn 30 s).
+#
+# Since 2026-12-20 (#2760) test_http_cookies and test_minidom are 3.14.8's,
+# and http/cookies.py is CPython 3.14.8's in place of Grail's hand-written
+# subset, which accounted for every one of http_cookies' 14 F+E above:
+# http_cookies 33t OK, 1 skip; minidom 133t OK, 1 skip.
 test.test_http_cookies
 test.test_httplib
 test.test_mailbox
