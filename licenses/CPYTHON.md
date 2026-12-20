@@ -96,6 +96,9 @@ Foundation License Version 2.
 | `src/python/stdlib/py_compile.py`, `optparse.py`, `modulefinder.py` | `Lib/` | Verbatim from 3.14.8. Grail had none of them. `py_compile.compile` raises `PyCompileError`, because Grail compiles no bytecode to write; `modulefinder` is there for test_importlib's `test_threaded_import`, which imports it |
 | `src/python/stdlib/getopt.py` | `Lib/getopt.py` | Verbatim from 3.14.8. Replaces Grail's own 134-line version, which lacked 3.14's optional arguments (`--opt=?`, `o::`) |
 | `src/python/stdlib/test/test_tools/__init__.py` | `Lib/test/test_tools/__init__.py` | Verbatim from 3.14.8: `test.support.i18n_helper` imports it. Without subprocess support it raises `SkipTest` as it is imported |
+| `src/python/stdlib/xmlrpc/` (`__init__.py`, `client.py`, `server.py`), `src/python/stdlib/test/test_xmlrpc.py`, `test_docxmlrpc.py` | `Lib/xmlrpc/`, `Lib/test/` | Verbatim from 3.14.8 |
+| `src/python/stdlib/socketserver.py` | `Lib/socketserver.py` | Verbatim from 3.14.8. Replaces Grail's earlier 240-line subset, whose `shutdown()` was lost when it came before `serve_forever()` started |
+| `src/python/stdlib/pydoc_data/__init__.py`, `_pydoc.css` | `Lib/pydoc_data/` | Verbatim from 3.14.8: the stylesheet `DocXMLRPCServer` serves. `topics.py` and `module_docs.py` are not vendored |
 | `src/python/stdlib/tomllib/` (`__init__.py`, `_parser.py`, `_re.py`, `_types.py`) | `Lib/tomllib/` | Verbatim from 3.14.8. Replaces Grail's own `tomllib.py`, a separate parser whose error messages and positions differed from CPython's. The files keep upstream's SPDX header: tomli's MIT licence, "Licensed to PSF under a Contributor Agreement" |
 
 Per PSF License clause 3, these are modified copies: the `support`

@@ -1261,13 +1261,13 @@ test.test_socket
 #   hmac            145t 1F 1E 110 skip hmac.digest(key, msg, 1234) should
 #                                       fail on ``1234 .new''; Grail's int
 #                                       has a ``new'' (its class-call entry
-#                                       _new:kw: reads as one).  And once
-#                                       hmac is deployed, hmac.compare_digest
-#                                       is not _operator._compare_digest: a
-#                                       function a deployed module imports is
-#                                       a copy (os.path.join is not
-#                                       posixpath.join either).  CPython,
-#                                       with OpenSSL: OK, 3 skip
+#                                       _new:kw: reads as one; #2748).  And
+#                                       once hmac is deployed,
+#                                       hmac.compare_digest is not
+#                                       _operator._compare_digest: a function
+#                                       a deployed module imports is a copy
+#                                       (#2750).  CPython, with OpenSSL: OK,
+#                                       3 skip
 test.test_hmac
 # --- Seven packages that TestLoader.discover unblocks (added 2026-12-19) ---
 # Each package's load_tests calls test.support.load_package_tests, which calls
@@ -1390,3 +1390,25 @@ test.test_argparse
 test.test_getopt
 test.test_optparse
 test.test_runpy
+# --- test_xmlrpc, test_docxmlrpc (added 2026-12-19) ---
+#
+# xmlrpc and both tests are CPython 3.14.8's, verbatim, and socketserver
+# replaces Grail's 240-line subset with CPython's.  Measured on Darwin arm64:
+#
+#   xmlrpc     94t 2F 1E 9 skip  all three are Grail's http.server subset:
+#                                it parses headers with its own HTTPMessage
+#                                and ignores the handler's MessageClass
+#                                (FailingServerTestCase, 2F), and its
+#                                ``responses'' maps a code to a phrase, not
+#                                (phrase, description) (test_cgi_get).  The
+#                                9 skips are @requires_resource('walltime'),
+#                                which CPython's ``python -m test'' skips too
+#   docxmlrpc   9t               OK
+#
+# Both timed out before: socketserver's shutdown() was lost when it came
+# before serve_forever() started, and http.client kept a keep-alive
+# response's socket open after its body was read.  test_socketserver is not
+# wired: it needs the ``network'' resource, which CPython's ``python -m test''
+# does not enable either.
+test.test_xmlrpc
+test.test_docxmlrpc
