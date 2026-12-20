@@ -1786,14 +1786,20 @@ ModuleAst >> ___displayInteractiveExpressions___ [
 ModuleAst >> ___displayValueOf___: anExprAst [
 	"anExprAst's value becomes the argument of a displayhook call, parsed from
 	a template so the node is built exactly as the parser builds one.  The
-	value keeps its own positions, so an error in it still reports its line."
+	value keeps its own positions, so an error in it still reports its line.
+
+	The call is not linked to its parent here: ensureModuleScope:, which
+	evaluateParsed: runs next, links the whole tree.  Linking it now ran each
+	node's setParent: before the tree had any parents, so the walk up from
+	the call stopped at anExprAst.  A chained comparison allocates its temps
+	in setParent: (CompareAst), and asking nil for one stopped the program
+	with a MessageNotUnderstood no except could catch (GemTalk/Grail#2754)."
 
 	| call |
 	call := (ModuleAst parseSource: '__import__(''sys'').___printExpression___(None)')
 		body body first value.
 	call arguments at: 1 put: anExprAst value.
-	anExprAst value: call.
-	call setParent: anExprAst
+	anExprAst value: call
 
 ]
 
