@@ -1000,8 +1000,13 @@ PyFrame class >> ___transportNamesIn___: aContentsList [
 	``_q = 11'' and ``q = 11'', one of which is an artefact of the compilation
 	strategy and not a variable the program has.
 
-	The other transport spelling, ``___N'', needs nothing: ___isInternalTempName___
-	already drops it by the ___name___ rule.
+	The other transport spelling, ``___N'' (``___1'', ``___2'', ...), is dropped
+	here too, by its spelling: it is not a ___name___ and the rule there let it
+	through.  Codegen gives it to a parameter whose ``_x'' would collide, and to
+	every argument of a text-path @staticmethod (``st: ___1'', unpacked as ``a :=
+	___1''), whose f_locals therefore read ['___1', 'a'] (#2618).  Only in an
+	argument position, where codegen puts it; ``def f(___1)'' written as such
+	goes unreported, the residual accepted below.
 
 	NARROWED TO ARGUMENTS OF REAL METHODS, which is what makes this exact rather
 	than a guess about underscores.  A transport is only ever a method argument --
@@ -1048,9 +1053,14 @@ PyFrame class >> ___transportNamesIn___: aContentsList [
 					1 to: (nArgs min: names size) do: [:i |
 						| nm |
 						nm := (names at: i) asString.
+						((nm size > 3)
+							and: [(nm copyFrom: 1 to: 3) = '___'
+							and: [(nm copyFrom: 4 to: nm size) allSatisfy: [:c | c isDigit]]])
+								ifTrue: [out add: nm]
+								ifFalse: [
 						((nm size > 1) and: [(nm at: 1) == $_]) ifTrue: [
 							(all includes: (nm copyFrom: 2 to: nm size))
-								ifTrue: [out add: nm]]]]]].
+								ifTrue: [out add: nm]]]]]]].
 	^ out
 
 ]
@@ -1059,12 +1069,19 @@ PyFrame class >> ___transportNamesIn___: aContentsList [
 PyFrame class >> ___uncachedReceiverNameForMethod___: aMethod [
 	"___receiverNameForMethod___:'s answer, worked out.  See that method."
 
-	^ [| key found |
+	^ [| key cls found |
 		key := aMethod isNil ifTrue: [nil] ifFalse: [
 			BaseException ___methodTableKeyFor___: aMethod selector].
+		"A @classmethod compiles to a CLASS-SIDE method, so its inClass is the
+		 METACLASS, while the receiver table is asked of the class: from ``K
+		 class'' the search found nothing and a classmethod's frame had no
+		 ``cls'' (#2618).  The same one-hop correction
+		 BaseException class >> ___liveFrameFilenameFor___: makes."
+		cls := aMethod isNil ifTrue: [nil] ifFalse: [aMethod inClass].
+		(cls notNil and: [cls isMeta]) ifTrue: [cls := cls thisClass].
 		found := key isNil ifTrue: [nil] ifFalse: [
 			importlib ___methodTable___: #'___methodReceiverTable___'
-				entryFor: key from: aMethod inClass].
+				entryFor: key from: cls].
 		found isNil ifTrue: [nil] ifFalse: [(found at: 2) asString]]
 			on: AbstractException do: [:e | e return: nil]
 
