@@ -1437,8 +1437,10 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	there, which is how the text version of this learned the same lesson.
 
 	Two routes, as everywhere else: a module-scope class is an attribute of the
-	module instance; a METHOD-LOCAL class comes out of the closure cell keyed
-	``___cell_<ClassName>___'', which only the defining class carries."
+	module instance; a METHOD-LOCAL class comes out of the cell its class
+	statement stored on itself (CallAst class >> localClassCellKey), which
+	only the defining class carries -- not the name-binding cell, which holds
+	whatever the enclosing variable does (#2426)."
 
 	"A module-scope class's method: the cell its class statement stored on the
 	class (CallAst class >> ___irModuleClassCellKeyFor___:, #2388)."
@@ -1456,9 +1458,15 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
 				with: { } env: 0)
 			with: { } env: 1].
-	CallAst addCapturedClassName: CallAst classBeingCompiled.
+	CallAst ___localDunderClassCellRead___.
 	CallAst classNeedsClassCell: true.
-	^ aBuilder classCell: CallAst classBeingCompiled
+	^ aBuilder
+		send: #'___classCell___:of:'
+		to: aBuilder selfNode
+		with: {
+			aBuilder obj: CallAst ___localDunderClassCellKey___ asSymbol.
+			aBuilder definingClassNode }
+		env: 1
 
 ]
 

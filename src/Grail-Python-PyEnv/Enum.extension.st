@@ -546,16 +546,12 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	enums, whose Smalltalk chain does NOT pass Enum and whose member already IS
 	the data type (rawValue is already correct)."
 	foreignMixin := Enum ___grailValueMixinFor: cls.
-	"A method-local class-body ``super()`` resolves its defining class
-	through the ``___cell_<name>___'' closure cell, which ClassDefAst
-	stores only AFTER this hook (after decorators).  A member __new__ runs
-	DURING this hook, so pre-store the cell now -- otherwise super() reads
-	nil and its __new__ walk hits ``nil superClass'' instead of reaching
-	Enum's guard.  Only matters when a user __new__ exists."
-	hasUserNew ifTrue: [
-		cls ___pyAttrStore___:
-			('___cell_' @env0:, cls @env0:name @env0:asString @env0:, '___') @env0:asSymbol
-			put: cls].
+	"A member __new__ runs DURING this hook, and a zero-argument super() in
+	it needs its class already: a method-local class's statement cell holds
+	it from before the body (ClassDefAst, CallAst class >> localClassCellKey),
+	so nothing is stored here.  This used to put the class in the NAME cell,
+	``___cell_<name>___'', which a method reads the enum's name through: it
+	then kept the class after the function rebound the name."
 	"A class-body ``def _generate_next_value_(name, start, count, last_values)''
 	overrides how auto() numbers members (CPython): the mixed date/float enum
 	fixtures return values[count].  A PLAIN def compiles to a 4-param env-1
