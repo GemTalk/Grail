@@ -1094,6 +1094,41 @@ NameAst >> ___emitIRBuiltinValueReadOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
+NameAst >> ___emitIRMethodAnnotationClassScopeReadOn___: aBuilder [
+	"___emitMethodAnnotationClassScopeReadOn___: in IR, for a method annotation
+	in a class's annotations table built through IR (MethodAnnotationsTable):
+	the class the table runs on is the method's receiver.  A def the body binds
+	reads as what the namespace holds for it, ``(self @env1:___classBodySiblingValue___:
+	#'f')''; any other name is ``((self @env1:___annotationScopeValueFor___:
+	#'x') ifNil: [<the global read>])'', the ifNil: inlined as the text's
+	compiles, and the global read the module instance's attribute, as
+	___emitGlobalReadOn___: writes it outside an exec()."
+
+	| sym probe moduleClass |
+	sym := self ___mangledId___ asSymbol.
+	aBuilder atNode: self.
+	(CallAst classFunctionNames notNil and: [CallAst classFunctionNames includes: sym])
+		ifTrue: [
+			^ aBuilder send: #'___classBodySiblingValue___:' to: aBuilder selfNode
+				with: { aBuilder obj: sym } env: 1].
+	moduleClass := CallAst moduleClassBeingCompiled.
+	moduleClass isNil ifTrue: [
+		^ self error: 'a method annotation''s class-namespace read with no module class'].
+	probe := aBuilder send: #'___annotationScopeValueFor___:' to: aBuilder selfNode
+		with: { aBuilder obj: sym } env: 1.
+	^ aBuilder ifNilValue: probe then: [
+		aBuilder add: (aBuilder
+			send: #'___moduleAttrLoad___:'
+			to: (aBuilder
+				send: #'___instance___'
+				to: (aBuilder globalNamed: moduleClass name asSymbol)
+				with: { } env: 0)
+			with: { aBuilder obj: sym }
+			env: 1)]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 NameAst >> ___emitIRModuleFunctionReadOn___: aBuilder [
 	"printSmalltalkOn:'s read of a same-module top-level FUNCTION inside a
 	method (cut 50) -- the dynamic-slot-first BoundMethod shape:
@@ -1142,6 +1177,11 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 
 	| kind |
 	aBuilder atNode: self.
+	"A METHOD annotation's read of a name its class body binds, in a class's
+	annotations table built through IR: the class namespace first, as the
+	text's ___emitSmalltalkOn___: reads it (___readsMethodAnnotationClassScope___)."
+	self ___readsMethodAnnotationClassScope___ ifTrue: [
+		^ self ___emitIRMethodAnnotationClassScopeReadOn___: aBuilder].
 	"A read in the DECORATORS or DEFAULTS of a def a method-local class helper
 	builds as a value (a def in a class-body ``if'', loop, ``try'' or
 	``with''): evaluated in the class body, where CPython evaluates them, so a

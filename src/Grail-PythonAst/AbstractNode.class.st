@@ -4116,7 +4116,7 @@ AbstractNode >> ___recordingPrintSmalltalkOn___: aStream [
 	asking it first also skips the span checks below for every one of those.
 
 	Found by the suite, not by a probe: it takes a class with an ANNOTATED
-	method to reach ClassDefAst >> emitMethodAnnotationsTableOn:className:, and
+	method to reach ClassDefAst >> emitMethodAnnotationsTableOn:className:moduleScope:, and
 	none of argparse, zipfile or the hand-written cases has one.  flask does."
 	(aStream isKindOf: PrettyWriteStream) ifFalse: [^ self].
 	(self ___hasFullPositionSpan___

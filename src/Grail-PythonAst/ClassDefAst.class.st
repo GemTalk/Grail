@@ -4597,7 +4597,7 @@ ClassDefAst >> ___irMapsDecoratorNode___: aNode [
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irMethodAnnotationLocalReads___: localNames [
 	"The enclosing def's locals that an annotation of one of the body's defs
-	names -- the defs emitMethodAnnotationsTableOn:className: builds annotate
+	names -- the defs emitMethodAnnotationsTableOn:className:moduleScope: builds annotate
 	blocks for."
 
 	| out |
@@ -5052,6 +5052,41 @@ ClassDefAst >> ___irRegisterInstanceMethod___: aDef privateName: aStringOrNil [
 				name: aDef ___irSelector___ asString]
 			ifFalse: [self ___irNoteUnregistered___: aDef]]
 		ensure: [CallAst redirectedAccessor: saved]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___irRegisterMethodAnnotationsTable___: aTable moduleScope: aBoolean [
+	"Register aTable, this class's ``___methodAnnotationsTable___''
+	(MethodAnnotationsTable), with the IR class-method seam as a class-side
+	def is registered, and answer its id when the class build installs it
+	DIRECTLY (importlib ___irInstallsDirect___:), else nil: the text arm and a
+	disabled class seam register nothing, a doit's id names no module, and a
+	memo build that failed registered nothing (counted as a fallback).  An
+	unconsumed registration is released with the class's map
+	(importlib ___irForgetClassDefIds___:).  Census: ``at:IR''."
+
+	| id saved |
+	ModuleAst compilingDoitScope notNil ifTrue: [^ nil].
+	"Whether the seam is on here, and which registration this is -- deferred
+	for a module-scope class, the memo for any other -- are asked with
+	CallAst classDefIsModuleScope naming THIS class, as for its defs, whose
+	loop sets it.  The table is emitted after that loop has put it back, so
+	aBoolean is the value the loop set (printSmalltalkRuntimeWith:).  Asked
+	with the enclosing class's, a method-local class's table registered in the
+	emit that is not the transport's (importlib ___irClassSeamEnabled___ says
+	why that is wrong) and not in the one that is."
+	saved := CallAst classDefIsModuleScope.
+	CallAst classDefIsModuleScope: aBoolean.
+	id := [importlib ___irClassSeamEnabled___ ifTrue: [
+			importlib ___irRegisterDef: aTable forClass: self
+				name: 'class>>' , aTable ___irSelector___ classSide: true]]
+		ensure: [CallAst classDefIsModuleScope: saved].
+	(id notNil and: [importlib ___irInstallsDirect___: id]) ifFalse: [^ nil].
+	importlib ___irCensusOn___ ifTrue: [
+		importlib ___irCensusNote___: #'at:IR'
+			module: importlib ___irCensusModuleName___ def: name asString count: 1].
+	^ id
 
 ]
 
@@ -5715,6 +5750,44 @@ ClassDefAst >> ___methodAliasSourceFor___: aliasName def: origDef [
 	stream nextPutAll: '^ self '.
 	emitSel value: origDef ___mangledName___.
 	^ stream contents
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___methodAnnotationsTableEntriesFor___: annotated [
+	"The text table's entries for annotated (``key -> def''), each
+	`` @env0:at: '<key>' put: <annotate block>;'', generated as
+	emitMethodAnnotationsTableOn:className:moduleScope: says: the class namespace read
+	first, each entry on a PrettyWriteStream."
+
+	| entries savedScope |
+	entries := OrderedCollection new.
+	savedScope := CallAst methodAnnotationClassScope.
+	CallAst methodAnnotationClassScope: self ___annotationScopeNames___.
+	[annotated do: [:each | | src |
+		src := PrettyWriteStream on: Unicode7 new.
+		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
+		each value emitAnnotateBlockOn: src.
+		src nextPut: $;.
+		entries add: src contents]]
+		ensure: [CallAst methodAnnotationClassScope: savedScope].
+	^ entries
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___methodAnnotationsTableSourceFor___: annotated [
+	"The whole text table for annotated as ONE accessor's source, what a failed
+	IR build of the table compiles instead (MethodAnnotationsTable >>
+	generateMethodSourceOn:)."
+
+	| src |
+	src := WriteStream on: String new.
+	src nextPutAll: '___methodAnnotationsTable___'; lf;
+		nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
+	(self ___methodAnnotationsTableEntriesFor___: annotated) do: [:each | src nextPutAll: each].
+	src nextPutAll: ' @env0:yourself)'.
+	^ src contents
 
 ]
 
@@ -7070,7 +7143,7 @@ ClassDefAst >> emitIRInstallOn: classVarName id: anId source: sourceString categ
 ]
 
 { #category : 'Grail-code generation' }
-ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName [
+ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName moduleScope: aBoolean [
 	"Compile a class-side ``___methodAnnotationsTable___'' returning a dict
 	``method-name -> annotate function'' for every annotated method.  The
 	values are FunctionDefAst >> emitAnnotateBlockOn: output (PEP 649);
@@ -7101,21 +7174,33 @@ ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName [
 	method does: a name the body binds is read from the class first (CallAst
 	>> methodAnnotationClassScope).  The class is the table's receiver, which
 	is why every walk over this table sends it to the class that compiled it
-	rather than to a subclass that inherits the method."
+	rather than to a subclass that inherits the method.
 
-	| annotated entries savedScope |
+	ON THE IR ARM the table is built through IR instead (MethodAnnotationsTable):
+	registered with the class's defs, it is installed by the class build's
+	direct install statement, with no source.  Its text entries are still
+	generated first, and thrown away, as a def's text twin is (P4.6 D10): the
+	generation registers what the class's cells need (an enclosing local read
+	through the class cell), on both arms alike.  A doit's class, whose id names
+	no module to rebuild from, keeps the text table (P5)."
+
+	| annotated entries id table |
 	annotated := self ___methodTableDefs___ select: [:each | each value hasAnnotations].
 	annotated isEmpty ifTrue: [^ self].
-	entries := OrderedCollection new.
-	savedScope := CallAst methodAnnotationClassScope.
-	CallAst methodAnnotationClassScope: self ___annotationScopeNames___.
-	[annotated do: [:each | | src |
-		src := PrettyWriteStream on: Unicode7 new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
-		each value emitAnnotateBlockOn: src.
-		src nextPut: $;.
-		entries add: src contents]]
-		ensure: [CallAst methodAnnotationClassScope: savedScope].
+	entries := self ___methodAnnotationsTableEntriesFor___: annotated.
+	table := MethodAnnotationsTable forClass: self entries: annotated.
+	id := self ___irRegisterMethodAnnotationsTable___: table moduleScope: aBoolean.
+	id notNil ifTrue: [
+		self
+			emitIRDirectInstallOn: self ___stVarName___
+			id: id
+			check: table ___irDefCheck___
+			category: 'Grail-Annotations'
+			classSide: true
+			emitter: e.
+		^ importlib ___irClassDefIdConsumed___: self name: 'class>>' , table ___irSelector___].
+	"A text table compiled is counted where it compiles, on the census row
+	``tx:rt:Grail-Annotations (method table)'' (Behavior >> ___compileMethod:...)."
 	self ___emitTable___: '___methodAnnotationsTable___' entries: entries category: 'Grail-Annotations' emitter: e
 
 ]
@@ -8131,7 +8216,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
-	  defsTakingANameInOrder namesTakenByDefs deletedNames
+	  defsTakingANameInOrder namesTakenByDefs deletedNames ownModuleScope
 	  clsVar superclass entryDepth callerDecorates bindsModuleHere bindsCellHere callerGuards |
 	clsVar := [e var: self ___stVarName___].
 	entryDepth := e depth.
@@ -8371,6 +8456,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	closure-cell path."
 	savedIsModuleScope := CallAst classDefIsModuleScope.
 	CallAst classDefIsModuleScope: self isModuleScopeClassDef.
+	ownModuleScope := CallAst classDefIsModuleScope.
 	"A module-scope class stores a ``__class__'' cell on itself (below, after
 	___grailBeginClassBuild___), and its methods read their class from it
 	(#2388).  A nested class resets it, so its own methods are not taken for
@@ -9596,7 +9682,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	through the class cell as a method body does, and registers it so the cell
 	is stored."
 	[CallAst inClassBodyValueEmit: false.
-	 self emitMethodAnnotationsTableOn: e className: name]
+	 self emitMethodAnnotationsTableOn: e className: name moduleScope: ownModuleScope]
 		ensure: [CallAst inClassBodyValueEmit: true].
 
 	"The doc / signature / receiver / type-params / static tables and the

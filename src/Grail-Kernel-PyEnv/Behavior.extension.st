@@ -95,13 +95,22 @@ Behavior >> ___compileMethod: aSource category: aCategory scope: aScopeOrNil [
 	carries the ``<grailPython>'' pragma, and a template Grail fills in (a
 	keyword forwarder, a skip body, an @smalltalk forwarder), which does not.
 	The census needs them apart -- in a test corpus the templates outnumber the
-	defs six hundred to one -- so the pragma names the kind."
+	defs six hundred to one -- so the pragma names the kind.
+
+	``Grail-Annotations'' likewise holds two: a class's ``__annotations__''
+	accessor pair, a template, and its METHOD annotations table
+	(``___methodAnnotationsTable___'' and its chunks), whose entries are
+	translated Python.  The IR arm builds that table through IR
+	(MethodAnnotationsTable), so a text one is counted on a row of its own."
 	((SessionTemps @env0:current @env0:at: #'___grailIRCensusOn___' otherwise: false) @env0:== true)
 		@env0:ifTrue: [ | kind |
 			kind := 'rt:' @env0:, aCategory @env0:asString.
 			(aCategory @env0:asString @env0:= 'Grail-Class Methods'
 				@env0:and: [(aSource @env0:includesString: '<grailPython>') @env0:not])
 					@env0:ifTrue: [kind := kind @env0:, ' (template)'].
+			(aCategory @env0:asString @env0:= 'Grail-Annotations'
+				@env0:and: [aSource @env0:beginsWith: '___methodAnnotationsTable'])
+					@env0:ifTrue: [kind := kind @env0:, ' (method table)'].
 			(System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib)
 				@env0:___irCensusText: aSource kind: kind].
 	dicts := self ___grailRuntimeCompileDictionaries___: aScopeOrNil.
