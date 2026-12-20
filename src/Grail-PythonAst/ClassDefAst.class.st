@@ -1267,11 +1267,21 @@ ClassDefAst >> ___classBodyValueBindings___ [
 
 	A ``del'' of a nested class needs none of this -- it is a value in the
 	class's holder already, which the ``del'' takes away -- and an ``async
-	def'' compiles to no binding at all."
+	def'' compiles to no binding at all.
 
-	| result unbinds |
+	Asked for every def by the method tables, so it is remembered for the
+	compile (the answer is the tree's alone)."
+
+	| result unbinds cache |
+	body isNil ifTrue: [^ IdentitySet new].
+	cache := CallAst ___compileContext___
+		at: #'classBodyValueBindings' ifAbsent: [nil].
+	cache isNil ifTrue: [
+		cache := IdentityKeyValueDictionary new.
+		CallAst ___compileContext___ at: #'classBodyValueBindings' put: cache].
+	(cache at: self otherwise: nil) ifNotNil: [:known | ^ known].
 	result := IdentitySet new.
-	body isNil ifTrue: [^ result].
+	cache at: self put: result.
 	unbinds := nil.
 	body body doWithIndex: [:stmt :pos |
 		(((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
@@ -1966,7 +1976,9 @@ ClassDefAst >> ___emitClassBodyDeclaredWrapperOf___: aDef on: e [
 	"A @staticmethod or @classmethod def of a name this body declared
 	``global'' or ``nonlocal'' (#2430): the parser took the decorator into the
 	def's kind, and the def's own emit has bound the plain function, so wrap
-	what the name now holds, as emitClassBodyIfDef:on: wraps a value def."
+	what the name now holds, as emitClassBodyIfDef:on: wraps a value def.  A
+	``nonlocal'' one is read from the helper's own copy (tempVar:), which the
+	def has just written and the walk pushes out after."
 
 	| wrapper nm recv |
 	((aDef isKindOf: StaticFunctionDefAst) or: [aDef isKindOf: ClassFunctionDefAst])
@@ -1978,7 +1990,7 @@ ClassDefAst >> ___emitClassBodyDeclaredWrapperOf___: aDef on: e [
 		^ e statementWithoutNewline: [
 			e assign: nm from: [e paren: [
 				e send: #'value:value:' env: nil to: [e var: wrapper]
-					with: {[e braceArray: {[e var: nm]}]. [e nilLiteral]}]]]].
+					with: {[e braceArray: {[e tempVar: nm]}]. [e nilLiteral]}]]]].
 	recv := [aDef ___emitModuleStoreReceiverOn___: e].
 	e statementWithoutNewline: [
 		e send: #'dynamicInstVarAt:put:' env: 0 to: recv with: {
