@@ -1439,3 +1439,22 @@ test.test_docxmlrpc
 #                                response holds its connection open without
 #                                refcounting)
 test.test_httpservers
+# --- test_wsgiref, test_urllib2 (added 2026-12-19) ---
+#
+# wsgiref is CPython 3.14.8's whole package, verbatim, replacing Grail's own
+# headers and util (it had no simple_server, handlers or validate); both
+# tests are 3.14.8's.  They run over CPython's http.server and http.client
+# (block test_httpservers, above).  test_urllib2 needed io.StringIO and
+# io.BytesIO subclasses built as CPython builds them: its MockResponse takes
+# (code, msg, headers, data) and calls io.StringIO.__init__ itself, and Grail
+# took the code for the initial value; and test.support.is_libssl_fips_mode.
+# Measured on Darwin arm64:
+#
+#   wsgiref    45t 1 skip        OK; the skip needs signal.pthread_kill
+#   urllib2    84t 3 skip        OK; CPython skips test_winreg_proxy_bypass
+#                                too, and the other two need the
+#                                ``network'' resource (test_ftp_error,
+#                                which CPython's ``python -m test'' skips
+#                                too) and subprocess (test_http_body_pipe)
+test.test_wsgiref
+test.test_urllib2

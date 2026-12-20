@@ -17,6 +17,18 @@ BytesIO class >> ___invalidWhenceMessageFor: aWhence [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+BytesIO class >> ___isNewCls___: anObject [
+	"True if anObject is the ``cls'' of an explicit ``BytesIO.__new__(cls,
+	...)'' -- this class or a subclass -- rather than an initial value.
+	CPython's bytesio_new allocates cls and ignores every other argument;
+	only __init__ reads them.  A class is never a buffer."
+
+	^ (anObject @env0:isKindOf: Behavior)
+		and: [anObject == self or: [anObject @env0:inheritsFrom: self]]
+
+]
+
 { #category : 'Grail-Error Messages' }
 BytesIO class >> ___negativeSeekMessageFor: aPosition [
 	"An absolute seek before the start (Modules/_io/bytesio.c:774)."
@@ -118,11 +130,20 @@ BytesIO class >> __new__: initial [
 	instance through here as well."
 
 	| stream |
-	((initial @env0:isKindOf: Behavior) and: [initial == self or: [initial @env0:inheritsFrom: self]])
-		ifTrue: [^ initial __new__].
+	(self ___isNewCls___: initial) ifTrue: [^ initial __new__].
 	stream := self __new__.
 	stream ___startOver: initial.
 	^ stream
+
+]
+
+{ #category : 'Grail-Initialization' }
+BytesIO class >> __new__: initial _: extra [
+	"``BytesIO.__new__(cls, x)'' allocates cls and ignores x, as bytesio_new
+	does; ``BytesIO(a, b)'' is Argument Clinic's arity error."
+
+	(self ___isNewCls___: initial) ifTrue: [^ initial __new__].
+	^ self _new: { initial. extra } kw: nil
 
 ]
 
@@ -132,6 +153,9 @@ BytesIO class >> _new: positional kw: keywords [
 	-- ``BytesIO(initial_bytes=b)'', and the ones Argument Clinic refuses."
 
 	| stream |
+	((positional @env0:ifNil: [#()]) @env0:notEmpty
+		and: [self ___isNewCls___: (positional @env0:at: 1)])
+			ifTrue: [^ (positional @env0:at: 1) __new__].
 	stream := self __new__.
 	stream ___init__: positional kw: keywords.
 	^ stream

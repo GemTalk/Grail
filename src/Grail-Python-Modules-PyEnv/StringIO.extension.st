@@ -45,6 +45,19 @@ StringIO class >> ___invalidWhenceMessageFor: aWhence [
 
 ]
 
+{ #category : 'Grail-Initialization' }
+StringIO class >> ___isNewCls___: anObject [
+	"True if anObject is the ``cls'' of an explicit ``StringIO.__new__(cls,
+	...)'' -- this class or a subclass -- rather than an initial value.
+	CPython's stringio_new allocates cls and ignores every other argument;
+	only __init__ reads them.  A class is never a str, so the two readings
+	cannot be confused."
+
+	^ (anObject @env0:isKindOf: Behavior)
+		and: [anObject == self or: [anObject @env0:inheritsFrom: self]]
+
+]
+
 { #category : 'Grail-Private' }
 StringIO class >> ___legalNewlines [
 	"The newline arguments other than None that CPython takes
@@ -162,17 +175,17 @@ StringIO class >> __new__: initialValue [
 	never a str.  It used to be refused as one (``initial_value must be str
 	or None, not type''), so no StringIO could be unpickled."
 
-	((initialValue @env0:isKindOf: Behavior)
-		and: [initialValue == self or: [initialValue @env0:inheritsFrom: self]])
-			ifTrue: [^ initialValue __new__].
+	(self ___isNewCls___: initialValue) ifTrue: [^ initialValue __new__].
 	^ self ___construct___: initialValue newline: (String @env0:with: Character @env0:lf)
 
 ]
 
 { #category : 'Grail-Initialization' }
 StringIO class >> __new__: initialValue _: newlineArg [
-	"StringIO(initial_value, newline)."
+	"StringIO(initial_value, newline) -- or ``StringIO.__new__(cls, x)'',
+	whose extra argument stringio_new ignores (see ___isNewCls___:)."
 
+	(self ___isNewCls___: initialValue) ifTrue: [^ initialValue __new__].
 	^ self ___construct___: initialValue newline: newlineArg
 
 ]
@@ -182,6 +195,7 @@ StringIO class >> __new__: initialValue _: newlineArg _: extra [
 	"A positional-only call with too many arguments reaches this arity, not
 	``_new:kw:''; answer CPython's message rather than the generic one."
 
+	(self ___isNewCls___: initialValue) ifTrue: [^ initialValue __new__].
 	^ self _new: { initialValue. newlineArg. extra } kw: nil
 
 ]
@@ -191,9 +205,14 @@ StringIO class >> _new: posArgs kw: kwArgs [
 	"``StringIO(initial_value='', newline='\n')'' -- the keyword form, and
 	any call with more positionals than the fixed arities;
 	``patch(..., new_callable=io.StringIO, initial_value=...)'' calls it this
-	way.  StringIO >> ___init__:kw: binds and refuses the arguments."
+	way.  StringIO >> ___init__:kw: binds and refuses the arguments.  An
+	explicit ``StringIO.__new__(cls, ...)'' allocates cls and ignores the
+	rest, as stringio_new does."
 
 	| stream |
+	((posArgs @env0:ifNil: [#()]) @env0:notEmpty
+		and: [self ___isNewCls___: (posArgs @env0:at: 1)])
+			ifTrue: [^ (posArgs @env0:at: 1) __new__].
 	stream := self @env0:new.
 	stream ___init__: posArgs kw: kwArgs.
 	^ stream
