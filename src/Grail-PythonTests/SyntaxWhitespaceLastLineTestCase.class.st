@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 SyntaxWhitespaceLastLineTestCase >> fixtureCheckCount [
 
-	^ 68
+	^ 77
 
 ]
 

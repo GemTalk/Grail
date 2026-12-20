@@ -16,7 +16,7 @@ open blocks like any other line:
 - at the left margin, it closes every block, and the input stands.
 
 Exec input is always read with a final newline, which makes the line blank,
-so this is eval, single (and func_type) input only.  Grail skipped the line
+so this is eval, single and func_type input only.  Grail skipped the line
 as if blank, so ``eval('x\\n  ')`` answered x and ``compile('if x:\\n
 pass\\n  ', f, 'single')`` compiled.
 
@@ -28,7 +28,8 @@ of an unexpected indent left out form feeds, which CPython's offset counts
 (`` \\f x`` is offset 3) -- in exec input too.
 
 Each source is compiled, and in eval and single mode also parsed with
-ast.parse, which has to agree.  Neighbours that were already right are
+ast.parse, which has to agree.  Func_type input, which compile() takes only
+as an AST, is parsed with ast.parse alone.  Neighbours that were already right are
 checked as CONTROLS: exec input, a whitespace line followed by a newline, a
 comment-only last line, a last line at the left margin, and a simple
 statement in single mode, after which CPython never reads the line.
@@ -61,6 +62,10 @@ SINGLE = ['  ', '\t', '\n  ', '# c\n  ', ' \x0c x',
           'if x:\n  pass\n  \n', 'if x:\n  pass\n\n', 'if x:\n  pass\n', 'if x: pass\n',
           'if x:\n  pass\n  # c', 'if x:\n  pass\n  \\\n', 'x\n  ', 'x  \n  ', 'x\n\x0c', 'x;\n  ']
 
+FUNC_TYPE = ['() -> int\n  ', '() -> int\n\t', '(int,\n  str) -> None\n  ', '() -> int\n \x0c  ',
+             # controls
+             '() -> int  ', '() -> int\n', '() -> int\n  # c', '() -> int\n\x0c', '() -> int\n \x0c']
+
 EXEC = ['x\n \x0c y\n', 'x\n\x0c  y\n',
         # controls
         '  ', 'x\n  ', 'if x:\n  pass\n    ', 'if x:\n  pass\n ', 'x = 1 \\', 'if x:\n  pass\n \x0c  y\n']
@@ -75,6 +80,8 @@ def outcome(fn):
 
 
 def compiled(src, mode):
+    if mode == 'func_type':
+        return outcome(lambda: ast.parse(src, mode=mode))
     c = outcome(lambda: compile(src, '<s>', mode))
     if mode == 'exec':
         return c
@@ -84,7 +91,8 @@ def compiled(src, mode):
 
 def _results():
     out = {}
-    for mode, sources in (('eval', EVAL), ('single', SINGLE), ('exec', EXEC)):
+    for mode, sources in (('eval', EVAL), ('single', SINGLE), ('func_type', FUNC_TYPE),
+                          ('exec', EXEC)):
         for src in sources:
             out['%s %r' % (mode, src)] = compiled(src, mode)
     ns = {'x': 1}
@@ -152,6 +160,15 @@ EXPECTED = {
     "single 'x  \\n  '": 'ok',
     "single 'x\\n\\x0c'": 'ok',
     "single 'x;\\n  '": 'ok',
+    "func_type '() -> int\\n  '": ('IndentationError', 'unexpected indent', 2, 2, '  ', 2, -1),
+    "func_type '() -> int\\n\\t'": ('IndentationError', 'unexpected indent', 2, 1, '\t', 2, -1),
+    "func_type '(int,\\n  str) -> None\\n  '": ('IndentationError', 'unexpected indent', 3, 2, '  ', 3, -1),
+    "func_type '() -> int\\n \\x0c  '": ('IndentationError', 'unexpected indent', 2, 4, ' \x0c  ', 2, -1),
+    "func_type '() -> int  '": 'ok',
+    "func_type '() -> int\\n'": 'ok',
+    "func_type '() -> int\\n  # c'": 'ok',
+    "func_type '() -> int\\n\\x0c'": 'ok',
+    "func_type '() -> int\\n \\x0c'": 'ok',
     "exec 'x\\n \\x0c y\\n'": ('IndentationError', 'unexpected indent', 2, 3, ' \x0c y\n', 2, -1),
     "exec 'x\\n\\x0c  y\\n'": ('IndentationError', 'unexpected indent', 2, 3, '\x0c  y\n', 2, -1),
     "exec '  '": 'ok',
