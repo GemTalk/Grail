@@ -103,8 +103,6 @@ the same name):
   threading); SimpleQueue is an unbounded Queue.
 - **configparser** — no ExtendedInterpolation; fixed delimiters and
   comment prefixes.
-- **tomllib** — inline tables not frozen; dotted keys don't close
-  tables; surrogate \u escapes not rejected.
 - **http.cookiejar** — VENDORED VERBATIM from CPython 3.14.6, so the
   cookie policy, date parsing and file formats are the real ones.  One
   adaptation: Grail's `os` has no file-descriptor layer, so

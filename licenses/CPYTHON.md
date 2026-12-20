@@ -103,6 +103,7 @@ Foundation License Version 2.
 | `src/python/stdlib/pydoc_data/__init__.py`, `_pydoc.css` | `Lib/pydoc_data/` | Verbatim from 3.14.8: the stylesheet `DocXMLRPCServer` serves. `topics.py` and `module_docs.py` are not vendored |
 | `src/python/stdlib/http/client.py`, `http/server.py`, `src/python/stdlib/test/test_httplib.py`, `test_httpservers.py` | `Lib/http/`, `Lib/test/` | Verbatim from 3.14.8. `client.py` replaces Grail's earlier hand-written `http.client`, which had no CONNECT tunnel, proxy, `read1` or `peek`; `server.py` replaces its earlier subset, which parsed headers with its own `HTTPMessage`. `http/__init__.py` beside them is 3.14.6's with one `GRAIL ADAPTATION`, which its header describes |
 | `src/python/stdlib/wsgiref/` (all seven modules), `src/python/stdlib/test/test_wsgiref.py`, `test_urllib2.py` | `Lib/wsgiref/`, `Lib/test/` | Verbatim from 3.14.8. Replaces Grail's earlier `wsgiref`, which had only its own `headers` and `util` |
+| `src/python/stdlib/tomllib/` (`__init__.py`, `_parser.py`, `_re.py`, `_types.py`) | `Lib/tomllib/` | Verbatim from 3.14.8. Replaces Grail's own `tomllib.py`, a separate parser whose error messages and positions differed from CPython's. The files keep upstream's SPDX header: tomli's MIT licence, "Licensed to PSF under a Contributor Agreement" |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context

@@ -1303,10 +1303,10 @@ test.test_hmac
 #                                     importlib._bootstrap, importlib.readers,
 #                                     importlib.resources._adapters or
 #                                     _thread.TIMEOUT_MAX
-#   tomllib       18t 7F 4E [18]      Grail's tomllib is its own parser, not
-#                                     CPython's: its error messages and
-#                                     positions, and two checks it does not
-#                                     make
+#   tomllib       OK 18t [18]         since tomllib is CPython 3.14.8's package
+#                                     (it was Grail's own parser: 7F 4E on its
+#                                     error messages and positions, and two
+#                                     checks it did not make)
 #   unittest      382t 120F 82E 49s [1094]  Grail's unittest is its own
 #                                     subset: no FunctionTestCase, BaseTestSuite,
 #                                     assertLogs, TextTestRunner(resultclass=);

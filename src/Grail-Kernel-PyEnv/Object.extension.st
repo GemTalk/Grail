@@ -484,7 +484,6 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'timeit' #()
 		'token' #()
 		'tokenize' #( '_compile' )
-		'tomllib' #()
 		'traceback' #()
 		'types' #()
 		'typing' #( 'Annotated' 'ClassVar' 'Concatenate' 'Final' 'Literal' 'LiteralString' 'Never' 'NoReturn' 'NotRequired' 'Optional' 'ReadOnly' 'Required' 'Self' 'TypeAlias' 'TypeGuard' 'TypeIs' 'Unpack' '_lazy_load_getattr_static' '_proto_hook' )
