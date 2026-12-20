@@ -572,7 +572,7 @@ ExecBlockAttrs class >> ___defaultSlotFor___: aBlock param: pname [
 ]
 
 { #category : 'Grail-Deployed Slots' }
-ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord [
+ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord previous: aPrevious [
 	"Add to aRecord -- { def-site method -> slots. function -> { slots. dict } },
 	importlib class >> ___recordFunctionSlotsOf___:name: -- what this session's
 	tables hold for aBlock that a later session binding the deployed module
@@ -582,14 +582,18 @@ ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord [
 
 	Only entries this session WROTE.  One ___mergeCommittedSlots___ brought in
 	belongs to the record it came from, and copying it here would make this
-	module's record hold another module's functions.
+	module's record hold another module's functions.  A function this session
+	has no entry for keeps what aPrevious -- the module's committed record, or
+	nil -- has for it: a body run again over its committed globals (an app's
+	``__main__'') need not make every function again, and one it did not make
+	still has the names it was deployed with.
 
 	Plain values only (___isRecordableSlotValue___:depth:lenient:): the record
 	commits with the deployment, and nothing a session keeps per function -- a
 	closure's cells, a FunctionType's globals, a defaults cell -- belongs in a
 	commit."
 
-	| seeded meth holder slots dict |
+	| seeded meth holder slots dict before |
 	seeded := SessionTemps current at: #'GrailFunctionSlotsSeeded' otherwise: nil.
 	meth := aBlock method.
 	((aRecord at: 1) includesKey: meth) ifFalse: [
@@ -597,8 +601,11 @@ ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord [
 		holder := self ___recordableCopyOf___: holder seeded: seeded
 			keep: [:k :v | (self ___deploySlotNames___ includes: k)
 				and: [self ___isRecordableSlotValue___: v depth: 0 lenient: false]].
+		(holder isNil and: [aPrevious notNil])
+			ifTrue: [holder := (aPrevious at: 1) at: meth otherwise: nil].
 		holder isNil ifFalse: [(aRecord at: 1) at: meth put: holder]].
 	((aRecord at: 2) includesKey: aBlock) ifTrue: [^ self].
+	before := aPrevious isNil ifTrue: [nil] ifFalse: [(aPrevious at: 2) at: aBlock otherwise: nil].
 	slots := self ___recordableCopyOf___: (self slotTable at: aBlock ifAbsent: [nil])
 		seeded: seeded
 		keep: [:k :v | (#('__closure__' '___grailGlobals___' '__kwdefaults__' '__defaults__') includes: k) not
@@ -608,6 +615,9 @@ ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord [
 		seeded: seeded
 		keep: [:k :v | self ___isRecordableSlotValue___: v depth: 0
 			lenient: (k = '__wrapped__')].
+	before isNil ifFalse: [
+		slots isNil ifTrue: [slots := before at: 1].
+		dict isNil ifTrue: [dict := before at: 2]].
 	(slots isNil and: [dict isNil]) ifTrue: [^ self].
 	(aRecord at: 2) at: aBlock put: { slots. dict }
 
@@ -616,7 +626,7 @@ ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord [
 { #category : 'Grail-Deployed Slots' }
 ExecBlockAttrs class >> ___deploySlotNames___ [
 	"The def-site stamps a deployed module's record keeps: what the def wrote
-	and a later session reads (___deployRecordOf___:into:).  Not
+	and a later session reads (___deployRecordOf___:into:previous:).  Not
 	``__closure__'' or ``__kwdefaults__'', which hold the FIRST activation's
 	cells -- a later session builds a function's cells from its own context
 	(___closureFor___:, from the template recorded here)."

@@ -12889,11 +12889,18 @@ importlib class >> ___recordFunctionSlotsOf___: aModule name: aModuleName [
 	functions, and the old record's keys match neither.  The walk follows
 	globals, class attributes (nested classes too), classmethod/staticmethod
 	and property functions, and ``__wrapped__''; ExecBlockAttrs class >>
-	___deployRecordOf___:into: decides what each function contributes."
+	___deployRecordOf___:into:previous: decides what each function
+	contributes."
 
-	| rec seen visit pairs pyObject |
+	| rec seen visit pairs pyObject previous |
 	(self ___pendingBodyRecordsOf___: aModuleName) isNil ifTrue: [^ self].
 	rec := { IdentityKeyValueDictionary new. IdentityKeyValueDictionary new }.
+	"The committed record this run supersedes: what it has for a function the
+	run did not make again carries over (ExecBlockAttrs class >>
+	___deployRecordOf___:into:previous:)."
+	previous := (self ___grailNamespace___ at: #'GrailCanonicalFunctionSlots' otherwise: nil)
+		ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
+	(previous isKindOf: Array) ifFalse: [previous := nil].
 	seen := IdentitySet new.
 	pyObject := Python at: #'object' otherwise: nil.
 	visit := nil.
@@ -12903,7 +12910,7 @@ importlib class >> ___recordFunctionSlotsOf___: aModule name: aModuleName [
 				ifTrue: [
 					(seen includes: v) ifFalse: [
 						seen add: v.
-						ExecBlockAttrs ___deployRecordOf___: v into: rec.
+						ExecBlockAttrs ___deployRecordOf___: v into: rec previous: previous.
 						((ExecBlockAttrs table at: v ifAbsent: [nil])
 							ifNotNil: [:d | d at: '__wrapped__' ifAbsent: [nil]])
 								ifNotNil: [:w | visit value: w value: depth + 1]]]
