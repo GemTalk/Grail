@@ -4317,6 +4317,12 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 
 	| cls |
 	cls := self class name asString.
+	"A string written u'...' keeps its prefix in the future import's text, as
+	CPython's unparser writes Constant.kind before the repr: ``x: u'a'''
+	is stored as ``u'a'''.  The STRING format and a default show the value,
+	which has no prefix."
+	((self isKindOf: ConstantAst) and: [self kind = 'u' and: [CallAst futureAnnotations]])
+		ifTrue: [aStream nextPut: $u].
 	(self isKindOf: NameAst) ifTrue: [
 		^ aStream nextPutAll: self writtenId asString].
 	(self isKindOf: ConstantAst) ifTrue: [

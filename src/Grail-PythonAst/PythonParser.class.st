@@ -4833,6 +4833,24 @@ PythonParser >> ___startsWithExcludedAtom___: aNode [
 ]
 
 { #category : 'Grail-parsing - atoms' }
+PythonParser >> ___stringKindOf___: aToken [
+	"CPython's Constant.kind for a string literal: 'u' when its token is
+	written with a LOWERCASE u prefix, else None
+	(_PyPegen_constant_from_string, Parser/action_helpers.c, which tests the
+	token's first character, so U'a' has none).  A run of adjacent literals
+	takes its FIRST literal's kind (_build_concatenated_unicode): u'a' 'b' is
+	'u', 'a' u'b' is not.  Grail set None for every string, so ast.dump of
+	u'a' lost the kind and PEP 563 stored ``x: u'a''' as ``'a''' where
+	CPython stores ``u'a''' (test_future_stmt's test_annotations)."
+
+	| at |
+	at := aToken position.
+	(source isNil or: [at isNil or: [at < 1 or: [at > source size]]]) ifTrue: [^ nil].
+	^ (source at: at) == $u ifTrue: ['u'] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
 PythonParser >> ___stringsMixBytesFrom___: aStartIndex to: anEndIndex [
 	"Whether the string literals from aStartIndex to anEndIndex hold both bytes
 	and something else."
@@ -9139,7 +9157,7 @@ PythonParser >> parseStringLiteral [
 	].
 	^ConstantAst new
 		value: (self ___joinStringParts___: parts);
-		kind: nil;
+		kind: (self ___stringKindOf___: startTok);
 		from: startTok to: self lastToken ; yourself
 
 ]
