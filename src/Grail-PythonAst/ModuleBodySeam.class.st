@@ -95,7 +95,9 @@ Class {
 		'irStatements',
 		'refusals',
 		'annotateAlone',
-		'irFallbacks'
+		'irFallbacks',
+		'annotateIR',
+		'annotateRefusal'
 	],
 	#category : 'Grail-Parser'
 }
@@ -573,6 +575,30 @@ ModuleBodySeam class >> withinBudgetWithBlocks: aMethod [
 ]
 
 { #category : 'private' }
+ModuleBodySeam >> ___annotateRefusal___ [
+	"Why the module's annotate store cannot be built through IR, as a census
+	row's tail, or nil when it can (___buildAnnotateIR:).  Asked in the module
+	body's emit context.  The PEP 563 dict evaluates nothing; a PEP 649
+	annotate function holds each annotation's expression, judged at module
+	scope as a statement's value is (___irRefusalInValue___:, then the
+	expression's own IR predicate with no locals).  Guarded: eligibility never
+	raises."
+
+	CallAst futureAnnotations ifTrue: [^ nil].
+	^ [moduleAst ___scopeAnnotations___ do: [:each |
+			| expr |
+			expr := each annotation.
+			(self class ___irRefusalInValue___: expr) ifNotNil: [:r | ^ r].
+			((expr isKindOf: ConstantAst) or: [expr ___irEligibleValueLocals___: Set new])
+				ifFalse: [^ ('shape:' , expr class name asString) asSymbol]].
+		nil]
+			on: Error do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: #'invariant:predicateRaised']
+
+]
+
+{ #category : 'private' }
 ModuleBodySeam >> ___blankBodyOf: aStatement in: aSlice from: aBegin [
 	"aSlice is the module source from offset aBegin on.  When aStatement is a
 	top-level def whose body lies in aSlice, overwrite that body's characters
@@ -659,6 +685,68 @@ ModuleBodySeam >> ___bodyStartOf: aStatement [
 ]
 
 { #category : 'private' }
+ModuleBodySeam >> ___buildAnnotateIR: aSelector [
+	"Build the module's annotate store -- its PEP 649 ``__annotate__'', or under
+	``from __future__ import annotations'' its PEP 563 dict -- as ONE IR
+	method, install it under aSelector in category 'Grail-Module Body', and
+	answer it.  It runs first, before any statement, as the store ran at the
+	head of the one big method.
+
+	The store is written through ModuleAst >> ___emitModuleAnnotationsWith___:,
+	the description the text is written from, on a module-scope IR emitter
+	(ClassBuildIREmitter class >> forModuleOn:), as a class body's annotate
+	function is built through IR (ClassDefAst): each annotation's expression
+	by its own IR emitter, its names read as a module statement's are.
+
+	The attached Python is the module source from the first annotation to the
+	last with everything outside the annotations blanked, line breaks kept:
+	the position map records each expression where it is in the file, so a
+	traceback from the annotate function reads its line, and the helper
+	answers no line that belongs to a statement."
+
+	| b src spans begin end line slice cursor path meth |
+	(SessionTemps current at: #'GrailModuleSeamFailIR' otherwise: false) == true
+		ifTrue: [Error signal: 'ModuleBodySeam failIRBuildsForce: a forced IR build failure'].
+	src := moduleAst source.
+	spans := OrderedCollection new.
+	moduleAst ___scopeAnnotations___ do: [:each |
+		| expr |
+		expr := each annotation.
+		(expr beginPosition notNil and: [expr endPosition notNil and: [expr beginLine notNil]])
+			ifTrue: [spans add: { expr beginPosition. expr endPosition min: src size. expr beginLine }]].
+	spans := spans asSortedCollection: [:x :y | (x at: 1) <= (y at: 1)].
+	spans isEmpty
+		ifTrue: [begin := 1. end := 0. line := 1]
+		ifFalse: [
+			begin := spans first at: 1.
+			line := spans first at: 3.
+			end := spans inject: 0 into: [:acc :each | acc max: (each at: 2)]].
+	slice := src copyFrom: begin to: end.
+	cursor := begin.
+	spans do: [:each |
+		(each at: 1) > cursor ifTrue: [
+			self ___blankFrom: cursor to: (each at: 1) - 1 in: slice from: begin].
+		cursor := cursor max: (each at: 2) + 1].
+	(slice isEmpty or: [slice last ~~ Character lf]) ifTrue: [slice lf].
+	path := moduleAst path ifNil: [AbstractNode ___sourceFilename___].
+	slice add: '# line '; add: line asString; add: ' file '; add: path asString; lf.
+	b := PyMethodIRBuilder class: moduleClass selector: aSelector asSymbol env: 1.
+	b sourceString: slice fileName: AbstractNode ___sourceFilename___ line: line.
+	b sourceBase: begin.
+	moduleAst ___withSeamContextDo: [
+		moduleAst ___emitModuleAnnotationsWith___: (ClassBuildIREmitter forModuleOn: b)].
+	b add: (b return: b selfNode).
+	meth := b install.
+	[moduleClass addCategory: 'Grail-Module Body' environmentId: 1]
+		on: Error do: [:ex | ex return: nil].
+	moduleClass moveMethod: aSelector asSymbol toCategory: 'Grail-Module Body' environmentId: 1.
+	traceIR == true ifTrue: [
+		irSnapshots add: aSelector -> ('built through IR from ' , slice)].
+	^ meth
+
+]
+
+{ #category : 'private' }
 ModuleBodySeam >> ___buildIR: aSelector from: firstStmt to: lastStmt [
 	"Build statements firstStmt..lastStmt as ONE IR method, install it under
 	aSelector in category 'Grail-Module Body', and answer it.
@@ -733,7 +821,8 @@ ModuleBodySeam >> ___chunkIndicesFrom: firstStmt to: lastStmt [
 	annotate store alone.  Chunk 1, the annotate store, rides with the FIRST
 	statement when that is text: it has to run before the body, as it did at
 	the head of the one big method.  When the first statement is built through
-	IR the store has a text helper of its own, first (plan)."
+	IR the store has a helper of its own, first (plan): through IR, or as text
+	from this chunk when it cannot be (___installAnnotateIR)."
 
 	firstStmt = 0 ifTrue: [^ #(1)].
 	^ ((firstStmt = 1 and: [annotateAlone ~~ true]) ifTrue: [1] ifFalse: [firstStmt + 1])
@@ -799,6 +888,29 @@ ModuleBodySeam >> ___compile: aSelector from: firstStmt to: lastStmt [
 ]
 
 { #category : 'private' }
+ModuleBodySeam >> ___emitAnnotateText [
+	"Write the annotate store, which the first emit left to IR (annotateIR), as
+	text at the end of the stream -- its IR build failed, or the seam fell back
+	to one text method -- and make chunk 1 its text, as ___emitTextFrom:to:
+	does for a statement."
+
+	| base late |
+	annotateIR == true ifFalse: [^ self].
+	annotateIR := false.
+	base := text size.
+	moduleAst ___withSeamContextDo: [
+		| start mapStart |
+		start := stream position.
+		mapStart := stream positionMapSize.
+		moduleAst ___emitModuleAnnotationsOn___: stream.
+		chunks at: 1 put: { nil. start + base. stream position + base.
+			mapStart. stream positionMapSize. base }].
+	late := stream contents.
+	late isEmpty ifFalse: [text := text , late]
+
+]
+
+{ #category : 'private' }
 ModuleBodySeam >> ___emitTextFrom: firstStmt to: lastStmt [
 	"Write statements firstStmt..lastStmt, which were left to IR, as text at
 	the end of the stream, in order, and make them text statements: an IR
@@ -847,6 +959,8 @@ ModuleBodySeam >> ___install: firstStmt to: lastStmt [
 	| sel pair mid |
 	(firstStmt > 0 and: [self ___isIR: firstStmt]) ifTrue: [
 		^ self ___installIR: firstStmt to: lastStmt].
+	(firstStmt = 0 and: [annotateIR == true]) ifTrue: [
+		^ self ___installAnnotateIR].
 	sel := self selectorForStatement: firstStmt.
 	pair := self ___compile: sel from: firstStmt to: lastStmt.
 	(self class withinBudget: (pair at: 2)) ifFalse: [
@@ -857,6 +971,32 @@ ModuleBodySeam >> ___install: firstStmt to: lastStmt [
 			^ self ___install: mid + 1 to: lastStmt].
 		overBudget := overBudget + 1].
 	helpers add: { sel. pair at: 1. pair at: 2. firstStmt. lastStmt. #text }
+
+]
+
+{ #category : 'private' }
+ModuleBodySeam >> ___installAnnotateIR [
+	"___install:to: for the annotate store's own group, { 0. 0 }, built through
+	IR (___buildAnnotateIR:).  A build that raises is a FALLBACK, as a
+	statement group's is (___installIR:to:): the store is written as text and
+	compiled as a text helper, counted, and in strict mode the error goes on
+	to the seam's own handler, which raises.  It cannot be split; over budget
+	it is kept and counted, as one statement is."
+
+	| sel meth |
+	sel := self selectorForStatement: 0.
+	meth := [self ___buildAnnotateIR: sel]
+		on: Error do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			importlib ___irStrict___ ifTrue: [ex pass].
+			irFallbacks := irFallbacks + 1.
+			importlib ___irNoteModuleStatementsFallback___: moduleClass name error: ex.
+			ex return: nil].
+	meth isNil ifTrue: [
+		self ___emitAnnotateText.
+		^ self ___install: 0 to: 0].
+	(self class withinBudgetWithBlocks: meth) ifFalse: [overBudget := overBudget + 1].
+	helpers add: { sel. nil. meth. 0. 0. #ir }
 
 ]
 
@@ -923,6 +1063,15 @@ ModuleBodySeam >> ___temps: aString mentions: aTemp [
 
 ]
 
+{ #category : 'accessing' }
+ModuleBodySeam >> annotateRefusal [
+	"Why the annotate store stayed text although the first statement was built
+	through IR (___annotateRefusal___), or nil."
+
+	^ annotateRefusal
+
+]
+
 { #category : 'building' }
 ModuleBodySeam >> dispatcherSource [
 	"The Smalltalk the IR ``initialize'' was built from, attached to it as its
@@ -951,9 +1100,23 @@ ModuleBodySeam >> emit [
 				r := self class irRefusalOf: each.
 				refusals at: k put: r.
 				r isNil ifTrue: [irStatements add: each]]]].
+	"The annotate store is built through IR when the first statement is: it
+	is then a helper of its own, run first (plan), and otherwise it rides
+	with that first text statement.  Only a module class's body stores one
+	(ModuleAst >> ___emitModuleAnnotationsOn___:)."
+	annotateIR := false.
+	annotateRefusal := nil.
+	(stmts notEmpty
+		and: [(irStatements includes: stmts first)
+		and: [moduleAst ___scopeAnnotations___ notEmpty
+		and: [ModuleAst compilingDoitScope isNil
+		and: [CallAst moduleClassBeingCompiled notNil]]]]) ifTrue: [
+			moduleAst ___withSeamContextDo: [annotateRefusal := self ___annotateRefusal___].
+			annotateIR := annotateRefusal isNil].
 	stream := PrettyWriteStream on: Unicode7 new.
 	stream markStartOfMethod.
-	chunks := moduleAst ___emitSeamChunksOn___: stream skipping: irStatements.
+	chunks := moduleAst ___emitSeamChunksOn___: stream skipping: irStatements
+		annotations: annotateIR not.
 	text := stream contents.
 	moduleTemps := (moduleAst body variables ifNil: [#()])
 		select: [:each | each beginsWith: '___t_'].
@@ -1059,6 +1222,7 @@ ModuleBodySeam >> monolithicSource [
 	statements left to IR are written as text first, at the end of the stream,
 	and the method takes every statement's text in source order."
 
+	self ___emitAnnotateText.
 	chunks size <= 1 ifTrue: [^ self sourceFor: 'initialize' chunks: (1 to: chunks size)].
 	self ___emitTextFrom: 1 to: chunks size - 1.
 	^ self sourceFor: 'initialize' chunks: (1 to: chunks size)
@@ -1082,13 +1246,16 @@ ModuleBodySeam >> plan [
 
 	When the first statement is built through IR and the module stores an
 	annotate function or an annotations dict before its body (chunk 1), that
-	store is a text helper of its own, first: { 0. 0 }."
+	store is a helper of its own, first: { 0. 0 } -- built through IR
+	(___buildAnnotateIR:), or text when its annotations refuse
+	(___annotateRefusal___) or its build fails."
 
 	| groups n start size count kind flush anno |
 	groups := OrderedCollection new.
 	n := chunks size - 1.
 	anno := chunks at: 1.
-	annotateAlone := n >= 1 and: [(self ___isIR: 1) and: [(anno at: 3) > (anno at: 2)]].
+	annotateAlone := n >= 1 and: [(self ___isIR: 1)
+		and: [annotateIR == true or: [(anno at: 3) > (anno at: 2)]]].
 	annotateAlone ifTrue: [groups add: #(0 0)].
 	start := nil.
 	size := 0.

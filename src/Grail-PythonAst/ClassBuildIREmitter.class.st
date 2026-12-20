@@ -84,10 +84,29 @@ Class {
 		'helperLocals',
 		'carriedCells',
 		'leavesDecoratorsToCaller',
-		'leavesModuleStatementToCaller'
+		'leavesModuleStatementToCaller',
+		'moduleScope'
 	],
 	#category : 'Grail-Parser'
 }
+
+{ #category : 'instance creation' }
+ClassBuildIREmitter class >> forModuleOn: aPyMethodIRBuilder [
+	"An emitter for MODULE-scope code on aPyMethodIRBuilder: the module body's
+	annotate store, which the module and a class body write through one
+	description (ModuleAst >> ___emitModuleAnnotationsWith___:,
+	ModuleBodySeam >> ___buildAnnotateIR:).  Its child expressions are module
+	values, built by their own IR emitters with the module's reads; so it is
+	not the builder's class build emitter, which would make them class-body
+	reads, and expressionNode: builds them outside a class body's emit window."
+
+	| prior e |
+	prior := aPyMethodIRBuilder classBuildEmitter.
+	e := self new ___setBuilder___: aPyMethodIRBuilder.
+	aPyMethodIRBuilder classBuildEmitter: prior.
+	^ e ___moduleScope___: true
+
+]
 
 { #category : 'instance creation' }
 ClassBuildIREmitter class >> on: aPyMethodIRBuilder [
@@ -179,6 +198,14 @@ ClassBuildIREmitter >> ___leafNamed___: aName [
 	scopes reverseDo: [:scope |
 		(scope at: key otherwise: nil) ifNotNil: [:leaf | ^ leaf]].
 	^ builder leafFor: key asSymbol
+
+]
+
+{ #category : 'Grail-private' }
+ClassBuildIREmitter >> ___moduleScope___: aBoolean [
+	"See ClassBuildIREmitter class >> forModuleOn:."
+
+	moduleScope := aBoolean
 
 ]
 
@@ -537,9 +564,10 @@ ClassBuildIREmitter >> expressionNode: anAst [
 		(anAst ___irEligibleValueLocals___: builder localNameSet) ifFalse: [
 			^ self error: 'ClassBuildIREmitter: a ' , anAst class name asString
 				, ' in the class body is not IR-eligible in the class-body context'].
-		(CallAst inClassBodyValueEmit == true
+		(moduleScope == true
+			or: [CallAst inClassBodyValueEmit == true
 			or: [CallAst inDecoratorEmit == true
-				and: [CallAst classBodyDecoratorScope notNil]]) ifFalse: [
+				and: [CallAst classBodyDecoratorScope notNil]]]) ifFalse: [
 			^ self error: 'ClassBuildIREmitter: a ' , anAst class name asString
 				, ' outside the class body''s value emit and its method decorators']].
 	node := anAst ___emitIRValueOn___: builder.

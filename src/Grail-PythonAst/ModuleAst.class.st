@@ -1914,15 +1914,29 @@ ModuleAst >> ___emitExecutionRecordOf___: anAnnotation on: e [
 
 { #category : 'Grail-code generation' }
 ModuleAst >> ___emitFutureAnnotationsDictOf___: stmts on: aStream [
-	"PEP 563's eager ``__annotations__'' for the annotated names in stmts: each
-	annotation's UNPARSED source, quotes and all."
+	"___emitFutureAnnotationsDictOf___:with: as text on aStream, for an exec()
+	body and for the module body's text."
 
-	aStream nextPutAll: '((PyDict @env0:new)'.
-	stmts do: [:stmt |
-		aStream nextPutAll: ' @env0:at: '''; nextPutAll: stmt target id asString; nextPutAll: ''' put: '.
-		self emitStringLiteral: (stmt annotation ___unparse___: 4) on: aStream.
-		aStream nextPut: $;].
-	aStream nextPutAll: ' @env0:yourself)'
+	self ___emitFutureAnnotationsDictOf___: stmts with: (ClassBuildTextEmitter on: aStream)
+
+]
+
+{ #category : 'Grail-code generation' }
+ModuleAst >> ___emitFutureAnnotationsDictOf___: stmts with: e [
+	"PEP 563's eager ``__annotations__'' for the annotated names in stmts: each
+	annotation's UNPARSED source, quotes and all.  Written through e, a
+	ClassBuildEmitter, so the text -- ``((PyDict @env0:new) @env0:at: 'x' put:
+	'int'; @env0:yourself)'' -- and the module body's IR annotate helper
+	(ModuleBodySeam >> ___buildAnnotateIR:) come from one description."
+
+	e paren: [
+		e cascadeTo: [e paren: [e send: #new env: 0 to: [e var: 'PyDict']]]
+			sends: (stmts asArray collect: [:stmt |
+					{ #'at:put:'.
+					  { [e string: stmt target id asString].
+					    [e stringIndentedByStream: (stmt annotation ___unparse___: 4)] }.
+					  0 }])
+				, { { #yourself. #(). 0 } }]
 
 ]
 
@@ -1951,18 +1965,31 @@ ModuleAst >> ___emitModuleAnnotationsOn___: aStream [
 	doitScope := ModuleAst compilingDoitScope.
 	doitScope notNil ifTrue: [^ self ___emitDoitAnnotationsIn___: doitScope first on: aStream].
 	CallAst moduleClassBeingCompiled isNil ifTrue: [^ self].
+	self ___emitModuleAnnotationsWith___: (ClassBuildTextEmitter on: aStream)
+
+]
+
+{ #category : 'Grail-code generation' }
+ModuleAst >> ___emitModuleAnnotationsWith___: e [
+	"The module class's store of its own annotations (___emitModuleAnnotationsOn___:
+	says what and why), written through e, a ClassBuildEmitter: the text of the
+	one big ``initialize'', and the IR helper the statement seam builds for it
+	(ModuleBodySeam >> ___buildAnnotateIR:) -- one description, two outputs,
+	as a class body's annotate function is.  The caller has checked that there
+	is a store to make: annotations, a module class, and no exec() scope."
+
 	CallAst futureAnnotations ifTrue: [
-		aStream nextPutAll: 'self @env0:dynamicInstVarAt: #''__annotations__'' put: '.
-		self ___emitFutureAnnotationsDictOf___: self ___moduleAnnotationStatements___ on: aStream.
-		aStream nextPut: $.; lf.
-		^ self].
+		^ e statement: [
+			e send: #'dynamicInstVarAt:put:' env: 0 to: [e var: 'self'] with: {
+				[e symbol: '__annotations__'].
+				[self ___emitFutureAnnotationsDictOf___: self ___moduleAnnotationStatements___ with: e]}]].
 	"Through ___storeAnnotate___: rather than a plain store: the block is a new
 	closure on every run, and a re-run of an app's top file over its committed
 	globals must not write a new one in place of the same code.  It starts the
 	record of which annotations ran, too."
-	aStream nextPutAll: 'self @env0:___storeAnnotate___: '.
-	self ___emitAnnotateBlockOn___: aStream.
-	aStream nextPut: $.; lf
+	e statement: [
+		e send: #'___storeAnnotate___:' env: 0 to: [e var: 'self'] with: {
+			[self ___emitAnnotateBlockWith___: e]}]
 
 ]
 
@@ -1993,19 +2020,31 @@ ModuleAst >> ___emitSeamChunksOn___: aStream [
 
 { #category : 'Grail-code generation' }
 ModuleAst >> ___emitSeamChunksOn___: aStream skipping: someStatements [
+	"___emitSeamChunksOn___:skipping:annotations:, writing the annotate store."
+
+	^ self ___emitSeamChunksOn___: aStream skipping: someStatements annotations: true
+
+]
+
+{ #category : 'Grail-code generation' }
+ModuleAst >> ___emitSeamChunksOn___: aStream skipping: someStatements annotations: aBoolean [
 	"___emitSeamChunksOn___:, except that a statement in someStatements (an
 	IdentitySet) is NOT written: P4.2 builds it through IR instead
 	(ModuleBodySeam), and a statement is emitted once, by one backend.  Its
 	chunk is EMPTY -- start = end, mapStart = mapEnd, at the stream's position
 	when its turn came -- so the chunks keep one entry per statement, in order.
-	If its IR build fails, ___emitSeamStatement___:on: writes it later."
+	If its IR build fails, ___emitSeamStatement___:on: writes it later.
+
+	The annotate store, chunk 1, is left empty the same way when aBoolean is
+	false: the seam builds it through IR (ModuleBodySeam >>
+	___buildAnnotateIR:), and writes it only if that build fails."
 
 	| chunks |
 	chunks := OrderedCollection new.
 	self ___withSeamContextDo: [ | start mapStart |
 		start := aStream position.
 		mapStart := aStream positionMapSize.
-		self ___emitModuleAnnotationsOn___: aStream.
+		aBoolean ifTrue: [self ___emitModuleAnnotationsOn___: aStream].
 		chunks add: { nil. start. aStream position. mapStart. aStream positionMapSize }.
 		body body do: [:each |
 			(someStatements includes: each)
