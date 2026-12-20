@@ -1168,7 +1168,13 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 		method, unchanged: it is the oracle the seam's frames are held to."
 		seam := nil.
 		methodSource := nil.
-		(irEnabled and: [moduleAst useTempsForBlock ~~ true]) ifTrue: [
+		"An EMPTY body -- a namespace package, the implicit ``__main__'',
+		module_from_spec's module, each built from ``ModuleAst parseSource: ''''
+		with useTempsForBlock left true -- goes through the seam too: its
+		``initialize'' is the IR dispatcher with no helper to send, not a text
+		method with no Python in it."
+		(irEnabled and: [moduleAst useTempsForBlock ~~ true
+			or: [moduleAst body notNil and: [(moduleAst body body ifNil: [#()]) isEmpty]]]) ifTrue: [
 			seam := ModuleBodySeam module: moduleAst class: moduleClass.
 			seam traceIR: traceDir notNil.
 			seam emit.
