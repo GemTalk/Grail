@@ -91,7 +91,7 @@ importlib class >> ___allowBaseChange___: aKey while: aBlock [
 importlib class >> ___allowBaseChanges___: keys while: aBlock [
 	"Run aBlock with the base-change refusal lifted for every key in keys: what
 	an install's redeploy does for the base changes no stored instance depends
-	on (___grailUninhabitedBaseChanges___:)."
+	on (___grailUninhabitedClassKeys___:)."
 
 	| st allowed |
 	st := SessionTemps current.
@@ -2225,7 +2225,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 		and: [(self ___isMetaclassBuilt___: aParent) not]]]]]]) ifTrue: [
 			"Recorded, so the session that owns a clean transaction -- an
 			install's redeploy -- can find which keys were refused, and rebuild
-			those no stored instance depends on (___grailUninhabitedBaseChanges___:)."
+			those no stored instance depends on (___grailUninhabitedClassKeys___:)."
 			(SessionTemps current at: #'GrailRefusedBaseChanges' ifAbsentPut: [Set new]) add: key.
 			^ ImportError @env1:___signal___:
 				'class ' , key , ' changed its bases (' ,
@@ -4788,12 +4788,43 @@ importlib class >> ___grailDropCanonicalClass___: aKey [
 			'unlink them (gemdb.root, and whatever else holds them), and if you already ' ,
 			'have, run gemdb.admin.garbage_collect() -- this counts what the repository ' ,
 			'HOLDS, and an unlinked object stays there until it is collected'].
-	reg removeKey: aKey asString ifAbsent: [].
-	(UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil) ifNotNil: [:bag |
-		[bag removeAll: (Array with: cls)] on: Error do: [:e | e return: nil]].
-	(self ___grailNamespace___ at: #'GrailTransientClassAttrClasses' otherwise: nil) ifNotNil: [:set |
-		set remove: cls ifAbsent: []].
+	self ___grailForgetCanonicalClass___: cls key: aKey.
 	^ Array with: 1 with: 0
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailDropUninhabitedVanishedClasses___ [
+	"Drop the classes the last vanished-class refusal named
+	(___grailRefuseVanishedClasses___:, which records them), when nothing is
+	stored against any of them, and answer their keys; answer an empty Array and
+	drop nothing otherwise.  Runs in the caller's transaction, which must be
+	clean: an install's redeploy calls it after aborting a refused rebuild, and
+	the rebuild that follows commits the drop with it, or aborts both.
+
+	What ___grailUninhabitedClassKeys___: does for a base change, for a class
+	the source stopped defining.  The refusal exists for stored instances; with
+	none, drop_class would succeed at once, and the install does what it would.
+	All or nothing, because a module that still stops defining one inhabited
+	class is refused whatever else is dropped.
+
+	Measured case: Grail's own http.server defined HTTPMessage and
+	_HeaderLimitError, and CPython's, which replaced it, defines neither.  Every
+	database that had imported http.server (werkzeug does, so every Flask app)
+	was refused on its first import after the upgrade, though nothing stored
+	either class."
+
+	| keys uninhabited reg |
+	keys := SessionTemps current at: #'GrailVanishedClasses' otherwise: #().
+	SessionTemps current removeKey: #'GrailVanishedClasses' ifAbsent: [].
+	keys isEmpty ifTrue: [^ #()].
+	uninhabited := self ___grailUninhabitedClassKeys___: keys.
+	uninhabited size = keys size ifFalse: [^ #()].
+	reg := self ___canonicalClassRegistry___.
+	keys do: [:k |
+		(reg at: k asString otherwise: nil) ifNotNil: [:cls |
+			self ___grailForgetCanonicalClass___: cls key: k]].
+	^ keys asArray
 
 ]
 
@@ -4809,6 +4840,21 @@ importlib class >> ___grailFiledModuleClass___: aClass under: aKey [
 	app isNil ifTrue: [^ false].
 	d := app at: #'GrailModuleClasses' otherwise: nil.
 	^ d notNil and: [(d at: aKey otherwise: nil) == aClass]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailForgetCanonicalClass___: aClass key: aKey [
+	"Take aClass out of the schema under aKey, ``module.Class'': the canonical
+	registry, the class set, and the transient class-attribute set.  No check:
+	the caller has established that nothing is stored against it
+	(___grailDropCanonicalClass___:, ___grailDropUninhabitedVanishedClasses___)."
+
+	self ___canonicalClassRegistry___ removeKey: aKey asString ifAbsent: [].
+	(UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil) ifNotNil: [:bag |
+		[bag removeAll: (Array with: aClass)] on: Error do: [:e | e return: nil]].
+	(self ___grailNamespace___ at: #'GrailTransientClassAttrClasses' otherwise: nil) ifNotNil: [:set |
+		set remove: aClass ifAbsent: []]
 
 ]
 
@@ -5511,6 +5557,10 @@ importlib class >> ___grailRefuseVanishedClasses___: aModuleName [
 			(((tail includes: $.) not and: [(minted includes: ks) not])
 				and: [(v isKindOf: Behavior) and: [(tail endsWith: '()') not]]) ifTrue: [vanished add: ks]]].
 	vanished isEmpty ifTrue: [^ self].
+	"Recorded, as a refused base change is, so the session that owns a clean
+	transaction -- an install's redeploy -- can drop the classes no stored
+	object depends on and rebuild (___grailDropUninhabitedVanishedClasses___)."
+	SessionTemps current at: #'GrailVanishedClasses' put: vanished asArray.
 	names := ''.
 	vanished asSortedCollection do: [:n |
 		names := names isEmpty ifTrue: [n] ifFalse: [names , ', ' , n]].
@@ -5830,14 +5880,16 @@ importlib class >> ___grailTmpIndex___ [
 ]
 
 { #category : 'Grail-Canonical Classes' }
-importlib class >> ___grailUninhabitedBaseChanges___: keys [
+importlib class >> ___grailUninhabitedClassKeys___: keys [
 	"The keys, of those in keys, whose class no stored object depends on: no
 	instance of the registered class, nor of any class below it -- the
 	registry's subtree (___grailSlotSubtree___, every namespace the session
 	reads) and every Smalltalk subclass, so a method-local class is counted
 	too.  The base-change refusal protects stored instances; with none, the
 	rebuild against the new bases strands nothing, and an install rebuilds it
-	rather than leaving every application session to be refused.
+	rather than leaving every application session to be refused.  The
+	vanished-class refusal is the same, and so is its answer
+	(___grailDropUninhabitedVanishedClasses___).
 
 	Measured case: Grail c8cbc92 shipped its own email.message, with
 	EmailMessage(Message); later releases ship CPython's, with Message <-
