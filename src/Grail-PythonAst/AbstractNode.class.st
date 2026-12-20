@@ -4314,6 +4314,74 @@ AbstractNode >> ___unparse___: prec [
 ]
 
 { #category : 'Grail-annotations' }
+AbstractNode >> ___unparseArguments___: anArguments on: aStream [
+	"A lambda's parameters as Python/ast_unparse.c's append_ast_args writes
+	them: a positional default at TEST beside its parameter, ``, /'' after the
+	last positional-only one, a bare ``*'' when there are keyword-only
+	parameters but no ``*args'', and a keyword-only default only where one
+	was given (kw_defaults holds nil for the rest, as CPython's does)."
+
+	| first sep writeArg posonly all defaults vararg kwonly kwDefaults kwarg |
+	first := true.
+	sep := [first ifTrue: [first := false] ifFalse: [aStream nextPutAll: ', ']].
+	writeArg := [:a | | ann |
+		aStream nextPutAll: (self ___nodeInstVar___: a named: #arg) asString.
+		(ann := self ___nodeInstVar___: a named: #annotation) notNil ifTrue: [
+			aStream nextPutAll: ': '.
+			self ___up___: ann on: aStream prec: 4]].
+	posonly := (self ___nodeInstVar___: anArguments named: #posonlyargs) ifNil: [#()].
+	all := posonly asArray , ((self ___nodeInstVar___: anArguments named: #args) ifNil: [#()]) asArray.
+	defaults := (self ___nodeInstVar___: anArguments named: #defaults) ifNil: [#()].
+	all doWithIndex: [:a :i | | di |
+		sep value.
+		writeArg value: a.
+		di := i - all size + defaults size.
+		di >= 1 ifTrue: [
+			aStream nextPut: $=.
+			self ___up___: (defaults at: di) on: aStream prec: 4].
+		(posonly notEmpty and: [i = posonly size]) ifTrue: [aStream nextPutAll: ', /']].
+	vararg := self ___nodeInstVar___: anArguments named: #vararg.
+	kwonly := (self ___nodeInstVar___: anArguments named: #kwonlyargs) ifNil: [#()].
+	(vararg notNil or: [kwonly notEmpty]) ifTrue: [
+		sep value.
+		aStream nextPut: $*.
+		vararg notNil ifTrue: [writeArg value: vararg]].
+	kwDefaults := (self ___nodeInstVar___: anArguments named: #kw_defaults) ifNil: [#()].
+	kwonly doWithIndex: [:a :i | | di d |
+		sep value.
+		writeArg value: a.
+		di := i - kwonly size + kwDefaults size.
+		(di >= 1 and: [(d := kwDefaults at: di) notNil]) ifTrue: [
+			aStream nextPut: $=.
+			self ___up___: d on: aStream prec: 4]].
+	(kwarg := self ___nodeInstVar___: anArguments named: #kwarg) notNil ifTrue: [
+		sep value.
+		aStream nextPutAll: '**'.
+		writeArg value: kwarg]
+
+]
+
+{ #category : 'Grail-annotations' }
+AbstractNode >> ___unparseComprehensions___: generators on: aStream [
+	"A comprehension's clauses as Python/ast_unparse.c's
+	append_ast_comprehension writes them: the target at TUPLE, so
+	``for i, j in'' keeps no parentheses, and the iterable and each condition
+	one level above TEST, so a conditional expression there is parenthesised."
+
+	(generators ifNil: [#()]) do: [:g |
+		aStream nextPutAll: ((self ___nodeInstVar___: g named: #is_async) = 1
+			ifTrue: [' async for ']
+			ifFalse: [' for ']).
+		self ___up___: (self ___nodeInstVar___: g named: #target) on: aStream prec: 2.
+		aStream nextPutAll: ' in '.
+		self ___up___: (self ___nodeInstVar___: g named: #iter) on: aStream prec: 5.
+		((self ___nodeInstVar___: g named: #ifs) ifNil: [#()]) do: [:c |
+			aStream nextPutAll: ' if '.
+			self ___up___: c on: aStream prec: 5]]
+
+]
+
+{ #category : 'Grail-annotations' }
 AbstractNode >> ___unparseOn___: aStream prec: prec [
 	"ast._Unparser's visit_* for the expression subset annotations use.
 
@@ -4346,9 +4414,16 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 		self ___up___: (self ___upIv___: #value) on: aStream prec: 18.
 		aStream nextPut: $[.
 		sl := self ___upIv___: #slice.
+		"A tuple slice is written without its parentheses, but a ONE-element
+		tuple keeps its comma, as both of CPython's unparsers write it:
+		``x[a,]'' indexes with a tuple and ``x[a]'' does not, and ``x[*Ts]''
+		is a one-element tuple too (``x[*Ts,]'').  Grail dropped the comma
+		(test_future_stmt's test_annotations: ``set[str,]'')."
 		((sl isKindOf: TupleAst)
 			and: [(elts := self ___nodeInstVar___: sl named: #elts) notNil and: [elts notEmpty]])
-			ifTrue: [self ___upItems___: elts on: aStream prec: 4]
+			ifTrue: [
+				self ___upItems___: elts on: aStream prec: 4.
+				elts size = 1 ifTrue: [aStream nextPut: $,]]
 			ifFalse: [self ___up___: sl on: aStream prec: 4].
 		^ aStream nextPut: $]].
 	(self isKindOf: SliceAst) ifTrue: [ | st |
@@ -4443,8 +4518,16 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 			self ___up___: (comps at: i) on: aStream prec: 9].
 		prec > 8 ifTrue: [aStream nextPut: $)].
 		^ self].
-	(self isKindOf: CallAst) ifTrue: [ | first |
+	(self isKindOf: CallAst) ifTrue: [ | first args |
 		self ___up___: (self ___upIv___: #function) on: aStream prec: 18.
+		"A lone generator argument is written with only its own parentheses,
+		 ``f(x for x in a)'', as append_ast_call does (ast._Unparser writes
+		 ``f((x for x in a))'')."
+		args := (self ___upIv___: #arguments) ifNil: [#()].
+		(args size = 1
+			and: [((self ___upIv___: #keywords) ifNil: [#()]) isEmpty
+			and: [args first isKindOf: GeneratorExpAst]])
+				ifTrue: [^ self ___up___: args first on: aStream prec: 4].
 		aStream nextPut: $(.
 		first := true.
 		((self ___upIv___: #arguments) ifNil: [#()]) do: [:a |
@@ -4479,8 +4562,49 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 		self ___up___: (self ___upIv___: #value) on: aStream prec: 18.
 		prec > 1 ifTrue: [aStream nextPut: $)].
 		^ self].
-	"Outside the subset (f-strings, lambdas, comprehensions): the placeholder the
-	 annotation machinery has always answered, rather than guessed text."
+	"Lambdas and comprehensions as Python/ast_unparse.c writes them, which is
+	 what the future import stores (test_future_stmt's test_annotations).  A
+	 lambda's ``lambda'' is followed by a space only before a POSITIONAL
+	 parameter, so ``lambda *a: a'' is stored as ``lambda*a: a'', as CPython
+	 stores it.  Its body is at TEST, and it is parenthesised anywhere
+	 tighter.  A comprehension always writes its own brackets."
+	(self isKindOf: LambdaAst) ifTrue: [ | a |
+		a := self ___upIv___: #args.
+		prec > 4 ifTrue: [aStream nextPut: $(].
+		aStream nextPutAll: 'lambda'.
+		(((self ___nodeInstVar___: a named: #posonlyargs) ifNil: [#()]) notEmpty
+			or: [((self ___nodeInstVar___: a named: #args) ifNil: [#()]) notEmpty])
+				ifTrue: [aStream space].
+		self ___unparseArguments___: a on: aStream.
+		aStream nextPutAll: ': '.
+		self ___up___: (self ___upIv___: #body) on: aStream prec: 4.
+		prec > 4 ifTrue: [aStream nextPut: $)].
+		^ self].
+	(self isKindOf: GeneratorExpAst) ifTrue: [
+		aStream nextPut: $(.
+		self ___up___: (self ___upIv___: #elt) on: aStream prec: 4.
+		self ___unparseComprehensions___: (self ___upIv___: #generators) on: aStream.
+		^ aStream nextPut: $)].
+	(self isKindOf: ListCompAst) ifTrue: [
+		aStream nextPut: $[.
+		self ___up___: (self ___upIv___: #elt) on: aStream prec: 4.
+		self ___unparseComprehensions___: (self ___upIv___: #generators) on: aStream.
+		^ aStream nextPut: $]].
+	(self isKindOf: SetCompAst) ifTrue: [
+		aStream nextPut: ${.
+		self ___up___: (self ___upIv___: #elt) on: aStream prec: 4.
+		self ___unparseComprehensions___: (self ___upIv___: #generators) on: aStream.
+		^ aStream nextPut: $}].
+	(self isKindOf: DictCompAst) ifTrue: [
+		aStream nextPut: ${.
+		self ___up___: (self ___upIv___: #key) on: aStream prec: 4.
+		aStream nextPutAll: ': '.
+		self ___up___: (self ___upIv___: #value) on: aStream prec: 4.
+		self ___unparseComprehensions___: (self ___upIv___: #generators) on: aStream.
+		^ aStream nextPut: $}].
+	"Outside the subset (f-strings, which compile mode has already lowered to
+	 calls): the placeholder the annotation machinery has always answered,
+	 rather than guessed text."
 	^ aStream nextPutAll: '<annotation>'
 
 ]

@@ -601,6 +601,18 @@ class TestCase:
         cls._class_cleanups.append((function, args, kwargs))
 
     @classmethod
+    def enterClassContext(cls, cm):
+        # Same as enterContext, but class-wide: cm's __exit__ runs with the
+        # class cleanups, after tearDownClass (CPython 3.11+).  test_hmac's
+        # pure-Python HMAC classes patch hmac.HMAC through it in setUpClass.
+        ctype = type(cm)
+        enter = getattr(ctype, '__enter__')
+        exit_ = getattr(ctype, '__exit__')
+        result = enter(cm)
+        cls.addClassCleanup(exit_, cm, None, None, None)
+        return result
+
+    @classmethod
     def doClassCleanups(cls):
         # __dict__, not getattr: an inherited list belongs to the base class
         # and is that class's to drain.

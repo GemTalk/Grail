@@ -2121,6 +2121,13 @@ def _id(obj):
     return obj
 
 
+def is_libssl_fips_mode():
+    try:
+        from _hashlib import get_fips_mode  # ask _hashopenssl.c
+    except ImportError:
+        return False  # more of a maybe, unless we add this to the _ssl module.
+    return get_fips_mode() != 0
+
 def _supports_remote_attaching():
     PROCESS_VM_READV_SUPPORTED = False
 
