@@ -1268,19 +1268,16 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	A ``del'' of a nested class needs none of this: it is a value in the
 	class's holder already, which the ``del'' takes away.
 
-	Asked for every def by the method tables, so it is remembered for the
-	compile (the answer is the tree's alone)."
+	Asked by the method tables and by every name read that crosses the class
+	(AbstractNode >> ___headerLocalBeyondClass___:), so it is remembered on
+	the node: the answer is the tree's alone.  Not in the session's compile
+	context, which outlives the compile and would keep every class's tree."
 
-	| result unbinds cache |
+	| result unbinds |
 	body isNil ifTrue: [^ IdentitySet new].
-	cache := CallAst ___compileContext___
-		at: #'classBodyValueBindings' ifAbsent: [nil].
-	cache isNil ifTrue: [
-		cache := IdentityKeyValueDictionary new.
-		CallAst ___compileContext___ at: #'classBodyValueBindings' put: cache].
-	(cache at: self otherwise: nil) ifNotNil: [:known | ^ known].
+	(self dynamicInstVarAt: #'___classBodyValueBindings___') ifNotNil: [:known | ^ known].
 	result := IdentitySet new.
-	cache at: self put: result.
+	self dynamicInstVarAt: #'___classBodyValueBindings___' put: result.
 	unbinds := nil.
 	body body doWithIndex: [:stmt :pos |
 		(((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
