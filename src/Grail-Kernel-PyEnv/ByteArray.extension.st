@@ -2978,21 +2978,32 @@ ByteArray >> ___translateResultClass___ [
 { #category : 'Grail-Concatenation' }
 ByteArray >> __add__: other [
 	"Concatenate bytes"
-	| size1 size2 result |
+	| operand size1 size2 result |
 
 	"Concatenate with any bytes-like object (bytes / bytearray / subclasses).
 	A non-bytes-like operand is a TypeError -- built from the Python type NAMES
 	(``can't concat str to bytes''); appending the class OBJECT to the message
-	string used to blow up with an uncatchable MNU (Unicode7 class do:)."
+	string used to blow up with an uncatchable MNU (Unicode7 class do:).
+
+	Any BUFFER is bytes-like here, as bytes_concat reads its operand with
+	PyObject_GetBuffer: ``b'' + memoryview(x)'' and ``b'' + array.array(...)''
+	concatenate their bytes.  memoryview() is Grail's test of a buffer
+	(___bytesOfBuffer___:), and, as in bytes_concat, ANY failure to read one
+	is the concat TypeError.  http.client's send() found it: a socket's
+	``data += chunk'' refused an array, and the fallback sent it item by item."
+	operand := other.
 	(other isKindOf: bytes) ifFalse: [
-		TypeError ___signal___: ('can''t concat '
-			@env0:, (other @env1:__class__ @env1:__name__)
-			@env0:, ' to '
-			@env0:, (self @env1:__class__ @env1:__name__))
+		operand := [ByteArray ___bytesOfBuffer___: other]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		operand @env0:isNil ifTrue: [
+			^ TypeError ___signal___: ('can''t concat '
+				@env0:, (other @env1:__class__ @env1:__name__)
+				@env0:, ' to '
+				@env0:, (self @env1:__class__ @env1:__name__))]
 	].
 
 	size1 := self @env0:size.
-	size2 := other @env0:size.
+	size2 := operand @env0:size.
 	result := (self @env0:class) ___new___: (size1 @env0:+ size2).
 
 	"Copy self"
@@ -3002,7 +3013,7 @@ ByteArray >> __add__: other [
 
 	"Copy other"
 	1 @env0:to: size2 do: [:i |
-		result @env0:at: (size1 @env0:+ i) put: (other @env0:at: i)
+		result @env0:at: (size1 @env0:+ i) put: (operand @env0:at: i)
 	].
 
 	^ result
