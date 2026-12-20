@@ -50,6 +50,8 @@ Class {
 		'typeComments',
 		'typeIgnores',
 		'typeCommentCursor',
+		'futureAnnotations',
+		'unevaluatedAnnotationDepth',
 		'childFreeStack'
 	],
 	#category : 'Grail-Parser'
@@ -2854,10 +2856,76 @@ PythonParser >> ___noteComprehensionScopeReadsOf___: aComprehension bound: bound
 { #category : 'Grail-node construction' }
 PythonParser >> ___noteGeneratorScope___: aGeneratorExp [
 	"Answer aGeneratorExp, having handed the current scope the names its own
-	scope reads (___noteComprehensionScopeReadsOf___:bound:)."
+	scope reads (___noteComprehensionScopeReadsOf___:bound:) -- unless it is in
+	an annotation under ``from __future__ import annotations'', which CPython
+	never evaluates, so nothing in it is a nested scope's read
+	(___parseAnnotation___:)."
 
-	self ___noteComprehensionScopeReadsOf___: aGeneratorExp bound: IdentitySet new.
+	(futureAnnotations == true and: [unevaluatedAnnotationDepth notNil]) ifFalse: [
+		self ___noteComprehensionScopeReadsOf___: aGeneratorExp bound: IdentitySet new].
 	^ aGeneratorExp
+
+]
+
+{ #category : 'Grail-node construction' }
+PythonParser >> ___noteNestedScopeReadsIn___: node bound: boundNames nested: isNested [
+	"Record in the current scope the reads of an unevaluated annotation that
+	CPython's symbol table counts all the same: those in a scope nested inside
+	it (see ___parseAnnotation___:).  The parser opens a scope for a lambda, so
+	a lambda body's reads have already arrived through popScope; it opens none
+	for a comprehension, so a comprehension's are found here.  isNested is
+	whether node is inside a comprehension's own scope, and boundNames the
+	names the comprehensions around it bind there.
+
+	A comprehension's FIRST iterable is evaluated in the scope around the
+	comprehension, so its reads count only if that scope's do.  Its targets,
+	conditions, later iterables and element are in its own scope, where every
+	read counts except one of a name its targets bind.  Measured against
+	CPython 3.14: ``inner: [outer for y in z]'' in bar makes bar a closure over
+	foo's outer, and ``inner: [y for y in outer]'' does not.  A lambda's
+	defaults are evaluated where the lambda is, so they are searched like the
+	code around it, and its body is not searched at all."
+
+	| generators inner |
+	node isNil ifTrue: [^ self].
+	node isString ifTrue: [^ self].
+	(node isKindOf: SequenceableCollection) ifTrue: [
+		node do: [:each | self ___noteNestedScopeReadsIn___: each bound: boundNames nested: isNested].
+		^ self].
+	(node isKindOf: AbstractNode) ifFalse: [^ self].
+	(node isKindOf: NameAst) ifTrue: [
+		"Into the scope's reads, so that they reach the enclosing scopes, and
+		into what its nested scopes read, so that the scope makes a cell of a
+		name it binds itself: CPython's annotation block is a scope nested in
+		it, and so is the comprehension inside that."
+		(isNested and: [(boundNames includes: node id) not]) ifTrue: [
+			readStack last add: node id.
+			childFreeStack last add: node id].
+		^ self].
+	(node isKindOf: LambdaAst) ifTrue: [
+		node args ifNotNil: [:args |
+			self ___noteNestedScopeReadsIn___: args defaults bound: boundNames nested: isNested.
+			self ___noteNestedScopeReadsIn___: args kw_defaults bound: boundNames nested: isNested].
+		^ self].
+	generators := self ___comprehensionGeneratorsOf___: node.
+	generators notNil ifTrue: [
+		self ___noteNestedScopeReadsIn___: generators first iter bound: boundNames nested: isNested.
+		inner := IdentitySet withAll: boundNames.
+		generators do: [:g |
+			| names |
+			names := OrderedCollection new.
+			self ___collectBoundNamesIn___: g target into: names.
+			names do: [:each | inner add: each id]].
+		generators doWithIndex: [:g :i |
+			self ___noteNestedScopeReadsIn___: g target bound: inner nested: true.
+			i > 1 ifTrue: [self ___noteNestedScopeReadsIn___: g iter bound: inner nested: true].
+			self ___noteNestedScopeReadsIn___: g ifs bound: inner nested: true].
+		self ___noteNestedScopeReadsIn___: (self ___comprehensionElementsOf___: node)
+			bound: inner nested: true.
+		^ self].
+	node class allInstVarNames doWithIndex: [:nameSym :i |
+		nameSym == #parent ifFalse: [
+			self ___noteNestedScopeReadsIn___: (node instVarAt: i) bound: boundNames nested: isNested]]
 
 ]
 
@@ -2930,6 +2998,52 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 	other error, raised since.  An offset of 0 is the refusal's own."
 
 	^ numberRefusal notNil and: [(aSyntaxError dynamicInstVarAt: #'offset') ~= 0]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseAnnotation___: isFunctionLocal [
+	"An annotation, parsed so that its name reads reach the scope's read set --
+	from which popScope makes every enclosing scope's, and so the closure
+	cells (CallAst class >> ___freeVariableNamesFor___:) -- only where CPython's
+	symbol table counts them (Python/symtable.c, symtable_visit_annotation):
+
+	  * Under ``from __future__ import annotations'' no annotation is
+	    evaluated: each is stored as its source text.  None of its reads
+	    count, in a scope nested inside it either.
+	  * Without it, an annotated assignment in a FUNCTION body (isFunctionLocal)
+	    is not evaluated either -- CPython 3.14 marks it
+	    ste_in_unevaluated_annotation -- but its symbol table still walks the
+	    annotation, in a block of its own.  So a read at the annotation's own
+	    level does not count, and one in a scope nested inside it does
+	    (___noteNestedScopeReadsIn___:bound:nested:).
+	  * Every other annotation is evaluated, and its reads count as any
+	    expression's do.  CPython evaluates it in an annotate function, a scope
+	    nested in this one, so they are also a nested scope's reads, which
+	    make cells (popScope).
+
+	Grail evaluates none of the first two either, so a read left out here is
+	never compiled.  It used to count every one: ``def foo(): outer = 1; def
+	bar(): inner: outer = 1'' made bar a closure over outer, with outer in its
+	co_freevars and in its locals() (test_future_stmt
+	test_annotations_symbol_table_pass)."
+
+	| saved annotation |
+	(futureAnnotations == true or: [isFunctionLocal]) ifFalse: [
+		"Evaluated, by the annotate function CPython 3.14 compiles for the def or
+		class: a scope nested in this one.  So every name it reads is one a
+		nested scope reads, and this scope makes a cell of one it binds
+		(popScope) -- ``def g(a: outer)'' in bar makes outer one of bar's
+		co_cellvars."
+		annotation := self parseExpression.
+		self ___noteScopeReadsIn___: annotation bound: IdentitySet new.
+		^ annotation].
+	saved := unevaluatedAnnotationDepth.
+	unevaluatedAnnotationDepth := readStack size.
+	annotation := [self parseExpression] ensure: [unevaluatedAnnotationDepth := saved].
+	futureAnnotations == true ifFalse: [
+		self ___noteNestedScopeReadsIn___: annotation bound: IdentitySet new nested: false].
+	^ annotation
 
 ]
 
@@ -3723,6 +3837,20 @@ PythonParser >> ___raiseIndentedBlockExpected___: aMessage at: aToken [
 					^ PythonParser ___signalLocated___: IndentationError
 						message: aMessage in: source at: source size endOffset: -1].
 	^ self ___raise___: IndentationError message: aMessage from: aToken to: aToken
+
+]
+
+{ #category : 'Grail-node construction' }
+PythonParser >> ___readCountsHere___ [
+	"Whether a name read here goes into the current scope's read set: not when
+	it is in an annotation that is never evaluated (see ___parseAnnotation___:)
+	-- at the annotation's own level, or under ``from __future__ import
+	annotations'' at any level inside it."
+
+	unevaluatedAnnotationDepth isNil ifTrue: [^ true].
+	^ futureAnnotations == true
+		ifTrue: [readStack size < unevaluatedAnnotationDepth]
+		ifFalse: [readStack size ~= unevaluatedAnnotationDepth]
 
 ]
 
@@ -4944,6 +5072,24 @@ PythonParser >> ___startsWithExcludedAtom___: aNode [
 ]
 
 { #category : 'Grail-parsing - atoms' }
+PythonParser >> ___stringKindOf___: aToken [
+	"CPython's Constant.kind for a string literal: 'u' when its token is
+	written with a LOWERCASE u prefix, else None
+	(_PyPegen_constant_from_string, Parser/action_helpers.c, which tests the
+	token's first character, so U'a' has none).  A run of adjacent literals
+	takes its FIRST literal's kind (_build_concatenated_unicode): u'a' 'b' is
+	'u', 'a' u'b' is not.  Grail set None for every string, so ast.dump of
+	u'a' lost the kind and PEP 563 stored ``x: u'a''' as ``'a''' where
+	CPython stores ``u'a''' (test_future_stmt's test_annotations)."
+
+	| at |
+	at := aToken position.
+	(source isNil or: [at isNil or: [at < 1 or: [at > source size]]]) ifTrue: [^ nil].
+	^ (source at: at) == $u ifTrue: ['u'] ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-parsing - atoms' }
 PythonParser >> ___stringsMixBytesFrom___: aStartIndex to: anEndIndex [
 	"Whether the string literals from aStartIndex to anEndIndex hold both bytes
 	and something else."
@@ -5998,19 +6144,25 @@ PythonParser >> parseAtom [
 		| nameSym written |
 		self advance.
 		nameSym := tok value asSymbol.
+		"The SOURCE spelling, taken before either rename: the generated code
+		 needs ``___unused___'' (or a numbered def) for ``_'', but text built
+		 from the node -- the future import's annotation, a message quoting
+		 the name -- says ``_'', as CPython's does.  It was taken after the
+		 rename, so ``x: _'' was stored as ``___unused___''."
+		written := nameSym.
 		nameSym = #'_' ifTrue: [nameSym := self underscoreReadName].
 		"Private-name mangling for every bare-name reference, loads and stores
 		 alike -- this is the single funnel for both, so one line covers for /
 		 with / walrus / comprehension targets and del as well."
-		written := nameSym.
 		nameSym := self ___mangle___: nameSym.
 		"Record the MENTION in this scope's read set.  This is the single
 		funnel for every bare-name reference, which is what makes the free-
 		variable set cheap to collect (see popScope).  Store targets pass
 		through here too -- they are parsed as loads and retargeted later by
 		setStoreCtx: -- but a name this scope binds is filtered out when the
-		set is used, so the imprecision is harmless."
-		readStack last add: nameSym.
+		set is used, so the imprecision is harmless.  Not in an annotation that
+		is never evaluated, which CPython does not count (___readCountsHere___)."
+		self ___readCountsHere___ ifTrue: [readStack last add: nameSym].
 		^NameAst new
 			id: nameSym;
 			writtenId: (written == nameSym ifTrue: [nil] ifFalse: [written]);
@@ -6919,7 +7071,9 @@ PythonParser >> parseExpressionOrAssignment [
 			"An annotation is an expression, never starred: ``x: *b'' is
 			invalid syntax at the star (only ``*args'' takes one)."
 			(self atOp: '*') ifTrue: [^ self ___invalidSyntaxAt___: self peek].
-			annotation := self parseExpression.
+			"In a function body (classNesting is zeroed around one, and the
+			module is the bottom scope) an annotation is never evaluated."
+			annotation := self ___parseAnnotation___: (classNesting = 0 and: [readStack size > 1]).
 			value := nil.
 			"CPython's annotated_rhs is yield_expr | star_expressions: a bare
 			tuple, starred items included (``x: tuple = -1, None'', valid
@@ -7584,7 +7738,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 	self expect: #OP value: ')'.
 	returns := nil.
 	(self matchOp: '->') ifTrue: [
-		returns := self parseExpression.
+		returns := self ___parseAnnotation___: false.
 	].
 	self ___expectColon___: 'function definition' header: tok forced: true.
 	typeComment := self ___claimDefTypeComment___.
@@ -8065,6 +8219,8 @@ PythonParser >> parseImportFrom [
 	statement ___isFutureImport___ ifTrue: [
 		(names anySatisfy: [:alias | alias name == #'barry_as_FLUFL'])
 			ifTrue: [barryAsFlufl := true].
+		(names anySatisfy: [:alias | alias name == #'annotations'])
+			ifTrue: [futureAnnotations := true].
 		futureImports add: statement].
 	^ statement
 
@@ -9007,7 +9163,7 @@ PythonParser >> parseSingleParamWithAnnotations: allowAnnotations starred: isVar
 	(allowAnnotations and: [self matchOp: ':']) ifTrue: [
 		(isVarPositional not and: [self atOp: '*']) ifTrue: [
 			^ self ___invalidSyntaxAt___: self peek].
-		annotation := self parseExpression.
+		annotation := self ___parseAnnotation___: false.
 	].
 	argName := nameTok value asSymbol.
 	argName = #'_' ifTrue: [argName := #'___unused___'].
@@ -9252,7 +9408,7 @@ PythonParser >> parseStringLiteral [
 	].
 	^ConstantAst new
 		value: (self ___joinStringParts___: parts);
-		kind: nil;
+		kind: (self ___stringKindOf___: startTok);
 		from: startTok to: self lastToken ; yourself
 
 ]

@@ -490,10 +490,18 @@ os >> ___cwdBytes___ [
 	primitive answers them as a String holding one BYTE per Character, as the
 	listing primitive answers names (see _listdir:kw:) -- so answering that
 	String as the str was mojibake for any non-ASCII directory: '/tmp/u\xfc'
-	came back as '/tmp/u\xc3\xbc'."
+	came back as '/tmp/u\xc3\xbc'.
+
+	On failure the primitive answers the ERRNO, as chdir's does: ENOENT when
+	the current directory has been deleted.  That is CPython's OSError, with no
+	filename.  Sending it asByteArray instead was an uncatchable
+	MessageNotUnderstood, which test_importlib's test_deleted_cwd hit."
 
 	| result |
 	result := GsFile @env0:_directoryPrim: 2 with: nil with: nil.
+	(result @env0:isKindOf: SmallInteger) ifTrue: [^ self ___signalErrno: result].
+	(result @env0:isKindOf: CharacterCollection) ifFalse: [
+		^ OSError ___signal___: 'getcwd: the current directory could not be read'].
 	(result @env0:isKindOf: Utf16) ifTrue: [
 		^ bytes @env0:withAll: result @env0:decodeToUnicode @env0:encodeAsUTF8 @env0:asByteArray].
 	^ bytes @env0:withAll: result @env0:asByteArray

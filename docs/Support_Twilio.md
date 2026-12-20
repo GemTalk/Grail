@@ -52,8 +52,9 @@ are part of `./scripts/run_tests.sh`:
 * `requests/` — Grail-native shim (NOT vendored upstream; real
   requests drags in urllib3, whose ssl introspection exceeds what
   GsSecureSocket exposes).
-* `http/client.py` — hand-rolled (upstream parses headers through the
-  full email package; revisit the source-drop if email lands).
+* `http/client.py` — hand-rolled at the time (upstream parses headers
+  through the full email package). Since 2026-12-19 it is CPython
+  3.14.8's, verbatim.
 * `xml/etree/ElementTree.py` — build + serialize subset (Element,
   SubElement, tostring, ElementTree).  No parsing (fromstring/parse
   raise NotImplementedError).

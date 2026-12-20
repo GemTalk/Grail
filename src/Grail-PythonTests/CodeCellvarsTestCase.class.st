@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 CodeCellvarsTestCase >> fixtureCheckCount [
 
-	^ 34
+	^ 56
 
 ]
 

@@ -7,7 +7,12 @@ the name in ``co_cellvars``.  Grail's code objects had no such attribute
 
 A nested scope here is a def, a lambda, a class body or a generator
 expression, and a name read only by a deeper scope counts too, through the
-scope between.  A name the nested scope binds itself, or declares global,
+scope between.  So is the annotate function CPython 3.14 compiles for a
+def's or class's annotations: without ``from __future__ import
+annotations``, ``def g(a: outer)`` in bar makes outer one of bar's cells.
+A local variable's annotation is never evaluated, so a name it reads
+directly is not a cell, though one read by a lambda or comprehension inside
+it is.  Under the future import no annotation makes a cell.  A name the nested scope binds itself, or declares global,
 does not; one it declares nonlocal does.  CPython lists the cells that are
 parameters first, in parameter order, then the rest sorted by code point.
 
@@ -24,9 +29,31 @@ Every EXPECTED value was produced by running this file under CPython 3.14
 
 import sys
 
+FUTURE = 'from __future__ import annotations\n'
+
+ANNOTATED = {
+    'local plain': '    inner: outer = 1\n',
+    'local lambda': '    inner: (lambda: outer) = 1\n',
+    'local generator': '    inner: (outer for y in z) = 1\n',
+    'local list comprehension': '    inner: [outer for y in z] = 1\n',
+    'parameter': '    def g(a: outer): pass\n',
+    'return': '    def g() -> outer: pass\n',
+    'parameter list comprehension': '    def g(a: [outer for y in z]): pass\n',
+    'parameter generator': '    def g(a: (outer for y in z)): pass\n',
+    'parameter lambda': '    def g(a: (lambda: outer)): pass\n',
+    'class body': '    class C:\n        v: outer\n',
+    'class body list comprehension': '    class C:\n        v: [outer for y in z]\n',
+}
+
 
 def cells(f):
     return f.__code__.co_cellvars
+
+
+def annotated(future, body):
+    ns = {}
+    exec(future + 'def bar():\n    outer = 1\n    z = ()\n' + body + '    return 1\n', ns)
+    return cells(ns['bar'])
 
 
 def _results():
@@ -192,6 +219,10 @@ def _results():
 
     out['module code'] = compile('x = 1\ndef f(): return x\n', '<s>', 'exec').co_cellvars
     out['class body code'] = compile('class C:\n    y = 1\n', '<s>', 'exec').co_cellvars
+
+    for prefix, future in (('annotation ', ''), ('future annotation ', FUTURE)):
+        for name, body in ANNOTATED.items():
+            out[prefix + name] = annotated(future, body)
     return out
 
 
@@ -230,6 +261,28 @@ EXPECTED = {
     'method using super()': (),
     'module code': (),
     'class body code': (),
+    'annotation local plain': (),
+    'annotation local lambda': ('outer',),
+    'annotation local generator': ('outer',),
+    'annotation local list comprehension': ('outer',),
+    'annotation parameter': ('outer',),
+    'annotation return': ('outer',),
+    'annotation parameter list comprehension': ('outer', 'z'),
+    'annotation parameter generator': ('outer', 'z'),
+    'annotation parameter lambda': ('outer',),
+    'annotation class body': ('outer',),
+    'annotation class body list comprehension': ('outer', 'z'),
+    'future annotation local plain': (),
+    'future annotation local lambda': (),
+    'future annotation local generator': (),
+    'future annotation local list comprehension': (),
+    'future annotation parameter': (),
+    'future annotation return': (),
+    'future annotation parameter list comprehension': (),
+    'future annotation parameter generator': (),
+    'future annotation parameter lambda': (),
+    'future annotation class body': (),
+    'future annotation class body list comprehension': (),
 }
 
 RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,)
