@@ -27,10 +27,13 @@ GemStone's UTF-8 representation.
 
 ## Vendored Regression-Test Suite
 
-The tree under `src/python/stdlib/test/` is vendored from CPython 3.14.4
-(`Lib/test/`) so Grail can run CPython's own regression-test modules and
-score its conformance (see `docs/CPython_Suite_Scoreboard.md`). It is
-redistributed under the same Python Software Foundation License Version 2.
+The tree under `src/python/stdlib/test/` is vendored from CPython 3.14.8
+(`Lib/test/`), the release CI pins, so Grail can run CPython's own
+regression-test modules and score its conformance (see
+`docs/CPython_Suite_Scoreboard.md`). Copy new files from the `v3.14.8` tag:
+rows below that say 3.14.4 are older copies, and #2760 lists the ones that
+still differ from 3.14.8. It is redistributed under the same Python Software
+Foundation License Version 2.
 
 | Path | CPython Source | Notes |
 |------|---------------|-------|
@@ -45,12 +48,13 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/support/testcase.py` | `Lib/test/support/testcase.py` | Verbatim |
 | `src/python/stdlib/test/support/__init__.py` | `Lib/test/support/__init__.py` | **Trimmed**: only the names the corpus imports; CPython's ~3200-line original pulls in subprocess/socket/faulthandler which Grail lacks. The names the census modules needed are appended verbatim from 3.14.4, and test_socket's from 3.14.8 (marked `GRAIL:`), with `_opcode` and `sys._jit` read through guards because Grail has neither |
 | `src/python/stdlib/linecache.py` | `Lib/linecache.py` | Vendored verbatim (needed by `traceback` / `test_traceback`). `_colorize.py` alongside it is an ORIGINAL Grail stub, not derived from CPython, so it carries no PSF attribution. |
-| `src/python/stdlib/test/support/import_helper.py` | `Lib/test/support/import_helper.py` | **Trimmed** to the helpers used by the starter set (no fresh-import isolation in Grail) |
+| `src/python/stdlib/test/support/import_helper.py` | `Lib/test/support/import_helper.py` | **Trimmed** to the helpers used by the starter set (no fresh-import isolation in Grail). `make_legacy_pyc` is appended from 3.14.8, importing `shutil` where it is used |
 | `src/python/stdlib/test/support/threading_helper.py` | `Lib/test/support/threading_helper.py` | **Trimmed** (Grail threading is cooperative). `wait_threads_exit` is a Grail stand-in that waits for nothing: upstream waits on `_thread._count()`, which Grail's `_thread` does not keep |
 | `src/python/stdlib/test/support/warnings_helper.py` | `Lib/test/support/warnings_helper.py` | **Trimmed** to class-based context managers over the `warnings` shim; `import_deprecated` appended verbatim from 3.14.4 |
-| `src/python/stdlib/test/support/os_helper.py` | `Lib/test/support/os_helper.py` | **Trimmed** to the names the curated set imports (`TESTFN`, `unlink`, `temp_dir`, `create_empty_file`), and Windows retry loops left out. The unicode/undecodable/unencodable TESTFN variants, `can_symlink`, `skip_unless_symlink` and `make_bad_fd` are appended verbatim from 3.14.4, and `fd_count` from 3.14.8 without its Windows branch; `TESTFN` itself stays Grail's fixed name |
+| `src/python/stdlib/test/support/os_helper.py` | `Lib/test/support/os_helper.py` | **Trimmed** to the names the curated set imports (`TESTFN`, `unlink`, `temp_dir`, `create_empty_file`), and Windows retry loops left out. The unicode/undecodable/unencodable TESTFN variants, `can_symlink`, `skip_unless_symlink` and `make_bad_fd` are appended verbatim from 3.14.4, and `fd_count` from 3.14.8 without its Windows branch; `can_dac_override`, `skip_if_dac_override` and `skip_unless_dac_override` are appended verbatim from 3.14.8; `TESTFN` itself stays Grail's fixed name |
 | `src/python/stdlib/test/support/socket_helper.py` | `Lib/test/support/socket_helper.py` | 3.14.4's, without `transient_internet`'s unwrapping of a `URLError`'s `__cause__`; one GRAIL ADAPTATION in `skip_unless_bind_unix_socket`, which makes its AF_UNIX socket inside the `try` because GemStone's sockets refuse one with OSError |
-| `src/python/stdlib/test/support/{ast,bytecode,hypothesis,i18n,pty,strace}_helper.py`, `support/venv.py`, `support/_hypothesis_stubs/` | `Lib/test/support/` | Verbatim from 3.14.4 |
+| `src/python/stdlib/test/support/{ast,bytecode,hypothesis,pty,strace}_helper.py`, `support/venv.py`, `support/_hypothesis_stubs/` | `Lib/test/support/` | Verbatim from 3.14.4 |
+| `src/python/stdlib/test/support/i18n_helper.py` | `Lib/test/support/i18n_helper.py` | 3.14.8's, with one `GRAIL ADAPTATION`: `test.test_tools` raises `SkipTest` as it is imported when there is no subprocess, so the import of `skip_if_missing` catches that and defines a stand-in that raises it when called |
 | `src/python/stdlib/test/fork_wait.py`, `lock_tests.py`, `testcodec.py`, `_test_atexit.py` | `Lib/test/` | Verbatim from 3.14.4 (sibling helpers of test modules) |
 | `src/python/stdlib/platform.py` | `Lib/platform.py` | Verbatim from 3.14.4 (identical in 3.14.8) but for one `GRAIL ADAPTATION`: `_sys_version` parses Grail's `sys.version`, `'Grail 0.1.0 (GemStone/S 4.0.0.a5)'`, which CPython's parser refuses. Replaces Grail's earlier hand-written stub, which answered `'Darwin'` on every host |
 | `src/python/stdlib/test/mathdata/math_testcases.txt`, `cmath_testcases.txt` | `Lib/test/mathdata/*.txt` | Verbatim (pure test-vector data for `test_math`) |
@@ -87,6 +91,9 @@ redistributed under the same Python Software Foundation License Version 2.
 | `src/python/stdlib/test/archiver_tests.py` | `Lib/test/archiver_tests.py` | Verbatim from 3.14.8. test_zipfile's test_core imports it |
 | `src/python/stdlib/test/test_class.py` | `Lib/test/test_class.py` | From **3.14.8**, with one GRAIL edit: the import of `_testinternalcapi.has_inline_values` is guarded, and Grail's stand-in raises `unittest.SkipTest`, so `TestInlineValues`'s layout tests skip and the rest of the module runs |
 | `src/python/stdlib/test/support/isolation.py` | `Lib/test/support/isolation.py` | Verbatim from 3.14.8 |
+| `src/python/stdlib/py_compile.py`, `optparse.py`, `modulefinder.py` | `Lib/` | Verbatim from 3.14.8. Grail had none of them. `py_compile.compile` raises `PyCompileError`, because Grail compiles no bytecode to write; `modulefinder` is there for test_importlib's `test_threaded_import`, which imports it |
+| `src/python/stdlib/getopt.py` | `Lib/getopt.py` | Verbatim from 3.14.8. Replaces Grail's own 134-line version, which lacked 3.14's optional arguments (`--opt=?`, `o::`) |
+| `src/python/stdlib/test/test_tools/__init__.py` | `Lib/test/test_tools/__init__.py` | Verbatim from 3.14.8: `test.support.i18n_helper` imports it. Without subprocess support it raises `SkipTest` as it is imported |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context
