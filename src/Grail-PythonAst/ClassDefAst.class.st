@@ -1875,11 +1875,16 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 { #category : 'Grail-code generation' }
 ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapturedNames savedWrite: savedCapturedWriteNames [
 	"Emit the per-class closure-cell stores.  Factored out because it runs
-	THREE times per classdef: before the body, so a body-level call of a
-	class-body def can read its cells; before the metaclass hook, so a method
-	that runs DURING class construction can; and after the decorator loop, so
-	the self-name cell holds the final decorated class.  All three call sites
-	are in printSmalltalkRuntimeOn:."
+	TWICE per classdef: before the body, so a body-level call of a class-body
+	def can read its cells; and before the metaclass hook, so a method that
+	runs DURING class construction can.  Both call sites are in
+	printSmalltalkRuntimeOn:.
+
+	Not again after the decorators, onto what they answered (#2400): every
+	cell reads its variable by reference, the class's own name included, so a
+	decorator's result reaches the methods through the variable it is
+	assigned to, and nothing has to be stored on it -- which a function, or
+	anything else without a __dict__, could not take anyway."
 
 	"READER CELLS: store every enclosing-function local the class's
 	method bodies referenced (NameAst emitted ___classCell___ reads for
@@ -1908,18 +1913,21 @@ ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapt
 				`cap` as a real temp, where the bare name is emitted.  Otherwise
 				`cap` is a reachable temp here (the single-level case): bare.
 
-				The class's OWN name is the exception: its cell is also the one
-				``__class__'' and zero-argument super() read (keyed by the class
-				name), so it holds the CLASS -- the variable it is built in --
-				not the enclosing binding, which a class bound to a def local
-				does not get until the class is complete
-				(___buildsIntoBlockTemp___).  A method that runs during class
-				construction (a metaclass mro() hook, Enum's member __init__)
-				needs __class__ already.  The cost is that a method reading the
-				class NAME during construction also sees the class, where CPython
-				reads the enclosing binding -- the two would need separate
-				cells."
-				cap asString = name asString
+				The class's OWN name is one more captured variable: a method
+				reads the enclosing binding, which the class statement assigns
+				only once the class is complete and decorated
+				(___buildsIntoBlockTemp___), and which a later statement may
+				rebind -- ``class B(B)'' does -- so a cell holding the class
+				answered the wrong object (#2426).  ``__class__'' and
+				zero-argument super() read a cell of their own, keyed by the
+				class statement (CallAst class >> localClassCellKey).
+
+				Except where the name is no binding of the scope the statement
+				stands in -- a class nested in a class body, whose name is an
+				attribute of the outer class: there only super(C, obj) naming
+				the class reaches this cell, and it reads the class variable,
+				as it always has."
+				(cap asString = name asString and: [self ___buildsIntoBlockTemp___ not])
 					ifTrue: [e var: clsName]
 					ifFalse: [
 				"Asked as a HEADER asks it (AbstractNode >>
@@ -2040,81 +2048,10 @@ ClassDefAst >> ___emitImportlibOn___: e [
 ]
 
 { #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___emitIRCallerClassCellsOn___: aBuilder class: clsLeaf carried: carried names: aPair [
-	"The closure cells' POST-DECORATOR emit for a method-local class whose
-	decorators this method's caller applied (#2387): the third of
-	___emitClosureCellStoresOn:className:saved:savedWrite:'s calls, made after
-	the decorators as the walk makes it, and with the same values, on the
-	DECORATED class held in clsLeaf.  aPair is { captured names. written
-	names } as the walk left them (ClassBuildIREmitter >> callerCellNames).
-
-	Each value is what the text's cell is, spelled in the ENCLOSING frame,
-	where the captured locals are the frame's own: a carried local's reader
-	and setter blocks, as the helper's arguments are built
-	(___irCarriedReaderBlockFor___:on:); ``[self]'' for the enclosing
-	method's receiver; and, for the class's own name, the decorated class
-	(___irConstantBlockOf___:on:).
-
-	A capture reached past an intervening class is forwarded through the
-	enclosing class's own cell, as the text forwards it (and the helper's
-	first emit already registered it there)."
-
-	| caps writes |
-	aPair isNil ifTrue: [^ self].
-	caps := (aPair at: 1) ifNil: [#()].
-	writes := (aPair at: 2) ifNil: [#()].
-	caps do: [:cap |
-		| value |
-		value := cap asString = name asString
-			ifTrue: [self ___irConstantBlockOf___: clsLeaf on: aBuilder]
-			ifFalse: [
-				((self ___headerLocalBeyondClass___: cap asSymbol)
-					and: [CallAst classCapturedNames notNil])
-					ifTrue: [
-						CallAst classCapturedNames add: cap asSymbol.
-						aBuilder inBlockDo: [aBuilder add: (aBuilder classCell: cap)]]
-					ifFalse: [
-						(self ___enclosingScopeIdentifierFor___: cap asSymbol) = 'self'
-							ifTrue: [aBuilder inBlockDo: [aBuilder add: aBuilder selfNode]]
-							ifFalse: [
-								self
-									___irCarriedReaderBlockFor___: (self ___irCarriedNamed___: cap in: carried)
-									on: aBuilder]]].
-		aBuilder add: (self
-			___irCellStore___: '___cell_' , cap asString , '___'
-			of: clsLeaf
-			value: value
-			on: aBuilder)].
-	writes do: [:cap |
-		| value |
-		value := ((self ___headerLocalBeyondClass___: cap asSymbol)
-				and: [CallAst classCapturedWriteNames notNil])
-			ifTrue: [
-				CallAst classCapturedWriteNames add: cap asSymbol.
-				aBuilder blockWithArg: #'___cellSetVal___' do: [:vLeaf |
-					aBuilder add: (aBuilder
-						send: #'value:'
-						to: (aBuilder classCellSetter: cap)
-						with: { aBuilder var: vLeaf }
-						env: 0)]]
-			ifFalse: [
-				self
-					___irCarriedSetterBlockFor___: (self ___irCarriedNamed___: cap in: carried)
-					on: aBuilder].
-		aBuilder add: (self
-			___irCellStore___: '___cellSetter_' , cap asString , '___'
-			of: clsLeaf
-			value: value
-			on: aBuilder)]
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried: carried cells: aPair toModule: toModule toCell: toCell on: aBuilder [
+ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues toModule: toModule toCell: toCell on: aBuilder [
 	"The rest of a DECORATED method-local class statement, after the helper
 	send aCall: the decorators applied HERE, in the enclosing frame, bottom-up,
-	each at its own line; then the closure cells' post-decorator emit; then the
-	binding (#2387).
+	each at its own line; then the binding (#2387).
 
 	CPython applies a class decorator from the frame the class statement runs
 	in, after the class body's frame has returned.  Applied in the helper --
@@ -2126,7 +2063,6 @@ ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried:
 	what followed the decorators in the walk:
 
 	    ___irClassDecorated___ := d1 value: {d2 value: {self ___irClassDef_<n>_C___: ...} value: nil} value: nil.
-	    <the closure cells, stored again on the decorated class>
 	    C := ___irClassDecorated___
 
 	The decorators' VALUES are evaluated before the helper's arguments
@@ -2137,40 +2073,19 @@ ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues carried:
 	was (#1696), and a ``global''-declared name is bound in the module by the
 	same store the walk makes.
 
-	THE SELF-NAME CELL (#1715) is the one cell the decorators change.  The
-	text's is ``[C]'' over the variable the decorators reassign, so a method
-	reading the class's name sees the decorated class once they have run, even
-	a method of the undecorated class when a decorator answers another object.
-	The helper's cell reads the HELPER's variable, which keeps the undecorated
-	class, so when the methods read the name the undecorated class's cell is
-	re-pointed at the decorated one here (``___irClassUndecorated___''),
-	guarded as the class-cell bind is: a metaclass may have answered something
-	that is not a class."
+	No closure cell is stored on the decorated object (#2400): the helper
+	stored the class's cells on the class it built, each reading its variable
+	-- the class's own name included -- by reference, so a method reading the
+	name sees what the binding below assigns."
 
-	| caps selfCaptured clsLeaf undLeaf inner |
-	caps := aPair isNil ifTrue: [#()] ifFalse: [(aPair at: 1) ifNil: [#()]].
-	selfCaptured := caps anySatisfy: [:c | c asString = name asString].
+	| clsLeaf |
 	clsLeaf := self ___irTempLeaf___: #'___irClassDecorated___' on: aBuilder.
-	inner := aCall.
-	selfCaptured ifTrue: [
-		undLeaf := self ___irTempLeaf___: #'___irClassUndecorated___' on: aBuilder.
-		inner := aBuilder assign: undLeaf from: aCall].
 	aBuilder add: (aBuilder
 		assign: clsLeaf
-		from: (self ___irApplyDecorators___: decoValues to: inner on: aBuilder)).
+		from: (self ___irApplyDecorators___: decoValues to: aCall on: aBuilder)).
 	"What follows the decorators is the class statement's own machinery, at
 	the ``class'' line with no map entry, as the helper send is."
 	aBuilder at: self beginPosition.
-	selfCaptured ifTrue: [
-		aBuilder
-			if: (aBuilder send: #isBehavior to: (aBuilder var: undLeaf) with: #() env: 0)
-			then: [
-				aBuilder add: (self
-					___irCellStore___: '___cell_' , name asString , '___'
-					of: undLeaf
-					value: (self ___irConstantBlockOf___: clsLeaf on: aBuilder)
-					on: aBuilder)]].
-	self ___emitIRCallerClassCellsOn___: aBuilder class: clsLeaf carried: carried names: aPair.
 	toModule
 		ifTrue: [
 			aBuilder add: (aBuilder
@@ -2257,7 +2172,7 @@ ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
 
 	The text arm (GRAIL_IR_CODEGEN=0) keeps the inline build, unchanged."
 
-	| clsLeaf importlibNode modName cells sel src preNodes preValues decoValues call |
+	| clsLeaf importlibNode modName sel src preNodes preValues decoValues call |
 	clsLeaf := self ___irTempLeaf___: #'___irModuleClass___' on: aBuilder.
 	modName := self ___enclosingModuleName___.
 	importlibNode := [aBuilder globalNamed: #'___importlib___'].
@@ -2296,15 +2211,6 @@ ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
 			sel := self ___irModuleHelperSelector___.
 			src := self ___irBuildClassHelper___: sel carrying: #() pre: preNodes
 				on: aBuilder nested: false module: true.
-			"A module-level class captures no enclosing local, so the walk leaves
-			no closure cell for the caller to store again after the decorators.
-			One it did leave would be a cell nothing here can fill: refused, as
-			an invariant failure, rather than built wrong."
-			cells := src classBuildEmitter callerCellNames.
-			(cells notNil and: [cells anySatisfy: [:names | names notNil and: [names notEmpty]]])
-				ifTrue: [
-					Error signal: 'IR module class helper for ' , name asString
-						, ' left closure cells for its caller: ' , cells printString].
 			aBuilder ___irNoteClassHelper___: sel source: src classSide: false.
 			aBuilder at: self beginPosition.
 			call := aBuilder ___irNoteClassHelperSend___:
@@ -2346,51 +2252,19 @@ ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___emitIRNestedCallerDecorationOf___: aCall values: decoValues cells: aPair with: e [
+ClassDefAst >> ___emitIRNestedCallerDecorationOf___: aCall values: decoValues with: e [
 	"___emitIRCallerDecorationOf___:..., for a decorated class nested in the
 	body of a class whose helper is being built through the emitter e: the
 	nested class's decorators are applied HERE, in the OUTER class's helper --
 	its class-body frame, which is where CPython applies them -- and not in
-	the nested class's own helper (#2387).  Then the nested class's closure
-	cells are stored again on the decorated class by the walk's own
-	___emitClosureCellStoresOn:className:saved:savedWrite:, through e: the
-	nested class carries the outer helper's captures in the outer helper's
-	order, so the reader and setter blocks the walk writes here are the ones
-	it would have written in the nested helper.  The class's own variable is
-	the outer helper's block temp emitNestedClass:on: opened for it, which the
-	enclosing emit binds."
+	the nested class's own helper (#2387).  The class's own variable is the
+	outer helper's block temp emitNestedClass:on: opened for it, which the
+	enclosing emit binds.  No closure cell is stored on the decorated object
+	(#2400): the nested helper stored them on the class it built."
 
-	| builder caps writes selfCaptured clsName undLeaf inner savedCaps savedWrites |
-	builder := e builder.
-	clsName := self ___stVarName___.
-	caps := aPair isNil ifTrue: [#()] ifFalse: [(aPair at: 1) ifNil: [#()]].
-	writes := aPair isNil ifTrue: [#()] ifFalse: [(aPair at: 2) ifNil: [#()]].
-	selfCaptured := caps anySatisfy: [:c | c asString = name asString].
-	inner := aCall.
-	selfCaptured ifTrue: [
-		undLeaf := self ___irTempLeaf___: #'___irClassUndecorated___' on: builder.
-		inner := builder assign: undLeaf from: aCall].
 	e statement: [
-		e assign: clsName from: [
-			self ___irApplyDecoratorsFrom___: 1 values: decoValues to: inner with: e]].
-	selfCaptured ifTrue: [
-		e
-			ifTrue: [e paren: [e send: #isBehavior env: 0 to: [e node: (builder var: undLeaf)]]]
-			inline: [
-				e send: #'___pyAttrStore___:put:' env: 1 to: [e node: (builder var: undLeaf)]
-					with: {[e symbol: '___cell_' , name asString , '___']. [e block: [e var: clsName]]}]].
-	savedCaps := CallAst classCapturedNames.
-	savedWrites := CallAst classCapturedWriteNames.
-	CallAst classCapturedNames: (IdentitySet withAll: caps).
-	CallAst classCapturedWriteNames: (IdentitySet withAll: writes).
-	[self
-		___emitClosureCellStoresOn: e
-		className: clsName
-		saved: savedCaps
-		savedWrite: savedWrites]
-		ensure: [
-			CallAst classCapturedNames: savedCaps.
-			CallAst classCapturedWriteNames: savedWrites].
+		e assign: self ___stVarName___ from: [
+			self ___irApplyDecoratorsFrom___: 1 values: decoValues to: aCall with: e]].
 	^ self
 
 ]
@@ -2459,8 +2333,7 @@ ClassDefAst >> ___emitIRNestedClassWith___: e [
 		(builder send: sel to: builder selfNode with: args env: 1)
 		selector: sel.
 	decoValues isEmpty ifFalse: [
-		^ self ___emitIRNestedCallerDecorationOf___: call values: decoValues
-			cells: hb classBuildEmitter callerCellNames with: e].
+		^ self ___emitIRNestedCallerDecorationOf___: call values: decoValues with: e].
 	e statement: [e assign: self ___stVarName___ from: [e node: call]]
 
 ]
@@ -2587,7 +2460,6 @@ ClassDefAst >> ___emitIRStatementOn___: aBuilder [
 		selector: sel.
 	decoValues isEmpty ifFalse: [
 		^ self ___emitIRCallerDecorationOf___: call values: decoValues
-			carried: carried cells: src classBuildEmitter callerCellNames
 			toModule: routesToModule toCell: routesToCell on: aBuilder].
 	"``global C; class C: ...'' binds the MODULE's C, not a temp of the
 	enclosing scope -- the same rule and the same store the assignment, the
@@ -2838,9 +2710,15 @@ ClassDefAst >> ___enclosingScopeIdentifierFor___: aSymbol [
 	the enclosing scope."
 
 	| probe |
-	(NameAst isReservedSmalltalkIdentifier: aSymbol) ifFalse: [^ aSymbol asString].
 	probe := NameAst with: aSymbol.
 	probe setParent: self parent.
+	"The receiver of the method this statement stands in, under whatever
+	name the method gives it -- a classmethod's ``cls'' is Smalltalk ``self''
+	there, and spelled bare it was an undeclared variable that cost the
+	whole method (#2585)."
+	(probe ___readsReceiverOfEnclosingMethod___: aSymbol pastClass: true)
+		ifTrue: [^ 'self'].
+	(NameAst isReservedSmalltalkIdentifier: aSymbol) ifFalse: [^ aSymbol asString].
 	^ (probe ___enclosingFuncDeclaresReservedParam___: aSymbol)
 		ifTrue: [NameAst ___transportIdentifierFor___: aSymbol]
 		ifFalse: [aSymbol asString]
@@ -2855,6 +2733,32 @@ ClassDefAst >> ___executionRecordExpression___ [
 	either."
 
 	^ '___executedAnnotations___'
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___forwardCapturesBeyondClassTo: savedCapturedNames writes: savedCapturedWriteNames [
+	"Register on the ENCLOSING class's captured sets every name this class
+	statement's captured sets hold that the statement reads from beyond that
+	class -- as ___emitClosureCellStoresOn:className:saved:savedWrite: does
+	for each cell it stores, without storing anything.
+
+	For the names the class's DECORATORS read, which register while the
+	decorators are emitted, inside this class's window and after both cell
+	emits.  A decorator is evaluated where the class statement stands, so a
+	name from beyond the enclosing method's class is a cell of THAT class
+	(AbstractNode >> ___headerLocalBeyondClass___:, FunctionDefAst >>
+	___printDecoratorNameWith___:name:).  The cell emit made after the decorators
+	used to forward them, and went with #2400."
+
+	savedCapturedNames isNil ifFalse: [
+		(CallAst classCapturedNames ifNil: [#()]) do: [:cap |
+			(self ___headerLocalBeyondClass___: cap asSymbol)
+				ifTrue: [savedCapturedNames add: cap asSymbol]]].
+	savedCapturedWriteNames isNil ifFalse: [
+		(CallAst classCapturedWriteNames ifNil: [#()]) do: [:cap |
+			(self ___headerLocalBeyondClass___: cap asSymbol)
+				ifTrue: [savedCapturedWriteNames add: cap asSymbol]]]
 
 ]
 
@@ -3193,12 +3097,19 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 	def built as a value or the annotate block runs after the class statement,
 	and an eager read can follow a call that rebinds the enclosing variable.
 	The copy is kept for a class-body ``nonlocal'' store, whose write-back
-	reads it.  Not for a capture spelled like the class's own variable, which
-	the build reads as the class under construction."
+	reads it.  Not for a capture spelled like the variable the class is built
+	in, which the build reads as the class under construction.
+
+	The class's own NAME is such a capture too when the class is built in a
+	block temp of its own (___buildsIntoBlockTemp___): the copy is the binding
+	the helper assigns and answers once the class is complete, but a read of
+	the name -- a lambda or comprehension in the body, run after the class
+	statement -- is the enclosing variable's, which a later statement may
+	rebind (#2426)."
 	carriedNames doWithIndex: [:c :i |
 		| ident |
 		ident := self ___enclosingScopeIdentifierFor___: c asSymbol.
-		(ident = bindName or: [ident = self ___stVarName___]) ifFalse: [
+		ident = self ___stVarName___ ifFalse: [
 			e carriedLeaf: (hb leafFor: ident asSymbol)
 				cell: (hb leafFor: ('___irCell_' , i printString , '___') asSymbol)
 				setter: (hb leafFor: ('___irSetter_' , i printString , '___') asSymbol)]].
@@ -3282,28 +3193,12 @@ ClassDefAst >> ___irCarriedCaptureNames___: localNames [
 ]
 
 { #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___irCarriedNamed___: aName in: carried [
-	"The carried capture spelled aName, or raise: a cell the caller stores
-	(___emitIRCallerClassCellsOn___:...) for a name the helper does not carry
-	is a drift between eligibility and the emit, which falls the def back to
-	text."
-
-	^ carried
-		detect: [:c | c asString = aName asString]
-		ifNone: [
-			Error signal: 'IR class helper for ' , name asString , ': captured '''
-				, aName asString , ''' is not carried']
-
-]
-
-{ #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irCarriedReaderBlockFor___: aName on: aBuilder [
 	"``[x]'' for the carried capture aName -- a REAL block over the enclosing
 	method's temp, which is what makes the class's cell read by reference.  The
 	read is ``var: leafFor:'', not ``localVar:'': bare, with no unbound guard,
 	because that is what the text's ``[x]'' compiles to.  The helper's argument
-	(___emitIRStatementOn___:), and the cell a caller stores after the
-	decorators (___emitIRCallerClassCellsOn___:...)."
+	(___emitIRStatementOn___:)."
 
 	^ aBuilder inBlockDo: [
 		| leaf |
@@ -4203,21 +4098,6 @@ ClassDefAst >> ___irCollectNonlocalNames___: aNode into: aSet [
 		nameSym == #parent ifFalse: [
 			self ___irCollectNonlocalNames___: (aNode instVarAt: i) into: aSet]].
 	^ self
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-ClassDefAst >> ___irConstantBlockOf___: aLeaf on: aBuilder [
-	"``[:c | [c]] value: <aLeaf>'' -- a block answering what aLeaf holds NOW.
-	The self-name cell a caller stores after the decorators (#2387) holds the
-	decorated class this way, because the caller's variable is a temp every
-	class statement of the frame shares: the text's ``[C]'' reads a block temp
-	of the class statement's own, made afresh each time it runs."
-
-	| outer |
-	outer := aBuilder blockWithArg: #'___irCellValue___' do: [:argLeaf |
-		aBuilder add: (aBuilder inBlockDo: [aBuilder add: (aBuilder var: argLeaf)])].
-	^ aBuilder send: #'value:' to: outer with: { aBuilder var: aLeaf } env: 0
 
 ]
 
@@ -10832,11 +10712,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	raised ``free variable 'limit' referenced before assignment in enclosing
 	scope'' -- test_enum's test_raise_custom_error_on_creation and
 	test_init_exception, where the free variable is an exception CLASS the
-	member __init__ raises.  PyEnumTypes worked around the self-name case alone
-	by pre-storing ___cell_<Name>___ for super(); this fixes the general case.
-
-	Repeated after the decorator loop (see below), because the self-name cell
-	must end up holding the DECORATED class."
+	member __init__ raises."
 	self
 		___emitClosureCellStoresOn: e
 		className: self ___stVarName___
@@ -11056,23 +10932,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						with: {[e braceArray: {clsVar}]. [e nilLiteral]}]]].
 	]]
 	] ensure: [CallAst inDecoratorEmit: (savedDecoFlag == true)]] value.
-	"CLOSURE CELLS (second emit).  See ___emitClosureCellStoresOn:className:saved:savedWrite:
-	-- the FIRST emit happens before the metaclass hook so a method that RUNS
-	during class construction can read its cells; this one repeats the stores
-	after the decorator loop so the self-name cell holds the FINAL, decorated
-	class object.  Idempotent: the same blocks, and the captured sets are
-	IdentitySets."
-	"When the caller applies the decorators it makes this emit too, after
-	them, so it is handed the names the cells are stored for (ClassDefAst >>
-	___emitIRCallerClassCellsOn___:...)."
-	callerDecorates
-		ifTrue: [e callerCellNames: { CallAst classCapturedNames. CallAst classCapturedWriteNames }]
-		ifFalse: [
-			self
-				___emitClosureCellStoresOn: e
-				className: self ___stVarName___
-				saved: savedCapturedNames
-				savedWrite: savedCapturedWriteNames].
+	"No closure cells after the decorators: the two emits above stored every
+	cell on the class the statement built, each reading its variable by
+	reference, so what the decorators answered needs none of its own (#2400;
+	___emitClosureCellStoresOn:className:saved:savedWrite: says why).  A name
+	the decorators themselves read from beyond an enclosing class is that
+	class's capture, though, and is forwarded to it."
+	self
+		___forwardCapturesBeyondClassTo: savedCapturedNames
+		writes: savedCapturedWriteNames.
 	CallAst classCapturedNames: savedCapturedNames.
 	CallAst classCapturedWriteNames: savedCapturedWriteNames.
 	CallAst classNeedsClassCell: savedNeedsClassCell.

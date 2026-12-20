@@ -34,7 +34,7 @@ see the deviation notes in the next section for what "partial" means.
 | Networking & IPC | socket, ssl, select, selectors, asyncio (stub), signal (stub) | mmap |
 | Internet Data Handling | email (message model + utils), json, mimetypes, base64, binascii, quopri | mailbox |
 | Structured Markup | html, html.entities, html.parser, xml.etree (partial) | xml.dom, xml.sax, xml.parsers.expat |
-| Internet Protocols | urllib.parse/request/error, http(+client/server/cookies/cookiejar), wsgiref (util+headers), uuid, socketserver, ipaddress, webbrowser (CPython's, unchanged) | urllib.robotparser, ftplib, poplib, imaplib, smtplib, xmlrpc |
+| Internet Protocols | urllib.parse/request/error, http(+client/server/cookies/cookiejar), wsgiref, uuid, socketserver, ipaddress, webbrowser (CPython's, unchanged) | urllib.robotparser, ftplib, poplib, imaplib, smtplib, xmlrpc |
 | Multimedia | — | wave, colorsys |
 | Internationalization | gettext (stub), locale (stub) | — |
 | GUIs with Tk | — | tkinter, turtle, IDLE (out of scope) |
@@ -87,9 +87,11 @@ the same name):
   written as `@_simple_enum(IntEnum)` has no `__members__` / member
   lookup.  `StrEnum` members with `__new__` arguments and three-arg
   `type(name, (IntEnum,), {...})` construction are also unsupported.
-  Together these are what stop CPython 3.14's `http/__init__.py` (and
-  therefore its `http/client.py`) from being taken as an unmodified
-  source drop — see the header of `src/python/stdlib/http/client.py`.
+  Together these are what stop CPython 3.14's `http/__init__.py` from
+  being taken as an unmodified source drop: Grail's declares `HTTPStatus`
+  and `HTTPMethod` as ordinary `IntEnum` / `StrEnum` subclasses, the
+  result `_simple_enum` would produce (see its header). With that, `http/client.py`
+  and `http/server.py` are CPython 3.14.8's, verbatim.
 - **glob** — no recursive `**` (raises ValueError).
 - **fnmatch** — full `[seq]`/`[!seq]` support; translate() is
   approximate.
@@ -171,8 +173,10 @@ the same name):
   explicitly an implementation detail in CPython, so this is legal),
   restricted to the value types marshal documents; code objects are
   unsupported, since Grail has no bytecode.
-- **wsgiref** — headers + util only; simple_server intentionally
-  absent (werkzeug is the serving path).
+- **wsgiref** — CPython 3.14.8's whole package since 2026-12-19,
+  `simple_server`, `handlers` and `validate` included (`test_wsgiref`
+  passes). It was Grail's own `headers` and `util` alone, with
+  werkzeug as the only serving path.
 - **email** (`EmailMessageTestCase`) — no output line folding (the
   generator writes flat messages only); policies are compat32-only (no
   EmailPolicy / structured headers); RFC 2047 header codecs and

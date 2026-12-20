@@ -7506,14 +7506,22 @@ Object >> ___allocateInstance___: positional kw: keywords [
 		and the no-argument form set no buffer at all -- every method on the
 		instance then read nil and died uncatchably.  Subclassing io.StringIO
 		did not work, which is what test_builtin's test_input_gh130163 does
-		three times over."
+		three times over.
+
+		CPython's stringio_new and bytesio_new IGNORE their arguments; only
+		__init__ reads them.  So a subclass with an __init__ of its own gets
+		an empty stream here, and its __init__ decides what it holds:
+		test_urllib2's ``MockResponse(io.StringIO)'' takes (code, msg,
+		headers, data) and calls ``io.StringIO.__init__(self, data)'', and
+		was refused with ``initial_value must be str or None, not int'' when
+		its code was taken for the initial value.  A subclass without one is
+		built by the class's own ``_new:kw:'', which binds the built-in's
+		whole signature: StringIO's newline and either keyword, which the
+		one-argument form here used to refuse or drop."
 		((self @env0:inheritsFrom: StringIO) @env0:or: [self @env0:inheritsFrom: BytesIO]) ifTrue: [
-			((positional @env0:size @env0:> 1) @env0:and: [(self ___hasUserInit___) @env0:not])
-				ifTrue: [TypeError ___signal___: (self @env0:name @env0:asString
-					@env0:, ' expected at most 1 argument, got ' @env0:, positional @env0:size @env0:printString)].
-			^ positional @env0:isEmpty
+			^ self ___hasUserInit___
 				ifTrue: [self @env1:__new__]
-				ifFalse: [self @env1:__new__: (positional @env0:at: 1)]].
+				ifFalse: [self @env1:_new: positional kw: keywords]].
 		"bytes/bytearray build their ENTIRE content in a classmethod
 		``__new__:'' too (bytes is immutable; Bytearray.gs likewise does
 		the whole copy there -- there is no ``__init__:'' for either), so

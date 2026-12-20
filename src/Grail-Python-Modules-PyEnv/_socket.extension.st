@@ -185,7 +185,13 @@ _socket >> gethostbyaddr: addr [
 	name @env0:isNil ifTrue: [
 		^ herror ___signal___:
 			('[Errno 1] Unknown host: ' @env0:, addr @env0:asString)].
-	^ { name @env0:asString . #() . { addr @env0:asString } }
+	"A tuple of (str, list, list), as CPython's: socket.getfqdn inserts into
+	the alias list, which a bare Array refused (CPython's http.server calls
+	getfqdn when it binds)."
+	^ tuple @env0:withAll: {
+		name @env0:asString .
+		list @env0:withAll: #() .
+		list @env0:withAll: { addr @env0:asString } }
 
 ]
 
@@ -200,8 +206,10 @@ _socket >> gethostbyname_ex: aName [
 	(addrs @env0:isNil @env0:or: [addrs @env0:isEmpty]) ifTrue: [
 		^ gaierror ___signal___:
 			('[Errno -2] Name or service not known: ' @env0:, aName @env0:asString)].
-	^ { aName @env0:asString . #() .
-		(addrs @env0:collect: [:a | a @env0:asString]) @env0:asArray }
+	^ tuple @env0:withAll: {
+		aName @env0:asString .
+		list @env0:withAll: #() .
+		list @env0:withAll: (addrs @env0:collect: [:a | a @env0:asString]) }
 
 ]
 

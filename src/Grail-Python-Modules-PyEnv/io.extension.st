@@ -37,7 +37,8 @@ io >> ___pyioModule___ [
 
 { #category : 'Grail-Pure-Python Layer' }
 io >> ___registerGrailStreams___: aPyioModule [
-	"Tell _pyio's ABCs that Grail's StringIO and BytesIO belong to them.
+	"Tell _pyio's ABCs that Grail's StringIO, BytesIO and file classes belong
+	to them.
 
 	CPython's StringIO IS a TextIOBase and its BytesIO IS a BufferedIOBase --
 	``io.StringIO.__mro__'' is (StringIO, _TextIOBase, _IOBase, object).
@@ -62,14 +63,27 @@ io >> ___registerGrailStreams___: aPyioModule [
 	ABCs are built, because _pyio is rebuilt whenever the canonical generation
 	moves and a registration against a stale class would be silently lost.
 
-	Guarded: a _pyio that is missing either name must not stop io from
+	The FILES open() answers are Grail's too, and outside the hierarchy in
+	the same way: none of them was even an io.IOBase.  http.client sends a
+	text-file body encoded only ``if isinstance(f, io.TextIOBase)'', so a
+	text file's str went out unencoded (test_httplib test_text_file_body).
+	TextIOWrapper is registered as a TextIOBase and FileIO as an IOBase.
+	NOT FileIO as a BufferedIOBase, though CPython's open(p, 'rb') answers a
+	BufferedReader: Grail's TextIOWrapper is a SUBCLASS of FileIO, so every
+	text file would then claim to be buffered binary as well -- a false
+	answer, where the missing one is only an absent one.
+
+	Guarded: a _pyio that is missing any of the names must not stop io from
 	loading, since nothing else here needs the registration to have happened."
 
-	[ | tb bb |
+	[ | tb bb ib |
 	  tb := aPyioModule @env1:___pyAttrLoad___: #'TextIOBase'.
 	  tb @env1:register: StringIO.
+	  tb @env1:register: TextIOWrapper.
 	  bb := aPyioModule @env1:___pyAttrLoad___: #'BufferedIOBase'.
-	  bb @env1:register: BytesIO ]
+	  bb @env1:register: BytesIO.
+	  ib := aPyioModule @env1:___pyAttrLoad___: #'IOBase'.
+	  ib @env1:register: FileIO ]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]
 

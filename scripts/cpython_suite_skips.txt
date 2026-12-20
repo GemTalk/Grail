@@ -699,3 +699,5 @@ test.test_doctest|test_doctest.test_pdb_set_trace_nested|pdb.set_trace() halts i
 test.test_class|TestInlineValues.test_no_flags_for_slots_class|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
 test.test_class|TestInlineValues.test_both_flags_for_regular_class|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
 test.test_class|TestInlineValues.test_managed_dict_only_for_varsized_subclass|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
+# test_httpservers: a response the test drops still holds the connection open.
+test.test_httpservers|RequestHandlerLoggingTestCase.test_get|discards self.con.getresponse() and relies on refcount finalization to close its socket file; the HTTP/1.1 keep-alive handler then waits in readline for a next request that never comes, and tearDown's server.shutdown() waits for that handler -- the session hangs (Grail's GC is not refcounted)

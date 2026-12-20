@@ -1157,9 +1157,12 @@ test.test_atexit
 #
 #   http_cookies       32t 12F  2E  CookieError not raised (4); js_output's
 #                                   text (2)
-#   httplib           142t 33F 57E  no CONNECT tunnel or proxy (16; Grail's
-#                                   http.client refuses it by design); no
-#                                   HTTPResponse.read1 (15) or .peek (6)
+#   httplib           147t          OK, 5 skip, since 2026-12-19: the test
+#                                   is now 3.14.8's and http.client is
+#                                   CPython's (block test_httpservers, below).
+#                                   It was 142t 33F 57E against Grail's
+#                                   hand-written client: no CONNECT tunnel or
+#                                   proxy, no HTTPResponse.read1 or .peek
 #   mailbox           376t      5E  str.endswith given bytes (5)
 #   minidom           131t         OK, with xml.dom.expatbuilder (#2729)
 #   xml_dom_xmlbuilder  4t         OK, likewise
@@ -1171,6 +1174,11 @@ test.test_atexit
 #
 # Together they take about 290 s of module time; the codec modules are the
 # slow ones (jp 68 s, iso2022 56 s, cn 30 s).
+#
+# Since 2026-12-20 (#2760) test_http_cookies and test_minidom are 3.14.8's,
+# and http/cookies.py is CPython 3.14.8's in place of Grail's hand-written
+# subset, which accounted for every one of http_cookies' 14 F+E above:
+# http_cookies 33t OK, 1 skip; minidom 133t OK, 1 skip.
 test.test_http_cookies
 test.test_httplib
 test.test_mailbox
@@ -1395,14 +1403,14 @@ test.test_runpy
 # xmlrpc and both tests are CPython 3.14.8's, verbatim, and socketserver
 # replaces Grail's 240-line subset with CPython's.  Measured on Darwin arm64:
 #
-#   xmlrpc     94t 2F 1E 9 skip  all three are Grail's http.server subset:
-#                                it parses headers with its own HTTPMessage
-#                                and ignores the handler's MessageClass
-#                                (FailingServerTestCase, 2F), and its
-#                                ``responses'' maps a code to a phrase, not
-#                                (phrase, description) (test_cgi_get).  The
-#                                9 skips are @requires_resource('walltime'),
-#                                which CPython's ``python -m test'' skips too
+#   xmlrpc     94t 9 skip        OK since http.server is CPython's too
+#                                (block test_httpservers, below).  It was
+#                                2F 1E against Grail's http.server subset,
+#                                which parsed headers with its own
+#                                HTTPMessage, ignoring the handler's
+#                                MessageClass.  The 9 skips are
+#                                @requires_resource('walltime'), which
+#                                CPython's ``python -m test'' skips too
 #   docxmlrpc   9t               OK
 #
 # Both timed out before: socketserver's shutdown() was lost when it came
@@ -1412,3 +1420,46 @@ test.test_runpy
 # does not enable either.
 test.test_xmlrpc
 test.test_docxmlrpc
+# --- test_httpservers (added 2026-12-19): CPython's http.server and http.client ---
+#
+# http/server.py, http/client.py and test_httpservers.py are CPython 3.14.8's,
+# verbatim, replacing Grail's http.server subset and its hand-written
+# http.client; test_httplib.py moves to 3.14.8's with them.  Two runtime gaps
+# the new http.client found are fixed with it: bytes + any buffer (send()
+# concatenates an array.array), and open()'s files are io ABCs (a text file
+# body is encoded only if it is an io.TextIOBase).  Measured on Darwin arm64:
+#
+#   httpservers  93t 4F 21 skip  "dq" in a file or directory name: GemStone
+#                                drops the quotes from every path (#2781,
+#                                test_list_dir_escape_dirname/_filename);
+#                                getaddrinfo reports '::' as AF_INET (#2752,
+#                                test_server_test_ipv6); and test_all, only
+#                                in a database upgraded from the old
+#                                http.server, whose rebuilt module keeps the
+#                                old HTTPMessage (#2779; a fresh install
+#                                passes it).  16 of the skips are the CGI
+#                                tests, which need subprocess; 4 are
+#                                CPython's own; 1 is the harness's
+#                                (cpython_suite_skips.txt: a dropped
+#                                response holds its connection open without
+#                                refcounting)
+test.test_httpservers
+# --- test_wsgiref, test_urllib2 (added 2026-12-19) ---
+#
+# wsgiref is CPython 3.14.8's whole package, verbatim, replacing Grail's own
+# headers and util (it had no simple_server, handlers or validate); both
+# tests are 3.14.8's.  They run over CPython's http.server and http.client
+# (block test_httpservers, above).  test_urllib2 needed io.StringIO and
+# io.BytesIO subclasses built as CPython builds them: its MockResponse takes
+# (code, msg, headers, data) and calls io.StringIO.__init__ itself, and Grail
+# took the code for the initial value; and test.support.is_libssl_fips_mode.
+# Measured on Darwin arm64:
+#
+#   wsgiref    45t 1 skip        OK; the skip needs signal.pthread_kill
+#   urllib2    84t 3 skip        OK; CPython skips test_winreg_proxy_bypass
+#                                too, and the other two need the
+#                                ``network'' resource (test_ftp_error,
+#                                which CPython's ``python -m test'' skips
+#                                too) and subprocess (test_http_body_pipe)
+test.test_wsgiref
+test.test_urllib2

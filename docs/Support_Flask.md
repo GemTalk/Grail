@@ -822,6 +822,8 @@ Existing stub modules that need extending later: `typing`,
       header parsing, `do_<METHOD>` dispatch, `send_response` /
       `send_header` / `end_headers`).  Header parsing is a line split, not
       `email`; `date_time_string` is a fixed valid HTTP date.
+      (2026-12-19: `socketserver`, `http.server` and `http.client` have
+      since been replaced by CPython 3.14.8's, verbatim.)
     - `werkzeug.serving` — `make_server` / `run_simple` /
       `BaseWSGIServer(HTTPServer)` / `WSGIRequestHandler(BaseHTTPRequestHandler)`.
     Verified: a flask app served over a real socket through the full stack
