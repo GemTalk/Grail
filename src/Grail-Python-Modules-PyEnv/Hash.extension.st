@@ -1,13 +1,67 @@
 Extension { #name : 'Hash' }
 
 { #category : 'Grail-Instance Creation' }
+Hash class >> ___algorithmNamed___: aName [
+	"The algorithm Symbol hashlib.new(aName) makes, or nil when there is none.
+
+	CPython's OpenSSL lookup takes the SHA-1/SHA-2 and MD5 names in any case
+	(``hashlib.new('SHA256').name'' is 'sha256') and the SHA-3 ones only as
+	written.  Compared as Symbols, by identity: the kernel's string = is a
+	collation, not equality."
+
+	| sym |
+	sym := aName @env0:asString @env0:asSymbol.
+	(#(#md5 #sha1 #sha224 #sha256 #sha384 #sha512 #sha3_224 #sha3_256 #sha3_384 #sha3_512)
+		@env0:includesIdentical: sym) ifTrue: [^ sym].
+	sym := aName @env0:asString @env0:asLowercase @env0:asSymbol.
+	(#(#md5 #sha1 #sha224 #sha256 #sha384 #sha512) @env0:includesIdentical: sym)
+		ifTrue: [^ sym].
+	^ nil
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+Hash class >> ___bytesToHash___: data [
+	"data as the ByteArray a hash object takes in, or CPython's TypeError.
+
+	Every object with the buffer protocol hashes: bytes, bytearray, memoryview,
+	array.array (the last two through their own tobytes()).  A str is refused
+	with its own message.  This used to send #asByteArray to anything, so a str
+	hashed as its UTF-8 and an int raised a Smalltalk MessageNotUnderstood that
+	no Python ``except'' catches and that ended the whole run (test_hmac's
+	invalid-type checks: ``hmac.new(b'key', 1, 'sha256')'')."
+
+	(data isKindOf: ByteArray) ifTrue: [^ data].
+	(data isKindOf: CharacterCollection) ifTrue: [
+		^ TypeError ___signal___: 'Strings must be encoded before hashing'].
+	(data ___respondsTo___: #'tobytes') ifTrue: [
+		| got |
+		got := data @env1:tobytes.
+		(got isKindOf: ByteArray) ifTrue: [^ got]].
+	((data isKindOf: Number)
+		or: [(data == nil) or: [(data == None)
+		or: [(data isKindOf: Collection)
+		or: [(data @env0:respondsTo: #asByteArray) not]]]]) ifTrue: [
+			^ TypeError ___signal___: 'object supporting the buffer API required'].
+	^ data @env0:asByteArray
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 Hash class >> algo: algoSym data: someBytes [
 	"Construct a fresh Hash for ``algoSym``, optionally pre-seeded
-	with ``someBytes`` (or nil for empty)."
+	with ``someBytes`` (or nil for empty).  An algorithm hashlib does not
+	have is CPython's ValueError here, at construction: it used to make a
+	Hash that failed only when asked for its digest, so ``hmac.new(key,
+	digestmod='unknown')'' succeeded."
 
-	| h |
+	| h sym |
+	sym := self ___algorithmNamed___: algoSym.
+	sym == nil ifTrue: [
+		^ ValueError ___signal___: 'unsupported hash type ' @env0:, algoSym @env0:asString].
 	h := self @env0:new.
-	h @env0:_initAlgo: algoSym data: someBytes.
+	h @env0:_initAlgo: sym
+		data: (someBytes == nil ifTrue: [nil] ifFalse: [self ___bytesToHash___: someBytes]).
 	^ h
 
 ]
@@ -113,14 +167,12 @@ Hash >> name [
 
 { #category : 'Grail-Hash Protocol' }
 Hash >> update: data [
-	"Append ``data`` (bytes / str / bytearray) to the buffer."
+	"Append ``data'' -- any object with the buffer protocol -- to the buffer;
+	anything else is CPython's TypeError (Hash class >> ___bytesToHash___:)."
 
 	data ifNil: [^ None].
-	(data isKindOf: ByteArray) ifTrue: [
-		self @env0:dynamicInstVarAt: #buffer put: ((self @env0:dynamicInstVarAt: #buffer) @env0:, data)
-	] ifFalse: [
-		self @env0:dynamicInstVarAt: #buffer put: ((self @env0:dynamicInstVarAt: #buffer) @env0:, data @env0:asByteArray)
-	].
+	self @env0:dynamicInstVarAt: #buffer
+		put: ((self @env0:dynamicInstVarAt: #buffer) @env0:, (Hash ___bytesToHash___: data)).
 	^ None
 
 ]

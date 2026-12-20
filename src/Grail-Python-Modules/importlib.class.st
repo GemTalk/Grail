@@ -91,7 +91,7 @@ importlib class >> ___allowBaseChange___: aKey while: aBlock [
 importlib class >> ___allowBaseChanges___: keys while: aBlock [
 	"Run aBlock with the base-change refusal lifted for every key in keys: what
 	an install's redeploy does for the base changes no stored instance depends
-	on (___grailUninhabitedBaseChanges___:)."
+	on (___grailUninhabitedClassKeys___:)."
 
 	| st allowed |
 	st := SessionTemps current.
@@ -112,6 +112,21 @@ importlib class >> ___allowVanished___: aModuleName while: aBlock [
 	allowed isNil ifTrue: [allowed := Set new. st at: #'GrailVanishedAllowed' put: allowed].
 	allowed add: aModuleName asString.
 	^ aBlock ensure: [allowed remove: aModuleName asString ifAbsent: []]
+
+]
+
+{ #category : 'Grail-Class Keywords' }
+importlib class >> ___applyClassKeywords___: aDict to: aClass [
+	"What the class-keyword loop does for a named ``boundary='' and
+	``metaclass='', for a header with a ``**splat'' (ClassDefAst >>
+	___hasKeywordSplat___): aDict is the header's one keyword dict
+	(___classKeywordsFrom___:), so whether either is there is asked now."
+
+	(aDict @env0:includesKey: 'boundary') ifTrue: [
+		aClass @env1:___grailSetClassBoundary___: (aDict @env0:at: 'boundary')].
+	(aDict @env0:includesKey: 'metaclass') ifTrue: [
+		aClass @env1:___grailSetKeywordMetaclass___: (aDict @env0:at: 'metaclass')].
+	^ aClass
 
 ]
 
@@ -2210,7 +2225,7 @@ importlib class >> ___canonicalSubclassOf: aParent name: aName module: aModuleNa
 		and: [(self ___isMetaclassBuilt___: aParent) not]]]]]]) ifTrue: [
 			"Recorded, so the session that owns a clean transaction -- an
 			install's redeploy -- can find which keys were refused, and rebuild
-			those no stored instance depends on (___grailUninhabitedBaseChanges___:)."
+			those no stored instance depends on (___grailUninhabitedClassKeys___:)."
 			(SessionTemps current at: #'GrailRefusedBaseChanges' ifAbsentPut: [Set new]) add: key.
 			^ ImportError @env1:___signal___:
 				'class ' , key , ' changed its bases (' ,
@@ -2418,6 +2433,69 @@ importlib class >> ___classAttrBinding___: aSelector ofClass: aClass comesAfter:
 	linearization := [self ___mroOf___: aClass] on: Error do: [:error | error return: #()].
 	sourceIndex := linearization indexOf: aSource.
 	^ sourceIndex > 0 and: [(linearization indexOf: owner thisClass) > sourceIndex]
+
+]
+
+{ #category : 'Grail-Class Keywords' }
+importlib class >> ___classKeyword___: aName in: aDict [
+	"The value of the class keyword aName in a header with a ``**splat''
+	(___classKeywordsFrom___:), or nil when the header has none -- what
+	ClassDefAst reads from the keyword's own temp when every name is written."
+
+	^ aDict @env0:at: aName otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Keywords' }
+importlib class >> ___classKeywords___: aDict withholding: someNames [
+	"The keywords of a header with a ``**splat'' (___classKeywordsFrom___:)
+	other than someNames, as a new dict in header order, or nil when none are
+	left -- what ClassDefAst >> printClassKeywordsDictOn:withholding: writes
+	out at compile time when every keyword has a name.  A new dict each time:
+	__prepare__ and __init_subclass__ are each handed their own, as CPython
+	hands each its own copy."
+
+	| d |
+	d := PyDict @env0:new.
+	aDict @env0:keysAndValuesDo: [:k :v |
+		(someNames @env0:includes: k) ifFalse: [d @env0:at: k put: v]].
+	d @env0:isEmpty ifTrue: [^ nil].
+	^ d
+
+]
+
+{ #category : 'Grail-Class Keywords' }
+importlib class >> ___classKeywordsFrom___: pairs [
+	"Every keyword of a class header that has a ``**splat'' -- ``class
+	C(*bases, metaclass=M, **kwds)'' -- as one new dict (ClassDefAst >>
+	___hasKeywordSplat___).  pairs is {name. value. name. value ...} in header
+	order, the name nil for a splat.
+
+	Built as CPython's compiler builds a call's keywords and with its errors,
+	named for __build_class__ as CPython names them: a splat must be a mapping
+	(``argument after ** must be a mapping, not int''), its keys strings
+	(``keywords must be strings''), and a name given twice is refused
+	(``got multiple values for keyword argument 'metaclass'''), however the
+	two were written.  The splatted mapping is the caller's and is only read:
+	test_metaclass checks that ``class C(**kwds)'' leaves kwds as it was."
+
+	| d callee |
+	callee := (builtins @env1:instance) @env1:___pyAttrLoad___: #'__build_class__'.
+	d := PyDict @env0:new.
+	1 to: pairs @env0:size by: 2 do: [:i |
+		| k v |
+		k := pairs @env0:at: i.
+		v := pairs @env0:at: i + 1.
+		k == nil
+			ifTrue: [
+				| m |
+				m := v @env1:___pyKwargsSplatFor___: callee.
+				m @env0:keysDo: [:key |
+					(key @env0:isKindOf: CharacterCollection) ifFalse: [
+						^ TypeError @env1:___signal___: 'keywords must be strings']].
+				d @env1:___pyMergeKeywords___: m for: callee]
+			ifFalse: [d @env1:___pyKeyword___: k put: v for: callee]].
+	^ d
 
 ]
 
@@ -4710,12 +4788,43 @@ importlib class >> ___grailDropCanonicalClass___: aKey [
 			'unlink them (gemdb.root, and whatever else holds them), and if you already ' ,
 			'have, run gemdb.admin.garbage_collect() -- this counts what the repository ' ,
 			'HOLDS, and an unlinked object stays there until it is collected'].
-	reg removeKey: aKey asString ifAbsent: [].
-	(UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil) ifNotNil: [:bag |
-		[bag removeAll: (Array with: cls)] on: Error do: [:e | e return: nil]].
-	(self ___grailNamespace___ at: #'GrailTransientClassAttrClasses' otherwise: nil) ifNotNil: [:set |
-		set remove: cls ifAbsent: []].
+	self ___grailForgetCanonicalClass___: cls key: aKey.
 	^ Array with: 1 with: 0
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailDropUninhabitedVanishedClasses___ [
+	"Drop the classes the last vanished-class refusal named
+	(___grailRefuseVanishedClasses___:, which records them), when nothing is
+	stored against any of them, and answer their keys; answer an empty Array and
+	drop nothing otherwise.  Runs in the caller's transaction, which must be
+	clean: an install's redeploy calls it after aborting a refused rebuild, and
+	the rebuild that follows commits the drop with it, or aborts both.
+
+	What ___grailUninhabitedClassKeys___: does for a base change, for a class
+	the source stopped defining.  The refusal exists for stored instances; with
+	none, drop_class would succeed at once, and the install does what it would.
+	All or nothing, because a module that still stops defining one inhabited
+	class is refused whatever else is dropped.
+
+	Measured case: Grail's own http.server defined HTTPMessage and
+	_HeaderLimitError, and CPython's, which replaced it, defines neither.  Every
+	database that had imported http.server (werkzeug does, so every Flask app)
+	was refused on its first import after the upgrade, though nothing stored
+	either class."
+
+	| keys uninhabited reg |
+	keys := SessionTemps current at: #'GrailVanishedClasses' otherwise: #().
+	SessionTemps current removeKey: #'GrailVanishedClasses' ifAbsent: [].
+	keys isEmpty ifTrue: [^ #()].
+	uninhabited := self ___grailUninhabitedClassKeys___: keys.
+	uninhabited size = keys size ifFalse: [^ #()].
+	reg := self ___canonicalClassRegistry___.
+	keys do: [:k |
+		(reg at: k asString otherwise: nil) ifNotNil: [:cls |
+			self ___grailForgetCanonicalClass___: cls key: k]].
+	^ keys asArray
 
 ]
 
@@ -4731,6 +4840,21 @@ importlib class >> ___grailFiledModuleClass___: aClass under: aKey [
 	app isNil ifTrue: [^ false].
 	d := app at: #'GrailModuleClasses' otherwise: nil.
 	^ d notNil and: [(d at: aKey otherwise: nil) == aClass]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailForgetCanonicalClass___: aClass key: aKey [
+	"Take aClass out of the schema under aKey, ``module.Class'': the canonical
+	registry, the class set, and the transient class-attribute set.  No check:
+	the caller has established that nothing is stored against it
+	(___grailDropCanonicalClass___:, ___grailDropUninhabitedVanishedClasses___)."
+
+	self ___canonicalClassRegistry___ removeKey: aKey asString ifAbsent: [].
+	(UserGlobals at: #'GrailCanonicalClassSet' otherwise: nil) ifNotNil: [:bag |
+		[bag removeAll: (Array with: aClass)] on: Error do: [:e | e return: nil]].
+	(self ___grailNamespace___ at: #'GrailTransientClassAttrClasses' otherwise: nil) ifNotNil: [:set |
+		set remove: aClass ifAbsent: []]
 
 ]
 
@@ -5433,6 +5557,10 @@ importlib class >> ___grailRefuseVanishedClasses___: aModuleName [
 			(((tail includes: $.) not and: [(minted includes: ks) not])
 				and: [(v isKindOf: Behavior) and: [(tail endsWith: '()') not]]) ifTrue: [vanished add: ks]]].
 	vanished isEmpty ifTrue: [^ self].
+	"Recorded, as a refused base change is, so the session that owns a clean
+	transaction -- an install's redeploy -- can drop the classes no stored
+	object depends on and rebuild (___grailDropUninhabitedVanishedClasses___)."
+	SessionTemps current at: #'GrailVanishedClasses' put: vanished asArray.
 	names := ''.
 	vanished asSortedCollection do: [:n |
 		names := names isEmpty ifTrue: [n] ifFalse: [names , ', ' , n]].
@@ -5752,14 +5880,16 @@ importlib class >> ___grailTmpIndex___ [
 ]
 
 { #category : 'Grail-Canonical Classes' }
-importlib class >> ___grailUninhabitedBaseChanges___: keys [
+importlib class >> ___grailUninhabitedClassKeys___: keys [
 	"The keys, of those in keys, whose class no stored object depends on: no
 	instance of the registered class, nor of any class below it -- the
 	registry's subtree (___grailSlotSubtree___, every namespace the session
 	reads) and every Smalltalk subclass, so a method-local class is counted
 	too.  The base-change refusal protects stored instances; with none, the
 	rebuild against the new bases strands nothing, and an install rebuilds it
-	rather than leaving every application session to be refused.
+	rather than leaving every application session to be refused.  The
+	vanished-class refusal is the same, and so is its answer
+	(___grailDropUninhabitedVanishedClasses___).
 
 	Measured case: Grail c8cbc92 shipped its own email.message, with
 	EmailMessage(Message); later releases ship CPython's, with Message <-
@@ -12552,10 +12682,25 @@ importlib class >> ___recordDepsOf___: aName srcHash: srcHash names: importedNam
 	got a different value from the first, and 46 of 156 freshly deployed
 	modules read as stale in every later session.
 
+	NOR DOES A BUILD WHOSE INPUTS ARE THE RECORDED ONES -- the same source
+	hash, the same dependencies at the same generations, under the same
+	runtime generation -- even though it counts as a change.  That is a module
+	deployFrameworks un-registered (itertools, threading, re, dataclasses: it
+	drops their instance and hash so the suite can reset them, and keeps this
+	record), imported again: with no hash it is a first build, so it used to
+	get a new generation every time.  random records itertools, so a
+	framework deploy that re-imported itertools before importing random
+	rebuilt random under a new generation, and every deployed module that had
+	recorded the old one -- werkzeug.test, so all of flask -- read as stale
+	in the next session, which rebuilt them and moved random again: the
+	Flask deploy acceptance's warm bind wrote 5,739 objects.  The source hash
+	is kept in the fourth slot for this comparison; a record without one
+	moves, once.
+
 	A dependency still executing -- an ancestor on the collector stack, i.e.
 	a circular import -- is left out: it has no final generation yet."
 
-	| inProgress seen deps rec gen stream |
+	| inProgress seen deps rec gen stream runtimeGen |
 	inProgress := Set new.
 	self ___depCollectorStack___ do: [:e | inProgress add: (e at: 1)].
 	seen := Set new.
@@ -12567,7 +12712,12 @@ importlib class >> ___recordDepsOf___: aName srcHash: srcHash names: importedNam
 			g := self ___recordedGenerationOf___: ns.
 			g isNil ifFalse: [deps add: { ns . g }]]].
 	rec := self ___canonicalModuleDeps___ ifNotNil: [:reg | reg at: aName asString otherwise: nil].
-	(aBoolean not and: [rec notNil])
+	runtimeGen := UserGlobals at: #'GrailRuntimeGeneration' otherwise: 0.
+	(rec notNil and: [aBoolean not or: [
+			rec size >= 4
+				and: [(rec at: 4) = srcHash
+				and: [(rec at: 3) = runtimeGen
+				and: [(rec at: 2) = deps asArray]]]]])
 		ifTrue: [gen := rec at: 1]
 		ifFalse: [
 			"Deterministic in its inputs, so two sessions rebuilding the same
@@ -12579,10 +12729,11 @@ importlib class >> ___recordDepsOf___: aName srcHash: srcHash names: importedNam
 			deps do: [:pair | stream nextPut: $|; nextPutAll: (pair at: 1); nextPut: $=; nextPutAll: (pair at: 2) asString].
 			gen := stream contents sha1Sum].
 	"The third slot is the runtime generation it was built under: an install
-	moves that, and ___isCurrentModule___: then reads the module as stale."
+	moves that, and ___isCurrentModule___: then reads the module as stale.  The
+	fourth is the source hash it was built from (above)."
 	self ___canonicalModuleDepsForWrite___
 		at: aName asString
-		put: { gen . deps asArray . UserGlobals at: #'GrailRuntimeGeneration' otherwise: 0 }.
+		put: { gen . deps asArray . runtimeGen . srcHash }.
 	"Built here, so current for the rest of the session; and every OTHER
 	module's verdict may have depended on the old version."
 	SessionTemps current removeKey: #'GrailModuleCurrency' ifAbsent: [].

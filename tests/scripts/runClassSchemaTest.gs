@@ -13,8 +13,10 @@ output pushnew runClassSchemaTest.out
 !
 ! Session 1 deploys a fixture module with a committed instance and then, for
 ! each class-level edit, checks that the import refuses and that the named
-! command moves the data rather than stranding it.  Session 2 logs in fresh
-! and leaves the repository clean.
+! command moves the data rather than stranding it.  Session 2 does what an
+! install's redeploy (scripts/redeployModules.gs) does with a class the source
+! stopped defining, for a module of its own.  Session 3 logs in fresh and
+! leaves the repository clean.
 iferr 1 where
 iferr 2 output pop
 iferr 3 where
@@ -286,7 +288,130 @@ System commit
 logout
 
 ! ===========================================================================
-! Session 2 -- a fresh login: the repository is left clean.
+! Session 2 -- an install drops a vanished class nothing is stored against.
+! ===========================================================================
+! scripts/redeployModules.gs, after a refused rebuild, aborts and asks importlib
+! ___grailDropUninhabitedVanishedClasses___, then rebuilds; this is that
+! sequence.  A fresh login, because the refusal records its keys in
+! SessionTemps, and a module of its own, so session 1's fixture and session 3's
+! fresh import are untouched.
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython path modName f r reg dropped load |
+out := GsFile stdout.
+failures := 0.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:src |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: src.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+modName := 'grail_clsvanish_' , System myUserProfile userId asString.
+path := '/tmp/' , modName , '.py'.
+load := [:source |
+  f := GsFile openWriteOnServer: path.
+  f nextPutAll: source.
+  f close.
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  [importlib loadModuleFromPath: path name: modName. 'ran']
+    on: ImportError do: [:ex | ex return: 'refused']].
+"Revision 1: Keep, Spare and Held, and one committed instance, a Held."
+load value: 'import gemdb
+
+
+class Keep:
+    pass
+
+
+class Spare:
+    pass
+
+
+class Held:
+    pass
+
+
+gemdb.root["grail_clsvanish_held"] = Held()
+'.
+System commitTransaction ifFalse: [^ self error: 'vanish setup: the fixture commit failed'].
+[
+"9. Spare and Held both vanish, and Held has an instance: nothing is dropped,
+for the module is refused whatever else goes."
+r := load value: 'class Keep:
+    pass
+'.
+check value: 'two vanished classes are refused at import' value: r = 'refused'.
+System abortTransaction.
+dropped := importlib ___grailDropUninhabitedVanishedClasses___.
+reg := importlib ___canonicalClassRegistry___.
+check value: 'an install drops nothing while one vanished class holds an instance'
+  value: (dropped isEmpty
+    and: [(reg at: modName , '.Spare' otherwise: nil) notNil
+    and: [(reg at: modName , '.Held' otherwise: nil) notNil]]).
+check value: 'and writes nothing' value: System needsCommit not.
+
+"10. Only Spare vanishes, and nothing is stored against it: it is dropped,
+the module rebuilds, and the one commit carries both."
+r := load value: 'class Keep:
+    pass
+
+
+class Held:
+    pass
+'.
+check value: 'the uninhabited vanished class is refused at import too' value: r = 'refused'.
+System abortTransaction.
+dropped := importlib ___grailDropUninhabitedVanishedClasses___.
+check value: 'an install drops the vanished class nothing is stored against'
+  value: dropped asArray = (Array with: modName , '.Spare').
+(importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+r := [importlib loadModuleFromPath: path name: modName. 'ran']
+  on: ImportError do: [:ex | ex return: 'refused: ' , (ex messageText ifNil: [''])].
+check value: 'and the module then rebuilds' value: r = 'ran'.
+check value: 'and the rebuild commits the drop with it' value: System commitTransaction.
+reg := importlib ___canonicalClassRegistry___.
+check value: 'Spare has left the schema and Held has not'
+  value: ((reg at: modName , '.Spare' otherwise: nil) isNil
+    and: [(reg at: modName , '.Held' otherwise: nil) notNil]).
+r := evalPython value: '
+import gemdb, sys
+str(type(gemdb.root["grail_clsvanish_held"]) is sys.modules["' , modName , '"].Held)
+'.
+check value: 'the stored Held is still an instance of the class the module defines'
+  value: r = 'True'.
+] ensure: [
+  evalPython value: '
+import gemdb
+gemdb.root.pop("grail_clsvanish_held", None)
+gemdb.commit()
+'.
+  [GsFile removeServerFile: path] on: Error do: [:e | ].
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  System commit
+].
+UserGlobals at: #'Grail_clsschema_failures'
+  put: (UserGlobals at: #'Grail_clsschema_failures' otherwise: 1) + failures.
+System commit
+%
+logout
+
+! ===========================================================================
+! Session 3 -- a fresh login: the repository is left clean.
 ! ===========================================================================
 login
 run
@@ -333,6 +458,6 @@ failures = 0
     ExitClientError signal: 'class-schema regressions passed!' status: 0]
   ifFalse: [
     out nextPutAll: 'gemdb.schema class-level regressions FAILED: '; print: failures;
-        nextPutAll: ' check(s) -- see session 1 above.'; cr.
+        nextPutAll: ' check(s) -- see sessions 1 and 2 above.'; cr.
     ExitClientError signal: 'class-schema regressions failed!' status: 1]
 %

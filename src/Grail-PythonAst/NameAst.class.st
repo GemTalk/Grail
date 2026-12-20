@@ -747,7 +747,7 @@ NameAst >> ___emitClassBodyDynamicReadWith___: e [
 	(CallAst classBodyDynamicLocals), written through a ClassBuildEmitter so
 	the text and the IR-built method-local class helper share it (plan P3.6):
 
-	    ((<cls> @env1:___classBodyDynamicRead___: #'x') @env0:ifNil: [<read>])
+	    ((<cls> @env1:___classBodyNameRead___: #'x') @env0:ifNil: [<read>])
 
 	CPython reads every class-body name with LOAD_NAME, which asks the body's
 	namespace first, so ``locals()['x'] = 43'' followed by ``y = x'' reads 43.
@@ -764,7 +764,7 @@ NameAst >> ___emitClassBodyDynamicReadWith___: e [
 	^ e paren: [
 		e send: #'ifNil:' env: 0
 			to: [e paren: [
-				e send: #'___classBodyDynamicRead___:' env: 1
+				e send: #'___classBodyNameRead___:' env: 1
 					to: [e var: CallAst ___classBeingCompiledVar___]
 					with: {[e symbol: self ___mangledId___]}]]
 			with: {[e block: [
@@ -1945,7 +1945,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 			aStream
 				nextPutAll: '((';
 				nextPutAll: CallAst ___classBeingCompiledVar___;
-				nextPutAll: ' @env1:___classBodyDynamicRead___: #''';
+				nextPutAll: ' @env1:___classBodyNameRead___: #''';
 				nextPutAll: self ___mangledId___;
 				nextPutAll: ''') @env0:ifNil: [';
 				nextPutAll: inner contents;

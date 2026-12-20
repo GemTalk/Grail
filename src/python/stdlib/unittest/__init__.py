@@ -18,7 +18,7 @@ from unittest.case import (SkipTest, DIFF_OMITTED,
     enterModuleContext, doModuleCleanups, skip, skipIf, skipUnless,
     expectedFailure, TestResult, _AssertRaisesContext, _SubTest,
     _AssertWarnsContext, _AssertNotWarnsContext, strclass, TestCase,
-    TestSuite, _FailedLoadTests, TestLoader, defaultTestLoader,
+    TestSuite, _FailedTest, TestLoader, defaultTestLoader,
     TextTestResult, TextTestRunner, main)
 
 __all__ = case.__all__ + ["IsolatedAsyncioTestCase"]
@@ -36,3 +36,9 @@ __all__ = case.__all__ + ["IsolatedAsyncioTestCase"]
 # stays as cheap as it was.  Implementing PEP 562 is what would let this line go
 # back to upstream's form.
 from unittest.async_case import IsolatedAsyncioTestCase
+
+# The submodules CPython's package imports as it initialises, so that
+# ``unittest.loader'', ``unittest.result'' and ``unittest.runner'' are
+# attributes after a bare ``import unittest'', as they are there.  Each is a
+# seam onto names defined above, so importing them costs next to nothing.
+from unittest import loader, result, runner

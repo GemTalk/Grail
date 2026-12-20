@@ -6,11 +6,15 @@
 # `_testlimitedcapi = import_helper.import_module('_testlimitedcapi')` -- would
 # otherwise SkipTest the ENTIRE module at import time.
 #
-# Only test_bytes references it (verified: grep across the vendored suite), and
-# only these three thin wrappers over the abstract sequence protocol
-# (PySequence_GetItem / SetItem / DelItem).  Pure-Python equivalents suffice.
+# test_bytes uses three thin wrappers over the abstract sequence protocol
+# (PySequence_GetItem / SetItem / DelItem), and test_class uses
+# object_hasattrstring (PyObject_HasAttrString).  Pure-Python equivalents
+# suffice; nothing else in the vendored suite references the module.
 
-__all__ = ['sequence_getitem', 'sequence_setitem', 'sequence_delitem']
+import sys
+
+__all__ = ['sequence_getitem', 'sequence_setitem', 'sequence_delitem',
+           'object_hasattrstring']
 
 
 def sequence_getitem(obj, i):
@@ -26,3 +30,26 @@ def sequence_setitem(obj, i, value):
 def sequence_delitem(obj, i):
     "PySequence_DelItem(obj, i)"
     del obj[i]
+
+
+def object_hasattrstring(obj, name):
+    """PyObject_HasAttrString(obj, name): 1 or 0, with name as bytes.
+
+    An error other than AttributeError is not propagated: CPython hands it to
+    sys.unraisablehook and answers 0 (Objects/object.c PyObject_HasAttrString).
+    """
+    try:
+        getattr(obj, name.decode('utf-8'))
+    except AttributeError:
+        return 0
+    except Exception as exc:
+        sys.unraisablehook(type('UnraisableHookArgs', (), {
+            'exc_type': type(exc), 'exc_value': exc,
+            'exc_traceback': exc.__traceback__,
+            'err_msg': 'Exception ignored in PyObject_HasAttrString(); consider '
+                       'using PyObject_HasAttrStringWithError(), '
+                       'PyObject_GetOptionalAttrString() or '
+                       'PyObject_GetAttrString()',
+            'object': None})())
+        return 0
+    return 1

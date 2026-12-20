@@ -337,7 +337,7 @@ is a repository scan and an import's session is dirty by the time the class
 statement runs. An install's redeploy (`scripts/redeployModules.gs`) can,
 because it aborts after a failed module. It reads the keys the refusal recorded
 (`GrailRefusedBaseChanges`), counts them
-(`importlib ___grailUninhabitedBaseChanges___:`, one `countInstances:` over the
+(`importlib ___grailUninhabitedClassKeys___:`, one `countInstances:` over the
 registry subtree and every Smalltalk subclass), and rebuilds the module with
 the refusal lifted for exactly the empty ones. A class with instances stays
 refused, with the `rebase` advice. The case that found it: Grail c8cbc92
@@ -346,6 +346,17 @@ releases ship CPython's `Message <- MIMEPart <- EmailMessage`. Every database
 that had imported `email` (flask does) was refused on its next
 `import email.message`, though nothing stored an `EmailMessage`. An installer
 that skips the redeploy leaves that refusal to the application's first import.
+
+**An install drops a vanished class that strands nothing**, by the same
+reasoning. The refusal records the keys it names (`GrailVanishedClasses`), and
+after the abort the redeploy asks
+`importlib ___grailDropUninhabitedVanishedClasses___` to drop them, as
+`drop_class` would, when nothing is stored against any of them; the rebuild that
+follows commits the drop with it or aborts both. One class with instances keeps
+the whole module refused, with the `drop_class` advice. The case that found it:
+Grail's own `http.server` defined `HTTPMessage` and `_HeaderLimitError`, and
+CPython's, which replaced it, defines neither, so every database that had
+imported `http.server` (werkzeug does) would have been refused on its next import.
 
 The commands, both owning a clean transaction:
 
