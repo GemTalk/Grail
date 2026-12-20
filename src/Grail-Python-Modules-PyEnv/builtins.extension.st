@@ -7143,6 +7143,37 @@ builtins >> _compile: positional kw: kwargs [
 			ifFalse: [-1].
 	self ___requireArgs___: args atLeast: 1
 		message: 'compile() missing required argument ''source'' (pos 1)'.
+	"THE FLAGS ARE A C int, CHECKED BEFORE ANYTHING ELSE LOOKS AT THEM, as
+	CPython's argument clinic and builtin_compile_impl check them
+	(Python/bltinmodule.c): a non-integer is the TypeError ``'float' object
+	cannot be interpreted as an integer'', an integer outside a C int is the
+	OverflowError, and only then is the mask checked -- before the mode, so
+	``compile('', f, 'nomode', 1)'' is about the flags.  Grail ignored a
+	non-integer altogether, so ``flags=1.5'' compiled, and True (1) was not an
+	Integer and was let through too.
+
+	The mask is CPython's: the __future__ feature bits (PyCF_MASK), the
+	obsolete CO_NESTED 0x10 (PyCF_MASK_OBSOLETE, which __future__.nested_scopes
+	still names, so ``compile(src, f, 'exec', nested_scopes.compiler_flag)''
+	works), and the PyCF_ compile bits.  An unknown bit is refused rather than
+	ignored -- ignoring it means the caller asked for a compilation mode and
+	silently did not get it.  Grail took every bit from 0x400 up and refused
+	every one below, CO_NESTED among them (test_future_flags).
+
+	Less one bit: PyCF_DONT_IMPLY_DEDENT 0x200, which makes a block still
+	open at the end of single input invalid, is refused as before, because
+	Grail does not do that.  PyCF_ALLOW_INCOMPLETE_INPUT 0x4000, codeop's other
+	flag, is still accepted without being honoured."
+	((args @env0:size @env0:>= 4) @env0:and: [(args @env0:at: 4) @env0:isNil @env0:not])
+		ifTrue: [
+			| f |
+			f := (args @env0:at: 4) ___asIndex___.
+			((f @env0:< -2147483648) @env0:or: [f @env0:> 2147483647]) ifTrue: [
+				^ OverflowError ___signal___: 'Python int too large to convert to C int'].
+			(f @env0:bitAnd: 16r1FEF410) @env0:= f ifFalse: [
+				^ ValueError ___signal___: 'compile(): unrecognised flags'].
+			args := args @env0:copy.
+			args @env0:at: 4 put: f].
 	source := args @env0:at: 1.
 	"Bytes, bytearray and buffers are legal sources, and so is a str with no
 	NUL in it -- ___sourceTextFor___:what: is the one place that decides.  A
@@ -7169,24 +7200,6 @@ builtins >> _compile: positional kw: kwargs [
 					@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]])
 			ifTrue: ['compile() mode must be ''exec'', ''eval'', ''single'' or ''func_type''']
 			ifFalse: ['compile() mode must be ''exec'', ''eval'' or ''single'''])].
-	"AND SO ARE THE FLAGS.  ``compile(src, '<string>', 'single', 0xff)'' is a
-	ValueError in CPython: 0xff is made of CO_ bits, which describe a code
-	object and are not compiler directives.  Only the PyCF_ bits and the
-	__future__ feature bits are accepted, and an unknown one is refused
-	rather than ignored -- ignoring it means the caller asked for a
-	compilation mode and silently did not get it.
-
-	The mask is the PyCF_ constants Grail publishes (ONLY_AST 0x400,
-	TYPE_COMMENTS 0x1000, ALLOW_TOP_LEVEL_AWAIT 0x2000, OPTIMIZED_AST 0x8400)
-	together with the __future__ compiler flags, which occupy the low bits
-	CPython's __future__ module defines."
-	((args @env0:size @env0:>= 4) @env0:and: [(args @env0:at: 4) @env0:isNil @env0:not])
-		ifTrue: [
-			| f |
-			f := args @env0:at: 4.
-			(f @env0:isKindOf: Integer) ifTrue: [
-				((f @env0:bitAnd: 16r3FF) @env0:= 0) ifFalse: [
-					^ ValueError ___signal___: 'compile(): unrecognised flags']]].
 	onlyAst := (args @env0:size @env0:>= 4)
 		@env0:and: [((args @env0:at: 4) @env0:isKindOf: Integer)
 			@env0:and: [((args @env0:at: 4) @env0:bitAnd: 16r400) @env0:~= 0]].

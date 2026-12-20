@@ -278,3 +278,22 @@ def forget(modname):
     for name in list(sys.modules):
         if name.startswith(modname + '.'):
             del sys.modules[name]
+
+
+def make_legacy_pyc(source):
+    """Move a PEP 3147/488 pyc file to its legacy pyc location.
+
+    :param source: The file system path to the source file.  The source file
+        does not need to exist, however the PEP 3147/488 pyc file must exist.
+    :return: The file system path to the legacy pyc file.
+
+    Upstream's (3.14.4), with shutil imported where it is used.  test_runpy
+    imports it.  Grail writes no pyc files, so a caller gets the
+    FileNotFoundError that a missing pyc gives upstream.
+    """
+    import shutil
+    pyc_file = importlib.util.cache_from_source(source)
+    assert source.endswith('.py')
+    legacy_pyc = source + 'c'
+    shutil.move(pyc_file, legacy_pyc)
+    return legacy_pyc

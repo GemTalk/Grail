@@ -512,12 +512,17 @@ class HTTPResponse(io.BufferedIOBase):
 
         With no argument returns the whole remaining body (decoding
         chunked transfer); with amt only plain-length reads support
-        partial consumption."""
-        if self._body_read:
+        partial consumption.
+
+        Once the body is all read, the response lets go of its file object
+        (``_close_conn``), as CPython's does."""
+        if self._body_read or self.fp is None:
             return b''
         if self.chunked:
             self._body_read = True
-            return self._read_chunked()
+            data = self._read_chunked()
+            self._close_conn()
+            return data
         if self.length is not None:
             if amt is not None and amt < self.length:
                 data = self.fp.read(amt)
@@ -525,11 +530,33 @@ class HTTPResponse(io.BufferedIOBase):
                 return data
             data = self.fp.read(self.length)
             self._body_read = True
+            self._close_conn()
             return data
         if amt is not None:
-            return self.fp.read(amt)
+            data = self.fp.read(amt)
+            if not data and amt:
+                self._body_read = True
+                self._close_conn()
+            return data
         self._body_read = True
-        return self.fp.read()
+        data = self.fp.read()
+        self._close_conn()
+        return data
+
+    def _close_conn(self):
+        # CPython's: drop the response's own sock.makefile('rb') handle as
+        # soon as the body has been read.  socket.close() releases the
+        # GsSocket only once every such handle is closed (_io_refs), and
+        # CPython's refcounting would close a forgotten one at once; Grail
+        # has no refcounting, so a keep-alive client that read two
+        # responses and then closed its connection left the first
+        # response's handle open, the socket was never really closed, and
+        # the server waited forever for the next request
+        # (test_xmlrpc's GzipServerTestCase).
+        fp = self.fp
+        self.fp = None
+        if fp is not None:
+            fp.close()
 
     def getheader(self, name, default=None):
         """The value of the header matching *name*, or *default*.
@@ -550,7 +577,8 @@ class HTTPResponse(io.BufferedIOBase):
         return self.headers.items()
 
     def isclosed(self):
-        return self.closed
+        # CPython's: True once the body has been read, not only after close().
+        return self.fp is None
 
     def close(self):
         # Closing the response drops its reference to the socket, which

@@ -4,7 +4,16 @@ import sys
 import unittest
 from pathlib import Path
 from test.support import REPO_ROOT, TEST_HOME_DIR, requires_subprocess
-from test.test_tools import skip_if_missing
+# GRAIL ADAPTATION: test.test_tools raises SkipTest as it is imported when
+# there is no subprocess support, which Grail never has, and that would skip
+# every module importing this helper whole: test_argparse, test_getopt and
+# test_optparse would run no tests.  skip_if_missing is only called from
+# TestTranslationsBase below, which @requires_subprocess() skips anyway.
+try:
+    from test.test_tools import skip_if_missing
+except unittest.SkipTest:
+    def skip_if_missing(tool=None):
+        raise unittest.SkipTest("test module requires subprocess")
 
 
 pygettext = Path(REPO_ROOT) / 'Tools' / 'i18n' / 'pygettext.py'

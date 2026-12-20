@@ -29,19 +29,23 @@ warnings >> ___actionFor___: message _: category _: explicitModule _: lineno [
 	lineno), and a nil in any of the middle three means ``no constraint''.
 	All four conditions must hold, which is what makes a filter list
 	expressive: category by SUBCLASS, message and module by anchored regex,
-	lineno exactly -- and lineno 0 meaning ``any''."
+	lineno exactly -- and lineno 0 meaning ``any''.
 
-	| msgStr origin needsOrigin |
+	``explicitModule'' is the module name a filter's ``module='' is matched
+	against, and ``lineno'' the line a filter's ``lineno='' is; nil means not
+	known, and a filter naming one then cannot be shown to apply.  The CALLER
+	supplies both: warn() from the frame its stacklevel chose (___originAt___
+	and ___warningLocation___), warn_explicit from its arguments.  The module
+	used to be inferred HERE, from the innermost frame -- the warn() call
+	site, which is not the frame stacklevel names -- and warn() passed line 0.
+	So a library warning with stacklevel=2 was matched as the LIBRARY: the
+	``ignore'' filter test_argparse scopes to its own module never applied to
+	argparse's FileType deprecation, and a ``lineno='' filter never applied
+	to any warn() at all (#2771)."
+
+	| msgStr origin |
 	msgStr := self ___messageText___: message.
-	"Only pay for the stack capture when a filter actually names a module and
-	the caller has not said which module this is: ___warningOrigin___ costs a
-	RAISE, and the overwhelmingly common filter list names no module at all."
-	needsOrigin := (self _filters) @env0:detect: [:f |
-		f @env0:size @env0:>= 4 and: [(f @env0:at: 4) @env0:notNil]] ifNone: [nil].
-	origin := explicitModule @env0:notNil
-		ifTrue: [explicitModule]
-		ifFalse: [needsOrigin @env0:isNil
-			ifTrue: [nil] ifFalse: [self ___warningOrigin___]].
+	origin := explicitModule.
 	"Iterate over a COPY: a filter's pattern is arbitrary code -- CPython's
 	own test installs one that empties the list when consulted."
 	(self _filters) @env0:copy @env0:do: [:f |
@@ -195,26 +199,16 @@ warnings >> ___callerRegistryFor___: loc [
 	"The __warningregistry__ of the module the warning is blamed on, created
 	on first use, or nil when no module matches the blamed filename.
 
-	The scan mirrors ___warningOrigin___'s: sys.modules entries matched by
+	The module is ___moduleAt___'s: the sys.modules entry matched by
 	__file__.  The registry lives in the module's dynamic-instVar store,
 	which IS its Python-visible globals -- test.test_warnings reads the bare
 	name ``__warningregistry__'' as a module global and expects ['version']
 	after an ignored warn."
 
-	| fname mods hit reg |
-	loc @env0:isNil ifTrue: [^ nil].
-	fname := (loc @env0:at: 1) @env0:asString.
-	mods := [importlib @env1:modules] @env0:on: Error do: [:ex | ex @env0:return: nil].
-	mods == nil ifTrue: [^ nil].
-	hit := nil.
-	[mods @env0:keysAndValuesDo: [:k :m |
-		hit == nil ifTrue: [
-			| f |
-			f := [m @env0:dynamicInstVarAt: #'__file__']
-				@env0:on: Error do: [:ex | ex @env0:return: nil].
-			(f notNil and: [f @env0:asString @env0:= fname]) ifTrue: [hit := m]]]]
-		@env0:on: Error do: [:ex | ex @env0:return: nil].
-	hit == nil ifTrue: [^ nil].
+	| entry hit reg |
+	entry := self ___moduleAt___: loc.
+	entry == nil ifTrue: [^ nil].
+	hit := entry @env0:at: 2.
 	reg := [hit @env0:dynamicInstVarAt: #'__warningregistry__']
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	reg == nil ifTrue: [
@@ -544,6 +538,36 @@ warnings >> ___messageText___: message [
 ]
 
 { #category : 'Grail-Private' }
+warnings >> ___moduleAt___: loc [
+	"The sys.modules entry a warning blamed on ``loc'' belongs to, as
+	{ name. module }, or nil when no module's __file__ is loc's filename.
+
+	CPython reads the blamed frame's globals.  Grail's frames carry none, so
+	the module is recovered by matching the frame's co_filename against each
+	imported module's __file__ -- the recovery ___warningOrigin___ and
+	importlib's type() module lookup also make.  Both of warn()'s per-module
+	questions stand on it: whose __warningregistry__ to stamp, and which name
+	a filter's ``module='' is matched against."
+
+	| fname mods hit |
+	loc @env0:isNil ifTrue: [^ nil].
+	fname := (loc @env0:at: 1) @env0:asString.
+	mods := [importlib @env1:modules] @env0:on: Error do: [:ex | ex @env0:return: nil].
+	mods == nil ifTrue: [^ nil].
+	hit := nil.
+	[mods @env0:keysAndValuesDo: [:k :m |
+		hit == nil ifTrue: [
+			| f |
+			f := [m @env0:dynamicInstVarAt: #'__file__']
+				@env0:on: Error do: [:ex | ex @env0:return: nil].
+			(f notNil and: [f @env0:asString @env0:= fname])
+				ifTrue: [hit := Array @env0:with: k with: m]]]]
+		@env0:on: Error do: [:ex | ex @env0:return: nil].
+	^ hit
+
+]
+
+{ #category : 'Grail-Private' }
 warnings >> ___moduleFor___: module _: filename [
 	"The module name a filter's ``module'' pattern is matched against."
 
@@ -604,6 +628,34 @@ warnings >> ___nextExternalFrame___: aFrame skipPrefixes: prefixes [
 	(f @env0:isNil or: [f @env0:== None]) ifTrue: [^ nil].
 	self ___frameFile___: f startsWithAnyOf: prefixes] @env0:whileTrue.
 	^ f
+
+]
+
+{ #category : 'Grail-Private' }
+warnings >> ___originAt___: loc [
+	"The module name warn() matches a filter's ``module='' against, for a
+	warning blamed on ``loc'' -- the frame its STACKLEVEL chose, not the
+	frame that called warn().  CPython takes it from that frame's
+	globals['__name__'], so ``warn(msg, stacklevel=2)'' inside a library is
+	matched as the library's CALLER, and a caller can scope an ``ignore'' to
+	its own module: test_argparse wraps the deprecated argparse.FileType in
+	exactly such a filter, and test___all__ imports test_argparse with every
+	other warning made visible.
+
+	Answers nil when the name cannot be established -- a module-scoped filter
+	is then skipped -- and does not look at all when no filter names a module,
+	which is the common case.  A walk that ran off the top of the stack is
+	CPython's ``<sys>'' case: it falls back to sys.__dict__, whose __name__ is
+	``sys''."
+
+	| entry |
+	((self _filters) @env0:detect: [:f |
+		f @env0:size @env0:>= 4 and: [(f @env0:at: 4) @env0:notNil]] ifNone: [nil])
+			@env0:isNil ifTrue: [^ nil].
+	loc @env0:isNil ifTrue: [^ 'sys'].
+	entry := self ___moduleAt___: loc.
+	entry == nil ifTrue: [^ nil].
+	^ (entry @env0:at: 1) @env0:asString
 
 ]
 
@@ -1177,7 +1229,9 @@ warnings >> ___warn___: message category: category stacklevel: stacklevel skipPr
 	registry := self ___callerRegistryFor___: loc.
 	registry @env0:isNil ifTrue: [registry := self _seen].
 	self ___prepareRegistry___: registry.
-	action := self _actionFor: message _: cat.
+	"The filters see the BLAMED frame's module and line, as CPython's do."
+	action := self ___actionFor___: message _: cat
+		_: (self ___originAt___: loc) _: lineno.
 	action @env0:= 'ignore' ifTrue: [^ None].
 	action @env0:= 'error' ifTrue: [^ cat ___signal___: message].
 	lineno @env0:isNil ifFalse: [
@@ -1620,9 +1674,11 @@ warnings >> _acquire_lock [
 
 { #category : 'Grail-Private' }
 warnings >> _actionFor: message _: category [
-	"The action for a warning whose origin has to be inferred."
+	"The action for a warning whose origin has to be inferred -- from the
+	INNERMOST Python frame, which is what ___actionFor___ itself used to do.
+	warn() no longer comes here: it blames the frame its stacklevel chose."
 
-	^ self ___actionFor___: message _: category _: nil _: 0
+	^ self ___actionFor___: message _: category _: self ___warningOrigin___ _: 0
 
 ]
 
@@ -1729,11 +1785,11 @@ warnings >> _filterwarnings: positional kw: kwargs [
 	``takes a different number of arguments'' and errored the whole
 	module.
 
-	``module'' and ``lineno'' are RECORDED BUT NOT MATCHABLE: Grail does
-	not track which module or line a warning came from, so a filter
-	naming one cannot be shown to apply.  Such a filter is therefore
-	SKIPPED rather than treated as matching everything -- see
-	_actionFor:_: for why that direction is the safe one."
+	``module'' and ``lineno'' are matched against the frame a warning is
+	blamed on (___originAt___, ___warningLocation___).  When that module or
+	line cannot be established, a filter naming one is SKIPPED rather than
+	treated as matching everything -- see ___actionFor___ for why that
+	direction is the safe one."
 
 	| n action message category module lineno append kwAt |
 	kwAt := [:name :dflt |

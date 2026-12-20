@@ -5035,6 +5035,19 @@ FunctionDefAst >> ___irSelector___ [
 	stripped) for a method -- the same selectors the text compiles under, so
 	every caller is unaffected."
 
+	"A @staticmethod compiles from the module form onto the metaclass, under
+	the class's binding of its name: a private ``__s'' is ``_C__s:'' there,
+	which is what ``C.__s(1)'' sends and what ___moduleMethodSourceSelector___
+	carries beside its source.  moduleMethodSelector spells the WRITTEN name,
+	so its registration was never matched and the method always compiled
+	from text (#2447).  A ``@smalltalk'' forwarder keeps the plain name, as
+	the text does."
+	((self isKindOf: StaticFunctionDefAst) and: [self isSmalltalkForwarder not])
+		ifTrue: [
+			^ self isSimplePositionalArgs
+				ifTrue: [CallAst fastPathSelectorForAttr: self ___mangledName___
+					arity: self moduleMethodArity]
+				ifFalse: [CallAst varargsSelectorForName: self ___mangledName___]].
 	^ self ___irStripsReceiver___
 		ifTrue: [ | head |
 			"The text's selector head is the MANGLED name (``self.__helper()''
@@ -5516,9 +5529,8 @@ FunctionDefAst >> ___moduleMethodSourceSelector___ [
 	PLAIN name, a simple-positional def ``<mangled>'' / ``<mangled>:'' / ...,
 	any other ``_<mangled>:kw:''.
 
-	Not ___irSelector___: that answers moduleMethodSelector, the UNMANGLED name,
-	so for a private @staticmethod the two differ and the IR build is never
-	installed."
+	___irSelector___ answers the same selector for a @staticmethod, and must:
+	the emission loop finds a def's IR registration by this one (#2447)."
 
 	| arity |
 	arity := self allParameterNames size.

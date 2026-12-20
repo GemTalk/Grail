@@ -866,6 +866,21 @@ class captured_output(contextlib.ContextDecorator):
         return False
 
 
+# GRAIL: CPython 3.14.8's, verbatim apart from this comment (test_xmlrpc's
+# CGI tests); captured_output above is the class form of the same helper.
+def captured_stdin():
+    """Capture the input to sys.stdin:
+
+       with captured_stdin() as stdin:
+           stdin.write('hello\\n')
+           stdin.seek(0)
+           # call test code that consumes from sys.stdin
+           captured = input()
+       self.assertEqual(captured, "hello")
+    """
+    return captured_output("stdin")
+
+
 class Stopwatch:
     """Minimal timing context manager."""
 
