@@ -50,7 +50,17 @@ class PathFinder:
         tail = fullname.rpartition('.')[2]
         namespace = []
         for entry in path:
-            entry = os.fspath(entry) if entry else os.getcwd()
+            if entry:
+                entry = os.fspath(entry)
+            else:
+                # '' is the current directory.  When that has been deleted,
+                # CPython's PathFinder skips the entry rather than raising
+                # FileNotFoundError (bpo-22834; test_importlib's
+                # test_deleted_cwd).
+                try:
+                    entry = os.getcwd()
+                except FileNotFoundError:
+                    continue
             base = os.path.join(entry, tail)
             if os.path.isdir(base):
                 init = os.path.join(base, '__init__.py')

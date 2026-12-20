@@ -1437,8 +1437,10 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	there, which is how the text version of this learned the same lesson.
 
 	Two routes, as everywhere else: a module-scope class is an attribute of the
-	module instance; a METHOD-LOCAL class comes out of the closure cell keyed
-	``___cell_<ClassName>___'', which only the defining class carries."
+	module instance; a METHOD-LOCAL class comes out of the cell its class
+	statement stored on itself (CallAst class >> localClassCellKey), which
+	only the defining class carries -- not the name-binding cell, which holds
+	whatever the enclosing variable does (#2426)."
 
 	"A module-scope class's method: the cell its class statement stored on the
 	class (CallAst class >> ___irModuleClassCellKeyFor___:, #2388)."
@@ -1456,9 +1458,15 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
 				with: { } env: 0)
 			with: { } env: 1].
-	CallAst addCapturedClassName: CallAst classBeingCompiled.
+	CallAst ___localDunderClassCellRead___.
 	CallAst classNeedsClassCell: true.
-	^ aBuilder classCell: CallAst classBeingCompiled
+	^ aBuilder
+		send: #'___classCell___:of:'
+		to: aBuilder selfNode
+		with: {
+			aBuilder obj: CallAst ___localDunderClassCellKey___ asSymbol.
+			aBuilder definingClassNode }
+		env: 1
 
 ]
 
@@ -4317,6 +4325,12 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 
 	| cls |
 	cls := self class name asString.
+	"A string written u'...' keeps its prefix in the future import's text, as
+	CPython's unparser writes Constant.kind before the repr: ``x: u'a'''
+	is stored as ``u'a'''.  The STRING format and a default show the value,
+	which has no prefix."
+	((self isKindOf: ConstantAst) and: [self kind = 'u' and: [CallAst futureAnnotations]])
+		ifTrue: [aStream nextPut: $u].
 	(self isKindOf: NameAst) ifTrue: [
 		^ aStream nextPutAll: self writtenId asString].
 	(self isKindOf: ConstantAst) ifTrue: [
@@ -4402,15 +4416,21 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 		self ___up___: (self ___upIv___: #operand) on: aStream prec: p.
 		prec > p ifTrue: [aStream nextPut: $)].
 		^ self].
-	(self isKindOf: BoolOpAst) ifTrue: [ | word p q |
+	(self isKindOf: BoolOpAst) ifTrue: [ | word p |
 		(self isKindOf: AndAst) ifTrue: [word := ' and '. p := 6] ifFalse: [word := ' or '. p := 5].
 		prec > p ifTrue: [aStream nextPut: $(].
-		q := p.
+		"EVERY operand one level above the operator, as Python/ast_unparse.c's
+		append_ast_boolop writes it: ``a or b and c'' and ``a and not b'' need
+		no parentheses.  ast._Unparser raises the level for each operand in
+		turn instead, and writes ``a or (b and c)'' -- but this text only
+		reaches the future import's annotations, which CPython builds with
+		the C unparser.  The STRING format never shows a BoolOp: CPython
+		evaluates ``and'' and ``or'' on its stringifiers, down to one operand.
+		Grail had the ast._Unparser rule (test_future_stmt's
+		test_annotations)."
 		(self ___upIv___: #values) doWithIndex: [:v :i |
 			i > 1 ifTrue: [aStream nextPutAll: word].
-			"ast._Unparser raises the precedence for EACH operand in turn."
-			q := q + 1.
-			self ___up___: v on: aStream prec: q].
+			self ___up___: v on: aStream prec: p + 1].
 		prec > p ifTrue: [aStream nextPut: $)].
 		^ self].
 	(self isKindOf: CompareAst) ifTrue: [ | ops comps |

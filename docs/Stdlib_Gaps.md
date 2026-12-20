@@ -87,9 +87,11 @@ the same name):
   written as `@_simple_enum(IntEnum)` has no `__members__` / member
   lookup.  `StrEnum` members with `__new__` arguments and three-arg
   `type(name, (IntEnum,), {...})` construction are also unsupported.
-  Together these are what stop CPython 3.14's `http/__init__.py` (and
-  therefore its `http/client.py`) from being taken as an unmodified
-  source drop — see the header of `src/python/stdlib/http/client.py`.
+  Together these are what stop CPython 3.14's `http/__init__.py` from
+  being taken as an unmodified source drop: Grail's declares `HTTPStatus`
+  and `HTTPMethod` as ordinary `IntEnum` / `StrEnum` subclasses, the
+  result `_simple_enum` would produce (see its header). With that, `http/client.py`
+  and `http/server.py` are CPython 3.14.8's, verbatim.
 - **glob** — no recursive `**` (raises ValueError).
 - **fnmatch** — full `[seq]`/`[!seq]` support; translate() is
   approximate.
