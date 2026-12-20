@@ -1951,14 +1951,26 @@ def _pickle_pskwargs(pskwargs):
 
 copyreg.pickle(ParamSpecKwargs, _pickle_pskwargs)
 
+del _pickle_psargs, _pickle_pskwargs
+
+
 # GRAIL: copyreg's dispatch table is session-local, and a deployed module is
 # BOUND by a later session rather than re-run, so the two registrations above
 # run only in the session that built this module (#2765).  __session_init__
 # runs once per session whenever the session acquires the module -- cold run,
-# warm bind or reload (docs/Persistent_Modules_and_Classes.md D5).  It needs
-# the two reducers, so they are kept as private names where upstream deletes
-# them here.
+# warm bind or reload (docs/Persistent_Modules_and_Classes.md D5).
+#
+# It builds its own reducers instead of keeping the two above, which upstream
+# deletes.  A rebuild keeps a hook its new source no longer defines (#2780),
+# so a hook that needs only names upstream's body keeps still works if this
+# file is ever replaced by upstream's.
 def __session_init__():
+    def _pickle_psargs(psargs):
+        return ParamSpecArgs, (psargs.__origin__,)
+
+    def _pickle_pskwargs(pskwargs):
+        return ParamSpecKwargs, (pskwargs.__origin__,)
+
     copyreg.pickle(ParamSpecArgs, _pickle_psargs)
     copyreg.pickle(ParamSpecKwargs, _pickle_pskwargs)
 

@@ -86,7 +86,9 @@ check('paramspec_args_and_kwargs_round_trip',
 
 # ------------------------------------------------- the session hook restores them
 
-def _hook_restores(module, types):
+def _hook_restores(module, types, round_trips):
+    """Remove the registrations, run the hook, and check that they are back
+    and work.  round_trips runs only once they are back (see above)."""
     init = getattr(module, '__session_init__', None)
     if init is None:
         # CPython: one session, nothing to restore.
@@ -94,17 +96,32 @@ def _hook_restores(module, types):
     saved = {t: copyreg.dispatch_table.pop(t) for t in types}
     try:
         init()
-        return all(copyreg.dispatch_table.get(t) is saved[t] for t in types)
+        if not all(t in copyreg.dispatch_table for t in types):
+            return 'not restored'
+        return round_trips()
     finally:
         for t in types:
             copyreg.dispatch_table[t] = saved[t]
 
 
+def _a_pattern_survives_protocol_2():
+    original = re.compile('x+y', re.MULTILINE)
+    copy = pickle.loads(pickle.dumps(original, 2))
+    return copy.pattern == original.pattern and copy.flags == original.flags
+
+
+def _paramspec_components_survive_protocol_2():
+    return (pickle.loads(pickle.dumps(P.args, 2)).__origin__ is P
+            and pickle.loads(pickle.dumps(P.kwargs, 2)).__origin__ is P)
+
+
 check('re_session_init_restores_the_pattern_registration',
-      lambda: _hook_restores(re, [re.Pattern]), True)
+      lambda: _hook_restores(re, [re.Pattern],
+                             _a_pattern_survives_protocol_2), True)
 check('typing_session_init_restores_both_registrations',
       lambda: _hook_restores(typing, [typing.ParamSpecArgs,
-                                      typing.ParamSpecKwargs]), True)
+                                      typing.ParamSpecKwargs],
+                             _paramspec_components_survive_protocol_2), True)
 
 
 if __name__ == '__main__':
