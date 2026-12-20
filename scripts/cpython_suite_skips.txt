@@ -684,3 +684,18 @@ test.test_signal|StressTest.test_stress_modifying_handlers|real-thread contentio
 # files, 1.6M tokens, 30-65 minutes.  The same round trip runs on hand-picked
 # sources in TestRoundtrip's other tests.
 test.test_tokenize|TestRoundtrip.test_random_files|round-trips 10 randomly drawn corpus test files through Grail's pure-Python tokenizer: measured 100-175s for an average draw, and a draw that includes a few of the largest files (the top ten hold 456k of the corpus's 1.6M tokens) passes the 600s module limit, so the module would score TIMEOUT at random
+# test_doctest drives pdb.set_trace() from inside a doctest.  Grail's pdb pauses
+# into the GemStone debugger by design (src/python/stdlib/pdb.py; see also
+# #1233), and in the harness's topaz session that Halt (error 2709) is not
+# catchable: the session exits and the whole module scores CRASH.
+test.test_doctest|test_doctest.test_pdb_set_trace|pdb.set_trace() halts into the GemStone debugger (Halt, error 2709), which ends the topaz session
+test.test_doctest|test_doctest.test_pdb_set_trace_nested|pdb.set_trace() halts into the GemStone debugger, as above
+# test_class's TestInlineValues tests CPython's object layout.  Most of it asks
+# _testinternalcapi.has_inline_values, which Grail's copy of the test answers
+# with a SkipTest (a GRAIL edit, since the module is CPython's test-only C
+# extension); four of its tests ask neither and run.  These three read the
+# layout from type.__flags__ first -- the Py_TPFLAGS_INLINE_VALUES and
+# Py_TPFLAGS_MANAGED_DICT bits -- and Grail's types have no __flags__.
+test.test_class|TestInlineValues.test_no_flags_for_slots_class|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
+test.test_class|TestInlineValues.test_both_flags_for_regular_class|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
+test.test_class|TestInlineValues.test_managed_dict_only_for_varsized_subclass|reads type.__flags__ for CPython's Py_TPFLAGS_INLINE_VALUES / Py_TPFLAGS_MANAGED_DICT bits: CPython's object layout, which Grail's types do not have
