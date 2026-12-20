@@ -34,6 +34,16 @@ check "a finished run with nothing failed exits 0" '[ "$(rc)" = 0 ]'
 check "and prints the report" 'said "12 rebuilt, 2 skipped, 0 failed"'
 check "and no warning" '! said "Warning" && ! said "ERROR"'
 
+# Finished, having forgotten stdlib modules this Grail no longer ships
+# (#2820): they are counted after the failed ones, so the verdict reads the
+# summary as before.
+printf '%s\n' 'redeployModules: removed  hashlib (this Grail no longer has its source): /old/src/python/stdlib/hashlib.py' \
+    'redeployModules: 12 rebuilt, 2 skipped, 0 failed, 1 removed, in 900 ms' > "$REPORT"
+: > "$FULL"
+run
+check "a finished run that removed a module exits 0" '[ "$(rc)" = 0 ]'
+check "and prints the removed module" 'said "removed  hashlib"'
+
 # Finished, some modules failed: a warning.
 printf '%s\n' 'redeployModules: FAILED  flask: not retried, its import of types is refused (see REFUSED below)' \
     'redeployModules: REFUSED  types: deployed from /old/types.py, ...' \

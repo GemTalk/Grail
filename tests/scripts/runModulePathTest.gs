@@ -32,7 +32,10 @@ output pushnew runModulePathTest.out
 ! module is moved there with the same source and relocated there with a
 ! changed one.  The fifth also shows what the redeploy does with that plan --
 ! refused without the relocate allowance, recording the refusal it reports,
-! and rebuilt from gd/ with it.
+! and rebuilt from gd/ with it.  A seventh, deployed from old/src/python/stdlib/
+! and gone from there and from gd/, is a stdlib module this Grail no longer
+! has, which the redeploy forgets (#2820); an eighth, gone from
+! old/src/python/ but not from a stdlib/, is not one.
 iferr 1 where
 iferr 2 output pop
 iferr 3 where
@@ -51,7 +54,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out evalPython failures check root modName mod2 mod3 mod4 mod5 mod6 write load refusal r userClass plan gd old5 new5 |
+| out evalPython failures check root modName mod2 mod3 mod4 mod5 mod6 mod7 mod8 write load refusal r userClass plan gd old5 new5 old7 old8 |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -75,6 +78,8 @@ mod3 := 'grail_modpath3_' , System myUserProfile userId asString.
 mod4 := 'grail_modpath4_' , System myUserProfile userId asString.
 mod5 := 'grail_modpath5_' , System myUserProfile userId asString.
 mod6 := 'grail_modpath6_' , System myUserProfile userId asString.
+mod7 := 'grail_modpath7_' , System myUserProfile userId asString.
+mod8 := 'grail_modpath8_' , System myUserProfile userId asString.
 root := '/tmp/' , modName.
 #('' '/a' '/b' '/c' '/moved' '/copy' '/old' '/old/src' '/old/src/python' '/old/src/python/stdlib'
    '/gd' '/gd/src' '/gd/src/python' '/gd/src/python/stdlib') do: [:sub |
@@ -87,6 +92,8 @@ UserGlobals at: #'Grail_modpath_mod3' put: mod3.
 UserGlobals at: #'Grail_modpath_mod4' put: mod4.
 UserGlobals at: #'Grail_modpath_mod5' put: mod5.
 UserGlobals at: #'Grail_modpath_mod6' put: mod6.
+UserGlobals at: #'Grail_modpath_mod7' put: mod7.
+UserGlobals at: #'Grail_modpath_mod8' put: mod8.
 write := [:path :src | | f | f := GsFile openWriteOnServer: path. f nextPutAll: src. f close].
 load := [:sub :name | importlib loadModuleFromPath: root , sub , '/' , name , '.py' name: name].
 "What the import raised, or nil."
@@ -275,6 +282,38 @@ check value: 'relocated: and records the new file once committed'
 check value: 'relocated: then nothing is left to do'
   value: (importlib ___redeployPlanFor___: mod5 grailDir: gd) = (Array with: #recorded with: new5).
 
+"A stdlib module this Grail no longer has (#2820): mod7 deployed from
+old/src/python/stdlib/, whose file is then gone, with no copy in gd/.  The
+redeploy forgets it (#removed) rather than skipping it, so what imports it
+rebuilds against its replacement.  mod8 is the same, from old/src/python/:
+only the stdlib counts, since an app may keep its modules under a
+src/python/ of its own."
+old7 := root , '/old/src/python/stdlib/' , mod7 , '.py'.
+old8 := root , '/old/src/python/' , mod8 , '.py'.
+write value: old7 value: 'def version():
+    return "gone"
+'.
+write value: old8 value: 'def version():
+    return "gone"
+'.
+importlib loadModuleFromPath: old7 name: mod7.
+importlib loadModuleFromPath: old8 name: mod8.
+System commitTransaction ifFalse: [self error: 'the mod7/mod8 commit failed'].
+GsFile removeServerFile: old7.
+GsFile removeServerFile: old8.
+check value: 'removed stdlib: a gone stdlib file this checkout lacks is removed'
+  value: (importlib ___grailRemovedStdlibSource___: old7 in: gd).
+check value: 'removed stdlib: not when this checkout has the file'
+  value: (importlib ___grailRemovedStdlibSource___: root , '/old/src/python/stdlib/' , mod6 , '.py' in: gd) not.
+check value: 'removed stdlib: not for a file outside src/python/stdlib/'
+  value: (importlib ___grailRemovedStdlibSource___: old8 in: gd) not.
+check value: 'removed stdlib: not for a nil path'
+  value: (importlib ___grailRemovedStdlibSource___: nil in: gd) not.
+check value: 'redeploy plan: Grail''s own stdlib module this checkout lacks is removed'
+  value: (importlib ___redeployPlanFor___: mod7 grailDir: gd) = (Array with: #removed with: old7).
+check value: 'redeploy plan: a gone module outside the stdlib is skipped, not removed'
+  value: (importlib ___redeployPlanFor___: mod8 grailDir: gd) isNil.
+
 failures isEmpty ifFalse: [
   out nextPutAll: 'Session 1 failures:'; cr.
   failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
@@ -389,15 +428,16 @@ gemdb.commit()'.
   importlib ___canonicalRegistryRestore___:
     (UserGlobals at: #'Grail_modpath_snap' ifAbsent: [importlib ___canonicalRegistrySnapshot___]).
   {modName. UserGlobals at: #'Grail_modpath_mod2' ifAbsent: ['x']. mod3. UserGlobals at: #'Grail_modpath_mod4' ifAbsent: ['x'].
-   UserGlobals at: #'Grail_modpath_mod5' ifAbsent: ['x']. UserGlobals at: #'Grail_modpath_mod6' ifAbsent: ['x']} do: [:n |
+   UserGlobals at: #'Grail_modpath_mod5' ifAbsent: ['x']. UserGlobals at: #'Grail_modpath_mod6' ifAbsent: ['x'].
+   UserGlobals at: #'Grail_modpath_mod7' ifAbsent: ['x']. UserGlobals at: #'Grail_modpath_mod8' ifAbsent: ['x']} do: [:n |
     (importlib @env1:modules) removeKey: n asSymbol ifAbsent: [].
-    #('/a/' '/b/' '/c/' '/moved/' '/copy/' '/old/src/python/stdlib/' '/gd/src/python/stdlib/') do: [:sub |
+    #('/a/' '/b/' '/c/' '/moved/' '/copy/' '/old/src/python/stdlib/' '/old/src/python/' '/gd/src/python/stdlib/') do: [:sub |
       [GsFile removeServerFile: root , sub , n , '.py'] on: Error do: [:e | e return: nil]]].
   #('/a' '/b' '/c' '/moved' '/copy' '/old/src/python/stdlib' '/old/src/python' '/old/src' '/old'
      '/gd/src/python/stdlib' '/gd/src/python' '/gd/src' '/gd' '') do: [:sub |
     [GsFile removeServerDirectory: root , sub] on: Error do: [:e | e return: nil]].
   failures addAll: ((1 to: (UserGlobals at: #'Grail_modpath_failures' otherwise: 1)) collect: [:i | 'session 1 check']).
-  #(#'Grail_modpath_snap' #'Grail_modpath_root' #'Grail_modpath_mod' #'Grail_modpath_mod2' #'Grail_modpath_mod3' #'Grail_modpath_mod4' #'Grail_modpath_mod5' #'Grail_modpath_mod6' #'Grail_modpath_failures')
+  #(#'Grail_modpath_snap' #'Grail_modpath_root' #'Grail_modpath_mod' #'Grail_modpath_mod2' #'Grail_modpath_mod3' #'Grail_modpath_mod4' #'Grail_modpath_mod5' #'Grail_modpath_mod6' #'Grail_modpath_mod7' #'Grail_modpath_mod8' #'Grail_modpath_failures')
     do: [:k | UserGlobals removeKey: k ifAbsent: []].
   System commit].
 failures isEmpty
