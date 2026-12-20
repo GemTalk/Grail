@@ -52,7 +52,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out failures check user root app write main apps ns helper ir installs idsOf literalFree values |
+| out failures check user root app write main apps ns helper ir installs idsOf literalFree values irBody anns |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -71,8 +71,11 @@ System commitTransaction ifFalse: [self error: 'the self-heal commit failed'].
 UserGlobals at: #'Grail_directinstall_root' put: root.
 UserGlobals at: #'Grail_directinstall_app' put: app.
 write := [:path :src | | f | f := GsFile openWriteOnServer: path. f nextPutAll: src. f close].
-write value: root , '/helper.py' value: 'class Helped:
-    def twice(self, x):
+write value: root , '/helper.py' value: 'x: int = 1
+
+
+class Helped:
+    def twice(self, x: int) -> int:
         return 2 * x
 
     @classmethod
@@ -227,6 +230,24 @@ UserGlobals at: #'Grail_directinstall_literalFree' put: '[:mod :names | | walk s
       and: [sends value: h value: #''___irInstallDef:on:check:category:'']]]]].
   ok]'.
 literalFree := (UserGlobals at: #'Grail_directinstall_literalFree') evaluate.
+"Whether a module's body and its classes' annotations tables were built
+through IR: every method in category 'Grail-Module Body' of the module class
+(``initialize'' and each statement helper, the annotate store's
+``___irModStmt_0___'' among them), and each named class's class-side
+``___methodAnnotationsTable___''.  Kept as source like literalFree."
+UserGlobals at: #'Grail_directinstall_irBody' put: '[:mod :classNames | | c body ok |
+  c := mod class.
+  body := OrderedCollection new.
+  (c methodDictForEnv: 1) keysAndValuesDo: [:sel :m |
+    ((c categoryOfSelector: sel environmentId: 1) asString = ''Grail-Module Body'')
+      ifTrue: [body add: m]].
+  ok := body notEmpty and: [body allSatisfy: [:m | BaseException ___isIRPythonMethod___: m]].
+  classNames do: [:n | | cls m |
+    cls := mod @env1:___pyAttrLoad___: n asSymbol.
+    m := cls class compiledMethodAt: #''___methodAnnotationsTable___'' environmentId: 1 otherwise: nil.
+    ok := ok and: [m notNil and: [BaseException ___isIRPythonMethod___: m]]].
+  ok]'.
+irBody := (UserGlobals at: #'Grail_directinstall_irBody') evaluate.
 idsOf := [:cls | | sels |
   sels := Set new.
   { cls. cls class } do: [:c |
@@ -247,7 +268,22 @@ check value: 'its helper module is the app''s' value: helper notNil.
 values := ((main @env1:___pyAttrLoad___: #'values') @env1:__call__) @env1:__repr__.
 check value: 'the values are CPython''s'
   value: values asString = '((''hello'', 1), (''make'', ''Sides'', 1), 5, (''p'', 3), 2, [(''v'', 2), (''v'', 2)], (''local'', 5), ''box'', (8, ''Helped''))'.
+"The helper module's own annotations and a method's, as CPython 3.14 reports
+them."
+anns := { (helper @env1:___pyAttrLoad___: #'__annotations__') @env1:__repr__.
+  (((helper @env1:___pyAttrLoad___: #'Helped') @env1:___pyAttrLoad___: #'twice')
+    @env1:___pyAttrLoad___: #'__annotations__') @env1:__repr__ }.
+check value: 'the annotations are CPython''s'
+  value: (anns collect: [:a | a asString]) = #('{''x'': <class ''int''>}' '{''x'': <class ''int''>, ''return'': <class ''int''>}').
 ir ifTrue: [
+  "The module bodies, the annotate store included, and the annotations
+  table of each class with annotated methods, are IR methods: nothing in a
+  module body or a class build was compiled from text (the plan's D1)."
+  check value: 'the top file''s module body is all IR'
+    value: (irBody value: main value: #()).
+  check value: 'the helper module''s body, its annotate store and its class''s annotations table are IR'
+    value: ((irBody value: helper value: #('Helped'))
+      and: [helper class includesSelector: #'___irModStmt_0___' environmentId: 1]).
   installs := importlib ___irStats___ at: #installs.
   out nextPutAll: '  installs: ' , installs printString; cr.
   check value: 'every install resolved from this session''s builds (deferred, id cache, memo)'
@@ -301,7 +337,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out evalPython failures check root app ns committed main ir installs late literalFree r helper2 oldClass |
+| out evalPython failures check root app ns committed main ir installs late literalFree r helper2 oldClass irBody reloaded |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -320,6 +356,7 @@ evalPython := [:src |
 root := UserGlobals at: #'Grail_directinstall_root'.
 app := UserGlobals at: #'Grail_directinstall_app'.
 literalFree := (UserGlobals at: #'Grail_directinstall_literalFree') evaluate.
+irBody := (UserGlobals at: #'Grail_directinstall_irBody') evaluate.
 ir := importlib ___irCodegenEnabled___.
 ns := importlib ___grailAppNamed___: app create: false.
 committed := (ns at: #'GrailCanonicalModules') at: '__main__'.
@@ -366,17 +403,23 @@ r := evalPython value: 'import importlib, helper
 importlib.reload(helper)
 helper.helped_value()'.
 check value: 'the reloaded helper works' value: (r @env1:__repr__) asString = '(8, ''Helped'')'.
+reloaded := (importlib ___grailNamespace___ at: #'GrailCanonicalModules') at: 'helper'.
+check value: 'and its annotations are CPython''s'
+  value: ((reloaded @env1:___pyAttrLoad___: #'__annotations__') @env1:__repr__) asString
+    = '{''x'': <class ''int''>}'.
 ir ifTrue: [
   installs := importlib ___irStats___ at: #installs.
   out nextPutAll: '  installs: ' , installs printString; cr.
-  "The memo install is the PEP 695 class's (P4.6c)."
+  "Helped's two defs and its annotations table; the memo install is the PEP
+  695 class's (P4.6c)."
   check value: 'the reload installed from its own registrations'
-    value: ((installs at: 'deferred' otherwise: 0) = 2
+    value: ((installs at: 'deferred' otherwise: 0) = 3
       and: [installs keys allSatisfy: [:k | #('deferred' 'memo') includes: k]]).
   check value: 'and its class helper carries no method source'
-    value: (literalFree
-      value: ((importlib ___grailNamespace___ at: #'GrailCanonicalModules') at: 'helper')
-      value: #('Helped'))].
+    value: (literalFree value: reloaded value: #('Helped')).
+  check value: 'the reloaded body, its annotate store and the annotations table are IR'
+    value: ((irBody value: reloaded value: #('Helped'))
+      and: [reloaded class includesSelector: #'___irModStmt_0___' environmentId: 1])].
 System abortTransaction.
 
 "4. A module imported, the import aborted, the module imported again: both
@@ -589,7 +632,7 @@ apps ifNotNil: [apps removeKey: app ifAbsent: []].
   [GsFile removeServerFile: root , f] on: Error do: [:e | e return: nil]].
 [GsFile removeServerDirectory: root] on: Error do: [:e | e return: nil].
 #(#'Grail_directinstall_root' #'Grail_directinstall_app' #'Grail_directinstall_failures'
-  #'Grail_directinstall_literalFree')
+  #'Grail_directinstall_literalFree' #'Grail_directinstall_irBody')
   do: [:k | UserGlobals removeKey: k ifAbsent: []].
 System commit.
 failures = 0
