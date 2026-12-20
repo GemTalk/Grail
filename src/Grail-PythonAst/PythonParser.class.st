@@ -5490,11 +5490,18 @@ PythonParser >> ___wrapFStringExpr: exprAst conversion: conversionChar formatSpe
 		ifFalse: [
 			(formatSpec includes: ${)
 				ifTrue: [self ___fstringSpecExprFor: formatSpec at: locTok]
-				ifFalse: [
-					ConstantAst new
+				ifFalse: [ | literal |
+					literal := ConstantAst new
 						value: formatSpec;
 						kind: nil;
-						from: locTok to: locTok ; yourself]].
+						from: locTok to: locTok ; yourself.
+					"``f'{x:}''' gives a spec, and an empty one, which CPython keeps as a
+					 JoinedStr with no values; marked as one, it stays apart from the
+					 '' of no spec at all, so the annotation unparser can write the
+					 colon back (AbstractNode >> ___fstringBodyOf___:on:).  The call
+					 formats the same either way."
+					formatSpec isEmpty ifTrue: [literal ___beAnFString___].
+					literal]].
 	^ CallAst new
 		function: (NameAst new
 			id: #'___fformat___';

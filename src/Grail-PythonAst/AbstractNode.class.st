@@ -2305,6 +2305,57 @@ AbstractNode >> ___frameScope___ [
 
 ]
 
+{ #category : 'Grail-annotations' }
+AbstractNode >> ___fstringBodyOf___: aNode on: aStream [
+	"The text between a lowered f-string's quotes, as Python/ast_unparse.c's
+	build_ftstring_body writes a JoinedStr's: each literal piece with its
+	braces doubled, and each field as ``{expr!c:spec}'', its expression one
+	level above TEST (a conditional or a tuple is parenthesised, an ``or''
+	is not) and spaced from the brace when it starts with one (``{ {1: 2}}'').
+	A spec is written the same way, with no quotes of its own.
+
+	aNode is a part of the lowering parseFStringLiteral built: a ``+'' it
+	joined the parts with, a literal ConstantAst, or a ___fformat___ call
+	(PythonParser >> ___wrapFStringExpr:conversion:formatSpec:at:), whose
+	arguments are the expression, the conversion letter ('' for none) and
+	the spec ('' for none).  The join's ``+'' are walked, never written: a
+	``+'' the source wrote between two f-strings is not marked as one."
+
+	(aNode isKindOf: BinOpAst) ifTrue: [
+		aNode ___isAnFStringJoin___ ifTrue: [
+			self ___fstringBodyOf___: (self ___nodeInstVar___: aNode named: #left) on: aStream.
+			^ self ___fstringBodyOf___: (self ___nodeInstVar___: aNode named: #right) on: aStream]].
+	(aNode isKindOf: ConstantAst) ifTrue: [
+		(self ___nodeInstVar___: aNode named: #value) asString do: [:c |
+			aStream nextPut: c.
+			(c == ${ or: [c == $}]) ifTrue: [aStream nextPut: c]].
+		^ self].
+	aNode ___isFFormatCall___ ifTrue: [ | args text conversion spec |
+		args := self ___nodeInstVar___: aNode named: #arguments.
+		text := (args at: 1) ___unparse___: 5.
+		aStream nextPutAll: ((text notEmpty and: [text first == ${]) ifTrue: ['{ '] ifFalse: ['{']).
+		aStream nextPutAll: text.
+		conversion := self ___nodeInstVar___: (args at: 2) named: #value.
+		(conversion notNil and: [conversion notEmpty]) ifTrue: [
+			aStream nextPut: $!; nextPutAll: conversion asString].
+		"The spec '' stands for none, unless it is marked as an f-string: an
+		 empty spec the source gave, ``{x:}''."
+		spec := args at: 3.
+		((spec isKindOf: ConstantAst)
+			and: [(self ___nodeInstVar___: spec named: #value) isEmpty
+			and: [(self ___nodeInstVar___: spec named: #isAnFString) ~~ true]])
+				ifFalse: [
+					aStream nextPut: $:.
+					self ___fstringBodyOf___: spec on: aStream].
+		^ aStream nextPut: $}].
+	"Not a part the lowering builds: written as a field, which reads back as
+	 the same value."
+	aStream nextPut: ${.
+	self ___up___: aNode on: aStream prec: 5.
+	aStream nextPut: $}
+
+]
+
 { #category : 'Grail-codegen helpers' }
 AbstractNode >> ___functionBindsParameter___: funcAst named: aSymbol [
 	"True iff aSymbol is a PARAMETER of funcAst -- positional-only,
@@ -3366,6 +3417,20 @@ AbstractNode >> ___isClassBodyRuntimeStoreOf___: aSymbol [
 
 ]
 
+{ #category : 'Grail-annotations' }
+AbstractNode >> ___isFFormatCall___ [
+	"Whether this is the call an f-string's field lowers to
+	(PythonParser >> ___wrapFStringExpr:conversion:formatSpec:at:).  No Python
+	name is spelled ___fformat___, so a call to one is always a field."
+
+	| function |
+	(self isKindOf: CallAst) ifFalse: [^ false].
+	function := self ___upIv___: #function.
+	^ (function isKindOf: NameAst)
+		and: [(self ___nodeInstVar___: function named: #id) == #'___fformat___']
+
+]
+
 { #category : 'Grail-testing' }
 AbstractNode >> ___isFutureImport___ [
 	"Whether this is a ``from __future__ import'' statement.  Only an
@@ -3390,6 +3455,19 @@ AbstractNode >> ___isLineMapped___ [
 	"Only a ModuleAst can be; see there."
 
 	^ false
+
+]
+
+{ #category : 'Grail-annotations' }
+AbstractNode >> ___isLoweredFString___ [
+	"Whether this node is an f-string as compile mode lowered it
+	(PythonParser >> parseFStringLiteral): the ``+'' that joins its parts, a
+	lone field's ___fformat___ call, or -- with no field -- its text, a
+	ConstantAst marked ___beAnFString___.  Only ast.parse builds a JoinedStr."
+
+	(self isKindOf: BinOpAst) ifTrue: [^ self ___isAnFStringJoin___].
+	(self isKindOf: ConstantAst) ifTrue: [^ (self ___upIv___: #isAnFString) == true].
+	^ self ___isFFormatCall___
 
 ]
 
@@ -4382,6 +4460,23 @@ AbstractNode >> ___unparseComprehensions___: generators on: aStream [
 ]
 
 { #category : 'Grail-annotations' }
+AbstractNode >> ___unparseFStringOn___: aStream [
+	"A lowered f-string as Python/ast_unparse.c's append_joinedstr writes a
+	JoinedStr: ``f'' and the repr of its body (___fstringBodyOf___:on:), so
+	``'a' f'{x=}' 'b''' is stored as ``f'ax={x!r}b''', as CPython stores it.
+	The future import's annotations reach it (test_future_stmt's
+	test_annotations); the unparser wrote the lowering itself before,
+	``'x=' + ___fformat___(x, 'r', '')''."
+
+	| body |
+	body := WriteStream on: String new.
+	self ___fstringBodyOf___: self on: body.
+	aStream nextPut: $f.
+	aStream nextPutAll: (ConstantAst new value: body contents; yourself) ___constantRepr___
+
+]
+
+{ #category : 'Grail-annotations' }
 AbstractNode >> ___unparseOn___: aStream prec: prec [
 	"ast._Unparser's visit_* for the expression subset annotations use.
 
@@ -4401,6 +4496,7 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 		ifTrue: [aStream nextPut: $u].
 	(self isKindOf: NameAst) ifTrue: [
 		^ aStream nextPutAll: self writtenId asString].
+	self ___isLoweredFString___ ifTrue: [^ self ___unparseFStringOn___: aStream].
 	(self isKindOf: ConstantAst) ifTrue: [
 		^ aStream nextPutAll: self ___unparsedRepr___].
 	(self isKindOf: AttributeAst) ifTrue: [ | v |
@@ -4602,9 +4698,9 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 		self ___up___: (self ___upIv___: #value) on: aStream prec: 4.
 		self ___unparseComprehensions___: (self ___upIv___: #generators) on: aStream.
 		^ aStream nextPut: $}].
-	"Outside the subset (f-strings, which compile mode has already lowered to
-	 calls): the placeholder the annotation machinery has always answered,
-	 rather than guessed text."
+	"Outside the subset: the placeholder the annotation machinery has always
+	 answered, rather than guessed text.  Lambdas, comprehensions and the
+	 lowered f-strings (___unparseFStringOn___:) all have branches above."
 	^ aStream nextPutAll: '<annotation>'
 
 ]
