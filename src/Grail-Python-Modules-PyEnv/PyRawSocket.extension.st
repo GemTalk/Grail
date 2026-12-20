@@ -640,21 +640,52 @@ PyRawSocket >> ___recvBytes___: bufsize [
 
 { #category : 'Grail-Socket Protocol' }
 PyRawSocket >> ___recvfromBytes___: bufsize [
-	"``(data, address)'' from a UDP socket.  GsSocket >> recvfrom: answers
-	{ data . { af . port . nil . ip } }, so the address tuple is rebuilt
-	here in CPython's (host, port) order.  A stream socket with no peer is
-	ENOTCONN, as for recv.  Grail-internal for the reason ___recvBytes___:
-	is."
+	"``(data, address)'', the read behind recvfrom and recvfrom_into.
+	Grail-internal for the reason ___recvBytes___: is.
 
-	| sock res data info |
+	A STREAM socket reads exactly as recv does -- at most bufsize bytes,
+	within the socket's timeout, b'' at EOF, ENOTCONN with no peer, errors
+	translated -- and the address is None, as CPython answers on both Linux
+	and Darwin for a connected TCP socket.  It used to go through GsSocket >>
+	recvfrom:, which is GemStone's UDP support: that answered every byte
+	waiting whatever bufsize asked, waited with no timeout, and on a stream at
+	EOF looped for good, because its primitive (_recvfrom:, 884) reports a
+	zero-byte read as would-block.  test_socket's testOverFlowRecvFrom hung on
+	Linux (#2826).
+
+	A DATAGRAM socket calls the primitive once, after waiting for readiness
+	with the socket's timeout as recv does, and works around the primitive's
+	two defects (#2826, for GemTalk): it ignores maxBytes, so the datagram is
+	cut to bufsize here, discarding the rest as POSIX recvfrom does; and it
+	answers false for an empty datagram, so false after a positive readiness
+	check is that empty datagram, whose sender the primitive does not report.
+	GsSocket >> recvfrom: answers { data . { af . port . nil . ip } }, so the
+	address tuple is rebuilt here in CPython's (host, port) order."
+
+	| sock ms res data info |
 	sock := self @env0:___ensureOpen.
-	(self type @env0:= 1 and: [self ___neverConnected___: sock]) ifTrue: [
-		^ self ___notConnected___].
-	res := sock @env0:recvfrom: bufsize.
-	res @env0:isNil ifTrue: [^ self @env0:___fail: 'recvfrom failed'].
-	data := res @env0:at: 1.
+	bufsize @env0:< 0 ifTrue: [
+		^ ValueError ___signal___: 'negative buffersize in recvfrom'].
+	self type @env0:= 1 ifTrue: [
+		^ tuple @env0:withAll: { self ___recvBytes___: bufsize . None }].
+	ms := self @env0:___timeoutMs.
+	ms @env0:isNil
+		ifTrue: [
+			[(sock @env0:readWillNotBlockWithin: 0) == true]
+				@env0:whileFalse: [sock @env0:_waitForReadReady]]
+		ifFalse: [
+			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
+				^ self ___notReadyNow___]].
+	"true is EINTR: read again."
+	[res := sock @env0:_recvfrom: (bufsize @env0:max: 1). res == true] @env0:whileTrue.
+	res == false ifTrue: [
+		^ tuple @env0:withAll: { ByteArray @env0:new . None }].
+	(res @env0:isKindOf: Array) ifFalse: [^ self @env0:___fail: 'recvfrom failed'].
+	data := self @env0:___toByteArray: (res @env0:at: 1).
+	data @env0:size @env0:> bufsize ifTrue: [
+		data := data @env0:copyFrom: 1 to: bufsize].
 	info := res @env0:at: 2.
-	^ tuple @env0:withAll: { (self @env0:___toByteArray: data) .
+	^ tuple @env0:withAll: { data .
 		tuple @env0:withAll: { ((info @env0:at: 4) @env0:ifNil: ['']) @env0:asString .
 		  ((info @env0:at: 2) @env0:ifNil: [0]) } }
 
