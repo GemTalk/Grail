@@ -1961,6 +1961,36 @@ ClassDefAst >> ___emitClassBodyDeclaredClass___: aClassDef on: e [
 
 ]
 
+{ #category : 'Grail-Class Body' }
+ClassDefAst >> ___emitClassBodyDeclaredWrapperOf___: aDef on: e [
+	"A @staticmethod or @classmethod def of a name this body declared
+	``global'' or ``nonlocal'' (#2430): the parser took the decorator into the
+	def's kind, and the def's own emit has bound the plain function, so wrap
+	what the name now holds, as emitClassBodyIfDef:on: wraps a value def."
+
+	| wrapper nm recv |
+	((aDef isKindOf: StaticFunctionDefAst) or: [aDef isKindOf: ClassFunctionDefAst])
+		ifFalse: [^ self].
+	wrapper := aDef ___classBodyValueWrapper___.
+	nm := aDef ___mangledName___ asString.
+	e newline.
+	(self ___classBodyDeclaresNonlocal___: aDef name asSymbol) ifTrue: [
+		^ e statementWithoutNewline: [
+			e assign: nm from: [e paren: [
+				e send: #'value:value:' env: nil to: [e var: wrapper]
+					with: {[e braceArray: {[e var: nm]}]. [e nilLiteral]}]]]].
+	recv := [aDef ___emitModuleStoreReceiverOn___: e].
+	e statementWithoutNewline: [
+		e send: #'dynamicInstVarAt:put:' env: 0 to: recv with: {
+			[e symbol: nm].
+			[e paren: [
+				e send: #'value:value:' env: nil to: [e var: wrapper] with: {
+					[e braceArray: {[e send: #'dynamicInstVarAt:' env: 0 to: recv
+						with: {[e symbol: nm]}]}].
+					[e nilLiteral]}]]}]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last: lastByKey classSide: classSideBool emitter: e [
 	"Emit one class-body method source, aSource = { selector. source.
@@ -2060,9 +2090,11 @@ ClassDefAst >> ___emitClassBodyValueBinding___: stmt on: e [
 			saved := CallAst classBodyValueDefNode.
 			CallAst classBodyValueDefNode: stmt.
 			[e statementNode: stmt]
-				ensure: [CallAst classBodyValueDefNode: saved]].
+				ensure: [CallAst classBodyValueDefNode: saved].
+			self ___emitClassBodyDeclaredWrapperOf___: stmt on: e].
 	(self ___classBodyDeclaresNonlocal___: nm) ifTrue: [
-		self ___emitCarriedNonlocalWriteBackOf___: nm from: stmt on: e]
+		self ___emitCarriedNonlocalWriteBackOf___: stmt ___boundTargetNames___ first
+			from: stmt on: e]
 
 ]
 

@@ -2785,11 +2785,14 @@ AbstractNode >> ___headerLocalBeyondClass___: aSymbol [
 		compiled apart.  A def nested in a compound statement of the body --
 		``if flag: def __init_subclass__'' -- is emitted INLINE, as a closure in
 		the enclosing scope, so its free names are real temps there
-		(init_subclass_class_body.py, a_star_args_hook_gets_the_class_positionally)."
+		(init_subclass_class_body.py, a_star_args_hook_gets_the_class_positionally).
+		So is a direct def the body binds as a VALUE (ClassDefAst >>
+		___classBodyValueBindings___: one a later ``del'' takes back, #2402)."
 		(node isKindOf: ClassDefAst) ifTrue: [
 			(fromFunctionBody and: [lastDef notNil
 				and: [node body notNil and: [node body body notNil
-				and: [node body body includesIdentical: lastDef]]]])
+				and: [(node body body includesIdentical: lastDef)
+				and: [(node ___classBodyValueBindings___ includes: lastDef) not]]]]])
 					ifTrue: [passedClass := true].
 			fromFunctionBody := false].
 		(node isKindOf: FunctionDefAst) ifTrue: [
