@@ -279,8 +279,23 @@ ClassBuildIREmitter >> ___valueDef___: aDef [
 	and the def's own name; a refusal is an invariant failure, as for any
 	statement here."
 
-	| fname leaf fn locals |
+	| fname leaf fn locals cls |
 	fname := aDef ___mangledName___ asString.
+	"A def of a name the body declared ``global'' or ``nonlocal'' (#2430,
+	ClassDefAst >> ___emitClassBodyValueBinding___:on:): no value block, and
+	no store on the class.  The def's own emitter binds the name, as for a
+	def nested in a def: the module for a ``global'', and for a ``nonlocal''
+	the helper's copy of the carried capture, which the walk then pushes out
+	through the frame's setter."
+	cls := aDef parent.
+	[cls notNil and: [(cls isKindOf: ClassDefAst) not]] whileTrue: [cls := cls parent].
+	(cls notNil and: [cls ___isClassBodyDeclaredBinding___: aDef]) ifTrue: [
+		locals := helperLocals copy add: fname; add: aDef name asString; yourself.
+		(aDef ___irNestedDefReason___: locals) ifNotNil: [:r |
+			^ self error: 'ClassBuildIREmitter: a declared def in the class body is not IR-eligible: '
+				, r printString].
+		aDef ___emitIRStatementOn___: builder.
+		^ self ___rest___].
 	leaf := self ___leafNamed___: fname.
 	leaf isNil ifTrue: [
 		^ self error: 'ClassBuildIREmitter: no value block temp for the def ' , fname].
