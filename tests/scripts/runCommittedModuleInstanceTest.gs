@@ -1,0 +1,510 @@
+output pushnew runCommittedModuleInstanceTest.out
+! file tests/scripts/runCommittedModuleInstanceTest.gs
+!
+! A method of a committed class, called from a session that holds no instance
+! of the class's module, reads the module's COMMITTED instance when there is
+! one, and never runs the module's body to make one (#2768, #2853, #1662).
+!
+! A method reaches its module's globals through the module class
+! (module class >> instance).  In a session that has not imported the module,
+! that used to look only in the registries the session reads -- the shared
+! base, and the app it joined -- and on a miss mint a fresh instance and run
+! the whole module body in the caller's session:
+!
+!   #2768  a module a deploy un-registered (scripts/deployFrameworks.gs does
+!          it to itertools, threading, re and dataclasses): a committed
+!          itertools.chain user rebuilt itertools' committed classes, 255
+!          written objects, on the first call of every session.
+!   #2853  an app's module, reached through the app's committed code from a
+!          session that has not joined the app: its body ran again (and on the
+!          IR arm its method install then failed), leaving the session dirty.
+!
+! Now every module recorded in a registry is also recorded under its CLASS, in
+! its namespace, and a miss adopts that instance as it stands.  With no record,
+! a committed module's body is never run from such a read: the module's own
+! globals raise NameError, as #1662 settled for another session's script.  A
+! script run outside an app is not recorded, so #1662's contract holds: its
+! module-level classes' methods raise NameError for its globals later.
+!
+! Fixture, under /tmp/grail_cmi_<user>.  Every body appends its name to
+! runs.log, which is how a re-run is seen:
+!
+!   script.py          run as __main__ outside any app.  Imports itertools and
+!                      grail_cmi_dep, and has the shapes of #2586: a local
+!                      class in a module function, a nested def, a module-level
+!                      class's method, and a local class inside that method.
+!   grail_cmi_dep.py   a module in the default namespace with a class whose
+!                      method reads a module global.
+!   app/top.py         the same shapes, run as an app's __main__; imports
+!   app/grail_cmi_helper.py, the app's own module.
+!   other.py           another top file, run as __main__ later.
+!
+! Session A: run script.py, keep its functions, then un-register itertools and
+!   grail_cmi_dep the way deployFrameworks.gs does.  Commit.
+! Session A2: run app/top.py in the app, keep its functions.  Commit.
+! Session B: fresh, outside the app.  itertools.chain and grail_cmi_dep's
+!   method read their committed instances; the app's code reads the app's
+!   modules; the script's module-level class raises NameError.  Nothing re-ran,
+!   nothing written.
+! Session C: forget grail_cmi_dep (gemdb.modules.forget's core).  Commit.
+! Session D: fresh: its committed method raises NameError for its global, and
+!   its body does not run.
+! Session E: joined the app: every row answers.
+! Session F: cleanup (itertools' registration as session A found it, the app,
+!   grail_cmi_dep, the UserGlobals keys, the files), then the verdict.
+!
+! The local-class rows of #2586 on the text arm, and after another file ran as
+! __main__, are reported (INFO) rather than checked: the next change, which
+! makes a local class read the module of the function that built it, settles
+! them.
+iferr 1 where
+iferr 2 output pop
+iferr 3 where
+iferr 4 exit 1
+
+! ===========================================================================
+! Session A -- write the fixture, run script.py, un-register two modules.
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check user root app apps write shapes main mods hashes it |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+"Per-user names: several worktrees share one stone and /tmp."
+user := System myUserProfile userId asString.
+app := 'grail_cmi_' , user.
+root := '/tmp/grail_cmi_' , user.
+"SELF-HEAL: a run that stopped before session F leaves its records behind."
+apps := UserGlobals at: #'GrailApps' otherwise: nil.
+apps ifNotNil: [apps removeKey: app ifAbsent: []].
+(UserGlobals keys select: [:k | k asString beginsWith: 'Grail_cmi_']) do: [:k |
+  UserGlobals removeKey: k ifAbsent: []].
+importlib ___forgetCanonicalModule___: 'grail_cmi_dep'.
+System commitTransaction ifFalse: [self error: 'the self-heal commit failed'].
+"How session A found itertools, so session F leaves it that way."
+mods := importlib ___canonicalModules___.
+hashes := importlib ___canonicalModuleHashes___.
+UserGlobals at: #'Grail_cmi_itertools'
+  put: { mods at: 'itertools' otherwise: nil . hashes at: 'itertools' otherwise: nil }.
+[GsFile createServerDirectory: root] on: Error do: [:e | e return: nil].
+[GsFile createServerDirectory: root , '/app'] on: Error do: [:e | e return: nil].
+UserGlobals at: #'Grail_cmi_root' put: root.
+UserGlobals at: #'Grail_cmi_app' put: app.
+write := [:path :src | | f |
+  f := GsFile openWriteOnServer: root , '/' , path.
+  f nextPutAll: (src copyReplaceAll: 'ROOT' with: root).
+  f close].
+write value: 'runs.log' value: ''.
+"The #2586 shapes, shared by the script and the app's top file."
+shapes := '
+
+def safe(f, *args):
+    try:
+        return repr(f(*args))
+    except Exception as e:
+        return "ERR %s: %s" % (type(e).__name__, e)
+
+
+def make_local(n):
+    class LocalA:
+        def m(self):
+            return ("a", n, TAG)
+    return LocalA
+
+
+def use_local(n):
+    return make_local(n)().m()
+
+
+def use_nested(n):
+    def inner():
+        return ("nested", n, TAG)
+    return inner()
+
+
+class Host:
+    def direct(self, n):
+        return ("host-direct", n, TAG)
+
+    def local(self, n):
+        class LocalH:
+            def m(s):
+                return ("host-local", n, TAG)
+        return LocalH().m()
+
+
+HOST = Host()
+
+
+def use_host_direct(n):
+    return HOST.direct(n)
+
+
+def use_host_local(n):
+    return HOST.local(n)
+'.
+write value: 'script.py' value: 'TAG = "script"
+with open("ROOT/runs.log", "a") as _f:
+    _f.write("script\n")
+import itertools
+import grail_cmi_dep
+DEP = grail_cmi_dep.Dep()
+
+
+def use_chain(n):
+    return list(itertools.chain([1, 2], [n]))
+
+
+def use_dep(n):
+    return DEP.read(n)
+' , shapes.
+write value: 'grail_cmi_dep.py' value: 'DTAG = "dep"
+with open("ROOT/runs.log", "a") as _f:
+    _f.write("grail_cmi_dep\n")
+
+
+class Dep:
+    def read(self, n):
+        return ("dep", n, DTAG)
+'.
+write value: 'other.py' value: 'TAG = "other"
+'.
+write value: 'app/grail_cmi_helper.py' value: 'HTAG = "helper"
+with open("ROOT/runs.log", "a") as _f:
+    _f.write("grail_cmi_helper\n")
+
+
+class HelperK:
+    def read(self, n):
+        return ("helperk", n, HTAG)
+'.
+write value: 'app/top.py' value: 'TAG = "top"
+with open("ROOT/runs.log", "a") as _f:
+    _f.write("top\n")
+import grail_cmi_helper
+HK = grail_cmi_helper.HelperK()
+
+
+def use_helper(n):
+    return HK.read(n)
+' , shapes.
+[
+  main := importlib runPath: root , '/script.py'.
+  #(#safe #use_chain #use_dep #use_local #use_nested #use_host_direct #use_host_local) do: [:k |
+    UserGlobals at: ('Grail_cmi_script_' , k) asSymbol put: (main @env1:___pyAttrLoad___: k)].
+  it := mods at: 'itertools' otherwise: nil.
+  check value: 'A: script.py imported itertools, registered' value: it notNil.
+  UserGlobals at: #'Grail_cmi_itertools_instance' put: it.
+  UserGlobals at: #'Grail_cmi_dep_instance' put: (mods at: 'grail_cmi_dep' otherwise: nil).
+  check value: 'A: script.py imported grail_cmi_dep, registered'
+    value: (UserGlobals at: #'Grail_cmi_dep_instance') notNil.
+  "Un-register both as scripts/deployFrameworks.gs does: the instance and the
+  hash go, the classes and the instance stay committed."
+  #('itertools' 'grail_cmi_dep') do: [:nm |
+    mods removeKey: nm ifAbsent: [].
+    hashes removeKey: nm ifAbsent: []].
+] on: AbstractException do: [:e |
+  failures add: 'A: raised ' , e class name , ': ' , e messageText asString.
+  e return: nil].
+UserGlobals at: #'Grail_cmi_failures' put: failures size.
+check value: 'A: commits' value: System commitTransaction.
+UserGlobals at: #'Grail_cmi_failures' put: failures size.
+System commitTransaction.
+%
+logout
+
+! ===========================================================================
+! Session A2 -- run the app's top file in the app.
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check root app main |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+root := UserGlobals at: #'Grail_cmi_root'.
+app := UserGlobals at: #'Grail_cmi_app'.
+[
+  System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+  main := importlib runPath: root , '/app/top.py'.
+  #(#use_helper #use_local #use_nested #use_host_direct #use_host_local) do: [:k |
+    UserGlobals at: ('Grail_cmi_app_' , k) asSymbol put: (main @env1:___pyAttrLoad___: k)].
+  check value: 'A2: the app''s __main__ is committed with its functions' value: System commitTransaction.
+  check value: 'A2: and is' value: main isCommitted.
+] ensure: [
+  System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: ''.
+  System abortTransaction.
+  UserGlobals at: #'Grail_cmi_failures'
+    put: (UserGlobals at: #'Grail_cmi_failures' otherwise: 1) + failures size.
+  System commitTransaction].
+%
+logout
+
+! ===========================================================================
+! Session B -- fresh, outside the app.
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check info call root runs it dep sinst textArm r written |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+info := [:label :value | out nextPutAll: '  INFO  ' , label , ': ' , value asString; cr].
+"safe(f, n) from the script: repr of the answer, or 'ERR <type>: <message>'."
+call := [:key :n |
+  ((UserGlobals at: #'Grail_cmi_script_safe')
+    @env1:___pyCallValue___: { UserGlobals at: key . n } kw: nil) @env1:__str__].
+root := UserGlobals at: #'Grail_cmi_root'.
+runs := [(GsFile openReadOnServer: root , '/runs.log') contents].
+textArm := (System gemEnvironmentVariable: 'GRAIL_IR_CODEGEN')
+  ifNil: [false]
+  ifNotNil: [:v | #('0' 'false' 'no' 'off') includes: v asLowercase].
+it := UserGlobals at: #'Grail_cmi_itertools_instance'.
+dep := UserGlobals at: #'Grail_cmi_dep_instance'.
+[
+  check value: 'B: a fresh session starts with nothing to commit' value: System needsCommit not.
+  "#2768: itertools is un-registered and committed."
+  r := call value: #'Grail_cmi_script_use_chain' value: 3.
+  check value: 'B: list(chain([1, 2], [3])) from a committed caller (#2768)' value: r asString = '[1, 2, 3]'.
+  sinst := module ___sessionInstances___ at: it class otherwise: nil.
+  check value: 'B: chain''s module is the committed itertools, adopted, not a new one' value: sinst == it.
+  written := (System _writtenObjects ifNil: [#()]) size.
+  check value: 'B: and nothing was written (255 objects before the fix)' value: written = 0.
+  check value: 'B: nor left to commit' value: System needsCommit not.
+  check value: 'B: the adopted itertools does not take the name in sys.modules'
+    value: ((importlib @env1:modules) includesKey: 'itertools') not.
+  "The same with a module of our own, whose body leaves a trace."
+  r := call value: #'Grail_cmi_script_use_dep' value: 4.
+  check value: 'B: an un-registered module''s method reads its committed global' value: r asString = '(''dep'', 4, ''dep'')'.
+  check value: 'B: and its body did not run' value: (module ___sessionInstances___ at: dep class otherwise: nil) == dep.
+  "#2853: the app's code, from a session not in the app."
+  r := call value: #'Grail_cmi_app_use_helper' value: 7.
+  check value: 'B: an app module''s method reads its committed global outside the app (#2853)'
+    value: r asString = '(''helperk'', 7, ''helper'')'.
+  r := call value: #'Grail_cmi_app_use_host_direct' value: 7.
+  check value: 'B: an app''s module-level class reads the app''s __main__ globals outside the app'
+    value: r asString = '(''host-direct'', 7, ''top'')'.
+  r := call value: #'Grail_cmi_app_use_nested' value: 7.
+  check value: 'B: an app''s nested def answers outside the app' value: r asString = '(''nested'', 7, ''top'')'.
+  r := call value: #'Grail_cmi_app_use_local' value: 7.
+  textArm
+    ifTrue: [info value: 'B: app local class outside the app, text arm (#2586)' value: r]
+    ifFalse: [check value: 'B: an app''s local class reads the app''s __main__ globals outside the app'
+      value: r asString = '(''a'', 7, ''top'')'].
+  r := call value: #'Grail_cmi_app_use_host_local' value: 7.
+  textArm
+    ifTrue: [info value: 'B: app local class in a method outside the app, text arm (#2586)' value: r]
+    ifFalse: [check value: 'B: an app''s local class in a method reads the app''s __main__ globals outside the app'
+      value: r asString = '(''host-local'', 7, ''top'')'].
+  "#1662: a script run outside an app keeps its globals to itself."
+  r := call value: #'Grail_cmi_script_use_host_direct' value: 5.
+  check value: 'B: a script''s module-level class raises NameError for its globals (#1662)'
+    value: (r asString beginsWith: 'ERR NameError').
+  r := call value: #'Grail_cmi_script_use_nested' value: 5.
+  check value: 'B: a script''s nested def reads its committed globals' value: r asString = '(''nested'', 5, ''script'')'.
+  r := call value: #'Grail_cmi_script_use_local' value: 5.
+  info value: 'B: script local class (#2586)' value: r.
+  r := call value: #'Grail_cmi_script_use_host_local' value: 5.
+  check value: 'B: a script''s local class inside a method does not read a global'
+    value: (r asString beginsWith: 'ERR NameError').
+  check value: 'B: no body ran again: not the script, not the app''s, not a module''s'
+    value: runs value = 'script
+grail_cmi_dep
+top
+grail_cmi_helper
+'.
+  check value: 'B: nothing written' value: (System _writtenObjects ifNil: [#()]) size = 0.
+  check value: 'B: nor left to commit' value: System needsCommit not.
+  "#2586's rows after another file ran as __main__: reported only."
+  importlib runPath: root , '/other.py'.
+  info value: 'B: script local class after other.py ran (#2586)'
+    value: (call value: #'Grail_cmi_script_use_local' value: 6).
+  r := call value: #'Grail_cmi_script_use_host_direct' value: 6.
+  check value: 'B: after other.py ran, the script''s module-level class still raises NameError'
+    value: (r asString beginsWith: 'ERR NameError').
+] on: AbstractException do: [:e |
+  failures add: 'B: raised ' , e class name , ': ' , e messageText asString.
+  e return: nil].
+System abortTransaction.
+UserGlobals at: #'Grail_cmi_failures'
+  put: (UserGlobals at: #'Grail_cmi_failures' otherwise: 1) + failures size.
+System commitTransaction.
+%
+logout
+
+! ===========================================================================
+! Session C -- forget grail_cmi_dep while a committed instance uses its class.
+! ===========================================================================
+login
+run
+importlib ___forgetCanonicalModule___: 'grail_cmi_dep'.
+System commitTransaction
+%
+logout
+
+! ===========================================================================
+! Session D -- the forgotten module's committed method: NameError, no re-run.
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check root before r |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+root := UserGlobals at: #'Grail_cmi_root'.
+before := (GsFile openReadOnServer: root , '/runs.log') contents.
+[
+  r := ((UserGlobals at: #'Grail_cmi_script_safe')
+    @env1:___pyCallValue___: { UserGlobals at: #'Grail_cmi_script_use_dep' . 8 } kw: nil) @env1:__str__.
+  check value: 'D: a forgotten module''s committed method raises NameError for its global'
+    value: (r asString beginsWith: 'ERR NameError') & (r asString includesString: 'DTAG').
+  check value: 'D: and its body did not run'
+    value: (GsFile openReadOnServer: root , '/runs.log') contents = before.
+  check value: 'D: nothing left to commit' value: System needsCommit not.
+] on: AbstractException do: [:e |
+  failures add: 'D: raised ' , e class name , ': ' , e messageText asString.
+  e return: nil].
+System abortTransaction.
+UserGlobals at: #'Grail_cmi_failures'
+  put: (UserGlobals at: #'Grail_cmi_failures' otherwise: 1) + failures size.
+System commitTransaction.
+%
+logout
+
+! ===========================================================================
+! Session E -- joined the app: every row answers.
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check root before call |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+root := UserGlobals at: #'Grail_cmi_root'.
+call := [:key :n |
+  ((UserGlobals at: #'Grail_cmi_script_safe')
+    @env1:___pyCallValue___: { UserGlobals at: key . n } kw: nil) @env1:__str__].
+before := (GsFile openReadOnServer: root , '/runs.log') contents.
+[
+  importlib ___grailSetApp___: (UserGlobals at: #'Grail_cmi_app').
+  check value: 'E: in the app, an app module''s method answers'
+    value: (call value: #'Grail_cmi_app_use_helper' value: 8) asString = '(''helperk'', 8, ''helper'')'.
+  check value: 'E: a local class answers'
+    value: (call value: #'Grail_cmi_app_use_local' value: 8) asString = '(''a'', 8, ''top'')'.
+  check value: 'E: a nested def answers'
+    value: (call value: #'Grail_cmi_app_use_nested' value: 8) asString = '(''nested'', 8, ''top'')'.
+  check value: 'E: a module-level class answers'
+    value: (call value: #'Grail_cmi_app_use_host_direct' value: 8) asString = '(''host-direct'', 8, ''top'')'.
+  check value: 'E: a local class in a method answers'
+    value: (call value: #'Grail_cmi_app_use_host_local' value: 8) asString = '(''host-local'', 8, ''top'')'.
+  check value: 'E: no body ran' value: (GsFile openReadOnServer: root , '/runs.log') contents = before.
+  check value: 'E: nothing left to commit' value: System needsCommit not.
+] on: AbstractException do: [:e |
+  failures add: 'E: raised ' , e class name , ': ' , e messageText asString.
+  e return: nil].
+System abortTransaction.
+importlib ___grailUseApp___: nil.
+UserGlobals at: #'Grail_cmi_failures'
+  put: (UserGlobals at: #'Grail_cmi_failures' otherwise: 1) + failures size.
+System commitTransaction.
+%
+logout
+
+! ===========================================================================
+! Session F -- cleanup (always), then the verdict.
+! ===========================================================================
+login
+run
+| out root app apps found mods hashes failures |
+out := GsFile stdout.
+root := UserGlobals at: #'Grail_cmi_root' otherwise: nil.
+app := UserGlobals at: #'Grail_cmi_app' otherwise: nil.
+failures := UserGlobals at: #'Grail_cmi_failures' otherwise: 1.
+"itertools as session A found it: registered (that instance, that hash) or not."
+found := UserGlobals at: #'Grail_cmi_itertools' otherwise: nil.
+mods := importlib ___canonicalModules___.
+hashes := importlib ___canonicalModuleHashes___.
+found ifNotNil: [
+  (found at: 1) isNil
+    ifTrue: [mods removeKey: 'itertools' ifAbsent: []. hashes removeKey: 'itertools' ifAbsent: []]
+    ifFalse: [mods at: 'itertools' put: (found at: 1). hashes at: 'itertools' put: (found at: 2)]].
+importlib ___forgetCanonicalModule___: 'grail_cmi_dep'.
+apps := UserGlobals at: #'GrailApps' otherwise: nil.
+(apps notNil and: [app notNil]) ifTrue: [apps removeKey: app ifAbsent: []].
+(UserGlobals keys select: [:k | k asString beginsWith: 'Grail_cmi_']) do: [:k |
+  UserGlobals removeKey: k ifAbsent: []].
+root ifNotNil: [
+  #('/runs.log' '/script.py' '/grail_cmi_dep.py' '/other.py' '/app/top.py' '/app/grail_cmi_helper.py') do: [:f |
+    [GsFile removeServerFile: root , f] on: Error do: [:e | e return: nil]].
+  [GsFile removeServerDirectory: root , '/app'] on: Error do: [:e | e return: nil].
+  [GsFile removeServerDirectory: root] on: Error do: [:e | e return: nil]].
+System commitTransaction ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  F: the cleanup commits'; cr].
+failures = 0
+  ifTrue: [
+    out nextPutAll: 'Committed module instances: all checks passed.'; cr.
+    ExitClientError signal: 'committed module instance test passed!' status: 0]
+  ifFalse: [
+    out nextPutAll: 'Committed module instances FAILED: '; print: failures;
+      nextPutAll: ' check(s) (see FAIL above).'; cr.
+    ExitClientError signal: 'committed module instance test failed!' status: 1]
+%
+logout
+! Reachable only when the run aborted before its ExitClientError status
+! report -- fail loudly instead of exit 0.
+exit 1

@@ -17,13 +17,37 @@ module class >> ___importlibOrNil___ [
 module class >> ___initializesOnFirstTouch___ [
 	"Does an instance that ``instance'' mints run initialize?  When the class
 	HAS one (a Python module's compiled body, a Smalltalk module's
-	'Grail-Initialization' hook), unless it is another session's script
-	(___isAnotherSessionsScript___).  Under GRAIL_ATTR_ACCESSORS +
-	GRAIL_DIRECT_CALLS a bare unary send a module does not implement is a
-	Python CALL, so initialize is never sent to a class without one."
+	'Grail-Initialization' hook), unless the class is COMMITTED and the
+	initialize is a compiled Python body ('Grail-Module Body').
 
-	^ (self @env0:whichClassIncludesSelector: #initialize environmentId: 1) @env0:notNil
-		and: [self ___isAnotherSessionsScript___ @env0:not]
+	A committed module class is reached here by committed code: a method of
+	one of its classes reads a global, in a session holding no instance of the
+	module.  By then the committed instance has been looked for -- in the
+	registries the session reads, then by the class's own record (importlib
+	class >> ___canonicalInstanceForModuleClass___:) -- and none applies.
+	Running the body would execute the whole module as a side effect of that
+	read, in the caller's session and transaction.  For another session's
+	script that hung the caller on its breakpoint() and committed the
+	caller's work (#1662, ___isAnotherSessionsScript___, the first case of this
+	rule); for an app's module called from outside the app it re-ran the
+	module and left the session with something to commit (#2853); for a
+	module a deploy un-registered it rebuilt committed classes (#2768).
+	CPython never runs a module to call a method, so the globals stay unbound
+	instead: builtins and the module's own functions still resolve, and a
+	name only its body bound raises NameError.  That includes a module
+	forgotten (gemdb.modules.forget) while committed objects still use its
+	classes.
+
+	A class not committed is this session's own build, and a Smalltalk hook
+	only sets up session state: both keep the first touch.  Under
+	GRAIL_ATTR_ACCESSORS + GRAIL_DIRECT_CALLS a bare unary send a module does
+	not implement is a Python CALL, so initialize is never sent to a class
+	without one."
+
+	(self @env0:whichClassIncludesSelector: #initialize environmentId: 1) @env0:isNil
+		ifTrue: [^ false].
+	self @env0:isCommitted ifFalse: [^ true].
+	^ ((self @env0:categoryOfSelector: #initialize environmentId: 1) @env0:= #'Grail-Module Body') @env0:not
 
 ]
 
@@ -45,8 +69,9 @@ module class >> ___isAnotherSessionsScript___ [
 	still resolve, and a name only its body bound raises NameError.
 
 	By name: a script is always __main__, and only a script is meant here.
-	Every other module keeps the old first touch, the session-local ones
-	included (a fresh import, ___isSessionLocalModule___:)."
+	___initializesOnFirstTouch___ now applies the rule to every committed
+	module class, which covers this case; this stays as the narrower
+	question."
 
 	| implib |
 	self @env0:name == #'__main__' ifFalse: [^ false].
@@ -213,10 +238,13 @@ module class >> instance [
 		session.  Consult the committed canonical registry before
 		minting -- a fresh mint re-runs the module body and re-mints
 		its singletons, breaking identity checks against committed
-		state.  importlib is resolved late (this file compiles before
-		importlib exists, possibly as a different user), and the helper
-		answers nil unless the canonical flag is on and a committed
-		instance applies -- so the default path is untouched."
+		state.  The helper looks in the registries the session reads,
+		then in the record kept under the class itself, which also finds
+		an un-registered module and another app's (#2768, #2853); it
+		answers nil when no committed instance applies.  importlib is
+		resolved late (this file compiles before importlib exists,
+		possibly as a different user).  The HIT path above does none of
+		this: it is one SessionTemps probe, and stays that."
 		| implib |
 		implib := self ___importlibOrNil___.
 		implib == nil ifFalse: [
@@ -228,7 +256,8 @@ module class >> instance [
 	inst == nil ifTrue: [
 		inst := self @env0:new.
 		reg @env0:at: self put: inst.
-		"See ___initializesOnFirstTouch___: not every minted module runs one."
+		"See ___initializesOnFirstTouch___: a committed Python module's body
+		never runs here."
 		self ___initializesOnFirstTouch___ ifTrue: [inst initialize]
 	].
 	^ inst

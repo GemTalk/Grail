@@ -48,7 +48,7 @@ t0 := System _timeMs.
 rebuilt := 0. skipped := 0. failed := 0. peak := 0.
 apps := OrderedCollection with: nil.
 importlib ___grailApps___ ifNotNil: [:reg | reg keysDo: [:k | apps add: k]].
-apps do: [:app | | ns mods pass before failures foreign relocating relocate |
+apps do: [:app | | ns mods pass before failures foreign relocating relocate recorded |
 	ns := importlib ___grailUseApp___: app.
 	"A FAILURE IS A MODULE'S LAST OUTCOME, NOT ITS FIRST.  A module rebuilt
 	before a deployed module it imports fails in that pass -- its import of a
@@ -227,6 +227,13 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate |
 			, (r at: 2) , ', and this checkout has a different file with different source, ' , (r at: 3)
 			, '. If it moved, run gemdb.modules.relocate(''' , dep
 			, '''), import it and commit; if it is a different module, gemdb.modules.forget(''' , dep , ''')'; cr].
+	"Every deployed module's instance recorded under its class, for committed
+	code that reaches a module no registry the session reads names (importlib
+	___recordRegisteredInstances___).  Writes nothing once they all are."
+	recorded := importlib ___recordRegisteredInstances___.
+	recorded > 0 ifTrue: [
+		out nextPutAll: 'redeployModules: ' , (app ifNil: ['']) , ' recorded '
+			, recorded printString , ' module instance(s) under their classes'; cr].
 	"The allowances nothing used, so none outlives this namespace's passes."
 	(SessionTemps current at: #'GrailModulePathChangeAllowed' otherwise: nil) ifNotNil: [:set |
 		relocating do: [:r | set remove: r ifAbsent: []]].

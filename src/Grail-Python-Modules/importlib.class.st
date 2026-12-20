@@ -74,6 +74,65 @@ importlib class >> ___adoptMovedClass___: aModuleName name: aClassName [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___adoptRecordedInstanceOf___: aModuleClass [
+	"The LAZY FIRST-TOUCH bind's second look (___canonicalInstanceForModuleClass___:),
+	for a module class no registry the session reads names: adopt the committed
+	instance the class's module recorded when it was deployed
+	(___recordModuleInstance___:named:), and answer it -- or nil when there is
+	none, and the caller mints an instance that does not run the module's body
+	(module class >> ___initializesOnFirstTouch___).
+
+	Two shapes reach here, and both used to run the module's whole body in the
+	calling session:
+
+	  * a module whose registry entry was dropped while its classes and its
+	    instance stay committed.  scripts/deployFrameworks.gs does that to
+	    itertools, threading, re and dataclasses, so the SUnit suite can reset
+	    them; a deployed Flask closure's ``from itertools import chain'' then
+	    reached itertools through chain's methods and rebuilt its committed
+	    classes on the first request (#2768).
+	  * an app's module, called through the app's committed code from a
+	    session that has not joined the app.  The registry scan reads only the
+	    shared base and the current app (#2853).
+
+	ADOPTED AS IT STANDS: no hash or generation check, so nothing is rebuilt.
+	A registered module that is stale is still rebuilt by the scan before
+	this is reached; a recorded one is not registered under any name the
+	session imports by, so there is no import this stands in for.
+
+	NOT ENTERED IN sys.modules.  The session holds the instance as its class's
+	singleton (module ___sessionInstances___), which is all a method's global
+	read goes through.  An app's module must not take a name in a session
+	outside the app, where that name may be its own module's; and an
+	un-registered module keeps the import it had: ``import itertools'' after
+	this still loads itertools as before, and that load's instance replaces
+	this one as the singleton.
+
+	WRITES NOTHING.  The adoption and the restores are session state, read
+	from the namespace the module was deployed in."
+
+	| found ns aName inst |
+	found := self ___recordedInstanceOf___: aModuleClass.
+	found isNil ifTrue: [^ nil].
+	ns := found at: 1.
+	aName := found at: 2.
+	inst := found at: 3.
+	"First, so a restore or session hook that reads the module's own globals
+	finds this instance instead of coming back here."
+	aModuleClass ___adoptInstance___: inst.
+	self ___grailReadingNamespace___: ns do: [
+		self ___restoreCanonicalMetaclasses___: aName.
+		self ___restoreCanonicalClassStructure___: aName.
+		self ___restoreCanonicalMiRecords___.
+		self ___restoreAllCanonicalMetaclasses___.
+		self ___restoreAllBodyClassAttrs___.
+		inst ___replayDefaultsAssignments___].
+	self ___runSessionInit___: inst.
+	^ inst
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___allowBaseChange___: aKey while: aBlock [
 	"Run aBlock with the base-change refusal lifted for aKey."
@@ -1843,7 +1902,10 @@ importlib class >> ___canonicalInstanceForModuleClass___: aModuleClass [
 			self ___canonicalModules___ keysAndValuesDo: [:aName :inst |
 				(found isNil and: [(inst class == aModuleClass) and: [inst isCommitted]])
 					ifTrue: [found := { ns . aName asString . inst }]]]].
-	found isNil ifTrue: [^ nil].
+	"Nothing registered under any name the session reads: the module may still
+	have a committed instance it can serve, recorded by its class
+	(___adoptRecordedInstanceOf___:)."
+	found isNil ifTrue: [^ self ___adoptRecordedInstanceOf___: aModuleClass].
 	^ self ___grailInNamespace___: (found at: 1) do: [ | aName inst |
 		aName := found at: 2.
 		inst := found at: 3.
@@ -2036,6 +2098,11 @@ importlib class >> ___canonicalRegistryRestore___: aSnapshot [
 		reg := self ___canonicalModuleDeps___.
 		reg keys do: [:k |
 			((snap at: 8) includes: k) ifFalse: [reg removeKey: k ifAbsent: []]]].
+	(snap size >= 9
+		and: [(reg := self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil) notNil])
+			ifTrue: [
+				reg keys do: [:k |
+					((snap at: 9) includes: k) ifFalse: [reg removeKey: k ifAbsent: []]]].
 
 ]
 
@@ -2052,7 +2119,7 @@ importlib class >> ___canonicalRegistrySnapshot___ [
 
 	"More slots than Array class>>with: takes (it stops at five), so the tail is
 	appended with copyWith:."
-	^ (((Array
+	^ ((((Array
 		with: self ___canonicalClassRegistry___ keys asIdentitySet
 		with: self ___canonicalModuleHashes___ keys asIdentitySet
 		with: self ___canonicalModules___ keys asIdentitySet
@@ -2064,7 +2131,10 @@ importlib class >> ___canonicalRegistrySnapshot___ [
 		copyWith: self ___canonicalClassStructure___ keys asIdentitySet)
 		copyWith: (self ___canonicalModuleDeps___
 			ifNil: [IdentitySet new]
-			ifNotNil: [:deps | deps keys asIdentitySet])
+			ifNotNil: [:deps | deps keys asIdentitySet]))
+		copyWith: ((self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil)
+			ifNil: [IdentitySet new]
+			ifNotNil: [:reg | reg keys asIdentitySet])
 
 ]
 
@@ -3974,6 +4044,9 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	"Instance + source hash: together these are the warm-vs-cold decision."
 	self ___canonicalModules___ removeKey: modName ifAbsent: [].
 	self ___canonicalModuleHashes___ removeKey: modName ifAbsent: [].
+	"...and the record a method of its classes is served its instance from
+	without an import (___adoptRecordedInstanceOf___:)."
+	self ___forgetRecordedInstancesNamed___: modName.
 	"Per-module records, keyed by the module name."
 	self ___canonicalModuleDeps___ ifNotNil: [:deps | deps removeKey: modName ifAbsent: []].
 	self ___sourceRegistry___ ifNotNil: [:sources | sources forget: modName].
@@ -4063,6 +4136,25 @@ importlib class >> ___forgetHashStateFor___: aName [
 		((kStr = aName) or: [kStr beginsWith: prefix]) ifTrue: [toRemove add: k]].
 	toRemove do: [:k | map removeKey: k ifAbsent: []].
 	^ toRemove size
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___forgetRecordedInstancesNamed___: aModuleName [
+	"Drop the current namespace's record of the committed instance of module
+	aModuleName (___recordModuleInstance___:named:), for an un-deploy
+	(___forgetCanonicalModule___:).  Afterwards a method of one of its committed
+	classes, reached from a session without the module, finds no instance and
+	raises NameError for the module's own globals rather than running its body.
+	Scans by name, as the record is keyed by class.  PEEKS the registry."
+
+	| reg wanted victims |
+	reg := self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil.
+	reg isNil ifTrue: [^ self].
+	wanted := aModuleName asString.
+	victims := OrderedCollection new.
+	reg keysAndValuesDo: [:cls :entry | (entry at: 1) = wanted ifTrue: [victims add: cls]].
+	victims do: [:cls | reg removeKey: cls ifAbsent: []]
 
 ]
 
@@ -5325,6 +5417,30 @@ importlib class >> ___grailRawRefsOf___: obj do: aBlock [
 				1 to: obj _basicSize do: [:i | aBlock value: (obj _at: i)]]].
 	(obj _instvarNamesAfter: obj namedSize) do: [:n |
 		aBlock value: (obj dynamicInstVarAt: n)]
+
+]
+
+{ #category : 'Grail-App Namespaces' }
+importlib class >> ___grailReadingNamespace___: aNamespace do: aBlock [
+	"Evaluate aBlock with aNamespace as the one ___grailNamespace___ answers, from
+	any session -- for reading the records of a module deployed in an app the
+	session has not joined (___adoptRecordedInstanceOf___:).
+
+	___grailInNamespace___:do: does that only when an app is set: with none,
+	___grailNamespace___ answers UserGlobals whatever is pushed, which keeps the
+	default namespace one SessionTemps probe.  So with no app set and another
+	namespace wanted, aNamespace stands in as the current app for aBlock only,
+	and the session is back outside every app after it, aBlock raising or not.
+	aBlock must only read: it is not a join (___grailSetApp___:)."
+
+	| temps |
+	temps := SessionTemps current.
+	(aNamespace == UserGlobals
+		or: [(temps at: #'GrailCurrentApp' otherwise: nil) notNil])
+			ifTrue: [^ self ___grailInNamespace___: aNamespace do: aBlock].
+	temps at: #'GrailCurrentApp' put: aNamespace.
+	^ [self ___grailInNamespace___: aNamespace do: aBlock]
+		ensure: [temps removeKey: #'GrailCurrentApp' ifAbsent: []]
 
 ]
 
@@ -10107,7 +10223,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 
 	| moduleAst moduleClass moduleInstance
 	  srcString srcHash hashes hashState stateMap previousHash rebuiltInPlace imported buildChanged local rerun
-	  earlyEntry previousEntry parentBinding unload unloaded |
+	  earlyEntry previousEntry previousRecord parentBinding unload unloaded |
 	"Both entry points must set the stack-error flavour: this is the path fixtures
 	 and the test harnesses take, and ___canonicalGenerationCheck___ is the path an
 	 ordinary import takes.  See ___ensureStackErrorFlavour___."
@@ -10392,7 +10508,10 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	earlyEntry := local not and: [rerun not and: [moduleName = '__main__']].
 	earlyEntry ifTrue: [
 		previousEntry := self ___canonicalModules___ at: moduleName otherwise: nil.
-		self ___canonicalModules___ at: moduleName put: moduleInstance].
+		self ___canonicalModules___ at: moduleName put: moduleInstance.
+		previousRecord := (self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil)
+			ifNotNil: [:reg | reg at: moduleInstance class otherwise: nil].
+		self ___recordModuleInstance___: moduleInstance named: moduleName].
 	"Execute the module body.  Registration happens BEFORE the body runs (so
 	circular imports see a module object), which means a body that raises
 	would otherwise leave a half-built module stuck in sys.modules — its
@@ -10432,7 +10551,11 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 		earlyEntry ifTrue: [
 			previousEntry isNil
 				ifTrue: [self ___canonicalModules___ removeKey: moduleName ifAbsent: []]
-				ifFalse: [self ___canonicalModules___ at: moduleName put: previousEntry]].
+				ifFalse: [self ___canonicalModules___ at: moduleName put: previousEntry].
+			(self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil) ifNotNil: [:reg |
+				previousRecord isNil
+					ifTrue: [reg removeKey: moduleInstance class ifAbsent: []]
+					ifFalse: [reg at: moduleInstance class put: previousRecord]]].
 		"A failed rebuild leaves the committed instance half re-executed
 		(in this transaction only).  Put the old hash back so the next
 		import sees the module as stale and retries, instead of finding a
@@ -10501,6 +10624,9 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	body ran to completion (a raise above unloaded the module and
 	re-signalled), so the registry never holds a half-built instance."
 	self ___canonicalModules___ at: moduleName put: moduleInstance.
+	"...and under its class, for the committed code that reaches it with no
+	registry entry in sight (___adoptRecordedInstanceOf___:)."
+	self ___recordModuleInstance___: moduleInstance named: moduleName.
 	"A committed package rebuilt in place still carries the submodules bound on
 	it before; its body re-imported only the ones it imports itself."
 	rebuiltInPlace ifTrue: [
@@ -12797,6 +12923,69 @@ importlib class >> ___recordedGenerationOf___: aName [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___recordedInstanceOf___: aModuleClass [
+	"{ namespace . module name . instance } for the committed instance recorded
+	for aModuleClass (___recordModuleInstance___:named:), or nil.  Looked for in
+	the shared base, then the current app, then every other app of this user,
+	whether or not the session joined it: a class belongs to one namespace, so
+	the first record found is the only one.  O(1) per namespace.  PEEKS."
+
+	| look app apps |
+	look := [:ns | | reg entry |
+		reg := ns at: #'GrailCanonicalInstancesByClass' otherwise: nil.
+		entry := reg isNil ifTrue: [nil] ifFalse: [reg at: aModuleClass otherwise: nil].
+		(entry notNil
+			and: [(entry at: 2) class == aModuleClass
+			and: [(entry at: 2) isCommitted]])
+				ifTrue: [^ { ns . entry at: 1 . entry at: 2 }]].
+	look value: UserGlobals.
+	app := SessionTemps current at: #'GrailCurrentApp' otherwise: nil.
+	app isNil ifFalse: [look value: app].
+	apps := self ___grailApps___.
+	apps isNil ifFalse: [
+		apps do: [:ns | (ns == app or: [ns == UserGlobals]) ifFalse: [look value: ns]]].
+	^ nil
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___recordModuleInstance___: anInstance named: aModuleName [
+	"Record anInstance, just registered as the deployed module aModuleName, under
+	its CLASS, in the current namespace's ``GrailCanonicalInstancesByClass'' --
+	what ___adoptRecordedInstanceOf___: serves to a method of one of its classes
+	when no registry the session reads names the module.
+
+	WHY KEYED BY CLASS.  A method reaches its module through the module class
+	(module class >> instance), never by name, and the name-keyed registry
+	answers only for the namespaces the session reads and only while the name
+	is registered.  The class is the one key every reader holds, and it stays
+	the module's across a rebuild (``module subclass:'' re-parents the class it
+	already filed), so an entry is rewritten in place rather than accumulating.
+
+	WHY PER NAMESPACE, as the other records are.  An app's classes go with the
+	app's namespace, and so does this record of them: dropping an app leaves no
+	entry pinning its modules.
+
+	Written in the same transaction as the registry entry it mirrors, and only
+	when it differs, so a deploy that re-registers the same instance writes
+	nothing here.  An app's ``__main__'' is recorded before its body runs, as its
+	registry entry is (the body commits)."
+
+	| ns reg entry |
+	ns := self ___grailNamespace___.
+	reg := ns at: #'GrailCanonicalInstancesByClass' otherwise: nil.
+	entry := reg isNil ifTrue: [nil] ifFalse: [reg at: anInstance class otherwise: nil].
+	(entry notNil and: [(entry at: 2) == anInstance and: [(entry at: 1) = aModuleName asString]])
+		ifTrue: [^ self].
+	reg isNil ifTrue: [
+		"Reduced-conflict, as the registry it mirrors."
+		reg := RcKeyValueDictionary new.
+		ns at: #'GrailCanonicalInstancesByClass' put: reg].
+	reg at: anInstance class put: { aModuleName asString . anInstance }
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___recordMro___: anArray for: aClass hooked: hooked [
 	"Store anArray as aClass's MRO: as its metaclass mro()'s answer when hooked,
@@ -12815,6 +13004,31 @@ importlib class >> ___recordMro___: anArray for: aClass hooked: hooked [
 	self ___noteOffChainClasses___: aClass mro: anArray.
 	(SessionTemps current at: #GrailMroPending otherwise: nil)
 		ifNotNil: [:pending | pending remove: aClass ifAbsent: [nil]]
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___recordRegisteredInstances___ [
+	"Record every committed module instance the current namespace's registry
+	holds that its class record lacks (___recordModuleInstance___:named:), and
+	answer how many were written.  For scripts/redeployModules.gs, which runs at
+	every install and commits: a module deployed before the record existed, and
+	current, is never rebuilt, and a warm bind must write nothing, so without
+	this it would gain its record only at its next rebuild.  Writes nothing once
+	every entry is there."
+
+	| mods n |
+	mods := self ___grailNamespace___ at: #'GrailCanonicalModules' otherwise: nil.
+	mods isNil ifTrue: [^ 0].
+	n := 0.
+	mods keysAndValuesDo: [:aName :inst |
+		((inst isKindOf: module) and: [inst isCommitted]) ifTrue: [ | reg entry |
+			reg := self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil.
+			entry := reg isNil ifTrue: [nil] ifFalse: [reg at: inst class otherwise: nil].
+			(entry notNil and: [(entry at: 2) == inst]) ifFalse: [
+				self ___recordModuleInstance___: inst named: aName.
+				n := n + 1]]].
+	^ n
+
 ]
 
 { #category : 'Grail-Source Registry' }
