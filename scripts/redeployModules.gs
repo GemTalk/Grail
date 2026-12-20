@@ -128,13 +128,25 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate |
 						count: such a module is rebuilt again with the refusal lifted for
 						exactly those classes.  Bounded, for a module whose classes keep
 						turning up new ones.  A class with instances stays refused, with
-						the advice to run gemdb.schema.rebase."
+						the advice to run gemdb.schema.rebase.
+
+						A class the source no longer defines is refused the same way
+						(importlib ___grailRefuseVanishedClasses___:), for the same
+						instances, and answered the same way: where nothing is stored
+						against any of them, they are dropped, as gemdb.schema.drop_class
+						would, and the module is rebuilt.  The drop is a write, so it
+						commits with the rebuild or aborts with it -- never on the last
+						attempt, whose abort would not follow, and whose drop the next
+						module's commit would carry.  Measured case: CPython's
+						http.server, replacing Grail's, does not define the HTTPMessage
+						and _HeaderLimitError that Grail's did."
 						[:allowed | | attempt done |
 						 attempt := 0. done := false.
 						 [done or: [attempt >= 5]] whileFalse: [ | refused err |
 							attempt := attempt + 1.
 							err := nil.
 							SessionTemps current removeKey: #'GrailRefusedBaseChanges' ifAbsent: [].
+							SessionTemps current removeKey: #'GrailVanishedClasses' ifAbsent: [].
 							SessionTemps current removeKey: #'GrailForeignSourceRefusal' ifAbsent: [].
 							relocate value.
 							(importlib @env1:lookupModule: nm) notNil ifTrue: [importlib removeModule: nm].
@@ -167,11 +179,11 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate |
 									foreign at: nm put: (SessionTemps current at: #'GrailForeignSourceRefusal').
 									failures removeKey: nm ifAbsent: [].
 									done := true].
-							done ifFalse: [
+							done ifFalse: [ | dropped |
 								refused := (SessionTemps current at: #'GrailRefusedBaseChanges' otherwise: #())
 									reject: [:k | allowed includes: k].
 								(refused notEmpty
-									and: [(importlib ___grailUninhabitedBaseChanges___: refused) size = refused size])
+									and: [(importlib ___grailUninhabitedClassKeys___: refused) size = refused size])
 									ifTrue: [
 										refused do: [:k |
 											out nextPutAll: 'redeployModules: ' , (app ifNil: ['']) , ' ' , nm
@@ -181,8 +193,18 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate |
 										attempt >= 5 ifTrue: [
 											failures at: nm put: 'still refused after ' , attempt printString , ' rebuilds']]
 									ifFalse: [
-										failures at: nm put: err asString.
-										attempt := 5]]]]
+										dropped := attempt < 5
+											ifTrue: [importlib ___grailDropUninhabitedVanishedClasses___]
+											ifFalse: [#()].
+										dropped isEmpty
+											ifTrue: [
+												failures at: nm put: err asString.
+												attempt := 5]
+											ifFalse: [
+												dropped do: [:k |
+													out nextPutAll: 'redeployModules: ' , (app ifNil: ['']) , ' ' , nm
+														, ': nothing is stored against ' , k
+														, ', which the source no longer defines, so it is dropped'; cr]]]]]]
 							value: Set new.
 						"The fullest this session's temporary object memory got, after
 						any module: a run that dies of it leaves no summary at all."
