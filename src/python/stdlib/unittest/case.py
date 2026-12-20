@@ -532,10 +532,70 @@ class TestCase:
     def addCleanup(self, function, *args, **kwargs):
         self._cleanups.append((function, args, kwargs))
 
+    # Where doCleanups records a failing cleanup while run() is running the
+    # test -- CPython's self._outcome.  None outside run().
+    _grail_cleanup_problems = None
+
     def doCleanups(self):
-        while len(self._cleanups) > 0:
-            entry = self._cleanups.pop()
-            self._callCleanup(entry[0], *entry[1], **entry[2])
+        """Execute all cleanup functions. Normally called for you after
+        tearDown."""
+        # Every cleanup runs, newest first, even when one raises: as in
+        # CPython, each runs under its own testPartExecutor, which records a
+        # SkipTest as a skip, a failureException as a failure and anything
+        # else as an error, and goes on to the next.  Grail's stopped at the
+        # first, so the older cleanups -- often the ones undoing an early
+        # change to sys.path or sys.modules -- never ran.  Inside run() the
+        # failures are kept for run() to report; called directly they are
+        # dropped, as CPython's are, and the answer says whether there were
+        # any.
+        problems = self._grail_cleanup_problems
+        if problems is None:
+            problems = []
+        before = len(problems)
+        while self._cleanups:
+            function, args, kwargs = self._cleanups.pop()
+            try:
+                self._callCleanup(function, *args, **kwargs)
+            except SkipTest as e:
+                problems.append(("skip", str(e)))
+            except self.failureException as e:
+                problems.append(("failure", _exc_info(e)))
+            except Exception as e:
+                problems.append(("error", _exc_info(e)))
+        return len(problems) == before
+
+    def _grail_run_cleanups(self):
+        # doCleanups, called the way CPython's run() calls it, answering the
+        # failures as ('skip' | 'failure' | 'error', message) in the order
+        # they happened.  It goes through self.doCleanups so that an override
+        # still runs; one that raises is reported as an error, as Grail's
+        # run() always has.
+        self._grail_cleanup_problems = []
+        try:
+            self.doCleanups()
+        except Exception as e:
+            self._grail_cleanup_problems.append(("error", _exc_info(e)))
+        problems = self._grail_cleanup_problems
+        self._grail_cleanup_problems = None
+        return problems
+
+    def _grail_report_cleanup_problems(self, result, problems):
+        for kind, message in problems:
+            if kind == "skip":
+                result.addSkip(self, message)
+            elif kind == "failure":
+                result.addFailure(self, message)
+            else:
+                result.addError(self, message)
+
+    def _cleanupsAfterFailedSetUp(self, result):
+        # CPython runs the cleanups a setUp registered even when that setUp
+        # then fails or skips: tearDown is not called, but "any cleanup
+        # functions added will still be called".  Grail returned without them,
+        # so whatever setUp had already entered -- a directory added to
+        # sys.path, an isolated sys.modules, a changed working directory --
+        # stayed in force for every later test in the session.
+        self._grail_report_cleanup_problems(result, self._grail_run_cleanups())
 
     # ---- the four call hooks, plus __call__ -------------------------------
     #
@@ -1066,14 +1126,17 @@ class TestCase:
             self._callSetUp()
         except SkipTest as e:
             result.addSkip(self, str(e))
+            self._cleanupsAfterFailedSetUp(result)
             result.stopTest(self)
             return result
         except AssertionError as e:
             result.addFailure(self, _exc_info(e))
+            self._cleanupsAfterFailedSetUp(result)
             result.stopTest(self)
             return result
         except Exception as e:
             result.addError(self, _exc_info(e))
+            self._cleanupsAfterFailedSetUp(result)
             result.stopTest(self)
             return result
         # Where a skipped subTest records itself (see _SubTest).
@@ -1097,12 +1160,7 @@ class TestCase:
             if status == "success":
                 status = "error"
                 message = _exc_info(e)
-        try:
-            self.doCleanups()
-        except Exception as e:
-            if status == "success":
-                status = "error"
-                message = _exc_info(e)
+        cleanup_problems = self._grail_run_cleanups()
         # An @expectedFailure marker on the test METHOD reroutes the outcome, the
         # same oversight the @skip block above records one decorator earlier: the
         # decorator set __unittest_expecting_failure__ all along and run() never
@@ -1128,7 +1186,21 @@ class TestCase:
         # outcome.success there): its skips are already recorded, and only a
         # failure or error still gets reported.
         self._grail_subtest_result = None
-        if status == "success" and self._grail_subtest_skipped:
+        if cleanup_problems:
+            # A cleanup that failed is reported as itself, each one, after the
+            # test's own outcome -- as CPython reports them.  And as there, it
+            # makes the test unsuccessful: a pass, an expected failure or an
+            # unexpected success is then not reported at all, while a skip,
+            # a failure or an error still is.  Grail used to report only the
+            # first cleanup error, and only when the test had passed.
+            if status == "skip":
+                result.addSkip(self, message)
+            elif status == "failure" and not expecting_failure:
+                result.addFailure(self, message)
+            elif status == "error" and not expecting_failure:
+                result.addError(self, message)
+            self._grail_report_cleanup_problems(result, cleanup_problems)
+        elif status == "success" and self._grail_subtest_skipped:
             pass
         elif status == "skip":
             result.addSkip(self, message)
@@ -1147,13 +1219,25 @@ class TestCase:
         return result
 
     def debug(self):
-        """Run the test without collecting the result (errors propagate)."""
-        self.setUp()
-        method = getattr(self, self._testMethodName)
-        method()
-        self.tearDown()
-        self.doCleanups()
-        return None
+        """Run the test without collecting errors in a TestResult"""
+        # CPython 3.14.8's, verbatim.  Grail's called setUp, the method and
+        # tearDown directly, past the _call* hooks, so an
+        # IsolatedAsyncioTestCase's debug() never ran asyncSetUp, the
+        # coroutine test or asyncTearDown; and a skip marker was not honoured.
+        testMethod = getattr(self, self._testMethodName)
+        if (getattr(self.__class__, "__unittest_skip__", False) or
+            getattr(testMethod, "__unittest_skip__", False)):
+            # If the class or method was skipped.
+            skip_why = (getattr(self.__class__, '__unittest_skip_why__', '')
+                        or getattr(testMethod, '__unittest_skip_why__', ''))
+            raise SkipTest(skip_why)
+
+        self._callSetUp()
+        self._callTestMethod(testMethod)
+        self._callTearDown()
+        while self._cleanups:
+            function, args, kwargs = self._cleanups.pop()
+            self._callCleanup(function, *args, **kwargs)
 
     def __call__(self, *call_args, **call_kw):
         return self.run(*call_args, **call_kw)
