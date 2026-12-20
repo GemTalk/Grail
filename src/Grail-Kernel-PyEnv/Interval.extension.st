@@ -204,7 +204,9 @@ Interval >> __eq__: other [
 	range(5, 6, 2), though both are [5]."
 
 	| size |
-	other @env0:class == range ifFalse: [^ false].
+	"Not a range: NotImplemented, as range_richcompare answers, so the other
+	operand's reflected __eq__ gets its turn (``range(2) == ALWAYS_EQ'')."
+	other @env0:class == range ifFalse: [^ NotImplemented].
 	size := self @env0:size.
 	size @env0:= other @env0:size ifFalse: [^ false].
 	size @env0:= 0 ifTrue: [^ true].
@@ -315,10 +317,12 @@ Interval >> __mul__: aCount [
 
 { #category : 'Grail-Comparison' }
 Interval >> __ne__: other [
-	"Test inequality with another range"
+	"Test inequality with another range.  A punt from __eq__: is passed on for
+	the reflected operand rather than negated."
 
 	| eq |
 	eq := self __eq__: other.
+	(eq @env0:== NotImplemented) ifTrue: [^ eq].
 	^ eq @env0:not
 
 ]

@@ -186,10 +186,13 @@ Set >> __contains__: item [
 Set >> __eq__: other [
 	"True iff self and other have the same elements.  A set/frozenset compares
 	directly; a dict keys/items view (set-like) compares as its element set
-	(``{1} == {1:1}.keys()''); anything else is unequal (never raises)."
+	(``{1} == {1:1}.keys()'').  Anything else answers NotImplemented, as
+	CPython's set_richcompare does, so ___cmpEq___ asks the other operand's
+	reflected __eq__ and otherwise falls back to identity (never raises);
+	answering false skipped the reflected side (``{1} == ALWAYS_EQ'')."
 
 	| o |
-	((other isKindOf: Set) @env0:or: [other isKindOf: dict_set_view]) ifFalse: [^ false].
+	((other isKindOf: Set) @env0:or: [other isKindOf: dict_set_view]) ifFalse: [^ NotImplemented].
 	"Compare by ELEMENTS, so set == frozenset and subclass == base hold
 	(GemStone's Set>>= is class-sensitive)."
 	o := self ___asElementSet___: other.
