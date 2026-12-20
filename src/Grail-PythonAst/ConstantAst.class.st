@@ -22,7 +22,11 @@ ConstantAst >> ___annotationSourceString___ [
 	(``Annotated[int, 'doc']''), is rendered by the unparser, which quotes it."
 
 	(value isKindOf: CharacterCollection) ifTrue: [^ value asString].
-	^ self ___unparse___: 4
+	"Any other constant at the root is its repr, the value CPython's STRING
+	format reads back from the annotate function: ``x: 1e1000'' is ``inf''
+	there, not the unparser's ``1e309'' (___unparsedRepr___), which it
+	writes only for a constant inside a larger expression."
+	^ self ___constantRepr___
 
 ]
 
@@ -255,6 +259,36 @@ ConstantAst >> ___printNumber___: aNumber on: aStream [
 			ifFalse: ['(-1.0e308 @env0:* 10.0)']).
 		^self].
 	aStream print: aNumber
+
+]
+
+{ #category : 'Grail-annotations' }
+ConstantAst >> ___unparsedRepr___ [
+	"The literal as CPython's unparser writes it: its repr, except that ``inf''
+	becomes ``1e309'' in an infinite float and in any complex
+	(Python/ast_unparse.c append_repr; Lib/ast.py _write_constant).  1e309 is
+	the literal that evaluates to infinity, so the text reads back as the
+	same number, where ``inf'' reads back as a name.  PEP 563 stores
+	``1e309'' for ``x: 1e1000'' and ``1e309j'' for ``x: 1e1000j''
+	(test_future_stmt's test_infinity_numbers); Grail stored ``inf''.
+
+	Only for the future import's text, which CPython unparses from the tree
+	as parsed.  The STRING format reads the value back from the annotate
+	function instead, after CPython's optimizer has folded constant
+	expressions, so its text is ``-inf'' for ``x: -1e1000'' and ``(inf,
+	'inf')'' for a tuple; Grail renders that format from the tree without
+	folding, and the plain repr is what keeps those right.  A default keeps
+	it too (___defaultSourceString___): inspect.signature prints the value,
+	``(x=inf)''."
+
+	| repr |
+	repr := self ___constantRepr___.
+	"No finite float's repr holds ``inf'', so the replacement is a no-op for
+	one, as in CPython's condition (isinf, or any complex)."
+	CallAst futureAnnotations ifFalse: [^ repr].
+	((value isKindOf: BinaryFloat) or: [value isKindOf: (Python at: #complex)])
+		ifFalse: [^ repr].
+	^ repr copyReplaceAll: 'inf' with: '1e309'
 
 ]
 
