@@ -1411,11 +1411,21 @@ PythonTokenizer >> handleIndentation: indent [
 			 so the caret sits after the statement rather than on the whitespace
 			 that was wrong, and end_offset is -1, which the renderer normalises to
 			 one caret.  The line number used to be pasted into the MESSAGE, which
-			 is why the error carried no location at all."
+			 is why the error carried no location at all.
+
+			 The offset is where CPython's lexer leaves its cursor, at the end of
+			 the line it has read (``tok->cur = tok->inp''), so it counts the
+			 newline, the one exec input is read with whether or not it has one.
+			 A last line with none in eval or single input (tokenizeLine) ends at
+			 its last character: a last line of one space after an
+			 indented block is offset 1."
 			PythonParser ___signalLocated___: IndentationError
 				message: 'unindent does not match any outer indentation level'
 				in: source
-				at: (PythonParser ___endOfLinePositionIn___: source at: position)
+				at: (endsInNewline
+					ifTrue: [PythonParser ___endOfLinePositionIn___: source at: position]
+					ifFalse: [(PythonParser ___endOfLinePositionIn___: source at: position)
+						min: source size])
 				endOffset: -1.
 		].
 		alt ~= altIndentStack last ifTrue: [self ___noteTabError___].
@@ -1702,7 +1712,19 @@ PythonTokenizer >> tokenizeLine [
 	"Handle blank lines and comments at line start"
 	atLineStart ifTrue: [
 		indent := self readIndentation.
-		(ch := self peek) ifNil: [^self].
+		"A LAST LINE OF ONLY WHITESPACE, WITH NO NEWLINE, IS INDENTED.  CPython's
+		 lexer treats a line as blank only when a newline or a ``#'' follows its
+		 indentation (Parser/lexer/lexer.c, ``if (c == '#' || c == '\n' ...)''),
+		 and the end of the input is neither, so the line's column is compared
+		 with the open blocks like any other: deeper is an INDENT (``unexpected
+		 indent''), shallower dedents or does not match a level.  Exec input
+		 always ends in a newline, which makes the line blank; eval, single and
+		 func_type input are read as given, so ``x\n  '' as eval input is an
+		 unexpected indent.  Grail skipped the line, as if blank."
+		(ch := self peek) ifNil: [
+			(endsInNewline not and: [parenDepth == 0]) ifTrue: [
+				self handleIndentation: indent].
+			^ self].
 		ch == Lf ifTrue: [
 			self advance.
 			atLineStart := true.

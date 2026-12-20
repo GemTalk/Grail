@@ -18,10 +18,11 @@ ast.parse(src, mode='single') parses the same way, and each check compares
 the two as well.  A generic def, class or type alias is one statement here,
 though Grail rewrites its tokens into three.
 
-Not checked, because they are other bugs: a whitespace-only last line with
-no newline, which CPython's tokenizer reads as indentation ('  ' is
-``unexpected indent``), and an error Grail's tokenizer finds after the first
-statement, in text CPython never reads.
+Not checked here: a whitespace-only last line with no newline, which
+CPython's tokenizer reads as indentation ('  ' is ``unexpected indent``),
+has a fixture of its own (syntax_whitespace_last_line.py).  An error Grail's
+tokenizer finds after the first statement, in text CPython never reads, is
+another bug.
 
 CONTROLS are the neighbouring paths, already right: exec mode with several
 statements, single input that runs, and doctest, which compiles every
