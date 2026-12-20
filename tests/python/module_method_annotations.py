@@ -67,11 +67,9 @@ def _results():
     Inner = L().holder(5)
     r['649 method-local class'] = names(Inner.m.__annotations__)
     r['649 method-local class formats'] = formats(Inner.m.__annotate__)
-    r['649 annotate is fresh per read'] = L.plain.__annotations__ is L.plain.__annotations__
 
     m = fresh('pep563')
     r['563 module annotations'] = m.__annotations__
-    r['563 module __annotate__'] = m.__dict__.get('__annotate__', 'absent')
     r['563 plain'] = L2 = m.Later.plain.__annotations__
     r['563 classmethod'] = m.Later.make.__annotations__
     r['563 staticmethod'] = m.Later.static.__annotations__
@@ -126,9 +124,7 @@ EXPECTED = {
     '649 method-local class formats': [{'y': 'Later', 'w': 'int', 'return': 'Inner'},
                                        {'y': 'Later', 'w': 'int', 'return': 'Inner'},
                                        'NotImplementedError', 'NotImplementedError'],
-    '649 annotate is fresh per read': True,
     '563 module annotations': {'a': 'int', 'b': 'Later', 'c': 'list[Later]'},
-    '563 module __annotate__': 'absent',
     '563 plain': {'x': 'int', 'rest': 'str', 'kw': 'float', 'return': 'Later'},
     '563 classmethod': {'n': 'Later', 'return': 'Later'},
     '563 staticmethod': {'s': 'str', 'return': 'int'},

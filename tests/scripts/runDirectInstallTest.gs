@@ -147,9 +147,10 @@ class Redefined:
 
 if globals().get("take_late"):
     class Late:
-        def v(self):
+        def v(self) -> str:
             return "late"
     late_value = Late().v()
+    late_annotations = Late.v.__annotations__
 
 if "made" not in globals():
     made = []
@@ -385,15 +386,21 @@ importlib ___irStatsReset___.
 main := importlib runPath: root , '/main.py'.
 check value: 'the re-run with the branch taken is the same __main__' value: main == committed.
 check value: 'the late class works' value: (main dynamicInstVarAt: #'late_value') = 'late'.
+check value: 'and its annotations are CPython''s'
+  value: ((main dynamicInstVarAt: #'late_annotations') @env1:__repr__) asString = '{''return'': <class ''str''>}'.
 check value: 'and nothing was compiled for it' value: (importlib ___irStats___ at: #compiled) = 0.
 ir ifTrue: [
   installs := importlib ___irStats___ at: #installs.
   out nextPutAll: '  installs: ' , installs printString; cr.
-  check value: 'its one def was rebuilt by id, and nothing else was installed'
-    value: (installs size = 1 and: [(installs at: 'rebuilt' otherwise: 0) = 1]).
+  "Its def and its annotations table."
+  check value: 'its def and its annotations table were rebuilt by id, and nothing else was installed'
+    value: (installs size = 1 and: [(installs at: 'rebuilt' otherwise: 0) = 2]).
   late := main @env1:___pyAttrLoad___: #'Late'.
   check value: 'the rebuilt method carries its def id'
-    value: (importlib ___irDefIdOf___: (late compiledMethodAt: #'v' environmentId: 1)) notNil].
+    value: (importlib ___irDefIdOf___: (late compiledMethodAt: #'v' environmentId: 1)) notNil.
+  check value: 'and the rebuilt annotations table is IR'
+    value: (BaseException ___isIRPythonMethod___:
+      (late class compiledMethodAt: #'___methodAnnotationsTable___' environmentId: 1))].
 check value: 'the late run commits' value: System commitTransaction.
 
 "3. importlib.reload of the helper module: a cold build, direct installs
