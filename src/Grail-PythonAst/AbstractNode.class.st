@@ -4320,7 +4320,7 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 	(self isKindOf: NameAst) ifTrue: [
 		^ aStream nextPutAll: self writtenId asString].
 	(self isKindOf: ConstantAst) ifTrue: [
-		^ aStream nextPutAll: self ___constantRepr___].
+		^ aStream nextPutAll: self ___unparsedRepr___].
 	(self isKindOf: AttributeAst) ifTrue: [ | v |
 		v := self ___upIv___: #value.
 		self ___up___: v on: aStream prec: 18.
