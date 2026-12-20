@@ -452,7 +452,9 @@ copyreg.pickle(Pattern, _pickle, _compile)
 # pickle a Pattern (#2765).  __session_init__ runs once per session whenever
 # the session acquires the module -- cold run, warm bind or reload
 # (docs/Persistent_Modules_and_Classes.md D5) -- and registering twice
-# replaces an entry with the same one.
+# replaces an entry with the same one.  It uses only names upstream's body
+# keeps, so a rebuild that keeps it without this file's source (#2780) still
+# runs it cleanly.
 def __session_init__():
     copyreg.pickle(Pattern, _pickle, _compile)
 
