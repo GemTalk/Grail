@@ -816,6 +816,13 @@ timed "namespace-package-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # assignments to them (same-shape and shape-changing) are in effect. Commits.
 timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFunctionDefaultsBindTest.gs < /dev/null || EXIT=$?
 
+# ...and their def-time names where it is BOUND (#2407): a def under a
+# class-body if, a closure a function returned into a class body, a
+# functools.wraps wrapper (with __wrapped__) and a PEP 695 generic method read
+# CPython's __name__/__qualname__/__code__, not <closure>; a rebuild from new
+# source replaces the record, and forgetting the module drops it. Commits.
+timed "deployed-function-names" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedFunctionNamesTest.gs < /dev/null || EXIT=$?
+
 # A codec lookup's cache entry is never committed (#1731): encodings' and
 # _codecs' caches are per session, so a lookup made before a commit cannot
 # leave a later session a CodecInfo whose codec module nothing deploys --

@@ -403,6 +403,32 @@ ExecBlockAttrs class >> ___closureTemplateFor___: aBlock [
 
 ]
 
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___committedSlotsStale___ [
+	"A module was bound from the repository (importlib class >>
+	___restoreCanonicalFunctionSlots___): the committed function-slot records
+	may now describe functions this session can reach, so the next read that
+	misses merges them (___mergeCommittedSlots___).  Writes only this
+	session's temps."
+
+	SessionTemps current removeKey: #'GrailFunctionSlotsCurrent' ifAbsent: [].
+	^ self
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___copyHolder___: aDictionary [
+	"A new dictionary of aDictionary's class with its entries, so a committed
+	record's entry can be put in a session table and written there without
+	writing the record."
+
+	| copy |
+	copy := aDictionary class new.
+	aDictionary keysAndValuesDo: [:k :v | copy at: k put: v].
+	^ copy
+
+]
+
 { #category : 'Grail-Defaults' }
 ExecBlockAttrs class >> ___defaultedParamNamesFor___: aBlock [
 	"The TRAILING positional parameters that have defaults, in declaration
@@ -545,6 +571,62 @@ ExecBlockAttrs class >> ___defaultSlotFor___: aBlock param: pname [
 
 ]
 
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord [
+	"Add to aRecord -- { def-site method -> slots. function -> { slots. dict } },
+	importlib class >> ___recordFunctionSlotsOf___:name: -- what this session's
+	tables hold for aBlock that a later session binding the deployed module
+	cannot make again: the stamps its def wrote (___deploySlotNames___), and its
+	per-object entries -- the names and ``__wrapped__'' functools.wraps gave
+	a wrapper.
+
+	Only entries this session WROTE.  One ___mergeCommittedSlots___ brought in
+	belongs to the record it came from, and copying it here would make this
+	module's record hold another module's functions.
+
+	Plain values only (___isRecordableSlotValue___:depth:lenient:): the record
+	commits with the deployment, and nothing a session keeps per function -- a
+	closure's cells, a FunctionType's globals, a defaults cell -- belongs in a
+	commit."
+
+	| seeded meth holder slots dict |
+	seeded := SessionTemps current at: #'GrailFunctionSlotsSeeded' otherwise: nil.
+	meth := aBlock method.
+	((aRecord at: 1) includesKey: meth) ifFalse: [
+		holder := self staticSlotTable at: meth ifAbsent: [nil].
+		holder := self ___recordableCopyOf___: holder seeded: seeded
+			keep: [:k :v | (self ___deploySlotNames___ includes: k)
+				and: [self ___isRecordableSlotValue___: v depth: 0 lenient: false]].
+		holder isNil ifFalse: [(aRecord at: 1) at: meth put: holder]].
+	((aRecord at: 2) includesKey: aBlock) ifTrue: [^ self].
+	slots := self ___recordableCopyOf___: (self slotTable at: aBlock ifAbsent: [nil])
+		seeded: seeded
+		keep: [:k :v | (#('__closure__' '___grailGlobals___' '__kwdefaults__' '__defaults__') includes: k) not
+			and: [self ___isRecordableSlotValue___: v depth: 0
+				lenient: (k = '__type_params__')]].
+	dict := self ___recordableCopyOf___: (self table at: aBlock ifAbsent: [nil])
+		seeded: seeded
+		keep: [:k :v | self ___isRecordableSlotValue___: v depth: 0
+			lenient: (k = '__wrapped__')].
+	(slots isNil and: [dict isNil]) ifTrue: [^ self].
+	(aRecord at: 2) at: aBlock put: { slots. dict }
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___deploySlotNames___ [
+	"The def-site stamps a deployed module's record keeps: what the def wrote
+	and a later session reads (___deployRecordOf___:into:).  Not
+	``__closure__'' or ``__kwdefaults__'', which hold the FIRST activation's
+	cells -- a later session builds a function's cells from its own context
+	(___closureFor___:, from the template recorded here)."
+
+	^ #('__name__' '__qualname__' '__module__' '__doc__' '__code__'
+		'__signature_spec__' '___typeParamNames___' '__annotate__'
+		'___generatedAnnotate___' '___closureTemplate___' '___closureBaseDepth___')
+
+]
+
 { #category : 'Grail-Access' }
 ExecBlockAttrs class >> ___globalsFor___: aBlock [
 	"``func.__globals__'' -- the live module namespace the block was defined in,
@@ -604,6 +686,37 @@ ExecBlockAttrs class >> ___globalsFor___: aBlock [
 
 ]
 
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___isRecordableSlotValue___: aValue depth: aDepth lenient: lenient [
+	"May aValue go into a deployed module's committed function-slot record?
+	None, booleans, numbers, strings, classes, functions, code objects, and
+	arrays and tuples of those.  lenient also admits a Python object whose class
+	can be committed -- for ``__wrapped__'' and ``__type_params__'', which hold
+	the wrapped function and the TypeVars, both already reachable from what the
+	deployment commits.  Bounded depth for a tuple that contains itself."
+
+	| tuple code pyObject |
+	aDepth > 8 ifTrue: [^ false].
+	(aValue isNil or: [aValue == true or: [aValue == false
+		or: [aValue == (System myUserProfile symbolList objectNamed: #'None')]]])
+			ifTrue: [^ true].
+	((aValue isKindOf: Number) or: [(aValue isKindOf: CharacterCollection)
+		or: [(aValue isKindOf: Behavior) or: [aValue isKindOf: ExecBlock]]])
+			ifTrue: [^ true].
+	code := self ___pyClassNamed___: #'PyCode'.
+	(code notNil and: [aValue isKindOf: code]) ifTrue: [^ true].
+	tuple := self ___pyClassNamed___: #'tuple'.
+	((aValue class == Array) or: [tuple notNil and: [aValue isKindOf: tuple]]) ifTrue: [
+		^ aValue allSatisfy: [:each |
+			self ___isRecordableSlotValue___: each depth: aDepth + 1 lenient: lenient]].
+	lenient ifFalse: [^ false].
+	pyObject := self ___pyClassNamed___: #'object'.
+	^ pyObject notNil
+		and: [(aValue isKindOf: pyObject)
+		and: [aValue class instancesNonPersistent not]]
+
+]
+
 { #category : 'Grail-Defaults' }
 ExecBlockAttrs class >> ___kwDefaultsCellFor___: aBlock [
 	"THIS function's keyword-only-defaults cell -- the one-slot holder its body
@@ -653,6 +766,27 @@ ExecBlockAttrs class >> ___kwDefaultsCellFor___: aBlock [
 
 ]
 
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___mergeCommittedSlots___ [
+	"Bring the deployed modules' committed function-slot records into this
+	session's tables (importlib class >> ___mergeCommittedFunctionSlots___),
+	unless that has been done since the last bind.  Answers whether anything
+	new came in, so a reader that missed knows a second look can find it.
+
+	Called where a read MISSES, never at a bind: a bind only marks the merge
+	due (___committedSlotsStale___), and a session that binds a deployed module
+	and never asks one of its functions a question pays nothing more.  When it
+	is current this costs one SessionTemps lookup.  It writes only this
+	session's tables, never the records (#2407)."
+
+	| temps |
+	temps := SessionTemps current.
+	(temps at: #'GrailFunctionSlotsCurrent' otherwise: nil) == true ifTrue: [^ false].
+	temps at: #'GrailFunctionSlotsCurrent' put: true.
+	^ importlib ___mergeCommittedFunctionSlots___
+
+]
+
 { #category : 'Grail-Write Guards' }
 ExecBlockAttrs class >> ___pyClassNamed___: aSymbol [
 	"A Python type class by name, or nil.  Looked up at RUNTIME rather than named
@@ -674,6 +808,23 @@ ExecBlockAttrs class >> ___readOnlyFunctionAttrs___ [
 	test_funcattrs reads both."
 
 	^ #( #'__closure__' #'__globals__' #'__builtins__' )
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___recordableCopyOf___: aHolder seeded: seeded keep: aBlock [
+	"A new dictionary of aHolder's entries that aBlock keeps, or nil when there
+	are none -- or when aHolder came from a committed record
+	(___mergeCommittedSlots___), whose entries are already recorded where they
+	belong."
+
+	| copy |
+	aHolder isNil ifTrue: [^ nil].
+	(seeded notNil and: [seeded includes: aHolder]) ifTrue: [^ nil].
+	copy := aHolder class new.
+	aHolder keysAndValuesDo: [:k :v |
+		(aBlock value: k value: v) ifTrue: [copy at: k put: v]].
+	^ copy isEmpty ifTrue: [nil] ifFalse: [copy]
 
 ]
 
@@ -705,6 +856,46 @@ ExecBlockAttrs class >> ___recordFunction___: aBlock forCode: aCode [
 	aBlock method inClass == nil ifTrue: [^ self].
 	(self staticSlotAt: aBlock attr: '__code__') == aCode ifFalse: [^ self].
 	aCode ___noteGrailFunction___: aBlock
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___seedHolder___: aHolder into: aTable key: aKey seeded: seeded [
+	"Put a committed record's entry for aKey into the session table aTable: a
+	copy when the table has none, noted in seeded; otherwise only the names the
+	session's own entry lacks, so what this session wrote wins."
+
+	| current |
+	aHolder isNil ifTrue: [^ self].
+	current := aTable at: aKey ifAbsent: [nil].
+	current isNil ifTrue: [
+		current := self ___copyHolder___: aHolder.
+		aTable at: aKey put: current.
+		seeded add: current.
+		^ self].
+	aHolder keysAndValuesDo: [:k :v |
+		(current includesKey: k) ifFalse: [current at: k put: v]]
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___seedRecord___: aRecord seeded: seeded [
+	"Merge one deployed module's committed record (importlib class >>
+	___recordFunctionSlotsOf___:name:) into this session's tables: def-site
+	stamps by method, per-object slots and ``__dict__'' entries by function.
+	A def site this session already stamped keeps its own stamps."
+
+	| defSites |
+	defSites := self staticSlotTable.
+	(aRecord at: 1) keysAndValuesDo: [:meth :holder |
+		(defSites at: meth ifAbsent: [nil]) isNil ifTrue: [
+			| copy |
+			copy := self ___copyHolder___: holder.
+			defSites at: meth put: copy.
+			seeded add: copy]].
+	(aRecord at: 2) keysAndValuesDo: [:aBlock :pair |
+		self ___seedHolder___: (pair at: 1) into: self slotTable key: aBlock seeded: seeded.
+		self ___seedHolder___: (pair at: 2) into: self table key: aBlock seeded: seeded]
 
 ]
 
@@ -914,6 +1105,11 @@ ExecBlockAttrs class >> at: aBlock attr: aName [
 
 	| holder v |
 	holder := self table at: aBlock ifAbsent: [nil].
+	"A function a DEPLOYED module's body made has its entries -- a
+	functools.wraps wrapper's ``__wrapped__'' -- in the module's committed
+	record, not here (___mergeCommittedSlots___)."
+	(holder isNil and: [self ___mergeCommittedSlots___]) ifTrue: [
+		holder := self table at: aBlock ifAbsent: [nil]].
 	holder ifNotNil: [
 		v := holder at: aName asString ifAbsent: [nil].
 		v ifNotNil: [^ v]].
@@ -991,6 +1187,10 @@ ExecBlockAttrs class >> forBlock: aBlock [
 	access.  The inner dictionary maps attribute-name Strings to
 	values."
 
+	"Not before the deployed module's committed entries for it are in
+	(___mergeCommittedSlots___): ``vars(f)'' is this dictionary, and creating it
+	empty first would leave a deployed wrapper without its ``__wrapped__''."
+	(self table includesKey: aBlock) ifFalse: [self ___mergeCommittedSlots___].
 	^ self table at: aBlock ifAbsentPut: [KeyValueDictionary new]
 
 ]
@@ -1107,6 +1307,10 @@ ExecBlockAttrs class >> slotAt: aBlock attr: aName [
 
 	| holder v |
 	holder := self slotTable at: aBlock ifAbsent: [nil].
+	"A deployed functools.wraps wrapper's per-object names are in its module's
+	committed record (___mergeCommittedSlots___)."
+	(holder isNil and: [self ___mergeCommittedSlots___]) ifTrue: [
+		holder := self slotTable at: aBlock ifAbsent: [nil]].
 	holder ifNotNil: [
 		v := holder at: aName asString ifAbsent: [nil].
 		v ifNotNil: [^ v]].
@@ -1171,10 +1375,18 @@ ExecBlockAttrs class >> slotTable [
 
 { #category : 'Grail-Access' }
 ExecBlockAttrs class >> staticSlotAt: aBlock attr: aName [
-	"Read a DEF-SITE slot directly, nil when unset."
+	"Read a DEF-SITE slot directly, nil when unset.
+
+	A def site this session never ran may be one a DEPLOYED module's body ran
+	when it was built: its stamps are then in the module's committed record,
+	which ___mergeCommittedSlots___ brings into this session's table the first
+	time a read misses after a bind (#2407)."
 
 	| holder |
-	holder := self staticSlotTable at: aBlock method ifAbsent: [^ nil].
+	holder := self staticSlotTable at: aBlock method ifAbsent: [nil].
+	holder isNil ifTrue: [
+		self ___mergeCommittedSlots___ ifFalse: [^ nil].
+		holder := self staticSlotTable at: aBlock method ifAbsent: [^ nil]].
 	^ holder at: aName asString ifAbsent: [nil]
 
 ]
