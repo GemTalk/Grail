@@ -29,8 +29,10 @@ output pushnew runCommittedModuleInstanceTest.out
 ! Fixture, under /tmp/grail_cmi_<user>.  Every body appends its name to
 ! runs.log, which is how a re-run is seen:
 !
-!   script.py          run as __main__ outside any app.  Imports itertools and
-!                      grail_cmi_dep, and has the shapes of #2586: a local
+!   script.py          run as __main__ outside any app.  Imports the four
+!                      modules deployFrameworks.gs un-registers (itertools,
+!                      re, dataclasses, threading) and grail_cmi_dep, and
+!                      has the shapes of #2586: a local
 !                      class in a module function, a nested def, a module-level
 !                      class's method, and a local class inside that method.
 !   grail_cmi_dep.py   a module in the default namespace with a class whose
@@ -39,18 +41,19 @@ output pushnew runCommittedModuleInstanceTest.out
 !   app/grail_cmi_helper.py, the app's own module.
 !   other.py           another top file, run as __main__ later.
 !
-! Session A: run script.py, keep its functions, then un-register itertools and
-!   grail_cmi_dep the way deployFrameworks.gs does.  Commit.
+! Session A: run script.py, keep its functions, then un-register itertools,
+!   re, dataclasses, threading and grail_cmi_dep the way deployFrameworks.gs
+!   does.  Commit.
 ! Session A2: run app/top.py in the app, keep its functions.  Commit.
-! Session B: fresh, outside the app.  itertools.chain and grail_cmi_dep's
-!   method read their committed instances; the app's code reads the app's
+! Session B: fresh, outside the app.  Code using the four un-registered
+!   modules and grail_cmi_dep's method read their committed instances; the app's code reads the app's
 !   modules; the script's module-level class raises NameError.  Nothing re-ran,
 !   nothing written.
 ! Session C: forget grail_cmi_dep (gemdb.modules.forget's core).  Commit.
 ! Session D: fresh: its committed method raises NameError for its global, and
 !   its body does not run.
 ! Session E: joined the app: every row answers.
-! Session F: cleanup (itertools' registration as session A found it, the app,
+! Session F: cleanup (the four modules' registrations as session A found them, the app,
 !   grail_cmi_dep, the UserGlobals keys, the files), then the verdict.
 !
 ! The local-class rows of #2586 on the text arm, and after another file ran as
@@ -75,7 +78,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out failures check user root app apps write shapes main mods hashes it |
+| out failures check user root app apps write shapes main mods hashes unregister found instances |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -93,11 +96,20 @@ apps ifNotNil: [apps removeKey: app ifAbsent: []].
   UserGlobals removeKey: k ifAbsent: []].
 importlib ___forgetCanonicalModule___: 'grail_cmi_dep'.
 System commitTransaction ifFalse: [self error: 'the self-heal commit failed'].
-"How session A found itertools, so session F leaves it that way."
+"How session A found the four modules deployFrameworks.gs un-registers, and
+their submodules, so session F leaves them that way."
 mods := importlib ___canonicalModules___.
 hashes := importlib ___canonicalModuleHashes___.
-UserGlobals at: #'Grail_cmi_itertools'
-  put: { mods at: 'itertools' otherwise: nil . hashes at: 'itertools' otherwise: nil }.
+unregister := [:nm |
+  (mods keys select: [:k | k asString = nm or: [k asString beginsWith: nm , '.']]) do: [:k |
+    mods removeKey: k ifAbsent: [].
+    hashes removeKey: k ifAbsent: []]].
+found := Dictionary new.
+mods keysAndValuesDo: [:k :v | | ks |
+  ks := k asString.
+  (#('itertools' 're' 'dataclasses' 'threading') anySatisfy: [:nm | ks = nm or: [ks beginsWith: nm , '.']])
+    ifTrue: [found at: ks put: { v . hashes at: k otherwise: nil }]].
+UserGlobals at: #'Grail_cmi_registered' put: found.
 [GsFile createServerDirectory: root] on: Error do: [:e | e return: nil].
 [GsFile createServerDirectory: root , '/app'] on: Error do: [:e | e return: nil].
 UserGlobals at: #'Grail_cmi_root' put: root.
@@ -159,12 +171,27 @@ write value: 'script.py' value: 'TAG = "script"
 with open("ROOT/runs.log", "a") as _f:
     _f.write("script\n")
 import itertools
+import re
+import dataclasses
+import threading
 import grail_cmi_dep
 DEP = grail_cmi_dep.Dep()
+PAT = re.compile("a+")
+
+
+@dataclasses.dataclass
+class Point:
+    x: int
+    y: int = 0
 
 
 def use_chain(n):
     return list(itertools.chain([1, 2], [n]))
+
+
+def use_modules(n):
+    return (PAT.sub("-", "caab"), dataclasses.astuple(Point(n)), Point(n) == Point(n, 0),
+            threading.current_thread().name, sorted(itertools.chain([2], [1])))
 
 
 def use_dep(n):
@@ -202,19 +229,18 @@ def use_helper(n):
 ' , shapes.
 [
   main := importlib runPath: root , '/script.py'.
-  #(#safe #use_chain #use_dep #use_local #use_nested #use_host_direct #use_host_local) do: [:k |
+  #(#safe #use_chain #use_modules #use_dep #use_local #use_nested #use_host_direct #use_host_local) do: [:k |
     UserGlobals at: ('Grail_cmi_script_' , k) asSymbol put: (main @env1:___pyAttrLoad___: k)].
-  it := mods at: 'itertools' otherwise: nil.
-  check value: 'A: script.py imported itertools, registered' value: it notNil.
-  UserGlobals at: #'Grail_cmi_itertools_instance' put: it.
+  instances := #('itertools' 're' 'dataclasses' 'threading') collect: [:nm | mods at: nm otherwise: nil].
+  check value: 'A: script.py imported itertools, re, dataclasses and threading, registered'
+    value: (instances allSatisfy: [:each | each notNil]).
+  UserGlobals at: #'Grail_cmi_instances' put: instances.
   UserGlobals at: #'Grail_cmi_dep_instance' put: (mods at: 'grail_cmi_dep' otherwise: nil).
   check value: 'A: script.py imported grail_cmi_dep, registered'
     value: (UserGlobals at: #'Grail_cmi_dep_instance') notNil.
   "Un-register both as scripts/deployFrameworks.gs does: the instance and the
   hash go, the classes and the instance stay committed."
-  #('itertools' 'grail_cmi_dep') do: [:nm |
-    mods removeKey: nm ifAbsent: [].
-    hashes removeKey: nm ifAbsent: []].
+  #('itertools' 're' 'dataclasses' 'threading' 'grail_cmi_dep') do: unregister.
 ] on: AbstractException do: [:e |
   failures add: 'A: raised ' , e class name , ': ' , e messageText asString.
   e return: nil].
@@ -276,7 +302,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out failures check info call root runs it dep sinst textArm r written |
+| out failures check info call root runs it dep sinst textArm r written instances |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -293,7 +319,8 @@ runs := [(GsFile openReadOnServer: root , '/runs.log') contents].
 textArm := (System gemEnvironmentVariable: 'GRAIL_IR_CODEGEN')
   ifNil: [false]
   ifNotNil: [:v | #('0' 'false' 'no' 'off') includes: v asLowercase].
-it := UserGlobals at: #'Grail_cmi_itertools_instance'.
+instances := UserGlobals at: #'Grail_cmi_instances'.
+it := instances first.
 dep := UserGlobals at: #'Grail_cmi_dep_instance'.
 [
   check value: 'B: a fresh session starts with nothing to commit' value: System needsCommit not.
@@ -307,6 +334,15 @@ dep := UserGlobals at: #'Grail_cmi_dep_instance'.
   check value: 'B: nor left to commit' value: System needsCommit not.
   check value: 'B: the adopted itertools does not take the name in sys.modules'
     value: ((importlib @env1:modules) includesKey: 'itertools') not.
+  "All four modules deployFrameworks.gs un-registers."
+  r := call value: #'Grail_cmi_script_use_modules' value: 3.
+  check value: 'B: re, dataclasses, threading and itertools answer from a committed caller'
+    value: r asString = '(''c-b'', (3, 0), True, ''MainThread'', [1, 2])'.
+  instances with: #('itertools' 're' 'dataclasses' 'threading') do: [:inst :nm |
+    check value: 'B: ' , nm , ' is its committed instance, or untouched, never a new one'
+      value: ((module ___sessionInstances___ at: inst class otherwise: inst) == inst)].
+  check value: 'B: and none of them wrote anything' value: (System _writtenObjects ifNil: [#()]) size = 0.
+  check value: 'B: nor left anything to commit' value: System needsCommit not.
   "The same with a module of our own, whose body leaves a trace."
   r := call value: #'Grail_cmi_script_use_dep' value: 4.
   check value: 'B: an un-registered module''s method reads its committed global' value: r asString = '(''dep'', 4, ''dep'')'.
@@ -476,14 +512,19 @@ out := GsFile stdout.
 root := UserGlobals at: #'Grail_cmi_root' otherwise: nil.
 app := UserGlobals at: #'Grail_cmi_app' otherwise: nil.
 failures := UserGlobals at: #'Grail_cmi_failures' otherwise: 1.
-"itertools as session A found it: registered (that instance, that hash) or not."
-found := UserGlobals at: #'Grail_cmi_itertools' otherwise: nil.
+"The four modules as session A found them: each name registered with that
+instance and hash, or not registered."
+found := UserGlobals at: #'Grail_cmi_registered' otherwise: nil.
 mods := importlib ___canonicalModules___.
 hashes := importlib ___canonicalModuleHashes___.
 found ifNotNil: [
-  (found at: 1) isNil
-    ifTrue: [mods removeKey: 'itertools' ifAbsent: []. hashes removeKey: 'itertools' ifAbsent: []]
-    ifFalse: [mods at: 'itertools' put: (found at: 1). hashes at: 'itertools' put: (found at: 2)]].
+  (mods keys select: [:k | #('itertools' 're' 'dataclasses' 'threading')
+      anySatisfy: [:nm | k asString = nm or: [k asString beginsWith: nm , '.']]]) do: [:k |
+    mods removeKey: k ifAbsent: [].
+    hashes removeKey: k ifAbsent: []].
+  found keysAndValuesDo: [:k :pair |
+    mods at: k put: (pair at: 1).
+    (pair at: 2) ifNotNil: [:h | hashes at: k put: h]]].
 importlib ___forgetCanonicalModule___: 'grail_cmi_dep'.
 apps := UserGlobals at: #'GrailApps' otherwise: nil.
 (apps notNil and: [app notNil]) ifTrue: [apps removeKey: app ifAbsent: []].

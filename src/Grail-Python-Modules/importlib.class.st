@@ -8407,9 +8407,11 @@ importlib class >> ___irModuleNamed___: aModuleName [
 
 	THE LAST IS NOT IN EITHER OF THE OTHERS.  Committed code that reaches a
 	dependency module's global with no import of it in this session goes
-	through ``module class >> instance'', which, when no committed canonical
-	instance applies, mints a singleton and runs the module body on it.  That
-	singleton is registered only as the session's instance of its class.  Its
+	through ``module class >> instance'', which adopts the module's committed
+	instance (registered, or recorded under its class), and otherwise mints a
+	singleton -- running the module body on it only when the class is not
+	committed.  That singleton is registered only as the session's instance of
+	its class.  Its
 	body's class statements find no deferred registration and install by id
 	(P4.6b), so the rebuild has to find the module there: looking only in the
 	canonical modules and sys.modules refused every such install as
