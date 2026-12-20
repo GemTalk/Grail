@@ -1265,9 +1265,8 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	(___allFunctionDefs___, ___compiledDefsOfKind___) and no nested class the
 	class holds (___nestedClassNames___).
 
-	A ``del'' of a nested class needs none of this -- it is a value in the
-	class's holder already, which the ``del'' takes away -- and an ``async
-	def'' compiles to no binding at all.
+	A ``del'' of a nested class needs none of this: it is a value in the
+	class's holder already, which the ``del'' takes away.
 
 	Asked for every def by the method tables, so it is remembered for the
 	compile (the answer is the tree's alone)."
