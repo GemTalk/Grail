@@ -4332,9 +4332,16 @@ AbstractNode >> ___unparseOn___: aStream prec: prec [
 		self ___up___: (self ___upIv___: #value) on: aStream prec: 18.
 		aStream nextPut: $[.
 		sl := self ___upIv___: #slice.
+		"A tuple slice is written without its parentheses, but a ONE-element
+		tuple keeps its comma, as both of CPython's unparsers write it:
+		``x[a,]'' indexes with a tuple and ``x[a]'' does not, and ``x[*Ts]''
+		is a one-element tuple too (``x[*Ts,]'').  Grail dropped the comma
+		(test_future_stmt's test_annotations: ``set[str,]'')."
 		((sl isKindOf: TupleAst)
 			and: [(elts := self ___nodeInstVar___: sl named: #elts) notNil and: [elts notEmpty]])
-			ifTrue: [self ___upItems___: elts on: aStream prec: 4]
+			ifTrue: [
+				self ___upItems___: elts on: aStream prec: 4.
+				elts size = 1 ifTrue: [aStream nextPut: $,]]
 			ifFalse: [self ___up___: sl on: aStream prec: 4].
 		^ aStream nextPut: $]].
 	(self isKindOf: SliceAst) ifTrue: [ | st |
