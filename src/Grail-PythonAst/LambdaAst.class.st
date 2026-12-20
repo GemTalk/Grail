@@ -28,7 +28,8 @@ Class {
 	#instVars : [
 		'args',
 		'body',
-		'writes'
+		'writes',
+		'cellNames'
 	],
 	#category : 'Grail-Parser'
 }
@@ -91,6 +92,16 @@ LambdaAst >> ___bodyHasAFullSpan___ [
 		and: [body column notNil
 		and: [body endLine notNil
 		and: [body endColumn notNil]]]]
+
+]
+
+{ #category : 'Grail-code generation' }
+LambdaAst >> ___coCellvars___ [
+	"``co_cellvars'' for this lambda, in the order a def's are reported
+	(FunctionDefAst >> ___coCellvarsFrom___:, which this delegates to so the
+	two cannot drift)."
+
+	^ (FunctionDefAst new args: args; yourself) ___coCellvarsFrom___: cellNames
 
 ]
 
@@ -240,6 +251,9 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 		with: { aBuilder obj: (self ___coFlagsFor___: qual) } env: 0.
 	code := aBuilder send: #'___setVarnames___:' to: code
 		with: { aBuilder obj: self ___coVarnames___ } env: 0.
+	self ___coCellvars___ isEmpty ifFalse: [
+		code := aBuilder send: #'___setCellvars___:' to: code
+			with: { aBuilder obj: self ___coCellvars___ } env: 0].
 	specs add: { #'___pyCode___:'. { code }. 0 }.
 	"The parameter spec, as the text path stamps it (printSmalltalkOn:)."
 	[ | specDef |
@@ -825,6 +839,21 @@ LambdaAst >> body: newValue [
 ]
 
 { #category : 'Grail-other' }
+LambdaAst >> cellNames [
+	"The parameters of this lambda that a scope nested in its body reads as
+	free -- its cell variables, as a set of Symbols (PythonParser >> popScope)."
+
+	^ cellNames
+
+]
+
+{ #category : 'Grail-other' }
+LambdaAst >> cellNames: aSetOrNil [
+	cellNames := aSetOrNil
+
+]
+
+{ #category : 'Grail-other' }
 LambdaAst >> defaultTempSuffix [
 	"Suffix that makes this lambda's def-time default temps unique: its
 	SOURCE POSITION.  Without it, ``def f(a=1): return lambda a=2: a'' would
@@ -1306,8 +1335,11 @@ LambdaAst >> printSmalltalkOn: aStream [
 	(FunctionDefAst >> emitCodeExtrasOn:nested:).  Without them a lambda's
 	co_varnames was an AttributeError, its co_flags 0 and a nested lambda's
 	co_qualname the bare '<lambda>' (#1228)."
+	aStream nextPutAll: '; @env0:___pyCode___: ('.
+	"One more parenthesis for the co_cellvars setter, when there is one."
+	self ___coCellvars___ isEmpty ifFalse: [aStream nextPut: $(].
 	aStream
-		nextPutAll: '; @env0:___pyCode___: (((PyCode @env0:name: ''<lambda>'' qualname: ''';
+		nextPutAll: '((PyCode @env0:name: ''<lambda>'' qualname: ''';
 		nextPutAll: qualified asString;
 		nextPutAll: ''' filename: '.
 	self emitSourceFilenameLiteralOn: aStream.
@@ -1322,6 +1354,11 @@ LambdaAst >> printSmalltalkOn: aStream [
 	self ___coVarnames___ do: [:each |
 		aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
 	aStream nextPutAll: ' ))'.
+	self ___coCellvars___ isEmpty ifFalse: [
+		aStream nextPutAll: ' @env0:___setCellvars___: #('.
+		self ___coCellvars___ do: [:each |
+			aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
+		aStream nextPutAll: ' ))'].
 	"And the PARAMETER SPEC inspect.signature builds from, the def's own
 	``___pySig___:'' stamp.  A lambda had none, so every lambda's signature was
 	``()'' whatever it declared -- and pydantic, which decides from it whether

@@ -49,7 +49,8 @@ Class {
 		'singleInput',
 		'typeComments',
 		'typeIgnores',
-		'typeCommentCursor'
+		'typeCommentCursor',
+		'childFreeStack'
 	],
 	#category : 'Grail-Parser'
 }
@@ -2821,6 +2822,76 @@ PythonParser >> ___messageOf___: aSyntaxError [
 
 ]
 
+{ #category : 'Grail-node construction' }
+PythonParser >> ___noteComprehensionScopeReadsOf___: aComprehension bound: boundNames [
+	"Hand the current scope, as reads of a scope nested in it, the names read
+	in aComprehension's OWN scope: its targets, conditions, later iterables and
+	element, less the names its targets bind and boundNames.  Its first
+	iterable is evaluated in the scope around it, so it is not searched.
+
+	For a generator expression, which CPython compiles as a function of its own
+	but the parser gives no scope: a name it reads that the enclosing function
+	binds is then one of that function's cell variables (popScope).  Measured:
+	``def f(k): return (x * k for x in xs)'' has co_cellvars ('k',)."
+
+	| generators inner |
+	generators := self ___comprehensionGeneratorsOf___: aComprehension.
+	inner := IdentitySet withAll: boundNames.
+	generators do: [:g |
+		| names |
+		names := OrderedCollection new.
+		self ___collectBoundNamesIn___: g target into: names.
+		names do: [:each | inner add: each id]].
+	generators doWithIndex: [:g :i |
+		self ___noteScopeReadsIn___: g target bound: inner.
+		i > 1 ifTrue: [self ___noteScopeReadsIn___: g iter bound: inner].
+		self ___noteScopeReadsIn___: g ifs bound: inner].
+	self ___noteScopeReadsIn___: (self ___comprehensionElementsOf___: aComprehension)
+		bound: inner
+
+]
+
+{ #category : 'Grail-node construction' }
+PythonParser >> ___noteGeneratorScope___: aGeneratorExp [
+	"Answer aGeneratorExp, having handed the current scope the names its own
+	scope reads (___noteComprehensionScopeReadsOf___:bound:)."
+
+	self ___noteComprehensionScopeReadsOf___: aGeneratorExp bound: IdentitySet new.
+	^ aGeneratorExp
+
+]
+
+{ #category : 'Grail-node construction' }
+PythonParser >> ___noteScopeReadsIn___: node bound: boundNames [
+	"Hand the current scope every name node reads, other than boundNames, as the
+	reads of a scope nested in it (___noteComprehensionScopeReadsOf___:bound:).
+	A lambda's body is not searched: its own scope handed its reads over
+	already.  Its defaults are, being evaluated where the lambda is.  A
+	comprehension inside node has a scope of its own, past its first iterable."
+
+	node isNil ifTrue: [^ self].
+	node isString ifTrue: [^ self].
+	(node isKindOf: SequenceableCollection) ifTrue: [
+		node do: [:each | self ___noteScopeReadsIn___: each bound: boundNames].
+		^ self].
+	(node isKindOf: AbstractNode) ifFalse: [^ self].
+	(node isKindOf: NameAst) ifTrue: [
+		(boundNames includes: node id) ifFalse: [childFreeStack last add: node id].
+		^ self].
+	(node isKindOf: LambdaAst) ifTrue: [
+		node args ifNotNil: [:args |
+			self ___noteScopeReadsIn___: args defaults bound: boundNames.
+			self ___noteScopeReadsIn___: args kw_defaults bound: boundNames].
+		^ self].
+	(self ___comprehensionGeneratorsOf___: node) ifNotNil: [:generators |
+		self ___noteScopeReadsIn___: generators first iter bound: boundNames.
+		^ self ___noteComprehensionScopeReadsOf___: node bound: boundNames].
+	node class allInstVarNames doWithIndex: [:nameSym :i |
+		nameSym == #parent ifFalse: [
+			self ___noteScopeReadsIn___: (node instVarAt: i) bound: boundNames]]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___numberOf___: aToken [
 	"The number aToken, a NUMBER, spells.  One of too many digits has none, and
@@ -3247,10 +3318,10 @@ PythonParser >> ___parseParenExpr___ [
 				node: expr].
 		generators := self parseComprehensions.
 		self expect: #OP value: ')'.
-		^GeneratorExpAst new
+		^ self ___noteGeneratorScope___: (GeneratorExpAst new
 			elt: expr;
 			generators: generators;
-			from: startTok to: self lastToken ; yourself
+			from: startTok to: self lastToken ; yourself)
 	].
 
 	"Tuple or single expression"
@@ -6285,10 +6356,10 @@ PythonParser >> parseCallArgList [
 									self ___signalSyntaxError___:
 										'Generator expression must be parenthesized'
 										from: exprStartTok to: genEndTok].
-							args add: (GeneratorExpAst new
+							args add: (self ___noteGeneratorScope___: (GeneratorExpAst new
 								elt: expr;
 								generators: generators;
-								from: self lastToken to: self lastToken ; yourself).
+								from: self lastToken to: self lastToken ; yourself)).
 						] ifFalse: [
 							args add: expr.
 						].
@@ -7552,6 +7623,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 		globalNames: (scope at: 4);
 		reads: (scope at: 5);
 		nonlocalNames: (scope at: 6);
+		cellNames: (scope at: 7);
 		yourself.
 	decoratorNames := decorators collect: [:each |
 		(each isKindOf: NameAst)
@@ -8109,6 +8181,7 @@ PythonParser >> parseLambda [
 		the emitted block and must not reach out to an enclosing function's
 		same-named local.  See LambdaAst >> writes."
 		writes: (scope at: 2);
+		cellNames: (scope at: 7);
 		from: tok to: self lastToken ; yourself
 
 ]
@@ -9682,13 +9755,14 @@ PythonParser >> popScope [
 	the outer scope's closure-captured location instead of binding
 	a fresh shadow."
 
-	| vars writes blocking nonlocals globals reads |
+	| vars writes blocking nonlocals globals reads childFree cells |
 	vars := variableStack removeLast.
 	writes := writeStack removeLast.
 	blocking := blockingStack removeLast.
 	nonlocals := nonlocalStack removeLast.
 	globals := globalStack removeLast.
 	reads := readStack removeLast.
+	childFree := childFreeStack removeLast.
 	nonlocals do: [:n |
 		"...with ONE exception: ``__class__''.
 
@@ -9763,6 +9837,20 @@ PythonParser >> popScope [
 	readStack isEmpty ifFalse: [
 		reads do: [:n |
 			(vars includes: n) ifFalse: [readStack last add: n]]].
+	"CELL VARIABLES: the names this scope binds that a scope nested directly in
+	it reads as free -- CPython's co_cellvars, a cell because the nested
+	function has to share the binding, not copy it.  Each scope hands its
+	parent its FREE names (what it mentions, nested scopes included, minus what
+	it binds or declares global), so a name read only by a deeper scope arrives
+	here through the scope between, exactly where it is free.  A nonlocal or
+	global name of this scope's was stripped from vars above, so it is free
+	here, not a cell.  The parser opens no scope for a comprehension, so a
+	generator expression is not a nested scope here, as it is in CPython."
+	cells := childFree select: [:n | vars includes: n].
+	childFreeStack isEmpty ifFalse: [
+		reads do: [:n |
+			((vars includes: n) or: [globals includes: n])
+				ifFalse: [childFreeStack last add: n]]].
 	"The nonlocal set is returned too, for the same reason the globals set is:
 	stripping the names from this scope's locals is not enough on its own,
 	because codegen has to be able to tell a ``nonlocal'' name APART from a
@@ -9771,8 +9859,8 @@ PythonParser >> popScope [
 	to the enclosing binding rather than treating it as a class attribute or,
 	as it did before, dropping the statement entirely."
 	"Brace array, not ``Array with:...'': the with: family stops at five
-	arguments, and this scope tuple now carries six."
-	^ { vars. writes. blocking. globals. reads. nonlocals }
+	arguments, and this scope tuple now carries seven."
+	^ { vars. writes. blocking. globals. reads. nonlocals. cells }
 
 ]
 
@@ -9787,6 +9875,7 @@ PythonParser >> pushScope [
 	nonlocalStack add: IdentitySet new.
 	globalStack add: IdentitySet new.
 	readStack add: IdentitySet new.
+	childFreeStack add: IdentitySet new.
 
 ]
 
@@ -9972,6 +10061,8 @@ PythonParser >> source: aString [
 	globalStack add: IdentitySet new.
 	readStack := Array new.
 	readStack add: IdentitySet new.
+	childFreeStack := Array new.
+	childFreeStack add: IdentitySet new.
 	classNesting := 0.
 	mangleClassStack := OrderedCollection new.
 	inCompTarget := false.
