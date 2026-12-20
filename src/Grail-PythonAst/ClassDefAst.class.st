@@ -72,9 +72,14 @@ ClassDefAst >> ___addTargetNames___: aTarget to: names [
 ClassDefAst >> ___allFunctionDefs___ [
 	"Every function def in the class body, whichever subclass the parser
 	re-classed it into -- methodDefs holds only the plain instance methods, so
-	a @staticmethod/@classmethod/@property __hash__ or __eq__ would be missed."
+	a @staticmethod/@classmethod/@property __hash__ or __eq__ would be missed.
+	Not one the body binds as a value (___classBodyValueBindings___): that
+	one is a statement of the body, not a method of the class."
 
-	^ body body select: [:stmt | stmt isKindOf: FunctionDefAst]
+	| values |
+	values := self ___classBodyValueBindings___.
+	^ body body select: [:stmt |
+		(stmt isKindOf: FunctionDefAst) and: [(values includes: stmt) not]]
 
 ]
 
@@ -287,11 +292,16 @@ ClassDefAst >> ___buildsIntoBlockTemp___ [
 	(#1695), so it needs the same build-then-bind to leave the name alone:
 	``exec('class E: raise ValueError', g)'' must not leave g['E'] bound."
 
+	"A class nested in a class body that declares its name ``nonlocal'' is
+	bound to the enclosing def's local too, not to the class (#2430), so it
+	is the first shape again."
+
 	| node |
 	self ___bindsClassNameToModule___ ifTrue: [^ false].
 	node := parent.
 	[node notNil] whileTrue: [
-		(node isKindOf: ClassDefAst) ifTrue: [^ false].
+		((node isKindOf: ClassDefAst)
+			and: [(node ___isClassBodyDeclaredBinding___: self) not]) ifTrue: [^ false].
 		(node isKindOf: FunctionDefAst) ifTrue: [^ true].
 		node := node parent].
 	"Asked of the module class, not of ___bindsClassNameToModule___ above: that
@@ -884,6 +894,28 @@ ClassDefAst >> ___classBodyHelperTemps___ [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyLocalsKeyOf___: aTarget [
+	"The name ``del locals()[''f'']'' or ``del vars()[''f'']'' takes out of
+	this class body's namespace, as a Symbol, when aTarget is such a
+	subscript with a constant string key; else nil.  The key is the name as
+	the namespace holds it, so it is not mangled."
+
+	| call key |
+	(aTarget isKindOf: SubscriptAst) ifFalse: [^ nil].
+	call := aTarget value.
+	((call isKindOf: CallAst)
+		and: [(call function isKindOf: NameAst)
+		and: [(#( #locals #vars ) includes: call function id asSymbol)
+		and: [(call arguments isNil or: [call arguments isEmpty])
+		and: [call keywords isNil or: [call keywords isEmpty]]]]]) ifFalse: [^ nil].
+	key := aTarget slice.
+	((key isKindOf: ConstantAst) and: [key value isKindOf: CharacterCollection])
+		ifFalse: [^ nil].
+	^ key value asSymbol
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyMethodAliases___ [
 	"Class-body simple assignments that alias a SIBLING instance method --
 	``__ne__ = __lt__ = __le__ = __gt__ = __ge__ = __eq__'' (test_heapq's
@@ -1145,7 +1177,8 @@ ClassDefAst >> ___classBodyOrderedRuntimeStatements___ [
 			or: [(self ___isClassBodyDeleteStatement___: stmt)
 			or: [(stmt isKindOf: IfAst)
 			or: [(self ___isClassBodyNamespaceBinding___: stmt)
-			or: [self ___isClassBodyRuntimeStatement___: stmt]]]]])
+			or: [(self ___isClassBodyRuntimeStatement___: stmt)
+			or: [self ___isClassBodyDeclaredBinding___: stmt]]]]]])
 				ifTrue: [result add: pos -> stmt]].
 	^ result
 
@@ -1181,6 +1214,90 @@ ClassDefAst >> ___classBodyOuterBindingUnreachableNames___: localNames [
 					or: [carried anySatisfy: [:c | c asString = n asString]])
 					ifFalse: [bad add: n asSymbol]]]].
 	^ bad
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyUnbindPositions___ [
+	"name -> the position of the LAST top-level statement of this body that
+	unbinds the name, as Symbols mangled as the class holds them: a ``del''
+	at any depth of ``if'', loop, ``try'' and ``with'' (and an ``except ...
+	as'' name, which PEP 3110 deletes when the handler ends), and ``del
+	locals()[''name'']'' or ``del vars()[''name'']'' with a constant key.
+	What ___classBodyValueBindings___ asks to tell a def the body takes back.
+
+	Only a ``del'' or a compound statement can unbind a name, so no other
+	statement is walked."
+
+	| result |
+	result := IdentityKeyValueDictionary new.
+	body isNil ifTrue: [^ result].
+	body body doWithIndex: [:stmt :pos |
+		((stmt isKindOf: DeleteAst)
+			or: [(stmt isKindOf: IfAst) or: [(stmt isKindOf: ForAst)
+			or: [(stmt isKindOf: WhileAst) or: [(stmt isKindOf: TryAst)
+			or: [(stmt isKindOf: WithAst) or: [stmt isKindOf: MatchAst]]]]]]) ifTrue: [
+				(self ___classBodyNamesIn___: stmt unbindingOnly: true) do: [:n |
+					result at: (stmt ___manglePrivate___: n) asSymbol put: pos].
+				stmt ___descendantsDo___: [:node |
+					((node isKindOf: DeleteAst) and: [node ___frameScope___ == self]) ifTrue: [
+						node deletedTargets do: [:t |
+							(self ___classBodyLocalsKeyOf___: t) ifNotNil: [:k |
+								result at: k put: pos]]]]]].
+	^ result
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyValueBindings___ [
+	"The top-level ``def'' and ``class'' statements of this body that bind
+	their name as a VALUE, at their own position, rather than compiling to a
+	method of the class or a nested class it holds for good (#2402, #2430):
+
+	  * a ``def'' whose name a LATER statement of the body unbinds
+	    (___classBodyUnbindPositions___): ``def f(self): ...; g = f; del f''.
+	    Compiled to a method, it had no binding for the ``del'' to take, so the
+	    statement was dropped and the class kept f.  A def AFTER the last
+	    ``del'' of its name keeps the method: ``del f; def f'' ends with f.
+	  * a ``def'' or ``class'' of a name the body declares ``global'' or
+	    ``nonlocal''.  Its binding is the module's or the enclosing function's,
+	    never the class's, and compiled to a method or nested class it bound
+	    the class instead.
+
+	Such a statement is a RUNTIME statement of the walk, as a def in a
+	class-body ``try'' is: the function or class is built where it stands and
+	stored through the definitional store (FunctionDefAst >>
+	printSmalltalkClassBodyRuntimeDefOn:, ___emitIRClassBodyRuntimeDefOn___:),
+	or for a declared name through the module or the enclosing function
+	(___isClassBodyDeclaredBinding___:).  So it is no def of the method tables
+	(___allFunctionDefs___, ___compiledDefsOfKind___) and no nested class the
+	class holds (___nestedClassNames___).
+
+	A ``del'' of a nested class needs none of this: it is a value in the
+	class's holder already, which the ``del'' takes away.
+
+	Asked by the method tables and by every name read that crosses the class
+	(AbstractNode >> ___headerLocalBeyondClass___:), so it is remembered on
+	the node: the answer is the tree's alone.  Not in the session's compile
+	context, which outlives the compile and would keep every class's tree."
+
+	| result unbinds |
+	body isNil ifTrue: [^ IdentitySet new].
+	(self dynamicInstVarAt: #'___classBodyValueBindings___') ifNotNil: [:known | ^ known].
+	result := IdentitySet new.
+	self dynamicInstVarAt: #'___classBodyValueBindings___' put: result.
+	unbinds := nil.
+	body body doWithIndex: [:stmt :pos |
+		(((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
+			and: [stmt name notNil]) ifTrue: [
+				(self ___classBodyDeclaresElsewhere___: stmt name asSymbol)
+					ifTrue: [result add: stmt]
+					ifFalse: [
+						(stmt isKindOf: FunctionDefAst) ifTrue: [
+							unbinds isNil ifTrue: [unbinds := self ___classBodyUnbindPositions___].
+							(unbinds at: stmt ___mangledName___ asSymbol otherwise: 0) > pos
+								ifTrue: [result add: stmt]]]]].
+	^ result
 
 ]
 
@@ -1409,20 +1526,23 @@ ClassDefAst >> ___compiledDefsOfKind___: aDefClass [
 	"This body's defs of one kind -- instance, class or static -- that compile
 	as methods, in source order: not @typing.overload's stubs, and not a def a
 	later one of the name replaces before anything has read it
-	(___isReplacedUnread___:)."
+	(___isReplacedUnread___:), and not one the body binds as a value
+	(___classBodyValueBindings___)."
 
-	| seen repeated |
+	| seen repeated values |
 	seen := IdentitySet new.
 	repeated := IdentitySet new.
+	values := self ___classBodyValueBindings___.
 	body body do: [:stmt |
 		(stmt isKindOf: FunctionDefAst) ifTrue: [ | nm |
 			nm := stmt ___mangledName___ asSymbol.
 			(seen includes: nm) ifTrue: [repeated add: nm] ifFalse: [seen add: nm]]].
 	^ body body select: [:stmt |
 		(stmt isKindOf: aDefClass)
+			and: [(values includes: stmt) not
 			and: [stmt isOverloadStub not
 			and: [((repeated includes: stmt ___mangledName___ asSymbol)
-				and: [self ___isReplacedUnread___: stmt]) not]]]
+				and: [self ___isReplacedUnread___: stmt]) not]]]]
 
 ]
 
@@ -1606,20 +1726,23 @@ ClassDefAst >> ___defsTakingABoundName___ [
 	import, a nested class, a loop or ``with'' target, a def under an ``if'', a
 	walrus, or a write through locals().  Also a @staticmethod or @classmethod
 	def, which a read stores as its descriptor object
-	(___classBodySiblingDescriptor___:wrapper:).
+	(___classBodySiblingDescriptor___:wrapper:), and a def the body binds as
+	a value (___classBodyValueBindings___), which a ``del'' takes back:
+	``def f ...; del f; def f ...'' reads the first f between the two.
 
 	Not a def whose decorators store their result: that replaces the value by
 	itself, and the decorator may read it (``b = property(get)'' and then
 	``@b.setter def b'').  Nor an accessor of a property this body declares."
 
-	| result bound dynamic decoratedProps |
+	| result bound dynamic decoratedProps values |
 	result := OrderedCollection new.
 	body isNil ifTrue: [^ result].
 	bound := IdentitySet new.
 	dynamic := self ___classBodyCanBindDynamically___.
 	decoratedProps := self ___decoratedPropertyNames___.
+	values := self ___classBodyValueBindings___.
 	body body do: [:stmt |
-		(stmt isKindOf: FunctionDefAst)
+		((stmt isKindOf: FunctionDefAst) and: [(values includes: stmt) not])
 			ifFalse: [bound addAll: (self ___classBodyNamesRebindBy___: stmt)]
 			ifTrue: [ | nm |
 				nm := stmt ___mangledName___ asSymbol.
@@ -1714,23 +1837,33 @@ ClassDefAst >> ___emitCarriedNonlocalWriteBack___: targets on: e [
 	cannot be a block call, but handing the frame's own setter block in makes
 	the write land where the reader reads."
 
-	| map |
+	targets do: [:t |
+		self ___emitCarriedNonlocalWriteBackOf___: t id from: t on: e]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitCarriedNonlocalWriteBackOf___: aName from: aNode on: e [
+	"___emitCarriedNonlocalWriteBack___:on:'s push for one name, aName, which
+	the class-body statement aNode -- a NameAst target, or a def or class the
+	body binds as a value (___emitClassBodyValueBinding___:on:) -- has just
+	written to the helper's copy."
+
+	| map i |
 	map := SessionTemps current at: #'___grailIRCaptureCells___' otherwise: nil.
 	map ifNil: [^ self].
-	targets do: [:t |
-		"Not a name the statement already wrote through the class's setter
-		cell (AbstractNode >> ___classBodyNonlocalBeyondClass___:, #2434): it
-		is no carried capture of this class build, whatever the map -- an
-		enclosing helper's, still current while a method of its class is
-		compiled -- holds under that name."
-		((t ___classBodyNonlocalBeyondClass___: t id) not
-			and: [(map at: t id asString ifAbsent: [nil]) notNil]) ifTrue: [
-				| i |
-				i := map at: t id asString.
-				e newline.
-				e statementWithoutNewline: [
-					e send: #'value:' env: 0 to: [e var: '___irSetter_' , i printString , '___']
-						with: {[e tempVar: t id asString]}]]]
+	"Not a name the statement already wrote through the class's setter
+	cell (AbstractNode >> ___classBodyNonlocalBeyondClass___:, #2434): it
+	is no carried capture of this class build, whatever the map -- an
+	enclosing helper's, still current while a method of its class is
+	compiled -- holds under that name."
+	(aNode ___classBodyNonlocalBeyondClass___: aName) ifTrue: [^ self].
+	i := map at: aName asString ifAbsent: [nil].
+	i isNil ifTrue: [^ self].
+	e newline.
+	e statementWithoutNewline: [
+		e send: #'value:' env: 0 to: [e var: '___irSetter_' , i printString , '___']
+			with: {[e tempVar: aName asString]}]
 
 ]
 
@@ -1804,6 +1937,77 @@ ClassDefAst >> ___emitClassAttrStore___: aName with: aValueBlock on: e [
 
 ]
 
+{ #category : 'Grail-Class Body' }
+ClassDefAst >> ___emitClassBodyDeclaredClass___: aClassDef on: e [
+	"A nested ``class'' of a name this body declared ``global'' or
+	``nonlocal'' (#2430), for ___emitClassBodyValueBinding___:on:.
+
+	The text builds it with its own emit, which binds the name itself: the
+	module, for a ``global'' (___bindsClassNameToModule___), or the enclosing
+	function's local once the class is complete (___buildsIntoBlockTemp___).
+	An IR helper builds a nested class through a helper of its own, which
+	answers the class into the block temp emitNestedClass:on: would open
+	(___emitIRNestedClassWith___:); here the binding is made from that temp,
+	to the helper's copy of the carried local.  A ``global'' one's helper
+	binds the module itself, as the text does, unless the class is
+	decorated: then the caller applies the decorators (#2387) and binds the
+	result here."
+
+	| var |
+	(e isKindOf: ClassBuildTextEmitter) ifTrue: [
+		e statementNode: aClassDef.
+		^ e newline].
+	var := aClassDef ___stVarName___.
+	e openValueBlockLine: {var}.
+	e statementNode: aClassDef.
+	(self ___classBodyDeclaresNonlocal___: aClassDef name asSymbol)
+		ifTrue: [
+			e newline.
+			e statementWithoutNewline: [
+				e assign: aClassDef ___stBindName___ from: [e var: var]]]
+		ifFalse: [
+			aClassDef ___irCallerAppliesDecorators___ ifTrue: [
+				e newline.
+				e statementWithoutNewline: [
+					e send: #'dynamicInstVarAt:put:' env: 0
+						to: [aClassDef ___emitModuleStoreReceiverOn___: e]
+						with: {[e symbol: aClassDef name]. [e var: var]}]]].
+	e closeValueBlockLine
+
+]
+
+{ #category : 'Grail-Class Body' }
+ClassDefAst >> ___emitClassBodyDeclaredWrapperOf___: aDef on: e [
+	"A @staticmethod or @classmethod def of a name this body declared
+	``global'' or ``nonlocal'' (#2430): the parser took the decorator into the
+	def's kind, and the def's own emit has bound the plain function, so wrap
+	what the name now holds, as emitClassBodyIfDef:on: wraps a value def.  A
+	``nonlocal'' one is read from the helper's own copy (tempVar:), which the
+	def has just written and the walk pushes out after."
+
+	| wrapper nm recv |
+	((aDef isKindOf: StaticFunctionDefAst) or: [aDef isKindOf: ClassFunctionDefAst])
+		ifFalse: [^ self].
+	wrapper := aDef ___classBodyValueWrapper___.
+	nm := aDef ___mangledName___ asString.
+	e newline.
+	(self ___classBodyDeclaresNonlocal___: aDef name asSymbol) ifTrue: [
+		^ e statementWithoutNewline: [
+			e assign: nm from: [e paren: [
+				e send: #'value:value:' env: nil to: [e var: wrapper]
+					with: {[e braceArray: {[e tempVar: nm]}]. [e nilLiteral]}]]]].
+	recv := [aDef ___emitModuleStoreReceiverOn___: e].
+	e statementWithoutNewline: [
+		e send: #'dynamicInstVarAt:put:' env: 0 to: recv with: {
+			[e symbol: nm].
+			[e paren: [
+				e send: #'value:value:' env: nil to: [e var: wrapper] with: {
+					[e braceArray: {[e send: #'dynamicInstVarAt:' env: 0 to: recv
+						with: {[e symbol: nm]}]}].
+					[e nilLiteral]}]]}]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last: lastByKey classSide: classSideBool emitter: e [
 	"Emit one class-body method source, aSource = { selector. source.
@@ -1869,6 +2073,45 @@ ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last:
 		env: 1
 		classSide: classSideBool
 		emitter: e
+
+]
+
+{ #category : 'Grail-Class Body' }
+ClassDefAst >> ___emitClassBodyValueBinding___: stmt on: e [
+	"Emit a top-level def or class this body binds as a VALUE
+	(___classBodyValueBindings___), at its own position in the flush.
+
+	A def the body takes back with a later ``del'' (#2402) is built as a def
+	in a class-body ``if'' is, into a block temp of its name, and stored on
+	the class through the definitional store (emitClassBodyIfDef:on:), so the
+	``del'' finds it there and an alias made before it holds the function.
+
+	A def or class of a name the body declared ``global'' or ``nonlocal''
+	(#2430) binds that name where the declaration sends it, as the plain
+	declared assignment does: the module, or the enclosing function's local.
+	So it goes out through its own emitter OUTSIDE the class-body runtime
+	class, as a def or class nested in a function does -- the def's own emit
+	routes a global name to the module (FunctionDefAst >>
+	isModuleScopeNestedDefTarget) and assigns a nonlocal one to the enclosing
+	local, which in a method-local class's IR helper is the helper's copy of
+	the carried capture, pushed out through the frame's setter at once
+	(___emitCarriedNonlocalWriteBackOf___:from:on:)."
+
+	| nm saved |
+	(self ___isClassBodyDeclaredBinding___: stmt) ifFalse: [
+		^ self emitClassBodyIfDef: stmt on: e].
+	nm := stmt name asSymbol.
+	(stmt isKindOf: ClassDefAst)
+		ifTrue: [self ___emitClassBodyDeclaredClass___: stmt on: e]
+		ifFalse: [
+			saved := CallAst classBodyValueDefNode.
+			CallAst classBodyValueDefNode: stmt.
+			[e statementNode: stmt]
+				ensure: [CallAst classBodyValueDefNode: saved].
+			self ___emitClassBodyDeclaredWrapperOf___: stmt on: e].
+	(self ___classBodyDeclaresNonlocal___: nm) ifTrue: [
+		self ___emitCarriedNonlocalWriteBackOf___: stmt ___boundTargetNames___ first
+			from: stmt on: e]
 
 ]
 
@@ -3948,6 +4191,15 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 	to drop, and which stayed text then so the IR helper did not drop it too."
 
 	| reason |
+	"A def or class the body binds as a VALUE (#2402, #2430): a runtime
+	statement, built where it stands as one in a class-body ``try'' is
+	(___emitClassBodyValueBinding___:on:), and judged as one."
+	(self ___classBodyValueBindings___ includes: aStmt) ifTrue: [
+		reason := self ___irClassBodyRuntimeReason___: aStmt bound: boundNames.
+		reason isNil ifTrue: [^ #runtime].
+		^ (((self ___isClassBodyDeclaredBinding___: aStmt)
+				ifTrue: ['irHelper:declared:'] ifFalse: ['irHelper:valueBinding:'])
+			, reason) asSymbol].
 	((aStmt isKindOf: FunctionDefAst) or: [aStmt isKindOf: ClassDefAst]) ifTrue: [^ nil].
 	((aStmt isKindOf: ExprAst) and: [aStmt value isKindOf: ConstantAst]) ifTrue: [^ nil].
 	"A statement storing a name the body declares ``global'' or ``nonlocal''
@@ -4920,6 +5172,20 @@ ClassDefAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isClassBodyDeclaredBinding___: stmt [
+	"Is stmt a top-level def or class of this body that binds a name the body
+	declared ``global'' or ``nonlocal'' (#2430)?  One of
+	___classBodyValueBindings___, whose binding is the module's or the
+	enclosing function's rather than the class's."
+
+	^ ((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
+		and: [stmt name notNil
+		and: [(self ___classBodyDeclaresElsewhere___: stmt name asSymbol)
+		and: [self ___classBodyValueBindings___ includes: stmt]]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isClassBodyDeclaredNameStatement___: stmt [
 	"Is stmt a class-body statement that binds a name the body declared
 	``global'' or ``nonlocal'' (___classBodyDeclaredNamesBoundBy___:), other
@@ -4947,21 +5213,21 @@ ClassDefAst >> ___isClassBodyDeleteStatement___: stmt [
 	"True for a class-body ``del'' this emit can honour.
 
 	A bare-NAME target is routed to the class (DeleteAst reads
-	classBodyRuntimeClass, which the flush sets), and two kinds of name are
-	EXCLUDED -- each keeps today's behaviour, which is to be dropped:
+	classBodyRuntimeClass, which the flush sets), except one the body
+	declared ``global'' or ``nonlocal'': that names another scope's binding,
+	so there is no class attribute to unbind and it needs the enclosing-scope
+	emit instead (___isClassBodyDeclaredNameStatement___:).
 
-	  * one the body declared ``global'' or ``nonlocal''.  That names another
-	    scope's binding, so there is no class attribute to unbind and it needs
-	    the enclosing-scope emit instead.
-	  * one the body binds with a ``def''.  Grail compiles that to a real
-	    Smalltalk METHOD, and a sibling assignment referring to
-	    one compiles to a BoundMethod naming its SELECTOR -- so removing the
-	    method to honour the delete would break the alias that the delete is
-	    normally there to leave behind.  Flask's NullSession is exactly that
-	    shape (``def _fail'', then ``__setitem__ = ... = _fail'', then ``del
-	    _fail''), and honouring the statement there broke every Flask test.
-	    CPython has no such coupling: the assignment captured the function
-	    object, so unbinding the name costs it nothing.
+	A name the body binds with a ``def'' is no exception.  It used to be, and
+	the delete was dropped: the def compiled to a Smalltalk METHOD, so there
+	was no binding to take, and a sibling alias of it named its selector.
+	Flask's NullSession is that shape (``def _fail'', then ``__setitem__ =
+	... = _fail'', then ``del _fail'').  Every def a later ``del'' takes is
+	now built as a value instead (___classBodyValueBindings___), so the alias
+	holds the function, as CPython's does, and the delete takes the name
+	(#2402).  A def after the ``del'' is still a method, which the delete
+	never removes: it takes only what the body stored
+	(object >> ___classBodyDefinitionalDelete___:).
 
 	Subscript and attribute targets carry their own receiver, so they need no
 	exclusion and simply emit as they would anywhere else."
@@ -4970,8 +5236,7 @@ ClassDefAst >> ___isClassBodyDeleteStatement___: stmt [
 	stmt deletedTargets isEmpty ifTrue: [^ false].
 	^ stmt deletedTargets allSatisfy: [:t |
 		(t isKindOf: NameAst)
-			ifTrue: [(self ___classBodyDeclaresElsewhere___: t id asSymbol) not
-				and: [(self ___classBodyBindsAsDefinition___: t id asSymbol) not]]
+			ifTrue: [(self ___classBodyDeclaresElsewhere___: t id asSymbol) not]
 			ifFalse: [(t isKindOf: SubscriptAst) or: [t isKindOf: AttributeAst]]]
 
 ]
@@ -4994,11 +5259,15 @@ ClassDefAst >> ___isClassBodyNamespaceBinding___: stmt [
 	fix -- Grail does not compile a class-body ``async def'' to an attribute at
 	all (``hasattr(K, 'coro')'' is false), so the bind finds nothing to offer
 	the mapping and skips.  Listed anyway because the omission would be the
-	wrong shape: when that separate gap closes, the binding is already right."
+	wrong shape: when that separate gap closes, the binding is already right.
 
-	^ (stmt isKindOf: FunctionDefAst)
+	Not a def or class the body binds as a VALUE (___classBodyValueBindings___):
+	that one is a runtime statement, built and stored where it stands."
+
+	^ ((stmt isKindOf: FunctionDefAst)
 		or: [(stmt isKindOf: AsyncFunctionDefAst)
-		or: [stmt isKindOf: ClassDefAst]]
+		or: [stmt isKindOf: ClassDefAst]])
+			and: [(self ___classBodyValueBindings___ includes: stmt) not]
 
 ]
 
@@ -5034,6 +5303,14 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 	other than the plain declared assignment: every store in it finds its own
 	scope (#2353)."
 	(self ___isClassBodyDeclaredNameStatement___: aStatement) ifTrue: [^ true].
+	"A def the body takes back with a later ``del'' (#2402): built as a value
+	where it stands and stored on the class, so the ``del'' has a binding to
+	take (___classBodyValueBindings___).  One of a declared name is not: its
+	store goes to the module or the enclosing function
+	(___isClassBodyDeclaredBinding___:)."
+	((self ___classBodyValueBindings___ includes: aStatement)
+		and: [(self ___isClassBodyDeclaredBinding___: aStatement) not])
+			ifTrue: [^ true].
 	(aStatement isKindOf: AugAssignAst) ifTrue: [
 		^ (aStatement target isKindOf: NameAst) not
 			or: [(self ___classBodyNonlocalTargetNames___: aStatement) isEmpty]].
@@ -5521,7 +5798,10 @@ ClassDefAst >> ___nestedClassNames___ [
 	"The names this class body's own ``class'' statements bind, as Symbols --
 	mangled for a private one, which is how a NameAst of the body asks."
 
-	^ IdentitySet withAll: ((body body select: [:stmt | stmt isKindOf: ClassDefAst])
+	| values |
+	values := self ___classBodyValueBindings___.
+	^ IdentitySet withAll: ((body body select: [:stmt |
+			(stmt isKindOf: ClassDefAst) and: [(values includes: stmt) not]])
 		collect: [:c | c ___mangledName___ asSymbol])
 
 ]
@@ -9615,8 +9895,9 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		(``empty_values = list(validators.EMPTY_VALUES)'' before
 		``def validators'' — django's Field)."
 		| firstBinding storePositions storesSeen pendingStmts flushPendingBefore defaultsEmitted
-		  pendingDefaults flushDefaultsBefore methodAttributeAssigns decoratedPropNames |
+		  pendingDefaults flushDefaultsBefore methodAttributeAssigns decoratedPropNames valueBindings |
 		firstBinding := IdentityKeyValueDictionary new.
+		valueBindings := self ___classBodyValueBindings___.
 		defaultsEmitted := IdentitySet new.
 		storePositions := IdentityKeyValueDictionary new.
 		storesSeen := IdentityKeyValueDictionary new.
@@ -9632,7 +9913,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			Counted here, ``class C: bytes: int; x: bytes'' sent #bytes to a class
 			that has no such accessor -- an uncatchable doesNotUnderstand on
 			importing asgiref.typing (test___all__)."
-			((stmt isKindOf: AnnAssignAst) and: [stmt value isNil]) ifFalse: [
+			"Nor does a def the body binds as a VALUE (___classBodyValueBindings___):
+			a read of its name is the dynamic read of a name a runtime statement
+			binds, and counted here a call of it below took a later def of the
+			name, the method, for it -- ``def f ...; first = f(None); del f; def f
+			...'' called the second f."
+			(((stmt isKindOf: AnnAssignAst) and: [stmt value isNil])
+				or: [valueBindings includes: stmt]) ifFalse: [
 				stmt ___boundTargetNames___ do: [:nm |
 					(firstBinding includesKey: nm) ifFalse: [
 						firstBinding at: nm put: pos]]].
@@ -9731,11 +10018,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						module, which is the opposite of what the declaration asked
 						for.  ``if'' has its own emit and sets nothing."
 						savedRuntimeClass := CallAst classBodyRuntimeClass.
-						((stmt isKindOf: DeleteAst)
+						(((stmt isKindOf: DeleteAst)
 							or: [self ___isClassBodyRuntimeStatement___: stmt])
+							and: [(valueBindings includes: stmt) not])
 								ifTrue: [CallAst classBodyRuntimeClass: self ___stVarName___].
 						[ | nonlocalTargets |
 						nonlocalTargets := self ___classBodyNonlocalTargetNames___: stmt.
+						(valueBindings includes: stmt)
+							ifTrue: [
+								"A def or class the body binds as a VALUE (#2402,
+								#2430): built where it stands, and stored on the
+								class through the definitional store, or for a name
+								the body declared ``global'' or ``nonlocal'' in the
+								module or the enclosing function."
+								self ___emitClassBodyValueBinding___: stmt on: e]
+							ifFalse: [
 						nonlocalTargets isEmpty not
 							ifTrue: [
 								"A write to a name the body declared ``nonlocal'': it binds the
@@ -9808,7 +10105,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 										ifTrue: [self emitClassBodyIf: stmt on: e]
 										ifFalse: [(methodAttributeAssigns includesIdentical: stmt)
 											ifTrue: [self emitMethodAttributeAssign: stmt on: e]
-											ifFalse: [e statementNode: stmt]]]]]
+											ifFalse: [e statementNode: stmt]]]]]]
 							ensure: [CallAst classBodyRuntimeClass: savedRuntimeClass].
 						e newline].
 			flushDefaultsBefore value: limit].
@@ -10350,7 +10647,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		(staticFuncNames asSortedCollection: [:a :b | a asString <= b asString]) do: [:n |
 			(readNames includes: n) ifFalse: [readNames add: n]].
 		classAttrs do: [:pair | (readNames includes: pair key asSymbol) ifFalse: [readNames add: pair key asSymbol]].
-		(body body select: [:stmt | stmt isKindOf: ClassDefAst]) do: [:c |
+		(body body select: [:stmt |
+				(stmt isKindOf: ClassDefAst) and: [(self ___classBodyValueBindings___ includes: stmt) not]]) do: [:c |
 			(readNames includes: c ___mangledName___ asSymbol) ifFalse: [readNames add: c ___mangledName___ asSymbol]].
 		readNames isEmpty ifFalse: [
 			e statement: [
