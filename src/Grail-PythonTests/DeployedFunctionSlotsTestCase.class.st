@@ -25,7 +25,7 @@ Class {
 
 { #category : 'Grail-Private' }
 DeployedFunctionSlotsTestCase >> ___expectedSummary___ [
-	^ '10 checks, 0 disagreeing []'
+	^ '16 checks, 0 disagreeing []'
 
 ]
 
@@ -156,6 +156,50 @@ DeployedFunctionSlotsTestCase >> testABodyRunThatMakesNoFunctionKeepsTheRecord [
 	importlib ___endBodyRecordsOf___: 'dfn_rerun'.
 	self assert: (self ___recordOf___: 'dfn_rerun') == rec.
 	self assert: (self ___summaryOf___: 'dfn_rerun') equals: self ___expectedSummary___
+
+]
+
+{ #category : 'Tests' }
+DeployedFunctionSlotsTestCase >> testADefHeldOnlyInAContainerIsRecorded [
+	"A def site none of whose functions the record's walk of globals and classes
+	reaches -- one held only in a dict, a list or a functools.partial -- is
+	recorded because the body stamped it (#2936).  The simulated bind cannot
+	show this: it drops only the def sites the record names, so one the record
+	left out keeps this session's stamps and reads correctly anyway."
+
+	| rec |
+	self ___load___: 'dfn_container' ir: true.
+	rec := self ___recordOf___: 'dfn_container'.
+	self assert: rec notNil.
+	#('TABLE["f"]' 'HOOKS[0]' 'PART.func' 'Shapes.handlers["h"]') do: [:each | | fn |
+		fn := self eval: 'import dfn_container
+dfn_container.' , each.
+		self assert: ((rec at: 1) includesKey: fn method)]
+
+]
+
+{ #category : 'Tests' }
+DeployedFunctionSlotsTestCase >> testADefSiteOfAnotherModuleIsNotRecorded [
+	"A body runs other modules' code, and that makes their functions: the
+	fixture's ``class Lazy[T: int]'' makes _typing's lazy-value ``evaluate''.
+	The body stamps that def site, but it is _typing's, so this module's record
+	leaves it out (#2936).  Recorded under typing, it was seeded into later
+	sessions before they had stamped it, and _typing could no longer hide its
+	frame from tracebacks.
+
+	This session's stamps for the def site are dropped first, so that the
+	body's run is what stamps it -- which is checked, or the test would pass
+	with no note taken at all."
+
+	| meth rec |
+	meth := (self eval: 'import _typing
+_typing._evaluate_function(''T'', lambda: 1, ''m'')') method.
+	ExecBlockAttrs staticSlotTable removeKey: meth ifAbsent: [].
+	self ___load___: 'dfn_container' ir: true.
+	self assert: (ExecBlockAttrs staticSlotTable at: meth ifAbsent: [nil]) notNil.
+	rec := self ___recordOf___: 'dfn_container'.
+	self assert: rec notNil.
+	self deny: ((rec at: 1) includesKey: meth)
 
 ]
 

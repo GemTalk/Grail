@@ -608,6 +608,73 @@ ExecBlockAttrs class >> ___defaultSlotFor___: aBlock param: pname [
 ]
 
 { #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___defSitesStampedBy___: aModuleName [
+	"The def sites aModuleName's running body stamped first in this session
+	(___noteDefSiteStamped___:), and forget them: their methods, or an empty
+	collection when the body is not running or stamped none.  A note left by an
+	earlier run of the body -- one that failed before it was recorded -- names
+	another run's records and is dropped."
+
+	| sites entry |
+	sites := SessionTemps current at: #'GrailBodyDefSites' otherwise: nil.
+	sites isNil ifTrue: [^ #()].
+	entry := sites removeKey: aModuleName asString ifAbsent: [nil].
+	entry isNil ifTrue: [^ #()].
+	(entry at: 1) == (importlib ___pendingBodyRecordsOf___: aModuleName)
+		ifFalse: [^ #()].
+	^ entry at: 2
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___deployDefSite___: aMethod into: aRecord previous: aPrevious [
+	"Add to aRecord's def-site half (___deployRecordOf___:into:previous:) the
+	stamps this session wrote for the def site aMethod compiles, or, when it
+	wrote none, what aPrevious -- the module's committed record, or nil -- has
+	for it."
+
+	| holder |
+	((aRecord at: 1) includesKey: aMethod) ifTrue: [^ self].
+	holder := self ___recordableCopyOf___: (self staticSlotTable at: aMethod ifAbsent: [nil])
+		seeded: (SessionTemps current at: #'GrailFunctionSlotsSeeded' otherwise: nil)
+		keep: [:k :v | (self ___deploySlotNames___ includes: k)
+			and: [self ___isRecordableSlotValue___: v depth: 0 lenient: false]].
+	(holder isNil and: [aPrevious notNil])
+		ifTrue: [holder := (aPrevious at: 1) at: aMethod otherwise: nil].
+	holder isNil ifFalse: [(aRecord at: 1) at: aMethod put: holder]
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___deployDefSitesOf___: aModuleName into: aRecord previous: aPrevious [
+	"Add to aRecord's def-site half every def site aModuleName's body stamped in
+	this run (___defSitesStampedBy___:), whether or not the walk of its globals
+	and classes reached a function the def made: one held only in a dict, a
+	list or a functools.partial has no other way in (#2936).  Only the def sites
+	whose functions say they are aModuleName's (___holder___:namesModule:): the
+	body also stamps other modules' defs, whose records are their own.
+
+	And keep what aPrevious has for such a def site this run neither stamped
+	nor reached, while its method is still installed
+	(___isInstalledDefSite___:).  A def site's stamps are the same every time
+	it runs, so such an entry is never wrong; a body run again over its
+	committed globals need not make every function again.  A rebuild compiles
+	new methods, and an old one's entry goes with it."
+
+	(self ___defSitesStampedBy___: aModuleName) do: [:meth |
+		(self ___holder___: (self staticSlotTable at: meth ifAbsent: [nil])
+			namesModule: aModuleName)
+				ifTrue: [self ___deployDefSite___: meth into: aRecord previous: aPrevious]].
+	aPrevious isNil ifTrue: [^ self].
+	(aPrevious at: 1) keysAndValuesDo: [:meth :slots |
+		(((aRecord at: 1) includesKey: meth) not
+			and: [(self ___holder___: slots namesModule: aModuleName)
+				and: [self ___isInstalledDefSite___: meth]])
+					ifTrue: [(aRecord at: 1) at: meth put: slots]]
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
 ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord previous: aPrevious [
 	"Add to aRecord -- { def-site method -> slots. function -> { slots. dict } },
 	importlib class >> ___recordFunctionSlotsOf___:name: -- what this session's
@@ -629,17 +696,9 @@ ExecBlockAttrs class >> ___deployRecordOf___: aBlock into: aRecord previous: aPr
 	closure's cells, a FunctionType's globals, a defaults cell -- belongs in a
 	commit."
 
-	| seeded meth holder slots dict before |
+	| seeded slots dict before |
 	seeded := SessionTemps current at: #'GrailFunctionSlotsSeeded' otherwise: nil.
-	meth := aBlock method.
-	((aRecord at: 1) includesKey: meth) ifFalse: [
-		holder := self staticSlotTable at: meth ifAbsent: [nil].
-		holder := self ___recordableCopyOf___: holder seeded: seeded
-			keep: [:k :v | (self ___deploySlotNames___ includes: k)
-				and: [self ___isRecordableSlotValue___: v depth: 0 lenient: false]].
-		(holder isNil and: [aPrevious notNil])
-			ifTrue: [holder := (aPrevious at: 1) at: meth otherwise: nil].
-		holder isNil ifFalse: [(aRecord at: 1) at: meth put: holder]].
+	self ___deployDefSite___: aBlock method into: aRecord previous: aPrevious.
 	((aRecord at: 2) includesKey: aBlock) ifTrue: [^ self].
 	before := aPrevious isNil ifTrue: [nil] ifFalse: [(aPrevious at: 2) at: aBlock otherwise: nil].
 	slots := self ___recordableCopyOf___: (self slotTable at: aBlock ifAbsent: [nil])
@@ -729,6 +788,41 @@ ExecBlockAttrs class >> ___globalsFor___: aBlock [
 	mod := self staticSlotAt: aBlock attr: '__module__'.
 	mod == nil ifTrue: [mod := self slotAt: aBlock attr: '__module__'].
 	^ (Python @env0:at: #'PyModuleDict') @env0:___forModuleNamed___: mod
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___holder___: aHolder namesModule: aModuleName [
+	"Does aHolder -- a def site's stamps -- say its functions belong to
+	aModuleName: is the ``__module__'' it was stamped with that name?
+
+	A body runs other modules' code, and their defs are stamped while it runs:
+	_typing's lazy-value ``evaluate'' for every PEP 695 bound typing's body
+	writes, a decorator's wrapper, a dataclass helper.  Their def sites belong
+	in their own modules' records, not in this one's (#2936).  Recorded under
+	typing, _typing's evaluate was seeded into later sessions before they had
+	stamped it, and its frame -- which _typing hides by its __code__ -- showed
+	in tracebacks again."
+
+	| mod |
+	aHolder isNil ifTrue: [^ false].
+	mod := aHolder at: '__module__' ifAbsent: [nil].
+	^ (mod isKindOf: CharacterCollection) and: [mod asString = aModuleName asString]
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___isInstalledDefSite___: aMethod [
+	"Is aMethod's home method -- aMethod itself, or the method aMethod is a
+	block of -- still the one its class has under its selector?  Not once a
+	rebuild has compiled a new one (___deployDefSitesOf___:into:previous:)."
+
+	| home cls |
+	home := aMethod homeMethod.
+	cls := home inClass.
+	cls == nil ifTrue: [^ false].
+	^ (cls compiledMethodAt: home selector environmentId: home environmentId otherwise: nil)
+		== home
 
 ]
 
@@ -830,6 +924,38 @@ ExecBlockAttrs class >> ___mergeCommittedSlots___ [
 	(temps at: #'GrailFunctionSlotsCurrent' otherwise: nil) == true ifTrue: [^ false].
 	temps at: #'GrailFunctionSlotsCurrent' put: true.
 	^ importlib ___mergeCommittedFunctionSlots___
+
+]
+
+{ #category : 'Grail-Deployed Slots' }
+ExecBlockAttrs class >> ___noteDefSiteStamped___: aMethod [
+	"aMethod's def site is getting its first stamp in this session
+	(staticSlotsFor:).  While a module body that records is running, note it
+	for that module's record (___defSitesStampedBy___:), which keeps its stamps
+	even when no function the def made is reachable from the module's globals
+	or classes -- one held only in a dict, a list, a SimpleNamespace or a
+	functools.partial read ``<closure>'' in every session that bound the module
+	(#2936).
+
+	Only a def site a class owns (GrailMethodTable >> isOwned:).  One exec() or
+	eval() compiled dies with its doit, and recording it would commit the doit
+	and every global its literals bind."
+
+	| modName pending sites entry |
+	aMethod inClass == nil ifTrue: [^ self].
+	modName := importlib ___initializingModuleName___.
+	modName isNil ifTrue: [^ self].
+	pending := importlib ___pendingBodyRecordsOf___: modName.
+	pending isNil ifTrue: [^ self].
+	sites := SessionTemps current at: #'GrailBodyDefSites' otherwise: nil.
+	sites isNil ifTrue: [
+		sites := KeyValueDictionary new.
+		SessionTemps current at: #'GrailBodyDefSites' put: sites].
+	entry := sites at: modName otherwise: nil.
+	(entry isNil or: [(entry at: 1) ~~ pending]) ifTrue: [
+		entry := { pending. IdentitySet new }.
+		sites at: modName put: entry].
+	(entry at: 2) add: aMethod
 
 ]
 
@@ -1465,9 +1591,14 @@ ExecBlockAttrs class >> staticSlotsFor: aBlock [
 	anchors its method (GrailMethodTable >> atMethodOf:ifAbsentPut:, and class
 	>> keepMethodOf: for why).  Without it, under native code, the VM mourned
 	a live exec()-defined function's method and its entry here went, taking
-	__name__ and __code__ with it."
+	__name__ and __code__ with it.
 
-	^ self staticSlotTable atMethodOf: aBlock ifAbsentPut: [KeyValueDictionary new]
+	And where a def site's first stamp is noted for the record of the module
+	whose body is running (___noteDefSiteStamped___:)."
+
+	^ self staticSlotTable atMethodOf: aBlock ifAbsentPut: [
+		self ___noteDefSiteStamped___: aBlock method.
+		KeyValueDictionary new]
 
 ]
 
