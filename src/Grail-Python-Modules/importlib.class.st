@@ -1552,6 +1552,92 @@ importlib class >> ___c3Linearize___: aClass bases: basesArray [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___cachedPathFor___: anOrigin [
+	"CPython's _bootstrap_external._get_cached(anOrigin), for a spec the
+	machinery builds (___specFor___:origin:loader:locations:): the bytecode
+	path cache_from_source names for a source file, the file itself for a
+	``.pyc'', and nil for anything else -- an extension module, a built-in.
+
+	COMPUTED HERE, NOT BY CALLING importlib.util.cache_from_source.  Every
+	module's spec is built through ___specFor___:, including the modules that
+	function needs (importlib, importlib.util, importlib.machinery, warnings),
+	so calling it from here would run code of a module still being built.  The
+	arithmetic is CPython 3.14.8's cache_from_source with no optimization
+	argument -- <dir>/__pycache__/<base>.<cache_tag>[.opt-N].pyc -- and it reads
+	sys.implementation.cache_tag, sys.flags.optimize and sys.pycache_prefix
+	when it runs, as CPython does.  A cache_tag of None is no path, the
+	NotImplementedError _get_cached turns into None.  A pycache_prefix puts the
+	file under the prefix, at the source's absolute directory.
+
+	IT IMPORTS NOTHING, for the same reason.  sys.implementation becomes a
+	SimpleNamespace at its first read (sys >> implementation), which imports
+	_types; read here, that ran an import in the middle of whichever module was
+	being built.  So the cache tag is read from what sys holds, converted or
+	not.  Any failure answers nil, and the module gets no __cached__.
+
+	NOTHING READS OR WRITES THE FILE.  Grail compiles to methods and writes no
+	bytecode.  CPython's path does not promise a file either: there is none
+	under -B or in a read-only directory, and ``__cached__'' names it anyway."
+
+	| origin sysInst impl tag optimize prefix cut head tail dot base fileName join lastIndex |
+	(anOrigin isNil or: [anOrigin == None]) ifTrue: [^ nil].
+	origin := anOrigin asString.
+	(origin endsWith: '.pyc') ifTrue: [^ origin].
+	(origin endsWith: '.py') ifFalse: [^ nil].
+	"CPython's posix _path_join: empty parts are skipped and each part loses
+	its trailing separators, so a source in the current directory has no
+	leading slash (CacheTagAndJoinTestCase)."
+	join := [:parts | | kept |
+		kept := (parts select: [:each | each notEmpty])
+			collect: [:each | | end |
+				end := each size.
+				[end > 0 and: [(each at: end) == $/]] whileTrue: [end := end - 1].
+				each copyFrom: 1 to: end].
+		'/' join: kept].
+	"The index of the last aCharacter in aString, or 0."
+	lastIndex := [:aString :aCharacter | | i |
+		i := aString size.
+		[i > 0 and: [(aString at: i) ~~ aCharacter]] whileTrue: [i := i - 1].
+		i].
+	^ [
+		sysInst := sys ___instance___.
+		impl := sysInst @env1:___dataGlobalAt___: #'implementation'.
+		tag := (impl isKindOf: sys_implementation)
+			ifTrue: [impl dynamicInstVarAt: #'cache_tag']
+			ifFalse: [impl @env1:___pyAttrLoad___: #'cache_tag'].
+		(tag isNil or: [tag == None])
+			ifTrue: [nil]
+			ifFalse: [
+				optimize := (sysInst @env1:___pyAttrLoad___: #'flags') @env1:___pyAttrLoad___: #'optimize'.
+				prefix := sysInst @env1:___pyAttrLoad___: #'pycache_prefix'.
+				cut := lastIndex value: origin value: $/.
+				cut = 0
+					ifTrue: [head := ''. tail := origin]
+					ifFalse: [
+						head := origin copyFrom: 1 to: cut - 1.
+						tail := origin copyFrom: cut + 1 to: origin size].
+				"tail.rpartition('.'): tail ends in ``.py'', so the base is what is
+				before that dot, and ``py'' when nothing is (a file named ``.py'')."
+				dot := lastIndex value: tail value: $..
+				base := tail copyFrom: 1 to: dot - 1.
+				base isEmpty ifTrue: [base := 'py'].
+				fileName := base , '.' , tag asString.
+				(optimize notNil and: [optimize ~= 0])
+					ifTrue: [fileName := fileName , '.opt-' , optimize printString].
+				fileName := fileName , '.pyc'.
+				(prefix isNil or: [prefix == None])
+					ifTrue: [join value: { head. '__pycache__'. fileName }]
+					ifFalse: [
+						(head notEmpty and: [(head at: 1) == $/]) ifFalse: [
+							head := join value: { ((os ___instance___) @env1:getcwd) asString. head }].
+						[head notEmpty and: [(head at: 1) == $/]]
+							whileTrue: [head := head copyFrom: 2 to: head size].
+						join value: { prefix asString. head. fileName }]]]
+		on: AbstractException do: [:ex | ex return: nil]
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___callMroOf___: aClass hooked: hooked [
 	"aClass's linearization, as CPython's mro_invoke and mro_check produce it:
@@ -6436,11 +6522,21 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 	``__file__ = None'' rather than no __file__ at all, which is what
 	___loadNamespacePackage___: already did by hand.
 
-	__cached__ IS DELIBERATELY NOT SET.  CPython sets it only ``if spec.cached
-	is not None'', and Grail's spec.cached is always None because Grail writes
-	no bytecode -- see ModuleSpec's class comment and module >> __cached__."
+	__cached__ IS spec.cached, set beside __file__ and only when the spec has a
+	location and ``cached'' is not None, as CPython's _init_module_attrs sets
+	it.  The path is where CPython would keep the bytecode; Grail writes none
+	(___cachedPathFor___:).  A built-in, an extension module and a namespace
+	package get no __cached__, as in CPython.
 
-	| none origin locs |
+	A ModuleSpec's path is READ, not asked for: its ``cached'' accessor computes
+	a missing one by importing importlib._bootstrap_external, and here that ran
+	in the middle of the module's own build.  _typing's import chain reached
+	_typing again, and the outer build then found its classes already carrying
+	their metaclass, whose __setattr__ refused the class's own cell.  So the
+	stored path is used, or computed here as the accessor would compute it, and
+	stored as the accessor stores it.  Only a spec of another class is asked."
+
+	| none origin locs cached |
 	none := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #'None'.
 	aModule @env0:dynamicInstVarAt: #'__spec__' put: aSpec.
 	aModule @env1:__name__: (self @env1:___specAttr___: aSpec named: #'name').
@@ -6449,7 +6545,17 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 		put: (self @env1:___specAttr___: aSpec named: #'loader').
 	origin := self @env1:___specAttr___: aSpec named: #'origin'.
 	(self @env1:___specAttr___: aSpec named: #'has_location') == true
-		ifTrue: [aModule @env0:dynamicInstVarAt: #'__file__' put: origin]
+		ifTrue: [
+			aModule @env0:dynamicInstVarAt: #'__file__' put: origin.
+			"A finder's spec need not answer ``cached'' at all; then there is
+			nothing to set."
+			cached := (aSpec @env0:isKindOf: self ___moduleSpecClass___)
+				ifTrue: [self ___storedCachedPathOf___: aSpec]
+				ifFalse: [
+					[self @env1:___specAttr___: aSpec named: #'cached']
+						@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+			(cached notNil and: [cached ~~ none])
+				ifTrue: [aModule @env0:dynamicInstVarAt: #'__cached__' put: cached]]
 		ifFalse: [aModule @env0:dynamicInstVarAt: #'__file__' put: none].
 	locs := self @env1:___specAttr___: aSpec named: #'submodule_search_locations'.
 	"A Python list, as CPython's is: a package's __init__.py may append to its
@@ -14937,11 +15043,25 @@ importlib class >> ___specFor___: aName origin: anOrigin loader: aLoader locatio
 	state before: four creation sites each wrote the mirrors independently, and
 	``__spec__'' was None everywhere."
 
-	^ (Python @env0:at: #'ModuleSpec')
+	| spec cached |
+	spec := (Python @env0:at: #'ModuleSpec')
 		@env0:name: aName
 		loader: aLoader
 		origin: anOrigin
-		submoduleSearchLocations: locsOrNil
+		submoduleSearchLocations: locsOrNil.
+	"A SPEC WITH A LOCATION IS MARKED AS spec_from_file_location MARKS ONE:
+	``_set_fileattr'' true, which is what CPython's has_location answers, and
+	``cached'' the bytecode path for its origin (___cachedPathFor___:).  Stored
+	now rather than left for ModuleSpec >> cached to compute on a read, since
+	that calls Python code and this runs for every module, the ones that code
+	imports included.  ___initModuleAttrsFrom___:on: sets ``__cached__'' from
+	it.  A spec Python code builds by calling ModuleSpec keeps
+	``_set_fileattr'' false and computes ``cached'' as CPython's property does."
+	(spec @env0:dynamicInstVarAt: #'has_location') == true ifTrue: [
+		spec @env0:dynamicInstVarAt: #'_set_fileattr' put: true.
+		cached := self ___cachedPathFor___: anOrigin.
+		cached isNil ifFalse: [spec @env0:dynamicInstVarAt: #'_cached' put: cached]].
+	^ spec
 
 ]
 
@@ -15125,6 +15245,27 @@ importlib class >> ___starExportNamesFor___: aModuleAst [
 		]
 	].
 	^ nil
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___storedCachedPathOf___: aSpec [
+	"aSpec's ``cached'' as ModuleSpec >> cached answers it -- the stored path,
+	or for a spec marked ``_set_fileattr'' the path its origin names -- without
+	the import that accessor makes to compute one (___initModuleAttrsFrom___:on:
+	says why).  A computed path is stored, as the accessor stores it.  Nil when
+	there is none."
+
+	| stored origin flag |
+	stored := aSpec dynamicInstVarAt: #'_cached'.
+	(stored notNil and: [stored ~~ None]) ifTrue: [^ stored].
+	flag := aSpec dynamicInstVarAt: #'_set_fileattr'.
+	flag == true ifFalse: [^ nil].
+	origin := aSpec dynamicInstVarAt: #'origin'.
+	stored := self ___cachedPathFor___: origin.
+	stored isNil ifTrue: [^ nil].
+	aSpec dynamicInstVarAt: #'_cached' put: stored.
+	^ stored
 
 ]
 

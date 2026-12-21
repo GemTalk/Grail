@@ -150,9 +150,9 @@ def source_can_be_executed_into_a_constructed_module():
 
 
 def a_constructed_module_agrees_with_itself_about_cached():
-    """__cached__ is DELIBERATELY absent -- ModuleCachedAbsentTestCase pins
-    that decision, and its comment says the point is that dir(), vars() and
-    iteration do not list it. The namespace has to agree.
+    """A bare module has no __cached__, in CPython as here: only a module
+    with a location gets one (ModuleCachedTestCase). dir(), vars() and
+    iteration must not list it either. The namespace has to agree.
 
     A bare module's class is ``module`` itself, so __dir__'s sweep of the
     class's env-1 selectors reported the accessor and advertised a key that
