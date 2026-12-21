@@ -49,6 +49,24 @@ NameAst class >> ___doitScopeBinds___: aSymbol [
 ]
 
 { #category : 'other' }
+NameAst class >> ___isUnderscoreBinding___: aName [
+	"Is aName how the parser spells a Python ``_'' -- ``___unused___'', or the
+	numbered ``___unusedN___'' a second ``def _'' or ``class _'' gets
+	(PythonParser >> underscoreDefName)?  ``_'' is no Smalltalk identifier, so
+	it is renamed at every mention, and the spelling then looks like one of
+	codegen's own ``___'' helpers, which the IR builder keeps from nested
+	scopes (PyMethodIRBuilder >> nestedFunctionDo:, pythonLocalNames)."
+
+	| s digits |
+	s := aName asString.
+	(s size >= 12 and: [(s copyFrom: 1 to: 9) = '___unused'
+		and: [(s copyFrom: s size - 2 to: s size) = '___']]) ifFalse: [^ false].
+	digits := s copyFrom: 10 to: s size - 3.
+	^ digits allSatisfy: [:c | c isDigit]
+
+]
+
+{ #category : 'other' }
 NameAst class >> ___pythonNameForTransportIdentifier___: aName [
 	"Inverse of ___transportIdentifierFor___: -- ``___nil___'' answers ``nil'',
 	and any other name answers itself."
