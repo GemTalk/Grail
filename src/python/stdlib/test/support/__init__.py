@@ -1609,6 +1609,43 @@ def nomemtest(f):
     return cpython_only(f)
 
 
+# GRAIL: CPython 3.14.8's, verbatim apart from this comment and the imports;
+# os_helper.rmtree's fallback walk calls it to restore a directory's
+# permissions and retry.
+import os
+import stat
+
+def _force_run(path, func, *args):
+    try:
+        return func(*args)
+    except FileNotFoundError as err:
+        # chmod() won't fix a missing file.
+        if verbose >= 2:
+            print('%s: %s' % (err.__class__.__name__, err))
+        raise
+    except OSError as err:
+        if verbose >= 2:
+            print('%s: %s' % (err.__class__.__name__, err))
+            print('re-run %s%r' % (func.__name__, args))
+        os.chmod(path, stat.S_IRWXU)
+        return func(*args)
+
+
+# GRAIL: CPython 3.14.8's, verbatim apart from this comment and the import;
+# test_time reads it.  Grail's time.strftime is the platform's, so it answers
+# what CPython does on the same machine.
+import time
+
+# Does strftime() support glibc extension like '%4Y'?
+has_strftime_extensions = False
+if sys.platform != "win32":
+    # bpo-47037: Windows debug builds crash with "Debug Assertion Failed"
+    try:
+        has_strftime_extensions = time.strftime("%4Y") != "%4Y"
+    except ValueError:
+        pass
+
+
 # GRAIL: verbatim from CPython 3.14.4 Lib/test/support/__init__.py, the names
 # CPython test modules import that this trimmed copy lacked.
 

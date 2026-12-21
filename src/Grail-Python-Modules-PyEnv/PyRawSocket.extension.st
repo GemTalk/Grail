@@ -37,7 +37,16 @@ PyRawSocket class >> ___select___: readSocks _: writeSocks _: timeoutMs on: sem 
 
 	Every element must be a PyRawSocket (or a subclass -- socket.socket and
 	ssl.SSLSocket are) or an int descriptor one of them owns; select.py
-	resolves wrappers first."
+	resolves wrappers first.
+
+	A select that answers WITHOUT waiting -- something was ready already, or
+	the timeout was zero -- yields the processor before it returns.  CPython
+	releases the GIL around select(2), so another thread gets to run even when
+	the call answers at once; Grail's green threads never preempt, so without
+	the yield a thread polling a socket that is always ready (an SSL server
+	handler with a greeting queued before its handshake, asyncore's loop)
+	never let the thread that would make progress run again (#2676,
+	test_poplib)."
 
 	| rGs wGs rReady wReady armedR armedW waitForever ms |
 	rGs := OrderedCollection @env0:new.
@@ -50,10 +59,12 @@ PyRawSocket class >> ___select___: readSocks _: writeSocks _: timeoutMs on: sem 
 	wReady := PyRawSocket @env0:___readyNow___: wGs forWrite: true into: (OrderedCollection @env0:new).
 	waitForever := (timeoutMs == None) @env0:or: [timeoutMs == nil].
 	ms := waitForever ifTrue: [0] ifFalse: [timeoutMs].
-	(rReady @env0:notEmpty @env0:or: [wReady @env0:notEmpty])
-		ifTrue: [^ PyRawSocket ___indexResult___: rReady _: wReady].
-	(waitForever @env0:not and: [ms @env0:<= 0])
-		ifTrue: [^ PyRawSocket ___indexResult___: rReady _: wReady].
+	(rReady @env0:notEmpty @env0:or: [wReady @env0:notEmpty]) ifTrue: [
+		Processor @env0:yield.
+		^ PyRawSocket ___indexResult___: rReady _: wReady].
+	(waitForever @env0:not and: [ms @env0:<= 0]) ifTrue: [
+		Processor @env0:yield.
+		^ PyRawSocket ___indexResult___: rReady _: wReady].
 
 	"2. Nothing ready: arm one semaphore for every socket and sleep on it.
 
@@ -71,6 +82,7 @@ PyRawSocket class >> ___select___: readSocks _: writeSocks _: timeoutMs on: sem 
 	(rReady @env0:notEmpty @env0:or: [wReady @env0:notEmpty]) ifTrue: [
 		PyRawSocket @env0:___cancelAll___: armedR forWrite: false on: sem.
 		PyRawSocket @env0:___cancelAll___: armedW forWrite: true on: sem.
+		Processor @env0:yield.
 		^ PyRawSocket ___indexResult___: rReady _: wReady].
 	[
 		waitForever
@@ -443,17 +455,20 @@ PyRawSocket >> ___init__: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Socket Protocol' }
-PyRawSocket >> ___intoCount___: nbytes for: buffer what: aName [
-	"How many bytes a recv_into / recvfrom_into may read: the whole buffer
-	for nbytes 0 or None, else nbytes, which CPython refuses when it is
-	negative or larger than the buffer."
+PyRawSocket >> ___intoCount___: nbytes for: aCapacity what: aName [
+	"How many bytes recv_into or recvfrom_into (aName) may read into a buffer
+	of aCapacity bytes: all of them for nbytes 0 or None, else nbytes, which
+	CPython refuses, in each function's own words, when it is negative or
+	more than the buffer holds."
 
 	(nbytes @env0:isNil or: [nbytes == None or: [nbytes @env0:= 0]])
-		ifTrue: [^ buffer @env0:size].
+		ifTrue: [^ aCapacity].
 	nbytes @env0:< 0 ifTrue: [
 		^ ValueError ___signal___: 'negative buffersize in ' @env0:, aName].
-	nbytes @env0:> buffer @env0:size ifTrue: [
-		^ ValueError ___signal___: 'buffer too small for requested bytes'].
+	nbytes @env0:> aCapacity ifTrue: [
+		^ ValueError ___signal___: ((aName @env0:= 'recv_into')
+			ifTrue: ['buffer too small for requested bytes']
+			ifFalse: ['nbytes is greater than the length of the buffer'])].
 	^ nbytes
 
 ]
@@ -601,6 +616,25 @@ PyRawSocket >> ___raiseErrno: aName as: aClass [
 	n := self ___errno: aName.
 	^ aClass ___signalNew___:
 		{ n . (os ___strerrorCallout @env0:callWith: { n }) } kw: nil
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___readInto___: aBuffer what: aName do: aBlock [
+	"aBlock's value for the { target. byte offset. byte length } recv_into or
+	recvfrom_into (aName) reads into: aBuffer, their first argument, taken as
+	CPython's w* conversion takes it -- a bytearray, a writable memoryview or
+	slice of one, an array.array through the view it exports, held for the
+	read and then released (memoryview class >> ___withWritableWindowOf:ifNone:do:).
+	Anything else, bytes or a read-only view among them, is refused in
+	CPython's words."
+
+	^ memoryview
+		___withWritableWindowOf: aBuffer
+		ifNone: [TypeError ___signal___: aName
+			@env0:, '() argument 1 must be read-write bytes-like object, not '
+			@env0:, (bytes ___pyTypeNameOf___: aBuffer)]
+		do: aBlock
 
 ]
 
@@ -796,14 +830,13 @@ PyRawSocket >> ___socketRecvfrom___: bufsize _: flags [
 PyRawSocket >> ___socketRecvfromInto___: buffer _: nbytes _: flags [
 	"``(nbytes, address)'', the datagram read into buffer."
 
-	| want res data n |
 	self @env0:___ensureOpen.
-	want := self ___intoCount___: nbytes for: buffer what: 'recvfrom_into'.
-	res := self ___recvfromBytes___: want.
-	data := res @env0:at: 1.
-	n := data @env0:size.
-	1 @env0:to: n do: [:i | buffer @env0:at: i put: (data @env0:at: i)].
-	^ tuple @env0:withAll: { n . res @env0:at: 2 }
+	^ self ___readInto___: buffer what: 'recvfrom_into' do: [:window | | res data |
+		res := self ___recvfromBytes___:
+			(self ___intoCount___: nbytes for: (window @env0:at: 3) what: 'recvfrom_into').
+		data := res @env0:at: 1.
+		self ___store___: data in: window.
+		tuple @env0:withAll: { data @env0:size . res @env0:at: 2 }]
 
 ]
 
@@ -818,16 +851,19 @@ PyRawSocket >> ___socketRecvInto___: buffer _: nbytes _: flags [
 	"Read straight into a bytearray/memoryview, answering the count.  This
 	is what makefile()'s buffered reader uses, so it matters for throughput.
 	The three-argument form is the one ssl.SSLSocket reaches through
-	``super().recv_into(buffer, nbytes, flags)''."
+	``super().recv_into(buffer, nbytes, flags)''.  It writes through the
+	buffer's window (___readInto___:what:do:), so a memoryview, a slice of one
+	or an array.array takes the bytes as a bytearray does (#2829)."
 
-	| want n data |
 	self @env0:___ensureOpen.
-	want := self ___intoCount___: nbytes for: buffer what: 'recv_into'.
-	want @env0:= 0 ifTrue: [^ 0].
-	data := self ___recvBytes___: want.
-	n := data @env0:size.
-	1 @env0:to: n do: [:i | buffer @env0:at: i put: (data @env0:at: i)].
-	^ n
+	^ self ___readInto___: buffer what: 'recv_into' do: [:window | | want data |
+		want := self ___intoCount___: nbytes for: (window @env0:at: 3) what: 'recv_into'.
+		want @env0:= 0
+			ifTrue: [0]
+			ifFalse: [
+				data := self ___recvBytes___: want.
+				self ___store___: data in: window.
+				data @env0:size]]
 
 ]
 
@@ -910,6 +946,24 @@ PyRawSocket >> ___socketSendto___: data _: flags _: address [
 		port: port) @env0:isNil ifTrue: [
 			^ self @env0:___fail: 'sendto failed'].
 	^ ba @env0:size
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___store___: someBytes in: aWindow [
+	"Write someBytes over the start of aWindow, the { target. byte offset.
+	byte length } ___readInto___:what:do: answered, in bulk: into the bytes
+	themselves, or through a 'B' view where they are not a ByteArray
+	(memoryview >> ___writableWindowIfNone: says when)."
+
+	| offset |
+	someBytes @env0:isEmpty ifTrue: [^ self].
+	offset := aWindow @env0:at: 2.
+	(aWindow @env0:at: 1)
+		@env0:replaceFrom: offset @env0:+ 1
+		to: offset @env0:+ someBytes @env0:size
+		with: someBytes
+		startingAt: 1
 
 ]
 

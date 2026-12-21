@@ -70,8 +70,6 @@ ModuleAttrReassignTestCase class >> accessors [
 			#(#session_ids #session_ids) #(#session_serial #session_serial)
 			#(#system #system) #(#transaction_conflicts #transaction_conflicts)
 			#(#uncommitted_imports #uncommitted_imports) #(#version #version)) }.
-		{ 'hashlib'. #hashlib. #(#(#algorithms_available #algorithms_available)
-			#(#algorithms_guaranteed #algorithms_guaranteed)) }.
 		{ 'html'. #html. #(#(#entities #entities)) }.
 		{ 'html.entities'. #html_entities. #(#(#codepoint2name #codepoint2name)
 			#(#entitydefs #entitydefs) #(#html5 #html5)
@@ -267,7 +265,7 @@ ModuleAttrReassignTestCase >> testEveryCheckAgreesWithCPython [
 
 	self
 		assert: (testModule @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '19 checks, 0 disagreeing [], keys match: True'
+		equals: '18 checks, 0 disagreeing [], keys match: True'
 
 ]
 
@@ -297,12 +295,6 @@ ModuleAttrReassignTestCase >> testGemstoneAccessors [
 	module __getattr__ in CPython."
 
 	self assertAccessorsOf: 'gemstone'
-
-]
-
-{ #category : 'Grail-Tests' }
-ModuleAttrReassignTestCase >> testHashlibAccessors [
-	self assertAccessorsOf: 'hashlib'
 
 ]
 

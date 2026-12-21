@@ -317,11 +317,15 @@ they log in with empty `SessionTemps`.)
 # Parallel agents: one worktree = one GemStone user
 
 Several Claude agents can work at once on different branches, each in its own
-git worktree under `.claude/worktrees/<branch>` (gitignored). Create them with:
+git worktree under `.claude/worktrees/<name>` (gitignored). Create them with:
 
 ```bash
-./scripts/new_worktree.sh <branch> [--user ClaudeN] [--stone <name>] [--product <dir>] [--netldi <name>]
+./scripts/new_worktree.sh <name> [--user ClaudeN] [--stone <name>] [--product <dir>] [--netldi <name>]
 ```
+
+`<name>` is both the worktree's directory and the branch it starts on: a new
+branch from `origin/main` (`--base` picks another), or the existing branch of
+that name.
 
 The stone, product and NetLDI default to the main checkout's `.setenv`, which
 already names this machine's; each option overrides one. It can be run from the
@@ -344,13 +348,23 @@ which each agent should run itself inside its worktree.
 
 Current layout on this machine:
 
-| worktree | branch | stone | netldi | user |
-| --- | --- | --- | --- | --- |
-| (main checkout) | `main` | `gs40` | `ldi40` | `DataCurator` |
-| `.claude/worktrees/wt/a` | `wt/a` | `gs40` | `ldi40` | `Claude0` |
-| `.claude/worktrees/wt/b` | `wt/b` | `gs40` | `ldi40` | `Claude1` |
-| `.claude/worktrees/wt/c` | `wt/c` | `gs40` | `ldi40` | `Claude2` |
-| `.claude/worktrees/wt/d` | `wt/d` | `gs40` | `ldi40` | `Claude3` |
+| worktree | stone | netldi | user |
+| --- | --- | --- | --- |
+| (main checkout, on `main`) | `gs40` | `ldi40` | `DataCurator` |
+| `.claude/worktrees/wt/a` | `gs40` | `ldi40` | `Claude0` |
+| `.claude/worktrees/wt/b` | `gs40` | `ldi40` | `Claude1` |
+| `.claude/worktrees/wt/c` | `gs40` | `ldi40` | `Claude2` |
+| `.claude/worktrees/wt/d` | `gs40` | `ldi40` | `Claude3` |
+
+**A worktree's name is not its branch.** The main checkout stays on `main`, but
+a worktree's session works on one branch per PR and moves between them, so the
+branch `new_worktree.sh` started it on is left behind as soon as the first PR
+branch is made. Delete it then (`git branch -d <name>`). Left alone, the `wt/a`
+to `wt/d` branches fell 853 to 2,400 commits behind main and were deleted on
+2026-12-20. A stale branch named like a worktree also invites `git checkout
+wt/a` in the wrong checkout: that moves the checkout onto it, and git then
+refuses the branch to its own worktree. `git worktree list` shows which
+checkout is on which branch.
 
 `gs40` is the only stone now — `gs375` went with 3.7.x support. Per-extent
 prerequisite: `./create_claude_users.sh` (and the base, which `./install.sh`
@@ -368,7 +382,7 @@ afterwards — the per-user Grail layer went with the old extent too.
 
 Build artifacts (`lib/`, `src/c/shim/*.o`, `libcpython_ua.dylib`) are per-worktree,
 so the worktrees do not contend over them. Remove a finished worktree with
-`git worktree remove .claude/worktrees/<branch>`, which frees its Claude user
+`git worktree remove .claude/worktrees/<name>`, which frees its Claude user
 for the next one.
 
 ## Two worktrees on ONE stone: the session budget

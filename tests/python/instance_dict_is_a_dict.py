@@ -9,6 +9,7 @@ session with an error that no ``except'' could catch.  Every check here holds
 under CPython 3.14, which is what makes it evidence.
 """
 import collections
+import collections.abc
 import functools
 import operator
 import types
@@ -274,6 +275,30 @@ r['compares_with_a_subclass'] = [
     fresh().__dict__ != collections.OrderedDict(a=1)]
 
 
+class Mapped(collections.abc.Mapping):
+    """A mapping that is not a dict, so its keys() is a KeysView."""
+
+    def __init__(self, **items):
+        self.items_ = items
+
+    def __getitem__(self, key):
+        return self.items_[key]
+
+    def __iter__(self):
+        return iter(self.items_)
+
+    def __len__(self):
+        return len(self.items_)
+
+
+# The __dict__ took the Smalltalk size of what keys() answered, which for a
+# KeysView is not its length, so it was unequal to every such mapping.
+r['compares_with_a_mapping'] = [
+    fresh().__dict__ == Mapped(a=1, b=2, c=3),
+    fresh().__dict__ != Mapped(a=1),
+    fresh().__dict__ == Mapped(a=1, b=2, c=4)]
+
+
 # --- dict's methods, called through the type ------------------------------
 
 def through_the_type():
@@ -357,6 +382,7 @@ EXPECTED = {
     'merges_in_place': [{'a': 5, 'b': 2, 'c': 3, 'z': 1, 'q': 7}, 1, 5, 7,
                         ('TypeError', "'int' object is not iterable")],
     'compares_with_a_subclass': [True, False, True],
+    'compares_with_a_mapping': [True, True, False],
     'through_the_type': [
         1, 0, 2, True, 3, "{'a': 1, 'b': 2, 'c': 3}", ['a', 'b', 'c'], ['c', 'b', 'a'],
         ['a', 'b', 'c'], [1, 2, 3], [('a', 1), ('b', 2), ('c', 3)], ABC, False, True,

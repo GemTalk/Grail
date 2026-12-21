@@ -397,6 +397,33 @@ class-body read there does (`FunctionDefAst >>
 ___emitClassBodyDecoratorProbe___:with:read:`), so `locals()['deco'] =
 staticmethod` followed by `@deco` works (#2323).
 
+## A def the body deletes or declares elsewhere (#2402, #2430)
+
+A class-body `def` compiles to a method of the class, and a nested `class` to a
+class the class holds. Neither is a store, so `del f` after `def f` had no
+binding to take and was dropped, and `def f` or `class f` under `global f` or
+`nonlocal f` bound the class rather than the module or the enclosing function.
+
+Such a statement is now a runtime statement of the body
+(`ClassDefAst >> ___classBodyValueBindings___`):
+
+- a `def` whose name a later statement unbinds — a `del` at any depth of `if`,
+  loop, `try` and `with`, an `except ... as` name, `del locals()['f']` — is built
+  where it stands, as a def in a class-body `if` is, and stored through the
+  definitional store, so the `del` takes it and an alias made before it holds
+  the function. Flask's `NullSession` (`def _fail`, `__setitem__ = ... = _fail`,
+  `del _fail`) is that shape; the alias used to name the method's selector,
+  which is why the delete was dropped. A def after the last `del` of its name is
+  still a method;
+- a `def` or `class` of a declared name goes out through its own emitter outside
+  the class-body runtime class, as a def or class in a function body does: the
+  module for `global`, the enclosing function's local for `nonlocal` (pushed out
+  through the frame's setter from a method-local class's IR helper).
+
+Both leave the method tables and the nested-class set, on both arms.
+`tests/python/class_body_deleted_and_declared_defs.py` /
+`ClassBodyDeletedAndDeclaredDefsTestCase`.
+
 ## What is still missing
 
 - `__classcell__` is not injected into the namespace, so the `__class__` /
@@ -409,9 +436,6 @@ staticmethod` followed by `@deco` works (#2323).
   than living in `EnumDict` where CPython keeps it. Stage 6 removed the reason
   it could not move (a `def` now reaches the mapping), so this is available
   work rather than blocked work
-- a class-body `del` of a `def`-bound name is still dropped: removing the method
-  would break a sibling assignment, which compiles to a `BoundMethod` naming its
-  *selector* — flask's `NullSession`
 - `locals()` answers a mapping bound to the class, but not the prepared
   namespace **object**: an alias held across statements reports the names bound
   up to the call rather than growing with the body. Same root cause — a body is

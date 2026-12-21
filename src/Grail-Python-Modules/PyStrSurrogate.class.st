@@ -1009,6 +1009,28 @@ PyStrSurrogate >> asString [
 
 ]
 
+{ #category : 'Grail-Tokenizer' }
+PyStrSurrogate >> at: anIndex [
+	"The code point at anIndex as the tokenizer and parser read a literal: a
+	Character, or the Integer itself for a lone surrogate, which no Character
+	can be.  The f-string scan (PythonParser >> parseFStringLiteral) only
+	compares what this answers with the characters that are structure --
+	braces, quotes, ``!'' and ``:'' -- and a surrogate is never one of those,
+	so the Integer passes through as literal text; a format spec collects it
+	into an Array (PythonParser >> ___fstringSpecFrom___:).
+
+	Env 0 only: Python indexing is __getitem__:, in env 1.  Without this an
+	f-string holding a surrogate escape -- f'\\ud83d', f'{x}\\udc80' --
+	stopped the program with an error no Python except could catch (#2674)."
+
+	| cp |
+	cp := codePoints at: anIndex.
+	^ (cp >= 16rD800 and: [cp <= 16rDFFF])
+		ifTrue: [cp]
+		ifFalse: [Character codePoint: cp]
+
+]
+
 { #category : 'Grail-Python Protocol' }
 PyStrSurrogate >> copyFrom: startIndex to: stopIndex [
 	"Smalltalk slice semantics: 1-based, stop INCLUSIVE.
@@ -1078,6 +1100,33 @@ PyStrSurrogate >> encodeAsUTF8 [
 PyStrSurrogate >> hash [
 
 	^ codePoints hash
+
+]
+
+{ #category : 'Grail-Tokenizer' }
+PyStrSurrogate >> includes: aCharacter [
+	"Whether aCharacter is one of the code points, for the parser's question
+	of a format spec: does it hold a ``{'' that opens a nested field?"
+
+	^ aCharacter isCharacter and: [codePoints includes: aCharacter codePoint]
+
+]
+
+{ #category : 'Grail-Tokenizer' }
+PyStrSurrogate >> isEmpty [
+	"The parser asks it of a format spec, as it asks any spec string."
+
+	^ codePoints isEmpty
+
+]
+
+{ #category : 'Grail-Tokenizer' }
+PyStrSurrogate >> last [
+	"The last code point, as at: answers it: a Character, or the Integer for
+	a lone surrogate.  tokenizeString asks for it after decoding an escape in
+	an f-string, to double a brace the escape produced (#2674)."
+
+	^ self at: codePoints size
 
 ]
 

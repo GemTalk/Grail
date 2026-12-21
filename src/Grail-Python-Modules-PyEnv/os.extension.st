@@ -1666,6 +1666,23 @@ os >> ___walkSymlinksAsFiles [
 ]
 
 { #category : 'Grail-File Descriptors' }
+os >> ___withWritableWindowOf: aBuffer argument: aPosition do: aBlock [
+	"aBlock's value for the { target. offset. length } a read into aBuffer --
+	readinto()'s argument at aPosition -- must write to.  An object that
+	exports its buffer through a __buffer__ of its own (array.array) is written
+	through the view it exports, held until aBlock is done and then released,
+	as CPython's w* conversion holds its Py_buffer for the call (#2815).
+	memoryview class >> ___withWritableWindowOf:ifNone:do: does the work,
+	for socket.recv_into too; this names the argument when it refuses."
+
+	^ memoryview
+		___withWritableWindowOf: aBuffer
+		ifNone: [TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: aPosition given: aBuffer)]
+		do: aBlock
+
+]
+
+{ #category : 'Grail-File Descriptors' }
 os >> ___writableWindowOf: aBuffer [
 	"{ bytes. offset. length } -- where os.readinto's read into aBuffer, its
 	second argument, must write."
@@ -1677,17 +1694,16 @@ os >> ___writableWindowOf: aBuffer [
 { #category : 'Grail-File Descriptors' }
 os >> ___writableWindowOf: aBuffer argument: aPosition [
 	"{ target. offset. length } -- where a read into aBuffer must write: a
-	bytearray, a writable memoryview, or an array.array, through a view over it
-	(the test BytesIO >> ___capacityOf: makes).  Anything else is refused as
-	readinto()'s argument at aPosition, as CPython's w* conversion refuses it."
+	bytearray, a writable memoryview, or a C extension's object, through a view
+	over it (the test BytesIO >> ___capacityOf: makes).  Anything else is
+	refused as readinto()'s argument at aPosition, as CPython's w* conversion
+	refuses it.  An exporter of its own, array.array among them, is not
+	handled here: ___withWritableWindowOf:argument:do: holds its export for the
+	read."
 
-	| refusal |
-	refusal := [TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: aPosition given: aBuffer)].
-	(aBuffer @env0:isKindOf: memoryview) ifTrue: [^ aBuffer ___writableWindowIfNone: refusal].
-	(aBuffer @env0:isKindOf: bytearray) ifTrue: [^ { aBuffer. 0. aBuffer @env0:size }].
-	(aBuffer ___respondsTo___: #'_grail_set_byte:_:') ifTrue: [
-		^ (memoryview __new__: aBuffer) ___writableWindowIfNone: refusal].
-	^ refusal @env0:value
+	^ memoryview
+		___writableWindowOf: aBuffer
+		ifNone: [TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: aPosition given: aBuffer)]
 
 ]
 
@@ -2840,20 +2856,21 @@ os >> readinto: fd _: aBuffer [
 	this way, into a memoryview SLICE of its result, so the bytes land at the
 	view's own offset in the source."
 
-	| n window target offset length buffer got |
+	| n |
 	n := self ___fd: fd.
-	window := self ___writableWindowOf: aBuffer.
-	target := window @env0:at: 1.
-	offset := window @env0:at: 2.
-	length := window @env0:at: 3.
-	buffer := CByteArray @env0:gcMalloc: (length @env0:max: 1).
-	got := self ___libc: #read with: { n. buffer. length }.
-	got @env0:> 0 ifTrue: [
-		target @env0:replaceFrom: offset @env0:+ 1
-			to: offset @env0:+ got
-			with: (buffer @env0:byteArrayFrom: 0 numBytes: got)
-			startingAt: 1].
-	^ got
+	^ self ___withWritableWindowOf: aBuffer argument: 2 do: [:window |
+		| target offset length buffer got |
+		target := window @env0:at: 1.
+		offset := window @env0:at: 2.
+		length := window @env0:at: 3.
+		buffer := CByteArray @env0:gcMalloc: (length @env0:max: 1).
+		got := self ___libc: #read with: { n. buffer. length }.
+		got @env0:> 0 ifTrue: [
+			target @env0:replaceFrom: offset @env0:+ 1
+				to: offset @env0:+ got
+				with: (buffer @env0:byteArrayFrom: 0 numBytes: got)
+				startingAt: 1].
+		got]
 
 ]
 

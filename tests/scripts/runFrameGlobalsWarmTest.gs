@@ -18,7 +18,9 @@ output pushnew runFrameGlobalsWarmTest.out
 ! commits.  Session 2 rejoins the app and imports <top> only.  <top>.go calls
 ! <pkg>.mgr.run, which calls <pkg>.callee.boom, which divides by zero without
 ! reading a global -- so callee is never adopted.  The check is that boom's
-! frame reports callee's globals.  Session 2 also cleans up: the app and the files.
+! frame reports callee's globals, and that boom's __globals__ does too (#2848:
+! PyModuleDict class >> ___forModuleNamed___:, importlib >>
+! ___committedModuleNamed___:).  Session 2 also cleans up: the app and the files.
 iferr 1 where
 iferr 2 output pop
 iferr 3 where
@@ -151,6 +153,24 @@ __r'.
     value: (r @env1:__getitem__: 1) = 'boom'.
   check value: 'and its f_globals is callee''s namespace'
     value: (r @env1:__getitem__: 2) = 'callee'.
+  "__globals__ of a function from a module this session has not imported
+  (#2848).  boom never reads a global, so callee is still unregistered."
+  r := evalPython value: 'import sys
+import ' , top , '
+try:
+    fg = ' , top , '.run.__globals__["boom"].__globals__
+except AttributeError:
+    fg = None
+__r = [None if fg is None else fg.get("MARK"), ("' , pkg , '.callee" in sys.modules)]
+import ' , pkg , '.callee
+__r.append(fg is sys.modules["' , pkg , '.callee"].__dict__)
+__r'.
+  check value: 'a function''s __globals__ is its unimported module''s namespace'
+    value: (r @env1:__getitem__: 0) = 'callee'.
+  check value: 'and reading it does not import the module'
+    value: (r @env1:__getitem__: 1) == false.
+  check value: 'and an import later answers the same namespace'
+    value: (r @env1:__getitem__: 2) == true.
 ] ensure: [
   System abortTransaction.
   importlib ___grailUseApp___: nil.

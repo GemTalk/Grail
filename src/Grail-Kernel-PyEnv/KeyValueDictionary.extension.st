@@ -942,8 +942,15 @@ KeyValueDictionary >> _update: positional kw: kwargs [
 	"Python ``dict.update([E], **F)'' varargs form — merge a positional
 	mapping/iterable E (if given) and the keyword args F into self.  flask's
 	``create_jinja_environment'' does ``rv.globals.update(url_for=...,
-	get_flashed_messages=..., config=...)''."
+	get_flashed_messages=..., config=...)''.
 
+	More than one positional is CPython's TypeError (dict_update_common,
+	Objects/dictobject.c); the second and later were dropped silently
+	(test_ordered_dict's CPythonBuiltinDictTests test_update)."
+
+	positional @env0:size @env0:> 1 ifTrue: [
+		^ TypeError ___signal___: 'update expected at most 1 argument, got '
+			@env0:, positional @env0:size @env0:printString].
 	positional @env0:isEmpty ifFalse: [
 		self update: (positional @env0:at: 1)
 	].

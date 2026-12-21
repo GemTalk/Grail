@@ -2625,6 +2625,32 @@ builtins >> ___codePointsOf___: aString [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___compileSourceText___: source filename: aFilename [
+	"compile()'s source as text (___sourceTextFor___:what:), with a decoding
+	error -- an unknown or non-text encoding, bytes the declared encoding
+	cannot read, a BOM beside another declaration, Non-UTF-8 code -- named
+	for aFilename, as CPython names it (#2787).  The decoder locates its
+	errors knowing only the bytes, so they said ``<string>'' whatever file
+	compile() was given.
+
+	The same rule as compile()'s parse errors and as an import's
+	(importlib class >> ___compilingFile___:do:): only an error that has a
+	line and names ``<string>'' is restamped -- the null-byte refusal has
+	neither, in CPython too -- and only for a str name; CPython converts a
+	bytes or path-like one, which this does not."
+
+	(aFilename @env0:isKindOf: CharacterCollection) ifFalse: [
+		^ self ___sourceTextFor___: source what: 'compile'].
+	^ [self ___sourceTextFor___: source what: 'compile']
+		@env0:on: SyntaxError
+		do: [:ex |
+			(importlib @env0:___namesNoFile___: ex) ifFalse: [ex @env0:pass].
+			ex @env0:dynamicInstVarAt: #'filename' put: aFilename.
+			ModuleAst @env0:___resignalSyntaxError___: ex]
+
+]
+
 { #category : 'Grail-Console' }
 builtins >> ___console___ [
 	"The console output sink: the session-local override when one is
@@ -7182,7 +7208,10 @@ builtins >> _compile: positional kw: kwargs [
 	((source @env0:isKindOf: CharacterCollection)
 		@env0:or: [(source @env0:isKindOf: ByteArray)
 			@env0:or: [source @env0:isKindOf: memoryview]]) ifTrue: [
-		source := self ___sourceTextFor___: source what: 'compile'.
+		source := self ___compileSourceText___: source
+			filename: ((args @env0:size @env0:>= 2)
+				ifTrue: [args @env0:at: 2]
+				ifFalse: [nil]).
 		args := args @env0:copy.
 		args @env0:at: 1 put: source].
 	"THE MODE IS VALIDATED, and it was not: ``compile(src, '<string>',
@@ -9131,10 +9160,13 @@ builtins >> format: aValue _: aFormatSpec [
 	THE SPEC IS CHECKED FIRST.  Unchecked, a non-str reached
 	___formatValue___:spec:, which sends #isEmpty to it -- and
 	``format(1, 2)'' answered ``a SmallInteger does not understand
-	#isEmpty'', an uncatchable Smalltalk error out of a builtin."
+	#isEmpty'', an uncatchable Smalltalk error out of a builtin.  Any Python
+	str passes, as ___isPyStr___ answers it: one holding a lone surrogate
+	(``f'{x:\\udc80>4}''', #2674) is a str CPython hands to __format__, and
+	asking for a CharacterCollection refused it as ``must be str, not str''."
 
 	| result |
-	(aFormatSpec @env0:isKindOf: CharacterCollection) ifFalse: [
+	(aFormatSpec @env0:___isPyStr___) ifFalse: [
 		^ TypeError ___signal___: ('format() argument 2 must be str, not '
 			@env0:, (self ___pyArgTypeName___: aFormatSpec))].
 	"AND SO IS THE RESULT.  __format__ is required to answer a str; CPython
