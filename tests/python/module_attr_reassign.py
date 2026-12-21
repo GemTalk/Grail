@@ -35,7 +35,6 @@ import datetime
 import enum
 import fractions
 import functools
-import hashlib
 import html
 import html.entities
 import io
@@ -57,7 +56,6 @@ ACCESSORS = {
     'enum': ['Enum', 'Flag', 'IntEnum', 'IntFlag', 'KEEP', 'StrEnum'],
     'fractions': ['Fraction'],
     'functools': ['WRAPPER_ASSIGNMENTS', 'WRAPPER_UPDATES'],
-    'hashlib': ['algorithms_available', 'algorithms_guaranteed'],
     'html': ['entities'],
     'html.entities': ['codepoint2name', 'entitydefs', 'html5', 'name2codepoint'],
     'io': ['BufferedIOBase', 'BufferedRandom', 'BufferedReader', 'BufferedRWPair',

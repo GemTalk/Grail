@@ -645,7 +645,8 @@ BaseException class >> ___deriveNestedFunctionNameFor___: aMethod line: aLine [
 	(self ___isIRPythonMethod___: aMethod) ifTrue: [
 		^ self ___irNestedNameIn___: src
 			line: (aLine isNil ifFalse: [
-				aLine @env0:- ((self ___irSliceFirstLineIn___: src) ifNil: [1]) @env0:+ 1])].
+				aLine @env0:- ((self ___irSliceFirstLineIn___: src) ifNil: [1]) @env0:+ 1])
+			headed: (self ___irSliceOpensWithOwnDef___: aMethod)].
 	lines := src @env0:subStrings: (String @env0:with: Character lf).
 	best := nil.
 	bestF := 0.
@@ -769,7 +770,8 @@ BaseException class >> ___deriveSoleNestedFunctionNameIn___: aMethod [
 	"An IR-built method's source is the def's Python (cut 64): its nested defs
 	are the ``def'' lines after its own header."
 	(self ___isIRPythonMethod___: aMethod) ifTrue: [
-		^ self ___irSoleNestedNameIn___: src].
+		^ self ___irSoleNestedNameIn___: src
+			headed: (self ___irSliceOpensWithOwnDef___: aMethod)].
 	lines := src @env0:subStrings: (String @env0:with: Character lf).
 	found := nil.
 	n := 0.
@@ -1766,12 +1768,23 @@ BaseException class >> ___irNestedNameIn___: pythonSource line: aLine [
 	the caller's ``merge into the home'' case.  Innermost = the greatest
 	containing L."
 
+	^ self ___irNestedNameIn___: pythonSource line: aLine headed: true
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___irNestedNameIn___: pythonSource line: aLine headed: aBoolean [
+	"As ___irNestedNameIn___:line:, for a slice that opens with the method's
+	OWN def when aBoolean is true, and with a NESTED one when it is false: a
+	PEP 695 scope method's slice is the generic def it wraps, since the scope's
+	own header is synthesized (___irSliceOpensWithOwnDef___:)."
+
 	| lines best bestL sawHome |
 	aLine isNil ifTrue: [^ nil].
 	lines := pythonSource @env0:subStrings: (String @env0:with: Character lf).
 	best := nil.
 	bestL := 0.
-	sawHome := false.
+	sawHome := aBoolean not.
 	1 to: (lines @env0:size min: aLine) do: [:li |
 		| ln i n k name |
 		ln := lines @env0:at: li.
@@ -2009,6 +2022,25 @@ BaseException class >> ___irSliceFirstLineIn___: src [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___irSliceOpensWithOwnDef___: aMethod [
+	"Does aMethod's attached Python slice open with aMethod's OWN def?  It
+	does for every IR method but a PEP 695 scope function's.  The parser
+	rewrites ``def f[T](x): body'' into a scope function
+	``___generic_parameters_of_f___'' that defines f and returns it, and every
+	token it adds sits at the statement's keyword, so the scope's slice is the
+	generic def as written: its first def is f, a NESTED def, which the scans
+	that skip the method's own header used to skip too.  A generic
+	coroutine's or generator's frame, named by those scans, read as the scope
+	(#2850)."
+
+	| sel |
+	sel := [aMethod @env0:selector] @env0:on: Error do: [:ex | ex @env0:return: nil].
+	sel isNil ifTrue: [^ true].
+	^ (sel @env0:asString @env0:beginsWith: '___generic_parameters_of_') not
+
+]
+
 { #category : 'Grail-Python Positions' }
 BaseException class >> ___irSliceSourceLineCountIn___: lines [
 	"Private to the position API: how many of lines -- an IR method's attached
@@ -2044,11 +2076,21 @@ BaseException class >> ___irSoleNestedNameIn___: pythonSource [
 	nil when there are none or several.  The first ``def'' line is the
 	method's own header and is skipped (see ___irNestedNameIn___:line:)."
 
+	^ self ___irSoleNestedNameIn___: pythonSource headed: true
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___irSoleNestedNameIn___: pythonSource headed: aBoolean [
+	"As ___irSoleNestedNameIn___:, for a slice whose first def is the
+	method's own (aBoolean true) or a nested one (false; see
+	___irNestedNameIn___:line:headed:)."
+
 	| lines found count sawHome |
 	lines := pythonSource @env0:subStrings: (String @env0:with: Character lf).
 	found := nil.
 	count := 0.
-	sawHome := false.
+	sawHome := aBoolean not.
 	lines do: [:ln |
 		| i n name |
 		n := ln @env0:size.
@@ -3375,7 +3417,7 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 							(((self ___pythonFrameNameFor___: meth @env0:selector) notNil)
 								and: [self ___isGeneratedPythonMethod___: meth]) ifTrue: [
 									pairs @env0:add: { meth. ip.
-										(self ___pythonFrameNameFor___: meth @env0:selector).
+										(self ___pythonFrameNameFor___: meth @env0:selector of: meth).
 										frameLine.
 										(self ___liveFrameContentsList___: contents
 											pending: pendingContents
@@ -3418,7 +3460,7 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 		(fnName isNil and: [self ___isModuleStatementHelper___: pendingHome])
 			ifTrue: [fnName := '<module>'].
 		fnName isNil ifTrue: [
-			fnName := self ___pythonFrameNameFor___: pendingHome @env0:selector].
+			fnName := self ___pythonFrameNameFor___: pendingHome @env0:selector of: pendingHome].
 		((fnName notNil) and: [self ___isGeneratedPythonMethod___: pendingHome]) ifTrue: [
 			"WITH THE BODY BLOCK'S LEVEL, so this frame is a live one like every
 			other: without it the frame sys._getframe answers inside a generator
@@ -3837,6 +3879,7 @@ BaseException class >> ___nestedFrameNameFor___: aMethod line: aLine block: aBlo
 		ifTrue: [nil]
 		ifFalse: [self ___stampedNameForBlock___: aBlockMethod].
 	exact notNil ifTrue: [^ exact].
+	(self ___recordedCodeNameForBlock___: aBlockMethod) ifNotNil: [:nm | ^ nm].
 	"An IR-built method's nested def is a block too, but its home's source is
 	the def's PYTHON (cut 64): the closure block is stamped at the nested
 	``def'' keyword's offset, so the name is read straight off the source
@@ -4747,6 +4790,17 @@ BaseException class >> ___pythonFrameNameFor___: aSelector [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___pythonFrameNameFor___: aSelector of: aMethod [
+	"___pythonFrameNameFor___:'s name for aMethod's frame, with a PRIVATE
+	def's name as it was written: ``__p'', not the ``_C__p'' it compiles
+	under (___unmangledFrameName___:of:)."
+
+	^ self ___unmangledFrameName___: (self ___pythonFrameNameFor___: aSelector)
+		of: aMethod
+
+]
+
 { #category : 'Grail-Tracebacks' }
 BaseException class >> ___pythonFrameNameForMethod___: aMethod [
 	"The Python name to report for a generated method's frame.
@@ -4791,7 +4845,7 @@ BaseException class >> ___pythonFrameNameForMethod___: aMethod [
 				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 				ex @env0:return: nil].
 			cat == #'Grail-Module Body' ifTrue: [^ '<module>']]].
-	^ self ___pythonFrameNameFor___: sel
+	^ self ___pythonFrameNameFor___: sel of: aMethod
 
 ]
 
@@ -4984,7 +5038,7 @@ BaseException class >> ___realCodeForMethod___: aMethod name: aName [
 		== true) ifTrue: [
 			cls := [cls @env0:thisClass]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: cls]].
-	pyName := [self ___pythonFrameNameFor___: aMethod @env0:selector]
+	pyName := [self ___pythonFrameNameFor___: aMethod @env0:selector of: aMethod]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	(pyName notNil and: [pyName @env0:= aName]) ifFalse: [^ nil].
 	code := self ___liveFrameCodeFor___: cls
@@ -4993,6 +5047,34 @@ BaseException class >> ___realCodeForMethod___: aMethod name: aName [
 	(([code @env0:dynamicInstVarAt: #'co_name'] @env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]) @env0:= aName) ifFalse: [^ nil].
 	^ code
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___recordedCodeNameForBlock___: aBlockMethod [
+	"The co_name of the code recorded for the function whose block aBlockMethod
+	compiles (___noteCode___:forBlockMethod:, which ExecBlock >> ___pyCode___:
+	calls when the def runs), or nil when none was recorded this session.
+
+	Exact, as the stamp is: the key is the block's own compiled method, and the
+	code is the def site's ``__code__'', whose co_name is the name CPython gives
+	the frame.  It names the blocks the source scans cannot.  A PEP 695 generic
+	def's body is a block inside its type-parameter scope function, and every
+	token the rewrite adds sits at the statement's keyword, so on the IR arm
+	the source-offset scan read the wrong line -- ``<nested>'' for a function,
+	the previous method's name for a generic @staticmethod (#2850)."
+
+	| table code nm |
+	aBlockMethod isNil ifTrue: [^ nil].
+	table := SessionTemps current at: #'GrailBlockMethodCodes' otherwise: nil.
+	table isNil ifTrue: [^ nil].
+	code := table at: aBlockMethod otherwise: nil.
+	code isNil ifTrue: [^ nil].
+	nm := [code @env0:dynamicInstVarAt: #'co_name']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ (nm isKindOf: CharacterCollection)
+		ifTrue: [nm asString]
+		ifFalse: [nil]
 
 ]
 
@@ -5932,6 +6014,64 @@ BaseException class >> ___trimCapturedStack___: st [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___unmangledFrameName___: aName of: aMethod [
+	"aName, the frame name aMethod's selector gives, as the def was WRITTEN
+	when that is a private name the class body mangled: ``__p'' for the
+	``_C__p'' that ``def __p'' in ``class C'' compiles to.  aName otherwise.
+
+	CPython names a frame by its code object, and a private def's co_name is
+	its written name; only the class attribute is mangled.  Grail named the
+	frame by the selector, so every private method, classmethod, staticmethod
+	and property accessor reported its mangled name in sys._getframe,
+	tracebacks and inspect.stack while its __code__ said ``__p'' (#2618).
+
+	EXACT, NOT A GUESS FROM THE SPELLING.  ``def _C__p'' written as such is
+	named ``_C__p'' in CPython too, so the answer is the def's own code
+	object's co_name, from the code table its class body filled in
+	(___liveFrameCodeFor___:name:), and it is taken only when it is the tail
+	of aName after the class part.  The spelling only decides whether to look:
+	``_X__y'', not a dunder, which no other generated name has -- so every
+	other frame pays one size test and three character tests.  A name that
+	does look is memoised per method: a recompiled def is a new method."
+
+	| s n k cache hit |
+	(aName isKindOf: CharacterCollection) ifFalse: [^ aName].
+	s := aName.
+	n := s @env0:size.
+	(n @env0:> 4 and: [(s @env0:at: 1) == $_ and: [(s @env0:at: 2) ~~ $_]])
+		ifFalse: [^ aName].
+	(s @env0:endsWith: '__') ifTrue: [^ aName].
+	k := s @env0:indexOfSubCollection: '__' startingAt: 3.
+	(k @env0:> 0 and: [k @env0:+ 2 @env0:<= n]) ifFalse: [^ aName].
+	aMethod isNil ifTrue: [^ aName].
+	cache := SessionTemps current at: #'___GrailUnmangledFrameNames___' otherwise: nil.
+	cache isNil ifTrue: [
+		cache := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'___GrailUnmangledFrameNames___' put: cache].
+	hit := cache at: aMethod otherwise: nil.
+	(hit notNil and: [(hit @env0:at: 1) @env0:= s]) ifTrue: [^ hit @env0:at: 2].
+	hit := [| cls key code written |
+		cls := aMethod @env0:inClass.
+		cls @env0:isMeta ifTrue: [cls := cls @env0:thisClass].
+		key := self ___methodTableKeyFor___: aMethod @env0:selector.
+		code := key isNil ifTrue: [nil] ifFalse: [self ___liveFrameCodeFor___: cls name: key].
+		written := code isNil ifTrue: [nil] ifFalse: [code @env0:dynamicInstVarAt: #'co_name'].
+		((written isKindOf: CharacterCollection)
+			and: [written @env0:size @env0:> 2
+			and: [written @env0:size @env0:< n
+			and: [(written @env0:at: 1) == $_ and: [(written @env0:at: 2) == $_
+			and: [s @env0:endsWith: written]]]]])
+				ifTrue: [written @env0:asString]
+				ifFalse: [aName]]
+		@env0:on: Error do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: aName].
+	cache at: aMethod put: { s. hit }.
+	^ hit
+
+]
+
 { #category : 'Grail-Live Frames' }
 BaseException class >> ___unreadableFrame___: anIndex of: aDepth in: aProcess why: aReason [
 	"A process that just claimed aDepth frames would not hand over frame
@@ -6576,7 +6716,8 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	flushPending := [
 		pendingHome notNil ifTrue: [
 			| gname |
-			gname := BaseException ___pythonFrameNameFor___: pendingHome @env0:selector.
+			gname := BaseException ___pythonFrameNameFor___: pendingHome @env0:selector
+				of: pendingHome.
 			((gname notNil) and: [pendingLine notNil]) ifTrue: [
 				self ___pushTracebackFrame___:
 						(self ___codeForMethod___: pendingHome name: gname ip: 0

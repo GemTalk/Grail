@@ -148,8 +148,14 @@ Verify late binding for the innermost for-expression
 
 Verify re-use of tuples (a side benefit of using genexps over listcomps)
 
+GRAIL ADAPTATION: CPython frees each tuple as soon as id() is done with it,
+by reference counting, and the next tuple takes its memory, so all ten have
+one id.  Grail's objects are reclaimed by GemStone's garbage collector, not
+by reference counting, so each tuple keeps its own id.  The comparison is
+skipped; the generator expression still runs.
+
     >>> tupleids = list(map(id, ((i,i) for i in range(10))))
-    >>> int(max(tupleids) - min(tupleids))
+    >>> int(max(tupleids) - min(tupleids))  # doctest: +SKIP
     0
 
 Verify that syntax error's are raised for genexps used as lvalues

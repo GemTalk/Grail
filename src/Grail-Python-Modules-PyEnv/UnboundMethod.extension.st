@@ -660,6 +660,38 @@ UnboundMethod >> ___canonicalBuiltinFor___: aClass [
 ]
 
 { #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___classCellClosureFor___: aClass [
+	"__closure__ for a method whose code lists no free variable: the class cell
+	alone when the method asked for one, else None.  The code table is built
+	once a session and stamps ('__class__') on such a method, so this is the
+	path for a method no table describes."
+
+	| owner cell |
+	owner := self ___classCellOwnerFor___: aClass.
+	owner == nil ifTrue: [^ ExecBlock @env0:___pyNone___].
+	cell := [owner @env1:___dynamicClassAttr___: #'___grailClassCell___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	cell == nil ifTrue: [^ ExecBlock @env0:___pyNone___].
+	^ tuple @env0:with: cell
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___classCellFor___: aClass [
+	"The class cell this method closes over -- the object the metaclass was
+	handed as ``__classcell__'' -- or a new empty cell when there is none to
+	find, so __closure__ keeps one entry per co_freevars name."
+
+	| owner cell |
+	owner := self ___classCellOwnerFor___: aClass.
+	owner == nil ifFalse: [
+		cell := [owner @env1:___dynamicClassAttr___: #'___grailClassCell___']
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+	^ cell ifNil: [PyCell @env0:reader: nil]
+
+]
+
+{ #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___classCellOwnerFor___: aClass [
 	"The class whose body gave THIS method a closure over the class cell, or nil.
 
@@ -764,6 +796,31 @@ UnboundMethod >> ___firstBuiltinAbove___: aClass upTo: found [
 				^ self ___canonicalBuiltinFor___: c].
 		c := c @env0:superclass].
 	^ found
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___freeVariableCell___: aName of: aClass [
+	"A cell over aName, a variable of the function enclosing aClass's body,
+	read and written through the class's closure cell exactly as a method of
+	aClass reads and writes it (___classCell___:of:, ___classCellSetter___:of:).
+	An unbound binding reads as an empty cell: ___classCell___:of: raises
+	NameError for it, and PyCell takes NameError for emptiness.
+
+	READ-ONLY unless a method of aClass assigns the variable: the class
+	statement stores a setter only for a name some method writes (``nonlocal
+	v; v = ...''), so for one they only read there is nothing to write
+	through, and ``cell_contents = x'' answers PyCell's AttributeError rather
+	than the NameError a setter lookup raises."
+
+	| readSym setter |
+	aClass == nil ifTrue: [^ PyCell @env0:reader: nil].
+	readSym := ('___cell_' @env0:, aName @env0:, '___') @env0:asSymbol.
+	setter := aClass ___grailOwnClassCell___:
+		('___cellSetter_' @env0:, aName @env0:, '___') @env0:asSymbol of: aClass.
+	^ PyCell
+		@env0:reader: [aClass @env1:___classCell___: readSym of: aClass]
+		setter: (setter == nil ifFalse: [[:v | setter @env0:value: v]])
 
 ]
 
@@ -1909,21 +1966,31 @@ UnboundMethod >> __closure__ [
 	``WithClassRef.g.__closure__'' is None while its sibling ``f'' is a
 	one-tuple.
 
-	Grail does NOT yet report cells for ORDINARY free variables of a method
-	(an enclosing function's locals, which Grail reaches through its own
-	per-class cell store).  Those would extend the tuple; nothing in the corpus
-	reads them, and answering None where CPython answers a longer tuple is the
-	same shape of gap this method just closed rather than a new one."
+	A method of a class defined in a function also closes over that function's
+	variables, and those cells follow, one per name, in co_freevars order
+	(#2665): co_freevars and __closure__ have to agree, as CPython's own
+	``f.__code__ = g.__code__'' check states.  Grail keeps such a variable on
+	the class whose body wrote the def as a reader block (``___cell_<name>___''),
+	plus a setter block (``___cellSetter_<name>___'') when some method assigns
+	it, so the cell reads and writes what the method's own reads and writes do
+	(___freeVariableCell___:of:)."
 
-	| owner cell |
-	owner := self ___classCellOwnerFor___: self ___metadataClass___.
-	owner == nil ifTrue: [^ ExecBlock @env0:___pyNone___].
-	cell := [owner @env1:___dynamicClassAttr___: #'___grailClassCell___']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	cell == nil ifTrue: [^ ExecBlock @env0:___pyNone___].
+	| cls code names definer cells |
+	cls := self ___metadataClass___.
+	code := self ___codeForClass___: cls.
+	names := code == nil
+		ifTrue: [#()]
+		ifFalse: [([code @env0:dynamicInstVarAt: #'___freevars___']
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) ifNil: [#()]].
+	names @env0:isEmpty ifTrue: [^ self ___classCellClosureFor___: cls].
+	definer := self ___codeTableClassFor___: cls.
+	cells := names @env0:collect: [:each |
+		each @env0:asString @env0:= '__class__'
+			ifTrue: [self ___classCellFor___: cls]
+			ifFalse: [self ___freeVariableCell___: each @env0:asString of: definer]].
 	"@env0: -- tuple's constructors are env-0 classmethods; an env-1 send is a
 	MessageNotUnderstood on Metaclass3."
-	^ tuple @env0:with: cell
+	^ tuple @env0:withAll: cells
 
 ]
 
@@ -2434,16 +2501,24 @@ UnboundMethod >> __signature_spec__ [
 	___methodSignatureTable___ is BOUND-shaped -- ClassDefAst drops the receiver,
 	because that is what a bound access reports -- so the receiver is put back
 	here from the companion ___methodReceiverTable___.  Its kind is 1
-	(POSITIONAL_OR_KEYWORD) and it never carries a default, which is a
-	two-element entry.  A @staticmethod has no entry and is unchanged."
+	(POSITIONAL_OR_KEYWORD), or 0 (POSITIONAL_ONLY) when the first parameter
+	after it is positional-only: a ``/'' later in the list makes everything
+	before it positional-only, the receiver included.  As 1, ``def m(self, x,
+	/)'' had a positional-or-keyword parameter before a positional-only one,
+	which inspect's Signature refuses as a wrong parameter order (#2640).  It
+	never carries a default, which is a two-element entry.  A @staticmethod
+	has no entry and is unchanged."
 
-	| spec cls receiver |
+	| spec cls receiver kind |
 	cls := self ___metadataClass___.
 	spec := self ___signatureSpecForClass___: cls.
 	spec == nil ifTrue: [^ ExecBlock @env0:___pyNone___].
 	receiver := self ___receiverNameForClass___: cls.
 	receiver == nil ifTrue: [^ spec].
-	^ (Array @env0:with: (Array @env0:with: receiver with: 1)) @env0:, spec
+	kind := 1.
+	(spec @env0:notEmpty and: [((spec @env0:at: 1) @env0:at: 2) @env0:= 0])
+		ifTrue: [kind := 0].
+	^ (Array @env0:with: (Array @env0:with: receiver with: kind)) @env0:, spec
 
 ]
 

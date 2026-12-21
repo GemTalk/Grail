@@ -136,11 +136,16 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 				handed the class, and nil is what an unbound local holds, so the
 				enclosing read guard raises UnboundLocalError afterwards.
 				``value:'' is env 0 for AssignAst's reason: the setter is a Smalltalk
-				one-argument block and an env-1 value: cannot exist on ExecBlock."
+				one-argument block and an env-1 value: cannot exist on ExecBlock.
+				The cell is READ first, and the value dropped: deleting a name that
+				is already unbound is CPython's DELETE_DEREF NameError, which the
+				read raises (#2583)."
 				(self ___irIsClosureCellDelete___: t)
 					ifTrue: [
 						| setter |
+						CallAst addCapturedClassName: t id.
 						CallAst addCapturedWriteName: t id.
+						aBuilder add: (aBuilder classCell: t id).
 						setter := aBuilder classCellSetter: t id.
 						aBuilder add: (aBuilder
 							send: #value: to: setter with: { aBuilder nilLit } env: 0)]
@@ -479,15 +484,24 @@ DeleteAst >> printSmalltalkOn: aStream [
 					the enclosing scope's own read guard (``ifNil: [UnboundLocalError
 					___signalUnbound___: #x]'') raises the right error afterwards
 					without a second mechanism.  Checked BEFORE the class-body and
-					module branches, exactly as the assignment checks it."
+					module branches, exactly as the assignment checks it.
+
+					The cell is READ before the nil goes in, and the value dropped.
+					Deleting a name that is already unbound is an error in CPython
+					(DELETE_DEREF's ``cannot access free variable''), and the read
+					raises exactly that; writing nil alone let ``del x'' succeed
+					twice (#2583)."
 					(((CallAst classBeingCompiled notNil)
 						and: [CallAst classBodyRuntimeClass == nil
 						and: [CallAst inClassBodyValueEmit ~~ true
 						and: [target ___enclosingFunctionLocalBeyondClass___: target id]]])
 						or: [target ___classBodyNonlocalBeyondClass___: target id])
 						ifTrue: [
+							CallAst addCapturedClassName: target id.
 							CallAst addCapturedWriteName: target id.
 							aStream
+								nextPutAll: (CallAst ___classCellReadOf___: target id);
+								nextPutAll: '. ';
 								nextPutAll: (CallAst ___classCellSetterOf___: target id);
 								nextPutAll: ' value: nil.'
 						] ifFalse: [

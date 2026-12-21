@@ -1624,11 +1624,11 @@ PyGeneratorBase >> ___unstartedLocals___ [
 { #category : 'Grail-Generator Protocol' }
 PyGeneratorBase >> ___unstartedNameFilter___ [
 	"The names an unstarted frame reports, or nil for no limit: the def's
-	parameters (co_varnames, which Grail records as exactly those), and for a
-	generator expression ``.0''.  CPython's unstarted frame binds nothing
-	else, and the contexts ___unstartedSlots___ reads hold codegen's own
-	temps and, on the text path, a method's copy of each argument under a
-	second name."
+	parameters -- the first ___parameterCount___ of co_varnames, which goes on
+	to the body's other locals -- and for a generator expression ``.0''.
+	CPython's unstarted frame binds nothing else, and the contexts
+	___unstartedSlots___ reads hold codegen's own temps and, on the text path,
+	a method's copy of each argument under a second name."
 
 	| code names |
 	codeThunk @env0:isNil ifTrue: [^ #('.0')].
@@ -1638,6 +1638,8 @@ PyGeneratorBase >> ___unstartedNameFilter___ [
 	names := [code @env0:dynamicInstVarAt: #'___varnames___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	names @env0:isNil ifTrue: [^ nil].
+	names := names @env0:copyFrom: 1
+		to: (code ___parameterCount___ @env0:min: names @env0:size).
 	^ names @env0:collect: [:each | each @env0:asString]
 
 ]

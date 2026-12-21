@@ -997,20 +997,11 @@ class Path(PurePath):
                 pass
             else:
                 return
-        # GRAIL: the one adaptation in this file.  Grail's os has no
-        # file-descriptor layer (no os.open / os.close), so the file is created
-        # through builtin open() instead -- mode 'x' is O_CREAT | O_EXCL, and
-        # 'a' is O_CREAT without truncation -- the same route http.cookiejar
-        # takes for the same gap.  A non-default mode is then applied with
-        # os.chmod, masked by what the umask left on the new file, which is
-        # CPython's ``mode & ~umask'' for the read/write bits.  Two things CPython
-        # has and this does not: the file exists at the umask for the instant
-        # between the two calls, and execute bits in ``mode'' are dropped.  A real
-        # descriptor layer would retire this adaptation and cookiejar's together.
-        with open(self, 'a' if exist_ok else 'x'):
-            pass
-        if mode != 0o666:
-            os.chmod(self, mode & os.stat(self).st_mode & 0o7777)
+        flags = os.O_CREAT | os.O_WRONLY
+        if not exist_ok:
+            flags |= os.O_EXCL
+        fd = os.open(self, flags, mode)
+        os.close(fd)
 
     def mkdir(self, mode=0o777, parents=False, exist_ok=False):
         """

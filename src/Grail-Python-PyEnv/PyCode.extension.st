@@ -7,17 +7,31 @@ PyCode >> ___declaresParameters___ [
 	record?  An unset count or flags word reads as zero: the traceback frames
 	are built with a name, a file and a line and nothing else."
 
-	| n |
+	^ self ___parameterCount___ @env0:> 0
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyCode >> ___parameterCount___ [
+	"How many parameters this code object takes: co_argcount, plus
+	co_kwonlyargcount, plus one each for the *args and **kwargs that co_flags'
+	VARARGS (4) and VARKEYWORDS (8) bits record -- the length of the prefix of
+	co_varnames that names them, before the body's other locals.  An unset
+	count or flags word reads as zero: the traceback frames are built with a
+	name, a file and a line and nothing else."
+
+	| n flags |
 	n := 0.
 	#( #'co_argcount' #'co_kwonlyargcount' ) @env0:do: [:k | | v |
 		v := [self @env0:dynamicInstVarAt: k]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 		(v @env0:isKindOf: Integer) ifTrue: [n := n @env0:+ v]].
-	n @env0:> 0 ifTrue: [^ true].
-	n := [self @env0:dynamicInstVarAt: #'co_flags']
+	flags := [self @env0:dynamicInstVarAt: #'co_flags']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	(n @env0:isKindOf: Integer) ifFalse: [^ false].
-	^ (n @env0:bitAnd: 12) @env0:~= 0
+	(flags @env0:isKindOf: Integer) ifFalse: [^ n].
+	(flags @env0:bitAnd: 4) @env0:~= 0 ifTrue: [n := n @env0:+ 1].
+	(flags @env0:bitAnd: 8) @env0:~= 0 ifTrue: [n := n @env0:+ 1].
+	^ n
 
 ]
 
@@ -258,6 +272,24 @@ PyCode >> co_kwonlyargcount [
 ]
 
 { #category : 'Grail-Attribute Access' }
+PyCode >> co_nlocals [
+	"``code.co_nlocals'' -- how many local variables the code has: the length
+	of co_varnames, as in CPython, where the parameters come first and the
+	body's other locals follow (#1698).  Absent exactly when co_varnames is:
+	a code object that recorded nothing and declares no parameters (a
+	module's, a class body's, a traceback frame's) counts 0, while one that
+	takes parameters it did not record has no count to give."
+
+	| names |
+	names := [self @env0:dynamicInstVarAt: #'___varnames___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	names @env0:isNil ifFalse: [^ names @env0:size].
+	self ___declaresParameters___ ifFalse: [^ 0].
+	^ AttributeError ___signal___: '''code'' object has no attribute ''co_nlocals'''
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 PyCode >> co_posonlyargcount [
 	"``code.co_posonlyargcount'' -- the positional-only parameter count, or 0 for a code object built without
 	one.  A def's and a lambda's carry it as a dynamic instVar, which the
@@ -273,12 +305,11 @@ PyCode >> co_posonlyargcount [
 
 { #category : 'Grail-Attribute Access' }
 PyCode >> co_varnames [
-	"``code.co_varnames'' -- the def's parameter names, in CPython's order.
-
-	CPython continues the tuple with the body's locals; Grail records the
-	parameters only (FunctionDefAst >> ___coVarnames___ says why), which is the
-	part ``inspect.getargs'' -- and pytest's failure report through it -- reads
-	(#1460).
+	"``code.co_varnames'' -- the def's parameter names, in CPython's order,
+	then the body's other locals in the order CPython's code generation first
+	uses each (FunctionDefAst >> ___coVarnames___, #1698).  The parameters are
+	the part ``inspect.getargs'' -- and pytest's failure report through it --
+	reads (#1460).
 
 	A code object that recorded nothing and DECLARES NO PARAMETERS answers the
 	empty tuple: a module's, a class body's, the frames try/with build for a

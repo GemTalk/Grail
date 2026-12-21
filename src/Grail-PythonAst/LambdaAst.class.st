@@ -69,7 +69,7 @@ LambdaAst >> ___bindsByWalrusOnly___: aSymbol [
 	``bodyLocals''), and it may still be unbound when a locals() snapshot is
 	taken, so the snapshot reads the temp itself rather than a guarded load."
 
-	(self ___coVarnames___ anySatisfy: [:n | n asSymbol == aSymbol asSymbol]) ifTrue: [^ false].
+	(self ___coParameterNames___ anySatisfy: [:n | n asSymbol == aSymbol asSymbol]) ifTrue: [^ false].
 	^ (writes ifNil: [#()]) anySatisfy: [:n | n asSymbol == aSymbol asSymbol]
 
 ]
@@ -112,7 +112,9 @@ LambdaAst >> ___coFlagsFor___: aQualname [
 	qualname shows as a ``<locals>'' step, and which CPython sets for a
 	lambda in a class body only when that class is itself inside a function.
 	The kind bits do not arise: a lambda cannot be ``async'', and a generator
-	lambda (``lambda: (yield)'') is not distinguished here."
+	lambda (``lambda: (yield)'') is not distinguished here.  CO_METHOD
+	(16r8000000) marks a lambda whose scope is a class body
+	(___scopeIsAClassBody___, #2876)."
 
 	| flags |
 	flags := 3.
@@ -121,7 +123,19 @@ LambdaAst >> ___coFlagsFor___: aQualname [
 		args kwarg notNil ifTrue: [flags := flags + 8]].
 	((aQualname asString findString: '<locals>' startingAt: 1) > 0)
 		ifTrue: [flags := flags + 16].
+	self ___scopeIsAClassBody___ ifTrue: [flags := flags + 16r8000000].
 	^ flags
+
+]
+
+{ #category : 'Grail-code generation' }
+LambdaAst >> ___coFreevars___ [
+	"``co_freevars'' for this lambda: ___snapshotFreeVariableNames___, the
+	names its closure cells are built from (emitClosureCellsOn: and its IR
+	twin), so co_freevars and __closure__ cannot disagree on how many there
+	are (#2822)."
+
+	^ (self ___snapshotFreeVariableNames___ collect: [:n | n asString]) asArray
 
 ]
 
@@ -135,13 +149,72 @@ LambdaAst >> ___compTargetNamesOf___: aComp into: aSet [
 ]
 
 { #category : 'Grail-code generation' }
-LambdaAst >> ___coVarnames___ [
-	"``co_varnames'' for this lambda: its parameters, in the order a def's are
-	reported (FunctionDefAst >> ___coVarnames___, which this delegates to so
-	the two cannot drift).  A lambda body is one expression, so there are no
-	other locals to leave out."
+LambdaAst >> ___coParameterNames___ [
+	"This lambda's parameters, as Strings, in the order co_varnames starts
+	with them (FunctionDefAst >> ___coParameterNames___, which this delegates
+	to so the two cannot drift).  The scoping below asks about these, not
+	about co_varnames, which goes on to the names the body binds."
 
-	^ (FunctionDefAst new args: args; yourself) ___coVarnames___
+	^ (FunctionDefAst new args: args; yourself) ___coParameterNames___
+
+]
+
+{ #category : 'Grail-code generation' }
+LambdaAst >> ___coVarnames___ [
+	"``co_varnames'' for this lambda: its parameters (___coParameterNames___),
+	then the names its body binds -- a walrus's targets and those of a
+	comprehension it inlines, the only binding forms an expression has -- in
+	compile order (CompileOrderLocals, #1698)."
+
+	^ self ___coParameterNames___ , (CompileOrderLocals localsOfLambda: self)
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+LambdaAst >> ___emitIRClosureCellsOn___: aBuilder names: freeNames [
+	"emitClosureCellsOn:'s ``{ (PyCell reader: [x]) ... }'', built as
+	FunctionDefAst >> ___emitIRClosureCellsOn___:names: builds a def's: a
+	reader block per free variable, and a writer exactly when the text emits
+	one -- both predicates are the text's own, so the paths agree."
+
+	| cells |
+	cells := freeNames collect: [:each |
+		| readSrc reader |
+		readSrc := [CallAst ___freeVariableReadSource___: each asSymbol parent: parent]
+			on: Error do: [:ex | nil].
+		reader := aBuilder inBlockDo: [
+			aBuilder add: (self ___emitIRFreeVariableRead___: each on: aBuilder)].
+		((readSrc = each asString)
+			and: [self ___freeVariableIsAssignable___: each asSymbol])
+			ifTrue: [
+				| setter |
+				setter := aBuilder blockWithArg: #'___cv___' do: [:cv |
+					aBuilder add: (aBuilder assign: (aBuilder leafFor: each asSymbol)
+						from: (aBuilder var: cv))].
+				aBuilder send: #reader:setter: to: (aBuilder globalNamed: #PyCell)
+					with: { reader. setter } env: 0]
+			ifFalse: [
+				aBuilder send: #reader: to: (aBuilder globalNamed: #PyCell)
+					with: { reader } env: 0]].
+	^ aBuilder arrayOf: cells asArray
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+LambdaAst >> ___emitIRFreeVariableRead___: aName on: aBuilder [
+	"A free variable read at the LAMBDA SITE, as FunctionDefAst >>
+	___emitIRFreeVariableRead___:on: reads one at a def site, and in the same
+	order: the enclosing local's leaf (through a carried capture's reader when
+	it is one), the method's receiver for a captured ``self'', else the
+	NameAst read the text emits."
+
+	(aBuilder leafFor: aName asSymbol) ifNotNil: [:l |
+		aBuilder classBuildEmitter ifNotNil: [:cbe |
+			(cbe readOfCarriedLeaf: l) ifNotNil: [:read | ^ read]].
+		^ aBuilder var: l].
+	(CallAst classBeingCompiled notNil and: [CallAst isSelfReference: aName asSymbol])
+		ifTrue: [^ aBuilder selfNode].
+	^ self ___emitIRFreeVariableRead___: aName asSymbol parent: parent on: aBuilder
 
 ]
 
@@ -174,7 +247,7 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 	the local table for the block's duration; inNestedFunction is set for
 	symmetry with a def's closure (a lambda body has no statements)."
 
-	| tempNames tempLeafNames blk qual code specs |
+	| tempNames tempLeafNames blk qual code specs freeNames |
 	tempNames := (self ___irOwnNames___ collect: [:n | n asSymbol]) asArray.
 	"Declared under the transport spelling, registered under the Python one
 	(cut 75) -- the two lists are equal but for a pseudo-variable parameter."
@@ -254,12 +327,20 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 	self ___coCellvars___ isEmpty ifFalse: [
 		code := aBuilder send: #'___setCellvars___:' to: code
 			with: { aBuilder obj: self ___coCellvars___ } env: 0].
+	freeNames := self ___snapshotFreeVariableNames___.
+	freeNames isEmpty ifFalse: [
+		code := aBuilder send: #'___setFreevars___:' to: code
+			with: { aBuilder obj: self ___coFreevars___ } env: 0].
 	specs add: { #'___pyCode___:'. { code }. 0 }.
 	"The parameter spec, as the text path stamps it (printSmalltalkOn:)."
 	[ | specDef |
 	specDef := FunctionDefAst new args: args; yourself.
 	specDef hasSignatureSpec ifTrue: [
 		specs add: { #'___pySig___:'. { specDef ___emitIRSignatureSpecOn___: aBuilder }. 0 }]] value.
+	"And the closure cells, as the text path stamps them (emitClosureCellsOn:)."
+	freeNames isEmpty ifFalse: [
+		specs add: { #'___pyClosure___:'.
+			{ self ___emitIRClosureCellsOn___: aBuilder names: freeNames }. 0 }].
 	"A distinct function per evaluation, copied before the stamps -- see
 	printSmalltalkOn:, and FunctionDefAst's IR path, which does the same."
 	^ aBuilder cascade: (aBuilder send: #shallowCopy to: blk with: { } env: 0) specs: specs
@@ -411,6 +492,37 @@ LambdaAst >> ___emitIRValueOn___: aBuilder [
 		aBuilder atNode: self.
 		^ aBuilder send: #value to: outer with: { } env: 0
 	] value
+
+]
+
+{ #category : 'Grail-scoping' }
+LambdaAst >> ___freeVariableIsAssignable___: aSymbol [
+	"True when the scope that binds free variable aSymbol holds it in an
+	assignable Smalltalk temp, so its closure cell can have a writer block.
+	The lambda's twin of CallAst class >> ___freeVariableIsAssignable___:for:,
+	with the same rule when a def binds the name: the def must assign it.
+
+	The walk stops at the NEAREST scope that binds the name, which the def's
+	walk does not have to: it looks only at defs, while a lambda's free
+	variable is as often bound by an enclosing lambda's parameter or a
+	comprehension's target.  Both are block arguments, which ``x := v'' cannot
+	assign -- CompileError 1001, which takes the module load down -- so their
+	cells are read-only.  A class body ends the walk too: past it, the
+	enclosing def's temps are not in lexical scope."
+
+	| child node |
+	child := self.
+	node := parent.
+	[node notNil] whileTrue: [
+		(node isKindOf: ClassDefAst) ifTrue: [^ false].
+		((self ___namesDeclaredGlobalBy___: node holding: child) includes: aSymbol)
+			ifTrue: [^ false].
+		((self ___namesBoundBy___: node holding: child) includes: aSymbol) ifTrue: [
+			(node isKindOf: FunctionDefAst) ifFalse: [^ false].
+			^ (node body writes ifNil: [#()]) includes: aSymbol].
+		child := node.
+		node := node parent].
+	^ false
 
 ]
 
@@ -695,7 +807,7 @@ LambdaAst >> ___nameIsBoundBetween___: aNameAst [
 	node := aNameAst parent.
 	[node notNil and: [node ~~ self]] whileTrue: [
 		((node isKindOf: LambdaAst) and: [node body == child]) ifTrue: [
-			((node ___coVarnames___ anySatisfy: [:n | n asSymbol == sym])
+			((node ___coParameterNames___ anySatisfy: [:n | n asSymbol == sym])
 				or: [(node writes ifNil: [#()]) anySatisfy: [:n | n asSymbol == sym]])
 					ifTrue: [^ true]].
 		((node isKindOf: ListCompAst)
@@ -711,6 +823,52 @@ LambdaAst >> ___nameIsBoundBetween___: aNameAst [
 
 ]
 
+{ #category : 'Grail-scoping' }
+LambdaAst >> ___namesBoundBy___: aNode holding: aChild [
+	"The names aNode binds for a scope nested in it through aChild, as that
+	scope's free variables see them: a lambda's parameters and walrus targets
+	when aChild is its body, a comprehension's targets, and a def's parameters
+	and locals when aChild is in its body.  Empty for anything else, a class
+	body included."
+
+	| names |
+	names := IdentitySet new.
+	((aNode isKindOf: LambdaAst) and: [aNode body == aChild]) ifTrue: [
+		"The PARAMETERS, not ___coVarnames___: that also lists the targets of
+		a comprehension inlined in aNode, which are scoped to the comprehension
+		and bind nothing for a sibling scope (#1698)."
+		aNode ___coParameterNames___ do: [:n | names add: n asSymbol].
+		(aNode writes ifNil: [#()]) do: [:n | names add: n asSymbol]].
+	((aNode isKindOf: ListCompAst)
+		or: [(aNode isKindOf: DictCompAst)
+		or: [(aNode isKindOf: SetCompAst)
+		or: [aNode isKindOf: GeneratorExpAst]]]) ifTrue: [
+			self ___compTargetNamesOf___: aNode into: names].
+	((aNode isKindOf: FunctionDefAst) and: [aNode ___bodyHolds___: aChild]) ifTrue: [
+		aNode body ifNotNil: [:b |
+			(b respondsTo: #variables) ifTrue: [
+				(b variables ifNil: [#()]) do: [:v | names add: v asSymbol]]].
+		aNode allParameterNames do: [:p | names add: p asSymbol]].
+	^ names
+
+]
+
+{ #category : 'Grail-scoping' }
+LambdaAst >> ___namesDeclaredGlobalBy___: aNode holding: aChild [
+	"The names aNode declares ``global'' for a scope nested in it through
+	aChild: a def's global declarations when aChild is in its body, else
+	none.  Such a name is a global in every scope nested there that does not
+	bind it, so it is no free variable of theirs."
+
+	| b |
+	((aNode isKindOf: FunctionDefAst) and: [aNode ___bodyHolds___: aChild])
+		ifFalse: [^ #()].
+	b := aNode body.
+	(b isNil or: [(b respondsTo: #globalNames) not]) ifTrue: [^ #()].
+	^ (b globalNames ifNil: [#()]) collect: [:n | n asSymbol]
+
+]
+
 { #category : 'Grail-declaration checks' }
 LambdaAst >> ___noteNamesIn___: aScope [
 	"Its defaults.  The body is a scope that can declare nothing."
@@ -721,14 +879,25 @@ LambdaAst >> ___noteNamesIn___: aScope [
 
 { #category : 'Grail-scoping' }
 LambdaAst >> ___snapshotFreeVariableNames___ [
-	"The FREE VARIABLES of this lambda, sorted: names its body reads -- at any
-	depth, so a name only a nested lambda reads is carried through here, as
-	CPython carries it -- that neither it nor a scope nested in it binds, and
-	that an enclosing function scope does bind.  See ___snapshotLocalNamesAt___:."
+	"The FREE VARIABLES of this lambda, sorted by code point as CPython sorts
+	co_freevars: names its body reads -- at any depth, so a name only a nested
+	lambda reads is carried through here, as CPython carries it -- that
+	neither it nor a scope nested in it binds, and that an enclosing function
+	scope does bind.  See ___snapshotLocalNamesAt___: and ___coFreevars___.
 
-	| own mentioned bound child node |
+	Each name is decided by the NEAREST enclosing scope that binds or declares
+	it, as CPython decides it: a def that declares the name ``global'' makes it
+	a global for this lambda too, even when a def further out binds it.  A
+	class body binds nothing for it (class scope is skipped when a free
+	variable is resolved), so the walk goes on past one.
+
+	Sorted with GemStone's String compare, which is a collation, this answered
+	('_c', 'a', 'B') where CPython has ('B', '_c', 'a'), as a def's free
+	variables once did (#2821)."
+
+	| own mentioned free child node |
 	own := IdentitySet new.
-	self ___coVarnames___ do: [:n | own add: n asSymbol].
+	self ___coParameterNames___ do: [:n | own add: n asSymbol].
 	(writes ifNil: [#()]) do: [:n | own add: n asSymbol].
 	mentioned := IdentitySet new.
 	body ___descendantsDo___: [:n |
@@ -736,35 +905,31 @@ LambdaAst >> ___snapshotFreeVariableNames___ [
 			and: [(own includes: n id asSymbol) not
 			and: [(self ___nameIsBoundBetween___: n) not]])
 				ifTrue: [mentioned add: n id asSymbol]].
-	mentioned isEmpty ifTrue: [^ #()].
-	bound := IdentitySet new.
+	free := IdentitySet new.
 	child := self.
 	node := parent.
-	[node notNil] whileTrue: [
-		((node isKindOf: LambdaAst) and: [node body == child]) ifTrue: [
-			node ___coVarnames___ do: [:n | bound add: n asSymbol].
-			(node writes ifNil: [#()]) do: [:n | bound add: n asSymbol]].
-		((node isKindOf: ListCompAst)
-			or: [(node isKindOf: DictCompAst)
-			or: [(node isKindOf: SetCompAst)
-			or: [node isKindOf: GeneratorExpAst]]]) ifTrue: [
-				self ___compTargetNamesOf___: node into: bound].
-		((node isKindOf: FunctionDefAst) and: [node ___bodyHolds___: child]) ifTrue: [
-			node body ifNotNil: [:b |
-				(b respondsTo: #variables) ifTrue: [
-					(b variables ifNil: [#()]) do: [:v | bound add: v asSymbol]]].
-			node allParameterNames do: [:p | bound add: p asSymbol]].
+	[node notNil and: [mentioned notEmpty]] whileTrue: [
+		| binds globals |
+		binds := self ___namesBoundBy___: node holding: child.
+		globals := self ___namesDeclaredGlobalBy___: node holding: child.
+		mentioned copy do: [:n |
+			(globals includes: n)
+				ifTrue: [mentioned remove: n]
+				ifFalse: [
+					(binds includes: n) ifTrue: [
+						free add: n.
+						mentioned remove: n]]].
 		child := node.
 		node := node parent].
-	^ (mentioned select: [:n | bound includes: n])
-		asSortedCollection: [:a :b | a asString <= b asString]
+	^ free asSortedCollection: [:a :b |
+		(a asString @env1:___codePointCompare___: b asString) <= 0]
 
 ]
 
 { #category : 'Grail-scoping' }
 LambdaAst >> ___snapshotLocalNamesAt___: aNode [
 	"The names a locals() snapshot taken at aNode, inside this lambda's body,
-	reports, as Symbols in CPython's order: the parameters (co_varnames), the
+	reports, as Symbols in CPython's order: the parameters, the
 	walrus targets the body binds, the free variables the body reads, and last
 	the targets of every comprehension between aNode and this lambda, which
 	CPython inlines into the lambda's frame (PEP 709).
@@ -776,7 +941,7 @@ LambdaAst >> ___snapshotLocalNamesAt___: aNode [
 
 	| names own comps child node |
 	names := OrderedCollection new.
-	self ___coVarnames___ do: [:n | names add: n asSymbol].
+	self ___coParameterNames___ do: [:n | names add: n asSymbol].
 	(writes ifNil: [#()]) do: [:n | (names includes: n asSymbol) ifFalse: [names add: n asSymbol]].
 	own := names copy.
 	(self ___snapshotFreeVariableNames___ reject: [:n | own includes: n])
@@ -881,6 +1046,38 @@ LambdaAst >> deletedNamesInSubtree [
 	reason -- a lambda body cannot contain a def."
 
 	^ IdentitySet new
+
+]
+
+{ #category : 'Grail-code generation' }
+LambdaAst >> emitClosureCellsOn: aStream [
+	"The ``; @env0:___pyClosure___: { <cell>. ... }'' cascade that gives this
+	lambda its ``__closure__'', or nothing when it closes over nothing, which
+	leaves __closure__ None as in CPython.  A lambda had no cells at all
+	(#2822).
+
+	The twin of FunctionDefAst >> emitClosureCellsOn:, which says why each
+	cell is a reader block over the name as it resolves AT THE LAMBDA SITE, and
+	when it gets a writer.  The stamp only records the site: __closure__ is
+	rebuilt per function object from its own context (ExecBlockAttrs class >>
+	___closureFor___:), so each evaluation reports its own bindings."
+
+	| freeNames |
+	freeNames := self ___snapshotFreeVariableNames___.
+	freeNames isEmpty ifTrue: [^ self].
+	aStream nextPutAll: '; @env0:___pyClosure___: { '.
+	freeNames do: [:each |
+		| readSrc |
+		readSrc := CallAst ___freeVariableReadSource___: each parent: parent.
+		aStream nextPutAll: '(PyCell @env0:reader: ['; nextPutAll: readSrc.
+		((readSrc = each asString) and: [self ___freeVariableIsAssignable___: each])
+			ifTrue: [
+				aStream
+					nextPutAll: '] setter: [:___cv___ | ';
+					nextPutAll: each asString;
+					nextPutAll: ' := ___cv___]). ']
+			ifFalse: [aStream nextPutAll: ']). ']].
+	aStream nextPutAll: '}'
 
 ]
 
@@ -1336,8 +1533,10 @@ LambdaAst >> printSmalltalkOn: aStream [
 	co_varnames was an AttributeError, its co_flags 0 and a nested lambda's
 	co_qualname the bare '<lambda>' (#1228)."
 	aStream nextPutAll: '; @env0:___pyCode___: ('.
-	"One more parenthesis for the co_cellvars setter, when there is one."
+	"One more parenthesis for the co_cellvars setter, and one for the
+	co_freevars setter, when there is one."
 	self ___coCellvars___ isEmpty ifFalse: [aStream nextPut: $(].
+	self ___coFreevars___ isEmpty ifFalse: [aStream nextPut: $(].
 	aStream
 		nextPutAll: '((PyCode @env0:name: ''<lambda>'' qualname: ''';
 		nextPutAll: qualified asString;
@@ -1359,6 +1558,11 @@ LambdaAst >> printSmalltalkOn: aStream [
 		self ___coCellvars___ do: [:each |
 			aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
 		aStream nextPutAll: ' ))'].
+	self ___coFreevars___ isEmpty ifFalse: [
+		aStream nextPutAll: ' @env0:___setFreevars___: #('.
+		self ___coFreevars___ do: [:each |
+			aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
+		aStream nextPutAll: ' ))'].
 	"And the PARAMETER SPEC inspect.signature builds from, the def's own
 	``___pySig___:'' stamp.  A lambda had none, so every lambda's signature was
 	``()'' whatever it declared -- and pydantic, which decides from it whether
@@ -1370,6 +1574,8 @@ LambdaAst >> printSmalltalkOn: aStream [
 	specDef hasSignatureSpec ifTrue: [
 		aStream nextPutAll: '; @env0:___pySig___: '.
 		specDef emitSignatureSpecOn: aStream]] value.
+	"And its closure cells, as a def gets them (#2822)."
+	self emitClosureCellsOn: aStream.
 	hasOuter
 		ifTrue: [aStream nextPutAll: '] @env0:value)']
 		ifFalse: [aStream nextPut: $)].

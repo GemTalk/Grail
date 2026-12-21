@@ -1,6 +1,13 @@
 Extension { #name : 'time' }
 
 { #category : 'Grail-Formatting' }
+time class >> ___clockInfoArgumentMessageFor: aName [
+	^ 'get_clock_info() argument 1 must be str, not '
+		@env0:, (TypeError @env0:___badArgumentNameOf___: aName)
+
+]
+
+{ #category : 'Grail-Formatting' }
 time class >> ___dayOfMonthOutOfRangeMessage [
 	^ 'day of month out of range'
 
@@ -43,6 +50,12 @@ time class >> ___intBelowMinimumMessage [
 ]
 
 { #category : 'Grail-Formatting' }
+time class >> ___invalidNaNMessage [
+	^ 'Invalid value NaN (not a number)'
+
+]
+
+{ #category : 'Grail-Formatting' }
 time class >> ___minuteOutOfRangeMessage [
 	^ 'minute out of range'
 
@@ -55,8 +68,20 @@ time class >> ___monthOutOfRangeMessage [
 ]
 
 { #category : 'Grail-Formatting' }
+time class >> ___pyTimeOutOfRangeMessage [
+	^ 'timestamp out of range for C PyTime_t'
+
+]
+
+{ #category : 'Grail-Formatting' }
 time class >> ___secondsOutOfRangeMessage [
 	^ 'seconds out of range'
+
+]
+
+{ #category : 'Grail-Formatting' }
+time class >> ___sleepNegativeMessage [
+	^ 'sleep length must be non-negative'
 
 ]
 
@@ -85,14 +110,55 @@ time class >> ___strftimeFormatMessageFor: aFormat [
 ]
 
 { #category : 'Grail-Formatting' }
+time class >> ___timestampOutOfRangeMessage [
+	^ 'timestamp out of range for platform time_t'
+
+]
+
+{ #category : 'Grail-Formatting' }
 time class >> ___timeTupleRequiredMessage [
 	^ 'Tuple or struct_time argument required'
 
 ]
 
 { #category : 'Grail-Formatting' }
+time class >> ___unknownClockMessage [
+	^ 'unknown clock'
+
+]
+
+{ #category : 'Grail-Formatting' }
 time class >> ___yearOutOfRangeMessage [
 	^ 'year out of range'
+
+]
+
+{ #category : 'Grail-Formatting' }
+time >> ___asctimeOfFields___: someFields [
+
+	"someFields -- a checked struct tm, tm_sec first -- as CPython's _asctime
+	formats them: ``%s %s%3d %.2d:%.2d:%.2d %d'' (Modules/timemodule.c).  The
+	day of the month is padded with SPACES to three columns and the year is
+	not padded at all: 'Sat Jan  1 00:00:00 2000', and year 1 is '1', not
+	'0001'.  asctime went through strftime's %d and %Y, which pad both with
+	zeros (#2897)."
+
+	| day |
+
+	day := (someFields @env0:at: 4) @env0:printString.
+	[day @env0:size @env0:< 3] @env0:whileTrue: [day := ' ' @env0:, day].
+	^ (#('Sun' 'Mon' 'Tue' 'Wed' 'Thu' 'Fri' 'Sat') @env0:at: (someFields @env0:at: 7) @env0:+ 1)
+		@env0:, ' '
+		@env0:, (self ___monthAbbrev___: (someFields @env0:at: 5) @env0:+ 1)
+		@env0:, day
+		@env0:, ' '
+		@env0:, (self ___zeroPad2___: (someFields @env0:at: 3))
+		@env0:, ':'
+		@env0:, (self ___zeroPad2___: (someFields @env0:at: 2))
+		@env0:, ':'
+		@env0:, (self ___zeroPad2___: (someFields @env0:at: 1))
+		@env0:, ' '
+		@env0:, ((someFields @env0:at: 6) @env0:+ 1900) @env0:printString
 
 ]
 
@@ -141,6 +207,32 @@ time >> ___cIntField___: anObject [
 	value @env0:> 2147483647 ifTrue: [^ OverflowError ___signal___: time ___intAboveMaximumMessage].
 	value @env0:< -2147483648 ifTrue: [^ OverflowError ___signal___: time ___intBelowMinimumMessage].
 	^ value
+
+]
+
+{ #category : 'Grail-Calendar' }
+time >> ___dateTimeAt___: someSeconds [
+
+	"The DateTime someSeconds (an integer) after the epoch, or nil where
+	GemStone's DateTime cannot hold it: it spans from year 1 to a few
+	thousand, and outside that addSeconds: or a field read raises a kernel
+	error (OutOfRange, 2061) that no Python except catches (#2895).  Both
+	the GMT and the session-zone year are read, so the error is met here
+	and not later by localtime:, whose rule-based path reads the
+	session-zone fields."
+
+	^ [| dt |
+		dt := (DateTime
+			@env0:newGmtWithYear: 1970
+			month: 1
+			day: 1
+			hours: 0
+			minutes: 0
+			seconds: 0) @env0:addSeconds: someSeconds.
+		dt @env0:yearGmt.
+		dt @env0:year.
+		dt]
+			@env0:on: Error do: [:ex | ex @env0:return: nil]
 
 ]
 
@@ -333,7 +425,11 @@ time >> ___parseTzFile___: bytes [
 { #category : 'Grail-Initialization' }
 time >> ___posixSpecAsZoneName___: aSpec [
 	"Translate a POSIX TZ spec to a zone-database name; nil when it is not
-	one.  See ___timeZoneForSpec___: for the two shapes and why."
+	one.
+
+	No longer called: ___timeZoneForSpec___: parses the spec and keeps its
+	rule (#2898).  Kept because a method cannot yet be removed from a -PyEnv
+	package (rowan/needs-newer-rowan.txt)."
 
 	| src i n stdName sign digits dstName ch |
 	src := aSpec @env0:asString.
@@ -423,6 +519,57 @@ time >> ___refreshTimezoneGlobals___ [
 		put: ((tz @env0:secondsFromGmt) @env0:+ (tz @env0:secondsForDst)) @env0:negated.
 	self @env0:dynamicInstVarAt: #daylight
 		put: ((tz @env0:secondsForDst) @env0:= 0 ifTrue: [0] ifFalse: [1])
+
+]
+
+{ #category : 'Grail-Calendar' }
+time >> ___signalTimestampUnrepresentable___ [
+
+	"What CPython raises for a timestamp a time_t holds but the C library
+	cannot break into a date -- gmtime(2**60) is OSError [Errno 84] ``Value
+	too large to be stored in data type'' (EOVERFLOW) on macOS.  GemStone's
+	DateTime spans fewer years than the C library does (from year 1 to a
+	few thousand), so Grail raises it for more timestamps than CPython,
+	but as an OSError a caller can catch, not the kernel's OutOfRange
+	error, which ended the program (#2895)."
+
+	| errno |
+
+	errno := OSError ___errnoNamed: 'EOVERFLOW'.
+	^ OSError ___signalNew___: { errno. os instance strerror: errno } kw: nil
+
+]
+
+{ #category : 'Grail-Sleep' }
+time >> ___sleepSecondsOf___: anObject [
+
+	"anObject as CPython's sleep reads it (_PyTime_FromSecondsObject): a float
+	-- NaN refused, and a length no 64-bit count of nanoseconds holds refused
+	-- or an integer through __index__.  Anything else is a TypeError, even an
+	object with __float__: sleep('a') was float('a')'s ValueError (#2897)."
+
+	| value |
+
+	(anObject @env0:isKindOf: Float)
+		ifTrue: [
+			anObject @env0:_isNaN ifTrue: [^ ValueError ___signal___: time ___invalidNaNMessage].
+			value := anObject]
+		ifFalse: [
+			(anObject @env0:isKindOf: Integer)
+				ifTrue: [value := anObject]
+				ifFalse: [
+					(anObject @env0:isKindOf: Boolean)
+						ifTrue: [value := anObject @env0:ifTrue: [1] ifFalse: [0]]
+						ifFalse: [
+							anObject ___hasIndexDunder___ ifFalse: [
+								^ TypeError ___signal___: ''''
+									@env0:, (bytes ___pyQualifiedTypeNameOf___: anObject)
+									@env0:, ''' object cannot be interpreted as an integer or float'].
+							value := anObject ___asIndex___]]].
+	((value @env0:* 1000000000) @env0:between: -9223372036854775808 and: 9223372036854775807)
+		ifFalse: [^ OverflowError ___signal___: time ___pyTimeOutOfRangeMessage].
+	value @env0:< 0 ifTrue: [^ ValueError ___signal___: time ___sleepNegativeMessage].
+	^ value
 
 ]
 
@@ -530,25 +677,54 @@ time >> ___structTimeLocalFromDateTime___: dt [
 
 ]
 
+{ #category : 'Grail-Calendar' }
+time >> ___structTimeOfCivilSeconds___: someSeconds isdst: anIsdst zone: aZoneName offset: anOffset [
+	"The struct_time of someSeconds counted from 1970-01-01 00:00 on a civil
+	clock -- UTC's for gmtime, UTC moved by the zone's offset for localtime
+	-- by calendar arithmetic (time class >> ___civilFromEpochDays___:), so
+	for every year a C int holds, as the C library answers.
+
+	This was GemStone's DateTime, which holds the years 1 to a few
+	thousand and raised a kernel error outside them that no Python except
+	catches (#2895).  A year no C int holds is CPython's OSError."
+
+	| days secs civil year |
+	days := someSeconds @env0:// 86400.
+	secs := someSeconds @env0:\\ 86400.
+	civil := time @env0:___civilFromEpochDays___: days.
+	year := civil @env0:at: 1.
+	((year @env0:- 1900) @env0:between: -2147483648 and: 2147483647)
+		ifFalse: [^ self ___signalTimestampUnrepresentable___].
+	"___structTimeYear___ takes Smalltalk's day of the week, Sunday 1;
+	1970-01-01 was a Thursday, 5."
+	^ (self
+		___structTimeYear___: year
+		_month: (civil @env0:at: 2)
+		_day: (civil @env0:at: 3)
+		_hour: secs @env0:// 3600
+		_minute: (secs @env0:\\ 3600) @env0:// 60
+		_second: secs @env0:\\ 60
+		_dayOfWeek: ((days @env0:+ 4) @env0:\\ 7) @env0:+ 1
+		_dayOfYear: (civil @env0:at: 4)
+		_isdst: anIsdst)
+			___zone___: aZoneName
+			offset: anOffset
+
+]
+
 { #category : 'Grail-Private' }
 time >> ___structTimeUtcFromDateTime___: dt [
-	"UTC struct_time tuple — uses DateTime's *Gmt accessors.  What the C
-	library's gmtime answers: not daylight time, zone UTC, offset 0
-	(Modules/timemodule.c time_gmtime, through tmtotuple).  It said
-	tm_isdst -1, ``unknown'', which no gmtime reports."
+	"UTC struct_time of the instant dt: what the C library's gmtime answers --
+	not daylight time, zone UTC, offset 0 (Modules/timemodule.c time_gmtime,
+	through tmtotuple).  It said tm_isdst -1, ``unknown'', which no gmtime
+	reports.  gmtime: no longer makes a DateTime (#2895), and this answers
+	what it answers for the same instant."
 
-	^ (self
-		___structTimeYear___: dt @env0:yearGmt
-		_month: dt @env0:monthGmt
-		_day: dt @env0:dayOfMonthGmt
-		_hour: dt @env0:hourGmt
-		_minute: dt @env0:minuteGmt
-		_second: dt @env0:secondGmt
-		_dayOfWeek: dt @env0:dayOfWeekGmt
-		_dayOfYear: dt @env0:dayOfYearGmt
-		_isdst: 0)
-			___zone___: 'UTC'
-			offset: 0
+	^ self
+		___structTimeOfCivilSeconds___: (time @env0:___epochSecondsFromGmtOf___: dt)
+		isdst: 0
+		zone: 'UTC'
+		offset: 0
 
 ]
 
@@ -639,30 +815,64 @@ time >> ___structTmFields___: aTimeTuple [
 
 ]
 
+{ #category : 'Grail-Calendar' }
+time >> ___timeTOf___: anObject [
+
+	"anObject as CPython reads the timestamp gmtime, localtime and ctime take
+	(_PyTime_ObjectToTime_t, rounding toward negative infinity): None is now,
+	a float is floored -- NaN refused, and a value no 64-bit time_t holds
+	refused -- and anything else is an integer through __index__.
+
+	These sent ``truncated'' to whatever they were given, so None ended the
+	program (``a NoneType does not understand #truncated'') and -1.5 rounded
+	to -1, where CPython's gmtime(-1.5) is 23:59:58 (#2895)."
+
+	| value |
+
+	anObject == None ifTrue: [^ self time @env0:floor].
+	(anObject @env0:isKindOf: Float) ifTrue: [
+		anObject @env0:_isNaN ifTrue: [^ ValueError ___signal___: time ___invalidNaNMessage].
+		"An infinity fails these comparisons too."
+		((anObject @env0:>= -9223372036854775808.0) @env0:and: [anObject @env0:< 9223372036854775808.0])
+			ifFalse: [^ OverflowError ___signal___: time ___timestampOutOfRangeMessage].
+		^ anObject @env0:floor].
+	value := (anObject @env0:isKindOf: Boolean)
+		ifTrue: [anObject @env0:ifTrue: [1] ifFalse: [0]]
+		ifFalse: [anObject ___asIndex___].
+	(value @env0:between: -9223372036854775808 and: 9223372036854775807)
+		ifFalse: [^ OverflowError ___signal___: time ___timestampOutOfRangeMessage].
+	^ value
+
+]
+
 { #category : 'Grail-Initialization' }
 time >> ___timeZoneForSpec___: aSpec [
 	"Resolve a TZ specification to a GemStone TimeZone, or nil.
 
 	Two forms reach here.  An Olson name (``UTC'',
 	``Australia/Lord_Howe'') the zone database answers directly.  A POSIX
-	spec -- ``STD offset [DST [offset] [,rule]]'' -- has to be translated:
+	spec -- ``STD offset [DST [offset] [,rule]]'' -- is parsed (time class >>
+	___posixTzRuleFor___:) and the zone written from its rule
+	(___timeZoneForPosixRule___:), so it changes on the days the rule
+	names in every year, as the C library's does.
 
-	  * with a DST name (``EST+05EDT,M3.2.0,M11.1.0''), the concatenation
-	    ``EST5EDT'' is itself a zone the database knows, and it carries the
-	    real DST rule -- which matters, since the tests using this form are
-	    precisely the ones about fold and the DST transitions.
-	  * without one (``EDT4'', ``MSK-03''), the zone is a fixed offset, and
-	    ``Etc/GMT+N'' has POSIX's own sign convention (positive = WEST), so
-	    the offset transfers unchanged.
+	That spec used to be translated to a database name instead: ``EST5EDT''
+	for ``EST+05EDT,M3.2.0,M11.1.0'', which carries the United States'
+	history rather than the rule written, and nothing at all for a zone
+	east of UTC with daylight time, so ``AEST-10AEDT-11,M10.5.0,M3.5.0''
+	made tzset raise (#2898).  It also took malformed specs:
+	``EST+05EDT,M4.1.0'', which has no end rule and which the C library
+	treats as UTC, was EST5EDT.
 
 	Anything else answers nil, and tzset raises rather than pretend."
 
-	| name |
+	| rule |
 	aSpec @env0:isEmpty ifTrue: [^ nil].
 	(self ___namedTimeZone___: aSpec) @env0:ifNotNil: [:z | ^ z].
-	name := self ___posixSpecAsZoneName___: aSpec.
-	name == nil ifTrue: [^ nil].
-	^ self ___namedTimeZone___: name
+	rule := time @env0:___posixTzRuleFor___: aSpec.
+	rule == nil ifTrue: [^ nil].
+	^ [time @env0:___timeZoneForPosixRule___: rule]
+		@env0:on: Error do: [:ex | ex @env0:return: nil]
 
 ]
 
@@ -688,11 +898,14 @@ time >> ___tzEntryAt___: epochSeconds [
 
 	Binary search for the last transition at or before the instant.  Before
 	the first transition the tz format says to use the first NON-dst type,
-	which is where a zone's pre-1900 Local Mean Time lives."
+	which is where a zone's pre-1900 Local Mean Time lives.  A table made
+	from a POSIX TZ spec carries its rule instead (___tzTable___)."
 
 	| table transitions typeIdx types lo hi mid idx t |
 	table := self ___tzTable___.
 	table == nil ifTrue: [^ nil].
+	table @env0:size @env0:= 4 ifTrue: [
+		^ time @env0:___posixTzEntryAt___: epochSeconds rule: (table @env0:at: 4)].
 	transitions := table @env0:at: 1.
 	typeIdx := table @env0:at: 2.
 	types := table @env0:at: 3.
@@ -846,13 +1059,14 @@ time >> ___tzTable___ [
 	"The parsed tz-database table for the CURRENT zone, or nil when there
 	is none to use.  Memoised per session, and invalidated by tzset.
 
-	nil is a normal answer, not a failure: a POSIX TZ spec such as
-	``EST+05EDT,M3.2.0,M11.1.0'' names no file, and test.support.run_with_tz
-	uses exactly that form.  Those keep the rule-based GemStone zone, which
-	models a single std/dst rule pair correctly -- which is all such a spec
-	describes."
+	A POSIX TZ spec such as ``EST+05EDT,M3.2.0,M11.1.0'' -- the form
+	test.support.run_with_tz uses -- names no file, as the C library reads
+	it too: its table is { #(). #(). #(). rule }, the rule parsed by time
+	class >> ___posixTzRuleFor___:, and ___tzEntryAt___: answers from the
+	rule for every instant (#2898).  nil is left for a TZ that is neither,
+	which keeps GemStone's session zone."
 
-	| temps key spec bytes table |
+	| temps key spec bytes table rule |
 	temps := SessionTemps @env0:current.
 	key := #'GrailTzTable'.
 	(temps @env0:at: #'GrailTzTableSet' otherwise: false)
@@ -864,8 +1078,10 @@ time >> ___tzTable___ [
 	bytes := [self ___tzFileBytesFor___: spec]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	bytes == nil ifTrue: [
-		temps @env0:at: key put: nil.
-		^ nil].
+		rule := spec == nil ifFalse: [time @env0:___posixTzRuleFor___: spec].
+		table := rule == nil ifFalse: [{ #(). #(). #(). rule }].
+		temps @env0:at: key put: table.
+		^ table].
 	table := [self ___parseTzFile___: bytes]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	temps @env0:at: key put: table.
@@ -882,6 +1098,46 @@ time >> ___tzTableInvalidate___ [
 	temps := SessionTemps @env0:current.
 	temps @env0:at: #'GrailTzTableSet' put: false.
 	temps @env0:at: #'GrailTzTable' put: nil
+
+]
+
+{ #category : 'Grail-Calendar' }
+time >> ___utcOfLocal___: someSeconds isdst: aFlag [
+	"The instant whose local time is someSeconds -- seconds from 1970-01-01
+	00:00 on the local clock -- read as daylight time when aFlag is 1 and as
+	standard time when it is 0, as the C library's mktime reads a struct tm
+	whose tm_isdst is not -1; nil when the zone has no time of that kind
+	within 17 years, which leaves mktime: its tm_isdst -1 answer.
+
+	Of the offsets in effect within a day, the one whose instant is of the
+	kind asked for is the answer: in the hour the clocks go back, daylight
+	time is the earlier instant and standard time the later.  When none is
+	-- the hour skipped when they go forward, or daylight time asked for in
+	winter -- the time is read with the offset of the kind asked for, as C's
+	mktime does: under America/Denver, 12:00 on 25 December with tm_isdst 1
+	is 12:00 MDT, 11:00 MST.  That offset is the nearest time's of that
+	kind, looked for a quarter of a year at a time up to 17 years each way,
+	as glibc looks.  mktime ignored tm_isdst (#2907)."
+
+	| offsets entry quarter |
+	offsets := OrderedCollection @env0:new.
+	#(-86400 0 86400) @env0:do: [:delta |
+		| offset |
+		offset := (self ___tzEntryAt___: someSeconds @env0:+ delta) @env0:at: 1.
+		(offsets @env0:includes: offset) ifFalse: [offsets @env0:add: offset]].
+	((offsets @env0:collect: [:offset | someSeconds @env0:- offset]) @env0:asSortedCollection)
+		@env0:do: [:instant |
+			entry := self ___tzEntryAt___: instant.
+			((instant @env0:+ (entry @env0:at: 1)) @env0:= someSeconds
+				@env0:and: [(entry @env0:at: 2) @env0:= aFlag])
+					ifTrue: [^ instant]].
+	quarter := 7889400.
+	0 @env0:to: 68 do: [:k |
+		#(1 -1) @env0:do: [:sign |
+			entry := self ___tzEntryAt___: someSeconds @env0:+ (sign @env0:* k @env0:* quarter).
+			(entry @env0:at: 2) @env0:= aFlag
+				ifTrue: [^ someSeconds @env0:- (entry @env0:at: 1)]]].
+	^ nil
 
 ]
 
@@ -967,18 +1223,21 @@ time >> ___zoneOffsetOf___: aTimeTuple [
 
 { #category : 'Grail-Formatting' }
 time >> asctime [
-	"asctime() with current time."
+	"asctime() formats the LOCAL time, as CPython's does (time_asctime:
+	``_PyTime_localtime''); it formatted gmtime() (#2897)."
 
-	^ self asctime: self gmtime
+	^ self asctime: self localtime
 
 ]
 
 { #category : 'Grail-Formatting' }
 time >> asctime: structTime [
-	"asctime(t) → e.g. 'Sun Jun 20 23:21:05 1993'.  CPython's exact
-	24-character format."
+	"asctime(t) → e.g. 'Sun Jun 20 23:21:05 1993': t made a struct tm and
+	checked as strftime makes and checks it, then formatted as CPython's
+	_asctime formats it (___asctimeOfFields___:)."
 
-	^ self strftime: '%a %b %d %H:%M:%S %Y' _: structTime
+	^ self ___asctimeOfFields___:
+		(self ___checkedStructTmFields___: (self ___structTmFields___: structTime))
 
 ]
 
@@ -991,6 +1250,40 @@ time >> ctime [
 { #category : 'Grail-Formatting' }
 time >> ctime: epochSeconds [
 	^ self asctime: (self localtime: epochSeconds)
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> get_clock_info: name [
+	"time.get_clock_info(name): a types.SimpleNamespace describing one of
+	the module's clocks, with CPython's four attributes in CPython's order.
+	It was missing, so test_time's checks of every clock failed with an
+	AttributeError (#2896).
+
+	The values describe the clocks as Grail reads them: time() from
+	DateTime now (milliseconds, and the wall clock, so adjustable);
+	monotonic() and perf_counter() from System timeNs (nanoseconds,
+	CLOCK_MONOTONIC); process_time() from System readClockNano (this
+	process's CPU time in nanoseconds)."
+
+	| key fields keywords |
+	name @env0:___isPyStr___ ifFalse: [
+		^ TypeError ___signal___: (time ___clockInfoArgumentMessageFor: name)].
+	key := name @env0:asString.
+	fields := key @env0:= 'time'
+		ifTrue: [#('DateTime now' false true 0.001)]
+		ifFalse: [
+			((key @env0:= 'monotonic') @env0:or: [key @env0:= 'perf_counter'])
+				ifTrue: [#('System timeNs' true false 1.0e-9)]
+				ifFalse: [
+					key @env0:= 'process_time'
+						ifTrue: [#('System readClockNano' true false 1.0e-9)]
+						ifFalse: [nil]]].
+	fields == nil ifTrue: [^ ValueError ___signal___: time ___unknownClockMessage].
+	keywords := dict ___new___.
+	#('implementation' 'monotonic' 'adjustable' 'resolution') @env0:doWithIndex: [:each :i |
+		keywords __setitem__: each _: (fields @env0:at: i)].
+	^ (importlib ___typesAttribute___: #SimpleNamespace) ___pyCallValue___: #() kw: keywords
 
 ]
 
@@ -1008,20 +1301,14 @@ time >> gmtime [
 
 { #category : 'Grail-Calendar' }
 time >> gmtime: epochSeconds [
-	"struct_time in UTC for a given epoch-seconds value.  Uses
-	DateTime's *Gmt accessors so the returned components are UTC
-	regardless of the gem's local timezone."
+	"struct_time in UTC for a given epoch-seconds value, read as CPython
+	reads it (___timeTOf___:)."
 
-	| epoch dt |
-	epoch := DateTime
-		@env0:newGmtWithYear: 1970
-		month: 1
-		day: 1
-		hours: 0
-		minutes: 0
-		seconds: 0.
-	dt := epoch @env0:addSeconds: epochSeconds @env0:truncated.
-	^ self ___structTimeUtcFromDateTime___: dt
+	^ self
+		___structTimeOfCivilSeconds___: (self ___timeTOf___: epochSeconds)
+		isdst: 0
+		zone: 'UTC'
+		offset: 0
 
 ]
 
@@ -1075,8 +1362,9 @@ time >> localtime: epochSeconds [
 	the session zone with the OS, so real local time is now available and
 	both modules can use it."
 
-	| entry epoch dt secs |
+	| t entry dt |
 	PyDateTime ___ensureSessionTimeZone___.
+	t := self ___timeTOf___: epochSeconds.
 	"Prefer the tz DATABASE when one applies.  GemStone's TimeZone models a
 	single std/dst rule pair, which is right for the zone as it stands today
 	but cannot reproduce its history: it was out by 2h across a 1918 DST
@@ -1087,52 +1375,40 @@ time >> localtime: epochSeconds [
 	nil falls through to the rule-based path, which is what a POSIX TZ spec
 	(``EST+05EDT,M3.2.0,M11.1.0'', as test.support.run_with_tz sets) names --
 	no file, and a single rule pair is all such a spec describes."
-	entry := [self ___tzEntryAt___: epochSeconds @env0:truncated]
+	entry := [self ___tzEntryAt___: t]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
-	epoch := DateTime
-		@env0:newGmtWithYear: 1970
-		month: 1
-		day: 1
-		hours: 0
-		minutes: 0
-		seconds: 0.
 	entry == nil ifTrue: [
-		dt := epoch @env0:addSeconds: epochSeconds @env0:truncated.
+		dt := self ___dateTimeAt___: t.
+		dt == nil ifTrue: [^ self ___signalTimestampUnrepresentable___].
 		^ self ___structTimeLocalFromDateTime___: dt].
-	"Local civil time IS utc + offset, so read the GMT fields of the shifted
-	instant rather than asking the session zone to convert."
-	secs := epochSeconds @env0:truncated @env0:+ (entry @env0:at: 1).
-	dt := epoch @env0:addSeconds: secs.
-	"The entry names the zone and its offset at this instant, which are
-	tm_zone and tm_gmtoff."
-	^ (self
-		___structTimeYear___: dt @env0:yearGmt
-		_month: dt @env0:monthGmt
-		_day: dt @env0:dayOfMonthGmt
-		_hour: dt @env0:hourGmt
-		_minute: dt @env0:minuteGmt
-		_second: dt @env0:secondGmt
-		_dayOfWeek: dt @env0:dayOfWeekGmt
-		_dayOfYear: dt @env0:dayOfYearGmt
-		_isdst: ((entry @env0:at: 2) @env0:= 0 ifTrue: [0] ifFalse: [1]))
-			___zone___: (entry @env0:at: 3)
-			offset: (entry @env0:at: 1)
+	"Local civil time IS utc + offset, so the fields are those of the
+	shifted instant, by arithmetic rather than by the session zone.  The
+	entry names the zone and its offset at this instant, which are tm_zone
+	and tm_gmtoff."
+	^ self
+		___structTimeOfCivilSeconds___: t @env0:+ (entry @env0:at: 1)
+		isdst: ((entry @env0:at: 2) @env0:= 0 ifTrue: [0] ifFalse: [1])
+		zone: (entry @env0:at: 3)
+		offset: (entry @env0:at: 1)
 
 ]
 
 { #category : 'Grail-Calendar' }
 time >> mktime: structTime [
 	"Inverse of localtime(): convert struct_time tuple to epoch
-	seconds.  Reads the first six fields (year..second) and ignores
-	the rest."
+	seconds.  Reads the first six fields (year..second) and tm_isdst, the
+	ninth (-1 when there is none), and ignores the rest."
 
-	| year mon day hour min sec localDt |
+	| year mon day hour min sec isdst localDt |
 	year := structTime __getitem__: 0.
 	mon := structTime __getitem__: 1.
 	day := structTime __getitem__: 2.
 	hour := structTime __getitem__: 3.
 	min := structTime __getitem__: 4.
 	sec := structTime __getitem__: 5.
+	isdst := structTime __len__ @env0:>= 9
+		ifTrue: [self ___cIntField___: (structTime __getitem__: 8)]
+		ifFalse: [-1].
 	"The exact inverse of localtime:, which means interpreting the fields as
 	HOST-LOCAL wall time.  This was pure civil arithmetic while localtime
 	WAS gmtime; now that localtime is genuinely local, a civil inverse would
@@ -1143,8 +1419,8 @@ time >> mktime: structTime [
 
 	Hands the fields to GemStone's LOCAL DateTime constructor and reads the
 	GMT fields back, so the session zone does the DST-aware local->UTC
-	mapping.  tm_isdst (field 8) is NOT consulted -- GemStone resolves the
-	ambiguous hour itself; CPython would use it to disambiguate.
+	mapping.  tm_isdst (field 8) is consulted only when a tz table applies
+	(below); here GemStone resolves the ambiguous hour itself.
 
 	Falls back to the civil (UTC-reading) inverse if the local constructor
 	rejects the fields, rather than raising where it previously returned."
@@ -1159,12 +1435,17 @@ time >> mktime: structTime [
 	CPython's algorithm: guess the offset, correct, and check.  A wall clock
 	that no instant maps to (a spring-forward gap) or that two map to (a
 	fall-back fold) is resolved the way CPython's mktime does with
-	tm_isdst = -1, by keeping the first solution found."
+	tm_isdst = -1, by keeping the first solution found.  A tm_isdst of 0 or
+	1 chooses the instant of that kind (___utcOfLocal___:isdst:), as C's
+	mktime does."
 	(self ___tzTable___) @env0:notNil ifTrue: [
 		| civil u1 t1 a b u2 t2 |
 		civil := ((time @env0:___epochDaysForYear___: year _month: mon _day: day)
 				@env0:* 86400)
 			@env0:+ (hour @env0:* 3600) @env0:+ (min @env0:* 60) @env0:+ sec.
+		isdst @env0:>= 0 ifTrue: [
+			(self ___utcOfLocal___: civil isdst: (isdst @env0:> 0 ifTrue: [1] ifFalse: [0]))
+				@env0:ifNotNil: [:instant | ^ instant @env0:asFloat]].
 		a := ((self ___tzEntryAt___: civil) @env0:at: 1).
 		u1 := civil @env0:- a.
 		t1 := u1 @env0:+ ((self ___tzEntryAt___: u1) @env0:at: 1).
@@ -1264,15 +1545,22 @@ time >> process_time_ns [
 
 { #category : 'Grail-Sleep' }
 time >> sleep: seconds [
-	"Suspend the current process for ``seconds`` (int or float, or
-	anything float()-convertible).  Backed by GemStone Delay."
+	"Suspend the current process for ``seconds'' -- a float, or an integer
+	through __index__, as ___sleepSecondsOf___: reads it.  Backed by
+	GemStone Delay.
+
+	A sleep that truncates to no milliseconds still YIELDS the processor, so
+	``time.sleep(0)'' lets other threads run, as it does in CPython (which
+	releases the GIL).  Grail's threads are green and never preempt one
+	another, so returning at once left a thread spinning on ``sleep(0)''
+	holding the processor for good (#2676)."
 
 	| secs ms |
-	secs := ((seconds isKindOf: Float) or: [seconds isKindOf: Integer])
-		ifTrue: [seconds]
-		ifFalse: [float __new__: seconds].
+	secs := self ___sleepSecondsOf___: seconds.
 	ms := (secs @env0:* 1000) @env0:truncated.
-	ms @env0:<= 0 ifTrue: [^ None].
+	ms @env0:<= 0 ifTrue: [
+		Processor @env0:yield.
+		^ None].
 	(Delay @env0:forMilliseconds: ms) @env0:wait.
 	^ None
 

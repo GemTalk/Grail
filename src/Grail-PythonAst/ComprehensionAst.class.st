@@ -886,6 +886,22 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 
 ]
 
+{ #category : 'Grail-code generation' }
+ComprehensionAst >> ___isFirstGenerator___ [
+	"Whether this is the first ``for'' clause of its comprehension or generator
+	expression -- the one whose iterable CPython evaluates OUTSIDE the
+	comprehension's scope (AbstractNode >> ___scopeIsAClassBody___)."
+
+	| gens |
+	parent isNil ifTrue: [^ false].
+	((parent isKindOf: ListCompAst) or: [(parent isKindOf: SetCompAst)
+		or: [(parent isKindOf: DictCompAst) or: [parent isKindOf: GeneratorExpAst]]])
+			ifFalse: [^ false].
+	gens := parent generators ifNil: [#()].
+	^ gens notEmpty and: [gens first == self]
+
+]
+
 { #category : 'accessing' }
 ComprehensionAst >> ifs [
 	^ifs

@@ -190,6 +190,22 @@ FileIO class >> ___isOpenOwnedDescriptor___: aDescriptor [
 ]
 
 { #category : 'Grail-Opening' }
+FileIO class >> ___legalNewline___: aNewline [
+	"None, '', '\n', '\r' or '\r\n': the values CPython's TextIOWrapper
+	accepts (textio.c, validate_newline).  The type was checked already."
+
+	| lf cr |
+	(aNewline == nil @env0:or: [aNewline == None]) ifTrue: [^ true].
+	lf := String @env0:with: Character @env0:lf.
+	cr := String @env0:with: Character @env0:cr.
+	^ aNewline @env0:isEmpty
+		@env0:or: [(aNewline @env0:= lf)
+		@env0:or: [(aNewline @env0:= cr)
+		@env0:or: [aNewline @env0:= (cr @env0:, lf)]]]
+
+]
+
+{ #category : 'Grail-Opening' }
 FileIO class >> ___nativeEncoding___: anEncoding errors: anErrors [
 	"The encoding Grail's own TextIOWrapper decodes for this open(), or nil
 	when the file needs _pyio's (see ___open___:mode:encoding:errors:...).
@@ -210,6 +226,20 @@ FileIO class >> ___nativeEncoding___: anEncoding errors: anErrors [
 		@env0:or: [(e @env0:= 'latin-9') @env0:or: [(e @env0:= 'latin9') @env0:or: [e @env0:= 'l9']]]]])
 			ifTrue: [^ 'iso-8859-15'].
 	^ nil
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO class >> ___nativeNewline___: aNewline [
+	"Whether Grail's own TextIOWrapper reads and writes this newline
+	argument: None and '' (universal newlines) and '\n'.  '\r' and '\r\n'
+	translate each \n written, and end a line only at themselves, and are
+	_pyio's TextIOWrapper's, as is a value it refuses."
+
+	(aNewline == nil @env0:or: [aNewline == None]) ifTrue: [^ true].
+	(aNewline isKindOf: CharacterCollection) ifFalse: [^ false].
+	^ aNewline @env0:isEmpty
+		@env0:or: [aNewline @env0:size @env0:= 1 @env0:and: [(aNewline @env0:at: 1) == Character @env0:lf]]
 
 ]
 
@@ -312,6 +342,10 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 	mode := (modeArg == nil @env0:or: [modeArg == None]) ifTrue: ['r'] ifFalse: [modeArg].
 	(mode isKindOf: CharacterCollection) ifFalse: [
 		TypeError ___signal___: 'open() argument ''mode'' must be str'].
+	(newlineArg == nil @env0:or: [newlineArg == None
+		@env0:or: [newlineArg isKindOf: CharacterCollection]]) ifFalse: [
+			TypeError ___signal___: 'open() argument ''newline'' must be str or None, not '
+				@env0:, (bytes ___pyTypeNameOf___: newlineArg)].
 	hasR := false. hasW := false. hasA := false. hasX := false.
 	hasPlus := false. hasB := false. hasT := false.
 	mode @env0:do: [:c |
@@ -328,12 +362,16 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 	hasW ifTrue: [count := count @env0:+ 1].
 	hasA ifTrue: [count := count @env0:+ 1].
 	hasX ifTrue: [count := count @env0:+ 1].
-	count @env0:= 1 ifFalse: [
-		ValueError ___signal___: 'must have exactly one of create/read/write/append mode'].
 	(hasB @env0:and: [hasT]) ifTrue: [
 		ValueError ___signal___: 'can''t have text and binary mode at once'].
+	count @env0:= 1 ifFalse: [
+		ValueError ___signal___: 'must have exactly one of create/read/write/append mode'].
 	(hasB @env0:and: [(encodingArg == nil @env0:or: [encodingArg == None]) @env0:not]) ifTrue: [
 		ValueError ___signal___: 'binary mode doesn''t take an encoding argument'].
+	(hasB @env0:and: [(errorsArg == nil @env0:or: [errorsArg == None]) @env0:not]) ifTrue: [
+		ValueError ___signal___: 'binary mode doesn''t take an errors argument'].
+	(hasB @env0:and: [(newlineArg == nil @env0:or: [newlineArg == None]) @env0:not]) ifTrue: [
+		ValueError ___signal___: 'binary mode doesn''t take a newline argument'].
 	"``== true'' on every GsFile predicate here.  BOTH answer nil rather
 	than false when the probe itself errors -- and a path whose PARENT is a
 	plain file makes that ordinary (``open(''grail/x.txt'')'', where ./grail
@@ -345,7 +383,11 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 	path that is not there, which is not true."
 	native := hasB ifTrue: [nil] ifFalse: [
 		FileIO ___nativeEncoding___: encodingArg errors: errorsArg].
+	(native ~~ nil @env0:and: [(FileIO ___nativeNewline___: newlineArg) @env0:not]) ifTrue: [
+		native := nil].
 	fd == nil ifFalse: [
+		(hasB @env0:not @env0:and: [(FileIO ___legalNewline___: newlineArg) @env0:not]) ifTrue: [
+			^ ValueError ___signal___: 'illegal newline value: ' @env0:, newlineArg].
 		^ FileIO ___openDescriptor___: fd mode: mode binary: hasB
 			readable: ((hasR) @env0:or: [hasPlus])
 			writable: ((hasR @env0:not) @env0:or: [hasPlus])
@@ -382,6 +424,11 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 				errno @env0:= 0 ifTrue: [errno := 2]].
 			^ (os instance) ___signalErrno: errno filename: errName].
 		OSError ___signal___: ('could not open file: ' @env0:, ((builtins @env0:___instance___) repr: errName) @env0:asString)].
+	(hasB @env0:not @env0:and: [(FileIO ___legalNewline___: newlineArg) @env0:not]) ifTrue: [
+		"CPython's open() makes the file, then its TextIOWrapper refuses the
+		value and the file is closed: the file is left behind."
+		gsfile @env0:close.
+		^ ValueError ___signal___: 'illegal newline value: ' @env0:, newlineArg].
 	inst := ((hasB @env0:or: [native == nil]) ifTrue: [FileIO] ifFalse: [TextIOWrapper]) @env0:new.
 	inst ___initGsFile___: gsfile
 		name: ((fileArg isKindOf: ByteArray) ifTrue: [fileArg] ifFalse: [file])
@@ -393,6 +440,7 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 		^ FileIO ___codecText___: inst mode: mode encoding: encodingArg
 			errors: errorsArg newline: newlineArg].
 	inst @env0:dynamicInstVarAt: #_encoding put: native.
+	inst @env0:dynamicInstVarAt: #_newline put: (newlineArg == None ifTrue: [nil] ifFalse: [newlineArg]).
 	^ inst
 
 ]
@@ -476,6 +524,7 @@ FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: i
 					^ self ___codecText___: inst mode: mode encoding: encodingArg
 						errors: errorsArg newline: newlineArg].
 				inst @env0:dynamicInstVarAt: #_encoding put: native.
+				inst @env0:dynamicInstVarAt: #_newline put: (newlineArg == None ifTrue: [nil] ifFalse: [newlineArg]).
 				^ inst].
 	(os ___openFds @env0:includes: fd) ifTrue: [
 		^ ((io instance) ___pyioModule___ @env1:___pyAttrLoad___: #'open')
@@ -1231,17 +1280,17 @@ FileIO >> readinto: aBuffer [
 	and answer how many arrived.  The buffer is refused before the file is asked
 	anything, as CPython's argument conversion runs first."
 
-	| window data |
-	window := os instance ___writableWindowOf: aBuffer argument: 1.
-	self _checkReadable.
-	data := (self _rawRead: (window @env0:at: 3)) @env0:asByteArray.
-	data @env0:isEmpty ifFalse: [
-		(window @env0:at: 1)
-			@env0:replaceFrom: (window @env0:at: 2) @env0:+ 1
-			to: (window @env0:at: 2) @env0:+ data @env0:size
-			with: data
-			startingAt: 1].
-	^ data @env0:size
+	^ os instance ___withWritableWindowOf: aBuffer argument: 1 do: [:window |
+		| data |
+		self _checkReadable.
+		data := (self _rawRead: (window @env0:at: 3)) @env0:asByteArray.
+		data @env0:isEmpty ifFalse: [
+			(window @env0:at: 1)
+				@env0:replaceFrom: (window @env0:at: 2) @env0:+ 1
+				to: (window @env0:at: 2) @env0:+ data @env0:size
+				with: data
+				startingAt: 1].
+		data @env0:size]
 
 ]
 

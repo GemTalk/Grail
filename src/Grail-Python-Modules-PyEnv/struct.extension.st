@@ -46,10 +46,15 @@ struct >> _asBytes: buffer [
 	The old code sent #asByteArray to whatever it was handed, so an int
 	or an array.array raised a raw Smalltalk MessageNotUnderstood --
 	which no Python ``except'' can catch, and which killed the whole
-	module run rather than the one call.  CPython raises TypeError here,
-	and array.array reaches the buffer protocol via tobytes()."
+	module run rather than the one call.  CPython raises TypeError here.
+
+	A Python class that exports its buffer through a __buffer__ of its own --
+	array.array among them -- is read through the view it exports, released
+	once copied (#2815); a memoryview still answers its tobytes()."
 
 	(buffer @env0:isKindOf: ByteArray) ifTrue: [^ buffer].
+	(memoryview ___definesPythonHook___: #'__buffer__:' for: buffer) ifTrue: [
+		^ memoryview ___bytesExportedBy___: buffer].
 	(buffer ___respondsTo___: #tobytes) ifTrue: [
 		| got |
 		got := buffer @env1:tobytes.
@@ -704,9 +709,42 @@ struct >> _packDouble: value bytes: n order: order onto: stream [
 ]
 
 { #category : 'Grail-Private' }
+struct >> _packInto: format window: aWindow _: rawOffset args: values [
+	"pack_into through aWindow, the { target. byte offset. byte length } of a
+	bytearray or a writable view (memoryview >> ___writableWindowIfNone:): the
+	offset and the size checks count bytes of the window, and the packed bytes
+	land in the target at the window's own offset.  A target that is not a
+	ByteArray is the byte view a C extension's object is written through."
+
+	| target base len packed offset |
+	target := aWindow @env0:at: 1.
+	(target @env0:isKindOf: ByteArray) ifFalse: [
+		^ self _packIntoIndexable: format _: target _: rawOffset args: values].
+	base := aWindow @env0:at: 2.
+	len := aWindow @env0:at: 3.
+	packed := self _doPack: format args: values.
+	offset := self _resolveOffset: rawOffset in: len.
+	offset @env0:+ packed @env0:size @env0:> len ifTrue: [
+		rawOffset @env0:< 0 ifTrue: [
+			^ self _raiseError: 'no space to pack ' @env0:, packed @env0:size @env0:printString
+				@env0:, ' bytes at offset ' @env0:, rawOffset @env0:printString
+		].
+		^ self _raiseError: 'pack_into requires a buffer of at least '
+			@env0:, (offset @env0:+ packed @env0:size) @env0:printString
+			@env0:, ' bytes for packing ' @env0:, packed @env0:size @env0:printString
+			@env0:, ' bytes at offset ' @env0:, rawOffset @env0:printString
+			@env0:, ' (actual buffer size is ' @env0:, len @env0:printString @env0:, ')'
+	].
+	self _copyBytes: packed into: target at: base @env0:+ offset.
+	^ None
+
+]
+
+{ #category : 'Grail-Private' }
 struct >> _packIntoIndexable: format _: buffer _: rawOffset args: values [
 	"pack_into into an object reached through __setitem__/__len__
-	rather than raw bytes -- array.array and memoryview.
+	rather than raw bytes -- the byte view a C extension's object is
+	written through, or the object itself.
 
 	Elements are written as SIGNED bytes where the target holds signed
 	items, because array('b') stores -1 rather than 255 and its own
@@ -1248,46 +1286,39 @@ struct >> pack_into: format _: buffer _: rawOffset args: values [
 
 	The target must be read-write: CPython rejects immutable bytes with
 	a TypeError, which is a different error class from the size
-	complaints below and so is checked first."
+	complaints below and so is checked first.
 
-	| packed offset |
+	What is written is the buffer's BYTES, whatever its format, as the w*
+	conversion hands pack_into the raw buffer: a bytearray, the window a
+	writable view looks through (so a cast view -- ``memoryview(b).cast('i')''
+	-- is packed byte for byte, where it used to be packed item for item and
+	measured in items), or, for an exporter of its own such as array.array,
+	the window of the view it exports, held for the call and then released
+	(#2815)."
+
+	| refusal |
 	"NB: no temp named ``bytes'' here -- it would shadow the bytes CLASS
 	that ___pyTypeNameOf___: is sent to, turning a clean TypeError into
 	an UnboundLocalError on nil."
-	"Two kinds of writable target.  bytearray is a SUBCLASS of bytes
-	here, so for the built-in case the kind test IS the mutability test:
-	immutable bytes fails it, mutable bytearray passes.  Anything else
-	(array.array, and memoryview -- which Grail answers as the underlying
-	array) is writable if it exposes __setitem__, which is how the buffer
-	protocol reaches it."
-	(buffer @env0:isKindOf: bytearray) ifFalse: [
-		"NB the SMALLTALK selector: a two-argument Python method compiles
-		to ``__setitem__:_:'', so probing the bare ``__setitem__'' answers
-		false for every object that actually has one.
-
-		The ByteArray guard matters: immutable bytes IS a ByteArray and
-		must stay a TypeError here, so only NON-byte objects (array.array,
-		and the memoryview Grail answers as one) take the indexable path."
-		(self ___isWritableBuffer___: buffer)
-			ifTrue: [^ self _packIntoIndexable: format _: buffer _: rawOffset args: values].
-		^ TypeError ___signal___: 'argument must be read-write bytes-like object, not '
-			@env0:, (bytes ___pyTypeNameOf___: buffer)
-	].
-	packed := self _doPack: format args: values.
-	offset := self _resolveOffset: rawOffset in: buffer @env0:size.
-	offset @env0:+ packed @env0:size @env0:> buffer @env0:size ifTrue: [
-		rawOffset @env0:< 0 ifTrue: [
-			^ self _raiseError: 'no space to pack ' @env0:, packed @env0:size @env0:printString
-				@env0:, ' bytes at offset ' @env0:, rawOffset @env0:printString
-		].
-		^ self _raiseError: 'pack_into requires a buffer of at least '
-			@env0:, (offset @env0:+ packed @env0:size) @env0:printString
-			@env0:, ' bytes for packing ' @env0:, packed @env0:size @env0:printString
-			@env0:, ' bytes at offset ' @env0:, rawOffset @env0:printString
-			@env0:, ' (actual buffer size is ' @env0:, buffer @env0:size @env0:printString @env0:, ')'
-	].
-	self _copyBytes: packed into: buffer at: offset.
-	^ None
+	(buffer @env0:isKindOf: bytearray) ifTrue: [
+		^ self _packInto: format window: { buffer. 0. buffer @env0:size } _: rawOffset args: values].
+	refusal := [TypeError ___signal___: 'argument must be read-write bytes-like object, not '
+		@env0:, (bytes ___pyTypeNameOf___: buffer)].
+	(memoryview ___definesPythonHook___: #'__buffer__:' for: buffer) ifTrue: [
+		^ memoryview
+			___withWritableExportOf___: buffer
+			ifReadOnly: refusal
+			do: [:view | self pack_into: format _: view _: rawOffset args: values]].
+	"The ByteArray guard in ___isWritableBuffer___: matters: immutable bytes IS
+	a ByteArray and must stay a TypeError here."
+	(self ___isWritableBuffer___: buffer) ifFalse: [^ refusal @env0:value].
+	(buffer @env0:isKindOf: memoryview) ifTrue: [
+		^ self
+			_packInto: format
+			window: (buffer ___writableWindowIfNone: refusal)
+			_: rawOffset
+			args: values].
+	^ self _packIntoIndexable: format _: buffer _: rawOffset args: values
 
 ]
 

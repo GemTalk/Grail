@@ -696,6 +696,16 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 		self ___compileMethod: self ___grailCallByReadSource___
 			category: 'Grail-Class Side Forwarders'.
 		installed := true].
+	"The same for __init__, which instantiation calls through
+	``___init__:kw:'' whenever the class body has no instance-side def of it
+	(ClassDefAst >> emitInstantiationMethodFor:initSelector:emitter:).
+	Without it a ``@staticmethod def __init__(b)'' never ran: object's own
+	__init__ answered and refused the argument."
+	(self ___grailNeedsVarargsByRead___: '__init__') ifTrue: [
+		self ___compileMethod: (self ___grailForwarderByReadSourceFor___: #'___init__:kw:'
+				name: '__init__')
+			category: 'Grail-Class Side Forwarders'.
+		installed := true].
 	lf := String @env0:with: Character @env0:lf.
 	"A decorated __new__ needs no forwarder but does need the class READ to
 	prefer it: ``Sub.__new__'' over a base's ordinary ``def __new__'' is the
@@ -860,15 +870,32 @@ Behavior >> ___grailNeedsCallByRead___ [
 	have no ``___call__:kw:'', so a call of an instance with a keyword or a
 	wrong count found no __call__ at all."
 
-	| meta md |
+	^ self ___grailNeedsVarargsByRead___: '__call__'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailNeedsVarargsByRead___: aName [
+	"Does the receiver's class body define aName on the class side in fixed
+	forms only -- a @staticmethod, or a @classmethod, with no default, star or
+	keyword parameter -- so that the class side has no varargs
+	``_<aName>:kw:'' for the instance side to forward?"
+
+	| meta md sel |
 	meta := self @env0:class.
 	md := meta @env0:methodDictForEnv: 1.
-	(md == nil or: [md @env0:includesKey: #'___call__:kw:']) ifTrue: [^ false].
-	^ #(#'__call__' #'__call__:' #'__call__:_:' #'__call__:_:_:' #'__call__:_:_:_:'
-		#'__call__:_:_:_:_:' #'__call__:_:_:_:_:_:') @env0:anySatisfy: [:sel |
-			(md @env0:includesKey: sel)
-				and: [(meta @env0:categoryOfSelector: sel environmentId: 1)
-					@env0:= #'Grail-Class Methods']]
+	(md == nil
+		or: [md @env0:includesKey: (('_' @env0:, aName @env0:asString) @env0:, ':kw:') @env0:asSymbol])
+			ifTrue: [^ false].
+	sel := aName @env0:asString.
+	0 to: 6 do: [:n |
+		n @env0:= 1 ifTrue: [sel := sel @env0:, ':'].
+		n @env0:> 1 ifTrue: [sel := sel @env0:, '_:'].
+		((md @env0:includesKey: sel @env0:asSymbol)
+			and: [(meta @env0:categoryOfSelector: sel @env0:asSymbol environmentId: 1)
+				@env0:= #'Grail-Class Methods'])
+					ifTrue: [^ true]].
+	^ false
 
 ]
 
@@ -1198,9 +1225,12 @@ Behavior >> ___grailStampClassCellFreevars___: aTable owner: aMetaclass [
 	class's methods at the new class, and with no name to find it updated
 	nothing (#2428).
 
-	A class-body def's code has no other free variable stamped
-	(CallAst class >> ___freeVariableNamesFor___: stops at the class body), so
-	'__class__' is the only name and its index is 0.  Here rather than in the
+	MERGED into the names codegen stamped, in code-point order as CPython sorts
+	co_freevars: a method of a class defined in a function also closes over
+	that function's variables (CallAst class >> ___freeVariableNamesFor___:
+	goes past the class body, #2665), so ``super(); return v'' is
+	('__class__', 'v').  It used to be stamped only on a code with no free
+	variable, and that def then lost its class cell.  Here rather than in the
 	generated table: the table is built once a session (___grailMethodCodeTable___),
 	so the code objects are this session's, and neither arm's codegen changes."
 
@@ -1213,8 +1243,15 @@ Behavior >> ___grailStampClassCellFreevars___: aTable owner: aMetaclass [
 	names == nil ifTrue: [^ aTable].
 	names @env0:do: [:each | | code |
 		code := aTable @env0:at: each @env0:asString ifAbsent: [nil].
-		((code @env0:isKindOf: PyCode) and: [code @env0:___freevarCount___ == 0])
-			ifTrue: [code @env0:___setFreevars___: #('__class__')]].
+		(code @env0:isKindOf: PyCode) ifTrue: [ | free |
+			free := [code @env0:dynamicInstVarAt: #'___freevars___']
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			free == nil ifTrue: [free := #()].
+			(free @env0:includes: '__class__') ifFalse: [
+				code @env0:___setFreevars___: ((free @env0:asArray @env0:copyWith: '__class__')
+					@env0:asSortedCollection: [:a :b |
+						(a @env0:asString ___codePointCompare___: b @env0:asString) @env0:<= 0])
+					@env0:asArray]]].
 	^ aTable
 
 ]

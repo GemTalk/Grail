@@ -1,6 +1,6 @@
 """Fixture: OrderedDict copies, reverses, compares and merges as CPython's does.
 
-Grail's OrderedDict keeps its key order in a parallel list, and stood without
+Grail's OrderedDict kept its key order in a parallel list, and stood without
 CPython's copy, fromkeys, __reversed__, __eq__, __reduce__ and the | operators
 (Lib/collections/__init__.py).  So od.copy() answered a plain dict -- pprint
 formats a mappingproxy through its mapping's copy() (test_pprint

@@ -160,7 +160,7 @@ FunctionDefAst >> ___bodyHolds___: aNode [
 	evaluates."
 
 	^ body == aNode
-		or: [(body isKindOf: SequenceableCollection) and: [body identityIncludes: aNode]]
+		or: [(body isKindOf: SequenceableCollection) and: [body includesIdentical: aNode]]
 
 ]
 
@@ -329,7 +329,7 @@ FunctionDefAst >> ___coCellvars___ [
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___coCellvarsFrom___: aSetOrNil [
 	"The cell variables in aSetOrNil as ``co_cellvars'' reports them, as Strings:
-	first the ones that are parameters, in ___coVarnames___'s order, then the
+	first the ones that are parameters, in ___coParameterNames___'s order, then the
 	rest by code point -- Python's string order, where GemStone's own compares
 	by collation.  That is CPython's order: a cell that is a parameter keeps
 	its slot among the parameters, and the others come after them sorted
@@ -339,7 +339,7 @@ FunctionDefAst >> ___coCellvarsFrom___: aSetOrNil [
 	| out rest |
 	(aSetOrNil isNil or: [aSetOrNil isEmpty]) ifTrue: [^ #()].
 	out := OrderedCollection new.
-	self ___coVarnames___ do: [:p |
+	self ___coParameterNames___ do: [:p |
 		(aSetOrNil includes: p asSymbol) ifTrue: [out add: p]].
 	rest := (aSetOrNil asArray collect: [:each | each asString])
 		reject: [:each | out includes: each].
@@ -373,7 +373,7 @@ FunctionDefAst >> ___coFlags___: isNested [
 	    4  CO_VARARGS         256   CO_ITERABLE_COROUTINE (a decorator's doing)
 	    8  CO_VARKEYWORDS     512   CO_ASYNC_GENERATOR
 	   16  CO_NESTED
-	   32  CO_GENERATOR
+	   32  CO_GENERATOR       16r8000000  CO_METHOD
 
 	OPTIMIZED and NEWLOCALS are set on every function code object in CPython --
 	they distinguish a function's namespace from a module's or a class body's,
@@ -389,7 +389,11 @@ FunctionDefAst >> ___coFlags___: isNested [
 
 	CO_ITERABLE_COROUTINE is not emitted because it is set by
 	``types.coroutine'' at runtime, not by the compiler, and CO_NOFREE is
-	deprecated in CPython and always clear."
+	deprecated in CPython and always clear.
+
+	CO_METHOD (3.14) marks a def whose scope is a class body
+	(___scopeIsAClassBody___); a PEP 695 generic def's scope is its annotation
+	scope, so it has none (#2876)."
 
 	| flags |
 	flags := 3.
@@ -402,21 +406,19 @@ FunctionDefAst >> ___coFlags___: isNested [
 			flags := flags + (self isGenerator ifTrue: [512] ifFalse: [128])]
 		ifFalse: [
 			self isGenerator ifTrue: [flags := flags + 32]].
+	((type_params isNil or: [type_params isEmpty])
+		and: [self ___scopeIsAClassBody___])
+			ifTrue: [flags := flags + 16r8000000].
 	^ flags
 
 ]
 
 { #category : 'Grail-code generation' }
-FunctionDefAst >> ___coVarnames___ [
-	"The names ``co_varnames'' reports, as Strings: the PARAMETERS in CPython's
+FunctionDefAst >> ___coParameterNames___ [
+	"The PARAMETERS ``co_varnames'' starts with, as Strings, in CPython's
 	order -- positional-only and positional (the receiver included), then
-	keyword-only, then *args, then **kwargs.
-
-	CPython continues with the body's locals in order of first use.  They are
-	left off rather than guessed at: the parser keeps a scope's names in an
-	IdentitySet, unordered and with scope hints mixed in, so any order given
-	here would be invented.  The parameters are what ``inspect.getargs'' reads,
-	and that is what pytest's failure report needs (#1460)."
+	keyword-only, then *args, then **kwargs.  ``inspect.getargs'' and
+	pytest's failure report through it read these (#1460)."
 
 	| out |
 	out := OrderedCollection new.
@@ -426,6 +428,21 @@ FunctionDefAst >> ___coVarnames___ [
 	args vararg ifNotNil: [:v | out add: v name asString].
 	args kwarg ifNotNil: [:k | out add: k name asString].
 	^ out asArray
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___coVarnames___ [
+	"The names ``co_varnames'' reports, as Strings: the parameters
+	(___coParameterNames___), then the body's other locals in the order
+	CPython's code generation first uses each (CompileOrderLocals), less the
+	cell variables, which co_cellvars reports.  co_nlocals is its length.
+
+	The locals were left off until #1698: the parser keeps a scope's names
+	unordered, and CPython's order is compile order, which has to be
+	replayed from the tree."
+
+	^ self ___coParameterNames___ , (CompileOrderLocals localsOf: self)
 
 ]
 
@@ -1667,7 +1684,7 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 	[:chain |
 		aBuilder atNode: self.
 		aBuilder add: (aBuilder
-			send: #'dynamicInstVarAt:put:'
+			send: #'___storeDecoratedDef___:value:'
 			to: aBuilder selfNode
 			with: { aBuilder obj: name asSymbol. chain }
 			env: 0)]
@@ -5109,6 +5126,8 @@ FunctionDefAst >> ___irSelfReboundName___ [
 	(``self = None'' to break a reference cycle; ``self = tuple.__new__(cls,
 	...)'' in __new__), else nil -- generateMethodSourceOn:'s own test, plus a
 	``del'' of the name, which unbinds it just as an assignment rebinds it.
+	A nested scope's ``nonlocal self'' store counts as a rebinding too
+	(___rebindsParameterNamed___:, #2790).
 
 	CPython treats the self/cls parameter as an ordinary rebindable local, so
 	such a method carries it in a TEMP rather than as the Smalltalk receiver."
@@ -5122,7 +5141,7 @@ FunctionDefAst >> ___irSelfReboundName___ [
 	``Grail could not compile this method (codegen gap)'' -- so handling it here
 	would make the IR path a superset of its own oracle and leave flag-off
 	broken for the same source.  It stays refused, under its own row."
-	^ (self assignedNamesInBody includes: selfName asSymbol)
+	^ (self ___rebindsParameterNamed___: selfName)
 		ifTrue: [selfName]
 		ifFalse: [nil]
 
@@ -6138,7 +6157,7 @@ FunctionDefAst >> ___readsOnlyItsArguments___ [
 	(body globalNames ifNil: [#()]) isEmpty ifFalse: [^ false].
 	names := IdentitySet new.
 	(body variables ifNil: [#()]) do: [:each | names add: each asSymbol].
-	self ___coVarnames___ do: [:each | names add: each asSymbol].
+	self ___coParameterNames___ do: [:each | names add: each asSymbol].
 	((body reads ifNil: [#()]) allSatisfy: [:each | names includes: each asSymbol])
 		ifFalse: [^ false].
 	^ (body ___anyDescendantSatisfies___: [:node |
@@ -6186,6 +6205,38 @@ FunctionDefAst >> ___rebindsAnEarlierModuleBinding___ [
 		((stmt isKindOf: AbstractNode) and: [stmt ___storesModuleSlot___: sym])
 			ifTrue: [^ true]].
 	^ false
+
+]
+
+{ #category : 'Grail-Module Method Compilation' }
+FunctionDefAst >> ___rebindsParameterNamed___: aSymbol [
+	"Whether this def rebinds its parameter aSymbol: its own body assigns it, or
+	a scope nested in it declares it ``nonlocal'' -- a nested def, a class body,
+	or a method of a class defined here, at any depth.  CPython's parameters are
+	ordinary locals, so such a store binds OUR name, and the method must read the
+	new value afterwards.
+
+	Asked for the RECEIVER parameter, which Grail carries as Smalltalk ``self''
+	and which cannot be assigned: a rebound receiver travels in a temp instead
+	(generateMethodSourceOn:, ___irSelfReboundName___), and NameAst's receiver
+	walks must then name that temp rather than ``self''.  Counting only the
+	body's own assignments left a nested store writing to ``self'', so
+
+	    def make2(self):
+	        class L:
+	            def set(s):
+	                nonlocal self
+	                self = 'reset'
+
+	did not compile on either codegen arm (#2790).
+
+	OVER-APPROXIMATES, as nonlocalDeclaredNamesInSubtree does: a nested def that
+	declares a middle def's own ``self'' nonlocal also counts.  The cost is the
+	generic object path for this method's receiver; a miss is a method that will
+	not compile."
+
+	^ (self assignedNamesInBody includes: aSymbol asSymbol)
+		or: [self nonlocalDeclaredNamesInSubtree includes: aSymbol asSymbol]
 
 ]
 
@@ -7883,14 +7934,16 @@ FunctionDefAst >> generateMethodSourceOn: aStream [
 	local (``self = None'' to break reference cycles in asgiref;
 	``self = tuple.__new__(cls, ...)'' in __new__).  Smalltalk's
 	``self'' pseudo-variable is not assignable, so when the body
-	rebinds it, carry the receiver in a ``_self'' block temp instead:
+	rebinds it -- or a nested scope does, through ``nonlocal''
+	(___rebindsParameterNamed___:, #2790) -- carry the receiver in a
+	``_self'' block temp instead:
 	declare the temp, initialise it from the receiver, and print the
 	body with CallAst selfParameterRebound set so NameAst emits the
 	transport identifier and every receiver fast path (instVar
 	read/store, self-send) degrades to the generic object paths."
 	selfName := CallAst selfParameterName.
 	selfRebound := selfName notNil
-		and: [self assignedNamesInBody includes: selfName asSymbol].
+		and: [self ___rebindsParameterNamed___: selfName].
 	"The transport temp needs the ``_'' prefix only when the param is a
 	Smalltalk pseudo-variable (``self'') that can't be declared as a
 	temp.  An ordinary self-param name (jinja2's ``Context.call(__self,
@@ -10202,7 +10255,9 @@ FunctionDefAst >> printModuleDecoratorsOn: aStream decorators: decoList [
 	"Apply module-level function decorators.  ``@A @B def f'' rebinds f
 	to A(B(f)); the result is stored into f's dynamic-instVar slot so
 	both attribute reads and bare calls pick it up (an absent slot would
-	route a bare call to the fast self-send of the undecorated method).
+	route a bare call to the fast self-send of the undecorated method), and
+	through module >> ___storeDecoratedDef___:value:, so that another
+	module's direct send ``mod f: x'' calls it too (#2870).
 	The original function is read ONCE as a BoundMethod (the innermost
 	base of the chain) via ___moduleAttrLoad___:, and the decorators
 	nest around it — so a chain threads correctly even when an inner
@@ -10217,9 +10272,9 @@ FunctionDefAst >> printModuleDecoratorsOn: aStream decorators: decoList [
 
 	aStream
 		lf;
-		nextPutAll: 'self @env0:dynamicInstVarAt: #''';
+		nextPutAll: 'self @env0:___storeDecoratedDef___: #''';
 		nextPutAll: name;
-		nextPutAll: ''' put: '.
+		nextPutAll: ''' value: '.
 	self printDecoratorChainOn: aStream decorators: decoList index: 1.
 	aStream nextPutAll: '.'
 

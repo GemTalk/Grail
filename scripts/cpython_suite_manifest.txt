@@ -705,6 +705,10 @@ test.test_email.test_utils
 #
 #   patma 328t 56F/10E   compile-time pattern checks (``SyntaxError not
 #                        raised''), capture bindings after a failed match
+#
+# Since 2026-12-21 the seven tests left failing are skipped
+# (scripts/cpython_suite_skips.txt): TestTracing's six need sys.settrace line
+# events, and TestSourceLocations.test_jump_threading disassembles bytecode.
 test.test_patma
 
 # --- Core language (added 2026-10-26): the grammar ---
@@ -1075,7 +1079,10 @@ test.test_codeccallbacks
 #                                  0x0.0000000000000p+0, CPython 0x0.0p+0
 #   module           39t 11F 1E    repr() of a module leaves out its loader,
 #                                  spec or namespace (6); AttributeError wording
-#   genexps           1 doctest F  not yet diagnosed
+#   genexps           1 doctest F  the one failing example checks that the
+#                                  tuples a genexp makes reuse one id();
+#                                  skipped since 2026-12-21 (GRAIL
+#                                  ADAPTATION, licenses/CPYTHON.md)
 #   metaclass         1 doctest F  type object 'WeirdClass' has no attribute
 #                                  'value'
 #   pep646_syntax     1 doctest F  a SyntaxError the doctest does not expect:
@@ -1131,7 +1138,8 @@ test.test_pyclbr
 #                                  (26); _Writer has no .dialect (8); #1235
 #   ucn              18t  3E       unicodedata.ucd_3_2_0 has no lookup (2);
 #                                  one \N{...} name is unknown
-#   univnewlines     34t 12F 4E    TextIOWrapper has no .newlines (4);
+#   univnewlines     34t           OK since #2902's fix; it was 12F 4E: a
+#                                  text file had no .newlines (4) and no
 #                                  newline translation (12)
 #   atexit            8t, 8 skip   4 CPython-only, 3 need a subprocess, 1
 #                                  requires_resource('cpu'); CPython runs 7
@@ -1199,10 +1207,11 @@ test.test_codecencodings_tw
 #
 #   pkg                8t 4F 1E    t4.py and t7.py are imported where the
 #                                  package directories t4/ and t7/ should
-#                                  win (test_4, test_7); dir() inside
+#                                  win (test_4, test_7; #2735); dir() inside
 #                                  exec(code, globals, locals) lists the
-#                                  globals too (test_2, test_5); a package's
-#                                  dir() has no __cached__ or __doc__ (test_6)
+#                                  globals too (test_2, test_5; #2736); a
+#                                  package's dir() has no __cached__ or
+#                                  __doc__ (test_6)
 #   zipimport_support  4t 4E       zipimport has no _zip_directory_cache (4)
 test.test_pkg
 test.test_zipimport_support
@@ -1257,25 +1266,34 @@ test.test_ftplib
 # 127.0.0.1), and a dozen errors are Smalltalk errors that reach Python
 # untranslated.
 test.test_socket
-# --- test_hmac (added 2026-12-19) ---
+# --- test_hmac (added 2026-12-19), test_hashlib (added 2026-12-20) ---
 #
-# CPython 3.14.8's, vendored verbatim, as are hmac.py and test_hmac's helper
-# hashlib_helper.py (already identical).  Grail has no _hashlib, _hmac or the
-# HACL* modules, so the OpenSSL and builtin classes skip, as they would on a
-# CPython built without them; the pure-Python ones run, over Grail's native
-# hashlib and a pure-Python _operator._compare_digest.  Measured on Darwin
-# arm64:
+# hashlib.py, hmac.py and both tests are CPython 3.14.8's, vendored verbatim,
+# as is test_hmac's helper hashlib_helper.py (already identical).  Under
+# hashlib are Python ports of the C modules CPython has there: _hashlib over
+# GemStone's OpenSSL, _blake2 (RFC 7693), and _md5, _sha1, _sha2 and _sha3
+# over _hashlib (#1432).  There is no _hmac (CPython's HACL* HMAC), so its
+# classes skip, as on a CPython built without it.  Measured on Darwin arm64:
 #
-#   hmac            145t 1F 1E 110 skip hmac.digest(key, msg, 1234) should
-#                                       fail on ``1234 .new''; Grail's int
-#                                       has a ``new'' (its class-call entry
-#                                       _new:kw: reads as one; #2748).  And
-#                                       once hmac is deployed,
-#                                       hmac.compare_digest is not
-#                                       _operator._compare_digest: a function
-#                                       a deployed module imports is a copy
-#                                       (#2750).  CPython, with OpenSSL: OK,
-#                                       3 skip
+#   hashlib         82t 2F 14 skip  test_clinic_signature_errors: a keyword
+#                                   spelled ``_'' arrives renamed (#2806);
+#                                   test_file_digest: a text file has
+#                                   readinto, so file_digest accepts it
+#                                   (#2782).  The skips are resources the
+#                                   harness leaves off, as ``python -m test''
+#                                   does: urlfetch 8, cpu 3, bigmem 2; and
+#                                   one @cpython_only
+#   hmac            145t 1F 1E 31   hmac.digest(key, msg, 1234) should
+#                   skip            fail on ``1234 .new''; Grail's int has a
+#                                   ``new'' (its class-call entry _new:kw:
+#                                   reads as one; #2748).  And once hmac is
+#                                   deployed, hmac.compare_digest is not
+#                                   _hashlib.compare_digest: a function a
+#                                   deployed module imports is a copy
+#                                   (#2750).  The skips are 28 ``requires
+#                                   _hmac'' and 3 bigmem.  CPython, with
+#                                   OpenSSL: OK, 3 skip
+test.test_hashlib
 test.test_hmac
 # --- Seven packages that TestLoader.discover unblocks (added 2026-12-19) ---
 # Each package's load_tests calls test.support.load_package_tests, which calls
@@ -1294,41 +1312,61 @@ test.test_hmac
 #   future_stmt   31t 4F 2E 1s [31]   annotation strings come back as Grail's
 #                                     codegen (`___fformat___`), u'' prefix
 #                                     dropped, compile() flags
-#   importlib     1056t 62F 648E 94s [1345]  import_helper has no
-#                                     isolated_modules or frozen_modules (218);
-#                                     SmallInteger does not understand
-#                                     #asByteArray (84); ModuleSpec() takes no
-#                                     keywords (62); 8 submodules fail to
-#                                     import: no py_compile (3), _imp,
-#                                     importlib._bootstrap, importlib.readers,
-#                                     importlib.resources._adapters or
-#                                     _thread.TIMEOUT_MAX
+#   importlib     1127t 114F 508E 56s [1345]  the resources tests' zip
+#                                     variants fail, as zipimport is a stub
+#                                     (62); importlib.machinery has no
+#                                     SourcelessFileLoader, FileFinder,
+#                                     FrozenImporter or BuiltinImporter (68),
+#                                     importlib.util no source_from_cache,
+#                                     LazyLoader, resolve_name or decode_source
+#                                     (55); SourceFileLoader has no exec_module
+#                                     or load_module (40); there is no
+#                                     importlib._bootstrap (26), and
+#                                     importlib.abc does not import machinery
+#                                     (24); spec_from_file_location's spec has
+#                                     no cached, as Grail writes no bytecode
+#                                     (16); a deployed module a test removed
+#                                     from sys.modules is not re-imported (41,
+#                                     below); 6 submodules fail to import:
+#                                     _imp, importlib._bootstrap,
+#                                     importlib.readers,
+#                                     importlib.resources._adapters,
+#                                     _thread.TIMEOUT_MAX, and
+#                                     test.test_py_compile, not vendored
 #   tomllib       OK 18t [18]         since tomllib is CPython 3.14.8's package
 #                                     (it was Grail's own parser: 7F 4E on its
 #                                     error messages and positions, and two
 #                                     checks it did not make)
-#   unittest      382t 120F 82E 49s [1094]  Grail's unittest is its own
+#   unittest      382t 112F 82E 33s [1094]  Grail's unittest is its own
 #                                     subset: no FunctionTestCase, BaseTestSuite,
 #                                     assertLogs, TextTestRunner(resultclass=);
 #                                     test_discovery, test_program, test_result,
 #                                     test_runner and testmock fail to import
-#   zipfile       386t 1F 18E 111s [387]  no py_compile (8); a bytes-like
-#                                     object is required, not 'tuple' (9)
+#   zipfile       386t 9F 10E 112s [387]  a bytes-like object is
+#                                     required, not 'tuple' (9);
+#                                     PyZipFile.writepy stores the .py, not a
+#                                     .pyc (5)
 #   zoneinfo      24t 23E 1s [277]    Grail ships no tz database (21);
 #                                     test_zoneinfo.test_zoneinfo skips on
 #                                     import because there is no lzma
 #
-#   CI (Linux x86_64) reads importlib as 1056t 62F 638E 98s.  Four
+#   unittest and zipfile re-measured 2026-12-20 for test_pydoc's PR, which
+#   made unittest run a test's cleanups after a failing setUp and made
+#   import_helper.DirsOnSysPath real.  importlib re-measured 2026-12-21: two
+#   tests had ended the program inside util.import_state (#2844, #2845),
+#   leaving a mock importer as the only finder for the rest of the module,
+#   and ModuleSpec() took no keywords; #2857 fixed both, and #2868 gave
+#   ModuleSpec CPython's __eq__ and cached.  On CI (Linux x86_64) four
 #   case-sensitivity tests skip on a case-sensitive filesystem; on macOS they
 #   run and fail (no importlib._bootstrap_external._os).  Six ReloadTests pass
 #   in CI's fresh extent but fail in a database where an earlier run_tests.sh
-#   deployed `types` and `marshal`: Grail refuses to re-import a deployed module
-#   that this session removed from sys.modules.  The other six rows read the same.
+#   deployed `types` and `marshal` (29 metadata tests likewise for
+#   `email.parser`, six for `csv`): Grail refuses to re-import a deployed
+#   module that this session removed from sys.modules.
 #
-# Not wired, though discover now finds their tests: test_inspect needs
-# _pickle, test_pydoc needed py_compile (vendored since, with test_argparse;
-# to be re-tried), and test_pathlib's test_pathlib.py does not compile (an
-# f-string with a lone surrogate, #2674).
+# test_pathlib, whose test_pathlib.py did not compile (an f-string with a
+# lone surrogate, #2674), test_pydoc, which needed py_compile, and
+# test_inspect, which needed _pickle, are wired below.
 test.test_doctest
 test.test_future_stmt
 test.test_importlib
@@ -1380,17 +1418,16 @@ test.test_class
 #                                   deployed (1, #2765: passes on a fresh extent)
 #   getopt        10t 1s [10]        OK
 #   optparse     154t 2s [154]       OK
-#   runpy         40t 5F 28E 1s [40] TestExit runs sys.executable in a
+#   runpy         40t 6F 27E 1s [40] TestExit runs sys.executable in a
 #                                   subprocess (7); exec() into a module's
 #                                   __dict__ adds no __builtins__ (6, #2766);
 #                                   no .pyc, so no get_code, no __cached__ and
 #                                   py_compile cannot write one (7); globals()
 #                                   inside the run code is not the module's
-#                                   __dict__ (4, #2767); the harness has no
-#                                   sys.modules['__main__'] (3); ModuleSpec()
-#                                   takes no keywords, no FileFinder, a
-#                                   namespace package (2), a zip file read as
-#                                   source (2)
+#                                   __dict__ (5, #2767); the harness has no
+#                                   sys.modules['__main__'] (3); no
+#                                   FileFinder, a namespace package (2), a zip
+#                                   file read as source (2)
 #
 # test_modulefinder is not vendored: modulefinder finds imports by reading
 # CPython bytecode (dis._find_imports), and Grail's dis is a stub.
@@ -1481,3 +1518,158 @@ test.test_urllib2
 #                                   two tests that need _testcapi; and one
 #                                   cpython_only test.
 test.test_pyexpat
+# --- test_array (added 2026-12-20) ---
+#
+# array is a port of 3.14.8's Modules/arraymodule.c over a bytearray, which
+# its __buffer__ exports, and test_array is 3.14.8's, verbatim.  Measured on
+# Darwin arm64:
+#
+#   array   892t  0F 0E  59 skip: 45 @cpython_only (sizeof, _testcapi, the
+#                        type's immutability) and test_free_after_iterating
+#                        for its 14 typecode classes, which
+#                        cpython_suite_skips.txt skips as it does
+#                        test_bytes' and test_set's (refcount timing)
+#
+# It failed at import before (#1382): array was a list-backed stub with no
+# _array_reconstructor.  CPython runs the same 892 with no skips.
+test.test_array
+# --- test_poplib (added 2026-12-20) ---
+#
+# CPython 3.14.8's, verbatim, over the poplib.py, asynchat and asyncore
+# already vendored.  It timed out at 600 s in the first TestPOP3_SSLClass test
+# (#2676): the SSL server handler queues its greeting before the handshake, so
+# it is always writable, and the server thread's asyncore loop called select()
+# without ever giving the processor away.  Grail's threads are green and never
+# preempt, so the client thread that would send the ClientHello never ran.  A
+# select() that answers without waiting now yields, as CPython's releases the
+# GIL.  Measured on Darwin arm64: 71t OK, no skips -- the same 71 CPython runs.
+test.test_poplib
+# --- test_time, test_pathlib (added 2026-12-21) ---
+#
+# CPython 3.14.8's, verbatim (test_pathlib is the package, its support
+# modules included).  Neither could be imported before: both hold an
+# f-string with a lone-surrogate escape, which stopped Grail's tokenizer
+# (#2674), and test_pathlib's PathTest.test_expanduser_posix has a method
+# decorator naming the global ``pwd``, which the method rebinds -- the module
+# did not compile (#2890).  test.support gained has_strftime_extensions and
+# _force_run, os_helper the hardlink and xattr skips, _longpath and
+# subst_drive, and os_helper.rmtree is now upstream's: Grail's gave up
+# silently on the directory test_glob_inaccessible chmods to 0, and the
+# scratch directory it left made 530 later setUps fail.  Measured on Darwin
+# arm64 (CPython 3.14.8's count, and its skips, in brackets):
+#
+#   time      64t 3F 11E 21 skip [64, 2 skip]
+#                       time.get_clock_info is missing (4, #2896); ctime,
+#                       gmtime and localtime given None end the test with a
+#                       Smalltalk error (3), as do an out-of-range timestamp
+#                       and localtime's failure test (2, #2895); asctime and
+#                       ctime zero-pad the day and the year where CPython
+#                       pads with spaces or not at all (3), and sleep('a')
+#                       raises ValueError, not TypeError (#2897); tzset
+#                       rejects a POSIX rule string (#2898)
+#   pathlib   1369t 82F 36E 386 skip [1369, 400 skip]
+#                       os.path is not the posixpath module (#2749), so the
+#                       Windows-flavour tests, which skip when
+#                       ``cls.parser is posixpath``, run and fail, and
+#                       test_resolve_common takes its Windows branch (80); a
+#                       __slots__ name does not implement the abstract
+#                       ``info`` (#2627, 17); no AF_UNIX sockets (3); a
+#                       binary file is a FileIO, not a buffered or raw io
+#                       class (6, #2782); mkdir(parents=True) racing a
+#                       concurrent creator (3); open('rb'/'wb') with an
+#                       encoding does not raise through pathlib's
+#                       magic_open (3); glob of 'xyzzy/..' (2);
+#                       write_text(newline='\r') (2, #2902); os.umask (2,
+#                       #2903).  Run on its own it also fails the three
+#                       test_matches_writablepath_docstrings: a deployed
+#                       pathlib's conditionally defined methods have no
+#                       docstring (#2900)
+test.test_time
+test.test_pathlib
+# --- test_pydoc (added 2026-12-20) ---
+#
+# CPython 3.14.8's test_pydoc package, vendored verbatim but for one GRAIL
+# edit: Grail has no _pickle (its pickle is the pure-Python one), so
+# test_pydoc.py imports it in a try, and the two tests that use it only to
+# document a C method skip without it.  pydoc_data gains 3.14.8's topics.py
+# and module_docs.py, which help() and the online-docs links read (without
+# them it was 21F 11E).  Measured on Darwin arm64: 121t 16F 10E, 18 skip, 69s
+# (CPython 3.14.10: 121, 4 skip; Grail's other 14 are 6 cpython_only, 5 that
+# need a subprocess, the 2 _pickle ones and 1 for want of _stat):
+#
+#   PydocDocTest (6)      test_non_str_name is #2838 (a class-body __name__
+#                         replaces the class's name); no importlib._bootstrap
+#                         for the online-docs link; two sourceless-synopsis
+#                         tests want a .pyc Grail can load; allmethods lists
+#                         object's slot wrappers; help(str.upper) adds "in
+#                         module builtins"
+#   TestDescriptions (7)  getset and member descriptors (Exception.args,
+#                         range.start) read as unbound methods; os.stat has no
+#                         signature; an overriding __text_signature__ is not
+#                         read; sys.hash_info's type has no width; two of
+#                         dict's classmethod descriptors
+#   PydocFodderTest (4)   builtin methods and math.sin show no text signature
+#   PydocWithMetaClasses (4)  attributes a metaclass supplies are listed
+#                         differently
+#   PydocImportTest (3)   pkgutil's _DirectoryFinder has no find_spec
+#                         (apropos, 2); pydoc.importfile needs CPython's
+#                         loader machinery
+#   URL handler (2)       test_url_requests and test_url_search_package_error:
+#                         the served HTML differs
+test.test_pydoc
+# --- test_ordered_dict (added 2026-12-20): CPython's pure-Python OrderedDict ---
+#
+# P2.  CPython 3.14.8's, with three lines guarded (GRAIL): it builds its C
+# variant's classes from the C _collections at import, which Grail does not
+# have, so it was an IMPORTERROR.  collections.OrderedDict is now CPython's
+# pure-Python class, linked directly rather than through weakref proxies,
+# replacing Grail's dict-plus-key-list.  A dict subclass's own __new__ now
+# runs (it was bypassed when the base was written ``dict''), and
+# dict.update refuses a second positional.  Measured on Darwin arm64
+# (CPython 3.14.8's count in brackets):
+#
+#   ordered_dict  299t 2F 4E 162 skip [299]
+#                                155 skips are the C-variant classes; 7 are
+#                                the harness's (cpython_suite_skips.txt:
+#                                __del__ and cycle collection).  The 4
+#                                errors are PySimpleLRUCacheTests: a mixin
+#                                listed before OrderedDict loses the
+#                                methods dict also defines (#2832).  The 2
+#                                failures are test_issue119004_attribute_error:
+#                                a colliding key's __eq__ runs twice in
+#                                dict.__eq__ (#2833)
+test.test_ordered_dict
+# --- test_inspect (added 2026-12-20): CPython's inspect names ---
+#
+# P3.  CPython 3.14.8's package, with one GRAIL edit: test_inspect.py's
+# ``import _pickle'' is guarded, since Grail's pickle is the pure-Python one;
+# the three tests that read _pickle.Pickler and are not @cpython_only are
+# in cpython_suite_skips.txt.  It failed at import (no _pickle, then no
+# inspect.ispackage).  inspect.py now has every name in CPython's __all__
+# (the generator/coroutine locals, getargvalues, getcallargs, getlineno,
+# getinnerframes, trace, getmodulename, ispackage, ...), and CPython's
+# getblock (tokenize plus BlockFinder), unwrap, getmodule, getdoc,
+# getcomments, getmembers_static and FrameInfo/Traceback, with
+# ``positions'' None.  Parameter, Signature and _ParameterKind are CPython's
+# classes too, and signature() finds a class's or a callable object's
+# method as CPython's does; a Python function is still read from the
+# parameter spec Grail's compiler records, not from a code object.
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   inspect  363t 34F 11E 49 skip [363t 1 skip]
+#                       signature() of a class or a callable object (5):
+#                       each signature is right, but CALLING the class goes
+#                       wrong first -- a metaclass __call__ that is no plain
+#                       def, a staticmethod __init__, a wrapper descriptor
+#                       or method-wrapper __new__, an instance __call__ that
+#                       is a classmethod descriptor or a slot.  getclosurevars
+#                       (8): Grail code objects have no co_names (#2555).
+#                       Frame locals: a generator's leave out a None
+#                       argument (#2866), and a frame read after its
+#                       function raised is stale (#2865).  getcallargs'
+#                       error messages for a lambda (3).  The rest are one
+#                       or two each: classify_class_attrs, the predicates
+#                       on singledispatch and f_locals, no dis.Positions, a
+#                       relative module __file__, and no faulthandler,
+#                       symtable or tracemalloc for TestSignatureDefinitions
+test.test_inspect
