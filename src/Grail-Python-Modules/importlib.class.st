@@ -673,7 +673,8 @@ importlib class >> ___bodyRecordKeys___ [
 	needs from it (docs/Persistent_Modules_and_Classes.md par.4.3)."
 
 	^ #(#'GrailCanonicalFunctionMeta' #'GrailCanonicalBodyClassAttrs'
-		#'GrailCanonicalBodyDeletedDefs' #'GrailCanonicalDirectMetaclasses')
+		#'GrailCanonicalBodyDeletedDefs' #'GrailCanonicalDirectMetaclasses'
+		#'GrailCanonicalFunctionSlots')
 
 ]
 
@@ -1858,6 +1859,7 @@ importlib class >> ___canonicalInstanceForModuleClass___: aModuleClass [
 				self ___restoreCanonicalMiRecords___.
 				self ___restoreAllCanonicalMetaclasses___.
 				self ___restoreAllBodyClassAttrs___.
+				self ___restoreCanonicalFunctionSlots___.
 				inst ___replayDefaultsAssignments___.
 				self ___runSessionInit___: inst.
 				inst]]
@@ -4016,6 +4018,7 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	self ___canonicalModuleDeps___ ifNotNil: [:deps | deps removeKey: modName ifAbsent: []].
 	self ___sourceRegistry___ ifNotNil: [:sources | sources forget: modName].
 	self ___forgetBodyDeletedDefsOf___: modName.
+	self ___forgetFunctionSlotsOf___: modName.
 	self ___canonicalMetaclasses___ removeKey: modName ifAbsent: [].
 	self ___canonicalClassStructure___ removeKey: modName ifAbsent: [].
 	"Class registry is keyed ``<module>.<class>''.  Collect the classes as we go:
@@ -4070,6 +4073,20 @@ importlib class >> ___forgetFunctionMetaOf___: aModuleName [
 
 	| reg |
 	reg := self ___grailNamespace___ at: #'GrailCanonicalFunctionMeta' otherwise: nil.
+	reg isNil ifTrue: [^ self].
+	(reg includesKey: aModuleName asString) ifTrue: [reg removeKey: aModuleName asString]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___forgetFunctionSlotsOf___: aModuleName [
+	"Drop aModuleName's committed record of its functions' def-time names
+	(___recordFunctionSlotsOf___:name:).  For an un-deploy
+	(___forgetCanonicalModule___:); a body that runs again supersedes it
+	through ___beginBodyRecordsOf___: instead.  PEEKS the registry."
+
+	| reg |
+	reg := self ___grailNamespace___ at: #'GrailCanonicalFunctionSlots' otherwise: nil.
 	reg isNil ifTrue: [^ self].
 	(reg includesKey: aModuleName asString) ifTrue: [reg removeKey: aModuleName asString]
 
@@ -10262,6 +10279,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 			self ___restoreCanonicalMiRecords___.
 			self ___restoreAllCanonicalMetaclasses___.
 			self ___restoreAllBodyClassAttrs___.
+			self ___restoreCanonicalFunctionSlots___.
 			committedInstance := nil].
 		"isCommitted is what makes ''deployed'' precise: a registry entry
 		this session recorded in-transaction (and never committed) is NOT
@@ -10306,6 +10324,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 			same reason -- see ___restoreAllCanonicalMetaclasses___."
 			self ___restoreAllCanonicalMetaclasses___.
 			self ___restoreAllBodyClassAttrs___.
+			"The def-time names of the functions the body made (#2407)."
+			self ___restoreCanonicalFunctionSlots___.
 			"The submodules the body imported, before the package's own hook:
 			in the body those imports ran before its tail did."
 			self ___bindBodySubmodulesOf___: moduleName.
@@ -10508,7 +10528,11 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	self ___pushInitializingModule___: moduleName.
 	self ___claimModuleInit___: moduleName.
 	self ___beginDepCollection___: moduleName.
-	[[[BaseException @env1:___recursionGuard___: [moduleInstance @env1:initialize]]
+	[[[BaseException @env1:___recursionGuard___: [moduleInstance @env1:initialize].
+		"What the body stamped on the functions it made, while this session
+		still holds it (#2407).  Inside the handler: a body whose record
+		cannot be made is a failed load, not a deployment missing its names."
+		self ___recordFunctionSlotsOf___: moduleInstance name: moduleName]
 		on: AbstractException do: [:ex |
 			"A NOTIFICATION IS NOT A FAILURE.  AlmostOutOfMemory (6013) arrives
 			asynchronously whenever temporary object memory runs low, and it is
@@ -10639,6 +10663,46 @@ importlib class >> ___markBodyClassAttrsReplayed___: aModuleName [
 		done := Set new.
 		st at: #'GrailBodyClassAttrsReplayed' put: done].
 	done add: aModuleName asString
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___mergeCommittedFunctionSlots___ [
+	"Bring every committed function-slot record this session has not merged yet
+	(___recordFunctionSlotsOf___:name:) into ExecBlockAttrs' tables, and answer
+	whether there was one.  ExecBlockAttrs class >> ___mergeCommittedSlots___
+	calls this on the first read that misses after a bind.
+
+	EVERY module's record, not only the bound one's, for
+	___restoreAllCanonicalMetaclasses___'s reason: a deployed module's
+	functions are reachable through other modules' committed globals without
+	that module ever being bound.  A record is merged once per session -- by
+	identity, so one another session has since replaced is merged again -- and
+	only into entries this session does not have, so a def this session ran
+	keeps its own stamps.
+
+	Writes only SessionTemps, and PEEKS the registries: a read leaves nothing
+	to commit."
+
+	| temps merged seeded any |
+	temps := SessionTemps current.
+	merged := temps at: #'GrailFunctionSlotsMerged' otherwise: nil.
+	merged isNil ifTrue: [
+		merged := IdentitySet new.
+		temps at: #'GrailFunctionSlotsMerged' put: merged].
+	seeded := temps at: #'GrailFunctionSlotsSeeded' otherwise: nil.
+	seeded isNil ifTrue: [
+		seeded := IdentitySet new.
+		temps at: #'GrailFunctionSlotsSeeded' put: seeded].
+	any := false.
+	self ___grailSessionNamespacesDo___: [:ns |
+		(ns at: #'GrailCanonicalFunctionSlots' otherwise: nil) ifNotNil: [:reg |
+			reg keysAndValuesDo: [:modName :rec |
+				((rec isKindOf: Array) and: [(merged includes: rec) not]) ifTrue: [
+					merged add: rec.
+					ExecBlockAttrs ___seedRecord___: rec seeded: seeded.
+					any := true]]]].
+	^ any
 
 ]
 
@@ -12861,6 +12925,83 @@ importlib class >> ___recordedGenerationOf___: aName [
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___recordFunctionSlotsOf___: aModule name: aModuleName [
+	"Record, COMMITTED, what aModule's body stamped on the functions it left
+	reachable from its globals and its classes: each def site's def-time names
+	and code (``__name__'', ``__qualname__'', ``__module__'', ``__code__'', ...)
+	and each function's per-object names -- the ones functools.wraps copies,
+	and ``__wrapped__'' (#2407).
+
+	Those stamps live in ExecBlockAttrs' session tables.  A session that BINDS
+	the deployed module does not run its body, so a function the body made --
+	a def under a class-body ``if'', a closure a module function returned into
+	a class body, a functools.wraps wrapper, a PEP 695 generic method -- read
+	``<closure>'' for its names and had no ``__code__'' or ``__wrapped__''.
+	docs/Persistent_Modules_and_Classes.md par.4.3's rule again: what the build
+	writes and is not on the class needs a committed record.
+
+	Called once the body has run (loadModuleFromPath:), into the run's own
+	record set (___beginBodyRecordsOf___:), so it commits with the deployment
+	only if it changed, is superseded when the body runs again, and is dropped
+	with the module (___forgetFunctionSlotsOf___:).  Nothing for a
+	session-local module, which nothing binds.
+
+	The record is { def-site method -> slots. function -> { slots. dict } },
+	keyed by the committed block and its method, so it can only ever name the
+	functions it was made for: a rebuild compiles new methods and makes new
+	functions, and the old record's keys match neither.  The walk follows
+	globals, class attributes (nested classes too), classmethod/staticmethod
+	and property functions, and ``__wrapped__''; ExecBlockAttrs class >>
+	___deployRecordOf___:into:previous: decides what each function
+	contributes."
+
+	| rec seen visit pairs pyObject previous |
+	(self ___pendingBodyRecordsOf___: aModuleName) isNil ifTrue: [^ self].
+	rec := { IdentityKeyValueDictionary new. IdentityKeyValueDictionary new }.
+	"The committed record this run supersedes: what it has for a function the
+	run did not make again carries over (ExecBlockAttrs class >>
+	___deployRecordOf___:into:previous:)."
+	previous := (self ___grailNamespace___ at: #'GrailCanonicalFunctionSlots' otherwise: nil)
+		ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
+	(previous isKindOf: Array) ifFalse: [previous := nil].
+	seen := IdentitySet new.
+	pyObject := Python at: #'object' otherwise: nil.
+	visit := nil.
+	visit := [:v :depth |
+		(depth <= 6 and: [v notNil]) ifTrue: [
+			(v isKindOf: ExecBlock)
+				ifTrue: [
+					(seen includes: v) ifFalse: [
+						seen add: v.
+						ExecBlockAttrs ___deployRecordOf___: v into: rec previous: previous.
+						((ExecBlockAttrs table at: v ifAbsent: [nil])
+							ifNotNil: [:d | d at: '__wrapped__' ifAbsent: [nil]])
+								ifNotNil: [:w | visit value: w value: depth + 1]]]
+				ifFalse: [
+					((v isKindOf: Behavior) and: [pyObject notNil
+						and: [(v == pyObject or: [v inheritsFrom: pyObject])
+						and: [(seen includes: v) not]]]) ifTrue: [
+							| holder ps |
+							seen add: v.
+							holder := [v perform: #'___dynInstVars___' env: 1]
+								on: Error do: [:e | e return: nil].
+							(holder isKindOf: GrailClassAttrHolder) ifTrue: [
+								ps := holder dynamicInstVarPairs.
+								2 to: ps size by: 2 do: [:i |
+									visit value: (ps at: i) value: depth + 1]]].
+					((v isKindOf: PyClassMethod) or: [v isKindOf: PyStaticMethod]) ifTrue: [
+						visit value: (v dynamicInstVarAt: #'__func__') value: depth].
+					(v isKindOf: AbstractPropertyDescriptor) ifTrue: [
+						{ v @env1:fget. v @env1:fset. v @env1:fdel } do: [:f |
+							visit value: f value: depth]]]]].
+	pairs := aModule ___storedGlobalPairs___.
+	2 to: pairs size by: 2 do: [:i | visit value: (pairs at: i) value: 0].
+	((rec at: 1) isEmpty and: [(rec at: 2) isEmpty]) ifTrue: [^ self].
+	self ___bodyRecord___: #'GrailCanonicalFunctionSlots' of: aModuleName put: rec
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___recordMro___: anArray for: aClass hooked: hooked [
 	"Store anArray as aClass's MRO: as its metaclass mro()'s answer when hooked,
@@ -14052,6 +14193,23 @@ importlib class >> ___restoreCanonicalClassStructure___: aModuleName [
 					"...and which of its bases a superclass-chain walk misses
 					(___noteOffChainClasses___:mro:)."
 					self ___noteOffChainClasses___: cls mro: (rec at: 2)]]].
+	^ self
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___restoreCanonicalFunctionSlots___ [
+	"A module was bound from the repository, or adopted, without its body
+	running: the def-time names of the functions its body made are in its
+	committed record (___recordFunctionSlotsOf___:name:), not in this session.
+
+	Nothing is read here.  The record is merged on the first function-attribute
+	read that misses afterwards (ExecBlockAttrs class >>
+	___mergeCommittedSlots___), so a bind costs one SessionTemps removal and a
+	session that never asks a deployed function its name pays nothing more.
+	Writes nothing persistent."
+
+	ExecBlockAttrs ___committedSlotsStale___.
 	^ self
 
 ]
