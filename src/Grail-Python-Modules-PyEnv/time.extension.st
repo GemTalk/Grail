@@ -1101,6 +1101,46 @@ time >> ___tzTableInvalidate___ [
 
 ]
 
+{ #category : 'Grail-Calendar' }
+time >> ___utcOfLocal___: someSeconds isdst: aFlag [
+	"The instant whose local time is someSeconds -- seconds from 1970-01-01
+	00:00 on the local clock -- read as daylight time when aFlag is 1 and as
+	standard time when it is 0, as the C library's mktime reads a struct tm
+	whose tm_isdst is not -1; nil when the zone has no time of that kind
+	within 17 years, which leaves mktime: its tm_isdst -1 answer.
+
+	Of the offsets in effect within a day, the one whose instant is of the
+	kind asked for is the answer: in the hour the clocks go back, daylight
+	time is the earlier instant and standard time the later.  When none is
+	-- the hour skipped when they go forward, or daylight time asked for in
+	winter -- the time is read with the offset of the kind asked for, as C's
+	mktime does: under America/Denver, 12:00 on 25 December with tm_isdst 1
+	is 12:00 MDT, 11:00 MST.  That offset is the nearest time's of that
+	kind, looked for a quarter of a year at a time up to 17 years each way,
+	as glibc looks.  mktime ignored tm_isdst (#2907)."
+
+	| offsets entry quarter |
+	offsets := OrderedCollection @env0:new.
+	#(-86400 0 86400) @env0:do: [:delta |
+		| offset |
+		offset := (self ___tzEntryAt___: someSeconds @env0:+ delta) @env0:at: 1.
+		(offsets @env0:includes: offset) ifFalse: [offsets @env0:add: offset]].
+	((offsets @env0:collect: [:offset | someSeconds @env0:- offset]) @env0:asSortedCollection)
+		@env0:do: [:instant |
+			entry := self ___tzEntryAt___: instant.
+			((instant @env0:+ (entry @env0:at: 1)) @env0:= someSeconds
+				@env0:and: [(entry @env0:at: 2) @env0:= aFlag])
+					ifTrue: [^ instant]].
+	quarter := 7889400.
+	0 @env0:to: 68 do: [:k |
+		#(1 -1) @env0:do: [:sign |
+			entry := self ___tzEntryAt___: someSeconds @env0:+ (sign @env0:* k @env0:* quarter).
+			(entry @env0:at: 2) @env0:= aFlag
+				ifTrue: [^ someSeconds @env0:- (entry @env0:at: 1)]]].
+	^ nil
+
+]
+
 { #category : 'Grail-Private' }
 time >> ___wdayAbbrev___: wday [
 	"wday is Monday=0..Sunday=6."
@@ -1356,16 +1396,19 @@ time >> localtime: epochSeconds [
 { #category : 'Grail-Calendar' }
 time >> mktime: structTime [
 	"Inverse of localtime(): convert struct_time tuple to epoch
-	seconds.  Reads the first six fields (year..second) and ignores
-	the rest."
+	seconds.  Reads the first six fields (year..second) and tm_isdst, the
+	ninth (-1 when there is none), and ignores the rest."
 
-	| year mon day hour min sec localDt |
+	| year mon day hour min sec isdst localDt |
 	year := structTime __getitem__: 0.
 	mon := structTime __getitem__: 1.
 	day := structTime __getitem__: 2.
 	hour := structTime __getitem__: 3.
 	min := structTime __getitem__: 4.
 	sec := structTime __getitem__: 5.
+	isdst := structTime __len__ @env0:>= 9
+		ifTrue: [self ___cIntField___: (structTime __getitem__: 8)]
+		ifFalse: [-1].
 	"The exact inverse of localtime:, which means interpreting the fields as
 	HOST-LOCAL wall time.  This was pure civil arithmetic while localtime
 	WAS gmtime; now that localtime is genuinely local, a civil inverse would
@@ -1376,8 +1419,8 @@ time >> mktime: structTime [
 
 	Hands the fields to GemStone's LOCAL DateTime constructor and reads the
 	GMT fields back, so the session zone does the DST-aware local->UTC
-	mapping.  tm_isdst (field 8) is NOT consulted -- GemStone resolves the
-	ambiguous hour itself; CPython would use it to disambiguate.
+	mapping.  tm_isdst (field 8) is consulted only when a tz table applies
+	(below); here GemStone resolves the ambiguous hour itself.
 
 	Falls back to the civil (UTC-reading) inverse if the local constructor
 	rejects the fields, rather than raising where it previously returned."
@@ -1392,12 +1435,17 @@ time >> mktime: structTime [
 	CPython's algorithm: guess the offset, correct, and check.  A wall clock
 	that no instant maps to (a spring-forward gap) or that two map to (a
 	fall-back fold) is resolved the way CPython's mktime does with
-	tm_isdst = -1, by keeping the first solution found."
+	tm_isdst = -1, by keeping the first solution found.  A tm_isdst of 0 or
+	1 chooses the instant of that kind (___utcOfLocal___:isdst:), as C's
+	mktime does."
 	(self ___tzTable___) @env0:notNil ifTrue: [
 		| civil u1 t1 a b u2 t2 |
 		civil := ((time @env0:___epochDaysForYear___: year _month: mon _day: day)
 				@env0:* 86400)
 			@env0:+ (hour @env0:* 3600) @env0:+ (min @env0:* 60) @env0:+ sec.
+		isdst @env0:>= 0 ifTrue: [
+			(self ___utcOfLocal___: civil isdst: (isdst @env0:> 0 ifTrue: [1] ifFalse: [0]))
+				@env0:ifNotNil: [:instant | ^ instant @env0:asFloat]].
 		a := ((self ___tzEntryAt___: civil) @env0:at: 1).
 		u1 := civil @env0:- a.
 		t1 := u1 @env0:+ ((self ___tzEntryAt___: u1) @env0:at: 1).
