@@ -4252,6 +4252,58 @@ AbstractNode >> ___rootModuleSource___ [
 
 ]
 
+{ #category : 'Grail-code generation' }
+AbstractNode >> ___scopeIsAClassBody___ [
+	"Whether the scope this node's code runs in is a CLASS BODY: the test CPython
+	makes for CO_METHOD (the parent symtable entry is a ClassBlock), asked of a
+	def or a lambda (#2876).
+
+	Walks out through the parent links.  Statements (``if'', ``for'', ``try'',
+	``with'', ``match'') make no scope.  Of the nodes that do, the PARTS differ,
+	as CPython's symtable has them:
+
+	- a class: its BODY is the class scope; its bases and keywords run where
+	  the statement stands, unless type parameters put them in an annotation
+	  scope; its decorators always run where it stands;
+	- a def: its body, its return annotation and its type parameters are scopes
+	  of their own, and so is a parameter's annotation (an ArgAst); its
+	  decorators and DEFAULTS run where the def stands;
+	- a lambda: its body is its scope, its defaults are not;
+	- a comprehension or generator expression: its scope holds everything but
+	  the FIRST iterable, which runs outside it.
+
+	Reaching the module, or running out of parents, answers false."
+
+	| child node |
+	child := self.
+	node := parent.
+	[node notNil] whileTrue: [
+		(node isKindOf: ModuleAst) ifTrue: [^ false].
+		(node isKindOf: ClassDefAst) ifTrue: [
+			child == node body ifTrue: [^ true].
+			((node type_params ifNil: [#()]) notEmpty
+				and: [((node decorator_list ifNil: [#()]) includes: child) not])
+					ifTrue: [^ false]].
+		(node isKindOf: FunctionDefAst) ifTrue: [
+			(child == node body or: [child == node returns
+				or: [(node type_params ifNil: [#()]) includes: child]])
+					ifTrue: [^ false]].
+		(node isKindOf: LambdaAst) ifTrue: [
+			child == node body ifTrue: [^ false]].
+		(node isKindOf: ArgumentsAst) ifTrue: [
+			(child isKindOf: ArgAst) ifTrue: [^ false]].
+		(node isKindOf: ComprehensionAst) ifTrue: [
+			(child == node iter and: [node ___isFirstGenerator___])
+				ifFalse: [^ false]].
+		((node isKindOf: ListCompAst) or: [(node isKindOf: SetCompAst)
+			or: [(node isKindOf: DictCompAst) or: [node isKindOf: GeneratorExpAst]]])
+				ifTrue: [(child isKindOf: ComprehensionAst) ifFalse: [^ false]].
+		child := node.
+		node := node parent].
+	^ false
+
+]
+
 { #category : 'Grail-codegen helpers' }
 AbstractNode >> ___scopeNodeDeclaresGlobal___: aScopeNode named: aSymbol [
 	"Does aScopeNode's own scope declare ``global aSymbol''?  Works for a

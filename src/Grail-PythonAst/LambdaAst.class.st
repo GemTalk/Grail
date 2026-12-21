@@ -112,7 +112,9 @@ LambdaAst >> ___coFlagsFor___: aQualname [
 	qualname shows as a ``<locals>'' step, and which CPython sets for a
 	lambda in a class body only when that class is itself inside a function.
 	The kind bits do not arise: a lambda cannot be ``async'', and a generator
-	lambda (``lambda: (yield)'') is not distinguished here."
+	lambda (``lambda: (yield)'') is not distinguished here.  CO_METHOD
+	(16r8000000) marks a lambda whose scope is a class body
+	(___scopeIsAClassBody___, #2876)."
 
 	| flags |
 	flags := 3.
@@ -121,6 +123,7 @@ LambdaAst >> ___coFlagsFor___: aQualname [
 		args kwarg notNil ifTrue: [flags := flags + 8]].
 	((aQualname asString findString: '<locals>' startingAt: 1) > 0)
 		ifTrue: [flags := flags + 16].
+	self ___scopeIsAClassBody___ ifTrue: [flags := flags + 16r8000000].
 	^ flags
 
 ]

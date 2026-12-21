@@ -373,7 +373,7 @@ FunctionDefAst >> ___coFlags___: isNested [
 	    4  CO_VARARGS         256   CO_ITERABLE_COROUTINE (a decorator's doing)
 	    8  CO_VARKEYWORDS     512   CO_ASYNC_GENERATOR
 	   16  CO_NESTED
-	   32  CO_GENERATOR
+	   32  CO_GENERATOR       16r8000000  CO_METHOD
 
 	OPTIMIZED and NEWLOCALS are set on every function code object in CPython --
 	they distinguish a function's namespace from a module's or a class body's,
@@ -389,7 +389,11 @@ FunctionDefAst >> ___coFlags___: isNested [
 
 	CO_ITERABLE_COROUTINE is not emitted because it is set by
 	``types.coroutine'' at runtime, not by the compiler, and CO_NOFREE is
-	deprecated in CPython and always clear."
+	deprecated in CPython and always clear.
+
+	CO_METHOD (3.14) marks a def whose scope is a class body
+	(___scopeIsAClassBody___); a PEP 695 generic def's scope is its annotation
+	scope, so it has none (#2876)."
 
 	| flags |
 	flags := 3.
@@ -402,6 +406,9 @@ FunctionDefAst >> ___coFlags___: isNested [
 			flags := flags + (self isGenerator ifTrue: [512] ifFalse: [128])]
 		ifFalse: [
 			self isGenerator ifTrue: [flags := flags + 32]].
+	((type_params isNil or: [type_params isEmpty])
+		and: [self ___scopeIsAClassBody___])
+			ifTrue: [flags := flags + 16r8000000].
 	^ flags
 
 ]
