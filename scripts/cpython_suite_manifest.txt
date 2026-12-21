@@ -1199,10 +1199,11 @@ test.test_codecencodings_tw
 #
 #   pkg                8t 4F 1E    t4.py and t7.py are imported where the
 #                                  package directories t4/ and t7/ should
-#                                  win (test_4, test_7); dir() inside
+#                                  win (test_4, test_7; #2735); dir() inside
 #                                  exec(code, globals, locals) lists the
-#                                  globals too (test_2, test_5); a package's
-#                                  dir() has no __cached__ or __doc__ (test_6)
+#                                  globals too (test_2, test_5; #2736); a
+#                                  package's dir() has no __cached__ or
+#                                  __doc__ (test_6)
 #   zipimport_support  4t 4E       zipimport has no _zip_directory_cache (4)
 test.test_pkg
 test.test_zipimport_support
