@@ -16,6 +16,24 @@ memoryview class >> ___builtinExporters___ [
 
 ]
 
+{ #category : 'Grail-Buffer Protocol' }
+memoryview class >> ___bytesExportedBy___: anExporter [
+	"A copy of the bytes anExporter's own __buffer__ (PEP 688) exports, with the
+	export released as soon as they are copied, as a C consumer that reads a
+	``y*'' buffer releases it.  bytes(x), bytearray(x), b''.join, BytesIO.write
+	and the rest used to take __buffer__'s view and drop it, so an exporter's
+	__release_buffer__ never ran and an array.array, whose items live in a
+	bytearray it exports, refused to resize until a collection found the view
+	unreachable (#2815).
+
+	The view asked for is PyBUF_SIMPLE's, as those consumers ask."
+
+	| view |
+	view := self ___overExported___: anExporter flags: 0.
+	^ [view tobytes] @env0:ensure: [view release]
+
+]
+
 { #category : 'Grail-Instance Creation' }
 memoryview class >> ___definesPythonHook___: aSelector for: anObject [
 	"Whether anObject's class has its own aSelector -- __buffer__: or
@@ -95,12 +113,13 @@ memoryview class >> ___isReadOnly___: anObject [
 	Python type NAME instead, which answered nil here and silently made every view
 	read-only; the fixture's write_through check is what caught it.
 
-	A source that is not a ByteArray at all -- array.array -- is WRITABLE when it
-	offers the byte-level write hook ``_grail_set_byte(i, v)'', which is how
-	__setitem__ reaches it (see there).  CPython's view over an array is
-	writable, and struct.pack_into into ``memoryview(array('b', ...))'' is the
-	idiom test_struct's _test_pack_into is built on; answering read-only made
-	both of its pack_into tests ``cannot modify read-only memory''."
+	A source that is not a ByteArray at all is WRITABLE when it offers the
+	byte-level write hook ``_grail_set_byte(i, v)'', which is how __setitem__
+	reaches it (see there).  array.array was such a source until it became a
+	port of arraymodule.c: its view is now the one its __buffer__ exports, over
+	the bytearray that holds its items, and struct.pack_into into
+	``memoryview(array('b', ...))'' -- the idiom test_struct's _test_pack_into is
+	built on -- writes there."
 
 	(anObject isKindOf: ByteArray) ifTrue: [^ (anObject isKindOf: bytearray) @env0:not].
 	"A C extension's object says, in its buffer."
@@ -285,6 +304,28 @@ memoryview class >> ___underlyingNotWritableMessage [
 
 ]
 
+{ #category : 'Grail-Buffer Protocol' }
+memoryview class >> ___withWritableExportOf___: anExporter ifReadOnly: aRefusal do: aBlock [
+	"aBlock's value for the view anExporter's own __buffer__ (PEP 688) answers
+	when asked for a WRITABLE buffer, released when aBlock is done, as a C
+	consumer's ``w*'' conversion gets its Py_buffer and PyBuffer_Release lets it
+	go -- so anExporter's __release_buffer__ runs.  An array.array is the
+	exporter that needs it: it holds its items in a bytearray it exports, and
+	until the export is released it refuses to resize (#2815).
+
+	A refused export -- a read-only view, or a BufferError __buffer__ raises
+	itself -- answers aRefusal's value instead: the w* conversion clears the
+	error and raises its own TypeError naming the argument, as
+	_PyArg_BadArgument does.  Every other exception propagates."
+
+	| view |
+	view := [self ___overExported___: anExporter flags: 1]
+		@env0:on: BufferError do: [:ex | ex @env0:return: nil].
+	view @env0:isNil ifTrue: [^ aRefusal @env0:value].
+	^ [aBlock @env0:value: view] @env0:ensure: [view release]
+
+]
+
 { #category : 'Grail-Instance Creation' }
 memoryview class >> __from_flags: positional kw: keywords [
 
@@ -379,6 +420,40 @@ memoryview class >> _new: positional kw: keywords [
 	arguments := TypeError @env0:___argumentsOf___: positional keywords: keywords
 		named: #('object') positionalOnly: 0 required: 1 for: 'memoryview'.
 	^ self __new__: (arguments @env0:at: 1)
+
+]
+
+{ #category : 'Grail-Private' }
+memoryview >> ___byteFor___: value [
+	"The byte ``mv[i] = value'' stores in this one-byte view, checked as
+	CPython's pack_single checks it (Objects/memoryobject.c): an int -- or an
+	object with __index__ -- in the format's range, 0 to 255 for 'B' and -128
+	to 127 for 'b', whose item is stored as its two's complement; and for 'c'
+	a bytes of length 1.  Anything else is ``invalid type'', a TypeError, and
+	an int out of range ``invalid value'', a ValueError.  Every format used to
+	be checked as 'B', so ``memoryview(array('b', ...))[0] = -5'' was refused,
+	and a str was a ValueError."
+
+	| fmt v |
+	fmt := (self @env0:dynamicInstVarAt: #'format') @env0:asString.
+	fmt @env0:= 'c' ifTrue: [
+		(value isKindOf: bytes) ifFalse: [
+			^ TypeError ___signal___: 'memoryview: invalid type for format ''c'''].
+		value @env0:size @env0:= 1 ifFalse: [
+			^ ValueError ___signal___: 'memoryview: invalid value for format ''c'''].
+		^ value @env0:at: 1].
+	v := (value isKindOf: Integer)
+		ifTrue: [value]
+		ifFalse: [value ___hasIndexDunder___ ifTrue: [value ___asIndex___] ifFalse: [nil]].
+	v @env0:isNil ifTrue: [
+		^ TypeError ___signal___: 'memoryview: invalid type for format ''' @env0:, fmt @env0:, ''''].
+	fmt @env0:= 'b' ifTrue: [
+		(v @env0:between: -128 and: 127) ifFalse: [
+			^ ValueError ___signal___: 'memoryview: invalid value for format ''b'''].
+		^ v @env0:bitAnd: 255].
+	(v @env0:between: 0 and: 255) ifFalse: [
+		^ ValueError ___signal___: 'memoryview: invalid value for format ''' @env0:, fmt @env0:, ''''].
+	^ v
 
 ]
 
@@ -779,7 +854,7 @@ memoryview >> ___sourceBytes___ [
 	o @env0:___foreignProxy___ @env0:notNil ifTrue: [
 		^ (CPythonShim @env0:current) @env0:foreignBuffer: o @env0:___foreignProxy___ @env0:cPtr
 			mode: 1 index: 0 value: 0].
-	"array.array and anything else that can render itself as bytes."
+	"Anything else that can render itself as bytes."
 	^ [o @env1:tobytes]
 		@env0:on: AbstractException
 		do: [:ex |
@@ -797,6 +872,29 @@ memoryview >> ___step___ [
 
 	^ ([self @env0:dynamicInstVarAt: #'_step'] @env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]) ifNil: [1]
+
+]
+
+{ #category : 'Grail-Private' }
+memoryview >> ___storeByte___: aByte at: anIndex [
+	"Store aByte, 0 to 255, as item anIndex of this one-byte view, through to
+	the SOURCE, offset by this view's window -- writing into ___viewBytes___
+	would write into the copy a sliced view answers, and the source would never
+	see it.
+
+	A source that is not a ByteArray renders its bytes as a COPY (tobytes), so
+	writing there would be lost; it takes the write itself, through the hook
+	___isReadOnly___: checked for.  The hook's index is a byte offset into the
+	whole source, which it maps onto its own items."
+
+	| at bytes |
+	"A stepped view's item i sits ``step'' items apart; itemsize is 1 here."
+	at := (self @env0:dynamicInstVarAt: #'_offset') @env0:+ (anIndex @env0:* self ___step___).
+	bytes := self @env0:dynamicInstVarAt: #'_obj'.
+	(bytes isKindOf: ByteArray) ifFalse: [
+		bytes @env1:_grail_set_byte: at _: aByte.
+		^ self].
+	self ___sourceBytes___ @env0:at: at @env0:+ 1 put: aByte
 
 ]
 
@@ -896,8 +994,8 @@ memoryview >> ___writableWindowIfNone: aBlock [
 	(((self @env0:dynamicInstVarAt: #'readonly') @env0:= true)
 		@env0:or: [self ___isContiguous___ @env0:not])
 		ifTrue: [^ aBlock @env0:value].
-	"A source that is not a ByteArray -- an array.array -- renders its bytes
-	here as a COPY, so a bulk write into them would vanish.  Such a view is
+	"A source that is not a ByteArray -- a C extension's object -- renders its
+	bytes here as a COPY, so a bulk write into them would vanish.  Such a view is
 	written through a 'B' view over the same bytes, which takes the bulk write
 	one byte at a time (memoryview >> replaceFrom:to:with:startingAt:)."
 	((self @env0:dynamicInstVarAt: #'_obj') isKindOf: ByteArray) ifFalse: [
@@ -1103,19 +1201,23 @@ memoryview >> __setitem__: index _: value [
 	"``mv[i] = v'' -- write THROUGH to the source, which is the other half of
 	being a view.
 
-	Byte formats only.  A wider format would need to split the value back across
-	itemsize bytes, and nothing in the corpus does that yet -- so it raises
-	rather than silently writing the low byte."
+	One-byte formats only -- 'B', 'b' and 'c', each checked as CPython checks
+	it (___byteFor___:).  A wider format would need to split the value back
+	across itemsize bytes (#2816), so it raises rather than silently writing
+	the low byte."
 
-	| n i bytes itemsize at |
+	| n i itemsize |
 	self ___checkReleased___.
 	((self @env0:dynamicInstVarAt: #'readonly') @env0:= true) ifTrue: [
 		TypeError ___signal___: 'cannot modify read-only memory'].
-	"``mv[a:b] = data'' -- the same sub-view mv[a:b] answers, written item by
-	 item through the integer path below, so a stepped slice and a non-ByteArray
-	 source are handled once.  It fell into that path whole and sent < to the
-	 slice, an MNU no Python handler sees (ssl's recv_into reads into
-	 ``view[:n]'')."
+	itemsize := self @env0:dynamicInstVarAt: #'itemsize'.
+	itemsize @env0:= 1 ifFalse: [
+		NotImplementedError ___signal___:
+			'memoryview: assignment is implemented for byte formats only'].
+	"``mv[a:b] = data'' -- the same sub-view mv[a:b] answers, written byte by
+	 byte, so a stepped slice and a non-ByteArray source are handled once.  It
+	 fell into the integer path whole and sent < to the slice, an MNU no Python
+	 handler sees (ssl's recv_into reads into ``view[:n]'')."
 	(index isKindOf: slice) ifTrue: [ | sub src |
 		sub := self ___sliceView___: index.
 		src := (value isKindOf: memoryview)
@@ -1128,36 +1230,14 @@ memoryview >> __setitem__: index _: value [
 			ValueError ___signal___:
 				'memoryview assignment: lvalue and rvalue have different structures'].
 		0 @env0:to: src @env0:size @env0:- 1 do: [:j |
-			sub __setitem__: j _: (src @env0:at: j @env0:+ 1)].
+			sub ___storeByte___: (src @env0:at: j @env0:+ 1) at: j].
 		^ None].
-	itemsize := self @env0:dynamicInstVarAt: #'itemsize'.
-	itemsize @env0:= 1 ifFalse: [
-		NotImplementedError ___signal___:
-			'memoryview: assignment is implemented for byte formats only'].
 	n := self __len__.
 	i := index.
 	i @env0:< 0 ifTrue: [i := i @env0:+ n].
 	(i @env0:< 0 @env0:or: [i @env0:>= n]) ifTrue: [
 		IndexError ___signal___: 'index out of bounds on dimension 1'].
-	((value isKindOf: Integer) and: [value @env0:>= 0 and: [value @env0:<= 255]])
-		ifFalse: [
-			ValueError ___signal___: 'memoryview: invalid value for format ''B'''].
-	"The SOURCE, offset by this view's window -- writing into ___viewBytes___
-	 would write into the copy a sliced view answers, and the source would never
-	 see it.
-
-	 A source that is not a ByteArray renders its bytes as a COPY (tobytes), so
-	 writing there would be lost; it takes the write itself, through the hook
-	 ___isReadOnly___: checked for.  The hook's index is a byte offset into the
-	 whole source, which it maps onto its own items."
-	"A stepped view's item i sits ``step'' items apart; itemsize is 1 here."
-	at := (self @env0:dynamicInstVarAt: #'_offset') @env0:+ (i @env0:* self ___step___).
-	bytes := self @env0:dynamicInstVarAt: #'_obj'.
-	(bytes isKindOf: ByteArray) ifFalse: [
-		bytes @env1:_grail_set_byte: at _: value.
-		^ None].
-	bytes := self ___sourceBytes___.
-	bytes @env0:at: at @env0:+ 1 put: value.
+	self ___storeByte___: (self ___byteFor___: value) at: i.
 	^ None
 
 ]

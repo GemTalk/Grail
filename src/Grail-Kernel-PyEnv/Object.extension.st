@@ -20856,10 +20856,14 @@ Object >> ___raiseUnhashableType___ [
 	unhashable at creation has (ClassDefAst >> ___unhashableByClassBody___).
 
 	It reads the class at RUNTIME, so a SUBCLASS that does not define its own
-	__hash__ inherits the raise and reports ITSELF, which is what CPython does."
+	__hash__ inherits the raise and reports ITSELF, which is what CPython does.
+
+	The name is the type's tp_name (___pyTypeNameForError___), not the
+	GemStone class's: array.py defines its class as _array, and this said
+	``unhashable type: '_array''' where CPython says 'array.array'."
 
 	^ TypeError ___signal___: 'unhashable type: ''' @env0:,
-		(self @env0:class @env0:name @env0:asString) @env0:, ''''
+		self ___pyTypeNameForError___ @env0:asString @env0:, ''''
 
 ]
 
