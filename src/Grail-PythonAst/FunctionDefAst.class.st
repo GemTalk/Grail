@@ -160,7 +160,7 @@ FunctionDefAst >> ___bodyHolds___: aNode [
 	evaluates."
 
 	^ body == aNode
-		or: [(body isKindOf: SequenceableCollection) and: [body identityIncludes: aNode]]
+		or: [(body isKindOf: SequenceableCollection) and: [body includesIdentical: aNode]]
 
 ]
 
