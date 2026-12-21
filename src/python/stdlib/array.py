@@ -14,9 +14,9 @@ except that the type of objects stored in them is constrained.
 # are writes to the array.
 #
 # Reads go through a memoryview cast to the item format, kept until the
-# array is next resized, because one is ~0.9us an item where struct is ~10.
-# Grail's memoryview casts only the integer formats, so 'f' and 'd' read
-# through struct.  'u' and 'w' read through an 'I' view and chr().
+# array is next resized, because one is ~0.9us an item where struct is ~10
+# (an 'f' or 'd' item ~3us where struct is ~30).  'u' and 'w' read through
+# an 'I' view and chr().
 #
 # Buffer exports (PEP 688).  CPython refuses to resize an array while a view
 # of it is alive.  __buffer__ registers the view it answers with
@@ -27,8 +27,9 @@ except that the type of objects stored in them is constrained.
 # ends the export at once.  The bytearray's BufferError is reworded as the
 # array's.
 #
-# A view of an 'f' or 'd' array has format 'B', and of a 'u' or 'w' array
-# 'I': Grail's memoryview has no 'f', 'd', 'u' or 'w' format (#2816).
+# A view of a 'u' or 'w' array has format 'I', not CPython's 'u' or 'w':
+# those are formats a memoryview can export but not cast to, and Grail's
+# memoryview has only the formats it can cast to.
 #
 # The class is defined as _array and aliased: a top-level class named the
 # same as its module (array.array) collides in Grail's symbol resolution --
@@ -186,7 +187,7 @@ def _conv_u(v):
     return ord(v)
 
 
-# typecode -> (typecode, itemsize, struct code, cast format or None,
+# typecode -> (typecode, itemsize, struct code, cast format,
 #              converter, unicode?, integer?, signed?)
 _DESCR = {
     'b': ('b', 1, 'b', 'b', _conv_b, False, True, True),
@@ -201,8 +202,8 @@ _DESCR = {
     'L': ('L', 8, 'Q', 'L', _as_unsigned_long, False, True, False),
     'q': ('q', 8, 'q', 'q', _conv_q, False, True, True),
     'Q': ('Q', 8, 'Q', 'Q', _conv_Q, False, True, False),
-    'f': ('f', 4, 'f', None, _conv_f, False, False, False),
-    'd': ('d', 8, 'd', None, _conv_d, False, False, False),
+    'f': ('f', 4, 'f', 'f', _conv_f, False, False, False),
+    'd': ('d', 8, 'd', 'd', _conv_d, False, False, False),
 }
 
 # The unsigned struct code of each item size: moving items without reading
@@ -444,10 +445,10 @@ class _array:
         v = self._v
         d = self._d
         if v is None:
-            if d[3] is None or not self._miss:
+            if not self._miss:
                 # One read after a resize goes through struct; the second
                 # builds the view, which costs ~37us and pays from then on.
-                self._miss = d[3] is not None
+                self._miss = True
                 x = _struct.unpack_from('<' + d[2], self._b, i * d[1])[0]
                 return chr(x) if d[5] else x
             v = self._v = memoryview(self._b).cast(d[3])
@@ -725,10 +726,7 @@ class _array:
     # -- buffer protocol (PEP 688) --------------------------------------
 
     def __buffer__(self, flags):
-        view = memoryview(self._b)
-        d = self._d
-        if d[3] is not None:
-            view = view.cast(d[3])
+        view = memoryview(self._b).cast(self._d[3])
         _grail._export_while_reachable(view)
         return view
 
