@@ -369,7 +369,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 Object class >> ___cpythonNativeStdlibFunctions___ [
 	"Each top-level module of Grail's stdlib that CPython has, with the
 	module-level defs that are not Python functions there -- a builtin, a
-	bound method, a special form.  258 names in 45 modules; a module with none
+	bound method, a special form.  278 names in 47 modules; a module with none
 	is listed with an empty array, so that it is known.  See
 	___grailMayStandInForABuiltin___:.
 
@@ -377,6 +377,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 	do not edit by hand."
 
 	^ #(
+		'_blake2' #()
 		'_codecs' #( '_unregister_error' 'ascii_decode' 'ascii_encode' 'charmap_build' 'charmap_decode' 'charmap_encode' 'decode' 'encode' 'escape_decode' 'escape_encode' 'latin_1_decode' 'latin_1_encode' 'lookup' 'lookup_error' 'raw_unicode_escape_decode' 'raw_unicode_escape_encode' 'readbuffer_encode' 'register' 'register_error' 'unicode_escape_decode' 'unicode_escape_encode' 'unregister' 'utf_16_be_decode' 'utf_16_be_encode' 'utf_16_decode' 'utf_16_encode' 'utf_16_ex_decode' 'utf_16_le_decode' 'utf_16_le_encode' 'utf_32_be_decode' 'utf_32_be_encode' 'utf_32_decode' 'utf_32_encode' 'utf_32_ex_decode' 'utf_32_le_decode' 'utf_32_le_encode' 'utf_7_decode' 'utf_7_encode' 'utf_8_decode' 'utf_8_encode' )
 		'_codecs_cn' #( 'getcodec' )
 		'_codecs_hk' #( 'getcodec' )
@@ -385,12 +386,14 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'_codecs_kr' #( 'getcodec' )
 		'_codecs_tw' #( 'getcodec' )
 		'_colorize' #()
+		'_hashlib' #( 'compare_digest' 'get_fips_mode' 'hmac_digest' 'hmac_new' 'new' 'openssl_md5' 'openssl_sha1' 'openssl_sha224' 'openssl_sha256' 'openssl_sha384' 'openssl_sha3_224' 'openssl_sha3_256' 'openssl_sha3_384' 'openssl_sha3_512' 'openssl_sha512' 'openssl_shake_128' 'openssl_shake_256' 'pbkdf2_hmac' 'scrypt' )
 		'_multibytecodec' #()
 		'_operator' #( '_compare_digest' )
 		'_py_warnings' #()
 		'_pydatetime' #()
 		'_pydecimal' #()
 		'_pyio' #( 'Lock' '_open_code_with_warning' 'open' )
+		'_sha3' #()
 		'_signal' #( 'alarm' 'default_int_handler' 'getsignal' 'pause' 'raise_signal' 'set_wakeup_fd' 'signal' 'strsignal' 'valid_signals' )
 		'_ssl' #( 'RAND_add' 'RAND_bytes' 'RAND_status' '_test_decode_cert' 'get_default_verify_paths' 'nid2obj' 'txt2obj' )
 		'_string' #( 'formatter_field_name_split' 'formatter_parser' )
@@ -402,6 +405,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'abc' #( 'get_cache_token' )
 		'annotationlib' #()
 		'argparse' #()
+		'array' #( '_array_reconstructor' )
 		'ast' #()
 		'atexit' #( '_clear' '_ncallbacks' '_run_exitfuncs' 'register' 'unregister' )
 		'base64' #()
@@ -430,6 +434,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'gettext' #()
 		'glob' #( '_compile_pattern' )
 		'gzip' #()
+		'hashlib' #()
 		'heapq' #( 'heapify' 'heapify_max' 'heappop' 'heappop_max' 'heappush' 'heappush_max' 'heappushpop' 'heappushpop_max' 'heapreplace' 'heapreplace_max' )
 		'hmac' #()
 		'imaplib' #()
@@ -441,10 +446,12 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'mailbox' #()
 		'marshal' #( 'dump' 'dumps' 'load' 'loads' )
 		'mimetypes' #()
+		'modulefinder' #()
 		'netrc' #()
 		'ntpath' #()
 		'nturl2path' #()
 		'operator' #( 'abs' 'add' 'and_' 'call' 'concat' 'contains' 'countOf' 'delitem' 'eq' 'floordiv' 'ge' 'getitem' 'gt' 'iadd' 'iand' 'iconcat' 'ifloordiv' 'ilshift' 'imatmul' 'imod' 'imul' 'index' 'indexOf' 'inv' 'invert' 'ior' 'ipow' 'irshift' 'is_' 'is_none' 'is_not' 'is_not_none' 'isub' 'itruediv' 'ixor' 'le' 'length_hint' 'lshift' 'lt' 'matmul' 'mod' 'mul' 'ne' 'neg' 'not_' 'or_' 'pos' 'pow' 'rshift' 'setitem' 'sub' 'truediv' 'truth' 'xor' )
+		'optparse' #()
 		'pdb' #()
 		'pickle' #( '_dump' '_dumps' '_load' '_loads' )
 		'pickletools' #()
@@ -453,6 +460,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'plistlib' #()
 		'posixpath' #( 'normpath' 'splitroot' )
 		'pprint' #()
+		'py_compile' #()
 		'pyclbr' #()
 		'pydoc' #()
 		'pyexpat' #( 'ErrorString' 'ParserCreate' )
