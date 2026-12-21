@@ -196,15 +196,29 @@ def use_modules(n):
 
 def use_dep(n):
     return DEP.read(n)
+
+
+def use_dep_names(n):
+    return DEP.names()
 ' , shapes.
 write value: 'grail_cmi_dep.py' value: 'DTAG = "dep"
 with open("ROOT/runs.log", "a") as _f:
     _f.write("grail_cmi_dep\n")
 
 
+FLAG = True
+
+
 class Dep:
     def read(self, n):
         return ("dep", n, DTAG)
+
+    if FLAG:
+        def guarded(self):
+            return 1
+
+    def names(self):
+        return (DTAG, type(self).guarded.__qualname__)
 '.
 write value: 'other.py' value: 'TAG = "other"
 '.
@@ -213,9 +227,19 @@ with open("ROOT/runs.log", "a") as _f:
     _f.write("grail_cmi_helper\n")
 
 
+FLAG = True
+
+
 class HelperK:
     def read(self, n):
         return ("helperk", n, HTAG)
+
+    if FLAG:
+        def guarded(self):
+            return 1
+
+    def names(self):
+        return (HTAG, type(self).guarded.__qualname__)
 '.
 write value: 'app/top.py' value: 'TAG = "top"
 with open("ROOT/runs.log", "a") as _f:
@@ -226,10 +250,14 @@ HK = grail_cmi_helper.HelperK()
 
 def use_helper(n):
     return HK.read(n)
+
+
+def use_helper_names(n):
+    return HK.names()
 ' , shapes.
 [
   main := importlib runPath: root , '/script.py'.
-  #(#safe #use_chain #use_modules #use_dep #use_local #use_nested #use_host_direct #use_host_local) do: [:k |
+  #(#safe #use_chain #use_modules #use_dep #use_dep_names #use_local #use_nested #use_host_direct #use_host_local) do: [:k |
     UserGlobals at: ('Grail_cmi_script_' , k) asSymbol put: (main @env1:___pyAttrLoad___: k)].
   instances := #('itertools' 're' 'dataclasses' 'threading') collect: [:nm | mods at: nm otherwise: nil].
   check value: 'A: script.py imported itertools, re, dataclasses and threading, registered'
@@ -276,7 +304,7 @@ app := UserGlobals at: #'Grail_cmi_app'.
 [
   System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
   main := importlib runPath: root , '/app/top.py'.
-  #(#use_helper #use_local #use_nested #use_host_direct #use_host_local) do: [:k |
+  #(#use_helper #use_helper_names #use_local #use_nested #use_host_direct #use_host_local) do: [:k |
     UserGlobals at: ('Grail_cmi_app_' , k) asSymbol put: (main @env1:___pyAttrLoad___: k)].
   check value: 'A2: the app''s __main__ is committed with its functions' value: System commitTransaction.
   check value: 'A2: and is' value: main isCommitted.
@@ -347,10 +375,18 @@ dep := UserGlobals at: #'Grail_cmi_dep_instance'.
   r := call value: #'Grail_cmi_script_use_dep' value: 4.
   check value: 'B: an un-registered module''s method reads its committed global' value: r asString = '(''dep'', 4, ''dep'')'.
   check value: 'B: and its body did not run' value: (module ___sessionInstances___ at: dep class otherwise: nil) == dep.
+  "The function-names record (#2407) works with the class record: a def the
+  body made under a class-body if keeps its def-time name, not <closure>."
+  r := call value: #'Grail_cmi_script_use_dep_names' value: 4.
+  check value: 'B: the adopted module''s body-made function has its def-time __qualname__'
+    value: r asString = '(''dep'', ''Dep.guarded'')'.
   "#2853: the app's code, from a session not in the app."
   r := call value: #'Grail_cmi_app_use_helper' value: 7.
   check value: 'B: an app module''s method reads its committed global outside the app (#2853)'
     value: r asString = '(''helperk'', 7, ''helper'')'.
+  r := call value: #'Grail_cmi_app_use_helper_names' value: 7.
+  check value: 'B: and its body-made function has its def-time __qualname__ outside the app'
+    value: r asString = '(''helper'', ''HelperK.guarded'')'.
   r := call value: #'Grail_cmi_app_use_host_direct' value: 7.
   check value: 'B: an app''s module-level class reads the app''s __main__ globals outside the app'
     value: r asString = '(''host-direct'', 7, ''top'')'.
@@ -481,6 +517,8 @@ before := (GsFile openReadOnServer: root , '/runs.log') contents.
   importlib ___grailSetApp___: (UserGlobals at: #'Grail_cmi_app').
   check value: 'E: in the app, an app module''s method answers'
     value: (call value: #'Grail_cmi_app_use_helper' value: 8) asString = '(''helperk'', 8, ''helper'')'.
+  check value: 'E: and its body-made function has its def-time __qualname__'
+    value: (call value: #'Grail_cmi_app_use_helper_names' value: 8) asString = '(''helper'', ''HelperK.guarded'')'.
   check value: 'E: a local class answers'
     value: (call value: #'Grail_cmi_app_use_local' value: 8) asString = '(''a'', 8, ''top'')'.
   check value: 'E: a nested def answers'

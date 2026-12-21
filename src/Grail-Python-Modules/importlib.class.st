@@ -121,6 +121,15 @@ importlib class >> ___adoptRecordedInstanceOf___: aModuleClass [
 	"First, so a restore or session hook that reads the module's own globals
 	finds this instance instead of coming back here."
 	aModuleClass ___adoptInstance___: inst.
+	"A namespace the session does not read (an app it has not joined): the
+	lazy function-slot merge (___mergeCommittedFunctionSlots___) has to look
+	there too.  Session state only."
+	(ns == UserGlobals
+		or: [ns == (SessionTemps current at: #'GrailCurrentApp' otherwise: nil)])
+			ifFalse: [
+				(SessionTemps current at: #'GrailAdoptedNamespaces' otherwise: nil)
+					ifNil: [SessionTemps current at: #'GrailAdoptedNamespaces' put: (IdentitySet with: ns)]
+					ifNotNil: [:set | set add: ns]].
 	self ___grailReadingNamespace___: ns do: [
 		self ___restoreCanonicalMetaclasses___: aName.
 		self ___restoreCanonicalClassStructure___: aName.
@@ -10813,7 +10822,7 @@ importlib class >> ___mergeCommittedFunctionSlots___ [
 	Writes only SessionTemps, and PEEKS the registries: a read leaves nothing
 	to commit."
 
-	| temps merged seeded any |
+	| temps merged seeded any merge |
 	temps := SessionTemps current.
 	merged := temps at: #'GrailFunctionSlotsMerged' otherwise: nil.
 	merged isNil ifTrue: [
@@ -10824,13 +10833,19 @@ importlib class >> ___mergeCommittedFunctionSlots___ [
 		seeded := IdentitySet new.
 		temps at: #'GrailFunctionSlotsSeeded' put: seeded].
 	any := false.
-	self ___grailSessionNamespacesDo___: [:ns |
+	merge := [:ns |
 		(ns at: #'GrailCanonicalFunctionSlots' otherwise: nil) ifNotNil: [:reg |
 			reg keysAndValuesDo: [:modName :rec |
 				((rec isKindOf: Array) and: [(merged includes: rec) not]) ifTrue: [
 					merged add: rec.
 					ExecBlockAttrs ___seedRecord___: rec seeded: seeded.
 					any := true]]]].
+	self ___grailSessionNamespacesDo___: merge.
+	"And the namespaces of modules this session ADOPTED from outside the ones
+	it reads -- an app's module reached from a session outside the app
+	(___adoptRecordedInstanceOf___:): their functions are this session's too."
+	(temps at: #'GrailAdoptedNamespaces' otherwise: nil) ifNotNil: [:adopted |
+		adopted do: merge].
 	^ any
 
 ]
