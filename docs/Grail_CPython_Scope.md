@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 80 | 10 | 0 | 90 |
 | P2 | 31 | 3 | 0 | 34 |
 | P3 | 34 | 13 | 9 | 56 |
-| P4 | 28 | 29 | 18 | 75 |
-| **In-scope** | **173** | **55** | **27** | **255** |
+| P4 | 28 | 34 | 13 | 75 |
+| **In-scope** | **173** | **60** | **22** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **228 are wired into the harness** (P1 90 · P2 34 · P3 47 · P4 57) and **173 of those score OK**.
+Of the 255 in-scope modules, **233 are wired into the harness** (P1 90 · P2 34 · P3 47 · P4 62) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -392,7 +392,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | Status | Module | Rationale |
 |:------:|--------|-----------|
 | ✅ | `test___all__` | Meta-test asserting every stdlib module's __all__; depends on importing the whole library — low-priority hygiene check. *(edge — see below)* |
-|  | `test_array` | array.array typed buffers — C-backed; a pure reimplementation is possible but non-trivial. *(edge — see below)* |
+| ❗ | `test_array` | array.array typed buffers — C-backed in CPython; Grail's `array.py` is a port of `arraymodule.c` over a bytearray. *(edge — see below)* |
 | ✅ | `test_asyncio` | asyncio (vendored) — coroutine/task machinery is in-scope; the selector event loop needs a GemStone I/O bridge. *(edge — see below)* |
 | ❗ | `test_codecencodings_cn` | CJK (GB*) codec tables — large, C-table-backed; low priority. *(edge — see below)* |
 | ❗ | `test_codecencodings_hk` | CJK (HK) codec tables — large, C-table-backed; low priority. *(edge — see below)* |
@@ -408,7 +408,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ❗ | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
 | ❗ | `test_ftplib` | ftplib — FTP client (net stack). |
-|  | `test_hashlib` | hashlib — crypto digests; C/OpenSSL-accelerated but pure fallbacks exist. *(edge — see below)* |
+| ❗ | `test_hashlib` | hashlib — crypto digests; C/OpenSSL-accelerated but pure fallbacks exist. *(edge — see below)* |
 | ❗ | `test_hmac` | hmac — pure-Python over a hash. |
 | ✅ | `test_html` | html escaping/entities — pure (web stack). |
 | ✅ | `test_htmlparser` | html.parser — pure (web stack). |
@@ -430,11 +430,11 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ❗ | `test_pkg` | Package import semantics — import system. *(edge — see below)* |
 |  | `test_pkgutil` | pkgutil — package discovery utilities. |
 | ✅ | `test_plistlib` | plistlib — pure XML/binary plist parsing (Apple format). *(edge — see below)* |
-|  | `test_poplib` | poplib — POP3 client (net stack). |
+| ❗ | `test_poplib` | poplib — POP3 client (net stack). |
 | ✅ | `test_pulldom` | xml.dom.pulldom (vendored xml). |
 | ❗ | `test_pyclbr` | pyclbr — Python class browser (source parsing tool). *(edge — see below)* |
-|  | `test_pydoc` | pydoc — introspection + doc HTTP server. *(edge — see below)* |
-|  | `test_pyexpat` | pyexpat — C expat XML parser (needed under xml.etree). *(edge — see below)* |
+| ❗ | `test_pydoc` | pydoc — introspection + doc HTTP server. *(edge — see below)* |
+| ❗ | `test_pyexpat` | pyexpat — C expat XML parser (needed under xml.etree). *(edge — see below)* |
 | ✅ | `test_quopri` | quopri — quoted-printable (email encoding). |
 | ✅ | `test_robotparser` | robotparser — robots.txt (pure, web stack). |
 | ❗ | `test_runpy` | runpy — -m module execution (import/exec machinery). *(edge — see below)* |
@@ -763,7 +763,7 @@ re-tier. Grouped by the call to make:
 | `test_unicodedata` | P3 | unicodedata — large UCD tables (C-backed). |
 | `test_xpickle` | P3 | Cross-Python-version pickle compatibility. |
 | `test___all__` | P4 | Meta-test asserting every stdlib module's __all__; depends on importing the whole library — low-priority hygiene check. |
-| `test_array` | P4 | array.array typed buffers — C-backed; a pure reimplementation is possible but non-trivial. |
+| `test_array` | P4 | array.array typed buffers — C-backed in CPython; Grail's `array.py` is a port of `arraymodule.c` over a bytearray. |
 | `test_asyncio` | P4 | asyncio (vendored) — coroutine/task machinery is in-scope; the selector event loop needs a GemStone I/O bridge. |
 | `test_codecencodings_cn` | P4 | CJK (GB*) codec tables — large, C-table-backed; low priority. |
 | `test_codecencodings_hk` | P4 | CJK (HK) codec tables — large, C-table-backed; low priority. |
@@ -826,8 +826,13 @@ run: `test_doctest`, `test_future_stmt`, `test_importlib`, `test_tomllib`,
 CPython's `getopt` were vendored, and 266 with `test_xmlrpc` and
 `test_docxmlrpc` beside CPython's `xmlrpc`, 267 with `test_httpservers`
 beside CPython's `http.server` and `http.client`, 269 with `test_wsgiref` and
-`test_urllib2` beside CPython's `wsgiref`, and 270 on 2026-12-20 with
-`test_ordered_dict` beside CPython's pure-Python `OrderedDict`. Live per-module rows are
+`test_urllib2` beside CPython's `wsgiref`, 270 with `test_pyexpat`, once its
+parser object was CPython's, and 275 on 2026-12-20 with five more:
+`test_hashlib`, once `hashlib` was CPython's over Python `_hashlib`, `_blake2`
+and the builtin hash modules (#1432); `test_array`, once `array` was a port of
+`arraymodule.c`; `test_poplib`, once `select()` and `time.sleep(0)` yield the
+processor (#2676); `test_pydoc`; and `test_ordered_dict`, beside CPython's
+pure-Python `OrderedDict`. Live per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
 
@@ -854,7 +859,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_argparse`, `test_atexit`, `test_class`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_docxmlrpc`, `test_ftplib`, `test_future_stmt`, `test_getopt`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_httpservers`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_optparse`, `test_ordered_dict`, `test_pkg`, `test_pyclbr`, `test_runpy`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_urllib2`, `test_wsgiref`, `test_xml_dom_xmlbuilder`, `test_xmlrpc`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
+Wired, but not on the board until the next nightly measures them: `test_argparse`, `test_array`, `test_atexit`, `test_class`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_docxmlrpc`, `test_ftplib`, `test_future_stmt`, `test_getopt`, `test_hashlib`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_httpservers`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_optparse`, `test_ordered_dict`, `test_pkg`, `test_poplib`, `test_pyclbr`, `test_pydoc`, `test_pyexpat`, `test_runpy`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_urllib2`, `test_wsgiref`, `test_xml_dom_xmlbuilder`, `test_xmlrpc`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
@@ -920,10 +925,10 @@ modules whose Status was blank. Its results are in
 downloaded data. The six P3 modules among the 19 were wired then, and ten
 P4 modules on 2026-12-19: the web, mail and `xml.dom` ones and the five CJK
 codec modules, which score OK. Once `TestLoader.discover` existed, seven of
-the ten it blocked ran and were wired; `test_inspect` (`_pickle`),
-`test_pydoc` (`py_compile`, vendored since with `test_argparse`, so it is
-to be re-tried) and `test_pathlib` (#2674) still stop at import. Their
-scores and causes are in their comments in `scripts/cpython_suite_manifest.txt`.
+the ten it blocked ran and were wired, and `test_pydoc` on 2026-12-20, once
+`py_compile` was vendored; `test_inspect` (`_pickle`) and `test_pathlib`
+(#2674) still stop at import. Their scores and causes are in their comments
+in `scripts/cpython_suite_manifest.txt`.
 
 `test_argparse`, `test_getopt` and `test_optparse` were wired on 2026-12-19,
 once `py_compile`, `optparse` and CPython's `getopt` were vendored, and
@@ -942,7 +947,8 @@ their scores and causes are in their comment in
 `test_array`, `test_ordered_dict` and `test_class` failed at import on the
 blockers #1382 named, and `test_future_stmt` and `test_unittest` loaded no tests
 until `TestLoader.discover` existed (#1237; it has since 2026-12-19, and both
-are wired). `test_class`, `test_argparse` and `test_ordered_dict` have since been wired too.
+are wired). `test_class`, `test_argparse`, `test_array` and
+`test_ordered_dict` have since been wired too.
 
 The tables that stood here before #1382 went stale in ten days: `test_str`'s
 missing `_string` and `test_fstring`'s `\N{...}` had been fixed, and
