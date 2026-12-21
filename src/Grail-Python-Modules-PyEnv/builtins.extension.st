@@ -9131,10 +9131,13 @@ builtins >> format: aValue _: aFormatSpec [
 	THE SPEC IS CHECKED FIRST.  Unchecked, a non-str reached
 	___formatValue___:spec:, which sends #isEmpty to it -- and
 	``format(1, 2)'' answered ``a SmallInteger does not understand
-	#isEmpty'', an uncatchable Smalltalk error out of a builtin."
+	#isEmpty'', an uncatchable Smalltalk error out of a builtin.  Any Python
+	str passes, as ___isPyStr___ answers it: one holding a lone surrogate
+	(``f'{x:\\udc80>4}''', #2674) is a str CPython hands to __format__, and
+	asking for a CharacterCollection refused it as ``must be str, not str''."
 
 	| result |
-	(aFormatSpec @env0:isKindOf: CharacterCollection) ifFalse: [
+	(aFormatSpec @env0:___isPyStr___) ifFalse: [
 		^ TypeError ___signal___: ('format() argument 2 must be str, not '
 			@env0:, (self ___pyArgTypeName___: aFormatSpec))].
 	"AND SO IS THE RESULT.  __format__ is required to answer a str; CPython
