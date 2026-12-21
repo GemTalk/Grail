@@ -5109,6 +5109,8 @@ FunctionDefAst >> ___irSelfReboundName___ [
 	(``self = None'' to break a reference cycle; ``self = tuple.__new__(cls,
 	...)'' in __new__), else nil -- generateMethodSourceOn:'s own test, plus a
 	``del'' of the name, which unbinds it just as an assignment rebinds it.
+	A nested scope's ``nonlocal self'' store counts as a rebinding too
+	(___rebindsParameterNamed___:, #2790).
 
 	CPython treats the self/cls parameter as an ordinary rebindable local, so
 	such a method carries it in a TEMP rather than as the Smalltalk receiver."
@@ -5122,7 +5124,7 @@ FunctionDefAst >> ___irSelfReboundName___ [
 	``Grail could not compile this method (codegen gap)'' -- so handling it here
 	would make the IR path a superset of its own oracle and leave flag-off
 	broken for the same source.  It stays refused, under its own row."
-	^ (self assignedNamesInBody includes: selfName asSymbol)
+	^ (self ___rebindsParameterNamed___: selfName)
 		ifTrue: [selfName]
 		ifFalse: [nil]
 
@@ -6186,6 +6188,38 @@ FunctionDefAst >> ___rebindsAnEarlierModuleBinding___ [
 		((stmt isKindOf: AbstractNode) and: [stmt ___storesModuleSlot___: sym])
 			ifTrue: [^ true]].
 	^ false
+
+]
+
+{ #category : 'Grail-Module Method Compilation' }
+FunctionDefAst >> ___rebindsParameterNamed___: aSymbol [
+	"Whether this def rebinds its parameter aSymbol: its own body assigns it, or
+	a scope nested in it declares it ``nonlocal'' -- a nested def, a class body,
+	or a method of a class defined here, at any depth.  CPython's parameters are
+	ordinary locals, so such a store binds OUR name, and the method must read the
+	new value afterwards.
+
+	Asked for the RECEIVER parameter, which Grail carries as Smalltalk ``self''
+	and which cannot be assigned: a rebound receiver travels in a temp instead
+	(generateMethodSourceOn:, ___irSelfReboundName___), and NameAst's receiver
+	walks must then name that temp rather than ``self''.  Counting only the
+	body's own assignments left a nested store writing to ``self'', so
+
+	    def make2(self):
+	        class L:
+	            def set(s):
+	                nonlocal self
+	                self = 'reset'
+
+	did not compile on either codegen arm (#2790).
+
+	OVER-APPROXIMATES, as nonlocalDeclaredNamesInSubtree does: a nested def that
+	declares a middle def's own ``self'' nonlocal also counts.  The cost is the
+	generic object path for this method's receiver; a miss is a method that will
+	not compile."
+
+	^ (self assignedNamesInBody includes: aSymbol asSymbol)
+		or: [self nonlocalDeclaredNamesInSubtree includes: aSymbol asSymbol]
 
 ]
 
@@ -7883,14 +7917,16 @@ FunctionDefAst >> generateMethodSourceOn: aStream [
 	local (``self = None'' to break reference cycles in asgiref;
 	``self = tuple.__new__(cls, ...)'' in __new__).  Smalltalk's
 	``self'' pseudo-variable is not assignable, so when the body
-	rebinds it, carry the receiver in a ``_self'' block temp instead:
+	rebinds it -- or a nested scope does, through ``nonlocal''
+	(___rebindsParameterNamed___:, #2790) -- carry the receiver in a
+	``_self'' block temp instead:
 	declare the temp, initialise it from the receiver, and print the
 	body with CallAst selfParameterRebound set so NameAst emits the
 	transport identifier and every receiver fast path (instVar
 	read/store, self-send) degrades to the generic object paths."
 	selfName := CallAst selfParameterName.
 	selfRebound := selfName notNil
-		and: [self assignedNamesInBody includes: selfName asSymbol].
+		and: [self ___rebindsParameterNamed___: selfName].
 	"The transport temp needs the ``_'' prefix only when the param is a
 	Smalltalk pseudo-variable (``self'') that can't be declared as a
 	temp.  An ordinary self-param name (jinja2's ``Context.call(__self,
