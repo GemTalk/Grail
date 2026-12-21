@@ -1138,7 +1138,8 @@ test.test_pyclbr
 #                                  (26); _Writer has no .dialect (8); #1235
 #   ucn              18t  3E       unicodedata.ucd_3_2_0 has no lookup (2);
 #                                  one \N{...} name is unknown
-#   univnewlines     34t 12F 4E    TextIOWrapper has no .newlines (4);
+#   univnewlines     34t           OK since #2902's fix; it was 12F 4E: a
+#                                  text file had no .newlines (4) and no
 #                                  newline translation (12)
 #   atexit            8t, 8 skip   4 CPython-only, 3 need a subprocess, 1
 #                                  requires_resource('cpu'); CPython runs 7

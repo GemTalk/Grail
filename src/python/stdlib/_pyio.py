@@ -2736,7 +2736,14 @@ class TextIOWrapper(TextIOBase):
 
     @property
     def newlines(self):
-        return self._decoder.newlines if self._decoder else None
+        # GRAIL ADAPTATION: CPython's C TextIOWrapper answers None when its
+        # decoder has no ``newlines'' -- under newline='\r' or '\r\n' it is
+        # the codec's own, not an IncrementalNewlineDecoder -- where this
+        # raised AttributeError.  open() hands those two newlines to this
+        # class, so f.newlines answers as CPython's open() does.
+        if not self._decoder:
+            return None
+        return getattr(self._decoder, 'newlines', None)
 
     def _dealloc_warn(self, source):
         if dealloc_warn := getattr(self.buffer, "_dealloc_warn", None):

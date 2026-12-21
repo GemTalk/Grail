@@ -189,24 +189,131 @@ TextIOWrapper class >> _new: posArgs kw: kwArgs [
 
 { #category : 'Grail-Reading' }
 TextIOWrapper >> ___ioRead___: n [
-	"read(size=-1) - read up to size characters (approximated as bytes,
-	then completed to a whole trailing UTF-8 sequence); -1 / None means
-	read to EOF."
+	"read(size=-1) -- size characters, fewer only at the end of the file;
+	-1 or None reads to the end.  A character can be several bytes, and
+	under universal newlines \r\n reads as one, so the bytes are read a
+	chunk at a time (___readChunk___:) until that many characters have
+	been decoded.  This read n BYTES once, so read(n) of non-ASCII text, or
+	of text with \r\n endings, answered fewer than n characters."
 
-	| raw |
+	| text chunk |
 	self _checkReadable.
 	(n == nil @env0:or: [n == None @env0:or: [n @env0:< 0]]) ifTrue: [
-		^ self _decode: (self _readToEnd)].
-	raw := self _rawRead: n.
-	raw := self _completeUtf8Tail: raw.
-	^ self _decode: raw
+		^ self _decode: (self ___newlinesIn___: self _readToEnd atEnd: true)].
+	text := ''.
+	[(text @env0:size @env0:< n) @env0:and: [
+		chunk := self ___readChunk___: n @env0:- text @env0:size.
+		chunk @env0:isEmpty @env0:not]]
+			@env0:whileTrue: [text := text @env0:, chunk].
+	^ text
 
 ]
 
 { #category : 'Grail-Reading' }
 TextIOWrapper >> ___ioReadline___: limit [
+	"readline(size=-1): one line with its ending.  Under newline=None or ''
+	(universal newlines) a line ends at \n, \r\n or a \r on its own, and
+	under None that ending reads as \n; under '\n' it ends only at \n.
+	GsFile's nextLine stops at \n, so a lone \r earlier in what it read ends
+	the line there, and the file is put back just after it."
+
+	| nl f start line i |
 	self _checkReadable.
-	^ self _decode: (self _rawReadline: limit)
+	nl := self @env0:dynamicInstVarAt: #_newline.
+	(nl ~~ nil @env0:and: [nl @env0:size @env0:> 0]) ifTrue: [
+		^ self _decode: (self _rawReadline: limit)].
+	f := self @env0:dynamicInstVarAt: #_gsfile.
+	start := f @env0:position.
+	line := self _rawReadline: limit.
+	i := line @env0:indexOf: Character @env0:cr.
+	((i @env0:> 0) @env0:and: [(i @env0:< line @env0:size)
+		@env0:and: [(line @env0:at: i @env0:+ 1) ~~ Character @env0:lf]]) ifTrue: [
+			line := line @env0:copyFrom: 1 to: i.
+			f @env0:position: start @env0:+ i].
+	^ self _decode: (self ___newlinesIn___: line atEnd: false)
+
+]
+
+{ #category : 'Grail-Reading' }
+TextIOWrapper >> ___newlinesIn___: raw atEnd: atEnd [
+	"raw, bytes just read from the file, with this file's newline argument
+	applied as CPython's incremental newline decoder applies it: under
+	newline=None each \r\n and each lone \r reads as \n; under '' nothing
+	changes; under both, the kinds of ending seen are recorded for
+	``newlines''.  Under '\n' the bytes are answered as they are.  \r and \n
+	are one byte in each encoding this class decodes and never part of a
+	UTF-8 sequence, so this can work on the bytes.
+
+	A chunk that ends in \r may be the first half of a \r\n.  Unless atEnd
+	says nothing follows, the next byte is looked at: under None a \n there
+	is read now, so the pair becomes one \n; under '' it is left, and only
+	counted as part of the pair."
+
+	| nl translate cr lf seen out size i c |
+	nl := self @env0:dynamicInstVarAt: #_newline.
+	(nl ~~ nil @env0:and: [nl @env0:size @env0:> 0]) ifTrue: [^ raw].
+	translate := nl == nil.
+	cr := Character @env0:cr.
+	lf := Character @env0:lf.
+	seen := self @env0:dynamicInstVarAt: #_seennl.
+	seen == nil ifTrue: [seen := 0].
+	size := raw @env0:size.
+	i := 1.
+	((self @env0:dynamicInstVarAt: #_skipLf) == true) ifTrue: [
+		self @env0:dynamicInstVarAt: #_skipLf put: false.
+		(size @env0:> 0 @env0:and: [(raw @env0:at: 1) == lf]) ifTrue: [i := 2]].
+	(raw @env0:includes: cr) ifFalse: [
+		((seen @env0:bitAnd: 1) @env0:= 0 @env0:and: [
+			(raw @env0:indexOf: lf startingAt: i) @env0:> 0]) ifTrue: [
+				self @env0:dynamicInstVarAt: #_seennl put: (seen @env0:bitOr: 1)].
+		^ raw].
+	out := WriteStream @env0:on: (String @env0:new: size).
+	i @env0:= 2 ifTrue: [out @env0:nextPut: lf].
+	[i @env0:<= size] @env0:whileTrue: [
+		c := raw @env0:at: i.
+		c == cr
+			ifTrue: [ | pair |
+				i @env0:< size
+					ifTrue: [pair := (raw @env0:at: i @env0:+ 1) == lf]
+					ifFalse: [
+						pair := atEnd @env0:not
+							@env0:and: [((self @env0:dynamicInstVarAt: #_gsfile) @env0:peek) == lf].
+						(pair @env0:and: [translate]) ifTrue: [
+							(self @env0:dynamicInstVarAt: #_gsfile) @env0:next].
+						(pair @env0:and: [translate @env0:not]) ifTrue: [
+							self @env0:dynamicInstVarAt: #_skipLf put: true]].
+				pair
+					ifTrue: [
+						seen := seen @env0:bitOr: 4.
+						translate
+							ifTrue: [out @env0:nextPut: lf]
+							ifFalse: [
+								out @env0:nextPut: cr.
+								i @env0:< size ifTrue: [out @env0:nextPut: lf]].
+						i := i @env0:+ 2]
+					ifFalse: [
+						seen := seen @env0:bitOr: 2.
+						out @env0:nextPut: (translate ifTrue: [lf] ifFalse: [cr]).
+						i := i @env0:+ 1]]
+			ifFalse: [
+				c == lf ifTrue: [seen := seen @env0:bitOr: 1].
+				out @env0:nextPut: c.
+				i := i @env0:+ 1]].
+	self @env0:dynamicInstVarAt: #_seennl put: seen.
+	^ out @env0:contents
+
+]
+
+{ #category : 'Grail-Reading' }
+TextIOWrapper >> ___readChunk___: count [
+	"At most count characters: count bytes, completed to a whole UTF-8
+	sequence, with universal newlines applied (___newlinesIn___:atEnd:),
+	decoded.  Empty only at the end of the file."
+
+	| raw |
+	raw := self _completeUtf8Tail: (self _rawRead: count).
+	raw @env0:isEmpty ifTrue: [^ ''].
+	^ self _decode: (self ___newlinesIn___: raw atEnd: false)
 
 ]
 
@@ -288,6 +395,31 @@ TextIOWrapper >> _decode: raw [
 { #category : 'Grail-State' }
 TextIOWrapper >> encoding [
 	^ (self @env0:dynamicInstVarAt: #_encoding)
+
+]
+
+{ #category : 'Grail-State' }
+TextIOWrapper >> newlines [
+	"The kinds of line ending read so far, as CPython's newlines attribute
+	reports them: None before any, the one kind, or a tuple of the kinds in
+	the order \r, \n, \r\n.  Only universal newlines (newline=None or '')
+	track them; under '\n' it is None."
+
+	| nl seen kinds |
+	nl := self @env0:dynamicInstVarAt: #_newline.
+	(nl ~~ nil @env0:and: [nl @env0:size @env0:> 0]) ifTrue: [^ None].
+	seen := self @env0:dynamicInstVarAt: #_seennl.
+	seen == nil ifTrue: [seen := 0].
+	seen @env0:= 0 ifTrue: [^ None].
+	kinds := OrderedCollection @env0:new.
+	(seen @env0:bitAnd: 2) @env0:= 0 ifFalse: [
+		kinds @env0:add: (String @env0:with: Character @env0:cr)].
+	(seen @env0:bitAnd: 1) @env0:= 0 ifFalse: [
+		kinds @env0:add: (String @env0:with: Character @env0:lf)].
+	(seen @env0:bitAnd: 4) @env0:= 0 ifFalse: [
+		kinds @env0:add: (String @env0:with: Character @env0:cr with: Character @env0:lf)].
+	kinds @env0:size @env0:= 1 ifTrue: [^ kinds @env0:first].
+	^ tuple @env0:withAll: kinds @env0:asArray
 
 ]
 
