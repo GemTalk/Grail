@@ -728,6 +728,36 @@ AbstractNode >> ___classBodyScopeDeclares___: aSymbol [
 
 ]
 
+{ #category : 'Grail-scoping' }
+AbstractNode >> ___climbEntersScopeOf___: aFunctionNode from: aChildNode [
+	"Does a parent walk that climbs from aChildNode to aFunctionNode (a def or a
+	lambda) come up from INSIDE that function's scope, so that the function's
+	own locals can bind a name read below aChildNode?
+
+	Not when it comes up through the function's HEADER, which Python evaluates
+	in the scope around it: a default (the ArgumentsAst), an annotation (CallAst
+	>> annotationOwnerDefNode) or a def's DECORATOR.  The walks that ask this
+	(___pythonLocalInEnclosingFunctions___:, ___globalDeclarationWinsFor___:,
+	___guardedLocalNeedsCheck___:) excluded the first two and not the third, so
+	a method decorator naming a module global that the method itself rebinds
+	read the method's local -- a temp that does not exist where the decorator
+	runs, so the class body did not compile and took the whole module with it,
+	``undefined symbol'' for every global (#2890):
+
+	    pwd = None
+	    class C:
+	        @deco(pwd)
+	        def m(self):
+	            pwd = 2"
+
+	aFunctionNode == CallAst annotationOwnerDefNode ifTrue: [^ false].
+	(aChildNode isKindOf: ArgumentsAst) ifTrue: [^ false].
+	^ ((aFunctionNode isKindOf: FunctionDefAst)
+		and: [aFunctionNode decorator_list notNil
+		and: [aFunctionNode decorator_list includesIdentical: aChildNode]]) not
+
+]
+
 { #category : 'Grail-annotations' }
 AbstractNode >> ___cmpOpGlyph___: anOp [
 	(anOp isKindOf: EqAst) ifTrue: [^ '=='].
@@ -2538,12 +2568,12 @@ AbstractNode >> ___globalDeclarationWinsFor___: aSymbol [
 	[node notNil] whileTrue: [
 		((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
 			ifTrue: [
-				"Same two exclusions as ___pythonLocalInEnclosingFunctions___:
-				-- an annotation and a lambda default are evaluated in the
-				ENCLOSING scope, so the scope they are written in has no say."
-				(node == CallAst annotationOwnerDefNode
-					or: [prev isKindOf: ArgumentsAst])
-					ifFalse: [
+				"Same exclusions as ___pythonLocalInEnclosingFunctions___: -- an
+				annotation, a default and a decorator are evaluated in the
+				ENCLOSING scope, so the scope they are written in has no say
+				(___climbEntersScopeOf___:from:)."
+				(self ___climbEntersScopeOf___: node from: prev)
+					ifTrue: [
 						(self ___functionDeclaresGlobal___: node named: aSymbol)
 							ifTrue: [^ true].
 						(self ___functionBindsPythonLocal___: node named: aSymbol)
@@ -2704,9 +2734,8 @@ AbstractNode >> ___guardedLocalNeedsCheck___: aSymbol [
 	[node notNil and: [owner isNil]] whileTrue: [
 		((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
 			ifTrue: [
-				(node == CallAst annotationOwnerDefNode
-					or: [prev isKindOf: ArgumentsAst])
-					ifFalse: [
+				(self ___climbEntersScopeOf___: node from: prev)
+					ifTrue: [
 						(self ___functionBindsPythonLocal___: node named: aSymbol)
 							ifTrue: [owner := node]]].
 		prev := node.
@@ -3716,14 +3745,23 @@ AbstractNode >> ___nearestEnclosingFunctionDeclaresGlobal___: aSymbol [
 	enclosing function has a same-named local (which would otherwise
 	win the LEGB walk).  Reads the parser-recorded per-scope set
 	(BlockAst>>globalNames); lambdas cannot contain statements, so a
-	LambdaAst never declares one."
+	LambdaAst never declares one.
 
-	| node |
+	A def is the enclosing function only of what its BODY holds.  Its
+	decorators, defaults and annotations are evaluated in the scope around it
+	(___climbEntersScopeOf___:from:), so its ``global'' does not reach them:
+	in ``def f(): g = 1; class C: @deco(g) def m(self): global g'' the
+	decorator reads f's g, not the module's (#2890)."
+
+	| node prev |
+	prev := self.
 	node := parent.
 	[node notNil] whileTrue: [
-		(node isKindOf: LambdaAst) ifTrue: [^ false].
-		(node isKindOf: FunctionDefAst) ifTrue: [
-			^ self ___functionDeclaresGlobal___: node named: aSymbol].
+		(((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
+			and: [self ___climbEntersScopeOf___: node from: prev]) ifTrue: [
+				(node isKindOf: LambdaAst) ifTrue: [^ false].
+				^ self ___functionDeclaresGlobal___: node named: aSymbol].
+		prev := node.
 		node := node parent.
 	].
 	^ false
@@ -4027,9 +4065,8 @@ AbstractNode >> ___pythonLocalInEnclosingFunctions___: aSymbol [
 				above, and needed for the same reason -- the annotate function is
 				built outside the def, where a parameter temp does not exist.  See
 				CallAst >> annotationOwnerDefNode."
-				(node == CallAst annotationOwnerDefNode
-					or: [prev isKindOf: ArgumentsAst])
-					ifFalse: [
+				(self ___climbEntersScopeOf___: node from: prev)
+					ifTrue: [
 						"``global aSymbol'' declared by THIS enclosing scope ends the
 						walk.  The declaration makes the name a module binding for the
 						whole of that scope, INCLUDING the functions nested inside it,

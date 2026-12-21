@@ -2006,6 +2006,20 @@ PythonParser >> ___fstringSpecExprFor: spec at: locTok [
 
 ]
 
+{ #category : 'Grail-parsing - atoms' }
+PythonParser >> ___fstringSpecFrom___: aSpecBuffer [
+	"A field's format spec as the str it is, from what the scan gathered: a
+	string, or -- when the f-string holds a lone surrogate (#2674) -- an Array
+	of Characters and the Integer code points of its surrogates, which becomes
+	a PyStrSurrogate if any surrogate is in the spec itself, and a plain
+	string otherwise (PyStrSurrogate class >> ___fromCodePoints___:)."
+
+	(aSpecBuffer isKindOf: Array) ifFalse: [^ aSpecBuffer].
+	^ PyStrSurrogate ___fromCodePoints___: (aSpecBuffer collect: [:each |
+		each isCharacter ifTrue: [each codePoint] ifFalse: [each]])
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___ftstringExprWithoutComments___: text [
 	"A replacement field's source with its comments removed -- CPython's
@@ -7390,7 +7404,10 @@ PythonParser >> parseFStringLiteral [
 				formatSpec := nil.
 				inSpec := false.
 				exprEnd := nil.
-				specBuf := WriteStream on: Unicode7 new.
+				"A spec holding a lone surrogate (#2674) is gathered as an Array:
+				the token's value answers one as an Integer, which no string can hold."
+				specBuf := WriteStream on: ((value isKindOf: PyStrSurrogate)
+					ifTrue: [Array new] ifFalse: [Unicode7 new]).
 				specStarts := OrderedCollection new.
 				[pos <= len and: [exprEnd isNil]] whileTrue: [
 					ch := value at: pos.
@@ -7506,7 +7523,7 @@ PythonParser >> parseFStringLiteral [
 				legal: f'{3!s  }' read ``3!s'' as the expression (test_fstring)."
 				exprText := value copyFrom: exprStart to: (exprStop ifNil: [
 					exprEnd ifNil: [pos - 1] ifNotNil: [exprEnd - 1]]).
-				formatSpec := inSpec ifTrue: [specBuf contents] ifFalse: [nil].
+				formatSpec := inSpec ifTrue: [self ___fstringSpecFrom___: specBuf contents] ifFalse: [nil].
 				(formatSpec notNil and: [specStarts notEmpty]) ifTrue: [
 					specFieldStarts at: formatSpec put: specStarts asArray].
 				"Comments come out of the field's text before anything reads it:
