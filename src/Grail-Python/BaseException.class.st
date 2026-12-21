@@ -3837,6 +3837,7 @@ BaseException class >> ___nestedFrameNameFor___: aMethod line: aLine block: aBlo
 		ifTrue: [nil]
 		ifFalse: [self ___stampedNameForBlock___: aBlockMethod].
 	exact notNil ifTrue: [^ exact].
+	(self ___recordedCodeNameForBlock___: aBlockMethod) ifNotNil: [:nm | ^ nm].
 	"An IR-built method's nested def is a block too, but its home's source is
 	the def's PYTHON (cut 64): the closure block is stamped at the nested
 	``def'' keyword's offset, so the name is read straight off the source
@@ -4993,6 +4994,34 @@ BaseException class >> ___realCodeForMethod___: aMethod name: aName [
 	(([code @env0:dynamicInstVarAt: #'co_name'] @env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]) @env0:= aName) ifFalse: [^ nil].
 	^ code
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___recordedCodeNameForBlock___: aBlockMethod [
+	"The co_name of the code recorded for the function whose block aBlockMethod
+	compiles (___noteCode___:forBlockMethod:, which ExecBlock >> ___pyCode___:
+	calls when the def runs), or nil when none was recorded this session.
+
+	Exact, as the stamp is: the key is the block's own compiled method, and the
+	code is the def site's ``__code__'', whose co_name is the name CPython gives
+	the frame.  It names the blocks the source scans cannot.  A PEP 695 generic
+	def's body is a block inside its type-parameter scope function, and every
+	token the rewrite adds sits at the statement's keyword, so on the IR arm
+	the source-offset scan read the wrong line -- ``<nested>'' for a function,
+	the previous method's name for a generic @staticmethod (#2850)."
+
+	| table code nm |
+	aBlockMethod isNil ifTrue: [^ nil].
+	table := SessionTemps current at: #'GrailBlockMethodCodes' otherwise: nil.
+	table isNil ifTrue: [^ nil].
+	code := table at: aBlockMethod otherwise: nil.
+	code isNil ifTrue: [^ nil].
+	nm := [code @env0:dynamicInstVarAt: #'co_name']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ (nm isKindOf: CharacterCollection)
+		ifTrue: [nm asString]
+		ifFalse: [nil]
 
 ]
 
