@@ -69,7 +69,7 @@ LambdaAst >> ___bindsByWalrusOnly___: aSymbol [
 	``bodyLocals''), and it may still be unbound when a locals() snapshot is
 	taken, so the snapshot reads the temp itself rather than a guarded load."
 
-	(self ___coVarnames___ anySatisfy: [:n | n asSymbol == aSymbol asSymbol]) ifTrue: [^ false].
+	(self ___coParameterNames___ anySatisfy: [:n | n asSymbol == aSymbol asSymbol]) ifTrue: [^ false].
 	^ (writes ifNil: [#()]) anySatisfy: [:n | n asSymbol == aSymbol asSymbol]
 
 ]
@@ -135,13 +135,24 @@ LambdaAst >> ___compTargetNamesOf___: aComp into: aSet [
 ]
 
 { #category : 'Grail-code generation' }
-LambdaAst >> ___coVarnames___ [
-	"``co_varnames'' for this lambda: its parameters, in the order a def's are
-	reported (FunctionDefAst >> ___coVarnames___, which this delegates to so
-	the two cannot drift).  A lambda body is one expression, so there are no
-	other locals to leave out."
+LambdaAst >> ___coParameterNames___ [
+	"This lambda's parameters, as Strings, in the order co_varnames starts
+	with them (FunctionDefAst >> ___coParameterNames___, which this delegates
+	to so the two cannot drift).  The scoping below asks about these, not
+	about co_varnames, which goes on to the names the body binds."
 
-	^ (FunctionDefAst new args: args; yourself) ___coVarnames___
+	^ (FunctionDefAst new args: args; yourself) ___coParameterNames___
+
+]
+
+{ #category : 'Grail-code generation' }
+LambdaAst >> ___coVarnames___ [
+	"``co_varnames'' for this lambda: its parameters (___coParameterNames___),
+	then the names its body binds -- a walrus's targets and those of a
+	comprehension it inlines, the only binding forms an expression has -- in
+	compile order (CompileOrderLocals, #1698)."
+
+	^ self ___coParameterNames___ , (CompileOrderLocals localsOfLambda: self)
 
 ]
 
@@ -695,7 +706,7 @@ LambdaAst >> ___nameIsBoundBetween___: aNameAst [
 	node := aNameAst parent.
 	[node notNil and: [node ~~ self]] whileTrue: [
 		((node isKindOf: LambdaAst) and: [node body == child]) ifTrue: [
-			((node ___coVarnames___ anySatisfy: [:n | n asSymbol == sym])
+			((node ___coParameterNames___ anySatisfy: [:n | n asSymbol == sym])
 				or: [(node writes ifNil: [#()]) anySatisfy: [:n | n asSymbol == sym]])
 					ifTrue: [^ true]].
 		((node isKindOf: ListCompAst)
@@ -728,7 +739,7 @@ LambdaAst >> ___snapshotFreeVariableNames___ [
 
 	| own mentioned bound child node |
 	own := IdentitySet new.
-	self ___coVarnames___ do: [:n | own add: n asSymbol].
+	self ___coParameterNames___ do: [:n | own add: n asSymbol].
 	(writes ifNil: [#()]) do: [:n | own add: n asSymbol].
 	mentioned := IdentitySet new.
 	body ___descendantsDo___: [:n |
@@ -742,7 +753,7 @@ LambdaAst >> ___snapshotFreeVariableNames___ [
 	node := parent.
 	[node notNil] whileTrue: [
 		((node isKindOf: LambdaAst) and: [node body == child]) ifTrue: [
-			node ___coVarnames___ do: [:n | bound add: n asSymbol].
+			node ___coParameterNames___ do: [:n | bound add: n asSymbol].
 			(node writes ifNil: [#()]) do: [:n | bound add: n asSymbol]].
 		((node isKindOf: ListCompAst)
 			or: [(node isKindOf: DictCompAst)
@@ -764,7 +775,7 @@ LambdaAst >> ___snapshotFreeVariableNames___ [
 { #category : 'Grail-scoping' }
 LambdaAst >> ___snapshotLocalNamesAt___: aNode [
 	"The names a locals() snapshot taken at aNode, inside this lambda's body,
-	reports, as Symbols in CPython's order: the parameters (co_varnames), the
+	reports, as Symbols in CPython's order: the parameters, the
 	walrus targets the body binds, the free variables the body reads, and last
 	the targets of every comprehension between aNode and this lambda, which
 	CPython inlines into the lambda's frame (PEP 709).
@@ -776,7 +787,7 @@ LambdaAst >> ___snapshotLocalNamesAt___: aNode [
 
 	| names own comps child node |
 	names := OrderedCollection new.
-	self ___coVarnames___ do: [:n | names add: n asSymbol].
+	self ___coParameterNames___ do: [:n | names add: n asSymbol].
 	(writes ifNil: [#()]) do: [:n | (names includes: n asSymbol) ifFalse: [names add: n asSymbol]].
 	own := names copy.
 	(self ___snapshotFreeVariableNames___ reject: [:n | own includes: n])

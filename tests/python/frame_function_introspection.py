@@ -122,28 +122,19 @@ RESULTS['co_firstlineno_is_the_def_line'] = (
     plain.__code__.co_firstlineno == 21 and K.method.__code__.co_firstlineno == 53)
 
 
-# A KNOWN DIFFERENCE, pinned: CPython continues co_varnames with the body's
-# locals in order of first use; Grail records the parameters only, because
-# its parser keeps a scope's names unordered (FunctionDefAst >>
-# ___coVarnames___).  XFAIL under CPython; the Smalltalk test asserts the
-# Grail value, so the day locals are recorded this has to be revisited.
+# co_varnames goes on past the parameters to the body's locals, in the order
+# CPython's code generation first uses each.  This was a pinned difference
+# until #1698: Grail recorded the parameters only.
 def with_locals(p):
     first = 1
     second = 2
     return first + second
 
 
-GRAIL_ONLY = {
-    'co_varnames_with_locals': repr(('p',)),
-}
-r_grail_only = {
-    'co_varnames_with_locals': repr(with_locals.__code__.co_varnames),
-}
+RESULTS['co_varnames_with_locals'] = (
+    with_locals.__code__.co_varnames == ('p', 'first', 'second')
+    and with_locals.__code__.co_nlocals == 3)
 
 if __name__ == '__main__':
     for _name, _ok in RESULTS.items():
         print('%-4s %s' % ('OK' if _ok is True else 'FAIL', _name))
-    for _name in sorted(GRAIL_ONLY):
-        _actual = r_grail_only[_name]
-        print('%-5s %s %s' % ('XFAIL' if _actual != GRAIL_ONLY[_name] else 'XPASS',
-                              _name, _actual))
