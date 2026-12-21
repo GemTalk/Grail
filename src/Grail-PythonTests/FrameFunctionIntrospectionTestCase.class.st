@@ -44,25 +44,20 @@ FrameFunctionIntrospectionTestCase >> testCoVarnamesAndGetargs [
 ]
 
 { #category : 'Grail-Tests' }
-FrameFunctionIntrospectionTestCase >> testCoVarnamesOmitsBodyLocals [
-	"The pinned difference: CPython continues co_varnames with the body's
-	locals; Grail records the parameters only."
+FrameFunctionIntrospectionTestCase >> testCoVarnamesListsBodyLocals [
+	"co_varnames goes on past the parameters to the body's locals, and
+	co_nlocals counts them all -- a pinned difference until #1698."
 
-	| expected actual |
-	expected := (testModule @env1:___pyAttrLoad___: #GRAIL_ONLY)
-		@env1:__getitem__: 'co_varnames_with_locals'.
-	actual := (testModule @env1:___pyAttrLoad___: #r_grail_only)
-		@env1:__getitem__: 'co_varnames_with_locals'.
-	self assert: actual asString equals: expected asString
+	self assertAll: #('co_varnames_with_locals')
 
 ]
 
 { #category : 'Grail-Tests - coverage' }
 FrameFunctionIntrospectionTestCase >> testEveryFixtureCheckIsAssertedByATestHere [
-	"The lists above name 17 checks.  A check added to the fixture without
+	"The lists above name 18 checks.  A check added to the fixture without
 	being listed would pass unasserted here, so the count is pinned."
 
-	self assert: (self results @env1:__len__) equals: 17
+	self assert: (self results @env1:__len__) equals: 18
 
 ]
 

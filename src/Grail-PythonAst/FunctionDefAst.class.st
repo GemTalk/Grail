@@ -329,7 +329,7 @@ FunctionDefAst >> ___coCellvars___ [
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___coCellvarsFrom___: aSetOrNil [
 	"The cell variables in aSetOrNil as ``co_cellvars'' reports them, as Strings:
-	first the ones that are parameters, in ___coVarnames___'s order, then the
+	first the ones that are parameters, in ___coParameterNames___'s order, then the
 	rest by code point -- Python's string order, where GemStone's own compares
 	by collation.  That is CPython's order: a cell that is a parameter keeps
 	its slot among the parameters, and the others come after them sorted
@@ -339,7 +339,7 @@ FunctionDefAst >> ___coCellvarsFrom___: aSetOrNil [
 	| out rest |
 	(aSetOrNil isNil or: [aSetOrNil isEmpty]) ifTrue: [^ #()].
 	out := OrderedCollection new.
-	self ___coVarnames___ do: [:p |
+	self ___coParameterNames___ do: [:p |
 		(aSetOrNil includes: p asSymbol) ifTrue: [out add: p]].
 	rest := (aSetOrNil asArray collect: [:each | each asString])
 		reject: [:each | out includes: each].
@@ -407,16 +407,11 @@ FunctionDefAst >> ___coFlags___: isNested [
 ]
 
 { #category : 'Grail-code generation' }
-FunctionDefAst >> ___coVarnames___ [
-	"The names ``co_varnames'' reports, as Strings: the PARAMETERS in CPython's
+FunctionDefAst >> ___coParameterNames___ [
+	"The PARAMETERS ``co_varnames'' starts with, as Strings, in CPython's
 	order -- positional-only and positional (the receiver included), then
-	keyword-only, then *args, then **kwargs.
-
-	CPython continues with the body's locals in order of first use.  They are
-	left off rather than guessed at: the parser keeps a scope's names in an
-	IdentitySet, unordered and with scope hints mixed in, so any order given
-	here would be invented.  The parameters are what ``inspect.getargs'' reads,
-	and that is what pytest's failure report needs (#1460)."
+	keyword-only, then *args, then **kwargs.  ``inspect.getargs'' and
+	pytest's failure report through it read these (#1460)."
 
 	| out |
 	out := OrderedCollection new.
@@ -426,6 +421,21 @@ FunctionDefAst >> ___coVarnames___ [
 	args vararg ifNotNil: [:v | out add: v name asString].
 	args kwarg ifNotNil: [:k | out add: k name asString].
 	^ out asArray
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___coVarnames___ [
+	"The names ``co_varnames'' reports, as Strings: the parameters
+	(___coParameterNames___), then the body's other locals in the order
+	CPython's code generation first uses each (CompileOrderLocals), less the
+	cell variables, which co_cellvars reports.  co_nlocals is its length.
+
+	The locals were left off until #1698: the parser keeps a scope's names
+	unordered, and CPython's order is compile order, which has to be
+	replayed from the tree."
+
+	^ self ___coParameterNames___ , (CompileOrderLocals localsOf: self)
 
 ]
 
@@ -6140,7 +6150,7 @@ FunctionDefAst >> ___readsOnlyItsArguments___ [
 	(body globalNames ifNil: [#()]) isEmpty ifFalse: [^ false].
 	names := IdentitySet new.
 	(body variables ifNil: [#()]) do: [:each | names add: each asSymbol].
-	self ___coVarnames___ do: [:each | names add: each asSymbol].
+	self ___coParameterNames___ do: [:each | names add: each asSymbol].
 	((body reads ifNil: [#()]) allSatisfy: [:each | names includes: each asSymbol])
 		ifFalse: [^ false].
 	^ (body ___anyDescendantSatisfies___: [:node |

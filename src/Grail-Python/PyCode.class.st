@@ -66,6 +66,7 @@ PyCode class >> ___pythonValueAttrs___ [
 		add: #'co_cellvars';
 		add: #'co_consts';
 		add: #'co_varnames';
+		add: #'co_nlocals';
 		add: #'co_argcount';
 		add: #'co_posonlyargcount';
 		add: #'co_kwonlyargcount';
