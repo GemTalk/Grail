@@ -11,7 +11,10 @@ mktime(localtime(t)) was an hour out for every t in the repeated hour.
 The zones are a zone file in each hemisphere, one with no daylight time,
 and a POSIX rule (#2898).  tm_isdst -1 is checked only where the answer is
 unambiguous: inside the repeated or skipped hour the C libraries disagree
-with one another (glibc's answer even depends on its previous call).
+with one another (glibc's answer even depends on its previous call).  A
+positive tm_isdst is not checked in the zone with no daylight time either:
+glibc refuses it (mktime answers -1, so OverflowError) and macOS reads the
+fields as standard time.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit''), not written by hand.
@@ -41,7 +44,7 @@ EXPECTED = {
     'london_gap_0130': '[1017538200.0, 1017534600.0, 1017534600.0]',
     'london_winter_noon': '[1040817600.0, 1040814000.0, 1040814000.0, 1040817600.0, 1040817600.0]',
     'london_summer_noon': '[1025784000.0, 1025780400.0, 1025780400.0, 1025780400.0, 1025780400.0]',
-    'utc_noon': '[1025784000.0, 1025784000.0, 1025784000.0, 1025784000.0, 1025784000.0]',
+    'utc_noon': '[1025784000.0, 1025784000.0, 1025784000.0]',
     'denver_round_trip_misses': '[]',
     'posix_mountain_round_trip_misses': '[]',
     'melbourne_round_trip_misses': '[]',
@@ -84,6 +87,9 @@ _ZONES = {
 # Unambiguous times, where tm_isdst -1 has one answer everywhere.
 _PLAIN = ('winter_noon', 'summer_noon', 'noon')
 
+# Zones with no daylight time, where a positive tm_isdst has none.
+_NO_DST = ('utc',)
+
 # The hours the clocks go back, every 15 minutes: mktime(localtime(t)) is t.
 _FOLDS = {
     'denver': ('America/Denver', 1035698400),
@@ -123,7 +129,12 @@ def _round_trip_misses(start):
 CHECKS = []
 for _zone, (_spec, _cases) in _ZONES.items():
     for _label, _fields in _cases:
-        _flags = (0, 1, 2, -1, -7) if _label in _PLAIN else (0, 1, 2)
+        if _zone in _NO_DST:
+            _flags = (0, -1, -7)
+        elif _label in _PLAIN:
+            _flags = (0, 1, 2, -1, -7)
+        else:
+            _flags = (0, 1, 2)
         CHECKS.append(('%s_%s' % (_zone, _label),
                        lambda s=_spec, f=_fields, fl=_flags: _under(s, lambda: _mktimes(f, fl))))
 for _zone, (_spec, _start) in _FOLDS.items():
