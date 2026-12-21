@@ -62,18 +62,22 @@ class PathFinder:
                 except FileNotFoundError:
                     continue
             base = os.path.join(entry, tail)
-            if os.path.isdir(base):
+            is_dir = os.path.isdir(base)
+            if is_dir:
                 init = os.path.join(base, '__init__.py')
                 if os.path.isfile(init):
                     # Grail's ModuleSpec is positional: name, loader,
                     # origin, submodule_search_locations.
                     return ModuleSpec(fullname, SourceFileLoader(fullname, init),
                                       init, [base])
-                namespace.append(base)
-                continue
+            # A module file beside a directory with no __init__.py wins, as
+            # in CPython's FileFinder: the directory is only a namespace
+            # portion when this entry has no module file of the name.
             py = base + '.py'
             if os.path.isfile(py):
                 return ModuleSpec(fullname, SourceFileLoader(fullname, py), py)
+            if is_dir:
+                namespace.append(base)
         if namespace:
             return ModuleSpec(fullname, None, None, namespace)
         return None
