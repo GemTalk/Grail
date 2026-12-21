@@ -8,6 +8,7 @@
 # more names (the harness ERROR detail names the missing symbol).
 
 import os
+import re
 import stat
 import sys
 import unittest
@@ -152,11 +153,53 @@ class temp_cwd:
         return False
 
 
-def rmtree(path):
-    """Remove a directory tree, ignoring a missing one (CPython
-    os_helper.rmtree)."""
+# GRAIL: CPython 3.14.8's non-Windows _rmtree and rmtree, verbatim.  This was
+# shutil.rmtree(path, ignore_errors=True), which gave up silently on a
+# directory a test had chmod-ed to 0 and left the whole tree behind, so every
+# later setUp that made the same scratch directory failed: test_pathlib's
+# test_glob_inaccessible cost 530 tests that way.  Upstream's falls back to a
+# walk that restores the permissions (support._force_run) and retries.
+def _rmtree(path):
     import shutil
-    shutil.rmtree(path, ignore_errors=True)
+    try:
+        shutil.rmtree(path)
+        return
+    except OSError:
+        pass
+
+    def _rmtree_inner(path):
+        from test.support import _force_run
+        # Clear file flags (e.g. UF_IMMUTABLE, UF_NOUNLINK on BSD).
+        if hasattr(os, 'chflags'):
+            try:
+                os.chflags(path, 0)
+            except OSError:
+                pass
+        for name in _force_run(path, os.listdir, path):
+            fullname = os.path.join(path, name)
+            try:
+                mode = os.lstat(fullname).st_mode
+            except OSError:
+                mode = 0
+            if hasattr(os, 'lchflags'):
+                try:
+                    os.lchflags(fullname, 0)
+                except OSError:
+                    pass
+            if stat.S_ISDIR(mode):
+                _rmtree_inner(fullname)
+                _force_run(path, os.rmdir, fullname)
+            else:
+                _force_run(path, os.unlink, fullname)
+    _rmtree_inner(path)
+    os.rmdir(path)
+
+
+def rmtree(path):
+    try:
+        _rmtree(path)
+    except FileNotFoundError:
+        pass
 
 
 class EnvironmentVarGuard(MutableMapping):
@@ -416,6 +459,77 @@ def skip_unless_symlink(test):
     ok = can_symlink()
     msg = "Requires functional symlink implementation"
     return test if ok else unittest.skip(msg)(test)
+
+
+# GRAIL: CPython 3.14.8's, verbatim; test_pathlib decorates with both.
+_can_hardlink = None
+
+def can_hardlink():
+    global _can_hardlink
+    if _can_hardlink is None:
+        # Android blocks hard links using SELinux
+        # (https://stackoverflow.com/q/32365690).
+        _can_hardlink = hasattr(os, "link") and not support.is_android
+    return _can_hardlink
+
+
+def skip_unless_hardlink(test):
+    ok = can_hardlink()
+    msg = "requires hardlink support"
+    return test if ok else unittest.skip(msg)(test)
+
+
+_can_xattr = None
+
+
+def can_xattr():
+    import tempfile
+    global _can_xattr
+    if _can_xattr is not None:
+        return _can_xattr
+    if not hasattr(os, "setxattr"):
+        can = False
+    else:
+        import platform
+        tmp_dir = tempfile.mkdtemp()
+        tmp_fp, tmp_name = tempfile.mkstemp(dir=tmp_dir)
+        try:
+            with open(TESTFN, "wb") as fp:
+                try:
+                    # TESTFN & tempfile may use different file systems with
+                    # different capabilities
+                    os.setxattr(tmp_fp, b"user.test", b"")
+                    os.setxattr(tmp_name, b"trusted.foo", b"42")
+                    os.setxattr(fp.fileno(), b"user.test", b"")
+                    # Kernels < 2.6.39 don't respect setxattr flags.
+                    kernel_version = platform.release()
+                    m = re.match(r"2.6.(\d{1,2})", kernel_version)
+                    can = m is None or int(m.group(1)) >= 39
+                except OSError:
+                    can = False
+        finally:
+            unlink(TESTFN)
+            unlink(tmp_name)
+            rmdir(tmp_dir)
+    _can_xattr = can
+    return can
+
+
+def skip_unless_xattr(test):
+    """Skip decorator for tests that require functional extended attributes"""
+    ok = can_xattr()
+    msg = "no non-broken extended attribute support"
+    return test if ok else unittest.skip(msg)(test)
+
+
+# GRAIL: CPython 3.14.8's non-Windows _longpath, and the subst_drive it
+# defines when ctypes has no kernel32 -- which is always the case here.
+def _longpath(path):
+    return path
+
+
+def subst_drive(path):
+    raise unittest.SkipTest('ctypes or kernel32 is not available')
 
 
 def make_bad_fd():
