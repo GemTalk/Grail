@@ -1257,25 +1257,34 @@ test.test_ftplib
 # 127.0.0.1), and a dozen errors are Smalltalk errors that reach Python
 # untranslated.
 test.test_socket
-# --- test_hmac (added 2026-12-19) ---
+# --- test_hmac (added 2026-12-19), test_hashlib (added 2026-12-20) ---
 #
-# CPython 3.14.8's, vendored verbatim, as are hmac.py and test_hmac's helper
-# hashlib_helper.py (already identical).  Grail has no _hashlib, _hmac or the
-# HACL* modules, so the OpenSSL and builtin classes skip, as they would on a
-# CPython built without them; the pure-Python ones run, over Grail's native
-# hashlib and a pure-Python _operator._compare_digest.  Measured on Darwin
-# arm64:
+# hashlib.py, hmac.py and both tests are CPython 3.14.8's, vendored verbatim,
+# as is test_hmac's helper hashlib_helper.py (already identical).  Under
+# hashlib are Python ports of the C modules CPython has there: _hashlib over
+# GemStone's OpenSSL, _blake2 (RFC 7693), and _md5, _sha1, _sha2 and _sha3
+# over _hashlib (#1432).  There is no _hmac (CPython's HACL* HMAC), so its
+# classes skip, as on a CPython built without it.  Measured on Darwin arm64:
 #
-#   hmac            145t 1F 1E 110 skip hmac.digest(key, msg, 1234) should
-#                                       fail on ``1234 .new''; Grail's int
-#                                       has a ``new'' (its class-call entry
-#                                       _new:kw: reads as one; #2748).  And
-#                                       once hmac is deployed,
-#                                       hmac.compare_digest is not
-#                                       _operator._compare_digest: a function
-#                                       a deployed module imports is a copy
-#                                       (#2750).  CPython, with OpenSSL: OK,
-#                                       3 skip
+#   hashlib         82t 2F 14 skip  test_clinic_signature_errors: a keyword
+#                                   spelled ``_'' arrives renamed (#2806);
+#                                   test_file_digest: a text file has
+#                                   readinto, so file_digest accepts it
+#                                   (#2782).  The skips are resources the
+#                                   harness leaves off, as ``python -m test''
+#                                   does: urlfetch 8, cpu 3, bigmem 2; and
+#                                   one @cpython_only
+#   hmac            145t 1F 1E 31   hmac.digest(key, msg, 1234) should
+#                   skip            fail on ``1234 .new''; Grail's int has a
+#                                   ``new'' (its class-call entry _new:kw:
+#                                   reads as one; #2748).  And once hmac is
+#                                   deployed, hmac.compare_digest is not
+#                                   _hashlib.compare_digest: a function a
+#                                   deployed module imports is a copy
+#                                   (#2750).  The skips are 28 ``requires
+#                                   _hmac'' and 3 bigmem.  CPython, with
+#                                   OpenSSL: OK, 3 skip
+test.test_hashlib
 test.test_hmac
 # --- Seven packages that TestLoader.discover unblocks (added 2026-12-19) ---
 # Each package's load_tests calls test.support.load_package_tests, which calls

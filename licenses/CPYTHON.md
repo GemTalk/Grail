@@ -105,6 +105,11 @@ Foundation License Version 2.
 | `src/python/stdlib/wsgiref/` (all seven modules), `src/python/stdlib/test/test_wsgiref.py`, `test_urllib2.py` | `Lib/wsgiref/`, `Lib/test/` | Verbatim from 3.14.8. Replaces Grail's earlier `wsgiref`, which had only its own `headers` and `util` |
 | `src/python/stdlib/tomllib/` (`__init__.py`, `_parser.py`, `_re.py`, `_types.py`) | `Lib/tomllib/` | Verbatim from 3.14.8. Replaces Grail's own `tomllib.py`, a separate parser whose error messages and positions differed from CPython's. The files keep upstream's SPDX header: tomli's MIT licence, "Licensed to PSF under a Contributor Agreement" |
 | `src/python/stdlib/test/test_pyexpat.py` | `Lib/test/test_pyexpat.py` | Verbatim from 3.14.8. The `pyexpat` it tests is Grail's own pure-Python stand-in, not CPython's C module |
+| `src/python/stdlib/hashlib.py`, `src/python/stdlib/test/test_hashlib.py` | `Lib/hashlib.py`, `Lib/test/test_hashlib.py` | Verbatim from 3.14.8. Replaces Grail's earlier Smalltalk `hashlib`, which had no blake2, shake or KDFs and no `_hashlib` for `hmac` to use (#1432) |
+| `src/python/stdlib/_hashlib.py` | `Modules/_hashopenssl.c`, `Modules/clinic/_hashopenssl.c.h` | Grail-authored port: the same types, functions, argument handling and messages, calling GemStone's OpenSSL through `_grail_openssl` |
+| `src/python/stdlib/_blake2.py` | `Modules/blake2module.c`, `Modules/clinic/blake2module.c.h` | Grail-authored: BLAKE2b and BLAKE2s written in Python from RFC 7693, with the C module's parameters, checks and messages |
+| `src/python/stdlib/_md5.py`, `_sha1.py`, `_sha2.py`, `_sha3.py`, `_grail_builtin_hash.py` | `Modules/md5module.c`, `sha1module.c`, `sha2module.c`, `sha3module.c` | Grail-authored: the builtin modules' types, names and messages over `_hashlib`'s digests, where CPython's use HACL* |
+| `src/python/stdlib/unittest/case.py` (`TestCase.enterClassContext`) | `Lib/unittest/case.py` | Ported from 3.14.8 into Grail's own `TestCase` |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context
