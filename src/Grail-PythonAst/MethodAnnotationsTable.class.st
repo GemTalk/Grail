@@ -33,7 +33,8 @@ Class {
 	#superclass : 'Object',
 	#instVars : [
 		'classDef',
-		'entries'
+		'entries',
+		'scopeReads'
 	],
 	#category : 'Grail-Parser'
 }
@@ -132,11 +133,23 @@ MethodAnnotationsTable >> ___irBuilderFor___: aClass [
 { #category : 'Grail-IR Codegen' }
 MethodAnnotationsTable >> ___irDefCheck___ [
 	"The check value a direct install carries (P4.6 D8; FunctionDefAst >>
-	___irDefCheck___): a SmallInteger digest of what the table is made of --
-	each key and the source of each of its annotations, in order -- so a
-	rebuild by id from an edited file refuses a table whose annotations
-	changed, and only then.  An edit to a method's body is that method's
-	business."
+	___irDefCheck___): a SmallInteger digest of what the table is made of, so
+	a rebuild by id from an edited file refuses a table that would not be the
+	one the class statement was compiled with.  Two things make it:
+
+	  * each key and the source of each of its annotations, in order;
+	  * how each name those annotations read is read (scopeReads): from the
+	    class namespace as a def the body binds, from the class namespace as
+	    any other name the body binds, or not from the class at all.  That is
+	    decided by the class BODY, not by the annotations, so an edit to the
+	    body alone -- binding a name an annotation reads, or no longer binding
+	    it, or binding it by a def instead of an assignment -- changes the
+	    reads the table is built with.  Without it such a rebuild answered a
+	    table reading the global where the running class statement binds the
+	    name, or the class where it no longer does.
+
+	An edit to a method's body, or to a class-body statement binding a name no
+	annotation reads, is not the table's business."
 
 	| ws |
 	ws := WriteStream on: Unicode7 new.
@@ -150,6 +163,8 @@ MethodAnnotationsTable >> ___irDefCheck___ [
 		def returns ifNotNil: [:r |
 			ws nextPutAll: '->'; nextPutAll: r ___annotationSourceString___].
 		ws nextPut: $)].
+	ws nextPut: $|.
+	scopeReads do: [:each | ws nextPutAll: each; nextPut: $,].
 	^ ws contents sha1Sum \\ 1152921504606846976
 
 ]
@@ -161,11 +176,52 @@ MethodAnnotationsTable >> ___irSelector___ [
 
 ]
 
+{ #category : 'Grail-IR Codegen' }
+MethodAnnotationsTable >> ___loadedNamesIn___: aValue into: aSet [
+	"Every name read (a NameAst in load context) in aValue, a node or a
+	collection of nodes, into aSet: depth-first over each node's instVars,
+	skipping the parent back-pointer."
+
+	(aValue isKindOf: NameAst) ifTrue: [
+		(aValue ctx isKindOf: LoadAst) ifTrue: [aSet add: aValue].
+		^ self].
+	(aValue isKindOf: AbstractNode) ifTrue: [
+		aValue class allInstVarNames doWithIndex: [:nameSym :i |
+			nameSym == #parent ifFalse: [
+				self ___loadedNamesIn___: (aValue instVarAt: i) into: aSet]].
+		^ self].
+	((aValue isKindOf: SequenceableCollection) and: [(aValue isKindOf: CharacterCollection) not])
+		ifTrue: [aValue do: [:each | self ___loadedNamesIn___: each into: aSet]]
+
+]
+
 { #category : 'initialization' }
 MethodAnnotationsTable >> ___setClass___: aClassDefAst entries: someAssociations [
+	"Taken where the table is emitted, in its class's compile context -- the
+	original build and a rebuild by id's harvest alike -- so scopeReads is
+	what the reads are built from (NameAst >> ___readsMethodAnnotationClassScope___,
+	___emitIRMethodAnnotationClassScopeReadOn___:): ``<name>:f'' for a def
+	the body binds, ``<name>:c'' for another name it binds, nothing for a name
+	it does not; sorted, once per name."
 
+	| reads scope functions out |
 	classDef := aClassDefAst.
-	entries := someAssociations asArray
+	entries := someAssociations asArray.
+	reads := IdentitySet new.
+	entries do: [:assoc |
+		| def |
+		def := assoc value.
+		def ___annotatedArgs___ do: [:a | self ___loadedNamesIn___: a annotation into: reads].
+		def returns ifNotNil: [:r | self ___loadedNamesIn___: r into: reads]].
+	scope := classDef ___annotationScopeNames___.
+	functions := CallAst classFunctionNames ifNil: [#()].
+	out := Set new.
+	reads do: [:each |
+		| sym |
+		sym := ([each ___mangledId___] on: Error do: [:ex | ex return: each id]) asSymbol.
+		(scope includes: sym) ifTrue: [
+			out add: sym asString , ((functions includes: sym) ifTrue: [':f'] ifFalse: [':c'])]].
+	scopeReads := out asSortedCollection asArray
 
 ]
 

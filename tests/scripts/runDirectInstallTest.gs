@@ -30,7 +30,12 @@ output pushnew runDirectInstallTest.out
 ! -- and edits the helper module's file; session 4 calls the edited module's
 ! committed code and gets the D4 ImportError.  (The module-level PEP 695 class
 ! is in the helper module: a re-run of a top file holding one rebuilds and
-! rewrites it every time.)  The last session cleans up and reports.
+! rewrites it every time.)  Sessions 5 to 7 edit only the body of a method-
+! local class, in an untracked module, so that a name its method annotation
+! reads is no longer bound in the class: a function kept from before the edit
+! is refused rather than handed the edited body's annotations table, and the
+! edited module's table is built and later rebuilt by id.  The last session
+! cleans up and reports.
 !
 ! The IR checks apply on the IR arm; with GRAIL_IR_CODEGEN=0 a module-scope
 ! class keeps its text path, and only the values are checked.
@@ -621,6 +626,236 @@ System commit
 logout
 
 ! ===========================================================================
+! Sessions 5 to 7 -- a method-local class's annotations table when only the
+! class BODY changed.  A method annotation that reads a name the class body
+! binds reads the class (CPython's annotation scope); one it does not bind
+! reads the module.  So which table a class statement needs depends on its
+! body as well as on its annotations, and the table's check value covers
+! both.
+!
+! The check is what vouches for a rebuild by id when the module is
+! UNTRACKED -- un-registered, as deployFrameworks.gs un-registers re,
+! threading, dataclasses and itertools -- since its file then has no recorded
+! hash to judge it by.  annot.py's ``K.f'' is annotated ``-> N''; the module
+! binds N = str and, before the edit, K's body binds N = int.  The edit
+! renames that binding to M (same length, so every offset stays).  CPython
+! 3.14: a ``make'' kept from before the edit still answers int, and the
+! edited module answers str.
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython root app write r |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:src |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: src.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+root := UserGlobals at: #'Grail_directinstall_root'.
+app := UserGlobals at: #'Grail_directinstall_app'.
+System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+importlib ___grailSetApp___: app.
+object ___grailInstallRecordedSelfSendOverrides___.
+write := [:path :text | | f | f := GsFile openWriteOnServer: path. f nextPutAll: text. f close].
+write value: root , '/annot.py' value: 'N = str
+
+
+def make():
+    class K:
+        N = int
+
+        def f(self) -> N:
+            return 1
+    return K
+'.
+r := evalPython value: 'import sys
+sys.path.insert(0, "' , root , '")
+import annot, gemdb
+gemdb.root["old_make"] = annot.make
+annot.make().f.__annotations__'.
+check value: 'the class binds the name its method annotation reads'
+  value: (r @env1:__repr__) asString = '{''return'': <class ''int''>}'.
+importlib ___forgetCanonicalModule___: 'annot'.
+check value: 'the module, un-registered, is untracked'
+  value: (importlib ___isTrackedModule___: 'annot') not.
+check value: 'and the function kept from it commits' value: System commitTransaction.
+
+failures isEmpty ifFalse: [
+  out nextPutAll: 'Session 5 failures:'; cr.
+  failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+UserGlobals at: #'Grail_directinstall_failures'
+  put: (UserGlobals at: #'Grail_directinstall_failures' otherwise: 1) + failures size.
+System commit
+%
+logout
+
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython root app src write r raised installs ir k |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:s |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: s.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+root := UserGlobals at: #'Grail_directinstall_root'.
+app := UserGlobals at: #'Grail_directinstall_app'.
+ir := importlib ___irCodegenEnabled___.
+System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+importlib ___grailSetApp___: app.
+object ___grailInstallRecordedSelfSendOverrides___.
+"1. The edit, in a fresh session: K's body no longer binds N."
+src := (GsFile openReadOnServer: root , '/annot.py') contents.
+write := [:path :text | | f | f := GsFile openWriteOnServer: path. f nextPutAll: text. f close].
+write value: root , '/annot.py' value: (src copyReplaceAll: '        N = int' with: '        M = int').
+"2. The committed make from before the edit: no memo, an untracked module,
+so its class statement is rebuilt by id from the edited file, which only the
+check can judge.  The edited file's f is the one compiled; its table is not."
+importlib ___irStatsReset___.
+raised := nil.
+r := [evalPython value: 'import gemdb
+gemdb.root["old_make"]().f.__annotations__']
+  on: BaseException do: [:ex | raised := ex. ex return: nil].
+raised ifNotNil: [out nextPutAll: '  raised: ' , raised messageText asString; cr].
+r ifNotNil: [out nextPutAll: '  answered: ' , (r @env1:__repr__) asString; cr].
+ir
+  ifTrue: [
+    installs := importlib ___irStats___ at: #installs.
+    out nextPutAll: '  installs: ' , installs printString; cr.
+    check value: 'the old class''s annotations table is refused, not built from the edited body'
+      value: (raised notNil and: [raised class == ImportError
+        and: [#('___methodAnnotationsTable___' '''annot''' 'check-mismatch')
+          allSatisfy: [:s | raised messageText asString includesString: s]]]).
+    check value: 'counted as a refusal, after its unchanged def was rebuilt'
+      value: ((installs at: 'rebuild-refused:check-mismatch' otherwise: 0) = 1
+        and: [(installs at: 'rebuilt' otherwise: 0) = 1])]
+  ifFalse: [
+    "The text arm compiled the class's text into the def, so the old class
+    would read its own N, as CPython's does -- but not here: it compiles the
+    table at run time against the module's class by name, which an
+    un-registered module no longer has, and the table becomes a stub (the
+    annotations read {}).  A text-arm gap with or without the edit, which
+    the IR arm does not have; only that the old code runs is checked."
+    check value: 'the text arm runs the old code' value: raised isNil].
+System abortTransaction.
+"3. The edited module, imported again: its own build, and CPython's answer."
+importlib ___irStatsReset___.
+r := evalPython value: 'import sys
+sys.path.insert(0, "' , root , '")
+import annot
+annot.make().f.__annotations__'.
+check value: 'the edited module''s annotation reads the module''s N, as CPython''s does'
+  value: (r @env1:__repr__) asString = '{''return'': <class ''str''>}'.
+ir ifTrue: [
+  installs := importlib ___irStats___ at: #installs.
+  out nextPutAll: '  installs: ' , installs printString; cr.
+  check value: 'its class came from the import''s own build'
+    value: (installs keys allSatisfy: [:x | x = 'memo']).
+  k := (((importlib ___grailNamespace___ at: #'GrailCanonicalModules') at: 'annot')
+    @env1:___pyAttrLoad___: #'make') @env1:__call__.
+  check value: 'and its annotations table is IR'
+    value: (BaseException ___isIRPythonMethod___:
+      (k class compiledMethodAt: #'___methodAnnotationsTable___' environmentId: 1))].
+check value: 'the import commits' value: System commitTransaction.
+
+failures isEmpty ifFalse: [
+  out nextPutAll: 'Session 6 failures:'; cr.
+  failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+UserGlobals at: #'Grail_directinstall_failures'
+  put: (UserGlobals at: #'Grail_directinstall_failures' otherwise: 1) + failures size.
+System commit
+%
+logout
+
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check app ns annot r installs ir k |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+app := UserGlobals at: #'Grail_directinstall_app'.
+ir := importlib ___irCodegenEnabled___.
+ns := importlib ___grailAppNamed___: app create: false.
+annot := (ns at: #'GrailCanonicalModules') at: 'annot'.
+System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+importlib ___grailSetApp___: app.
+object ___grailInstallRecordedSelfSendOverrides___.
+importlib ___irStatsReset___.
+importlib ___irBuilderCacheReset___.
+"The committed edited module's make, in a session with no memo: its class
+statement is rebuilt by id from the file, the annotations table with it."
+k := (annot @env1:___pyAttrLoad___: #'make') @env1:__call__.
+r := (k @env1:___pyAttrLoad___: #'f') @env1:___pyAttrLoad___: #'__annotations__'.
+check value: 'in a later session the annotation is still CPython''s'
+  value: (r @env1:__repr__) asString = '{''return'': <class ''str''>}'.
+ir ifTrue: [
+  installs := importlib ___irStats___ at: #installs.
+  out nextPutAll: '  installs: ' , installs printString; cr.
+  "The first install rebuilds the enclosing def, which makes the memo; the
+  other finds it."
+  check value: 'its class statement was rebuilt by id, then the memo served'
+    value: ((installs at: 'rebuilt' otherwise: 0) = 1
+      and: [(installs at: 'memo' otherwise: 0) = 1 and: [installs size = 2]]).
+  check value: 'and the rebuilt annotations table is IR'
+    value: (BaseException ___isIRPythonMethod___:
+      (k class compiledMethodAt: #'___methodAnnotationsTable___' environmentId: 1))].
+System abortTransaction.
+
+failures isEmpty ifFalse: [
+  out nextPutAll: 'Session 7 failures:'; cr.
+  failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+UserGlobals at: #'Grail_directinstall_failures'
+  put: (UserGlobals at: #'Grail_directinstall_failures' otherwise: 1) + failures size.
+System commit
+%
+logout
+
+! ===========================================================================
 ! Cleanup and report.
 ! ===========================================================================
 login
@@ -635,7 +870,7 @@ System abortTransaction.
 importlib ___grailUseApp___: nil.
 apps := UserGlobals at: #'GrailApps' otherwise: nil.
 apps ifNotNil: [apps removeKey: app ifAbsent: []].
-#('/main.py' '/helper.py' '/helper2.py') do: [:f |
+#('/main.py' '/helper.py' '/helper2.py' '/annot.py') do: [:f |
   [GsFile removeServerFile: root , f] on: Error do: [:e | e return: nil]].
 [GsFile removeServerDirectory: root] on: Error do: [:e | e return: nil].
 #(#'Grail_directinstall_root' #'Grail_directinstall_app' #'Grail_directinstall_failures'
