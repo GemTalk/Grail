@@ -364,7 +364,7 @@ FunctionDefAst >> ___codeConstScopes___ [
 ]
 
 { #category : 'Grail-code generation' }
-FunctionDefAst >> ___coFlags___: isNested [
+FunctionDefAst >> ___coFlags___ [
 	"``code.co_flags'' -- CPython's flag word, restricted to the bits that are a
 	property of the SOURCE and so knowable at compile time.
 
@@ -391,6 +391,13 @@ FunctionDefAst >> ___coFlags___: isNested [
 	``types.coroutine'' at runtime, not by the compiler, and CO_NOFREE is
 	deprecated in CPython and always clear.
 
+	CO_NESTED marks a def in a function-like scope (___scopeIsNested___): a
+	def, a lambda or a comprehension around it, a class defined in one, or its
+	own PEP 695 type parameters.  It is where the def stands in the source,
+	not the form it compiles to: the closure form also serves a module-level
+	def in an ``if'' or a ``try'', and the method form a method of a class
+	defined in a function (#2909).
+
 	CO_METHOD (3.14) marks a def whose scope is a class body
 	(___scopeIsAClassBody___); a PEP 695 generic def's scope is its annotation
 	scope, so it has none (#2876)."
@@ -400,7 +407,8 @@ FunctionDefAst >> ___coFlags___: isNested [
 	args notNil ifTrue: [
 		args vararg notNil ifTrue: [flags := flags + 4].
 		args kwarg notNil ifTrue: [flags := flags + 8]].
-	isNested ifTrue: [flags := flags + 16].
+	((type_params notNil and: [type_params notEmpty]) or: [self ___scopeIsNested___])
+		ifTrue: [flags := flags + 16].
 	self isAsync
 		ifTrue: [
 			flags := flags + (self isGenerator ifTrue: [512] ifFalse: [128])]
@@ -1182,8 +1190,8 @@ FunctionDefAst >> ___emitIRClosureCellsOn___: aBuilder names: freeNames [
 ]
 
 { #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNested [
-	"emitCodeExtrasOn:nested: as IR, send for send: the setters chained onto a
+FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode [
+	"emitCodeExtrasOn: as IR, send for send: the setters chained onto a
 	finished PyCode, each answering the code object --
 
 	    ((((code ___setFlags___: n)
@@ -1209,7 +1217,7 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 
 	| code freeNames varNames cellNames scopes consts text |
 	code := aBuilder send: #'___setFlags___:' to: codeNode
-		with: { aBuilder obj: (self ___coFlags___: isNested) } env: 0.
+		with: { aBuilder obj: self ___coFlags___ } env: 0.
 	self ___readsOnlyItsArguments___ ifTrue: [
 		code := aBuilder send: #'___markReadsOnlyItsArguments___' to: code
 			with: { } env: 0].
@@ -1860,7 +1868,7 @@ FunctionDefAst >> ___emitIRNestedBodyOn___: aBuilder [
 			aBuilder genLeaf: gLeaf.
 			emitBody value].
 		codeThunk := aBuilder inBlockDo: [
-			aBuilder add: (self ___emitIRPyCodeExprOn___: aBuilder qualname: qual nested: true)].
+			aBuilder add: (self ___emitIRPyCodeExprOn___: aBuilder qualname: qual)].
 		aBuilder atNode: self.
 		aBuilder add: (aBuilder
 			send: #withBlock:name:qualname:nestedCode:
@@ -2121,9 +2129,8 @@ FunctionDefAst >> ___emitIRNestedPyCodeOn___: aBuilder [
 	"The def-site ``___pyCode___:'' argument of the closure form: ``((PyCode
 	name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:)
 	___setFlags___: n) [___setFreevars___: #(...)]'' -- printSmalltalkOn:'s
-	cascade.  CO_NESTED is set (nested: true).  The setters after the
-	constructor are ___emitIRCodeExtrasOn___:code:nested:, shared with the
-	generator code thunk.
+	cascade.  The setters after the constructor are
+	___emitIRCodeExtrasOn___:code:, shared with the generator code thunk.
 
 	co_qualname is the def's qualified name, the same string as the
 	``___pyQualname___:'' stamp beside it (``f.<locals>.g''): it was the bare
@@ -2146,7 +2153,7 @@ FunctionDefAst >> ___emitIRNestedPyCodeOn___: aBuilder [
 			aBuilder obj: poCount.
 			aBuilder obj: kwoCount }
 		env: 0.
-	^ self ___emitIRCodeExtrasOn___: aBuilder code: code nested: true
+	^ self ___emitIRCodeExtrasOn___: aBuilder code: code
 
 ]
 
@@ -2255,15 +2262,15 @@ FunctionDefAst >> ___emitIRPreEvaluatedDecoratedStatementOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname nested: isNested [
-	"emitPyCodeExprOn:qualname:nested: as an IR value node -- the PyCode a
+FunctionDefAst >> ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname [
+	"emitPyCodeExprOn:qualname: as an IR value node -- the PyCode a
 	generator / coroutine answers for gi_code / cr_code, field for field the
 	text's: name, qualname, the module's real path (___irFileName___, the same
 	answer emitSourceFilenameLiteralOn: spells), the def's line, the three
-	parameter counts, then ___setFlags___: (___coFlags___:) and, when the def
+	parameter counts, then ___setFlags___: (___coFlags___) and, when the def
 	has free variables, ___setFreevars___:, and then co_consts and the body
-	text -- all four through ___emitIRCodeExtrasOn___:code:nested:, the one
-	mirror of the text's emitCodeExtrasOn:nested:."
+	text -- all four through ___emitIRCodeExtrasOn___:code:, the one mirror
+	of the text's emitCodeExtrasOn:."
 
 	| poCount regCount kwoCount code |
 	poCount := args isNil ifTrue: [0] ifFalse: [(args posonlyargs ifNil: [#()]) size].
@@ -2281,7 +2288,7 @@ FunctionDefAst >> ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname nested:
 			aBuilder obj: poCount.
 			aBuilder obj: kwoCount }
 		env: 0.
-	^ self ___emitIRCodeExtrasOn___: aBuilder code: code nested: isNested
+	^ self ___emitIRCodeExtrasOn___: aBuilder code: code
 
 ]
 
@@ -2793,7 +2800,7 @@ FunctionDefAst >> ___emitIRWrappedBodyOn___: aBuilder [
 				with: { aBuilder globalNamed: #PythonReturn. handler } env: 0)
 		] ensure: [aBuilder genLeaf: nil]].
 	codeThunk := aBuilder inBlockDo: [
-		aBuilder add: (self ___emitIRPyCodeExprOn___: aBuilder qualname: qual nested: false)].
+		aBuilder add: (self ___emitIRPyCodeExprOn___: aBuilder qualname: qual)].
 	aBuilder atNode: self.
 	wrapper := aBuilder
 		send: #withBlock:name:qualname:code:
@@ -2819,15 +2826,15 @@ FunctionDefAst >> ___emitLazyWrapperTailOn___: aStream nested: isNested [
 	literal, so the block is CLEAN and captures nothing -- which also means
 	GemStone reuses it as a compile-time constant, costing nothing per call.
 
-	isNested must match what the def-time cascade claimed for the function's
-	own __code__ (the closure form stamps nested: true, the method form
-	nested: false): CPython's cr_code IS f.__code__, so the closest Grail can
-	come is two code objects that agree field for field, and test_func_1 masks
-	cr_code.co_flags directly.
-
-	The closure form sends nestedCode: instead, which takes the names and code
-	from the function block itself at call time -- see PyGeneratorBase class >>
-	withBlock:name:qualname:nestedCode:."
+	isNested names the form the def compiles to.  The closure form (true)
+	sends nestedCode: instead, which takes the names and code from the
+	function block itself at call time -- see PyGeneratorBase class >>
+	withBlock:name:qualname:nestedCode:.  The code expression is the one the
+	def-time stamp gives the function's own __code__, whose flags follow the
+	def's place in the source and not its form (___coFlags___): CPython's
+	cr_code IS f.__code__, so the closest Grail can come is two code objects
+	that agree field for field, and test_func_1 masks cr_code.co_flags
+	directly."
 
 	| qual |
 	qual := self ___qualifiedNameFor___: name.
@@ -2835,7 +2842,7 @@ FunctionDefAst >> ___emitLazyWrapperTailOn___: aStream nested: isNested [
 		nextPutAll: '] name: '''; nextPutAll: name;
 		nextPutAll: ''' qualname: '''; nextPutAll: qual;
 		nextPutAll: (isNested ifTrue: [''' nestedCode: ['] ifFalse: [''' code: [']).
-	self emitPyCodeExprOn: aStream qualname: qual nested: isNested.
+	self emitPyCodeExprOn: aStream qualname: qual.
 	aStream nextPutAll: ']'
 
 ]
@@ -7113,7 +7120,7 @@ FunctionDefAst >> emitCodeConstsOn: aStream [
 ]
 
 { #category : 'Grail-code generation' }
-FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
+FunctionDefAst >> emitCodeExtrasOn: aStream [
 	"Apply co_flags, and the free-variable names when there are any, to the
 	PyCode just emitted.  Chained rather than cascaded: each setter answers the
 	code object, so ``((code setFlags: n) setFreevars: names)'' reads back as
@@ -7122,10 +7129,10 @@ FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
 	| freeNames varNames cellNames |
 	aStream
 		nextPutAll: ' @env0:___setFlags___: ';
-		nextPutAll: (self ___coFlags___: isNested) printString;
+		nextPutAll: self ___coFlags___ printString;
 		nextPutAll: ')'.
 	"UNARY, so it needs no parenthesis of its own from
-	emitCodeExtrasOpenOn:nested: -- it binds to the code object before the
+	emitCodeExtrasOpenOn: -- it binds to the code object before the
 	next keyword setter does."
 	self ___readsOnlyItsArguments___ ifTrue: [
 		aStream nextPutAll: ' @env0:___markReadsOnlyItsArguments___'].
@@ -7158,8 +7165,8 @@ FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
 ]
 
 { #category : 'Grail-code generation' }
-FunctionDefAst >> emitCodeExtrasOpenOn: aStream nested: isNested [
-	"One opening parenthesis per setter emitCodeExtrasOn:nested: will apply.
+FunctionDefAst >> emitCodeExtrasOpenOn: aStream [
+	"One opening parenthesis per setter emitCodeExtrasOn: will apply.
 
 	The setters are UNARY-position cascades onto a finished PyCode, so the
 	constructor's keyword message has to be parenthesised first -- without the
@@ -7569,39 +7576,26 @@ FunctionDefAst >> emitOrderedLocalDecoratorsOn: aStream decorators: decoList [
 
 { #category : 'Grail-code generation' }
 FunctionDefAst >> emitPyCodeExprOn: aStream qualname: aQualname [
-	"The historical form.  Its two callers -- ClassDefAst >>
-	emitMethodCodeTableOn:className: (class body) and importlib's
-	top-level-def pass (module body) -- both stamp defs that are never
-	CO_NESTED, so they keep the short spelling."
-
-	^ self emitPyCodeExprOn: aStream qualname: aQualname nested: false
-
-]
-
-{ #category : 'Grail-code generation' }
-FunctionDefAst >> emitPyCodeExprOn: aStream qualname: aQualname nested: isNested [
 	"Write the Smalltalk expression building THIS def's ``__code__'' PyCode.
 
 	Shared by the two emitters that stamp a def compiling to a real Smalltalk
 	METHOD -- ClassDefAst >> emitMethodCodeTableOn:className: (class body) and
-	importlib's top-level-def pass (module body), both through the two-argument
-	form above -- so the three parameter counts are derived in exactly one
-	place, and identically to the nested-def cascade in printSmalltalkOn:
-	(co_argcount counts posonly+regular positional params, self/cls included as
-	in CPython; co_kwonlyargcount the keyword-only ones).  beginLine is the
-	``def'' keyword's line == co_firstlineno.
+	importlib's top-level-def pass (module body) -- so the three parameter
+	counts are derived in exactly one place, and identically to the nested-def
+	cascade in printSmalltalkOn: (co_argcount counts posonly+regular positional
+	params, self/cls included as in CPython; co_kwonlyargcount the keyword-only
+	ones).  beginLine is the ``def'' keyword's line == co_firstlineno.
 
-	isNested feeds CO_NESTED, and matters to the third caller,
-	___emitLazyWrapperTailOn___:nested:, which re-emits this expression inside
-	a generator/coroutine wrapper: the flag has to agree with the def-time
-	stamp on the function, or cr_code and __code__ would disagree about the
-	same def."
+	The third caller, ___emitLazyWrapperTailOn___:nested:, re-emits this
+	expression inside a generator/coroutine wrapper.  Its flags agree with the
+	def-time stamp on the function because both are ___coFlags___, a property
+	of the def's place in the source (#2909)."
 
 	| poCount regCount kwoCount |
 	poCount := args isNil ifTrue: [0] ifFalse: [(args posonlyargs ifNil: [#()]) size].
 	regCount := args isNil ifTrue: [0] ifFalse: [(args args ifNil: [#()]) size].
 	kwoCount := args isNil ifTrue: [0] ifFalse: [(args kwonlyargs ifNil: [#()]) size].
-	self emitCodeExtrasOpenOn: aStream nested: isNested.
+	self emitCodeExtrasOpenOn: aStream.
 	aStream
 		nextPutAll: '(PyCode @env0:name: '''; nextPutAll: name asString;
 		nextPutAll: ''' qualname: '''; nextPutAll: aQualname;
@@ -7613,7 +7607,7 @@ FunctionDefAst >> emitPyCodeExprOn: aStream qualname: aQualname nested: isNested
 		nextPutAll: ' posonlyargcount: '; nextPutAll: poCount printString;
 		nextPutAll: ' kwonlyargcount: '; nextPutAll: kwoCount printString;
 		nextPutAll: ')'.
-	self emitCodeExtrasOn: aStream nested: isNested
+	self emitCodeExtrasOn: aStream
 
 ]
 
@@ -9789,9 +9783,8 @@ FunctionDefAst >> printBodyOn: aStream [
 	(useDirect or: [useMethod]) ifFalse: [
 		aStream nextPutAll: '] @env0:on: PythonReturn do: [:___ex___ | ___ex___ @env0:returnValue]'.
 	].
-	"nested: false matches the method form's def-time stamp: this def compiles
-	to a real Smalltalk method (class body or module top level), which the
-	code-table emitters stamp through the two-argument emitPyCodeExprOn:."
+	"nested: false names the method form: this def compiles to a real
+	Smalltalk method (class body or module top level)."
 	self ___wrapsBody___ ifTrue: [
 		self ___emitLazyWrapperTailOn___: aStream nested: false.
 	].
@@ -10920,9 +10913,8 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		decreaseIndent;
 		nextPutAll: '] @env0:on: PythonReturn do: [:___ex___ | ___ex___ @env0:returnValue]';
 		lf.
-	"nested: true matches the def-time ___pyCode___: cascade a few lines
-	below, which stamps this closure-form def's own __code__ with
-	emitCodeExtrasOpenOn: nested: true."
+	"nested: true names the closure form, whose def-time ___pyCode___:
+	cascade a few lines below stamps the def's own __code__."
 	self ___wrapsBody___ ifTrue: [
 		self ___emitLazyWrapperTailOn___: aStream nested: true.
 	].
@@ -11038,7 +11030,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 			aStream nextPutAll: ')'].
 		aStream
 			nextPutAll: '; @env0:___pyCode___: '.
-		self emitCodeExtrasOpenOn: aStream nested: true.
+		self emitCodeExtrasOpenOn: aStream.
 		"co_qualname as well as co_name: the qualified name the stamp above
 		gives __qualname__, not the bare name it used to be (#2329)."
 		aStream
@@ -11052,7 +11044,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 			nextPutAll: ' posonlyargcount: '; nextPutAll: poCount printString;
 			nextPutAll: ' kwonlyargcount: '; nextPutAll: kwoCount printString;
 			nextPutAll: ')'.
-		self emitCodeExtrasOn: aStream nested: true.
+		self emitCodeExtrasOn: aStream.
 		"Stamp the def-time PARAMETER SPEC, another cascade onto the same
 		receiver.  This is what makes inspect.signature real: Grail has no code
 		object to introspect, so the compiler records the parameter names, kinds
