@@ -1169,7 +1169,13 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 		method, unchanged: it is the oracle the seam's frames are held to."
 		seam := nil.
 		methodSource := nil.
-		(irEnabled and: [moduleAst useTempsForBlock ~~ true]) ifTrue: [
+		"An EMPTY body -- a namespace package, the implicit ``__main__'',
+		module_from_spec's module, each built from ``ModuleAst parseSource: ''''
+		with useTempsForBlock left true -- goes through the seam too: its
+		``initialize'' is the IR dispatcher with no helper to send, not a text
+		method with no Python in it."
+		(irEnabled and: [moduleAst useTempsForBlock ~~ true
+			or: [moduleAst body notNil and: [(moduleAst body body ifNil: [#()]) isEmpty]]]) ifTrue: [
 			seam := ModuleBodySeam module: moduleAst class: moduleClass.
 			seam traceIR: traceDir notNil.
 			seam emit.
@@ -7242,11 +7248,20 @@ importlib class >> ___irCensusModuleStatements___: aSeam [
 	m := self ___irCensusModuleName___.
 	ir := IdentitySet new.
 	aSeam helpers do: [:h |
+		"The annotate store's own helper, { 0. 0 }: ``mh:annotate:ir'' or
+		``mh:annotate:text'', so a store compiled from text is a row of its own
+		rather than only the gap between mh:helper and mh:irHelper."
+		(h at: 4) = 0 ifTrue: [
+			self ___irCensusNote___: ('mh:annotate:' , (h at: 6)) asSymbol
+				module: m def: '<module>' count: 1].
 		(h at: 6) == #ir ifTrue: [
 			self ___irCensusNote___: #'mh:irHelper' module: m def: '<module>' count: 1.
 			self ___irCensusNote___: #'mh:irSourceChars' module: m def: '<module>'
 				count: (h at: 3) sourceString size.
-			(h at: 4) to: (h at: 5) do: [:k | ir add: k]]].
+			(h at: 4) to: (h at: 5) do: [:k | k > 0 ifTrue: [ir add: k]]]].
+	aSeam annotateRefusal ifNotNil: [:r |
+		self ___irCensusNote___: ('mh:annotate:refused:' , r asString) asSymbol
+			module: m def: '<module>' count: 1].
 	aSeam irFallbacks > 0 ifTrue: [
 		self ___irCensusNote___: #'mh:irFallback' module: m def: '<module>' count: aSeam irFallbacks].
 	stmts := aSeam moduleStatements.

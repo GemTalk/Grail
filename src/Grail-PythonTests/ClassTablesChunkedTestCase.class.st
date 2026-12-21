@@ -56,12 +56,20 @@ ClassTablesChunkedTestCase >> testEveryTableReadsTheSameWhenSplit [
 	generic method's type parameters are no longer a table: it is the function
 	its type-parameter scope returns, carrying its own."
 
-	| mod split |
+	| mod split expected holder |
 	mod := self ___load___: 300.
-	split := self ___splitTablesOf___: (self ___holderOf___: mod).
-	self assert: split size = 6
+	holder := self ___holderOf___: mod.
+	split := self ___splitTablesOf___: holder.
+	"On the IR arm the annotations table is built through IR, with no literal
+	to split (MethodAnnotationsTable): one IR method, read the same."
+	expected := importlib ___irCodegenEnabled___ ifTrue: [5] ifFalse: [6].
+	self assert: split size = expected
 		description: 'a 300-byte budget split only ' , split printString
 			, ', so the checks below would read single accessors and prove nothing'.
+	importlib ___irCodegenEnabled___ ifTrue: [
+		self assert: (BaseException ___isIRPythonMethod___:
+				(holder class compiledMethodAt: #'___methodAnnotationsTable___' environmentId: 1))
+			description: 'the annotations table is not an IR method'].
 	self
 		assert: (mod @env1:___pyAttrLoad___: #'SUMMARY') asString
 		equals: '8 checks, 0 disagreeing'

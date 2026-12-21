@@ -389,15 +389,18 @@ IRCodegenSmokeTestCase >> testIRPathWasActuallyTaken [
 			missing shape), so text_caller stays text and the count is
 			unchanged at 645.
 
+			#2852: 645 -> **646**.  A class's method annotations table is built
+			through IR now, and the probe has one class with annotated methods.
+
 			The number is exact on purpose -- it is what makes a silently dead
 			seam visible.  Expect to re-measure whenever a cut moves
 			eligibility or the fixture grows, and record the split rather than
 			just the total.  Note it fails in the FLAG-OFF suite, because this
 			test forces the flag: a stale pin looks alarming and is not a
 			defect."
-			self assert: (stats at: #compiled) equals: 645
+			self assert: (stats at: #compiled) equals: 646
 				description: 'IR compiled count was ' , (stats at: #compiled) printString
-					, ', expected 645']
+					, ', expected 646']
 		ifFalse: [
 			self deny: importlib ___irCodegenEnabled___
 				description: 'IR reported enabled with no platform support'.

@@ -30,7 +30,12 @@ output pushnew runDirectInstallTest.out
 ! -- and edits the helper module's file; session 4 calls the edited module's
 ! committed code and gets the D4 ImportError.  (The module-level PEP 695 class
 ! is in the helper module: a re-run of a top file holding one rebuilds and
-! rewrites it every time.)  The last session cleans up and reports.
+! rewrites it every time.)  Sessions 5 to 7 edit only the body of a method-
+! local class, in an untracked module, so that a name its method annotation
+! reads is no longer bound in the class: a function kept from before the edit
+! is refused rather than handed the edited body's annotations table, and the
+! edited module's table is built and later rebuilt by id.  The last session
+! cleans up and reports.
 !
 ! The IR checks apply on the IR arm; with GRAIL_IR_CODEGEN=0 a module-scope
 ! class keeps its text path, and only the values are checked.
@@ -52,7 +57,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out failures check user root app write main apps ns helper ir installs idsOf literalFree values |
+| out failures check user root app write main apps ns helper ir installs idsOf literalFree values irBody anns |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -71,8 +76,11 @@ System commitTransaction ifFalse: [self error: 'the self-heal commit failed'].
 UserGlobals at: #'Grail_directinstall_root' put: root.
 UserGlobals at: #'Grail_directinstall_app' put: app.
 write := [:path :src | | f | f := GsFile openWriteOnServer: path. f nextPutAll: src. f close].
-write value: root , '/helper.py' value: 'class Helped:
-    def twice(self, x):
+write value: root , '/helper.py' value: 'x: int = 1
+
+
+class Helped:
+    def twice(self, x: int) -> int:
         return 2 * x
 
     @classmethod
@@ -144,9 +152,10 @@ class Redefined:
 
 if globals().get("take_late"):
     class Late:
-        def v(self):
+        def v(self) -> str:
             return "late"
     late_value = Late().v()
+    late_annotations = Late.v.__annotations__
 
 if "made" not in globals():
     made = []
@@ -227,6 +236,24 @@ UserGlobals at: #'Grail_directinstall_literalFree' put: '[:mod :names | | walk s
       and: [sends value: h value: #''___irInstallDef:on:check:category:'']]]]].
   ok]'.
 literalFree := (UserGlobals at: #'Grail_directinstall_literalFree') evaluate.
+"Whether a module's body and its classes' annotations tables were built
+through IR: every method in category 'Grail-Module Body' of the module class
+(``initialize'' and each statement helper, the annotate store's
+``___irModStmt_0___'' among them), and each named class's class-side
+``___methodAnnotationsTable___''.  Kept as source like literalFree."
+UserGlobals at: #'Grail_directinstall_irBody' put: '[:mod :classNames | | c body ok |
+  c := mod class.
+  body := OrderedCollection new.
+  (c methodDictForEnv: 1) keysAndValuesDo: [:sel :m |
+    ((c categoryOfSelector: sel environmentId: 1) asString = ''Grail-Module Body'')
+      ifTrue: [body add: m]].
+  ok := body notEmpty and: [body allSatisfy: [:m | BaseException ___isIRPythonMethod___: m]].
+  classNames do: [:n | | cls m |
+    cls := mod @env1:___pyAttrLoad___: n asSymbol.
+    m := cls class compiledMethodAt: #''___methodAnnotationsTable___'' environmentId: 1 otherwise: nil.
+    ok := ok and: [m notNil and: [BaseException ___isIRPythonMethod___: m]]].
+  ok]'.
+irBody := (UserGlobals at: #'Grail_directinstall_irBody') evaluate.
 idsOf := [:cls | | sels |
   sels := Set new.
   { cls. cls class } do: [:c |
@@ -247,7 +274,22 @@ check value: 'its helper module is the app''s' value: helper notNil.
 values := ((main @env1:___pyAttrLoad___: #'values') @env1:__call__) @env1:__repr__.
 check value: 'the values are CPython''s'
   value: values asString = '((''hello'', 1), (''make'', ''Sides'', 1), 5, (''p'', 3), 2, [(''v'', 2), (''v'', 2)], (''local'', 5), ''box'', (8, ''Helped''))'.
+"The helper module's own annotations and a method's, as CPython 3.14 reports
+them."
+anns := { (helper @env1:___pyAttrLoad___: #'__annotations__') @env1:__repr__.
+  (((helper @env1:___pyAttrLoad___: #'Helped') @env1:___pyAttrLoad___: #'twice')
+    @env1:___pyAttrLoad___: #'__annotations__') @env1:__repr__ }.
+check value: 'the annotations are CPython''s'
+  value: (anns collect: [:a | a asString]) = #('{''x'': <class ''int''>}' '{''x'': <class ''int''>, ''return'': <class ''int''>}').
 ir ifTrue: [
+  "The module bodies, the annotate store included, and the annotations
+  table of each class with annotated methods, are IR methods: nothing in a
+  module body or a class build was compiled from text (the plan's D1)."
+  check value: 'the top file''s module body is all IR'
+    value: (irBody value: main value: #()).
+  check value: 'the helper module''s body, its annotate store and its class''s annotations table are IR'
+    value: ((irBody value: helper value: #('Helped'))
+      and: [helper class includesSelector: #'___irModStmt_0___' environmentId: 1]).
   installs := importlib ___irStats___ at: #installs.
   out nextPutAll: '  installs: ' , installs printString; cr.
   check value: 'every install resolved from this session''s builds (deferred, id cache, memo)'
@@ -301,7 +343,7 @@ dir ifNotNil: [
 %
 level 0
 run
-| out evalPython failures check root app ns committed main ir installs late literalFree r helper2 oldClass |
+| out evalPython failures check root app ns committed main ir installs late literalFree r helper2 oldClass irBody reloaded |
 out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok |
@@ -320,6 +362,7 @@ evalPython := [:src |
 root := UserGlobals at: #'Grail_directinstall_root'.
 app := UserGlobals at: #'Grail_directinstall_app'.
 literalFree := (UserGlobals at: #'Grail_directinstall_literalFree') evaluate.
+irBody := (UserGlobals at: #'Grail_directinstall_irBody') evaluate.
 ir := importlib ___irCodegenEnabled___.
 ns := importlib ___grailAppNamed___: app create: false.
 committed := (ns at: #'GrailCanonicalModules') at: '__main__'.
@@ -348,15 +391,21 @@ importlib ___irStatsReset___.
 main := importlib runPath: root , '/main.py'.
 check value: 'the re-run with the branch taken is the same __main__' value: main == committed.
 check value: 'the late class works' value: (main dynamicInstVarAt: #'late_value') = 'late'.
+check value: 'and its annotations are CPython''s'
+  value: ((main dynamicInstVarAt: #'late_annotations') @env1:__repr__) asString = '{''return'': <class ''str''>}'.
 check value: 'and nothing was compiled for it' value: (importlib ___irStats___ at: #compiled) = 0.
 ir ifTrue: [
   installs := importlib ___irStats___ at: #installs.
   out nextPutAll: '  installs: ' , installs printString; cr.
-  check value: 'its one def was rebuilt by id, and nothing else was installed'
-    value: (installs size = 1 and: [(installs at: 'rebuilt' otherwise: 0) = 1]).
+  "Its def and its annotations table."
+  check value: 'its def and its annotations table were rebuilt by id, and nothing else was installed'
+    value: (installs size = 1 and: [(installs at: 'rebuilt' otherwise: 0) = 2]).
   late := main @env1:___pyAttrLoad___: #'Late'.
   check value: 'the rebuilt method carries its def id'
-    value: (importlib ___irDefIdOf___: (late compiledMethodAt: #'v' environmentId: 1)) notNil].
+    value: (importlib ___irDefIdOf___: (late compiledMethodAt: #'v' environmentId: 1)) notNil.
+  check value: 'and the rebuilt annotations table is IR'
+    value: (BaseException ___isIRPythonMethod___:
+      (late class compiledMethodAt: #'___methodAnnotationsTable___' environmentId: 1))].
 check value: 'the late run commits' value: System commitTransaction.
 
 "3. importlib.reload of the helper module: a cold build, direct installs
@@ -366,17 +415,23 @@ r := evalPython value: 'import importlib, helper
 importlib.reload(helper)
 helper.helped_value()'.
 check value: 'the reloaded helper works' value: (r @env1:__repr__) asString = '(8, ''Helped'')'.
+reloaded := (importlib ___grailNamespace___ at: #'GrailCanonicalModules') at: 'helper'.
+check value: 'and its annotations are CPython''s'
+  value: ((reloaded @env1:___pyAttrLoad___: #'__annotations__') @env1:__repr__) asString
+    = '{''x'': <class ''int''>}'.
 ir ifTrue: [
   installs := importlib ___irStats___ at: #installs.
   out nextPutAll: '  installs: ' , installs printString; cr.
-  "The memo install is the PEP 695 class's (P4.6c)."
+  "Helped's two defs and its annotations table; the memo install is the PEP
+  695 class's (P4.6c)."
   check value: 'the reload installed from its own registrations'
-    value: ((installs at: 'deferred' otherwise: 0) = 2
+    value: ((installs at: 'deferred' otherwise: 0) = 3
       and: [installs keys allSatisfy: [:k | #('deferred' 'memo') includes: k]]).
   check value: 'and its class helper carries no method source'
-    value: (literalFree
-      value: ((importlib ___grailNamespace___ at: #'GrailCanonicalModules') at: 'helper')
-      value: #('Helped'))].
+    value: (literalFree value: reloaded value: #('Helped')).
+  check value: 'the reloaded body, its annotate store and the annotations table are IR'
+    value: ((irBody value: reloaded value: #('Helped'))
+      and: [reloaded class includesSelector: #'___irModStmt_0___' environmentId: 1])].
 System abortTransaction.
 
 "4. A module imported, the import aborted, the module imported again: both
@@ -571,6 +626,237 @@ System commit
 logout
 
 ! ===========================================================================
+! Sessions 5 to 7 -- a method-local class's annotations table when only the
+! class BODY changed.  A method annotation that reads a name the class body
+! binds reads the class (CPython's annotation scope); one it does not bind
+! reads the module.  So which table a class statement needs depends on its
+! body as well as on its annotations, and the table's check value covers
+! both.
+!
+! The check is what vouches for a rebuild by id when the module is
+! UNTRACKED -- un-registered, as deployFrameworks.gs un-registers re,
+! threading, dataclasses and itertools -- since its file then has no recorded
+! hash to judge it by.  annot.py's ``K.f'' is annotated ``-> N''; the module
+! binds N = str and, before the edit, K's body binds N = int.  The edit
+! renames that binding to M (same length, so every offset stays).  CPython
+! 3.14: a ``make'' kept from before the edit still answers int, and the
+! edited module answers str.
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython root app write r |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:src |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: src.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+root := UserGlobals at: #'Grail_directinstall_root'.
+app := UserGlobals at: #'Grail_directinstall_app'.
+System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+importlib ___grailSetApp___: app.
+object ___grailInstallRecordedSelfSendOverrides___.
+write := [:path :text | | f | f := GsFile openWriteOnServer: path. f nextPutAll: text. f close].
+write value: root , '/annot.py' value: 'N = str
+
+
+def make():
+    class K:
+        N = int
+
+        def f(self) -> N:
+            return 1
+    return K
+'.
+r := evalPython value: 'import sys
+sys.path.insert(0, "' , root , '")
+import annot, gemdb
+gemdb.root["old_make"] = annot.make
+annot.make().f.__annotations__'.
+check value: 'the class binds the name its method annotation reads'
+  value: (r @env1:__repr__) asString = '{''return'': <class ''int''>}'.
+importlib ___forgetCanonicalModule___: 'annot'.
+check value: 'the module, un-registered, is untracked'
+  value: (importlib ___isTrackedModule___: 'annot') not.
+check value: 'and the function kept from it commits' value: System commitTransaction.
+
+failures isEmpty ifFalse: [
+  out nextPutAll: 'Session 5 failures:'; cr.
+  failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+UserGlobals at: #'Grail_directinstall_failures'
+  put: (UserGlobals at: #'Grail_directinstall_failures' otherwise: 1) + failures size.
+System commit
+%
+logout
+
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython root app src write r raised installs ir k |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:s |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: s.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+root := UserGlobals at: #'Grail_directinstall_root'.
+app := UserGlobals at: #'Grail_directinstall_app'.
+ir := importlib ___irCodegenEnabled___.
+System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+importlib ___grailSetApp___: app.
+object ___grailInstallRecordedSelfSendOverrides___.
+"1. The edit, in a fresh session: K's body no longer binds N."
+src := (GsFile openReadOnServer: root , '/annot.py') contents.
+write := [:path :text | | f | f := GsFile openWriteOnServer: path. f nextPutAll: text. f close].
+write value: root , '/annot.py' value: (src copyReplaceAll: '        N = int' with: '        M = int').
+"2. The committed make from before the edit: no memo, an untracked module,
+so its class statement is rebuilt by id from the edited file, which only the
+check can judge.  The edited file's f is the one compiled; its table is not."
+importlib ___irStatsReset___.
+raised := nil.
+r := [evalPython value: 'import gemdb
+gemdb.root["old_make"]().f.__annotations__']
+  on: BaseException do: [:ex | raised := ex. ex return: nil].
+raised ifNotNil: [out nextPutAll: '  raised: ' , raised messageText asString; cr].
+r ifNotNil: [out nextPutAll: '  answered: ' , (r @env1:__repr__) asString; cr].
+ir
+  ifTrue: [
+    installs := importlib ___irStats___ at: #installs.
+    out nextPutAll: '  installs: ' , installs printString; cr.
+    check value: 'the old class''s annotations table is refused, not built from the edited body'
+      value: (raised notNil and: [raised class == ImportError
+        and: [#('___methodAnnotationsTable___' '''annot''' 'check-mismatch')
+          allSatisfy: [:s | raised messageText asString includesString: s]]]).
+    check value: 'counted as a refusal, after its unchanged def was rebuilt'
+      value: ((installs at: 'rebuild-refused:check-mismatch' otherwise: 0) = 1
+        and: [(installs at: 'rebuilt' otherwise: 0) = 1])]
+  ifFalse: [
+    "The text arm compiled the class's text into the def, so the old class
+    would read its own N, as CPython's does -- but not here: it compiles the
+    table at run time against the module's class by name, which does not
+    resolve for an un-registered module, and the table becomes a stub (the
+    annotations read {}).  That is #2586's text-arm gap, with or without the
+    edit, and the IR arm does not have it; only that the old code runs is
+    checked."
+    check value: 'the text arm runs the old code' value: raised isNil].
+System abortTransaction.
+"3. The edited module, imported again: its own build, and CPython's answer."
+importlib ___irStatsReset___.
+r := evalPython value: 'import sys
+sys.path.insert(0, "' , root , '")
+import annot
+annot.make().f.__annotations__'.
+check value: 'the edited module''s annotation reads the module''s N, as CPython''s does'
+  value: (r @env1:__repr__) asString = '{''return'': <class ''str''>}'.
+ir ifTrue: [
+  installs := importlib ___irStats___ at: #installs.
+  out nextPutAll: '  installs: ' , installs printString; cr.
+  check value: 'its class came from the import''s own build'
+    value: (installs keys allSatisfy: [:x | x = 'memo']).
+  k := (((importlib ___grailNamespace___ at: #'GrailCanonicalModules') at: 'annot')
+    @env1:___pyAttrLoad___: #'make') @env1:__call__.
+  check value: 'and its annotations table is IR'
+    value: (BaseException ___isIRPythonMethod___:
+      (k class compiledMethodAt: #'___methodAnnotationsTable___' environmentId: 1))].
+check value: 'the import commits' value: System commitTransaction.
+
+failures isEmpty ifFalse: [
+  out nextPutAll: 'Session 6 failures:'; cr.
+  failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+UserGlobals at: #'Grail_directinstall_failures'
+  put: (UserGlobals at: #'Grail_directinstall_failures' otherwise: 1) + failures size.
+System commit
+%
+logout
+
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check app ns annot r installs ir k |
+out := GsFile stdout.
+failures := OrderedCollection new.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures add: label. out nextPutAll: '  FAIL  ', label; cr]].
+app := UserGlobals at: #'Grail_directinstall_app'.
+ir := importlib ___irCodegenEnabled___.
+ns := importlib ___grailAppNamed___: app create: false.
+annot := (ns at: #'GrailCanonicalModules') at: 'annot'.
+System gemEnvironmentVariable: 'GEMDB_NAMESPACE' put: app.
+importlib ___grailSetApp___: app.
+object ___grailInstallRecordedSelfSendOverrides___.
+importlib ___irStatsReset___.
+importlib ___irBuilderCacheReset___.
+"The committed edited module's make, in a session with no memo: its class
+statement is rebuilt by id from the file, the annotations table with it."
+k := (annot @env1:___pyAttrLoad___: #'make') @env1:__call__.
+r := (k @env1:___pyAttrLoad___: #'f') @env1:___pyAttrLoad___: #'__annotations__'.
+check value: 'in a later session the annotation is still CPython''s'
+  value: (r @env1:__repr__) asString = '{''return'': <class ''str''>}'.
+ir ifTrue: [
+  installs := importlib ___irStats___ at: #installs.
+  out nextPutAll: '  installs: ' , installs printString; cr.
+  "The first install rebuilds the enclosing def, which makes the memo; the
+  other finds it."
+  check value: 'its class statement was rebuilt by id, then the memo served'
+    value: ((installs at: 'rebuilt' otherwise: 0) = 1
+      and: [(installs at: 'memo' otherwise: 0) = 1 and: [installs size = 2]]).
+  check value: 'and the rebuilt annotations table is IR'
+    value: (BaseException ___isIRPythonMethod___:
+      (k class compiledMethodAt: #'___methodAnnotationsTable___' environmentId: 1))].
+System abortTransaction.
+
+failures isEmpty ifFalse: [
+  out nextPutAll: 'Session 7 failures:'; cr.
+  failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+UserGlobals at: #'Grail_directinstall_failures'
+  put: (UserGlobals at: #'Grail_directinstall_failures' otherwise: 1) + failures size.
+System commit
+%
+logout
+
+! ===========================================================================
 ! Cleanup and report.
 ! ===========================================================================
 login
@@ -585,11 +871,11 @@ System abortTransaction.
 importlib ___grailUseApp___: nil.
 apps := UserGlobals at: #'GrailApps' otherwise: nil.
 apps ifNotNil: [apps removeKey: app ifAbsent: []].
-#('/main.py' '/helper.py' '/helper2.py') do: [:f |
+#('/main.py' '/helper.py' '/helper2.py' '/annot.py') do: [:f |
   [GsFile removeServerFile: root , f] on: Error do: [:e | e return: nil]].
 [GsFile removeServerDirectory: root] on: Error do: [:e | e return: nil].
 #(#'Grail_directinstall_root' #'Grail_directinstall_app' #'Grail_directinstall_failures'
-  #'Grail_directinstall_literalFree')
+  #'Grail_directinstall_literalFree' #'Grail_directinstall_irBody')
   do: [:k | UserGlobals removeKey: k ifAbsent: []].
 System commit.
 failures = 0
