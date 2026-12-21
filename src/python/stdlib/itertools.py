@@ -26,7 +26,14 @@
 # (no separate positional param before the bare star) is a DIFFERENT shape
 # that Grail handles fine and is used directly (product, zip_longest).
 
-from collections import deque
+# No module-level import of collections: _tee_iterator imports deque when it
+# runs.  collections imports reprlib, which imports itertools, so an
+# itertools that imported collections closed a cycle, and a module built
+# inside a cycle records whichever of its dependencies had finished
+# executing.  itertools built under collections recorded only operator, and
+# built on its own recorded collections as well -- a new generation, which
+# made reprlib, collections, typing, inspect and everything above them stale
+# in every later session.  CPython's itertools is C and imports nothing.
 from operator import index as _index
 
 
@@ -682,6 +689,7 @@ class _tee_iterator:
     closure -- see the module docstring)."""
 
     def __init__(self, iterable):
+        from collections import deque   # not at module level: see the top
         if isinstance(iterable, _tee_iterator):
             self._it = iterable._it
             self._deques = iterable._deques
