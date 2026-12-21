@@ -49,6 +49,24 @@ NameAst class >> ___doitScopeBinds___: aSymbol [
 ]
 
 { #category : 'other' }
+NameAst class >> ___isUnderscoreBinding___: aName [
+	"Is aName how the parser spells a Python ``_'' -- ``___unused___'', or the
+	numbered ``___unusedN___'' a second ``def _'' or ``class _'' gets
+	(PythonParser >> underscoreDefName)?  ``_'' is no Smalltalk identifier, so
+	it is renamed at every mention, and the spelling then looks like one of
+	codegen's own ``___'' helpers, which the IR builder keeps from nested
+	scopes (PyMethodIRBuilder >> nestedFunctionDo:, pythonLocalNames)."
+
+	| s digits |
+	s := aName asString.
+	(s size >= 12 and: [(s copyFrom: 1 to: 9) = '___unused'
+		and: [(s copyFrom: s size - 2 to: s size) = '___']]) ifFalse: [^ false].
+	digits := s copyFrom: 10 to: s size - 3.
+	^ digits allSatisfy: [:c | c isDigit]
+
+]
+
+{ #category : 'other' }
 NameAst class >> ___pythonNameForTransportIdentifier___: aName [
 	"Inverse of ___transportIdentifierFor___: -- ``___nil___'' answers ``nil'',
 	and any other name answers itself."
@@ -89,6 +107,20 @@ NameAst class >> ___transportIdentifierFor___: aSymbol [
 	^ (self isReservedSmalltalkIdentifier: aSymbol asSymbol)
 		ifTrue: ['___' , aSymbol asString , '___']
 		ifFalse: [aSymbol asString]
+
+]
+
+{ #category : 'other' }
+NameAst class >> ___writtenSpellingOf___: aName [
+	"aName, a scope's key for a variable, as a compile-time message quotes it:
+	``_'' for any of the parser's spellings of ``_'' (___isUnderscoreBinding___:),
+	and every other name as it is.  A private name stays mangled, because
+	CPython's symbol table quotes the mangled name too: ``nonlocal __x'' in
+	class C is ``no binding for nonlocal '_C__x' found''."
+
+	^ (self ___isUnderscoreBinding___: aName)
+		ifTrue: ['_']
+		ifFalse: [aName asString]
 
 ]
 

@@ -1740,7 +1740,12 @@ PyMethodIRBuilder >> nestedFunctionDo: aBlock [
 	keyword-only binding has to read the very cell the wrapper built and stamped
 	on the function object.  Hiding it made every keyword-only parameter of a
 	nested def bind to nil -- a silently wrong VALUE, not an error.  The local table is restored whole afterwards, so nothing
-	registered inside leaks out to the enclosing frame."
+	registered inside leaks out to the enclosing frame.
+
+	A Python ``_'' is exempt too: the parser spells it ``___unused___'' (or a
+	numbered ``___unusedN___'') because ``_'' is no Smalltalk identifier, so
+	the rule took it for a helper, and a nested def or lambda reading an
+	enclosing ``_'' raised NameError (NameAst class >> ___isUnderscoreBinding___:)."
 
 	| saved |
 	saved := locals copy.
@@ -1752,7 +1757,8 @@ PyMethodIRBuilder >> nestedFunctionDo: aBlock [
 		(name size > 3 and: [(name copyFrom: 1 to: 3) = '___'])
 			and: [((name size >= 11 and: [(name copyFrom: 1 to: 11) = '___default_'])
 				or: [(name size >= 10 and: [(name copyFrom: 1 to: 10) = '___lamdef_'])
-				or: [name = '___kwdefaults___']]) not]])
+				or: [name = '___kwdefaults___'
+				or: [NameAst ___isUnderscoreBinding___: name]]]) not]])
 		do: [:k | locals removeKey: k ifAbsent: []].
 	^ aBlock ensure: [
 		nestedFnDepth := nestedFnDepth - 1.
@@ -1865,12 +1871,15 @@ PyMethodIRBuilder >> pythonLocalNames [
 	``___''-prefixed entries are excluded: those are emitter helper temps (loop
 	iterators, the unpack holder, the def-time default and kwdefaults cells),
 	not names any Python code can read, and letting one through would make a
-	bare name resolve as a local that does not exist."
+	bare name resolve as a local that does not exist.  Except a Python ``_'',
+	which the parser spells ``___unused___'' (NameAst class >>
+	___isUnderscoreBinding___:)."
 
 	^ (locals keys reject: [:k |
 		| n |
 		n := k asString.
-		n size > 3 and: [(n copyFrom: 1 to: 3) = '___']]) collect: [:k | k asString]
+		(n size > 3 and: [(n copyFrom: 1 to: 3) = '___'])
+			and: [(NameAst ___isUnderscoreBinding___: n) not]]) collect: [:k | k asString]
 
 ]
 

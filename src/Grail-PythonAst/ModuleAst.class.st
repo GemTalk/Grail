@@ -1060,7 +1060,7 @@ ModuleAst class >> ___validateDirectivesOf___: aBody [
 	directive := self ___firstDirectiveIn___: aBody naming: both.
 	directive isNil ifTrue: [^ self].
 	^ self ___syntaxError___: 'name '''
-			, (directive names detect: [:name | both includes: name]) asString
+			, (NameAst ___writtenSpellingOf___: (directive names detect: [:name | both includes: name]))
 			, ''' is nonlocal and global'
 		node: directive
 
@@ -1121,14 +1121,15 @@ ModuleAst class >> ___validateNonlocal___: aName of: aNonlocal in: enclosingScop
 	bound names of the scopes around aNonlocal, innermost last
 	(___scopeNamesOf___:)."
 
-	| binder |
+	| binder written |
+	written := NameAst ___writtenSpellingOf___: aName.
 	binder := enclosingScopes reverse detect: [:each | each includes: aName] ifNone: [nil].
 	binder isNil ifTrue: [
-		^ self ___syntaxError___: 'no binding for nonlocal ''' , aName asString , ''' found'
+		^ self ___syntaxError___: 'no binding for nonlocal ''' , written , ''' found'
 			node: aNonlocal].
 	(binder includes: (self ___typeParameterMarkerFor___: aName)) ifTrue: [
 		^ self ___syntaxError___: 'nonlocal binding not allowed for type parameter '''
-				, aName asString , ''''
+				, written , ''''
 			node: aNonlocal]
 
 ]
