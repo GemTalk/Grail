@@ -3,9 +3,11 @@
 # It began as a stub of the predicates that packages call at runtime, and
 # grew as they needed more.  What reads CPython's frame and code internals
 # is Grail's own: the predicates, getsource and its file lookups, getattr_static,
-# getfullargspec, getclosurevars, and Signature, Parameter and BoundArguments.
+# getfullargspec, getclosurevars, and signature()'s resolution, which reads the
+# parameter spec Grail's compiler stamps on a def rather than a code object.
 # The rest is CPython's, verbatim or with a GRAIL comment where it differs:
-# __all__, getmembers, getdoc, getcomments, getmodule, unwrap, getblock with
+# __all__, the Parameter, Signature, BoundArguments and _ParameterKind classes,
+# getmembers, getdoc, getcomments, getmodule, unwrap, getblock with
 # BlockFinder, getcallargs, getargvalues, the generator and coroutine state
 # and locals functions, getinnerframes, trace, FrameInfo and Traceback.
 
@@ -19,6 +21,9 @@ import types as _types
 # PEP 695 fixture module nested in test_inspect uses it.
 from annotationlib import get_annotations  # re-exported
 from collections import namedtuple as _namedtuple
+from collections import OrderedDict as _OrderedDict
+import enum
+from keyword import iskeyword as _iskeyword
 
 
 # CPython's own list, verbatim.  Grail defines every name in it.
@@ -617,11 +622,16 @@ def getfullargspec(func):
     and Grail's decorator handler (issue #1369) silently left the function
     undecorated and the tag unregistered.
 
-    One known difference: for a BOUND method CPython keeps the bound argument
-    (skip_bound_arg=False), while Grail's signature() drops it.
+    For a BOUND method the receiver's parameter stays, as CPython's
+    skip_bound_arg=False keeps it: the signature is the ``__func__''s.
+    getcallargs depends on it, binding ``__self__'' to that first name; with
+    the receiver dropped, a method's arguments all shifted one place.
     """
     try:
-        sig = signature(func, follow_wrapped=False)
+        if _is_bound_method(func):
+            sig = signature(func.__func__, follow_wrapped=False)
+        else:
+            sig = signature(func, follow_wrapped=False)
     except Exception as ex:
         raise TypeError('unsupported callable') from ex
 
@@ -826,47 +836,31 @@ class _FullArgSpec:
                      self.kwonlyargs, self.kwonlydefaults, self.annotations))
 
 
-class _ParameterKind:
-    """Stands in for inspect._ParameterKind enum members - distinct objects
-    that compare by identity, which is all `param.kind ==
-    inspect.Parameter.VAR_POSITIONAL`-style checks need.
+class _ParameterKind(enum.IntEnum):
+    # GRAIL: each value is spelled out beside its description.  CPython's
+    # __new__ numbers the members len(cls.__members__), and Grail's enum has
+    # no __members__ until every member is made (#2872).
+    POSITIONAL_ONLY = 0, 'positional-only'
+    POSITIONAL_OR_KEYWORD = 1, 'positional or keyword'
+    VAR_POSITIONAL = 2, 'variadic positional'
+    KEYWORD_ONLY = 3, 'keyword-only'
+    VAR_KEYWORD = 4, 'variadic keyword'
 
-    CPython's is an IntEnum, so its members carry ``name``, ``value``,
-    ``description``, and a ``__str__`` that answers the NAME -- and the last of
-    those is the one that shows: ``str(param.kind)`` printed
-    ``<_ParameterKind: POSITIONAL_OR_KEYWORD>`` here where CPython prints
-    ``POSITIONAL_OR_KEYWORD``, because with no __str__ the repr stood in for
-    both.  ``description`` is the human phrase CPython puts in its own error
-    messages ("positional or keyword").
-
-    Still not an enum: identity comparison is what the corpus uses, and being a
-    real IntEnum would drag in ordering against ints for no reader."""
-
-    def __init__(self, name, value=None, description=None):
-        self._name = name
-        self._value = value
-        self._description = description
-
-    @property
-    def name(self):
-        return self._name
-
-    @property
-    def value(self):
-        return self._value
-
-    @property
-    def description(self):
-        return self._description
+    def __new__(cls, value, description):
+        member = int.__new__(cls, value)
+        member._value_ = value
+        member.description = description
+        return member
 
     def __str__(self):
-        return self._name
+        return self.name
 
-    def __int__(self):
-        return self._value
 
-    def __repr__(self):
-        return '<_ParameterKind.%s: %r>' % (self._name, self._value)
+_POSITIONAL_ONLY         = _ParameterKind.POSITIONAL_ONLY
+_POSITIONAL_OR_KEYWORD   = _ParameterKind.POSITIONAL_OR_KEYWORD
+_VAR_POSITIONAL          = _ParameterKind.VAR_POSITIONAL
+_KEYWORD_ONLY            = _ParameterKind.KEYWORD_ONLY
+_VAR_KEYWORD             = _ParameterKind.VAR_KEYWORD
 
 
 class _empty:
@@ -898,74 +892,172 @@ _void = _VoidType()
 
 
 class Parameter:
-    POSITIONAL_ONLY = _ParameterKind('POSITIONAL_ONLY', 0, 'positional-only')
-    POSITIONAL_OR_KEYWORD = _ParameterKind('POSITIONAL_OR_KEYWORD', 1, 'positional or keyword')
-    VAR_POSITIONAL = _ParameterKind('VAR_POSITIONAL', 2, 'variadic positional')
-    KEYWORD_ONLY = _ParameterKind('KEYWORD_ONLY', 3, 'keyword-only')
-    VAR_KEYWORD = _ParameterKind('VAR_KEYWORD', 4, 'variadic keyword')
+    """Represents a parameter in a function signature.
+
+    Has the following public attributes:
+
+    * name : str
+        The name of the parameter as a string.
+    * default : object
+        The default value for the parameter if specified.  If the
+        parameter has no default value, this attribute is set to
+        `Parameter.empty`.
+    * annotation
+        The annotation for the parameter if specified.  If the
+        parameter has no annotation, this attribute is set to
+        `Parameter.empty`.
+    * kind
+        Describes how argument values are bound to the parameter.
+        Possible values: `Parameter.POSITIONAL_ONLY`,
+        `Parameter.POSITIONAL_OR_KEYWORD`, `Parameter.VAR_POSITIONAL`,
+        `Parameter.KEYWORD_ONLY`, `Parameter.VAR_KEYWORD`.
+        Every value has a `description` attribute describing meaning.
+    """
+
+    __slots__ = ('_name', '_kind', '_default', '_annotation')
+
+    POSITIONAL_ONLY         = _POSITIONAL_ONLY
+    POSITIONAL_OR_KEYWORD   = _POSITIONAL_OR_KEYWORD
+    VAR_POSITIONAL          = _VAR_POSITIONAL
+    KEYWORD_ONLY            = _KEYWORD_ONLY
+    VAR_KEYWORD             = _VAR_KEYWORD
 
     empty = _empty
 
-    def __init__(self, name, kind, default=_empty, annotation=_empty):
-        self.name = name
-        self.kind = kind
-        self.default = default
-        self.annotation = annotation
+    def __init__(self, name, kind, *, default=_empty, annotation=_empty):
+        try:
+            self._kind = _ParameterKind(kind)
+        except ValueError:
+            raise ValueError(f'value {kind!r} is not a valid Parameter.kind')
+        if default is not _empty:
+            if self._kind in (_VAR_POSITIONAL, _VAR_KEYWORD):
+                msg = '{} parameters cannot have default values'
+                msg = msg.format(self._kind.description)
+                raise ValueError(msg)
+        self._default = default
+        self._annotation = annotation
 
-    def __repr__(self):
-        return '<Parameter "%s">' % (self,)
+        if name is _empty:
+            raise ValueError('name is a required attribute for Parameter')
+
+        if not isinstance(name, str):
+            msg = 'name must be a str, not a {}'.format(type(name).__name__)
+            raise TypeError(msg)
+
+        if name[0] == '.' and name[1:].isdigit():
+            # These are implicit arguments generated by comprehensions. In
+            # order to provide a friendlier interface to users, we recast
+            # their name as "implicitN" and treat them as positional-only.
+            # See issue 19611.
+            if self._kind != _POSITIONAL_OR_KEYWORD:
+                msg = (
+                    'implicit arguments must be passed as '
+                    'positional or keyword arguments, not {}'
+                )
+                msg = msg.format(self._kind.description)
+                raise ValueError(msg)
+            self._kind = _POSITIONAL_ONLY
+            name = 'implicit{}'.format(name[1:])
+        elif name == '.format':
+            # gh-151665: Hidden parameter of compiler-generated annotation and type
+            # alias/typevar evaluators. Show it as "format".
+            name = 'format'
+
+        # It's possible for C functions to have a positional-only parameter
+        # where the name is a keyword, so for compatibility we'll allow it.
+        is_keyword = _iskeyword(name) and self._kind is not _POSITIONAL_ONLY
+        if is_keyword or not name.isidentifier():
+            raise ValueError('{!r} is not a valid parameter name'.format(name))
+
+        self._name = name
+
+    def __reduce__(self):
+        return (type(self),
+                (self._name, self._kind),
+                {'_default': self._default,
+                 '_annotation': self._annotation})
+
+    def __setstate__(self, state):
+        self._default = state['_default']
+        self._annotation = state['_annotation']
+
+    @property
+    def name(self):
+        return self._name
+
+    @property
+    def default(self):
+        return self._default
+
+    @property
+    def annotation(self):
+        return self._annotation
+
+    @property
+    def kind(self):
+        return self._kind
+
+    def replace(self, *, name=_void, kind=_void,
+                annotation=_void, default=_void):
+        """Creates a customized copy of the Parameter."""
+
+        if name is _void:
+            name = self._name
+
+        if kind is _void:
+            kind = self._kind
+
+        if annotation is _void:
+            annotation = self._annotation
+
+        if default is _void:
+            default = self._default
+
+        return type(self)(name, kind, default=default, annotation=annotation)
 
     def __str__(self):
-        text = self.name
-        if self.kind is Parameter.VAR_POSITIONAL:
-            text = '*' + text
-        elif self.kind is Parameter.VAR_KEYWORD:
-            text = '**' + text
-        annotated = self.annotation is not Parameter.empty
-        if annotated:
-            text = text + ': ' + formatannotation(self.annotation)
-        if self.default is not Parameter.empty:
-            text = text + (' = ' if annotated else '=') + repr(self.default)
-        return text
+        return self._format()
 
-    def __eq__(self, other):
-        """CPython compares the four fields, which is what makes an expected
-        Signature built by hand compare equal to an introspected one -- and
-        without it two Parameters compared by IDENTITY, so no such comparison
-        could ever succeed (test_enum's test_inspect_signatures builds exactly
-        that expectation)."""
-        if not isinstance(other, Parameter):
-            return NotImplemented
-        return (self.name == other.name
-                and self.kind is other.kind
-                and self.default == other.default
-                and self.annotation == other.annotation)
+    def _format(self, *, quote_annotation_strings=True):
+        kind = self.kind
+        formatted = self._name
 
-    def __ne__(self, other):
-        result = self.__eq__(other)
-        if result is NotImplemented:
-            return result
-        return not result
+        # Add annotation and default value
+        if self._annotation is not _empty:
+            annotation = formatannotation(self._annotation,
+                                          quote_annotation_strings=quote_annotation_strings)
+            formatted = '{}: {}'.format(formatted, annotation)
+
+        if self._default is not _empty:
+            if self._annotation is not _empty:
+                formatted = '{} = {}'.format(formatted, repr(self._default))
+            else:
+                formatted = '{}={}'.format(formatted, repr(self._default))
+
+        if kind == _VAR_POSITIONAL:
+            formatted = '*' + formatted
+        elif kind == _VAR_KEYWORD:
+            formatted = '**' + formatted
+
+        return formatted
+
+    __replace__ = replace
+
+    def __repr__(self):
+        return '<{} "{}">'.format(self.__class__.__name__, self)
 
     def __hash__(self):
-        return hash((self.name, id(self.kind)))
+        return hash((self._name, self._kind, self._annotation, self._default))
 
-    def replace(self, name=_void, kind=_void, default=_void, annotation=_void):
-        """A copy of this Parameter with the named fields changed.
-
-        Not keyword-only, unlike CPython's: Grail's Signature/Parameter pair is
-        hand-written and the extra strictness would only turn a working
-        positional call into a TypeError.
-        """
-        if name is _void:
-            name = self.name
-        if kind is _void:
-            kind = self.kind
-        if default is _void:
-            default = self.default
-        if annotation is _void:
-            annotation = self.annotation
-        return Parameter(name, kind, default, annotation)
+    def __eq__(self, other):
+        if self is other:
+            return True
+        if not isinstance(other, Parameter):
+            return NotImplemented
+        return (self._name == other._name and
+                self._kind == other._kind and
+                self._default == other._default and
+                self._annotation == other._annotation)
 
 
 _KINDS = (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD,
@@ -1071,19 +1163,14 @@ def _unwrap(obj):
     own, at a bound method (``functools.wraps(o.m)'' over a def wraps the BOUND
     method, whose signature has no ``self''), and at a class: the
     ``__wrapped__'' of the class classmethod is a descriptor for its instances.
+    It also stops at a ``__wrapped__'' of None.  A chain that comes back on
+    itself is CPython's ValueError (unwrap), where this used to stop quietly
+    at the loop.
     """
-    seen = 0
-    while seen < 32:
-        if (isinstance(obj, type)
-                or isinstance(getattr(obj, '__signature__', None), Signature)
-                or _is_bound_method(obj)):
-            return obj
-        nxt = getattr(obj, '__wrapped__', None)
-        if nxt is None or nxt is obj:
-            return obj
-        obj = nxt
-        seen += 1
-    return obj
+    return unwrap(obj, stop=lambda f: (
+        isinstance(getattr(f, '__signature__', None), Signature)
+        or _is_bound_method(f)
+        or getattr(f, '__wrapped__', None) is None))
 
 
 def _signature_from_spec(func, annotation_format=None):
@@ -1754,6 +1841,58 @@ def _signature_from_builtins_table(obj, kind, skip_bound_arg):
     return sig
 
 
+def _signature_strip_non_python_syntax(signature):
+    """
+    Private helper function. Takes a signature in Argument Clinic's
+    extended signature format.
+
+    Returns a tuple of two things:
+      * that signature re-rendered in standard Python syntax, and
+      * the index of the "self" parameter (generally 0), or None if
+        the function does not have a "self" parameter.
+    """
+
+    if not signature:
+        return signature, None
+
+    import token, tokenize  # GRAIL: per call, as the module does not need them
+
+    self_parameter = None
+
+    lines = [l.encode('ascii') for l in signature.split('\n') if l]
+    generator = iter(lines).__next__
+    token_stream = tokenize.tokenize(generator)
+
+    text = []
+    add = text.append
+
+    current_parameter = 0
+    OP = token.OP
+    ERRORTOKEN = token.ERRORTOKEN
+
+    # token stream always starts with ENCODING token, skip it
+    t = next(token_stream)
+    assert t.type == tokenize.ENCODING
+
+    for t in token_stream:
+        type, string = t.type, t.string
+
+        if type == OP:
+            if string == ',':
+                current_parameter += 1
+
+        if (type == OP) and (string == '$'):
+            assert self_parameter is None
+            self_parameter = current_parameter
+            continue
+
+        add(string)
+        if (string == ','):
+            add(' ')
+    clean_signature = ''.join(text).strip().replace("\n", "")
+    return clean_signature, self_parameter
+
+
 def _signature_from_text(text, skip_bound_arg=True):
     """A Signature with real Parameters from a builtin's text signature --
     ``(start_or_stop, /, stop=None, step=1, *, dtype=None)'' -- or None when
@@ -1842,171 +1981,180 @@ def _signature_from_call_method(obj, **kwargs):
 
 
 class Signature:
-    empty = Parameter.empty
+    """A Signature object represents the overall signature of a function.
+    It stores a Parameter object for each parameter accepted by the
+    function, as well as information specific to the function itself.
 
-    # True for signature()'s last resort, which knows nothing of the
-    # parameters; _bind must not read its empty list as "takes none".
-    _unknown = False
+    A Signature object has the following public attributes and methods:
 
-    def __init__(self, parameters=None, *, return_annotation=_empty, text=None):
-        """CPython's first positional argument is PARAMETERS, and this took
-        ``text'' there -- a Grail-only shortcut for a signature already rendered
-        as a string.  So ``Signature([Parameter(...), ...])'', the spelling
-        every caller writing an expected signature by hand uses, stashed the
-        LIST as the rendered text; __str__ handed it back unrendered and
-        __repr__ then concatenated a string with a list:
+    * parameters : OrderedDict
+        An ordered mapping of parameters' names to the corresponding
+        Parameter objects (keyword-only arguments are in the same order
+        as listed in `code.co_varnames`).
+    * return_annotation : object
+        The annotation for the return type of the function if specified.
+        If the function has no annotation for its return type, this
+        attribute is set to `Signature.empty`.
+    * bind(*args, **kwargs) -> BoundArguments
+        Creates a mapping from positional and keyword arguments to
+        parameters.
+    * bind_partial(*args, **kwargs) -> BoundArguments
+        Creates a partial mapping from positional and keyword arguments
+        to parameters (simulating 'functools.partial' behavior.)
+    """
 
-            TypeError: unsupported operand type(s) for +:
-                       'Unicode7' and 'OrderedCollection'
+    # GRAIL: two slots beside CPython's.  ``_text'' is a signature known only
+    # as rendered text: a builtin's text signature that no def can compile
+    # (_signature_from_text).  ``_unknown'' is signature()'s last resort, for a
+    # callable whose parameters nothing records, where CPython raises
+    # ValueError.  Both bind any call (_bind).
+    __slots__ = ('_return_annotation', '_parameters', '_text', '_unknown')
 
-        The text form is still here, now keyword-only, which is how the one
-        internal caller passes it."""
+    _parameter_cls = Parameter
+    _bound_arguments_cls = BoundArguments
+
+    empty = _empty
+
+    def __init__(self, parameters=None, *, return_annotation=_empty,
+                 __validate_parameters__=True, text=None):
+        """Constructs Signature from the given list of Parameter
+        objects and 'return_annotation'.  All arguments are optional.
+        """
+
+        if parameters is None:
+            params = _OrderedDict()
+        else:
+            if __validate_parameters__:
+                params = _OrderedDict()
+                top_kind = _POSITIONAL_ONLY
+                seen_default = False
+                seen_var_parameters = set()
+
+                for param in parameters:
+                    kind = param.kind
+                    name = param.name
+
+                    if kind in (_VAR_POSITIONAL, _VAR_KEYWORD):
+                        if kind in seen_var_parameters:
+                            msg = f'more than one {kind.description} parameter'
+                            raise ValueError(msg)
+
+                        seen_var_parameters.add(kind)
+
+                    if kind < top_kind:
+                        msg = (
+                            'wrong parameter order: {} parameter before {} '
+                            'parameter'
+                        )
+                        msg = msg.format(top_kind.description,
+                                         kind.description)
+                        raise ValueError(msg)
+                    elif kind > top_kind:
+                        top_kind = kind
+
+                    if kind in (_POSITIONAL_ONLY, _POSITIONAL_OR_KEYWORD):
+                        if param.default is _empty:
+                            if seen_default:
+                                # No default for this parameter, but the
+                                # previous parameter of had a default
+                                msg = 'non-default argument follows default ' \
+                                      'argument'
+                                raise ValueError(msg)
+                        else:
+                            # There is a default for this parameter.
+                            seen_default = True
+
+                    if name in params:
+                        msg = 'duplicate parameter name: {!r}'.format(name)
+                        raise ValueError(msg)
+
+                    params[name] = param
+            else:
+                params = _OrderedDict((param.name, param) for param in parameters)
+
+        self._parameters = _types.MappingProxyType(params)
+        self._return_annotation = return_annotation
         self._text = text
-        self._params = list(parameters) if parameters else []
-        self.return_annotation = return_annotation
+        self._unknown = False
 
     @classmethod
     def from_callable(cls, obj, **kwargs):
-        """CPython's ``Signature.from_callable(obj)`` -- the constructor
-        test_functools uses throughout, and the reason this classmethod has to
-        exist rather than callers going through ``signature()``."""
-        return signature(obj, **kwargs)
+        """Constructs Signature for the given callable object.
+
+        GRAIL: through signature(), whose resolution is Grail's own, then
+        rebuilt as *cls* when that is a subclass, as CPython's sigcls makes
+        it.  test_functools constructs every signature this way."""
+        sig = signature(obj, **kwargs)
+        if type(sig) is not cls:
+            rebuilt = cls(sig.parameters.values(),
+                          return_annotation=sig.return_annotation,
+                          __validate_parameters__=False, text=sig._text)
+            rebuilt._unknown = sig._unknown
+            sig = rebuilt
+        return sig
 
     @property
     def parameters(self):
-        """Ordered mapping name -> Parameter, as CPython's is.  A plain dict:
-        Grail dicts preserve insertion order, which is all the ordering
-        guarantee callers rely on."""
-        out = {}
-        for p in self._params:
-            out[p.name] = p
-        return out
+        return self._parameters
 
-    def _rendered_parts(self, quote_annotation_strings=True):
-        """The parameter list as CPython renders it, ONE ENTRY PER ELEMENT --
-        the ``/`` and bare ``*`` separators included as entries of their own.
+    @property
+    def return_annotation(self):
+        return self._return_annotation
 
-        Split out of __str__ because format(max_width=...) puts one parameter
-        per LINE when the single-line form is too long, and that needs the
-        parts rather than the joined string."""
-
-        rendered = []
-        prev_kind = None
-        for p in self._params:
-            if (prev_kind is Parameter.POSITIONAL_ONLY
-                    and p.kind is not Parameter.POSITIONAL_ONLY):
-                rendered.append('/')
-            if (p.kind is Parameter.KEYWORD_ONLY
-                    and prev_kind is not Parameter.KEYWORD_ONLY
-                    and prev_kind is not Parameter.VAR_POSITIONAL):
-                rendered.append('*')
-
-            text = p.name
-            if p.kind is Parameter.VAR_POSITIONAL:
-                text = '*' + text
-            elif p.kind is Parameter.VAR_KEYWORD:
-                text = '**' + text
-
-            annotated = p.annotation is not Parameter.empty
-            if annotated:
-                text = text + ': ' + formatannotation(
-                    p.annotation,
-                    quote_annotation_strings=quote_annotation_strings)
-            if p.default is not Parameter.empty:
-                text = text + (' = ' if annotated else '=') + repr(p.default)
-            rendered.append(text)
-            prev_kind = p.kind
-
-        if prev_kind is Parameter.POSITIONAL_ONLY:
-            rendered.append('/')
-        return rendered
-
-    def __str__(self):
-        """Render as CPython does: ``(a, /, b, c=True)``, with ``/`` closing
-        the positional-only group, a bare ``*`` opening keyword-only
-        parameters when there is no ``*args``, ``x: int = 5`` (spaces) when a
-        parameter is annotated but ``x=5`` when it is not, and a trailing
-        ``-> ann``."""
-        if self._text is not None:
-            return self._text
-        out = '(' + ', '.join(self._rendered_parts()) + ')'
-        if self.return_annotation is not Parameter.empty:
-            out = out + ' -> ' + formatannotation(self.return_annotation)
-        return out
-
-    def format(self, *, max_width=None, quote_annotation_strings=True):
-        """CPython 3.13+'s Signature.format -- str(self), except that a
-        rendering longer than *max_width* is broken one parameter per line.
-
-        pydoc is the caller that matters: TextDoc.docclass renders a class's
-        call signature with ``signature.format(max_width=..., ...)'' and had
-        nothing to call, so documenting ANY class raised AttributeError --
-        swallowed by Doc.document's ``except AttributeError: pass'', which then
-        described the class as though it were a plain value
-        (``Color = <enum 'Color'>'').
-
-        With *quote_annotation_strings* false a string annotation is rendered
-        without its quotes.  pydoc asks for that, having read the annotations in
-        the STRING format: it was ignored, so help() of any annotated function
-        read ``f(x: 'int') -> 'str'``.
+    def replace(self, *, parameters=_void, return_annotation=_void):
+        """Creates a customized copy of the Signature.
+        Pass 'parameters' and/or 'return_annotation' arguments
+        to override them in the new copy.
         """
 
-        if self._text is not None:
-            return self._text
-        parts = self._rendered_parts(quote_annotation_strings)
-        rendered = '(' + ', '.join(parts) + ')'
-        if max_width is not None and len(rendered) > max_width:
-            rendered = '(\n    ' + ',\n    '.join(parts) + '\n)'
-        if self.return_annotation is not Parameter.empty:
-            rendered = rendered + ' -> ' + formatannotation(
-                self.return_annotation,
-                quote_annotation_strings=quote_annotation_strings)
-        return rendered
+        # GRAIL: a text-only signature keeps its text while its parameters
+        # stay; changed parameters make the cached rendering wrong.
+        text = None
+        if parameters is _void:
+            parameters = self.parameters.values()
+            text = self._text
 
-    def __repr__(self):
-        return '<Signature ' + self.__str__() + '>'
+        if return_annotation is _void:
+            return_annotation = self._return_annotation
+
+        return type(self)(parameters,
+                          return_annotation=return_annotation, text=text)
+
+    __replace__ = replace
+
+    def _hash_basis(self):
+        params = tuple(param for param in self.parameters.values()
+                             if param.kind != _KEYWORD_ONLY)
+
+        kwo_params = {param.name: param for param in self.parameters.values()
+                                        if param.kind == _KEYWORD_ONLY}
+
+        return params, kwo_params, self.return_annotation
+
+    def __hash__(self):
+        if self._text is not None:
+            return hash(self._text)  # GRAIL: see __slots__
+        params, kwo_params, return_annotation = self._hash_basis()
+        kwo_params = frozenset(kwo_params.values())
+        return hash((params, kwo_params, return_annotation))
 
     def __eq__(self, other):
-        """Compare by PARAMETERS and return annotation, as CPython does, so a
-        signature built by hand compares equal to an introspected one.  Without
-        it the comparison was by identity and always False.
-
-        A text-only signature has no parameter list to compare, so it falls
-        back to comparing what it renders as -- which is the only thing it
-        knows about itself."""
+        if self is other:
+            return True
         if not isinstance(other, Signature):
             return NotImplemented
         if self._text is not None or other._text is not None:
-            return str(self) == str(other)
-        return (self._params == other._params
-                and self.return_annotation == other.return_annotation)
-
-    def __ne__(self, other):
-        result = self.__eq__(other)
-        if result is NotImplemented:
-            return result
-        return not result
-
-    def __hash__(self):
-        return hash(str(self))
+            return str(self) == str(other)  # GRAIL: see __slots__
+        return self._hash_basis() == other._hash_basis()
 
     def _bind(self, args, kwargs, *, partial=False):
-        """Map *args* and *kwargs* onto the parameters, as a call would.
+        """Private method. Don't use directly."""
 
-        CPython's, step for step, including its TypeError messages.  bind and
-        bind_partial used to return an EMPTY BoundArguments whatever they were
-        given and never raised, so a call that validated with bind passed
-        whatever was wrong with it, and anything reading ``ba.arguments`` saw
-        nothing (Django's BaseExpression.identity is one: every Value() had the
-        same identity).
-
-        A signature whose parameters Grail does not know -- the text-only form,
-        or the empty fallback for a callable with no recoverable signature --
-        binds any call, as ``(*args, **kwargs)'', rather than refusing one it
-        cannot judge.  The arguments are kept: bound to nothing, every call
-        looked like every other, and a mock specced on such a callable passed
-        assert_called_with whatever it was asked.  CPython has no such
-        signature to bind: it raises ValueError from signature() instead."""
+        # GRAIL: a text-only signature, or the last resort for a callable no
+        # parameters are known of, binds any call as ``(*args, **kwargs)''
+        # rather than refusing one it cannot judge.  The arguments are kept:
+        # bound to nothing, a mock specced on such a callable passed
+        # assert_called_with whatever it was asked.
         if self._unknown_parameters():
             return _ANY_CALL._bind(args, kwargs, partial=partial)
 
@@ -2019,135 +2167,229 @@ class Signature:
         pos_only_param_in_kwargs = []
 
         while True:
+            # Let's iterate through the positional arguments and corresponding
+            # parameters
             try:
                 arg_val = next(arg_vals)
             except StopIteration:
+                # No more positional arguments
                 try:
                     param = next(parameters)
                 except StopIteration:
+                    # No more parameters. That's it. Just need to check that
+                    # we have no `kwargs` after this while loop
                     break
                 else:
-                    if param.kind is _VAR_POSITIONAL:
+                    if param.kind == _VAR_POSITIONAL:
+                        # That's OK, just empty *args.  Let's start parsing
+                        # kwargs
                         break
                     elif param.name in kwargs:
-                        if param.kind is _POSITIONAL_ONLY:
+                        if param.kind == _POSITIONAL_ONLY:
                             if param.default is _empty:
-                                msg = ('missing a required positional-only '
-                                       'argument: %r' % (param.name,))
+                                msg = f'missing a required positional-only argument: {param.name!r}'
                                 raise TypeError(msg)
-                            # Raise only once it is sure there is no **kwargs
-                            # parameter later to take it.
+                            # Raise a TypeError once we are sure there is no
+                            # **kwargs param later.
                             pos_only_param_in_kwargs.append(param)
                             continue
                         parameters_ex = (param,)
                         break
-                    elif (param.kind is _VAR_KEYWORD
-                          or param.default is not _empty):
+                    elif (param.kind == _VAR_KEYWORD or
+                                                param.default is not _empty):
+                        # That's fine too - we have a default value for this
+                        # parameter.  So, lets start parsing `kwargs`, starting
+                        # with the current parameter
                         parameters_ex = (param,)
                         break
                     else:
+                        # No default, not VAR_KEYWORD, not VAR_POSITIONAL,
+                        # not in `kwargs`
                         if partial:
                             parameters_ex = (param,)
                             break
-                        if param.kind is _KEYWORD_ONLY:
-                            argtype = ' keyword-only'
                         else:
-                            argtype = ''
-                        raise TypeError('missing a required%s argument: %r'
-                                        % (argtype, param.name)) from None
+                            if param.kind == _KEYWORD_ONLY:
+                                argtype = ' keyword-only'
+                            else:
+                                argtype = ''
+                            msg = 'missing a required{argtype} argument: {arg!r}'
+                            msg = msg.format(arg=param.name, argtype=argtype)
+                            raise TypeError(msg) from None
             else:
+                # We have a positional argument to process
                 try:
                     param = next(parameters)
                 except StopIteration:
                     raise TypeError('too many positional arguments') from None
                 else:
-                    if param.kind is _VAR_KEYWORD or param.kind is _KEYWORD_ONLY:
+                    if param.kind in (_VAR_KEYWORD, _KEYWORD_ONLY):
+                        # Looks like we have no parameter for this positional
+                        # argument
                         raise TypeError(
                             'too many positional arguments') from None
 
-                    if param.kind is _VAR_POSITIONAL:
+                    if param.kind == _VAR_POSITIONAL:
+                        # We have an '*args'-like argument, let's fill it with
+                        # all positional arguments we have left and move on to
+                        # the next phase
                         values = [arg_val]
                         values.extend(arg_vals)
                         arguments[param.name] = tuple(values)
                         break
 
-                    if param.name in kwargs and param.kind is not _POSITIONAL_ONLY:
-                        raise TypeError('multiple values for argument %r'
-                                        % (param.name,)) from None
+                    if param.name in kwargs and param.kind != _POSITIONAL_ONLY:
+                        raise TypeError(
+                            'multiple values for argument {arg!r}'.format(
+                                arg=param.name)) from None
 
                     arguments[param.name] = arg_val
 
-        # The remaining parameters take keyword arguments.
+        # Now, we iterate through the remaining parameters to process
+        # keyword arguments
         kwargs_param = None
-        for param in list(parameters_ex) + list(parameters):
-            if param.kind is _VAR_KEYWORD:
+        for param in (*parameters_ex, *parameters):  # GRAIL: no itertools import
+            if param.kind == _VAR_KEYWORD:
+                # Memorize that we have a '**kwargs'-like parameter
                 kwargs_param = param
                 continue
 
-            if param.kind is _VAR_POSITIONAL:
-                # Reached only when the positional arguments ran out before
-                # the parameter ahead of *args; keywords never name it.
+            if param.kind == _VAR_POSITIONAL:
+                # Named arguments don't refer to '*args'-like parameters.
+                # We only arrive here if the positional arguments ended
+                # before reaching the last parameter before *args.
                 continue
 
             param_name = param.name
             try:
                 arg_val = kwargs.pop(param_name)
             except KeyError:
-                if (not partial and param.kind is not _VAR_POSITIONAL
-                        and param.default is _empty):
-                    raise TypeError('missing a required argument: %r'
-                                    % (param_name,)) from None
+                # We have no value for this parameter.  It's fine though,
+                # if it has a default value, or it is an '*args'-like
+                # parameter, left alone by the processing of positional
+                # arguments.
+                if (not partial and param.kind != _VAR_POSITIONAL and
+                                                    param.default is _empty):
+                    raise TypeError('missing a required argument: {arg!r}'. \
+                                    format(arg=param_name)) from None
+
             else:
                 arguments[param_name] = arg_val
 
         if kwargs:
             if kwargs_param is not None:
+                # Process our '**kwargs'-like parameter
                 arguments[kwargs_param.name] = kwargs
             elif pos_only_param_in_kwargs:
                 raise TypeError(
                     'got some positional-only arguments passed as '
-                    'keyword arguments: %r'
-                    % (', '.join(p.name for p in pos_only_param_in_kwargs),))
+                    'keyword arguments: {arg!r}'.format(
+                        arg=', '.join(
+                            param.name
+                            for param in pos_only_param_in_kwargs
+                        ),
+                    ),
+                )
             else:
-                raise TypeError('got an unexpected keyword argument %r'
-                                % (next(iter(kwargs)),))
+                raise TypeError(
+                    'got an unexpected keyword argument {arg!r}'.format(
+                        arg=next(iter(kwargs))))
 
         return self._bound_arguments_cls(self, arguments)
 
     def _unknown_parameters(self):
-        return self._unknown or (self._text is not None and not self._params)
+        # GRAIL: see __slots__
+        return self._unknown or (self._text is not None and not self._parameters)
 
     def bind(self, /, *args, **kwargs):
-        """A BoundArguments mapping *args* and *kwargs* to the parameters.
-        Raises TypeError if they cannot be bound."""
+        """Get a BoundArguments object, that maps the passed `args`
+        and `kwargs` to the function's signature.  Raises `TypeError`
+        if the passed arguments can not be bound.
+        """
         return self._bind(args, kwargs)
 
     def bind_partial(self, /, *args, **kwargs):
-        """As bind, except that required parameters may be left unbound."""
+        """Get a BoundArguments object, that partially maps the
+        passed `args` and `kwargs` to the function's signature.
+        Raises `TypeError` if the passed arguments can not be bound.
+        """
         return self._bind(args, kwargs, partial=True)
 
-    def replace(self, parameters=_void, return_annotation=_void):
-        """A copy of this Signature with the parameter list or the return
-        annotation changed.
+    def __reduce__(self):
+        return (type(self),
+                (tuple(self._parameters.values()),),
+                {'_return_annotation': self._return_annotation})
 
-        The ``decorator`` package builds every wrapper's signature this way, so
-        the missing method was the first error ``import decorator`` hit.
+    def __setstate__(self, state):
+        self._return_annotation = state['_return_annotation']
 
-        One Grail-specific decision: the ``text`` shortcut -- a signature
-        already rendered as a string, which this Signature accepts and CPython's
-        does not -- is DROPPED when the parameters change, because the cached
-        rendering would no longer describe the object.  It is carried across
-        when only the return annotation changes.
+    def __repr__(self):
+        return '<{} {}>'.format(self.__class__.__name__, self)
+
+    def __str__(self):
+        return self.format()
+
+    def format(self, *, max_width=None, quote_annotation_strings=True):
+        """Create a string representation of the Signature object.
+
+        If *max_width* integer is passed,
+        signature will try to fit into the *max_width*.
+        If signature is longer than *max_width*,
+        all parameters will be on separate lines.
+
+        If *quote_annotation_strings* is False, annotations
+        in the signature are displayed without opening and closing quotation
+        marks. This is useful when the signature was created with the
+        STRING format or when ``from __future__ import annotations`` was used.
         """
-        if parameters is _void:
-            parameters = self._params
-            text = self._text
-        else:
-            text = None
-        if return_annotation is _void:
-            return_annotation = self.return_annotation
-        return Signature(parameters, return_annotation=return_annotation,
-                         text=text)
+        if self._text is not None:
+            return self._text  # GRAIL: see __slots__
+        result = []
+        render_pos_only_separator = False
+        render_kw_only_separator = True
+        for param in self.parameters.values():
+            formatted = param._format(quote_annotation_strings=quote_annotation_strings)
+
+            kind = param.kind
+
+            if kind == _POSITIONAL_ONLY:
+                render_pos_only_separator = True
+            elif render_pos_only_separator:
+                # It's not a positional-only parameter, and the flag
+                # is set to 'True' (there were pos-only params before.)
+                result.append('/')
+                render_pos_only_separator = False
+
+            if kind == _VAR_POSITIONAL:
+                # OK, we have an '*args'-like parameter, so we won't need
+                # a '*' to separate keyword-only arguments
+                render_kw_only_separator = False
+            elif kind == _KEYWORD_ONLY and render_kw_only_separator:
+                # We have a keyword-only parameter to render and we haven't
+                # rendered an '*args'-like parameter before, so add a '*'
+                # separator to the parameters list ("foo(arg1, *, arg2)" case)
+                result.append('*')
+                # This condition should be only triggered once, so
+                # reset the flag
+                render_kw_only_separator = False
+
+            result.append(formatted)
+
+        if render_pos_only_separator:
+            # There were only positional-only parameters, hence the
+            # flag was not reset to 'False'
+            result.append('/')
+
+        rendered = '({})'.format(', '.join(result))
+        if max_width is not None and len(rendered) > max_width:
+            rendered = '(\n    {}\n)'.format(',\n    '.join(result))
+
+        if self.return_annotation is not _empty:
+            anno = formatannotation(self.return_annotation,
+                                    quote_annotation_strings=quote_annotation_strings)
+            rendered += ' -> {}'.format(anno)
+
+        return rendered
 
 
 # The old private name, kept because Grail code and third-party call sites
@@ -2159,11 +2401,6 @@ _ANY_CALL = Signature([Parameter('args', Parameter.VAR_POSITIONAL),
                        Parameter('kwargs', Parameter.VAR_KEYWORD)])
 
 
-_POSITIONAL_ONLY = Parameter.POSITIONAL_ONLY
-_POSITIONAL_OR_KEYWORD = Parameter.POSITIONAL_OR_KEYWORD
-_VAR_POSITIONAL = Parameter.VAR_POSITIONAL
-_KEYWORD_ONLY = Parameter.KEYWORD_ONLY
-_VAR_KEYWORD = Parameter.VAR_KEYWORD
 
 
 class BoundArguments:
@@ -3618,7 +3855,6 @@ def getclasstree(classes, unique=False):
 # CPython 3.14.4's BufferFlags, verbatim: the PyBUF_* flags a __buffer__
 # method is handed (PEP 688), which test_buffer and any exporter written for
 # 3.12+ read as ``inspect.BufferFlags.WRITABLE''.
-import enum
 
 
 class BufferFlags(enum.IntFlag):
