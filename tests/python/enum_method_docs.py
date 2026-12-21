@@ -98,12 +98,13 @@ r['intenum_contains_sig'] = repr(str(inspect.signature(Nums.__contains__)))
 
 
 # --- KNOWN GAP, recorded rather than papered over ---------------------------------------
-# StrEnum is deliberately NOT given the same delegation.  ``str'' DOES define all
-# four of these names, so CPython's lookup finds them on StrEnum's mro and never
-# reaches the metatype -- ``StrEnum.__len__.__doc__'' is str's 'Return len(self).',
-# not the metaclass's.  Handing StrEnum the enum tables would replace one wrong
-# answer with a different wrong answer; the right fix is docstrings for the str
-# methods, which is its own piece of work.
+# ``str'' DOES define all four of these names, so CPython's lookup finds them on
+# StrEnum's mro and never reaches the metatype -- ``Strs.__len__'' is str's slot
+# wrapper and its doc is 'Return len(self).'.  Grail's lookup reaches the metatype
+# first (#2864): ``Strs.__len__'' is EnumType.__len__ bound to Strs.  inspect.getdoc
+# is CPython's, which documents a bound builtin from its __self__'s class, so it
+# answers the metaclass's text -- right for the object it was given, wrong for the
+# object CPython would have given it.  Before getdoc was CPython's it answered None.
 r['strenum_len'] = repr(inspect.getdoc(Strs.__len__))
 
 
@@ -140,7 +141,7 @@ EXPECTED = {
 }
 
 GRAIL_ONLY = {
-    'strenum_len': 'None',
+    'strenum_len': repr('Return the number of members (no aliases)'),
 }
 
 
