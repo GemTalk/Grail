@@ -106,6 +106,10 @@ UnboundMethod class >> ___forClassRead___: aClass family: family selector: aSym 
 	descriptor := self ___builtinDataDescriptorRead___: aClass selector: aSym
 		definedBy: handle @env0:definingClass.
 	descriptor == nil ifFalse: [^ descriptor].
+	"A __slots__ name nearer than the definer is what the class holds (#2627)."
+	descriptor := self ___slotDescriptorOn___: aClass selector: aSym
+		below: handle @env0:definingClass.
+	descriptor == nil ifFalse: [^ descriptor].
 	^ handle ___grailPropertyOrSelf___ ___readOffClass___: aClass
 
 ]
@@ -213,6 +217,50 @@ UnboundMethod class >> ___grailForgetInterned___: aSelector [
 				ifFalse: [s @env0:copyFrom: 1 to: idx @env0:- 1]) @env0:asSymbol].
 	tbl @env0:do: [:per | per @env0:removeKey: pyName ifAbsent: [nil]].
 	^ self
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___slotDescriptorOn___: aClass selector: aSym below: aDefiner [
+	"The member descriptor of aSym when a class from aClass up to, but not
+	including, aDefiner names it in __slots__; nil otherwise.  aDefiner's own
+	slot counts too when its method is one importlib ___mergeSecondaryBases___
+	copied from a secondary base.
+
+	CPython takes the first class of the MRO whose dict holds the name, and a
+	__slots__ name puts a member descriptor in its class's dict.  So a slot
+	below a base's property or method replaces it there, and ``Cls.name''
+	answers the descriptor.  That is how an abstract property is often
+	implemented -- test_pathlib's ReadableLocalPath has ``__slots__ =
+	('info',)'' under _ReadablePath's abstract ``info'' -- and ABCMeta
+	decides it by reading ``getattr(cls, 'info')''.  Grail answered the base's
+	property, so the class stayed abstract and could not be instantiated
+	(#2627).  Instance reads already ask the same question (object >>
+	___grailPairEntry___:setter:).
+
+	Up the Smalltalk superclass chain, which is the one a slot is inherited
+	along, and only when aDefiner is on it.
+
+	The merged copy is ReadableLocalPath's own shape.  Its other base,
+	LexicalPath, has slots of its own, so it is the Smalltalk superclass and
+	_ReadablePath's ``info'' is copied onto ReadableLocalPath itself.  A copy
+	stands where the MRO has the base it came from, after the class's own
+	dict, so the class's own slot is nearer."
+
+	| c |
+	(aClass == aDefiner or: [aClass @env0:inheritsFrom: aDefiner]) ifFalse: [^ nil].
+	c := aClass.
+	[c ~~ nil] @env0:whileTrue: [
+		((c @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+			and: [c ___pyDeclaredSlotNames___ @env0:anySatisfy: [:n |
+				n @env0:asString @env0:= aSym @env0:asString]])
+			ifTrue: [
+				^ (c ~~ aDefiner or: [aDefiner ___mergedMethodsHold___: aSym])
+					ifTrue: [c ___grailMemberDescriptor___: aSym @env0:asString]
+					ifFalse: [nil]].
+		c == aDefiner ifTrue: [^ nil].
+		c := c @env0:superclass].
+	^ nil
 
 ]
 

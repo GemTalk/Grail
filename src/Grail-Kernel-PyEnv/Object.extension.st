@@ -12995,11 +12995,18 @@ Object >> ___grailMergedPairEntry___: aSym setter: setterSym owner: owner setter
 	    class S:
 	        @property
 	        def p(self): ...
-	    class M(A, S): pass"
+	    class M(A, S): pass
+
+	So may a __slots__ name, owner's own included, which is how test_pathlib's
+	ReadableLocalPath implements the abstract ``info'' property of the base it
+	copies it from (#2627)."
 
 	| stored mro |
 	stored := self ___nearestStoredClassAttrFrom___: self @env0:class through: owner name: aSym.
 	stored == nil ifFalse: [^ self ___grailStoredPairEntry___: stored].
+	((self ___pySlotIndexFor___: aSym) @env0:~= 0
+		and: [self ___grailSlotDeclaredBefore___: owner @env0:superclass name: aSym])
+			ifTrue: [^ #slot].
 	"owner's own ``def p(self, x)'' beside the copied getter."
 	(owner == setterOwner
 		and: [(owner @env0:categoryOfSelector: setterSym environmentId: 1) == #'Grail-MI-Inherited'])
