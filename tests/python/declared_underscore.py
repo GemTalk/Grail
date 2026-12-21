@@ -16,6 +16,10 @@ On the IR arm, a nested def or lambda could not read an enclosing function's
 IR builder keeps from nested scopes because its own helper temps look like
 that.
 
+A declaration CPython refuses (``_`` assigned before ``global _``, ``nonlocal
+_`` with nothing to bind it, ...) is still refused once the declaration names
+the renamed ``_``, and the message still quotes ``_``.
+
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
 """
@@ -234,6 +238,34 @@ def class_body_defs_stay_in_the_class():
     return _, reads()
 
 
+DECLARATION_ERRORS = (
+    'def f():\n    _ = 1\n    global _\n',
+    'def f():\n    print(_)\n    global _\n',
+    'def f(_):\n    global _\n',
+    'def f():\n    global _\n    _: int\n',
+    'class C:\n    _ = 1\n    global _\n',
+    'def g():\n    _ = 0\n    def f():\n        _ = 1\n        nonlocal _\n',
+    'def g():\n    _ = 0\n    def f():\n        nonlocal _\n        _: int\n',
+    'def f():\n    nonlocal _\n',
+    'def f():\n    global _\n    nonlocal _\n',
+    'def g():\n    _ = 0\n    def f():\n        global _\n        nonlocal _\n',
+    'def f[_]():\n    def g():\n        nonlocal _\n',
+    'def g():\n    _ = 0\n    def f():\n        nonlocal _\n        _ = 1\n',
+)
+
+
+def declaration_errors():
+    # The message as compile() raises it: no renamed spelling replaced here.
+    out = []
+    for source in DECLARATION_ERRORS:
+        try:
+            compile(source, '<declared>', 'exec')
+            out.append('ok')
+        except SyntaxError as e:
+            out.append((e.msg, e.lineno))
+    return out
+
+
 def _restore():
     global _
     _ = 'module'
@@ -248,7 +280,7 @@ def _results():
               closure_of_a_parameter, class_body_reads_enclosing,
               closure_after_a_local_def, local_defs_stay_local,
               a_parameter_named_underscore,
-              class_body_defs_stay_in_the_class):
+              class_body_defs_stay_in_the_class, declaration_errors):
         try:
             out[f.__name__] = f()
         except Exception as e:
@@ -277,6 +309,7 @@ EXPECTED = {
     'local_defs_stay_local': (2, 'module'),
     'a_parameter_named_underscore': (5, 6),
     'class_body_defs_stay_in_the_class': ('module', 'module'),
+    'declaration_errors': [("name '_' is assigned to before global declaration", 3), ("name '_' is used prior to global declaration", 3), ("name '_' is parameter and global", 2), ("annotated name '_' can't be global", 3), ("name '_' is assigned to before global declaration", 3), ("name '_' is assigned to before nonlocal declaration", 5), ("annotated name '_' can't be nonlocal", 5), ("no binding for nonlocal '_' found", 2), ("name '_' is nonlocal and global", 2), ("name '_' is nonlocal and global", 4), ("nonlocal binding not allowed for type parameter '_'", 3), 'ok'],
     'module_binding_is_unchanged': 'module',
 }
 

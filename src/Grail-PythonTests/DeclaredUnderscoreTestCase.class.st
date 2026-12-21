@@ -14,7 +14,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DeclaredUnderscoreTestCase >> fixtureCheckCount [
 
-	^ 20
+	^ 21
 
 ]
 

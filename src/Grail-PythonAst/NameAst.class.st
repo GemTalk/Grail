@@ -111,6 +111,20 @@ NameAst class >> ___transportIdentifierFor___: aSymbol [
 ]
 
 { #category : 'other' }
+NameAst class >> ___writtenSpellingOf___: aName [
+	"aName, a scope's key for a variable, as a compile-time message quotes it:
+	``_'' for any of the parser's spellings of ``_'' (___isUnderscoreBinding___:),
+	and every other name as it is.  A private name stays mangled, because
+	CPython's symbol table quotes the mangled name too: ``nonlocal __x'' in
+	class C is ``no binding for nonlocal '_C__x' found''."
+
+	^ (self ___isUnderscoreBinding___: aName)
+		ifTrue: ['_']
+		ifFalse: [aName asString]
+
+]
+
+{ #category : 'other' }
 NameAst class >> doitScopeNameFor: aSymbol [
 	"The identifier under which aSymbol is carried in a DOIT (exec/eval)
 	scope: the name itself, unless it collides with a Smalltalk
