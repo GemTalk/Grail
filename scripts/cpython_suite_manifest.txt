@@ -705,6 +705,10 @@ test.test_email.test_utils
 #
 #   patma 328t 56F/10E   compile-time pattern checks (``SyntaxError not
 #                        raised''), capture bindings after a failed match
+#
+# Since 2026-12-21 the seven tests left failing are skipped
+# (scripts/cpython_suite_skips.txt): TestTracing's six need sys.settrace line
+# events, and TestSourceLocations.test_jump_threading disassembles bytecode.
 test.test_patma
 
 # --- Core language (added 2026-10-26): the grammar ---
