@@ -95,6 +95,79 @@ ModuleSpec class >> _new: positional kw: keywords [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ModuleSpec >> ___pyAttrStore___: aName put: aValue [
+	"``cached'', ``has_location'' and ``_set_fileattr'' are CPython's two
+	properties and the attribute behind one of them, so a store to any of
+	them is routed as CPython's setters route it.
+
+	``spec.cached = x'' stores ``_cached'', which the ``cached'' accessor
+	answers before computing anything; stored under its own name it would
+	shadow the accessor for good.  ``spec.has_location = x'' stores bool(x)
+	as ``_set_fileattr'', which CPython's has_location answers.  Grail keeps
+	``has_location'' as a field of its own (see the class comment), so both
+	are written.  ``spec._set_fileattr = x'' is a plain store in CPython that
+	has_location then answers as given, so it writes both, unconverted.  The
+	size test keeps every other store at one compare."
+
+	| n |
+	(aName @env0:size @env0:between: 6 and: 13) ifFalse: [
+		^ super ___pyAttrStore___: aName put: aValue].
+	n := aName @env0:asString.
+	n @env0:= 'cached' ifTrue: [
+		self @env0:dynamicInstVarAt: #'_cached' put: aValue.
+		^ aValue].
+	n @env0:= 'has_location' ifTrue: [
+		| flag |
+		flag := bool ___truthOf___: aValue.
+		self @env0:dynamicInstVarAt: #'_set_fileattr' put: flag.
+		self @env0:dynamicInstVarAt: #'has_location' put: flag.
+		^ aValue].
+	n @env0:= '_set_fileattr' ifTrue: [
+		self @env0:dynamicInstVarAt: #'_set_fileattr' put: aValue.
+		self @env0:dynamicInstVarAt: #'has_location' put: aValue.
+		^ aValue].
+	^ super ___pyAttrStore___: aName put: aValue
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ModuleSpec >> __eq__: other [
+	"CPython's: equal to ANY object whose name, loader, origin,
+	submodule_search_locations, cached and has_location compare equal to
+	this spec's, in that order, answering the first comparison that is false
+	-- and NotImplemented when the other object lacks one of them, so
+	Python then tries the reflected comparison and falls back to identity.
+	test_spec compares a spec with a SimpleNamespace.  Grail had no __eq__,
+	so a spec was equal only to itself."
+
+	| b missing result |
+	b := builtins @env0:___instance___.
+	missing := Array @env0:new.
+	result := true.
+	#( #'name' #'loader' #'origin' #'submodule_search_locations' #'cached' #'has_location' )
+		@env0:do: [:attr |
+			| mine theirs |
+			mine := self ___pyAttrLoad___: attr.
+			theirs := b @env1:_getattr: { other. attr @env0:asString. missing } kw: nil.
+			theirs @env0:== missing ifTrue: [^ NotImplemented].
+			result := mine ___cmpEq___: theirs.
+			result ___isTruthy___ ifFalse: [^ result]].
+	^ result
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ModuleSpec >> __hash__ [
+	"Unhashable, as CPython's is: its ModuleSpec defines __eq__ and not
+	__hash__, which makes __hash__ None.  An identity hash beside an
+	attribute __eq__ would give two equal specs different hashes."
+
+	^ TypeError ___signal___: 'unhashable type: '''
+		@env0:, self ___pyTypeNameForError___ @env0:asString @env0:, ''''
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ModuleSpec >> __repr__ [
 	"CPython's: ``ModuleSpec(name='json', loader=<...>, origin='/path')'', each
 	field by its Python repr, origin and submodule_search_locations only when
@@ -126,5 +199,33 @@ ModuleSpec >> __repr__ [
 		out @env0:nextPutAll: (repr @env0:value: locs)].
 	out @env0:nextPutAll: ')'.
 	^ out @env0:contents
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ModuleSpec >> cached [
+	"CPython's ``cached'' property: the value stored, or, when none was,
+	``origin'' is not None and ``_set_fileattr'' is true, the bytecode path
+	_bootstrap_external._get_cached derives from the origin -- stored, as
+	CPython stores it.  Every spec Grail's machinery builds has
+	``_set_fileattr'' false, so it answers None: see the class comment.  The
+	origin is read when the path is first computed, so a spec whose origin
+	changed before that answers the new origin's path (test_spec's
+	test_cached_sourceless)."
+
+	| stored origin flag external |
+	stored := self @env0:dynamicInstVarAt: #'_cached'.
+	(stored @env0:notNil and: [stored @env0:~~ None]) ifTrue: [^ stored].
+	origin := self @env0:dynamicInstVarAt: #'origin'.
+	(origin @env0:isNil or: [origin @env0:== None]) ifTrue: [^ None].
+	flag := self @env0:dynamicInstVarAt: #'_set_fileattr'.
+	(flag @env0:notNil and: [flag ___isTruthy___]) ifFalse: [^ None].
+	external := ((builtins @env0:___instance___)
+			@env1:___import__: { 'importlib._bootstrap_external' } kw: nil)
+		@env1:___pyAttrLoad___: #'_bootstrap_external'.
+	stored := (external @env1:___pyAttrLoad___: #'_get_cached')
+		@env1:___pyCallValue___: { origin } kw: nil.
+	self @env0:dynamicInstVarAt: #'_cached' put: stored.
+	^ stored
 
 ]
