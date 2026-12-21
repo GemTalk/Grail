@@ -26,6 +26,30 @@ Class {
 }
 
 { #category : 'other' }
+NameAst class >> ___bindingKeyFor___: aName [
+	"The KEY the Python name aName is stored under in a module: its dynamic
+	instance variable, and the name every read of it asks the module for
+	(___moduleAttrLoad___:, globals(), getattr, ``from m import'').
+
+	It is aName, except for ``_''.  ``_'' is no Smalltalk identifier, so the
+	parser renames it at every mention, to ``___unused___'' or, after a second
+	``def _'' or ``class _'' in a scope, a numbered ``___unusedN___''
+	(PythonParser >> underscoreDefName).  A temp needs that spelling; a key
+	does not, and storing under it showed the rename to everything that
+	reads the module (#2854): ``_'' was missing from globals(), ``from m
+	import _'' raised ImportError, and because a read takes the spelling of
+	the last def the PARSER saw, ``if c: def _() ... else: def _() ...''
+	read a name only the second def bound, and raised NameError whenever the
+	first one ran.  At module scope all of them are one binding, so they
+	are all stored as ``_''."
+
+	^ (self ___isUnderscoreBinding___: aName)
+		ifTrue: [#'_']
+		ifFalse: [aName asSymbol]
+
+]
+
+{ #category : 'other' }
 NameAst class >> ___doitScopeBinds___: aSymbol [
 	"Does a dictionary the DOIT being compiled brought to its symbol list bind
 	aSymbol?  Those are the dictionaries AHEAD of Grail's own Python
@@ -149,8 +173,13 @@ NameAst class >> doitScopeNameFor: aSymbol [
 	Both halves must agree on this name -- codegen (NameAst
 	printSmalltalkOn:, ModuleAst ensureModuleScope:) and the scope seeding
 	/ reflect-back in builtins _exec: / _eval: -- so it lives here as the
-	single definition rather than being spelled out at each site."
+	single definition rather than being spelled out at each site.
 
+	``_'' is no identifier either, and the parser spells it ``___unused___''
+	in the exec'd code itself, so that is its slot when the name comes from
+	Python -- a key of the exec's globals, a doit-global miss (#2854)."
+
+	aSymbol asSymbol == #'_' ifTrue: [^ #'___unused___'].
 	^ (self isReservedSmalltalkIdentifier: aSymbol)
 		ifTrue: [('___pyresv_' , aSymbol asString , '___') asSymbol]
 		ifFalse: [aSymbol asSymbol]
@@ -162,9 +191,13 @@ NameAst class >> doitScopeNameToPythonName: aSymbol [
 	"Inverse of doitScopeNameFor: -- the Python name a doit-scope
 	identifier stands for.  Used by the reflect-back loops in builtins
 	_exec: / _eval:, which copy the scope's bindings out to the caller's
-	globals mapping and must restore the original spelling."
+	globals mapping and must restore the original spelling.
+
+	Every spelling the parser gives ``_'' is ``_'' (NameAst class >>
+	___bindingKeyFor___:, #2854): exec('_ = 3', g) bound g['___unused___']."
 
 	| s |
+	(self ___isUnderscoreBinding___: aSymbol) ifTrue: [^ '_'].
 	s := aSymbol asString.
 	((s beginsWith: '___pyresv_') and: [s endsWith: '___'])
 		ifFalse: [^ aSymbol asString].
@@ -1039,7 +1072,7 @@ NameAst >> ___emitGlobalReadOn___: aStream [
 					nextPutAll: '((___pyGlobals___ @env0:at: #''';
 					nextPutAll: (NameAst doitScopeNameFor: self ___mangledId___ asSymbol) asString;
 					nextPutAll: ''' otherwise: nil) @env0:ifNil: [NameError @env0:___resolveDoitGlobal___: ''';
-					nextPutAll: self ___mangledId___;
+					nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledId___);
 					nextPutAll: ''' scope: ___pyGlobals___])'.
 				^ self].
 	moduleClass := CallAst moduleClassBeingCompiled.
@@ -1071,7 +1104,7 @@ NameAst >> ___emitIRAnnotationScopeClassRead___: aClassDef on: aBuilder [
 				send: #'___instance___'
 				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
 				with: { } env: 0)
-			with: { aBuilder obj: self ___mangledId___ asSymbol }
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledId___) }
 			env: 1].
 	((aClassDef body globalNames ifNil: [#()]) includes: id asSymbol)
 		ifTrue: [^ moduleRead value].
@@ -1260,7 +1293,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 			aBuilder atNode: self.
 			^ aBuilder
 				send: #'___moduleAttrLoad___:' to: recv
-				with: { aBuilder obj: id asSymbol }].
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: id) }].
 	"Tested before the leaf for the same reason the ``global'' declaration above
 	is: ``nonlocal __class__'' names the class's shared cell for the whole
 	scope, never this frame's temp -- and a temp IS registered for it, so the
@@ -1297,7 +1330,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		^ aBuilder
 			send: #'___moduleAttrLoad___:'
 			to: aBuilder selfNode
-			with: { aBuilder obj: id asSymbol }].
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: id) }].
 	kind == #moduleInstance ifTrue: [
 		"Inside a METHOD ``self'' is the Python instance, so the module name
 		loads through the module singleton -- the text's ``(<ModuleClass>
@@ -1308,7 +1341,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 				send: #'___instance___'
 				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
 				with: { } env: 0)
-			with: { aBuilder obj: id asSymbol }].
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: id) }].
 	kind == #moduleFunction ifTrue: [^ self ___emitIRModuleFunctionReadOn___: aBuilder].
 	kind == #builtinValue ifTrue: [^ self ___emitIRBuiltinValueReadOn___: aBuilder].
 	kind == #dunderClass ifTrue: [
@@ -1549,7 +1582,7 @@ NameAst >> ___emitModuleInstanceLoadOf___: aName with: e [
 		e send: #'___moduleAttrLoad___:' env: 1
 			to: [e send: #'___instance___' env: 0
 				to: [e var: CallAst moduleClassBeingCompiled name asString]]
-			with: {[e symbol: aName asString]}]
+			with: {[e symbol: (NameAst ___bindingKeyFor___: aName) asString]}]
 
 ]
 
@@ -4231,10 +4264,10 @@ NameAst >> emitDoitEnclosingScopeLoad: aSymbol on: aStream [
 		and: [((ModuleAst compilingDoitScope) resolveSymbol: #'___pyGlobals___') notNil])
 			ifTrue: [
 				aStream nextPutAll: '(NameError @env0:___resolveDoitGlobal___: '; nextPut: $'.
-				aStream nextPutAll: aSymbol; nextPutAll: ''' scope: ___pyGlobals___)'.
+				aStream nextPutAll: (NameAst ___bindingKeyFor___: aSymbol); nextPutAll: ''' scope: ___pyGlobals___)'.
 				^ self].
 	aStream nextPutAll: '(NameError @env0:___resolveBuiltinOrSignal___: '; nextPut: $'.
-	aStream nextPutAll: aSymbol; nextPut: $'.
+	aStream nextPutAll: (NameAst ___bindingKeyFor___: aSymbol); nextPut: $'.
 	aStream nextPut: $)
 
 ]
@@ -4254,13 +4287,16 @@ NameAst >> emitModuleAttrLoad: aSymbol receiverExpr: receiverString on: aStream 
 	NameError on miss.  The class-fallback step is what makes
 	``def foo: ...; f = foo'' work without pre-storing a BoundMethod
 	at def time — which would in turn block rebinding detection in
-	CallAst's bare-call dispatch."
+	CallAst's bare-call dispatch.
+
+	The name is the binding KEY, which is ``_'' for every spelling the parser
+	gave ``_'' (NameAst class >> ___bindingKeyFor___:, #2854)."
 
 	aStream
 		nextPutAll: '(';
 		nextPutAll: receiverString;
 		nextPutAll: ' @env1:___moduleAttrLoad___: #''';
-		nextPutAll: aSymbol;
+		nextPutAll: (NameAst ___bindingKeyFor___: aSymbol);
 		nextPutAll: ''')'.
 
 ]

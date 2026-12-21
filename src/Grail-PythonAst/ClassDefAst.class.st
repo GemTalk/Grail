@@ -1971,7 +1971,7 @@ ClassDefAst >> ___emitClassBodyDeclaredClass___: aClassDef on: e [
 				e statementWithoutNewline: [
 					e send: #'dynamicInstVarAt:put:' env: 0
 						to: [aClassDef ___emitModuleStoreReceiverOn___: e]
-						with: {[e symbol: aClassDef name]. [e var: var]}]]].
+						with: {[e symbol: (NameAst ___bindingKeyFor___: aClassDef name) asString]. [e var: var]}]]].
 	e closeValueBlockLine
 
 ]
@@ -1999,11 +1999,11 @@ ClassDefAst >> ___emitClassBodyDeclaredWrapperOf___: aDef on: e [
 	recv := [aDef ___emitModuleStoreReceiverOn___: e].
 	e statementWithoutNewline: [
 		e send: #'dynamicInstVarAt:put:' env: 0 to: recv with: {
-			[e symbol: nm].
+			[e symbol: (NameAst ___bindingKeyFor___: nm) asString].
 			[e paren: [
 				e send: #'value:value:' env: nil to: [e var: wrapper] with: {
 					[e braceArray: {[e send: #'dynamicInstVarAt:' env: 0 to: recv
-						with: {[e symbol: nm]}]}].
+						with: {[e symbol: (NameAst ___bindingKeyFor___: nm) asString]}]}].
 					[e nilLiteral]}]]}]
 
 ]
@@ -2334,7 +2334,7 @@ ClassDefAst >> ___emitIRCallerDecorationOf___: aCall values: decoValues toModule
 			aBuilder add: (aBuilder
 				send: #'dynamicInstVarAt:put:'
 				to: (self ___emitIRModuleReceiverOn___: aBuilder)
-				with: { aBuilder obj: name asSymbol. aBuilder var: clsLeaf }
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: name). aBuilder var: clsLeaf }
 				env: 0)]
 		ifFalse: [
 			toCell
@@ -2488,7 +2488,7 @@ ClassDefAst >> ___emitIRModuleClassStatementOn___: aBuilder [
 	aBuilder add: (aBuilder
 		send: #'dynamicInstVarAt:put:'
 		to: (self ___emitIRModuleReceiverOn___: aBuilder)
-		with: { aBuilder obj: name asSymbol. aBuilder var: clsLeaf }
+		with: { aBuilder obj: (NameAst ___bindingKeyFor___: name). aBuilder var: clsLeaf }
 		env: 0).
 	^ self
 
@@ -11323,7 +11323,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		e statementWithoutNewline: [
 			e send: #'dynamicInstVarAt:put:' env: 0
 				to: [self ___emitModuleStoreReceiverOn___: e]
-				with: {[e symbol: name]. clsVar}].
+				with: {[e symbol: (NameAst ___bindingKeyFor___: name) asString]. clsVar}].
 		e closeValueBlock.
 	] ifFalse: [
 		self ___buildsIntoBlockTemp___

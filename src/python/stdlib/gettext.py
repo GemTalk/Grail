@@ -315,16 +315,6 @@ class NullTranslations:
     def install(self, names=None):
         import builtins
         builtins.__dict__['_'] = self.gettext
-        # GRAIL: publish the same callable under ``___unused___'' as well.
-        # A bare ``_'' is not a valid Smalltalk identifier, so PythonParser
-        # renames every ``_'' it parses -- consistently, which is why
-        # ``_ = 5; print(_)'' works.  But install() binds a name at RUNTIME,
-        # into builtins, and already-compiled code reads it under the renamed
-        # spelling: without this line the central gettext idiom, ``_('msg')''
-        # after install(), raises NameError for ___unused___.  Both spellings
-        # are kept in step so ``del builtins._'' style teardown still finds
-        # the documented name.
-        builtins.__dict__['___unused___'] = self.gettext
         if names is not None:
             allowed = {'gettext', 'ngettext', 'npgettext', 'pgettext'}
             for name in allowed & set(names):

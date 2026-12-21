@@ -131,7 +131,7 @@ AnnAssignAst >> ___emitIRModuleBodyOn___: aBuilder [
 					unless: (aBuilder
 						send: #'___finalIsBound___:'
 						to: (self ___emitIRModuleReceiverOn___: aBuilder)
-						with: { aBuilder obj: target id asSymbol } env: 0)
+						with: { aBuilder obj: (NameAst ___bindingKeyFor___: target id) } env: 0)
 					then: store]
 			ifFalse: [store value]].
 	aBuilder atNode: self.
@@ -496,12 +496,12 @@ AnnAssignAst >> printSmalltalkOn: aStream [
 					nextPutAll: '(';
 					nextPutAll: self ___moduleStoreReceiverExpr___;
 					nextPutAll: ' @env0:___finalIsBound___: #''';
-					nextPutAll: target id;
+					nextPutAll: (NameAst ___bindingKeyFor___: target id);
 					nextPutAll: ''') ifFalse: ['].
 			aStream
 				nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: target id;
+				nextPutAll: (NameAst ___bindingKeyFor___: target id);
 				nextPutAll: ''' put: '.
 			value printSmalltalkWithParenthesisOn: aStream.
 			self ___isModuleLevelFinal___ ifTrue: [aStream nextPut: $]].

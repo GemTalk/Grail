@@ -822,6 +822,10 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 	last := Dictionary new.
 	topLevelDefs do: [:stmt | last at: stmt name asString put: stmt].
 	topLevelDefs := topLevelDefs select: [:stmt | (last at: stmt name asString) == stmt]] value.
+	"Nor is a ``def _'' (#2854): it binds ``_'', which no selector can spell,
+	and is built as a closure its statement stores there, as
+	FunctionDefAst >> isModuleLevelDef says."
+	topLevelDefs := topLevelDefs reject: [:stmt | NameAst ___isUnderscoreBinding___: stmt name].
 	functionNames := IdentitySet new.
 	topLevelDefs do: [:stmt | functionNames add: stmt name asSymbol].
 
@@ -8983,10 +8987,10 @@ importlib class >> ___irRebuildMemoIdsFor___: anId parts: parts module: modName 
 	standIn := self ___irShareStandInClass___.
 	^ self ___irWithRebuildContextFor___: ast name: modName moduleClass: modClass do: [:before |
 		| isMethod built pending done |
-		isMethod := (stmt isKindOf: FunctionDefAst) and: [
-			((ast body body select: [:s |
-				(s isKindOf: FunctionDefAst) and: [s name asString = stmt name asString]])
-					last) == stmt].
+		"The module's method is the LAST def of its name, and never a ``def _''
+		(#2854): FunctionDefAst >> isModuleLevelDef, the rule the first build
+		applied, asked here rather than spelled out again."
+		isMethod := (stmt isKindOf: FunctionDefAst) and: [stmt isModuleLevelDef].
 		built := false.
 		isMethod
 			ifTrue: [
@@ -9789,8 +9793,9 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 		CallAst moduleClassBeingCompiled: aModuleClass.
 		CallAst moduleNameBeingCompiled: aModuleName.
 		CallAst moduleFunctionNames: (IdentitySet withAll:
-			((aModuleAst body body select: [:s | s isKindOf: FunctionDefAst])
-				collect: [:s | s name asSymbol])).
+			((aModuleAst body body select: [:s | (s isKindOf: FunctionDefAst)
+				and: [(NameAst ___isUnderscoreBinding___: s name) not]])
+					collect: [:s | s name asSymbol])).
 		CallAst moduleVariableNames: aModuleAst body variables.
 		CallAst moduleClassNames: (IdentitySet withAll:
 			((aModuleAst body body select: [:s | s isKindOf: ClassDefAst])

@@ -3188,7 +3188,7 @@ CallAst >> ___emitIRModuleSlotProbeOn___: aBuilder name: aName then: aBlock [
 	probeVal := aBuilder
 		send: #'dynamicInstVarAt:'
 		to: (self ___emitIRModuleInstanceOn___: aBuilder)
-		with: { aBuilder obj: aName asSymbol } env: 0.
+		with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0.
 	aBuilder add: (aBuilder assign: bLeaf from: probeVal).
 	cond := aBuilder
 		send: #==
@@ -7186,12 +7186,12 @@ CallAst >> printGlobalShadowProbeOn: aStream name: aName then: aBlock [
 	recv := self ___moduleStoreReceiverExpr___.
 	aStream nextPutAll: '(('; nextPutAll: recv.
 	aStream nextPutAll: ' @env0:dynamicInstVarAt: #'''.
-	aStream nextPutAll: aName.
+	aStream nextPutAll: (NameAst ___bindingKeyFor___: aName).
 	aStream nextPutAll: ''') isNil ifTrue: ['.
 	aBlock value.
 	aStream nextPutAll: '] ifFalse: [('; nextPutAll: recv.
 	aStream nextPutAll: ' @env0:dynamicInstVarAt: #'''.
-	aStream nextPutAll: aName.
+	aStream nextPutAll: (NameAst ___bindingKeyFor___: aName).
 	aStream nextPutAll: ''') @env1:___pyCallValue___: '.
 	self printArgumentsArrayOn: aStream.
 	aStream nextPutAll: ' kw: '.

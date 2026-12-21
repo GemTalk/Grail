@@ -782,7 +782,7 @@ ForAst >> emitForTargetStore: aNameAst source: sourceExpr on: aStream [
 		aStream
 			nextPutAll: self ___moduleStoreReceiverExpr___;
 			nextPutAll: ' @env0:dynamicInstVarAt: #''';
-			nextPutAll: aNameAst id;
+			nextPutAll: (NameAst ___bindingKeyFor___: aNameAst id);
 			nextPutAll: ''' put: (';
 			nextPutAll: sourceExpr;
 			nextPutAll: ').'; lf.
