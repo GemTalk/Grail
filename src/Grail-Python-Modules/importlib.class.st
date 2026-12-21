@@ -14498,14 +14498,23 @@ importlib class >> ___sameBlockContext___: aBlockOrContext as: otherBlockOrConte
 	"Do two blocks, or two of the contexts they close over, capture the same
 	objects?  Slot by slot and by identity, up the chain of enclosing contexts
 	-- for a module function's defaults block that is one context, holding the
-	module itself."
+	module itself.
+
+	Two blocks need not have the same class.  The VM gives a block a class for
+	its arity (ExecBlock0, ...) the first time it is evaluated, and only in
+	memory: a committed block reads back as a plain ExecBlock, while the same
+	block made again and evaluated in this session is an ExecBlock0.  A
+	defaults block is evaluated at its def statement (#1451), so without this
+	an unchanged re-run compared unequal and wrote its record again (#1862)."
 
 	| a b parentIndex |
 	a := aBlockOrContext.
 	b := otherBlockOrContext.
 	a == b ifTrue: [^ true].
 	(a isNil or: [b isNil]) ifTrue: [^ false].
-	a class == b class ifFalse: [^ false].
+	(a isKindOf: ExecBlock)
+		ifTrue: [(b isKindOf: ExecBlock) ifFalse: [^ false]]
+		ifFalse: [a class == b class ifFalse: [^ false]].
 	a _basicSize = b _basicSize ifFalse: [^ false].
 	1 to: a _basicSize do: [:i | (a _at: i) == (b _at: i) ifFalse: [^ false]].
 	(a isKindOf: ExecBlock) ifTrue: [
@@ -14526,13 +14535,19 @@ importlib class >> ___sameBodyRecord___: aRecord as: otherRecord [
 	A block (an ``__annotate__'' or defaults block) is made afresh each time
 	its body runs, so it compares by what it would do: the same compiled code
 	over the same receiver and the same captured values
-	(___sameBlockContext___:as:)."
+	(___sameBlockContext___:as:), whatever class the VM has given it -- which
+	is why blocks are compared before classes."
 
 	| a b |
 	a := aRecord.
 	b := otherRecord.
 	a == b ifTrue: [^ true].
 	(a isNil or: [b isNil]) ifTrue: [^ false].
+	(a isKindOf: ExecBlock) ifTrue: [
+		^ (b isKindOf: ExecBlock)
+			and: [a method == b method
+			and: [a selfValue == b selfValue
+			and: [self ___sameBlockContext___: a as: b]]]].
 	a class == b class ifFalse: [^ false].
 	(a isKindOf: AbstractDictionary) ifTrue: [
 		a size = b size ifFalse: [^ false].
@@ -14540,10 +14555,6 @@ importlib class >> ___sameBodyRecord___: aRecord as: otherRecord [
 			w := b at: k otherwise: nil.
 			(self ___sameBodyRecord___: v as: w) ifFalse: [^ false]].
 		^ true].
-	(a isKindOf: ExecBlock) ifTrue: [
-		^ a method == b method
-			and: [a selfValue == b selfValue
-			and: [self ___sameBlockContext___: a as: b]]].
 	(a isKindOf: CharacterCollection) ifTrue: [^ a = b].
 	(a isKindOf: SequenceableCollection) ifTrue: [
 		a size = b size ifFalse: [^ false].

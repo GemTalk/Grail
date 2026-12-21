@@ -73,8 +73,8 @@ DefaultShadowsLocalTestCase >> ___keys___ [
 	"Named rather than read from the dict so a fixture key that stops being
 	produced fails here instead of silently dropping out of the comparison.
 
-	``rebinding_the_global_afterwards'' is deliberately absent -- it is the
-	fixture's XFAIL, pinned by its own test below."
+	``rebinding_the_global_afterwards'' is checked by its own test below,
+	testAModuleDefaultIsComputedAtTheDef."
 
 	^ #('the_codecs_getattr_idiom' 'a_module_def_shadowing_a_global'
 	    'a_default_naming_a_body_local' 'a_keyword_only_default_shadowing'
@@ -101,25 +101,20 @@ DefaultShadowsLocalTestCase >> tearDown [
 ]
 
 { #category : 'Grail-Tests - shadowing defaults' }
-DefaultShadowsLocalTestCase >> testAModuleDefaultIsStillComputedLazily [
-	"The fixture's XFAIL, pinned rather than hidden: Grail computes a
-	module-level default on the FIRST CALL that needs it, not at def time, so
-	rebinding the global in between changes the answer -- CPython answers
-	('first', 'second') and Grail ('second', 'second').
-
-	Both paths do it, because the IR emit reproduces the text's
-	``___moduleDefaultAt:compute:'' send for send; it is the deferred half of
-	the ``defaults are recreated per call'' family.  When that is fixed this
-	test fails, which is the point of it."
+DefaultShadowsLocalTestCase >> testAModuleDefaultIsComputedAtTheDef [
+	"A module-level default is evaluated at the def statement, as in CPython,
+	so rebinding the global afterwards does not change it: ('first',
+	'second').  Grail computed it on the FIRST CALL that needed it and answered
+	('second', 'second'), on both arms; the def statement's
+	___setFunctionDefaults___:keys:block: now evaluates it (#1451)."
 
 	| mod got |
 	mod := self ___irModule___.
 	got := ((mod @env1:___pyAttrLoad___: #'r')
 		@env1:__getitem__: 'rebinding_the_global_afterwards')
 			@env1:__repr__ @env0:asString.
-	self assert: got = '(''second'', ''second'')'
-		description: 'the lazy module-default divergence moved (CPython says '
-			, '(''first'', ''second'')): ' , got
+	self assert: got = '(''first'', ''second'')'
+		description: 'a module-level default is not evaluated at the def: ' , got
 
 ]
 

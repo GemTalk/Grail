@@ -19,15 +19,10 @@ it generates the default expression with MODULE name resolution, not the
 method's.  So the shapes below are about the IR path reproducing that rather
 than resolving the name to the method temp it would otherwise find.
 
-ONE SHAPE IS AN XFAIL, and it is not this cut's.  ``rebinding_the_global_afterwards''
-pins that a default is evaluated at DEF time: rebinding the global afterwards
-must not change it.  Grail evaluates a module-level default LAZILY instead, in
-``___moduleDefaultAt:compute:'', on the first call that needs it -- so it answers
-the rebound value.  Measured identically on the text path and the IR path, since
-the IR emit reproduces the text's memo send for send; it is the deferred half of
-the ``defaults are recreated per call'' family, not something either path in
-this cut introduced.  It stays in the fixture as the tripwire for the cut that
-fixes it -- XPASS is a gate failure, so it retires itself.
+``rebinding_the_global_afterwards'' pins that a default is evaluated at DEF
+time: rebinding the global afterwards must not change it.  Grail evaluated a
+module-level default on the first call that needed it, on both paths, until the
+def statement started evaluating it (#1451).
 
 Everything here is verified against real CPython by running the file directly.
 """
@@ -120,11 +115,6 @@ class Mixed:
 r['a_method_default_sees_the_module_not_the_class'] = Mixed().m()
 
 
-# Grail answers ('second', 'second'): its module-level default memo computes on
-# first call rather than at def time.  See the module docstring.
-XFAIL = {'rebinding_the_global_afterwards'}
-
-
 EXPECTED = {
     'the_codecs_getattr_idiom': 'ABC',
     'a_module_def_shadowing_a_global': ((1, 3), (1, 9)),
@@ -142,13 +132,7 @@ EXPECTED = {
 if __name__ == '__main__':
     for key, expected in EXPECTED.items():
         actual = r[key]
-        if key in XFAIL:
-            # Run under CPython this always agrees; the disagreement is Grail's,
-            # so the line is XFAIL either way and never XPASS.  What would make
-            # it fail here is the EXPECTED value drifting from CPython.
-            status = 'XFAIL' if actual == expected else 'FAIL'
-        else:
-            status = 'OK' if actual == expected else 'FAIL'
+        status = 'OK' if actual == expected else 'FAIL'
         print('%-5s %-48s -> %r' % (status, key, actual))
     for extra in sorted(set(r) - set(EXPECTED)):
         print('%-5s %-48s is not in EXPECTED' % ('FAIL', extra))

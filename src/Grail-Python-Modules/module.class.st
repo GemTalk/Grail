@@ -884,7 +884,10 @@ module >> ___moduleDefaultAt: aSymbol compute: aBlock [
 	MUTABLE default (``def f(x=[])``) is SHARED across calls -- CPython evaluates
 	defaults at def-time, but a Grail module function compiles to a method whose
 	body would otherwise re-run the default expression on every call (test_iter's
-	``def spam(state=[0])`` counter idiom).  aSymbol is a compile-time-unique
+	``def spam(state=[0])`` counter idiom).  The def statement fills it
+	(___setFunctionDefaults___:keys:block:, #1451); aBlock computes a value
+	only where no def statement ran, in a session that binds the module.
+	aSymbol is a compile-time-unique
 	``___default_<fn>__<param>___'' name, so distinct functions/params never
 	collide.  Stored OFF the module (see ___moduleDefaultsTable___) so it never
 	leaks into globals()/vars()/dir().  Filed at env-0 (like the other
@@ -1112,9 +1115,10 @@ module >> ___setFunctionDefaults___: aName block: aBlock [
 	``f.__defaults__'' and inspect.signature report the very objects a call
 	receives, whichever of the two evaluates the default first.
 
-	A block, not the values: evaluating the defaults here would move a default
-	with side effects (or one naming something defined later in the module)
-	from first call to import, which is a separate change from exposing them.
+	A block over the memo, not the values, so that a session which BINDS the
+	module, and so never runs the def statement, still answers them: there the
+	first call or the first read computes them.  Where the def statement runs,
+	___setFunctionDefaults___:keys:block: evaluates the block at once (#1451).
 	Session-local, as the signature table is: module instances are."
 
 	| tbl inner |
@@ -1137,9 +1141,10 @@ module >> ___setFunctionDefaults___: aName keys: anEntry block: aBlock [
 	``f.__defaults__ = t'' write through to what a call binds
 	(___writeFunctionDefaults___:value:kw:).
 
-	THIS SEND IS THE DEF STATEMENT, so it also FORGETS the values memoised
-	under those keys (___moduleDefaultAt:compute:): CPython re-executing a def
-	evaluates its defaults again, and the next call here does.  The memo is
+	THIS SEND IS THE DEF STATEMENT, so it FORGETS the values memoised under
+	those keys (___moduleDefaultAt:compute:) and evaluates the defaults again:
+	CPython evaluates them once, at the def, and again each time the def is
+	re-executed.  The memo is
 	keyed by the module INSTANCE, and a canonical (deployed) module is rebuilt
 	INTO its instance -- an install's redeploy, a lazy bind, a reload -- while
 	its globals are created anew.  So dataclasses.py's ``def field(*,
@@ -1163,7 +1168,13 @@ module >> ___setFunctionDefaults___: aName keys: anEntry block: aBlock [
 		2 to: (anEntry at: 2) size by: 2 do: [:i |
 			memo removeKey: ((anEntry at: 2) at: i) ifAbsent: [nil]]].
 	self ___recordFunctionMeta___: #defaultKeys name: aName value: anEntry.
-	^ self ___setFunctionDefaults___: aName block: aBlock
+	self ___setFunctionDefaults___: aName block: aBlock.
+	"Evaluate them now, at the def statement, as CPython does (#1451): the
+	block builds each value through the memo, so this fills it, and the
+	function's first call finds the values instead of computing them from the
+	globals as they are by then."
+	aBlock value.
+	^ self
 
 ]
 
