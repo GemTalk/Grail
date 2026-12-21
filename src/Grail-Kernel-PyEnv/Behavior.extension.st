@@ -1225,9 +1225,12 @@ Behavior >> ___grailStampClassCellFreevars___: aTable owner: aMetaclass [
 	class's methods at the new class, and with no name to find it updated
 	nothing (#2428).
 
-	A class-body def's code has no other free variable stamped
-	(CallAst class >> ___freeVariableNamesFor___: stops at the class body), so
-	'__class__' is the only name and its index is 0.  Here rather than in the
+	MERGED into the names codegen stamped, in code-point order as CPython sorts
+	co_freevars: a method of a class defined in a function also closes over
+	that function's variables (CallAst class >> ___freeVariableNamesFor___:
+	goes past the class body, #2665), so ``super(); return v'' is
+	('__class__', 'v').  It used to be stamped only on a code with no free
+	variable, and that def then lost its class cell.  Here rather than in the
 	generated table: the table is built once a session (___grailMethodCodeTable___),
 	so the code objects are this session's, and neither arm's codegen changes."
 
@@ -1240,8 +1243,15 @@ Behavior >> ___grailStampClassCellFreevars___: aTable owner: aMetaclass [
 	names == nil ifTrue: [^ aTable].
 	names @env0:do: [:each | | code |
 		code := aTable @env0:at: each @env0:asString ifAbsent: [nil].
-		((code @env0:isKindOf: PyCode) and: [code @env0:___freevarCount___ == 0])
-			ifTrue: [code @env0:___setFreevars___: #('__class__')]].
+		(code @env0:isKindOf: PyCode) ifTrue: [ | free |
+			free := [code @env0:dynamicInstVarAt: #'___freevars___']
+				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+			free == nil ifTrue: [free := #()].
+			(free @env0:includes: '__class__') ifFalse: [
+				code @env0:___setFreevars___: ((free @env0:asArray @env0:copyWith: '__class__')
+					@env0:asSortedCollection: [:a :b |
+						(a @env0:asString ___codePointCompare___: b @env0:asString) @env0:<= 0])
+					@env0:asArray]]].
 	^ aTable
 
 ]

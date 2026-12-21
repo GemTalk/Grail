@@ -325,14 +325,20 @@ CallAst class >> ___freeVariableNamesFor___: aFunctionDefAst [
 	both of which are also mere mentions and neither of which belongs in
 	locals().
 
-	THE WALK STOPS AT A CLASS BODY, for two independent reasons that happen
-	to agree.  Python skips class scope when resolving a free variable (a
-	method does not see class attributes as closure names), and Grail
-	compiles a class-body def to a real Smalltalk METHOD rather than to a
-	nested block -- so an enclosing function's temps are not in lexical scope
-	there and emitting one would be an undefined-variable COMPILE error, not
-	a wrong answer.  Stopping at the ClassDefAst rules that out by
-	construction.
+	THE WALK SKIPS A CLASS BODY AND GOES ON PAST IT.  Python skips class scope
+	when resolving a free variable -- a method does not see class attributes
+	as closure names -- but a method of a class defined in a function DOES
+	close over that function's variables: ``co_freevars'' lists them,
+	``__closure__'' holds their cells and ``locals()'' reports them.  The walk
+	used to STOP at the class, so a method answered () for all three (#2665).
+
+	Stopping was also guarding emission: a class-body def compiles to a real
+	Smalltalk METHOD, where the enclosing function's temps are not in lexical
+	scope, so a bare temp read there is an undefined-variable COMPILE error.
+	Every reader of a name from this list builds a NameAst at the def or in
+	the body and lets it compile itself (___emitFreeVariableRead___:parent:on:),
+	and NameAst reads an enclosing local reached past a class body through the
+	class's closure cell, as the method's own reads of it do.
 
 	Names declared ``global'' in this scope are excluded: they name the
 	module binding, and CPython's locals() does not report them.  ``nonlocal''
@@ -347,13 +353,13 @@ CallAst class >> ___freeVariableNamesFor___: aFunctionDefAst [
 	bound := IdentitySet new.
 	node := aFunctionDefAst parent.
 	[node notNil] whileTrue: [
-		(node isKindOf: ClassDefAst) ifTrue: [node := nil] ifFalse: [
-			(node isKindOf: FunctionDefAst) ifTrue: [
-				node body ifNotNil: [:b |
-					b variables do: [:v | bound add: v].
-					"Parameters live on the args node, not in body variables."
-					node allParameterNames do: [:p | bound add: p asSymbol]]].
-			node := node parent]].
+		"A class body binds nothing for a nested scope: skipped, not a stop."
+		(node isKindOf: FunctionDefAst) ifTrue: [
+			node body ifNotNil: [:b |
+				b variables do: [:v | bound add: v].
+				"Parameters live on the args node, not in body variables."
+				node allParameterNames do: [:p | bound add: p asSymbol]]].
+		node := node parent].
 	"Sorted by CODE POINT, as CPython sorts co_freevars (Python/compile.c,
 	dictbytype): GemStone's own String compare is a collation, which ignores
 	case, so ('B', 'Z', '_b', 'a') came out ('_b', 'a', 'B', 'Z') (#2821)."
