@@ -856,7 +856,9 @@ importlib class >> ___moduleNameToPath___: aName [
 	extraSearchRoots / addSearchRoot:, used to point Grail at third-party
 	package trees such as NumPy's site-packages), then ``sys.path'', and last
 	grailDir/src/python/bundled, the third-party packages Grail ships.
-	For each root, check name.py before name/__init__.py.
+	For each root, check name/__init__.py before name.py: a regular package
+	beats a module file of the same name beside it, as in CPython's FileFinder
+	(#2735).
 
 	sys.path comes after Grail's own roots, a deliberate deviation from CPython
 	where it IS the whole search path.  Grail's ported stdlib under grailDir has
@@ -1066,8 +1068,15 @@ importlib class >> ___probeParentPathFor___: aName [
 
 { #category : 'Grail-Module Loading' }
 importlib class >> ___probeSourcePathFor___: aName roots: searchRoots [
-	"First ``<root>/<name>.py'' or ``<root>/<name>/__init__.py'' across
-	searchRoots, or nil."
+	"First ``<root>/<name>/__init__.py'' or ``<root>/<name>.py'' across
+	searchRoots, or nil.
+
+	THE PACKAGE FIRST, within one root.  CPython's FileFinder tries the
+	directory's ``__init__'' before any module file, so a root holding both
+	``t4.py'' and ``t4/__init__.py'' imports the package (test_pkg test_4 and
+	test_7, #2735).  A directory with no ``__init__.py'' is not found here at
+	all, so a module file beside it still wins, as it does in CPython; the
+	namespace-package step comes after every root."
 
 	| pathParts joined result |
 	"A NUL cannot be in a file name, and the OS stops reading the path at one:
@@ -1087,21 +1096,21 @@ importlib class >> ___probeSourcePathFor___: aName roots: searchRoots [
 	searchRoots @env0:do: [:root | | base pyPath initPath |
 		result @env0:isNil ifTrue: [
 			base := (root @env0:, '/') @env0:, joined.
-			pyPath := base @env0:, '.py'.
+			initPath := base @env0:, '/__init__.py'.
 			"existsOnServer: answers NIL (not false) when the probe
 			errors -- e.g. <name>/__init__.py where <name> is a plain
 			FILE (the ./grail CLI script when probing 'import grail');
 			compare == true so nil routes to not-found."
-			(((GsFile @env0:existsOnServer: pyPath) == true)
-				and: [self ___exactCaseEntry___: (pathParts @env0:last) @env0:, '.py'
+			(((GsFile @env0:existsOnServer: initPath) == true)
+				and: [self ___exactCaseEntry___: (pathParts @env0:last)
 					under: root path: joined])
-				ifTrue: [result := pyPath]
+				ifTrue: [result := initPath]
 				ifFalse: [
-					initPath := base @env0:, '/__init__.py'.
-					(((GsFile @env0:existsOnServer: initPath) == true)
-						and: [self ___exactCaseEntry___: (pathParts @env0:last)
+					pyPath := base @env0:, '.py'.
+					(((GsFile @env0:existsOnServer: pyPath) == true)
+						and: [self ___exactCaseEntry___: (pathParts @env0:last) @env0:, '.py'
 							under: root path: joined])
-						ifTrue: [result := initPath]]]].
+						ifTrue: [result := pyPath]]]].
 	^ result
 
 ]

@@ -15104,9 +15104,13 @@ importlib class >> ___stampDocstringOn___: aModule [
 	whose constructor stores None before this runs.  Both must keep what they
 	set.
 
-	Silent when the class carries no ``___pyModuleDoc___'' -- a module with no
-	docstring compiles no such method, and the absence is the answer.  module >>
-	__doc__ turns it into None there, which is what CPython reports."
+	NONE WHEN THE CLASS CARRIES NO ``___pyModuleDoc___'' -- a module with no
+	docstring compiles no such method.  Stored, not left for module >> __doc__
+	to answer on a read: CPython puts ``__doc__'' in every module's namespace,
+	None when there is no docstring, so ``dir(m)'' and ``vars(m)'' list it
+	(test_pkg test_6 and test_7).  A read alone answered None and left both
+	blind.  No module class answers __doc__ from a method of its own, so the
+	stored None hides nothing."
 
 	| cls |
 	aModule isNil ifTrue: [^ self].
@@ -15118,7 +15122,7 @@ importlib class >> ___stampDocstringOn___: aModule [
 	___methodCodeTable___, and walked into again here: every module reported a
 	nil docstring while the compiled method sat on the class."
 	(cls @env0:class @env0:whichClassIncludesSelector: #'___pyModuleDoc___' environmentId: 1)
-		isNil ifTrue: [^ self].
+		isNil ifTrue: [^ aModule @env0:at: #'__doc__' put: None].
 	aModule @env0:at: #'__doc__' put: (cls @env0:perform: #'___pyModuleDoc___' env: 1)]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 
