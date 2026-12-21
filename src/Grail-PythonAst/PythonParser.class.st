@@ -28,6 +28,7 @@ Class {
 		'inCompTarget',
 		'underscoreDefCount',
 		'underscoreCurrentName',
+		'underscoreScopeStack',
 		'readStack',
 		'walrusAllowed',
 		'inWalrusValue',
@@ -1342,6 +1343,30 @@ PythonParser >> ___declarativeDecoratorSymbolFor: aDecoratorNode [
 		and: [#('property' 'staticmethod' 'classmethod') includes: aDecoratorNode attr asString]]])
 			ifTrue: [^ aDecoratorNode attr asSymbol].
 	^ aDecoratorNode
+
+]
+
+{ #category : 'Grail-parsing - names' }
+PythonParser >> ___declaredSpellingOf___: aSymbol global: isGlobal [
+	"The name a ``global'' (isGlobal) or ``nonlocal'' statement declares,
+	spelled as the mentions of it are.  ``_'' is renamed at every mention
+	(underscoreReadName; it is no Smalltalk identifier), and a declaration
+	that kept the raw ``_'' matched none of them: ``global _; _ = 9'' bound a
+	local and left the module's ``_'' alone, and ``nonlocal _'' was the
+	SyntaxError ``no binding for nonlocal '_' found''.  The statement's
+	writtenNames keep the raw spelling for messages.
+
+	A global ``_'' is the MODULE's, spelled as it was where the outermost
+	enclosing def opened (pushScope); a nonlocal one is the enclosing
+	scope's, which this scope still reads.  Either way it becomes this
+	scope's spelling of ``_'' from here on."
+
+	| spelling |
+	aSymbol = #'_' ifFalse: [^ aSymbol].
+	spelling := (isGlobal and: [underscoreScopeStack notEmpty])
+		ifTrue: [underscoreScopeStack first ifNil: [#'___unused___']]
+		ifFalse: [self underscoreReadName].
+	^ underscoreCurrentName := spelling
 
 ]
 
@@ -5467,6 +5492,19 @@ PythonParser >> ___typeParamsAt___: lb [
 
 ]
 
+{ #category : 'Grail-parsing - names' }
+PythonParser >> ___underscoreDeclaredSpelling___ [
+	"The spelling of ``_'' this scope declared ``global'' or ``nonlocal'', or
+	nil when it declared neither (___declaredSpellingOf___:global:)."
+
+	globalStack last do: [:n |
+		(NameAst ___isUnderscoreBinding___: n) ifTrue: [^ n]].
+	nonlocalStack last do: [:n |
+		(NameAst ___isUnderscoreBinding___: n) ifTrue: [^ n]].
+	^ nil
+
+]
+
 { #category : 'Grail-validation' }
 PythonParser >> ___validateComprehensions___: node [
 	"Walk node top-down, checking every comprehension found.  Same guards as
@@ -7310,7 +7348,7 @@ PythonParser >> parseFromImportName [
 		reads of the alias emit ___unused___, so the binding has to
 		land there too (``from django.utils.translation import
 		gettext_lazy as _'')."
-		asName == #'_' ifTrue: [asName := #'___unused___'].
+		asName == #'_' ifTrue: [asName := self underscoreBindName].
 		asName := self ___mangle___: asName.
 	].
 	"Both halves are mangled.  Measured on 3.14.6, ``from modx import __spam''
@@ -8116,7 +8154,7 @@ PythonParser >> parseGlobal [
 	 under the raw spelling and a walrus writing the pre-mangled one reached a
 	 different variable."
 	written := names.
-	names := names collect: [:n | self ___mangle___: n].
+	names := names collect: [:n | self ___mangle___: (self ___declaredSpellingOf___: n global: true)].
 	hasDeclarations := true.
 	names do: [:n |
 		globalStack last add: n.
@@ -8310,7 +8348,7 @@ PythonParser >> parseImportName [
 		KEYWORD token as if it were one (test_badsyntax_2)."
 		self ___checkImportTarget___.
 		asName := self advance value asSymbol.
-		asName == #'_' ifTrue: [asName := #'___unused___'].
+		asName == #'_' ifTrue: [asName := self underscoreBindName].
 		asName := self ___mangle___: asName.
 	].
 	"``import __m'' binds _C__m while still importing module __m, so the
@@ -8913,7 +8951,7 @@ PythonParser >> parseNonlocal [
 	tok := self advance. "consume 'nonlocal'"
 	names := self ___parseDeclaredNames___.
 	written := names.
-	names := names collect: [:n | self ___mangle___: n].
+	names := names collect: [:n | self ___mangle___: (self ___declaredSpellingOf___: n global: false)].
 	hasDeclarations := true.
 	names do: [:n | nonlocalStack last add: n].
 	"A nonlocal name is FREE in this scope, and so in every scope out to its
@@ -9684,7 +9722,7 @@ PythonParser >> parseTry [
 				it as a method temp produced ``| ___curPos___ _ e |'' and the
 				whole function failed to compile.  Underscores WITHIN an
 				identifier are fine, which is what makes ___unused___ legal."
-				excName == #'_' ifTrue: [excName := #'___unused___'].
+				excName == #'_' ifTrue: [excName := self underscoreBindName].
 				excName := self ___mangle___: excName.
 				"Bind the except name into the enclosing scope (module body
 				or function), so a module-level ``except X as e'' records e
@@ -9986,6 +10024,11 @@ PythonParser >> popScope [
 	nonlocals := nonlocalStack removeLast.
 	globals := globalStack removeLast.
 	reads := readStack removeLast.
+	"Back to the enclosing scope's spelling of ``_'' (pushScope).  The module
+	scope is opened without pushScope, so there is nothing to restore when it
+	closes."
+	underscoreScopeStack isEmpty ifFalse: [
+		underscoreCurrentName := underscoreScopeStack removeLast].
 	childFree := childFreeStack removeLast.
 	nonlocals do: [:n |
 		"...with ONE exception: ``__class__''.
@@ -10100,6 +10143,9 @@ PythonParser >> pushScope [
 	globalStack add: IdentitySet new.
 	readStack add: IdentitySet new.
 	childFreeStack add: IdentitySet new.
+	"What ``_'' is spelled as where this scope opens, restored when it closes:
+	a ``def _'' inside it renames ``_'' for this scope only (underscoreDefName)."
+	underscoreScopeStack addLast: underscoreCurrentName.
 
 ]
 
@@ -10287,6 +10333,7 @@ PythonParser >> source: aString [
 	readStack add: IdentitySet new.
 	childFreeStack := Array new.
 	childFreeStack add: IdentitySet new.
+	underscoreScopeStack := OrderedCollection new.
 	classNesting := 0.
 	mangleClassStack := OrderedCollection new.
 	inCompTarget := false.
@@ -10345,6 +10392,17 @@ PythonParser >> tryParseParenthesizedWithItems [
 ]
 
 { #category : 'Grail-parsing - names' }
+PythonParser >> underscoreBindName [
+	"The name an ``import ... as _'' or ``except ... as _'' binds: the spelling
+	this scope declared ``global'' or ``nonlocal'', when it declared one, and
+	the base ``___unused___'' otherwise (declareWrite: then makes it the name
+	a read of ``_'' takes)."
+
+	^ self ___underscoreDeclaredSpelling___ ifNil: [#'___unused___']
+
+]
+
+{ #category : 'Grail-parsing - names' }
 PythonParser >> underscoreDefName [
 	"The name to compile a ``def _'' / ``class _'' under.
 
@@ -10369,8 +10427,17 @@ PythonParser >> underscoreDefName [
 
 	The counter runs over the whole parse rather than per scope: names only
 	need to be unique where they collide, and a single counter cannot produce
-	a collision anywhere."
+	a collision anywhere.  The name a READ then takes is per scope, though
+	(pushScope, popScope): a ``def _'' inside a function renamed ``_'' for
+	everything parsed after it, so the module's own ``_'' read as a name
+	nothing had bound.
 
+	Under ``global _'' or ``nonlocal _'' the def binds the declared name, so
+	it takes that spelling and no new one: a new one was a local of the
+	function, and the module's ``_'' was never rebound."
+
+	self ___underscoreDeclaredSpelling___ ifNotNil: [:declared |
+		^ underscoreCurrentName := declared].
 	underscoreDefCount := (underscoreDefCount ifNil: [0]) + 1.
 	underscoreCurrentName := underscoreDefCount = 1
 		ifTrue: [#'___unused___']

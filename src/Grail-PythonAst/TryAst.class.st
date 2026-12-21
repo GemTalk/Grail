@@ -404,7 +404,7 @@ TryAst >> ___emitIRHandlerBlockFor___: h token: aTokenOrNil answersFalse: answer
 					send: #'___enterHandler___' to: base with: { } env: 0)]
 				ifFalse: [aBuilder add: (aBuilder
 					send: #'___enterHandler___:' to: base
-					with: { aBuilder obj: aTokenOrNil } env: 0)].
+					with: { aBuilder var: aTokenOrNil } env: 0)].
 			innerBlk := aBuilder inBlockDo: [
 				h name ifNotNil: [:n |
 					"Through the module-scope-aware store, as the text routes it:
@@ -452,12 +452,12 @@ TryAst >> ___emitIRProtectedPartOn___: aBuilder [
 	THE SHIELD.  H1's body runs INSIDE H2's protected block, but Python's except
 	clauses are alternatives for the try BODY only -- a raise inside a handler
 	must leave the whole statement.  So every clause after the first gets a
-	``shieldedFor: #token'' selector and every handler calls ``___enterHandler___:
-	#token'' (the no-arg form when there is a single clause), where the token is
-	the Symbol naming this try SITE (path + line; see ___trySiteTokenLiteral___
-	for why per-site, and what that gives up).  A bare ``except:'' after the
-	first clause wraps BaseException in the lazy selector so the shield has
-	somewhere to live.
+	``shieldedFor: tok'' selector and every handler calls ``___enterHandler___:
+	tok'' (the no-arg form when there is a single clause), where tok is a fresh
+	object made as the try is entered and held in a temp of the enclosing
+	method or closure (___tryTokenTempName___ says why per activation, and why
+	a temp).  A bare ``except:'' after the first clause wraps BaseException in
+	the lazy selector so the shield has somewhere to live.
 
 	THE ELSE.  It sits OUTSIDE the nest and INSIDE the finally, because it is
 	precisely the code this statement's own handlers must NOT protect.  Whether
@@ -466,7 +466,7 @@ TryAst >> ___emitIRProtectedPartOn___: aBuilder [
 	else is ``(nest) ifTrue: [orelse]''.  Emitted only with an else, so a plain
 	try/except is node-for-node what it was."
 
-	| hasElse useToken token nest |
+	| hasElse useToken tokLeaf nest |
 	handlers isEmpty ifTrue: [
 		body ___emitIRStatementsOn___: aBuilder.
 		^ self].
@@ -477,15 +477,21 @@ TryAst >> ___emitIRProtectedPartOn___: aBuilder [
 	(handlers at: 1) isStar ifTrue: [^ self ___emitIRExceptStarPartOn___: aBuilder].
 	hasElse := orelse notNil and: [orelse size > 0].
 	useToken := handlers size > 1.
-	token := self ___irTrySiteToken___.
+	useToken ifTrue: [
+		| tokSym |
+		tokSym := self ___tryTokenTempName___ asSymbol.
+		tokLeaf := (aBuilder leafFor: tokSym) ifNil: [aBuilder tempNamed: tokSym].
+		aBuilder at: self ___irTryStampPosition___.
+		aBuilder add: (aBuilder assign: tokLeaf from: (aBuilder
+			send: #new to: (aBuilder globalNamed: #Object) with: { } env: 0))].
 	nest := aBuilder inBlockDo: [
 		body ___emitIRStatementsOn___: aBuilder.
 		hasElse ifTrue: [aBuilder add: aBuilder trueLit]].
 	handlers doWithIndex: [:h :index |
 		| selArg handlerBlk |
-		selArg := self ___emitIRSelectorFor___: h index: index token: token on: aBuilder.
+		selArg := self ___emitIRSelectorFor___: h index: index token: tokLeaf on: aBuilder.
 		handlerBlk := self ___emitIRHandlerBlockFor___: h
-			token: (useToken ifTrue: [token] ifFalse: [nil])
+			token: tokLeaf
 			answersFalse: hasElse
 			on: aBuilder.
 		"on:do: installs a handler only on a BLOCK receiver, so every clause after
@@ -542,8 +548,9 @@ TryAst >> ___emitIRSelectorFor___: aHandler index: anIndex token: aToken on: aBu
 	``except:'', else the lazily-evaluated validated type (PyLazyExceptSelector
 	on: [BaseException ___pyExceptType___: (T)]) -- evaluated only when an
 	exception reaches the clause, as Python evaluates ``except <expr>:''.  Later
-	clauses take the same thing shieldedFor: the site token, the bare form
-	wrapping BaseException in a block so the shield has a selector to live on."
+	clauses take the same thing shieldedFor: the try activation's token (aToken,
+	the temp ___emitIRProtectedPartOn___: holds it in), the bare form wrapping
+	BaseException in a block so the shield has a selector to live on."
 
 	| lazy typeBlk |
 	lazy := aBuilder globalNamed: #PyLazyExceptSelector.
@@ -557,7 +564,7 @@ TryAst >> ___emitIRSelectorFor___: aHandler index: anIndex token: aToken on: aBu
 		typeBlk := aBuilder inBlockDo: [
 			aBuilder add: (aBuilder globalNamed: #BaseException)].
 		^ aBuilder send: #on:shieldedFor: to: lazy
-			with: { typeBlk. aBuilder obj: aToken } env: 0].
+			with: { typeBlk. aBuilder var: aToken } env: 0].
 	typeBlk := aBuilder inBlockDo: [
 		aBuilder add: (aBuilder
 			send: #'___pyExceptType___:'
@@ -570,7 +577,7 @@ TryAst >> ___emitIRSelectorFor___: aHandler index: anIndex token: aToken on: aBu
 	aBuilder at: self ___irTryStampPosition___.
 	anIndex = 1 ifTrue: [^ aBuilder send: #on: to: lazy with: { typeBlk } env: 0].
 	^ aBuilder send: #on:shieldedFor: to: lazy
-		with: { typeBlk. aBuilder obj: aToken } env: 0
+		with: { typeBlk. aBuilder var: aToken } env: 0
 
 ]
 
@@ -1029,17 +1036,6 @@ TryAst >> ___irRefusalDetail___: localSet [
 ]
 
 { #category : 'Grail-IR Codegen' }
-TryAst >> ___irTrySiteToken___ [
-	"The Symbol ___trySiteTokenLiteral___ spells as a literal: per try SITE,
-	from the source path and the try's line."
-
-	^ ('___grailTrySite_'
-		, (CallAst sourcePath ifNil: ['<grail>'] ifNotNil: [:p | p asString])
-		, '_' , self beginLine printString , '___') asSymbol
-
-]
-
-{ #category : 'Grail-IR Codegen' }
 TryAst >> ___irTryStampPosition___ [
 	"The source position the ``on:do:'' (and ``___ensureFinally___:'') send is
 	stamped at: the FIRST try-body statement's, as the text's ___curPos___ names
@@ -1108,40 +1104,33 @@ TryAst >> ___sourceLineAt___: aLineNumber in: aString [
 ]
 
 { #category : 'Grail-code generation' }
-TryAst >> ___trySiteTokenLiteral___ [
-	"A Symbol literal naming THIS try STATEMENT, used to tell a later clause's
-	shield that one of its own siblings' handlers is running.
+TryAst >> ___tryTokenTempName___ [
+	"The temp that holds THIS try statement's token while it runs: a fresh
+	object made each time the try is entered, which a later clause's shield
+	(PyLazyExceptSelector >> handles:) and every handler's
+	BaseException ___enterHandler___: share.  Only a try with two or more
+	clauses has one.
 
-	A SYMBOL, and therefore free: it is a literal baked into the compiled
-	method, so it costs no allocation and -- crucially -- no STACK FRAME.  The
-	obvious alternative, a fresh object per try ENTRY held in an enclosing
-	block's temp, is what makes the token per-ACTIVATION rather than per-site
-	and is strictly more correct; it is also a design this file has already
-	rejected once, because the extra frame per try turned test_richcmp's
-	test_recursion (which runs under support.infinite_recursion(25)) into a
-	RecursionError.  The comment on PyLazyExceptSelector class
-	>> on:shieldedAbove: records that.
+	PER ACTIVATION, because a function may run this try again from inside one of
+	its own handlers.  pathlib's Path.mkdir(parents=True) calls itself from its
+	``except FileNotFoundError'' clause and relies on the inner call's ``except
+	OSError'', and retrying by recursion has the same shape.  The token used to be
+	a Symbol naming the try SITE, so the outer call's running handler shielded
+	the inner call's later clauses, and an exception only they matched escaped
+	both (#2928).
 
-	Built from the SOURCE LOCATION (path + line -- a ``try'' always starts its
-	own line) rather than a counter so it is stable across compiles: a session-global counter would restart, and methods compiled in an
-	earlier session persist, so two unrelated try statements could end up
-	sharing a token and shielding each other.
+	A TEMP, and so no frame.  An enclosing block holding the token was tried once
+	and rejected: the extra frame per try turned test_richcmp's test_recursion
+	into a RecursionError (PyLazyExceptSelector class >> on:shieldedAbove:).  The
+	IR arm declares it on the method, or on the closure a nested def runs in
+	(PyMethodIRBuilder >> tempNamed:); the text arm declares it on an inlined
+	``true ifTrue: [...]'', whose temps are slots of the enclosing frame.  Either
+	way each activation of the method or closure has its own.
 
-	WHAT PER-SITE GIVES UP, precisely: a function that recurses FROM INSIDE one
-	of its own handlers, where the inner activation's later clause should catch
-	something the outer activation's handler is not responsible for.  The token
-	is on the stack from the outer activation, so the inner clause shields when
-	CPython would catch.  Recursion that does not pass through a handler of the
-	same try is unaffected, which is the ordinary case."
+	Named by the try's line, which is unique: a ``try'' starts its own line, so
+	two tries that are nested, or that sit in one method, get two temps."
 
-	| ws |
-	ws := WriteStream on: String new.
-	ws nextPutAll: '#''___grailTrySite_'.
-	ws nextPutAll: (CallAst sourcePath ifNil: ['<grail>'] ifNotNil: [:p | p asString]).
-	ws nextPutAll: '_'.
-	ws nextPutAll: self beginLine printString.
-	ws nextPutAll: '___'''.
-	^ ws contents
+	^ '___tryTok' , self beginLine printString , '___'
 
 ]
 
@@ -1396,6 +1385,13 @@ TryAst >> printSmalltalkOn: aStream [
 	exception''.  One clause has no sibling to shield, so it emits exactly what
 	it always did."
 	useTryToken := handlers size > 1.
+	"The token lives in a temp of an INLINED block -- ``true ifTrue: [| tok |
+	...]'' compiles to a jump, and its temp is a slot of the enclosing frame --
+	so it costs no frame (___tryTokenTempName___)."
+	useTryToken ifTrue: [
+		aStream nextPutAll: 'true ifTrue: [| '; nextPutAll: self ___tryTokenTempName___;
+			nextPutAll: ' | '; nextPutAll: self ___tryTokenTempName___;
+			nextPutAll: ' := Object @env0:new.'; lf].
 
 	"Open ensure wrapper for finally"
 	finalbody size > 0 ifTrue: [
@@ -1445,7 +1441,7 @@ TryAst >> printSmalltalkOn: aStream [
 				index = 1
 					ifTrue: [aStream nextPutAll: '(BaseException @env0:___catchAll___)']
 					ifFalse: [
-						aStream nextPutAll: '(PyLazyExceptSelector @env0:on: [BaseException] shieldedFor: ', self ___trySiteTokenLiteral___, ')']]
+						aStream nextPutAll: '(PyLazyExceptSelector @env0:on: [BaseException] shieldedFor: ', self ___tryTokenTempName___, ')']]
 			ifNotNil: [
 				"Validate the handler through BaseException ___pyExceptType___:
 				before ``on:do:'' sends it #handles:.  Catching a non-exception
@@ -1498,7 +1494,7 @@ TryAst >> printSmalltalkOn: aStream [
 					ifFalse: [
 						"Records the depth as it is INSTALLED, which is what makes the
 						shield exact under nesting."
-						aStream nextPutAll: '] shieldedFor: ', self ___trySiteTokenLiteral___, ')']].
+						aStream nextPutAll: '] shieldedFor: ', self ___tryTokenTempName___, ')']].
 		aStream nextPutAll: ' do: [:___ex | | ___savedExc |'; increaseIndent; lf.
 		"Always re-raise Grail's control-flow signals so a Python
 		``except Exception`` doesn't swallow a pending ``return`` /
@@ -1528,7 +1524,7 @@ TryAst >> printSmalltalkOn: aStream [
 		``raise'' in the body all read what these two lines record."
 		aStream
 			nextPutAll: '___savedExc := BaseException @env0:___currentException___. BaseException @env0:___setCurrentException___: (BaseException @env0:___payloadOf___: ___ex). BaseException @env0:___enterHandler___';
-			nextPutAll: (useTryToken ifTrue: [': ', self ___trySiteTokenLiteral___] ifFalse: ['']);
+			nextPutAll: (useTryToken ifTrue: [': ', self ___tryTokenTempName___] ifFalse: ['']);
 			nextPutAll: '. [';
 			lf.
 		handler name ifNotNil: [
@@ -1593,5 +1589,7 @@ TryAst >> printSmalltalkOn: aStream [
 			aStream decreaseIndent; nextPutAll: '].'.
 		].
 	].
+	"Close the inlined block that holds the token."
+	useTryToken ifTrue: [aStream lf; nextPutAll: '].'].
 
 ]

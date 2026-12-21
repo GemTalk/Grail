@@ -63,8 +63,9 @@ DeclarationCheck class >> scope: aKind className: aName [
 DeclarationCheck >> ___key___: aName [
 	"The name aName stands for.  The parser mangles a private name wherever it
 	is read, but a def, a class and a parameter keep the spelling written; and it
-	renames ``_'', which Smalltalk cannot spell, everywhere but in the
-	declaration itself (PythonParser >> underscoreDefName)."
+	renames ``_'', which Smalltalk cannot spell, everywhere, a ``global'' or
+	``nonlocal'' included (PythonParser >> underscoreDefName and
+	___declaredSpellingOf___:global:)."
 
 	| text |
 	text := aName asString.
@@ -141,12 +142,16 @@ DeclarationCheck >> classScope: aName [
 { #category : 'Grail-noting names' }
 DeclarationCheck >> declare: aStatement as: aKeyword in: declared [
 	"aStatement is a global or nonlocal statement, and declared the set its
-	names belong in."
+	names belong in.  A declared name is keyed like every other: the parser
+	spells a declared ``_'' as the scope's renamed one, so that the
+	declaration names the same variable as the body's mentions."
 
 	aStatement names with: aStatement writtenNames do: [:name :written |
-		(self ___refusalOf___: name declared: aKeyword) ifNotNil: [:message |
+		| key |
+		key := self ___key___: name.
+		(self ___refusalOf___: key declared: aKeyword) ifNotNil: [:message |
 			^ ModuleAst ___syntaxError___: (message value: written asString) node: aStatement].
-		declared add: name]
+		declared add: key]
 
 ]
 

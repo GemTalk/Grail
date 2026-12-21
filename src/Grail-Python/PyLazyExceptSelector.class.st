@@ -62,9 +62,10 @@ PyLazyExceptSelector class >> on: aBlock shieldedFor: aToken [
 	has to say no explicitly.
 
 	The token identifies the try ACTIVATION -- a fresh object each time the try
-	is entered, shared by that try's clauses through a block temp.  See
-	BaseException >> ___handlerTokenActive___: for why identity, and why per
-	activation rather than per try site."
+	is entered, shared by that try's clauses through a temp of the enclosing
+	frame (TryAst >> ___tryTokenTempName___).  See BaseException >>
+	___handlerTokenActive___: for why identity, and why per activation rather
+	than per try site."
 
 	^ self @env0:new _setBlock: aBlock shieldFor: aToken
 
