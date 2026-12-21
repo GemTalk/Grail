@@ -1363,10 +1363,9 @@ test.test_hmac
 #   `email.parser`, six for `csv`): Grail refuses to re-import a deployed
 #   module that this session removed from sys.modules.
 #
-# Not wired, though discover now finds its tests: test_pathlib's
-# test_pathlib.py does not compile (an f-string with a lone surrogate,
-# #2674).  test_pydoc, which needed py_compile, and test_inspect, which
-# needed _pickle, are wired below.
+# test_pathlib, whose test_pathlib.py did not compile (an f-string with a
+# lone surrogate, #2674), test_pydoc, which needed py_compile, and
+# test_inspect, which needed _pickle, are wired below.
 test.test_doctest
 test.test_future_stmt
 test.test_importlib
@@ -1544,6 +1543,48 @@ test.test_array
 # select() that answers without waiting now yields, as CPython's releases the
 # GIL.  Measured on Darwin arm64: 71t OK, no skips -- the same 71 CPython runs.
 test.test_poplib
+# --- test_time, test_pathlib (added 2026-12-21) ---
+#
+# CPython 3.14.8's, verbatim (test_pathlib is the package, its support
+# modules included).  Neither could be imported before: both hold an
+# f-string with a lone-surrogate escape, which stopped Grail's tokenizer
+# (#2674), and test_pathlib's PathTest.test_expanduser_posix has a method
+# decorator naming the global ``pwd``, which the method rebinds -- the module
+# did not compile (#2890).  test.support gained has_strftime_extensions and
+# _force_run, os_helper the hardlink and xattr skips, _longpath and
+# subst_drive, and os_helper.rmtree is now upstream's: Grail's gave up
+# silently on the directory test_glob_inaccessible chmods to 0, and the
+# scratch directory it left made 530 later setUps fail.  Measured on Darwin
+# arm64 (CPython 3.14.8's count, and its skips, in brackets):
+#
+#   time      64t 3F 11E 21 skip [64, 2 skip]
+#                       time.get_clock_info is missing (4, #2896); ctime,
+#                       gmtime and localtime given None end the test with a
+#                       Smalltalk error (3), as do an out-of-range timestamp
+#                       and localtime's failure test (2, #2895); asctime and
+#                       ctime zero-pad the day and the year where CPython
+#                       pads with spaces or not at all (3), and sleep('a')
+#                       raises ValueError, not TypeError (#2897); tzset
+#                       rejects a POSIX rule string (#2898)
+#   pathlib   1369t 82F 36E 386 skip [1369, 400 skip]
+#                       os.path is not the posixpath module (#2749), so the
+#                       Windows-flavour tests, which skip when
+#                       ``cls.parser is posixpath``, run and fail, and
+#                       test_resolve_common takes its Windows branch (80); a
+#                       __slots__ name does not implement the abstract
+#                       ``info`` (#2627, 17); no AF_UNIX sockets (3); a
+#                       binary file is a FileIO, not a buffered or raw io
+#                       class (6, #2782); mkdir(parents=True) racing a
+#                       concurrent creator (3); open('rb'/'wb') with an
+#                       encoding does not raise through pathlib's
+#                       magic_open (3); glob of 'xyzzy/..' (2);
+#                       write_text(newline='\r') (2, #2902); os.umask (2,
+#                       #2903).  Run on its own it also fails the three
+#                       test_matches_writablepath_docstrings: a deployed
+#                       pathlib's conditionally defined methods have no
+#                       docstring (#2900)
+test.test_time
+test.test_pathlib
 # --- test_pydoc (added 2026-12-20) ---
 #
 # CPython 3.14.8's test_pydoc package, vendored verbatim but for one GRAIL
@@ -1608,22 +1649,22 @@ test.test_ordered_dict
 # getinnerframes, trace, getmodulename, ispackage, ...), and CPython's
 # getblock (tokenize plus BlockFinder), unwrap, getmodule, getdoc,
 # getcomments, getmembers_static and FrameInfo/Traceback, with
-# ``positions'' None.  Measured on Darwin arm64 (CPython 3.14.8's count in
-# brackets):
+# ``positions'' None.  Parameter, Signature and _ParameterKind are CPython's
+# classes too; signature()'s resolution stays Grail's own, as Grail's
+# functions carry a compiler-made parameter spec, not a code object.
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
 #
-#   inspect  363t 62F 14E 49 skip [363t 1 skip]
-#                       Signature, Parameter and BoundArguments are still
-#                       Grail's own (about 35): parameters is a dict, not
-#                       an ordered mappingproxy; neither is immutable or
-#                       hashable; the kind enum does not order; callable
-#                       objects and classes with __init__ or __new__ give
-#                       the wrong signature.  getclosurevars (8): Grail
-#                       code objects have no co_names.  getcallargs on a
-#                       method (9): a lambda bound as one reports ``self''.
-#                       Frame locals leave out a local whose value is None
-#                       (the get*locals functions).  The rest are one or
-#                       two each: classify_class_attrs, the predicates on
-#                       singledispatch and f_locals, no dis.Positions, a
+#   inspect  363t 43F 10E 49 skip [363t 1 skip]
+#                       signature() of a class with __init__, __new__ or a
+#                       metaclass __call__, of a callable object, or of a
+#                       function-like object (about 13).  getclosurevars
+#                       (8): Grail code objects have no co_names (#2555).
+#                       Frame locals: a generator's leave out a None
+#                       argument (#2866), and a frame read after its
+#                       function raised is stale (#2865).  getcallargs'
+#                       error messages for a lambda (3).  The rest are one
+#                       or two each: classify_class_attrs, the predicates
+#                       on singledispatch and f_locals, no dis.Positions, a
 #                       relative module __file__, and no faulthandler,
 #                       symtable or tracemalloc for TestSignatureDefinitions
 test.test_inspect

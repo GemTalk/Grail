@@ -298,7 +298,13 @@ CallAst class >> ___freeVariableIsAssignableTemp___: aSymbol parent: aNode [
 
 	Each half is asked in the context where it means something: one decides
 	whether the assignment is well-formed, the other whether there is anything
-	to assign to."
+	to assign to.
+
+	The identifier the store must render is the name's TRANSPORT identifier,
+	which is the name itself except for a Smalltalk pseudo-variable: a method
+	that rebinds its receiver carries ``self'' in a ``___self___'' temp, so a
+	class body's ``nonlocal self; self = v'' renders ``___self___ := v'' --
+	assignable, and comparing with the bare ``self'' dropped the write (#2790)."
 
 	| probe ws |
 	probe := NameAst with: aSymbol.
@@ -306,7 +312,7 @@ CallAst class >> ___freeVariableIsAssignableTemp___: aSymbol parent: aNode [
 	probe setParent: aNode.
 	ws := WriteStream on: String new.
 	probe printSmalltalkOn: ws.
-	ws contents = aSymbol asString ifFalse: [^ false].
+	ws contents = (NameAst ___transportIdentifierFor___: aSymbol) ifFalse: [^ false].
 	^ probe ___pythonLocalInEnclosingFunctions___: aSymbol
 
 ]

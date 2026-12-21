@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 84 | 6 | 0 | 90 |
 | P2 | 31 | 3 | 0 | 34 |
-| P3 | 34 | 14 | 8 | 56 |
+| P3 | 34 | 16 | 6 | 56 |
 | P4 | 28 | 34 | 13 | 75 |
-| **In-scope** | **173** | **61** | **21** | **255** |
+| **In-scope** | **173** | **63** | **19** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -372,7 +372,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_strftime` | time.strftime formatting — pure. |
 | ✅ | `test_strptime` | _strptime parsing — pure. |
 | ✅ | `test_struct` | struct — binary packing; C-accelerated but pure semantics. *(edge — see below)* |
-|  | `test_time` | time — clock/sleep; pure formatting parts in-scope, OS clock parts not. *(edge — see below)* |
+| ❗ | `test_time` | time — clock/sleep; pure formatting parts in-scope, OS clock parts not. *(edge — see below)* |
 | ✅ | `test_timeit` | timeit — pure timing harness. |
 | ✅ | `test_tokenize` | tokenize — pure Python tokenizer. |
 | ✅ | `test_tomllib` | tomllib — pure-Python TOML parser. |
@@ -832,8 +832,11 @@ parser object was CPython's, and 275 on 2026-12-20 with five more:
 and the builtin hash modules (#1432); `test_array`, once `array` was a port of
 `arraymodule.c`; `test_poplib`, once `select()` and `time.sleep(0)` yield the
 processor (#2676); `test_pydoc`; and `test_ordered_dict`, beside CPython's
-pure-Python `OrderedDict`, and 276 with `test_inspect`, once `inspect` had
-every name in CPython's `__all__`. Live per-module rows are
+pure-Python `OrderedDict`, 276 with `test_inspect`, once `inspect` had
+every name in CPython's `__all__`, and 278 on 2026-12-21 with `test_time` and
+`test_pathlib`, once an f-string could hold a lone surrogate (#2674) and a
+method decorator could name a global its method rebinds (#2890). Live
+per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
 
@@ -946,9 +949,9 @@ P4 modules on 2026-12-19: the web, mail and `xml.dom` ones and the five CJK
 codec modules, which score OK. Once `TestLoader.discover` existed, seven of
 the ten it blocked ran and were wired, `test_pydoc` on 2026-12-20, once
 `py_compile` was vendored, and `test_inspect` the same day, once its
-`_pickle` import was guarded and `inspect` had CPython's names;
-`test_pathlib` (#2674) still stops at import. Their scores and causes are in
-their comments in `scripts/cpython_suite_manifest.txt`.
+`_pickle` import was guarded and `inspect` had CPython's names, and
+`test_pathlib` on 2026-12-21, once it compiled (#2674, #2890). Their scores
+and causes are in their comments in `scripts/cpython_suite_manifest.txt`.
 
 `test_argparse`, `test_getopt` and `test_optparse` were wired on 2026-12-19,
 once `py_compile`, `optparse` and CPython's `getopt` were vendored, and
