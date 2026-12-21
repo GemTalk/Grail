@@ -2004,12 +2004,22 @@ AbstractNode >> ___emitModuleStampOn___: aStream [
 	not a run-time read of the doit's globals: a method is recompiled from its
 	source for a special receiver (UnboundMethod >>
 	___methodForSpecialReceiver___:class:) against dictionaries that do not
-	hold the doit's scope, and a read of it there does not compile."
+	hold the doit's scope, and a read of it there does not compile.
+
+	In a doit's own code, which no class owns and nothing recompiles, the
+	globals mapping the exec() was handed is stamped too: it is what
+	``__globals__'' answers, and the module __module__ names is not it
+	(#2783).  A method's source, and a def inside one, is left out for the
+	reason above (___isInAClassMethod___); such a function reaches its
+	globals through its class (UnboundMethod >> __globals__, ExecBlockAttrs
+	class >> ___globalsFor___:)."
 
 	self ___definingModuleName___ ifNotNil: [:modName |
 		aStream
 			nextPutAll: '; @env0:___pyModuleNamed___: ';
-			nextPutAll: modName asString printString]
+			nextPutAll: modName asString printString].
+	(self ___compilingDoitGlobals___ notNil and: [self ___isInAClassMethod___ not])
+		ifTrue: [aStream nextPutAll: '; @env0:___pyDoitGlobals___: ___pyGlobals___']
 
 ]
 
@@ -3478,6 +3488,29 @@ AbstractNode >> ___isIdentityLiteral___ [
 	other than None, True, False and Ellipsis, or a tuple of constants --
 	CPython's check_is_arg, negated."
 
+	^ false
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+AbstractNode >> ___isInAClassMethod___ [
+	"Is this node part of a method a class owns -- a def written directly in a
+	class body, which ClassDefAst compiles onto the class -- or nested in one?
+	Such a method's source is recompiled for a special receiver (UnboundMethod
+	>> ___methodForSpecialReceiver___:class:) against dictionaries that do not
+	hold a doit's scope, so nothing in it may name the doit's names.  A def
+	under a class-body ``if'' or ``try'' is not one: it is built by the class
+	statement, in the code around it."
+
+	| node |
+	node := self.
+	[node notNil] whileTrue: [
+		((node isKindOf: FunctionDefAst)
+			and: [node parent notNil
+			and: [(node parent parent isKindOf: ClassDefAst)
+			and: [node parent parent body == node parent]]])
+				ifTrue: [^ true].
+		node := node parent].
 	^ false
 
 ]

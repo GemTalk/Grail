@@ -1840,7 +1840,7 @@ BoundMethod >> __globals__ [
 	cls @env0:notNil ifTrue: [
 		([cls @env1:___dynamicClassAttr___: #'___grailDoitGlobals___']
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil])
-			@env0:ifNotNil: [:g | ^ g]].
+			@env0:ifNotNil: [:g | ^ ((Python @env0:at: #builtins) @env0:___instance___) ___doitGlobalsCurrent___: g]].
 	view := (Python @env0:at: #'PyModuleDict')
 		@env0:___forModuleNamed___: ([self __module__]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]).

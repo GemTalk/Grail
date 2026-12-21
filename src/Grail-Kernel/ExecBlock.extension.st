@@ -359,6 +359,31 @@ ExecBlock >> ___pyCode___: aCode [
 ]
 
 { #category : 'Grail-Attribute Access' }
+ExecBlock >> ___pyDoitGlobals___: aScope [
+	"Stamp, at the def site, the globals mapping exec() or eval() ran this
+	function's source in, which ``func.__globals__'' answers
+	(ExecBlockAttrs class >> ___globalsFor___:).  aScope is the doit's
+	``___pyGlobals___''; exec and eval hang the mapping they were handed on it
+	(builtins >> ___execScopeFor___:, ___freshExecScopeOver___:).  A doit with
+	no such mapping -- the REPL, an embedder's evaluateSource: -- stamps
+	nothing, and __globals__ falls back to __module__ as before.
+
+	DEF-SITE storage, for the reason ExecBlockAttrs class >> staticSlotTable
+	gives: the per-object table holds its keys strongly, so a stamp per
+	function would keep every function exec() made alive.  A doit's def site
+	is new for each exec, so each exec's functions get that exec's mapping.
+	Returns self, to compose in the def-time cascade."
+
+	| globals |
+	globals := [aScope dynamicInstVarAt: #'___grailExecGlobals___']
+		on: AbstractException do: [:ex | ex return: nil].
+	globals == nil ifFalse: [
+		(ExecBlock ___pyAttrsClass___) staticSlotAt: self attr: '___grailGlobals___' put: globals].
+	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 ExecBlock >> ___pyKwDefaults___: aCell [
 	"Stamp this closure's keyword-only-defaults CELL at def-time.  FunctionDefAst
 	builds a one-slot holder (``{ <dict-or-nil> }'') in the def's outer wrapper,
