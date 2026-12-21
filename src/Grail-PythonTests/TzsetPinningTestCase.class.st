@@ -62,26 +62,30 @@ TzsetPinningTestCase >> testOlsonNameWithHalfHourDst [
 
 { #category : 'Grail-Tests - Spec forms' }
 TzsetPinningTestCase >> testPosixSpecFixedOffsetEast [
-	"POSIX counts WEST as positive, so ``MSK-03'' is UTC+3."
+	"POSIX counts WEST as positive, so ``MSK-03'' is UTC+3, and its name is
+	the one the string gives, as CPython's is.  It was '+03', the name of the
+	zone the string used to be translated to, Etc/GMT-3 (#2898)."
 
 	self assertGlobals: #posix_spec_fixed_east
-		equal: { -10800. -10800. 0. #( '+03' '+03' ) }.
+		equal: { -10800. -10800. 0. #( 'MSK' 'MSK' ) }.
 
 ]
 
 { #category : 'Grail-Tests - Spec forms' }
 TzsetPinningTestCase >> testPosixSpecFixedOffsetWest [
+	"``EDT4'' is UTC-4, named as the string names it, as CPython's is (it
+	was Etc/GMT+4's '-04', #2898)."
 
 	self assertGlobals: #posix_spec_fixed_west
-		equal: { 14400. 14400. 0. #( '-04' '-04' ) }.
+		equal: { 14400. 14400. 0. #( 'EDT' 'EDT' ) }.
 
 ]
 
 { #category : 'Grail-Tests - Spec forms' }
 TzsetPinningTestCase >> testPosixSpecWithADstRule [
-	"``EST+05EDT,M3.2.0,M11.1.0'' resolves through the zone name EST5EDT, so
-	it carries the REAL DST rule -- which is the point, since the tests
-	spelled this way are the ones about fold and the transitions."
+	"``EST+05EDT,M3.2.0,M11.1.0'' keeps the DST rule it writes, which is the
+	point, since the tests spelled this way are the ones about fold and the
+	transitions (#2898)."
 
 	self assertGlobals: #posix_spec_with_dst
 		equal: { 18000. 14400. 1. #( 'EST' 'EDT' ) }.
