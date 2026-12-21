@@ -1667,7 +1667,7 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 	[:chain |
 		aBuilder atNode: self.
 		aBuilder add: (aBuilder
-			send: #'dynamicInstVarAt:put:'
+			send: #'___storeDecoratedDef___:value:'
 			to: aBuilder selfNode
 			with: { aBuilder obj: name asSymbol. chain }
 			env: 0)]
@@ -10202,7 +10202,9 @@ FunctionDefAst >> printModuleDecoratorsOn: aStream decorators: decoList [
 	"Apply module-level function decorators.  ``@A @B def f'' rebinds f
 	to A(B(f)); the result is stored into f's dynamic-instVar slot so
 	both attribute reads and bare calls pick it up (an absent slot would
-	route a bare call to the fast self-send of the undecorated method).
+	route a bare call to the fast self-send of the undecorated method), and
+	through module >> ___storeDecoratedDef___:value:, so that another
+	module's direct send ``mod f: x'' calls it too (#2870).
 	The original function is read ONCE as a BoundMethod (the innermost
 	base of the chain) via ___moduleAttrLoad___:, and the decorators
 	nest around it — so a chain threads correctly even when an inner
@@ -10217,9 +10219,9 @@ FunctionDefAst >> printModuleDecoratorsOn: aStream decorators: decoList [
 
 	aStream
 		lf;
-		nextPutAll: 'self @env0:dynamicInstVarAt: #''';
+		nextPutAll: 'self @env0:___storeDecoratedDef___: #''';
 		nextPutAll: name;
-		nextPutAll: ''' put: '.
+		nextPutAll: ''' value: '.
 	self printDecoratorChainOn: aStream decorators: decoList index: 1.
 	aStream nextPutAll: '.'
 
