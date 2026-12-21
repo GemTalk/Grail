@@ -1608,22 +1608,22 @@ test.test_ordered_dict
 # getinnerframes, trace, getmodulename, ispackage, ...), and CPython's
 # getblock (tokenize plus BlockFinder), unwrap, getmodule, getdoc,
 # getcomments, getmembers_static and FrameInfo/Traceback, with
-# ``positions'' None.  Measured on Darwin arm64 (CPython 3.14.8's count in
-# brackets):
+# ``positions'' None.  Parameter, Signature and _ParameterKind are CPython's
+# classes too; signature()'s resolution stays Grail's own, as Grail's
+# functions carry a compiler-made parameter spec, not a code object.
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
 #
-#   inspect  363t 62F 14E 49 skip [363t 1 skip]
-#                       Signature, Parameter and BoundArguments are still
-#                       Grail's own (about 35): parameters is a dict, not
-#                       an ordered mappingproxy; neither is immutable or
-#                       hashable; the kind enum does not order; callable
-#                       objects and classes with __init__ or __new__ give
-#                       the wrong signature.  getclosurevars (8): Grail
-#                       code objects have no co_names.  getcallargs on a
-#                       method (9): a lambda bound as one reports ``self''.
-#                       Frame locals leave out a local whose value is None
-#                       (the get*locals functions).  The rest are one or
-#                       two each: classify_class_attrs, the predicates on
-#                       singledispatch and f_locals, no dis.Positions, a
+#   inspect  363t 43F 10E 49 skip [363t 1 skip]
+#                       signature() of a class with __init__, __new__ or a
+#                       metaclass __call__, of a callable object, or of a
+#                       function-like object (about 13).  getclosurevars
+#                       (8): Grail code objects have no co_names (#2555).
+#                       Frame locals: a generator's leave out a None
+#                       argument (#2866), and a frame read after its
+#                       function raised is stale (#2865).  getcallargs'
+#                       error messages for a lambda (3).  The rest are one
+#                       or two each: classify_class_attrs, the predicates
+#                       on singledispatch and f_locals, no dis.Positions, a
 #                       relative module __file__, and no faulthandler,
 #                       symtable or tracemalloc for TestSignatureDefinitions
 test.test_inspect
