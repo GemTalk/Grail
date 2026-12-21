@@ -87,6 +87,12 @@ Integer class >> ___byteValuesOf: anObject [
 	(anObject @env0:isKindOf: ByteArray) ifTrue: [^ anObject].
 	(anObject ___hasProtocolForCall___: '__bytes__') ifTrue: [
 		^ self ___bytesFromDunderOf___: anObject].
+	"Then a buffer, as PyBytes_FromObject reads one before it iterates: an
+	array('H')'s BYTES, not its items, which iterating found out of range.
+	A memoryview's __buffer__ answers bytes; an exporter's own is released
+	once copied (#2815)."
+	(anObject ___respondsTo___: #'__buffer__:') ifTrue: [
+		^ ByteArray ___exportBuffer___: anObject].
 	(anObject @env0:isKindOf: CharacterCollection) ifTrue: [
 		^ TypeError ___signal___: (self ___cannotConvertToBytesMessage: anObject)].
 	values := list ___new___.
@@ -636,11 +642,13 @@ Integer class >> __new__: obj [
 		^ self ___parseIntFromBytes___: obj original: obj
 	].
 
-	"Any other buffer-protocol-like object (real CPython's int() accepts
-	anything exposing the buffer protocol, not just literal bytes/
-	bytearray) -- recognized here via a tobytes() method, which is all
-	Grail's array.array stub offers (test_int.py:
-	int(array.array('B', b'100')) == 100)."
+	"Any other buffer (real CPython's int() accepts anything exposing the
+	buffer protocol, not just literal bytes/bytearray): a Python class whose
+	own __buffer__ exports one, released once copied (#2815) -- array.array is
+	one (test_int.py: int(array.array('B', b'100')) == 100) -- or an object
+	answering tobytes(), as a memoryview does."
+	(memoryview ___definesPythonHook___: #'__buffer__:' for: obj) ifTrue: [
+		^ self ___parseIntFromBytes___: (memoryview ___bytesExportedBy___: obj) original: obj].
 	((obj @env0:class @env0:whichClassIncludesSelector: #tobytes environmentId: 1) @env0:notNil) ifTrue: [
 		^ self ___parseIntFromBytes___: obj tobytes original: obj
 	].

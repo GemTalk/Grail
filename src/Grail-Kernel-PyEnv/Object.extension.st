@@ -369,7 +369,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 Object class >> ___cpythonNativeStdlibFunctions___ [
 	"Each top-level module of Grail's stdlib that CPython has, with the
 	module-level defs that are not Python functions there -- a builtin, a
-	bound method, a special form.  258 names in 45 modules; a module with none
+	bound method, a special form.  259 names in 46 modules; a module with none
 	is listed with an empty array, so that it is known.  See
 	___grailMayStandInForABuiltin___:.
 
@@ -402,6 +402,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'abc' #( 'get_cache_token' )
 		'annotationlib' #()
 		'argparse' #()
+		'array' #( '_array_reconstructor' )
 		'ast' #()
 		'atexit' #( '_clear' '_ncallbacks' '_run_exitfuncs' 'register' 'unregister' )
 		'base64' #()
@@ -441,10 +442,12 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'mailbox' #()
 		'marshal' #( 'dump' 'dumps' 'load' 'loads' )
 		'mimetypes' #()
+		'modulefinder' #()
 		'netrc' #()
 		'ntpath' #()
 		'nturl2path' #()
 		'operator' #( 'abs' 'add' 'and_' 'call' 'concat' 'contains' 'countOf' 'delitem' 'eq' 'floordiv' 'ge' 'getitem' 'gt' 'iadd' 'iand' 'iconcat' 'ifloordiv' 'ilshift' 'imatmul' 'imod' 'imul' 'index' 'indexOf' 'inv' 'invert' 'ior' 'ipow' 'irshift' 'is_' 'is_none' 'is_not' 'is_not_none' 'isub' 'itruediv' 'ixor' 'le' 'length_hint' 'lshift' 'lt' 'matmul' 'mod' 'mul' 'ne' 'neg' 'not_' 'or_' 'pos' 'pow' 'rshift' 'setitem' 'sub' 'truediv' 'truth' 'xor' )
+		'optparse' #()
 		'pdb' #()
 		'pickle' #( '_dump' '_dumps' '_load' '_loads' )
 		'pickletools' #()
@@ -453,6 +456,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'plistlib' #()
 		'posixpath' #( 'normpath' 'splitroot' )
 		'pprint' #()
+		'py_compile' #()
 		'pyclbr' #()
 		'pydoc' #()
 		'pyexpat' #( 'ErrorString' 'ParserCreate' )
@@ -20848,10 +20852,14 @@ Object >> ___raiseUnhashableType___ [
 	unhashable at creation has (ClassDefAst >> ___unhashableByClassBody___).
 
 	It reads the class at RUNTIME, so a SUBCLASS that does not define its own
-	__hash__ inherits the raise and reports ITSELF, which is what CPython does."
+	__hash__ inherits the raise and reports ITSELF, which is what CPython does.
+
+	The name is the type's tp_name (___pyTypeNameForError___), not the
+	GemStone class's: array.py defines its class as _array, and this said
+	``unhashable type: '_array''' where CPython says 'array.array'."
 
 	^ TypeError ___signal___: 'unhashable type: ''' @env0:,
-		(self @env0:class @env0:name @env0:asString) @env0:, ''''
+		self ___pyTypeNameForError___ @env0:asString @env0:, ''''
 
 ]
 

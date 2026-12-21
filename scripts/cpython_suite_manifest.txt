@@ -1481,3 +1481,18 @@ test.test_urllib2
 #                                   two tests that need _testcapi; and one
 #                                   cpython_only test.
 test.test_pyexpat
+# --- test_array (added 2026-12-20) ---
+#
+# array is a port of 3.14.8's Modules/arraymodule.c over a bytearray, which
+# its __buffer__ exports, and test_array is 3.14.8's, verbatim.  Measured on
+# Darwin arm64:
+#
+#   array   892t  0F 0E  59 skip: 45 @cpython_only (sizeof, _testcapi, the
+#                        type's immutability) and test_free_after_iterating
+#                        for its 14 typecode classes, which
+#                        cpython_suite_skips.txt skips as it does
+#                        test_bytes' and test_set's (refcount timing)
+#
+# It failed at import before (#1382): array was a list-backed stub with no
+# _array_reconstructor.  CPython runs the same 892 with no skips.
+test.test_array

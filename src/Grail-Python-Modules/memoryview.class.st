@@ -33,7 +33,8 @@ Scope, stated rather than discovered later:
     assumption that Grail runs little-endian.  'f'/'d' and the struct
     modifiers raise ValueError from cast rather than answering wrong numbers.
   * The source must be bytes-like: a ByteArray (bytes/bytearray) or anything
-    answering ``tobytes' (array.array).  Anything else is a TypeError, as in
+    answering ``tobytes', or a Python class whose own __buffer__ exports one
+    (array.array, pickle.PickleBuffer).  Anything else is a TypeError, as in
     CPython."
 Class {
 	#name : 'memoryview',
@@ -91,9 +92,9 @@ memoryview >> asByteArray [
 memoryview >> replaceFrom: aStart to: aStop with: someBytes startingAt: aFirstIndex [
 
 	"The bulk write of the Smalltalk side of the buffer protocol, as a ByteArray
-	takes one, for a 'B' view whose memory is no ByteArray: an array.array's.
-	Each byte goes through __setitem__, which hands it to the array's own write
-	hook, because the bytes asByteArray answers for such a view are a copy (see
+	takes one, for a 'B' view whose memory is no ByteArray: a C extension
+	object's.  Each byte goes through __setitem__, which hands it to the
+	object's own write hook, because the bytes asByteArray answers for such a view are a copy (see
 	___writableWindowIfNone:)."
 
 	aStart to: aStop do: [:position |

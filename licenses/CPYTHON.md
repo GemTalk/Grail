@@ -105,6 +105,8 @@ Foundation License Version 2.
 | `src/python/stdlib/wsgiref/` (all seven modules), `src/python/stdlib/test/test_wsgiref.py`, `test_urllib2.py` | `Lib/wsgiref/`, `Lib/test/` | Verbatim from 3.14.8. Replaces Grail's earlier `wsgiref`, which had only its own `headers` and `util` |
 | `src/python/stdlib/tomllib/` (`__init__.py`, `_parser.py`, `_re.py`, `_types.py`) | `Lib/tomllib/` | Verbatim from 3.14.8. Replaces Grail's own `tomllib.py`, a separate parser whose error messages and positions differed from CPython's. The files keep upstream's SPDX header: tomli's MIT licence, "Licensed to PSF under a Contributor Agreement" |
 | `src/python/stdlib/test/test_pyexpat.py` | `Lib/test/test_pyexpat.py` | Verbatim from 3.14.8. The `pyexpat` it tests is Grail's own pure-Python stand-in, not CPython's C module |
+| `src/python/stdlib/array.py` | `Modules/arraymodule.c` | Ported from 3.14.8 into Python, keeping its logic, messages and docstrings: the items live in a `bytearray`, which `__buffer__` exports. Replaces Grail's earlier list-backed stub |
+| `src/python/stdlib/test/test_array.py` | `Lib/test/test_array.py` | Verbatim from 3.14.8 |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context
