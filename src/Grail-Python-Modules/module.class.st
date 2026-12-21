@@ -373,6 +373,23 @@ module class >> ___moduleDefaultsTable___ [
 
 ]
 
+{ #category : 'Grail-Signatures' }
+module class >> ___recordedDefSite___: aMethod moduleNamed: aModuleName [
+	"The record module >> ___recordDefSite___:attr:value: made, in the body of
+	the module named aModuleName, for the def whose block aMethod compiles: stamp
+	name -> plain data, or nil.  By NAME, not from an instance: a deployed
+	module can be reached through its classes without being bound
+	(ExecBlockAttrs class >> ___defSiteModuleNameOf___:)."
+
+	| rec sites |
+	rec := importlib ___bodyRecord___: #'GrailCanonicalFunctionMeta' of: aModuleName asString.
+	rec isNil ifTrue: [^ nil].
+	sites := rec at: #defSites otherwise: nil.
+	sites isNil ifTrue: [^ nil].
+	^ sites at: aMethod otherwise: nil
+
+]
+
 { #category : 'Grail-Singleton' }
 module class >> ___sessionInstances___ [
 	"The per-SESSION module-singleton registry (module class -> module
@@ -926,6 +943,43 @@ module >> ___recordDefaultsAssignment___: aName value: aValue kw: isKw [
 		___recordFunctionMeta___: (isKw ifTrue: [#assignedKwdefaults] ifFalse: [#assignedDefaults])
 		name: aName
 		value: snapshot
+
+]
+
+{ #category : 'Grail-Signatures' }
+module >> ___recordDefSite___: aMethod attr: aKey value: aSnapshot [
+	"Record, COMMITTED, a def-time stamp of a def this module's body evaluated:
+	aKey of the function whose block aMethod compiles, as plain data
+	(ExecBlockAttrs class >> ___recordDefSite___:attr:value:).  A session that
+	binds the deployed module reads it back (module class >>
+	___recordedDefSite___:moduleNamed:), as it reads
+	___recordFunctionMeta___:name:value:'s record of a top-level def.
+
+	Kind #defSites of that record, keyed by the block's method rather than by a
+	name: a def under an ``if'' in a class body has no name the module knows it
+	by, and two branches can bind the same one.  The method is committed with
+	the module class, so the key is the same object in every session; a build
+	that recompiles the class runs the body again and records afresh."
+
+	| nm rec sites attrs |
+	self ___bodyIsRunning___ ifFalse: [^ self].
+	nm := self at: #'__name__' otherwise: nil.
+	nm isNil ifTrue: [^ self].
+	nm := nm asString.
+	(importlib ___isSessionLocalModule___: nm) ifTrue: [^ self].
+	rec := importlib ___bodyRecord___: #'GrailCanonicalFunctionMeta' of: nm.
+	rec isNil ifTrue: [
+		rec := KeyValueDictionary new.
+		importlib ___bodyRecord___: #'GrailCanonicalFunctionMeta' of: nm put: rec].
+	sites := rec at: #defSites otherwise: nil.
+	sites isNil ifTrue: [
+		sites := IdentityKeyValueDictionary new.
+		rec at: #defSites put: sites].
+	attrs := sites at: aMethod otherwise: nil.
+	attrs isNil ifTrue: [
+		attrs := KeyValueDictionary new.
+		sites at: aMethod put: attrs].
+	attrs at: aKey asString put: aSnapshot
 
 ]
 

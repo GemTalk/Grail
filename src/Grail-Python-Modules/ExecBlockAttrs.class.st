@@ -581,6 +581,109 @@ ExecBlockAttrs class >> ___defaultSlotFor___: aBlock param: pname [
 
 ]
 
+{ #category : 'Grail-Deployed Def Sites' }
+ExecBlockAttrs class >> ___defSiteModuleNameOf___: aModuleClass [
+	"The name of the module whose class is aModuleClass, for reading what its
+	body recorded (___restoredDefSiteOf___:), or nil.
+
+	Its session instance's ``__name__'' when this session has one.  A deployed
+	module can also be reached through its classes alone: a warm ``import
+	typing'' hands out _typing's TypeVar without binding _typing, whose
+	``_not_a_base'' made TypeVar's __init_subclass__.  That one is named by
+	the canonical registry, which holds its committed instance under its name.
+	Looked up there rather than bound, so reading a function's name never
+	imports a module; once per class a session."
+
+	| inst nm names reg |
+	inst := module ___sessionInstances___ at: aModuleClass otherwise: nil.
+	inst isNil ifFalse: [
+		nm := inst at: #'__name__' otherwise: nil.
+		^ nm isNil ifTrue: [nil] ifFalse: [nm asString]].
+	names := SessionTemps current at: #'___ExecBlockDefSiteModuleNames___' otherwise: nil.
+	names isNil ifTrue: [
+		names := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'___ExecBlockDefSiteModuleNames___' put: names].
+	nm := names at: aModuleClass otherwise: nil.
+	nm isNil ifFalse: [^ nm == false ifTrue: [nil] ifFalse: [nm]].
+	nm := false.
+	reg := importlib ___grailNamespace___ at: #'GrailCanonicalModules' otherwise: nil.
+	reg isNil ifFalse: [
+		reg keysAndValuesDo: [:aName :anInstance |
+			(nm == false and: [anInstance class == aModuleClass])
+				ifTrue: [nm := aName asString]]].
+	names at: aModuleClass put: nm.
+	^ nm == false ifTrue: [nil] ifFalse: [nm]
+
+]
+
+{ #category : 'Grail-Deployed Def Sites' }
+ExecBlockAttrs class >> ___defSiteSnapshotOf___: aValue depth: aDepth [
+	"aValue, a def-time stamp, as plain data that a commit can carry and that
+	importlib >> ___sameBodyRecord___:as: compares by value -- or
+	#'___grailUnrecordable___' when it is anything else.
+
+	Strings, numbers, None, booleans and Arrays of them are kept as they are.
+	A tuple becomes { #'___grailTuple___'. items }, and a PyCode
+	{ #'___grailPyCode___'. name/value pairs } over its dynamic instVars, which
+	are all it has: a code object is rebuilt each time its def's body runs, so
+	recording the object itself would make every run's record differ from the
+	last and commit it again (#1862).  A field that is not plain data is left
+	out rather than refusing the code object: the fields a def stamps are all
+	plain, so such a field is a session cache.  ___fromDefSiteSnapshot___:
+	reverses this."
+
+	| tupleCls codeCls none out pairs |
+	aDepth > 8 ifTrue: [^ #'___grailUnrecordable___'].
+	none := System myUserProfile symbolList objectNamed: #'None'.
+	(aValue isNil or: [aValue == none or: [aValue == true or: [aValue == false]]])
+		ifTrue: [^ aValue].
+	((aValue isKindOf: Number) or: [aValue isKindOf: CharacterCollection])
+		ifTrue: [^ aValue].
+	tupleCls := self ___pyClassNamed___: #'tuple'.
+	(aValue class == Array or: [tupleCls notNil and: [aValue isKindOf: tupleCls]]) ifTrue: [
+		out := Array new: aValue size.
+		1 to: aValue size do: [:i | | s |
+			s := self ___defSiteSnapshotOf___: (aValue at: i) depth: aDepth + 1.
+			s == #'___grailUnrecordable___' ifTrue: [^ s].
+			out at: i put: s].
+		^ aValue class == Array
+			ifTrue: [out]
+			ifFalse: [Array with: #'___grailTuple___' with: out]].
+	codeCls := self ___pyClassNamed___: #'PyCode'.
+	(codeCls notNil and: [aValue isKindOf: codeCls]) ifTrue: [
+		pairs := OrderedCollection new.
+		aValue dynamicInstanceVariables do: [:nm | | s |
+			s := self ___defSiteSnapshotOf___: (aValue dynamicInstVarAt: nm) depth: aDepth + 1.
+			s == #'___grailUnrecordable___' ifFalse: [pairs add: nm; add: s]].
+		^ Array with: #'___grailPyCode___' with: pairs asArray].
+	^ #'___grailUnrecordable___'
+
+]
+
+{ #category : 'Grail-Deployed Def Sites' }
+ExecBlockAttrs class >> ___fromDefSiteSnapshot___: aSnapshot [
+	"The value ___defSiteSnapshotOf___:depth: made aSnapshot of: a new tuple or
+	PyCode for one of its two marked forms, a copy of a plain Array, and
+	anything else as it is.  Copies, so nothing a later session reads can
+	write into the committed record."
+
+	| code pairs |
+	aSnapshot class == Array ifFalse: [^ aSnapshot].
+	(aSnapshot size = 2 and: [(aSnapshot at: 1) == #'___grailTuple___']) ifTrue: [
+		^ (ExecBlock ___pyTupleClass___) perform: #'withAll:' env: 0 withArguments:
+			{ (aSnapshot at: 2) collect: [:each | self ___fromDefSiteSnapshot___: each] }].
+	(aSnapshot size = 2 and: [(aSnapshot at: 1) == #'___grailPyCode___']) ifTrue: [
+		code := (self ___pyClassNamed___: #'PyCode') new.
+		pairs := aSnapshot at: 2.
+		1 to: pairs size by: 2 do: [:i |
+			code
+				dynamicInstVarAt: (pairs at: i)
+				put: (self ___fromDefSiteSnapshot___: (pairs at: i + 1))].
+		^ code].
+	^ aSnapshot collect: [:each | self ___fromDefSiteSnapshot___: each]
+
+]
+
 { #category : 'Grail-Access' }
 ExecBlockAttrs class >> ___globalsFor___: aBlock [
 	"``func.__globals__'' -- the live module namespace the block was defined in,
@@ -713,6 +816,45 @@ ExecBlockAttrs class >> ___readOnlyFunctionAttrs___ [
 
 ]
 
+{ #category : 'Grail-Deployed Def Sites' }
+ExecBlockAttrs class >> ___recordDefSite___: aBlock attr: aKey value: aValue [
+	"aBlock's def site has just been stamped with aKey (staticSlotAt:attr:put:):
+	when the def is written in a module whose body is running, record the stamp
+	in that module's committed body record too (module >>
+	___recordDefSite___:attr:value:), for ___restoredDefSiteOf___: to read in a
+	session that binds the deployed module and so never runs the body (#2900).
+
+	The def's MODULE is the class that owns aBlock's method: a def in the module
+	body, in a class body, or in a function the module defines all compile
+	into the module class.  A def anywhere else (a method of a class, exec())
+	is evaluated again by whatever calls it, so its stamps need no record."
+
+	| m cls inst snap |
+	(self ___recordedDefSiteKeys___ includes: aKey) ifFalse: [^ self].
+	m := aBlock method.
+	cls := m inClass.
+	(cls ~~ nil and: [cls inheritsFrom: module]) ifFalse: [^ self].
+	inst := module ___sessionInstances___ at: cls otherwise: nil.
+	(inst ~~ nil and: [inst ___bodyIsRunning___]) ifFalse: [^ self].
+	snap := self ___defSiteSnapshotOf___: aValue depth: 0.
+	snap == #'___grailUnrecordable___' ifTrue: [^ self].
+	inst ___recordDefSite___: m attr: aKey value: snap
+
+]
+
+{ #category : 'Grail-Deployed Def Sites' }
+ExecBlockAttrs class >> ___recordedDefSiteKeys___ [
+	"The def-site stamps a deployed module's body records
+	(___recordDefSite___:attr:value:): the ones that are plain data and the same
+	for every evaluation of the def.  Not ``__closure__'', ``__kwdefaults__'' or
+	``__annotate__'', which hold cells and blocks over the activation that ran
+	the def, nor the closure template derived from the cells."
+
+	^ #( '__name__' '__qualname__' '__doc__' '__module__' '__signature_spec__'
+		'__code__' '___typeParamNames___' '___generatedAnnotate___' )
+
+]
+
 { #category : 'Grail-Access' }
 ExecBlockAttrs class >> ___recordFunction___: aBlock forCode: aCode [
 	"Record aBlock as the function aCode was compiled for, so that
@@ -741,6 +883,52 @@ ExecBlockAttrs class >> ___recordFunction___: aBlock forCode: aCode [
 	aBlock method inClass == nil ifTrue: [^ self].
 	(self staticSlotAt: aBlock attr: '__code__') == aCode ifFalse: [^ self].
 	aCode ___noteGrailFunction___: aBlock
+
+]
+
+{ #category : 'Grail-Deployed Def Sites' }
+ExecBlockAttrs class >> ___restoredDefSiteOf___: aMethod [
+	"The def-site stamps of the def whose block aMethod compiles, as its
+	module's body recorded them (___recordDefSite___:attr:value:), or nil when
+	there is no such record.  For a def this session has not stamped:
+	staticSlotAt:attr: asks only when the def-site table has no entry.
+
+	A def built while a module body runs -- one under an ``if'', ``try'',
+	``for'' or ``with'' in a class body or at module level, or any def a
+	function the body calls makes -- is stamped in the session that ran the
+	body.  Its function object is committed with the deployed module, but
+	the stamps are in that session's table, so every later session saw
+	``<closure>'' for its name and None for its docstring, and an empty
+	signature (#2900).
+
+	Kept in a table of their own rather than in the def-site table, so a
+	session that runs the body again still stamps, and so records, every def
+	it evaluates (staticSlotAt:attr:put: records only a first write).  Memoised
+	per method, the misses too, once the module's name is known; the code
+	object is noted for frames as a stamped one is (ExecBlock >> ___pyCode___:)."
+
+	| table entry cls nm attrs holder code |
+	table := SessionTemps current at: #'___ExecBlockRestoredDefSites___' otherwise: nil.
+	table isNil ifFalse: [
+		entry := table at: aMethod otherwise: nil.
+		entry isNil ifFalse: [^ entry == false ifTrue: [nil] ifFalse: [entry]]].
+	cls := aMethod inClass.
+	(cls ~~ nil and: [cls inheritsFrom: module]) ifFalse: [^ nil].
+	nm := self ___defSiteModuleNameOf___: cls.
+	nm isNil ifTrue: [^ nil].
+	table isNil ifTrue: [
+		table := GrailMethodTable new.
+		SessionTemps current at: #'___ExecBlockRestoredDefSites___' put: table].
+	attrs := module ___recordedDefSite___: aMethod moduleNamed: nm.
+	attrs isNil ifTrue: [
+		table at: aMethod put: false.
+		^ nil].
+	holder := KeyValueDictionary new.
+	attrs keysAndValuesDo: [:k :v | holder at: k put: (self ___fromDefSiteSnapshot___: v)].
+	table at: aMethod put: holder.
+	code := holder at: '__code__' otherwise: nil.
+	code isNil ifFalse: [BaseException ___noteCode___: code forBlockMethod: aMethod].
+	^ holder
 
 ]
 
@@ -1209,10 +1397,15 @@ ExecBlockAttrs class >> slotTable [
 
 { #category : 'Grail-Access' }
 ExecBlockAttrs class >> staticSlotAt: aBlock attr: aName [
-	"Read a DEF-SITE slot directly, nil when unset."
+	"Read a DEF-SITE slot directly, nil when unset.  A def this session has not
+	stamped may have been stamped by the session that deployed its module
+	(___restoredDefSiteOf___:)."
 
 	| holder |
-	holder := self staticSlotTable at: aBlock method ifAbsent: [^ nil].
+	holder := self staticSlotTable at: aBlock method ifAbsent: [nil].
+	holder isNil ifTrue: [
+		holder := self ___restoredDefSiteOf___: aBlock method.
+		holder isNil ifTrue: [^ nil]].
 	^ holder at: aName asString ifAbsent: [nil]
 
 ]
@@ -1223,7 +1416,8 @@ ExecBlockAttrs class >> staticSlotAt: aBlock attr: aName put: aValue [
 
 	Idempotent by construction: every evaluation of the def writes the same
 	value under the same key, so a repeat write is skipped rather than
-	re-storing it."
+	re-storing it.  A first write is also recorded for later sessions when a
+	module body is running (___recordDefSite___:attr:value:)."
 
 	| holder key |
 	holder := self staticSlotsFor: aBlock.
@@ -1231,6 +1425,7 @@ ExecBlockAttrs class >> staticSlotAt: aBlock attr: aName put: aValue [
 	key = '__closure__' ifTrue: [^ self ___stampClosure___: aBlock cells: aValue in: holder].
 	(holder includesKey: key) ifTrue: [^ aValue].
 	holder at: key put: aValue.
+	self ___recordDefSite___: aBlock attr: key value: aValue.
 	^ aValue
 
 ]

@@ -816,6 +816,12 @@ timed "namespace-package-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # assignments to them (same-shape and shape-changing) are in effect. Commits.
 timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFunctionDefaultsBindTest.gs < /dev/null || EXIT=$?
 
+# A def the deployed module's body built at run time -- under an ``if'' or a
+# ``for'' in a class body or at module level, or made by a function the body
+# called -- keeps its def-site stamps where the module is BOUND (#2900): its
+# __name__, __qualname__, __doc__, signature and __code__. Commits.
+timed "def-site-stamps-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDefSiteStampsBindTest.gs < /dev/null || EXIT=$?
+
 # A codec lookup's cache entry is never committed (#1731): encodings' and
 # _codecs' caches are per session, so a lookup made before a commit cannot
 # leave a later session a CodecInfo whose codec module nothing deploys --
