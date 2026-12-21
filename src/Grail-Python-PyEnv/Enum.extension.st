@@ -1653,10 +1653,11 @@ Enum class >> ___grailEnumSignatureFor: cls [
 	paramCls := insp ___pyAttrLoad___: #'Parameter'.
 	sigCls := insp ___pyAttrLoad___: #'Signature'.
 	kindOf := [:nm | paramCls ___pyAttrLoad___: nm].
-	"Grail's Parameter takes ``default'' positionally where CPython's is
-	keyword-only; three positionals is the spelling that works in both."
-	mk := [:nm :kind :dflt |
-		paramCls @env1:value: { nm. (kindOf @env0:value: kind). dflt } value: nil].
+	"inspect's Parameter is CPython's, whose ``default'' is keyword-only."
+	mk := [:nm :kind :dflt | | kw |
+		kw := KeyValueDictionary @env0:new.
+		kw @env0:at: 'default' put: dflt.
+		paramCls @env1:___pyCallValue___: { nm. (kindOf @env0:value: kind) } kw: kw].
 	(Enum ___grailMembers: cls) @env0:isEmpty ifFalse: [
 		^ sigCls @env1:value: {
 			{ paramCls @env1:value: { 'values'. kindOf @env0:value: #'VAR_POSITIONAL' }
