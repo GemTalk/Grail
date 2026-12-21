@@ -4907,12 +4907,13 @@ FlaskScaffoldingTestCase >> testThreadingLockContextManager [
 
 { #category : 'Grail-Tests - time' }
 FlaskScaffoldingTestCase >> testTimeAsctimeOfEpoch [
-	"asctime(gmtime(0)) renders 'Thu Jan 01 00:00:00 1970'."
+	"asctime(gmtime(0)) renders 'Thu Jan  1 00:00:00 1970', as CPython's
+	does: the day of the month is padded with a space (#2897)."
 
 	| mod s |
 	mod := self loadFixture: 'use_time'.
 	s := mod @env1:asctime_of: 0.
-	self assert: s equals: 'Thu Jan 01 00:00:00 1970'
+	self assert: s equals: 'Thu Jan  1 00:00:00 1970'
 
 ]
 

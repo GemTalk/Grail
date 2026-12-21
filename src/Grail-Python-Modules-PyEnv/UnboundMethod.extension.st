@@ -2501,16 +2501,24 @@ UnboundMethod >> __signature_spec__ [
 	___methodSignatureTable___ is BOUND-shaped -- ClassDefAst drops the receiver,
 	because that is what a bound access reports -- so the receiver is put back
 	here from the companion ___methodReceiverTable___.  Its kind is 1
-	(POSITIONAL_OR_KEYWORD) and it never carries a default, which is a
-	two-element entry.  A @staticmethod has no entry and is unchanged."
+	(POSITIONAL_OR_KEYWORD), or 0 (POSITIONAL_ONLY) when the first parameter
+	after it is positional-only: a ``/'' later in the list makes everything
+	before it positional-only, the receiver included.  As 1, ``def m(self, x,
+	/)'' had a positional-or-keyword parameter before a positional-only one,
+	which inspect's Signature refuses as a wrong parameter order (#2640).  It
+	never carries a default, which is a two-element entry.  A @staticmethod
+	has no entry and is unchanged."
 
-	| spec cls receiver |
+	| spec cls receiver kind |
 	cls := self ___metadataClass___.
 	spec := self ___signatureSpecForClass___: cls.
 	spec == nil ifTrue: [^ ExecBlock @env0:___pyNone___].
 	receiver := self ___receiverNameForClass___: cls.
 	receiver == nil ifTrue: [^ spec].
-	^ (Array @env0:with: (Array @env0:with: receiver with: 1)) @env0:, spec
+	kind := 1.
+	(spec @env0:notEmpty and: [((spec @env0:at: 1) @env0:at: 2) @env0:= 0])
+		ifTrue: [kind := 0].
+	^ (Array @env0:with: (Array @env0:with: receiver with: kind)) @env0:, spec
 
 ]
 

@@ -2720,7 +2720,7 @@ NameAst >> ___enclosingFuncDeclaresReservedParam___: aSymbol [
 			and: [node ~~ CallAst classBodyValueDefNode
 			and: [node allParameterNames notEmpty
 			and: [node allParameterNames first asSymbol == aSymbol
-			and: [(node assignedNamesInBody includes: aSymbol) not]]]])
+			and: [(node ___rebindsParameterNamed___: aSymbol) not]]]])
 			ifTrue: [^ false].
 		(((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
 			and: [self ___defScopesName___: node enteredFrom: child])
@@ -3975,7 +3975,7 @@ NameAst >> ___readsReceiverOfEnclosingMethod___: aSymbol pastClass: aBoolean [
 				receiver := node ___receiverParamName___.
 				^ receiver notNil
 					and: [receiver asSymbol == aSymbol asSymbol
-					and: [(node assignedNamesInBody includes: aSymbol asSymbol) not]]].
+					and: [(node ___rebindsParameterNamed___: aSymbol) not]]].
 		(((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
 			and: [self ___defScopesName___: node enteredFrom: child])
 				ifTrue: [inFunction := true].
