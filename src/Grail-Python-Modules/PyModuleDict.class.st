@@ -22,6 +22,11 @@ PyModuleDict class >> ___forModuleNamed___: aName [
 	PyFrame >> f_globals must do (it starts from a code object's co_filename and
 	has no name at all).
 
+	When sys.modules misses, the committed instance registered under that
+	name answers instead (importlib >> ___committedModuleNamed___:, #2848).  A
+	warm-bound module's imports never ran, so the module one of its functions
+	came from may not be imported in this session yet.
+
 	Nil, never an error, for three separate misses -- no name, Grail's
 	``<closure>'' placeholder where a real module name would be, and a name that
 	no longer resolves -- because the callers turn all three into the same
@@ -39,6 +44,11 @@ PyModuleDict class >> ___forModuleNamed___: aName [
 	(nm @env0:isEmpty or: [nm = '<closure>']) ifTrue: [^ nil].
 	mod := [(importlib @env1:modules) @env0:at: nm @env0:asSymbol otherwise: nil]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	mod isNil ifTrue: [
+		"A module a warm-bound module imported, which this session has not
+		imported yet: its committed instance, read-only (#2848)."
+		mod := [importlib @env0:___committedModuleNamed___: nm]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	mod isNil ifTrue: [^ nil].
 	^ [self @env0:on: mod] @env0:on: AbstractException do: [:ex | ex @env0:return: nil]
 
