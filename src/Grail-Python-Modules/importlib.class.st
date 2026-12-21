@@ -5619,6 +5619,32 @@ importlib class >> ___grailRelocateModule___: aModuleName [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailRemovedStdlibSource___: aDeployedPath in: aGrailDir [
+	"Whether aDeployedPath is a file of Grail's stdlib, <some checkout>/
+	src/python/stdlib/<rel>, that aGrailDir does not have: no aGrailDir/
+	src/python/stdlib/<rel>, for any src/python/stdlib/ in the path.  Whether
+	aDeployedPath itself still exists does not matter: it may be another
+	checkout's, and this Grail is the one being installed.  The install's
+	redeploy forgets such a module (___redeployPlanFor___:grailDir:, #2820)."
+
+	| path marker gd from idx found |
+	(aDeployedPath isNil or: [aGrailDir isNil]) ifTrue: [^ false].
+	path := aDeployedPath asString.
+	gd := aGrailDir asString.
+	marker := '/src/python/stdlib/'.
+	from := 1.
+	found := false.
+	[idx := path indexOfSubCollection: marker startingAt: from.
+	 idx > 0] whileTrue: [
+		found := true.
+		(GsFile existsOnServer: gd , marker , (path copyFrom: idx + marker size to: path size)) == true
+			ifTrue: [^ false].
+		from := idx + 1].
+	^ found
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___grailRenameCanonicalClass___: aKey to: newName [
 	"Rename a persistent class, moving its instances onto the class the new
 	source defines.  aKey is ``module.OldName'', newName the bare new name.
@@ -12859,6 +12885,11 @@ importlib class >> ___redeployPlanFor___: aModuleName grailDir: aGrailDir [
 	     takes the same source at another path for the same module, so this
 	     is the rebuild the next import would do anyway.
 	  #recorded -- the file it was deployed from, which exists.
+	  #removed -- one of Grail's own STDLIB modules, deployed from some
+	     checkout's src/python/stdlib/, that aGrailDir does not have
+	     (___grailRemovedStdlibSource___:in:): this Grail removed it, or
+	     replaced it with a native module.  The redeploy forgets it rather
+	     than rebuilding it, unless something is stored against its classes.
 
 	WHY.  The recorded file is gone whenever the checkout that deployed the
 	module was removed -- a git worktree, on a stone where each worktree is a
@@ -12877,7 +12908,16 @@ importlib class >> ___redeployPlanFor___: aModuleName grailDir: aGrailDir [
 	modules count (D11): an app's module is the app's, wherever its file is.
 	Anything else with a changed source is still skipped -- only
 	gemdb.modules.relocate can say a changed file is the same module -- and
-	D10's refusal at import is unchanged."
+	D10's refusal at import is unchanged.
+
+	WHY GRAIL'S OWN ARE FORGOTTEN WHEN THEY ARE GONE (#2820).  Rebuilt from
+	the recorded file, or skipped when it is gone, a stdlib module this Grail
+	no longer ships stays deployed: ``import hashlib'' bound the vendored
+	module a branch had deployed in place of main's native one, and with its
+	source gone it read as ``changed:nil'' to every module importing it, so
+	those were rebuilt in every session (2,466 objects written by a warm bind
+	of a Flask app that imports hashlib).  Only the stdlib counts: an app's
+	module may live under a src/python/ of its own."
 
 	| deployed hash owned found sameSource |
 	deployed := self ___deployedSourcePathOf___: aModuleName.
@@ -12892,6 +12932,9 @@ importlib class >> ___redeployPlanFor___: aModuleName grailDir: aGrailDir [
 		^ Array
 			with: ((sameSource value: owned) ifTrue: [#moved] ifFalse: [#relocated])
 			with: owned].
+	(self ___grailNamespace___ == UserGlobals
+		and: [self ___grailRemovedStdlibSource___: deployed in: aGrailDir])
+			ifTrue: [^ Array with: #removed with: deployed].
 	(GsFile existsOnServer: deployed) == true ifTrue: [^ Array with: #recorded with: deployed].
 	found := [self @env1:___moduleNameToPath___: aModuleName]
 		on: Error do: [:ex | ex return: nil].
