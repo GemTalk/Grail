@@ -1075,7 +1075,10 @@ test.test_codeccallbacks
 #                                  0x0.0000000000000p+0, CPython 0x0.0p+0
 #   module           39t 11F 1E    repr() of a module leaves out its loader,
 #                                  spec or namespace (6); AttributeError wording
-#   genexps           1 doctest F  not yet diagnosed
+#   genexps           1 doctest F  the one failing example checks that the
+#                                  tuples a genexp makes reuse one id();
+#                                  skipped since 2026-12-21 (GRAIL
+#                                  ADAPTATION, licenses/CPYTHON.md)
 #   metaclass         1 doctest F  type object 'WeirdClass' has no attribute
 #                                  'value'
 #   pep646_syntax     1 doctest F  a SyntaxError the doctest does not expect:
