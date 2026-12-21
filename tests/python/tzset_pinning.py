@@ -37,10 +37,9 @@ def globals_for(spec):
 
 
 def posix_spec_with_dst():
-    """``EST+05EDT,M3.2.0,M11.1.0'' -- a POSIX spec naming a DST rule.  The
-    concatenation EST5EDT is itself a zone the database knows, and it carries
-    the real rule, which matters because the tests using this spelling are the
-    ones about fold and the DST transitions."""
+    """``EST+05EDT,M3.2.0,M11.1.0'' -- a POSIX spec naming a DST rule, which
+    the zone keeps: it changes on the days the rule names, in every year, as
+    the C library's does (#2898)."""
     return globals_for('EST+05EDT,M3.2.0,M11.1.0')
 
 

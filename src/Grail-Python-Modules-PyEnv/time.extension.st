@@ -425,7 +425,11 @@ time >> ___parseTzFile___: bytes [
 { #category : 'Grail-Initialization' }
 time >> ___posixSpecAsZoneName___: aSpec [
 	"Translate a POSIX TZ spec to a zone-database name; nil when it is not
-	one.  See ___timeZoneForSpec___: for the two shapes and why."
+	one.
+
+	No longer called: ___timeZoneForSpec___: parses the spec and keeps its
+	rule (#2898).  Kept because a method cannot yet be removed from a -PyEnv
+	package (rowan/needs-newer-rowan.txt)."
 
 	| src i n stdName sign digits dstName ch |
 	src := aSpec @env0:asString.
@@ -847,24 +851,28 @@ time >> ___timeZoneForSpec___: aSpec [
 
 	Two forms reach here.  An Olson name (``UTC'',
 	``Australia/Lord_Howe'') the zone database answers directly.  A POSIX
-	spec -- ``STD offset [DST [offset] [,rule]]'' -- has to be translated:
+	spec -- ``STD offset [DST [offset] [,rule]]'' -- is parsed (time class >>
+	___posixTzRuleFor___:) and the zone written from its rule
+	(___timeZoneForPosixRule___:), so it changes on the days the rule
+	names in every year, as the C library's does.
 
-	  * with a DST name (``EST+05EDT,M3.2.0,M11.1.0''), the concatenation
-	    ``EST5EDT'' is itself a zone the database knows, and it carries the
-	    real DST rule -- which matters, since the tests using this form are
-	    precisely the ones about fold and the DST transitions.
-	  * without one (``EDT4'', ``MSK-03''), the zone is a fixed offset, and
-	    ``Etc/GMT+N'' has POSIX's own sign convention (positive = WEST), so
-	    the offset transfers unchanged.
+	That spec used to be translated to a database name instead: ``EST5EDT''
+	for ``EST+05EDT,M3.2.0,M11.1.0'', which carries the United States'
+	history rather than the rule written, and nothing at all for a zone
+	east of UTC with daylight time, so ``AEST-10AEDT-11,M10.5.0,M3.5.0''
+	made tzset raise (#2898).  It also took malformed specs:
+	``EST+05EDT,M4.1.0'', which has no end rule and which the C library
+	treats as UTC, was EST5EDT.
 
 	Anything else answers nil, and tzset raises rather than pretend."
 
-	| name |
+	| rule |
 	aSpec @env0:isEmpty ifTrue: [^ nil].
 	(self ___namedTimeZone___: aSpec) @env0:ifNotNil: [:z | ^ z].
-	name := self ___posixSpecAsZoneName___: aSpec.
-	name == nil ifTrue: [^ nil].
-	^ self ___namedTimeZone___: name
+	rule := time @env0:___posixTzRuleFor___: aSpec.
+	rule == nil ifTrue: [^ nil].
+	^ [time @env0:___timeZoneForPosixRule___: rule]
+		@env0:on: Error do: [:ex | ex @env0:return: nil]
 
 ]
 
@@ -890,11 +898,14 @@ time >> ___tzEntryAt___: epochSeconds [
 
 	Binary search for the last transition at or before the instant.  Before
 	the first transition the tz format says to use the first NON-dst type,
-	which is where a zone's pre-1900 Local Mean Time lives."
+	which is where a zone's pre-1900 Local Mean Time lives.  A table made
+	from a POSIX TZ spec carries its rule instead (___tzTable___)."
 
 	| table transitions typeIdx types lo hi mid idx t |
 	table := self ___tzTable___.
 	table == nil ifTrue: [^ nil].
+	table @env0:size @env0:= 4 ifTrue: [
+		^ time @env0:___posixTzEntryAt___: epochSeconds rule: (table @env0:at: 4)].
 	transitions := table @env0:at: 1.
 	typeIdx := table @env0:at: 2.
 	types := table @env0:at: 3.
@@ -1048,13 +1059,14 @@ time >> ___tzTable___ [
 	"The parsed tz-database table for the CURRENT zone, or nil when there
 	is none to use.  Memoised per session, and invalidated by tzset.
 
-	nil is a normal answer, not a failure: a POSIX TZ spec such as
-	``EST+05EDT,M3.2.0,M11.1.0'' names no file, and test.support.run_with_tz
-	uses exactly that form.  Those keep the rule-based GemStone zone, which
-	models a single std/dst rule pair correctly -- which is all such a spec
-	describes."
+	A POSIX TZ spec such as ``EST+05EDT,M3.2.0,M11.1.0'' -- the form
+	test.support.run_with_tz uses -- names no file, as the C library reads
+	it too: its table is { #(). #(). #(). rule }, the rule parsed by time
+	class >> ___posixTzRuleFor___:, and ___tzEntryAt___: answers from the
+	rule for every instant (#2898).  nil is left for a TZ that is neither,
+	which keeps GemStone's session zone."
 
-	| temps key spec bytes table |
+	| temps key spec bytes table rule |
 	temps := SessionTemps @env0:current.
 	key := #'GrailTzTable'.
 	(temps @env0:at: #'GrailTzTableSet' otherwise: false)
@@ -1066,8 +1078,10 @@ time >> ___tzTable___ [
 	bytes := [self ___tzFileBytesFor___: spec]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	bytes == nil ifTrue: [
-		temps @env0:at: key put: nil.
-		^ nil].
+		rule := spec == nil ifFalse: [time @env0:___posixTzRuleFor___: spec].
+		table := rule == nil ifFalse: [{ #(). #(). #(). rule }].
+		temps @env0:at: key put: table.
+		^ table].
 	table := [self ___parseTzFile___: bytes]
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	temps @env0:at: key put: table.
