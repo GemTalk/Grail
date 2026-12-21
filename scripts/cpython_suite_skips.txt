@@ -729,3 +729,9 @@ test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_highly_nested_sub
 test.test_ordered_dict|CPythonBuiltinDictTests.test_highly_nested_subclass|refcount finalization order, as above (the same test run on dict)
 test.test_ordered_dict|PurePythonOrderedDictTests.test_reference_loop|refcycle collection: expects gc.collect() to free a class held in a cycle through its own OrderedDict and clear the weakref to it -- Grail has no cycle collector (test_dict's test_container_iterator is skipped for the same reason)
 test.test_ordered_dict|PurePythonOrderedDictSubclassTests.test_reference_loop|refcycle collection, as above
+# test_inspect: three tests read CPython's C pickle accelerator, _pickle,
+# which Grail does not have (its pickle is the pure-Python one).  The other
+# tests that read _pickle are @cpython_only.
+test.test_inspect|TestClassesAndFunctions.test_getfullargspec_builtin_methods|reads CPython's C _pickle.Pickler; Grail's pickle is pure Python
+test.test_inspect|TestSignatureObject.test_signature_from_callable_builtin_obj|reads CPython's C _pickle.Pickler; Grail's pickle is pure Python
+test.test_inspect|TestSignatureObject.test_signature_on_builtin_class|reads CPython's C _pickle.Pickler; Grail's pickle is pure Python
