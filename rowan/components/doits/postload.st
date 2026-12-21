@@ -273,8 +273,7 @@ Transcript show: '' Smalltail Installation complete!''.
 Transcript show: ''===============================================''.
 '.
 	"src/smalltalk/install.gs:3331"
-	'(sys @env1:modules) at: #''hashlib'' put: hashlib @env1:instance.
-(sys @env1:modules) at: #''_thread'' put: _thread @env1:instance.
+	'(sys @env1:modules) at: #''_thread'' put: _thread @env1:instance.
 (sys @env1:modules) at: #''time'' put: time @env1:instance.
 (sys @env1:modules) at: #''secrets'' put: secrets @env1:instance.
 (sys @env1:modules) at: #''warnings'' put: warnings @env1:instance.

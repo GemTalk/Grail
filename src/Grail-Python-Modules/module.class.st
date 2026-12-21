@@ -1259,6 +1259,39 @@ module >> ___storeAnnotate___: aBlock [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+module >> ___storeDecoratedDef___: aSymbol value: aValue [
+	"``@deco def f'' at module level: store what the decorators answered in
+	f's slot, and make a SEND of f's selector find it too.
+
+	The def's method stays on the module class under f's own selector -- the
+	function the first decorator was given reads it there -- and the slot
+	shadows it for an attribute read and for a bare ``f(...)'' in this
+	module, both of which probe the slot first.  A send does not.  With
+	direct calls, ``mod.f(x)'' from another module compiles to the send
+	``mod f: x'', which ran the undecorated def: a @contextmanager helper
+	answered a bare generator, and every wrapper was skipped (#2870).
+
+	So f's selectors get the self-send dispatchers that ``mod.f = g'' from
+	outside already installs (Object >> ___grailNoteInstanceOverride___:value:):
+	they call what the slot holds, and the def moves to a ``___grailOrig_''
+	shadow, which the function the decorators wrapped still reaches.  Unlike
+	that hook, every value counts, not only a callable one: whatever the
+	decorators answered is what ``mod.f(x)'' calls, so a non-callable raises
+	CPython's TypeError there too.  The guard is the hook's: a name is
+	considered once per class, and a failure leaves the def as it was."
+
+	self dynamicInstVarAt: aSymbol put: aValue.
+	(self class ___grailSelfSendNameConsidered___: aSymbol) ifFalse: [
+		[(self ___grailTypeAnswersFor___: aSymbol) ifFalse: [
+			self class ___grailInstallSelfSendDispatchers___: aSymbol]]
+				on: AbstractException do: [:ex |
+					(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+					ex return: nil]].
+	^ aValue
+
+]
+
 { #category : 'Grail-Spilled Globals' }
 module >> ___storedGlobalNames___ [
 	"The names of the globals the module itself holds: its dynamic instVars,

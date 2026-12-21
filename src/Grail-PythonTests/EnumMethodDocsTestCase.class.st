@@ -62,15 +62,17 @@ EnumMethodDocsTestCase >> testIntEnumNamesTheSameTablesFromItsOwnRoot [
 ]
 
 { #category : 'Grail-Tests - Known gaps' }
-EnumMethodDocsTestCase >> testStrEnumHasNoneOfThemWhichIsAKnownGap [
-	"Recorded, NOT endorsed, and deliberately not delegated.  ``str'' defines all
-	four of these names, so CPython's lookup finds them on StrEnum's mro and
-	never reaches the metatype -- ``StrEnum.__len__.__doc__'' is str's 'Return
-	len(self).', not the metaclass's.  Handing StrEnum the enum tables would
-	replace one wrong answer with a different wrong answer; the right fix is
-	docstrings for the str methods, which is its own piece of work."
+EnumMethodDocsTestCase >> testStrEnumReadsTheMetaclassDocWhichIsAKnownGap [
+	"Recorded, NOT endorsed.  ``str'' defines all four of these names, so
+	CPython's lookup finds them on StrEnum's mro and never reaches the metatype
+	-- its answer is str's 'Return len(self).'.  Grail's lookup reaches the
+	metatype first (#2864), so ``Strs.__len__'' is EnumType.__len__ bound to the
+	class, and CPython's inspect.getdoc documents a bound builtin from its
+	receiver's class: the metaclass's text.  It answered None before getdoc was
+	CPython's.  The fix is the lookup, plus docstrings for the str methods."
 
-	self assert: (self resultAt: 'strenum_len') asString equals: 'None'.
+	self assert: (self resultAt: 'strenum_len') asString
+		equals: '''Return the number of members (no aliases)'''.
 
 ]
 

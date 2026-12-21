@@ -1,6 +1,6 @@
 """hashlib refuses what CPython refuses, when CPython refuses it.
 
-Grail's hashlib is native, and was permissive where CPython is not: an
+Grail's hashlib was native, and was permissive where CPython is not: an
 unknown algorithm made a hash object that failed only when asked for its
 digest, so ``hmac.new(key, digestmod='unknown')`` succeeded; a str was hashed
 as its UTF-8; and an int sent #asByteArray, a Smalltalk MessageNotUnderstood
@@ -8,7 +8,9 @@ that no ``except`` catches and that ended the whole run.  hashlib.new also
 consults ``__builtin_constructor_cache`` for a name it has no algorithm for,
 as CPython's hashlib.py does (test_hmac's test_with_fallback).
 
-Only the algorithms Grail has: blake2, shake and the rest are #1432's.
+It is now CPython's own hashlib.py over Python ports of the C modules (#1432),
+which hashlib_backends.py checks in detail; these checks stay as the
+hashlib-level view of the same refusals.
 
 EXPECTED is CPython 3.14's output, printed by ``--emit``; mismatches() is what
 the Smalltalk test case asserts is empty.

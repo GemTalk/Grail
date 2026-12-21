@@ -130,6 +130,20 @@ def detail_full(tc):
     return '\n'.join(parts) if parts else 'PASS'
 
 
+def _drain_class_cleanups(cls):
+    # Run what the class registered with addClassCleanup, swallowing what a
+    # cleanup raises.  tearDownClass alone is only half the fixture:
+    # test.test_gettext registers its ``rmtree(LOCALEDIR)'' as a CLASS
+    # CLEANUP, so without this the per-test loop left an ``xx/'' locale tree
+    # behind in the checkout -- once per class, never removed.
+    cleanups = getattr(cls, 'doClassCleanups', None)
+    if cleanups is not None:
+        try:
+            cleanups()
+        except Exception:
+            pass
+
+
 def run_one(tc):
     # Run a single TestCase; returns (failures, errors, skipped, detail)
     # where detail is a one-line summary of the first failure/error --
@@ -157,7 +171,9 @@ def run_one(tc):
             did_setup = True
         except unittest.SkipTest:
             # Skipped, not failed: see _module_skipped.  tearDownClass is not
-            # run, as CPython does not run it after a setUpClass that raised.
+            # run, as CPython does not run it after a setUpClass that raised;
+            # the class cleanups are, as below.
+            _drain_class_cleanups(cls)
             return (0, 0, 1, '')
         except Exception as e:
             # Keep the message.  Swallowing it outright is the resilient
@@ -169,6 +185,16 @@ def run_one(tc):
             # naming a file whose absence had nothing to do with the test.
             did_setup = False
             setup_err = type(e).__name__ + ': ' + str(e)
+            # Tear down what setUpClass built before it raised, as CPython's
+            # TestSuite._handleClassSetUp does (doClassCleanups after a
+            # failed setUpClass), BEFORE the bare run below.  Otherwise the
+            # test runs against a half-built fixture: test_robotparser's
+            # setUpClass bound and listened on a server socket, registered
+            # its server_close, then raised before the server thread
+            # started, and the bare test's urlopen connected to that socket
+            # and waited for a response nobody would write -- the module
+            # timed out at 600 s instead of scoring five errors (#2825).
+            _drain_class_cleanups(cls)
     try:
         # ``tc(result)'', as CPython's own TestSuite runs a case -- through
         # TestCase.__call__, which exists here to support exactly that.
@@ -203,17 +229,7 @@ def run_one(tc):
                     teardown()
                 except Exception:
                     pass
-            # Drain addClassCleanup registrations too.  tearDownClass alone is
-            # only half the fixture: test.test_gettext registers its
-            # ``rmtree(LOCALEDIR)'' as a CLASS CLEANUP, so without this the
-            # per-test loop left an ``xx/'' locale tree behind in the checkout
-            # -- once per class, never removed.
-            cleanups = getattr(cls, 'doClassCleanups', None)
-            if cleanups is not None:
-                try:
-                    cleanups()
-                except Exception:
-                    pass
+            _drain_class_cleanups(cls)
     detail = ''
     if result.errors:
         detail = 'E: ' + _first_line(result.errors[0][1])

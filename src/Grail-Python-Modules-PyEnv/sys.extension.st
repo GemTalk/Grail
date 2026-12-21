@@ -194,11 +194,14 @@ sys class >> initializeBuiltinModules [
 		@env0:at: #builtins 	put: builtins 	instance;
 		@env0:at: #copyreg 		put: copyreg 	instance;
 		@env0:at: #math 		put: math 		instance;
-		@env0:at: #hashlib 		put: hashlib 	instance;
 		@env0:at: #time 		put: time 		instance;
 		@env0:at: #secrets 		put: secrets 	instance;
 		@env0:at: #warnings 	put: warnings 	instance;
 		@env0:at: #struct 		put: struct 	instance;
+		"hashlib is not seeded: ``import hashlib'' resolves to the vendored
+		CPython hashlib.py, over _hashlib.py (OpenSSL, as CPython's is) and
+		_blake2.py.  The Smalltalk module it replaced had no shake_128,
+		shake_256 or blake2, and no _hashlib for hmac.py to use."
 		"mimetypes is not seeded: ``import mimetypes'' resolves to the
 		vendored CPython mimetypes.py (MimeTypes, knownfiles, init's file
 		reading, guess_file_type), which the hand-written Smalltalk module

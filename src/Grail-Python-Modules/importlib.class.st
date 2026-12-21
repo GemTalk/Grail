@@ -2743,6 +2743,44 @@ importlib class >> ___committedInstanceToRebuild___: moduleName class: moduleCla
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___committedModuleNamed___: aName [
+	"The COMMITTED module instance registered as aName in any namespace this
+	session reads, or nil.  For a function's __globals__
+	(PyModuleDict class >> ___forModuleNamed___:), after sys.modules has
+	missed (#2848).
+
+	A warm bind does not run a module's body, so it does not run the body's
+	imports either: difflib's ``from heapq import nlargest as _nlargest''
+	binds the committed function, and heapq itself is never imported this
+	session.  __globals__ resolves a function's namespace from its
+	__module__ through sys.modules, so it found nothing and raised
+	AttributeError, for every function a warm-bound module had imported
+	from a module this session had not imported yet.  test_pyclbr reads
+	__globals__ on everything difflib and random hold, and errored whenever
+	the stone had them deployed.
+
+	READ-ONLY, for the reason ___committedModuleWithFile___: gives: reading
+	an attribute is not an import.  It neither adopts nor registers what it
+	finds.  A later import adopts this same committed instance, and
+	PyModuleDict on: memoizes one view per instance in SessionTemps, so the
+	namespace is the same object either way.  The registries are read with
+	``at:otherwise:'' and never created.  Their keys are Strings."
+
+	| key found |
+	aName isNil ifTrue: [^ nil].
+	key := aName asString.
+	found := nil.
+	self ___grailSessionNamespacesDo___: [:ns | | reg inst |
+		found isNil ifTrue: [
+			reg := ns at: #'GrailCanonicalModules' otherwise: nil.
+			reg isNil ifFalse: [
+				inst := reg at: key otherwise: nil.
+				(inst notNil and: [inst isCommitted]) ifTrue: [found := inst]]]].
+	^ found
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___committedModuleWithFile___: aPath [
 	"The COMMITTED module instance whose __file__ is aPath, in any namespace
 	this session reads, or nil.  For PyFrame >> f_globals, after sys.modules
@@ -5615,6 +5653,32 @@ importlib class >> ___grailRelocateModule___: aModuleName [
 	allowed isNil ifTrue: [allowed := Set new. st at: #'GrailModulePathChangeAllowed' put: allowed].
 	allowed add: aModuleName asString.
 	^ true
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailRemovedStdlibSource___: aDeployedPath in: aGrailDir [
+	"Whether aDeployedPath is a file of Grail's stdlib, <some checkout>/
+	src/python/stdlib/<rel>, that aGrailDir does not have: no aGrailDir/
+	src/python/stdlib/<rel>, for any src/python/stdlib/ in the path.  Whether
+	aDeployedPath itself still exists does not matter: it may be another
+	checkout's, and this Grail is the one being installed.  The install's
+	redeploy forgets such a module (___redeployPlanFor___:grailDir:, #2820)."
+
+	| path marker gd from idx found |
+	(aDeployedPath isNil or: [aGrailDir isNil]) ifTrue: [^ false].
+	path := aDeployedPath asString.
+	gd := aGrailDir asString.
+	marker := '/src/python/stdlib/'.
+	from := 1.
+	found := false.
+	[idx := path indexOfSubCollection: marker startingAt: from.
+	 idx > 0] whileTrue: [
+		found := true.
+		(GsFile existsOnServer: gd , marker , (path copyFrom: idx + marker size to: path size)) == true
+			ifTrue: [^ false].
+		from := idx + 1].
+	^ found
 
 ]
 
@@ -12859,6 +12923,11 @@ importlib class >> ___redeployPlanFor___: aModuleName grailDir: aGrailDir [
 	     takes the same source at another path for the same module, so this
 	     is the rebuild the next import would do anyway.
 	  #recorded -- the file it was deployed from, which exists.
+	  #removed -- one of Grail's own STDLIB modules, deployed from some
+	     checkout's src/python/stdlib/, that aGrailDir does not have
+	     (___grailRemovedStdlibSource___:in:): this Grail removed it, or
+	     replaced it with a native module.  The redeploy forgets it rather
+	     than rebuilding it, unless something is stored against its classes.
 
 	WHY.  The recorded file is gone whenever the checkout that deployed the
 	module was removed -- a git worktree, on a stone where each worktree is a
@@ -12877,7 +12946,16 @@ importlib class >> ___redeployPlanFor___: aModuleName grailDir: aGrailDir [
 	modules count (D11): an app's module is the app's, wherever its file is.
 	Anything else with a changed source is still skipped -- only
 	gemdb.modules.relocate can say a changed file is the same module -- and
-	D10's refusal at import is unchanged."
+	D10's refusal at import is unchanged.
+
+	WHY GRAIL'S OWN ARE FORGOTTEN WHEN THEY ARE GONE (#2820).  Rebuilt from
+	the recorded file, or skipped when it is gone, a stdlib module this Grail
+	no longer ships stays deployed: ``import hashlib'' bound the vendored
+	module a branch had deployed in place of main's native one, and with its
+	source gone it read as ``changed:nil'' to every module importing it, so
+	those were rebuilt in every session (2,466 objects written by a warm bind
+	of a Flask app that imports hashlib).  Only the stdlib counts: an app's
+	module may live under a src/python/ of its own."
 
 	| deployed hash owned found sameSource |
 	deployed := self ___deployedSourcePathOf___: aModuleName.
@@ -12892,6 +12970,9 @@ importlib class >> ___redeployPlanFor___: aModuleName grailDir: aGrailDir [
 		^ Array
 			with: ((sameSource value: owned) ifTrue: [#moved] ifFalse: [#relocated])
 			with: owned].
+	(self ___grailNamespace___ == UserGlobals
+		and: [self ___grailRemovedStdlibSource___: deployed in: aGrailDir])
+			ifTrue: [^ Array with: #removed with: deployed].
 	(GsFile existsOnServer: deployed) == true ifTrue: [^ Array with: #recorded with: deployed].
 	found := [self @env1:___moduleNameToPath___: aModuleName]
 		on: Error do: [:ex | ex return: nil].

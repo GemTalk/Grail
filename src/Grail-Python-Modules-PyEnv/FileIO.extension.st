@@ -1231,17 +1231,17 @@ FileIO >> readinto: aBuffer [
 	and answer how many arrived.  The buffer is refused before the file is asked
 	anything, as CPython's argument conversion runs first."
 
-	| window data |
-	window := os instance ___writableWindowOf: aBuffer argument: 1.
-	self _checkReadable.
-	data := (self _rawRead: (window @env0:at: 3)) @env0:asByteArray.
-	data @env0:isEmpty ifFalse: [
-		(window @env0:at: 1)
-			@env0:replaceFrom: (window @env0:at: 2) @env0:+ 1
-			to: (window @env0:at: 2) @env0:+ data @env0:size
-			with: data
-			startingAt: 1].
-	^ data @env0:size
+	^ os instance ___withWritableWindowOf: aBuffer argument: 1 do: [:window |
+		| data |
+		self _checkReadable.
+		data := (self _rawRead: (window @env0:at: 3)) @env0:asByteArray.
+		data @env0:isEmpty ifFalse: [
+			(window @env0:at: 1)
+				@env0:replaceFrom: (window @env0:at: 2) @env0:+ 1
+				to: (window @env0:at: 2) @env0:+ data @env0:size
+				with: data
+				startingAt: 1].
+		data @env0:size]
 
 ]
 

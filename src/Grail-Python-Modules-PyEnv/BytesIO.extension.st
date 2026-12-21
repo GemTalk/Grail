@@ -165,8 +165,10 @@ BytesIO class >> _new: positional kw: keywords [
 { #category : 'Grail-Private' }
 BytesIO >> ___capacityOf: aBuffer [
 	"How many bytes the read-write buffer aBuffer holds -- a bytearray, a
-	writable contiguous memoryview, or an array.array -- refusing anything
-	else as readinto()'s argument, a read-only bytes or view among them."
+	writable contiguous memoryview, or a C extension's object -- refusing
+	anything else as readinto()'s argument, a read-only bytes or view among
+	them.  An exporter of its own (array.array) never gets here: readinto
+	hands over the view it exports."
 
 	| refusal |
 	refusal := [^ TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: aBuffer)].
@@ -414,8 +416,8 @@ BytesIO >> ___startOver: anInitialValue [
 BytesIO >> ___store: someBytes into: aBuffer [
 	"Write someBytes over the start of aBuffer, which ___capacityOf: has
 	accepted: in bulk into a bytearray or a view over one, a byte at a time
-	into an array.array -- through the hook memoryview writes one with -- or
-	into a view over one, through the view's bytes."
+	into a C extension's object -- through the hook memoryview writes one
+	with -- or into a view over one, through the view's bytes."
 
 	| window |
 	someBytes @env0:isEmpty ifTrue: [^ self].
@@ -731,9 +733,18 @@ BytesIO >> readinto: b [
 	bytearray this way, straight out of its frame.  The buffer is refused
 	before the stream is asked anything, as Argument Clinic's ``w*''
 	conversion runs first.  The count is in BYTES: an array('i') holds four
-	per item, where this used to read one per item."
+	per item, where this used to read one per item.
+
+	An exporter of its own -- array.array -- is read into through the view
+	its __buffer__ answers, held for the call and then released, as the w*
+	conversion holds its Py_buffer (#2815)."
 
 	| capacity data |
+	(memoryview ___definesPythonHook___: #'__buffer__:' for: b) ifTrue: [
+		^ memoryview
+			___withWritableExportOf___: b
+			ifReadOnly: [TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: b)]
+			do: [:view | self readinto: view]].
 	capacity := self ___capacityOf: b.
 	self _checkOpen.
 	data := self ___ioRead___: capacity.

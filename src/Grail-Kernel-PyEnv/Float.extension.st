@@ -601,8 +601,12 @@ Float class >> __new__: obj [
 		^ self ___newFromBytes___: obj original: obj
 	].
 
-	"Any other buffer-protocol-like object (array.array's tobytes stub;
-	see Int.gs's twin fallback)."
+	"Any other buffer: a Python class whose own __buffer__ exports one,
+	released once copied (#2815) -- array.array is one -- or an object
+	answering tobytes(), as a memoryview does.  Integer class >> __new__:
+	is the twin."
+	(memoryview ___definesPythonHook___: #'__buffer__:' for: obj) ifTrue: [
+		^ self ___newFromBytes___: (memoryview ___bytesExportedBy___: obj) original: obj].
 	((obj @env0:class @env0:whichClassIncludesSelector: #tobytes environmentId: 1) @env0:notNil) ifTrue: [
 		^ self ___newFromBytes___: obj tobytes original: obj
 	].

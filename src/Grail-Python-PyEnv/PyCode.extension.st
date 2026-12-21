@@ -155,6 +155,25 @@ PyCode >> co_argcount [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+PyCode >> co_cellvars [
+	"``code.co_cellvars'' -- a tuple of the names the def binds that a function
+	nested in it reads, so that the two share one binding: parameters first,
+	then the rest by name, as CPython orders them.
+
+	An empty tuple when nothing recorded any, which is CPython's answer for a
+	function no nested function reads from, and for a module's or a class
+	body's code."
+
+	| names |
+	names := [self @env0:dynamicInstVarAt: #'___cellvars___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ (ExecBlock @env0:___pyTupleClass___)
+		@env0:perform: #'withAll:' env: 0
+		withArguments: { names @env0:ifNil: [#()] }
+
+]
+
 { #category : 'Grail-Python Protocol' }
 PyCode >> co_consts [
 	"``code.co_consts'': the constants the code references, with any NESTED
