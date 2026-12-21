@@ -2208,6 +2208,73 @@ AbstractNode >> ___enclosingFunctionLocalBeyondClass___: aSymbol [
 
 ]
 
+{ #category : 'Grail-code generation' }
+AbstractNode >> ___enclosingScopeKinds___ [
+	"The kinds of the scopes this node's code runs inside, innermost first, as
+	CPython's symbol table nests them: #class for a class body, #function for a
+	def's or a lambda's body or a comprehension, and #annotation for an
+	annotation scope -- type parameters, a parameter's or a return annotation,
+	a variable annotation, a type alias's value.  Empty at module level.
+	CO_METHOD asks for the innermost (___scopeIsAClassBody___) and CO_NESTED
+	for any but a class (___scopeIsNested___), so the two flags agree on where
+	every scope begins (#2876, #2909).
+
+	Walks out through the parent links.  Statements (``if'', ``for'', ``try'',
+	``with'', ``match'') make no scope.  Of the nodes that do, the PARTS differ,
+	as CPython's symtable has them:
+
+	- a class: its BODY is the class scope; its bases and keywords run where
+	  the statement stands; type parameters put everything but its decorators
+	  in an annotation scope around it, the body included;
+	- a def: its body is its scope; its return annotation, its type parameters
+	  and a parameter's annotation (an ArgAst) are annotation scopes; type
+	  parameters put the body in one too; its decorators and DEFAULTS run where
+	  the def stands;
+	- a lambda: its body is its scope, its defaults are not;
+	- a comprehension or generator expression: its scope holds everything but
+	  the FIRST iterable, which runs outside it;
+	- a variable annotation and a type alias's value are annotation scopes
+	  (PEP 649 and PEP 695 evaluate them lazily, in scopes of their own).
+
+	Reaching the module, or running out of parents, ends the walk."
+
+	| kinds child node |
+	kinds := OrderedCollection new.
+	child := self.
+	node := parent.
+	[node notNil and: [(node isKindOf: ModuleAst) not]] whileTrue: [
+		(node isKindOf: ClassDefAst) ifTrue: [
+			child == node body ifTrue: [kinds add: #class].
+			((node type_params ifNil: [#()]) notEmpty
+				and: [((node decorator_list ifNil: [#()]) includes: child) not])
+					ifTrue: [kinds add: #annotation]].
+		(node isKindOf: FunctionDefAst) ifTrue: [
+			child == node body ifTrue: [
+				kinds add: #function.
+				(node type_params ifNil: [#()]) notEmpty ifTrue: [kinds add: #annotation]].
+			(child == node returns or: [(node type_params ifNil: [#()]) includes: child])
+				ifTrue: [kinds add: #annotation]].
+		(node isKindOf: LambdaAst) ifTrue: [
+			child == node body ifTrue: [kinds add: #function]].
+		(node isKindOf: ArgumentsAst) ifTrue: [
+			(child isKindOf: ArgAst) ifTrue: [kinds add: #annotation]].
+		(node isKindOf: ComprehensionAst) ifTrue: [
+			(child == node iter and: [node ___isFirstGenerator___])
+				ifFalse: [kinds add: #function]].
+		((node isKindOf: ListCompAst) or: [(node isKindOf: SetCompAst)
+			or: [(node isKindOf: DictCompAst) or: [node isKindOf: GeneratorExpAst]]])
+				ifTrue: [(child isKindOf: ComprehensionAst) ifFalse: [kinds add: #function]].
+		((node isKindOf: AnnAssignAst) and: [child == node annotation])
+			ifTrue: [kinds add: #annotation].
+		(((node isKindOf: TypeAliasAst) or: [node isKindOf: TypeAliasValueAst])
+			and: [child == node value])
+				ifTrue: [kinds add: #annotation].
+		child := node.
+		node := node parent].
+	^ kinds
+
+]
+
 { #category : 'Grail-other' }
 AbstractNode >> ___evaluationIsInert___ [
 	"Whether evaluating this expression can neither raise nor have an effect,
@@ -4153,7 +4220,7 @@ AbstractNode >> ___recordingPrintSmalltalkOn___: aStream [
 	asking it first also skips the span checks below for every one of those.
 
 	Found by the suite, not by a probe: it takes a class with an ANNOTATED
-	method to reach ClassDefAst >> emitMethodAnnotationsTableOn:className:, and
+	method to reach ClassDefAst >> emitMethodAnnotationsTableOn:className:moduleScope:, and
 	none of argparse, zipfile or the hand-written cases has one.  flask does."
 	(aStream isKindOf: PrettyWriteStream) ifFalse: [^ self].
 	(self ___hasFullPositionSpan___
@@ -4256,51 +4323,29 @@ AbstractNode >> ___rootModuleSource___ [
 AbstractNode >> ___scopeIsAClassBody___ [
 	"Whether the scope this node's code runs in is a CLASS BODY: the test CPython
 	makes for CO_METHOD (the parent symtable entry is a ClassBlock), asked of a
-	def or a lambda (#2876).
+	def or a lambda (#2876).  The innermost of ___enclosingScopeKinds___."
 
-	Walks out through the parent links.  Statements (``if'', ``for'', ``try'',
-	``with'', ``match'') make no scope.  Of the nodes that do, the PARTS differ,
-	as CPython's symtable has them:
+	| kinds |
+	kinds := self ___enclosingScopeKinds___.
+	^ kinds notEmpty and: [kinds first == #class]
 
-	- a class: its BODY is the class scope; its bases and keywords run where
-	  the statement stands, unless type parameters put them in an annotation
-	  scope; its decorators always run where it stands;
-	- a def: its body, its return annotation and its type parameters are scopes
-	  of their own, and so is a parameter's annotation (an ArgAst); its
-	  decorators and DEFAULTS run where the def stands;
-	- a lambda: its body is its scope, its defaults are not;
-	- a comprehension or generator expression: its scope holds everything but
-	  the FIRST iterable, which runs outside it.
+]
 
-	Reaching the module, or running out of parents, answers false."
+{ #category : 'Grail-code generation' }
+AbstractNode >> ___scopeIsNested___ [
+	"CPython's ste_nested, asked of a def or a lambda for CO_NESTED: whether a
+	scope around this node is function-like -- a def, a lambda, a comprehension
+	or an annotation scope (___enclosingScopeKinds___).  A block is nested when
+	the block it is entered from is nested or function-like
+	(Python/symtable.c, symtable_enter_block), so a class body passes on what it
+	got: the methods of a class defined in a function are nested, those of a
+	module-level class are not.  A def's OWN type parameters nest it too; the
+	def adds that (FunctionDefAst >> ___coFlags___).
 
-	| child node |
-	child := self.
-	node := parent.
-	[node notNil] whileTrue: [
-		(node isKindOf: ModuleAst) ifTrue: [^ false].
-		(node isKindOf: ClassDefAst) ifTrue: [
-			child == node body ifTrue: [^ true].
-			((node type_params ifNil: [#()]) notEmpty
-				and: [((node decorator_list ifNil: [#()]) includes: child) not])
-					ifTrue: [^ false]].
-		(node isKindOf: FunctionDefAst) ifTrue: [
-			(child == node body or: [child == node returns
-				or: [(node type_params ifNil: [#()]) includes: child]])
-					ifTrue: [^ false]].
-		(node isKindOf: LambdaAst) ifTrue: [
-			child == node body ifTrue: [^ false]].
-		(node isKindOf: ArgumentsAst) ifTrue: [
-			(child isKindOf: ArgAst) ifTrue: [^ false]].
-		(node isKindOf: ComprehensionAst) ifTrue: [
-			(child == node iter and: [node ___isFirstGenerator___])
-				ifFalse: [^ false]].
-		((node isKindOf: ListCompAst) or: [(node isKindOf: SetCompAst)
-			or: [(node isKindOf: DictCompAst) or: [node isKindOf: GeneratorExpAst]]])
-				ifTrue: [(child isKindOf: ComprehensionAst) ifFalse: [^ false]].
-		child := node.
-		node := node parent].
-	^ false
+	The answer is the source's, not the compiled form's: a module-level def in
+	an ``if'' compiles as a closure and is not nested (#2909)."
+
+	^ self ___enclosingScopeKinds___ anySatisfy: [:each | each ~~ #class]
 
 ]
 

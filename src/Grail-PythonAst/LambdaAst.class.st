@@ -106,11 +106,13 @@ LambdaAst >> ___coCellvars___ [
 ]
 
 { #category : 'Grail-code generation' }
-LambdaAst >> ___coFlagsFor___: aQualname [
+LambdaAst >> ___coFlags___ [
 	"``co_flags'' for this lambda: OPTIMIZED | NEWLOCALS (3), VARARGS (4),
-	VARKEYWORDS (8), and NESTED (16) when a function encloses it -- which its
-	qualname shows as a ``<locals>'' step, and which CPython sets for a
-	lambda in a class body only when that class is itself inside a function.
+	VARKEYWORDS (8), and NESTED (16) in a function-like scope
+	(___scopeIsNested___): a def, a lambda or a comprehension around it, an
+	annotation scope, or a class defined in one of those.  A ``<locals>'' step
+	in its qualname missed a comprehension, an annotation and a generic
+	class's body (#2909).
 	The kind bits do not arise: a lambda cannot be ``async'', and a generator
 	lambda (``lambda: (yield)'') is not distinguished here.  CO_METHOD
 	(16r8000000) marks a lambda whose scope is a class body
@@ -121,8 +123,7 @@ LambdaAst >> ___coFlagsFor___: aQualname [
 	args notNil ifTrue: [
 		args vararg notNil ifTrue: [flags := flags + 4].
 		args kwarg notNil ifTrue: [flags := flags + 8]].
-	((aQualname asString findString: '<locals>' startingAt: 1) > 0)
-		ifTrue: [flags := flags + 16].
+	self ___scopeIsNested___ ifTrue: [flags := flags + 16].
 	self ___scopeIsAClassBody___ ifTrue: [flags := flags + 16r8000000].
 	^ flags
 
@@ -321,7 +322,7 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 		env: 0.
 	"co_flags and co_varnames, as the text path stamps them."
 	code := aBuilder send: #'___setFlags___:' to: code
-		with: { aBuilder obj: (self ___coFlagsFor___: qual) } env: 0.
+		with: { aBuilder obj: self ___coFlags___ } env: 0.
 	code := aBuilder send: #'___setVarnames___:' to: code
 		with: { aBuilder obj: self ___coVarnames___ } env: 0.
 	self ___coCellvars___ isEmpty ifFalse: [
@@ -1529,7 +1530,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 			nextPutAll: qualified;
 			nextPutAll: ''''].
 	"With the qualname, co_flags and co_varnames a def's code object carries
-	(FunctionDefAst >> emitCodeExtrasOn:nested:).  Without them a lambda's
+	(FunctionDefAst >> emitCodeExtrasOn:).  Without them a lambda's
 	co_varnames was an AttributeError, its co_flags 0 and a nested lambda's
 	co_qualname the bare '<lambda>' (#1228)."
 	aStream nextPutAll: '; @env0:___pyCode___: ('.
@@ -1548,7 +1549,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 		nextPutAll: ' posonlyargcount: '; nextPutAll: (args posonlyargs ifNil: [#()]) size printString;
 		nextPutAll: ' kwonlyargcount: '; nextPutAll: (args kwonlyargs ifNil: [#()]) size printString;
 		nextPutAll: ') @env0:___setFlags___: ';
-		nextPutAll: (self ___coFlagsFor___: qualified) printString;
+		nextPutAll: self ___coFlags___ printString;
 		nextPutAll: ') @env0:___setVarnames___: #('.
 	self ___coVarnames___ do: [:each |
 		aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].

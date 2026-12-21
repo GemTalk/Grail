@@ -8,9 +8,9 @@ comprehension's first iterable.  It is not set when a function, a lambda, a
 comprehension or an annotation scope lies between (a later iterable, a nested
 def, a PEP 695 generic def, an annotation).  Grail never set it (#2876).
 
-Generator expressions are not checked: their code objects are #2822.  Nor is
-the whole flag word of a function-local class's method, which also lacks
-CO_NESTED (#2909); its CO_METHOD bit is checked alone.
+Generator expressions are not checked: their code objects are #2822.  The
+whole flag word of a function-local class's method is checked in
+code_flags_nested.py, with CO_NESTED (#2909).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.

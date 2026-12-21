@@ -1725,7 +1725,7 @@ CallAst class >> localClassCellKey: aSymbolOrNil [
 { #category : 'Grail-Class Compile Context' }
 CallAst class >> methodAnnotationClassScope [
 	"The names a class body binds, while ClassDefAst >>
-	emitMethodAnnotationsTableOn:className: emits that class's METHOD
+	emitMethodAnnotationsTableOn:className:moduleScope: emits that class's METHOD
 	annotations, or nil.  CPython's annotation scope for a def in a class body
 	sees the class namespace (Python/symtable.c:2872), so NameAst reads one of
 	these names from the class first -- see NameAst >>
