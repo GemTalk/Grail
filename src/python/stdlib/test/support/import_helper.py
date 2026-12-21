@@ -293,15 +293,34 @@ class isolated_modules:
         return False
 
 
-class DirsOnSysPath:
+class DirsOnSysPath(object):
+    """Context manager to temporarily add directories to sys.path.
+
+    This makes a copy of sys.path, appends any directories given
+    as positional arguments, then reverts sys.path to the copied
+    settings when the context ends.
+
+    Note that *all* sys.path modifications in the body of the
+    context manager, including replacement of the object,
+    will be reverted at the end of the block.
+
+    Upstream's (3.14.8).  Grail's was a stub that added nothing, so a test that
+    wrote a package to a temporary directory could not import it: 164 of
+    test_importlib's errors were its resources tests' data01 and
+    namespacedata01.
+    """
+
     def __init__(self, *paths):
-        self.paths = paths
+        self.original_value = sys.path[:]
+        self.original_object = sys.path
+        sys.path.extend(paths)
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
-        return False
+    def __exit__(self, *ignore_exc):
+        sys.path = self.original_object
+        sys.path[:] = self.original_value
 
 
 def forget(modname):
