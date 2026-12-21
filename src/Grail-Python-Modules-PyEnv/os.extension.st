@@ -102,11 +102,11 @@ os class >> ___fdCallouts [
 	fixed three-argument declaration would hand open() a garbage mode.
 
 	The key is VERSIONED, and bumped when a callout is added (v2: fsync, v3:
-	times and sysconf, v4: uname), so a session that cached the older table
-	does not answer nil for the new one."
+	times and sysconf, v4: uname, v5: umask), so a session that cached the
+	older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v4'
+		@env0:at: #'Grail_os_fd_callouts_v5'
 		ifAbsentPut: [ | lib d |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -150,6 +150,9 @@ os class >> ___fdCallouts [
 				result: #'int64' args: #(#'int32')).
 			d @env0:at: #uname put: (CCallout @env0:library: lib name: 'uname'
 				result: #'int32' args: #(#'ptr')).
+			"mode_t is 16 bits on Darwin and 32 on Linux; umask: masks both ways."
+			d @env0:at: #umask put: (CCallout @env0:library: lib name: 'umask'
+				result: #'uint32' args: #(#'uint32')).
 			d]
 
 ]
@@ -2764,13 +2767,12 @@ os >> makedirs: aPath [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> mkdir: aPath [
-	"os.mkdir(path) — create a directory."
+	"os.mkdir(path) — create a directory with CPython's default mode, 0o777,
+	which the process's umask then narrows.  It was GsFile's default, 0o770,
+	so a directory made under the usual umask of 022 was 0o750 where
+	CPython's is 0o755, and the world could not read it."
 
-	| result path |
-	path := self ___fsPathChecked___: aPath for: 'mkdir' arg: 'path'.
-	result := GsFile @env0:createServerDirectory: (self ___primPath___: path).
-	result == nil ifTrue: [self ___signalDirectoryNotCreated: path].
-	^ None
+	^ self mkdir: aPath _: 8r777
 
 ]
 
@@ -3073,6 +3075,28 @@ os >> times [
 		@env0:___sequence___: ((#(0 8 16 24) @env0:collect: [:offset | (process @env0:int64At: offset) @env0:/ ticks])
 			@env0:, { elapsed @env0:/ ticks })
 		named: nil
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> umask: aMask [
+
+	"os.umask(mask) (Modules/posixmodule.c, os_umask_impl): set the
+	process's file-mode creation mask and answer the previous one, as
+	umask(2) does.  Grail had no os.umask, so CPython's test_pathlib, which
+	brackets its mode tests with ``old_mask = os.umask(0)'' ...
+	``os.umask(old_mask)'', could not run them (#2903).
+
+	The mask is a C int as CPython's argument conversion reads it.  mode_t
+	is narrower than the C int -- 16 bits on Darwin -- so it is handed over
+	as its low 32 bits and the answer is read as 16, which every mask the
+	kernel keeps fits."
+
+	| mask |
+
+	mask := self ___asCInt: aMask.
+	^ ((self @env0:class ___fdCallouts @env0:at: #umask)
+		@env0:callWith: { mask @env0:bitAnd: 16rFFFFFFFF }) @env0:bitAnd: 16rFFFF
 
 ]
 
