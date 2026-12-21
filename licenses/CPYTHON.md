@@ -80,6 +80,7 @@ Foundation License Version 2.
 | `src/python/stdlib/test/encoded_modules/` | `Lib/test/encoded_modules/` | Verbatim from 3.14.4: the ISO-8859-1 and KOI8-R modules test_source_encoding imports |
 | `src/python/stdlib/test/test_module/` | `Lib/test/test_module/` | Verbatim from 3.14.4: the test module and the helper modules it imports |
 | `src/python/stdlib/pyclbr.py` | `Lib/pyclbr.py` | Verbatim from 3.14.4 |
+| `src/python/stdlib/test/test_time.py`, `test_pathlib/` (with its `support/`) | `Lib/test/` | Verbatim from 3.14.8. For them, the trimmed `test/support/__init__.py` gained `_force_run` and `has_strftime_extensions`, and `support/os_helper.py` gained `can_hardlink`, `skip_unless_hardlink`, `can_xattr`, `skip_unless_xattr`, and the non-Windows `_rmtree`, `rmtree`, `_longpath` and `subst_drive`, all verbatim from 3.14.8; `rmtree` replaces Grail's `shutil.rmtree(ignore_errors=True)` |
 | `src/python/stdlib/test/pyclbr_input.py` | `Lib/test/pyclbr_input.py` | Verbatim from 3.14.4: the module test_pyclbr browses |
 | `src/python/stdlib/test/test_importlib/__init__.py`, `util.py` | `Lib/test/test_importlib/` | 3.14.4's, with one `GRAIL ADAPTATION` in `util.py`: its module-level `import_helper.import_module("_testmultiphase")`, which makes every importer skip without that C test extension, is dropped. Only test_pyclbr imports it, for `uncache`; test_importlib itself is not in the corpus |
 | `src/python/stdlib/xml/dom/` (all eight modules) | `Lib/xml/dom/` | Verbatim from 3.14.8. `expatbuilder.py` builds through Grail's pure-Python `pyexpat` |
