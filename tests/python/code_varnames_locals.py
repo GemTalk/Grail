@@ -322,6 +322,21 @@ def positional_only(a, b, /, c, *args, d, **kw):
     loc = 1
 
 
+sibling_name = 'module value'
+
+
+def comprehension_beside_a_lambda():
+    """A lambda's inlined comprehension target is in its co_varnames, but it is
+    scoped to the comprehension: a sibling lambda does not close over it."""
+    return lambda: ([sibling_name for sibling_name in range(3)],
+                    lambda: sibling_name)
+
+
+def walrus_and_comprehension_beside_a_lambda():
+    return lambda: ((y := 5), [z for z in range(2)],
+                    lambda: (y, z if False else None))
+
+
 class Mangler:
     def method(self, __arg):
         __priv = 1
@@ -378,6 +393,16 @@ def _results():
         lambda r: [z := x for x in r]).__code__.co_varnames
     out['lambda generator expression'] = (lambda r: (x for x in r)).__code__.co_varnames
     out['lambda captured walrus'] = (lambda: ((y := 1), lambda: y)).__code__.co_varnames
+    outer_lambda = comprehension_beside_a_lambda()
+    _, sibling = outer_lambda()
+    out['comprehension beside a lambda'] = (
+        outer_lambda.__code__.co_varnames, outer_lambda.__code__.co_cellvars,
+        sibling(), sibling.__code__.co_freevars)
+    outer_lambda = walrus_and_comprehension_beside_a_lambda()
+    sibling = outer_lambda()[2]
+    out['walrus and comprehension beside a lambda'] = (
+        outer_lambda.__code__.co_varnames, outer_lambda.__code__.co_cellvars,
+        sibling(), sibling.__code__.co_freevars)
     out['unstarted generator locals'] = sorted(
         generator_positional(1, 2).gi_frame.f_locals)
     out['module code nlocals'] = compile('v = 1', '<s>', 'exec').co_nlocals
@@ -509,6 +534,8 @@ EXPECTED = {
     'lambda walrus in comprehension': ('r', 'x', 'z'),
     'lambda generator expression': ('r',),
     'lambda captured walrus': (),
+    'comprehension beside a lambda': (('sibling_name',), (), 'module value', ()),
+    'walrus and comprehension beside a lambda': (('z',), ('y',), (5, None), ('y',)),
     'unstarted generator locals': ['a', 'b'],
     'module code nlocals': 0,
     'argcount slice': ('a', 'b'),

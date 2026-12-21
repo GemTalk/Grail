@@ -14,7 +14,7 @@ Class {
 { #category : 'Grail-Fixture' }
 CodeVarnamesLocalsTestCase >> fixtureCheckCount [
 
-	^ 126
+	^ 128
 
 ]
 
