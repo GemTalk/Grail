@@ -10216,10 +10216,11 @@ importlib class >> ___isTrackedModule___: aName [
 	"Whether aName is a deployed-or-deployable Python module whose staleness
 	can be judged: it has a source hash AND a registry instance.  Native
 	modules, C extensions and namespace packages have neither.  So does a
-	module a deploy loaded and then deliberately un-registered
-	(deployFrameworks.gs forgets re, threading, dataclasses and itertools so
-	the suite can reset them) -- and treating that as a CHANGE would mark
-	every dependent stale in every session, so it is treated as unknown."
+	module a deploy loaded and then deliberately un-registered (a test that
+	forgets one in its own session to rebuild it; deployFrameworks.gs did it
+	to re, threading, dataclasses and itertools before #2938) -- and treating
+	that as a CHANGE would mark every dependent stale in every session, so it
+	is treated as unknown."
 
 	(self ___grailNeedsNamespaceOf___: aName) ifTrue: [
 		^ self ___grailInNamespaceOf___: aName do: [self ___isTrackedModule___: aName]].
@@ -12960,10 +12961,10 @@ importlib class >> ___recordDepsOf___: aName srcHash: srcHash names: importedNam
 
 	NOR DOES A BUILD WHOSE INPUTS ARE THE RECORDED ONES -- the same source
 	hash, the same dependencies at the same generations, under the same
-	runtime generation -- even though it counts as a change.  That is a module
-	deployFrameworks un-registered (itertools, threading, re, dataclasses: it
-	drops their instance and hash so the suite can reset them, and keeps this
-	record), imported again: with no hash it is a first build, so it used to
+	runtime generation -- even though it counts as a change.  That is an
+	un-registered module (deployFrameworks did it to itertools, threading, re
+	and dataclasses before #2938: it dropped their instance and hash so the
+	suite could reset them, and kept this record), imported again: with no hash it is a first build, so it used to
 	get a new generation every time.  random records itertools, so a
 	framework deploy that re-imported itertools before importing random
 	rebuilt random under a new generation, and every deployed module that had

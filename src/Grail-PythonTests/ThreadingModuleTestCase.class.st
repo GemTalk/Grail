@@ -10,7 +10,9 @@ ThreadingModuleTestCase >> loadFixture [
 	module so the fixture recompiles cleanly)."
 
 	importlib @env1:modules removeKey: #'use_threading' ifAbsent: [].
-	importlib @env1:modules removeKey: #'threading' ifAbsent: [].
+	"threading is deployed (scripts/deployFrameworks.gs): un-deploy it in this
+	session only, or the re-import binds it, or trips the par.10.5 guard."
+	self ___unregisterDeployedModule___: 'threading'.
 	^ importlib
 		loadModuleFromPath: (importlib grailDir , '/tests/python/use_threading.py')
 		name: 'use_threading'

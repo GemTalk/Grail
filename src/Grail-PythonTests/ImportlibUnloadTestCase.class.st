@@ -13,7 +13,9 @@ ImportlibUnloadTestCase >> testReloadReThenCallableSubWorks [
 
 	| mod |
 	self eval: 'import re'.
-	importlib removeModule: 're'.
+	"re is deployed (scripts/deployFrameworks.gs): un-deploy it in this session
+	only, so the re-import rebuilds it as the regression needs."
+	self ___unregisterDeployedModule___: 're'.
 	importlib @env1:modules removeKey: #'re_sub_callable' ifAbsent: [].
 	mod := importlib
 		loadModuleFromPath: (importlib grailDir , '/tests/python/re_sub_callable.py')

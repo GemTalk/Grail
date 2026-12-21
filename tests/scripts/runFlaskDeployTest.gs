@@ -13,6 +13,10 @@ output pushnew runFlaskDeployTest.out
 ! materialisation, jsonify.  This is the customer-shaped test that the
 ! par.10.6 fixture approximates with @dataclass/@global_enum.
 !
+! Session B2 builds a NEW app in a fresh session on the deployed framework:
+! its first request binds the deployed re, itertools, threading and
+! dataclasses rather than rebuilding them (#2938).
+!
 ! Session C removes everything session A's commit swept (registry keys
 ! + PythonModules snapshot-diff), leaving the repository clean.
 iferr 1 where
@@ -151,6 +155,72 @@ failures isEmpty
     out nextPutAll: 'Flask deploy acceptance FAILED:'; cr.
     failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
 UserGlobals at: #'Grail_flask_failures' put: failures size.
+System commit.
+%
+logout
+
+! ===========================================================================
+! Session B2 -- fresh login: a NEW app on the deployed framework (#2938)
+! ===========================================================================
+! Not the deployed fixture: an app built in this session, as an application's
+! own code would, whose first request runs the framework's call-time imports.
+! With re, itertools, threading and dataclasses un-registered (as
+! scripts/deployFrameworks.gs left them before #2938), that first request
+! rebuilt them: about 700 written objects, among them their classes.  Now each
+! is the deployed instance, bound, and no class or metaclass is written.
+!
+! The request still writes: test_client() imports flask.testing,
+! click.testing, importlib.metadata and encodings.idna, which nothing deploys,
+! and a cold import of a submodule sets it on its committed parent.  That is
+! reported (INFO), not checked here.
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures r written deployed sysMods |
+out := GsFile stdout.
+failures := OrderedCollection new.
+[
+  r := (PythonTestCase new) eval: 'import flask
+app = flask.Flask("grail_flask_deploy_b2")
+@app.route("/")
+def index():
+    return "hi"
+app.test_client().get("/").data'.
+  (r @env1:__eq__: ('hi' @env1:encode)) == true
+    ifFalse: [failures add: 'a new app''s first request answers b''hi'' (#2938): ' , r printString].
+  deployed := importlib ___canonicalModules___.
+  sysMods := importlib @env1:modules.
+  #('re' 'itertools' 'threading' 'dataclasses') do: [:nm | | inst |
+    inst := deployed at: nm otherwise: nil.
+    (inst notNil and: [inst isCommitted])
+      ifFalse: [failures add: nm , ' is deployed (#2938)'].
+    (sysMods at: nm otherwise: inst) == inst
+      ifFalse: [failures add: 'a new app''s first request bound the deployed ' , nm , ', not a rebuild (#2938)']].
+  written := System _writtenObjects ifNil: [#()].
+  (written select: [:o | o isBehavior]) isEmpty
+    ifFalse: [failures add: 'a new app''s first request wrote no class (#2938): '
+      , ((written select: [:o | o isBehavior]) collect: [:c | c name]) asArray printString].
+  out nextPutAll: 'INFO  a new app''s first request wrote ' , written size printString
+    , ' object(s), needsCommit ' , System needsCommit printString
+    , ' (call-time imports of modules nothing deploys)'; cr.
+] on: AbstractException do: [:e |
+  failures add: 'B2 UNEXPECTED ERROR: ' , e messageText printString.
+  e return: nil].
+failures isEmpty
+  ifTrue: [out nextPutAll: 'Flask deploy, a new app on the deployed framework: all checks passed.'; cr]
+  ifFalse: [
+    out nextPutAll: 'Flask deploy, a new app on the deployed framework FAILED:'; cr.
+    failures do: [:each | out nextPutAll: '  '; nextPutAll: each; cr]].
+System abortTransaction.
+UserGlobals at: #'Grail_flask_failures'
+  put: (UserGlobals at: #'Grail_flask_failures' otherwise: 1) + failures size.
 System commit.
 %
 logout

@@ -11,8 +11,9 @@ output pushnew runCommittedModuleInstanceTest.out
 ! base, and the app it joined -- and on a miss mint a fresh instance and run
 ! the whole module body in the caller's session:
 !
-!   #2768  a module a deploy un-registered (scripts/deployFrameworks.gs does
-!          it to itertools, threading, re and dataclasses): a committed
+!   #2768  a module a deploy un-registered (scripts/deployFrameworks.gs did
+!          it to itertools, threading, re and dataclasses until #2938, and
+!          a database it ran on keeps them so until it runs again): a committed
 !          itertools.chain user rebuilt itertools' committed classes, 255
 !          written objects, on the first call of every session.
 !   #2853  an app's module, reached through the app's committed code from a
@@ -30,7 +31,7 @@ output pushnew runCommittedModuleInstanceTest.out
 ! runs.log, which is how a re-run is seen:
 !
 !   script.py          run as __main__ outside any app.  Imports the four
-!                      modules deployFrameworks.gs un-registers (itertools,
+!                      modules deployFrameworks.gs used to un-register (itertools,
 !                      re, dataclasses, threading) and grail_cmi_dep, and
 !                      has the shapes of #2586: a local
 !                      class in a module function, a nested def, a module-level
@@ -43,7 +44,7 @@ output pushnew runCommittedModuleInstanceTest.out
 !
 ! Session A: run script.py, keep its functions, then un-register itertools,
 !   re, dataclasses, threading and grail_cmi_dep the way deployFrameworks.gs
-!   does.  Commit.
+!   did.  Commit.
 ! Session A2: run app/top.py in the app, keep its functions.  Commit.
 ! Session B: fresh, outside the app.  Code using the four un-registered
 !   modules and grail_cmi_dep's method read their committed instances; the app's code reads the app's
@@ -96,7 +97,7 @@ apps ifNotNil: [apps removeKey: app ifAbsent: []].
   UserGlobals removeKey: k ifAbsent: []].
 importlib ___forgetCanonicalModule___: 'grail_cmi_dep'.
 System commitTransaction ifFalse: [self error: 'the self-heal commit failed'].
-"How session A found the four modules deployFrameworks.gs un-registers, and
+"How session A found the four modules deployFrameworks.gs used to un-register, and
 their submodules, so session F leaves them that way."
 mods := importlib ___canonicalModules___.
 hashes := importlib ___canonicalModuleHashes___.
@@ -266,7 +267,7 @@ def use_helper_names(n):
   UserGlobals at: #'Grail_cmi_dep_instance' put: (mods at: 'grail_cmi_dep' otherwise: nil).
   check value: 'A: script.py imported grail_cmi_dep, registered'
     value: (UserGlobals at: #'Grail_cmi_dep_instance') notNil.
-  "Un-register both as scripts/deployFrameworks.gs does: the instance and the
+  "Un-register them as scripts/deployFrameworks.gs did: the instance and the
   hash go, the classes and the instance stay committed."
   #('itertools' 're' 'dataclasses' 'threading' 'grail_cmi_dep') do: unregister.
 ] on: AbstractException do: [:e |
@@ -362,7 +363,7 @@ dep := UserGlobals at: #'Grail_cmi_dep_instance'.
   check value: 'B: nor left to commit' value: System needsCommit not.
   check value: 'B: the adopted itertools does not take the name in sys.modules'
     value: ((importlib @env1:modules) includesKey: 'itertools') not.
-  "All four modules deployFrameworks.gs un-registers."
+  "All four modules deployFrameworks.gs used to un-register."
   r := call value: #'Grail_cmi_script_use_modules' value: 3.
   check value: 'B: re, dataclasses, threading and itertools answer from a committed caller'
     value: r asString = '(''c-b'', (3, 0), True, ''MainThread'', [1, 2])'.

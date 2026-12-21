@@ -765,8 +765,10 @@ ImportlibTestCase >> testLoadModuleWritesPerModuleDebugFiles [
 	(GsFile existsOnServer: irPath) ifTrue: [GsFile removeServerFile: irPath].
 
 	"Force a re-load — drop the cached singleton so loadModuleFromPath:
-	(and therefore the debug capture) runs again."
-	importlib @env1:modules removeKey: #'itertools' ifAbsent: [].
+	(and therefore the debug capture) runs again.  itertools is deployed
+	(scripts/deployFrameworks.gs), so it is un-deployed in this session only:
+	otherwise the import binds it and compiles nothing."
+	self ___unregisterDeployedModule___: 'itertools'.
 	importlib @env1:instance @env1:import_module: 'itertools'.
 
 	self assert: (GsFile existsOnServer: tpzPath).

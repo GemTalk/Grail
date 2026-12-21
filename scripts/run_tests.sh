@@ -837,8 +837,7 @@ timed "codec-cache-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scri
 # A deployed threading knows each session's main thread: main_thread().ident is
 # the caller's get_ident() on it, so signal.raise_signal delivers, and its
 # thread registries are per session, so a thread running across a commit is
-# not listed by later sessions. deployFrameworks.gs leaves threading out, so
-# nothing else here sees a deployed one. Commits.
+# not listed by later sessions. Deploys threading itself and commits.
 timed "deployed-threading-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedThreadingSessionTest.gs < /dev/null || EXIT=$?
 
 # A monkey-patch belongs to its session (docs/Persistent_Modules_and_Classes.md
