@@ -369,7 +369,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 Object class >> ___cpythonNativeStdlibFunctions___ [
 	"Each top-level module of Grail's stdlib that CPython has, with the
 	module-level defs that are not Python functions there -- a builtin, a
-	bound method, a special form.  277 names in 46 modules; a module with none
+	bound method, a special form.  278 names in 47 modules; a module with none
 	is listed with an empty array, so that it is known.  See
 	___grailMayStandInForABuiltin___:.
 
@@ -405,6 +405,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'abc' #( 'get_cache_token' )
 		'annotationlib' #()
 		'argparse' #()
+		'array' #( '_array_reconstructor' )
 		'ast' #()
 		'atexit' #( '_clear' '_ncallbacks' '_run_exitfuncs' 'register' 'unregister' )
 		'base64' #()

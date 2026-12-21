@@ -1303,41 +1303,57 @@ test.test_hmac
 #   future_stmt   31t 4F 2E 1s [31]   annotation strings come back as Grail's
 #                                     codegen (`___fformat___`), u'' prefix
 #                                     dropped, compile() flags
-#   importlib     1056t 62F 648E 94s [1345]  import_helper has no
-#                                     isolated_modules or frozen_modules (218);
-#                                     SmallInteger does not understand
-#                                     #asByteArray (84); ModuleSpec() takes no
-#                                     keywords (62); 8 submodules fail to
-#                                     import: no py_compile (3), _imp,
-#                                     importlib._bootstrap, importlib.readers,
-#                                     importlib.resources._adapters or
-#                                     _thread.TIMEOUT_MAX
+#   importlib     1127t 112F 630E 56s [1345]  data01 and namespacedata01
+#                                     are not found (164): two tests end the
+#                                     program inside util.import_state (#2844,
+#                                     #2845) and leave a mock importer as the
+#                                     only finder for the rest of the module;
+#                                     the 57 zip variants fail anyway, as
+#                                     zipimport is a stub.  ModuleSpec() takes
+#                                     no keywords (62); importlib.machinery has
+#                                     no SourcelessFileLoader, FileFinder,
+#                                     FrozenImporter or BuiltinImporter (68),
+#                                     importlib.util no source_from_cache,
+#                                     LazyLoader, resolve_name or decode_source
+#                                     (55); SourceFileLoader has no exec_module
+#                                     or load_module (40); 6 submodules fail to
+#                                     import: _imp, importlib._bootstrap,
+#                                     importlib.readers,
+#                                     importlib.resources._adapters,
+#                                     _thread.TIMEOUT_MAX, and
+#                                     test.test_py_compile, not vendored
 #   tomllib       OK 18t [18]         since tomllib is CPython 3.14.8's package
 #                                     (it was Grail's own parser: 7F 4E on its
 #                                     error messages and positions, and two
 #                                     checks it did not make)
-#   unittest      382t 120F 82E 49s [1094]  Grail's unittest is its own
+#   unittest      382t 112F 82E 33s [1094]  Grail's unittest is its own
 #                                     subset: no FunctionTestCase, BaseTestSuite,
 #                                     assertLogs, TextTestRunner(resultclass=);
 #                                     test_discovery, test_program, test_result,
 #                                     test_runner and testmock fail to import
-#   zipfile       386t 1F 18E 111s [387]  no py_compile (8); a bytes-like
-#                                     object is required, not 'tuple' (9)
+#   zipfile       386t 9F 10E 112s [387]  a bytes-like object is
+#                                     required, not 'tuple' (9);
+#                                     PyZipFile.writepy stores the .py, not a
+#                                     .pyc (5)
 #   zoneinfo      24t 23E 1s [277]    Grail ships no tz database (21);
 #                                     test_zoneinfo.test_zoneinfo skips on
 #                                     import because there is no lzma
 #
-#   CI (Linux x86_64) reads importlib as 1056t 62F 638E 98s.  Four
+#   importlib, unittest and zipfile re-measured 2026-12-20 for test_pydoc's
+#   PR, which made unittest run a test's cleanups after a failing setUp and
+#   made import_helper.DirsOnSysPath real; neither moved importlib, whose
+#   cascade is the two uncatchable errors.  On CI (Linux x86_64) four
 #   case-sensitivity tests skip on a case-sensitive filesystem; on macOS they
 #   run and fail (no importlib._bootstrap_external._os).  Six ReloadTests pass
 #   in CI's fresh extent but fail in a database where an earlier run_tests.sh
-#   deployed `types` and `marshal`: Grail refuses to re-import a deployed module
-#   that this session removed from sys.modules.  The other six rows read the same.
+#   deployed `types` and `marshal` (two OffSysPathTests likewise for
+#   `email.parser`): Grail refuses to re-import a deployed module that this
+#   session removed from sys.modules.
 #
 # Not wired, though discover now finds their tests: test_inspect needs
-# _pickle, test_pydoc needed py_compile (vendored since, with test_argparse;
-# to be re-tried), and test_pathlib's test_pathlib.py does not compile (an
-# f-string with a lone surrogate, #2674).
+# _pickle, and test_pathlib's test_pathlib.py does not compile (an f-string
+# with a lone surrogate, #2674).  test_pydoc, which needed py_compile, is
+# wired below.
 test.test_doctest
 test.test_future_stmt
 test.test_importlib
@@ -1490,3 +1506,82 @@ test.test_urllib2
 #                                   two tests that need _testcapi; and one
 #                                   cpython_only test.
 test.test_pyexpat
+# --- test_array (added 2026-12-20) ---
+#
+# array is a port of 3.14.8's Modules/arraymodule.c over a bytearray, which
+# its __buffer__ exports, and test_array is 3.14.8's, verbatim.  Measured on
+# Darwin arm64:
+#
+#   array   892t  0F 0E  59 skip: 45 @cpython_only (sizeof, _testcapi, the
+#                        type's immutability) and test_free_after_iterating
+#                        for its 14 typecode classes, which
+#                        cpython_suite_skips.txt skips as it does
+#                        test_bytes' and test_set's (refcount timing)
+#
+# It failed at import before (#1382): array was a list-backed stub with no
+# _array_reconstructor.  CPython runs the same 892 with no skips.
+test.test_array
+# --- test_poplib (added 2026-12-20) ---
+#
+# CPython 3.14.8's, verbatim, over the poplib.py, asynchat and asyncore
+# already vendored.  It timed out at 600 s in the first TestPOP3_SSLClass test
+# (#2676): the SSL server handler queues its greeting before the handshake, so
+# it is always writable, and the server thread's asyncore loop called select()
+# without ever giving the processor away.  Grail's threads are green and never
+# preempt, so the client thread that would send the ClientHello never ran.  A
+# select() that answers without waiting now yields, as CPython's releases the
+# GIL.  Measured on Darwin arm64: 71t OK, no skips -- the same 71 CPython runs.
+test.test_poplib
+# --- test_pydoc (added 2026-12-20) ---
+#
+# CPython 3.14.8's test_pydoc package, vendored verbatim but for one GRAIL
+# edit: Grail has no _pickle (its pickle is the pure-Python one), so
+# test_pydoc.py imports it in a try, and the two tests that use it only to
+# document a C method skip without it.  pydoc_data gains 3.14.8's topics.py
+# and module_docs.py, which help() and the online-docs links read (without
+# them it was 21F 11E).  Measured on Darwin arm64: 121t 16F 10E, 18 skip, 69s
+# (CPython 3.14.10: 121, 4 skip; Grail's other 14 are 6 cpython_only, 5 that
+# need a subprocess, the 2 _pickle ones and 1 for want of _stat):
+#
+#   PydocDocTest (6)      test_non_str_name is #2838 (a class-body __name__
+#                         replaces the class's name); no importlib._bootstrap
+#                         for the online-docs link; two sourceless-synopsis
+#                         tests want a .pyc Grail can load; allmethods lists
+#                         object's slot wrappers; help(str.upper) adds "in
+#                         module builtins"
+#   TestDescriptions (7)  getset and member descriptors (Exception.args,
+#                         range.start) read as unbound methods; os.stat has no
+#                         signature; an overriding __text_signature__ is not
+#                         read; sys.hash_info's type has no width; two of
+#                         dict's classmethod descriptors
+#   PydocFodderTest (4)   builtin methods and math.sin show no text signature
+#   PydocWithMetaClasses (4)  attributes a metaclass supplies are listed
+#                         differently
+#   PydocImportTest (3)   pkgutil's _DirectoryFinder has no find_spec
+#                         (apropos, 2); pydoc.importfile needs CPython's
+#                         loader machinery
+#   URL handler (2)       test_url_requests and test_url_search_package_error:
+#                         the served HTML differs
+test.test_pydoc
+# --- test_ordered_dict (added 2026-12-20): CPython's pure-Python OrderedDict ---
+#
+# P2.  CPython 3.14.8's, with three lines guarded (GRAIL): it builds its C
+# variant's classes from the C _collections at import, which Grail does not
+# have, so it was an IMPORTERROR.  collections.OrderedDict is now CPython's
+# pure-Python class, linked directly rather than through weakref proxies,
+# replacing Grail's dict-plus-key-list.  A dict subclass's own __new__ now
+# runs (it was bypassed when the base was written ``dict''), and
+# dict.update refuses a second positional.  Measured on Darwin arm64
+# (CPython 3.14.8's count in brackets):
+#
+#   ordered_dict  299t 2F 4E 162 skip [299]
+#                                155 skips are the C-variant classes; 7 are
+#                                the harness's (cpython_suite_skips.txt:
+#                                __del__ and cycle collection).  The 4
+#                                errors are PySimpleLRUCacheTests: a mixin
+#                                listed before OrderedDict loses the
+#                                methods dict also defines (#2832).  The 2
+#                                failures are test_issue119004_attribute_error:
+#                                a colliding key's __eq__ runs twice in
+#                                dict.__eq__ (#2833)
+test.test_ordered_dict
