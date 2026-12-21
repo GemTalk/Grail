@@ -766,10 +766,11 @@ ir
   ifFalse: [
     "The text arm compiled the class's text into the def, so the old class
     would read its own N, as CPython's does -- but not here: it compiles the
-    table at run time against the module's class by name, which an
-    un-registered module no longer has, and the table becomes a stub (the
-    annotations read {}).  A text-arm gap with or without the edit, which
-    the IR arm does not have; only that the old code runs is checked."
+    table at run time against the module's class by name, which does not
+    resolve for an un-registered module, and the table becomes a stub (the
+    annotations read {}).  That is #2586's text-arm gap, with or without the
+    edit, and the IR arm does not have it; only that the old code runs is
+    checked."
     check value: 'the text arm runs the old code' value: raised isNil].
 System abortTransaction.
 "3. The edited module, imported again: its own build, and CPython's answer."
