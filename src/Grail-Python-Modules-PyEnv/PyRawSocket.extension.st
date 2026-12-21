@@ -37,7 +37,16 @@ PyRawSocket class >> ___select___: readSocks _: writeSocks _: timeoutMs on: sem 
 
 	Every element must be a PyRawSocket (or a subclass -- socket.socket and
 	ssl.SSLSocket are) or an int descriptor one of them owns; select.py
-	resolves wrappers first."
+	resolves wrappers first.
+
+	A select that answers WITHOUT waiting -- something was ready already, or
+	the timeout was zero -- yields the processor before it returns.  CPython
+	releases the GIL around select(2), so another thread gets to run even when
+	the call answers at once; Grail's green threads never preempt, so without
+	the yield a thread polling a socket that is always ready (an SSL server
+	handler with a greeting queued before its handshake, asyncore's loop)
+	never let the thread that would make progress run again (#2676,
+	test_poplib)."
 
 	| rGs wGs rReady wReady armedR armedW waitForever ms |
 	rGs := OrderedCollection @env0:new.
@@ -50,10 +59,12 @@ PyRawSocket class >> ___select___: readSocks _: writeSocks _: timeoutMs on: sem 
 	wReady := PyRawSocket @env0:___readyNow___: wGs forWrite: true into: (OrderedCollection @env0:new).
 	waitForever := (timeoutMs == None) @env0:or: [timeoutMs == nil].
 	ms := waitForever ifTrue: [0] ifFalse: [timeoutMs].
-	(rReady @env0:notEmpty @env0:or: [wReady @env0:notEmpty])
-		ifTrue: [^ PyRawSocket ___indexResult___: rReady _: wReady].
-	(waitForever @env0:not and: [ms @env0:<= 0])
-		ifTrue: [^ PyRawSocket ___indexResult___: rReady _: wReady].
+	(rReady @env0:notEmpty @env0:or: [wReady @env0:notEmpty]) ifTrue: [
+		Processor @env0:yield.
+		^ PyRawSocket ___indexResult___: rReady _: wReady].
+	(waitForever @env0:not and: [ms @env0:<= 0]) ifTrue: [
+		Processor @env0:yield.
+		^ PyRawSocket ___indexResult___: rReady _: wReady].
 
 	"2. Nothing ready: arm one semaphore for every socket and sleep on it.
 
@@ -71,6 +82,7 @@ PyRawSocket class >> ___select___: readSocks _: writeSocks _: timeoutMs on: sem 
 	(rReady @env0:notEmpty @env0:or: [wReady @env0:notEmpty]) ifTrue: [
 		PyRawSocket @env0:___cancelAll___: armedR forWrite: false on: sem.
 		PyRawSocket @env0:___cancelAll___: armedW forWrite: true on: sem.
+		Processor @env0:yield.
 		^ PyRawSocket ___indexResult___: rReady _: wReady].
 	[
 		waitForever

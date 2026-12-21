@@ -1481,3 +1481,14 @@ test.test_urllib2
 #                                   two tests that need _testcapi; and one
 #                                   cpython_only test.
 test.test_pyexpat
+# --- test_poplib (added 2026-12-20) ---
+#
+# CPython 3.14.8's, verbatim, over the poplib.py, asynchat and asyncore
+# already vendored.  It timed out at 600 s in the first TestPOP3_SSLClass test
+# (#2676): the SSL server handler queues its greeting before the handshake, so
+# it is always writable, and the server thread's asyncore loop called select()
+# without ever giving the processor away.  Grail's threads are green and never
+# preempt, so the client thread that would send the ClientHello never ran.  A
+# select() that answers without waiting now yields, as CPython's releases the
+# GIL.  Measured on Darwin arm64: 71t OK, no skips -- the same 71 CPython runs.
+test.test_poplib
