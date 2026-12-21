@@ -160,7 +160,7 @@ FunctionDefAst >> ___bodyHolds___: aNode [
 	evaluates."
 
 	^ body == aNode
-		or: [(body isKindOf: SequenceableCollection) and: [body identityIncludes: aNode]]
+		or: [(body isKindOf: SequenceableCollection) and: [body includesIdentical: aNode]]
 
 ]
 
@@ -313,6 +313,39 @@ FunctionDefAst >> ___classMethodIsOutermost___ [
 	decorator_list isEmpty ifTrue: [^ false].
 	first := decorator_list at: 1.
 	^ (first isKindOf: Symbol) and: [first asSymbol == #'classmethod']
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___coCellvars___ [
+	"The names ``co_cellvars'' reports for this def, as Strings
+	(___coCellvarsFrom___:)."
+
+	body isNil ifTrue: [^ #()].
+	^ self ___coCellvarsFrom___: body cellNames
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___coCellvarsFrom___: aSetOrNil [
+	"The cell variables in aSetOrNil as ``co_cellvars'' reports them, as Strings:
+	first the ones that are parameters, in ___coVarnames___'s order, then the
+	rest by code point -- Python's string order, where GemStone's own compares
+	by collation.  That is CPython's order: a cell that is a parameter keeps
+	its slot among the parameters, and the others come after them sorted
+	(Python/compile.c, dictbytype).  Measured: ``def f(zz, aa): yy = 1; bb = 2;
+	def g(): return bb, yy, zz'' has co_cellvars ('zz', 'bb', 'yy')."
+
+	| out rest |
+	(aSetOrNil isNil or: [aSetOrNil isEmpty]) ifTrue: [^ #()].
+	out := OrderedCollection new.
+	self ___coVarnames___ do: [:p |
+		(aSetOrNil includes: p asSymbol) ifTrue: [out add: p]].
+	rest := (aSetOrNil asArray collect: [:each | each asString])
+		reject: [:each | out includes: each].
+	(rest asSortedCollection: [:a :b | (a @env1:___codePointCompare___: b) <= 0])
+		do: [:each | out add: each].
+	^ out asArray
 
 ]
 
@@ -1157,7 +1190,7 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 	___codeConstScopes___ and ___emitsBodySource___ decide here exactly as
 	they decide there."
 
-	| code freeNames varNames scopes consts text |
+	| code freeNames varNames cellNames scopes consts text |
 	code := aBuilder send: #'___setFlags___:' to: codeNode
 		with: { aBuilder obj: (self ___coFlags___: isNested) } env: 0.
 	self ___readsOnlyItsArguments___ ifTrue: [
@@ -1172,6 +1205,10 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode nested: isNe
 	varNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setVarnames___:' to: code
 			with: { aBuilder obj: varNames } env: 0].
+	cellNames := self ___coCellvars___.
+	cellNames isEmpty ifFalse: [
+		code := aBuilder send: #'___setCellvars___:' to: code
+			with: { aBuilder obj: cellNames } env: 0].
 	scopes := self ___codeConstScopes___.
 	scopes isEmpty ifFalse: [
 		"PyCode objects are built at RUN time, as the text builds them -- a code
@@ -1630,7 +1667,7 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 	[:chain |
 		aBuilder atNode: self.
 		aBuilder add: (aBuilder
-			send: #'dynamicInstVarAt:put:'
+			send: #'___storeDecoratedDef___:value:'
 			to: aBuilder selfNode
 			with: { aBuilder obj: name asSymbol. chain }
 			env: 0)]
@@ -5072,6 +5109,8 @@ FunctionDefAst >> ___irSelfReboundName___ [
 	(``self = None'' to break a reference cycle; ``self = tuple.__new__(cls,
 	...)'' in __new__), else nil -- generateMethodSourceOn:'s own test, plus a
 	``del'' of the name, which unbinds it just as an assignment rebinds it.
+	A nested scope's ``nonlocal self'' store counts as a rebinding too
+	(___rebindsParameterNamed___:, #2790).
 
 	CPython treats the self/cls parameter as an ordinary rebindable local, so
 	such a method carries it in a TEMP rather than as the Smalltalk receiver."
@@ -5085,7 +5124,7 @@ FunctionDefAst >> ___irSelfReboundName___ [
 	``Grail could not compile this method (codegen gap)'' -- so handling it here
 	would make the IR path a superset of its own oracle and leave flag-off
 	broken for the same source.  It stays refused, under its own row."
-	^ (self assignedNamesInBody includes: selfName asSymbol)
+	^ (self ___rebindsParameterNamed___: selfName)
 		ifTrue: [selfName]
 		ifFalse: [nil]
 
@@ -6152,6 +6191,38 @@ FunctionDefAst >> ___rebindsAnEarlierModuleBinding___ [
 
 ]
 
+{ #category : 'Grail-Module Method Compilation' }
+FunctionDefAst >> ___rebindsParameterNamed___: aSymbol [
+	"Whether this def rebinds its parameter aSymbol: its own body assigns it, or
+	a scope nested in it declares it ``nonlocal'' -- a nested def, a class body,
+	or a method of a class defined here, at any depth.  CPython's parameters are
+	ordinary locals, so such a store binds OUR name, and the method must read the
+	new value afterwards.
+
+	Asked for the RECEIVER parameter, which Grail carries as Smalltalk ``self''
+	and which cannot be assigned: a rebound receiver travels in a temp instead
+	(generateMethodSourceOn:, ___irSelfReboundName___), and NameAst's receiver
+	walks must then name that temp rather than ``self''.  Counting only the
+	body's own assignments left a nested store writing to ``self'', so
+
+	    def make2(self):
+	        class L:
+	            def set(s):
+	                nonlocal self
+	                self = 'reset'
+
+	did not compile on either codegen arm (#2790).
+
+	OVER-APPROXIMATES, as nonlocalDeclaredNamesInSubtree does: a nested def that
+	declares a middle def's own ``self'' nonlocal also counts.  The cost is the
+	generic object path for this method's receiver; a miss is a method that will
+	not compile."
+
+	^ (self assignedNamesInBody includes: aSymbol asSymbol)
+		or: [self nonlocalDeclaredNamesInSubtree includes: aSymbol asSymbol]
+
+]
+
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___receiverParamName___ [
 	"The name of the parameter that ClassDefAst's signature table DROPS --
@@ -7031,7 +7102,7 @@ FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
 	code object, so ``((code setFlags: n) setFreevars: names)'' reads back as
 	the code object without a trailing ``yourself''."
 
-	| freeNames varNames |
+	| freeNames varNames cellNames |
 	aStream
 		nextPutAll: ' @env0:___setFlags___: ';
 		nextPutAll: (self ___coFlags___: isNested) printString;
@@ -7051,6 +7122,12 @@ FunctionDefAst >> emitCodeExtrasOn: aStream nested: isNested [
 	varNames isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setVarnames___: #( '.
 		varNames do: [:each |
+			aStream nextPutAll: ''''; nextPutAll: each; nextPutAll: ''' '].
+		aStream nextPutAll: '))'].
+	cellNames := self ___coCellvars___.
+	cellNames isEmpty ifFalse: [
+		aStream nextPutAll: ' @env0:___setCellvars___: #( '.
+		cellNames do: [:each |
 			aStream nextPutAll: ''''; nextPutAll: each; nextPutAll: ''' '].
 		aStream nextPutAll: '))'].
 	self emitCodeConstsOn: aStream.
@@ -7078,6 +7155,8 @@ FunctionDefAst >> emitCodeExtrasOpenOn: aStream nested: isNested [
 	(CallAst ___freeVariableNamesFor___: self) isEmpty ifFalse: [
 		aStream nextPutAll: '('].
 	self ___coVarnames___ isEmpty ifFalse: [
+		aStream nextPutAll: '('].
+	self ___coCellvars___ isEmpty ifFalse: [
 		aStream nextPutAll: '('].
 	self ___codeConstScopes___ isEmpty ifFalse: [
 		aStream nextPutAll: '('].
@@ -7838,14 +7917,16 @@ FunctionDefAst >> generateMethodSourceOn: aStream [
 	local (``self = None'' to break reference cycles in asgiref;
 	``self = tuple.__new__(cls, ...)'' in __new__).  Smalltalk's
 	``self'' pseudo-variable is not assignable, so when the body
-	rebinds it, carry the receiver in a ``_self'' block temp instead:
+	rebinds it -- or a nested scope does, through ``nonlocal''
+	(___rebindsParameterNamed___:, #2790) -- carry the receiver in a
+	``_self'' block temp instead:
 	declare the temp, initialise it from the receiver, and print the
 	body with CallAst selfParameterRebound set so NameAst emits the
 	transport identifier and every receiver fast path (instVar
 	read/store, self-send) degrades to the generic object paths."
 	selfName := CallAst selfParameterName.
 	selfRebound := selfName notNil
-		and: [self assignedNamesInBody includes: selfName asSymbol].
+		and: [self ___rebindsParameterNamed___: selfName].
 	"The transport temp needs the ``_'' prefix only when the param is a
 	Smalltalk pseudo-variable (``self'') that can't be declared as a
 	temp.  An ordinary self-param name (jinja2's ``Context.call(__self,
@@ -10157,7 +10238,9 @@ FunctionDefAst >> printModuleDecoratorsOn: aStream decorators: decoList [
 	"Apply module-level function decorators.  ``@A @B def f'' rebinds f
 	to A(B(f)); the result is stored into f's dynamic-instVar slot so
 	both attribute reads and bare calls pick it up (an absent slot would
-	route a bare call to the fast self-send of the undecorated method).
+	route a bare call to the fast self-send of the undecorated method), and
+	through module >> ___storeDecoratedDef___:value:, so that another
+	module's direct send ``mod f: x'' calls it too (#2870).
 	The original function is read ONCE as a BoundMethod (the innermost
 	base of the chain) via ___moduleAttrLoad___:, and the decorators
 	nest around it — so a chain threads correctly even when an inner
@@ -10172,9 +10255,9 @@ FunctionDefAst >> printModuleDecoratorsOn: aStream decorators: decoList [
 
 	aStream
 		lf;
-		nextPutAll: 'self @env0:dynamicInstVarAt: #''';
+		nextPutAll: 'self @env0:___storeDecoratedDef___: #''';
 		nextPutAll: name;
-		nextPutAll: ''' put: '.
+		nextPutAll: ''' value: '.
 	self printDecoratorChainOn: aStream decorators: decoList index: 1.
 	aStream nextPutAll: '.'
 

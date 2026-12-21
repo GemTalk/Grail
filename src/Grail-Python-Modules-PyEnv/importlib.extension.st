@@ -1266,6 +1266,13 @@ importlib class >> lookupModule: aName [
 	class).  Returns the module instance or nil."
 
 	| sym found classKey cls inst pmDict pmCls |
+	"A name of more than 1024 characters has no Symbol: GemStone refuses to
+	make one, with an error no Python handler sees (#2845).  It names no
+	builtin in the symbol list and no file (a path component is at most 255
+	bytes), so the only module it can be is an entry sys.modules holds under
+	it -- whose keys are strings, not Symbols."
+	(aName @env0:size @env0:> 1024) ifTrue: [
+		^ self modules @env0:at: aName ifAbsent: [nil]].
 	sym := aName @env0:asSymbol.
 	"Probe the registry with the NAME, not the Symbol: sys.modules is keyed by
 	genuine ``str'' (PySysModules.gs), and while a Symbol probe still resolves
@@ -1362,7 +1369,7 @@ importlib >> ___import__: positional kw: kwargs [
 	"Low-level import function (__import__).
 	__import__(name, globals=None, locals=None, fromlist=(), level=0) -> module"
 
-	| name globals locals fromlist level absoluteName moduleInstance filePath result nameParts isDotted prefix parentFilePath |
+	| name globals locals fromlist hasFromlist level absoluteName moduleInstance filePath result nameParts isDotted prefix parentFilePath alreadyLoaded cutName |
 	"EVERY KEYWORD READ IS DEFAULTED.  These were bare ``__getitem__'' sends,
 	which raise KeyError for a key that is not there -- so supplying ANY
 	keyword without supplying all of them failed on the first one missing:
@@ -1403,6 +1410,13 @@ importlib >> ___import__: positional kw: kwargs [
 	is the module's globals, ``__builtins__'' included (test_warnings
 	test_exec_filename)."
 	(fromlist @env0:== None) ifTrue: [fromlist := {}].
+	"And it is only ever asked whether it is TRUE (``if not fromlist'' in
+	CPython's __import__), then iterated once, by _handle_fromlist.  So any
+	iterable will do -- test_importlib's test_fromlist passes iter([...]) --
+	and an iterator counts as non-empty even when it yields nothing.  Grail
+	sent the fromlist __len__, which an iterator does not understand: an
+	uncatchable MessageNotUnderstood that ended the program (#2844)."
+	hasFromlist := bool ___truthOf___: fromlist.
 	level := (positional __len__ @env0:> 4)
 		ifTrue: [positional @env0:at: 5]
 		ifFalse: [kwargs ifNotNil: [kwargs @env1:get: 'level' _: 0] ifNil: [0]].
@@ -1474,8 +1488,39 @@ importlib >> ___import__: positional kw: kwargs [
 	nameParts := $. @env0:split: absoluteName.
 	isDotted := nameParts __len__ @env0:> 1.
 
+	"CPython's _find_and_load looks the WHOLE name up in sys.modules before
+	anything else, and answers what it finds there without importing the
+	parents.  Grail imported the parents first, so a module put in sys.modules
+	by hand -- test_importlib's test_malicious_relative_import does it -- was
+	not found when its package did not exist.  Only a module this session has
+	registered counts, and only while lookupModule: still finds it live; that
+	answer is the lookup below, not a second one.  A None there is found too:
+	it halts the import, parents or no parents, as in CPython."
+	moduleInstance := (self @env0:class modules @env0:at: absoluteName ifAbsent: [nil]) @env0:notNil
+		ifTrue: [self @env0:class lookupModule: absoluteName]
+		ifFalse: [nil].
+	alreadyLoaded := moduleInstance @env0:notNil.
+
+	"A name of more than 1024 characters that sys.modules does not hold: the
+	searches below would each make it a Symbol, which GemStone refuses with an
+	error no Python handler sees (#2845), and no file has such a name.  Import
+	its parent first, as _find_and_load does, so the first missing package is
+	the one reported; then it is not found."
+	(alreadyLoaded not and: [absoluteName @env0:size @env0:> 1024]) ifTrue: [
+		| mnfe msg |
+		isDotted ifTrue: [
+			self ___import__: { absoluteName @env0:copyFrom: 1
+				to: absoluteName @env0:size
+					@env0:- (nameParts @env0:last) @env0:size @env0:- 1 } kw: nil].
+		msg := 'No module named ' @env0:,
+			((builtins @env0:___instance___) @env1:repr: absoluteName) @env0:asString.
+		mnfe := ModuleNotFoundError @env1:___new___.
+		mnfe @env1:___args___: { msg }.
+		mnfe @env0:dynamicInstVarAt: #'name' put: absoluteName @env0:asString.
+		^ mnfe @env1:___signal___: msg].
+
 	"Ensure parent packages are loaded for dotted names"
-	isDotted ifTrue: [
+	(isDotted and: [alreadyLoaded not]) ifTrue: [
 		prefix := nameParts @env0:at: 1.
 		(self @env0:class ___parentModule___: prefix of: absoluteName) ifNil: [
 			"sys.meta_path gets its turn on the PARENTS too, not only on the leaf
@@ -1511,7 +1556,7 @@ importlib >> ___import__: positional kw: kwargs [
 	].
 
 	"Look up the module"
-	moduleInstance := self @env0:class lookupModule: absoluteName.
+	alreadyLoaded ifFalse: [moduleInstance := self @env0:class lookupModule: absoluteName].
 	"None in sys.modules BLOCKS the import -- CPython's _find_and_load raises
 	``import of X halted; None in sys.modules''.  test.support's
 	import_fresh_module(blocked=) depends on it: statistics.py guards ``from
@@ -1624,8 +1669,13 @@ importlib >> ___import__: positional kw: kwargs [
 	value), do NOT load a sibling submodule of the same name.  Case-insensitive
 	filesystems (macOS HFS+) otherwise resolve ``parent.Headers'' to a sibling
 	``headers.py'' and clobber the re-exported class with the module."
-	((fromlist __len__ @env0:> 0)
+	(hasFromlist
 		and: [self @env0:class ___isPackageForFromlist___: result]) ifTrue: [
+		"Iterated twice -- here and by ___noteImport___ below -- so anything
+		but a list or a tuple is read into a list first, once, as
+		_handle_fromlist reads it."
+		(fromlist @env0:___splatsDirectly___) ifFalse: [
+			fromlist := list __new__: fromlist].
 		fromlist @env0:do: [:fromName |
 			| subName alreadyBound bound soPath |
 			(fromName @env0:isKindOf: CharacterCollection) ifFalse: [
@@ -1702,15 +1752,29 @@ importlib >> ___import__: positional kw: kwargs [
 									@env0:loadDynamicModuleNamed: subName fromPath: soPath]]]]]].
 
 	"A module body importing: part of its dependency record."
-	self @env0:class @env0:___noteImport___: absoluteName @env0:asString fromlist: fromlist.
-	"Return the correct module per CPython semantics.  With no fromlist that is
-	the top package, imported -- not looked up, which answered nil when only the
-	leaf could be found."
-	^ (isDotted and: [fromlist __len__ == 0])
-		ifTrue: [
-			(self @env0:class lookupModule: (nameParts @env0:at: 1))
-				ifNil: [self ___import__: { nameParts @env0:at: 1 } kw: nil]]
-		ifFalse: [result]
+	self @env0:class @env0:___noteImport___: absoluteName @env0:asString
+		fromlist: ((fromlist @env0:___splatsDirectly___) ifTrue: [fromlist] ifFalse: [nil]).
+	"Return the correct module per CPython semantics.  With a fromlist, or a
+	NAME without a dot, that is the module itself.  Otherwise, for an absolute
+	import, it is the top package, imported -- not looked up, which answered nil
+	when only the leaf could be found.  For a RELATIVE one it is the package the
+	name's first component names, read from sys.modules, and CPython's KeyError
+	when it is not there.  Grail answered the top of the ABSOLUTE name for a
+	relative import too, and decided by whether that had a dot rather than the
+	name: ``__import__('c', {'__package__': 'a.b'}, level=1)'' is a.b.c, not a."
+	(hasFromlist or: [(name @env0:asString @env0:includes: $.) not]) ifTrue: [^ result].
+	(level @env0:= 0) ifTrue: [
+		^ (self @env0:class lookupModule: (nameParts @env0:at: 1))
+			ifNil: [self ___import__: { nameParts @env0:at: 1 } kw: nil]].
+	"The absolute name, less what follows the name's first component: for
+	``bb.c'' relative to ``a'', a.bb."
+	cutName := absoluteName @env0:copyFrom: 1
+		to: absoluteName @env0:size @env0:- (name @env0:asString @env0:size
+			@env0:- ((name @env0:asString @env0:indexOf: $.) @env0:- 1)).
+	^ (self @env0:class lookupModule: cutName) ifNil: [
+		KeyError ___signal___:
+			((builtins @env0:___instance___) @env1:repr: cutName) @env0:asString
+				@env0:, ' not in sys.modules as expected']
 
 ]
 

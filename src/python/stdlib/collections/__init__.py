@@ -12,6 +12,10 @@ import sys as _sys
 import grail as _grail
 
 from .abc import Mapping, MutableMapping, MutableSequence, Sequence
+from .abc import ItemsView as _ItemsView, KeysView as _KeysView
+from .abc import ValuesView as _ValuesView
+from operator import eq as _eq
+from reprlib import recursive_repr as _recursive_repr
 
 
 class defaultdict(dict):
@@ -105,139 +109,253 @@ class defaultdict(dict):
 _defaultdict_factory_repr_running = set()
 
 
-# The OrderedDicts whose repr is being built: one that contains itself prints
-# ``...'' for the inner one, as CPython's recursive_repr makes it.
-_odict_repr_running = set()
+################################################################################
+### OrderedDict
+################################################################################
 
-# OrderedDict.pop's "no default given" sentinel.  Module-level rather than
-# CPython's class-private ``__marker``: a mangled class-body name read by a
-# DEFAULT expression resolved when collections was loaded from source but not
-# once it was deployed (``NameError: _OrderedDict__marker'').
+# CPython 3.14.8's pure-Python OrderedDict (Lib/collections/__init__.py), which
+# replaced Grail's own: a dict subclass that kept its order in a parallel list,
+# so a delete or move_to_end was O(n), keys()/values()/items() answered lists
+# rather than views, and a subclass whose __init__ did not call OrderedDict's
+# had no order at all (test_ordered_dict).  Three differences, each marked GRAIL:
+#
+# * The list is linked directly.  CPython makes the root and every prev link a
+#   weakref proxy so that the list holds no reference cycle, which refcounting
+#   could not free.  GemStone's collector reclaims cycles, and a read through
+#   Grail's weakref proxy costs about 2.5 times a slot read.
+# * pop's "no default given" sentinel is module-level, not the class-private
+#   ``__marker''.  A mangled class-body name read by a DEFAULT expression
+#   resolved when collections was loaded from source but not once it was
+#   deployed (``NameError: _OrderedDict__marker'').
+# * != is the C type's, not the pure-Python class's.  Grail's OrderedDict
+#   stands in for CPython's default one, which is C, and its odict_richcompare
+#   (Objects/odictobject.c) makes != order-sensitive and OrderedDict's own: it
+#   never calls a subclass's __eq__.  The pure-Python ``__ne__ =
+#   MutableMapping.__ne__'' is object's, which negates whatever a subclass's
+#   __eq__ answers (tests/python/ne_from_a_non_bool_eq.py).
+
+class _OrderedDictKeysView(_KeysView):
+
+    def __reversed__(self):
+        yield from reversed(self._mapping)
+
+class _OrderedDictItemsView(_ItemsView):
+
+    def __reversed__(self):
+        for key in reversed(self._mapping):
+            yield (key, self._mapping[key])
+
+class _OrderedDictValuesView(_ValuesView):
+
+    def __reversed__(self):
+        for key in reversed(self._mapping):
+            yield self._mapping[key]
+
+class _Link(object):
+    __slots__ = 'prev', 'next', 'key', '__weakref__'
+
+# GRAIL: see above.
 _odict_marker = object()
 
-
 class OrderedDict(dict):
-    """OrderedDict - dict that preserves insertion order plus a few
-    ordering-aware operations.  Grail's underlying dict (KeyValueDict)
-    doesn't keep insertion order on its own, so we track key order in
-    a parallel list and override the order-sensitive ops."""
+    'Dictionary that remembers insertion order'
+    # An inherited dict maps keys to values.
+    # The inherited dict provides __getitem__, __len__, __contains__, and get.
+    # The remaining methods are order-aware.
+    # Big-O running times for all methods are the same as regular dictionaries.
 
-    def __init__(self, *args, **kwargs):
-        super().__init__()
-        self._order = []
-        if args:
-            seed = args[0]
-            if hasattr(seed, 'items'):
-                for k, v in seed.items():
-                    self[k] = v
-            else:
-                for k, v in seed:
-                    self[k] = v
-        if kwargs:
-            for k in kwargs:
-                self[k] = kwargs[k]
+    # The internal self.__map dict maps keys to links in a doubly linked list.
+    # The circular doubly linked list starts and ends with a sentinel element.
+    # The sentinel element never gets deleted (this simplifies the algorithm).
+    # The sentinel is in self.__hardroot, and self.__root is the same link.
+    # Individual links are kept alive by the hard reference in self.__map.
+    # Those hard references disappear when a key is deleted from an OrderedDict.
 
-    def __setitem__(self, key, value):
+    def __new__(cls, /, *args, **kwds):
+        "Create the ordered dict object and set up the underlying structures."
+        self = dict.__new__(cls)
+        self.__hardroot = _Link()
+        # GRAIL: the root itself, not a weakref proxy of it.
+        self.__root = root = self.__hardroot
+        root.prev = root.next = root
+        self.__map = {}
+        return self
+
+    def __init__(self, other=(), /, **kwds):
+        '''Initialize an ordered dictionary.  The signature is the same as
+        regular dictionaries.  Keyword argument order is preserved.
+        '''
+        self.__update(other, **kwds)
+
+    def __setitem__(self, key, value,
+                    dict_setitem=dict.__setitem__, Link=_Link):
+        'od.__setitem__(i, y) <==> od[i]=y'
+        # Setting a new item creates a new link at the end of the linked list,
+        # and the inherited dictionary is updated with the new key/value pair.
         if key not in self:
-            self._order.append(key)
-        super().__setitem__(key, value)
+            self.__map[key] = link = Link()
+            root = self.__root
+            last = root.prev
+            link.prev, link.next, link.key = last, root, key
+            last.next = link
+            # GRAIL: the link itself, not a weakref proxy of it.
+            root.prev = link
+        dict_setitem(self, key, value)
 
-    def __delitem__(self, key):
-        super().__delitem__(key)
-        self._order.remove(key)
+    def __delitem__(self, key, dict_delitem=dict.__delitem__):
+        'od.__delitem__(y) <==> del od[y]'
+        # Deleting an existing item uses self.__map to find the link which gets
+        # removed by updating the links in the predecessor and successor nodes.
+        dict_delitem(self, key)
+        link = self.__map.pop(key)
+        link_prev = link.prev
+        link_next = link.next
+        link_prev.next = link_next
+        link_next.prev = link_prev
+        link.prev = None
+        link.next = None
 
     def __iter__(self):
-        # `list(self._order)` so callers iterating while mutating don't
-        # see torn state.
-        return iter(list(self._order))
+        'od.__iter__() <==> iter(od)'
+        # Traverse the linked list in order.
+        root = self.__root
+        curr = root.next
+        while curr is not root:
+            yield curr.key
+            curr = curr.next
 
-    def keys(self):
-        return list(self._order)
-
-    def values(self):
-        return [self[k] for k in self._order]
-
-    def items(self):
-        return [(k, self[k]) for k in self._order]
+    def __reversed__(self):
+        'od.__reversed__() <==> reversed(od)'
+        # Traverse the linked list in reverse order.
+        root = self.__root
+        curr = root.prev
+        while curr is not root:
+            yield curr.key
+            curr = curr.prev
 
     def clear(self):
-        super().clear()
-        self._order = []
+        'od.clear() -> None.  Remove all items from od.'
+        root = self.__root
+        root.prev = root.next = root
+        self.__map.clear()
+        dict.clear(self)
 
-    # dict's own pop / setdefault / update do not go through __setitem__ /
-    # __delitem__, so they left the key order stale: ``pop'' kept the key in
-    # _order and the next items() raised KeyError, and a key setdefault or
-    # update added was missing from keys(), values() and items() (inspect's
-    # _signature_get_partial pops from one).  Each is routed through the two
-    # methods that keep _order, as CPython's pure-Python OrderedDict does.
+    def popitem(self, last=True):
+        '''Remove and return a (key, value) pair from the dictionary.
+
+        Pairs are returned in LIFO order if last is true or FIFO order if false.
+        '''
+        if not self:
+            raise KeyError('dictionary is empty')
+        root = self.__root
+        if last:
+            link = root.prev
+            link_prev = link.prev
+            link_prev.next = root
+            root.prev = link_prev
+        else:
+            link = root.next
+            link_next = link.next
+            root.next = link_next
+            link_next.prev = root
+        key = link.key
+        del self.__map[key]
+        value = dict.pop(self, key)
+        return key, value
+
+    def move_to_end(self, key, last=True):
+        '''Move an existing element to the end (or beginning if last is false).
+
+        Raise KeyError if the element does not exist.
+        '''
+        link = self.__map[key]
+        link_prev = link.prev
+        link_next = link.next
+        soft_link = link_next.prev
+        link_prev.next = link_next
+        link_next.prev = link_prev
+        root = self.__root
+        if last:
+            last = root.prev
+            link.prev = last
+            link.next = root
+            root.prev = soft_link
+            last.next = link
+        else:
+            first = root.next
+            link.prev = root
+            link.next = first
+            first.prev = soft_link
+            root.next = link
+
+    def __sizeof__(self):
+        sizeof = _sys.getsizeof
+        n = len(self) + 1                       # number of links including root
+        size = sizeof(self.__dict__)            # instance dictionary
+        size += sizeof(self.__map) * 2          # internal dict and inherited dict
+        size += sizeof(self.__hardroot) * n     # link objects
+        size += sizeof(self.__root) * n         # proxy objects
+        return size
+
+    update = __update = MutableMapping.update
+
+    def keys(self):
+        "D.keys() -> a set-like object providing a view on D's keys"
+        return _OrderedDictKeysView(self)
+
+    def items(self):
+        "D.items() -> a set-like object providing a view on D's items"
+        return _OrderedDictItemsView(self)
+
+    def values(self):
+        "D.values() -> an object providing a view on D's values"
+        return _OrderedDictValuesView(self)
+
+    # GRAIL: the C type's != (see above), not ``MutableMapping.__ne__''.
+    def __ne__(self, other):
+        result = OrderedDict.__eq__(self, other)
+        if result is NotImplemented:
+            return result
+        return not result
+
     def pop(self, key, default=_odict_marker):
-        if key in self:
-            value = self[key]
-            del self[key]
-            return value
-        if default is _odict_marker:
+        '''od.pop(k[,d]) -> v, remove specified key and return the corresponding
+        value.  If key is not found, d is returned if given, otherwise KeyError
+        is raised.
+
+        '''
+        marker = _odict_marker
+        result = dict.pop(self, key, marker)
+        if result is not marker:
+            # The same as in __delitem__().
+            link = self.__map.pop(key)
+            link_prev = link.prev
+            link_next = link.next
+            link_prev.next = link_next
+            link_next.prev = link_prev
+            link.prev = None
+            link.next = None
+            return result
+        if default is marker:
             raise KeyError(key)
         return default
 
     def setdefault(self, key, default=None):
+        '''Insert key with a value of default if key is not in the dictionary.
+
+        Return the value for key if key is in the dictionary, else default.
+        '''
         if key in self:
             return self[key]
         self[key] = default
         return default
 
-    def update(self, other=(), /, **kwds):
-        if hasattr(other, 'keys'):
-            for key in other.keys():
-                self[key] = other[key]
-        else:
-            for key, value in other:
-                self[key] = value
-        for key, value in kwds.items():
-            self[key] = value
-
-    # CPython 3.12+: ``OrderedDict({'a': 1})'', ``OrderedDict()'' when empty.
-    # Its own, not dict's -- see defaultdict.__repr__ for why pprint needs the
-    # two to be different methods.
+    @_recursive_repr()
     def __repr__(self):
+        'od.__repr__() <==> repr(od)'
         if not self:
-            return '%s()' % (type(self).__name__,)
-        if id(self) in _odict_repr_running:
-            return '...'
-        _odict_repr_running.add(id(self))
-        try:
-            return '%s(%r)' % (type(self).__name__, dict(self.items()))
-        finally:
-            _odict_repr_running.discard(id(self))
-
-    def move_to_end(self, key, last=True):
-        if key not in self:
-            raise KeyError(key)
-        self._order.remove(key)
-        if last:
-            self._order.append(key)
-        else:
-            self._order.insert(0, key)
-
-    def popitem(self, last=True):
-        if not self._order:
-            raise KeyError("dictionary is empty")
-        key = self._order[-1] if last else self._order[0]
-        value = self[key]
-        del self[key]
-        return (key, value)
-
-    # The rest is CPython's (Lib/collections/__init__.py), over _order.  Grail
-    # stood without these, so reversed(od) walked the dict rather than
-    # move_to_end's order, two OrderedDicts in different orders compared
-    # equal, od.copy() answered a plain dict -- pprint formats a mappingproxy
-    # through its mapping's copy() (test_pprint test_mapping_proxy) -- and
-    # copy.copy() SHARED _order with the original, so both came back holding
-    # every key twice.  __reduce__ drops OrderedDict's own state and replays
-    # the items, which is what fixes the last.
-    def __reversed__(self):
-        'od.__reversed__() <==> reversed(od)'
-        for key in reversed(list(self._order)):
-            yield key
+            return '%s()' % (self.__class__.__name__,)
+        return '%s(%r)' % (self.__class__.__name__, dict(self.items()))
 
     def __reduce__(self):
         'Return state information for pickling'
@@ -277,20 +395,8 @@ class OrderedDict(dict):
 
         '''
         if isinstance(other, OrderedDict):
-            return dict.__eq__(self, other) and all(
-                mine == theirs for mine, theirs in zip(self, other))
+            return dict.__eq__(self, other) and all(map(_eq, self, other))
         return dict.__eq__(self, other)
-
-    # Order-sensitive too, as the C OrderedDict's odict_richcompare makes it
-    # (Objects/odictobject.c:1488); the pure-Python class inherits dict's.
-    # OrderedDict's own __eq__, not a subclass's: the C type never calls one.
-    def __ne__(self, other):
-        result = OrderedDict.__eq__(self, other)
-        if result is NotImplemented:
-            return result
-        return not result
-
-    __hash__ = None
 
     def __ior__(self, other):
         self.update(other)

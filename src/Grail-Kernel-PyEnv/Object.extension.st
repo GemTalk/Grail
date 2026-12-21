@@ -369,7 +369,7 @@ Object class >> ___cpythonDottedTypeNames___ [
 Object class >> ___cpythonNativeStdlibFunctions___ [
 	"Each top-level module of Grail's stdlib that CPython has, with the
 	module-level defs that are not Python functions there -- a builtin, a
-	bound method, a special form.  258 names in 45 modules; a module with none
+	bound method, a special form.  278 names in 47 modules; a module with none
 	is listed with an empty array, so that it is known.  See
 	___grailMayStandInForABuiltin___:.
 
@@ -377,6 +377,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 	do not edit by hand."
 
 	^ #(
+		'_blake2' #()
 		'_codecs' #( '_unregister_error' 'ascii_decode' 'ascii_encode' 'charmap_build' 'charmap_decode' 'charmap_encode' 'decode' 'encode' 'escape_decode' 'escape_encode' 'latin_1_decode' 'latin_1_encode' 'lookup' 'lookup_error' 'raw_unicode_escape_decode' 'raw_unicode_escape_encode' 'readbuffer_encode' 'register' 'register_error' 'unicode_escape_decode' 'unicode_escape_encode' 'unregister' 'utf_16_be_decode' 'utf_16_be_encode' 'utf_16_decode' 'utf_16_encode' 'utf_16_ex_decode' 'utf_16_le_decode' 'utf_16_le_encode' 'utf_32_be_decode' 'utf_32_be_encode' 'utf_32_decode' 'utf_32_encode' 'utf_32_ex_decode' 'utf_32_le_decode' 'utf_32_le_encode' 'utf_7_decode' 'utf_7_encode' 'utf_8_decode' 'utf_8_encode' )
 		'_codecs_cn' #( 'getcodec' )
 		'_codecs_hk' #( 'getcodec' )
@@ -385,12 +386,14 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'_codecs_kr' #( 'getcodec' )
 		'_codecs_tw' #( 'getcodec' )
 		'_colorize' #()
+		'_hashlib' #( 'compare_digest' 'get_fips_mode' 'hmac_digest' 'hmac_new' 'new' 'openssl_md5' 'openssl_sha1' 'openssl_sha224' 'openssl_sha256' 'openssl_sha384' 'openssl_sha3_224' 'openssl_sha3_256' 'openssl_sha3_384' 'openssl_sha3_512' 'openssl_sha512' 'openssl_shake_128' 'openssl_shake_256' 'pbkdf2_hmac' 'scrypt' )
 		'_multibytecodec' #()
 		'_operator' #( '_compare_digest' )
 		'_py_warnings' #()
 		'_pydatetime' #()
 		'_pydecimal' #()
 		'_pyio' #( 'Lock' '_open_code_with_warning' 'open' )
+		'_sha3' #()
 		'_signal' #( 'alarm' 'default_int_handler' 'getsignal' 'pause' 'raise_signal' 'set_wakeup_fd' 'signal' 'strsignal' 'valid_signals' )
 		'_ssl' #( 'RAND_add' 'RAND_bytes' 'RAND_status' '_test_decode_cert' 'get_default_verify_paths' 'nid2obj' 'txt2obj' )
 		'_string' #( 'formatter_field_name_split' 'formatter_parser' )
@@ -402,6 +405,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'abc' #( 'get_cache_token' )
 		'annotationlib' #()
 		'argparse' #()
+		'array' #( '_array_reconstructor' )
 		'ast' #()
 		'atexit' #( '_clear' '_ncallbacks' '_run_exitfuncs' 'register' 'unregister' )
 		'base64' #()
@@ -430,6 +434,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'gettext' #()
 		'glob' #( '_compile_pattern' )
 		'gzip' #()
+		'hashlib' #()
 		'heapq' #( 'heapify' 'heapify_max' 'heappop' 'heappop_max' 'heappush' 'heappush_max' 'heappushpop' 'heappushpop_max' 'heapreplace' 'heapreplace_max' )
 		'hmac' #()
 		'imaplib' #()
@@ -441,10 +446,12 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'mailbox' #()
 		'marshal' #( 'dump' 'dumps' 'load' 'loads' )
 		'mimetypes' #()
+		'modulefinder' #()
 		'netrc' #()
 		'ntpath' #()
 		'nturl2path' #()
 		'operator' #( 'abs' 'add' 'and_' 'call' 'concat' 'contains' 'countOf' 'delitem' 'eq' 'floordiv' 'ge' 'getitem' 'gt' 'iadd' 'iand' 'iconcat' 'ifloordiv' 'ilshift' 'imatmul' 'imod' 'imul' 'index' 'indexOf' 'inv' 'invert' 'ior' 'ipow' 'irshift' 'is_' 'is_none' 'is_not' 'is_not_none' 'isub' 'itruediv' 'ixor' 'le' 'length_hint' 'lshift' 'lt' 'matmul' 'mod' 'mul' 'ne' 'neg' 'not_' 'or_' 'pos' 'pow' 'rshift' 'setitem' 'sub' 'truediv' 'truth' 'xor' )
+		'optparse' #()
 		'pdb' #()
 		'pickle' #( '_dump' '_dumps' '_load' '_loads' )
 		'pickletools' #()
@@ -453,6 +460,7 @@ Object class >> ___cpythonNativeStdlibFunctions___ [
 		'plistlib' #()
 		'posixpath' #( 'normpath' 'splitroot' )
 		'pprint' #()
+		'py_compile' #()
 		'pyclbr' #()
 		'pydoc' #()
 		'pyexpat' #( 'ErrorString' 'ParserCreate' )
@@ -7261,9 +7269,16 @@ Object class >> value: positional value: kwargs [
 			((instance ___typeAttrBound___: dynInit) ___pyCallValue___: positional kw: kwargs)
 				@env0:___checkInitResult___.
 			^ instance].
+		"Only the doesNotUnderstand of this send itself is swallowed, as in
+		the synthesized method: one from inside an __init__ is a wrong
+		arity, for the backstop to report."
 		([instance @env0:perform: #'___init__:kw:' env: 1
 			withArguments: { positional. kwargs }]
-				@env0:on: MessageNotUnderstood do: [:ex | ex @env0:return: nil])
+				@env0:on: MessageNotUnderstood do: [:ex |
+					((ex @env0:receiver @env0:== instance)
+						and: [ex @env0:message @env0:selector @env0:== #'___init__:kw:'])
+							ifTrue: [ex @env0:return: nil]
+							ifFalse: [ex @env0:pass]])
 					@env0:___checkInitResult___.
 		^ instance].
 	"A class that takes no arguments refuses any, in CPython's words: object's
@@ -9519,7 +9534,28 @@ Object >> ___classChainAttrLookup___: aSym [
 	read paths; this store was the one that did not, so a class-body
 	``x = SomeDescriptor()'' (or a ``@functools.cached_property'', whose
 	rebinding lands right here) came back as the descriptor wrapped in a
-	MethodBinding rather than the value it computes."
+	MethodBinding rather than the value it computes.
+
+	The walk is ___classChainRawLookup___:'s, which answers the value as
+	stored."
+
+	| v |
+	v := self ___classChainRawLookup___: aSym.
+	v == nil ifTrue: [^ nil].
+	^ self ___classChainValue___: v
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___classChainRawLookup___: aSym [
+	"What ___classChainAttrLookup___: finds for aSym, AS STORED: no
+	descriptor asked, nothing bound -- or nil.  The same walk, with the same
+	rule that a nearer class's method outranks an ancestor's stored value.
+
+	For a caller that binds the value itself.  A metaclass's __call__ is one
+	(___grailMetaclassCallHandler___): read off the metaclass, a
+	``@staticmethod @deco def __call__'' came back as its bare function,
+	which then bound the class as a plain function would."
 
 	| start walker holder v |
 	start := (self isKindOf: Behavior)
@@ -9536,7 +9572,7 @@ Object >> ___classChainAttrLookup___: aSym [
 					ancestor's stored attribute."
 					(self ___methodDefinedFrom___: start upTo: walker name: aSym)
 						ifTrue: [^ nil].
-					^ self ___classChainValue___: v
+					^ v
 				]
 			]
 		].
@@ -9545,9 +9581,7 @@ Object >> ___classChainAttrLookup___: aSym [
 	"A secondary base's store, which the chain does not reach.  An attribute
 	read has asked already (___classAttrOverlayLookup___:name:); this is for a
 	caller that asks for the chain alone."
-	v := self ___secondaryBaseAttr___: start name: aSym.
-	v == nil ifTrue: [^ nil].
-	^ self ___classChainValue___: v
+	^ self ___secondaryBaseAttr___: start name: aSym
 
 ]
 
@@ -13029,6 +13063,10 @@ Object >> ___grailMetaclassCall___: positional kw: kwargs [
 		@env0:at: #'GrailMetaCallBypass' otherwise: nil.
 	(bypass @env0:notNil @env0:and: [bypass @env0:includes: self])
 		ifTrue: [^ #'___noMetaCall___'].
+	"A block is ___grailMetaclassCallBinding___:meta:'s: what a descriptor
+	answered, called as it stands."
+	(handler @env0:isKindOf: ExecBlock)
+		ifTrue: [^ handler @env0:value: positional value: kwargs].
 	^ handler @env1:value: positional value: kwargs
 
 ]
@@ -13047,6 +13085,48 @@ Object >> ___grailMetaclassCallable___ [
 	table := SessionTemps @env0:current @env0:at: #'GrailClassMetaclassCallable' otherwise: nil.
 	table == nil ifTrue: [^ nil].
 	^ table @env0:at: self otherwise: nil
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaclassCallBinding___: aValue meta: meta [
+	"What ``self(...)'' calls when the metaclass meta holds aValue for
+	__call__ and aValue is not a plain def: CPython's slot_tp_call looks
+	__call__ up on type(self) and binds it as any method lookup does
+	(Objects/typeobject.c, lookup_maybe_method).
+
+	  * a class is called as it stands -- typing's _TypedDictMeta says
+	    ``__call__ = dict'', so ``Movie(name='x')'' is a plain dict;
+	  * anything with a __get__ answers ``__get__(self, meta)'', which is how a
+	    function binds the class, a classmethod binds the METACLASS, a
+	    staticmethod gives its function back and a bound method itself;
+	  * anything else -- a builtin, a callable instance -- is called with the
+	    arguments alone.
+
+	It used to bind everything but a class and a staticmethod with
+	MethodBinding, which prepends the class: so a classmethod received the
+	class where CPython passes the metaclass, and ``':'.join'' or a callable
+	instance received it as an extra argument.  A descriptor's own __get__ was
+	never asked.
+
+	A MethodBinding is answered as it is, since it already takes the
+	(positional, keywords) pair; anything else is wrapped in a block that
+	___grailMetaclassCall___:kw: calls in env 0."
+
+	| target getter |
+	(aValue @env0:isKindOf: Behavior) ifTrue: [^ aValue].
+	target := aValue.
+	(aValue ___respondsTo___: #'___get__:kw:')
+		ifTrue: [target := aValue ___get__: { self. meta } kw: nil]
+		ifFalse: [
+			(aValue ___respondsTo___: #'__get__:_:')
+				ifTrue: [target := aValue __get__: self _: meta]
+				ifFalse: [
+					getter := aValue ___typeDunder___: #'__get__'.
+					getter @env0:isNil ifFalse: [
+						target := getter ___pyCallValue___: { aValue. self. meta } kw: nil]]].
+	(target @env0:isKindOf: MethodBinding) ifTrue: [^ target].
+	^ [:positional :kwargs | target ___pyCallValue___: positional kw: kwargs]
 
 ]
 
@@ -13084,15 +13164,16 @@ Object >> ___grailMetaclassCallHandler___ [
 	the class the way a def would; anything else is called as it stands."
 	handler := nil.
 	(self ___grailMetaclass___) @env0:ifNotNil: [:meta | | v |
+		"Raw, as the class dict holds it: the binding below is CPython's, and
+		the chain lookup's own would have unwrapped a staticmethod first."
 		v := (meta ___grailMetaclassClassAttr___: #'__call__')
-			@env0:ifNil: [meta ___classChainAttrLookup___: #'__call__'].
+			@env0:ifNil: [meta ___classChainRawLookup___: #'__call__'].
+		"A @classmethod or @staticmethod def is neither: it compiles onto the
+		metaclass's own class side, with an instance-side forwarder that the
+		method probe below would find and run against the wrong class."
+		v @env0:isNil ifTrue: [v := self ___grailMetaclassClassSideCall___: meta].
 		v @env0:notNil ifTrue: [
-			(v @env0:isKindOf: PyStaticMethod)
-				ifTrue: [handler := v @env0:dynamicInstVarAt: #'__func__']
-				ifFalse: [
-					handler := (v @env0:isKindOf: Behavior)
-						ifTrue: [v]
-						ifFalse: [MethodBinding instance: self callable: v]]]].
+			handler := self ___grailMetaclassCallBinding___: v meta: meta]].
 	handler @env0:isNil ifTrue: [
 		handler := self ___metaclassMethodFor___: #'__call__'].
 	tbl @env0:at: self put: (handler @env0:ifNil: [#'___noMetaCall___']).
@@ -13126,6 +13207,40 @@ Object >> ___grailMetaclassClassAttr___: aSym [
 			ifFalse: [^ nil].
 	^ [self @env0:perform: aSym env: 1]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaclassClassSideCall___: meta [
+	"The classmethod or staticmethod object a @classmethod or @staticmethod
+	``def __call__'' in meta's chain made, as meta's __dict__ holds it -- or
+	nil when the nearest __call__ is something else.
+
+	Such a def compiles onto the metaclass's CLASS side, and
+	Behavior >> ___grailInstallClassSideForwarders___ gives the metaclass an
+	instance-side forwarder, ``__call__: a  ^ self class __call__: a'', so
+	that the metaclass's own instances answer it.  ___metaclassMethodFor___:
+	found that forwarder and ran it with self the class being called, whose
+	class is its Smalltalk metaclass and not meta: ``C(1)'' was an
+	uncatchable doesNotUnderstand of #'__call__:'.
+
+	The nearest spelling decides, so that a plain def below a decorated one
+	still wins, and a forwarder's category is what marks a decorated def."
+
+	| family owner sel v |
+	family := self ___selectorFamilyFor___: #'__call__' string: '__call__'.
+	owner := nil.
+	sel := nil.
+	family @env0:do: [:s | | o |
+		o := meta @env0:whichClassIncludesSelector: s environmentId: 1.
+		(o @env0:notNil and: [owner @env0:isNil or: [o @env0:inheritsFrom: owner]])
+			ifTrue: [owner := o. sel := s]].
+	owner @env0:isNil ifTrue: [^ nil].
+	((owner @env0:categoryOfSelector: sel environmentId: 1)
+		@env0:= #'Grail-Class Side Forwarders') ifFalse: [^ nil].
+	v := owner ___classDict___ @env1:get: '__call__'.
+	(v @env0:isNil or: [v @env0:== None]) ifTrue: [^ nil].
+	^ v
 
 ]
 
@@ -20848,10 +20963,14 @@ Object >> ___raiseUnhashableType___ [
 	unhashable at creation has (ClassDefAst >> ___unhashableByClassBody___).
 
 	It reads the class at RUNTIME, so a SUBCLASS that does not define its own
-	__hash__ inherits the raise and reports ITSELF, which is what CPython does."
+	__hash__ inherits the raise and reports ITSELF, which is what CPython does.
+
+	The name is the type's tp_name (___pyTypeNameForError___), not the
+	GemStone class's: array.py defines its class as _array, and this said
+	``unhashable type: '_array''' where CPython says 'array.array'."
 
 	^ TypeError ___signal___: 'unhashable type: ''' @env0:,
-		(self @env0:class @env0:name @env0:asString) @env0:, ''''
+		self ___pyTypeNameForError___ @env0:asString @env0:, ''''
 
 ]
 

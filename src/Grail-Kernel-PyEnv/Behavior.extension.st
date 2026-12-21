@@ -705,6 +705,16 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 		self ___compileMethod: self ___grailCallByReadSource___
 			category: 'Grail-Class Side Forwarders'.
 		installed := true].
+	"The same for __init__, which instantiation calls through
+	``___init__:kw:'' whenever the class body has no instance-side def of it
+	(ClassDefAst >> emitInstantiationMethodFor:initSelector:emitter:).
+	Without it a ``@staticmethod def __init__(b)'' never ran: object's own
+	__init__ answered and refused the argument."
+	(self ___grailNeedsVarargsByRead___: '__init__') ifTrue: [
+		self ___compileMethod: (self ___grailForwarderByReadSourceFor___: #'___init__:kw:'
+				name: '__init__')
+			category: 'Grail-Class Side Forwarders'.
+		installed := true].
 	lf := String @env0:with: Character @env0:lf.
 	"A decorated __new__ needs no forwarder but does need the class READ to
 	prefer it: ``Sub.__new__'' over a base's ordinary ``def __new__'' is the
@@ -869,15 +879,32 @@ Behavior >> ___grailNeedsCallByRead___ [
 	have no ``___call__:kw:'', so a call of an instance with a keyword or a
 	wrong count found no __call__ at all."
 
-	| meta md |
+	^ self ___grailNeedsVarargsByRead___: '__call__'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailNeedsVarargsByRead___: aName [
+	"Does the receiver's class body define aName on the class side in fixed
+	forms only -- a @staticmethod, or a @classmethod, with no default, star or
+	keyword parameter -- so that the class side has no varargs
+	``_<aName>:kw:'' for the instance side to forward?"
+
+	| meta md sel |
 	meta := self @env0:class.
 	md := meta @env0:methodDictForEnv: 1.
-	(md == nil or: [md @env0:includesKey: #'___call__:kw:']) ifTrue: [^ false].
-	^ #(#'__call__' #'__call__:' #'__call__:_:' #'__call__:_:_:' #'__call__:_:_:_:'
-		#'__call__:_:_:_:_:' #'__call__:_:_:_:_:_:') @env0:anySatisfy: [:sel |
-			(md @env0:includesKey: sel)
-				and: [(meta @env0:categoryOfSelector: sel environmentId: 1)
-					@env0:= #'Grail-Class Methods']]
+	(md == nil
+		or: [md @env0:includesKey: (('_' @env0:, aName @env0:asString) @env0:, ':kw:') @env0:asSymbol])
+			ifTrue: [^ false].
+	sel := aName @env0:asString.
+	0 to: 6 do: [:n |
+		n @env0:= 1 ifTrue: [sel := sel @env0:, ':'].
+		n @env0:> 1 ifTrue: [sel := sel @env0:, '_:'].
+		((md @env0:includesKey: sel @env0:asSymbol)
+			and: [(meta @env0:categoryOfSelector: sel @env0:asSymbol environmentId: 1)
+				@env0:= #'Grail-Class Methods'])
+					ifTrue: [^ true]].
+	^ false
 
 ]
 

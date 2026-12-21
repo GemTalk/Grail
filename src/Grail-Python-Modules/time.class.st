@@ -36,6 +36,36 @@ time class >> ___centuryDirective___: aCharacter year: aYear month: aMonth day: 
 ]
 
 { #category : 'Grail-Private' }
+time class >> ___civilFromEpochDays___: someDays [
+	"{year. month. day. day of the year} of the date someDays after
+	1970-01-01 in the proleptic Gregorian calendar, for any integer --
+	Howard Hinnant's civil_from_days, whose ``//'' and ``\\'' floor, so a
+	day before the epoch needs no case of its own.  The inverse of
+	___epochDaysForYear___:_month:_day:, whose Date is proleptic Gregorian
+	too, and unlike DateTime it has no first or last year (#2895)."
+
+	| z era doe yoe doy mp day month year leap |
+	z := someDays + 719468.
+	era := z // 146097.
+	doe := z - (era * 146097).
+	yoe := (doe - (doe // 1460) + (doe // 36524) - (doe // 146096)) // 365.
+	doy := doe - ((365 * yoe) + (yoe // 4) - (yoe // 100)).
+	mp := ((5 * doy) + 2) // 153.
+	day := doy - (((153 * mp) + 2) // 5) + 1.
+	month := mp < 10 ifTrue: [mp + 3] ifFalse: [mp - 9].
+	year := yoe + (era * 400) + (month <= 2 ifTrue: [1] ifFalse: [0]).
+	leap := (year \\ 4 = 0) and: [(year \\ 100 ~= 0) or: [year \\ 400 = 0]].
+	^ {
+		year.
+		month.
+		day.
+		(#(0 31 59 90 120 151 181 212 243 273 304 334) at: month) + day
+			+ ((leap and: [month > 2]) ifTrue: [1] ifFalse: [0])
+	}
+
+]
+
+{ #category : 'Grail-Private' }
 time class >> ___epochDaysForYear___: y _month: m _day: d [
 	"Days since 1970-01-01 for a civil date; timezone-free."
 

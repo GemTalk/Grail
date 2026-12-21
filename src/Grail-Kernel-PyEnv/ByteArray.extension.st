@@ -30,7 +30,11 @@ ByteArray class >> ___bytesOfBuffer___: anObject [
 	other exporter holds -- or CPython's TypeError for an object with none."
 
 	(anObject isKindOf: bytes) ifTrue: [^ anObject].
-	^ [(memoryview __new__: anObject) tobytes]
+	"The view is released once its bytes are copied, so an exporter's
+	__release_buffer__ runs, as PyBuffer_Release runs it (#2815)."
+	^ [| view |
+		view := memoryview __new__: anObject.
+		[view tobytes] @env0:ensure: [view release]]
 		@env0:on: TypeError
 		do: [:ex | ex @env0:return: (TypeError ___signal___: ('a bytes-like object is required, not '''
 			@env0:, (bytes ___pyTypeNameOf___: anObject) @env0:, ''''))]
@@ -119,9 +123,15 @@ ByteArray class >> ___exportBuffer___: value [
 	bytes(x) constructor unwrapped that; ___bufferOperand___: did not, so
 	b''.join([obj]) refused every Python-level exporter.  Callers that run
 	before MemoryView.gs is filed (Bytearray.gs) come here rather than
-	naming memoryview themselves."
+	naming memoryview themselves.
+
+	A Python class's own __buffer__ is released as soon as its bytes are
+	copied (memoryview class >> ___bytesExportedBy___: says why, #2815); the
+	builtin exporters' __buffer__ answers bytes and holds nothing."
 
 	| exported |
+	(memoryview ___definesPythonHook___: #'__buffer__:' for: value) ifTrue: [
+		^ memoryview ___bytesExportedBy___: value].
 	exported := value @env1:__buffer__: 0.
 	(exported isKindOf: memoryview) ifTrue: [exported := exported @env1:tobytes].
 	(exported isKindOf: bytes) ifTrue: [^ exported].
@@ -498,13 +508,10 @@ ByteArray class >> __new__: source [
 	out-of-band tests rebuild with ``bytearray(pb)''.  Without this branch the
 	object fell through to iteration and raised ``not iterable''.  A bytes
 	answer is accepted too: that is what Grail's own memoryview>>__buffer__:
-	hands back, and what ___bufferOperand___: already takes from it."
+	hands back, and what ___bufferOperand___: already takes from it.
+	___exportBuffer___: releases the export once it is copied."
 	(source ___respondsTo___: #'__buffer__:') ifTrue: [
-		| exported |
-		exported := source @env1:__buffer__: 0.
-		(exported isKindOf: memoryview) ifTrue: [exported := exported @env1:tobytes].
-		(exported isKindOf: bytes) ifTrue: [^ self ___copyBytesOf___: exported].
-		TypeError ___signal___: '__buffer__ returned non-memoryview object'].
+		^ self ___copyBytesOf___: (ByteArray ___exportBuffer___: source)].
 
 	"If source is a list, tuple, or array, convert elements to bytes.
 	The length is re-read on every step (as CPython's _PyBytes_FromList does):
@@ -2793,11 +2800,7 @@ ByteArray >> ___searchOperand___: sub [
 	size0 := self @env0:size.
 	resolved := nil.
 	(sub ___respondsTo___: #'__buffer__:')
-		ifTrue: [
-			resolved := sub @env1:__buffer__: 0.
-			(resolved isKindOf: memoryview) ifTrue: [resolved := resolved tobytes].
-			(resolved isKindOf: bytes) ifFalse: [
-				TypeError ___signal___: '__buffer__ returned a non-buffer object']]
+		ifTrue: [resolved := ByteArray ___exportBuffer___: sub]
 		ifFalse: [
 			(sub ___hasIndexDunder___) ifTrue: [
 				resolved := bytes ___coerceIndex___: sub]].

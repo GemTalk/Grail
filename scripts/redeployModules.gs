@@ -21,6 +21,11 @@
 !   - otherwise from its recorded file, or, when that is gone, it is reported
 !     and skipped: it stays stale, and rebuilds (or raises) on its next import,
 !     as it would have anyway.
+! One of Grail's own STDLIB modules that this checkout no longer has (#removed:
+! the release removed it, or replaced it with a native module) is not rebuilt
+! but forgotten, before the passes, so what imports it rebuilds against its
+! replacement (#2820) -- unless something is stored against its classes, when
+! it is reported and left.
 ! A build failure is reported once, after the last pass, and only for a module no
 ! pass rebuilt: one that fails before a dependency and rebuilds after it is
 ! reported as rebuilt after a retry.  A failure that is a D10 refusal (a
@@ -42,13 +47,13 @@ dir ifNotNil: [
 %
 level 0
 run
-| out t0 apps rebuilt skipped failed peak |
+| out t0 apps rebuilt skipped failed removed peak |
 out := GsFile stdout.
 t0 := System _timeMs.
-rebuilt := 0. skipped := 0. failed := 0. peak := 0.
+rebuilt := 0. skipped := 0. failed := 0. removed := 0. peak := 0.
 apps := OrderedCollection with: nil.
 importlib ___grailApps___ ifNotNil: [:reg | reg keysDo: [:k | apps add: k]].
-apps do: [:app | | ns mods pass before failures foreign relocating relocate |
+apps do: [:app | | ns mods pass before failures foreign relocating relocate removing |
 	ns := importlib ___grailUseApp___: app.
 	"A FAILURE IS A MODULE'S LAST OUTCOME, NOT ITS FIRST.  A module rebuilt
 	before a deployed module it imports fails in that pass -- its import of a
@@ -80,16 +85,55 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate |
 	allowance (gemdb.modules.relocate's) for that import too, so every rebuild
 	runs with it for all of them."
 	relocating := Set new.
+	removing := Dictionary new.
 	mods isNil ifFalse: [(mods keys asSortedCollection: [:a :b | a <= b]) do: [:nm |
 		(importlib ___isCurrentModule___: nm) ifFalse: [
 			(importlib ___redeployPlanFor___: nm) ifNotNil: [:plan |
 				plan first == #relocated ifTrue: [relocating add: nm].
-				plan first == #recorded ifFalse: [
+				plan first == #removed ifTrue: [removing at: nm put: plan last].
+				(plan first == #recorded or: [plan first == #removed]) ifFalse: [
 					out nextPutAll: 'redeployModules: '
 						, (plan first == #relocated ifTrue: ['relocated '] ifFalse: ['moved '])
 						, (app ifNil: ['']) , ' ' , nm
 						, (plan first == #relocated ifTrue: [' (Grail source changed): '] ifFalse: [' (same source): '])
 						, (importlib ___deployedSourcePathOf___: nm) , ' -> ' , plan last; cr]]]]].
+	"GRAIL'S OWN STDLIB MODULES THIS CHECKOUT NO LONGER HAS (#removed) are
+	forgotten here, before the passes, so a module importing one rebuilds
+	against what replaces it -- a native module, or nothing -- instead of
+	binding the old body, and stops reading it as a changed dependency in
+	every session (#2820).  Forgetting drops the module's committed classes,
+	which would strand anything stored against them, so a module with a
+	stored instance of any of its classes is reported and left.
+	THE INSTANCE COUNT NEEDS A CLEAN TRANSACTION, so this commits first and
+	runs every check before the first forget: with changes pending,
+	___grailUninhabitedClassKeys___: answers nothing, and every module read
+	as inhabited.  An install's session always has one by now -- its first
+	import stamped the new runtime generation (importlib
+	___canonicalGenerationCheck___) -- so without this commit nothing was
+	ever removed, measured."
+	removing isEmpty ifFalse: [ | free |
+		(System needsCommit and: [System commitTransaction not]) ifTrue: [
+			out nextPutAll: 'redeployModules: COMMIT FAILED before checking removed modules'; cr.
+			ExitClientError signal: 'redeployModules commit failed' status: 1].
+		free := removing keys select: [:nm | | prefix keys |
+			prefix := nm , '.'.
+			keys := importlib ___canonicalClassRegistry___ keys select: [:k | | ks |
+				ks := k asString.
+				ks size > prefix size and: [(ks copyFrom: 1 to: prefix size) = prefix]].
+			(importlib ___grailUninhabitedClassKeys___: keys) size = keys size].
+		(removing keys asSortedCollection: [:a :b | a <= b]) do: [:nm |
+			(free includes: nm)
+				ifTrue: [
+					importlib ___forgetCanonicalModule___: nm.
+					removed := removed + 1.
+					out nextPutAll: 'redeployModules: removed ' , (app ifNil: ['']) , ' ' , nm
+						, ' (this Grail no longer has its source): ' , (removing at: nm); cr]
+				ifFalse: [
+					out nextPutAll: 'redeployModules: kept ' , (app ifNil: ['']) , ' ' , nm
+						, ': this Grail no longer has its source, but something is stored against its classes. Once that is migrated, gemdb.modules.forget(''' , nm , ''') and commit'; cr]].
+		System commitTransaction ifFalse: [
+			out nextPutAll: 'redeployModules: COMMIT FAILED forgetting removed modules'; cr.
+			ExitClientError signal: 'redeployModules commit failed' status: 1]].
 	relocate := [relocating do: [:r |
 		[importlib ___grailRelocateModule___: r] on: Error do: [:e | e return: nil]]].
 	"PASSES until one rebuilds nothing.  A rebuild moves the module's generation,
@@ -237,7 +281,8 @@ importlib ___grailUseApp___: nil.
 out nextPutAll: 'redeployModules: temporary object memory peaked at '; print: peak;
 	nextPutAll: '% of '; print: (System _tempObjSpaceMax // 1048576); nextPutAll: ' MB, after a module'; cr.
 out nextPutAll: 'redeployModules: ' ; print: rebuilt; nextPutAll: ' rebuilt, ';
-	print: skipped; nextPutAll: ' skipped, '; print: failed; nextPutAll: ' failed, in ';
+	print: skipped; nextPutAll: ' skipped, '; print: failed; nextPutAll: ' failed, ';
+	print: removed; nextPutAll: ' removed, in ';
 	print: (System _timeMs - t0); nextPutAll: ' ms'; cr.
 %
 logout

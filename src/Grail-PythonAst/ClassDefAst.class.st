@@ -6919,7 +6919,7 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 						nextPutAll: '((___kw___ @env0:notNil) @env0:and: [___kw___ @env0:notEmpty]) ifTrue: [TypeError ___signal___: ''tuple() takes no keyword arguments''].';
 						nextPutAll: lf]
 			]
-			ifFalse: [self firstBaseIsDict
+			ifFalse: [(self firstBaseIsDict and: [self definesOwnNew not])
 				ifTrue: [
 					"dict subclasses — allocate an empty instance (of the
 					subclass), then, ONLY when the subclass does not
@@ -6929,9 +6929,17 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 					__init__ must NOT be auto-populated (its __init__ owns
 					that, and may or may not call super().__init__); that
 					case falls through to the static __init__ dispatch
-					below.  ``self new'' keeps the subclass storage; a user
-					__new__ on a dict subclass is bypassed (same documented
-					limitation as the str/tuple paths)."
+					below.  ``self new'' keeps the subclass storage.
+
+					A subclass that defines its OWN __new__ falls through to
+					the runtime allocator below, as the str and tuple paths
+					do, so that __new__ runs: this path used to bypass it, so
+					CPython's pure-Python OrderedDict, which builds its
+					linked list in __new__, had no list when __init__ ran
+					(test_ordered_dict).  The allocator's
+					___pyBuiltinSubclassInit___:kw:new: populates it, as it
+					already did for ``class C(base)'' with base bound to
+					dict."
 					src nextPutAll: 'instance := self @env0:new.'; nextPutAll: lf.
 					initSelector isNil ifTrue: [
 						src nextPutAll: 'instance @env1:___initFrom___: ___pos___ kw: ___kw___.'; nextPutAll: lf]]
@@ -7011,10 +7019,18 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 		NamedTuple subclasses inherit field-binding init from the
 		stub).  MessageNotUnderstood is swallowed so plain-old data
 		classes without any __init__ in the hierarchy keep their
-		zero-arg ``new`` semantics."
+		zero-arg ``new`` semantics.
+
+		Only the one this send raises, for the instance itself.  One raised
+		INSIDE an __init__ it reached is how a call of the wrong arity
+		surfaces, which the env-1 DNU backstop turns into CPython's
+		TypeError: a ``@staticmethod def __init__(b, c)'' called as
+		``C(1)'' did nothing at all."
 		src
 			nextPutAll: '([instance perform: #''___init__:kw:'' env: 1 withArguments:';
-			nextPutAll: ' (Array @env0:with: ___pos___ @env0:with: ___kw___)] @env0:on: MessageNotUnderstood do: [:___ex | nil]) @env0:___checkInitResult___.';
+			nextPutAll: ' (Array @env0:with: ___pos___ @env0:with: ___kw___)] @env0:on: MessageNotUnderstood do: [:___ex |';
+			nextPutAll: ' ((___ex @env0:receiver @env0:== instance) @env0:and: [___ex @env0:message @env0:selector @env0:== #''___init__:kw:''])';
+			nextPutAll: ' ifTrue: [nil] ifFalse: [___ex @env0:pass]]) @env0:___checkInitResult___.';
 			nextPutAll: lf.
 	].
 	src nextPutAll: '^ instance'.
