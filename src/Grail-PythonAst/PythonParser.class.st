@@ -4222,7 +4222,7 @@ PythonParser >> ___rewriteGenericFunctionAt___: i typeParams: params decorators:
 	test_bound)."
 
 	| defAt nameTok pOpen pClose colon range name w ref out names
-	  segments defaults inClassBody |
+	  segments defaults inClassBody endRef |
 	defAt := ((tokens at: i) isKeyword: 'async') ifTrue: [i + 1] ifFalse: [i].
 	nameTok := tokens at: defAt + 1.
 	pOpen := (self ___indexOfClose___: defAt + 2) + 1.
@@ -4277,7 +4277,9 @@ PythonParser >> ___rewriteGenericFunctionAt___: i typeParams: params decorators:
 	self ___synthType: #DEDENT like: ref into: out.
 	self ___synth: name , '.__type_params__ = (' , names , ')' like: ref into: out.
 	self ___synthType: #NEWLINE like: ref into: out.
-	self ___synth: 'return ' , name like: ref into: out.
+	"The scope ends where the def does (___synthSpanRef___:endingAt:)."
+	endRef := self ___synthSpanRef___: ref endingAt: (range at: 2).
+	self ___synth: 'return ' , name like: endRef into: out.
 	self ___synthType: #NEWLINE like: ref into: out.
 	self ___synthType: #DEDENT like: ref into: out.
 	inClassBody ifTrue: [self ___synthType: #DEDENT like: ref into: out].
@@ -4292,7 +4294,7 @@ PythonParser >> ___rewriteGenericFunctionAt___: i typeParams: params decorators:
 	self ___synth: ')' like: ref into: out.
 	decoRanges size timesRepeat: [self ___synth: ')' like: ref into: out].
 	self ___synthType: #NEWLINE like: ref into: out.
-	self ___synth: 'del ' , w like: ref into: out.
+	self ___synth: 'del ' , w like: endRef into: out.
 	self ___synthType: #NEWLINE like: ref into: out.
 	tokens := (tokens copyFrom: 1 to: position - 1) , out asArray
 		, (tokens copyFrom: (range at: 3) + 1 to: tokens size).
@@ -4359,7 +4361,7 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 	statement."
 
 	| i decoRanges kwTok nameTok isDef isClass lb rb params w ref out names c indent
-	  bodyStart bodyEnd end name segs valueEnd inClassBody bindings outer |
+	  bodyStart bodyEnd end name segs valueEnd inClassBody bindings outer endRef |
 	i := position.
 	decoRanges := OrderedCollection new.
 	[i <= tokens size and: [(tokens at: i) isOp: '@']] whileTrue: [
@@ -4495,7 +4497,9 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 			what Behavior >> __type_params__ reads."
 			self ___synth: name , '.__type_params__ = (' , names , ')' like: ref into: out.
 			self ___synthType: #NEWLINE like: ref into: out.
-			self ___synth: 'return ' , name like: ref into: out]
+			"The scope ends where the class does (___synthSpanRef___:endingAt:)."
+			endRef := self ___synthSpanRef___: ref endingAt: bodyEnd.
+			self ___synth: 'return ' , name like: endRef into: out]
 		ifFalse: [
 			self ___checkTypeAliasValueAt___: rb + 1 params: lb.
 			self ___checkTypeParams___: params.
@@ -4504,6 +4508,7 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 				and: [((tokens at: end) isOp: ';') not]]] whileTrue: [end := end + 1].
 			end > tokens size ifTrue: [^ false].
 			valueEnd := end - 1.
+			endRef := self ___synthSpanRef___: ref endingAt: valueEnd.
 			self ___synth: 'return ___typing___._grail_type_alias(''' , name , ''', lambda:'
 				like: ref into: out.
 			rb + 2 to: valueEnd do: [:k | out add: (tokens at: k)].
@@ -4518,7 +4523,9 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 	self ___synth: w , '()' like: ref into: out.
 	decoRanges size timesRepeat: [self ___synth: ')' like: ref into: out].
 	self ___synthType: #NEWLINE like: ref into: out.
-	self ___synth: 'del ' , w like: ref into: out.
+	"Last in a class body, the ``del'' ends that body: it ends where the
+	statement does, so the body's span takes the statement in."
+	self ___synth: 'del ' , w like: endRef into: out.
 	self ___synthType: #NEWLINE like: ref into: out.
 	tokens := (tokens copyFrom: 1 to: position - 1) , out asArray
 		, (tokens copyFrom: end + 1 to: tokens size).
@@ -5231,6 +5238,43 @@ PythonParser >> ___synth: aString like: refTok into: out [
 										type := #OP]]].
 				self ___synthType: type value: value like: refTok into: out.
 				i := j]]
+
+]
+
+{ #category : 'Grail-parsing - type params' }
+PythonParser >> ___synthSpanRef___: refTok endingAt: lastIndex [
+	"A token to place the LAST synthesized statements of a PEP 695 rewrite
+	with: it starts where refTok does, at the statement's keyword, and ends
+	where the last token at or before lastIndex that occupies source text
+	ends -- the end of the statement as written.
+
+	The rewritten statement's own tokens all sit at the keyword, so the span
+	of anything that ENDS with them ended there too: the scope function, whose
+	last statement is ``return f'', and a class body whose last statement is
+	the ``del'' of a generic method's scope.  A def's span is the slice of
+	Python an IR method carries, so the scope function's slice was the bare
+	``def'' and a class body's stopped at its last generic method's keyword.
+	Every name read from the slice was then lost: the generic function's own
+	frame, and those of the defs inside it, were ``<nested>'', and a class
+	body's last generic method was named for the method before it, whose
+	lines took in the rest (#2850).  Only the end moves, so the lines and
+	columns these statements report are the keyword's, as before."
+
+	| i tok |
+	i := lastIndex.
+	[i >= 1] whileTrue: [
+		tok := tokens at: i.
+		(tok isNewline
+			or: [tok isEndMarker
+			or: [tok type == #'INDENT'
+			or: [tok type == #'DEDENT']]]) ifFalse: [
+				^ (PythonToken type: refTok type value: refTok value
+					line: refTok line position: refTok position)
+					endPosition: (tok endPosition ifNil: [tok position]);
+					endLine: (tok endLine ifNil: [tok line]);
+					yourself].
+		i := i - 1].
+	^ refTok
 
 ]
 
