@@ -1,10 +1,13 @@
-# GRAIL minimal inspect stub.
+# GRAIL: inspect, part Grail's own and part CPython 3.14.8's.
 #
-# CPython's inspect is large (~3000 lines) and pokes deep into
-# CPython frame internals.  Grail needs a handful of predicate
-# functions that downstream packages call at runtime.  Defaults
-# err on the side of False so callers fall into their non-special
-# paths.  Expand on demand.
+# It began as a stub of the predicates that packages call at runtime, and
+# grew as they needed more.  What reads CPython's frame and code internals
+# is Grail's own: the predicates, getsource and its file lookups, getattr_static,
+# getfullargspec, getclosurevars, and Signature, Parameter and BoundArguments.
+# The rest is CPython's, verbatim or with a GRAIL comment where it differs:
+# __all__, getmembers, getdoc, getcomments, getmodule, unwrap, getblock with
+# BlockFinder, getcallargs, getargvalues, the generator and coroutine state
+# and locals functions, getinnerframes, trace, FrameInfo and Traceback.
 
 # Underscored so ``from inspect import *`` does not re-export them, which is
 # what CPython's own inspect does with its imports.
@@ -16,6 +19,118 @@ import types as _types
 # PEP 695 fixture module nested in test_inspect uses it.
 from annotationlib import get_annotations  # re-exported
 from collections import namedtuple as _namedtuple
+
+
+# CPython's own list, verbatim.  Grail defines every name in it.
+__all__ = [
+    "AGEN_CLOSED",
+    "AGEN_CREATED",
+    "AGEN_RUNNING",
+    "AGEN_SUSPENDED",
+    "ArgInfo",
+    "Arguments",
+    "Attribute",
+    "BlockFinder",
+    "BoundArguments",
+    "BufferFlags",
+    "CORO_CLOSED",
+    "CORO_CREATED",
+    "CORO_RUNNING",
+    "CORO_SUSPENDED",
+    "CO_ASYNC_GENERATOR",
+    "CO_COROUTINE",
+    "CO_GENERATOR",
+    "CO_ITERABLE_COROUTINE",
+    "CO_NESTED",
+    "CO_NEWLOCALS",
+    "CO_NOFREE",
+    "CO_OPTIMIZED",
+    "CO_VARARGS",
+    "CO_VARKEYWORDS",
+    "CO_HAS_DOCSTRING",
+    "CO_METHOD",
+    "ClassFoundException",
+    "ClosureVars",
+    "EndOfBlock",
+    "FrameInfo",
+    "FullArgSpec",
+    "GEN_CLOSED",
+    "GEN_CREATED",
+    "GEN_RUNNING",
+    "GEN_SUSPENDED",
+    "Parameter",
+    "Signature",
+    "TPFLAGS_IS_ABSTRACT",
+    "Traceback",
+    "classify_class_attrs",
+    "cleandoc",
+    "currentframe",
+    "findsource",
+    "formatannotation",
+    "formatannotationrelativeto",
+    "formatargvalues",
+    "get_annotations",
+    "getabsfile",
+    "getargs",
+    "getargvalues",
+    "getasyncgenlocals",
+    "getasyncgenstate",
+    "getattr_static",
+    "getblock",
+    "getcallargs",
+    "getclasstree",
+    "getclosurevars",
+    "getcomments",
+    "getcoroutinelocals",
+    "getcoroutinestate",
+    "getdoc",
+    "getfile",
+    "getframeinfo",
+    "getfullargspec",
+    "getgeneratorlocals",
+    "getgeneratorstate",
+    "getinnerframes",
+    "getlineno",
+    "getmembers",
+    "getmembers_static",
+    "getmodule",
+    "getmodulename",
+    "getmro",
+    "getouterframes",
+    "getsource",
+    "getsourcefile",
+    "getsourcelines",
+    "indentsize",
+    "isabstract",
+    "isasyncgen",
+    "isasyncgenfunction",
+    "isawaitable",
+    "isbuiltin",
+    "isclass",
+    "iscode",
+    "iscoroutine",
+    "iscoroutinefunction",
+    "isdatadescriptor",
+    "isframe",
+    "isfunction",
+    "isgenerator",
+    "isgeneratorfunction",
+    "isgetsetdescriptor",
+    "ismemberdescriptor",
+    "ismethod",
+    "ismethoddescriptor",
+    "ismethodwrapper",
+    "ismodule",
+    "ispackage",
+    "isroutine",
+    "istraceback",
+    "markcoroutinefunction",
+    "signature",
+    "stack",
+    "trace",
+    "unwrap",
+    "walktree",
+]
 
 
 # CPython's code-object flag bits, exposed here because that is where Python
@@ -289,6 +404,54 @@ def getasyncgenstate(agen):
     return AGEN_CREATED
 
 
+def getgeneratorlocals(generator):
+    """
+    Get the mapping of generator local variables to their current values.
+
+    A dict is returned, with the keys the local variable names and values the
+    bound values."""
+
+    if not isgenerator(generator):
+        raise TypeError("{!r} is not a Python generator".format(generator))
+
+    frame = getattr(generator, "gi_frame", None)
+    if frame is not None:
+        return generator.gi_frame.f_locals
+    else:
+        return {}
+
+
+def getcoroutinelocals(coroutine):
+    """
+    Get the mapping of coroutine local variables to their current values.
+
+    A dict is returned, with the keys the local variable names and values the
+    bound values."""
+    frame = getattr(coroutine, "cr_frame", None)
+    if frame is not None:
+        return frame.f_locals
+    else:
+        return {}
+
+
+def getasyncgenlocals(agen):
+    """
+    Get the mapping of asynchronous generator local variables to their current
+    values.
+
+    A dict is returned, with the keys the local variable names and values the
+    bound values."""
+
+    if not isasyncgen(agen):
+        raise TypeError(f"{agen!r} is not a Python async generator")
+
+    frame = getattr(agen, "ag_frame", None)
+    if frame is not None:
+        return agen.ag_frame.f_locals
+    else:
+        return {}
+
+
 def isbuiltin(obj):
     """CPython's test, ``isinstance(obj, types.BuiltinFunctionType)``.  Grail's
     builtin callables report that type since #1436 (BoundMethod >> __class__);
@@ -503,6 +666,143 @@ def getfullargspec(func):
 
     return FullArgSpec(posonlyargs + args, varargs, varkw, defaults,
                        kwonlyargs, kwdefaults, annotations)
+
+
+ArgInfo = _namedtuple('ArgInfo', 'args varargs keywords locals')
+
+def getargvalues(frame):
+    """Get information about arguments passed into a particular frame.
+
+    A tuple of four things is returned: (args, varargs, varkw, locals).
+    'args' is a list of the argument names.
+    'varargs' and 'varkw' are the names of the * and ** arguments or None.
+    'locals' is the locals dictionary of the given frame."""
+    args, varargs, varkw = getargs(frame.f_code)
+    return ArgInfo(args, varargs, varkw, frame.f_locals)
+
+
+def formatargvalues(args, varargs, varkw, locals,
+                    formatarg=str,
+                    formatvarargs=lambda name: '*' + name,
+                    formatvarkw=lambda name: '**' + name,
+                    formatvalue=lambda value: '=' + repr(value)):
+    """Format an argument spec from the 4 values returned by getargvalues.
+
+    The first four arguments are (args, varargs, varkw, locals).  The
+    next four arguments are the corresponding optional formatting functions
+    that are called to turn names and values into strings.  The ninth
+    argument is an optional function to format the sequence of arguments."""
+    def convert(name, locals=locals,
+                formatarg=formatarg, formatvalue=formatvalue):
+        return formatarg(name) + formatvalue(locals[name])
+    specs = []
+    for i in range(len(args)):
+        specs.append(convert(args[i]))
+    if varargs:
+        specs.append(formatvarargs(varargs) + formatvalue(locals[varargs]))
+    if varkw:
+        specs.append(formatvarkw(varkw) + formatvalue(locals[varkw]))
+    return '(' + ', '.join(specs) + ')'
+
+
+def _missing_arguments(f_name, argnames, pos, values):
+    names = [repr(name) for name in argnames if name not in values]
+    missing = len(names)
+    if missing == 1:
+        s = names[0]
+    elif missing == 2:
+        s = "{} and {}".format(*names)
+    else:
+        tail = ", {} and {}".format(*names[-2:])
+        del names[-2:]
+        s = ", ".join(names) + tail
+    raise TypeError("%s() missing %i required %s argument%s: %s" %
+                    (f_name, missing,
+                      "positional" if pos else "keyword-only",
+                      "" if missing == 1 else "s", s))
+
+
+def _too_many(f_name, args, kwonly, varargs, defcount, given, values):
+    atleast = len(args) - defcount
+    kwonly_given = len([arg for arg in kwonly if arg in values])
+    if varargs:
+        plural = atleast != 1
+        sig = "at least %d" % (atleast,)
+    elif defcount:
+        plural = True
+        sig = "from %d to %d" % (atleast, len(args))
+    else:
+        plural = len(args) != 1
+        sig = str(len(args))
+    kwonly_sig = ""
+    if kwonly_given:
+        msg = " positional argument%s (and %d keyword-only argument%s)"
+        kwonly_sig = (msg % ("s" if given != 1 else "", kwonly_given,
+                             "s" if kwonly_given != 1 else ""))
+    raise TypeError("%s() takes %s positional argument%s but %d%s %s given" %
+            (f_name, sig, "s" if plural else "", given, kwonly_sig,
+             "was" if given == 1 and not kwonly_given else "were"))
+
+
+def getcallargs(func, /, *positional, **named):
+    """Get the mapping of arguments to values.
+
+    A dict is returned, with keys the function argument names (including the
+    names of the * and ** arguments, if any), and values the respective bound
+    values from 'positional' and 'named'."""
+    spec = getfullargspec(func)
+    args, varargs, varkw, defaults, kwonlyargs, kwonlydefaults, ann = spec
+    f_name = func.__name__
+    arg2value = {}
+
+
+    if ismethod(func) and func.__self__ is not None:
+        # implicit 'self' (or 'cls' for classmethods) argument
+        positional = (func.__self__,) + positional
+    num_pos = len(positional)
+    num_args = len(args)
+    num_defaults = len(defaults) if defaults else 0
+
+    n = min(num_pos, num_args)
+    for i in range(n):
+        arg2value[args[i]] = positional[i]
+    if varargs:
+        arg2value[varargs] = tuple(positional[n:])
+    possible_kwargs = set(args + kwonlyargs)
+    if varkw:
+        arg2value[varkw] = {}
+    for kw, value in named.items():
+        if kw not in possible_kwargs:
+            if not varkw:
+                raise TypeError("%s() got an unexpected keyword argument %r" %
+                                (f_name, kw))
+            arg2value[varkw][kw] = value
+            continue
+        if kw in arg2value:
+            raise TypeError("%s() got multiple values for argument %r" %
+                            (f_name, kw))
+        arg2value[kw] = value
+    if num_pos > num_args and not varargs:
+        _too_many(f_name, args, kwonlyargs, varargs, num_defaults,
+                   num_pos, arg2value)
+    if num_pos < num_args:
+        req = args[:num_args - num_defaults]
+        for arg in req:
+            if arg not in arg2value:
+                _missing_arguments(f_name, req, True, arg2value)
+        for i, arg in enumerate(args[num_args - num_defaults:]):
+            if arg not in arg2value:
+                arg2value[arg] = defaults[i]
+    missing = 0
+    for kwarg in kwonlyargs:
+        if kwarg not in arg2value:
+            if kwonlydefaults and kwarg in kwonlydefaults:
+                arg2value[kwarg] = kwonlydefaults[kwarg]
+            else:
+                missing += 1
+    if missing:
+        _missing_arguments(f_name, kwonlyargs, False, arg2value)
+    return arg2value
 
 
 class _FullArgSpec:
@@ -720,6 +1020,13 @@ def formatannotation(annotation, base_module=None, *, quote_annotation_strings=T
     if isinstance(name, str):
         return name
     return repr(annotation)
+
+
+def formatannotationrelativeto(object):
+    module = getattr(object, '__module__', None)
+    def _formatannotation(annotation):
+        return formatannotation(annotation, module)
+    return _formatannotation
 
 
 def _annotations_for_render(func):
@@ -1976,43 +2283,31 @@ Signature._bound_arguments_cls = BoundArguments
 def getblock(lines):
     """Extract the block of code at the top of the given list of lines.
 
-    CPython feeds tokenize's tokens to BlockFinder.  This finds the end with
-    the parser instead, written when Grail's tokenize was a stub with no
-    generate_tokens: the block ends before the first later line indented no deeper than its first
-    line at which what came before PARSES -- so a decorator, a signature split
-    over lines, or a body ending in a dedented bracket do not end it early.
-    Trailing blank lines are not part of it, as in CPython.  A block that never
-    parses (a lambda inside an expression) is its first line.
+    CPython's: tokenize's tokens, fed to BlockFinder.  Grail's used to find
+    the end with the parser instead, from when its tokenize was a stub with no
+    generate_tokens.  That took in every comment line after the block and
+    stopped one-line and unbalanced blocks in the wrong place (test_inspect's
+    TestOneliners, TestBuggyCases and TestBlockComments).  tokenize is
+    imported here, as BlockFinder imports it, because it costs a compile the
+    first time a session imports it.
     """
-    import ast
-    if not lines:
-        return lines
-    first = lines[0]
-    base = first[:len(first) - len(first.lstrip())]
-
-    def parses(k):
-        src = ''.join(l[len(base):] if l.startswith(base) else l.lstrip()
-                      for l in lines[:k])
+    import tokenize
+    blockfinder = BlockFinder()
+    try:
+        tokens = tokenize.generate_tokens(iter(lines).__next__)
+        for _token in tokens:
+            blockfinder.tokeneater(*_token)
+    except (EndOfBlock, IndentationError):
+        pass
+    except SyntaxError as e:
+        if "unmatched" not in e.msg:
+            raise e from None
+        _, *_token_info = _token
         try:
-            ast.parse(src)
-            return True
-        except SyntaxError:
-            return False
-
-    for k in range(1, len(lines) + 1):
-        if k < len(lines):
-            nxt = lines[k]
-            if not nxt.strip():
-                continue
-            indent = nxt[:len(nxt) - len(nxt.lstrip())]
-            if len(indent) > len(base) or nxt.lstrip().startswith('#'):
-                continue
-        if parses(k):
-            end = k
-            while end > 1 and not lines[end - 1].strip():
-                end -= 1
-            return lines[:end]
-    return lines[:1]
+            blockfinder.tokeneater(tokenize.NEWLINE, *_token_info)
+        except (EndOfBlock, IndentationError):
+            pass
+    return lines[:blockfinder.last]
 
 
 def getsourcelines(object):
@@ -2214,12 +2509,39 @@ def findsource(object):
     raise OSError('could not find code object')
 
 
-FrameInfo = _namedtuple(
-    'FrameInfo', 'frame filename lineno function code_context index')
+class ClassFoundException(Exception):
+    pass
 
 
-Traceback = _namedtuple(
-    'Traceback', 'filename lineno function code_context index')
+# CPython's, which carry ``positions'' beside the tuple fields.  It is None
+# here: Grail's frames carry a line number but no column range.
+_Traceback = _namedtuple('_Traceback', 'filename lineno function code_context index')
+
+class Traceback(_Traceback):
+    def __new__(cls, filename, lineno, function, code_context, index, *, positions=None):
+        instance = super().__new__(cls, filename, lineno, function, code_context, index)
+        instance.positions = positions
+        return instance
+
+    def __repr__(self):
+        return ('Traceback(filename={!r}, lineno={!r}, function={!r}, '
+               'code_context={!r}, index={!r}, positions={!r})'.format(
+                self.filename, self.lineno, self.function, self.code_context,
+                self.index, self.positions))
+
+
+_FrameInfo = _namedtuple('_FrameInfo', ('frame',) + Traceback._fields)
+class FrameInfo(_FrameInfo):
+    def __new__(cls, frame, filename, lineno, function, code_context, index, *, positions=None):
+        instance = super().__new__(cls, frame, filename, lineno, function, code_context, index)
+        instance.positions = positions
+        return instance
+
+    def __repr__(self):
+        return ('FrameInfo(frame={!r}, filename={!r}, lineno={!r}, function={!r}, '
+               'code_context={!r}, index={!r}, positions={!r})'.format(
+                self.frame, self.filename, self.lineno, self.function,
+                self.code_context, self.index, self.positions))
 
 
 def getframeinfo(frame, context=1):
@@ -2318,6 +2640,33 @@ def currentframe():
         return _sys._getframe(1)
     except BaseException:
         return None
+
+
+def getlineno(frame):
+    """Get the line number from a frame object, allowing for optimization."""
+    # FrameType.f_lineno is now a descriptor that grovels co_lnotab
+    return frame.f_lineno
+
+
+def getinnerframes(tb, context=1):
+    """Get a list of records for a traceback's frame and all lower frames.
+
+    Each record contains a frame object, filename, line number, function
+    name, a list of lines of context, and index within the context."""
+    framelist = []
+    while tb:
+        traceback_info = getframeinfo(tb, context)
+        frameinfo = (tb.tb_frame,) + traceback_info
+        framelist.append(FrameInfo(*frameinfo, positions=traceback_info.positions))
+        tb = tb.tb_next
+    return framelist
+
+
+def trace(context=1):
+    """Return a list of records for the stack below the current exception."""
+    exc = _sys.exception()
+    tb = None if exc is None else exc.__traceback__
+    return getinnerframes(tb, context)
 
 
 _sentinel = object()
@@ -2492,57 +2841,204 @@ def cleandoc(doc):
     return '\n'.join(lines)
 
 
-def unwrap(func, *, stop=None):
-    """Follow the __wrapped__ chain (functools.wraps leaves it);
-    Grail's wraps stub doesn't set __wrapped__, so this is usually
-    the identity."""
-    seen = set()
-    while True:
-        wrapped = getattr(func, "__wrapped__", None)
-        if wrapped is None:
-            return func
-        if stop is not None and stop(func):
-            return func
-        marker = id(wrapped)
-        if marker in seen:
-            raise ValueError("wrapper loop when unwrapping {!r}".format(func))
-        seen.add(marker)
-        func = wrapped
+def indentsize(line):
+    """Return the indent size, in spaces, at the start of a line of text."""
+    expline = line.expandtabs()
+    return len(expline) - len(expline.lstrip())
 
+
+def unwrap(func, *, stop=None):
+    """Get the object wrapped by *func*.
+
+   Follows the chain of :attr:`__wrapped__` attributes returning the last
+   object in the chain.
+
+   *stop* is an optional callback accepting an object in the wrapper chain
+   as its sole argument that allows the unwrapping to be terminated early if
+   the callback returns a true value. If the callback never returns a true
+   value, the last object in the chain is returned as usual. For example,
+   :func:`signature` uses this to stop unwrapping if any object in the
+   chain has a ``__signature__`` attribute defined.
+
+   :exc:`ValueError` is raised if a cycle is encountered.
+
+    """
+    f = func  # remember the original func for error reporting
+    # Memoise by id to tolerate non-hashable objects, but store objects to
+    # ensure they aren't destroyed, which would allow their IDs to be reused.
+    memo = {id(f): f}
+    recursion_limit = _sys.getrecursionlimit()
+    while not isinstance(func, type) and hasattr(func, '__wrapped__'):
+        if stop is not None and stop(func):
+            break
+        func = func.__wrapped__
+        id_func = id(func)
+        if (id_func in memo) or (len(memo) >= recursion_limit):
+            raise ValueError('wrapper loop when unwrapping {!r}'.format(f))
+        memo[id_func] = func
+    return func
+
+
+# Information about modules
+modulesbyfile = {}
+_filesbymodname = {}
 
 def getmodule(object, _filename=None):
-    """Return the module an object was defined in, or None if not found.
-
-    Was a stub answering None, which is a defensible answer for the parts of
-    CPython's version that walk source files -- Grail has no source-line cache
-    to consult -- but not for the part that simply reads __module__ and looks
-    it up in sys.modules.  pydoc's first line of output is built from this:
-    ``Help on class Color in module test.test_enum'' loses everything after
-    ``Color'' when it answers None.
-
-    CPython also falls back to matching the object's FILE against every loaded
-    module's file, for objects whose __module__ is wrong or missing.  That path
-    is not reproduced -- most of Grail's deployed modules carry no __file__ to
-    match against -- so an object with no usable __module__ answers None here,
-    as it did before.
-    """
-
+    """Return the module an object was defined in, or None if not found."""
+    import os
     if ismodule(object):
         return object
-    modname = getattr(object, '__module__', None)
-    if modname is not None:
-        try:
-            return _sys.modules.get(modname)
-        except (TypeError, AttributeError):
+    if hasattr(object, '__module__'):
+        return _sys.modules.get(object.__module__)
+
+    # Try the filename to modulename cache
+    if _filename is not None and _filename in modulesbyfile:
+        return _sys.modules.get(modulesbyfile[_filename])
+    # Try the cache again with the absolute file name
+    try:
+        file = getabsfile(object, _filename)
+    except (TypeError, FileNotFoundError):
+        return None
+    if file in modulesbyfile:
+        return _sys.modules.get(modulesbyfile[file])
+    # Update the filename to module name cache and check yet again
+    # Copy _sys.modules in order to cope with changes while iterating
+    for modname, module in _sys.modules.copy().items():
+        if ismodule(module) and hasattr(module, '__file__'):
+            f = module.__file__
+            if f == _filesbymodname.get(modname, None):
+                # Have already mapped this module, so skip it
+                continue
+            _filesbymodname[modname] = f
+            f = getabsfile(module)
+            # Always map to the name the module knows itself by
+            modulesbyfile[f] = modulesbyfile[
+                os.path.realpath(f)] = module.__name__
+    if file in modulesbyfile:
+        return _sys.modules.get(modulesbyfile[file])
+    # Check the main module
+    # GRAIL: .get, not [] -- a Grail session that is not running a script
+    # (the CPython-suite harness, an embedded session) has no __main__.
+    main = _sys.modules.get('__main__')
+    if not hasattr(object, '__name__'):
+        return None
+    if main is not None and hasattr(main, object.__name__):
+        mainobject = getattr(main, object.__name__)
+        if mainobject is object:
+            return main
+    # Check builtins
+    builtin = _sys.modules['builtins']
+    if hasattr(builtin, object.__name__):
+        builtinobject = getattr(builtin, object.__name__)
+        if builtinobject is object:
+            return builtin
+
+
+def getmodulename(path):
+    """Return the module name for a given file, or None."""
+    import importlib.machinery
+    import os
+    fname = os.path.basename(path)
+    # Check for paths that look like an actual module file
+    suffixes = [(-len(suffix), suffix)
+                    for suffix in importlib.machinery.all_suffixes()]
+    suffixes.sort() # try longest suffixes first, in case they overlap
+    for neglen, suffix in suffixes:
+        if fname.endswith(suffix):
+            return fname[:neglen]
+    return None
+
+
+def _findclass(func):
+    cls = _sys.modules.get(func.__module__)
+    if cls is None:
+        return None
+    for name in func.__qualname__.split('.')[:-1]:
+        cls = getattr(cls, name)
+    if not isclass(cls):
+        return None
+    return cls
+
+def _finddoc(obj):
+    import types
+    if isclass(obj):
+        for base in obj.__mro__:
+            if base is not object:
+                try:
+                    doc = base.__doc__
+                except AttributeError:
+                    continue
+                if doc is not None:
+                    return doc
+        return None
+
+    if ismethod(obj):
+        name = obj.__func__.__name__
+        self = obj.__self__
+        if (isclass(self) and
+            getattr(getattr(self, name, None), '__func__') is obj.__func__):
+            # classmethod
+            cls = self
+        else:
+            cls = self.__class__
+    elif isfunction(obj):
+        name = obj.__name__
+        cls = _findclass(obj)
+        if cls is None or getattr(cls, name) is not obj:
             return None
+    elif isbuiltin(obj):
+        name = obj.__name__
+        self = obj.__self__
+        if (isclass(self) and
+            self.__qualname__ + '.' + name == obj.__qualname__):
+            # classmethod
+            cls = self
+        else:
+            cls = self.__class__
+    # Should be tested before isdatadescriptor().
+    elif isinstance(obj, property):
+        name = obj.__name__
+        cls = _findclass(obj.fget)
+        if cls is None or getattr(cls, name) is not obj:
+            return None
+    elif ismethoddescriptor(obj) or isdatadescriptor(obj):
+        name = obj.__name__
+        cls = obj.__objclass__
+        if getattr(cls, name) is not obj:
+            return None
+        if ismemberdescriptor(obj):
+            slots = getattr(cls, '__slots__', None)
+            if isinstance(slots, dict) and name in slots:
+                return slots[name]
+    else:
+        return None
+    for base in cls.__mro__:
+        try:
+            doc = getattr(base, name).__doc__
+        except AttributeError:
+            continue
+        if doc is not None:
+            return doc
     return None
 
+def getdoc(object):
+    """Get the documentation string for an object.
 
-def getdoc(obj):
-    doc = getattr(obj, "__doc__", None)
-    if isinstance(doc, str):
-        return cleandoc(doc)
-    return None
+    All tabs are expanded to spaces.  To clean up docstrings that are
+    indented to line up with blocks of code, any whitespace than can be
+    uniformly removed from the second line onwards is removed."""
+    try:
+        doc = object.__doc__
+    except AttributeError:
+        return None
+    if doc is None:
+        try:
+            doc = _finddoc(object)
+        except (AttributeError, TypeError):
+            return None
+    if not isinstance(doc, str):
+        return None
+    return cleandoc(doc)
 
 
 def getmro(cls):
@@ -2553,7 +3049,7 @@ def getmro(cls):
         return (cls,)
 
 
-def getmembers(obj, predicate=None):
+def _getmembers(obj, predicate, getter):
     """Return (name, value) pairs from dir(obj), optionally filtered.
 
     CPython's version does two things beyond walking ``dir()``, and both exist
@@ -2594,7 +3090,7 @@ def getmembers(obj, predicate=None):
     processed = set()
     for name in names:
         try:
-            value = getattr(obj, name)
+            value = getter(obj, name)
             # A name reached twice (dir() and the sweep above) takes the
             # __dict__ route, so the descriptor itself is reported.
             if name in processed:
@@ -2616,6 +3112,27 @@ def getmembers(obj, predicate=None):
         processed.add(name)
     results.sort(key=lambda pair: pair[0])
     return results
+
+
+def getmembers(object, predicate=None):
+    """Return all members of an object as (name, value) pairs sorted by name.
+    Optionally, only return members that satisfy a given predicate."""
+    return _getmembers(object, predicate, getattr)
+
+
+def getmembers_static(object, predicate=None):
+    """Return all members of an object as (name, value) pairs sorted by name
+    without triggering dynamic lookup via the descriptor protocol,
+    __getattr__ or __getattribute__. Optionally, only return members that
+    satisfy a given predicate.
+
+    Note: this function may not be able to retrieve all members
+       that getmembers can fetch (like dynamically created attributes)
+       and may find members that getmembers can't (like descriptors
+       that raise AttributeError). It can also return descriptor objects
+       instead of instance members in some cases.
+    """
+    return _getmembers(object, predicate, getattr_static)
 
 
 # Imported HERE rather than at module scope, and the reason is the same one
@@ -2852,6 +3369,8 @@ def ismethoddescriptor(object):
             and not hasattr(tp, "__delete__"))
 
 
+TPFLAGS_IS_ABSTRACT = 1 << 20
+
 def isabstract(object):
     """Return true if the object is an abstract base class (ABC).
 
@@ -2908,6 +3427,11 @@ def ismodule(object):
     """Return true if the object is a module."""
     import types
     return isinstance(object, types.ModuleType)
+
+
+def ispackage(object):
+    """Return true if the object is a package."""
+    return ismodule(object) and hasattr(object, "__path__")
 
 
 def iscode(object):
@@ -2996,14 +3520,49 @@ def getabsfile(object, _filename=None):
 
 
 def getcomments(object):
-    """Return the comments immediately preceding an object's source, or None.
+    """Get lines of comments immediately preceding an object's source code.
 
-    Reading them needs the source, which Grail's getsource does not provide, so
-    this answers None -- which is exactly what CPython answers for an object
-    whose source cannot be found, and what pydoc is written to handle.
+    Returns None when source can't be found.
     """
+    try:
+        lines, lnum = findsource(object)
+    except (OSError, TypeError):
+        return None
 
-    return None
+    if ismodule(object):
+        # Look for a comment block at the top of the file.
+        start = 0
+        if lines and lines[0][:2] == '#!': start = 1
+        while start < len(lines) and lines[start].strip() in ('', '#'):
+            start = start + 1
+        if start < len(lines) and lines[start][:1] == '#':
+            comments = []
+            end = start
+            while end < len(lines) and lines[end][:1] == '#':
+                comments.append(lines[end].expandtabs())
+                end = end + 1
+            return ''.join(comments)
+
+    # Look for a preceding block of comments at the same indentation.
+    elif lnum > 0:
+        indent = indentsize(lines[lnum])
+        end = lnum - 1
+        if end >= 0 and lines[end].lstrip()[:1] == '#' and \
+            indentsize(lines[end]) == indent:
+            comments = [lines[end].expandtabs().lstrip()]
+            if end > 0:
+                end = end - 1
+                comment = lines[end].expandtabs().lstrip()
+                while comment[:1] == '#' and indentsize(lines[end]) == indent:
+                    comments[:0] = [comment]
+                    end = end - 1
+                    if end < 0: break
+                    comment = lines[end].expandtabs().lstrip()
+            while comments and comments[0].strip() == '#':
+                comments[:1] = []
+            while comments and comments[-1].strip() == '#':
+                comments[-1:] = []
+            return ''.join(comments)
 
 
 # --- Class hierarchies -----------------------------------------------------------------

@@ -2,11 +2,16 @@
 
 CPython's real module is the filesystem import machinery -- path finders,
 source loaders, bytecode caches.  Grail's importer is Smalltalk, so none of
-that applies.  What DOES apply is one helper that ended up living here for
-historical reasons and that the warning machinery calls on every
+that applies.  What DOES apply is two helpers.  One ended up living here for
+historical reasons, and the warning machinery calls it on every
 ``warn_explicit(module_globals=...)``:
 
     _bless_my_loader(module_globals) -> the module's loader, or None
+
+The other is what ``ModuleSpec.cached`` computes when a spec marked with
+``_set_fileattr`` has no stored value (ModuleSpec >> cached calls it):
+
+    _get_cached(filename) -> the bytecode path for filename, or None
 
 It is the compatibility layer between ``__loader__`` (the original) and
 ``__spec__.loader`` (its replacement).  ``_warnings.c`` calls it by importing
@@ -75,3 +80,26 @@ def _bless_my_loader(module_globals):
         return loader
 
     return spec_loader
+
+
+# CPython's BYTECODE_SUFFIXES.  Grail's importlib.machinery lists none, since
+# it loads no bytecode, but ``spec.cached`` still names the file CPython would
+# use, and an origin that IS a bytecode file is its own cached path
+# (test_spec's test_cached_sourceless).
+_BYTECODE_SUFFIXES = ('.pyc',)
+
+
+def _get_cached(filename):
+    # CPython 3.14.8's, with its two suffix lists and cache_from_source
+    # imported here: Grail's live in importlib.machinery and importlib.util.
+    from importlib.machinery import SOURCE_SUFFIXES
+    from importlib.util import cache_from_source
+    if filename.endswith(tuple(SOURCE_SUFFIXES)):
+        try:
+            return cache_from_source(filename)
+        except NotImplementedError:
+            pass
+    elif filename.endswith(_BYTECODE_SUFFIXES):
+        return filename
+    else:
+        return None

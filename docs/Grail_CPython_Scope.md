@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 80 | 10 | 0 | 90 |
 | P2 | 31 | 3 | 0 | 34 |
-| P3 | 34 | 15 | 7 | 56 |
+| P3 | 34 | 16 | 6 | 56 |
 | P4 | 28 | 34 | 13 | 75 |
-| **In-scope** | **173** | **62** | **20** | **255** |
+| **In-scope** | **173** | **63** | **19** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **235 are wired into the harness** (P1 90 · P2 34 · P3 49 · P4 62) and **173 of those score OK**.
+Of the 255 in-scope modules, **236 are wired into the harness** (P1 90 · P2 34 · P3 50 · P4 62) and **173 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -352,7 +352,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_genericpath` | genericpath — pure string path operations. |
 | ❗ | `test_getopt` | getopt — pure CLI parsing. |
 | ✅ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
-|  | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
+| ❗ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
 |  | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
 |  | `test_json` | json package (vendored) — pure-Python. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
@@ -832,7 +832,11 @@ parser object was CPython's, and 275 on 2026-12-20 with five more:
 and the builtin hash modules (#1432); `test_array`, once `array` was a port of
 `arraymodule.c`; `test_poplib`, once `select()` and `time.sleep(0)` yield the
 processor (#2676); `test_pydoc`; and `test_ordered_dict`, beside CPython's
-pure-Python `OrderedDict`. Live per-module rows are
+pure-Python `OrderedDict`, 276 with `test_inspect`, once `inspect` had
+every name in CPython's `__all__`, and 278 on 2026-12-21 with `test_time` and
+`test_pathlib`, once an f-string could hold a lone surrogate (#2674) and a
+method decorator could name a global its method rebinds (#2890). Live
+per-module rows are
 in [CPython_Suite_Scoreboard.md](CPython_Suite_Scoreboard.md). This section
 records only what changes slowly: what is still open, and why.
 
@@ -859,7 +863,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_metaclass` FAIL, 1 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_argparse`, `test_array`, `test_atexit`, `test_class`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_docxmlrpc`, `test_ftplib`, `test_future_stmt`, `test_getopt`, `test_hashlib`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_httpservers`, `test_imaplib`, `test_importlib`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_optparse`, `test_ordered_dict`, `test_pathlib`, `test_pkg`, `test_poplib`, `test_pyclbr`, `test_pydoc`, `test_pyexpat`, `test_runpy`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_time`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_urllib2`, `test_wsgiref`, `test_xml_dom_xmlbuilder`, `test_xmlrpc`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
+Wired, but not on the board until the next nightly measures them: `test_argparse`, `test_array`, `test_atexit`, `test_class`, `test_codecencodings_cn`, `test_codecencodings_hk`, `test_codecencodings_iso2022`, `test_codecencodings_jp`, `test_codecencodings_tw`, `test_csv`, `test_doctest`, `test_docxmlrpc`, `test_ftplib`, `test_future_stmt`, `test_getopt`, `test_hashlib`, `test_hmac`, `test_http_cookies`, `test_httplib`, `test_httpservers`, `test_imaplib`, `test_importlib`, `test_inspect`, `test_mailbox`, `test_mimetypes`, `test_minidom`, `test_optparse`, `test_ordered_dict`, `test_pathlib`, `test_pkg`, `test_poplib`, `test_pyclbr`, `test_pydoc`, `test_pyexpat`, `test_runpy`, `test_smtplib`, `test_socket`, `test_strftime`, `test_strptime`, `test_tabnanny`, `test_time`, `test_tokenize`, `test_tomllib`, `test_ucn`, `test_unittest`, `test_univnewlines`, `test_urllib2`, `test_wsgiref`, `test_xml_dom_xmlbuilder`, `test_xmlrpc`, `test_zipfile`, `test_zipimport_support`, `test_zoneinfo`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
@@ -925,10 +929,11 @@ modules whose Status was blank. Its results are in
 downloaded data. The six P3 modules among the 19 were wired then, and ten
 P4 modules on 2026-12-19: the web, mail and `xml.dom` ones and the five CJK
 codec modules, which score OK. Once `TestLoader.discover` existed, seven of
-the ten it blocked ran and were wired, and `test_pydoc` on 2026-12-20, once
-`py_compile` was vendored; `test_inspect` (`_pickle`) and `test_pathlib`
-(#2674) still stop at import. Their scores and causes are in their comments
-in `scripts/cpython_suite_manifest.txt`.
+the ten it blocked ran and were wired, `test_pydoc` on 2026-12-20, once
+`py_compile` was vendored, and `test_inspect` the same day, once its
+`_pickle` import was guarded and `inspect` had CPython's names, and
+`test_pathlib` on 2026-12-21, once it compiled (#2674, #2890). Their scores
+and causes are in their comments in `scripts/cpython_suite_manifest.txt`.
 
 `test_argparse`, `test_getopt` and `test_optparse` were wired on 2026-12-19,
 once `py_compile`, `optparse` and CPython's `getopt` were vendored, and

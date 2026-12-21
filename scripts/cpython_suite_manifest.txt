@@ -705,6 +705,10 @@ test.test_email.test_utils
 #
 #   patma 328t 56F/10E   compile-time pattern checks (``SyntaxError not
 #                        raised''), capture bindings after a failed match
+#
+# Since 2026-12-21 the seven tests left failing are skipped
+# (scripts/cpython_suite_skips.txt): TestTracing's six need sys.settrace line
+# events, and TestSourceLocations.test_jump_threading disassembles bytecode.
 test.test_patma
 
 # --- Core language (added 2026-10-26): the grammar ---
@@ -1075,7 +1079,10 @@ test.test_codeccallbacks
 #                                  0x0.0000000000000p+0, CPython 0x0.0p+0
 #   module           39t 11F 1E    repr() of a module leaves out its loader,
 #                                  spec or namespace (6); AttributeError wording
-#   genexps           1 doctest F  not yet diagnosed
+#   genexps           1 doctest F  the one failing example checks that the
+#                                  tuples a genexp makes reuse one id();
+#                                  skipped since 2026-12-21 (GRAIL
+#                                  ADAPTATION, licenses/CPYTHON.md)
 #   metaclass         1 doctest F  type object 'WeirdClass' has no attribute
 #                                  'value'
 #   pep646_syntax     1 doctest F  a SyntaxError the doctest does not expect:
@@ -1304,21 +1311,23 @@ test.test_hmac
 #   future_stmt   31t 4F 2E 1s [31]   annotation strings come back as Grail's
 #                                     codegen (`___fformat___`), u'' prefix
 #                                     dropped, compile() flags
-#   importlib     1127t 112F 630E 56s [1345]  data01 and namespacedata01
-#                                     are not found (164): two tests end the
-#                                     program inside util.import_state (#2844,
-#                                     #2845) and leave a mock importer as the
-#                                     only finder for the rest of the module;
-#                                     the 57 zip variants fail anyway, as
-#                                     zipimport is a stub.  ModuleSpec() takes
-#                                     no keywords (62); importlib.machinery has
-#                                     no SourcelessFileLoader, FileFinder,
+#   importlib     1127t 114F 508E 56s [1345]  the resources tests' zip
+#                                     variants fail, as zipimport is a stub
+#                                     (62); importlib.machinery has no
+#                                     SourcelessFileLoader, FileFinder,
 #                                     FrozenImporter or BuiltinImporter (68),
 #                                     importlib.util no source_from_cache,
 #                                     LazyLoader, resolve_name or decode_source
 #                                     (55); SourceFileLoader has no exec_module
-#                                     or load_module (40); 6 submodules fail to
-#                                     import: _imp, importlib._bootstrap,
+#                                     or load_module (40); there is no
+#                                     importlib._bootstrap (26), and
+#                                     importlib.abc does not import machinery
+#                                     (24); spec_from_file_location's spec has
+#                                     no cached, as Grail writes no bytecode
+#                                     (16); a deployed module a test removed
+#                                     from sys.modules is not re-imported (41,
+#                                     below); 6 submodules fail to import:
+#                                     _imp, importlib._bootstrap,
 #                                     importlib.readers,
 #                                     importlib.resources._adapters,
 #                                     _thread.TIMEOUT_MAX, and
@@ -1340,21 +1349,23 @@ test.test_hmac
 #                                     test_zoneinfo.test_zoneinfo skips on
 #                                     import because there is no lzma
 #
-#   importlib, unittest and zipfile re-measured 2026-12-20 for test_pydoc's
-#   PR, which made unittest run a test's cleanups after a failing setUp and
-#   made import_helper.DirsOnSysPath real; neither moved importlib, whose
-#   cascade is the two uncatchable errors.  On CI (Linux x86_64) four
+#   unittest and zipfile re-measured 2026-12-20 for test_pydoc's PR, which
+#   made unittest run a test's cleanups after a failing setUp and made
+#   import_helper.DirsOnSysPath real.  importlib re-measured 2026-12-21: two
+#   tests had ended the program inside util.import_state (#2844, #2845),
+#   leaving a mock importer as the only finder for the rest of the module,
+#   and ModuleSpec() took no keywords; #2857 fixed both, and #2868 gave
+#   ModuleSpec CPython's __eq__ and cached.  On CI (Linux x86_64) four
 #   case-sensitivity tests skip on a case-sensitive filesystem; on macOS they
 #   run and fail (no importlib._bootstrap_external._os).  Six ReloadTests pass
 #   in CI's fresh extent but fail in a database where an earlier run_tests.sh
-#   deployed `types` and `marshal` (two OffSysPathTests likewise for
-#   `email.parser`): Grail refuses to re-import a deployed module that this
-#   session removed from sys.modules.
+#   deployed `types` and `marshal` (29 metadata tests likewise for
+#   `email.parser`, six for `csv`): Grail refuses to re-import a deployed
+#   module that this session removed from sys.modules.
 #
-# Not wired, though discover now finds their tests: test_inspect needs
-# _pickle, and test_pathlib's test_pathlib.py does not compile (an f-string
-# with a lone surrogate, #2674).  test_pydoc, which needed py_compile, is
-# wired below.
+# test_pathlib, whose test_pathlib.py did not compile (an f-string with a
+# lone surrogate, #2674), test_pydoc, which needed py_compile, and
+# test_inspect, which needed _pickle, are wired below.
 test.test_doctest
 test.test_future_stmt
 test.test_importlib
@@ -1406,17 +1417,16 @@ test.test_class
 #                                   deployed (1, #2765: passes on a fresh extent)
 #   getopt        10t 1s [10]        OK
 #   optparse     154t 2s [154]       OK
-#   runpy         40t 5F 28E 1s [40] TestExit runs sys.executable in a
+#   runpy         40t 6F 27E 1s [40] TestExit runs sys.executable in a
 #                                   subprocess (7); exec() into a module's
 #                                   __dict__ adds no __builtins__ (6, #2766);
 #                                   no .pyc, so no get_code, no __cached__ and
 #                                   py_compile cannot write one (7); globals()
 #                                   inside the run code is not the module's
-#                                   __dict__ (4, #2767); the harness has no
-#                                   sys.modules['__main__'] (3); ModuleSpec()
-#                                   takes no keywords, no FileFinder, a
-#                                   namespace package (2), a zip file read as
-#                                   source (2)
+#                                   __dict__ (5, #2767); the harness has no
+#                                   sys.modules['__main__'] (3); no
+#                                   FileFinder, a namespace package (2), a zip
+#                                   file read as source (2)
 #
 # test_modulefinder is not vendored: modulefinder finds imports by reading
 # CPython bytecode (dis._find_imports), and Grail's dis is a stub.
@@ -1628,3 +1638,33 @@ test.test_pydoc
 #                                a colliding key's __eq__ runs twice in
 #                                dict.__eq__ (#2833)
 test.test_ordered_dict
+# --- test_inspect (added 2026-12-20): CPython's inspect names ---
+#
+# P3.  CPython 3.14.8's package, with one GRAIL edit: test_inspect.py's
+# ``import _pickle'' is guarded, since Grail's pickle is the pure-Python one;
+# the three tests that read _pickle.Pickler and are not @cpython_only are
+# in cpython_suite_skips.txt.  It failed at import (no _pickle, then no
+# inspect.ispackage).  inspect.py now has every name in CPython's __all__
+# (the generator/coroutine locals, getargvalues, getcallargs, getlineno,
+# getinnerframes, trace, getmodulename, ispackage, ...), and CPython's
+# getblock (tokenize plus BlockFinder), unwrap, getmodule, getdoc,
+# getcomments, getmembers_static and FrameInfo/Traceback, with
+# ``positions'' None.  Measured on Darwin arm64 (CPython 3.14.8's count in
+# brackets):
+#
+#   inspect  363t 62F 14E 49 skip [363t 1 skip]
+#                       Signature, Parameter and BoundArguments are still
+#                       Grail's own (about 35): parameters is a dict, not
+#                       an ordered mappingproxy; neither is immutable or
+#                       hashable; the kind enum does not order; callable
+#                       objects and classes with __init__ or __new__ give
+#                       the wrong signature.  getclosurevars (8): Grail
+#                       code objects have no co_names.  getcallargs on a
+#                       method (9): a lambda bound as one reports ``self''.
+#                       Frame locals leave out a local whose value is None
+#                       (the get*locals functions).  The rest are one or
+#                       two each: classify_class_attrs, the predicates on
+#                       singledispatch and f_locals, no dis.Positions, a
+#                       relative module __file__, and no faulthandler,
+#                       symtable or tracemalloc for TestSignatureDefinitions
+test.test_inspect

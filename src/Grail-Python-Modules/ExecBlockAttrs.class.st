@@ -340,7 +340,28 @@ ExecBlockAttrs class >> ___closureFor___: aBlock [
 ]
 
 { #category : 'Grail-Closures' }
-ExecBlockAttrs class >> ___closureSlotForReader___: aCell [
+ExecBlockAttrs class >> ___closureName___: anIndex in: names [
+	"The name of the anIndex-th free variable in names, or nil when names
+	does not reach it."
+
+	(names isNil or: [anIndex > names size]) ifTrue: [^ nil].
+	^ names at: anIndex
+
+]
+
+{ #category : 'Grail-Closures' }
+ExecBlockAttrs class >> ___closureNamesOf___: aCode [
+	"The free variable names aCode records (``co_freevars''), in cell order, or
+	nil when it is not a code object or records none."
+
+	aCode isNil ifTrue: [^ nil].
+	^ [aCode dynamicInstVarAt: #'___freevars___']
+		on: AbstractException do: [:ex | ex return: nil]
+
+]
+
+{ #category : 'Grail-Closures' }
+ExecBlockAttrs class >> ___closureSlotForReader___: aCell named: aName [
 	"Decode one def-site cell into { lexicalLevel. vcSlot }, or nil when it
 	cannot be decoded.
 
@@ -354,11 +375,20 @@ ExecBlockAttrs class >> ___closureSlotForReader___: aCell [
 	kernel's own reader of the same encoding, and this walks it the same way.
 
 	Answers nil rather than guessing whenever the shape is not the one the
-	stamp emits -- no reader, more than one temp, or a stack-allocated
-	variable.  The caller then falls back to the stored cells, which is the
-	old behaviour: correct where we can prove it, unchanged where we cannot."
+	stamp emits -- no reader, more than one temp, a stack-allocated variable,
+	or a temp that is not the free variable aName (nil when the code object
+	names none).  The caller then falls back to the stored cells, which is the
+	old behaviour: correct where we can prove it, unchanged where we cannot.
 
-	| r meth names offs o |
+	THE NAME IS CHECKED because one temp is not proof that it is the variable.
+	A lambda in a method of a function-local class reads an enclosing
+	function's name through the class cell, ``[self ___classCell___: ... of:
+	D]'', and that block's one entry is ``self'': decoded, its cell answered
+	the method's receiver where CPython has the variable's value (#2822).  The
+	temp is the name itself, or ``___name___'' for a name that is a Smalltalk
+	pseudo-variable (NameAst class >> ___transportIdentifierFor___:)."
+
+	| r meth names offs o temp |
 	aCell isNil ifTrue: [^ nil].
 	r := aCell ___reader___.
 	r isNil ifTrue: [^ nil].
@@ -368,6 +398,10 @@ ExecBlockAttrs class >> ___closureSlotForReader___: aCell [
 	offs := meth _argsAndTempsOffsets.
 	(names isNil or: [offs isNil]) ifTrue: [^ nil].
 	(names size == 1 and: [offs size == 1]) ifFalse: [^ nil].
+	aName isNil ifFalse: [
+		temp := (names at: 1) asString.
+		(temp = aName asString
+			or: [temp = ('___' , aName asString , '___')]) ifFalse: [^ nil]].
 	o := offs at: 1.
 	(o isKindOf: Integer) ifFalse: [^ nil].
 	o > 0 ifFalse: [^ nil].
@@ -386,14 +420,16 @@ ExecBlockAttrs class >> ___closureTemplateFor___: aBlock [
 	object.  The failure answer is memoised too (as #none), so a site that
 	cannot be decoded is not re-decoded on every attribute read."
 
-	| cached cells tmpl |
+	| cached cells tmpl names |
 	cached := self staticSlotAt: aBlock attr: '___closureTemplate___'.
 	cached isNil ifFalse: [^ cached == #none ifTrue: [nil] ifFalse: [cached]].
 	cells := self staticSlotAt: aBlock attr: '__closure__'.
 	(cells isNil or: [cells isEmpty]) ifTrue: [^ nil].
+	names := self ___closureNamesOf___: (self staticSlotAt: aBlock attr: '__code__').
 	tmpl := Array new: cells size.
 	1 to: cells size do: [:i | | d |
-		d := self ___closureSlotForReader___: (cells at: i).
+		d := self ___closureSlotForReader___: (cells at: i)
+			named: (self ___closureName___: i in: names).
 		d isNil ifTrue: [
 			self staticSlotAt: aBlock attr: '___closureTemplate___' put: #none.
 			^ nil].
@@ -727,10 +763,12 @@ ExecBlockAttrs class >> ___stampClosure___: aBlock cells: cells in: holder [
 		at: '___closureBaseDepth___'
 		put: (self ___closureBaseDepthFrom___: aBlock cells: cells).
 	tmpl := (cells isNil or: [cells isEmpty]) ifTrue: [nil] ifFalse: [
-		| t |
+		| t names |
+		names := self ___closureNamesOf___: (holder at: '__code__' otherwise: nil).
 		t := Array new: cells size.
 		1 to: cells size do: [:i | | d |
-			d := self ___closureSlotForReader___: (cells at: i).
+			d := self ___closureSlotForReader___: (cells at: i)
+				named: (self ___closureName___: i in: names).
 			d isNil ifTrue: [t := nil] ifFalse: [t isNil ifFalse: [t at: i put: d]]].
 		t].
 	(tmpl isNil or: [(holder at: '___closureBaseDepth___' otherwise: nil) isNil])
