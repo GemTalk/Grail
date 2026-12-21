@@ -1265,14 +1265,22 @@ time >> process_time_ns [
 { #category : 'Grail-Sleep' }
 time >> sleep: seconds [
 	"Suspend the current process for ``seconds`` (int or float, or
-	anything float()-convertible).  Backed by GemStone Delay."
+	anything float()-convertible).  Backed by GemStone Delay.
+
+	A sleep that truncates to no milliseconds still YIELDS the processor, so
+	``time.sleep(0)'' lets other threads run, as it does in CPython (which
+	releases the GIL).  Grail's threads are green and never preempt one
+	another, so returning at once left a thread spinning on ``sleep(0)''
+	holding the processor for good (#2676)."
 
 	| secs ms |
 	secs := ((seconds isKindOf: Float) or: [seconds isKindOf: Integer])
 		ifTrue: [seconds]
 		ifFalse: [float __new__: seconds].
 	ms := (secs @env0:* 1000) @env0:truncated.
-	ms @env0:<= 0 ifTrue: [^ None].
+	ms @env0:<= 0 ifTrue: [
+		Processor @env0:yield.
+		^ None].
 	(Delay @env0:forMilliseconds: ms) @env0:wait.
 	^ None
 
