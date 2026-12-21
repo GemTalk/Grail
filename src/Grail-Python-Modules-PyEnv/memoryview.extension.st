@@ -327,6 +327,41 @@ memoryview class >> ___withWritableExportOf___: anExporter ifReadOnly: aRefusal 
 ]
 
 { #category : 'Grail-Instance Creation' }
+memoryview class >> ___withWritableWindowOf: aBuffer ifNone: aRefusal do: aBlock [
+	"aBlock's value for the { target. byte offset. byte length } a read into
+	aBuffer must write: the w* conversion of os.readinto, FileIO.readinto and
+	socket.recv_into.  An exporter of its own, array.array among them, is
+	written through the view its __buffer__ answers, held until aBlock is done
+	and then released (#2815); anything else through ___writableWindowOf:ifNone:.
+	A buffer that cannot be written answers aRefusal's value, which raises
+	the caller's TypeError."
+
+	(self ___definesPythonHook___: #'__buffer__:' for: aBuffer) ifTrue: [
+		^ self
+			___withWritableExportOf___: aBuffer
+			ifReadOnly: aRefusal
+			do: [:view | aBlock @env0:value: (self ___writableWindowOf: view ifNone: aRefusal)]].
+	^ aBlock @env0:value: (self ___writableWindowOf: aBuffer ifNone: aRefusal)
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+memoryview class >> ___writableWindowOf: aBuffer ifNone: aRefusal [
+	"{ target. byte offset. byte length } -- where a read into aBuffer must
+	write: a bytearray, a writable contiguous memoryview, or a C extension's
+	object, through a view over it (the test BytesIO >> ___capacityOf: makes);
+	aRefusal's value for anything else.  An exporter of its own is not handled
+	here: ___withWritableWindowOf:ifNone:do: holds its export for the read."
+
+	(aBuffer @env0:isKindOf: memoryview) ifTrue: [^ aBuffer ___writableWindowIfNone: aRefusal].
+	(aBuffer @env0:isKindOf: bytearray) ifTrue: [^ { aBuffer. 0. aBuffer @env0:size }].
+	(aBuffer ___respondsTo___: #'_grail_set_byte:_:') ifTrue: [
+		^ (memoryview __new__: aBuffer) ___writableWindowIfNone: aRefusal].
+	^ aRefusal @env0:value
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 memoryview class >> __from_flags: positional kw: keywords [
 
 	"``memoryview._from_flags(object, flags)'' with either argument by name,

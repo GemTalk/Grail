@@ -1671,14 +1671,14 @@ os >> ___withWritableWindowOf: aBuffer argument: aPosition do: aBlock [
 	readinto()'s argument at aPosition -- must write to.  An object that
 	exports its buffer through a __buffer__ of its own (array.array) is written
 	through the view it exports, held until aBlock is done and then released,
-	as CPython's w* conversion holds its Py_buffer for the call (#2815)."
+	as CPython's w* conversion holds its Py_buffer for the call (#2815).
+	memoryview class >> ___withWritableWindowOf:ifNone:do: does the work,
+	for socket.recv_into too; this names the argument when it refuses."
 
-	(memoryview ___definesPythonHook___: #'__buffer__:' for: aBuffer) ifTrue: [
-		^ memoryview
-			___withWritableExportOf___: aBuffer
-			ifReadOnly: [TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: aPosition given: aBuffer)]
-			do: [:view | aBlock @env0:value: (self ___writableWindowOf: view argument: aPosition)]].
-	^ aBlock @env0:value: (self ___writableWindowOf: aBuffer argument: aPosition)
+	^ memoryview
+		___withWritableWindowOf: aBuffer
+		ifNone: [TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: aPosition given: aBuffer)]
+		do: aBlock
 
 ]
 
@@ -1701,13 +1701,9 @@ os >> ___writableWindowOf: aBuffer argument: aPosition [
 	handled here: ___withWritableWindowOf:argument:do: holds its export for the
 	read."
 
-	| refusal |
-	refusal := [TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: aPosition given: aBuffer)].
-	(aBuffer @env0:isKindOf: memoryview) ifTrue: [^ aBuffer ___writableWindowIfNone: refusal].
-	(aBuffer @env0:isKindOf: bytearray) ifTrue: [^ { aBuffer. 0. aBuffer @env0:size }].
-	(aBuffer ___respondsTo___: #'_grail_set_byte:_:') ifTrue: [
-		^ (memoryview __new__: aBuffer) ___writableWindowIfNone: refusal].
-	^ refusal @env0:value
+	^ memoryview
+		___writableWindowOf: aBuffer
+		ifNone: [TypeError ___signal___: (self @env0:class ___readWriteBufferMessageFor: aPosition given: aBuffer)]
 
 ]
 
