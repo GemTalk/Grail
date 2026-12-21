@@ -2904,6 +2904,65 @@ builtins >> ___dirOfNamespace___: aMapping [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___doitGlobalsCurrent___: aMapping [
+	"aMapping -- the globals a function or class made by exec() reports as
+	``__globals__'' (ExecBlock >> ___pyDoitGlobals___:, ___doitGlobalsMapping___:)
+	-- brought up to date first.
+
+	exec() into one plain dict runs in a scope linked from that dict
+	(___execScopeFor___:), and what it binds reaches the dict only when it
+	returns.  CPython's dict IS the namespace, so a function read during the
+	exec sees everything bound so far: ``typing.get_type_hints(f)'' on the
+	exec's next line resolves f's string annotations in it (test_future_stmt
+	test_get_type_hints_on_func_with_variadic_arg).  So the scope's bindings are
+	written into the dict here, as the exec's own reflect-back will write them,
+	and only those not already there.
+
+	Only that linked case.  The three-argument and live-mapping forms bind into
+	their locals, and the globals mapping they were handed is the namespace
+	already."
+
+	| link scope |
+	link := [aMapping @env0:dynamicInstVarAt: #'___grailExecScope___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	((link @env0:isKindOf: Array)
+		@env0:and: [(link @env0:size @env0:>= 2) @env0:and: [(link @env0:at: 1) @env0:== aMapping]])
+			ifFalse: [^ aMapping].
+	scope := link @env0:at: 2.
+	scope @env0:keysAndValuesDo: [:key :value |
+		((value @env0:~~ nil)
+			@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
+				@env0:ifTrue: [ | pyName |
+					pyName := NameAst @env0:doitScopeNameToPythonName: key.
+					((aMapping @env0:at: pyName otherwise: nil) @env0:== value)
+						@env0:ifFalse: [self ___storeReflected___: value at: pyName into: aMapping]]].
+	^ aMapping
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___doitGlobalsMapping___: aScope [
+	"The globals mapping a class made by a doit records, so that its methods'
+	``__globals__'' answers it (UnboundMethod >> __globals__): the mapping
+	exec() or eval() was handed, which they hang on the scope
+	(___execScopeFor___:, ___freshExecScopeOver___:), and otherwise what
+	globals() would answer (___doitGlobalsView___:).
+
+	CPython's __globals__ is that very dict, ``C.m.__globals__ is ns''.  The
+	view it used to record is the doit's SymbolDictionary, whose type showed
+	in Python and which never saw a key the caller added to the dict after the
+	exec (#2783).  A function the doit defines is stamped with the same mapping
+	(ExecBlock >> ___pyDoitGlobals___:)."
+
+	| globals |
+	globals := [aScope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	globals @env0:isNil ifFalse: [^ globals].
+	^ self ___doitGlobalsView___: aScope
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___doitGlobalsModuleName___: aScope [
 	"The ``__name__'' a DOIT's globals hold, or nil when they hold none --
 	what CPython stamps as the ``__module__'' of a function defined there
