@@ -1719,23 +1719,41 @@ Integer >> __pow__: other [
 
 { #category : 'Grail-Arithmetic' }
 Integer >> __pow__: other _: mod [
-	"Raise to power with modulo.  A None modulus is the 2-argument form
-	(Objects/longobject.c:4906), where ``\\ None'' was an uncatchable
-	MessageNotUnderstood."
+	"``int.__pow__(self, other, mod)'', CPython's long_pow
+	(Objects/longobject.c).  A None modulus is the 2-argument form, where
+	``\\ None'' was an uncatchable MessageNotUnderstood.
 
-	| result |
+	An exponent or modulus that is no int answers NotImplemented, so the
+	other operand's __rpow__ is asked, as CPython's binary-op check does.  A
+	zero modulus is CPython's ValueError, and a negative exponent takes the
+	modular inverse of the base, which may not exist.  It used to compute
+	``(self raisedTo: other) \\ mod'' whatever the operands were: a non-int
+	was an uncatchable ArgumentTypeError or doesNotUnderstand, a zero modulus
+	an uncatchable ZeroDivide, ``(2).__pow__(-1, 5)'' Fraction(1, 2) where
+	CPython answers 3, and a big exponent overflowed before it was reduced
+	(#2886).  The modular work is builtins pow()'s own, which was already
+	right."
+
+	| exp modulus |
 	mod == None ifTrue: [^ self __pow__: other].
 	"A bool or an int subclass's instance is an int here too: ``pow(2, True,
-	5)'' is 2.  The kernel's raisedTo: and \\ take neither."
-	((other @env0:isKindOf: Integer) not and: [self ___isPyIntOperand___: other])
-		ifTrue: [^ self __pow__: other __index__ _: mod].
-	((mod @env0:isKindOf: Integer) not and: [self ___isPyIntOperand___: mod])
-		ifTrue: [^ self __pow__: other _: mod __index__].
-	result := self @env0:raisedTo: other.
-	mod ifNotNil: [
-		result := result @env0:\\ mod.
-	].
-	^ result
+	5)'' is 2."
+	exp := ((other @env0:isKindOf: Integer) not and: [self ___isPyIntOperand___: other])
+		ifTrue: [other __index__]
+		ifFalse: [other].
+	modulus := ((mod @env0:isKindOf: Integer) not and: [self ___isPyIntOperand___: mod])
+		ifTrue: [mod __index__]
+		ifFalse: [mod].
+	((exp @env0:isKindOf: Integer) and: [modulus @env0:isKindOf: Integer])
+		ifFalse: [^ NotImplemented].
+	(modulus @env0:= 0) ifTrue: [
+		^ ValueError ___signal___: 'pow() 3rd argument cannot be 0'].
+	(exp @env0:< 0) ifTrue: [
+		^ builtins instance
+			___modPow___: (builtins instance ___modInverse___: self mod: modulus)
+			exp: exp @env0:negated
+			mod: modulus].
+	^ builtins instance ___modPow___: self exp: exp mod: modulus
 
 ]
 

@@ -5,6 +5,7 @@
 from . import find_spec, spec_from_loader, ModuleSpec, _ModuleSpec, _Loader
 # pyclbr reads a module by it, as CPython's importlib.util re-exports it.
 from . import _find_spec_from_path
+from . import _resolve_name
 
 
 # CPython 3.14's bytecode magic.  Grail writes no bytecode; pytest writes this
@@ -97,6 +98,36 @@ def _init_module_attrs(spec, module):
     return module
 
 
+# CPython's _bootstrap_external path arithmetic, POSIX branch: Grail runs only
+# where '/' is the one separator.  Not os.path's: _path_split('/x.py') answers
+# ('', 'x.py') where os.path.split answers ('/', 'x.py'), and the cache paths
+# below are CPython's only if the arithmetic is.
+_PATH_SEPARATORS = '/'
+_PYCACHE = '__pycache__'
+_OPT = 'opt-'
+
+
+def _path_join(*path_parts):
+    return '/'.join([part.rstrip(_PATH_SEPARATORS)
+                     for part in path_parts if part])
+
+
+def _path_split(path):
+    i = max(path.rfind(p) for p in _PATH_SEPARATORS)
+    if i < 0:
+        return '', path
+    return path[:i], path[i + 1:]
+
+
+def _path_abspath(path):
+    import os
+    if not path.startswith(_PATH_SEPARATORS):
+        for sep in _PATH_SEPARATORS:
+            path = path.removeprefix(f'.{sep}')
+        return _path_join(os.getcwd(), path)
+    return path
+
+
 def cache_from_source(path, debug_override=None, *, optimization=None):
     """The bytecode-cache path CPython would use for a source file.
 
@@ -108,33 +139,119 @@ def cache_from_source(path, debug_override=None, *, optimization=None):
     path is than the source path, and without it five LongReprTest cases died at
     setup with AttributeError before reaching anything they were written to test.
 
-    Implemented as the same pure path arithmetic CPython uses -- directory +
-    __pycache__ + basename + tag + .pyc -- so the length it reports is the length
-    CPython would report.  Answering something shorter would silently weaken the
-    Windows path-limit guard that calls it.
+    CPython 3.14.8's, so the path it reports is the one CPython would report,
+    sys.pycache_prefix and the deprecated debug_override included.  Answering
+    something shorter would silently weaken the Windows path-limit guard that
+    calls it.
     """
     import os
     import sys
 
-    if debug_override is not None and optimization is not None:
-        raise TypeError('cache_from_source() got both debug_override and '
-                        'optimization')
-    head, tail = os.path.split(path)
+    if debug_override is not None:
+        import warnings
+        warnings.warn('the debug_override parameter is deprecated; use '
+                      "'optimization' instead", DeprecationWarning)
+        if optimization is not None:
+            message = 'debug_override or optimization must be set to None'
+            raise TypeError(message)
+        optimization = '' if debug_override else 1
+    path = os.fspath(path)
+    head, tail = _path_split(path)
     base, sep, rest = tail.rpartition('.')
     tag = sys.implementation.cache_tag
     if tag is None:
         raise NotImplementedError('sys.implementation.cache_tag is None')
-    almost_filename = (base if base else rest) + sep + tag
+    almost_filename = ''.join([(base if base else rest), sep, tag])
     if optimization is None:
-        if debug_override is not None:
-            optimization = '' if debug_override else 1
-    if optimization is not None:
-        opt = str(optimization)
-        if opt != '':
-            if not opt.isalnum():
-                raise ValueError('{!r} is not alphanumeric'.format(optimization))
-            almost_filename = '{}.opt-{}'.format(almost_filename, opt)
-    return os.path.join(head, '__pycache__', almost_filename + '.pyc')
+        if sys.flags.optimize == 0:
+            optimization = ''
+        else:
+            optimization = sys.flags.optimize
+    optimization = str(optimization)
+    if optimization != '':
+        if not optimization.isalnum():
+            raise ValueError(f'{optimization!r} is not alphanumeric')
+        almost_filename = f'{almost_filename}.{_OPT}{optimization}'
+    filename = almost_filename + '.pyc'
+    if sys.pycache_prefix is not None:
+        # An absolute path, made root-relative, so that two foo/bar.py files
+        # imported from different directories do not share a cache file.
+        head = _path_abspath(head)
+        return _path_join(
+            sys.pycache_prefix,
+            head.lstrip(_PATH_SEPARATORS),
+            filename,
+        )
+    return _path_join(head, _PYCACHE, filename)
+
+
+def source_from_cache(path):
+    """The source path for a PEP 3147/488 bytecode path: CPython 3.14.8's.
+
+    Pure path arithmetic like cache_from_source -- the .pyc need not exist,
+    and under Grail never does.  ValueError for a path not in that format;
+    NotImplementedError when sys.implementation.cache_tag is None.
+    """
+    import os
+    import sys
+
+    if sys.implementation.cache_tag is None:
+        raise NotImplementedError('sys.implementation.cache_tag is None')
+    path = os.fspath(path)
+    head, pycache_filename = _path_split(path)
+    found_in_pycache_prefix = False
+    if sys.pycache_prefix is not None:
+        stripped_path = sys.pycache_prefix.rstrip(_PATH_SEPARATORS)
+        if head.startswith(stripped_path + '/'):
+            head = head[len(stripped_path):]
+            found_in_pycache_prefix = True
+    if not found_in_pycache_prefix:
+        head, pycache = _path_split(head)
+        if pycache != _PYCACHE:
+            raise ValueError(f'{_PYCACHE} not bottom-level directory in '
+                             f'{path!r}')
+    dot_count = pycache_filename.count('.')
+    if dot_count not in {2, 3}:
+        raise ValueError(f'expected only 2 or 3 dots in {pycache_filename!r}')
+    elif dot_count == 3:
+        optimization = pycache_filename.rsplit('.', 2)[-2]
+        if not optimization.startswith(_OPT):
+            raise ValueError("optimization portion of filename does not start "
+                             f"with {_OPT!r}")
+        opt_level = optimization[len(_OPT):]
+        if not opt_level.isalnum():
+            raise ValueError(f"optimization level {optimization!r} is not an "
+                             "alphanumeric value")
+    base_filename = pycache_filename.partition('.')[0]
+    return _path_join(head, base_filename + '.py')
+
+
+def decode_source(source_bytes):
+    """Decode bytes representing source code and return the string.
+
+    Universal newline support is used in the decoding.
+    """
+    import io
+    import tokenize
+    source_bytes_readline = io.BytesIO(source_bytes).readline
+    encoding = tokenize.detect_encoding(source_bytes_readline)
+    newline_decoder = io.IncrementalNewlineDecoder(None, True)
+    return newline_decoder.decode(source_bytes.decode(encoding[0]))
+
+
+def resolve_name(name, package):
+    """Resolve a relative module name to an absolute one."""
+    if not name.startswith('.'):
+        return name
+    elif not package:
+        raise ImportError(f'no package specified for {repr(name)} '
+                          '(required for relative module names)')
+    level = 0
+    for character in name:
+        if character != '.':
+            break
+        level += 1
+    return _resolve_name(name[level:], package, level)
 
 
 _MASK64 = 0xFFFFFFFFFFFFFFFF
