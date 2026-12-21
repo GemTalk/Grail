@@ -6946,10 +6946,18 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 		NamedTuple subclasses inherit field-binding init from the
 		stub).  MessageNotUnderstood is swallowed so plain-old data
 		classes without any __init__ in the hierarchy keep their
-		zero-arg ``new`` semantics."
+		zero-arg ``new`` semantics.
+
+		Only the one this send raises, for the instance itself.  One raised
+		INSIDE an __init__ it reached is how a call of the wrong arity
+		surfaces, which the env-1 DNU backstop turns into CPython's
+		TypeError: a ``@staticmethod def __init__(b, c)'' called as
+		``C(1)'' did nothing at all."
 		src
 			nextPutAll: '([instance perform: #''___init__:kw:'' env: 1 withArguments:';
-			nextPutAll: ' (Array @env0:with: ___pos___ @env0:with: ___kw___)] @env0:on: MessageNotUnderstood do: [:___ex | nil]) @env0:___checkInitResult___.';
+			nextPutAll: ' (Array @env0:with: ___pos___ @env0:with: ___kw___)] @env0:on: MessageNotUnderstood do: [:___ex |';
+			nextPutAll: ' ((___ex @env0:receiver @env0:== instance) @env0:and: [___ex @env0:message @env0:selector @env0:== #''___init__:kw:''])';
+			nextPutAll: ' ifTrue: [nil] ifFalse: [___ex @env0:pass]]) @env0:___checkInitResult___.';
 			nextPutAll: lf.
 	].
 	src nextPutAll: '^ instance'.
