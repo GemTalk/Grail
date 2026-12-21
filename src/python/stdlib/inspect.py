@@ -1980,6 +1980,115 @@ def _signature_from_call_method(obj, **kwargs):
     return _known(_signature_bound_method(signature(call, **kwargs)))
 
 
+class BoundArguments:
+    """The result of Signature.bind: the parameters' names mapped to the
+    arguments bound to them.  CPython's.
+
+    * arguments -- an ordered, mutable dict of name to value; defaults are
+      not in it until apply_defaults() puts them there;
+    * signature -- the Signature that made it;
+    * args, kwargs -- the call rebuilt from ``arguments``.
+    """
+
+    __slots__ = ('arguments', '_signature', '__weakref__')
+
+    def __init__(self, signature, arguments):
+        self.arguments = arguments
+        self._signature = signature
+
+    @property
+    def signature(self):
+        return self._signature
+
+    @property
+    def args(self):
+        args = []
+        for param_name, param in self._signature.parameters.items():
+            if param.kind is _VAR_KEYWORD or param.kind is _KEYWORD_ONLY:
+                break
+            try:
+                arg = self.arguments[param_name]
+            except KeyError:
+                # The rest go to kwargs.
+                break
+            else:
+                if param.kind is _VAR_POSITIONAL:
+                    args.extend(arg)
+                else:
+                    args.append(arg)
+        return tuple(args)
+
+    @property
+    def kwargs(self):
+        kwargs = {}
+        kwargs_started = False
+        for param_name, param in self._signature.parameters.items():
+            if not kwargs_started:
+                if param.kind is _VAR_KEYWORD or param.kind is _KEYWORD_ONLY:
+                    kwargs_started = True
+                elif param_name not in self.arguments:
+                    kwargs_started = True
+                    continue
+
+            if not kwargs_started:
+                continue
+
+            try:
+                arg = self.arguments[param_name]
+            except KeyError:
+                pass
+            else:
+                if param.kind is _VAR_KEYWORD:
+                    kwargs.update(arg)
+                else:
+                    kwargs[param_name] = arg
+        return kwargs
+
+    def apply_defaults(self):
+        """Fill in the defaults of the parameters left unbound: the declared
+        default, ``()`` for *args and ``{}`` for **kwargs.  A required
+        parameter bind_partial left unbound stays unbound."""
+        arguments = self.arguments
+        new_arguments = []
+        for name, param in self._signature.parameters.items():
+            try:
+                new_arguments.append((name, arguments[name]))
+            except KeyError:
+                if param.default is not _empty:
+                    val = param.default
+                elif param.kind is _VAR_POSITIONAL:
+                    val = ()
+                elif param.kind is _VAR_KEYWORD:
+                    val = {}
+                else:
+                    continue
+                new_arguments.append((name, val))
+        self.arguments = dict(new_arguments)
+
+    def __eq__(self, other):
+        if self is other:
+            return True
+        if not isinstance(other, BoundArguments):
+            return NotImplemented
+        return (self.signature == other.signature
+                and self.arguments == other.arguments)
+
+    __hash__ = None
+
+    def __setstate__(self, state):
+        self._signature = state['_signature']
+        self.arguments = state['arguments']
+
+    def __getstate__(self):
+        return {'_signature': self._signature, 'arguments': self.arguments}
+
+    def __repr__(self):
+        args = []
+        for arg, value in self.arguments.items():
+            args.append('{}={!r}'.format(arg, value))
+        return '<{} ({})>'.format(self.__class__.__name__, ', '.join(args))
+
+
 class Signature:
     """A Signature object represents the overall signature of a function.
     It stores a Parameter object for each parameter accepted by the
@@ -2401,120 +2510,8 @@ _ANY_CALL = Signature([Parameter('args', Parameter.VAR_POSITIONAL),
                        Parameter('kwargs', Parameter.VAR_KEYWORD)])
 
 
-
-
-class BoundArguments:
-    """The result of Signature.bind: the parameters' names mapped to the
-    arguments bound to them.  CPython's.
-
-    * arguments -- an ordered, mutable dict of name to value; defaults are
-      not in it until apply_defaults() puts them there;
-    * signature -- the Signature that made it;
-    * args, kwargs -- the call rebuilt from ``arguments``.
-    """
-
-    __slots__ = ('arguments', '_signature', '__weakref__')
-
-    def __init__(self, signature, arguments):
-        self.arguments = arguments
-        self._signature = signature
-
-    @property
-    def signature(self):
-        return self._signature
-
-    @property
-    def args(self):
-        args = []
-        for param_name, param in self._signature.parameters.items():
-            if param.kind is _VAR_KEYWORD or param.kind is _KEYWORD_ONLY:
-                break
-            try:
-                arg = self.arguments[param_name]
-            except KeyError:
-                # The rest go to kwargs.
-                break
-            else:
-                if param.kind is _VAR_POSITIONAL:
-                    args.extend(arg)
-                else:
-                    args.append(arg)
-        return tuple(args)
-
-    @property
-    def kwargs(self):
-        kwargs = {}
-        kwargs_started = False
-        for param_name, param in self._signature.parameters.items():
-            if not kwargs_started:
-                if param.kind is _VAR_KEYWORD or param.kind is _KEYWORD_ONLY:
-                    kwargs_started = True
-                elif param_name not in self.arguments:
-                    kwargs_started = True
-                    continue
-
-            if not kwargs_started:
-                continue
-
-            try:
-                arg = self.arguments[param_name]
-            except KeyError:
-                pass
-            else:
-                if param.kind is _VAR_KEYWORD:
-                    kwargs.update(arg)
-                else:
-                    kwargs[param_name] = arg
-        return kwargs
-
-    def apply_defaults(self):
-        """Fill in the defaults of the parameters left unbound: the declared
-        default, ``()`` for *args and ``{}`` for **kwargs.  A required
-        parameter bind_partial left unbound stays unbound."""
-        arguments = self.arguments
-        new_arguments = []
-        for name, param in self._signature.parameters.items():
-            try:
-                new_arguments.append((name, arguments[name]))
-            except KeyError:
-                if param.default is not _empty:
-                    val = param.default
-                elif param.kind is _VAR_POSITIONAL:
-                    val = ()
-                elif param.kind is _VAR_KEYWORD:
-                    val = {}
-                else:
-                    continue
-                new_arguments.append((name, val))
-        self.arguments = dict(new_arguments)
-
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if not isinstance(other, BoundArguments):
-            return NotImplemented
-        return (self.signature == other.signature
-                and self.arguments == other.arguments)
-
-    __hash__ = None
-
-    def __setstate__(self, state):
-        self._signature = state['_signature']
-        self.arguments = state['arguments']
-
-    def __getstate__(self):
-        return {'_signature': self._signature, 'arguments': self.arguments}
-
-    def __repr__(self):
-        args = []
-        for arg, value in self.arguments.items():
-            args.append('{}={!r}'.format(arg, value))
-        return '<{} ({})>'.format(self.__class__.__name__, ', '.join(args))
-
-
 # The old private name.
 _BoundArguments = BoundArguments
-Signature._bound_arguments_cls = BoundArguments
 
 
 def getblock(lines):
