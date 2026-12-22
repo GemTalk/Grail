@@ -3,7 +3,8 @@
 CPython gives such a genexp's AST node the extent of the call's parentheses:
 it starts at the ``(`` and ends after the ``)``.  Grail gave it the position
 of the last token of its clauses (#2950).  The node's line is also what the
-expression's code object reports as ``co_firstlineno``.
+expression's code object reports as ``co_firstlineno`` (#2959), which the
+last cases check.
 
 Each case parses a source string and reports the genexp node's
 (lineno, col_offset, end_lineno, end_col_offset).  A parenthesized genexp
@@ -37,8 +38,26 @@ CASES = {
 }
 
 
+# The generator each source binds to ``g``; its code object's first line is
+# the genexp node's line.
+CODE_CASES = {
+    'code object first line, across lines':
+        'g = f(\n    x for x in [1])',
+    'code object first line, closing paren on its own line':
+        'g = f(x\n      for x in [1]\n      )',
+}
+
+
+def first_line(src):
+    ns = {}
+    exec('def f(a):\n    return a\n' + src + '\n', ns)
+    return ns['g'].gi_code.co_firstlineno
+
+
 def _results():
-    return {k: genexps(v) for k, v in CASES.items()}
+    out = {k: genexps(v) for k, v in CASES.items()}
+    out.update({k: first_line(v) for k, v in CODE_CASES.items()})
+    return out
 
 
 EXPECTED = {
@@ -53,6 +72,8 @@ EXPECTED = {
     'async clause': [(2, 5, 2, 25)],
     'parenthesized, for comparison': [(1, 0, 2, 14)],
     'parenthesized argument': [(1, 2, 1, 16)],
+    'code object first line, across lines': 3,
+    'code object first line, closing paren on its own line': 3,
 }
 
 RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,)

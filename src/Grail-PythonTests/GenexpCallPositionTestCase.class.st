@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 GenexpCallPositionTestCase >> fixtureCheckCount [
 
-	^ 11
+	^ 13
 
 ]
 
