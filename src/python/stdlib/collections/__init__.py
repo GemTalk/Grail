@@ -133,6 +133,10 @@ _defaultdict_factory_repr_running = set()
 #   never calls a subclass's __eq__.  The pure-Python ``__ne__ =
 #   MutableMapping.__ne__'' is object's, which negates whatever a subclass's
 #   __eq__ answers (tests/python/ne_from_a_non_bool_eq.py).
+#
+# One addition, also marked GRAIL: __getattr__ builds the linked list for an
+# OrderedDict committed by the Grail before this class, which kept its order
+# in an ``_order'' list and never ran this __new__.
 
 class _OrderedDictKeysView(_KeysView):
 
@@ -156,6 +160,11 @@ class _Link(object):
 
 # GRAIL: see above.
 _odict_marker = object()
+
+# GRAIL: the attributes OrderedDict.__getattr__ builds for an instance an
+# older Grail committed (see above).
+_odict_layout = frozenset({'_OrderedDict__hardroot', '_OrderedDict__root',
+                           '_OrderedDict__map'})
 
 class OrderedDict(dict):
     'Dictionary that remembers insertion order'
@@ -186,6 +195,41 @@ class OrderedDict(dict):
         regular dictionaries.  Keyword argument order is preserved.
         '''
         self.__update(other, **kwds)
+
+    # GRAIL: an OrderedDict committed by a Grail before this class kept its
+    # order in an ``_order'' list of keys and has none of the attributes
+    # __new__ sets, so after an upgrade the first method to read one raised
+    # AttributeError (tests/scripts/run_grail_upgrade_test.sh release=c8cbc92).
+    # The first read of one builds all three from ``_order'' -- a key it
+    # lacks comes after, in the dict's own order -- and drops ``_order'', so
+    # the instance's next commit stores it in this layout.  __getattr__ runs
+    # only once ordinary lookup has missed, which an instance __new__ made
+    # never does for these names.  Any other name misses again through
+    # object.__getattribute__, which raises the AttributeError ordinary
+    # lookup would have, CPython's type name included.
+    def __getattr__(self, name):
+        if name not in _odict_layout:
+            return object.__getattribute__(self, name)
+        try:
+            order = list(object.__getattribute__(self, '_order'))
+        except AttributeError:
+            order = []
+        else:
+            del self._order
+        keys = [key for key in order if dict.__contains__(self, key)]
+        listed = set(keys)
+        keys.extend(key for key in dict.keys(self) if key not in listed)
+        self.__hardroot = root = _Link()
+        root.prev = root.next = root
+        self.__root = root
+        self.__map = links = {}
+        for key in keys:
+            links[key] = link = _Link()
+            last = root.prev
+            link.prev, link.next, link.key = last, root, key
+            last.next = link
+            root.prev = link
+        return object.__getattribute__(self, name)
 
     def __setitem__(self, key, value,
                     dict_setitem=dict.__setitem__, Link=_Link):
