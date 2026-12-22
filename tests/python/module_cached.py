@@ -8,7 +8,9 @@ promise: CPython writes no file under -B or in a read-only directory, and
 Grail, which compiles to methods, writes none at all.  Grail used to leave
 ``__cached__`` out; it now reports the path, and leaves it out exactly where
 CPython does -- a built-in module, a namespace package, a bare
-``types.ModuleType``.
+``types.ModuleType``.  A spec ``importlib.util.find_spec`` or
+``PathFinder.find_spec`` answers for a source file has the same ``cached``
+as one ``spec_from_file_location`` builds for it (#2955).
 
 Paths are compared relative to the directory the modules were written to,
 with the cache tag (``cpython-314`` there, ``grail-314`` here) shown as TAG.
@@ -17,6 +19,7 @@ and message.  Every expectation was measured against CPython 3.14.8 with
 ``--emit``.
 """
 
+import importlib.machinery
 import importlib.util
 import os
 import sys
@@ -43,6 +46,9 @@ write('modc_assigns.py', "__cached__ = 'mine'\n")
 write('modc_spec.py', 'y = 2\n')
 os.makedirs(os.path.join(ROOT, 'modc_ns'))
 write('modc_ns/inner.py')
+write('modc_found.py')
+write('modc_foundpkg/__init__.py')
+write('modc_pathfound.py')
 sys.path.insert(0, ROOT)
 
 
@@ -90,6 +96,16 @@ def module_from_spec():
     return shown(getattr(m, '__cached__', 'absent')), shown(spec.cached)
 
 
+def located(spec):
+    return shown(spec.cached), spec.has_location
+
+
+def found_agrees():
+    found = importlib.util.find_spec('modc_found')
+    made = importlib.util.spec_from_file_location('modc_found', os.path.join(ROOT, 'modc_found.py'))
+    return found.cached == made.cached, found.origin == made.origin
+
+
 CASES = {
     'module': lambda: cached_of('modc_plain'),
     'module, in its namespace': lambda: in_namespace('modc_plain'),
@@ -104,6 +120,10 @@ CASES = {
     'module in a namespace package': lambda: cached_of('modc_ns.inner'),
     'sys': lambda: hasattr(sys, '__cached__'),
     'types.ModuleType': lambda: hasattr(types.ModuleType('modc_made'), '__cached__'),
+    'find_spec of a module': lambda: located(importlib.util.find_spec('modc_found')),
+    'find_spec of a package': lambda: located(importlib.util.find_spec('modc_foundpkg')),
+    'find_spec agrees with spec_from_file_location': found_agrees,
+    'PathFinder.find_spec': lambda: located(importlib.machinery.PathFinder.find_spec('modc_pathfound', [ROOT])),
 }
 
 ACTUAL = {name: outcome(fn) for name, fn in CASES.items()}
@@ -120,7 +140,11 @@ EXPECTED = {'module': '__pycache__/modc_plain.TAG.pyc',
             'namespace package': False,
             'module in a namespace package': 'modc_ns/__pycache__/inner.TAG.pyc',
             'sys': False,
-            'types.ModuleType': False}
+            'types.ModuleType': False,
+            'find_spec of a module': ('__pycache__/modc_found.TAG.pyc', True),
+            'find_spec of a package': ('modc_foundpkg/__pycache__/__init__.TAG.pyc', True),
+            'find_spec agrees with spec_from_file_location': (True, True),
+            'PathFinder.find_spec': ('__pycache__/modc_pathfound.TAG.pyc', True)}
 
 
 def mismatches():
