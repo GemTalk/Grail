@@ -1,6 +1,77 @@
 Extension { #name : 'time' }
 
 { #category : 'Grail-Formatting' }
+time class >> ___clkIdMessageFor: anObject [
+	"What clock_gettime and clock_gettime_ns say of a clock id that is not an
+	int a C int holds (time_clockid_converter): the type's bare name, even for
+	an int too large."
+
+	^ 'clk_id should be integer, not ' @env0:, (bytes ___pyTypeNameOf___: anObject)
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time class >> ___clockCallouts [
+	"clock_gettime(2), clock_getres(2) and clock_settime(2), each taking a
+	clockid_t (an int on both platforms) and a struct timespec.  A CCallout
+	wraps per-process C state, so the table lives in SessionTemps, as
+	___strftimeCallout does."
+
+	^ SessionTemps @env0:current
+		@env0:at: #'Grail_time_clock_callouts'
+		ifAbsentPut: [ | lib d |
+			lib := CLibrary @env0:named: os ___libcName.
+			d := SymbolKeyValueDictionary @env0:new.
+			#(#clock_gettime #clock_getres #clock_settime) @env0:do: [:each |
+				d @env0:at: each put: (CCallout @env0:library: lib
+					name: each @env0:asString
+					result: #'int32'
+					args: #(#'int32' #'ptr'))].
+			d]
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time class >> ___clockIds [
+	"This platform's row of ___clockIdsDarwin:."
+
+	^ self ___clockIdsDarwin: os ___isDarwin
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time class >> ___clockIdsDarwin: isDarwin [
+	"The CLOCK_* constants CPython's time module exports: the ones its
+	timemodule.c names that the platform's <time.h> defines, with that
+	header's numbers, which clock_gettime(2) and the others are handed as
+	they are.  Darwin and Linux share only CLOCK_REALTIME's number.
+
+	The platform is an ARGUMENT, as in os class >> ___openFlagsDarwin:arch:,
+	so TimeClockTestCase can check the Linux row from a Mac."
+
+	| d |
+	d := SymbolKeyValueDictionary @env0:new.
+	d @env0:at: #CLOCK_REALTIME put: 0.
+	isDarwin ifTrue: [
+		d @env0:at: #CLOCK_MONOTONIC_RAW put: 4.
+		d @env0:at: #CLOCK_MONOTONIC_RAW_APPROX put: 5.
+		d @env0:at: #CLOCK_MONOTONIC put: 6.
+		d @env0:at: #CLOCK_UPTIME_RAW put: 8.
+		d @env0:at: #CLOCK_UPTIME_RAW_APPROX put: 9.
+		d @env0:at: #CLOCK_PROCESS_CPUTIME_ID put: 12.
+		d @env0:at: #CLOCK_THREAD_CPUTIME_ID put: 16.
+		^ d].
+	d @env0:at: #CLOCK_MONOTONIC put: 1.
+	d @env0:at: #CLOCK_PROCESS_CPUTIME_ID put: 2.
+	d @env0:at: #CLOCK_THREAD_CPUTIME_ID put: 3.
+	d @env0:at: #CLOCK_MONOTONIC_RAW put: 4.
+	d @env0:at: #CLOCK_BOOTTIME put: 7.
+	d @env0:at: #CLOCK_TAI put: 11.
+	^ d
+
+]
+
+{ #category : 'Grail-Formatting' }
 time class >> ___clockInfoArgumentMessageFor: aName [
 	^ 'get_clock_info() argument 1 must be str, not '
 		@env0:, (TypeError @env0:___badArgumentNameOf___: aName)
@@ -22,6 +93,15 @@ time class >> ___dayOfWeekOutOfRangeMessage [
 { #category : 'Grail-Formatting' }
 time class >> ___dayOfYearOutOfRangeMessage [
 	^ 'day of year out of range'
+
+]
+
+{ #category : 'Grail-Formatting' }
+time class >> ___expectIntMessageFor: anObject [
+	"What clock_settime_ns says of a time that is not an int (_PyTime_FromLong):
+	the type's bare name.  An object with __index__ is not an int here."
+
+	^ 'expect int, got ' @env0:, (bytes ___pyTypeNameOf___: anObject)
 
 ]
 
@@ -207,6 +287,61 @@ time >> ___cIntField___: anObject [
 	value @env0:> 2147483647 ifTrue: [^ OverflowError ___signal___: time ___intAboveMaximumMessage].
 	value @env0:< -2147483648 ifTrue: [^ OverflowError ___signal___: time ___intBelowMinimumMessage].
 	^ value
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> ___clockCall___: aSelector id: aClockId [
+	"Ask clock_gettime(2) or clock_getres(2) (aSelector) about the clock
+	aClockId, answering the struct timespec it fills as { tv_sec. tv_nsec }.
+	A failure is the errno's own OSError, as PyErr_SetFromErrno raises it: an
+	unknown clock is ``[Errno 22] Invalid argument''."
+
+	| timespec errno |
+	timespec := CByteArray @env0:gcMalloc: 16.
+	errno := Array @env0:new: 1.
+	((time ___clockCallouts @env0:at: aSelector)
+		@env0:callWith: { aClockId. timespec } errno: errno) @env0:= 0
+			ifFalse: [^ os instance ___signalErrno: (errno @env0:at: 1)].
+	^ { timespec @env0:int64At: 0. timespec @env0:int64At: 8 }
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> ___clockIdOf___: anObject [
+	"anObject as clock_gettime and clock_gettime_ns read a clock id
+	(time_clockid_converter): an int, or what __index__ answers, that a C int
+	holds.  Anything else -- an int too large included -- is the one
+	TypeError the converter puts in place of whatever went wrong."
+
+	| value |
+	(anObject @env0:isKindOf: Boolean) ifTrue: [^ anObject @env0:ifTrue: [1] ifFalse: [0]].
+	((anObject @env0:isKindOf: Integer) or: [anObject ___hasIndexDunder___])
+		ifFalse: [^ TypeError ___signal___: (time ___clkIdMessageFor: anObject)].
+	value := anObject ___asIndex___.
+	(value @env0:between: -2147483648 and: 2147483647)
+		ifFalse: [^ TypeError ___signal___: (time ___clkIdMessageFor: anObject)].
+	^ value
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> ___clockSet___: aClockId ns: someNanoseconds [
+	"Set the clock aClockId with clock_settime(2) to someNanoseconds since its
+	epoch, which _PyTime_AsTimespec splits into whole seconds, rounded toward
+	negative infinity, and the nanoseconds left over.  A refusal is the
+	errno's OSError: PermissionError for a clock this process may not set,
+	``[Errno 22] Invalid argument'' for one that cannot be set at all."
+
+	| timespec errno |
+	timespec := CByteArray @env0:gcMalloc: 16.
+	timespec @env0:int64At: 0 put: (someNanoseconds @env0:// 1000000000).
+	timespec @env0:int64At: 8 put: (someNanoseconds @env0:\\ 1000000000).
+	errno := Array @env0:new: 1.
+	((time ___clockCallouts @env0:at: #clock_settime)
+		@env0:callWith: { aClockId. timespec } errno: errno) @env0:= 0
+			ifFalse: [^ os instance ___signalErrno: (errno @env0:at: 1)].
+	^ None
 
 ]
 
@@ -475,6 +610,38 @@ time >> ___posixSpecAsZoneName___: aSpec [
 		sign @env0:= '-' ifTrue: [^ nil].
 		^ stdName @env0:, digits @env0:, dstName].
 	^ 'Etc/GMT' @env0:, (sign @env0:isEmpty ifTrue: ['+'] ifFalse: [sign]) @env0:, digits
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> ___pyTimeNsOf___: anObject [
+	"anObject, a count of seconds, as nanoseconds the way clock_settime reads
+	it (_PyTime_FromSecondsObject, rounding toward negative infinity): a float
+	-- NaN refused -- or an integer through __index__, and a result that a
+	64-bit count of nanoseconds does not hold refused.  Anything else is a
+	TypeError, even an object with __float__, as sleep's is."
+
+	| value |
+	(anObject @env0:isKindOf: Float) ifTrue: [
+		anObject @env0:_isNaN ifTrue: [^ ValueError ___signal___: time ___invalidNaNMessage].
+		value := anObject @env0:* 1.0e9.
+		"An infinity fails these comparisons too."
+		((value @env0:>= -9223372036854775808.0) @env0:and: [value @env0:< 9223372036854775808.0])
+			ifFalse: [^ OverflowError ___signal___: time ___pyTimeOutOfRangeMessage].
+		^ value @env0:floor].
+	(anObject @env0:isKindOf: Boolean)
+		ifTrue: [value := anObject @env0:ifTrue: [1] ifFalse: [0]]
+		ifFalse: [
+			((anObject @env0:isKindOf: Integer) or: [anObject ___hasIndexDunder___])
+				ifFalse: [
+					^ TypeError ___signal___: ''''
+						@env0:, (bytes ___pyQualifiedTypeNameOf___: anObject)
+						@env0:, ''' object cannot be interpreted as an integer or float'].
+			value := anObject ___asIndex___].
+	value := value @env0:* 1000000000.
+	(value @env0:between: -9223372036854775808 and: 9223372036854775807)
+		ifFalse: [^ OverflowError ___signal___: time ___pyTimeOutOfRangeMessage].
+	^ value
 
 ]
 
@@ -1241,6 +1408,77 @@ time >> asctime: structTime [
 
 ]
 
+{ #category : 'Grail-Monotonic' }
+time >> clock_getres: aClockId [
+	"time.clock_getres(clk_id): the resolution of the clock clk_id, in seconds,
+	from clock_getres(2) -- computed as CPython computes it, so
+	clock_getres(CLOCK_REALTIME) is 1.0000000000000002e-06 on a Mac, as it is
+	there.  clk_id is read as PyArg_ParseTuple's ``i'' reads it, not as
+	clock_gettime's converter does, so its refusals are the C int's."
+
+	| timespec |
+	timespec := self ___clockCall___: #clock_getres id: (self ___cIntField___: aClockId).
+	^ (timespec @env0:at: 1) @env0:asFloat
+		@env0:+ ((timespec @env0:at: 2) @env0:asFloat @env0:* 1.0e-9)
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> clock_gettime_ns: aClockId [
+	"time.clock_gettime_ns(clk_id): the time of the clock clk_id, in
+	nanoseconds, as an int."
+
+	| timespec |
+	timespec := self ___clockCall___: #clock_gettime id: (self ___clockIdOf___: aClockId).
+	^ ((timespec @env0:at: 1) @env0:* 1000000000) @env0:+ (timespec @env0:at: 2)
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> clock_gettime: aClockId [
+	"time.clock_gettime(clk_id): the time of the clock clk_id, in seconds, as a
+	float.  The clock functions were missing (#2981): test_time skipped its
+	tests of them, failed test_thread_time on Linux, and a caller asking for
+	a particular clock raised AttributeError."
+
+	| timespec |
+	timespec := self ___clockCall___: #clock_gettime id: (self ___clockIdOf___: aClockId).
+	^ (timespec @env0:at: 1) @env0:asFloat
+		@env0:+ ((timespec @env0:at: 2) @env0:asFloat @env0:* 1.0e-9)
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> clock_settime_ns: aClockId _: aTime [
+	"time.clock_settime_ns(clk_id, time): set the clock clk_id to time
+	nanoseconds.  time must be an int (_PyTime_FromLong): a bool is one, an
+	object with only __index__ is not."
+
+	| clockId ns |
+	clockId := self ___cIntField___: aClockId.
+	(self ___isPyIntOperand___: aTime)
+		ifFalse: [^ TypeError ___signal___: (time ___expectIntMessageFor: aTime)].
+	ns := (aTime @env0:isKindOf: Boolean)
+		ifTrue: [aTime @env0:ifTrue: [1] ifFalse: [0]]
+		ifFalse: [aTime ___asIndex___].
+	(ns @env0:between: -9223372036854775808 and: 9223372036854775807)
+		ifFalse: [^ OverflowError ___signal___: time ___pyTimeOutOfRangeMessage].
+	^ self ___clockSet___: clockId ns: ns
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> clock_settime: aClockId _: aTime [
+	"time.clock_settime(clk_id, time): set the clock clk_id to time seconds, a
+	float or an int.  Setting CLOCK_REALTIME takes privilege; without it this
+	is PermissionError, as it is in CPython."
+
+	| clockId |
+	clockId := self ___cIntField___: aClockId.
+	^ self ___clockSet___: clockId ns: (self ___pyTimeNsOf___: aTime)
+
+]
+
 { #category : 'Grail-Formatting' }
 time >> ctime [
 	^ self asctime: self localtime
@@ -1264,7 +1502,9 @@ time >> get_clock_info: name [
 	DateTime now (milliseconds, and the wall clock, so adjustable);
 	monotonic() and perf_counter() from System timeNs (nanoseconds,
 	CLOCK_MONOTONIC); process_time() from System readClockNano (this
-	process's CPU time in nanoseconds)."
+	process's CPU time in nanoseconds).  thread_time() is CPython's own
+	clock, clock_gettime(CLOCK_THREAD_CPUTIME_ID), and its resolution is the
+	one clock_getres(2) reports, as CPython's is."
 
 	| key fields keywords |
 	name @env0:___isPyStr___ ifFalse: [
@@ -1278,7 +1518,12 @@ time >> get_clock_info: name [
 				ifFalse: [
 					key @env0:= 'process_time'
 						ifTrue: [#('System readClockNano' true false 1.0e-9)]
-						ifFalse: [nil]]].
+						ifFalse: [
+							key @env0:= 'thread_time'
+								ifTrue: [{
+									'clock_gettime(CLOCK_THREAD_CPUTIME_ID)'. true. false.
+									self clock_getres: (time ___clockIds @env0:at: #CLOCK_THREAD_CPUTIME_ID) }]
+								ifFalse: [nil]]]].
 	fields == nil ifTrue: [^ ValueError ___signal___: time ___unknownClockMessage].
 	keywords := dict ___new___.
 	#('implementation' 'monotonic' 'adjustable' 'resolution') @env0:doWithIndex: [:each :i |
@@ -1331,6 +1576,10 @@ time >> initialize [
 	(hasattr said True throughout, because the probing call succeeded.)"
 	self @env0:dynamicInstVarAt: #tzset
 		put: (BoundMethod receiver: self selector: #tzset).
+	"The CLOCK_* ids clock_gettime and the others take: THIS platform's names
+	and numbers, because they go to libc as they are."
+	time ___clockIds @env0:keysAndValuesDo: [:clockName :clockId |
+		self @env0:dynamicInstVarAt: clockName put: clockId].
 	PyDateTime ___ensureSessionTimeZone___.
 	self ___refreshTimezoneGlobals___
 
@@ -1620,6 +1869,26 @@ time >> strptime: aString _: format [
 	strptime''."
 
 	^ (importlib ___runtimeModule___: '_strptime') _strptime_time: aString _: format
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> thread_time [
+	"time.thread_time() -- the CPU time of the current thread, as a float in
+	seconds.  CPython reads clock_gettime(CLOCK_THREAD_CPUTIME_ID), and so does
+	this.  Grail's threads are green threads in one OS thread, so the clock
+	counts them all, as process_time() very nearly does; what it leaves out,
+	as CPython's does, is time spent asleep."
+
+	^ (self thread_time_ns) @env0:/ 1000000000.0
+
+]
+
+{ #category : 'Grail-Monotonic' }
+time >> thread_time_ns [
+	"Thread CPU time in nanoseconds (integer).  See thread_time."
+
+	^ self clock_gettime_ns: (time ___clockIds @env0:at: #CLOCK_THREAD_CPUTIME_ID)
 
 ]
 

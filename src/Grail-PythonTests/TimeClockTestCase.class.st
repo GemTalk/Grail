@@ -4,6 +4,33 @@ Class {
 	#category : 'Grail-SUnit'
 }
 
+{ #category : 'Grail-Tests - Clocks' }
+TimeClockTestCase >> testClockIdsAreEachPlatformsOwn [
+	"time's CLOCK_* ids go to libc as they are, so each platform needs its own
+	<time.h>'s names and numbers (#2981).  Both rows are checked here, from
+	whichever machine runs this, so the Linux row is not left to CI alone;
+	and the module carries this machine's row."
+
+	| row installed |
+	row := [:isDarwin | | d out |
+		d := time @env1:___clockIdsDarwin: isDarwin.
+		out := OrderedCollection new.
+		(d keys asSortedCollection: [:a :b | a <= b]) do: [:k | out add: k; add: (d at: k)].
+		out asArray].
+	self assert: (row value: true) equals: #(#CLOCK_MONOTONIC 6 #CLOCK_MONOTONIC_RAW 4
+		#CLOCK_MONOTONIC_RAW_APPROX 5 #CLOCK_PROCESS_CPUTIME_ID 12 #CLOCK_REALTIME 0
+		#CLOCK_THREAD_CPUTIME_ID 16 #CLOCK_UPTIME_RAW 8 #CLOCK_UPTIME_RAW_APPROX 9).
+	self assert: (row value: false) equals: #(#CLOCK_BOOTTIME 7 #CLOCK_MONOTONIC 1
+		#CLOCK_MONOTONIC_RAW 4 #CLOCK_PROCESS_CPUTIME_ID 2 #CLOCK_REALTIME 0
+		#CLOCK_TAI 11 #CLOCK_THREAD_CPUTIME_ID 3).
+	installed := time @env1:___clockIds.
+	self assert: (self eval: 'import time
+len([n for n in dir(time) if n.startswith(''CLOCK_'')])') equals: installed size.
+	self assert: (self eval: 'import time
+time.CLOCK_THREAD_CPUTIME_ID') equals: (installed at: #CLOCK_THREAD_CPUTIME_ID)
+
+]
+
 { #category : 'Grail-Tests - Monotonic' }
 TimeClockTestCase >> testMonotonicAdvancesAcrossASleep [
 	"A 60ms sleep must show up as at least ~50ms of monotonic time (slack

@@ -1590,32 +1590,24 @@ test.test_poplib
 # scratch directory it left made 530 later setUps fail.  Measured on Darwin
 # arm64 (CPython 3.14.8's count, and its skips, in brackets):
 #
-#   time      64t 3F 11E 21 skip [64, 2 skip]
-#                       time.get_clock_info is missing (4, #2896); ctime,
-#                       gmtime and localtime given None end the test with a
-#                       Smalltalk error (3), as do an out-of-range timestamp
-#                       and localtime's failure test (2, #2895); asctime and
-#                       ctime zero-pad the day and the year where CPython
-#                       pads with spaces or not at all (3), and sleep('a')
-#                       raises ValueError, not TypeError (#2897); tzset
-#                       rejects a POSIX rule string (#2898)
-#   pathlib   1369t 82F 36E 386 skip [1369, 400 skip]
+#   time      64t OK, 16 skip [64, 2 skip]
+#                       the two skips CPython has here (setting the clock
+#                       needs privilege; no pthread_getcpuclockid on a Mac),
+#                       13 tests that need _testinternalcapi, and
+#                       test_clock_functions, which needs sysconfig's
+#                       HAVE_CLOCK_GETTIME -- Grail's sysconfig reports no
+#                       build variables.  Measured again on 2026-12-22, once
+#                       #2895-#2898, #2907 and #2981 were fixed
+#   pathlib   1369t 74F 17E 386 skip [1369, 400 skip]
 #                       os.path is not the posixpath module (#2749), so the
 #                       Windows-flavour tests, which skip when
 #                       ``cls.parser is posixpath``, run and fail, and
-#                       test_resolve_common takes its Windows branch (80); a
-#                       __slots__ name does not implement the abstract
-#                       ``info`` (#2627, 17); no AF_UNIX sockets (3); a
-#                       binary file is a FileIO, not a buffered or raw io
-#                       class (6, #2782); mkdir(parents=True) racing a
-#                       concurrent creator (3); open('rb'/'wb') with an
-#                       encoding does not raise through pathlib's
-#                       magic_open (3); glob of 'xyzzy/..' (2);
-#                       write_text(newline='\r') (2, #2902); os.umask (2,
-#                       #2903).  Run on its own it also fails the three
-#                       test_matches_writablepath_docstrings: a deployed
-#                       pathlib's conditionally defined methods have no
-#                       docstring (#2900)
+#                       test_resolve_common and test_glob_dotdot take their
+#                       Windows branches (82); a binary file is a FileIO, not
+#                       a buffered or raw io class (6, #2782); no AF_UNIX
+#                       sockets (3).  The same alone and in the full suite.
+#                       Measured again on 2026-12-22, once #2627, #2900,
+#                       #2902, #2903 and #2928 were fixed
 test.test_time
 test.test_pathlib
 # --- test_pydoc (added 2026-12-20) ---
