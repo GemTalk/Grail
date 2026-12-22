@@ -722,17 +722,21 @@ CallAst class >> ___qualnameFor___: aNode name: aName [
 	defining class's), and test_keywordonlyarg builds its expected arity-error
 	text out of ``f.__qualname__''."
 
-	| prefix |
+	| prefix written |
+	"A ``def _'' or ``class _'' is named ``_'', not the spelling the parser gave
+	it (``___unused___'', ``___unusedN___'' -- PythonParser >> underscoreDefName)
+	to make it a Smalltalk identifier (#2854)."
+	written := NameAst ___writtenSpellingOf___: aName.
 	"Its own name declared ``global'' one scope out makes it a module-level
 	binding, hence a bare qualname.  Checked HERE as well as in the prefix walk
 	because at stamp time this node has not pushed its own frame yet, so the walk
 	never reaches it -- the walk's copy of the rule is what roots the defs NESTED
 	inside it, and this one is what names it."
-	(self ___isGlobalDeclaredScope___: aNode) ifTrue: [^ aName asString].
+	(self ___isGlobalDeclaredScope___: aNode) ifTrue: [^ written].
 	prefix := self ___qualnamePrefixBefore___: aNode.
 	^ prefix == nil
-		ifTrue: [aName asString]
-		ifFalse: [prefix , '.' , aName asString]
+		ifTrue: [written]
+		ifFalse: [prefix , '.' , written]
 
 ]
 
@@ -767,10 +771,11 @@ CallAst class >> ___qualnamePrefixBefore___: aNode [
 		"A PEP 695 scope function names nothing: CPython's annotation scope
 		for ``class C[T]'' is invisible in C.__qualname__, and so is the
 		function the parser rewrites it into."
+		"An enclosing ``def _'' or ``class _'' is ``_'' here too (#2854)."
 		(self ___isTypeParamScope___: (frame at: 1)) ifFalse: [
 			out := out == nil
-				ifTrue: [(frame at: 3) asString]
-				ifFalse: [out , '.' , (frame at: 3) asString].
+				ifTrue: [NameAst ___writtenSpellingOf___: (frame at: 3)]
+				ifFalse: [out , '.' , (NameAst ___writtenSpellingOf___: (frame at: 3))].
 			(frame at: 2) == #function ifTrue: [out := out , '.<locals>']]].
 	^ out
 

@@ -1873,7 +1873,7 @@ FunctionDefAst >> ___emitIRNestedBodyOn___: aBuilder [
 		aBuilder add: (aBuilder
 			send: #withBlock:name:qualname:nestedCode:
 			to: (aBuilder globalNamed: self ___lazyWrapperClass___ asSymbol)
-			with: { genBlk. aBuilder obj: name asString. aBuilder obj: qual asString. codeThunk }
+			with: { genBlk. aBuilder obj: self ___pythonName___. aBuilder obj: qual asString. codeThunk }
 			env: 1)
 	] ensure: [aBuilder genLeaf: nil].
 	^ self
@@ -1998,7 +1998,7 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 	[
 		| sel argsList |
 		sel := '___pyNamed___:'.
-		argsList := OrderedCollection with: (aBuilder obj: name asString).
+		argsList := OrderedCollection with: (aBuilder obj: self ___pythonName___).
 		self hasAnnotations ifTrue: [
 			sel := sel , 'annotate:'.
 			argsList add: (self ___emitIRAnnotateBlockOn___: aBuilder)].
@@ -2145,7 +2145,7 @@ FunctionDefAst >> ___emitIRNestedPyCodeOn___: aBuilder [
 		send: #'name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:'
 		to: (aBuilder globalNamed: #PyCode)
 		with: {
-			aBuilder obj: name asString.
+			aBuilder obj: self ___pythonName___.
 			aBuilder obj: (self ___qualifiedNameFor___: name) asString.
 			aBuilder obj: self ___irFileName___ asString.
 			aBuilder obj: self beginLine.
@@ -2280,7 +2280,7 @@ FunctionDefAst >> ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname [
 		send: #'name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:'
 		to: (aBuilder globalNamed: #PyCode)
 		with: {
-			aBuilder obj: name asString.
+			aBuilder obj: self ___pythonName___.
 			aBuilder obj: aQualname asString.
 			aBuilder obj: self ___irFileName___ asString.
 			aBuilder obj: self beginLine.
@@ -2805,7 +2805,7 @@ FunctionDefAst >> ___emitIRWrappedBodyOn___: aBuilder [
 	wrapper := aBuilder
 		send: #withBlock:name:qualname:code:
 		to: (aBuilder globalNamed: self ___lazyWrapperClass___ asSymbol)
-		with: { genBlk. aBuilder obj: name asString. aBuilder obj: qual asString. codeThunk }
+		with: { genBlk. aBuilder obj: self ___pythonName___. aBuilder obj: qual asString. codeThunk }
 		env: 1.
 	aBuilder add: (aBuilder return: wrapper).
 	^ self
@@ -2839,7 +2839,7 @@ FunctionDefAst >> ___emitLazyWrapperTailOn___: aStream nested: isNested [
 	| qual |
 	qual := self ___qualifiedNameFor___: name.
 	aStream
-		nextPutAll: '] name: '''; nextPutAll: name;
+		nextPutAll: '] name: '''; nextPutAll: self ___pythonName___;
 		nextPutAll: ''' qualname: '''; nextPutAll: qual;
 		nextPutAll: (isNested ifTrue: [''' nestedCode: ['] ifFalse: [''' code: [']).
 	self emitPyCodeExprOn: aStream qualname: qual.
@@ -6017,6 +6017,22 @@ FunctionDefAst >> ___propertyAccessorKind___ [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___pythonName___ [
+	"The name this def's function shows Python -- its ``__name__'', and its
+	code object's ``co_name'' -- as a String.
+
+	It is ``name'', except for ``def _''.  ``_'' is no Smalltalk identifier, so
+	the parser renames it to ``___unused___'' or, after a second ``def _'' or
+	``class _'' in the scope, a numbered ``___unusedN___'' (PythonParser >>
+	underscoreDefName), and that spelling was the function's name: ``def _():
+	pass; _.__name__'' answered '___unused___' (#2854).  The selector, temp and
+	binding sites keep ``name''; only what Python reads back is mapped."
+
+	^ NameAst ___writtenSpellingOf___: name
+
+]
+
 { #category : 'Module Method Compilation' }
 FunctionDefAst >> ___pythonParamNameFor___: aName [
 	"The Python name of the parameter whose binding temp is ``aName''.  The
@@ -7603,7 +7619,7 @@ FunctionDefAst >> emitPyCodeExprOn: aStream qualname: aQualname [
 	kwoCount := args isNil ifTrue: [0] ifFalse: [(args kwonlyargs ifNil: [#()]) size].
 	self emitCodeExtrasOpenOn: aStream.
 	aStream
-		nextPutAll: '(PyCode @env0:name: '''; nextPutAll: name asString;
+		nextPutAll: '(PyCode @env0:name: '''; nextPutAll: self ___pythonName___;
 		nextPutAll: ''' qualname: '''; nextPutAll: aQualname;
 		nextPutAll: ''' filename: '.
 	self emitSourceFilenameLiteralOn: aStream.
@@ -11005,7 +11021,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 	pipeline.  The annotate FUNCTION is built HERE, in the enclosing
 	scope, so it captures that scope -- but it is not called until
 	``__annotations__'' is read (PEP 649)."
-	aStream nextPutAll: ' @env0:___pyNamed___: '''; nextPutAll: name; nextPutAll: ''''.
+	aStream nextPutAll: ' @env0:___pyNamed___: '''; nextPutAll: self ___pythonName___; nextPutAll: ''''.
 	self hasAnnotations ifTrue: [
 		aStream nextPutAll: ' annotate: '.
 		self emitAnnotateBlockOn: aStream].
@@ -11047,7 +11063,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		"co_qualname as well as co_name: the qualified name the stamp above
 		gives __qualname__, not the bare name it used to be (#2329)."
 		aStream
-			nextPutAll: '(PyCode @env0:name: '''; nextPutAll: name;
+			nextPutAll: '(PyCode @env0:name: '''; nextPutAll: self ___pythonName___;
 			nextPutAll: ''' qualname: '''; nextPutAll: (self ___qualifiedNameFor___: name);
 			nextPutAll: ''' filename: '.
 		self emitSourceFilenameLiteralOn: aStream.
