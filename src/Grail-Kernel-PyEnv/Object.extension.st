@@ -6004,6 +6004,13 @@ Object class >> ___moduleAttrIdentityTable___ [
 		"sys.thread_info, which was None."
 		t @env0:at: #'PySysThreadInfo' put: #('thread_info' 'sys').
 
+		"re's opcode constants (LITERAL, MAXREPEAT, ...).  CPython's are instances
+		of re._constants._NamedIntConstant, a pure-Python int subclass, and Grail's
+		of this native class, which re/_constants.py imports under CPython's name.
+		With no entry, __name__ said ``NamedIntConstant'' and __module__ raised
+		AttributeError, which test_pyclbr's check of sre_parse reads."
+		t @env0:at: #'NamedIntConstant' put: #('_NamedIntConstant' 're._constants').
+
 		"json.  CPython defines JSONDecodeError in the json.decoder SUBMODULE and
 		re-exports it from json, so its __module__ is 'json.decoder' even though
 		``json.JSONDecodeError'' is how most code names it."
