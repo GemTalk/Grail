@@ -759,6 +759,31 @@ CPythonShim >> ___fillByteArrayBody: aBody from: anEntry [
 ]
 
 { #category : 'Grail-Wrapping' }
+CPythonShim >> ___frontedBlock: bodySize for: aValue [
+	"{ block. body } for a wrapper of aValue with 16 bytes in front of it: a
+	gcMalloc block of 16 + bodySize bytes whose front is zero, the body''s
+	refcount 1, and a view of the body, whose memoryAddress is the PyObject*.
+	The view does not hold the block, so the block is kept in
+	#GrailShimWrapperBlocks under aValue until the wrapper is swept (sweep).
+
+	A prefixed wrapper writes its prefix in the front (___prefixBlock:for:).
+	A plain wrapper of a type has_grail_prefix reads in front of leaves it
+	zero, which is not GRAILPX1, so that read answers no and stays inside
+	the block (wrap:, #2710)."
+
+	| block body |
+	block := CByteArray gcMalloc: 16 + bodySize.
+	block int64At: 0 put: 0.
+	block int64At: 8 put: 0.
+	body := CByteArray fromCPointer: (CPointer forAddress: block memoryAddress + 16) numBytes: bodySize.
+	body int64At: 0 put: 1.
+	(SessionTemps current at: #'GrailShimWrapperBlocks' ifAbsentPut: [IdentityKeyValueDictionary new])
+		at: aValue put: block.
+	^ { block. body }
+
+]
+
+{ #category : 'Grail-Wrapping' }
 CPythonShim >> ___functionObjectFor: aBoundMethod [
 	"C's builtin_function_or_method for aBoundMethod, as a CByteArray, when it
 	is a function of a dynamically loaded C module; nil for any other
@@ -847,6 +872,19 @@ CPythonShim >> ___installNumberSlotsIn: aMirror for: aClass layout: lay [
 	(SessionTemps current
 		at: #'GrailTypeMirrorNumberTables'
 		ifAbsentPut: [ IdentityKeyValueDictionary new ]) at: aClass put: table
+
+]
+
+{ #category : 'Grail-Wrapping' }
+CPythonShim >> ___isPrefixedTypeAddress: anAddress [
+	"Is anAddress the type of an object whose 16 bytes in front has_grail_prefix
+	(cpython.cc) reads -- an exact int, str, bytes, complex, slice or
+	bytearray?  Every wrapper of one needs 16 readable bytes in front of it."
+
+	typeAddresses isNil ifTrue: [^ false].
+	^ (#(#int #str #bytes #complex #slice #bytearray)
+		detect: [:k | (typeAddresses at: k otherwise: nil) = anAddress]
+		ifNone: [nil]) notNil
 
 ]
 
@@ -1159,20 +1197,14 @@ CPythonShim >> ___pendingDynLoad [
 
 { #category : 'Grail-Wrapping' }
 CPythonShim >> ___prefixBlock: bodySize for: aValue [
-	"{ block. body } for a prefixed wrapper of aValue: a zeroed gcMalloc block
-	of 16 + bodySize bytes, the prefix -- GRAILPX1 and aValue''s OOP -- written,
-	the body''s refcount 1, and a view of the body.  The block is kept in
-	#GrailShimWrapperBlocks under aValue until the wrapper is swept."
+	"{ block. body } for a prefixed wrapper of aValue: ___frontedBlock:for:,
+	with the prefix -- GRAILPX1 and aValue''s OOP -- written in front."
 
-	| block body |
-	block := CByteArray gcMalloc: 16 + bodySize.
-	block int64At: 0 put: 16r475241494C505831.
-	self storeOop: aValue asOop in: block at: 8.
-	body := CByteArray fromCPointer: (CPointer forAddress: block memoryAddress + 16) numBytes: bodySize.
-	body int64At: 0 put: 1.
-	(SessionTemps current at: #'GrailShimWrapperBlocks' ifAbsentPut: [IdentityKeyValueDictionary new])
-		at: aValue put: block.
-	^ { block. body }
+	| pair |
+	pair := self ___frontedBlock: bodySize for: aValue.
+	(pair at: 1) int64At: 0 put: 16r475241494C505831.
+	self storeOop: aValue asOop in: (pair at: 1) at: 8.
+	^ pair
 
 ]
 
@@ -4204,7 +4236,15 @@ CPythonShim >> wrap: aValue [
 		self storeOop: aValue asOop in: pyObj at: 48.
 		self valueToPyObject at: aValue put: pyObj.
 		^ pyObj].
-	pyObj := CByteArray gcMalloc: 32.
+	"A value of a type has_grail_prefix (cpython.cc) reads 16 bytes in front
+	of, which ___prefixedWrapperFor: did not lay out -- a PyStrSurrogate or a
+	StrEnum member crosses as an exact str -- gets 16 zero bytes in front of
+	its wrapper, so that read stays inside the block.  With nothing in front
+	it ran off a 32-byte block, and when the block began a mapped region the
+	gem died of SIGBUS (#2710, under re.findall of a lone surrogate)."
+	pyObj := (self ___isPrefixedTypeAddress: typeAddr)
+		ifTrue: [(self ___frontedBlock: 32 for: aValue) at: 2]
+		ifFalse: [CByteArray gcMalloc: 32].
 	pyObj int64At: 0 put: 1.
 	pyObj int64At: 8 put: typeAddr.
 	"A FLOAT crosses as its value, in CPython's PyFloatObject layout (ob_fval

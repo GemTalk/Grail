@@ -1394,6 +1394,39 @@ repr(([c.__name__ for c in S.__mro__], x.dtype, x.item(), x.make(), S.make(), S.
 
 ]
 
+{ #category : 'Grail-Tests - Wrapping' }
+CPythonShimTestCase >> testAStrWrapperWithoutAPrefixHasABlankFront [
+	"has_grail_prefix (cpython.cc) reads the 16 bytes in front of every object
+	whose type is exactly int, str, bytes, complex, slice or bytearray.  A
+	value wrap: cannot give CPython's layout -- a PyStrSurrogate, a StrEnum
+	member, both crossing as an exact str -- got a plain 32-byte wrapper with
+	nothing in front, so the read ran off its block, and the gem died of
+	SIGBUS when the block began a mapped region (#2710).  Such a wrapper now
+	sits 16 bytes into a block whose front is zero, kept until the wrapper is
+	swept, and still crosses back as itself."
+
+	| shim strType |
+	shim := CPythonShim current.
+	strType := shim typeAddrFor: 'x'.
+	{ self eval: 'chr(0xDCC2) + ''x'''.
+	  self eval: 'import enum
+class Hue(enum.StrEnum):
+    RED = ''r''
+Hue.RED' } do: [:value | | wrapper block |
+		wrapper := shim wrap: value.
+		self assert: (wrapper int64At: 8) equals: strType.
+		self assert: (wrapper int64At: 24) equals: 16r475241494C575031.
+		block := (SessionTemps current at: #GrailShimWrapperBlocks otherwise: Dictionary new)
+			at: value otherwise: nil.
+		self assert: block notNil.
+		self assert: block memoryAddress + 16 equals: wrapper memoryAddress.
+		self assert: (block int64At: 0) equals: 0.
+		self assert: (block int64At: 8) equals: 0.
+		self assert: (shim callModule: '_shimtest' method: 'test_tuple_roundtrip'
+				with: 1 with: value with: 3) == value]
+
+]
+
 { #category : 'Grail-Tests - NumPy Test Suite' }
 CPythonShimTestCase >> testATupleReadFromADictHasCPythonsLayout [
 	"A tuple Python stored in a dict reaches C in CPython's layout, so C can read
