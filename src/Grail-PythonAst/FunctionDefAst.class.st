@@ -931,12 +931,12 @@ FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
 		and: [CallAst classBodyBoundNames includes: deco asSymbol]) ifTrue: [
 			^ e paren: [
 				e send: #'___pyAttrLoad___:' env: 1 to: [e var: clsVar]
-					with: {[e symbol: deco asString]}]].
+					with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]].
 	^ e paren: [
 		e send: #'ifNil:' env: 0
 			to: [e paren: [
 				e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
-					with: {[e symbol: deco asString]}]]
+					with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]]
 			with: {[e block: [
 				CallAst moduleClassBeingCompiled isNil
 					ifTrue: [self ___printDecoratorNameWith___: e name: deco]

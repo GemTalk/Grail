@@ -8969,6 +8969,9 @@ Object >> ___classBodyDefinitionalDelete___: aName [
 	>> ___pyAttrDelete___: scopes itself the same way and for the same reason."
 
 	| ns getterSym setterSym holder found meta |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aName) == aName ifFalse: [
+		^ self ___classBodyDefinitionalDelete___: #'_'].
 	found := false.
 	ns := self ___grailPendingNamespace___.
 	ns isNil ifFalse: [
@@ -9053,6 +9056,9 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	see ___classHolderAttrStore___ for what that costs."
 
 	| setterSym getterSym v |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aName) == aName ifFalse: [
+		^ self ___classBodyDefinitionalStore___: #'_' put: aValue].
 	"Through the class-body namespace first, when the class statement prepared
 	one.  Routing it HERE rather than at the two emission sites covers both the
 	single and the chained runtime store, and covers every compound form at once
@@ -9139,6 +9145,9 @@ Object >> ___classBodyDynamicRead___: aSym [
 	body's binding record (___classBodyDefinitionalDelete___:)."
 
 	| holder v record |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aSym) == aSym ifFalse: [
+		^ self ___classBodyDynamicRead___: #'_'].
 	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ nil].
 	holder := self @env0:perform: #___dynInstVars___ env: 1.
 	holder == nil ifTrue: [^ nil].
@@ -9198,6 +9207,9 @@ Object >> ___classBodyNameRead___: aSym [
 	tests/python/pydantic_phase6_walls.py)."
 
 	| ns v |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aSym) == aSym ifFalse: [
+		^ self ___classBodyNameRead___: #'_'].
 	ns := (self ___respondsTo___: #'___grailPendingNamespace___')
 		ifTrue: [self ___grailPendingNamespace___]
 		ifFalse: [nil].
@@ -11550,6 +11562,33 @@ Object >> ___grailCellFromReceiverFrames___: aSym [
 				blk @env0:isNil ifFalse: [^ blk]]].
 		i := i @env0:+ 3].
 	^ nil
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailClassBodyKey___: aName [
+	"The key a class-body binding of aName is stored and read under: aName,
+	except for the parser's spellings of ``_''.  ``_'' is no Smalltalk
+	identifier, so the parser renames it to ``___unused___'' or, after a second
+	``def _'' or ``class _'', a numbered ``___unusedN___'' (PythonParser >>
+	underscoreDefName), and the class-body stores and reads are emitted with
+	that spelling.  In a class namespace every one of them is the one binding
+	``_'' (#2613), as in a module's (NameAst class >> ___bindingKeyFor___:), so
+	the definitional store, the class-body reads and the delete map them here.
+
+	The rule is NameAst class >> ___isUnderscoreBinding___:'s, and the two must
+	agree; it is repeated because this runs where the PythonAst classes are
+	not visible."
+
+	| s digits |
+	s := aName @env0:asString.
+	((s @env0:size @env0:>= 12)
+		and: [((s @env0:copyFrom: 1 to: 9) @env0:= '___unused')
+		and: [(s @env0:copyFrom: s @env0:size @env0:- 2 to: s @env0:size) @env0:= '___']])
+			ifFalse: [^ aName].
+	digits := s @env0:copyFrom: 10 to: s @env0:size @env0:- 3.
+	(digits @env0:allSatisfy: [:c | c @env0:isDigit]) ifFalse: [^ aName].
+	^ #'_'
 
 ]
 
