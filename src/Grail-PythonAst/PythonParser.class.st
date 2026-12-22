@@ -6467,7 +6467,10 @@ PythonParser >> parseBytesLiteral [
 PythonParser >> parseCallArgList [
 	"Parse function call arguments. Returns an Array of {positional. keywords}."
 
-	| args kwargs sawKeyword sawKwargsUnpack tok argStartTok |
+	| args kwargs sawKeyword sawKwargsUnpack tok argStartTok openTok |
+	"The ``('' the caller has just consumed (a call's, or a class's bases'):
+	a generator expression that is the sole argument spans from it (#2950)."
+	openTok := self lastToken.
 	args := Array new.
 	kwargs := Array new.
 	"Argument-ordering guards, matching CPython (test_keywordonlyarg
@@ -6611,10 +6614,18 @@ PythonParser >> parseCallArgList [
 									self ___signalSyntaxError___:
 										'Generator expression must be parenthesized'
 										from: exprStartTok to: genEndTok].
+							"CPython's node spans the call's parentheses, from the
+							 ``('' to the ``)'' that has to come next.  It used to be
+							 the clauses' last token alone, and its line is what the
+							 expression's code object reports as co_firstlineno
+							 (#2950)."
 							args add: (self ___noteGeneratorScope___: (GeneratorExpAst new
 								elt: expr;
 								generators: generators;
-								from: self lastToken to: self lastToken ; yourself)).
+								from: openTok
+								to: ((self peek notNil and: [self peek isOp: ')'])
+									ifTrue: [self peek]
+									ifFalse: [self lastToken]) ; yourself)).
 						] ifFalse: [
 							args add: expr.
 						].

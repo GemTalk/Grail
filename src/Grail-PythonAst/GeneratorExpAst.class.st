@@ -205,7 +205,7 @@ GeneratorExpAst >> ___emitIRValueOn___: aBuilder [
 		p := p parent].
 	gxSym := ('___gxsrc' , depth printString , '___') asSymbol.
 	qual := CallAst ___qualnameFor___: self name: '<genexpr>'.
-	aBuilder atNode: self.
+	aBuilder atNode: self ___irPositionNode___.
 	outer := aBuilder blockWithArg: gxSym do: [:gxLeaf |
 		| genBlk |
 		genBlk := aBuilder blockWithArg: #'___gen___' do: [:gLeaf |
@@ -233,12 +233,12 @@ GeneratorExpAst >> ___emitIRValueOn___: aBuilder [
 							ifFalse: [aBuilder
 								send: #'___genexpSource___:' to: (aBuilder var: gLeaf)
 								with: { aBuilder var: gxLeaf } env: 1]].
-				aBuilder atNode: self.
+				aBuilder atNode: self ___irPositionNode___.
 				aBuilder add: (aBuilder globalNamed: #None)
 			] ensure: [
 				CallAst ___restoreScopeDepth___: savedDepth.
 				aBuilder genLeaf: saved]].
-		aBuilder atNode: self.
+		aBuilder atNode: self ___irPositionNode___.
 		aBuilder add: (aBuilder
 			send: #withBlock:name:qualname:code:
 			to: (aBuilder globalNamed: (self ___isAsyncGenexp___
@@ -351,6 +351,34 @@ GeneratorExpAst >> ___irEligibleValueLocals___: localNames [
 	(ComprehensionAst ___irClausesEligible___: generators locals: localNames) ifFalse: [^ false].
 	^ elt ___irEligibleValueLocals___:
 		(ComprehensionAst ___irScopeLocals___: localNames generators: generators)
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+GeneratorExpAst >> ___irPositionNode___ [
+	"The node this generator expression's own sends are positioned at on the IR
+	arm: itself, or the call, when it is a call's only argument written without
+	parentheses of its own.
+
+	Such a genexp spans the CALL's parentheses, from the ``('' to the ``)'', as
+	CPython's node does (#2950).  The IR builder stamps the call's own send at
+	that ``('' (PyMethodIRBuilder >> atNode:), and a traceback blames the
+	smallest recorded range containing a send's offset -- so the genexp's range
+	took the call's send from it: through ``f(\n x for x in y)'' the call's
+	frame was blamed from the ``('', column 12, where CPython and the text arm
+	blame the whole call, from column 11.  No offset there is the call's alone,
+	since the genexp covers everything from ``('' to ``)'', so the genexp
+	records no range of its own and its construction is blamed on the call.
+	Its clauses and element still record theirs.
+
+	A parenthesized argument, ``f((x for x in y))'', ends before the call does,
+	which is how the two are told apart."
+
+	^ ((parent isKindOf: CallAst)
+		and: [parent endPosition notNil
+		and: [parent endPosition = self endPosition]])
+			ifTrue: [parent]
+			ifFalse: [self]
 
 ]
 
