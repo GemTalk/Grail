@@ -594,9 +594,7 @@ bytearray >> copy [
 	| result size |
 	size := self @env0:size.
 	result := bytearray ___new___: size.
-	1 @env0:to: size do: [:i |
-		result @env0:at: i put: (self @env0:at: i)
-	].
+	result @env0:replaceFrom: 1 to: size with: self startingAt: 1.
 	^ result
 
 ]
