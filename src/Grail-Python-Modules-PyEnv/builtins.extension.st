@@ -2930,7 +2930,12 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 
 	Only that linked case.  The three-argument and live-mapping forms bind into
 	their locals, and the globals mapping they were handed is the namespace
-	already."
+	already.
+
+	The mapping may be a module's ``__dict__'', which is no dictionary, so it is
+	read with at:ifAbsent:, which both answer.  at:otherwise: raised
+	MessageNotUnderstood there, from ``f.__globals__'' or a ``globals()''
+	inside f, for any function an ``exec(src, m.__dict__)'' made."
 
 	| link scope |
 	link := [aMapping @env0:dynamicInstVarAt: #'___grailExecScope___']
@@ -2944,7 +2949,7 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 			@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
 				@env0:ifTrue: [ | pyName |
 					pyName := NameAst @env0:doitScopeNameToPythonName: key.
-					((aMapping @env0:at: pyName otherwise: nil) @env0:== value)
+					((aMapping @env0:at: pyName ifAbsent: [nil]) @env0:== value)
 						@env0:ifFalse: [self ___storeReflected___: value at: pyName into: aMapping]]].
 	^ aMapping
 
@@ -5061,6 +5066,45 @@ builtins >> ___isSubclassSingle___: sub of: target [
 	(target ___respondsTo___: #'__subclasscheck__:') ifTrue: [
 		^ (target __subclasscheck__: sub) == true].
 	^ false
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___lendModuleDict___: aMapping to: aScope [
+	"Point a module's ``__dict__'' at the scope an exec() or eval() into it
+	runs in, for the length of the run, and answer the module it was viewing,
+	which the caller gives back with _setSource:.  nil when aMapping is not
+	a module's ``__dict__'' that can be lent.
+
+	CPython's ``globals()'' inside ``exec(src, m.__dict__)'' IS m.__dict__
+	(#2767), and runpy's examples test exactly that: ``globals() is
+	sys.modules[__name__].__dict__''.  Grail runs the source in a doit scope
+	seeded from the module and reflected back into it when the run is over,
+	and globals() answered a view of that scope: live, but another object.
+	Lent, the module's own view reads and writes the scope, so answering it
+	(PyModuleDict class >> on:) is both the same object and live.  Anything
+	else holding m.__dict__ meanwhile sees what the run has bound so far, as
+	in CPython, where the dict IS the namespace.
+
+	GIVE IT BACK BEFORE ANY REFLECT-BACK.  Reflected into while lent, the
+	scope is written into itself and the module never sees the run's
+	bindings.
+
+	Not lent:
+	  * a view of a doit scope -- ``exec(src, globals())'' inside an exec, or
+	    a nested exec into a dict that is lent already, which runs in that
+	    same scope;
+	  * a COMMITTED view (a native module's, NativeModule class >>
+	    ___installCommittedInstance___).  It is every session's object, and
+	    lending it would write it, and could commit the scope."
+
+	| viewed |
+	(aMapping @env0:isKindOf: PyModuleDict) ifFalse: [^ nil].
+	aMapping @env0:___isDoitScope___ ifTrue: [^ nil].
+	aMapping @env0:isCommitted ifTrue: [^ nil].
+	viewed := aMapping @env0:source.
+	aMapping @env0:_setSource: aScope.
+	^ viewed
 
 ]
 
@@ -7658,7 +7702,7 @@ builtins >> _eval: positional kw: kwargs [
 
 	| source globalsDict localsDict scope seeded result savedScope filename savedBuiltins
 	  live savedLive liveGlobals savedLiveGlobals savedExecGlobals savedExecLocals
-	  optLevel savedOpt suppliedGlobals |
+	  optLevel savedOpt suppliedGlobals lentFrom completed |
 	self ___requireArgs___: positional atLeast: 1
 		message: 'eval() takes at least 1 positional argument (0 given)'.
 	TypeError @env0:___refuseKeywordsIn___: kwargs otherThan: #('globals' 'locals') for: 'eval'.
@@ -7846,7 +7890,7 @@ builtins >> _eval: positional kw: kwargs [
 	savedLiveGlobals := self ___grailLiveGlobals___.
 	savedExecGlobals := self ___grailExecGlobals___.
 	savedExecLocals := self ___grailExecLocals___.
-	result := [
+	result := [ | value |
 		self ___grailDoitScope___: scope.
 		self ___grailBuiltinsOverride___: (self ___builtinsOverrideIn___: globalsDict).
 		self ___grailLiveLocals___: live.
@@ -7854,9 +7898,23 @@ builtins >> _eval: positional kw: kwargs [
 		self ___grailExecGlobals___: globalsDict.
 		self ___grailExecLocals___: localsDict.
 		self ___grailOptimizeLevel___: optLevel.
-		ModuleAst @env0:evaluateExpressionSource: source usingModuleScope: scope
-			filename: filename
+		"A module's ``__dict__'' is lent to the scope, as _exec: lends it, so
+		that ``eval('globals()', m.__dict__) is m.__dict__'' (#2767)."
+		((localsDict @env0:== globalsDict) @env0:and: [liveGlobals @env0:isNil]) ifTrue: [
+			lentFrom := self ___lendModuleDict___: globalsDict to: scope].
+		value := ModuleAst @env0:evaluateExpressionSource: source usingModuleScope: scope
+			filename: filename.
+		completed := true.
+		value
 	] @env0:ensure: [
+		"Given back before the reflect-back below.  An eval that did not
+		complete reflects here instead: a caller's except clause ran while the
+		dict was lent, and what it wrote through the dict is in the scope."
+		lentFrom @env0:ifNotNil: [:m |
+			globalsDict @env0:_setSource: m.
+			completed @env0:== true ifFalse: [
+				[self ___reflectDoitScope___: scope seeded: seeded into: localsDict]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
 		self ___grailDoitScope___: savedScope.
 		self ___grailBuiltinsOverride___: savedBuiltins.
 		self ___grailLiveLocals___: savedLive.
@@ -7899,7 +7957,7 @@ builtins >> _exec: positional kw: kwargs [
 
 	| source globalsDict localsDict scope seeded globalNames savedPath savedScope savedBuiltins
 	  live savedLive liveGlobals savedLiveGlobals savedExecGlobals savedExecLocals
-	  optLevel savedOpt suppliedGlobals lineMap |
+	  optLevel savedOpt suppliedGlobals lineMap lentFrom completed |
 	self ___requireArgs___: positional atLeast: 1
 		message: 'exec() takes at least 1 positional argument (0 given)'.
 	TypeError @env0:___refuseKeywordsIn___: kwargs otherThan: #('globals' 'locals' 'closure') for: 'exec'.
@@ -8105,6 +8163,12 @@ builtins >> _exec: positional kw: kwargs [
 		self ___grailDoitScope___: scope.
 		lineMap @env0:ifNotNil: [:m |
 			SessionTemps @env0:current @env0:at: #'GrailPendingLineMap' put: m].
+		"A MODULE'S ``__dict__'' IS LENT TO THE SCOPE while the source runs, so
+		that globals() there is that very dict (#2767,
+		___lendModuleDict___:to:).  Only when it is both namespaces: with a
+		separate locals mapping, globals() answers a globals-only copy."
+		((localsDict @env0:== globalsDict) @env0:and: [liveGlobals @env0:isNil]) ifTrue: [
+			lentFrom := self ___lendModuleDict___: globalsDict to: scope].
 		"A code object compiled in ``single'' mode shows the value of each
 		expression statement through sys.displayhook, as the REPL does and
 		doctest relies on; everything else runs as plain exec."
@@ -8117,18 +8181,35 @@ builtins >> _exec: positional kw: kwargs [
 		signal, and the caller's except body would otherwise already be running
 		when an ensure: block got its turn.  The exception is passed on
 		untouched.  A resumable signal that comes back simply reflects again
-		at the end; the yellow-zone warning gets no extra work."
+		at the end; the yellow-zone warning gets no extra work.
+		A LENT module dict stays lent here, because a resumed signal carries
+		on with the body, so the reflect goes to the module through a view of
+		its own."
 		[ModuleAst @env0:evaluateSource: source usingModuleScope: scope
 			as: (((self ___grailCompiledModeRegistry___ @env0:at: source otherwise: nil)
 					@env0:= #'single') ifTrue: [#single] ifFalse: [#exec])
 			globalNamesInto: globalNames]
 			@env0:on: AbstractException do: [:ex |
-				(ex @env0:isKindOf: AlmostOutOfStackError) ifFalse: [
-					self ___reflectDoitScope___: scope seeded: seeded into: localsDict
-						globalNames: globalNames globals: globalsDict.
+				(ex @env0:isKindOf: AlmostOutOfStackError) ifFalse: [ | target |
+					target := lentFrom @env0:isNil
+						ifTrue: [localsDict]
+						ifFalse: [(PyModuleDict @env0:new) @env0:_setSource: lentFrom].
+					self ___reflectDoitScope___: scope seeded: seeded into: target
+						globalNames: globalNames globals: (lentFrom @env0:isNil ifTrue: [globalsDict] ifFalse: [target]).
 					self ___noteExecScopeReflected___: scope for: globalsDict].
-				ex @env0:pass]
+				ex @env0:pass].
+		completed := true
 	] @env0:ensure: [
+		"Given back first.  An exec that did not complete reflects once more
+		afterwards: the caller's except clause ran while the dict was still
+		lent, so what it wrote through the dict is in the scope."
+		lentFrom @env0:ifNotNil: [:m |
+			globalsDict @env0:_setSource: m.
+			completed @env0:== true ifFalse: [
+				[self ___reflectDoitScope___: scope seeded: seeded into: localsDict
+					globalNames: globalNames globals: globalsDict.
+				 self ___noteExecScopeReflected___: scope for: globalsDict]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
 		SessionTemps @env0:current @env0:removeKey: #'GrailPendingLineMap' ifAbsent: [].
 		CallAst @env0:sourcePath: savedPath.
 		self ___grailDoitScope___: savedScope.
