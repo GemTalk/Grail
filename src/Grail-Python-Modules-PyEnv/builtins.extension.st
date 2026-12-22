@@ -2991,10 +2991,18 @@ builtins >> ___doitGlobalsModuleName___: aScope [
 
 	The GLOBALS, not the merged scope -- hence ___doitGlobalsView___:.  A
 	globals mapping read LIVE (a dict subclass; see _exec:) is not seeded into
-	the scope at all, so its storage is asked directly while it is parked."
+	the scope at all, so its storage is asked directly while it is parked.
 
-	| live |
-	^ (self ___doitGlobalsView___: aScope) @env0:at: #'__name__' ifAbsent: [
+	The view a three-argument exec or eval parks is the globals mapping itself
+	(___doitGlobalsViewFor___:), whose keys are strs, so it is asked with one."
+
+	| view live |
+	view := self ___doitGlobalsView___: aScope.
+	view @env0:~~ aScope ifTrue: [
+		(view @env0:isKindOf: module) ifTrue: [view := PyModuleDict @env0:on: view].
+		((view @env0:isKindOf: PyDict) @env0:or: [view @env0:isKindOf: PyInstanceDict])
+			ifTrue: [^ view @env0:at: '__name__' ifAbsent: [nil]]].
+	^ view @env0:at: #'__name__' ifAbsent: [
 		live := self ___grailLiveGlobals___.
 		live @env0:isNil
 			ifTrue: [nil]
@@ -3021,6 +3029,37 @@ builtins >> ___doitGlobalsView___: aScope [
 	one mapping, or none -- on exactly the path it was on before."
 
 	^ aScope @env0:at: #'___pyGlobalsView___' otherwise: aScope
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___doitGlobalsViewFor___: aGlobals [
+	"What _exec: and _eval: park for globals() when they are handed a separate
+	``locals'' mapping (___doitGlobalsView___:).
+
+	CPython's globals() there is the globals mapping itself: ``exec(src, g,
+	l)'' sees g, and a write through globals() is in g at once.  So a dict, a
+	module's ``__dict__'' or another instance dict is parked as itself, and
+	PyModuleDict class >> on: answers it unwrapped; a module is parked as
+	itself and viewed as its ``__dict__''.
+
+	It used to be a copy of the globals, seeded when the call began and never
+	written back, so everything bound through it was lost (#3007):
+	``exec('inner = 1', globals())'' inside ``exec(src, g, l)'' bound
+	``inner'' into the copy, and neither g nor the outer source saw it.  Now
+	the inner exec binds into g, and a free name in the outer source that
+	misses the scope is read from g (NameError class >>
+	___resolveDoitGlobal___:scope:).
+
+	Anything else, which nothing Python makes, still gets that copy."
+
+	| copy |
+	((aGlobals @env0:isKindOf: PyDict)
+		@env0:or: [(aGlobals @env0:isKindOf: PyInstanceDict)
+		@env0:or: [aGlobals @env0:isKindOf: module]]) ifTrue: [^ aGlobals].
+	copy := SymbolDictionary @env0:new.
+	self ___seedDoitScope___: copy from: aGlobals.
+	^ copy
 
 ]
 
@@ -7965,7 +8004,6 @@ builtins >> _eval: positional kw: kwargs [
 		ifTrue: [self ___seedDoitScope___: scope from: globalsDict]
 		ifFalse: [KeyValueDictionary @env0:new].
 	((localsDict @env0:== globalsDict) @env0:or: [live @env0:notNil]) @env0:ifFalse: [
-		| globalsOnly |
 		self ___seedDoitScope___: scope from: localsDict.
 		"globals() MUST NOT SEE THE LOCALS.  The scope above is the lookup
 		order -- locals laid over globals -- and it is the right thing for
@@ -7977,14 +8015,13 @@ builtins >> _eval: positional kw: kwargs [
 
 		globals() used to read the lookup scope itself, so seeding one
 		dictionary from both made a name supplied as a LOCAL visible through
-		globals().  Parking a globals-only view under its OWN key -- not
+		globals().  Parking the globals under their OWN key -- not
 		___pyGlobals___, which is the storage handle a ``global x'' both reads
 		and writes through -- gives globals() the globals alone while the name
-		lookup keeps the merged scope.  Reached only when the two mappings
-		differ, so the common case is untouched."
-		globalsOnly := SymbolDictionary @env0:new.
-		self ___seedDoitScope___: globalsOnly from: globalsDict.
-		scope @env0:at: #'___pyGlobalsView___' put: globalsOnly].
+		lookup keeps the merged scope (___doitGlobalsViewFor___:).  Reached
+		only when the two mappings differ, so the common case is untouched."
+		scope @env0:at: #'___pyGlobalsView___'
+			put: (self ___doitGlobalsViewFor___: globalsDict)].
 	"WHAT ``locals()'' NEEDS when the locals are a separate mapping that was
 	copied in: the scope holds the globals too, so ___doitLocalsView___:
 	answers the mapping itself, brought up to date from this record (#2736).
@@ -8209,7 +8246,6 @@ builtins >> _exec: positional kw: kwargs [
 		ifFalse: [KeyValueDictionary @env0:new].
 	"Locals on top: a name bound in both resolves to the locals value."
 	((localsDict @env0:== globalsDict) @env0:or: [live @env0:notNil]) @env0:ifFalse: [
-		| globalsOnly |
 		"What the locals seed is recorded with what the globals seeded, on top
 		of it as in the scope, so the reflect-back can tell a locals entry the
 		source deleted from one it never bound: a ``del a'' empties a's slot,
@@ -8223,17 +8259,20 @@ builtins >> _exec: positional kw: kwargs [
 
 		A SEPARATE KEY, not ___pyGlobals___.  That one is the storage handle
 		for a global-declared slot -- codegen both READS and WRITES a
-		``global x'' through it -- so pointing it at a globals-only copy
-		splits a name's write from its read and the name stops existing
+		``global x'' through it -- so pointing it at the globals splits a
+		name's write from its read and the name stops existing
 		(GlobalDeclarationScopeTestCase's three-argument exec).  The view is
-		read by globals() and by nothing else; ___doitGlobalsView___: falls
-		back to the scope when it is absent, which is every other doit.
+		read by globals() and for the globals' ``__name__''
+		(___doitGlobalsModuleName___:); ___doitGlobalsView___: falls back to
+		the scope when it is absent, which is every other doit.
+
+		What is parked is the globals mapping itself, not a copy of it
+		(___doitGlobalsViewFor___:, #3007).
 
 		Same reasoning as _eval:'s, and reached only when the mappings
 		differ."
-		globalsOnly := SymbolDictionary @env0:new.
-		self ___seedDoitScope___: globalsOnly from: globalsDict.
-		scope @env0:at: #'___pyGlobalsView___' put: globalsOnly].
+		scope @env0:at: #'___pyGlobalsView___'
+			put: (self ___doitGlobalsViewFor___: globalsDict)].
 	"Run the source as a module body in the seeded scope.  Tag the
 	debug capture as #exec so the .tpz / .ir files under $TMP/codegen/
 	carry the ___exec_N___ prefix.  globalNamesInto: collects the names the
