@@ -9644,7 +9644,11 @@ Object >> ___classDict___ [
 	Grail-internal ``___...___'' selectors are excluded.  Data values that
 	read as Smalltalk nil are ABSENT (project convention) and skipped."
 
-	| d holder pairs imd cmd addSel refused |
+	| d holder pairs imd cmd addSel refused bodyNames |
+	"A NAME THE CLASS BODY BOUND is kept whatever its shape: ``def ___y___''
+	looks like one of Grail's internal names, which every filter below drops
+	(#2855, ___grailClassBodyNames___)."
+	bodyNames := self ___grailClassBodyNames___ @env0:asSet.
 	"An ORDERED dict, and the holder read FIRST.  CPython's class __dict__ is
 	insertion-ordered -- bpo-34320 made ``type('C', (), od)'' preserve the
 	namespace's order, and test_builtin's test_namespace_order asserts exactly
@@ -9681,7 +9685,8 @@ Object >> ___classDict___ [
 				___noteInherited___:)."
 				(v == nil @env0:or: [
 					((nm @env0:size @env0:>= 3)
-						@env0:and: [(nm @env0:copyFrom: 1 to: 3) @env0:= '___'])
+						@env0:and: [((nm @env0:copyFrom: 1 to: 3) @env0:= '___')
+						@env0:and: [(bodyNames @env0:includes: nm) @env0:not]])
 					@env0:or: [[holder @env0:___isInherited___: (pairs @env0:at: i)]
 						@env0:on: AbstractException do: [:e | e @env0:return: false]]])
 					ifFalse: [d @env0:at: nm put: v]]]].
@@ -9770,11 +9775,13 @@ Object >> ___classDict___ [
 			ifTrue: [nm := ''].
 		"A Grail-internal ``___x___'' transported as ``____x___:kw:'' decodes
 		to ``__x___'' -- the THREE trailing underscores still mark it."
-		(nm @env0:size @env0:> 3 and: [(nm @env0:copyFrom: nm @env0:size @env0:- 2
-			to: nm @env0:size) @env0:= '___']) ifTrue: [nm := ''].
+		(nm @env0:size @env0:> 3 and: [((nm @env0:copyFrom: nm @env0:size @env0:- 2
+			to: nm @env0:size) @env0:= '___')
+			and: [(bodyNames @env0:includes: nm) @env0:not]]) ifTrue: [nm := ''].
 		(((nm @env0:size) @env0:> 0)
 			and: [merged not
-			and: [(nm @env0:copyFrom: 1 to: (3 @env0:min: nm @env0:size)) @env0:~= '___'
+			and: [((nm @env0:copyFrom: 1 to: (3 @env0:min: nm @env0:size)) @env0:~= '___'
+				or: [bodyNames @env0:includes: nm])
 			and: [nm @env0:~= '___dynInstVars___'
 			and: [(d @env0:includesKey: nm) @env0:not
 			and: [(refused @env0:includes: nm) @env0:not
@@ -9966,7 +9973,8 @@ Object >> ___classDict___ [
 				transport, never a unary ``f'', so asking for the bare name
 				missed every static or class method that takes an argument."
 				((v @env0:isKindOf: UnboundMethod)
-					and: [(nm @env0:asString @env0:beginsWith: '___') @env0:not
+					and: [((nm @env0:asString @env0:beginsWith: '___') @env0:not
+						or: [bodyNames @env0:includes: nm @env0:asString])
 					and: [metaCls ___grailOwnsPythonDef___: sel
 						family: (importlib @env0:___pythonNameFamilyOf___: sel)
 						forwarders: false]]) ifTrue: [
@@ -11507,6 +11515,43 @@ Object >> ___grailCellFromReceiverFrames___: aSym [
 				blk @env0:isNil ifFalse: [^ blk]]].
 		i := i @env0:+ 3].
 	^ nil
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailClassBodyNames___ [
+	"The names the receiver class's own class statement bound, as Strings, or
+	none for a class no class statement made.
+
+	A Python name may have the shape of Grail's internal ones: ``def ___(self)'',
+	``def ___y___(self)'', ``___v___ = 8''.  ___classDict___ and __dir__ drop
+	every such name, and dropped these too, so they were in no class's
+	__dict__ and not in dir() (#2855).  ___classBodyOrder___ records the names
+	the class body bound, in order, and none of Grail's own, so a name it
+	holds is the class's attribute whatever its shape."
+
+	| cls |
+	self @env0:isBehavior ifFalse: [^ #()].
+	cls := self @env0:isMeta ifTrue: [self @env0:thisClass] ifFalse: [self].
+	((cls @env0:class) @env0:compiledMethodAt: #'___classBodyOrder___'
+		environmentId: 1 otherwise: nil) @env0:isNil ifTrue: [^ #()].
+	^ ([cls @env1:___classBodyOrder___] @env0:on: AbstractException do: [:e | e @env0:return: #()])
+		@env0:collect: [:each | each @env0:asString]
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___grailClassBodyNamesInChain___ [
+	"___grailClassBodyNames___ of the receiver's class -- the receiver itself
+	when it is a class -- and of every superclass, for dir()."
+
+	| names cls |
+	names := Set @env0:new.
+	cls := self @env0:isBehavior ifTrue: [self] ifFalse: [self @env0:class].
+	[cls @env0:notNil] whileTrue: [
+		names @env0:addAll: cls ___grailClassBodyNames___.
+		cls := cls @env0:superclass].
+	^ names
 
 ]
 
@@ -22418,7 +22463,7 @@ Object >> __dir__ [
 	Returns an Array of Strings containing all method names for environment 1 (Python).
 	Excludes convenience methods (those starting with ___) that are internal implementation helpers."
 
-	| selectors result myClass strs others walker lacking transportName |
+	| selectors result myClass strs others walker lacking transportName bodyNames |
 	myClass := self @env0:class.
 	"A DECLARED ``__class__'' SLOT THAT IS UNSET LEAVES dir() WITH THE
 	INSTANCE'S OWN NAMES.  CPython reaches the type through ``getattr(self,
@@ -22521,7 +22566,12 @@ Object >> __dir__ [
 	one of Grail's ___internal___ selectors, so a dunder defined only that way
 	was missing from dir() while __dict__, which decodes first, listed it.  So
 	a ``___'' selector stays only when it decodes to a dunder that is no
-	internal name either: ``___allocateForNew:kw:'' still goes."
+	internal name either: ``___allocateForNew:kw:'' still goes.
+
+	Or when it decodes to a name a class body in the chain bound: ``def
+	___y___'' has the shape of an internal name and is the class's attribute
+	(#2855, ___grailClassBodyNames___)."
+	bodyNames := self ___grailClassBodyNamesInChain___.
 	selectors := selectors @env0:reject: [:selector |
 		| selectorStr name |
 		selectorStr := selector @env0:asString.
@@ -22534,8 +22584,9 @@ Object >> __dir__ [
 				and: [
 					name := self ___grailPythonNameForSelector___: selector.
 					(name ~~ nil
-						and: [(self ___grailIsDunderName___: name)
-						and: [(self ___grailIsInternalName___: name) @env0:not]]) @env0:not]]
+						and: [(bodyNames @env0:includes: name)
+						or: [(self ___grailIsDunderName___: name)
+						and: [(self ___grailIsInternalName___: name) @env0:not]]]) @env0:not]]
 	].
 	"Each selector as the Python name it implements -- see
 	___grailPythonNameForSelector___:, which also explains the two encodings
