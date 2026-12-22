@@ -1239,7 +1239,10 @@ test.test_codecencodings_tw
 #                                  globals too (test_2, test_5; #2736); a
 #                                  package's dir() has no __cached__ or
 #                                  __doc__ (test_6)
-#   zipimport_support  4t 4E       zipimport has no _zip_directory_cache (4)
+#   zipimport_support  4t 1E 2s    the zipped doctest's pdb example: Grail's
+#                                  Pdb has no run (1); the two subprocess
+#                                  tests skip, as sys.executable is empty.
+#                                  It was 4E while zipimport was a stub
 test.test_pkg
 test.test_zipimport_support
 # --- test_mimetypes (added 2026-12-19): with CPython's mimetypes.py ---
@@ -1340,8 +1343,10 @@ test.test_hmac
 #                                     codegen (`___fformat___`), u'' prefix
 #                                     dropped, compile() flags
 #   importlib     1127t 114F 508E 56s [1345]  the resources tests' zip
-#                                     variants fail, as zipimport is a stub
-#                                     (62); importlib.machinery has no
+#                                     variants fail: importlib.resources
+#                                     reads a package's directory and has no
+#                                     ZipReader (57; 62 while zipimport was a
+#                                     stub); importlib.machinery has no
 #                                     SourcelessFileLoader, FileFinder,
 #                                     FrozenImporter or BuiltinImporter (68),
 #                                     importlib.util no source_from_cache,

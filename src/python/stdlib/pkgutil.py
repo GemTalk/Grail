@@ -141,12 +141,14 @@ def get_importer(path_item):
     from it.
 
     CPython asks ``sys.path_hooks`` and caches the answer in
-    ``sys.path_importer_cache``; its only file-system hook accepts a DIRECTORY,
-    so a plain file -- ``runpy.run_path('script.py')`` -- answers None, and
-    that None is what sends run_path down its run-the-file branch.  Grail has
-    no path hooks, so the same answers come straight from the file system: a
-    cached entry if there is one, a directory's finder, otherwise None.
-    Without this ``runpy.run_path`` failed on its import of it."""
+    ``sys.path_importer_cache``.  Its hooks are zipimporter, which takes a zip
+    archive, and FileFinder's, which takes a DIRECTORY, so a plain file --
+    ``runpy.run_path('script.py')`` -- answers None, and that None is what
+    sends run_path down its run-the-file branch.  Grail's native search plays
+    FileFinder, so a directory answers Grail's own finder here; anything else
+    is offered to ``sys.path_hooks`` (zipimporter, unless removed), whose
+    answer is cached as CPython caches it.  Without this ``runpy.run_path``
+    failed on its import of it, and ran a zip archive as source."""
     path_item = os.fsdecode(path_item)
     cache = getattr(sys, 'path_importer_cache', None)
     if cache is not None:
@@ -156,6 +158,14 @@ def get_importer(path_item):
             pass
     if os.path.isdir(path_item):
         return _DirectoryFinder(path_item)
+    for path_hook in list(sys.path_hooks):
+        try:
+            importer = path_hook(path_item)
+        except ImportError:
+            continue
+        if cache is not None:
+            cache.setdefault(path_item, importer)
+        return importer
     return None
 
 
