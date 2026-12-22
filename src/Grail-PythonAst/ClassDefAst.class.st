@@ -95,7 +95,9 @@ ClassDefAst >> ___annotateQualname___ [
 	prefix := (CallAst ___isGlobalDeclaredScope___: self)
 		ifTrue: [nil]
 		ifFalse: [CallAst ___qualnamePrefixBefore___: self].
-	^ (prefix isNil ifTrue: [name asString] ifFalse: [prefix , '.' , name asString]) , '.__annotate__'
+	^ (prefix isNil
+		ifTrue: [NameAst ___writtenSpellingOf___: name]
+		ifFalse: [prefix , '.' , (NameAst ___writtenSpellingOf___: name)]) , '.__annotate__'
 
 ]
 
@@ -2834,13 +2836,31 @@ ClassDefAst >> ___emitQualnameStoreOn___: e [
 	applies that rule for a def, and the prefix walk alone does not.
 	``def f(): global Bad; class Bad: ...'' reported ``f.<locals>.Bad'', so
 	pickle refused it as a local object (test_pickle's test_evil_* tests)."
+	"A ``class _'' is named ``_'' (#2854).  ``_'' is no Smalltalk identifier, so
+	the parser renames it to ``___unused___'' or a numbered ``___unusedN___''
+	(PythonParser >> underscoreDefName), and the GemStone class is named that:
+	``class _: pass; _.__name__'' answered '___unused___'.  The GemStone name
+	stays, because it also keys the canonical class registry and two ``class
+	_'' statements in one module need two keys; the class carries ``_'' as
+	type() carries the name it was asked for, under ___name___ and
+	___qualname___, which object class >> __name__ and __qualname__ read
+	first.  Then even a top-level one gets a qualname store."
 
-	((CallAst ___isGlobalDeclaredScope___: self)
+	| prefix underscore written |
+	underscore := NameAst ___isUnderscoreBinding___: name.
+	written := NameAst ___writtenSpellingOf___: name.
+	prefix := (CallAst ___isGlobalDeclaredScope___: self)
 		ifTrue: [nil]
-		ifFalse: [CallAst ___qualnamePrefixBefore___: self]) ifNotNil: [:prefix |
+		ifFalse: [CallAst ___qualnamePrefixBefore___: self].
+	underscore ifTrue: [
 		e statement: [
 			e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: self ___stVarName___]
-				with: {[e symbol: '___qualname___']. [e string: prefix , '.' , name asString]}]]
+				with: {[e symbol: '___name___']. [e string: written]}]].
+	(prefix notNil or: [underscore]) ifTrue: [
+		e statement: [
+			e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: self ___stVarName___]
+				with: {[e symbol: '___qualname___'].
+					[e string: (prefix isNil ifTrue: [written] ifFalse: [prefix , '.' , written])]}]]
 
 ]
 
@@ -7326,7 +7346,7 @@ ClassDefAst >> emitMethodCodeTableOn: e className: aClassName [
 	defs do: [:each | | src |
 		src := WriteStream on: String new.
 		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
-		each value emitPyCodeExprOn: src qualname: classQualname , '.' , each value name asString.
+		each value emitPyCodeExprOn: src qualname: classQualname , '.' , each value ___pythonName___.
 		src nextPut: $;.
 		entries add: src contents].
 	self ___emitTable___: '___methodCodeTable___' entries: entries category: 'Grail-Tracebacks' emitter: e
