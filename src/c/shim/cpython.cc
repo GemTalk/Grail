@@ -171,7 +171,15 @@ static inline int is_grail_wrapper_magic(uint64_t m) {
    length, hash, state and data.  Detected by ob_type FIRST: an exact int or
    str is only ever made by the shim -- by CPythonShim>>wrap:, or by
    PyUnicode_New for a wheel to fill -- so ptr-16 is never read in front of
-   a wheel's own object.  An OOP of 0 is a str C built: pyobj_oop makes the
+   a wheel's own object.  Not every such object HAS the prefix: a value wrap:
+   cannot lay out (a PyStrSurrogate or a StrEnum member crosses as an exact
+   str) gets a plain wrapper, GRAILWP1 at 24.  That wrapper sits 16 bytes into
+   a block of its own whose front is zero (CPythonShim>>___frontedBlock:for:),
+   so the read below stays in bounds and answers no; with nothing in front it
+   ran off the block and SIGBUSed at the start of a region (#2710).  An object
+   C allocates itself with one of these exact types (PyType_GenericAlloc,
+   _PyObject_New) has no front; nothing in the shim or a wheel seen so far
+   does that.  An OOP of 0 is a str C built: pyobj_oop makes the
    Grail str from its data.  An exact bytes too ([ob_size@16][ob_shash@24]
    [data@32]): Cython keeps its signature strings in a bytes constant and
    reads them with the inline PyBytes_AS_STRING -- past the end of a 32-byte
