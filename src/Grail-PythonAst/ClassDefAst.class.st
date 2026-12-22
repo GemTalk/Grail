@@ -1236,7 +1236,12 @@ ClassDefAst >> ___classBodySeesItsLocals___ [
 	And the call has to be the body's own: a method's locals() is in the
 	scope's mention set too, and would make every def of a class with such a
 	method a closure.  A comprehension's is not the body's either: CPython
-	runs a class-body comprehension in a scope of its own."
+	runs a class-body comprehension in a scope of its own.
+
+	A call in a top-level def's or class's header -- ``def m(self,
+	k=eval(''a''))'' -- does not count.  Deleting a def from there is no
+	shape anyone writes, and a def built as a value evaluates its defaults
+	outside the class namespace, so the eval would no longer see ``a''."
 
 	| reads |
 	body ifNil: [^ false].
@@ -1244,18 +1249,20 @@ ClassDefAst >> ___classBodySeesItsLocals___ [
 	reads ifNil: [^ false].
 	(#(#'locals' #'vars' #'eval' #'exec') anySatisfy: [:n | reads includes: n])
 		ifFalse: [^ false].
-	body ___descendantsDo___: [:n |
-		((n isKindOf: CallAst)
-			and: [(n function isKindOf: NameAst)
-			and: [n ___frameScope___ == self
-			and: [n ___enclosingComprehensionTargetNames___ isEmpty
-			and: [| name |
-				name := n function id asSymbol.
-				(name == #'locals')
-					or: [(name == #'vars' and: [n arguments isEmpty and: [n keywords isEmpty]])
-					or: [(#(#'eval' #'exec') includes: name)
-						and: [n arguments size = 1 and: [n keywords isEmpty]]]]]]]])
-				ifTrue: [^ true]].
+	body body do: [:stmt |
+		((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst]) ifFalse: [
+			stmt ___descendantsDo___: [:n |
+				((n isKindOf: CallAst)
+					and: [(n function isKindOf: NameAst)
+					and: [n ___frameScope___ == self
+					and: [n ___enclosingComprehensionTargetNames___ isEmpty
+					and: [| name |
+						name := n function id asSymbol.
+						(name == #'locals')
+							or: [(name == #'vars' and: [n arguments isEmpty and: [n keywords isEmpty]])
+							or: [(#(#'eval' #'exec') includes: name)
+								and: [n arguments size = 1 and: [n keywords isEmpty]]]]]]]])
+						ifTrue: [^ true]]]].
 	^ false
 
 ]

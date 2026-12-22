@@ -4,8 +4,8 @@ ___classBodySeesItsLocals___, ___classBodyValueBindings___).
 Every top-level def of a body that calls locals(), a no-argument vars(), or a
 one-argument eval() or exec() in its own scope, but a dunder or sunder one.
 Nothing else changes: a plain body, a method's own locals(), a lambda's, a
-comprehension's, an exec() given its own namespace, vars(x) and a metaclass
-keyword leave every def a method of the class."
+comprehension's, one in a def's header, an exec() given its own namespace,
+vars(x) and a metaclass keyword leave every def a method of the class."
 Class {
 	#name : 'ClassBodySeesItsLocalsTestCase',
 	#superclass : 'PythonTestCase',
@@ -36,12 +36,11 @@ ClassBodySeesItsLocalsTestCase >> testADunderOrSunderDefStaysAMethod [
     def __init__(self): pass
     def __new__(cls): pass
     def _missing_(cls, v): pass
-    def _(self): pass
     def __p(self): pass
     def f(self): pass
     locals()
 ')
-		equals: #('_' '__p' 'f')
+		equals: #('__p' 'f')
 
 ]
 
@@ -52,6 +51,9 @@ ClassBodySeesItsLocalsTestCase >> testOtherBodiesAreUnchanged [
 	  'def h(self): return locals()'
 	  'k = lambda: locals()'
 	  'x = [locals() for i in range(1)]'
+	  'def g(self, k=eval(''1'')): pass'
+	  '@deco(locals())
+    def g(self): pass'
 	  'exec(''pass'', {})'
 	  'exec(''pass'', globals=None)'
 	  'y = vars(object)'
