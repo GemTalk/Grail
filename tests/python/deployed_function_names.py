@@ -7,6 +7,10 @@
 # __code__ and no __wrapped__, until the module's committed record carried them
 # (importlib >> ___recordFunctionSlotsOf___:name:).
 #
+# A function held only in a container -- a dict, a list, a functools.partial
+# -- is one the record's walk of globals and classes never reaches; its def
+# site is recorded because the body stamped it (#2936).
+#
 # DeployedFunctionSlotsTestCase loads this on both codegen arms, drops this
 # session's stamps for its functions -- what a later session starts without --
 # and checks summary() again.  tests/scripts/runDeployedFunctionNamesTest.gs is
@@ -27,6 +31,24 @@ def _cache(func):
     return inner
 
 
+def _make():
+    def made(p, q=1):
+        "made doc"
+        return p + q
+    return made
+
+
+TABLE = {'f': _make()}
+HOOKS = [lambda x: x + 1]
+PART = functools.partial(_make(), 10)
+
+# The body also runs other modules' code, which makes their functions: this
+# bound makes _typing's lazy-value ``evaluate``.  Its def site is _typing's,
+# and stays out of this module's record (DeployedFunctionSlotsTestCase >>
+# testADefSiteOfAnotherModuleIsNotRecorded).
+class Lazy[T: int]:
+    pass
+
 FLAG = True
 
 
@@ -44,6 +66,7 @@ class Shapes:
             return 'other'
 
     __init_subclass__ = _not_a_base('Shapes')
+    handlers = {'h': _make()}
 
     @_cache
     def __getitem__(self, key):
@@ -80,6 +103,12 @@ def observe():
         'getitem': _describe(S.__getitem__),
         'generic': _describe(S.generic),
         'generic_type_params': [t.__name__ for t in S.generic.__type_params__],
+        'in_dict': _describe(TABLE['f']),
+        'in_list': _describe(HOOKS[0]),
+        'in_partial': _describe(PART.func),
+        'in_class_dict': _describe(S.handlers['h']),
+        'container_defaults': (TABLE['f'].__defaults__, PART.func.__defaults__),
+        'container_calls': (TABLE['f'](1), HOOKS[0](1), PART(1), S.handlers['h'](2)),
         'top_guarded': _describe(top_guarded),
         'top_wrapped': _describe(top_wrapped),
         'calls': (S()[3], S().guarded(), S().prop, top_guarded(), top_wrapped(4)),
@@ -97,6 +126,12 @@ EXPECTED = {
                 'Shapes.__getitem__'),
     'generic': ('generic', 'Shapes.generic', M, None, 'generic', None),
     'generic_type_params': ['T'],
+    'in_dict': ('made', '_make.<locals>.made', M, 'made doc', 'made', None),
+    'in_list': ('<lambda>', '<lambda>', M, None, '<lambda>', None),
+    'in_partial': ('made', '_make.<locals>.made', M, 'made doc', 'made', None),
+    'in_class_dict': ('made', '_make.<locals>.made', M, 'made doc', 'made', None),
+    'container_defaults': ((1,), (1,)),
+    'container_calls': (2, 2, 11, 3),
     'top_guarded': ('top_guarded', 'top_guarded', M, None, 'top_guarded', None),
     'top_wrapped': ('top_wrapped', 'top_wrapped', M, 'top doc', 'inner', 'top_wrapped'),
     'calls': (3, 'guarded', 'prop', 1, 4),

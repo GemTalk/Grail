@@ -13080,7 +13080,13 @@ importlib class >> ___recordFunctionSlotsOf___: aModule name: aModuleName [
 	globals, class attributes (nested classes too), classmethod/staticmethod
 	and property functions, and ``__wrapped__''; ExecBlockAttrs class >>
 	___deployRecordOf___:into:previous: decides what each function
-	contributes."
+	contributes.
+
+	The walk finds functions, but the def-site stamps are keyed by method, so
+	every def site the body stamped is recorded too, whether or not the walk
+	reached a function it made (ExecBlockAttrs class >>
+	___deployDefSitesOf___:into:previous:).  A function held only in a dict, a
+	list, a SimpleNamespace or a functools.partial has no other way in (#2936)."
 
 	| rec seen visit pairs pyObject previous |
 	(self ___pendingBodyRecordsOf___: aModuleName) isNil ifTrue: [^ self].
@@ -13123,6 +13129,7 @@ importlib class >> ___recordFunctionSlotsOf___: aModule name: aModuleName [
 							visit value: f value: depth]]]]].
 	pairs := aModule ___storedGlobalPairs___.
 	2 to: pairs size by: 2 do: [:i | visit value: (pairs at: i) value: 0].
+	ExecBlockAttrs ___deployDefSitesOf___: aModuleName into: rec previous: previous.
 	((rec at: 1) isEmpty and: [(rec at: 2) isEmpty]) ifTrue: [^ self].
 	self ___bodyRecord___: #'GrailCanonicalFunctionSlots' of: aModuleName put: rec
 
@@ -14662,7 +14669,13 @@ importlib class >> ___sameBodyRecord___: aRecord as: otherRecord [
 	its body runs, so it compares by what it would do: the same compiled code
 	over the same receiver and the same captured values
 	(___sameBlockContext___:as:), whatever class the VM has given it -- which
-	is why blocks are compared before classes."
+	is why blocks are compared before classes.
+
+	So is a def site's ``__code__'' (GrailCanonicalFunctionSlots): a PyCode
+	holds plain data in its dynamic instVars, and compares by them.  By
+	identity, a def the body stamps again -- ``made = call(lambda: 1)'' in a
+	body run again over its committed globals -- read as changed on every run,
+	and the run wrote its record (#2936)."
 
 	| a b |
 	a := aRecord.
@@ -14689,6 +14702,8 @@ importlib class >> ___sameBodyRecord___: aRecord as: otherRecord [
 		^ true].
 	(a isKindOf: IdentitySet) ifTrue: [
 		^ a size = b size and: [a allSatisfy: [:each | b includes: each]]].
+	(a isKindOf: PyCode) ifTrue: [
+		^ self ___sameBodyRecord___: a dynamicInstVarPairs as: b dynamicInstVarPairs].
 	(a isKindOf: Behavior) ifTrue: [^ false].
 	^ a = b
 
