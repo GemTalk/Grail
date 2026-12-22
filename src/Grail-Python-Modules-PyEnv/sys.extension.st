@@ -270,6 +270,13 @@ sys class >> modules [
 		"Register built-in modules (AFTER the SessionTemps store --
 		initializeBuiltinModules re-enters ``self modules'')."
 		self initializeBuiltinModules.
+		"And ``__main__'', which CPython's interpreter makes at startup, so
+		every session has one: an empty module until a script replaces it.
+		Without it a session not started from a script -- topaz, RPC, SUnit,
+		the CPython suite harness -- had none, and runpy.run_path on a
+		directory or zip, which reads sys.modules['__main__'], raised
+		KeyError (#2958)."
+		importlib ___loadEmptyMainModule___.
 	].
 	^ reg
 

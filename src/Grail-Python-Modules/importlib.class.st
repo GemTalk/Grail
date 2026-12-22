@@ -15215,13 +15215,18 @@ importlib class >> ___stampBuiltinSpecOn___: aModule [
 	set one.
 
 	Never overwrites: a module that already has a spec came from a loader path
-	that knew its real origin."
+	that knew its real origin.
+
+	And never ``__main__'', which is not a built-in module: CPython's startup
+	__main__ has __spec__ None, and argparse names the program from
+	sys.argv[0] only when it is (#2958, ___loadEmptyMainModule___)."
 
 	| nm locs |
 	aModule isNil ifTrue: [^ self].
 	[(aModule @env0:dynamicInstVarAt: #'__spec__') isNil ifFalse: [^ self].
 	nm := [aModule @env1:__name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	nm isNil ifTrue: [^ self].
+	nm asString = '__main__' ifTrue: [^ self].
 	locs := self ___nativePackageLocationsFor___: aModule named: nm.
 	aModule @env0:dynamicInstVarAt: #'__spec__'
 		put: (self ___specFor___: nm origin: 'built-in' loader: nil locations: locs).
@@ -16905,8 +16910,9 @@ importlib class >> resetSessionForReinstall [
 	self ___canonicalGenerationCheck___.
 	"2. Evict cached module instances so the next import rebuilds from source.
 	Keep the bootstrap modules the import machinery itself rides on -- their
-	Smalltalk methods already refreshed via the abort above."
-	keep := Set @env0:withAll: #('sys' 'builtins' 'importlib' '_imp' '_thread' 'gc').
+	Smalltalk methods already refreshed via the abort above -- and
+	``__main__'', which CPython never drops and runpy reads (#2958)."
+	keep := Set @env0:withAll: #('sys' 'builtins' 'importlib' '_imp' '_thread' 'gc' '__main__').
 	mods := self @env1:modules.
 	hashState := st @env0:at: #'GrailModuleHashState' otherwise: nil.
 	toEvict := OrderedCollection @env0:new.
