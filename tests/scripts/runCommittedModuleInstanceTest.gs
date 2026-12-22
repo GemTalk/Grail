@@ -40,7 +40,7 @@ output pushnew runCommittedModuleInstanceTest.out
 !                      class's method, and a local class inside that method;
 !                      and a local class's other code: a classmethod, a
 !                      staticmethod, a property, a def under a class-body if,
-!                      a lambda, its class body, a local class in a local
+!                      a lambda, its class body, a method annotation, a local class in a local
 !                      class's method, a class nested in a local class's body,
 !                      a method a joined class takes from a second base, and
 !                      one reached through super().
@@ -196,9 +196,13 @@ def use_kinds(n):
         def lam(self):
             return (lambda: TAG)()
 
+        def ann(self) -> TAG:
+            pass
+
         body = TAG
     k = K()
-    return ("kinds", n, K.c(), K.s(), k.p, k.iff(), k.lam(), K.body)
+    return ("kinds", n, K.c(), K.s(), k.p, k.iff(), k.lam(), K.body,
+            K.ann.__annotations__["return"])
 
 
 def use_deep(n):
@@ -461,7 +465,7 @@ dep := UserGlobals at: #'Grail_cmi_dep_instance'.
     value: r asString = '(''host-local'', 7, ''top'')'.
   r := call value: #'Grail_cmi_app_use_kinds' value: 7.
   check value: 'B: and every kind of code of an app''s local class does'
-    value: r asString = '(''kinds'', 7, ''top'', ''top'', ''top'', ''top'', ''top'', ''top'')'.
+    value: r asString = '(''kinds'', 7, ''top'', ''top'', ''top'', ''top'', ''top'', ''top'', ''top'')'.
   "#1662: a script run outside an app keeps its globals to itself."
   r := call value: #'Grail_cmi_script_use_host_direct' value: 5.
   check value: 'B: a script''s module-level class raises NameError for its globals (#1662)'
@@ -474,8 +478,8 @@ dep := UserGlobals at: #'Grail_cmi_dep_instance'.
   check value: 'B: a script''s local class reads its committed globals (#2586)'
     value: r asString = '(''a'', 5, ''script'')'.
   r := call value: #'Grail_cmi_script_use_kinds' value: 5.
-  check value: 'B: so do its classmethod, staticmethod, property, if-def, lambda and body'
-    value: r asString = '(''kinds'', 5, ''script'', ''script'', ''script'', ''script'', ''script'', ''script'')'.
+  check value: 'B: so do its classmethod, staticmethod, property, if-def, lambda, body and method annotation'
+    value: r asString = '(''kinds'', 5, ''script'', ''script'', ''script'', ''script'', ''script'', ''script'', ''script'')'.
   r := call value: #'Grail_cmi_script_use_deep' value: 5.
   check value: 'B: and a local class in its method, and a class nested in its body'
     value: r asString = '(''deep'', 5, ''script'', ''script'')'.
@@ -503,7 +507,7 @@ grail_cmi_helper
     value: r asString = '(''a'', 6, ''script'')'.
   r := call value: #'Grail_cmi_script_use_kinds' value: 6.
   check value: 'B: and so does the rest of its code'
-    value: r asString = '(''kinds'', 6, ''script'', ''script'', ''script'', ''script'', ''script'', ''script'')'.
+    value: r asString = '(''kinds'', 6, ''script'', ''script'', ''script'', ''script'', ''script'', ''script'', ''script'')'.
   r := call value: #'Grail_cmi_script_use_deep' value: 6.
   check value: 'B: and its nested local classes'
     value: r asString = '(''deep'', 6, ''script'', ''script'')'.
@@ -614,7 +618,7 @@ before := (GsFile openReadOnServer: root , '/runs.log') contents.
     value: (call value: #'Grail_cmi_app_use_host_local' value: 8) asString = '(''host-local'', 8, ''top'')'.
   check value: 'E: every kind of code of a local class answers'
     value: (call value: #'Grail_cmi_app_use_kinds' value: 8) asString
-      = '(''kinds'', 8, ''top'', ''top'', ''top'', ''top'', ''top'', ''top'')'.
+      = '(''kinds'', 8, ''top'', ''top'', ''top'', ''top'', ''top'', ''top'', ''top'')'.
   check value: 'E: no body ran' value: (GsFile openReadOnServer: root , '/runs.log') contents = before.
   check value: 'E: nothing left to commit' value: System needsCommit not.
 ] on: AbstractException do: [:e |
