@@ -207,8 +207,8 @@ ModuleSpec >> cached [
 	"CPython's ``cached'' property: the value stored, or, when none was,
 	``origin'' is not None and ``_set_fileattr'' is true, the bytecode path
 	_bootstrap_external._get_cached derives from the origin -- stored, as
-	CPython stores it.  Every spec Grail's machinery builds has
-	``_set_fileattr'' false, so it answers None: see the class comment.  The
+	CPython stores it.  A spec Grail's machinery builds for a file already
+	holds its path, stored when it was built: see the class comment.  The
 	origin is read when the path is first computed, so a spec whose origin
 	changed before that answers the new origin's path (test_spec's
 	test_cached_sourceless)."

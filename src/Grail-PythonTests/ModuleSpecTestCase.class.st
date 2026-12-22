@@ -89,14 +89,14 @@ ModuleSpecTestCase >> testAModuleCarriesARealSpec [
 ]
 
 { #category : 'Grail-Tests' }
-ModuleSpecTestCase >> testCachedIsAlwaysNone [
-	"A DELIBERATE divergence, asserted so it stays deliberate.  CPython computes
-	a __pycache__ path for any source module without checking it exists; Grail
-	writes no bytecode.  Load-bearing, not cosmetic: _init_module_attrs sets
-	``__cached__'' only when spec.cached is not None, so this None is what keeps
-	module.__cached__ absent -- see ModuleCachedAbsentTestCase."
+ModuleSpecTestCase >> testCachedIsTheBytecodePathCPythonNames [
+	"spec.cached is what cache_from_source names for the origin, and the
+	module's __cached__ is that, as CPython's _init_module_attrs sets it.
+	Grail writes no bytecode, and CPython does not promise the file exists
+	either -- see ModuleCachedTestCase."
 
-	self assertMatchesAt: 'cached_is_none' in: #GRAIL_ONLY.
+	self assertMatchesCPythonAt: 'cached_is_cache_from_source'.
+	self assertMatchesCPythonAt: 'module_cached_is_spec_cached'.
 
 ]
 

@@ -39,7 +39,12 @@ def spec_from_file_location(name, location=None, *, loader=None,
                 pass
     else:
         search = submodule_search_locations
-    return _ModuleSpec(name, loader, location, search)
+    spec = _ModuleSpec(name, loader, location, search)
+    # CPython marks every spec it builds here, which is what makes ``cached''
+    # derive the bytecode path from the origin (ModuleSpec >> cached).
+    if location is not None:
+        spec._set_fileattr = True
+    return spec
 
 
 def module_from_spec(spec):
@@ -95,6 +100,12 @@ def _init_module_attrs(spec, module):
                 module.__file__ = spec.origin
             except AttributeError:
                 pass
+        if getattr(module, '__cached__', None) is None:
+            if spec.cached is not None:
+                try:
+                    module.__cached__ = spec.cached
+                except AttributeError:
+                    pass
     return module
 
 
