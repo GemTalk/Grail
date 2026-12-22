@@ -1370,6 +1370,32 @@ PythonParser >> ___declaredSpellingOf___: aSymbol global: isGlobal [
 
 ]
 
+{ #category : 'Grail-parsing - names' }
+PythonParser >> ___declareParameters___: args [
+	"Declare a def's or lambda's parameters in the scope just opened
+	(pushScope), so the body reads them as locals rather than the enclosing
+	or builtin binding of the same name -- ``def parse(str, ...)''.  Each
+	through declareVariable:, not declareWrite:, so they are no body writes.
+
+	A parameter ``_'' is spelled ``___unused___''
+	(parseSingleParamWithAnnotations:starred:), and that is now what a read of
+	``_'' in the body means.  The scope opened with the ENCLOSING spelling,
+	which is numbered after a ``def _'' or ``class _'' there
+	(underscoreDefName), and declareVariable: leaves it alone, so the body read
+	the enclosing ``_'' instead of its own argument (#2973)."
+
+	| names |
+	names := OrderedCollection new.
+	args posonlyargs do: [:a | names add: a name asSymbol].
+	args args do: [:a | names add: a name asSymbol].
+	args kwonlyargs do: [:a | names add: a name asSymbol].
+	args vararg ifNotNil: [names add: args vararg name asSymbol].
+	args kwarg ifNotNil: [names add: args kwarg name asSymbol].
+	names do: [:n | self declareVariable: n].
+	(names includes: #'___unused___') ifTrue: [underscoreCurrentName := #'___unused___']
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___emitParameters: segments withDefaultsAs: aPrefix like: ref into: out [
 	"A def's parameter list, segment by segment, with the n-th default replaced
@@ -7867,11 +7893,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 	(scope-only) rather than declareWrite: so the params don't show up
 	in body.writes — the writeSet is meant to flag *body* rebinds, not
 	parameter declarations."
-	args posonlyargs do: [:a | self declareVariable: a name asSymbol].
-	args args do: [:a | self declareVariable: a name asSymbol].
-	args kwonlyargs do: [:a | self declareVariable: a name asSymbol].
-	args vararg ifNotNil: [self declareVariable: args vararg name asSymbol].
-	args kwarg ifNotNil: [self declareVariable: args kwarg name asSymbol].
+	self ___declareParameters___: args.
 	"Save + zero classNesting around the body parse so nested ``def
 	c(x):`` inside a method body doesn't get re-classed as an
 	InstanceFunctionDefAst (which would emit instance-style
@@ -8422,11 +8444,7 @@ PythonParser >> parseLambda [
 	].
 	self expect: #OP value: ':'.
 	self pushScope.
-	args posonlyargs do: [:a | self declareVariable: a name asSymbol].
-	args args do: [:a | self declareVariable: a name asSymbol].
-	args kwonlyargs do: [:a | self declareVariable: a name asSymbol].
-	args vararg ifNotNil: [self declareVariable: args vararg name asSymbol].
-	args kwarg ifNotNil: [self declareVariable: args kwarg name asSymbol].
+	self ___declareParameters___: args.
 	"The body is ``expression'', NOT ``namedexpr'': ``lambda: x := 1'' is a
 	SyntaxError, and one CPython names -- ``cannot use assignment
 	expressions with lambda'' -- which parseExpression raises once the
