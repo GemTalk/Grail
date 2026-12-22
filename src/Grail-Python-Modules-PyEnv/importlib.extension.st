@@ -352,6 +352,25 @@ importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions 
 	their own order, make the package, as they did before archives were
 	searched."
 
+	^ self ___findViaPathHooks___: aName directoryPortions: dirPortions
+		ifModule: [:spec | self ___loadFromSpec___: spec name: aName]
+		ifPortions: [:portions |
+			portions @env0:isEmpty
+				ifTrue: [nil]
+				ifFalse: [self ___loadNamespacePackage___: aName portions: portions]]
+
+]
+
+{ #category : 'Grail-Meta Path' }
+importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions ifModule: moduleBlock ifPortions: portionsBlock [
+	"What ___findViaPathHooks___:directoryPortions: finds, handed on rather
+	than loaded: moduleBlock gets the spec of a module an archive holds, and
+	portionsBlock gets the portions of the namespace package -- an Array,
+	empty when there is none.  Answers what the block answers.  Nothing is
+	registered here, so a reload of a namespace package (importlib >>
+	___reloadNamespacePackage___:named:) can ask for the portions again
+	without making a second package."
+
 	| sm parentPath entries cache portions tail ordered |
 	sm := [(self @env1:modules) @env0:at: #'sys' otherwise: nil]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
@@ -394,15 +413,13 @@ importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions 
 											locs := self ___stringListFrom___: locs.
 											portions @env0:addAll: locs.
 											ordered @env0:addAll: locs]]
-									ifFalse: [^ self ___loadFromSpec___: spec name: aName]]]]]]].
-	portions @env0:isEmpty ifTrue: [
-		dirPortions @env0:isEmpty ifTrue: [^ nil].
-		^ self ___loadNamespacePackage___: aName portions: dirPortions].
+									ifFalse: [^ moduleBlock @env0:value: spec]]]]]]].
+	portions @env0:isEmpty ifTrue: [^ portionsBlock @env0:value: dirPortions].
 	"A directory the entries do not name -- one of Grail's own roots -- keeps
 	its place after them."
 	dirPortions @env0:do: [:dir |
 		(ordered @env0:includes: dir) ifFalse: [ordered @env0:add: dir]].
-	^ self ___loadNamespacePackage___: aName portions: ordered @env0:asArray
+	^ portionsBlock @env0:value: ordered @env0:asArray
 
 ]
 
@@ -1941,6 +1958,46 @@ importlib >> ___import__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib >> ___reloadNamespacePackage___: aModule named: aName [
+	"importlib.reload of a namespace package, whose __file__ is None (#2991).
+	CPython's reload finds the package's spec again, and since that spec has
+	no loader, only resets the module's attributes from it (_bootstrap._exec,
+	then _init_module_attrs with override).  So the portions are found again
+	as an import finds them -- the directories, then what the path hooks make
+	of the other entries, archives among them -- and __spec__, __path__ and
+	__package__ follow them on the SAME module.  A portion added to sys.path
+	since the import joins __path__; with none left the package cannot be
+	found, and CPython raises ModuleNotFoundError naming it.
+
+	It stays a namespace package even when the search would now find a module
+	of its name in an archive: CPython would run that module's code into this
+	object, and Grail builds a module's code only as a class of its own.  Its
+	directories are its portions then."
+
+	| dirs portions mnfe msg |
+	dirs := importlib ___namespacePortionsFor___: aName.
+	portions := importlib ___findViaPathHooks___: aName directoryPortions: dirs
+		ifModule: [:spec | dirs]
+		ifPortions: [:found | found].
+	portions @env0:isEmpty ifTrue: [
+		msg := 'spec not found for the module ' @env0:,
+			((builtins @env0:___instance___) @env1:repr: aName) @env0:asString.
+		mnfe := ModuleNotFoundError @env1:___new___.
+		mnfe @env1:___args___: { msg }.
+		mnfe @env0:dynamicInstVarAt: #'name' put: aName.
+		^ mnfe @env1:___signal___: msg].
+	importlib
+		@env0:___initModuleAttrsFrom___: (importlib
+			@env0:___specFor___: aName
+			origin: nil
+			loader: nil
+			locations: portions)
+		on: aModule.
+	^ aModule
+
+]
+
 { #category : 'Grail-Private' }
 importlib >> ___resolve_name___: name package: package [
 	"import_module's relative form: ``name'' starts with one dot per level
@@ -2060,7 +2117,9 @@ importlib >> reload: aModule [
 	initial load takes); because ``module subclass:'' re-parents the existing
 	class, this updates the SAME class the live instance points at.  A module
 	with no source path (a native/C-extension or built-in module) is returned
-	unchanged."
+	unchanged.  A namespace package has no file either -- its __file__ is
+	None -- and has its portions found again instead
+	(___reloadNamespacePackage___:named:)."
 
 	| path name moduleAst srcHash stateMap imported |
 	path := aModule @env0:dynamicInstVarAt: #'__file__'.
@@ -2071,6 +2130,7 @@ importlib >> reload: aModule [
 	its recompiled code binds against are that namespace's."
 	(importlib @env0:___grailNeedsNamespaceOf___: name) ifTrue: [
 		^ importlib @env0:___grailInNamespaceOf___: name do: [self reload: aModule]].
+	path == None ifTrue: [^ self ___reloadNamespacePackage___: aModule named: name].
 	"Canonical modules (doc par.10.5): reload IS the explicit re-execution
 	path.  Force the emitted class-def probes COLD for the duration of the
 	body re-run (a #match verdict left over from import would bind the
