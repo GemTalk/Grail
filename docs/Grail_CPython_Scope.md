@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 84 | 6 | 0 | 90 |
 | P2 | 31 | 3 | 0 | 34 |
-| P3 | 40 | 10 | 6 | 56 |
+| P3 | 40 | 11 | 5 | 56 |
 | P4 | 48 | 14 | 13 | 75 |
-| **In-scope** | **203** | **33** | **19** | **255** |
+| **In-scope** | **203** | **34** | **18** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **236 are wired into the harness** (P1 90 · P2 34 · P3 50 · P4 62) and **203 of those score OK**.
+Of the 255 in-scope modules, **237 are wired into the harness** (P1 90 · P2 34 · P3 51 · P4 62) and **203 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -379,7 +379,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_traceback` | traceback — needs frame/tb introspection. *(edge — see below)* |
 | ✅ | `test_typing` | typing — pure-Python type hints. |
 | ❗ | `test_ucn` | \N{...} unicode-name escapes — needs the UCD name table. |
-|  | `test_unicodedata` | unicodedata — large UCD tables (C-backed). *(edge — see below)* |
+| ❗ | `test_unicodedata` | unicodedata — large UCD tables (C-backed). *(edge — see below)* |
 | ❗ | `test_univnewlines` | Universal newline handling (text io). |
 | ✅ | `test_warnings` | warnings — pure-Python warning framework. |
 |  | `test_xpickle` | Cross-Python-version pickle compatibility. *(edge — see below)* |
@@ -883,7 +883,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_pydoc` ERROR, 121 tests: 16 failed, 11 errors, 17 skipped
 - `test.test_ordered_dict` ERROR, 299 tests: 2 failed, 4 errors, 162 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_inspect`, `test_pathlib`, `test_time`.
+Wired, but not on the board until the next nightly measures them: `test_inspect`, `test_pathlib`, `test_time`, `test_unicodedata`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

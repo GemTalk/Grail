@@ -7,10 +7,17 @@ the source defined -- works.  Grail left the dict untouched, and that del
 raised KeyError (#1507).  A key the caller supplied is kept, whatever it
 holds: ``{'__builtins__': {}}'' still runs source with no builtins at all.
 
+A module's ``__dict__'' gets the key too (#2766).  Grail's is a live view of
+the module, not a dict, and the insert skipped it, so ``exec(code,
+mod.__dict__)'' left no ``__builtins__'' -- and runpy runs every module and
+script that way, in a temporary module.  A module that binds its own keeps it.
+
 Every check here holds under CPython 3.14, which is what makes it evidence.
 """
 
 import builtins
+import runpy
+import types
 
 r = {}
 
@@ -62,6 +69,23 @@ outer = {}
 exec('inner = {}\nexec("y = 2", inner)\nhas = "__builtins__" in inner', outer)
 r['nested_exec'] = (outer['has'], '__builtins__' in outer)
 
+m = types.ModuleType('m')
+exec('x = 1', m.__dict__)
+r['a_module_dict_gets_it'] = (m.__dict__.get('__builtins__') is builtins.__dict__,
+                              sorted(m.__dict__))
+
+m = types.ModuleType('m')
+eval('1', m.__dict__)
+r['eval_into_a_module_dict'] = '__builtins__' in m.__dict__
+
+m = types.ModuleType('m')
+own = {'len': lambda s: 42}
+m.__builtins__ = own
+exec('n = len("ab")', m.__dict__)
+r['a_module_keeps_its_own'] = (m.__dict__['__builtins__'] is own, m.n)
+
+r['runpy_temp_module'] = '__builtins__' in runpy._run_module_code('x = 1\n', mod_name='<run>')
+
 before = set(globals())
 exec('pass')
 r['no_globals_argument_adds_nothing'] = sorted(set(globals()) - before)
@@ -77,6 +101,11 @@ EXPECTED = {
     'empty_builtins_restricts': "name 'len' is not defined",
     'a_dict_subclass_gets_it_without_setitem': True,
     'nested_exec': (True, True),
+    'a_module_dict_gets_it': (True, ['__builtins__', '__doc__', '__loader__',
+                                     '__name__', '__package__', '__spec__', 'x']),
+    'eval_into_a_module_dict': True,
+    'a_module_keeps_its_own': (True, 42),
+    'runpy_temp_module': True,
     'no_globals_argument_adds_nothing': ['before'],
 }
 

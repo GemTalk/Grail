@@ -214,7 +214,8 @@ AugAssignAst >> ___emitIRModuleScopeAugOn___: aBuilder [
 
 	| pair nameSym recv readSend augSend v |
 	pair := self ___irSelectorPair___.
-	nameSym := target id asSymbol.
+	"The binding key: ``_'' for every spelling of ``_'' (#2854)."
+	nameSym := NameAst ___bindingKeyFor___: target id.
 	recv := self ___emitIRModuleReceiverOn___: aBuilder.
 	aBuilder atNode: self.
 	readSend := aBuilder
@@ -798,13 +799,13 @@ AugAssignAst >> printSmalltalkOn: aStream [
 			aStream
 				nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: target id;
+				nextPutAll: (NameAst ___bindingKeyFor___: target id);
 				nextPutAll: ''' put: (('; nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: target id;
+				nextPutAll: (NameAst ___bindingKeyFor___: target id);
 				nextPutAll: ''' ifAbsent: ['; nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env1:___moduleAttrLoad___: #''';
-				nextPutAll: target id;
+				nextPutAll: (NameAst ___bindingKeyFor___: target id);
 				nextPutAll: ''']) @env1:___augmentedOp___: '.
 			value printSmalltalkWithParenthesisOn: aStream.
 			aStream nextPutAll: ' inplace: #'''; nextPutAll: iSel;

@@ -937,12 +937,13 @@ module >> ___initName___: aName doc: aDoc [
 module >> ___isAbsentAccessor___: aSym [
 	"Whether aSym is an accessor that DELIBERATELY reports no such attribute.
 
-	``__cached__'' is implemented as a method that signals AttributeError --
-	in CPython it is the path of the module's compiled BYTECODE FILE, Grail
-	has no such file, and inventing one would be a wrong answer wearing a
-	familiar name (ModuleCachedAbsentTestCase).  Being a method, it appears in
-	``class selectorsForEnvironment: 1'', so the __dir__ and ___globalNames___
-	sweeps reported a name that getattr refuses: dir() listed it, ``in'' said
+	``__cached__'' is implemented as a method that signals AttributeError for
+	a module with no entry of its own -- a native module or a bare
+	types.ModuleType, which have no __cached__ in CPython either; a module
+	built from source has an entry (module >> __cached__).  Being a method,
+	it appears in ``class selectorsForEnvironment: 1'', so the __dir__ and
+	___globalNames___ sweeps reported a name that getattr refuses: dir()
+	listed it, ``in'' said
 	true, and reading it raised.  PyModuleDict >> ___moduleKeys___ unions
 	__dir__ into its key list and keysAndValuesDo: READS each key, so the
 	whole namespace view became untraversable -- ``dict(m.__dict__)'' and
@@ -1693,44 +1694,26 @@ module >> __bool__ [
 
 { #category : 'Grail-Accessors' }
 module >> __cached__ [
-	"DELIBERATELY ABSENT.  Raises AttributeError, and this method exists only so
-	that the absence is a recorded decision rather than an oversight.
+	"``__cached__'' for a module that has no entry of its own: AttributeError.
 
-	WHAT IT MEANS IN CPYTHON: the path of the module's compiled BYTECODE FILE --
-	``__pycache__/<name>.cpython-314.pyc''.  It is derived, not primary:
-	_init_module_attrs assigns ``module.__cached__ = spec.cached'', and
-	ModuleSpec>>cached computes that from ``origin'' via cache_from_source.
+	A MODULE BUILT FROM A SOURCE FILE HAS AN ENTRY.  importlib class >>
+	___initModuleAttrsFrom___:on: stores spec.cached there, as CPython's
+	_init_module_attrs does: the path ``__pycache__/<name>.grail-314.pyc'' that
+	cache_from_source names.  Grail compiles to methods and never writes that
+	file, and CPython does not promise it either (there is none under -B or in
+	a read-only directory), so callers already treat it as a name, not a file.
+	Grail used to leave ``__cached__'' out altogether for that reason; it is
+	reported now because CPython reports it and test_pkg, test_runpy and
+	test_import read it (ModuleCachedTestCase).
 
-	IT IS NOT A MODULE CACHE, and the name invites exactly that misreading.
-	Grail's cache of already-imported modules is sys.modules, and its cache of
-	compiled code is the module CLASS committed in the extent.  Neither is a
-	file, and neither is what this attribute names.  Reporting either one here
-	would be a wrong answer wearing a familiar name.
+	NO ENTRY IS A LEGAL CPYTHON STATE.  A built-in or extension module and a
+	namespace package have no __cached__ in CPython (``hasattr(sys,
+	'__cached__')'' is False), and neither do Grail's native modules nor a bare
+	types.ModuleType.  For those this raises rather than answering None: None
+	would claim a cache slot that is empty, and hasattr() must be False."
 
-	WHY NOT A PATH ANYWAY.  Grail compiles Python to Smalltalk methods and never
-	writes a .pyc.  A faithful implementation would still produce a path --
-	ModuleSpec>>cached does NOT check that the file exists, so CPython hands out
-	the path a .pyc WOULD have -- so being faithful here means naming a file
-	Grail will never write.  That is worse than absence: code that reads
-	__cached__ does so to find or invalidate a compiled artifact, and would be
-	pointed at nothing.
-
-	ABSENCE IS A LEGAL CPYTHON STATE, not a gap.  _init_module_attrs sets the
-	attribute only ``if spec.cached is not None'', and a C-implemented module
-	has no __cached__ at all: measured on 3.14.6, ``hasattr(sys, '__cached__')''
-	is False.  So an AttributeError here is a shape CPython itself produces, and
-	correct callers already spell the read ``getattr(m, '__cached__', None)''.
-
-	This raises rather than answering None because None is a DIFFERENT claim --
-	``there is a cache slot and it is empty'' rather than ``there is no such
-	attribute'' -- and hasattr() must be False to match a C module."
-
-	"A NAMESPACE ENTRY STILL WINS, so this is a default and not a veto.  A
-	module body may assign ``__cached__ = ...'' itself, and CPython reads that
-	back; an unconditional raise here made that impossible.  Found by the
-	positive control for ModuleCachedAbsentTestCase: with an entry planted, the
-	read still raised, which is the method shadowing the namespace.  Same shape
-	as __doc__ above."
+	"A NAMESPACE ENTRY WINS.  A module body may assign ``__cached__ = ...''
+	itself, and CPython reads that back."
 	(self @env0:includesKey: #'__cached__') ifTrue: [^ self @env0:at: #'__cached__'].
 	^ AttributeError @env0:___signalMissing___: '__cached__' on: self
 

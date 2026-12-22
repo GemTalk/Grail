@@ -2370,12 +2370,22 @@ builtins >> ___builtinsOverrideIn___: globalsDict [
 	that object raises -- ``'int' object is not subscriptable'' for 123, a
 	different message for a str and another again for a list.  Checking
 	eagerly would both raise where CPython does not and replace three accurate
-	messages with one invented one."
+	messages with one invented one.
+
+	A MODULE'S ``__dict__'' is a PyModuleDict, not a KeyValueDictionary, and
+	its entry is the module's own binding.  Without this branch a module that
+	binds ``__builtins__'' ran ``exec(code, mod.__dict__)'' with the real
+	builtins (#2766).  A doit scope is not a module and has no binding."
 
 	| entry |
 	globalsDict @env0:isNil ifTrue: [^ nil].
-	(globalsDict @env0:isKindOf: KeyValueDictionary) ifFalse: [^ nil].
-	entry := globalsDict @env0:at: '__builtins__' otherwise: nil.
+	(globalsDict @env0:isKindOf: (Python @env0:at: #'PyModuleDict'))
+		ifTrue: [
+			globalsDict @env0:___isDoitScope___ ifTrue: [^ nil].
+			entry := globalsDict @env0:source @env0:dynamicInstVarAt: #'__builtins__']
+		ifFalse: [
+			(globalsDict @env0:isKindOf: KeyValueDictionary) ifFalse: [^ nil].
+			entry := globalsDict @env0:at: '__builtins__' otherwise: nil].
 	"THE REAL BUILTINS RESTRICT NOTHING.  exec() and eval() now insert
 	builtins.__dict__ into a globals dict that lacks the name, as CPython does
 	(___insertBuiltinsInto___:), and a module's own globals carry the same
@@ -2920,7 +2930,12 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 
 	Only that linked case.  The three-argument and live-mapping forms bind into
 	their locals, and the globals mapping they were handed is the namespace
-	already."
+	already.
+
+	The mapping may be a module's ``__dict__'', which is no dictionary, so it is
+	read with at:ifAbsent:, which both answer.  at:otherwise: raised
+	MessageNotUnderstood there, from ``f.__globals__'' or a ``globals()''
+	inside f, for any function an ``exec(src, m.__dict__)'' made."
 
 	| link scope |
 	link := [aMapping @env0:dynamicInstVarAt: #'___grailExecScope___']
@@ -2934,7 +2949,7 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 			@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
 				@env0:ifTrue: [ | pyName |
 					pyName := NameAst @env0:doitScopeNameToPythonName: key.
-					((aMapping @env0:at: pyName otherwise: nil) @env0:== value)
+					((aMapping @env0:at: pyName ifAbsent: [nil]) @env0:== value)
 						@env0:ifFalse: [self ___storeReflected___: value at: pyName into: aMapping]]].
 	^ aMapping
 
@@ -3697,10 +3712,15 @@ builtins >> ___formatSpecArgument___: aSpec [
 	refuses anything else with ``__format__() argument must be str, not X''.
 	Unchecked, ``(3).__format__(None)'' sent #isEmpty to None -- an
 	uncatchable Smalltalk error (test_types test_int__format__).  nil is
-	Grail's own spelling of no spec, from callers that have none."
+	Grail's own spelling of no spec, from callers that have none.
+
+	A spec holding a lone surrogate is answered as itself: ___strValue___
+	refuses one, and ___formatValue___:spec:typeName: formats through
+	placeholders when it sees one (#2883)."
 
 	aSpec == nil ifTrue: [^ ''].
 	(aSpec @env0:isKindOf: CharacterCollection) ifTrue: [^ aSpec].
+	(aSpec @env0:isKindOf: PyStrSurrogate) ifTrue: [^ aSpec].
 	(aSpec @env0:isKindOf: AbstractPyStr) ifTrue: [^ aSpec @env0:___strValue___].
 	^ TypeError ___signal___: '__format__() argument must be str, not '
 		@env0:, (self ___pyArgTypeName___: aSpec)
@@ -3735,6 +3755,61 @@ builtins >> ___formatStrValue___: value parsed: p [
 ]
 
 { #category : 'Grail-Format Spec Engine' }
+builtins >> ___formatThroughPlaceholders___: aValue spec: aSpec with: aBlock [
+	"format() where the spec, or the str being formatted, holds a lone
+	surrogate (#2883).  CPython takes any code point as the FILL, a surrogate
+	included -- ``format(7, '\udc80>4')'' is ``'\udc80\udc80\udc807''' -- and
+	pads or cuts a str holding them like any other.  The engine works in
+	CharacterCollections, which cannot hold a surrogate, so it refused both
+	with NotImplementedError.
+
+	This is PyStrSurrogate's placeholder swap (___viaPlaceholders___:...): each
+	distinct surrogate in the value and the spec becomes a plane-16 code point
+	that neither holds, aBlock formats the copies, and the answer comes back
+	with the surrogates restored.  A placeholder is one character, like the
+	surrogate it stands for, so the parse, the widths and the precisions are
+	the ones CPython computes.
+
+	CPython quotes the spec in two of its refusals, and those are restored too:
+	``Invalid format specifier 'x\udc80' ...'' holds the spec itself, and
+	``Unknown format code '\xdc80' ...'' writes the code in hex, which the
+	engine wrote for the placeholder.  Such a refusal is raised again with the
+	restored message; one that quotes no placeholder passes unchanged.  The
+	first holds a surrogate, so it is read from ``e.args[0]'': str() of it
+	raises until #2976."
+
+	| surrogate operands map inverse hex result message |
+	surrogate := (aSpec @env0:isKindOf: PyStrSurrogate) ifTrue: [aSpec] ifFalse: [aValue].
+	operands := OrderedCollection @env0:new.
+	surrogate @env0:___addStrOperandsIn___: aValue to: operands.
+	surrogate @env0:___addStrOperandsIn___: aSpec to: operands.
+	map := surrogate @env0:___placeholderMapFor___: operands.
+	inverse := Dictionary @env0:new.
+	map @env0:keysAndValuesDo: [:k :v | inverse @env0:at: v put: k].
+	"___unknownFormatCode___:typeName:'s spelling of a code outside printable ASCII."
+	hex := [:cp | '\x' @env0:, (cp @env0:printStringRadix: 16) @env0:asLowercase].
+	result := [aBlock @env0:value: (surrogate @env0:___carrierFor___: aValue map: map)
+			value: (surrogate @env0:___carrierFor___: aSpec map: map)]
+		@env0:on: ValueError
+		do: [:ex | | args text |
+			args := ex @env1:args.
+			((args @env0:size @env0:= 1)
+				and: [(args @env0:at: 1) @env0:isKindOf: CharacterCollection])
+					ifFalse: [ex @env0:pass].
+			text := args @env0:at: 1.
+			inverse @env0:keysAndValuesDo: [:placeholder :cp |
+				text := text @env0:copyReplaceAll: (hex @env0:value: placeholder)
+					with: (hex @env0:value: cp)].
+			text := surrogate @env0:___restore___: text inverse: inverse.
+			(text @env0:= (args @env0:at: 1)) ifTrue: [ex @env0:pass].
+			message := text.
+			ex @env0:return: nil].
+	message @env0:notNil ifTrue: [^ ValueError ___signal___: message].
+	^ surrogate @env0:___restore___: result inverse: inverse
+
+]
+
+{ #category : 'Grail-Format Spec Engine' }
 builtins >> ___formatValue___: value spec: spec [
 	"Shared entry point behind int/float/str __format__.  Empty spec
 	is str(value); otherwise parse once and dispatch by type."
@@ -3752,6 +3827,10 @@ builtins >> ___formatValue___: value spec: spec typeName: aTypeName [
 	| text p |
 	text := self ___formatSpecArgument___: spec.
 	text @env0:isEmpty ifTrue: [^ value __str__].
+	((text @env0:isKindOf: PyStrSurrogate) or: [value @env0:isKindOf: PyStrSurrogate])
+		ifTrue: [
+			^ self ___formatThroughPlaceholders___: value spec: text
+				with: [:v :s | self ___formatValue___: v spec: s typeName: aTypeName]].
 	p := self ___parseFormatSpec___: text typeName: aTypeName.
 	(value isKindOf: Float) ifTrue: [
 		^ self ___formatFloatValue___: value parsed: p].
@@ -4409,8 +4488,20 @@ builtins >> ___insertBuiltinsInto___: globalsDict [
 	the caller's own namespace, which already has its builtins.  A key that is
 	present is left alone whatever it holds -- ``{'__builtins__': {}}'' is how
 	source is run with no builtins.  Stored with the env-0 mutator, as
-	CPython's PyDict_SetItem bypasses a dict subclass's __setitem__."
+	CPython's PyDict_SetItem bypasses a dict subclass's __setitem__.
 
+	A MODULE'S ``__dict__'' IS NOT A KeyValueDictionary: it is a PyModuleDict,
+	a live view of the module, so the test below skipped it and ``exec(code,
+	mod.__dict__)'' -- how runpy runs every module and script, in a temporary
+	module -- left no ``__builtins__'' (#2766).  The view's module is stamped
+	the way the import machinery stamps every module it makes, which keeps a
+	binding the module already has.  A doit scope (globals() inside exec) is
+	not a module and is left as it was."
+
+	(globalsDict @env0:isKindOf: (Python @env0:at: #'PyModuleDict')) ifTrue: [
+		globalsDict @env0:___isDoitScope___ ifFalse: [
+			importlib @env0:___stampBuiltinsOn___: globalsDict @env0:source].
+		^ self].
 	(globalsDict @env0:isKindOf: KeyValueDictionary) ifFalse: [^ self].
 	(globalsDict @env0:includesKey: '__builtins__') ifTrue: [^ self].
 	globalsDict @env0:at: '__builtins__' put: self ___realBuiltinsView___
@@ -5039,6 +5130,45 @@ builtins >> ___isSubclassSingle___: sub of: target [
 	(target ___respondsTo___: #'__subclasscheck__:') ifTrue: [
 		^ (target __subclasscheck__: sub) == true].
 	^ false
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___lendModuleDict___: aMapping to: aScope [
+	"Point a module's ``__dict__'' at the scope an exec() or eval() into it
+	runs in, for the length of the run, and answer the module it was viewing,
+	which the caller gives back with _setSource:.  nil when aMapping is not
+	a module's ``__dict__'' that can be lent.
+
+	CPython's ``globals()'' inside ``exec(src, m.__dict__)'' IS m.__dict__
+	(#2767), and runpy's examples test exactly that: ``globals() is
+	sys.modules[__name__].__dict__''.  Grail runs the source in a doit scope
+	seeded from the module and reflected back into it when the run is over,
+	and globals() answered a view of that scope: live, but another object.
+	Lent, the module's own view reads and writes the scope, so answering it
+	(PyModuleDict class >> on:) is both the same object and live.  Anything
+	else holding m.__dict__ meanwhile sees what the run has bound so far, as
+	in CPython, where the dict IS the namespace.
+
+	GIVE IT BACK BEFORE ANY REFLECT-BACK.  Reflected into while lent, the
+	scope is written into itself and the module never sees the run's
+	bindings.
+
+	Not lent:
+	  * a view of a doit scope -- ``exec(src, globals())'' inside an exec, or
+	    a nested exec into a dict that is lent already, which runs in that
+	    same scope;
+	  * a COMMITTED view (a native module's, NativeModule class >>
+	    ___installCommittedInstance___).  It is every session's object, and
+	    lending it would write it, and could commit the scope."
+
+	| viewed |
+	(aMapping @env0:isKindOf: PyModuleDict) ifFalse: [^ nil].
+	aMapping @env0:___isDoitScope___ ifTrue: [^ nil].
+	aMapping @env0:isCommitted ifTrue: [^ nil].
+	viewed := aMapping @env0:source.
+	aMapping @env0:_setSource: aScope.
+	^ viewed
 
 ]
 
@@ -7636,7 +7766,7 @@ builtins >> _eval: positional kw: kwargs [
 
 	| source globalsDict localsDict scope seeded result savedScope filename savedBuiltins
 	  live savedLive liveGlobals savedLiveGlobals savedExecGlobals savedExecLocals
-	  optLevel savedOpt suppliedGlobals |
+	  optLevel savedOpt suppliedGlobals lentFrom completed |
 	self ___requireArgs___: positional atLeast: 1
 		message: 'eval() takes at least 1 positional argument (0 given)'.
 	TypeError @env0:___refuseKeywordsIn___: kwargs otherThan: #('globals' 'locals') for: 'eval'.
@@ -7824,7 +7954,7 @@ builtins >> _eval: positional kw: kwargs [
 	savedLiveGlobals := self ___grailLiveGlobals___.
 	savedExecGlobals := self ___grailExecGlobals___.
 	savedExecLocals := self ___grailExecLocals___.
-	result := [
+	result := [ | value |
 		self ___grailDoitScope___: scope.
 		self ___grailBuiltinsOverride___: (self ___builtinsOverrideIn___: globalsDict).
 		self ___grailLiveLocals___: live.
@@ -7832,9 +7962,23 @@ builtins >> _eval: positional kw: kwargs [
 		self ___grailExecGlobals___: globalsDict.
 		self ___grailExecLocals___: localsDict.
 		self ___grailOptimizeLevel___: optLevel.
-		ModuleAst @env0:evaluateExpressionSource: source usingModuleScope: scope
-			filename: filename
+		"A module's ``__dict__'' is lent to the scope, as _exec: lends it, so
+		that ``eval('globals()', m.__dict__) is m.__dict__'' (#2767)."
+		((localsDict @env0:== globalsDict) @env0:and: [liveGlobals @env0:isNil]) ifTrue: [
+			lentFrom := self ___lendModuleDict___: globalsDict to: scope].
+		value := ModuleAst @env0:evaluateExpressionSource: source usingModuleScope: scope
+			filename: filename.
+		completed := true.
+		value
 	] @env0:ensure: [
+		"Given back before the reflect-back below.  An eval that did not
+		complete reflects here instead: a caller's except clause ran while the
+		dict was lent, and what it wrote through the dict is in the scope."
+		lentFrom @env0:ifNotNil: [:m |
+			globalsDict @env0:_setSource: m.
+			completed @env0:== true ifFalse: [
+				[self ___reflectDoitScope___: scope seeded: seeded into: localsDict]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
 		self ___grailDoitScope___: savedScope.
 		self ___grailBuiltinsOverride___: savedBuiltins.
 		self ___grailLiveLocals___: savedLive.
@@ -7877,7 +8021,7 @@ builtins >> _exec: positional kw: kwargs [
 
 	| source globalsDict localsDict scope seeded globalNames savedPath savedScope savedBuiltins
 	  live savedLive liveGlobals savedLiveGlobals savedExecGlobals savedExecLocals
-	  optLevel savedOpt suppliedGlobals lineMap |
+	  optLevel savedOpt suppliedGlobals lineMap lentFrom completed |
 	self ___requireArgs___: positional atLeast: 1
 		message: 'exec() takes at least 1 positional argument (0 given)'.
 	TypeError @env0:___refuseKeywordsIn___: kwargs otherThan: #('globals' 'locals' 'closure') for: 'exec'.
@@ -8083,6 +8227,12 @@ builtins >> _exec: positional kw: kwargs [
 		self ___grailDoitScope___: scope.
 		lineMap @env0:ifNotNil: [:m |
 			SessionTemps @env0:current @env0:at: #'GrailPendingLineMap' put: m].
+		"A MODULE'S ``__dict__'' IS LENT TO THE SCOPE while the source runs, so
+		that globals() there is that very dict (#2767,
+		___lendModuleDict___:to:).  Only when it is both namespaces: with a
+		separate locals mapping, globals() answers a globals-only copy."
+		((localsDict @env0:== globalsDict) @env0:and: [liveGlobals @env0:isNil]) ifTrue: [
+			lentFrom := self ___lendModuleDict___: globalsDict to: scope].
 		"A code object compiled in ``single'' mode shows the value of each
 		expression statement through sys.displayhook, as the REPL does and
 		doctest relies on; everything else runs as plain exec."
@@ -8095,18 +8245,35 @@ builtins >> _exec: positional kw: kwargs [
 		signal, and the caller's except body would otherwise already be running
 		when an ensure: block got its turn.  The exception is passed on
 		untouched.  A resumable signal that comes back simply reflects again
-		at the end; the yellow-zone warning gets no extra work."
+		at the end; the yellow-zone warning gets no extra work.
+		A LENT module dict stays lent here, because a resumed signal carries
+		on with the body, so the reflect goes to the module through a view of
+		its own."
 		[ModuleAst @env0:evaluateSource: source usingModuleScope: scope
 			as: (((self ___grailCompiledModeRegistry___ @env0:at: source otherwise: nil)
 					@env0:= #'single') ifTrue: [#single] ifFalse: [#exec])
 			globalNamesInto: globalNames]
 			@env0:on: AbstractException do: [:ex |
-				(ex @env0:isKindOf: AlmostOutOfStackError) ifFalse: [
-					self ___reflectDoitScope___: scope seeded: seeded into: localsDict
-						globalNames: globalNames globals: globalsDict.
+				(ex @env0:isKindOf: AlmostOutOfStackError) ifFalse: [ | target |
+					target := lentFrom @env0:isNil
+						ifTrue: [localsDict]
+						ifFalse: [(PyModuleDict @env0:new) @env0:_setSource: lentFrom].
+					self ___reflectDoitScope___: scope seeded: seeded into: target
+						globalNames: globalNames globals: (lentFrom @env0:isNil ifTrue: [globalsDict] ifFalse: [target]).
 					self ___noteExecScopeReflected___: scope for: globalsDict].
-				ex @env0:pass]
+				ex @env0:pass].
+		completed := true
 	] @env0:ensure: [
+		"Given back first.  An exec that did not complete reflects once more
+		afterwards: the caller's except clause ran while the dict was still
+		lent, so what it wrote through the dict is in the scope."
+		lentFrom @env0:ifNotNil: [:m |
+			globalsDict @env0:_setSource: m.
+			completed @env0:== true ifFalse: [
+				[self ___reflectDoitScope___: scope seeded: seeded into: localsDict
+					globalNames: globalNames globals: globalsDict.
+				 self ___noteExecScopeReflected___: scope for: globalsDict]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
 		SessionTemps @env0:current @env0:removeKey: #'GrailPendingLineMap' ifAbsent: [].
 		CallAst @env0:sourcePath: savedPath.
 		self ___grailDoitScope___: savedScope.

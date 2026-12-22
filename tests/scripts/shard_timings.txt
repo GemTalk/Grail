@@ -886,7 +886,6 @@ ModuleAttrZeroArgCallTestCase 9262 3515
 ModuleAttrsAreNotDictMethodsTestCase 1320 602
 ModuleBodyDelDefTestCase 397 268
 ModuleBodySeamTestCase 158752 17738
-ModuleCachedAbsentTestCase 2408 562
 ModuleClassZeroArgCallTestCase 6432 1112
 ModuleClassesIRTestCase 211262 28766
 ModuleDefBindingTestCase 5992 1680

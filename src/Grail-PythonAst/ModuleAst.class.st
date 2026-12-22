@@ -2273,8 +2273,12 @@ ModuleAst >> ___unboundDefMarkNames___ [
 	ModuleAst compilingDoitScope notNil ifTrue: [^ #()].
 	seen := Set new.
 	out := OrderedCollection new.
+	"Not a ``def _'' (#2854): the mark keeps a read away from the def's METHOD
+	until its statement runs, and a ``def _'' has none (FunctionDefAst >>
+	isModuleLevelDef), so a read of ``_'' before it finds nothing anyway."
 	(body body ifNil: [#()]) do: [:stmt |
-		((stmt isKindOf: FunctionDefAst) and: [(seen includes: stmt name asString) not])
+		((stmt isKindOf: FunctionDefAst) and: [(seen includes: stmt name asString) not
+			and: [(NameAst ___isUnderscoreBinding___: stmt name) not]])
 			ifTrue: [
 				seen add: stmt name asString.
 				out add: stmt name asString]].

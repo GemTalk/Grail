@@ -16,63 +16,69 @@
 # normalizes to one of '/?#@:' must raise), and it made Werkzeug's
 # secure_filename keep combining marks.
 #
-# The table module is imported INSIDE _current(), for the deploy reason in
-# the note further down.
+# The two Databases are module globals, read once when the module is
+# built.  They used to be fetched INSIDE every function, two imports and a
+# cache lookup costing ~29us a call (#2675), because of a deploy-time NameError
+# (the NOTE further down) that a module-level import no longer meets: array,
+# struct and the rest import at module level.  What contextlib's NOTE warns
+# of does not apply either: these are table modules, with no state of their
+# own per session.  scripts/deployUnicodedata.gs builds both Databases and
+# commits them with the module, so a session reads them and writes nothing.
 
+import _ucd
+import _ucd_3_2_0
+import _ucd_current
 
-# A literal, not _ucd_current.VERSION: no module-level import (NOTE below).
+_DB = _ucd.database(_ucd_current)
+_DB_3_2_0 = _ucd.database(_ucd_3_2_0)
+
+# A literal, not _ucd_current.VERSION, so it reads as CPython's does.
 # tests/python/unicodedata_current.py pins the two equal.
 unidata_version = '16.0.0'
 
 
-def _current():
-    import _ucd
-    import _ucd_current
-    return _ucd.database(_ucd_current)
-
-
 def normalize(form, unistr):
-    return _current().normalize(form, unistr)
+    return _DB.normalize(form, unistr)
 
 
 def is_normalized(form, unistr):
-    return _current().is_normalized(form, unistr)
+    return _DB.is_normalized(form, unistr)
 
 
 def category(ch):
-    return _current().category(ch)
+    return _DB.category(ch)
 
 
 def bidirectional(ch):
-    return _current().bidirectional(ch)
+    return _DB.bidirectional(ch)
 
 
 def combining(ch):
-    return _current().combining(ch)
+    return _DB.combining(ch)
 
 
 def decomposition(ch):
-    return _current().decomposition(ch)
+    return _DB.decomposition(ch)
 
 
 def east_asian_width(ch):
-    return _current().east_asian_width(ch)
+    return _DB.east_asian_width(ch)
 
 
 def mirrored(ch):
-    return _current().mirrored(ch)
+    return _DB.mirrored(ch)
 
 
 def decimal(ch, *default):
-    return _current().decimal(ch, *default)
+    return _DB.decimal(ch, *default)
 
 
 def digit(ch, *default):
-    return _current().digit(ch, *default)
+    return _DB.digit(ch, *default)
 
 
 def numeric(ch, *default):
-    return _current().numeric(ch, *default)
+    return _DB.numeric(ch, *default)
 
 
 # Names come from ``unicode_names'' (src/smalltalk/Python/unicode_names.gs),
@@ -91,15 +97,13 @@ def numeric(ch, *default):
 # syllables and hex-suffixed ideographs are computed instead of stored,
 # exactly as CPython does.
 #
-# NOTE for anyone adding an import here: ``unicode_names'' is imported INSIDE
-# each function, not at module level, and that is not a style choice.
-# unicodedata is a DEPLOYED module, so a module-level import is bound once at
-# DEPLOY time and a later session's globals do not have the name -- every
-# reader then dies with ``NameError: name 'unicode_names' is not defined''
-# from inside a nested import, which is where this was first seen (four
+# NOTE: ``unicode_names'' is imported INSIDE each function.  unicodedata is a
+# DEPLOYED module, and a module-level import of it was once bound at DEPLOY
+# time only, so a later session's globals lacked the name and every reader
+# died with ``NameError: name 'unicode_names' is not defined'' (four
 # DjangoTestCase errors, django reaching unicodedata through
-# secure_filename).  contextlib.py carries the same warning for the same
-# reason.
+# secure_filename).  unicode_names is a native module, made per session, so
+# it stays imported where it is used.
 
 
 def lookup(name):
@@ -115,6 +119,12 @@ def lookup(name):
     SIGN'' answers its three characters (#1562).  Only lookup() answers a
     sequence; the \\N{} escape refuses one, in CPython too.
     """
+    return _lookup_any(name)
+
+
+def _lookup_any(name):
+    """lookup(), for ucd_3_2_0's lookup() too: a method there named lookup
+    calls this rather than a global of its own name."""
     import unicode_names
     cp = unicode_names.codepoint_for_name(name)
     if cp is not None:
@@ -139,18 +149,25 @@ def name(chr_, *default):
     """
     if len(default) > 1:
         raise TypeError('name expected at most 2 arguments, got %d' % (1 + len(default)))
-    # Argument Clinic's one-character check, as every other function here
-    # makes it: a str of another length, bytes, an int or None is CPython's
-    # TypeError naming what it got.
-    import _ucd
-    point = _ucd.Database._point(chr_, 'name', 'argument 1')
-    import unicode_names
-    found = unicode_names.name_for_codepoint(point)
+    found = _formal_name(chr_)
     if found is None:
         if default:
             return default[0]
         raise ValueError('no such name')
     return found
+
+
+def _formal_name(chr_):
+    """The name of chr_, or None, for name() and ucd_3_2_0's name()."""
+    # Argument Clinic's one-character check, as every other function here
+    # makes it: a str of another length, bytes, an int or None is CPython's
+    # TypeError naming what it got.
+    if type(chr_) is str and len(chr_) == 1:
+        point = ord(chr_)
+    else:
+        point = _ucd.Database._point(chr_, 'name', 'argument 1')
+    import unicode_names
+    return unicode_names.name_for_codepoint(point)
 
 
 # ``unicodedata.ucd_3_2_0'': the Unicode 3.2.0 database, which stringprep and
@@ -159,50 +176,72 @@ def name(chr_, *default):
 # decomposition and all four normalization forms, over tables generated from
 # CPython's own ucd_3_2_0 by scripts/generate_ucd.py and verified against it.
 #
-# Its helpers are imported inside each method, for the deploy reason in the
-# note above: a module-level import here would be bound once at deploy time.
+# name() and lookup() are CPython's for an old version (_getucname and
+# _getcode, Modules/unicodedata.c): a character unassigned in 3.2.0 has no
+# name, and lookup() finds every FORMAL name -- of a character added since
+# 3.2.0 too, and a computed one name() does not answer -- but no alias and
+# no named sequence.
 
 
 class _UCD_3_2_0:
     unidata_version = '3.2.0'
 
-    def _db(self):
-        import _ucd
-        import _ucd_3_2_0
-        return _ucd.database(_ucd_3_2_0)
-
     def category(self, ch):
-        return self._db().category(ch)
+        return _DB_3_2_0.category(ch)
 
     def bidirectional(self, ch):
-        return self._db().bidirectional(ch)
+        return _DB_3_2_0.bidirectional(ch)
 
     def combining(self, ch):
-        return self._db().combining(ch)
+        return _DB_3_2_0.combining(ch)
 
     def decomposition(self, ch):
-        return self._db().decomposition(ch)
+        return _DB_3_2_0.decomposition(ch)
 
     def east_asian_width(self, ch):
-        return self._db().east_asian_width(ch)
+        return _DB_3_2_0.east_asian_width(ch)
 
     def mirrored(self, ch):
-        return self._db().mirrored(ch)
+        return _DB_3_2_0.mirrored(ch)
 
     def decimal(self, ch, *default):
-        return self._db().decimal(ch, *default)
+        return _DB_3_2_0.decimal(ch, *default)
 
     def digit(self, ch, *default):
-        return self._db().digit(ch, *default)
+        return _DB_3_2_0.digit(ch, *default)
 
     def numeric(self, ch, *default):
-        return self._db().numeric(ch, *default)
+        return _DB_3_2_0.numeric(ch, *default)
 
     def normalize(self, form, unistr):
-        return self._db().normalize(form, unistr)
+        return _DB_3_2_0.normalize(form, unistr)
 
     def is_normalized(self, form, unistr):
-        return self._db().is_normalized(form, unistr)
+        return _DB_3_2_0.is_normalized(form, unistr)
+
+    def name(self, chr_, *default):
+        if len(default) > 1:
+            raise TypeError('name expected at most 2 arguments, got %d' % (1 + len(default)))
+        found = _formal_name(chr_)
+        if found is not None and _DB_3_2_0.category(chr_) != 'Cn':
+            return found
+        if default:
+            return default[0]
+        raise ValueError('no such name')
+
+    def lookup(self, name_):
+        found = _lookup_any(name_)
+        if len(found) == 1:
+            formal = _formal_name(found)
+            if formal is None:
+                # A family lookup() computes and name() does not (TANGUT
+                # IDEOGRAPH-17000): spelled PREFIX-<its own hex>, which no
+                # alias is.
+                if name_.upper().endswith('-%04X' % ord(found)):
+                    return found
+            elif formal == name_.upper():
+                return found
+        raise KeyError("undefined character name '" + name_ + "'")
 
 
 ucd_3_2_0 = _UCD_3_2_0()

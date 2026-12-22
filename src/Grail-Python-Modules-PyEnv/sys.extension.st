@@ -270,6 +270,13 @@ sys class >> modules [
 		"Register built-in modules (AFTER the SessionTemps store --
 		initializeBuiltinModules re-enters ``self modules'')."
 		self initializeBuiltinModules.
+		"And ``__main__'', which CPython's interpreter makes at startup, so
+		every session has one: an empty module until a script replaces it.
+		Without it a session not started from a script -- topaz, RPC, SUnit,
+		the CPython suite harness -- had none, and runpy.run_path on a
+		directory or zip, which reads sys.modules['__main__'], raised
+		KeyError (#2958)."
+		importlib ___loadEmptyMainModule___.
 	].
 	^ reg
 
@@ -1644,7 +1651,7 @@ sys >> initialize_path_info [
 	___moduleNameToPath___:'' searches sys.path LAST, deliberately, so a caller's
 	directory cannot displace Grail's own ``os'' or ``traceback''."
 
-	| gsVersionReport gemNativeCodePath dirs pathList sitePackages userSite spList metaPath |
+	| gsVersionReport gemNativeCodePath dirs pathList sitePackages userSite spList metaPath hooks |
 	gsVersionReport := System @env0:gemVersionReport.
 	gemNativeCodePath := gsVersionReport @env0:at: 'gemNativeCodePath' ifAbsent: [''].
 	self @env0:at: #prefix put: gemNativeCodePath.
@@ -1676,7 +1683,10 @@ sys >> initialize_path_info [
 	self @env0:at: #'__grail_site_packages__' put: spList.
 	self @env0:at: #'__grail_user_site__' put:
 		(userSite == nil ifTrue: [None] ifFalse: [userSite]).
-	self @env0:at: #path_hooks put: (list ___new___).
+	"Given zipimport.zipimporter at its first read: see sys >> path_hooks."
+	hooks := list ___new___.
+	self @env0:at: #path_hooks put: hooks.
+	SessionTemps @env0:current @env0:at: #GrailUnseededPathHooks put: hooks.
 	self @env0:at: #path_importer_cache put: (KeyValueDictionary @env0:new).
 	"sys.meta_path is CONSULTED now (PEP 302/451 -- importlib class >>
 	___findViaMetaPath___:), and its first entry is PINNED to Grail's own
@@ -1952,6 +1962,38 @@ sys >> modules [
 	importlib reads directly."
 
 	^ self ___assignedGlobalAt___: #modules otherwise: [sys modules]
+
+]
+
+{ #category : 'Grail-Accessors' }
+sys >> path_hooks [
+	"CPython's sys.path_hooks starts as [zipimporter, FileFinder's hook].
+	Grail's native search plays FileFinder, for directories, so the hook it
+	lacks is zipimport.zipimporter -- and zipimport is Python, which cannot be
+	imported while sys initializes.  So the list sys makes starts empty and is
+	given zipimporter at its FIRST READ, as sys.implementation becomes a
+	SimpleNamespace at its first read.  Only that list, once a session
+	(SessionTemps #GrailUnseededPathHooks holds it until then): a list
+	assigned before any read is the caller's, and is left as it is.
+
+	Nothing in a module's build reads this.  importlib class >>
+	___findViaPathHooks___: does, once the native search has missed, and so do
+	pkgutil.get_importer and runpy.  A zipimport that cannot be imported leaves
+	the list empty, which is what this answered before."
+
+	| hooks temps pristine hook |
+	hooks := self ___dataGlobalAt___: #path_hooks.
+	temps := SessionTemps @env0:current.
+	pristine := temps @env0:at: #GrailUnseededPathHooks otherwise: nil.
+	(pristine @env0:notNil and: [pristine == hooks]) ifTrue: [
+		temps @env0:removeKey: #GrailUnseededPathHooks.
+		hook := [((builtins @env0:___instance___) ___import__: { 'zipimport' } kw: nil)
+				___pyAttrLoad___: #zipimporter]
+			@env0:on: AbstractException do: [:ex |
+				(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
+				ex @env0:return: nil].
+		hook @env0:isNil ifFalse: [hooks insert: 0 _: hook]].
+	^ hooks
 
 ]
 

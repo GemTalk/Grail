@@ -700,6 +700,28 @@ importlib class >> ___bindBodySubmodulesOf___: aName [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___bodyBoundNamesOf___: moduleAst functions: functionNames [
+	"The names a module body binds by its own statements: its top-level defs
+	(functionNames, when the build has them), every variable it assigns, its
+	class statements and the names its imports bind.  What a build may treat as
+	the module's own, for the stale-method sweep (___removeStaleModuleMethods___:
+	from:boundBy:functions:) and a rebuild's leftover globals
+	(___dropGlobalsNotRebound___:name:ast:path:rebound:staleDefs:)."
+
+	| bound |
+	bound := IdentitySet new.
+	functionNames do: [:n | bound add: n asSymbol].
+	moduleAst body variables do: [:n | bound add: n asSymbol].
+	moduleAst body body do: [:stmt |
+		((stmt isKindOf: ClassDefAst) or: [stmt isKindOf: FunctionDefAst])
+			ifTrue: [bound add: stmt name asSymbol]].
+	(moduleAst body ___importBoundNamesInto___: IdentitySet new)
+		do: [:n | bound add: n asSymbol].
+	^ bound
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___bodyRecord___: aRegistryKey of: aModuleName [
 	"aModuleName's record in the registry aRegistryKey names (one of
@@ -891,6 +913,10 @@ importlib class >> ___buildModuleClassBody: moduleAst name: moduleName [
 	last := Dictionary new.
 	topLevelDefs do: [:stmt | last at: stmt name asString put: stmt].
 	topLevelDefs := topLevelDefs select: [:stmt | (last at: stmt name asString) == stmt]] value.
+	"Nor is a ``def _'' (#2854): it binds ``_'', which no selector can spell,
+	and is built as a closure its statement stores there, as
+	FunctionDefAst >> isModuleLevelDef says."
+	topLevelDefs := topLevelDefs reject: [:stmt | NameAst ___isUnderscoreBinding___: stmt name].
 	functionNames := IdentitySet new.
 	topLevelDefs do: [:stmt | functionNames add: stmt name asSymbol].
 
@@ -1627,6 +1653,92 @@ importlib class >> ___c3Linearize___: aClass bases: basesArray [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___cachedPathFor___: anOrigin [
+	"CPython's _bootstrap_external._get_cached(anOrigin), for a spec the
+	machinery builds (___specFor___:origin:loader:locations:): the bytecode
+	path cache_from_source names for a source file, the file itself for a
+	``.pyc'', and nil for anything else -- an extension module, a built-in.
+
+	COMPUTED HERE, NOT BY CALLING importlib.util.cache_from_source.  Every
+	module's spec is built through ___specFor___:, including the modules that
+	function needs (importlib, importlib.util, importlib.machinery, warnings),
+	so calling it from here would run code of a module still being built.  The
+	arithmetic is CPython 3.14.8's cache_from_source with no optimization
+	argument -- <dir>/__pycache__/<base>.<cache_tag>[.opt-N].pyc -- and it reads
+	sys.implementation.cache_tag, sys.flags.optimize and sys.pycache_prefix
+	when it runs, as CPython does.  A cache_tag of None is no path, the
+	NotImplementedError _get_cached turns into None.  A pycache_prefix puts the
+	file under the prefix, at the source's absolute directory.
+
+	IT IMPORTS NOTHING, for the same reason.  sys.implementation becomes a
+	SimpleNamespace at its first read (sys >> implementation), which imports
+	_types; read here, that ran an import in the middle of whichever module was
+	being built.  So the cache tag is read from what sys holds, converted or
+	not.  Any failure answers nil, and the module gets no __cached__.
+
+	NOTHING READS OR WRITES THE FILE.  Grail compiles to methods and writes no
+	bytecode.  CPython's path does not promise a file either: there is none
+	under -B or in a read-only directory, and ``__cached__'' names it anyway."
+
+	| origin sysInst impl tag optimize prefix cut head tail dot base fileName join lastIndex |
+	(anOrigin isNil or: [anOrigin == None]) ifTrue: [^ nil].
+	origin := anOrigin asString.
+	(origin endsWith: '.pyc') ifTrue: [^ origin].
+	(origin endsWith: '.py') ifFalse: [^ nil].
+	"CPython's posix _path_join: empty parts are skipped and each part loses
+	its trailing separators, so a source in the current directory has no
+	leading slash (CacheTagAndJoinTestCase)."
+	join := [:parts | | kept |
+		kept := (parts select: [:each | each notEmpty])
+			collect: [:each | | end |
+				end := each size.
+				[end > 0 and: [(each at: end) == $/]] whileTrue: [end := end - 1].
+				each copyFrom: 1 to: end].
+		'/' join: kept].
+	"The index of the last aCharacter in aString, or 0."
+	lastIndex := [:aString :aCharacter | | i |
+		i := aString size.
+		[i > 0 and: [(aString at: i) ~~ aCharacter]] whileTrue: [i := i - 1].
+		i].
+	^ [
+		sysInst := sys ___instance___.
+		impl := sysInst @env1:___dataGlobalAt___: #'implementation'.
+		tag := (impl isKindOf: sys_implementation)
+			ifTrue: [impl dynamicInstVarAt: #'cache_tag']
+			ifFalse: [impl @env1:___pyAttrLoad___: #'cache_tag'].
+		(tag isNil or: [tag == None])
+			ifTrue: [nil]
+			ifFalse: [
+				optimize := (sysInst @env1:___pyAttrLoad___: #'flags') @env1:___pyAttrLoad___: #'optimize'.
+				prefix := sysInst @env1:___pyAttrLoad___: #'pycache_prefix'.
+				cut := lastIndex value: origin value: $/.
+				cut = 0
+					ifTrue: [head := ''. tail := origin]
+					ifFalse: [
+						head := origin copyFrom: 1 to: cut - 1.
+						tail := origin copyFrom: cut + 1 to: origin size].
+				"tail.rpartition('.'): tail ends in ``.py'', so the base is what is
+				before that dot, and ``py'' when nothing is (a file named ``.py'')."
+				dot := lastIndex value: tail value: $..
+				base := tail copyFrom: 1 to: dot - 1.
+				base isEmpty ifTrue: [base := 'py'].
+				fileName := base , '.' , tag asString.
+				(optimize notNil and: [optimize ~= 0])
+					ifTrue: [fileName := fileName , '.opt-' , optimize printString].
+				fileName := fileName , '.pyc'.
+				(prefix isNil or: [prefix == None])
+					ifTrue: [join value: { head. '__pycache__'. fileName }]
+					ifFalse: [
+						(head notEmpty and: [(head at: 1) == $/]) ifFalse: [
+							head := join value: { ((os ___instance___) @env1:getcwd) asString. head }].
+						[head notEmpty and: [(head at: 1) == $/]]
+							whileTrue: [head := head copyFrom: 2 to: head size].
+						join value: { prefix asString. head. fileName }]]]
+		on: AbstractException do: [:ex | ex return: nil]
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___callMroOf___: aClass hooked: hooked [
 	"aClass's linearization, as CPython's mro_invoke and mro_check produce it:
@@ -1661,6 +1773,35 @@ importlib class >> ___callMroOf___: aClass hooked: hooked [
 				, (each @env1:___grailPyNameForError___) asString , ''')'].
 		out add: each].
 	^ Array withAll: out
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___canonicalBodyNames___ [
+	"Committed (module dotted-name -> Array of Symbols) map: the globals each
+	deployed module's last build bound, or nil before any build has recorded
+	one (___recordBodyNamesOf___:instance:ast:rebound:).  A rebuild in place
+	drops a global the previous build bound and this one does not; the record
+	is how it tells such a global from one something else stored into the
+	module, which it keeps (#2779).
+
+	Read-only, as ___canonicalModuleDeps___ is: a read never creates it."
+
+	self ___canonicalGenerationCheck___.
+	^ self ___grailNamespace___ at: #'GrailCanonicalBodyNames' otherwise: nil
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___canonicalBodyNamesForWrite___ [
+	| reg |
+	reg := self ___canonicalBodyNames___.
+	reg isNil ifTrue: [
+		"Reduced-conflict, like the hash registry: concurrent first importers
+		of different modules merge."
+		reg := RcKeyValueDictionary new.
+		self ___grailNamespace___ at: #'GrailCanonicalBodyNames' put: reg].
+	^ reg
+
 ]
 
 { #category : 'Grail-Canonical Classes' }
@@ -2116,11 +2257,15 @@ importlib class >> ___canonicalRegistryRestore___: aSnapshot [
 		reg := self ___canonicalModuleDeps___.
 		reg keys do: [:k |
 			((snap at: 8) includes: k) ifFalse: [reg removeKey: k ifAbsent: []]]].
-	(snap size >= 9
+	(snap size >= 9 and: [self ___canonicalBodyNames___ notNil]) ifTrue: [
+		reg := self ___canonicalBodyNames___.
+		reg keys do: [:k |
+			((snap at: 9) includes: k) ifFalse: [reg removeKey: k ifAbsent: []]]].
+	(snap size >= 10
 		and: [(reg := self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil) notNil])
 			ifTrue: [
 				reg keys do: [:k |
-					((snap at: 9) includes: k) ifFalse: [reg removeKey: k ifAbsent: []]]].
+					((snap at: 10) includes: k) ifFalse: [reg removeKey: k ifAbsent: []]]].
 
 ]
 
@@ -2137,7 +2282,7 @@ importlib class >> ___canonicalRegistrySnapshot___ [
 
 	"More slots than Array class>>with: takes (it stops at five), so the tail is
 	appended with copyWith:."
-	^ ((((Array
+	^ (((((Array
 		with: self ___canonicalClassRegistry___ keys asIdentitySet
 		with: self ___canonicalModuleHashes___ keys asIdentitySet
 		with: self ___canonicalModules___ keys asIdentitySet
@@ -2150,6 +2295,9 @@ importlib class >> ___canonicalRegistrySnapshot___ [
 		copyWith: (self ___canonicalModuleDeps___
 			ifNil: [IdentitySet new]
 			ifNotNil: [:deps | deps keys asIdentitySet]))
+		copyWith: (self ___canonicalBodyNames___
+			ifNil: [IdentitySet new]
+			ifNotNil: [:names | names keys asIdentitySet]))
 		copyWith: ((self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil)
 			ifNil: [IdentitySet new]
 			ifNotNil: [:reg | reg keys asIdentitySet])
@@ -3572,6 +3720,87 @@ importlib class >> ___discardBodyRecordsOf___: aModuleName [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: moduleAst path: pathString rebound: rebound staleDefs: staleDefs [
+	"After a deployed module's body has re-run over its committed instance (a
+	rebuild in place, ___loadModuleFromPath___:name:), remove each global the
+	previous build bound and this one did not, so the rebuilt module holds what
+	a fresh build of its source would: what CPython's fresh import gives, and
+	what CI's fresh extent gives.  Answers the names dropped.
+
+	It used to keep them all, as importlib.reload() keeps the old names, and a
+	committed module then differed from its source for good, in every later
+	session (#2779): http.server kept eight names of Grail's earlier shim, a
+	NameError a fresh build raises was hidden by the old global, and a class
+	the source stopped defining stayed inhabited by the old instances its
+	leftover globals held, so the install could not drop it.  reload() itself
+	still keeps them, as CPython's does.
+
+	A name is dropped only when this run did not bind it -- neither a statement
+	of the new source (___bodyBoundNamesOf___:functions:) nor a store the body
+	made (rebound, which module >> dynamicInstVarAt:put: filled) -- and the
+	previous build did: the record of what it bound (___canonicalBodyNames___)
+	names it.  Kept whatever else holds: the import system's dunders, Grail's
+	own ``___'' names, a submodule bound on a package
+	(___isLeftoverGlobalName___:value:in:), a name __persistent__ lists or
+	__transient__ declares, and anything another module or a program stored
+	into the module, which no build's record names.  With no record yet (a
+	module built before records were kept) only Grail's own sources
+	(___grailSharedSource___:) count every leftover as the previous build's:
+	nothing but Grail builds those.  Even there a dunder stays (an
+	``__all__'' the old source assigned goes only once a record names it).
+	Anyone else's module keeps its leftovers this once and is recorded for the
+	next rebuild.
+
+	A dropped name that was a top-level def is also a METHOD of the module
+	class, which answers the name whenever its slot is empty
+	(module >> ___isOwnTopLevelDef___:): the build's sweep keeps those for
+	unbound names (staleDefs, {side. selector. method. name}), and they go
+	with the name.
+
+	The removals are the build's, not a program's edit: they go to the module
+	and are not reported to Rowan (module class >> ___withPersistentGlobalStores___:)."
+
+	| prev staticBound persistent transient stored candidates drop |
+	prev := self ___canonicalBodyNames___ ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
+	(prev isNil and: [(self ___grailSharedSource___: pathString) not]) ifTrue: [^ #()].
+	staticBound := self ___bodyBoundNamesOf___: moduleAst functions: #().
+	persistent := aModule dynamicInstVarAt: #'__persistent__'.
+	persistent := (persistent isKindOf: Collection)
+		ifTrue: [persistent asArray collect: [:e | e asString asSymbol]]
+		ifFalse: [#()].
+	transient := self ___transientNamesIn___: moduleAst.
+	stored := aModule ___storedGlobalPairs___.
+	candidates := IdentityKeyValueDictionary new.
+	1 to: stored size by: 2 do: [:i | candidates at: (stored at: i) asSymbol put: (stored at: i + 1)].
+	staleDefs do: [:each |
+		(candidates includesKey: (each at: 4)) ifFalse: [candidates at: (each at: 4) put: nil]].
+	drop := IdentitySet new.
+	candidates keysAndValuesDo: [:n :v |
+		((self ___isLeftoverGlobalName___: n value: v in: aModuleName)
+			and: [(staticBound includes: n) not
+			and: [(rebound includes: n) not
+			and: [(persistent includes: n) not
+			and: [(transient includes: n) not
+			and: [prev isNil
+				ifTrue: [(self ___isDunderName___: n) not]
+				ifFalse: [prev includes: n]]]]]]) ifTrue: [drop add: n]].
+	drop isEmpty ifTrue: [^ #()].
+	"nil here means a stale def with no slot: a global holding None is stored
+	as a NoneType marker, never as nil, which is the primitive's absent marker."
+	module ___withPersistentGlobalStores___: [
+		drop do: [:n |
+			(candidates at: n) == nil ifFalse: [aModule dynamicInstVarAt: n put: _remoteNil]]].
+	staleDefs do: [:each | | side pmd |
+		(drop includes: (each at: 4)) ifTrue: [
+			side := each at: 1.
+			pmd := side persistentMethodDictForEnv: 1.
+			(pmd ~~ nil and: [(pmd at: (each at: 2) otherwise: nil) == (each at: 3)])
+				ifTrue: [side @env1:___removeSelector: (each at: 2) environmentId: 1]]].
+	^ drop asArray
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___dropMergedMethods___: aClass [
 	"Remove what ___mergeSecondaryBases___: and ___applyMroOverrideDispatch___:
@@ -4105,6 +4334,7 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	self ___forgetRecordedInstancesNamed___: modName.
 	"Per-module records, keyed by the module name."
 	self ___canonicalModuleDeps___ ifNotNil: [:deps | deps removeKey: modName ifAbsent: []].
+	self ___canonicalBodyNames___ ifNotNil: [:names | names removeKey: modName ifAbsent: []].
 	self ___sourceRegistry___ ifNotNil: [:sources | sources forget: modName].
 	self ___forgetBodyDeletedDefsOf___: modName.
 	self ___forgetFunctionSlotsOf___: modName.
@@ -6568,11 +6798,21 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 	``__file__ = None'' rather than no __file__ at all, which is what
 	___loadNamespacePackage___: already did by hand.
 
-	__cached__ IS DELIBERATELY NOT SET.  CPython sets it only ``if spec.cached
-	is not None'', and Grail's spec.cached is always None because Grail writes
-	no bytecode -- see ModuleSpec's class comment and module >> __cached__."
+	__cached__ IS spec.cached, set beside __file__ and only when the spec has a
+	location and ``cached'' is not None, as CPython's _init_module_attrs sets
+	it.  The path is where CPython would keep the bytecode; Grail writes none
+	(___cachedPathFor___:).  A built-in, an extension module and a namespace
+	package get no __cached__, as in CPython.
 
-	| none origin locs |
+	A ModuleSpec's path is READ, not asked for: its ``cached'' accessor computes
+	a missing one by importing importlib._bootstrap_external, and here that ran
+	in the middle of the module's own build.  _typing's import chain reached
+	_typing again, and the outer build then found its classes already carrying
+	their metaclass, whose __setattr__ refused the class's own cell.  So the
+	stored path is used, or computed here as the accessor would compute it, and
+	stored as the accessor stores it.  Only a spec of another class is asked."
+
+	| none origin locs cached |
 	none := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #'None'.
 	aModule @env0:dynamicInstVarAt: #'__spec__' put: aSpec.
 	aModule @env1:__name__: (self @env1:___specAttr___: aSpec named: #'name').
@@ -6581,7 +6821,17 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 		put: (self @env1:___specAttr___: aSpec named: #'loader').
 	origin := self @env1:___specAttr___: aSpec named: #'origin'.
 	(self @env1:___specAttr___: aSpec named: #'has_location') == true
-		ifTrue: [aModule @env0:dynamicInstVarAt: #'__file__' put: origin]
+		ifTrue: [
+			aModule @env0:dynamicInstVarAt: #'__file__' put: origin.
+			"A finder's spec need not answer ``cached'' at all; then there is
+			nothing to set."
+			cached := (aSpec @env0:isKindOf: self ___moduleSpecClass___)
+				ifTrue: [self ___storedCachedPathOf___: aSpec]
+				ifFalse: [
+					[self @env1:___specAttr___: aSpec named: #'cached']
+						@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
+			(cached notNil and: [cached ~~ none])
+				ifTrue: [aModule @env0:dynamicInstVarAt: #'__cached__' put: cached]]
 		ifFalse: [aModule @env0:dynamicInstVarAt: #'__file__' put: none].
 	locs := self @env1:___specAttr___: aSpec named: #'submodule_search_locations'.
 	"A Python list, as CPython's is: a package's __init__.py may append to its
@@ -9126,10 +9376,10 @@ importlib class >> ___irRebuildMemoIdsFor___: anId parts: parts module: modName 
 	standIn := self ___irShareStandInClass___.
 	^ self ___irWithRebuildContextFor___: ast name: modName moduleClass: modClass do: [:before |
 		| isMethod built pending done |
-		isMethod := (stmt isKindOf: FunctionDefAst) and: [
-			((ast body body select: [:s |
-				(s isKindOf: FunctionDefAst) and: [s name asString = stmt name asString]])
-					last) == stmt].
+		"The module's method is the LAST def of its name, and never a ``def _''
+		(#2854): FunctionDefAst >> isModuleLevelDef, the rule the first build
+		applied, asked here rather than spelled out again."
+		isMethod := (stmt isKindOf: FunctionDefAst) and: [stmt isModuleLevelDef].
 		built := false.
 		isMethod
 			ifTrue: [
@@ -9932,8 +10182,9 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 		CallAst moduleClassBeingCompiled: aModuleClass.
 		CallAst moduleNameBeingCompiled: aModuleName.
 		CallAst moduleFunctionNames: (IdentitySet withAll:
-			((aModuleAst body body select: [:s | s isKindOf: FunctionDefAst])
-				collect: [:s | s name asSymbol])).
+			((aModuleAst body body select: [:s | (s isKindOf: FunctionDefAst)
+				and: [(NameAst ___isUnderscoreBinding___: s name) not]])
+					collect: [:s | s name asSymbol])).
 		CallAst moduleVariableNames: aModuleAst body variables.
 		CallAst moduleClassNames: (IdentitySet withAll:
 			((aModuleAst body body select: [:s | s isKindOf: ClassDefAst])
@@ -10034,6 +10285,17 @@ importlib class >> ___isDispatcherShadow___: aSelector [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___isDunderName___: aSymbol [
+	"Is aSymbol a ``__name__''-shaped name (and not one of Grail's ``___'' ones)?"
+
+	| s |
+	s := aSymbol asString.
+	^ s size > 4 and: [(s beginsWith: '__') and: [(s endsWith: '__')
+		and: [((s at: 3) = $_) not]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___isEnumClass___: b [
 	"Is b Enum or a subclass (Grail's Enum is a Smalltalk class)?"
 
@@ -10115,6 +10377,29 @@ importlib class >> ___isHiddenBase___: k of: aClass [
 	^ ba notNil
 		and: [k == ba superclass
 		and: [aClass == ba or: [aClass inheritsFrom: ba]]]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___isLeftoverGlobalName___: aSymbol value: aValue in: aModuleName [
+	"May a rebuild drop global aSymbol, holding aValue, of module aModuleName
+	(___dropGlobalsNotRebound___:name:ast:path:rebound:staleDefs:)?  Not one
+	of the dunders the import system writes (__name__, __spec__ and the rest):
+	every build writes them.  Not one of Grail's own ``___'' names.  And not a
+	submodule bound on a package, which the import system put there and a
+	fresh import of the package would find there too once the submodule is
+	imported."
+
+	| s |
+	s := aSymbol asString.
+	(#('__name__' '__spec__' '__loader__' '__package__' '__path__' '__file__'
+		'__cached__' '__builtins__' '__doc__' '__dict__' '__persistent__' '__transient__')
+			includes: s) ifTrue: [^ false].
+	(s beginsWith: '___') ifTrue: [^ false].
+	((aValue isKindOf: module)
+		and: [((aValue at: #'__name__' otherwise: nil) ifNil: [''] ifNotNil: [:n | n asString])
+			= (aModuleName asString , '.' , s)]) ifTrue: [^ false].
+	^ true
 
 ]
 
@@ -10332,7 +10617,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 
 	| moduleAst moduleClass moduleInstance
 	  srcString srcHash hashes hashState stateMap previousHash rebuiltInPlace imported buildChanged local rerun
-	  earlyEntry previousEntry previousRecord parentBinding unload unloaded |
+	  earlyEntry previousEntry previousRecord parentBinding unload unloaded staleDefs rebound |
 	"Both entry points must set the stack-error flavour: this is the path fixtures
 	 and the test harnesses take, and ___canonicalGenerationCheck___ is the path an
 	 ordinary import takes.  See ___ensureStackErrorFlavour___."
@@ -10531,8 +10816,16 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 		below (and therefore in the generated class's inst vars)."
 		self expandStarImports: moduleAst.
 
-		moduleClass := self ___compilingFile___: pathString do: [
-			self ___buildModuleClass: moduleAst name: moduleName].
+		"The defs of the previous build that this one leaves for names it does
+		not bind (___removeStaleModuleMethods___:from:boundBy:functions:), for
+		a rebuild in place to drop with their names (#2779)."
+		SessionTemps current at: #'GrailStaleDefMethods' put: OrderedCollection new.
+		moduleClass := [self ___compilingFile___: pathString do: [
+				self ___buildModuleClass: moduleAst name: moduleName]]
+			ensure: [
+				staleDefs := (SessionTemps current at: #'GrailStaleDefMethods' otherwise: nil)
+					ifNil: [#()] ifNotNil: [:c | c asArray].
+				SessionTemps current removeKey: #'GrailStaleDefMethods' ifAbsent: []].
 		hashes at: moduleName put: srcHash].
 
 	"Phase A: no per-variable accessor methods are generated.  Module
@@ -10679,6 +10972,14 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	self ___pushInitializingModule___: moduleName.
 	self ___claimModuleInit___: moduleName.
 	self ___beginDepCollection___: moduleName.
+	"A deployed module rebuilt in place notes what its body binds, so the
+	globals only the previous build bound can be dropped after it (#2779).  Not
+	an app's ``__main__'': its committed instance is the app's persistent
+	globals, which the body re-runs over on purpose (docs/App_Namespaces_Design.md
+	par.5.2)."
+	rebound := (rebuiltInPlace and: [rerun not and: [moduleName ~= '__main__']])
+		ifTrue: [self ___trackRebuildStoresOf___: moduleInstance]
+		ifFalse: [nil].
 	[[[BaseException @env1:___recursionGuard___: [moduleInstance @env1:initialize].
 		"What the body stamped on the functions it made, while this session
 		still holds it (#2407).  Inside the handler: a body whose record
@@ -10703,6 +11004,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 			ex outer]]
 				ifCurtailed: [unloaded ifFalse: [unload value]]]
 		ensure: [
+			rebound ifNotNil: [:s | self ___untrackRebuildStoresOf___: moduleInstance].
 			imported := self ___endDepCollection___: moduleName.
 			self ___finishBuiltClasses___: moduleName.
 			self ___popInitializingModule___.
@@ -10715,6 +11017,12 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 			self ___irPurgeDefTableForModule___: moduleName].
 	"Persistent-state bind/capture for modules declaring ``__persistent__''
 	(docs/Persistent_Modules_and_Classes.md par.6) -- a no-op for the rest."
+	"A rebuild in place holds what a fresh build would: the globals only the
+	previous build bound go (#2779).  Before the vanished-class check, so a
+	leftover global no longer holds an instance of a class the source dropped."
+	rebound ifNotNil: [:s |
+		self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
+			path: pathString rebound: s staleDefs: staleDefs].
 	"A class the PREVIOUS deployment defined and this body does not is refused --
 	after the body, because only a completed run knows what it defined."
 	self ___grailRefuseVanishedClasses___: moduleName.
@@ -10730,6 +11038,8 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	"A re-run of unchanged source has the record it was committed with."
 	rerun ifTrue: [^ moduleInstance].
 	self ___recordDepsOf___: moduleName srcHash: srcHash names: imported changed: buildChanged.
+	"...the globals this build bound, for the next rebuild (#2779)..."
+	self ___recordBodyNamesOf___: moduleName instance: moduleInstance ast: moduleAst rebound: rebound.
 	"...and Rowan's record of the source it was built from (___recordSourceOf___:ast:path:hash:)."
 	self ___recordSourceOf___: moduleName ast: moduleAst path: pathString hash: srcHash.
 	"Phase-5 (doc par.10): record this cold import's instance in the
@@ -12957,6 +13267,36 @@ importlib class >> ___recordBodyDeletedDef___: aSym of: aModule [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___recordBodyNamesOf___: aModuleName instance: aModule ast: moduleAst rebound: rebound [
+	"Record the globals this build of aModuleName bound, for the next rebuild
+	(___canonicalBodyNames___): the names its statements bind, and what its
+	body stored -- every global the module holds after a fresh build
+	(rebound nil), the stores the body made after a rebuild in place (rebound,
+	which leaves out a global something else stored into the module before).
+	A dunder is recorded only when a statement binds it (``__all__ = ...''):
+	the build itself stores others."
+
+	| names stored |
+	names := self ___bodyBoundNamesOf___: moduleAst functions: #().
+	rebound isNil
+		ifTrue: [
+			stored := aModule ___storedGlobalPairs___.
+			1 to: stored size by: 2 do: [:i | | n |
+				n := (stored at: i) asSymbol.
+				((self ___isDunderName___: n) not
+					and: [self ___isLeftoverGlobalName___: n value: (stored at: i + 1) in: aModuleName])
+						ifTrue: [names add: n]]]
+		ifFalse: [
+			rebound do: [:n |
+				((self ___isDunderName___: n) not
+					and: [self ___isLeftoverGlobalName___: n value: nil in: aModuleName])
+						ifTrue: [names add: n]]].
+	self ___canonicalBodyNamesForWrite___ at: aModuleName asString put: names asArray.
+	^ names
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___recordDepsOf___: aName srcHash: srcHash names: importedNames changed: aBoolean [
 	"After aName's body ran to completion: record what it imported, with each
@@ -13140,7 +13480,13 @@ importlib class >> ___recordFunctionSlotsOf___: aModule name: aModuleName [
 	globals, class attributes (nested classes too), classmethod/staticmethod
 	and property functions, and ``__wrapped__''; ExecBlockAttrs class >>
 	___deployRecordOf___:into:previous: decides what each function
-	contributes."
+	contributes.
+
+	The walk finds functions, but the def-site stamps are keyed by method, so
+	every def site the body stamped is recorded too, whether or not the walk
+	reached a function it made (ExecBlockAttrs class >>
+	___deployDefSitesOf___:into:previous:).  A function held only in a dict, a
+	list, a SimpleNamespace or a functools.partial has no other way in (#2936)."
 
 	| rec seen visit pairs pyObject previous |
 	(self ___pendingBodyRecordsOf___: aModuleName) isNil ifTrue: [^ self].
@@ -13183,6 +13529,7 @@ importlib class >> ___recordFunctionSlotsOf___: aModule name: aModuleName [
 							visit value: f value: depth]]]]].
 	pairs := aModule ___storedGlobalPairs___.
 	2 to: pairs size by: 2 do: [:i | visit value: (pairs at: i) value: 0].
+	ExecBlockAttrs ___deployDefSitesOf___: aModuleName into: rec previous: previous.
 	((rec at: 1) isEmpty and: [(rec at: 2) isEmpty]) ifTrue: [^ self].
 	self ___bodyRecord___: #'GrailCanonicalFunctionSlots' of: aModuleName put: rec
 
@@ -14037,9 +14384,11 @@ importlib class >> ___removeStaleModuleMethods___: previousMethods from: aModule
 	still sits under its selector.  Removed when the new source still BINDS its
 	Python name -- as a def in another shape, a variable, a class or an import
 	-- because then the old body can only be wrong.  A name the new source does
-	not mention at all keeps its old def, as CPython's reload keeps the old
-	function in the module's namespace (and as a committed instance being
-	rebuilt keeps its other globals).
+	not mention at all keeps its old def here, as CPython's reload keeps the old
+	function in the module's namespace.  A load that is not a reload
+	(___loadModuleFromPath___:name:) collects those in SessionTemps
+	(#'GrailStaleDefMethods') and drops them with the rest of the name
+	(___dropGlobalsNotRebound___:name:ast:path:rebound:staleDefs:, #2779).
 
 	The class side's metadata is regenerated whole, so anything there the
 	build did not recompile -- a docstring or a type-parameter table the source
@@ -14049,26 +14398,23 @@ importlib class >> ___removeStaleModuleMethods___: previousMethods from: aModule
 	statement's offset, so an edit above it renames it, and a rebuild on the
 	text arm compiles none -- either way the old helper belongs to no build."
 
-	| bound sides |
-	bound := IdentitySet new.
-	functionNames do: [:n | bound add: n asSymbol].
-	moduleAst body variables do: [:n | bound add: n asSymbol].
-	moduleAst body body do: [:stmt |
-		(stmt isKindOf: ClassDefAst) ifTrue: [bound add: stmt name asSymbol]].
-	(moduleAst body ___importBoundNamesInto___: IdentitySet new)
-		do: [:n | bound add: n asSymbol].
+	| bound sides stash |
+	bound := self ___bodyBoundNamesOf___: moduleAst functions: functionNames.
+	stash := SessionTemps current at: #'GrailStaleDefMethods' otherwise: nil.
 	sides := Array with: aModuleClass with: aModuleClass class.
 	1 to: 2 do: [:i | | b pmd |
 		b := sides at: i.
 		pmd := b persistentMethodDictForEnv: 1.
 		(previousMethods at: i) keysAndValuesDo: [:sel :meth |
-			((pmd ~~ nil and: [(pmd at: sel otherwise: nil) == meth])
-				and: [i = 2 or: [(ModuleBodySeam isHelperSelector: sel)
+			(pmd ~~ nil and: [(pmd at: sel otherwise: nil) == meth]) ifTrue: [ | pyName |
+				pyName := nil.
+				(i = 2 or: [(ModuleBodySeam isHelperSelector: sel)
 					or: [(BaseException ___classBodyHelperClassNameFor___: sel) notNil
-					or: [ | pyName |
-					pyName := self pythonNameOfSelector: sel.
-					pyName notNil and: [bound includes: pyName asSymbol]]]]])
-						ifTrue: [b @env1:___removeSelector: sel environmentId: 1]]].
+					or: [pyName := self pythonNameOfSelector: sel.
+						pyName notNil and: [bound includes: pyName asSymbol]]]])
+					ifTrue: [b @env1:___removeSelector: sel environmentId: 1]
+					ifFalse: [(stash notNil and: [pyName notNil]) ifTrue: [
+						stash add: { b. sel. meth. pyName asSymbol }]]]]].
 	^ aModuleClass
 
 ]
@@ -14784,7 +15130,13 @@ importlib class >> ___sameBodyRecord___: aRecord as: otherRecord [
 	its body runs, so it compares by what it would do: the same compiled code
 	over the same receiver and the same captured values
 	(___sameBlockContext___:as:), whatever class the VM has given it -- which
-	is why blocks are compared before classes."
+	is why blocks are compared before classes.
+
+	So is a def site's ``__code__'' (GrailCanonicalFunctionSlots): a PyCode
+	holds plain data in its dynamic instVars, and compares by them.  By
+	identity, a def the body stamps again -- ``made = call(lambda: 1)'' in a
+	body run again over its committed globals -- read as changed on every run,
+	and the run wrote its record (#2936)."
 
 	| a b |
 	a := aRecord.
@@ -14811,6 +15163,8 @@ importlib class >> ___sameBodyRecord___: aRecord as: otherRecord [
 		^ true].
 	(a isKindOf: IdentitySet) ifTrue: [
 		^ a size = b size and: [a allSatisfy: [:each | b includes: each]]].
+	(a isKindOf: PyCode) ifTrue: [
+		^ self ___sameBodyRecord___: a dynamicInstVarPairs as: b dynamicInstVarPairs].
 	(a isKindOf: Behavior) ifTrue: [^ false].
 	^ a = b
 
@@ -15196,11 +15550,25 @@ importlib class >> ___specFor___: aName origin: anOrigin loader: aLoader locatio
 	state before: four creation sites each wrote the mirrors independently, and
 	``__spec__'' was None everywhere."
 
-	^ (Python @env0:at: #'ModuleSpec')
+	| spec cached |
+	spec := (Python @env0:at: #'ModuleSpec')
 		@env0:name: aName
 		loader: aLoader
 		origin: anOrigin
-		submoduleSearchLocations: locsOrNil
+		submoduleSearchLocations: locsOrNil.
+	"A SPEC WITH A LOCATION IS MARKED AS spec_from_file_location MARKS ONE:
+	``_set_fileattr'' true, which is what CPython's has_location answers, and
+	``cached'' the bytecode path for its origin (___cachedPathFor___:).  Stored
+	now rather than left for ModuleSpec >> cached to compute on a read, since
+	that calls Python code and this runs for every module, the ones that code
+	imports included.  ___initModuleAttrsFrom___:on: sets ``__cached__'' from
+	it.  A spec Python code builds by calling ModuleSpec keeps
+	``_set_fileattr'' false and computes ``cached'' as CPython's property does."
+	(spec @env0:dynamicInstVarAt: #'has_location') == true ifTrue: [
+		spec @env0:dynamicInstVarAt: #'_set_fileattr' put: true.
+		cached := self ___cachedPathFor___: anOrigin.
+		cached isNil ifFalse: [spec @env0:dynamicInstVarAt: #'_cached' put: cached]].
+	^ spec
 
 ]
 
@@ -15308,13 +15676,18 @@ importlib class >> ___stampBuiltinSpecOn___: aModule [
 	set one.
 
 	Never overwrites: a module that already has a spec came from a loader path
-	that knew its real origin."
+	that knew its real origin.
+
+	And never ``__main__'', which is not a built-in module: CPython's startup
+	__main__ has __spec__ None, and argparse names the program from
+	sys.argv[0] only when it is (#2958, ___loadEmptyMainModule___)."
 
 	| nm locs |
 	aModule isNil ifTrue: [^ self].
 	[(aModule @env0:dynamicInstVarAt: #'__spec__') isNil ifFalse: [^ self].
 	nm := [aModule @env1:__name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	nm isNil ifTrue: [^ self].
+	nm asString = '__main__' ifTrue: [^ self].
 	locs := self ___nativePackageLocationsFor___: aModule named: nm.
 	aModule @env0:dynamicInstVarAt: #'__spec__'
 		put: (self ___specFor___: nm origin: 'built-in' loader: nil locations: locs).
@@ -15388,6 +15761,27 @@ importlib class >> ___starExportNamesFor___: aModuleAst [
 		]
 	].
 	^ nil
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___storedCachedPathOf___: aSpec [
+	"aSpec's ``cached'' as ModuleSpec >> cached answers it -- the stored path,
+	or for a spec marked ``_set_fileattr'' the path its origin names -- without
+	the import that accessor makes to compute one (___initModuleAttrsFrom___:on:
+	says why).  A computed path is stored, as the accessor stores it.  Nil when
+	there is none."
+
+	| stored origin flag |
+	stored := aSpec dynamicInstVarAt: #'_cached'.
+	(stored notNil and: [stored ~~ None]) ifTrue: [^ stored].
+	flag := aSpec dynamicInstVarAt: #'_set_fileattr'.
+	flag == true ifFalse: [^ nil].
+	origin := aSpec dynamicInstVarAt: #'origin'.
+	stored := self ___cachedPathFor___: origin.
+	stored isNil ifTrue: [^ nil].
+	aSpec dynamicInstVarAt: #'_cached' put: stored.
+	^ stored
 
 ]
 
@@ -15596,6 +15990,24 @@ importlib class >> ___textSourceFor___: aMethod in: aClass selector: aSelector [
 
 	(BaseException ___isIRPythonMethod___: aMethod) ifTrue: [^ nil].
 	^ [aMethod sourceString] on: Error do: [:e | e return: nil]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___trackRebuildStoresOf___: aModule [
+	"Start noting the globals aModule's body stores while it re-runs over its
+	committed instance (module >> ___noteRebuildBound___:), and answer the set
+	they go to.  ___untrackRebuildStoresOf___: ends it."
+
+	| temps d set |
+	temps := SessionTemps current.
+	d := temps at: #'GrailRebuildBound' otherwise: nil.
+	d isNil ifTrue: [
+		d := IdentityKeyValueDictionary new.
+		temps at: #'GrailRebuildBound' put: d].
+	set := IdentitySet new.
+	d at: aModule put: set.
+	^ set
 
 ]
 
@@ -15822,6 +16234,22 @@ importlib class >> ___unshadowInstVarsIn___: aSource for: aClass [
 		out := out , (self ___shiftGrailPosMap___: map by: delta
 			after: header size + 1 + insertAt)].
 	^ out
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___untrackRebuildStoresOf___: aModule [
+	"Stop noting aModule's stores (___trackRebuildStoresOf___:).  The session
+	key goes with the last module, so a store with no rebuild running costs one
+	failed lookup."
+
+	| temps d |
+	temps := SessionTemps current.
+	d := temps at: #'GrailRebuildBound' otherwise: nil.
+	d isNil ifTrue: [^ self].
+	d removeKey: aModule ifAbsent: [].
+	d isEmpty ifTrue: [temps removeKey: #'GrailRebuildBound' ifAbsent: []].
+	^ self
 
 ]
 
@@ -16977,8 +17405,9 @@ importlib class >> resetSessionForReinstall [
 	self ___canonicalGenerationCheck___.
 	"2. Evict cached module instances so the next import rebuilds from source.
 	Keep the bootstrap modules the import machinery itself rides on -- their
-	Smalltalk methods already refreshed via the abort above."
-	keep := Set @env0:withAll: #('sys' 'builtins' 'importlib' '_imp' '_thread' 'gc').
+	Smalltalk methods already refreshed via the abort above -- and
+	``__main__'', which CPython never drops and runpy reads (#2958)."
+	keep := Set @env0:withAll: #('sys' 'builtins' 'importlib' '_imp' '_thread' 'gc' '__main__').
 	mods := self @env1:modules.
 	hashState := st @env0:at: #'GrailModuleHashState' otherwise: nil.
 	toEvict := OrderedCollection @env0:new.

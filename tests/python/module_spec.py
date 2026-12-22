@@ -59,6 +59,16 @@ def _submodule_parent():
 
 rec('submodule_parent', _submodule_parent)
 
+# --- spec.cached is the bytecode path CPython names, and __cached__ is it ---
+# Nothing writes the file under Grail; CPython does not promise it either.
+def _cached_is_cache_from_source():
+    import importlib.util
+    return _s.cached == importlib.util.cache_from_source(_s.origin)
+
+
+rec('cached_is_cache_from_source', _cached_is_cache_from_source)
+rec('module_cached_is_spec_cached', lambda: textwrap.__cached__ == _s.cached)
+
 
 EXPECTED = {
     'spec_is_not_none': True,
@@ -70,19 +80,13 @@ EXPECTED = {
     'has_location': True,
     'parent_of_top_level_is_empty': True,
     'submodule_parent': 'test',
+    'cached_is_cache_from_source': True,
+    'module_cached_is_spec_cached': True,
 }
 
 
 # --- documented divergences: CPython is EXPECTED to disagree ----------------
-# ``spec.cached`` names the compiled bytecode file. CPython computes a path for
-# any source module (without checking it exists); Grail compiles to Smalltalk
-# methods and writes no .pyc, so it is always None -- which is also what keeps
-# ``module.__cached__`` absent, since _init_module_attrs sets that attribute
-# only when spec.cached is not None. See ModuleSpec's class comment.
-rec('cached_is_none', lambda: _s.cached is None)
-
 GRAIL_ONLY = {
-    'cached_is_none': True,
 }
 
 

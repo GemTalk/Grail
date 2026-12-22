@@ -37,6 +37,11 @@ check('and both are already built',
       and all(db._built for db in _ucd._databases.values()))
 check('database() answers the deployed one, not a rebuild',
       cached is not None and _ucd.database(_ucd_current) is cached)
+# unicodedata binds both at module level (#2675): a deployed module's globals
+# must still hold them in a later session, and hold the committed ones.
+check("unicodedata's globals are the deployed databases",
+      getattr(unicodedata, '_DB', None) is cached
+      and getattr(unicodedata, '_DB_3_2_0', None) is _ucd._databases.get(_ucd_3_2_0.VERSION))
 
 t0 = time.perf_counter()
 check("normalize('NFKC', MICRO SIGN) is GREEK SMALL LETTER MU",

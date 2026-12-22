@@ -86,36 +86,61 @@ bytearray >> ___bytesFind___: rawSub _: start _: end [
 
 { #category : 'Grail-Sequence Protocol' }
 bytearray >> ___bytesFrom: value [
-	"Materialize the right-hand side of a bytearray slice assignment into an
-	OrderedCollection of validated byte ints (0..255).  Accepted: any
-	bytes-like object (bytes / bytearray / subclasses) and any iterable of
-	ints (list / tuple / Array / range / generator).  A str is iterable but
-	explicitly rejected, as in CPython, and so is any non-iterable (an int,
-	a float).  Elements go through __index__ so a non-int element is a
-	TypeError and an out-of-range one a ValueError."
+	"Materialize the right-hand side of a bytearray slice assignment as a NEW
+	ByteArray of validated bytes.  Accepted: any bytes-like object (bytes /
+	bytearray / subclasses) and any iterable of ints (list / tuple / Array /
+	range / generator).  A str is iterable but explicitly rejected, as in
+	CPython, and so is any non-iterable (an int, a float), with CPython
+	3.14's message.  Elements of a non-bytes source go through __index__ so
+	a non-int element is a TypeError and an out-of-range one a ValueError.
+
+	Always a copy, never the value itself: ``b[8:] = b'' (the Lambert
+	Meertens trap, test_setslice_trap) moves the receiver's bytes while
+	reading these.  A bytes-like value is copied whole, by one primitive
+	copy: its bytes need no check, and going through them one at a time was
+	most of a slice store's cost (#2954)."
 
 	| cls src out |
 	cls := value @env0:class.
 	(value isKindOf: CharacterCollection) ifTrue: [
 		TypeError ___signal___:
-			'can assign only a bytes-like object to a bytearray slice'].
+			'can assign only bytes, buffers, or iterables of ints in range(0, 256)'].
+	"Before the buffer test, which bytes passes too: ___bytesOfBuffer___:
+	answers a bytes or bytearray itself, not a copy."
+	(value isKindOf: bytes) ifTrue: [
+		out := ByteArray @env0:new: value @env0:size.
+		out @env0:size @env0:> 0 ifTrue: [
+			out @env0:replaceFrom: 1 to: out @env0:size with: value startingAt: 1].
+		^ out].
 	"A buffer assigns its bytes (bytearray_setslice): an array.array was
-	iterated by item."
+	iterated by item.  ___bytesOfBuffer___: copies them out of the view."
 	(self ___isBufferExporter___: value) ifTrue: [
-		^ (ByteArray ___bytesOfBuffer___: value) @env0:asOrderedCollection].
-	src := ((value isKindOf: bytes)
-			or: [(cls == list) or: [(cls == tuple)
-				or: [(cls == Array) or: [cls == Interval]]]])
+		^ ByteArray ___bytesOfBuffer___: value].
+	"A number is refused by kind, as extend: refuses it: a Float answers
+	___respondsTo___: #'__getitem__' through the generic object fallbacks,
+	so an int or a float reached list() and its ``not iterable''."
+	(value isKindOf: Number) ifTrue: [
+		TypeError ___signal___:
+			'can assign only bytes, buffers, or iterables of ints in range(0, 256)'].
+	src := ((cls == list) or: [(cls == tuple)
+				or: [(cls == Array) or: [cls == Interval]]])
 		ifTrue: [value]
 		ifFalse: [
 			((value ___respondsTo___: #'__iter__')
 				or: [value ___respondsTo___: #'__getitem__'])
 				ifTrue: [list __new__: value]
 				ifFalse: [TypeError ___signal___:
-					'can assign only a bytes-like object to a bytearray slice']].
-	out := OrderedCollection @env0:new.
-	1 @env0:to: src @env0:size do: [:i |
-		out @env0:add: (bytes ___coerceByteValue___: (src @env0:at: i))].
+					'can assign only bytes, buffers, or iterables of ints in range(0, 256)']].
+	"Each element through __index__, with CPython's messages: its own type
+	name for a non-int, and ``byte must be'' for one out of range
+	(_getbytevalue; only the bytes() constructor says ``bytes'', which is
+	what ___coerceByteValue___: says)."
+	out := ByteArray @env0:new: src @env0:size.
+	1 @env0:to: out @env0:size do: [:i | | v |
+		v := bytes ___coerceIndex___: (src @env0:at: i).
+		((v @env0:< 0) or: [v @env0:> 255]) ifTrue: [
+			ValueError ___signal___: 'byte must be in range(0, 256)'].
+		out @env0:at: i put: v].
 	^ out
 
 ]
@@ -124,7 +149,15 @@ bytearray >> ___bytesFrom: value [
 bytearray >> ___delSliceItem: aSlice size: size [
 	"del bytearray[i:j[:k]].  Step 1 removes the contiguous [lo, hi) run; an
 	extended slice removes exactly the selected indices.  Either way the
-	receiver is resized IN PLACE (identity preserved) via ``size:''."
+	receiver is resized IN PLACE (identity preserved) via ``size:''.
+
+	Step 1 moves the suffix down over the run with one primitive copy (a
+	copy within the receiver is a memmove) and shrinks: time in proportion
+	to the suffix, as CPython's memmove.  It went through an
+	OrderedCollection of the whole array, prefix included (#2954), which
+	made ``del b[:n]'' on a buffer that is read from the front -- asyncio's
+	StreamReader does it on every read -- cost time in proportion to the
+	buffer."
 
 	| idxTuple lo hi st toRemove newVals i |
 	idxTuple := aSlice indices: size.
@@ -136,11 +169,13 @@ bytearray >> ___delSliceItem: aSlice size: size [
 		"Backward slice (stop < start) deletes nothing: clamp so the kept
 		suffix does not overlap the kept prefix."
 		hi := hi @env0:max: lo.
-		newVals := OrderedCollection @env0:new.
-		1 @env0:to: lo do: [:j | newVals @env0:add: (self @env0:at: j)].
-		(hi @env0:+ 1) @env0:to: size do: [:j | newVals @env0:add: (self @env0:at: j)].
-		self @env0:size: newVals @env0:size.
-		1 @env0:to: newVals @env0:size do: [:j | self @env0:at: j put: (newVals @env0:at: j)].
+		hi @env0:= lo ifTrue: [^ None].
+		"Refused before anything moves: size: would refuse only after."
+		self @env1:___refuseIfBufferExported___.
+		hi @env0:< size ifTrue: [
+			self @env0:replaceFrom: lo @env0:+ 1 to: size @env0:- (hi @env0:- lo)
+				with: self startingAt: hi @env0:+ 1].
+		self @env0:size: size @env0:- (hi @env0:- lo).
 		^ None
 	].
 
@@ -201,26 +236,52 @@ bytearray >> ___setSliceItem: aSlice value: value size: size [
 	"bytearray[i:j[:k]] = value.  For step 1 the length may change; the
 	receiver is resized IN PLACE (identity preserved) via ``size:''.  For
 	an extended slice (step != 1) the value length must equal the number
-	of selected indices (CPython semantics)."
+	of selected indices (CPython semantics).
 
-	| idxTuple lo hi st vals newVals indices i |
-	idxTuple := aSlice indices: size.
+	Step 1 stores the new bytes with one primitive copy and, when the length
+	changes, moves the suffix once (a copy within the receiver is a
+	memmove): time in proportion to the value and the suffix, as CPython's.
+	It went through an OrderedCollection of the whole array, prefix and
+	suffix, so a one-byte store into a 1 MB bytearray took 85 ms (#2954).
+
+	The value is materialized after the slice's indices, and materializing
+	it can run Python code (an element's __index__, an iterator) that
+	resizes the receiver.  CPython then computes the slice again against
+	the new size (bytearray_ass_subscript calls itself with the converted
+	value), so the indices are recomputed when the size moved."
+
+	| n idxTuple lo hi st vals indices i |
+	n := size.
+	idxTuple := aSlice indices: n.
+	vals := self ___bytesFrom: value.
+	(self @env0:size) @env0:= n ifFalse: [
+		n := self @env0:size.
+		idxTuple := aSlice indices: n].
 	lo := idxTuple @env0:at: 1.
 	hi := idxTuple @env0:at: 2.
 	st := idxTuple @env0:at: 3.
-	vals := self ___bytesFrom: value.
 
 	(st @env0:= 1) ifTrue: [
+		| count delta |
 		"A backward slice (stop < start) selects nothing: clamp the tail's
 		start so the kept suffix does not overlap the kept prefix (CPython
 		uses max(start, stop) as the effective stop for a step-1 slice)."
 		hi := hi @env0:max: lo.
-		newVals := OrderedCollection @env0:new.
-		1 @env0:to: lo do: [:j | newVals @env0:add: (self @env0:at: j)].
-		newVals @env0:addAll: vals.
-		(hi @env0:+ 1) @env0:to: size do: [:j | newVals @env0:add: (self @env0:at: j)].
-		self @env0:size: newVals @env0:size.
-		1 @env0:to: newVals @env0:size do: [:j | self @env0:at: j put: (newVals @env0:at: j)].
+		count := vals @env0:size.
+		delta := count @env0:- (hi @env0:- lo).
+		"Refused before anything moves: size: would refuse only after.  The
+		same length is no resize, and writes in place under an export."
+		delta @env0:= 0 ifFalse: [self @env1:___refuseIfBufferExported___].
+		"The suffix [hi+1, n] lands at hi+delta+1, after the new bytes:
+		grow first when it moves up, shrink after when it moves down."
+		delta @env0:> 0 ifTrue: [self @env0:size: n @env0:+ delta].
+		(delta @env0:~= 0 and: [hi @env0:< n]) ifTrue: [
+			self @env0:replaceFrom: hi @env0:+ delta @env0:+ 1 to: n @env0:+ delta
+				with: self startingAt: hi @env0:+ 1].
+		delta @env0:< 0 ifTrue: [self @env0:size: n @env0:+ delta].
+		count @env0:> 0 ifTrue: [
+			self @env0:replaceFrom: lo @env0:+ 1 to: lo @env0:+ count
+				with: vals startingAt: 1].
 		^ None
 	].
 
@@ -340,7 +401,7 @@ bytearray >> __iadd__: other [
 bytearray >> __imul__: count [
 	"In-place repetition"
 
-	| n originalSize original |
+	| n originalSize |
 	n := count.
 
 	"Validate count is an integer (an __index__ object counts; a float does not).
@@ -372,17 +433,12 @@ bytearray >> __imul__: count [
 		MemoryError ___signal___: 'cannot allocate bytearray'
 	].
 
-	"Save original content"
+	"Grow once, then fill by doubling from the receiver's own first
+	originalSize bytes -- not a byte-by-byte copy and n-1 extends (#2968).
+	size: refuses the resize under a live buffer export."
 	originalSize := self @env0:size.
-	original := bytearray ___new___: originalSize.
-	1 @env0:to: originalSize do: [:i |
-		original @env0:at: i put: (self @env0:at: i)
-	].
-
-	"Repeat n-1 times"
-	2 @env0:to: n do: [:rep |
-		self extend: original
-	].
+	self @env0:size: originalSize @env0:* n.
+	self ___fillByRepeating___: self size: originalSize.
 
 	^ self
 

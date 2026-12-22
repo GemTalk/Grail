@@ -19,6 +19,11 @@ output pushnew runDeployedFunctionNamesTest.out
 !       def generic[T]                                a PEP 695 generic method
 !     if FLAG: def top_guarded                        module level, under an if
 !     @_cache def top_wrapped                         module level, wrapped
+!     TABLE, HOOKS, PART, Shapes.handlers             held only in a dict, a list,
+!                                                     a partial, a class-body dict
+!
+! The last four are functions the record's walk of globals and classes never
+! reaches; their def sites are recorded because the body stamped them (#2936).
 !
 ! Session A: write the module, import it cold, commit.
 ! Session B: fresh.  The warm bind answers CPython's names, code names and
@@ -26,8 +31,8 @@ output pushnew runDeployedFunctionNamesTest.out
 ! Session C: change the source -- every function renamed -- and rebuild.
 ! Session D: fresh.  The new names, and a record that names none of the
 !   functions the rebuild replaced: a stale record never names a different
-!   function.  (A global the new source no longer defines is left, as reload()
-!   leaves it, and keeps its own names.)
+!   function.  And none of the globals the new source no longer defines: a
+!   rebuild in place drops them, as a fresh build never had them (#2779).
 ! Session E: forget the module (its record goes too), clean up, report.
 iferr 1 where
 iferr 2 output pop
@@ -76,10 +81,23 @@ def _cache(func):
     return inner
 
 
+def _make():
+    def made(p, q=1):
+        "made doc"
+        return p + q
+    return made
+
+
+TABLE = {''f'': _make()}
+HOOKS = [lambda x: x + 1]
+PART = functools.partial(_make(), 10)
+
 FLAG = True
 
 
 class Shapes:
+    handlers = {''h'': _make()}
+
     if FLAG:
         def guarded(self):
             "guarded doc"
@@ -122,6 +140,11 @@ fs = [S.guarded, S.prop.fget, S.__dict__[''__init_subclass__''].__func__, S.__ge
 repr([(f.__name__, f.__qualname__, f.__module__, f.__doc__, f.__code__.co_name, hasattr(f, ''__wrapped__'') and f.__wrapped__.__qualname__) for f in fs] + [S.generic.__type_params__[0].__name__, S()[3], S().guarded(), m.top_wrapped(4), S.__dict__[''__init_subclass__''].__func__.__closure__[0].cell_contents])'.
 answer = '[(''guarded'', ''Shapes.guarded'', ''grail_defsite_mod'', ''guarded doc'', ''guarded'', False), (''prop'', ''Shapes.prop'', ''grail_defsite_mod'', None, ''prop'', False), (''__init_subclass__'', ''_not_a_base.<locals>.__init_subclass__'', ''grail_defsite_mod'', None, ''__init_subclass__'', False), (''__getitem__'', ''Shapes.__getitem__'', ''grail_defsite_mod'', ''getitem doc'', ''inner'', ''Shapes.__getitem__''), (''generic'', ''Shapes.generic'', ''grail_defsite_mod'', None, ''generic'', False), (''top_guarded'', ''top_guarded'', ''grail_defsite_mod'', None, ''top_guarded'', False), (''top_wrapped'', ''top_wrapped'', ''grail_defsite_mod'', ''top doc'', ''inner'', ''top_wrapped''), ''T'', 3, ''guarded'', 4, ''Shapes'']'
   ifFalse: [failures add: 'A: the cold import answers CPython''s names: got ' , answer].
+answer := (PythonTestCase new) eval: 'import grail_defsite_mod as m
+fs = [m.TABLE[''f''], m.HOOKS[0], m.PART.func, m.Shapes.handlers[''h'']]
+repr([(f.__name__, f.__qualname__, f.__doc__, getattr(getattr(f, ''__code__'', None), ''co_name'', None), f.__defaults__) for f in fs] + [m.TABLE[''f''](1), m.HOOKS[0](1), m.PART(1)])'.
+answer = '[(''made'', ''_make.<locals>.made'', ''made doc'', ''made'', (1,)), (''<lambda>'', ''<lambda>'', None, ''<lambda>'', None), (''made'', ''_make.<locals>.made'', ''made doc'', ''made'', (1,)), (''made'', ''_make.<locals>.made'', ''made doc'', ''made'', (1,)), 2, 2, 11]'
+  ifFalse: [failures add: 'A: a function held only in a container has the names CPython gives it: got ' , answer].
 UserGlobals at: #'Grail_defsite_mod' put: mod.
 UserGlobals at: #'Grail_defsite_failures' put: failures asArray.
 System commit.
@@ -167,6 +190,11 @@ repr([(f.__name__, f.__qualname__, f.__module__, f.__doc__, f.__code__.co_name, 
   UserGlobals at: #'Grail_defsite_oldfns' put: ((PythonTestCase new) eval: 'import grail_defsite_mod as m
 S = m.Shapes
 [S.__dict__["guarded"], S.prop.fget, S.__dict__["__init_subclass__"].__func__, S.__dict__["generic"], S.__dict__["__getitem__"]]').
+  answer := (PythonTestCase new) eval: 'import grail_defsite_mod as m
+fs = [m.TABLE[''f''], m.HOOKS[0], m.PART.func, m.Shapes.handlers[''h'']]
+repr([(f.__name__, f.__qualname__, f.__doc__, getattr(getattr(f, ''__code__'', None), ''co_name'', None), f.__defaults__) for f in fs] + [m.TABLE[''f''](1), m.HOOKS[0](1), m.PART(1)])'.
+  answer = '[(''made'', ''_make.<locals>.made'', ''made doc'', ''made'', (1,)), (''<lambda>'', ''<lambda>'', None, ''<lambda>'', None), (''made'', ''_make.<locals>.made'', ''made doc'', ''made'', (1,)), (''made'', ''_make.<locals>.made'', ''made doc'', ''made'', (1,)), 2, 2, 11]'
+    ifFalse: [failures add: 'B: a function held only in a container keeps its names: got ' , answer].
 ] on: AbstractException do: [:exception |
   failures add: 'B: raised ' , exception class name asString , ': ' ,
     ((exception messageText ifNil: ['']) asString copyFrom: 1
@@ -297,12 +325,14 @@ repr([(f.__name__, f.__qualname__, f.__doc__, f.__code__.co_name, hasattr(f, ''_
       value: (oldFns allSatisfy: [:fn | ((new at: 2) includesKey: fn) not]).
     check value: '...nor their def sites'
       value: ((oldFns copyFrom: 1 to: 4) allSatisfy: [:fn | ((new at: 1) includesKey: fn method) not])].
-  "A rebuild in place leaves a global the new source no longer defines, as
-  reload() does; such a function still has the names it was made with."
+  "A rebuild in place drops a global the new source no longer defines, as a
+  fresh build of that source never had it (#2779): a def (top_guarded, which
+  was a method of the module class too), a decorated def, a helper and the
+  data built from it."
   answer := (PythonTestCase new) eval: 'import grail_defsite_mod as m
-repr((m.top_guarded.__qualname__, m.top_wrapped.__qualname__, m.top_wrapped.__wrapped__.__name__))'.
-  answer = '(''top_guarded'', ''top_wrapped'', ''top_wrapped'')'
-    ifFalse: [failures add: 'D: a global the rebuild left keeps its names: got ' , answer].
+repr([n for n in (''top_guarded'', ''top_wrapped'', ''_make'', ''TABLE'', ''HOOKS'', ''PART'') if hasattr(m, n)])'.
+  answer = '[]'
+    ifFalse: [failures add: 'D: the globals the new source no longer defines are gone: got ' , answer].
 ] on: AbstractException do: [:exception |
   failures add: 'D: raised ' , exception class name asString , ': ' ,
     ((exception messageText ifNil: ['']) asString copyFrom: 1

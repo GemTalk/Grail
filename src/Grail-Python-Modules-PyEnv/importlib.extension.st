@@ -312,6 +312,100 @@ importlib class >> ___findViaMetaPath___: aName [
 
 ]
 
+{ #category : 'Grail-Meta Path' }
+importlib class >> ___findViaPathHooks___: aName [
+	"CPython's PathFinder for the path entries Grail's native search cannot
+	read -- one that is not a directory: a zip archive, or a directory inside
+	one.  The finder a sys.path_hooks hook makes for the entry is asked, and
+	the module the first one finds is answered, or nil.  zipimport.zipimporter
+	is that hook unless the caller removed it (sys >> path_hooks).
+
+	The entries are the parent's __path__ for a dotted name, as CPython's are,
+	and sys.path for a top-level one; a dotted name whose parent has no
+	__path__ is not looked for.  A directory entry is skipped: the native
+	search has already looked there, and is its FileFinder.  That is the one
+	difference from CPython's order -- a module in a directory anywhere on
+	the path wins over one in an archive ahead of it -- and why this runs only
+	once that search has missed.
+
+	sys.path_importer_cache is CPython's: a finder is made once per entry, and
+	an entry no hook takes is cached as None, so a later miss costs a lookup.
+	A hook that raises ImportError declines, as in CPython; any other error
+	propagates.  The finder is asked by the path-entry protocol,
+	find_spec(fullname), and its spec is loaded as a meta-path finder's is
+	(___loadFromSpec___:name:).  A spec with no loader is a namespace portion,
+	and the portions of every entry make a namespace package when no entry
+	has the module."
+
+	^ self ___findViaPathHooks___: aName directoryPortions: #()
+
+]
+
+{ #category : 'Grail-Meta Path' }
+importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions [
+	"___findViaPathHooks___:, once the native search has found no module but
+	dirPortions, the directories that would make aName a namespace package
+	(___loadNamespacePackageIfAny___:).  A module an archive holds still wins,
+	as a module anywhere on the path beats a namespace package in CPython; an
+	archive's portions join the directories', in path order, as CPython's
+	PathFinder collects them.  With no archive portion, dirPortions alone, in
+	their own order, make the package, as they did before archives were
+	searched."
+
+	| sm parentPath entries cache portions tail ordered |
+	sm := [(self @env1:modules) @env0:at: #'sys' otherwise: nil]
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	parentPath := sm == nil ifFalse: [self ___parentSearchPathFor___: aName].
+	sm == nil
+		ifTrue: [entries := nil]
+		ifFalse: [
+			(parentPath == nil or: [parentPath == None])
+				ifTrue: [
+					entries := (aName @env0:includes: $.)
+						ifFalse: [sm @env0:at: #'path' otherwise: nil]]
+				ifFalse: [entries := parentPath]].
+	(entries == nil or: [entries == None])
+		ifTrue: [entries := #()]
+		ifFalse: [entries := self ___stringListFrom___: entries].
+	cache := sm == nil ifFalse: [sm @env0:at: #'path_importer_cache' otherwise: nil].
+	tail := '/' @env0:, ($. @env0:split: aName) @env0:last.
+	portions := OrderedCollection @env0:new.
+	ordered := OrderedCollection @env0:new.
+	entries @env0:do: [:entry |
+		| finder meth spec locs dir |
+		entry @env0:isEmpty ifFalse: [
+			(GsFile @env0:isServerDirectory: entry) == true
+				ifTrue: [
+					dir := entry @env0:, tail.
+					((dirPortions @env0:includes: dir)
+						and: [(ordered @env0:includes: dir) not])
+							ifTrue: [ordered @env0:add: dir]]
+				ifFalse: [
+					finder := self ___pathEntryFinderFor___: entry cache: cache sys: sm.
+					(finder == nil or: [finder == None]) ifFalse: [
+						meth := self ___pyMethodOf___: finder named: #'find_spec'.
+						meth == nil ifFalse: [
+							spec := meth @env1:value: { aName } value: nil.
+							(spec == nil or: [spec == None]) ifFalse: [
+								((self ___specAttr___: spec named: #'loader') == None)
+									ifTrue: [
+										locs := self ___specAttr___: spec named: #'submodule_search_locations'.
+										(locs == nil or: [locs == None]) ifFalse: [
+											locs := self ___stringListFrom___: locs.
+											portions @env0:addAll: locs.
+											ordered @env0:addAll: locs]]
+									ifFalse: [^ self ___loadFromSpec___: spec name: aName]]]]]]].
+	portions @env0:isEmpty ifTrue: [
+		dirPortions @env0:isEmpty ifTrue: [^ nil].
+		^ self ___loadNamespacePackage___: aName portions: dirPortions].
+	"A directory the entries do not name -- one of Grail's own roots -- keeps
+	its place after them."
+	dirPortions @env0:do: [:dir |
+		(ordered @env0:includes: dir) ifFalse: [ordered @env0:add: dir]].
+	^ self ___loadNamespacePackage___: aName portions: ordered @env0:asArray
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___grailBundledRoots___ [
 	"The root holding the THIRD-PARTY packages Grail ships -- flask, werkzeug,
@@ -619,8 +713,9 @@ importlib class >> ___isUnimportedSubmodule___: aValue named: aDottedName [
 
 { #category : 'Grail-Module Loading' }
 importlib class >> ___loadEmptyMainModule___ [
-	"Build and register an EMPTY ``__main__'' for a session that is running no
-	script.
+	"Register an EMPTY ``__main__'' for a session that is running no script:
+	the one every session starts with (sys class >> modules), and the one
+	``import __main__'' gets back after something deleted it.
 
 	CPython's interpreter creates __main__ at startup, before any code runs, so
 	``import __main__'' never searches and never fails -- under ``python -m
@@ -632,25 +727,28 @@ importlib class >> ___loadEmptyMainModule___ [
 	the case that found it: it does ``import __main__'' at the top and then
 	stores classes on it for the unpickler to find by ``__main__.<name>''.
 
-	Built the way ___loadNamespacePackage___: builds one -- an empty module
-	body -- and filed session-local like any other __main__
-	(___isSessionLocalModule___:), so it is gone at the next login exactly as a
-	script's __main__ is.  Resolved BEFORE the path search: CPython never looks
-	for a __main__.py to satisfy the import, and one in the current directory
-	must not be run as the program by an unrelated import."
+	Resolved BEFORE the path search: CPython never looks for a __main__.py to
+	satisfy the import, and one in the current directory must not be run as
+	the program by an unrelated import.
 
-	| moduleAst moduleClass moduleInstance |
-	moduleAst := ModuleAst @env0:parseSource: ''.
-	moduleClass := self @env0:___buildModuleClass: moduleAst name: '__main__'.
-	moduleInstance := moduleClass @env0:new.
-	moduleClass @env0:___adoptInstance___: moduleInstance.
-	self
-		@env0:___initModuleAttrsFrom___: (self
-			@env0:___specFor___: '__main__'
-			origin: nil
-			loader: nil
-			locations: nil)
-		on: moduleInstance.
+	A plain module, as types.ModuleType('__main__') makes one, which is the
+	module CPython's interpreter starts with (PyImport_AddModuleObject, then
+	add_main_module): __name__, __doc__, __package__ and __spec__, the last
+	three None, and the __builtins__ registerModule:with: stamps.  CPython's
+	__loader__ is BuiltinImporter, which Grail does not have; it is None here.
+	__spec__ must stay None: argparse names the program from
+	basename(sys.argv[0]) only when __main__.__spec__ is None.
+
+	It used to be a compiled module, built from an empty body with a spec.
+	That filed a ``__main__'' class in the current namespace's dictionary --
+	in an app, the app's own, where it would have taken the place of the top
+	file's class, which ___grailAppGlobals___ asks for by identity.  A plain
+	module has no class of its own to file, costs no compile, and is gone at
+	the next login like the rest of sys.modules.  A script replaces it:
+	loadModuleFromPath:name: registers the script's module under the name."
+
+	| moduleInstance |
+	moduleInstance := module __new__: '__main__'.
 	self @env0:registerModule: '__main__' with: moduleInstance.
 	^ moduleInstance
 
@@ -763,12 +861,16 @@ importlib class >> ___loadNamespacePackage___: moduleName portions: dirs [
 importlib class >> ___loadNamespacePackageIfAny___: moduleName [
 	"Answer a freshly built namespace package for moduleName, or nil when no
 	search root holds a directory of that name.  The one entry point callers
-	should use after ___moduleNameToPath___: comes back nil."
+	should use after ___moduleNameToPath___: comes back nil.  A module in a
+	zip archive on the path is answered instead, and an archive's portions of
+	the package join its __path__."
 
 	| portions |
 	portions := self ___namespacePortionsFor___: moduleName.
 	portions @env0:isEmpty ifTrue: [^ nil].
-	^ self ___loadNamespacePackage___: moduleName portions: portions
+	"A module or a portion in a zip archive -- see
+	___findViaPathHooks___:directoryPortions:."
+	^ self ___findViaPathHooks___: moduleName directoryPortions: portions
 
 ]
 
@@ -1050,6 +1152,35 @@ importlib class >> ___parentSearchPathFor___: aName [
 	parent == nil ifTrue: [^ None].
 	^ [parent @env1:___pyAttrLoad___: #'__path__']
 		@env0:on: AbstractException do: [:e | e @env0:return: None]
+
+]
+
+{ #category : 'Grail-Meta Path' }
+importlib class >> ___pathEntryFinderFor___: anEntry cache: aCache sys: aSys [
+	"CPython's PathFinder._path_importer_cache: the finder
+	sys.path_importer_cache holds for anEntry, or the first one a
+	sys.path_hooks hook makes for it, cached either way -- None when no hook
+	takes it.  A hook declines by raising ImportError.  A cache that is not a
+	dictionary (a caller may assign anything) is neither read nor written."
+
+	| useCache cached hooks hookList finder |
+	useCache := aCache @env0:isKindOf: AbstractDictionary.
+	useCache ifTrue: [
+		cached := aCache @env0:at: anEntry ifAbsent: [nil].
+		cached == nil ifFalse: [^ cached]].
+	"Copied before any hook runs: a hook may change the list."
+	hooks := [aSys path_hooks] @env0:on: AbstractException do: [:e | e @env0:return: nil].
+	hookList := OrderedCollection @env0:new.
+	(hooks == nil or: [hooks == None]) ifFalse: [
+		[hooks @env0:do: [:each | hookList @env0:add: each]]
+			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
+	finder := None.
+	hookList @env0:do: [:hook |
+		finder == None ifTrue: [
+			finder := [hook ___pyCallValue___: { anEntry } kw: nil]
+				@env0:on: ImportError do: [:e | e @env0:return: None]]].
+	useCache ifTrue: [aCache @env0:at: anEntry put: finder].
+	^ finder
 
 ]
 
@@ -1544,7 +1675,9 @@ importlib >> ___import__: positional kw: kwargs [
 					"A C extension, then PEP 420: a parent with no __init__.py is
 					still a package.  See ___loadParentExtensionIfAny___:."
 					(self @env0:class ___loadParentExtensionIfAny___: prefix) ifNil: [
-						self @env0:class ___loadNamespacePackageIfAny___: prefix]
+						(self @env0:class ___loadNamespacePackageIfAny___: prefix) ifNil: [
+							"A parent in a zip archive: see ___findViaPathHooks___:."
+							self @env0:class ___findViaPathHooks___: prefix]]
 				].
 			].
 		].
@@ -1557,7 +1690,8 @@ importlib >> ___import__: positional kw: kwargs [
 						self @env0:class @env0:loadModuleFromPath: parentFilePath name: prefix.
 					] ifFalse: [
 						(self @env0:class ___loadParentExtensionIfAny___: prefix) ifNil: [
-							self @env0:class ___loadNamespacePackageIfAny___: prefix]
+							(self @env0:class ___loadNamespacePackageIfAny___: prefix) ifNil: [
+								self @env0:class ___findViaPathHooks___: prefix]]
 					].
 				].
 			].
@@ -1625,6 +1759,9 @@ importlib >> ___import__: positional kw: kwargs [
 				result := EmbeddedExtensionModule @env0:importByName: absoluteName.
 				self @env0:class @env0:registerModule: absoluteName with: result.
 			].
+			"Last, sys.path_hooks, for a path entry none of the above can read:
+			a zip archive.  See ___findViaPathHooks___:."
+			result ifNil: [result := self @env0:class ___findViaPathHooks___: absoluteName].
 			result ifNil: [
 				"Module not found in filesystem either.  The message is built
 				class-side so it can append a configuration hint when this
@@ -1756,9 +1893,14 @@ importlib >> ___import__: positional kw: kwargs [
 							"Not a .py submodule: a .so one, or nothing -- and
 							nothing is not an error here (see above)."
 							soPath := self @env0:class ___moduleNameToSoPath___: subName.
-							soPath notNil ifTrue: [
-								self @env0:class
-									@env0:loadDynamicModuleNamed: subName fromPath: soPath]]]]]].
+							soPath notNil
+								ifTrue: [
+									self @env0:class
+										@env0:loadDynamicModuleNamed: subName fromPath: soPath]
+								ifFalse: [
+									"A submodule in a zip archive: see
+									___findViaPathHooks___:."
+									self @env0:class ___findViaPathHooks___: subName]]]]]].
 
 	"A module body importing: part of its dependency record."
 	self @env0:class @env0:___noteImport___: absoluteName @env0:asString

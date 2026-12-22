@@ -224,7 +224,8 @@ def find_spec(name, package=None, target=None):
             raise ValueError('%s.__spec__ is None' % name)
         return spec
     sub = _os.path.join(*name.split('.'))
-    return _spec_under(name, [_os.path.join(root, sub) for root in _search_roots()])
+    return _find_or_namespace(
+        name, [_os.path.join(root, sub) for root in _search_roots()], None)
 
 
 def _find_spec_from_path(name, path=None):
@@ -249,22 +250,141 @@ def _find_spec_from_path(name, path=None):
     if path is None:
         return find_spec(name)
     tail = name.rpartition('.')[2]
-    return _spec_under(name, [_os.path.join(str(entry), tail) for entry in path])
+    return _find_or_namespace(
+        name, [_os.path.join(str(entry), tail) for entry in path], path)
 
 
-def _spec_under(name, bases):
+def _find_or_namespace(name, bases, path):
+    """CPython's PathFinder order: a module or regular package at any of
+    ``bases``, else one a ``sys.path_hooks`` finder answers for an entry that
+    is not a directory (a zip archive), else -- only when nothing anywhere
+    has the module -- a namespace package of the directories found on the
+    way, as a spec with no loader and no origin."""
+    portions = []
+    spec = _spec_under(name, bases, portions)
+    if spec is None:
+        archived = {}
+        spec = _path_hook_spec(name, path, archived)
+        if spec is None and archived:
+            portions = _in_path_order(name, path, portions, archived)
+    if spec is None and portions:
+        spec = _ModuleSpec(name, None, None, portions)
+    return spec
+
+
+def _in_path_order(name, path, directories, archived):
+    """The portions of namespace package ``name`` in path order, as CPython's
+    PathFinder collects them: each entry's directory, or the portions its
+    archive's finder answered (``archived``, by entry).  A directory the
+    entries do not name -- one of Grail's own roots -- keeps its place after
+    them.  The import system orders them the same way (importlib class >>
+    ___findViaPathHooks___:directoryPortions:)."""
+    tail = name.rpartition('.')[2]
+    ordered = []
+    for entry in _path_entries(name, path) or ():
+        if entry in archived:
+            ordered.extend(p for p in archived[entry] if p not in ordered)
+        else:
+            candidate = _os.path.join(entry, tail)
+            if candidate in directories and candidate not in ordered:
+                ordered.append(candidate)
+    ordered.extend(p for p in directories if p not in ordered)
+    return ordered
+
+
+def _file_spec(name, loader, origin, locations=None):
+    """A spec for the source file ``origin``, located as the one CPython's
+    FileFinder makes through spec_from_file_location: ``cached`` is its
+    ``__pycache__`` path and ``has_location`` is true.  A spec built
+    directly leaves ``_set_fileattr`` unset, so find_spec answered None for
+    ``cached`` where spec_from_file_location answered the path for the same
+    file -- and runpy takes its spec from the one while test_runpy builds
+    the spec it expects with the other (#2955)."""
+    spec = _ModuleSpec(name, loader, origin, locations)
+    spec._set_fileattr = True
+    return spec
+
+
+def _spec_under(name, bases, portions=None):
     """The spec of module ``name`` at the first of ``bases`` that is one: a
     directory with an ``__init__.py`` (a package) or ``<base>.py``.  None when
-    none is."""
+    none is.  A directory with no ``__init__.py`` is a namespace portion,
+    appended to ``portions`` when that is given: a ``<base>.py`` beside it
+    still wins, as in CPython's FileFinder."""
     for base in bases:
+        namespace = False
         if _os.path.isdir(base):
             init = _os.path.join(base, '__init__.py')
             if _os.path.isfile(init):
-                return _ModuleSpec(name, _Loader(init), init, [base])
+                return _file_spec(name, _Loader(init), init, [base])
+            namespace = True
         py = base + '.py'
         if _os.path.isfile(py):
-            return _ModuleSpec(name, _Loader(py), py)
+            return _file_spec(name, _Loader(py), py)
+        if namespace and portions is not None:
+            portions.append(base)
     return None
+
+
+def _path_entries(name, path=None):
+    """The path entries ``name`` is looked for in: ``path``, else the loaded
+    parent's ``__path__`` for a dotted name (None when it has none), else
+    ``sys.path``."""
+    import sys as _sys
+    if path is None:
+        parent = name.rpartition('.')[0]
+        if parent:
+            path = getattr(_sys.modules.get(parent), '__path__', None)
+            if path is None:
+                return None
+        else:
+            path = _sys.path
+    return [entry for entry in list(path) if isinstance(entry, str)]
+
+
+def _path_hook_spec(name, path=None, portions=None):
+    """The spec for ``name`` that a finder from ``sys.path_hooks`` answers for
+    a path entry that is not a directory -- a zip archive -- or None.  The
+    entries are _path_entries'.  A directory was already searched, by
+    _spec_under.  A spec with no loader is a namespace portion, recorded in
+    ``portions``, by entry, when that is given.  It is the search the import
+    system makes (importlib class >> ___findViaPathHooks___:), with CPython's
+    ``sys.path_importer_cache``."""
+    for entry in _path_entries(name, path) or ():
+        if not entry or _os.path.isdir(entry):
+            continue
+        finder = _path_importer_cache(entry)
+        find = getattr(finder, 'find_spec', None)
+        if find is None:
+            continue
+        spec = find(name)
+        if spec is None:
+            continue
+        if spec.loader is not None:
+            return spec
+        if portions is not None:
+            portions[entry] = list(spec.submodule_search_locations or ())
+    return None
+
+
+def _path_importer_cache(entry):
+    """CPython's PathFinder._path_importer_cache: the finder for a path entry,
+    made by the first ``sys.path_hooks`` hook that does not raise ImportError
+    and cached in ``sys.path_importer_cache``, None when none takes it."""
+    import sys as _sys
+    try:
+        return _sys.path_importer_cache[entry]
+    except KeyError:
+        pass
+    finder = None
+    for hook in list(_sys.path_hooks):
+        try:
+            finder = hook(entry)
+            break
+        except ImportError:
+            continue
+    _sys.path_importer_cache[entry] = finder
+    return finder
 
 
 def _search_roots():

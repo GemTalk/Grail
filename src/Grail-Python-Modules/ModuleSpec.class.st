@@ -21,23 +21,19 @@ resolves straight through ___pyAttrLoad___'s dynamic-instVar probe -- no
 accessor and no ___pythonValueAttrs___ entry (the same mechanism as PyCode and
 slice).
 
-``cached`` IS None FOR EVERY SPEC THE MACHINERY BUILDS, deliberately.  It
-names the compiled BYTECODE file, and Grail compiles to Smalltalk methods and
-writes no .pyc.  That is the same decision recorded on module >> __cached__,
-and the two are load-bearing together: _init_module_attrs sets ``__cached__``
-only ``if spec.cached is not None``, so a None here is exactly what keeps the
-attribute absent.
-
-Otherwise ``cached`` is CPython's property.  CPython computes it on a read,
-from ``origin'', when nothing was stored and ``_set_fileattr'' is true -- which
+``cached`` is CPython's property.  CPython computes it on a read, from
+``origin'', when nothing was stored and ``_set_fileattr'' is true -- which
 spec_from_file_location sets, and a spec built by a call does not.  Grail keeps
 the stored value in ``_cached'' and the flag in ``_set_fileattr'', as CPython
-does, and the machinery leaves the flag false, so its specs never compute a
-path.  That is the one place Grail's specs differ from CPython's: in CPython
-``has_location'' IS ``_set_fileattr'', while a spec Grail's machinery builds
-for a file has a location and no ``_set_fileattr''.  A store to either one
-from Python sets both (ModuleSpec >> ___pyAttrStore___:put:), so a spec Python
-code builds and marks behaves as CPython's does.
+does.  A spec the machinery builds for a file is marked as
+spec_from_file_location marks one, and its ``cached'' is stored when it is
+built rather than computed on a read (importlib class >>
+___specFor___:origin:loader:locations:), because computing it runs Python code
+and every module's spec is built there, the ones that code imports included.
+_init_module_attrs then sets ``__cached__'' from it.  The path names where
+CPython would keep the bytecode; Grail writes none.  A store to ``cached'',
+``has_location'' or ``_set_fileattr'' from Python is routed as CPython's
+setters route it (ModuleSpec >> ___pyAttrStore___:put:).
 
 "
 Class {
@@ -120,10 +116,10 @@ ModuleSpec class >> name: aName loader: aLoader origin: anOrigin submoduleSearch
 		have given every Smalltalk module a __file__ of 'built-in'."
 		put: ((anOrigin notNil and: [anOrigin ~~ none]) and: [anOrigin ~= 'built-in']).
 	"``cached'' is a computed attribute (ModuleSpec >> cached); these are the
-	two slots it reads, under CPython's names.  ``_set_fileattr'' false keeps
-	it None for every spec the machinery builds -- see the class comment.
-	Grail writes no bytecode, and _init_module_attrs sets __cached__ only when
-	``cached'' is not None, so this is what keeps module.__cached__ absent."
+	two slots it reads, under CPython's names.  ``_set_fileattr'' starts false,
+	as it does for a ModuleSpec CPython code builds by a call; the machinery
+	sets it, and stores ``cached'', for a spec with a location (importlib
+	class >> ___specFor___:origin:loader:locations:)."
 	inst dynamicInstVarAt: #'_cached' put: none.
 	inst dynamicInstVarAt: #'_set_fileattr' put: false.
 	"PEP 451's loader_state: a slot the loader may use for its own bookkeeping.

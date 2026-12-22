@@ -908,6 +908,23 @@ module >> ___moduleDefaultAt: aSymbol compute: aBlock [
 
 ]
 
+{ #category : 'Grail-Session Globals' }
+module >> ___noteRebuildBound___: aSymbol [
+	"A store into this module while a rebuild in place is noting its body's
+	stores (importlib class >> ___trackRebuildStoresOf___:): the name is one
+	this build bound, which the rebuild must not drop as a leftover of the
+	previous build (#2779).  A store made by a function the body calls counts,
+	as it does everywhere else (___bodyIsRunning___)."
+
+	| d set |
+	d := SessionTemps current at: #'GrailRebuildBound' otherwise: nil.
+	d == nil ifTrue: [^ self].
+	set := d at: self otherwise: nil.
+	set == nil ifFalse: [set add: aSymbol].
+	^ self
+
+]
+
 { #category : 'Grail-Signatures' }
 module >> ___recordDefaultsAssignment___: aName value: aValue kw: isKw [
 	"Record, COMMITTED, a ``__defaults__'' (isKw false) or ``__kwdefaults__''
@@ -1612,6 +1629,13 @@ module >> dynamicInstVarAt: aSymbol put: aValue [
 	| current |
 	self ___globalStoreIsSessionLocal___
 		ifTrue: [^ self ___sessionGlobalAt___: aSymbol put: aValue].
+	"A rebuild in place notes what its body binds (#2779).  Only a COMMITTED
+	module is ever rebuilt in place, so every other store -- a script's
+	``__main__'', a module this session built -- pays one primitive test, and
+	a committed one a failed lookup when no rebuild is running."
+	(self isCommitted
+		and: [(SessionTemps current at: #'GrailRebuildBound' otherwise: nil) ~~ nil])
+			ifTrue: [self ___noteRebuildBound___: aSymbol].
 	(aValue == nil or: [aValue == _remoteNil]) ifTrue: [
 		self ___spilledGlobalRemove___: aSymbol.
 		importlib ___noteEditOf___: self global: aSymbol value: nil removed: true.

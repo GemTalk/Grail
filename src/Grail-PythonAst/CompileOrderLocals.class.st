@@ -15,8 +15,8 @@ its conditions, later iterables and element in the function itself.  Nothing
 inside a nested def, lambda, class body or generator expression is visited,
 only the parts of it evaluated where it stands.
 
-An instance walks one function body (localsOf:) or one lambda body
-(localsOfLambda:).  It records every name the walk meets, then keeps the ones
+An instance walks one function body (localsOf:), one lambda body
+(localsOfLambda:) or one generator expression's own scope (localsOfGenexp:).  It records every name the walk meets, then keeps the ones
 that are fast locals of the function, less the parameters, which
 ___coParameterNames___ lists first.  A name is one when the function binds it
 and it is neither global, nonlocal nor a cell variable (co_cellvars reports
@@ -54,6 +54,16 @@ CompileOrderLocals class >> localsOf: aFunctionDefAst [
 	co_varnames' order (see the class comment)."
 
 	^ self new localsOf: aFunctionDefAst
+
+]
+
+{ #category : 'Grail-co_varnames' }
+CompileOrderLocals class >> localsOfGenexp: aGeneratorExpAst [
+	"The locals of aGeneratorExpAst other than its ``.0'', as Strings, in
+	co_varnames' order: its clauses' targets, less its cells, and the targets
+	of a comprehension it inlines."
+
+	^ self new localsOfGenexp: aGeneratorExpAst
 
 ]
 
@@ -110,6 +120,30 @@ CompileOrderLocals >> localsOf: aFunctionDefAst [
 	^ self localsIn: block body
 		binding: bound
 		parameters: aFunctionDefAst ___coParameterNames___
+
+]
+
+{ #category : 'Grail-co_varnames' }
+CompileOrderLocals >> localsOfGenexp: aGeneratorExpAst [
+	"The locals of aGeneratorExpAst other than ``.0'', as Strings, in
+	co_varnames' order.  Its code runs each clause in turn -- the iterable
+	(but the first, which runs outside and arrives as ``.0''), the store of
+	the target, the conditions -- and the element last, so that is the walk.
+	Its clauses' targets are its fast locals, less its cells; a comprehension
+	inlined in it claims its own targets as it would in a function.
+	Measured on CPython 3.14: ``((a, b) for a, b in xs if a for c in ys)''
+	has ('.0', 'a', 'b', 'c')."
+
+	| bound parts |
+	bound := aGeneratorExpAst ___targetNamesOf___: aGeneratorExpAst.
+	aGeneratorExpAst ___cellVariableSymbols___ do: [:each |
+		bound remove: each ifAbsent: []].
+	parts := OrderedCollection new.
+	aGeneratorExpAst generators doWithIndex: [:g :i |
+		i > 1 ifTrue: [parts add: g iter].
+		parts add: g target; add: g ifs].
+	parts add: aGeneratorExpAst elt.
+	^ self localsIn: parts asArray binding: bound parameters: #()
 
 ]
 

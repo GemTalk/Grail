@@ -174,9 +174,13 @@ Set >> __contains__: item [
 	found via includes:'s hash+= lookup -- but CPython's set/dict
 	membership check compares candidates by IDENTITY before ==, so 'the
 	exact same NaN object' IS considered present (test_float.py's
-	test_float_containment: nan in {nan}).  Only a linear fallback, so
-	only pay for it once the fast path has already missed."
-	(self @env0:anySatisfy: [:e | e @env0:== probe]) ifTrue: [^ true].
+	test_float_containment: nan in {nan}).  So walk the elements for
+	identity -- but only for a probe not = to itself, as
+	KeyValueDictionary>>__contains__: explains: any other probe identical
+	to an element is = to it and was found above, and walking on every
+	miss made ``x in s'' cost time in proportion to the set (#2946)."
+	((probe @env0:= probe) @env0:== true) ifFalse: [
+		(self @env0:anySatisfy: [:e | e @env0:== probe]) ifTrue: [^ true]].
 	probe ___requireHashableAsSetElement___.
 	^ false
 

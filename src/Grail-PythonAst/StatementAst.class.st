@@ -195,7 +195,7 @@ StatementAst >> printImportBindingOpenOn: aStream name: targetName [
 		aStream
 			nextPutAll: self ___moduleStoreReceiverExpr___;
 			nextPutAll: ' @env0:dynamicInstVarAt: #''';
-			nextPutAll: targetName;
+			nextPutAll: (NameAst ___bindingKeyFor___: targetName);
 			nextPutAll: ''' put: ('.
 		^ true].
 	(self ___isClassBodyRuntimeStoreOf___: targetName) ifTrue: [
