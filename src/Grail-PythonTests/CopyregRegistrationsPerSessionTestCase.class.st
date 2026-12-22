@@ -8,9 +8,9 @@ module: elsewhere a compiled pattern did not pickle (protocols 0 and 1 raised
 TypeError, 2 and up gave a Pattern whose use stopped the program).  Both
 modules now repeat them in __session_init__.
 
-The shards bind a deployed typing but cold-import re (deployFrameworks.gs
-leaves re out), so the hook checks are what guard re here: they remove a
-registration and ask __session_init__ to restore it, as a warm bind does.
+The hook checks guard both modules directly, whatever a shard has already
+imported: they remove a registration and ask __session_init__ to restore it,
+as a warm bind does.
 
 See tests/python/copyreg_registrations_per_session.py."
 Class {

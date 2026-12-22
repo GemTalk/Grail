@@ -665,6 +665,11 @@ timed "direct-install" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/r
 # re-runs the script: builtins resolve, names only its body bound raise
 # NameError, and nothing is written or committed (#1662). Commits.
 timed "main-script-method" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runMainScriptMethodTest.gs < /dev/null || EXIT=$?
+# A method of a committed class, in a session holding no instance of its
+# module, reads the module's committed instance -- one a deploy un-registered,
+# or an app's, from outside the app -- and never runs the module's body to
+# make one (#2768, #2853). Commits.
+timed "committed-module-instance" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCommittedModuleInstanceTest.gs < /dev/null || EXIT=$?
 # A frame of a deployed module the session never imported -- reached through
 # committed code after a warm bind -- still has its f_globals. Commits.
 timed "frame-globals-warm" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runFrameGlobalsWarmTest.gs < /dev/null || EXIT=$?
@@ -838,8 +843,7 @@ timed "codec-cache-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scri
 # A deployed threading knows each session's main thread: main_thread().ident is
 # the caller's get_ident() on it, so signal.raise_signal delivers, and its
 # thread registries are per session, so a thread running across a commit is
-# not listed by later sessions. deployFrameworks.gs leaves threading out, so
-# nothing else here sees a deployed one. Commits.
+# not listed by later sessions. Deploys threading itself and commits.
 timed "deployed-threading-session" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedThreadingSessionTest.gs < /dev/null || EXIT=$?
 
 # A monkey-patch belongs to its session (docs/Persistent_Modules_and_Classes.md

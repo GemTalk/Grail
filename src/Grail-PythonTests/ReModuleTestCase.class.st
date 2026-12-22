@@ -12,8 +12,10 @@ ReModuleTestCase >> setUp [
 
 	"Fully unload re (removeModule: drops re + every re.* submodule AND
 	clears their SessionTemps caches) so each test rebuilds re from source
-	rather than against a half-unloaded mix of stale submodules / cache."
-	importlib removeModule: 're'.
+	rather than against a half-unloaded mix of stale submodules / cache.
+	re is deployed (scripts/deployFrameworks.gs), so it is un-deployed in this
+	session only first: otherwise the load binds the deployed re."
+	self ___unregisterDeployedModule___: 're'.
 	re := importlib
 		loadModuleFromPath: (importlib grailDir , '/src/python/stdlib/re/__init__.py')
 		name: 're'.

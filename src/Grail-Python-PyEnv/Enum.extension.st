@@ -2500,6 +2500,35 @@ Enum class >> ___grailGlobalEnumMap [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailGlobalEnumModuleOf: cls [
+	"cls's short module name when it is a global enum (___grailGlobalEnumMap),
+	or nil.
+
+	The map is per session, and the decorator that fills it runs only where the
+	class body runs.  A class committed by a deployed module is BOUND in a later
+	session, so the mark also rides on the class (___grailMarkGlobalEnum:
+	moduleName:), as the enum record does, and is brought into this session on
+	the first look.  Without it, a deployed ``re'' answered
+	``<RegexFlag.IGNORECASE: 2>'' for ``repr(re.I)'' in every later session
+	instead of ``re.IGNORECASE''.  A class with no mark is remembered as such
+	(false), so the class is read once per session.  Writes only SessionTemps."
+
+	| map short holder |
+	map := self ___grailGlobalEnumMap.
+	short := map @env0:at: cls otherwise: nil.
+	short @env0:isNil ifTrue: [
+		short := false.
+		(cls @env0:isKindOf: Behavior) ifTrue: [
+			holder := self ___grailRecordHolderFor: cls.
+			holder @env0:isNil ifFalse: [
+				short := (holder @env0:dynamicInstVarAt: #'___grailGlobalEnum___')
+					@env0:ifNil: [false]]].
+		map @env0:at: cls put: short].
+	^ short == false ifTrue: [nil] ifFalse: [short]
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailGlobalMemberRepr: m [
 	"CPython global_enum_repr / global_flag_repr: ``<short_module>.<NAME>'' for a
 	named member; ``<short_module>.<ClassName>(<value>)'' for a nameless flag value
@@ -2510,7 +2539,7 @@ Enum class >> ___grailGlobalMemberRepr: m [
 
 	| cls modName nm |
 	cls := m @env0:class.
-	modName := self ___grailGlobalEnumMap @env0:at: cls otherwise: cls @env0:name @env0:asString.
+	modName := (self ___grailGlobalEnumModuleOf: cls) @env0:ifNil: [cls @env0:name @env0:asString].
 	nm := m @env0:dynamicInstVarAt: #name.
 	(Enum ___grailIsFlagClass: cls) ifTrue: [
 		| val pieces named out |
@@ -3181,7 +3210,7 @@ Enum class >> ___grailIsFlagClass: cls [
 Enum class >> ___grailIsGlobalEnum: cls [
 	"True when cls's members should repr as ``module.NAME''."
 
-	^ self ___grailGlobalEnumMap @env0:includesKey: cls
+	^ (self ___grailGlobalEnumModuleOf: cls) @env0:notNil
 
 ]
 
@@ -3514,9 +3543,18 @@ Enum class >> ___grailMarkGlobalEnum: cls [
 
 { #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailMarkGlobalEnum: cls moduleName: modName [
-	"Mark cls as a global enum whose members repr with the given short module."
+	"Mark cls as a global enum whose members repr with the given short module:
+	in this session, and on the class, so the mark is committed with it and a
+	session that binds the class finds it (___grailGlobalEnumModuleOf:).  The
+	class is written only when its mark changes."
 
-	self ___grailGlobalEnumMap @env0:at: cls put: (Enum ___grailShortModuleName: modName).
+	| short holder |
+	short := Enum ___grailShortModuleName: modName.
+	self ___grailGlobalEnumMap @env0:at: cls put: short.
+	holder := self ___grailRecordHolderFor: cls.
+	(holder @env0:notNil
+		and: [(holder @env0:dynamicInstVarAt: #'___grailGlobalEnum___') @env0:~= short])
+			ifTrue: [holder @env0:dynamicInstVarAt: #'___grailGlobalEnum___' put: short].
 	^ cls
 
 ]
