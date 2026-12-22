@@ -9766,10 +9766,16 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the class lost its annotations (test_typing
 	test_get_type_hints_annotated_refs).  Off, NameAst reads such a name
 	through the class cell as a method body does, and registers it so the cell
-	is stored."
+	is stored.  For the same reason it reaches its module as the class's
+	methods do, not as the body does: in a function-local class the body's
+	``self'' is the enclosing def's module instance, the table's is the class
+	(CallAst class >> moduleReceiver, #2586)."
 	[CallAst inClassBodyValueEmit: false.
+	 self ___recordsDefiningModule___ ifTrue: [CallAst moduleReceiver: #definingModule].
 	 self emitMethodAnnotationsTableOn: e className: name moduleScope: ownModuleScope]
-		ensure: [CallAst inClassBodyValueEmit: true].
+		ensure: [
+			CallAst inClassBodyValueEmit: true.
+			self ___recordsDefiningModule___ ifTrue: [CallAst moduleReceiver: bodyModuleReceiver]].
 
 	"The doc / signature / receiver / type-params / static tables and the
 	synthetic ``__module__'' are early too, for one reason: a class body runs
