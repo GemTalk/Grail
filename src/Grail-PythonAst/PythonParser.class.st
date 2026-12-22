@@ -8138,7 +8138,9 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 	``def f(p1, *, k1, k1=100)'', ``def f(p1, *, k1, **k1)'').
 	CPython finds this in its symbol table, AFTER the parse, so it is raised
 	as a compiler error (ModuleAst class >> ___syntaxError___:node:): no text
-	unless the file it is reported in has that line, columns in bytes."
+	unless the file it is reported in has that line, columns in bytes.
+	The name is quoted as written: ``_'' rather than the parser's spelling
+	of it (#2811)."
 	posonlyargs isEmpty ifFalse: [
 		self ___requireVersion___: 8 for: 'Positional-only parameters are'].
 	seenNames := IdentitySet new.
@@ -8148,7 +8150,8 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 		do: [:p |
 			(seenNames includes: p name asSymbol) ifTrue: [
 				^ ModuleAst ___syntaxError___:
-					'duplicate argument ''' , p name asString , ''' in function definition'
+					'duplicate argument ''' , (NameAst ___writtenSpellingOf___: p name) ,
+						''' in function definition'
 					node: p].
 			seenNames add: p name asSymbol].
 
