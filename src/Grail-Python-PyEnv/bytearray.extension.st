@@ -340,7 +340,7 @@ bytearray >> __iadd__: other [
 bytearray >> __imul__: count [
 	"In-place repetition"
 
-	| n originalSize original |
+	| n originalSize |
 	n := count.
 
 	"Validate count is an integer (an __index__ object counts; a float does not).
@@ -372,17 +372,12 @@ bytearray >> __imul__: count [
 		MemoryError ___signal___: 'cannot allocate bytearray'
 	].
 
-	"Save original content"
+	"Grow once, then fill by doubling from the receiver's own first
+	originalSize bytes -- not a byte-by-byte copy and n-1 extends (#2968).
+	size: refuses the resize under a live buffer export."
 	originalSize := self @env0:size.
-	original := bytearray ___new___: originalSize.
-	1 @env0:to: originalSize do: [:i |
-		original @env0:at: i put: (self @env0:at: i)
-	].
-
-	"Repeat n-1 times"
-	2 @env0:to: n do: [:rep |
-		self extend: original
-	].
+	self @env0:size: originalSize @env0:* n.
+	self ___fillByRepeating___: self size: originalSize.
 
 	^ self
 
