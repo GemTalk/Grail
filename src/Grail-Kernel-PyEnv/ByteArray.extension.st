@@ -2011,6 +2011,28 @@ ByteArray >> ___decodeUTF8SurrogateEscape___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+ByteArray >> ___fillByRepeating___: source size: size [
+	"Fill the receiver, whose size is a multiple of size, with the first size
+	bytes of source over and over: one primitive copy of source, then the
+	receiver doubles what it holds, copying from itself (the ranges never
+	overlap), so about log2(n) copies fill n repetitions.  bytes * n and
+	bytearray *= n copied a byte at a time, ~32 ns a byte (#2968).  Answers
+	the receiver."
+
+	| total filled chunk |
+	total := self @env0:size.
+	(size @env0:= 0 or: [total @env0:= 0]) ifTrue: [^ self].
+	self @env0:replaceFrom: 1 to: size with: source startingAt: 1.
+	filled := size.
+	[filled @env0:< total] @env0:whileTrue: [
+		chunk := filled @env0:min: (total @env0:- filled).
+		self @env0:replaceFrom: filled @env0:+ 1 to: filled @env0:+ chunk with: self startingAt: 1.
+		filled := filled @env0:+ chunk].
+	^ self
+
+]
+
 { #category : 'Grail-Encoding/Decoding' }
 ByteArray >> ___hexSepByteOf: sep [
 
@@ -3378,7 +3400,7 @@ ByteArray >> __mod__: args [
 { #category : 'Grail-Concatenation' }
 ByteArray >> __mul__: count [
 	"Repeat bytes count times"
-	| n size result offset |
+	| n size result |
 	n := count.
 
 	"Validate count is an integer (an __index__ object counts, as in CPython;
@@ -3419,15 +3441,7 @@ ByteArray >> __mul__: count [
 		MemoryError ___signal___: 'cannot allocate bytes object'
 	].
 	result := self ___translateResultClass___ ___new___: (size @env0:* n).
-	offset := 0.
-
-	1 @env0:to: n do: [:rep |
-		1 @env0:to: size do: [:i |
-			result @env0:at: (offset @env0:+ i) put: (self @env0:at: i)
-		].
-		offset := offset @env0:+ size
-	].
-
+	result ___fillByRepeating___: self size: size.
 	^ result
 
 ]
