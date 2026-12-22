@@ -1,10 +1,10 @@
-"Binary file object backing the Python open() builtin.
+"CPython's io.FileIO, the raw binary file: what open() answers with
+buffering=0, what io.FileIO() makes, and the ``raw'' of a buffered file.
 
 Wraps a server-side GsFile, always opened with a 'b' fopen mode (on
-Unix there is no text/binary distinction at the C level; text decoding
-is layered on by the TextIOWrapper subclass).  The GsFile handle and
-bookkeeping live in dynamic instVars: _gsfile, _name, _mode, _closed,
-_readable, _writable (and _encoding on TextIOWrapper instances).
+Unix there is no text/binary distinction at the C level).  What it shares
+with the buffered and text files is GrailIOBase's, which keeps the GsFile
+and its bookkeeping in dynamic instVars.
 
 Known deviations from CPython, kept deliberately small for V1:
   * truncate() is ftruncate(2) on the GsFile's descriptor.
@@ -14,7 +14,7 @@ Known deviations from CPython, kept deliberately small for V1:
   * readline(limit) measures the limit in bytes, not characters."
 Class {
 	#name : 'FileIO',
-	#superclass : 'Object',
+	#superclass : 'GrailRawIOBase',
 	#category : 'Grail-Modules'
 }
 

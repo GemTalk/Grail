@@ -32,10 +32,9 @@ This is what blocked 20 of test_wave's 25 errors: CPython's audiotests.py builds
 ``class UnseekableIO(io.FileIO)'' overriding tell/seek to raise, to prove that
 wave can read and write a stream it cannot seek.
 
-TextIOWrapper is deliberately NOT covered.  It is a FileIO subclass in Grail, but
-its Python constructor takes an already-open BUFFER rather than a path, so it is
-excluded from the subclass initialisation and still has no constructor of its own
--- a separate gap, not one to guess at from here.
+TextIOWrapper is not covered: its Python constructor takes an already-open
+BUFFER rather than a path.  It was a FileIO subclass in Grail, and excluded from
+the subclass initialisation for that reason; it no longer is one (#2782).
 
 Run this file under CPython (``python3 tests/python/fileio_constructor.py'') to
 see what it produces -- that is where the expectations come from.

@@ -12,10 +12,8 @@ The files ``open()`` answers were not instances of any io ABC, not even
 isinstance(f, io.TextIOBase)``, so a text file's str went out unencoded
 (test_httplib test_text_file_body).
 
-Not checked: a binary file is not yet an ``io.BufferedIOBase``, which
-CPython's BufferedReader is.  Grail's text-file class is a subclass of its
-binary one, so registering that would make every text file claim to be
-buffered binary too.
+A binary file is an ``io.BufferedIOBase`` too, now that ``open()``
+answers CPython's buffered classes: io_layering.py checks those (#2782).
 
 EXPECTED is CPython 3.14's output, printed by ``--emit``; mismatches() is what
 the Smalltalk test case asserts is empty.
