@@ -1,8 +1,8 @@
 # Regression fixture for #1452: os.path answers every posixpath name.
 #
-# In CPython os.path IS posixpath.  Grail's os.path is a Smalltalk module that
-# defines its own fast paths and forwards some names to posixpath, and it
-# answered only the names it had a method for.  Eight of posixpath.__all__ were
+# In CPython os.path IS posixpath.  Grail's os.path was a Smalltalk module that
+# defined its own fast paths and forwarded some names to posixpath, and it
+# answered only the names it had a method for.  (Since #2749 it is posixpath.)  Eight of posixpath.__all__ were
 # AttributeErrors -- expandvars stopped ``import pytest'' -- and relpath took
 # no start= keyword, which zoneinfo.available_timezones() passes.
 #

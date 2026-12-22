@@ -133,8 +133,9 @@ def _posixpath_join():
 
 
 def _the_two_agree():
-    """They are separate implementations in Grail, which is how they came
-    to be wrong in opposite directions."""
+    """They were separate implementations in Grail, which is how they came
+    to be wrong in opposite directions.  Since #2749 they are one function,
+    as in CPython."""
     return _os_path_join() == _posixpath_join()
 
 
