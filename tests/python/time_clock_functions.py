@@ -9,14 +9,18 @@ The ids are the platform's own: each platform's names and numbers are in
 _PLATFORM_CLOCKS, and a check answers True when this platform's match, so
 EXPECTED is one answer on Darwin and Linux alike.  For the same reason no
 check sets a clock that can be set: CI may run as root, so clock_settime is
-only ever handed CLOCK_MONOTONIC, which no process can set and every
-platform refuses with EINVAL -- after the arguments are converted, so the
-conversions are still checked.
+only ever handed CLOCK_MONOTONIC, which no process can set -- refused after
+the arguments are converted, so the conversions are still checked.  The
+refusal is EINVAL from a bare kernel and EPERM inside a container, where
+Docker's default seccomp profile refuses clock_settime before the kernel
+reads the id (CI's SUnit jobs run in one), so a check records only that the
+call was refused, with the error class that errno maps to.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit''), not written by hand.
 """
 
+import errno
 import sys
 import time
 
@@ -44,15 +48,15 @@ EXPECTED = {
     'getres_refuses_str': "raised TypeError: 'str' object cannot be interpreted as an integer",
     'getres_refuses_2_40': 'raised OverflowError: signed integer is greater than maximum',
     'getres_refuses_below_int_min': 'raised OverflowError: signed integer is less than minimum',
-    'settime_monotonic': 'raised OSError: [Errno 22] Invalid argument',
-    'settime_takes_index_time': 'raised OSError: [Errno 22] Invalid argument',
+    'settime_monotonic': "'refused'",
+    'settime_takes_index_time': "'refused'",
     'settime_refuses_str_time': "raised TypeError: 'str' object cannot be interpreted as an integer or float",
     'settime_refuses_nan': 'raised ValueError: Invalid value NaN (not a number)',
     'settime_refuses_inf': 'raised OverflowError: timestamp out of range for C PyTime_t',
     'settime_refuses_huge': 'raised OverflowError: timestamp out of range for C PyTime_t',
     'settime_refuses_str_clock': "raised TypeError: 'str' object cannot be interpreted as an integer",
-    'settime_ns_monotonic': 'raised OSError: [Errno 22] Invalid argument',
-    'settime_ns_takes_bool': 'raised OSError: [Errno 22] Invalid argument',
+    'settime_ns_monotonic': "'refused'",
+    'settime_ns_takes_bool': "'refused'",
     'settime_ns_refuses_float': 'raised TypeError: expect int, got float',
     'settime_ns_refuses_index': 'raised TypeError: expect int, got _Index',
     'settime_ns_refuses_huge': 'raised OverflowError: timestamp out of range for C PyTime_t',
@@ -123,6 +127,21 @@ def _getres_as_cpython_computes_it():
 
 MONO = time.CLOCK_MONOTONIC if hasattr(time, 'CLOCK_MONOTONIC') else None
 
+
+def _refused(call):
+    """'refused' when call raises the error a clock that cannot be set
+    answers: OSError with EINVAL from the kernel, or PermissionError with
+    EPERM from a seccomp filter.  Any other error is raised, so a bad
+    argument still shows its own TypeError, ValueError or OverflowError."""
+    try:
+        call()
+    except OSError as exc:
+        if (exc.errno == errno.EINVAL and type(exc) is OSError
+                or exc.errno == errno.EPERM and type(exc) is PermissionError):
+            return 'refused'
+        raise
+    return 'not refused'
+
 CHECKS = [
     ('functions', lambda: [hasattr(time, n) for n in _FUNCTIONS]),
     ('constants_are_the_platforms', lambda: _clocks() == _PLATFORM_CLOCKS.get(sys.platform)),
@@ -154,15 +173,15 @@ CHECKS = [
     ('getres_refuses_str', lambda: time.clock_getres('a')),
     ('getres_refuses_2_40', lambda: time.clock_getres(2 ** 40)),
     ('getres_refuses_below_int_min', lambda: time.clock_getres(-2 ** 31 - 1)),
-    ('settime_monotonic', lambda: time.clock_settime(MONO, 0)),
-    ('settime_takes_index_time', lambda: time.clock_settime(MONO, _Index(0))),
+    ('settime_monotonic', lambda: _refused(lambda: time.clock_settime(MONO, 0))),
+    ('settime_takes_index_time', lambda: _refused(lambda: time.clock_settime(MONO, _Index(0)))),
     ('settime_refuses_str_time', lambda: time.clock_settime(MONO, 'x')),
     ('settime_refuses_nan', lambda: time.clock_settime(MONO, float('nan'))),
     ('settime_refuses_inf', lambda: time.clock_settime(MONO, float('inf'))),
     ('settime_refuses_huge', lambda: time.clock_settime(MONO, 2 ** 62)),
     ('settime_refuses_str_clock', lambda: time.clock_settime('a', 0)),
-    ('settime_ns_monotonic', lambda: time.clock_settime_ns(MONO, 0)),
-    ('settime_ns_takes_bool', lambda: time.clock_settime_ns(MONO, True)),
+    ('settime_ns_monotonic', lambda: _refused(lambda: time.clock_settime_ns(MONO, 0))),
+    ('settime_ns_takes_bool', lambda: _refused(lambda: time.clock_settime_ns(MONO, True))),
     ('settime_ns_refuses_float', lambda: time.clock_settime_ns(MONO, 1.5)),
     ('settime_ns_refuses_index', lambda: time.clock_settime_ns(MONO, _Index(0))),
     ('settime_ns_refuses_huge', lambda: time.clock_settime_ns(MONO, 2 ** 63)),
