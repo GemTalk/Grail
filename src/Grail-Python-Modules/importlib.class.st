@@ -4656,14 +4656,23 @@ importlib class >> ___frameLimitPrefilterWords___ [
 importlib class >> ___generationNowOf___: aName [
 	"aName's build generation as the files on disk stand now: its recorded
 	one when it is current, a value no record can hold when it is not, nil
-	when it is not tracked."
+	when it is not tracked.
+
+	A source file that is GONE is no change.  The module is served as it was
+	built -- an application deployed from a checkout that has since moved
+	keeps working (___lazyBindIsStale___:) -- and only its runtime generation
+	or a dependency can make it stale.  It used to answer 'changed:nil',
+	which no record holds, so every module importing it read as stale in
+	every session and was rebuilt each time, and a warm bind wrote them all
+	(#2820: 2,466 objects for a Flask app importing a hashlib whose vendored
+	source a branch switch had removed)."
 
 	| now |
 	(self ___grailNeedsNamespaceOf___: aName) ifTrue: [
 		^ self ___grailInNamespaceOf___: aName do: [self ___generationNowOf___: aName]].
 	(self ___isTrackedModule___: aName) ifFalse: [^ nil].
 	now := self ___sourceHashNowOf___: aName.
-	now = (self ___canonicalModuleHashes___ at: aName asString) ifFalse: [
+	(now isNil or: [now = (self ___canonicalModuleHashes___ at: aName asString)]) ifFalse: [
 		^ 'changed:' , now printString].
 	(self ___isCurrentModule___: aName) ifFalse: [^ 'changed-dependency'].
 	^ self ___recordedGenerationOf___: aName
@@ -10733,12 +10742,11 @@ importlib class >> ___lazyBindIsStale___: aName [
 	otherwise current: an application deployed from a checkout that has since
 	moved keeps working, as it did.  Without its source it cannot be rebuilt,
 	so one that is ALSO stale for another reason is reported stale, and the
-	rebuild's failure says why."
+	rebuild's failure says why.  ___generationNowOf___: answers both, so a
+	module importing this one reads it the same way (#2820)."
 
 	| now |
 	(self ___isTrackedModule___: aName) ifFalse: [^ false].
-	(self ___sourceHashNowOf___: aName) isNil
-		ifTrue: [^ (self ___isCurrentModule___: aName) not].
 	now := self ___generationNowOf___: aName.
 	^ now notNil and: [now ~= (self ___recordedGenerationOf___: aName)]
 
