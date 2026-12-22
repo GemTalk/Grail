@@ -31,8 +31,8 @@ output pushnew runDeployedFunctionNamesTest.out
 ! Session C: change the source -- every function renamed -- and rebuild.
 ! Session D: fresh.  The new names, and a record that names none of the
 !   functions the rebuild replaced: a stale record never names a different
-!   function.  (A global the new source no longer defines is left, as reload()
-!   leaves it, and keeps its own names.)
+!   function.  And none of the globals the new source no longer defines: a
+!   rebuild in place drops them, as a fresh build never had them (#2779).
 ! Session E: forget the module (its record goes too), clean up, report.
 iferr 1 where
 iferr 2 output pop
@@ -325,12 +325,14 @@ repr([(f.__name__, f.__qualname__, f.__doc__, f.__code__.co_name, hasattr(f, ''_
       value: (oldFns allSatisfy: [:fn | ((new at: 2) includesKey: fn) not]).
     check value: '...nor their def sites'
       value: ((oldFns copyFrom: 1 to: 4) allSatisfy: [:fn | ((new at: 1) includesKey: fn method) not])].
-  "A rebuild in place leaves a global the new source no longer defines, as
-  reload() does; such a function still has the names it was made with."
+  "A rebuild in place drops a global the new source no longer defines, as a
+  fresh build of that source never had it (#2779): a def (top_guarded, which
+  was a method of the module class too), a decorated def, a helper and the
+  data built from it."
   answer := (PythonTestCase new) eval: 'import grail_defsite_mod as m
-repr((m.top_guarded.__qualname__, m.top_wrapped.__qualname__, m.top_wrapped.__wrapped__.__name__))'.
-  answer = '(''top_guarded'', ''top_wrapped'', ''top_wrapped'')'
-    ifFalse: [failures add: 'D: a global the rebuild left keeps its names: got ' , answer].
+repr([n for n in (''top_guarded'', ''top_wrapped'', ''_make'', ''TABLE'', ''HOOKS'', ''PART'') if hasattr(m, n)])'.
+  answer = '[]'
+    ifFalse: [failures add: 'D: the globals the new source no longer defines are gone: got ' , answer].
 ] on: AbstractException do: [:exception |
   failures add: 'D: raised ' , exception class name asString , ': ' ,
     ((exception messageText ifNil: ['']) asString copyFrom: 1

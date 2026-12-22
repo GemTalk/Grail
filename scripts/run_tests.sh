@@ -823,6 +823,12 @@ timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # source replaces the record, and forgetting the module drops it. Commits.
 timed "deployed-function-names" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedFunctionNamesTest.gs < /dev/null || EXIT=$?
 
+# A deployed module rebuilt from changed source holds what a fresh build would
+# (#2779): the globals only the previous build bound are dropped, while one
+# stored from outside, a package's submodule and what reload() leaves stay, and
+# a module built before the record existed keeps its leftovers once. Commits.
+timed "rebuild-drops-globals" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runRebuildDropsGlobalsTest.gs < /dev/null || EXIT=$?
+
 # A codec lookup's cache entry is never committed (#1731): encodings' and
 # _codecs' caches are per session, so a lookup made before a commit cannot
 # leave a later session a CodecInfo whose codec module nothing deploys --
