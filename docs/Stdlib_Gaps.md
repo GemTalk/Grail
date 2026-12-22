@@ -43,7 +43,7 @@ see the deviation notes in the next section for what "partial" means.
 | Packaging & Distribution | — | ensurepip, venv, zipapp (out of scope) |
 | Python Runtime Services | sys, builtins, warnings, dataclasses, contextlib, abc, traceback, \_\_future\_\_, inspect (partial), gc (stub), annotationlib (stub), site (reports Grail's own directories — see docs/Sys_Path_Bootstrap.md), atexit (registry only — a gem has no observable shutdown, so nothing fires it; call `atexit._run_exitfuncs()`) | sys.monitoring, sysconfig, \_\_main\_\_ |
 | Custom Interpreters | — | code, codeop |
-| Importing Modules | importlib (+reload/metadata/util), pkgutil, zipimport (stub) | modulefinder, runpy, importlib.resources |
+| Importing Modules | importlib (+reload/metadata/util), pkgutil, zipimport | modulefinder, runpy, importlib.resources |
 | Language Services | ast, keyword | symtable, token, tokenize, py_compile, compileall, dis, pickletools |
 | MS Windows | — | msvcrt, winreg, winsound (out of scope) |
 | Unix-specific | shlex | posix, pwd, grp, termios, tty, pty, fcntl, resource, syslog |
