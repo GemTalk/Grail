@@ -41,7 +41,7 @@ class PathFinder:
     first ``sys.path_hooks`` hook that takes the entry, as in CPython, and is
     cached there.  CPython's last hook is FileFinder's, which takes a
     directory; Grail's ``sys.path_hooks`` has none, so a directory no hook
-    takes gets _DirectoryFinder, which plays it."""
+    takes gets a FileFinder here."""
 
     @staticmethod
     def invalidate_caches():
@@ -65,7 +65,7 @@ class PathFinder:
     @staticmethod
     def _path_hooks(path):
         """The finder the first ``sys.path_hooks`` hook makes for ``path``,
-        else _DirectoryFinder for a directory, else None.  An empty
+        else a FileFinder for a directory, else None.  An empty
         ``sys.path_hooks`` warns, as in CPython."""
         import os
         import sys
@@ -78,7 +78,7 @@ class PathFinder:
             except ImportError:
                 continue
         if os.path.isdir(path):
-            return _DirectoryFinder(path)
+            return FileFinder(path, *_LOADER_DETAILS)
         return None
 
     @classmethod
@@ -184,6 +184,12 @@ class SourceFileLoader:
     def get_source(self, fullname):
         return self.get_data(self.path).decode('utf-8')
 
+    def get_code(self, fullname):
+        """The module's code object, compiled from its source as CPython's
+        source_to_code does.  runpy runs a module by it."""
+        return compile(self.get_source(fullname), self.path, 'exec',
+                       dont_inherit=True)
+
     def is_package(self, fullname):
         import os
         return os.path.basename(self.path) == '__init__.py'
@@ -210,6 +216,82 @@ class NamespaceLoader:
         pass
 
 
+# The loader details a directory's FileFinder gets from PathFinder and
+# pkgutil: CPython's _get_supported_file_loaders(), reduced to the source files
+# Grail loads (its extension modules load natively, and there is no bytecode).
+_LOADER_DETAILS = ((SourceFileLoader, SOURCE_SUFFIXES),)
+
+
+class FileFinder:
+    """CPython's FileFinder: the path entry finder of a directory, which
+    PathFinder makes for one and ``pkgutil`` reports as a module's
+    ``module_finder`` (test_runpy test_pkgutil_walk_packages checks the
+    type).  ``path`` is absolute, the current directory for '' or '.', as in
+    CPython.
+
+    It searches as CPython's does: each ``(loader, suffixes)`` pair of
+    ``loader_details`` in the order given, a package's ``__init__<suffix>``
+    before a ``<name><suffix>`` file, and the spec made by
+    spec_from_file_location with an instance of that loader; a directory
+    with none of them is a namespace portion.  So one made with no details
+    finds only namespace portions, as CPython's does; PathFinder and pkgutil
+    give it _LOADER_DETAILS.  CPython caches the directory's listing and
+    re-reads it when its mtime changes; this reads the directory on every
+    find_spec, so there is nothing to invalidate."""
+
+    def __init__(self, path, *loader_details):
+        import os
+        loaders = []
+        for loader, suffixes in loader_details:
+            loaders.extend((suffix, loader) for suffix in suffixes)
+        self._loaders = loaders
+        if not path or path == '.':
+            self.path = os.getcwd()
+        else:
+            self.path = os.path.abspath(path)
+
+    def __repr__(self):
+        return f'FileFinder({self.path!r})'
+
+    def invalidate_caches(self):
+        """Nothing is cached."""
+
+    @classmethod
+    def path_hook(cls, *loader_details):
+        """A ``sys.path_hooks`` hook that makes a FileFinder with these
+        loader details for a directory, and refuses anything else with
+        ImportError, as CPython's does."""
+        def path_hook_for_FileFinder(path):
+            import os
+            if not os.path.isdir(path):
+                raise ImportError('only directories are supported', path=path)
+            return cls(path, *loader_details)
+        return path_hook_for_FileFinder
+
+    def find_spec(self, fullname, target=None):
+        import os
+        from .util import spec_from_file_location
+        base = os.path.join(self.path, fullname.rpartition('.')[2])
+        is_namespace = False
+        if os.path.isdir(base):
+            for suffix, loader in self._loaders:
+                init = os.path.join(base, '__init__' + suffix)
+                if os.path.isfile(init):
+                    return spec_from_file_location(
+                        fullname, init, loader=loader(fullname, init),
+                        submodule_search_locations=[base])
+            is_namespace = True
+        for suffix, loader in self._loaders:
+            full = base + suffix
+            if os.path.isfile(full):
+                return spec_from_file_location(
+                    fullname, full, loader=loader(fullname, full),
+                    submodule_search_locations=None)
+        if is_namespace:
+            return ModuleSpec(fullname, None, None, [base])
+        return None
+
+
 __all__ = ['ModuleSpec', 'SOURCE_SUFFIXES', 'BYTECODE_SUFFIXES',
-           'EXTENSION_SUFFIXES', 'all_suffixes', 'PathFinder',
+           'EXTENSION_SUFFIXES', 'all_suffixes', 'PathFinder', 'FileFinder',
            'SourceFileLoader', 'NamespaceLoader']

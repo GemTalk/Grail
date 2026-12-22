@@ -32,6 +32,29 @@ PySourceFileLoader >> __repr__ [
 ]
 
 { #category : 'Grail-Import' }
+PySourceFileLoader >> get_code: aName [
+	"CPython''s SourceLoader.get_code(fullname) -- the module''s code object,
+	compiled from its source as source_to_code compiles it:
+	compile(source, path, ''exec'', dont_inherit=True).  runpy runs a module by
+	it (_get_module_details: code = loader.get_code(mod_name)), so run_module
+	of a module whose spec carried this loader -- the stdlib''s own runpy, a
+	package or submodule already imported -- raised AttributeError
+	(test_runpy test_library_module, test_package_imported_no_warning,
+	test_submodule_imported_warning).
+
+	A source file that cannot be read is CPython''s FileNotFoundError from
+	get_data, not get_source''s None: there is no code to answer."
+
+	| path source |
+	self ___checkName___: aName.
+	path := self @env0:dynamicInstVarAt: #'path'.
+	source := self get_source: aName.
+	source @env0:== None ifTrue: [^ (os instance) ___signalErrno: 2 filename: path].
+	^ (builtins instance) _compile: { source. path. 'exec'. 0. true } kw: nil
+
+]
+
+{ #category : 'Grail-Import' }
 PySourceFileLoader >> get_filename: aName [
 	"CPython''s FileLoader.get_filename(fullname) -- the path this loader loads
 	from."

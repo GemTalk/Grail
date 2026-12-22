@@ -11,6 +11,7 @@
 # are not files, and are not listed, as CPython does not list its built-ins.
 
 from collections import namedtuple
+from importlib.machinery import FileFinder, _LOADER_DETAILS
 import os
 import sys
 
@@ -20,18 +21,6 @@ ModuleInfo.__doc__ = 'A namedtuple with minimal info about a module.'
 # Grail loads .py sources and native .so extensions; nothing is compiled to
 # .pyc, so those are the suffixes a module name can come from.
 _SUFFIXES = ('.py', '.so')
-
-
-class _DirectoryFinder:
-    """The ``module_finder`` of a ModuleInfo: the directory the module was
-    found in, as ``path``, which is the part of CPython's FileFinder that
-    callers read."""
-
-    def __init__(self, path):
-        self.path = path
-
-    def __repr__(self):
-        return 'FileFinder(%r)' % (self.path,)
 
 
 def _module_name(filename):
@@ -48,7 +37,9 @@ def _iter_directory(path, prefix, yielded):
         filenames = sorted(os.listdir(path))
     except OSError:
         return
-    finder = _DirectoryFinder(path)
+    # A ModuleInfo's module_finder is the directory's FileFinder, as CPython's
+    # get_importer answers for it.
+    finder = FileFinder(path, *_LOADER_DETAILS)
     for fn in filenames:
         modname = _module_name(fn)
         if modname == '__init__' or modname in yielded:
@@ -157,7 +148,7 @@ def get_importer(path_item):
         except KeyError:
             pass
     if os.path.isdir(path_item):
-        return _DirectoryFinder(path_item)
+        return FileFinder(path_item, *_LOADER_DETAILS)
     for path_hook in list(sys.path_hooks):
         try:
             importer = path_hook(path_item)
