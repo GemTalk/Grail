@@ -47,12 +47,18 @@ class MetaPathFinder(metaclass=abc.ABCMeta):
     def invalidate_caches(self):
         """An optional method for clearing the finder's cache, if any."""
 
+# CPython registers BuiltinImporter, FrozenImporter and WindowsRegistryFinder
+# too; Grail's machinery has none of them.
+MetaPathFinder.register(machinery.PathFinder)
+
 
 class PathEntryFinder(metaclass=abc.ABCMeta):
     """Abstract base class for path entry finders used by PathFinder."""
 
     def invalidate_caches(self):
         """An optional method for clearing the finder's cache, if any."""
+
+PathEntryFinder.register(machinery.FileFinder)
 
 
 class ResourceLoader(Loader):
@@ -126,6 +132,9 @@ class FileLoader(ResourceLoader, ExecutionLoader):
     def get_source(self, fullname):
         return self.get_data(self.get_filename(fullname)).decode('utf-8')
 
+# CPython registers SourcelessFileLoader too; Grail keeps no bytecode.
+FileLoader.register(machinery.SourceFileLoader)
+
 
 class SourceLoader(ResourceLoader, ExecutionLoader):
     """Abstract base class for loading source code (and optionally any
@@ -143,3 +152,5 @@ class SourceLoader(ResourceLoader, ExecutionLoader):
 
     def get_source(self, fullname):
         return self.get_data(self.get_filename(fullname)).decode('utf-8')
+
+SourceLoader.register(machinery.SourceFileLoader)
