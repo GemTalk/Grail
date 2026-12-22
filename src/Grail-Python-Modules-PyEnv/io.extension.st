@@ -67,11 +67,14 @@ io >> ___registerGrailStreams___: aPyioModule [
 	the same way: none of them was even an io.IOBase.  http.client sends a
 	text-file body encoded only ``if isinstance(f, io.TextIOBase)'', so a
 	text file's str went out unencoded (test_httplib test_text_file_body).
-	TextIOWrapper is registered as a TextIOBase and FileIO as an IOBase.
-	NOT FileIO as a BufferedIOBase, though CPython's open(p, 'rb') answers a
-	BufferedReader: Grail's TextIOWrapper is a SUBCLASS of FileIO, so every
-	text file would then claim to be buffered binary as well -- a false
-	answer, where the missing one is only an absent one.
+	So every class of file is registered as what CPython's is, through the
+	bases they share as CPython's do: TextIOWrapper's as a TextIOBase,
+	FileIO's as a RawIOBase, the buffered classes' as a BufferedIOBase, and
+	theirs as an IOBase -- and each buffered class as _pyio's class of the
+	same name, which io.BufferedReader is here.  The buffered
+	classes stood in for by FileIO until open() answered them (#2782), and
+	FileIO could not be registered as buffered: TextIOWrapper was its
+	subclass, so every text file would have claimed to be binary as well.
 
 	Guarded: a _pyio that is missing any of the names must not stop io from
 	loading, since nothing else here needs the registration to have happened."
@@ -79,11 +82,16 @@ io >> ___registerGrailStreams___: aPyioModule [
 	[ | tb bb ib |
 	  tb := aPyioModule @env1:___pyAttrLoad___: #'TextIOBase'.
 	  tb @env1:register: StringIO.
-	  tb @env1:register: TextIOWrapper.
+	  tb @env1:register: GrailTextIOBase.
 	  bb := aPyioModule @env1:___pyAttrLoad___: #'BufferedIOBase'.
 	  bb @env1:register: BytesIO.
+	  bb @env1:register: GrailBufferedIOBase.
+	  #(#BufferedReader #BufferedWriter #BufferedRandom) @env0:do: [:name |
+		(aPyioModule @env1:___pyAttrLoad___: name)
+			@env1:register: (Python @env0:at: name)].
+	  (aPyioModule @env1:___pyAttrLoad___: #'RawIOBase') @env1:register: GrailRawIOBase.
 	  ib := aPyioModule @env1:___pyAttrLoad___: #'IOBase'.
-	  ib @env1:register: FileIO ]
+	  ib @env1:register: GrailIOBase ]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]
 

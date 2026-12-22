@@ -49,6 +49,20 @@ FileIO class >> ___checkDescriptorToOpen___: aDescriptor named: aName [
 ]
 
 { #category : 'Grail-Opening' }
+FileIO class >> ___classForBinary: isBinary buffering: buffering native: native readable: isReadable writable: isWritable [
+	"The class of the file open() makes over a GsFile, as CPython's open()
+	layers it: binary is buffered unless buffering is 0, which answers the raw
+	FileIO; text is Grail's TextIOWrapper for an encoding it decodes itself,
+	and otherwise the buffered binary file _pyio's TextIOWrapper is put over
+	(___codecText___:...)."
+
+	(isBinary @env0:not @env0:and: [native ~~ nil]) ifTrue: [^ TextIOWrapper].
+	(isBinary @env0:and: [buffering @env0:= 0]) ifTrue: [^ FileIO].
+	^ GrailIOBase ___bufferedClassReadable: isReadable writable: isWritable
+
+]
+
+{ #category : 'Grail-Opening' }
 FileIO class >> ___closedFileMessage [
 	"CPython's raw file says it without a full stop (Modules/_io/fileio.c:588)."
 
@@ -76,8 +90,17 @@ FileIO class >> ___closeOwnedDescriptor___: aDescriptor [
 
 { #category : 'Grail-Opening' }
 FileIO class >> ___codecText___: aFileIO mode: modeArg encoding: encodingArg errors: errorsArg newline: newlineArg [
-	"_pyio's TextIOWrapper over an open binary file, with ``mode'' set as
-	CPython's open() sets it.  An encoding the codec registry does not know
+	"Without line buffering."
+
+	^ self ___codecText___: aFileIO mode: modeArg encoding: encodingArg
+		errors: errorsArg newline: newlineArg lineBuffering: false
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO class >> ___codecText___: aFileIO mode: modeArg encoding: encodingArg errors: errorsArg newline: newlineArg lineBuffering: lineBuffering [
+	"_pyio's TextIOWrapper over an open buffered binary file, with ``mode'' set
+	as CPython's open() sets it.  An encoding the codec registry does not know
 	raises LookupError from here, and the binary file is closed first."
 
 	| text |
@@ -85,7 +108,8 @@ FileIO class >> ___codecText___: aFileIO mode: modeArg encoding: encodingArg err
 			@env1:value: { aFileIO.
 				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
 				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
-				(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg] }
+				(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg].
+				lineBuffering }
 			value: nil]
 		@env0:ifCurtailed: [aFileIO close].
 	text @env1:__setattr__: 'mode' _: modeArg.
@@ -273,21 +297,15 @@ FileIO class >> ___notWritableMessageFor: anAttributeName [
 ]
 
 { #category : 'Grail-Opening' }
-FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg [
-	"open(file, mode, encoding=encoding) with every later argument at its
-	default."
-
-	^ self ___open___: fileArg mode: modeArg encoding: encodingArg
-		errors: nil newline: nil closefd: true
-
-]
-
-{ #category : 'Grail-Opening' }
-FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: errorsArg newline: newlineArg closefd: closefdArg [
+FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encoding: encodingArg errors: errorsArg newline: newlineArg closefd: closefdArg [
 	"Master entry point behind the open() builtin and io.open().
 	Parses the Python mode string, maps it to a GsFile fopen mode
 	(always with 'b' - decoding is the TextIOWrapper's job), and
-	answers a FileIO (binary) or TextIOWrapper (text) instance.
+	answers what CPython's open() does: a BufferedReader, BufferedWriter or
+	BufferedRandom for a binary mode, the raw FileIO for one with
+	buffering=0, and a TextIOWrapper for a text mode (#2782).  They read and
+	write the GsFile directly, which buffers on its own; buffering only
+	chooses the class, and line buffering for text.
 
 	TEXT MODE HAS TWO IMPLEMENTATIONS.  Grail's own TextIOWrapper decodes
 	three encodings over the GsFile directly -- UTF-8, latin-1 and latin-9
@@ -304,7 +322,10 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 	``file'' may also be a descriptor, as in CPython -- see
 	___openDescriptor___:."
 
-	| file mode hasR hasW hasA hasX hasPlus hasB hasT count gsMode gsfile inst fd native errName errno |
+	| file mode hasR hasW hasA hasX hasPlus hasB hasT count gsMode gsfile inst fd native errName errno buffering isReadable isWritable lineBuffering |
+	"Converted first, as CPython's argument clinic does: ``buffering='x''' is a
+	TypeError whatever else is wrong."
+	buffering := bufferingArg == nil ifTrue: [-1] ifFalse: [bufferingArg ___asIndex___].
 	file := fileArg.
 	fd := nil.
 	(file isKindOf: CharacterCollection) ifFalse: [
@@ -372,6 +393,13 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 		ValueError ___signal___: 'binary mode doesn''t take an errors argument'].
 	(hasB @env0:and: [(newlineArg == nil @env0:or: [newlineArg == None]) @env0:not]) ifTrue: [
 		ValueError ___signal___: 'binary mode doesn''t take a newline argument'].
+	(hasB @env0:and: [buffering @env0:= 1]) ifTrue: [
+		warnings instance
+			___warn___: 'line buffering (buffering=1) isn''t supported in binary mode, the default buffer size will be used'
+			category: RuntimeWarning
+			stacklevel: 1].
+	isReadable := hasR @env0:or: [hasPlus].
+	isWritable := hasR @env0:not @env0:or: [hasPlus].
 	"``== true'' on every GsFile predicate here.  BOTH answer nil rather
 	than false when the probe itself errors -- and a path whose PARENT is a
 	plain file makes that ordinary (``open(''grail/x.txt'')'', where ./grail
@@ -386,11 +414,14 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 	(native ~~ nil @env0:and: [(FileIO ___nativeNewline___: newlineArg) @env0:not]) ifTrue: [
 		native := nil].
 	fd == nil ifFalse: [
+		(hasB @env0:not @env0:and: [buffering @env0:= 0]) ifTrue: [
+			^ ValueError ___signal___: 'can''t have unbuffered text I/O'].
 		(hasB @env0:not @env0:and: [(FileIO ___legalNewline___: newlineArg) @env0:not]) ifTrue: [
 			^ ValueError ___signal___: 'illegal newline value: ' @env0:, newlineArg].
 		^ FileIO ___openDescriptor___: fd mode: mode binary: hasB
-			readable: ((hasR) @env0:or: [hasPlus])
-			writable: ((hasR @env0:not) @env0:or: [hasPlus])
+			readable: isReadable
+			writable: isWritable
+			buffering: buffering
 			native: native encoding: encodingArg errors: errorsArg
 			newline: newlineArg closefd: closefdArg].
 	"An error names the argument as given -- bytes stay bytes -- as CPython's
@@ -424,24 +455,54 @@ FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: 
 				errno @env0:= 0 ifTrue: [errno := 2]].
 			^ (os instance) ___signalErrno: errno filename: errName].
 		OSError ___signal___: ('could not open file: ' @env0:, ((builtins @env0:___instance___) repr: errName) @env0:asString)].
+	"CPython's open() makes the file, then refuses text without a buffer, or
+	its TextIOWrapper refuses the newline, and the file is closed: the file
+	is left behind."
+	(hasB @env0:not @env0:and: [buffering @env0:= 0]) ifTrue: [
+		gsfile @env0:close.
+		^ ValueError ___signal___: 'can''t have unbuffered text I/O'].
 	(hasB @env0:not @env0:and: [(FileIO ___legalNewline___: newlineArg) @env0:not]) ifTrue: [
-		"CPython's open() makes the file, then its TextIOWrapper refuses the
-		value and the file is closed: the file is left behind."
 		gsfile @env0:close.
 		^ ValueError ___signal___: 'illegal newline value: ' @env0:, newlineArg].
-	inst := ((hasB @env0:or: [native == nil]) ifTrue: [FileIO] ifFalse: [TextIOWrapper]) @env0:new.
+	inst := (FileIO ___classForBinary: hasB buffering: buffering native: native
+		readable: isReadable writable: isWritable) @env0:new.
 	inst ___initGsFile___: gsfile
 		name: ((fileArg isKindOf: ByteArray) ifTrue: [fileArg] ifFalse: [file])
 		mode: mode
-		readable: ((hasR) @env0:or: [hasPlus])
-		writable: ((hasR @env0:not) @env0:or: [hasPlus]).
+		readable: isReadable
+		writable: isWritable.
 	hasB ifTrue: [^ inst ___renormaliseMode___].
+	"Text is line-buffered when asked, or on a terminal unless buffering says
+	otherwise, as in CPython."
+	lineBuffering := buffering @env0:= 1 @env0:or: [buffering @env0:< 0
+		@env0:and: [gsfile @env0:isTerminal == true]].
 	native == nil ifTrue: [
-		^ FileIO ___codecText___: inst mode: mode encoding: encodingArg
-			errors: errorsArg newline: newlineArg].
+		^ FileIO ___codecText___: inst ___renormaliseMode___ mode: mode encoding: encodingArg
+			errors: errorsArg newline: newlineArg lineBuffering: lineBuffering].
 	inst @env0:dynamicInstVarAt: #_encoding put: native.
 	inst @env0:dynamicInstVarAt: #_newline put: (newlineArg == None ifTrue: [nil] ifFalse: [newlineArg]).
+	lineBuffering ifTrue: [inst @env0:dynamicInstVarAt: #_lineBuffering put: true].
 	^ inst
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg [
+	"open(file, mode, encoding=encoding) with every later argument at its
+	default."
+
+	^ self ___open___: fileArg mode: modeArg encoding: encodingArg
+		errors: nil newline: nil closefd: true
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO class >> ___open___: fileArg mode: modeArg encoding: encodingArg errors: errorsArg newline: newlineArg closefd: closefdArg [
+	"open() with buffering at its default; see
+	___open___:mode:buffering:encoding:errors:newline:closefd:."
+
+	^ self ___open___: fileArg mode: modeArg buffering: -1 encoding: encodingArg
+		errors: errorsArg newline: newlineArg closefd: closefdArg
 
 ]
 
@@ -488,7 +549,7 @@ FileIO class >> ___openCompressedPath___: fileArg mode: modeArg [
 ]
 
 { #category : 'Grail-Opening' }
-FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: isReadable writable: isWritable native: native encoding: encodingArg errors: errorsArg newline: newlineArg closefd: closefdArg [
+FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: isReadable writable: isWritable buffering: buffering native: native encoding: encodingArg errors: errorsArg newline: newlineArg closefd: closefdArg [
 	"open(fd, ...) -- a file object over a descriptor this session already
 	has, as open(f.fileno(), 'rb', closefd=False) does (test_sax
 	test_expat_binary_file_int_name).  Two kinds qualify:
@@ -514,27 +575,40 @@ FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: i
 		@env0:and: [((owner @env0:dynamicInstVarAt: #_gsfile) @env0:fileDescriptor) @env0:= fd]])
 			ifTrue: [
 				gsfile := owner @env0:dynamicInstVarAt: #_gsfile.
-				inst := ((isBinary @env0:or: [native == nil]) ifTrue: [FileIO] ifFalse: [TextIOWrapper]) @env0:new.
+				inst := (self ___classForBinary: isBinary buffering: buffering native: native
+					readable: isReadable writable: isWritable) @env0:new.
 				inst ___initGsFile___: gsfile name: fd mode: mode
 					readable: isReadable writable: isWritable.
 				closefdArg ___isTruthy___ ifFalse: [
 					inst @env0:dynamicInstVarAt: #_closefd put: false].
 				isBinary ifTrue: [^ inst ___renormaliseMode___].
 				native == nil ifTrue: [
-					^ self ___codecText___: inst mode: mode encoding: encodingArg
-						errors: errorsArg newline: newlineArg].
+					^ self ___codecText___: inst ___renormaliseMode___ mode: mode encoding: encodingArg
+						errors: errorsArg newline: newlineArg lineBuffering: buffering @env0:= 1].
 				inst @env0:dynamicInstVarAt: #_encoding put: native.
 				inst @env0:dynamicInstVarAt: #_newline put: (newlineArg == None ifTrue: [nil] ifFalse: [newlineArg]).
+				buffering @env0:= 1 ifTrue: [inst @env0:dynamicInstVarAt: #_lineBuffering put: true].
 				^ inst].
 	(os ___openFds @env0:includes: fd) ifTrue: [
 		^ ((io instance) ___pyioModule___ @env1:___pyAttrLoad___: #'open')
-			@env1:value: { fd. mode. -1.
+			@env1:value: { fd. mode. buffering.
 				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
 				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
 				(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg].
 				closefdArg }
 			value: nil].
 	^ (os instance) ___signalErrno: 9
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: isReadable writable: isWritable native: native encoding: encodingArg errors: errorsArg newline: newlineArg closefd: closefdArg [
+	"With buffering at its default; see
+	___openDescriptor___:mode:binary:readable:writable:buffering:native:encoding:errors:newline:closefd:."
+
+	^ self ___openDescriptor___: fd mode: mode binary: isBinary readable: isReadable
+		writable: isWritable buffering: -1 native: native encoding: encodingArg
+		errors: errorsArg newline: newlineArg closefd: closefdArg
 
 ]
 
@@ -619,134 +693,65 @@ FileIO class >> _new: posArgs kw: kwArgs [
 
 { #category : 'Grail-Private' }
 FileIO >> ___checkDescriptor___ [
-	"EBADF once the descriptor under this open file is closed: CPython's FileIO
-	does not notice the close, so every operation that reaches the descriptor
-	fails as the system call does (test_fileio's ClosedFDRaises tests close
-	``f.fileno()'' under the file)."
+	"GrailIOBase's (#2782)."
 
-	self ___descriptorIsClosed___ ifTrue: [^ os instance ___signalErrno: 9]
+	^ super ___checkDescriptor___
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> ___descriptorIsClosed___ [
-	"Whether the descriptor under this file was closed while the file stayed
-	open: by os.close of the number fileno() handed out, or, for a file over a
-	borrowed descriptor, by the file that lent it.  Either closes the GsFile,
-	which is the one record of the descriptor."
+	"GrailIOBase's (#2782)."
 
-	^ (self @env0:dynamicInstVarAt: #_gsfile) @env0:isOpen == false
+	^ super ___descriptorIsClosed___
 
 ]
 
 { #category : 'Grail-Opening' }
 FileIO >> ___initGsFile___: gsfile name: aName mode: aMode readable: isReadable writable: isWritable [
-	"Stamp the bookkeeping instVars every FileIO needs onto SELF, among them
-	the number of its descriptor, which fileno() answers once the descriptor is
-	closed underneath (see ___checkDescriptor___).
+	"GrailIOBase's (#2782)."
 
-	Extracted so the open() path and the ``io.FileIO(name, mode)'' constructor
-	initialise an instance the same way.  open() builds the instance itself (it
-	chooses FileIO vs TextIOWrapper from the mode); the constructor cannot, since
-	the class is already fixed -- and is usually a SUBCLASS."
-
-	self @env0:dynamicInstVarAt: #_gsfile put: gsfile.
-	self @env0:dynamicInstVarAt: #_name put: aName.
-	self @env0:dynamicInstVarAt: #name put: aName.
-	self @env0:dynamicInstVarAt: #_mode put: aMode.
-	self @env0:dynamicInstVarAt: #_closed put: false.
-	self @env0:dynamicInstVarAt: #_readable put: isReadable.
-	self @env0:dynamicInstVarAt: #_writable put: isWritable.
-	self @env0:dynamicInstVarAt: #_fileno put: gsfile @env0:fileDescriptor.
-	^ self
+	^ super ___initGsFile___: gsfile name: aName mode: aMode readable: isReadable writable: isWritable
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> ___ioRead___: n [
-	"read(size=-1) - read up to size bytes; -1 / None means to EOF."
+	"GrailIOBase's (#2782)."
 
-	self _checkReadable.
-	(n == nil @env0:or: [n == None @env0:or: [n @env0:< 0]]) ifTrue: [
-		^ (self _readToEnd) @env0:asByteArray].
-	^ (self _rawRead: n) @env0:asByteArray
+	^ super ___ioRead___: n
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> ___ioReadline___: limit [
-	self _checkReadable.
-	^ (self _rawReadline: limit) @env0:asByteArray
+	"GrailIOBase's (#2782)."
+
+	^ super ___ioReadline___: limit
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> ___ioReadlines___: aHint [
-	"readlines(hint): the lines up to the one that brings their total size to
-	hint; None, or a hint that is not positive, reads every one, as
-	IOBase.readlines does."
+	"GrailIOBase's (#2782)."
 
-	| hint out line total |
-	self _checkReadable.
-	hint := aHint == None ifTrue: [-1] ifFalse: [aHint ___asIndex___].
-	out := list ___new___.
-	total := 0.
-	[
-		line := self readline.
-		line @env0:isEmpty
-	] @env0:whileFalse: [
-		out append: line.
-		total := total @env0:+ line @env0:size.
-		(hint @env0:> 0 @env0:and: [total @env0:>= hint]) ifTrue: [^ out]].
-	^ out
+	^ super ___ioReadlines___: aHint
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> ___ioSeek___: pos whence: whence [
-	"seek(pos, whence=0): 0=set, 1=cur, 2=end.  Byte offsets."
+	"GrailIOBase's (#2782)."
 
-	| f |
-	self _checkOpen.
-	self ___checkDescriptor___.
-	f := self @env0:dynamicInstVarAt: #_gsfile.
-	whence @env0:= 0 ifTrue: [
-		pos @env0:< 0 ifTrue: [
-			ValueError ___signal___: ('negative seek position ' @env0:, pos @env0:printString)].
-		f @env0:position: pos]
-	ifFalse: [whence @env0:= 1 ifTrue: [
-		"GsFile seekFromCurrent: rejects negative offsets; skip: does a
-		proper relative seek in both directions."
-		f @env0:skip: pos]
-	ifFalse: [whence @env0:= 2 ifTrue: [f @env0:seekFromEnd: pos]
-	ifFalse: [
-		ValueError ___signal___: 'whence must be 0, 1, or 2'
-	]]].
-	^ f @env0:position
+	^ super ___ioSeek___: pos whence: whence
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> ___ioTruncate___: size [
-	"FileIO.truncate(size=None) (Modules/_io/fileio.c,
-	_io_FileIO_truncate_impl): ftruncate(2) on the descriptor -- to the current
-	position when no size is given -- answering the size and leaving the
-	position where it was.  The GsFile's buffered writes go first, so the
-	descriptor holds them; flushing a file open for reading and writing moves
-	the GsFile to the end of what it had read ahead, so the position is put
-	back.  It used to refuse outright (test_fileio testTruncate)."
+	"GrailIOBase's (#2782)."
 
-	| gsfile position length |
-	self _checkWritable.
-	gsfile := self @env0:dynamicInstVarAt: #_gsfile.
-	position := self tell.
-	gsfile @env0:flush.
-	gsfile @env0:position: position.
-	length := (size == nil or: [size == None])
-		ifTrue: [position]
-		ifFalse: [size ___asIndex___].
-	(os instance) ftruncate: self fileno _: length.
-	^ length
+	^ super ___ioTruncate___: size
 
 ]
 
@@ -764,14 +769,9 @@ FileIO >> ___modeAndClosefdRepr___ [
 
 { #category : 'Grail-Private' }
 FileIO >> ___numberOfClosedDescriptor___ [
-	"The number the descriptor closed underneath had, as ___initGsFile___...
-	recorded it."
+	"GrailIOBase's (#2782)."
 
-	| fd |
-	fd := self @env0:dynamicInstVarAt: #_fileno.
-	((fd isKindOf: Integer) and: [fd @env0:>= 0]) ifFalse: [
-		^ OSError ___signal___: FileIO ___filenoUnavailableMessage].
-	^ fd
+	^ super ___numberOfClosedDescriptor___
 
 ]
 
@@ -871,6 +871,7 @@ FileIO >> ___openPath___: aPath mode: aBinaryMode closefd: aClosefd [
 	opened := FileIO
 		___open___: aPath
 		mode: aBinaryMode
+		buffering: 0
 		encoding: nil
 		errors: nil
 		newline: nil
@@ -889,10 +890,9 @@ FileIO >> ___openPath___: aPath mode: aBinaryMode closefd: aClosefd [
 
 { #category : 'Grail-Printing' }
 FileIO >> ___optionalAttribute___: aName [
-	"The attribute, or nil when the file has none: PyObject_GetOptionalAttr,
-	which the reprs read the name and the mode with."
+	"GrailIOBase's (#2782)."
 
-	^ [self ___pyAttrLoad___: aName] @env0:on: AttributeError do: [:error | nil]
+	^ super ___optionalAttribute___: aName
 
 ]
 
@@ -907,89 +907,57 @@ FileIO >> ___readOnlyAttributeNames___ [
 
 { #category : 'Grail-Opening' }
 FileIO >> ___renormaliseMode___ [
-	"Report ``mode'' as CPython's FileIO does (Modules/_io/fileio.c,
-	mode_string): by what the file can do, not how the mode was spelt --
-	'xb' or 'ab' for a created or appending file, with a '+' when it also
-	reads, 'rb+' for any other file that reads and writes (so 'w+b' too),
-	and 'rb' or 'wb' otherwise.
+	"GrailIOBase's (#2782)."
 
-	open() keeps the mode string the caller passed for a TEXT file, which is
-	right -- ``open(p).mode'' is 'r' there too.  A binary file's mode is its
-	raw file's, so open() normalises that one as well: ``open(p,
-	'w+b').mode'' is 'rb+'."
-
-	| mode plus |
-	mode := self @env0:dynamicInstVarAt: #_mode.
-	(mode isKindOf: CharacterCollection) ifFalse: [^ self].
-	plus := (mode @env0:includes: $+) ifTrue: ['+'] ifFalse: [''].
-	self @env0:dynamicInstVarAt: #_mode put: ((mode @env0:includes: $x)
-		ifTrue: ['xb' @env0:, plus]
-		ifFalse: [(mode @env0:includes: $a)
-			ifTrue: ['ab' @env0:, plus]
-			ifFalse: [plus @env0:isEmpty
-				ifTrue: [(mode @env0:includes: $r) ifTrue: ['rb'] ifFalse: ['wb']]
-				ifFalse: ['rb+']]]).
-	^ self
+	^ super ___renormaliseMode___
 
 ]
 
 { #category : 'Grail-Printing' }
 FileIO >> ___withReprGuard___: aBlock [
-	"Py_ReprEnter: a repr re-entered on a file already being repr'd -- whose
-	name is the file itself -- is CPython's RuntimeError, not a recursion.  The
-	seen set is the #GrailReprSeen session set the containers' reprs use."
+	"GrailIOBase's (#2782)."
 
-	| seen |
-	seen := SessionTemps @env0:current @env0:at: #GrailReprSeen otherwise: nil.
-	seen @env0:isNil ifTrue: [
-		seen := IdentitySet @env0:new.
-		SessionTemps @env0:current @env0:at: #GrailReprSeen put: seen].
-	(seen @env0:includes: self) ifTrue: [
-		^ RuntimeError ___signal___:
-			(FileIO ___reentrantReprMessageFor: self ___pyTypeNameForError___)].
-	seen @env0:add: self.
-	^ aBlock @env0:ensure: [seen @env0:remove: self ifAbsent: [nil]]
+	^ super ___withReprGuard___: aBlock
 
 ]
 
 { #category : 'Grail-Attribute Access' }
 FileIO >> __delattr__: name [
-	"A read-only attribute cannot be deleted either: CPython's getset with no
-	setter refuses a delete in the words it refuses an assignment in."
+	"GrailIOBase's (#2782)."
 
-	(self ___readOnlyAttributeNames___ @env0:includes: name @env0:asString) ifTrue: [
-		^ AttributeError ___signal___: (FileIO ___notWritableMessageFor: name)].
 	^ super __delattr__: name
 
 ]
 
 { #category : 'Grail-Context manager' }
 FileIO >> __enter__ [
-	^ self
+	"GrailIOBase's (#2782)."
+
+	^ super __enter__
 
 ]
 
 { #category : 'Grail-Context manager' }
 FileIO >> __exit__: a _: b _: c [
-	self close.
-	^ false
+	"GrailIOBase's (#2782)."
+
+	^ super __exit__: a _: b _: c
 
 ]
 
 { #category : 'Grail-Iter protocol' }
 FileIO >> __iter__ [
-	^ self
+	"GrailIOBase's (#2782)."
+
+	^ super __iter__
 
 ]
 
 { #category : 'Grail-Iter protocol' }
 FileIO >> __next__ [
-	| line |
-	line := self readline.
-	line @env0:isEmpty ifTrue: [
-		StopIteration ___signal___: ''
-	].
-	^ line
+	"GrailIOBase's (#2782)."
+
+	^ super __next__
 
 ]
 
@@ -1017,13 +985,8 @@ FileIO >> __repr__ [
 
 { #category : 'Grail-Attribute Access' }
 FileIO >> __setattr__: name _: value [
-	"mode and closed are getsets with no setter in CPython: assigning one is
-	AttributeError.  Grail's are reader methods, and a store beside one made
-	a dynamic instVar the reader then ignored, so the assignment silently did
-	nothing (test_fileio testAttributes)."
+	"GrailIOBase's (#2782)."
 
-	(self ___readOnlyAttributeNames___ @env0:includes: name @env0:asString) ifTrue: [
-		^ AttributeError ___signal___: (FileIO ___notWritableMessageFor: name)].
 	^ super __setattr__: name _: value
 
 ]
@@ -1044,117 +1007,73 @@ FileIO >> _blksize [
 
 { #category : 'Grail-Private' }
 FileIO >> _checkOpen [
-	(self @env0:dynamicInstVarAt: #_closed) == true ifTrue: [
-		ValueError ___signal___: self @env0:class ___closedFileMessage]
+	"GrailIOBase's (#2782)."
+
+	^ super _checkOpen
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> _checkReadable [
-	self _checkOpen.
-	(self @env0:dynamicInstVarAt: #_readable) == true ifFalse: [
-		UnsupportedOperation ___signal___: self @env0:class ___notOpenForReadingMessage].
-	self ___checkDescriptor___
+	"GrailIOBase's (#2782)."
+
+	^ super _checkReadable
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> _checkWritable [
-	self _checkOpen.
-	(self @env0:dynamicInstVarAt: #_writable) == true ifFalse: [
-		UnsupportedOperation ___signal___: self @env0:class ___notOpenForWritingMessage].
-	self ___checkDescriptor___
+	"GrailIOBase's (#2782)."
+
+	^ super _checkWritable
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> _rawRead: n [
-	"Read up to n bytes from the GsFile; answer a raw byte String
-	(possibly empty - GsFile next: answers nil at EOF)."
+	"GrailIOBase's (#2782)."
 
-	| f r |
-	n @env0:<= 0 ifTrue: [^ String @env0:new].
-	f := self @env0:dynamicInstVarAt: #_gsfile.
-	r := f @env0:next: n.
-	r == nil ifTrue: [^ String @env0:new].
-	^ r
+	^ super _rawRead: n
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> _rawReadline: limit [
-	"Read one line including its trailing \n (GsFile nextLine keeps the
-	terminator).  A non-negative limit caps the read at `limit` bytes,
-	repositioning the file just past the returned chunk."
+	"GrailIOBase's (#2782)."
 
-	| f start line |
-	f := self @env0:dynamicInstVarAt: #_gsfile.
-	start := f @env0:position.
-	line := f @env0:nextLine.
-	line == nil ifTrue: [^ String @env0:new].
-	(limit == nil @env0:or: [limit == None @env0:or: [limit @env0:< 0]]) ifFalse: [
-		line @env0:size @env0:> limit ifTrue: [
-			line := line @env0:copyFrom: 1 to: limit.
-			f @env0:position: start @env0:+ limit]].
-	^ line
+	^ super _rawReadline: limit
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> _readToEnd [
-	"Read everything from the current position.  Plain files size the
-	read from fileSize; gzip-compressed GsFiles report the COMPRESSED
-	size there, so streams flagged #_streamOnly chunk-read until EOF."
+	"GrailIOBase's (#2782)."
 
-	| out chunk |
-	(self @env0:dynamicInstVarAt: #_streamOnly) == true ifFalse: [
-		^ self _rawRead: (self _remaining)].
-	out := String @env0:new.
-	[
-		chunk := (self @env0:dynamicInstVarAt: #_gsfile) @env0:next: 65536.
-		chunk == nil
-	] @env0:whileFalse: [out := out @env0:, chunk].
-	^ out
+	^ super _readToEnd
 
 ]
 
 { #category : 'Grail-Private' }
 FileIO >> _remaining [
-	| f |
-	f := self @env0:dynamicInstVarAt: #_gsfile.
-	^ (f @env0:fileSize @env0:- f @env0:position) @env0:max: 0
+	"GrailIOBase's (#2782)."
+
+	^ super _remaining
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> close [
-	"Idempotent, like CPython.  A file opened over a borrowed descriptor
-	with closefd=False leaves the GsFile to its owner.
+	"GrailIOBase's (#2782)."
 
-	A file whose descriptor was closed underneath still closes, and then
-	reports EBADF: CPython's close(2) fails after the file has let go of the
-	descriptor, so a second close() is quiet."
-
-	| gsfile owners fd lostDescriptor |
-	(self @env0:dynamicInstVarAt: #_closed) == true ifTrue: [^ None].
-	gsfile := self @env0:dynamicInstVarAt: #_gsfile.
-	owners := SessionTemps @env0:current @env0:at: #'Grail_io_fd_owners' ifAbsent: [nil].
-	owners == nil ifFalse: [
-		fd := gsfile @env0:fileDescriptor.
-		((fd isKindOf: SmallInteger) @env0:and: [(owners @env0:at: fd ifAbsent: [nil]) == self])
-			ifTrue: [owners @env0:removeKey: fd]].
-	lostDescriptor := self ___descriptorIsClosed___.
-	(self @env0:dynamicInstVarAt: #_closefd) == false ifFalse: [gsfile @env0:close].
-	self @env0:dynamicInstVarAt: #_closed put: true.
-	(lostDescriptor @env0:and: [(self @env0:dynamicInstVarAt: #_closefd) ~~ false])
-		ifTrue: [^ os instance ___signalErrno: 9].
-	^ None
+	^ super close
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> closed [
-	^ (self @env0:dynamicInstVarAt: #_closed)
+	"GrailIOBase's (#2782)."
+
+	^ super closed
 
 ]
 
@@ -1170,93 +1089,65 @@ FileIO >> closefd [
 
 { #category : 'Grail-State' }
 FileIO >> fileno [
-	"io.IOBase.fileno() — the underlying OS file descriptor.
+	"GrailIOBase's (#2782)."
 
-	This used to refuse outright.  It need not: every open server-side
-	GsFile carries a real fd, which ``GsFile >> _open:mode:onClient:''
-	fills in from the GsfGetFileDesc user action and ``IO >>
-	fileDescriptor'' answers.
-
-	Two cases still have no descriptor to report, and CPython's own
-	contract for them is OSError (``UnsupportedOperation'' is an OSError
-	subclass): a client-side file, where the fd lives in the client
-	process and is -1 here, and a compressed stream, which GsFile drives
-	through zlib rather than a plain descriptor.
-
-	A descriptor closed underneath leaves the GsFile with none, and fileno()
-	still answers its number, as CPython's does: it reads the number, not the
-	descriptor."
-
-	| fd |
-	self _checkOpen.
-	self ___descriptorIsClosed___ ifTrue: [^ self ___numberOfClosedDescriptor___].
-	fd := (self @env0:dynamicInstVarAt: #_gsfile) @env0:fileDescriptor.
-	((fd isKindOf: Integer) and: [fd @env0:>= 0]) ifFalse: [
-		OSError ___signal___: FileIO ___filenoUnavailableMessage
-	].
-	"Remembered, so open(fd) can find the file it belongs to."
-	FileIO ___fdOwners___ @env0:at: fd put: self.
-	^ fd
+	^ super fileno
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> flush [
-	self _checkOpen.
-	(self @env0:dynamicInstVarAt: #_gsfile) @env0:flush.
-	^ None
+	"GrailIOBase's (#2782)."
+
+	^ super flush
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> isatty [
-	"Whether this stream is attached to a terminal.  GsFile answers this
-	for the standard streams (``isTerminal'' tests the file kind); it was
-	previously hardcoded false, which made ``sys.stdout.isatty()'' lie in
-	an interactive topaz session."
+	"GrailIOBase's (#2782)."
 
-	self _checkOpen.
-	self ___descriptorIsClosed___ ifTrue: [^ false].
-	^ ((self @env0:dynamicInstVarAt: #_gsfile) @env0:isTerminal) == true
+	^ super isatty
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> mode [
-	^ (self @env0:dynamicInstVarAt: #_mode)
+	"GrailIOBase's (#2782)."
+
+	^ super mode
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> name [
-	"The name is an ordinary attribute, as CPython's is: stored when the file
-	is made (___initGsFile___), so this reader is reached only once it is
-	gone -- ``del f.name'' -- or by a Smalltalk send, and answers what the
-	attribute read would."
+	"GrailIOBase's (#2782)."
 
-	| stored |
-	stored := self @env0:dynamicInstVarAt: #name.
-	stored == nil ifTrue: [^ AttributeError @env0:___signalMissing___: #name on: self].
-	^ stored
+	^ super name
 
 ]
 
 { #category : 'Grail-Reading' }
 FileIO >> read [
-	^ self ___ioRead___: -1
+	"GrailIOBase's (#2782)."
+
+	^ super read
 
 ]
 
 { #category : 'Grail-Reading' }
 FileIO >> read: n [
-	^ self ___ioRead___: n
+	"GrailIOBase's (#2782)."
+
+	^ super read: n
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> readable [
-	self _checkOpen.
-	^ (self @env0:dynamicInstVarAt: #_readable) == true
+	"GrailIOBase's (#2782)."
+
+	^ super readable
 
 ]
 
@@ -1275,139 +1166,112 @@ FileIO >> readall [
 
 { #category : 'Grail-Reading' }
 FileIO >> readinto: aBuffer [
-	"FileIO.readinto(b): read as many bytes as the writable buffer b holds -- a
-	bytearray, a memoryview whatever its shape, or an array.array -- into it,
-	and answer how many arrived.  The buffer is refused before the file is asked
-	anything, as CPython's argument conversion runs first."
+	"GrailIOBase's, which the buffered files share."
 
-	^ os instance ___withWritableWindowOf: aBuffer argument: 1 do: [:window |
-		| data |
-		self _checkReadable.
-		data := (self _rawRead: (window @env0:at: 3)) @env0:asByteArray.
-		data @env0:isEmpty ifFalse: [
-			(window @env0:at: 1)
-				@env0:replaceFrom: (window @env0:at: 2) @env0:+ 1
-				to: (window @env0:at: 2) @env0:+ data @env0:size
-				with: data
-				startingAt: 1].
-		data @env0:size]
+	^ self ___readInto___: aBuffer
 
 ]
 
 { #category : 'Grail-Reading' }
 FileIO >> readline [
-	^ self ___ioReadline___: -1
+	"GrailIOBase's (#2782)."
+
+	^ super readline
 
 ]
 
 { #category : 'Grail-Reading' }
 FileIO >> readline: limit [
-	^ self ___ioReadline___: limit
+	"GrailIOBase's (#2782)."
+
+	^ super readline: limit
 
 ]
 
 { #category : 'Grail-Reading' }
 FileIO >> readlines [
-	"Read all remaining lines into a list.  Goes through self readline
-	so the TextIOWrapper subclass inherits this unchanged."
+	"GrailIOBase's (#2782)."
 
-	^ self ___ioReadlines___: None
+	^ super readlines
 
 ]
 
 { #category : 'Grail-Reading' }
 FileIO >> readlines: aHint [
+	"GrailIOBase's (#2782)."
 
-	^ self ___ioReadlines___: aHint
+	^ super readlines: aHint
 
 ]
 
 { #category : 'Grail-Position' }
 FileIO >> seek: pos [
-	^ self ___ioSeek___: pos whence: 0
+	"GrailIOBase's (#2782)."
+
+	^ super seek: pos
 
 ]
 
 { #category : 'Grail-Position' }
 FileIO >> seek: pos _: whence [
-	^ self ___ioSeek___: pos whence: whence
+	"GrailIOBase's (#2782)."
+
+	^ super seek: pos _: whence
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> seekable [
-	"False once the descriptor is closed underneath, where CPython's lseek
-	fails."
+	"GrailIOBase's (#2782)."
 
-	self _checkOpen.
-	^ self ___descriptorIsClosed___ @env0:not
+	^ super seekable
 
 ]
 
 { #category : 'Grail-Position' }
 FileIO >> tell [
-	self _checkOpen.
-	self ___checkDescriptor___.
-	^ (self @env0:dynamicInstVarAt: #_gsfile) @env0:position
+	"GrailIOBase's (#2782)."
+
+	^ super tell
 
 ]
 
 { #category : 'Grail-Position' }
 FileIO >> truncate [
-	^ self ___ioTruncate___: nil
+	"GrailIOBase's (#2782)."
+
+	^ super truncate
 
 ]
 
 { #category : 'Grail-Position' }
 FileIO >> truncate: size [
-	^ self ___ioTruncate___: size
+	"GrailIOBase's (#2782)."
+
+	^ super truncate: size
 
 ]
 
 { #category : 'Grail-State' }
 FileIO >> writable [
-	self _checkOpen.
-	^ (self @env0:dynamicInstVarAt: #_writable) == true
+	"GrailIOBase's (#2782)."
+
+	^ super writable
 
 ]
 
 { #category : 'Grail-Writing' }
 FileIO >> write: data [
-	"Write bytes; answer the byte count (CPython contract)."
+	"GrailIOBase's (#2782)."
 
-	| bytes f r |
-	self _checkWritable.
-	"Any buffer, as CPython's ``y*'' converter reads one -- an array, a
-	memoryview -- and anything else is its TypeError.  It sent asByteArray to
-	whatever it was given, which an array and an int both answered with a
-	MessageNotUnderstood no Python code could catch (test_fileio
-	testWritelinesError)."
-	bytes := (data isKindOf: ByteArray)
-		ifTrue: [data]
-		ifFalse: [ByteArray ___bytesOfBuffer___: data].
-	bytes @env0:isEmpty ifTrue: [^ 0].
-	f := self @env0:dynamicInstVarAt: #_gsfile.
-	r := f @env0:nextPutAllBytes: bytes.
-	r == nil ifTrue: [
-		OSError ___signal___: ('write failed: ' @env0:, (self @env0:dynamicInstVarAt: #_name))].
-	^ bytes @env0:size
+	^ super write: data
 
 ]
 
 { #category : 'Grail-Writing' }
 FileIO >> writelines: lines [
-	"Write each element of lines in order.  Iterate LAZILY via the Python
-	protocol (__iter__/__next__), NOT a Smalltalk #do:: a non-iterable
-	argument (None/int) then raises a catchable TypeError instead of a #do:
-	MessageNotUnderstood, and a dict yields its KEYS -- matching CPython
-	(test_iter test_writelines).  A text file is a TextIOWrapper < FileIO, so
-	it inherits this."
+	"GrailIOBase's (#2782)."
 
-	| it |
-	self _checkWritable.
-	it := lines __iter__.
-	[true] @env0:whileTrue: [ | line |
-		line := [it __next__] @env0:on: StopIteration do: [:ex | ^ None].
-		self write: line]
+	^ super writelines: lines
 
 ]

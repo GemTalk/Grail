@@ -8488,10 +8488,11 @@ builtins >> _open: positional kw: kwargs [
 	"Python builtin open(file, mode='r', buffering=-1, encoding=None,
 	errors=None, newline=None, closefd=True, opener=None) — varargs fast
 	path for kwarg call shapes like open(p, encoding='utf-8').
-	buffering and opener are accepted and ignored (GsFile buffers
-	internally).  errors and newline choose the text implementation (see
-	FileIO class >> ___open___:mode:encoding:errors:newline:closefd:), and
-	closefd matters for a descriptor."
+	opener is accepted and ignored.  buffering chooses the class of a binary
+	file and line buffering for text, errors and newline the text
+	implementation (see FileIO class >>
+	___open___:mode:buffering:encoding:errors:newline:closefd:), and closefd
+	matters for a descriptor."
 
 	| nargs file mode encoding arg |
 	TypeError @env0:___refuseKeywordsIn___: kwargs
@@ -8519,7 +8520,9 @@ builtins >> _open: positional kw: kwargs [
 					ifTrue: [default]
 					ifFalse: [kwargs @env0:at: key ifAbsent: [default]]]].
 	encoding := arg value: 4 value: 'encoding' value: nil.
-	^ FileIO ___open___: file mode: mode encoding: encoding
+	^ FileIO ___open___: file mode: mode
+		buffering: (arg value: 3 value: 'buffering' value: nil)
+		encoding: encoding
 		errors: (arg value: 5 value: 'errors' value: nil)
 		newline: (arg value: 6 value: 'newline' value: nil)
 		closefd: (arg value: 7 value: 'closefd' value: true)
@@ -10094,19 +10097,20 @@ builtins >> open: file _: mode [
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> open: file _: mode _: buffering [
-	"Python builtin open(file, mode, buffering) — fixed-arity fast path.
-	buffering is accepted and ignored (GsFile buffers internally)."
+	"Python builtin open(file, mode, buffering) — fixed-arity fast path."
 
-	^ FileIO ___open___: file mode: mode encoding: nil
+	^ FileIO ___open___: file mode: mode buffering: buffering encoding: nil
+		errors: nil newline: nil closefd: true
 
 ]
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> open: file _: mode _: buffering _: encoding [
 	"Python builtin open(file, mode, buffering, encoding) — fixed-arity
-	fast path.  buffering is accepted and ignored."
+	fast path."
 
-	^ FileIO ___open___: file mode: mode encoding: encoding
+	^ FileIO ___open___: file mode: mode buffering: buffering encoding: encoding
+		errors: nil newline: nil closefd: true
 
 ]
 
