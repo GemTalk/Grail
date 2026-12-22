@@ -15,8 +15,9 @@ output pushnew runClassSchemaTest.out
 ! each class-level edit, checks that the import refuses and that the named
 ! command moves the data rather than stranding it.  Session 2 does what an
 ! install's redeploy (scripts/redeployModules.gs) does with a class the source
-! stopped defining, for a module of its own.  Session 3 logs in fresh and
-! leaves the repository clean.
+! stopped defining, for a module of its own.  Session 2b does the same where
+! the instances are held by the refused module's own globals.  Session 3 logs
+! in fresh and leaves the repository clean.
 iferr 1 where
 iferr 2 output pop
 iferr 3 where
@@ -400,6 +401,247 @@ import gemdb
 gemdb.root.pop("grail_clsvanish_held", None)
 gemdb.commit()
 '.
+  [GsFile removeServerFile: path] on: Error do: [:e | ].
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  System commit
+].
+UserGlobals at: #'Grail_clsschema_failures'
+  put: (UserGlobals at: #'Grail_clsschema_failures' otherwise: 1) + failures.
+System commit
+%
+logout
+
+! ===========================================================================
+! Session 2b -- an install releases what only the refused module's globals
+! held.
+! ===========================================================================
+! A vanished class's instances, held by the module's own globals, read as
+! reachable after the abort that undoes the refused rebuild, though the
+! rebuild drops or re-binds every one of those globals.  The install does what
+! the rebuild would to them, commits that, scans again, and drops the class
+! (importlib ___grailReleaseInstances___:heldBy:).  Where an instance is also
+! held somewhere else, the globals are put back and the refusal stands.
+! Measured case: zipimport's _bootstrap = _FrozenNames(...).
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out failures check evalPython path modName f r reg dropped load inst names sameNames report |
+out := GsFile stdout.
+failures := 0.
+check := [:label :ok |
+  ok
+    ifTrue: [out nextPutAll: '  PASS  ', label; cr]
+    ifFalse: [failures := failures + 1. out nextPutAll: '  FAIL  ', label; cr]].
+evalPython := [:src |
+  | moduleScope scope module |
+  moduleScope := SymbolDictionary new.
+  scope := System myUserProfile symbolList copy.
+  scope insertObject: moduleScope at: 1.
+  module := ModuleAst parseSource: src.
+  module useTempsForBlock: false.
+  module ensureModuleScope: moduleScope.
+  module evaluateWithScope: scope].
+modName := 'grail_clsreach_' , System myUserProfile userId asString.
+path := '/tmp/' , modName , '.py'.
+load := [:source |
+  f := GsFile openWriteOnServer: path.
+  f nextPutAll: source.
+  f close.
+  (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+  [importlib loadModuleFromPath: path name: modName. 'ran']
+    on: ImportError do: [:ex | ex return: 'refused']].
+names := [:m | | pairs out2 |
+  "Its globals' names, dunders aside, as a Set: compared as a set, because
+  Unicode comparison mode orders Strings by ICU collation."
+  out2 := Set new.
+  pairs := m ___storedGlobalPairs___.
+  1 to: pairs size by: 2 do: [:i |
+    ((pairs at: i) asString beginsWith: '__') ifFalse: [out2 add: (pairs at: i) asString]].
+  out2].
+sameNames := [:set :expected | set size = expected size and: [expected allSatisfy: [:n | set includes: n]]].
+report := OrderedCollection new.
+"SELF-HEAL: a run that stopped part-way leaves its deployment behind."
+importlib ___forgetCanonicalModule___: modName.
+(importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+evalPython value: '
+import gemdb
+gemdb.root.pop("grail_clsreach_pin", None)
+gemdb.root.pop("grail_clsreach_ghost", None)
+gemdb.commit()
+'.
+System commit.
+SessionTemps current at: #'GrailInstanceScanReport' put: [:msg | report add: msg].
+"Revision 1: three instances of Gone, held by _only, by a list LIST holds, and
+by held; and a Pinned that gemdb.root holds as well."
+load value: 'import gemdb
+
+
+class Keep:
+    pass
+
+
+class Gone:
+    pass
+
+
+class Pinned:
+    pass
+
+
+_only = Gone()
+LIST = [Gone()]
+held = Gone()
+_pin = Pinned()
+gemdb.root["grail_clsreach_pin"] = _pin
+'.
+System commitTransaction ifFalse: [^ self error: 'reach setup: the fixture commit failed'].
+inst := importlib ___canonicalModules___ at: modName otherwise: nil.
+check value: 'the fixture is deployed' value: inst notNil.
+[
+"11. Gone and Pinned both vanish.  Gone's instances hang only from the
+module, but Pinned's is in gemdb.root too: the globals go, the scan finds it
+still reachable, and they are put back."
+r := load value: 'import gemdb
+
+
+class Keep:
+    pass
+
+
+held = None
+'.
+check value: 'two vanished classes are refused at import' value: r = 'refused'.
+System abortTransaction.
+dropped := importlib ___grailDropUninhabitedVanishedClasses___.
+reg := importlib ___canonicalClassRegistry___.
+check value: 'an install drops nothing while an instance is held elsewhere'
+  value: (dropped isEmpty
+    and: [(reg at: modName , '.Gone' otherwise: nil) notNil
+    and: [(reg at: modName , '.Pinned' otherwise: nil) notNil]]).
+check value: 'and the module keeps every global it had: got ' , (names value: inst) asArray printString
+  value: (sameNames value: (names value: inst) value: #('Gone' 'Keep' 'LIST' 'Pinned' '_only' '_pin' 'gemdb' 'held')).
+check value: 'held is still the Gone it was'
+  value: (inst dynamicInstVarAt: #held) class == (reg at: modName , '.Gone').
+check value: 'and nothing is left to commit' value: System needsCommit not.
+
+"12. Only Gone vanishes, and held is re-bound: every instance is released,
+Gone is dropped, the module rebuilds, and Pinned's instance is untouched."
+report removeAll: report copy.
+r := load value: 'import gemdb
+
+
+class Keep:
+    pass
+
+
+class Pinned:
+    pass
+
+
+_pin = gemdb.root["grail_clsreach_pin"]
+held = None
+'.
+check value: 'the vanished class is refused at import' value: r = 'refused'.
+System abortTransaction.
+dropped := importlib ___grailDropUninhabitedVanishedClasses___.
+check value: 'an install drops the vanished class only its module''s globals held: got '
+    , dropped printString , ' ' , report asArray printString
+  value: dropped asArray = (Array with: modName , '.Gone').
+check value: 'and says what it scanned for'
+  value: (report detect: [:m | (m indexOfSubCollection: modName , '.Gone: 3 instance(s) on disk' startingAt: 1) > 0]
+    ifNone: [nil]) notNil.
+(importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
+r := [importlib loadModuleFromPath: path name: modName. 'ran']
+  on: ImportError do: [:ex | ex return: 'refused: ' , (ex messageText ifNil: [''])].
+check value: 'the module then rebuilds: ' , r printString value: r = 'ran'.
+check value: 'and the rebuild commits' value: System commitTransaction.
+reg := importlib ___canonicalClassRegistry___.
+check value: 'Gone has left the schema and Pinned has not'
+  value: ((reg at: modName , '.Gone' otherwise: nil) isNil
+    and: [(reg at: modName , '.Pinned' otherwise: nil) notNil]).
+check value: 'the module holds what its source binds: got ' , (names value: inst) asArray printString
+  value: (sameNames value: (names value: inst) value: #('Keep' 'Pinned' '_pin' 'gemdb' 'held')).
+r := evalPython value: '
+import gemdb, sys
+m = sys.modules["' , modName , '"]
+str((m.held is None, m._pin is gemdb.root["grail_clsreach_pin"], type(m._pin) is m.Pinned))
+'.
+check value: 'held is None, and _pin is the stored Pinned: got ' , r printString
+  value: r = '(True, True, True)'.
+
+"13. A vanished class whose one instance was stored and then removed: it is
+dead, but countInstances: still counts it until a garbage collection, which
+read as inhabited.  The scan finds it dead and the class is dropped, with
+nothing released."
+r := load value: 'import gemdb
+
+
+class Keep:
+    pass
+
+
+class Pinned:
+    pass
+
+
+class Ghost:
+    pass
+
+
+_pin = gemdb.root["grail_clsreach_pin"]
+held = None
+gemdb.root["grail_clsreach_ghost"] = Ghost()
+'.
+check value: 'a new class Ghost builds' value: r = 'ran'.
+System commitTransaction ifFalse: [^ self error: 'reach setup: the Ghost commit failed'].
+evalPython value: '
+import gemdb
+gemdb.root.pop("grail_clsreach_ghost")
+gemdb.commit()
+'.
+report removeAll: report copy.
+r := load value: 'import gemdb
+
+
+class Keep:
+    pass
+
+
+class Pinned:
+    pass
+
+
+_pin = gemdb.root["grail_clsreach_pin"]
+held = None
+'.
+check value: 'Ghost, vanished, is refused at import' value: r = 'refused'.
+System abortTransaction.
+dropped := importlib ___grailDropUninhabitedVanishedClasses___.
+check value: 'an install drops the vanished class whose instance is dead: got '
+    , dropped printString , ' ' , report asArray printString
+  value: dropped asArray = (Array with: modName , '.Ghost').
+check value: 'after the scan found it dead, with nothing released'
+  value: ((report detect: [:m | (m indexOfSubCollection: 'Ghost: 1 dead, 0 reachable' startingAt: 1) > 0]
+      ifNone: [nil]) notNil
+    and: [(report detect: [:m | m beginsWith: 'released'] ifNone: [nil]) isNil]).
+System abortTransaction.
+] ensure: [
+  SessionTemps current removeKey: #'GrailInstanceScanReport' ifAbsent: [].
+  System abortTransaction.
+  evalPython value: '
+import gemdb
+gemdb.root.pop("grail_clsreach_pin", None)
+gemdb.root.pop("grail_clsreach_ghost", None)
+gemdb.commit()
+'.
+  importlib ___forgetCanonicalModule___: modName.
   [GsFile removeServerFile: path] on: Error do: [:e | ].
   (importlib @env1:modules) removeKey: modName asSymbol ifAbsent: [].
   System commit
