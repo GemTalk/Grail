@@ -143,6 +143,18 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: python3 scripts/check_rowan_floor.py "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
 
+      # Rowan refuses a Tonel file whose methods are out of canonical order, at
+      # install, so every shard fails before it runs a test.  Two branches that
+      # each add a method at the same place merge without a conflict, in either
+      # order, and the merge group is often the first tree that holds both: on
+      # 2026-12-22 one such group failed all its shards and took the three PRs
+      # queued behind it down with it.  This finds it in a second and names the
+      # fix (scripts/hooks/pre-push runs the same check before a push).
+      - name: check_tonel_order self-test
+        run: tests/scripts/test_tonel_order_check.sh
+      - name: Tonel methods in Rowan's canonical order
+        run: python3 scripts/check_tonel_order.py
+
       # The nightly runs the suite in shards and builds the board from their
       # outputs; a plan that dropped a module would just shrink the board.
       - name: cpython-suite shard plan + report self-test
