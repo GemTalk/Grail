@@ -9,7 +9,7 @@
 # answer the same type."  Defining a second class here would break exactly the
 # isinstance() that comment is about.
 
-from . import ModuleSpec, _ModuleSpec, _Loader, _file_spec
+from . import ModuleSpec, _ModuleSpec, _Loader
 
 # Grail loads .py source and nothing else: there are no .pyc files and no C
 # extension modules, so these two lists are EMPTY rather than absent.  That is
@@ -127,41 +127,6 @@ class PathFinder:
             namespace.extend(portions)
         if namespace:
             return ModuleSpec(fullname, None, None, namespace)
-        return None
-
-
-class _DirectoryFinder:
-    """The path entry finder of a directory: the part of CPython's FileFinder
-    PathFinder needs.  A package (a directory with ``__init__.py``) or a
-    module file is found; a directory with no ``__init__.py`` is a namespace
-    portion, and a module file beside it wins, as in FileFinder."""
-
-    def __init__(self, path):
-        self.path = path
-
-    def __repr__(self):
-        return 'FileFinder(%r)' % (self.path,)
-
-    def invalidate_caches(self):
-        """Nothing is cached."""
-
-    def find_spec(self, fullname, target=None):
-        import os
-        base = os.path.join(self.path, fullname.rpartition('.')[2])
-        is_dir = os.path.isdir(base)
-        if is_dir:
-            init = os.path.join(base, '__init__.py')
-            if os.path.isfile(init):
-                # Grail's ModuleSpec is positional: name, loader, origin,
-                # submodule_search_locations.  _file_spec locates it, as
-                # FileFinder's spec_from_file_location does (#2955).
-                return _file_spec(fullname, SourceFileLoader(fullname, init),
-                                  init, [base])
-        py = base + '.py'
-        if os.path.isfile(py):
-            return _file_spec(fullname, SourceFileLoader(fullname, py), py)
-        if is_dir:
-            return ModuleSpec(fullname, None, None, [base])
         return None
 
 
