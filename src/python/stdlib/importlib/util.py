@@ -67,16 +67,25 @@ def module_from_spec(spec):
 
 
 def _init_module_attrs(spec, module):
-    # CPython's _bootstrap._init_module_attrs without ``override'' and without
-    # the namespace-package loader it invents for a loaderless package spec.
+    # CPython's _bootstrap._init_module_attrs without ``override''.
     if getattr(module, '__name__', None) is None:
         try:
             module.__name__ = spec.name
         except AttributeError:
             pass
     if getattr(module, '__loader__', None) is None:
+        loader = spec.loader
+        if loader is None and spec.submodule_search_locations is not None:
+            # A namespace package's spec: CPython's "backward compatibility
+            # hack" gives it a NamespaceLoader, as the import system does
+            # (importlib >> ___namespaceLoaderFor___:path:).
+            from .machinery import NamespaceLoader
+            loader = NamespaceLoader(spec.name, spec.submodule_search_locations,
+                                     None)
+            spec.loader = loader
+            module.__file__ = None
         try:
-            module.__loader__ = spec.loader
+            module.__loader__ = loader
         except AttributeError:
             pass
     if getattr(module, '__package__', None) is None:
