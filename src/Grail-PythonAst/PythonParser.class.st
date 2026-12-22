@@ -3925,9 +3925,24 @@ PythonParser >> ___recordDecoratorLines___: decorators on: aNode [
 	and answer aNode (#1406).  CPython runs a decorator at its own line and
 	starts a decorated def's code object at the first one; the def's decorator
 	list cannot say, because a bare ``@name'' is reduced to a Symbol.  The
-	nodes, not just their lines: the IR arm positions a send at a node."
+	nodes, not just their lines: the IR arm positions a send at a node.
+
+	A node the decorator list does NOT hold is parented to aNode here, because
+	nothing else would: a def's list keeps a bare ``@name'' (and a normalised
+	``@enum.property'') as a Symbol, and setParent: walks named instance
+	variables only, never this dynamic one.  A parentless node cannot answer its
+	columns -- they are read from the module source, found by walking up -- so
+	it failed the full-span test and put nothing in the position map.  The next
+	decorator out, whose range contains this one's call, then won the
+	innermost-node lookup: ``@ok()'' over ``@boom'' blamed line 4 for boom's
+	raise where CPython blames line 5 (#2970).  A node the list does hold gets
+	its parent from the tree walk, as it always has."
 
 	decorators isEmpty ifFalse: [
+		decorators do: [:each |
+			((each isKindOf: AbstractNode)
+				and: [((aNode decorator_list ifNil: [#()]) includesIdentical: each) not])
+					ifTrue: [each setParent: aNode]].
 		aNode dynamicInstVarAt: #decoratorNodes put: decorators asArray].
 	^ aNode
 
