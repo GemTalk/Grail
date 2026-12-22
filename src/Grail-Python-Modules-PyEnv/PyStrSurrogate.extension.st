@@ -463,13 +463,17 @@ PyStrSurrogate >> __format__: formatSpec [
 	its ``--- <file>'' header out of a surrogateescape'd filename
 	(test_difflib's TestBytes).
 
-	A spec that actually asks for fill/align/width/precision would have to
-	measure and slice the string through the shared format engine, which works
-	in CharacterCollections; that is refused rather than approximated, like
-	the rest of this deliberately partial surface."
+	A spec that asks for fill/align/width/precision goes through the shared
+	format engine, which works in CharacterCollections, with a placeholder
+	standing in for each surrogate (builtins >> ___formatThroughPlaceholders___:
+	spec:with:).  It was refused before #2883.  As for any str, a subclass's
+	instance is named by its own class in an error, and an empty spec answers
+	str() of it."
 
-	(formatSpec @env0:isNil or: [formatSpec @env0:isEmpty]) ifTrue: [^ self].
-	^ self @env0:___unsupported___: '__format__ with a non-empty spec'
+	| b |
+	b := builtins instance.
+	(b ___formatSpecArgument___: formatSpec) @env0:isEmpty ifTrue: [^ self __str__].
+	^ b ___formatValue___: self spec: formatSpec typeName: (b ___pyTypeNameOf___: self)
 
 ]
 

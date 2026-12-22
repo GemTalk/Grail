@@ -1045,6 +1045,11 @@ complex >> __format__: formatSpec [
 	b := builtins instance.
 	spec := b ___formatSpecArgument___: formatSpec.
 	spec @env0:isEmpty ifTrue: [^ self __str__].
+	"A surrogate fill, ``format(1+2j, '\udc80>10')'': formatted with a
+	placeholder for it, as the other built-in types are (#2883)."
+	(spec @env0:isKindOf: PyStrSurrogate) ifTrue: [
+		^ b ___formatThroughPlaceholders___: self spec: spec
+			with: [:v :s | v __format__: s]].
 	p := b ___parseFormatSpec___: spec typeName: (b ___pyTypeNameOf___: self).
 	fill := p @env0:at: 1.
 	align := p @env0:at: 2.
