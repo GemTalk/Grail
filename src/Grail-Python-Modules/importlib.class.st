@@ -5822,30 +5822,6 @@ importlib class >> ___grailRawRefsOf___: obj do: aBlock [
 
 ]
 
-{ #category : 'Grail-App Namespaces' }
-importlib class >> ___grailReadingNamespace___: aNamespace do: aBlock [
-	"Evaluate aBlock with aNamespace as the one ___grailNamespace___ answers, from
-	any session -- for reading the records of a module deployed in an app the
-	session has not joined (___adoptRecordedInstanceOf___:).
-
-	___grailInNamespace___:do: does that only when an app is set: with none,
-	___grailNamespace___ answers UserGlobals whatever is pushed, which keeps the
-	default namespace one SessionTemps probe.  So with no app set and another
-	namespace wanted, aNamespace stands in as the current app for aBlock only,
-	and the session is back outside every app after it, aBlock raising or not.
-	aBlock must only read: it is not a join (___grailSetApp___:)."
-
-	| temps |
-	temps := SessionTemps current.
-	(aNamespace == UserGlobals
-		or: [(temps at: #'GrailCurrentApp' otherwise: nil) notNil])
-			ifTrue: [^ self ___grailInNamespace___: aNamespace do: aBlock].
-	temps at: #'GrailCurrentApp' put: aNamespace.
-	^ [self ___grailInNamespace___: aNamespace do: aBlock]
-		ensure: [temps removeKey: #'GrailCurrentApp' ifAbsent: []]
-
-]
-
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___grailReachableInstancesOf___: classes key: aKey [
 	"The instances of classes (a class and everything below it,
@@ -5903,6 +5879,30 @@ importlib class >> ___grailReachableInstancesOf___: classes key: aKey [
 			self ___grailScanReport___: aKey , ': the instance check failed ('
 				, (e messageText ifNil: [e class name]) asString , '), so it counts as inhabited'.
 			e return: nil]
+
+]
+
+{ #category : 'Grail-App Namespaces' }
+importlib class >> ___grailReadingNamespace___: aNamespace do: aBlock [
+	"Evaluate aBlock with aNamespace as the one ___grailNamespace___ answers, from
+	any session -- for reading the records of a module deployed in an app the
+	session has not joined (___adoptRecordedInstanceOf___:).
+
+	___grailInNamespace___:do: does that only when an app is set: with none,
+	___grailNamespace___ answers UserGlobals whatever is pushed, which keeps the
+	default namespace one SessionTemps probe.  So with no app set and another
+	namespace wanted, aNamespace stands in as the current app for aBlock only,
+	and the session is back outside every app after it, aBlock raising or not.
+	aBlock must only read: it is not a join (___grailSetApp___:)."
+
+	| temps |
+	temps := SessionTemps current.
+	(aNamespace == UserGlobals
+		or: [(temps at: #'GrailCurrentApp' otherwise: nil) notNil])
+			ifTrue: [^ self ___grailInNamespace___: aNamespace do: aBlock].
+	temps at: #'GrailCurrentApp' put: aNamespace.
+	^ [self ___grailInNamespace___: aNamespace do: aBlock]
+		ensure: [temps removeKey: #'GrailCurrentApp' ifAbsent: []]
 
 ]
 
