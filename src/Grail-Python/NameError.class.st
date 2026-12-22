@@ -10,7 +10,14 @@ NameError class >> ___deleteDoitGlobal___: aName scope: aScope [
 	___storeDoitGlobal___:value:scope:, emptying the exec's scope slot and
 	taking the name out of its globals dict.  CPython's DELETE_GLOBAL pops the
 	dict and raises NameError when it held no such name -- builtins do not
-	count (Python/bytecodes.c:1683-1695)."
+	count (Python/bytecodes.c:1683-1695).
+
+	The dict goes FIRST, because it can be a view of this very scope: a
+	module's dict handed to exec() reads and writes the exec's scope while it
+	runs (builtins >> ___lendModuleDict___:to:).  Emptying the slot first left
+	that view nothing to delete, and its __delitem__ raised KeyError for a
+	name it had just reported holding (#2378).  For any other dict the order
+	makes no difference."
 
 	| slot globals inGlobals |
 	slot := NameAst doitScopeNameFor: aName asSymbol.
@@ -19,8 +26,8 @@ NameError class >> ___deleteDoitGlobal___: aName scope: aScope [
 	inGlobals := globals notNil and: [(globals @env1:__contains__: aName asString) == true].
 	((aScope at: slot ifAbsent: [nil]) isNil and: [inGlobals not])
 		ifTrue: [^ self ___signalUndefined___: aName].
-	aScope at: slot put: nil.
-	inGlobals ifTrue: [globals @env1:__delitem__: aName asString]
+	inGlobals ifTrue: [globals @env1:__delitem__: aName asString].
+	aScope at: slot put: nil
 
 ]
 
