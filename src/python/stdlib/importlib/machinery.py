@@ -196,12 +196,18 @@ class SourceFileLoader:
 
 
 class NamespaceLoader:
-    """The loader of a namespace package (no __init__.py)."""
+    """The loader of a namespace package (no __init__.py).
+
+    The import system gives every namespace package one, as CPython's
+    ``_init_module_attrs`` does (``importlib >> ___namespaceLoaderFor___:path:``),
+    and stores it as both ``__loader__`` and ``__spec__.loader``.  ``_path`` is
+    the package's ``__path__``, the same list.  CPython's is a
+    ``_NamespacePath``, which recomputes the portions when sys.path changes;
+    Grail's ``__path__`` is a plain list (#2992).  ``name`` and ``path_finder``
+    are what CPython builds that ``_NamespacePath`` from."""
 
     def __init__(self, name, path, path_finder):
-        self.name = name
         self._path = path
-        self._path_finder = path_finder
 
     def is_package(self, fullname):
         return True
@@ -209,7 +215,11 @@ class NamespaceLoader:
     def get_source(self, fullname):
         return ''
 
+    def get_code(self, fullname):
+        return compile('', '<string>', 'exec', dont_inherit=True)
+
     def create_module(self, spec):
+        """Use default semantics for module creation."""
         return None
 
     def exec_module(self, module):

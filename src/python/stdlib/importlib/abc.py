@@ -13,6 +13,8 @@ consults (``importlib >> ___loadFromSpec___:name:``).
 
 import abc
 
+from . import machinery
+
 
 __all__ = [
     'Loader', 'MetaPathFinder', 'PathEntryFinder',
@@ -80,6 +82,11 @@ class InspectLoader(Loader):
     @staticmethod
     def source_to_code(data, path='<string>'):
         return compile(data, path, 'exec', dont_inherit=True)
+
+
+# CPython registers BuiltinImporter and FrozenImporter too; Grail's machinery
+# has neither.
+InspectLoader.register(machinery.NamespaceLoader)
 
 
 class ExecutionLoader(InspectLoader):
