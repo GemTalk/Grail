@@ -81,6 +81,9 @@ DeleteAst >> ___deletesOwnTopLevelDef___: aNameAst [
 		(node isKindOf: ModuleAst) ifTrue: [module := node].
 		node := node parent].
 	module isNil ifTrue: [^ false].
+	"A ``def _'' is no method (FunctionDefAst >> isModuleLevelDef, #2854): its
+	statement stored it in ``_'', and the delete removes that like any slot."
+	(NameAst ___isUnderscoreBinding___: aNameAst id) ifTrue: [^ false].
 	sym := aNameAst id asSymbol.
 	defs := OrderedCollection new.
 	self ___collectModuleScopeDefsNamed___: sym in: module body into: defs.
@@ -165,7 +168,7 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 							ifFalse: [aBuilder add: (aBuilder
 								send: #'___deleteGlobal___:'
 								to: (self ___emitIRModuleReceiverOn___: aBuilder)
-								with: { aBuilder obj: t id asSymbol } env: 1)]]
+								with: { aBuilder obj: (NameAst ___bindingKeyFor___: t id) } env: 1)]]
 					ifFalse: [
 						| leaf |
 						leaf := aBuilder leafFor: t id asSymbol.
@@ -545,7 +548,7 @@ DeleteAst >> printSmalltalkOn: aStream [
 							nextPutAll: ((self ___deletesOwnTopLevelDef___: target)
 								ifTrue: [' @env1:___deleteOwnDef___: #''']
 								ifFalse: [' @env1:___deleteGlobal___: #''']);
-							nextPutAll: target id;
+							nextPutAll: (NameAst ___bindingKeyFor___: target id);
 							nextPutAll: '''.'.
 					] ifFalse: [
 						"Function-local `del name` → nil the Smalltalk

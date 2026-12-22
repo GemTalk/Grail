@@ -912,7 +912,7 @@ FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
 							to: [e paren: [
 								e send: #'___instance___' env: 0
 									to: [e var: CallAst moduleClassBeingCompiled name]]]
-							with: {[e symbol: deco asString]}]]]}]
+							with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]]]}]
 
 ]
 
@@ -1330,7 +1330,7 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 					send: #'___instance___'
 					to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
 					with: { } env: 0)
-				with: { aBuilder obj: deco asSymbol } env: 1].
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) } env: 1].
 	(aBuilder leafFor: deco asSymbol) ifNotNil: [:l | ^ aBuilder var: l].
 	^ aBuilder globalNamed: deco asSymbol
 
@@ -2431,7 +2431,7 @@ FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
 			aBuilder
 				send: #dynamicInstVarAt:put:
 				to: (self ___emitIRModuleReceiverOn___: aBuilder)
-				with: { aBuilder obj: self ___mangledName___ asSymbol. v }
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___). v }
 				env: 0].
 		aBuilder atNode: self.
 		aBuilder add: (store value: fn).
@@ -2439,7 +2439,7 @@ FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
 			read: [aBuilder
 				send: #dynamicInstVarAt:ifAbsent:
 				to: (self ___emitIRModuleReceiverOn___: aBuilder)
-				with: { aBuilder obj: self ___mangledName___ asSymbol.
+				with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___).
 					aBuilder inBlockDo: [aBuilder add: aBuilder nilLit] }
 				env: 0]
 			store: store.
@@ -5699,7 +5699,11 @@ FunctionDefAst >> ___needsPreEvaluatedDecorators___ [
 	| own |
 	(CallAst ___compileContext___ at: #'grailPreDecoratedDef' otherwise: nil) == self
 		ifTrue: [^ false].
-	own := self ___mangledName___ asString.
+	"Compared as binding KEYS (NameAst class >> ___bindingKeyFor___:): a module's
+	``_'' is one binding whatever the parser numbered each mention (#2854), so
+	``@_.wrap def _'' reads the name its def is about to replace even though
+	the read is spelled ``___unused___'' and the def ``___unused2___''."
+	own := (NameAst ___bindingKeyFor___: self ___mangledName___) asString.
 	"A BARE decorator spelled like the def counts too -- ``h = mark(); @h def
 	h()'', where CPython applies the OLD binding.  The parser records a bare
 	decorator as a Symbol, which the expression walk below never sees, so the
@@ -5707,7 +5711,7 @@ FunctionDefAst >> ___needsPreEvaluatedDecorators___ [
 	(TypeError, both paths)."
 	^ self ___applicableLocalDecorators___ anySatisfy: [:deco |
 		(deco isKindOf: Symbol)
-			ifTrue: [deco asString = own]
+			ifTrue: [(NameAst ___bindingKeyFor___: deco) asString = own]
 			ifFalse: [self ___node: deco readsName: own]]
 
 ]
@@ -5746,13 +5750,15 @@ FunctionDefAst >> ___node: aNode namesFree: aSymbol [
 
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___node: aValue readsName: aString [
-	"Does the expression aValue mention the bare name aString anywhere?  A
+	"Does the expression aValue mention the bare name aString -- a binding key,
+	NameAst class >> ___bindingKeyFor___: -- anywhere?  A
 	reflective walk over each node's instance variables (skipping ``parent''),
 	the shape ___irNodeContainsClassDef___: uses."
 
 	aValue isNil ifTrue: [^ false].
 	aValue isString ifTrue: [^ false].
-	(aValue isKindOf: NameAst) ifTrue: [^ aValue id asString = aString].
+	(aValue isKindOf: NameAst) ifTrue: [
+		^ (NameAst ___bindingKeyFor___: aValue id) asString = aString].
 	(aValue isKindOf: AbstractNode) ifTrue: [
 		aValue class allInstVarNames doWithIndex: [:nameSym :i |
 			nameSym == #parent ifFalse: [
@@ -5883,7 +5889,7 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 	(self ___decoratorNameNeedsRuntimeLookup___: aSymbol) ifTrue: [
 		^ e paren: [
 			e send: #'___resolveBuiltinOrSignal___:' env: 0 to: [e var: 'NameError']
-				with: {[e string: aSymbol asString]}]].
+				with: {[e string: (NameAst ___bindingKeyFor___: aSymbol) asString]}]].
 	"Compiled module code has the same hole (#1517): a name bound nowhere the
 	compiler can see -- undefined, or bound only at run time through
 	globals() -- made the WHOLE MODULE fail to compile.  It reads the module's
@@ -5893,7 +5899,7 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 		^ e paren: [
 			e send: #'___moduleAttrLoad___:' env: 1
 				to: [e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name]]
-				with: {[e symbol: aSymbol asString]}]].
+				with: {[e symbol: (NameAst ___bindingKeyFor___: aSymbol) asString]}]].
 	e var: aSymbol asString
 
 ]
@@ -7508,7 +7514,7 @@ FunctionDefAst >> emitOrderedLocalDecoratorBaseOn: aStream [
 		ifTrue: [
 			aStream
 				nextPutAll: '(self @env0:dynamicInstVarAt: #''';
-				nextPutAll: self ___mangledName___;
+				nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 				nextPutAll: ''' ifAbsent: [nil])']
 		ifFalse: [aStream nextPutAll: self ___mangledName___]
 
@@ -7548,7 +7554,7 @@ FunctionDefAst >> emitOrderedLocalDecoratorsOn: aStream decorators: decoList [
 			aStream
 				nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: self ___mangledName___;
+				nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 				nextPutAll: ''' put: ([']
 		ifFalse: [
 			aStream
@@ -9122,6 +9128,13 @@ FunctionDefAst >> isModuleLevelDef [
 	-- so code between the two sees the first, and ``@overload'' is handed
 	its stub.  Only in a module class's compile, where the method exists."
 	CallAst moduleClassBeingCompiled isNil ifTrue: [^ true].
+	"NOT a ``def _'' either (#2854), which is built the same way for the same
+	reason.  Its method's selector would be a numbered ``___unusedN___''
+	(PythonParser >> underscoreDefName), but the name it binds is ``_''
+	(NameAst class >> ___bindingKeyFor___:), shared with every other ``_''
+	in the module, so no method can stand for it.  importlib's topLevelDefs
+	leave it out to match."
+	(NameAst ___isUnderscoreBinding___: name) ifTrue: [^ false].
 	^ (self ___isEarlierModuleDefOfItsName___) not
 
 ]
@@ -9927,7 +9940,7 @@ FunctionDefAst >> printDecoratorReceiverWith: e deco: deco [
 					e send: #'___moduleAttrLoad___:' env: 1
 						to: [e paren: [
 							e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name]]]
-						with: {[e symbol: deco asString]}]
+						with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]
 			]
 			ifFalse: [self ___printDecoratorNameWith___: e name: deco].
 		^ self
@@ -10686,7 +10699,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		aStream
 			nextPutAll: self ___moduleStoreReceiverExpr___;
 			nextPutAll: ' @env0:dynamicInstVarAt: #''';
-			nextPutAll: self ___mangledName___;
+			nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 			nextPutAll: ''' put: ('
 	] ifFalse: [
 		aStream
@@ -11121,7 +11134,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 						lf;
 						nextPutAll: self ___moduleStoreReceiverExpr___;
 			nextPutAll: ' @env0:dynamicInstVarAt: #''';
-						nextPutAll: self ___mangledName___;
+						nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 						nextPutAll: ''' put: ('
 				] ifFalse: [
 					aStream
@@ -11157,7 +11170,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 									nextPutAll: '((';
 									nextPutAll: CallAst moduleClassBeingCompiled name;
 									nextPutAll: ' @env0:___instance___) @env1:___moduleAttrLoad___: #''';
-									nextPutAll: deco asString;
+									nextPutAll: (NameAst ___bindingKeyFor___: deco);
 									nextPutAll: ''')'
 							]
 							ifFalse: [self ___printDecoratorNameOn___: aStream name: deco]]
@@ -11172,7 +11185,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 				(self isModuleScopeNestedDefTarget) ifTrue: [
 					aStream
 						nextPutAll: ' value: { (self @env0:dynamicInstVarAt: #''';
-						nextPutAll: self ___mangledName___;
+						nextPutAll: (NameAst ___bindingKeyFor___: self ___mangledName___);
 						nextPutAll: ''' ifAbsent: [nil]) } value: nil).'
 				] ifFalse: [
 					aStream

@@ -966,7 +966,7 @@ AssignAst >> printSmalltalkModuleStoreOn: aStream target: tgt [
 
 	aStream nextPutAll: self ___moduleStoreReceiverExpr___;
 		nextPutAll: ' @env0:dynamicInstVarAt: #''';
-		nextPutAll: tgt id;
+		nextPutAll: (NameAst ___bindingKeyFor___: tgt id);
 		nextPutAll: ''' put: '.
 	value printSmalltalkWithParenthesisOn: aStream.
 	aStream nextPut: $..
@@ -1203,7 +1203,7 @@ AssignAst >> printSmalltalkOn: aStream [
 					and: [self isModuleScopeStoreTarget: eachTgt])
 					ifTrue: [
 						aStream nextPutAll: self ___moduleStoreReceiverExpr___; nextPutAll: ' @env0:dynamicInstVarAt: #''';
-							nextPutAll: eachTgt id;
+							nextPutAll: (NameAst ___bindingKeyFor___: eachTgt id);
 							nextPutAll: ''' put: ' , chain , '. '
 					]
 					ifFalse: [

@@ -1706,7 +1706,7 @@ AbstractNode >> ___emitIRModuleScopeStoreOf___: aNameSymbol from: aValueNode on:
 	moduleRoute ifTrue: [
 		^ aBuilder
 			send: #dynamicInstVarAt:put: to: (self ___emitIRModuleReceiverOn___: aBuilder)
-			with: { aBuilder obj: sym. aValueNode } env: 0].
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: sym). aValueNode } env: 0].
 	(self ___isClassBodyRuntimeStoreOf___: sym) ifTrue: [
 		^ self ___emitIRClassBodyRuntimeStoreOf___: sym from: aValueNode on: aBuilder].
 	"``nonlocal x'' in a method of a function-local class, or in a def nested in
@@ -1735,7 +1735,7 @@ AbstractNode >> ___emitIRModuleStoreOf___: aNode to: aNameAst on: aBuilder [
 	^ aBuilder
 		send: #dynamicInstVarAt:put:
 		to: (self ___emitIRModuleReceiverOn___: aBuilder)
-		with: { aBuilder obj: aNameAst id asSymbol. aNode }
+		with: { aBuilder obj: (NameAst ___bindingKeyFor___: aNameAst id). aNode }
 		env: 0
 
 ]
@@ -1959,7 +1959,7 @@ AbstractNode >> ___emitModuleScopeStoreOf___: aNameSymbol from: sourceExpr on: a
 			aStream
 				nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: sym asString;
+				nextPutAll: (NameAst ___bindingKeyFor___: sym);
 				nextPutAll: ''' put: (';
 				nextPutAll: sourceExpr;
 				nextPutAll: ').'.
@@ -4990,7 +4990,7 @@ AbstractNode >> emitNameStoreOn: aStream target: aNameAst rhs: rhsSource [
 			aStream
 				nextPutAll: self ___moduleStoreReceiverExpr___;
 				nextPutAll: ' @env0:dynamicInstVarAt: #''';
-				nextPutAll: aNameAst id;
+				nextPutAll: (NameAst ___bindingKeyFor___: aNameAst id);
 				nextPutAll: ''' put: (';
 				nextPutAll: rhsSource;
 				nextPutAll: ')'.

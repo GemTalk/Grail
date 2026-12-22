@@ -87,7 +87,7 @@ TryAst >> ___emitCatchTargetDeleteOf___: aName on: aStream [
 		aStream
 			nextPutAll: self ___moduleStoreReceiverExpr___;
 			nextPutAll: ' @env0:removeDynamicInstVar: #''';
-			nextPutAll: aName asString;
+			nextPutAll: (NameAst ___bindingKeyFor___: aName);
 			nextPutAll: '''. '].
 	(self ___catchTargetUnbindsAClassBodyName___: aName asSymbol) ifTrue: [
 		aStream
@@ -119,7 +119,7 @@ TryAst >> ___emitIRCatchTargetDeleteOf___: aName on: aBuilder [
 		aBuilder add: (aBuilder
 			send: #removeDynamicInstVar:
 			to: (self ___emitIRModuleReceiverOn___: aBuilder)
-			with: { aBuilder obj: aName asSymbol } env: 0)].
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: aName) } env: 0)].
 	(self ___catchTargetUnbindsAClassBodyName___: aName asSymbol) ifTrue: [
 		aBuilder add: (aBuilder
 			send: #'___classBodyExceptTargetDelete___:'
