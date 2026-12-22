@@ -1252,10 +1252,15 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 	``with''): evaluated in the class body, where CPython evaluates them, so a
 	class-body value read -- asked with the value-def window closed, which
 	otherwise marks every read under the def as the def's own (plan P3.7).
+	So is a read in its ANNOTATIONS, which CPython evaluates in a scope that
+	sees the class namespace (#2997): left in the window, ``def f(self, x:
+	Inner)'' in a class-body ``if'' read Inner from the module and raised
+	NameError when its annotations were asked for.
 	The text reads these through ___emitSmalltalkOn___:'s class-body branches."
 	(aBuilder classBuildEmitter notNil
 		and: [CallAst classBodyValueDefNode notNil
-		and: [CallAst classBodyValueDefNode ___valueDefHeaderContains___: self]]) ifTrue: [
+		and: [(CallAst classBodyValueDefNode ___valueDefHeaderContains___: self)
+			or: [CallAst classBodyValueDefNode ___valueDefAnnotationsContain___: self]]]) ifTrue: [
 			| savedValueDef |
 			savedValueDef := CallAst classBodyValueDefNode.
 			CallAst classBodyValueDefNode: nil.
