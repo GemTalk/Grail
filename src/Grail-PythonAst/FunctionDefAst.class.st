@@ -1566,14 +1566,16 @@ FunctionDefAst >> ___emitIRMissingPositionalCheckOn___: aBuilder pos: posLeaf kw
 ]
 
 { #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRModuleDecoratorChain___: decoList index: i on: aBuilder [
+FunctionDefAst >> ___emitIRModuleDecoratorChain___: decoList index: i pre: preLeaf on: aBuilder [
 	"printDecoratorChainOn:decorators:index:, send for send: ``(deco
 	___pyCallValue___: { <inner> } kw: nil)'' for the i-th decorator, nearest
 	the def innermost, and at the base the function the def compiled to, read
-	as a BoundMethod from the module instance.  Each decorator expression is
-	evaluated before the ones under it, as the send's receiver is, and each
-	call is stamped at its OWN decorator's node (#1406), after its receiver
-	and argument have been built, since their emits stamp the builder too."
+	as a BoundMethod from the module instance.  Each decorator is the i-th
+	element of preLeaf, the array the statement evaluated them into first
+	(___emitIRModuleDefStatementOn___:), as the text's receiver is
+	(printDecoratorReceiverWith:deco:).  Each call is stamped at its OWN
+	decorator's node (#1406), after its receiver and argument have been
+	built, since their emits stamp the builder too."
 
 	| node recv inner |
 	i > decoList size ifTrue: [
@@ -1586,8 +1588,8 @@ FunctionDefAst >> ___emitIRModuleDecoratorChain___: decoList index: i on: aBuild
 			with: { aBuilder obj: name asSymbol } env: 1].
 	node := (self ___decoratorNodeFor___: decoList index: i) ifNil: [self].
 	aBuilder atNode: node.
-	recv := self ___emitIRDecoratorValue___: (decoList at: i) on: aBuilder.
-	inner := self ___emitIRModuleDecoratorChain___: decoList index: i + 1 on: aBuilder.
+	recv := aBuilder send: #at: to: (aBuilder var: preLeaf) with: { aBuilder obj: i } env: 0.
+	inner := self ___emitIRModuleDecoratorChain___: decoList index: i + 1 pre: preLeaf on: aBuilder.
 	aBuilder atNode: node.
 	^ aBuilder
 		send: #'___pyCallValue___:kw:'
@@ -1655,7 +1657,42 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 
 	The statement also BINDS the name (#2166): the body's first act marked it
 	unbound, and the statement removes that marker -- or clears the slot, when
-	it has to anyway -- as on the text arm."
+	it has to anyway -- as on the text arm.
+
+	A DECORATED def evaluates its decorator expressions FIRST, as CPython does
+	and as the text's wrapper does (___printWithPreEvaluatedDecoratorsOn___:):
+	the rest of the statement runs in a one-argument block over the array they
+	were evaluated into --
+
+	    [:___grailPreDeco___ | <defaults>. <clear>.
+	        self ___storeDecoratedDef___: #f value: ((___grailPreDeco___ at: 1)
+	            ___pyCallValue___: { <the method> } kw: nil)] value: { <decorator 1>. ... }
+
+	-- so a default sees what a decorator expression did (#2933), and a
+	decorator reads the binding the def is about to replace, not the new
+	function the clear exposes (#2943)."
+
+	| decos blk vals |
+	decos := self applicableModuleDecorators.
+	decos isEmpty ifTrue: [^ self ___emitIRModuleDefStatementOn___: aBuilder pre: nil].
+	aBuilder atNode: self.
+	blk := aBuilder blockWithArg: #'___grailPreDeco___' do: [:fl |
+		self ___emitIRModuleDefStatementOn___: aBuilder pre: fl].
+	vals := (1 to: decos size) collect: [:i |
+		aBuilder atNode: ((self ___decoratorNodeFor___: decos index: i) ifNil: [self]).
+		self ___emitIRDecoratorValue___: (decos at: i) on: aBuilder].
+	aBuilder atNode: self.
+	aBuilder add: (aBuilder
+		send: #'value:' to: blk with: { aBuilder arrayOf: vals asArray } env: 0)
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder pre: preLeaf [
+	"___emitIRModuleDefStatementOn___:'s statement, after the decorator
+	expressions: record the annotate function, the signature spec and the
+	defaults, clear or bind the slot, and apply the decorators -- the elements
+	of preLeaf, nil for an undecorated def -- storing their result in it."
 
 	| decos |
 	self hasAnnotations ifTrue: [
@@ -1696,7 +1733,7 @@ FunctionDefAst >> ___emitIRModuleDefStatementOn___: aBuilder [
 			to: aBuilder selfNode
 			with: { aBuilder obj: name asSymbol. chain }
 			env: 0)]
-		value: (self ___emitIRModuleDecoratorChain___: decos index: 1 on: aBuilder)
+		value: (self ___emitIRModuleDecoratorChain___: decos index: 1 pre: preLeaf on: aBuilder)
 
 ]
 
@@ -2217,6 +2254,19 @@ FunctionDefAst >> ___emitIRPreEvaluatedDecoratedOn___: aBuilder leaf: leaf [
 	loop, ``try'' or ``with'' builds the def into
 	(ClassBuildIREmitter >> ___valueDef___:)."
 
+	^ self ___emitIRPreEvaluatedDecoratedOn___: aBuilder
+		read: [aBuilder var: leaf]
+		store: [:v | aBuilder assign: leaf from: v]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___emitIRPreEvaluatedDecoratedOn___: aBuilder read: readBlock store: storeBlock [
+	"___emitIRPreEvaluatedDecoratedStatementOn___:'s emit, over the binding
+	readBlock answers a read of and storeBlock: a store into: a local's leaf
+	(___emitIRPreEvaluatedDecoratedOn___:leaf:), or the module slot of a def
+	that binds a module name (___emitIRStatementOn___:)."
+
 	| applicable blk vals |
 	applicable := self ___applicableLocalDecorators___.
 	aBuilder atNode: self.
@@ -2224,9 +2274,9 @@ FunctionDefAst >> ___emitIRPreEvaluatedDecoratedOn___: aBuilder leaf: leaf [
 		| fn |
 		fn := self ___emitIRNestedFunctionValueOn___: aBuilder.
 		aBuilder atNode: self.
-		aBuilder add: (aBuilder assign: leaf from: fn).
-		aBuilder add: (aBuilder assign: leaf from: (self ___emitIRDecoratorApply___: 1
-			count: applicable size fns: fl base: [aBuilder var: leaf] on: aBuilder
+		aBuilder add: (storeBlock value: fn).
+		aBuilder add: (storeBlock value: (self ___emitIRDecoratorApply___: 1
+			count: applicable size fns: fl base: readBlock on: aBuilder
 			applicable: applicable))].
 	vals := (1 to: applicable size) collect: [:i |
 		aBuilder atNode: ((self ___decoratorNodeFor___: applicable index: i) ifNil: [self]).
@@ -2398,7 +2448,7 @@ FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
 	``<name> := <deco> value: { <name> } value: nil'' each, nearest first, or
 	the one-statement ordered form for a chain."
 
-	| leaf fn |
+	| leaf fn moduleRead moduleStore |
 	"A def a class-body loop, ``try'' or ``with'' binds (plan P3.7): built as
 	the class-body ``if'' builds one, and stored on the class."
 	self ___inClassBodyRuntimeScope___
@@ -2408,41 +2458,42 @@ FunctionDefAst >> ___emitIRStatementOn___: aBuilder [
 	records the rest -- printSmalltalkOn:'s module-level branch."
 	(CallAst moduleClassBeingCompiled notNil and: [self isModuleLevelDef])
 		ifTrue: [^ self ___emitIRModuleDefStatementOn___: aBuilder].
-	"A decorator that reads the def's own name is evaluated before the def
-	exists -- the text's pre-evaluated wrapper (nestedDef:decoratorReadsOwnName
-	is retired)."
-	(self isModuleScopeNestedDefTarget not and: [self ___needsPreEvaluatedDecorators___])
-		ifTrue: [^ self ___emitIRPreEvaluatedDecoratedStatementOn___: aBuilder].
-	fn := self ___emitIRNestedFunctionValueOn___: aBuilder.
 	"``global f; def f(): ...'' binds the MODULE, not an enclosing temp: there
 	is no leaf to assign, because the parser declared the name in the module
 	body's variables rather than this scope's.  The text's store, send for send
 	-- and the receiver is the shared one, so a def and an assignment to the
-	same global cannot reach different objects.
-
-	A DECORATED one (P1.2, nestedDef:moduleScopeTargetDecorated retired) takes
-	the text's tail too: each step reads the slot back and stores the result,
-	as emitOrderedLocalDecoratorsOn: does for this shape.  The read goes to the
-	same module receiver as the store -- the text reads ``self'', which is the
-	module only for a module-level enclosing def."
+	same global cannot reach different objects.  A decorated one reads the slot
+	back between steps, as emitOrderedLocalDecoratorsOn: does for this shape.
+	The read goes to the same module receiver as the store -- the text reads
+	``self'', which is the module only for a module-level enclosing def."
+	moduleStore := [:v |
+		aBuilder
+			send: #dynamicInstVarAt:put:
+			to: (self ___emitIRModuleReceiverOn___: aBuilder)
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___). v }
+			env: 0].
+	moduleRead := [aBuilder
+		send: #dynamicInstVarAt:ifAbsent:
+		to: (self ___emitIRModuleReceiverOn___: aBuilder)
+		with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___).
+			aBuilder inBlockDo: [aBuilder add: aBuilder nilLit] }
+		env: 0].
+	"A def whose decorators must be evaluated before the def exists -- one
+	reads the def's own name, a default is an expression, or the def binds a
+	module name (___needsPreEvaluatedDecorators___): the text's pre-evaluated
+	wrapper, binding the def's local or the module slot
+	(nestedDef:decoratorReadsOwnName and nestedDef:moduleScopeTargetDecorated
+	are retired)."
+	self ___needsPreEvaluatedDecorators___ ifTrue: [
+		^ self isModuleScopeNestedDefTarget
+			ifTrue: [self ___emitIRPreEvaluatedDecoratedOn___: aBuilder
+				read: moduleRead store: moduleStore]
+			ifFalse: [self ___emitIRPreEvaluatedDecoratedStatementOn___: aBuilder]].
+	fn := self ___emitIRNestedFunctionValueOn___: aBuilder.
 	self isModuleScopeNestedDefTarget ifTrue: [
-		| store |
-		store := [:v |
-			aBuilder
-				send: #dynamicInstVarAt:put:
-				to: (self ___emitIRModuleReceiverOn___: aBuilder)
-				with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___). v }
-				env: 0].
 		aBuilder atNode: self.
-		aBuilder add: (store value: fn).
-		self ___emitIRNestedDecoratorsOn___: aBuilder
-			read: [aBuilder
-				send: #dynamicInstVarAt:ifAbsent:
-				to: (self ___emitIRModuleReceiverOn___: aBuilder)
-				with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledName___).
-					aBuilder inBlockDo: [aBuilder add: aBuilder nilLit] }
-				env: 0]
-			store: store.
+		aBuilder add: (moduleStore value: fn).
+		self ___emitIRNestedDecoratorsOn___: aBuilder read: moduleRead store: moduleStore.
 		^ self].
 	"``nonlocal f; def f(): ...'' in a method of a function-local class: f is
 	no temp of this method.  The function and its decorators are bound in a
@@ -3081,6 +3132,20 @@ FunctionDefAst >> ___grailDedentAndStripNonlocal___: aString [
 			ifFalse: ['']).
 		out nextPut: lf].
 	^ out contents
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___hasEvaluatedDefault___ [
+	"Does a parameter default, positional or keyword-only, run code when the
+	def statement evaluates it -- anything but a literal constant?  Such a
+	default can observe a decorator expression, or be observed by one, so
+	the decorators have to be evaluated first, as CPython does (#2933).  A
+	keyword-only parameter without a default has nil in kw_defaults."
+
+	args isNil ifTrue: [^ false].
+	^ ((args defaults ifNil: [#()]) , (args kw_defaults ifNil: [#()])) anySatisfy: [:d |
+		d notNil and: [(d isKindOf: ConstantAst) not]]
 
 ]
 
@@ -4669,11 +4734,10 @@ FunctionDefAst >> ___irNestedDefReasonUnguarded___: localNames [
 	re-stores the module binding for EACH decorator step and reads it back with
 	``dynamicInstVarAt: #f ifAbsent: [nil]'' between them; the IR tail is the
 	leaf form's own emit, ___emitIRNestedDecoratorsOn___:read:store:, handed
-	that read and store instead of a leaf.  Only the pre-evaluated wrapper (a
-	decorator reading the def's own name) still refuses for this binding
-	target: the wrapper is written against a leaf."
-	(self isModuleScopeNestedDefTarget and: [self ___needsPreEvaluatedDecorators___])
-		ifTrue: [^ #'nestedDef:moduleScopeTargetDecorated'].
+	that read and store instead of a leaf.  Every decorated one now takes the
+	pre-evaluated wrapper (___needsPreEvaluatedDecorators___), which is handed
+	the same read and store (___emitIRPreEvaluatedDecoratedOn___:read:store:),
+	so the row nestedDef:moduleScopeTargetDecorated is retired too."
 	"...and the name need not be a LOCAL when the def binds the MODULE: the
 	parser declared it in the module body's variables precisely because
 	``global f'' said so, which is what makes ``localNames includes:'' false
@@ -5684,21 +5748,36 @@ FunctionDefAst >> ___namesEnclosingReceiver___: aSymbolOrNil [
 
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___needsPreEvaluatedDecorators___ [
-	"Does this function-local def have a decorator whose EXPRESSION reads
-	the def's own name -- and is it not already being emitted inside the
-	wrapper that evaluates them first?
+	"Must this def, emitted in the closure form, evaluate its decorator
+	expressions first -- and is it not already being emitted inside the
+	wrapper that does (___printWithPreEvaluatedDecoratorsOn___:)?
 
-	CPython evaluates the decorator expressions, then makes the function,
-	applies them and only then binds the name.  The local emit binds first
-	and evaluates each decorator after, which is invisible except when the
-	decorator reads the name it is about to replace: ``@alias.setter def
-	alias'' then read ``.setter'' off the NEW plain function, not the
-	property -- ``ExecBlock object has no attribute 'setter''', which is how
-	beautifulsoup4's _deprecated_alias failed to import."
+	CPython evaluates the decorator expressions, then the defaults, then makes
+	the function, applies the decorators and only then binds the name.  The
+	closure emit evaluates the defaults while it makes the function, binds the
+	name, and evaluates each decorator after.  That is invisible except in
+	three shapes, and those take the wrapper:
+
+	* the def binds a MODULE name (a def in a module-level ``if'', loop,
+	  ``try'' or ``with'', or under ``global''), where any code a decorator
+	  runs can read the binding: ``@factory() def m'' whose factory calls the
+	  previous ``m'' called the new one;
+	* a default is an expression, which a decorator expression can observe or
+	  be observed by -- ``@deco('x') def g(a=tag('y'))'' ran tag first (#2933);
+	* a decorator reads the name it is about to replace: ``@alias.setter def
+	  alias'' then read ``.setter'' off the NEW plain function, not the
+	  property -- ``ExecBlock object has no attribute 'setter''', which is how
+	  beautifulsoup4's _deprecated_alias failed to import.
+
+	A module-level def that compiles to the module's method takes the same
+	wrapper whenever it is decorated (printSmalltalkOn:'s module branch)."
 
 	| own |
 	(CallAst ___compileContext___ at: #'grailPreDecoratedDef' otherwise: nil) == self
 		ifTrue: [^ false].
+	self ___applicableLocalDecorators___ isEmpty ifTrue: [^ false].
+	self isModuleScopeNestedDefTarget ifTrue: [^ true].
+	self ___hasEvaluatedDefault___ ifTrue: [^ true].
 	"Compared as binding KEYS (NameAst class >> ___bindingKeyFor___:): a module's
 	``_'' is one binding whatever the parser numbered each mention (#2854), so
 	``@_.wrap def _'' reads the name its def is about to replace even though
@@ -5803,6 +5882,18 @@ FunctionDefAst >> ___parserReclassedThisDef___ [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___preEvaluableDecorators___ [
+	"The decorators the pre-evaluated wrapper evaluates first, in source order:
+	a module-level def's (applicableModuleDecorators) when it compiles to the
+	module's method, the closure emit's otherwise."
+
+	^ (CallAst moduleClassBeingCompiled notNil and: [self isModuleLevelDef])
+		ifTrue: [self applicableModuleDecorators]
+		ifFalse: [self ___applicableLocalDecorators___]
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___preEvaluatedDecoratorIndexOf___: deco [
 	"While this def is emitted inside ___printWithPreEvaluatedDecoratorsOn___:,
 	the position of deco in the array its decorators were evaluated into;
@@ -5811,7 +5902,7 @@ FunctionDefAst >> ___preEvaluatedDecoratorIndexOf___: deco [
 	| i |
 	(CallAst ___compileContext___ at: #'grailPreDecoratedDef' otherwise: nil) == self
 		ifFalse: [^ nil].
-	i := self ___applicableLocalDecorators___ indexOfIdentical: deco.
+	i := self ___preEvaluableDecorators___ indexOfIdentical: deco.
 	^ i = 0 ifTrue: [nil] ifFalse: [i]
 
 ]
@@ -5937,18 +6028,21 @@ FunctionDefAst >> ___printWithPreEvaluatedDecoratorsOn___: aStream [
 	    ] @env0:value: { <decorator 1 expr>. ... }.
 
 	The brace array is evaluated before the block runs, so ``alias.setter''
-	reads the property still bound to the name; the def and its decorators
-	then run as they always do, each decorator taken from the array
+	reads the property still bound to the name, and a default sees what a
+	decorator expression did; the def and its decorators then run as they
+	always do, each decorator taken from the array
 	(___preEvaluatedDecoratorIndexOf___:).  A block parameter because there
 	is no way to declare a temp at this point in the emit -- the trick
-	emitOrderedLocalDecoratorsOn: uses for a chain.  Only for a decorator
-	that reads the def's own name (___needsPreEvaluatedDecorators___), where
-	the order is observable."
+	emitOrderedLocalDecoratorsOn: uses for a chain.  Only where the order is
+	observable (___needsPreEvaluatedDecorators___), and for every decorated
+	module-level def that compiles to the module's method: there the block
+	holds the whole def statement -- its defaults, the slot clear, and the
+	chain stored into the slot (printSmalltalkOn:'s module branch, #2943)."
 
 	| ctx previous applicable |
 	ctx := CallAst ___compileContext___.
 	previous := ctx at: #'grailPreDecoratedDef' otherwise: nil.
-	applicable := self ___applicableLocalDecorators___.
+	applicable := self ___preEvaluableDecorators___.
 	aStream nextPutAll: '[:___grailPreDeco___ |'; lf.
 	ctx at: #'grailPreDecoratedDef' put: self.
 	[self printSmalltalkOn: aStream]
@@ -10596,6 +10690,17 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		parse-time class-declarative decorators (staticmethod /
 		classmethod / property) are excluded — the parser already handled
 		them by re-classing this node."
+		"A DECORATED one evaluates its decorator expressions first, as CPython
+		does, and runs the rest of the statement inside the wrapper that holds
+		them (___printWithPreEvaluatedDecoratorsOn___:, which emits this branch
+		again).  The rest clears the slot before the chain reads the base
+		through it, so a decorator evaluated afterwards read the NEW function
+		under the def's name -- ``@k.wrap def k'' found no ``wrap'' (#2943), and
+		a decorator factory that calls the previous ``k'' called the new one --
+		and the defaults ran before the decorators (#2933)."
+		(self applicableModuleDecorators notEmpty
+			and: [(CallAst ___compileContext___ at: #'grailPreDecoratedDef' otherwise: nil) ~~ self])
+				ifTrue: [^ self ___printWithPreEvaluatedDecoratorsOn___: aStream].
 		"Record this top-level function's PEP 649 ``__annotate__'' on the
 		module instance, keyed by the plain Python name.  ``self'' here is
 		the module instance (the module body compiles to a method on the
