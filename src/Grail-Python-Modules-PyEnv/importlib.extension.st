@@ -362,12 +362,12 @@ importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions 
 			(parentPath == nil or: [parentPath == None])
 				ifTrue: [
 					entries := (aName @env0:includes: $.)
-						ifFalse: [sm @env0:at: #'path' otherwise: nil]]
+						ifFalse: [sm ___dataGlobalAt___: #'path' otherwise: [nil]]]
 				ifFalse: [entries := parentPath]].
 	(entries == nil or: [entries == None])
 		ifTrue: [entries := #()]
 		ifFalse: [entries := self ___stringListFrom___: entries].
-	cache := sm == nil ifFalse: [sm @env0:at: #'path_importer_cache' otherwise: nil].
+	cache := sm == nil ifFalse: [sm ___dataGlobalAt___: #'path_importer_cache' otherwise: [nil]].
 	tail := '/' @env0:, ($. @env0:split: aName) @env0:last.
 	portions := OrderedCollection @env0:new.
 	ordered := OrderedCollection @env0:new.
@@ -623,11 +623,12 @@ importlib class >> ___installSysPath0___: aDir [
 	aDir @env0:isEmpty ifTrue: [^ nil].
 	"The sys MODULE instance, via sys.modules -- ``sys'' names the class here,
 	and the path list lives on the instance.  Same route as ___sysPathRoots___,
-	and guarded for the same reason."
+	and guarded for the same reason: the list Python reads, so a program that
+	rebound sys.path gets the entry on its own list."
 	sm := [(self @env1:modules) @env0:at: #'sys' otherwise: nil]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	sm == nil ifTrue: [^ nil].
-	sysPath := [sm @env0:at: #'path']
+	sysPath := [sm ___dataGlobalAt___: #'path']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	(sysPath @env0:isKindOf: OrderedCollection) ifFalse: [^ nil].
 	prev := SessionTemps @env0:current @env0:at: #GrailSysScriptDir otherwise: nil.
@@ -925,10 +926,11 @@ importlib class >> ___metaPathEntries___ [
 	_SixMetaPathImporter at import time; the append-then-remove-in-cleanup idiom
 	is standard), so a copy taken at configuration time would go stale.
 
-	Both stores are consulted.  A module attribute lives in the dynamic instVar
-	AND in the underlying SymbolDictionary, and ``sys.meta_path = [...]'' writes
-	the former while sys's own initialisation seeded the latter; reading only
-	one of them would serve the wrong list after a wholesale replacement.
+	Both stores are consulted, by module >> ___dataGlobalAt___:otherwise:.  A
+	module attribute lives in the dynamic instVar AND in the underlying
+	dictionary, and ``sys.meta_path = [...]'' writes the former while sys's own
+	initialisation seeded the latter; reading only one of them would serve the
+	wrong list after a wholesale replacement.
 
 	Fully guarded, and nils are skipped: a failure to read meta_path must not
 	turn every import into an error."
@@ -937,11 +939,8 @@ importlib class >> ___metaPathEntries___ [
 	sm := [(self @env1:modules) @env0:at: #'sys' otherwise: nil]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	sm == nil ifTrue: [^ #()].
-	mp := [sm @env0:dynamicInstVarAt: #'meta_path']
+	mp := [sm ___dataGlobalAt___: #'meta_path' otherwise: [nil]]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
-	mp == nil ifTrue: [
-		mp := [sm @env0:at: #'meta_path' otherwise: nil]
-			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
 	mp == nil ifTrue: [^ #()].
 	out := OrderedCollection @env0:new.
 	[mp @env0:do: [:entry | entry == nil ifFalse: [out @env0:add: entry]]]
@@ -1324,6 +1323,14 @@ importlib class >> ___sysPathRoots___ [
 	make_module uses exactly it -- so a copy taken at configuration time would go
 	stale.
 
+	Read as Python reads it (module >> ___dataGlobalAt___:), not from the
+	dictionary entry alone: sys's initialisation seeds the entry, but a PYTHON
+	assignment ``sys.path = [...]'' stores a dynamic instVar that shadows it.
+	Reading the entry kept searching the list the program had replaced, so a
+	directory put on a rebound sys.path was never searched, and one taken off
+	it still was -- importlib.test.util.import_state, which test_importlib's
+	namespace-package tests run under, rebinds it exactly so.
+
 	Fully guarded, and non-string entries are skipped: sys.path is a plain list
 	that may hold anything (CPython allows path-hook objects there), and a failure
 	to read it must not turn every import into an error."
@@ -1334,7 +1341,7 @@ importlib class >> ___sysPathRoots___ [
 	sm := [(self @env1:modules) @env0:at: #'sys' otherwise: nil]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	sm == nil ifTrue: [^ #()].
-	p := [sm @env0:at: #'path']
+	p := [sm ___dataGlobalAt___: #'path']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	p == nil ifTrue: [^ #()].
 	out := OrderedCollection @env0:new.
