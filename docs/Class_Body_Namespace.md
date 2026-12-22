@@ -397,6 +397,21 @@ class-body read there does (`FunctionDefAst >>
 ___emitClassBodyDecoratorProbe___:with:read:`), so `locals()['deco'] =
 staticmethod` followed by `@deco` works (#2323).
 
+## Names `__prepare__` put in the namespace come first (#2841)
+
+CPython's `type.__new__` copies the namespace into the class dict in its order,
+so a name the `__prepare__` mapping held before the body ran leads `__dict__`,
+ahead of `__module__`. Grail's `__dict__` order comes from the body's statements
+(`___classBodyOrder___`), which never bind such a name, so it came last. Now
+`type.__new__` notes the keys that precede the three implicit names in the
+namespace it is handed (`object >> ___grailNoteNamespaceLeaders___:`), in the
+class's holder so a later session reads them too, and `___grailInBodyOrder___:…`
+puts them first. A prepared name the body deletes and binds again is no longer
+among them, as in a dict. A class-body `locals()` over a mapping that is no
+dict (a `UserDict`) now lists that mapping's keys, as it already did for a dict.
+`tests/python/class_prepare_order.py` / `ClassPrepareOrderTestCase`. A subclass
+that inherits such a metaclass still gets no `__prepare__` call (#2745).
+
 ## A def the body deletes or declares elsewhere (#2402, #2430)
 
 A class-body `def` compiles to a method of the class, and a nested `class` to a

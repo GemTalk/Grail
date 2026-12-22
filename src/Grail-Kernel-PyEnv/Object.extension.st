@@ -5314,8 +5314,15 @@ Object class >> ___grailSeedNamespace___: aNamespace [
 		or: [(aNamespace @env1:__contains__: '__annotate_func__') ___isTruthy___
 		or: [(aNamespace @env1:__contains__: '__annotate__') ___isTruthy___]]) @env0:not)
 			ifTrue: [
-				[ | ann |
+				"The read CACHES what it computes, as ``__annotations_cache__'' in
+				the class's own dict (___pyClassAnnotations___), which CPython's
+				class statement never reads and so never has: a class built through
+				a metaclass listed it in its __dict__.  So a cache this read made is
+				taken out again."
+				[ | ann cached |
+				cached := (self ___classBodyDynamicRead___: #'__annotations_cache__') ~~ nil.
 				ann := self ___pyAttrLoad___: #'__annotations__'.
+				cached ifFalse: [self ___removeOwnHolderEntry___: #'__annotations_cache__'].
 				(ann @env1:__len__ @env0:> 0) ifTrue: [
 					aNamespace @env1:__setitem__: '__annotations__'
 						_: (ann @env1:copy)]]
@@ -12319,6 +12326,8 @@ Object >> ___grailInBodyOrder___: aDict names: order headerFirst: headerFirst [
 	"aDict, a class's __dict__ snapshot, re-keyed in CPython's order, given the
 	namespace's names in order:
 
+	  * the names a __prepare__ mapping held before the body ran and the body
+	    left in place (___grailNamespaceLeaders___, #2841);
 	  * for a class STATEMENT (headerFirst), the header its body opens with --
 	    __module__, __qualname__, __firstlineno__ -- and a DOCSTRING's __doc__,
 	    the body's first statement;
@@ -12340,6 +12349,7 @@ Object >> ___grailInBodyOrder___: aDict names: order headerFirst: headerFirst [
 	header := #('__module__' '__qualname__' '__firstlineno__').
 	added := #('__static_attributes__' '__dict__' '__weakref__').
 	doc := aDict @env0:at: '__doc__' otherwise: nil.
+	self ___grailNamespaceLeaders___ @env0:do: add.
 	headerFirst ifTrue: [
 		header @env0:do: add.
 		(doc ~~ nil and: [doc ~~ None]) ifTrue: [add @env0:value: '__doc__']].
@@ -13798,6 +13808,23 @@ Object >> ___grailMroEntriesMethod___ [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailNamespaceLeaders___ [
+	"The names that lead the receiver class's namespace ahead of what its body
+	bound, in order, as ___grailNoteNamespaceLeaders___: recorded them; empty
+	for every class whose namespace started empty (#2841)."
+
+	| holder v |
+	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ #()].
+	holder := [self @env0:perform: #___dynInstVars___ env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	holder == nil ifTrue: [^ #()].
+	v := holder @env0:dynamicInstVarAt: #'___nsLeaders___'.
+	v == nil ifTrue: [^ #()].
+	^ v
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailNearestImplementorIsBuiltin___: aString [
 	"Does the nearest class above this one that compiles the Python name
@@ -13839,6 +13866,66 @@ Object >> ___grailNewResultSkipsInit___: anObject [
 	(anObject @env0:isKindOf: self) ifTrue: [^ false].
 	^ (((Python @env0:at: #importlib) @env0:___mroOf___: anObject @env0:class)
 		@env0:includesIdentical: self) not
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailNoteNamespaceLeaders___: aNamespace [
+	"The receiver is the class a class statement is building, and aNamespace
+	the mapping type.__new__ is handed for it: record the names that lead the
+	mapping, ahead of everything the body bound, so that the class's __dict__
+	lists them first (___grailNamespaceLeaders___, #2841).
+
+	CPython's type.__new__ copies the namespace into the class dict in its
+	insertion order, so the names a __prepare__ mapping already held come
+	first:
+
+	    class M(type):
+	        @classmethod
+	        def __prepare__(m, name, bases, **kw): return {'pre': 1}
+	    class E(metaclass=M): keep = 1
+	    list(vars(E))    # ['pre', '__module__', '__firstlineno__', 'keep', ...]
+
+	Grail's __dict__ takes its order from the body's statements
+	(___classBodyOrder___, ___grailInBodyOrder___:names:headerFirst:), and a
+	name the body never binds is in none of them, so it came last.
+
+	The leaders are the keys up to the LAST of the three names a class body
+	binds before its first statement -- ``__module__'', ``__qualname__'' and
+	``__firstlineno__'', which the mapping is given before the body runs
+	(object class >> ___grailPrepareNamespace___:bases:keywords:).  What the
+	body binds comes after them, a prepared name it deletes and binds again
+	included, as in a dict; so the keys before them are what __prepare__ put
+	there and the body left in place, with the three where __prepare__ had
+	already put one of them.  Nothing is recorded when only those three lead,
+	which is every namespace that started empty: the body's order is right
+	as it is.
+
+	Not for an enum's namespace (EnumDict), whose class dict Grail builds by
+	its own rules.  Kept in the class's holder, under a Grail-internal name
+	that __dict__ leaves out, because the class is committed with its module
+	and a later session reads its __dict__ too."
+
+	| header keys last holder enumDict |
+	(aNamespace @env0:isKindOf: PyDict) ifFalse: [^ self].
+	enumDict := Python @env0:at: #'EnumDict' otherwise: nil.
+	(enumDict notNil and: [aNamespace @env0:isKindOf: enumDict]) ifTrue: [^ self].
+	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ self].
+	header := #('__module__' '__qualname__' '__firstlineno__').
+	keys := OrderedCollection @env0:new.
+	last := 0.
+	aNamespace @env0:keysDo: [:k |
+		(k @env0:isKindOf: CharacterCollection) ifTrue: [
+			keys @env0:add: k @env0:asString.
+			(header @env0:includes: k @env0:asString) ifTrue: [last := keys @env0:size]]].
+	keys := keys @env0:copyFrom: 1 to: last.
+	(keys @env0:allSatisfy: [:k | header @env0:includes: k]) ifTrue: [^ self].
+	holder := self @env0:perform: #___dynInstVars___ env: 1.
+	holder == nil ifTrue: [
+		holder := GrailClassAttrHolder @env0:new.
+		self @env0:perform: #___dynInstVars___: env: 1 withArguments: { holder }].
+	holder @env0:dynamicInstVarAt: #'___nsLeaders___' put: keys @env0:asArray.
+	^ self
 
 ]
 

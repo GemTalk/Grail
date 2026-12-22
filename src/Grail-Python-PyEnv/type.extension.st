@@ -469,6 +469,12 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 						@env0:ifTrue: [
 						[pending ___pyAttrStore___: k @env0:asSymbol put: v]
 							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]].
+		"...and IN ITS ORDER: the names a __prepare__ mapping held before the
+		body ran lead the class dict, as they lead this one (#2841)."
+		[pending ___grailNoteNamespaceLeaders___: ns]
+			@env0:on: AbstractException do: [:ex |
+				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+				ex @env0:return: nil].
 		"THE METACLASS'S mro(), where CPython's type.__new__ calls it: after the
 		namespace is applied (type_ready), so the metaclass __new__ that called
 		here has run up to this call -- test_descr's WorkOnce sets the
