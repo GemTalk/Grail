@@ -1,0 +1,39 @@
+#!/bin/bash
+# Refuse a push that would put a Tonel file out of Rowan's canonical method
+# order (scripts/check_tonel_order.py).  Rowan refuses such a file at install,
+# and in the merge queue that fails every shard of the group and of every PR
+# queued behind it.  The usual way in is a merge of main into a branch: two
+# methods added at the same place on each side merge without a conflict, in
+# either order.
+#
+# Opt in once per clone; every worktree of it then has it:
+#     git config core.hooksPath scripts/hooks
+# Skip it for one push with: git push --no-verify
+#
+# It checks the .st files each pushed commit changes, as they are in that
+# commit -- not the working tree -- against the commit already on the remote,
+# or for a new branch against its merge base with origin/main.
+cd "$(git rev-parse --show-toplevel)" || exit 0
+[ -f scripts/check_tonel_order.py ] || exit 0
+fail=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac      # a branch deletion
+    base=
+    case "$remote_sha" in
+        *[!0]*) git cat-file -e "$remote_sha^{commit}" 2>/dev/null && base=$remote_sha ;;
+    esac
+    [ -n "$base" ] || base=$(git merge-base "$local_sha" origin/main 2>/dev/null)
+    if [ -n "$base" ]; then
+        files=$(git diff --name-only --diff-filter=ACMR "$base" "$local_sha" -- '*.st')
+        [ -n "$files" ] || continue
+        # shellcheck disable=SC2086 -- Tonel file names hold no spaces
+        python3 scripts/check_tonel_order.py --rev "$local_sha" $files || fail=1
+    else
+        python3 scripts/check_tonel_order.py --rev "$local_sha" || fail=1
+    fi
+done
+if [ $fail -ne 0 ]; then
+    echo "pre-push: refused, since Rowan would refuse these files at install." >&2
+    echo "pre-push: fix and commit them, or push with --no-verify to skip this check." >&2
+fi
+exit $fail
