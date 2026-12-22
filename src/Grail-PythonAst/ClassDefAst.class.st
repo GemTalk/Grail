@@ -1978,38 +1978,6 @@ ClassDefAst >> ___emitClassBodyDeclaredClass___: aClassDef on: e [
 
 ]
 
-{ #category : 'Grail-Class Body' }
-ClassDefAst >> ___emitClassBodyDeclaredWrapperOf___: aDef on: e [
-	"A @staticmethod or @classmethod def of a name this body declared
-	``global'' or ``nonlocal'' (#2430): the parser took the decorator into the
-	def's kind, and the def's own emit has bound the plain function, so wrap
-	what the name now holds, as emitClassBodyIfDef:on: wraps a value def.  A
-	``nonlocal'' one is read from the helper's own copy (tempVar:), which the
-	def has just written and the walk pushes out after."
-
-	| wrapper nm recv |
-	((aDef isKindOf: StaticFunctionDefAst) or: [aDef isKindOf: ClassFunctionDefAst])
-		ifFalse: [^ self].
-	wrapper := aDef ___classBodyValueWrapper___.
-	nm := aDef ___mangledName___ asString.
-	e newline.
-	(self ___classBodyDeclaresNonlocal___: aDef name asSymbol) ifTrue: [
-		^ e statementWithoutNewline: [
-			e assign: nm from: [e paren: [
-				e send: #'value:value:' env: nil to: [e var: wrapper]
-					with: {[e braceArray: {[e tempVar: nm]}]. [e nilLiteral]}]]]].
-	recv := [aDef ___emitModuleStoreReceiverOn___: e].
-	e statementWithoutNewline: [
-		e send: #'dynamicInstVarAt:put:' env: 0 to: recv with: {
-			[e symbol: (NameAst ___bindingKeyFor___: nm) asString].
-			[e paren: [
-				e send: #'value:value:' env: nil to: [e var: wrapper] with: {
-					[e braceArray: {[e send: #'dynamicInstVarAt:' env: 0 to: recv
-						with: {[e symbol: (NameAst ___bindingKeyFor___: nm) asString]}]}].
-					[e nilLiteral]}]]}]
-
-]
-
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___emitClassBodySource___: aSource key: irKey at: aPosition last: lastByKey classSide: classSideBool emitter: e [
 	"Emit one class-body method source, aSource = { selector. source.
@@ -2109,8 +2077,7 @@ ClassDefAst >> ___emitClassBodyValueBinding___: stmt on: e [
 			saved := CallAst classBodyValueDefNode.
 			CallAst classBodyValueDefNode: stmt.
 			[e statementNode: stmt]
-				ensure: [CallAst classBodyValueDefNode: saved].
-			self ___emitClassBodyDeclaredWrapperOf___: stmt on: e].
+				ensure: [CallAst classBodyValueDefNode: saved]].
 	(self ___classBodyDeclaresNonlocal___: nm) ifTrue: [
 		self ___emitCarriedNonlocalWriteBackOf___: stmt ___boundTargetNames___ first
 			from: stmt on: e]
@@ -3752,9 +3719,9 @@ ClassDefAst >> ___irClassBodyValueDefReason___: aDef bound: boundNames [
 	backend builds it (ClassBuildIREmitter >> ___valueDef___:).
 
 	Its decorators are class-body values.  A def the parser re-classed
-	(@staticmethod / @classmethod) is built as any def, and the walk applies
-	the wrapper the parser took the decorator into
-	(FunctionDefAst >> ___classBodyValueWrapper___); one whose decorator reads
+	(@staticmethod / @classmethod) is built as any def, with that decorator
+	applied at its own place in the chain (#2987, FunctionDefAst >>
+	___decoratorRealisedByReclass___:); one whose decorator reads
 	its own name (``@x.setter def x'') evaluates its decorators first
 	(FunctionDefAst >> ___emitIRPreEvaluatedDecoratedOn___:leaf:), both plan
 	P3.7."
@@ -6747,11 +6714,12 @@ ClassDefAst >> emitClassBodyIfDef: aDef on: e [
 	a function in a class namespace.
 
 	@staticmethod / @classmethod reach here re-classed by the parser rather
-	than carrying a runtime decorator, so the wrapper that would otherwise
-	have been applied structurally is applied here instead -- PyStaticMethod
-	suppresses the receiver bind, PyClassMethod redirects it to the owner.
-	The implicit ones (__new__, __init_subclass__, __class_getitem__) come
-	from the same place: FunctionDefAst >> ___classBodyValueWrapper___."
+	than carrying a runtime decorator.  The def's decorator chain applies
+	them at their own place, as CPython does (#2987), so the store wraps only
+	for an IMPLICIT descriptor -- __new__ as a PyStaticMethod, which
+	suppresses the receiver bind, __init_subclass__ and __class_getitem__ as
+	PyClassMethods, which redirect it to the owner: FunctionDefAst >>
+	___classBodyValueStoreWrapper___."
 
 	| fname wrapper savedValueDefNode |
 	"The name the def BINDS: a private ``def __helper'' binds _K__helper, and
@@ -6759,7 +6727,7 @@ ClassDefAst >> emitClassBodyIfDef: aDef on: e [
 	left _K__helper undeclared (CompileError 1001, sortedcontainers'
 	SortedDict).  printSmalltalkClassBodyRuntimeDefOn: already did this."
 	fname := aDef ___mangledName___ asString.
-	wrapper := aDef ___classBodyValueWrapper___.
+	wrapper := aDef ___classBodyValueStoreWrapper___.
 	e openValueBlockLine: {fname}.
 	savedValueDefNode := CallAst classBodyValueDefNode.
 	CallAst classBodyValueDefNode: aDef.
