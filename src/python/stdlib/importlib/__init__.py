@@ -68,8 +68,10 @@ def invalidate_caches():
     have changed.
 
     Grail's own resolution caches nothing (every probe re-reads the
-    filesystem), so there is nothing here to invalidate; the call matters
-    because a third-party finder's index is the one thing that CAN go stale.
+    filesystem), so the finders' hooks are all there is to call, but for one
+    thing: CPython's PathFinder, a meta-path entry there and not in Grail,
+    also has every namespace package's ``__path__`` find its portions again
+    when next read.  ``_NamespacePath.___invalidate___()`` does that here.
 
     The Smalltalk ``importlib >> invalidate_caches'' does the same fan-out for
     callers on that side; this module shadows the Smalltalk global for Python
@@ -83,6 +85,7 @@ def invalidate_caches():
         except AttributeError:
             continue
         hook()
+    _NamespacePath.___invalidate___()
 
 
 def reload(module):
