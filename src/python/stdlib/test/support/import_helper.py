@@ -227,6 +227,23 @@ class ready_to_import:
         return False
 
 
+def _unload(name):
+    """GRAIL: take ``name'' out of sys.modules the way the import machinery
+    unloads a module, not the way a program deletes one.
+
+    A program's ``del sys.modules[m]'' followed by ``import m'' asks for the
+    module's body to run again, and for a module deployed in the repository
+    Grail refuses that (docs/Persistent_Modules_and_Classes.md D6).  The
+    helpers here delete modules only to put back what a test found, so they
+    also forget that this session imported the module: its next import then
+    binds the deployed module, as a fresh session's would.  Without that,
+    test_importlib's metadata tests failed on every stone where email.parser
+    or csv had been deployed, and on no other."""
+    del sys.modules[name]
+    import grail
+    grail._forget_session_import(name)
+
+
 class CleanImport:
     """Context manager to force import to return a new module reference.
 
@@ -237,6 +254,10 @@ class CleanImport:
     test_dataclasses test_no_types_no_typing_import does, for typing.  This
     was a stub that removed nothing, and that assertion failed on its first
     line whenever typing was already imported.
+
+    A module deployed in the repository is not rebuilt in the block: its
+    import binds the deployed module, which is the one sys.modules held
+    (see _unload).
     """
 
     def __init__(self, *module_names, usefrozen=False):
@@ -249,8 +270,8 @@ class CleanImport:
                 # In that case, we also need delete the real module to clear
                 # the import cache.
                 if module.__name__ != module_name:
-                    del sys.modules[module.__name__]
-                del sys.modules[module_name]
+                    _unload(module.__name__)
+                _unload(module_name)
 
     def __enter__(self):
         return self
@@ -268,10 +289,11 @@ def modules_cleanup(oldmodules):
     leaves sys.modules, but for ``encodings.*'' (the codec registry caches
     their functions), and the saved modules come back.  GRAIL: done by
     deleting the new names rather than by clearing sys.modules and refilling
-    it, so the importer never sees an empty sys.modules."""
+    it, so the importer never sees an empty sys.modules, and through
+    _unload, so a deployed module the block imported can be imported again."""
     for name in list(sys.modules):
         if name not in oldmodules and not name.startswith('encodings.'):
-            del sys.modules[name]
+            _unload(name)
     sys.modules.update(oldmodules)
 
 

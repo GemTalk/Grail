@@ -1492,10 +1492,10 @@ NameAst >> ___emitLocalRead___: anIdentifier guarded: aBoolean with: e [
 			self ___readsFreeVariable___
 				ifTrue: [
 					e send: #'___signalUnboundFree___:' env: 0 to: [e var: 'NameError']
-						with: {[e plainSymbol: id asString]}]
+						with: {[e symbol: self ___unboundReadSymbolName___]}]
 				ifFalse: [
 					e send: #'___signalUnbound___:' env: nil to: [e var: 'UnboundLocalError']
-						with: {[e plainSymbol: id asString]}]]]}]
+						with: {[e symbol: self ___unboundReadSymbolName___]}]]]}]
 
 ]
 
@@ -1811,8 +1811,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				nextPut: $(;
 				nextPutAll: (NameAst ___transportIdentifierFor___: id);
 				nextPutAll: ' ifNil: [';
-				nextPutAll: self ___unboundReadSignalSource___;
-				nextPutAll: id;
+				nextPutAll: self ___unboundReadSignal___;
 				nextPutAll: '])'.
 			^ self].
 		aStream nextPutAll: (NameAst ___transportIdentifierFor___: id).
@@ -2577,8 +2576,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 			nextPut: $(;
 			nextPutAll: id;
 			nextPutAll: ' ifNil: [';
-			nextPutAll: self ___unboundReadSignalSource___;
-			nextPutAll: id;
+			nextPutAll: self ___unboundReadSignal___;
 			nextPutAll: '])'.
 		^ self
 	].
@@ -3438,11 +3436,11 @@ NameAst >> ___irUnboundReadSignalWith___: aBuilder [
 		ifTrue: [aBuilder
 			send: #'___signalUnboundFree___:'
 			to: (aBuilder globalNamed: #NameError)
-			with: { aBuilder obj: id asSymbol } env: 0]
+			with: { aBuilder obj: self ___unboundReadSymbolName___ asSymbol } env: 0]
 		ifFalse: [aBuilder
 			send: #'___signalUnbound___:'
 			to: (aBuilder globalNamed: #UnboundLocalError)
-			with: { aBuilder obj: id asSymbol } env: 1]
+			with: { aBuilder obj: self ___unboundReadSymbolName___ asSymbol } env: 1]
 
 ]
 
@@ -4153,6 +4151,18 @@ NameAst >> ___targetPattern___: targetNode bindsName: aSymbol [
 ]
 
 { #category : 'other' }
+NameAst >> ___unboundReadSignal___ [
+	"The source of an unbound read's failure arm, symbol included: the name as
+	the error quotes it (___unboundReadSymbolName___)."
+
+	| name |
+	name := self ___unboundReadSymbolName___.
+	^ self ___unboundReadSignalSource___ ,
+		(name = id asString ifTrue: [name] ifFalse: ['''' , name , ''''])
+
+]
+
+{ #category : 'other' }
 NameAst >> ___unboundReadSignalSource___ [
 	"The source of an unbound read's failure arm, up to the name's symbol:
 	NameError for a free variable (___readsFreeVariable___), UnboundLocalError
@@ -4161,6 +4171,17 @@ NameAst >> ___unboundReadSignalSource___ [
 	^ self ___readsFreeVariable___
 		ifTrue: ['NameError @env0:___signalUnboundFree___: #']
 		ifFalse: ['UnboundLocalError ___signalUnbound___: #']
+
+]
+
+{ #category : 'other' }
+NameAst >> ___unboundReadSymbolName___ [
+	"The name an unbound read's error quotes: as written, so ``_'' for every
+	spelling the parser gives it.  CPython's ``cannot access local variable
+	'_' ...'' read ``'___unused___''' in Grail (#2811).  The text arm quotes
+	the symbol only for such a name, so every other guard reads as it did."
+
+	^ NameAst ___writtenSpellingOf___: id
 
 ]
 

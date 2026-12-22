@@ -65,8 +65,17 @@ async def _wait_checks():
           'TypeError: expect a list of futures, not Task')
     await task
 
-    t1 = asyncio.ensure_future(asyncio.sleep(0.01))
-    t2 = asyncio.ensure_future(asyncio.sleep(10))
+    # t1 is done before the wait starts and t2 never finishes, so the check
+    # is how wait splits done from pending, not whether a 10 ms sleep beats a
+    # 200 ms timeout: on a slow CI runner it did not (#3010).  The loop
+    # yields until t1 is done -- twice in CPython -- and is bounded so a
+    # broken loop fails the check rather than hanging the run.
+    t1 = asyncio.ensure_future(asyncio.sleep(0))
+    for _ in range(100):
+        if t1.done():
+            break
+        await asyncio.sleep(0)
+    t2 = asyncio.get_running_loop().create_future()
     done, pending = await asyncio.wait([t1, t2], timeout=0.2)
     check('wait_timeout_splits',
           (t1 in done) and (t2 in pending) and isinstance(done, set))

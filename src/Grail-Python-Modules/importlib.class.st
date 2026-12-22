@@ -7088,6 +7088,13 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 	``__file__ = None'' rather than no __file__ at all, which is what
 	___loadNamespacePackage___: already did by hand.
 
+	A NAMESPACE PACKAGE GETS A LOADER HERE, as CPython's _init_module_attrs
+	gives it one: a spec with submodule_search_locations and no loader gets an
+	importlib.machinery.NamespaceLoader, stored as both the spec's loader and
+	``__loader__'' (___namespaceLoaderFor___:path:).  Its ``_path'' is the
+	list that becomes ``__path__'', one object, as in CPython.  The module's
+	repr is built from it (module >> __repr__).
+
 	__cached__ IS spec.cached, set beside __file__ and only when the spec has a
 	location and ``cached'' is not None, as CPython's _init_module_attrs sets
 	it.  The path is where CPython would keep the bytecode; Grail writes none
@@ -7102,13 +7109,25 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 	stored path is used, or computed here as the accessor would compute it, and
 	stored as the accessor stores it.  Only a spec of another class is asked."
 
-	| none origin locs cached |
+	| none origin locs path loader cached |
 	none := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #'None'.
 	aModule @env0:dynamicInstVarAt: #'__spec__' put: aSpec.
 	aModule @env1:__name__: (self @env1:___specAttr___: aSpec named: #'name').
 	aModule @env1:__package__: (self @env1:___specAttr___: aSpec named: #'parent').
-	aModule @env0:dynamicInstVarAt: #'__loader__'
-		put: (self @env1:___specAttr___: aSpec named: #'loader').
+	locs := self @env1:___specAttr___: aSpec named: #'submodule_search_locations'.
+	"A Python list, as CPython's is: a package's __init__.py may append to its
+	own __path__ (pkgutil.extend_path's idiom), and an Array has no append.
+	The spec's own list when it holds one -- ModuleSpec makes every list it is
+	given one -- since CPython's ``module.__path__ =
+	spec.submodule_search_locations'' is one object, not a copy."
+	(locs notNil and: [locs ~~ none]) ifTrue: [
+		path := (locs isKindOf: list)
+			ifTrue: [locs]
+			ifFalse: [list withAll: (self @env1:___stringListFrom___: locs)]].
+	loader := self @env1:___specAttr___: aSpec named: #'loader'.
+	((loader isNil or: [loader == none]) and: [path notNil]) ifTrue: [
+		loader := (self ___namespaceLoaderFor___: aSpec path: path) ifNil: [loader]].
+	aModule @env0:dynamicInstVarAt: #'__loader__' put: loader.
 	origin := self @env1:___specAttr___: aSpec named: #'origin'.
 	(self @env1:___specAttr___: aSpec named: #'has_location') == true
 		ifTrue: [
@@ -7123,16 +7142,7 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 			(cached notNil and: [cached ~~ none])
 				ifTrue: [aModule @env0:dynamicInstVarAt: #'__cached__' put: cached]]
 		ifFalse: [aModule @env0:dynamicInstVarAt: #'__file__' put: none].
-	locs := self @env1:___specAttr___: aSpec named: #'submodule_search_locations'.
-	"A Python list, as CPython's is: a package's __init__.py may append to its
-	own __path__ (pkgutil.extend_path's idiom), and an Array has no append.
-	The spec's own list when it holds one -- ModuleSpec makes every list it is
-	given one -- since CPython's ``module.__path__ =
-	spec.submodule_search_locations'' is one object, not a copy."
-	(locs notNil and: [locs ~~ none]) ifTrue: [
-		aModule @env1:__path__: ((locs isKindOf: list)
-			ifTrue: [locs]
-			ifFalse: [list withAll: (self @env1:___stringListFrom___: locs)])].
+	path notNil ifTrue: [aModule @env1:__path__: path].
 	^ aModule
 
 ]
@@ -12716,6 +12726,39 @@ importlib class >> ___namesNoFile___: aSyntaxError [
 	lineno isNil ifTrue: [^ false].
 	^ ([aSyntaxError dynamicInstVarAt: #'filename']
 		on: AbstractException do: [:ex | ex return: nil]) = '<string>'
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___namespaceLoaderFor___: aSpec path: aList [
+	"The loader CPython's _init_module_attrs gives a namespace package, whose
+	spec has submodule_search_locations and no loader: an
+	importlib.machinery.NamespaceLoader whose ``_path'' is aList, the list the
+	module's __path__ is.  It is stored as the spec's loader as well, as CPython
+	stores it.  Answers nil, and the module keeps no loader, when
+	importlib.machinery cannot be imported or the spec refuses the store.
+
+	This imports in the middle of a build, which ___initModuleAttrsFrom___:on:
+	otherwise must not do (see its comment).  It is safe here because only a
+	package with no loader gets this far, and that is a namespace package,
+	which has no code: nothing importlib.machinery imports can reach it."
+
+	| machinery cls loader |
+	loader := [
+		machinery := ((builtins @env0:___instance___)
+				@env1:___import__: { 'importlib.machinery' } kw: nil)
+			@env1:___pyAttrLoad___: #'machinery'.
+		cls := machinery @env1:___pyAttrLoad___: #'NamespaceLoader'.
+		cls @env1:___pyCallValue___: {
+				self @env1:___specAttr___: aSpec named: #'name'.
+				aList.
+				None }
+			kw: nil]
+		on: AbstractException do: [:ex | ex return: nil].
+	loader == nil ifTrue: [^ nil].
+	[aSpec @env1:___pyAttrStore___: #'loader' put: loader]
+		on: AbstractException do: [:ex | loader := nil. ex return: nil].
+	^ loader
 
 ]
 
