@@ -3707,10 +3707,15 @@ builtins >> ___formatSpecArgument___: aSpec [
 	refuses anything else with ``__format__() argument must be str, not X''.
 	Unchecked, ``(3).__format__(None)'' sent #isEmpty to None -- an
 	uncatchable Smalltalk error (test_types test_int__format__).  nil is
-	Grail's own spelling of no spec, from callers that have none."
+	Grail's own spelling of no spec, from callers that have none.
+
+	A spec holding a lone surrogate is answered as itself: ___strValue___
+	refuses one, and ___formatValue___:spec:typeName: formats through
+	placeholders when it sees one (#2883)."
 
 	aSpec == nil ifTrue: [^ ''].
 	(aSpec @env0:isKindOf: CharacterCollection) ifTrue: [^ aSpec].
+	(aSpec @env0:isKindOf: PyStrSurrogate) ifTrue: [^ aSpec].
 	(aSpec @env0:isKindOf: AbstractPyStr) ifTrue: [^ aSpec @env0:___strValue___].
 	^ TypeError ___signal___: '__format__() argument must be str, not '
 		@env0:, (self ___pyArgTypeName___: aSpec)
@@ -3745,6 +3750,61 @@ builtins >> ___formatStrValue___: value parsed: p [
 ]
 
 { #category : 'Grail-Format Spec Engine' }
+builtins >> ___formatThroughPlaceholders___: aValue spec: aSpec with: aBlock [
+	"format() where the spec, or the str being formatted, holds a lone
+	surrogate (#2883).  CPython takes any code point as the FILL, a surrogate
+	included -- ``format(7, '\udc80>4')'' is ``'\udc80\udc80\udc807''' -- and
+	pads or cuts a str holding them like any other.  The engine works in
+	CharacterCollections, which cannot hold a surrogate, so it refused both
+	with NotImplementedError.
+
+	This is PyStrSurrogate's placeholder swap (___viaPlaceholders___:...): each
+	distinct surrogate in the value and the spec becomes a plane-16 code point
+	that neither holds, aBlock formats the copies, and the answer comes back
+	with the surrogates restored.  A placeholder is one character, like the
+	surrogate it stands for, so the parse, the widths and the precisions are
+	the ones CPython computes.
+
+	CPython quotes the spec in two of its refusals, and those are restored too:
+	``Invalid format specifier 'x\udc80' ...'' holds the spec itself, and
+	``Unknown format code '\xdc80' ...'' writes the code in hex, which the
+	engine wrote for the placeholder.  Such a refusal is raised again with the
+	restored message; one that quotes no placeholder passes unchanged.  The
+	first holds a surrogate, so it is read from ``e.args[0]'': str() of it
+	raises until #2976."
+
+	| surrogate operands map inverse hex result message |
+	surrogate := (aSpec @env0:isKindOf: PyStrSurrogate) ifTrue: [aSpec] ifFalse: [aValue].
+	operands := OrderedCollection @env0:new.
+	surrogate @env0:___addStrOperandsIn___: aValue to: operands.
+	surrogate @env0:___addStrOperandsIn___: aSpec to: operands.
+	map := surrogate @env0:___placeholderMapFor___: operands.
+	inverse := Dictionary @env0:new.
+	map @env0:keysAndValuesDo: [:k :v | inverse @env0:at: v put: k].
+	"___unknownFormatCode___:typeName:'s spelling of a code outside printable ASCII."
+	hex := [:cp | '\x' @env0:, (cp @env0:printStringRadix: 16) @env0:asLowercase].
+	result := [aBlock @env0:value: (surrogate @env0:___carrierFor___: aValue map: map)
+			value: (surrogate @env0:___carrierFor___: aSpec map: map)]
+		@env0:on: ValueError
+		do: [:ex | | args text |
+			args := ex @env1:args.
+			((args @env0:size @env0:= 1)
+				and: [(args @env0:at: 1) @env0:isKindOf: CharacterCollection])
+					ifFalse: [ex @env0:pass].
+			text := args @env0:at: 1.
+			inverse @env0:keysAndValuesDo: [:placeholder :cp |
+				text := text @env0:copyReplaceAll: (hex @env0:value: placeholder)
+					with: (hex @env0:value: cp)].
+			text := surrogate @env0:___restore___: text inverse: inverse.
+			(text @env0:= (args @env0:at: 1)) ifTrue: [ex @env0:pass].
+			message := text.
+			ex @env0:return: nil].
+	message @env0:notNil ifTrue: [^ ValueError ___signal___: message].
+	^ surrogate @env0:___restore___: result inverse: inverse
+
+]
+
+{ #category : 'Grail-Format Spec Engine' }
 builtins >> ___formatValue___: value spec: spec [
 	"Shared entry point behind int/float/str __format__.  Empty spec
 	is str(value); otherwise parse once and dispatch by type."
@@ -3762,6 +3822,10 @@ builtins >> ___formatValue___: value spec: spec typeName: aTypeName [
 	| text p |
 	text := self ___formatSpecArgument___: spec.
 	text @env0:isEmpty ifTrue: [^ value __str__].
+	((text @env0:isKindOf: PyStrSurrogate) or: [value @env0:isKindOf: PyStrSurrogate])
+		ifTrue: [
+			^ self ___formatThroughPlaceholders___: value spec: text
+				with: [:v :s | self ___formatValue___: v spec: s typeName: aTypeName]].
 	p := self ___parseFormatSpec___: text typeName: aTypeName.
 	(value isKindOf: Float) ifTrue: [
 		^ self ___formatFloatValue___: value parsed: p].
