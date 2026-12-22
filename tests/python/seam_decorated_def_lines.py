@@ -18,6 +18,7 @@ Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
 """
 
+import importlib
 import os
 import shutil
 import sys
@@ -60,6 +61,9 @@ def run(body):
     with open(os.path.join(ROOT, name + '.py'), 'w') as f:
         f.write(body.replace('H', HELP))
     sys.path.insert(0, ROOT)
+    # A file written after the interpreter started: without this, the
+    # finder's cached listing of the directory can miss it.
+    importlib.invalidate_caches()
     try:
         helper = __import__(HELP)
         del helper.seen[:]
