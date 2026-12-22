@@ -10577,13 +10577,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	-- see ___emitQualnameStoreOn___."
 	"A class made by exec() records the namespace it was made in: its methods'
 	__globals__ is that dict in CPython, and get_type_hints resolves a string
-	annotation there (test_typing test_default_globals).  Module-built classes
-	need nothing -- their methods resolve __globals__ through __module__."
+	annotation there (test_typing test_default_globals).  The dict itself,
+	not the doit's scope (builtins >> ___doitGlobalsMapping___:, #2783).
+	Module-built classes need nothing -- their methods resolve __globals__
+	through __module__."
 	self ___readsModuleNameAtRunTime___ ifTrue: [
 		e statement: [
 			e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
 				with: {[e symbol: '___grailDoitGlobals___']. [e paren: [
-					e send: #'___doitGlobalsView___:' env: nil
+					e send: #'___doitGlobalsMapping___:' env: nil
 						to: [self ___emitBuiltinsInstanceOn___: e]
 						with: {[e var: '___pyGlobals___']}]]}]].
 

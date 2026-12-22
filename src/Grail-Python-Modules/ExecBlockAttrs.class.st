@@ -718,7 +718,7 @@ ExecBlockAttrs class >> ___globalsFor___: aBlock [
 	lives in the static slot, which a runtime setattr never touches; the
 	per-object slot is the fallback for a block stamped only that way."
 
-	| mod holder given |
+	| mod holder given cls |
 	"A function ``types.FunctionType'' built has the globals it was GIVEN
 	(___stampReusedFunction___:code:globals:spec:), as CPython's func_new records
 	them -- not those of the module its own def is written in."
@@ -726,6 +726,23 @@ ExecBlockAttrs class >> ___globalsFor___: aBlock [
 	holder == nil ifFalse: [
 		given := holder at: '___grailGlobals___' ifAbsent: [nil].
 		given == nil ifFalse: [^ given]].
+	"A function exec() or eval() made has the globals mapping that call was
+	handed, stamped at its def site (ExecBlock >> ___pyDoitGlobals___:): its
+	__module__ names whatever ``__name__'' that mapping held, which need not be
+	a module at all (#2783)."
+	given := self staticSlotAt: aBlock attr: '___grailGlobals___'.
+	given == nil ifFalse: [
+		^ ((Python at: #builtins) ___instance___) @env1:___doitGlobalsCurrent___: given].
+	"A def nested in a method of a class exec() made is not stamped -- the
+	method's source cannot name the doit's scope (AbstractNode >>
+	___isInAClassMethod___) -- but the class records the mapping."
+	cls := [aBlock method homeMethod inClass] on: AbstractException do: [:ex | ex return: nil].
+	(cls notNil and: [cls isBehavior]) ifTrue: [
+		cls isMeta ifTrue: [cls := cls thisClass].
+		given := [cls @env1:___dynamicClassAttr___: #'___grailDoitGlobals___']
+			on: AbstractException do: [:ex | ex return: nil].
+		given == nil ifFalse: [
+			^ ((Python at: #builtins) ___instance___) @env1:___doitGlobalsCurrent___: given]].
 	mod := self staticSlotAt: aBlock attr: '__module__'.
 	mod == nil ifTrue: [mod := self slotAt: aBlock attr: '__module__'].
 	^ (Python @env0:at: #'PyModuleDict') @env0:___forModuleNamed___: mod
