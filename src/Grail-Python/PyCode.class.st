@@ -76,6 +76,27 @@ PyCode class >> ___pythonValueAttrs___ [
 ]
 
 { #category : 'Instance Creation' }
+PyCode class >> genexprQualname: aQualname filename: aFilename firstlineno: aLine [
+	"A generator expression's code object: named ``<genexpr>'', with one
+	positional parameter, CPython's ``.0'' -- the outermost iterator, which
+	runs outside and is passed in (GeneratorExpAst >> emitPyCodeExprOn:qualname:).
+
+	A constructor of its own, not name:qualname:filename:..., because the frame
+	walk reads every ``PyCode @env0:name:'' in a method's source as one of its
+	NESTED FUNCTIONS (BaseException class >> ___deriveNestedFunctionNameFor___:line:
+	and ___deriveSoleNestedFunctionNameIn___:), and a generator expression has
+	no frame of its own in Grail yet: its body's frames are its enclosing
+	function's, on both arms.  Read as one, it named a frame inside the
+	expression ``<genexpr>'' on the text arm only, qualname ``<genexpr>'' too,
+	and it would have left a method with one nested def and one generator
+	expression without a sole def for the line-less fallback to name."
+
+	^ self name: '<genexpr>' qualname: aQualname filename: aFilename firstlineno: aLine
+		argcount: 1 posonlyargcount: 0 kwonlyargcount: 0
+
+]
+
+{ #category : 'Instance Creation' }
 PyCode class >> name: aName filename: aFilename firstlineno: aLine [
 	"As name:firstlineno: but with the module's real path.  co_qualname still
 	defaults to the name: the nested-def cascade that uses this knows the def's

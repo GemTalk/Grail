@@ -47,9 +47,10 @@ PyGeneratorBase class >> withBlock: aBlock name: aName qualname: aQualname code:
 	first gi_code read -- a thunk because most generators are never asked for
 	their code, so the per-call cost stays three pointer stores.
 
-	aCodeThunk may be nil (generator expressions, Smalltalk-built helpers):
-	those have no def to describe, and gi_code answers the honest
-	AttributeError rather than inventing a code object."
+	aCodeThunk may be nil (Smalltalk-built helpers): those have no source to
+	describe, and gi_code answers the honest AttributeError rather than
+	inventing a code object.  A generator expression passes one: its code
+	is CPython's ``<genexpr>'' code object (#2822)."
 
 	| gen |
 	gen := self withBlock: aBlock.
@@ -1625,7 +1626,8 @@ PyGeneratorBase >> ___unstartedLocals___ [
 PyGeneratorBase >> ___unstartedNameFilter___ [
 	"The names an unstarted frame reports, or nil for no limit: the def's
 	parameters -- the first ___parameterCount___ of co_varnames, which goes on
-	to the body's other locals -- and for a generator expression ``.0''.
+	to the body's other locals; for a generator expression that is ``.0''
+	alone, which is also the answer without a code object.
 	CPython's unstarted frame binds nothing else, and the contexts
 	___unstartedSlots___ reads hold codegen's own temps and, on the text path,
 	a method's copy of each argument under a second name."
