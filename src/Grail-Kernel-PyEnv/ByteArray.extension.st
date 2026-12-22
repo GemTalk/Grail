@@ -741,19 +741,20 @@ ByteArray class >> maketrans: frm _: to [
 
 { #category : 'Grail-Bytes Methods' }
 ByteArray >> ___asReceiverClass___: aByteObject [
-	"aByteObject as THIS receiver's class -- a no-op unless they differ.
+	"aByteObject as the class this receiver's methods answer: bytes for bytes
+	or a bytes subclass, bytearray for bytearray or a bytearray subclass
+	(___translateResultClass___).  A no-op when it already is.
 
 	replace answers ``new join: parts'', and join follows its RECEIVER, which
 	is the REPLACEMENT.  So bytearray(b'aXb').replace(b'X', b'-') came back a
 	plain bytes: the result type tracked an argument instead of the object the
-	method was called on.  CPython's rule is the receiver's type throughout."
+	method was called on.  CPython's rule is the receiver's base type, never a
+	subclass (#2999)."
 
-	| size result |
-	(aByteObject @env0:class @env0:== self @env0:class) ifTrue: [^ aByteObject].
-	size := aByteObject @env0:size.
-	result := (self @env0:class) ___new___: size.
-	result @env0:replaceFrom: 1 to: size with: aByteObject startingAt: 1.
-	^ result
+	| target |
+	target := self ___translateResultClass___.
+	(aByteObject @env0:class @env0:== target) ifTrue: [^ aByteObject].
+	^ target ___copyBytesOf___: aByteObject
 
 ]
 
@@ -837,7 +838,7 @@ ByteArray >> ___bytesCenter___: width _: fillchar [
 	"bytes.center(width, fillbyte) -- centered, padded with the given fill."
 	| mySize result totalPadding leftPadding rightPadding fill |
 	mySize := self @env0:size.
-	(width @env0:<= mySize) ifTrue: [^ self @env0:copy].
+	(width @env0:<= mySize) ifTrue: [^ self ___unchangedResult___].
 	fill := self ___byteValueOf___: fillchar.
 	totalPadding := width @env0:- mySize.
 	"CPython's split for an ODD margin: left = marg // 2 + (marg & width & 1),
@@ -847,10 +848,10 @@ ByteArray >> ___bytesCenter___: width _: fillchar [
 	leftPadding := (totalPadding @env0:// 2)
 		@env0:+ ((totalPadding @env0:bitAnd: width) @env0:bitAnd: 1).
 	rightPadding := totalPadding @env0:- leftPadding.
-	"``self class'', not ``bytes'': a bytearray answers a bytearray, as upper
-	and the slice already do.  Hardcoding bytes made these three the odd ones
-	out (see docs/Issues.md on the wider inconsistency)."
-	result := (self @env0:class) ___new___: width.
+	"The receiver's base type (___translateResultClass___): a bytearray
+	answers a bytearray, and a subclass of either its base, never itself
+	(#2999)."
+	result := self ___translateResultClass___ ___new___: width.
 	result ___fillWith___: fill from: 1 to: leftPadding.
 	result @env0:replaceFrom: leftPadding @env0:+ 1 to: leftPadding @env0:+ mySize with: self startingAt: 1.
 	result ___fillWith___: fill from: leftPadding @env0:+ mySize @env0:+ 1 to: width.
@@ -1254,7 +1255,7 @@ ByteArray >> ___bytesEndswith___: suffix _: start _: end [
 ByteArray >> ___bytesExpandtabs___: tabsize [
 	"Expand tabs to spaces with given tabsize"
 	| result size column |
-	result := (self @env0:class) ___new___.
+	result := self ___translateResultClass___ ___new___.
 	size := self @env0:size.
 	column := 0.
 
@@ -1381,10 +1382,10 @@ ByteArray >> ___bytesLjust___: width _: fillchar [
 	"bytes.ljust(width, fillbyte)."
 	| mySize result padding fill |
 	mySize := self @env0:size.
-	(width @env0:<= mySize) ifTrue: [^ self @env0:copy].
+	(width @env0:<= mySize) ifTrue: [^ self ___unchangedResult___].
 	fill := self ___byteValueOf___: fillchar.
 	padding := width @env0:- mySize.
-	result := (self @env0:class) ___new___: width.
+	result := self ___translateResultClass___ ___new___: width.
 	result @env0:replaceFrom: 1 to: mySize with: self startingAt: 1.
 	result ___fillWith___: fill from: mySize @env0:+ 1 to: width.
 	^ result
@@ -1470,10 +1471,10 @@ ByteArray >> ___bytesRjust___: width _: fillchar [
 	"bytes.rjust(width, fillbyte)."
 	| mySize result padding fill |
 	mySize := self @env0:size.
-	(width @env0:<= mySize) ifTrue: [^ self @env0:copy].
+	(width @env0:<= mySize) ifTrue: [^ self ___unchangedResult___].
 	fill := self ___byteValueOf___: fillchar.
 	padding := width @env0:- mySize.
-	result := (self @env0:class) ___new___: width.
+	result := self ___translateResultClass___ ___new___: width.
 	result ___fillWith___: fill from: 1 to: padding.
 	result @env0:replaceFrom: padding @env0:+ 1 to: width with: self startingAt: 1.
 	^ result
@@ -1555,7 +1556,7 @@ ByteArray >> ___bytesRsplit___: rawSep _: maxsplit [
 		| pos part partSize |
 		pos := positions @env0:at: idx.
 		partSize := lastEnd @env0:- (pos @env0:+ sepSize).
-		part := (self @env0:class) ___new___: partSize.
+		part := self ___translateResultClass___ ___new___: partSize.
 		part @env0:replaceFrom: 1 to: partSize with: self startingAt: pos @env0:+ sepSize.
 		parts @env0:addFirst: part.
 		lastEnd := pos
@@ -1563,7 +1564,7 @@ ByteArray >> ___bytesRsplit___: rawSep _: maxsplit [
 
 	"Add first part (everything before first split position)"
 	firstPartSize := lastEnd @env0:- (1).
-	firstPart := (self @env0:class) ___new___: firstPartSize.
+	firstPart := self ___translateResultClass___ ___new___: firstPartSize.
 	firstPart @env0:replaceFrom: 1 to: firstPartSize with: self startingAt: 1.
 	parts @env0:addFirst: firstPart.
 
@@ -1596,7 +1597,7 @@ ByteArray >> ___bytesSplit___: rawSep [
 	].
 
 	parts := list ___new___.
-	currentPart := (self @env0:class) ___new___.
+	currentPart := self ___translateResultClass___ ___new___.
 	i := 1.
 
 	[i @env0:<= mySize] @env0:whileTrue: [
@@ -1620,7 +1621,7 @@ ByteArray >> ___bytesSplit___: rawSep [
 		match ifTrue: [
 			"Found separator - add current part to list"
 			parts append: currentPart.
-			currentPart := (self @env0:class) ___new___.
+			currentPart := self ___translateResultClass___ ___new___.
 			i := i @env0:+ sepSize
 		] ifFalse: [
 			"Add byte to current part"
@@ -2725,7 +2726,7 @@ ByteArray >> ___replaceEmptyOld___: new count: count [
 	maxInsert := n @env0:+ 1.
 	((count @env0:>= 0) and: [count @env0:< maxInsert]) ifTrue: [maxInsert := count].
 	self ___checkReplaceResultLen___: (n @env0:+ (maxInsert @env0:* newSize)).
-	result := (self @env0:class) ___new___: (n @env0:+ (maxInsert @env0:* newSize)).
+	result := self ___translateResultClass___ ___new___: (n @env0:+ (maxInsert @env0:* newSize)).
 	pos := 1.
 	"insert ``new'' before each of the first maxInsert bytes"
 	1 @env0:to: (n @env0:min: maxInsert) do: [:i |
@@ -2790,6 +2791,21 @@ ByteArray >> ___reprBody___: alwaysEscapeSingle [
 
 ]
 
+{ #category : 'Grail-Private' }
+ByteArray >> ___resultCopyFrom___: start to: stop [
+	"The receiver's bytes from start to stop, as a new object of its base type
+	(___translateResultClass___), in one primitive copy.  The kernel's
+	copyFrom:to: keeps the receiver's class, so a subclass got itself back
+	(#2999)."
+
+	| size result |
+	size := stop @env0:- start @env0:+ 1.
+	result := self ___translateResultClass___ ___new___: size.
+	result @env0:replaceFrom: 1 to: size with: self startingAt: start.
+	^ result
+
+]
+
 { #category : 'Grail-Splitting Methods' }
 ByteArray >> ___rsplitWhitespace___: maxsplit [
 	"rsplit(None, maxsplit): like ___splitWhitespace___: but from the RIGHT --
@@ -2811,11 +2827,11 @@ ByteArray >> ___rsplitWhitespace___: maxsplit [
 			ifFalse: [ | stop |
 				stop := i.
 				[(i @env0:>= 1) and: [(ws @env0:includes: (self @env0:at: i)) @env0:not]] @env0:whileTrue: [i := i @env0:- 1].
-				acc @env0:add: (self @env0:copyFrom: i @env0:+ 1 to: stop).
+				acc @env0:add: (self ___resultCopyFrom___: i @env0:+ 1 to: stop).
 				splits := splits @env0:+ 1]].
 	"left remainder: strip trailing whitespace, keep whole"
 	[(i @env0:>= 1) and: [ws @env0:includes: (self @env0:at: i)]] @env0:whileTrue: [i := i @env0:- 1].
-	(i @env0:>= 1) ifTrue: [acc @env0:add: (self @env0:copyFrom: 1 to: i)].
+	(i @env0:>= 1) ifTrue: [acc @env0:add: (self ___resultCopyFrom___: 1 to: i)].
 	result := list ___new___.
 	acc @env0:reverseDo: [:p | result append: p].
 	^ result
@@ -2944,17 +2960,20 @@ ByteArray >> ___spaceByteString___ [
 ByteArray >> ___splitWhitespace___ [
 	"split() / split(None): split on runs of ASCII whitespace
 	(HT LF VT FF CR SP), discarding empty parts (no leading/trailing/
-	repeated-whitespace empty strings)."
-	| parts current mySize |
+	repeated-whitespace empty strings).  Each token is one copy of the
+	receiver's bytes, as its base type: the tokens were always bytes, so a
+	bytearray split into bytes, and each grew by one concatenation a byte
+	(#2999)."
+	| parts mySize ws i start |
 	parts := list ___new___.
-	current := bytes ___new___.
 	mySize := self @env0:size.
-	1 @env0:to: mySize do: [:i | | byte nb |
-		byte := self @env0:at: i.
-		(#(9 10 11 12 13 32) @env0:includes: byte)
-			ifTrue: [(current @env0:size @env0:> 0) ifTrue: [parts append: current. current := bytes ___new___]]
-			ifFalse: [nb := bytes ___new___: 1. nb @env0:at: 1 put: byte. current := current @env0:, nb]].
-	(current @env0:size @env0:> 0) ifTrue: [parts append: current].
+	ws := #(9 10 11 12 13 32).
+	i := 1.
+	[i @env0:<= mySize] @env0:whileTrue: [
+		[(i @env0:<= mySize) and: [ws @env0:includes: (self @env0:at: i)]] @env0:whileTrue: [i := i @env0:+ 1].
+		start := i.
+		[(i @env0:<= mySize) and: [(ws @env0:includes: (self @env0:at: i)) @env0:not]] @env0:whileTrue: [i := i @env0:+ 1].
+		(i @env0:> start) ifTrue: [parts append: (self ___resultCopyFrom___: start to: i @env0:- 1)]].
 	^ parts
 
 ]
@@ -2978,11 +2997,11 @@ ByteArray >> ___splitWhitespace___: maxsplit [
 		(i @env0:> size) ifTrue: [^ parts].
 		start := i.
 		[(i @env0:<= size) and: [(ws @env0:includes: (self @env0:at: i)) @env0:not]] @env0:whileTrue: [i := i @env0:+ 1].
-		parts append: (self @env0:copyFrom: start to: i @env0:- 1).
+		parts append: (self ___resultCopyFrom___: start to: i @env0:- 1).
 		splits := splits @env0:+ 1].
 	"remainder: strip leading whitespace, keep the rest whole"
 	[(i @env0:<= size) and: [ws @env0:includes: (self @env0:at: i)]] @env0:whileTrue: [i := i @env0:+ 1].
-	(i @env0:<= size) ifTrue: [parts append: (self @env0:copyFrom: i to: size)].
+	(i @env0:<= size) ifTrue: [parts append: (self ___resultCopyFrom___: i to: size)].
 	^ parts
 
 ]
@@ -3022,6 +3041,19 @@ ByteArray >> ___translateResultClass___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+ByteArray >> ___unchangedResult___ [
+	"What a method answers when it changes nothing (a pad to a width the
+	receiver already fills, a prefix or suffix that is not there, a replace
+	of no occurrences): an exact bytes ITSELF, as CPython answers it, and
+	otherwise a new object of the base type -- never a subclass instance, and
+	never a bytearray itself, which the caller could then mutate (#2999)."
+
+	(self @env0:class @env0:== ByteArray) ifTrue: [^ self].
+	^ self ___translateResultClass___ ___copyBytesOf___: self
+
+]
+
 { #category : 'Grail-Concatenation' }
 ByteArray >> __add__: other [
 	"Concatenate bytes"
@@ -3051,7 +3083,7 @@ ByteArray >> __add__: other [
 
 	size1 := self @env0:size.
 	size2 := operand @env0:size.
-	result := (self @env0:class) ___new___: (size1 @env0:+ size2).
+	result := self ___translateResultClass___ ___new___: (size1 @env0:+ size2).
 
 	"Two primitive copies.  A loop of at:put: cost ~38 ns a byte, so
 	``data += chunk'' on a megabyte took 38 ms (#2974)."
@@ -3408,7 +3440,7 @@ ByteArray >> __mod__: args [
 		TypeError ___signal___:
 			'not all arguments converted during bytes formatting'].
 	content := out @env0:contents.
-	result := (self @env0:class) ___new___: content @env0:size.
+	result := self ___translateResultClass___ ___new___: content @env0:size.
 	result @env0:replaceFrom: 1 to: content @env0:size with: content startingAt: 1.
 	^ result
 
@@ -3687,7 +3719,7 @@ ByteArray >> capitalize [
 	| result size firstByte |
 	size := self @env0:size.
 	(size == 0) ifTrue: [
-		^ (self @env0:class) ___new___
+		^ self ___translateResultClass___ ___new___
 	].
 
 	result := self lower.
@@ -4245,7 +4277,7 @@ ByteArray >> lower [
 
 	| result size |
 	size := self @env0:size.
-	result := (self @env0:class) ___new___: size.
+	result := self ___translateResultClass___ ___new___: size.
 
 	1 @env0:to: size do: [:i |
 		| byte |
@@ -4269,7 +4301,7 @@ ByteArray >> lstrip [
 	| start size result newSize |
 	size := self @env0:size.
 	(size == 0) ifTrue: [
-		^ (self @env0:class) ___new___
+		^ self ___translateResultClass___ ___new___
 	].
 
 	"Find first non-whitespace"
@@ -4282,12 +4314,12 @@ ByteArray >> lstrip [
 
 	"All whitespace"
 	(start @env0:> size) ifTrue: [
-		^ (self @env0:class) ___new___
+		^ self ___translateResultClass___ ___new___
 	].
 
 	"Extract substring"
 	newSize := size @env0:- (start @env0:- 1).
-	result := (self @env0:class) ___new___: newSize.
+	result := self ___translateResultClass___ ___new___: newSize.
 	result @env0:replaceFrom: 1 to: newSize with: self startingAt: start.
 
 	^ result
@@ -4329,9 +4361,14 @@ ByteArray >> partition: sep [
 	sep @env0:isEmpty ifTrue: [ValueError ___signal___: 'empty separator'].
 	idx := self find: sep.
 
-	"Not found - return (self, empty, empty)"
+	"Not found: (self, empty, empty).  As in CPython's stringlib, an
+	immutable receiver is answered ITSELF, a subclass instance included,
+	and a bytearray answers a new bytearray (#2999)."
 	(idx == -1) ifTrue: [
-		^ tuple @env0:with: (self @env0:copy) with: ((self @env0:class) ___new___) with: ((self @env0:class) ___new___)
+		^ tuple
+			@env0:with: ((self isKindOf: bytearray) ifTrue: [bytearray ___copyBytesOf___: self] ifFalse: [self])
+			with: self ___translateResultClass___ ___new___
+			with: self ___translateResultClass___ ___new___
 	].
 
 	"Found - split at separator"
@@ -4339,15 +4376,20 @@ ByteArray >> partition: sep [
 	sepSize := sep @env0:size.
 
 	"Before separator"
-	before := (self @env0:class) ___new___: idx.
+	before := self ___translateResultClass___ ___new___: idx.
 	before @env0:replaceFrom: 1 to: idx with: self startingAt: 1.
 
 	"After separator"
 	afterSize := mySize @env0:- (idx @env0:+ sepSize).
-	after := (self @env0:class) ___new___: afterSize.
+	after := self ___translateResultClass___ ___new___: afterSize.
 	after @env0:replaceFrom: 1 to: afterSize with: self startingAt: idx @env0:+ sepSize @env0:+ 1.
 
-	^ tuple @env0:with: before with: sep with: after
+	"The separator is the argument itself for bytes, and a new bytearray for
+	a bytearray, as CPython answers them (#2999)."
+	^ tuple
+		@env0:with: before
+		with: ((self isKindOf: bytearray) ifTrue: [bytearray ___copyBytesOf___: sep] ifFalse: [sep])
+		with: after
 
 ]
 
@@ -4361,12 +4403,12 @@ ByteArray >> removeprefix: prefix [
 			@env0:, (prefix @env0:class @env0:name @env0:asString))].
 	hasPrefix := self startswith: prefix.
 	hasPrefix ifFalse: [
-		^ self @env0:copy
+		^ self ___unchangedResult___
 	].
 
 	prefixSize := prefix @env0:size.
 	mySize := self @env0:size.
-	result := (self @env0:class) ___new___: (mySize @env0:- prefixSize).
+	result := self ___translateResultClass___ ___new___: (mySize @env0:- prefixSize).
 
 	result @env0:replaceFrom: 1 to: mySize @env0:- prefixSize with: self startingAt: prefixSize @env0:+ 1.
 
@@ -4384,12 +4426,12 @@ ByteArray >> removesuffix: suffix [
 			@env0:, (suffix @env0:class @env0:name @env0:asString))].
 	hasSuffix := self endswith: suffix.
 	hasSuffix ifFalse: [
-		^ self @env0:copy
+		^ self ___unchangedResult___
 	].
 
 	suffixSize := suffix @env0:size.
 	mySize := self @env0:size.
-	result := (self @env0:class) ___new___: (mySize @env0:- suffixSize).
+	result := self ___translateResultClass___ ___new___: (mySize @env0:- suffixSize).
 
 	result @env0:replaceFrom: 1 to: mySize @env0:- suffixSize with: self startingAt: 1.
 
@@ -4411,7 +4453,7 @@ ByteArray >> replace: old _: new _: count [
 	``count'' separators then joining with ``new'' performs exactly ``count''
 	replacements."
 	(count @env0:< 0) ifTrue: [^ self ___bytesReplace___: old _: new].
-	(count @env0:= 0) ifTrue: [^ self @env0:copy].
+	(count @env0:= 0) ifTrue: [^ self ___unchangedResult___].
 	(old isKindOf: bytes) ifFalse: [TypeError ___signal___: 'first argument must be bytes'].
 	(new isKindOf: bytes) ifFalse: [TypeError ___signal___: 'second argument must be bytes'].
 	"Empty old: interleave new at the first ``count'' gaps (count > 0 here)."
@@ -4551,9 +4593,13 @@ ByteArray >> rpartition: sep [
 	sep @env0:isEmpty ifTrue: [ValueError ___signal___: 'empty separator'].
 	idx := self rfind: sep.
 
-	"Not found - return (empty, empty, self)"
+	"Not found: (empty, empty, self), the receiver itself when it is
+	immutable, as partition: answers it."
 	(idx == -1) ifTrue: [
-		^ tuple @env0:with: ((self @env0:class) ___new___) with: ((self @env0:class) ___new___) with: self @env0:copy
+		^ tuple
+			@env0:with: self ___translateResultClass___ ___new___
+			with: self ___translateResultClass___ ___new___
+			with: ((self isKindOf: bytearray) ifTrue: [bytearray ___copyBytesOf___: self] ifFalse: [self])
 	].
 
 	"Found - split at separator"
@@ -4561,15 +4607,18 @@ ByteArray >> rpartition: sep [
 	sepSize := sep @env0:size.
 
 	"Before separator"
-	before := (self @env0:class) ___new___: idx.
+	before := self ___translateResultClass___ ___new___: idx.
 	before @env0:replaceFrom: 1 to: idx with: self startingAt: 1.
 
 	"After separator"
 	afterSize := mySize @env0:- (idx @env0:+ sepSize).
-	after := (self @env0:class) ___new___: afterSize.
+	after := self ___translateResultClass___ ___new___: afterSize.
 	after @env0:replaceFrom: 1 to: afterSize with: self startingAt: idx @env0:+ sepSize @env0:+ 1.
 
-	^ tuple @env0:with: before with: sep with: after
+	^ tuple
+		@env0:with: before
+		with: ((self isKindOf: bytearray) ifTrue: [bytearray ___copyBytesOf___: sep] ifFalse: [sep])
+		with: after
 
 ]
 
@@ -4602,7 +4651,7 @@ ByteArray >> rstrip [
 	| end size result |
 	size := self @env0:size.
 	(size == 0) ifTrue: [
-		^ (self @env0:class) ___new___
+		^ self ___translateResultClass___ ___new___
 	].
 
 	"Find last non-whitespace"
@@ -4615,11 +4664,11 @@ ByteArray >> rstrip [
 
 	"All whitespace"
 	(end @env0:< 1) ifTrue: [
-		^ (self @env0:class) ___new___
+		^ self ___translateResultClass___ ___new___
 	].
 
 	"Extract substring"
-	result := (self @env0:class) ___new___: end.
+	result := self ___translateResultClass___ ___new___: end.
 	result @env0:replaceFrom: 1 to: end with: self startingAt: 1.
 
 	^ result
@@ -4695,7 +4744,7 @@ ByteArray >> split: rawSep _: maxsplit [
 	].
 
 	parts := list ___new___.
-	currentPart := (self @env0:class) ___new___.
+	currentPart := self ___translateResultClass___ ___new___.
 	i := 1.
 	splitCount := 0.
 
@@ -4724,7 +4773,7 @@ ByteArray >> split: rawSep _: maxsplit [
 		match ifTrue: [
 			"Found separator - add current part to list"
 			parts append: currentPart.
-			currentPart := (self @env0:class) ___new___.
+			currentPart := self ___translateResultClass___ ___new___.
 			i := i @env0:+ sepSize.
 			splitCount := splitCount @env0:+ 1
 		] ifFalse: [
@@ -4751,7 +4800,7 @@ ByteArray >> splitlines [
 	| parts currentPart size i |
 	size := self @env0:size.
 	parts := list ___new___.
-	currentPart := (self @env0:class) ___new___.
+	currentPart := self ___translateResultClass___ ___new___.
 	i := 1.
 
 	[i @env0:<= size] @env0:whileTrue: [
@@ -4761,12 +4810,12 @@ ByteArray >> splitlines [
 		"Check for line endings"
 		(byte == 10) ifTrue: [  "LF"
 			parts append: currentPart.
-			currentPart := (self @env0:class) ___new___.
+			currentPart := self ___translateResultClass___ ___new___.
 			i := i @env0:+ 1
 		] ifFalse: [
 			(byte == 13) ifTrue: [  "CR"
 				parts append: currentPart.
-				currentPart := (self @env0:class) ___new___.
+				currentPart := self ___translateResultClass___ ___new___.
 				"Check for CRLF"
 				((i @env0:< size) and: [
 					(self @env0:at: (i @env0:+ 1)) == 10
@@ -4803,23 +4852,23 @@ ByteArray >> splitlines: keepends [
 	size := self @env0:size.
 	keep := keepends ___isTruthy___.
 	parts := list ___new___.
-	current := (self @env0:class) ___new___.
+	current := self ___translateResultClass___ ___new___.
 	i := 1.
 	[i @env0:<= size] @env0:whileTrue: [ | byte nb crlf |
 		byte := self @env0:at: i.
 		(byte @env0:= 10) ifTrue: [
-			keep ifTrue: [nb := (self @env0:class) ___new___: 1. nb @env0:at: 1 put: 10. current := current @env0:, nb].
-			parts append: current. current := (self @env0:class) ___new___. i := i @env0:+ 1]
+			keep ifTrue: [nb := self ___translateResultClass___ ___new___: 1. nb @env0:at: 1 put: 10. current := current @env0:, nb].
+			parts append: current. current := self ___translateResultClass___ ___new___. i := i @env0:+ 1]
 		ifFalse: [(byte @env0:= 13) ifTrue: [
 			crlf := (i @env0:< size) and: [(self @env0:at: i @env0:+ 1) @env0:= 10].
 			keep ifTrue: [
-				nb := (self @env0:class) ___new___: (crlf ifTrue: [2] ifFalse: [1]).
+				nb := self ___translateResultClass___ ___new___: (crlf ifTrue: [2] ifFalse: [1]).
 				nb @env0:at: 1 put: 13. crlf ifTrue: [nb @env0:at: 2 put: 10].
 				current := current @env0:, nb].
-			parts append: current. current := (self @env0:class) ___new___.
+			parts append: current. current := self ___translateResultClass___ ___new___.
 			i := i @env0:+ (crlf ifTrue: [2] ifFalse: [1])]
 		ifFalse: [
-			nb := (self @env0:class) ___new___: 1. nb @env0:at: 1 put: byte. current := current @env0:, nb.
+			nb := self ___translateResultClass___ ___new___: 1. nb @env0:at: 1 put: byte. current := current @env0:, nb.
 			i := i @env0:+ 1]]].
 	(current @env0:size @env0:> 0) ifTrue: [parts append: current].
 	^ parts
@@ -4854,7 +4903,7 @@ ByteArray >> strip [
 
 	size := self @env0:size.
 	(size == 0) ifTrue: [
-		^ (self @env0:class) ___new___
+		^ self ___translateResultClass___ ___new___
 	].
 
 	"Find first non-whitespace"
@@ -4867,7 +4916,7 @@ ByteArray >> strip [
 
 	"All whitespace"
 	(start @env0:> size) ifTrue: [
-		^ (self @env0:class) ___new___
+		^ self ___translateResultClass___ ___new___
 	].
 
 	"Find last non-whitespace"
@@ -4880,7 +4929,7 @@ ByteArray >> strip [
 
 	"Extract substring"
 	newSize := end @env0:- (start @env0:- 1).
-	result := (self @env0:class) ___new___: newSize.
+	result := self ___translateResultClass___ ___new___: newSize.
 	result @env0:replaceFrom: 1 to: newSize with: self startingAt: start.
 
 	^ result
@@ -4901,7 +4950,7 @@ ByteArray >> swapcase [
 	"Return bytes with case swapped"
 	| result size |
 	size := self @env0:size.
-	result := (self @env0:class) ___new___: size.
+	result := self ___translateResultClass___ ___new___: size.
 
 	1 @env0:to: size do: [:i |
 		| byte |
@@ -4931,7 +4980,7 @@ ByteArray >> title [
 	"Return titlecased bytes (first letter of each word capitalized)"
 	| result size inWord |
 	size := self @env0:size.
-	result := (self @env0:class) ___new___: size.
+	result := self ___translateResultClass___ ___new___: size.
 	inWord := false.
 
 	1 @env0:to: size do: [:i |
@@ -5038,7 +5087,7 @@ ByteArray >> upper [
 
 	| result size |
 	size := self @env0:size.
-	result := (self @env0:class) ___new___: size.
+	result := self ___translateResultClass___ ___new___: size.
 
 	1 @env0:to: size do: [:i |
 		| byte |
@@ -5066,11 +5115,11 @@ ByteArray >> zfill: width [
 
 	"If already wide enough, return copy"
 	(width @env0:<= mySize) ifTrue: [
-		^ self @env0:copy
+		^ self ___unchangedResult___
 	].
 
 	padding := width @env0:- (mySize).
-	result := (self @env0:class) ___new___: width.
+	result := self ___translateResultClass___ ___new___: width.
 
 	hasSign := (mySize @env0:> 0) and: [
 		| b | b := self @env0:at: 1. (b == 43) or: [b == 45]].
