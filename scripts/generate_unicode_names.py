@@ -184,6 +184,34 @@ def collect():
     return explicit, algo
 
 
+# Families that lookup() and \\N{} resolve but name() does not.  CPython
+# 3.14's _getcode computes ``TANGUT IDEOGRAPH-<hex>'' while _getucname has
+# no name for those code points, so collect() cannot find them by name.  The
+# prefix is named here; its ranges are read out of CPython, by asking
+# lookup() about every code point that name() leaves unnamed.
+LOOKUP_ONLY_PREFIXES = ('TANGUT IDEOGRAPH',)
+
+
+def collect_lookup_only():
+    """{prefix: [code point, ...]} for LOOKUP_ONLY_PREFIXES."""
+    found = {}
+    for cp in range(0x110000):
+        ch = chr(cp)
+        if unicodedata.name(ch, None) is not None:
+            continue
+        for prefix in LOOKUP_ONLY_PREFIXES:
+            try:
+                hit = unicodedata.lookup('%s-%X' % (prefix, cp)) == ch
+            except KeyError:
+                hit = False
+            if hit:
+                found.setdefault(prefix, []).append(cp)
+    for prefix in LOOKUP_ONLY_PREFIXES:
+        if prefix not in found:
+            sys.exit('lookup() resolves no %s: drop it from LOOKUP_ONLY_PREFIXES' % prefix)
+    return found
+
+
 def ranges(cps):
     out = []
     for _, group in itertools.groupby(enumerate(cps), lambda t: t[1] - t[0]):
@@ -262,6 +290,7 @@ def main():
     opts = ap.parse_args()
     explicit, algo = collect()
     explicit.sort()
+    lookup_only = collect_lookup_only()
     aliases = verified_aliases(opts.aliases)
     sequences = verified_sequences(opts.sequences)
     lead, vowel, trail = hangul_jamo()
@@ -334,6 +363,16 @@ def main():
       "\tgenerator, so a new range in a later Unicode version arrives by\n"
       "\tregenerating rather than by editing code.\"\n\n\t^ {\n%s\n\t}\n"
       % '\n'.join(parts)))
+    only = []
+    for prefix in sorted(lookup_only):
+        for lo, hi in ranges(lookup_only[prefix]):
+            only.append("\t\t{ '%s'. 16r%X. 16r%X }." % (prefix, lo, hi))
+    methods.append(gen("___lookupOnlyRanges\n"
+      "\t\"Families whose PREFIX-<own hex> lookup() and \\N{} resolve but name()\n"
+      "\tdoes not, as in CPython: its lookup computes them and its name() has\n"
+      "\tno name for them.  The generator names the prefixes and reads the\n"
+      "\tranges out of CPython's lookup().\"\n\n\t^ {\n%s\n\t}\n"
+      % '\n'.join(only)))
 
     for nm, tbl in (('Lead', lead), ('Vowel', vowel), ('Trail', trail)):
         methods.append(gen("___hangul%s\n\t\"Jamo name parts, derived from real syllables.\"\n\n\t^ #( %s )\n"
@@ -344,8 +383,8 @@ def main():
                                                  and int(sel[len('___nameChunk'):]) > len(chunks)))
     set_methods(TONEL, 'unicode_names', methods)
     set_class_comment(TONEL, comment)
-    print('%s: %d explicit names in %d chunks, %d algorithmic ranges'
-          % (os.path.relpath(TONEL), len(explicit), len(chunks), len(parts)))
+    print('%s: %d explicit names in %d chunks, %d algorithmic ranges, %d lookup-only'
+          % (os.path.relpath(TONEL), len(explicit), len(chunks), len(parts), len(only)))
     print('Unicode %s' % unicodedata.unidata_version)
 
 
