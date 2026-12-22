@@ -18,10 +18,14 @@ releases, and with an array.  struct.pack_into, readinto and unpack_from used
 to refuse a __buffer__ exporter altogether, and pack_into packed a cast view
 item by item.
 
-Left out: the 'u' typecode (deprecated, it warns), what Grail's memoryview
-cannot do in a non-byte format -- assign an item, or cast to 'f', 'd' or 'w',
-so a view of such an array has format 'B' or 'I' (#2816) -- and refcount timing
-(test_array's test_free_after_iterating).
+A view of an 'f' or 'd' array has the array's format, as CPython's does, so
+it reads, writes, compares and refuses as floats: it used to be a 'B' view,
+because Grail's memoryview had no float formats (#2816).
+
+Left out: the 'u' typecode (deprecated, it warns), the format of a 'w'
+array's view (CPython's is 'w', a format a memoryview exports but cannot
+cast to; Grail's is 'I'), and refcount timing (test_array's
+test_free_after_iterating).
 
 EXPECTED is CPython 3.14's output, printed by ``--emit``; mismatches() is what
 the Smalltalk test case asserts is empty.
@@ -401,6 +405,86 @@ t('a byte view writes through', byte_view_writes_through)
 t('views of the integer typecodes', lambda: [(tc, (lambda m: (m.format, m.itemsize, m.release())[:2])(memoryview(A(tc))))
                                              for tc in 'bBhHiIlLqQ'])
 
+
+def float_view(tc):
+    m = memoryview(A(tc, [1.5, -0.0, 0.1]))
+    return m.format, m.itemsize, m.nbytes, len(m), m.tolist(), m[2], m[-2]
+
+
+t('a view of an f array', lambda: float_view('f'))
+t('a view of a d array', lambda: float_view('d'))
+
+
+def float_view_writes_through(tc):
+    a = A(tc, [1.0, 2.0, 3.0])
+    m = memoryview(a)
+    m[0] = 0.25
+    m[1:3] = A(tc, [3.5, -4.0])
+    out = [a.tolist()]
+    a[2] = 1e300 if tc == 'f' else 5.0
+    out.append(m[2])
+    for label, op in (('int item', lambda: m.__setitem__(0, 1)),
+                      ('str item', lambda: m.__setitem__(0, 'x')),
+                      ('too large', lambda: m.__setitem__(0, 1e300)),
+                      ('slice of other format', lambda: m.__setitem__(slice(0, 1), A('d' if tc == 'f' else 'f', [1.0]))),
+                      ('slice of bytes', lambda: m.__setitem__(slice(0, 1), bytes(m.itemsize)))):
+        try:
+            op()
+            out.append((label, 'ok', a.tolist()))
+        except Exception as e:
+            out.append((label, '%s: %s' % (type(e).__name__, e)))
+    m.release()
+    return out
+
+
+t('an f view writes through', lambda: float_view_writes_through('f'))
+t('a d view writes through', lambda: float_view_writes_through('d'))
+
+
+def float_view_compares():
+    nan = float('nan')
+    m = memoryview(A('d', [nan]))
+    f = memoryview(A('f', [0.5, 0.25]))
+    return [m == A('d', [nan]), m == m, m == bytes(m),
+            memoryview(A('d', [1.0])) == A('d', [1.0]),
+            f == A('d', [0.5, 0.25]), f == [0.5, 0.25], f == bytes(f),
+            memoryview(A('d', [0.0])) == memoryview(A('d', [-0.0])),
+            memoryview(A('d', [1.0])) == memoryview(A('q', [1]))]
+
+
+t('float views compare as floats', float_view_compares)
+
+
+def float_view_refuses():
+    out = []
+    for label, op in (('cast to q', lambda: memoryview(A('d', [1.0])).cast('q')),
+                      ('cast to B', lambda: memoryview(A('d', [1.0])).cast('B').tolist()),
+                      ('cast to f', lambda: memoryview(A('d', [1.0])).cast('f')),
+                      ('hash', lambda: hash(memoryview(A('d', [1.0])).toreadonly())),
+                      ('hash writable', lambda: hash(memoryview(A('f', [1.0])))),
+                      ('bytes', lambda: bytes(memoryview(A('d', [1.0])))),
+                      ('unpack_from', lambda: struct.unpack_from('d', A('d', [2.5]))),
+                      ('pack_into', lambda: (lambda a: (struct.pack_into('f', a, 0, 6.5), a)[1])(A('f', [0.0])))):
+        try:
+            out.append((label, op()))
+        except Exception as e:
+            out.append((label, '%s: %s' % (type(e).__name__, e)))
+    return out
+
+
+t('float views cast and hash as floats', float_view_refuses)
+
+
+def float_items(tc):
+    a = A(tc, [0.1, -0.0, float('inf')])
+    first = [a[0], a[1], a[2], a[-1]]
+    a.append(1e300 if tc == 'f' else 2.5)
+    return first, [a[0], a[3], a[1:3]], a.tolist(), list(a)
+
+
+t('f items read back', lambda: float_items('f'))
+t('d items read back', lambda: float_items('d'))
+
 # ------------------------------------------------------------- consumers
 
 
@@ -540,8 +624,12 @@ EXPECTED = {
     'Q': '[18446744073709551615, \'OverflowError: int too big to convert\', "OverflowError: can\'t convert negative int to unsigned"]',
     '__index__': '7',
     'a byte view writes through': '[-5, -1]',
+    'a d view writes through': '[[0.25, 3.5, -4.0], 5.0, (\'int item\', \'ok\', [1.0, 3.5, 5.0]), (\'str item\', "TypeError: memoryview: invalid type for format \'d\'"), (\'too large\', \'ok\', [1e+300, 3.5, 5.0]), (\'slice of other format\', \'ValueError: memoryview assignment: lvalue and rvalue have different structures\'), (\'slice of bytes\', \'ValueError: memoryview assignment: lvalue and rvalue have different structures\')]',
     'a held view refuses a resize': "['i', 4, 8, 2, [1, 2], ('append', 'BufferError: cannot resize an array that is exporting buffers'), ('extend', 'BufferError: cannot resize an array that is exporting buffers'), ('pop', 'BufferError: cannot resize an array that is exporting buffers'), ('remove', 'BufferError: cannot resize an array that is exporting buffers'), ('insert', 'BufferError: cannot resize an array that is exporting buffers'), ('frombytes', 'BufferError: cannot resize an array that is exporting buffers'), ('clear', 'BufferError: cannot resize an array that is exporting buffers'), ('del item', 'BufferError: cannot resize an array that is exporting buffers'), ('del slice', 'BufferError: cannot resize an array that is exporting buffers'), ('grow slice', 'BufferError: cannot resize an array that is exporting buffers'), ('empty slice', 'BufferError: cannot resize an array that is exporting buffers'), ('iadd', 'BufferError: cannot resize an array that is exporting buffers'), ('imul 2', 'BufferError: cannot resize an array that is exporting buffers'), ('imul 1', 'ok'), ('same-size slice', 'ok'), ('setitem', 'ok'), [9, 5], [9, 5, 3]]",
+    'a view of a d array': "('d', 8, 24, 3, [1.5, -0.0, 0.1], 0.1, -0.0)",
+    'a view of an f array': "('f', 4, 12, 3, [1.5, -0.0, 0.10000000149011612], 0.10000000149011612, -0.0)",
     'a with view is released at exit': "('cannot resize an array that is exporting buffers', 9, array('h', [9, 2, 3]))",
+    'an f view writes through': '[[0.25, 3.5, -4.0], inf, (\'int item\', \'ok\', [1.0, 3.5, inf]), (\'str item\', "TypeError: memoryview: invalid type for format \'f\'"), (\'too large\', \'ok\', [inf, 3.5, inf]), (\'slice of other format\', \'ValueError: memoryview assignment: lvalue and rvalue have different structures\'), (\'slice of bytes\', \'ValueError: memoryview assignment: lvalue and rvalue have different structures\')]',
     'array consumers': "[('bytes()', b'abc\\x00', [25185, 99, 1]), ('bytearray()', bytearray(b'abc\\x00'), [25185, 99, 1]), ('join', b'abc\\x00-abc\\x00', [25185, 99, 1]), ('bytes find', -1, [25185, 99, 1]), ('bytes in', False, [25185, 99, 1]), ('bytes concat', b'xabc\\x00', [25185, 99, 1]), ('bytearray iadd', bytearray(b'xabc\\x00'), [25185, 99, 1]), ('bytearray extend', bytearray(b'xabc\\x00'), [25185, 99, 1]), ('BytesIO write', 4, [25185, 99, 1]), ('BytesIO readinto', 2, [31096, 99, 1]), ('FileIO readinto', 2, [22872, 99, 1]), ('os.readinto', 1, [25178, 99, 1]), ('pack_into', None, [16737, 66, 1]), ('unpack_from', (25187,), [25185, 99, 1]), ('unpack', 'error: unpack requires a buffer of 3 bytes', [25185, 99, 1]), ('int.from_bytes', 1633837824, [25185, 99, 1]), ('memoryview release', b'abc\\x00', [25185, 99, 1])]",
     'array int() and float()': '(100, 2.5)',
     'array str decode': "'hi'",
@@ -557,6 +645,7 @@ EXPECTED = {
     'concat list': 'TypeError: can only append array (not "list") to array',
     'concat other typecode': 'TypeError: bad argument type for built-in operation',
     'd': "[0.1, 3.0, 'TypeError: must be real number, not str', 'OverflowError: int too large to convert to float']",
+    'd items read back': "([0.1, -0.0, inf, inf], [0.1, 2.5, array('d', [-0.0, inf])], [0.1, -0.0, inf, 2.5], [0.1, -0.0, inf, 2.5])",
     'exporter BytesIO readinto': "(2, 1, b'xyc')",
     'exporter BytesIO write': "(3, 1, b'abc')",
     'exporter FileIO readinto': "(2, 1, b'XYc')",
@@ -580,6 +669,9 @@ EXPECTED = {
     'extend list into w': 'TypeError: can only extend with array of same kind',
     'extended slice size': 'ValueError: attempt to assign array of size 1 to extended slice of size 5',
     'f': "[0.10000000149011612, inf, -inf, 3.0, 'TypeError: must be real number, not str', 'OverflowError: int too large to convert to float']",
+    'f items read back': "([0.10000000149011612, -0.0, inf, inf], [0.10000000149011612, inf, array('f', [-0.0, inf])], [0.10000000149011612, -0.0, inf, inf], [0.10000000149011612, -0.0, inf, inf])",
+    'float views cast and hash as floats': '[(\'cast to q\', \'TypeError: memoryview: cannot cast between two non-byte formats\'), (\'cast to B\', [0, 0, 0, 0, 0, 0, 240, 63]), (\'cast to f\', \'TypeError: memoryview: cannot cast between two non-byte formats\'), (\'hash\', "ValueError: memoryview: hashing is restricted to formats \'B\', \'b\' or \'c\'"), (\'hash writable\', \'ValueError: cannot hash writable memoryview object\'), (\'bytes\', b\'\\x00\\x00\\x00\\x00\\x00\\x00\\xf0?\'), (\'unpack_from\', (2.5,)), (\'pack_into\', array(\'f\', [6.5]))]',
+    'float views compare as floats': '[False, False, False, True, True, False, False, True, True]',
     'from array': "array('d', [1.0, 2.0])",
     'from bytearray': "array('H', [1, 2])",
     'from iterator': "array('h', [0, 1, 2])",
