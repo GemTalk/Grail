@@ -11,7 +11,10 @@ for buffering=0, and a TextIOWrapper whose ``buffer`` is the buffered file
 and whose buffer's ``raw`` is the FileIO, closing together.
 
 Reading through two layers at once is left out: CPython's buffer reads
-ahead of its raw file, and Grail's layers share one position.
+ahead of its raw file, and Grail's layers share one position.  So is
+``buffer`` after a text file's detach() and an assignment to it: 3.14.9
+made it a getter that raises, where 3.14.8, which CI checks against, has a
+read-only member that reads None.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -138,8 +141,7 @@ def binary_line_buffering():
 def text_detach():
     t = open(P, encoding='utf-8')
     b = t.detach()
-    out = [type(b).__name__, err(t.read), err(lambda: t.closed), err(lambda: t.buffer),
-           repr(t), b.read()]
+    out = [type(b).__name__, err(t.read), err(lambda: t.closed), repr(t), b.read()]
     b.close()
     return out
 
@@ -227,7 +229,7 @@ RESULTS = {
     'text detach': text_detach(),
     'text attributes': err(lambda: (lambda t: [t.errors, t.line_buffering, t.write_through,
                                                  t.close()])(open(P, encoding='utf-8'))),
-    'set buffer': err(lambda: setattr(open(P, encoding='utf-8'), 'buffer', 1)),
+    'set errors': err(lambda: setattr(open(P, encoding='utf-8'), 'errors', 'x')),
     'set encoding': err(lambda: setattr(open(P, encoding='utf-8'), 'encoding', 'x')),
     'set text mode': err(lambda: setattr(open(P, encoding='utf-8'), 'mode', 'x')),
     'line buffered': line_buffered(),
@@ -290,9 +292,9 @@ EXPECTED = {
     'layers': [True, True, 'BufferedReader', 'FileIO', 'rb', 'rb', True, True, True, True],
     'closing the buffer': [True, 'ValueError: I/O operation on closed file.'],
     'closing the raw': [True, 'ValueError: read of closed file'],
-    'text detach': ['BufferedReader', 'ValueError: underlying buffer has been detached', 'ValueError: underlying buffer has been detached', 'ValueError: underlying buffer has been detached', "<_io.TextIOWrapper mode='r' encoding='utf-8'>", b'abc\ndef\n'],
+    'text detach': ['BufferedReader', 'ValueError: underlying buffer has been detached', 'ValueError: underlying buffer has been detached', "<_io.TextIOWrapper mode='r' encoding='utf-8'>", b'abc\ndef\n'],
     'text attributes': "['strict', False, False, None]",
-    'set buffer': "AttributeError: attribute 'buffer' of '_io.TextIOWrapper' objects is not writable",
+    'set errors': "AttributeError: attribute 'errors' of '_io.TextIOWrapper' objects is not writable",
     'set encoding': 'AttributeError: readonly attribute',
     'set text mode': 'None',
     'line buffered': [True, 'one\n'],
