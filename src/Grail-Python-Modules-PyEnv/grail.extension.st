@@ -182,6 +182,30 @@ grail >> _export_while_reachable: aView [
 ]
 
 { #category : 'Grail-Import Support' }
+grail >> _forget_session_import: aName [
+	"grail._forget_session_import(name) -- forget that this session imported
+	``name'' or any module under it, as the import machinery does when it
+	unloads a module itself (importlib class >> ___forgetHashStateFor___:,
+	the companion of removeModule:).  Call it after taking the module out of
+	sys.modules: the next import of a deployed module then binds its committed
+	instance, as a fresh session's import would, instead of raising D6's
+	``removed from sys.modules in this session''
+	(docs/Persistent_Modules_and_Classes.md D6 and D9).
+
+	test.support.import_helper calls it when it takes modules out of
+	sys.modules to put back what a test found there (modules_cleanup,
+	CleanImport).  That is the harness restoring state, not the program
+	asking for the fresh execution that D6 refuses, and the refusal cost
+	test_importlib 41 errors on a stone where earlier sessions had deployed
+	email.parser, csv, types and marshal.  A program's own
+	``del sys.modules[m]'' still raises."
+
+	importlib @env0:___forgetHashStateFor___: aName @env0:asString.
+	^ None
+
+]
+
+{ #category : 'Grail-Import Support' }
 grail >> _fresh_native_module: aName [
 	"A freshly built copy of the NATIVE module aName, or None.
 

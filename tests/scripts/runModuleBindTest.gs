@@ -146,7 +146,8 @@ dir ifNotNil: [
 level 0
 run
 | out results failures check mod committedMod w widgetCls fresh guardMsg reloadedEvents
-  structure unloaded unloadMsg reguardMsg shimMod shimBoth shimMixin |
+  structure unloaded unloadMsg reguardMsg shimMod shimBoth shimMixin
+  helperMsg helperBound |
 out := GsFile stdout.
 results := OrderedCollection new.
 failures := OrderedCollection new.
@@ -353,6 +354,25 @@ check := [:label :bool | bool ifTrue: [results add: label] ifFalse: [failures ad
     do: [:e | reguardMsg := e messageText. e return: nil].
   check value: 'UNLOAD: a bare removeKey: still raises (the divergence D6 reports)'
     value: (reguardMsg notNil and: [(reguardMsg includesString: 'canonical (deployed)')]).
+
+  "The same delete, then grail._forget_session_import: what
+  test.support.import_helper's modules_cleanup and CleanImport do when they
+  take a module out of sys.modules to put back what a test found.  That is
+  the harness restoring state, not a request to run the body again, so the
+  next import binds the deployed instance, as removeModule:'s does.  The
+  check above is the same delete without the forget, and it still raises."
+  (importlib @env1:modules) removeKey: #'grail_module_bind_fixture' ifAbsent: [].
+  (grail @env0:___instance___) @env1:_forget_session_import: 'grail_module_bind_fixture'.
+  helperMsg := nil.
+  helperBound := [importlib
+      loadModuleFromPath: (importlib grailDir , '/tests/python/grail_module_bind_fixture.py')
+      name: 'grail_module_bind_fixture']
+    on: AbstractException
+    do: [:e | helperMsg := e messageText. e return: nil].
+  check value: 'FORGET: a delete then grail._forget_session_import does NOT raise the guard'
+    value: (helperMsg isNil).
+  check value: 'FORGET: the re-import bound the deployed instance'
+    value: (helperBound == mod).
 ] on: AbstractException do: [:e |
   failures add: 'UNEXPECTED ERROR: ' , e messageText printString.
   e return: nil].
