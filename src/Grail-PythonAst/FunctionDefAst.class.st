@@ -6503,6 +6503,29 @@ FunctionDefAst >> ___stmtEndsWithInlineReturn___: stmt [
 ]
 
 { #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___valueDefAnnotationsContain___: aNode [
+	"Is aNode in one of this def's annotations -- a parameter's or the
+	return's?  Asked of a def a class body builds as a value (CallAst
+	classBodyValueDefNode): CPython evaluates the annotations in a scope that
+	sees the class namespace, so a read there reads the class first, as a
+	read in the def's header does (NameAst >> ___emitIRValueOn___:, #2997).
+	A lambda or comprehension inside an annotation is a scope of its own,
+	which NameAst >> ___readsAsClassBodyValue___ still tells apart."
+
+	| annotations node |
+	annotations := IdentitySet new.
+	self ___annotatedArgs___ do: [:a | annotations add: a annotation].
+	returns ifNotNil: [:r | annotations add: r].
+	annotations isEmpty ifTrue: [^ false].
+	node := aNode.
+	[node notNil and: [node ~~ self]] whileTrue: [
+		(annotations includes: node) ifTrue: [^ true].
+		node := node parent].
+	^ false
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 FunctionDefAst >> ___valueDefHeaderContains___: aNode [
 	"Is aNode in this def's decorators or parameter defaults -- the parts the
 	enclosing scope evaluates -- rather than its body or annotations?  Asked

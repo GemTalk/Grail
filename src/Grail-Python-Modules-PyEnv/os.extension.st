@@ -2610,7 +2610,8 @@ os >> initialize [
 	never descended into.  Private by name, and still part of the contract --
 	pathlib is the caller."
 	self @env0:at: #'_walk_symlinks_as_files' put: (object ___new___).
-	self @env0:at: #path put: (os_path instance).
+	"No ``path'' entry: os.path is the posixpath module, which a session has to
+	import, so the os >> path accessor answers it (#2749)."
 	self @env0:at: #PathLike put: os_PathLike.
 	"``os._Environ'' is the TYPE of os.environ.  Private by name, and still
 	used as a type: rich's pretty printer lists it among the mapping
@@ -2803,9 +2804,40 @@ os >> open: aPath _: flags _: mode [
 
 ]
 
-{ #category : 'Grail-Path Module' }
+{ #category : 'Grail-Accessors' }
 os >> path [
-	^ self ___dataGlobalAt___: #path
+	"os.path: the posixpath module, as in CPython, where os.py does ``import
+	posixpath as path'' and puts it in sys.modules as 'os.path' too.  It was a
+	module of its own, os_path, so ``os.path is posixpath'' was False: a patch
+	of one did not reach the other, and test_pathlib's Windows-flavour tests,
+	which skip when ``cls.parser is posixpath'', ran on POSIX paths and failed
+	(#2749).  os_path survives as the Smalltalk ports posixpath.py puts in place
+	of its own functions.
+
+	A Grail-Accessors method is read as a value, so ``os.path'' answers the
+	module itself -- the first time in a session.  It then stores it as
+	``os.path = posixpath'' would, a session-local binding that every later read
+	finds before this method: through here, reading os.path cost 11us, where
+	``os.path.join'' is 4.  posixpath.py makes the same binding whenever its
+	body runs (its GRAIL ADAPTATION), so a session that evicts posixpath and
+	imports it again (importlib resetSessionForReinstall) rebinds os.path to
+	the new one; this method covers a session that loads it deployed, where
+	the body does not run.
+
+	A value Python bound is answered first, as ___dataGlobalAt___: answers it,
+	so Smalltalk reads back an ``os.path = x'' too rather than overwriting it
+	with posixpath (#1953)."
+
+	| bound modules posixpath |
+	bound := self @env0:dynamicInstVarAt: #path.
+	bound == nil ifFalse: [^ bound].
+	modules := sys modules.
+	posixpath := modules @env0:at: 'posixpath' ifAbsent: [
+		(importlib @env0:___instance___) @env1:import_module: 'posixpath'].
+	(modules @env0:includesKey: 'os.path') ifFalse: [
+		modules @env0:at: 'os.path' put: posixpath].
+	self ___pyAttrStore___: 'path' put: posixpath.
+	^ posixpath
 
 ]
 

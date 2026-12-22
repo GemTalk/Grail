@@ -677,20 +677,18 @@ OsTestCase >> testPathExists [
 OsTestCase >> testPathIntegration [
 	"Test integration of multiple os.path functions"
 
-	| o path result paths |
+	| o path result |
 	o := os @env1:instance.
 	path := o @env1:path.
 
 	"Join paths, then split"
-	paths := OrderedCollection with: '/usr' with: 'local'.
-	result := path @env1:join: paths.
+	result := path @env1:join: '/usr' _: 'local'.
 	result := path @env1:split: result.
 	self assert: (result at: 1) equals: '/usr'.
 	self assert: (result at: 2) equals: 'local'.
 
 	"Get basename and dirname"
-	paths := OrderedCollection with: '/usr' with: 'bin/python'.
-	result := path @env1:join: paths.
+	result := path @env1:join: '/usr' _: 'bin/python'.
 	self assert: (path @env1:basename: result) equals: 'python'.
 	self assert: (path @env1:dirname: result) equals: '/usr/bin'.
 
@@ -777,42 +775,38 @@ OsTestCase >> testPathIsfile [
 OsTestCase >> testPathJoin [
 	"Test os.path.join() with paths"
 
-	| o path result paths |
+	| o path result |
 	o := os @env1:instance.
 	path := o @env1:path.
 
-	paths := OrderedCollection with: '/usr' with: 'bin'.
-	result := path @env1:join: paths.
+	result := path @env1:join: '/usr' _: 'bin'.
 	self assert: result equals: '/usr/bin'.
 
-	paths := OrderedCollection with: '/usr/' with: 'bin'.
-	result := path @env1:join: paths.
+	result := path @env1:join: '/usr/' _: 'bin'.
 	self assert: result equals: '/usr/bin'.
 
-	paths := OrderedCollection with: '/usr' with: '/bin'.
-	result := path @env1:join: paths.
+	result := path @env1:join: '/usr' _: '/bin'.
 	self assert: result equals: '/bin'
 
 ]
 
 { #category : 'Grail-Tests - Path Manipulation' }
 OsTestCase >> testPathJoinAll [
-	"Test os.path.join() with collection (already covered by testPathJoinMultiple, but keeping for completeness)"
+	"Test os.path.join() with three components and with one.  os.path is the
+	posixpath module (#2749), so join takes its components as arguments, as in
+	CPython; it used to take a collection of them too, which CPython refuses."
 
-	| o path result paths |
+	| o path result |
 	o := os @env1:instance.
 	path := o @env1:path.
 
-	paths := OrderedCollection with: '/usr' with: 'local' with: 'bin'.
-	result := path @env1:join: paths.
+	result := path @env1:join: '/usr' _: 'local' _: 'bin'.
 	self assert: result equals: '/usr/local/bin'.
 
-	paths := OrderedCollection with: 'home' with: 'user' with: 'docs'.
-	result := path @env1:join: paths.
+	result := path @env1:join: 'home' _: 'user' _: 'docs'.
 	self assert: result equals: 'home/user/docs'.
 
-	paths := OrderedCollection with: '/usr/'.
-	result := path @env1:join: paths.
+	result := path @env1:join: '/usr/'.
 	self assert: result equals: '/usr/'
 
 ]
@@ -821,16 +815,14 @@ OsTestCase >> testPathJoinAll [
 OsTestCase >> testPathJoinMultiple [
 	"Test os.path.join() with multiple paths"
 
-	| o path result paths |
+	| o path result |
 	o := os @env1:instance.
 	path := o @env1:path.
 
-	paths := OrderedCollection with: '/usr' with: 'local' with: 'bin'.
-	result := path @env1:join: paths.
+	result := path @env1:join: '/usr' _: 'local' _: 'bin'.
 	self assert: result equals: '/usr/local/bin'.
 
-	paths := OrderedCollection with: 'home' with: 'user' with: 'docs' with: 'file.txt'.
-	result := path @env1:join: paths.
+	result := path @env1:join: 'home' _: 'user' _: 'docs' _: 'file.txt'.
 	self assert: result equals: 'home/user/docs/file.txt'
 
 ]

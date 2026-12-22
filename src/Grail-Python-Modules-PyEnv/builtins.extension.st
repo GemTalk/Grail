@@ -2855,9 +2855,14 @@ builtins >> ___deleteReflected___: pyName from: target [
 	mapping is not a plain dict, as ___storeReflected___:at:into: stores, and
 	quietly when it no longer holds the name -- a ``global'' delete took it
 	out of the globals already (NameError class >>
-	___deleteDoitGlobal___:scope:)."
+	___deleteDoitGlobal___:scope:).
 
-	(self ___isPlainCopyableMapping___: target)
+	A view of a doit scope takes __delitem__, for the reason
+	___storeReflected___:at:into: gives: it has no env-0 removeKey:ifAbsent:,
+	and raised MessageNotUnderstood (#2962)."
+
+	((self ___isPlainCopyableMapping___: target)
+		@env0:and: [(self ___doitScopeViewedBy___: target) @env0:isNil])
 		ifTrue: [target @env0:removeKey: pyName ifAbsent: [nil]]
 		ifFalse: [[target @env1:__delitem__: pyName]
 			@env0:on: KeyError do: [:ex | ex @env0:return: nil]]
@@ -3074,6 +3079,30 @@ builtins >> ___doitModuleName___: aScope [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___doitScopeViewedBy___: aMapping [
+	"The doit scope aMapping is a view of, or nil.
+
+	Inside ``exec(outer, g)'', globals() answers a view of the scope the outer
+	source runs in (PyModuleDict over its SymbolDictionary), not g: g sees what
+	the source binds only when the exec returns, and globals() has to be live.
+	In CPython that call answers g, so an ``exec(src, globals())'' there runs
+	in the outer namespace.  Handed the view, Grail ran src in a scope of its
+	own, seeded from the view, and its reflect-back wrote each binding as a
+	dynamic instVar of the outer scope's SymbolDictionary rather than into its
+	slot: neither the outer source nor g ever saw it (#2962).
+
+	So such an exec runs in the viewed scope itself (___execScopeFor___:),
+	where there is nothing to reflect (___reflectDoitScope___:...), and a
+	binding reflected into a view of another doit scope goes through the
+	view's own store (___storeReflected___:at:into:)."
+
+	(aMapping @env0:isKindOf: PyModuleDict) ifFalse: [^ nil].
+	aMapping @env0:___isDoitScope___ ifFalse: [^ nil].
+	^ aMapping @env0:source
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___doitStarImport___: aModule into: aScope [
 	"``from X import *'' in a DOIT (exec/eval), with CPython's rule: exactly the
 	names in X.__all__ when X defines one -- underscored names included, a
@@ -3182,9 +3211,15 @@ builtins >> ___execScopeFor___: aDict [
 	``del g['x']'' straight back -- keeping the handles and the unbound (nil)
 	slots compiled code may still reference.  The dict is hung on the scope for
 	NameError >> ___resolveDoitGlobal___:scope:, which reads it once the exec
-	is over."
+	is over.
+
+	A VIEW OF A DOIT SCOPE is that scope: ``exec(src, globals())'' inside an
+	exec runs in the outer exec's namespace, as it does in CPython, where
+	globals() there is the outer dict (#2962, ___doitScopeViewedBy___:).  The
+	scope keeps the globals mapping the outer exec hung on it."
 
 	| link scope stale |
+	(self ___doitScopeViewedBy___: aDict) @env0:ifNotNil: [:viewed | ^ viewed].
 	link := [aDict @env0:dynamicInstVarAt: #'___grailExecScope___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	((link @env0:isKindOf: Array)
@@ -6071,8 +6106,16 @@ builtins >> ___reflectDoitScope___: aScope seeded: seeded into: targetDict globa
 	A name the source declared ``global'' goes to globalsDict instead.  Grail
 	runs the body in one flat scope, so that declaration is the only evidence
 	left at this point that the binding was meant for globals rather than
-	locals -- and it is exactly the evidence CPython acts on."
+	locals -- and it is exactly the evidence CPython acts on.
 
+	Nothing to write when targetDict is a view of aScope itself: the source
+	ran in the namespace it would be written to (#2962,
+	___doitScopeViewedBy___:).  Written anyway, a binding became a dynamic
+	instVar of the SymbolDictionary and a deletion raised
+	MessageNotUnderstood.  Only the two-argument exec gets here, so the
+	globals are that same view."
+
+	(self ___doitScopeViewedBy___: targetDict) @env0:== aScope ifTrue: [^ self].
 	aScope @env0:keysAndValuesDo: [:key :value |
 		"ensureModuleScope: parks a handle on the scope inside itself, so that
 		codegen can name a global-declared slot explicitly where a bare
@@ -6810,9 +6853,16 @@ builtins >> ___storeReflected___: value at: pyName into: target [
 	which is a wrong answer rather than a missing feature.
 
 	A plain dict keeps the direct store: it has no __setitem__ of its own to
-	honour, and this runs once per binding for every exec in the corpus."
+	honour, and this runs once per binding for every exec in the corpus.
 
-	(self ___isPlainCopyableMapping___: target)
+	A VIEW OF A DOIT SCOPE takes __setitem__ too.  It is what globals() answers
+	inside an exec, so ``eval('(w := 3)', globals())'' there reflects into it,
+	and its env-0 at:put: is PyInstanceDict's, which made w a dynamic instVar
+	of the scope's SymbolDictionary instead of binding its slot (#2962).  Its
+	__setitem__ binds the slot (PyModuleDict >> ___rawAt___:put:)."
+
+	((self ___isPlainCopyableMapping___: target)
+		@env0:and: [(self ___doitScopeViewedBy___: target) @env0:isNil])
 		ifTrue: [target @env0:at: pyName put: value]
 		ifFalse: [target @env1:__setitem__: pyName _: value]
 
@@ -8488,10 +8538,11 @@ builtins >> _open: positional kw: kwargs [
 	"Python builtin open(file, mode='r', buffering=-1, encoding=None,
 	errors=None, newline=None, closefd=True, opener=None) — varargs fast
 	path for kwarg call shapes like open(p, encoding='utf-8').
-	buffering and opener are accepted and ignored (GsFile buffers
-	internally).  errors and newline choose the text implementation (see
-	FileIO class >> ___open___:mode:encoding:errors:newline:closefd:), and
-	closefd matters for a descriptor."
+	opener is accepted and ignored.  buffering chooses the class of a binary
+	file and line buffering for text, errors and newline the text
+	implementation (see FileIO class >>
+	___open___:mode:buffering:encoding:errors:newline:closefd:), and closefd
+	matters for a descriptor."
 
 	| nargs file mode encoding arg |
 	TypeError @env0:___refuseKeywordsIn___: kwargs
@@ -8519,7 +8570,9 @@ builtins >> _open: positional kw: kwargs [
 					ifTrue: [default]
 					ifFalse: [kwargs @env0:at: key ifAbsent: [default]]]].
 	encoding := arg value: 4 value: 'encoding' value: nil.
-	^ FileIO ___open___: file mode: mode encoding: encoding
+	^ FileIO ___open___: file mode: mode
+		buffering: (arg value: 3 value: 'buffering' value: nil)
+		encoding: encoding
 		errors: (arg value: 5 value: 'errors' value: nil)
 		newline: (arg value: 6 value: 'newline' value: nil)
 		closefd: (arg value: 7 value: 'closefd' value: true)
@@ -10094,19 +10147,20 @@ builtins >> open: file _: mode [
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> open: file _: mode _: buffering [
-	"Python builtin open(file, mode, buffering) — fixed-arity fast path.
-	buffering is accepted and ignored (GsFile buffers internally)."
+	"Python builtin open(file, mode, buffering) — fixed-arity fast path."
 
-	^ FileIO ___open___: file mode: mode encoding: nil
+	^ FileIO ___open___: file mode: mode buffering: buffering encoding: nil
+		errors: nil newline: nil closefd: true
 
 ]
 
 { #category : 'Grail-Built-in Functions' }
 builtins >> open: file _: mode _: buffering _: encoding [
 	"Python builtin open(file, mode, buffering, encoding) — fixed-arity
-	fast path.  buffering is accepted and ignored."
+	fast path."
 
-	^ FileIO ___open___: file mode: mode encoding: encoding
+	^ FileIO ___open___: file mode: mode buffering: buffering encoding: encoding
+		errors: nil newline: nil closefd: true
 
 ]
 

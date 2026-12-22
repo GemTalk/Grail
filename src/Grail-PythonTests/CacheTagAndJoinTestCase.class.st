@@ -29,9 +29,11 @@ filename and os.path.join('''', ''a'') answered ''/a''.  That
 turns a RELATIVE path into an ABSOLUTE one: the kind of thing nobody
 notices until something writes to the wrong place.
 
-THE TWO joins WERE WRONG IN OPPOSITE DIRECTIONS, which is possible
-because they are separate implementations -- os.path is Smalltalk
-(os_path.gs) and posixpath is vendored Python.  The Smalltalk one added a
+THE TWO joins WERE WRONG IN OPPOSITE DIRECTIONS, which was possible
+because they were separate implementations -- os.path was Smalltalk
+(os_path) and posixpath vendored Python.  Since #2749 os.path IS
+posixpath, whose join is the Smalltalk port, and its own Python join is
+kept as _grail_py_join for bytes.  The Smalltalk one added a
 separator after an EMPTY accumulator; the Python one carried an ``if not
 p: continue'' that CPython does not have, skipping empty components and
 so dropping the trailing separator that is how a caller says

@@ -319,9 +319,8 @@ importlib grailDir: (System gemEnvironmentVariable: ''GRAIL_DIR'').
 importlib registerModule: ''grail'' with: grail ___instance___.
 importlib registerModule: ''_weakref'' with: _weakref ___instance___.
 importlib registerModule: ''_subprocess'' with: _subprocess ___instance___.
-"CPython''s os.path is a real importable module (an alias of posixpath);
-django.utils._os does ``from os.path import abspath, ...''''."
-importlib registerModule: ''os.path'' with: os_path ___instance___.
+"os.path is not registered here: it is the posixpath module, which each
+session imports, and os >> path puts it in sys.modules as ''os.path'' (#2749)."
 "CPython defines JSONDecodeError in json.decoder and re-exports it, so
 ``import json.decoder'''' and ``from json.decoder import JSONDecodeError''''
 both have to resolve -- django and requests spell it both ways."

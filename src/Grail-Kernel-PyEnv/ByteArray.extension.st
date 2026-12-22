@@ -80,12 +80,14 @@ ByteArray class >> ___coerceIndex___: obj [
 
 { #category : 'Grail-Constructors' }
 ByteArray class >> ___copyBytesOf___: source [
-	"A fresh instance of the RECEIVER class holding source's bytes."
+	"A fresh instance of the RECEIVER class holding source's bytes, in one
+	primitive copy: a loop of at:put: cost ~38 ns a byte, 38 ms for a
+	megabyte (#2974)."
 
 	| size result |
 	size := source @env0:size.
 	result := self ___new___: size.
-	1 @env0:to: size do: [:i | result @env0:at: i put: (source @env0:at: i)].
+	result @env0:replaceFrom: 1 to: size with: source startingAt: 1.
 	^ result
 
 ]
@@ -109,7 +111,7 @@ ByteArray class >> ___encodeSourceToSelf___: source _: enc _: errs [
 			@env0:, (bytes ___pyTypeNameOf___: errs))].
 	encoded := source encode: enc _: errs.
 	r := self ___new___: encoded @env0:size.
-	1 @env0:to: encoded @env0:size do: [:i | r @env0:at: i put: (encoded @env0:at: i)].
+	r @env0:replaceFrom: 1 to: encoded @env0:size with: encoded startingAt: 1.
 	^ r
 
 ]
@@ -750,7 +752,7 @@ ByteArray >> ___asReceiverClass___: aByteObject [
 	(aByteObject @env0:class @env0:== self @env0:class) ifTrue: [^ aByteObject].
 	size := aByteObject @env0:size.
 	result := (self @env0:class) ___new___: size.
-	1 @env0:to: size do: [:i | result @env0:at: i put: (aByteObject @env0:at: i)].
+	result @env0:replaceFrom: 1 to: size with: aByteObject startingAt: 1.
 	^ result
 
 ]
@@ -849,9 +851,9 @@ ByteArray >> ___bytesCenter___: width _: fillchar [
 	and the slice already do.  Hardcoding bytes made these three the odd ones
 	out (see docs/Issues.md on the wider inconsistency)."
 	result := (self @env0:class) ___new___: width.
-	1 @env0:to: leftPadding do: [:i | result @env0:at: i put: fill].
-	1 @env0:to: mySize do: [:i | result @env0:at: (leftPadding @env0:+ i) put: (self @env0:at: i)].
-	1 @env0:to: rightPadding do: [:i | result @env0:at: (leftPadding @env0:+ (mySize @env0:+ i)) put: fill].
+	result ___fillWith___: fill from: 1 to: leftPadding.
+	result @env0:replaceFrom: leftPadding @env0:+ 1 to: leftPadding @env0:+ mySize with: self startingAt: 1.
+	result ___fillWith___: fill from: leftPadding @env0:+ mySize @env0:+ 1 to: width.
 	^ result
 
 ]
@@ -1383,8 +1385,8 @@ ByteArray >> ___bytesLjust___: width _: fillchar [
 	fill := self ___byteValueOf___: fillchar.
 	padding := width @env0:- mySize.
 	result := (self @env0:class) ___new___: width.
-	1 @env0:to: mySize do: [:i | result @env0:at: i put: (self @env0:at: i)].
-	1 @env0:to: padding do: [:i | result @env0:at: (mySize @env0:+ i) put: fill].
+	result @env0:replaceFrom: 1 to: mySize with: self startingAt: 1.
+	result ___fillWith___: fill from: mySize @env0:+ 1 to: width.
 	^ result
 
 ]
@@ -1472,8 +1474,8 @@ ByteArray >> ___bytesRjust___: width _: fillchar [
 	fill := self ___byteValueOf___: fillchar.
 	padding := width @env0:- mySize.
 	result := (self @env0:class) ___new___: width.
-	1 @env0:to: padding do: [:i | result @env0:at: i put: fill].
-	1 @env0:to: mySize do: [:i | result @env0:at: (padding @env0:+ i) put: (self @env0:at: i)].
+	result ___fillWith___: fill from: 1 to: padding.
+	result @env0:replaceFrom: padding @env0:+ 1 to: width with: self startingAt: 1.
 	^ result
 
 ]
@@ -1554,9 +1556,7 @@ ByteArray >> ___bytesRsplit___: rawSep _: maxsplit [
 		pos := positions @env0:at: idx.
 		partSize := lastEnd @env0:- (pos @env0:+ sepSize).
 		part := (self @env0:class) ___new___: partSize.
-		1 @env0:to: partSize do: [:j |
-			part @env0:at: j put: (self @env0:at: (pos @env0:+ (sepSize @env0:+ (j @env0:- (1)))))
-		].
+		part @env0:replaceFrom: 1 to: partSize with: self startingAt: pos @env0:+ sepSize.
 		parts @env0:addFirst: part.
 		lastEnd := pos
 	].
@@ -1564,9 +1564,7 @@ ByteArray >> ___bytesRsplit___: rawSep _: maxsplit [
 	"Add first part (everything before first split position)"
 	firstPartSize := lastEnd @env0:- (1).
 	firstPart := (self @env0:class) ___new___: firstPartSize.
-	1 @env0:to: firstPartSize do: [:j |
-		firstPart @env0:at: j put: (self @env0:at: j)
-	].
+	firstPart @env0:replaceFrom: 1 to: firstPartSize with: self startingAt: 1.
 	parts @env0:addFirst: firstPart.
 
 	^ parts
@@ -2028,6 +2026,28 @@ ByteArray >> ___fillByRepeating___: source size: size [
 	[filled @env0:< total] @env0:whileTrue: [
 		chunk := filled @env0:min: (total @env0:- filled).
 		self @env0:replaceFrom: filled @env0:+ 1 to: filled @env0:+ chunk with: self startingAt: 1.
+		filled := filled @env0:+ chunk].
+	^ self
+
+]
+
+{ #category : 'Grail-Private' }
+ByteArray >> ___fillWith___: byte from: start to: stop [
+	"Store byte at every index from start to stop: one store, then the run
+	doubles by copying from itself (the ranges never overlap), so n bytes
+	take about log2(n) primitive copies.  The padding methods (center,
+	ljust, rjust, zfill) stored their fill a byte at a time (#2974).  An
+	empty range stores nothing.  Answers the receiver."
+
+	| total filled chunk |
+	stop @env0:< start ifTrue: [^ self].
+	self @env0:at: start put: byte.
+	total := stop @env0:- start @env0:+ 1.
+	filled := 1.
+	[filled @env0:< total] @env0:whileTrue: [
+		chunk := filled @env0:min: (total @env0:- filled).
+		self @env0:replaceFrom: start @env0:+ filled to: start @env0:+ filled @env0:+ chunk @env0:- 1
+			with: self startingAt: start.
 		filled := filled @env0:+ chunk].
 	^ self
 
@@ -2707,16 +2727,18 @@ ByteArray >> ___replaceEmptyOld___: new count: count [
 	self ___checkReplaceResultLen___: (n @env0:+ (maxInsert @env0:* newSize)).
 	result := (self @env0:class) ___new___: (n @env0:+ (maxInsert @env0:* newSize)).
 	pos := 1.
-	1 @env0:to: n do: [:i |
-		"insert ``new'' before byte i for the first maxInsert bytes"
-		(i @env0:<= maxInsert) ifTrue: [
-			1 @env0:to: newSize do: [:k |
-				result @env0:at: pos put: (new @env0:at: k). pos := pos @env0:+ 1]].
+	"insert ``new'' before each of the first maxInsert bytes"
+	1 @env0:to: (n @env0:min: maxInsert) do: [:i |
+		result @env0:replaceFrom: pos to: pos @env0:+ newSize @env0:- 1 with: new startingAt: 1.
+		pos := pos @env0:+ newSize.
 		result @env0:at: pos put: (self @env0:at: i). pos := pos @env0:+ 1].
+	"the bytes after the last insertion, in one copy"
+	(maxInsert @env0:< n) ifTrue: [
+		result @env0:replaceFrom: pos to: pos @env0:+ (n @env0:- maxInsert) @env0:- 1 with: self startingAt: maxInsert @env0:+ 1.
+		pos := pos @env0:+ (n @env0:- maxInsert)].
 	"final gap after the last byte, when the whole (n+1) budget is available"
 	(n @env0:< maxInsert) ifTrue: [
-		1 @env0:to: newSize do: [:k |
-			result @env0:at: pos put: (new @env0:at: k). pos := pos @env0:+ 1]].
+		result @env0:replaceFrom: pos to: pos @env0:+ newSize @env0:- 1 with: new startingAt: 1].
 	^ result
 
 ]
@@ -3031,15 +3053,10 @@ ByteArray >> __add__: other [
 	size2 := operand @env0:size.
 	result := (self @env0:class) ___new___: (size1 @env0:+ size2).
 
-	"Copy self"
-	1 @env0:to: size1 do: [:i |
-		result @env0:at: i put: (self @env0:at: i)
-	].
-
-	"Copy other"
-	1 @env0:to: size2 do: [:i |
-		result @env0:at: (size1 @env0:+ i) put: (operand @env0:at: i)
-	].
+	"Two primitive copies.  A loop of at:put: cost ~38 ns a byte, so
+	``data += chunk'' on a megabyte took 38 ms (#2974)."
+	result @env0:replaceFrom: 1 to: size1 with: self startingAt: 1.
+	result @env0:replaceFrom: size1 @env0:+ 1 to: size1 @env0:+ size2 with: operand startingAt: 1.
 
 	^ result
 
@@ -3071,7 +3088,7 @@ ByteArray >> __bytes__ [
 	(self @env0:class == ByteArray) ifTrue: [^ self].
 	size := self @env0:size.
 	result := ByteArray @env0:new: size.
-	1 @env0:to: size do: [:i | result @env0:at: i put: (self @env0:at: i)].
+	result @env0:replaceFrom: 1 to: size with: self startingAt: 1.
 	^ result
 
 ]
@@ -3255,7 +3272,7 @@ ByteArray >> __mod__: args [
 	object with the captured length then died with an uncatchable GemStone
 	OffsetError (CPython's gh-142557 crash, same cause)."
 	fmt := ByteArray @env0:new: n.
-	1 @env0:to: n do: [:z | fmt @env0:at: z put: (self @env0:at: z)].
+	fmt @env0:replaceFrom: 1 to: n with: self startingAt: 1.
 	"CPython holds a buffer export over the format string for the duration, so
 	a mid-format mutation is a BufferError.  Grail has no export machinery;
 	compare the length instead, which catches every case the tests describe."
@@ -3303,7 +3320,7 @@ ByteArray >> __mod__: args [
 				receiver would be an unhashable bytearray, unusable as a dict key."
 				klen := i @env0:- start.
 				kk := bytes @env0:___new___: klen.
-				1 @env0:to: klen do: [:z | kk @env0:at: z put: (fmt @env0:at: start @env0:+ z @env0:- 1)].
+				kk @env0:replaceFrom: 1 to: klen with: fmt startingAt: start.
 				key := kk.
 				i := i @env0:+ 1].
 			"flags: - + space # 0  (45 43 32 35 48)"
@@ -3392,7 +3409,7 @@ ByteArray >> __mod__: args [
 			'not all arguments converted during bytes formatting'].
 	content := out @env0:contents.
 	result := (self @env0:class) ___new___: content @env0:size.
-	1 @env0:to: content @env0:size do: [:k | result @env0:at: k put: (content @env0:at: k)].
+	result @env0:replaceFrom: 1 to: content @env0:size with: content startingAt: 1.
 	^ result
 
 ]
@@ -4189,19 +4206,16 @@ ByteArray >> join: iterable [
 		part := parts @env0:at: i.
 		partSize := part @env0:size.
 
-		"Copy part"
-		1 @env0:to: partSize do: [:j |
-			result @env0:at: (offset @env0:+ j) put: (part @env0:at: j)
-		].
+		"Copy part: one primitive copy, where a loop of at:put: cost ~38 ns a
+		byte (#2974)."
+		result @env0:replaceFrom: offset @env0:+ 1 to: offset @env0:+ partSize with: part startingAt: 1.
 		offset := offset @env0:+ partSize.
 
 		"Add separator (except after last part)"
 		(i @env0:< parts @env0:size) ifTrue: [
 			| sepSize |
 			sepSize := self @env0:size.
-			1 @env0:to: sepSize do: [:j |
-				result @env0:at: (offset @env0:+ j) put: (self @env0:at: j)
-			].
+			result @env0:replaceFrom: offset @env0:+ 1 to: offset @env0:+ sepSize with: self startingAt: 1.
 			offset := offset @env0:+ sepSize
 		]
 	].
@@ -4274,9 +4288,7 @@ ByteArray >> lstrip [
 	"Extract substring"
 	newSize := size @env0:- (start @env0:- 1).
 	result := (self @env0:class) ___new___: newSize.
-	1 @env0:to: newSize do: [:i |
-		result @env0:at: i put: (self @env0:at: (start @env0:+ (i @env0:- (1))))
-	].
+	result @env0:replaceFrom: 1 to: newSize with: self startingAt: start.
 
 	^ result
 
@@ -4301,7 +4313,7 @@ ByteArray >> lstrip: chars [
 		@env0:whileTrue: [start := start @env0:+ 1].
 	newSize := size @env0:- start @env0:+ 1.
 	result := self ___translateResultClass___ ___new___: newSize.
-	1 @env0:to: newSize do: [:i | result @env0:at: i put: (self @env0:at: start @env0:+ i @env0:- 1)].
+	result @env0:replaceFrom: 1 to: newSize with: self startingAt: start.
 	^ result
 
 ]
@@ -4328,16 +4340,12 @@ ByteArray >> partition: sep [
 
 	"Before separator"
 	before := (self @env0:class) ___new___: idx.
-	1 @env0:to: idx do: [:i |
-		before @env0:at: i put: (self @env0:at: i)
-	].
+	before @env0:replaceFrom: 1 to: idx with: self startingAt: 1.
 
 	"After separator"
 	afterSize := mySize @env0:- (idx @env0:+ sepSize).
 	after := (self @env0:class) ___new___: afterSize.
-	1 @env0:to: afterSize do: [:i |
-		after @env0:at: i put: (self @env0:at: (idx @env0:+ (sepSize @env0:+ i)))
-	].
+	after @env0:replaceFrom: 1 to: afterSize with: self startingAt: idx @env0:+ sepSize @env0:+ 1.
 
 	^ tuple @env0:with: before with: sep with: after
 
@@ -4360,9 +4368,7 @@ ByteArray >> removeprefix: prefix [
 	mySize := self @env0:size.
 	result := (self @env0:class) ___new___: (mySize @env0:- prefixSize).
 
-	1 @env0:to: (mySize @env0:- prefixSize) do: [:i |
-		result @env0:at: i put: (self @env0:at: (prefixSize @env0:+ i))
-	].
+	result @env0:replaceFrom: 1 to: mySize @env0:- prefixSize with: self startingAt: prefixSize @env0:+ 1.
 
 	^ result
 
@@ -4385,9 +4391,7 @@ ByteArray >> removesuffix: suffix [
 	mySize := self @env0:size.
 	result := (self @env0:class) ___new___: (mySize @env0:- suffixSize).
 
-	1 @env0:to: (mySize @env0:- suffixSize) do: [:i |
-		result @env0:at: i put: (self @env0:at: i)
-	].
+	result @env0:replaceFrom: 1 to: mySize @env0:- suffixSize with: self startingAt: 1.
 
 	^ result
 
@@ -4558,16 +4562,12 @@ ByteArray >> rpartition: sep [
 
 	"Before separator"
 	before := (self @env0:class) ___new___: idx.
-	1 @env0:to: idx do: [:i |
-		before @env0:at: i put: (self @env0:at: i)
-	].
+	before @env0:replaceFrom: 1 to: idx with: self startingAt: 1.
 
 	"After separator"
 	afterSize := mySize @env0:- (idx @env0:+ sepSize).
 	after := (self @env0:class) ___new___: afterSize.
-	1 @env0:to: afterSize do: [:i |
-		after @env0:at: i put: (self @env0:at: (idx @env0:+ (sepSize @env0:+ i)))
-	].
+	after @env0:replaceFrom: 1 to: afterSize with: self startingAt: idx @env0:+ sepSize @env0:+ 1.
 
 	^ tuple @env0:with: before with: sep with: after
 
@@ -4620,9 +4620,7 @@ ByteArray >> rstrip [
 
 	"Extract substring"
 	result := (self @env0:class) ___new___: end.
-	1 @env0:to: end do: [:i |
-		result @env0:at: i put: (self @env0:at: i)
-	].
+	result @env0:replaceFrom: 1 to: end with: self startingAt: 1.
 
 	^ result
 
@@ -4650,7 +4648,7 @@ ByteArray >> rstrip: chars [
 	returns the receiver for an exact-bytes receiver, and string_tests'
 	checkequal asserts a subclass never gets itself back."
 	result := self ___translateResultClass___ ___new___: end.
-	1 @env0:to: end do: [:i | result @env0:at: i put: (self @env0:at: i)].
+	result @env0:replaceFrom: 1 to: end with: self startingAt: 1.
 	^ result
 
 ]
@@ -4883,9 +4881,7 @@ ByteArray >> strip [
 	"Extract substring"
 	newSize := end @env0:- (start @env0:- 1).
 	result := (self @env0:class) ___new___: newSize.
-	1 @env0:to: newSize do: [:i |
-		result @env0:at: i put: (self @env0:at: (start @env0:+ (i @env0:- (1))))
-	].
+	result @env0:replaceFrom: 1 to: newSize with: self startingAt: start.
 
 	^ result
 
@@ -5024,13 +5020,14 @@ ByteArray >> translate: table _: delete [
 	"``delete'' is positional-only and must be bytes-like; None is a TypeError
 	(CPython: b'x'.translate(None, None) raises), not an identity copy."
 	deleted := ByteArray ___bytesOfBuffer___: delete.
-	kept := OrderedCollection @env0:new.
+	kept := AppendStream @env0:on: ByteArray @env0:new.
 	1 @env0:to: mySize do: [:i | | byte |
 		byte := self @env0:at: i.
 		(deleted @env0:includes: byte) ifFalse: [
-			kept @env0:add: (tableIsNone ifTrue: [byte] ifFalse: [map @env0:at: byte @env0:+ 1])]].
+			kept @env0:nextPut: (tableIsNone ifTrue: [byte] ifFalse: [map @env0:at: byte @env0:+ 1])]].
+	kept := kept @env0:contents.
 	result := self ___translateResultClass___ ___new___: kept @env0:size.
-	1 @env0:to: kept @env0:size do: [:i | result @env0:at: i put: (kept @env0:at: i)].
+	result @env0:replaceFrom: 1 to: kept @env0:size with: kept startingAt: 1.
 	^ result
 
 ]
@@ -5080,11 +5077,11 @@ ByteArray >> zfill: width [
 	hasSign ifTrue: [
 		"Sign first, then the zero fill, then the digits after the sign."
 		result @env0:at: 1 put: (self @env0:at: 1).
-		1 @env0:to: padding do: [:i | result @env0:at: (i @env0:+ 1) put: 48].
-		2 @env0:to: mySize do: [:i | result @env0:at: (padding @env0:+ i) put: (self @env0:at: i)]
+		result ___fillWith___: 48 from: 2 to: padding @env0:+ 1.
+		result @env0:replaceFrom: padding @env0:+ 2 to: width with: self startingAt: 2
 	] ifFalse: [
-		1 @env0:to: padding do: [:i | result @env0:at: i put: 48  "ASCII '0'"].
-		1 @env0:to: mySize do: [:i | result @env0:at: (padding @env0:+ i) put: (self @env0:at: i)]
+		result ___fillWith___: 48 "ASCII '0'" from: 1 to: padding.
+		result @env0:replaceFrom: padding @env0:+ 1 to: width with: self startingAt: 1
 	].
 
 	^ result

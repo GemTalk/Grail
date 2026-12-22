@@ -14,7 +14,7 @@ TextIOWrapper class >> ___constructText___: posArgs kw: kwArgs [
 	is the one place where Grail's TextIOWrapper and CPython's are two
 	different objects wearing one name.
 
-	Grail's is a FileIO subclass over a GsFile: it OPENS a file and decodes
+	Grail's own is a file over a GsFile: open() OPENS one and it decodes
 	what it reads.  That is what open() answers in text mode, and what
 	io.TextIOWrapper has always been here.  CPython's wraps an existing
 	BUFFER -- a BufferedReader, a BytesIO -- and owns no file at all.  Text
@@ -23,30 +23,34 @@ TextIOWrapper class >> ___constructText___: posArgs kw: kwArgs [
 	Inherited unchanged, FileIO's constructors took the BUFFER for a FILE
 	NAME and tried to open it.
 
-	So the first argument decides.  A str (or a PathLike) keeps the GsFile
-	path; anything else is a buffer and is handed to _pyio's TextIOWrapper,
-	CPython's own pure-Python implementation, already vendored here for the
-	buffered layer.  That one has been unusable until now for a reason that
-	had nothing to do with io: its constructor asks
-	``codecs.lookup(encoding).incrementaldecoder'', and Grail's codecs was a
-	stub whose lookup raised LookupError for every name.  With a real
-	registry behind it, it works.
+	So every call is handed to _pyio's TextIOWrapper, CPython's own
+	pure-Python implementation, already vendored here for the buffered layer.
+	That one has been unusable until now for a reason that had nothing to do
+	with io: its constructor asks ``codecs.lookup(encoding).incrementaldecoder'',
+	and Grail's codecs was a stub whose lookup raised LookupError for every
+	name.  With a real registry behind it, it works.
 
-	A SUBCLASS takes the GsFile path here, because the only subclasses that
-	reach this method are Grail's own Smalltalk ones.  A Python ``class
-	C(io.TextIOWrapper)'' is rooted at _pyio's TextIOWrapper instead (Class >>
-	___subclass___:instVarNames:classInstVarNames:, #1459), so it wraps a
-	buffer as CPython's does and never arrives here."
+	A str used to open the file it named, through a FileIO constructor
+	TextIOWrapper inherited while it was FileIO's subclass.  CPython's takes
+	the str for a buffer and fails, and now so does Grail's (#2782).
 
-	| first |
+	A Python ``class C(io.TextIOWrapper)'' is rooted at _pyio's TextIOWrapper
+	(Class >> ___subclass___:instVarNames:classInstVarNames:, #1459), so it
+	wraps a buffer as CPython's does and never arrives here."
+
 	posArgs @env0:size @env0:< 1 ifTrue: [
 		TypeError ___signal___:
 			'TextIOWrapper() missing required argument ''buffer'' (pos 1)'].
-	first := posArgs @env0:at: 1.
-	((self ~~ TextIOWrapper) @env0:or: [self ___isPathLikeArgument___: first])
-		ifTrue: [^ super _new: posArgs kw: kwArgs].
 	^ ((io instance) ___pyioClass___: #'TextIOWrapper')
 		@env1:value: posArgs value: kwArgs
+
+]
+
+{ #category : 'Grail-Reading' }
+TextIOWrapper class >> ___detachedMessage [
+	"CPython's text file's words once detach() has handed its buffer on."
+
+	^ 'underlying buffer has been detached'
 
 ]
 
@@ -319,10 +323,17 @@ TextIOWrapper >> ___readChunk___: count [
 
 { #category : 'Grail-Attribute Access' }
 TextIOWrapper >> ___readOnlyAttributeNames___ [
-	"None of FileIO's: a text file's mode is an ordinary attribute, which
-	open() sets, in CPython as here."
+	"CPython's text file's getsets with no setter and read-only members.  Its
+	mode is an ordinary attribute, which open() sets, in CPython as here."
 
-	^ #()
+	^ #('buffer' 'closed' 'encoding' 'errors' 'line_buffering' 'name' 'newlines' 'write_through')
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+TextIOWrapper >> ___readOnlyMemberNames___ [
+
+	^ #('encoding' 'line_buffering' 'write_through')
 
 ]
 
@@ -333,7 +344,11 @@ TextIOWrapper >> __repr__ [
 	through its own name, the RuntimeError FileIO's repr raises."
 
 	^ self ___withReprGuard___: [ | name mode |
-		name := self ___optionalAttribute___: #name.
+		"A detached file's name went with its buffer: CPython's repr ignores
+		the ValueError reading it raises."
+		name := (self @env0:dynamicInstVarAt: #_closed) == #detached
+			ifTrue: [nil]
+			ifFalse: [self ___optionalAttribute___: #name].
 		mode := self ___optionalAttribute___: #mode.
 		'<' @env0:, self ___pyTypeNameForError___ @env0:asString
 			@env0:, (name == nil
@@ -393,8 +408,55 @@ TextIOWrapper >> _decode: raw [
 ]
 
 { #category : 'Grail-State' }
+TextIOWrapper >> buffer [
+	"The buffered binary file under this text file, over the same GsFile: made
+	on first use, and the same one after (___layer___:)."
+
+	| buffer |
+	(self @env0:dynamicInstVarAt: #_closed) == #detached ifTrue: [
+		^ ValueError ___signal___: self @env0:class ___detachedMessage].
+	buffer := self @env0:dynamicInstVarAt: #_buffer.
+	buffer == nil ifTrue: [
+		buffer := self ___layer___: (GrailIOBase
+			___bufferedClassReadable: (self @env0:dynamicInstVarAt: #_readable) == true
+			writable: (self @env0:dynamicInstVarAt: #_writable) == true).
+		self @env0:dynamicInstVarAt: #_buffer put: buffer].
+	^ buffer
+
+]
+
+{ #category : 'Grail-State' }
+TextIOWrapper >> detach [
+	"Flush, and hand the buffer on: this file then answers everything with
+	ValueError, and the buffer carries on alone."
+
+	| buffer |
+	self flush.
+	buffer := self buffer.
+	self ___detach___.
+	^ buffer
+
+]
+
+{ #category : 'Grail-State' }
 TextIOWrapper >> encoding [
 	^ (self @env0:dynamicInstVarAt: #_encoding)
+
+]
+
+{ #category : 'Grail-State' }
+TextIOWrapper >> errors [
+	"Grail's own text files decode strictly; any other handler is _pyio's
+	TextIOWrapper (FileIO class >> ___nativeEncoding___:errors:)."
+
+	^ 'strict'
+
+]
+
+{ #category : 'Grail-State' }
+TextIOWrapper >> line_buffering [
+
+	^ (self @env0:dynamicInstVarAt: #_lineBuffering) == true
 
 ]
 
@@ -420,6 +482,15 @@ TextIOWrapper >> newlines [
 		kinds @env0:add: (String @env0:with: Character @env0:cr with: Character @env0:lf)].
 	kinds @env0:size @env0:= 1 ifTrue: [^ kinds @env0:first].
 	^ tuple @env0:withAll: kinds @env0:asArray
+
+]
+
+{ #category : 'Grail-State' }
+TextIOWrapper >> write_through [
+	"Every write reaches the GsFile at once: there is no buffer of Grail's
+	own to write through."
+
+	^ false
 
 ]
 
@@ -453,6 +524,11 @@ TextIOWrapper >> write: data [
 			f @env0:nextPutAll: out
 		] ifFalse: [
 			f @env0:nextPutAllUtf8: data]].
+	"Line buffering flushes a write that ends a line, as CPython's does."
+	((self @env0:dynamicInstVarAt: #_lineBuffering) == true
+		@env0:and: [(data @env0:includes: Character @env0:lf)
+			@env0:or: [data @env0:includes: Character @env0:cr]])
+				ifTrue: [f @env0:flush].
 	^ data @env0:size
 
 ]

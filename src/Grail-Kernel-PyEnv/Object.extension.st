@@ -6740,6 +6740,12 @@ Object class >> ___pythonBuiltinTypeName___ [
 	and code dispatches on the name: reprlib looks up ``repr_TextIOWrapper''
 	(test_reprlib's test_custom_repr)."
 	(#('PyConsoleStream') @env0:includes: n) ifTrue: [^ 'TextIOWrapper'].
+	"The bases of the files open() answers are CPython's, which
+	``type(f).__mro__'' shows (#2782)."
+	(#('GrailIOBase') @env0:includes: n) ifTrue: [^ '_IOBase'].
+	(#('GrailRawIOBase') @env0:includes: n) ifTrue: [^ '_RawIOBase'].
+	(#('GrailBufferedIOBase') @env0:includes: n) ifTrue: [^ '_BufferedIOBase'].
+	(#('GrailTextIOBase') @env0:includes: n) ifTrue: [^ '_TextIOBase'].
 	"ScaledDecimal is NOT in this table, deliberately, and the absence is the
 	point.  It used to answer 'Decimal', from when install.gs bound the Python
 	name ``Decimal'' to it and GemStone's class WAS Grail's decimal.Decimal.
@@ -20157,12 +20163,10 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
 	silently succeeded.  A missing constructor is louder on the class that lacks
 	it than on the class that inherits it.
 
-	TextIOWrapper is excluded although it IS a FileIO subclass: its Python
-	constructor takes an already-open BUFFER, not a path, so opening a file from
-	positional[0] would be wrong for it.  It has no Python constructor either --
-	a separate gap, not one to guess at from here."
-	((self @env0:isKindOf: FileIO)
-		and: [(self @env0:isKindOf: TextIOWrapper) @env0:not]) ifTrue: [
+	TextIOWrapper, whose Python constructor takes an already-open BUFFER, not a
+	path, was excluded here while it was a FileIO subclass; it no longer is
+	(#2782)."
+	(self @env0:isKindOf: FileIO) ifTrue: [
 		"An own __new__ has already built whatever it built; do not reopen over it."
 		hasNew ifTrue: [^ self].
 		self @env1:___openInto___: positional kw: keywords].

@@ -36,6 +36,11 @@ output pushnew runModuleCoherenceTest.out
 !   import of top re-runs neither.  (It used to get a new generation, which
 !   made everything that recorded it stale -- random recording itertools made
 !   all of flask stale after every framework deploy.)
+! Session F2: import leaf again and commit, then move its source away, as
+!   when an application's checkout moves.
+! Session F3: a gone source is no change (#2820): leaf reads as its recorded
+!   generation, mid is current, and a warm import of top re-runs nothing and
+!   writes nothing.  The file is put back.
 ! Session G: cleanup (registry snapshot restore, files), report the verdict.
 iferr 1 where
 iferr 2 output pop
@@ -288,6 +293,92 @@ out nextPutAll: 'sessionF: leaf generation '; print: gen; nextPutAll: ', top/mid
 logout
 
 ! ===========================================================================
+! Session F2 -- leaf registered again and committed; then its source goes
+! ===========================================================================
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out dir failures |
+out := GsFile stdout.
+failures := OrderedCollection withAll: (UserGlobals at: #'Grail_coh_failures').
+dir := UserGlobals at: #'Grail_coh_dir'.
+importlib @env1:addSearchRoot: dir.
+UserGlobals at: #'Grail_coh_leaf'
+  put: (importlib loadModuleFromPath: dir , '/grail_coh_leaf.py' name: 'grail_coh_leaf').
+importlib loadModuleFromPath: dir , '/grail_coh_top.py' name: 'grail_coh_top'.
+System commit.
+"An application deployed from a checkout that has since moved: the module
+is still deployed, and its file is gone."
+GsFile renameFileOnServer: dir , '/grail_coh_leaf.py' to: dir , '/grail_coh_leaf.py.moved'.
+((GsFile existsOnServer: dir , '/grail_coh_leaf.py') == true)
+  ifTrue: [failures add: 'F2: leaf.py was moved away'].
+UserGlobals at: #'Grail_coh_failures' put: failures asArray.
+System commit.
+out nextPutAll: 'sessionF2: leaf registered again, its source moved away'; cr.
+%
+logout
+
+! ===========================================================================
+! Session F3 -- a gone source is no change: nothing importing it rebuilds
+! ===========================================================================
+! The module itself is served as it was built (importlib
+! ___lazyBindIsStale___:), so a module importing it must not read it as
+! changed.  It did: ___generationNowOf___: answered 'changed:nil', which no
+! record holds, so mid and top were rebuilt in every session and a warm bind
+! wrote them each time (#2820: 2,466 objects for a Flask app importing a
+! hashlib whose vendored source a branch switch had removed).
+login
+run
+| dir |
+dir := importlib grailDir.
+dir ifNotNil: [
+  (System gemEnvironmentVariable: 'GRAIL_DIR') = dir ifFalse: [
+    System gemEnvironmentVariable: 'GRAIL_DIR' put: dir]]
+%
+level 0
+run
+| out dir failures gen now modified runs |
+out := GsFile stdout.
+failures := OrderedCollection withAll: (UserGlobals at: #'Grail_coh_failures').
+dir := UserGlobals at: #'Grail_coh_dir'.
+importlib @env1:addSearchRoot: dir.
+[gen := importlib ___recordedGenerationOf___: 'grail_coh_leaf'.
+ now := importlib ___generationNowOf___: 'grail_coh_leaf'.
+ (now = gen) ifFalse: [
+   failures add: 'F3: leaf, its source gone, reads as its recorded generation (got ' , now printString , ')'].
+ (importlib ___lazyBindIsStale___: 'grail_coh_leaf')
+   ifTrue: [failures add: 'F3: leaf, its source gone, is not stale to the lazy bind'].
+ (importlib ___isCurrentModule___: 'grail_coh_mid')
+   ifFalse: [failures add: 'F3: mid, importing a leaf whose source is gone, is current'].
+ "A stale mid is rebuilt, and its ``import leaf'' finds no file to build from."
+ [importlib loadModuleFromPath: dir , '/grail_coh_top.py' name: 'grail_coh_top']
+   on: AbstractException do: [:e |
+     failures add: 'F3: the warm import of top raised ' , e class name , ': '
+       , (e messageText ifNil: ['']) asString.
+     e return: nil].
+ modified := System _numPersistentObjsModified.
+ runs := { #'Grail_coh_top' . #'Grail_coh_mid' } collect: [:k |
+   (UserGlobals at: k) @env1:___pyAttrLoad___: #RUNS].
+ (runs = #(2 2)) ifFalse: [failures add: 'F3: neither top nor mid re-ran (RUNS ' , runs printString , ')'].
+ (modified = 0) ifFalse: [failures add: 'F3: the warm import modified ' , modified printString , ' persistent objects']]
+  ensure: [
+    System abort.
+    GsFile renameFileOnServer: dir , '/grail_coh_leaf.py.moved' to: dir , '/grail_coh_leaf.py'].
+UserGlobals at: #'Grail_coh_failures' put: failures asArray.
+System commit.
+out nextPutAll: 'sessionF3: leaf generation now '; print: now; nextPutAll: ', top/mid RUNS '; nextPutAll: runs printString;
+  nextPutAll: ', persistent objects modified '; print: modified; cr.
+%
+logout
+
+! ===========================================================================
 ! Session G -- cleanup (always), then report the recorded verdict
 ! ===========================================================================
 login
@@ -300,7 +391,9 @@ importlib ___canonicalRegistryRestore___:
 dir := UserGlobals at: #'Grail_coh_dir' ifAbsent: [nil].
 dir ifNotNil: [
   #('grail_coh_leaf' 'grail_coh_mid' 'grail_coh_top') do: [:n |
-    GsFile removeServerFile: dir , '/' , n , '.py']].
+    GsFile removeServerFile: dir , '/' , n , '.py'].
+  (GsFile existsOnServer: dir , '/grail_coh_leaf.py.moved') == true
+    ifTrue: [GsFile removeServerFile: dir , '/grail_coh_leaf.py.moved']].
 #( #'Grail_coh_snap' #'Grail_coh_dir' #'Grail_coh_top' #'Grail_coh_mid'
    #'Grail_coh_leaf' #'Grail_coh_leaf_gen' #'Grail_coh_failures' ) do: [:k | UserGlobals removeKey: k ifAbsent: []].
 System commit.
