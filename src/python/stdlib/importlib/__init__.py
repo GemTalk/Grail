@@ -292,6 +292,19 @@ def _in_path_order(name, path, directories, archived):
     return ordered
 
 
+def _file_spec(name, loader, origin, locations=None):
+    """A spec for the source file ``origin``, located as the one CPython's
+    FileFinder makes through spec_from_file_location: ``cached`` is its
+    ``__pycache__`` path and ``has_location`` is true.  A spec built
+    directly leaves ``_set_fileattr`` unset, so find_spec answered None for
+    ``cached`` where spec_from_file_location answered the path for the same
+    file -- and runpy takes its spec from the one while test_runpy builds
+    the spec it expects with the other (#2955)."""
+    spec = _ModuleSpec(name, loader, origin, locations)
+    spec._set_fileattr = True
+    return spec
+
+
 def _spec_under(name, bases, portions=None):
     """The spec of module ``name`` at the first of ``bases`` that is one: a
     directory with an ``__init__.py`` (a package) or ``<base>.py``.  None when
@@ -303,11 +316,11 @@ def _spec_under(name, bases, portions=None):
         if _os.path.isdir(base):
             init = _os.path.join(base, '__init__.py')
             if _os.path.isfile(init):
-                return _ModuleSpec(name, _Loader(init), init, [base])
+                return _file_spec(name, _Loader(init), init, [base])
             namespace = True
         py = base + '.py'
         if _os.path.isfile(py):
-            return _ModuleSpec(name, _Loader(py), py)
+            return _file_spec(name, _Loader(py), py)
         if namespace and portions is not None:
             portions.append(base)
     return None

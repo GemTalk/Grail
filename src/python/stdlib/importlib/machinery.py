@@ -9,7 +9,7 @@
 # answer the same type."  Defining a second class here would break exactly the
 # isinstance() that comment is about.
 
-from . import ModuleSpec, _ModuleSpec, _Loader
+from . import ModuleSpec, _ModuleSpec, _Loader, _file_spec
 
 # Grail loads .py source and nothing else: there are no .pyc files and no C
 # extension modules, so these two lists are EMPTY rather than absent.  That is
@@ -153,12 +153,13 @@ class _DirectoryFinder:
             init = os.path.join(base, '__init__.py')
             if os.path.isfile(init):
                 # Grail's ModuleSpec is positional: name, loader, origin,
-                # submodule_search_locations.
-                return ModuleSpec(fullname, SourceFileLoader(fullname, init),
+                # submodule_search_locations.  _file_spec locates it, as
+                # FileFinder's spec_from_file_location does (#2955).
+                return _file_spec(fullname, SourceFileLoader(fullname, init),
                                   init, [base])
         py = base + '.py'
         if os.path.isfile(py):
-            return ModuleSpec(fullname, SourceFileLoader(fullname, py), py)
+            return _file_spec(fullname, SourceFileLoader(fullname, py), py)
         if is_dir:
             return ModuleSpec(fullname, None, None, [base])
         return None
