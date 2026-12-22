@@ -367,12 +367,12 @@ DeleteAst >> ___irRefusalDetail___: localSet [
 { #category : 'Grail-other' }
 DeleteAst >> ___unboundDeleteSignalSourceFor___: aNameAst [
 	"The source of the error a ``del'' of aNameAst raises when the temp it
-	empties is already empty: a read's (NameAst >> ___unboundReadSignalSource___)
+	empties is already empty: a read's (NameAst >> ___unboundReadSignal___)
 	for a function's local or free variable, and DELETE_NAME's NameError for a
 	name no function binds -- the top of an exec()'s code."
 
 	^ (aNameAst ___pythonLocalInEnclosingFunctions___: aNameAst id)
-		ifTrue: [aNameAst ___unboundReadSignalSource___ , aNameAst id]
+		ifTrue: [aNameAst ___unboundReadSignal___]
 		ifFalse: ['NameError @env0:___signalUndefined___: ''' , aNameAst id , '''']
 
 ]

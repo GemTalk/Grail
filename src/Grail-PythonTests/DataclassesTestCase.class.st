@@ -16,7 +16,9 @@ DataclassesTestCase >> loadFixture [
 	the current on-disk dataclasses.py (a stale cached copy would mask
 	source edits)."
 	mods removeKey: #'use_dataclasses' ifAbsent: [].
-	mods removeKey: #'dataclasses' ifAbsent: [].
+	"dataclasses is deployed (scripts/deployFrameworks.gs): un-deploy it in
+	this session only, or the re-import binds it, or trips the par.10.5 guard."
+	self ___unregisterDeployedModule___: 'dataclasses'.
 	^ importlib
 		loadModuleFromPath: (importlib grailDir , '/tests/python/use_dataclasses.py')
 		name: 'use_dataclasses'

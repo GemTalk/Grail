@@ -240,6 +240,36 @@ PythonTestCase >> ___resetImportedFramework___: aPrefix [
 ]
 
 { #category : 'Grail-helpers' }
+PythonTestCase >> ___unregisterDeployedModule___: aModuleName [
+	"Un-register the deployed module aModuleName and its ``aModuleName.*''
+	submodules IN THIS SESSION ONLY, and drop them from sys.modules, so the
+	test's next import of it re-executes the body -- for a test that resets a
+	stdlib module the framework deploy keeps deployed (re, dataclasses,
+	threading, itertools) and wants a fresh build.
+
+	The instance and source-hash entries go, which is all the par.10.5
+	guard and the warm bind read; the module's classes stay registered, so
+	the rebuild re-uses them as a cold import of an un-registered module
+	always has.  scripts/deployFrameworks.gs used to do exactly this and
+	COMMIT it, and committed code using those modules then found no
+	registered instance in any later session (#2938).  Nothing here commits,
+	and no test commits, so the deployment is untouched for every other
+	session."
+
+	| mods hashes prefix |
+	mods := importlib ___canonicalModules___.
+	hashes := importlib ___canonicalModuleHashes___.
+	prefix := aModuleName , '.'.
+	mods keys asArray do: [:k | | ks |
+		ks := k asString.
+		(ks = aModuleName or: [ks beginsWith: prefix]) ifTrue: [
+			mods removeKey: k ifAbsent: [].
+			hashes removeKey: k ifAbsent: []]].
+	importlib removeModule: aModuleName
+
+]
+
+{ #category : 'Grail-helpers' }
 PythonTestCase >> eval: pythonSource [
 	"Parse and evaluate a Python source string, returning the result.
 

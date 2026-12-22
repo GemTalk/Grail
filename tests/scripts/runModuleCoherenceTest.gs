@@ -28,9 +28,9 @@ output pushnew runModuleCoherenceTest.out
 !   Commit.
 ! Session D: nothing changed since C, so a warm import rebuilds nothing --
 !   the dependency record converged instead of churning.
-! Session E: un-register leaf the way scripts/deployFrameworks.gs does the
-!   modules the suite resets (instance and hash dropped, dependency record
-!   kept), commit.
+! Session E: un-register leaf the way scripts/deployFrameworks.gs did the
+!   modules the suite resets, before #2938 (instance and hash dropped,
+!   dependency record kept), commit.
 ! Session F: import leaf again, cold.  Its source and dependencies are the
 !   ones recorded, so it keeps its generation and mid stays current: a warm
 !   import of top re-runs neither.  (It used to get a new generation, which

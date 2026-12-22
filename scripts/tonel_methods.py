@@ -72,15 +72,22 @@ def render(class_name, method):
             + side + ' >> ' + decl + ' [' + body + '\n]\n')
 
 
-def _order_key(meta, selector):
-    # Rowan sorts class-side methods first, then in its unicode order: case-insensitive, with
-    # '_' before letters and digits. Only new methods are placed by this key.
-    return (not meta, re.sub(r'[^a-z0-9\x01]', '', selector.lower().replace('_', '\x01')), selector)
+# Rowan's canonical order compares selectors by Unicode collation, which ranks ASCII punctuation in
+# this order, then digits, then letters, ignoring case: '_' before ':' before letters, so
+# ``___x___`` precedes ``___x:`` and ``bind:onParent:`` precedes ``bindBody:``, and among binary
+# selectors '-' precedes '*' and '/' precedes '+'.  Checked against every method of every Tonel
+# file in src (scripts/check_tonel_order.py), which Rowan's strict reader loads.
+_COLLATION = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz"
+_RANK = {c: i for i, c in enumerate(_COLLATION)}
 
 
-def set_methods(path, class_name, methods):
-    with open(path, encoding='utf-8') as f:
-        text = f.read()
+def order_key(meta, selector):
+    """Where a method goes in a Tonel file: class side first, then by selector in Rowan's order."""
+    return (not meta, [_RANK.get(c, len(_COLLATION) + ord(c)) for c in selector.lower()])
+
+
+def split_blocks(text):
+    """A Tonel file's text as (header, [[meta, selector, block], ...]); join_blocks inverts it."""
     starts = [m.start() for m in _BLOCK_START.finditer(text)]
     header = text[:starts[0] - 1] if starts else text.rstrip('\n') + '\n'
     blocks = []
@@ -88,9 +95,19 @@ def set_methods(path, class_name, methods):
         b = starts[i + 1] - 1 if i + 1 < len(starts) else len(text)
         block = text[a:b]
         m = _BLOCK_START.match(block)
-        decl_start = m.end()
-        bracket = block.index(' [', decl_start)
-        blocks.append([bool(m.group(2)), selector_of(block[decl_start:bracket] + '\n'), block])
+        bracket = block.index(' [', m.end())
+        blocks.append([bool(m.group(2)), selector_of(block[m.end():bracket] + '\n'), block])
+    return header, blocks
+
+
+def join_blocks(header, blocks):
+    return header + ''.join('\n' + blk[2] for blk in blocks)
+
+
+def set_methods(path, class_name, methods):
+    with open(path, encoding='utf-8') as f:
+        text = f.read()
+    header, blocks = split_blocks(text)
     for method in methods:
         sel = selector_of(method.source)
         new = render(class_name, method)
@@ -99,13 +116,13 @@ def set_methods(path, class_name, methods):
                 blk[2] = new
                 break
         else:
-            key = _order_key(method.meta, sel)
+            key = order_key(method.meta, sel)
             i = 0
-            while i < len(blocks) and _order_key(blocks[i][0], blocks[i][1]) < key:
+            while i < len(blocks) and order_key(blocks[i][0], blocks[i][1]) < key:
                 i += 1
             blocks.insert(i, [method.meta, sel, new])
     with open(path, 'w', encoding='utf-8') as f:
-        f.write(header + ''.join('\n' + blk[2] for blk in blocks))
+        f.write(join_blocks(header, blocks))
 
 
 def remove_methods(path, keep_if):

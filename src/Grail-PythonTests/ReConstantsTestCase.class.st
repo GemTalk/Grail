@@ -14,9 +14,11 @@ ReConstantsTestCase >> setUp [
 	(removeModule: removes re + every re.* submodule AND clears their
 	SessionTemps caches) so _constants compiles from source rather than
 	resolving against a stale parent, and so no half-unloaded re state
-	leaks into the tests that follow this class."
+	leaks into the tests that follow this class.  re is deployed
+	(scripts/deployFrameworks.gs), so it is un-deployed in this session only
+	first: otherwise the load binds the deployed re._constants."
 
-	importlib removeModule: 're'.
+	self ___unregisterDeployedModule___: 're'.
 	testModule := importlib
 		loadModuleFromPath: (importlib grailDir , '/src/python/stdlib/re/_constants.py')
 		name: 're._constants'.

@@ -113,8 +113,12 @@ symbol dictionary and method environment:
   `#gs_superclassDictionary : 'Globals'` names the kernel superclass where the
   bare name would be ambiguous (`BaseException`).
 * **Methods are in canonical order** -- class side first, then Rowan's unicode
-  order (case-insensitive, `_` before letters). Rowan's strict reader rejects
-  a file out of order, naming the method.
+  order (case-insensitive, `_` before `:` before letters). Rowan's strict reader
+  rejects a file out of order, naming the method. `scripts/check_tonel_order.py`
+  checks every file in half a second and `--fix` re-sorts one; CI runs it on
+  every PR and merge group. A merge of main can break the order without a
+  conflict, so turn on its pre-push hook once per clone:
+  `git config core.hooksPath scripts/hooks`.
 * **No load order to maintain.** Rowan creates every class before compiling any
   method, so there is no file order and no forward references. Install steps
   that are not class or method definitions are the component's pre-/post-load
