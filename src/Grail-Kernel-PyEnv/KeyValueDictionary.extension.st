@@ -564,9 +564,19 @@ KeyValueDictionary >> __contains__: key [
 	includesKey:'s hash+= lookup -- but CPython's dict lookup compares
 	candidate keys by IDENTITY before ==, so 'the exact same NaN
 	object' IS considered present (test_float.py's
-	test_float_containment: nan in {nan: None}).  Only a linear
-	fallback, so only pay for it once the fast path has already
-	missed.
+	test_float_containment: nan in {nan: None}).
+
+	So walk the stored keys for identity -- but ONLY for a key that is not
+	= to itself.  For any other key, a stored key identical to it is = to
+	it, so the hash lookup above has already found it, and the walk could
+	only find nothing.  Walking on every miss made ``k in d'' cost time in
+	proportion to the dict (225us for a miss on 10,000 keys, #2946).  A
+	Python object's env-0 = is identity, so the test runs no __eq__ of its
+	own; it is false for a NaN and for a tuple or complex holding one.  A
+	PyDict compares identity first (compareKey:with:), so for a Python
+	dict the walk finds nothing new even then; it matters for the plain
+	KeyValueDictionaries Grail hands out (globals(), a module's __dict__).
+	``== true'': an incomparable = can answer a non-Boolean sentinel.
 
 	Iterate with keysDo: (a raw walk of the stored keys), NOT
 	``self keys anySatisfy:'': AbstractDictionary>>keys builds a Set, and
@@ -577,7 +587,8 @@ KeyValueDictionary >> __contains__: key [
 	(test_iter test_in_and_not_in) hit exactly that.  keysDo: only does the
 	identity == below, never a cross-key =."
 	(self @env0:includesKey: key) ifTrue: [^ true].
-	self @env0:keysDo: [:k | (k @env0:== key) ifTrue: [^ true]].
+	((key @env0:= key) @env0:== true) ifFalse: [
+		self @env0:keysDo: [:k | (k @env0:== key) ifTrue: [^ true]]].
 	key ___requireHashableAsDictKey___.
 	^ false
 
