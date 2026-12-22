@@ -29,8 +29,6 @@ way, so honouring the swap would change which error they report.
 # TestLoader, TestResult, TextTestRunner, and main(module=...).
 # Deviations from CPython, kept deliberately small for V1:
 #   * unittest.mock is not provided;
-#   * @skip/@skipIf method decorators are accepted for API parity but
-#     Grail drops method @-decorators, so use self.skipTest() instead;
 #   * main() requires an explicit module argument (no __main__
 #     introspection) and does not parse argv;
 #   * subTest() runs its body inline; the first failing subTest fails
@@ -45,8 +43,10 @@ way, so honouring the swap would change which error they report.
 # the setUpModule/tearDownModule fixture walk -- with nothing importing sys, so
 # each would have raised NameError on the path that reaches it.  main()'s
 # sys.exit is what finally ran into it.
-import warnings
+import functools
 import sys
+import types
+import warnings
 
 # CPython's marker, read from a frame's globals by whoever trims a test's
 # traceback to the test's own frames -- pytest's unittest plugin does, and
@@ -129,32 +129,55 @@ def doModuleCleanups():
         raise exceptions[0]
 
 
-# ---- skip decorators (limited: Grail drops method @-decorators; they
-# ---- work only when applied explicitly to functions) -----------------
+# ---- skip decorators: CPython 3.14.8's ----------------------------------
+# A skipped FUNCTION is replaced by a wrapper that raises SkipTest, so a skip
+# decorator on a helper a test calls (test_runpy's ``@requires_subprocess()
+# def assertSigInt``) skips the calling test, and a bare ``@unittest.skip``
+# skips.  Grail's used to set the two markers and return the function: the
+# helper then ran, and a bare ``@skip`` replaced the test with ``decorator``,
+# which a run called and counted as a pass.
+
+def _id(obj):
+    return obj
+
 
 def skip(reason):
+    """
+    Unconditionally skip a test.
+    """
     def decorator(test_item):
+        if not isinstance(test_item, type):
+            @functools.wraps(test_item)
+            def skip_wrapper(*args, **kwargs):
+                raise SkipTest(reason)
+            test_item = skip_wrapper
+
         test_item.__unittest_skip__ = True
         test_item.__unittest_skip_why__ = reason
         return test_item
+    if isinstance(reason, types.FunctionType):
+        test_item = reason
+        reason = ''
+        return decorator(test_item)
     return decorator
 
 
 def skipIf(condition, reason):
+    """
+    Skip a test if the condition is true.
+    """
     if condition:
         return skip(reason)
-
-    def passthrough(test_item):
-        return test_item
-    return passthrough
+    return _id
 
 
 def skipUnless(condition, reason):
-    if condition:
-        def passthrough(test_item):
-            return test_item
-        return passthrough
-    return skip(reason)
+    """
+    Skip a test unless the condition is true.
+    """
+    if not condition:
+        return skip(reason)
+    return _id
 
 
 def expectedFailure(test_item):

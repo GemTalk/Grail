@@ -39,6 +39,47 @@ GeneratorExpAst >> ___annotationScopeOffender___ [
 
 ]
 
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___bindingsOf___: aTarget into: aSet [
+	"Add to aSet, as Symbols, the names a clause's target binds: a name, or the
+	names in a tuple, list or starred target.  The wildcard is one of them --
+	CPython reports ``_'' in co_varnames like any other target -- which is why
+	this is not ___addCompTargetLeafNames___:into:, which leaves the parser's
+	``___unused___'' out of a locals() snapshot."
+
+	aTarget isNil ifTrue: [^ self].
+	(aTarget isKindOf: NameAst) ifTrue: [^ aSet add: aTarget id asSymbol].
+	(aTarget isKindOf: StarredAst) ifTrue: [^ self ___bindingsOf___: aTarget value into: aSet].
+	((aTarget isKindOf: TupleAst) or: [aTarget isKindOf: ListAst]) ifTrue: [
+		(aTarget elts ifNil: [#()]) do: [:each | self ___bindingsOf___: each into: aSet]]
+
+]
+
+{ #category : 'Grail-code generation' }
+GeneratorExpAst >> ___cellVariableSymbols___ [
+	"This generator expression's CELL VARIABLES, as Symbols: the names its own
+	scope binds (___ownScopeBoundNames___) that a scope nested directly in it
+	reads without binding -- a lambda's body, or another generator expression's
+	own scope.  A comprehension inlined in it is not a scope of its own (PEP
+	709), so its targets are this scope's, and a lambda that captures one makes
+	it a cell here.  Measured on CPython 3.14: ``((lambda: x) for x in xs)''
+	has co_cellvars ('x',) and co_varnames ('.0',)."
+
+	| owned captured |
+	owned := self ___ownScopeBoundNames___.
+	captured := IdentitySet new.
+	self ___ownScopeNodesDo___: [:n |
+		(n isKindOf: LambdaAst) ifTrue: [ | params |
+			params := IdentitySet new.
+			n ___coParameterNames___ do: [:p | params add: p asSymbol].
+			(n writes ifNil: [#()]) do: [:w | params add: w asSymbol].
+			self ___readsIn___: n body bound: params into: captured].
+		(n isKindOf: GeneratorExpAst) ifTrue: [
+			self ___readsInScopeOf___: n bound: IdentitySet new into: captured]].
+	^ owned select: [:each | captured includes: each]
+
+]
+
 { #category : 'code generation' }
 GeneratorExpAst >> ___checkedSourceFor___: aTempName [
 	"The expression the loop takes a SYNC first clause's iterator through:
@@ -52,9 +93,86 @@ GeneratorExpAst >> ___checkedSourceFor___: aTempName [
 
 ]
 
+{ #category : 'Grail-code generation' }
+GeneratorExpAst >> ___coCellvars___ [
+	"``co_cellvars'': ___cellVariableSymbols___, as CPython spells and sorts
+	them (___pythonSpellingsOf___:)."
+
+	^ self ___pythonSpellingsOf___: self ___cellVariableSymbols___
+
+]
+
+{ #category : 'Grail-code generation' }
+GeneratorExpAst >> ___coFlags___ [
+	"``co_flags'' for this generator expression's code, as CPython 3.14 sets
+	them (FunctionDefAst >> ___coFlags___ names the bits): OPTIMIZED and
+	NEWLOCALS as for every function, GENERATOR -- or ASYNC_GENERATOR for an
+	async one (___isAsyncGenexp___) -- and NESTED and METHOD by where it stands,
+	the def's rules (___scopeIsNested___, ___scopeIsAClassBody___).  Measured:
+	0x23 at module level, 0x33 in a def, 0x213 async in a def, and 0x8000023
+	directly in a module-level class body."
+
+	| flags |
+	flags := 3 + (self ___isAsyncGenexp___ ifTrue: [512] ifFalse: [32]).
+	self ___scopeIsNested___ ifTrue: [flags := flags + 16].
+	self ___scopeIsAClassBody___ ifTrue: [flags := flags + 16r8000000].
+	^ flags
+
+]
+
+{ #category : 'Grail-code generation' }
+GeneratorExpAst >> ___coFreevars___ [
+	"``co_freevars'': ___freeVariableSymbols___, as CPython spells and sorts
+	them (___pythonSpellingsOf___:)."
+
+	^ self ___pythonSpellingsOf___: self ___freeVariableSymbols___
+
+]
+
 { #category : 'Grail-validation' }
 GeneratorExpAst >> ___comprehensionScopeName___ [
 	^ 'generator expression'
+
+]
+
+{ #category : 'Grail-code generation' }
+GeneratorExpAst >> ___coVarnames___ [
+	"``co_varnames'': ``.0'' -- the one parameter, the outermost iterator, which
+	CPython evaluates outside and passes in -- then the names its own scope
+	binds, in compile order and less its cells (CompileOrderLocals class >>
+	localsOfGenexp:)."
+
+	^ #('.0') , (CompileOrderLocals localsOfGenexp: self)
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+GeneratorExpAst >> ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname [
+	"emitPyCodeExprOn:qualname: as an IR value node: the PyCode the thunk
+	builds on the first gi_code / ag_code read, field for field the text's."
+
+	| code cells free |
+	code := aBuilder
+		send: #'genexprQualname:filename:firstlineno:'
+		to: (aBuilder globalNamed: #PyCode)
+		with: {
+			aBuilder obj: aQualname asString.
+			aBuilder obj: (CallAst sourcePath ifNil: ['<grail>']) asString.
+			aBuilder obj: (self beginLine ifNil: [0]) }
+		env: 0.
+	code := aBuilder send: #'___setFlags___:' to: code
+		with: { aBuilder obj: self ___coFlags___ } env: 0.
+	code := aBuilder send: #'___setVarnames___:' to: code
+		with: { aBuilder obj: self ___coVarnames___ } env: 0.
+	cells := self ___coCellvars___.
+	cells isEmpty ifFalse: [
+		code := aBuilder send: #'___setCellvars___:' to: code
+			with: { aBuilder obj: cells } env: 0].
+	free := self ___coFreevars___.
+	free isEmpty ifFalse: [
+		code := aBuilder send: #'___setFreevars___:' to: code
+			with: { aBuilder obj: free } env: 0].
+	^ code
 
 ]
 
@@ -67,7 +185,7 @@ GeneratorExpAst >> ___emitIRValueOn___: aBuilder [
 	        [ <generators over ___gxsrcD___, innermost: ___gen___ @env1:___yield___: (elt).> ] value
 	        ] @env0:on: Exception do: [ <traceback frame> ].
 	        None
-	      ] name: '<genexpr>' qualname: '<f>.<locals>.<genexpr>' code: nil)
+	      ] name: '<genexpr>' qualname: '<f>.<locals>.<genexpr>' code: [<PyCode>])
 	    ] @env0:value: ((iter) __iter__))
 
 	The outermost iterable is evaluated -- and __iter__'d -- at CONSTRUCTION,
@@ -125,7 +243,9 @@ GeneratorExpAst >> ___emitIRValueOn___: aBuilder [
 			send: #withBlock:name:qualname:code:
 			to: (aBuilder globalNamed: (self ___isAsyncGenexp___
 				ifTrue: [#PythonAsyncGenerator] ifFalse: [#PythonGenerator]))
-			with: { genBlk. aBuilder obj: '<genexpr>'. aBuilder obj: qual asString. aBuilder nilLit }
+			with: { genBlk. aBuilder obj: '<genexpr>'. aBuilder obj: qual asString.
+				aBuilder inBlockDo: [
+					aBuilder add: (self ___emitIRPyCodeExprOn___: aBuilder qualname: qual)] }
 			env: 1)].
 	firstIter := (generators at: 1) iter ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: (generators at: 1) iter.
@@ -158,6 +278,52 @@ GeneratorExpAst >> ___emitIRValueOn___: aBuilder [
 				with: { firstIter } env: 1]
 			ifFalse: [aBuilder send: #'__iter__' to: firstIter with: { } env: 1] }
 		env: 0
+
+]
+
+{ #category : 'Grail-code generation' }
+GeneratorExpAst >> ___freeVariableSymbols___ [
+	"This generator expression's FREE VARIABLES, as Symbols: the names read in
+	its own scope, or in a scope nested in it that does not bind them, that it
+	does not bind itself and that an enclosing FUNCTION scope does -- the
+	nearest scope that binds or declares each name decides, as for a lambda
+	(LambdaAst >> ___snapshotFreeVariableNames___).  A walrus target in it is
+	one: it binds in the enclosing function.  A class body binds nothing for
+	it, so the walk goes on past one, and a module-level name is a global.
+
+	Two rules a lambda's walk does not need, both because a comprehension's
+	FIRST iterable runs outside its scope: this one's own first iterable is not
+	searched, and an enclosing comprehension binds nothing for a generator
+	expression in its first iterable."
+
+	| mentioned free prev child node |
+	mentioned := IdentitySet new.
+	self ___readsInScopeOf___: self bound: IdentitySet new into: mentioned.
+	free := IdentitySet new.
+	prev := nil.
+	child := self.
+	node := parent.
+	[node notNil and: [mentioned notEmpty]] whileTrue: [
+		| binds globals |
+		binds := (self ___isComprehension___: node)
+			ifTrue: [
+				((child isKindOf: ComprehensionAst)
+					and: [child ___isFirstGenerator___ and: [child iter == prev]])
+						ifTrue: [#()]
+						ifFalse: [self ___targetNamesOf___: node]]
+			ifFalse: [self ___namesBoundBy___: node holding: child].
+		globals := self ___namesDeclaredGlobalBy___: node holding: child.
+		mentioned copy do: [:n |
+			(globals includes: n)
+				ifTrue: [mentioned remove: n]
+				ifFalse: [
+					(binds includes: n) ifTrue: [
+						free add: n.
+						mentioned remove: n]]].
+		prev := child.
+		child := node.
+		node := node parent].
+	^ free
 
 ]
 
@@ -251,10 +417,154 @@ GeneratorExpAst >> ___isAsyncGenexp___ [
 
 ]
 
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___isComprehension___: aNode [
+	"Is aNode a comprehension or generator expression -- a node whose clauses'
+	targets bind in a scope of its own (or, inlined, in the function's)?"
+
+	^ (aNode isKindOf: ListCompAst)
+		or: [(aNode isKindOf: SetCompAst)
+		or: [(aNode isKindOf: DictCompAst)
+		or: [aNode isKindOf: GeneratorExpAst]]]
+
+]
+
 { #category : 'Grail-declaration checks' }
 GeneratorExpAst >> ___noteNamesIn___: aScope [
 
 	aScope visitComprehension: self
+
+]
+
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___ownScopeBoundNames___ [
+	"The names this generator expression's own scope binds, as Symbols: its
+	clauses' targets, and those of every list, set or dict comprehension
+	inlined in it, which PEP 709 gives this scope's slots.  A walrus target is
+	not one: it binds in the enclosing function."
+
+	| names |
+	names := self ___targetNamesOf___: self.
+	self ___ownScopeNodesDo___: [:n |
+		((self ___isComprehension___: n) and: [(n isKindOf: GeneratorExpAst) not])
+			ifTrue: [names addAll: (self ___targetNamesOf___: n)]].
+	^ names
+
+]
+
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___ownScopeNodesDo___: aBlock [
+	"Evaluate aBlock with every node that runs in this generator expression's
+	OWN scope: its clauses but the first iterable, which runs outside it, and
+	its element (___scopeNodesIn___:do:)."
+
+	generators doWithIndex: [:g :i |
+		i > 1 ifTrue: [self ___scopeNodesIn___: g iter do: aBlock].
+		self ___scopeNodesIn___: g target do: aBlock.
+		self ___scopeNodesIn___: g ifs do: aBlock].
+	self ___scopeNodesIn___: elt do: aBlock
+
+]
+
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___pythonSpellingsOf___: aCollection [
+	"aCollection's names as Strings, as CPython spells them -- the parser's
+	renamed wildcard (NameAst class >> ___isUnderscoreBinding___:) is ``_''
+	again -- sorted by code point, as CPython sorts co_freevars and
+	co_cellvars (#2821)."
+
+	^ ((aCollection asArray collect: [:each |
+		(NameAst ___isUnderscoreBinding___: each)
+			ifTrue: ['_']
+			ifFalse: [each asString]])
+				asSortedCollection: [:a :b | (a @env1:___codePointCompare___: b) <= 0]) asArray
+
+]
+
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___readsIn___: aNode bound: boundNames into: aSet [
+	"Add to aSet, as Symbols, the names read (or stored) anywhere in aNode that
+	no scope between this generator expression and the mention binds;
+	boundNames are the ones bound on the way so far.  A lambda's defaults run
+	where it stands and its body with its parameters and walrus targets bound;
+	a comprehension's first iterable runs where it stands and the rest with its
+	targets bound (___readsInScopeOf___:bound:into:)."
+
+	| ivars |
+	aNode isNil ifTrue: [^ self].
+	(aNode isKindOf: AbstractNode) ifFalse: [
+		((aNode isKindOf: Collection) and: [(aNode isKindOf: CharacterCollection) not])
+			ifTrue: [aNode do: [:each | self ___readsIn___: each bound: boundNames into: aSet]].
+		^ self].
+	(aNode isKindOf: NameAst) ifTrue: [
+		(boundNames includes: aNode id asSymbol) ifFalse: [aSet add: aNode id asSymbol].
+		^ self].
+	(aNode isKindOf: LambdaAst) ifTrue: [ | inner |
+		aNode args ifNotNil: [:a |
+			self ___readsIn___: a defaults bound: boundNames into: aSet.
+			self ___readsIn___: a kw_defaults bound: boundNames into: aSet].
+		inner := boundNames copy.
+		aNode ___coParameterNames___ do: [:p | inner add: p asSymbol].
+		(aNode writes ifNil: [#()]) do: [:w | inner add: w asSymbol].
+		^ self ___readsIn___: aNode body bound: inner into: aSet].
+	(self ___isComprehension___: aNode) ifTrue: [
+		(aNode generators ifNil: [#()]) isEmpty ifFalse: [
+			self ___readsIn___: aNode generators first iter bound: boundNames into: aSet].
+		^ self ___readsInScopeOf___: aNode bound: boundNames into: aSet].
+	ivars := aNode class allInstVarNames.
+	1 to: ivars size do: [:i |
+		(ivars at: i) == #'parent' ifFalse: [
+			self ___readsIn___: (aNode instVarAt: i) bound: boundNames into: aSet]]
+
+]
+
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___readsInScopeOf___: aComprehension bound: boundNames into: aSet [
+	"___readsIn___:bound:into: over the parts of aComprehension that run in its
+	own scope -- everything but its first iterable -- with its targets added to
+	boundNames."
+
+	| inner ivars |
+	inner := boundNames copy.
+	inner addAll: (self ___targetNamesOf___: aComprehension).
+	(aComprehension generators ifNil: [#()]) doWithIndex: [:g :i |
+		i > 1 ifTrue: [self ___readsIn___: g iter bound: inner into: aSet].
+		self ___readsIn___: g target bound: inner into: aSet.
+		self ___readsIn___: g ifs bound: inner into: aSet].
+	ivars := aComprehension class allInstVarNames.
+	1 to: ivars size do: [:i | | iv |
+		iv := ivars at: i.
+		(iv == #'parent' or: [iv == #'generators']) ifFalse: [
+			self ___readsIn___: (aComprehension instVarAt: i) bound: inner into: aSet]]
+
+]
+
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___scopeNodesIn___: aNode do: aBlock [
+	"Evaluate aBlock with aNode and every node under it that runs in the same
+	scope.  A nested lambda or generator expression is passed to aBlock, but
+	only the parts of it that run where it stands are entered: a lambda's
+	defaults, a generator expression's first iterable.  A list, set or dict
+	comprehension is entered whole: it is inlined (PEP 709)."
+
+	| ivars |
+	aNode isNil ifTrue: [^ self].
+	(aNode isKindOf: AbstractNode) ifFalse: [
+		((aNode isKindOf: Collection) and: [(aNode isKindOf: CharacterCollection) not])
+			ifTrue: [aNode do: [:each | self ___scopeNodesIn___: each do: aBlock]].
+		^ self].
+	aBlock value: aNode.
+	(aNode isKindOf: LambdaAst) ifTrue: [
+		^ aNode args ifNotNil: [:a |
+			self ___scopeNodesIn___: a defaults do: aBlock.
+			self ___scopeNodesIn___: a kw_defaults do: aBlock]].
+	(aNode isKindOf: GeneratorExpAst) ifTrue: [
+		^ (aNode generators ifNil: [#()]) isEmpty ifFalse: [
+			self ___scopeNodesIn___: aNode generators first iter do: aBlock]].
+	ivars := aNode class allInstVarNames.
+	1 to: ivars size do: [:i |
+		(ivars at: i) == #'parent' ifFalse: [
+			self ___scopeNodesIn___: (aNode instVarAt: i) do: aBlock]]
 
 ]
 
@@ -281,6 +591,19 @@ GeneratorExpAst >> ___subtreeHasAsyncConstruct___: node [
 
 ]
 
+{ #category : 'Grail-scoping' }
+GeneratorExpAst >> ___targetNamesOf___: aComprehension [
+	"The names aComprehension's clauses bind, as an IdentitySet of Symbols
+	(___bindingsOf___:into:)."
+
+	| names |
+	names := IdentitySet new.
+	(aComprehension generators ifNil: [#()]) do: [:g |
+		self ___bindingsOf___: g target into: names].
+	^ names
+
+]
+
 { #category : 'code generation' }
 GeneratorExpAst >> elt [
 	^elt
@@ -290,6 +613,54 @@ GeneratorExpAst >> elt [
 { #category : 'code generation' }
 GeneratorExpAst >> elt: newValue [
 	elt := newValue
+
+]
+
+{ #category : 'Grail-code generation' }
+GeneratorExpAst >> emitPyCodeExprOn: aStream qualname: aQualname [
+	"The PyCode this generator expression's generator answers for gi_code (or
+	an async one's ag_code), as LambdaAst >> printSmalltalkOn: spells a
+	lambda's: PyCode class >> genexprQualname:filename:firstlineno: -- name
+	``<genexpr>'', one positional parameter, CPython's ``.0'' -- with the
+	qualname, file and line, then co_flags, co_varnames, and co_cellvars and
+	co_freevars when there are any.  printSmalltalkOn: emits it inside the
+	niladic block withBlock:name:qualname:code: takes, so it is built on the
+	first read, not per generator (#2822).
+
+	Not ``PyCode @env0:name:'', which the frame walk reads as a nested def:
+	see that constructor's comment."
+
+	| cells free |
+	cells := self ___coCellvars___.
+	free := self ___coFreevars___.
+	"One parenthesis for the co_varnames setter, and one each for the
+	co_cellvars and co_freevars setters there will be."
+	aStream nextPut: $(.
+	cells isEmpty ifFalse: [aStream nextPut: $(].
+	free isEmpty ifFalse: [aStream nextPut: $(].
+	aStream
+		nextPutAll: '((PyCode @env0:genexprQualname: ''';
+		nextPutAll: aQualname asString;
+		nextPutAll: ''' filename: '.
+	self emitSourceFilenameLiteralOn: aStream.
+	aStream
+		nextPutAll: ' firstlineno: '; nextPutAll: (self beginLine ifNil: [0]) printString;
+		nextPutAll: ') @env0:___setFlags___: ';
+		nextPutAll: self ___coFlags___ printString;
+		nextPutAll: ') @env0:___setVarnames___: #('.
+	self ___coVarnames___ do: [:each |
+		aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
+	aStream nextPutAll: ' ))'.
+	cells isEmpty ifFalse: [
+		aStream nextPutAll: ' @env0:___setCellvars___: #('.
+		cells do: [:each |
+			aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
+		aStream nextPutAll: ' ))'].
+	free isEmpty ifFalse: [
+		aStream nextPutAll: ' @env0:___setFreevars___: #('.
+		free do: [:each |
+			aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
+		aStream nextPutAll: ' ))']
 
 ]
 
@@ -399,7 +770,9 @@ GeneratorExpAst >> printSmalltalkOn: aStream [
 		aStream nextPutAll: 'None'; lf.
 		aStream decreaseIndent; nextPutAll: '] name: ''<genexpr>'' qualname: '''.
 		aStream nextPutAll: (CallAst ___qualnameFor___: self name: '<genexpr>').
-		aStream nextPutAll: ''' code: nil)'; lf.
+		aStream nextPutAll: ''' code: ['.
+		self emitPyCodeExprOn: aStream qualname: (CallAst ___qualnameFor___: self name: '<genexpr>').
+		aStream nextPutAll: '])'; lf.
 		aStream decreaseIndent; nextPutAll: '] @env0:value: '.
 		"When the FIRST clause is async, aiter() runs at CREATION -- CPython
 		calls __aiter__ on the outermost iterable while the genexp is being
@@ -447,7 +820,9 @@ GeneratorExpAst >> printSmalltalkOn: aStream [
 	aStream nextPutAll: 'None'; lf.
 	aStream decreaseIndent; nextPutAll: '] name: ''<genexpr>'' qualname: '''.
 	aStream nextPutAll: (CallAst ___qualnameFor___: self name: '<genexpr>').
-	aStream nextPutAll: ''' code: nil)'; lf.
+	aStream nextPutAll: ''' code: ['.
+	self emitPyCodeExprOn: aStream qualname: (CallAst ___qualnameFor___: self name: '<genexpr>').
+	aStream nextPutAll: '])'; lf.
 	aStream decreaseIndent; nextPutAll: '] @env0:value: ('.
 	(generators at: 1) iter printSmalltalkWithParenthesisOn: aStream.
 	aStream nextPutAll: ' __iter__))'

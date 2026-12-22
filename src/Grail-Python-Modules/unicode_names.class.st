@@ -46,14 +46,19 @@ unicode_names class >> ___addNamedSequence: anEntry to: aMap [
 
 { #category : 'Grail-Unicode Names' }
 unicode_names class >> ___algorithmicCodePointForName: aName [
-	"``CJK UNIFIED IDEOGRAPH-4E2D'' and its five sibling families.
+	"``CJK UNIFIED IDEOGRAPH-4E2D'' and its sibling families, and the
+	families only a lookup resolves (___lookupOnlyRanges: ``TANGUT
+	IDEOGRAPH-17000'').
 
 	The name must decode to the code point it NAMES -- the hex suffix is
 	not an index into the range, it IS the answer -- so the check is that
 	the decoded value falls inside a range belonging to that prefix.  That
-	is what makes ``CJK UNIFIED IDEOGRAPH-0041'' correctly unknown."
+	is what makes ``CJK UNIFIED IDEOGRAPH-0041'' correctly unknown.  And the
+	hex must be the code point's own, four digits at least and no more than
+	it needs, as CPython's _getcode requires: ``CJK UNIFIED IDEOGRAPH-03400''
+	is unknown too (test_unicodedata's test_lookup_nonexistant)."
 
-	| idx prefix cp digit |
+	| idx prefix cp digit width rest |
 	idx := 0.
 	aName size to: 1 by: -1 do: [:i |
 		(idx = 0 and: [(aName at: i) == $-]) ifTrue: [idx := i]].
@@ -65,7 +70,13 @@ unicode_names class >> ___algorithmicCodePointForName: aName [
 		digit := self ___hexDigitValue: (aName at: i).
 		digit ifNil: [^ nil].
 		cp := (cp * 16) + digit].
-	self ___algorithmicRanges do: [:each |
+	width := 0.
+	rest := cp.
+	[rest > 0] whileTrue: [
+		width := width + 1.
+		rest := rest // 16].
+	(aName size - idx) = (width max: 4) ifFalse: [^ nil].
+	self ___algorithmicRanges , self ___lookupOnlyRanges do: [:each |
 		((each at: 1) = prefix
 			and: [cp >= (each at: 2) and: [cp <= (each at: 3)]])
 				ifTrue: [^ cp]].
@@ -289,6 +300,20 @@ unicode_names class >> ___hexDigitValue: aChar [
 	(c >= 48 and: [c <= 57]) ifTrue: [^ c - 48].
 	(c >= 65 and: [c <= 70]) ifTrue: [^ c - 55].
 	^ nil
+
+]
+
+{ #category : 'Grail-Generated Data' }
+unicode_names class >> ___lookupOnlyRanges [
+	"Families whose PREFIX-<own hex> lookup() and \N{} resolve but name()
+	does not, as in CPython: its lookup computes them and its name() has
+	no name for them.  The generator names the prefixes and reads the
+	ranges out of CPython's lookup()."
+
+	^ {
+		{ 'TANGUT IDEOGRAPH'. 16r17000. 16r187F7 }.
+		{ 'TANGUT IDEOGRAPH'. 16r18D00. 16r18D08 }.
+	}
 
 ]
 

@@ -140,15 +140,6 @@ LambdaAst >> ___coFreevars___ [
 
 ]
 
-{ #category : 'Grail-scoping' }
-LambdaAst >> ___compTargetNamesOf___: aComp into: aSet [
-	"Add every target name aComp's clauses bind to aSet."
-
-	(self ___nodeInstVar___: aComp named: #generators) ifNotNil: [:gens |
-		gens do: [:g | self ___addCompTargetLeafNames___: g target into: aSet]]
-
-]
-
 { #category : 'Grail-code generation' }
 LambdaAst >> ___coParameterNames___ [
 	"This lambda's parameters, as Strings, in the order co_varnames starts
@@ -821,52 +812,6 @@ LambdaAst >> ___nameIsBoundBetween___: aNameAst [
 		child := node.
 		node := node parent].
 	^ false
-
-]
-
-{ #category : 'Grail-scoping' }
-LambdaAst >> ___namesBoundBy___: aNode holding: aChild [
-	"The names aNode binds for a scope nested in it through aChild, as that
-	scope's free variables see them: a lambda's parameters and walrus targets
-	when aChild is its body, a comprehension's targets, and a def's parameters
-	and locals when aChild is in its body.  Empty for anything else, a class
-	body included."
-
-	| names |
-	names := IdentitySet new.
-	((aNode isKindOf: LambdaAst) and: [aNode body == aChild]) ifTrue: [
-		"The PARAMETERS, not ___coVarnames___: that also lists the targets of
-		a comprehension inlined in aNode, which are scoped to the comprehension
-		and bind nothing for a sibling scope (#1698)."
-		aNode ___coParameterNames___ do: [:n | names add: n asSymbol].
-		(aNode writes ifNil: [#()]) do: [:n | names add: n asSymbol]].
-	((aNode isKindOf: ListCompAst)
-		or: [(aNode isKindOf: DictCompAst)
-		or: [(aNode isKindOf: SetCompAst)
-		or: [aNode isKindOf: GeneratorExpAst]]]) ifTrue: [
-			self ___compTargetNamesOf___: aNode into: names].
-	((aNode isKindOf: FunctionDefAst) and: [aNode ___bodyHolds___: aChild]) ifTrue: [
-		aNode body ifNotNil: [:b |
-			(b respondsTo: #variables) ifTrue: [
-				(b variables ifNil: [#()]) do: [:v | names add: v asSymbol]]].
-		aNode allParameterNames do: [:p | names add: p asSymbol]].
-	^ names
-
-]
-
-{ #category : 'Grail-scoping' }
-LambdaAst >> ___namesDeclaredGlobalBy___: aNode holding: aChild [
-	"The names aNode declares ``global'' for a scope nested in it through
-	aChild: a def's global declarations when aChild is in its body, else
-	none.  Such a name is a global in every scope nested there that does not
-	bind it, so it is no free variable of theirs."
-
-	| b |
-	((aNode isKindOf: FunctionDefAst) and: [aNode ___bodyHolds___: aChild])
-		ifFalse: [^ #()].
-	b := aNode body.
-	(b isNil or: [(b respondsTo: #globalNames) not]) ifTrue: [^ #()].
-	^ (b globalNames ifNil: [#()]) collect: [:n | n asSymbol]
 
 ]
 

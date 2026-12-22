@@ -2370,12 +2370,22 @@ builtins >> ___builtinsOverrideIn___: globalsDict [
 	that object raises -- ``'int' object is not subscriptable'' for 123, a
 	different message for a str and another again for a list.  Checking
 	eagerly would both raise where CPython does not and replace three accurate
-	messages with one invented one."
+	messages with one invented one.
+
+	A MODULE'S ``__dict__'' is a PyModuleDict, not a KeyValueDictionary, and
+	its entry is the module's own binding.  Without this branch a module that
+	binds ``__builtins__'' ran ``exec(code, mod.__dict__)'' with the real
+	builtins (#2766).  A doit scope is not a module and has no binding."
 
 	| entry |
 	globalsDict @env0:isNil ifTrue: [^ nil].
-	(globalsDict @env0:isKindOf: KeyValueDictionary) ifFalse: [^ nil].
-	entry := globalsDict @env0:at: '__builtins__' otherwise: nil.
+	(globalsDict @env0:isKindOf: (Python @env0:at: #'PyModuleDict'))
+		ifTrue: [
+			globalsDict @env0:___isDoitScope___ ifTrue: [^ nil].
+			entry := globalsDict @env0:source @env0:dynamicInstVarAt: #'__builtins__']
+		ifFalse: [
+			(globalsDict @env0:isKindOf: KeyValueDictionary) ifFalse: [^ nil].
+			entry := globalsDict @env0:at: '__builtins__' otherwise: nil].
 	"THE REAL BUILTINS RESTRICT NOTHING.  exec() and eval() now insert
 	builtins.__dict__ into a globals dict that lacks the name, as CPython does
 	(___insertBuiltinsInto___:), and a module's own globals carry the same
@@ -4409,8 +4419,20 @@ builtins >> ___insertBuiltinsInto___: globalsDict [
 	the caller's own namespace, which already has its builtins.  A key that is
 	present is left alone whatever it holds -- ``{'__builtins__': {}}'' is how
 	source is run with no builtins.  Stored with the env-0 mutator, as
-	CPython's PyDict_SetItem bypasses a dict subclass's __setitem__."
+	CPython's PyDict_SetItem bypasses a dict subclass's __setitem__.
 
+	A MODULE'S ``__dict__'' IS NOT A KeyValueDictionary: it is a PyModuleDict,
+	a live view of the module, so the test below skipped it and ``exec(code,
+	mod.__dict__)'' -- how runpy runs every module and script, in a temporary
+	module -- left no ``__builtins__'' (#2766).  The view's module is stamped
+	the way the import machinery stamps every module it makes, which keeps a
+	binding the module already has.  A doit scope (globals() inside exec) is
+	not a module and is left as it was."
+
+	(globalsDict @env0:isKindOf: (Python @env0:at: #'PyModuleDict')) ifTrue: [
+		globalsDict @env0:___isDoitScope___ ifFalse: [
+			importlib @env0:___stampBuiltinsOn___: globalsDict @env0:source].
+		^ self].
 	(globalsDict @env0:isKindOf: KeyValueDictionary) ifFalse: [^ self].
 	(globalsDict @env0:includesKey: '__builtins__') ifTrue: [^ self].
 	globalsDict @env0:at: '__builtins__' put: self ___realBuiltinsView___

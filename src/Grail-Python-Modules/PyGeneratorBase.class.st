@@ -72,8 +72,8 @@ State:
   * codeThunk          — a niladic block building this generator's code
                          object (gi_code / cr_code / ag_code), emitted at
                          the call site from what the compiler knew about
-                         the def.  nil for a generator no def produced
-                         (generator expressions, Smalltalk-built helpers).
+                         the def or generator expression.  nil for a
+                         Smalltalk-built helper, which has no source.
   * codeObject         — the PyCode codeThunk built, memoized on the
                          first gi_code read.
   * codeFunction       — the function block a function-local or exec'd

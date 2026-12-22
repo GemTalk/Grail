@@ -1137,7 +1137,10 @@ test.test_pyclbr
 #                                  (36); no Dialect, Sniffer or list_dialects
 #                                  (26); _Writer has no .dialect (8); #1235
 #   ucn              18t  3E       unicodedata.ucd_3_2_0 has no lookup (2);
-#                                  one \N{...} name is unknown
+#                                  one \N{...} name is unknown.  OK since
+#                                  2026-12-21 (#2675): ucd_3_2_0 has
+#                                  lookup(), and \N{TANGUT IDEOGRAPH-17000}
+#                                  resolves
 #   univnewlines     34t           OK since #2902's fix; it was 12F 4E: a
 #                                  text file had no .newlines (4) and no
 #                                  newline translation (12)
@@ -1149,6 +1152,30 @@ test.test_csv
 test.test_ucn
 test.test_univnewlines
 test.test_atexit
+
+# --- test_unicodedata (added 2026-12-21, #2675) ---
+#
+# CPython 3.14.8's, vendored verbatim.  It timed out at 600 s and at 1,800 s:
+# its checksum tests make ten unicodedata calls for each of 65,536 code
+# points, for each of two databases, and a call took 40-110us (and until
+# 0520e42a8 test.support enabled the cpu resource, so they walked all
+# 1,114,112).  unicodedata now looks properties up in two-level tables, as
+# CPython does, and ucd_3_2_0 has name() and lookup(), which
+# Unicode_3_2_0_FunctionsTest runs every function test against.  Measured on
+# Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   unicodedata  61t, 8 skip [61t, 5 skip]: OK, 242 s run alone on a
+#                loaded machine (430 s in a full run beside SUnit).  The
+#                three extra skips: test_disallow_instantiation is
+#                @cpython_only, and test_failed_import_during_compiling
+#                and test_unicodedata_unload_reload start a Python
+#                subprocess.  Three tests are 177 s of it:
+#                test_no_names_in_pua (64 s, and 54 s for 3.2.0) makes
+#                137,000 assertRaises calls, and raising and catching an
+#                exception costs ~115us (#1399); test_normalize_consistent
+#                (59 s) normalizes 65,536 characters in four forms, and a
+#                character the quick check stops costs ~150us
+test.test_unicodedata
 
 # --- Re-trial of #1382 (added 2026-12-19): ten P4 modules that run ---
 #

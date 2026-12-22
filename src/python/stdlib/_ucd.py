@@ -15,9 +15,17 @@
 # caught by regenerating, not by a test that happens to probe the difference.
 #
 # Written to run under BOTH CPython (for that check) and Grail, which is why
-# it sticks to the plainest constructs: dicts, lists, bisect.
-
-import bisect
+# it sticks to the plainest constructs: dicts, lists, bytes.
+#
+# A property stored as runs (category, bidirectional, combining, east Asian
+# width, mirrored) is looked up as CPython looks it up: through a two-level
+# table, a page number for each 128 code points, then that page's byte for
+# the code point, which numbers the value (_paged).  Pages are shared, so the
+# current database's six tables hold 796 of them.  They are built from
+# the runs once, with the rest of the Database.  The runs used to be searched
+# with bisect on every call, which in Grail was most of a 40-110us call
+# (#2675): test_unicodedata's checksum tests make ten calls for each of
+# 65,536 code points.
 
 _SBASE, _LBASE, _VBASE, _TBASE = 0xAC00, 0x1100, 0x1161, 0x11A7
 _LCOUNT, _VCOUNT, _TCOUNT = 19, 21, 28
@@ -45,7 +53,7 @@ def _text(table):
 
 
 def _ranges(text):
-    """``start:value;...`` (start in hex) -> (starts, values) for bisect."""
+    """``start:value;...`` (start in hex) -> (starts, values)."""
     text = _text(text)
     starts, values = [], []
     for item in text.split(';'):
@@ -54,6 +62,48 @@ def _ranges(text):
             starts.append(int(start, 16))
             values.append(value)
     return starts, values
+
+
+_PAGE_SHIFT = 7
+_PAGE_MASK = (1 << _PAGE_SHIFT) - 1
+_POINTS = 0x110000
+
+
+def _paged(text, convert=None):
+    """``start:value;...`` runs -> (pages, page_bytes, values): the value of
+    a code point is values[page_bytes[pages[point >> 7]][point & 127]]."""
+    starts, raw = _ranges(text)
+    if starts[0] != 0:
+        raise ValueError('a run table must start at code point 0')
+    values, numbers, codes = [], {}, []
+    for value in raw:
+        if convert is not None:
+            value = convert(value)
+        number = numbers.get(value)
+        if number is None:
+            number = numbers[value] = len(values)
+            values.append(value)
+        codes.append(number)
+    if len(values) > 256:
+        raise ValueError('a run table has more than 256 values')
+    ends = starts[1:] + [_POINTS]
+    every = b''.join(bytes((code,)) * (end - start)
+                     for start, end, code in zip(starts, ends, codes))
+    pages, page_bytes = _pages(every)
+    return pages, page_bytes, values
+
+
+def _pages(every):
+    """One byte per code point -> (pages, page_bytes), sharing equal pages."""
+    pages, page_bytes, seen = [], [], {}
+    for first in range(0, _POINTS, _PAGE_MASK + 1):
+        page = bytes(every[first:first + _PAGE_MASK + 1])
+        number = seen.get(page)
+        if number is None:
+            number = seen[page] = len(page_bytes)
+            page_bytes.append(page)
+        pages.append(number)
+    return pages, page_bytes
 
 
 def _sparse(text, convert):
@@ -78,16 +128,14 @@ class Database:
         if self._built:
             return
         data = self._data
-        self._cat_starts, self._cat_values = _ranges(data.CATEGORY)
-        self._bidi_starts, self._bidi_values = _ranges(data.BIDI)
-        self._ccc_starts, ccc = _ranges(data.COMBINING)
-        self._ccc_values = [int(v) for v in ccc]
+        self._cat = _paged(data.CATEGORY)
+        self._bidi = _paged(data.BIDI)
+        self._ccc = _paged(data.COMBINING, int)
         # The classes NORMALIZATION uses, which for 3.2.0 are not the ones
         # combining() reports: CPython normalizes with the current database's
         # classes, so a character unassigned in 3.2.0 (combining() 0) still
         # reorders as the mark it later became (U+A9C0).
-        self._norm_starts, norm = _ranges(data.NORM_COMBINING)
-        self._norm_values = [int(v) for v in norm]
+        self._norm = _paged(data.NORM_COMBINING, int)
         decomp = {}
         for item in _text(data.DECOMPOSITION).split(';'):
             if item:
@@ -106,13 +154,43 @@ class Database:
                 first, second, composite = item.split(' ')
                 compose[(int(first, 16), int(second, 16))] = int(composite, 16)
         self._compose = compose
-        self._eaw_starts, self._eaw_values = _ranges(data.EAST_ASIAN_WIDTH)
-        self._mirrored_starts, mirrored = _ranges(data.MIRRORED)
-        self._mirrored_values = [int(v) for v in mirrored]
+        self._eaw = _paged(data.EAST_ASIAN_WIDTH)
+        self._mirrored = _paged(data.MIRRORED, int)
         self._decimal = _sparse(data.DECIMAL, int)
         self._digit = _sparse(data.DIGIT, int)
         self._numeric = _sparse(data.NUMERIC, float)
+        self._quick_canon = self._quick_check(data, self._canon)
+        self._quick_compat = self._quick_check(data, self._compat)
         self._built = True
+
+    def _quick_check(self, data, expansions):
+        """Paged flags, one per code point, set where normalizing can change
+        a text: a code point with an expansion, a non-starter (canonical
+        ordering moves it), the second of a composition pair (it can join
+        what precedes it), and the Hangul syllables and jamo.  A text with
+        none of them is its own normalization in every form of this table,
+        so normalize() answers it without decomposing (CPython's quick
+        check, which test_unicodedata's per-character walks rely on).
+
+        The flags are paged, not a set: in Grail a missed ``in'' walks the
+        whole set (#2946).  And they are stored one byte at a time: a slice
+        store copies the whole bytearray in Grail (#2954), which made this
+        build take two minutes."""
+        every = bytearray(_POINTS)
+        for point in expansions:
+            every[point] = 1
+        starts, classes = _ranges(data.NORM_COMBINING)
+        for start, end, cls in zip(starts, starts[1:] + [_POINTS], classes):
+            if cls != '0':
+                for point in range(start, end):
+                    every[point] = 1
+        for first, second in self._compose:
+            every[second] = 1
+        for first, count in ((_SBASE, _SCOUNT), (_LBASE, _LCOUNT),
+                             (_VBASE, _VCOUNT), (_TBASE, _TCOUNT)):
+            for point in range(first, first + count):
+                every[point] = 1
+        return _pages(every)
 
     @staticmethod
     def _expansions(text):
@@ -122,10 +200,6 @@ class Database:
                 point, points = item.split(':')
                 table[int(point, 16)] = [int(p, 16) for p in points.split(' ')]
         return table
-
-    @staticmethod
-    def _lookup(starts, values, point):
-        return values[bisect.bisect_right(starts, point) - 1]
 
     @staticmethod
     def _point(ch, what, argument='argument'):
@@ -141,63 +215,107 @@ class Database:
                             % (what, argument, len(ch)))
         return ord(ch)
 
-    def _value(self, table, ch, default, what, refusal):
+    # Each query below takes a one-character str's code point inline and
+    # leaves every other argument to _point, which refuses it.
+
+    def _value(self, values, ch, default, what, refusal):
         """A numeric value of ch, the default when it has none, or ValueError
         when none is given (unicodedata_UCD_decimal_impl and its two siblings,
         Modules/unicodedata.c)."""
         if len(default) > 1:
             raise TypeError('%s expected at most 2 arguments, got %d' % (what, 1 + len(default)))
-        point = self._point(ch, what, 'argument 1')
-        self._build()
-        values = getattr(self, table)
-        if point in values:
-            return values[point]
+        if type(ch) is str and len(ch) == 1:
+            point = ord(ch)
+        else:
+            point = self._point(ch, what, 'argument 1')
+        # .get, not ``in'': in Grail a missed ``in'' walks the whole dict
+        # (#2946), and most code points have no numeric value.  None is
+        # never a stored value.
+        value = values.get(point)
+        if value is not None:
+            return value
         if default:
             return default[0]
         raise ValueError(refusal)
 
     def decimal(self, ch, *default):
-        return self._value('_decimal', ch, default, 'decimal', 'not a decimal')
+        if not self._built:
+            self._build()
+        return self._value(self._decimal, ch, default, 'decimal', 'not a decimal')
 
     def digit(self, ch, *default):
-        return self._value('_digit', ch, default, 'digit', 'not a digit')
+        if not self._built:
+            self._build()
+        return self._value(self._digit, ch, default, 'digit', 'not a digit')
 
     def numeric(self, ch, *default):
-        return self._value('_numeric', ch, default, 'numeric', 'not a numeric character')
+        if not self._built:
+            self._build()
+        return self._value(self._numeric, ch, default, 'numeric', 'not a numeric character')
 
     def east_asian_width(self, ch):
-        self._build()
-        return self._lookup(self._eaw_starts, self._eaw_values,
-                            self._point(ch, 'east_asian_width'))
+        if not self._built:
+            self._build()
+        if type(ch) is str and len(ch) == 1:
+            point = ord(ch)
+        else:
+            point = self._point(ch, 'east_asian_width')
+        pages, page_bytes, values = self._eaw
+        return values[page_bytes[pages[point >> _PAGE_SHIFT]][point & _PAGE_MASK]]
 
     def mirrored(self, ch):
-        self._build()
-        return self._lookup(self._mirrored_starts, self._mirrored_values,
-                            self._point(ch, 'mirrored'))
+        if not self._built:
+            self._build()
+        if type(ch) is str and len(ch) == 1:
+            point = ord(ch)
+        else:
+            point = self._point(ch, 'mirrored')
+        pages, page_bytes, values = self._mirrored
+        return values[page_bytes[pages[point >> _PAGE_SHIFT]][point & _PAGE_MASK]]
 
     def category(self, ch):
-        self._build()
-        return self._lookup(self._cat_starts, self._cat_values,
-                            self._point(ch, 'category'))
+        if not self._built:
+            self._build()
+        if type(ch) is str and len(ch) == 1:
+            point = ord(ch)
+        else:
+            point = self._point(ch, 'category')
+        pages, page_bytes, values = self._cat
+        return values[page_bytes[pages[point >> _PAGE_SHIFT]][point & _PAGE_MASK]]
 
     def bidirectional(self, ch):
-        self._build()
-        return self._lookup(self._bidi_starts, self._bidi_values,
-                            self._point(ch, 'bidirectional'))
+        if not self._built:
+            self._build()
+        if type(ch) is str and len(ch) == 1:
+            point = ord(ch)
+        else:
+            point = self._point(ch, 'bidirectional')
+        pages, page_bytes, values = self._bidi
+        return values[page_bytes[pages[point >> _PAGE_SHIFT]][point & _PAGE_MASK]]
 
     def combining(self, ch):
-        self._build()
-        return self._ccc(self._point(ch, 'combining'))  # reporting: 3.2.0
-
-    def _ccc(self, point):
-        return self._lookup(self._ccc_starts, self._ccc_values, point)
+        if not self._built:
+            self._build()
+        if type(ch) is str and len(ch) == 1:
+            point = ord(ch)
+        else:
+            point = self._point(ch, 'combining')
+        # The reporting classes: for 3.2.0, not the ones _norm_ccc answers.
+        pages, page_bytes, values = self._ccc
+        return values[page_bytes[pages[point >> _PAGE_SHIFT]][point & _PAGE_MASK]]
 
     def _norm_ccc(self, point):
-        return self._lookup(self._norm_starts, self._norm_values, point)
+        pages, page_bytes, values = self._norm
+        return values[page_bytes[pages[point >> _PAGE_SHIFT]][point & _PAGE_MASK]]
 
     def decomposition(self, ch):
-        self._build()
-        return self._decomp.get(self._point(ch, 'decomposition'), '')
+        if not self._built:
+            self._build()
+        if type(ch) is str and len(ch) == 1:
+            point = ord(ch)
+        else:
+            point = self._point(ch, 'decomposition')
+        return self._decomp.get(point, '')
 
     # -- normalization (UAX #15) ------------------------------------------
 
@@ -282,7 +400,17 @@ class Database:
         if form not in ('NFC', 'NFD', 'NFKC', 'NFKD'):
             raise ValueError('invalid normalization form')
         self._build()
-        points = self._decompose([ord(c) for c in text], form in ('NFKC', 'NFKD'))
+        compat = form in ('NFKC', 'NFKD')
+        pages, page_bytes = self._quick_compat if compat else self._quick_canon
+        for c in text:
+            point = ord(c)
+            if page_bytes[pages[point >> _PAGE_SHIFT]][point & _PAGE_MASK]:
+                break
+        else:
+            # Nothing in it can change: the text is its own normalization.
+            # Always a str, never a subclass (gh-129569).
+            return text if type(text) is str else ''.join(text)
+        points = self._decompose([ord(c) for c in text], compat)
         if form in ('NFC', 'NFKC'):
             points = self._compose_points(points)
         return ''.join(_char(p) for p in points)
