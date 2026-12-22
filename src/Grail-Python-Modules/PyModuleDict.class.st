@@ -63,9 +63,21 @@ PyModuleDict class >> on: aModule [
 	would write a committed module on a read.  A native module's committed
 	instance has one committed view for every session instead, so a view
 	committed in another module (its ``__builtins__'' stamp) is still this
-	session's."
+	session's.
+
+	A DOIT SCOPE LENT TO A MODULE'S DICT is viewed through that dict.  While
+	``exec(src, m.__dict__)'' runs, m.__dict__ reads and writes the exec's
+	scope (builtins >> ___lendModuleDict___:to:), so globals(), and the
+	top-level locals(), vars() and dir() built on the same view, answer
+	m.__dict__ itself, as in CPython (#2767).  A doit scope is a plain
+	SymbolDictionary; a module is a subclass of it, hence the exact class."
 
 	| st cache key inst |
+	aModule class == SymbolDictionary ifTrue: [ | lender |
+		lender := [aModule dynamicInstVarAt: #'___grailExecGlobals___']
+			on: AbstractException do: [:ex | ex return: nil].
+		((lender isKindOf: PyModuleDict) and: [lender source == aModule])
+			ifTrue: [^ lender]].
 	st := SessionTemps current.
 	cache := st at: #'GrailModuleDictViews' otherwise: nil.
 	cache isNil ifTrue: [
