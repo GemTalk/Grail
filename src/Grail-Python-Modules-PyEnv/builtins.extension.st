@@ -2857,12 +2857,16 @@ builtins >> ___deleteReflected___: pyName from: target [
 	out of the globals already (NameError class >>
 	___deleteDoitGlobal___:scope:).
 
-	A view of a doit scope takes __delitem__, for the reason
-	___storeReflected___:at:into: gives: it has no env-0 removeKey:ifAbsent:,
-	and raised MessageNotUnderstood (#2962)."
+	Only a dict deletes directly: the env-0 removeKey:ifAbsent: is a
+	KeyValueDictionary's, and the other mappings ___isPlainCopyableMapping___:
+	accepts have none.  A module's globals() is a PyModuleDict, so
+	``exec('del y', globals())'' raised MessageNotUnderstood there -- a
+	Smalltalk error no ``except'' catches, which stopped the program (#2378) --
+	and so did a view of a doit scope until #2962.  Their __delitem__ takes the
+	name out, a slot as well as a dynamic one."
 
-	((self ___isPlainCopyableMapping___: target)
-		@env0:and: [(self ___doitScopeViewedBy___: target) @env0:isNil])
+	((target @env0:class @env0:== dict)
+		@env0:or: [target @env0:class @env0:== KeyValueDictionary])
 		ifTrue: [target @env0:removeKey: pyName ifAbsent: [nil]]
 		ifFalse: [[target @env1:__delitem__: pyName]
 			@env0:on: KeyError do: [:ex | ex @env0:return: nil]]
