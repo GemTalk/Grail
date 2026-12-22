@@ -4971,6 +4971,22 @@ importlib class >> ___grailChainTo___: obj parents: upward [
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailClassTreeOf___: aClass [
+	"aClass and every class below it, as an Array: the registry's subtree
+	(___grailSlotSubtree___, every namespace the session reads) and every
+	Smalltalk subclass, so a method-local class is counted too.  What a stored
+	instance of aClass can be an instance of."
+
+	| tree |
+	tree := IdentitySet new.
+	tree addAll: (aClass @env1:___grailSlotSubtree___).
+	[tree addAll: aClass allSubclasses] on: Error do: [:e | e return: nil].
+	tree add: aClass.
+	^ tree asArray
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___grailCompileSymbolList___ [
 	"The Grail-owned SymbolList that generated Python code is COMPILED
@@ -5205,15 +5221,36 @@ importlib class >> ___grailDropUninhabitedVanishedClasses___ [
 	_HeaderLimitError, and CPython's, which replaced it, defines neither.  Every
 	database that had imported http.server (werkzeug does, so every Flask app)
 	was refused on its first import after the upgrade, though nothing stored
-	either class."
+	either class.
 
-	| keys uninhabited reg |
+	An instance the refused rebuild's OWN module holds, through a global that
+	rebuild drops or re-binds, is no reason to refuse: the rebuild that follows
+	releases it.  But the abort before this call put those globals back, so
+	the instance reads as reachable, and the install refused the module for
+	good (measured: zipimport's _bootstrap = _FrozenNames(...), after a branch
+	switch).  ___grailReleaseInstances___:heldBy: does what the rebuild would
+	have done to them, commits that, and scans again -- the one write this
+	makes outside the rebuild's commit, and only when the scan says it is the
+	module's globals that hold the instances."
+
+	| keys notes uninhabited reg live |
 	keys := SessionTemps current at: #'GrailVanishedClasses' otherwise: #().
 	SessionTemps current removeKey: #'GrailVanishedClasses' ifAbsent: [].
+	notes := SessionTemps current at: #'GrailRefusedRebuilds' otherwise: nil.
+	SessionTemps current removeKey: #'GrailRefusedRebuilds' ifAbsent: [].
 	keys isEmpty ifTrue: [^ #()].
-	uninhabited := self ___grailUninhabitedClassKeys___: keys.
-	uninhabited size = keys size ifFalse: [^ #()].
+	System needsCommit ifTrue: [^ #()].
 	reg := self ___canonicalClassRegistry___.
+	live := OrderedCollection new.
+	keys do: [:k | | cls found |
+		cls := reg at: k asString otherwise: nil.
+		(cls isKindOf: Behavior) ifTrue: [
+			found := self ___grailReachableInstancesOf___: (self ___grailClassTreeOf___: cls)
+				key: k asString.
+			found isNil ifTrue: [^ #()].
+			live addAll: found]].
+	uninhabited := live isEmpty or: [self ___grailReleaseInstances___: live heldBy: notes].
+	uninhabited ifFalse: [^ #()].
 	keys do: [:k |
 		(reg at: k asString otherwise: nil) ifNotNil: [:cls |
 			self ___grailForgetCanonicalClass___: cls key: k]].
@@ -5302,6 +5339,38 @@ importlib class >> ___grailForgetModule___: aModuleName [
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailGlobalsOf___: aModule holding: anObject [
+	"The names of aModule's globals whose value is anObject, read from its
+	storage (___storedGlobalPairs___, the spill included), never through a
+	module's protocol."
+
+	| pairs names |
+	names := OrderedCollection new.
+	pairs := aModule ___storedGlobalPairs___.
+	1 to: pairs size by: 2 do: [:i |
+		(pairs at: i + 1) == anObject ifTrue: [names add: (pairs at: i) asSymbol]].
+	^ names asArray
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailHolderPathOf___: aResult [
+	"Where a reference scan found an object held (aResult, a
+	GsSingleRefPathResult from a root down to it), as Python names it from the
+	last anchor on the way -- ``gemdb.root['jobs']'', ``zipimport._bootstrap''
+	-- for an install's report.  Never signals."
+
+	| path i |
+	path := Array withAll: aResult.
+	i := path size - 1.
+	[i > 1 and: [(self ___grailIsPathAnchor___: (path at: i)) not]] whileTrue: [i := i - 1].
+	i < 1 ifTrue: [^ '(no path)'].
+	^ [self ___grailDescribeChain___: (path copyFrom: i to: path size)]
+		on: Error do: [:e | e return: '(a path with no Python name)']
+
+]
+
 { #category : 'Grail-App Namespaces' }
 importlib class >> ___grailInNamespace___: aNamespace do: aBlock [
 	"Evaluate aBlock with aNamespace as the one ___grailNamespace___ answers.
@@ -5341,6 +5410,17 @@ importlib class >> ___grailInNamespaceOfClassKey___: aKey do: aBlock [
 	(SessionTemps current at: #'GrailCurrentApp' otherwise: nil) isNil
 		ifTrue: [^ aBlock value].
 	^ self ___grailInNamespace___: (self ___grailNamespaceOfClassKey___: aKey) do: aBlock
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailInstanceScanLimit___ [
+	"The most instances ___grailReachableInstancesOf___:key: lists and scans
+	for; past it the class counts as inhabited unchecked.  A class with more
+	stored instances than this is in use, and listing them all would cost
+	temporary object memory for an answer that is all but certain."
+
+	^ 1000
 
 ]
 
@@ -5633,6 +5713,27 @@ importlib class >> ___grailNeedsNamespaceOfClassKey___: aKey [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailNoteRebuildOf___: aModuleName instance: aModule dropped: droppedNames bound: boundNames [
+	"Note what a rebuild in place of aModuleName does to its committed
+	instance's globals -- the names it dropped
+	(___dropGlobalsNotRebound___:name:ast:path:rebound:staleDefs:) and the ones
+	its body stored -- until its vanished-class check passes
+	(___loadModuleFromPath___:name: removes the note then).  A note that
+	remains belongs to a refused rebuild: the install reads it, after its
+	abort, to release what only those globals hold
+	(___grailReleaseInstances___:heldBy:)."
+
+	| notes |
+	notes := SessionTemps current at: #'GrailRefusedRebuilds' otherwise: nil.
+	notes isNil ifTrue: [
+		notes := Dictionary new.
+		SessionTemps current at: #'GrailRefusedRebuilds' put: notes].
+	notes at: aModuleName asString
+		put: { aModule. IdentitySet withAll: (droppedNames collect: [:n | n asSymbol]). boundNames }
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___grailOwnedSourceFor___: aDeployedPath in: aGrailDir [
 	"aGrailDir's own copy of the Grail source file aDeployedPath, when
 	aDeployedPath is <some checkout>/src/python/<rel> of ANOTHER checkout and
@@ -5746,6 +5847,66 @@ importlib class >> ___grailReadingNamespace___: aNamespace do: aBlock [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailReachableInstancesOf___: classes key: aKey [
+	"The instances of classes (a class and everything below it,
+	___grailClassTreeOf___:) that are still reachable in the repository, each
+	as the GsSingleRefPathResult that shows how; an empty Array when none is;
+	nil when that could not be settled -- too many to check, or the scan
+	failed -- which a caller reads as inhabited.  aKey, the class's registry
+	key, names it in the report.
+
+	countInstances: alone answers how many instances are ON DISK, and an object
+	nothing references any more stays on disk until a garbage collection
+	reclaims it.  Measured on 4.0: an RcQueue removed from UserGlobals and
+	committed still counted 1, and GsSingleRefPathFinder reported it dead.  So
+	the instances are listed, and when there are any, that scan follows, which
+	an install announces first (___grailScanReport___:): it can be the longest
+	pause the install makes.  Each reads the whole repository.  The listing
+	(fastListInstances:limit:, one aggressive pass) replaces the 2-thread
+	countInstances: that every refusal used to make, so a refusal with nothing
+	on disk costs what it did.  Measured on a 23 GB extent holding 7.5 GB (45M
+	objects): countInstances: 5-7 s; the scan 2.3-4.4 s for dead objects and
+	7-17 s for ones a deployed module's globals hold (___grailRefPathScan___:).
+
+	Needs a clean transaction: the listing and the scan abort."
+
+	| limit found total insts results live |
+	limit := self ___grailInstanceScanLimit___.
+	^ [ | ms |
+		found := SystemRepository fastListInstances: classes limit: limit + 1.
+		total := 0.
+		insts := OrderedCollection new.
+		1 to: found size by: 2 do: [:i |
+			total := total + (found at: i).
+			(found at: i + 1) do: [:o | o isCommitted ifTrue: [insts add: o]]].
+		total > limit
+			ifTrue: [
+				self ___grailScanReport___: aKey , ': more than ' , limit printString
+					, ' instances on disk, too many to check which are still reachable, so it counts as inhabited'.
+				nil]
+			ifFalse: [
+				insts isEmpty
+					ifTrue: [#()]
+					ifFalse: [
+						self ___grailScanReport___: aKey , ': ' , insts size printString
+							, ' instance(s) on disk; scanning the repository for which are still reachable'.
+						ms := Time millisecondsElapsedTime: [
+							results := self ___grailRefPathScan___: insts asArray].
+						live := (results reject: [:r | r isDead]) asArray.
+						self ___grailScanReport___: aKey , ': ' , (results size - live size) printString
+							, ' dead, ' , live size printString , ' reachable (scan ' , ms printString , ' ms)'.
+						(live copyFrom: 1 to: (live size min: 3)) do: [:r |
+							self ___grailScanReport___: aKey , ': one is held at '
+								, (self ___grailHolderPathOf___: r)].
+						live]]]
+		on: Error do: [:e |
+			self ___grailScanReport___: aKey , ': the instance check failed ('
+				, (e messageText ifNil: [e class name]) asString , '), so it counts as inhabited'.
+			e return: nil]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___grailRebaseClass___: aKey [
 	"Perform the base change the import refuses (docs/Schema_Evolution_Design.md
 	cut 4), moving the data across instead of stranding it.  aKey is
@@ -5840,6 +6001,31 @@ importlib class >> ___grailRecordNamespace___: aNamespace of: aModuleName [
 		map := KeyValueDictionary new.
 		SessionTemps current at: #'GrailModuleNamespaces' put: map].
 	map at: aModuleName asString put: aNamespace
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailRefPathScan___: objects [
+	"One GsSingleRefPathFinder scan for objects (committed): an Array of
+	GsSingleRefPathResult, each isDead or holding the path from a root down to
+	its object, every object on the way named (the finder rebuilds the part it
+	seeded from the roots' descendants).  Nothing goes to the log.
+
+	Each pass reads the repository once.  A dead object takes one; a live one
+	a pass per level above the roots' seeded descendants.  Measured on a 23 GB
+	extent holding 7.5 GB (45M objects), under load 13: a deployed module's
+	global (path length 7) took 4 passes and 12.1-12.6 s with the default
+	seeding, 6 passes and 17.1-17.9 s with it off; a dead object 2.3-3.3 s."
+
+	^ (GsSingleRefPathFinder
+		newForSearchObjects: objects
+		withMaxThreads: nil
+		waitForLock: nil
+		pageBufSize: nil
+		percentCpuLimit: nil
+		maxLimitSetDescendantObjs: nil
+		maxLimitSetDescendantLevels: nil
+		printToLog: false) runScan buildResultObjects
 
 ]
 
@@ -5986,6 +6172,84 @@ importlib class >> ___grailRefuseVanishedClasses___: aModuleName [
 		', and instances of it stay in the repository: run ' ,
 		'gemdb.schema.drop_class for each (it refuses while any instance exists), ' ,
 		'or gemdb.schema.rename_class when the class was renamed rather than removed'
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailReleaseInstances___: live heldBy: notes [
+	"Can the instances in live -- GsSingleRefPathResults of reachable instances
+	of classes a refused rebuild stopped defining -- be released by doing now
+	what that rebuild does to its module's globals?  If so, do it, commit it,
+	and answer true; otherwise leave the repository as it was and answer false.
+
+	notes (___grailNoteRebuildOf___:instance:dropped:bound:) has, per refused
+	module, the globals its rebuild dropped and the ones its body stored.  An
+	instance qualifies when the path that reaches it ends in such a module and
+	leaves it by one of those globals: the rebuild drops that global or gives
+	it a new value, and the instance goes with the old one.  A global the
+	rebuild keeps -- one something else stored into the module, or
+	__persistent__ -- would hold the instance after the rebuild too, and so
+	does any path that does not end in the module (gemdb.root['x']).
+
+	The scan finds ONE path per object, and another may remain.  So the
+	globals go -- every one the rebuild dropped, and each re-bound one a path
+	named -- the change is committed, and the instances are scanned again.
+	If any is still reachable, the globals are put back and that is committed.
+	Either way the rebuild itself still runs afterwards, from the source.
+
+	An instance a vanished class holds itself (a class attribute) stays
+	reachable through the class registry here, and keeps the refusal:
+	forgetting the class is the caller's step, after this check."
+
+	| clear saved again names |
+	(notes isNil or: [notes isEmpty]) ifTrue: [^ false].
+	clear := IdentityKeyValueDictionary new.
+	live do: [:res | | path i m note held |
+		path := Array withAll: res.
+		i := path size - 1.
+		[i >= 1 and: [((path at: i) isKindOf: module) not]] whileTrue: [i := i - 1].
+		i < 1 ifTrue: [^ false].
+		m := path at: i.
+		note := notes detect: [:each | (each at: 1) == m] ifNone: [nil].
+		note isNil ifTrue: [^ false].
+		"The module's next step is a global's value -- or, past 255 globals,
+		the spill holder that keeps the rest (module >> ___storeNewGlobal___:put:)."
+		held := self ___grailGlobalsOf___: m holding: (path at: i + 1).
+		(held isEmpty and: [i + 2 <= path size])
+			ifTrue: [held := self ___grailGlobalsOf___: m holding: (path at: i + 2)].
+		held isEmpty ifTrue: [^ false].
+		(held allSatisfy: [:n | ((note at: 2) includes: n) or: [(note at: 3) includes: n]])
+			ifFalse: [^ false].
+		(clear at: m ifAbsent: [clear at: m put: (IdentitySet withAll: (note at: 2))]) addAll: held].
+	saved := OrderedCollection new.
+	module ___withPersistentGlobalStores___: [
+		clear keysAndValuesDo: [:m :drop | | pairs |
+			pairs := m ___storedGlobalPairs___.
+			1 to: pairs size by: 2 do: [:j | | n |
+				n := (pairs at: j) asSymbol.
+				(drop includes: n) ifTrue: [
+					saved add: { m. n. pairs at: j + 1 }.
+					m dynamicInstVarAt: n put: _remoteNil]]]].
+	saved isEmpty ifTrue: [^ false].
+	System commitTransaction ifFalse: [
+		System abortTransaction.
+		^ false].
+	names := (saved collect: [:each |
+		(notes keys detect: [:k | ((notes at: k) at: 1) == (each at: 1)] ifNone: ['?']) , '.' , (each at: 2)]) asArray.
+	self ___grailScanReport___: 'released ' , names size printString
+		, ' global(s) the refused rebuild drops or re-binds ('
+		, (names inject: '' into: [:acc :n | acc isEmpty ifTrue: [n] ifFalse: [acc , ', ' , n]])
+		, '); scanning again'.
+	again := [self ___grailRefPathScan___: (live collect: [:r | r searchOop]) asArray]
+		on: Error do: [:e | e return: nil].
+	(again notNil and: [again allSatisfy: [:r | r isDead]]) ifTrue: [
+		self ___grailScanReport___: 'every instance is released'.
+		^ true].
+	module ___withPersistentGlobalStores___: [
+		saved do: [:each | (each at: 1) dynamicInstVarAt: (each at: 2) put: (each at: 3)]].
+	System commitTransaction ifFalse: [System abortTransaction].
+	self ___grailScanReport___: 'an instance is still reachable another way, so the globals are put back'.
+	^ false
 
 ]
 
@@ -6155,6 +6419,18 @@ importlib class >> ___grailRestoreCaptured___: captured module: modName mapping:
 						ifFalse: [inst dynamicInstVarAt: n put: v]].
 				moved := moved + 1]].
 	^ Array with: classesTouched size with: moved with: leftBehind
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___grailScanReport___: aString [
+	"Report a step of an instance check (___grailReachableInstancesOf___:key:,
+	___grailReleaseInstances___:heldBy:) to whoever asked for it -- an install's
+	redeploy sets SessionTemps #GrailInstanceScanReport to a one-argument block
+	-- and to no one otherwise."
+
+	(SessionTemps current at: #'GrailInstanceScanReport' otherwise: nil)
+		ifNotNil: [:block | block value: aString]
 
 ]
 
@@ -6340,23 +6616,22 @@ importlib class >> ___grailUninhabitedClassKeys___: keys [
 	(GemDB's web app does, through flask) was refused on its first import
 	after the upgrade, though nothing stored an EmailMessage.
 
-	A repository scan (countInstances:), so it needs a clean transaction, and
-	answers nothing without one: the refusal then stands.  It runs only on a
-	refusal, once per changed class."
+	Repository scans (___grailReachableInstancesOf___:key:), so it needs a
+	clean transaction, and answers nothing without one: the refusal then
+	stands.  It runs only on a refusal, once per changed class.  An instance
+	nothing references any more counts as none: the count alone read it as
+	inhabited until a garbage collection reclaimed it."
 
 	| reg result |
 	System needsCommit ifTrue: [^ #()].
 	reg := self ___canonicalClassRegistry___.
 	result := OrderedCollection new.
-	keys do: [:k | | cls tree counts |
+	keys do: [:k | | cls live |
 		cls := reg at: k asString otherwise: nil.
 		(cls isKindOf: Behavior) ifTrue: [
-			tree := IdentitySet new.
-			tree addAll: (cls @env1:___grailSlotSubtree___).
-			[tree addAll: cls allSubclasses] on: Error do: [:e | e return: nil].
-			tree add: cls.
-			counts := SystemRepository countInstances: tree asArray.
-			(counts detect: [:n | n > 0] ifNone: [nil]) isNil ifTrue: [result add: k asString]]].
+			live := self ___grailReachableInstancesOf___: (self ___grailClassTreeOf___: cls)
+				key: k asString.
+			(live notNil and: [live isEmpty]) ifTrue: [result add: k asString]]].
 	^ result
 
 ]
@@ -11020,12 +11295,20 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	"A rebuild in place holds what a fresh build would: the globals only the
 	previous build bound go (#2779).  Before the vanished-class check, so a
 	leftover global no longer holds an instance of a class the source dropped."
+	"What it dropped and stored is noted until the check passes: a refused
+	rebuild's install releases what only those globals hold
+	(___grailNoteRebuildOf___:instance:dropped:bound:)."
 	rebound ifNotNil: [:s |
-		self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
-			path: pathString rebound: s staleDefs: staleDefs].
+		self ___grailNoteRebuildOf___: moduleName instance: moduleInstance
+			dropped: (self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
+				path: pathString rebound: s staleDefs: staleDefs)
+			bound: s].
 	"A class the PREVIOUS deployment defined and this body does not is refused --
 	after the body, because only a completed run knows what it defined."
 	self ___grailRefuseVanishedClasses___: moduleName.
+	rebound ifNotNil: [:s |
+		(SessionTemps current at: #'GrailRefusedRebuilds' otherwise: nil)
+			ifNotNil: [:notes | notes removeKey: moduleName asString ifAbsent: []]].
 	self ___dropUnbuiltClasses___: moduleName.
 	self ___syncPersistentState___: moduleInstance.
 	"Session tier (par.10.4): runs on the cold path too, so a module author

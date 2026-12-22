@@ -49,6 +49,12 @@ level 0
 run
 | out t0 apps rebuilt skipped failed removed peak |
 out := GsFile stdout.
+"WHICH CLASS AN INSTANCE CHECK IS SCANNING FOR, as it starts: a refusal whose
+class still counts instances lists them and scans the repository for which
+are still reachable (importlib ___grailReachableInstancesOf___:key:), a pause
+of seconds on a large repository, and the install says what it is waiting on."
+SessionTemps current at: #'GrailInstanceScanReport' put: [:msg |
+	out nextPutAll: 'redeployModules: instance check: ' , msg; cr].
 t0 := System _timeMs.
 rebuilt := 0. skipped := 0. failed := 0. removed := 0. peak := 0.
 apps := OrderedCollection with: nil.
@@ -183,7 +189,11 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate remo
 						attempt, whose abort would not follow, and whose drop the next
 						module's commit would carry.  Measured case: CPython's
 						http.server, replacing Grail's, does not define the HTTPMessage
-						and _HeaderLimitError that Grail's did."
+						and _HeaderLimitError that Grail's did.  An instance that only
+						the refused module's own globals hold, by a name the rebuild
+						drops or re-binds, is released first, in a commit of its own
+						(importlib ___grailReleaseInstances___:heldBy:): zipimport's
+						_bootstrap = _FrozenNames(...)."
 						[:allowed | | attempt done |
 						 attempt := 0. done := false.
 						 [done or: [attempt >= 5]] whileFalse: [ | refused err |
@@ -191,6 +201,7 @@ apps do: [:app | | ns mods pass before failures foreign relocating relocate remo
 							err := nil.
 							SessionTemps current removeKey: #'GrailRefusedBaseChanges' ifAbsent: [].
 							SessionTemps current removeKey: #'GrailVanishedClasses' ifAbsent: [].
+							SessionTemps current removeKey: #'GrailRefusedRebuilds' ifAbsent: [].
 							SessionTemps current removeKey: #'GrailForeignSourceRefusal' ifAbsent: [].
 							relocate value.
 							(importlib @env1:lookupModule: nm) notNil ifTrue: [importlib removeModule: nm].

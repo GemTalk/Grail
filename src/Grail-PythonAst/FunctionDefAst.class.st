@@ -254,13 +254,33 @@ FunctionDefAst >> ___classBodyNamesAProperty___: aSymbol [
 ]
 
 { #category : 'Grail-Class Body' }
+FunctionDefAst >> ___classBodyValueStoreWrapper___ [
+	"The descriptor class the walk wraps a class-body def built as a VALUE in
+	as it stores it on the class, or nil.
+
+	Only an IMPLICIT one (___classBodyValueWrapper___): CPython's type.__new__
+	makes a plain-function ``__new__'' a staticmethod and ``__init_subclass__''
+	/ ``__class_getitem__'' classmethods after the body has run, so after
+	every decorator.  An explicit @staticmethod or @classmethod -- the def the
+	parser re-classed -- is a decorator like any other on a value def, applied
+	at its own place in the chain (___decoratorRealisedByReclass___:), so
+	there is nothing left to wrap (#2987)."
+
+	((self isKindOf: StaticFunctionDefAst) or: [self isKindOf: ClassFunctionDefAst])
+		ifTrue: [^ nil].
+	^ self ___classBodyValueWrapper___
+
+]
+
+{ #category : 'Grail-Class Body' }
 FunctionDefAst >> ___classBodyValueWrapper___ [
-	"The descriptor class a class-body def emitted as a VALUE is stored under,
-	or nil for a plain function.
+	"The descriptor class a class-body def is held under, or nil for a plain
+	function.
 
 	@staticmethod / @classmethod reach here re-classed by the parser rather than
-	carrying a runtime decorator, so the wrapper is applied by the emitter.  So
-	are the three IMPLICIT ones: CPython's type.__new__ turns a plain-function
+	carrying a runtime decorator; a def built as a VALUE applies them in its
+	decorator chain (#2987), and its store wraps only for the three IMPLICIT
+	ones (___classBodyValueStoreWrapper___): CPython's type.__new__ turns a plain-function
 	``__new__'' into a staticmethod and ``__init_subclass__'' /
 	``__class_getitem__'' into classmethods, wherever in the body the def was
 	written.  An unconditional def gets that from its method compile; a def in
@@ -672,9 +692,22 @@ FunctionDefAst >> ___decoratorRealisedByReclass___: deco [
 	plain method: ``@y.setter'' then raised ``no attribute 'setter''', which
 	is how CPython's ssl.py, whose SSLContext defines minimum_version under
 	``if hasattr(_SSLContext, 'minimum_version'):'', failed to import.
-	Applying it at runtime, as ``y := property(y)'', is what CPython does."
+	Applying it at runtime, as ``y := property(y)'', is what CPython does.
+
+	Nor, on a def the class body builds as a VALUE (CallAst
+	classBodyValueDefNode: one in a class-body ``if'', loop, ``try'' or
+	``with'', or of a name the body declares ``global'' or ``nonlocal''), are
+	@staticmethod and @classmethod: there they are applied at their own place
+	in the chain, as CPython applies them, so ``@deco @classmethod def f''
+	hands deco the classmethod (#2987).  The walk used to wrap the def after
+	every decorator instead, so deco was handed the bare function,
+	``@m.register(int) @classmethod def f'' registered a function that was then
+	called without its class, and ``@singledispatchmethod @classmethod def m''
+	stored a classmethod over the singledispatchmethod.  Its store now wraps
+	only for an IMPLICIT descriptor (___classBodyValueStoreWrapper___)."
 
 	(self isClassDeclarativeDecorator: deco) ifFalse: [^ false].
+	CallAst classBodyValueDefNode == self ifTrue: [^ false].
 	deco asSymbol == #'staticmethod' ifTrue: [^ self isKindOf: StaticFunctionDefAst].
 	deco asSymbol == #'classmethod' ifTrue: [^ self isKindOf: ClassFunctionDefAst].
 	^ false
@@ -1910,7 +1943,7 @@ FunctionDefAst >> ___emitIRNestedBodyOn___: aBuilder [
 		aBuilder add: (aBuilder
 			send: #withBlock:name:qualname:nestedCode:
 			to: (aBuilder globalNamed: self ___lazyWrapperClass___ asSymbol)
-			with: { genBlk. aBuilder obj: name asString. aBuilder obj: qual asString. codeThunk }
+			with: { genBlk. aBuilder obj: self ___pythonName___. aBuilder obj: qual asString. codeThunk }
 			env: 1)
 	] ensure: [aBuilder genLeaf: nil].
 	^ self
@@ -2035,7 +2068,7 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 	[
 		| sel argsList |
 		sel := '___pyNamed___:'.
-		argsList := OrderedCollection with: (aBuilder obj: name asString).
+		argsList := OrderedCollection with: (aBuilder obj: self ___pythonName___).
 		self hasAnnotations ifTrue: [
 			sel := sel , 'annotate:'.
 			argsList add: (self ___emitIRAnnotateBlockOn___: aBuilder)].
@@ -2182,7 +2215,7 @@ FunctionDefAst >> ___emitIRNestedPyCodeOn___: aBuilder [
 		send: #'name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:'
 		to: (aBuilder globalNamed: #PyCode)
 		with: {
-			aBuilder obj: name asString.
+			aBuilder obj: self ___pythonName___.
 			aBuilder obj: (self ___qualifiedNameFor___: name) asString.
 			aBuilder obj: self ___irFileName___ asString.
 			aBuilder obj: self beginLine.
@@ -2330,7 +2363,7 @@ FunctionDefAst >> ___emitIRPyCodeExprOn___: aBuilder qualname: aQualname [
 		send: #'name:qualname:filename:firstlineno:argcount:posonlyargcount:kwonlyargcount:'
 		to: (aBuilder globalNamed: #PyCode)
 		with: {
-			aBuilder obj: name asString.
+			aBuilder obj: self ___pythonName___.
 			aBuilder obj: aQualname asString.
 			aBuilder obj: self ___irFileName___ asString.
 			aBuilder obj: self beginLine.
@@ -2856,7 +2889,7 @@ FunctionDefAst >> ___emitIRWrappedBodyOn___: aBuilder [
 	wrapper := aBuilder
 		send: #withBlock:name:qualname:code:
 		to: (aBuilder globalNamed: self ___lazyWrapperClass___ asSymbol)
-		with: { genBlk. aBuilder obj: name asString. aBuilder obj: qual asString. codeThunk }
+		with: { genBlk. aBuilder obj: self ___pythonName___. aBuilder obj: qual asString. codeThunk }
 		env: 1.
 	aBuilder add: (aBuilder return: wrapper).
 	^ self
@@ -2890,7 +2923,7 @@ FunctionDefAst >> ___emitLazyWrapperTailOn___: aStream nested: isNested [
 	| qual |
 	qual := self ___qualifiedNameFor___: name.
 	aStream
-		nextPutAll: '] name: '''; nextPutAll: name;
+		nextPutAll: '] name: '''; nextPutAll: self ___pythonName___;
 		nextPutAll: ''' qualname: '''; nextPutAll: qual;
 		nextPutAll: (isNested ifTrue: [''' nestedCode: ['] ifFalse: [''' code: [']).
 	self emitPyCodeExprOn: aStream qualname: qual.
@@ -6111,6 +6144,22 @@ FunctionDefAst >> ___propertyAccessorKind___ [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___pythonName___ [
+	"The name this def's function shows Python -- its ``__name__'', and its
+	code object's ``co_name'' -- as a String.
+
+	It is ``name'', except for ``def _''.  ``_'' is no Smalltalk identifier, so
+	the parser renames it to ``___unused___'' or, after a second ``def _'' or
+	``class _'' in the scope, a numbered ``___unusedN___'' (PythonParser >>
+	underscoreDefName), and that spelling was the function's name: ``def _():
+	pass; _.__name__'' answered '___unused___' (#2854).  The selector, temp and
+	binding sites keep ``name''; only what Python reads back is mapped."
+
+	^ NameAst ___writtenSpellingOf___: name
+
+]
+
 { #category : 'Module Method Compilation' }
 FunctionDefAst >> ___pythonParamNameFor___: aName [
 	"The Python name of the parameter whose binding temp is ``aName''.  The
@@ -7697,7 +7746,7 @@ FunctionDefAst >> emitPyCodeExprOn: aStream qualname: aQualname [
 	kwoCount := args isNil ifTrue: [0] ifFalse: [(args kwonlyargs ifNil: [#()]) size].
 	self emitCodeExtrasOpenOn: aStream.
 	aStream
-		nextPutAll: '(PyCode @env0:name: '''; nextPutAll: name asString;
+		nextPutAll: '(PyCode @env0:name: '''; nextPutAll: self ___pythonName___;
 		nextPutAll: ''' qualname: '''; nextPutAll: aQualname;
 		nextPutAll: ''' filename: '.
 	self emitSourceFilenameLiteralOn: aStream.
@@ -10623,12 +10672,13 @@ FunctionDefAst >> printSmalltalkClassBodyRuntimeDefOn: aStream [
 	does with a function in a class namespace.
 
 	@staticmethod / @classmethod reach here re-classed by the parser rather
-	than carrying a runtime decorator, so the wrapper that would otherwise
-	have been applied structurally is applied here instead."
+	than carrying a runtime decorator.  The decorator chain applies them at
+	their own place (#2987), so the store wraps only for an implicit
+	descriptor: ___classBodyValueStoreWrapper___."
 
 	| clsName wrapper savedRuntimeClass savedValueDefNode |
 	clsName := CallAst classBodyRuntimeClass.
-	wrapper := self ___classBodyValueWrapper___.
+	wrapper := self ___classBodyValueStoreWrapper___.
 	aStream nextPutAll: '[ | '; nextPutAll: self ___mangledName___; nextPutAll: ' |'; lf.
 	savedRuntimeClass := CallAst classBodyRuntimeClass.
 	savedValueDefNode := CallAst classBodyValueDefNode.
@@ -11110,7 +11160,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 	pipeline.  The annotate FUNCTION is built HERE, in the enclosing
 	scope, so it captures that scope -- but it is not called until
 	``__annotations__'' is read (PEP 649)."
-	aStream nextPutAll: ' @env0:___pyNamed___: '''; nextPutAll: name; nextPutAll: ''''.
+	aStream nextPutAll: ' @env0:___pyNamed___: '''; nextPutAll: self ___pythonName___; nextPutAll: ''''.
 	self hasAnnotations ifTrue: [
 		aStream nextPutAll: ' annotate: '.
 		self emitAnnotateBlockOn: aStream].
@@ -11152,7 +11202,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		"co_qualname as well as co_name: the qualified name the stamp above
 		gives __qualname__, not the bare name it used to be (#2329)."
 		aStream
-			nextPutAll: '(PyCode @env0:name: '''; nextPutAll: name;
+			nextPutAll: '(PyCode @env0:name: '''; nextPutAll: self ___pythonName___;
 			nextPutAll: ''' qualname: '''; nextPutAll: (self ___qualifiedNameFor___: name);
 			nextPutAll: ''' filename: '.
 		self emitSourceFilenameLiteralOn: aStream.
