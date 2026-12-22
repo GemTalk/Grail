@@ -1,6 +1,7 @@
 "
 sys.thread_info: the thread implementation, a struct sequence of name, lock and version (Python/thread.c, PyThread_GetInfo).
-Grail's Python threads are GemStone processes, which are none of the implementations CPython names, so each field is None: lock and version are None by their documented meaning, unknown, and test_sys's test_thread_info admits None for name too.
+name is 'pthread', as CPython's is wherever _POSIX_THREADS is defined ('nt' is Windows'), and every platform GemStone runs on is POSIX. test_sys's test_thread_info requires 'pthread' on Linux and FreeBSD; Grail answered None, which failed it in CI and passed on macOS, where None is allowed.
+lock and version are None, which documents them as unknown: Grail's Python threads are GemStone processes and its locks GemStone's, neither CPython's 'semaphore' nor its 'mutex+cond', and there is no thread library version to report.
 "
 Class {
 	#name : 'PySysThreadInfo',
@@ -16,7 +17,7 @@ PySysThreadInfo class >> ___sequenceNames___ [
 
 { #category : 'Grail-Fields' }
 PySysThreadInfo class >> ___sysInstance___ [
-	^ self ___sequence___: { None. None. None } named: nil
+	^ self ___sequence___: { 'pthread'. None. None } named: nil
 
 ]
 
