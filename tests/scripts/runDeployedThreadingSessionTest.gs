@@ -10,8 +10,9 @@ output pushnew runDeployedThreadingSessionTest.out
 ! refused to run a handler, saying the caller was not the main thread.  Its
 ! thread registries were plain module-level dicts, which on a deployed module
 ! are database state: a commit made while a thread ran stored that Thread, and
-! every later session listed it as alive.  run_tests.sh's own deployment leaves
-! threading out (scripts/deployFrameworks.gs), so the suite never saw either.
+! every later session listed it as alive.  run_tests.sh's own deployment left
+! threading out (scripts/deployFrameworks.gs, until #2938), so the suite never
+! saw either.
 !
 ! Session A: deploy threading, keep this session's identifier, and commit
 !   while a thread is running.  Abort after the thread ends, as a session that

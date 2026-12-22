@@ -314,8 +314,8 @@ registry's. A deploy now commits exactly one instance per module.
 Three more details keep the record from churning:
 
 - a dependency that is **not tracked** — native, C extension, namespace package,
-  or deliberately un-deployed (`deployFrameworks.gs` forgets `re`, `threading`,
-  `dataclasses` and `itertools`) — is not evidence either way and is skipped;
+  or un-deployed (a test that forgets one in its own session to rebuild it) —
+  is not evidence either way and is skipped;
 - a dependency still **executing** when the module finishes (a circular import)
   is left out of the record, since its effective hash is not final yet;
 - only imports made while the **body** runs are recorded. A function-level import

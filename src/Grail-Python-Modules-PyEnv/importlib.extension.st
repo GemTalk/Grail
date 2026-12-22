@@ -2197,6 +2197,7 @@ importlib >> reload: aModule [
 	after a body execution (par.10 -- probe hits are only sound when
 	the whole committed instance binds without running the body)."
 	importlib @env0:___canonicalModules___ @env0:at: name put: aModule.
+	importlib @env0:___recordModuleInstance___: aModule named: name.
 	"Session tier (par.10.4): reload is a full re-acquisition -- the body
 	re-ran, so per-session resources get re-bound the same as any other
 	acquisition path."
