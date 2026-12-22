@@ -107,8 +107,9 @@ ExecBuiltinsMappingTestCase >> testExecAndEvalInsertTheRealBuiltins [
 	supplied globals dict that lacks it, as CPython does, so
 	``del ns['__builtins__']'' works (#1507); a supplied key is kept, and the
 	inserted one is no override -- builtins still resolve, and an empty
-	mapping still restricts.  tests/python/exec_inserts_builtins.py holds the
-	checks and agrees with CPython 3.14."
+	mapping still restricts.  A module's ``__dict__'' gets it too (#2766).
+	tests/python/exec_inserts_builtins.py holds the checks and agrees with
+	CPython 3.14."
 
 	| fixture |
 	importlib @env1:modules removeKey: #'exec_inserts_builtins' ifAbsent: [].
@@ -117,7 +118,7 @@ ExecBuiltinsMappingTestCase >> testExecAndEvalInsertTheRealBuiltins [
 		name: 'exec_inserts_builtins'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '10 checks, 0 disagreeing [], keys match: True'
+		equals: '14 checks, 0 disagreeing [], keys match: True'
 
 ]
 
