@@ -590,3 +590,41 @@ def commonpath(paths):
     except (TypeError, AttributeError):
         genericpath._check_arg_types('commonpath', *paths)
         raise
+
+
+# GRAIL ADAPTATION (#2749): os.path IS this module, as it is in CPython, and
+# Grail's Smalltalk ports of the functions below take their places, as
+# CPython's posix._path_normpath and _path_splitroot_ex take normpath's and
+# splitroot's.  Each port answers what the function it replaces answers, and
+# runs two to twelve times faster in Grail; these are called in loops.  A
+# port leaves bytes, and a str holding lone surrogates, to the function it
+# replaced, which is kept for it as _grail_py_<name>.  relpath and realpath
+# are not replaced, because their ports measured slower than this file's, nor
+# is commonprefix, whose port takes only a flat list of strs.
+try:
+    import _grail_posixpath
+except ImportError:
+    pass
+else:
+    _grail_py_normcase, normcase = normcase, _grail_posixpath.normcase
+    _grail_py_isabs, isabs = isabs, _grail_posixpath.isabs
+    _grail_py_join, join = join, _grail_posixpath.join
+    _grail_py_split, split = split, _grail_posixpath.split
+    _grail_py_splitext, splitext = splitext, _grail_posixpath.splitext
+    _grail_py_splitdrive, splitdrive = splitdrive, _grail_posixpath.splitdrive
+    _grail_py_splitroot, splitroot = splitroot, _grail_posixpath.splitroot
+    _grail_py_basename, basename = basename, _grail_posixpath.basename
+    _grail_py_dirname, dirname = dirname, _grail_posixpath.dirname
+    _grail_py_normpath, normpath = normpath, _grail_posixpath.normpath
+    _grail_py_abspath, abspath = abspath, _grail_posixpath.abspath
+    _grail_py_isdir, isdir = isdir, _grail_posixpath.isdir
+    _grail_py_isfile, isfile = isfile, _grail_posixpath.isfile
+    _grail_py_islink, islink = islink, _grail_posixpath.islink
+    del _grail_posixpath
+    # And this module is os.path, as CPython's os.py makes it, in every session
+    # that builds it -- including one that evicts it and builds it again.  A
+    # session that loads it deployed, without running this, gets the same
+    # binding from os's own os.path.
+    import os as _grail_os
+    _grail_os.path = sys.modules['os.path'] = sys.modules[__name__]
+    del _grail_os

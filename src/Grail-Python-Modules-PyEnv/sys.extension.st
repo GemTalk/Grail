@@ -234,6 +234,10 @@ sys class >> initializeBuiltinModules [
 		``import random'' resolves to the vendored CPython random.py, over the
 		native _random (MT19937) -- see _random_module.gs."
 		@env0:at: #os 			put: os 		instance;
+		"Grail's Smalltalk ports of posixpath's functions, which posixpath.py
+		puts in place of its own (its GRAIL ADAPTATION).  os.path is that
+		posixpath module, as in CPython (#2749), not this one."
+		@env0:at: #'_grail_posixpath' put: os_path instance;
 		"string deliberately NOT seeded, as random is not: ``import string''
 		resolves to the vendored CPython string package, whose Template and
 		Formatter the hand-written Smalltalk module never had (Template was

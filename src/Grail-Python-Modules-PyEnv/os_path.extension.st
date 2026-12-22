@@ -67,10 +67,26 @@ os_path >> ___joinComponents___: somedPaths [
 	Every join spelling (1-arg, 2-arg, varargs) funnels through here, so
 	coercing PathLike components once covers all of them — and
 	``join(Path(dir), name)'' is the single most common way a Path reaches
-	os.path at all."
+	os.path at all.
 
-	| result sep sepElement isBytes size paths |
-	paths := somedPaths @env0:collect: [:p | (os instance) ___fsPath___: p].
+	The arguments are checked as CPython 3.14's posixpath.join checks them:
+	the first through os.fspath, the rest through genericpath's
+	_check_arg_types, whose message names join().  They had been passed
+	through unchecked, so ``join(None)'' sent collect: to nil, an error no
+	``except'' catches -- which mattered once these ports became posixpath's
+	own functions (#2749)."
+
+	| result sep sepElement isBytes size paths osInst |
+	osInst := os instance.
+	size := somedPaths @env0:size.
+	paths := Array @env0:new: size.
+	1 @env0:to: size do: [:i |
+		| each |
+		each := somedPaths @env0:at: i.
+		(i @env0:> 1 and: [((osInst ___isStrOrBytes___: each) or: [osInst ___isPathLike___: each]) not])
+			ifTrue: [^ TypeError ___signal___: 'join() argument must be str, bytes, or os.PathLike object, not '''
+				@env0:, (each ___pyTypeNameForError___) @env0:asString @env0:, ''''].
+		paths @env0:at: i put: (osInst fspath: each)].
 	(paths @env0:anySatisfy: [:p | p isKindOf: PyStrSurrogate])
 		ifTrue: [^ self ___posixpath___: #join with: paths @env0:asArray].
 	(paths @env0:isEmpty) ifTrue: [^ ''].
@@ -87,7 +103,6 @@ os_path >> ___joinComponents___: somedPaths [
 		ifTrue: [sepElement := 47. sep := ByteArray @env0:new: 1. sep @env0:at: 1 put: 47]
 		ifFalse: [sepElement := $/. sep := '/'].
 	result := paths @env0:first.
-	size := paths @env0:size.
 	2 @env0:to: size do: [:i |
 		| each |
 		each := paths @env0:at: i.
@@ -190,8 +205,7 @@ os_path >> ___posixpath___: aName with: anArray [
 		(a isKindOf: PyStrSurrogate) or: [(a isKindOf: list)
 			and: [a @env0:anySatisfy: [:e | e isKindOf: PyStrSurrogate]]]].
 	surrogates ifFalse: [
-		^ (self ___posixpathModule @env1:___pyAttrLoad___: aName)
-			___pyCallValue___: anArray kw: nil].
+		^ (self ___posixpathOriginal___: aName) ___pyCallValue___: anArray kw: nil].
 	errors := 'surrogateescape'.
 	args := [self ___posixpathArguments___: anArray errors: errors]
 		@env0:on: UnicodeEncodeError
@@ -199,8 +213,7 @@ os_path >> ___posixpath___: aName with: anArray [
 	args @env0:isNil ifTrue: [
 		errors := 'surrogatepass'.
 		args := self ___posixpathArguments___: anArray errors: errors].
-	result := (self ___posixpathModule @env1:___pyAttrLoad___: aName)
-		___pyCallValue___: args kw: nil.
+	result := (self ___posixpathOriginal___: aName) ___pyCallValue___: args kw: nil.
 	(result @env0:isKindOf: ByteArray) ifTrue: [^ result decode: 'utf-8' _: errors].
 	(result isKindOf: tuple) ifTrue: [
 		^ tuple @env0:withAll: (result @env0:collect: [:e |
@@ -240,6 +253,22 @@ os_path >> ___posixpathModule [
 ]
 
 { #category : 'Grail-Path Manipulation' }
+os_path >> ___posixpathOriginal___: aName [
+	"posixpath's own Python function aName, for an argument a port here leaves
+	to CPython's algorithm.  posixpath.py puts the ports in place of the
+	functions they port (its GRAIL ADAPTATION, #2749), and keeps each one it
+	replaces as ``_grail_py_<name>'': reading aName itself would answer the
+	port again, and the port would call itself."
+
+	| module |
+	module := self ___posixpathModule.
+	^ [module @env1:___pyAttrLoad___: ('_grail_py_' @env0:, aName) @env0:asSymbol]
+		@env0:on: AttributeError
+		do: [:ex | ex @env0:return: (module @env1:___pyAttrLoad___: aName @env0:asSymbol)]
+
+]
+
+{ #category : 'Grail-Path Manipulation' }
 os_path >> ___strictKeyword: kwargs [
 	"strict= with the caller's own value.  It used to be ``true'' whatever
 	was passed, which turned 3.14's strict=ALLOW_MISSING into strict=True:
@@ -274,9 +303,13 @@ os_path >> __getattr__: aName [
 { #category : 'Grail-Path Manipulation' }
 os_path >> _join: positional kw: kwargs [
 	"os.path.join(a, b, c, ...) — varargs form.  Python's join
-	walks the positional args left-to-right.  Empty call is the
-	empty string."
+	walks the positional args left-to-right.  A call with none is
+	CPython's TypeError, since its signature is join(a, *p): it answered ''
+	here, which test_posixpath's test_no_argument found once this became
+	posixpath's own join (#2749)."
 
+	(positional @env0:isEmpty) ifTrue: [
+		^ TypeError ___signal___: 'join() missing 1 required positional argument: ''a'''].
 	^ self ___joinComponents___: positional
 
 ]
@@ -326,12 +359,13 @@ os_path >> _relpath: positional kw: kwargs [
 
 { #category : 'Grail-Path Manipulation' }
 os_path >> abspath: path [
-	"os.path.abspath(path) — return normalized absolute pathname."
+	"os.path.abspath(path) — return normalized absolute pathname.  Strict
+	about what a path is, as isabs: is."
 
-	(self ___leavesToPosixpath___: ((os instance) ___fsPath___: path))
+	(self ___leavesToPosixpath___: ((os instance) fspath: path))
 		ifTrue: [^ self ___posixpath___: #abspath with: { path }].
 	(self isabs: path) ifTrue: [^ self normpath: path].
-	^ self normpath: (self join: {(os instance) getcwd. path})
+	^ self normpath: (self join: (os instance) getcwd _: path)
 
 ]
 
@@ -487,10 +521,12 @@ os_path >> initialize [
 
 { #category : 'Grail-Path Manipulation' }
 os_path >> isabs: aPath [
-	"os.path.isabs(path) — True if path is absolute."
+	"os.path.isabs(path) — True if path is absolute.  The path is read
+	strictly, by os.fspath, as CPython's is: a None or an int was handed on
+	to beginsWith:, an error no ``except'' catches."
 
 	| path |
-	path := (os instance) ___fsPath___: aPath.
+	path := (os instance) fspath: aPath.
 	(self ___leavesToPosixpath___: path) ifTrue: [^ self ___posixpath___: #isabs with: { path }].
 	^ path @env0:beginsWith: '/'
 
@@ -551,12 +587,15 @@ os_path >> ismount: path [
 os_path >> join: paths [
 	"os.path.join(path) — 1-arg form.  Python's os.path.join is
 	variadic; this entry matches the ``join(arg)'' call shape and
-	just returns the arg if it's a single path string, or joins
-	the elements when called with a list/tuple.  Variadic calls
-	``join(a, b, c)'' go through ``_join:kw:'' (2+ positional args)."
+	answers os.fspath(arg), as CPython does.  Variadic calls
+	``join(a, b, c)'' go through ``_join:kw:'' (2+ positional args).
+
+	It used to join the ELEMENTS of a list or tuple, which CPython refuses
+	(``join(['a', 'b'])'' is os.fspath's TypeError), and to hand any other
+	non-string to the joiner, where None was an uncatchable error (#2749)."
 
 	((paths isKindOf: CharacterCollection) or: [self ___leavesToPosixpath___: paths]) ifTrue: [^ paths].
-	^ self ___joinComponents___: paths
+	^ self ___joinComponents___: { paths }
 
 ]
 
@@ -701,10 +740,11 @@ os_path >> split: aPath [
 
 { #category : 'Grail-Path Manipulation' }
 os_path >> splitdrive: aPath [
-	"os.path.splitdrive(path) -- POSIX has no drives, so the drive is always empty."
+	"os.path.splitdrive(path) -- POSIX has no drives, so the drive is always
+	empty.  Strict about what a path is: a None came back as ('', None)."
 
 	| path |
-	path := (os instance) ___fsPath___: aPath.
+	path := (os instance) fspath: aPath.
 	(self ___leavesToPosixpath___: path) ifTrue: [^ self ___posixpath___: #splitdrive with: { path }].
 	^ tuple @env0:with: '' with: path
 
@@ -738,11 +778,12 @@ os_path >> splitext: aPath [
 os_path >> splitroot: aPath [
 	"os.path.splitroot(path) -- (drive, root, tail).  Exactly two leading slashes
 	are a root of their own: POSIX leaves a leading ``//'' implementation-defined,
-	and CPython keeps it rather than collapsing it to ``/''."
+	and CPython keeps it rather than collapsing it to ``/''.  Strict about
+	what a path is, as isabs: is."
 
 	| path |
 
-	path := (os instance) ___fsPath___: aPath.
+	path := (os instance) fspath: aPath.
 	(self ___leavesToPosixpath___: path) ifTrue: [^ self ___posixpath___: #splitroot with: { path }].
 	(path @env0:beginsWith: '/') ifFalse: [^ tuple @env0:with: '' with: '' with: path].
 	(self ___hasExactlyTwoLeadingSlashes___: path)

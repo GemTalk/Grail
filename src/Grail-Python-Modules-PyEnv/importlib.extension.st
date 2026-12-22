@@ -1405,12 +1405,12 @@ importlib class >> lookupModule: aName [
 	"Look up a module by name: the session registry first -- a HIT
 	validated against the repository, see ___moduleEntryIsLive___: --
 	then a lazy fallback for pure-Smalltalk builtin modules (socket, grail,
-	_weakref, os.path, ...) resolved from the symbol list.  The
+	_weakref, json.decoder, ...) resolved from the symbol list.  The
 	registry is SESSION-LOCAL (SessionTemps); the old committed
 	classInstVar accumulated builtin registrations at install time, so
 	fresh sessions found them without this fallback.  Dotted aliases
-	(os.path) retry with dots mapped to underscores (the os_path
-	class).  Returns the module instance or nil."
+	(json.decoder) retry with dots mapped to underscores (the
+	json_decoder class).  Returns the module instance or nil."
 
 	| sym found classKey cls inst pmDict pmCls |
 	"A name of more than 1024 characters has no Symbol: GemStone refuses to
@@ -1441,6 +1441,11 @@ importlib class >> lookupModule: aName [
 			self @env0:___awaitModuleInit___: aName.
 			^ found].
 		self @env0:removeModule: sym @env0:asString].
+	"os.path is the posixpath module (#2749): os >> path imports it and
+	registers it under this name.  The os_path class the symbol-list fallback
+	below would find for 'os.path' is only the Smalltalk ports posixpath.py
+	puts in place of its own functions."
+	aName @env0:= 'os.path' ifTrue: [^ os instance path].
 	"A vendored .py SHADOWS the Smalltalk builtin of the same name --
 	the old committed registry expressed this by never containing
 	fractions/heapq/etc.; here the filesystem probe expresses it
