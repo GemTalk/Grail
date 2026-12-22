@@ -713,8 +713,9 @@ importlib class >> ___isUnimportedSubmodule___: aValue named: aDottedName [
 
 { #category : 'Grail-Module Loading' }
 importlib class >> ___loadEmptyMainModule___ [
-	"Build and register an EMPTY ``__main__'' for a session that is running no
-	script.
+	"Register an EMPTY ``__main__'' for a session that is running no script:
+	the one every session starts with (sys class >> modules), and the one
+	``import __main__'' gets back after something deleted it.
 
 	CPython's interpreter creates __main__ at startup, before any code runs, so
 	``import __main__'' never searches and never fails -- under ``python -m
@@ -726,25 +727,28 @@ importlib class >> ___loadEmptyMainModule___ [
 	the case that found it: it does ``import __main__'' at the top and then
 	stores classes on it for the unpickler to find by ``__main__.<name>''.
 
-	Built the way ___loadNamespacePackage___: builds one -- an empty module
-	body -- and filed session-local like any other __main__
-	(___isSessionLocalModule___:), so it is gone at the next login exactly as a
-	script's __main__ is.  Resolved BEFORE the path search: CPython never looks
-	for a __main__.py to satisfy the import, and one in the current directory
-	must not be run as the program by an unrelated import."
+	Resolved BEFORE the path search: CPython never looks for a __main__.py to
+	satisfy the import, and one in the current directory must not be run as
+	the program by an unrelated import.
 
-	| moduleAst moduleClass moduleInstance |
-	moduleAst := ModuleAst @env0:parseSource: ''.
-	moduleClass := self @env0:___buildModuleClass: moduleAst name: '__main__'.
-	moduleInstance := moduleClass @env0:new.
-	moduleClass @env0:___adoptInstance___: moduleInstance.
-	self
-		@env0:___initModuleAttrsFrom___: (self
-			@env0:___specFor___: '__main__'
-			origin: nil
-			loader: nil
-			locations: nil)
-		on: moduleInstance.
+	A plain module, as types.ModuleType('__main__') makes one, which is the
+	module CPython's interpreter starts with (PyImport_AddModuleObject, then
+	add_main_module): __name__, __doc__, __package__ and __spec__, the last
+	three None, and the __builtins__ registerModule:with: stamps.  CPython's
+	__loader__ is BuiltinImporter, which Grail does not have; it is None here.
+	__spec__ must stay None: argparse names the program from
+	basename(sys.argv[0]) only when __main__.__spec__ is None.
+
+	It used to be a compiled module, built from an empty body with a spec.
+	That filed a ``__main__'' class in the current namespace's dictionary --
+	in an app, the app's own, where it would have taken the place of the top
+	file's class, which ___grailAppGlobals___ asks for by identity.  A plain
+	module has no class of its own to file, costs no compile, and is gone at
+	the next login like the rest of sys.modules.  A script replaces it:
+	loadModuleFromPath:name: registers the script's module under the name."
+
+	| moduleInstance |
+	moduleInstance := module __new__: '__main__'.
 	self @env0:registerModule: '__main__' with: moduleInstance.
 	^ moduleInstance
 
