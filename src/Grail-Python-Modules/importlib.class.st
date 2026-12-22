@@ -7086,8 +7086,9 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 	gives it one: a spec with submodule_search_locations and no loader gets an
 	importlib.machinery.NamespaceLoader, stored as both the spec's loader and
 	``__loader__'' (___namespaceLoaderFor___:path:).  Its ``_path'' is the
-	list that becomes ``__path__'', one object, as in CPython.  The module's
-	repr is built from it (module >> __repr__).
+	object that becomes ``__path__'', as in CPython: a _NamespacePath when the
+	import machinery found the portions (#2992).  The module's repr is built
+	from it (module >> __repr__).
 
 	__cached__ IS spec.cached, set beside __file__ and only when the spec has a
 	location and ``cached'' is not None, as CPython's _init_module_attrs sets
@@ -7112,10 +7113,10 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 	"A Python list, as CPython's is: a package's __init__.py may append to its
 	own __path__ (pkgutil.extend_path's idiom), and an Array has no append.
 	The spec's own list when it holds one -- ModuleSpec makes every list it is
-	given one -- since CPython's ``module.__path__ =
+	given one -- or its _NamespacePath, since CPython's ``module.__path__ =
 	spec.submodule_search_locations'' is one object, not a copy."
 	(locs notNil and: [locs ~~ none]) ifTrue: [
-		path := (locs isKindOf: list)
+		path := ((locs isKindOf: list) or: [locs isKindOf: _NamespacePath])
 			ifTrue: [locs]
 			ifFalse: [list withAll: (self @env1:___stringListFrom___: locs)]].
 	loader := self @env1:___specAttr___: aSpec named: #'loader'.
@@ -12727,8 +12728,8 @@ importlib class >> ___namesNoFile___: aSyntaxError [
 importlib class >> ___namespaceLoaderFor___: aSpec path: aList [
 	"The loader CPython's _init_module_attrs gives a namespace package, whose
 	spec has submodule_search_locations and no loader: an
-	importlib.machinery.NamespaceLoader whose ``_path'' is aList, the list the
-	module's __path__ is.  It is stored as the spec's loader as well, as CPython
+	importlib.machinery.NamespaceLoader whose ``_path'' is aList, the module's
+	__path__: a list, or the _NamespacePath the import found (#2992).  It is stored as the spec's loader as well, as CPython
 	stores it.  Answers nil, and the module keeps no loader, when
 	importlib.machinery cannot be imported or the spec refuses the store.
 
@@ -17583,10 +17584,12 @@ importlib class >> registerModule: aName with: aModule [
 	.py facade no longer defines one -- see ___moduleSpecClass___ and the note in
 	importlib/__init__.py.  Stamped BEFORE the body runs, which registration
 	already guarantees -- the comment further down this method says so in as
-	many words -- so the bare names resolve while that body is executing."
+	many words -- so the bare names resolve while that body is executing.
+	_NamespacePath too, for invalidate_caches and _bootstrap_external (#2992)."
 	(aName = 'importlib') ifTrue: [
 		[aModule @env0:at: #'_ModuleSpec' put: self ___moduleSpecClass___.
-		aModule @env0:at: #'ModuleSpec' put: self ___moduleSpecClass___]
+		aModule @env0:at: #'ModuleSpec' put: self ___moduleSpecClass___.
+		aModule @env0:at: #'_NamespacePath' put: _NamespacePath]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"``__doc__'' -- the module's own docstring, copied from the class-side
 	``___pyModuleDoc___'' the compiler stamped at build time.  Here, beside the
