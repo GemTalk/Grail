@@ -21720,7 +21720,13 @@ Object >> ___slotNameMangled___: aName in: aClass [
 	"aName as copyreg._slotnames records a __slots__ entry of aClass: a private
 	name (``__x'', not ``__x__'') becomes ``_C__x'' after the class name with
 	its leading underscores stripped, which is the attribute the instance
-	holds."
+	holds.
+
+	A class name that is ALL underscores mangles nothing, as copyreg's own
+	``if stripped:'' has it and as the compiler's rule does (AbstractNode
+	class >> ___mangle___:forClass:, #3054).  Without that test a class ``__''
+	recorded its slot ``__s'' as ``___s'', found no such attribute, and
+	__getstate__ reported the slot's value as __dict__ state."
 
 	| cname |
 	((aName @env0:size @env0:> 2 and: [(aName @env0:copyFrom: 1 to: 2) @env0:= '__'])
@@ -21730,6 +21736,7 @@ Object >> ___slotNameMangled___: aName in: aClass [
 	cname := (aClass ___pyAttrLoad___: #'__name__') @env0:asString.
 	[cname @env0:size @env0:> 0 and: [(cname @env0:at: 1) == $_]]
 		@env0:whileTrue: [cname := cname @env0:copyFrom: 2 to: cname @env0:size].
+	cname @env0:isEmpty ifTrue: [^ aName].
 	^ '_' @env0:, cname @env0:, aName
 
 ]
