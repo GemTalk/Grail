@@ -189,6 +189,10 @@ def _imported(name, data):
     ``data``: its loader is Grail's own, CPython's a SourceFileLoader."""
     with open(os.path.join(ROOT, name + '.py'), 'wb') as f:
         f.write(data)
+    # The FileFinder for ROOT caches its listing until ROOT's mtime changes,
+    # and Linux takes that mtime from a clock that moves once per tick, so a
+    # file written in the same tick as the last import from ROOT is not seen.
+    importlib.invalidate_caches()
     sys.path.insert(0, ROOT)
     try:
         return importlib.import_module(name)
