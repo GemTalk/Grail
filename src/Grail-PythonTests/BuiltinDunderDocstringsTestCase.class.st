@@ -19,7 +19,7 @@ Class {
 { #category : 'Grail-Fixture' }
 BuiltinDunderDocstringsTestCase >> fixtureCheckCount [
 
-	^ 15
+	^ 16
 
 ]
 

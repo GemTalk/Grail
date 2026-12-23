@@ -130,6 +130,14 @@ def a_native_class_outside_builtins_keeps_none():
             Letters.__len__.__doc__, Letters.A.upper.__doc__]
 
 
+def read_from_the_class_dictionary():
+    # vars(object) holds __init_subclass__ and __subclasshook__ as a different
+    # kind of object from CPython's classmethod_descriptor (#3094); what their
+    # docstrings read must not depend on it.
+    return [vars(object)['__init_subclass__'].__doc__, vars(object)['__subclasshook__'].__doc__,
+            vars(int)['__add__'].__doc__, vars(list)['__len__'].__doc__]
+
+
 def a_data_descriptor_is_unchanged():
     return [int.__dict__['real'].__doc__, int.__dict__['imag'].__doc__]
 
@@ -153,6 +161,7 @@ CASES = [
     an_undocumented_builtin_method_reads_none,
     a_builtins_type_without_methods_passes_the_walk_on,
     a_native_class_outside_builtins_keeps_none,
+    read_from_the_class_dictionary,
     a_data_descriptor_is_unchanged,
     doctest_finds_builtins_docstrings,
 ]
@@ -174,6 +183,7 @@ EXPECTED = {
     'an_undocumented_builtin_method_reads_none': [None, None, 'Helper for pickle.'],
     'a_builtins_type_without_methods_passes_the_walk_on': ['Initialize self.  See help(type(self)) for accurate signature.', 'Return str(self).', 'Initialize self.  See help(type(self)) for accurate signature.', 'Return str(self).'],
     'a_native_class_outside_builtins_keeps_none': [None, None, None, None, None, None, 'Return len(self).', 'Return a copy of the string converted to uppercase.'],
+    'read_from_the_class_dictionary': ['This method is called when a class is subclassed.\n\nThe default implementation does nothing. It may be\noverridden to extend subclasses.\n', 'Abstract classes can override this to customize issubclass().\n\nThis is invoked early on by abc.ABCMeta.__subclasscheck__().\nIt should return True, False or NotImplemented.  If it returns\nNotImplemented, the normal algorithm is used.  Otherwise, it\noverrides the normal algorithm (and the outcome is cached).\n', 'Return self+value.', 'Return len(self).'],
     'a_data_descriptor_is_unchanged': ['the real part of a complex number', 'the imaginary part of a complex number'],
     'doctest_finds_builtins_docstrings': True,
 }
