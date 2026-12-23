@@ -101,6 +101,10 @@ def _has_contribute_to_class(value):
 class ModelBase:
     """Metaclass for all models."""
 
+    # GRAIL: a stub of a metaclass; Grail ignores metaclass= naming it,
+    # where CPython would call it (importlib ___isCallableMetaclass___:).
+    __grail_metaclass_stub__ = True
+
     def __new__(cls, name, bases, attrs, **kwargs):
         super_new = super().__new__
 

@@ -42,8 +42,9 @@ output pushnew runCommittedModuleInstanceTest.out
 !                      staticmethod, a property, a def under a class-body if,
 !                      a lambda, its class body, a method annotation, a local class in a local
 !                      class's method, a class nested in a local class's body,
-!                      a method a joined class takes from a second base, and
-!                      one reached through super().
+!                      a method a joined class takes from a second base,
+!                      one reached through super(), and defs its body binds
+!                      as values.
 !   grail_cmi_dep.py   a module in the default namespace with a class whose
 !                      method reads a module global.
 !   app/top.py         the same shapes, run as an app's __main__; imports
@@ -235,6 +236,20 @@ def use_inherited(n):
         def m(self):
             return super().m()
     return ("inherited", n, C().m(), S().m())
+
+
+def use_valuedefs(n):
+    class V:
+        def m(self):
+            return TAG
+        locals()
+
+    class W:
+        def f(self):
+            return TAG
+        g = f
+        del f
+    return ("valuedefs", n, V().m(), W().g())
 '.
 write value: 'script.py' value: 'TAG = "script"
 with open("ROOT/runs.log", "a") as _f:
@@ -326,7 +341,7 @@ def use_helper_names(n):
 ' , shapes.
 [
   main := importlib runPath: root , '/script.py'.
-  #(#safe #use_chain #use_modules #use_dep #use_dep_names #use_local #use_nested #use_host_direct #use_host_local #use_kinds #use_deep #use_inherited) do: [:k |
+  #(#safe #use_chain #use_modules #use_dep #use_dep_names #use_local #use_nested #use_host_direct #use_host_local #use_kinds #use_deep #use_inherited #use_valuedefs) do: [:k |
     UserGlobals at: ('Grail_cmi_script_' , k) asSymbol put: (main @env1:___pyAttrLoad___: k)].
   instances := #('itertools' 're' 'dataclasses' 'threading') collect: [:nm | mods at: nm otherwise: nil].
   check value: 'A: script.py imported itertools, re, dataclasses and threading, registered'
@@ -486,6 +501,9 @@ dep := UserGlobals at: #'Grail_cmi_dep_instance'.
   r := call value: #'Grail_cmi_script_use_inherited' value: 5.
   check value: 'B: and its method copied to a joined class, and reached through super()'
     value: r asString = '(''inherited'', 5, ''script'', ''script'')'.
+  r := call value: #'Grail_cmi_script_use_valuedefs' value: 5.
+  check value: 'B: and its defs bound as values: in a body that calls locals() (#2840), and one it deletes'
+    value: r asString = '(''valuedefs'', 5, ''script'', ''script'')'.
   r := call value: #'Grail_cmi_script_use_host_local' value: 5.
   check value: 'B: a script''s local class inside a method does not read a global'
     value: (r asString beginsWith: 'ERR NameError').
@@ -511,6 +529,9 @@ grail_cmi_helper
   r := call value: #'Grail_cmi_script_use_deep' value: 6.
   check value: 'B: and its nested local classes'
     value: r asString = '(''deep'', 6, ''script'', ''script'')'.
+  r := call value: #'Grail_cmi_script_use_valuedefs' value: 6.
+  check value: 'B: and its defs bound as values'
+    value: r asString = '(''valuedefs'', 6, ''script'', ''script'')'.
   r := call value: #'Grail_cmi_script_use_host_local' value: 6.
   check value: 'B: after other.py ran, a local class in a script''s method raises NameError, never reads other.py''s global'
     value: (r asString beginsWith: 'ERR NameError').

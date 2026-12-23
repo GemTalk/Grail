@@ -981,7 +981,7 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 	qualname := (self ___qualifiedNameFor___: name) , '.__annotate__'.
 	savedOwner := CallAst annotationOwnerDefNode.
 	CallAst annotationOwnerDefNode: self.
-	blk := [aBuilder blockWithArgs: #(#'___annArgs___' #'___annKw___') temps: #() do: [:argLeaves :tempLeaves |
+	blk := self ___withValueDefAnnotationScope___: aBuilder classBuildEmitter notNil do: [[aBuilder blockWithArgs: #(#'___annArgs___' #'___annKw___') temps: #() do: [:argLeaves :tempLeaves |
 		| specs entry |
 		aBuilder atNode: self.
 		aBuilder add: (aBuilder
@@ -1057,7 +1057,7 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 		aBuilder add: (aBuilder
 			cascade: (aBuilder send: #new to: (aBuilder globalNamed: #PyDict) with: { } env: 0)
 			specs: specs)]]
-		ensure: [CallAst annotationOwnerDefNode: savedOwner].
+		ensure: [CallAst annotationOwnerDefNode: savedOwner]].
 	aBuilder atNode: self.
 	^ aBuilder send: #'___pyAnnotateNamed___:' to: blk with: { aBuilder obj: qualname } env: 0
 
@@ -6717,6 +6717,44 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 
 ]
 
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___withValueDefAnnotationScope___: aBoolean do: aBlock [
+	"Evaluate aBlock -- the emit of this def's annotate block, text or IR --
+	with the class-namespace read a METHOD's annotations get, when this is a
+	def its class body builds as a value (one in a class-body ``if'', loop,
+	``try'' or ``with''; CallAst classBodyValueDefNode) and aBoolean says the
+	class build can name the class.
+
+	CPython evaluates a def's annotations, lazily, in a scope that sees the
+	class namespace: a name the class binds anywhere is read from it first,
+	then from the globals and builtins (NameAst >>
+	___readsMethodAnnotationClassScope___).  A method gets that read through
+	the class's annotations table.  A value def's annotations were read as
+	class-body values instead, which decide at compile time from what the body
+	has bound BEFORE the def, so a name bound after it went to the module:
+	``class Later'' later in the body was a NameError, and a class attribute
+	``Z = 'class''' read the module's Z (#2998).
+
+	The read is the method's, sent to the variable that holds the class in the
+	class build (CallAst methodAnnotationClassReceiver) rather than to
+	``self'', since the annotate block is a closure there and not a method of
+	the class."
+
+	| classDef receiver savedScope savedReceiver |
+	(aBoolean and: [CallAst classBodyValueDefNode == self]) ifFalse: [^ aBlock value].
+	classDef := self ___classBodyScope___.
+	receiver := CallAst ___classBeingCompiledVar___.
+	(classDef isNil or: [receiver isNil]) ifTrue: [^ aBlock value].
+	savedScope := CallAst methodAnnotationClassScope.
+	savedReceiver := CallAst methodAnnotationClassReceiver.
+	CallAst methodAnnotationClassScope: classDef ___annotationScopeNames___.
+	CallAst methodAnnotationClassReceiver: receiver.
+	^ aBlock ensure: [
+		CallAst methodAnnotationClassScope: savedScope.
+		CallAst methodAnnotationClassReceiver: savedReceiver]
+
+]
+
 { #category : 'Grail-Module Method Compilation' }
 FunctionDefAst >> ___wrapsBody___ [
 	"True when a CALL must not run the body -- it has to answer a lazy object
@@ -7161,6 +7199,7 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 	own parameters must not shadow (CPython evaluates annotations there)."
 	savedOwner := CallAst annotationOwnerDefNode.
 	CallAst annotationOwnerDefNode: self.
+	self ___withValueDefAnnotationScope___: true do: [
 	[self ___annotatedArgs___ do: [:a |
 		aStream nextPutAll: ' @env0:at: '''; nextPutAll: a name asString; nextPutAll: ''' put: '.
 		self emitOneAnnotation: a annotation on: aStream.
@@ -7169,7 +7208,7 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 		aStream nextPutAll: ' @env0:at: ''return'' put: '.
 		self emitOneAnnotation: returns on: aStream.
 		aStream nextPut: $;]]
-		ensure: [CallAst annotationOwnerDefNode: savedOwner].
+		ensure: [CallAst annotationOwnerDefNode: savedOwner]].
 	aStream nextPutAll: ' @env0:yourself)] @env0:___pyAnnotateNamed___: '.
 	self emitStringLiteral: qualname on: aStream.
 	aStream nextPut: $)

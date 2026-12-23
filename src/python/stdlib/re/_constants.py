@@ -68,10 +68,13 @@ error = PatternError
 #
 # Imported from ``grail`` rather than used as a bare global: it is a
 # Grail internal, not a CPython builtin, and the bundled stdlib should
-# not depend on it being visible in the default namespace.
-from grail import NamedIntConstant
-
-_NamedIntConstant = NamedIntConstant
+# not depend on it being visible in the default namespace.  Bound only
+# as ``_NamedIntConstant``, CPython's name, which ``from re._constants
+# import *`` skips: bound as ``NamedIntConstant`` too, it reached
+# re._parser, re._compiler and the sre_* shims, where CPython has no
+# such name.  The class reports CPython's __name__ and __module__
+# (Object class >> ___moduleAttrIdentityTable___).
+from grail import NamedIntConstant as _NamedIntConstant
 
 MAXREPEAT = _NamedIntConstant(MAXREPEAT, 'MAXREPEAT')
 

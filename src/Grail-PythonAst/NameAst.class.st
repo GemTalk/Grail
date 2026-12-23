@@ -1164,19 +1164,26 @@ NameAst >> ___emitIRMethodAnnotationClassScopeReadOn___: aBuilder [
 	#'f')''; any other name is ``((self @env1:___annotationScopeValueFor___:
 	#'x') ifNil: [<the global read>])'', the ifNil: inlined as the text's
 	compiles, and the global read the module instance's attribute, as
-	___emitGlobalReadOn___: writes it outside an exec()."
+	___emitGlobalReadOn___: writes it outside an exec().
 
-	| sym probe moduleClass |
+	Sent to the class build's variable instead of ``self'' in a value def's
+	annotate block, as the text is (CallAst methodAnnotationClassReceiver)."
+
+	| sym probe moduleClass receiver |
 	sym := self ___mangledId___ asSymbol.
 	aBuilder atNode: self.
+	receiver := [CallAst methodAnnotationClassReceiver
+		ifNil: [aBuilder selfNode]
+		ifNotNil: [:var |
+			aBuilder classBuildEmitter valueOf: [aBuilder classBuildEmitter var: var]]].
 	(CallAst classFunctionNames notNil and: [CallAst classFunctionNames includes: sym])
 		ifTrue: [
-			^ aBuilder send: #'___classBodySiblingValue___:' to: aBuilder selfNode
+			^ aBuilder send: #'___classBodySiblingValue___:' to: receiver value
 				with: { aBuilder obj: sym } env: 1].
 	moduleClass := CallAst moduleClassBeingCompiled.
 	moduleClass isNil ifTrue: [
 		^ self error: 'a method annotation''s class-namespace read with no module class'].
-	probe := aBuilder send: #'___annotationScopeValueFor___:' to: aBuilder selfNode
+	probe := aBuilder send: #'___annotationScopeValueFor___:' to: receiver value
 		with: { aBuilder obj: sym } env: 1.
 	^ aBuilder ifNilValue: probe then: [
 		aBuilder add: (aBuilder
@@ -1514,18 +1521,28 @@ NameAst >> ___emitMethodAnnotationClassScopeReadOn___: aStream [
 	enclosing function: a name the class
 	binds is an implicit global of the annotation scope (Python/symtable.c:731
 	-751), so a binding of it in the function around the class is not
-	consulted (test_type_params test_binding_uses_global)."
+	consulted (test_type_params test_binding_uses_global).
 
+	The class is ``self'' in a method's annotations table, and the class
+	build's variable in a value def's annotate block
+	(CallAst methodAnnotationClassReceiver, #2998)."
+
+	| receiver |
+	receiver := CallAst methodAnnotationClassReceiver ifNil: ['self'].
 	(CallAst classFunctionNames notNil
 		and: [CallAst classFunctionNames includes: self ___mangledId___ asSymbol])
 			ifTrue: [
 				aStream
-					nextPutAll: '(self @env1:___classBodySiblingValue___: #''';
+					nextPutAll: '(';
+					nextPutAll: receiver;
+					nextPutAll: ' @env1:___classBodySiblingValue___: #''';
 					nextPutAll: self ___mangledId___;
 					nextPutAll: ''')'.
 				^ self].
 	aStream
-		nextPutAll: '((self @env1:___annotationScopeValueFor___: #''';
+		nextPutAll: '((';
+		nextPutAll: receiver;
+		nextPutAll: ' @env1:___annotationScopeValueFor___: #''';
 		nextPutAll: self ___mangledId___;
 		nextPutAll: ''') @env0:ifNil: ['.
 	self ___emitGlobalReadOn___: aStream.

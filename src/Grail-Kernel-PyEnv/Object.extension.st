@@ -4460,22 +4460,29 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	the duration of the class statement, it must never be committed, and keying
 	by class handles a nested class statement without a stack."
 
-	| prep ns tbl |
+	| prep ns tbl called |
 	"The bases the class statement WROTE, for the metaclass call
 	(___grailDispatchMetaclass___ reads them back through ___grailHeaderBases___)."
 	(SessionTemps @env0:current
 		@env0:at: #'GrailPendingClassBases'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: basesArray.
+	"A METACLASS THAT IS ONLY CALLED -- a function, or a class that is no
+	subclass of type -- gets the bases as written and decides everything
+	itself: __build_class__ refuses nothing on its behalf and calculates no
+	metaclass for a callable that is no class (importlib class >>
+	___isCallableMetaclass___:)."
+	called := (Python @env0:at: #importlib) @env0:___isCallableMetaclass___: aMetaclass.
 	"A FINAL TYPE among the bases refuses the class statement whatever the
 	metaclass, as best_base refuses it (importlib class >>
 	___refuseUnacceptableBases___:)."
-	(Python @env0:at: #importlib) @env0:___refuseUnacceptableBases___: basesArray.
+	called ifFalse: [
+		(Python @env0:at: #importlib) @env0:___refuseUnacceptableBases___: basesArray].
 	"DUPLICATE BASES are type.__new__'s refusal.  With no metaclass that takes
 	part in construction, nothing stands between this statement and type, so
 	refuse them now; a constructing one may discard them (a TypedDict's), and
 	its own type.__new__ call is asked instead."
-	((basesArray @env0:isKindOf: SequenceableCollection)
+	((called not and: [basesArray @env0:isKindOf: SequenceableCollection])
 			and: [basesArray @env0:size @env0:> 1]) ifTrue: [
 		| meta |
 		meta := aMetaclass ifNil: [self ___grailMostDerivedMetaclassOf___: basesArray].
@@ -4498,17 +4505,23 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	"A METACLASS CONFLICT is __build_class__'s refusal too, made before the body
 	runs: the keyword's metaclass, or type, and every base's own must have a
 	most derived member.  Only asked where there can be one -- two bases, or a
-	keyword and a base.
+	keyword and a base -- and never of a keyword that is no class, which is
+	called with no questions asked.  A CLASS that is only called is asked too,
+	of every base, a class or not (importlib class >>
+	___calledMetaclass:winnerOver:).
 
 	And a keyword that is a type is only where the calculation STARTS: ``class
 	D(C, metaclass=type)'' over a C of BMeta is BMeta's to build, __prepare__
 	and all, so the statement goes on as if BMeta had been named.  Only for a
 	Python metaclass; Grail's own (EnumType) reach a class by other routes."
 	((basesArray @env0:isKindOf: SequenceableCollection)
+			and: [(aMetaclass isNil or: [aMetaclass isKindOf: Behavior])
 			and: [basesArray @env0:size @env0:> 1
-				or: [aMetaclass notNil and: [basesArray @env0:size @env0:> 0]]]) ifTrue: [
+				or: [aMetaclass notNil and: [basesArray @env0:size @env0:> 0]]]]) ifTrue: [
 		| winner |
-		winner := type ___grailCalculateMetaclass___: basesArray from: (aMetaclass ifNil: [type]).
+		winner := called
+			ifTrue: [(Python @env0:at: #importlib) @env0:___calledMetaclass: aMetaclass winnerOver: basesArray]
+			ifFalse: [type ___grailCalculateMetaclass___: basesArray from: (aMetaclass ifNil: [type])].
 		(aMetaclass notNil
 			and: [winner ~~ aMetaclass
 			and: [(winner @env0:isKindOf: Behavior)
@@ -4537,7 +4550,7 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 		| own |
 		own := SessionTemps @env0:current @env0:at: key otherwise: nil.
 		own == nil ifFalse: [own @env0:removeKey: self ifAbsent: [nil]]].
-	(aMetaclass @env0:notNil and: [aMetaclass isKindOf: Behavior]) ifTrue: [
+	(aMetaclass @env0:notNil and: [called not]) ifTrue: [
 		self ___grailSetMetaclass___: aMetaclass].
 	"A ``metaclass='' that is no class -- a function, ``MyMeta[A, B]'', any
 	callable.  CPython's __build_class__ calculates no metaclass for it: it asks
@@ -4545,7 +4558,9 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	when there is none, and calls it with the finished namespace
 	(___grailDispatchMetaclassCallable___:).  Recorded apart, because type(C)
 	is whatever the call answers, not the callable."
-	(aMetaclass @env0:notNil and: [(aMetaclass isKindOf: Behavior) not]) ifTrue: [
+	"So is a CLASS that is no metaclass: ``class Meta(int)'' named as one is
+	called like a function, and its __new__ decides what the name holds."
+	called ifTrue: [
 		self ___grailSetMetaclassCallable___: aMetaclass].
 	aMetaclass isNil ifTrue: [
 		| inherited |
@@ -4639,7 +4654,7 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 			metaclass that overrides neither -- an ordinary class still allocates
 			nothing and stores exactly what it did before.  A callable that is no
 			class always gets one: the namespace is what it is called with."
-			((aMetaclass isKindOf: Behavior)
+			((called not and: [aMetaclass isKindOf: Behavior])
 				and: [(self ___grailMetaclassConstructs___: aMetaclass) not]) ifTrue: [^ nil].
 			"A plain dict only when nothing better is on offer.  __prepare__ is
 			INHERITED, and for a metaclass derived from EnumMeta the one it
@@ -5314,8 +5329,15 @@ Object class >> ___grailSeedNamespace___: aNamespace [
 		or: [(aNamespace @env1:__contains__: '__annotate_func__') ___isTruthy___
 		or: [(aNamespace @env1:__contains__: '__annotate__') ___isTruthy___]]) @env0:not)
 			ifTrue: [
-				[ | ann |
+				"The read CACHES what it computes, as ``__annotations_cache__'' in
+				the class's own dict (___pyClassAnnotations___), which CPython's
+				class statement never reads and so never has: a class built through
+				a metaclass listed it in its __dict__.  So a cache this read made is
+				taken out again."
+				[ | ann cached |
+				cached := (self ___classBodyDynamicRead___: #'__annotations_cache__') ~~ nil.
 				ann := self ___pyAttrLoad___: #'__annotations__'.
+				cached ifFalse: [self ___removeOwnHolderEntry___: #'__annotations_cache__'].
 				(ann @env1:__len__ @env0:> 0) ifTrue: [
 					aNamespace @env1:__setitem__: '__annotations__'
 						_: (ann @env1:copy)]]
@@ -6003,6 +6025,13 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'PySysHashInfo' put: #('hash_info' 'sys').
 		"sys.thread_info, which was None."
 		t @env0:at: #'PySysThreadInfo' put: #('thread_info' 'sys').
+
+		"re's opcode constants (LITERAL, MAXREPEAT, ...).  CPython's are instances
+		of re._constants._NamedIntConstant, a pure-Python int subclass, and Grail's
+		of this native class, which re/_constants.py imports under CPython's name.
+		With no entry, __name__ said ``NamedIntConstant'' and __module__ raised
+		AttributeError, which test_pyclbr's check of sre_parse reads."
+		t @env0:at: #'NamedIntConstant' put: #('_NamedIntConstant' 're._constants').
 
 		"json.  CPython defines JSONDecodeError in the json.decoder SUBMODULE and
 		re-exports it from json, so its __module__ is 'json.decoder' even though
@@ -12364,6 +12393,8 @@ Object >> ___grailInBodyOrder___: aDict names: order headerFirst: headerFirst [
 	"aDict, a class's __dict__ snapshot, re-keyed in CPython's order, given the
 	namespace's names in order:
 
+	  * the names a __prepare__ mapping held before the body ran and the body
+	    left in place (___grailNamespaceLeaders___, #2841);
 	  * for a class STATEMENT (headerFirst), the header its body opens with --
 	    __module__, __qualname__, __firstlineno__ -- and a DOCSTRING's __doc__,
 	    the body's first statement;
@@ -12385,6 +12416,7 @@ Object >> ___grailInBodyOrder___: aDict names: order headerFirst: headerFirst [
 	header := #('__module__' '__qualname__' '__firstlineno__').
 	added := #('__static_attributes__' '__dict__' '__weakref__').
 	doc := aDict @env0:at: '__doc__' otherwise: nil.
+	self ___grailNamespaceLeaders___ @env0:do: add.
 	headerFirst ifTrue: [
 		header @env0:do: add.
 		(doc ~~ nil and: [doc ~~ None]) ifTrue: [add @env0:value: '__doc__']].
@@ -13843,6 +13875,23 @@ Object >> ___grailMroEntriesMethod___ [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailNamespaceLeaders___ [
+	"The names that lead the receiver class's namespace ahead of what its body
+	bound, in order, as ___grailNoteNamespaceLeaders___: recorded them; empty
+	for every class whose namespace started empty (#2841)."
+
+	| holder v |
+	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ #()].
+	holder := [self @env0:perform: #___dynInstVars___ env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	holder == nil ifTrue: [^ #()].
+	v := holder @env0:dynamicInstVarAt: #'___nsLeaders___'.
+	v == nil ifTrue: [^ #()].
+	^ v
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailNearestImplementorIsBuiltin___: aString [
 	"Does the nearest class above this one that compiles the Python name
@@ -13884,6 +13933,66 @@ Object >> ___grailNewResultSkipsInit___: anObject [
 	(anObject @env0:isKindOf: self) ifTrue: [^ false].
 	^ (((Python @env0:at: #importlib) @env0:___mroOf___: anObject @env0:class)
 		@env0:includesIdentical: self) not
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailNoteNamespaceLeaders___: aNamespace [
+	"The receiver is the class a class statement is building, and aNamespace
+	the mapping type.__new__ is handed for it: record the names that lead the
+	mapping, ahead of everything the body bound, so that the class's __dict__
+	lists them first (___grailNamespaceLeaders___, #2841).
+
+	CPython's type.__new__ copies the namespace into the class dict in its
+	insertion order, so the names a __prepare__ mapping already held come
+	first:
+
+	    class M(type):
+	        @classmethod
+	        def __prepare__(m, name, bases, **kw): return {'pre': 1}
+	    class E(metaclass=M): keep = 1
+	    list(vars(E))    # ['pre', '__module__', '__firstlineno__', 'keep', ...]
+
+	Grail's __dict__ takes its order from the body's statements
+	(___classBodyOrder___, ___grailInBodyOrder___:names:headerFirst:), and a
+	name the body never binds is in none of them, so it came last.
+
+	The leaders are the keys up to the LAST of the three names a class body
+	binds before its first statement -- ``__module__'', ``__qualname__'' and
+	``__firstlineno__'', which the mapping is given before the body runs
+	(object class >> ___grailPrepareNamespace___:bases:keywords:).  What the
+	body binds comes after them, a prepared name it deletes and binds again
+	included, as in a dict; so the keys before them are what __prepare__ put
+	there and the body left in place, with the three where __prepare__ had
+	already put one of them.  Nothing is recorded when only those three lead,
+	which is every namespace that started empty: the body's order is right
+	as it is.
+
+	Not for an enum's namespace (EnumDict), whose class dict Grail builds by
+	its own rules.  Kept in the class's holder, under a Grail-internal name
+	that __dict__ leaves out, because the class is committed with its module
+	and a later session reads its __dict__ too."
+
+	| header keys last holder enumDict |
+	(aNamespace @env0:isKindOf: PyDict) ifFalse: [^ self].
+	enumDict := Python @env0:at: #'EnumDict' otherwise: nil.
+	(enumDict notNil and: [aNamespace @env0:isKindOf: enumDict]) ifTrue: [^ self].
+	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ self].
+	header := #('__module__' '__qualname__' '__firstlineno__').
+	keys := OrderedCollection @env0:new.
+	last := 0.
+	aNamespace @env0:keysDo: [:k |
+		(k @env0:isKindOf: CharacterCollection) ifTrue: [
+			keys @env0:add: k @env0:asString.
+			(header @env0:includes: k @env0:asString) ifTrue: [last := keys @env0:size]]].
+	keys := keys @env0:copyFrom: 1 to: last.
+	(keys @env0:allSatisfy: [:k | header @env0:includes: k]) ifTrue: [^ self].
+	holder := self @env0:perform: #___dynInstVars___ env: 1.
+	holder == nil ifTrue: [
+		holder := GrailClassAttrHolder @env0:new.
+		self @env0:perform: #___dynInstVars___: env: 1 withArguments: { holder }].
+	holder @env0:dynamicInstVarAt: #'___nsLeaders___' put: keys @env0:asArray.
+	^ self
 
 ]
 
