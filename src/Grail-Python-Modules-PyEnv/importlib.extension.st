@@ -237,7 +237,14 @@ importlib class >> ___exactCaseEntry___: anEntry under: root path: joined [
 
 	Asked only once the file is known to exist, so a miss costs nothing and a
 	hit one directory listing.  When the listing cannot be read, answers true:
-	the old answer, not a refusal."
+	the old answer, not a refusal.
+
+	The listing is DECODED from UTF-8 (``utf8Results: true''), so a name that
+	is not ASCII compares equal to the module's.  Undecoded, ``café.py'' came
+	back as its eight bytes, matched nothing, and ``import café'' raised
+	ModuleNotFoundError while importlib.util.find_spec found the file; a
+	package ``pkgé'' imported as an empty namespace package (#2784).  A
+	directory whose names do not all decode is listed undecoded, as before."
 
 	| idx dir names |
 	"An empty name (``__import__('')'' reaches here) has no entry to check;
@@ -247,7 +254,10 @@ importlib class >> ___exactCaseEntry___: anEntry under: root path: joined [
 	dir := (idx @env0:isNil or: [idx @env0:= 0])
 		ifTrue: [root]
 		ifFalse: [(root @env0:, '/') @env0:, (joined @env0:copyFrom: 1 to: idx @env0:- 1)].
-	names := GsFile @env0:_contentsOfServerDirectory: dir expandPath: false utf8Results: false.
+	names := [GsFile @env0:_contentsOfServerDirectory: dir expandPath: false utf8Results: true]
+		@env0:on: Error do: [:e | e @env0:return: nil].
+	(names @env0:isKindOf: Array) ifFalse: [
+		names := GsFile @env0:_contentsOfServerDirectory: dir expandPath: false utf8Results: false].
 	(names @env0:isKindOf: Array) ifFalse: [^ true].
 	^ names @env0:anySatisfy: [:n | n @env0:asString @env0:= anEntry @env0:asString]
 
