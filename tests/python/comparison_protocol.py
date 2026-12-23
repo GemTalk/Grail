@@ -176,7 +176,7 @@ _EQONLY_CALLS = []
 
 class EqOnlyBase:
     def __eq__(self, other):
-        _EQONLY_CALLS.append("EqOnlyBase.__eq__")
+        _EQONLY_CALLS.append("EqOnlyBase.__eq__/" + type(self).__name__)
         return True
 
 
@@ -205,6 +205,17 @@ class EqOnlyMeta(type):
 
 class ByEqOnlyMeta(metaclass=EqOnlyMeta):
     pass
+
+
+class EqInheritedSub(EqOnlyBase):
+    "Inherits EqOnlyBase's __eq__ and defines nothing: it still goes first,"
+    " and EqOnlyBase.__eq__ runs with the SUBCLASS instance as self."
+
+
+def _subclass_inherited_eq_ne():
+    del _EQONLY_CALLS[:]
+    answer = EqOnlyBase() != EqInheritedSub()
+    return "%s:%s" % (answer, ",".join(_EQONLY_CALLS))
 
 
 def _metaclass_eq_only_ne():
@@ -379,6 +390,7 @@ RESULTS = {
     "subclass_priority_order": _subclass_priority_order(),
     "subclass_eq_only_ne": _subclass_eq_only_ne(),
     "metaclass_eq_only_ne": _metaclass_eq_only_ne(),
+    "subclass_inherited_eq_ne": _subclass_inherited_eq_ne(),
     # complex is unorderable: catchable TypeError, message names both types
     "complex_lt_complex": _t(lambda: (1 + 0j) < (2 + 0j)),
     "complex_lt_int": _t(lambda: (1 + 0j) < 2),

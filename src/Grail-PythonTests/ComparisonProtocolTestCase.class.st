@@ -305,7 +305,11 @@ ComparisonProtocolTestCase >> testSubclassWithOnlyEqGetsFirstTurnAtNe [
 	self assert: (self resultAt: 'subclass_eq_only_ne')
 		equals: 'True:EqOnlyDerived.__eq__'.
 	self assert: (self resultAt: 'metaclass_eq_only_ne')
-		equals: '[False, True]:EqOnlyMeta.__eq__,EqOnlyMeta.__eq__'
+		equals: '[False, True]:EqOnlyMeta.__eq__,EqOnlyMeta.__eq__'.
+	"An INHERITED __eq__ counts: the base's runs, with the subclass's instance
+	as self."
+	self assert: (self resultAt: 'subclass_inherited_eq_ne')
+		equals: 'False:EqOnlyBase.__eq__/EqInheritedSub'
 
 ]
 
