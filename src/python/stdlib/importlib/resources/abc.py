@@ -14,19 +14,22 @@ measured against, ``hasattr(importlib.abc, 'Traversable')`` is False.  Adding
 them to a Grail ``importlib.abc`` would therefore be a deviation dressed up as
 compatibility, so they are only here.
 
-CPython 3.14 spells ``Traversable`` as a runtime-checkable ``Protocol``, so
-``isinstance(pathlib.Path(...), Traversable)`` is True there structurally.
-Grail gets the same answer by ordinary inheritance -- ``_FsPath`` subclasses
-this -- which keeps the isinstance check meaningful in both interpreters
-without depending on Grail's Protocol support.
+``Traversable`` is a runtime-checkable ``Protocol``, as in CPython 3.14, so
+``isinstance`` answers structurally: True for ``pathlib.Path`` and for
+``zipfile.Path``, neither of which subclasses it (test_zipfile's
+test_interface).  ``_FsPath`` still subclasses it, which a protocol allows.
+It was a plain class while Grail's ``Protocol`` could not do that.
 """
+
+from typing import Protocol, runtime_checkable
 
 
 class TraversalError(Exception):
     """Raised when a traversal leaves the anchor's directory."""
 
 
-class Traversable:
+@runtime_checkable
+class Traversable(Protocol):
     """An object with a subset of ``pathlib.Path`` methods suitable for
     traversing directories and opening files.
 
