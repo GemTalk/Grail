@@ -37,6 +37,17 @@ ClassBodyLocals >> ___grailClass___ [
 ]
 
 { #category : 'Grail-Python Protocol' }
+ClassBodyLocals >> ___pyUpdate___: other [
+	"dict's own update routes (__ior__:, the varargs _update:kw:, dict.update
+	called on the namespace) come here rather than to update: --
+	KeyValueDictionary >> ___pyUpdate___: says why -- so send them on to the
+	override that binds a class attribute per entry."
+
+	^ self update: other
+
+]
+
+{ #category : 'Grail-Python Protocol' }
 ClassBodyLocals >> __delitem__: key [
 	"``del locals()['x']'' -- unbind the class attribute too.
 
@@ -182,7 +193,7 @@ ClassBodyLocals >> update: other [
 	to reach EnumDict to be refused."
 
 	| scratch |
-	self ___grailClass___ @env0:isNil ifTrue: [^ super update: other].
+	self ___grailClass___ @env0:isNil ifTrue: [^ super ___pyUpdate___: other].
 	scratch := dict ___new___.
 	scratch update: other.
 	scratch @env0:keysAndValuesDo: [:k :v | self __setitem__: k _: v].
