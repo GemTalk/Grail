@@ -10234,6 +10234,20 @@ Object >> ___classDict___ [
 	self == type ifTrue: [
 		#('__doc__' '__name__' '__qualname__' '__module__') @env0:do: [:nm |
 			d @env0:at: nm put: (self ___grailGetSetDescriptor___: nm)]].
+	"A built-in's computed attribute is in the dict of the type CPython's
+	table lists it under (UnboundMethod class >>
+	___builtinDataDescriptorSpecs___) even where Grail's method is a base's:
+	UnicodeError implements ``encoding'', ``start'' and the rest for its three
+	subclasses, and CPython's UnicodeDecodeError.__dict__ holds each as a
+	member.  Section (c) enters only a class's own methods, so these were
+	missing, and inspect.classify_class_attrs named UnicodeError their home."
+	self ___grailIsPythonClass___ ifFalse: [
+		UnboundMethod ___builtinDataDescriptorSpecs___ @env0:do: [:spec | | nm |
+			nm := (spec @env0:at: 2) @env0:asString.
+			((spec @env0:at: 1) == self @env0:name
+				and: [(d @env0:includesKey: nm) @env0:not]) ifTrue: [
+				(UnboundMethod ___builtinDataDescriptorOn___: self selector: (spec @env0:at: 2))
+					@env0:ifNotNil: [:desc | d @env0:at: nm put: desc]]]].
 	"SOURCE ORDER for a class a class statement built.  The sections above
 	read the holder, then the instance-side method dictionary, then the
 	metaclass's -- two of them hash-ordered -- so ``z = 1; def b; a = 2''
@@ -16435,6 +16449,34 @@ Object >> ___isBuiltinsType___ [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___isClassCallTransportOnly___: selectors in: aBehavior [
+	"Does every spelling of ``new'' (selectors) resolve in aBehavior only to a
+	BUILT-IN's method, or not at all?
+
+	A built-in takes a class call through its class-side varargs entry
+	``_new:kw:'' (CallAst >> ___hasVarargsClassConstructor___), and that is
+	also the varargs spelling of a Python ``new'', slot 7 of its selector
+	family.  So every built-in with that entry answered an attribute ``new''
+	CPython's type does not have: ``(1234).new'' was a handle on int(), and
+	hmac.digest(key, msg, 1234), which CPython refuses with ``AttributeError:
+	'int' object has no attribute 'new''', ran ``int(b'')'' and raised
+	ValueError (test_hmac).
+
+	A ``new'' a Python class defines -- a def, a @classmethod, a
+	@staticmethod -- is owned by that class and still reads.  So is a module's
+	``new'' function (hmac.new, hashlib.new), which the module branch of
+	___pyAttrLoad___: answers before anything asks this."
+
+	^ selectors @env0:allSatisfy: [:selector | | owner |
+		owner := aBehavior @env0:whichClassIncludesSelector: selector environmentId: 1.
+		owner == nil
+			or: [(owner @env0:isMeta
+					ifTrue: [owner @env0:thisClass]
+					ifFalse: [owner]) ___grailIsPythonClass___ not]]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___isDataDescriptorValue___: aValue [
 	"True when aValue -- a class attribute read RAW -- is a DATA descriptor:
@@ -16664,9 +16706,15 @@ Object >> ___isProtocolFallback___: aSym family: aFamily in: aBehavior [
 
 	True when aSym is a protocol dunder CPython's object does not itself
 	define, and every spelling of it (aFamily) resolves in aBehavior only to a
-	root or to a refusal."
+	root or to a refusal.
+
+	True too for ``new'' when it is only the CLASS-CALL TRANSPORT (#2748): see
+	___isClassCallTransportOnly___:in:.  Tested by SIZE first, so every other
+	name pays one comparison."
 
 	| name |
+	((aSym @env0:size) @env0:= 3 and: [aSym @env0:asSymbol == #new]) ifTrue: [
+		^ self ___isClassCallTransportOnly___: ({ aSym } @env0:, aFamily) in: aBehavior].
 	name := aSym @env0:asString.
 	((name @env0:size @env0:> 4)
 		and: [(name @env0:first == $_)

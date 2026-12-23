@@ -518,6 +518,14 @@ A run that names no app keeps today's semantics exactly:
 - `gemdb.root` is its own persistent dictionary and the main way into
   persistence.
 
+Code such a run commits keeps the module instance its functions run on. A
+function committed from it (in `gemdb.root`, say) reads the run's globals in a
+later session, and so do a nested def in it and the methods of a class
+defined in it (#2586): each reads the module instance its def or class
+statement ran in. A method of a module-level class does not: it reads the
+session's own `__main__`, which in a later session never ran, so a global
+there is a `NameError` (#1662).
+
 So nothing that works today changes, and the documented problems (§2) remain
 for programs that do not name an app. That is the trade: an app is what a
 program declares when it wants its globals to be the database.
