@@ -153,23 +153,6 @@ def big_rows():
 t('1 MB results equal what they copy', big_rows)
 
 
-def per_call(thunk, calls, give_up=None):
-    # Seconds per call: the best of five rounds of ``calls`` calls.  One
-    # slow round is a pause (a collection, a busy runner) and the other
-    # rounds outvote it.  Two rounds past twice ``give_up'' end the timing,
-    # so a quadratic operation fails without being timed five times.
-    best = None
-    for n in range(5):
-        start = time.perf_counter()
-        for _ in range(calls):
-            thunk()
-        took = (time.perf_counter() - start) / calls
-        best = took if best is None else min(best, took)
-        if give_up is not None and n >= 1 and best > 2 * give_up:
-            break
-    return best
-
-
 def calls_for(thunk, seconds):
     # The number of calls, doubling from one, that takes ``seconds''.
     calls = 1
@@ -182,16 +165,43 @@ def calls_for(thunk, seconds):
         calls *= 2
 
 
+def per_call(thunk, calls):
+    # Seconds per call over one round of ``calls'' calls.
+    start = time.perf_counter()
+    for _ in range(calls):
+        thunk()
+    return (time.perf_counter() - start) / calls
+
+
+def ratio(op, small, large, calls):
+    # The large operand's time per call over the small one's, each the best
+    # of five rounds.  The rounds alternate between the two, so a stretch
+    # in which the machine runs slowly (a busy CI runner) slows both alike,
+    # and one paused round is outvoted by the other four.  Two rounds past
+    # 128 times end the timing, so a quadratic fails without being timed
+    # five times.
+    fewer = max(1, calls // 16)
+    best_small = best_large = None
+    for n in range(5):
+        took = per_call(lambda: op(small), calls)
+        best_small = took if best_small is None else min(best_small, took)
+        took = per_call(lambda: op(large), fewer)
+        best_large = took if best_large is None else min(best_large, took)
+        if n >= 1 and best_large > 128 * best_small:
+            break
+    return best_large / best_small
+
+
 def linear(make, op):
     # 256 KB against 16 KB: about sixteen times as long per call when
     # linear, 256 times when quadratic.  The machine's speed cancels out.
     # A round of the small one lasts at least 2 ms, however fast one call
-    # is: a call that copies 16 KB once takes microseconds.  The operands
-    # are built before the clock starts.
+    # is: a call that copies 16 KB once takes microseconds.  A second
+    # measurement must agree before an operation counts as quadratic.  The
+    # operands are built before the clock starts.
     small, large = make(b'x' * (16 * KB)), make(b'x' * (256 * KB))
     calls = calls_for(lambda: op(small), 0.002)
-    limit = 64 * per_call(lambda: op(small), calls)
-    return per_call(lambda: op(large), max(1, calls // 16), limit) < limit
+    return ratio(op, small, large, calls) < 64 or ratio(op, small, large, calls) < 64
 
 
 def same(x):

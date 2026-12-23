@@ -4467,6 +4467,14 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 		@env0:at: #'GrailPendingClassBases'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: basesArray.
+	"NO ``metaclass='' AND A FIRST BASE THAT IS NO CLASS: CPython takes that
+	base's type as the metaclass, lifted to the most derived over every base,
+	and a Python class that is only called goes on as if it had been named
+	(importlib class >> ___implicitMetaclassOf___:, #3039)."
+	aMetaclass isNil ifTrue: [
+		((Python @env0:at: #importlib) @env0:___implicitMetaclassOf___: basesArray)
+			ifNotNil: [:implicit |
+				^ self ___grailPrepareNamespace___: implicit bases: basesArray keywords: kwargs]].
 	"A METACLASS THAT IS ONLY CALLED -- a function, or a class that is no
 	subclass of type -- gets the bases as written and decides everything
 	itself: __build_class__ refuses nothing on its behalf and calculates no
@@ -8969,6 +8977,9 @@ Object >> ___classBodyDefinitionalDelete___: aName [
 	>> ___pyAttrDelete___: scopes itself the same way and for the same reason."
 
 	| ns getterSym setterSym holder found meta |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aName) == aName ifFalse: [
+		^ self ___classBodyDefinitionalDelete___: #'_'].
 	found := false.
 	ns := self ___grailPendingNamespace___.
 	ns isNil ifFalse: [
@@ -9053,6 +9064,9 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	see ___classHolderAttrStore___ for what that costs."
 
 	| setterSym getterSym v |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aName) == aName ifFalse: [
+		^ self ___classBodyDefinitionalStore___: #'_' put: aValue].
 	"Through the class-body namespace first, when the class statement prepared
 	one.  Routing it HERE rather than at the two emission sites covers both the
 	single and the chained runtime store, and covers every compound form at once
@@ -9139,6 +9153,9 @@ Object >> ___classBodyDynamicRead___: aSym [
 	body's binding record (___classBodyDefinitionalDelete___:)."
 
 	| holder v record |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aSym) == aSym ifFalse: [
+		^ self ___classBodyDynamicRead___: #'_'].
 	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ nil].
 	holder := self @env0:perform: #___dynInstVars___ env: 1.
 	holder == nil ifTrue: [^ nil].
@@ -9198,6 +9215,9 @@ Object >> ___classBodyNameRead___: aSym [
 	tests/python/pydantic_phase6_walls.py)."
 
 	| ns v |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aSym) == aSym ifFalse: [
+		^ self ___classBodyNameRead___: #'_'].
 	ns := (self ___respondsTo___: #'___grailPendingNamespace___')
 		ifTrue: [self ___grailPendingNamespace___]
 		ifFalse: [nil].
@@ -11569,6 +11589,33 @@ Object >> ___grailCellFromReceiverFrames___: aSym [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailClassBodyKey___: aName [
+	"The key a class-body binding of aName is stored and read under: aName,
+	except for the parser's spellings of ``_''.  ``_'' is no Smalltalk
+	identifier, so the parser renames it to ``___unused___'' or, after a second
+	``def _'' or ``class _'', a numbered ``___unusedN___'' (PythonParser >>
+	underscoreDefName), and the class-body stores and reads are emitted with
+	that spelling.  In a class namespace every one of them is the one binding
+	``_'' (#2613), as in a module's (NameAst class >> ___bindingKeyFor___:), so
+	the definitional store, the class-body reads and the delete map them here.
+
+	The rule is NameAst class >> ___isUnderscoreBinding___:'s, and the two must
+	agree; it is repeated because this runs where the PythonAst classes are
+	not visible."
+
+	| s digits |
+	s := aName @env0:asString.
+	((s @env0:size @env0:>= 12)
+		and: [((s @env0:copyFrom: 1 to: 9) @env0:= '___unused')
+		and: [(s @env0:copyFrom: s @env0:size @env0:- 2 to: s @env0:size) @env0:= '___']])
+			ifFalse: [^ aName].
+	digits := s @env0:copyFrom: 10 to: s @env0:size @env0:- 3.
+	(digits @env0:allSatisfy: [:c | c @env0:isDigit]) ifFalse: [^ aName].
+	^ #'_'
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailClassBodyNames___ [
 	"The names the receiver class's own class statement bound, as Strings, or
@@ -12377,7 +12424,14 @@ Object >> ___grailHeaderBases___ [
 	``class C(TypedDict)'' calls the metaclass with (_TypedDict,) -- and that
 	resolved tuple is exactly what __bases__ already holds.  So a recorded
 	non-empty header defers to __bases__ (nil), and only ``no bases written'',
-	the one case __bases__ reports as (object,), is answered here."
+	the one case __bases__ reports as (object,), is answered here.
+
+	...AND A HEADER WITH A BASE THAT IS NO CLASS, which only a metaclass that
+	is only called is handed (importlib class >> ___storageBase:metaclass:bases:).
+	Such a base names nothing through __mro_entries__, so it is its own
+	resolution, and __bases__ cannot hold it: ``class K(a)'' builds on
+	PythonInstance, and __bases__ read (object,) where CPython calls
+	``type(a)('K', (a,), ns)'' (#3039)."
 
 	| tbl arr |
 	tbl := SessionTemps @env0:current @env0:at: #'GrailPendingClassBases' otherwise: nil.
@@ -12385,7 +12439,10 @@ Object >> ___grailHeaderBases___ [
 	arr := tbl @env0:at: self otherwise: nil.
 	arr == nil ifTrue: [^ nil].
 	tbl @env0:removeKey: self ifAbsent: [nil].
-	arr @env0:isEmpty ifFalse: [^ nil].
+	(arr @env0:isEmpty or: [arr @env0:anySatisfy: [:b |
+		(b @env0:isKindOf: Behavior) not
+			and: [(b @env1:___grailMroEntriesHook___) == nil]]])
+				ifFalse: [^ nil].
 	^ tuple @env0:withAll: arr
 
 ]

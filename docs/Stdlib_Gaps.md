@@ -97,8 +97,6 @@ the same name):
   approximate.
 - **shutil** — no metadata copying (copymode/copystat no-ops), no
   symlinks; copy2 == copy.
-- **csv** — dialects via kwargs only; no Sniffer; escapechar on the
-  write path only.
 - **queue** — poll-based blocking (no Condition in cooperative
   threading); SimpleQueue is an unbounded Queue.
 - **configparser** — no ExtendedInterpolation; fixed delimiters and

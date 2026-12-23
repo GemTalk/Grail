@@ -362,6 +362,8 @@ ClassDefAst >> ___classBodyAttributePairsOf___: stmt [
 	position recorded for it."
 
 	(self ___isClassBodyDeclaredNameStatement___: stmt) ifTrue: [^ #()].
+	"...and so is one that binds ``_'' (___isClassBodyUnderscoreStatement___:)."
+	(self ___isClassBodyUnderscoreStatement___: stmt) ifTrue: [^ #()].
 	^ stmt classBodyAttributePairs
 
 ]
@@ -1321,6 +1323,11 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	    finds a hook such as an enum's ``__new__'' or ``_missing_'' as a
 	    method the class compiled, and as a value it is lost.  So
 	    ``exec(''del __init__'')'' still raises NameError.
+	  * a ``def _'' (#2613).  ``_'' is no Smalltalk identifier, so the parser
+	    names the def ``___unused___'' or a numbered ``___unusedN___''
+	    (PythonParser >> underscoreDefName), and compiled to a method of that
+	    selector it left the class no attribute ``_''.  Built as a value it is
+	    stored through the definitional store, which keeps it under ``_''.
 
 	Such a statement is a RUNTIME statement of the walk, as a def in a
 	class-body ``try'' is: the function or class is built where it stands and
@@ -1349,7 +1356,9 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	body body doWithIndex: [:stmt :pos |
 		(((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
 			and: [stmt name notNil]) ifTrue: [
-				(self ___classBodyDeclaresElsewhere___: stmt name asSymbol)
+				((self ___classBodyDeclaresElsewhere___: stmt name asSymbol)
+					or: [(stmt isKindOf: FunctionDefAst)
+						and: [NameAst ___isUnderscoreBinding___: stmt name]])
 					ifTrue: [result add: stmt]
 					ifFalse: [
 						(stmt isKindOf: FunctionDefAst) ifTrue: [
@@ -3130,14 +3139,6 @@ ClassDefAst >> ___hdrTempForKeyword___: aKeyword [
 ]
 
 { #category : 'Grail-code generation' }
-ClassDefAst >> ___headerMayNameMetaclass___ [
-	"Does the header write ``metaclass='', or a ``**splat'' that may hold it?"
-
-	^ self ___hasKeywordSplat___ or: [self ___headerMetaclassKeyword___ notNil]
-
-]
-
-{ #category : 'Grail-code generation' }
 ClassDefAst >> ___headerMetaclassKeyword___ [
 	"The header's ``metaclass='' keyword node, or nil."
 
@@ -4309,6 +4310,10 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 	(self ___isClassBodyDeclaredNameStatement___: aStmt) ifTrue: [
 		reason := self ___irClassBodyRuntimeReason___: aStmt bound: boundNames.
 		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:declared:' , reason) asSymbol]].
+	"...and so is one binding ``_'' (___isClassBodyUnderscoreStatement___:)."
+	(self ___isClassBodyUnderscoreStatement___: aStmt) ifTrue: [
+		reason := self ___irClassBodyRuntimeReason___: aStmt bound: boundNames.
+		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:underscore:' , reason) asSymbol]].
 	((aStmt isKindOf: AssignAst)
 		and: [aStmt targets allSatisfy: [:t | t isKindOf: NameAst]]) ifTrue: [
 			"A global- or nonlocal-declared target is refused below with its
@@ -5421,6 +5426,9 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 	other than the plain declared assignment: every store in it finds its own
 	scope (#2353)."
 	(self ___isClassBodyDeclaredNameStatement___: aStatement) ifTrue: [^ true].
+	"A statement binding ``_'' (#2613): a class attribute ``_'' has no
+	accessor pair, so its every store is the definitional store's."
+	(self ___isClassBodyUnderscoreStatement___: aStatement) ifTrue: [^ true].
 	"A def the body takes back with a later ``del'' (#2402): built as a value
 	where it stands and stored on the class, so the ``del'' has a binding to
 	take (___classBodyValueBindings___).  One of a declared name is not: its
@@ -5513,6 +5521,36 @@ ClassDefAst >> ___isClassBodyRuntimeUnpackAt___: aPosition [
 	^ (stmt isKindOf: AssignAst)
 		and: [stmt isPlainNameUnpack
 		and: [self ___isClassBodyRuntimeStatement___: stmt]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isClassBodyUnderscoreStatement___: stmt [
+	"Is stmt a top-level class-body statement that binds ``_'' in the class
+	scope -- ``_ = v'', ``_: int = v'', ``_ += 1'', ``(_, a) = v'', ``import m
+	as _'', a loop or ``with'' that binds it -- other than a ``def'' or
+	``class'' (___classBodyValueBindings___) or an ``if''?
+
+	``_'' is no Smalltalk identifier, so the parser renames it to
+	``___unused___'' (PythonParser >> underscoreDefName), and that spelling
+	was the attribute: an accessor pair named ``___unused___'', so C._ did
+	not exist (#2613).  A class attribute ``_'' can have no accessor pair, so
+	such a statement is a RUNTIME statement, as one binding a ``global''
+	name is: it carries no attribute pairs, and each of its stores goes
+	through the definitional store, which keeps every spelling of ``_'' under
+	``_'' (object >> ___classBodyDefinitionalStore___:put:).  An ``if'' has
+	its own emit, whose stores already go there.  A ``_'' the body declared
+	``global'' or ``nonlocal'' is that case and not this one."
+
+	((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst]) ifTrue: [^ false].
+	(stmt isKindOf: IfAst) ifTrue: [^ false].
+	"Top-level only: a statement in an ``if'' branch is the branch emit's to
+	store, and asked here too it was stored twice."
+	(body notNil and: [body body includesIdentical: stmt]) ifFalse: [^ false].
+	(self ___isClassBodyDeclaredNameStatement___: stmt) ifTrue: [^ false].
+	^ (self ___classBodyNamesIn___: stmt unbindingOnly: false) anySatisfy: [:n |
+		(NameAst ___isUnderscoreBinding___: n)
+			and: [(self ___classBodyDeclaresElsewhere___: n asSymbol) not]]
 
 ]
 
@@ -6550,7 +6588,7 @@ ClassDefAst >> classAnnotationPairs [
 	body body do: [:stmt |
 		((stmt isKindOf: AnnAssignAst) and: [stmt ___isSimpleAnnotation___])
 			ifTrue: [pairs add:
-				stmt target id asString -> stmt annotation ___annotationSourceString___]].
+				(NameAst ___writtenSpellingOf___: stmt target id) -> stmt annotation ___annotationSourceString___]].
 	^ pairs
 
 ]
@@ -7677,7 +7715,9 @@ ClassDefAst >> emitNestedClass: aClassDef on: e [
 	 AttributeError and the class could not be reached at all."
 	e statement: [
 		e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: self ___stVarName___] with: {
-			[e symbol: (aClassDef ___manglePrivate___: aClassDef name) asString].
+			"A ``class _'' is stored as ``_'', whatever the parser spelled it
+			(NameAst class >> ___bindingKeyFor___:, #2613)."
+			[e symbol: (NameAst ___bindingKeyFor___: (aClassDef ___manglePrivate___: aClassDef name)) asString].
 			[e var: aClassDef ___stVarName___]}].
 	"No __qualname__ store here.  The nested class stamps its OWN dotted
 	name during its own emit, from the lexical scope stack -- this class's
@@ -9134,17 +9174,25 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst inBasesEmit: true.
 		[self printSuperclassOn: e]
 			ensure: [CallAst inBasesEmit: (savedBasesFlag == true)]]].
-	"A header that may name a metaclass asks the runtime which class to build
-	on: a metaclass that is only called is handed the bases as written, and a
-	base that is no class must not be subclassed (importlib class >>
-	___storageBase:metaclass:)."
-	(self ___headerMayNameMetaclass___ and: [bases notEmpty]) ifTrue: [
+	"A header with bases asks the runtime which class to build on: a metaclass
+	that is only called is handed the bases as written, and a base that is no
+	class must not be subclassed (importlib class >>
+	___storageBase:metaclass:bases:).  Every header with bases, not only one
+	that names a metaclass: with no keyword, CPython takes the metaclass from
+	the first base, and a first base that is no class can name a class that is
+	only called (#3039).  The same bases __prepare__ is handed."
+	bases notEmpty ifTrue: [
 		| written |
 		written := superclass.
 		superclass := [e paren: [
-			e send: #'___storageBase:metaclass:' env: 0
+			e send: #'___storageBase:metaclass:bases:' env: 0
 				to: [self ___emitImportlibOn___: e]
-				with: {written. [self ___emitHeaderMetaclassOn___: e]}]]].
+				with: {
+					written.
+					[self ___emitHeaderMetaclassOn___: e].
+					[e var: ((bases size = 1 and: [self ___hasStarredBase___ not])
+						ifTrue: ['___hdrBases___']
+						ifFalse: ['___hdrResolved___'])]}]]].
 	"``___subclass___:'' is an env-1 method on Class (see Class.gs).
 	The bare send used to work for built-in classes whose metaclass
 	chain reached Class via env-0 dispatch, but Grail-built parents
@@ -10509,7 +10557,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 											(stmt isKindOf: AnnAssignAst) and: [stmt target isKindOf: NameAst]])
 										collect: [:stmt |
 											{#'at:put:'.
-											{[e string: stmt target id asString].
+											{[e string: (NameAst ___writtenSpellingOf___: stmt target id)].
 											[e stringIndentedByStream: (stmt annotation ___unparse___: 4)]}.
 											0}])
 										, {{#yourself. #(). 0}}]]}]]
@@ -11131,15 +11179,18 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	del a; a = 3'' orders the class's __dict__ b, a (test_class
 	test_definition_order_after_deletion).  Such a name still counts as bound
 	twice, as it does for CPython's _EnumDict, whose member list a del does
-	not touch."
+	not touch.
+
+	Every spelling the parser gives ``_'' is the one name ``_'' here, as in the
+	class's namespace (NameAst class >> ___bindingKeyFor___:, #2613)."
 	[:orderNames :repeated | | seen |
 	seen := Set new.
 	body body do: [:stmt |
 		(stmt isKindOf: DeleteAst) ifTrue: [
 			stmt targets do: [:tgt |
 				(tgt isKindOf: NameAst) ifTrue: [
-					orderNames remove: tgt ___mangledId___ asSymbol ifAbsent: []]]].
-		stmt ___boundTargetNames___ do: [:nm |
+					orderNames remove: (NameAst ___bindingKeyFor___: tgt ___mangledId___) ifAbsent: []]]].
+		(stmt ___boundTargetNames___ collect: [:each | NameAst ___bindingKeyFor___: each]) do: [:nm |
 			(seen includes: nm)
 				ifTrue: [(repeated includes: nm) ifFalse: [repeated add: nm]]
 				ifFalse: [seen add: nm].

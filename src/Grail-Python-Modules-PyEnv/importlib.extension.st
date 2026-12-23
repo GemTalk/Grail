@@ -237,7 +237,14 @@ importlib class >> ___exactCaseEntry___: anEntry under: root path: joined [
 
 	Asked only once the file is known to exist, so a miss costs nothing and a
 	hit one directory listing.  When the listing cannot be read, answers true:
-	the old answer, not a refusal."
+	the old answer, not a refusal.
+
+	The listing is DECODED from UTF-8 (``utf8Results: true''), so a name that
+	is not ASCII compares equal to the module's.  Undecoded, ``café.py'' came
+	back as its eight bytes, matched nothing, and ``import café'' raised
+	ModuleNotFoundError while importlib.util.find_spec found the file; a
+	package ``pkgé'' imported as an empty namespace package (#2784).  A
+	directory whose names do not all decode is listed undecoded, as before."
 
 	| idx dir names |
 	"An empty name (``__import__('')'' reaches here) has no entry to check;
@@ -247,7 +254,10 @@ importlib class >> ___exactCaseEntry___: anEntry under: root path: joined [
 	dir := (idx @env0:isNil or: [idx @env0:= 0])
 		ifTrue: [root]
 		ifFalse: [(root @env0:, '/') @env0:, (joined @env0:copyFrom: 1 to: idx @env0:- 1)].
-	names := GsFile @env0:_contentsOfServerDirectory: dir expandPath: false utf8Results: false.
+	names := [GsFile @env0:_contentsOfServerDirectory: dir expandPath: false utf8Results: true]
+		@env0:on: Error do: [:e | e @env0:return: nil].
+	(names @env0:isKindOf: Array) ifFalse: [
+		names := GsFile @env0:_contentsOfServerDirectory: dir expandPath: false utf8Results: false].
 	(names @env0:isKindOf: Array) ifFalse: [^ true].
 	^ names @env0:anySatisfy: [:n | n @env0:asString @env0:= anEntry @env0:asString]
 
@@ -447,9 +457,25 @@ importlib class >> ___grailBundledRoots___ [
 { #category : 'Grail-Module Loading' }
 importlib class >> ___grailOwnedPathFor___: aName [
 	"The source path for aName IF Grail itself ships it, else nil.  Same probe
-	as ___moduleNameToPath___:, restricted to ___grailOwnRoots___."
+	as ___moduleNameToPath___:, restricted to ___grailOwnRoots___.
 
-	^ self ___probeSourcePathFor___: aName roots: self ___grailOwnRoots___
+	So for a dotted name whose parent is a loaded package, the probe is of the
+	entries of its __path__ that ARE Grail's own copy of that package -- an
+	own root followed by the parent's parts.  A package Grail ships answers
+	exactly that.  One that does not, but is spelled like a directory of
+	Grail's, gets none of Grail's modules (#1433)."
+
+	| entries parts own owned |
+	entries := self ___parentEntriesIfPackage___: aName.
+	entries == nil ifTrue: [
+		^ self ___probeSourcePathFor___: aName roots: self ___grailOwnRoots___].
+	parts := $. @env0:split: aName.
+	own := self ___grailOwnRoots___ @env0:collect: [:root |
+		(root @env0:, '/') @env0:,
+			('/' @env0:join: (parts @env0:copyFrom: 1 to: parts @env0:size - 1))].
+	owned := entries @env0:select: [:entry | own @env0:includes: entry].
+	owned @env0:isEmpty ifTrue: [^ nil].
+	^ self ___probeSourcePathFor___: parts @env0:last roots: owned
 
 ]
 
@@ -730,6 +756,23 @@ importlib class >> ___isUnimportedSubmodule___: aValue named: aDottedName [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___loadedParentOf___: aName [
+	"The parent module of a dotted name if it is loaded, else nil -- nil also
+	for a top-level name, and for None in sys.modules, which ___parentModule___:of:
+	reports."
+
+	| parts parent |
+	(aName @env0:includes: $.) ifFalse: [^ nil].
+	parts := $. @env0:split: aName.
+	parent := [self @env1:lookupModule:
+			('.' @env0:join: (parts @env0:copyFrom: 1 to: parts @env0:size - 1))]
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	parent == None ifTrue: [^ nil].
+	^ parent
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___loadEmptyMainModule___ [
 	"Register an EMPTY ``__main__'' for a session that is running no script:
 	the one every session starts with (sys class >> modules), and the one
@@ -994,18 +1037,25 @@ importlib class >> ___moduleNameToPath___: aName [
 	module Grail ships (CPython protects its builtin and frozen modules the same
 	way, by putting their finders ahead of PathFinder).
 
-	A DOTTED name is looked for first in its parent's __path__, which is the
-	only place CPython looks.  Joining the parts onto each root finds the same
-	file whenever the parent is the directory its name spells, which is the
-	usual case.  It finds nothing when a package's __path__ points somewhere
-	else.  setuptools is the census case: its meta-path finder puts
-	setuptools._distutils into sys.modules as ``distutils'', and then imports
-	``distutils.core'', which exists only under setuptools/_distutils.  The
-	root search is kept after it, so a name it used to find is still found."
+	A DOTTED name whose parent is a loaded package is looked for in that
+	package's __path__ and nowhere else, as in CPython.  Joining the parts onto
+	each root finds the same file whenever the parent is the directory its name
+	spells, which is the usual case, and two kinds of package tell them apart.
+	One whose __path__ points somewhere else: setuptools' meta-path finder puts
+	setuptools._distutils into sys.modules as ``distutils'', then imports
+	``distutils.core'', which exists only under setuptools/_distutils (#1523).
+	And one whose name is spelled again under a later root: with ``c1/pk'' and
+	``c2/pk'' both on sys.path, ``pk'' is c1's, and ``pk.mod'' that only c2
+	holds is not found -- the root search answered c2/pk/mod.py, a module of
+	another package (#1433).  test_namespace_pkgs' LegacySupport is that case.
 
-	| fromParent |
-	fromParent := self ___probeParentPathFor___: aName.
-	fromParent == nil ifFalse: [^ fromParent].
+	A parent that is loaded but is a module, with no __path__, has no
+	submodules.  The roots are still searched for a dotted name whose parent
+	is not loaded (___parentEntriesIfPackage___:): Grail's own resolution of a
+	name it has not imported yet, by ___sourceHashNowOf___: for one."
+
+	(self ___parentEntriesIfPackage___: aName) == nil
+		ifFalse: [^ self ___probeParentPathFor___: aName].
 	^ self ___probeSourcePathFor___: aName roots: self ___importSearchRoots___
 
 ]
@@ -1020,6 +1070,12 @@ importlib class >> ___moduleNameToSoPath___: aName [
 	``<root>/numpy/_core/'' and we glob for a basename matching
 	``_multiarray_umath.*.so'' (the CPython ``.cpython-<ver>-<plat>.so'' /
 	``.abi3.so'' / bare ``.so'' suffixes).  Returns the full path or nil.
+
+	When the parent is a loaded package, its __path__ entries take the place
+	of the roots, as in ___moduleNameToPath___:.  Every root's copy of the
+	package was searched, so Grail's markupsafe bound the ``_speedups'' binary
+	of an unrelated CPython install on sys.path, built against that install's
+	markupsafe (#1433).
 
 	Returns via a local rather than ``^'' out of the do: block — this is
 	reachable from the CPython shim's PyInit user-action callback, where a
@@ -1039,18 +1095,24 @@ importlib class >> ___moduleNameToSoPath___: aName [
 	((GsFile @env0:existsOnServer: filePath) == true) ifTrue: [^ filePath].
 
 	parts := $. @env0:split: aName.
-	joined := '/' @env0:join: parts.
 	leaf := parts @env0:last.
-	dirPart := (parts @env0:size @env0:> 1)
-		ifTrue: ['/' @env0:join: (parts @env0:copyFrom: 1 to: parts @env0:size - 1)]
-		ifFalse: [nil].
-	searchRoots := (OrderedCollection @env0:new)
-		@env0:add: gd;
-		@env0:add: (gd @env0:, '/src/python/stdlib');
-		@env0:addAll: self extraSearchRoots;
-		@env0:addAll: self ___sysPathRoots___;
-		@env0:addAll: self ___grailBundledRoots___;
-		@env0:yourself.
+	searchRoots := self ___parentEntriesIfPackage___: aName.
+	searchRoots == nil
+		ifTrue: [
+			joined := '/' @env0:join: parts.
+			dirPart := (parts @env0:size @env0:> 1)
+				ifTrue: ['/' @env0:join: (parts @env0:copyFrom: 1 to: parts @env0:size - 1)]
+				ifFalse: [nil].
+			searchRoots := (OrderedCollection @env0:new)
+				@env0:add: gd;
+				@env0:add: (gd @env0:, '/src/python/stdlib');
+				@env0:addAll: self extraSearchRoots;
+				@env0:addAll: self ___sysPathRoots___;
+				@env0:addAll: self ___grailBundledRoots___;
+				@env0:yourself]
+		ifFalse: [
+			joined := leaf.
+			dirPart := nil].
 	result := nil.
 	searchRoots @env0:do: [:root | | base dir entries |
 		result @env0:isNil ifTrue: [
@@ -1091,24 +1153,28 @@ importlib class >> ___namespacePortionsFor___: aName [
 	back nil.  That ordering IS the PEP's rule that a regular module or
 	package anywhere on the path beats a namespace package: the scan records
 	portions as it goes, but the moment it finds real source it stops and
-	the portions are discarded."
+	the portions are discarded.
 
-	| pathParts joined searchRoots portions |
+	For a dotted name whose parent is a loaded package, the directories are
+	looked for in its __path__ and nowhere else, for the reasons
+	___moduleNameToPath___: gives.  setuptools' ``distutils.compilers.C'' is
+	two namespace levels under an aliased parent."
+
+	| pathParts joined searchRoots portions parentEntries |
 	"No directory is named with a NUL -- see ___probeSourcePathFor___:roots:."
 	(aName @env0:includes: (Character @env0:codePoint: 0)) ifTrue: [^ #()].
 	pathParts := $. @env0:split: aName.
+	portions := OrderedCollection @env0:new.
+	parentEntries := self ___parentEntriesIfPackage___: aName.
+	parentEntries == nil ifFalse: [
+		parentEntries @env0:do: [:entry | | dir |
+			dir := (entry @env0:, '/') @env0:, pathParts @env0:last.
+			((GsFile @env0:isServerDirectory: dir) == true)
+				ifTrue: [(portions @env0:includes: dir)
+					ifFalse: [portions @env0:add: dir]]].
+		^ portions @env0:asArray].
 	joined := '/' @env0:join: pathParts.
 	searchRoots := self ___importSearchRoots___.
-	portions := OrderedCollection @env0:new.
-	"The parent's __path__ first, for the reason ___moduleNameToPath___: gives:
-	it is where CPython looks, and it can name directories the joined name
-	does not.  setuptools' ``distutils.compilers.C'' is two namespace levels
-	under an aliased parent."
-	(self ___parentPathEntriesFor___: aName) @env0:do: [:entry | | dir |
-		dir := (entry @env0:, '/') @env0:, pathParts @env0:last.
-		((GsFile @env0:isServerDirectory: dir) == true)
-			ifTrue: [(portions @env0:includes: dir)
-				ifFalse: [portions @env0:add: dir]]].
 	searchRoots @env0:do: [:root | | dir |
 		dir := (root @env0:, '/') @env0:, joined.
 		"isServerDirectory: answers NIL for a path that does not exist, so
@@ -1118,6 +1184,40 @@ importlib class >> ___namespacePortionsFor___: aName [
 			ifTrue: [(portions @env0:includes: dir)
 				ifFalse: [portions @env0:add: dir]]].
 	^ portions @env0:asArray
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___parentEntriesIfPackage___: aName [
+	"The directories a dotted name's module is looked for in: the loaded
+	parent's __path__, as an Array of strings -- empty when that __path__ is,
+	as json's is (``json class >> ___isPythonPackage___''), and when the
+	parent has none, being a module and not a package, so that nothing is a
+	submodule of it (___parentIsNoPackage___:).  Nil for a top-level name and
+	for a parent that is not loaded: the resolvers then search their roots
+	instead (___moduleNameToPath___:)."
+
+	| parent parentPath |
+	parent := self ___loadedParentOf___: aName.
+	parent == nil ifTrue: [^ nil].
+	parentPath := [parent @env1:___pyAttrLoad___: #'__path__']
+		@env0:on: AbstractException do: [:e | e @env0:return: None].
+	(parentPath == nil or: [parentPath == None]) ifTrue: [^ #()].
+	^ self ___stringListFrom___: parentPath
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___parentIsNoPackage___: aName [
+	"Whether a dotted name's parent is loaded and is a module with no
+	__path__, for CPython's ``No module named 'a.b'; 'a' is not a package''
+	(___moduleNotFoundMessage___:)."
+
+	| parent |
+	parent := self ___loadedParentOf___: aName.
+	parent == nil ifTrue: [^ false].
+	^ ([parent @env1:___pyAttrLoad___: #'__path__']
+		@env0:on: AbstractException do: [:e | e @env0:return: None]) == None
 
 ]
 
@@ -1146,11 +1246,10 @@ importlib class >> ___parentPathEntriesFor___: aName [
 	Empty for a top-level name and for a parent that is not loaded or has no
 	__path__."
 
-	| parentPath |
-	(aName @env0:includes: $.) ifFalse: [^ #()].
-	parentPath := self ___parentSearchPathFor___: aName.
-	(parentPath == nil or: [parentPath == None]) ifTrue: [^ #()].
-	^ self ___stringListFrom___: parentPath
+	| entries |
+	entries := self ___parentEntriesIfPackage___: aName.
+	entries == nil ifTrue: [^ #()].
+	^ entries
 
 ]
 
@@ -1999,6 +2098,43 @@ importlib >> ___reloadNamespacePackage___: aModule named: aName [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib >> ___relocateForReload___: aModule named: aName [
+	"For reload: when the file aModule was loaded from is no longer there, the
+	module is found again and takes the attributes of where it is found now
+	-- __file__, __spec__, __loader__, __cached__, and __path__ for a package
+	-- as CPython's reload does, which finds the spec every time.  Answers the
+	path found.  test_api's test_reload_location_changed turns ``spam.py''
+	into ``spam/__init__.py'' and reloads.
+
+	Found nowhere, it raises CPython's ModuleNotFoundError naming the module.
+	Reading the missing file raised a Smalltalk error no Python handler saw,
+	so that test's ``with'' blocks never ran their exits, and the sys.path
+	entry and directory it left behind made a later test import a stale
+	``spam'' (#1433)."
+
+	| newPath msg mnfe |
+	newPath := importlib ___moduleNameToPath___: aName.
+	newPath == nil ifTrue: [
+		msg := 'spec not found for the module ' @env0:,
+			((builtins @env0:___instance___) @env1:repr: aName) @env0:asString.
+		mnfe := ModuleNotFoundError @env1:___new___.
+		mnfe @env1:___args___: { msg }.
+		mnfe @env0:dynamicInstVarAt: #'name' put: aName.
+		^ mnfe @env1:___signal___: msg].
+	importlib
+		@env0:___initModuleAttrsFrom___: (importlib
+			@env0:___specFor___: aName
+			origin: newPath
+			loader: (PySourceFileLoader @env0:name: aName path: newPath)
+			locations: ((newPath @env0:endsWith: '/__init__.py')
+				ifTrue: [{ newPath @env0:copyFrom: 1 to: newPath @env0:size - '/__init__.py' @env0:size }]
+				ifFalse: [nil]))
+		on: aModule.
+	^ newPath
+
+]
+
 { #category : 'Grail-Private' }
 importlib >> ___resolve_name___: name package: package [
 	"import_module's relative form: ``name'' starts with one dot per level
@@ -2135,6 +2271,9 @@ importlib >> reload: aModule [
 	(importlib @env0:___grailNeedsNamespaceOf___: name) ifTrue: [
 		^ importlib @env0:___grailInNamespaceOf___: name do: [self reload: aModule]].
 	path == None ifTrue: [^ self ___reloadNamespacePackage___: aModule named: name].
+	"The file it was loaded from may be gone (___relocateForReload___:named:)."
+	((GsFile @env0:existsOnServer: path @env0:asString) == true)
+		ifFalse: [path := self ___relocateForReload___: aModule named: name].
 	"Canonical modules (doc par.10.5): reload IS the explicit re-execution
 	path.  Force the emitted class-def probes COLD for the duration of the
 	body re-run (a #match verdict left over from import would bind the
