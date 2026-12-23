@@ -943,8 +943,7 @@ FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
 					ifFalse: [
 						e send: #'___moduleAttrLoad___:' env: 1
 							to: [e paren: [
-								e send: #'___instance___' env: 0
-									to: [e var: CallAst moduleClassBeingCompiled name]]]
+								CallAst ___emitModuleInstanceOn___: e]]
 							with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]]]}]
 
 ]
@@ -1359,10 +1358,7 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 		or: [self ___decoratorNameIsUnboundInModule___: deco]) ifTrue: [
 			^ aBuilder
 				send: #'___moduleAttrLoad___:'
-				to: (aBuilder
-					send: #'___instance___'
-					to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-					with: { } env: 0)
+				to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 				with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) } env: 1].
 	(aBuilder leafFor: deco asSymbol) ifNotNil: [:l | ^ aBuilder var: l].
 	^ aBuilder globalNamed: deco asSymbol
@@ -1614,10 +1610,7 @@ FunctionDefAst >> ___emitIRModuleDecoratorChain___: decoList index: i pre: preLe
 	i > decoList size ifTrue: [
 		^ aBuilder
 			send: #'___moduleAttrLoad___:'
-			to: (aBuilder
-				send: #'___instance___'
-				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-				with: { } env: 0)
+			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 			with: { aBuilder obj: name asSymbol } env: 1].
 	node := (self ___decoratorNodeFor___: decoList index: i) ifNil: [self].
 	aBuilder atNode: node.
@@ -6022,7 +6015,7 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 	(self ___decoratorNameIsUnboundInModule___: aSymbol) ifTrue: [
 		^ e paren: [
 			e send: #'___moduleAttrLoad___:' env: 1
-				to: [e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name]]
+				to: [CallAst ___emitModuleInstanceOn___: e]
 				with: {[e symbol: (NameAst ___bindingKeyFor___: aSymbol) asString]}]].
 	e var: aSymbol asString
 
@@ -10125,8 +10118,8 @@ FunctionDefAst >> printDecoratorChainOn: aStream decorators: decoList index: i [
 		modName := CallAst moduleClassBeingCompiled name.
 		aStream
 			nextPutAll: '((';
-			nextPutAll: modName;
-			nextPutAll: ' @env0:___instance___) @env1:___moduleAttrLoad___: #''';
+			nextPutAll: CallAst ___moduleInstanceSource___;
+			nextPutAll: ') @env1:___moduleAttrLoad___: #''';
 			nextPutAll: name;
 			nextPutAll: ''')'.
 		^ self].
@@ -10199,7 +10192,7 @@ FunctionDefAst >> printDecoratorReceiverWith: e deco: deco [
 				e paren: [
 					e send: #'___moduleAttrLoad___:' env: 1
 						to: [e paren: [
-							e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name]]]
+							CallAst ___emitModuleInstanceOn___: e]]
 						with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]
 			]
 			ifFalse: [self ___printDecoratorNameWith___: e name: deco].
@@ -11440,8 +11433,8 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 							ifTrue: [
 								aStream
 									nextPutAll: '((';
-									nextPutAll: CallAst moduleClassBeingCompiled name;
-									nextPutAll: ' @env0:___instance___) @env1:___moduleAttrLoad___: #''';
+									nextPutAll: CallAst ___moduleInstanceSource___;
+									nextPutAll: ') @env1:___moduleAttrLoad___: #''';
 									nextPutAll: (NameAst ___bindingKeyFor___: deco);
 									nextPutAll: ''')'
 							]

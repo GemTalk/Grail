@@ -31,12 +31,22 @@ UnboundMethod class >> ___builtinDataDescriptorRead___: aClass selector: aSym de
 	computed attribute and no Python class defines it (aDefiner, the class
 	whose method the read found, is not one): the descriptor of the first
 	class in aClass's MRO that has one, as CPython's lookup finds int's
-	``real'' for bool and for a Python subclass of int.  nil otherwise, at
-	the cost of one scan of a short table for any other name."
+	``real'' for bool and for a Python subclass of int.  nil otherwise.
 
-	| mro |
-	(self ___builtinDataDescriptorSpecs___
-		@env0:anySatisfy: [:each | (each @env0:at: 2) == aSym]) ifFalse: [^ nil].
+	Every read of a method off a class asks, so the table's names are a set,
+	built once per session: a scan of the table cost 0.85us of the 4-10us
+	such a read takes, and a set lookup 0.03us."
+
+	| mro names |
+	names := SessionTemps @env0:current
+		@env0:at: #'GrailBuiltinDataDescriptorNames' otherwise: nil.
+	names == nil ifTrue: [
+		names := IdentitySet @env0:new.
+		self ___builtinDataDescriptorSpecs___ @env0:do: [:each |
+			names @env0:add: (each @env0:at: 2)].
+		SessionTemps @env0:current
+			@env0:at: #'GrailBuiltinDataDescriptorNames' put: names].
+	(names @env0:includes: aSym) ifFalse: [^ nil].
 	aDefiner ___grailIsPythonClass___ ifTrue: [^ nil].
 	mro := [aClass @env1:___pyAttrLoad___: #'__mro__']
 		@env0:on: AbstractException do: [:ex |
@@ -54,13 +64,25 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 	"CPython's built-in types whose attributes are computed rather than
 	methods: each entry is (Smalltalk class name, attribute, kind, doc), where
 	kind is #getset (a PyGetSetDef) or #member (a PyMemberDef, a struct
-	field), and doc is CPython 3.14's.  Grail implements each as a unary
-	method, which an instance read performs (___pythonValueAttrs___); a read
-	off the CLASS answers the descriptor (___builtinDataDescriptorOn___:selector:).
+	field), and doc is CPython 3.14's (nil where CPython's is None).  Grail
+	implements each as a unary method, which an instance read performs
+	(___pythonValueAttrs___); a read off the CLASS answers the descriptor
+	(___builtinDataDescriptorOn___:selector:).
 
 	By class NAME, and ___builtinDataDescriptorOn___:selector: refuses a
 	Python class, so a class statement that reuses one of these names does
-	not reach it."
+	not reach it.  A subclass finds its base's entry through its MRO --
+	``FileNotFoundError.errno'' is OSError's member, as in CPython -- so each
+	attribute is listed once, under the type CPython's dict holds it in:
+	UnicodeError's three subclasses each have their own, and UnicodeError
+	none.
+
+	The descriptor reaches the instance through its own store, so a member
+	CPython lets one set (``OSError.errno.__set__(e, 7)'') sets, and one it
+	does not (``range.start'') refuses with the instance's ``readonly
+	attribute''.  The exceptions', range's, slice's and property's were
+	method descriptors here, which pydoc and inspect call methods
+	(test_pydoc TestDescriptions)."
 
 	^ #(
 		#(#Integer #real #getset 'the real part of a complex number')
@@ -74,7 +96,46 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#FileIO #closed #getset 'True if the file is closed')
 		#(#FileIO #closefd #getset 'True if the file descriptor will be closed by close().')
 		#(#FileIO #mode #getset 'String giving the file mode')
-		#(#FileIO #'_blksize' #getset 'Stat st_blksize if available'))
+		#(#FileIO #'_blksize' #getset 'Stat st_blksize if available')
+		#(#Interval #start #member nil)
+		#(#Interval #stop #member nil)
+		#(#Interval #step #member nil)
+		#(#slice #start #member nil)
+		#(#slice #stop #member nil)
+		#(#slice #step #member nil)
+		#(#PropertyDescriptor #fget #member nil)
+		#(#PropertyDescriptor #fset #member nil)
+		#(#PropertyDescriptor #fdel #member nil)
+		#(#BaseException #args #getset nil)
+		#(#BaseExceptionGroup #message #member 'exception message')
+		#(#BaseExceptionGroup #exceptions #member 'nested exceptions')
+		#(#StopIteration #value #member 'generator return value')
+		#(#SystemExit #code #member 'exception code')
+		#(#ImportError #name #member 'module name')
+		#(#ImportError #path #member 'module path')
+		#(#ImportError #'name_from' #member 'name imported from module')
+		#(#OSError #errno #member 'POSIX exception code')
+		#(#OSError #strerror #member 'exception strerror')
+		#(#OSError #filename #member 'exception filename')
+		#(#OSError #filename2 #member 'second exception filename')
+		#(#NameError #name #member 'name')
+		#(#AttributeError #name #member 'attribute name')
+		#(#AttributeError #obj #member 'object')
+		#(#UnicodeEncodeError #encoding #member 'exception encoding')
+		#(#UnicodeEncodeError #object #member 'exception object')
+		#(#UnicodeEncodeError #start #member 'exception start')
+		#(#UnicodeEncodeError #end #member 'exception end')
+		#(#UnicodeEncodeError #reason #member 'exception reason')
+		#(#UnicodeDecodeError #encoding #member 'exception encoding')
+		#(#UnicodeDecodeError #object #member 'exception object')
+		#(#UnicodeDecodeError #start #member 'exception start')
+		#(#UnicodeDecodeError #end #member 'exception end')
+		#(#UnicodeDecodeError #reason #member 'exception reason')
+		#(#UnicodeTranslateError #encoding #member 'exception encoding')
+		#(#UnicodeTranslateError #object #member 'exception object')
+		#(#UnicodeTranslateError #start #member 'exception start')
+		#(#UnicodeTranslateError #end #member 'exception end')
+		#(#UnicodeTranslateError #reason #member 'exception reason'))
 ]
 
 { #category : 'Grail-Instance Creation' }
