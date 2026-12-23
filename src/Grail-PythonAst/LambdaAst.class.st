@@ -315,14 +315,14 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 	code := aBuilder send: #'___setFlags___:' to: code
 		with: { aBuilder obj: self ___coFlags___ } env: 0.
 	code := aBuilder send: #'___setVarnames___:' to: code
-		with: { aBuilder obj: self ___coVarnames___ } env: 0.
+		with: { aBuilder obj: (self ___coVarnames___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0.
 	self ___coCellvars___ isEmpty ifFalse: [
 		code := aBuilder send: #'___setCellvars___:' to: code
-			with: { aBuilder obj: self ___coCellvars___ } env: 0].
+			with: { aBuilder obj: (self ___coCellvars___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
 	freeNames := self ___snapshotFreeVariableNames___.
 	freeNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setFreevars___:' to: code
-			with: { aBuilder obj: self ___coFreevars___ } env: 0].
+			with: { aBuilder obj: (self ___coFreevars___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
 	specs add: { #'___pyCode___:'. { code }. 0 }.
 	"The parameter spec, as the text path stamps it (printSmalltalkOn:)."
 	[ | specDef |
@@ -379,11 +379,11 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 				to: (aBuilder send: #isNil to: (aBuilder var: kwLeaf) with: { } env: 0)
 				with: { } env: 0)
 			then: [aBuilder add: (aBuilder send: #includesKey: to: (aBuilder var: kwLeaf)
-				with: { aBuilder obj: pname } env: 0)]].
+				with: { aBuilder obj: (NameAst ___writtenSpellingOf___: pname) } env: 0)]].
 	raise := [:pname :kind |
 		aBuilder send: #'___signalMissingArguments___:kind:qualifiedName:'
 			to: (aBuilder globalNamed: #TypeError)
-			with: { aBuilder obj: (Array with: pname). aBuilder obj: kind. aBuilder obj: qual }].
+			with: { aBuilder obj: (Array with: (NameAst ___writtenSpellingOf___: pname)). aBuilder obj: kind. aBuilder obj: qual }].
 	firstWithDefault > 1 ifTrue: [
 		aBuilder if: (aBuilder send: #< to: posSize value with: { aBuilder obj: firstWithDefault - 1 } env: 0)
 			then: [
@@ -393,7 +393,7 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 					with: {
 						aBuilder var: posLeaf.
 						aBuilder var: kwLeaf.
-						aBuilder obj: (posNames copyFrom: 1 to: firstWithDefault - 1) asArray.
+						aBuilder obj: ((posNames copyFrom: 1 to: firstWithDefault - 1) collect: [:n | NameAst ___writtenSpellingOf___: n]) asArray.
 						aBuilder obj: (nPosonly min: firstWithDefault - 1).
 						aBuilder obj: qual })]].
 	posNames doWithIndex: [:pname :i |
@@ -409,7 +409,7 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 				ifTrue: [aBuilder
 					ifValue: (kwGate value: pname)
 					then: [aBuilder add: (aBuilder send: #at: to: (aBuilder var: kwLeaf)
-						with: { aBuilder obj: pname } env: 0)]
+						with: { aBuilder obj: (NameAst ___writtenSpellingOf___: pname) } env: 0)]
 					else: [aBuilder add: fallback value]]
 				ifFalse: [fallback value])].
 		aBuilder add: (aBuilder assign: (aBuilder leafFor: pname asSymbol) from: gate)].
@@ -438,7 +438,7 @@ LambdaAst >> ___emitIRLambdaPrologueOn___: aBuilder pos: posLeaf kw: kwLeaf [
 			else: [aBuilder add: (aBuilder send: #copy to: (aBuilder var: kwLeaf) with: { } env: 0)])).
 		((args args ifNil: [#()]) , (args kwonlyargs ifNil: [#()])) do: [:each |
 			aBuilder add: (aBuilder send: #removeKey:ifAbsent: to: (aBuilder var: leaf)
-				with: { aBuilder obj: each name asString. aBuilder inBlockDo: [] } env: 0)]]
+				with: { aBuilder obj: each pythonName. aBuilder inBlockDo: [] } env: 0)]]
 
 ]
 
@@ -1284,7 +1284,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 			nextPutAll: (firstWithDefault - 1) printString;
 			nextPutAll: ') ifTrue: [TypeError ___checkMissingPositional___: ___positional___ kwargs: ___kwargs___ names: #( '.
 		1 to: firstWithDefault - 1 do: [:i |
-			aStream nextPut: $'; nextPutAll: (posArgs at: i) name asString;
+			aStream nextPut: $'; nextPutAll: (posArgs at: i) pythonName;
 				nextPutAll: ''' '].
 		aStream
 			nextPutAll: ') posonly: ';
@@ -1297,7 +1297,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 	has no keyword lookup."
 	transport doWithIndex: [:n :i |
 		| pyName byKeyword |
-		pyName := (posArgs at: i) name asString.
+		pyName := (posArgs at: i) pythonName.
 		byKeyword := i > args posonlyargs size.
 		aStream
 			nextPutAll: n;
@@ -1367,7 +1367,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 			aStream
 				nextPutAll: kwargName;
 				nextPutAll: ' @env0:removeKey: ''';
-				nextPutAll: each name asString;
+				nextPutAll: each pythonName;
 				nextPutAll: ''' ifAbsent: [].';
 				lf].
 	].
@@ -1497,17 +1497,17 @@ LambdaAst >> printSmalltalkOn: aStream [
 		nextPutAll: self ___coFlags___ printString;
 		nextPutAll: ') @env0:___setVarnames___: #('.
 	self ___coVarnames___ do: [:each |
-		aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
+		aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
 	aStream nextPutAll: ' ))'.
 	self ___coCellvars___ isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setCellvars___: #('.
 		self ___coCellvars___ do: [:each |
-			aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
+			aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
 		aStream nextPutAll: ' ))'].
 	self ___coFreevars___ isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setFreevars___: #('.
 		self ___coFreevars___ do: [:each |
-			aStream nextPutAll: ' '''; nextPutAll: each; nextPutAll: ''''].
+			aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
 		aStream nextPutAll: ' ))'].
 	"And the PARAMETER SPEC inspect.signature builds from, the def's own
 	``___pySig___:'' stamp.  A lambda had none, so every lambda's signature was
