@@ -74,20 +74,29 @@ PySourceFileLoader >> get_source: aName [
 	distinction: it treats None as ''no luck, give up'' and an ImportError /
 	OSError as ''try the next strategy''.  So a MISSING FILE answers None here
 	rather than propagating the OSError -- the module was found, its source
-	simply is not on disk any more."
+	simply is not on disk any more.
 
-	| path stream contents |
+	The text is decoded as CPython decodes it (importlib.util.decode_source),
+	and as the import decoded it (importlib class >> ___sourceStringForPath___:):
+	by the encoding a PEP 263 declaration names, with a UTF-8 BOM dropped, and a
+	file that cannot be decoded is a SyntaxError.  Then newlines are universal.
+	It used to decode as UTF-8 only, so a BOM came back as three characters, a
+	UTF-8 file with a BOM as Latin-1, and a CRLF file kept its carriage returns;
+	get_code compiled that text."
+
+	| path stream text cr lf |
 	self ___checkName___: aName.
 	path := self @env0:dynamicInstVarAt: #'path'.
 	path isNil ifTrue: [^ None].
 	stream := GsFile @env0:openReadOnServer: path.
 	stream isNil ifTrue: [^ None].
-	contents := [stream @env0:contents] @env0:ensure: [stream @env0:close].
-	contents isNil ifTrue: [^ None].
-	"GsFile answers bytes; module source is decoded as UTF-8 everywhere else in
-	Grail (see importlib>>astForPath:), so decode here too rather than handing
-	Python a byte string it would render with \\x escapes."
-	^ [contents @env0:decodeToUnicode] @env0:on: Error do: [:ex | ex @env0:return: contents]
+	stream @env0:close.
+	text := importlib @env0:___sourceStringForPath___: path @env0:asString.
+	cr := Character @env0:cr.
+	(text @env0:includes: cr) ifFalse: [^ text].
+	lf := Character @env0:lf.
+	^ (text @env0:copyReplaceAll: (String @env0:with: cr with: lf) with: (String @env0:with: lf))
+		@env0:copyReplacing: cr with: lf
 
 ]
 

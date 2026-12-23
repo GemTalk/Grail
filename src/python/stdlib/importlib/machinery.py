@@ -150,7 +150,15 @@ class SourceFileLoader:
             return fh.read()
 
     def get_source(self, fullname):
-        return self.get_data(self.path).decode('utf-8')
+        """CPython's SourceLoader.get_source: the file's bytes decoded as
+        PEP 263 says, by a BOM or a coding cookie, with universal newlines."""
+        from importlib.util import decode_source
+        try:
+            source_bytes = self.get_data(self.path)
+        except OSError as exc:
+            raise ImportError('source not available through get_data()',
+                              name=fullname) from exc
+        return decode_source(source_bytes)
 
     def get_code(self, fullname):
         """The module's code object, compiled from its source as CPython's
@@ -164,6 +172,17 @@ class SourceFileLoader:
 
     def create_module(self, spec):
         """Use default semantics for module creation."""
+
+    def load_module(self, fullname):
+        """CPython's FileLoader.load_module: deprecated, and kept, as in
+        3.14, over exec_module (importlib._bootstrap._load_module_shim)."""
+        if fullname is None:
+            fullname = self.name
+        elif fullname != self.name:
+            raise ImportError(f'loader for {self.name} cannot handle {fullname}',
+                              name=fullname)
+        from importlib import _bootstrap
+        return _bootstrap._load_module_shim(self, fullname)
 
     def exec_module(self, module):
         """Execute the module: CPython's _LoaderBasics.exec_module, which

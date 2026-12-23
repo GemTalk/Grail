@@ -9,6 +9,8 @@ tests and tools call directly:
     _exec(spec, module)                 run a spec's module again in an
                                         existing module (reload)
     _find_spec(name, path, target)      ask sys.meta_path for a spec
+    _load_module_shim(self, fullname)   the deprecated load_module(), for a
+                                        loader that has exec_module
 
 They are CPython 3.14.8's code, over Grail's ``module_from_spec`` and
 ``_init_module_attrs`` (importlib.util), which the import system's own
@@ -194,6 +196,24 @@ def _load(spec):
     """
     with _ModuleLockManager(spec.name):
         return _load_unlocked(spec)
+
+
+def _load_module_shim(self, fullname):
+    """Load the specified module into sys.modules and return it.
+
+    This method is deprecated.  Use loader.exec_module() instead.
+
+    """
+    msg = ("the load_module() method is deprecated and slated for removal in "
+           "Python 3.15; use exec_module() instead")
+    _warnings.warn(msg, DeprecationWarning)
+    spec = spec_from_loader(fullname, self)
+    if fullname in sys.modules:
+        module = sys.modules[fullname]
+        _exec(spec, module)
+        return sys.modules[fullname]
+    else:
+        return _load(spec)
 
 
 def _found(name, spec, is_reload):
