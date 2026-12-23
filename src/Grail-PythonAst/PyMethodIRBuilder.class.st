@@ -755,7 +755,8 @@ PyMethodIRBuilder >> atNode: aNode [
 	 (AbstractNode>>___emitCurPosBefore:on:, BoolOpAst); a node that cannot say
 	 where it is simply gets no entry, and the enclosing node's range still
 	 covers the step point."
-	pendingPos := [{ start. endPos. aNode beginLine. aNode column.
+	pendingPos := [{ start. endPos.
+		aNode ___tracebackBeginLine___. aNode ___tracebackColumn___.
 		aNode endLine. aNode endColumn }]
 			on: Error do: [:ex |
 				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].

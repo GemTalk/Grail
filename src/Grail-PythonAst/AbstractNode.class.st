@@ -860,6 +860,38 @@ AbstractNode >> ___collectCodeConstScopesInto___: aCollection [
 
 ]
 
+{ #category : 'Grail-traceback' }
+AbstractNode >> ___collectModuleScopeImportNamesInto___: aSet [
+	"Add to aSet, as Strings, every name an import statement reachable from
+	this node WITHOUT leaving module scope binds -- the names CPython's
+	symbol table flags DEF_IMPORT at module level (NameAst >>
+	___isImportedAtModuleScope___).
+
+	The walk is ___collectModuleScopeStarImportsInto___:'s: a function,
+	lambda or class body ends it, since an import there binds in that scope;
+	every compound statement is module scope and is searched.  A star import
+	binds no name the symbol table knows of (ImportFromAst >>
+	___boundTargetNames___ answers none)."
+
+	((self isKindOf: FunctionDefAst)
+		or: [(self isKindOf: LambdaAst) or: [self isKindOf: ClassDefAst]])
+			ifTrue: [^ self].
+	((self isKindOf: ImportAst) or: [self isKindOf: ImportFromAst])
+		ifTrue: [self ___boundTargetNames___ do: [:each | aSet add: each asString]].
+	2 to: self class instSize do: [:i |
+		| val |
+		val := self instVarAt: i.
+		(val isKindOf: AbstractNode)
+			ifTrue: [val ___collectModuleScopeImportNamesInto___: aSet].
+		((val isKindOf: Array) or: [val isKindOf: OrderedCollection]) ifTrue: [
+			val do: [:each |
+				(each isKindOf: AbstractNode)
+					ifTrue: [each ___collectModuleScopeImportNamesInto___: aSet]]
+		]
+	]
+
+]
+
 { #category : 'Grail-codegen helpers' }
 AbstractNode >> ___collectModuleScopeStarImportsInto___: aCollection [
 	"Add to aCollection every ``from X import *'' statement reachable from
