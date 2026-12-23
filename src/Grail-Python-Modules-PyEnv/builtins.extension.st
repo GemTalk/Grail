@@ -4909,8 +4909,12 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		PyDict resolved late -- builtins.gs compiles before PyDict.gs.
 		The live dict VIEWS (PyInstanceDict for obj.__dict__, PyModuleDict
 		for globals()) also count: CPython's globals() IS a dict, and
-		mapping-duck-typed code checks isinstance(g, dict)."
-		result := (anObject isKindOf: KeyValueDictionary)
+		mapping-duck-typed code checks isinstance(g, dict).
+		A MODULE object is not one.  In Smalltalk it is a SymbolDictionary,
+		so the widening caught every module, and json's encoder took the
+		mapping path for one (#3066); its __dict__ is a separate dict."
+		result := ((anObject isKindOf: KeyValueDictionary)
+				and: [(anObject isKindOf: module) == false])
 			or: [anObject isKindOf: PyInstanceDict]].
 	(result not and: [aClass == (Python @env0:at: #Enum otherwise: nil)]) ifTrue: [
 		"Enum-family widening (mirror of ___isSubclassSingle___of:): an
