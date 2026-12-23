@@ -170,6 +170,21 @@ n'].
 
 ]
 
+{ #category : 'Grail-Tests - the binary layer' }
+SysConsoleStreamTestCase >> testBufferBytesThatAreNotUtf8ReachACharacterSink [
+	"Bytes that are not UTF-8 still reach a sink that takes characters, one
+	character per byte, rather than raising out of the decode (builtins >>
+	___consoleTextOfBytes___:)."
+
+	| text n |
+	text := self withCapturedConsole: [
+		n := self eval: 'import sys
+sys.stdout.buffer.write(b"\xffA")'].
+	self assert: n equals: 2.
+	self assert: (text asArray collect: [:c | c codePoint]) equals: #(255 65)
+
+]
+
 { #category : 'Grail-Tests - the streams are real' }
 SysConsoleStreamTestCase >> testFilenoIsUnsupported [
 	"A documented Grail LIMIT, and CPython disagrees (it answers 1).  There is
