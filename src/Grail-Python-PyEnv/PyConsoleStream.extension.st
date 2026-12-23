@@ -78,6 +78,31 @@ PyConsoleStream >> __str__ [
 ]
 
 { #category : 'Grail-State' }
+PyConsoleStream >> buffer [
+	"The binary stream under this text stream, as a TextIOWrapper's ``buffer''
+	is in CPython: a BufferedReader for sys.stdin, a BufferedWriter for
+	sys.stdout and sys.stderr (#2764).  Binary output reaches the console this
+	way -- argparse's FileType('wb') answers ``sys.stdout.buffer'' for '-', and
+	``sys.stdout.buffer.write(data)'' is the usual idiom.  Without it the read
+	raised AttributeError.
+
+	One buffer per stream for the session, so ``sys.stdout.buffer is
+	sys.stdout.buffer''.  Kept in SessionTemps, keyed by the stream, rather than
+	on the stream: a buffer is over THIS session's console."
+
+	| cache |
+	cache := SessionTemps @env0:current @env0:at: #'GrailConsoleBuffers' otherwise: nil.
+	cache == nil ifTrue: [
+		cache := IdentityKeyValueDictionary @env0:new.
+		SessionTemps @env0:current @env0:at: #'GrailConsoleBuffers' put: cache].
+	^ cache @env0:at: self ifAbsent: [
+		cache @env0:at: self put: (self ___isInput___
+			ifTrue: [PyConsoleBufferedReader @env0:___over___: self]
+			ifFalse: [PyConsoleBufferedWriter @env0:___over___: self])]
+
+]
+
+{ #category : 'Grail-State' }
 PyConsoleStream >> close [
 	"CPython lets you close sys.stdout; there is nothing here to close, and a
 	closed console would silence every later print in the session.  A no-op,

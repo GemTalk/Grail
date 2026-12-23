@@ -76,6 +76,9 @@ io >> ___registerGrailStreams___: aPyioModule [
 	FileIO could not be registered as buffered: TextIOWrapper was its
 	subclass, so every text file would have claimed to be binary as well.
 
+	The console's buffers -- sys.stdout.buffer and the rest -- are registered
+	as what CPython's are, a BufferedWriter and a BufferedReader (#2764).
+
 	Guarded: a _pyio that is missing any of the names must not stop io from
 	loading, since nothing else here needs the registration to have happened."
 
@@ -89,6 +92,11 @@ io >> ___registerGrailStreams___: aPyioModule [
 	  #(#BufferedReader #BufferedWriter #BufferedRandom) @env0:do: [:name |
 		(aPyioModule @env1:___pyAttrLoad___: name)
 			@env1:register: (Python @env0:at: name)].
+	  bb @env1:register: PyConsoleBuffer.
+	  (aPyioModule @env1:___pyAttrLoad___: #'BufferedReader')
+		@env1:register: PyConsoleBufferedReader.
+	  (aPyioModule @env1:___pyAttrLoad___: #'BufferedWriter')
+		@env1:register: PyConsoleBufferedWriter.
 	  (aPyioModule @env1:___pyAttrLoad___: #'RawIOBase') @env1:register: GrailRawIOBase.
 	  ib := aPyioModule @env1:___pyAttrLoad___: #'IOBase'.
 	  ib @env1:register: GrailIOBase ]

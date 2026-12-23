@@ -126,6 +126,50 @@ warnings.showwarning("boom", UserWarning, "g.py", 7)'].
 
 ]
 
+{ #category : 'Grail-Tests - the binary layer' }
+SysConsoleStreamTestCase >> testBufferBytesReachAByteSinkUnchanged [
+	"A sink whose box declares #'utf8' takes bytes -- ./grail's GsFile stdout --
+	and sys.stdout.buffer hands it the bytes as written, undecodable ones
+	included, as CPython's writes them to fd 1 (#2764)."
+
+	| sink saved n |
+	sink := WriteStream on: ByteArray new.
+	saved := SessionTemps current at: #'GrailConsole' otherwise: nil.
+	SessionTemps current at: #'GrailConsole' put: (Array with: sink with: #'utf8').
+	[n := self eval: 'import sys
+sys.stdout.buffer.write(b"\xff\x00A")']
+		ensure: [saved == nil
+			ifTrue: [SessionTemps current removeKey: #'GrailConsole' ifAbsent: []]
+			ifFalse: [SessionTemps current at: #'GrailConsole' put: saved]].
+	self assert: n equals: 3.
+	self assert: sink contents asArray equals: #(255 0 65)
+
+]
+
+{ #category : 'Grail-Tests - the binary layer' }
+SysConsoleStreamTestCase >> testBufferBytesReachTheConsoleBetweenText [
+	"Bytes written to sys.stdout.buffer land on the console in order with the
+	text written around them, and write() answers the BYTE count.  A sink that
+	takes characters gets the bytes decoded as UTF-8, the encoding sys.stdout
+	reports (#2764)."
+
+	| text n |
+	n := nil.
+	text := self withCapturedConsole: [
+		n := self eval: 'import sys
+sys.stdout.write("a")
+n = sys.stdout.buffer.write(b"b\xc3\xa9")
+sys.stdout.write("c\n")
+n'].
+	self assert: n equals: 3.
+	self assert: text size equals: 5.
+	self assert: (text copyFrom: 1 to: 2) equals: 'ab'.
+	self assert: (text at: 3) codePoint equals: 233.
+	self assert: (text copyFrom: 4 to: 5) equals: 'c
+'
+
+]
+
 { #category : 'Grail-Tests - the streams are real' }
 SysConsoleStreamTestCase >> testFilenoIsUnsupported [
 	"A documented Grail LIMIT, and CPython disagrees (it answers 1).  There is
@@ -218,6 +262,29 @@ print("explicit", file=sys.stdout)'].
 
 ]
 
+{ #category : 'Grail-Tests - the binary layer' }
+SysConsoleStreamTestCase >> testStderrBufferWritesReachTheErrorChannel [
+	"sys.stderr.buffer writes where sys.stderr does: the error channel when one
+	is installed, and not the console."
+
+	| out err saved |
+	err := WriteStream on: (Unicode7 new).
+	saved := SessionTemps current at: #'GrailConsoleErr' otherwise: nil.
+	SessionTemps current at: #'GrailConsoleErr' put: (Array with: err).
+	[out := self withCapturedConsole: [
+		self eval: 'import sys
+sys.stdout.buffer.write(b"out\n")
+sys.stderr.buffer.write(b"err\n")']]
+		ensure: [saved == nil
+			ifTrue: [SessionTemps current removeKey: #'GrailConsoleErr' ifAbsent: []]
+			ifFalse: [SessionTemps current at: #'GrailConsoleErr' put: saved]].
+	self assert: out equals: 'out
+'.
+	self assert: err contents asString equals: 'err
+'
+
+]
+
 { #category : 'Grail-Tests - the error channel' }
 SysConsoleStreamTestCase >> testStderrWithNoErrorBoxReachesTheConsole [
 	"An embedder that installs only #GrailConsole -- GemDB's notebook and shell,
@@ -270,6 +337,41 @@ err-2
 err-3
 '.
 	self assert: (err contents asString includesString: 'f.py:1: UserWarning: err-4')
+
+]
+
+{ #category : 'Grail-Tests - the binary layer' }
+SysConsoleStreamTestCase >> testStdinBufferReadsTheConsoleAsUtf8 [
+	"sys.stdin.buffer reads the lines sys.stdin and input() read, as UTF-8
+	bytes: a sized read stops where it is told, even inside a character, and
+	the next read starts there (#2764)."
+
+	| provider result |
+	provider := GrailTestStdinProvider lines: {
+		'h' , (String with: (Character codePoint: 233)). 'x'. 'y' }.
+	builtins stdinProvider: provider.
+	[result := self eval: 'import sys
+b = sys.stdin.buffer
+[b.read(2), b.readline(), b.readline(1), b.read()]']
+		ensure: [builtins stdinProvider: nil].
+	self assert: (result collect: [:each | each asArray]) asArray
+		equals: { #(104 195). #(169 10). #(120). #(10 121 10) }
+
+]
+
+{ #category : 'Grail-Tests - the binary layer' }
+SysConsoleStreamTestCase >> testTheBuffers [
+	"Each standard stream has a binary layer, the same object every time, with
+	CPython's types, names, modes and protocol (#2764)."
+
+	self assertAll: #(#'the_streams_have_a_buffer'
+		#'the_buffers_report_cpython_s_types'
+		#'the_buffers_report_cpython_s_names_and_modes'
+		#'the_buffers_are_buffered_io'
+		#'a_buffer_repr_is_cpython_s'
+		#'an_empty_buffer_write_answers_zero'
+		#'a_buffer_write_rejects_a_str'
+		#'the_buffer_protocol_predicates_answer')
 
 ]
 

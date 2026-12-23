@@ -2764,6 +2764,19 @@ builtins >> ___consoleReadLine___ [
 ]
 
 { #category : 'Grail-Console' }
+builtins >> ___consoleTextOfBytes___: aByteArray [
+	"Bytes as text for a sink that takes characters: UTF-8 when they are, one
+	character per byte when they are not.  A byte write to such a sink (a
+	WriteStream, a ClientForwarder, the Transcript) has no way to hold a raw
+	byte, and an undecodable one must not turn a write into a Smalltalk error
+	with no Python meaning -- ___decodeTerminalLine___:'s reason."
+
+	^ [aByteArray @env0:decodeFromUTF8]
+		@env0:on: Error do: [:ex | ex @env0:return: (String @env0:withBytes: aByteArray)]
+
+]
+
+{ #category : 'Grail-Console' }
 builtins >> ___consoleWrite___: aString [
 	"Write text to the console, encoded the way the sink takes it.
 
@@ -2807,6 +2820,34 @@ builtins >> ___consoleWrite___: aString box: box [
 
 ]
 
+
+{ #category : 'Grail-Console' }
+builtins >> ___consoleWriteBytes___: aByteArray error: isError [
+	"Write BYTES to the console: sys.stdout.buffer and sys.stderr.buffer
+	(PyConsoleBufferedWriter, #2764).  The channel is the text write's -- the
+	error box when isError and an embedder installed one, else the console box,
+	else the Transcript (see ___consoleErrorWrite___:).
+
+	A sink that takes bytes (#'utf8' in the box's second slot: GsFile stdout
+	under ./grail) gets them UNCHANGED, so ``sys.stdout.buffer.write(b'\xff')''
+	puts one 0xFF byte on fd 1, as CPython does.  A sink that takes characters
+	gets them decoded (___consoleTextOfBytes___:).  Either way the write goes
+	straight to the sink, as a text write does, so text and bytes reach it in
+	the order they were written."
+
+	| box |
+	box := isError
+		ifTrue: [SessionTemps @env0:current @env0:at: #'GrailConsoleErr' otherwise: nil]
+		ifFalse: [nil].
+	box == nil ifTrue: [
+		box := SessionTemps @env0:current @env0:at: #'GrailConsole' otherwise: nil].
+	box == nil ifTrue: [
+		^ Transcript @env0:nextPutAll: (self ___consoleTextOfBytes___: aByteArray)].
+	(box @env0:size @env0:> 1 and: [(box @env0:at: 2) @env0:== #'utf8'])
+		ifTrue: [^ (box @env0:at: 1) @env0:nextPutAll: aByteArray].
+	^ (box @env0:at: 1) @env0:nextPutAll: (self ___consoleTextOfBytes___: aByteArray)
+
+]
 
 { #category : 'Grail-Format Spec Engine' }
 builtins >> ___decExp10Of___: absValue [
