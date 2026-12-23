@@ -12961,7 +12961,10 @@ Object >> ___grailIsPyMapping___ [
 	the refusal Grail gives int (a <grailProtocolRefusal>), which only raises
 	CPython's TypeError."
 
-	(self @env0:isKindOf: AbstractDictionary) ifTrue: [^ true].
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((self @env0:isKindOf: AbstractDictionary)
+		and: [(self @env0:isKindOf: module) == false]) ifTrue: [^ true].
 	^ (self ___matchDefinesOwnSelector___: #'__getitem__:')
 		and: [self ___grailDirListsSelector___: #'__getitem__:' in: self @env0:class]
 
@@ -20751,7 +20754,10 @@ Object >> ___pyKwargsSplatFor___: aCallee [
 	uncatchable MessageNotUnderstood, where an answer would have deleted the
 	caller's attributes."
 	(self @env0:isKindOf: PyInstanceDict) ifTrue: [^ self copy].
-	(self @env0:isKindOf: AbstractDictionary) ifTrue: [^ self].
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((self @env0:isKindOf: AbstractDictionary)
+		and: [(self @env0:isKindOf: module) == false]) ifTrue: [^ self].
 	"Any other MAPPING is copied into a dict, which is what CPython hands the
 	callee in every case: a user class with keys() and __getitem__ was passed
 	through as it stood, and the callee's first dictionary message to it was

@@ -1383,6 +1383,32 @@ module >> ___ownsFunction___: aSym family: aFamily [
 
 ]
 
+{ #category : 'Grail-Python Protocol' }
+module >> ___protocolOwnedBy___: walker name: aName [
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066), so a method it inherits from the kernel dictionaries -- keys,
+	items, __or__, __ror__ -- is no protocol a module has.  Counting one
+	made ``{}.update(m)'' and ``{**m}'' take a module for a mapping and fail
+	on its __getitem__ refusal, and ``{} | m'' call the dictionaries'
+	__ror__.  A protocol counts only when module or the class Grail mints
+	for this module (a def in its source, a ModuleType subclass) defines it."
+
+	| s found |
+	(super ___protocolOwnedBy___: walker name: aName) ifFalse: [^ false].
+	s := aName @env0:asString.
+	{ s @env0:asSymbol.
+	  (s @env0:, ':') @env0:asSymbol.
+	  (s @env0:, ':_:') @env0:asSymbol.
+	  ('_' @env0:, s @env0:, ':kw:') @env0:asSymbol } @env0:do: [:sel |
+		found := walker @env0:whichClassIncludesSelector: sel environmentId: 1.
+		(found ~~ nil
+			and: [(found == module or: [found @env0:inheritsFrom: module])
+			and: [(self ___isProtocolFallbackSelector___: sel in: walker) == false]])
+				ifTrue: [^ true]].
+	^ false
+
+]
+
 { #category : 'Grail-Attribute Access' }
 module >> ___pyAttrDelete___: aName [
 	"``del m.x'' removes the binding WHEREVER the module keeps it.
@@ -2016,6 +2042,15 @@ module >> __init__: aName _: aDoc [
 ]
 
 { #category : 'Grail-Protocol Refusal' }
+module >> __ior__: other [
+	<grailProtocolRefusal>
+	"``m |= x'' is CPython's TypeError for |=.  See __or__:."
+
+	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Protocol Refusal' }
 module >> __iter__ [
 	<grailProtocolRefusal>
 	"``iter(mod)'' raises CPython's catchable TypeError.  See __getitem__:."
@@ -2102,6 +2137,18 @@ module >> __ne__: other [
 	__ne__ still gets its turn."
 
 	(self @env0:== other) ifTrue: [^ false].
+	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Protocol Refusal' }
+module >> __or__: other [
+	<grailProtocolRefusal>
+	"``m | x'' is CPython's TypeError: a module defines no __or__.  module
+	inherited KeyValueDictionary's PEP 584 merge, which read the kernel
+	dictionary's slots, and its __ror__ made ``{} | m'' merge them too (#3066).
+	NotImplemented lets the other operand's reflected method decide."
+
 	^ NotImplemented
 
 ]
@@ -2227,6 +2274,16 @@ module >> __reversed__ [
 
 	^ TypeError ___signal___: ('''' @env0:, (self @env0:___pyDnuTypeName___)
 		@env0:, ''' object is not reversible')
+
+]
+
+{ #category : 'Grail-Protocol Refusal' }
+module >> __ror__: other [
+	<grailProtocolRefusal>
+	"``x | m'' is CPython's TypeError unless x's own __or__ takes a module.
+	See __or__:."
+
+	^ NotImplemented
 
 ]
 
