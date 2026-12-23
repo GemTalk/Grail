@@ -20,6 +20,6 @@ ABoundMethodIsNamedByItsFunctionTestCase >> testAnInheritedMethodIsNamedByTheCla
 		name: 'a_bound_method_is_named_by_its_function'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '9 checks, 0 disagreeing [], keys match: True'
+		equals: '10 checks, 0 disagreeing [], keys match: True'
 
 ]

@@ -161,6 +161,14 @@ try:
 except RuntimeError:
     RESULTS['deepcopy_sees_mutation'] = True
 RESULTS['module_dir_is_a_list'] = (type(dir()) is list and dir() == sorted(dir()))
+# A module's globals().keys() is a live, set-like view too: CPython's unittest
+# answers its module __dir__ as ``globals().keys() | {...}``.
+_gkeys = globals().keys()
+globals()['_added_after_the_view'] = 1
+RESULTS['module_dict_keys_view'] = (
+    type(_gkeys).__name__ == 'dict_keys'
+    and '_added_after_the_view' in _gkeys
+    and 'RESULTS' in (_gkeys | {'zzz'}))
 
 
 # --- MI onto an exception base keeps a secondary base's methods --------------

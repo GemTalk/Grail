@@ -1,144 +1,157 @@
-"""GRAIL: unittest.case -- where TestCase and the rest of Grail's unittest live.
+"""Test case implementation"""
 
-CPython defines TestCase in unittest/case.py and the package re-exports it.
-Grail's unittest was one module, unittest/__init__.py, so every frame of
-TestCase's said its module was 'unittest' where CPython's say 'unittest.case':
-``sys._getframemodulename(1)'' in a test method -- the frame that called it --
-answered 'unittest' (test_sys test_getframemodulename).  The body now lives
-here and the package re-exports it, as CPython's does.
-
-This is also the seam test.test_warnings uses to redirect unittest's warnings:
-
-    self.old_unittest_module = unittest.case.warnings
-    unittest.case.warnings = self.module
-
-which is why ``warnings'' is imported at module level below.  A reassignment
-does not redirect Grail's assertion contexts: _AssertWarnsContext drives
-Grail's own recording protocol (``warnings._grail_start_recording''), and that
-call has to be made on an import-bound NAME -- reaching a module method through
-a stored attribute trips Grail's unary-getter protocol, which turns the send
-into an attribute read answering None and then calls it -- so the contexts
-import ``warnings'' directly and always use Grail's.  That leaves the
-PyWarnTests half of test_warnings exercising Grail's warnings rather than the
-vendored _py_warnings; those tests fail on ``_grail_start_recording'' either
-way, so honouring the swap would change which error they report.
-"""
-
-# GRAIL unittest - the commonly used core of CPython's unittest as a
-# single module: TestCase with the standard assertion set, TestSuite,
-# TestLoader, TestResult, TextTestRunner, and main(module=...).
-# Deviations from CPython, kept deliberately small for V1:
-#   * unittest.mock is not provided;
-#   * main() requires an explicit module argument (no __main__
-#     introspection) and does not parse argv;
-#   * subTest() runs its body inline; the first failing subTest fails
-#     the whole test immediately (CPython records it and continues);
-#   * assertWarns works by installing an 'error' warnings filter for
-#     the expected category and resets ALL filters on exit;
-#   * a TestResult keeps "ExceptionName: message" for each error where
-#     CPython keeps the formatted traceback -- though add* is handed the
-#     exc_info triple, as in CPython (see _exc_info).
-
-# Three sys.modules reads were already here -- TestCase's __file__ lookup and
-# the setUpModule/tearDownModule fixture walk -- with nothing importing sys, so
-# each would have raised NameError on the path that reaches it.  main()'s
-# sys.exit is what finally ran into it.
-import functools
 import sys
-import types
+import functools
+import difflib
+import pprint
+import re
 import warnings
+import collections
+import contextlib
+import traceback
+import time
+import types
 
-# CPython's marker, read from a frame's globals by whoever trims a test's
-# traceback to the test's own frames -- pytest's unittest plugin does, and
-# without it every failure's report also showed the assertEqual / _failWith
-# frames inside this module.
+from . import result
+from .util import (strclass, safe_repr, _count_diff_all_purpose,
+                   _count_diff_hashable, _common_shorten_repr)
+
 __unittest = True
 
-__all__ = ["TestCase", "TestSuite", "TestLoader", "TestResult",
-           "TextTestRunner", "SkipTest", "main", "defaultTestLoader",
-           "skip", "skipIf", "skipUnless", "expectedFailure",
-           "addModuleCleanup", "enterModuleContext",
-           "doModuleCleanups"]
+_subtest_msg_sentinel = object()
 
+DIFF_OMITTED = ('\nDiff is %s characters long. '
+                 'Set self.maxDiff to None to see it.')
 
 class SkipTest(Exception):
-    pass
+    """
+    Raise this exception in a test to skip it.
+
+    Usually you can use TestCase.skipTest() or one of the skipping decorators
+    instead of raising this directly.
+    """
+
+class _ShouldStop(Exception):
+    """
+    The test should stop.
+    """
+
+class _UnexpectedSuccess(Exception):
+    """
+    The test was supposed to fail, but it didn't!
+    """
 
 
-# Text CPython substitutes for a diff longer than maxDiff.  Module-level, as it
-# is in CPython's unittest.case, so the wording is in one place.
-DIFF_OMITTED = ('\nDiff is %s characters long. '
-                'Set self.maxDiff to None to see it.')
+class _Outcome(object):
+    def __init__(self, result=None):
+        self.expecting_failure = False
+        self.result = result
+        self.result_supports_subtests = hasattr(result, "addSubTest")
+        self.success = True
+        self.expectedFailure = None
 
-
-def _describe_exception(e):
-    return type(e).__name__ + ": " + str(e)
-
-
-def _exc_info(e):
-    # What a TestResult's addError / addFailure / addExpectedFailure is handed,
-    # as in CPython: the (type, value, traceback) triple, not a description.
-    # A result class that formats the error itself reads all three -- pytest's
-    # unittest plugin builds its report from the traceback, and was handed a
-    # string, which it took for a sequence of traceback entries: every failing
-    # unittest-style test under pytest ended the run with an INTERNALERROR
-    # ('str' object has no attribute 'frame').
-    return (type(e), e, e.__traceback__)
-
-
-# ---- module cleanups, the companions of setUpModule ------------------------
-#
-# Module-level functions holding one module-level list, exactly as CPython has
-# them, and for a reason rather than by imitation: addModuleCleanup is called
-# from setUpModule, which is a plain function in the test module and owns no
-# object to hang a list on.  The class-level pair live on the class because
-# setUpClass has one.
-
-_module_cleanups = []
-
-
-def addModuleCleanup(function, *args, **kwargs):
-    _module_cleanups.append((function, args, kwargs))
-
-
-def enterModuleContext(cm):
-    # TestCase.enterContext one scope out.  The dunders are looked up on the
-    # TYPE for the same reason they are there: under Grail an instance
-    # attribute read of a zero-arg dunder auto-invokes it, so cm.__enter__()
-    # would call the RESULT of __enter__.
-    cls = type(cm)
-    enter = getattr(cls, '__enter__')
-    exit_ = getattr(cls, '__exit__')
-    entered = enter(cm)
-    addModuleCleanup(exit_, cm, None, None, None)
-    return entered
-
-
-def doModuleCleanups():
-    # Every cleanup runs even if an earlier one raised; the first exception is
-    # then re-raised and the rest are dropped, which is what CPython does and
-    # says so in a comment of its own.
-    exceptions = []
-    while len(_module_cleanups) > 0:
-        entry = _module_cleanups.pop()
+    @contextlib.contextmanager
+    def testPartExecutor(self, test_case, subTest=False):
+        old_success = self.success
+        self.success = True
         try:
-            entry[0](*entry[1], **entry[2])
-        except Exception as e:
-            exceptions.append(e)
-    if len(exceptions) > 0:
-        raise exceptions[0]
+            yield
+        except KeyboardInterrupt:
+            raise
+        except SkipTest as e:
+            self.success = False
+            _addSkip(self.result, test_case, str(e))
+        except _ShouldStop:
+            pass
+        except:
+            exc_info = sys.exc_info()
+            if self.expecting_failure:
+                self.expectedFailure = exc_info
+            else:
+                self.success = False
+                if subTest:
+                    self.result.addSubTest(test_case.test_case, test_case, exc_info)
+                else:
+                    _addError(self.result, test_case, exc_info)
+            # explicitly break a reference cycle:
+            # exc_info -> frame -> exc_info
+            exc_info = None
+        else:
+            if subTest and self.success:
+                self.result.addSubTest(test_case.test_case, test_case, None)
+        finally:
+            self.success = self.success and old_success
 
 
-# ---- skip decorators: CPython 3.14.8's ----------------------------------
-# A skipped FUNCTION is replaced by a wrapper that raises SkipTest, so a skip
-# decorator on a helper a test calls (test_runpy's ``@requires_subprocess()
-# def assertSigInt``) skips the calling test, and a bare ``@unittest.skip``
-# skips.  Grail's used to set the two markers and return the function: the
-# helper then ran, and a bare ``@skip`` replaced the test with ``decorator``,
-# which a run called and counted as a pass.
+def _addSkip(result, test_case, reason):
+    addSkip = getattr(result, 'addSkip', None)
+    if addSkip is not None:
+        addSkip(test_case, reason)
+    else:
+        warnings.warn("TestResult has no addSkip method, skips not reported",
+                      RuntimeWarning, 2)
+        result.addSuccess(test_case)
+
+def _addError(result, test, exc_info):
+    if result is not None and exc_info is not None:
+        if issubclass(exc_info[0], test.failureException):
+            result.addFailure(test, exc_info)
+        else:
+            result.addError(test, exc_info)
 
 def _id(obj):
     return obj
+
+
+def _enter_context(cm, addcleanup):
+    # We look up the special methods on the type to match the with
+    # statement.
+    cls = type(cm)
+    try:
+        enter = cls.__enter__
+        exit = cls.__exit__
+    except AttributeError:
+        msg = (f"'{cls.__module__}.{cls.__qualname__}' object does "
+               "not support the context manager protocol")
+        try:
+            cls.__aenter__
+            cls.__aexit__
+        except AttributeError:
+            pass
+        else:
+            msg += (" but it supports the asynchronous context manager "
+                    "protocol. Did you mean to use enterAsyncContext()?")
+        raise TypeError(msg) from None
+    result = enter(cm)
+    addcleanup(exit, cm, None, None, None)
+    return result
+
+
+_module_cleanups = []
+def addModuleCleanup(function, /, *args, **kwargs):
+    """Same as addCleanup, except the cleanup items are called even if
+    setUpModule fails (unlike tearDownModule)."""
+    _module_cleanups.append((function, args, kwargs))
+
+def enterModuleContext(cm):
+    """Same as enterContext, but module-wide."""
+    return _enter_context(cm, addModuleCleanup)
+
+
+def doModuleCleanups():
+    """Execute all module cleanup functions. Normally called for you after
+    tearDownModule."""
+    exceptions = []
+    while _module_cleanups:
+        function, args, kwargs = _module_cleanups.pop()
+        try:
+            function(*args, **kwargs)
+        except Exception as exc:
+            exceptions.append(exc)
+    if exceptions:
+        # Swallows all but first exception. If a multi-exception handler
+        # gets written we should use that here instead.
+        raise exceptions[0]
 
 
 def skip(reason):
@@ -161,7 +174,6 @@ def skip(reason):
         return decorator(test_item)
     return decorator
 
-
 def skipIf(condition, reason):
     """
     Skip a test if the condition is true.
@@ -169,7 +181,6 @@ def skipIf(condition, reason):
     if condition:
         return skip(reason)
     return _id
-
 
 def skipUnless(condition, reason):
     """
@@ -179,462 +190,423 @@ def skipUnless(condition, reason):
         return skip(reason)
     return _id
 
-
 def expectedFailure(test_item):
     test_item.__unittest_expecting_failure__ = True
     return test_item
 
+def _is_subtype(expected, basetype):
+    if isinstance(expected, tuple):
+        return all(_is_subtype(e, basetype) for e in expected)
+    return isinstance(expected, type) and issubclass(expected, basetype)
 
-# ---- result ------------------------------------------------------------
+class _BaseTestCaseContext:
 
-class TestResult:
-    # CPython defines TestResult in unittest.result and its repr names it
-    # there; unittest/result.py re-exports this class so the name resolves.
-    __module__ = 'unittest.result'
+    def __init__(self, test_case):
+        self.test_case = test_case
 
-    def __init__(self):
-        self.testsRun = 0
-        self.errors = []
-        self.failures = []
-        self.skipped = []
-        self.expectedFailures = []
-        self.unexpectedSuccesses = []
-        self.shouldStop = False
+    def _raiseFailure(self, standardMsg):
+        msg = self.test_case._formatMessage(self.msg, standardMsg)
+        raise self.test_case.failureException(msg)
 
-    def startTest(self, test):
-        self.testsRun = self.testsRun + 1
+class _AssertRaisesBaseContext(_BaseTestCaseContext):
 
-    def stopTest(self, test):
-        return None
-
-    def startTestRun(self):
-        return None
-
-    def stopTestRun(self):
-        return None
-
-    def addSuccess(self, test):
-        return None
-
-    # err is an exc_info triple (see _exc_info) or, from a setUpClass or
-    # setUpModule that failed, a description already.  What the lists keep is
-    # the description either way, as CPython keeps a formatted string.
-    def _exc_info_to_string(self, err, test):
-        if isinstance(err, tuple) and len(err) == 3:
-            return _describe_exception(err[1])
-        return err
-
-    def addError(self, test, err):
-        self.errors.append((test, self._exc_info_to_string(err, test)))
-
-    def addFailure(self, test, err):
-        self.failures.append((test, self._exc_info_to_string(err, test)))
-
-    def addSkip(self, test, reason):
-        self.skipped.append((test, reason))
-
-    def addExpectedFailure(self, test, err):
-        self.expectedFailures.append((test, self._exc_info_to_string(err, test)))
-
-    def addUnexpectedSuccess(self, test):
-        self.unexpectedSuccesses.append(test)
-
-    def wasSuccessful(self):
-        # An UNEXPECTED SUCCESS counts against the run, as it does in CPython: a
-        # test the author marked as known-broken and which now passes is a claim
-        # that has gone stale, and saying nothing about it is how the marker
-        # outlives the bug.
-        return (len(self.errors) == 0 and len(self.failures) == 0
-                and len(self.unexpectedSuccesses) == 0)
-
-    def stop(self):
-        self.shouldStop = True
-
-    def __repr__(self):
-        # CPython's: the class's dotted home, so a TextTestRunner's result reads
-        # ``<unittest.runner.TextTestResult run=2 errors=0 failures=0>''
-        # (test_statistics' assertApproxEqual doctest checks exactly that).
-        cls = type(self)
-        return "<%s.%s run=%i errors=%i failures=%i>" % (
-            cls.__module__, cls.__qualname__, self.testsRun,
-            len(self.errors), len(self.failures))
-
-
-# ---- assertRaises context manager ---------------------------------------
-
-class _AssertRaisesContext:
-    def __init__(self, expected, expected_regex=None):
+    def __init__(self, expected, test_case, expected_regex=None):
+        _BaseTestCaseContext.__init__(self, test_case)
         self.expected = expected
+        self.test_case = test_case
+        if expected_regex is not None:
+            expected_regex = re.compile(expected_regex)
         self.expected_regex = expected_regex
-        self.exception = None
+        self.obj_name = None
+        self.msg = None
 
-    def _expected_name(self):
-        if isinstance(self.expected, tuple):
-            names = []
-            for e in self.expected:
-                names.append(e.__name__)
-            return "(" + ", ".join(names) + ")"
-        return self.expected.__name__
+    def handle(self, name, args, kwargs):
+        """
+        If args is empty, assertRaises/Warns is being used as a
+        context manager, so check for a 'msg' kwarg and return self.
+        If args is not empty, call a callable passing positional and keyword
+        arguments.
+        """
+        try:
+            if not _is_subtype(self.expected, self._base_type):
+                raise TypeError('%s() arg 1 must be %s' %
+                                (name, self._base_type_str))
+            if not args:
+                self.msg = kwargs.pop('msg', None)
+                if kwargs:
+                    raise TypeError('%r is an invalid keyword argument for '
+                                    'this function' % (next(iter(kwargs)),))
+                return self
+
+            callable_obj, *args = args
+            try:
+                self.obj_name = callable_obj.__name__
+            except AttributeError:
+                self.obj_name = str(callable_obj)
+            with self:
+                callable_obj(*args, **kwargs)
+        finally:
+            # bpo-23890: manually break a reference cycle
+            self = None
+
+
+class _AssertRaisesContext(_AssertRaisesBaseContext):
+    """A context manager used to implement TestCase.assertRaises* methods."""
+
+    _base_type = BaseException
+    _base_type_str = 'an exception type or tuple of exception types'
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc_value, tb):
         if exc_type is None:
-            raise AssertionError(self._expected_name() + " not raised")
+            try:
+                exc_name = self.expected.__name__
+            except AttributeError:
+                exc_name = str(self.expected)
+            if self.obj_name:
+                self._raiseFailure("{} not raised by {}".format(exc_name,
+                                                                self.obj_name))
+            else:
+                self._raiseFailure("{} not raised".format(exc_name))
+        else:
+            traceback.clear_frames(tb)
         if not issubclass(exc_type, self.expected):
+            # let unexpected exceptions pass through
             return False
-        self.exception = exc_value
-        if self.expected_regex is not None:
-            import re
-            if re.search(self.expected_regex, str(exc_value)) is None:
-                raise AssertionError(
-                    "'" + self.expected_regex + "' does not match '"
-                    + str(exc_value) + "'")
+        # store exception, without traceback, for later retrieval
+        self.exception = exc_value.with_traceback(None)
+        if self.expected_regex is None:
+            return True
+
+        expected_regex = self.expected_regex
+        if not expected_regex.search(str(exc_value)):
+            self._raiseFailure('"{}" does not match "{}"'.format(
+                     expected_regex.pattern, str(exc_value)))
         return True
 
-    # CPython's (Lib/unittest/case.py:289).
-    __class_getitem__ = classmethod(__import__('types').GenericAlias)
+    __class_getitem__ = classmethod(types.GenericAlias)
 
 
-# ---- subTest context manager ---------------------------------------------
+class _AssertWarnsContext(_AssertRaisesBaseContext):
+    """A context manager used to implement TestCase.assertWarns* methods."""
 
-class _SubTest:
-    # Minimal subTest: the body runs inline and a FAILURE is not swallowed, so
-    # the first failing subTest fails the enclosing test right away (CPython
-    # would record it, continue, and report each params set).
-    #
-    # A SKIP is swallowed, as CPython's testPartExecutor does: it is recorded
-    # against this subtest and the method carries on with the next one.  It
-    # used to escape like a failure, so one skipped subtest silently took
-    # every LATER subtest with it -- they never ran, and the test still
-    # scored as a pass.  test_urlparse's test_attributes_bad_port skips its
-    # bytes variant of one port and has more ports after it.
-    def __init__(self, test_case, msg, params):
-        self.test_case = test_case
-        self._msg = msg
-        self.params = params
+    _base_type = Warning
+    _base_type_str = 'a warning type or tuple of warning types'
 
     def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc_value, tb):
-        if exc_type is None or not issubclass(exc_type, SkipTest):
-            return False
-        result = getattr(self.test_case, '_grail_subtest_result', None)
-        if result is None:
-            return False     # outside run() (debug()): let it propagate
-        result.addSkip(self, str(exc_value))
-        self.test_case._grail_subtest_skipped = True
-        return True
-
-    # CPython's _SubTest naming, so a skip line identifies the subtest.
-    def _subDescription(self):
-        parts = []
-        if self._msg is not None:
-            parts.append("[{}]".format(self._msg))
-        if self.params:
-            parts.append("({})".format(', '.join(
-                "{}={!r}".format(k, v) for (k, v) in self.params.items())))
-        return " ".join(parts) or '(<subtest>)'
-
-    def id(self):
-        return "{} {}".format(self.test_case.id(), self._subDescription())
-
-    def shortDescription(self):
-        return self.test_case.shortDescription()
-
-    def __str__(self):
-        return "{} {}".format(self.test_case, self._subDescription())
-
-
-
-# ---- assertWarns context manager ------------------------------------------
-
-class _AssertWarnsContext:
-    # Grail's warnings module RECORDS warnings while a context is active
-    # (warnings._grail_start_recording): warn() appends a WarningMessage to a
-    # buffer and returns instead of raising, so code after the warn() call in
-    # the with-block still runs -- matching CPython, which records warnings
-    # rather than raising them.  __exit__ then inspects the buffer.  The
-    # buffer is a STACK, so an assertWarns nested inside a
-    # catch_warnings(record=True) does not steal the outer context's records.
-    # (The earlier implementation installed an 'error' filter and caught the
-    # raise, which aborted any statement in the block that triggered a
-    # warning -- e.g. ``p = re.compile(...)'' left p unbound.)
-    def __init__(self, expected, expected_regex=None):
-        self.expected = expected
-        self.expected_regex = expected_regex
-        self.warning = None
-        # Both come from the warning RECORD in __exit__, as CPython's do.
-        # The filename TestCase.assertWarns stamps from the test's module is
-        # kept as the fallback for the one case the record cannot answer: a
-        # warning raised inside a function built by exec(), whose frame reports
-        # no globals in Grail, so warn()'s stacklevel walk stops early and
-        # blames the generated code.  ``<grail>'' is that frame's filename.
-        # gettext's c2py plural functions are the live example; see
-        # docs/Issues.md.
-        self.filename = "<unknown>"
-        self.lineno = 0
-
-    def __enter__(self):
-        # CPython's implementation, and for its reason: catch_warnings(record=True)
-        # is the PUBLIC recording API, so this works against WHICHEVER warnings
-        # module the name resolves to -- including the vendored _py_warnings that
-        # test.test_warnings swaps into sys.modules to drive both implementations
-        # through the same code.
-        #
-        # This used to drive Grail's private _grail_* recording protocol, which
-        # the swapped module does not have: assertWarns then errored on the
-        # missing selector, and every DeprecatedTests case died in setUp.
-        #
-        # resetwarnings() then simplefilter("always") is CPython's too: the
-        # assertion is about whether the code warns, not about whatever filters
-        # happen to be installed around it.  catch_warnings restores both the
-        # filter list and -- in Grail -- the dedupe table on the way out.
-        #
-        # The manager and its list are kept under CPython's PUBLIC names,
-        # ``warnings_manager'' and ``warnings'': a test reads the records
-        # off the context -- ``len(cm.warnings) == 1'' in test_fstring's
-        # test_fstring_backslash_before_double_bracket_warns_once -- and
-        # found no attribute under the private names they had here.
-        import warnings
+        # The __warningregistry__'s need to be in a pristine state for tests
+        # to work properly.
+        for v in list(sys.modules.values()):
+            if getattr(v, '__warningregistry__', None):
+                v.__warningregistry__ = {}
         self.warnings_manager = warnings.catch_warnings(record=True)
         self.warnings = self.warnings_manager.__enter__()
-        warnings.resetwarnings()
-        warnings.simplefilter('always')
+        warnings.simplefilter("always", self.expected)
         return self
 
     def __exit__(self, exc_type, exc_value, tb):
-        # Exit FIRST and read the live list after, in CPython's order.  The
-        # exit can itself add a record: a coroutine dropped undriven in the
-        # block warns as the capture closes (PythonCoroutine class >>
-        # ___closeCapture___:), where CPython warned at the drop.
         self.warnings_manager.__exit__(exc_type, exc_value, tb)
-        recorded = list(self.warnings or [])
         if exc_type is not None:
-            # A real exception escaped the block -- let it propagate.
-            return False
-        category_matched = False
-        for rec in recorded:
-            # WarningMessage records, matching CPython's catch_warnings(record=True):
-            # .message is the Warning INSTANCE, so str() of it is the text.
-            message = rec.message
-            category = rec.category
-            if issubclass(category, self.expected):
-                category_matched = True
-                if self.expected_regex is not None:
-                    import re
-                    if re.search(self.expected_regex, str(message)) is None:
-                        continue
-                # FROM THE RECORD, which is where CPython gets them.  This was
-                # tried once before and reverted, with the note "+4 in
-                # test_gettext, -5 in test_re"; re-measured on 2026-09-02 it is
-                # +4 and -0, the test_re half having been fixed by the frame and
-                # traceback work that landed since.  A stale measurement is
-                # worse than none: it had made the right change look wrong.
-                #
-                # The stamped filename below survives as the FALLBACK, for a
-                # record whose own filename Grail could not resolve -- see
-                # __init__.
-                # BOTH or NEITHER.  A record whose filename is ``<grail>''
-                # came from a frame Grail could not resolve, and its lineno is
-                # a line of that generated code -- so taking the lineno while
-                # falling back on the filename would report a position that
-                # belongs to neither file.  Leaving both alone keeps the
-                # stamped filename and the 0 that says ``no line''.
-                self.warning = message
-                if rec.filename and rec.filename != '<grail>':
-                    self.filename = rec.filename
-                    self.lineno = rec.lineno
-                return None
-        if category_matched and self.expected_regex is not None:
-            raise AssertionError(
-                "'" + self.expected_regex
-                + "' does not match any triggered warning")
-        raise AssertionError(self.expected.__name__ + " not triggered")
+            # let unexpected exceptions pass through
+            return
+        try:
+            exc_name = self.expected.__name__
+        except AttributeError:
+            exc_name = str(self.expected)
+        first_matching = None
+        for m in self.warnings:
+            w = m.message
+            if not isinstance(w, self.expected):
+                continue
+            if first_matching is None:
+                first_matching = w
+            if (self.expected_regex is not None and
+                not self.expected_regex.search(str(w))):
+                continue
+            # store warning for later retrieval
+            self.warning = w
+            self.filename = m.filename
+            self.lineno = m.lineno
+            return
+        # Now we simply try to choose a helpful failure message
+        if first_matching is not None:
+            self._raiseFailure('"{}" does not match "{}"'.format(
+                     self.expected_regex.pattern, str(first_matching)))
+        if self.obj_name:
+            self._raiseFailure("{} not triggered by {}".format(exc_name,
+                                                               self.obj_name))
+        else:
+            self._raiseFailure("{} not triggered".format(exc_name))
 
 
 class _AssertNotWarnsContext(_AssertWarnsContext):
-    # The opposite of _AssertWarnsContext: fails if the expected category
-    # WAS recorded.  Reuses __enter__ (same recording setup) and just
-    # inverts __exit__'s pass/fail condition.
+
     def __exit__(self, exc_type, exc_value, tb):
-        # Exit FIRST and read the live list after, in CPython's order.  The
-        # exit can itself add a record: a coroutine dropped undriven in the
-        # block warns as the capture closes (PythonCoroutine class >>
-        # ___closeCapture___:), where CPython warned at the drop.
         self.warnings_manager.__exit__(exc_type, exc_value, tb)
-        recorded = list(self.warnings or [])
         if exc_type is not None:
-            return False
-        for rec in recorded:
-            category = rec.category
-            if issubclass(category, self.expected):
-                raise AssertionError(self.expected.__name__ + " triggered")
-        return None
+            # let unexpected exceptions pass through
+            return
+        try:
+            exc_name = self.expected.__name__
+        except AttributeError:
+            exc_name = str(self.expected)
+        for m in self.warnings:
+            w = m.message
+            if isinstance(w, self.expected):
+                self._raiseFailure(f"{exc_name} triggered")
 
 
-# ---- TestCase -------------------------------------------------------------
+class _OrderedChainMap(collections.ChainMap):
+    def __iter__(self):
+        seen = set()
+        for mapping in self.maps:
+            for k in mapping:
+                if k not in seen:
+                    seen.add(k)
+                    yield k
 
 
-def strclass(cls):
-    # CPython's unittest.case.strclass, verbatim.  This shim used to render a
-    # TestCase with a bare ``type(self).__name__``, which drops the module: an
-    # id() read "TracebackCases.test_caret" where CPython says
-    # "test.test_traceback.TracebackCases.test_caret", and a repr() rendered
-    # inside a captured-locals traceback disagreed with CPython on exactly that
-    # prefix (test_traceback's TestColorizedTraceback).
-    return "%s.%s" % (cls.__module__, cls.__qualname__)
+class TestCase(object):
+    """A class whose instances are single test cases.
 
+    By default, the test code itself should be placed in a method named
+    'runTest'.
 
-class TestCase:
+    If the fixture may be used for many test cases, create as
+    many test methods as are needed. When instantiating such a TestCase
+    subclass, specify in the constructor arguments the name of the test method
+    that the instance is to execute.
+
+    Test authors should subclass TestCase for their own tests. Construction
+    and deconstruction of the test's environment ('fixture') can be
+    implemented by overriding the 'setUp' and 'tearDown' methods respectively.
+
+    If it is necessary to override the __init__ method, the base class
+    __init__ method must always be called. It is important that subclasses
+    should not change the signature of their __init__ method, since instances
+    of the classes are instantiated automatically by parts of the framework
+    in order to be run.
+
+    When subclassing TestCase, you can set these attributes:
+    * failureException: determines which exception will be raised when
+        the instance's assertion methods fail; test methods raising this
+        exception will be deemed to have 'failed' rather than 'errored'.
+    * longMessage: determines whether long messages (including repr of
+        objects used in assert methods) will be printed on failure in *addition*
+        to any explicit message passed.
+    * maxDiff: sets the maximum length of a diff in failure messages
+        by assert methods using difflib. It is looked up as an instance
+        attribute so can be configured by individual tests if required.
+    """
+
     failureException = AssertionError
 
-    # CPython's three tuning knobs, as CLASS attributes with CPython's values.
-    #
-    # Every use in the vendored corpus is an ASSIGNMENT -- ``self.maxDiff =
-    # None'' in setUp (six modules) or ``maxDiff = None'' in a class body (three)
-    # -- and those already worked without a class default, because an instance
-    # attribute needs none.  What raised AttributeError was a READ through the
-    # class: ``SomeTestCase.maxDiff'' where CPython answers 640.  So these fix a
-    # gap the corpus does not currently exercise; they are here because the
-    # attributes are part of TestCase's surface, not because a test moved.
     longMessage = True
-    maxDiff = 80 * 8
-    _diffThreshold = 2 ** 16
 
-    def __init__(self, methodName="runTest"):
+    maxDiff = 80*8
+
+    # If a string is longer than _diffThreshold, use normal comparison instead
+    # of difflib.  See #11763.
+    _diffThreshold = 2**16
+
+    def __init_subclass__(cls, *args, **kwargs):
+        # Attribute used by TestSuite for classSetUp
+        cls._classSetupFailed = False
+        cls._class_cleanups = []
+        super().__init_subclass__(*args, **kwargs)
+
+    def __init__(self, methodName='runTest'):
+        """Create an instance of the class that will use the named test
+           method when executed. Raises a ValueError if the instance does
+           not have a method with the specified name.
+        """
         self._testMethodName = methodName
+        self._outcome = None
+        self._testMethodDoc = 'No test'
+        try:
+            testMethod = getattr(self, methodName)
+        except AttributeError:
+            if methodName != 'runTest':
+                # we allow instantiation with no explicit method name
+                # but not an *incorrect* or missing method name
+                raise ValueError("no such test method in %s: %s" %
+                      (self.__class__, methodName))
+        else:
+            self._testMethodDoc = testMethod.__doc__
         self._cleanups = []
-        # addTypeEqualityFunc's registry, as CPython's TestCase keeps it.
-        # CPython also pre-registers comparators for dict, list, tuple, set,
-        # frozenset and str; those are NOT here, so assertEqual on built-in
-        # types keeps Grail's message.  Only a type a test registers itself
-        # -- test_email registers email.message.Message -- is dispatched.
+        self._subtest = None
+
+        # Map types to custom assertEqual functions that will compare
+        # instances of said type in more detail to generate a more useful
+        # error message.
         self._type_equality_funcs = {}
+        self.addTypeEqualityFunc(dict, 'assertDictEqual')
+        self.addTypeEqualityFunc(list, 'assertListEqual')
+        self.addTypeEqualityFunc(tuple, 'assertTupleEqual')
+        self.addTypeEqualityFunc(set, 'assertSetEqual')
+        self.addTypeEqualityFunc(frozenset, 'assertSetEqual')
+        self.addTypeEqualityFunc(str, 'assertMultiLineEqual')
+
+    def addTypeEqualityFunc(self, typeobj, function):
+        """Add a type specific assertEqual style function to compare a type.
+
+        This method is for use by TestCase subclasses that need to register
+        their own type equality functions to provide nicer error messages.
+
+        Args:
+            typeobj: The data type to call this function on when both values
+                    are of the same type in assertEqual().
+            function: The callable taking two arguments and an optional
+                    msg= argument that raises self.failureException with a
+                    useful error message when the two arguments are not equal.
+        """
+        self._type_equality_funcs[typeobj] = function
+
+    def addCleanup(self, function, /, *args, **kwargs):
+        """Add a function, with arguments, to be called when the test is
+        completed. Functions added are called on a LIFO basis and are
+        called after tearDown on test failure or success.
+
+        Cleanup items are called even if setUp fails (unlike tearDown)."""
+        self._cleanups.append((function, args, kwargs))
+
+    def enterContext(self, cm):
+        """Enters the supplied context manager.
+
+        If successful, also adds its __exit__ method as a cleanup
+        function and returns the result of the __enter__ method.
+        """
+        return _enter_context(cm, self.addCleanup)
+
+    @classmethod
+    def addClassCleanup(cls, function, /, *args, **kwargs):
+        """Same as addCleanup, except the cleanup items are called even if
+        setUpClass fails (unlike tearDownClass)."""
+        cls._class_cleanups.append((function, args, kwargs))
+
+    @classmethod
+    def enterClassContext(cls, cm):
+        """Same as enterContext, but class-wide."""
+        return _enter_context(cm, cls.addClassCleanup)
+
+    def setUp(self):
+        "Hook method for setting up the test fixture before exercising it."
+        pass
+
+    def tearDown(self):
+        "Hook method for deconstructing the test fixture after testing it."
+        pass
 
     @classmethod
     def setUpClass(cls):
-        return None
+        "Hook method for setting up class fixture before running tests in the class."
 
     @classmethod
     def tearDownClass(cls):
-        return None
-
-    def setUp(self):
-        return None
-
-    def tearDown(self):
-        return None
-
-    def id(self):
-        return "%s.%s" % (strclass(self.__class__), self._testMethodName)
-
-    def shortDescription(self):
-        return None
-
-    def __str__(self):
-        return "%s (%s.%s)" % (self._testMethodName,
-                               strclass(self.__class__),
-                               self._testMethodName)
-
-    def __repr__(self):
-        return "<%s testMethod=%s>" % (strclass(self.__class__),
-                                       self._testMethodName)
+        "Hook method for deconstructing the class fixture after running all tests in the class."
 
     def countTestCases(self):
         return 1
 
-    def skipTest(self, reason):
-        raise SkipTest(reason)
+    def defaultTestResult(self):
+        return result.TestResult()
 
-    def subTest(self, msg=None, **params):
-        return _SubTest(self, msg, params)
+    def shortDescription(self):
+        """Returns a one-line description of the test, or None if no
+        description has been provided.
 
-    def addCleanup(self, function, *args, **kwargs):
-        self._cleanups.append((function, args, kwargs))
+        The default implementation of this method returns the first line of
+        the specified test method's docstring.
+        """
+        doc = self._testMethodDoc
+        return doc.strip().split("\n")[0].strip() if doc else None
 
-    # Where doCleanups records a failing cleanup while run() is running the
-    # test -- CPython's self._outcome.  None outside run().
-    _grail_cleanup_problems = None
 
-    def doCleanups(self):
-        """Execute all cleanup functions. Normally called for you after
-        tearDown."""
-        # Every cleanup runs, newest first, even when one raises: as in
-        # CPython, each runs under its own testPartExecutor, which records a
-        # SkipTest as a skip, a failureException as a failure and anything
-        # else as an error, and goes on to the next.  Grail's stopped at the
-        # first, so the older cleanups -- often the ones undoing an early
-        # change to sys.path or sys.modules -- never ran.  Inside run() the
-        # failures are kept for run() to report; called directly they are
-        # dropped, as CPython's are, and the answer says whether there were
-        # any.
-        problems = self._grail_cleanup_problems
-        if problems is None:
-            problems = []
-        before = len(problems)
-        while self._cleanups:
-            function, args, kwargs = self._cleanups.pop()
-            try:
-                self._callCleanup(function, *args, **kwargs)
-            except SkipTest as e:
-                problems.append(("skip", str(e)))
-            except self.failureException as e:
-                problems.append(("failure", _exc_info(e)))
-            except Exception as e:
-                problems.append(("error", _exc_info(e)))
-        return len(problems) == before
+    def id(self):
+        return "%s.%s" % (strclass(self.__class__), self._testMethodName)
 
-    def _grail_run_cleanups(self):
-        # doCleanups, called the way CPython's run() calls it, answering the
-        # failures as ('skip' | 'failure' | 'error', message) in the order
-        # they happened.  It goes through self.doCleanups so that an override
-        # still runs; one that raises is reported as an error, as Grail's
-        # run() always has.
-        self._grail_cleanup_problems = []
+    def __eq__(self, other):
+        if type(self) is not type(other):
+            return NotImplemented
+
+        return self._testMethodName == other._testMethodName
+
+    def __hash__(self):
+        return hash((type(self), self._testMethodName))
+
+    def __str__(self):
+        return "%s (%s.%s)" % (self._testMethodName, strclass(self.__class__), self._testMethodName)
+
+    def __repr__(self):
+        return "<%s testMethod=%s>" % \
+               (strclass(self.__class__), self._testMethodName)
+
+    @contextlib.contextmanager
+    def subTest(self, msg=_subtest_msg_sentinel, **params):
+        """Return a context manager that will return the enclosed block
+        of code in a subtest identified by the optional message and
+        keyword parameters.  A failure in the subtest marks the test
+        case as failed but resumes execution at the end of the enclosed
+        block, allowing further test code to be executed.
+        """
+        if self._outcome is None or not self._outcome.result_supports_subtests:
+            yield
+            return
+        parent = self._subtest
+        if parent is None:
+            params_map = _OrderedChainMap(params)
+        else:
+            params_map = parent.params.new_child(params)
+        self._subtest = _SubTest(self, msg, params_map)
         try:
-            self.doCleanups()
-        except Exception as e:
-            self._grail_cleanup_problems.append(("error", _exc_info(e)))
-        problems = self._grail_cleanup_problems
-        self._grail_cleanup_problems = None
-        return problems
+            with self._outcome.testPartExecutor(self._subtest, subTest=True):
+                yield
+            if not self._outcome.success:
+                result = self._outcome.result
+                if result is not None and result.failfast:
+                    raise _ShouldStop
+            elif self._outcome.expectedFailure:
+                # If the test is expecting a failure, we really want to
+                # stop now and register the expected failure.
+                raise _ShouldStop
+        finally:
+            self._subtest = parent
 
-    def _grail_report_cleanup_problems(self, result, problems):
-        for kind, message in problems:
-            if kind == "skip":
-                result.addSkip(self, message)
-            elif kind == "failure":
-                result.addFailure(self, message)
-            else:
-                result.addError(self, message)
+    def _addExpectedFailure(self, result, exc_info):
+        try:
+            addExpectedFailure = result.addExpectedFailure
+        except AttributeError:
+            warnings.warn("TestResult has no addExpectedFailure method, reporting as passes",
+                          RuntimeWarning)
+            result.addSuccess(self)
+        else:
+            addExpectedFailure(self, exc_info)
 
-    def _cleanupsAfterFailedSetUp(self, result):
-        # CPython runs the cleanups a setUp registered even when that setUp
-        # then fails or skips: tearDown is not called, but "any cleanup
-        # functions added will still be called".  Grail returned without them,
-        # so whatever setUp had already entered -- a directory added to
-        # sys.path, an isolated sys.modules, a changed working directory --
-        # stayed in force for every later test in the session.
-        self._grail_report_cleanup_problems(result, self._grail_run_cleanups())
+    def _addUnexpectedSuccess(self, result):
+        try:
+            addUnexpectedSuccess = result.addUnexpectedSuccess
+        except AttributeError:
+            warnings.warn("TestResult has no addUnexpectedSuccess method, reporting as failure",
+                          RuntimeWarning)
+            # We need to pass an actual exception and traceback to addFailure,
+            # otherwise the legacy result can choke.
+            try:
+                raise _UnexpectedSuccess from None
+            except _UnexpectedSuccess:
+                result.addFailure(self, sys.exc_info())
+        else:
+            addUnexpectedSuccess(self)
 
-    # ---- the four call hooks, plus __call__ -------------------------------
-    #
-    # CPython routes setUp, the test method, tearDown and each cleanup through
-    # these rather than calling them directly, and they are a documented
-    # extension point: IsolatedAsyncioTestCase overrides all four to drive a
-    # coroutine, which is why they take the callable rather than looking it up.
-    # Grail called each one inline, so a subclass had nothing to override.
-    #
-    # They also restore two frames that CPython's stack has and Grail's did not.
-    # That is a side effect and not the reason they are here -- padding a stack to
-    # satisfy an assertion would be worthless -- but it is the reason the gap was
-    # noticed: TestStack.test_extract_stack_limit asks for 5 frames from inside a
-    # test method and Grail could only offer 3, because run() called the method
-    # directly and TestSuite called run() directly.  The walk itself was never
-    # wrong; a controlled chain of 5 nested Python calls reports exactly 5.
+    def _addDuration(self, result, elapsed):
+        try:
+            addDuration = result.addDuration
+        except AttributeError:
+            warnings.warn("TestResult has no addDuration method",
+                          RuntimeWarning)
+        else:
+            addDuration(self, elapsed)
 
     def _callSetUp(self):
         self.setUp()
@@ -643,322 +615,626 @@ class TestCase:
         result = method()
         if result is not None:
             import inspect
-            import warnings
             msg = (
-                'It is deprecated to return a value that is not None '
-                'from a test case (%r returned %r)'
-                % (method, type(result).__name__)
+                f'It is deprecated to return a value that is not None '
+                f'from a test case ({method} returned {type(result).__name__!r})'
             )
             if inspect.iscoroutine(result):
-                msg += ('. Maybe you forgot to use IsolatedAsyncioTestCase as '
-                        'the base class?')
+                msg += (
+                    '. Maybe you forgot to use IsolatedAsyncioTestCase as the base class?'
+                )
             warnings.warn(msg, DeprecationWarning, stacklevel=3)
 
     def _callTearDown(self):
         self.tearDown()
 
-    def _callCleanup(self, function, *args, **kwargs):
+    def _callCleanup(self, function, /, *args, **kwargs):
         function(*args, **kwargs)
 
-    def __call__(self, *args, **kwds):
-        """CPython's TestSuite invokes a test as ``test(result)``, not
-        ``test.run(result)``, and this is what makes that spelling work."""
-        return self.run(*args, **kwds)
+    def run(self, result=None):
+        if result is None:
+            result = self.defaultTestResult()
+            startTestRun = getattr(result, 'startTestRun', None)
+            stopTestRun = getattr(result, 'stopTestRun', None)
+            if startTestRun is not None:
+                startTestRun()
+        else:
+            stopTestRun = None
 
-    # Class-level cleanups, the companion of setUpClass.  Stored on the CLASS,
-    # not the instance, and drained once the last test of that class has run.
-    #
-    # The list is created HERE, lazily, rather than by whoever ran setUpClass.
-    # Depending on the caller to seed it is what broke first: the CPython
-    # harness (test/_grail_harness.py) invokes setUpClass itself, around each
-    # individual test, so a list seeded only by TestSuite left addClassCleanup
-    # raising AttributeError -- inside a setUpClass whose exception the harness
-    # deliberately swallows.  Lazy init makes the two entry points independent.
-    #
-    # Set on ``cls'', never mutated through a base: a subclass that inherits
-    # the attribute would otherwise append into its parent's list.
-    @classmethod
-    def addClassCleanup(cls, function, *args, **kwargs):
-        if cls.__dict__.get("_class_cleanups") is None:
-            cls._class_cleanups = []
-        cls._class_cleanups.append((function, args, kwargs))
+        result.startTest(self)
+        try:
+            testMethod = getattr(self, self._testMethodName)
+            if (getattr(self.__class__, "__unittest_skip__", False) or
+                getattr(testMethod, "__unittest_skip__", False)):
+                # If the class or method was skipped.
+                skip_why = (getattr(self.__class__, '__unittest_skip_why__', '')
+                            or getattr(testMethod, '__unittest_skip_why__', ''))
+                _addSkip(result, self, skip_why)
+                return result
 
-    @classmethod
-    def enterClassContext(cls, cm):
-        # Same as enterContext, but class-wide: cm's __exit__ runs with the
-        # class cleanups, after tearDownClass (CPython 3.11+).  test_hmac's
-        # pure-Python HMAC classes patch hmac.HMAC through it in setUpClass.
-        ctype = type(cm)
-        enter = getattr(ctype, '__enter__')
-        exit_ = getattr(ctype, '__exit__')
-        result = enter(cm)
-        cls.addClassCleanup(exit_, cm, None, None, None)
-        return result
+            expecting_failure = (
+                getattr(self, "__unittest_expecting_failure__", False) or
+                getattr(testMethod, "__unittest_expecting_failure__", False)
+            )
+            outcome = _Outcome(result)
+            start_time = time.perf_counter()
+            try:
+                self._outcome = outcome
+
+                with outcome.testPartExecutor(self):
+                    self._callSetUp()
+                if outcome.success:
+                    outcome.expecting_failure = expecting_failure
+                    with outcome.testPartExecutor(self):
+                        self._callTestMethod(testMethod)
+                    outcome.expecting_failure = False
+                    with outcome.testPartExecutor(self):
+                        self._callTearDown()
+                self.doCleanups()
+                self._addDuration(result, (time.perf_counter() - start_time))
+
+                if outcome.success:
+                    if expecting_failure:
+                        if outcome.expectedFailure:
+                            self._addExpectedFailure(result, outcome.expectedFailure)
+                        else:
+                            self._addUnexpectedSuccess(result)
+                    else:
+                        result.addSuccess(self)
+                return result
+            finally:
+                # explicitly break reference cycle:
+                # outcome.expectedFailure -> frame -> outcome -> outcome.expectedFailure
+                outcome.expectedFailure = None
+                outcome = None
+
+                # clear the outcome, no more needed
+                self._outcome = None
+
+        finally:
+            result.stopTest(self)
+            if stopTestRun is not None:
+                stopTestRun()
+
+    def doCleanups(self):
+        """Execute all cleanup functions. Normally called for you after
+        tearDown."""
+        outcome = self._outcome or _Outcome()
+        while self._cleanups:
+            function, args, kwargs = self._cleanups.pop()
+            with outcome.testPartExecutor(self):
+                self._callCleanup(function, *args, **kwargs)
+
+        # return this for backwards compatibility
+        # even though we no longer use it internally
+        return outcome.success
 
     @classmethod
     def doClassCleanups(cls):
-        # __dict__, not getattr: an inherited list belongs to the base class
-        # and is that class's to drain.
-        entries = cls.__dict__.get("_class_cleanups")
-        if entries is None:
-            return
-        while len(entries) > 0:
-            entry = entries.pop()
-            entry[0](*entry[1], **entry[2])
+        """Execute all class cleanup functions. Normally called for you after
+        tearDownClass."""
+        cls.tearDown_exceptions = []
+        while cls._class_cleanups:
+            function, args, kwargs = cls._class_cleanups.pop()
+            try:
+                function(*args, **kwargs)
+            except Exception:
+                cls.tearDown_exceptions.append(sys.exc_info())
+
+    def __call__(self, *args, **kwds):
+        return self.run(*args, **kwds)
+
+    def debug(self):
+        """Run the test without collecting errors in a TestResult"""
+        testMethod = getattr(self, self._testMethodName)
+        if (getattr(self.__class__, "__unittest_skip__", False) or
+            getattr(testMethod, "__unittest_skip__", False)):
+            # If the class or method was skipped.
+            skip_why = (getattr(self.__class__, '__unittest_skip_why__', '')
+                        or getattr(testMethod, '__unittest_skip_why__', ''))
+            raise SkipTest(skip_why)
+
+        self._callSetUp()
+        self._callTestMethod(testMethod)
+        self._callTearDown()
+        while self._cleanups:
+            function, args, kwargs = self._cleanups.pop()
+            self._callCleanup(function, *args, **kwargs)
+
+    def skipTest(self, reason):
+        """Skip this test."""
+        raise SkipTest(reason)
 
     def fail(self, msg=None):
-        if msg is None:
-            msg = "fail() called"
-        raise AssertionError(msg)
+        """Fail immediately, with the given message."""
+        raise self.failureException(msg)
 
-    # -- message helper --
+    def assertFalse(self, expr, msg=None):
+        """Check that the expression is false."""
+        if expr:
+            msg = self._formatMessage(msg, "%s is not false" % safe_repr(expr))
+            raise self.failureException(msg)
+
+    def assertTrue(self, expr, msg=None):
+        """Check that the expression is true."""
+        if not expr:
+            msg = self._formatMessage(msg, "%s is not true" % safe_repr(expr))
+            raise self.failureException(msg)
 
     def _formatMessage(self, msg, standardMsg):
-        # STANDARD MESSAGE FIRST.  This read ``str(msg) + " : " + standardMsg'',
-        # which is the two halves the wrong way round: CPython answers
-        # ``1 != 3 : expected three'', Grail answered ``expected three : 1 != 3''.
-        # Every assertion failure carrying an explicit message has been printing
-        # backwards, which is invisible until you compare against CPython --
-        # nothing fails, the diagnosis just reads inside out.
-        #
-        # ``msg or standardMsg'', not ``msg if msg is not None'': with
-        # longMessage off CPython falls back to the standard message for an
-        # explicit message that is merely FALSY (''), not just for None.
+        """Honour the longMessage attribute when generating failure messages.
+        If longMessage is False this means:
+        * Use only an explicit message if it is provided
+        * Otherwise use the standard message for the assert
+
+        If longMessage is True:
+        * Use the standard message
+        * If an explicit message is provided, plus ' : ' and the explicit message
+        """
         if not self.longMessage:
             return msg or standardMsg
         if msg is None:
             return standardMsg
-        return "%s : %s" % (standardMsg, msg)
+        try:
+            # don't switch to '{}' formatting in Python 2.X
+            # it changes the way unicode input is handled
+            return '%s : %s' % (standardMsg, msg)
+        except UnicodeDecodeError:
+            return  '%s : %s' % (safe_repr(standardMsg), safe_repr(msg))
+
+    def assertRaises(self, expected_exception, *args, **kwargs):
+        """Fail unless an exception of class expected_exception is raised
+           by the callable when invoked with specified positional and
+           keyword arguments. If a different type of exception is
+           raised, it will not be caught, and the test case will be
+           deemed to have suffered an error, exactly as for an
+           unexpected exception.
+
+           If called with the callable and arguments omitted, will return a
+           context object used like this::
+
+                with self.assertRaises(SomeException):
+                    do_something()
+
+           An optional keyword argument 'msg' can be provided when assertRaises
+           is used as a context object.
+
+           The context manager keeps a reference to the exception as
+           the 'exception' attribute. This allows you to inspect the
+           exception after the assertion::
+
+               with self.assertRaises(SomeException) as cm:
+                   do_something()
+               the_exception = cm.exception
+               self.assertEqual(the_exception.error_code, 3)
+        """
+        context = _AssertRaisesContext(expected_exception, self)
+        try:
+            return context.handle('assertRaises', args, kwargs)
+        finally:
+            # bpo-23890: manually break a reference cycle
+            context = None
+
+    def assertWarns(self, expected_warning, *args, **kwargs):
+        """Fail unless a warning of class warnClass is triggered
+           by the callable when invoked with specified positional and
+           keyword arguments.  If a different type of warning is
+           triggered, it will not be handled: depending on the other
+           warning filtering rules in effect, it might be silenced, printed
+           out, or raised as an exception.
+
+           If called with the callable and arguments omitted, will return a
+           context object used like this::
+
+                with self.assertWarns(SomeWarning):
+                    do_something()
+
+           An optional keyword argument 'msg' can be provided when assertWarns
+           is used as a context object.
+
+           The context manager keeps a reference to the first matching
+           warning as the 'warning' attribute; similarly, the 'filename'
+           and 'lineno' attributes give you information about the line
+           of Python code from which the warning was triggered.
+           This allows you to inspect the warning after the assertion::
+
+               with self.assertWarns(SomeWarning) as cm:
+                   do_something()
+               the_warning = cm.warning
+               self.assertEqual(the_warning.some_attribute, 147)
+        """
+        context = _AssertWarnsContext(expected_warning, self)
+        return context.handle('assertWarns', args, kwargs)
+
+    def _assertNotWarns(self, expected_warning, *args, **kwargs):
+        """The opposite of assertWarns. Private due to low demand."""
+        context = _AssertNotWarnsContext(expected_warning, self)
+        return context.handle('_assertNotWarns', args, kwargs)
+
+    def assertLogs(self, logger=None, level=None):
+        """Fail unless a log message of level *level* or higher is emitted
+        on *logger_name* or its children.  If omitted, *level* defaults to
+        INFO and *logger* defaults to the root logger.
+
+        This method must be used as a context manager, and will yield
+        a recording object with two attributes: `output` and `records`.
+        At the end of the context manager, the `output` attribute will
+        be a list of the matching formatted log messages and the
+        `records` attribute will be a list of the corresponding LogRecord
+        objects.
+
+        Example::
+
+            with self.assertLogs('foo', level='INFO') as cm:
+                logging.getLogger('foo').info('first message')
+                logging.getLogger('foo.bar').error('second message')
+            self.assertEqual(cm.output, ['INFO:foo:first message',
+                                         'ERROR:foo.bar:second message'])
+        """
+        # Lazy import to avoid importing logging if it is not needed.
+        from ._log import _AssertLogsContext
+        return _AssertLogsContext(self, logger, level, no_logs=False)
+
+    def assertNoLogs(self, logger=None, level=None):
+        """ Fail unless no log messages of level *level* or higher are emitted
+        on *logger_name* or its children.
+
+        This method must be used as a context manager.
+        """
+        from ._log import _AssertLogsContext
+        return _AssertLogsContext(self, logger, level, no_logs=True)
+
+    def _getAssertEqualityFunc(self, first, second):
+        """Get a detailed comparison function for the types of the two args.
+
+        Returns: A callable accepting (first, second, msg=None) that will
+        raise a failure exception if first != second with a useful human
+        readable error message for those types.
+        """
+        #
+        # NOTE(gregory.p.smith): I considered isinstance(first, type(second))
+        # and vice versa.  I opted for the conservative approach in case
+        # subclasses are not intended to be compared in detail to their super
+        # class instances using a type equality func.  This means testing
+        # subtypes won't automagically use the detailed comparison.  Callers
+        # should use their type specific assertSpamEqual method to compare
+        # subclasses if the detailed comparison is desired and appropriate.
+        # See the discussion in http://bugs.python.org/issue2578.
+        #
+        if type(first) is type(second):
+            asserter = self._type_equality_funcs.get(type(first))
+            if asserter is not None:
+                if isinstance(asserter, str):
+                    asserter = getattr(self, asserter)
+                return asserter
+
+        return self._baseAssertEqual
+
+    def _baseAssertEqual(self, first, second, msg=None):
+        """The default assertEqual implementation, not type specific."""
+        if not first == second:
+            standardMsg = '%s != %s' % _common_shorten_repr(first, second)
+            msg = self._formatMessage(msg, standardMsg)
+            raise self.failureException(msg)
+
+    def assertEqual(self, first, second, msg=None):
+        """Fail if the two objects are unequal as determined by the '=='
+           operator.
+        """
+        assertion_func = self._getAssertEqualityFunc(first, second)
+        assertion_func(first, second, msg=msg)
+
+    def assertNotEqual(self, first, second, msg=None):
+        """Fail if the two objects are equal as determined by the '!='
+           operator.
+        """
+        if not first != second:
+            msg = self._formatMessage(msg, '%s == %s' % (safe_repr(first),
+                                                          safe_repr(second)))
+            raise self.failureException(msg)
+
+    def assertAlmostEqual(self, first, second, places=None, msg=None,
+                          delta=None):
+        """Fail if the two objects are unequal as determined by their
+           difference rounded to the given number of decimal places
+           (default 7) and comparing to zero, or by comparing that the
+           difference between the two objects is more than the given
+           delta.
+
+           Note that decimal places (from zero) are usually not the same
+           as significant digits (measured from the most significant digit).
+
+           If the two objects compare equal then they will automatically
+           compare almost equal.
+        """
+        if first == second:
+            # shortcut
+            return
+        if delta is not None and places is not None:
+            raise TypeError("specify delta or places not both")
+
+        diff = abs(first - second)
+        if delta is not None:
+            if diff <= delta:
+                return
+
+            standardMsg = '%s != %s within %s delta (%s difference)' % (
+                safe_repr(first),
+                safe_repr(second),
+                safe_repr(delta),
+                safe_repr(diff))
+        else:
+            if places is None:
+                places = 7
+
+            if round(diff, places) == 0:
+                return
+
+            standardMsg = '%s != %s within %r places (%s difference)' % (
+                safe_repr(first),
+                safe_repr(second),
+                places,
+                safe_repr(diff))
+        msg = self._formatMessage(msg, standardMsg)
+        raise self.failureException(msg)
+
+    def assertNotAlmostEqual(self, first, second, places=None, msg=None,
+                             delta=None):
+        """Fail if the two objects are equal as determined by their
+           difference rounded to the given number of decimal places
+           (default 7) and comparing to zero, or by comparing that the
+           difference between the two objects is less than the given delta.
+
+           Note that decimal places (from zero) are usually not the same
+           as significant digits (measured from the most significant digit).
+
+           Objects that are equal automatically fail.
+        """
+        if delta is not None and places is not None:
+            raise TypeError("specify delta or places not both")
+        diff = abs(first - second)
+        if delta is not None:
+            if not (first == second) and diff > delta:
+                return
+            standardMsg = '%s == %s within %s delta (%s difference)' % (
+                safe_repr(first),
+                safe_repr(second),
+                safe_repr(delta),
+                safe_repr(diff))
+        else:
+            if places is None:
+                places = 7
+            if not (first == second) and round(diff, places) != 0:
+                return
+            standardMsg = '%s == %s within %r places' % (safe_repr(first),
+                                                         safe_repr(second),
+                                                         places)
+
+        msg = self._formatMessage(msg, standardMsg)
+        raise self.failureException(msg)
+
+    def assertSequenceEqual(self, seq1, seq2, msg=None, seq_type=None):
+        """An equality assertion for ordered sequences (like lists and tuples).
+
+        For the purposes of this function, a valid ordered sequence type is one
+        which can be indexed, has a length, and has an equality operator.
+
+        Args:
+            seq1: The first sequence to compare.
+            seq2: The second sequence to compare.
+            seq_type: The expected datatype of the sequences, or None if no
+                    datatype should be enforced.
+            msg: Optional message to use on failure instead of a list of
+                    differences.
+        """
+        if seq_type is not None:
+            seq_type_name = seq_type.__name__
+            if not isinstance(seq1, seq_type):
+                raise self.failureException('First sequence is not a %s: %s'
+                                        % (seq_type_name, safe_repr(seq1)))
+            if not isinstance(seq2, seq_type):
+                raise self.failureException('Second sequence is not a %s: %s'
+                                        % (seq_type_name, safe_repr(seq2)))
+        else:
+            seq_type_name = "sequence"
+
+        differing = None
+        try:
+            len1 = len(seq1)
+        except (TypeError, NotImplementedError):
+            differing = 'First %s has no length.    Non-sequence?' % (
+                    seq_type_name)
+
+        if differing is None:
+            try:
+                len2 = len(seq2)
+            except (TypeError, NotImplementedError):
+                differing = 'Second %s has no length.    Non-sequence?' % (
+                        seq_type_name)
+
+        if differing is None:
+            if seq1 == seq2:
+                return
+
+            differing = '%ss differ: %s != %s\n' % (
+                    (seq_type_name.capitalize(),) +
+                    _common_shorten_repr(seq1, seq2))
+
+            for i in range(min(len1, len2)):
+                try:
+                    item1 = seq1[i]
+                except (TypeError, IndexError, NotImplementedError):
+                    differing += ('\nUnable to index element %d of first %s\n' %
+                                 (i, seq_type_name))
+                    break
+
+                try:
+                    item2 = seq2[i]
+                except (TypeError, IndexError, NotImplementedError):
+                    differing += ('\nUnable to index element %d of second %s\n' %
+                                 (i, seq_type_name))
+                    break
+
+                if item1 != item2:
+                    differing += ('\nFirst differing element %d:\n%s\n%s\n' %
+                                 ((i,) + _common_shorten_repr(item1, item2)))
+                    break
+            else:
+                if (len1 == len2 and seq_type is None and
+                    type(seq1) != type(seq2)):
+                    # The sequences are the same, but have differing types.
+                    return
+
+            if len1 > len2:
+                differing += ('\nFirst %s contains %d additional '
+                             'elements.\n' % (seq_type_name, len1 - len2))
+                try:
+                    differing += ('First extra element %d:\n%s\n' %
+                                  (len2, safe_repr(seq1[len2])))
+                except (TypeError, IndexError, NotImplementedError):
+                    differing += ('Unable to index element %d '
+                                  'of first %s\n' % (len2, seq_type_name))
+            elif len1 < len2:
+                differing += ('\nSecond %s contains %d additional '
+                             'elements.\n' % (seq_type_name, len2 - len1))
+                try:
+                    differing += ('First extra element %d:\n%s\n' %
+                                  (len1, safe_repr(seq2[len1])))
+                except (TypeError, IndexError, NotImplementedError):
+                    differing += ('Unable to index element %d '
+                                  'of second %s\n' % (len1, seq_type_name))
+        standardMsg = differing
+        diffMsg = '\n' + '\n'.join(
+            difflib.ndiff(pprint.pformat(seq1).splitlines(),
+                          pprint.pformat(seq2).splitlines()))
+
+        standardMsg = self._truncateMessage(standardMsg, diffMsg)
+        msg = self._formatMessage(msg, standardMsg)
+        self.fail(msg)
 
     def _truncateMessage(self, message, diff):
-        # The one consumer of maxDiff.  Nothing in Grail's unittest produces a
-        # diff yet (no assertMultiLineEqual / assertDictEqual, and assertEqual
-        # does not dispatch by type), so this has no in-tree caller -- it is here
-        # so that maxDiff means what it says the moment one is added, rather than
-        # being a number nothing reads.
         max_diff = self.maxDiff
         if max_diff is None or len(diff) <= max_diff:
             return message + diff
         return message + (DIFF_OMITTED % len(diff))
 
-    def _failWith(self, msg, standardMsg):
-        raise AssertionError(self._formatMessage(msg, standardMsg))
-
-    # -- assertions --
-
-    # CPython's TestCase.addTypeEqualityFunc (Lib/unittest/case.py): the
-    # function assertEqual uses when both operands are exactly typeobj.
-    def addTypeEqualityFunc(self, typeobj, function):
-        funcs = getattr(self, '_type_equality_funcs', None)
-        if funcs is None:
-            funcs = self._type_equality_funcs = {}
-        funcs[typeobj] = function
-
-    def _getAssertEqualityFunc(self, first, second):
-        if type(first) == type(second):
-            funcs = getattr(self, '_type_equality_funcs', None) or {}
-            asserter = funcs.get(type(first))
-            if asserter is not None:
-                if isinstance(asserter, str):
-                    asserter = getattr(self, asserter)
-                return asserter
-        return None
-
-    def assertEqual(self, first, second, msg=None):
-        asserter = self._getAssertEqualityFunc(first, second)
-        if asserter is not None:
-            asserter(first, second, msg=msg)
-            return
-        if not (first == second):
-            self._failWith(msg, repr(first) + " != " + repr(second))
-
-    def assertNotEqual(self, first, second, msg=None):
-        if first == second:
-            self._failWith(msg, repr(first) + " == " + repr(second))
-
-    def assertSequenceEqual(self, seq1, seq2, msg=None, seq_type=None):
-        # Length- and element-wise sequence equality with an optional type
-        # check (test_fractions' testLargeArithmetic uses assertTupleEqual).
-        if seq_type is not None:
-            if not isinstance(seq1, seq_type):
-                self._failWith(msg, "First sequence is not a %s: %r"
-                               % (getattr(seq_type, '__name__', seq_type), seq1))
-            if not isinstance(seq2, seq_type):
-                self._failWith(msg, "Second sequence is not a %s: %r"
-                               % (getattr(seq_type, '__name__', seq_type), seq2))
-        if len(seq1) != len(seq2):
-            self._failWith(msg, repr(seq1) + " != " + repr(seq2))
-        for i in range(len(seq1)):
-            if not (seq1[i] == seq2[i]):
-                self._failWith(msg, repr(seq1) + " != " + repr(seq2))
-
-    def assertTupleEqual(self, tuple1, tuple2, msg=None):
-        self.assertSequenceEqual(tuple1, tuple2, msg, seq_type=tuple)
-
     def assertListEqual(self, list1, list2, msg=None):
+        """A list-specific equality assertion.
+
+        Args:
+            list1: The first list to compare.
+            list2: The second list to compare.
+            msg: Optional message to use on failure instead of a list of
+                    differences.
+
+        """
         self.assertSequenceEqual(list1, list2, msg, seq_type=list)
 
-    def assertDictEqual(self, d1, d2, msg=None):
-        # CPython's: both must be dicts, then plain equality.  (test_pickle's
-        # buffer and persistent-id tests compare pickler memos with it.)
-        self.assertIsInstance(d1, dict, 'First argument is not a dictionary')
-        self.assertIsInstance(d2, dict, 'Second argument is not a dictionary')
-        if d1 != d2:
-            self._failWith(msg, repr(d1) + " != " + repr(d2))
+    def assertTupleEqual(self, tuple1, tuple2, msg=None):
+        """A tuple-specific equality assertion.
+
+        Args:
+            tuple1: The first tuple to compare.
+            tuple2: The second tuple to compare.
+            msg: Optional message to use on failure instead of a list of
+                    differences.
+        """
+        self.assertSequenceEqual(tuple1, tuple2, msg, seq_type=tuple)
 
     def assertSetEqual(self, set1, set2, msg=None):
-        # Set-specific equality with a symmetric-difference failure message
-        # (test_operator's test___all__).
+        """A set-specific equality assertion.
+
+        Args:
+            set1: The first set to compare.
+            set2: The second set to compare.
+            msg: Optional message to use on failure instead of a list of
+                    differences.
+
+        assertSetEqual uses ducktyping to support different types of sets, and
+        is optimized for sets specifically (parameters must support a
+        difference method).
+        """
         try:
-            diff1 = set1 - set2
-            diff2 = set2 - set1
+            difference1 = set1.difference(set2)
         except TypeError as e:
-            self._failWith(msg, "invalid set arguments: " + str(e))
+            self.fail('invalid type when attempting set difference: %s' % e)
+        except AttributeError as e:
+            self.fail('first argument does not support set difference: %s' % e)
+
+        try:
+            difference2 = set2.difference(set1)
+        except TypeError as e:
+            self.fail('invalid type when attempting set difference: %s' % e)
+        except AttributeError as e:
+            self.fail('second argument does not support set difference: %s' % e)
+
+        if not (difference1 or difference2):
             return
-        if diff1 or diff2:
-            lines = []
-            if diff1:
-                lines.append("Items in the first set but not the second:")
-                for item in diff1:
-                    lines.append(repr(item))
-            if diff2:
-                lines.append("Items in the second set but not the first:")
-                for item in diff2:
-                    lines.append(repr(item))
-            self._failWith(msg, "\n".join(lines))
 
-    def assertTrue(self, expr, msg=None):
-        if not expr:
-            self._failWith(msg, repr(expr) + " is not true")
+        lines = []
+        if difference1:
+            lines.append('Items in the first set but not the second:')
+            for item in difference1:
+                lines.append(repr(item))
+        if difference2:
+            lines.append('Items in the second set but not the first:')
+            for item in difference2:
+                lines.append(repr(item))
 
-    def assertFalse(self, expr, msg=None):
-        if expr:
-            self._failWith(msg, repr(expr) + " is not false")
-
-    def assertIs(self, first, second, msg=None):
-        if first is not second:
-            self._failWith(msg, repr(first) + " is not " + repr(second))
-
-    def assertIsNot(self, first, second, msg=None):
-        if first is second:
-            self._failWith(msg, "unexpectedly identical: " + repr(first))
-
-    def assertIsNone(self, obj, msg=None):
-        if obj is not None:
-            self._failWith(msg, repr(obj) + " is not None")
-
-    def assertIsNotNone(self, obj, msg=None):
-        if obj is None:
-            self._failWith(msg, "unexpectedly None")
+        standardMsg = '\n'.join(lines)
+        self.fail(self._formatMessage(msg, standardMsg))
 
     def assertIn(self, member, container, msg=None):
+        """Just like self.assertTrue(a in b), but with a nicer default message."""
         if member not in container:
-            self._failWith(msg, repr(member) + " not found in " + repr(container))
+            standardMsg = '%s not found in %s' % (safe_repr(member),
+                                                  safe_repr(container))
+            self.fail(self._formatMessage(msg, standardMsg))
 
     def assertNotIn(self, member, container, msg=None):
+        """Just like self.assertTrue(a not in b), but with a nicer default message."""
         if member in container:
-            self._failWith(msg, repr(member) + " unexpectedly found in " + repr(container))
+            standardMsg = '%s unexpectedly found in %s' % (safe_repr(member),
+                                                        safe_repr(container))
+            self.fail(self._formatMessage(msg, standardMsg))
 
-    def assertStartsWith(self, s, prefix, msg=None):
-        # Python 3.12 addition (test_set et al. use it).
-        if not s.startswith(prefix):
-            self._failWith(msg, repr(s) + " doesn't start with " + repr(prefix))
+    def assertIs(self, expr1, expr2, msg=None):
+        """Just like self.assertTrue(a is b), but with a nicer default message."""
+        if expr1 is not expr2:
+            standardMsg = '%s is not %s' % (safe_repr(expr1),
+                                             safe_repr(expr2))
+            self.fail(self._formatMessage(msg, standardMsg))
 
-    def assertNotStartsWith(self, s, prefix, msg=None):
-        if s.startswith(prefix):
-            self._failWith(msg, repr(s) + " starts with " + repr(prefix))
+    def assertIsNot(self, expr1, expr2, msg=None):
+        """Just like self.assertTrue(a is not b), but with a nicer default message."""
+        if expr1 is expr2:
+            standardMsg = 'unexpectedly identical: %s' % (safe_repr(expr1),)
+            self.fail(self._formatMessage(msg, standardMsg))
 
-    def assertEndsWith(self, s, suffix, msg=None):
-        if not s.endswith(suffix):
-            self._failWith(msg, repr(s) + " doesn't end with " + repr(suffix))
+    def assertDictEqual(self, d1, d2, msg=None):
+        self.assertIsInstance(d1, dict, 'First argument is not a dictionary')
+        self.assertIsInstance(d2, dict, 'Second argument is not a dictionary')
 
-    def assertNotEndsWith(self, s, suffix, msg=None):
-        if s.endswith(suffix):
-            self._failWith(msg, repr(s) + " ends with " + repr(suffix))
+        if d1 != d2:
+            standardMsg = '%s != %s' % _common_shorten_repr(d1, d2)
+            diff = ('\n' + '\n'.join(difflib.ndiff(
+                           pprint.pformat(d1).splitlines(),
+                           pprint.pformat(d2).splitlines())))
+            standardMsg = self._truncateMessage(standardMsg, diff)
+            self.fail(self._formatMessage(msg, standardMsg))
 
-    def assertHasAttr(self, obj, name, msg=None):
-        # Python 3.14 addition (test_enum et al. use it).
-        if not hasattr(obj, name):
-            self._failWith(msg, repr(obj) + " has no attribute " + repr(name))
-
-    def assertNotHasAttr(self, obj, name, msg=None):
-        if hasattr(obj, name):
-            self._failWith(msg, repr(obj) + " unexpectedly has attribute " + repr(name))
-
-    def assertIsInstance(self, obj, cls, msg=None):
-        if not isinstance(obj, cls):
-            self._failWith(msg, repr(obj) + " is not an instance of " + repr(cls))
-
-    def assertNotIsInstance(self, obj, cls, msg=None):
-        if isinstance(obj, cls):
-            self._failWith(msg, repr(obj) + " is an instance of " + repr(cls))
-
-    def assertIsSubclass(self, cls, superclass, msg=None):
-        if not issubclass(cls, superclass):
-            self._failWith(msg, repr(cls) + " is not a subclass of " + repr(superclass))
-
-    def assertNotIsSubclass(self, cls, superclass, msg=None):
-        if issubclass(cls, superclass):
-            self._failWith(msg, repr(cls) + " is a subclass of " + repr(superclass))
-
-    def enterContext(self, cm):
-        # Enter a context manager for the duration of the test; its
-        # __exit__ runs during doCleanups (CPython 3.11+).  Look the
-        # dunders up on the TYPE (CPython semantics) -- under Grail an
-        # instance attribute read of a zero-arg dunder auto-invokes it,
-        # so cm.__enter__() would call the RESULT of __enter__.
-        cls = type(cm)
-        enter = getattr(cls, '__enter__')
-        exit_ = getattr(cls, '__exit__')
-        result = enter(cm)
-        self.addCleanup(exit_, cm, None, None, None)
-        return result
-
-    def assertGreater(self, a, b, msg=None):
-        if not (a > b):
-            self._failWith(msg, repr(a) + " not greater than " + repr(b))
-
-    def assertGreaterEqual(self, a, b, msg=None):
-        if not (a >= b):
-            self._failWith(msg, repr(a) + " not greater than or equal to " + repr(b))
-
-    def assertLess(self, a, b, msg=None):
-        if not (a < b):
-            self._failWith(msg, repr(a) + " not less than " + repr(b))
-
-    def assertLessEqual(self, a, b, msg=None):
-        if not (a <= b):
-            self._failWith(msg, repr(a) + " not less than or equal to " + repr(b))
-
-    def assertAlmostEqual(self, first, second, places=None, msg=None, delta=None):
-        if delta is not None and places is not None:
-            raise TypeError("specify delta or places, not both")
-        # abs() (not `if diff < 0`) so complex operands work: |a-b| is the
-        # magnitude, and complex has no ordering (test_fractions asserts
-        # almost-equality of complex powers, e.g. against 3.375j).
-        diff = abs(first - second)
-        if delta is not None:
-            if diff <= delta:
-                return None
-            self._failWith(msg, repr(first) + " != " + repr(second)
-                           + " within " + repr(delta) + " delta")
-        else:
-            if places is None:
-                places = 7
-            if round(diff, places) == 0:
-                return None
-            self._failWith(msg, repr(first) + " != " + repr(second)
-                           + " within " + str(places) + " places")
-
-    # CPython's TestCase.assertCountEqual (Lib/unittest/case.py), with its
-    # helpers from unittest.util.  This used to SORT both sides, so elements
-    # that cannot be ordered -- ``(('a', 'b'), {})`` beside ``((1, 2), {})``
-    # -- raised TypeError instead of comparing (test_sched
-    # test_args_kwargs).  CPython counts with a Counter, and pairs by
-    # equality alone when an element is unhashable.
     def assertCountEqual(self, first, second, msg=None):
-        import collections
-        from unittest.util import _count_diff_all_purpose, _count_diff_hashable
+        """Asserts that two iterables have the same elements, the same number of
+        times, without regard to order.
+
+            self.assertEqual(Counter(list(first)),
+                             Counter(list(second)))
+
+         Example:
+            - [0, 1, 1] and [1, 0, 1] compare equal.
+            - [0, 0, 1] and [0, 1] compare unequal.
+
+        """
         first_seq, second_seq = list(first), list(second)
         try:
             first = collections.Counter(first_seq)
@@ -976,10 +1252,9 @@ class TestCase:
             lines = ['First has %d, Second has %d:  %r' % diff for diff in differences]
             diffMsg = '\n'.join(lines)
             standardMsg = self._truncateMessage(standardMsg, diffMsg)
-            self._failWith(msg, standardMsg)
+            msg = self._formatMessage(msg, standardMsg)
+            self.fail(msg)
 
-    # CPython's TestCase.assertMultiLineEqual (Lib/unittest/case.py): both
-    # must be str, and a mismatch reports an ndiff of the lines.
     def assertMultiLineEqual(self, first, second, msg=None):
         """Assert that two multi-line strings are equal."""
         self.assertIsInstance(first, str, "First argument is not a string")
@@ -989,7 +1264,7 @@ class TestCase:
             # Don't use difflib if the strings are too long
             if (len(first) > self._diffThreshold or
                 len(second) > self._diffThreshold):
-                self.assertEqual(first, second, msg)
+                self._baseAssertEqual(first, second, msg)
 
             # Append \n to both strings if either is missing the \n.
             # This allows the final ndiff to show the \n difference. The
@@ -1006,8 +1281,6 @@ class TestCase:
             elif first and first[-1] != '\n':
                 first_presplit += '\n'
 
-            import difflib
-            from unittest.util import _common_shorten_repr
             firstlines = first_presplit.splitlines(keepends=True)
             secondlines = second_presplit.splitlines(keepends=True)
 
@@ -1015,1112 +1288,341 @@ class TestCase:
             standardMsg = '%s != %s' % _common_shorten_repr(first, second)
             diff = '\n' + ''.join(difflib.ndiff(firstlines, secondlines))
             standardMsg = self._truncateMessage(standardMsg, diff)
-            self._failWith(msg, standardMsg)
+            self.fail(self._formatMessage(msg, standardMsg))
 
-    def assertRaises(self, expected_exception, *call_args, **call_kw):
-        if len(call_args) == 0:
-            return _AssertRaisesContext(expected_exception)
-        fn = call_args[0]
-        rest = call_args[1:]
-        ctx = _AssertRaisesContext(expected_exception)
-        with ctx:
-            fn(*rest, **call_kw)
-        return None
+    def assertLess(self, a, b, msg=None):
+        """Just like self.assertTrue(a < b), but with a nicer default message."""
+        if not a < b:
+            standardMsg = '%s not less than %s' % (safe_repr(a), safe_repr(b))
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertLessEqual(self, a, b, msg=None):
+        """Just like self.assertTrue(a <= b), but with a nicer default message."""
+        if not a <= b:
+            standardMsg = '%s not less than or equal to %s' % (safe_repr(a), safe_repr(b))
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertGreater(self, a, b, msg=None):
+        """Just like self.assertTrue(a > b), but with a nicer default message."""
+        if not a > b:
+            standardMsg = '%s not greater than %s' % (safe_repr(a), safe_repr(b))
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertGreaterEqual(self, a, b, msg=None):
+        """Just like self.assertTrue(a >= b), but with a nicer default message."""
+        if not a >= b:
+            standardMsg = '%s not greater than or equal to %s' % (safe_repr(a), safe_repr(b))
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertIsNone(self, obj, msg=None):
+        """Same as self.assertTrue(obj is None), with a nicer default message."""
+        if obj is not None:
+            standardMsg = '%s is not None' % (safe_repr(obj),)
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertIsNotNone(self, obj, msg=None):
+        """Included for symmetry with assertIsNone."""
+        if obj is None:
+            standardMsg = 'unexpectedly None'
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertIsInstance(self, obj, cls, msg=None):
+        """Same as self.assertTrue(isinstance(obj, cls)), with a nicer
+        default message."""
+        if not isinstance(obj, cls):
+            if isinstance(cls, tuple):
+                standardMsg = f'{safe_repr(obj)} is not an instance of any of {cls!r}'
+            else:
+                standardMsg = f'{safe_repr(obj)} is not an instance of {cls!r}'
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertNotIsInstance(self, obj, cls, msg=None):
+        """Included for symmetry with assertIsInstance."""
+        if isinstance(obj, cls):
+            if isinstance(cls, tuple):
+                for x in cls:
+                    if isinstance(obj, x):
+                        cls = x
+                        break
+            standardMsg = f'{safe_repr(obj)} is an instance of {cls!r}'
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertIsSubclass(self, cls, superclass, msg=None):
+        try:
+            if issubclass(cls, superclass):
+                return
+        except TypeError:
+            if not isinstance(cls, type):
+                self.fail(self._formatMessage(msg, f'{cls!r} is not a class'))
+            raise
+        if isinstance(superclass, tuple):
+            standardMsg = f'{cls!r} is not a subclass of any of {superclass!r}'
+        else:
+            standardMsg = f'{cls!r} is not a subclass of {superclass!r}'
+        self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertNotIsSubclass(self, cls, superclass, msg=None):
+        try:
+            if not issubclass(cls, superclass):
+                return
+        except TypeError:
+            if not isinstance(cls, type):
+                self.fail(self._formatMessage(msg, f'{cls!r} is not a class'))
+            raise
+        if isinstance(superclass, tuple):
+            for x in superclass:
+                if issubclass(cls, x):
+                    superclass = x
+                    break
+        standardMsg = f'{cls!r} is a subclass of {superclass!r}'
+        self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertHasAttr(self, obj, name, msg=None):
+        if not hasattr(obj, name):
+            if isinstance(obj, types.ModuleType):
+                standardMsg = f'module {obj.__name__!r} has no attribute {name!r}'
+            elif isinstance(obj, type):
+                standardMsg = f'type object {obj.__name__!r} has no attribute {name!r}'
+            else:
+                standardMsg = f'{type(obj).__name__!r} object has no attribute {name!r}'
+            self.fail(self._formatMessage(msg, standardMsg))
+
+    def assertNotHasAttr(self, obj, name, msg=None):
+        if hasattr(obj, name):
+            if isinstance(obj, types.ModuleType):
+                standardMsg = f'module {obj.__name__!r} has unexpected attribute {name!r}'
+            elif isinstance(obj, type):
+                standardMsg = f'type object {obj.__name__!r} has unexpected attribute {name!r}'
+            else:
+                standardMsg = f'{type(obj).__name__!r} object has unexpected attribute {name!r}'
+            self.fail(self._formatMessage(msg, standardMsg))
 
     def assertRaisesRegex(self, expected_exception, expected_regex,
-                          *call_args, **call_kw):
-        if len(call_args) == 0:
-            return _AssertRaisesContext(expected_exception, expected_regex)
-        fn = call_args[0]
-        rest = call_args[1:]
-        ctx = _AssertRaisesContext(expected_exception, expected_regex)
-        with ctx:
-            fn(*rest, **call_kw)
-        return None
+                          *args, **kwargs):
+        """Asserts that the message in a raised exception matches a regex.
 
-    def _warnSourceFile(self):
-        # Best-effort filename for a warning caught by assertWarns.  Grail
-        # has no frame/traceback introspection (BaseException.__traceback__
-        # is nil), so the warn() call site CPython records for w.filename is
-        # unavailable.  In the assertWarns idiom the warning is triggered by
-        # code in the test method itself, whose file is the test class's
-        # defining module -- so report that (test_re test_qualified_re_sub /
-        # _re_subn / _re_split / test_possible_set_operations / test_misuse_flags
-        # check w.filename == __file__).
-        import sys
-        try:
-            return sys.modules.get(type(self).__module__).__file__
-        except BaseException:
-            return "<unknown>"
-
-    def assertWarns(self, expected_warning, *call_args, **call_kw):
-        ctx = _AssertWarnsContext(expected_warning)
-        ctx.filename = self._warnSourceFile()
-        if len(call_args) == 0:
-            return ctx
-        fn = call_args[0]
-        rest = call_args[1:]
-        with ctx:
-            fn(*rest, **call_kw)
-        return None
-
-    def _assertNotWarns(self, expected_warning, *call_args, **call_kw):
-        # Private due to low demand (matches CPython's unittest.case).
-        ctx = _AssertNotWarnsContext(expected_warning)
-        ctx.filename = self._warnSourceFile()
-        if len(call_args) == 0:
-            return ctx
-        fn = call_args[0]
-        rest = call_args[1:]
-        with ctx:
-            fn(*rest, **call_kw)
-        return None
+        Args:
+            expected_exception: Exception class expected to be raised.
+            expected_regex: Regex (re.Pattern object or string) expected
+                    to be found in error message.
+            args: Function to be called and extra positional args.
+            kwargs: Extra kwargs.
+            msg: Optional message used in case of failure. Can only be used
+                    when assertRaisesRegex is used as a context manager.
+        """
+        context = _AssertRaisesContext(expected_exception, self, expected_regex)
+        return context.handle('assertRaisesRegex', args, kwargs)
 
     def assertWarnsRegex(self, expected_warning, expected_regex,
-                         *call_args, **call_kw):
-        ctx = _AssertWarnsContext(expected_warning, expected_regex)
-        ctx.filename = self._warnSourceFile()
-        if len(call_args) == 0:
-            return ctx
-        fn = call_args[0]
-        rest = call_args[1:]
-        with ctx:
-            fn(*rest, **call_kw)
-        return None
+                         *args, **kwargs):
+        """Asserts that the message in a triggered warning matches a regexp.
+        Basic functioning is similar to assertWarns() with the addition
+        that only warnings whose messages also match the regular expression
+        are considered successful matches.
+
+        Args:
+            expected_warning: Warning class expected to be triggered.
+            expected_regex: Regex (re.Pattern object or string) expected
+                    to be found in error message.
+            args: Function to be called and extra positional args.
+            kwargs: Extra kwargs.
+            msg: Optional message used in case of failure. Can only be used
+                    when assertWarnsRegex is used as a context manager.
+        """
+        context = _AssertWarnsContext(expected_warning, self, expected_regex)
+        return context.handle('assertWarnsRegex', args, kwargs)
 
     def assertRegex(self, text, expected_regex, msg=None):
-        # Fail unless expected_regex (a str/bytes pattern or a compiled
-        # pattern) matches somewhere in text (test_re test_match_repr).
-        import re
+        """Fail the test unless the text matches the regular expression."""
         if isinstance(expected_regex, (str, bytes)):
+            assert expected_regex, "expected_regex must not be empty."
             expected_regex = re.compile(expected_regex)
-        if expected_regex.search(text) is None:
-            self._failWith(msg, "Regex didn't match: %r not found in %r"
-                           % (expected_regex.pattern, text))
+        if not expected_regex.search(text):
+            standardMsg = "Regex didn't match: %r not found in %r" % (
+                expected_regex.pattern, text)
+            # _formatMessage ensures the longMessage option is respected
+            msg = self._formatMessage(msg, standardMsg)
+            raise self.failureException(msg)
 
     def assertNotRegex(self, text, unexpected_regex, msg=None):
-        # Fail if unexpected_regex matches anywhere in text.
-        import re
+        """Fail the test if the text matches the regular expression."""
         if isinstance(unexpected_regex, (str, bytes)):
             unexpected_regex = re.compile(unexpected_regex)
         match = unexpected_regex.search(text)
-        if match is not None:
-            self._failWith(msg, "Regex matched: %r matches %r in %r"
-                           % (text[match.start():match.end()],
-                              unexpected_regex.pattern, text))
+        if match:
+            standardMsg = 'Regex matched: %r matches %r in %r' % (
+                text[match.start() : match.end()],
+                unexpected_regex.pattern,
+                text)
+            # _formatMessage ensures the longMessage option is respected
+            msg = self._formatMessage(msg, standardMsg)
+            raise self.failureException(msg)
 
-    # -- running --
+    def _tail_type_check(self, s, tails, msg):
+        if not isinstance(tails, tuple):
+            tails = (tails,)
+        for tail in tails:
+            if isinstance(tail, str):
+                if not isinstance(s, str):
+                    self.fail(self._formatMessage(msg,
+                            f'Expected str, not {type(s).__name__}'))
+            elif isinstance(tail, (bytes, bytearray)):
+                if not isinstance(s, (bytes, bytearray)):
+                    self.fail(self._formatMessage(msg,
+                            f'Expected bytes, not {type(s).__name__}'))
 
-    def run(self, result=None):
-        if result is None:
-            result = TestResult()
-        result.startTest(self)
-
-        # A @skip / @skipIf / @skipUnless marker on the CLASS or on the test
-        # METHOD short-circuits before setUp, exactly as CPython's run() does.
-        # The decorators recorded __unittest_skip__ all along; run() simply
-        # never consulted it, so a gated test RAN and was reported as a failure
-        # or an error instead of a skip.  That mis-scored every
-        # unittest.skipIf-gated CPython test -- e.g. test.test_traceback's
-        # @requires_debug_ranges / @cpython_only classes, which then executed
-        # and died on the absent _testcapi.
-        #
-        # Class marker first, then the method's, matching CPython's precedence
-        # for the reason string.
-        skip_why = None
-        if getattr(type(self), "__unittest_skip__", False):
-            skip_why = getattr(type(self), "__unittest_skip_why__", "")
-        else:
-            try:
-                test_method = getattr(self, self._testMethodName)
-            except Exception:
-                test_method = None
-            if test_method is not None and getattr(
-                    test_method, "__unittest_skip__", False):
-                skip_why = getattr(test_method, "__unittest_skip_why__", "")
-        if skip_why is not None:
-            result.addSkip(self, skip_why)
-            result.stopTest(self)
-            return result
-
-        status = "success"
-        message = ""
+    def assertStartsWith(self, s, prefix, msg=None):
         try:
-            self._callSetUp()
-        except SkipTest as e:
-            result.addSkip(self, str(e))
-            self._cleanupsAfterFailedSetUp(result)
-            result.stopTest(self)
-            return result
-        except AssertionError as e:
-            result.addFailure(self, _exc_info(e))
-            self._cleanupsAfterFailedSetUp(result)
-            result.stopTest(self)
-            return result
-        except Exception as e:
-            result.addError(self, _exc_info(e))
-            self._cleanupsAfterFailedSetUp(result)
-            result.stopTest(self)
-            return result
-        # Where a skipped subTest records itself (see _SubTest).
-        self._grail_subtest_result = result
-        self._grail_subtest_skipped = False
-        try:
-            method = getattr(self, self._testMethodName)
-            self._callTestMethod(method)
-        except SkipTest as e:
-            status = "skip"
-            message = str(e)
-        except AssertionError as e:
-            status = "failure"
-            message = _exc_info(e)
-        except Exception as e:
-            status = "error"
-            message = _exc_info(e)
-        try:
-            self._callTearDown()
-        except Exception as e:
-            if status == "success":
-                status = "error"
-                message = _exc_info(e)
-        cleanup_problems = self._grail_run_cleanups()
-        # An @expectedFailure marker on the test METHOD reroutes the outcome, the
-        # same oversight the @skip block above records one decorator earlier: the
-        # decorator set __unittest_expecting_failure__ all along and run() never
-        # read it, so a test CPython counts as an expected failure was reported
-        # as a plain failure, and one that has quietly started passing was
-        # reported as a pass.  Both mis-score the corpus -- three of
-        # test.test_pulldom's six reported problems are this, not pulldom's.
-        #
-        # A SKIP is left alone: it never ran, so there is nothing to have
-        # expected.  CPython reads the marker off the method only, never the
-        # class.
-        expecting_failure = False
-        try:
-            marked = getattr(self, self._testMethodName)
-        except Exception:
-            marked = None
-        if marked is not None:
-            expecting_failure = getattr(
-                marked, "__unittest_expecting_failure__", False)
-
-        # A test whose subtests were partly SKIPPED is neither a success nor
-        # an unexpected success, exactly as in CPython (a skip clears
-        # outcome.success there): its skips are already recorded, and only a
-        # failure or error still gets reported.
-        self._grail_subtest_result = None
-        if cleanup_problems:
-            # A cleanup that failed is reported as itself, each one, after the
-            # test's own outcome -- as CPython reports them.  And as there, it
-            # makes the test unsuccessful: a pass, an expected failure or an
-            # unexpected success is then not reported at all, while a skip,
-            # a failure or an error still is.  Grail used to report only the
-            # first cleanup error, and only when the test had passed.
-            if status == "skip":
-                result.addSkip(self, message)
-            elif status == "failure" and not expecting_failure:
-                result.addFailure(self, message)
-            elif status == "error" and not expecting_failure:
-                result.addError(self, message)
-            self._grail_report_cleanup_problems(result, cleanup_problems)
-        elif status == "success" and self._grail_subtest_skipped:
-            pass
-        elif status == "skip":
-            result.addSkip(self, message)
-        elif expecting_failure:
-            if status == "success":
-                result.addUnexpectedSuccess(self)
-            else:
-                result.addExpectedFailure(self, message)
-        elif status == "success":
-            result.addSuccess(self)
-        elif status == "failure":
-            result.addFailure(self, message)
-        else:
-            result.addError(self, message)
-        result.stopTest(self)
-        return result
-
-    def debug(self):
-        """Run the test without collecting errors in a TestResult"""
-        # CPython 3.14.8's, verbatim.  Grail's called setUp, the method and
-        # tearDown directly, past the _call* hooks, so an
-        # IsolatedAsyncioTestCase's debug() never ran asyncSetUp, the
-        # coroutine test or asyncTearDown; and a skip marker was not honoured.
-        testMethod = getattr(self, self._testMethodName)
-        if (getattr(self.__class__, "__unittest_skip__", False) or
-            getattr(testMethod, "__unittest_skip__", False)):
-            # If the class or method was skipped.
-            skip_why = (getattr(self.__class__, '__unittest_skip_why__', '')
-                        or getattr(testMethod, '__unittest_skip_why__', ''))
-            raise SkipTest(skip_why)
-
-        self._callSetUp()
-        self._callTestMethod(testMethod)
-        self._callTearDown()
-        while self._cleanups:
-            function, args, kwargs = self._cleanups.pop()
-            self._callCleanup(function, *args, **kwargs)
-
-    def __call__(self, *call_args, **call_kw):
-        return self.run(*call_args, **call_kw)
-
-
-# ---- suite ---------------------------------------------------------------
-
-class TestSuite:
-    def __init__(self, tests=None):
-        self._tests = []
-        if tests is not None:
-            self.addTests(tests)
-
-    def addTest(self, test):
-        self._tests.append(test)
-
-    def addTests(self, tests):
-        for test in tests:
-            self.addTest(test)
-
-    def countTestCases(self):
-        total = 0
-        for test in self._tests:
-            total = total + test.countTestCases()
-        return total
-
-    def __iter__(self):
-        return iter(self._tests)
-
-    # ---- class fixtures ----------------------------------------------------
-    #
-    # setUpClass / tearDownClass / addClassCleanup were DECLARED on TestCase
-    # (as no-op hooks) but nothing ever called them, so a class-level fixture
-    # silently did not run.  That is not a missing feature so much as a quiet
-    # wrong answer: test.test_gettext writes its eight .mo catalogs in
-    # setUpClass, so 21 of its tests failed with FileNotFoundError on files
-    # their own fixture was supposed to have created.
-    #
-    # Placed here rather than in TestCase.run because the fixture spans a RUN
-    # OF TESTS, not one test: it fires when the class CHANGES.  The state lives
-    # on ``result'' (as in CPython) so that nested suites, which each call
-    # run() separately, share one notion of "the class we are in" instead of
-    # re-running setUpClass per suite.
-
-    def _setUpClass(self, test, result):
-        """Run setUpClass if ``test'' begins a new class."""
-
-        currentClass = type(test)
-        if currentClass is getattr(result, "_previousTestClass", None):
-            return
-        # A module whose own fixture raised never built the world these classes
-        # expect, so nothing in it sets up either.
-        if getattr(result, "_moduleSetUpFailed", False):
-            return
-        # A skipped class never sets up -- CPython checks this before the
-        # fixture, so @unittest.skip on a class costs nothing to honour.
-        if getattr(currentClass, "__unittest_skip__", False):
-            return
-        currentClass._classSetupFailed = False
-        currentClass._classSetupError = ""
-        currentClass._class_cleanups = []
-        setUpClass = getattr(currentClass, "setUpClass", None)
-        if setUpClass is None:
-            return
-        try:
-            setUpClass()
-        except Exception as e:
-            currentClass._classSetupFailed = True
-            currentClass._classSetupError = ("setUpClass: " +
-                                             _describe_exception(e))
-
-    def _tearDownPreviousClass(self, test, result):
-        """Run tearDownClass + class cleanups when leaving a class.
-
-        ``test'' is None at the end of the top-level suite, which is what
-        tears down the final class."""
-
-        previousClass = getattr(result, "_previousTestClass", None)
-        if previousClass is None:
-            return
-        if test is not None and type(test) is previousClass:
-            return
-        if getattr(previousClass, "_classSetupFailed", False):
-            return
-        # Nothing set up under a failed module fixture, so there is nothing to
-        # tear down.
-        if getattr(result, "_moduleSetUpFailed", False):
-            return
-        tearDownClass = getattr(previousClass, "tearDownClass", None)
-        if tearDownClass is not None:
-            try:
-                tearDownClass()
-            except Exception:
-                # A failing teardown must not lose the results already
-                # recorded for the class, nor stop the next class running.
-                pass
-        try:
-            previousClass.doClassCleanups()
-        except Exception:
-            pass
-
-    # ---- module fixtures ---------------------------------------------------
-    #
-    # One scope further out than the class fixtures above: setUpModule fires
-    # when the MODULE changes, so a module holding five classes sets up ONCE,
-    # not five times.  That is the whole of what the scope buys, and the reason
-    # this cannot be folded into _setUpClass.
-    #
-    # Grail had declared neither hook, so a module-level fixture did not run and
-    # said nothing about it -- the same quiet wrong answer the class fixtures
-    # above were added to fix, one level out.  The tests then failed naming
-    # whatever the fixture was supposed to have built, which is a long way from
-    # naming the fixture.
-    #
-    # Two deliberate choices, both inherited from the class fixtures.  The state
-    # lives on ``result'' so that nested suites share one notion of "the module
-    # we are in" rather than re-running setUpModule per suite.  And a module
-    # whose fixture RAISED reports an error against every test in it rather than
-    # one synthetic entry, so testsRun still counts the tests the module has and
-    # the scoreboard attributes them where they belong.
-
-    def _moduleOf(self, aClass):
-        if aClass is None:
-            return None
-        return getattr(aClass, "__module__", None)
-
-    def _setUpModule(self, test, result):
-        """Run setUpModule if ``test'' begins a new module."""
-
-        import sys
-        currentModule = self._moduleOf(type(test))
-        if currentModule == self._moduleOf(
-                getattr(result, "_previousTestClass", None)):
-            return
-        self._tearDownPreviousModule(result)
-        result._moduleSetUpFailed = False
-        result._moduleSetUpError = ""
-        try:
-            module = sys.modules[currentModule]
-        except KeyError:
-            return
-        setUpModule = getattr(module, "setUpModule", None)
-        if setUpModule is None:
-            return
-        try:
-            setUpModule()
-        except Exception as e:
-            result._moduleSetUpFailed = True
-            result._moduleSetUpError = ("setUpModule: " +
-                                        _describe_exception(e))
-            # A fixture that got half way still registered whatever it had
-            # registered before it raised, and those cleanups are the reason
-            # addModuleCleanup exists rather than a try/finally in the fixture.
-            try:
-                doModuleCleanups()
-            except Exception:
-                pass
-
-    def _tearDownPreviousModule(self, result):
-        """Run tearDownModule + module cleanups when leaving a module.
-
-        Called when the module CHANGES and once more at the end of the
-        top-level suite, which is what closes the final module."""
-
-        import sys
-        previousModule = self._moduleOf(
-            getattr(result, "_previousTestClass", None))
-        if previousModule is None:
-            return
-        if getattr(result, "_moduleSetUpFailed", False):
-            return
-        try:
-            module = sys.modules[previousModule]
-        except KeyError:
-            return
-        tearDownModule = getattr(module, "tearDownModule", None)
-        if tearDownModule is not None:
-            try:
-                tearDownModule()
-            except Exception:
-                # As with tearDownClass: a failing teardown must not lose the
-                # results already recorded, nor stop the next module running.
-                pass
-        try:
-            doModuleCleanups()
-        except Exception:
-            pass
-
-    def run(self, result):
-        # Only the OUTERMOST suite tears down the last class, so a nested
-        # suite does not close a class its parent is still filling.
-        topLevel = False
-        if getattr(result, "_testRunEntered", False) is False:
-            result._testRunEntered = True
-            topLevel = True
-        for test in self._tests:
-            if result.shouldStop:
-                break
-            if isinstance(test, TestSuite):
-                test.run(result)
-                continue
-            self._tearDownPreviousClass(test, result)
-            self._setUpModule(test, result)
-            self._setUpClass(test, result)
-            result._previousTestClass = type(test)
-            if getattr(result, "_moduleSetUpFailed", False):
-                # Reported against every test in the module, for the same
-                # reason the class fixture is below.
-                result.startTest(test)
-                result.addError(test, getattr(result, "_moduleSetUpError", ""))
-                result.stopTest(test)
-                continue
-            if getattr(type(test), "_classSetupFailed", False):
-                # Report the fixture failure against EVERY test in the class,
-                # rather than as one synthetic error, so the count of tests
-                # stays honest and the scoreboard attributes it correctly.
-                result.startTest(test)
-                result.addError(test, getattr(type(test), "_classSetupError", ""))
-                result.stopTest(test)
-                continue
-            # ``test(result)'', not ``test.run(result)'': CPython's TestSuite
-            # goes through TestCase.__call__, which is the seam a subclass may
-            # legitimately override.
-            test(result)
-        if topLevel:
-            self._tearDownPreviousClass(None, result)
-            self._tearDownPreviousModule(result)
-            result._testRunEntered = False
-        return result
-
-
-# ---- loader ----------------------------------------------------------------
-#
-# CPython 3.14.8's unittest/loader.py, ported into the TestLoader Grail already
-# had: loadTestsFromName, loadTestsFromNames and discover, with the helpers they
-# share, keep upstream's logic and messages (#1237), and an abstract TestCase
-# subclass loads no tests, as upstream's does.  Before them Grail's loader
-# could only load a module or a class it was handed, so every test package whose
-# load_tests calls test.support.load_package_tests -- which calls discover --
-# ran no tests at all.
-#
-# What differs from upstream, and why:
-#   * the modules discover needs (os, re, fnmatch, types, traceback, functools)
-#     are imported where they are used, so ``import unittest'' costs what it
-#     did;
-#   * getTestCaseNames keeps Grail's probe of an INSTANCE's dir() (see it), and
-#     adds upstream's testNamePatterns filter and sortTestMethodsUsing order.
-
-def _three_way_cmp(x, y):
-    # unittest.util.three_way_cmp, here so that the loader's default order does
-    # not import unittest.util (and collections with it) on ``import unittest''.
-    return (x > y) - (x < y)
-
-
-_VALID_MODULE_NAME = []
-
-
-def _valid_module_name():
-    # Upstream's VALID_MODULE_NAME, compiled on first use rather than at import.
-    if not _VALID_MODULE_NAME:
-        import re
-        _VALID_MODULE_NAME.append(re.compile(r'[_a-z]\w*\.py$', re.IGNORECASE))
-    return _VALID_MODULE_NAME[0]
-
-
-class _FailedTest(TestCase):
-    """Upstream's: one test, named after what could not be loaded, whose run
-    raises what loading it did.  So a module that fails to import, or a
-    load_tests that raises, is scored as an error rather than as nothing."""
-    __module__ = 'unittest.loader'
-    _testMethodName = None
-
-    def __init__(self, method_name, exception):
-        self._exception = exception
-        TestCase.__init__(self, method_name)
-
-    def __getattr__(self, name):
-        if name != self._testMethodName:
-            raise AttributeError(name)
-        def testFailure():
-            raise self._exception
-        return testFailure
-
-
-def _make_failed_import_test(name, suiteClass):
-    import traceback
-    message = 'Failed to import test module: %s\n%s' % (
-        name, traceback.format_exc())
-    return _make_failed_test(name, ImportError(message), suiteClass, message)
-
-
-def _make_failed_load_tests(name, exception, suiteClass):
-    import traceback
-    message = 'Failed to call load_tests:\n%s' % (traceback.format_exc(),)
-    return _make_failed_test(name, exception, suiteClass, message)
-
-
-def _make_failed_test(methodname, exception, suiteClass, message):
-    test = _FailedTest(methodname, exception)
-    return suiteClass((test,)), message
-
-
-def _make_skipped_test(methodname, exception, suiteClass):
-    @skip(str(exception))
-    def testSkipped(self):
-        pass
-    # ``__module__'' given, where upstream's type() takes it from the calling
-    # module, which there is unittest.loader.
-    attrs = {methodname: testSkipped, '__module__': 'unittest.loader'}
-    TestClass = type("ModuleSkipped", (TestCase,), attrs)
-    return suiteClass((TestClass(methodname),))
-
-
-def _splitext(path):
-    import os
-    return os.path.splitext(path)[0]
-
-
-class TestLoader:
-    __module__ = 'unittest.loader'
-    testMethodPrefix = "test"
-    sortTestMethodsUsing = staticmethod(_three_way_cmp)
-    testNamePatterns = None
-    suiteClass = TestSuite
-    _top_level_dir = None
-
-    def __init__(self):
-        # What upstream's loader records about what it could not load: the
-        # message of each module that failed to import or load_tests that raised.
-        self.errors = []
-        # Packages whose load_tests this loader has called into, so that one
-        # whose load_tests calls discover on its own directory is not loaded
-        # again from inside that call.
-        self._loading_packages = set()
-
-    def getTestCaseNames(self, testCaseClass):
-        # Grail reads the names from an instance's dir(), not the class's as
-        # upstream does: it is what this loader has always done, and the class
-        # case is not known to agree with it under Grail.
-        from fnmatch import fnmatchcase
-        probe = testCaseClass("setUp")
-        names = []
-        for name in dir(probe):
-            if name.startswith(self.testMethodPrefix):
-                attr = getattr(probe, name)
-                if callable(attr):
-                    if self.testNamePatterns is not None:
-                        fullName = '%s.%s.%s' % (testCaseClass.__module__,
-                                                 testCaseClass.__qualname__,
-                                                 name)
-                        if not any(fnmatchcase(fullName, pattern)
-                                   for pattern in self.testNamePatterns):
-                            continue
-                    names.append(name)
-        if self.sortTestMethodsUsing:
-            import functools
-            names.sort(key=functools.cmp_to_key(self.sortTestMethodsUsing))
-        return names
-
-    def loadTestsFromTestCase(self, testCaseClass):
-        # Upstream (3.14.8) loads no tests from an abstract base class, which
-        # cannot be instantiated -- and getTestCaseNames instantiates one.
-        import inspect
-        if inspect.isabstract(testCaseClass):
-            return self.suiteClass([])
-        names = self.getTestCaseNames(testCaseClass)
-        tests = []
-        for name in names:
-            tests.append(testCaseClass(name))
-        return self.suiteClass(tests)
-
-    def loadTestsFromModule(self, module, *, pattern=None):
-        import inspect
-        suite = self.suiteClass()
-        for name in dir(module):
-            # Skip dunders: a TestCase subclass never has a dunder
-            # name, and attr-loading inherited protocol stubs like
-            # __getstate__ executes them on Grail module objects.
-            if name.startswith("__"):
-                continue
-            # dir() on a Grail module also reports Smalltalk-side
-            # selectors that are not real attributes.
-            try:
-                obj = getattr(module, name)
-            except AttributeError:
-                continue
-            # Only classes carry __mro__.  Both isinstance(obj, type)
-            # and issubclass on a non-class raise Smalltalk-level
-            # errors in Grail that a Python except cannot catch, so
-            # filter BEFORE calling issubclass.
-            if getattr(obj, "__mro__", None) is None:
-                continue
-            if obj is TestCase:
-                continue
-            if issubclass(obj, TestCase) and not inspect.isabstract(obj):
-                suite.addTests(self.loadTestsFromTestCase(obj))
-        # The load_tests protocol, as CPython's loader runs it: the module gets
-        # the suite found so far and answers the suite to run.  This is how a
-        # module adds its doctests (``tests.addTest(doctest.DocTestSuite())'').
-        # Without it every such module was scored on its TestCase methods
-        # alone, and a pure doctest module scored SKIP with no tests.
-        load_tests = getattr(module, "load_tests", None)
-        if load_tests is not None:
-            try:
-                return load_tests(self, suite, pattern)
-            except Exception as e:
-                error_case, error_message = _make_failed_load_tests(
-                    module.__name__, e, self.suiteClass)
-                self.errors.append(error_message)
-                return error_case
-        return suite
-
-    def loadTestsFromName(self, name, module=None):
-        """Return a suite of all test cases given a string specifier.
-
-        The name may resolve either to a module, a test case class, a
-        test method within a test case class, or a callable object which
-        returns a TestCase or TestSuite instance.
-
-        The method optionally resolves the names relative to a given module.
-        """
-        import types
-        parts = name.split('.')
-        error_case, error_message = None, None
-        if module is None:
-            parts_copy = parts[:]
-            while parts_copy:
-                try:
-                    module_name = '.'.join(parts_copy)
-                    module = __import__(module_name)
-                    break
-                except ImportError:
-                    next_attribute = parts_copy.pop()
-                    # Last error so we can give it to the user if needed.
-                    error_case, error_message = _make_failed_import_test(
-                        next_attribute, self.suiteClass)
-                    if not parts_copy:
-                        # Even the top level import failed: report that error.
-                        self.errors.append(error_message)
-                        return error_case
-            parts = parts[1:]
-        obj = module
-        parent = None
-        for part in parts:
-            try:
-                parent, obj = obj, getattr(obj, part)
-            except AttributeError as e:
-                # We can't traverse some part of the name.
-                if (getattr(obj, '__path__', None) is not None
-                    and error_case is not None):
-                    # This is a package, and we encountered an error importing
-                    # something.  We cannot tell package.WrongNameTestClass
-                    # from package.wrong_module_name, so report the
-                    # ImportError: it is more informative.
-                    self.errors.append(error_message)
-                    return error_case
-                else:
-                    # Otherwise, we signal that an AttributeError has occurred.
-                    import traceback
-                    error_case, error_message = _make_failed_test(
-                        part, e, self.suiteClass,
-                        'Failed to access attribute:\n%s' % (
-                            traceback.format_exc(),))
-                    self.errors.append(error_message)
-                    return error_case
-
-        if isinstance(obj, types.ModuleType):
-            return self.loadTestsFromModule(obj)
-        elif isinstance(obj, type) and issubclass(obj, TestCase):
-            return self.loadTestsFromTestCase(obj)
-        elif (isinstance(obj, types.FunctionType) and
-              isinstance(parent, type) and
-              issubclass(parent, TestCase)):
-            import inspect
-            if inspect.isabstract(parent):
-                raise TypeError(
-                    "Cannot instantiate abstract test case %s" % parent.__name__)
-            name = parts[-1]
-            inst = parent(name)
-            # static methods follow a different path
-            if not isinstance(getattr(inst, name), types.FunctionType):
-                return self.suiteClass([inst])
-        elif isinstance(obj, TestSuite):
-            return obj
-        if callable(obj):
-            test = obj()
-            if isinstance(test, TestSuite):
-                return test
-            elif isinstance(test, TestCase):
-                return self.suiteClass([test])
-            else:
-                raise TypeError("calling %s returned %s, not a test" %
-                                (obj, test))
-        else:
-            raise TypeError("don't know how to make test from: %s" % obj)
-
-    def loadTestsFromNames(self, names, module=None):
-        """Return a suite of all test cases found using the given sequence
-        of string specifiers. See 'loadTestsFromName()'.
-        """
-        suites = [self.loadTestsFromName(name, module) for name in names]
-        return self.suiteClass(suites)
-
-    def discover(self, start_dir, pattern='test*.py', top_level_dir=None):
-        """Find and return all test modules from the specified start
-        directory, recursing into subdirectories to find them and return all
-        tests found within them. Only test files that match the pattern will
-        be loaded. (Using shell style pattern matching.)
-
-        All test modules must be importable from the top level of the project.
-        If the start directory is not the top level directory then the top
-        level directory must be specified separately.
-
-        If a test package name (directory with '__init__.py') matches the
-        pattern then the package will be checked for a 'load_tests' function. If
-        this exists then it will be called with (loader, tests, pattern) unless
-        the package has already had load_tests called from the same discovery
-        invocation, in which case the package module object is not scanned for
-        tests - this ensures that when a package uses discover to further
-        discover child tests that infinite recursion does not happen.
-
-        If load_tests exists then discovery does *not* recurse into the package,
-        load_tests is responsible for loading all tests in the package.
-
-        The pattern is deliberately not stored as a loader attribute so that
-        packages can continue discovery themselves. top_level_dir is stored so
-        load_tests does not need to pass this argument in to loader.discover().
-
-        Paths are sorted before being imported to ensure reproducible execution
-        order even on filesystems with non-alphabetical ordering like ext3/4.
-        """
-        import os
-        original_top_level_dir = self._top_level_dir
-        set_implicit_top = False
-        if top_level_dir is None and self._top_level_dir is not None:
-            # make top_level_dir optional if called from load_tests in a package
-            top_level_dir = self._top_level_dir
-        elif top_level_dir is None:
-            set_implicit_top = True
-            top_level_dir = start_dir
-
-        top_level_dir = os.path.abspath(top_level_dir)
-
-        if not top_level_dir in sys.path:
-            # all test modules must be importable from the top level directory
-            sys.path.insert(0, top_level_dir)
-        self._top_level_dir = top_level_dir
-
-        is_not_importable = False
-        is_namespace = False
-        tests = []
-        if os.path.isdir(os.path.abspath(start_dir)):
-            start_dir = os.path.abspath(start_dir)
-            if start_dir != top_level_dir:
-                is_not_importable = not os.path.isfile(
-                    os.path.join(start_dir, '__init__.py'))
-        else:
-            # support for discovery from dotted module names
-            try:
-                __import__(start_dir)
-            except ImportError:
-                is_not_importable = True
-            else:
-                the_module = sys.modules[start_dir]
-                if (not hasattr(the_module, "__file__")
-                        or the_module.__file__ is None):
-                    # look for namespace packages
-                    try:
-                        spec = the_module.__spec__
-                    except AttributeError:
-                        spec = None
-
-                    if spec and spec.submodule_search_locations is not None:
-                        is_namespace = True
-
-                        for path in the_module.__path__:
-                            if (not set_implicit_top and
-                                not path.startswith(top_level_dir)):
-                                continue
-                            self._top_level_dir = \
-                                (path.split(the_module.__name__
-                                        .replace(".", os.path.sep))[0])
-                            tests.extend(self._find_tests(path, pattern,
-                                                          namespace=True))
-                    elif the_module.__name__ in sys.builtin_module_names:
-                        # builtin module
-                        raise TypeError('Can not use builtin modules '
-                                        'as dotted module names') from None
-                    else:
-                        raise TypeError(
-                            f"don't know how to discover from {the_module!r}"
-                            ) from None
-
-                else:
-                    top_part = start_dir.split('.')[0]
-                    start_dir = os.path.abspath(
-                        os.path.dirname((the_module.__file__)))
-
-                if set_implicit_top:
-                    if not is_namespace:
-                        if sys.modules[top_part].__file__ is None:
-                            self._top_level_dir = os.path.dirname(
-                                the_module.__file__)
-                            if self._top_level_dir not in sys.path:
-                                sys.path.insert(0, self._top_level_dir)
-                        else:
-                            self._top_level_dir = \
-                                self._get_directory_containing_module(top_part)
-                    sys.path.remove(top_level_dir)
-
-        if is_not_importable:
-            raise ImportError('Start directory is not importable: %r'
-                              % start_dir)
-
-        if not is_namespace:
-            tests = list(self._find_tests(start_dir, pattern))
-
-        self._top_level_dir = original_top_level_dir
-        return self.suiteClass(tests)
-
-    def _get_directory_containing_module(self, module_name):
-        import os
-        module = sys.modules[module_name]
-        full_path = os.path.abspath(module.__file__)
-
-        if os.path.basename(full_path).lower().startswith('__init__.py'):
-            return os.path.dirname(os.path.dirname(full_path))
-        else:
-            # here we have been given a module rather than a package - so
-            # all we can do is search the *same* directory the module is in
-            return os.path.dirname(full_path)
-
-    def _get_name_from_path(self, path):
-        import os
-        if path == self._top_level_dir:
-            return '.'
-        path = _splitext(os.path.normpath(path))
-
-        _relpath = os.path.relpath(path, self._top_level_dir)
-        assert not os.path.isabs(_relpath), "Path must be within the project"
-        assert not _relpath.startswith('..'), "Path must be within the project"
-
-        name = _relpath.replace(os.path.sep, '.')
-        return name
-
-    def _get_module_from_name(self, name):
-        __import__(name)
-        return sys.modules[name]
-
-    def _match_path(self, path, full_path, pattern):
-        # override this method to use alternative matching strategy
-        from fnmatch import fnmatch
-        return fnmatch(path, pattern)
-
-    def _find_tests(self, start_dir, pattern, namespace=False):
-        """Used by discovery. Yields test suites it loads."""
-        import os
-        # Handle the __init__ in this package
-        name = self._get_name_from_path(start_dir)
-        # name is '.' when start_dir == top_level_dir (and top_level_dir is by
-        # definition not a package).
-        if name != '.' and name not in self._loading_packages:
-            # name is in self._loading_packages while we have called into
-            # loadTestsFromModule with name.
-            tests, should_recurse = self._find_test_path(
-                start_dir, pattern, namespace)
-            if tests is not None:
-                yield tests
-            if not should_recurse:
-                # Either an error occurred, or load_tests was used by the
-                # package.
+            if s.startswith(prefix):
                 return
-        # Handle the contents.
-        paths = sorted(os.listdir(start_dir))
-        for path in paths:
-            full_path = os.path.join(start_dir, path)
-            tests, should_recurse = self._find_test_path(
-                full_path, pattern, False)
-            if tests is not None:
-                yield tests
-            if should_recurse:
-                # we found a package that didn't use load_tests.
-                name = self._get_name_from_path(full_path)
-                self._loading_packages.add(name)
-                try:
-                    yield from self._find_tests(full_path, pattern, False)
-                finally:
-                    self._loading_packages.discard(name)
+        except (AttributeError, TypeError):
+            self._tail_type_check(s, prefix, msg)
+            raise
+        a = safe_repr(s, short=True)
+        b = safe_repr(prefix)
+        if isinstance(prefix, tuple):
+            standardMsg = f"{a} doesn't start with any of {b}"
+        else:
+            standardMsg = f"{a} doesn't start with {b}"
+        self.fail(self._formatMessage(msg, standardMsg))
 
-    def _find_test_path(self, full_path, pattern, namespace=False):
-        """Used by discovery.
+    def assertNotStartsWith(self, s, prefix, msg=None):
+        try:
+            if not s.startswith(prefix):
+                return
+        except (AttributeError, TypeError):
+            self._tail_type_check(s, prefix, msg)
+            raise
+        if isinstance(prefix, tuple):
+            for x in prefix:
+                if s.startswith(x):
+                    prefix = x
+                    break
+        a = safe_repr(s, short=True)
+        b = safe_repr(prefix)
+        self.fail(self._formatMessage(msg, f"{a} starts with {b}"))
 
-        Loads tests from a single file, or a directories' __init__.py when
-        passed the directory.
+    def assertEndsWith(self, s, suffix, msg=None):
+        try:
+            if s.endswith(suffix):
+                return
+        except (AttributeError, TypeError):
+            self._tail_type_check(s, suffix, msg)
+            raise
+        a = safe_repr(s, short=True)
+        b = safe_repr(suffix)
+        if isinstance(suffix, tuple):
+            standardMsg = f"{a} doesn't end with any of {b}"
+        else:
+            standardMsg = f"{a} doesn't end with {b}"
+        self.fail(self._formatMessage(msg, standardMsg))
 
-        Returns a tuple (None_or_tests_from_file, should_recurse).
+    def assertNotEndsWith(self, s, suffix, msg=None):
+        try:
+            if not s.endswith(suffix):
+                return
+        except (AttributeError, TypeError):
+            self._tail_type_check(s, suffix, msg)
+            raise
+        if isinstance(suffix, tuple):
+            for x in suffix:
+                if s.endswith(x):
+                    suffix = x
+                    break
+        a = safe_repr(s, short=True)
+        b = safe_repr(suffix)
+        self.fail(self._formatMessage(msg, f"{a} ends with {b}"))
+
+
+class FunctionTestCase(TestCase):
+    """A test case that wraps a test function.
+
+    This is useful for slipping pre-existing test functions into the
+    unittest framework. Optionally, set-up and tidy-up functions can be
+    supplied. As with TestCase, the tidy-up ('tearDown') function will
+    always be called if the set-up ('setUp') function ran successfully.
+    """
+
+    def __init__(self, testFunc, setUp=None, tearDown=None, description=None):
+        super(FunctionTestCase, self).__init__()
+        self._setUpFunc = setUp
+        self._tearDownFunc = tearDown
+        self._testFunc = testFunc
+        self._description = description
+
+    def setUp(self):
+        if self._setUpFunc is not None:
+            self._setUpFunc()
+
+    def tearDown(self):
+        if self._tearDownFunc is not None:
+            self._tearDownFunc()
+
+    def runTest(self):
+        self._testFunc()
+
+    def id(self):
+        return self._testFunc.__name__
+
+    def __eq__(self, other):
+        if not isinstance(other, self.__class__):
+            return NotImplemented
+
+        return self._setUpFunc == other._setUpFunc and \
+               self._tearDownFunc == other._tearDownFunc and \
+               self._testFunc == other._testFunc and \
+               self._description == other._description
+
+    def __hash__(self):
+        return hash((type(self), self._setUpFunc, self._tearDownFunc,
+                     self._testFunc, self._description))
+
+    def __str__(self):
+        return "%s (%s)" % (strclass(self.__class__),
+                            self._testFunc.__name__)
+
+    def __repr__(self):
+        return "<%s tec=%s>" % (strclass(self.__class__),
+                                     self._testFunc)
+
+    def shortDescription(self):
+        if self._description is not None:
+            return self._description
+        doc = self._testFunc.__doc__
+        return doc and doc.split("\n")[0].strip() or None
+
+
+class _SubTest(TestCase):
+
+    def __init__(self, test_case, message, params):
+        super().__init__()
+        self._message = message
+        self.test_case = test_case
+        self.params = params
+        self.failureException = test_case.failureException
+
+    def runTest(self):
+        raise NotImplementedError("subtests cannot be run directly")
+
+    def _subDescription(self):
+        parts = []
+        if self._message is not _subtest_msg_sentinel:
+            parts.append("[{}]".format(self._message))
+        if self.params:
+            params_desc = ', '.join(
+                "{}={!r}".format(k, v)
+                for (k, v) in self.params.items())
+            parts.append("({})".format(params_desc))
+        return " ".join(parts) or '(<subtest>)'
+
+    def id(self):
+        return "{} {}".format(self.test_case.id(), self._subDescription())
+
+    def shortDescription(self):
+        """Returns a one-line description of the subtest, or None if no
+        description has been provided.
         """
-        import os
-        basename = os.path.basename(full_path)
-        if os.path.isfile(full_path):
-            if not _valid_module_name().match(basename):
-                # valid Python identifiers only
-                return None, False
-            if not self._match_path(basename, full_path, pattern):
-                return None, False
-            # if the test file matches, load it
-            name = self._get_name_from_path(full_path)
-            try:
-                module = self._get_module_from_name(name)
-            except SkipTest as e:
-                return _make_skipped_test(name, e, self.suiteClass), False
-            except:
-                error_case, error_message = \
-                    _make_failed_import_test(name, self.suiteClass)
-                self.errors.append(error_message)
-                return error_case, False
-            else:
-                mod_file = os.path.abspath(
-                    getattr(module, '__file__', full_path))
-                realpath = _splitext(
-                    os.path.realpath(mod_file))
-                fullpath_noext = _splitext(
-                    os.path.realpath(full_path))
-                if realpath.lower() != fullpath_noext.lower():
-                    module_dir = os.path.dirname(realpath)
-                    mod_name = _splitext(
-                        os.path.basename(full_path))
-                    expected_dir = os.path.dirname(full_path)
-                    msg = ("%r module incorrectly imported from %r. Expected "
-                           "%r. Is this module globally installed?")
-                    raise ImportError(
-                        msg % (mod_name, module_dir, expected_dir))
-                return self.loadTestsFromModule(module, pattern=pattern), False
-        elif os.path.isdir(full_path):
-            if (not namespace and
-                not os.path.isfile(os.path.join(full_path, '__init__.py'))):
-                return None, False
+        return self.test_case.shortDescription()
 
-            load_tests = None
-            tests = None
-            name = self._get_name_from_path(full_path)
-            try:
-                package = self._get_module_from_name(name)
-            except SkipTest as e:
-                return _make_skipped_test(name, e, self.suiteClass), False
-            except:
-                error_case, error_message = \
-                    _make_failed_import_test(name, self.suiteClass)
-                self.errors.append(error_message)
-                return error_case, False
-            else:
-                load_tests = getattr(package, 'load_tests', None)
-                # Mark this package as being in load_tests (possibly ;))
-                self._loading_packages.add(name)
-                try:
-                    tests = self.loadTestsFromModule(package, pattern=pattern)
-                    if load_tests is not None:
-                        # loadTestsFromModule(package) has loaded tests for us.
-                        return tests, False
-                    return tests, True
-                finally:
-                    self._loading_packages.discard(name)
-        else:
-            return None, False
-
-
-defaultTestLoader = TestLoader()
-
-
-# ---- runner -----------------------------------------------------------------
-
-class TextTestResult(TestResult):
-    """The result a TextTestRunner answers, as in CPython.  Grail's runner
-    still writes its own summary lines, so this adds nothing but CPython's
-    constructor and class identity: ``runner.run(suite)'' reprs as
-    ``<unittest.runner.TextTestResult ...>'', and code that subclasses
-    unittest.TextTestResult (django's test runner) finds a class to subclass."""
-    __module__ = 'unittest.runner'
-
-    def __init__(self, stream=None, descriptions=True, verbosity=1, *,
-                 durations=None):
-        TestResult.__init__(self)
-        self.stream = stream
-        self.showAll = verbosity > 1
-        self.dots = verbosity == 1
-        self.descriptions = descriptions
-        self.durations = durations
-
-
-class TextTestRunner:
-    __module__ = 'unittest.runner'
-
-    def __init__(self, stream=None, verbosity=1):
-        self.stream = stream
-        self.verbosity = verbosity
-
-    def _write(self, line):
-        if self.stream is None:
-            print(line)
-        else:
-            self.stream.write(line + "\n")
-
-    def run(self, test):
-        result = TextTestResult(self.stream, True, self.verbosity)
-        result.startTestRun()
-        test.run(result)
-        result.stopTestRun()
-        self._write("Ran " + str(result.testsRun) + " test"
-                    + ("" if result.testsRun == 1 else "s"))
-        for pair in result.failures:
-            self._write("FAIL: " + str(pair[0]) + " - " + pair[1])
-        for pair in result.errors:
-            self._write("ERROR: " + str(pair[0]) + " - " + pair[1])
-        for pair in result.skipped:
-            self._write("SKIP: " + str(pair[0]) + " - " + pair[1])
-        if result.wasSuccessful():
-            self._write("OK")
-        else:
-            self._write("FAILED (failures=" + str(len(result.failures))
-                        + ", errors=" + str(len(result.errors)) + ")")
-        return result
-
-
-def main(module=None, verbosity=1, exit=True):
-    """Run all TestCase subclasses found in `module`, then exit with 1 if any
-    of them did not pass.
-
-    `module` defaults to `sys.modules['__main__']`, as CPython's does.  It used
-    to be required, and the reason given was that "Grail has no __main__
-    introspection" -- that is no longer true: under ./grail a script IS
-    sys.modules['__main__'], with __name__ == '__main__', and
-    loadTestsFromModule finds its tests.  A string is accepted too, since
-    `main(module='__main__')` is a common spelling of the same thing.
-
-    `exit` DEFAULTS TO TRUE, as CPython's does, and that is the point of this
-    signature rather than a detail of it.  Returning the result instead meant a
-    failing run left the process at 0: the summary said FAILED (failures=1) and
-    `./grail failing_test.py` still exited 0, so any CI step calling main()
-    reported every failing run as green (#1237).  Pass exit=False to get the
-    result back instead.
-
-    argv is still not parsed; `grail -m unittest` needs a TestProgram, which is
-    its own piece of work."""
-    if module is None:
-        module = sys.modules.get('__main__')
-        if module is None:
-            raise TypeError(
-                "unittest.main() found no '__main__' module to run: pass "
-                "module= explicitly (there is no __main__ outside a script, "
-                "e.g. in an embedded or topaz session)")
-    elif isinstance(module, str):
-        __import__(module)
-        module = sys.modules[module]
-    suite = defaultTestLoader.loadTestsFromModule(module)
-    runner = TextTestRunner(verbosity=verbosity)
-    result = runner.run(suite)
-    if exit:
-        sys.exit(not result.wasSuccessful())
-    return result
-
-
-# IsolatedAsyncioTestCase, imported LAST so the cycle resolves.
-#
+    def __str__(self):
+        return "{} {}".format(self.test_case, self._subDescription())

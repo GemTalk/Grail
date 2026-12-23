@@ -171,6 +171,60 @@ def _subclass_priority_order():
     return ",".join(_PRIO_CALLS)
 
 
+_EQONLY_CALLS = []
+
+
+class EqOnlyBase:
+    def __eq__(self, other):
+        _EQONLY_CALLS.append("EqOnlyBase.__eq__/" + type(self).__name__)
+        return True
+
+
+class EqOnlyDerived(EqOnlyBase):
+    "A subclass with __eq__ and NO __ne__ still goes first for !=: the __ne__"
+    " it inherits is object's, which negates the subclass's own __eq__."
+    def __eq__(self, other):
+        _EQONLY_CALLS.append("EqOnlyDerived.__eq__")
+        return False
+
+
+def _subclass_eq_only_ne():
+    "ipaddress's IPv4Interface against the IPv4Address it extends."
+    del _EQONLY_CALLS[:]
+    answer = EqOnlyBase() != EqOnlyDerived()
+    return "%s:%s" % (answer, ",".join(_EQONLY_CALLS))
+
+
+class EqOnlyMeta(type):
+    def __eq__(cls, other):
+        _EQONLY_CALLS.append("EqOnlyMeta.__eq__")
+        return True if other is int else NotImplemented
+
+    __hash__ = type.__hash__
+
+
+class ByEqOnlyMeta(metaclass=EqOnlyMeta):
+    pass
+
+
+class EqInheritedSub(EqOnlyBase):
+    "Inherits EqOnlyBase's __eq__ and defines nothing: it still goes first,"
+    " and EqOnlyBase.__eq__ runs with the SUBCLASS instance as self."
+
+
+def _subclass_inherited_eq_ne():
+    del _EQONLY_CALLS[:]
+    answer = EqOnlyBase() != EqInheritedSub()
+    return "%s:%s" % (answer, ",".join(_EQONLY_CALLS))
+
+
+def _metaclass_eq_only_ne():
+    "typing's ``int != _UnionGenericAlias'', whose metaclass __eq__ warns."
+    del _EQONLY_CALLS[:]
+    answers = [int != ByEqOnlyMeta, str != ByEqOnlyMeta]
+    return "%s:%s" % (answers, ",".join(_EQONLY_CALLS))
+
+
 def _decimal_cases():
     "Decimal against the rest of the numeric tower (import is local: a"
     " module-level one would run at fixture-import time on every load)."
@@ -334,6 +388,9 @@ RESULTS = {
     # call ORDER matches CPython (no extra reflected __eq__ at the end)
     "ne_call_order": _ne_call_order(),
     "subclass_priority_order": _subclass_priority_order(),
+    "subclass_eq_only_ne": _subclass_eq_only_ne(),
+    "metaclass_eq_only_ne": _metaclass_eq_only_ne(),
+    "subclass_inherited_eq_ne": _subclass_inherited_eq_ne(),
     # complex is unorderable: catchable TypeError, message names both types
     "complex_lt_complex": _t(lambda: (1 + 0j) < (2 + 0j)),
     "complex_lt_int": _t(lambda: (1 + 0j) < 2),
