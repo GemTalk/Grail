@@ -542,6 +542,18 @@ NameAst >> ___classBodyHasBound___: aSymbol [
 ]
 
 { #category : 'Grail-codegen helpers' }
+NameAst >> ___classBodyKey___ [
+	"The key a class-body read of this name looks the class's own namespace up
+	by, as a String: the mangled name, except that every spelling the parser
+	gives ``_'' is ``_'' (NameAst class >> ___bindingKeyFor___:), which is what
+	the definitional store keeps it under (object >> ___grailClassBodyKey___:,
+	#2613)."
+
+	^ (NameAst ___bindingKeyFor___: self ___mangledId___) asString
+
+]
+
+{ #category : 'Grail-codegen helpers' }
 NameAst >> ___classBodyNameHasAccessor___ [
 	"Does the class being compiled have an accessor pair for this name, which a
 	class-body read may ask?  A name with an unconditional assignment does --
@@ -976,7 +988,7 @@ NameAst >> ___emitClassBodyValueWith___: e [
 			ifTrue: [
 				^ e paren: [
 					e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
-						with: {[e symbol: mangled]}]].
+						with: {[e symbol: self ___classBodyKey___]}]].
 		(CallAst classBodyConditionalNames notNil
 			and: [CallAst classBodyConditionalNames includes: mangled asSymbol])
 			ifTrue: [
@@ -986,7 +998,7 @@ NameAst >> ___emitClassBodyValueWith___: e [
 					e send: #'ifNil:' env: 0
 						to: [e paren: [
 							e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
-								with: {[e symbol: mangled]}]]
+								with: {[e symbol: self ___classBodyKey___]}]]
 						with: {[e block: [
 							alsoStatic
 								ifTrue: [
@@ -2217,7 +2229,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 					nextPutAll: '(';
 					nextPutAll: CallAst ___classBeingCompiledVar___;
 					nextPutAll: ' @env1:___dynamicClassAttr___: #''';
-					nextPutAll: self ___mangledId___;
+					nextPutAll: self ___classBodyKey___;
 					nextPutAll: ''')'.
 				^self].
 			"Conditionally-bound sibling: the per-class dynamic store, then the
@@ -2231,7 +2243,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 					nextPutAll: '((';
 					nextPutAll: CallAst ___classBeingCompiledVar___;
 					nextPutAll: ' @env1:___dynamicClassAttr___: #''';
-					nextPutAll: self ___mangledId___;
+					nextPutAll: self ___classBodyKey___;
 					nextPutAll: ''') @env0:ifNil: ['.
 				alsoStatic ifTrue: [
 					aStream
@@ -2358,7 +2370,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 						nextPutAll: '(';
 						nextPutAll: CallAst ___classBeingCompiledVar___;
 						nextPutAll: ' @env1:___dynamicClassAttr___: #''';
-						nextPutAll: self ___mangledId___;
+						nextPutAll: self ___classBodyKey___;
 						nextPutAll: ''')'.
 					^self
 				].
@@ -2386,7 +2398,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 						nextPutAll: '((';
 						nextPutAll: CallAst ___classBeingCompiledVar___;
 						nextPutAll: ' @env1:___dynamicClassAttr___: #''';
-						nextPutAll: self ___mangledId___;
+						nextPutAll: self ___classBodyKey___;
 						nextPutAll: ''') @env0:ifNil: ['.
 					alsoStatic ifTrue: [
 						aStream
