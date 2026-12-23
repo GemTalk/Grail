@@ -1685,6 +1685,9 @@ def signature(obj, *args, **kwargs):
             sig = _signature_from_builtins_table(obj, 'builtin', bound)
             if sig is not None:
                 return sig
+            sig = _signature_from_module_table(obj)
+            if sig is not None:
+                return sig
         text = getattr(obj, '__call_signature__', None)
         if isinstance(text, str):
             # Real Parameters, so getfullargspec can read them.
@@ -1847,6 +1850,37 @@ def _signature_from_builtins_table(obj, kind, skip_bound_arg):
     if sig is None:
         # ``str.startswith'' is ``($self, prefix[, start[, end]], /)'', an
         # optional-group text that CPython's parser refuses too.
+        raise ValueError('{!r} builtin has invalid signature'.format(obj))
+    return sig
+
+
+def _signature_from_module_table(obj):
+    """The Signature of a module's function CPython writes in C -- ``math.sin''
+    is (x, /), ``os.stat'' (path, *, dir_fd=None, follow_symlinks=True) -- from
+    the text CPython's carries, found by the module the function reports and
+    its qualname; or None for a function the table does not name, which keeps
+    what it had.  Grail's are Smalltalk methods with no text, and answered ()
+    for all of them.  As for the builtins, a function whose text is None has
+    no signature, and that is CPython's ValueError.  See
+    scripts/generate_builtin_text_signatures.py."""
+    if not ismodule(getattr(obj, '__self__', None)):
+        return None
+    module = getattr(obj, '__module__', None)
+    name = getattr(obj, '__qualname__', None)
+    if not (isinstance(module, str) and isinstance(name, str)):
+        return None
+    from _grail_text_signatures import MODULE_TEXT_SIGNATURES
+    table = MODULE_TEXT_SIGNATURES.get(module)
+    if table is None or name not in table:
+        return None
+    text = table[name]
+    if text is None:
+        raise ValueError('no signature found for builtin {!r}'.format(obj))
+    # The receiver is the module, which a module's function never takes.  False
+    # is a text CPython's own parser refuses (os.chmod's), which compiling it
+    # here would accept.
+    sig = None if text is False else _signature_from_text(text, True, obj.__self__)
+    if sig is None:
         raise ValueError('{!r} builtin has invalid signature'.format(obj))
     return sig
 
@@ -2177,7 +2211,7 @@ def _signature_from_function(cls, func, skip_bound_arg=True,
                __validate_parameters__=is_duck_function)
 
 
-def _signature_from_text(text, skip_bound_arg=True):
+def _signature_from_text(text, skip_bound_arg=True, module=None):
     """A Signature with real Parameters from a builtin's text signature --
     ``(start_or_stop, /, stop=None, step=1, *, dtype=None)'' -- or None when
     the text is not a parameter list Python can compile.
@@ -2187,7 +2221,15 @@ def _signature_from_text(text, skip_bound_arg=True):
     with the names, kinds and defaults.  A leading ``$module'' / ``$self'' /
     ``$type'' parameter is the bound receiver, which a bound builtin drops.
     Unbound -- ``str.split'', a method descriptor -- it stays, as ``self'',
-    positional-only as CPython makes it (_signature_fromstr)."""
+    positional-only as CPython makes it (_signature_fromstr).
+
+    A default may name a constant -- zlib.compress's is
+    ``level=Z_DEFAULT_COMPRESSION'' -- which CPython's wrap_value evaluates in
+    the function's module, then among the modules sys.modules holds; given
+    ``module'', each name the text uses is looked up there, so the default is
+    the constant's value (-1).  One name at a time, never a copy of the
+    module's namespace: ``vars(sys)'' lists names whose read ends the program
+    (#2751)."""
     s = text.strip()
     if not (s.startswith('(') and s.endswith(')')):
         return None
@@ -2210,6 +2252,13 @@ def _signature_from_text(text, skip_bound_arg=True):
                     rest = rest[1:].lstrip()
             s = '(' + rest
     ns = {}
+    if module is not None:
+        import re
+        for name in set(re.findall(r'[A-Za-z_]\w*', s)):
+            if hasattr(module, name):
+                ns[name] = getattr(module, name)
+            elif name in _sys.modules:
+                ns[name] = _sys.modules[name]
     try:
         exec('def _grail_text_signature' + s + ': pass', ns)
     except Exception:
