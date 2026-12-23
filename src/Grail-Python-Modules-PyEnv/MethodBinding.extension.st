@@ -83,9 +83,16 @@ MethodBinding >> __class__ [
 	BoundMethod >> __class__ answers for its own bound methods: CPython has one
 	method type.  It answered the Smalltalk class, so ``type(B.f.__get__(b))''
 	read <class 'MethodBinding'>, and so did ``object.__setattr__.__get__(o)''
-	once that bound through here (#1418)."
+	once that bound through here (#1418).
 
-	^ (BoundMethod ___callableTypeNamed___: 'method') ifNil: [self @env0:class]
+	Not for a built-in type's method, which CPython binds to a method-wrapper
+	or a builtin_function_or_method (___nativeTypeName___):
+	``int.__add__.__get__(1)'' was a method, so inspect.ismethod answered True
+	and pydoc titled it one."
+
+	^ (BoundMethod ___callableTypeNamed___:
+		(self @env0:___nativeTypeName___ ifNil: ['method']))
+			ifNil: [self @env0:class]
 
 ]
 
@@ -142,6 +149,17 @@ MethodBinding >> __kwdefaults__ [
 
 { #category : 'Grail-Attribute Access' }
 MethodBinding >> __module__ [
+	"The callable's -- except for a built-in type's method, which follows the
+	type CPython binds it to (___nativeTypeName___): a method-wrapper has no
+	__module__, and a builtin_function_or_method bound to an object answers
+	None.  ``int.__add__.__get__(1).__module__'' answered 'builtins', and pydoc
+	titled it ``... in module builtins''."
+
+	| kind |
+	kind := self @env0:___nativeTypeName___.
+	kind @env0:= 'method-wrapper' ifTrue: [
+		^ AttributeError @env0:___signalMissing___: '__module__' on: self].
+	kind @env0:= 'builtin_function_or_method' ifTrue: [^ None].
 	^ self ___boundMeta___: #'__module__'
 
 ]
@@ -169,9 +187,16 @@ MethodBinding >> __repr__ [
 	as CPython does.  The NAME reads do not: a callable with neither name is
 	CPython''''s ``?''.  ``classmethod(1).__get__(1)'' binds an int, and its repr
 	raised out of the __name__ fallback -- CPython''''s assertRaises takes str()
-	of the callable it is handed (test_descr test_classmethods)."
+	of the callable it is handed (test_descr test_classmethods).
 
-	| q |
+	A built-in type's method bound here prints as CPython's native forms,
+	``<method-wrapper '__add__' of int object at 0x...>'' and ``<built-in method
+	join of str object at 0x...>'', as its type says (__class__ above)."
+
+	| q kind |
+	kind := self @env0:___nativeTypeName___.
+	kind @env0:isNil ifFalse: [
+		^ BoundMethod ___nativeMethodRepr___: kind name: self __name__ receiver: instance].
 	q := [(self __qualname__) @env0:asString]
 		@env0:on: AbstractException do: [:ex |
 			ex @env0:return: ([(self __name__) @env0:asString]
