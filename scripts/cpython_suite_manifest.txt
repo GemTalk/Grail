@@ -1135,7 +1135,9 @@ test.test_pyclbr
 #                                  locale Grail lacks (only the C locale)
 #   csv             134t 23F 79E   reader() and writer() take no dialect=
 #                                  (36); no Dialect, Sniffer or list_dialects
-#                                  (26); _Writer has no .dialect (8); #1235
+#                                  (26); _Writer has no .dialect (8); #1235.
+#                                  OK since 2026-12-22: csv.py is 3.14.8's,
+#                                  over a port of _csv.c (_csv.py)
 #   ucn              18t  3E       unicodedata.ucd_3_2_0 has no lookup (2);
 #                                  one \N{...} name is unknown.  OK since
 #                                  2026-12-21 (#2675): ucd_3_2_0 has
