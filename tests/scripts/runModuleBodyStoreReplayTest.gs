@@ -99,6 +99,9 @@ failCount := UserGlobals at: #'Grail_mbs_failures' ifAbsent: [999].
 System abort.
 importlib ___canonicalRegistryRestore___:
   (UserGlobals at: #'Grail_mbs_snap' ifAbsent: [importlib ___canonicalRegistrySnapshot___]).
+"The body record is not in the snapshot: drop it, or every later session
+replays the fixture's stores (and, since #3068, keeps its instances)."
+importlib ___forgetBodyClassAttrsOf___: 'module_body_store_replay_fixture'.
 UserGlobals removeKey: #'Grail_mbs_snap' ifAbsent: [].
 UserGlobals removeKey: #'Grail_mbs_module' ifAbsent: [].
 UserGlobals removeKey: #'Grail_mbs_failures' ifAbsent: [].
