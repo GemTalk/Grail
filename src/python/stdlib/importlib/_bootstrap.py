@@ -15,10 +15,12 @@ They are CPython 3.14.8's code, over Grail's ``module_from_spec`` and
 Python-visible paths already use.
 
 ``_find_spec`` walks ``sys.meta_path`` as CPython's does.  CPython's last
-finder there is PathFinder; Grail's import system runs its path search after
-the meta path instead, without a list entry, so when no finder answers this
-asks that search too (``importlib._search``), and so answers what an import
-would find.
+finder there is PathFinder, and Grail's list holds ``importlib.machinery``'s
+PathFinder in that place from its first read, as the place Grail's import
+system runs its path search (#3091).  So this asks that search
+(``importlib._search``) where it meets the entry, and so answers what an
+import would find.  A list without the entry has the search asked after
+every finder, as the import does.
 
 CPython's per-module import locks (``_ModuleLock``, ``_blocking_on``) are not
 here: they keep tables in module globals, and a deployed Grail module commits
