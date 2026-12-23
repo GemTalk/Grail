@@ -216,7 +216,12 @@ def find_spec(name, package=None, target=None):
     order and is derived from THIS file's location.  It used to probe only
     under $GRAIL_DIR, which is unset in an ordinary session -- so find_spec
     answered None for every module, ``json'' and ``encodings'' included
-    (test_codecs test_alias_modules_exist)."""
+    (test_codecs test_alias_modules_exist).
+
+    A DOTTED name imports its parent and is looked for in the parent's
+    ``__path__`` only, as in CPython: the roots joined with the whole name
+    found ``pk.mod`` in another root's copy of ``pk`` (#1433), as the import
+    system did."""
     import sys as _sys
     if name in _sys.modules:
         module = _sys.modules[name]
@@ -226,9 +231,18 @@ def find_spec(name, package=None, target=None):
         if spec is None:
             raise ValueError('%s.__spec__ is None' % name)
         return spec
-    sub = _os.path.join(*name.split('.'))
+    parent_name = name.rpartition('.')[0]
+    if parent_name:
+        parent = __import__(parent_name, fromlist=['__path__'])
+        try:
+            parent_path = parent.__path__
+        except AttributeError as e:
+            raise ModuleNotFoundError(
+                f"__path__ attribute not found on {parent_name!r} "
+                f"while trying to find {name!r}", name=name) from e
+        return _find_spec_from_path(name, parent_path)
     return _find_or_namespace(
-        name, [_os.path.join(root, sub) for root in _search_roots()], None)
+        name, [_os.path.join(root, name) for root in _search_roots()], None)
 
 
 def _find_spec_from_path(name, path=None):
