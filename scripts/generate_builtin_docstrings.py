@@ -17,6 +17,11 @@ them between releases.
 Usage:
     python3.14 scripts/generate_builtin_docstrings.py
 
+Run it under the CPython CI's fixture gate pins (``python-version'' in
+.github/workflows/ci.yml, 3.14.8 when this was written) or a later 3.14.  An
+earlier one gives older text: the table once came from one that predated
+3.14.8's rewrapping of compile, dir, getattr, hash and others.
+
 Re-run after a CPython upgrade, or after adding a builtin to the builtins module (add
 its name to NAMES below).  NAMES is the set of builtins Grail exposes as
 callables -- derived from ``[n for n in dir(builtins)]`` inside Grail, keeping
