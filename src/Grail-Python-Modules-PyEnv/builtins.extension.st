@@ -2594,6 +2594,23 @@ builtins >> ___classBodyLocals___: thunkPairs forClass: aClass [
 			(k @env0:isKindOf: CharacterCollection) ifTrue: [
 				order @env0:add: k @env0:asString @env0:asSymbol.
 				nsKeys @env0:at: k @env0:asString @env0:asSymbol put: k]]].
+	"A mapping that is NO dict -- a UserDict, any collections.abc.Mapping -- is
+	CPython's locals() all the same, so its keys are the names too, the ones
+	__prepare__ put there first (#2841).  Asked through keys(), as dict(ns)
+	asks it; a mapping without one keeps the binding record's names."
+	(order ~~ nil and: [ns ~~ nil and: [(ns @env0:isKindOf: PyDict) @env0:not]]) ifTrue: [
+		| keys |
+		keys := [list @env1:__new__: (ns @env1:keys)]
+			@env0:on: AbstractException do: [:ex |
+				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+				ex @env0:return: nil].
+		keys == nil ifFalse: [
+			nsKeys := IdentityKeyValueDictionary @env0:new.
+			order := OrderedCollection @env0:new.
+			keys @env0:do: [:k |
+				(k @env0:isKindOf: CharacterCollection) ifTrue: [
+					order @env0:add: k @env0:asString @env0:asSymbol.
+					nsKeys @env0:at: k @env0:asString @env0:asSymbol put: k]]]].
 	order == nil
 		ifTrue: [
 			thunkPairs @env0:do: [:pair | | v |
@@ -2611,7 +2628,12 @@ builtins >> ___classBodyLocals___: thunkPairs forClass: aClass [
 					ifFalse: [thunk @env0:value].
 				(v == nil and: [nsKeys ~~ nil]) ifTrue: [
 					(nsKeys @env0:at: sym otherwise: nil) ifNotNil: [:k |
-						v := ns @env0:at: k otherwise: nil]].
+						v := (ns @env0:isKindOf: PyDict)
+							ifTrue: [ns @env0:at: k otherwise: nil]
+							ifFalse: [[ns @env1:__getitem__: k]
+								@env0:on: AbstractException do: [:ex |
+									(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+									ex @env0:return: nil]]]].
 				v == nil ifFalse: [
 					d __setitem__: sym @env0:asUnicodeString _: v]]].
 	d ___grailBindClass___: aClass.
