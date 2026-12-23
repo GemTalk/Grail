@@ -1527,10 +1527,7 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	CallAst classDefIsModuleScope == false ifFalse: [
 		^ aBuilder
 			send: CallAst classBeingCompiled asSymbol
-			to: (aBuilder
-				send: #'___instance___'
-				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-				with: { } env: 0)
+			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 			with: { } env: 1].
 	CallAst ___localDunderClassCellRead___.
 	CallAst classNeedsClassCell: true.
@@ -1708,10 +1705,7 @@ AbstractNode >> ___emitIRModuleReceiverOn___: aBuilder [
 	is how they would come to disagree."
 
 	^ CallAst classBeingCompiled notNil
-		ifTrue: [aBuilder
-			send: #'___instance___'
-			to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-			with: { } env: 0]
+		ifTrue: [CallAst ___irModuleInstanceNodeOn___: aBuilder]
 		ifFalse: [aBuilder selfNode]
 
 ]
@@ -2079,7 +2073,7 @@ AbstractNode >> ___emitModuleStoreReceiverOn___: e [
 	this decision."
 
 	^ CallAst classBeingCompiled notNil
-		ifTrue: [e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name]]
+		ifTrue: [CallAst ___emitModuleInstanceOn___: e]
 		ifFalse: [e var: 'self']
 
 ]

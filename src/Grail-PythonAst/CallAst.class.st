@@ -176,6 +176,20 @@ CallAst class >> ___emitFreeVariableRead___: aSymbol parent: aNode on: aStream [
 ]
 
 { #category : 'Grail-Class Compile Context' }
+CallAst class >> ___emitModuleInstanceOn___: e [
+	"Write, through e (a ClassBuildEmitter), the module instance the code being
+	emitted reads its module's names on: ``<Mod> @env0:___instance___'', or for
+	a function-local class's code what moduleReceiver says (#2586).  ___irModuleInstanceNodeOn___: is the IR
+	builder's copy, ___moduleInstanceSource___ the text's."
+
+	self moduleReceiver == #self ifTrue: [^ e var: 'self'].
+	self readsDefiningModule ifTrue: [
+		^ e var: PyMethodIRBuilder definingModuleName asString].
+	^ e send: #'___instance___' env: 0 to: [e var: self moduleClassBeingCompiled name asString]
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
 CallAst class >> ___emitsInlineInClassBuild___ [
 	"Is the code being emitted part of a def the class build emits INLINE -- one
 	in a class-body compound statement (classBodyValueDefNode), or a def nested
@@ -470,6 +484,36 @@ CallAst class >> ___irModuleClassCellKeyFor___: aBuilder [
 
 ]
 
+{ #category : 'Grail-IR Codegen' }
+CallAst class >> ___irModuleInstanceNodeOn___: aBuilder [
+	"The module instance the code aBuilder builds reads its module's names on,
+	as an IR node: ``<Mod> @env0:___instance___'' -- the session's instance of
+	the module class -- or, for a function-local class's code, what
+	moduleReceiver says (#2586): in its methods the module instance its class
+	statement ran in, a literal of the method (PyMethodIRBuilder >>
+	definingModuleNode); in its body, ``self''.
+
+	One reader, so that every read, store, delete and call of a module name in
+	such a method agrees on its module: the text arm's twin is
+	___moduleInstanceSource___ / ___emitModuleInstanceOn___:."
+
+	| modClass target |
+	self moduleReceiver == #self ifTrue: [^ aBuilder selfNode].
+	modClass := self moduleClassBeingCompiled.
+	target := aBuilder targetClass.
+	"Code the class helper builds is a method of the module class (as in
+	___irModuleClassCellKeyFor___:), not of the class: it keeps the by-name
+	read, which in it answers its own receiver's module."
+	(self readsDefiningModule
+		and: [(target == modClass or: [target == modClass class]) not])
+			ifTrue: [^ aBuilder definingModuleNode].
+	^ aBuilder
+		send: #'___instance___'
+		to: (aBuilder globalNamed: modClass name asSymbol)
+		with: { } env: 0
+
+]
+
 { #category : 'Grail-Lexical Scope Stack' }
 CallAst class >> ___isGlobalDeclaredScope___: aNode [
 	"Is aNode a def or class whose own name its ENCLOSING scope declares
@@ -583,6 +627,20 @@ CallAst class >> ___moduleClassReadSelector___: aNameString [
 
 	importlib ___attrAccessorsEnabled___ ifFalse: [^ aNameString asString].
 	^ '___pyattr_' , aNameString asString , '___'
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> ___moduleInstanceSource___ [
+	"The text arm's ___irModuleInstanceNodeOn___:: the Smalltalk expression for
+	the module instance the code being emitted reads its module's names on --
+	``<Mod> @env0:___instance___'', or for a function-local class's code
+	``___grailDefiningModule___'' or ``self'' (moduleReceiver, #2586).  Each is a
+	primary a unary or keyword send can follow."
+
+	self moduleReceiver == #self ifTrue: [^ 'self'].
+	self readsDefiningModule ifTrue: [^ PyMethodIRBuilder definingModuleName asString].
+	^ self moduleClassBeingCompiled name asString , ' @env0:___instance___'
 
 ]
 
@@ -1889,6 +1947,46 @@ CallAst class >> moduleNameBeingCompiled: aStringOrNil [
 
 ]
 
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> moduleReceiver [
+	"How the code being emitted reaches the module instance it reads its
+	module's names on, when that is not decided by the default rule (``self''
+	outside any class, ``<Mod> @env0:___instance___'' -- the session's instance
+	of the module class -- in a class's code), or nil.  Two answers, both for a
+	FUNCTION-LOCAL class, one whose class statement stands in a def
+	(ClassDefAst >> ___recordsDefiningModule___, #2586):
+
+	  * #definingModule in its METHODS (readsDefiningModule): the module
+	    instance its class statement ran in, which the statement records on the
+	    class (ClassDefAst >> ___emitDefiningModuleRecordOn___:) and every
+	    generation of the method binds as a literal (``___grailDefiningModule___'',
+	    PyMethodIRBuilder >> definingModuleNode; Behavior >>
+	    ___grailRuntimeCompileDictionaries___: on the text arm);
+	  * #self in its BODY when the def it stands in is a module's own (a
+	    module-level def, or one nested in it): the body runs as that def's
+	    code -- inline, or in a helper performed on its receiver -- whose
+	    ``self'' is the module instance.  A body in a method of a class keeps
+	    what that method reads.
+
+	A nested def reads its module through the module instance it closes over,
+	so committed code that calls it from a session that never loaded the
+	module still sees the module's globals.  A local class's code read the
+	session's instance of the module class instead, which in such a session
+	is an empty one -- and on the text arm, compiled there, the module class
+	of whatever file is now that session's __main__.  These make it read like
+	the nested def.  A module-level class keeps the session's instance: a
+	script's globals are session state unless it runs in an app (#1662)."
+
+	^ self ___compileContext___ at: #'moduleReceiver' otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> moduleReceiver: aSymbolOrNil [
+	self ___compileContext___ at: #'moduleReceiver' put: aSymbolOrNil
+
+]
+
 { #category : 'Grail-Module Compile Context' }
 CallAst class >> moduleVariableNames [
 	"Phase A: IdentitySet of Symbol names declared in the module body's
@@ -1964,6 +2062,16 @@ CallAst class >> printEnclosingClassOn: aStream [
 	read ifNil: [^ false].
 	self ___emitEnclosingClassRead___: read on: (ClassBuildTextEmitter on: aStream).
 	^ true
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> readsDefiningModule [
+	"Is the code being emitted a method of a function-local class, which reads
+	its module's names on the module instance its class statement ran in
+	(moduleReceiver says why)?"
+
+	^ self moduleReceiver == #definingModule
 
 ]
 
@@ -3131,10 +3239,7 @@ CallAst >> ___emitIRModuleInstanceOn___: aBuilder [
 	a probe built on the wrong receiver never fires and never complains."
 
 	self class classBeingCompiled isNil ifTrue: [^ aBuilder selfNode].
-	^ aBuilder
-		send: #'___instance___'
-		to: (aBuilder globalNamed: self class moduleClassBeingCompiled name asSymbol)
-		with: { } env: 0
+	^ CallAst ___irModuleInstanceNodeOn___: aBuilder
 
 ]
 
@@ -3268,10 +3373,7 @@ CallAst >> ___emitIRModuleStoreReceiverOn___: aBuilder [
 	___emitIRBareEvalExecOn___: hands it to ___evalScopeFor___:locals: raw."
 
 	^ CallAst classBeingCompiled notNil
-		ifTrue: [aBuilder
-			send: #'___instance___'
-			to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-			with: { } env: 0]
+		ifTrue: [CallAst ___irModuleInstanceNodeOn___: aBuilder]
 		ifFalse: [aBuilder selfNode]
 
 ]
@@ -4114,8 +4216,8 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 				ifTrue: [
 					aStream
 						nextPutAll: '(Super @env1:checkedCls: ((';
-						nextPutAll: CallAst moduleClassBeingCompiled name;
-						nextPutAll: ' @env0:___instance___) @env1:';
+						nextPutAll: CallAst ___moduleInstanceSource___;
+						nextPutAll: ') @env1:';
 						nextPutAll: (CallAst ___moduleClassReadSelector___: (arguments at: 1) id asString);
 						nextPutAll: ') obj: ']
 				ifFalse: [
@@ -4966,10 +5068,7 @@ CallAst >> ___irModuleInstanceOn___: aBuilder [
 	"``(<ModuleClass> @env0:___instance___)'' -- the module singleton, the
 	receiver every module-attribute read inside a method goes through."
 
-	^ aBuilder
-		send: #'___instance___'
-		to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-		with: { } env: 0
+	^ CallAst ___irModuleInstanceNodeOn___: aBuilder
 
 ]
 
@@ -5631,8 +5730,8 @@ CallAst >> ___printShadowableSuperOn___: aStream arm: aBlock [
 	aBlock value.
 	aStream
 		nextPutAll: '] ifFalse: [___sup___ @env1:value: { } value: nil]] @env0:value: ((';
-		nextPutAll: CallAst moduleClassBeingCompiled name;
-		nextPutAll: ' @env0:___instance___) @env1:';
+		nextPutAll: CallAst ___moduleInstanceSource___;
+		nextPutAll: ') @env1:';
 		nextPutAll: self ___superProbeSelector___;
 		nextPutAll: '))'
 
