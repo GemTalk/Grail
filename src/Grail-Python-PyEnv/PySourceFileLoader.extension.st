@@ -65,6 +65,23 @@ PySourceFileLoader >> get_filename: aName [
 ]
 
 { #category : 'Grail-Import' }
+PySourceFileLoader >> get_resource_reader: aName [
+	"CPython's FileLoader.get_resource_reader(fullname): an
+	importlib.readers.FileReader over the directory of the file this loader
+	loads.  importlib.resources.files() reads a module's resources through
+	it; a loader without one leaves files() its CompatibilityFiles adapter,
+	which finds no file at all."
+
+	| readers |
+	self ___checkName___: aName.
+	readers := ((builtins @env0:___instance___)
+			___import__: { 'importlib.readers' } kw: nil)
+		___pyAttrLoad___: #'readers'.
+	^ (readers ___pyAttrLoad___: #'FileReader') ___pyCallValue___: { self } kw: nil
+
+]
+
+{ #category : 'Grail-Import' }
 PySourceFileLoader >> get_source: aName [
 	"CPython''s InspectLoader.get_source(fullname) -- the module''s source text,
 	or None when it cannot be read.

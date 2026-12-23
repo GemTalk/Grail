@@ -9,12 +9,12 @@ ImportlibResourcesTestCase >> testAnchorResolvesThroughGrailsOwnStdlibRoot [
 	"GRAIL-ONLY, and the reason it is not in the CPython fixture: the answer is
 	a path inside this checkout.
 
-	``files()'' does not re-derive a location.  It imports the anchor and reads
-	the __path__ that importlib >> ___moduleNameToPath___: already recorded, so
-	a package resolves to the root the IMPORT found it under -- here Grail's
-	bundled stdlib, which that resolver deliberately searches BEFORE sys.path so
-	a caller cannot shadow Grail's own modules.  Re-deriving the path in Python
-	would have been free to disagree with the import; this pins that it cannot."
+	``files()'' does not re-derive a location.  It asks the anchor's loader for
+	its resource reader, and the FileReader that answers holds the directory of
+	the path the IMPORT recorded, so a package resolves to the root the import
+	found it under -- here Grail's bundled stdlib, which importlib >>
+	___moduleNameToPath___: deliberately searches BEFORE sys.path so a caller
+	cannot shadow Grail's own modules."
 
 	| root |
 	root := self eval: 'from importlib.resources import files
@@ -67,29 +67,8 @@ ok'.
 ]
 
 { #category : 'Grail-Tests-Reload' }
-ImportlibResourcesTestCase >> testFilesWithNoAnchorRaisesTypeError [
-	"GRAIL-ONLY -- CPython would contradict this, which is why it lives here.
-
-	CPython 3.12+ lets ``files()'' be called with no argument and infers the
-	caller's package from its globals.  Grail does not represent a module body
-	as a Python frame, so the caller cannot be identified; raising beats
-	guessing at a package and silently reading someone else's directory."
-
-	| ok |
-	ok := self eval: 'from importlib.resources import files
-try:
-    files()
-    result = "no error"
-except TypeError as e:
-    result = "TypeError"
-result'.
-	self assert: ok asString equals: 'TypeError'.
-
-]
-
-{ #category : 'Grail-Tests-Reload' }
 ImportlibResourcesTestCase >> testFixtureChecksAgreeWithCPython [
-	"Every check in tests/python/importlib_resources.py, each answering True
+	"Every check in tests/python/importlib_resources_api.py, each answering True
 	when Grail matches what CPython 3.14 actually did when the file was run
 	under it.  The list is spelled out rather than discovered so that a check
 	silently disappearing from the fixture fails here instead of quietly
@@ -131,6 +110,8 @@ ImportlibResourcesTestCase >> testFixtureChecksAgreeWithCPython [
 	   'legacy_path_yields_a_real_path'
 	   'legacy_contents_lists_the_package'
 	   'what_files_answers_is_a_traversable'
+	   'what_files_answers_is_a_pathlib_path'
+	   'files_with_no_anchor_is_the_callers_package'
 	   'the_resources_abc_submodule_is_importable'
 	   'traversable_is_not_re_exported_from_importlib_abc' ) do: [:k |
 		self assert: ((mod @env0:perform: k asSymbol env: 1) = true)
@@ -140,10 +121,9 @@ ImportlibResourcesTestCase >> testFixtureChecksAgreeWithCPython [
 
 { #category : 'Grail-Tests-Reload' }
 ImportlibResourcesTestCase >> testResourcesOfAnAnchorAreTheFilesBesideIt [
-	"A resource is an ordinary file next to the package -- Grail reads module
-	source off the real filesystem through GsFile, so there is no zip or loader
-	indirection to model.  Reading one of Grail's own stdlib sources as a
-	RESOURCE demonstrates exactly that, and needs no fixture."
+	"A resource of a package on the file system is an ordinary file next to
+	it.  Reading one of Grail's own stdlib sources as a RESOURCE demonstrates
+	that, and needs no fixture."
 
 	| head |
 	head := self eval: 'from importlib.resources import files
@@ -155,11 +135,11 @@ files("importlib").joinpath("util.py").read_text()[:9]'.
 { #category : 'Grail-Tests-Reload' }
 ImportlibResourcesTestCase >> testSearchRootsMirrorTheResolverOrder [
 	"GRAIL-ONLY: importlib._search_roots() is the Python-side mirror of the
-	root list ___moduleNameToPath___: builds, and ``files()'' falls back to it
-	for a module with no __file__.  Its ORDER is the load-bearing part --
-	grailDir and the bundled stdlib ahead of sys.path -- because answering a
-	different root than the import used would hand back a different file than
-	the one that got imported."
+	root list ___moduleNameToPath___: builds, which pkgutil and importlib's own
+	finders walk.  Its ORDER is the load-bearing part -- grailDir and the
+	bundled stdlib ahead of sys.path -- because answering a different root than
+	the import used would hand back a different file than the one that got
+	imported."
 
 	| roots |
 	roots := self eval: 'import importlib

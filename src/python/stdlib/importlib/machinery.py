@@ -162,6 +162,15 @@ class SourceFileLoader:
         import os
         return os.path.basename(self.path) == '__init__.py'
 
+    def get_resource_reader(self, name=None):
+        """CPython's FileLoader.get_resource_reader: importlib.resources reads
+        a module's resources through a FileReader over its directory."""
+        if name is not None and name != self.name:
+            raise ImportError(f'loader for {self.name} cannot handle {name}',
+                              name=name)
+        from importlib.readers import FileReader
+        return FileReader(self)
+
     def create_module(self, spec):
         """Use default semantics for module creation."""
 
@@ -204,6 +213,11 @@ class NamespaceLoader:
 
     def exec_module(self, module):
         pass
+
+    def get_resource_reader(self, module):
+        """CPython's: the resources of every portion of the package."""
+        from importlib.readers import NamespaceReader
+        return NamespaceReader(self._path)
 
 
 # The loader details a directory's FileFinder gets from PathFinder and
