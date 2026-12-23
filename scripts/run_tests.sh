@@ -828,6 +828,13 @@ timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # source replaces the record, and forgetting the module drops it. Commits.
 timed "deployed-function-names" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedFunctionNamesTest.gs < /dev/null || EXIT=$?
 
+# ...and one __annotations__ dict per function per session (#2922): the same
+# dict on every read, a key added to it kept, and neither the read nor the
+# change written to the committed module -- a later session starts from the
+# compiled annotations again. A PEP 563 module's namespace has no __annotate__
+# (#2923). Commits.
+timed "deployed-annotations" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedAnnotationsTest.gs < /dev/null || EXIT=$?
+
 # A deployed module rebuilt from changed source holds what a fresh build would
 # (#2779): the globals only the previous build bound are dropped, while one
 # stored from outside, a package's submodule and what reload() leaves stay, and
