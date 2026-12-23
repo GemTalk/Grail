@@ -83,7 +83,7 @@ PyConsoleStream class >> ___pythonValueAttrs___ [
 
 	^ IdentitySet new
 		add: #'name'; add: #'mode'; add: #'encoding'; add: #'errors';
-		add: #'closed'; add: #'newlines'; add: #'line_buffering';
+		add: #'closed'; add: #'newlines'; add: #'line_buffering'; add: #'buffer';
 		yourself
 
 ]

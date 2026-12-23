@@ -192,7 +192,13 @@ AbstractNode class >> ___mangle___: aName forClass: aClassName [
 	((s at: s size) == $_ and: [(s at: s size - 1) == $_]) ifTrue: [^ aName].
 	"A dotted name is never mangled (CPython checks this too)."
 	(s includesValue: $.) ifTrue: [^ aName].
-	stripped := aClassName asString.
+	"THE CLASS NAME AS WRITTEN.  ``_'' is no Smalltalk identifier, so the
+	parser names a ``class _'' ``___unused___'' or a numbered
+	``___unusedN___'' (PythonParser >> underscoreDefName), and stripped of its
+	leading underscores that read ``unused___'': ``__a'' in class _ became
+	``_unused_____a''.  Written, the name is all underscores, which mangles
+	nothing (#3054)."
+	stripped := (NameAst ___writtenSpellingOf___: aClassName) asString.
 	i := 1.
 	[i <= stripped size and: [(stripped at: i) == $_]] whileTrue: [i := i + 1].
 	stripped := stripped copyFrom: i to: stripped size.
@@ -473,6 +479,43 @@ AbstractNode >> ___astDeclares___: declaredFields field: aName [
 	^ [(declaredFields @env1:__len__) = 0
 		or: [declaredFields @env1:__contains__: aName]]
 		on: AbstractException do: [:ex | ex return: true]
+
+]
+
+{ #category : 'Grail-AST export' }
+AbstractNode >> ___astIdentifierField___: aFieldName value: aValue [
+	"aValue, this node's field aFieldName, with ``_'' put back where the field
+	holds an identifier and the parser spelled it its own way.
+
+	``_'' is no Smalltalk identifier, so the parser renames it at every
+	mention: ``___unused___'', and a numbered ``___unusedN___'' after a second
+	``def _'' or ``class _'' (PythonParser >> underscoreDefName, NameAst class
+	>> ___isUnderscoreBinding___:).  ___translatedAstValue___: maps the first
+	spelling back, as a Symbol only, so ``ast.parse'' named a second def
+	``___unused2___'', read it back in Name.id the same way, and gave a
+	``f(_=1)'' keyword the arg ``___unused___''; ``ast.unparse'' then wrote
+	those names out as source, and pyclbr read them as the module's
+	(test_pyclbr test_cases, #3049).
+
+	Only the fields that hold an IDENTIFIER: a def's, class's, alias's or
+	handler's ``name'', a Name's ``id'', an arg's or keyword's ``arg'', an
+	alias's ``asname'', and the names of a ``global'' or ``nonlocal''.  A
+	string CONSTANT goes through ___translatedAstValue___: too, and must reach
+	Python as written, whatever it spells."
+
+	(#('name' 'id' 'arg' 'asname') includes: aFieldName) ifTrue: [
+		^ ((aValue isKindOf: CharacterCollection)
+			and: [NameAst ___isUnderscoreBinding___: aValue])
+				ifTrue: ['_']
+				ifFalse: [aValue]].
+	(aFieldName = 'names'
+		and: [(aValue isKindOf: Array) or: [aValue isKindOf: OrderedCollection]]) ifTrue: [
+			^ aValue collect: [:each |
+				((each isKindOf: CharacterCollection)
+					and: [NameAst ___isUnderscoreBinding___: each])
+						ifTrue: ['_']
+						ifFalse: [each]]].
+	^ aValue
 
 ]
 
@@ -938,7 +981,8 @@ AbstractNode >> ___copyAstFieldsInto___: pyNode [
 							ifTrue: [self ___translatedDecoratorList___: (self instVarAt: i)]
 							ifFalse: [mapped = 'type_params'
 								ifTrue: [self ___translatedTypeParams___: (self instVarAt: i)]
-								ifFalse: [self ___translatedAstValue___: (self instVarAt: i)]])]].
+								ifFalse: [self ___translatedAstValue___:
+									(self ___astIdentifierField___: mapped value: (self instVarAt: i))]])]].
 	self ___defaultMissingAstFields___: declared into: pyNode.
 	self ___copyAstPositionInto___: pyNode
 

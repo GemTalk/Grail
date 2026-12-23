@@ -548,7 +548,10 @@ Behavior >> ___grailForwardsDunder___: aName [
 Behavior >> ___grailForwardSpellingsOf___: aName [
 	"The receiver's class side defines aName.  Give it an instance-side entry
 	point for each spelling -- each argument count -- under which a Python base's
-	ordinary def of that name still answers; true when it has one.
+	ordinary def of that name, or a built-in's method, still answers; true when
+	it has one.  ``@classmethod def strip(cls, data, xids)'' in a bytes
+	subclass compiles to ``strip:_:'' and leaves bytes' ``strip'' and
+	``strip:''.
 
 	Grail spells a method's argument count in its selector, so ``@classmethod
 	def m(cls)'' over ``def m(self, a)'' leaves ``m:'' to the base.  ``C().m(1)''
@@ -563,7 +566,8 @@ Behavior >> ___grailForwardSpellingsOf___: aName [
 	sup := self @env0:superclass.
 	installed := false.
 	(importlib @env0:___pythonNameFamilyOf___: aName) @env0:do: [:sel |
-		((self ___grailIsDefCategory___: (self ___grailSpellingCategory___: sel in: sup))
+		(((self ___grailIsDefCategory___: (self ___grailSpellingCategory___: sel in: sup))
+				or: [self ___grailIsBuiltinMethodOwner___: (self ___grailOwnerOf___: sel in: sup)])
 			and: [(self @env0:includesSelector: sel environmentId: 1) not])
 				ifTrue: [
 					self ___compileMethod: (self ___grailForwarderByReadSourceFor___: sel name: aName)
@@ -614,8 +618,9 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	as cls and a staticmethod ignores.
 
 	Only where a Python base below the universal roots defines the selector on
-	its instance side, in a class-body category -- or where ANY base, a root
-	or a builtin included, defines a DUNDER of that name.  An ordinary name a
+	its instance side, in a class-body category, or a BUILT-IN does
+	(___grailIsBuiltinMethodOwner___:) -- or where ANY base, a root included,
+	defines a DUNDER of that name.  An ordinary name a
 	root answers is plumbing no Python code sends to an instance; a dunder is
 	the Python protocol itself, and ``obj.__getstate__()'' or
 	``obj.__reduce__()'' compiles to exactly that send.  So a
@@ -692,9 +697,9 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 					(forwards or: [owner ~~ nil
 						and: [ownerCat @env0:~= #'Grail-Class Side Forwarders'
 						and: [isDunder
-						or: [owner ~~ PythonInstance
-							and: [owner ~~ Object
-							and: [self ___isPythonSourceMethodCategory___: ownerCat]]]]]])
+						or: [((self ___isPythonSourceMethodCategory___: ownerCat)
+								and: [owner ~~ PythonInstance and: [owner ~~ Object]])
+							or: [self ___grailIsBuiltinMethodOwner___: owner]]]]])
 						ifTrue: [
 							self ___compileMethod: (self ___grailForwarderSourceTo___: sel)
 								category: 'Grail-Class Side Forwarders'.
@@ -725,6 +730,29 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	newDef ifTrue: [
 		meta ___compileMethod: ('___grailClassSideNew___' @env0:, lf) @env0:, '	^ true'
 			category: 'Grail-Class Side Forwarders']
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailIsBuiltinMethodOwner___: aClass [
+	"Is aClass, which owns a base's method, one of the classes a BUILT-IN type
+	is made of -- bytes, str, list, dict, int, and the kernel classes they get
+	their Python methods from -- rather than a universal root or a class
+	written in Python?
+
+	A built-in's methods are its Python protocol, as a Python base's defs are,
+	so a @staticmethod or @classmethod of the same name in a subclass hides
+	them as it hides a def, and needs the same forwarders and class-side
+	marker (___grailInstallClassSideForwarders___).  Without them every read
+	of the name answered the built-in's method, from the class and from an
+	instance: zipfile's ``class _Extra(bytes)'' has ``@classmethod def
+	strip(cls, data, xids)'', and ``_Extra.strip(data, (1,))'' ran
+	bytes.strip, which refused the tuple (nine test_zipfile errors)."
+
+	^ aClass ~~ nil
+		and: [aClass ~~ PythonInstance
+		and: [aClass ~~ Object
+		and: [aClass ___grailIsPythonClass___ not]]]
 
 ]
 

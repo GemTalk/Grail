@@ -141,6 +141,65 @@ def an_argparse_style_print_message_is_not_swallowed():
     return buf.getvalue() == 'usage: prog [-h]\n'
 
 
+
+
+# ---- the binary layer: sys.std*.buffer (#2764) -----------------------------
+
+
+def the_streams_have_a_buffer():
+    """Each standard stream has a binary stream under it, and it is the same
+    object every time it is read: argparse.FileType('rb') answers
+    ``sys.stdin.buffer'' for '-', and test_argparse compares it by equality."""
+    return all(s.buffer is s.buffer
+               for s in (sys.__stdin__, sys.__stdout__, sys.__stderr__))
+
+
+def the_buffers_report_cpython_s_types():
+    return ([type(s.buffer).__name__
+             for s in (sys.__stdin__, sys.__stdout__, sys.__stderr__)]
+            == ['BufferedReader', 'BufferedWriter', 'BufferedWriter'])
+
+
+def the_buffers_report_cpython_s_names_and_modes():
+    return ([(s.buffer.name, s.buffer.mode)
+             for s in (sys.__stdin__, sys.__stdout__, sys.__stderr__)]
+            == [('<stdin>', 'rb'), ('<stdout>', 'wb'), ('<stderr>', 'wb')])
+
+
+def the_buffers_are_buffered_io():
+    return (isinstance(sys.__stdout__.buffer, io.BufferedIOBase)
+            and isinstance(sys.__stdout__.buffer, io.BufferedWriter)
+            and isinstance(sys.__stdin__.buffer, io.BufferedReader))
+
+
+def a_buffer_repr_is_cpython_s():
+    return (repr(sys.__stdout__.buffer)
+            == "<_io.BufferedWriter name='<stdout>'>")
+
+
+def an_empty_buffer_write_answers_zero():
+    """write() answers the number of BYTES written; the counted case is in
+    SysConsoleStreamTestCase, against a capturing console."""
+    return (sys.__stdout__.buffer.write(b'') == 0
+            and sys.__stderr__.buffer.write(bytearray()) == 0)
+
+
+def a_buffer_write_rejects_a_str():
+    try:
+        sys.__stdout__.buffer.write('text')
+        return 'NOT RAISED'
+    except TypeError:
+        return True
+
+
+def the_buffer_protocol_predicates_answer():
+    out, inp = sys.__stdout__.buffer, sys.__stdin__.buffer
+    return ((out.writable(), out.readable(), out.closed)
+            == (True, False, False)
+            and (inp.writable(), inp.readable(), inp.closed)
+            == (False, True, False))
+
+
 def fileno_is_unsupported():
     """A GRAIL LIMIT, expected to disagree with CPython (which answers 1).
     There is no descriptor on this side that is known to be the console's: the
@@ -169,6 +228,14 @@ if __name__ == '__main__':
         a_reassigned_stdout_still_redirects_print,
         print_exc_writes_to_sys_stderr,
         an_argparse_style_print_message_is_not_swallowed,
+        the_streams_have_a_buffer,
+        the_buffers_report_cpython_s_types,
+        the_buffers_report_cpython_s_names_and_modes,
+        the_buffers_are_buffered_io,
+        a_buffer_repr_is_cpython_s,
+        an_empty_buffer_write_answers_zero,
+        a_buffer_write_rejects_a_str,
+        the_buffer_protocol_predicates_answer,
     ]
     grail_only = [
         fileno_is_unsupported,

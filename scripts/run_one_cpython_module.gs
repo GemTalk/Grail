@@ -123,8 +123,15 @@ emit := [:st :tt :ff :ee :ss :dd |
       "unittest.SkipTest raised at module scope (the CPython idiom for
        'this whole module needs an unavailable dependency', e.g.
        import_helper.import_module('_testcapi')) is a SKIP, not an
-       import failure."
-      (ex class name asString = 'SkipTest')
+       import failure.  So is a subclass of it: support.requires('network')
+       at module scope raises ResourceDenied."
+      ([:cls | | c found |
+          c := cls.
+          found := false.
+          [found not and: [c notNil]] whileTrue: [
+            found := c name asString = 'SkipTest'.
+            c := c superclass].
+          found] value: ex class)
         ifTrue: [
           emit valueWithArguments: { 'SKIP'. 0. 0. 0. 0. (ex messageText ifNil: ['']) }.
           ExitClientError signal: 'module-skipped' status: 0 ].

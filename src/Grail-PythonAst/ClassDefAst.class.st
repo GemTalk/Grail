@@ -5839,16 +5839,15 @@ ClassDefAst >> ___mangleSlotName___: aName [
 	underscores — are returned unchanged.  Mirrors the transform CPython
 	applies to BOTH the slot descriptor and ``self.__x'' access; Grail
 	doesn't mangle access, so stdlib code uses the explicit mangled name
-	and the slot must be created under that same name to match."
+	and the slot must be created under that same name to match.
 
-	| s stripped i |
-	s := aName asString.
-	((s beginsWith: '__') and: [(s endsWith: '__') not]) ifFalse: [^ s].
-	stripped := name asString.
-	i := 1.
-	[i <= stripped size and: [(stripped at: i) = $_]] whileTrue: [i := i + 1].
-	i > stripped size ifTrue: [^ s].
-	^ '_' , (stripped copyFrom: i to: stripped size) , s
+	THE ONE RULE, AbstractNode class >> ___mangle___:forClass:, which every
+	other private name in the class goes through.  A copy of it here read the
+	class's name as the parser spells it, so in a ``class _'' -- named
+	``___unused___'' -- a slot ``__s'' was ``_unused_____s'' while
+	``self.__s'' read ``__s'' (#3054)."
+
+	^ (AbstractNode ___mangle___: aName forClass: name) asString
 
 ]
 

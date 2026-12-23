@@ -648,9 +648,24 @@ PyFrame >> f_globals [
 
 	This is what lets traceback.py suggest a name for a NameError: its candidates
 	are the frame's locals, globals and builtins, and with globals absent there
-	was nothing to match a misspelled module-level name against."
+	was nothing to match a misspelled module-level name against.
 
-	| code fname found |
+	A NAMESPACE THE FRAME WAS BUILT WITH COMES FIRST.  A doit's frame -- code
+	exec() runs -- is handed its globals (PyFrame class >>
+	code:lineno:back:globals:), and has no file to derive one from.
+	``frame.f_globals'' in Python finds that slot before this method
+	(___pyAttrLoad___ probes dynamic instVars first), but a Smalltalk send
+	reached this method directly and answered None:
+	sys._getframemodulename named no module for an exec'd caller, so doctest's
+	testfile() and DocFileSuite() found no calling module and read their
+	files from the wrong directory (test_doctest test_testfile,
+	test_DocFileSuite), and globals() called through a variable answered None
+	there."
+
+	| stored code fname found |
+	stored := [self @env0:dynamicInstVarAt: #'f_globals']
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	(stored isNil or: [stored == None]) ifFalse: [^ stored].
 	code := [self @env0:dynamicInstVarAt: #'f_code']
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	(code isNil or: [code == None]) ifTrue: [^ None].
