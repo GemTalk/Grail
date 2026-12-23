@@ -356,7 +356,7 @@ _socket >> inet_ntoa: packed [
 { #category : 'Grail-Conversions' }
 _socket >> inet_ntop: family _: packed [
 	family @env0:= 2 ifTrue: [^ self inet_ntoa: packed].
-	family @env0:= 10 ifTrue: [
+	family @env0:= PyRawSocket ___afInet6___ ifTrue: [
 		^ OSError ___signal___:
 			'inet_ntop: AF_INET6 is not supported by this build'].
 	^ ValueError ___signal___:
@@ -370,7 +370,7 @@ _socket >> inet_pton: family _: ipString [
 	GsSocket does not expose, and guessing would corrupt addresses."
 
 	family @env0:= 2 ifTrue: [^ self inet_aton: ipString].
-	family @env0:= 10 ifTrue: [
+	family @env0:= PyRawSocket ___afInet6___ ifTrue: [
 		^ OSError ___signal___:
 			'inet_pton: AF_INET6 is not supported by this build'].
 	^ OSError ___signal___:
@@ -388,7 +388,7 @@ _socket >> initialize [
 	self @env0:at: #AF_UNSPEC put: 0.
 	self @env0:at: #AF_UNIX put: 1.
 	self @env0:at: #AF_INET put: 2.
-	self @env0:at: #AF_INET6 put: 10.
+	self @env0:at: #AF_INET6 put: PyRawSocket ___afInet6___.
 
 	"--- socket types"
 	self @env0:at: #SOCK_STREAM put: 1.
@@ -474,9 +474,12 @@ _socket >> initialize [
 	self @env0:at: #INADDR_NONE put: 4294967295.
 	self @env0:at: #SOMAXCONN put: 4096.
 
-	"IPv6 is real here, unlike in the older socket module: GsSocket has
-	newIpv6/newUdpIpv6 and PyRawSocket routes AF_INET6 to them."
-	self @env0:at: #has_ipv6 put: true.
+	"False, as on a CPython built without IPv6, though GsSocket has
+	newIpv6/newUdpIpv6 and PyRawSocket routes AF_INET6 to them: GemStone maps
+	::1 to 127.0.0.1 (mappedIp4AnyLoopback in the VM's socket.c), so a socket
+	bound to ::1 reports an IPv4 address and connects over IPv4.  Code that
+	asks has_ipv6 then takes its IPv4 path, and IPv6 tests skip (#2752)."
+	self @env0:at: #has_ipv6 put: false.
 
 	"--- the socket type, and the exception aliases.  Since CPython 3.10
 	socket.error IS OSError and socket.timeout IS TimeoutError."

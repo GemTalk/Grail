@@ -53,6 +53,15 @@ RawSocketTestCase >> testAcceptedFdRebuildsAWorkingSocket [
 ]
 
 { #category : 'Grail-Tests' }
+RawSocketTestCase >> testAfInet6IsThePlatformValue [
+	"AF_INET6 is 30 on Darwin and 10 on Linux, as in CPython, whatever
+	has_ipv6 says: a socket reports it as its family (#2752)."
+
+	self assert: (self reprAt: 'af_inet6_is_the_platform_value') equals: 'True'.
+
+]
+
+{ #category : 'Grail-Tests' }
 RawSocketTestCase >> testAfUnixIsRefusedRatherThanSilentlyGivingIpv4 [
 	"The older socket module ignored the family argument entirely, so
 	AF_UNIX quietly produced a TCP/IPv4 socket.  Handing back the wrong kind
@@ -132,6 +141,17 @@ RawSocketTestCase >> testFamilyTypeProtoAreDataAttributes [
 ]
 
 { #category : 'Grail-Tests' }
+RawSocketTestCase >> testHasIpv6IsFalse [
+	"A deliberate difference from CPython (#2752).  GemStone maps ::1 to
+	127.0.0.1, so a socket bound to ::1 reports an IPv4 address and connects
+	over IPv4.  With has_ipv6 False, code takes its IPv4 path and IPv6 tests
+	skip, as on a CPython built without IPv6."
+
+	self assert: (self ___rawSocketModule___ @env1:___pyAttrLoad___: #has_ipv6) == false.
+
+]
+
+{ #category : 'Grail-Tests' }
 RawSocketTestCase >> testIpv4AddressConversions [
 	self assert: (self reprAt: 'inet_v4_conversions')
 		equals: '[[127, 0, 0, 1], ''127.0.0.1'', [10, 1, 2, 3], ''10.1.2.3'']'.
@@ -145,8 +165,9 @@ RawSocketTestCase >> testIpv6LiteralConversionIsRefusedRatherThanGuessed [
 
 	| mod raised |
 	mod := self ___rawSocketModule___.
-	raised := [mod @env1:inet_pton: 10 _: '::1'. false] on: OSError do: [:e | true].
-	self assert: raised.
+	raised := [mod @env1:inet_pton: (mod @env1:___pyAttrLoad___: #AF_INET6) _: '::1'. nil]
+		on: OSError do: [:e | e return: e messageText asString].
+	self assert: raised equals: 'inet_pton: AF_INET6 is not supported by this build'.
 
 ]
 
