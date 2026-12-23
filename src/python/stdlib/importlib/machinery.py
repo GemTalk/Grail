@@ -9,15 +9,20 @@
 # answer the same type."  Defining a second class here would break exactly the
 # isinstance() that comment is about.
 
-from . import ModuleSpec, _ModuleSpec, _Loader
+import _imp
+import sys
+import warnings as _warnings
 
-# Grail loads .py source and nothing else: there are no .pyc files and no C
-# extension modules, so these two lists are EMPTY rather than absent.  That is
-# what lets pydoc's ``filename.endswith(tuple(BYTECODE_SUFFIXES))`` and its
-# EXTENSION_SUFFIXES twin answer False and fall through to the source loader,
-# instead of raising AttributeError -- the branches those guard reach
-# SourcelessFileLoader and ExtensionFileLoader, which Grail has no use for and
-# this module therefore does not pretend to provide.
+from . import ModuleSpec, _ModuleSpec, _Loader
+from . import _bootstrap
+from ._bootstrap import BuiltinImporter, FrozenImporter
+
+# Grail loads no .pyc files, and its import system finds extension modules by
+# a search of its own (importlib >> ___moduleNameToSoPath___:), so these two
+# lists are EMPTY rather than absent.  That is what lets pydoc's
+# ``filename.endswith(tuple(BYTECODE_SUFFIXES))`` and its EXTENSION_SUFFIXES
+# twin answer False and fall through to the source loader, instead of raising
+# AttributeError; and a FileFinder finds no extension module.
 SOURCE_SUFFIXES = ['.py']
 BYTECODE_SUFFIXES = []
 EXTENSION_SUFFIXES = []
@@ -240,6 +245,165 @@ class NamespaceLoader:
         return NamespaceReader(self._path)
 
 
+def _check_name(method):
+    """Decorator to verify that the module being requested matches the one the
+    loader can handle.
+
+    The first argument (self) must define _name which the second argument is
+    compared against. If the comparison fails then ImportError is raised.
+
+    """
+    def _check_name_wrapper(self, name=None, *args, **kwargs):
+        if name is None:
+            name = self.name
+        elif self.name != name:
+            raise ImportError('loader for %s cannot handle %s' %
+                                (self.name, name), name=name)
+        return method(self, name, *args, **kwargs)
+
+    _bootstrap._wrap(_check_name_wrapper, method)
+    return _check_name_wrapper
+
+
+class ExtensionFileLoader:
+
+    """Loader for extension modules.
+
+    The constructor is designed to work with FileFinder.
+
+    """
+
+    # CPython 3.14.8's, with what it inherits from FileLoader and _LoaderBasics
+    # written in, as SourceFileLoader has it.  Grail's CPython shim makes the
+    # module (_imp.create_dynamic).  Grail's import system loads an extension
+    # module without one, and a FileFinder makes one for no file, since
+    # EXTENSION_SUFFIXES is empty.
+
+    def __init__(self, name, path):
+        self.name = name
+        self.path = path
+
+    def __eq__(self, other):
+        return (self.__class__ == other.__class__ and
+                self.__dict__ == other.__dict__)
+
+    def __hash__(self):
+        return hash(self.name) ^ hash(self.path)
+
+    def create_module(self, spec):
+        """Create an uninitialized extension module"""
+        module = _bootstrap._call_with_frames_removed(
+            _imp.create_dynamic, spec)
+        _bootstrap._verbose_message('extension module {!r} loaded from {!r}',
+                         spec.name, self.path)
+        return module
+
+    def exec_module(self, module):
+        """Initialize an extension module"""
+        _bootstrap._call_with_frames_removed(_imp.exec_dynamic, module)
+        _bootstrap._verbose_message('extension module {!r} executed from {!r}',
+                         self.name, self.path)
+
+    def is_package(self, fullname):
+        """Return True if the extension module is a package."""
+        import os
+        file_name = os.path.split(self.path)[1]
+        return any(file_name == '__init__' + suffix
+                   for suffix in EXTENSION_SUFFIXES)
+
+    def get_code(self, fullname):
+        """Return None as an extension module cannot create a code object."""
+        return None
+
+    def get_source(self, fullname):
+        """Return None as extension modules have no source code."""
+        return None
+
+    @_check_name
+    def get_filename(self, fullname):
+        """Return the path to the source file as found by the finder."""
+        return self.path
+
+    @_check_name
+    def load_module(self, fullname):
+        """Load a module from a file.
+
+        This method is deprecated.  Use exec_module() instead.
+
+        """
+        return _bootstrap._load_module_shim(self, fullname)
+
+    def get_data(self, path):
+        """Return the data from path as raw bytes."""
+        with open(path, 'rb') as file:
+            return file.read()
+
+
+# CPython 3.14.8's, from _bootstrap_external.  Grail runs on POSIX, where
+# CPython never imports winreg, so a search there raises NameError, as
+# CPython's does.
+_MS_WINDOWS = False
+
+
+class WindowsRegistryFinder:
+
+    """Meta path finder for modules declared in the Windows registry."""
+
+    REGISTRY_KEY = (
+        'Software\\Python\\PythonCore\\{sys_version}'
+        '\\Modules\\{fullname}')
+    REGISTRY_KEY_DEBUG = (
+        'Software\\Python\\PythonCore\\{sys_version}'
+        '\\Modules\\{fullname}\\Debug')
+    DEBUG_BUILD = (_MS_WINDOWS and '_d.pyd' in EXTENSION_SUFFIXES)
+
+    @staticmethod
+    def _open_registry(key):
+        try:
+            return winreg.OpenKey(winreg.HKEY_CURRENT_USER, key)
+        except OSError:
+            return winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key)
+
+    @classmethod
+    def _search_registry(cls, fullname):
+        if cls.DEBUG_BUILD:
+            registry_key = cls.REGISTRY_KEY_DEBUG
+        else:
+            registry_key = cls.REGISTRY_KEY
+        key = registry_key.format(fullname=fullname,
+                                  sys_version='%d.%d' % sys.version_info[:2])
+        try:
+            with cls._open_registry(key) as hkey:
+                filepath = winreg.QueryValue(hkey, '')
+        except OSError:
+            return None
+        return filepath
+
+    @classmethod
+    def find_spec(cls, fullname, path=None, target=None):
+        _warnings.warn('importlib.machinery.WindowsRegistryFinder is '
+                       'deprecated; use site configuration instead. '
+                       'Future versions of Python may not enable this '
+                       'finder by default.',
+                       DeprecationWarning, stacklevel=2)
+
+        import os
+        from ._bootstrap_external import _get_supported_file_loaders
+        filepath = cls._search_registry(fullname)
+        if filepath is None:
+            return None
+        try:
+            os.stat(filepath)
+        except OSError:
+            return None
+        for loader, suffixes in _get_supported_file_loaders():
+            if filepath.endswith(tuple(suffixes)):
+                spec = _bootstrap.spec_from_loader(fullname,
+                                                   loader(fullname, filepath),
+                                                   origin=filepath)
+                return spec
+
+
 # The loader details a directory's FileFinder gets from PathFinder and
 # pkgutil: CPython's _get_supported_file_loaders(), reduced to the source files
 # Grail loads (its extension modules load natively, and there is no bytecode).
@@ -318,4 +482,5 @@ class FileFinder:
 
 __all__ = ['ModuleSpec', 'SOURCE_SUFFIXES', 'BYTECODE_SUFFIXES',
            'EXTENSION_SUFFIXES', 'all_suffixes', 'PathFinder', 'FileFinder',
-           'SourceFileLoader', 'NamespaceLoader']
+           'SourceFileLoader', 'NamespaceLoader', 'BuiltinImporter',
+           'FrozenImporter', 'WindowsRegistryFinder', 'ExtensionFileLoader']
