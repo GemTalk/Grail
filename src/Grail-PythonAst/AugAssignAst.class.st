@@ -195,6 +195,36 @@ AugAssignAst >> ___emitIRComplexTargetOn___: aBuilder kind: aKind [
 ]
 
 { #category : 'Grail-IR Codegen' }
+AugAssignAst >> ___emitIRDoitGlobalAugOn___: aBuilder [
+	"``global x; x op= v'' in a def a DOIT holds (plan P5.1): the read is the
+	doit's global read (NameError class >> ___resolveDoitGlobal___:scope:, the
+	exec's scope while it runs, then its globals dict, then builtins) and the
+	write the doit's global store (___storeDoitGlobal___:value:scope:, the scope
+	and the dict), the operation between them as ___emitIRModuleScopeAugOn___:
+	sends it.  The same read and write a plain ``x = x op v'' there makes."
+
+	| pair key readSend augSend v |
+	pair := self ___irSelectorPair___.
+	key := NameAst ___bindingKeyFor___: target id.
+	aBuilder atNode: self.
+	readSend := aBuilder
+		send: #'___resolveDoitGlobal___:scope:'
+		to: (aBuilder globalNamed: #NameError)
+		with: { aBuilder obj: key. aBuilder doitGlobalsVar }
+		env: 0.
+	v := value ___emitIRValueOn___: aBuilder.
+	aBuilder atNode: self.
+	augSend := aBuilder
+		send: #'___augmentedOp___:inplace:binary:'
+		to: readSend
+		with: { v. aBuilder obj: (pair at: 1). aBuilder obj: (pair at: 2) }.
+	aBuilder atNode: self.
+	aBuilder add: (self ___emitIRDoitGlobalStoreOf___: target id from: augSend on: aBuilder).
+	^ self
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 AugAssignAst >> ___emitIRModuleScopeAugOn___: aBuilder [
 	"printSmalltalkOn:'s module-scope branch, send for send:
 
@@ -213,6 +243,9 @@ AugAssignAst >> ___emitIRModuleScopeAugOn___: aBuilder [
 	not, and spelling it twice is how the two would drift."
 
 	| pair nameSym recv readSend augSend v |
+	"A DOIT has no module instance (plan P5.1): ___emitIRDoitGlobalAugOn___:."
+	(self ___nameStoreRoutesToDoitGlobals___: target id) ifTrue: [
+		^ self ___emitIRDoitGlobalAugOn___: aBuilder].
 	pair := self ___irSelectorPair___.
 	"The binding key: ``_'' for every spelling of ``_'' (#2854)."
 	nameSym := NameAst ___bindingKeyFor___: target id.
@@ -485,8 +518,11 @@ AugAssignAst >> ___irModuleScopeNameTarget___ [
 	(target isKindOf: NameAst) ifFalse: [^ nil].
 	((target ctx) isKindOf: StoreAst) ifFalse: [^ nil].
 	tgt := target.
-	^ (self ___nameStoreRoutesToModule___: tgt id asSymbol)
-		ifTrue: [tgt] ifFalse: [nil]
+	"...or, in a DOIT, a ``global''-declared name, whose read and write are
+	the exec's (___emitIRDoitGlobalAugOn___:, plan P5.1)."
+	^ ((self ___nameStoreRoutesToModule___: tgt id asSymbol)
+		or: [self ___nameStoreRoutesToDoitGlobals___: tgt id])
+			ifTrue: [tgt] ifFalse: [nil]
 
 ]
 

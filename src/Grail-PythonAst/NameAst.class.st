@@ -1159,6 +1159,30 @@ NameAst >> ___emitIRBuiltinValueReadOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
+NameAst >> ___emitIRDoitGlobalReadOn___: aBuilder [
+	"A DOIT's run-time read of a name no leaf of its scope answers (plan P5.1):
+	``NameError @env0:___resolveDoitGlobal___: 'x' scope: ___pyGlobals___'' --
+	the exec's scope while it runs, then the globals dict it was handed, then
+	builtins -- as emitDoitEnclosingScopeLoad:on: spells it, so a function the
+	doit defines sees a global bound after it was compiled.  A doit with no
+	``___pyGlobals___'' handle (refused before an IR build) would take the
+	builtins resolver, as the text's does."
+
+	| globals key |
+	key := NameAst ___bindingKeyFor___: id.
+	aBuilder atNode: self.
+	globals := aBuilder doitGlobalsVar.
+	globals isNil ifTrue: [
+		^ aBuilder
+			send: #'___resolveBuiltinOrSignal___:' to: (aBuilder globalNamed: #NameError)
+			with: { aBuilder obj: key } env: 0].
+	^ aBuilder
+		send: #'___resolveDoitGlobal___:scope:' to: (aBuilder globalNamed: #NameError)
+		with: { aBuilder obj: key. globals } env: 0
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 NameAst >> ___emitIRMethodAnnotationClassScopeReadOn___: aBuilder [
 	"___emitMethodAnnotationClassScopeReadOn___: in IR, for a method annotation
 	in a class's annotations table built through IR (MethodAnnotationsTable):
@@ -1249,6 +1273,13 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 
 	| kind |
 	aBuilder atNode: self.
+	"A free read in the top-level code of an exec() / eval() handed a LIVE
+	mapping, resolved as it runs, in LOAD_NAME order: the text's first doit
+	branch (___readsDoitLiveMapping___), the same send."
+	self ___readsDoitLiveMapping___ ifTrue: [
+		^ aBuilder
+			send: #'___resolveDoitName___:' to: (aBuilder globalNamed: #NameError)
+			with: { aBuilder obj: id asString } env: 0].
 	"A METHOD annotation's read of a name its class body binds, in a class's
 	annotations table built through IR: the class namespace first, as the
 	text's ___emitSmalltalkOn___: reads it (___readsMethodAnnotationClassScope___)."
@@ -1332,6 +1363,16 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 	variable.  ``except ZeroDivisionError as e'' under ``global e'' therefore
 	read None where CPython reads the exception (test.test_global
 	test_caught_exception; the store half is ___emitIRModuleScopeStoreOf___:)."
+	"...and in a DOIT, where the globals are the exec's: a def the doit holds
+	that declares the name ``global'' reads it from the exec's scope while the
+	exec runs, then from the globals dict it was handed, then builtins
+	(NameError class >> ___resolveDoitGlobal___:scope:).  The text's
+	``global'' branch, and its comprehension-target exception, decide when."
+	((ctx isKindOf: LoadAst)
+		and: [ModuleAst compilingDoitScope notNil
+		and: [(self ___isEnclosingComprehensionTarget___: id) not
+		and: [self ___globalDeclarationWinsFor___: id]]])
+		ifTrue: [^ self ___emitIRDoitGlobalReadOn___: aBuilder].
 	(CallAst moduleClassBeingCompiled notNil
 		and: [self ___nearestEnclosingFunctionDeclaresGlobal___: id asSymbol])
 		ifTrue: [
@@ -1372,8 +1413,13 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		``del x'' in the enclosing body, or ``del cell.cell_contents'' through
 		__closure__ -- where CPython raises at the closure's next read.  A
 		closure's OWN locals keep the bare read: its own walk proved them."
+		"A DOIT's scope name is a third: its slot is pre-created unbound
+		(ModuleAst >> ensureModuleScope:), and a ``del'' can empty it, so every
+		read of it is guarded, at any depth, as the text guards it
+		(___emitSmalltalkOn___:'s last doit branch)."
 		((aBuilder guardsLocal: id asSymbol)
-			or: [aBuilder inNestedFunction and: [self ___irFreeReadNeedsGuard___]])
+			or: [(aBuilder isDoitScopeLeaf: (aBuilder leafFor: id asSymbol))
+			or: [aBuilder inNestedFunction and: [self ___irFreeReadNeedsGuard___]]])
 				ifFalse: [^ read].
 		^ aBuilder ifNilValue: read then: [
 			aBuilder add: (self ___irUnboundReadSignalWith___: aBuilder)]].
@@ -1504,6 +1550,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		being generated, both break together."
 		^ aBuilder classCell: id].
 	kind == #global ifTrue: [^ aBuilder globalNamed: id asSymbol].
+	kind == #doitGlobal ifTrue: [^ self ___emitIRDoitGlobalReadOn___: aBuilder].
 	Error signal: 'IR codegen: unhandled name load ' , id asString
 
 ]
@@ -3297,11 +3344,18 @@ NameAst >> ___irOrdinaryLoadKind___ [
 	printSmalltalkOn:'s dispatcher: a builtin function read as a value (the
 	BoundMethod wrap), the class-context resolution inside a method, and in a
 	module def the module-instance load (a module variable or top-level def, or
-	a late-bound free name) or the bare resolvable global.  nil with no module
-	class (a doit)."
+	a late-bound free name) or the bare resolvable global; in a doit, the bare
+	resolvable global or #doitGlobal.  nil with no module class outside a doit."
 
 	self isFastPathBuiltinName ifTrue: [^ #builtinValue].
 	CallAst classBeingCompiled notNil ifTrue: [^ self ___irClassContextLoadKind___].
+	"In a DOIT (plan P5.1) a name its scope binds is a leaf, answered before
+	this is asked.  Any other is the text's free-name read: a resolvable
+	symbol is the bare global, as the text's bare identifier compiles; the rest
+	resolve at run time through the exec's scope and globals, then builtins
+	(#doitGlobal, emitDoitEnclosingScopeLoad:on:'s send)."
+	ModuleAst compilingDoitScope notNil ifTrue: [
+		^ (NameAst isResolvableSymbol: id asSymbol) ifTrue: [#global] ifFalse: [#doitGlobal]].
 	CallAst moduleClassBeingCompiled isNil ifTrue: [^ nil].
 	((self isModuleVariableName: id)
 		or: [CallAst moduleFunctionNames notNil
@@ -3469,8 +3523,18 @@ NameAst >> ___irTypeLoadKind___ [
 { #category : 'Grail-IR' }
 NameAst >> ___irUnboundReadSignalWith___: aBuilder [
 	"The IR of an unbound read's failure arm: the text's
-	___unboundReadSignalSource___, as a send."
+	___unboundReadSignalSource___, as a send.
 
+	A DOIT's scope name is no local of anything: an empty slot is a name that
+	is not defined, and raises NameError, as the text's doit read does
+	(``(x ifNil: [NameError ___signalUndefined___: 'x'])''), at the top of the
+	doit or in a def inside it."
+
+	(aBuilder isDoitScopeLeaf: (aBuilder leafFor: id asSymbol)) ifTrue: [
+		^ aBuilder
+			send: #'___signalUndefined___:'
+			to: (aBuilder globalNamed: #NameError)
+			with: { aBuilder obj: id asString } env: 0].
 	^ self ___readsFreeVariable___
 		ifTrue: [aBuilder
 			send: #'___signalUnboundFree___:'

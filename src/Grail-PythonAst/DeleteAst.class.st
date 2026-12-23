@@ -156,6 +156,16 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 				"``del <module name>'' REMOVES the binding, where ``del <local>''
 				only nils a temp -- a later read then raises NameError rather
 				than UnboundLocalError, and every other function sees it gone."
+				"``global x; del x'' in a def a DOIT holds: the exec's scope and
+				globals dict, the text's ``NameError @env0:___deleteDoitGlobal___:
+				'x' scope: ___pyGlobals___'' (plan P5.1)."
+				(t ___nameStoreRoutesToDoitGlobals___: t id)
+					ifTrue: [
+						aBuilder add: (aBuilder
+							send: #'___deleteDoitGlobal___:scope:'
+							to: (aBuilder globalNamed: #NameError)
+							with: { aBuilder obj: t id asString. aBuilder doitGlobalsVar } env: 0)]
+					ifFalse: [
 				(self isModuleScopeTarget: t)
 					ifTrue: [
 						"The module's own top-level def is unfiled, not merely
@@ -184,7 +194,7 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 							ifNilValue: (aBuilder localVar: t id asSymbol)
 							then: [aBuilder add: (t ___irUnboundReadSignalWith___: aBuilder)]).
 						aBuilder add: (self
-							___emitIRLocalStoreOf___: t id from: aBuilder nilLit on: aBuilder)]]]]]
+							___emitIRLocalStoreOf___: t id from: aBuilder nilLit on: aBuilder)]]]]]]
 			ifFalse: [
 				| objV |
 				objV := t value ___emitIRValueOn___: aBuilder.
@@ -318,6 +328,8 @@ DeleteAst >> ___irNameTargetEligible___: aNameAst locals: localNames [
 	module's or the enclosing function's, below."
 	(CallAst classBodyRuntimeClass notNil
 		and: [(aNameAst ___classBodyScopeDeclares___: aNameAst id) not]) ifTrue: [^ true].
+	"A DOIT's ``global'' name is the exec's to delete (plan P5.1)."
+	(aNameAst ___nameStoreRoutesToDoitGlobals___: aNameAst id) ifTrue: [^ true].
 	(self isModuleScopeTarget: aNameAst) ifTrue: [^ true].
 	^ localNames includes: aNameAst id asString
 

@@ -573,7 +573,10 @@ AssignAst >> ___irModuleStoreTarget___: localNames [
 	(tgt isKindOf: NameAst) ifFalse: [^ nil].
 	((tgt ctx) isKindOf: StoreAst) ifFalse: [^ nil].
 	(localNames includes: tgt id asString) ifTrue: [^ nil].
-	(self isModuleScopeStoreTarget: tgt) ifFalse: [^ nil].
+	"...or, in a DOIT, a ``global''-declared name, which goes to the exec's
+	globals (___emitIRModuleStoreOf___:to:on:, plan P5.1)."
+	((self isModuleScopeStoreTarget: tgt)
+		or: [tgt ___nameStoreRoutesToDoitGlobals___: tgt id]) ifFalse: [^ nil].
 	^ tgt
 
 ]

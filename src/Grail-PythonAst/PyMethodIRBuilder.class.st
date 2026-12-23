@@ -33,7 +33,10 @@ Class {
 		'cacheTick',
 		'classBuildEmitter',
 		'definingClass',
-		'definingClassLeaf'
+		'definingClassLeaf',
+		'doitScope',
+		'doitLeaves',
+		'doitLabel'
 	]
 }
 
@@ -60,6 +63,23 @@ PyMethodIRBuilder class >> definingClassName [
 	how importlib ___definingClassOf___: finds it."
 
 	^ #'___grailDefiningClass___'
+
+]
+
+{ #category : 'doit' }
+PyMethodIRBuilder class >> doitLeafNameFor: aScopeKey [
+	"The name a NameAst spells for the doit-scope key aScopeKey: the key,
+	unless it is a Smalltalk pseudo-variable's mangled stand-in
+	(``___pyresv_self___''), whose Python name is the NameAst's id
+	(NameAst class >> doitScopeNameFor:).  Not doitScopeNameToPythonName:,
+	which also answers ``_'' for ``___unused___'': the parser spells ``_''
+	that way in the code too, so ``___unused___'' is the NameAst's id."
+
+	| s |
+	s := aScopeKey asString.
+	((s beginsWith: '___pyresv_') and: [s endsWith: '___'])
+		ifFalse: [^ aScopeKey asSymbol].
+	^ (s copyFrom: 11 to: s size - 3) asSymbol
 
 ]
 
@@ -810,6 +830,27 @@ PyMethodIRBuilder >> attachPositionMap [
 
 ]
 
+{ #category : 'doit' }
+PyMethodIRBuilder >> beDoitOver: aSymbolDictionary label: aString [
+	"Make this the build of a DOIT (plan P5.1): exec / eval / compile code,
+	one anonymous method run against aSymbolDictionary, the doit's scope
+	(ModuleAst >> ensureModuleScope:), as its text is compiled against a
+	symbol list headed by that dictionary.  aString is how the frame-size
+	guard names it (``the exec of 'mod'''), the text's label.
+
+	What it changes: frameLimitKind answers ``doit'', so the method and every
+	block of it are only counted; and withDoitScopeDo: registers the scope's
+	names as literal-variable leaves on its associations, which
+	isDoitScopeLeaf: tells from the temps of the defs and comprehensions the
+	doit holds."
+
+	doitScope := aSymbolDictionary.
+	doitLabel := aString.
+	doitLeaves := IdentitySet new.
+	^ self
+
+]
+
 { #category : 'control' }
 PyMethodIRBuilder >> blockWithArg: argSymbol do: aOneArgBlock [
 	"Open a GsComBlockNode with ONE block argument, run aOneArgBlock passing
@@ -1223,6 +1264,27 @@ PyMethodIRBuilder >> definingClassNode [
 
 ]
 
+{ #category : 'doit' }
+PyMethodIRBuilder >> doitGlobalsVar [
+	"A read of the doit's ``___pyGlobals___'' handle -- the scope itself, which
+	the text names by that bare identifier -- or nil outside a doit that has
+	one.  The association is looked up on ModuleAst compilingDoitScope rather
+	than this builder's leaves, so it is found inside a def's body too, where
+	withoutLocalsNamed:do: or a same-named temp may hide a leaf."
+
+	^ ModuleAst compilingDoitGlobalsAssociation ifNotNil: [:assoc |
+		self var: (GsComVarLeaf new literalVariable: assoc)]
+
+]
+
+{ #category : 'doit' }
+PyMethodIRBuilder >> doitScope [
+	"The SymbolDictionary a doit build runs against (beDoitOver:label:), or nil."
+
+	^ doitScope
+
+]
+
 { #category : 'generation' }
 PyMethodIRBuilder >> ensureEnvDict [
 	"The persistent method dict for `env` must exist before at:put:.
@@ -1299,6 +1361,11 @@ PyMethodIRBuilder >> frameLimitKind [
 	___irHelperSelector___:), or a def."
 
 	| s |
+	"A DOIT (plan P5.1): exec / eval code, only counted, as its text is
+	(importlib ___frameLimitCountOnlyKinds___).  Its defs, lambdas and
+	comprehensions are blocks of this one method, so they are checked, and
+	counted, as the doit's."
+	self isDoit ifTrue: [^ 'doit'].
 	s := methNode selector asString.
 	((s beginsWith: ModuleBodySeam helperPrefix) or: [s = 'initialize'])
 		ifTrue: [^ 'moduleBody'].
@@ -1318,6 +1385,9 @@ PyMethodIRBuilder >> frameLimitLabel [
 
 	| kind lines name file line tail head where |
 	kind := self frameLimitKind.
+	"A doit is named as its text is (ModuleAst >> executeWithScope:as:): ``the
+	exec of '<module>''', not by the first def in its source."
+	kind = 'doit' ifTrue: [^ doitLabel ifNil: ['a doit']].
 	lines := attachedSource isNil
 		ifTrue: [#()]
 		ifFalse: [attachedSource asString subStrings: (String with: Character lf)].
@@ -1675,6 +1745,24 @@ PyMethodIRBuilder >> instVarNamed: aSymbol [
 		instanceVariable: aSymbol ivOffset: idx.
 	locals at: aSymbol put: leaf.
 	^ self ___noteInstVarLeaf___: leaf named: aSymbol
+
+]
+
+{ #category : 'doit' }
+PyMethodIRBuilder >> isDoit [
+	"Is this the build of a doit (beDoitOver:label:)?"
+
+	^ doitScope notNil
+
+]
+
+{ #category : 'doit' }
+PyMethodIRBuilder >> isDoitScopeLeaf: aLeaf [
+	"Is aLeaf one of the doit scope's literal-variable leaves (withDoitScopeDo:)
+	-- a name the doit's scope binds, rather than a temp of a def, lambda or
+	comprehension inside it that happens to share the spelling?"
+
+	^ aLeaf notNil and: [doitLeaves notNil and: [doitLeaves includes: aLeaf]]
 
 ]
 
@@ -2137,6 +2225,34 @@ PyMethodIRBuilder >> whileTrue: condBlockNode do: bodyBlockNode [
 	| w |
 	w := self send: #whileTrue: to: condBlockNode with: { bodyBlockNode }.
 	^ w
+
+]
+
+{ #category : 'doit' }
+PyMethodIRBuilder >> withDoitScopeDo: aBlock [
+	"Run aBlock with every name of the doit's scope registered as a local whose
+	leaf is a LITERAL VARIABLE on the scope's own association: a read or a
+	store of it is the association's value, exactly what the text's bare
+	identifier compiles to against a symbol list headed by the scope.
+
+	A leaf is registered under the name a NameAst spells: the scope key itself
+	(``___unused___'' is how the parser spells ``_'', and the key
+	ensureModuleScope: makes for it), except a Smalltalk pseudo-variable's
+	mangled key, ``___pyresv_self___'', which a NameAst spells ``self''
+	(NameAst class >> doitScopeNameFor:).
+
+	EVERY key, eagerly, as the design prototype did.  That costs a leaf per
+	key of the exec's globals whether the doit reads it or not; plan P5.2
+	makes them lazily before any doit runs through IR (design section 5.3)."
+
+	| bindings |
+	bindings := OrderedCollection new.
+	doitScope associationsDo: [:assoc |
+		| leaf |
+		leaf := GsComVarLeaf new literalVariable: assoc.
+		doitLeaves add: leaf.
+		bindings add: (self class doitLeafNameFor: assoc key) -> leaf].
+	^ self withLocals: bindings do: aBlock
 
 ]
 

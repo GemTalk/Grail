@@ -211,6 +211,28 @@ ModuleAst class >> ___forbiddenBindingSiteOf___: aNode [
 
 ]
 
+{ #category : 'Grail-IR doit' }
+ModuleAst class >> ___irDoitRunForTesting___ [
+	"Does this session run a doit through IR when it builds (plan P5.1, tests
+	only)?  See ___irDoitRunForTesting:."
+
+	^ (SessionTemps current at: #'___grailIRDoitRunForTesting___' otherwise: false) == true
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst class >> ___irDoitRunForTesting: aBoolean [
+	"TESTS ONLY.  With aBoolean true, executeWithScope:as: builds each doit
+	through IR and RUNS that method when the build succeeds, falling back to the
+	text otherwise -- what plan P5.2 makes the default.  P5.1 builds doits only
+	for the census, and has no other way to show that what it builds reads and
+	writes the names it should (IRDoitNamesTestCase).  Session-local; a test
+	sets it around one exec and restores it."
+
+	SessionTemps current at: #'___grailIRDoitRunForTesting___' put: aBoolean == true
+
+]
+
 { #category : 'Grail-evaluation' }
 ModuleAst class >> ___isDoitMethod___: aMethod [
 	"True when aMethod IS a compiled doit's own method -- the body of an exec(),
@@ -1326,6 +1348,23 @@ ModuleAst class >> collectGlobalNamesFrom: node into: aSet [
 
 ]
 
+{ #category : 'Grail-IR doit' }
+ModuleAst class >> compilingDoitGlobalsAssociation [
+	"The association of ``___pyGlobals___'' -- the doit scope's handle on itself,
+	which ensureModuleScope: binds -- on the symbol list of the doit being
+	compiled, or nil outside a doit or in one compiled against a list without
+	it.  A read of it is what the text's bare ``___pyGlobals___'' compiles to,
+	so the IR names the same association (PyMethodIRBuilder >> doitGlobalsVar)."
+
+	| scope |
+	scope := self compilingDoitScope.
+	scope isNil ifTrue: [^ nil].
+	(scope isKindOf: SymbolDictionary)
+		ifTrue: [^ scope associationAt: #'___pyGlobals___' otherwise: nil].
+	^ scope resolveSymbol: #'___pyGlobals___'
+
+]
+
 { #category : 'Grail-evaluation' }
 ModuleAst class >> compilingDoitScope [
 	"The symbol list a DOIT's Smalltalk source is currently being generated
@@ -2134,6 +2173,272 @@ ModuleAst >> ___hasFutureAnnotations___ [
 
 ]
 
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irCensusDoit: aSymbolList kind: aKind [
+	"THE DOIT PROBE (plan P5.1): build this doit through IR as well as text, run
+	neither, and count the build in the census -- ``ir:doit:built'', or
+	``ir:doit:refused:<why>'' with ___irDoitRefusalIn___:'s reason, or
+	``ir:doit:refused:buildRaised'' when a doit the refusal walk admitted could
+	not be built (an invariant: the walk and the emitters disagree).  The
+	example beside each row is the doit's kind and the head of its source.
+
+	Its switch is the census's own (importlib ___irCensusOn___): a census is the
+	one place that asks what WOULD build, and it already pays for asking
+	(``ir:doit:'' rows sit beside ``tx:doit'' and ``by:doit'', the text it would
+	replace).  No doit runs through IR in P5.1, so the probe changes nothing
+	but the census; P5.2 makes the build the doit's path.
+
+	Any error the build raises -- a Smalltalk one or a Python one, which is
+	not an Error -- is the row, never the doit's: the text runs whatever the
+	probe found.
+
+	The census is SUPPRESSED while the IR build runs: it generates the code the
+	text has just generated, and the rows its emitters count -- a def's, a
+	class's -- would be counted twice.  The build's compile leaves the method
+	node in the compiler's session slot, which the text's compile, after this,
+	replaces."
+
+	| temps saved why detail m head |
+	temps := SessionTemps current.
+	saved := temps at: #'___grailIRCensusSuppressed___' otherwise: false.
+	temps at: #'___grailIRCensusSuppressed___' put: true.
+	[ModuleAst whileCompilingDoitWithScope: aSymbolList do: [
+		why := self ___irDoitRefusalIn___: aSymbolList.
+		why isNil ifTrue: [
+			[self ___irDoitMethodIn___: aSymbolList label: (self ___irDoitLabelFor___: aKind)]
+				on: Error , (Python at: #BaseException) do: [:ex |
+					(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+					why := #buildRaised.
+					detail := ex messageText asString.
+					ex return: nil]].
+		why == #'nestedDef:body' ifTrue: [
+			detail := self ___irDoitNestedBodyReasonIn___: aSymbolList]]]
+		ensure: [temps at: #'___grailIRCensusSuppressed___' put: saved].
+	m := importlib ___irCensusModuleName___.
+	head := (self source ifNil: ['']) asString.
+	(head indexOf: Character lf) > 0 ifTrue: [
+		head := head copyFrom: 1 to: (head indexOf: Character lf) - 1].
+	head size > 60 ifTrue: [head := head copyFrom: 1 to: 60].
+	head := aKind asString , ':' , (detail ifNil: [head] ifNotNil: [:d | head , ' (' , d , ')']).
+	importlib ___irCensusNote___: (why isNil
+			ifTrue: [#'ir:doit:built']
+			ifFalse: [('ir:doit:refused:' , why asString) asSymbol])
+		module: m def: head count: 1
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitLabelFor___: aKind [
+	"How the frame-size guard names this doit: the text's label
+	(executeWithScope:as:), so an IR doit's count-only row reads the same."
+
+	^ 'the ' , aKind asString , ' of ''' , name asString , ''''
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitListHasOtherScopes___: aSymbolList [
+	"Does a dictionary other than the doit's scope come ahead of Grail's own
+	Python dictionary on aSymbolList?  The text compiles against the whole
+	list, the IR against the scope's leaves and importlib
+	___grailCompileSymbolList___, so a name only such a dictionary binds would
+	resolve differently (NameAst class >> ___doitScopeBinds___: walks the same
+	prefix)."
+
+	| python |
+	(aSymbolList isKindOf: SymbolDictionary) ifTrue: [^ false].
+	python := System myUserProfile symbolList objectNamed: #Python.
+	aSymbolList doWithIndex: [:dict :i |
+		dict == python ifTrue: [^ false].
+		i > 1 ifTrue: [^ true]].
+	^ false
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitLocalsOf___: aScope [
+	"The doit's locals for the IR predicates: the Python names of its scope's
+	slots (a reserved name's slot is ``___pyresv_<name>___''), as Strings."
+
+	| locals |
+	locals := Set new.
+	aScope keysDo: [:k | locals add: (PyMethodIRBuilder doitLeafNameFor: k) asString].
+	^ locals
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitMethodIn___: aSymbolList label: aString [
+	"This doit built through IR (plan P5.1): one anonymous env-1 method with a
+	nil selector, as the text's ``_compileInContext:'' makes, answered and not
+	installed.  Asked inside ModuleAst whileCompilingDoitWithScope:do:, after
+	___irDoitRefusalIn___: answered nil.
+
+	The doit's scope names are literal-variable leaves on the scope's own
+	associations (PyMethodIRBuilder >> withDoitScopeDo:), so a read or a store
+	of one is the association, exactly as the text's bare identifier compiles
+	against a symbol list headed by the scope.  Every other free name is
+	resolved as the text resolves it (NameAst >> ___emitIRValueOn___:, the
+	``#doitGlobal'' kind).  The statements are P4's: each statement's
+	___emitIRStatementOn___:, and the value of a last expression statement is
+	the method's answer, as the text's last statement is; otherwise None.
+
+	The method is named as the text's is (``the exec of 'mod''') and is a
+	``doit'' to the frame-size guard, which only counts one (importlib
+	___frameLimitCountOnlyKinds___); its defs and lambdas are blocks of it."
+
+	| scope stmts src b last |
+	scope := self ___irDoitScopeIn___: aSymbolList.
+	scope isNil ifTrue: [^ Error signal: 'IR doit: no doit scope'].
+	stmts := body body ifNil: [#()].
+	src := (self source ifNil: ['']) copy.
+	(src notEmpty and: [src last ~~ Character lf]) ifTrue: [
+		src := src , (String with: Character lf)].
+	b := PyMethodIRBuilder class: UndefinedObject selector: nil env: 1.
+	b beDoitOver: scope label: aString.
+	b sourceString: src fileName: AbstractNode ___sourceFilename___ line: 1.
+	b withDoitScopeDo: [
+		stmts isEmpty
+			ifTrue: [b add: b returnNone]
+			ifFalse: [
+				1 to: stmts size - 1 do: [:i | (stmts at: i) ___emitIRStatementOn___: b].
+				last := stmts last.
+				(last isKindOf: ExprAst)
+					ifTrue: [b add: (b return: (last value ___emitIRValueOn___: b))]
+					ifFalse: [
+						last ___emitIRStatementOn___: b.
+						b add: b returnNone]]].
+	^ b generatedMethod
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitNestedBodyReasonIn___: aSymbolList [
+	"For the census example of an ``ir:doit:refused:nestedDef:body'' row: what
+	in the first def that refuses its body does (FunctionDefAst >>
+	___irBodyReason___:), or nil.  Guarded, as the walk is."
+
+	^ [| scope locals |
+		scope := self ___irDoitScopeIn___: aSymbolList.
+		locals := self ___irDoitLocalsOf___: scope.
+		(body body ifNil: [#()]) do: [:stmt |
+			((stmt isKindOf: FunctionDefAst)
+				and: [(stmt ___irNestedDefReason___: locals) == #'nestedDef:body']) ifTrue: [
+					^ (stmt ___irBodyReason___: (stmt ___irNestedLocals___: locals)) printString]].
+		nil]
+			on: Error , (Python at: #BaseException) do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: nil]
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitRefusalIn___: aSymbolList [
+	"nil when this doit can be built through IR (___irDoitMethodIn___:label:),
+	else why not, as a census Symbol.  Asked inside ModuleAst
+	whileCompilingDoitWithScope:do:.  Guarded: eligibility never raises.
+
+	Whole-doit refusals first, each owned by a later part of plan P5:
+	  doit:noScope            no ``___pyGlobals___'' scope heads the list
+	  doit:symbolList         a dictionary other than the scope comes ahead of
+	                          Grail's own (the IR names only the scope's
+	                          associations and Grail's compile list)
+	  doit:builtinsOverridden the globals carry their own ``__builtins__''
+	                          (P5.2, decision D2)
+	  doit:optimize           compiled with an optimize level (P5.3, D4)
+	  doit:lineMap            an AST compile()d, renumbered (P5.3)
+	  doit:annotations        annotated names at its top level (P5.2)
+	  doit:futureAnnotations  ``from __future__ import annotations'' (P5.2,
+	                          with the seam context)
+	then the first statement that refuses, judged as ModuleBodySeam judges a
+	module statement but with the scope's names as the locals: a class
+	statement (``class:doit'', P5.4), a def by its header and as the closure it
+	is, anything else by its own IR predicate (``globals()'', a star import:
+	P5.5)."
+
+	| scope locals |
+	^ [scope := self ___irDoitScopeIn___: aSymbolList.
+		scope isNil ifTrue: [^ #'doit:noScope'].
+		(self ___irDoitListHasOtherScopes___: aSymbolList) ifTrue: [^ #'doit:symbolList'].
+		self ___builtinsAreOverridden___ ifTrue: [^ #'doit:builtinsOverridden'].
+		self ___grailOptimizeLevel___ > 0 ifTrue: [^ #'doit:optimize'].
+		self ___isLineMapped___ ifTrue: [^ #'doit:lineMap'].
+		self ___scopeAnnotations___ isEmpty ifFalse: [^ #'doit:annotations'].
+		self ___hasFutureAnnotations___ ifTrue: [^ #'doit:futureAnnotations'].
+		locals := self ___irDoitLocalsOf___: scope.
+		(body body ifNil: [#()]) do: [:stmt |
+			(self ___irDoitRefusalOf___: stmt locals: locals) ifNotNil: [:r | ^ r]].
+		nil]
+			on: Error , (Python at: #BaseException) do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: #'invariant:predicateRaised']
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitRefusalOf___: aStatement locals: localSet [
+	"ModuleBodySeam class >> irRefusalOf:, for a statement at the top of a DOIT:
+	the same kinds, header walk and predicates, with the doit scope's names as
+	the locals.  A def is a closure of the doit (there is no module class to
+	own it as a method), so it is judged as a nested def is; a class statement
+	is P5.4's."
+
+	(ModuleBodySeam ___admitsStatement___: aStatement nested: false) ifFalse: [
+		^ ('text:' , (importlib ___irCensusKindOf___: aStatement)) asSymbol].
+	(aStatement isKindOf: ClassDefAst) ifTrue: [^ #'class:doit'].
+	(aStatement isKindOf: FunctionDefAst) ifTrue: [
+		^ (ModuleBodySeam ___irRefusalInDefHeader___: aStatement)
+			ifNil: [aStatement ___irNestedDefReason___: localSet]].
+	^ (ModuleBodySeam ___irRefusalBelow___: aStatement) ifNil: [
+		(aStatement ___irEligibleStatementLocals___: localSet)
+			ifTrue: [nil]
+			ifFalse: [(FunctionDefAst new ___irRefusalIn___: aStatement locals: localSet)
+				ifNil: [('shape:' , aStatement class name asString) asSymbol]]]
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitRunForTesting: aSymbolList as: aKind [
+	"executeWithScope:as:'s IR route for ___irDoitRunForTesting:: answer
+	{ the result } after running this doit through IR, or nil, having run
+	nothing, when it does not build.  The steps after the compile are the
+	text's: drop the compiler's slot, remember the doit's scope and source for
+	its frames, run.  The census counts the build as the probe does."
+
+	| why meth |
+	ModuleAst whileCompilingDoitWithScope: aSymbolList do: [
+		why := self ___irDoitRefusalIn___: aSymbolList.
+		why isNil ifTrue: [
+			meth := self ___irDoitMethodIn___: aSymbolList label: (self ___irDoitLabelFor___: aKind)]].
+	"A refused doit is counted by the text path it falls back to, whose census
+	probe judges it again."
+	meth isNil ifTrue: [^ nil].
+	importlib ___irCensusOn___ ifTrue: [
+		importlib ___irCensusNote___: #'ir:doit:built'
+			module: importlib ___irCensusModuleName___ def: aKind asString count: 1].
+	System __sessionStateAt: 19 put: nil.
+	ModuleAst ___rememberDoitScope: aSymbolList for: meth.
+	ModuleAst ___rememberDoitSource: self source for: meth.
+	^ { meth _executeInContext: nil }
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitScopeIn___: aSymbolList [
+	"The doit's scope: the SymbolDictionary heading aSymbolList that holds
+	``___pyGlobals___'' (ensureModuleScope:), or nil."
+
+	| first |
+	aSymbolList isNil ifTrue: [^ nil].
+	first := (aSymbolList isKindOf: SymbolDictionary)
+		ifTrue: [aSymbolList]
+		ifFalse: [aSymbolList isEmpty ifTrue: [nil] ifFalse: [aSymbolList first]].
+	^ ((first isKindOf: SymbolDictionary) and: [first includesKey: #'___pyGlobals___'])
+		ifTrue: [first]
+		ifFalse: [nil]
+
+]
+
 { #category : 'Grail-line map' }
 ModuleAst >> ___isLineMapped___ [
 
@@ -2430,6 +2735,11 @@ ModuleAst >> executeWithScope: aSymbolList as: aKind [
 	___doit_<N>___ pair per executed statement."
 
 	| code traceDir seq tpzPath irPath compiledMethod result tpzSource gap |
+	"TESTS ONLY (plan P5.1): run the doit through IR when it builds, so the
+	tests of the doit name kinds can run what they build.  No doit runs through
+	IR otherwise until P5.2 (___irDoitRunForTesting:)."
+	ModuleAst ___irDoitRunForTesting___ ifTrue: [
+		(self ___irDoitRunForTesting: aSymbolList as: aKind) ifNotNil: [:ran | ^ ran first]].
 	code := ModuleAst whileCompilingDoitWithScope: aSymbolList do: [self smalltalkSource].
 	traceDir := importlib ___codegenTraceDir___.
 	traceDir ifNotNil: [
@@ -2460,7 +2770,11 @@ ModuleAst >> executeWithScope: aSymbolList as: aKind [
 	CPython's exception for a failure inside the interpreter -- and from
 	outside the handler, which only records the message."
 	importlib ___irCensusOn___ ifTrue: [
-		importlib ___irCensusText: code kind: 'doit'].
+		importlib ___irCensusText: code kind: 'doit'.
+		"The doit probe (plan P5.1): would this doit build through IR?  Built
+		BEFORE the text compile, so the compiler's session slot the trace
+		snapshot below reads is the text's."
+		self ___irCensusDoit: aSymbolList kind: aKind].
 	compiledMethod := [code
 		_compileInContext: nil
 		symbolList: aSymbolList

@@ -1364,6 +1364,15 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 					to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
 					with: { } env: 0)
 				with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) } env: 1].
+	"In a DOIT, a name nothing can bind is read at run time, builtins then
+	NameError, as ___printDecoratorNameWith___:name: emits it (plan P5.1).
+	Tested after the module routes, as the IR does, which answer false in a
+	doit; the text tests it first, and the two agree because nothing before it
+	here fires in one."
+	(self ___decoratorNameNeedsRuntimeLookup___: deco) ifTrue: [
+		^ aBuilder
+			send: #'___resolveBuiltinOrSignal___:' to: (aBuilder globalNamed: #NameError)
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) asString } env: 0].
 	(aBuilder leafFor: deco asSymbol) ifNotNil: [:l | ^ aBuilder var: l].
 	^ aBuilder globalNamed: deco asSymbol
 
@@ -2083,8 +2092,9 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 	(always a String) and a load by a Smalltalk-literal name (Unicode7) then
 	generated methods differing by literal slots; one copy each makes them
 	identical, whatever the caller's name class."
-	CallAst moduleNameBeingCompiled ifNotNil: [:modName |
+	self ___definingModuleName___ ifNotNil: [:modName |
 		specs add: { #'___pyModuleNamed___:'. { aBuilder obj: modName asString copy }. 0 }].
+	self ___emitIRDoitGlobalsStampOn___: aBuilder into: specs.
 	qual := self ___qualifiedNameFor___: name.
 	qual = name asString ifFalse: [
 		specs add: { #'___pyQualname___:'. { aBuilder obj: qual asString }. 0 }].
@@ -4663,8 +4673,9 @@ FunctionDefAst >> ___irNestedDecoratorRefusal___: deco locals: localNames [
 		and: [CallAst classBodyDecoratorScope value includes: deco asSymbol])
 			ifTrue: [^ #'nestedDef:decorator-classBodySibling'].
 	(self ___decoratorNameIsModuleGlobal___: deco) ifTrue: [^ nil].
-	(self ___decoratorNameNeedsRuntimeLookup___: deco)
-		ifTrue: [^ #'nestedDef:decorator-doitLookup'].
+	"A doit's name nothing binds is its runtime lookup
+	(___emitIRDecoratorValue___:on:, plan P5.1)."
+	(self ___decoratorNameNeedsRuntimeLookup___: deco) ifTrue: [^ nil].
 	"A name nothing static binds -- a star import, ``globals().update'', a
 	binding made at run time -- is the text's late module-name read
 	(___printDecoratorNameOn___:name:, #1517), which ___emitIRDecoratorValue___:on:
