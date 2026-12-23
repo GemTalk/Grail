@@ -8408,17 +8408,38 @@ Object >> ___builtinMethodDocstringFor: aName [
 
 	It walks the Python MRO and stops at the first class that defines aName.  A
 	builtin type answers its generated docstring (builtins class >>
-	___methodDocTableFor_str___ and its siblings).  A Python class answers nil,
-	because its own ___methodDocTable___ has already answered for it: an
-	undocumented override is None, not its base's text."
+	___methodDocTableFor_str___ and its siblings); one whose table has no entry
+	for aName defines no such method in CPython either, so the walk goes on past
+	it, whatever Grail happens to implement there -- FileNotFoundError has no
+	table at all.  A Python class answers nil, because its own
+	___methodDocTable___ has already answered for it: an undocumented override
+	is None, not its base's text.
+
+	So does a class Grail implements in Smalltalk outside the builtins module
+	when it implements aName itself: enum.Enum's __repr__, whose CPython
+	original is an undocumented def.  Nothing records CPython's text for such a
+	method, and the next builtin type's is not its text: going on to object
+	answered 'Return repr(self).' for Enum.__repr__ once object's table had
+	dunders.  A docstring such a class does have is declared in its own
+	___methodDocTable___ (Enum's metaclass methods), which the callers read
+	before they come here."
 
 	| order |
 
 	order := [self __mro__] @env0:on: AbstractException do: [:ex | ex @env0:return: #()].
 	order @env0:do: [:each | | table |
 		(each ___ownMethodDocTableIncludes: aName) ifTrue: [^ nil].
-		table := each ___builtinMethodDocTable___.
-		(table @env0:notNil and: [table @env0:includesKey: aName]) ifTrue: [^ table @env0:at: aName]].
+		each ___isBuiltinsType___
+			ifTrue: [
+				table := each ___builtinMethodDocTable___.
+				(table @env0:notNil and: [table @env0:includesKey: aName])
+					ifTrue: [^ table @env0:at: aName]]
+			ifFalse: [
+				"Not ___grailIsPythonClass___: it counts a class-side ___dynInstVars___,
+				and Enum has one to hold class attributes."
+				((each @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
+						or: [each @env0:includesSelector: #'___pyTypeBuiltClass___' environmentId: 1])
+					ifFalse: [(each ___implementsPythonName___: aName) ifTrue: [^ nil]]]].
 	^ nil
 
 ]
@@ -16103,6 +16124,35 @@ Object >> ___ignore___: anObject [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+Object >> ___implementsPythonName___: aName [
+
+	"Whether this class's own env-1 methods implement the Python method aName,
+	at any arity: ``__repr__'', ``__format__:'', ``__reduce_ex__:'', ``f:kw:''.
+	__new__ is asked of the metaclass too, because Python keeps it in the
+	class's namespace and Grail on its class side.  Inherited methods do not
+	count."
+
+	| name size sides |
+
+	(self @env0:isKindOf: Behavior) ifFalse: [^ false].
+	name := aName @env0:asString.
+	size := name @env0:size.
+	sides := name @env0:= '__new__'
+		ifTrue: [{ self. self @env0:class }]
+		ifFalse: [{ self }].
+	sides @env0:do: [:side | | md |
+		md := side @env0:methodDictForEnv: 1.
+		md == nil ifFalse: [
+			md @env0:keysDo: [:sel | | s |
+				s := sel @env0:asString.
+				((s @env0:size @env0:= size
+						or: [s @env0:size @env0:> size and: [(s @env0:at: size @env0:+ 1) @env0:= $:]])
+					and: [s @env0:beginsWith: name]) ifTrue: [^ true]]]].
+	^ false
+
+]
+
 { #category : 'Grail-Attribute Protocol' }
 Object >> ___importFrom___: aSym [
 	"``from M import name'': the name read off what __import__ answered --
@@ -16367,6 +16417,21 @@ Object >> ___isBuiltinsBindingOf: aName in: aBuiltinsClass [
 	^ ([aBuiltinsClass @env1:instance ___pyAttrLoad___: aName @env0:asSymbol]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]) == self
+
+]
+
+{ #category : 'Grail-Introspection' }
+Object >> ___isBuiltinsType___ [
+
+	"Whether this class is one of the builtins module's types: the module binds
+	its __name__ to this very class.  A class type() builds may call itself
+	``int''."
+
+	| name |
+
+	name := [self __name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(name @env0:isKindOf: CharacterCollection) ifFalse: [^ false].
+	^ self ___isBuiltinsBindingOf: name in: (Python @env0:at: #builtins)
 
 ]
 

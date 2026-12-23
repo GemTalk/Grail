@@ -13,6 +13,8 @@ test_DocTestFinder.non_Python_modules wants between 750 and 800).  An
 override in a class statement keeps its own docstring, or None when it has
 none, and so does a builtin type's own undocumented method: CPython's
 BaseException.__reduce__ has no docstring, and it must not read object's.
+So does a method of a class Grail implements in Smalltalk outside the builtins
+module, such as enum.Enum: CPython's Enum.__repr__ is an undocumented def.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -104,6 +106,30 @@ def an_undocumented_builtin_method_reads_none():
             object.__reduce__.__doc__]
 
 
+def a_builtins_type_without_methods_passes_the_walk_on():
+    # CPython's FileNotFoundError and ModuleNotFoundError define no methods of
+    # their own, so these are their bases' -- whatever Grail implements on them.
+    return [FileNotFoundError.__init__.__doc__, FileNotFoundError.__str__.__doc__,
+            ModuleNotFoundError.__init__.__doc__, ModuleNotFoundError.__str__.__doc__]
+
+
+def a_native_class_outside_builtins_keeps_none():
+    # enum.Enum is pure Python in CPython, its __repr__, __hash__ and
+    # __format__ undocumented defs; Grail implements it in Smalltalk.  They must
+    # not read object's text, while str's methods still reach a StrEnum.  The
+    # last is read off a member: a StrEnum class does not have str's public
+    # methods (#3106).
+    import enum
+    class Colour(enum.Enum):
+        RED = 1
+    class Letters(enum.StrEnum):
+        A = 'a'
+    return [enum.Enum.__repr__.__doc__, enum.Enum.__hash__.__doc__,
+            enum.Enum.__format__.__doc__, Colour.__repr__.__doc__,
+            Colour.RED.__repr__.__doc__, Letters.A.__repr__.__doc__,
+            Letters.__len__.__doc__, Letters.A.upper.__doc__]
+
+
 def a_data_descriptor_is_unchanged():
     return [int.__dict__['real'].__doc__, int.__dict__['imag'].__doc__]
 
@@ -125,6 +151,8 @@ CASES = [
     an_undocumented_override_reads_none,
     a_documented_override_keeps_its_own,
     an_undocumented_builtin_method_reads_none,
+    a_builtins_type_without_methods_passes_the_walk_on,
+    a_native_class_outside_builtins_keeps_none,
     a_data_descriptor_is_unchanged,
     doctest_finds_builtins_docstrings,
 ]
@@ -144,6 +172,8 @@ EXPECTED = {
     'an_undocumented_override_reads_none': [None, None, None],
     'a_documented_override_keeps_its_own': ["F's own", "F's own"],
     'an_undocumented_builtin_method_reads_none': [None, None, 'Helper for pickle.'],
+    'a_builtins_type_without_methods_passes_the_walk_on': ['Initialize self.  See help(type(self)) for accurate signature.', 'Return str(self).', 'Initialize self.  See help(type(self)) for accurate signature.', 'Return str(self).'],
+    'a_native_class_outside_builtins_keeps_none': [None, None, None, None, None, None, 'Return len(self).', 'Return a copy of the string converted to uppercase.'],
     'a_data_descriptor_is_unchanged': ['the real part of a complex number', 'the imaginary part of a complex number'],
     'doctest_finds_builtins_docstrings': True,
 }
