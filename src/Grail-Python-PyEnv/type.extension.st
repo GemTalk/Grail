@@ -87,8 +87,11 @@ type class >> ___grailCalculateMetaclass___: bases from: aMetaclass [
 	substitution, which is what Grail did before it calculated anything:
 
 	  * a class that is no type.  CPython refuses ``class X(object,
-	    metaclass=M)'' for a plain ``class M'', but Grail's vendored django
-	    and jinja2 rewrote their metaclasses as plain classes (ModelBase,
+	    metaclass=M)'' for a plain ``class M'', and so does Grail now, but
+	    not here: a class statement calls such an M and asks importlib class
+	    >> ___calledMetaclass:winnerOver: instead.  What still arrives here is
+	    a STUB (``__grail_metaclass_stub__''): Grail's vendored django and
+	    jinja2 rewrote their metaclasses as plain classes (ModelBase,
 	    MediaDefiningClass, NodeType, ...) and depend on Grail ignoring them.
 	  * a metaclass Grail declares in Smalltalk: enum.EnumType is ``Enum
 	    class'', a GemStone metaclass, and a Python class over it is built

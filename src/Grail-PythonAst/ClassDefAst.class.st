@@ -2296,6 +2296,23 @@ ClassDefAst >> ___emitExecutionRecordOf___: anAnnotation on: e [
 ]
 
 { #category : 'Grail-code generation' }
+ClassDefAst >> ___emitHeaderMetaclassOn___: e [
+	"The header's ``metaclass'' value, read from the temp printClassHeaderOn:
+	evaluated it into, or from the header's one dict when a ``**splat'' may
+	carry it (___hasKeywordSplat___) -- nil when there is none."
+
+	self ___hasKeywordSplat___ ifTrue: [
+		^ e paren: [
+			e send: #'___classKeyword___:in:' env: 0
+				to: [self ___emitImportlibOn___: e]
+				with: {[e string: 'metaclass']. [e var: '___hdrKwAll___']}]].
+	^ self ___headerMetaclassKeyword___
+		ifNil: [e nilLiteral]
+		ifNotNil: [:kw | e var: (self ___hdrTempForKeyword___: kw)]
+
+]
+
+{ #category : 'Grail-code generation' }
 ClassDefAst >> ___emitHolderInitOn___: e [
 	"``<cls> ___dynInstVars___ == nil ifTrue: [<cls> ___dynInstVars___:
 	(GrailClassAttrHolder @env0:new)].'' -- create the per-class attribute
@@ -3109,6 +3126,24 @@ ClassDefAst >> ___hdrTempForKeyword___: aKeyword [
 	1 to: keywords size do: [:i |
 		(keywords at: i) == aKeyword ifTrue: [^ self ___hdrKeywordTempAt___: i]].
 	^ self error: 'class keyword is not in this header'
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___headerMayNameMetaclass___ [
+	"Does the header write ``metaclass='', or a ``**splat'' that may hold it?"
+
+	^ self ___hasKeywordSplat___ or: [self ___headerMetaclassKeyword___ notNil]
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___headerMetaclassKeyword___ [
+	"The header's ``metaclass='' keyword node, or nil."
+
+	keywords isNil ifTrue: [^ nil].
+	^ keywords detect: [:kw | kw name notNil and: [kw name asString = 'metaclass']]
+		ifNone: [nil]
 
 ]
 
@@ -9099,6 +9134,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst inBasesEmit: true.
 		[self printSuperclassOn: e]
 			ensure: [CallAst inBasesEmit: (savedBasesFlag == true)]]].
+	"A header that may name a metaclass asks the runtime which class to build
+	on: a metaclass that is only called is handed the bases as written, and a
+	base that is no class must not be subclassed (importlib class >>
+	___storageBase:metaclass:)."
+	(self ___headerMayNameMetaclass___ and: [bases notEmpty]) ifTrue: [
+		| written |
+		written := superclass.
+		superclass := [e paren: [
+			e send: #'___storageBase:metaclass:' env: 0
+				to: [self ___emitImportlibOn___: e]
+				with: {written. [self ___emitHeaderMetaclassOn___: e]}]]].
 	"``___subclass___:'' is an env-1 method on Class (see Class.gs).
 	The bare send used to work for built-in classes whose metaclass
 	chain reached Class via env-0 dispatch, but Grail-built parents

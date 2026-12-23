@@ -59,7 +59,9 @@ class Impossible(Exception):
 # field-/attribute-inheritance trick has to be reproduced manually if
 # Jinja2 nodes ever start being constructed.
 class NodeType:
-    pass
+    # GRAIL: a stub of a metaclass; Grail ignores metaclass= naming it,
+    # where CPython would call it (importlib ___isCallableMetaclass___:).
+    __grail_metaclass_stub__ = True
 
 
 class EvalContext:

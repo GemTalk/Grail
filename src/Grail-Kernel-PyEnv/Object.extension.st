@@ -4460,22 +4460,29 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	the duration of the class statement, it must never be committed, and keying
 	by class handles a nested class statement without a stack."
 
-	| prep ns tbl |
+	| prep ns tbl called |
 	"The bases the class statement WROTE, for the metaclass call
 	(___grailDispatchMetaclass___ reads them back through ___grailHeaderBases___)."
 	(SessionTemps @env0:current
 		@env0:at: #'GrailPendingClassBases'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: basesArray.
+	"A METACLASS THAT IS ONLY CALLED -- a function, or a class that is no
+	subclass of type -- gets the bases as written and decides everything
+	itself: __build_class__ refuses nothing on its behalf and calculates no
+	metaclass for a callable that is no class (importlib class >>
+	___isCallableMetaclass___:)."
+	called := (Python @env0:at: #importlib) @env0:___isCallableMetaclass___: aMetaclass.
 	"A FINAL TYPE among the bases refuses the class statement whatever the
 	metaclass, as best_base refuses it (importlib class >>
 	___refuseUnacceptableBases___:)."
-	(Python @env0:at: #importlib) @env0:___refuseUnacceptableBases___: basesArray.
+	called ifFalse: [
+		(Python @env0:at: #importlib) @env0:___refuseUnacceptableBases___: basesArray].
 	"DUPLICATE BASES are type.__new__'s refusal.  With no metaclass that takes
 	part in construction, nothing stands between this statement and type, so
 	refuse them now; a constructing one may discard them (a TypedDict's), and
 	its own type.__new__ call is asked instead."
-	((basesArray @env0:isKindOf: SequenceableCollection)
+	((called not and: [basesArray @env0:isKindOf: SequenceableCollection])
 			and: [basesArray @env0:size @env0:> 1]) ifTrue: [
 		| meta |
 		meta := aMetaclass ifNil: [self ___grailMostDerivedMetaclassOf___: basesArray].
@@ -4498,17 +4505,23 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	"A METACLASS CONFLICT is __build_class__'s refusal too, made before the body
 	runs: the keyword's metaclass, or type, and every base's own must have a
 	most derived member.  Only asked where there can be one -- two bases, or a
-	keyword and a base.
+	keyword and a base -- and never of a keyword that is no class, which is
+	called with no questions asked.  A CLASS that is only called is asked too,
+	of every base, a class or not (importlib class >>
+	___calledMetaclass:winnerOver:).
 
 	And a keyword that is a type is only where the calculation STARTS: ``class
 	D(C, metaclass=type)'' over a C of BMeta is BMeta's to build, __prepare__
 	and all, so the statement goes on as if BMeta had been named.  Only for a
 	Python metaclass; Grail's own (EnumType) reach a class by other routes."
 	((basesArray @env0:isKindOf: SequenceableCollection)
+			and: [(aMetaclass isNil or: [aMetaclass isKindOf: Behavior])
 			and: [basesArray @env0:size @env0:> 1
-				or: [aMetaclass notNil and: [basesArray @env0:size @env0:> 0]]]) ifTrue: [
+				or: [aMetaclass notNil and: [basesArray @env0:size @env0:> 0]]]]) ifTrue: [
 		| winner |
-		winner := type ___grailCalculateMetaclass___: basesArray from: (aMetaclass ifNil: [type]).
+		winner := called
+			ifTrue: [(Python @env0:at: #importlib) @env0:___calledMetaclass: aMetaclass winnerOver: basesArray]
+			ifFalse: [type ___grailCalculateMetaclass___: basesArray from: (aMetaclass ifNil: [type])].
 		(aMetaclass notNil
 			and: [winner ~~ aMetaclass
 			and: [(winner @env0:isKindOf: Behavior)
@@ -4537,7 +4550,7 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 		| own |
 		own := SessionTemps @env0:current @env0:at: key otherwise: nil.
 		own == nil ifFalse: [own @env0:removeKey: self ifAbsent: [nil]]].
-	(aMetaclass @env0:notNil and: [aMetaclass isKindOf: Behavior]) ifTrue: [
+	(aMetaclass @env0:notNil and: [called not]) ifTrue: [
 		self ___grailSetMetaclass___: aMetaclass].
 	"A ``metaclass='' that is no class -- a function, ``MyMeta[A, B]'', any
 	callable.  CPython's __build_class__ calculates no metaclass for it: it asks
@@ -4545,7 +4558,9 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	when there is none, and calls it with the finished namespace
 	(___grailDispatchMetaclassCallable___:).  Recorded apart, because type(C)
 	is whatever the call answers, not the callable."
-	(aMetaclass @env0:notNil and: [(aMetaclass isKindOf: Behavior) not]) ifTrue: [
+	"So is a CLASS that is no metaclass: ``class Meta(int)'' named as one is
+	called like a function, and its __new__ decides what the name holds."
+	called ifTrue: [
 		self ___grailSetMetaclassCallable___: aMetaclass].
 	aMetaclass isNil ifTrue: [
 		| inherited |
@@ -4639,7 +4654,7 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 			metaclass that overrides neither -- an ordinary class still allocates
 			nothing and stores exactly what it did before.  A callable that is no
 			class always gets one: the namespace is what it is called with."
-			((aMetaclass isKindOf: Behavior)
+			((called not and: [aMetaclass isKindOf: Behavior])
 				and: [(self ___grailMetaclassConstructs___: aMetaclass) not]) ifTrue: [^ nil].
 			"A plain dict only when nothing better is on offer.  __prepare__ is
 			INHERITED, and for a metaclass derived from EnumMeta the one it
