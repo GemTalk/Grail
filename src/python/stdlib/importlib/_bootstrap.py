@@ -232,7 +232,18 @@ def _find_spec(name, path, target=None):
     # target will usually indicate a reload there is no guarantee, whereas
     # sys.modules provides one.
     is_reload = name in sys.modules
+    # GRAIL: the import system's path search plays CPython's PathFinder, at
+    # PathFinder's place in the list (#3091), or after every finder when the
+    # list has no PathFinder.
+    from importlib.machinery import PathFinder
+    searched = False
     for finder in meta_path:
+        if finder is PathFinder:
+            searched = True
+            spec = _search(name, path)
+            if spec is not None:
+                return _found(name, spec, is_reload)
+            continue
         with _ImportLockContext():
             try:
                 find_spec = finder.find_spec
@@ -242,9 +253,8 @@ def _find_spec(name, path, target=None):
                 spec = find_spec(name, path, target)
         if spec is not None:
             return _found(name, spec, is_reload)
-    # GRAIL: the import system's path search, which runs after the meta path
-    # where CPython's PathFinder is the meta path's last entry.
-    spec = _search(name, path)
-    if spec is not None:
-        return _found(name, spec, is_reload)
+    if not searched:
+        spec = _search(name, path)
+        if spec is not None:
+            return _found(name, spec, is_reload)
     return None

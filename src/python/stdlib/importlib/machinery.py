@@ -31,10 +31,11 @@ def all_suffixes():
 class PathFinder:
     """Meta path finder for sys.path and package __path__ attributes.
 
-    Grail's native resolver plays this role inside the import system (it is
-    not an entry on ``sys.meta_path``); this class is the Python-visible
-    surface callers ask directly -- pytest's ``PathFinder.find_spec(name,
-    [dir])``.  It searches only the entries it is given (or ``sys.path``),
+    Grail's native resolver plays this role inside the import system.  This
+    class is ``sys.meta_path``'s last entry, as CPython's is, and marks where
+    in the list that search runs (#3091), but the import does not call it:
+    it is the Python-visible surface callers ask directly -- pytest's
+    ``PathFinder.find_spec(name, [dir])``.  It searches only the entries it is given (or ``sys.path``),
     never Grail's own roots, which is what CPython's PathFinder does too.
 
     Each entry's finder comes from ``sys.path_importer_cache``, else from the
