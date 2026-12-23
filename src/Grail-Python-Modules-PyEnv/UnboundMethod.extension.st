@@ -2527,6 +2527,37 @@ UnboundMethod >> __qualname__ [
 
 ]
 
+{ #category : 'Grail-Serialization' }
+UnboundMethod >> __reduce__ [
+	"CPython's reduction for a built-in type's method read off a class
+	(#3093): ``(getattr, (owner, name))'', where the owner is the type that
+	defines it -- ``str.upper.__reduce__()'' is ``(getattr, (str, 'upper'))''
+	and ``C.__init__.__reduce__()'' for a class that defines none is
+	``(getattr, (object, '__init__'))''.  That is the owner __qualname__
+	names (___pyOwnerClass___), as the class the builtins module binds for
+	it (___canonicalBuiltinFor___:): ``str.upper'' is implemented on a
+	kernel class that prints as str but is not builtins.str, and pickle
+	refuses a class that is not the object its name finds.  ``__new__'' is
+	found on the type's metaclass, and CPython binds it to the type, so the
+	owner is that type: ``(getattr, (int, '__new__'))''.
+
+	A Python class's function answers NotImplemented, as before: CPython
+	refuses to reduce a function, and pickle.py's _grail_reduce saves one by
+	reference instead.
+
+	Grail answered NotImplemented for the built-in ones too, and copy.copy
+	then built a blank instance of the reported type, so
+	``copy.copy(str.upper)'' was a broken method_descriptor."
+
+	| owner |
+	self @env0:___isBuiltinTypeMethod___ ifFalse: [^ NotImplemented].
+	owner := self ___pyOwnerClass___.
+	(owner @env0:isKindOf: Behavior) ifFalse: [^ NotImplemented].
+	owner @env0:isMeta ifTrue: [owner := owner @env0:thisClass].
+	^ BoundMethod ___getattrReductionOf___: (self ___canonicalBuiltinFor___: owner) name: self __name__
+
+]
+
 { #category : 'Grail-Printing' }
 UnboundMethod >> __repr__ [
 	"A method read through its CLASS rather than an instance.

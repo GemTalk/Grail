@@ -158,6 +158,25 @@ MethodBinding >> __qualname__ [
 
 ]
 
+{ #category : 'Grail-Serialization' }
+MethodBinding >> __reduce__ [
+	"CPython's reduction for a bound method and a bound builtin alike
+	(#3093): ``(getattr, (__self__, __name__))'', as BoundMethod >>
+	__reduce__ answers.  ``int.__add__.__get__(1).__reduce__()'' is
+	``(getattr, (1, '__add__'))'', and a function read through its
+	descriptor, ``C.m.__get__(c)'', is ``(getattr, (c, 'm'))''.
+
+	A callable with no __name__ (a partial bound by its __get__) answers
+	NotImplemented, as before, where CPython's method.__reduce__ raises
+	AttributeError."
+
+	| name |
+	name := [self __name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(name @env0:isKindOf: CharacterCollection) ifFalse: [^ NotImplemented].
+	^ BoundMethod ___getattrReductionOf___: instance name: name
+
+]
+
 { #category : 'Grail-Printing' }
 MethodBinding >> __repr__ [
 	"A callable ASSIGNED into a class body and then read off an instance --

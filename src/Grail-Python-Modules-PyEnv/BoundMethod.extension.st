@@ -68,6 +68,24 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 
 ]
 
+{ #category : 'Grail-Serialization' }
+BoundMethod class >> ___getattrReductionOf___: anObject name: aName [
+	"``(getattr, (anObject, aName))'' -- the reduction CPython gives a method
+	descriptor, a slot wrapper, a method-wrapper, a builtin bound to an object
+	or class, and a bound method (#3093).  copy and pickle both rebuild the
+	method by reading the attribute again, so neither has to construct one.
+
+	``getattr'' is read from the builtins MODULE INSTANCE, which answers the
+	object Python code sees under that name and which pickle saves by
+	reference as builtins.getattr (Enum >> ___grailReduceExByEnumName___: does the
+	same)."
+
+	^ tuple @env0:withAll: {
+		builtins @env1:instance @env1:___pyAttrLoad___: #'getattr'.
+		tuple @env0:withAll: { anObject. aName } }
+
+]
+
 { #category : 'Grail-Dynamic Rebinding' }
 BoundMethod class >> ___grailOriginalAt___: aShadowSelector in: aClass before: aGeneration [
 	"The selector of the method that a handle stamped aGeneration, which predates
@@ -1989,6 +2007,35 @@ BoundMethod >> __qualname__ [
 	owner := self ___receiverTypeName___.
 	owner isNil ifTrue: [^ self __name__].
 	^ (owner @env0:, '.' @env0:, n) @env0:asUnicodeString
+
+]
+
+{ #category : 'Grail-Serialization' }
+BoundMethod >> __reduce__ [
+	"CPython's reduction for what this BoundMethod reports itself as (#3093):
+
+	  * a bound method, a builtin bound to an object or a class, and a
+	    method-wrapper: ``(getattr, (__self__, __name__))'' --
+	    ``'x'.join.__reduce__()'' is ``(getattr, ('x', 'join'))'';
+	  * a builtin bound to its MODULE (``len'', ``math.sqrt''): its name, a
+	    string, which pickle reads as a global and copy as ``atomic'';
+	  * a function, which in Grail is a BoundMethod on its module or, for a
+	    @staticmethod, on its class: NotImplemented, as before.  CPython
+	    refuses to reduce a function, and pickle.py's _grail_reduce saves one
+	    by reference instead.
+
+	Grail answered NotImplemented for all of them.  copy.copy then built a
+	blank instance of the reported type for a method-wrapper, and
+	``copy.copy('x'.__add__)'' was a broken object."
+
+	| kind |
+	kind := self ___pyTypeNameForError___.
+	kind @env0:= 'function' ifTrue: [^ NotImplemented].
+	(receiver @env0:isKindOf: module) ifTrue: [
+		^ kind @env0:= 'builtin_function_or_method'
+			ifTrue: [self __name__]
+			ifFalse: [NotImplemented]].
+	^ BoundMethod ___getattrReductionOf___: receiver name: self __name__
 
 ]
 
