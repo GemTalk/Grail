@@ -3101,19 +3101,6 @@ class ImplementationTest(unittest.TestCase):
         check_disallow_instantiation(self, type(pat.scanner("")))
 
     def test_deprecated_modules(self):
-        # Grail: sre_compile/sre_constants/sre_parse are now vendored
-        # (tiny deprecation shims re-exporting re._compiler/_constants/
-        # _parser, matching CPython exactly), but each one's FIRST
-        # statement is warnings.warn(..., DeprecationWarning) -- Grail's
-        # warnings module raises that as a real exception rather than
-        # recording it and continuing (see unittest's
-        # _AssertWarnsContext comment), so the module body's own
-        # ``globals().update(...)`` line (which populates compile/
-        # error/etc.) never runs, and assertHasAttr below would fail on
-        # every attribute even though the import itself now succeeds.
-        self.skipTest("Grail: warnings.warn() raises rather than "
-                      "warn-then-continue, so the shim module body "
-                      "aborts before populating its exported names")
         deprecated = {
             'sre_compile': ['compile', 'error',
                             'SRE_FLAG_IGNORECASE', 'SUBPATTERN',
@@ -3131,11 +3118,7 @@ class ImplementationTest(unittest.TestCase):
                     __import__(name)
                 self.assertEqual(str(w.warning),
                                  f"module {name!r} is deprecated")
-                # Grail: w.filename is always '<unknown>' -- no call-stack
-                # introspection, so warnings.warn(stacklevel=N) can't
-                # resolve the caller's file (see unittest's
-                # _AssertWarnsContext comment).
-                # self.assertEqual(w.filename, __file__)
+                self.assertEqual(w.filename, __file__)
                 self.assertIn(name, sys.modules)
                 mod = sys.modules[name]
                 self.assertEqual(mod.__name__, name)
