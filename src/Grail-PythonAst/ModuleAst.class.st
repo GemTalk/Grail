@@ -1820,6 +1820,9 @@ ModuleAst >> ___displayValueOf___: anExprAst [
 	call := (ModuleAst parseSource: '__import__(''sys'').___printExpression___(None)')
 		body body first value.
 	call arguments at: 1 put: anExprAst value.
+	"Marked, so a traceback blames the value rather than this call, whose
+	positions are the template's (CallAst >> ___curPosNarrowSpanNode___)."
+	call dynamicInstVarAt: #'___displayCall___' put: true.
 	anExprAst value: call
 
 ]
