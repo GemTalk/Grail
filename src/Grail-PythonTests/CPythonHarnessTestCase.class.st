@@ -28,7 +28,7 @@ CPythonHarnessTestCase >> setUp [
 
 	| mods |
 	mods := importlib @env1:modules.
-	#('__main__' 'test.grail_selfcheck' 'test.grail_feature_check' 'test.grail_bigmem_check' 'test.grail_iter_check' 'test.grail_resource_skip_check' 'test._grail_harness') do: [:name |
+	#('__main__' 'test.grail_selfcheck' 'test.grail_feature_check' 'test.grail_bigmem_check' 'test.grail_iter_check' 'test.grail_resource_skip_check' 'test.grail_subtest_check' 'test._grail_harness') do: [:name |
 		mods removeKey: name asSymbol ifAbsent: []].
 
 ]
@@ -157,20 +157,15 @@ CPythonHarnessTestCase >> testRunOneScoresEachTestOnce [
 	"A test is one verdict on the board, however many entries its TestResult
 	holds: two failing subtests are one failure, and a failing subtest beside
 	an error is one error.  CPython's unittest records each failing subtest,
-	and counting entries made a row move when only the bookkeeping had."
+	and counting entries made a row move when only the bookkeeping had.
+
+	The tests are in a module, test.grail_subtest_check: unittest cleans a
+	traceback by reading each frame's f_globals, and a method of a class this
+	test evaluated has none."
 
 	| res |
-	res := self eval: 'import unittest
-from test import _grail_harness as h
-class T(unittest.TestCase):
-    def test_two_failing_subtests(self):
-        for i in (1, 2):
-            with self.subTest(i=i):
-                self.assertEqual(i, 0)
-    def test_failure_then_error(self):
-        with self.subTest(i=1):
-            self.fail("x")
-        raise ValueError("y")
+	res := self eval: 'from test import _grail_harness as h
+from test.grail_subtest_check import SubtestCheck as T
 [h.run_one(T(n))[:3] for n in ("test_two_failing_subtests", "test_failure_then_error")]'.
 	self assert: res @env1:__repr__ equals: '[(1, 0, 0), (0, 1, 0)]'
 
