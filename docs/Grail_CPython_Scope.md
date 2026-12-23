@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 84 | 6 | 0 | 90 |
 | P2 | 31 | 3 | 0 | 34 |
 | P3 | 40 | 11 | 5 | 56 |
-| P4 | 48 | 14 | 13 | 75 |
-| **In-scope** | **203** | **34** | **18** | **255** |
+| P4 | 48 | 23 | 4 | 75 |
+| **In-scope** | **203** | **43** | **9** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **237 are wired into the harness** (P1 90 · P2 34 · P3 51 · P4 62) and **203 of those score OK**.
+Of the 255 in-scope modules, **246 are wired into the harness** (P1 90 · P2 34 · P3 51 · P4 71) and **203 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -400,10 +400,10 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_codecencodings_jp` | Japanese codec tables — C-table-backed; low priority. *(edge — see below)* |
 | ✅ | `test_codecencodings_kr` | Korean codec tables — C-table-backed; low priority. *(edge — see below)* |
 | ✅ | `test_codecencodings_tw` | Traditional-Chinese codec tables — C-table-backed; low priority. *(edge — see below)* |
-|  | `test_codecmaps_cn` | CJK codec round-trip maps (network-fetched data) — low priority. *(edge — see below)* |
-|  | `test_codecmaps_hk` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-|  | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
-|  | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ❗ | `test_codecmaps_cn` | CJK codec round-trip maps (network-fetched data) — low priority. *(edge — see below)* |
+| ❗ | `test_codecmaps_hk` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ❗ | `test_codecmaps_jp` | CJK codec round-trip maps — low priority. *(edge — see below)* |
+| ❗ | `test_codecmaps_kr` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 | ❗ | `test_codecmaps_tw` | CJK codec round-trip maps — low priority. *(edge — see below)* |
 | ✅ | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
@@ -441,19 +441,19 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_sax` | xml.sax (vendored xml). |
 | ✅ | `test_secrets` | secrets — crypto-strong tokens (web/security). |
 | ✅ | `test_smtplib` | smtplib — SMTP client (net stack). |
-|  | `test_smtpnet` | smtplib against a live external server (needs real network). *(edge — see below)* |
+| ❗ | `test_smtpnet` | smtplib against a live external server (needs real network). *(edge — see below)* |
 | ❗ | `test_socket` | socket — net transport; requires a GemStone GsSocket bridge. *(edge — see below)* |
-|  | `test_socketserver` | socketserver — atop sockets. *(edge — see below)* |
+| ❗ | `test_socketserver` | socketserver — atop sockets. *(edge — see below)* |
 | ✅ | `test_ssl` | ssl — C/OpenSSL TLS; needed by the secure net stack. *(edge — see below)* |
 | ✅ | `test_stringprep` | stringprep (RFC 3454) — pure (net/security). |
 | ✅ | `test_tabnanny` | tabnanny — indentation checker (tokenize-based tool). *(edge — see below)* |
-|  | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
+| ❗ | `test_timeout` | Socket timeout behavior (net). *(edge — see below)* |
 | ✅ | `test_urllib` | urllib (vendored) — web stack. |
 | ✅ | `test_urllib2` | urllib.request — web stack. |
 | ✅ | `test_urllib2_localnet` | urllib against a local server (needs a running server). *(edge — see below)* |
-|  | `test_urllib2net` | urllib against the live internet (needs real network). *(edge — see below)* |
+| ❗ | `test_urllib2net` | urllib against the live internet (needs real network). *(edge — see below)* |
 | ✅ | `test_urllib_response` | urllib response objects — web stack. |
-|  | `test_urllibnet` | urllib against the live internet (needs real network). *(edge — see below)* |
+| ❗ | `test_urllibnet` | urllib against the live internet (needs real network). *(edge — see below)* |
 | ✅ | `test_urlparse` | urllib.parse — pure URL parsing (web stack). |
 | ✅ | `test_uuid` | uuid — pure (some OS node-id lookups optional). |
 | ✅ | `test_wave` | wave — pure WAV container parsing (audio format). *(edge — see below)* |
@@ -883,7 +883,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_pydoc` ERROR, 121 tests: 16 failed, 11 errors, 17 skipped
 - `test.test_ordered_dict` ERROR, 299 tests: 2 failed, 4 errors, 162 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_inspect`, `test_pathlib`, `test_time`, `test_unicodedata`.
+Wired, but not on the board until the next nightly measures them: `test_codecmaps_cn`, `test_codecmaps_hk`, `test_codecmaps_jp`, `test_codecmaps_kr`, `test_inspect`, `test_pathlib`, `test_smtpnet`, `test_socketserver`, `test_time`, `test_timeout`, `test_unicodedata`, `test_urllib2net`, `test_urllibnet`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
