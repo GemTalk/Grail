@@ -62,25 +62,38 @@ class C:
     def m(self, x: int) -> str: ...
 
     def u(self, x): ...
+
+
+def outer():
+    class L:
+        def m(self, y: float): ...
+    return L
+
+
+L = outer()
 '.
 file close.
 "The checks every session makes.  Before its own change: one dict per
 function, shared by C.m and C().m, and no key a session added before.  After:
-the key is there.  And the namespace has no __annotate__."
+the key is there.  A method of a class built in a function (L) too.  And the
+namespace has no __annotate__."
 checks := 'import grail_annident_mod as m
 C = m.C
 r = [m.f.__annotations__ is m.f.__annotations__, C.m.__annotations__ is C.m.__annotations__,
      C().m.__annotations__ is C.m.__annotations__, m.g.__annotations__ is m.g.__annotations__,
-     C.u.__annotations__ is C.u.__annotations__,
-     ''added'' in m.f.__annotations__, ''added'' in C.m.__annotations__, ''added'' in m.g.__annotations__]
+     C.u.__annotations__ is C.u.__annotations__, m.L.m.__annotations__ is m.L().m.__annotations__,
+     ''added'' in m.f.__annotations__, ''added'' in C.m.__annotations__, ''added'' in m.g.__annotations__,
+     ''added'' in m.L.m.__annotations__]
 m.f.__annotations__[''added''] = 1
 C.m.__annotations__[''added''] = 1
 m.g.__annotations__[''added''] = 1
+m.L.m.__annotations__[''added''] = 1
 r += [sorted(m.f.__annotations__), sorted(C().m.__annotations__), sorted(m.g.__annotations__),
+      sorted(m.L().m.__annotations__),
       ''__annotate__'' in vars(m), vars(m).get(''__annotate__'', ''absent''), m.__annotations__]
 repr(r)'.
 UserGlobals at: #'Grail_annident_checks' put: checks.
-UserGlobals at: #'Grail_annident_expected' put: '[True, True, True, True, True, False, False, False, [''a'', ''added'', ''return''], [''added'', ''return'', ''x''], [''added''], False, ''absent'', {''x'': ''int''}]'.
+UserGlobals at: #'Grail_annident_expected' put: '[True, True, True, True, True, True, False, False, False, False, [''a'', ''added'', ''return''], [''added'', ''return'', ''x''], [''added''], [''added'', ''y''], False, ''absent'', {''x'': ''int''}]'.
 importlib @env1:addSearchRoot: dir.
 mod := importlib loadModuleFromPath: dir , '/grail_annident_mod.py' name: 'grail_annident_mod'.
 answer := (PythonTestCase new) eval: checks.
