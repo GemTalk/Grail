@@ -294,6 +294,21 @@ ComparisonProtocolTestCase >> testSubclassOperandGetsFirstTurn [
 
 ]
 
+{ #category : 'Grail-Tests - Reflected equality' }
+ComparisonProtocolTestCase >> testSubclassWithOnlyEqGetsFirstTurnAtNe [
+	"A right operand whose type is a proper subclass goes first for != even
+	when it defines only __eq__: the __ne__ it inherits is object's, which
+	negates its own __eq__.  For an instance that is ipaddress's
+	IPv4Interface against the IPv4Address it extends; for two classes it is
+	the metaclass's __eq__, as typing's ``int != _UnionGenericAlias'' needs."
+
+	self assert: (self resultAt: 'subclass_eq_only_ne')
+		equals: 'True:EqOnlyDerived.__eq__'.
+	self assert: (self resultAt: 'metaclass_eq_only_ne')
+		equals: '[False, True]:EqOnlyMeta.__eq__,EqOnlyMeta.__eq__'
+
+]
+
 { #category : 'Grail-Tests - Arithmetic' }
 ComparisonProtocolTestCase >> testValidArithmeticStillWorks [
 	self assert: (self resultAt: 'int_mul_str') equals: 'abab'.

@@ -10556,6 +10556,22 @@ Object >> ___cmpLt___: other [
 { #category : 'Grail-Comparison' }
 Object >> ___cmpNe___: other [
 	| pri r |
+	"Two CLASSES: the right operand's METACLASS goes first, as for == (see
+	___cmpEq___:) -- and one that defines only __eq__ answers through it,
+	negated, because the __ne__ it inherits is object's, which negates __eq__.
+	typing's ``int != _UnionGenericAlias'' has to reach that metaclass's
+	__eq__, which warns (test_typing UnionGenericAliasTests.test_eq, through
+	unittest's assertNotEqual); Grail answered by identity without asking it."
+	((self @env0:isKindOf: Behavior) and: [(other @env0:isKindOf: Behavior)
+			and: [self ~~ other]]) ifTrue: [
+		(other ___grailMetaclassDefines___: #'__ne__')
+			ifTrue: [
+				r := other ___grailMetaclassCmp___: #'__ne__' with: self.
+				r ~~ nil ifTrue: [^ r]]
+			ifFalse: [
+				(other ___grailMetaclassDefines___: #'__eq__') ifTrue: [
+					r := other ___grailMetaclassCmp___: #'__eq__' with: self.
+					r ~~ nil ifTrue: [^ r ___isTruthy___ @env0:not]]]].
 	"A CLASS on the right whose metaclass defines __ne__: see ___cmpEq___:."
 	((self @env0:isKindOf: Behavior) not and: [(other @env0:isKindOf: Behavior)
 			and: [(self ___cmpOwnsPythonDunder___: #'__ne__') not]]) ifTrue: [
@@ -21330,6 +21346,16 @@ Object >> ___reflectedFirst___: other selector: refSelector kwSelector: kwSelect
 	attrDunder := other ___classAttrDunder___: refBase.
 	attrDunder == nil ifFalse: [
 		^ other ___callTypeAttr___: attrDunder with: { self }].
+	"``Base() != Sub()'' where Sub has an __eq__ of its own and NO __ne__: the
+	__ne__ Sub inherits is object's, which negates Sub's __eq__, and CPython
+	calls it first all the same.  So Sub decides, and the answer differs from
+	Base's whenever its __eq__ does: ipaddress's IPv4Interface is not equal to
+	the IPv4Address it extends, and ``IPv4Address(...) != IPv4Interface(...)''
+	answered False from IPv4Address.__eq__ (test_ipaddress
+	test_mixed_type_equality, through unittest's assertNotEqual).  An __eq__
+	that declines answers NotImplemented here, so the forward side runs next."
+	(refSelector @env0:== #'__ne__:' and: [other ___cmpOwnsPythonDunder___: #'__eq__'])
+		ifTrue: [^ other ___grailObjectNe___: self].
 	^ nil
 
 ]
