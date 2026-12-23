@@ -3329,10 +3329,16 @@ importlib class >> ___copyScopeFor___: aMethod in: aClass [
 	from, and an exec's globals when aClass was defined in exec'd source
 	(Behavior >> ___grailRememberCompileScope___:)."
 
-	| scopes |
+	| scopes definer module |
+	definer := self ___definingClassOf___: aMethod.
 	scopes := SymbolList with: (SymbolDictionary new
-		at: PyMethodIRBuilder definingClassName put: (self ___definingClassOf___: aMethod);
+		at: PyMethodIRBuilder definingClassName put: definer;
 		yourself).
+	"The module instance of a function-local class's method (#2586) is its
+	defining class's, wherever the copy goes."
+	module := definer isNil ifTrue: [nil] ifFalse: [definer @env1:___grailDefiningModule___].
+	module notNil ifTrue: [
+		scopes first at: PyMethodIRBuilder definingModuleName put: module].
 	(aClass @env1:___grailCompileScope___) ifNotNil: [:scope | scopes add: scope].
 	^ scopes
 
