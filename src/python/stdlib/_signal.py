@@ -14,6 +14,10 @@
 # and converts the integers to the Signals / Handlers IntEnums anyio imports.
 # pthread_sigmask / sigpending / sigwait are deliberately absent, so signal.py
 # defines no Sigmasks enum -- the shape CPython has on a platform without them.
+# alarm is absent too, as it is on Windows: nothing would deliver SIGALRM's
+# handler to the main thread.  It was a no-op answering 0, so code that asked
+# hasattr(signal, 'alarm') armed an alarm that never fired and waited for it:
+# test_socket's sendall-interrupted tests block forever on a full socket.
 
 SIGABRT = 6
 SIGALRM = 14
@@ -197,10 +201,6 @@ def _write_unraisable(exc, err_msg):
         pass
 
 
-def alarm(seconds):
-    return 0
-
-
 def pause():
     raise NotImplementedError("signal.pause is not supported in Grail")
 
@@ -259,7 +259,7 @@ def valid_signals():
 # test_functions_module_attr passes them by; Grail's are Python functions, and
 # a routine that is not built-in must name signal -- where pydoc shows it -- as
 # its module.
-for _function in (signal, getsignal, raise_signal, alarm, pause,
+for _function in (signal, getsignal, raise_signal, pause,
                   default_int_handler, strsignal, valid_signals, set_wakeup_fd):
     _function.__module__ = 'signal'
 del _function
