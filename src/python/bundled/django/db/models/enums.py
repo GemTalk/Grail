@@ -34,6 +34,10 @@ __all__ = ["Choices", "IntegerChoices", "TextChoices"]
 class ChoicesType:
     """A metaclass for creating a enum choices."""
 
+    # GRAIL: a stub of a metaclass; Grail ignores metaclass= naming it,
+    # where CPython would call it (importlib ___isCallableMetaclass___:).
+    __grail_metaclass_stub__ = True
+
     def __new__(metacls, classname, bases, classdict, **kwds):
         labels = []
         for key in classdict._member_names:

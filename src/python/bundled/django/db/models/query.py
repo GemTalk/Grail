@@ -2055,6 +2055,10 @@ class QuerySet(AltersData):
 # isinstance() against EmptyQuerySet; Grail doesn't expose ``type`` as
 # a base and drops metaclass= kwargs, so keep it a plain class.
 class InstanceCheckMeta:
+    # GRAIL: a stub of a metaclass; Grail ignores metaclass= naming it,
+    # where CPython would call it (importlib ___isCallableMetaclass___:).
+    __grail_metaclass_stub__ = True
+
     def __instancecheck__(self, instance):
         return isinstance(instance, QuerySet) and instance.query.is_empty()
 

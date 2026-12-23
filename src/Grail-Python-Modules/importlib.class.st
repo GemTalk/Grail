@@ -1739,6 +1739,38 @@ importlib class >> ___cachedPathFor___: anOrigin [
 
 ]
 
+{ #category : 'Grail-Class Construction' }
+importlib class >> ___calledMetaclass: aMetaclass winnerOver: bases [
+	"The metaclass a class statement goes on with when its ``metaclass='' is a
+	class that is only called (___isCallableMetaclass___:).  CPython's
+	__build_class__ asks _PyType_CalculateMetaclass of ANY class, not only of a
+	type: each base's type must be a subclass or a superclass of the winner so
+	far, or the statement is refused before its body runs.
+
+	    class Meta(int): ...
+	    class A(0, 1, metaclass=Meta): pass      # int is Meta's base: Meta
+	    class B(object, metaclass=Meta): pass    # type and Meta: refused
+
+	Every base counts, a class or not: type(0) is int.  type class >>
+	___grailCalculateMetaclass___:from: answers such a class unchanged, and
+	must go on doing so for the stubs ___isCallableMetaclass___: names."
+
+	| bi winner |
+	(aMetaclass isKindOf: Behavior) ifFalse: [^ aMetaclass].
+	(bases isKindOf: SequenceableCollection) ifFalse: [^ aMetaclass].
+	bi := builtins @env1:instance.
+	winner := aMetaclass.
+	bases do: [:base | | candidate |
+		candidate := bi @env1:type: base.
+		(bi @env1:issubclass: winner _: candidate) == true ifFalse: [
+			(bi @env1:issubclass: candidate _: winner) == true ifFalse: [
+				^ TypeError @env1:___signal___:
+					'metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases'].
+			winner := candidate]].
+	^ winner
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___callMroOf___: aClass hooked: hooked [
 	"aClass's linearization, as CPython's mro_invoke and mro_check produce it:
@@ -7086,8 +7118,9 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 	gives it one: a spec with submodule_search_locations and no loader gets an
 	importlib.machinery.NamespaceLoader, stored as both the spec's loader and
 	``__loader__'' (___namespaceLoaderFor___:path:).  Its ``_path'' is the
-	list that becomes ``__path__'', one object, as in CPython.  The module's
-	repr is built from it (module >> __repr__).
+	object that becomes ``__path__'', as in CPython: a _NamespacePath when the
+	import machinery found the portions (#2992).  The module's repr is built
+	from it (module >> __repr__).
 
 	__cached__ IS spec.cached, set beside __file__ and only when the spec has a
 	location and ``cached'' is not None, as CPython's _init_module_attrs sets
@@ -7112,10 +7145,10 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 	"A Python list, as CPython's is: a package's __init__.py may append to its
 	own __path__ (pkgutil.extend_path's idiom), and an Array has no append.
 	The spec's own list when it holds one -- ModuleSpec makes every list it is
-	given one -- since CPython's ``module.__path__ =
+	given one -- or its _NamespacePath, since CPython's ``module.__path__ =
 	spec.submodule_search_locations'' is one object, not a copy."
 	(locs notNil and: [locs ~~ none]) ifTrue: [
-		path := (locs isKindOf: list)
+		path := ((locs isKindOf: list) or: [locs isKindOf: _NamespacePath])
 			ifTrue: [locs]
 			ifFalse: [list withAll: (self @env1:___stringListFrom___: locs)]].
 	loader := self @env1:___specAttr___: aSpec named: #'loader'.
@@ -10511,6 +10544,41 @@ importlib class >> ___irWithRebuildContextFor___: aModuleAst name: aModuleName m
 
 ]
 
+{ #category : 'Grail-Class Construction' }
+importlib class >> ___isCallableMetaclass___: aMetaclass [
+	"Is aMetaclass, a class statement's ``metaclass='', one CPython's
+	__build_class__ only CALLS -- ``aMetaclass(name, bases, ns, **kwds)'', the
+	name bound to whatever that answers -- rather than one that builds the
+	class as type does?  It is whenever aMetaclass is no subclass of type: a
+	function, ``MyMeta[A, B]'' or another callable, and a CLASS that is no
+	metaclass, such as ``class Meta(int)'' with a __new__ of its own
+	(test_class testClassWithExtCall).  A Smalltalk metaclass -- ``Enum
+	class'', what type(Enum) answers -- and every Python subclass of type build
+	the class.  Python's issubclass decides any other class, so a metaclass
+	Grail implements some other way still counts as one.
+
+	Except a STUB: a class that says so with ``__grail_metaclass_stub__ =
+	True'', its own or inherited, is ignored as every class that is no type
+	was before -- the class is built from its bases alone.  Grail's vendored
+	jinja2 and django rewrote their metaclasses as plain classes (nodes.NodeType,
+	ModelBase, MediaDefiningClass, ...) whose bodies cannot build a class, and
+	calling one fails the module (``NodeType() takes no arguments'')."
+
+	| bi |
+	aMetaclass isNil ifTrue: [^ false].
+	(aMetaclass isKindOf: Behavior) ifFalse: [^ true].
+	aMetaclass class == Metaclass3 ifTrue: [^ false].
+	(aMetaclass == type or: [aMetaclass inheritsFrom: type]) ifTrue: [^ false].
+	bi := builtins @env1:instance.
+	(bi @env1:issubclass: aMetaclass _: type) == true ifTrue: [^ false].
+	"issubclass misses a metaclass whose type base is not its first, as in
+	``class Meta2(Base, type)'' (test_descr test_set_dict): type is in its
+	__mro__ but not on its Smalltalk superclass chain."
+	((self ___mroOf___: aMetaclass) includes: type) ifTrue: [^ false].
+	^ (bi @env1:hasattr: aMetaclass _: '__grail_metaclass_stub__') ~~ true
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___isCurrentModule___: aName [
 	"Whether aName was built under the current runtime generation (an install
@@ -12727,8 +12795,8 @@ importlib class >> ___namesNoFile___: aSyntaxError [
 importlib class >> ___namespaceLoaderFor___: aSpec path: aList [
 	"The loader CPython's _init_module_attrs gives a namespace package, whose
 	spec has submodule_search_locations and no loader: an
-	importlib.machinery.NamespaceLoader whose ``_path'' is aList, the list the
-	module's __path__ is.  It is stored as the spec's loader as well, as CPython
+	importlib.machinery.NamespaceLoader whose ``_path'' is aList, the module's
+	__path__: a list, or the _NamespacePath the import found (#2992).  It is stored as the spec's loader as well, as CPython
 	stores it.  Answers nil, and the module keeps no loader, when
 	importlib.machinery cannot be imported or the spec refuses the store.
 
@@ -16098,6 +16166,27 @@ importlib class >> ___starExportNamesFor___: aModuleAst [
 
 ]
 
+{ #category : 'Grail-Class Construction' }
+importlib class >> ___storageBase: aBase metaclass: aMetaclass [
+	"The class a class statement whose header names aMetaclass builds its
+	Smalltalk class on, given aBase, the one it would build on otherwise.
+
+	A metaclass that is only CALLED (___isCallableMetaclass___:) is handed the
+	bases as written, and they need not be classes: ``class A(0, 1,
+	metaclass=M)'' is ``M('A', (0, 1), ns)'' in CPython, which subclasses
+	nothing.  Grail builds a class before any metaclass runs, and building it
+	on 0 was ``cannot subclass a non-class base''.  So a base that is no class,
+	and names none through __mro_entries__, gives way to PythonInstance, the
+	root of ``class A:'', and the metaclass is still handed the header's bases
+	(___grailHeaderBases___)."
+
+	(aBase isKindOf: Behavior) ifTrue: [^ aBase].
+	(self ___isCallableMetaclass___: aMetaclass) ifFalse: [^ aBase].
+	(aBase @env1:___grailMroEntriesHook___) == nil ifFalse: [^ aBase].
+	^ PythonInstance
+
+]
+
 { #category : 'Grail-Module Registry' }
 importlib class >> ___storedCachedPathOf___: aSpec [
 	"aSpec's ``cached'' as ModuleSpec >> cached answers it -- the stored path,
@@ -17583,10 +17672,12 @@ importlib class >> registerModule: aName with: aModule [
 	.py facade no longer defines one -- see ___moduleSpecClass___ and the note in
 	importlib/__init__.py.  Stamped BEFORE the body runs, which registration
 	already guarantees -- the comment further down this method says so in as
-	many words -- so the bare names resolve while that body is executing."
+	many words -- so the bare names resolve while that body is executing.
+	_NamespacePath too, for invalidate_caches and _bootstrap_external (#2992)."
 	(aName = 'importlib') ifTrue: [
 		[aModule @env0:at: #'_ModuleSpec' put: self ___moduleSpecClass___.
-		aModule @env0:at: #'ModuleSpec' put: self ___moduleSpecClass___]
+		aModule @env0:at: #'ModuleSpec' put: self ___moduleSpecClass___.
+		aModule @env0:at: #'_NamespacePath' put: _NamespacePath]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"``__doc__'' -- the module's own docstring, copied from the class-side
 	``___pyModuleDoc___'' the compiler stamped at build time.  Here, beside the

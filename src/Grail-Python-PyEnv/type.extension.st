@@ -87,8 +87,11 @@ type class >> ___grailCalculateMetaclass___: bases from: aMetaclass [
 	substitution, which is what Grail did before it calculated anything:
 
 	  * a class that is no type.  CPython refuses ``class X(object,
-	    metaclass=M)'' for a plain ``class M'', but Grail's vendored django
-	    and jinja2 rewrote their metaclasses as plain classes (ModelBase,
+	    metaclass=M)'' for a plain ``class M'', and so does Grail now, but
+	    not here: a class statement calls such an M and asks importlib class
+	    >> ___calledMetaclass:winnerOver: instead.  What still arrives here is
+	    a STUB (``__grail_metaclass_stub__''): Grail's vendored django and
+	    jinja2 rewrote their metaclasses as plain classes (ModelBase,
 	    MediaDefiningClass, NodeType, ...) and depend on Grail ignoring them.
 	  * a metaclass Grail declares in Smalltalk: enum.EnumType is ``Enum
 	    class'', a GemStone metaclass, and a Python class over it is built
@@ -469,6 +472,12 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 						@env0:ifTrue: [
 						[pending ___pyAttrStore___: k @env0:asSymbol put: v]
 							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]].
+		"...and IN ITS ORDER: the names a __prepare__ mapping held before the
+		body ran lead the class dict, as they lead this one (#2841)."
+		[pending ___grailNoteNamespaceLeaders___: ns]
+			@env0:on: AbstractException do: [:ex |
+				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+				ex @env0:return: nil].
 		"THE METACLASS'S mro(), where CPython's type.__new__ calls it: after the
 		namespace is applied (type_ready), so the metaclass __new__ that called
 		here has run up to this call -- test_descr's WorkOnce sets the

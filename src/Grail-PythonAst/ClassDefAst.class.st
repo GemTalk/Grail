@@ -1220,6 +1220,54 @@ ClassDefAst >> ___classBodyOuterBindingUnreachableNames___: localNames [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodySeesItsLocals___ [
+	"True when a statement of this body, in the body's own scope, calls
+	locals(), a no-argument vars(), or a bare eval() or exec() -- one that runs
+	with the body's namespace as its locals.  Each can unbind a name no
+	statement names: ``exec(''del f'')'', ``ns = locals(); del ns[''f'']'',
+	``locals().pop(''f'')'' (#2840).  So ___classBodyValueBindings___ binds
+	every top-level def of such a body as a value, which those deletes take
+	back as CPython's do -- every def but a dunder or sunder one
+	(___isClassHookName___:).
+
+	Narrower than ___classBodyCanBindDynamically___ in two ways.  A metaclass
+	keyword does not count: its __prepare__ namespace can hold names before the
+	body runs, but nothing hands the body's defs to code that can delete them.
+	And the call has to be the body's own: a method's locals() is in the
+	scope's mention set too, and would make every def of a class with such a
+	method a closure.  A comprehension's is not the body's either: CPython
+	runs a class-body comprehension in a scope of its own.
+
+	A call in a top-level def's or class's header -- ``def m(self,
+	k=eval(''a''))'' -- does not count.  Deleting a def from there is no
+	shape anyone writes, and a def built as a value evaluates its defaults
+	outside the class namespace, so the eval would no longer see ``a''."
+
+	| reads |
+	body ifNil: [^ false].
+	reads := body reads.
+	reads ifNil: [^ false].
+	(#(#'locals' #'vars' #'eval' #'exec') anySatisfy: [:n | reads includes: n])
+		ifFalse: [^ false].
+	body body do: [:stmt |
+		((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst]) ifFalse: [
+			stmt ___descendantsDo___: [:n |
+				((n isKindOf: CallAst)
+					and: [(n function isKindOf: NameAst)
+					and: [n ___frameScope___ == self
+					and: [n ___enclosingComprehensionTargetNames___ isEmpty
+					and: [| name |
+						name := n function id asSymbol.
+						(name == #'locals')
+							or: [(name == #'vars' and: [n arguments isEmpty and: [n keywords isEmpty]])
+							or: [(#(#'eval' #'exec') includes: name)
+								and: [n arguments size = 1 and: [n keywords isEmpty]]]]]]]])
+						ifTrue: [^ true]]]].
+	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyUnbindPositions___ [
 	"name -> the position of the LAST top-level statement of this body that
 	unbinds the name, as Symbols mangled as the class holds them: a ``del''
@@ -1265,6 +1313,14 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	    ``nonlocal''.  Its binding is the module's or the enclosing function's,
 	    never the class's, and compiled to a method or nested class it bound
 	    the class instead.
+	  * every ``def'' of a body that calls locals(), vars(), eval() or exec()
+	    in its own scope (___classBodySeesItsLocals___, #2840).  Such a body
+	    can unbind a def no statement names -- ``exec(''del f'')'',
+	    ``locals().pop(''f'')'' -- and only a value binding is there to take.
+	    Not a dunder or sunder def (___isClassHookName___:): the runtime
+	    finds a hook such as an enum's ``__new__'' or ``_missing_'' as a
+	    method the class compiled, and as a value it is lost.  So
+	    ``exec(''del __init__'')'' still raises NameError.
 
 	Such a statement is a RUNTIME statement of the walk, as a def in a
 	class-body ``try'' is: the function or class is built where it stands and
@@ -1283,12 +1339,13 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	the node: the answer is the tree's alone.  Not in the session's compile
 	context, which outlives the compile and would keep every class's tree."
 
-	| result unbinds |
+	| result unbinds seesLocals |
 	body isNil ifTrue: [^ IdentitySet new].
 	(self dynamicInstVarAt: #'___classBodyValueBindings___') ifNotNil: [:known | ^ known].
 	result := IdentitySet new.
 	self dynamicInstVarAt: #'___classBodyValueBindings___' put: result.
 	unbinds := nil.
+	seesLocals := nil.
 	body body doWithIndex: [:stmt :pos |
 		(((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
 			and: [stmt name notNil]) ifTrue: [
@@ -1296,9 +1353,13 @@ ClassDefAst >> ___classBodyValueBindings___ [
 					ifTrue: [result add: stmt]
 					ifFalse: [
 						(stmt isKindOf: FunctionDefAst) ifTrue: [
-							unbinds isNil ifTrue: [unbinds := self ___classBodyUnbindPositions___].
-							(unbinds at: stmt ___mangledName___ asSymbol otherwise: 0) > pos
-								ifTrue: [result add: stmt]]]]].
+							seesLocals isNil ifTrue: [seesLocals := self ___classBodySeesItsLocals___].
+							(seesLocals and: [(self ___isClassHookName___: stmt name asString) not])
+								ifTrue: [result add: stmt]
+								ifFalse: [
+									unbinds isNil ifTrue: [unbinds := self ___classBodyUnbindPositions___].
+									(unbinds at: stmt ___mangledName___ asSymbol otherwise: 0) > pos
+										ifTrue: [result add: stmt]]]]]].
 	^ result
 
 ]
@@ -2235,6 +2296,23 @@ ClassDefAst >> ___emitExecutionRecordOf___: anAnnotation on: e [
 ]
 
 { #category : 'Grail-code generation' }
+ClassDefAst >> ___emitHeaderMetaclassOn___: e [
+	"The header's ``metaclass'' value, read from the temp printClassHeaderOn:
+	evaluated it into, or from the header's one dict when a ``**splat'' may
+	carry it (___hasKeywordSplat___) -- nil when there is none."
+
+	self ___hasKeywordSplat___ ifTrue: [
+		^ e paren: [
+			e send: #'___classKeyword___:in:' env: 0
+				to: [self ___emitImportlibOn___: e]
+				with: {[e string: 'metaclass']. [e var: '___hdrKwAll___']}]].
+	^ self ___headerMetaclassKeyword___
+		ifNil: [e nilLiteral]
+		ifNotNil: [:kw | e var: (self ___hdrTempForKeyword___: kw)]
+
+]
+
+{ #category : 'Grail-code generation' }
 ClassDefAst >> ___emitHolderInitOn___: e [
 	"``<cls> ___dynInstVars___ == nil ifTrue: [<cls> ___dynInstVars___:
 	(GrailClassAttrHolder @env0:new)].'' -- create the per-class attribute
@@ -3048,6 +3126,24 @@ ClassDefAst >> ___hdrTempForKeyword___: aKeyword [
 	1 to: keywords size do: [:i |
 		(keywords at: i) == aKeyword ifTrue: [^ self ___hdrKeywordTempAt___: i]].
 	^ self error: 'class keyword is not in this header'
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___headerMayNameMetaclass___ [
+	"Does the header write ``metaclass='', or a ``**splat'' that may hold it?"
+
+	^ self ___hasKeywordSplat___ or: [self ___headerMetaclassKeyword___ notNil]
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___headerMetaclassKeyword___ [
+	"The header's ``metaclass='' keyword node, or nil."
+
+	keywords isNil ifTrue: [^ nil].
+	^ keywords detect: [:kw | kw name notNil and: [kw name asString = 'metaclass']]
+		ifNone: [nil]
 
 ]
 
@@ -5417,6 +5513,19 @@ ClassDefAst >> ___isClassBodyRuntimeUnpackAt___: aPosition [
 	^ (stmt isKindOf: AssignAst)
 		and: [stmt isPlainNameUnpack
 		and: [self ___isClassBodyRuntimeStatement___: stmt]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isClassHookName___: aString [
+	"Is aString a dunder or sunder name -- ``__init__'', ``_missing_'' --
+	the shape of every name the runtime may look up on a class as a method it
+	compiled (an enum's ``__new__'', ``_missing_'', ``_generate_next_value_'')?
+	___classBodyValueBindings___ keeps such a def a method in a body that sees
+	its locals (#2840): bound as a value, an enum loses it."
+
+	^ aString size > 2
+		and: [(aString at: 1) == $_ and: [(aString at: aString size) == $_]]
 
 ]
 
@@ -9025,6 +9134,17 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst inBasesEmit: true.
 		[self printSuperclassOn: e]
 			ensure: [CallAst inBasesEmit: (savedBasesFlag == true)]]].
+	"A header that may name a metaclass asks the runtime which class to build
+	on: a metaclass that is only called is handed the bases as written, and a
+	base that is no class must not be subclassed (importlib class >>
+	___storageBase:metaclass:)."
+	(self ___headerMayNameMetaclass___ and: [bases notEmpty]) ifTrue: [
+		| written |
+		written := superclass.
+		superclass := [e paren: [
+			e send: #'___storageBase:metaclass:' env: 0
+				to: [self ___emitImportlibOn___: e]
+				with: {written. [self ___emitHeaderMetaclassOn___: e]}]]].
 	"``___subclass___:'' is an env-1 method on Class (see Class.gs).
 	The bare send used to work for built-in classes whose metaclass
 	chain reached Class via env-0 dispatch, but Grail-built parents

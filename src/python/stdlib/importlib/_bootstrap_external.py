@@ -29,6 +29,11 @@ Smalltalk would mean reimplementing those too, and getting them subtly wrong.
 # CPython reaches the built-in module; Grail's warnings IS the implementation.
 import warnings as _warnings
 
+# A namespace package's __path__ (#2992).  CPython defines the class here;
+# Grail's import machinery builds one for every namespace package, so the class
+# is Smalltalk, and the importlib package carries it.
+from importlib import _NamespacePath
+
 
 def _bless_my_loader(module_globals):
     """Helper function for _warnings.c

@@ -50,14 +50,17 @@ class PathFinder:
         are None or a relative path, which a change of directory can make
         stale -- CPython's implementation.  CPython also clears
         importlib.metadata's cache, which only holds anything once that
-        module is loaded."""
+        module is loaded, and has every namespace package's ``__path__``
+        find its portions again when next read."""
         import os
         import sys
+        from . import _NamespacePath
         for name, finder in list(sys.path_importer_cache.items()):
             if finder is None or not os.path.isabs(name):
                 del sys.path_importer_cache[name]
             elif hasattr(finder, 'invalidate_caches'):
                 finder.invalidate_caches()
+        _NamespacePath.___invalidate___()
         metadata = sys.modules.get('importlib.metadata')
         if metadata is not None:
             metadata.MetadataPathFinder.invalidate_caches()
@@ -166,10 +169,10 @@ class NamespaceLoader:
     The import system gives every namespace package one, as CPython's
     ``_init_module_attrs`` does (``importlib >> ___namespaceLoaderFor___:path:``),
     and stores it as both ``__loader__`` and ``__spec__.loader``.  ``_path`` is
-    the package's ``__path__``, the same list.  CPython's is a
-    ``_NamespacePath``, which recomputes the portions when sys.path changes;
-    Grail's ``__path__`` is a plain list (#2992).  ``name`` and ``path_finder``
-    are what CPython builds that ``_NamespacePath`` from."""
+    the package's ``__path__``, the same object: a ``_NamespacePath``, which
+    finds the portions again when sys.path changes (#2992).  CPython's
+    ``__init__`` builds a new ``_NamespacePath`` from ``name``, ``path`` and
+    ``path_finder``; Grail's import system hands it the package's own."""
 
     def __init__(self, name, path, path_finder):
         self._path = path

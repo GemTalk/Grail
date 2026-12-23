@@ -119,9 +119,29 @@ ModuleBodySeam class >> ___earliestNodeIn: aStatement [
 	class's synthesised assignment has one -- the decorator it calls precedes
 	the def or class it is placed at (P4.3a, P4.4e) -- and so does a decorated
 	CLASS (P4.4b), which starts at its ``class'' keyword while its decorators,
-	applied by its statement at their own lines, come before it."
+	applied by its statement at their own lines, come before it.
+
+	And so does a decorated DEF, for the same reason (#3020).  Its decorators
+	are read from the parser's side table, ``decoratorNodes'' (as
+	AbstractLocationNode >> ___decoratorNodeAt___: reads it), and not from its
+	decorator_list, which holds a bare ``@name'' as a Symbol.  Without this, a
+	group that STARTS with one -- the module's first statement, or the one
+	after a class statement, whose helper is its own -- attached Python that
+	began at the ``def''.  Each decorator's call was stamped before the slice
+	and clamped to its first line, so a traceback through it, and the caller's
+	f_lineno inside it, read the wrong line."
 
 	| best walk |
+	(aStatement isKindOf: FunctionDefAst) ifTrue: [
+		aStatement beginPosition isNil ifTrue: [^ nil].
+		best := nil.
+		((aStatement dynamicInstVarAt: #decoratorNodes) ifNil: [#()]) do: [:d |
+			((d respondsTo: #beginPosition) and: [d beginPosition notNil
+				and: [d beginLine notNil
+				and: [d beginPosition < aStatement beginPosition
+				and: [best isNil or: [d beginPosition < best beginPosition]]]]])
+					ifTrue: [best := d]].
+		^ best].
 	(aStatement isKindOf: ClassDefAst) ifTrue: [
 		(aStatement beginPosition isNil or: [aStatement decorator_list isNil]) ifTrue: [^ nil].
 		best := nil.

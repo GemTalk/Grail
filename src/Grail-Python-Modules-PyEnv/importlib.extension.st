@@ -862,13 +862,14 @@ importlib class >> ___loadNamespacePackage___: moduleName portions: dirs [
 	``__file__'' to None -- present and None, not absent.  CPython does exactly
 	that, and its own comment calls it a hack for consistency (bpo-32305).
 	``__package__'' and ``__path__'' come from submodule_search_locations rather
-	than being written separately."
+	than being written separately.  The locations are a _NamespacePath, as
+	CPython's are, so __path__ follows the parent path from here on (#2992)."
 	self
 		@env0:___initModuleAttrsFrom___: (self
 			@env0:___specFor___: moduleName
 			origin: nil
 			loader: nil
-			locations: dirs)
+			locations: (_NamespacePath @env0:name: moduleName portions: dirs))
 		on: moduleInstance.
 	self @env0:registerModule: moduleName with: moduleInstance.
 	^ moduleInstance
@@ -1992,7 +1993,7 @@ importlib >> ___reloadNamespacePackage___: aModule named: aName [
 			@env0:___specFor___: aName
 			origin: nil
 			loader: nil
-			locations: portions)
+			locations: (_NamespacePath @env0:name: aName portions: portions))
 		on: aModule.
 	^ aModule
 
@@ -2100,6 +2101,9 @@ importlib >> invalidate_caches [
 		hook == nil ifFalse: [
 			[hook @env1:value: #() value: nil]
 				@env0:on: AbstractException do: [:e | e @env0:return: nil]]].
+	"CPython's PathFinder, a sys.meta_path entry there, also has every
+	namespace package's __path__ recompute when next read (#2992)."
+	_NamespacePath ___invalidate___.
 	^ None
 
 ]

@@ -273,7 +273,9 @@ class MediaDefiningClass:
     Metaclass for classes that can have media definitions.
     """
 
-    pass
+    # GRAIL: a stub of a metaclass; Grail ignores metaclass= naming it,
+    # where CPython would call it (importlib ___isCallableMetaclass___:).
+    __grail_metaclass_stub__ = True
 
 
 class Widget(metaclass=MediaDefiningClass):

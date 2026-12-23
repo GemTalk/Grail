@@ -54,6 +54,10 @@ class RenameMethodsBase:
     See #15363 for more details.
     """
 
+    # GRAIL: a stub of a metaclass; Grail ignores metaclass= naming it,
+    # where CPython would call it (importlib ___isCallableMetaclass___:).
+    __grail_metaclass_stub__ = True
+
     renamed_methods = ()
 
     def __new__(cls, name, bases, attrs):

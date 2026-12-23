@@ -1253,43 +1253,53 @@ ByteArray >> ___bytesEndswith___: suffix _: start _: end [
 
 { #category : 'Grail-Private' }
 ByteArray >> ___bytesExpandtabs___: tabsize [
-	"Expand tabs to spaces with given tabsize"
-	| result size column |
-	result := self ___translateResultClass___ ___new___.
+	"bytes.expandtabs(tabsize): each TAB becomes the spaces up to the next
+	multiple of ``tabsize'' (none at all when tabsize <= 0, as in CPython),
+	and LF or CR resets the column.  Two passes, as CPython's stringlib
+	makes: size the result, then fill it, copying each run between tabs
+	with one primitive copy.  Appending a byte at a time copied the result
+	so far for every byte, so 128 KB took 650 ms (#3006)."
+	| size total column result out runStart |
 	size := self @env0:size.
+	total := 0.
 	column := 0.
-
-	1 @env0:to: size do: [:i |
-		| byte |
+	1 @env0:to: size do: [:i | | byte |
 		byte := self @env0:at: i.
-
-		(byte == 9) ifTrue: [  "Tab"
-			| spaces |
-			spaces := tabsize @env0:- (column @env0:\\ tabsize).
-			1 @env0:to: spaces do: [:j |
-				| newByte |
-				newByte := bytes ___new___: 1.
-				newByte @env0:at: 1 put: 32.
-				result := result @env0:, newByte
-			].
-			column := column @env0:+ spaces
-		] ifFalse: [
-			((byte == 10) or: [byte == 13]) ifTrue: [  "LF or CR both reset the column"
-				| newByte |
-				newByte := bytes ___new___: 1.
-				newByte @env0:at: 1 put: byte.
-				result := result @env0:, newByte.
-				column := 0
-			] ifFalse: [
-				| newByte |
-				newByte := bytes ___new___: 1.
-				newByte @env0:at: 1 put: byte.
-				result := result @env0:, newByte.
-				column := column @env0:+ 1
-			]
-		]
-	].
-
+		byte == 9
+			ifTrue: [
+				tabsize @env0:> 0 ifTrue: [ | incr |
+					incr := tabsize @env0:- (column @env0:\\ tabsize).
+					column := column @env0:+ incr.
+					total := total @env0:+ incr]]
+			ifFalse: [
+				total := total @env0:+ 1.
+				column := ((byte == 10) or: [byte == 13])
+					ifTrue: [0]
+					ifFalse: [column @env0:+ 1]]].
+	result := self ___translateResultClass___ ___new___: total.
+	out := 0.
+	column := 0.
+	runStart := 1.
+	1 @env0:to: size do: [:i | | byte |
+		byte := self @env0:at: i.
+		byte == 9
+			ifTrue: [
+				i @env0:> runStart ifTrue: [
+					result @env0:replaceFrom: out @env0:+ 1 to: out @env0:+ (i @env0:- runStart)
+						with: self startingAt: runStart.
+					out := out @env0:+ (i @env0:- runStart)].
+				runStart := i @env0:+ 1.
+				tabsize @env0:> 0 ifTrue: [ | incr |
+					incr := tabsize @env0:- (column @env0:\\ tabsize).
+					result ___fillWith___: 32 from: out @env0:+ 1 to: out @env0:+ incr.
+					out := out @env0:+ incr.
+					column := column @env0:+ incr]]
+			ifFalse: [
+				column := ((byte == 10) or: [byte == 13])
+					ifTrue: [0]
+					ifFalse: [column @env0:+ 1]]].
+	runStart @env0:<= size ifTrue: [
+		result @env0:replaceFrom: out @env0:+ 1 to: total with: self startingAt: runStart].
 	^ result
 
 ]
@@ -1395,7 +1405,7 @@ ByteArray >> ___bytesLjust___: width _: fillchar [
 { #category : 'Grail-Private' }
 ByteArray >> ___bytesReplace___: old _: new [
 	"Replace all occurrences of old with new"
-	| oldClass newClass oldSize newSize mySize parts |
+	| oldClass newClass oldSize newSize mySize parts found |
 	oldClass := old @env0:class.
 	newClass := new @env0:class.
 
@@ -1416,10 +1426,15 @@ ByteArray >> ___bytesReplace___: old _: new [
 		^ self ___replaceEmptyOld___: new count: -1
 	].
 
+	"No occurrence: unchanged, which is the receiver itself for an exact
+	bytes (CPython's return_self)."
+	found := self count: old.
+	found == 0 ifTrue: [^ self ___unchangedResult___].
+
 	"Guard against a gigabyte-scale result before building it (OverflowError,
 	not an OOM VM crash): resultLen = mySize + occurrences * (newSize - oldSize)."
 	self ___checkReplaceResultLen___:
-		(mySize @env0:+ ((self count: old) @env0:* (newSize @env0:- oldSize))).
+		(mySize @env0:+ (found @env0:* (newSize @env0:- oldSize))).
 
 	"Split by old, then join with new"
 	parts := self split: old.
@@ -1490,9 +1505,11 @@ ByteArray >> ___bytesRsplit___: rawSep _: maxsplit [
 	sep := self ___searchOperand___: rawSep.
 	sepClass := sep @env0:class.
 
-	"sep must be a bytes-like object (bytes / bytearray / subclasses)"
+	"sep must be a bytes-like object (bytes / bytearray / subclasses); an int
+	gets CPython's message, which names its type."
 	(sep isKindOf: bytes) ifFalse: [
-		TypeError ___signal___: 'sep must be bytes'
+		TypeError ___signal___: ('a bytes-like object is required, not '''
+			@env0:, (bytes ___pyTypeNameOf___: rawSep) @env0:, '''')
 	].
 
 	sepSize := sep @env0:size.
@@ -1576,16 +1593,18 @@ ByteArray >> ___bytesRsplit___: rawSep _: maxsplit [
 ByteArray >> ___bytesSplit___: rawSep [
 	"Split bytes by separator, return list of bytes.  A ``None'' separator
 	(``b.split(None)'') splits on runs of ASCII whitespace."
-	| sepClass sepSize mySize parts currentPart i sep |
+	| sepClass sepSize mySize sep |
 	"None is the whitespace-split sentinel, checked BEFORE operand resolution
 	(which requires a bytes-like or an int)."
 	(rawSep @env0:== None) ifTrue: [^ self ___splitWhitespace___].
 	sep := self ___searchOperand___: rawSep.
 	sepClass := sep @env0:class.
 
-	"sep must be a bytes-like object (bytes / bytearray / subclasses)"
+	"sep must be a bytes-like object (bytes / bytearray / subclasses); an int
+	gets CPython's message, which names its type."
 	(sep isKindOf: bytes) ifFalse: [
-		TypeError ___signal___: 'sep must be bytes'
+		TypeError ___signal___: ('a bytes-like object is required, not '''
+			@env0:, (bytes ___pyTypeNameOf___: rawSep) @env0:, '''')
 	].
 
 	sepSize := sep @env0:size.
@@ -1595,49 +1614,7 @@ ByteArray >> ___bytesSplit___: rawSep [
 	(sepSize == 0) ifTrue: [
 		ValueError ___signal___: 'empty separator'
 	].
-
-	parts := list ___new___.
-	currentPart := self ___translateResultClass___ ___new___.
-	i := 1.
-
-	[i @env0:<= mySize] @env0:whileTrue: [
-		| match |
-		match := true.
-
-		"Check if separator matches at current position"
-		((i @env0:+ (sepSize @env0:- (1))) @env0:<= mySize) ifTrue: [
-			1 @env0:to: sepSize do: [:j |
-				| myByte sepByte |
-				myByte := self @env0:at: (i @env0:+ (j @env0:- (1))).
-				sepByte := sep @env0:at: j.
-				(myByte @env0:= sepByte) ifFalse: [
-					match := false
-				]
-			]
-		] ifFalse: [
-			match := false
-		].
-
-		match ifTrue: [
-			"Found separator - add current part to list"
-			parts append: currentPart.
-			currentPart := self ___translateResultClass___ ___new___.
-			i := i @env0:+ sepSize
-		] ifFalse: [
-			"Add byte to current part"
-			| byte newByte |
-			byte := self @env0:at: i.
-			newByte := bytes ___new___: 1.
-			newByte @env0:at: 1 put: byte.
-			currentPart := currentPart @env0:, newByte.
-			i := i @env0:+ 1
-		]
-	].
-
-	"Add final part"
-	parts append: currentPart.
-
-	^ parts
+	^ self ___splitAtSep___: sep max: -1
 
 ]
 
@@ -2957,6 +2934,78 @@ ByteArray >> ___spaceByteString___ [
 ]
 
 { #category : 'Grail-Splitting Methods' }
+ByteArray >> ___splitAtSep___: sep max: maxsplit [
+	"The parts of the receiver between occurrences of ``sep'' (a non-empty
+	bytes-like), left to right, splitting at most ``maxsplit'' times
+	(unlimited when negative).  Each part is copied once, with a primitive
+	copy.  Appending a byte at a time copied the part so far for every
+	byte, so a 128 KB part took 600 ms (#3006).  With no split, an exact
+	bytes answers itself as the only part, as CPython's does."
+	| parts mySize sepSize first last start i count |
+	mySize := self @env0:size.
+	sepSize := sep @env0:size.
+	first := sep @env0:at: 1.
+	last := mySize @env0:- sepSize @env0:+ 1.
+	parts := list ___new___.
+	start := 1.
+	i := 1.
+	count := 0.
+	[(i @env0:<= last) and: [(maxsplit @env0:< 0) or: [count @env0:< maxsplit]]] @env0:whileTrue: [
+		| match j |
+		match := (self @env0:at: i) == first.
+		j := 2.
+		[match and: [j @env0:<= sepSize]] @env0:whileTrue: [
+			match := (self @env0:at: i @env0:+ j @env0:- 1) == (sep @env0:at: j).
+			j := j @env0:+ 1].
+		match
+			ifTrue: [
+				parts append: (self ___resultCopyFrom___: start to: i @env0:- 1).
+				i := i @env0:+ sepSize.
+				start := i.
+				count := count @env0:+ 1]
+			ifFalse: [i := i @env0:+ 1]].
+	count == 0 ifTrue: [
+		parts append: self ___unchangedResult___.
+		^ parts].
+	parts append: (self ___resultCopyFrom___: start to: mySize).
+	^ parts
+
+]
+
+{ #category : 'Grail-Splitting Methods' }
+ByteArray >> ___splitLinesKeeping___: keep [
+	"The lines of the receiver, split at LF, CR and CR LF, each with its
+	break when ``keep''.  A last line without a break is included; there is
+	no empty line after a final break.  Each line is copied once, with a
+	primitive copy.  Appending a byte at a time copied the line so far for
+	every byte, so a 128 KB line took 600 ms (#3006).  With no break, an
+	exact bytes answers itself as the only line, as CPython's does."
+	| parts size start i |
+	size := self @env0:size.
+	parts := list ___new___.
+	start := 1.
+	i := 1.
+	[i @env0:<= size] @env0:whileTrue: [
+		| byte |
+		byte := self @env0:at: i.
+		((byte == 10) or: [byte == 13])
+			ifTrue: [ | eol |
+				eol := ((byte == 13) and: [(i @env0:< size) and: [(self @env0:at: i @env0:+ 1) == 10]])
+					ifTrue: [i @env0:+ 1]
+					ifFalse: [i].
+				parts append: (self ___resultCopyFrom___: start to: (keep ifTrue: [eol] ifFalse: [i @env0:- 1])).
+				i := eol @env0:+ 1.
+				start := i]
+			ifFalse: [i := i @env0:+ 1]].
+	start @env0:<= size ifTrue: [
+		parts append: (start == 1
+			ifTrue: [self ___unchangedResult___]
+			ifFalse: [self ___resultCopyFrom___: start to: size])].
+	^ parts
+
+]
+
+{ #category : 'Grail-Splitting Methods' }
 ByteArray >> ___splitWhitespace___ [
 	"split() / split(None): split on runs of ASCII whitespace
 	(HT LF VT FF CR SP), discarding empty parts (no leading/trailing/
@@ -3853,23 +3902,11 @@ ByteArray >> find: sub _: start _: end [
 { #category : 'Grail-Encoding/Decoding' }
 ByteArray >> hex [
 	"Return the lowercase hex representation of the bytes (CPython
-	bytes.hex() -- e.g. b'\xfe\x01'.hex() = 'fe01')."
-	| result size |
-	result := ''.
-	size := self @env0:size.
-
-	1 @env0:to: size do: [:i |
-		| byte hexStr |
-		byte := self @env0:at: i.
-		hexStr := (byte @env0:printStringRadix: 16) @env0:asLowercase.
-		"Pad with leading zero if needed"
-		((hexStr @env0:size) == 1) ifTrue: [
-			hexStr := '0' @env0:, hexStr
-		].
-		result := result @env0:, hexStr
-	].
-
-	^ result
+	bytes.hex() -- e.g. b'\xfe\x01'.hex() = 'fe01').  The kernel's primitive
+	answers uppercase digits, in about a millisecond a megabyte; appending
+	two digits a byte copied the string so far each time, so 128 KB took a
+	second (#3006)."
+	^ self @env0:asHexString @env0:asLowercase
 
 ]
 
@@ -4452,16 +4489,19 @@ ByteArray >> replace: old _: new _: count [
 	occurrences (count < 0 = all, count = 0 = none).  Splitting at the first
 	``count'' separators then joining with ``new'' performs exactly ``count''
 	replacements."
+	| found |
 	(count @env0:< 0) ifTrue: [^ self ___bytesReplace___: old _: new].
 	(count @env0:= 0) ifTrue: [^ self ___unchangedResult___].
 	(old isKindOf: bytes) ifFalse: [TypeError ___signal___: 'first argument must be bytes'].
 	(new isKindOf: bytes) ifFalse: [TypeError ___signal___: 'second argument must be bytes'].
 	"Empty old: interleave new at the first ``count'' gaps (count > 0 here)."
 	(old @env0:size @env0:= 0) ifTrue: [^ self ___replaceEmptyOld___: new count: count].
-	"Guard against a gigabyte-scale result: at most ``count'' replacements happen."
+	"Guard against a gigabyte-scale result: at most ``count'' replacements
+	happen.  None at all answers the receiver unchanged, as in CPython."
+	found := (self count: old) @env0:min: count.
+	found == 0 ifTrue: [^ self ___unchangedResult___].
 	self ___checkReplaceResultLen___:
-		(self @env0:size @env0:+ (((self count: old) @env0:min: count)
-			@env0:* (new @env0:size @env0:- old @env0:size))).
+		(self @env0:size @env0:+ (found @env0:* (new @env0:size @env0:- old @env0:size))).
 	^ self ___asReceiverClass___: (new join: (self split: old _: count))
 
 ]
@@ -4720,14 +4760,16 @@ ByteArray >> split: rawSep [
 ByteArray >> split: rawSep _: maxsplit [
 	"Split bytes by separator with maximum number of splits.  A None separator
 	splits on runs of ASCII whitespace (honoring maxsplit)."
-	| sepClass sepSize mySize parts currentPart i splitCount match sep |
+	| sepClass sepSize mySize sep |
 	(rawSep @env0:== None) ifTrue: [^ self ___splitWhitespace___: maxsplit].
 	sep := self ___searchOperand___: rawSep.
 	sepClass := sep @env0:class.
 
-	"sep must be a bytes-like object (bytes / bytearray / subclasses)"
+	"sep must be a bytes-like object (bytes / bytearray / subclasses); an int
+	gets CPython's message, which names its type."
 	(sep isKindOf: bytes) ifFalse: [
-		TypeError ___signal___: 'sep must be bytes'
+		TypeError ___signal___: ('a bytes-like object is required, not '''
+			@env0:, (bytes ___pyTypeNameOf___: rawSep) @env0:, '''')
 	].
 
 	sepSize := sep @env0:size.
@@ -4737,141 +4779,22 @@ ByteArray >> split: rawSep _: maxsplit [
 	(sepSize == 0) ifTrue: [
 		ValueError ___signal___: 'empty separator'
 	].
-
-	"If maxsplit is -1 or < 0, do unlimited split"
-	(maxsplit @env0:< 0) ifTrue: [
-		^ self ___bytesSplit___: sep
-	].
-
-	parts := list ___new___.
-	currentPart := self ___translateResultClass___ ___new___.
-	i := 1.
-	splitCount := 0.
-
-	[i @env0:<= mySize] @env0:whileTrue: [
-		match := true.
-
-		"Check if we've reached maxsplit"
-		(splitCount @env0:>= maxsplit) ifTrue: [
-			match := false
-		] ifFalse: [
-			"Check if separator matches at current position"
-			((i @env0:+ (sepSize @env0:- 1)) @env0:<= mySize) ifTrue: [
-				1 @env0:to: sepSize do: [:j |
-					| myByte sepByte |
-					myByte := self @env0:at: (i @env0:+ (j @env0:- (1))).
-					sepByte := sep @env0:at: j.
-					(myByte @env0:= sepByte) ifFalse: [
-						match := false
-					]
-				]
-			] ifFalse: [
-				match := false
-			]
-		].
-
-		match ifTrue: [
-			"Found separator - add current part to list"
-			parts append: currentPart.
-			currentPart := self ___translateResultClass___ ___new___.
-			i := i @env0:+ sepSize.
-			splitCount := splitCount @env0:+ 1
-		] ifFalse: [
-			"Add byte to current part"
-			| byte newByte |
-			byte := self @env0:at: i.
-			newByte := bytes ___new___: 1.
-			newByte @env0:at: 1 put: byte.
-			currentPart := currentPart @env0:, newByte.
-			i := i @env0:+ 1
-		]
-	].
-
-	"Add final part"
-	parts append: currentPart.
-
-	^ parts
+	^ self ___splitAtSep___: sep max: maxsplit
 
 ]
 
 { #category : 'Grail-Splitting Methods' }
 ByteArray >> splitlines [
-	"Split bytes at line boundaries, return list"
-	| parts currentPart size i |
-	size := self @env0:size.
-	parts := list ___new___.
-	currentPart := self ___translateResultClass___ ___new___.
-	i := 1.
-
-	[i @env0:<= size] @env0:whileTrue: [
-		| byte |
-		byte := self @env0:at: i.
-
-		"Check for line endings"
-		(byte == 10) ifTrue: [  "LF"
-			parts append: currentPart.
-			currentPart := self ___translateResultClass___ ___new___.
-			i := i @env0:+ 1
-		] ifFalse: [
-			(byte == 13) ifTrue: [  "CR"
-				parts append: currentPart.
-				currentPart := self ___translateResultClass___ ___new___.
-				"Check for CRLF"
-				((i @env0:< size) and: [
-					(self @env0:at: (i @env0:+ 1)) == 10
-				]) ifTrue: [
-					i := i @env0:+ 2
-				] ifFalse: [
-					i := i @env0:+ 1
-				]
-			] ifFalse: [
-				"Regular character"
-				| newByte |
-				newByte := bytes ___new___: 1.
-				newByte @env0:at: 1 put: byte.
-				currentPart := currentPart @env0:, newByte.
-				i := i @env0:+ 1
-			]
-		]
-	].
-
-	"Add final part if non-empty"
-		(currentPart @env0:size @env0:> 0) ifTrue: [
-		parts append: currentPart
-	].
-
-	^ parts
+	"bytes.splitlines() -- the lines, without their LF / CR / CR LF breaks."
+	^ self ___splitLinesKeeping___: false
 
 ]
 
 { #category : 'Grail-String-like Methods' }
 ByteArray >> splitlines: keepends [
-	"bytes.splitlines(keepends) -- split at LF / CR / CRLF boundaries; when
+	"bytes.splitlines(keepends) -- split at LF / CR / CR LF boundaries; when
 	keepends is truthy the boundary bytes are retained in each line."
-	| parts current size i keep |
-	size := self @env0:size.
-	keep := keepends ___isTruthy___.
-	parts := list ___new___.
-	current := self ___translateResultClass___ ___new___.
-	i := 1.
-	[i @env0:<= size] @env0:whileTrue: [ | byte nb crlf |
-		byte := self @env0:at: i.
-		(byte @env0:= 10) ifTrue: [
-			keep ifTrue: [nb := self ___translateResultClass___ ___new___: 1. nb @env0:at: 1 put: 10. current := current @env0:, nb].
-			parts append: current. current := self ___translateResultClass___ ___new___. i := i @env0:+ 1]
-		ifFalse: [(byte @env0:= 13) ifTrue: [
-			crlf := (i @env0:< size) and: [(self @env0:at: i @env0:+ 1) @env0:= 10].
-			keep ifTrue: [
-				nb := self ___translateResultClass___ ___new___: (crlf ifTrue: [2] ifFalse: [1]).
-				nb @env0:at: 1 put: 13. crlf ifTrue: [nb @env0:at: 2 put: 10].
-				current := current @env0:, nb].
-			parts append: current. current := self ___translateResultClass___ ___new___.
-			i := i @env0:+ (crlf ifTrue: [2] ifFalse: [1])]
-		ifFalse: [
-			nb := self ___translateResultClass___ ___new___: 1. nb @env0:at: 1 put: byte. current := current @env0:, nb.
-			i := i @env0:+ 1]]].
-	(current @env0:size @env0:> 0) ifTrue: [parts append: current].
-	^ parts
+	^ self ___splitLinesKeeping___: keepends ___isTruthy___
 
 ]
 
