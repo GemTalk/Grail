@@ -4467,6 +4467,14 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 		@env0:at: #'GrailPendingClassBases'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: basesArray.
+	"NO ``metaclass='' AND A FIRST BASE THAT IS NO CLASS: CPython takes that
+	base's type as the metaclass, lifted to the most derived over every base,
+	and a Python class that is only called goes on as if it had been named
+	(importlib class >> ___implicitMetaclassOf___:, #3039)."
+	aMetaclass isNil ifTrue: [
+		((Python @env0:at: #importlib) @env0:___implicitMetaclassOf___: basesArray)
+			ifNotNil: [:implicit |
+				^ self ___grailPrepareNamespace___: implicit bases: basesArray keywords: kwargs]].
 	"A METACLASS THAT IS ONLY CALLED -- a function, or a class that is no
 	subclass of type -- gets the bases as written and decides everything
 	itself: __build_class__ refuses nothing on its behalf and calculates no
@@ -12361,7 +12369,14 @@ Object >> ___grailHeaderBases___ [
 	``class C(TypedDict)'' calls the metaclass with (_TypedDict,) -- and that
 	resolved tuple is exactly what __bases__ already holds.  So a recorded
 	non-empty header defers to __bases__ (nil), and only ``no bases written'',
-	the one case __bases__ reports as (object,), is answered here."
+	the one case __bases__ reports as (object,), is answered here.
+
+	...AND A HEADER WITH A BASE THAT IS NO CLASS, which only a metaclass that
+	is only called is handed (importlib class >> ___storageBase:metaclass:bases:).
+	Such a base names nothing through __mro_entries__, so it is its own
+	resolution, and __bases__ cannot hold it: ``class K(a)'' builds on
+	PythonInstance, and __bases__ read (object,) where CPython calls
+	``type(a)('K', (a,), ns)'' (#3039)."
 
 	| tbl arr |
 	tbl := SessionTemps @env0:current @env0:at: #'GrailPendingClassBases' otherwise: nil.
@@ -12369,7 +12384,10 @@ Object >> ___grailHeaderBases___ [
 	arr := tbl @env0:at: self otherwise: nil.
 	arr == nil ifTrue: [^ nil].
 	tbl @env0:removeKey: self ifAbsent: [nil].
-	arr @env0:isEmpty ifFalse: [^ nil].
+	(arr @env0:isEmpty or: [arr @env0:anySatisfy: [:b |
+		(b @env0:isKindOf: Behavior) not
+			and: [(b @env1:___grailMroEntriesHook___) == nil]]])
+				ifFalse: [^ nil].
 	^ tuple @env0:withAll: arr
 
 ]

@@ -3130,14 +3130,6 @@ ClassDefAst >> ___hdrTempForKeyword___: aKeyword [
 ]
 
 { #category : 'Grail-code generation' }
-ClassDefAst >> ___headerMayNameMetaclass___ [
-	"Does the header write ``metaclass='', or a ``**splat'' that may hold it?"
-
-	^ self ___hasKeywordSplat___ or: [self ___headerMetaclassKeyword___ notNil]
-
-]
-
-{ #category : 'Grail-code generation' }
 ClassDefAst >> ___headerMetaclassKeyword___ [
 	"The header's ``metaclass='' keyword node, or nil."
 
@@ -9134,17 +9126,25 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst inBasesEmit: true.
 		[self printSuperclassOn: e]
 			ensure: [CallAst inBasesEmit: (savedBasesFlag == true)]]].
-	"A header that may name a metaclass asks the runtime which class to build
-	on: a metaclass that is only called is handed the bases as written, and a
-	base that is no class must not be subclassed (importlib class >>
-	___storageBase:metaclass:)."
-	(self ___headerMayNameMetaclass___ and: [bases notEmpty]) ifTrue: [
+	"A header with bases asks the runtime which class to build on: a metaclass
+	that is only called is handed the bases as written, and a base that is no
+	class must not be subclassed (importlib class >>
+	___storageBase:metaclass:bases:).  Every header with bases, not only one
+	that names a metaclass: with no keyword, CPython takes the metaclass from
+	the first base, and a first base that is no class can name a class that is
+	only called (#3039).  The same bases __prepare__ is handed."
+	bases notEmpty ifTrue: [
 		| written |
 		written := superclass.
 		superclass := [e paren: [
-			e send: #'___storageBase:metaclass:' env: 0
+			e send: #'___storageBase:metaclass:bases:' env: 0
 				to: [self ___emitImportlibOn___: e]
-				with: {written. [self ___emitHeaderMetaclassOn___: e]}]]].
+				with: {
+					written.
+					[self ___emitHeaderMetaclassOn___: e].
+					[e var: ((bases size = 1 and: [self ___hasStarredBase___ not])
+						ifTrue: ['___hdrBases___']
+						ifFalse: ['___hdrResolved___'])]}]]].
 	"``___subclass___:'' is an env-1 method on Class (see Class.gs).
 	The bare send used to work for built-in classes whose metaclass
 	chain reached Class via env-0 dispatch, but Grail-built parents
