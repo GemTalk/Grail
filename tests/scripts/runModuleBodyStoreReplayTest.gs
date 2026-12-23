@@ -15,7 +15,9 @@ output pushnew runModuleBodyStoreReplayTest.out
 ! ``IPv4Address._constants = _IPv4Constants'' made is_private raise.  Those
 ! stores are now recorded for replay on warm-bind; this script is what stops
 ! that from regressing.  Covered: a name the body did not define, one it did,
-! and a store through setattr().
+! a store through setattr(), and (#3068) an instance of one of the module's
+! own classes -- CPython's logging ends with ``Logger.root = root'' and
+! ``Logger.manager = Manager(Logger.root)'', and only plain data was replayed.
 iferr 1 where
 iferr 2 output pop
 iferr 3 where
@@ -72,7 +74,7 @@ check := [:label :bool | bool ifFalse: [failures add: label]].
         value: mod == (UserGlobals at: #'Grail_mbs_module').
   check value: 'B: every module-body store took in the fresh session'
         value: (((mod @env1:values) @env1:__repr__) asString
-          = '(''module-level'', ''reassigned at module level'', 1)').
+          = '(''module-level'', ''reassigned at module level'', 1, ''A'', True, ''Manager'', True, {})').
 ] @env0:on: AbstractException do: [:ex |
   failures add: 'B: raised ' , ex class name asString , ': ' ,
     ((ex messageText ifNil: ['']) asString copyFrom: 1
