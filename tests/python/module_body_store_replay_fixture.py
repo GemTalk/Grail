@@ -12,6 +12,16 @@ gone -- Jinja2's ``Environment.template_class = Template`` made every
 render_template_string fail outside the deploying gem, and ipaddress's
 ``IPv4Address._constants = _IPv4Constants`` made is_private raise (#1242).
 
+A store of an INSTANCE of one of the module's own classes survives too, as
+CPython's logging needs (#3068):
+
+    root = A()
+    A.root = root                 # also a module global: the same object
+    A.manager = Manager(A.root)   # reachable only through the class
+
+Only plain data was replayed before, so both read as missing in a fresh
+session, and every getLogger() raised there.
+
 Driven from tests/scripts/runModuleBodyStoreReplayTest.gs.  Running this file
 directly checks the values under real CPython.
 """
@@ -21,13 +31,29 @@ class A:
     declared = "body"
 
 
+class Manager:
+    def __init__(self, root):
+        self.root = root
+        self.registry = {}
+        self.disable = 0
+
+
 A.later = "module-level"
 A.declared = "reassigned at module level"
 setattr(A, "via_setattr", 1)
 
+root = A()
+A.root = root
+A.manager = Manager(A.root)
+
 
 def values():
-    return (A.later, A.declared, A.via_setattr)
+    stored_root = getattr(A, 'root', None)
+    manager = getattr(A, 'manager', None)
+    return (A.later, A.declared, A.via_setattr,
+            type(stored_root).__name__, stored_root is root,
+            type(manager).__name__, getattr(manager, 'root', None) is root,
+            getattr(manager, 'registry', None))
 
 
 RESULTS = {}
@@ -39,7 +65,8 @@ def check(name, got, want):
 
 if __name__ == '__main__':
     check('every_module_body_store_took',
-          values(), ('module-level', 'reassigned at module level', 1))
+          values(), ('module-level', 'reassigned at module level', 1,
+                     'A', True, 'Manager', True, {}))
     for _name in sorted(RESULTS):
         _v = RESULTS[_name]
         print('%-4s %s' % ('OK' if _v is True else 'FAIL', _name),
