@@ -1800,6 +1800,28 @@ def _signature_is_builtin(obj):
                                 _types.MethodWrapperType, _types.ClassMethodDescriptorType)))
 
 
+def _signature_builtins_table_key(obj, name, table):
+    """The table's key for a built-in type's method bound to a class, or name.
+
+    GRAIL: such a method is qualified by the class it is bound to --
+    ``C.__subclasshook__'', ``C.__instancecheck__'' -- as CPython's is, while the
+    table keys it by the builtin type that defines it: object's, or type's.
+    CPython reads the text off the method itself.  The defining type is the
+    first builtin with the method on the class's mro, then on its metaclass's,
+    which is where attribute lookup on a class finds a non-data descriptor."""
+    import builtins as _builtins
+    cls = getattr(obj, '__self__', None)
+    method = getattr(obj, '__name__', None)
+    if (type(obj) is not _types.BuiltinFunctionType or not isinstance(cls, type)
+            or not isinstance(method, str)):
+        return name
+    for klass in cls.__mro__ + type(cls).__mro__:
+        if method in vars(klass) and getattr(_builtins, klass.__name__, None) is klass:
+            key = klass.__name__ + '.' + method
+            return key if key in table else name
+    return name
+
+
 def _signature_from_builtins_table(obj, kind, skip_bound_arg):
     """The Signature of one of the builtins (a function of the builtins module,
     a builtin type, or a method of one) from the text CPython's own carries --
@@ -1810,6 +1832,8 @@ def _signature_from_builtins_table(obj, kind, skip_bound_arg):
     import builtins as _builtins
     from _grail_text_signatures import TEXT_SIGNATURES
     name = getattr(obj, '__qualname__', None)
+    if isinstance(name, str) and name not in TEXT_SIGNATURES:
+        name = _signature_builtins_table_key(obj, name, TEXT_SIGNATURES)
     if not isinstance(name, str) or name not in TEXT_SIGNATURES:
         return None
     head = name.partition('.')[0]

@@ -172,6 +172,18 @@ MethodBinding >> __name__ [
 
 { #category : 'Grail-Attribute Access' }
 MethodBinding >> __qualname__ [
+	"A built-in type's method bound by its descriptor is qualified as CPython's
+	builtin method is (meth_get__qualname__): by the class it is bound to, or by
+	the type of the instance -- ``vars(dict)['fromkeys'].__get__(None, dict)''
+	is ``dict.fromkeys'', where the method's own qualname named the Smalltalk
+	``KeyValueDictionary class''."
+
+	(self @env0:___nativeTypeName___ @env0:= 'builtin_function_or_method') ifTrue: [ | owner |
+		owner := instance @env0:isBehavior
+			ifTrue: [instance]
+			ifFalse: [builtins @env1:instance @env1:type: instance].
+		^ ((owner @env1:__qualname__) @env0:asString @env0:, '.'
+			@env0:, self __name__ @env0:asString) @env0:asUnicodeString].
 	^ self ___boundMeta___: #'__qualname__'
 
 ]

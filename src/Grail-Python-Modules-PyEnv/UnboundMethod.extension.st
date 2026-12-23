@@ -1123,6 +1123,29 @@ UnboundMethod >> ___isBuiltinStrMethod___ [
 
 ]
 
+{ #category : 'Grail-Python Names' }
+UnboundMethod >> ___isNativeOwner___: aClass [
+	"Is aClass -- or, for a Smalltalk metaclass with no Python module, the class
+	it belongs to -- one of Grail's stand-ins for a BUILT-IN type: Behavior,
+	which holds what CPython keeps in type's dict, a class the builtins module
+	names, or a kernel class with no Python name at all (CharacterCollection
+	behind str)?  Not a Python class, and not a Smalltalk class standing in for
+	a class of another module: EnumType's methods are enum's, written in Python
+	in CPython, and datetime's are its own."
+
+	| cls module |
+	cls := aClass.
+	cls == Behavior ifTrue: [^ true].
+	(self ___isPythonClass___: cls) ifTrue: [^ false].
+	module := self ___pyModuleStringOf___: cls.
+	(module @env0:isNil and: [cls @env0:isMeta]) ifTrue: [
+		cls := cls @env0:thisClass.
+		(self ___isPythonClass___: cls) ifTrue: [^ false].
+		module := self ___pyModuleStringOf___: cls].
+	^ module @env0:isNil or: [module @env0:= 'builtins']
+
+]
+
 { #category : 'Grail-Instance Creation' }
 UnboundMethod >> ___isPythonClass___: aClass [
 	"Defined by a Python class statement (ClassDefAst's stamp), as opposed to a
@@ -1395,6 +1418,17 @@ UnboundMethod >> ___namedByType___: aClass [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	holder == nil ifTrue: [^ false].
 	^ (holder @env0:dynamicInstVarAt: #'___methodsNamedByType___') == true
+
+]
+
+{ #category : 'Grail-Python Names' }
+UnboundMethod >> ___nearestImplementor___ [
+	"The nearest class in definingClass's own chain that defines the selector,
+	in any spelling, or nil."
+
+	^ self ___nearestImplementorOf___: selector
+		family: (self ___selectorFamilyFor___: selector string: selector @env0:asString)
+		in: definingClass
 
 ]
 
