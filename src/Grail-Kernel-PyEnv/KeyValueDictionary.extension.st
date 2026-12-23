@@ -327,27 +327,28 @@ KeyValueDictionary >> ___absentMarker___ [
 
 { #category : 'Grail-Private' }
 KeyValueDictionary >> ___dictGet___: key _: default [
-	"Return the value for key if key is in the dictionary, else default"
+	"Return the value for key if key is in the dictionary, else default.
+	One probe of the table, as in __getitem__: says why."
 
-	| hasKey |
-	hasKey := self @env0:includesKey: key.
-	hasKey ifFalse: [key ___requireHashableAsDictKey___].
-	hasKey ifTrue: [
-		^ self @env0:at: key
-	].
+	| absent value |
+	absent := self ___absentMarker___.
+	value := self @env0:at: key otherwise: absent.
+	value @env0:== absent ifFalse: [^ value].
+	key ___requireHashableAsDictKey___.
 	^ default
 
 ]
 
 { #category : 'Grail-Private' }
 KeyValueDictionary >> ___dictSetdefault___: key _: default [
-	"If key is in the dictionary, return its value. If not, insert key with value default and return default"
+	"If key is in the dictionary, return its value. If not, insert key with
+	value default and return default.  One probe for a key that is present,
+	as in __getitem__: says why."
 
-	| hasKey |
-	hasKey := self @env0:includesKey: key.
-	hasKey ifTrue: [
-		^ self @env0:at: key
-	].
+	| absent value |
+	absent := self ___absentMarker___.
+	value := self @env0:at: key otherwise: absent.
+	value @env0:== absent ifFalse: [^ value].
 	key ___requireHashableAsDictKey___.
 	self @env0:at: key put: default.
 	^ default
@@ -634,7 +635,7 @@ KeyValueDictionary >> __dict__ [
 KeyValueDictionary >> __eq__: other [
 	"Return True if dictionaries have the same (key, value) pairs"
 
-	| mySize otherSize |
+	| mySize otherSize absent |
 	"Identity fast path: also sidesteps a NaN key's value being
 	fundamentally unretrievable by GemStone's native hash lookup (see
 	the keysAndValuesDo: comment below) when self and other are the
@@ -665,20 +666,23 @@ KeyValueDictionary >> __eq__: other [
 		^ false
 	].
 	
+	"ONE lookup per key, as CPython's dict_equal makes: at:otherwise: probes
+	the table once, where includesKey: followed by at: probed it twice and
+	so ran a key's __eq__ twice.  A key whose __eq__ has a side effect sees
+	the difference: test_ordered_dict's test_issue119004_attribute_error
+	deletes a key from inside the SECOND call, which must come from the
+	order check in OrderedDict.__eq__, not from this one."
+	absent := self ___absentMarker___.
 	self @env0:keysAndValuesDo: [:key :value |
 		| found otherValue |
-		"IEEE NaN is never = to itself, so a NaN key can hit an
-		inconsistent state in GemStone's native hash lookup (includesKey:
-		can report true via a hash-bucket match while the follow-up at:
-		then fails to confirm it by =, raising rtErrKeyNotFound) --
-		treat ANY failure from the fast path as a miss and fall back to
-		an identity-first manual scan, matching CPython's key-lookup
-		semantics (identity before ==; test_float.py's
-		test_float_containment: {nan: None} == {nan: None})."
+		"IEEE NaN is never = to itself, so a NaN key is not found by
+		GemStone's native hash lookup; treat a miss, or ANY failure from
+		the fast path, by falling back to an identity-first manual scan,
+		matching CPython's key-lookup semantics (identity before ==;
+		test_float.py's test_float_containment: {nan: None} == {nan: None})."
 		found := false.
-		[(other @env0:includesKey: key) ifTrue: [
-			otherValue := other @env0:at: key.
-			found := true]]
+		[otherValue := other @env0:at: key otherwise: absent.
+		found := otherValue @env0:~~ absent]
 			@env0:on: Error do: [:ex |
 				"CONVERT a stack overflow to RecursionError HERE -- do not merely
 				re-pass it.  With the ERROR flavour enabled (importlib
@@ -730,11 +734,17 @@ KeyValueDictionary >> __eq__: other [
 
 { #category : 'Grail-Subscript Protocol' }
 KeyValueDictionary >> __getitem__: key [
-	"Return the value for key. Raises KeyError if key is not in the dictionary"
+	"Return the value for key. Raises KeyError if key is not in the dictionary.
 
-	| hasKey |
-	hasKey := self @env0:includesKey: key.
-	hasKey ifFalse: [
+	ONE probe of the table, as CPython makes: includesKey: followed by at:
+	probed it twice, so a key that is equal but not identical to the stored
+	one had its __eq__ run twice for every d[key].  at:otherwise: goes
+	through the same hashFunction: and compareKey:with: as the other two."
+
+	| absent value |
+	absent := self ___absentMarker___.
+	value := self @env0:at: key otherwise: absent.
+	value @env0:== absent ifTrue: [
 		key ___requireHashableAsDictKey___.
 		"__missing__ protocol: a dict SUBCLASS may define __missing__(key) to
 		supply/raise for absent keys (base dict has none).  An instance-var
@@ -749,7 +759,7 @@ KeyValueDictionary >> __getitem__: key [
 			^ self ___callTypeAttr___: ___fn with: { key }].
 		KeyError ___signal___: key
 	].
-	^ self @env0:at: key
+	^ value
 
 ]
 

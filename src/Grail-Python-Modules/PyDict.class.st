@@ -240,15 +240,22 @@ PyDict >> associationsDo: aBlock [
 { #category : 'Grail-Mutation' }
 PyDict >> at: aKey put: aValue [
 	"Append the key to the order list on FIRST insertion; an update leaves
-	its position unchanged (CPython semantics).  includesKey: is the O(1)
-	hash probe, so this adds no scan.  During a rebuild, re-inserted entries
-	are already in `order` -- skip the bookkeeping."
+	its position unchanged (CPython semantics).  During a rebuild, re-inserted
+	entries are already in `order` -- skip the bookkeeping.
 
-	| isNew |
+	Whether the key was new is read off the size, not asked of includesKey:
+	beforehand.  That was a second probe of the table, so storing under a key
+	equal to, but not identical with, the stored one ran its __eq__ twice
+	where CPython's insertdict runs it once; and it was the cost of every
+	insert.  ``super size'' is the table's own count: a subclass's size may do
+	more (PyFrameLocals refreshes from its frame), which has no place between
+	the store and its bookkeeping."
+
+	| oldSize |
 	rehashing == true ifTrue: [^ super at: aKey put: aValue].
-	isNew := (self includesKey: aKey) not.
+	oldSize := super size.
 	super at: aKey put: aValue.
-	isNew ifTrue: [self ___appendToOrder___: aKey. self ___bumpVersion___].
+	super size > oldSize ifTrue: [self ___appendToOrder___: aKey. self ___bumpVersion___].
 	^ aValue
 
 ]
