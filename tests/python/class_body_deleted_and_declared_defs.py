@@ -112,6 +112,67 @@ check('del: in a class built by a method',
       lambda: Host().build(), (False, 'inner'))
 
 
+# --- a bare eval() default of a def the body deletes (#3036) ---------------
+# The default is evaluated in the class body, so a bare eval() there reads
+# the class namespace.  IR read past it: the module's ``shade'' below, or
+# NameError for a name only the class binds.
+
+shade = 'module'
+
+
+class EvalDefault:
+    shade = 'class'
+    only = 'only class'
+    def m(self, k=eval('shade'), *, j=eval('only')):
+        return k, j
+    g = m
+    del m
+
+check('eval default: at module level',
+      lambda: EvalDefault().g(), ('class', 'only class'))
+
+
+def eval_default_in_function():
+    shade = 'function'
+
+    class Local:
+        shade = 'class'
+        only = 'only class'
+        def m(self, k=eval('shade'), *, j=eval('only')):
+            return k, j
+        g = m
+        del m
+    return Local().g()
+
+check('eval default: in a method-local class',
+      eval_default_in_function, ('class', 'only class'))
+
+
+class EvalDefaultHost:
+    def build(self):
+        class Inner:
+            shade = 'class'
+            def m(self, k=eval('shade')):
+                return k
+            g = m
+            del m
+        return Inner().g()
+
+check('eval default: in a class built by a method',
+      lambda: EvalDefaultHost().build(), 'class')
+
+
+class EvalDefaultInList:
+    shade = 'class'
+    def m(self, k=[eval('shade')]):
+        return k
+    g = m
+    del m
+
+check('eval default: inside a list display',
+      lambda: EvalDefaultInList().g(), ['class'])
+
+
 # --- an alias made before the del ------------------------------------------
 
 class NullSession:
