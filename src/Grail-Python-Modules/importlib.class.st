@@ -6908,6 +6908,46 @@ importlib class >> ___hasMroHook___: aClass [
 	^ aClass @env1:___grailMetaclassOverridesMro___: meta
 ]
 
+{ #category : 'Grail-Class Construction' }
+importlib class >> ___implicitMetaclassOf___: bases [
+	"The metaclass a class statement with no ``metaclass='' takes from bases
+	whose FIRST is no class, when that is a Python class that is only called;
+	otherwise nil, and the statement goes on as before.
+
+	CPython's __build_class__ takes ``type(bases[0])'' as the metaclass and,
+	when that is a class, lifts it to the most derived metaclass of every base
+	(_PyType_CalculateMetaclass), refusing a conflict.  So ``class C(a)'' over
+	an instance a of a plain class NotMeta is ``NotMeta('C', (a,), ns)'', and
+	``class F(object(), c)'' starts at object and is lifted to type(c).  Grail
+	refused every such statement: ``cannot subclass a non-class base (NotMeta)''
+	(test_descr test_metaclass).
+
+	A first base that is a class is the ordinary statement, decided elsewhere,
+	and one that names a class through __mro_entries__ is substituted before
+	any metaclass is asked.
+
+	A BUILT-IN WINNER is not answered.  ``class X(some_function)'' or
+	``class X(0)'' calls ``function(...)'' or ``int(...)'' in CPython, which
+	refuse the arguments; Grail keeps its own refusal for those, ``cannot
+	subclass a non-class base'', rather than call a built-in type with a class
+	statement's arguments.  A conflict is refused whatever the winner, as
+	CPython refuses it before calling anything."
+
+	| first meta winner |
+	(bases isKindOf: SequenceableCollection) ifFalse: [^ nil].
+	bases isEmpty ifTrue: [^ nil].
+	first := bases at: 1.
+	(first isKindOf: Behavior) ifTrue: [^ nil].
+	(first @env1:___grailMroEntriesHook___) == nil ifFalse: [^ nil].
+	meta := (builtins @env1:instance) @env1:type: first.
+	(meta isKindOf: Behavior) ifFalse: [^ nil].
+	winner := self ___calledMetaclass: meta winnerOver: bases.
+	((winner isKindOf: Behavior) and: [(winner @env1:___grailIsPythonClass___) == true]) ifFalse: [^ nil].
+	(self ___isCallableMetaclass___: winner) ifFalse: [^ nil].
+	^ winner
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___importCodecsForLookup___ [
 	"Import the codecs module so a SHIPPED codec is reachable from
@@ -16175,8 +16215,18 @@ importlib class >> ___starExportNamesFor___: aModuleAst [
 
 { #category : 'Grail-Class Construction' }
 importlib class >> ___storageBase: aBase metaclass: aMetaclass [
-	"The class a class statement whose header names aMetaclass builds its
-	Smalltalk class on, given aBase, the one it would build on otherwise.
+	"The two-argument form, which code compiled before the header's bases were
+	passed still sends: no bases, so no metaclass is taken from them."
+
+	^ self ___storageBase: aBase metaclass: aMetaclass bases: nil
+
+]
+
+{ #category : 'Grail-Class Construction' }
+importlib class >> ___storageBase: aBase metaclass: aMetaclass bases: bases [
+	"The class a class statement builds its Smalltalk class on, given aBase,
+	the one it would build on otherwise, the header's ``metaclass='' (nil when
+	there is none) and the bases __prepare__ is handed.
 
 	A metaclass that is only CALLED (___isCallableMetaclass___:) is handed the
 	bases as written, and they need not be classes: ``class A(0, 1,
@@ -16185,10 +16235,15 @@ importlib class >> ___storageBase: aBase metaclass: aMetaclass [
 	on 0 was ``cannot subclass a non-class base''.  So a base that is no class,
 	and names none through __mro_entries__, gives way to PythonInstance, the
 	root of ``class A:'', and the metaclass is still handed the header's bases
-	(___grailHeaderBases___)."
+	(___grailHeaderBases___).
+
+	With no keyword, the metaclass is the one CPython takes from the bases
+	(___implicitMetaclassOf___:), which is only ever a called one when the
+	first base is no class (#3039)."
 
 	(aBase isKindOf: Behavior) ifTrue: [^ aBase].
-	(self ___isCallableMetaclass___: aMetaclass) ifFalse: [^ aBase].
+	(self ___isCallableMetaclass___:
+		(aMetaclass ifNil: [self ___implicitMetaclassOf___: bases])) ifFalse: [^ aBase].
 	(aBase @env1:___grailMroEntriesHook___) == nil ifFalse: [^ aBase].
 	^ PythonInstance
 
