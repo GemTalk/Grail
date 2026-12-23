@@ -1382,7 +1382,10 @@ test.test_hmac
 #                                     .pyc (5)
 #   zoneinfo      24t 23E 1s [277]    Grail ships no tz database (21);
 #                                     test_zoneinfo.test_zoneinfo skips on
-#                                     import because there is no lzma
+#                                     import because there is no lzma.  OK
+#                                     since 2026-12-23: zoneinfo is CPython
+#                                     3.14.8's, over the system tz database;
+#                                     the lzma skip remains
 #
 #   unittest and zipfile re-measured 2026-12-20 for test_pydoc's PR, which
 #   made unittest run a test's cleanups after a failing setUp and made
