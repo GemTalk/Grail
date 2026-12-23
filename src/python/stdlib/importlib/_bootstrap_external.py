@@ -163,10 +163,10 @@ def _install(_bootstrap_module):
     """Install the path-based import components.
 
     CPython's appends FileFinder's path hook to sys.path_hooks and PathFinder
-    to sys.meta_path.  Grail's import system runs its path search itself,
-    after the meta path, so those components are always installed; adding
-    them again would send every later import through the Python-level
-    PathFinder as well.  So this installs nothing.  CPython also records
+    to sys.meta_path.  Grail's import system runs its path search itself, and
+    sys gives sys.meta_path its PathFinder entry at the list's first read
+    (#3091), so those components are always installed; adding them again
+    would put a second PathFinder in the list.  So this installs nothing.  CPython also records
     ``_bootstrap_module``; nothing here reads it, and a deployed module would
     commit it.
     """

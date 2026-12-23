@@ -23,6 +23,7 @@ import tempfile
 ROOT = tempfile.mkdtemp()
 PKG = 'zz_meta_after_pkg'
 MOD = 'zz_meta_after_mod'
+SIX = 'zz_meta_after_six'
 
 
 def _write(rel, text=''):
@@ -35,6 +36,8 @@ def _write(rel, text=''):
 _write(os.path.join(PKG, '__init__.py'), 'WHERE = "path"\n')
 _write(os.path.join(PKG, 'sub.py'), 'WHERE = "path"\n')
 _write(MOD + '.py', 'WHERE = "path"\n')
+# six's shape: a module on the path that calls itself a package.
+_write(SIX + '.py', '__path__ = []\nWHERE = "path"\n')
 
 
 class _Loader(importlib.abc.Loader):
@@ -56,6 +59,23 @@ class Recorder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path, target=None):
         self.asked.append(fullname)
         if fullname in self.supplies:
+            return importlib.util.spec_from_loader(fullname, _Loader())
+        return None
+
+
+class SixLike(importlib.abc.MetaPathFinder):
+    """six's importer, which six APPENDS to sys.meta_path: it fabricates
+    ``six.moves`` (a package) and the modules under it."""
+
+    def __init__(self):
+        self.asked = []
+
+    def find_spec(self, fullname, path, target=None):
+        self.asked.append(fullname)
+        if fullname == SIX + '.moves':
+            return importlib.util.spec_from_loader(fullname, _Loader(),
+                                                   is_package=True)
+        if fullname == SIX + '.moves.sub':
             return importlib.util.spec_from_loader(fullname, _Loader())
         return None
 
@@ -133,6 +153,17 @@ def a_from_import_asks_it_for_a_missing_submodule():
         return ns['other'].WHERE == 'finder' and f.asked == [PKG + '.other']
 
 
+def a_six_like_appended_importer_fabricates_a_package_and_its_child():
+    with Installed(SixLike()) as f:
+        __import__(SIX + '.moves.sub')
+        ns = {}
+        exec('from %s.moves import sub' % SIX, ns)
+        return (sys.modules[SIX].WHERE == 'path'
+                and sys.modules[SIX + '.moves.sub'].WHERE == 'finder'
+                and ns['sub'] is sys.modules[SIX + '.moves.sub']
+                and f.asked == [SIX + '.moves', SIX + '.moves.sub'])
+
+
 def a_finder_still_missing_raises_module_not_found():
     with Installed(Recorder()) as f:
         try:
@@ -161,6 +192,7 @@ CHECKS = [
     an_appended_finder_is_asked_for_what_the_path_misses,
     an_appended_finder_supplies_a_missing_submodule,
     a_from_import_asks_it_for_a_missing_submodule,
+    a_six_like_appended_importer_fabricates_a_package_and_its_child,
     a_finder_still_missing_raises_module_not_found,
     a_finder_inserted_first_wins_over_the_path,
     a_finder_inserted_before_path_finder_wins_over_the_path,

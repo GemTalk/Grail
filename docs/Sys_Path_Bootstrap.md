@@ -146,22 +146,33 @@ an earlier `import flask` that was committed, records the bundled copy, and a
 different file under that name is then refused with the message that names
 `gemdb.modules.forget`. A fresh app namespace has nothing deployed.
 
-## `sys.meta_path` sits ABOVE the path search
+## `sys.meta_path` and the path search: PathFinder's place
 
-Finders installed in `sys.meta_path` (PEP 302 / PEP 451) are consulted, and they
-are consulted **before** the path search above — CPython's order, where the path
-search is itself just the last `meta_path` entry (`PathFinder`). The full order
-an `import` takes:
+Finders installed in `sys.meta_path` (PEP 302 / PEP 451) are consulted in list
+order, and the path search above runs at the place of the list's `PathFinder`
+entry — CPython's order, where the path search is itself just the last
+`meta_path` entry. So a finder inserted before `PathFinder` (`insert(0, f)`) is
+asked before the path search, and a finder APPENDED is asked only for what the
+path search missed (#3091). Grail's list is `[GrailBuiltinImporter]` until
+Python first reads it, and `sys >> meta_path` then appends
+`importlib.machinery.PathFinder`, which stands for the native search. The full
+order an `import` takes:
 
 | # | Step | Where |
 | --- | --- | --- |
 | 1 | the `sys.modules` cache (and Grail's Smalltalk-native modules) | `importlib class >> lookupModule:` |
-| 2 | `sys.meta_path`, `GrailBuiltinImporter` first | `importlib class >> ___findViaMetaPath___:` |
-| 3 | the path search in the table above, then PEP 420 namespace packages, `.so`, the shim backends | `importlib class >> ___moduleNameToPath___:` and the rest of `___import__:kw:` |
+| 2 | `sys.meta_path` up to its `PathFinder` entry, `GrailBuiltinImporter` first | `importlib class >> ___findViaMetaPath___:` |
+| 3 | the path search in the table above, then PEP 420 namespace packages, `.so`, the shim backends, `sys.path_hooks` | `importlib class >> ___moduleNameToPath___:` and the rest of `___import__:kw:` |
+| 4 | `sys.meta_path` after its `PathFinder` entry | `importlib class >> ___findViaMetaPathAfterPath___:` |
 
-Step 2 is what makes `import six.moves.urllib.parse` work: `six` installs a
-meta-path importer that *fabricates* its `six.moves.*` modules, so there is
-nothing on disk for step 3 to find.
+A list with no `PathFinder` entry — one assigned before anything read it, or
+one the entry was removed from — has every finder asked at step 2, before the
+path search, and nothing at step 4. The search still runs: CPython would import
+nothing from such a list, but Grail's native import always searches.
+
+A finder is what makes `import six.moves.urllib.parse` work: `six` appends a
+meta-path importer that *fabricates* its `six.moves.*` modules, so step 3 finds
+nothing on disk (`six` sets `__path__ = []`) and step 4 asks the importer.
 
 **`GrailBuiltinImporter` is why step 2 cannot shadow Grail's `os` or
 `traceback`.** It is seeded at `sys.meta_path[0]` and serves exactly Grail's own
