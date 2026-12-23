@@ -330,6 +330,35 @@ UnboundMethod class >> definingClass: aClass selector: aSym [
 
 ]
 
+{ #category : 'Grail-Annotations' }
+UnboundMethod >> ___annotationsCacheName___ [
+	"See BoundMethod >> ___annotationsCacheName___."
+
+	^ selector @env0:asString
+
+]
+
+{ #category : 'Grail-Annotations' }
+UnboundMethod >> ___annotationsCacheOwner___ [
+	"The class this method's tables are read from -- see BoundMethod >>
+	___annotationsCacheOwner___."
+
+	^ self ___metadataClass___
+
+]
+
+{ #category : 'Grail-Annotations' }
+UnboundMethod >> ___annotationsCacheToken___ [
+	"This method's interned annotate function, or None -- see BoundMethod >>
+	___annotationsCacheToken___."
+
+	| cls |
+	cls := self ___metadataClass___.
+	cls == nil ifTrue: [^ nil].
+	^ self ___internedAnnotateForClass___: cls
+
+]
+
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___annotationsForClass___: aClass [
 	"The dict computed by the first ___methodAnnotationsTable___ entry named by
@@ -1101,6 +1130,30 @@ UnboundMethod >> ___grailVarargsSelector___ [
 	reaches."
 
 	^ ('_' @env0:, selector @env0:asString @env0:, ':kw:') @env0:asSymbol
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___internedAnnotateForClass___: cls [
+	"The annotate function of this method on cls, interned for the session per
+	(class, name) -- __annotate__ says why -- or None when nothing is annotated.
+	Shares BoundMethod's memo, so ``C.m'' and ``C().m'' answer one object."
+
+	| store perClass fn |
+	store := SessionTemps @env0:current
+		@env0:at: #'GrailMethodAnnotateCache'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
+	perClass := store @env0:at: cls ifAbsentPut: [KeyValueDictionary @env0:new].
+	fn := perClass @env0:at: selector @env0:asString otherwise: nil.
+	fn == nil ifFalse: [^ fn].
+	fn := self ___rawAnnotateForClass___: cls.
+	"None for a def with no annotations, as CPython's function.__annotate__
+	answers -- and what functools.update_wrapper and reprlib.recursive_repr
+	copy onto a wrapper, which test_reprlib's test_assigned_attributes then
+	compares by identity.  None is a singleton, so it needs no memo entry."
+	fn == nil ifTrue: [^ None].
+	perClass @env0:at: selector @env0:asString put: fn.
+	^ fn
 
 ]
 
@@ -1891,27 +1944,14 @@ UnboundMethod >> __annotate__ [
 	including the memoization -- check_wrapper asserts the wrapper and the
 	wrapped share the very same object -- and None when nothing is annotated."
 
-	| store perClass cls fn |
+	| cls |
 	self ___lacksAnnotations___ ifTrue: [
 		^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
 			@env0:, ''' object has no attribute ''__annotate__'''].
 	cls := self ___metadataClass___.
 	cls == nil ifTrue: [
 		AttributeError ___signal___: 'method has no attribute ''__annotate__'''].
-	store := SessionTemps @env0:current
-		@env0:at: #'GrailMethodAnnotateCache'
-		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
-	perClass := store @env0:at: cls ifAbsentPut: [KeyValueDictionary @env0:new].
-	fn := perClass @env0:at: selector @env0:asString otherwise: nil.
-	fn == nil ifFalse: [^ fn].
-	fn := self ___rawAnnotateForClass___: cls.
-	"None for a def with no annotations, as CPython's function.__annotate__
-	answers -- and what functools.update_wrapper and reprlib.recursive_repr
-	copy onto a wrapper, which test_reprlib's test_assigned_attributes then
-	compares by identity.  None is a singleton, so it needs no memo entry."
-	fn == nil ifTrue: [^ None].
-	perClass @env0:at: selector @env0:asString put: fn.
-	^ fn
+	^ self ___internedAnnotateForClass___: cls
 
 ]
 
@@ -1939,7 +1979,9 @@ UnboundMethod >> __annotations__ [
 			self ___lacksAnnotations___ ifTrue: [
 				^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
 					@env0:, ''' object has no attribute ''__annotations__'''].
-			self ___annotationsForClass___: self ___metadataClass___]
+			"The same dict on every read this session (#2922)."
+			BoundMethod @env0:___sessionAnnotationsOf___: self
+				compute: [self ___annotationsForClass___: self ___metadataClass___]]
 
 ]
 
