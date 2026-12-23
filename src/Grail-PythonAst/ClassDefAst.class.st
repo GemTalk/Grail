@@ -1474,6 +1474,27 @@ ClassDefAst >> ___classHeaderTemps___ [
 ]
 
 { #category : 'Grail-code generation' }
+ClassDefAst >> ___closureCellSetterNames___ [
+	"The enclosing-function variables this class statement stores a SETTER
+	cell for: every one its methods read (CallAst classCapturedNames), then
+	any one they only write -- each once.
+
+	All of them and not only the written ones, so that
+	``m.__closure__[i].cell_contents = v'' writes the binding for a name the
+	methods only read, as CPython's does (#2919, ___emitClosureCellStoresOn:
+	className:saved:savedWrite:)."
+
+	| names |
+	names := OrderedCollection new.
+	(CallAst classCapturedNames ifNil: [#()]) do: [:cap |
+		(names includes: cap asSymbol) ifFalse: [names add: cap asSymbol]].
+	(CallAst classCapturedWriteNames ifNil: [#()]) do: [:cap |
+		(names includes: cap asSymbol) ifFalse: [names add: cap asSymbol]].
+	^ names
+
+]
+
+{ #category : 'Grail-code generation' }
 ClassDefAst >> ___codeTableKeyFor___: aDef [
 	"The ___methodCodeTable___ key for aDef: the selector its UnboundMethod
 	looks itself up by.  A property's setter and deleter compile under their own
@@ -2181,7 +2202,7 @@ ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapt
 		ifTrue: [
 			CallAst classCapturedNames do: [:cap |
 				e statement: [
-				e send: #'___pyAttrStore___:put:' env: 1 to: [e var: clsName] with: {
+				e send: #'___grailStoreClassCell___:put:' env: 1 to: [e var: clsName] with: {
 					[e symbol: '___cell_' , cap asString , '___'].
 					[e block: [
 				"The store's VALUE is `cap` read in THIS classdef's enclosing
@@ -2229,30 +2250,35 @@ ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapt
 						e classCell: cap.
 						savedCapturedNames add: cap asSymbol]
 					ifFalse: [self ___emitCellReaderFor___: cap asSymbol on: e]]]]}]]].
-	"SETTER CELLS: for every enclosing-function local a method body ASSIGNS
-	(``nonlocal x; x = ...''), store a one-arg block that writes the binding
-	BY REFERENCE, so the mutation reaches the enclosing scope (a method
-	string-compiles with no lexical link to the outer temp, so it cannot
-	assign it directly -- test_dict test_str_nonstr's Key3.__eq__ doing
-	``nonlocal eq_count; eq_count += 1'').  Same enclosing-scope resolution as
-	the reader above: bare temp at the binding scope, else forward through the
-	enclosing method's own setter cell (registering on the enclosing class)."
-	(CallAst classCapturedWriteNames notNil and: [CallAst classCapturedWriteNames notEmpty])
-		ifTrue: [
-			CallAst classCapturedWriteNames do: [:cap |
-				e statement: [
-				e send: #'___pyAttrStore___:put:' env: 1 to: [e var: clsName] with: {
-					[e symbol: '___cellSetter_' , cap asString , '___'].
-					[e blockWithArgs: #('___cellSetVal___') temps: #() do: [
-				((self ___headerLocalBeyondClass___: cap asSymbol)
-					and: [savedCapturedWriteNames notNil])
-					ifTrue: [
-						e send: #'value:' env: nil
-							to: [e paren: [
-								e classCellSetter: cap]]
-							with: {[e var: '___cellSetVal___']}.
-						savedCapturedWriteNames add: cap asSymbol]
-					ifFalse: [self ___emitCellSetterFor___: cap asSymbol on: e]]]}]]].
+	"SETTER CELLS: for every enclosing-function local a method body uses,
+	store a one-arg block that writes the binding BY REFERENCE, so a write
+	reaches the enclosing scope (a method string-compiles with no lexical link
+	to the outer temp, so it cannot assign it directly).  A method that
+	ASSIGNS the name writes through it -- test_dict test_str_nonstr's
+	Key3.__eq__ doing ``nonlocal eq_count; eq_count += 1'' -- and so does
+	``m.__closure__[i].cell_contents = v'' (UnboundMethod >>
+	___freeVariableCell___:of:), which CPython allows for a name the methods
+	only READ.  So every captured name gets one, not just the assigned ones:
+	without it that write raised ``readonly attribute'' (#2919).  Same
+	enclosing-scope resolution as the reader above: bare temp at the binding
+	scope, else forward through the enclosing method's own setter cell, which
+	the enclosing class stores because it captures the name too.  Only a name
+	a method assigns is registered there as WRITTEN, as before."
+	(self ___closureCellSetterNames___) do: [:cap |
+		e statement: [
+		e send: #'___grailStoreClassCell___:put:' env: 1 to: [e var: clsName] with: {
+			[e symbol: '___cellSetter_' , cap asString , '___'].
+			[e blockWithArgs: #('___cellSetVal___') temps: #() do: [
+		((self ___headerLocalBeyondClass___: cap asSymbol)
+			and: [savedCapturedWriteNames notNil])
+			ifTrue: [
+				e send: #'value:' env: nil
+					to: [e paren: [
+						e classCellSetter: cap]]
+					with: {[e var: '___cellSetVal___']}.
+				((CallAst classCapturedWriteNames ifNil: [#()]) includes: cap asSymbol)
+					ifTrue: [savedCapturedWriteNames add: cap asSymbol]]
+			ifFalse: [self ___emitCellSetterFor___: cap asSymbol on: e]]]}]].
 
 ]
 
@@ -3560,11 +3586,11 @@ ClassDefAst >> ___irCarriedSetterBlockFor___: aName on: aBuilder [
 
 { #category : 'Grail-IR Codegen' }
 ClassDefAst >> ___irCellStore___: aKey of: aLeaf value: aNode on: aBuilder [
-	"``<aLeaf> ___pyAttrStore___: #'<aKey>' put: <aNode>'' -- a closure-cell
+	"``<aLeaf> ___grailStoreClassCell___: #'<aKey>' put: <aNode>'' -- a closure-cell
 	store, as ___emitClosureCellStoresOn:className:saved:savedWrite: writes it."
 
 	^ aBuilder
-		send: #'___pyAttrStore___:put:'
+		send: #'___grailStoreClassCell___:put:'
 		to: (aBuilder var: aLeaf)
 		with: { aBuilder obj: aKey asSymbol. aNode }
 		env: 1
@@ -10004,7 +10030,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	decorators, which assign the same variable, never reach it."
 	(localCellKey notNil and: [CallAst classNeedsClassCell == true]) ifTrue: [
 		e statement: [
-			e send: #'___pyAttrStore___:put:' env: 1 to: clsVar
+			e send: #'___grailStoreClassCell___:put:' env: 1 to: clsVar
 				with: {[e symbol: localCellKey]. [e block: clsVar]}]].
 	"The record of which annotations ran starts empty with the body, as CPython's
 	__conditional_annotations__ cell does (Python/codegen.c:1566-1569)."
@@ -11458,7 +11484,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		localCellKey isNil ifFalse: [
 			e
 				ifTrue: [e paren: [e send: #isBehavior env: 0 to: clsVar]]
-				inline: [e send: #'___pyAttrStore___:put:' env: 1 to: clsVar
+				inline: [e send: #'___grailStoreClassCell___:put:' env: 1 to: clsVar
 					with: {[e symbol: localCellKey]. clsVar}]]].
 	"``__classdict__'' read from a lambda / genexp in the body: the mapping it
 	answered is filled with the finished namespace, so a reference taken during
