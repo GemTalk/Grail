@@ -439,6 +439,18 @@ Both leave the method tables and the nested-class set, on both arms.
 `tests/python/class_body_deleted_and_declared_defs.py` /
 `ClassBodyDeletedAndDeclaredDefsTestCase`.
 
+## A def deleted through `exec` or a `locals()` mapping (#2840)
+
+A delete the compiler cannot see — `exec('del f')`, `ns = locals(); del
+ns['f']`, `locals().pop('f')` — needs the same binding. So a body that
+calls `locals()`, `vars()`, or a bare `eval()` or `exec()` in its own scope
+(`___classBodySeesItsLocals___`) binds every top-level def as a value, except a
+dunder or sunder one: the runtime finds a hook such as an enum's `__new__` or
+`_missing_` only as a compiled method, so `exec('del __init__')` still raises
+NameError. In the vendored stdlib and packages that is 4 class bodies (`test_scope`,
+`test_enum`) and no library class. `tests/python/class_body_dynamic_deletes.py`
+/ `ClassBodyDynamicDeletesTestCase`, `ClassBodySeesItsLocalsTestCase`.
+
 ## What is still missing
 
 - `__classcell__` is not injected into the namespace, so the `__class__` /
