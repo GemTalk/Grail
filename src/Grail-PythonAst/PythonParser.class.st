@@ -6596,12 +6596,14 @@ PythonParser >> parseCallArgList [
 						"The keyword's RAW spelling, from its own token: expr is a NameAst
 						 that parseAtom has MANGLED, and CPython never mangles a call-site
 						 keyword -- ``self.f(__a=1)'' inside class C passes __a, which is
-						 why it is a TypeError against a mangled parameter.  ``_'' keeps the
-						 id it always had."
+						 why it is a TypeError against a mangled parameter.  ``_'' is passed
+						 as ``_'' too, not as the parser's ``___unused___'': a parameter
+						 ``_'' binds a keyword by its written name (ArgAst >> pythonName),
+						 and a ``**kwargs'' callee sees the key the source wrote (#2806)."
 						name := (expr isKindOf: NameAst)
-							ifTrue: [(exprStartTok notNil and: [exprStartTok value asString ~= '_'])
+							ifTrue: [exprStartTok notNil
 								ifTrue: [exprStartTok value asString]
-								ifFalse: [expr id asString]]
+								ifFalse: [NameAst ___writtenSpellingOf___: expr id]]
 							ifFalse: [nil].
 						"A REPEATED keyword is the code generator's error, not the
 						parser's (ModuleAst class >> ___validateKeywords___:), so a
