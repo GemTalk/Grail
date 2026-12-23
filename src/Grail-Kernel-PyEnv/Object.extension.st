@@ -10213,6 +10213,20 @@ Object >> ___classDict___ [
 	self == type ifTrue: [
 		#('__doc__' '__name__' '__qualname__' '__module__') @env0:do: [:nm |
 			d @env0:at: nm put: (self ___grailGetSetDescriptor___: nm)]].
+	"A built-in's computed attribute is in the dict of the type CPython's
+	table lists it under (UnboundMethod class >>
+	___builtinDataDescriptorSpecs___) even where Grail's method is a base's:
+	UnicodeError implements ``encoding'', ``start'' and the rest for its three
+	subclasses, and CPython's UnicodeDecodeError.__dict__ holds each as a
+	member.  Section (c) enters only a class's own methods, so these were
+	missing, and inspect.classify_class_attrs named UnicodeError their home."
+	self ___grailIsPythonClass___ ifFalse: [
+		UnboundMethod ___builtinDataDescriptorSpecs___ @env0:do: [:spec | | nm |
+			nm := (spec @env0:at: 2) @env0:asString.
+			((spec @env0:at: 1) == self @env0:name
+				and: [(d @env0:includesKey: nm) @env0:not]) ifTrue: [
+				(UnboundMethod ___builtinDataDescriptorOn___: self selector: (spec @env0:at: 2))
+					@env0:ifNotNil: [:desc | d @env0:at: nm put: desc]]]].
 	"SOURCE ORDER for a class a class statement built.  The sections above
 	read the holder, then the instance-side method dictionary, then the
 	metaclass's -- two of them hash-ordered -- so ``z = 1; def b; a = 2''
