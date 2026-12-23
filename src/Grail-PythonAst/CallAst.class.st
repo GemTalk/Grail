@@ -1728,10 +1728,31 @@ CallAst class >> localClassCellKey: aSymbolOrNil [
 ]
 
 { #category : 'Grail-Class Compile Context' }
+CallAst class >> methodAnnotationClassReceiver [
+	"The Smalltalk identifier that holds the class while a def a class body
+	builds as a VALUE emits its annotations, or nil (FunctionDefAst >>
+	___withValueDefAnnotationScope___:do:).  A method's annotations table runs
+	on the class, so its class-namespace reads are sent to ``self''; a value
+	def's annotate block is a closure in the class build, where the class is
+	this variable (#2998).  Read by NameAst >>
+	___emitMethodAnnotationClassScopeReadOn___: and its IR twin."
+
+	^ self ___compileContext___ at: #'methodAnnotationClassReceiver' otherwise: nil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
+CallAst class >> methodAnnotationClassReceiver: aStringOrNil [
+	self ___compileContext___ at: #'methodAnnotationClassReceiver' put: aStringOrNil
+
+]
+
+{ #category : 'Grail-Class Compile Context' }
 CallAst class >> methodAnnotationClassScope [
 	"The names a class body binds, while ClassDefAst >>
 	emitMethodAnnotationsTableOn:className:moduleScope: emits that class's METHOD
-	annotations, or nil.  CPython's annotation scope for a def in a class body
+	annotations, or while a def the body builds as a value emits its own
+	(methodAnnotationClassReceiver), or nil.  CPython's annotation scope for a def in a class body
 	sees the class namespace (Python/symtable.c:2872), so NameAst reads one of
 	these names from the class first -- see NameAst >>
 	___readsMethodAnnotationClassScope___."
