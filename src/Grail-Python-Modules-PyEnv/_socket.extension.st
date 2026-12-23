@@ -5,11 +5,29 @@ _socket >> _getaddrinfo: positional kw: kwargs [
 	"``getaddrinfo(host, port, family=0, type=0, proto=0, flags=0)'' ->
 	a list of ``(family, type, proto, canonname, sockaddr)'' 5-tuples.
 
-	Resolution goes through GsSocket getHostAddressesByName:, which answers
-	IPv4 literals, so the results are AF_INET.  A numeric port is used as
-	given; a service NAME is resolved through getservbyname."
+	Each address keeps its own family, as in CPython (#3052): an IPv6 one
+	is AF_INET6 with a ``(host, port, flowinfo, scope_id)'' sockaddr, an
+	IPv4 one AF_INET with ``(host, port)''.  A requested family filters
+	them; none left is a gaierror.  A None host is the wildcard with
+	AI_PASSIVE and the loopback without.  With no proto given, a
+	SOCK_STREAM result reports IPPROTO_TCP and a SOCK_DGRAM one
+	IPPROTO_UDP.
 
-	| args n host port family type proto addrs out fam typ |
+	GemStone carries :: and ::1 as 0.0.0.0 and 127.0.0.1, so an IPv6
+	result that maps onto an IPv4 result already answered is left out:
+	a server binding every result (asyncio's create_server) would bind one
+	port twice.  So 'localhost' and a None host answer IPv4 only, while an
+	IPv6 literal, or family=AF_INET6, still answers AF_INET6.
+
+	Names resolve through GsSocket getHostAddressesByName:, which also
+	answers the IPv4 address GemStone maps an IPv6 literal onto, so a
+	literal keeps only its own family's addresses.  A numeric port is used as given; a service
+	NAME is resolved through getservbyname, unless AI_NUMERICSERV forbids
+	it.  With type 0 the results are SOCK_STREAM only, where CPython also
+	answers SOCK_DGRAM (and on Linux SOCK_RAW)."
+
+	| args n int host port family type proto flags inet6 candidates filtered out
+	  typ prot |
 	args := positional @env0:ifNil: [#()].
 	n := args @env0:size.
 	host := n @env0:>= 1 ifTrue: [args @env0:at: 1] ifFalse: [None].
@@ -17,39 +35,88 @@ _socket >> _getaddrinfo: positional kw: kwargs [
 	family := n @env0:>= 3 ifTrue: [args @env0:at: 3] ifFalse: [0].
 	type := n @env0:>= 4 ifTrue: [args @env0:at: 4] ifFalse: [0].
 	proto := n @env0:>= 5 ifTrue: [args @env0:at: 5] ifFalse: [0].
+	flags := n @env0:>= 6 ifTrue: [args @env0:at: 6] ifFalse: [0].
 	kwargs @env0:ifNotNil: [
 		kwargs @env0:keysAndValuesDo: [:k :v | | key |
 			key := k @env0:asString.
-			key @env0:= 'family' ifTrue: [family := v]
-			ifFalse: [key @env0:= 'type' ifTrue: [type := v]
-			ifFalse: [key @env0:= 'proto' ifTrue: [proto := v]]]]].
-	fam := (family @env0:isNil @env0:or: [family @env0:= 0])
-		ifTrue: [2] ifFalse: [family].
-	typ := (type @env0:isNil @env0:or: [type @env0:= 0])
-		ifTrue: [1] ifFalse: [type].
+			key @env0:= 'host' ifTrue: [host := v].
+			key @env0:= 'port' ifTrue: [port := v].
+			key @env0:= 'family' ifTrue: [family := v].
+			key @env0:= 'type' ifTrue: [type := v].
+			key @env0:= 'proto' ifTrue: [proto := v].
+			key @env0:= 'flags' ifTrue: [flags := v]]].
+	"AddressFamily, SocketKind and AddressInfo members are ints to Python."
+	int := [:x | (x @env0:isNil @env0:or: [x @env0:== None])
+		ifTrue: [0]
+		ifFalse: [(x @env0:isKindOf: Integer) ifTrue: [x] ifFalse: [x @env1:__index__]]].
+	family := int value: family.
+	typ := int value: type.
+	typ @env0:= 0 ifTrue: [typ := 1].
+	prot := int value: proto.
+	prot @env0:= 0 ifTrue: [
+		prot := typ @env0:= 1 ifTrue: [6] ifFalse: [typ @env0:= 2 ifTrue: [17] ifFalse: [0]]].
+	flags := int value: flags.
+	inet6 := self @env0:at: #AF_INET6.
+	(family @env0:= 0 @env0:or: [family @env0:= 2 @env0:or: [family @env0:= inet6]]) ifFalse: [
+		^ gaierror ___signalNew___: { self @env0:at: #EAI_FAMILY . 'ai_family not supported' } kw: nil].
 
-	"A port given as a service name resolves; None means 0."
+	"A port given as a service name resolves; None means 0.  A str must
+	encode as UTF-8 (one with a lone surrogate is a PyStrSurrogate, whose
+	encode raises as CPython's does), and bytes are taken as ASCII."
 	(port @env0:isNil @env0:or: [port @env0:== None]) ifTrue: [port := 0].
+	(port @env0:isKindOf: PyStrSurrogate) ifTrue: [port @env1:encode: 'utf-8'].
+	(port @env0:isKindOf: ByteArray) ifTrue: [port := port @env1:decode: 'ascii'].
+	((port @env0:isKindOf: Integer) @env0:or: [port @env0:isKindOf: CharacterCollection])
+		ifFalse: [^ OSError ___signal___: 'Int or String expected'].
 	(port @env0:isKindOf: CharacterCollection) ifTrue: [
-		port := self getservbyname: port _:
-			(typ @env0:= 2 ifTrue: ['udp'] ifFalse: ['tcp'])].
+		(port @env0:notEmpty @env0:and: [port @env0:allSatisfy: [:c | c @env0:isDigit]])
+			ifTrue: [port := port @env0:asNumber]
+			ifFalse: [
+				(flags @env0:bitAnd: (self @env0:at: #AI_NUMERICSERV)) @env0:= 0 ifFalse: [
+					^ gaierror ___signalNew___: { self @env0:at: #EAI_NONAME . 'Name or service not known' } kw: nil].
+				port := self getservbyname: port _:
+					(typ @env0:= 2 ifTrue: ['udp'] ifFalse: ['tcp'])]].
 
-	"An empty/None host means the loopback interface, as AI_PASSIVE implies."
+	"The candidate addresses, IPv4 ones without a colon."
 	((host @env0:isNil @env0:or: [host @env0:== None])
 		@env0:or: [host @env0:asString @env0:isEmpty])
-			ifTrue: [addrs := { '127.0.0.1' }]
+			ifTrue: [
+				candidates := (flags @env0:bitAnd: (self @env0:at: #AI_PASSIVE)) @env0:= 0
+					ifTrue: [{ '127.0.0.1' . '::1' }]
+					ifFalse: [{ '0.0.0.0' . '::' }]]
 			ifFalse: [
-				addrs := [GsSocket @env0:getHostAddressesByName: host @env0:asString]
+				candidates := [GsSocket @env0:getHostAddressesByName: host @env0:asString]
 					@env0:on: Error do: [:e | e @env0:return: nil].
-				(addrs @env0:isNil @env0:or: [addrs @env0:isEmpty]) ifTrue: [
+				(candidates @env0:isNil @env0:or: [candidates @env0:isEmpty]) ifTrue: [
 					^ gaierror ___signal___:
 						('[Errno -2] Name or service not known: '
-							@env0:, host @env0:asString)]].
+							@env0:, host @env0:asString)].
+				candidates := candidates @env0:collect: [:a | a @env0:asString].
+				"A literal keeps only its own family's addresses; a name keeps all."
+				(host @env0:asString @env0:includes: $:)
+					ifTrue: [candidates := candidates @env0:select: [:a | a @env0:includes: $:]]
+					ifFalse: [
+						(host @env0:asString @env0:allSatisfy: [:c | c @env0:isDigit @env0:or: [c @env0:= $.]])
+							ifTrue: [candidates := candidates @env0:reject: [:a | a @env0:includes: $:]]]].
+
+	"The requested family; then duplicates, and IPv6 results GemStone would
+	carry as an IPv4 result already here."
+	filtered := OrderedCollection @env0:new.
+	candidates @env0:do: [:a | | v6 |
+		v6 := a @env0:includes: $:.
+		((family @env0:= 0 @env0:or: [(family @env0:= inet6) @env0:= v6])
+			@env0:and: [(filtered @env0:includes: a) @env0:not]) ifTrue: [filtered @env0:add: a]].
+	filtered := filtered @env0:reject: [:a |
+		(a @env0:= '::1' @env0:and: [filtered @env0:includes: '127.0.0.1'])
+			@env0:or: [a @env0:= '::' @env0:and: [filtered @env0:includes: '0.0.0.0']]].
+	filtered @env0:isEmpty ifTrue: [
+		^ gaierror ___signalNew___: { self @env0:at: #EAI_NONAME . 'Name or service not known' } kw: nil].
 
 	out := OrderedCollection @env0:new.
-	addrs @env0:do: [:a |
-		out @env0:add: { fam . typ . (proto @env0:ifNil: [0]) . '' .
-			{ a @env0:asString . port } }].
+	filtered @env0:do: [:a |
+		out @env0:add: ((a @env0:includes: $:)
+			ifTrue: [{ inet6 . typ . prot . '' . (tuple @env0:withAll: { a . port . 0 . 0 }) }]
+			ifFalse: [{ 2 . typ . prot . '' . (tuple @env0:withAll: { a . port }) }])].
 	^ out @env0:asArray
 
 ]
@@ -399,6 +466,8 @@ _socket >> initialize [
 
 	"--- option levels and names"
 	self @env0:at: #SOL_SOCKET put: 1.
+	self @env0:at: #SOL_TCP put: 6.
+	self @env0:at: #SOL_UDP put: 17.
 	self @env0:at: #SO_DEBUG put: 1.
 	self @env0:at: #SO_REUSEADDR put: 2.
 	self @env0:at: #SO_TYPE put: 3.
