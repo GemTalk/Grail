@@ -1,95 +1,11 @@
-"""unittest.IsolatedAsyncioTestCase -- a TestCase whose methods may be async.
-
-GRAIL: upstream verbatim apart from the import of TestCase and the note below.
-It is vendored rather than reimplemented because it is the single gate on
-CPython's own asyncio tests: every file in test_asyncio that does not need
-test_asyncio/utils.py subclasses this one class, which is ~4,950 lines of
-upstream coverage for 158 lines of port -- locks, queues, taskgroups, timeouts,
-waitfor, futures2, transports, protocols.
-
-WHY IT WORKS HERE AT ALL.  The four call hooks it overrides (_callSetUp,
-_callTestMethod, _callTearDown, _callCleanup) already exist in Grail's
-unittest.TestCase, added as the documented extension point for exactly this
-class.  What had to change was asyncio.Runner: upstream's creates its loop
-LAZILY and this class depends on that -- it never uses with, it calls
-get_loop() from _callSetUp to force the loop into existence and make it current,
-then run() directly.  See asyncio/runners.py.
-
-THE ONE THING THAT DOES NOT ISOLATE is the contextvars context, and since the
-class is named for it that deserves stating plainly.  Upstream keeps ONE
-contextvars.Context across asyncSetUp / test / asyncTearDown so a ContextVar set
-in setUp is visible in the test, and hands it to loop.create_task so tasks do not
-leak context into each other.  Grail's contextvars is a stub: one process-wide
-context whose Context.run simply calls through.  So the SHARING upstream has
-to engineer is free here, and the ISOLATION is absent -- a ContextVar set by one
-task is visible to every other.  Tests that assert sharing pass; tests that
-assert isolation will fail, and should, until contextvars is real.
-"""
-
-# GRAIL: asyncio is imported LAZILY, in _setupAsyncioRunner, which is the one
-# place that uses it.  Upstream can afford a module-level ``import asyncio''
-# because unittest/__init__.py imports THIS module lazily, through a PEP 562
-# module __getattr__.  Grail has no PEP 562 (measured: a module-level
-# __getattr__ is never consulted), so unittest has to import async_case
-# eagerly -- and a module-level asyncio import here would therefore put the
-# whole asyncio package behind every ``import unittest'' in the tree, which
-# is 0.59s and a great deal of new import surface for the majority of test
-# modules that never touch it.  Moving the import is the cheaper half of
-# upstream's arrangement; implementing PEP 562 would allow the other half.
+import asyncio
 import contextvars
 import inspect
 import warnings
 
-# GRAIL: upstream is from .case import TestCase''.  Grail defines TestCase
-# in unittest/__init__.py -- unittest/case.py is a narrower seam module, see
-# its docstring -- so the name comes from the package.  unittest imports THIS
-# module at the very end of its own body, by which point TestCase is bound, so
-# the cycle resolves the same way CPython's own case.py cycle does.
-from unittest import TestCase
+from .case import TestCase
 
 __unittest = True
-
-
-# GRAIL: a LOCAL coroutine-function test, because inspect.iscoroutinefunction
-# still cannot be trusted to answer.
-#
-# Upstream simply calls inspect.iscoroutinefunction in _callAsync and
-# _callMaybeAsync.  Grail's is marker-only -- it tests an explicit
-# _is_coroutine_marker and nothing else -- so it answers False for every
-# ``async def`` method and _callAsync's assertion fails before any async test
-# can run.
-#
-# The obvious fix is to give inspect the real implementation, since the co_flags
-# word it needs does exist now (FunctionDefAst >> emitCoFlags: 131 for an async
-# def, 3 for a plain one).  That was tried and REVERTED: it hangs
-# ``import django.http.response'' indefinitely -- over six minutes, against 22
-# seconds for the whole of test___all__ with the stub -- because something on
-# Django's asgiref path loops once it is told the truth.  See docs/Issues.md.
-#
-# So the honest answer is kept where it is needed and provably safe, rather than
-# switched on globally where it is neither.  When that bug is fixed this should
-# go and the two call sites should read inspect.iscoroutinefunction again.
-def _grail_iscoroutinefunction(func):
-    f = func
-    # Unwrap a bound method to the underlying function, as CPython's
-    # _has_code_flag does.  ``__code__`` is readable directly off a BoundMethod
-    # here, so this is belt and braces.
-    for _ in range(4):
-        if type(f).__name__ not in ('BoundMethod', 'method'):
-            break
-        try:
-            f = f.__func__
-        except Exception:
-            break
-    try:
-        return bool(f.__code__.co_flags & inspect.CO_COROUTINE)
-    except Exception:
-        pass
-    try:
-        return getattr(func, '_is_coroutine_marker', False) is True
-    except Exception:
-        return False
-
 
 class IsolatedAsyncioTestCase(TestCase):
     # Names intentionally have a long prefix
@@ -200,7 +116,7 @@ class IsolatedAsyncioTestCase(TestCase):
 
     def _callAsync(self, func, /, *args, **kwargs):
         assert self._asyncioRunner is not None, 'asyncio runner is not initialized'
-        assert _grail_iscoroutinefunction(func), f'{func!r} is not an async function'
+        assert inspect.iscoroutinefunction(func), f'{func!r} is not an async function'
         return self._asyncioRunner.run(
             func(*args, **kwargs),
             context=self._asyncioTestContext
@@ -208,7 +124,7 @@ class IsolatedAsyncioTestCase(TestCase):
 
     def _callMaybeAsync(self, func, /, *args, **kwargs):
         assert self._asyncioRunner is not None, 'asyncio runner is not initialized'
-        if _grail_iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return self._asyncioRunner.run(
                 func(*args, **kwargs),
                 context=self._asyncioTestContext,
@@ -217,7 +133,6 @@ class IsolatedAsyncioTestCase(TestCase):
             return self._asyncioTestContext.run(func, *args, **kwargs)
 
     def _setupAsyncioRunner(self):
-        import asyncio          # GRAIL: lazy -- see the note at the imports
         assert self._asyncioRunner is None, 'asyncio runner is already initialized'
         runner = asyncio.Runner(debug=True, loop_factory=self.loop_factory)
         self._asyncioRunner = runner

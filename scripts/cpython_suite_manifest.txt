@@ -1369,11 +1369,10 @@ test.test_hmac
 #                                     (it was Grail's own parser: 7F 4E on its
 #                                     error messages and positions, and two
 #                                     checks it did not make)
-#   unittest      382t 112F 82E 33s [1094]  Grail's unittest is its own
-#                                     subset: no FunctionTestCase, BaseTestSuite,
-#                                     assertLogs, TextTestRunner(resultclass=);
-#                                     test_discovery, test_program, test_result,
-#                                     test_runner and testmock fail to import
+#   unittest      382t 112F 82E 33s [1094]  while Grail's unittest was its
+#                                     own subset; it is CPython's since, and
+#                                     the package is wired one submodule at
+#                                     a time (below)
 #   zipfile       386t 9F 10E 112s [387]  a bytes-like object is
 #                                     required, not 'tuple' (9);
 #                                     PyZipFile.writepy stores the .py, not a
@@ -1403,7 +1402,6 @@ test.test_doctest
 test.test_future_stmt
 test.test_importlib
 test.test_tomllib
-test.test_unittest
 test.test_zipfile
 test.test_zoneinfo
 # --- test_class (added 2026-12-19) ---
@@ -1697,3 +1695,44 @@ test.test_ordered_dict
 #                       relative module __file__, and no faulthandler,
 #                       symtable or tracemalloc for TestSignatureDefinitions
 test.test_inspect
+# --- test_unittest, one SUBMODULE at a time (2026-12-22) ---
+#
+# unittest is CPython 3.14.8's package, verbatim but for unittest/mock.py,
+# which stays Grail's alias of the top-level mock module.  Grail's own
+# unittest was a subset in one module, and with it the package scored 382
+# tests, 112 failed and 82 errors: no FunctionTestCase, BaseTestSuite,
+# assertLogs or TextTestRunner(resultclass=), and test_discovery,
+# test_program, test_result, test_runner and testmock failed to import.
+#
+# With CPython's the package discovers all 1094 of CPython's tests, which
+# took more than the 600s a module gets on a loaded machine, so each
+# submodule is its own row, as test_asyncio's are.  Measured 2026-12-22 on
+# macOS: 986 tests, 23 failed, 22 errors, 50 skipped.  Three submodules
+# fail to import: test_discovery (importlib._bootstrap_external has no
+# NamespaceLoader), and test_result and test_program (type(name, bases, ns)
+# refuses a namespace holding a '__dict__' entry; test_program imports
+# test_result).  test_break's 48 tests skip: Grail's os has no kill().
+test.test_unittest.test_assertions
+test.test_unittest.test_async_case
+test.test_unittest.test_break
+test.test_unittest.test_case
+test.test_unittest.test_discovery
+test.test_unittest.test_functiontestcase
+test.test_unittest.test_loader
+test.test_unittest.test_program
+test.test_unittest.test_result
+test.test_unittest.test_runner
+test.test_unittest.test_setups
+test.test_unittest.test_skipping
+test.test_unittest.test_suite
+test.test_unittest.test_util
+test.test_unittest.testmock.testasync
+test.test_unittest.testmock.testcallable
+test.test_unittest.testmock.testhelpers
+test.test_unittest.testmock.testmagicmethods
+test.test_unittest.testmock.testmock
+test.test_unittest.testmock.testpatch
+test.test_unittest.testmock.testsealable
+test.test_unittest.testmock.testsentinel
+test.test_unittest.testmock.testthreadingmock
+test.test_unittest.testmock.testwith

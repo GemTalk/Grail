@@ -1,44 +1,80 @@
-# GRAIL unittest: the package.  Everything it defines lives in unittest/case.py,
-# as TestCase does in CPython's; see that module's docstring for why it moved
-# and its header for how Grail's unittest differs from CPython's.  Re-exported
-# here, so ``unittest.TestCase'' and ``from unittest import ...'' read the same
-# objects as ``unittest.case.TestCase''.
+"""
+Python unit testing framework, based on Erich Gamma's JUnit and Kent Beck's
+Smalltalk testing framework (used with permission).
 
-# CPython's marker, read from a frame's globals by whoever trims a test's
-# traceback to the test's own frames -- pytest's unittest plugin does.  The
-# package carries it as CPython's does; the frames that matter are
-# unittest.case's, which carries it too.
+This module contains the core framework classes that form the basis of
+specific test cases and suites (TestCase, TestSuite etc.), and also a
+text-based utility class for running the tests and reporting the results
+ (TextTestRunner).
+
+Simple usage:
+
+    import unittest
+
+    class IntegerArithmeticTestCase(unittest.TestCase):
+        def testAdd(self):  # test method names begin with 'test'
+            self.assertEqual((1 + 2), 3)
+            self.assertEqual(0 + 1, 1)
+        def testMultiply(self):
+            self.assertEqual((0 * 10), 0)
+            self.assertEqual((5 * 8), 40)
+
+    if __name__ == '__main__':
+        unittest.main()
+
+Further information is available in the bundled documentation, and from
+
+  http://docs.python.org/library/unittest.html
+
+Copyright (c) 1999-2003 Steve Purcell
+Copyright (c) 2003 Python Software Foundation
+This module is free software, and you may redistribute it and/or modify
+it under the same terms as Python itself, so long as this copyright message
+and disclaimer are retained in their original form.
+
+IN NO EVENT SHALL THE AUTHOR BE LIABLE TO ANY PARTY FOR DIRECT, INDIRECT,
+SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE USE OF
+THIS CODE, EVEN IF THE AUTHOR HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
+
+THE AUTHOR SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE.  THE CODE PROVIDED HEREUNDER IS ON AN "AS IS" BASIS,
+AND THERE IS NO OBLIGATION WHATSOEVER TO PROVIDE MAINTENANCE,
+SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+"""
+
+__all__ = ['TestResult', 'TestCase', 'IsolatedAsyncioTestCase', 'TestSuite',
+           'TextTestRunner', 'TestLoader', 'FunctionTestCase', 'main',
+           'defaultTestLoader', 'SkipTest', 'skip', 'skipIf', 'skipUnless',
+           'expectedFailure', 'TextTestResult', 'installHandler',
+           'registerResult', 'removeResult', 'removeHandler',
+           'addModuleCleanup', 'doModuleCleanups', 'enterModuleContext']
+
 __unittest = True
 
-from unittest import case
-# Every name unittest/case.py defines, the private ones too: the package was
-# that module until it moved, and code reads its names through either.
-from unittest.case import (SkipTest, DIFF_OMITTED,
-    _describe_exception, _exc_info, _module_cleanups, addModuleCleanup,
-    enterModuleContext, doModuleCleanups, skip, skipIf, skipUnless,
-    expectedFailure, TestResult, _AssertRaisesContext, _SubTest,
-    _AssertWarnsContext, _AssertNotWarnsContext, strclass, TestCase,
-    TestSuite, _FailedTest, TestLoader, defaultTestLoader,
-    TextTestResult, TextTestRunner, main)
+from .result import TestResult
+from .case import (addModuleCleanup, TestCase, FunctionTestCase, SkipTest, skip,
+                   skipIf, skipUnless, expectedFailure, doModuleCleanups,
+                   enterModuleContext)
+from .suite import BaseTestSuite, TestSuite  # noqa: F401
+from .loader import TestLoader, defaultTestLoader
+from .main import TestProgram, main  # noqa: F401
+from .runner import TextTestRunner, TextTestResult
+from .signals import installHandler, registerResult, removeResult, removeHandler
+# IsolatedAsyncioTestCase will be imported lazily.
 
-__all__ = case.__all__ + ["IsolatedAsyncioTestCase"]
 
-# async_case does ``from unittest import TestCase'', which reaches back into this
-# module while it is still executing -- fine, because by this line TestCase is
-# bound.  CPython has the same cycle through unittest/case.py; the only
-# difference is which file holds TestCase.
-#
-# Upstream does this LAZILY instead, through a PEP 562 module __getattr__, and
-# says so in a comment: "IsolatedAsyncioTestCase will be imported lazily."  Grail
-# has no PEP 562 -- measured, a module-level __getattr__ is never consulted -- so
-# the import has to be eager here.  What that would otherwise cost is paid for in
-# async_case instead, which imports asyncio lazily so that ``import unittest''
-# stays as cheap as it was.  Implementing PEP 562 is what would let this line go
-# back to upstream's form.
-from unittest.async_case import IsolatedAsyncioTestCase
+# Lazy import of IsolatedAsyncioTestCase from .async_case
+# It imports asyncio, which is relatively heavy, but most tests
+# do not need it.
 
-# The submodules CPython's package imports as it initialises, so that
-# ``unittest.loader'', ``unittest.result'' and ``unittest.runner'' are
-# attributes after a bare ``import unittest'', as they are there.  Each is a
-# seam onto names defined above, so importing them costs next to nothing.
-from unittest import loader, result, runner
+def __dir__():
+    return globals().keys() | {'IsolatedAsyncioTestCase'}
+
+def __getattr__(name):
+    if name == 'IsolatedAsyncioTestCase':
+        global IsolatedAsyncioTestCase
+        from .async_case import IsolatedAsyncioTestCase
+        return IsolatedAsyncioTestCase
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
