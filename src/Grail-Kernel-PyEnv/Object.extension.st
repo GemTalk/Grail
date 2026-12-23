@@ -6783,6 +6783,11 @@ Object class >> ___pythonBuiltinTypeName___ [
 	(#('GrailRawIOBase') @env0:includes: n) ifTrue: [^ '_RawIOBase'].
 	(#('GrailBufferedIOBase') @env0:includes: n) ifTrue: [^ '_BufferedIOBase'].
 	(#('GrailTextIOBase') @env0:includes: n) ifTrue: [^ '_TextIOBase'].
+	"sys.stdin.buffer, sys.stdout.buffer and sys.stderr.buffer are CPython's
+	BufferedReader and BufferedWriter, over its _BufferedIOBase (#2764)."
+	(#('PyConsoleBuffer') @env0:includes: n) ifTrue: [^ '_BufferedIOBase'].
+	(#('PyConsoleBufferedReader') @env0:includes: n) ifTrue: [^ 'BufferedReader'].
+	(#('PyConsoleBufferedWriter') @env0:includes: n) ifTrue: [^ 'BufferedWriter'].
 	"ScaledDecimal is NOT in this table, deliberately, and the absence is the
 	point.  It used to answer 'Decimal', from when install.gs bound the Python
 	name ``Decimal'' to it and GemStone's class WAS Grail's decimal.Decimal.
