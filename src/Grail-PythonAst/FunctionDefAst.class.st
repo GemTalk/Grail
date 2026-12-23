@@ -5086,7 +5086,7 @@ FunctionDefAst >> ___irReassignedParamNames___ [
 	-- paramNeedsTemp:assigned:instVars: over assignedNamesInBody plus
 	deletedNamesInSubtree (a ``del'' is a store of nil to the temp)."
 
-	| assigned deleted nonlocals |
+	| assigned deleted nonlocals classReads |
 	assigned := self assignedNamesInBody.
 	deleted := self deletedNamesInSubtree.
 	"A parameter a NESTED def declares ``nonlocal'' is written by that def's
@@ -5096,10 +5096,16 @@ FunctionDefAst >> ___irReassignedParamNames___ [
 	shape and fails to compile it (its closure-cell setter writes the bare
 	argument, CompileError 1001); the IR does the transport."
 	nonlocals := self ___irNestedNonlocalNames___.
+	"...and so is one a NESTED CLASS reads: the class statement stores a setter
+	cell for it (#2919), which writes the same leaf, and the def's own reads
+	must see that write -- as the text path's temp does
+	(namesReadInNestedClassesInSubtree)."
+	classReads := self namesReadInNestedClassesInSubtree.
 	^ (self ___irBuildParamNames___ select: [:p |
 		(assigned includes: p asSymbol) or: [(assigned includes: p asString)
 			or: [(deleted includes: p asSymbol) or: [(deleted includes: p asString)
-			or: [nonlocals includes: p asString]]]]])
+			or: [(nonlocals includes: p asString)
+			or: [classReads includes: p asSymbol]]]]]])
 		collect: [:p | p asString]
 
 ]
