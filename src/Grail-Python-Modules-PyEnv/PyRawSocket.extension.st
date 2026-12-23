@@ -1,5 +1,15 @@
 Extension { #name : 'PyRawSocket' }
 
+{ #category : 'Grail-Private' }
+PyRawSocket class >> ___afInet6___ [
+	"The platform's AF_INET6: 30 on Darwin, 10 on Linux.  _socket names it and
+	a socket reports it as its family, so it has to be the number CPython has
+	on this platform (#2752)."
+
+	^ os ___isDarwin ifTrue: [30] ifFalse: [10]
+
+]
+
 { #category : 'Grail-Select' }
 PyRawSocket class >> ___indexResult___: rIdx _: wIdx [
 	"Two OrderedCollections of 1-based indices as a Python list of two lists."
@@ -991,10 +1001,11 @@ PyRawSocket >> __init__: family _: type _: proto [
 	Family and type actually steer the choice here (TCP/UDP x IPv4/IPv6),
 	unlike the older socket module, which was TCP/IPv4 only and ignored both."
 
-	| fam typ sock |
+	| fam typ sock inet6 |
 	fam := family @env0:isNil ifTrue: [2] ifFalse: [family].
 	typ := type @env0:isNil ifTrue: [1] ifFalse: [type].
-	(fam @env0:= 2 @env0:or: [fam @env0:= 10]) ifFalse: [
+	inet6 := PyRawSocket ___afInet6___.
+	(fam @env0:= 2 @env0:or: [fam @env0:= inet6]) ifFalse: [
 		fam @env0:= 1 ifTrue: [
 			^ OSError ___signal___:
 				'AF_UNIX is not supported: GemStone GsSocket has no Unix-domain sockets'].
@@ -1004,10 +1015,10 @@ PyRawSocket >> __init__: family _: type _: proto [
 		^ OSError ___signal___:
 			('[Errno 93] Protocol not supported: type ' @env0:, typ @env0:printString)].
 	sock := typ @env0:= 2
-		ifTrue: [fam @env0:= 10
+		ifTrue: [fam @env0:= inet6
 			ifTrue: [GsSocket @env0:newUdpIpv6]
 			ifFalse: [GsSocket @env0:newUdp]]
-		ifFalse: [fam @env0:= 10
+		ifFalse: [fam @env0:= inet6
 			ifTrue: [GsSocket @env0:newIpv6]
 			ifFalse: [GsSocket @env0:new]].
 	sock @env0:isNil ifTrue: [^ OSError ___signal___: 'socket() failed'].

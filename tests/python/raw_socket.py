@@ -17,6 +17,8 @@ Deliberately NOT checked here, because CPython and Grail correctly differ:
                            OSError where CPython (on Linux/macOS) succeeds.
   recvmsg / sendmsg        no ancillary-data interface in GsSocket.
   inet_pton(AF_INET6, ..)  no IPv6 literal parser is exposed.
+  has_ipv6                 False in Grail: GemStone carries ::1 as 127.0.0.1,
+                           so IPv6 code paths would see IPv4 addresses (#2752).
 
 Those raise a clear OSError in Grail rather than returning something wrong; the
 Smalltalk test case is where that refusal is pinned, since it is Grail-specific.
@@ -34,6 +36,7 @@ fd -> GsSocket map instead.  This check is what proves that path works.
 """
 
 import os
+import sys
 
 import _socket
 
@@ -258,6 +261,12 @@ def exports_list():
             all(not n.startswith('_') for n in names)]
 
 
+def af_inet6_is_the_platform_value():
+    """AF_INET6 is the platform's number, whatever has_ipv6 says: a socket
+    reports it as its family, and code compares the two (#2752)."""
+    return _socket.AF_INET6 == {'darwin': 30, 'linux': 10}.get(sys.platform)
+
+
 r = {
     'tcp_roundtrip': tcp_roundtrip(),
     'accept_fd_roundtrip': accept_fd_roundtrip(),
@@ -276,6 +285,7 @@ r = {
     'exception_hierarchy': exception_hierarchy(),
     'localhost_resolves': localhost_resolves(),
     'exports_list': exports_list(),
+    'af_inet6_is_the_platform_value': af_inet6_is_the_platform_value(),
 }
 
 
@@ -297,6 +307,7 @@ EXPECTED = {
     'exception_hierarchy': [True, True, True, True],
     'localhost_resolves': '127.0.0.1',
     'exports_list': [True, True, True, True],
+    'af_inet6_is_the_platform_value': True,
 }
 
 
