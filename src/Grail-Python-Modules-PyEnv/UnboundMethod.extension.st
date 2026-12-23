@@ -2340,10 +2340,21 @@ UnboundMethod >> __module__ [
 	module.  And the last resort is the owner's Smalltalk name rather than nil,
 	which is exactly what the sibling BoundMethod >> ___moduleOfClass___: has
 	always done -- a best-effort string a caller can print, instead of a value
-	whose every use is an error."
+	whose every use is an error.
+
+	Not for a built-in type's method, which is no function in CPython.  A
+	method descriptor or slot wrapper -- ``str.upper'', ``object.__init__'',
+	``C.__init__'' for a class that defines none -- has no __module__ at all, so
+	the read raises AttributeError, and its ``__new__'', a builtin function
+	bound to the type, answers None.  'builtins' made ``inspect.getmodule''
+	answer the builtins module and ``functools.wraps'' copy 'builtins' onto a
+	wrapper, where CPython answers None and leaves the wrapper's own."
 
 	| owner v |
 	definingClass == nil ifTrue: [^ selector @env0:asString].
+	self @env0:___isBuiltinTypeMethod___ ifTrue: [
+		selector == #'__new__' ifTrue: [^ None].
+		^ AttributeError @env0:___signalMissing___: '__module__' on: self].
 	owner := self ___pyOwnerClass___.
 	v := self ___pyModuleStringOf___: owner.
 	v @env0:isNil ifFalse: [^ v].
