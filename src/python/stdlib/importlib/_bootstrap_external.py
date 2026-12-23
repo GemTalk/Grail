@@ -24,10 +24,18 @@ rules it encodes are fussier than they look and two of them depend on Python's
 own comparison semantics -- ``in`` on a tuple uses ``==``, and the
 disagreement test is ``!=`` rather than ``is not``.  Reimplementing it in
 Smalltalk would mean reimplementing those too, and getting them subtly wrong.
+
+The rest is what callers outside the import system read here by name:
+``_os``, ``_fix_up_module``, ``_get_supported_file_loaders``, ``_install``,
+and the loader and finder classes, which importlib.machinery defines.
 """
 
 # CPython reaches the built-in module; Grail's warnings IS the implementation.
 import warnings as _warnings
+# CPython's is the posix module.  Grail has none; os.environ is the mapping
+# callers read through it (test_case_sensitivity asks _os.environ for
+# PYTHONCASEOK), and changes to os.environ show in it, as in CPython.
+import os as _os
 
 # A namespace package's __path__ (#2992).  CPython defines the class here;
 # Grail's import machinery builds one for every namespace package, so the class
@@ -108,3 +116,75 @@ def _get_cached(filename):
         return filename
     else:
         return None
+
+
+def _fix_up_module(ns, name, pathname, cpathname=None):
+    # CPython 3.14.8's, used by PyImport_ExecCodeModuleObject(), with its
+    # loaders and spec_from_file_location imported here: Grail's live in
+    # importlib.machinery and importlib.util.
+    from importlib.util import spec_from_file_location, _path_abspath
+    loader = ns.get('__loader__')
+    spec = ns.get('__spec__')
+    if not loader:
+        if spec:
+            loader = spec.loader
+        elif pathname == cpathname:
+            from importlib.machinery import SourcelessFileLoader
+            loader = SourcelessFileLoader(name, pathname)
+        else:
+            from importlib.machinery import SourceFileLoader
+            loader = SourceFileLoader(name, pathname)
+    if not spec:
+        spec = spec_from_file_location(name, pathname, loader=loader)
+        if cpathname:
+            spec.cached = _path_abspath(cpathname)
+    try:
+        ns['__spec__'] = spec
+        ns['__loader__'] = loader
+        ns['__file__'] = pathname
+        ns['__cached__'] = cpathname
+    except Exception:
+        # Not important enough to report.
+        pass
+
+
+def _get_supported_file_loaders():
+    """Returns a list of file-based module loaders.
+
+    Each item is a tuple (loader, suffixes).  CPython's lists its extension,
+    source and bytecode loaders; Grail loads source files only (its extension
+    modules load natively), so this is importlib.machinery's one pair.
+    """
+    from importlib.machinery import _LOADER_DETAILS
+    return list(_LOADER_DETAILS)
+
+
+def _install(_bootstrap_module):
+    """Install the path-based import components.
+
+    CPython's appends FileFinder's path hook to sys.path_hooks and PathFinder
+    to sys.meta_path.  Grail's import system runs its path search itself,
+    after the meta path, so those components are always installed; adding
+    them again would send every later import through the Python-level
+    PathFinder as well.  So this installs nothing.  CPython also records
+    ``_bootstrap_module``; nothing here reads it, and a deployed module would
+    commit it.
+    """
+
+
+# The loaders and finders CPython defines here, which Grail's
+# importlib.machinery defines (``from importlib._bootstrap_external import
+# NamespaceLoader``, test_unittest's test_discovery).  Looked up when first
+# asked for, so importing this module -- which the warnings machinery does --
+# does not import machinery.
+_MACHINERY_NAMES = ('NamespaceLoader', 'SourceFileLoader', 'FileFinder',
+                    'PathFinder', 'SOURCE_SUFFIXES', 'BYTECODE_SUFFIXES',
+                    'EXTENSION_SUFFIXES')
+
+
+def __getattr__(name):
+    if name in _MACHINERY_NAMES:
+        import importlib.machinery
+        return getattr(importlib.machinery, name)
+    raise AttributeError(
+        f"module 'importlib._bootstrap_external' has no attribute {name!r}")
