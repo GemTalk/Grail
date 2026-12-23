@@ -1004,14 +1004,71 @@ ImportlibTestCase >> testSoSearchAnswersNilWhenAPlainFileShadowsAPackageDir [
 	root is search root #1 and ./grail there is the CLI shell SCRIPT, which
 	is why the name ``grail'' -- and no other -- was reported as poisoning
 	the session.  Assert that precondition first, so this test cannot pass by
-	quietly exercising nothing."
+	quietly exercising nothing.
 
-	| shadow |
+	Since #1433 a dotted name whose parent is loaded is looked for in the
+	parent's __path__ only, and ``grail'' is a module with none, so those two
+	probe nothing.  The roots, and so the guard, are still searched for a
+	parent that is not loaded: zzplainfile below is a plain file in a search
+	root, and no module."
+
+	| shadow savedRoots root f |
 	shadow := importlib grailDir , '/grail'.
 	self assert: (GsFile existsOnServer: shadow) == true.
 	self deny: (GsFile isServerDirectory: shadow) == true.
 	self assert: (importlib @env1:___moduleNameToSoPath___: 'grail.gemstone') isNil.
-	self assert: (importlib @env1:___moduleNameToSoPath___: 'grail.no_such_submodule') isNil
+	self assert: (importlib @env1:___moduleNameToSoPath___: 'grail.no_such_submodule') isNil.
+	savedRoots := SessionTemps current at: #Grail_importlib_extraRoots otherwise: nil.
+	root := self tmp: 'plainfileroot'.
+	(GsFile existsOnServer: root) == true ifFalse: [GsFile createServerDirectory: root].
+	f := GsFile open: root , '/zzplainfile' mode: 'wb' onClient: false.
+	f nextPutAll: 'not a directory'; close.
+	[
+		SessionTemps current at: #Grail_importlib_extraRoots put: { root }.
+		self assert: (importlib @env1:lookupModule: 'zzplainfile') isNil.
+		self assert: (importlib @env1:___moduleNameToSoPath___: 'zzplainfile.sub') isNil
+	] ensure: [
+		savedRoots isNil
+			ifTrue: [SessionTemps current removeKey: #Grail_importlib_extraRoots ifAbsent: []]
+			ifFalse: [SessionTemps current at: #Grail_importlib_extraRoots put: savedRoots]]
+
+]
+
+{ #category : 'Grail-Tests - Module Loading' }
+ImportlibTestCase >> testSoSearchLooksOnlyInTheParentsPath [
+	"A dotted extension name is looked for in its loaded parent's __path__,
+	as in CPython, and not in every search root's copy of the package.
+	Every root's copy was searched, so Grail's markupsafe bound the
+	``_speedups'' binary of an unrelated CPython install on sys.path (#1433).
+
+	Root A holds the package, root B a second copy of it holding only an
+	extension.  The files are empty: the search finds them, nothing loads
+	them."
+
+	| savedRoots rootA rootB f |
+	savedRoots := SessionTemps current at: #Grail_importlib_extraRoots otherwise: nil.
+	rootA := self tmp: 'soparent_a'.
+	rootB := self tmp: 'soparent_b'.
+	{ rootA . rootA , '/zzsoparentpkg' . rootB . rootB , '/zzsoparentpkg' } do: [:dir |
+		(GsFile existsOnServer: dir) == true ifFalse: [GsFile createServerDirectory: dir]].
+	{ rootA , '/zzsoparentpkg/__init__.py' .
+	  rootA , '/zzsoparentpkg/_near.abi3.so' .
+	  rootB , '/zzsoparentpkg/__init__.py' .
+	  rootB , '/zzsoparentpkg/_far.abi3.so' } do: [:path |
+		f := GsFile open: path mode: 'wb' onClient: false.
+		f close].
+	[
+		SessionTemps current at: #Grail_importlib_extraRoots put: { rootA . rootB }.
+		self eval: 'import zzsoparentpkg'.
+		self
+			assert: (importlib @env1:___moduleNameToSoPath___: 'zzsoparentpkg._near')
+			equals: rootA , '/zzsoparentpkg/_near.abi3.so'.
+		self assert: (importlib @env1:___moduleNameToSoPath___: 'zzsoparentpkg._far') isNil
+	] ensure: [
+		savedRoots isNil
+			ifTrue: [SessionTemps current removeKey: #Grail_importlib_extraRoots ifAbsent: []]
+			ifFalse: [SessionTemps current at: #Grail_importlib_extraRoots put: savedRoots].
+		importlib @env1:modules removeKey: #'zzsoparentpkg' ifAbsent: []]
 
 ]
 
