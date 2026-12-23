@@ -7148,6 +7148,38 @@ builtins >> ___topLevelAwaitWrapperFor___: aSource [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___typeNamespaceStore___: aValue named: aKey in: aClass [
+	"Store one entry of the namespace type(name, bases, ns) was handed, as the
+	class attribute it names.
+
+	A '__dict__' entry is not refused.  The attribute store refuses that name,
+	rightly, because ``Cls.__dict__ = d'' must raise (#1699) -- but a
+	namespace is not an assignment to the class's __dict__, and CPython keeps
+	the entry like any other.  A namespace copied from another class,
+	``dict(A.__dict__)'', always holds one, and type() raised for it (#3045):
+	test_unittest's test_result builds OldResult that way at module level, so
+	it and test_program, which imports it, could not be imported.
+
+	Such a copy holds A's __dict__ GETSET, and that one is left out: the new
+	class keeps its own, as every Python class has one.  CPython stores A's,
+	and ``B().__dict__'' then raises TypeError (descriptor '__dict__' for 'A'
+	objects doesn't apply to a 'B' object).  Grail would answer the descriptor
+	itself -- an entry in the class holder becomes what an instance's __dict__
+	reads, applied as no descriptor -- so copy.copy(B()) failed, saying the
+	getset_descriptor has no attribute 'update'.  Keeping B's own gives its
+	instances their dict, where CPython gives an error.  Any other value goes
+	to the holder, so ``type('C', (), {'__dict__': 5})'' answers 5 for
+	``C.__dict__['__dict__']'' and for ``C().__dict__'', as CPython does."
+
+	(aKey @env0:asString @env0:= '__dict__') ifTrue: [
+		(aValue @env0:isKindOf: (importlib @env1:___typesAttribute___: #'GetSetDescriptorType'))
+			ifTrue: [^ aValue].
+		^ aClass ___classHolderAttrStore___: #'__dict__' put: aValue].
+	^ aClass ___pyAttrStore___: aKey @env0:asSymbol put: aValue
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___typeNamespaceValue___: aValue named: aKey [
 	"What type() stores on the class for one namespace entry.
 
@@ -10700,14 +10732,15 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 				ifFalse: [
 					orderedKeys @env0:do: [:k |
 						ownAttrNames @env0:add: k @env0:asSymbol.
-						newClass ___pyAttrStore___: k @env0:asSymbol
-							put: (self ___typeNamespaceValue___: (namespace @env1:__getitem__: k)
-								named: k)]]
+						self ___typeNamespaceStore___:
+								(self ___typeNamespaceValue___: (namespace @env1:__getitem__: k)
+									named: k)
+							named: k in: newClass]]
 				ifTrue: [
 			namespace @env0:keysAndValuesDo: [:k :v |
 				ownAttrNames @env0:add: k @env0:asSymbol.
-				newClass ___pyAttrStore___: k @env0:asSymbol
-					put: (self ___typeNamespaceValue___: v named: k)
+				self ___typeNamespaceStore___: (self ___typeNamespaceValue___: v named: k)
+					named: k in: newClass
 			]]
 		].
 	"No parent-value copy: a class attribute is a holder entry read through a
