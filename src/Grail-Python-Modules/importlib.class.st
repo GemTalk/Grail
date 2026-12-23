@@ -12353,10 +12353,17 @@ importlib class >> ___moduleNotFoundMessage___: aName [
 	which case no .py-backed module can possibly be found and the bare
 	CPython wording actively misleads, naming whichever module happened to
 	be imported first.  A correctly configured session gets the CPython text
-	unchanged, so conformance tests that match on it are unaffected."
+	unchanged, so conformance tests that match on it are unaffected.
 
-	| msg gd |
+	A dotted name whose parent is loaded but is a module, not a package, gets
+	CPython's ``; 'a' is not a package'' after it (#1433)."
+
+	| msg gd parts |
 	msg := 'No module named ''' , aName , ''''.
+	((aName includes: $.) and: [self @env1:___parentIsNoPackage___: aName]) ifTrue: [
+		parts := $. split: aName.
+		msg := msg , '; ''' , ('.' join: (parts copyFrom: 1 to: parts size - 1)) ,
+			''' is not a package'].
 	gd := self grailDir.
 	(self ___looksLikeGrailDir___: gd) ifTrue: [^ msg].
 	^ msg , ' -- and this session''s Grail directory (' , gd printString ,
