@@ -92,6 +92,12 @@ class getset_descriptor:
             # the checks and messages the function's own store makes.
             setattr(instance, self.__name__, value)
             return
+        elif self.__objclass__ is BaseException:
+            # ``args'' has a setter, which the exception's own store is: it
+            # makes a tuple of any iterable and refuses anything else.  Not
+            # setattr(), which an exception class's __setattr__ would see.
+            object.__setattr__(instance, self.__name__, value)
+            return
         raise AttributeError(
             f"attribute {self.__name__!r} of {self.__objclass__.__name__!r} "
             "objects is not writable")
@@ -115,6 +121,10 @@ class getset_descriptor:
             return
         elif self.__objclass__ is FunctionType:
             delattr(instance, self.__name__)
+            return
+        elif self.__objclass__ is BaseException:
+            # The exception's store refuses: ``args may not be deleted''.
+            object.__delattr__(instance, self.__name__)
             return
         raise AttributeError(
             f"attribute {self.__name__!r} of {self.__objclass__.__name__!r} "
