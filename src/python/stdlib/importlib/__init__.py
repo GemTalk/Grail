@@ -241,8 +241,7 @@ def find_spec(name, package=None, target=None):
                 f"__path__ attribute not found on {parent_name!r} "
                 f"while trying to find {name!r}", name=name) from e
         return _find_spec_from_path(name, parent_path)
-    return _find_or_namespace(
-        name, [_os.path.join(root, name) for root in _search_roots()], None)
+    return _search(name)
 
 
 def _find_spec_from_path(name, path=None):
@@ -266,7 +265,20 @@ def _find_spec_from_path(name, path=None):
         return spec
     if path is None:
         return find_spec(name)
+    return _search(name, path)
+
+
+def _search(name, path=None):
+    """The import system's own search for ``name``, which it runs after
+    ``sys.meta_path`` (CPython's PathFinder role): ``path`` is the parent
+    package's ``__path__``, in which the last component of ``name`` is looked
+    for; None looks in Grail's roots (_search_roots()).  Nothing is imported
+    and sys.modules is not consulted -- find_spec, _find_spec_from_path and
+    _bootstrap._find_spec put those rules around it."""
     tail = name.rpartition('.')[2]
+    if path is None:
+        return _find_or_namespace(
+            name, [_os.path.join(root, tail) for root in _search_roots()], None)
     return _find_or_namespace(
         name, [_os.path.join(str(entry), tail) for entry in path], path)
 
@@ -482,3 +494,15 @@ def _grail_find_distributions(context=None):
         context = DistributionFinder.Context(
             **dict(vars(context), path=_search_roots()))
     return MetadataPathFinder.find_distributions(context)
+
+
+def __getattr__(name):
+    """``importlib._bootstrap`` and ``importlib._bootstrap_external``, which
+    CPython's importlib binds when it starts, because they are its import
+    system.  Grail's import system is not them, so each loads when first
+    asked for (test_importlib reads ``importlib._bootstrap._load``)."""
+    if name in ('_bootstrap', '_bootstrap_external'):
+        import sys as _sys
+        __import__('importlib.' + name)
+        return _sys.modules['importlib.' + name]
+    raise AttributeError(f"module 'importlib' has no attribute {name!r}")

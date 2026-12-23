@@ -162,6 +162,18 @@ class SourceFileLoader:
         import os
         return os.path.basename(self.path) == '__init__.py'
 
+    def create_module(self, spec):
+        """Use default semantics for module creation."""
+
+    def exec_module(self, module):
+        """Execute the module: CPython's _LoaderBasics.exec_module, which
+        pydoc's importfile reaches through importlib._bootstrap._load."""
+        code = self.get_code(module.__name__)
+        if code is None:
+            raise ImportError(f'cannot load module {module.__name__!r} when '
+                              'get_code() returns None')
+        exec(code, module.__dict__)
+
 
 class NamespaceLoader:
     """The loader of a namespace package (no __init__.py).
