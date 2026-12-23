@@ -16384,6 +16384,34 @@ Object >> ___isBuiltinsBindingOf: aName in: aBuiltinsClass [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___isClassCallTransportOnly___: selectors in: aBehavior [
+	"Does every spelling of ``new'' (selectors) resolve in aBehavior only to a
+	BUILT-IN's method, or not at all?
+
+	A built-in takes a class call through its class-side varargs entry
+	``_new:kw:'' (CallAst >> ___hasVarargsClassConstructor___), and that is
+	also the varargs spelling of a Python ``new'', slot 7 of its selector
+	family.  So every built-in with that entry answered an attribute ``new''
+	CPython's type does not have: ``(1234).new'' was a handle on int(), and
+	hmac.digest(key, msg, 1234), which CPython refuses with ``AttributeError:
+	'int' object has no attribute 'new''', ran ``int(b'')'' and raised
+	ValueError (test_hmac).
+
+	A ``new'' a Python class defines -- a def, a @classmethod, a
+	@staticmethod -- is owned by that class and still reads.  So is a module's
+	``new'' function (hmac.new, hashlib.new), which the module branch of
+	___pyAttrLoad___: answers before anything asks this."
+
+	^ selectors @env0:allSatisfy: [:selector | | owner |
+		owner := aBehavior @env0:whichClassIncludesSelector: selector environmentId: 1.
+		owner == nil
+			or: [(owner @env0:isMeta
+					ifTrue: [owner @env0:thisClass]
+					ifFalse: [owner]) ___grailIsPythonClass___ not]]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___isDataDescriptorValue___: aValue [
 	"True when aValue -- a class attribute read RAW -- is a DATA descriptor:
@@ -16613,9 +16641,15 @@ Object >> ___isProtocolFallback___: aSym family: aFamily in: aBehavior [
 
 	True when aSym is a protocol dunder CPython's object does not itself
 	define, and every spelling of it (aFamily) resolves in aBehavior only to a
-	root or to a refusal."
+	root or to a refusal.
+
+	True too for ``new'' when it is only the CLASS-CALL TRANSPORT (#2748): see
+	___isClassCallTransportOnly___:in:.  Tested by SIZE first, so every other
+	name pays one comparison."
 
 	| name |
+	((aSym @env0:size) @env0:= 3 and: [aSym @env0:asSymbol == #new]) ifTrue: [
+		^ self ___isClassCallTransportOnly___: ({ aSym } @env0:, aFamily) in: aBehavior].
 	name := aSym @env0:asString.
 	((name @env0:size @env0:> 4)
 		and: [(name @env0:first == $_)
