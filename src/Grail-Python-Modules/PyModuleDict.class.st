@@ -70,9 +70,16 @@ PyModuleDict class >> on: aModule [
 	scope (builtins >> ___lendModuleDict___:to:), so globals(), and the
 	top-level locals(), vars() and dir() built on the same view, answer
 	m.__dict__ itself, as in CPython (#2767).  A doit scope is a plain
-	SymbolDictionary; a module is a subclass of it, hence the exact class."
+	SymbolDictionary; a module is a subclass of it, hence the exact class.
+
+	A MAPPING IS ANSWERED AS IT IS.  A three-argument exec or eval parks its
+	globals mapping itself for globals() (builtins >> ___doitGlobalsViewFor___:),
+	and that may be a dict or a module's ``__dict__'', which globals() answers
+	unwrapped (#3007)."
 
 	| st cache key inst |
+	((aModule isKindOf: PyDict) or: [aModule isKindOf: PyInstanceDict])
+		ifTrue: [^ aModule].
 	aModule class == SymbolDictionary ifTrue: [ | lender |
 		lender := [aModule dynamicInstVarAt: #'___grailExecGlobals___']
 			on: AbstractException do: [:ex | ex return: nil].
