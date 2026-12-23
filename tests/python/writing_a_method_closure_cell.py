@@ -8,7 +8,10 @@ when some method of the class did (``nonlocal v; v = ...``): the class
 statement kept a writer for those names alone, so for a variable the methods
 only read the write raised ``AttributeError: readonly attribute`` (#2919).
 
-The cases cover a plain local, a parameter, ``*args``, the class's own name,
+The cases cover a plain local, a parameter (of a nested def and of a
+module-level one, whose parameter Grail's text path otherwise passes as a
+read-only method argument), ``*args``, parameters spelled like Smalltalk
+reserved words, the class's own name,
 a variable read through a class nested in a method of a function-local class,
 a class built in a nested def and in a generator, and two activations of one
 function, each of which must keep its own binding.
@@ -22,6 +25,23 @@ import sys
 
 def cell_of(func, name):
     return func.__closure__[func.__code__.co_freevars.index(name)]
+
+
+def a_module_level_def(p):
+    class K:
+        def m(self):
+            return p
+    cell_of(K.m, 'p').cell_contents = 'written'
+    return p, K().m()
+
+
+def a_reserved_parameter_name(self, nil):
+    class K:
+        def m(s):
+            return self, nil
+    cell_of(K.m, 'self').cell_contents = 'S'
+    cell_of(K.m, 'nil').cell_contents = 'N'
+    return self, nil, K().m()
 
 
 def _results():
@@ -135,6 +155,10 @@ def _results():
         return first, (v, K.s(), K.c())
     out['a staticmethod and a classmethod'] = a_static_and_a_class_method()
 
+    out['a parameter of a module-level def'] = a_module_level_def('p')
+    out['parameters spelled like Smalltalk reserved words'] = \
+        a_reserved_parameter_name('s', 'n')
+
     return out
 
 
@@ -148,6 +172,8 @@ EXPECTED = {
     'a class built in a generator': ['G', 'G'],
     'each activation keeps its own binding': ('A', 'b'),
     'a staticmethod and a classmethod': ((2, 2, 2), (3, 3, 3)),
+    'a parameter of a module-level def': ('written', 'written'),
+    'parameters spelled like Smalltalk reserved words': ('S', 'N', ('S', 'N')),
 }
 
 RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,)

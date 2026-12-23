@@ -314,6 +314,23 @@ ClassDefAst >> ___buildsIntoBlockTemp___ [
 ]
 
 { #category : 'Grail-code generation' }
+ClassDefAst >> ___cellSetterAssignable___: aSymbol [
+	"Can a setter cell assign aSymbol, a variable of the enclosing function,
+	where this class statement stands?  Not when it names the enclosing
+	method's receiver (``self''), and not when it is a Smalltalk reserved
+	word spelled bare (no transport temp declared for it): neither is an
+	assignable variable, and the setter's ``x := v'' would not compile.
+	Asked only for a name no method assigns (___emitClosureCellStoresOn:
+	className:saved:savedWrite:); a written name has its own transport."
+
+	| ident |
+	ident := self ___enclosingScopeIdentifierFor___: aSymbol.
+	ident = 'self' ifTrue: [^ false].
+	^ (NameAst isReservedSmalltalkIdentifier: ident asSymbol) not
+
+]
+
+{ #category : 'Grail-code generation' }
 ClassDefAst >> ___classBlockNeedsTemps___ [
 	"Whether the block that wraps the class emit has temps of its own to
 	declare, beyond the class name.  ONE predicate for both the open and the
@@ -2263,8 +2280,18 @@ ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapt
 	enclosing-scope resolution as the reader above: bare temp at the binding
 	scope, else forward through the enclosing method's own setter cell, which
 	the enclosing class stores because it captures the name too.  Only a name
-	a method assigns is registered there as WRITTEN, as before."
+	a method assigns is registered there as WRITTEN, as before.
+
+	Not for a name the methods only read whose binding cannot be assigned
+	where the class statement stands -- the enclosing method's RECEIVER
+	(``self'', a classmethod's ``cls''), which Smalltalk cannot rebind:
+	the store would not compile (___cellSetterAssignable___:).  That cell
+	stays read-only."
 	(self ___closureCellSetterNames___) do: [:cap |
+		(((self ___headerLocalBeyondClass___: cap asSymbol)
+				and: [savedCapturedWriteNames notNil])
+			or: [((CallAst classCapturedWriteNames ifNil: [#()]) includes: cap asSymbol)
+			or: [self ___cellSetterAssignable___: cap asSymbol]]) ifTrue: [
 		e statement: [
 		e send: #'___grailStoreClassCell___:put:' env: 1 to: [e var: clsName] with: {
 			[e symbol: '___cellSetter_' , cap asString , '___'].
@@ -2278,7 +2305,7 @@ ClassDefAst >> ___emitClosureCellStoresOn: e className: clsName saved: savedCapt
 					with: {[e var: '___cellSetVal___']}.
 				((CallAst classCapturedWriteNames ifNil: [#()]) includes: cap asSymbol)
 					ifTrue: [savedCapturedWriteNames add: cap asSymbol]]
-			ifFalse: [self ___emitCellSetterFor___: cap asSymbol on: e]]]}]].
+			ifFalse: [self ___emitCellSetterFor___: cap asSymbol on: e]]]}]]].
 
 ]
 

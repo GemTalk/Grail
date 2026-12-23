@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 WritingAMethodClosureCellTestCase >> fixtureCheckCount [
 
-	^ 9
+	^ 11
 
 ]
 
