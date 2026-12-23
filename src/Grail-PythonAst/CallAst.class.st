@@ -2305,6 +2305,27 @@ CallAst >> ___compileWarningsDo___: aBlock [
 
 ]
 
+{ #category : 'Grail-traceback' }
+CallAst >> ___curPosNarrowSpanNode___ [
+	"Self, except for the displayhook call compile(..., 'single') wraps around
+	an expression statement's value (ModuleAst >> ___displayValueOf___:), which
+	answers the VALUE's span node.
+
+	That call is not in the user's source: it is parsed from a template, so its
+	positions describe the template, and asking for its columns fails.  The
+	statement then fell back to a line-only store, and a traceback through an
+	interactive statement drew no caret line -- ``1/0'' in a doctest example
+	reported colno None where CPython underlines ``~^~''.  CPython compiles the
+	value and the display as one statement whose span is the value's, so the
+	value is what to blame: the same span the statement gets in exec mode."
+
+	(self dynamicInstVarAt: #'___displayCall___') == true ifTrue: [
+		(arguments notNil and: [arguments size = 1]) ifTrue: [
+			^ (arguments at: 1) ___curPosNarrowSpanNode___]].
+	^ self
+
+]
+
 { #category : 'Grail-Direct Calls' }
 CallAst >> ___directCallMayReadProperty___ [
 	"Whether this direct call is ``self.m()'', whose selector is also the GETTER
