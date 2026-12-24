@@ -22,7 +22,9 @@ PathFinder in that place from its first read, as the place Grail's import
 system runs its path search (#3091).  So this asks that search
 (``importlib._search``) where it meets the entry, and so answers what an
 import would find.  A list without the entry has the search asked after
-every finder, as the import does.
+every finder, as the import does.  A GrailBuiltinImporter is asked before
+any of them, wherever it sits, as the import asks it.  ``importlib.util.find_spec``
+searches through ``_find_spec``, as CPython's does.
 
 CPython's per-module import locks (``_ModuleLock``, ``_blocking_on``) are not
 here: they keep tables in module globals, and a deployed Grail module commits
@@ -237,6 +239,11 @@ def _found(name, spec, is_reload):
     return spec
 
 
+def _is_grail_importer(finder):
+    """True for the GrailBuiltinImporter Grail pins on sys.meta_path."""
+    return type(finder).__name__ == 'GrailBuiltinImporter'
+
+
 def _find_spec(name, path, target=None):
     """Find a module's spec."""
     meta_path = sys.meta_path
@@ -254,6 +261,17 @@ def _find_spec(name, path, target=None):
     # target will usually indicate a reload there is no guarantee, whereas
     # sys.modules provides one.
     is_reload = name in sys.modules
+    # GRAIL: a GrailBuiltinImporter is asked first wherever it sits, as the
+    # import system asks it, so a finder cannot take a module Grail ships
+    # (tests/python/meta_path_finders.py).  What it ships is the file the path
+    # search finds first, and the search's spec is the one answered: its
+    # loader compiles the source, where the importer's own spec names the
+    # importer, whose get_code is None, and runpy runs a module by get_code.
+    for finder in meta_path:
+        if _is_grail_importer(finder):
+            spec = finder.find_spec(name, path)
+            if spec is not None:
+                return _found(name, _search(name, path) or spec, is_reload)
     # GRAIL: the import system's path search plays CPython's PathFinder, at
     # PathFinder's place in the list (#3091), or after every finder when the
     # list has no PathFinder.
@@ -265,6 +283,8 @@ def _find_spec(name, path, target=None):
             spec = _search(name, path)
             if spec is not None:
                 return _found(name, spec, is_reload)
+            continue
+        if _is_grail_importer(finder):
             continue
         with _ImportLockContext():
             try:

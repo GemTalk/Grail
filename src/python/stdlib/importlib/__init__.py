@@ -135,6 +135,15 @@ class _Loader:
     def __init__(self, path):
         self.path = path
 
+    def __eq__(self, other):
+        """CPython's FileLoader.__eq__: a loader for the same file is equal,
+        so two finds of one module answer equal specs."""
+        return (self.__class__ == other.__class__ and
+                self.__dict__ == other.__dict__)
+
+    def __hash__(self):
+        return hash(self.path)
+
     def create_module(self, spec):
         # None: the default module, as for CPython's SourceFileLoader.
         return None
@@ -221,17 +230,34 @@ def find_spec(name, package=None, target=None):
     A DOTTED name imports its parent and is looked for in the parent's
     ``__path__`` only, as in CPython: the roots joined with the whole name
     found ``pk.mod`` in another root's copy of ``pk`` (#1433), as the import
-    system did."""
+    system did.
+
+    A RELATIVE name is resolved against ``package`` first, and is an
+    ImportError with no package, as in CPython; ``package`` was ignored, so
+    ``find_spec('.ham', 'spam')`` answered None.  The search is
+    ``_bootstrap._find_spec``, which asks sys.meta_path in order, as
+    CPython's does: a finder put there was never asked."""
     import sys as _sys
-    if name in _sys.modules:
-        module = _sys.modules[name]
+    fullname = name
+    if name.startswith('.'):
+        if not package:
+            raise ImportError(f'no package specified for {name!r} '
+                              '(required for relative module names)')
+        level = len(name) - len(name.lstrip('.'))
+        fullname = _resolve_name(name[level:], package, level)
+    if fullname in _sys.modules:
+        module = _sys.modules[fullname]
         if module is None:
             return None
-        spec = getattr(module, '__spec__', None)
+        try:
+            spec = module.__spec__
+        except AttributeError:
+            raise ValueError(f'{name}.__spec__ is not set') from None
         if spec is None:
-            raise ValueError('%s.__spec__ is None' % name)
+            raise ValueError(f'{name}.__spec__ is None')
         return spec
-    parent_name = name.rpartition('.')[0]
+    parent_name = fullname.rpartition('.')[0]
+    parent_path = None
     if parent_name:
         parent = __import__(parent_name, fromlist=['__path__'])
         try:
@@ -239,9 +265,9 @@ def find_spec(name, package=None, target=None):
         except AttributeError as e:
             raise ModuleNotFoundError(
                 f"__path__ attribute not found on {parent_name!r} "
-                f"while trying to find {name!r}", name=name) from e
-        return _find_spec_from_path(name, parent_path)
-    return _search(name)
+                f"while trying to find {fullname!r}", name=fullname) from e
+    from importlib import _bootstrap
+    return _bootstrap._find_spec(fullname, parent_path)
 
 
 def _find_spec_from_path(name, path=None):

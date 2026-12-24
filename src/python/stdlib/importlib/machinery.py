@@ -143,6 +143,15 @@ class SourceFileLoader:
         self.name = fullname
         self.path = path
 
+    def __eq__(self, other):
+        """CPython's FileLoader.__eq__: a loader for the same name and file
+        is equal."""
+        return (self.__class__ == other.__class__ and
+                self.__dict__ == other.__dict__)
+
+    def __hash__(self):
+        return hash(self.name) ^ hash(self.path)
+
     def get_filename(self, name=None):
         return self.path
 
