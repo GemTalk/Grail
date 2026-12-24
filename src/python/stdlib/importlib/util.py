@@ -2,6 +2,8 @@
 # few helpers Jinja2 / Werkzeug touch from the parent ``importlib``
 # package, which is itself a stub over Grail's Smalltalk loader.
 
+import _imp
+
 from . import find_spec, spec_from_loader, ModuleSpec, _ModuleSpec, _Loader
 # pyclbr reads a module by it, as CPython's importlib.util re-exports it.
 from . import _find_spec_from_path
@@ -11,9 +13,10 @@ from . import _resolve_name
 from .machinery import SOURCE_SUFFIXES, SourceFileLoader
 
 
-# CPython 3.14's bytecode magic.  Grail writes no bytecode; pytest writes this
+# CPython 3.14's bytecode magic, made from _imp's token as CPython's
+# _bootstrap_external makes it.  Grail writes no bytecode; pytest writes this
 # into its assertion-rewrite cache headers, and only compares it with itself.
-MAGIC_NUMBER = (3627).to_bytes(2, 'little') + b'\r\n'
+MAGIC_NUMBER = _imp.pyc_magic_number_token.to_bytes(4, 'little')
 
 
 _POPULATE = object()
