@@ -9957,12 +9957,17 @@ Object >> ___classDict___ [
 		and it forwards all of them, whatever the type has.  Folded in, Sub's
 		__dict__ listed some 70 of them, so a class on a C type with no
 		__len__ was Sized, Iterable and Container, and one on ndarray
-		Hashable.  The C type's own __dict__ lists what it does define."
+		Hashable.  The C type's own __dict__ lists what it does define.
+
+		Nor for a METACLASS, EnumType: nothing above ``Enum class'' is a
+		built-in it is implemented on.  Its __mro__ names type next, no longer
+		PythonInstance class (importlib class >> ___visibleMetaclassMro___:),
+		so the walk would otherwise run up GemStone's metaclass chain."
 		[ | mroSet walker |
 		mroSet := IdentitySet @env0:new.
 		[(self ___pyAttrLoad___: #'__mro__') @env0:do: [:m | mroSet @env0:add: m]]
 			@env0:on: AbstractException do: [:e | e @env0:return: nil].
-		walker := self @env0:superclass.
+		walker := self @env0:isMeta ifTrue: [nil] ifFalse: [self @env0:superclass].
 		[walker @env0:notNil
 			and: [(mroSet @env0:includes: walker) @env0:not
 			and: [walker ~~ PythonInstance and: [walker ~~ Object
