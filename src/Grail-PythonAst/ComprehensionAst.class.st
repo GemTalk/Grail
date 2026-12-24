@@ -88,13 +88,18 @@ ComprehensionAst class >> ___emitIRClause___: generators at: anIndex source: src
 		bindings := names collect: [:n |
 			n asSymbol -> (leaves at: (temps indexOf: n asSymbol))].
 		aBuilder withLocals: bindings do: [
-			| condBlk bodyBlk |
+			| condBlk bodyBlk src |
+			aBuilder atNode: gen iter.
+			src := srcBlockOrNil isNil
+				ifTrue: [gen iter ___emitIRValueOn___: aBuilder]
+				ifFalse: [srcBlockOrNil value].
+			"Stamped again AFTER a later clause's iterable is built, which
+			stamps its own nodes: acquiring the iterator is blamed on the
+			iterable as a whole, as each step below is (#3161)."
 			aBuilder atNode: gen iter.
 			aBuilder add: (aBuilder assign: iterLeaf
 				from: (self ___emitIRClauseIterator___: gen
-					source: (srcBlockOrNil isNil
-						ifTrue: [gen iter ___emitIRValueOn___: aBuilder]
-						ifFalse: [srcBlockOrNil value])
+					source: src
 					alreadyAcquired: alreadyAcquired
 					on: aBuilder)).
 			condBlk := aBuilder inBlockDo: [aBuilder add: aBuilder trueLit].
@@ -227,97 +232,49 @@ ComprehensionAst class >> ___emitIRFilters___: conds from: anIndex on: aBuilder 
 { #category : 'Grail-IR Codegen' }
 ComprehensionAst class >> ___emitIRGenerators___: generators from: anIndex on: aBuilder innerBody: aBlock outerSource: outerSourceBlockOrNil [
 	"emitGenerators:from:on:innerBody:outerSource: as IR, node for node.  The
-	outermost clause (anIndex = 1) opens the traceback-frame wrapper block and
-	the source block that hoists its iterable into ``___src1___'' in the
-	ENCLOSING scope (before any target temp exists), then the clause block;
+	outermost clause (anIndex = 1) opens the source block that hoists its
+	iterable into ``___src1___'' in the ENCLOSING scope (before any target temp
+	exists), then the clause block;
 	a later clause is just its clause block, a statement of the enclosing
 	clause's loop body.  outerSourceBlockOrNil, when given, answers the node
 	for a value already holding the outermost iterable (a generator
 	expression binds it at construction, cut 59) in place of the iterable
 	expression itself.
 
-	    [                                            ``traceback wrapper''
 	    [| ___src1___ |
 	      ___src1___ := (iter).
 	      [| ___iter1___ x | ... ] @env0:on: PythonLoopDrained do: [:___ex___ | nil].
-	    ] value
-	    ] @env0:on: Exception do: [:___tex___ | ___tex___ ___pushTracebackFrame___: ... . ___tex___ pass].
+	    ] value.
 
 	Every temp is a BLOCK temp, as in the text, so nested comprehensions
 	shadow rather than collide (each has its own ___r___ / ___src1___ /
 	___iter1___), and a target named like a method temp or parameter shadows
 	it for the comprehension's extent only (PyMethodIRBuilder>>withLocals:do:)."
 
-	| gen srcSym tbBlk |
+	| gen srcSym srcBlk |
 	anIndex > generators size ifTrue: [aBlock value. ^ self].
 	gen := generators at: anIndex.
 	anIndex = 1 ifFalse: [
 		^ self ___emitIRClause___: generators at: anIndex source: nil
 			alreadyAcquired: false on: aBuilder innerBody: aBlock].
 	srcSym := ('___src' , anIndex printString , '___') asSymbol.
+	"No handler around it: the text's account of the frame-pushing one it
+	used to have is in emitGenerators:from:on:innerBody:outerSource: (#3161)."
 	aBuilder atNode: gen iter.
-	tbBlk := aBuilder inBlockDo: [
-		| srcBlk |
-		srcBlk := aBuilder blockWithTemps: { srcSym } do: [:leaves |
-			| srcLeaf |
-			srcLeaf := leaves first.
-			aBuilder atNode: gen iter.
-			aBuilder add: (aBuilder assign: srcLeaf from: (outerSourceBlockOrNil isNil
-				ifTrue: [gen iter ___emitIRValueOn___: aBuilder]
-				ifFalse: [outerSourceBlockOrNil value])).
-			self ___emitIRClause___: generators at: anIndex
-				source: [aBuilder var: srcLeaf]
-				alreadyAcquired: outerSourceBlockOrNil notNil
-				on: aBuilder innerBody: aBlock].
+	srcBlk := aBuilder blockWithTemps: { srcSym } do: [:leaves |
+		| srcLeaf |
+		srcLeaf := leaves first.
 		aBuilder atNode: gen iter.
-		aBuilder add: (aBuilder send: #value to: srcBlk with: { } env: 0)].
+		aBuilder add: (aBuilder assign: srcLeaf from: (outerSourceBlockOrNil isNil
+			ifTrue: [gen iter ___emitIRValueOn___: aBuilder]
+			ifFalse: [outerSourceBlockOrNil value])).
+		self ___emitIRClause___: generators at: anIndex
+			source: [aBuilder var: srcLeaf]
+			alreadyAcquired: outerSourceBlockOrNil notNil
+			on: aBuilder innerBody: aBlock].
 	aBuilder atNode: gen iter.
-	aBuilder add: (aBuilder
-		send: #on:do: to: tbBlk
-		with: { aBuilder globalNamed: #Exception.
-			self ___emitIRTracebackHandlerFor___: gen iter on: aBuilder }
-		env: 0).
+	aBuilder add: (aBuilder send: #value to: srcBlk with: { } env: 0).
 	^ self
-
-]
-
-{ #category : 'Grail-IR Codegen' }
-ComprehensionAst class >> ___emitIRTracebackHandlerFor___: iterNode on: aBuilder [
-	"___emitTracebackFrameCloseFor:on:'s handler block as IR:
-
-	    [:___tex___ | ___tex___ @env0:___pushTracebackFrame___:
-	        (PyCode @env0:name: 'f' filename: '<path>' firstlineno: n)
-	        lineno: l colno: c endLineno: el endColno: ec line: '<source line>'.
-	      ___tex___ @env0:pass]
-
-	The frame's code is the enclosing function's (CallAst functionBeingCompiled,
-	set around the IR build as around the text emit); its position and source
-	line are the first clause's iterable's."
-
-	| func funcName funcLine |
-	func := CallAst functionBeingCompiled.
-	funcName := func isNil ifTrue: ['<module>'] ifFalse: [func name asString].
-	funcLine := func isNil ifTrue: [1] ifFalse: [func beginLine].
-	^ aBuilder blockWithArg: #'___tex___' do: [:texLeaf |
-		| code |
-		code := aBuilder
-			send: #'name:filename:firstlineno:'
-			to: (aBuilder globalNamed: #PyCode)
-			with: { aBuilder obj: funcName.
-				aBuilder obj: (CallAst sourcePath ifNil: ['<grail>']) asString.
-				aBuilder obj: funcLine }
-			env: 0.
-		aBuilder add: (aBuilder
-			send: #'___pushTracebackFrame___:lineno:colno:endLineno:endColno:line:'
-			to: (aBuilder var: texLeaf)
-			with: { code.
-				aBuilder obj: iterNode beginLine.
-				aBuilder obj: iterNode column.
-				aBuilder obj: (iterNode endLine ifNil: [iterNode beginLine]).
-				aBuilder obj: (iterNode endColumn ifNil: [iterNode column]).
-				aBuilder obj: (iterNode sourceLine ifNil: ['']) asString }
-			env: 0).
-		aBuilder add: (aBuilder send: #pass to: (aBuilder var: texLeaf) with: { } env: 0)]
 
 ]
 
@@ -395,37 +352,6 @@ ComprehensionAst class >> ___emitTargetStore___: aTarget from: sourceExpr on: aS
 		aStream nextPutAll: sourceExpr; nextPut: $.; lf.
 		^ self].
 	^ self
-
-]
-
-{ #category : 'code generation' }
-ComprehensionAst class >> ___emitTracebackFrameCloseFor: iterNode on: aStream [
-	"Close the outermost comprehension generator with a handler that prepends
-	ONE traceback frame (PEP 657: located at the iterable expression) for any
-	Python exception escaping the iterator protocol, then re-raises.  The
-	frame's code is the enclosing function's (CallAst functionBeingCompiled);
-	its position + source line come from iterNode -- the first for-clause's
-	iterable.  ___pushTracebackFrame___ no-ops for StopIteration / control-flow,
-	so normal loop termination and a pending return/break/continue are
-	unaffected."
-
-	| func funcName funcLine |
-	func := CallAst functionBeingCompiled.
-	funcName := func isNil ifTrue: ['<module>'] ifFalse: [func name asString].
-	funcLine := func isNil ifTrue: [1] ifFalse: [func beginLine].
-	aStream
-		nextPutAll: '] @env0:on: Exception do: [:___tex___ | ___tex___ @env0:___pushTracebackFrame___: (PyCode @env0:name: ';
-		nextPutAll: (self ___stLiteral: funcName);
-		nextPutAll: ' filename: '.
-	self emitSourceFilenameLiteralOn: aStream.
-	aStream
-		nextPutAll: ' firstlineno: '; nextPutAll: funcLine printString;
-		nextPutAll: ') lineno: '; nextPutAll: iterNode beginLine printString;
-                nextPutAll: ' colno: '; nextPutAll: iterNode column printString;
-                nextPutAll: ' endLineno: '; nextPutAll: (iterNode endLine ifNil: [iterNode beginLine]) printString;
-                nextPutAll: ' endColno: '; nextPutAll: (iterNode endColumn ifNil: [iterNode column]) printString;
-		nextPutAll: ' line: '; nextPutAll: (self ___stLiteral: (iterNode sourceLine ifNil: ['']));
-		nextPutAll: '. ___tex___ @env0:pass].'; lf
 
 ]
 
@@ -771,12 +697,8 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 	nextExpr := '([' , nextExpr , '] @env0:on: ' , exhaustedName
 		, ' do: [:___dx___ | PythonLoopDrained @env0:___signal___])'.
 
-	"Outermost generator: open a traceback-frame wrapper block (closed by
-	___emitTracebackFrameCloseFor:on:) so an iterator-protocol error surfaces
-	with a PEP 657 location.
-
-	Then evaluate its iterable in the ENCLOSING scope, hoisted into a source
-	block declared BEFORE the target temp: CPython evaluates a comprehension's
+	"Outermost generator: evaluate its iterable in the ENCLOSING scope, hoisted
+	into a source block declared BEFORE the target temp: CPython evaluates a comprehension's
 	OUTERMOST iterable in the surrounding scope, and only the target temps live
 	in the comprehension's own scope.  Without the hoist, a nested comprehension's
 	outer iterable (``range(x)'' in ``[[.. for x in range(x)] for x in l]'') would
@@ -784,7 +706,6 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 	of the enclosing x (test_listcomps test_nested).  Subsequent generators
 	(anIndex > 1) are evaluated INSIDE the comprehension scope, as CPython does."
 	anIndex = 1 ifTrue: [
-		aStream nextPutAll: '['; lf.
 		aStream nextPutAll: '[| ', srcTemp, ' |'; lf; increaseIndent.
 		aStream nextPutAll: srcTemp, ' := '.
 		outerSourceOrNil
@@ -815,7 +736,13 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 	aStream nextPutAll: ' |'; lf; increaseIndent.
 
 	"___iterN___ := iter __iter__.  The outermost iterable was already evaluated
-	into srcTemp in the enclosing scope above; inner generators evaluate here."
+	into srcTemp in the enclosing scope above; inner generators evaluate here.
+
+	The ITERATOR PROTOCOL -- acquiring the iterator here, and each step below --
+	is recorded against the clause's iterable, which is where CPython blames
+	it: ``[x for x in 5]'' underlines ``5''.  Everything else keeps its own
+	position, since CPython runs a comprehension inline (PEP 709): ``[1 / x
+	for x in xs]'' underlines ``1 / x'' (#3161)."
 	aStream nextPutAll: iterTemp; nextPutAll: ' := '.
 	(anIndex = 1 and: [outerSourceOrNil notNil])
 		ifTrue: [
@@ -828,14 +755,16 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 			second __aiter__ would be a protocol violation outright."
 			aStream nextPutAll: srcTemp; nextPutAll: '.'; lf]
 		ifFalse: [
-			isAsyncClause ifTrue: [
-				aStream nextPutAll: 'PythonCoroutine @env1:___grailAiter___: ('].
-			anIndex = 1
-				ifTrue: [aStream nextPutAll: srcTemp]
-				ifFalse: [gen iter printSmalltalkWithParenthesisOn: aStream].
-			isAsyncClause
-				ifTrue: [aStream nextPutAll: ').'; lf]
-				ifFalse: [aStream nextPutAll: ' __iter__.'; lf]].
+			gen iter ___mapOperationOn___: aStream during: [
+				isAsyncClause ifTrue: [
+					aStream nextPutAll: 'PythonCoroutine @env1:___grailAiter___: ('].
+				anIndex = 1
+					ifTrue: [aStream nextPutAll: srcTemp]
+					ifFalse: [gen iter printSmalltalkWithParenthesisOn: aStream].
+				isAsyncClause
+					ifTrue: [aStream nextPutAll: ')']
+					ifFalse: [aStream nextPutAll: ' __iter__']].
+			aStream nextPut: $.; lf].
 
 	"[true] whileTrue: ["
 	aStream nextPutAll: '[true] whileTrue: ['; lf; increaseIndent.
@@ -844,18 +773,24 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 	lands in the item temp first and is then STORED through the target."
 	isNameTarget ifTrue: [
 		gen target printSmalltalkOn: aStream.
-		aStream nextPutAll: ' := '; nextPutAll: nextExpr; nextPutAll: '.'; lf
+		aStream nextPutAll: ' := '.
+		gen iter ___mapOperationOn___: aStream during: [aStream nextPutAll: nextExpr].
+		aStream nextPutAll: '.'; lf
 	] ifFalse: [
-		aStream nextPutAll: itemTemp; nextPutAll: ' := '; nextPutAll: nextExpr; nextPutAll: '.'; lf.
+		aStream nextPutAll: itemTemp; nextPutAll: ' := '.
+		gen iter ___mapOperationOn___: aStream during: [aStream nextPutAll: nextExpr].
+		aStream nextPutAll: '.'; lf.
 		"Same normalisation as ForAst's tuple branch: unpacking is defined by
 		iteration, so a non-subscriptable item is materialised first and its
-		errors come from ITS iterator protocol."
-		isTupleTarget ifTrue: [
-			aStream nextPutAll: itemTemp;
-				nextPutAll: ' := PythonCoroutine @env0:___unpackNormalize___: ';
-				nextPutAll: itemTemp; nextPutAll: '.'; lf].
+		errors come from ITS iterator protocol.  The unpack is recorded against
+		the target, where CPython blames it (#3161)."
 		isTupleTarget
-			ifTrue: [self ___emitUnpack___: gen target from: itemTemp on: aStream]
+			ifTrue: [
+				gen target ___mapOperationOn___: aStream during: [
+					aStream nextPutAll: itemTemp;
+						nextPutAll: ' := PythonCoroutine @env0:___unpackNormalize___: ';
+						nextPutAll: itemTemp; nextPutAll: '.'; lf.
+					self ___emitUnpack___: gen target from: itemTemp on: aStream]]
 			ifFalse: [self ___emitTargetStore___: gen target from: itemTemp on: aStream]
 	].
 
@@ -873,19 +808,23 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 		self emitGenerators: aCollection from: anIndex + 1 on: aStream innerBody: aBlock
 	].
 
-	"Close whileTrue:, handler.  The OUTERMOST generator (anIndex = 1) also
-	gets wrapped in a traceback-frame handler (opened above) so an iterator-
-	protocol error carries a PEP 657 location -- see ___emitTracebackFrameClose."
+	"Close whileTrue:, handler."
 	aStream decreaseIndent; nextPutAll: '].'; lf.
 	anIndex = 1
 		ifTrue: [
 			"Close the target-temp block + StopIteration handler (a statement inside
-			the source block), then close the source block; its value is the
-			traceback wrapper's single expression, so no trailing period."
+			the source block), then close the source block.
+
+			There used to be one more block around it, whose handler pushed a
+			frame at the first iterable for ANY exception leaving the
+			comprehension: it blamed the body, a condition and every inner
+			iterable on that iterable, dropped the frames of functions the body
+			called, and gave a nested comprehension's function a second frame
+			(#3161).  It predates the position map, which now places an
+			iterator-protocol error on its iterable from the frame itself."
 			aStream decreaseIndent;
 				nextPutAll: '] @env0:on: PythonLoopDrained do: [:___ex___ | nil].'; lf.
-			aStream decreaseIndent; nextPutAll: '] @env0:value'; lf.
-			self ___emitTracebackFrameCloseFor: gen iter on: aStream]
+			aStream decreaseIndent; nextPutAll: '] @env0:value.'; lf]
 		ifFalse: [
 			aStream decreaseIndent;
 				nextPutAll: '] @env0:on: PythonLoopDrained do: [:___ex___ | nil].'; lf]
