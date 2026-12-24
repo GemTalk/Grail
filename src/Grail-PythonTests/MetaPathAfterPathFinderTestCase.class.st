@@ -19,7 +19,7 @@ Class {
 { #category : 'Grail-Fixture' }
 MetaPathAfterPathFinderTestCase >> fixtureCheckCount [
 
-	^ 10
+	^ 11
 
 ]
 
