@@ -7264,6 +7264,23 @@ Object class >> __qualname__ [
 
 ]
 
+{ #category : 'Grail-Other' }
+Object class >> __subclasshook__: subclass [
+	"``object.__subclasshook__'', which CPython makes a CLASS method: read off a
+	class it is a builtin bound to that class, and it declines -- answers
+	NotImplemented -- for any one argument, so ABCMeta.__subclasscheck__ falls
+	back to its registry.
+
+	The instance-side ``Object >> __subclasshook__:'' was the only one, so
+	``C.__subclasshook__'' read an unbound method descriptor, and
+	``C.__subclasshook__(int)'' took int as self and raised TypeError for the
+	missing argument (#3094).  A class-body ``@classmethod def
+	__subclasshook__'' compiles onto its own metaclass and overrides this."
+
+	^ Python @env0:at: #NotImplemented otherwise: nil
+
+]
+
 { #category : 'Grail-Callable' }
 Object class >> value: positional value: kwargs [
 	"Python `cls(*positional, **kwargs)` semantics on a class object,
@@ -10008,7 +10025,13 @@ Object >> ___classDict___ [
 			| nm |
 			nm := pair @env0:at: 1.
 			(d @env0:includesKey: nm) ifTrue: [
-				d @env0:at: nm put: ((pair @env0:at: 2) __new__: (d @env0:at: nm))]]] ]
+				d @env0:at: nm put: ((pair @env0:at: 2) == PyClassMethodDescriptor
+					"The class-side method, whatever (b)/(c) found: object's
+					__subclasshook__ has an instance-side twin."
+					ifTrue: [PyClassMethodDescriptor
+						@env0:type: self
+						method: (UnboundMethod definingClass: self @env0:class selector: nm @env0:asSymbol)]
+					ifFalse: [(pair @env0:at: 2) __new__: (d @env0:at: nm)])]]] ]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	"A PYTHON class's @staticmethod and @classmethod defs, as the descriptor
 	objects CPython keeps in the class dict.  Both compile onto the metaclass,
@@ -14824,11 +14847,17 @@ Object >> ___grailPythonDictDescriptorKinds___ [
 
 	Wrapping affects the REPORTED dictionary only.  ``object.__new__(cls)'' and
 	``cls.__init_subclass__()'' both run through ___pyAttrLoad___, which never
-	consults ___classDict___."
+	consults ___classDict___.
+
+	The two class methods are CPython's own type, classmethod_descriptor,
+	rather than a classmethod around the method: that printed
+	``<classmethod(<method '__init_subclass__' of 'object' objects>)>'' and
+	could not be called, where ``vars(object)['__subclasshook__'](C, int)''
+	answers NotImplemented (#3094)."
 
 	self == object ifTrue: [
-		^ { { '__init_subclass__'. PyClassMethod }.
-			{ '__subclasshook__'. PyClassMethod }.
+		^ { { '__init_subclass__'. PyClassMethodDescriptor }.
+			{ '__subclasshook__'. PyClassMethodDescriptor }.
 			{ '__new__'. PyStaticMethod } }].
 	^ nil
 
