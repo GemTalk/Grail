@@ -1690,6 +1690,39 @@ importlib class >> modules [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib >> ___expandedFromlist___: aFromlist of: aPackage named: aName [
+	"The names a fromlist asks aPackage for, as CPython's _handle_fromlist reads
+	them.  Each must be a str, or it is a TypeError naming the ``from list''.
+	``*'' stands for the package's __all__, whose items must be strs too (a
+	TypeError naming ``<package>.__all__''), and a ``*'' inside __all__ stands
+	for nothing.  Grail passed over ``*'', so ``__import__(pkg,
+	fromlist=['*'])'' imported none of the submodules __all__ names, which the
+	star-import statement does."
+
+	| names |
+	names := OrderedCollection @env0:new.
+	aFromlist @env0:do: [:each |
+		(each @env0:isKindOf: CharacterCollection) ifFalse: [
+			^ TypeError ___signal___: 'Item in ``from list'''' must be str, not '
+				@env0:, (each ___pyTypeNameForError___) @env0:asString].
+		each @env0:= '*'
+			ifTrue: [
+				| all |
+				all := [aPackage @env1:___pyAttrLoad___: #'__all__']
+					@env0:on: AttributeError do: [:ex | ex @env0:return: nil].
+				all @env0:isNil ifFalse: [
+					(list __new__: all) @env0:do: [:item |
+						(item @env0:isKindOf: CharacterCollection) ifFalse: [
+							^ TypeError ___signal___: 'Item in ' @env0:, aName @env0:asString
+								@env0:, '.__all__ must be str, not '
+								@env0:, (item ___pyTypeNameForError___) @env0:asString].
+						item @env0:= '*' ifFalse: [names @env0:add: item]]]]
+			ifFalse: [names @env0:add: each]].
+	^ names
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 importlib >> ___import__: positional kw: kwargs [
 	"Low-level import function (__import__).
@@ -1896,14 +1929,7 @@ importlib >> ___import__: positional kw: kwargs [
 	Grail answered None, and the guard only worked because the fromlist loop
 	then raised ``cannot import name'' -- which __import__ no longer does
 	(#1223), so the blocked accelerator was imported anyway."
-	moduleInstance == None ifTrue: [
-		| mnfe msg |
-		msg := 'import of ' @env0:, absoluteName @env0:asString
-			@env0:, ' halted; None in sys.modules'.
-		mnfe := ModuleNotFoundError @env1:___new___.
-		mnfe @env1:___args___: { msg }.
-		mnfe @env0:dynamicInstVarAt: #'name' put: absoluteName @env0:asString.
-		^ mnfe @env1:___signal___: msg].
+	moduleInstance == None ifTrue: [^ self ___signalImportHalted___: absoluteName].
 	moduleInstance isNil ifTrue: [
 		"``sys.meta_path'' -- CPython's second step, between the sys.modules
 		cache and PathFinder.  Grail's native filesystem search below plays the
@@ -1990,9 +2016,11 @@ importlib >> ___import__: positional kw: kwargs [
 
 	  - Only for a PACKAGE.  A plain module's fromlist is ignored outright,
 	    whatever it holds.
-	  - A non-str item is CPython's TypeError.
-	  - ``*'' is the star-import marker and the empty name never names a
-	    submodule; both are skipped.  The empty name used to reach
+	  - A non-str item is CPython's TypeError, and ``*'' stands for the
+	    package's __all__ (___expandedFromlist___:of:named:).
+	  - A submodule that sys.modules holds as None halts the import, as it
+	    does any import.
+	  - The empty name never names a submodule and is skipped.  It used to reach
 	    ``dynamicInstVarAt:'' with an empty Symbol -- the kernel's uncatchable
 	    ArgumentError 2718 -- and end the process.
 	  - A name the package already has is bound -- EXCEPT a submodule this
@@ -2014,11 +2042,8 @@ importlib >> ___import__: positional kw: kwargs [
 		_handle_fromlist reads it."
 		(fromlist @env0:___splatsDirectly___) ifFalse: [
 			fromlist := list __new__: fromlist].
-		fromlist @env0:do: [:fromName |
+		(self ___expandedFromlist___: fromlist of: result named: absoluteName) @env0:do: [:fromName |
 			| subName alreadyBound bound soPath |
-			(fromName @env0:isKindOf: CharacterCollection) ifFalse: [
-				^ TypeError ___signal___: 'Item in ``from list'''' must be str, not '
-					@env0:, (fromName ___pyTypeNameForError___) @env0:asString].
 			subName := (absoluteName @env0:, '.') @env0:, fromName @env0:asString.
 			"``import X'' passes X's own name as the fromlist (the binding
 			target), and that is the module itself, not an ``X.X''."
@@ -2073,8 +2098,13 @@ importlib >> ___import__: positional kw: kwargs [
 			(alreadyBound not and: [fromName @env0:= (nameParts @env0:last)]) ifTrue: [
 				alreadyBound := (self @env0:class ___moduleNameToPath___: subName) isNil].
 			alreadyBound ifFalse: [
-				| subPath |
-				((self @env0:class lookupModule: subName)
+				| subPath found |
+				found := self @env0:class lookupModule: subName.
+				"None in sys.modules halts this import as it halts any: CPython's
+				_handle_fromlist lets that ModuleNotFoundError through, and
+				passes over only a submodule that does not exist."
+				found == None ifTrue: [^ self ___signalImportHalted___: subName].
+				(found
 					ifNil: [self @env0:class ___findViaMetaPath___: subName]) ifNil: [
 					subPath := self @env0:class ___moduleNameToPath___: subName.
 					subPath notNil
@@ -2236,6 +2266,22 @@ importlib >> ___resolve_name___: name package: package level: level [
 	2 @env0:to: keep do: [:i | base := (base @env0:, '.') @env0:, (parts @env0:at: i)].
 	(name @env0:isNil @env0:or: [name @env0:asString @env0:isEmpty]) ifTrue: [^ base].
 	^ (base @env0:, '.') @env0:, name @env0:asString
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib >> ___signalImportHalted___: aName [
+	"CPython's ModuleNotFoundError for an import that sys.modules blocks by
+	holding None under aName: ``import of X halted; None in sys.modules'',
+	with ``name'' set to X."
+
+	| mnfe msg |
+	msg := 'import of ' @env0:, aName @env0:asString
+		@env0:, ' halted; None in sys.modules'.
+	mnfe := ModuleNotFoundError @env1:___new___.
+	mnfe @env1:___args___: { msg }.
+	mnfe @env0:dynamicInstVarAt: #'name' put: aName @env0:asString.
+	^ mnfe @env1:___signal___: msg
 
 ]
 
