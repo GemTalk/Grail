@@ -175,8 +175,18 @@ MethodBinding >> __getattr__: aName [
 	not on the binding.
 
 	Raises AttributeError when the callable has none either, so a genuine typo
-	still reports as one."
+	still reports as one.
 
+	Not ``__get__'' for a binding of a built-in type's method, which is a
+	method-wrapper or a builtin_function_or_method (___nativeTypeName___):
+	neither type has a __get__ (#3105), and the forward answered the
+	callable's, so ``hasattr(int.__add__.__get__(1), '__get__')'' was True."
+
+	| kind |
+	kind := self @env0:___nativeTypeName___.
+	(kind @env0:notNil and: [aName @env0:asString @env0:= '__get__']) ifTrue: [
+		^ AttributeError @env0:___signalAttr___: #'__get__' on: self
+			message: '''' @env0:, kind @env0:, ''' object has no attribute ''__get__'''].
 	^ (self @env0:callable) @env1:___pyAttrLoad___: aName @env0:asString @env0:asSymbol
 
 ]
