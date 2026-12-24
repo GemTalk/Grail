@@ -4952,9 +4952,12 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 	aTok is where the parse stopped, directly after the first string.  That
 	string must be a single literal starting an expression: after another
 	string it is an implicit concatenation, after an operator an operand.
-	Answer self when the rule does not apply."
+	Answer self when the rule does not apply, with the parse where it was: the
+	expressions this tries record a head and move the position, and the
+	missing-comma rule that runs next reads both (``f(""x"" y)'' is a missing
+	comma)."
 
-	| index before first last |
+	| index before first last start head interrupted |
 	index := tokens indexOf: aTok.
 	index <= 1 ifTrue: [^ self].
 	(tokens at: index - 1) type == #STRING ifFalse: [^ self].
@@ -4964,17 +4967,24 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 		or: [before type == #OP
 			and: [#('(' '[' '{' ',' '=' ':' ';') includes: before value]]])
 		ifFalse: [^ self].
+	start := position.
+	head := expressionHead.
 	position := index.
 	first := aTok.
-	[
-		[self parseExpression] on: SyntaxError do: [:ex | ^ self].
-		last := self lastToken.
-		self peek notNil and: [self peek type ~~ #STRING
-			and: [self ___canStartExpression___: self peek]]
-	] whileTrue.
-	(self peek notNil and: [self peek type == #STRING]) ifFalse: [^ self].
-	^ self ___syntaxError___: 'invalid syntax. Is this intended to be part of the string?'
-		from: first to: last
+	interrupted := [
+		[
+			self parseExpression.
+			last := self lastToken.
+			self peek notNil and: [self peek type ~~ #STRING
+				and: [self ___canStartExpression___: self peek]]
+		] whileTrue.
+		self peek notNil and: [self peek type == #STRING]
+	] on: SyntaxError do: [:ex | false].
+	interrupted ifTrue: [
+		^ self ___syntaxError___: 'invalid syntax. Is this intended to be part of the string?'
+			from: first to: last].
+	position := start.
+	expressionHead := head
 
 ]
 
