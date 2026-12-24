@@ -1156,15 +1156,19 @@ def _unwrap(obj):
     case a wrapper ever points at itself.
 
     It stops, as CPython's does, at an object with a ``__signature__'' of its
-    own, at a bound method (``functools.wraps(o.m)'' over a def wraps the BOUND
-    method, whose signature has no ``self''), and at a class: the
-    ``__wrapped__'' of the class classmethod is a descriptor for its instances.
+    own, whatever its value: a wrapper whose ``__signature__'' is None or not a
+    Signature stops the walk too, and signature() then decides (it went on to
+    the wrapped function, answering a signature where CPython raises TypeError,
+    or ignoring a None that CPython honours).  It stops at a bound method
+    (``functools.wraps(o.m)'' over a def wraps the BOUND method, whose
+    signature has no ``self''), and at a class: the ``__wrapped__'' of the
+    class classmethod is a descriptor for its instances.
     It also stops at a ``__wrapped__'' of None.  A chain that comes back on
     itself is CPython's ValueError (unwrap), where this used to stop quietly
     at the loop.
     """
     return unwrap(obj, stop=lambda f: (
-        isinstance(getattr(f, '__signature__', None), Signature)
+        hasattr(f, '__signature__')
         or _is_bound_method(f)
         or getattr(f, '__wrapped__', None) is None))
 
@@ -1588,7 +1592,7 @@ def signature(obj, *args, **kwargs):
       2. whatever the ``__wrapped__`` chain leads to, so a decorated function
          reports the signature of what it wraps rather than
          ``(*args, **kwargs)``;
-      3. an explicit ``__signature__``;
+      3. an explicit ``__signature__``, which must be a Signature;
       4. a functools.partialmethod or functools.partial, from what it wraps;
       5. a function's own ``__text_signature__'', then the def-time parameter
          SPEC the compiler stamped on it -- real parameter names, kinds and
@@ -1615,9 +1619,25 @@ def signature(obj, *args, **kwargs):
         if _is_bound_method(obj):
             return signature(obj, **kwargs)
 
-    sig = getattr(obj, '__signature__', None)
-    if isinstance(sig, Signature):
-        return sig
+    # An explicit __signature__ must be a Signature, or None for "not set", as
+    # in CPython's _signature_from_callable: anything else is a TypeError, not
+    # a reason to look further (test_custom_getattr sets it to 42).  One
+    # exemption, and it is Grail's: EnumType's metaclass properties read off
+    # EnumType itself as builtin properties, where CPython's enum.property
+    # refuses that read with AttributeError, so ``signature(EnumType)'' never
+    # sees one there (#3164; drop the exemption when that is fixed).
+    try:
+        sig = obj.__signature__
+    except AttributeError:
+        sig = None
+    if sig is not None:
+        if isinstance(sig, Signature):
+            return sig
+        if not (isinstance(sig, property) and isinstance(obj, type)
+                and issubclass(obj, enum.EnumType)):
+            raise TypeError(
+                'unexpected object {!r} in __signature__ '
+                'attribute'.format(sig))
 
     if isinstance(obj, _functools.partialmethod):
         return _signature_from_partialmethod(obj, **kwargs)

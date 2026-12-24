@@ -1406,6 +1406,21 @@ def requires_subprocess():
     return unittest.skipUnless(has_subprocess_support, "requires subprocess support")
 
 
+def optim_args_from_interpreter_flags():
+    """Return a list of command-line arguments reproducing the current
+    optimization settings in sys.flags.
+
+    CPython's asks subprocess._optim_args_from_interpreter_flags, which Grail's
+    subprocess does not have; this is that function's body.  test_inspect's
+    test_details builds its child's command line with it before
+    assert_python_ok skips, so without it the test errored instead."""
+    args = []
+    value = sys.flags.optimize
+    if value > 0:
+        args.append('-' + 'O' * value)
+    return args
+
+
 # Grail has no os.fork; tests that need one skip.  Upstream's shape, so a
 # ``@support.requires_fork()`` decorator skips instead of raising
 # AttributeError -- which Grail's decorator handler used to swallow, leaving
