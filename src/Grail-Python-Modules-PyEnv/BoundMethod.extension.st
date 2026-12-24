@@ -486,6 +486,46 @@ BoundMethod class >> receiver: aReceiver selector: aSymbol everyCallTo: aVarargs
 
 ]
 
+{ #category : 'Grail-Annotations' }
+BoundMethod >> ___annotationsCacheName___ [
+	"The name this function's compiled annotations are cached under, beside
+	___annotationsCacheOwner___ (BoundMethod class >>
+	___annotationsCacheFor___:create:)."
+
+	^ selector @env0:asString
+
+]
+
+{ #category : 'Grail-Annotations' }
+BoundMethod >> ___annotationsCacheOwner___ [
+	"What a function with NOTHING annotated is cached under, with its name: the
+	module of a module function, the class a method is read through, or nil for
+	a handle bound to nothing -- the places ___compiledAnnotations___ reads."
+
+	receiver == nil ifTrue: [^ definingClass].
+	(receiver @env0:isKindOf: module) ifTrue: [^ receiver].
+	^ self ___metadataClass___
+
+]
+
+{ #category : 'Grail-Annotations' }
+BoundMethod >> ___annotationsCacheToken___ [
+	"The annotate object this function's compiled annotations come from, or nil
+	(or None) when nothing is annotated -- what __annotate__ answers when nothing
+	was assigned, and what ___compiledAnnotations___ calls.  Its identity keys
+	the session's cache of the dict (BoundMethod class >>
+	___annotationsCacheFor___:create:)."
+
+	(receiver == nil and: [definingClass @env0:notNil]) ifTrue: [
+		^ self ___internedAnnotateForClass___: definingClass name: selector @env0:asString].
+	receiver == nil ifTrue: [^ nil].
+	(receiver @env0:isKindOf: module) ifTrue: [
+		^ receiver @env0:___functionAnnotateFor___: selector @env0:asString].
+	^ self ___internedAnnotateForClass___: self ___metadataClass___
+		name: selector @env0:asString
+
+]
+
 { #category : 'Grail-Printing' }
 BoundMethod >> ___boundMethodReprName___ [
 	"The name a bound method's repr prints, read from its function as
@@ -1613,7 +1653,9 @@ BoundMethod >> __annotations__ [
 		self ___lacksAnnotations___ ifTrue: [
 			^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
 				@env0:, ''' object has no attribute ''__annotations__'''].
-		self ___compiledAnnotations___]
+		"The same dict on every read this session (#2922)."
+		BoundMethod @env0:___sessionAnnotationsOf___: self
+			compute: [self ___compiledAnnotations___]]
 
 ]
 

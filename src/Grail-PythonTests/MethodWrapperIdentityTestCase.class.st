@@ -72,14 +72,14 @@ MethodWrapperIdentityTestCase >> testAModuleLevelFunctionHasItsDocstring [
 MethodWrapperIdentityTestCase >> testAModuleLevelFunctionsIdentityAttrsAreStillUnstable [
 	"THE GAP THIS WORK SURFACED, pinned so it cannot be mistaken for the wrapper
 	one.  A Grail module-level function answers a FRESH object per read for
-	__name__, __qualname__ and __annotations__ -- so ``f.__name__ is
-	f.__name__'' is false and no amount of correct forwarding makes identity
-	hold through a wrapper.  A nested def has none of these problems, which is
-	why the fixture nests its function exactly as upstream does.  CPython
-	answers True, True, True."
+	__name__ and __qualname__ -- so ``f.__name__ is f.__name__'' is false and
+	no amount of correct forwarding makes identity hold through a wrapper.  A
+	nested def has none of these problems, which is why the fixture nests its
+	function exactly as upstream does.  CPython answers True, True, True.  The
+	third, __annotations__, has been the same dict on every read since #2922."
 
 	self assert: (self reprAt: 'module_level_function_attrs_are_unstable')
-		equals: '[False, False, False]'.
+		equals: '[False, False, True]'.
 
 ]
 

@@ -599,6 +599,15 @@ module >> ___globalAt___: aSym otherwise: aBlock [
 	still performs, and the dict it caches is the dynamic instVar found above;
 	so is the one a ``from __future__ import annotations'' module stores."
 	aSym == #'__annotations__' ifTrue: [^ aBlock @env0:value].
+	"``__annotate__'' likewise (#2923): the module type's getset answers None
+	for a module that stores none -- a PEP 563 module, or one with no
+	annotations -- but that None is no namespace entry, so
+	``vars(mod).get('__annotate__', d)'' is d and a bare name is a NameError,
+	as in CPython.  The accessor below answered it, so the name read as bound to
+	None.  A PEP 649 module's own annotate function is the dynamic instVar found
+	above; ``mod.__annotate__'' still reaches the accessor through
+	___pyAttrLoad___:."
+	aSym == #'__annotate__' ifTrue: [^ aBlock @env0:value].
 	"``__class__'' is an ATTRIBUTE of every module object -- ``m.__class__''
 	is the module type -- and never a GLOBAL: ``def f(): return __class__'' at
 	module level is a NameError in CPython, and so is ``globals()

@@ -25,8 +25,9 @@ nothing to do with wrappers.
 
 THE FUNCTION IS DEFINED INSIDE A def, matching upstream, and that is load-bearing
 rather than incidental.  A Grail MODULE-LEVEL function answers a FRESH object for
-``__qualname__'', ``__name__'' and ``__annotations__'' on every read, so identity
-cannot hold for it no matter how faithfully the wrapper forwards.  (Its
+``__qualname__'' and ``__name__'' on every read, so identity cannot hold for it
+no matter how faithfully the wrapper forwards.  (Its ``__annotations__'' was a
+new dict per read too, until #2922.)  (Its
 ``__doc__'' used to be None even with a docstring; that is fixed, and
 ``module_level_function_doc'' holds it.)  A nested def has none of those
 problems.  Written at module scope this fixture reported the wrapper as broken
@@ -99,9 +100,10 @@ def annotations_is_a_mapping():
 
 def module_level_function_attrs_are_unstable():
     # RECORDED, not endorsed, and not on the wrapper path.  A Grail module-level
-    # function answers a fresh object per read for these, so ``f.__x__ is
+    # function answers a fresh object per read for its names, so ``f.__x__ is
     # f.__x__'' is false; CPython answers the same object every time.  This is
-    # why the checks above use a nested def, exactly as upstream does.
+    # why the checks above use a nested def, exactly as upstream does.  Its
+    # __annotations__ is the same dict on every read since #2922.
     return [module_level.__name__ is module_level.__name__,
             module_level.__qualname__ is module_level.__qualname__,
             module_level.__annotations__ is module_level.__annotations__]

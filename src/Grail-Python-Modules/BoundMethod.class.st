@@ -44,6 +44,43 @@ Class {
 }
 
 { #category : 'Grail-Annotations' }
+BoundMethod class >> ___annotationsCacheFor___: aFunction create: aBoolean [
+	"Where this session keeps aFunction's COMPILED annotations dict: ``{ table.
+	key }'', or nil when there is no such place (a handle bound to nothing) or,
+	with aBoolean false, none was made yet.  See ___sessionAnnotationsOf___:compute:.
+
+	Keyed by the function's annotate object when it has one: that is shared
+	exactly as CPython's function object is -- ``C.m'', ``C().m'' and ``D.m''
+	answer the same interned one (___internedAnnotateForClass___:name:), and a
+	module function's is its def's block -- and a redefinition makes a new one,
+	so it starts a new dict.  A function with nothing annotated has no annotate
+	object, and is keyed by the module or class it is read through and its name."
+
+	| temps token owner table perOwner |
+	temps := SessionTemps current.
+	token := aFunction @env1:___annotationsCacheToken___.
+	(token isNil or: [token == None]) ifFalse: [
+		table := aBoolean
+			ifTrue: [temps at: #'GrailFunctionAnnotationsCache'
+				ifAbsentPut: [IdentityKeyValueDictionary new]]
+			ifFalse: [temps at: #'GrailFunctionAnnotationsCache' otherwise: nil].
+		^ table isNil ifTrue: [nil] ifFalse: [{ table. token }]].
+	owner := aFunction @env1:___annotationsCacheOwner___.
+	owner isNil ifTrue: [^ nil].
+	table := aBoolean
+		ifTrue: [temps at: #'GrailUnannotatedFunctionAnnotationsCache'
+			ifAbsentPut: [IdentityKeyValueDictionary new]]
+		ifFalse: [temps at: #'GrailUnannotatedFunctionAnnotationsCache' otherwise: nil].
+	table isNil ifTrue: [^ nil].
+	perOwner := aBoolean
+		ifTrue: [table at: owner ifAbsentPut: [KeyValueDictionary new]]
+		ifFalse: [table at: owner otherwise: nil].
+	perOwner isNil ifTrue: [^ nil].
+	^ { perOwner. aFunction @env1:___annotationsCacheName___ }
+
+]
+
+{ #category : 'Grail-Annotations' }
 BoundMethod class >> ___annotationsComputedBy___: anAnnotate [
 	"anAnnotate called with Format.VALUE, which must answer a dict -- CPython's
 	TypeError names what it answered instead."
@@ -64,9 +101,10 @@ BoundMethod class >> ___annotationsOf___: aFunction ifNotAssigned: aBlock [
 	ASSIGNED __annotate__ computes -- None answers an empty dict, a callable is
 	called with Format.VALUE and must answer a dict (function___annotations___
 	get, Objects/funcobject.c) -- cached as CPython caches it.  With nothing
-	assigned, aBlock answers the compiled annotations, uncached: a module
-	function can sit in committed globals, and a read that cached would be a
-	write on every first read there."
+	assigned, aBlock answers the compiled annotations, which the callers cache
+	for the SESSION (___sessionAnnotationsOf___:compute:), not here: a module
+	function can sit in committed globals, and a read that cached on the handle
+	would be a write on every first read there (#851)."
 
 	| annotate annotations |
 	(aFunction dynamicInstVarAt: #'__annotations__') ifNotNil: [:cached | ^ cached].
@@ -290,11 +328,47 @@ BoundMethod class >> ___requireNoneOr___: aValue kind: aClassOrNil message: aMes
 ]
 
 { #category : 'Grail-Annotations' }
+BoundMethod class >> ___sessionAnnotationsOf___: aFunction compute: aBlock [
+	"aFunction's compiled annotations dict -- aBlock computes it -- the SAME dict
+	on every read in this session, as CPython's function caches it on the first
+	read: ``f.__annotations__ is f.__annotations__'', and a key added to it is
+	still there on the next read (#2922).  It was a new dict every time, for
+	module functions and methods alike; a nested def's is memoized in its slot
+	table (ExecBlock >> __annotations__).
+
+	Held in SessionTemps, keyed as ___annotationsCacheFor___:create: says, and
+	never on the function: a module function or a class a deployed module
+	committed must not be written by a read (#851).  So each session computes
+	its own on its first read, as it does the annotate function.  A failing
+	aBlock (a NameError in an annotation) stores nothing, so every read raises."
+
+	| slot table key found |
+	slot := self ___annotationsCacheFor___: aFunction create: true.
+	slot isNil ifTrue: [^ aBlock value].
+	table := slot at: 1.
+	key := slot at: 2.
+	found := table at: key otherwise: nil.
+	found isNil ifFalse: [^ found].
+	found := aBlock value.
+	table at: key put: found.
+	^ found
+
+]
+
+{ #category : 'Grail-Annotations' }
 BoundMethod class >> ___setAnnotate___: aValue of: aFunction [
 	"``f.__annotate__ = v'', after the write check: a callable drops the cached
 	__annotations__, so the next read calls it; None keeps the cache, as
 	CPython's setter does."
 
+	"None KEEPS a dict already read -- which this session holds apart from the
+	handle (___sessionAnnotationsOf___:compute:), so it moves onto the handle,
+	where the reader looks before __annotate__.  Read nothing yet, and there is
+	nothing to keep: the next read answers an empty dict, as CPython's does."
+	(aValue == None and: [(aFunction dynamicInstVarAt: #'__annotations__') isNil]) ifTrue: [
+		(self ___annotationsCacheFor___: aFunction create: false) ifNotNil: [:slot |
+			((slot at: 1) at: (slot at: 2) otherwise: nil) ifNotNil: [:read |
+				aFunction dynamicInstVarAt: #'__annotations__' put: read]]].
 	aFunction dynamicInstVarAt: #'__annotate__' put: aValue.
 	aValue == None ifFalse: [self ___dropAnnotationsOf___: aFunction]
 
