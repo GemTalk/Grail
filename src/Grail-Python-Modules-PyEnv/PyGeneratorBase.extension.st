@@ -413,6 +413,39 @@ PyGeneratorBase >> ___finalizeFromFrameClear___ [
 
 ]
 
+{ #category : 'Grail-Generator Protocol' }
+PyGeneratorBase >> ___freeVariablesDo___: aBlock [
+	"Evaluate aBlock with the name and cell of each of the body's free
+	variables, in co_freevars order.  An unstarted frame reports them, as
+	CPython's does (test_inspect's test_getcoroutinelocals): its function
+	copies its closure into the frame before the generator is made.
+
+	The cells are the function's own __closure__, which reads the binding as
+	it is now (ExecBlockAttrs class >> ___closureFor___:).  The unstarted body
+	captured these variables too, but in the enclosing def's context, whose
+	slots only that def's code names, and only when the body reads them
+	itself rather than through a nested def.  The closure is the one record
+	that has each of them, by name.
+
+	Nothing for a generator with no function of its own, which includes a
+	def compiled to a method: its __class__ cell is not reported."
+
+	| code names cells |
+	codeFunction @env0:isNil ifTrue: [^ self].
+	code := self ___functionCode___.
+	code @env0:isNil ifTrue: [^ self].
+	names := [code @env0:dynamicInstVarAt: #'___freevars___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(names @env0:isNil @env0:or: [names @env0:isEmpty]) ifTrue: [^ self].
+	cells := ExecBlockAttrs @env0:slotAt: codeFunction attr: '__closure__'.
+	(cells @env0:isNil @env0:or: [cells == None]) ifTrue: [^ self].
+	1 to: (names @env0:size @env0:min: cells @env0:size) do: [:i | | c |
+		c := cells @env0:at: i.
+		(c @env0:isKindOf: PyCell) ifTrue: [
+			aBlock @env0:value: (names @env0:at: i) @env0:asString value: c]]
+
+]
+
 { #category : 'Grail-Private' }
 PyGeneratorBase >> ___functionCode___ [
 	"The __code__ of the function block that made this generator, when that
@@ -1293,7 +1326,11 @@ PyGeneratorBase >> ___setUnstartedLocal___: aName to: aValue [
 	``.0'' for a generator expression's iterator -- and answer whether there
 	was one: gi_frame.f_locals[name] = value before the first next (PEP 667,
 	test_generators' test_modify_f_locals).  See ___unstartedSlots___ for
-	where the variables are."
+	where the variables are.
+
+	A free variable is written through its cell, as CPython's frame proxy
+	does: the enclosing scope, and every other closure over it, see the new
+	value."
 
 	| key |
 	key := aName @env0:asString.
@@ -1304,6 +1341,10 @@ PyGeneratorBase >> ___setUnstartedLocal___: aName to: aValue [
 			vc := each @env0:at: 1.
 			vc @env0:_primitiveAt: (each @env0:at: 2) @env0:+ vc @env0:class @env0:instSize
 				put: aValue.
+			^ true]].
+	self ___freeVariablesDo___: [:nm :cell |
+		(nm @env0:= key @env0:and: [cell @env0:___setter___ @env0:notNil]) ifTrue: [
+			cell @env0:___setter___ @env0:value: aValue.
 			^ true]].
 	^ false
 
@@ -1613,7 +1654,10 @@ PyGeneratorBase >> ___unstartedLocals___ [
 
 	In co_varnames order, as CPython's is: ``def f(p, *args, k, **kw)'' lists
 	p, k, args, kw.  The slots come in the order the method declared its
-	temps, which puts *args before k."
+	temps, which puts *args before k.
+
+	The closure's free variables follow, in co_freevars order, as CPython's
+	frame lists them after its own variables (___freeVariablesDo___:)."
 
 	| found out order |
 	found := PyDict @env0:new.
@@ -1623,12 +1667,18 @@ PyGeneratorBase >> ___unstartedLocals___ [
 		(v @env0:notNil @env0:and: [(found @env0:includesKey: nm) @env0:not])
 			ifTrue: [found @env0:at: nm put: v]].
 	order := self ___unstartedNameFilter___.
-	order @env0:isNil ifTrue: [^ found].
-	out := PyDict @env0:new.
-	order @env0:do: [:nm |
-		(found @env0:includesKey: nm) ifTrue: [out @env0:at: nm put: (found @env0:at: nm)]].
-	found @env0:keysAndValuesDo: [:nm :v |
-		(out @env0:includesKey: nm) ifFalse: [out @env0:at: nm put: v]].
+	order @env0:isNil
+		ifTrue: [out := found]
+		ifFalse: [
+			out := PyDict @env0:new.
+			order @env0:do: [:nm |
+				(found @env0:includesKey: nm) ifTrue: [out @env0:at: nm put: (found @env0:at: nm)]].
+			found @env0:keysAndValuesDo: [:nm :v |
+				(out @env0:includesKey: nm) ifFalse: [out @env0:at: nm put: v]]].
+	self ___freeVariablesDo___: [:nm :cell | | v |
+		v := cell @env0:___readOrMarker___.
+		(v @env0:== PyCell @env0:___emptyMarker___ @env0:or: [out @env0:includesKey: nm])
+			ifFalse: [out @env0:at: nm put: v]].
 	^ out
 
 ]
@@ -1676,8 +1726,9 @@ PyGeneratorBase >> ___unstartedSlots___ [
 	the enclosing function's variables, not this frame's.
 
 	Names are kept to ___unstartedNameFilter___'s.  A closure's free
-	variables are not reported, where CPython reports them: they are in a
-	context past the boundary, or copied into one without a name."
+	variables are not found here: they are in a context past the boundary, or
+	copied into one without a name.  ___unstartedLocals___ takes them from the
+	function's cells instead (___freeVariablesDo___:)."
 
 	| vc meth home m allowed out |
 	(started == true @env0:or: [block @env0:isNil]) ifTrue: [^ nil].

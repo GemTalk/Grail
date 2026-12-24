@@ -10,12 +10,11 @@ because the slots were named by position: ``def f(x, y): yield x``
 reported ``{'x': 2}``.
 
 test_inspect's test_getgeneratorlocals and test_getasyncgenlocals ask for
-exactly this.
+exactly this.  A closure's free variables, which the frame lists too, are
+generator_frame_free_variables.py's.
 
 Not covered, because Grail still differs:
 
-* a closure's free variables.  CPython lists them in an unstarted frame's
-  f_locals too, which test_getcoroutinelocals asks for.
 * a parameter named ``_`` or ``self`` in a module function: every frame,
   not only a generator's, leaves it out (#3143).
 * the order of a STARTED frame's f_locals, which is not co_varnames order;
