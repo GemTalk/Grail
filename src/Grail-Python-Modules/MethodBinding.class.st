@@ -56,6 +56,22 @@ MethodBinding class >> ___pythonValueAttrs___ [
 
 ]
 
+{ #category : 'Grail-Python Names' }
+MethodBinding >> ___nativeTypeName___ [
+	"CPython's type for this binding when its callable is a method of a BUILT-IN
+	type, else nil.  ``int.__add__.__get__(1)'' binds through here, and CPython
+	answers the same as for ``(1).__add__'': a method-wrapper for a slot, and a
+	builtin_function_or_method for the rest -- ``str.join.__get__('x')''.  The
+	split is BoundMethod >> ___instanceCallableTypeName___'s."
+
+	((callable isKindOf: UnboundMethod) and: [callable ___isBuiltinTypeMethod___])
+		ifFalse: [^ nil].
+	^ callable ___isSlotWrapper___
+		ifTrue: ['method-wrapper']
+		ifFalse: ['builtin_function_or_method']
+
+]
+
 { #category : 'Grail-Private' }
 MethodBinding >> _setInstance: anObject callable: aCallable [
 	instance := anObject.

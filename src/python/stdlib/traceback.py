@@ -1713,6 +1713,26 @@ def _byte_offset_to_character_offset(s, offset):
     return len(as_utf8[:offset].decode('utf-8', errors='replace'))
 
 
+_WIDE_CHAR_SPECIFIERS = "WF"
+
+
+def _display_width(line, offset=None):
+    """The columns ``line[:offset]`` takes on a fixed-width display.
+
+    A terminal draws an East Asian wide or fullwidth character (W or F: 日,
+    ｗ, most emoji) two columns wide, so the caret row is measured in these
+    columns rather than characters -- otherwise the carets under a line holding
+    one start early and stop short.  CPython's own helper, for its own reason."""
+    if offset is None:
+        offset = len(line)
+    if line.isascii():
+        return offset
+    import unicodedata
+    return sum(
+        2 if unicodedata.east_asian_width(char) in _WIDE_CHAR_SPECIFIERS else 1
+        for char in line[:offset])
+
+
 class FrameSummary:
     """A single frame of an extracted traceback.
 
@@ -2140,6 +2160,11 @@ class StackSummary(list):
             return row
         if len(all_lines) == 1 and start_offset > end_offset:
             return row
+        # The caret row is drawn in DISPLAY columns, where a wide character
+        # takes two (_display_width); the segment below is still cut in
+        # characters.
+        dp_start_offset = _display_width(all_lines[0], offset=start_offset)
+        dp_end_offset = _display_width(all_lines[-1], offset=end_offset)
 
         segment = '\n'.join(all_lines)
         segment = segment[start_offset:len(segment) - (len(all_lines[-1]) - end_offset)]
@@ -2168,6 +2193,12 @@ class StackSummary(list):
                 anchors_left_end_offset += start_offset
             if anchors.right_start_lineno == 0:
                 anchors_right_start_offset += start_offset
+            anchors_left_end_offset = _display_width(
+                all_lines[anchors.left_end_lineno],
+                offset=anchors_left_end_offset)
+            anchors_right_start_offset = _display_width(
+                all_lines[anchors.right_start_lineno],
+                offset=anchors_right_start_offset)
             primary_char = anchors.primary_char
             secondary_char = anchors.secondary_char
             significant.update(
@@ -2185,10 +2216,11 @@ class StackSummary(list):
                 result.append(text)
                 return
             indent = len(text) - len(text.lstrip())
-            width = end_offset if index == len(all_lines) - 1 else len(text)
+            width = (dp_end_offset if index == len(all_lines) - 1
+                     else _display_width(text))
             carets = []
             for col in range(width):
-                if col < indent or (index == 0 and col < start_offset):
+                if col < indent or (index == 0 and col < dp_start_offset):
                     carets.append(' ')
                 elif anchors and (
                         index > anchors.left_end_lineno

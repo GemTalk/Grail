@@ -691,9 +691,13 @@ class _MethodTypeMeta(type):
         if type(obj) is cls:
             return True
         # A BoundMethod reports the CPython type it stands for (issue #1436):
-        # one that reports a function or a builtin is not a method, whatever
-        # attributes it carries -- ``[].append'' has __func__ and __self__.
-        if type(obj) in (FunctionType, BuiltinFunctionType):
+        # one that reports a function, a builtin or a method-wrapper is not a
+        # method, whatever attributes it carries -- ``[].append'' and
+        # ``'x'.__add__'' have __func__ and __self__.  A method-wrapper was
+        # left out, so inspect.ismethod answered True for ``'x'.__add__'' and
+        # pydoc titled it "method" where CPython's says "method wrapper"
+        # (#3092).
+        if type(obj) in (FunctionType, BuiltinFunctionType, MethodWrapperType):
             return False
         func = getattr(obj, '__func__', None)
         if func is None or not hasattr(obj, '__self__'):

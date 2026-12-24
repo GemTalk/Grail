@@ -31,10 +31,11 @@ def all_suffixes():
 class PathFinder:
     """Meta path finder for sys.path and package __path__ attributes.
 
-    Grail's native resolver plays this role inside the import system (it is
-    not an entry on ``sys.meta_path``); this class is the Python-visible
-    surface callers ask directly -- pytest's ``PathFinder.find_spec(name,
-    [dir])``.  It searches only the entries it is given (or ``sys.path``),
+    Grail's native resolver plays this role inside the import system.  This
+    class is ``sys.meta_path``'s last entry, as CPython's is, and marks where
+    in the list that search runs (#3091), but the import does not call it:
+    it is the Python-visible surface callers ask directly -- pytest's
+    ``PathFinder.find_spec(name, [dir])``.  It searches only the entries it is given (or ``sys.path``),
     never Grail's own roots, which is what CPython's PathFinder does too.
 
     Each entry's finder comes from ``sys.path_importer_cache``, else from the
@@ -162,6 +163,15 @@ class SourceFileLoader:
         import os
         return os.path.basename(self.path) == '__init__.py'
 
+    def get_resource_reader(self, name=None):
+        """CPython's FileLoader.get_resource_reader: importlib.resources reads
+        a module's resources through a FileReader over its directory."""
+        if name is not None and name != self.name:
+            raise ImportError(f'loader for {self.name} cannot handle {name}',
+                              name=name)
+        from importlib.readers import FileReader
+        return FileReader(self)
+
     def create_module(self, spec):
         """Use default semantics for module creation."""
 
@@ -204,6 +214,11 @@ class NamespaceLoader:
 
     def exec_module(self, module):
         pass
+
+    def get_resource_reader(self, module):
+        """CPython's: the resources of every portion of the package."""
+        from importlib.readers import NamespaceReader
+        return NamespaceReader(self._path)
 
 
 # The loader details a directory's FileFinder gets from PathFinder and

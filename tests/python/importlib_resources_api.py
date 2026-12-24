@@ -27,17 +27,10 @@ the module under test: every later call died with ``NameError: name '_os' is
 not defined'' -- the real module's globals, gone -- and the fixture passed only
 when it happened to run first.
 
-NOT asserted here, because CPython 3.14 and Grail genuinely differ and the
-difference is a Grail limitation rather than a claim about CPython:
-
-  * ``files()`` with NO anchor.  CPython infers the caller's package from its
-    globals; Grail does not represent a module body as a Python frame, so
-    ``files()`` raises TypeError instead of guessing.  Checked from Smalltalk.
-  * the concrete type ``files()`` answers.  CPython gives a ``pathlib.Path``
-    and Grail an ``importlib.resources._FsPath``, because Grail has no
-    pathlib.  Everything the two have in common IS checked -- ``str()``,
-    ``name``, ``is_file``, ``iterdir``, ``joinpath``, ``/``, ``open``,
-    ``read_text``, ``read_bytes`` -- which is the whole contract callers use.
+Since Grail took CPython 3.14.8's ``importlib.resources`` verbatim, the two
+answer the same: ``files()`` gives a ``pathlib.Path`` for a package on the
+file system, and ``files()`` with no anchor finds the calling module from its
+frame.  Both are checked here.
 """
 
 import os
@@ -266,13 +259,28 @@ def legacy_contents_lists_the_package():
 
 
 def what_files_answers_is_a_traversable():
-    """CPython 3.14 spells Traversable as a runtime-checkable Protocol, so its
-    pathlib.Path satisfies this structurally; Grail's _FsPath satisfies it by
-    inheritance.  Either way the isinstance a caller writes is True."""
+    """Traversable is a runtime-checkable Protocol, so the pathlib.Path that
+    files() answers satisfies it structurally."""
     _ensure_pkg()
     from importlib.resources import files
     from importlib.resources.abc import Traversable
     return isinstance(files(PKG), Traversable)
+
+
+def what_files_answers_is_a_pathlib_path():
+    """For a package on the file system, files() is a pathlib.Path (its
+    loader's FileReader answers the directory)."""
+    _ensure_pkg()
+    import pathlib
+    from importlib.resources import files
+    return isinstance(files(PKG), pathlib.Path)
+
+
+def files_with_no_anchor_is_the_callers_package():
+    """files() with no argument anchors on the module that called it, read
+    from the caller's frame: here a function inside the package."""
+    mod = _ensure_pkg()
+    return str(mod.files_of_the_caller()) == PKG_DIR
 
 
 def the_resources_abc_submodule_is_importable():
@@ -321,6 +329,8 @@ if __name__ == '__main__':
         legacy_path_yields_a_real_path,
         legacy_contents_lists_the_package,
         what_files_answers_is_a_traversable,
+        what_files_answers_is_a_pathlib_path,
+        files_with_no_anchor_is_the_callers_package,
         the_resources_abc_submodule_is_importable,
         traversable_is_not_re_exported_from_importlib_abc,
     ]

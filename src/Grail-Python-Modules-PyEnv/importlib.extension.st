@@ -270,11 +270,15 @@ importlib class >> ___findViaMetaPath___: aName [
 
 	WHERE THIS SITS, and why.  CPython's import is: sys.modules cache, then
 	meta_path in order, and PathFinder -- the thing that actually walks the
-	filesystem -- is simply the LAST meta_path entry.  Grail now matches that
-	shape.  Callers reach this after ``lookupModule:'' has missed (the cache)
-	and before the native filesystem search (the PathFinder equivalent, which
-	stays in Smalltalk because it also owns namespace packages, .so loading and
-	the shim backends).
+	filesystem -- is one meta_path entry, last in the default list.  Grail
+	matches that shape.  Callers reach this after ``lookupModule:'' has missed
+	(the cache) and before the native filesystem search (the PathFinder
+	equivalent, which stays in Smalltalk because it also owns namespace
+	packages, .so loading and the shim backends).  The finders listed AFTER
+	the PathFinder entry (___pathFinderEntry___) are not asked here: a caller
+	that appends a finder means it to come after the sys.path search, so
+	___findViaMetaPathAfterPath___: asks them once that search has missed
+	(#3091).
 
 	ORDER.  Every GrailBuiltinImporter in the list is asked first, in list
 	order, and only then the rest.  That is ONE deviation from CPython's flat
@@ -300,15 +304,20 @@ importlib class >> ___findViaMetaPath___: aName [
 	The ``path'' argument is the parent package's __path__, as PEP 302
 	specifies; None for a top-level name or a parent that has none."
 
-	| entries found others parentPath |
+	| entries found others parentPath marker reachedPath |
 	entries := self ___metaPathEntries___.
 	entries @env0:isEmpty ifTrue: [^ nil].
 	found := nil.
 	others := OrderedCollection @env0:new.
+	marker := self ___pathFinderEntry___.
+	reachedPath := false.
 	entries @env0:do: [:each |
 		(each isKindOf: GrailBuiltinImporter)
 			ifTrue: [found == nil ifTrue: [found := self ___askGrailImporterFor___: aName]]
-			ifFalse: [others @env0:add: each]].
+			ifFalse: [
+				(marker notNil and: [each == marker])
+					ifTrue: [reachedPath := true]
+					ifFalse: [reachedPath ifFalse: [others @env0:add: each]]]].
 	found == nil ifFalse: [^ found].
 	"Nothing but the pinned importer, which is the overwhelmingly common case --
 	so the parent's __path__ (a lookup plus an attribute read) is computed here,
@@ -316,6 +325,43 @@ importlib class >> ___findViaMetaPath___: aName [
 	others @env0:isEmpty ifTrue: [^ nil].
 	parentPath := self ___parentSearchPathFor___: aName.
 	others @env0:do: [:each |
+		found == nil ifTrue: [
+			found := self ___askFinder___: each for: aName path: parentPath]].
+	^ found
+
+]
+
+{ #category : 'Grail-Meta Path' }
+importlib class >> ___findViaMetaPathAfterPath___: aName [
+	"Ask the sys.meta_path finders that come AFTER the PathFinder entry for
+	aName, in list order, once the native search has missed; answer the module
+	the first one that claims it produced, or nil.
+
+	CPython's sys.meta_path ends with PathFinder, so a finder a caller
+	APPENDS is asked only for what the sys.path search did not find (#3091:
+	test_doctest's TestHook appends a finder that answers every name and whose
+	exec_module raises).  ___findViaMetaPath___: stops at that entry, the
+	native search plays it, and this asks the rest.  With no PathFinder entry
+	(___pathFinderEntry___ nil, or a list without it) there is nothing after
+	it, and every finder was asked before the native search, as before.
+
+	A GrailBuiltinImporter after the entry was already asked first, by
+	___findViaMetaPath___:, so it is skipped here."
+
+	| marker entries after seen parentPath found |
+	marker := self ___pathFinderEntry___.
+	marker == nil ifTrue: [^ nil].
+	entries := self ___metaPathEntries___.
+	after := OrderedCollection @env0:new.
+	seen := false.
+	entries @env0:do: [:each |
+		seen
+			ifTrue: [(each isKindOf: GrailBuiltinImporter) ifFalse: [after @env0:add: each]]
+			ifFalse: [each == marker ifTrue: [seen := true]]].
+	after @env0:isEmpty ifTrue: [^ nil].
+	parentPath := self ___parentSearchPathFor___: aName.
+	found := nil.
+	after @env0:do: [:each |
 		found == nil ifTrue: [
 			found := self ___askFinder___: each for: aName path: parentPath]].
 	^ found
@@ -1300,6 +1346,17 @@ importlib class >> ___pathEntryFinderFor___: anEntry cache: aCache sys: aSys [
 
 ]
 
+{ #category : 'Grail-Meta Path' }
+importlib class >> ___pathFinderEntry___ [
+	"The PathFinder entry sys.meta_path was given at its first read from
+	Python (sys >> meta_path): the position, in that list, of the native
+	filesystem search.  nil before that read, when no Python code can have
+	added a finder after it."
+
+	^ SessionTemps @env0:current @env0:at: #GrailMetaPathFinder otherwise: nil
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___probeParentPathFor___: aName [
 	"``<entry>/<leaf>.py'' or ``<entry>/<leaf>/__init__.py'' for the first
@@ -1805,8 +1862,10 @@ importlib >> ___import__: positional kw: kwargs [
 					still a package.  See ___loadParentExtensionIfAny___:."
 					(self @env0:class ___loadParentExtensionIfAny___: prefix) ifNil: [
 						(self @env0:class ___loadNamespacePackageIfAny___: prefix) ifNil: [
-							"A parent in a zip archive: see ___findViaPathHooks___:."
-							self @env0:class ___findViaPathHooks___: prefix]]
+							"A parent in a zip archive: see ___findViaPathHooks___:.
+							Then the finders after sys.meta_path's PathFinder."
+							(self @env0:class ___findViaPathHooks___: prefix)
+								ifNil: [self @env0:class ___findViaMetaPathAfterPath___: prefix]]]
 				].
 			].
 		].
@@ -1820,7 +1879,8 @@ importlib >> ___import__: positional kw: kwargs [
 					] ifFalse: [
 						(self @env0:class ___loadParentExtensionIfAny___: prefix) ifNil: [
 							(self @env0:class ___loadNamespacePackageIfAny___: prefix) ifNil: [
-								self @env0:class ___findViaPathHooks___: prefix]]
+								(self @env0:class ___findViaPathHooks___: prefix)
+									ifNil: [self @env0:class ___findViaMetaPathAfterPath___: prefix]]]
 					].
 				].
 			].
@@ -1891,6 +1951,9 @@ importlib >> ___import__: positional kw: kwargs [
 			"Last, sys.path_hooks, for a path entry none of the above can read:
 			a zip archive.  See ___findViaPathHooks___:."
 			result ifNil: [result := self @env0:class ___findViaPathHooks___: absoluteName].
+			"Then the sys.meta_path finders after its PathFinder entry, which
+			CPython asks only once the sys.path search has missed (#3091)."
+			result ifNil: [result := self @env0:class ___findViaMetaPathAfterPath___: absoluteName].
 			result ifNil: [
 				"Module not found in filesystem either.  The message is built
 				class-side so it can append a configuration hint when this
@@ -2028,8 +2091,10 @@ importlib >> ___import__: positional kw: kwargs [
 										@env0:loadDynamicModuleNamed: subName fromPath: soPath]
 								ifFalse: [
 									"A submodule in a zip archive: see
-									___findViaPathHooks___:."
-									self @env0:class ___findViaPathHooks___: subName]]]]]].
+									___findViaPathHooks___:.  Then the finders
+									after sys.meta_path's PathFinder."
+									(self @env0:class ___findViaPathHooks___: subName)
+										ifNil: [self @env0:class ___findViaMetaPathAfterPath___: subName]]]]]]].
 
 	"A module body importing: part of its dependency record."
 	self @env0:class @env0:___noteImport___: absoluteName @env0:asString

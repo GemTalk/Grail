@@ -478,7 +478,8 @@ def _grail_find_distributions(context=None):
     CPython's ``Distribution.discover()`` asks every meta_path finder for
     ``find_distributions``, and its PathFinder answers by scanning
     ``context.path`` (sys.path by default) for ``*.dist-info``.  Grail's
-    meta_path holds only GrailBuiltinImporter, so it answers for both: the
+    PathFinder entry has no ``find_distributions``, so GrailBuiltinImporter
+    answers for both: the
     same scan, with a DEFAULT path of the roots Grail imports from -- its own
     tree, then sys.path, then its bundled packages (``_search_roots``).  The
     dist-info of the distributions Grail bundles (flask, werkzeug, ...) lives

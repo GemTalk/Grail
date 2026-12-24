@@ -333,6 +333,24 @@ BoundMethod class >> ___moduleStaticNew___ [
 
 ]
 
+{ #category : 'Grail-Printing' }
+BoundMethod class >> ___nativeMethodRepr___: aKind name: aName receiver: aReceiver [
+	"CPython's repr of a NATIVE method bound to an instance, by its type aKind:
+	``<method-wrapper '__lt__' of int object at 0x...>'' for a slot, and
+	``<built-in method add of set object at 0x...>'' for the rest.  The address
+	is the receiver's, as CPython prints it.  BoundMethod >> __repr__ and
+	MethodBinding >> __repr__ both print this form."
+
+	^ ((aKind @env0:= 'method-wrapper'
+			ifTrue: ['<method-wrapper ''' @env0:, aName @env0:asString @env0:, '''']
+			ifFalse: ['<built-in method ' @env0:, aName @env0:asString])
+		@env0:, ' of ' @env0:, ((aReceiver @env1:__class__) @env1:__name__) @env0:asString
+		@env0:, ' object at 0x'
+		@env0:, (aReceiver ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase
+		@env0:, '>') @env0:asUnicodeString
+
+]
+
 { #category : 'Grail-Instance Creation' }
 BoundMethod class >> ___new__: positional kw: kwargs [
 	positional @env0:isEmpty ifTrue: [^ self __new__].
@@ -340,6 +358,25 @@ BoundMethod class >> ___new__: positional kw: kwargs [
 		@env0:, (positional @env0:size @env0:> 1
 			ifTrue: [(positional @env0:at: 2) ___pyTypeNameForError___]
 			ifFalse: ['nothing'])
+
+]
+
+{ #category : 'Grail-Reflection' }
+BoundMethod class >> __module__ [
+	"'builtins', the module of every type this class stands for: function,
+	method, builtin_function_or_method and method-wrapper.
+
+	Class-side for the reason MethodBinding class >> __module__ is: reading
+	__module__ on the CLASS found the instance-side BoundMethod >> __module__
+	and wrapped it as an UnboundMethod, so no module string came back.
+	UnboundMethod >> ___isBuiltinTypeMethod___ asks for exactly that string, and
+	without it every method BoundMethod implements read as a Python def's: a
+	function's or a bound method's own slots -- ``f.__call__'', ``f.__get__'',
+	``sorted.__call__'', ``C().m.__repr__'' -- were type ``method'' and
+	inspect.ismethod answered True for them, where CPython's are
+	method-wrappers (#2633)."
+
+	^ 'builtins'
 
 ]
 
@@ -1877,8 +1914,22 @@ BoundMethod >> __module__ [
 	bad module in pickle global refs.  Non-module receivers (bound instance
 	methods) keep the class-name best-effort."
 
+	| kind |
 	(receiver isKindOf: module) ifTrue: [
 		^ receiver @env1:___pyAttrLoad___: #'__name__'].
+	"A NATIVE method bound to anything but a module is no function in CPython,
+	and what it answers follows its type, which ___pyTypeNameForError___ reports
+	as type() does: a builtin_function_or_method -- ``'x'.join'', ``[].append'',
+	``dict.fromkeys'', ``object().__reduce_ex__'' -- answers None, and a
+	method-wrapper -- ``'x'.__add__'', ``C().__init__'' -- has no __module__ at
+	all.  Both used to answer the receiver's class's module, which for a kernel
+	class was its SMALLTALK name (``'x'.join.__module__'' was 'Unicode7',
+	``[].append'''s 'OrderedCollection'), and pydoc printed that name."
+	selector == nil ifFalse: [
+		kind := self ___pyTypeNameForError___.
+		kind @env0:= 'builtin_function_or_method' ifTrue: [^ None].
+		kind @env0:= 'method-wrapper' ifTrue: [
+			^ AttributeError @env0:___signalMissing___: '__module__' on: self]].
 	"A CLASS receiver is a class-side method (@staticmethod / @classmethod).
 	``receiver class name'' answered the METACLASS -- ``Host class'' -- which is
 	not a module at all, so pickle looked for a module by that name, failed, and
@@ -2052,13 +2103,7 @@ BoundMethod >> __repr__ [
 	(receiver @env0:isKindOf: Class) @env0:not ifTrue: [ | kind |
 		kind := self @env0:___instanceCallableTypeName___.
 		kind @env0:= 'method' ifFalse: [
-			^ ((kind @env0:= 'method-wrapper'
-					ifTrue: ['<method-wrapper ''' @env0:, (self __name__) @env0:asString @env0:, '''']
-					ifFalse: ['<built-in method ' @env0:, (self __name__) @env0:asString])
-				@env0:, ' of ' @env0:, ((receiver @env1:__class__) @env1:__name__) @env0:asString
-				@env0:, ' object at 0x'
-				@env0:, (receiver ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase
-				@env0:, '>') @env0:asUnicodeString]].
+			^ BoundMethod ___nativeMethodRepr___: kind name: self __name__ receiver: receiver]].
 	^ ('<bound method ' @env0:, self ___boundMethodReprName___ @env0:, ' of ' @env0:,
 		(receiver @env1:__repr__) @env0:asString
 		@env0:, '>') @env0:asUnicodeString

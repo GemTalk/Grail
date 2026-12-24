@@ -163,12 +163,35 @@ _socket >> _select: readSocks _: writeSocks _: timeoutMs _: wakeLock [
 
 ]
 
-{ #category : 'Grail-Unsupported' }
+{ #category : 'Grail-Built-in Functions' }
 _socket >> _socketpair: positional kw: kwargs [
-	"socketpair() is AF_UNIX, which GsSocket has no interface for."
+	"``socketpair([family[, type[, proto]]])'' -- a connected pair of sockets.
 
-	^ OSError ___signal___:
-		'socketpair() is not supported: GemStone GsSocket has no Unix-domain sockets'
+	GsSocket has no Unix-domain sockets, so this module has no AF_UNIX (see
+	initialize), and the pair is the one CPython builds where the platform
+	has no socketpair() of its own: socket.py's _fallback_socketpair, a TCP
+	connection over loopback, accepted and checked against its own peer.
+	socket.socketpair() asks for AF_INET by default for the same reason: it
+	tries AF_UNIX first.  Any other family, type or proto is refused as that
+	function refuses it, with ValueError.
+
+	It raised OSError for every call, so socket.socketpair() never worked,
+	and the CPython code that falls back when the platform lacks one never
+	ran: socket.py takes its fallback only when _socket has no socketpair."
+
+	| args n family type proto |
+	(kwargs @env0:notNil and: [kwargs @env0:isEmpty not]) ifTrue: [
+		^ TypeError ___signal___: 'socketpair() takes no keyword arguments'].
+	args := positional @env0:ifNil: [#()].
+	n := args @env0:size.
+	n @env0:> 3 ifTrue: [
+		^ TypeError ___signal___:
+			('socketpair expected at most 3 arguments, got ' @env0:, n @env0:printString)].
+	family := n @env0:>= 1 ifTrue: [args @env0:at: 1] ifFalse: [self @env0:at: #AF_INET].
+	type := n @env0:>= 2 ifTrue: [args @env0:at: 2] ifFalse: [self @env0:at: #SOCK_STREAM].
+	proto := n @env0:>= 3 ifTrue: [args @env0:at: 3] ifFalse: [0].
+	^ ((importlib ___runtimeModule___: 'socket') ___pyAttrLoad___: #'_fallback_socketpair')
+		___pyCallValue___: { family . type . proto } kw: nil
 
 ]
 
@@ -450,10 +473,14 @@ _socket >> initialize [
 	"Module constants.  See the class comment: these are Grail-internal
 	integers, mapped onto GsSocket's named options by PyRawSocket."
 
-	"--- address families.  AF_UNIX is named so code can TEST for it; a
-	socket() call with it raises, rather than quietly giving back IPv4."
+	"--- address families.  No AF_UNIX: GsSocket has no Unix-domain sockets,
+	so this module is a platform without them, as CPython's is wherever the
+	C library has none.  Code that asks ``hasattr(socket, 'AF_UNIX')'' --
+	socketserver, multiprocessing, test suites -- takes its other branch,
+	where naming AF_UNIX only for socket() to refuse it sent that code down
+	a path that could never work.  socket(1, ...) still raises rather than
+	quietly giving back IPv4 (PyRawSocket >> __init__:_:_:)."
 	self @env0:at: #AF_UNSPEC put: 0.
-	self @env0:at: #AF_UNIX put: 1.
 	self @env0:at: #AF_INET put: 2.
 	self @env0:at: #AF_INET6 put: PyRawSocket ___afInet6___.
 

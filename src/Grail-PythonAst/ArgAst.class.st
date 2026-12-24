@@ -71,6 +71,23 @@ ArgAst >> printOn: aStream [
 ]
 
 { #category : 'Grail-other' }
+ArgAst >> pythonName [
+	"The parameter's name as Python sees it, a String: ``_'' for a parameter
+	the parser renamed ``___unused___'' (NameAst class >>
+	___writtenSpellingOf___:), every other name as it is.
+
+	``name'' stays the parser's spelling, because it is also the parameter's
+	temp and the key scope analysis knows it by -- a body's reads of ``_'' are
+	renamed the same way.  This is for every place the name becomes a LITERAL
+	Python can see: a keyword the binding looks up (a call's keyword ``_''
+	arrives as ``_'', #2806), co_varnames, the signature, __kwdefaults__,
+	__annotations__ and the names a TypeError quotes (#3077)."
+
+	^ NameAst ___writtenSpellingOf___: arg
+
+]
+
+{ #category : 'Grail-other' }
 ArgAst >> setTo: anObject scope: aScope [
 
 	aScope set: arg to: anObject.

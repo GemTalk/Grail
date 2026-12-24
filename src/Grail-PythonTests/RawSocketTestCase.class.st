@@ -62,10 +62,26 @@ RawSocketTestCase >> testAfInet6IsThePlatformValue [
 ]
 
 { #category : 'Grail-Tests' }
+RawSocketTestCase >> testAfUnixIsAbsentAsOnAPlatformWithoutIt [
+	"GsSocket has no Unix-domain sockets, so _socket names no AF_UNIX, as
+	CPython's names none where the C library has none.  Code asks
+	``hasattr(socket, 'AF_UNIX')'' to choose its path, and naming it only for
+	socket() to refuse it chose a path that could never work: test_socket's
+	Unix-domain classes ran and errored, where they skip on such a platform."
+
+	| raised |
+	raised := [self ___rawSocketModule___ @env1:___pyAttrLoad___: #AF_UNIX. false]
+		on: AttributeError do: [:e | true].
+	self assert: raised.
+
+]
+
+{ #category : 'Grail-Tests' }
 RawSocketTestCase >> testAfUnixIsRefusedRatherThanSilentlyGivingIpv4 [
 	"The older socket module ignored the family argument entirely, so
 	AF_UNIX quietly produced a TCP/IPv4 socket.  Handing back the wrong kind
-	of socket fails later and somewhere else; refusing fails here."
+	of socket fails later and somewhere else; refusing fails here.  The
+	module no longer names AF_UNIX, but its number (1) still reaches here."
 
 	| raised |
 	raised := [PyRawSocket @env1:__new__: 1 _: 1. false]
@@ -232,6 +248,20 @@ RawSocketTestCase >> testShutdownWriteShowsAsEofOnThePeer [
 	separately and a half-close reads as EOF rather than an error."
 
 	self assert: (self reprAt: 'shutdown_gives_eof') equals: '['''', -1]'.
+
+]
+
+{ #category : 'Grail-Tests' }
+RawSocketTestCase >> testSocketpairIsAConnectedLoopbackPair [
+	"socket.socketpair() is socket.py's loopback fallback, through
+	_socket >> _socketpair:kw:, since the platform pair would be AF_UNIX.
+	It raised OSError for every call.  The pair carries data each way, is
+	the platform's default family and a stream, and closing one end is an
+	EOF at the other."
+
+	self
+		assert: (self reprAt: 'socketpair_roundtrip')
+		equals: '[b''ping'', b''pong'', [True, True, True, 0], b'''']'.
 
 ]
 
