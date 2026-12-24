@@ -4,8 +4,10 @@ STRUCT=('classMethod','nestedDef')
 # What is still TEXT (P0.2): rows importlib records beside the def reasons.
 # None of them is a top-level def, so every def total below leaves them out.
 # ``ii:'' rows are not text: they count each class-method install statement's
-# run-time outcome (P4.6a), and are reported in the install table.
-TEXT_PREFIXES=('ms:','msi:','msr:','cs:','th:','in:','lit:','by:','tx:','cp:','cpb:','cpms:','mh:','mc:','ii:','it:')
+# run-time outcome (P4.6a), and are reported in the install table.  Nor are
+# ``ir:doit:'' rows: the doit probe's verdict on each doit (plan P5.1), reported
+# in the doit table.
+TEXT_PREFIXES=('ms:','msi:','msr:','cs:','th:','in:','lit:','by:','tx:','cp:','cpb:','cpms:','mh:','mc:','ii:','it:','ir:')
 def is_text_row(k): return k.startswith(TEXT_PREFIXES)
 def is_cm(k): return k=='classMethod' or k.startswith('cm:')
 def load(files):
@@ -169,6 +171,14 @@ def text_section(c,label):
                    f'the remaining {mb(mbody-cb)} MB is every other module statement. Inside class builds (module-level or not), '
                    f'{mb(lir)} MB is the text literal each IR install carries (`in:IR+literal` below) and '
                    f'{mb(ltx)} MB is the source of methods compiled from text at class build.\n')
+    return '\n'.join(out)
+def doit_board(c,label):
+    "The doit probe's rows (plan P5.1): built, and refused by reason."
+    built=c.get('ir:doit:built',0)
+    refused=sorted(((n,k[len('ir:doit:refused:'):]) for k,n in c.items() if k.startswith('ir:doit:refused:')),key=lambda r:(-r[0],r[1]))
+    out=[f'**{label}**: {c.get("tx:doit",0)} doits compiled from text; the probe built {built} through IR and refused {sum(n for n,_ in refused)}.']
+    if refused:
+        out+=['','| doits | refused because |','| ---: | --- |']+[f'| {n} | `{k}` |' for n,k in refused]
     return '\n'.join(out)
 def kind_table(c,prefix,head):
     rows=sorted(((n,k[len(prefix):]) for k,n in c.items() if k.startswith(prefix)),key=lambda r:(-r[0],r[1]))
@@ -378,6 +388,10 @@ lines.append('')
 lines.append('## What is still text\n')
 lines.append('The def rows above say which METHODS go through IR. Everything else Grail compiles is still Smalltalk text: module bodies, class bodies, method-local class helpers, doits, the text twin each IR method carries, and templated support code. These rows measure it (plan item P0.2). The flags are the same: IR forced on, census on, imports only. `importlib ___irCensus___` holds them beside the def reasons as `ms:` (module statements), `cs:` (class-body statements), `th:irHelper`, `in:` (install statements), `lit:` (their literals) and `by:` / `tx:` (characters and compiles per kind of compiled source).\n')
 lines.append('**Bytes are counted per compile, so a corpus figure is what an import of it compiles.** A class-body method compiled from text is counted twice, honestly: once as a literal inside the module body, and again when the class build compiles it. The `by:rt:` kinds are compiles made while a module body runs (`Behavior >> ___compileMethod:category:scope:`), attributed to that module; a handful made outside any import are attributed to `?`.\n')
+lines.append('## Doits through IR (plan P5.1)\n')
+lines.append('Every doit (exec, eval, compile) is compiled from text, `tx:doit` above. With the census on, ModuleAst >> executeWithScope:as: also builds each one through IR and runs the text (the doit probe): `ir:doit:built` counts the builds, `ir:doit:refused:<why>` the doits IR cannot build yet, and why. A class statement in a doit is plan P5.4; `globals()`, `locals()`, `dir()`, `vars()` and a star import are P5.5.\n')
+lines.append(doit_board(std[0],'stdlib')+'\n')
+lines.append(doit_board(tst[0],'test corpus')+'\n')
 lines.append('## Corpus 1 (stdlib): what is still text\n')
 lines.append(text_board(std[0],'stdlib')+'\n')
 lines.append('Largest module bodies, stdlib corpus:\n')
