@@ -141,6 +141,27 @@ PyFrameLocals >> at: aKey ifAbsent: aBlock [
 ]
 
 { #category : 'Grail-Live View' }
+PyFrameLocals >> at: aKey otherwise: aValue [
+	"dict's __getitem__, get and __eq__ look a key up with this one probe
+	(KeyValueDictionary >> __getitem__: says why), so it refreshes the view
+	as the other lookups do."
+
+	^ self ___refreshedThen___: [super at: aKey otherwise: aValue]
+
+]
+
+{ #category : 'Grail-Live View' }
+PyFrameLocals >> at: aKey put: aValue [
+	"Refresh BEFORE the store, as the other primitives do.  PyDict >> at:put:
+	used to get this refresh from its own includesKey: probe, which it no
+	longer makes; without it the store would land in a stale view and the next
+	read's refresh would book it as a new key."
+
+	^ self ___refreshedThen___: [super at: aKey put: aValue]
+
+]
+
+{ #category : 'Grail-Live View' }
 PyFrameLocals >> do: aBlock [
 	^ self ___refreshedThen___: [super do: aBlock]
 
