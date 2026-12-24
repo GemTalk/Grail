@@ -42,6 +42,7 @@ Class {
 		'futureImports',
 		'hasDeclarations',
 		'expressionHead',
+		'expressionHeadNode',
 		'openExpressions',
 		'specFieldStarts',
 		'fstringNesting',
@@ -1569,18 +1570,26 @@ PythonParser >> ___evalInput___: aBoolean [
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___excludesMissingCommaAt___: aHead [
-	"Whether the head disjunction spanning the token indices aHead is one
-	CPython's missing-comma rule leaves alone: one opening with a soft keyword
-	or with a NAME followed by a string, and the bare legacy print or exec
-	(Parser/action_helpers.c, _PyPegen_check_legacy_stmt)."
+PythonParser >> ___excludesMissingCommaAt___: aHead node: aNode [
+	"Whether the head disjunction aNode, spanning the token indices aHead, is
+	one CPython's missing-comma rule leaves alone: one opening with a soft
+	keyword or with a NAME followed by a string, and the legacy print or exec.
+
+	The first two are a lookahead on TOKENS (``!(NAME STRING | SOFT_KEYWORD)''),
+	so a group, whose first token is ``('', is never one of them.  The third is
+	a test of the NODE (Parser/action_helpers.c, _PyPegen_check_legacy_stmt),
+	and a group's node is its contents: ``f((print) y)'' is left alone, and
+	is plain invalid syntax at ``y'' (#3128)."
 
 	| first |
 	first := tokens at: aHead first.
-	first isName ifFalse: [^ false].
-	(#('_' 'match' 'case' 'type') includes: first value) ifTrue: [^ true].
-	(tokens at: aHead first + 1) isAnyString ifTrue: [^ true].
-	^ aHead size = 1 and: [#('print' 'exec') includes: first value]
+	(first isName and: [
+		(#('_' 'match' 'case' 'type') includes: first value)
+			or: [(tokens at: aHead first + 1) isAnyString]])
+				ifTrue: [^ true].
+	aNode isNil ifTrue: [
+		^ aHead size = 1 and: [first isName and: [#('print' 'exec') includes: first value]]].
+	^ (aNode isKindOf: NameAst) and: [#('print' 'exec') includes: aNode id asString]
 
 ]
 
@@ -3621,6 +3630,7 @@ PythonParser >> ___parseTernary___ [
 	startIndex := position.
 	expr := self parseDisjunction.
 	expressionHead := startIndex to: position - 1.
+	expressionHeadNode := expr.
 	(self atKeyword: 'if') ifTrue: [
 		| test orelse |
 		self advance. "consume 'if'"
@@ -4825,18 +4835,29 @@ PythonParser >> ___signalMissingCommaBefore___: aTok [
 	CPython's grammar has no expression there (``[a for x in y z]'' is plain
 	invalid syntax)."
 
-	| head index last |
+	| head headNode index last start |
 	head := expressionHead.
+	"Both read now: finding the end of the expression after the head parses it,
+	and that records ITS head over this one."
+	headNode := expressionHeadNode.
 	index := tokens indexOf: aTok.
 	(head notEmpty and: [head last + 1 = index]) ifFalse: [^ self].
 	((self ___canStartExpression___: aTok) and: [(self ___bracketLevelAt___: index) > 0])
 		ifFalse: [^ self].
-	(self ___excludesMissingCommaAt___: head) ifTrue: [^ self].
+	(self ___excludesMissingCommaAt___: head node: headNode) ifTrue: [^ self].
 	self ___isInsideStringLedOperands___ ifTrue: [^ self].
 	last := self ___lastTokenOfExpressionFrom___: index.
 	last isNil ifTrue: [^ self].
+	"From the head NODE, as CPython's RAISE_SYNTAX_ERROR_KNOWN_RANGE(a, b):
+	a group makes no node of its own, so ``f((x) y)'' starts at ``x'', where
+	its first token is the ``(''.  A tuple and a generator expression are
+	nodes that begin at their ``('' (#3128)."
+	start := ((headNode isKindOf: AbstractLocationNode)
+		and: [headNode position notNil])
+			ifTrue: [headNode]
+			ifFalse: [tokens at: head first].
 	^ self ___syntaxError___: 'invalid syntax. Perhaps you forgot a comma?'
-		from: (tokens at: head first) to: last
+		from: start to: last
 
 ]
 
@@ -4957,7 +4978,7 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 	missing-comma rule that runs next reads both (``f(""x"" y)'' is a missing
 	comma)."
 
-	| index before first last start head interrupted |
+	| index before first last start head headNode interrupted |
 	index := tokens indexOf: aTok.
 	index <= 1 ifTrue: [^ self].
 	(tokens at: index - 1) type == #STRING ifFalse: [^ self].
@@ -4969,6 +4990,7 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 		ifFalse: [^ self].
 	start := position.
 	head := expressionHead.
+	headNode := expressionHeadNode.
 	position := index.
 	first := aTok.
 	interrupted := [
@@ -4984,7 +5006,8 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 		^ self ___syntaxError___: 'invalid syntax. Is this intended to be part of the string?'
 			from: first to: last].
 	position := start.
-	expressionHead := head
+	expressionHead := head.
+	expressionHeadNode := headNode
 
 ]
 
@@ -10399,6 +10422,7 @@ PythonParser >> source: aString [
 	futureImports := OrderedCollection new.
 	hasDeclarations := false.
 	expressionHead := 1 to: 0.
+	expressionHeadNode := nil.
 	openExpressions := OrderedCollection new.
 	specFieldStarts := IdentityKeyValueDictionary new.
 
