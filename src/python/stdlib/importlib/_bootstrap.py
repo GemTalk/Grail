@@ -16,7 +16,12 @@ tests and tools call directly:
 
 They are CPython 3.14.8's code, over Grail's ``module_from_spec`` and
 ``_init_module_attrs`` (importlib.util), which the import system's own
-Python-visible paths already use.
+Python-visible paths already use.  Those two are imported when first called,
+not with this module, because importlib.machinery imports this one near its
+top and importlib.util imports importlib.machinery: imported here, a session
+that imported machinery first met it half-built from util, and ``from
+.machinery import SOURCE_SUFFIXES`` failed.  CPython's _bootstrap imports
+nothing from util either; util imports from it.
 
 ``_find_spec`` walks ``sys.meta_path`` as CPython's does.  CPython's last
 finder there is PathFinder, and Grail's list holds ``importlib.machinery``'s
@@ -43,7 +48,20 @@ import sys
 import warnings as _warnings
 
 from importlib import ModuleSpec, spec_from_loader, _resolve_name, _search
-from importlib.util import module_from_spec, _init_module_attrs
+
+
+def module_from_spec(spec):
+    """importlib.util's module_from_spec, imported when first called (see the
+    module docstring)."""
+    from importlib.util import module_from_spec as impl
+    return impl(spec)
+
+
+def _init_module_attrs(spec, module, *, override=False):
+    """importlib.util's _init_module_attrs, imported when first called (see the
+    module docstring)."""
+    from importlib.util import _init_module_attrs as impl
+    return impl(spec, module, override=override)
 
 
 def _object_name(obj):
