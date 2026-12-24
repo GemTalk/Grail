@@ -9675,9 +9675,18 @@ Object >> ___classDescriptorGet___: aValue [
 	answers itself, which is what functools.cached_property does and what
 	makes ``Cls.attr'' the descriptor rather than its value.  classmethod is
 	the one that does bind here: ``A.cm'' is bound to A, no instance in
-	sight."
+	sight.
+
+	A DynamicClassAttribute refuses a class read, and in CPython that
+	AttributeError is what hands the read to the metaclass's __getattr__ --
+	the descriptor exists for ``virtual attributes on the class with the same
+	name''.  Its ___readOffClass___: does both; the bare __get__ here raised the
+	refusal and nothing asked the metaclass (test_inspect
+	test_classify_DynamicClassAttribute, test_getmembers_VirtualAttribute)."
 
 	(self ___isValueDescriptor___: aValue) ifFalse: [^ aValue].
+	(aValue @env0:isKindOf: DynamicClassAttribute)
+		ifTrue: [^ aValue ___readOffClass___: self].
 	(aValue ___respondsTo___: #'___get__:kw:')
 		ifTrue: [^ aValue ___get__: { None. self } kw: nil].
 	^ aValue __get__: None _: self
