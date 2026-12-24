@@ -323,6 +323,9 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 	freeNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setFreevars___:' to: code
 			with: { aBuilder obj: (self ___coFreevars___ collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
+		code := aBuilder send: #'___setNames___:' to: code
+			with: { aBuilder obj: pair } env: 0].
 	specs add: { #'___pyCode___:'. { code }. 0 }.
 	"The parameter spec, as the text path stamps it (printSmalltalkOn:)."
 	[ | specDef |
@@ -1483,6 +1486,7 @@ LambdaAst >> printSmalltalkOn: aStream [
 	co_freevars setter, when there is one."
 	self ___coCellvars___ isEmpty ifFalse: [aStream nextPut: $(].
 	self ___coFreevars___ isEmpty ifFalse: [aStream nextPut: $(].
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair | aStream nextPut: $(].
 	aStream
 		nextPutAll: '((PyCode @env0:name: ''<lambda>'' qualname: ''';
 		nextPutAll: qualified asString;
@@ -1509,6 +1513,12 @@ LambdaAst >> printSmalltalkOn: aStream [
 		self ___coFreevars___ do: [:each |
 			aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''''].
 		aStream nextPutAll: ' ))'].
+	"co_names, as a def's code object carries them (CompileOrderNames)."
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
+		aStream
+			nextPutAll: ' @env0:___setNames___: ';
+			nextPutAll: (CompileOrderNames literalFor: pair);
+			nextPutAll: ')'].
 	"And the PARAMETER SPEC inspect.signature builds from, the def's own
 	``___pySig___:'' stamp.  A lambda had none, so every lambda's signature was
 	``()'' whatever it declared -- and pydantic, which decides from it whether

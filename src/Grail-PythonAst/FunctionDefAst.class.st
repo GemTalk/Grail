@@ -1229,6 +1229,7 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode [
 	    ((((code ___setFlags___: n)
 	        ___markReadsOnlyItsArguments___                 when ___readsOnlyItsArguments___
 	        ___setFreevars___: #(...))                      when free variables
+	        ___setNames___: #(#(...) #(...)))               when co_names
 	        ___setConsts___: (tuple withAll: (Array with: (PyCode name:filename:
 	            firstlineno:) ...)))                        when nested scopes
 	        ___setBodySource___: '...')                     when ___emitsBodySource___
@@ -1266,6 +1267,9 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode [
 	cellNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setCellvars___:' to: code
 			with: { aBuilder obj: (cellNames collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
+		code := aBuilder send: #'___setNames___:' to: code
+			with: { aBuilder obj: pair } env: 0].
 	scopes := self ___codeConstScopes___.
 	scopes isEmpty ifFalse: [
 		"PyCode objects are built at RUN time, as the text builds them -- a code
@@ -7358,6 +7362,13 @@ FunctionDefAst >> emitCodeExtrasOn: aStream [
 		cellNames do: [:each |
 			aStream nextPutAll: ''''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''' '].
 		aStream nextPutAll: '))'].
+	"co_names, and which of them the code loads as a global or an attribute
+	(CompileOrderNames), which inspect.getclosurevars reads."
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
+		aStream
+			nextPutAll: ' @env0:___setNames___: ';
+			nextPutAll: (CompileOrderNames literalFor: pair);
+			nextPutAll: ')'].
 	self emitCodeConstsOn: aStream.
 	self emitCodeBodySourceOn: aStream.
 	"A decorated def starts at its first decorator, as in CPython (#1406);
@@ -7385,6 +7396,8 @@ FunctionDefAst >> emitCodeExtrasOpenOn: aStream [
 	self ___coVarnames___ isEmpty ifFalse: [
 		aStream nextPutAll: '('].
 	self ___coCellvars___ isEmpty ifFalse: [
+		aStream nextPutAll: '('].
+	(CompileOrderNames stampFor: self) ifNotNil: [:pair |
 		aStream nextPutAll: '('].
 	self ___codeConstScopes___ isEmpty ifFalse: [
 		aStream nextPutAll: '('].

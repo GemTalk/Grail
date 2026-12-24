@@ -66,6 +66,7 @@ PyCode class >> ___pythonValueAttrs___ [
 		add: #'co_cellvars';
 		add: #'co_consts';
 		add: #'co_varnames';
+		add: #'co_names';
 		add: #'co_nlocals';
 		add: #'co_argcount';
 		add: #'co_posonlyargcount';
@@ -429,6 +430,19 @@ PyCode >> ___setFreevars___: anArrayOfNames [
 
 	anArrayOfNames isNil ifTrue: [^ self].
 	self dynamicInstVarAt: #'___freevars___' put: anArrayOfNames.
+	^ self
+
+]
+
+{ #category : 'Instance Creation' }
+PyCode >> ___setNames___: aPair [
+	"Record this code's co_names and how it loads each, as
+	CompileOrderNames class >> namesOf: answers them: { names . kinds }, one
+	literal the compiler emits once per def.  Answers self, so the emitters
+	can chain it onto the constructor as they chain ___setFreevars___:."
+
+	aPair isNil ifTrue: [^ self].
+	self dynamicInstVarAt: #'___names___' put: aPair.
 	^ self
 
 ]
