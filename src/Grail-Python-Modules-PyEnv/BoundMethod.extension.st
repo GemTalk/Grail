@@ -760,6 +760,31 @@ BoundMethod >> ___internedAnnotateForClass___: aClass name: aName [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___isBuiltinCallable___ [
+	"True when type() of this object is a builtin_function_or_method
+	(``len'', ``'x'.join'', ``dict.fromkeys'', ``math.sqrt'') or a
+	method-wrapper (``'x'.__add__'', ``f.__call__''), not a function or a
+	method.  Grail's one class stands for all four; ___pyTypeNameForError___
+	draws the line.
+
+	CPython's two built-in types lack what the other two have: __annotate__
+	and __annotations__ (___lacksAnnotations___), and __get__ (#3105).  A def
+	stored on a class binds and a bound method re-binds to itself, while a
+	builtin stored on a class is read back unbound, and enum takes it for a
+	member.  The env-1 __get__:_: serves the function and the method; for a
+	builtin, ___pyAttrLoad___: refuses the attribute and __dir__ leaves it
+	out, which is how Python code reaches it: hasattr, getattr and
+	``b.__get__(x)'' all read through the attribute.  The Smalltalk descriptor
+	paths that ask ___respondsTo___: are unchanged.  Those three ask
+	___lacksDescriptorGet___, which leaves out a class's own slot wrapper."
+
+	| kind |
+	kind := self ___pyTypeNameForError___.
+	^ (kind @env0:= 'builtin_function_or_method') @env0:or: [kind @env0:= 'method-wrapper']
+
+]
+
 { #category : 'Grail-Python Names' }
 BoundMethod >> ___isBuiltinTypesClassMethod___ [
 	"Bound to a CLASS, is this one of a built-in type's own methods --
@@ -779,6 +804,35 @@ BoundMethod >> ___isBuiltinTypesClassMethod___ [
 	owner := self ___classReceiverOwner___.
 	^ owner @env0:notNil
 		and: [(UnboundMethod definingClass: owner selector: selector) ___isNativeOwner___: owner]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___isClassOwnSlotWrapper___ [
+	"True when this is a metaclass's method bound to a class, for a slot the
+	class's own instances have: CPython answers the class's own
+	wrapper_descriptor there.  A class reads an attribute from its own MRO
+	before its metaclass's, so ``object.__setattr__'' and ``int.__setattr__''
+	are object's slot wrapper and ``type.__or__'' is type's, descriptors with
+	a __get__; Grail binds the metaclass's __setattr__ or __or__ to the class
+	and reports a builtin_function_or_method.  ``bound_setattr =
+	object.__setattr__.__get__(self)'' is how a frozen class stores (#1418).
+
+	The slot is the class's own when its instances have a method of that name
+	or, for type and its subclasses, whose instances are classes, when it is a
+	slot at all.  ``object.__subclasshook__'' is no slot, and str's instances
+	have no __or__, so CPython binds type's to str: both are builtins."
+
+	| name |
+	(receiver @env0:isKindOf: Behavior) ifFalse: [^ false].
+	name := selector @env0:asSymbol.
+	((UnboundMethod @env0:___slotWrapperNames___) @env0:includes: name) ifFalse: [^ false].
+	(receiver == type or: [receiver @env0:inheritsFrom: type]) ifTrue: [^ true].
+	^ ((importlib @env0:___pythonNameFamilyOf___: name)
+		@env0:detect: [:sel |
+			(receiver @env0:whichClassIncludesSelector: sel @env0:asSymbol environmentId: 1)
+				@env0:notNil]
+		ifNone: [nil]) @env0:notNil
 
 ]
 
@@ -865,13 +919,21 @@ BoundMethod >> ___kwBoundArgsFor___: aReceiver args: posArgs kw: kwargs [
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___lacksAnnotations___ [
 	"A built-in callable -- ``len'', ``[].append'', ``(1).__add__'' -- has neither
-	__annotate__ nor __annotations__ in CPython; only a function does.  Which
-	ones are built in is what type() reports (___pyTypeNameForError___ makes
-	the same split)."
+	__annotate__ nor __annotations__ in CPython; only a function does."
 
-	| kind |
-	kind := self ___pyTypeNameForError___.
-	^ kind @env0:= 'builtin_function_or_method' or: [kind @env0:= 'method-wrapper']
+	^ self ___isBuiltinCallable___
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___lacksDescriptorGet___ [
+	"True when CPython's object for this callable has no __get__ (#3105): a
+	builtin or a method-wrapper (___isBuiltinCallable___), but not a class's
+	own slot wrapper that Grail reads as a builtin (___isClassOwnSlotWrapper___).
+	___pyAttrLoad___: refuses the attribute, __dir__ leaves it out, and enum
+	takes the value for a member."
+
+	^ self ___isBuiltinCallable___ and: [self ___isClassOwnSlotWrapper___ @env0:not]
 
 ]
 
@@ -1153,9 +1215,19 @@ BoundMethod >> ___pyAttrLoad___: aSym [
 	for a method that HAS a separate function -- a classmethod or staticmethod
 	read through its class, or a Python bound method; a module-level function
 	is its own __func__.  When the function misses too the method's own error
-	stands."
+	stands.
+
+	A builtin and a method-wrapper have no __get__ (___lacksDescriptorGet___),
+	though the class answers one for functions and methods: ``hasattr(len,
+	'__get__')'' is False in CPython (#3105)."
 
 	| fn val |
+	((aSym @env0:size @env0:= 7) @env0:and: [aSym @env0:asSymbol == #'__get__'])
+		ifTrue: [
+			self ___lacksDescriptorGet___ ifTrue: [
+				^ AttributeError @env0:___signalAttr___: #'__get__' on: self
+					message: '''' @env0:, self ___pyTypeNameForError___
+						@env0:, ''' object has no attribute ''__get__''']].
 	^ [super ___pyAttrLoad___: aSym]
 		@env0:on: AttributeError
 		do: [:ex |
@@ -1706,6 +1778,20 @@ BoundMethod >> __dict__ [
 	view := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #PyInstanceDict.
 	view @env0:notNil ifTrue: [^ view @env0:on: self].
 	^ AttributeError ___signal___: 'BoundMethod object has no attribute ''__dict__'''
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> __dir__ [
+	"Object's listing, less ``__get__'' for a builtin or a method-wrapper,
+	whose CPython types have none (___lacksDescriptorGet___, #3105)."
+
+	| names |
+	names := super __dir__.
+	self ___lacksDescriptorGet___ ifFalse: [^ names].
+	^ names @env0:reject: [:n |
+		(n @env0:isKindOf: CharacterCollection)
+			@env0:and: [n @env0:asString @env0:= '__get__']]
 
 ]
 
