@@ -29,7 +29,21 @@ def current():
 
 def all():
     """Every current session, system gems included, as a list of dicts."""
-    return [_gemstone.describe_session(sid) for sid in _gemstone.session_ids]
+    return _describe(_gemstone.session_ids)
+
+
+def _describe(serials):
+    # A session can log out between the listing and its description, and
+    # on a shared stone one often does.  describe_session then raises
+    # KeyError, and the session is no longer current, so it is left out
+    # rather than failing the whole listing (#3184).
+    found = []
+    for serial in serials:
+        try:
+            found.append(_gemstone.describe_session(serial))
+        except KeyError:
+            pass
+    return found
 
 
 __all__ = ["current", "all"]
@@ -44,7 +58,7 @@ __all__ = ["current", "all"]
 import sys as _sys
 
 _self = _sys.modules["gemdb.sessions"]
-for _name in ("current", "all"):
+for _name in ("current", "all", "_describe"):
     getattr(_self, _name)
 _precached = _gemstone.describe_session
 del _self, _name, _sys
@@ -61,6 +75,6 @@ del _self, _name, _sys
 import sys as _sys
 
 _self = _sys.modules[__name__]
-for _name in ("current", "all"):
+for _name in ("current", "all", "_describe"):
     getattr(_self, _name)
 del _self, _name, _sys
