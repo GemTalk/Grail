@@ -1,5 +1,22 @@
 Extension { #name : 'MethodBinding' }
 
+{ #category : 'Grail-Comparison' }
+MethodBinding class >> ___callable: aCallable equals: another [
+	"Do two bound methods wrap the same function?  CPython asks
+	``a.__func__ == b.__func__''.  Grail's functions here are its own
+	callables, whose equality is by value (an UnboundMethod by owning class
+	and selector, a BoundMethod by receiver and selector), so only those are
+	compared by value.  Anything else (a partial, a callable object) is
+	compared by identity, so no user __eq__ runs inside a method comparison."
+
+	aCallable == another ifTrue: [^ true].
+	((aCallable isKindOf: UnboundMethod)
+		or: [(aCallable isKindOf: BoundMethod)
+		or: [aCallable isKindOf: MethodBinding]]) ifFalse: [^ false].
+	^ (aCallable __eq__: another) == true
+
+]
+
 { #category : 'Grail-Reflection' }
 MethodBinding class >> __module__ [
 	"``type(a.meth).__module__''.  CPython's bound-method type is
@@ -116,6 +133,30 @@ MethodBinding >> __doc__ [
 
 ]
 
+{ #category : 'Grail-Comparison' }
+MethodBinding >> __eq__: other [
+	"CPython's method equality (#3122): two methods are equal when they are
+	bound to the same object and wrap the same function, so
+	``C.m.__get__(c) == c.m'', ``C.m.__get__(c) == C.m.__get__(c)'' and
+	``int.__add__.__get__(1) == (1).__add__'' are all True.  This class
+	defined no __eq__, so a binding was equal only to itself.  A copy of one,
+	which reads the attribute again, was then not equal to the original.
+
+	A BoundMethod is Grail's other spelling of a bound method, the one an
+	attribute read answers.  It is compared by its receiver and its
+	__func__, which is the UnboundMethod Grail has for the function, just as
+	``Cls.method'' is."
+
+	(other isKindOf: MethodBinding) ifTrue: [
+		^ instance == (other @env0:instance)
+			and: [MethodBinding ___callable: callable equals: (other @env0:callable)]].
+	(other isKindOf: BoundMethod) ifTrue: [
+		^ instance == (other @env0:receiver)
+			and: [MethodBinding ___callable: callable equals: other __func__]].
+	^ false
+
+]
+
 { #category : 'Grail-Reflection' }
 MethodBinding >> __func__ [
 	"The underlying callable, the companion of __self__ on a bound method."
@@ -137,6 +178,25 @@ MethodBinding >> __getattr__: aName [
 	still reports as one."
 
 	^ (self @env0:callable) @env1:___pyAttrLoad___: aName @env0:asString @env0:asSymbol
+
+]
+
+{ #category : 'Grail-Comparison' }
+MethodBinding >> __hash__ [
+	"Consistent with __eq__, including against a BoundMethod.  BoundMethod >>
+	__hash__ is the receiver's identity hash combined with the selector's
+	hash, and a binding equal to one wraps an UnboundMethod with that same
+	selector, so the two combine the same parts.  Any other callable
+	contributes its own hash if Grail compares it by value, and its identity
+	otherwise."
+
+	| part |
+	part := (callable isKindOf: UnboundMethod)
+		ifTrue: [callable @env0:selector @env0:hash]
+		ifFalse: [((callable isKindOf: BoundMethod) or: [callable isKindOf: MethodBinding])
+			ifTrue: [callable __hash__]
+			ifFalse: [callable @env0:identityHash]].
+	^ (instance @env0:identityHash) @env0:bitXor: part
 
 ]
 
@@ -167,6 +227,12 @@ MethodBinding >> __module__ [
 { #category : 'Grail-Attribute Access' }
 MethodBinding >> __name__ [
 	^ self ___boundMeta___: #'__name__'
+
+]
+
+{ #category : 'Grail-Comparison' }
+MethodBinding >> __ne__: other [
+	^ (self __eq__: other) @env0:not
 
 ]
 

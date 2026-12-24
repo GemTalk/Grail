@@ -1662,8 +1662,13 @@ BoundMethod >> __eq__: other [
 	compare by value even though each attribute access mints a fresh
 	handle.  Only Python-level __eq__/__hash__ are defined (not Smalltalk
 	=/hash), so Grail-internal collections that key BoundMethods by
-	identity are unaffected."
+	identity are unaffected.
 
+	A MethodBinding (``C.m.__get__(c)'') is the same method spelled the
+	other way, and it decides (#3122): ``c.m == C.m.__get__(c)'' has to
+	agree with ``C.m.__get__(c) == c.m''."
+
+	(other isKindOf: MethodBinding) ifTrue: [^ other __eq__: self].
 	(other isKindOf: BoundMethod) ifFalse: [^ false].
 	^ (receiver == (other @env0:receiver))
 		and: [selector == (other @env0:selector)]
