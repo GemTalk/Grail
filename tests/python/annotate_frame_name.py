@@ -9,7 +9,7 @@ falls in.  test_traceback's test_caret_in_type_annotation renders one of
 these (#3069).
 
 Not covered here: a method's annotations on the text arm, where the frames
-are lost altogether (see the issue the PR names).
+are lost altogether (#3134).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
