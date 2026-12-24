@@ -39,11 +39,12 @@ from pathlib import Path
 # Grail's builtins that are callables (BoundMethod), not types or constants.
 # ``exit'' and ``quit'' are omitted: CPython gives them no docstring either.
 NAMES = [
-    'abs', 'all', 'any', 'ascii', 'bin', 'callable', 'chr', 'compile',
-    'delattr', 'dir', 'divmod', 'enumerate', 'eval', 'exec', 'filter',
-    'format', 'getattr', 'hasattr', 'hash', 'help', 'hex', 'id', 'input',
-    'isinstance', 'issubclass', 'iter', 'len', 'map', 'max', 'min', 'next',
-    'oct', 'open', 'ord', 'pow', 'print', 'repr', 'reversed', 'round',
+    '__build_class__', '__import__', 'abs', 'aiter', 'all', 'anext', 'any',
+    'ascii', 'bin', 'breakpoint', 'callable', 'chr', 'compile', 'delattr',
+    'dir', 'divmod', 'enumerate', 'eval', 'exec', 'filter', 'format',
+    'getattr', 'globals', 'hasattr', 'hash', 'help', 'hex', 'id', 'input',
+    'isinstance', 'issubclass', 'iter', 'len', 'locals', 'map', 'max', 'min',
+    'next', 'oct', 'open', 'ord', 'pow', 'print', 'repr', 'reversed', 'round',
     'setattr', 'sorted', 'sum', 'type', 'vars', 'zip',
 ]
 

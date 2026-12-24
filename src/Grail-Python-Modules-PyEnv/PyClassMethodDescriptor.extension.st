@@ -111,7 +111,13 @@ PyClassMethodDescriptor >> __class__ [
 
 { #category : 'Grail-Reflection' }
 PyClassMethodDescriptor >> __doc__ [
-	^ [method @env1:__doc__] @env0:on: AbstractException do: [:ex | ex @env0:return: None]
+	"The class method's docstring, read through its type as ``dict.fromkeys''
+	reads it (UnboundMethod >> ___docForClass___:).  The method is a
+	class-side one, and asked alone it found no table for its name:
+	``vars(dict)['fromkeys'].__doc__'' was None."
+
+	^ [(method ___docForClass___: type) ifNil: [method @env1:__doc__]]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: None]
 
 ]
 

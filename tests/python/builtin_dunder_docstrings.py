@@ -16,6 +16,11 @@ BaseException.__reduce__ has no docstring, and it must not read object's.
 So does a method of a class Grail implements in Smalltalk outside the builtins
 module, such as enum.Enum: CPython's Enum.__repr__ is an undocumented def.
 
+The count also depends on two things outside the dunders: the builtin
+functions Grail gained after the table was generated (``globals``,
+``aiter``, ...) read None, and so did a class method read from its type's
+__dict__ (``vars(dict)['fromkeys']``).
+
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
 """
@@ -142,6 +147,22 @@ def a_data_descriptor_is_unchanged():
     return [int.__dict__['real'].__doc__, int.__dict__['imag'].__doc__]
 
 
+def a_class_method_descriptor():
+    # The class methods a builtin type's __dict__ holds read their docstring
+    # through the type, as the bound form ``dict.fromkeys`` does; read alone,
+    # vars(dict)['fromkeys'] was None.
+    return [vars(dict)['fromkeys'].__doc__, vars(bytes)['fromhex'].__doc__,
+            vars(bytearray)['fromhex'].__doc__, vars(int)['from_bytes'].__doc__,
+            vars(float)['fromhex'].__doc__]
+
+
+def builtin_functions_added_since_the_table():
+    # Builtins Grail gained after its docstring table was generated, which
+    # read None until the generator listed them.
+    return [f.__doc__ for f in (__build_class__, __import__, aiter, anext,
+                                breakpoint, globals, locals)]
+
+
 def doctest_finds_builtins_docstrings():
     n = len(doctest.DocTestFinder().find(builtins))
     return 750 < n < 800
@@ -163,6 +184,8 @@ CASES = [
     a_native_class_outside_builtins_keeps_none,
     read_from_the_class_dictionary,
     a_data_descriptor_is_unchanged,
+    a_class_method_descriptor,
+    builtin_functions_added_since_the_table,
     doctest_finds_builtins_docstrings,
 ]
 
@@ -185,6 +208,8 @@ EXPECTED = {
     'a_native_class_outside_builtins_keeps_none': [None, None, None, None, None, None, 'Return len(self).', 'Return a copy of the string converted to uppercase.'],
     'read_from_the_class_dictionary': ['This method is called when a class is subclassed.\n\nThe default implementation does nothing. It may be\noverridden to extend subclasses.\n', 'Abstract classes can override this to customize issubclass().\n\nThis is invoked early on by abc.ABCMeta.__subclasscheck__().\nIt should return True, False or NotImplemented.  If it returns\nNotImplemented, the normal algorithm is used.  Otherwise, it\noverrides the normal algorithm (and the outcome is cached).\n', 'Return self+value.', 'Return len(self).'],
     'a_data_descriptor_is_unchanged': ['the real part of a complex number', 'the imaginary part of a complex number'],
+    'a_class_method_descriptor': ['Create a new dictionary with keys from iterable and values set to value.', "Create a bytes object from a string of hexadecimal numbers.\n\nSpaces between two numbers are accepted.\nExample: bytes.fromhex('B9 01EF') -> b'\\\\xb9\\\\x01\\\\xef'.", "Create a bytearray object from a string of hexadecimal numbers.\n\nSpaces between two numbers are accepted.\nExample:\n    bytearray.fromhex('B9 01EF') -> bytearray(b'\\\\xb9\\\\x01\\\\xef')", "Return the integer represented by the given array of bytes.\n\n  bytes\n    Holds the array of bytes to convert.  The argument must either\n    support the buffer protocol or be an iterable object producing\n    bytes.  Bytes and bytearray are examples of built-in objects that\n    support the buffer protocol.\n  byteorder\n    The byte order used to represent the integer.  If byteorder is\n    'big', the most significant byte is at the beginning of the byte\n    array.  If byteorder is 'little', the most significant byte is at\n    the end of the byte array.  To request the native byte order of\n    the host system, use sys.byteorder as the byte order value.\n    Default is to use 'big'.\n  signed\n    Indicates whether two's complement is used to represent the\n    integer.", "Create a floating-point number from a hexadecimal string.\n\n>>> float.fromhex('0x1.ffffp10')\n2047.984375\n>>> float.fromhex('-0x1p-1074')\n-5e-324"],
+    'builtin_functions_added_since_the_table': ['__build_class__(func, name, /, *bases, [metaclass], **kwds) -> class\n\nInternal helper function used by the class statement.', "Import a module.\n\nBecause this function is meant for use by the Python\ninterpreter and not for general use, it is better to use\nimportlib.import_module() to programmatically import a module.\n\nThe globals argument is only used to determine the context;\nthey are not modified.  The locals argument is unused.  The fromlist\nshould be a list of names to emulate ``from name import ...``, or an\nempty list to emulate ``import name``.\nWhen importing a module from a package, note that __import__('A.B', ...)\nreturns package A when fromlist is empty, but its submodule B when\nfromlist is not empty.  The level argument is used to determine whether\nto perform absolute or relative imports: 0 is absolute, while a positive\nnumber is the number of parent directories to search relative to the\ncurrent module.", 'Return an AsyncIterator for an AsyncIterable object.', 'Return the next item from the async iterator.\n\nIf default is given and the async iterator is exhausted,\nit is returned instead of raising StopAsyncIteration.', 'Call sys.breakpointhook(*args, **kws).  sys.breakpointhook() must accept\nwhatever arguments are passed.\n\nBy default, this drops you into the pdb debugger.', "Return the dictionary containing the current scope's global variables.\n\nNOTE: Updates to this dictionary *will* affect name lookups in the\ncurrent global scope and vice-versa.", "Return a dictionary containing the current scope's local variables.\n\nNOTE: Whether or not updates to this dictionary will affect name\nlookups in the local scope and vice-versa is *implementation\ndependent* and not covered by any backwards compatibility\nguarantees."],
     'doctest_finds_builtins_docstrings': True,
 }
 

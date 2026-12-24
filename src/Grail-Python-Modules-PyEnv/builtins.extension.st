@@ -7,10 +7,34 @@ builtins class >> ___methodDocTable___ [
 	see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__build_class__' put: '__build_class__(func, name, /, *bases, [metaclass], **kwds) -> class
+
+Internal helper function used by the class statement.';
+		@env0:at: '__import__' put: 'Import a module.
+
+Because this function is meant for use by the Python
+interpreter and not for general use, it is better to use
+importlib.import_module() to programmatically import a module.
+
+The globals argument is only used to determine the context;
+they are not modified.  The locals argument is unused.  The fromlist
+should be a list of names to emulate ``from name import ...``, or an
+empty list to emulate ``import name``.
+When importing a module from a package, note that __import__(''A.B'', ...)
+returns package A when fromlist is empty, but its submodule B when
+fromlist is not empty.  The level argument is used to determine whether
+to perform absolute or relative imports: 0 is absolute, while a positive
+number is the number of parent directories to search relative to the
+current module.';
 		@env0:at: 'abs' put: 'Return the absolute value of the argument.';
+		@env0:at: 'aiter' put: 'Return an AsyncIterator for an AsyncIterable object.';
 		@env0:at: 'all' put: 'Return True if bool(x) is True for all values x in the iterable.
 
 If the iterable is empty, return True.';
+		@env0:at: 'anext' put: 'Return the next item from the async iterator.
+
+If default is given and the async iterator is exhausted,
+it is returned instead of raising StopAsyncIteration.';
 		@env0:at: 'any' put: 'Return True if bool(x) is True for any x in the iterable.
 
 If the iterable is empty, return False.';
@@ -24,6 +48,10 @@ to that returned by repr() in Python 2.';
 
    >>> bin(2796202)
    ''0b1010101010101010101010''';
+		@env0:at: 'breakpoint' put: 'Call sys.breakpointhook(*args, **kws).  sys.breakpointhook() must accept
+whatever arguments are passed.
+
+By default, this drops you into the pdb debugger.';
 		@env0:at: 'callable' put: 'Return whether the object is callable (i.e., some kind of function).
 
 Note that classes are callable, as are instances of classes with a
@@ -102,6 +130,10 @@ Get a named attribute from an object.
 getattr(x, ''y'') is equivalent to x.y.
 When a default argument is given, it is returned when the attribute
 doesn''t exist; without it, an exception is raised in that case.';
+		@env0:at: 'globals' put: 'Return the dictionary containing the current scope''s global variables.
+
+NOTE: Updates to this dictionary *will* affect name lookups in the
+current global scope and vice-versa.';
 		@env0:at: 'hasattr' put: 'Return whether the object has an attribute with the given name.
 
 This is done by calling getattr(obj, name) and catching AttributeError.';
@@ -153,6 +185,12 @@ supply its own iterator, or be a sequence.
 In the second form, the callable is called until it returns the
 sentinel.';
 		@env0:at: 'len' put: 'Return the number of items in a container.';
+		@env0:at: 'locals' put: 'Return a dictionary containing the current scope''s local variables.
+
+NOTE: Whether or not updates to this dictionary will affect name
+lookups in the local scope and vice-versa is *implementation
+dependent* and not covered by any backwards compatibility
+guarantees.';
 		@env0:at: 'map' put: 'Make an iterator that computes the function using arguments from
 each of the iterables.  Stops when the shortest iterable is exhausted.
 
