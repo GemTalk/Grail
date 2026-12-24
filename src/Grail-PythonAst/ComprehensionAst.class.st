@@ -376,17 +376,23 @@ ComprehensionAst class >> ___emitTargetStore___: aTarget from: sourceExpr on: aS
 	(aTarget isKindOf: NameAst) ifTrue: [
 		aStream nextPutAll: aTarget id; nextPutAll: ' := '; nextPutAll: sourceExpr; nextPut: $.; lf.
 		^ self].
+	"Recorded against the target, up to the source (AbstractNode >>
+	___mapOperationOn___:during:, #3086)."
 	(aTarget isKindOf: SubscriptAst) ifTrue: [
-		aTarget value printSmalltalkWithParenthesisOn: aStream.
-		aStream nextPutAll: ' __setitem__: '.
-		aTarget slice printSmalltalkWithParenthesisOn: aStream.
-		aStream nextPutAll: ' _: '; nextPutAll: sourceExpr; nextPut: $.; lf.
+		aTarget ___mapOperationOn___: aStream during: [
+			aTarget value printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ' __setitem__: '.
+			aTarget slice printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ' _: '].
+		aStream nextPutAll: sourceExpr; nextPut: $.; lf.
 		^ self].
 	(aTarget isKindOf: AttributeAst) ifTrue: [
-		aTarget value printSmalltalkWithParenthesisOn: aStream.
-		aStream nextPutAll: ' @env1:__setattr__: ''';
-			nextPutAll: aTarget ___mangledAttr___;
-			nextPutAll: ''' _: '; nextPutAll: sourceExpr; nextPut: $.; lf.
+		aTarget ___mapOperationOn___: aStream during: [
+			aTarget value printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ' @env1:__setattr__: ''';
+				nextPutAll: aTarget ___mangledAttr___;
+				nextPutAll: ''' _: '].
+		aStream nextPutAll: sourceExpr; nextPut: $.; lf.
 		^ self].
 	^ self
 
