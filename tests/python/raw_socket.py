@@ -13,10 +13,13 @@ asserted from Grail.  So it pins only behaviour the two genuinely share.
 
 Deliberately NOT checked here, because CPython and Grail correctly differ:
 
-  AF_UNIX / socketpair()   GsSocket has no Unix-domain sockets, so Grail raises
-                           OSError where CPython (on Linux/macOS) succeeds.
+  AF_UNIX                  GsSocket has no Unix-domain sockets, so Grail's
+                           _socket has none, as on a platform without them;
+                           socket(1, ...) raises OSError.
   recvmsg / sendmsg        no ancillary-data interface in GsSocket.
   inet_pton(AF_INET6, ..)  no IPv6 literal parser is exposed.
+  has_ipv6                 False in Grail: GemStone carries ::1 as 127.0.0.1,
+                           so IPv6 code paths would see IPv4 addresses (#2752).
 
 Those raise a clear OSError in Grail rather than returning something wrong; the
 Smalltalk test case is where that refusal is pinned, since it is Grail-specific.
@@ -34,6 +37,7 @@ fd -> GsSocket map instead.  This check is what proves that path works.
 """
 
 import os
+import sys
 
 import _socket
 
@@ -241,6 +245,32 @@ def exception_hierarchy():
             _socket.timeout is TimeoutError]
 
 
+def socketpair_roundtrip():
+    """socket.socketpair() is a connected stream pair, in each direction.
+
+    CPython's is AF_UNIX on Linux and macOS.  Grail's _socket has no AF_UNIX,
+    so its pair is socket.py's loopback fallback, AF_INET, as on a platform
+    without Unix-domain sockets; each is the platform's default family.
+    """
+    import socket
+    a, b = socket.socketpair()
+    try:
+        default = (socket.AF_UNIX if hasattr(_socket, 'AF_UNIX')
+                   else socket.AF_INET)
+        a.sendall(b'ping')
+        got = b.recv(4)
+        b.sendall(b'pong')
+        back = a.recv(4)
+        kind = [a.family == default, b.family == default,
+                a.type == socket.SOCK_STREAM, a.proto]
+        a.close()
+        eof = b.recv(1)
+    finally:
+        a.close()
+        b.close()
+    return [got, back, kind, eof]
+
+
 def localhost_resolves():
     return _socket.gethostbyname('localhost')
 
@@ -256,6 +286,12 @@ def exports_list():
     names = list(os._get_exports_list(_socket))
     return ['AF_INET' in names, 'socket' in names, 'gaierror' in names,
             all(not n.startswith('_') for n in names)]
+
+
+def af_inet6_is_the_platform_value():
+    """AF_INET6 is the platform's number, whatever has_ipv6 says: a socket
+    reports it as its family, and code compares the two (#2752)."""
+    return _socket.AF_INET6 == {'darwin': 30, 'linux': 10}.get(sys.platform)
 
 
 r = {
@@ -274,8 +310,10 @@ r = {
     'refused_connect_raises': refused_connect_raises(),
     'bad_host_raises_gaierror': bad_host_raises_gaierror(),
     'exception_hierarchy': exception_hierarchy(),
+    'socketpair_roundtrip': socketpair_roundtrip(),
     'localhost_resolves': localhost_resolves(),
     'exports_list': exports_list(),
+    'af_inet6_is_the_platform_value': af_inet6_is_the_platform_value(),
 }
 
 
@@ -295,8 +333,10 @@ EXPECTED = {
     'refused_connect_raises': ['ConnectionRefusedError', True],
     'bad_host_raises_gaierror': 'gaierror',
     'exception_hierarchy': [True, True, True, True],
+    'socketpair_roundtrip': [b'ping', b'pong', [True, True, True, 0], b''],
     'localhost_resolves': '127.0.0.1',
     'exports_list': [True, True, True, True],
+    'af_inet6_is_the_platform_value': True,
 }
 
 

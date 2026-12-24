@@ -88,6 +88,8 @@ def method_type_reprs():
 r['super_answers_the_parents_bound_method'] = outcome(
     lambda: shown(super(Overriding, Overriding()).method))
 r['a_method_type_names_its_callable_as_it_names_itself'] = outcome(method_type_reprs)
+r['a_method_over_a_nameless_callable_is_shown_as_unnamed'] = outcome(
+    lambda: shown(classmethod(1).__get__(1)))
 
 EXPECTED = {
     'an_inherited_method_is_named_by_its_class': [
@@ -103,6 +105,7 @@ EXPECTED = {
     'a_method_type_names_its_callable_as_it_names_itself': [
         '<bound method ? of <object object at ADDR>>', '<bound method name of <object object at ADDR>>',
         '<bound method qualname of <object object at ADDR>>'],
+    'a_method_over_a_nameless_callable_is_shown_as_unnamed': "<bound method ? of <class 'int'>>",
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])

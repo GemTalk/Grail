@@ -69,6 +69,57 @@ BodyClassAttrReplayTestCase >> tearDown [
 ]
 
 { #category : 'Grail-Tests - replay' }
+BodyClassAttrReplayTestCase >> testAnInstanceOfTheBodysOwnClassIsReplayed [
+	"#3068: CPython's logging ends ``Logger.manager = Manager(Logger.root)''.
+	An instance of a class the body defined, holding plain data, lists, dicts
+	and other such instances (a cycle included), is replayed as the same object."
+
+	| own |
+	own := self eval: 'class Probe:
+    __module__ = ''grail_body_class_attr_replay_probe''
+inner = Probe()
+inner.level = 30
+own = Probe()
+own.root = inner
+own.registry = {}
+own.names = [''a'', (1, 2)]
+own.parent = own
+own'.
+	self recordFromTheProbeBody: [
+		importlib ___recordBodyClassAttr___: probeClass name: #'manager' value: own].
+	self simulateABindingSession.
+	self assert: (self overlayAt: #'manager') identical: own
+
+]
+
+{ #category : 'Grail-Tests - replay' }
+BodyClassAttrReplayTestCase >> testAnInstanceReachingASessionObjectIsNotRecorded [
+	"The rule's reason still holds for an instance: one that reaches a lock is
+	refused whole, as are another module's instance and a bare dict."
+
+	| made |
+	made := self eval: 'import threading
+class Probe:
+    __module__ = ''grail_body_class_attr_replay_probe''
+class Other:
+    pass
+locked = Probe()
+locked.lock = threading.Lock()
+foreign = Other()
+foreign.level = 30
+(locked, foreign, {})'.
+	self recordFromTheProbeBody: [
+		importlib ___recordBodyClassAttr___: probeClass name: #'locked' value: (made at: 1).
+		importlib ___recordBodyClassAttr___: probeClass name: #'foreign' value: (made at: 2).
+		importlib ___recordBodyClassAttr___: probeClass name: #'registry' value: (made at: 3)].
+	self simulateABindingSession.
+	self assert: (self overlayAt: #'locked') equals: #absent.
+	self assert: (self overlayAt: #'foreign') equals: #absent.
+	self assert: (self overlayAt: #'registry') equals: #absent
+
+]
+
+{ #category : 'Grail-Tests - replay' }
 BodyClassAttrReplayTestCase >> testAPlainDataStoreIsReplayed [
 
 	| version |

@@ -242,4 +242,14 @@ def run_one(tc):
     if _module_setup_error[0] and detail:
         detail = (detail + ' [setUpModule failed: '
                   + _module_setup_error[0][:120] + ']')
-    return (len(result.failures), len(result.errors), len(result.skipped), detail)
+    # ONE TEST, ONE VERDICT: an error if anything in it errored, else a
+    # failure if anything failed.  A TestResult can hold several entries for
+    # one test -- one per failing subTest, and a tearDown or cleanup error
+    # beside the test's own -- and the board's failed and errors columns are
+    # counts of TESTS, beside its tests column.  Counting entries made a row
+    # move when only the bookkeeping did: CPython's unittest records every
+    # failing subTest where Grail's stopped at the first, which read as six
+    # new failures in test_pydoc with the same tests failing.
+    nerr = 1 if result.errors else 0
+    nfail = 1 if result.failures and not result.errors else 0
+    return (nfail, nerr, len(result.skipped), detail)

@@ -166,11 +166,16 @@ MethodBinding >> __repr__ [
 	type ``method'' and both print the bound-method form, so this prints it too.
 
 	The instance''''s repr propagates if it raises, as BoundMethod''''s does and
-	as CPython does."
+	as CPython does.  The NAME reads do not: a callable with neither name is
+	CPython''''s ``?''.  ``classmethod(1).__get__(1)'' binds an int, and its repr
+	raised out of the __name__ fallback -- CPython''''s assertRaises takes str()
+	of the callable it is handed (test_descr test_classmethods)."
 
 	| q |
 	q := [(self __qualname__) @env0:asString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: (self __name__) @env0:asString].
+		@env0:on: AbstractException do: [:ex |
+			ex @env0:return: ([(self __name__) @env0:asString]
+				@env0:on: AbstractException do: [:ex2 | ex2 @env0:return: '?'])].
 	^ ('<bound method ' @env0:, q @env0:, ' of ' @env0:,
 		(instance @env1:__repr__) @env0:asString
 		@env0:, '>') @env0:asUnicodeString

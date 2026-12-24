@@ -197,7 +197,9 @@ KeyValueDictionary class >> __new__: source [
 	keys() so the override is honored, exactly as CPython dict() does
 	(test_dict_copy_order).  Detect an override by whether keys() resolves
 	BELOW the base ``dict'' class; if so, fall through to the keys() protocol."
-	(source isKindOf: KeyValueDictionary) ifTrue: [
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((source isKindOf: KeyValueDictionary) and: [(source isKindOf: module) == false]) ifTrue: [
 		| keysOwner |
 		keysOwner := source @env0:class @env0:whichClassIncludesSelector: #'keys' environmentId: 1.
 		(keysOwner == nil or: [keysOwner == dict]) ifTrue: [
@@ -457,7 +459,10 @@ KeyValueDictionary >> ___pyUpdateFromMapping___: aMapping [
 	through update:, which takes an iterable of pairs too, so ``{**[]}'' was {}
 	and ``{**1}'' said the int was not iterable."
 
-	((aMapping @env0:isKindOf: AbstractDictionary)
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	(((aMapping @env0:isKindOf: AbstractDictionary)
+			and: [(aMapping @env0:isKindOf: module) == false])
 		@env0:or: [aMapping ___hasProtocolForCall___: 'keys']) ifFalse: [
 			^ TypeError ___signal___: '''' @env0:, (aMapping ___pyTypeNameForError___) @env0:asString
 				@env0:, ''' object is not a mapping'].
@@ -648,7 +653,9 @@ KeyValueDictionary >> __eq__: other [
 	mapping that compares equal to a dict from the left (test_userdict test_all's
 	rich-comparison matrix), and equally a plain class with an __eq__.  list, int
 	and str already punt here; dict was the odd one out."
-	(other isKindOf: KeyValueDictionary) ifFalse: [
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((other isKindOf: KeyValueDictionary) and: [(other isKindOf: module) == false]) ifFalse: [
 		^ NotImplemented
 	].
 
@@ -779,7 +786,9 @@ KeyValueDictionary >> __init__: source [
 	subclass overriding Python iteration (OrderedDict, keys()/__iter__ override)
 	falls through to the keys() protocol so the override is honored, as CPython
 	does -- keys() resolving below base ``dict'' signals the override."
-	(source isKindOf: KeyValueDictionary) ifTrue: [
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((source isKindOf: KeyValueDictionary) and: [(source isKindOf: module) == false]) ifTrue: [
 		| keysOwner |
 		keysOwner := source @env0:class @env0:whichClassIncludesSelector: #'keys' environmentId: 1.
 		(keysOwner == nil or: [keysOwner == dict]) ifTrue: [
@@ -853,7 +862,10 @@ KeyValueDictionary >> __or__: other [
 	AbstractDictionary."
 
 	| result |
-	((other isKindOf: AbstractDictionary) or: [other isKindOf: PyInstanceDict]) ifFalse: [
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	(((other isKindOf: AbstractDictionary) and: [(other isKindOf: module) == false])
+			or: [other isKindOf: PyInstanceDict]) ifFalse: [
 		^ Python @env0:at: #'NotImplemented' otherwise: nil].
 	result := dict ___new___.
 	result update: self.
@@ -930,7 +942,10 @@ KeyValueDictionary >> __ror__: other [
 	"PEP 584 reflected merge ``other | self'' — self wins on conflicts."
 
 	| result |
-	((other isKindOf: AbstractDictionary) or: [other isKindOf: PyInstanceDict]) ifFalse: [
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	(((other isKindOf: AbstractDictionary) and: [(other isKindOf: module) == false])
+			or: [other isKindOf: PyInstanceDict]) ifFalse: [
 		^ Python @env0:at: #'NotImplemented' otherwise: nil].
 	result := dict ___new___.
 	result update: other.
@@ -1120,7 +1135,9 @@ KeyValueDictionary >> update: other [
 	"Update the dictionary with key/value pairs from other, overwriting existing keys"
 
 	| keysMethod keysIter iter done k idx ver pairs |
-	(other isKindOf: KeyValueDictionary) ifTrue: [
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((other isKindOf: KeyValueDictionary) and: [(other isKindOf: module) == false]) ifTrue: [
 		"CPython raises RuntimeError if `other` is structurally mutated while it
 		is being merged -- a key's __eq__/__hash__, run as THIS dict inserts,
 		can clear or resize `other` (test_dict test_merge_and_mutate).  Snapshot
@@ -1138,8 +1155,14 @@ KeyValueDictionary >> update: other [
 		^ None].
 	"Python mapping protocol: other exposes keys + __getitem__
 	(PyInstanceDict, user mappings) -- mirrors ___fromMapping___."
-	keysMethod := [other keys]
-		@env0:on: (MessageNotUnderstood @env0:, AttributeError) do: [:ex | ex @env0:return: #__noKeys__].
+	"A module has no keys() of its own (#3066): the one it inherits from the
+	kernel dictionaries must not make it a mapping, so it takes the pairs
+	path and is refused as not iterable, as CPython's update refuses it."
+	keysMethod := ((other isKindOf: module)
+			and: [(other ___hasProtocolForCall___: 'keys') == false])
+		ifTrue: [#__noKeys__]
+		ifFalse: [[other keys]
+			@env0:on: (MessageNotUnderstood @env0:, AttributeError) do: [:ex | ex @env0:return: #__noKeys__]].
 	(keysMethod == #__noKeys__) ifFalse: [
 		keysIter := keysMethod __iter__.
 		done := false.

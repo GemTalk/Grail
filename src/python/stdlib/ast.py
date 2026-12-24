@@ -425,6 +425,12 @@ class AST:
     _attributes = ()
     _field_types = {}
     _grail_lists = ()
+    # Every class has its own __match_args__, as in CPython: () here and on
+    # the categories, a node's _fields on the node (_make_node), so
+    # ``case ast.BinOp(left, op, right):`` matches positionally.  Without
+    # them that pattern raised TypeError -- and traceback's caret anchors
+    # are found by exactly such a match.
+    __match_args__ = ()
 
     def __init__(self, *args, **kwargs):
         for name, value in zip(self._fields, args):
@@ -515,7 +521,8 @@ _LOCATION = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
 
 
 def _make_category(name, attributes=()):
-    cls = type(name, (AST,), {'_fields': (), '_attributes': attributes})
+    cls = type(name, (AST,), {'_fields': (), '_attributes': attributes,
+                              '__match_args__': ()})
     globals()[name] = cls
     return cls
 
@@ -560,6 +567,7 @@ _LOCATED_LEAVES = ('arg', 'keyword', 'alias')
 def _make_node(name, fields, lists=(), optional=()):
     base = globals()[_CATEGORY[name]] if name in _CATEGORY else AST
     attrs = {'_fields': fields,
+             '__match_args__': tuple(fields),
              '_field_types': {f: (list[object] if f in lists else object)
                               for f in fields},
              '_grail_lists': tuple(lists)}

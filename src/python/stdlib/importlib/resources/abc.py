@@ -1,120 +1,173 @@
-"""``importlib.resources.abc`` -- the resource-access protocol classes.
+import abc
+import io
+import itertools
+import os
+import pathlib
+from typing import Any, BinaryIO, Iterable, Iterator, NoReturn, Text, Optional
+from typing import runtime_checkable, Protocol
+from typing import Union
 
-Grail's own ``importlib.resources`` implements ``Traversable`` over the real
-filesystem (see the sibling ``__init__.py``), and this module is what makes
-``files()`` well-typed: the object it hands back IS a ``Traversable``, so code
-that documents the contract with an isinstance check -- or reads the ABCs to
-learn the method names -- sees the same shape it sees on CPython.
 
-WHY THESE CLASSES LIVE HERE AND NOT IN ``importlib.abc``: CPython moved them.
-``Traversable`` / ``TraversableResources`` were exposed from ``importlib.abc``
-in 3.11, deprecated there in 3.12, and REMOVED in 3.14 -- which is the level
-Grail reports through ``sys.version_info``.  On the CPython 3.14 this tree is
-measured against, ``hasattr(importlib.abc, 'Traversable')`` is False.  Adding
-them to a Grail ``importlib.abc`` would therefore be a deviation dressed up as
-compatibility, so they are only here.
+StrPath = Union[str, os.PathLike[str]]
 
-CPython 3.14 spells ``Traversable`` as a runtime-checkable ``Protocol``, so
-``isinstance(pathlib.Path(...), Traversable)`` is True there structurally.
-Grail gets the same answer by ordinary inheritance -- ``_FsPath`` subclasses
-this -- which keeps the isinstance check meaningful in both interpreters
-without depending on Grail's Protocol support.
-"""
+__all__ = ["ResourceReader", "Traversable", "TraversableResources"]
+
+
+class ResourceReader(metaclass=abc.ABCMeta):
+    """Abstract base class for loaders to provide resource reading support."""
+
+    @abc.abstractmethod
+    def open_resource(self, resource: Text) -> BinaryIO:
+        """Return an opened, file-like object for binary reading.
+
+        The 'resource' argument is expected to represent only a file name.
+        If the resource cannot be found, FileNotFoundError is raised.
+        """
+        # This deliberately raises FileNotFoundError instead of
+        # NotImplementedError so that if this method is accidentally called,
+        # it'll still do the right thing.
+        raise FileNotFoundError
+
+    @abc.abstractmethod
+    def resource_path(self, resource: Text) -> Text:
+        """Return the file system path to the specified resource.
+
+        The 'resource' argument is expected to represent only a file name.
+        If the resource does not exist on the file system, raise
+        FileNotFoundError.
+        """
+        # This deliberately raises FileNotFoundError instead of
+        # NotImplementedError so that if this method is accidentally called,
+        # it'll still do the right thing.
+        raise FileNotFoundError
+
+    @abc.abstractmethod
+    def is_resource(self, path: Text) -> bool:
+        """Return True if the named 'path' is a resource.
+
+        Files are resources, directories are not.
+        """
+        raise FileNotFoundError
+
+    @abc.abstractmethod
+    def contents(self) -> Iterable[str]:
+        """Return an iterable of entries in `package`."""
+        raise FileNotFoundError
 
 
 class TraversalError(Exception):
-    """Raised when a traversal leaves the anchor's directory."""
+    pass
 
 
-class Traversable:
-    """An object with a subset of ``pathlib.Path`` methods suitable for
+@runtime_checkable
+class Traversable(Protocol):
+    """
+    An object with a subset of pathlib.Path methods suitable for
     traversing directories and opening files.
 
-    Concrete subclasses must supply ``iterdir``, ``is_dir``, ``is_file``,
-    ``joinpath``, ``open`` and the ``name`` property; the rest is derived.
+    Any exceptions that occur when accessing the backing resource
+    may propagate unaltered.
     """
 
-    def iterdir(self):
-        """Yield Traversable objects in self (self must be a directory)."""
-        raise NotImplementedError
+    @abc.abstractmethod
+    def iterdir(self) -> Iterator["Traversable"]:
+        """
+        Yield Traversable objects in self
+        """
 
-    def read_bytes(self):
-        """Read contents of self as bytes."""
+    def read_bytes(self) -> bytes:
+        """
+        Read contents of self as bytes
+        """
         with self.open('rb') as strm:
             return strm.read()
 
-    def read_text(self, encoding=None):
-        """Read contents of self as text."""
-        with self.open('r', encoding=encoding) as strm:
+    def read_text(self, encoding: Optional[str] = None) -> str:
+        """
+        Read contents of self as text
+        """
+        with self.open(encoding=encoding) as strm:
             return strm.read()
 
-    def is_dir(self):
-        """Return True if self is a directory."""
-        raise NotImplementedError
-
-    def is_file(self):
-        """Return True if self is a file."""
-        raise NotImplementedError
-
-    def joinpath(self, *descendants):
-        """Return Traversable resolved with any descendants applied.
-
-        Each descendant should be a path segment relative to self and
-        each may contain multiple levels separated by ``posixpath.sep``.
+    @abc.abstractmethod
+    def is_dir(self) -> bool:
         """
-        raise NotImplementedError
+        Return True if self is a directory
+        """
 
-    def __truediv__(self, child):
-        """Return Traversable child in self.  ``files(pkg) / 'name'``."""
+    @abc.abstractmethod
+    def is_file(self) -> bool:
+        """
+        Return True if self is a file
+        """
+
+    def joinpath(self, *descendants: StrPath) -> "Traversable":
+        """
+        Return Traversable resolved with any descendants applied.
+
+        Each descendant should be a path segment relative to self
+        and each may contain multiple levels separated by
+        ``posixpath.sep`` (``/``).
+        """
+        if not descendants:
+            return self
+        names = itertools.chain.from_iterable(
+            path.parts for path in map(pathlib.PurePosixPath, descendants)
+        )
+        target = next(names)
+        matches = (
+            traversable for traversable in self.iterdir() if traversable.name == target
+        )
+        try:
+            match = next(matches)
+        except StopIteration:
+            raise TraversalError(
+                "Target not found during traversal.", target, list(names)
+            )
+        return match.joinpath(*names)
+
+    def __truediv__(self, child: StrPath) -> "Traversable":
+        """
+        Return Traversable child in self
+        """
         return self.joinpath(child)
 
+    @abc.abstractmethod
     def open(self, mode='r', *args, **kwargs):
-        """mode may be 'r' or 'rb' to open as text or binary."""
-        raise NotImplementedError
+        """
+        mode may be 'r' or 'rb' to open as text or binary. Return a handle
+        suitable for reading (same as pathlib.Path.open).
+
+        When opening as text, accepts encoding parameters such as those
+        accepted by io.TextIOWrapper.
+        """
 
     @property
-    def name(self):
-        """The base name of this object without any parent references."""
-        raise NotImplementedError
-
-
-class ResourceReader:
-    """Abstract base class for loaders to provide resource reading support."""
-
-    def open_resource(self, resource):
-        """Return an opened, file-like object for binary reading."""
-        raise FileNotFoundError(resource)
-
-    def resource_path(self, resource):
-        """Return the file system path to the specified resource."""
-        raise FileNotFoundError(resource)
-
-    def is_resource(self, path):
-        """Return True if the named path is a resource of this package."""
-        raise FileNotFoundError(path)
-
-    def contents(self):
-        """Return an iterable of entries in the package."""
-        raise FileNotFoundError()
+    @abc.abstractmethod
+    def name(self) -> str:
+        """
+        The base name of this object without any parent references.
+        """
 
 
 class TraversableResources(ResourceReader):
-    """The ``ResourceReader`` a ``Traversable``-aware loader implements: it
-    answers one ``files()`` root and every legacy operation is derived from
-    it."""
+    """
+    The required interface for providing traversable
+    resources.
+    """
 
-    def files(self):
+    @abc.abstractmethod
+    def files(self) -> "Traversable":
         """Return a Traversable object for the loaded package."""
-        raise NotImplementedError
 
-    def open_resource(self, resource):
+    def open_resource(self, resource: StrPath) -> io.BufferedReader:
         return self.files().joinpath(resource).open('rb')
 
-    def resource_path(self, resource):
+    def resource_path(self, resource: Any) -> NoReturn:
         raise FileNotFoundError(resource)
 
-    def is_resource(self, path):
+    def is_resource(self, path: StrPath) -> bool:
         return self.files().joinpath(path).is_file()
 
-    def contents(self):
-        return [item.name for item in self.files().iterdir()]
+    def contents(self) -> Iterator[str]:
+        return (item.name for item in self.files().iterdir())

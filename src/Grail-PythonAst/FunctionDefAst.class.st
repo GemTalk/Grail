@@ -37,7 +37,7 @@ FunctionDefAst >> ___allKeywordOnlyNames___ [
 	defaults live in a runtime cell, where which of them are required is not a
 	compile-time fact."
 
-	^ (args kwonlyargs ifNil: [#()]) collect: [:each | each name asString]
+	^ (args kwonlyargs ifNil: [#()]) collect: [:each | each pythonName]
 
 ]
 
@@ -931,20 +931,19 @@ FunctionDefAst >> ___emitClassBodyDecoratorRead___: deco with: e [
 		and: [CallAst classBodyBoundNames includes: deco asSymbol]) ifTrue: [
 			^ e paren: [
 				e send: #'___pyAttrLoad___:' env: 1 to: [e var: clsVar]
-					with: {[e symbol: deco asString]}]].
+					with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]].
 	^ e paren: [
 		e send: #'ifNil:' env: 0
 			to: [e paren: [
 				e send: #'___dynamicClassAttr___:' env: 1 to: [e var: clsVar]
-					with: {[e symbol: deco asString]}]]
+					with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]]
 			with: {[e block: [
 				CallAst moduleClassBeingCompiled isNil
 					ifTrue: [self ___printDecoratorNameWith___: e name: deco]
 					ifFalse: [
 						e send: #'___moduleAttrLoad___:' env: 1
 							to: [e paren: [
-								e send: #'___instance___' env: 0
-									to: [e var: CallAst moduleClassBeingCompiled name]]]
+								CallAst ___emitModuleInstanceOn___: e]]
 							with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]]]}]
 
 ]
@@ -1051,7 +1050,7 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 					with: args
 					env: 1 }.
 				0 }]].
-		self ___annotatedArgs___ do: [:a | entry value: a name asString value: a annotation].
+		self ___annotatedArgs___ do: [:a | entry value: a pythonName value: a annotation].
 		returns ifNotNil: [:r | entry value: 'return' value: r].
 		specs add: { #yourself. { }. 0 }.
 		aBuilder atNode: self.
@@ -1139,8 +1138,8 @@ FunctionDefAst >> ___emitIRArgCountChecksOn___: aBuilder pos: posLeaf kw: kwLeaf
 	args kwarg isNil ifTrue: [
 		| kwNames cond |
 		kwNames := OrderedCollection new.
-		args args do: [:a | kwNames add: a name asString].
-		(args kwonlyargs ifNil: [#()]) do: [:a | kwNames add: a name asString].
+		args args do: [:a | kwNames add: a pythonName].
+		(args kwonlyargs ifNil: [#()]) do: [:a | kwNames add: a pythonName].
 		cond := aBuilder send: #not
 			to: (aBuilder send: #isNil to: (aBuilder var: kwLeaf) with: { } env: 0)
 			with: { } env: 0.
@@ -1257,16 +1256,16 @@ FunctionDefAst >> ___emitIRCodeExtrasOn___: aBuilder code: codeNode [
 	freeNames := CallAst ___freeVariableNamesFor___: self.
 	freeNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setFreevars___:' to: code
-			with: { aBuilder obj: (freeNames collect: [:each | each asString]) asArray }
+			with: { aBuilder obj: (freeNames collect: [:each | NameAst ___writtenSpellingOf___: each]) asArray }
 			env: 0].
 	varNames := self ___coVarnames___.
 	varNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setVarnames___:' to: code
-			with: { aBuilder obj: varNames } env: 0].
+			with: { aBuilder obj: (varNames collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
 	cellNames := self ___coCellvars___.
 	cellNames isEmpty ifFalse: [
 		code := aBuilder send: #'___setCellvars___:' to: code
-			with: { aBuilder obj: cellNames } env: 0].
+			with: { aBuilder obj: (cellNames collect: [:each | NameAst ___writtenSpellingOf___: each]) } env: 0].
 	scopes := self ___codeConstScopes___.
 	scopes isEmpty ifFalse: [
 		"PyCode objects are built at RUN time, as the text builds them -- a code
@@ -1359,10 +1358,7 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 		or: [self ___decoratorNameIsUnboundInModule___: deco]) ifTrue: [
 			^ aBuilder
 				send: #'___moduleAttrLoad___:'
-				to: (aBuilder
-					send: #'___instance___'
-					to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-					with: { } env: 0)
+				to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 				with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) } env: 1].
 	"In a DOIT, a name nothing can bind is read at run time, builtins then
 	NameError, as ___printDecoratorNameWith___:name: emits it (plan P5.1).
@@ -1463,7 +1459,7 @@ FunctionDefAst >> ___emitIRKeywordOnlyBindingOn___: aBuilder kw: kwLeaf [
 				ifNilValue: (aBuilder var: kwLeaf)
 				then: [aBuilder add: fallback value]
 				else: [aBuilder add: (aBuilder send: #at:ifAbsent: to: (aBuilder var: kwLeaf)
-					with: { aBuilder obj: pname.
+					with: { aBuilder obj: (NameAst ___writtenSpellingOf___: pname).
 						aBuilder inBlockDo: [aBuilder add: fallback value] } env: 0)]))]
 
 ]
@@ -1487,10 +1483,10 @@ FunctionDefAst >> ___emitIRKwargBindingOn___: aBuilder kw: kwLeaf [
 		from: (aBuilder send: #copy to: fresh with: { } env: 0)).
 	(args kwonlyargs ifNil: [#()]) do: [:each |
 		aBuilder add: (aBuilder send: #removeKey:ifAbsent: to: (aBuilder var: leaf)
-			with: { aBuilder obj: each name asString. aBuilder inBlockDo: [] } env: 0)].
+			with: { aBuilder obj: each pythonName. aBuilder inBlockDo: [] } env: 0)].
 	args args do: [:each |
 		aBuilder add: (aBuilder send: #removeKey:ifAbsent: to: (aBuilder var: leaf)
-			with: { aBuilder obj: each name asString. aBuilder inBlockDo: [] } env: 0)]
+			with: { aBuilder obj: each pythonName. aBuilder inBlockDo: [] } env: 0)]
 
 ]
 
@@ -1523,7 +1519,7 @@ FunctionDefAst >> ___emitIRKwDefaultLookupOn___: aBuilder name: pname cell: cell
 		else: [aBuilder add: (aBuilder
 			send: #at:ifAbsent:
 			to: contents value
-			with: { aBuilder obj: pname.
+			with: { aBuilder obj: (NameAst ___writtenSpellingOf___: pname).
 				aBuilder inBlockDo: [aBuilder add: (self ___irSingleMissingArgument___: pname
 					kind: 'keyword-only' on: aBuilder)] }
 			env: 0)]
@@ -1567,7 +1563,7 @@ FunctionDefAst >> ___emitIRKwDefaultsCellOn___: aBuilder into: cellLeaf [
 				send: #at:put:
 				to: (aBuilder send: #at: to: (aBuilder var: cellLeaf)
 					with: { aBuilder obj: 1 } env: 0)
-				with: { aBuilder obj: each name asString. v }
+				with: { aBuilder obj: each pythonName. v }
 				env: 0)]]
 
 ]
@@ -1601,7 +1597,7 @@ FunctionDefAst >> ___emitIRMissingPositionalCheckOn___: aBuilder pos: posLeaf kw
 			with: {
 				aBuilder var: posLeaf.
 				aBuilder var: kwLeaf.
-				aBuilder obj: (paramNames copyFrom: 1 to: nRequired) asArray.
+				aBuilder obj: ((paramNames copyFrom: 1 to: nRequired) collect: [:n | NameAst ___writtenSpellingOf___: n]) asArray.
 				aBuilder obj: posonlyCount.
 				aBuilder obj: (self ___qualifiedNameFor___: name) })]
 
@@ -1623,10 +1619,7 @@ FunctionDefAst >> ___emitIRModuleDecoratorChain___: decoList index: i pre: preLe
 	i > decoList size ifTrue: [
 		^ aBuilder
 			send: #'___moduleAttrLoad___:'
-			to: (aBuilder
-				send: #'___instance___'
-				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-				with: { } env: 0)
+			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 			with: { aBuilder obj: name asSymbol } env: 1].
 	node := (self ___decoratorNodeFor___: decoList index: i) ifNil: [self].
 	aBuilder atNode: node.
@@ -1663,7 +1656,7 @@ FunctionDefAst >> ___emitIRModuleDefaultsOn___: aBuilder [
 			(self ___moduleDefaultKeyFor___: (self transportParamName: (pair at: 1))) asSymbol])
 				asArray immediateInvariant.
 		(kw inject: OrderedCollection new into: [:acc :pair |
-			acc add: (pair at: 1) asString copy immediateInvariant;
+			acc add: (NameAst ___writtenSpellingOf___: (pair at: 1)) copy immediateInvariant;
 				add: (self ___moduleDefaultKeyFor___: (pair at: 1)) asSymbol.
 			acc]) asArray immediateInvariant } immediateInvariant.
 	blk := aBuilder inBlockDo: [
@@ -1673,7 +1666,7 @@ FunctionDefAst >> ___emitIRModuleDefaultsOn___: aBuilder [
 				node: (pair at: 2) on: aBuilder].
 		kwVals := OrderedCollection new.
 		kw do: [:pair |
-			kwVals add: (aBuilder obj: (pair at: 1) asString).
+			kwVals add: (aBuilder obj: (NameAst ___writtenSpellingOf___: (pair at: 1))).
 			kwVals add: (self ___irDefTimeDefault___: (pair at: 1) node: (pair at: 2) on: aBuilder)].
 		aBuilder add: (aBuilder arrayOf: {
 			aBuilder arrayOf: posVals asArray.
@@ -2161,7 +2154,7 @@ FunctionDefAst >> ___emitIRNestedKeywordOnlyBindingOn___: aBuilder kw: kwLeaf ce
 				else: [aBuilder add: (aBuilder
 					send: #at:ifAbsent:
 					to: (aBuilder var: kwLeaf)
-					with: { aBuilder obj: pname.
+					with: { aBuilder obj: (NameAst ___writtenSpellingOf___: pname).
 						aBuilder inBlockDo: [aBuilder add: (self ___emitIRKwDefaultLookupOn___: aBuilder
 							name: pname cell: cellLeaf)] }
 					env: 0)]))]
@@ -2200,7 +2193,7 @@ FunctionDefAst >> ___emitIRNestedKwargBindingOn___: aBuilder kw: kwLeaf [
 		from: (aBuilder send: #copy to: base with: { } env: 0)).
 	dropped do: [:each |
 		aBuilder add: (aBuilder send: #removeKey:ifAbsent: to: (aBuilder var: leaf)
-			with: { aBuilder obj: each name asString. aBuilder inBlockDo: [] } env: 0)]
+			with: { aBuilder obj: each pythonName. aBuilder inBlockDo: [] } env: 0)]
 
 ]
 
@@ -2280,11 +2273,11 @@ FunctionDefAst >> ___emitIRPositionalBindingOn___: aBuilder pos: posLeaf kw: kwL
 						to: (aBuilder send: #isNil to: (aBuilder var: kwLeaf) with: { } env: 0)
 						with: { } env: 0)
 					then: [aBuilder add: (aBuilder send: #includesKey: to: (aBuilder var: kwLeaf)
-						with: { aBuilder obj: pname } env: 0)].
+						with: { aBuilder obj: (NameAst ___writtenSpellingOf___: pname) } env: 0)].
 				aBuilder add: (aBuilder
 					ifValue: kwCond
 					then: [aBuilder add: (aBuilder send: #at: to: (aBuilder var: kwLeaf)
-						with: { aBuilder obj: pname } env: 0)]
+						with: { aBuilder obj: (NameAst ___writtenSpellingOf___: pname) } env: 0)]
 					else: [aBuilder add: fallback value])]].
 		aBuilder add: (aBuilder assign: (aBuilder leafFor: pname asSymbol) from: posGate)]
 
@@ -2439,7 +2432,7 @@ FunctionDefAst >> ___emitIRSignatureSpecOn___: aBuilder [
 	entries := OrderedCollection new.
 	entry := [:anArg :kind :def |
 		| parts |
-		parts := OrderedCollection with: (aBuilder obj: anArg name asString) with: (aBuilder obj: kind).
+		parts := OrderedCollection with: (aBuilder obj: anArg pythonName) with: (aBuilder obj: kind).
 		(def isNil or: [def isNone]) ifFalse: [parts add: (aBuilder obj: def ___defaultSourceString___)].
 		aBuilder arrayOf: parts asArray].
 	allPos doWithIndex: [:a :i |
@@ -2611,7 +2604,7 @@ FunctionDefAst >> ___emitIRTooManyWithKeywordOnlyOn___: aBuilder pos: posLeaf kw
 						from: (aBuilder send: #+ to: (aBuilder var: kg) with: { aBuilder obj: 1 } env: 0))]].
 			aBuilder add: (aBuilder send: #keysDo: to: (aBuilder var: kwLeaf) with: { inner } env: 0)].
 		aBuilder add: (aBuilder send: #do:
-			to: (aBuilder arrayOf: (args kwonlyargs collect: [:a | aBuilder obj: a name asString]))
+			to: (aBuilder arrayOf: (args kwonlyargs collect: [:a | aBuilder obj: a pythonName]))
 			with: { outer } env: 0)].
 	aBuilder if: (aBuilder send: #> to: (aBuilder var: kg) with: { aBuilder obj: 0 } env: 0) then: [
 		aBuilder add: (self ___irSignalTypeError___: (self ___irConcat___: {
@@ -2664,7 +2657,7 @@ FunctionDefAst >> ___emitIRUnexpectedKeywordWithPosonlyOn___: aBuilder kw: kwLea
 
 	| qname poNames po unk outer scan |
 	qname := self ___qualifiedNameFor___: name.
-	poNames := args posonlyargs collect: [:a | a name asString].
+	poNames := args posonlyargs collect: [:a | a pythonName].
 	po := aBuilder leafFor: #'___po___'.
 	unk := aBuilder leafFor: #'___unk___'.
 	aBuilder add: (aBuilder assign: po
@@ -2973,7 +2966,7 @@ FunctionDefAst >> ___emitModuleDefaultsBlockOn___: aStream [
 			(self transportParamName: (pair at: 1))); nextPut: $'].
 	aStream nextPutAll: ' ) #('.
 	kw do: [:pair |
-		aStream nextPutAll: ' '''; nextPutAll: (pair at: 1) asString;
+		aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: (pair at: 1));
 			nextPutAll: ''' #'''; nextPutAll: (self ___moduleDefaultKeyFor___: (pair at: 1));
 			nextPut: $'].
 	aStream nextPutAll: ' ) ) block: [{ {'.
@@ -2985,7 +2978,7 @@ FunctionDefAst >> ___emitModuleDefaultsBlockOn___: aStream [
 	aStream nextPutAll: ' } . {'.
 	kw doWithIndex: [:pair :i |
 		i > 1 ifTrue: [aStream nextPut: $.].
-		aStream nextPutAll: ' '''; nextPutAll: (pair at: 1) asString; nextPutAll: '''. '.
+		aStream nextPutAll: ' '''; nextPutAll: (NameAst ___writtenSpellingOf___: (pair at: 1)); nextPutAll: '''. '.
 		self emitDefTimeDefaultFor: (pair at: 1) node: (pair at: 2) on: aStream].
 	aStream nextPutAll: ' } }].'
 
@@ -5293,7 +5286,7 @@ FunctionDefAst >> ___irSingleMissingArgument___: pname kind: kindString on: aBui
 	^ aBuilder send: #'___signalMissingArguments___:kind:qualifiedName:'
 		to: (aBuilder globalNamed: #TypeError)
 		with: {
-			aBuilder obj: (Array with: pname asString).
+			aBuilder obj: (Array with: (NameAst ___writtenSpellingOf___: pname)).
 			aBuilder obj: kindString.
 			aBuilder obj: (self ___qualifiedNameFor___: name) }
 
@@ -5574,7 +5567,7 @@ FunctionDefAst >> ___kwonlyParamNameStrings___ [
 	"The keyword-only parameter names, as Strings."
 
 	args isNil ifTrue: [^ #()].
-	^ ((args kwonlyargs ifNil: [#()]) collect: [:a | a name asString]) asArray
+	^ ((args kwonlyargs ifNil: [#()]) collect: [:a | a pythonName]) asArray
 
 ]
 
@@ -5745,7 +5738,7 @@ FunctionDefAst >> ___multipleValuesParams___: nPos [
 	off := self ___arityReceiverOffset___: nPos.
 	out := OrderedCollection new.
 	off + 1 to: all size do: [:k |
-		k > po ifTrue: [out add: { k - off . (all at: k) asString }]].
+		k > po ifTrue: [out add: { k - off . NameAst ___writtenSpellingOf___: (all at: k) }]].
 	^ out
 
 ]
@@ -6033,7 +6026,7 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 	(self ___decoratorNameIsUnboundInModule___: aSymbol) ifTrue: [
 		^ e paren: [
 			e send: #'___moduleAttrLoad___:' env: 1
-				to: [e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name]]
+				to: [CallAst ___emitModuleInstanceOn___: e]
 				with: {[e symbol: (NameAst ___bindingKeyFor___: aSymbol) asString]}]].
 	e var: aSymbol asString
 
@@ -6185,8 +6178,8 @@ FunctionDefAst >> ___pythonParamNameFor___: aName [
 	((args posonlyargs ifNil: [#()]) , (args args ifNil: [#()])) do: [:a |
 		((a name asString = target)
 			or: [(self transportParamName: a name) asString = target])
-				ifTrue: [^ a name asString]].
-	^ target
+				ifTrue: [^ a pythonName]].
+	^ NameAst ___writtenSpellingOf___: target
 
 ]
 
@@ -6452,7 +6445,7 @@ FunctionDefAst >> ___requiredKeywordOnlyNames___ [
 	result := OrderedCollection new.
 	(args kwonlyargs ifNil: [#()]) doWithIndex: [:each :i |
 		((args kw_defaults ifNil: [#()]) at: i ifAbsent: [nil]) isNil
-			ifTrue: [result add: each name asString]].
+			ifTrue: [result add: each pythonName]].
 	^ result asArray
 
 ]
@@ -6667,8 +6660,8 @@ FunctionDefAst >> ___varargsForwarderSourceStripSelf___: stripSelf stem: stem [
 		isPosOnly ifFalse: [
 			stream
 				nextPutAll: '(___kw___ @env0:isNil @env0:not and: [___kw___ @env0:includesKey: ''';
-				nextPutAll: p asString;
-				nextPutAll: ''']) ifTrue: [___kw___ @env0:at: '''; nextPutAll: p asString;
+				nextPutAll: (NameAst ___writtenSpellingOf___: p);
+				nextPutAll: ''']) ifTrue: [___kw___ @env0:at: '''; nextPutAll: (NameAst ___writtenSpellingOf___: p);
 				nextPutAll: '''] ifFalse: ['].
 		"Default expression when this param has one; else TypeError."
 		(defaults notNil and: [absoluteIdx >= (firstDefault + 1)
@@ -7219,7 +7212,7 @@ FunctionDefAst >> emitAnnotateBlockOn: aStream [
 	CallAst annotationOwnerDefNode: self.
 	self ___withValueDefAnnotationScope___: true do: [
 	[self ___annotatedArgs___ do: [:a |
-		aStream nextPutAll: ' @env0:at: '''; nextPutAll: a name asString; nextPutAll: ''' put: '.
+		aStream nextPutAll: ' @env0:at: '''; nextPutAll: a pythonName; nextPutAll: ''' put: '.
 		self emitOneAnnotation: a annotation on: aStream.
 		aStream nextPut: $;].
 	returns ifNotNil: [
@@ -7362,19 +7355,19 @@ FunctionDefAst >> emitCodeExtrasOn: aStream [
 	freeNames isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setFreevars___: #( '.
 		freeNames do: [:each |
-			aStream nextPutAll: ''''; nextPutAll: each asString; nextPutAll: ''' '].
+			aStream nextPutAll: ''''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''' '].
 		aStream nextPutAll: '))'].
 	varNames := self ___coVarnames___.
 	varNames isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setVarnames___: #( '.
 		varNames do: [:each |
-			aStream nextPutAll: ''''; nextPutAll: each; nextPutAll: ''' '].
+			aStream nextPutAll: ''''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''' '].
 		aStream nextPutAll: '))'].
 	cellNames := self ___coCellvars___.
 	cellNames isEmpty ifFalse: [
 		aStream nextPutAll: ' @env0:___setCellvars___: #( '.
 		cellNames do: [:each |
-			aStream nextPutAll: ''''; nextPutAll: each; nextPutAll: ''' '].
+			aStream nextPutAll: ''''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''' '].
 		aStream nextPutAll: '))'].
 	self emitCodeConstsOn: aStream.
 	self emitCodeBodySourceOn: aStream.
@@ -7435,7 +7428,7 @@ FunctionDefAst >> emitCodeFreevarsOn: aStream [
 	freeNames isEmpty ifTrue: [^ self].
 	aStream nextPutAll: ' @env0:___setFreevars___: #( '.
 	freeNames do: [:each |
-		aStream nextPutAll: ''''; nextPutAll: each asString; nextPutAll: ''' '].
+		aStream nextPutAll: ''''; nextPutAll: (NameAst ___writtenSpellingOf___: each); nextPutAll: ''' '].
 	aStream nextPutAll: '))'
 
 ]
@@ -7490,7 +7483,7 @@ FunctionDefAst >> emitCompiledMethodKeywordOnlyBindingOn: aStream kwargsName: kw
 		aStream
 			nextPutAll: '] ifNotNil: ['; nextPutAll: kwMethodParam;
 			nextPutAll: ' @env0:at: ''';
-			nextPutAll: each name;
+			nextPutAll: each pythonName;
 			nextPutAll: ''' ifAbsent: ['.
 		emitDefault value.
 		aStream nextPutAll: ']].'; lf]
@@ -7569,7 +7562,7 @@ FunctionDefAst >> emitKeywordOnlyBindingOn: aStream [
 		names: self ___allKeywordOnlyNames___.
 	(args kwonlyargs ifNil: [#()]) do: [:each |
 		| nm pn |
-		nm := each name.
+		nm := each pythonName.
 		pn := self transportParamName: each name.
 		aStream nextPutAll: pn; nextPutAll: ' := ___kwargs___ ifNil: ['.
 		self emitKwDefaultLookupFor: nm on: aStream.
@@ -7624,7 +7617,7 @@ FunctionDefAst >> emitKwDefaultsCellInitOn: aStream [
 		def ifNotNil: [
 			aStream
 				nextPutAll: '(___kwdefaults___ @env0:at: 1) @env0:at: ''';
-				nextPutAll: each name;
+				nextPutAll: each pythonName;
 				nextPutAll: ''' put: ('.
 			"PARENTHESISED, and it has to be.  A default that emits a KEYWORD
 			send -- a call is ``(f) @env1:value: { } value: nil'' -- runs on
@@ -7854,7 +7847,7 @@ FunctionDefAst >> emitSignatureEntryFor: anArg kind: kindIndex default: aDefault
 	indistinguishable from an unassigned one, so ``default = entry[2]''
 	raised UnboundLocalError on the very next read."
 
-	aStream nextPutAll: '{ '''; nextPutAll: anArg name asString; nextPutAll: '''. '.
+	aStream nextPutAll: '{ '''; nextPutAll: anArg pythonName; nextPutAll: '''. '.
 	aStream nextPutAll: kindIndex printString.
 	(aDefaultNodeOrNil isNil or: [aDefaultNodeOrNil isNone]) ifFalse: [
 		aStream nextPutAll: '. '.
@@ -8456,7 +8449,7 @@ FunctionDefAst >> generateMethodSourceOn: aStream [
 			args kwonlyargs do: [:each |
 				aStream
 					nextPutAll: args kwarg name;
-					nextPutAll: ' @env0:removeKey: '''; nextPutAll: each name;
+					nextPutAll: ' @env0:removeKey: '''; nextPutAll: each pythonName;
 					nextPutAll: ''' ifAbsent: []. '; lf.
 			].
 			"Regular named params bind from the kw dict too (``def
@@ -8468,7 +8461,7 @@ FunctionDefAst >> generateMethodSourceOn: aStream [
 			args args do: [:each |
 				aStream
 					nextPutAll: args kwarg name;
-					nextPutAll: ' @env0:removeKey: '''; nextPutAll: each name;
+					nextPutAll: ' @env0:removeKey: '''; nextPutAll: each pythonName;
 					nextPutAll: ''' ifAbsent: []. '; lf.
 			].
 		].
@@ -8924,7 +8917,7 @@ FunctionDefAst >> generateModuleMethodSourceOn: aStream [
 			args kwonlyargs do: [:each |
 				aStream
 					nextPutAll: args kwarg name;
-					nextPutAll: ' @env0:removeKey: '''; nextPutAll: each name;
+					nextPutAll: ' @env0:removeKey: '''; nextPutAll: each pythonName;
 					nextPutAll: ''' ifAbsent: []. '; lf.
 			].
 			"Regular named params bind from the kw dict too (``def
@@ -8936,7 +8929,7 @@ FunctionDefAst >> generateModuleMethodSourceOn: aStream [
 			args args do: [:each |
 				aStream
 					nextPutAll: args kwarg name;
-					nextPutAll: ' @env0:removeKey: '''; nextPutAll: each name;
+					nextPutAll: ' @env0:removeKey: '''; nextPutAll: each pythonName;
 					nextPutAll: ''' ifAbsent: []. '; lf.
 			].
 		].
@@ -9828,7 +9821,7 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 					nextPutAll: '  ('; nextPutAll: kwName;
 					nextPutAll: ' @env0:isNil) ifFalse: [{ '.
 				args kwonlyargs do: [:a |
-					aStream nextPutAll: ''''; nextPutAll: a name asString; nextPutAll: '''. '].
+					aStream nextPutAll: ''''; nextPutAll: a pythonName; nextPutAll: '''. '].
 				aStream
 					nextPutAll: '} @env0:do: [:___n___ | '; nextPutAll: kwName;
 					nextPutAll: ' @env0:keysDo: [:___k___ | (___k___ @env0:asString) @env0:= ___n___ ifTrue: [___kg___ := ___kg___ @env0:+ 1]]]].'; lf;
@@ -9864,10 +9857,10 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 	pair of quotes (``'a, b''', not ``'a', 'b'''), matching
 	CPython's format_kwargs_error."
 	args kwarg isNil ifTrue: [ | kwNames poNames |
-		poNames := args posonlyargs collect: [:a | a name asString].
+		poNames := args posonlyargs collect: [:a | a pythonName].
 		kwNames := OrderedCollection new.
-		args args do: [:a | kwNames add: a name asString].
-		args kwonlyargs do: [:a | kwNames add: a name asString].
+		args args do: [:a | kwNames add: a pythonName].
+		args kwonlyargs do: [:a | kwNames add: a pythonName].
 		poNames isEmpty
 			ifTrue: [
 				"No positional-only parameters: emit exactly what this always
@@ -10081,8 +10074,8 @@ FunctionDefAst >> printDecoratorChainOn: aStream decorators: decoList index: i [
 		modName := CallAst moduleClassBeingCompiled name.
 		aStream
 			nextPutAll: '((';
-			nextPutAll: modName;
-			nextPutAll: ' @env0:___instance___) @env1:___moduleAttrLoad___: #''';
+			nextPutAll: CallAst ___moduleInstanceSource___;
+			nextPutAll: ') @env1:___moduleAttrLoad___: #''';
 			nextPutAll: name;
 			nextPutAll: ''')'.
 		^ self].
@@ -10155,7 +10148,7 @@ FunctionDefAst >> printDecoratorReceiverWith: e deco: deco [
 				e paren: [
 					e send: #'___moduleAttrLoad___:' env: 1
 						to: [e paren: [
-							e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name]]]
+							CallAst ___emitModuleInstanceOn___: e]]
 						with: {[e symbol: (NameAst ___bindingKeyFor___: deco) asString]}]
 			]
 			ifFalse: [self ___printDecoratorNameWith___: e name: deco].
@@ -10608,7 +10601,7 @@ FunctionDefAst >> printPositionalUnpackingOn: aStream paramNames: paramNames pos
 		pname := paramNames at: i.
 		"Some callers hand in TRANSPORT identifiers (``___nil___''), which are
 		the Smalltalk spelling but not the keyword a caller writes."
-		pyName := NameAst ___pythonNameForTransportIdentifier___: pname.
+		pyName := NameAst ___writtenSpellingOf___: (NameAst ___pythonNameForTransportIdentifier___: pname).
 		hasDefault := i >= firstWithDefault.
 		isPosOnly := posonlyNames includes: pname asString.
 		"Open the positional gate.  The TARGET is the parameter's Smalltalk
@@ -10720,7 +10713,7 @@ FunctionDefAst >> printSingleMissingArgumentOn: aStream name: aName kind: kindSt
 	self printNameLiteralArray:
 		(Array with: (kindString = 'positional'
 			ifTrue: [self ___pythonParamNameFor___: aName]
-			ifFalse: [aName asString]))
+			ifFalse: [NameAst ___writtenSpellingOf___: aName]))
 		on: aStream.
 	aStream
 		nextPutAll: ' kind: '''; nextPutAll: kindString;
@@ -11081,7 +11074,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 				((args kwonlyargs ifNil: [#()]) , args args) do: [:each |
 					aStream
 						nextPutAll: (self transportParamName: args kwarg name);
-						nextPutAll: ' @env0:removeKey: '''; nextPutAll: each name;
+						nextPutAll: ' @env0:removeKey: '''; nextPutAll: each pythonName;
 						nextPutAll: ''' ifAbsent: []. '; lf]]
 			ifFalse: [
 				aStream
@@ -11396,8 +11389,8 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 							ifTrue: [
 								aStream
 									nextPutAll: '((';
-									nextPutAll: CallAst moduleClassBeingCompiled name;
-									nextPutAll: ' @env0:___instance___) @env1:___moduleAttrLoad___: #''';
+									nextPutAll: CallAst ___moduleInstanceSource___;
+									nextPutAll: ') @env1:___moduleAttrLoad___: #''';
 									nextPutAll: (NameAst ___bindingKeyFor___: deco);
 									nextPutAll: ''')'
 							]

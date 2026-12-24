@@ -153,14 +153,20 @@ PyModuleDict >> items [
 
 { #category : 'Grail-Python-Protocol' }
 PyModuleDict >> keys [
-	"Keys the module holds under a NON-STRING key are yielded as they are, not
-	``asString''ed: a Python caller must get the object back, and the ones that
-	sift a namespace with ``isinstance(k, str)'' depend on it."
-	| result |
-	result := list ___new___.
-	self @env0:___moduleKeys___ @env0:do: [:k |
-		result append: (self @env0:___pythonKeyFor___: k)].
-	^ result
+	"``globals().keys()'' -- a LIVE dict_keys view, as CPython answers and as an
+	instance's __dict__ already answers here (PyInstanceDict >> keys).  It was a
+	snapshot list, so the set operations of a keys view raised: CPython's
+	unittest/__init__.py defines ``__dir__'' as ``globals().keys() |
+	{'IsolatedAsyncioTestCase'}'', and dir(unittest) raised TypeError (a list
+	and a set).
+
+	The view reads through PyInstanceDictMapping, which yields a key the module
+	holds under a NON-STRING key as it is, not ``asString''ed: a Python caller
+	must get the object back, and the ones that sift a namespace with
+	``isinstance(k, str)'' depend on it.  values() and items() still answer
+	snapshot lists."
+
+	^ super keys
 
 ]
 

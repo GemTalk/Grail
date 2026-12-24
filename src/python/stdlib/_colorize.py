@@ -8,11 +8,12 @@
 # module is a 355-line dataclass tree that pulls in more machinery than Grail
 # needs here.)
 #
-# Two theme SECTIONS exist, ``traceback'' and ``argparse'', because those are
-# the two modules that read one.  CPython's Theme also carries ``syntax'' and
-# ``unittest'' sections; nothing in Grail asks for them, and a section that
-# exists here has to carry CPython's exact key set to be worth anything, so
-# they are left out rather than guessed at.
+# The theme has CPython's four SECTIONS, ``argparse'', ``syntax'', ``traceback''
+# and ``unittest'', each with CPython 3.14.8's exact keys and values.  A section
+# is read by attribute, so a missing one is an AttributeError wherever it is
+# read: CPython's unittest runner reads ``get_theme(...).unittest'' for every
+# result it prints, and before that section existed every TextTestRunner run
+# raised ``'_Theme' object has no attribute 'unittest''.
 
 COLORIZE = False
 
@@ -33,9 +34,11 @@ class _ThemeSection(dict):
 
 
 class _Theme:
-    def __init__(self, traceback, argparse):
-        self.traceback = traceback
+    def __init__(self, traceback, argparse, syntax, unittest):
         self.argparse = argparse
+        self.syntax = syntax
+        self.traceback = traceback
+        self.unittest = unittest
 
 
 # CPython's ANSI values, key for key.  The ORDER matters as much as the values:
@@ -73,6 +76,24 @@ default_theme = _Theme(_ThemeSection({
     'label': '\x1b[1;33m',
     'action': '\x1b[1;32m',
     'reset': '\x1b[0m',
+}), _ThemeSection({
+    'prompt': '\x1b[1;35m',
+    'keyword': '\x1b[1;34m',
+    'keyword_constant': '\x1b[1;34m',
+    'builtin': '\x1b[36m',
+    'comment': '\x1b[31m',
+    'string': '\x1b[32m',
+    'number': '\x1b[33m',
+    'op': '\x1b[0m',
+    'definition': '\x1b[1m',
+    'soft_keyword': '\x1b[1;34m',
+    'reset': '\x1b[0m',
+}), _ThemeSection({
+    'passed': '\x1b[32m',
+    'warn': '\x1b[33m',
+    'fail': '\x1b[31m',
+    'fail_info': '\x1b[1;31m',
+    'reset': '\x1b[0m',
 }))
 
 # Every key present and EMPTY, so a caller can interpolate a theme
@@ -84,7 +105,9 @@ default_theme = _Theme(_ThemeSection({
 # consulting a theme at all.
 no_colour_theme = _Theme(
     _ThemeSection(dict((k, '') for k in default_theme.traceback)),
-    _ThemeSection(dict((k, '') for k in default_theme.argparse)))
+    _ThemeSection(dict((k, '') for k in default_theme.argparse)),
+    _ThemeSection(dict((k, '') for k in default_theme.syntax)),
+    _ThemeSection(dict((k, '') for k in default_theme.unittest)))
 
 
 def get_theme(*, tty_file=None, force_color=False, force_no_color=False):

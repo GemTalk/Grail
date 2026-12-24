@@ -1135,7 +1135,9 @@ test.test_pyclbr
 #                                  locale Grail lacks (only the C locale)
 #   csv             134t 23F 79E   reader() and writer() take no dialect=
 #                                  (36); no Dialect, Sniffer or list_dialects
-#                                  (26); _Writer has no .dialect (8); #1235
+#                                  (26); _Writer has no .dialect (8); #1235.
+#                                  OK since 2026-12-22: csv.py is 3.14.8's,
+#                                  over a port of _csv.c (_csv.py)
 #   ucn              18t  3E       unicodedata.ucd_3_2_0 has no lookup (2);
 #                                  one \N{...} name is unknown.  OK since
 #                                  2026-12-21 (#2675): ucd_3_2_0 has
@@ -1369,18 +1371,20 @@ test.test_hmac
 #                                     (it was Grail's own parser: 7F 4E on its
 #                                     error messages and positions, and two
 #                                     checks it did not make)
-#   unittest      382t 112F 82E 33s [1094]  Grail's unittest is its own
-#                                     subset: no FunctionTestCase, BaseTestSuite,
-#                                     assertLogs, TextTestRunner(resultclass=);
-#                                     test_discovery, test_program, test_result,
-#                                     test_runner and testmock fail to import
+#   unittest      382t 112F 82E 33s [1094]  while Grail's unittest was its
+#                                     own subset; it is CPython's since, and
+#                                     the package is wired one submodule at
+#                                     a time (below)
 #   zipfile       386t 9F 10E 112s [387]  a bytes-like object is
 #                                     required, not 'tuple' (9);
 #                                     PyZipFile.writepy stores the .py, not a
 #                                     .pyc (5)
 #   zoneinfo      24t 23E 1s [277]    Grail ships no tz database (21);
 #                                     test_zoneinfo.test_zoneinfo skips on
-#                                     import because there is no lzma
+#                                     import because there is no lzma.  OK
+#                                     since 2026-12-23: zoneinfo is CPython
+#                                     3.14.8's, over the system tz database;
+#                                     the lzma skip remains
 #
 #   unittest and zipfile re-measured 2026-12-20 for test_pydoc's PR, which
 #   made unittest run a test's cleanups after a failing setUp and made
@@ -1403,7 +1407,6 @@ test.test_doctest
 test.test_future_stmt
 test.test_importlib
 test.test_tomllib
-test.test_unittest
 test.test_zipfile
 test.test_zoneinfo
 # --- test_class (added 2026-12-19) ---
@@ -1484,11 +1487,34 @@ test.test_runpy
 #
 # Both timed out before: socketserver's shutdown() was lost when it came
 # before serve_forever() started, and http.client kept a keep-alive
-# response's socket open after its body was read.  test_socketserver is not
-# wired: it needs the ``network'' resource, which CPython's ``python -m test''
-# does not enable either.
+# response's socket open after its body was read.  test_socketserver needs
+# the ``network'' resource, which CPython's ``python -m test'' does not enable
+# either; it is wired, as a SKIP, in the next block.
 test.test_xmlrpc
 test.test_docxmlrpc
+# --- modules that need a resource the harness does not enable (added 2026-12-23) ---
+#
+# Wired so the scoreboard counts them.  Each SKIPs, as under CPython's
+# ``python -m test'' without -u, and is CPython 3.14.8's, verbatim.
+#
+#   timeout, socketserver, urllib2net, urllibnet, smtpnet
+#       support.requires('network'): in setUpModule for test_timeout, whose
+#       14 tests skip; at module scope for the other four, which SKIP with no
+#       tests counted.  At module scope it raises ResourceDenied, a SkipTest
+#       subclass, which run_one_cpython_module.gs now scores SKIP as it does
+#       SkipTest (it scored IMPORTERROR)
+#   codecmaps_cn, _hk, _jp, _kr      9, 3, 15 and 9 tests, all skipped
+#       as test_codecmaps_tw: support.open_urlresource fetches each mapping
+#       file from www.pythontest.net, which needs ``urlfetch''
+test.test_timeout
+test.test_socketserver
+test.test_urllib2net
+test.test_urllibnet
+test.test_smtpnet
+test.test_codecmaps_cn
+test.test_codecmaps_hk
+test.test_codecmaps_jp
+test.test_codecmaps_kr
 # --- test_httpservers (added 2026-12-19): CPython's http.server and http.client ---
 #
 # http/server.py, http/client.py and test_httpservers.py are CPython 3.14.8's,
@@ -1697,3 +1723,44 @@ test.test_ordered_dict
 #                       relative module __file__, and no faulthandler,
 #                       symtable or tracemalloc for TestSignatureDefinitions
 test.test_inspect
+# --- test_unittest, one SUBMODULE at a time (2026-12-22) ---
+#
+# unittest is CPython 3.14.8's package, verbatim but for unittest/mock.py,
+# which stays Grail's alias of the top-level mock module.  Grail's own
+# unittest was a subset in one module, and with it the package scored 382
+# tests, 112 failed and 82 errors: no FunctionTestCase, BaseTestSuite,
+# assertLogs or TextTestRunner(resultclass=), and test_discovery,
+# test_program, test_result, test_runner and testmock failed to import.
+#
+# With CPython's the package discovers all 1094 of CPython's tests, which
+# took more than the 600s a module gets on a loaded machine, so each
+# submodule is its own row, as test_asyncio's are.  Measured 2026-12-22 on
+# macOS: 986 tests, 23 failed, 22 errors, 50 skipped.  Three submodules
+# fail to import: test_discovery (importlib._bootstrap_external has no
+# NamespaceLoader), and test_result and test_program (type(name, bases, ns)
+# refuses a namespace holding a '__dict__' entry; test_program imports
+# test_result).  test_break's 48 tests skip: Grail's os has no kill().
+test.test_unittest.test_assertions
+test.test_unittest.test_async_case
+test.test_unittest.test_break
+test.test_unittest.test_case
+test.test_unittest.test_discovery
+test.test_unittest.test_functiontestcase
+test.test_unittest.test_loader
+test.test_unittest.test_program
+test.test_unittest.test_result
+test.test_unittest.test_runner
+test.test_unittest.test_setups
+test.test_unittest.test_skipping
+test.test_unittest.test_suite
+test.test_unittest.test_util
+test.test_unittest.testmock.testasync
+test.test_unittest.testmock.testcallable
+test.test_unittest.testmock.testhelpers
+test.test_unittest.testmock.testmagicmethods
+test.test_unittest.testmock.testmock
+test.test_unittest.testmock.testpatch
+test.test_unittest.testmock.testsealable
+test.test_unittest.testmock.testsentinel
+test.test_unittest.testmock.testthreadingmock
+test.test_unittest.testmock.testwith

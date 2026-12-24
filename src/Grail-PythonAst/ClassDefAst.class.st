@@ -362,6 +362,8 @@ ClassDefAst >> ___classBodyAttributePairsOf___: stmt [
 	position recorded for it."
 
 	(self ___isClassBodyDeclaredNameStatement___: stmt) ifTrue: [^ #()].
+	"...and so is one that binds ``_'' (___isClassBodyUnderscoreStatement___:)."
+	(self ___isClassBodyUnderscoreStatement___: stmt) ifTrue: [^ #()].
 	^ stmt classBodyAttributePairs
 
 ]
@@ -1321,6 +1323,11 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	    finds a hook such as an enum's ``__new__'' or ``_missing_'' as a
 	    method the class compiled, and as a value it is lost.  So
 	    ``exec(''del __init__'')'' still raises NameError.
+	  * a ``def _'' (#2613).  ``_'' is no Smalltalk identifier, so the parser
+	    names the def ``___unused___'' or a numbered ``___unusedN___''
+	    (PythonParser >> underscoreDefName), and compiled to a method of that
+	    selector it left the class no attribute ``_''.  Built as a value it is
+	    stored through the definitional store, which keeps it under ``_''.
 
 	Such a statement is a RUNTIME statement of the walk, as a def in a
 	class-body ``try'' is: the function or class is built where it stands and
@@ -1349,7 +1356,9 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	body body doWithIndex: [:stmt :pos |
 		(((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst])
 			and: [stmt name notNil]) ifTrue: [
-				(self ___classBodyDeclaresElsewhere___: stmt name asSymbol)
+				((self ___classBodyDeclaresElsewhere___: stmt name asSymbol)
+					or: [(stmt isKindOf: FunctionDefAst)
+						and: [NameAst ___isUnderscoreBinding___: stmt name]])
 					ifTrue: [result add: stmt]
 					ifFalse: [
 						(stmt isKindOf: FunctionDefAst) ifTrue: [
@@ -2265,6 +2274,30 @@ ClassDefAst >> ___emitDefaultStoresFor___: def on: e className: aClassName [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___emitDefiningModuleRecordOn___: e [
+	"``<cls> @env1:___grailRecordDefiningModule___: <module>.'' for a class whose
+	methods read their module on the instance this statement runs in
+	(___recordsDefiningModule___, #2586): the module instance the code the
+	statement stands in reads its own module's names on -- ``self'' in a
+	module-level def or one nested in it, the module instance a function-local
+	class's method reads in one of those, the session's instance of the module
+	class in a method of a module-level class -- so a local class's methods read
+	the globals a nested def written beside it reads.
+
+	Emitted where the class exists and nothing has been installed on it yet,
+	in the context the statement stands in: the class compile context is the
+	enclosing code's here (printSmalltalkRuntimeWith: has restored it), which
+	is what ___emitModuleStoreReceiverOn___: decides by."
+
+	self ___recordsDefiningModule___ ifFalse: [^ self].
+	e statement: [
+		e send: #'___grailRecordDefiningModule___:' env: 1
+			to: [e var: self ___stVarName___]
+			with: {[self ___emitModuleStoreReceiverOn___: e]}]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___emitDefinitionalStore___: aName with: aValueBlock on: e [
 	"``<cls> @env1:___classBodyDefinitionalStore___: #'<aName>' put: <value>.''
@@ -3126,14 +3159,6 @@ ClassDefAst >> ___hdrTempForKeyword___: aKeyword [
 	1 to: keywords size do: [:i |
 		(keywords at: i) == aKeyword ifTrue: [^ self ___hdrKeywordTempAt___: i]].
 	^ self error: 'class keyword is not in this header'
-
-]
-
-{ #category : 'Grail-code generation' }
-ClassDefAst >> ___headerMayNameMetaclass___ [
-	"Does the header write ``metaclass='', or a ``**splat'' that may hold it?"
-
-	^ self ___hasKeywordSplat___ or: [self ___headerMetaclassKeyword___ notNil]
 
 ]
 
@@ -4309,6 +4334,10 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 	(self ___isClassBodyDeclaredNameStatement___: aStmt) ifTrue: [
 		reason := self ___irClassBodyRuntimeReason___: aStmt bound: boundNames.
 		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:declared:' , reason) asSymbol]].
+	"...and so is one binding ``_'' (___isClassBodyUnderscoreStatement___:)."
+	(self ___isClassBodyUnderscoreStatement___: aStmt) ifTrue: [
+		reason := self ___irClassBodyRuntimeReason___: aStmt bound: boundNames.
+		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:underscore:' , reason) asSymbol]].
 	((aStmt isKindOf: AssignAst)
 		and: [aStmt targets allSatisfy: [:t | t isKindOf: NameAst]]) ifTrue: [
 			"A global- or nonlocal-declared target is refused below with its
@@ -5421,6 +5450,9 @@ ClassDefAst >> ___isClassBodyRuntimeStatement___: aStatement [
 	other than the plain declared assignment: every store in it finds its own
 	scope (#2353)."
 	(self ___isClassBodyDeclaredNameStatement___: aStatement) ifTrue: [^ true].
+	"A statement binding ``_'' (#2613): a class attribute ``_'' has no
+	accessor pair, so its every store is the definitional store's."
+	(self ___isClassBodyUnderscoreStatement___: aStatement) ifTrue: [^ true].
 	"A def the body takes back with a later ``del'' (#2402): built as a value
 	where it stands and stored on the class, so the ``del'' has a binding to
 	take (___classBodyValueBindings___).  One of a declared name is not: its
@@ -5517,6 +5549,36 @@ ClassDefAst >> ___isClassBodyRuntimeUnpackAt___: aPosition [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isClassBodyUnderscoreStatement___: stmt [
+	"Is stmt a top-level class-body statement that binds ``_'' in the class
+	scope -- ``_ = v'', ``_: int = v'', ``_ += 1'', ``(_, a) = v'', ``import m
+	as _'', a loop or ``with'' that binds it -- other than a ``def'' or
+	``class'' (___classBodyValueBindings___) or an ``if''?
+
+	``_'' is no Smalltalk identifier, so the parser renames it to
+	``___unused___'' (PythonParser >> underscoreDefName), and that spelling
+	was the attribute: an accessor pair named ``___unused___'', so C._ did
+	not exist (#2613).  A class attribute ``_'' can have no accessor pair, so
+	such a statement is a RUNTIME statement, as one binding a ``global''
+	name is: it carries no attribute pairs, and each of its stores goes
+	through the definitional store, which keeps every spelling of ``_'' under
+	``_'' (object >> ___classBodyDefinitionalStore___:put:).  An ``if'' has
+	its own emit, whose stores already go there.  A ``_'' the body declared
+	``global'' or ``nonlocal'' is that case and not this one."
+
+	((stmt isKindOf: FunctionDefAst) or: [stmt isKindOf: ClassDefAst]) ifTrue: [^ false].
+	(stmt isKindOf: IfAst) ifTrue: [^ false].
+	"Top-level only: a statement in an ``if'' branch is the branch emit's to
+	store, and asked here too it was stored twice."
+	(body notNil and: [body body includesIdentical: stmt]) ifFalse: [^ false].
+	(self ___isClassBodyDeclaredNameStatement___: stmt) ifTrue: [^ false].
+	^ (self ___classBodyNamesIn___: stmt unbindingOnly: false) anySatisfy: [:n |
+		(NameAst ___isUnderscoreBinding___: n)
+			and: [(self ___classBodyDeclaresElsewhere___: n asSymbol) not]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isClassHookName___: aString [
 	"Is aString a dunder or sunder name -- ``__init__'', ``_missing_'' --
 	the shape of every name the runtime may look up on a class as a method it
@@ -5526,6 +5588,25 @@ ClassDefAst >> ___isClassHookName___: aString [
 
 	^ aString size > 2
 		and: [(aString at: 1) == $_ and: [(aString at: aString size) == $_]]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isFunctionLocal___ [
+	"Does this class statement stand in a def -- at any depth, through class
+	bodies -- so that it makes a new class each time the def runs?  The scope
+	function a PEP 695 class or alias is wrapped in
+	(PythonParser >> ___rewriteTypeParamStatement___) is not such a def: a
+	generic class at module scope is a module-level class."
+
+	| node |
+	node := parent.
+	[node notNil] whileTrue: [
+		((node isKindOf: LambdaAst)
+			or: [(node isKindOf: FunctionDefAst)
+				and: [(CallAst ___isTypeParamScope___: node) not]]) ifTrue: [^ true].
+		node := node parent].
+	^ false
 
 ]
 
@@ -5801,16 +5882,15 @@ ClassDefAst >> ___mangleSlotName___: aName [
 	underscores — are returned unchanged.  Mirrors the transform CPython
 	applies to BOTH the slot descriptor and ``self.__x'' access; Grail
 	doesn't mangle access, so stdlib code uses the explicit mangled name
-	and the slot must be created under that same name to match."
+	and the slot must be created under that same name to match.
 
-	| s stripped i |
-	s := aName asString.
-	((s beginsWith: '__') and: [(s endsWith: '__') not]) ifFalse: [^ s].
-	stripped := name asString.
-	i := 1.
-	[i <= stripped size and: [(stripped at: i) = $_]] whileTrue: [i := i + 1].
-	i > stripped size ifTrue: [^ s].
-	^ '_' , (stripped copyFrom: i to: stripped size) , s
+	THE ONE RULE, AbstractNode class >> ___mangle___:forClass:, which every
+	other private name in the class goes through.  A copy of it here read the
+	class's name as the parser spells it, so in a ``class _'' -- named
+	``___unused___'' -- a slot ``__s'' was ``_unused_____s'' while
+	``self.__s'' read ``__s'' (#3054)."
+
+	^ (AbstractNode ___mangle___: aName forClass: name) asString
 
 ]
 
@@ -6171,6 +6251,19 @@ ClassDefAst >> ___readsRebindableModuleName___ [
 
 	self isModuleLevelClassDef ifFalse: [^ false].
 	^ parent parent ___rebindsName___
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___recordsDefiningModule___ [
+	"Do this class's methods read their module's names on the module instance
+	its statement runs in (CallAst class >> readsDefiningModule, #2586)?  When
+	the statement stands in a def of a module: a function-local class.  Not in
+	exec'd source, whose names come from its globals."
+
+	^ CallAst moduleClassBeingCompiled notNil
+		and: [ModuleAst compilingDoitScope isNil
+		and: [self ___isFunctionLocal___]]
 
 ]
 
@@ -6550,7 +6643,7 @@ ClassDefAst >> classAnnotationPairs [
 	body body do: [:stmt |
 		((stmt isKindOf: AnnAssignAst) and: [stmt ___isSimpleAnnotation___])
 			ifTrue: [pairs add:
-				stmt target id asString -> stmt annotation ___annotationSourceString___]].
+				(NameAst ___writtenSpellingOf___: stmt target id) -> stmt annotation ___annotationSourceString___]].
 	^ pairs
 
 ]
@@ -7677,7 +7770,9 @@ ClassDefAst >> emitNestedClass: aClassDef on: e [
 	 AttributeError and the class could not be reached at all."
 	e statement: [
 		e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: self ___stVarName___] with: {
-			[e symbol: (aClassDef ___manglePrivate___: aClassDef name) asString].
+			"A ``class _'' is stored as ``_'', whatever the parser spelled it
+			(NameAst class >> ___bindingKeyFor___:, #2613)."
+			[e symbol: (NameAst ___bindingKeyFor___: (aClassDef ___manglePrivate___: aClassDef name)) asString].
 			[e var: aClassDef ___stVarName___]}].
 	"No __qualname__ store here.  The nested class stamps its OWN dotted
 	name during its own emit, from the lexical scope stack -- this class's
@@ -8326,7 +8421,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCapturedNames savedCapturedWriteNames
 	  siblings savedConditionalNames decoratedFuncNames savedDecoratedFuncNames
 	  metaclassKw savedAliasTargets savedNeedsClassCell savedNeedsClassDict savedCellMethodNames
-	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey
+	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey savedModuleReceiver bodyModuleReceiver savedBodyModuleReceiver
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
 	  defsTakingANameInOrder namesTakenByDefs deletedNames ownModuleScope
@@ -8385,6 +8480,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	comparison chain runs through UserList.__eq__ -> self.__cast()).
 	Saved and restored by the existing savedClass handling below."
 	savedClass := CallAst classBeingCompiled.
+	"How the code this statement stands in reaches its module, which is how a
+	function-local class's BODY, run as that code, reaches it too
+	(CallAst class >> moduleReceiver, #2586): what that code was told, else
+	``self'' outside any class -- a module's own def."
+	bodyModuleReceiver := CallAst moduleReceiver
+		ifNil: [savedClass isNil ifTrue: [#self] ifFalse: [nil]].
 	CallAst classBeingCompiled: name asSymbol.
 	staticMethodDefs do: [:def | staticFuncNames add: def ___mangledName___ asSymbol].
 	varargsFuncNames := IdentitySet new.
@@ -8592,6 +8693,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		ifTrue: [self ___moduleClassCellKey___]
 		ifFalse: [nil].
 	CallAst localClassCellKey: localCellKey.
+	"A FUNCTION-LOCAL class's methods read their module's names on the module
+	instance its class statement ran in, which the statement records on the
+	class (___emitDefiningModuleRecordOn___:), not on the session's instance of
+	the module class (CallAst class >> moduleReceiver, #2586).  Every other
+	class's methods keep that instance.  The body is set below."
+	savedModuleReceiver := CallAst moduleReceiver.
+	CallAst moduleReceiver: (self ___recordsDefiningModule___
+		ifTrue: [#definingModule] ifFalse: [nil]).
 
 	"classBeingCompiled is only used as a non-nil marker here; the
 	actual class doesn't exist until the emitted code runs."
@@ -8992,6 +9101,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst classDefIsModuleScope: savedIsModuleScope.
 		CallAst moduleClassCellKey: savedModuleCellKey.
 		CallAst localClassCellKey: savedLocalCellKey.
+		CallAst moduleReceiver: savedModuleReceiver.
 		CallAst classVarargsFunctionNames: savedVarargsFuncNames.
 		CallAst classDecoratedFunctionNames: savedDecoratedFuncNames.
 		CallAst classPropertyNames: savedPropertyFuncNames.
@@ -9134,17 +9244,25 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst inBasesEmit: true.
 		[self printSuperclassOn: e]
 			ensure: [CallAst inBasesEmit: (savedBasesFlag == true)]]].
-	"A header that may name a metaclass asks the runtime which class to build
-	on: a metaclass that is only called is handed the bases as written, and a
-	base that is no class must not be subclassed (importlib class >>
-	___storageBase:metaclass:)."
-	(self ___headerMayNameMetaclass___ and: [bases notEmpty]) ifTrue: [
+	"A header with bases asks the runtime which class to build on: a metaclass
+	that is only called is handed the bases as written, and a base that is no
+	class must not be subclassed (importlib class >>
+	___storageBase:metaclass:bases:).  Every header with bases, not only one
+	that names a metaclass: with no keyword, CPython takes the metaclass from
+	the first base, and a first base that is no class can name a class that is
+	only called (#3039).  The same bases __prepare__ is handed."
+	bases notEmpty ifTrue: [
 		| written |
 		written := superclass.
 		superclass := [e paren: [
-			e send: #'___storageBase:metaclass:' env: 0
+			e send: #'___storageBase:metaclass:bases:' env: 0
 				to: [self ___emitImportlibOn___: e]
-				with: {written. [self ___emitHeaderMetaclassOn___: e]}]]].
+				with: {
+					written.
+					[self ___emitHeaderMetaclassOn___: e].
+					[e var: ((bases size = 1 and: [self ___hasStarredBase___ not])
+						ifTrue: ['___hdrBases___']
+						ifFalse: ['___hdrResolved___'])]}]]].
 	"``___subclass___:'' is an env-1 method on Class (see Class.gs).
 	The bare send used to work for built-in classes whose metaclass
 	chain reached Class via env-0 dispatch, but Grail-built parents
@@ -9197,6 +9315,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		env: 1
 		classSide: false
 		emitter: e.
+	"The module instance a function-local class's methods read their module's
+	names on, recorded before the first of them is installed: every
+	generation of one binds it (___emitDefiningModuleRecordOn___:)."
+	self ___emitDefiningModuleRecordOn___: e.
 
 	"A body that ``del''s a name needs the dynamic-attr holder to EXIST before
 	its attribute stores run.  The pair is compiled further down, after the
@@ -9634,6 +9756,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	push, ``first'' falls through to module-scope lookup and raises
 	NameError at class-init time."
 	CallAst classBeingCompiled: name asSymbol.
+	"A function-local class's body runs as the code the statement stands in,
+	and reaches its module as that code does (bodyModuleReceiver, #2586):
+	classBeingCompiled alone would send it to the session's instance of the
+	module class."
+	savedBodyModuleReceiver := CallAst moduleReceiver.
+	self ___recordsDefiningModule___ ifTrue: [
+		CallAst moduleReceiver: bodyModuleReceiver].
 	"...and the matching scope frame, so a class nested DIRECTLY in this body
 	(emitted below, in the attribute-value section) reads ``Outer.Inner'' -- and
 	the full chain, not just one level, when Outer is itself nested."
@@ -9804,10 +9933,16 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the class lost its annotations (test_typing
 	test_get_type_hints_annotated_refs).  Off, NameAst reads such a name
 	through the class cell as a method body does, and registers it so the cell
-	is stored."
+	is stored.  For the same reason it reaches its module as the class's
+	methods do, not as the body does: in a function-local class the body's
+	``self'' is the enclosing def's module instance, the table's is the class
+	(CallAst class >> moduleReceiver, #2586)."
 	[CallAst inClassBodyValueEmit: false.
+	 self ___recordsDefiningModule___ ifTrue: [CallAst moduleReceiver: #definingModule].
 	 self emitMethodAnnotationsTableOn: e className: name moduleScope: ownModuleScope]
-		ensure: [CallAst inClassBodyValueEmit: true].
+		ensure: [
+			CallAst inClassBodyValueEmit: true.
+			self ___recordsDefiningModule___ ifTrue: [CallAst moduleReceiver: bodyModuleReceiver]].
 
 	"The doc / signature / receiver / type-params / static tables and the
 	synthetic ``__module__'' are early too, for one reason: a class body runs
@@ -10509,7 +10644,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 											(stmt isKindOf: AnnAssignAst) and: [stmt target isKindOf: NameAst]])
 										collect: [:stmt |
 											{#'at:put:'.
-											{[e string: stmt target id asString].
+											{[e string: (NameAst ___writtenSpellingOf___: stmt target id)].
 											[e stringIndentedByStream: (stmt annotation ___unparse___: 4)]}.
 											0}])
 										, {{#yourself. #(). 0}}]]}]]
@@ -10564,6 +10699,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		(``a = A()`` after ``class A:`` emitted a bare undeclared A)."
 		CallAst ___restoreScopeDepth___: savedScopeForBody.
 		CallAst classBeingCompiled: savedClass.
+		CallAst moduleReceiver: savedBodyModuleReceiver.
 		CallAst classFunctionNames: savedFuncNames.
 		CallAst classStaticFunctionNames: savedStaticFuncNames.
 		CallAst classVarargsFunctionNames: savedVarargsFuncNames.
@@ -11131,15 +11267,18 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	del a; a = 3'' orders the class's __dict__ b, a (test_class
 	test_definition_order_after_deletion).  Such a name still counts as bound
 	twice, as it does for CPython's _EnumDict, whose member list a del does
-	not touch."
+	not touch.
+
+	Every spelling the parser gives ``_'' is the one name ``_'' here, as in the
+	class's namespace (NameAst class >> ___bindingKeyFor___:, #2613)."
 	[:orderNames :repeated | | seen |
 	seen := Set new.
 	body body do: [:stmt |
 		(stmt isKindOf: DeleteAst) ifTrue: [
 			stmt targets do: [:tgt |
 				(tgt isKindOf: NameAst) ifTrue: [
-					orderNames remove: tgt ___mangledId___ asSymbol ifAbsent: []]]].
-		stmt ___boundTargetNames___ do: [:nm |
+					orderNames remove: (NameAst ___bindingKeyFor___: tgt ___mangledId___) ifAbsent: []]]].
+		(stmt ___boundTargetNames___ collect: [:each | NameAst ___bindingKeyFor___: each]) do: [:nm |
 			(seen includes: nm)
 				ifTrue: [(repeated includes: nm) ifFalse: [repeated add: nm]]
 				ifFalse: [seen add: nm].

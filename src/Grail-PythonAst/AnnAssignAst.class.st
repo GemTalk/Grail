@@ -78,11 +78,15 @@ AnnAssignAst >> ___emitAnnotateEntryOn___: e [
 	the function was called with (PyAnnotate >> ___annotationValue___:source:format:).
 	Written through e, a ClassBuildEmitter: the class build's annotate function
 	and the module body's (through AbstractNode >> ___emitAnnotateBlockOn___:)
-	both hold it."
+	both hold it.
+
+	Keyed by the name as written: a ``_'' the parser renamed ``___unused___''
+	is ``_'' in __annotations__ (NameAst class >> ___writtenSpellingOf___:,
+	#2613)."
 
 	e statementWithoutNewline: [
 		e send: #'at:put:' env: 0 to: [e var: '___annotations___'] with: {
-			[e string: target id asString].
+			[e string: (NameAst ___writtenSpellingOf___: target id)].
 			[e paren: [
 				e send: #'___annotationValue___:source:format:' env: 1 to: [e var: 'PyAnnotate'] with: {
 					[e block: [e expressionNode: annotation]].

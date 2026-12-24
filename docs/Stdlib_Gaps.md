@@ -20,7 +20,7 @@ see the deviation notes in the next section for what "partial" means.
 |---|---|---|
 | Text Processing | string, re (full SRE engine), difflib, textwrap, unicodedata | string.templatelib, stringprep, readline, rlcompleter |
 | Binary Data | struct, codecs (registry + `encodings`: utf-8, utf-8-sig, ascii, latin-1, utf-16 +le/be, raw-unicode-escape, unicode-escape, cp1252) | the other ~90 CPython codecs (the CJK sets, the rest of the cp\*/iso8859-\* charmaps, the base64/bz2/hex "transform" codecs) |
-| Data Types | datetime, calendar, collections(+abc), heapq, bisect, weakref, types, copy, pprint, reprlib, enum (partial), graphlib, zoneinfo (stub), array (stub) | — |
+| Data Types | datetime, calendar, collections(+abc), heapq, bisect, weakref, types, copy, pprint, reprlib, enum (partial), graphlib, zoneinfo, array (stub) | — |
 | Numeric & Mathematical | numbers, math, cmath, decimal, fractions, random, statistics | — |
 | Functional Programming | itertools, functools, operator | — |
 | File & Directory Access | pathlib (partial), os.path, stat, tempfile, glob, fnmatch, shutil | filecmp, linecache |
@@ -97,8 +97,6 @@ the same name):
   approximate.
 - **shutil** — no metadata copying (copymode/copystat no-ops), no
   symlinks; copy2 == copy.
-- **csv** — dialects via kwargs only; no Sniffer; escapechar on the
-  write path only.
 - **queue** — poll-based blocking (no Condition in cooperative
   threading); SimpleQueue is an unbounded Queue.
 - **configparser** — no ExtendedInterpolation; fixed delimiters and

@@ -3329,10 +3329,16 @@ importlib class >> ___copyScopeFor___: aMethod in: aClass [
 	from, and an exec's globals when aClass was defined in exec'd source
 	(Behavior >> ___grailRememberCompileScope___:)."
 
-	| scopes |
+	| scopes definer module |
+	definer := self ___definingClassOf___: aMethod.
 	scopes := SymbolList with: (SymbolDictionary new
-		at: PyMethodIRBuilder definingClassName put: (self ___definingClassOf___: aMethod);
+		at: PyMethodIRBuilder definingClassName put: definer;
 		yourself).
+	"The module instance of a function-local class's method (#2586) is its
+	defining class's, wherever the copy goes."
+	module := definer isNil ifTrue: [nil] ifFalse: [definer @env1:___grailDefiningModule___].
+	module notNil ifTrue: [
+		scopes first at: PyMethodIRBuilder definingModuleName put: module].
 	(aClass @env1:___grailCompileScope___) ifNotNil: [:scope | scopes add: scope].
 	^ scopes
 
@@ -6906,6 +6912,46 @@ importlib class >> ___hasMroHook___: aClass [
 	meta := aClass @env1:___grailMetaclass___.
 	meta isNil ifTrue: [^ false].
 	^ aClass @env1:___grailMetaclassOverridesMro___: meta
+]
+
+{ #category : 'Grail-Class Construction' }
+importlib class >> ___implicitMetaclassOf___: bases [
+	"The metaclass a class statement with no ``metaclass='' takes from bases
+	whose FIRST is no class, when that is a Python class that is only called;
+	otherwise nil, and the statement goes on as before.
+
+	CPython's __build_class__ takes ``type(bases[0])'' as the metaclass and,
+	when that is a class, lifts it to the most derived metaclass of every base
+	(_PyType_CalculateMetaclass), refusing a conflict.  So ``class C(a)'' over
+	an instance a of a plain class NotMeta is ``NotMeta('C', (a,), ns)'', and
+	``class F(object(), c)'' starts at object and is lifted to type(c).  Grail
+	refused every such statement: ``cannot subclass a non-class base (NotMeta)''
+	(test_descr test_metaclass).
+
+	A first base that is a class is the ordinary statement, decided elsewhere,
+	and one that names a class through __mro_entries__ is substituted before
+	any metaclass is asked.
+
+	A BUILT-IN WINNER is not answered.  ``class X(some_function)'' or
+	``class X(0)'' calls ``function(...)'' or ``int(...)'' in CPython, which
+	refuse the arguments; Grail keeps its own refusal for those, ``cannot
+	subclass a non-class base'', rather than call a built-in type with a class
+	statement's arguments.  A conflict is refused whatever the winner, as
+	CPython refuses it before calling anything."
+
+	| first meta winner |
+	(bases isKindOf: SequenceableCollection) ifFalse: [^ nil].
+	bases isEmpty ifTrue: [^ nil].
+	first := bases at: 1.
+	(first isKindOf: Behavior) ifTrue: [^ nil].
+	(first @env1:___grailMroEntriesHook___) == nil ifFalse: [^ nil].
+	meta := (builtins @env1:instance) @env1:type: first.
+	(meta isKindOf: Behavior) ifFalse: [^ nil].
+	winner := self ___calledMetaclass: meta winnerOver: bases.
+	((winner isKindOf: Behavior) and: [(winner @env1:___grailIsPythonClass___) == true]) ifFalse: [^ nil].
+	(self ___isCallableMetaclass___: winner) ifFalse: [^ nil].
+	^ winner
+
 ]
 
 { #category : 'Grail-Module Loading' }
@@ -10800,6 +10846,22 @@ importlib class >> ___isMetaclassBuilt___: aClass [
 
 ]
 
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___isOwnClassInstance___: aValue of: aModuleName [
+	"Is aValue an instance of a Python class that aModuleName's body defined:
+	a class whose __module__ is that module?  Never a class itself, an
+	instance of a built-in (a dict, a list) or a kernel object."
+
+	| mod |
+	(aValue isNil or: [aValue isSpecial or: [aValue isKindOf: Behavior]])
+		ifTrue: [^ false].
+	(aValue class @env1:___grailIsPythonClass___) ifFalse: [^ false].
+	mod := [(aValue class @env1:___pyAttrLoad___: #'__module__') asString]
+		on: Error, BaseException do: [:ex | ex return: nil].
+	^ mod = aModuleName asString
+
+]
+
 { #category : 'Grail-Selector Mangling' }
 importlib class >> ___isPythonIdentifier___: aString [
 	"Private to the mangling API: does aString look like a Python identifier?
@@ -10811,6 +10873,77 @@ importlib class >> ___isPythonIdentifier___: aString [
 	((c isLetter) or: [c == $_]) ifFalse: [^ false].
 	aString do: [:ch |
 		((ch isLetter) or: [(ch isDigit) or: [ch == $_]]) ifFalse: [^ false]].
+	^ true
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___isReplayableBodyAttr___: aValue of: aModuleName depth: aDepth seen: aSet [
+	"An attribute of an instance ___isReplayableBodyValue___:of: accepts: a
+	value that accepts, or a list, set or dict of them (keys too).  Only here,
+	inside such an instance: a bare container stored on a class is still not
+	recorded."
+
+	aDepth > 8 ifTrue: [^ false].
+	(aValue isKindOf: PyDict) ifTrue: [
+		aValue keysAndValuesDo: [:k :v |
+			((self ___isReplayableBodyValue___: k of: aModuleName depth: aDepth + 1 seen: aSet)
+				and: [self ___isReplayableBodyValue___: v of: aModuleName depth: aDepth + 1 seen: aSet])
+					ifFalse: [^ false]].
+		^ true].
+	((aValue isKindOf: list) or: [aValue isKindOf: set]) ifTrue: [
+		aValue do: [:each |
+			(self ___isReplayableBodyValue___: each of: aModuleName depth: aDepth + 1 seen: aSet)
+				ifFalse: [^ false]].
+		^ true].
+	^ self ___isReplayableBodyValue___: aValue of: aModuleName depth: aDepth seen: aSet
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___isReplayableBodyValue___: aValue of: aModuleName [
+	"May a module body's store of aValue on a canonical class be recorded for
+	replay (___recordBodyClassAttr___:name:value:)?  Plain data
+	(___isReplayableClassAttrValue___:depth:), or an instance of a class the
+	same body defined whose attributes are, recursively, values this accepts,
+	with lists, sets and dicts of them allowed among those attributes.
+
+	CPython's logging is the case (#3068).  Its body ends
+
+	    root = RootLogger(WARNING)
+	    Logger.root = root
+	    Logger.manager = Manager(Logger.root)
+
+	and with plain data only, both stores were gone in every session that bound
+	the deployed module, so getLogger() raised AttributeError there.  Such an
+	instance is configuration the module built for itself, and it commits with
+	the deployment just as the same body's module globals already do (``root''
+	is one of them).  An instance that reaches anything else -- a lock, a
+	socket, a generator, an object of another module's class -- is refused as a
+	whole, so the reason for the rule (a body can hang session objects on a
+	class) still holds.  Anything the walk cannot read answers false."
+
+	^ [self ___isReplayableBodyValue___: aValue of: aModuleName depth: 0 seen: IdentitySet new]
+		on: Error, BaseException do: [:ex | ex return: false]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___isReplayableBodyValue___: aValue of: aModuleName depth: aDepth seen: aSet [
+	"The walk behind ___isReplayableBodyValue___:of:.  aSet holds the instances
+	already accepted on this walk, so a cycle among them (a parent link) ends."
+
+	aDepth > 8 ifTrue: [^ false].
+	(self ___isReplayableClassAttrValue___: aValue depth: 0) ifTrue: [^ true].
+	(aValue isKindOf: tuple) ifTrue: [
+		^ aValue allSatisfy: [:each |
+			self ___isReplayableBodyValue___: each of: aModuleName depth: aDepth + 1 seen: aSet]].
+	(aSet includesIdentical: aValue) ifTrue: [^ true].
+	(self ___isOwnClassInstance___: aValue of: aModuleName) ifFalse: [^ false].
+	aSet add: aValue.
+	(PyInstanceDict on: aValue) keysAndValuesDo: [:k :v |
+		(self ___isReplayableBodyAttr___: v of: aModuleName depth: aDepth + 1 seen: aSet)
+			ifFalse: [^ false]].
 	^ true
 
 ]
@@ -13615,8 +13748,9 @@ importlib class >> ___recordBodyClassAttr___: aClass name: aSym value: aValue [
 	par.4.3 records as open: record what the body did, replay it on bind
 	(___restoreAllBodyClassAttrs___).
 
-	PLAIN DATA ONLY (___isReplayableClassAttrValue___:), and not abc's cache
-	stamps.  The record commits with the deployment, and a body can hang
+	PLAIN DATA, or an instance of a class the same body defined that holds
+	only such data (___isReplayableBodyValue___:of:, #3068), and not abc's
+	cache stamps.  The record commits with the deployment, and a body can hang
 	anything on a class -- a lock, a socket, a cache of session objects --
 	that must not be swept into a commit.
 	Anything else stays exactly as before: session-local, gone on bind.
@@ -13629,7 +13763,7 @@ importlib class >> ___recordBodyClassAttr___: aClass name: aSym value: aValue [
 	origin := self ___initializingModuleName___.
 	origin isNil ifTrue: [^ self].
 	(self ___isSessionLocalModule___: origin) ifTrue: [^ self].
-	(self ___isReplayableClassAttrValue___: aValue depth: 0) ifFalse: [^ self].
+	(self ___isReplayableBodyValue___: aValue of: origin) ifFalse: [^ self].
 	"abc's cache bookkeeping (``_abc_negative_cache_version'' and friends) is
 	not a definition: the version stamps a WeakSet cache that is not
 	replayable, and a stamp replayed without its cache would vouch for a
@@ -16175,8 +16309,18 @@ importlib class >> ___starExportNamesFor___: aModuleAst [
 
 { #category : 'Grail-Class Construction' }
 importlib class >> ___storageBase: aBase metaclass: aMetaclass [
-	"The class a class statement whose header names aMetaclass builds its
-	Smalltalk class on, given aBase, the one it would build on otherwise.
+	"The two-argument form, which code compiled before the header's bases were
+	passed still sends: no bases, so no metaclass is taken from them."
+
+	^ self ___storageBase: aBase metaclass: aMetaclass bases: nil
+
+]
+
+{ #category : 'Grail-Class Construction' }
+importlib class >> ___storageBase: aBase metaclass: aMetaclass bases: bases [
+	"The class a class statement builds its Smalltalk class on, given aBase,
+	the one it would build on otherwise, the header's ``metaclass='' (nil when
+	there is none) and the bases __prepare__ is handed.
 
 	A metaclass that is only CALLED (___isCallableMetaclass___:) is handed the
 	bases as written, and they need not be classes: ``class A(0, 1,
@@ -16185,10 +16329,15 @@ importlib class >> ___storageBase: aBase metaclass: aMetaclass [
 	on 0 was ``cannot subclass a non-class base''.  So a base that is no class,
 	and names none through __mro_entries__, gives way to PythonInstance, the
 	root of ``class A:'', and the metaclass is still handed the header's bases
-	(___grailHeaderBases___)."
+	(___grailHeaderBases___).
+
+	With no keyword, the metaclass is the one CPython takes from the bases
+	(___implicitMetaclassOf___:), which is only ever a called one when the
+	first base is no class (#3039)."
 
 	(aBase isKindOf: Behavior) ifTrue: [^ aBase].
-	(self ___isCallableMetaclass___: aMetaclass) ifFalse: [^ aBase].
+	(self ___isCallableMetaclass___:
+		(aMetaclass ifNil: [self ___implicitMetaclassOf___: bases])) ifFalse: [^ aBase].
 	(aBase @env1:___grailMroEntriesHook___) == nil ifFalse: [^ aBase].
 	^ PythonInstance
 

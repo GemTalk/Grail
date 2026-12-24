@@ -1054,8 +1054,31 @@ os >> ___makedirsOf___: path [
 		tail := parts @env0:at: 2].
 	(head ___isTruthy___ and: [tail ___isTruthy___ and: [(osPath exists: head) not]])
 		ifTrue: [self ___makedirsOf___: head].
-	(osPath isdir: path) ifFalse: [self mkdir: path].
+	(osPath isdir: path) ifFalse: [self ___mkdirUnlessADirectory___: path].
 	^ None
+
+]
+
+{ #category : 'Grail-File and Directory Operations' }
+os >> ___mkdirUnlessADirectory___: aPath [
+	"makedirs's mkdir of one missing component, which another thread or
+	process may create between the existence probe and the mkdir.  CPython's
+	makedirs with exist_ok=True catches the OSError and raises it only when
+	the path is still not a directory -- ``it could give priority to other
+	errors like EACCES or EROFS'', so the error number does not decide -- and
+	makedirs: always behaves as exist_ok=True.  Without this the race raised
+	FileExistsError: test_zipfile's test_concurrent_extract_implicit_dir
+	(archiver_tests) swaps os.mkdir for one that runs twice.
+
+	The mkdir is a send to the module, not a primitive, so a patched
+	os.mkdir is the one called, as CPython's makedirs calls its module's."
+
+	^ [self mkdir: aPath]
+		@env0:on: OSError
+		do: [:ex |
+			(os_path instance isdir: aPath)
+				ifTrue: [ex @env0:return: None]
+				ifFalse: [ex @env0:pass]]
 
 ]
 
@@ -2758,7 +2781,7 @@ os >> makedirs: aPath [
 			(GsFile @env0:existsOnServer: (self ___primPath___: currentPath)) == true ifFalse: [
 				(GsFile @env0:existsOnServer: (self ___primPath___: currentPath)) == nil ifTrue: [
 					self ___statOrSignal___: currentPath isLstat: false].
-				self mkdir: currentPath
+				self ___mkdirUnlessADirectory___: currentPath
 			]
 		]
 	].

@@ -63,12 +63,14 @@ rows == [["a", "b"], [], ["c", "d"]]'.
 
 { #category : 'Grail-Tests - csv reader' }
 CsvTestCase >> testReaderMultilineQuotedField [
-	"A quoted field can span physical lines."
+	"A quoted field can span physical lines, and keeps the line ending each
+	line had: none for lines that have none, as in CPython (#1235)."
 
 	| result |
 	result := self eval: 'import csv
-rows = list(csv.reader([''"line1'', ''line2",after'']))
-rows == [["line1\nline2", "after"]]'.
+rows = list(csv.reader([''"line1\n'', ''line2",after'']))
+bare = list(csv.reader([''"line1'', ''line2",after'']))
+rows == [["line1\nline2", "after"]] and bare == [["line1line2", "after"]]'.
 	self assert: result
 
 ]

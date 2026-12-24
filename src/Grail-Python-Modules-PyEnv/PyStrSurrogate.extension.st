@@ -138,13 +138,25 @@ PyStrSurrogate >> ___mapNonSurrogateRuns___: aSelector [
 	is how nameprep reaches its RFC 3454 table C.5 refusal of surrogates
 	(test_codecs NameprepTest)."
 
+	^ self ___mapNonSurrogateRunsWith___: [:plain | plain @env0:perform: aSelector env: 1]
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+PyStrSurrogate >> ___mapNonSurrogateRunsWith___: aBlock [
+	"This string with each run of code points BETWEEN the surrogates
+	replaced by what aBlock answers for it -- a plain str in, any str out --
+	and every surrogate kept as itself.  ___mapNonSurrogateRuns___: maps the
+	runs through a str method; html >> unescape: through a reference scan,
+	which a surrogate ends."
+
 	| out run flush |
 	out := OrderedCollection @env0:new.
 	run := OrderedCollection @env0:new.
 	flush := [
 		run @env0:isEmpty ifFalse: [ | plain mapped |
 			plain := PyStrSurrogate @env0:___fromCodePoints___: run @env0:asArray.
-			mapped := plain @env0:perform: aSelector env: 1.
+			mapped := aBlock @env0:value: plain.
 			out @env0:addAll: mapped @env0:___pyCodePoints___.
 			run := OrderedCollection @env0:new]].
 	codePoints @env0:do: [:cp |

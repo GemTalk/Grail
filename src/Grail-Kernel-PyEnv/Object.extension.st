@@ -4467,6 +4467,14 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 		@env0:at: #'GrailPendingClassBases'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
 			@env0:at: self put: basesArray.
+	"NO ``metaclass='' AND A FIRST BASE THAT IS NO CLASS: CPython takes that
+	base's type as the metaclass, lifted to the most derived over every base,
+	and a Python class that is only called goes on as if it had been named
+	(importlib class >> ___implicitMetaclassOf___:, #3039)."
+	aMetaclass isNil ifTrue: [
+		((Python @env0:at: #importlib) @env0:___implicitMetaclassOf___: basesArray)
+			ifNotNil: [:implicit |
+				^ self ___grailPrepareNamespace___: implicit bases: basesArray keywords: kwargs]].
 	"A METACLASS THAT IS ONLY CALLED -- a function, or a class that is no
 	subclass of type -- gets the bases as written and decides everything
 	itself: __build_class__ refuses nothing on its behalf and calculates no
@@ -6775,6 +6783,11 @@ Object class >> ___pythonBuiltinTypeName___ [
 	(#('GrailRawIOBase') @env0:includes: n) ifTrue: [^ '_RawIOBase'].
 	(#('GrailBufferedIOBase') @env0:includes: n) ifTrue: [^ '_BufferedIOBase'].
 	(#('GrailTextIOBase') @env0:includes: n) ifTrue: [^ '_TextIOBase'].
+	"sys.stdin.buffer, sys.stdout.buffer and sys.stderr.buffer are CPython's
+	BufferedReader and BufferedWriter, over its _BufferedIOBase (#2764)."
+	(#('PyConsoleBuffer') @env0:includes: n) ifTrue: [^ '_BufferedIOBase'].
+	(#('PyConsoleBufferedReader') @env0:includes: n) ifTrue: [^ 'BufferedReader'].
+	(#('PyConsoleBufferedWriter') @env0:includes: n) ifTrue: [^ 'BufferedWriter'].
 	"ScaledDecimal is NOT in this table, deliberately, and the absence is the
 	point.  It used to answer 'Decimal', from when install.gs bound the Python
 	name ``Decimal'' to it and GemStone's class WAS Grail's decimal.Decimal.
@@ -8969,6 +8982,9 @@ Object >> ___classBodyDefinitionalDelete___: aName [
 	>> ___pyAttrDelete___: scopes itself the same way and for the same reason."
 
 	| ns getterSym setterSym holder found meta |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aName) == aName ifFalse: [
+		^ self ___classBodyDefinitionalDelete___: #'_'].
 	found := false.
 	ns := self ___grailPendingNamespace___.
 	ns isNil ifFalse: [
@@ -9053,6 +9069,9 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	see ___classHolderAttrStore___ for what that costs."
 
 	| setterSym getterSym v |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aName) == aName ifFalse: [
+		^ self ___classBodyDefinitionalStore___: #'_' put: aValue].
 	"Through the class-body namespace first, when the class statement prepared
 	one.  Routing it HERE rather than at the two emission sites covers both the
 	single and the chained runtime store, and covers every compound form at once
@@ -9139,6 +9158,9 @@ Object >> ___classBodyDynamicRead___: aSym [
 	body's binding record (___classBodyDefinitionalDelete___:)."
 
 	| holder v record |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aSym) == aSym ifFalse: [
+		^ self ___classBodyDynamicRead___: #'_'].
 	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ nil].
 	holder := self @env0:perform: #___dynInstVars___ env: 1.
 	holder == nil ifTrue: [^ nil].
@@ -9198,6 +9220,9 @@ Object >> ___classBodyNameRead___: aSym [
 	tests/python/pydantic_phase6_walls.py)."
 
 	| ns v |
+	"Every spelling of ``_'' is the class's one ``_'' (#2613)."
+	(self ___grailClassBodyKey___: aSym) == aSym ifFalse: [
+		^ self ___classBodyNameRead___: #'_'].
 	ns := (self ___respondsTo___: #'___grailPendingNamespace___')
 		ifTrue: [self ___grailPendingNamespace___]
 		ifFalse: [nil].
@@ -10188,6 +10213,20 @@ Object >> ___classDict___ [
 	self == type ifTrue: [
 		#('__doc__' '__name__' '__qualname__' '__module__') @env0:do: [:nm |
 			d @env0:at: nm put: (self ___grailGetSetDescriptor___: nm)]].
+	"A built-in's computed attribute is in the dict of the type CPython's
+	table lists it under (UnboundMethod class >>
+	___builtinDataDescriptorSpecs___) even where Grail's method is a base's:
+	UnicodeError implements ``encoding'', ``start'' and the rest for its three
+	subclasses, and CPython's UnicodeDecodeError.__dict__ holds each as a
+	member.  Section (c) enters only a class's own methods, so these were
+	missing, and inspect.classify_class_attrs named UnicodeError their home."
+	self ___grailIsPythonClass___ ifFalse: [
+		UnboundMethod ___builtinDataDescriptorSpecs___ @env0:do: [:spec | | nm |
+			nm := (spec @env0:at: 2) @env0:asString.
+			((spec @env0:at: 1) == self @env0:name
+				and: [(d @env0:includesKey: nm) @env0:not]) ifTrue: [
+				(UnboundMethod ___builtinDataDescriptorOn___: self selector: (spec @env0:at: 2))
+					@env0:ifNotNil: [:desc | d @env0:at: nm put: desc]]]].
 	"SOURCE ORDER for a class a class statement built.  The sections above
 	read the holder, then the instance-side method dictionary, then the
 	metaclass's -- two of them hash-ordered -- so ``z = 1; def b; a = 2''
@@ -10556,6 +10595,22 @@ Object >> ___cmpLt___: other [
 { #category : 'Grail-Comparison' }
 Object >> ___cmpNe___: other [
 	| pri r |
+	"Two CLASSES: the right operand's METACLASS goes first, as for == (see
+	___cmpEq___:) -- and one that defines only __eq__ answers through it,
+	negated, because the __ne__ it inherits is object's, which negates __eq__.
+	typing's ``int != _UnionGenericAlias'' has to reach that metaclass's
+	__eq__, which warns (test_typing UnionGenericAliasTests.test_eq, through
+	unittest's assertNotEqual); Grail answered by identity without asking it."
+	((self @env0:isKindOf: Behavior) and: [(other @env0:isKindOf: Behavior)
+			and: [self ~~ other]]) ifTrue: [
+		(other ___grailMetaclassDefines___: #'__ne__')
+			ifTrue: [
+				r := other ___grailMetaclassCmp___: #'__ne__' with: self.
+				r ~~ nil ifTrue: [^ r]]
+			ifFalse: [
+				(other ___grailMetaclassDefines___: #'__eq__') ifTrue: [
+					r := other ___grailMetaclassCmp___: #'__eq__' with: self.
+					r ~~ nil ifTrue: [^ r ___isTruthy___ @env0:not]]]].
 	"A CLASS on the right whose metaclass defines __ne__: see ___cmpEq___:."
 	((self @env0:isKindOf: Behavior) not and: [(other @env0:isKindOf: Behavior)
 			and: [(self ___cmpOwnsPythonDunder___: #'__ne__') not]]) ifTrue: [
@@ -11553,6 +11608,33 @@ Object >> ___grailCellFromReceiverFrames___: aSym [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailClassBodyKey___: aName [
+	"The key a class-body binding of aName is stored and read under: aName,
+	except for the parser's spellings of ``_''.  ``_'' is no Smalltalk
+	identifier, so the parser renames it to ``___unused___'' or, after a second
+	``def _'' or ``class _'', a numbered ``___unusedN___'' (PythonParser >>
+	underscoreDefName), and the class-body stores and reads are emitted with
+	that spelling.  In a class namespace every one of them is the one binding
+	``_'' (#2613), as in a module's (NameAst class >> ___bindingKeyFor___:), so
+	the definitional store, the class-body reads and the delete map them here.
+
+	The rule is NameAst class >> ___isUnderscoreBinding___:'s, and the two must
+	agree; it is repeated because this runs where the PythonAst classes are
+	not visible."
+
+	| s digits |
+	s := aName @env0:asString.
+	((s @env0:size @env0:>= 12)
+		and: [((s @env0:copyFrom: 1 to: 9) @env0:= '___unused')
+		and: [(s @env0:copyFrom: s @env0:size @env0:- 2 to: s @env0:size) @env0:= '___']])
+			ifFalse: [^ aName].
+	digits := s @env0:copyFrom: 10 to: s @env0:size @env0:- 3.
+	(digits @env0:allSatisfy: [:c | c @env0:isDigit]) ifFalse: [^ aName].
+	^ #'_'
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___grailClassBodyNames___ [
 	"The names the receiver class's own class statement bound, as Strings, or
@@ -12361,7 +12443,14 @@ Object >> ___grailHeaderBases___ [
 	``class C(TypedDict)'' calls the metaclass with (_TypedDict,) -- and that
 	resolved tuple is exactly what __bases__ already holds.  So a recorded
 	non-empty header defers to __bases__ (nil), and only ``no bases written'',
-	the one case __bases__ reports as (object,), is answered here."
+	the one case __bases__ reports as (object,), is answered here.
+
+	...AND A HEADER WITH A BASE THAT IS NO CLASS, which only a metaclass that
+	is only called is handed (importlib class >> ___storageBase:metaclass:bases:).
+	Such a base names nothing through __mro_entries__, so it is its own
+	resolution, and __bases__ cannot hold it: ``class K(a)'' builds on
+	PythonInstance, and __bases__ read (object,) where CPython calls
+	``type(a)('K', (a,), ns)'' (#3039)."
 
 	| tbl arr |
 	tbl := SessionTemps @env0:current @env0:at: #'GrailPendingClassBases' otherwise: nil.
@@ -12369,7 +12458,10 @@ Object >> ___grailHeaderBases___ [
 	arr := tbl @env0:at: self otherwise: nil.
 	arr == nil ifTrue: [^ nil].
 	tbl @env0:removeKey: self ifAbsent: [nil].
-	arr @env0:isEmpty ifFalse: [^ nil].
+	(arr @env0:isEmpty or: [arr @env0:anySatisfy: [:b |
+		(b @env0:isKindOf: Behavior) not
+			and: [(b @env1:___grailMroEntriesHook___) == nil]]])
+				ifFalse: [^ nil].
 	^ tuple @env0:withAll: arr
 
 ]
@@ -12904,7 +12996,10 @@ Object >> ___grailIsPyMapping___ [
 	the refusal Grail gives int (a <grailProtocolRefusal>), which only raises
 	CPython's TypeError."
 
-	(self @env0:isKindOf: AbstractDictionary) ifTrue: [^ true].
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((self @env0:isKindOf: AbstractDictionary)
+		and: [(self @env0:isKindOf: module) == false]) ifTrue: [^ true].
 	^ (self ___matchDefinesOwnSelector___: #'__getitem__:')
 		and: [self ___grailDirListsSelector___: #'__getitem__:' in: self @env0:class]
 
@@ -16289,6 +16384,34 @@ Object >> ___isBuiltinsBindingOf: aName in: aBuiltinsClass [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___isClassCallTransportOnly___: selectors in: aBehavior [
+	"Does every spelling of ``new'' (selectors) resolve in aBehavior only to a
+	BUILT-IN's method, or not at all?
+
+	A built-in takes a class call through its class-side varargs entry
+	``_new:kw:'' (CallAst >> ___hasVarargsClassConstructor___), and that is
+	also the varargs spelling of a Python ``new'', slot 7 of its selector
+	family.  So every built-in with that entry answered an attribute ``new''
+	CPython's type does not have: ``(1234).new'' was a handle on int(), and
+	hmac.digest(key, msg, 1234), which CPython refuses with ``AttributeError:
+	'int' object has no attribute 'new''', ran ``int(b'')'' and raised
+	ValueError (test_hmac).
+
+	A ``new'' a Python class defines -- a def, a @classmethod, a
+	@staticmethod -- is owned by that class and still reads.  So is a module's
+	``new'' function (hmac.new, hashlib.new), which the module branch of
+	___pyAttrLoad___: answers before anything asks this."
+
+	^ selectors @env0:allSatisfy: [:selector | | owner |
+		owner := aBehavior @env0:whichClassIncludesSelector: selector environmentId: 1.
+		owner == nil
+			or: [(owner @env0:isMeta
+					ifTrue: [owner @env0:thisClass]
+					ifFalse: [owner]) ___grailIsPythonClass___ not]]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___isDataDescriptorValue___: aValue [
 	"True when aValue -- a class attribute read RAW -- is a DATA descriptor:
@@ -16518,9 +16641,15 @@ Object >> ___isProtocolFallback___: aSym family: aFamily in: aBehavior [
 
 	True when aSym is a protocol dunder CPython's object does not itself
 	define, and every spelling of it (aFamily) resolves in aBehavior only to a
-	root or to a refusal."
+	root or to a refusal.
+
+	True too for ``new'' when it is only the CLASS-CALL TRANSPORT (#2748): see
+	___isClassCallTransportOnly___:in:.  Tested by SIZE first, so every other
+	name pays one comparison."
 
 	| name |
+	((aSym @env0:size) @env0:= 3 and: [aSym @env0:asSymbol == #new]) ifTrue: [
+		^ self ___isClassCallTransportOnly___: ({ aSym } @env0:, aFamily) in: aBehavior].
 	name := aSym @env0:asString.
 	((name @env0:size @env0:> 4)
 		and: [(name @env0:first == $_)
@@ -20694,7 +20823,10 @@ Object >> ___pyKwargsSplatFor___: aCallee [
 	uncatchable MessageNotUnderstood, where an answer would have deleted the
 	caller's attributes."
 	(self @env0:isKindOf: PyInstanceDict) ifTrue: [^ self copy].
-	(self @env0:isKindOf: AbstractDictionary) ifTrue: [^ self].
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((self @env0:isKindOf: AbstractDictionary)
+		and: [(self @env0:isKindOf: module) == false]) ifTrue: [^ self].
 	"Any other MAPPING is copied into a dict, which is what CPython hands the
 	callee in every case: a user class with keys() and __getitem__ was passed
 	through as it stood, and the callee's first dictionary message to it was
@@ -21330,6 +21462,16 @@ Object >> ___reflectedFirst___: other selector: refSelector kwSelector: kwSelect
 	attrDunder := other ___classAttrDunder___: refBase.
 	attrDunder == nil ifFalse: [
 		^ other ___callTypeAttr___: attrDunder with: { self }].
+	"``Base() != Sub()'' where Sub has an __eq__ of its own and NO __ne__: the
+	__ne__ Sub inherits is object's, which negates Sub's __eq__, and CPython
+	calls it first all the same.  So Sub decides, and the answer differs from
+	Base's whenever its __eq__ does: ipaddress's IPv4Interface is not equal to
+	the IPv4Address it extends, and ``IPv4Address(...) != IPv4Interface(...)''
+	answered False from IPv4Address.__eq__ (test_ipaddress
+	test_mixed_type_equality, through unittest's assertNotEqual).  An __eq__
+	that declines answers NotImplemented here, so the forward side runs next."
+	(refSelector @env0:== #'__ne__:' and: [other ___cmpOwnsPythonDunder___: #'__eq__'])
+		ifTrue: [^ other ___grailObjectNe___: self].
 	^ nil
 
 ]
@@ -21663,7 +21805,13 @@ Object >> ___slotNameMangled___: aName in: aClass [
 	"aName as copyreg._slotnames records a __slots__ entry of aClass: a private
 	name (``__x'', not ``__x__'') becomes ``_C__x'' after the class name with
 	its leading underscores stripped, which is the attribute the instance
-	holds."
+	holds.
+
+	A class name that is ALL underscores mangles nothing, as copyreg's own
+	``if stripped:'' has it and as the compiler's rule does (AbstractNode
+	class >> ___mangle___:forClass:, #3054).  Without that test a class ``__''
+	recorded its slot ``__s'' as ``___s'', found no such attribute, and
+	__getstate__ reported the slot's value as __dict__ state."
 
 	| cname |
 	((aName @env0:size @env0:> 2 and: [(aName @env0:copyFrom: 1 to: 2) @env0:= '__'])
@@ -21673,6 +21821,7 @@ Object >> ___slotNameMangled___: aName in: aClass [
 	cname := (aClass ___pyAttrLoad___: #'__name__') @env0:asString.
 	[cname @env0:size @env0:> 0 and: [(cname @env0:at: 1) == $_]]
 		@env0:whileTrue: [cname := cname @env0:copyFrom: 2 to: cname @env0:size].
+	cname @env0:isEmpty ifTrue: [^ aName].
 	^ '_' @env0:, cname @env0:, aName
 
 ]

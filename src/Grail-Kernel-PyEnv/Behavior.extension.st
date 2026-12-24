@@ -422,6 +422,30 @@ Behavior >> ___grailCoverInheritedSpellingsOf___: aName [
 ]
 
 { #category : 'Grail-Class Compilation' }
+Behavior >> ___grailDefiningModule___ [
+	"The module instance the receiver's class statement ran in, when that
+	statement stands in a def -- a function-local class records it on itself
+	(___grailRecordDefiningModule___:, #2586) -- else nil.  The class's methods
+	read their module's names on it: an IR method as a literal its generation
+	binds (PyMethodIRBuilder >> ___definingModuleFor___:), a text one through
+	the name ___grailRuntimeCompileDictionaries___: binds.
+
+	In the class's own per-class holder, under a ``___''-prefixed key, which
+	the attribute machinery hides from __dict__ and dir().  Read through the
+	classInstVar rather than its accessor, which a class build compiles only
+	after the methods (ClassDefAst >> ___emitHolderInitOn___:)."
+
+	| cls idx holder |
+	cls := self @env0:isMeta ifTrue: [self @env0:thisClass] ifFalse: [self].
+	idx := cls @env0:class @env0:allInstVarNames @env0:indexOf: #'___dynInstVars___'.
+	idx == 0 ifTrue: [^ nil].
+	holder := cls @env0:instVarAt: idx.
+	holder == nil ifTrue: [^ nil].
+	^ holder @env0:dynamicInstVarAt: #'___grailDefiningModule___'
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 Behavior >> ___grailForwarderByReadSourceFor___: aSelector name: aName [
 	"``m: a1 _: a2  ^ (self class ___pyAttrLoad___: #m) value: {a1. a2} value:
 	nil'' -- an instance method that calls what the receiver's CLASS answers for
@@ -548,7 +572,10 @@ Behavior >> ___grailForwardsDunder___: aName [
 Behavior >> ___grailForwardSpellingsOf___: aName [
 	"The receiver's class side defines aName.  Give it an instance-side entry
 	point for each spelling -- each argument count -- under which a Python base's
-	ordinary def of that name still answers; true when it has one.
+	ordinary def of that name, or a built-in's method, still answers; true when
+	it has one.  ``@classmethod def strip(cls, data, xids)'' in a bytes
+	subclass compiles to ``strip:_:'' and leaves bytes' ``strip'' and
+	``strip:''.
 
 	Grail spells a method's argument count in its selector, so ``@classmethod
 	def m(cls)'' over ``def m(self, a)'' leaves ``m:'' to the base.  ``C().m(1)''
@@ -563,7 +590,8 @@ Behavior >> ___grailForwardSpellingsOf___: aName [
 	sup := self @env0:superclass.
 	installed := false.
 	(importlib @env0:___pythonNameFamilyOf___: aName) @env0:do: [:sel |
-		((self ___grailIsDefCategory___: (self ___grailSpellingCategory___: sel in: sup))
+		(((self ___grailIsDefCategory___: (self ___grailSpellingCategory___: sel in: sup))
+				or: [self ___grailIsBuiltinMethodOwner___: (self ___grailOwnerOf___: sel in: sup)])
 			and: [(self @env0:includesSelector: sel environmentId: 1) not])
 				ifTrue: [
 					self ___compileMethod: (self ___grailForwarderByReadSourceFor___: sel name: aName)
@@ -614,8 +642,9 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	as cls and a staticmethod ignores.
 
 	Only where a Python base below the universal roots defines the selector on
-	its instance side, in a class-body category -- or where ANY base, a root
-	or a builtin included, defines a DUNDER of that name.  An ordinary name a
+	its instance side, in a class-body category, or a BUILT-IN does
+	(___grailIsBuiltinMethodOwner___:) -- or where ANY base, a root included,
+	defines a DUNDER of that name.  An ordinary name a
 	root answers is plumbing no Python code sends to an instance; a dunder is
 	the Python protocol itself, and ``obj.__getstate__()'' or
 	``obj.__reduce__()'' compiles to exactly that send.  So a
@@ -692,9 +721,9 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 					(forwards or: [owner ~~ nil
 						and: [ownerCat @env0:~= #'Grail-Class Side Forwarders'
 						and: [isDunder
-						or: [owner ~~ PythonInstance
-							and: [owner ~~ Object
-							and: [self ___isPythonSourceMethodCategory___: ownerCat]]]]]])
+						or: [((self ___isPythonSourceMethodCategory___: ownerCat)
+								and: [owner ~~ PythonInstance and: [owner ~~ Object]])
+							or: [self ___grailIsBuiltinMethodOwner___: owner]]]]])
 						ifTrue: [
 							self ___compileMethod: (self ___grailForwarderSourceTo___: sel)
 								category: 'Grail-Class Side Forwarders'.
@@ -725,6 +754,29 @@ Behavior >> ___grailInstallClassSideForwarders___ [
 	newDef ifTrue: [
 		meta ___compileMethod: ('___grailClassSideNew___' @env0:, lf) @env0:, '	^ true'
 			category: 'Grail-Class Side Forwarders']
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailIsBuiltinMethodOwner___: aClass [
+	"Is aClass, which owns a base's method, one of the classes a BUILT-IN type
+	is made of -- bytes, str, list, dict, int, and the kernel classes they get
+	their Python methods from -- rather than a universal root or a class
+	written in Python?
+
+	A built-in's methods are its Python protocol, as a Python base's defs are,
+	so a @staticmethod or @classmethod of the same name in a subclass hides
+	them as it hides a def, and needs the same forwarders and class-side
+	marker (___grailInstallClassSideForwarders___).  Without them every read
+	of the name answered the built-in's method, from the class and from an
+	instance: zipfile's ``class _Extra(bytes)'' has ``@classmethod def
+	strip(cls, data, xids)'', and ``_Extra.strip(data, (1,))'' ran
+	bytes.strip, which refused the tuple (nine test_zipfile errors)."
+
+	^ aClass ~~ nil
+		and: [aClass ~~ PythonInstance
+		and: [aClass ~~ Object
+		and: [aClass ___grailIsPythonClass___ not]]]
 
 ]
 
@@ -1121,6 +1173,35 @@ Behavior >> ___grailReboundRecordFor___: aSelector [
 ]
 
 { #category : 'Grail-Class Compilation' }
+Behavior >> ___grailRecordDefiningModule___: aModule [
+	"Record aModule, the module instance a function-local class's statement
+	runs in, on the class (#2586): the first thing its class build does once
+	the class exists, before any method is installed, since every generation
+	of a method reads it (___grailDefiningModule___).
+
+	Into the per-class holder through the classInstVar, creating the holder
+	when the class has none yet: its accessor is compiled later in the build,
+	and the build's own holder initialisation keeps a holder that is already
+	there (ClassDefAst >> ___emitHolderInitOn___:).
+
+	The class then holds its module, as a nested def holds it through its
+	block: committing the class (an instance of it, say) commits the module
+	instance with its globals, exactly as committing a nested def of the same
+	function does.  A module-level class records nothing (#1662)."
+
+	| idx holder |
+	idx := self @env0:class @env0:allInstVarNames @env0:indexOf: #'___dynInstVars___'.
+	idx == 0 ifTrue: [^ self].
+	holder := self @env0:instVarAt: idx.
+	holder == nil ifTrue: [
+		holder := GrailClassAttrHolder @env0:new.
+		self @env0:instVarAt: idx put: holder].
+	holder @env0:dynamicInstVarAt: #'___grailDefiningModule___' put: aModule.
+	^ self
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 Behavior >> ___grailRememberCompileScope___: aScope [
 	"Note that the receiver's methods were compiled with aScope -- an exec's
 	globals -- searched first (___compileMethod:category:globals:), so that
@@ -1158,7 +1239,8 @@ Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 
 	The receiver is one of the names: ``___grailDefiningClass___'' is the class
 	a method is written in, whose closure cells and defaults it reads
-	(PyMethodIRBuilder class >> definingClassName).  A copy compiled for
+	(PyMethodIRBuilder class >> definingClassName); for a function-local class,
+	``___grailDefiningModule___'' is the module instance it records.  A copy compiled for
 	another class brings the original's in its scope, ahead of this one
 	(importlib ___copyScopeFor___:in:).
 
@@ -1191,6 +1273,13 @@ Behavior >> ___grailRuntimeCompileDictionaries___: aScopeOrNil [
 	own := SymbolDictionary @env0:new.
 	own @env0:at: #'___grailDefiningClass___'
 		put: (self @env0:isMeta ifTrue: [self @env0:thisClass] ifFalse: [self]).
+	"...and ``___grailDefiningModule___'', the module instance a function-local
+	class's statement ran in, which its methods read their module's names on
+	(___grailDefiningModule___, #2586).  Only when the class records one: a
+	method that reads it and finds none fails to compile, as a method naming
+	an unknown module class always did."
+	self ___grailDefiningModule___ @env0:ifNotNil: [:m |
+		own @env0:at: #'___grailDefiningModule___' put: m].
 	dicts @env0:insertObject: own at: 1.
 	aScopeOrNil == nil ifTrue: [^ dicts].
 	(aScopeOrNil @env0:isKindOf: SymbolList) ifFalse: [
