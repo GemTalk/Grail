@@ -5,6 +5,8 @@ under a class-body ``if'', the three-argument form, a dict subclass and one
 code object run in two dicts.  get_type_hints resolves string annotations
 there, both during the exec and after the caller adds a name.  Functions had
 no __globals__ and methods answered the exec's internal scope (#2783).
+Reading __globals__ once the exec is over leaves alone what the caller
+stored in, replaced or deleted from the dict since (#3150).
 
 The test loads tests/python/exec_function_globals.py and compares every check
 with CPython's answer."
@@ -17,7 +19,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ExecFunctionGlobalsTestCase >> fixtureCheckCount [
 
-	^ 13
+	^ 18
 
 ]
 
