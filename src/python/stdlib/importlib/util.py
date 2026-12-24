@@ -6,6 +6,9 @@ from . import find_spec, spec_from_loader, ModuleSpec, _ModuleSpec, _Loader
 # pyclbr reads a module by it, as CPython's importlib.util re-exports it.
 from . import _find_spec_from_path
 from . import _resolve_name
+# spec_from_file_location picks this loader for a source file, as
+# CPython's does; test_importlib reads it from that function's globals.
+from .machinery import SOURCE_SUFFIXES, SourceFileLoader
 
 
 # CPython 3.14's bytecode magic.  Grail writes no bytecode; pytest writes this
@@ -25,10 +28,10 @@ def spec_from_file_location(name, location=None, *, loader=None,
     one.
 
     The location is CPython's: made absolute, and with none given, the
-    loader's ``get_filename(name)`` or else ``'<unknown>'``.  Grail differs
-    only where no loader is given and the location is a source file: CPython
-    gives it a SourceFileLoader, and Grail its own ``_Loader``, which loads
-    through its import system."""
+    loader's ``get_filename(name)`` or else ``'<unknown>'``.  With no loader,
+    a source file gets a SourceFileLoader, as in CPython, and anything else
+    no spec.  It got Grail's ``_Loader``, which has no name, and
+    test_importlib reads the class this function uses from its globals."""
     import os
     if location is None:
         # The caller may simply want a partially populated location-
@@ -50,10 +53,9 @@ def spec_from_file_location(name, location=None, *, loader=None,
     if loader is None:
         # CPython picks a loader by the location's suffix and answers None
         # when none takes it -- no location at all, or ``spam.eggs''.
-        from .machinery import SOURCE_SUFFIXES
         if not location.endswith(tuple(SOURCE_SUFFIXES)):
             return None
-        loader = _Loader(location)
+        loader = SourceFileLoader(name, location)
     if submodule_search_locations is _POPULATE:
         is_package = getattr(loader, 'is_package', None)
         search = None
