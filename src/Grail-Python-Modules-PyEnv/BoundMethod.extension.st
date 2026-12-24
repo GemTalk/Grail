@@ -1315,6 +1315,42 @@ BoundMethod >> ___shimFunctionAttr___: aName [
 
 ]
 
+{ #category : 'Grail-Printing' }
+BoundMethod >> ___slotDefinerName___ [
+	"The name of the built-in type that defines this method-wrapper's slot, or
+	nil: the first type on ``type(receiver).__mro__'' whose own methods include
+	it in CPython.  A method-wrapper is named by that type rather than the
+	receiver's (#3104): ``f.__eq__'' is ``object.__eq__'', while ``len.__eq__''
+	is ``builtin_function_or_method.__eq__'' because that type defines one.
+
+	Grail cannot read that off its Smalltalk classes: BoundMethod implements
+	__eq__ for functions and methods alike, where CPython's function inherits
+	object's.  The text-signature table records each built-in type's own
+	methods, a key ``type.name'' for every one, so the first of the
+	receiver's types with a key there is the definer.  inspect's
+	_signature_builtins_table_key walks it the same way."
+
+	| table name mro |
+	table := [(importlib ___runtimeModule___: '_grail_text_signatures')
+			@env1:___pyAttrLoad___: #'TEXT_SIGNATURES']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	table == nil ifTrue: [^ nil].
+	name := self __name__ @env0:asString.
+	mro := [(builtins @env1:instance @env1:type: receiver) @env1:___pyAttrLoad___: #'__mro__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	mro == nil ifTrue: [^ nil].
+	mro @env0:do: [:klass | | tn |
+		tn := [(klass @env1:___pyAttrLoad___: #'__name__') @env0:asString]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		(tn @env0:notNil
+			and: [(table @env1:__contains__: (tn @env0:, '.' @env0:, name) @env0:asUnicodeString) == true
+			and: [([(klass @env1:___pyAttrLoad___: #'__module__') @env0:asString]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) @env0:= 'builtins']])
+			ifTrue: [^ tn]].
+	^ nil
+
+]
+
 { #category : 'Grail-Class Compilation' }
 BoundMethod >> ___subclass___: aSymbol instVarNames: ivarNames classInstVarNames: classIvarNames [
 	"``class M(type)`` uses the canonical `type` singleton (a BoundMethod) as
@@ -2155,9 +2191,22 @@ BoundMethod >> __qualname__ [
 	"An instance's method is named by the class that DEFINES it too, when a
 	class statement made that class: ``Derived().method'' of an inherited
 	``Base.method'' is ``Base.method'' in CPython, whose bound method answers
-	its function's __qualname__ (test_descr test_bound_method_repr)."
-	fq := self ___functionQualnameOver___: (receiver @env0:class).
-	fq @env0:isNil ifFalse: [^ fq].
+	its function's __qualname__ (test_descr test_bound_method_repr).  Only a
+	Python method's: a builtin bound to an instance of a Python class is named
+	by the instance's type, as CPython's builtin method is by its __self__'s
+	type -- ``d.__format__'' is ``D.__format__'' and ``S(':').join'' is
+	``S.join'', where the function's own name is ``object.__format__'' and
+	``str.join'' (#3104)."
+	(self ___pyTypeNameForError___ @env0:= 'method') ifTrue: [
+		fq := self ___functionQualnameOver___: (receiver @env0:class).
+		fq @env0:isNil ifFalse: [^ fq]].
+	"A METHOD-WRAPPER is named by the type that defines its slot, which for an
+	inherited slot is not the receiver's: ``f.__eq__'' is ``object.__eq__''
+	(#3104).  A builtin method bound to an object keeps its receiver's type,
+	inherited or not: ``f.__format__'' is ``function.__format__''."
+	(self ___pyTypeNameForError___ @env0:= 'method-wrapper') ifTrue: [
+		self ___slotDefinerName___ @env0:ifNotNil: [:definer |
+			^ (definer @env0:, '.' @env0:, n) @env0:asUnicodeString]].
 	owner := self ___receiverTypeName___.
 	owner isNil ifTrue: [^ self __name__].
 	^ (owner @env0:, '.' @env0:, n) @env0:asUnicodeString
