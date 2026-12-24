@@ -893,7 +893,7 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	each would need a Grail-side ModuleSpec that is more than the four-slot
 	facade importlib.py already ships."
 
-	| loader execM createM mod locs |
+	| loader execM createM mod locs parentBinding unloaded unload |
 	loader := self ___specAttr___: aSpec named: #'loader'.
 	(loader == nil or: [loader == None]) ifTrue: [
 		locs := self ___specAttr___: aSpec named: #'submodule_search_locations'.
@@ -914,8 +914,30 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 		ifFalse: [createM @env1:value: { aSpec } value: nil].
 	(mod == nil or: [mod == None])
 		ifTrue: [mod := self ___emptyModuleNamed___: aName spec: aSpec loader: loader].
+	"An exec_module that raises takes the module out of sys.modules again, and
+	only that name, as _load_unlocked does (Lib/importlib/_bootstrap.py:938-944):
+	a submodule the failed body imported stays, so ``pkg/__init__.py'' doing
+	``import pkg.module; 1/0'' leaves pkg.module and not pkg, and the next
+	``import pkg.module'' runs pkg's body again and raises again.  Grail left
+	pkg registered, so that next import answered the half-built package
+	(test_importlib's ParentModuleTests).  The binding registering made on the
+	parent goes too (___restoreParentBinding___:of:), as for a source file's
+	failed body.  The removal is at the raise, before any handler further out
+	runs, as CPython's is; a notification is not a failure and passes."
+	parentBinding := self @env0:___parentBindingOf___: aName.
 	self @env0:registerModule: aName with: mod.
-	execM @env1:value: { mod } value: nil.
+	unloaded := false.
+	unload := [
+		unloaded := true.
+		self @env1:modules @env0:removeKey: aName ifAbsent: [].
+		self @env0:___clearSessionCachesFor___: aName.
+		self @env0:___restoreParentBinding___: parentBinding of: mod].
+	[[execM @env1:value: { mod } value: nil]
+		@env0:on: AbstractException do: [:ex |
+			(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
+			unload @env0:value.
+			ex @env0:outer]]
+		@env0:ifCurtailed: [unloaded ifFalse: [unload @env0:value]].
 	^ (self @env1:lookupModule: aName) ifNil: [mod]
 
 ]
