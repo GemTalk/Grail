@@ -1973,26 +1973,35 @@ AbstractNode >> ___emitIRUnpackStore___: aTarget from: rhsNode holder: holderNam
 				___emitIRClassCellStoreOf___: aTarget id from: rhsNode on: aBuilder)].
 		^ aBuilder add: (self
 			___emitIRLocalStoreOf___: aTarget id from: rhsNode on: aBuilder)].
+	"Every store below is stamped at its TARGET, after the target's receiver
+	and index are emitted and just before its own send: CPython blames
+	STORE_ATTR and STORE_SUBSCR there.  A caller's stamp did not survive the
+	receiver's, so ``for h.x in ...'' underlined ``h'' (#3086)."
 	(aTarget isKindOf: AttributeAst) ifTrue: [
+		| recv |
 		"A slot on self (declared __slots__, or inferred under
 		GRAIL_INFERRED_SLOTS) is the accessor send."
 		(((aTarget value isKindOf: NameAst) and: [aTarget value ___irIsSelfReceiver___])
 			ifTrue: [aTarget ___irSelfInferredSlotAccessor___] ifFalse: [nil]) ifNotNil: [:acc |
+				aBuilder atNode: aTarget.
 				^ aBuilder add: (aBuilder
 					send: (acc , ':') asSymbol to: aBuilder selfNode with: { rhsNode } env: 1)].
+		recv := aTarget value ___emitIRValueOn___: aBuilder.
+		aBuilder atNode: aTarget.
 		"The in-place type change for a foreign ``o.__class__'' leaf -- the text
 		leaf's branch (emitTupleElementStoreOn:...), which is AssignAst's."
 		(aTarget ___irIsClassChangeTarget___) ifTrue: [
 			^ aBuilder add: (aBuilder
 				send: #'___pyChangeClassOf:to:' to: (aBuilder globalNamed: #object)
-				with: { aTarget value ___emitIRValueOn___: aBuilder. rhsNode } env: 1)].
+				with: { recv. rhsNode } env: 1)].
 		^ aBuilder add: (aBuilder
-			send: #'__setattr__:_:' to: (aTarget value ___emitIRValueOn___: aBuilder)
+			send: #'__setattr__:_:' to: recv
 			with: { aBuilder obj: aTarget ___mangledAttr___ asString. rhsNode })].
 	(aTarget isKindOf: SubscriptAst) ifTrue: [
 		| objV idxV |
 		objV := aTarget value ___emitIRValueOn___: aBuilder.
 		idxV := aTarget slice ___emitIRValueOn___: aBuilder.
+		aBuilder atNode: aTarget.
 		^ aBuilder add: (aBuilder send: #'__setitem__:_:' to: objV with: { idxV. rhsNode })].
 	^ self ___emitIRUnpack___: aTarget from: rhsNode holder: holderName , '_n' on: aBuilder
 
@@ -3739,6 +3748,36 @@ AbstractNode >> ___manglingClassName___ [
 ]
 
 { #category : 'Grail-traceback' }
+AbstractNode >> ___mapOperationOn___: aStream during: aBlock [
+	"Evaluate aBlock, which emits the Smalltalk for an operation a statement
+	performs on this node, and record the text it wrote against this node in
+	the method's position map -- the record ___recordingPrintSmalltalkOn___:
+	makes for a node's own emit.
+
+	For the operations a node does not emit itself: a store to or delete of a
+	TARGET, and an augmented assignment's load of its target and its
+	operation.  CPython blames STORE_ATTR, STORE_SUBSCR, DELETE_ATTR and
+	DELETE_SUBSCR on the target, and the operation of ``a.x += 1'' on the
+	whole statement.  With no entry of its own a store's send fell back to the
+	statement's ___curPos___, which names the right-hand side (#3086).
+
+	A step point lands on the SELECTOR of the send in flight, so a store's
+	aBlock emits its receiver, selector and name or index -- ``(obj)
+	@env1:__setattr__: 'x' _: '' -- and stops before the VALUE.  The value's
+	sends then lie outside this range, and one whose node records nothing
+	keeps the fallback it had."
+
+	| start |
+	start := aStream position.
+	aBlock value.
+	((aStream isKindOf: PrettyWriteStream)
+		and: [self ___hasFullPositionSpan___
+		and: [self ___hasFragmentPositions___ not]])
+			ifTrue: [aStream mapPythonNode: self from: start + 1]
+
+]
+
+{ #category : 'Grail-traceback' }
 AbstractNode >> ___markFragmentPositions___ [
 	"Note that this node and everything under it was parsed from a FRAGMENT, so
 	its line and column numbers do not describe the module's source.
@@ -5207,6 +5246,10 @@ AbstractNode >> emitTupleElementStoreOn: aStream target: aTarget holder: holder 
 
 	| rhs |
 	rhs := directRhs ifNil: [holder , ' __getitem__: ' , indexExpr].
+	"Each attribute or subscript store is recorded against its target, up to
+	the right-hand side (___mapOperationOn___:during:): ``for h.x in ...'',
+	``with ... as h.x'' and ``a, h.x = ...'' blamed the iterable, the context
+	manager and the value (#3086)."
 	(aTarget isKindOf: AttributeAst) ifTrue: [
 		"obj.attr = rhs (per-element store inside a tuple unpack) —
 		route through ``__setattr__:_:'' (both self and foreign receivers)
@@ -5219,16 +5262,19 @@ AbstractNode >> emitTupleElementStoreOn: aStream target: aTarget holder: holder 
 			"A slot (declared __slots__, or inferred under GRAIL_INFERRED_SLOTS)
 			-> the accessor send."
 			(CallAst ___inferredSlotAccessorFor___: aTarget value attr: aTarget ___mangledAttr___) ifNotNil: [:acc |
+				aTarget ___mapOperationOn___: aStream during: [
+					aStream nextPutAll: 'self '; nextPutAll: acc; nextPutAll: ': ('].
 				aStream
-					nextPutAll: 'self '; nextPutAll: acc; nextPutAll: ': (';
 					nextPutAll: rhs;
 					nextPutAll: '). '.
 				^ self
 			].
+			aTarget ___mapOperationOn___: aStream during: [
+				aStream
+					nextPutAll: 'self @env1:__setattr__: ''';
+					nextPutAll: aTarget ___mangledAttr___;
+					nextPutAll: ''' _: ('].
 			aStream
-				nextPutAll: 'self @env1:__setattr__: ''';
-				nextPutAll: aTarget ___mangledAttr___;
-				nextPutAll: ''' _: (';
 				nextPutAll: rhs;
 				nextPutAll: '). '.
 			^ self
@@ -5243,25 +5289,31 @@ AbstractNode >> emitTupleElementStoreOn: aStream target: aTarget holder: holder 
 		(aTarget attr asString = '__class__'
 			and: [((aTarget value isKindOf: NameAst)
 				and: [CallAst isSelfReference: aTarget value id]) not]) ifTrue: [
-			aStream nextPutAll: '___object___ @env1:___pyChangeClassOf: ('.
-			aTarget value printSmalltalkWithParenthesisOn: aStream.
-			aStream nextPutAll: ') to: ('; nextPutAll: rhs; nextPutAll: '). '.
+			aTarget ___mapOperationOn___: aStream during: [
+				aStream nextPutAll: '___object___ @env1:___pyChangeClassOf: ('.
+				aTarget value printSmalltalkWithParenthesisOn: aStream.
+				aStream nextPutAll: ') to: ('].
+			aStream nextPutAll: rhs; nextPutAll: '). '.
 			^ self].
-		aTarget value printSmalltalkWithParenthesisOn: aStream.
+		aTarget ___mapOperationOn___: aStream during: [
+			aTarget value printSmalltalkWithParenthesisOn: aStream.
+			aStream
+				nextPutAll: ' @env1:__setattr__: ''';
+				nextPutAll: aTarget ___mangledAttr___;
+				nextPutAll: ''' _: ('].
 		aStream
-			nextPutAll: ' @env1:__setattr__: ''';
-			nextPutAll: aTarget ___mangledAttr___;
-			nextPutAll: ''' _: (';
 			nextPutAll: rhs;
 			nextPutAll: '). '.
 		^ self
 	].
 	(aTarget isKindOf: SubscriptAst) ifTrue: [
 		"obj[idx] = rhs — __setitem__:_: dispatch."
-		aTarget value printSmalltalkWithParenthesisOn: aStream.
-		aStream nextPutAll: ' __setitem__: '.
-		aTarget slice printSmalltalkWithParenthesisOn: aStream.
-		aStream nextPutAll: ' _: ('; nextPutAll: rhs; nextPutAll: '). '.
+		aTarget ___mapOperationOn___: aStream during: [
+			aTarget value printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ' __setitem__: '.
+			aTarget slice printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ' _: ('].
+		aStream nextPutAll: rhs; nextPutAll: '). '.
 		^ self
 	].
 	((aTarget isKindOf: TupleAst) or: [aTarget isKindOf: ListAst]) ifTrue: [

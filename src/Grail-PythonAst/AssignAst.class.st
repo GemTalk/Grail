@@ -294,7 +294,10 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 		v := self ___emitIRStoredValueOn___: aBuilder.
 		objV := tgt value ___emitIRValueOn___: aBuilder.
 		idxV := tgt slice ___emitIRValueOn___: aBuilder.
-		aBuilder atNode: self.
+		"Every store below is stamped at its TARGET, as the chained branch's
+		are: CPython blames STORE_SUBSCR and STORE_ATTR there, and stamped at
+		the statement it underlined the whole line (#3086)."
+		aBuilder atNode: tgt.
 		aBuilder add: (aBuilder send: #'__setitem__:_:' to: objV with: { idxV. v }).
 		^ self ___emitIRReleaseStoredValueOn___: aBuilder].
 	(tgt isKindOf: AttributeAst) ifTrue: [
@@ -312,7 +315,7 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 		tgt ___irIsClassChangeTarget___ ifTrue: [
 			v := self ___emitIRStoredValueOn___: aBuilder.
 			objV := tgt value ___emitIRValueOn___: aBuilder.
-			aBuilder atNode: self.
+			aBuilder atNode: tgt.
 			aBuilder add: (aBuilder
 				send: #'___pyChangeClassOf:to:'
 				to: (aBuilder globalNamed: #object)
@@ -326,12 +329,12 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 		(((tgt value isKindOf: NameAst) and: [tgt value ___irIsSelfReceiver___])
 			ifTrue: [tgt ___irSelfInferredSlotAccessor___] ifFalse: [nil]) ifNotNil: [:acc |
 				v := value ___emitIRValueOn___: aBuilder.
-				aBuilder atNode: self.
+				aBuilder atNode: tgt.
 				aBuilder add: (aBuilder send: (acc , ':') asSymbol to: aBuilder selfNode with: { v } env: 1).
 				^ self].
 		v := self ___emitIRStoredValueOn___: aBuilder.
 		objV := tgt value ___emitIRValueOn___: aBuilder.
-		aBuilder atNode: self.
+		aBuilder atNode: tgt.
 		aBuilder add: (aBuilder
 			send: #'__setattr__:_:'
 			to: objV
@@ -880,9 +883,12 @@ AssignAst >> printSmalltalkAttributeStoreOn: aStream target: tgt [
 	(tgt attr asString = '__class__'
 		and: [((tgt value isKindOf: NameAst)
 			and: [CallAst isSelfReference: tgt value id]) not]) ifTrue: [
-		aStream nextPutAll: '___object___ @env1:___pyChangeClassOf: ('.
-		tgt value printSmalltalkWithParenthesisOn: aStream.
-		aStream nextPutAll: ') to: ('.
+		"Each store below is recorded against its target, up to the value
+		(AbstractNode >> ___mapOperationOn___:during:)."
+		tgt ___mapOperationOn___: aStream during: [
+			aStream nextPutAll: '___object___ @env1:___pyChangeClassOf: ('.
+			tgt value printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ') to: ('].
 		value printSmalltalkWithParenthesisOn: aStream.
 		aStream nextPutAll: '). '.
 		^ self
@@ -896,7 +902,8 @@ AssignAst >> printSmalltalkAttributeStoreOn: aStream target: tgt [
 		in the indexed part.  A declared slot used to assign a named instVar
 		``___slot_x___'' by bare name here."
 		(CallAst ___inferredSlotAccessorFor___: tgt value attr: tgt ___mangledAttr___) ifNotNil: [:acc |
-			aStream nextPutAll: 'self '; nextPutAll: acc; nextPutAll: ': '.
+			tgt ___mapOperationOn___: aStream during: [
+				aStream nextPutAll: 'self '; nextPutAll: acc; nextPutAll: ': '].
 			value printSmalltalkWithParenthesisOn: aStream.
 			aStream nextPut: $..
 			^self
@@ -914,9 +921,10 @@ AssignAst >> printSmalltalkAttributeStoreOn: aStream target: tgt [
 		EnvironBuilder's ``self.base_url = base_url'' silently skipped
 		the @base_url.setter, leaving script_root / host / url_scheme
 		unset."
-		aStream nextPutAll: 'self @env1:__setattr__: '''.
-		aStream nextPutAll: tgt ___mangledAttr___.
-		aStream nextPutAll: ''' _: '.
+		tgt ___mapOperationOn___: aStream during: [
+			aStream nextPutAll: 'self @env1:__setattr__: '''.
+			aStream nextPutAll: tgt ___mangledAttr___.
+			aStream nextPutAll: ''' _: '].
 		value printSmalltalkWithParenthesisOn: aStream.
 		aStream nextPut: $..
 		^self
@@ -932,10 +940,11 @@ AssignAst >> printSmalltalkAttributeStoreOn: aStream target: tgt [
 	NOT a Symbol — user overrides typically compare with
 	``name == 'fahrenheit''' which is str-vs-str in Python, and a
 	Symbol receiver would fail that ``__eq__'' check."
-	tgt value printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' @env1:__setattr__: '''.
-	aStream nextPutAll: tgt ___mangledAttr___.
-	aStream nextPutAll: ''' _: '.
+	tgt ___mapOperationOn___: aStream during: [
+		tgt value printSmalltalkWithParenthesisOn: aStream.
+		aStream nextPutAll: ' @env1:__setattr__: '''.
+		aStream nextPutAll: tgt ___mangledAttr___.
+		aStream nextPutAll: ''' _: '].
 	value printSmalltalkWithParenthesisOn: aStream.
 	aStream nextPut: $..
 
@@ -1141,9 +1150,13 @@ AssignAst >> printSmalltalkOn: aStream [
 		the old class."
 		((eachTgt isKindOf: AttributeAst) and: [eachTgt ___irIsClassChangeTarget___])
 			ifTrue: [
-				aStream nextPutAll: '___object___ @env1:___pyChangeClassOf: ('.
-				eachTgt value printSmalltalkWithParenthesisOn: aStream.
-				aStream nextPutAll: ') to: ' , chain , '. ']
+				"Each store is recorded against its target: the value is the
+				chain temp, which sends nothing (AbstractNode >>
+				___mapOperationOn___:during:)."
+				eachTgt ___mapOperationOn___: aStream during: [
+					aStream nextPutAll: '___object___ @env1:___pyChangeClassOf: ('.
+					eachTgt value printSmalltalkWithParenthesisOn: aStream.
+					aStream nextPutAll: ') to: ' , chain , '. ']]
 			ifFalse: [
 		(eachTgt isKindOf: AttributeAst) ifTrue: [
 			"Chained ``...X = rest = value'' attribute store: the same
@@ -1164,26 +1177,29 @@ AssignAst >> printSmalltalkOn: aStream [
 					"A slot (declared __slots__, or inferred under
 					GRAIL_INFERRED_SLOTS): the accessor send; else the instance's
 					dynamic-instVar storage (as before)."
-					(CallAst ___inferredSlotAccessorFor___: eachTgt value attr: eachTgt ___mangledAttr___)
-						ifNotNil: [:acc |
-							aStream nextPutAll: 'self '; nextPutAll: acc; nextPutAll: ': ' , chain , '. ']
-						ifNil: [
-							aStream
-								nextPutAll: 'self @env1:__setattr__: ''';
-								nextPutAll: eachTgt ___mangledAttr___;
-								nextPutAll: ''' _: ' , chain , '. ']
+					eachTgt ___mapOperationOn___: aStream during: [
+						(CallAst ___inferredSlotAccessorFor___: eachTgt value attr: eachTgt ___mangledAttr___)
+							ifNotNil: [:acc |
+								aStream nextPutAll: 'self '; nextPutAll: acc; nextPutAll: ': ' , chain , '. ']
+							ifNil: [
+								aStream
+									nextPutAll: 'self @env1:__setattr__: ''';
+									nextPutAll: eachTgt ___mangledAttr___;
+									nextPutAll: ''' _: ' , chain , '. ']]
 				]
 				ifFalse: [
-					eachTgt value printSmalltalkWithParenthesisOn: aStream.
-					aStream nextPutAll: ' @env1:__setattr__: '''; nextPutAll: eachTgt ___mangledAttr___;
-						nextPutAll: ''' _: ' , chain , '. '
+					eachTgt ___mapOperationOn___: aStream during: [
+						eachTgt value printSmalltalkWithParenthesisOn: aStream.
+						aStream nextPutAll: ' @env1:__setattr__: '''; nextPutAll: eachTgt ___mangledAttr___;
+							nextPutAll: ''' _: ' , chain , '. ']
 				]
 		] ifFalse: [
 			(eachTgt isKindOf: SubscriptAst) ifTrue: [
-				eachTgt value printSmalltalkWithParenthesisOn: aStream.
-				aStream nextPutAll: ' __setitem__: '.
-				eachTgt slice printSmalltalkWithParenthesisOn: aStream.
-				aStream nextPutAll: ' _: ' , chain , '. '
+				eachTgt ___mapOperationOn___: aStream during: [
+					eachTgt value printSmalltalkWithParenthesisOn: aStream.
+					aStream nextPutAll: ' __setitem__: '.
+					eachTgt slice printSmalltalkWithParenthesisOn: aStream.
+					aStream nextPutAll: ' _: ' , chain , '. ']
 			] ifFalse: [
 				((eachTgt isKindOf: TupleAst) or: [eachTgt isKindOf: ListAst]) ifTrue: [
 					"Chained tuple-unpack target (``ka, va = ta = expr'',
@@ -1239,12 +1255,14 @@ AssignAst >> printSmalltalkOn: aStream [
 
 { #category : 'Grail-other' }
 AssignAst >> printSmalltalkSubscriptStoreOn: aStream target: tgt [
-	"Generate: obj __setitem__: slice _: value."
+	"Generate: obj __setitem__: slice _: value.  The store is recorded against
+	its target, up to the value (AbstractNode >> ___mapOperationOn___:during:)."
 
-	tgt value printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' __setitem__: '.
-	tgt slice printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' _: '.
+	tgt ___mapOperationOn___: aStream during: [
+		tgt value printSmalltalkWithParenthesisOn: aStream.
+		aStream nextPutAll: ' __setitem__: '.
+		tgt slice printSmalltalkWithParenthesisOn: aStream.
+		aStream nextPutAll: ' _: '].
 	value printSmalltalkWithParenthesisOn: aStream.
 	aStream nextPut: $..
 
