@@ -106,13 +106,18 @@ ModuleSpec >> ___pyAttrStore___: aName put: aValue [
 	as ``_set_fileattr'', which CPython's has_location answers.  Grail keeps
 	``has_location'' as a field of its own (see the class comment), so both
 	are written.  ``spec._set_fileattr = x'' is a plain store in CPython that
-	has_location then answers as given, so it writes both, unconverted.  The
-	size test keeps every other store at one compare."
+	has_location then answers as given, so it writes both, unconverted.
+	``spec.loader = x'' is a plain store, written here because ``loader'' has
+	an accessor (ModuleSpec >> loader) a store must not reach.  The size test
+	keeps every other store at one compare."
 
 	| n |
 	(aName @env0:size @env0:between: 6 and: 13) ifFalse: [
 		^ super ___pyAttrStore___: aName put: aValue].
 	n := aName @env0:asString.
+	n @env0:= 'loader' ifTrue: [
+		self @env0:dynamicInstVarAt: #'loader' put: aValue.
+		^ aValue].
 	n @env0:= 'cached' ifTrue: [
 		self @env0:dynamicInstVarAt: #'_cached' put: aValue.
 		^ aValue].
@@ -190,7 +195,7 @@ ModuleSpec >> __repr__ [
 	out @env0:nextPutAll: '(name='.
 	out @env0:nextPutAll: (repr @env0:value: (self @env0:dynamicInstVarAt: #'name')).
 	out @env0:nextPutAll: ', loader='.
-	out @env0:nextPutAll: (repr @env0:value: (self @env0:dynamicInstVarAt: #'loader')).
+	out @env0:nextPutAll: (repr @env0:value: self loader).
 	(org @env0:isNil @env0:or: [org @env0:== None]) @env0:ifFalse: [
 		out @env0:nextPutAll: ', origin='.
 		out @env0:nextPutAll: (repr @env0:value: org)].
@@ -226,6 +231,27 @@ ModuleSpec >> cached [
 	stored := (external @env1:___pyAttrLoad___: #'_get_cached')
 		@env1:___pyCallValue___: { origin } kw: nil.
 	self @env0:dynamicInstVarAt: #'_cached' put: stored.
+	^ stored
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+ModuleSpec >> loader [
+	"The spec's loader.  A stored one is answered before this is reached: a
+	load finds the dynamic instVar first, and falls through to this method
+	only when it is nil.
+
+	Nil is the loader ___stampBuiltinSpecOn___: leaves on a built-in module's
+	spec, made before importlib._bootstrap, which defines BuiltinImporter,
+	can be.  It answers BuiltinImporter, as CPython's ``sys.__spec__.loader''
+	does (importlib class >> ___builtinImporter___), or None while that cannot
+	be had."
+
+	| stored |
+	stored := self @env0:dynamicInstVarAt: #'loader'.
+	stored @env0:isNil ifFalse: [^ stored].
+	stored := importlib @env0:___builtinImporter___.
+	stored @env0:isNil ifTrue: [^ None].
 	^ stored
 
 ]

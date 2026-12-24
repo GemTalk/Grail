@@ -1464,6 +1464,35 @@ importlib class >> ___builtinImplementationAncestors___ [
 ]
 
 { #category : 'Grail-Module Registry' }
+importlib class >> ___builtinImporter___ [
+	"importlib._bootstrap.BuiltinImporter, the loader of a built-in module, or
+	nil while it cannot be had.
+
+	A built-in module is made before any Python module can be, so the spec
+	___stampBuiltinSpecOn___: gives it has no loader, and ModuleSpec >> loader
+	asks here when that loader is read.  The first such read of a session
+	imports importlib._bootstrap.  A read while that import runs answers nil,
+	and so does an import that fails; neither is remembered.
+
+	Kept in SessionTemps rather than stored in the spec: a built-in module's
+	spec can be committed with the module, and a class from a module one
+	install deployed must not outlive the next install."
+
+	| temps found |
+	temps := SessionTemps current.
+	found := temps at: #'GrailBuiltinImporterClass' otherwise: nil.
+	found isNil ifFalse: [^ found].
+	found := [(((builtins ___instance___)
+			@env1:___import__: { 'importlib._bootstrap' } kw: nil)
+				@env1:___pyAttrLoad___: #'_bootstrap')
+					@env1:___pyAttrLoad___: #'BuiltinImporter']
+		on: AbstractException do: [:e | e return: nil].
+	found isNil ifFalse: [temps at: #'GrailBuiltinImporterClass' put: found].
+	^ found
+
+]
+
+{ #category : 'Grail-Module Registry' }
 importlib class >> ___builtinsModuleOrNil___ [
 	"The builtins MODULE instance from sys.modules, or nil before it is
 	registered.  Distinct from the PyModuleDict VIEW of it that
@@ -16338,15 +16367,19 @@ importlib class >> ___stampBuiltinSpecOn___: aModule [
 	__main__ has __spec__ None, and argparse names the program from
 	sys.argv[0] only when it is (#2958, ___loadEmptyMainModule___)."
 
-	| nm locs |
+	| nm locs spec |
 	aModule isNil ifTrue: [^ self].
 	[(aModule @env0:dynamicInstVarAt: #'__spec__') isNil ifFalse: [^ self].
 	nm := [aModule @env1:__name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	nm isNil ifTrue: [^ self].
 	nm asString = '__main__' ifTrue: [^ self].
 	locs := self ___nativePackageLocationsFor___: aModule named: nm.
-	aModule @env0:dynamicInstVarAt: #'__spec__'
-		put: (self ___specFor___: nm origin: 'built-in' loader: nil locations: locs).
+	spec := self ___specFor___: nm origin: 'built-in' loader: nil locations: locs.
+	"Its loader is BuiltinImporter, which a Python module defines, and this
+	module may be made before any Python module can be.  So the loader is left
+	nil, which ModuleSpec >> loader reads as BuiltinImporter."
+	spec @env0:dynamicInstVarAt: #'loader' put: nil.
+	aModule @env0:dynamicInstVarAt: #'__spec__' put: spec.
 	(locs notNil
 		and: [(aModule @env0:includesKey: #'__path__') not
 		and: [(aModule @env0:dynamicInstVarAt: #'__path__') isNil]])

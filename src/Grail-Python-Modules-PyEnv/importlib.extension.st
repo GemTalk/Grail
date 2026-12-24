@@ -802,6 +802,18 @@ importlib class >> ___isUnimportedSubmodule___: aValue named: aDottedName [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___loadDynamic___: aName _: aPath [
+	"The extension module at aPath, loaded as aName by Grail's CPython shim:
+	what _imp.create_dynamic answers, and so ExtensionFileLoader's
+	create_module.  A load that fails is an ImportError (importlib class >>
+	loadDynamicModuleNamed:fromPath:)."
+
+	^ self @env0:loadDynamicModuleNamed: aName @env0:asString
+		fromPath: aPath @env0:asString
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___loadedParentOf___: aName [
 	"The parent module of a dotted name if it is loaded, else nil -- nil also
 	for a top-level name, and for None in sys.modules, which ___parentModule___:of:

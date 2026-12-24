@@ -6,15 +6,16 @@ builtins finds them: ``eval('__name__', {})'' is 'builtins', and a snippet
 run with ``exec(src, {})'' that tests ``if __name__ == '__main__':'' reads
 'builtins' rather than raising NameError.  Grail's dict held only __spec__.
 
-__loader__ is the one value that differs: CPython's is BuiltinImporter, which
-Grail does not have (sys.__loader__ is None too), so it is pinned as a known
-divergence rather than left out.
+__loader__ is BuiltinImporter in both.  Its repr differs only in the module
+name, because CPython freezes importlib._bootstrap as _frozen_importlib, so
+the check compares the class's name and identity rather than its repr.
 
 Every EXPECTED check holds under CPython 3.14, which is what makes it
 evidence.
 """
 
 import builtins
+import importlib.machinery
 
 r = {}
 
@@ -56,7 +57,8 @@ r['exec_def_reads_builtins'] = _err(_exec_def)
 r['own_globals_win'] = (eval('__name__', {'__name__': 'mine'}), __name__ == 'builtins')
 r['attributes_agree'] = (builtins.__name__, builtins.__package__)
 r['vars_agrees'] = _err(lambda: vars(builtins)['__name__'])
-r['loader'] = _err(lambda: repr(builtins.__dict__['__loader__']))
+r['loader'] = _err(lambda: (d['__loader__'].__name__,
+                             d['__loader__'] is importlib.machinery.BuiltinImporter))
 
 
 EXPECTED = {
@@ -69,12 +71,10 @@ EXPECTED = {
     'own_globals_win': ('mine', False),
     'attributes_agree': ('builtins', ''),
     'vars_agrees': 'builtins',
+    'loader': ('BuiltinImporter', True),
 }
 
-KNOWN_DIVERGENCES = {
-    # CPython: "<class '_frozen_importlib.BuiltinImporter'>"; Grail has none.
-    'loader': 'None',
-}
+KNOWN_DIVERGENCES = {}
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])
 SUMMARY = '%d checks, %d disagreeing %r, keys match: %s' % (

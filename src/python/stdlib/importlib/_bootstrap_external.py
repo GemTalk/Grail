@@ -178,8 +178,9 @@ def _install(_bootstrap_module):
 # asked for, so importing this module -- which the warnings machinery does --
 # does not import machinery.
 _MACHINERY_NAMES = ('NamespaceLoader', 'SourceFileLoader', 'FileFinder',
-                    'PathFinder', 'SOURCE_SUFFIXES', 'BYTECODE_SUFFIXES',
-                    'EXTENSION_SUFFIXES')
+                    'PathFinder', 'ExtensionFileLoader',
+                    'WindowsRegistryFinder', 'SOURCE_SUFFIXES',
+                    'BYTECODE_SUFFIXES', 'EXTENSION_SUFFIXES')
 
 
 def __getattr__(name):

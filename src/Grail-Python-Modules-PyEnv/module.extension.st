@@ -2084,11 +2084,22 @@ module >> __len__ [
 { #category : 'Grail-Accessors' }
 module >> __loader__ [
 	"None-as-absent (cf. __path__) — a bare read must not raise when
-	the slot is unset."
+	the slot is unset.
 
-	^ (self @env0:includesKey: #__loader__)
+	A built-in module sets none of its own, so it answers the loader its spec
+	names, BuiltinImporter (ModuleSpec >> loader), as CPython's
+	``sys.__loader__'' does."
+
+	| stored spec |
+	stored := (self @env0:includesKey: #__loader__)
 		ifTrue: [self @env0:at: #__loader__]
-		ifFalse: [None]
+		ifFalse: [None].
+	stored == None ifFalse: [^ stored].
+	spec := self @env0:dynamicInstVarAt: #'__spec__'.
+	((spec @env0:isKindOf: ModuleSpec)
+		and: [(spec @env0:dynamicInstVarAt: #'loader') @env0:isNil])
+			ifFalse: [^ None].
+	^ spec loader
 
 ]
 
