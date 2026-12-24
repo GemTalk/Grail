@@ -205,6 +205,15 @@ MemberDescriptorType = member_descriptor
 del member_descriptor
 
 
+def _require_self(self, cls, method):
+    """CPython's refusal when a method read off one of the built-in callable
+    types below is called with something that is not one of its instances:
+    ``types.MethodDescriptorType.__call__(42)''."""
+    if not isinstance(self, cls):
+        raise TypeError("descriptor '%s' requires a '%s' object but received a '%s'"
+                        % (method, cls.__name__, type(self).__name__))
+
+
 class _FunctionTypeMeta(type):
     """isinstance support for FunctionType against Grail's own callables.
 
@@ -623,10 +632,13 @@ class FunctionType(metaclass=_FunctionTypeMeta):
     # Declared so the class ANSWERS the protocol a function has: Callable's
     # __subclasshook__ reads ``__call__`` off each MRO class's __dict__, and
     # issubclass(FunctionType, Callable) is True in CPython (test_typing's
-    # test_self_subclass).  Never invoked -- no instance of this class exists;
-    # every real function is one of the Grail callables the metaclass admits.
+    # test_self_subclass).  No instance of this class exists -- every real
+    # function is one of the Grail callables the metaclass admits -- but it is
+    # called when read off the TYPE, ``type(f).__call__(f, *args)'', and then
+    # calls the function.
     def __call__(self, /, *args, **kwargs):
-        raise TypeError("'function' object is not callable")
+        _require_self(self, FunctionType, '__call__')
+        return self(*args, **kwargs)
 
     # A function is a descriptor: read off a class through an instance, it
     # binds.  The work is the function's own __get__ (each kind of Grail
@@ -783,9 +795,11 @@ class BuiltinFunctionType(metaclass=_BuiltinFunctionTypeMeta):
 
     # As FunctionType's: Callable's __subclasshook__ reads ``__call__`` off
     # ``type(len)``'s MRO, so without it ``isinstance(len, Callable)`` is False.
-    # Never invoked -- every real builtin is a BoundMethod that reports this.
+    # Every real builtin is a BoundMethod that reports this, so it is reached
+    # only as ``type(len).__call__(len, *args)'', which calls the builtin.
     def __call__(self, /, *args, **kwargs):
-        raise TypeError("'builtin_function_or_method' object is not callable")
+        _require_self(self, BuiltinFunctionType, '__call__')
+        return self(*args, **kwargs)
 
 
 BuiltinFunctionType.__name__ = 'builtin_function_or_method'
@@ -808,38 +822,49 @@ BuiltinMethodType = BuiltinFunctionType
 # the next import over a database that holds the old one (importlib's
 # base-change refusal), which every existing install would meet.  So the
 # protocol is spelled out in each rather than inherited from a shared base.
-# None of the methods is ever invoked -- every real instance is a Grail
-# callable reporting the type -- they are what reads them off the TYPE needs:
-# Callable's __subclasshook__ wants __call__, and inspect.ismethoddescriptor()
-# wants __get__.
+# Every real instance is a Grail callable reporting the type, with a __get__
+# and a call of its own; these are what reads them off the TYPE needs.
+# Callable's __subclasshook__ wants __call__, inspect.ismethoddescriptor()
+# wants __get__, and both are CALLED that way, with the instance first:
+# inspect's _descriptor_get is ``type(d).__get__(d, obj, type(obj))'', which is
+# how signature() reads a ``__call__ = str.join'' through an instance.  They
+# raised, so signature() of such an instance did too.  Each checks what it was
+# handed, as CPython's do, and then asks the instance.
 
 class WrapperDescriptorType(metaclass=_BuiltinFunctionTypeMeta):
     def __call__(self, /, *args, **kwargs):
-        raise TypeError("'wrapper_descriptor' object is not callable")
+        _require_self(self, WrapperDescriptorType, '__call__')
+        return self(*args, **kwargs)
 
     def __get__(self, instance, owner=None):
-        raise TypeError("'wrapper_descriptor' object is not a descriptor")
+        _require_self(self, WrapperDescriptorType, '__get__')
+        return getattr(self, '__get__')(instance, owner)
 
 
 class MethodWrapperType(metaclass=_BuiltinFunctionTypeMeta):
     def __call__(self, /, *args, **kwargs):
-        raise TypeError("'method-wrapper' object is not callable")
+        _require_self(self, MethodWrapperType, '__call__')
+        return self(*args, **kwargs)
 
 
 class MethodDescriptorType(metaclass=_BuiltinFunctionTypeMeta):
     def __call__(self, /, *args, **kwargs):
-        raise TypeError("'method_descriptor' object is not callable")
+        _require_self(self, MethodDescriptorType, '__call__')
+        return self(*args, **kwargs)
 
     def __get__(self, instance, owner=None):
-        raise TypeError("'method_descriptor' object is not a descriptor")
+        _require_self(self, MethodDescriptorType, '__get__')
+        return getattr(self, '__get__')(instance, owner)
 
 
 class ClassMethodDescriptorType(metaclass=_BuiltinFunctionTypeMeta):
     def __call__(self, /, *args, **kwargs):
-        raise TypeError("'classmethod_descriptor' object is not callable")
+        _require_self(self, ClassMethodDescriptorType, '__call__')
+        return self(*args, **kwargs)
 
     def __get__(self, instance, owner=None):
-        raise TypeError("'classmethod_descriptor' object is not a descriptor")
+        _require_self(self, ClassMethodDescriptorType, '__get__')
+        return getattr(self, '__get__')(instance, owner)
 
 
 for _cls, _name in ((WrapperDescriptorType, 'wrapper_descriptor'),
