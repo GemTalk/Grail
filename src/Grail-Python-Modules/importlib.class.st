@@ -7220,6 +7220,54 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___installMergedArityForwarders___: copiedSelectors on: aClass from: aSource [
+	"The fixed-arity entry points of a VARARGS method the merge just copied onto
+	aClass from aSource, where aClass's own chain answers that arity and aSource
+	comes first in the MRO.
+
+	A def with defaults or *args compiles to ``_m:kw:'' alone, so a fixed-arity
+	send -- ``d.pop(k)'' is ``pop:'' -- finds whatever the chain has under
+	``pop:''.  In a class body, ClassDefAst gives the def ``m:'', ``m:_:'' ...
+	forwarders into the varargs body wherever the superclass implements them
+	(Behavior >> ___grailSuperImplements___:, §9.36).  A MIXIN's def never got
+	them: its own superclass is PythonInstance, which implements nothing of the
+	name, so there was nothing to copy here, and ``class
+	ImmutableDict(ImmutableDictMixin, dict)'' ran dict's pop and setdefault
+	instead of the mixin's refusals.  So the merge asks the same question of
+	aClass, and compiles the same forwarders, filed in the same category.
+
+	Every arity the chain answers is forwarded, not only those the def accepts:
+	the varargs body raises CPython's TypeError for an argument count it does
+	not take, where falling through to the chain would run the base method.
+	Only where aSource precedes the chain's definer (___primaryChainProvides___:
+	answering false is what says so), and never over a selector aClass or
+	aSource already has, or one an earlier class of the MRO binds.
+
+	Every arity is decided before any forwarder is compiled: a forwarder is
+	itself a binding of the name on aClass, which ___mroBinds___: would then
+	report for the next arity, so compiling ``pop:'' first refused ``pop:_:''."
+
+	copiedSelectors do: [:sel | | s stem arities |
+		s := sel asString.
+		((s size > 4) and: [(s at: 1) == $_ and: [s endsWith: ':kw:']]) ifTrue: [
+			stem := s copyFrom: 2 to: s size - 4.
+			arities := OrderedCollection new.
+			(self ___pythonNameFamilyOf___: sel) doWithIndex: [:fixed :i |
+				(fixed ~~ sel
+					and: [(aClass includesSelector: fixed environmentId: 1) not
+					and: [(aSource includesSelector: fixed environmentId: 1) not
+					and: [(aClass @env1:___grailSuperImplements___: fixed)
+					and: [(self ___primaryChainProvides___: fixed forClass: aClass mergingFrom: aSource) not
+					and: [(self ___mroBinds___: fixed forClass: aClass precedes: aSource) not]]]]])
+					ifTrue: [arities add: i - 1]].
+			arities do: [:n |
+				aClass @env1:___compileMethod: (self ___mergedArityForwarderSource___: stem arity: n)
+					category: 'Grail-Fixed Arity Forwarders']]].
+	^ aClass
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___installMethod___: aMethod in: aClass as: aSelector category: aCategory [
 	"Put aMethod in aClass's env-1 dictionary under aSelector -- which need not
@@ -11679,6 +11727,29 @@ importlib class >> ___mergeCommittedFunctionSlots___ [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___mergedArityForwarderSource___: aStem arity: nArgs [
+	"FunctionDefAst >> generateInstanceFixedArityForwarderSource:'s forwarder,
+	for a def the merge has only the compiled name of."
+
+	| stream |
+	stream := AppendStream on: Unicode7 new.
+	nArgs = 0
+		ifTrue: [stream nextPutAll: aStem]
+		ifFalse: [
+			stream nextPutAll: aStem; nextPutAll: ': ___fa1'.
+			2 to: nArgs do: [:i |
+				stream nextPutAll: ' _: ___fa'; nextPutAll: i printString]].
+	stream lf; nextPutAll: '<grailCallForwarder>'; lf.
+	stream nextPutAll: '^ self _'; nextPutAll: aStem; nextPutAll: ': {'.
+	1 to: nArgs do: [:i |
+		i > 1 ifTrue: [stream nextPutAll: '. '].
+		stream nextPutAll: '___fa'; nextPutAll: i printString].
+	stream nextPutAll: '} kw: nil'.
+	^ stream contents
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases [
 	"The raw-bases form, for callers that have not resolved them -- type() and
 	the enum functional API.  Resolves here and hands both lists on.  A class
@@ -11893,7 +11964,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 							to: aClass
 					]
 				].
-				self ___copyShadowsOf___: copied in: md from: walker to: aClass
+				self ___copyShadowsOf___: copied in: md from: walker to: aClass.
+				self ___installMergedArityForwarders___: copied on: aClass from: walker
 			].
 			"Class-side merge: a secondary base's class attributes live in
 			class-side accessor pairs plus per-metaclass instVar VALUES
@@ -13436,14 +13508,28 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	not -- ``class HelloEnum(EnumMixin, StrEnum)'' linearizes as HelloEnum,
 	EnumMixin, Enum, StrEnum, str where CPython has StrEnum, str, ReprEnum,
 	Enum -- and trusting it there copied Enum's __eq__ over str's, so
-	``HelloEnum.eight == '8''' went False (test_enum test_strenum)."
+	``HelloEnum.eight == '8''' went False (test_enum test_strenum).
 
-	| walker family mro sourceIdx |
+	And for DICT, whose Smalltalk classes -- PyDict and the kernel dictionaries
+	above it, KeyValueDictionary chief among them -- are one class to Python,
+	the ``dict'' the linearization holds, with nothing between it and object.
+	Only PyDict is IN the linearization, so the kernel classes carrying dict's
+	methods were never found there and always blocked: a base written left of
+	a dict storage base lost every name dict has.  ``class C(Sized,
+	OrderedDict)'' ran OrderedDict's __init__ with Sized's argument
+	(test_ordered_dict's PySimpleLRUCacheTests), and ``class
+	ImmutableDict(ImmutableDictMixin, dict)'' stayed mutable.  So each of them
+	stands where dict does.  Safe only because dict's own methods do not
+	dispatch to the names a mixin now overrides: KeyValueDictionary >>
+	___pyUpdate___: says so for its initialiser."
+
+	| walker family mro sourceIdx dictIdx |
 	family := self ___pythonNameFamilyOf___: aSelector.
 	mro := (aSource isKindOf: Behavior)
 		ifTrue: [[self ___mroOf___: aClass] on: Error do: [:e | e return: #()]]
 		ifFalse: [#()].
 	sourceIdx := mro indexOf: aSource.
+	dictIdx := mro indexOf: PyDict.
 	walker := aClass.
 	[(walker ~~ nil) and: [(walker ~~ PythonInstance) and: [walker ~~ Object]]]
 		whileTrue: [
@@ -13465,9 +13551,11 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 				ifTrue: [md includesKey: aSelector]
 				ifFalse: [
 					(sourceIdx > 0
-						and: [(mro indexOf: walker) > sourceIdx
-						and: [(walker includesSelector: #'___pyDefinedClass___' environmentId: 1)
-							or: [walker == BaseException or: [walker inheritsFrom: BaseException]]]])
+						and: [((mro indexOf: walker) > sourceIdx
+							and: [(walker includesSelector: #'___pyDefinedClass___' environmentId: 1)
+								or: [walker == BaseException or: [walker inheritsFrom: BaseException]]])
+						or: [dictIdx > sourceIdx
+							and: [walker == PyDict or: [PyDict inheritsFrom: walker]]]])
 						ifTrue: [false]
 						ifFalse: [
 							((aSource isKindOf: Behavior)

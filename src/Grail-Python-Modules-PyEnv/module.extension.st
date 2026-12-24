@@ -1590,6 +1590,17 @@ module >> ___pyTypeNameForError___ [
 
 ]
 
+{ #category : 'Python-Mutation Methods' }
+module >> ___pyUpdate___: other [
+	"dict's update routes that a module inherits (the varargs _update:kw: of
+	``globals().update(a, b=1)'') come here rather than to update: --
+	KeyValueDictionary >> ___pyUpdate___: says why -- so send them on to
+	module's own update:, which stores globals where NameAst reads them."
+
+	^ self update: other
+
+]
+
 { #category : 'Grail-Annotations' }
 module >> ___removeAnnotationGlobal___: aSymbol [
 	"Take aSymbol out of the namespace when it is there."
