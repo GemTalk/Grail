@@ -443,12 +443,81 @@ KeyValueDictionary >> ___pyMergeKeywords___: aMapping for: aCallee [
 
 { #category : 'Grail-Mutation Methods' }
 KeyValueDictionary >> ___pyUpdate___: other [
-	"update: under a Grail-internal selector, for codegen: a dict display ``{**m}'' and a call's ``**m'' beside named keywords.
-	Generated code must not send its own plumbing in env 1 under a selector
-	that decodes as a Python name, or a sender search cannot tell it from a
-	Python ``.update(...)'' call (issue #1155)."
+	"dict.update's work, under a Grail-internal selector that Python cannot
+	override.  update:, _update:kw:, __ior__: and __init__: all come here.
 
-	^ self update: other
+	Codegen sends it too, for a dict display ``{**m}'' and a call's ``**m''
+	beside named keywords: generated code must not send its own plumbing in
+	env 1 under a selector that decodes as a Python name, or a sender search
+	cannot tell it from a Python ``.update(...)'' call (issue #1155).
+
+	THE INITIALISER MUST NOT DISPATCH TO ``update''.  It sent ``self update:'',
+	so a dict subclass's own update was run by dict.__init__, where CPython's
+	dict_merge runs none: werkzeug's ``ImmutableDict(ImmutableDictMixin,
+	dict)'' would refuse its own construction from a list of pairs, and
+	``CallbackDict(UpdateDictMixin, dict)'' would call on_update before
+	__init__ had set it.  Neither showed while a base written left of a dict
+	storage base lost every name dict has (importlib >>
+	___primaryChainProvides___:forClass:mergingFrom:).  A Smalltalk subclass
+	that merges differently -- module, ClassBodyLocals -- overrides THIS
+	selector, so each route still reaches it.  (__init__: still copies a plain
+	dict source from its storage itself, without coming here.)"
+
+	| keysMethod keysIter iter done k idx ver pairs |
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((other isKindOf: KeyValueDictionary) and: [(other isKindOf: module) == false]) ifTrue: [
+		"CPython raises RuntimeError if `other` is structurally mutated while it
+		is being merged -- a key's __eq__/__hash__, run as THIS dict inserts,
+		can clear or resize `other` (test_dict test_merge_and_mutate).  Snapshot
+		the pairs first (so the live-storage walk can't fault on the mutation),
+		then insert, re-checking `other`'s structural version after each step."
+		ver := (other @env0:respondsTo: #'___version___')
+			ifTrue: [other @env0:___version___] ifFalse: [nil].
+		pairs := OrderedCollection @env0:new.
+		other @env0:keysAndValuesDo: [:key :value |
+			pairs @env0:add: key. pairs @env0:add: value].
+		1 @env0:to: (pairs @env0:size @env0:- 1) by: 2 do: [:i |
+			self @env0:at: (pairs @env0:at: i) put: (pairs @env0:at: i @env0:+ 1).
+			(ver @env0:notNil @env0:and: [(other @env0:___version___) @env0:~= ver]) ifTrue: [
+				^ RuntimeError ___signal___: 'dictionary changed size during iteration']].
+		^ None].
+	"Python mapping protocol: other exposes keys + __getitem__
+	(PyInstanceDict, user mappings) -- mirrors ___fromMapping___."
+	"A module has no keys() of its own (#3066): the one it inherits from the
+	kernel dictionaries must not make it a mapping, so it takes the pairs
+	path and is refused as not iterable, as CPython's update refuses it."
+	keysMethod := ((other isKindOf: module)
+			and: [(other ___hasProtocolForCall___: 'keys') == false])
+		ifTrue: [#__noKeys__]
+		ifFalse: [[other keys]
+			@env0:on: (MessageNotUnderstood @env0:, AttributeError) do: [:ex | ex @env0:return: #__noKeys__]].
+	(keysMethod == #__noKeys__) ifFalse: [
+		keysIter := keysMethod __iter__.
+		done := false.
+		[done] @env0:whileFalse: [
+			[k := keysIter __next__.
+			self @env0:at: k put: (other __getitem__: k)]
+				@env0:on: StopIteration do: [:ex | done := true]].
+		^ None].
+	"Iterable of 2-element pairs, via the __iter__ protocol.  A plain
+	do: here was an uncatchable MNU for d.update(None) / d.update(42)
+	(test_dict, mapping_tests)."
+	((other @env0:class
+		@env0:whichClassIncludesSelector: #'__iter__' environmentId: 1) ~~ nil) ifFalse: [
+		TypeError ___signal___: '''' @env0:, other @env0:class @env0:name @env0:asString
+			@env0:, ''' object is not iterable'].
+	iter := other __iter__.
+	idx := 0.
+	done := false.
+	[done] @env0:whileFalse: [
+		[| pair |
+		pair := dict ___updateSeqPairAt___: idx from: iter __next__.
+		self @env0:at: (pair @env0:at: 1) put: (pair @env0:at: 2).
+		idx := idx @env0:+ 1]
+			@env0:on: StopIteration do: [:ex | done := true]].
+	^ None
+
 
 ]
 
@@ -815,7 +884,7 @@ KeyValueDictionary >> __init__: source [
 	subclass whose __init__ chained ``super().__init__(zip(...))'' -- or a
 	generator, or any iterator -- died on an uncatchable MessageNotUnderstood
 	(test_pprint test_default_dict, through collections.defaultdict)."
-	self update: source.
+	self ___pyUpdate___: source.
 	^ None
 
 ]
@@ -825,7 +894,7 @@ KeyValueDictionary >> __ior__: other [
 	"PEP 584 in-place merge ``self |= other'' — like update(), accepts a
 	mapping OR an iterable of key/value pairs; returns self."
 
-	self update: other.
+	self ___pyUpdate___: other.
 	^ self
 
 ]
@@ -988,7 +1057,7 @@ KeyValueDictionary >> _update: positional kw: kwargs [
 		^ TypeError ___signal___: 'update expected at most 1 argument, got '
 			@env0:, positional @env0:size @env0:printString].
 	positional @env0:isEmpty ifFalse: [
-		self update: (positional @env0:at: 1)
+		self ___pyUpdate___: (positional @env0:at: 1)
 	].
 	(kwargs @env0:isNil not and: [kwargs @env0:isEmpty not]) ifTrue: [
 		kwargs @env0:keysAndValuesDo: [:key :value |
@@ -1142,62 +1211,10 @@ KeyValueDictionary >> setdefault: key _: default [
 
 { #category : 'Grail-Mutation Methods' }
 KeyValueDictionary >> update: other [
-	"Update the dictionary with key/value pairs from other, overwriting existing keys"
+	"Update the dictionary with key/value pairs from other, overwriting existing
+	keys.  The work is ___pyUpdate___:'s, which says why."
 
-	| keysMethod keysIter iter done k idx ver pairs |
-	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
-	(#3066)."
-	((other isKindOf: KeyValueDictionary) and: [(other isKindOf: module) == false]) ifTrue: [
-		"CPython raises RuntimeError if `other` is structurally mutated while it
-		is being merged -- a key's __eq__/__hash__, run as THIS dict inserts,
-		can clear or resize `other` (test_dict test_merge_and_mutate).  Snapshot
-		the pairs first (so the live-storage walk can't fault on the mutation),
-		then insert, re-checking `other`'s structural version after each step."
-		ver := (other @env0:respondsTo: #'___version___')
-			ifTrue: [other @env0:___version___] ifFalse: [nil].
-		pairs := OrderedCollection @env0:new.
-		other @env0:keysAndValuesDo: [:key :value |
-			pairs @env0:add: key. pairs @env0:add: value].
-		1 @env0:to: (pairs @env0:size @env0:- 1) by: 2 do: [:i |
-			self @env0:at: (pairs @env0:at: i) put: (pairs @env0:at: i @env0:+ 1).
-			(ver @env0:notNil @env0:and: [(other @env0:___version___) @env0:~= ver]) ifTrue: [
-				^ RuntimeError ___signal___: 'dictionary changed size during iteration']].
-		^ None].
-	"Python mapping protocol: other exposes keys + __getitem__
-	(PyInstanceDict, user mappings) -- mirrors ___fromMapping___."
-	"A module has no keys() of its own (#3066): the one it inherits from the
-	kernel dictionaries must not make it a mapping, so it takes the pairs
-	path and is refused as not iterable, as CPython's update refuses it."
-	keysMethod := ((other isKindOf: module)
-			and: [(other ___hasProtocolForCall___: 'keys') == false])
-		ifTrue: [#__noKeys__]
-		ifFalse: [[other keys]
-			@env0:on: (MessageNotUnderstood @env0:, AttributeError) do: [:ex | ex @env0:return: #__noKeys__]].
-	(keysMethod == #__noKeys__) ifFalse: [
-		keysIter := keysMethod __iter__.
-		done := false.
-		[done] @env0:whileFalse: [
-			[k := keysIter __next__.
-			self @env0:at: k put: (other __getitem__: k)]
-				@env0:on: StopIteration do: [:ex | done := true]].
-		^ None].
-	"Iterable of 2-element pairs, via the __iter__ protocol.  A plain
-	do: here was an uncatchable MNU for d.update(None) / d.update(42)
-	(test_dict, mapping_tests)."
-	((other @env0:class
-		@env0:whichClassIncludesSelector: #'__iter__' environmentId: 1) ~~ nil) ifFalse: [
-		TypeError ___signal___: '''' @env0:, other @env0:class @env0:name @env0:asString
-			@env0:, ''' object is not iterable'].
-	iter := other __iter__.
-	idx := 0.
-	done := false.
-	[done] @env0:whileFalse: [
-		[| pair |
-		pair := dict ___updateSeqPairAt___: idx from: iter __next__.
-		self @env0:at: (pair @env0:at: 1) put: (pair @env0:at: 2).
-		idx := idx @env0:+ 1]
-			@env0:on: StopIteration do: [:ex | done := true]].
-	^ None
+	^ self ___pyUpdate___: other
 
 ]
 

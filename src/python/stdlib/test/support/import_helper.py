@@ -157,6 +157,31 @@ def _import_without_accelerators(name, blocked):
                 sys.modules[each] = value
 
 
+class frozen_modules:
+    """Force frozen modules to be used (or not).
+
+    This only applies to modules that haven't been imported yet.
+    Also, some essential modules will always be imported frozen.
+
+    CPython 3.14's ``@contextlib.contextmanager'', written as a class like the
+    other helpers here.  Grail freezes nothing (see _imp), so the override it
+    sets switches nothing.
+    """
+
+    def __init__(self, enabled=True):
+        self._enabled = enabled
+
+    def __enter__(self):
+        import _imp
+        _imp._override_frozen_modules_for_tests(1 if self._enabled else -1)
+        return None
+
+    def __exit__(self, *exc):
+        import _imp
+        _imp._override_frozen_modules_for_tests(0)
+        return False
+
+
 def ensure_lazy_imports(module, names):
     # No-op: Grail does not model lazy import machinery.
     return None

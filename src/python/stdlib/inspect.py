@@ -3678,14 +3678,18 @@ def _getmembers(obj, predicate, getter):
     is_class = isinstance(obj, type)
     mro = ((obj,) + tuple(getmro(obj))) if is_class else ()
     names = list(dir(obj))
-    # DynamicClassAttributes hide from dir(), so collect them off the bases.
-    try:
-        for base in obj.__bases__:
-            for k, v in base.__dict__.items():
-                if isinstance(v, types.DynamicClassAttribute):
-                    names.append(k)
-    except AttributeError:
-        pass
+    # DynamicClassAttributes hide from dir(), so collect them off the bases --
+    # of a CLASS only, as CPython does: an instance's ``__bases__'' is whatever
+    # its __getattr__ makes of the name (test_getmembers_VirtualAttribute's B
+    # answers None for everything).
+    if is_class:
+        try:
+            for base in obj.__bases__:
+                for k, v in base.__dict__.items():
+                    if isinstance(v, types.DynamicClassAttribute):
+                        names.append(k)
+        except AttributeError:
+            pass
     results = []
     processed = set()
     for name in names:
@@ -3866,23 +3870,14 @@ def classify_class_attrs(cls):
                         if srch_obj is get_obj:
                             last_cls = srch_cls
                     for srch_cls in metamro:
-                        # CPython asks the metaclass's __getattr__ SLOT here,
-                        # unbound, as ``srch_cls.__getattr__(cls, name)''.
-                        # That call is not available in Grail: a metaclass is
-                        # an ordinary class object, so ``__getattr__'' comes
-                        # back BOUND and the two arguments arrive one too many
-                        # -- the name parameter binds to the class, and the
-                        # mismatch dies inside the attribute path as a
-                        # MessageNotUnderstood that Python cannot catch.
-                        #
-                        # A plain getattr on the metaclass asks the same
-                        # question -- does the attribute live here? -- and is
-                        # what a metaclass attribute looks like from Python.
-                        # It is narrower than CPython's, which deliberately
-                        # uses the __getattr__ HOOK to catch attributes a
-                        # metaclass computes rather than stores; Grail has no
-                        # such metaclass to ask.
-                        srch_obj = getattr(srch_cls, name, None)
+                        # CPython's: the metaclass's __getattr__ HOOK, unbound,
+                        # which finds an attribute a metaclass computes rather
+                        # than stores (test_classify_VirtualAttribute).  A
+                        # metaclass without one raises AttributeError here.
+                        try:
+                            srch_obj = srch_cls.__getattr__(cls, name)
+                        except AttributeError:
+                            continue
                         if srch_obj is get_obj:
                             last_cls = srch_cls
                     if last_cls is not None:

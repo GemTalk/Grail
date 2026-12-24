@@ -1590,6 +1590,17 @@ module >> ___pyTypeNameForError___ [
 
 ]
 
+{ #category : 'Python-Mutation Methods' }
+module >> ___pyUpdate___: other [
+	"dict's update routes that a module inherits (the varargs _update:kw: of
+	``globals().update(a, b=1)'') come here rather than to update: --
+	KeyValueDictionary >> ___pyUpdate___: says why -- so send them on to
+	module's own update:, which stores globals where NameAst reads them."
+
+	^ self update: other
+
+]
+
 { #category : 'Grail-Annotations' }
 module >> ___removeAnnotationGlobal___: aSymbol [
 	"Take aSymbol out of the namespace when it is there."
@@ -2073,11 +2084,22 @@ module >> __len__ [
 { #category : 'Grail-Accessors' }
 module >> __loader__ [
 	"None-as-absent (cf. __path__) — a bare read must not raise when
-	the slot is unset."
+	the slot is unset.
 
-	^ (self @env0:includesKey: #__loader__)
+	A built-in module sets none of its own, so it answers the loader its spec
+	names, BuiltinImporter (ModuleSpec >> loader), as CPython's
+	``sys.__loader__'' does."
+
+	| stored spec |
+	stored := (self @env0:includesKey: #__loader__)
 		ifTrue: [self @env0:at: #__loader__]
-		ifFalse: [None]
+		ifFalse: [None].
+	stored == None ifFalse: [^ stored].
+	spec := self @env0:dynamicInstVarAt: #'__spec__'.
+	((spec @env0:isKindOf: ModuleSpec)
+		and: [(spec @env0:dynamicInstVarAt: #'loader') @env0:isNil])
+			ifFalse: [^ None].
+	^ spec loader
 
 ]
 

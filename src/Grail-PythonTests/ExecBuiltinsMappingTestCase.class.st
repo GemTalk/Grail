@@ -76,8 +76,7 @@ ExecBuiltinsMappingTestCase >> testBuiltinsHoldsTheModuleDunders [
 	``eval('__name__', {})'' is 'builtins', and a snippet run with
 	``exec(src, {})'' that tests ``if __name__ == '__main__':'' reads it
 	instead of raising NameError (#1527).  tests/python/builtins_dict_dunders.py
-	holds the checks, agreeing with CPython 3.14 except the pinned __loader__
-	(Grail has no BuiltinImporter)."
+	holds the checks, agreeing with CPython 3.14, __loader__ included."
 
 	| fixture |
 	importlib @env1:modules removeKey: #'builtins_dict_dunders' ifAbsent: [].
@@ -86,7 +85,7 @@ ExecBuiltinsMappingTestCase >> testBuiltinsHoldsTheModuleDunders [
 		name: 'builtins_dict_dunders'.
 	self
 		assert: (fixture @env1:___pyAttrLoad___: #SUMMARY) asString
-		equals: '8 checks, 0 disagreeing [], keys match: True'
+		equals: '9 checks, 0 disagreeing [], keys match: True'
 
 ]
 

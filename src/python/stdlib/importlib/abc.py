@@ -47,9 +47,10 @@ class MetaPathFinder(metaclass=abc.ABCMeta):
     def invalidate_caches(self):
         """An optional method for clearing the finder's cache, if any."""
 
-# CPython registers BuiltinImporter, FrozenImporter and WindowsRegistryFinder
-# too; Grail's machinery has none of them.
+MetaPathFinder.register(machinery.BuiltinImporter)
+MetaPathFinder.register(machinery.FrozenImporter)
 MetaPathFinder.register(machinery.PathFinder)
+MetaPathFinder.register(machinery.WindowsRegistryFinder)
 
 
 class PathEntryFinder(metaclass=abc.ABCMeta):
@@ -90,8 +91,8 @@ class InspectLoader(Loader):
         return compile(data, path, 'exec', dont_inherit=True)
 
 
-# CPython registers BuiltinImporter and FrozenImporter too; Grail's machinery
-# has neither.
+InspectLoader.register(machinery.BuiltinImporter)
+InspectLoader.register(machinery.FrozenImporter)
 InspectLoader.register(machinery.NamespaceLoader)
 
 
@@ -112,6 +113,8 @@ class ExecutionLoader(InspectLoader):
         except ImportError:
             return self.source_to_code(source)
         return self.source_to_code(source, path)
+
+ExecutionLoader.register(machinery.ExtensionFileLoader)
 
 
 class FileLoader(ResourceLoader, ExecutionLoader):

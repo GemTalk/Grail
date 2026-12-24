@@ -1464,6 +1464,35 @@ importlib class >> ___builtinImplementationAncestors___ [
 ]
 
 { #category : 'Grail-Module Registry' }
+importlib class >> ___builtinImporter___ [
+	"importlib._bootstrap.BuiltinImporter, the loader of a built-in module, or
+	nil while it cannot be had.
+
+	A built-in module is made before any Python module can be, so the spec
+	___stampBuiltinSpecOn___: gives it has no loader, and ModuleSpec >> loader
+	asks here when that loader is read.  The first such read of a session
+	imports importlib._bootstrap.  A read while that import runs answers nil,
+	and so does an import that fails; neither is remembered.
+
+	Kept in SessionTemps rather than stored in the spec: a built-in module's
+	spec can be committed with the module, and a class from a module one
+	install deployed must not outlive the next install."
+
+	| temps found |
+	temps := SessionTemps current.
+	found := temps at: #'GrailBuiltinImporterClass' otherwise: nil.
+	found isNil ifFalse: [^ found].
+	found := [(((builtins ___instance___)
+			@env1:___import__: { 'importlib._bootstrap' } kw: nil)
+				@env1:___pyAttrLoad___: #'_bootstrap')
+					@env1:___pyAttrLoad___: #'BuiltinImporter']
+		on: AbstractException do: [:e | e return: nil].
+	found isNil ifFalse: [temps at: #'GrailBuiltinImporterClass' put: found].
+	^ found
+
+]
+
+{ #category : 'Grail-Module Registry' }
 importlib class >> ___builtinsModuleOrNil___ [
 	"The builtins MODULE instance from sys.modules, or nil before it is
 	registered.  Distinct from the PyModuleDict VIEW of it that
@@ -3765,6 +3794,10 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	previous build bound and this one did not, so the rebuilt module holds what
 	a fresh build of its source would: what CPython's fresh import gives, and
 	what CI's fresh extent gives.  Answers the names dropped.
+
+	The rebuild calls it BEFORE the body too, with nothing rebound, so that the
+	body runs without those globals, as a fresh build does (#3097); the call
+	after it then takes out only what the body itself left.
 
 	It used to keep them all, as importlib.reload() keeps the old names, and a
 	committed module then differed from its source for good, in every later
@@ -7217,6 +7250,54 @@ importlib class >> ___initModuleAttrsFrom___: aSpec on: aModule [
 		ifFalse: [aModule @env0:dynamicInstVarAt: #'__file__' put: none].
 	path notNil ifTrue: [aModule @env1:__path__: path].
 	^ aModule
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___installMergedArityForwarders___: copiedSelectors on: aClass from: aSource [
+	"The fixed-arity entry points of a VARARGS method the merge just copied onto
+	aClass from aSource, where aClass's own chain answers that arity and aSource
+	comes first in the MRO.
+
+	A def with defaults or *args compiles to ``_m:kw:'' alone, so a fixed-arity
+	send -- ``d.pop(k)'' is ``pop:'' -- finds whatever the chain has under
+	``pop:''.  In a class body, ClassDefAst gives the def ``m:'', ``m:_:'' ...
+	forwarders into the varargs body wherever the superclass implements them
+	(Behavior >> ___grailSuperImplements___:, §9.36).  A MIXIN's def never got
+	them: its own superclass is PythonInstance, which implements nothing of the
+	name, so there was nothing to copy here, and ``class
+	ImmutableDict(ImmutableDictMixin, dict)'' ran dict's pop and setdefault
+	instead of the mixin's refusals.  So the merge asks the same question of
+	aClass, and compiles the same forwarders, filed in the same category.
+
+	Every arity the chain answers is forwarded, not only those the def accepts:
+	the varargs body raises CPython's TypeError for an argument count it does
+	not take, where falling through to the chain would run the base method.
+	Only where aSource precedes the chain's definer (___primaryChainProvides___:
+	answering false is what says so), and never over a selector aClass or
+	aSource already has, or one an earlier class of the MRO binds.
+
+	Every arity is decided before any forwarder is compiled: a forwarder is
+	itself a binding of the name on aClass, which ___mroBinds___: would then
+	report for the next arity, so compiling ``pop:'' first refused ``pop:_:''."
+
+	copiedSelectors do: [:sel | | s stem arities |
+		s := sel asString.
+		((s size > 4) and: [(s at: 1) == $_ and: [s endsWith: ':kw:']]) ifTrue: [
+			stem := s copyFrom: 2 to: s size - 4.
+			arities := OrderedCollection new.
+			(self ___pythonNameFamilyOf___: sel) doWithIndex: [:fixed :i |
+				(fixed ~~ sel
+					and: [(aClass includesSelector: fixed environmentId: 1) not
+					and: [(aSource includesSelector: fixed environmentId: 1) not
+					and: [(aClass @env1:___grailSuperImplements___: fixed)
+					and: [(self ___primaryChainProvides___: fixed forClass: aClass mergingFrom: aSource) not
+					and: [(self ___mroBinds___: fixed forClass: aClass precedes: aSource) not]]]]])
+					ifTrue: [arities add: i - 1]].
+			arities do: [:n |
+				aClass @env1:___compileMethod: (self ___mergedArityForwarderSource___: stem arity: n)
+					category: 'Grail-Fixed Arity Forwarders']]].
+	^ aClass
 
 ]
 
@@ -11111,7 +11192,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 
 	| moduleAst moduleClass moduleInstance
 	  srcString srcHash hashes hashState stateMap previousHash rebuiltInPlace imported buildChanged local rerun
-	  earlyEntry previousEntry previousRecord parentBinding unload unloaded staleDefs rebound |
+	  earlyEntry previousEntry previousRecord parentBinding unload unloaded staleDefs rebound withheld |
 	"Both entry points must set the stack-error flavour: this is the path fixtures
 	 and the test harnesses take, and ___canonicalGenerationCheck___ is the path an
 	 ordinary import takes.  See ___ensureStackErrorFlavour___."
@@ -11463,6 +11544,24 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 			previousHash isNil
 				ifTrue: [hashes removeKey: moduleName ifAbsent: []]
 				ifFalse: [hashes at: moduleName put: previousHash]]].
+	"A deployed module rebuilt in place runs without the globals only the
+	previous build bound, as a fresh build does (#3097): they are taken out
+	before the body, so a body that reads its own namespace before binding a
+	name finds nothing the previous build left.  Taken out only after it, they
+	were in sight while it ran, and socket.py's
+	``IntEnum._convert_('AddressFamily', __name__, ...)'', which collects every
+	AF_ name in the module's globals, found the AF_UNIX that _socket no longer
+	defines, made it a member and stored it back -- a store of the body's own,
+	so the drop kept it, and socket.socketpair() then asked for family 1.
+	It is the same drop, with nothing rebound yet: what that keeps stays in
+	sight (a store from outside, a package's submodule, the import system's
+	dunders, a name the new source binds by a statement), and the drop after
+	the body takes out only what the body itself left.  Done before the body's
+	bookkeeping begins, which only the protected run below undoes."
+	withheld := (rebuiltInPlace and: [rerun not and: [moduleName ~= '__main__']])
+		ifTrue: [self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
+			path: pathString rebound: #() staleDefs: staleDefs]
+		ifFalse: [#()].
 	self ___pushInitializingModule___: moduleName.
 	self ___claimModuleInit___: moduleName.
 	self ___beginDepCollection___: moduleName.
@@ -11517,10 +11616,13 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	"What it dropped and stored is noted until the check passes: a refused
 	rebuild's install releases what only those globals hold
 	(___grailNoteRebuildOf___:instance:dropped:bound:)."
+	"What it dropped is what was withheld before the body and not bound again,
+	with whatever the drop after it takes out."
 	rebound ifNotNil: [:s |
 		self ___grailNoteRebuildOf___: moduleName instance: moduleInstance
-			dropped: (self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
-				path: pathString rebound: s staleDefs: staleDefs)
+			dropped: (withheld reject: [:n | s includes: n]) ,
+				(self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
+					path: pathString rebound: s staleDefs: staleDefs)
 			bound: s].
 	"A class the PREVIOUS deployment defined and this body does not is refused --
 	after the body, because only a completed run knows what it defined."
@@ -11675,6 +11777,29 @@ importlib class >> ___mergeCommittedFunctionSlots___ [
 	(temps at: #'GrailAdoptedNamespaces' otherwise: nil) ifNotNil: [:adopted |
 		adopted do: merge].
 	^ any
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___mergedArityForwarderSource___: aStem arity: nArgs [
+	"FunctionDefAst >> generateInstanceFixedArityForwarderSource:'s forwarder,
+	for a def the merge has only the compiled name of."
+
+	| stream |
+	stream := AppendStream on: Unicode7 new.
+	nArgs = 0
+		ifTrue: [stream nextPutAll: aStem]
+		ifFalse: [
+			stream nextPutAll: aStem; nextPutAll: ': ___fa1'.
+			2 to: nArgs do: [:i |
+				stream nextPutAll: ' _: ___fa'; nextPutAll: i printString]].
+	stream lf; nextPutAll: '<grailCallForwarder>'; lf.
+	stream nextPutAll: '^ self _'; nextPutAll: aStem; nextPutAll: ': {'.
+	1 to: nArgs do: [:i |
+		i > 1 ifTrue: [stream nextPutAll: '. '].
+		stream nextPutAll: '___fa'; nextPutAll: i printString].
+	stream nextPutAll: '} kw: nil'.
+	^ stream contents
 
 ]
 
@@ -11893,7 +12018,8 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 							to: aClass
 					]
 				].
-				self ___copyShadowsOf___: copied in: md from: walker to: aClass
+				self ___copyShadowsOf___: copied in: md from: walker to: aClass.
+				self ___installMergedArityForwarders___: copied on: aClass from: walker
 			].
 			"Class-side merge: a secondary base's class attributes live in
 			class-side accessor pairs plus per-metaclass instVar VALUES
@@ -13436,14 +13562,28 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	not -- ``class HelloEnum(EnumMixin, StrEnum)'' linearizes as HelloEnum,
 	EnumMixin, Enum, StrEnum, str where CPython has StrEnum, str, ReprEnum,
 	Enum -- and trusting it there copied Enum's __eq__ over str's, so
-	``HelloEnum.eight == '8''' went False (test_enum test_strenum)."
+	``HelloEnum.eight == '8''' went False (test_enum test_strenum).
 
-	| walker family mro sourceIdx |
+	And for DICT, whose Smalltalk classes -- PyDict and the kernel dictionaries
+	above it, KeyValueDictionary chief among them -- are one class to Python,
+	the ``dict'' the linearization holds, with nothing between it and object.
+	Only PyDict is IN the linearization, so the kernel classes carrying dict's
+	methods were never found there and always blocked: a base written left of
+	a dict storage base lost every name dict has.  ``class C(Sized,
+	OrderedDict)'' ran OrderedDict's __init__ with Sized's argument
+	(test_ordered_dict's PySimpleLRUCacheTests), and ``class
+	ImmutableDict(ImmutableDictMixin, dict)'' stayed mutable.  So each of them
+	stands where dict does.  Safe only because dict's own methods do not
+	dispatch to the names a mixin now overrides: KeyValueDictionary >>
+	___pyUpdate___: says so for its initialiser."
+
+	| walker family mro sourceIdx dictIdx |
 	family := self ___pythonNameFamilyOf___: aSelector.
 	mro := (aSource isKindOf: Behavior)
 		ifTrue: [[self ___mroOf___: aClass] on: Error do: [:e | e return: #()]]
 		ifFalse: [#()].
 	sourceIdx := mro indexOf: aSource.
+	dictIdx := mro indexOf: PyDict.
 	walker := aClass.
 	[(walker ~~ nil) and: [(walker ~~ PythonInstance) and: [walker ~~ Object]]]
 		whileTrue: [
@@ -13465,9 +13605,11 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 				ifTrue: [md includesKey: aSelector]
 				ifFalse: [
 					(sourceIdx > 0
-						and: [(mro indexOf: walker) > sourceIdx
-						and: [(walker includesSelector: #'___pyDefinedClass___' environmentId: 1)
-							or: [walker == BaseException or: [walker inheritsFrom: BaseException]]]])
+						and: [((mro indexOf: walker) > sourceIdx
+							and: [(walker includesSelector: #'___pyDefinedClass___' environmentId: 1)
+								or: [walker == BaseException or: [walker inheritsFrom: BaseException]]])
+						or: [dictIdx > sourceIdx
+							and: [walker == PyDict or: [PyDict inheritsFrom: walker]]]])
 						ifTrue: [false]
 						ifFalse: [
 							((aSource isKindOf: Behavior)
@@ -16225,15 +16367,19 @@ importlib class >> ___stampBuiltinSpecOn___: aModule [
 	__main__ has __spec__ None, and argparse names the program from
 	sys.argv[0] only when it is (#2958, ___loadEmptyMainModule___)."
 
-	| nm locs |
+	| nm locs spec |
 	aModule isNil ifTrue: [^ self].
 	[(aModule @env0:dynamicInstVarAt: #'__spec__') isNil ifFalse: [^ self].
 	nm := [aModule @env1:__name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	nm isNil ifTrue: [^ self].
 	nm asString = '__main__' ifTrue: [^ self].
 	locs := self ___nativePackageLocationsFor___: aModule named: nm.
-	aModule @env0:dynamicInstVarAt: #'__spec__'
-		put: (self ___specFor___: nm origin: 'built-in' loader: nil locations: locs).
+	spec := self ___specFor___: nm origin: 'built-in' loader: nil locations: locs.
+	"Its loader is BuiltinImporter, which a Python module defines, and this
+	module may be made before any Python module can be.  So the loader is left
+	nil, which ModuleSpec >> loader reads as BuiltinImporter."
+	spec @env0:dynamicInstVarAt: #'loader' put: nil.
+	aModule @env0:dynamicInstVarAt: #'__spec__' put: spec.
 	(locs notNil
 		and: [(aModule @env0:includesKey: #'__path__') not
 		and: [(aModule @env0:dynamicInstVarAt: #'__path__') isNil]])

@@ -8,6 +8,11 @@ output pushnew runRebuildDropsGlobalsTest.out
 ! every later session.  CI builds from a fresh extent, so only a database
 ! that had the old source ever saw it.
 !
+! The body runs without them, too, as a fresh build does (#3097): it used to
+! re-run over all of them, so a body that read its own namespace before
+! binding a name found the previous build's -- socket.py's IntEnum._convert_
+! collected an AF_UNIX that _socket no longer defined, and kept it.
+!
 ! What must still stay: a global something else stored into the module (no
 ! build's record names it), a submodule the import system bound on a
 ! package, and what importlib.reload() leaves, as CPython's reload does.  A
@@ -16,8 +21,8 @@ output pushnew runRebuildDropsGlobalsTest.out
 !
 ! Session A: write a module and a package, import them cold, store a global
 !   from outside, commit.
-! Session B: fresh.  New source for both; the rebuild drops the old names and
-!   keeps the rest.  Commit.
+! Session B: fresh.  New source for both; the body sees none of the old names,
+!   and the rebuild drops them and keeps the rest.  Commit.
 ! Session C: fresh.  A warm bind answers the same; reload() keeps old names
 !   (aborted); with its record gone, a rebuild keeps its leftovers and
 !   records them, and the next rebuild drops what that record names.
@@ -58,8 +63,12 @@ write := [:name :text | | f |
   f := GsFile openWriteOnServer: dir , '/' , name.
   f nextPutAll: text.
   f close].
-write value: 'grail_rebuild_drop_mod.py' value: 'import json
+write value: 'grail_rebuild_drop_mod.py' value: 'import enum
+import json
 
+AF_X = 1
+AF_Y = 2
+enum.IntEnum._convert_(''Fam'', __name__, lambda C: C.startswith(''AF_''))
 X = 1
 _Y = 2
 NONE_OLD = None
@@ -92,8 +101,8 @@ write value: 'grail_rebuild_drop_pkg/sub.py' value: 'S = 1
   answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m, grail_rebuild_drop_pkg.sub as s
 m.EXT = ''ext''
 import grail_rebuild_drop_pkg as p
-repr((m.X, m.DYN, m.gone(), p.OLD, p.sub.S))'.
-  check value: 'A: rev 1 imports: got ' , answer value: answer = '(1, 4, 2, 2, 1)'.
+repr((m.X, m.DYN, m.gone(), p.OLD, p.sub.S, sorted(m.Fam.__members__)))'.
+  check value: 'A: rev 1 imports: got ' , answer value: answer = '(1, 4, 2, 2, 1, [''AF_X'', ''AF_Y''])'.
   rec := importlib ___canonicalBodyNames___ ifNotNil: [:reg | reg at: 'grail_rebuild_drop_mod' otherwise: nil].
   check value: 'A: the build recorded the globals it bound'
     value: (rec notNil and: [#(#X #'_Y' #'NONE_OLD' #'DYN_OLD' #DYN #kept #gone #Kept #json #NEVER) allSatisfy: [:n | rec includes: n]]).
@@ -133,7 +142,23 @@ write := [:name :text | | f |
   f := GsFile openWriteOnServer: dir , '/' , name.
   f nextPutAll: text.
   f close].
-write value: 'grail_rebuild_drop_mod.py' value: 'X2 = 5
+write value: 'grail_rebuild_drop_mod.py' value: 'SEEN = sorted(n for n in (''X'', ''_Y'', ''NONE_OLD'', ''DYN_OLD'', ''DYN'', ''json'', ''gone'', ''EXT'')
+              if n in globals())
+try:
+    X
+    X_SEEN = True
+except NameError:
+    X_SEEN = False
+try:
+    gone
+    GONE_SEEN = True
+except NameError:
+    GONE_SEEN = False
+import enum
+
+AF_X = 1
+enum.IntEnum._convert_(''Fam'', __name__, lambda C: C.startswith(''AF_''))
+X2 = 5
 globals()[''DYN''] = 6
 
 
@@ -144,7 +169,8 @@ def kept():
 class Kept:
     pass
 '.
-write value: 'grail_rebuild_drop_pkg/__init__.py' value: 'A = 2
+write value: 'grail_rebuild_drop_pkg/__init__.py' value: 'SEEN = (''OLD'' in globals(), ''sub'' in globals())
+A = 2
 '.
 [
   importlib @env1:addSearchRoot: dir.
@@ -153,6 +179,21 @@ names = (''X'', ''_Y'', ''NONE_OLD'', ''DYN_OLD'', ''gone'', ''json'', ''NEVER''
 repr(([n for n in names if hasattr(m, n)], m.kept(), m.DYN, m.EXT, p.A, hasattr(p, ''OLD''), p.sub.S))'.
   check value: 'B: the rebuild holds the new globals, what was stored from outside, and nothing else: got ' , answer
     value: answer = '([''X2'', ''DYN'', ''kept'', ''Kept'', ''EXT''], 10, 6, ''ext'', 2, False, 1)'.
+  "What the body saw while it ran: a fresh build's namespace (#3097).  The
+  rebuild ran it over the committed instance, which still held every global
+  the previous build bound, so a body reading its own namespace before binding
+  a name -- socket.py's IntEnum._convert_ collecting AF_* from globals() --
+  found the old one.  What the drop keeps stays in sight: a store from
+  outside, and a package's submodule."
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m, grail_rebuild_drop_pkg as p
+repr((m.SEEN, m.X_SEEN, m.GONE_SEEN, p.SEEN))'.
+  check value: 'B: the body saw only what the drop keeps of the previous build: got ' , answer
+    value: answer = '([''EXT''], False, False, (False, True))'.
+  "socket.py's shape: an enum made from the module's own AF_ globals."
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m
+repr((sorted(m.Fam.__members__), hasattr(m, ''AF_Y'')))'.
+  check value: 'B: _convert_ did not bring back the AF_ name the source dropped: got ' , answer
+    value: answer = '([''AF_X''], False)'.
   answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m
 try:
     m.gone()

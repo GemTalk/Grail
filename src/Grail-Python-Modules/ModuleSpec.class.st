@@ -45,12 +45,14 @@ Class {
 { #category : 'Grail-Python Attrs' }
 ModuleSpec class >> ___pythonValueAttrs___ [
 	"``cached'' is a VALUE, computed on a read as CPython's property is, so a
-	load performs the accessor instead of wrapping it as a BoundMethod.  The
-	other fields are dynamic instVars, which a load finds before the method
-	chain and needs no entry for."
+	load performs the accessor instead of wrapping it as a BoundMethod, and so
+	is ``loader'', whose accessor a load reaches when a built-in module's spec
+	holds none (ModuleSpec >> loader).  The other fields are dynamic instVars,
+	which a load finds before the method chain and needs no entry for."
 
 	^ IdentitySet new
 		add: #'cached';
+		add: #'loader';
 		yourself
 
 ]

@@ -79,8 +79,8 @@ IntEnum class >> ___methodDocTable___ [
 	nothing on IntEnum's mro and falls through to the metatype, which is exactly
 	what Enum's table describes.  StrEnum is deliberately NOT given the same
 	delegation -- ``str'' DOES define all four, so CPython answers str's
-	docstrings there, not the metaclass's; see the fixture, which records that
-	as an open gap rather than papering over it with the wrong text."
+	docstrings there, not the metaclass's, and so does Grail: str's generated
+	table answers them (tests/python/enum_method_docs.py, strenum_len)."
 
 	^ Enum ___methodDocTable___
 

@@ -95,7 +95,41 @@ def reload(module):
     GRAIL: delegates through the ``__reload__`` builtin, which routes to the
     Smalltalk loader's ``reload:`` (re-parse ``module.__file__`` + recompile the
     module's class + re-run its body on the same instance).  A module with no
-    ``__file__`` (native/built-in) is returned unchanged."""
+    ``__file__`` (native/built-in) is returned unchanged.
+
+    What CPython checks first is checked here, in its order
+    (Lib/importlib/__init__.py, reload): the name is ``__spec__.name`` or else
+    ``__name__``, and an object with neither is a TypeError; the module must be
+    the one sys.modules holds under that name; and a module with no spec that
+    no finder finds is a ModuleNotFoundError (bpo-29851).  ``__reload__`` took
+    a str for a module and answered it unchanged, and answered a spec-less
+    module unchanged too.  Grail's own modules, built in, have a spec
+    (origin ``'built-in'``), so they are never searched for."""
+    import sys
+    try:
+        name = module.__spec__.name
+    except AttributeError:
+        try:
+            name = module.__name__
+        except AttributeError:
+            raise TypeError("reload() argument must be a module") from None
+    if sys.modules.get(name) is not module:
+        raise ImportError(f"module {name} not in sys.modules", name=name)
+    if module.__spec__ is None and getattr(module, '__file__', None) is None:
+        parent_name = name.rpartition('.')[0]
+        if parent_name:
+            try:
+                parent = sys.modules[parent_name]
+            except KeyError:
+                raise ImportError(f"parent {parent_name!r} not in sys.modules",
+                                  name=parent_name) from None
+            pkgpath = parent.__path__
+        else:
+            pkgpath = None
+        from importlib import _bootstrap
+        if _bootstrap._find_spec(name, pkgpath, module) is None:
+            raise ModuleNotFoundError(f"spec not found for the module {name!r}",
+                                      name=name)
     return __reload__(module)
 
 

@@ -97,14 +97,14 @@ r['intenum_len'] = repr(inspect.getdoc(Nums.__len__))
 r['intenum_contains_sig'] = repr(str(inspect.signature(Nums.__contains__)))
 
 
-# --- KNOWN GAP, recorded rather than papered over ---------------------------------------
+# --- StrEnum reads str's docstrings ---------------------------------------------------
 # ``str'' DOES define all four of these names, so CPython's lookup finds them on
 # StrEnum's mro and never reaches the metatype -- ``Strs.__len__'' is str's slot
-# wrapper and its doc is 'Return len(self).'.  Grail's lookup reaches the metatype
-# first (#2864): ``Strs.__len__'' is EnumType.__len__ bound to Strs.  inspect.getdoc
-# is CPython's, which documents a bound builtin from its __self__'s class, so it
-# answers the metaclass's text -- right for the object it was given, wrong for the
-# object CPython would have given it.  Before getdoc was CPython's it answered None.
+# wrapper and its doc is 'Return len(self).'.  Grail's lookup still reaches the
+# metatype first (#2864): ``Strs.__len__'' is EnumType.__len__ bound to Strs.  Its
+# docstring is found by walking Strs's mro, though, and str's generated table has
+# documented __len__ since #3095, so the reading is CPython's.  It was the
+# metaclass's text before that, and None before inspect.getdoc was CPython's.
 r['strenum_len'] = repr(inspect.getdoc(Strs.__len__))
 
 
@@ -138,10 +138,7 @@ EXPECTED = {
     'flag_class_len': repr('Return the number of members (no aliases)'),
     'intenum_len': repr('Return the number of members (no aliases)'),
     'intenum_contains_sig': repr('(value)'),
-}
-
-GRAIL_ONLY = {
-    'strenum_len': repr('Return the number of members (no aliases)'),
+    'strenum_len': repr('Return len(self).'),
 }
 
 
@@ -149,6 +146,3 @@ if __name__ == '__main__':
     for k in sorted(EXPECTED):
         actual = r[k]
         print('%-24s %s %s' % (k, 'OK ' if actual == EXPECTED[k] else 'DIFF', actual))
-    for k in sorted(GRAIL_ONLY):
-        actual = r[k]
-        print('%-24s %s %s' % (k, 'XPASS' if actual == GRAIL_ONLY[k] else 'XFAIL', actual))

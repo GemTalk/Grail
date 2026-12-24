@@ -2162,6 +2162,29 @@ BaseException class >> ___irTypeParamScopeNameOnLine___: ln at: aColumn [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException class >> ___isAnnotateBlockMethod___: aBlockMethod [
+	"Whether aBlockMethod is the compiled block of a def's PEP 649 annotate
+	function.  Both arms build it with the arguments ___annArgs___ and
+	___annKw___ (FunctionDefAst >> emitAnnotateBlockOn: and
+	___emitIRAnnotateBlockOn___:), and nothing else does.
+
+	Its argument names, not its source: the compiled method has them whatever
+	arm built it and whatever the gem's execution mode, where its source is the
+	generated Smalltalk on one arm and the def's Python on the other."
+
+	| names |
+	aBlockMethod isNil ifTrue: [^ false].
+	names := [aBlockMethod numArgs = 2
+			ifTrue: [aBlockMethod argsAndTemps]
+			ifFalse: [nil]]
+		on: Error do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			ex return: nil].
+	^ names notNil and: [names notEmpty and: [(names at: 1) == #'___annArgs___']]
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException class >> ___isCaretLine___: aLine [
 	"Is this line _sourceAtIp:'s IP MARKER, rather than source that merely looks
 	like one?
@@ -3868,6 +3891,11 @@ BaseException class >> ___nestedFrameNameFor___: aMethod line: aLine block: aBlo
 	this can only ADD precision, never remove a name that used to resolve."
 
 	| exact byLine |
+	"A PEP 649 annotate function is ``__annotate__'', as CPython names its
+	frame, whatever def it annotates.  It is a two-argument block like a def's,
+	built at the def site, so every reading below names it after that def or the
+	function around it."
+	(self ___isAnnotateBlockMethod___: aBlockMethod) ifTrue: [^ '__annotate__'].
 	"A function whose code object was RENAMED for its frame -- _typing's lazy
 	PEP 695 bound, constraint, default or alias value, which CPython evaluates
 	in a function named for the parameter or alias (#2442) -- is named by it,
