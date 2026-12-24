@@ -912,8 +912,21 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	mod := createM == nil
 		ifTrue: [None]
 		ifFalse: [createM @env1:value: { aSpec } value: nil].
+	"A module create_module made gets the spec's attributes where it lacks
+	them, and __spec__ always, as CPython's module_from_spec runs
+	_init_module_attrs on it.  Grail set nothing, so
+	such a module had no __spec__ unless its loader set one, and a loader's
+	module with no __package__ kept none (test_importlib's
+	Setting__package__).  The rules are importlib.util's _init_module_attrs,
+	which module_from_spec already runs, so there is one copy of them."
 	(mod == nil or: [mod == None])
-		ifTrue: [mod := self ___emptyModuleNamed___: aName spec: aSpec loader: loader].
+		ifTrue: [mod := self ___emptyModuleNamed___: aName spec: aSpec loader: loader]
+		ifFalse: [
+			((Python @env0:at: #builtins) @env1:instance)
+				@env1:___import__: { 'importlib.util' } kw: nil.
+			((self @env1:lookupModule: 'importlib.util')
+				@env1:___pyAttrLoad___: #'_init_module_attrs')
+					@env1:___pyCallValue___: { aSpec. mod } kw: nil].
 	"An exec_module that raises takes the module out of sys.modules again, and
 	only that name, as _load_unlocked does (Lib/importlib/_bootstrap.py:938-944):
 	a submodule the failed body imported stays, so ``pkg/__init__.py'' doing
