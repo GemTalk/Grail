@@ -207,25 +207,50 @@ def isclass(obj):
     return isinstance(obj, type)
 
 
-def _has_code_flag(obj, flag):
-    """CPython's _has_code_flag, in Grail's shapes: unwrap a method to its
-    function (BoundMethod carries __func__), unwrap functools.partial to its
-    target, then mask the code object's flags.  co_flags is real here --
-    FunctionDefAst >> emitCoFlags computes CPython's word, so an ``async
-    def`` carries CO_COROUTINE, a yielding def CO_GENERATOR, and an async
-    generator CO_ASYNC_GENERATOR."""
-    try:
-        seen = 0
-        while hasattr(obj, '__func__') and seen < 8:
-            nxt = obj.__func__
-            if nxt is obj:
+def _unwrap_callable(obj):
+    """obj with its method, functools.partialmethod and functools.partial
+    wrappers taken off: what CPython's _has_code_flag reaches through
+    functools._unwrap_partialmethod, its ismethod loop and
+    functools._unwrap_partial.
+
+    In any order, until none is left, because Grail's shapes are not
+    CPython's.  A partialmethod read through an instance is a bound method
+    whose __func__ is the partialmethod, and read through its class it is the
+    partialmethod itself; CPython answers a partial, or a function naming it
+    in ``__partialmethod__''.
+
+    A function is not unwrapped, though Grail's functions answer
+    ``__func__'': a module-level def answers itself, and a def read through
+    its class answers an object that does not carry the function's
+    attributes, so markcoroutinefunction's marker would be lost.
+
+    Cheap tests first, because asgiref asks iscoroutinefunction of every
+    callable it wraps.  The wrappers are told by type NAME, which costs a
+    third of an isinstance of functools.partialmethod, and isfunction is
+    asked only of an object with a ``__func__'' of its own."""
+    for _ in range(16):
+        name = type(obj).__name__
+        if name == 'partial' or name == 'partialmethod':
+            nxt = getattr(obj, 'func', None)
+        else:
+            nxt = getattr(obj, '__func__', None)
+            if nxt is not None and nxt is not obj and isfunction(obj):
                 break
-            obj = nxt
-            seen += 1
-        seen = 0
-        while hasattr(obj, 'func') and type(obj).__name__ == 'partial' and seen < 8:
-            obj = obj.func
-            seen += 1
+        if nxt is None or nxt is obj:
+            break
+        obj = nxt
+    return obj
+
+
+def _has_code_flag(obj, flag, unwrapped=False):
+    """CPython's _has_code_flag, in Grail's shapes (_unwrap_callable), then
+    the code object's flags.  co_flags is real here -- FunctionDefAst >>
+    emitCoFlags computes CPython's word, so an ``async def'' carries
+    CO_COROUTINE, a yielding def CO_GENERATOR, and an async generator
+    CO_ASYNC_GENERATOR."""
+    try:
+        if not unwrapped:
+            obj = _unwrap_callable(obj)
         code = getattr(obj, '__code__', None)
         return bool(code is not None and (code.co_flags & flag))
     except Exception:
@@ -243,23 +268,39 @@ def iscoroutinefunction(obj):
     truthful answer, and this month's callable-classification work
     (MethodType/FunctionType, __wrapped__, __globals__) fixed whatever it
     keyed on.  isgeneratorfunction and isasyncgenfunction are unstubbed
-    with it: same mask, different bit."""
+    with it: same mask, different bit.
+
+    The marker is read through methods and partials, as CPython reads it:
+    a marked function stays one when it is bound, or wrapped in a
+    functools.partial.  Unwrapped once, for both: the walk is most of the
+    cost of a call."""
     try:
-        if getattr(obj, '_is_coroutine_marker', False) is True:
-            return True
+        obj = _unwrap_callable(obj)
     except Exception:
         return False
-    return _has_code_flag(obj, CO_COROUTINE)
+    if _has_code_flag(obj, CO_COROUTINE, unwrapped=True):
+        return True
+    try:
+        return getattr(obj, '_is_coroutine_marker', None) is True
+    except Exception:
+        return False
 
 
 def markcoroutinefunction(func):
     """Mark func as a coroutine function for iscoroutinefunction().
 
-    CPython 3.12+ rewrites func.__code__.co_flags; Grail has no code
-    objects, so set a plain attribute.  Callables that reject attribute
-    stores (BoundMethod et al.) are left unmarked — they then test
-    False, which keeps callers on their sync paths.
+    A method, classmethod or staticmethod is unwrapped first, and its
+    function is what is marked and returned, as CPython does: so a marked
+    classmethod reads, through its class, as a function that is marked.
+    A function is not unwrapped, though Grail's functions answer ``__func__''
+    (_unwrap_callable).
+
+    The marker is a plain attribute.  Callables that reject attribute stores
+    are left unmarked; they then test False, which keeps callers on their
+    sync paths.
     """
+    if hasattr(func, '__func__') and not isfunction(func):
+        func = func.__func__
     try:
         func._is_coroutine_marker = True
     except Exception:
@@ -467,20 +508,30 @@ def isbuiltin(obj):
 
 def isawaitable(obj):
     """True for anything usable in an ``await`` expression -- CPython's
-    predicate is: a coroutine, a CO_ITERABLE_COROUTINE-flagged generator, or
-    an ``__await__``-bearing object (its abc.Awaitable check reduces to
-    that).  Grail measures identically for everything the corpus builds --
-    a plain generator answers False (its co_flags never carry the iterable-
-    coroutine bit; the ``await``-side leniency for @types.coroutine is a
-    separate, documented choice), and PythonInstance's attribute fallback
-    supplies no ``__await__``, so hasattr is an honest probe here.
+    predicate: a coroutine, a CO_ITERABLE_COROUTINE-flagged generator, or an
+    object whose type has ``__await__''.  A plain generator answers False:
+    its co_flags never carry the iterable-coroutine bit (the ``await''-side
+    leniency for @types.coroutine is a separate, documented choice).
     test_asyncgen's test_async_gen_api_01 asks this about an aclose()
-    awaitable."""
+    awaitable.
+
+    The last term asks the TYPE for ``__await__'', as ``await'' and
+    Awaitable's __subclasshook__ do, and a None there blocks it.
+    ``hasattr(obj, '__await__')'' answered True for a class that defines
+    __await__, which is not itself awaitable, and for an instance given an
+    ``__await__'' attribute (test_isawaitable).
+
+    Not ``isinstance(obj, collections.abc.Awaitable)'', which would also
+    count a class registered with Awaitable: measured, that took a call from
+    about 30us to 170us, and asyncio asks this of ordinary values."""
     if iscoroutine(obj):
         return True
     if isgenerator(obj):
         return _types._grail_is_iterable_coroutine(obj)
-    return hasattr(obj, '__await__')
+    try:
+        return getattr(type(obj), '__await__', None) is not None
+    except Exception:
+        return False
 
 
 def isroutine(obj):
@@ -493,13 +544,18 @@ def isroutine(obj):
     or an instance.  It binds, so it is no descriptor, and it is an instance of a
     plain class, so it is no function either: without its own term it is "data"
     to classify_class_attrs, and pydoc prints its repr in place of its
-    signature."""
+    signature.
+
+    Grail adds the same term for what functools.singledispatch answers.
+    CPython's is a function, which isfunction counts; Grail's is an instance
+    of a native class (test_isroutine_singledispatch)."""
     return (isbuiltin(obj)
             or isfunction(obj)
             or ismethod(obj)
             or ismethoddescriptor(obj)
             or ismethodwrapper(obj)
             or isinstance(obj, _functools._singledispatchmethod_get)
+            or isinstance(obj, _functools._singledispatch_function)
             or _is_builtin_method_read_through_type(obj))
 
 
@@ -3973,18 +4029,23 @@ def isabstract(object):
     TPFLAGS_IS_ABSTRACT bit -- which CPython's type sets exactly when
     ``__abstractmethods__`` is assigned a non-empty set -- is read as that set
     being non-empty.  It was a stub answering False for every class, which no
-    caller outside test_abc depends on."""
+    caller outside test_abc depends on.
+
+    The set is read from the class's OWN dict.  CPython's type answers
+    ``__abstractmethods__'' only for the class that was given one, but a
+    Grail class inherits its base's.  So during ``__init_subclass__'', before
+    ABCMeta.__new__ has computed the new class's set, the base's answered,
+    and the result was the base's: an abstract class read as concrete and a
+    concrete subclass of it as abstract (test_isabstract_during_init_subclass)."""
     if not isinstance(object, type):
         return False
-    try:
-        if object.__abstractmethods__:
-            return True
-    except AttributeError:
-        pass
+    own = object.__dict__.get('__abstractmethods__')
+    if own:
+        return True
     import abc
     if not issubclass(type(object), abc.ABCMeta):
         return False
-    if hasattr(object, '__abstractmethods__'):
+    if own is not None:
         # ABCMeta.__new__ has finished running, so the set above was accurate.
         return False
     # ABCMeta.__new__ has not finished yet -- probably __init_subclass__ -- so

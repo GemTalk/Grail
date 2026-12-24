@@ -969,6 +969,9 @@ functools >> initialize [
 	"What reading a singledispatchmethod answers.  inspect.isroutine names it, as
 	CPython's does."
 	self @env0:at: #'_singledispatchmethod_get' put: functools_singledispatchmethod_get.
+	"What singledispatch answers.  CPython's is a function; inspect.isroutine
+	names this one, which is not."
+	self @env0:at: #'_singledispatch_function' put: functools_singledispatch.
 	self @env0:at: #'_CacheInfo' put: functools_CacheInfo.
 	"Placeholder: the singleton sentinel for reserved positional slots
 	in partial (Python 3.14).  Its type is functools_Placeholder;
