@@ -6361,12 +6361,21 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		``metaclass='': the question was previously ``issubclass(type, M)'',
 		which is False for every M, so this branch would have changed nothing.
 		The isinstance(x, type) reading is settled far above and never gets
-		here."
+		here.
+
+		The metaclass's MRO, not just its superclass chain, as CPython's
+		PyType_IsSubtype reads tp_mro: a class whose metaclass is
+		``Meta3(Meta1, Meta2)'' is an instance of Meta2, which the merge copies
+		onto Meta3 and puts on no chain (#3139)."
 		(anObject isKindOf: Behavior) ifTrue: [
-			| mc |
+			| mc il |
 			mc := anObject ___pyMetaclass___.
 			(mc @env0:notNil and: [mc isKindOf: Behavior]) ifTrue: [
-				result := (mc == aClass) or: [mc @env0:inheritsFrom: aClass]]]].
+				result := (mc == aClass) or: [mc @env0:inheritsFrom: aClass].
+				result ifFalse: [
+					il := Python @env0:at: #importlib otherwise: nil.
+					il == nil ifFalse: [
+						result := (il @env0:___mroOf___: mc) @env0:includes: aClass]]]]].
 	result ifFalse: [
 		"Walk the metaclass chain (not just the own method dict) for
 		``__instancecheck__:'' — ABCs define it once on a base

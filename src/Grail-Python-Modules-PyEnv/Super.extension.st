@@ -100,6 +100,15 @@ Super class >> ___isInstanceOrSubtype___: anObject of: aClass [
 			((meta @env0:isKindOf: Behavior)
 				@env0:and: [meta @env0:inheritsFrom: aClass])
 				@env0:ifTrue: [^ true].
+			"...or on its MRO, which lists a SECOND base of the metaclass that no
+			chain passes: super() in a method of Meta2, for a class whose
+			metaclass is ``Meta3(Meta1, Meta2)'' (#3139)."
+			((meta @env0:isKindOf: Behavior) @env0:and: [il ~~ nil]) @env0:ifTrue: [
+				| metaMro |
+				metaMro := [il @env0:___mroOf___: meta]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+				(metaMro @env0:notNil @env0:and: [metaMro @env0:includes: aClass])
+					@env0:ifTrue: [^ true]].
 			meta := [meta ___grailMetaclass___]
 				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 			seen := seen @env0:+ 1]].

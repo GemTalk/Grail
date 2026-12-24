@@ -48,20 +48,15 @@ Class {
 
 { #category : 'Grail-Private' }
 Super >> ___classesAfterCls___ [
-	"The classes after ``cls'' in the receiver's C3 MRO, in order -- what
-	super() searches -- or, when the receiver's class has no linearization
-	that lists cls, cls's superclass chain (identical under single
-	inheritance).  The same choice _lookupMethodAndSideFirstOf:metaSelectors:
-	makes for compiled methods."
+	"The classes after ``cls'' in the C3 MRO super() searches, in order, or,
+	when no linearization lists cls, cls's superclass chain (identical under
+	single inheritance).  ___linearizationListingCls___ picks the MRO -- the
+	receiver's, or for a class served by a metaclass method its metaclass's --
+	for this and for _lookupMethodAndSideFirstOf:metaSelectors: alike."
 
-	| il receiverCls mro idx out walker |
-	il := Python at: #importlib otherwise: nil.
-	receiverCls := (obj isKindOf: Behavior) ifTrue: [obj] ifFalse: [obj class].
-	il == nil ifFalse: [
-		mro := [il ___mroOf___: receiverCls] on: Error do: [:e | e return: nil].
-		mro == nil ifFalse: [
-			idx := mro indexOf: cls.
-			idx > 0 ifTrue: [^ mro copyFrom: idx + 1 to: mro size]]].
+	| mro out walker |
+	mro := self ___linearizationListingCls___.
+	mro == nil ifFalse: [^ mro copyFrom: (mro indexOf: cls) + 1 to: mro size].
 	out := OrderedCollection new.
 	walker := cls superClass.
 	[walker == nil] whileFalse: [out add: walker. walker := walker superClass].
@@ -85,6 +80,49 @@ Super >> ___definesAnyFormOf___: aSym in: aClass [
 		(aClass includesSelector: (self _fixedSelectorFor: s nargs: n) environmentId: 1)
 			ifTrue: [^ true]].
 	^ false
+
+]
+
+{ #category : 'Grail-Private' }
+Super >> ___linearizationListingCls___ [
+	"The C3 MRO that super() searches after ``cls'', or nil to search cls's
+	superclass chain instead.  ___classesAfterCls___ and
+	_lookupMethodAndSideFirstOf:metaSelectors: both ask here, so the two
+	searches cannot disagree about where super() goes next.
+
+	CPython's super_check picks the type whose MRO is walked.  It is obj itself
+	when obj is a class that is cls or a subclass of it, as in a @classmethod
+	or __new__.  Otherwise it is type(obj): an instance's class, or, for a CLASS
+	that is no subclass of cls, its METACLASS.  The last case is super() in a
+	metaclass method, whose ``self'' is the class it serves.  Grail asked only
+	obj's own MRO, which does not list a metaclass, and fell back to the
+	chain.  For a metaclass with one base the chain is right.  For
+	``class Meta3(Meta1, Meta2)'' it is not: Meta1's super() must reach Meta2
+	through Meta3's MRO, and Meta2 is on no superclass chain of Meta1, so
+	``super().__getattr__(name)'' went straight to type (#3139).
+
+	So the metaclass's MRO is used only when a class after cls in it is not on
+	cls's own chain.  When every one is, the chain finds the same classes and
+	something more: ``type''s Smalltalk chain is type > PythonInstance >
+	Object, and the MRO walk skips PythonInstance (_implementationOf:in:), so
+	switching a one-base metaclass to it would change what its super() finds."
+
+	| il receiverCls mro idx meta |
+	il := Python at: #importlib otherwise: nil.
+	il == nil ifTrue: [^ nil].
+	receiverCls := (obj isKindOf: Behavior) ifTrue: [obj] ifFalse: [obj class].
+	mro := [il ___mroOf___: receiverCls] on: Error do: [:e | e return: nil].
+	(mro ~~ nil and: [(mro indexOf: cls) > 0]) ifTrue: [^ mro].
+	(obj isKindOf: Behavior) ifFalse: [^ nil].
+	meta := [obj @env1:___pyMetaclass___] on: Error do: [:e | e return: nil].
+	(meta ~~ nil and: [meta ~~ obj and: [meta isKindOf: Behavior]]) ifFalse: [^ nil].
+	mro := [il ___mroOf___: meta] on: Error do: [:e | e return: nil].
+	mro == nil ifTrue: [^ nil].
+	idx := mro indexOf: cls.
+	idx = 0 ifTrue: [^ nil].
+	idx + 1 to: mro size do: [:i |
+		(cls inheritsFrom: (mro at: i)) ifFalse: [^ mro]].
+	^ nil
 
 ]
 
@@ -255,7 +293,7 @@ Super >> _lookupMethodAndSideFirstOf: selectors metaSelectors: metaSelectors [
 	knows it -- re-deriving it afterwards from the method object was tried
 	twice and was wrong both times, because ``defined on a metaclass'' is not
 	the same question as ``was reached as a @classmethod here''."
-	| il receiverCls mro idx walker alsoMeta |
+	| mro idx walker alsoMeta |
 	"MRO-POSITIONAL lookup (Python semantics): search the classes AFTER
 	``cls'' in the RECEIVER's C3 linearization, not cls's Smalltalk
 	superclass chain.  This is what makes cooperative mixins work:
@@ -292,14 +330,14 @@ Super >> _lookupMethodAndSideFirstOf: selectors metaSelectors: metaSelectors [
 	category ClassDefAst compiles them under.  A CLASS receiver keeps the
 	unrestricted search it always had."
 	alsoMeta := true.
-	il := Python at: #importlib otherwise: nil.
-	"objIsClass is a SEPARATE question from alsoMeta, and they were one flag
-	until the class-side search became unconditional: this line decides whose
-	MRO to walk, and answering ``obj'' for an instance handed ___mroOf___: an
-	instance (``a D does not understand #superclass'')."
-	receiverCls := (obj isKindOf: Behavior) ifTrue: [obj] ifFalse: [obj class].
-	il == nil ifFalse: [
-		mro := il ___mroOf___: receiverCls.
+	"Whose MRO to walk is a SEPARATE question from alsoMeta, and they were one
+	flag until the class-side search became unconditional.  It is obj's own for
+	a class that inherits cls, obj's class for an instance, and a class's
+	METACLASS when super() runs in a metaclass method with that class as self:
+	___linearizationListingCls___ decides, for this search and for
+	___classesAfterCls___ alike, and answers nil when no MRO lists cls."
+	mro := self ___linearizationListingCls___.
+	mro == nil ifFalse: [
 		idx := mro indexOf: cls.
 		idx > 0 ifTrue: [
 			| iscFamily |
