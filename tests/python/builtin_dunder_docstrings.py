@@ -164,7 +164,21 @@ def builtin_functions_added_since_the_table():
 
 
 def doctest_finds_builtins_docstrings():
-    n = len(doctest.DocTestFinder().find(builtins))
+    # test_doctest's non_Python_modules bound.  DocTestFinder skips an object
+    # whose id() it has seen and keeps nothing alive, and Grail can free an
+    # object read from a builtin type's __dict__ and give its id to another
+    # (#3138), which drops a few, a different few per install.  Each object
+    # is held here, so the count measures the docstrings alone.
+    held = []
+    finder = doctest.DocTestFinder()
+    find = finder._find
+
+    def holding(tests, obj, *rest):
+        held.append(obj)
+        return find(tests, obj, *rest)
+
+    finder._find = holding
+    n = len(finder.find(builtins))
     return 750 < n < 800
 
 
