@@ -5926,6 +5926,35 @@ CallAst >> ___scopeCallProbeName___ [
 
 ]
 
+{ #category : 'Grail-traceback' }
+CallAst >> ___startsAtMethodName___ [
+	"Whether a traceback position for this call starts at its method's NAME,
+	as the attribute's own does (AttributeAst >> ___startsAtItsName___):
+	``(h\n    .meth())'' blames ``meth()'' on the second line when meth raises,
+	where Grail blamed everything from ``(h'' on.
+
+	CPython moves the CALL's start only for a call it compiles as a method
+	call (maybe_optimize_method_call, Python/codegen.c): the callee is an
+	attribute whose receiver is not a name imported at module scope, with
+	no ``*'' or ``**'' argument and fewer than 30 arguments counting one for
+	the keywords.  Any other call keeps its own span."
+
+	| count |
+	(function isKindOf: AttributeAst) ifFalse: [^ false].
+	(beginLine notNil and: [function endLine notNil]) ifFalse: [^ false].
+	beginLine = function endLine ifTrue: [^ false].
+	(arguments notNil and: [(arguments detect: [:each | each isKindOf: StarredAst] ifNone: [nil]) notNil])
+		ifTrue: [^ false].
+	(keywords notNil and: [(keywords detect: [:each | each arg isNil] ifNone: [nil]) notNil])
+		ifTrue: [^ false].
+	count := (arguments isNil ifTrue: [0] ifFalse: [arguments size])
+		+ (keywords isNil ifTrue: [0] ifFalse: [keywords size]).
+	(keywords notNil and: [keywords notEmpty]) ifTrue: [count := count + 1].
+	count >= 30 ifTrue: [^ false].
+	^ ((function value isKindOf: NameAst) and: [function value ___isImportedAtModuleScope___]) not
+
+]
+
 { #category : 'Grail-Direct Calls' }
 CallAst >> ___statement: aStmt assigns: aSymbol [
 	"Does aStmt, having completed, leave aSymbol bound?  A plain, augmented or
@@ -6168,6 +6197,28 @@ CallAst >> ___target: aTarget binds: aSymbol [
 	((aTarget isKindOf: TupleAst) or: [aTarget isKindOf: ListAst]) ifTrue: [
 		^ aTarget elts anySatisfy: [:e | self ___target: e binds: aSymbol]].
 	^ false
+
+]
+
+{ #category : 'Grail-traceback' }
+CallAst >> ___tracebackBeginLine___ [
+	"The method name's line when the position starts there
+	(___startsAtMethodName___), else the call's own first line."
+
+	^ self ___startsAtMethodName___
+		ifTrue: [function ___tracebackBeginLine___]
+		ifFalse: [beginLine]
+
+]
+
+{ #category : 'Grail-traceback' }
+CallAst >> ___tracebackColumn___ [
+	"The method name's column when the position starts there, else the
+	call's own."
+
+	^ self ___startsAtMethodName___
+		ifTrue: [function ___tracebackColumn___]
+		ifFalse: [self column]
 
 ]
 

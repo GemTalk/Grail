@@ -159,8 +159,8 @@ PrettyWriteStream >> mapPythonNode: aNode from: startPosition [
 	positionMap
 		add: startPosition - methodStart;
 		add: endPosition - methodStart;
-		add: aNode beginLine;
-		add: aNode column;
+		add: aNode ___tracebackBeginLine___;
+		add: aNode ___tracebackColumn___;
 		add: aNode endLine;
 		add: aNode endColumn
 

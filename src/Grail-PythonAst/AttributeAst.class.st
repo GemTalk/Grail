@@ -321,11 +321,55 @@ AttributeAst >> ___nameIsLocalClassName___: id [
 
 ]
 
+{ #category : 'Grail-traceback' }
+AttributeAst >> ___startsAtItsName___ [
+	"Whether a traceback position for this attribute starts at its NAME:
+	when the name ends on a later line than the attribute begins.
+
+	CPython's rule (update_start_location_to_match_attr, Python/codegen.c),
+	which it applies to every attribute load, store and delete, and to the
+	call of a method (CallAst >> ___startsAtMethodName___).  So
+	``(None\n    .method)'' blames ``method'' on the second line, where Grail
+	blamed everything from ``(None'' on and underlined both lines."
+
+	^ beginLine notNil and: [endLine notNil and: [beginLine ~= endLine]]
+
+]
+
 { #category : 'Grail-other' }
 AttributeAst >> ___storeOperands___ [
 	"What a store to this target evaluates before it stores, in order."
 
 	^ { value }
+
+]
+
+{ #category : 'Grail-traceback' }
+AttributeAst >> ___tracebackBeginLine___ [
+	"The name's line when the position starts at the name
+	(___startsAtItsName___), else the attribute's own first line."
+
+	^ self ___startsAtItsName___
+		ifTrue: [endLine]
+		ifFalse: [beginLine]
+
+]
+
+{ #category : 'Grail-traceback' }
+AttributeAst >> ___tracebackColumn___ [
+	"The name's column when the position starts at the name: the end column
+	less the name's length, as CPython computes it.  CPython takes the
+	length in characters from a column in bytes, so for a non-ASCII name its
+	start falls inside the name; this matches it.  A name longer than its end
+	column cannot come from source; CPython drops the columns there, and this
+	keeps the attribute's own."
+
+	| end len |
+	self ___startsAtItsName___ ifFalse: [^ self column].
+	end := self endColumn.
+	len := (NameAst ___writtenSpellingOf___: attr) size.
+	(end isNil or: [len > end]) ifTrue: [^ self column].
+	^ end - len
 
 ]
 
