@@ -78,17 +78,14 @@ def import_fresh_module(name, fresh=(), blocked=(), *, deprecated=False,
         import grail
         grail._begin_fresh_import(name)
         try:
-            try:
-                __import__(name)
-            except ImportError:
-                return None
+            __import__(name)
             return sys.modules.get(name)
         finally:
             grail._end_fresh_import(name)
-    try:
-        __import__(name)
-    except ImportError:
-        return None
+    # The NAMED module failing to import raises, as CPython's helper does
+    # ("This function will raise ImportError if the named module cannot be
+    # imported"); only a ``fresh=`` module failing answers None, above.
+    __import__(name)
     # With ``fresh=``, CPython answers a NEW module object, and test_warnings
     # asserts it (``assertIsNot(original_warnings, c_warnings)``).  A native
     # module that can build an independent copy of itself does so here; for

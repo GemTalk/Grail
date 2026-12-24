@@ -1184,6 +1184,29 @@ UnboundMethod >> ___isBuiltinStrMethod___ [
 
 ]
 
+{ #category : 'Grail-Python Names' }
+UnboundMethod >> ___isNativeOwner___: aClass [
+	"Is aClass -- or, for a Smalltalk metaclass with no Python module, the class
+	it belongs to -- one of Grail's stand-ins for a BUILT-IN type: Behavior,
+	which holds what CPython keeps in type's dict, a class the builtins module
+	names, or a kernel class with no Python name at all (CharacterCollection
+	behind str)?  Not a Python class, and not a Smalltalk class standing in for
+	a class of another module: EnumType's methods are enum's, written in Python
+	in CPython, and datetime's are its own."
+
+	| cls module |
+	cls := aClass.
+	cls == Behavior ifTrue: [^ true].
+	(self ___isPythonClass___: cls) ifTrue: [^ false].
+	module := self ___pyModuleStringOf___: cls.
+	(module @env0:isNil and: [cls @env0:isMeta]) ifTrue: [
+		cls := cls @env0:thisClass.
+		(self ___isPythonClass___: cls) ifTrue: [^ false].
+		module := self ___pyModuleStringOf___: cls].
+	^ module @env0:isNil or: [module @env0:= 'builtins']
+
+]
+
 { #category : 'Grail-Instance Creation' }
 UnboundMethod >> ___isPythonClass___: aClass [
 	"Defined by a Python class statement (ClassDefAst's stamp), as opposed to a
@@ -1456,6 +1479,17 @@ UnboundMethod >> ___namedByType___: aClass [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	holder == nil ifTrue: [^ false].
 	^ (holder @env0:dynamicInstVarAt: #'___methodsNamedByType___') == true
+
+]
+
+{ #category : 'Grail-Python Names' }
+UnboundMethod >> ___nearestImplementor___ [
+	"The nearest class in definingClass's own chain that defines the selector,
+	in any spelling, or nil."
+
+	^ self ___nearestImplementorOf___: selector
+		family: (self ___selectorFamilyFor___: selector string: selector @env0:asString)
+		in: definingClass
 
 ]
 
@@ -2535,6 +2569,37 @@ UnboundMethod >> __qualname__ [
 					@env0:on: AbstractException
 					do: [:ex | ex @env0:return: owner @env0:name @env0:asString].
 				qn @env0:, '.' @env0:, self __name__ @env0:asString]]
+
+]
+
+{ #category : 'Grail-Serialization' }
+UnboundMethod >> __reduce__ [
+	"CPython's reduction for a built-in type's method read off a class
+	(#3093): ``(getattr, (owner, name))'', where the owner is the type that
+	defines it -- ``str.upper.__reduce__()'' is ``(getattr, (str, 'upper'))''
+	and ``C.__init__.__reduce__()'' for a class that defines none is
+	``(getattr, (object, '__init__'))''.  That is the owner __qualname__
+	names (___pyOwnerClass___), as the class the builtins module binds for
+	it (___canonicalBuiltinFor___:): ``str.upper'' is implemented on a
+	kernel class that prints as str but is not builtins.str, and pickle
+	refuses a class that is not the object its name finds.  ``__new__'' is
+	found on the type's metaclass, and CPython binds it to the type, so the
+	owner is that type: ``(getattr, (int, '__new__'))''.
+
+	A Python class's function answers NotImplemented, as before: CPython
+	refuses to reduce a function, and pickle.py's _grail_reduce saves one by
+	reference instead.
+
+	Grail answered NotImplemented for the built-in ones too, and copy.copy
+	then built a blank instance of the reported type, so
+	``copy.copy(str.upper)'' was a broken method_descriptor."
+
+	| owner |
+	self @env0:___isBuiltinTypeMethod___ ifFalse: [^ NotImplemented].
+	owner := self ___pyOwnerClass___.
+	(owner @env0:isKindOf: Behavior) ifFalse: [^ NotImplemented].
+	owner @env0:isMeta ifTrue: [owner := owner @env0:thisClass].
+	^ BoundMethod ___getattrReductionOf___: (self ___canonicalBuiltinFor___: owner) name: self __name__
 
 ]
 

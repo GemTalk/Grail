@@ -1345,26 +1345,21 @@ def print_exc(limit=None, file=None, chain=True):
 
 
 # ---------------------------------------------------------------- PEP 657
-# Caret anchors, WITHOUT ast.
+# Caret anchors, CPython's way: parse the segment with ast and read the anchor
+# edges off the tree (_extract_caret_anchors_from_line_segment, verbatim).
 #
-# CPython's _extract_caret_anchors_from_line_segment parses the segment and
-# reads col_offset off the node.  Grail's ast'' is a stub -- parse() returns
-# a wrapper and there is no col_offset to read -- and section 9.33 recorded
-# that as the blocker gating every caret test.
-#
-# It is not a blocker.  For the restricted grammar of "a valid Python
-# expression segment" the anchor can be found by SCANNING: track bracket depth
-# and string literals, then either take the trailing call/subscript bracket or
-# the loosest-binding depth-0 binary operator.  Verified against CPython's own
-# ast-based extractor over EVERY BinOp/Subscript/Call node in the 3.14.6
-# stdlib -- 36641 segments, 100% agreement -- plus a hand-written corpus of 82
-# covering the shapes the sweep does not reach (bytes literals, float
-# exponents, walrus, parenthesised tuples, strings containing brackets).
-#
-# The quirks below are CPython's, not conveniences: it never tokenizes the
-# operator, it extends the span by exactly one character under conditions that
-# depend on how ast reports the RIGHT operand's start, and it sees through
-# redundant parentheses.  Each was found by the corpus, not by reading.
+# Grail used to SCAN for them -- bracket depth, string literals, the
+# loosest-binding depth-0 operator -- because its ``ast'' was a stub with no
+# positions.  The scanner agreed with CPython on single-line binary
+# operators, calls and subscripts, but not elsewhere.  Over 1,200 stdlib
+# segments (500 of them spanning lines) it disagreed on 186: it drew anchors
+# under statements, comparisons, ``and''/``or'' and unary operators, where
+# CPython draws none, and in a binary operator spanning lines it found none
+# after a backslash continuation and the wrong operator in a chain with
+# comments.  It was also quadratic: 55 s to render a
+# frame whose span is one 258-line assignment.  The port agrees on all 1,200,
+# at about 3.5 ms a segment.  It needs the node classes' __match_args__
+# (ast.py), which its class patterns use.
 
 
 class _Anchors:
@@ -1384,326 +1379,151 @@ class _Anchors:
         self.secondary_char = secondary_char
 
 
-_CLOSERS = {')': '(', ']': '[', '}': '{'}
-_OPENERS = {'(': ')', '[': ']', '{': '}'}
-
-# Binary operators, longest first so '**' beats '*' and '//' beats '/'.
-_BINOPS = ['**', '//', '<<', '>>', '@', '+', '-', '*', '/', '%', '|', '^', '&']
-
-
-def _scan(segment):
-    """Yield (index, char, depth, in_string) over a single-line segment."""
-    depth = 0
-    i = 0
-    n = len(segment)
-    out = []
-    while i < n:
-        ch = segment[i]
-        if ch in ('"', "'"):
-            quote = ch
-            j = i + 1
-            if segment[i:i + 3] in ('"""', "'''"):
-                quote = segment[i:i + 3]
-                j = i + 3
-            while j < n:
-                if segment[j] == '\\':
-                    j += 2
-                    continue
-                if segment.startswith(quote, j):
-                    j += len(quote)
-                    break
-                j += 1
-            for k in range(i, min(j, n)):
-                out.append((k, segment[k], depth, True))
-            i = j
-            continue
-        if ch in _OPENERS:
-            out.append((i, ch, depth, False))
-            depth += 1
-        elif ch in _CLOSERS:
-            depth -= 1
-            out.append((i, ch, depth, False))
-        else:
-            out.append((i, ch, depth, False))
-        i += 1
-    return out
-
-
-def _matching_open(toks, close_idx):
-    """Index of the opener matching the closer at position close_idx."""
-    target = None
-    for (i, ch, depth, s) in toks:
-        if i == close_idx:
-            target = depth
-            break
-    if target is None:
-        return None
-    for (i, ch, depth, s) in reversed(toks):
-        if i < close_idx and not s and ch in _OPENERS and depth == target:
-            return i
-    return None
-
-
-def _is_trailer_open(segment, open_idx):
-    """True when the bracket at open_idx is a CALL/SUBSCRIPT trailer -- i.e. it
-    follows a primary expression rather than starting a literal/grouping."""
-    j = open_idx - 1
-    while j >= 0 and segment[j].isspace():
-        j -= 1
-    if j < 0:
-        return False
-    ch = segment[j]
-    # A closing QUOTE counts: ``b'z'[0]`` subscripts a bytes literal, and a
-    # string literal is as much a primary expression as a name is.
-    return (ch.isalnum() or ch == '_' or ch in ')]}\'"' or ord(ch) > 127)
-
-
-# Keywords that cannot BEGIN a Python expression.  CPython gets this for free:
-# it anchors by parsing the segment as an expression, so anything that is not
-# one raises and answers no anchors at all.  Grail scans, and a scanner will
-# happily find a "binary operator" in text that is not an expression -- the
-# ``*`` of ``except* Exception as e:`` reads as a multiplication and draws a
-# caret run across a clause header CPython leaves bare.  ``not``, ``lambda``,
-# ``await`` and ``yield`` are deliberately absent: those do begin expressions.
-_NOT_EXPRESSION_START = frozenset((
-    'assert', 'async', 'break', 'class', 'continue', 'def', 'del', 'elif',
-    'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import',
-    'nonlocal', 'pass', 'raise', 'return', 'try', 'while', 'with',
-))
-
-
-def _leading_word(segment):
-    """The first identifier-like token of ``segment``, or ''."""
-    text = segment.lstrip()
-    i = 0
-    while i < len(text) and (text[i].isalnum() or text[i] == '_'):
-        i += 1
-    return text[:i]
-
-
-def _extract_anchor_offsets(segment):
-    """(left_end_offset, right_start_offset) into ``segment``, or None.
-
-    A segment SPANNING LINES is scanned like any other.  It used to be refused
-    outright, which cost more than the carets: with no anchors the renderer has
-    no significant lines to keep either, so a five-line call printed its first
-    and last with ``...<3 lines>...`` between them where CPython prints all
-    five.  Nothing in the scan cares about newlines -- _scan treats one as an
-    ordinary character, and the quote and bracket tracking that does matter is
-    already line-agnostic."""
-    seg = segment.rstrip()
-    if not seg:
-        return None
-    if _leading_word(seg) in _NOT_EXPRESSION_START:
-        return None
-
-    # Redundant enclosing parentheses: ``ast`` sees through them, so
-    # ``((a + b))`` roots at the BinOp and ``(f(x))`` at the Call.  Strip only
-    # when the leading '(' MATCHES the final character -- ``(a, b)[0]`` must
-    # keep its parens, since there the '(' closes before the end.  The offset
-    # is tracked because anchors are reported against the ORIGINAL segment.
-    base = 0
-    while len(seg) > 1 and seg[0] == '(' and seg[-1] == ')':
-        toks = _scan(seg)
-        if _matching_open(toks, len(seg) - 1) != 0:
-            break
-        seg = seg[1:-1].rstrip()
-        base += 1
-    if not seg:
-        return None
-    if base:
-        inner = _extract_anchor_offsets(seg)
-        return None if inner is None else (inner[0] + base, inner[1] + base)
-
-    toks = _scan(seg)
-
-    # A trailing ')' or ']' whose opener is a trailer => Call / Subscript.
-    if seg[-1] in (')', ']'):
-        close_idx = len(seg) - 1
-        # the closer must balance the whole segment
-        open_idx = _matching_open(toks, close_idx)
-        if open_idx is not None and _is_trailer_open(seg, open_idx):
-            # Only if nothing at depth 0 follows the close (it is the last char)
-            # and no depth-0 binary operator sits outside the brackets.
-            if not _depth0_binop(toks, seg, stop=open_idx):
-                return (open_idx, len(segment))
-
-    op = _depth0_binop(toks, seg)
-    if op is not None:
-        return op
-    return None
-
-
-def _depth0_binop(toks, seg, stop=None):
-    """The LAST lowest-precedence binary operator at depth 0, as CPython's ast
-    would anchor it: a left-associative tree puts the final operator at the
-    root.  Returns (start, end) of the operator token."""
-    best = None
-    best_rank = None
-    limit = len(seg) if stop is None else stop
-    i = 0
-    n = limit
-    while i < n:
-        found = None
-        for (idx, ch, depth, in_str) in toks:
-            if idx == i:
-                found = (ch, depth, in_str)
-                break
-        if found is None:
-            i += 1
-            continue
-        ch, depth, in_str = found
-        if in_str or depth != 0:
-            i += 1
-            continue
-        for opstr in _BINOPS:
-            if seg.startswith(opstr, i):
-                # unary +/- : preceded by nothing or by another operator
-                if opstr in '+-' and i >= 2 and seg[i - 1] in 'eE' \
-                        and (seg[i - 2].isdigit() or seg[i - 2] == '.'):
-                    break
-                j = i - 1
-                while j >= 0 and seg[j].isspace():
-                    j -= 1
-                if j < 0 or (not (seg[j].isalnum() or seg[j] == '_' or seg[j] in ')]}"\'.')):
-                    break
-                rank = _PRECEDENCE[opstr]
-                # The ROOT of the expression tree is the LOOSEST-binding
-                # operator; among equals the last one, since these are all
-                # left-associative.  (** is right-associative, so an earlier
-                # one wins -- handled by the strict < for that rank.)
-                if best_rank is None or rank < best_rank or (
-                        rank == best_rank and opstr != '**'):
-                    best_rank = rank
-                    best = (i, i + _op_span(seg, i))
-                i += len(opstr) - 1
-                break
-        i += 1
-    return best
-
-
-# Lower number binds LOOSER, so the root of the tree is the loosest operator.
-_PRECEDENCE = {
-    '|': 0, '^': 1, '&': 2, '<<': 3, '>>': 3,
-    '+': 4, '-': 4,
-    '*': 5, '@': 5, '/': 5, '//': 5, '%': 5,
-    '**': 6,
-}
-
-
-def _op_span(seg, start):
-    """Length CPython reports for the operator at `start`.
-
-    Not the operator's own length: CPython never tokenizes it.  It takes the
-    FIRST operator character and extends by one iff the next character is
-    non-space and still sits BEFORE the right operand begins.  That covers the
-    two-character operators (``//``, ``**``, ``<<``, ``>>``) and, less
-    obviously, a parenthesised right operand -- ``x*(a + b)`` anchors ``*(``,
-    because ast reports the right operand at the paren's INSIDE.  A unary sign
-    (``a*-b``) is part of the right operand, so it does not extend.
-
-    Measured against CPython over 13782 real stdlib segments."""
-    nxt = start + 1
-    if nxt >= len(seg):
-        return 1
-    ch = seg[nxt]
-    if ch in '*/<>':
-        return 2
-    if ch == '(':
-        # Only when the parenthesised group IS the whole right operand.  In
-        # ``p0+(e1*x+e0*y)/screen.xscale`` the right operand is the DIVISION,
-        # which ast reports as starting AT the paren -- so there is nothing
-        # between the operator and the operand and no extension happens.
-        toks = _scan(seg)
-        depth = None
-        for (i, c, d, in_str) in toks:
-            if i == nxt and not in_str:
-                depth = d
-                break
-        if depth is None:
-            return 1
-        for (i, c, d, in_str) in toks:
-            if i > nxt and not in_str and c == ')' and d == depth:
-                if i != len(seg) - 1:
-                    return 1
-                inner = seg[nxt + 1:i]
-                if _has_top_level_comma_or_for(inner):
-                    return 1
-                return 2
-    return 1
-
-
-def _has_top_level_comma_or_for(inner):
-    """True when a parenthesised group is a TUPLE or a generator expression.
-
-    ast keeps the parentheses for those -- the node's col_offset is the paren
-    itself -- so there is no gap between the operator and the operand and
-    CPython reports a one-character operator.  ``"%s"%(a, b)`` anchors just the
-    ``%``, while ``x*(a + b)`` anchors ``*(``."""
-    for (i, ch, depth, in_str) in _scan(inner):
-        if in_str or depth != 0:
-            continue
-        if ch == ',':
-            return True
-    for (i, ch, depth, in_str) in _scan(inner):
-        if not in_str and depth == 0 and inner.startswith('for ', i) \
-                and (i == 0 or inner[i - 1].isspace()):
-            return True
-    return False
-
 
 def _extract_caret_anchors_from_line_segment(segment):
-    """CPython's name and contract: anchors for a segment, or None.
+    """
+    Given source code `segment` corresponding to a FrameSummary, determine:
+        - for binary ops, the location of the binary op
+        - for indexing and function calls, the location of the brackets.
+    `segment` is expected to be a valid Python expression.
+    """
+    import ast
 
-    CPython parses the segment with ast and reads the anchor edges off the
-    tree, which gives it (lineno, offset) pairs for free.  Grail scans instead,
-    so the scanner's answer is a single index into the whole segment and the
-    line it falls on has to be recovered -- which is all _anchor_position does.
-    A segment spanning lines used to answer None here, and the renderer then
-    drew one undifferentiated run of carets across the statement."""
-    got = _extract_anchor_offsets(segment)
-    if got is None:
+    try:
+        # Without parentheses, `segment` is parsed as a statement.
+        # Binary ops, subscripts, and calls are expressions, so
+        # we can wrap them with parentheses to parse them as
+        # (possibly multi-line) expressions.
+        # e.g. if we try to highlight the addition in
+        # x = (
+        #     a +
+        #     b
+        # )
+        # then we would ast.parse
+        #     a +
+        #     b
+        # which is not a valid statement because of the newline.
+        # Adding brackets makes it a valid expression.
+        # (
+        #     a +
+        #     b
+        # )
+        # Line locations will be different than the original,
+        # which is taken into account later on.
+        tree = ast.parse(f"(\n{segment}\n)")
+    except SyntaxError:
         return None
-    left_lineno, left_offset = _anchor_position(segment, got[0])
-    right_lineno, right_offset = _anchor_position(segment, got[1])
-    return _Anchors(left_lineno, left_offset, right_lineno, right_offset)
 
+    if len(tree.body) != 1:
+        return None
 
-def _anchor_position(segment, index):
-    """(line index, offset within that line) for a position in ``segment``.
+    lines = segment.splitlines()
 
-    Both are relative to the segment, which is what _Anchors carries and what
-    the renderer adds start_offset back onto for line 0."""
-    before = segment[:index]
-    return before.count('\n'), index - (before.rfind('\n') + 1)
+    def normalize(lineno, offset):
+        """Get character index given byte offset"""
+        return _byte_offset_to_character_offset(lines[lineno], offset)
 
+    def next_valid_char(lineno, col):
+        """Gets the next valid character index in `lines`, if
+        the current location is not valid. Handles empty lines.
+        """
+        while lineno < len(lines) and col >= len(lines[lineno]):
+            col = 0
+            lineno += 1
+        assert lineno < len(lines) and col < len(lines[lineno])
+        return lineno, col
 
-def _rhs_start_offset(line):
-    """Offset in ``line`` where a ``return``'s value or a simple assignment's
-    value begins, else None.
+    def increment(lineno, col):
+        """Get the next valid character index in `lines`."""
+        col += 1
+        lineno, col = next_valid_char(lineno, col)
+        return lineno, col
 
-    The two statement shapes CPython suppresses carets for.  It recognises them
-    by parsing; the shapes are narrow enough to scan for, and the comparison
-    that matters is done by the caller -- the value must span EXACTLY the
-    instruction's columns."""
-    if line.startswith('return ') or line.startswith('return\t'):
-        i = 6
-        while i < len(line) and line[i].isspace():
-            i += 1
-        return i
-    for (i, ch, depth, in_str) in _scan(line):
-        if in_str or depth != 0 or ch != '=':
-            continue
-        if i and line[i - 1] in '=!<>+-*/%&|^:':
-            return None
-        if i + 1 < len(line) and line[i + 1] == '=':
-            return None
-        if not line[:i].strip().isidentifier():
-            return None
-        j = i + 1
-        while j < len(line) and line[j].isspace():
-            j += 1
-        return j
+    def nextline(lineno, col):
+        """Get the next valid character at least on the next line"""
+        col = 0
+        lineno += 1
+        lineno, col = next_valid_char(lineno, col)
+        return lineno, col
+
+    def increment_until(lineno, col, stop):
+        """Get the next valid non-"\\#" character that satisfies the `stop` predicate"""
+        while True:
+            ch = lines[lineno][col]
+            if ch in "\\#":
+                lineno, col = nextline(lineno, col)
+            elif not stop(ch):
+                lineno, col = increment(lineno, col)
+            else:
+                break
+        return lineno, col
+
+    def setup_positions(expr, force_valid=True):
+        """Get the lineno/col position of the end of `expr`. If `force_valid` is True,
+        forces the position to be a valid character (e.g. if the position is beyond the
+        end of the line, move to the next line)
+        """
+        # -2 since end_lineno is 1-indexed and because we added an extra
+        # bracket + newline to `segment` when calling ast.parse
+        lineno = expr.end_lineno - 2
+        col = normalize(lineno, expr.end_col_offset)
+        return next_valid_char(lineno, col) if force_valid else (lineno, col)
+
+    statement = tree.body[0]
+    match statement:
+        case ast.Expr(expr):
+            match expr:
+                case ast.BinOp():
+                    # ast gives these locations for BinOp subexpressions
+                    # ( left_expr ) + ( right_expr )
+                    #   left^^^^^       right^^^^^
+                    lineno, col = setup_positions(expr.left)
+
+                    # First operator character is the first non-space/')' character
+                    lineno, col = increment_until(lineno, col, lambda x: not x.isspace() and x != ')')
+
+                    # binary op is 1 or 2 characters long, on the same line,
+                    # before the right subexpression
+                    right_col = col + 1
+                    if (
+                        right_col < len(lines[lineno])
+                        and (
+                            # operator char should not be in the right subexpression
+                            expr.right.lineno - 2 > lineno or
+                            right_col < normalize(expr.right.lineno - 2, expr.right.col_offset)
+                        )
+                        and not (ch := lines[lineno][right_col]).isspace()
+                        and ch not in "\\#"
+                    ):
+                        right_col += 1
+
+                    # right_col can be invalid since it is exclusive
+                    return _Anchors(lineno, col, lineno, right_col)
+                case ast.Subscript():
+                    # ast gives these locations for value and slice subexpressions
+                    # ( value_expr ) [ slice_expr ]
+                    #   value^^^^^     slice^^^^^
+                    # subscript^^^^^^^^^^^^^^^^^^^^
+
+                    # find left bracket
+                    left_lineno, left_col = setup_positions(expr.value)
+                    left_lineno, left_col = increment_until(left_lineno, left_col, lambda x: x == '[')
+                    # find right bracket (final character of expression)
+                    right_lineno, right_col = setup_positions(expr, force_valid=False)
+                    return _Anchors(left_lineno, left_col, right_lineno, right_col)
+                case ast.Call():
+                    # ast gives these locations for function call expressions
+                    # ( func_expr ) (args, kwargs)
+                    #   func^^^^^
+                    # call^^^^^^^^^^^^^^^^^^^^^^^^
+
+                    # find left bracket
+                    left_lineno, left_col = setup_positions(expr.func)
+                    left_lineno, left_col = increment_until(left_lineno, left_col, lambda x: x == '(')
+                    # find right bracket (final character of expression)
+                    right_lineno, right_col = setup_positions(expr, force_valid=False)
+                    return _Anchors(left_lineno, left_col, right_lineno, right_col)
+
     return None
 
 
@@ -2009,56 +1829,44 @@ class StackSummary(list):
         return result
 
     def _should_show_carets(self, start_offset, end_offset, all_lines, anchors):
-        """CPython suppresses the caret line for a whole-span call assigned to
-        a plain name, or returned -- ``x = foo(...)`` / ``return foo(...)``.
+        """CPython's, verbatim but for ``contextlib.suppress'', spelled as the
+        try/except it is so this module imports nothing more.
 
-        It decides that with ast; the shape is narrow enough to recognise by
-        scanning.  The point of the rule is that underlining the entire thing
-        adds nothing when the statement IS the call, so the suppression only
-        applies when the span covers everything.
-
-        ``all_lines`` is CPython's parameter, and CPython's shape: the dedented
-        source lines of the span, first to last.  Taking the span rather than
-        one line is what lets a statement broken over several lines be
-        recognised as the same shape a one-line one is."""
-        # NO STATEMENTS AT ALL, NO CARETS.  CPython's first move is
-        # ``ast.parse('\n'.join(all_lines))'' followed by ``if not tree.body:
-        # return False'' -- a span whose source parses to nothing has nothing to
-        # underline.  It reads like a degenerate case and is not: a frame's
-        # lineno can point at a line the source no longer holds code on, which
-        # is what test_summary_should_show_carets arranges by writing a
-        # comment-only file and pointing a compiled statement's frame at line 1.
-        # Comments and blanks are the whole of what parses to an empty body.
-        if all(not ln.strip() or ln.strip().startswith('#') for ln in all_lines):
-            return False
-        first = all_lines[0]
-        last = all_lines[-1]
-        rhs_start = _rhs_start_offset(first)
-        if rhs_start is not None and rhs_start == start_offset \
-                and end_offset == len(last.rstrip()):
-            head = '\n'.join(all_lines)[rhs_start:].rstrip()
-            if head.endswith(')'):
-                if len(all_lines) == 1:
-                    got = _extract_anchor_offsets(head)
-                    # A CALL whose func is a bare NAME: the anchor's left edge
-                    # is the '(' and everything before it is a plain identifier.
-                    if got is not None and got[1] == len(head):
-                        if head[:got[0]].isidentifier():
-                            return False
-                else:
-                    # _extract_anchor_offsets scans ONE line, so across a span
-                    # the callee is read directly instead: everything up to the
-                    # first '(' must be a bare name, and the span must end on
-                    # that call's closing parenthesis.  ``foo(a,`` / ``  b)`` is
-                    # the shape, and it is the common one.
-                    opener = head.find('(')
-                    if opener > 0 and head[:opener].isidentifier():
-                        return False
+        No carets for a span that parses to no statement (a frame pointing
+        at a comment), nor for ``x = f(...)`` / ``return f(...)`` when the
+        call spans the whole statement; otherwise carets when there are
+        anchors or when the span leaves code uncovered."""
+        try:
+            import ast
+            tree = ast.parse('\n'.join(all_lines))
+            if not tree.body:
+                return False
+            statement = tree.body[0]
+            value = None
+            def _spawns_full_line(value):
+                return (
+                    value.lineno == 1
+                    and value.end_lineno == len(all_lines)
+                    and value.col_offset == start_offset
+                    and value.end_col_offset == end_offset
+                )
+            match statement:
+                case ast.Return(value=ast.Call()):
+                    if isinstance(statement.value.func, ast.Name):
+                        value = statement.value
+                case ast.Assign(value=ast.Call()):
+                    if (
+                        len(statement.targets) == 1 and
+                        isinstance(statement.targets[0], ast.Name)
+                    ):
+                        value = statement.value
+            if value is not None and _spawns_full_line(value):
+                return False
+        except (SyntaxError, ImportError):
+            pass
         if anchors:
             return True
-        # A span that covers everything, with nothing either side, tells the
-        # reader nothing -- but one that leaves ANY code uncovered does.
-        if first[:start_offset].lstrip() or last[end_offset:].rstrip():
+        if all_lines[0][:start_offset].lstrip() or all_lines[-1][end_offset:].rstrip():
             return True
         return False
 

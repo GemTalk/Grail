@@ -3594,6 +3594,23 @@ NameAst >> ___isEnclosingComprehensionTarget___: aSymbol [
 
 ]
 
+{ #category : 'Grail-traceback' }
+NameAst >> ___isImportedAtModuleScope___ [
+	"Whether this name is bound by an import at module scope, anywhere in
+	the module -- CPython's is_import_originated, which reads the module's
+	own symbol table for the name's DEF_IMPORT flag.  A call on such a name's
+	attribute is not compiled as a method call there, so its traceback
+	position keeps its own start (CallAst >> ___startsAtMethodName___)."
+
+	| module names |
+	module := [self ___moduleAst___] on: Error do: [:ex | nil].
+	module isNil ifTrue: [^ false].
+	names := Set new.
+	module ___collectModuleScopeImportNamesInto___: names.
+	^ names includes: id asString
+
+]
+
 { #category : 'other' }
 NameAst >> ___isWithin___: aNode [
 	"Is the receiver aNode, or somewhere below it?"

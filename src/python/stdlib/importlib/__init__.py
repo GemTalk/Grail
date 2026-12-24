@@ -269,8 +269,9 @@ def _find_spec_from_path(name, path=None):
 
 
 def _search(name, path=None):
-    """The import system's own search for ``name``, which it runs after
-    ``sys.meta_path`` (CPython's PathFinder role): ``path`` is the parent
+    """The import system's own search for ``name``, which it runs at the
+    place of ``sys.meta_path``'s PathFinder entry (CPython's PathFinder role,
+    #3091): ``path`` is the parent
     package's ``__path__``, in which the last component of ``name`` is looked
     for; None looks in Grail's roots (_search_roots()).  Nothing is imported
     and sys.modules is not consulted -- find_spec, _find_spec_from_path and

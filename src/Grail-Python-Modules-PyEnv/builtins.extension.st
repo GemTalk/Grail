@@ -5901,7 +5901,7 @@ builtins >> ___import__: positional kw: kwargs [
 	to the name and appends `:kw:`, giving `___import__:kw:` — three
 	leading underscores, two trailing before `:kw:`."
 
-	| args nm |
+	| args nm level |
 	"``name'' IS NAMEABLE.  CPython's __import__ takes name / globals / locals
 	/ fromlist / level as ordinary parameters, so ``__import__(name='sys')''
 	is legal; Grail read only positionals and reported the argument MISSING
@@ -5933,11 +5933,17 @@ builtins >> ___import__: positional kw: kwargs [
 	missing parent.  test_import makes exactly that call and expects
 	ImportError, so a ValueError here would turn a handled case into an
 	unhandled one."
+	"A NEGATIVE LEVEL is a ValueError, checked before the empty name as
+	CPython's PyImport_ImportModuleLevelObject checks it.  Grail ignored it,
+	so ``__import__('os', globals(), level=-1)'' answered os."
+	level := self ___importLevelOf___: args kw: kwargs.
+	((level @env0:isKindOf: Integer) @env0:and: [level @env0:< 0])
+		ifTrue: [^ ValueError ___signal___: 'level must be >= 0'].
 	"A PyStrSurrogate is never empty (it holds a surrogate by construction),
 	and answers no env-0 isEmpty: asking it ended the session."
 	((nm @env0:isKindOf: CharacterCollection)
 		@env0:and: [nm @env0:isEmpty
-		@env0:and: [(self ___importLevelOf___: args kw: kwargs) @env0:= 0]])
+		@env0:and: [level @env0:= 0]])
 		ifTrue: [^ ValueError ___signal___: 'Empty module name'].
 	^ (importlib instance) ___import__: args kw: kwargs
 

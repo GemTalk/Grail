@@ -68,6 +68,24 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 
 ]
 
+{ #category : 'Grail-Serialization' }
+BoundMethod class >> ___getattrReductionOf___: anObject name: aName [
+	"``(getattr, (anObject, aName))'' -- the reduction CPython gives a method
+	descriptor, a slot wrapper, a method-wrapper, a builtin bound to an object
+	or class, and a bound method (#3093).  copy and pickle both rebuild the
+	method by reading the attribute again, so neither has to construct one.
+
+	``getattr'' is read from the builtins MODULE INSTANCE, which answers the
+	object Python code sees under that name and which pickle saves by
+	reference as builtins.getattr (Enum >> ___grailReduceExByEnumName___: does the
+	same)."
+
+	^ tuple @env0:withAll: {
+		builtins @env1:instance @env1:___pyAttrLoad___: #'getattr'.
+		tuple @env0:withAll: { anObject. aName } }
+
+]
+
 { #category : 'Grail-Dynamic Rebinding' }
 BoundMethod class >> ___grailOriginalAt___: aShadowSelector in: aClass before: aGeneration [
 	"The selector of the method that a handle stamped aGeneration, which predates
@@ -335,16 +353,19 @@ BoundMethod class >> ___moduleStaticNew___ [
 
 { #category : 'Grail-Printing' }
 BoundMethod class >> ___nativeMethodRepr___: aKind name: aName receiver: aReceiver [
-	"CPython's repr of a NATIVE method bound to an instance, by its type aKind:
-	``<method-wrapper '__lt__' of int object at 0x...>'' for a slot, and
-	``<built-in method add of set object at 0x...>'' for the rest.  The address
-	is the receiver's, as CPython prints it.  BoundMethod >> __repr__ and
-	MethodBinding >> __repr__ both print this form."
+	"CPython's repr of a NATIVE method bound to an instance or a class, by its
+	type aKind: ``<method-wrapper '__lt__' of int object at 0x...>'' for a
+	slot, and ``<built-in method add of set object at 0x...>'' for the rest.
+	The type named is the receiver's (Py_TYPE, so ``of type object'' or ``of
+	EnumType object'' for a class), read by the attribute protocol, which
+	every metaclass answers; the address is the receiver's, as CPython prints
+	it.  BoundMethod >> __repr__ and MethodBinding >> __repr__ both print this
+	form."
 
 	^ ((aKind @env0:= 'method-wrapper'
 			ifTrue: ['<method-wrapper ''' @env0:, aName @env0:asString @env0:, '''']
 			ifFalse: ['<built-in method ' @env0:, aName @env0:asString])
-		@env0:, ' of ' @env0:, ((aReceiver @env1:__class__) @env1:__name__) @env0:asString
+		@env0:, ' of ' @env0:, ((builtins @env1:instance @env1:type: aReceiver) @env1:___pyAttrLoad___: #'__name__') @env0:asString
 		@env0:, ' object at 0x'
 		@env0:, (aReceiver ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase
 		@env0:, '>') @env0:asUnicodeString
@@ -492,6 +513,26 @@ BoundMethod >> ___call__: positional kw: keywords [
 	the call itself, as __call__: is."
 
 	^ self ___pyCallValue___: positional kw: keywords
+
+]
+
+{ #category : 'Grail-Python Names' }
+BoundMethod >> ___classReceiverOwner___ [
+	"The class that implements this method, bound to a CLASS receiver, or nil:
+	a def on the receiver's PYTHON metaclass, which Grail's attribute load
+	prefers to the kernel chain (``K.mm'', ``ABC.register''); else the nearest
+	implementor on the class side (``Object class >> __init_subclass__'',
+	``Behavior >> mro''); else the nearest on its metaclass's
+	(``type >> __instancecheck__:'')."
+
+	| onMeta |
+	onMeta := (UnboundMethod
+		definingClass: (builtins @env1:instance @env1:type: receiver)
+		selector: selector) ___nearestImplementor___.
+	(onMeta @env0:notNil and: [(UnboundMethod definingClass: onMeta selector: selector)
+		___isPythonClass___: onMeta]) ifTrue: [^ onMeta].
+	^ (UnboundMethod definingClass: receiver @env0:class selector: selector)
+		___nearestImplementor___ @env0:ifNil: [onMeta]
 
 ]
 
@@ -716,6 +757,28 @@ BoundMethod >> ___internedAnnotateForClass___: aClass name: aName [
 	fn == nil ifTrue: [^ None].
 	perClass @env0:at: aName put: fn.
 	^ fn
+
+]
+
+{ #category : 'Grail-Python Names' }
+BoundMethod >> ___isBuiltinTypesClassMethod___ [
+	"Bound to a CLASS, is this one of a built-in type's own methods --
+	``C.__init_subclass__'', ``C.mro'', ``dict.fromkeys'' -- which CPython
+	binds to the class as a builtin_function_or_method, printing
+	``<built-in method mro of type object at 0x...>'' and qualified by the
+	class it is read from (``C.mro'')?
+
+	Not a Python def, and not a method of a Smalltalk class standing in for a
+	class CPython writes in Python or in another module (EnumType's, or
+	datetime's): those keep the bound-method form.  Their names are Python
+	names already; these were Smalltalk ones -- ``<bound method Object
+	class.__init_subclass__ of ...>'', ``Behavior.mro''."
+
+	| owner |
+	(self ___pyTypeNameForError___ @env0:= 'builtin_function_or_method') ifFalse: [^ false].
+	owner := self ___classReceiverOwner___.
+	^ owner @env0:notNil
+		and: [(UnboundMethod definingClass: owner selector: selector) ___isNativeOwner___: owner]
 
 ]
 
@@ -1101,10 +1164,16 @@ BoundMethod >> ___pyTypeNameForError___ [
 		calls that a builtin however the class was written.  A def compiled from
 		Python has a code object (__code__ reads the same table), and only one
 		does -- a @classmethod, or the implicit one a class-defined
-		__init_subclass__ is."
-		^ ((self ___methodCodeForClass___: receiver name: selector @env0:asString) == nil)
-			ifTrue: ['builtin_function_or_method']
-			ifFalse: ['method']].
+		__init_subclass__ is.  A def on a PYTHON METACLASS is a method too
+		(``K.mm'' for ``class Meta(type): def mm(cls)'', ``ABC.register''), and
+		its code is recorded on the metaclass, not on the class it is read
+		from."
+		(self ___methodCodeForClass___: receiver name: selector @env0:asString) == nil
+			ifFalse: [^ 'method'].
+		^ (self ___classReceiverOwner___ @env0:ifNotNil: [:owner |
+				(UnboundMethod definingClass: owner selector: selector) ___isPythonClass___: owner]) == true
+			ifTrue: ['method']
+			ifFalse: ['builtin_function_or_method']].
 	^ self @env0:___instanceCallableTypeName___
 
 ]
@@ -1644,8 +1713,13 @@ BoundMethod >> __eq__: other [
 	compare by value even though each attribute access mints a fresh
 	handle.  Only Python-level __eq__/__hash__ are defined (not Smalltalk
 	=/hash), so Grail-internal collections that key BoundMethods by
-	identity are unaffected."
+	identity are unaffected.
 
+	A MethodBinding (``C.m.__get__(c)'') is the same method spelled the
+	other way, and it decides (#3122): ``c.m == C.m.__get__(c)'' has to
+	agree with ``C.m.__get__(c) == c.m''."
+
+	(other isKindOf: MethodBinding) ifTrue: [^ other __eq__: self].
 	(other isKindOf: BoundMethod) ifFalse: [^ false].
 	^ (receiver == (other @env0:receiver))
 		and: [selector == (other @env0:selector)]
@@ -2022,6 +2096,11 @@ BoundMethod >> __qualname__ [
 		not-called-super() note (test_typing
 		test_generic_init_subclass_not_called_error).  The receiver's name is
 		the fallback when the function cannot say."
+		"A built-in type's own method is qualified by the class it is bound to,
+		as CPython's builtin method is by its __self__: ``C.__init_subclass__'',
+		not the Smalltalk ``Object class.__init_subclass__''."
+		self ___isBuiltinTypesClassMethod___ ifTrue: [
+			^ ((self ___receiverQualname___) @env0:, '.' @env0:, n) @env0:asUnicodeString].
 		"Python classes only: a built-in's function is implemented on a Smalltalk
 		class with no Python name -- str.lower would read
 		CharacterCollection.lower."
@@ -2040,6 +2119,35 @@ BoundMethod >> __qualname__ [
 	owner := self ___receiverTypeName___.
 	owner isNil ifTrue: [^ self __name__].
 	^ (owner @env0:, '.' @env0:, n) @env0:asUnicodeString
+
+]
+
+{ #category : 'Grail-Serialization' }
+BoundMethod >> __reduce__ [
+	"CPython's reduction for what this BoundMethod reports itself as (#3093):
+
+	  * a bound method, a builtin bound to an object or a class, and a
+	    method-wrapper: ``(getattr, (__self__, __name__))'' --
+	    ``'x'.join.__reduce__()'' is ``(getattr, ('x', 'join'))'';
+	  * a builtin bound to its MODULE (``len'', ``math.sqrt''): its name, a
+	    string, which pickle reads as a global and copy as ``atomic'';
+	  * a function, which in Grail is a BoundMethod on its module or, for a
+	    @staticmethod, on its class: NotImplemented, as before.  CPython
+	    refuses to reduce a function, and pickle.py's _grail_reduce saves one
+	    by reference instead.
+
+	Grail answered NotImplemented for all of them.  copy.copy then built a
+	blank instance of the reported type for a method-wrapper, and
+	``copy.copy('x'.__add__)'' was a broken object."
+
+	| kind |
+	kind := self ___pyTypeNameForError___.
+	kind @env0:= 'function' ifTrue: [^ NotImplemented].
+	(receiver @env0:isKindOf: module) ifTrue: [
+		^ kind @env0:= 'builtin_function_or_method'
+			ifTrue: [self __name__]
+			ifFalse: [NotImplemented]].
+	^ BoundMethod ___getattrReductionOf___: receiver name: self __name__
 
 ]
 
@@ -2095,7 +2203,12 @@ BoundMethod >> __repr__ [
 		(self ___isStaticMethodOnClass___: receiver name: selector)
 			ifTrue: [
 				^ ('<function ' @env0:, q @env0:, ' at 0x' @env0:, addr @env0:, '>')
-					@env0:asUnicodeString]].
+					@env0:asUnicodeString].
+		"A built-in type's own method bound to the class: ``<built-in method
+		__init_subclass__ of type object at 0x...>'' (#3094)."
+		self ___isBuiltinTypesClassMethod___ ifTrue: [
+			^ BoundMethod ___nativeMethodRepr___: 'builtin_function_or_method'
+				name: self __name__ receiver: receiver]].
 	"A NATIVE method bound to an instance, by the method rather than by the
 	receiver's class (___instanceCallableTypeName___): CPython's ``<built-in
 	method add of set object at 0x...>'', or for a slot ``<method-wrapper

@@ -168,12 +168,13 @@ AbstractLocationNode >> ___pyPositionLiteralArray [
 
 	| ws src |
 	ws := WriteStream on: String new.
-	ws nextPutAll: '#('; print: beginLine; space.
-	ws print: self column .
+	ws nextPutAll: '#('; print: self ___tracebackBeginLine___; space.
+	ws print: self ___tracebackColumn___ .
 	ws space; print: self endLine ; space.
 	ws print: self endColumn . 
 	ws space.
-	src := [self sourceLine] on: Error do: [:ex | nil].
+	src := [self sourceLineNumbered: self ___tracebackBeginLine___]
+		on: Error do: [:ex | nil].
 	src isNil
 		ifTrue: [ws nextPutAll: 'nil']
 		ifFalse: [
@@ -214,6 +215,28 @@ AbstractLocationNode >> ___remapLines___: aMap [
 	beginLine isNil ifFalse: [beginLine := self ___mappedLine___: beginLine in: aMap].
 	endLine isNil ifFalse: [endLine := self ___mappedLine___: endLine in: aMap].
 	^ super ___remapLines___: aMap
+
+]
+
+{ #category : 'Grail-traceback' }
+AbstractLocationNode >> ___tracebackBeginLine___ [
+	"The line a traceback position for this node starts on: beginLine, except
+	where CPython moves the start -- to an attribute's NAME when the attribute
+	spans lines (AttributeAst, CallAst).  Read by every position this node
+	gives a traceback: the ___curPos___ literal (___pyPositionLiteralArray),
+	the text arm's map (PrettyWriteStream >> mapPythonNode:from:) and the IR
+	arm's (PyMethodIRBuilder >> atNode:).  The end is never moved."
+
+	^ self beginLine
+
+]
+
+{ #category : 'Grail-traceback' }
+AbstractLocationNode >> ___tracebackColumn___ [
+	"The column, in bytes, a traceback position for this node starts at:
+	``column'', except where ___tracebackBeginLine___ moves the start."
+
+	^ self column
 
 ]
 
@@ -380,6 +403,17 @@ AbstractLocationNode >> setPositionFrom: aNode [
 
 { #category : 'Grail-other' }
 AbstractLocationNode >> sourceLine [
+	"The text of the line this node begins on."
+
+	^ self sourceLineNumbered: beginLine
+
+]
+
+{ #category : 'Grail-other' }
+AbstractLocationNode >> sourceLineNumbered: aLine [
+	"The text of line aLine of this node's source -- the line a traceback
+	position starts on, which is not always the node's first
+	(___tracebackBeginLine___)."
 	| i j string lf |
 	"A line-mapped module's text is an unparse whose lines the node's numbers
 	no longer refer to: no line is better than the wrong one."
@@ -387,7 +421,7 @@ AbstractLocationNode >> sourceLine [
 	string := self sourceString .
 	i := 0.
   lf := Character lf .
-	beginLine - 1 timesRepeat: [
+	aLine - 1 timesRepeat: [
 		i := string indexOf: lf startingAt: i + 1.
 	].
 	j := string indexOf: lf startingAt: i + 1.

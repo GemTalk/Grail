@@ -111,12 +111,14 @@ PyClassMethodDescriptor >> __class__ [
 
 { #category : 'Grail-Reflection' }
 PyClassMethodDescriptor >> __doc__ [
-	"The class method's docstring, read through its type as ``dict.fromkeys''
-	reads it (UnboundMethod >> ___docForClass___:).  The method is a
-	class-side one, and asked alone it found no table for its name:
-	``vars(dict)['fromkeys'].__doc__'' was None."
+	"CPython's docstring for the class method, from the type's own table, as
+	``dict.fromkeys.__doc__'' reads it.  The method's own __doc__ asks with
+	the Smalltalk METACLASS that implements it, whose mro may never reach the
+	type's table: ``vars(dict)['fromkeys'].__doc__'' was None while
+	``vars(int)['from_bytes'].__doc__'' was right."
 
-	^ [(method ___docForClass___: type) ifNil: [method @env1:__doc__]]
+	^ [(type ___builtinMethodDocstringFor: self __name__ @env0:asString)
+			@env0:ifNil: [method @env1:__doc__]]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: None]
 
 ]
