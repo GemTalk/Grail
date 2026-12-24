@@ -1906,12 +1906,13 @@ FunctionDefAst >> ___emitIRNestedBodyOn___: aBuilder [
 	wrapper, ``<PythonGenerator> withBlock: [:___gen___ | ...] name:qualname:
 	code:'', the block's value (not a return: the closure answers it)."
 
-	| stmts emitBody handler |
+	| stmts emitBody handler gLeafOrNil |
 	stmts := self ___reachableStatements___: body body.
 	emitBody := [
 		| bodyBlk |
 		bodyBlk := aBuilder inBlockDo: [
 			| inner |
+			gLeafOrNil ifNotNil: [:g | self ___emitIRParameterCaptureOn___: aBuilder gen: g].
 			inner := aBuilder inBlockDo: [
 				stmts do: [:stmt | stmt ___emitIRStatementOn___: aBuilder]].
 			aBuilder atNode: self.
@@ -1929,6 +1930,7 @@ FunctionDefAst >> ___emitIRNestedBodyOn___: aBuilder [
 		qual := self ___qualifiedNameFor___: name.
 		genBlk := aBuilder blockWithArg: #'___gen___' do: [:gLeaf |
 			aBuilder genLeaf: gLeaf.
+			gLeafOrNil := gLeaf.
 			emitBody value].
 		codeThunk := aBuilder inBlockDo: [
 			aBuilder add: (self ___emitIRPyCodeExprOn___: aBuilder qualname: qual)].
@@ -2217,6 +2219,26 @@ FunctionDefAst >> ___emitIRNestedPyCodeOn___: aBuilder [
 			aBuilder obj: kwoCount }
 		env: 0.
 	^ self ___emitIRCodeExtrasOn___: aBuilder code: code
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___emitIRParameterCaptureOn___: aBuilder gen: aGenLeaf [
+	"The IR twin of ___printParameterCaptureOn___:, emitted first inside the
+	lazy wrapper's block: ``___gen___ ifNil: [{ p1 . p2 . ... } yourself]''."
+
+	| loads |
+	loads := self ___parameterLoadNodes___.
+	loads isEmpty ifTrue: [^ self].
+	aBuilder atNode: self.
+	aBuilder add: (aBuilder
+		ifNilValue: (aBuilder var: aGenLeaf)
+		then: [aBuilder add: (aBuilder
+			send: #yourself
+			to: (aBuilder arrayOf:
+				(loads collect: [:each | each ___emitIRValueOn___: aBuilder]))
+			with: { }
+			env: 0)])
 
 ]
 
@@ -2864,6 +2886,7 @@ FunctionDefAst >> ___emitIRWrappedBodyOn___: aBuilder [
 		aBuilder genLeaf: gLeaf.
 		[
 			bodyBlk := aBuilder inBlockDo: [
+				self ___emitIRParameterCaptureOn___: aBuilder gen: gLeaf.
 				(self ___reachableStatements___: body body) do: [:stmt |
 					stmt ___emitIRStatementOn___: aBuilder].
 				aBuilder atNode: self.
@@ -5893,6 +5916,31 @@ FunctionDefAst >> ___noteNamesIn___: aScope [
 ]
 
 { #category : 'Grail-code generation' }
+FunctionDefAst >> ___parameterLoadNodes___ [
+	"A read of each of this def's parameters, in CPython's co_varnames order
+	(positional-only, positional, keyword-only, *vararg, **kwarg), resolved
+	exactly as a read in the body is: parented on the body, so a reserved
+	name reads its transport temp, a class-body def's first parameter reads
+	Smalltalk ``self'', and so on (see AbstractNode's synthesized NameAst for
+	the same reason).  Positioned at the def, which the IR stamps need."
+
+	| names |
+	names := OrderedCollection new.
+	(args posonlyargs ifNil: [#()]) do: [:each | names add: each name].
+	(args args ifNil: [#()]) do: [:each | names add: each name].
+	(args kwonlyargs ifNil: [#()]) do: [:each | names add: each name].
+	args vararg ifNotNil: [:each | names add: each name].
+	args kwarg ifNotNil: [:each | names add: each name].
+	^ names asArray collect: [:each | | node |
+		node := NameAst with: each asSymbol.
+		node ctx: LoadAst basicNew.
+		node setParent: body.
+		node setPositionFrom: self.
+		node]
+
+]
+
+{ #category : 'Grail-code generation' }
 FunctionDefAst >> ___parserReclassedThisDef___ [
 	"Did PythonParser convert this node into one of its class-body subclasses?
 	That conversion IS how a @staticmethod / @classmethod / @property is handled,
@@ -6018,6 +6066,42 @@ FunctionDefAst >> ___printDecoratorNameWith___: e name: aSymbol [
 				to: [CallAst ___emitModuleInstanceOn___: e]
 				with: {[e symbol: (NameAst ___bindingKeyFor___: aSymbol) asString]}]].
 	e var: aSymbol asString
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___printParameterCaptureOn___: aStream [
+	"Make every parameter a variable of the lazy wrapper's block, so a
+	generator's, coroutine's or async generator's frame has all of them.
+
+	GemStone keeps in a block's context only the temps some block READS.
+	A parameter the body never reads was left in the home method, which has
+	returned by the time the body runs, so gi_frame.f_locals (before the
+	first next and after it) and cr_frame.f_locals lacked it where CPython
+	has every parameter (test_inspect test_getgeneratorlocals,
+	test_getasyncgenlocals).
+
+	    ___gen___ ifNil: [{ p1 . p2 . ... } @env0:yourself].
+
+	``___gen___'' is never nil, so the branch never runs: one compare when
+	the body starts, nothing when the generator is made.
+
+	THE ARRAY'S VALUE MUST BE USED (the ``yourself'').  Measured on 4.0: the
+	compiler still captures the variables of a bare ``{ x . y }.'' into the
+	context, but leaves the ones only that statement reads out of the
+	block's argsAndTemps, which is where PyGeneratorBase >>
+	___capturedArgsOf___: learns a context's slot names.  So a captured
+	argument went unnamed and the slots after it took the wrong names:
+	``def f(x, y): yield x'' reported x holding y's value."
+
+	| loads |
+	loads := self ___parameterLoadNodes___.
+	loads isEmpty ifTrue: [^ self].
+	aStream nextPutAll: '___gen___ ifNil: [{ '.
+	loads
+		do: [:each | each printSmalltalkOn: aStream]
+		separatedBy: [aStream nextPutAll: ' . '].
+	aStream nextPutAll: ' } @env0:yourself].'; lf
 
 ]
 
@@ -9979,6 +10063,7 @@ FunctionDefAst >> printBodyOn: aStream [
 	Outer's own frame still on the stack underneath."
 	savedScopeDepth := CallAst ___pushScope___: self kind: #function name: name.
 	[
+		self ___wrapsBody___ ifTrue: [self ___printParameterCaptureOn___: aStream].
 		(self ___reachableStatements___: body body) do: [:each |
 			self ___emitCurPosBefore: each on: aStream.
 			each printSmalltalkOn: aStream.
@@ -11117,6 +11202,7 @@ FunctionDefAst >> printSmalltalkOn: aStream [
 		emit — the locals() rewrite reads it (same save/restore as
 		printBodyOn:, which this closure path bypasses)."
 		CallAst functionBeingCompiled: self.
+		self ___wrapsBody___ ifTrue: [self ___printParameterCaptureOn___: aStream].
 		(self ___reachableStatements___: body body) do: [:stmt |
 			self ___emitCurPosBefore: stmt on: aStream.
 			stmt printSmalltalkOn: aStream.

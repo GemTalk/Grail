@@ -1609,15 +1609,26 @@ PyGeneratorBase >> ___unstartedLocals___ [
 	"Name -> value for the variables an unstarted body has captured, as a
 	PyDict: an unstarted gi_frame's f_locals.  An unbound (nil) slot is left
 	out, as for any frame; where two contexts name the same variable the
-	innermost is the one the body will read, and wins."
+	innermost is the one the body will read, and wins.
 
-	| out |
-	out := PyDict @env0:new.
+	In co_varnames order, as CPython's is: ``def f(p, *args, k, **kw)'' lists
+	p, k, args, kw.  The slots come in the order the method declared its
+	temps, which puts *args before k."
+
+	| found out order |
+	found := PyDict @env0:new.
 	(self ___unstartedSlots___ @env0:ifNil: [#()]) @env0:do: [:each | | nm v |
 		nm := each @env0:at: 3.
 		v := (each @env0:at: 1) @env0:at: (each @env0:at: 2).
-		(v @env0:notNil @env0:and: [(out @env0:includesKey: nm) @env0:not])
-			ifTrue: [out @env0:at: nm put: v]].
+		(v @env0:notNil @env0:and: [(found @env0:includesKey: nm) @env0:not])
+			ifTrue: [found @env0:at: nm put: v]].
+	order := self ___unstartedNameFilter___.
+	order @env0:isNil ifTrue: [^ found].
+	out := PyDict @env0:new.
+	order @env0:do: [:nm |
+		(found @env0:includesKey: nm) ifTrue: [out @env0:at: nm put: (found @env0:at: nm)]].
+	found @env0:keysAndValuesDo: [:nm :v |
+		(out @env0:includesKey: nm) ifFalse: [out @env0:at: nm put: v]].
 	^ out
 
 ]
