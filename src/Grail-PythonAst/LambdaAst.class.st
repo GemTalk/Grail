@@ -244,13 +244,9 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 	"Declared under the transport spelling, registered under the Python one
 	(cut 75) -- the two lists are equal but for a pseudo-variable parameter."
 	tempLeafNames := (self ___irOwnLeafNames___ collect: [:n | n asSymbol]) asArray.
-	"The arity guards' temps, which a nested def's block declares the same way
-	(FunctionDefAst>>___emitIRNestedBlockOn___:) -- the collectors of the
-	unexpected-keyword guard when positional-only parameters are declared, and
-	the keyword-only counter of the too-many-positional one (#1493)."
-	(args kwarg isNil and: [(args posonlyargs ifNil: [#()]) notEmpty]) ifTrue: [
-		tempNames := tempNames , #(#'___po___' #'___unk___').
-		tempLeafNames := tempLeafNames , #(#'___po___' #'___unk___')].
+	"The arity guard's temp, which a nested def's block declares the same way
+	(FunctionDefAst>>___emitIRNestedBlockOn___:) -- the keyword-only counter
+	of the too-many-positional guard (#1493)."
 	(args vararg isNil and: [(args kwonlyargs ifNil: [#()]) notEmpty]) ifTrue: [
 		tempNames := tempNames copyWith: #'___kg___'.
 		tempLeafNames := tempLeafNames copyWith: #'___kg___'].
