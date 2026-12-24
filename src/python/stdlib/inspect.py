@@ -1881,25 +1881,56 @@ def _signature_is_builtin(obj):
                                 _types.MethodWrapperType, _types.ClassMethodDescriptorType)))
 
 
-def _signature_builtins_table_key(obj, name, table):
-    """The table's key for a built-in type's method bound to a class, or name.
-
-    GRAIL: such a method is qualified by the class it is bound to --
-    ``C.__subclasshook__'', ``C.__instancecheck__'' -- as CPython's is, while the
-    table keys it by the builtin type that defines it: object's, or type's.
-    CPython reads the text off the method itself.  The defining type is the
-    first builtin with the method on the class's mro, then on its metaclass's,
-    which is where attribute lookup on a class finds a non-data descriptor."""
+def _signature_builtin_table_owner(head):
+    """The built-in type the text-signature table means by ``head'' (the part
+    of a key before the dot), or None.  The table holds the builtins module's
+    types, the singletons' types, which builtins does not name, and the types
+    of the callables and descriptors."""
     import builtins as _builtins
-    cls = getattr(obj, '__self__', None)
+    owner = getattr(_builtins, head, None)
+    if isinstance(owner, type):
+        return owner
+    for each in (type(None), type(Ellipsis), type(NotImplemented),
+                 _types.WrapperDescriptorType, _types.MethodWrapperType,
+                 _types.MethodDescriptorType, _types.ClassMethodDescriptorType,
+                 _types.BuiltinFunctionType, _types.GetSetDescriptorType,
+                 _types.MemberDescriptorType, _types.MethodType,
+                 _types.FunctionType):
+        if each.__name__ == head:
+            return each
+    return None
+
+
+def _signature_builtins_table_key(obj, name, table):
+    """The table's key for a built-in method bound to a class or an object, or
+    name.
+
+    GRAIL: such a method is qualified by what it is bound to -- a class's own
+    name, ``C.__subclasshook__'', or an object's type, ``function.__format__'',
+    ``D.__reduce_ex__'' -- as CPython's is, while the table keys it by the
+    builtin type that defines it: ``object.__subclasshook__'',
+    ``object.__format__''.  CPython reads the text off the method itself.
+
+    The defining type is the first builtin on the mro whose own methods include
+    it, which is what a key in the table records: an object's type's mro, or a
+    class's mro and then its metaclass's, which is where attribute lookup on a
+    class finds a non-data descriptor.  A method-wrapper is already named by
+    the type that defines its slot (``object.__eq__''), and found as it is,
+    but a builtin method bound to an object inherits under its type's name, so
+    ``f.__format__'' and ``f.__eq__'' read () (#3104)."""
+    bound = getattr(obj, '__self__', None)
     method = getattr(obj, '__name__', None)
-    if (type(obj) is not _types.BuiltinFunctionType or not isinstance(cls, type)
-            or not isinstance(method, str)):
+    if (type(obj) not in (_types.BuiltinFunctionType, _types.MethodWrapperType)
+            or isinstance(bound, _types.ModuleType) or not isinstance(method, str)):
         return name
-    for klass in cls.__mro__ + type(cls).__mro__:
-        if method in vars(klass) and getattr(_builtins, klass.__name__, None) is klass:
-            key = klass.__name__ + '.' + method
-            return key if key in table else name
+    if isinstance(bound, type):
+        mro = bound.__mro__ + type(bound).__mro__
+    else:
+        mro = type(bound).__mro__
+    for klass in mro:
+        key = klass.__name__ + '.' + method
+        if key in table and _signature_builtin_table_owner(klass.__name__) is klass:
+            return key
     return name
 
 
@@ -1918,24 +1949,16 @@ def _signature_from_builtins_table(obj, kind, skip_bound_arg):
     if not isinstance(name, str) or name not in TEXT_SIGNATURES:
         return None
     head = name.partition('.')[0]
+    # Builtins does not name every type the table holds.  The singletons'
+    # types are there so that None's methods report CPython's parameters --
+    # ``None.__bool__'' is (self, /), a builtin whose __self__ is None keeping
+    # its receiver, which rlcompleter completes as ``None.__bool__(''.  The
+    # callables' and descriptors' are there too: ``object.__init__.__get__'' is
+    # a method-wrapper named ``wrapper_descriptor.__get__'',
+    # (instance, owner=None, /).
     owner = getattr(_builtins, head, None)
     if owner is None:
-        # The singletons' types, which builtins does not name: the table holds
-        # their methods too, so that None's report CPython's parameters --
-        # ``None.__bool__'' is (self, /), a builtin whose __self__ is None
-        # keeping its receiver, which rlcompleter completes as ``None.__bool__(''.
-        owner = {each.__name__: each for each in
-                 (type(None), type(Ellipsis), type(NotImplemented))}.get(head)
-    if owner is None:
-        # Nor the types of the callables and descriptors, whose methods the
-        # table holds as well: ``object.__init__.__get__'' is a method-wrapper
-        # named ``wrapper_descriptor.__get__'', (instance, owner=None, /).
-        owner = {each.__name__: each for each in
-                 (_types.WrapperDescriptorType, _types.MethodWrapperType,
-                  _types.MethodDescriptorType, _types.ClassMethodDescriptorType,
-                  _types.BuiltinFunctionType, _types.GetSetDescriptorType,
-                  _types.MemberDescriptorType, _types.MethodType,
-                  _types.FunctionType)}.get(head)
+        owner = _signature_builtin_table_owner(head)
     if owner is None or (head == name and owner is not obj):
         return None
     text = TEXT_SIGNATURES[name]
