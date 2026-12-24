@@ -4993,7 +4993,7 @@ FunctionDefAst >> ___irReassignedParamNames___ [
 	-- paramNeedsTemp:assigned:instVars: over assignedNamesInBody plus
 	deletedNamesInSubtree (a ``del'' is a store of nil to the temp)."
 
-	| assigned deleted nonlocals |
+	| assigned deleted nonlocals classReads |
 	assigned := self assignedNamesInBody.
 	deleted := self deletedNamesInSubtree.
 	"A parameter a NESTED def declares ``nonlocal'' is written by that def's
@@ -5003,10 +5003,16 @@ FunctionDefAst >> ___irReassignedParamNames___ [
 	shape and fails to compile it (its closure-cell setter writes the bare
 	argument, CompileError 1001); the IR does the transport."
 	nonlocals := self ___irNestedNonlocalNames___.
+	"...and so is one a NESTED CLASS reads: the class statement stores a setter
+	cell for it (#2919), which writes the same leaf, and the def's own reads
+	must see that write -- as the text path's temp does
+	(namesReadInNestedClassesInSubtree)."
+	classReads := self namesReadInNestedClassesInSubtree.
 	^ (self ___irBuildParamNames___ select: [:p |
 		(assigned includes: p asSymbol) or: [(assigned includes: p asString)
 			or: [(deleted includes: p asSymbol) or: [(deleted includes: p asString)
-			or: [nonlocals includes: p asString]]]]])
+			or: [(nonlocals includes: p asString)
+			or: [classReads includes: p asSymbol]]]]]])
 		collect: [:p | p asString]
 
 ]
@@ -7085,6 +7091,29 @@ FunctionDefAst >> collectDeletedNamesFrom: node into: aSet [
 
 ]
 
+{ #category : 'Module Method Compilation' }
+FunctionDefAst >> collectNestedClassNamesFrom: node into: aSet inClass: inClass [
+	"Recursive walk collecting into aSet every bare name read or written inside
+	a class statement beneath this def -- the walk of
+	collectNonlocalNamesFrom:into:, counting a NameAst only once it is inside a
+	ClassDefAst."
+
+	| nowInClass |
+	node isNil ifTrue: [^ self].
+	node isString ifTrue: [^ self].
+	(node isKindOf: SequenceableCollection) ifTrue: [
+		node do: [:each | self collectNestedClassNamesFrom: each into: aSet inClass: inClass].
+		^ self].
+	(node isKindOf: AbstractNode) ifFalse: [^ self].
+	nowInClass := inClass or: [node isKindOf: ClassDefAst].
+	(nowInClass and: [node isKindOf: NameAst]) ifTrue: [
+		node id ifNotNil: [:n | aSet add: n asSymbol]].
+	node class allInstVarNames doWithIndex: [:nameSym :i |
+		nameSym == #parent ifFalse: [
+			self collectNestedClassNamesFrom: (node instVarAt: i) into: aSet inClass: nowInClass]]
+
+]
+
 { #category : 'Grail-Module Method Compilation' }
 FunctionDefAst >> collectNonlocalNamesFrom: node into: aSet [
 	"Recursive walk collecting ``nonlocal'' declared names into aSet.
@@ -8645,6 +8674,15 @@ FunctionDefAst >> generateModuleMethodSourceOn: aStream [
 			assignedNames := (IdentitySet withAll: assignedNames)
 				addAll: self nonlocalDeclaredNamesInSubtree;
 				yourself].
+		"...and so does a name a NESTED CLASS reads: its class statement stores
+		a setter cell for every enclosing variable its methods use, so that
+		``m.__closure__[i].cell_contents = v'' writes it (#2919), and that
+		setter assigns the parameter (ClassDefAst >>
+		___emitClosureCellStoresOn:className:saved:savedWrite:)."
+		self namesReadInNestedClassesInSubtree isEmpty ifFalse: [
+			assignedNames := (IdentitySet withAll: assignedNames)
+				addAll: self namesReadInNestedClassesInSubtree;
+				yourself].
 		needsTemp := paramNames collect: [:each |
 			canOptimise
 				ifTrue: [self paramNeedsTemp: each assigned: assignedNames instVars: instVarNames]
@@ -9595,6 +9633,29 @@ FunctionDefAst >> name [
 { #category : 'Grail-printing' }
 FunctionDefAst >> name: newValue [
 	name := newValue
+
+]
+
+{ #category : 'Module Method Compilation' }
+FunctionDefAst >> namesReadInNestedClassesInSubtree [
+	"The IdentitySet of names that appear inside a class statement anywhere
+	beneath this def.
+
+	A third twin of deletedNamesInSubtree and nonlocalDeclaredNamesInSubtree,
+	for the same reason: a class statement stores a SETTER cell for every
+	enclosing variable its methods use, not only the ones they assign (#2919),
+	and that setter assigns this def's name -- so a parameter it names needs a
+	writable temp, a Smalltalk method argument being read-only.
+
+	OVER-APPROXIMATES, as its twins do: every name in the class counts,
+	whatever scope it resolves to.  The cost is one needless temp copy; a miss
+	is a module that will not compile.  Asked once per def while its source is
+	generated."
+
+	| names |
+	names := IdentitySet new.
+	self collectNestedClassNamesFrom: body into: names inClass: false.
+	^ names
 
 ]
 

@@ -945,11 +945,12 @@ UnboundMethod >> ___freeVariableCell___: aName of: aClass [
 	An unbound binding reads as an empty cell: ___classCell___:of: raises
 	NameError for it, and PyCell takes NameError for emptiness.
 
-	READ-ONLY unless a method of aClass assigns the variable: the class
-	statement stores a setter only for a name some method writes (``nonlocal
-	v; v = ...''), so for one they only read there is nothing to write
-	through, and ``cell_contents = x'' answers PyCell's AttributeError rather
-	than the NameError a setter lookup raises."
+	The class statement stores a setter for every such variable, read or
+	written (#2919), so ``cell_contents = x'' writes the binding.  A class
+	compiled before that has a setter only for a name some method writes
+	(``nonlocal v; v = ...''); for the others the cell is READ-ONLY, and the
+	write answers PyCell's AttributeError rather than the NameError a setter
+	lookup raises."
 
 	| readSym setter |
 	aClass == nil ifTrue: [^ PyCell @env0:reader: nil].
@@ -2156,9 +2157,9 @@ UnboundMethod >> __closure__ [
 	(#2665): co_freevars and __closure__ have to agree, as CPython's own
 	``f.__code__ = g.__code__'' check states.  Grail keeps such a variable on
 	the class whose body wrote the def as a reader block (``___cell_<name>___''),
-	plus a setter block (``___cellSetter_<name>___'') when some method assigns
-	it, so the cell reads and writes what the method's own reads and writes do
-	(___freeVariableCell___:of:)."
+	plus a setter block (``___cellSetter_<name>___''), for every such name
+	since #2919 and not only an assigned one, so the cell reads and writes
+	what the method's own reads and writes do (___freeVariableCell___:of:)."
 
 	| cls code names definer cells |
 	cls := self ___metadataClass___.
