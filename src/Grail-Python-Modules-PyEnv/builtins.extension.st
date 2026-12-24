@@ -5444,6 +5444,25 @@ builtins >> ___mergeCompileKeywords___: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___metaclassDir___: aClass [
+	"The __dir__ a PYTHON metaclass of aClass defines, as the function the
+	metaclass's attribute answers, or nil.  nil when aClass's metaclass is
+	type itself, and when no Python-written class of the metaclass's chain
+	defines __dir__: type's own listing is then what dir() wants, and that is
+	the one aClass answers itself."
+
+	| meta definer |
+	meta := aClass ___pyMetaclass___.
+	(meta @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	meta == type ifTrue: [^ nil].
+	definer := meta @env0:whichClassIncludesSelector: #'__dir__' environmentId: 1.
+	definer == nil ifTrue: [^ nil].
+	(definer @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1) ifFalse: [^ nil].
+	^ meta ___pyAttrLoad___: #'__dir__'
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___minOrMax___: positional kw: kwargs lessThan: pickSmaller [
 	"Shared helper for the varargs forms of min and max."
 
@@ -9575,12 +9594,22 @@ builtins >> dir: anObject [
 	bound by the descriptor protocol: the compiled object.__dir__ every
 	instance answers would otherwise win (test_descr
 	test_special_method_lookup).  Not for a class, whose own attributes are
-	not its type's."
+	not its type's.
+
+	For a CLASS the type is its metaclass, and CPython's dir(C) is
+	``type(C).__dir__(C)'': a metaclass that defines __dir__ decides what
+	dir() lists for every class it makes.  Grail sent __dir__ to the class,
+	which answered type's listing of the class's own attributes whatever the
+	metaclass said, so inspect.classify_class_attrs never saw a name only the
+	metaclass knows (test_inspect test_classify_metaclass_class_attribute,
+	test_classify_VirtualAttribute).  ___metaclassDir___: finds the
+	metaclass's def; a class whose metaclass is type, or one that inherits
+	type's __dir__, keeps the class's own listing."
 
 	| lst iter done sortedArray fn |
 	lst := list ___new___.
 	fn := (anObject @env0:isKindOf: Behavior)
-		ifTrue: [nil]
+		ifTrue: [self ___metaclassDir___: anObject]
 		ifFalse: [anObject ___typeDunder___: #'__dir__'].
 	iter := (fn == nil
 		ifTrue: [anObject __dir__]
