@@ -1103,6 +1103,27 @@ BoundMethod >> ___pinnedSelectorFor___: aSelector receiver: actualReceiver [
 ]
 
 { #category : 'Grail-Attribute Access' }
+BoundMethod >> ___predatesAPinOfItsName___ [
+	"Was this handle taken before something in this session replaced or
+	deleted a method of its name?  Then it still runs, and is described by,
+	the method it was taken from (___metadataClass___), which need not be the
+	one a read off the class finds now.  The test ___metadataClass___ makes,
+	from the same stamps: no pin of the name means no."
+
+	| since |
+	since := nil.
+	(importlib @env0:___pythonNameFamilyOf___: selector) @env0:do: [:each |
+		(BoundMethod ___grailPinnedAt___: each) ifNotNil: [:at |
+			(since == nil or: [at @env0:> since]) ifTrue: [since := at]]].
+	since == nil ifTrue: [^ false].
+	pinGeneration == nil ifTrue: [^ true].
+	"A stamp above the current generation is another session's, and older."
+	^ pinGeneration @env0:< since
+		or: [pinGeneration @env0:> BoundMethod ___grailPinGeneration___]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 BoundMethod >> ___pyAttrLoad___: aSym [
 	"A METHOD forwards what it does not have to its function, as CPython's
 	method_getattro does: ``C.cm.__func__.flag = True'' then ``C.cm.flag''.
@@ -1741,8 +1762,8 @@ BoundMethod >> __func__ [
 
 	AN INSTANCE receiver answers the same handle ``Cls.method'' does, which is
 	the one object Grail has that plays the part of the function: interned per
-	(class, selector), so ``fi.a.__func__ == F.a'' holds the way CPython's
-	identity does, and re-invocable with the receiver first.  It used to answer
+	(defining class, selector), so ``fi.a.__func__ is F.a'' holds as it does in
+	CPython, and re-invocable with the receiver first.  It used to answer
 	SELF, and that made the bound method its own function -- so every rule that
 	distinguishes the two collapsed.  ``fi.a.__func__.__dict__ = d'' was an
 	AttributeError from the METHOD (which correctly has no __dict__) rather than
@@ -1784,9 +1805,29 @@ BoundMethod >> __func__ [
 				selector: selector)
 			selector: selector].
 	"From the class that still has the method, if a ``del'' removed the
-	receiver's own."
-	self ___isPythonBoundMethod___ ifTrue: [
-		^ UnboundMethod definingClass: self ___metadataClass___ selector: selector].
+	receiver's own.
+
+	The handle a read OFF THE CLASS answers (___forClassReadMethod___:family:
+	selector:), interned under the class that DEFINES the method.  Interned
+	under the receiver's own class, an INHERITED method's function was a
+	second handle, equal to ``Base.meth'' but not it, so the identity test
+	code uses to ask whether a subclass overrode a method always said yes:
+	importlib.abc's SourceLoader asks ``self.path_stats.__func__ is
+	SourceLoader.path_stats'', and its two stat defaults then called each
+	other until RecursionError.
+
+	Except for a handle taken before a method of its name was replaced or
+	deleted: it still runs the method it was taken from, and its function is
+	that one, which a read off the class can no longer find.  After ``m =
+	D().m; del D.m'', ``m.__func__'' is D's deleted function, not the base's."
+	self ___isPythonBoundMethod___ ifTrue: [ | cls |
+		cls := self ___metadataClass___.
+		self ___predatesAPinOfItsName___ ifTrue: [
+			^ UnboundMethod definingClass: cls selector: selector].
+		^ UnboundMethod ___forClassReadMethod___: cls
+			family: ((UnboundMethod definingClass: cls selector: selector)
+				___selectorFamilyFor___: selector string: selector @env0:asString)
+			selector: selector].
 	^ self
 
 ]
