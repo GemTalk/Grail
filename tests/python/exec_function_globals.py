@@ -14,6 +14,13 @@ added to ``ns`` afterwards. Now each def site an exec compiles is stamped with
 the mapping, and that mapping is brought up to date with what the running exec
 has bound so far before it is answered.
 
+Bringing it up to date wrote the exec's bindings back over whatever the
+caller had done to the dict since the exec returned: after ``ns['x'] = 2``,
+merely reading ``ns['f'].__globals__`` put the old x back, a replaced
+``__builtins__`` came back as the real builtins, and a deleted name came back
+(#3150). Only what the scope bound since it last matched the dict is written
+now, which the ``a_later_*`` checks and the two that follow them pin.
+
 Each check builds its own namespaces, so ``--emit``'s second call of
 ``_results()`` sees the same thing. Every EXPECTED value was produced by
 running this file under CPython 3.14 (``--emit``), not written by hand.
@@ -134,6 +141,47 @@ def keys_after_the_exec():
     return sorted(k for k in ns if k != '__builtins__')
 
 
+def a_later_store_survives_a_read():
+    ns = {}
+    exec('x = 1\ndef f():\n    return x\n', ns)
+    ns['x'] = 2
+    ns['f'].__globals__
+    return ns['x']
+
+
+def a_later_builtins_survives_a_read():
+    ns = {}
+    exec('def f(): pass\n', ns)
+    ns['__builtins__'] = {'len': 7}
+    ns['f'].__globals__
+    return ns['__builtins__']
+
+
+def a_later_delete_survives_a_read():
+    ns = {}
+    exec('x = 1\ndef f(): pass\n', ns)
+    del ns['x']
+    ns['f'].__globals__
+    return 'x' in ns
+
+
+def a_global_write_then_a_later_store():
+    ns = {}
+    exec('x = 1\ndef f():\n    global x\n    x = 5\n', ns)
+    ns['f']()
+    first = ns['f'].__globals__['x']
+    ns['x'] = 7
+    return [first, ns['f'].__globals__['x']]
+
+
+def rebound_to_the_earlier_value_in_a_second_exec():
+    ns = {}
+    exec('x = 1', ns)
+    ns['x'] = 2
+    exec('x = 1\ndef f(): pass\nseen = f.__globals__["x"]\n', ns)
+    return ns['seen']
+
+
 def _results():
     out = {}
     checks = {
@@ -150,6 +198,12 @@ def _results():
         'hints_after_a_later_binding': hints_after_a_later_binding,
         'method_hints_after_a_later_binding': method_hints_after_a_later_binding,
         'keys_after_the_exec': keys_after_the_exec,
+        'a_later_store_survives_a_read': a_later_store_survives_a_read,
+        'a_later_builtins_survives_a_read': a_later_builtins_survives_a_read,
+        'a_later_delete_survives_a_read': a_later_delete_survives_a_read,
+        'a_global_write_then_a_later_store': a_global_write_then_a_later_store,
+        'rebound_to_the_earlier_value_in_a_second_exec':
+            rebound_to_the_earlier_value_in_a_second_exec,
     }
     for name, check in checks.items():
         try:
@@ -173,6 +227,11 @@ EXPECTED = {
     'hints_after_a_later_binding': [('return', 'int'), ('x', 'int')],
     'method_hints_after_a_later_binding': [('x', 'str')],
     'keys_after_the_exec': ['a', 'b', 'f', 'probe'],
+    'a_later_store_survives_a_read': 2,
+    'a_later_builtins_survives_a_read': {'len': 7},
+    'a_later_delete_survives_a_read': False,
+    'a_global_write_then_a_later_store': [5, 7],
+    'rebound_to_the_earlier_value_in_a_second_exec': 1,
 }
 
 RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,)
