@@ -1830,19 +1830,46 @@ importlib >> ___import__: positional kw: kwargs [
 			test_builtin test_import asserts the warning AND the ImportError
 			together, which is what says the fallback was attempted rather than
 			skipped."
-			package := globals ifNotNil: [globals @env1:get: '__package__' _: None] ifNil: [None].
-			spec := globals ifNotNil: [globals @env1:get: '__spec__' _: None] ifNil: [None].
-			(package == None @env0:and: [spec ~~ None @env0:and: [spec ~~ nil]]) ifTrue: [
+			"With no globals there is no package to find: CPython's __import__
+			answers KeyError before anything else (Python/import.c's
+			resolve_name).  Grail warned and went on to an ImportError
+			(test_relative_import_no_globals)."
+			(globals == nil @env0:or: [globals == None]) ifTrue: [
+				KeyError ___signal___: '''__name__'' not in globals'].
+			package := globals @env1:get: '__package__' _: None.
+			package == nil ifTrue: [package := None].
+			spec := globals @env1:get: '__spec__' _: None.
+			spec == nil ifTrue: [spec := None].
+			"A __package__ that disagrees with __spec__.parent wins, with a
+			DeprecationWarning saying so, as CPython's _calc___package__ warns.
+			Grail said nothing (test_importlib's Using__package__)."
+			(package ~~ None @env0:and: [spec ~~ None]) ifTrue: [
+				| parent b |
+				parent := [spec @env1:___pyAttrLoad___: #'parent']
+					@env0:on: AbstractException do: [:ex | ex @env0:return: None].
+				(package ___cmpEq___: parent) ___isTruthy___ ifFalse: [
+					b := builtins @env0:___instance___.
+					((Python @env0:at: #warnings) @env0:___instance___)
+						@env1:warn: '__package__ != __spec__.parent ('
+							@env0:, (b @env1:repr: package) @env0:asString
+							@env0:, ' != ' @env0:, (b @env1:repr: parent) @env0:asString
+							@env0:, ')'
+						_: (Python @env0:at: #'DeprecationWarning')]].
+			(package == None @env0:and: [spec ~~ None]) ifTrue: [
 				package := [spec @env1:___pyAttrLoad___: #'parent']
 					@env0:on: AbstractException do: [:ex | ex @env0:return: None]].
 			package == None ifTrue: [
+				| missing |
 				((Python @env0:at: #warnings) @env0:___instance___)
 					@env1:warn: 'can''t resolve package from __spec__ or __package__, '
 						@env0:, 'falling back on __name__ and __path__'
 					_: (Python @env0:at: #'ImportWarning').
-				package := globals
-					ifNotNil: [globals @env1:get: '__name__' _: None]
-					ifNil: [None].
+				"globals['__name__'], as CPython reads it: a KeyError when there
+				is none.  Grail went on to the ImportError below."
+				missing := Object @env0:new.
+				package := globals @env1:get: '__name__' _: missing.
+				package == missing ifTrue: [
+					KeyError ___signal___: '''__name__'' not in globals'].
 				"No __path__ means __name__ names a MODULE rather than a package,
 				so the package is everything before its last dot -- which for a
 				top-level module is nothing at all, and that is the case that
@@ -1856,8 +1883,12 @@ importlib >> ___import__: positional kw: kwargs [
 						package := idx @env0:= 0
 							ifTrue: ['']
 							ifFalse: [package @env0:asString @env0:copyFrom: 1 to: idx @env0:- 1]]].
-			((package == None) @env0:or: [package @env0:isNil
-				@env0:or: [package @env0:asString @env0:isEmpty]]) ifTrue: [
+			"CPython's _sanity_check: a package that is not a str is a
+			TypeError, and an empty one an ImportError.  ``{'__package__': 42}''
+			was read as the package named 42 (test_bunk__package__)."
+			(package @env0:isKindOf: CharacterCollection) ifFalse: [
+				TypeError ___signal___: '__package__ not set to a string'].
+			package @env0:isEmpty ifTrue: [
 				ImportError ___signal___: 'attempted relative import with no known parent package'
 			].
 			self ___resolve_name___: name package: package level: level
