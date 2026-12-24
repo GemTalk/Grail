@@ -22217,6 +22217,7 @@ Object >> ___typeDunderFull___: baseSym [
 
 	| v |
 	v := self ___classAttrDunder___: baseSym.
+	v == nil ifTrue: [^ self ___typeDunderSlot___: baseSym].
 	v == None ifTrue: [^ nil].
 	(self ___isObjectDefault___: v for: baseSym) ifTrue: [^ nil].
 	"...and PythonInstance's, for the same reason: ``__next__ = Other.__next__''
@@ -22251,6 +22252,10 @@ Object >> ___typeDunderMayHold___: baseSym [
 	((cls ___respondsTo___: baseSym)
 		and: [(PythonInstance ___respondsTo___: baseSym) not])
 			ifTrue: [^ true].
+	"A __slots__ entry of the name (#3167).  ___pySlotIndexFor___: is the
+	compiled index table, a few ns, and Object's 0 for a class without slots;
+	it answers inferred slots too, which ___typeDunderSlot___: then sets aside."
+	(self ___pySlotIndexFor___: baseSym) @env0:~= 0 ifTrue: [^ true].
 	reg := (Python @env0:at: #importlib) @env0:___miRegistry___.
 	walker := cls.
 	[walker @env0:notNil and: [walker ~~ PythonInstance and: [walker ~~ object]]]
@@ -22259,6 +22264,36 @@ Object >> ___typeDunderMayHold___: baseSym [
 				^ true].
 			walker := walker @env0:superclass].
 	^ false
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___typeDunderSlot___: baseSym [
+	"The member descriptor of a DECLARED ``__slots__'' entry named baseSym on
+	self's type, when self's slot holds a value, or nil.
+
+	CPython finds a slot's member descriptor on the type like any other class
+	attribute, and its __get__ answers what the instance stored, called as it
+	is: ``__slots__ = '__call__''' then ``c.__call__ = f'' makes ``c(x)'' call
+	f(x), and likewise for __len__, __iter__ and the rest (#3167).  Answering
+	the descriptor lets ___typeAttrBound___: do exactly that, since a
+	member_descriptor is a value descriptor.  An attribute Grail INFERRED as a
+	slot is no such entry -- CPython never calls an instance attribute -- so
+	only a declared name counts.
+
+	An UNSET slot counts as absent.  CPython's protocols disagree about one:
+	a call, len() or a subscript raise AttributeError from the descriptor,
+	while bool() answers True and iter() and ``in'' refuse with TypeError.
+	Absent gives the second group exactly and the first its TypeError, and
+	never makes bool() of an instance raise."
+
+	| idx md |
+	(self @env0:isKindOf: Behavior) ifTrue: [^ nil].
+	idx := self ___pySlotIndexFor___: baseSym.
+	idx @env0:= 0 ifTrue: [^ nil].
+	(self ___pySlotAt___: idx) == nil ifTrue: [^ nil].
+	md := self @env0:class ___grailSlotMemberDescriptorFor___: baseSym.
+	^ md
 
 ]
 
@@ -23808,6 +23843,9 @@ Object >> __repr__ [
 	__module__."
 	(self @env0:isKindOf: Behavior) ifTrue: [^ self ___typeReprString___].
 	fn := self ___dynamicClassAttr___: #'__repr__'.
+	fn == nil ifFalse: [^ self ___callTypeAttr___: fn with: #()].
+	"...or a ``__slots__'' entry of the name holding one (#3167)."
+	fn := self ___typeDunderSlot___: #'__repr__'.
 	fn == nil ifFalse: [^ self ___callTypeAttr___: fn with: #()].
 	"A ``@staticmethod def __repr__()'' (a dunder with no self) defined in the
 	class body lands on the class's OWN metaclass (class side); CPython
