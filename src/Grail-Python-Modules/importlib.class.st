@@ -3766,6 +3766,10 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	a fresh build of its source would: what CPython's fresh import gives, and
 	what CI's fresh extent gives.  Answers the names dropped.
 
+	The rebuild calls it BEFORE the body too, with nothing rebound, so that the
+	body runs without those globals, as a fresh build does (#3097); the call
+	after it then takes out only what the body itself left.
+
 	It used to keep them all, as importlib.reload() keeps the old names, and a
 	committed module then differed from its source for good, in every later
 	session (#2779): http.server kept eight names of Grail's earlier shim, a
@@ -11111,7 +11115,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 
 	| moduleAst moduleClass moduleInstance
 	  srcString srcHash hashes hashState stateMap previousHash rebuiltInPlace imported buildChanged local rerun
-	  earlyEntry previousEntry previousRecord parentBinding unload unloaded staleDefs rebound |
+	  earlyEntry previousEntry previousRecord parentBinding unload unloaded staleDefs rebound withheld |
 	"Both entry points must set the stack-error flavour: this is the path fixtures
 	 and the test harnesses take, and ___canonicalGenerationCheck___ is the path an
 	 ordinary import takes.  See ___ensureStackErrorFlavour___."
@@ -11463,6 +11467,24 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 			previousHash isNil
 				ifTrue: [hashes removeKey: moduleName ifAbsent: []]
 				ifFalse: [hashes at: moduleName put: previousHash]]].
+	"A deployed module rebuilt in place runs without the globals only the
+	previous build bound, as a fresh build does (#3097): they are taken out
+	before the body, so a body that reads its own namespace before binding a
+	name finds nothing the previous build left.  Taken out only after it, they
+	were in sight while it ran, and socket.py's
+	``IntEnum._convert_('AddressFamily', __name__, ...)'', which collects every
+	AF_ name in the module's globals, found the AF_UNIX that _socket no longer
+	defines, made it a member and stored it back -- a store of the body's own,
+	so the drop kept it, and socket.socketpair() then asked for family 1.
+	It is the same drop, with nothing rebound yet: what that keeps stays in
+	sight (a store from outside, a package's submodule, the import system's
+	dunders, a name the new source binds by a statement), and the drop after
+	the body takes out only what the body itself left.  Done before the body's
+	bookkeeping begins, which only the protected run below undoes."
+	withheld := (rebuiltInPlace and: [rerun not and: [moduleName ~= '__main__']])
+		ifTrue: [self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
+			path: pathString rebound: #() staleDefs: staleDefs]
+		ifFalse: [#()].
 	self ___pushInitializingModule___: moduleName.
 	self ___claimModuleInit___: moduleName.
 	self ___beginDepCollection___: moduleName.
@@ -11517,10 +11539,13 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	"What it dropped and stored is noted until the check passes: a refused
 	rebuild's install releases what only those globals hold
 	(___grailNoteRebuildOf___:instance:dropped:bound:)."
+	"What it dropped is what was withheld before the body and not bound again,
+	with whatever the drop after it takes out."
 	rebound ifNotNil: [:s |
 		self ___grailNoteRebuildOf___: moduleName instance: moduleInstance
-			dropped: (self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
-				path: pathString rebound: s staleDefs: staleDefs)
+			dropped: (withheld reject: [:n | s includes: n]) ,
+				(self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
+					path: pathString rebound: s staleDefs: staleDefs)
 			bound: s].
 	"A class the PREVIOUS deployment defined and this body does not is refused --
 	after the body, because only a completed run knows what it defined."
