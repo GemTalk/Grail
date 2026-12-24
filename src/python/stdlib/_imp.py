@@ -23,12 +23,14 @@
 import sys
 import threading as _threading
 
-from importlib.util import MAGIC_NUMBER as _MAGIC_NUMBER
 from _grail_session import SessionDict as _GrailSessionDict
 
-# What _bootstrap_external turns into MAGIC_NUMBER: the four bytes of Grail's
-# importlib.util.MAGIC_NUMBER, read little-endian.
-pyc_magic_number_token = int.from_bytes(_MAGIC_NUMBER, 'little')
+# CPython 3.14's bytecode magic, 3627, and the b'\r\n' after it, read as one
+# little-endian int.  importlib.util.MAGIC_NUMBER is made from it, as
+# _bootstrap_external's is in CPython; this used to import that instead, and
+# importlib.machinery imports this module and util imports machinery, so a
+# session that built either first met the other half-built.
+pyc_magic_number_token = 3627 | ord('\r') << 16 | ord('\n') << 24
 
 check_hash_based_pycs = 'default'
 

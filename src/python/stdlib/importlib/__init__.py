@@ -157,14 +157,16 @@ util = _UtilStub()
 
 
 class _Loader:
-    """The loader of a spec built for a source file (find_spec,
-    spec_from_file_location), with the PEP 451 pair a caller runs it by:
-    ``module_from_spec(spec)'' asks ``create_module'', then
-    ``spec.loader.exec_module(module)'' runs the file's source in the module.
+    """The loader find_spec and spec_from_file_location gave a source file
+    before both gave importlib.machinery.SourceFileLoader, as CPython's do.
+    Nothing builds one now; the class stays because a deployed module may
+    have committed a spec that holds one, and a committed instance needs its
+    class.
 
-    sqlalchemy's test bootstrap loads its pytest plugin exactly that way, and
-    with neither method -- nor ``importlib.util.module_from_spec'' -- the
-    conftest failed to import and none of its 26,954 tests were collected."""
+    It has the PEP 451 pair a caller runs it by: ``module_from_spec(spec)''
+    asks ``create_module'', then ``spec.loader.exec_module(module)'' runs the
+    file's source in the module.  sqlalchemy's test bootstrap loads its pytest
+    plugin exactly that way."""
 
     def __init__(self, path):
         self.path = path
@@ -225,29 +227,39 @@ class _Loader:
 
 
 def spec_from_loader(name, loader, origin=None, is_package=None):
-    """A ModuleSpec for a loader that has no file behind it.
+    """A ModuleSpec built from what the loader says, as CPython's.
 
     six installs a meta-path importer for its ``six.moves`` shims and asks for
     a spec this way; without this function ``import six`` failed at module
     scope, before any of the shims could be used.
 
-    CPython asks the LOADER whether the module is a package when ``is_package``
-    is not given.  A loader is free not to answer -- Grail's own ``_Loader``
-    has no such method -- so the question is asked with getattr and skipped
-    when it cannot be.  A package gets an empty search-location list, which is
-    what marks a spec as a package.
+    A loader that answers ``get_filename`` and was given no origin is a file
+    loader: its spec is spec_from_file_location's, which has a location, a
+    ``cached`` path and, for a package, the file's directory as its search
+    location.  Any other spec has the origin it was given (or the loader's
+    ``_ORIGIN``) and no location, and is a package when the loader's
+    ``is_package`` says so, or ``is_package`` does.  Grail took the origin
+    from the loader's ``path``, gave every spec a location, and gave a file
+    loader's package no directory (test_importlib's FactoryTests).
     """
+    if origin is None:
+        origin = getattr(loader, '_ORIGIN', None)
+    if not origin and hasattr(loader, 'get_filename'):
+        from .util import spec_from_file_location
+        if is_package is None:
+            return spec_from_file_location(name, loader=loader)
+        search = [] if is_package else None
+        return spec_from_file_location(name, loader=loader,
+                                       submodule_search_locations=search)
     if is_package is None:
-        probe = getattr(loader, 'is_package', None)
-        if probe is not None:
+        if hasattr(loader, 'is_package'):
             try:
-                is_package = probe(name)
+                is_package = loader.is_package(name)
             except ImportError:
                 is_package = None
-    if origin is None:
-        origin = getattr(loader, 'path', None)
-    search = [] if is_package else None
-    return _ModuleSpec(name, loader, origin, search)
+        else:
+            is_package = False
+    return _ModuleSpec(name, loader, origin=origin, is_package=is_package)
 
 
 def find_spec(name, package=None, target=None):
@@ -400,17 +412,23 @@ def _spec_under(name, bases, portions=None):
     directory with an ``__init__.py`` (a package) or ``<base>.py``.  None when
     none is.  A directory with no ``__init__.py`` is a namespace portion,
     appended to ``portions`` when that is given: a ``<base>.py`` beside it
-    still wins, as in CPython's FileFinder."""
+    still wins, as in CPython's FileFinder.
+
+    The loader is a SourceFileLoader for the name and file, as FileFinder's
+    is, and as spec_from_file_location gives a source file: runpy takes its
+    spec from here, and test_runpy builds the one it expects with
+    spec_from_file_location, so the two have to agree."""
+    from .machinery import SourceFileLoader
     for base in bases:
         namespace = False
         if _os.path.isdir(base):
             init = _os.path.join(base, '__init__.py')
             if _os.path.isfile(init):
-                return _file_spec(name, _Loader(init), init, [base])
+                return _file_spec(name, SourceFileLoader(name, init), init, [base])
             namespace = True
         py = base + '.py'
         if _os.path.isfile(py):
-            return _file_spec(name, _Loader(py), py)
+            return _file_spec(name, SourceFileLoader(name, py), py)
         if namespace and portions is not None:
             portions.append(base)
     return None
