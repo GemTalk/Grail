@@ -104,12 +104,67 @@ TypeError class >> ___checkTernaryWrapperArguments___: positional keywords: keyw
 ]
 
 { #category : 'Grail-Arity Checks' }
+TypeError class >> ___grailCheckKeywords___: keywords pos: positional names: names skip: skip accepted: accepted posonly: posonly name: qualname [
+	"CPython's keyword pass over one call (initialize_locals, Python/ceval.c).
+	It copies the positional arguments, then binds the keywords IN CALL
+	ORDER, and only then counts the positional ones -- so the first keyword
+	at fault decides the message, ahead of any positional-count error:
+
+	  * one naming a parameter already bound positionally: ``got multiple
+	    values for argument 'a''' (#1477).  names holds the call site's
+	    positional-OR-keyword parameters in order, the first of them at
+	    positional index skip + 1;
+	  * one no parameter takes by keyword, when the def has no **kwargs to
+	    collect it (accepted is nil when it has): ``got an unexpected keyword
+	    argument 'k''' -- unless some positional-only parameter was passed
+	    by keyword too, which CPython reports instead, every such name in
+	    parameter order inside ONE pair of quotes (``'a, b''').
+
+	Grail used to raise these in fixed kinds -- every duplicate in parameter
+	order, then too many positional, then the unknown keywords -- so
+	``f(1, 2, 3, c=4)'' for ``def f(a, b)'' said ``takes 2 positional
+	arguments'' and ``f(1, c=3, a=2)'' said ``multiple values for argument
+	'a''', where CPython names 'c' both times (test_inspect's
+	TestGetcallargs*.test_errors compare the two).
+
+	Answers nil when the keywords bind.  A method, not code emitted at each
+	def, for the reasons ___grailCheckMultipleValues___:pos:kw:skip:name:
+	gives; called only when the call passed keywords."
+
+	| bound |
+	bound := ((positional size - skip) max: 0) min: names size.
+	keywords keysDo: [:k | | s i |
+		s := k asString.
+		i := names indexOf: s.
+		i > 0
+			ifTrue: [
+				i <= bound ifTrue: [
+					^ self @env1:___signal___: qualname , '() got multiple values for argument ''' , s , '''']]
+			ifFalse: [
+				(accepted notNil and: [(accepted includes: s) not]) ifTrue: [ | po |
+					po := posonly select: [:p | keywords includesKey: p].
+					po isEmpty ifFalse: [ | ws |
+						ws := WriteStream on: String new.
+						po do: [:p | ws nextPutAll: p] separatedBy: [ws nextPutAll: ', '].
+						^ self @env1:___signal___: qualname
+							, '() got some positional-only arguments passed as keyword arguments: '''
+							, ws contents , ''''].
+					^ self @env1:___signal___: qualname , '() got an unexpected keyword argument ''' , s , '''']]].
+	^ nil
+
+]
+
+{ #category : 'Grail-Arity Checks' }
 TypeError class >> ___grailCheckMultipleValues___: names pos: positional kw: keywords skip: skip name: qualname [
 	"CPython's ``got multiple values for argument'' check for one call (#1477):
 	names holds the call site's positional-OR-keyword parameters in order,
 	the first of them at positional index skip + 1, and one bound positionally
 	must not also arrive in keywords.  Signals for the first such name, in
 	parameter order; answers nil otherwise.
+
+	No longer emitted: ___grailCheckKeywords___:pos:names:skip:accepted:posonly:name:
+	does this in CPython's order.  Kept for methods compiled before it, which
+	a database keeps until their module is rebuilt.
 
 	A METHOD rather than code emitted at each def, for two reasons.  A def
 	can declare hundreds of parameters -- test_call's TestFunctionWithManyArgs

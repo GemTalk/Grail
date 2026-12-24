@@ -1065,38 +1065,38 @@ FunctionDefAst >> ___emitIRAnnotateBlockOn___: aBuilder [
 
 { #category : 'Grail-IR Codegen' }
 FunctionDefAst >> ___emitIRArgCountChecksOn___: aBuilder pos: posLeaf kw: kwLeaf nPositional: nPos [
-	"printArgCountChecksOn:positionalName:kwargsName:nPositional:'s two guards.
+	"printArgCountChecksOn:positionalName:kwargsName:nPositional:'s guards.
 
+	0. the keywords, in call order (when the call passed any):
+	   ``(kwargs isNil) ifFalse: [TypeError ___grailCheckKeywords___: kwargs
+	   pos: positional names: #('a' 'b') skip: 0 accepted: #('a' 'b')
+	   posonly: #() name: 'f']'' -- printKeywordChecksOn:...'s send.
 	1. too many positional (absent with *args): ``((positional size) > nPos)
 	   ifTrue: [TypeError ___signal___: ('f() takes from 1 to 2 positional
 	   arguments but ' , positional size printString , (positional size > 1
 	   ifTrue: [' were given'] ifFalse: [' was given']))]''.
-	2. unexpected keyword (absent with **kwargs): ``(kwargs isNil) not ifTrue:
-	   [kwargs keysDo: [:___k___ | ({ 'a'. 'b' } includes: ___k___ asString)
-	   ifFalse: [TypeError ___signal___: ('f() got an unexpected keyword
-	   argument ''' , ___k___ asString , '''')]]]''.
 
-	With keyword-only parameters the first guard's body is
-	___emitIRTooManyWithKeywordOnlyOn___:'s runtime-counted variant; with
-	positional-only parameters the second's is
-	___emitIRUnexpectedKeywordWithPosonlyOn___:kw:accepted:'s collecting one."
+	With keyword-only parameters the second guard's body is
+	___emitIRTooManyWithKeywordOnlyOn___:'s runtime-counted variant."
 
-	| qname dups |
+	| qname spec |
 	qname := self ___qualifiedNameFor___: name.
-	"0. The duplicate-argument guard, as the text emits it (#1477)."
-	dups := self ___multipleValuesParams___: nPos.
-	dups isEmpty ifFalse: [
+	"0. The keyword check, as the text emits it."
+	spec := self ___keywordCheckSpec___: nPos.
+	spec ifNotNil: [
 		aBuilder
 			unless: (aBuilder send: #isNil to: (aBuilder var: kwLeaf) with: { } env: 0)
 			then: [
 				aBuilder add: (aBuilder
-					send: #'___grailCheckMultipleValues___:pos:kw:skip:name:'
+					send: #'___grailCheckKeywords___:pos:names:skip:accepted:posonly:name:'
 					to: (aBuilder globalNamed: #TypeError)
 					with: {
-						aBuilder obj: (dups collect: [:pair | pair at: 2]) asArray.
-						aBuilder var: posLeaf.
 						aBuilder var: kwLeaf.
-						aBuilder obj: (dups first at: 1) - 1.
+						aBuilder var: posLeaf.
+						aBuilder obj: (spec at: 1).
+						aBuilder obj: (spec at: 2).
+						(spec at: 3) ifNil: [aBuilder nilLit] ifNotNil: [:a | aBuilder obj: a].
+						aBuilder obj: (spec at: 4).
 						aBuilder obj: qname asString }
 					env: 0)]].
 	args vararg isNil ifTrue: [
@@ -1134,35 +1134,7 @@ FunctionDefAst >> ___emitIRArgCountChecksOn___: aBuilder pos: posLeaf kw: kwLeaf
 							aBuilder send: #printString
 								to: given value with: { } env: 0.
 							suffix } on: aBuilder)
-						on: aBuilder)]]].
-	args kwarg isNil ifTrue: [
-		| kwNames cond |
-		kwNames := OrderedCollection new.
-		args args do: [:a | kwNames add: a pythonName].
-		(args kwonlyargs ifNil: [#()]) do: [:a | kwNames add: a pythonName].
-		cond := aBuilder send: #not
-			to: (aBuilder send: #isNil to: (aBuilder var: kwLeaf) with: { } env: 0)
-			with: { } env: 0.
-		aBuilder if: cond then: [
-			(args posonlyargs ifNil: [#()]) isEmpty
-				ifFalse: [
-					self ___emitIRUnexpectedKeywordWithPosonlyOn___: aBuilder kw: kwLeaf
-						accepted: kwNames]
-				ifTrue: [
-					| blk |
-					blk := aBuilder blockWithArg: #'___k___' do: [:kLeaf |
-						| test |
-						test := aBuilder send: #includes:
-							to: (aBuilder arrayOf: (kwNames collect: [:n | aBuilder obj: n]))
-							with: { aBuilder send: #asString to: (aBuilder var: kLeaf) with: { } env: 0 }
-							env: 0.
-						aBuilder unless: test then: [
-							aBuilder add: (self ___irSignalTypeError___: (self ___irConcat___: {
-									aBuilder obj: qname , '() got an unexpected keyword argument '''.
-									aBuilder send: #asString to: (aBuilder var: kLeaf) with: { } env: 0.
-									aBuilder obj: '''' } on: aBuilder)
-								on: aBuilder)]].
-					aBuilder add: (aBuilder send: #keysDo: to: (aBuilder var: kwLeaf) with: { blk } env: 0)]]]
+						on: aBuilder)]]]
 
 ]
 
@@ -1789,10 +1761,6 @@ FunctionDefAst >> ___emitIRNestedBlockOn___: aBuilder [
 	text's transport identifier (cut 74, ___irNestedOwnLeafNames___)."
 	tempNames := (self ___irNestedOwnNames___ collect: [:n | n asSymbol]) asOrderedCollection.
 	tempLeafNames := (self ___irNestedOwnLeafNames___ collect: [:n | n asSymbol]) asOrderedCollection.
-	(args kwarg isNil and: [(args posonlyargs ifNil: [#()]) notEmpty])
-		ifTrue: [
-			tempNames add: #'___po___'; add: #'___unk___'.
-			tempLeafNames add: #'___po___'; add: #'___unk___'].
 	(args vararg isNil and: [(args kwonlyargs ifNil: [#()]) notEmpty])
 		ifTrue: [tempNames add: #'___kg___'. tempLeafNames add: #'___kg___'].
 	"The frame marker, for the same reason the METHOD carries one
@@ -2620,94 +2588,6 @@ FunctionDefAst >> ___emitIRTooManyWithKeywordOnlyOn___: aBuilder pos: posLeaf kw
 ]
 
 { #category : 'Grail-IR Codegen' }
-FunctionDefAst >> ___emitIRUnexpectedKeywordWithPosonlyOn___: aBuilder kw: kwLeaf accepted: kwNames [
-	"printArgCountChecksOn:'s unexpected-keyword body when positional-only
-	parameters are declared (and no **kwarg): a keyword spelled like one is not
-	bindable, and CPython reports THAT -- every offender, in parameter order,
-	inside one pair of quotes -- ahead of any plainly unknown keyword, so both
-	are collected before either is raised:
-
-	    ___po___ := OrderedCollection new.  ___unk___ := nil.
-	    { 'a' } do: [:___n___ | kwargs keysDo: [:___k___ |
-	        (___k___ asString) = ___n___ ifTrue: [___po___ add: ___n___]]].
-	    kwargs keysDo: [:___k___ | (({ 'b' } includes: ___k___ asString)
-	        or: [{ 'a' } includes: ___k___ asString])
-	        ifFalse: [___unk___ isNil ifTrue: [___unk___ := ___k___ asString]]].
-	    ___po___ isEmpty ifFalse: [TypeError ___signal___: ('f() got some positional-only
-	        arguments passed as keyword arguments: ''' , (___po___ inject: nil into:
-	        [:___acc___ :___e___ | ___acc___ isNil ifTrue: [___e___]
-	            ifFalse: [___acc___ , ', ' , ___e___]]) , '''')].
-	    ___unk___ isNil ifFalse: [TypeError ___signal___: ('f() got an unexpected
-	        keyword argument ''' , ___unk___ , '''')]
-
-	The text runs these inside an immediately-evaluated ``[ | ___po___ ___unk___ |
-	... ] value'' only to declare the two temps mid-method; here they are method
-	temps and the statements sit in the caller's ``ifTrue:'' block directly --
-	the same sends in the same order."
-
-	| qname poNames po unk outer scan |
-	qname := self ___qualifiedNameFor___: name.
-	poNames := args posonlyargs collect: [:a | a pythonName].
-	po := aBuilder leafFor: #'___po___'.
-	unk := aBuilder leafFor: #'___unk___'.
-	aBuilder add: (aBuilder assign: po
-		from: (aBuilder send: #new to: (aBuilder globalNamed: #OrderedCollection) with: { } env: 0)).
-	aBuilder add: (aBuilder assign: unk from: aBuilder nilLit).
-	outer := aBuilder blockWithArg: #'___n___' do: [:nLeaf |
-		| inner |
-		inner := aBuilder blockWithArg: #'___k___' do: [:kLeaf |
-			aBuilder
-				if: (aBuilder send: #=
-					to: (aBuilder send: #asString to: (aBuilder var: kLeaf) with: { } env: 0)
-					with: { aBuilder var: nLeaf } env: 0)
-				then: [aBuilder add: (aBuilder send: #add: to: (aBuilder var: po)
-					with: { aBuilder var: nLeaf } env: 0)]].
-		aBuilder add: (aBuilder send: #keysDo: to: (aBuilder var: kwLeaf) with: { inner } env: 0)].
-	aBuilder add: (aBuilder send: #do:
-		to: (aBuilder arrayOf: (poNames collect: [:n | aBuilder obj: n]))
-		with: { outer } env: 0).
-	scan := aBuilder blockWithArg: #'___k___' do: [:kLeaf |
-		| test |
-		test := aBuilder
-			orValue: (aBuilder send: #includes:
-				to: (aBuilder arrayOf: (kwNames collect: [:n | aBuilder obj: n]))
-				with: { aBuilder send: #asString to: (aBuilder var: kLeaf) with: { } env: 0 } env: 0)
-			then: [aBuilder add: (aBuilder send: #includes:
-				to: (aBuilder arrayOf: (poNames collect: [:n | aBuilder obj: n]))
-				with: { aBuilder send: #asString to: (aBuilder var: kLeaf) with: { } env: 0 } env: 0)].
-		aBuilder unless: test then: [
-			aBuilder
-				if: (aBuilder send: #isNil to: (aBuilder var: unk) with: { } env: 0)
-				then: [aBuilder add: (aBuilder assign: unk
-					from: (aBuilder send: #asString to: (aBuilder var: kLeaf) with: { } env: 0))]]].
-	aBuilder add: (aBuilder send: #keysDo: to: (aBuilder var: kwLeaf) with: { scan } env: 0).
-	aBuilder unless: (aBuilder send: #isEmpty to: (aBuilder var: po) with: { } env: 0) then: [
-		| joined |
-		joined := aBuilder send: #inject:into: to: (aBuilder var: po)
-			with: { aBuilder nilLit.
-				aBuilder blockWithArgs: #(#'___acc___' #'___e___') do: [:leaves |
-					aBuilder add: (aBuilder
-						ifValue: (aBuilder send: #isNil to: (aBuilder var: (leaves at: 1)) with: { } env: 0)
-						then: [aBuilder add: (aBuilder var: (leaves at: 2))]
-						else: [aBuilder add: (self ___irConcat___: {
-							aBuilder var: (leaves at: 1). aBuilder obj: ', '. aBuilder var: (leaves at: 2) }
-							on: aBuilder)])] }
-			env: 0.
-		aBuilder add: (self ___irSignalTypeError___: (self ___irConcat___: {
-				aBuilder obj: qname , '() got some positional-only arguments passed as keyword arguments: '''.
-				joined.
-				aBuilder obj: '''' } on: aBuilder)
-			on: aBuilder)].
-	aBuilder unless: (aBuilder send: #isNil to: (aBuilder var: unk) with: { } env: 0) then: [
-		aBuilder add: (self ___irSignalTypeError___: (self ___irConcat___: {
-				aBuilder obj: qname , '() got an unexpected keyword argument '''.
-				aBuilder var: unk.
-				aBuilder obj: '''' } on: aBuilder)
-			on: aBuilder)]
-
-]
-
-{ #category : 'Grail-IR Codegen' }
 FunctionDefAst >> ___emitIRVarargBindingOn___: aBuilder pos: posLeaf names: paramNames receiverFirst: receiverFirst [
 	"``args := tuple perform: #withAll: env: 0 withArguments: { positional
 	copyFrom: n + 1 to: positional size }'' -- the *vararg bound to the tail of
@@ -2796,11 +2676,6 @@ FunctionDefAst >> ___emitIRVarargsPrologueOn___: aBuilder [
 	block temp, a method temp here (see ___emitIRTooManyWithKeywordOnlyOn___:)."
 	(args vararg isNil and: [(args kwonlyargs ifNil: [#()]) notEmpty])
 		ifTrue: [aBuilder tempNamed: #'___kg___'].
-	"The unexpected-keyword guard's two collectors when positional-only
-	parameters are declared -- the text's temps of an immediately-evaluated
-	block, method temps here (see ___emitIRUnexpectedKeywordWithPosonlyOn___:...)."
-	(args kwarg isNil and: [(args posonlyargs ifNil: [#()]) notEmpty])
-		ifTrue: [aBuilder tempNamed: #'___po___'; tempNamed: #'___unk___'].
 	aBuilder atNode: self.
 	"The positional parameters the prologue binds from ``positional'': all of
 	them for a module def, all but the receiver for a method -- the text's
@@ -5551,6 +5426,41 @@ FunctionDefAst >> ___keepsThePropertyDocstring___ [
 
 ]
 
+{ #category : 'Grail-Class Method Compilation' }
+FunctionDefAst >> ___keywordCheckSpec___: nPos [
+	"What a call site's keyword check needs -- TypeError class >>
+	___grailCheckKeywords___:pos:names:skip:accepted:posonly:name: -- as
+	{ names . skip . accepted . posonly }, or nil when it has nothing to check.
+
+	  * names, skip: ___multipleValuesParams___:'s parameters, the ones a
+	    keyword may find already bound, and the positional index before the
+	    first of them;
+	  * accepted: every name a keyword may bind (positional-or-keyword, then
+	    keyword-only), or nil when the def's **kwargs collects the rest;
+	  * posonly: the positional-only names, for the message CPython prefers
+	    when one is passed by keyword -- empty when accepted is nil, since
+	    **kwargs then takes them too.
+
+	Python spellings throughout, as the messages print them."
+
+	| pairs accepted posonly |
+	pairs := self ___multipleValuesParams___: nPos.
+	accepted := args kwarg isNil ifTrue: [ | out |
+		out := OrderedCollection new.
+		args args do: [:a | out add: a pythonName].
+		(args kwonlyargs ifNil: [#()]) do: [:a | out add: a pythonName].
+		out asArray].
+	(pairs isEmpty and: [accepted isNil]) ifTrue: [^ nil].
+	posonly := accepted isNil
+		ifTrue: [#()]
+		ifFalse: [((args posonlyargs ifNil: [#()]) collect: [:a | a pythonName]) asArray].
+	^ { (pairs collect: [:pair | pair at: 2]) asArray.
+		pairs isEmpty ifTrue: [0] ifFalse: [(pairs first at: 1) - 1].
+		accepted.
+		posonly }
+
+]
+
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___kwonlyParamNameStrings___ [
 	"The keyword-only parameter names, as Strings."
@@ -5692,23 +5602,6 @@ FunctionDefAst >> ___moduleMethodSourceSelector___ [
 	self isSimplePositionalArgs ifTrue: [
 		^ (self fixedAritySelectorFor: arity) asString].
 	^ (CallAst varargsSelectorForName: self ___mangledName___) asString
-
-]
-
-{ #category : 'Grail-Class Method Compilation' }
-FunctionDefAst >> ___multipleValuesNamesLiteral___: pairs [
-	"The names the duplicate-argument guard covers, as the source of ONE
-	literal Array -- ``#('a' 'b')'' -- handed to the runtime check."
-
-	| ws |
-	ws := WriteStream on: String new.
-	ws nextPutAll: '#('.
-	pairs do: [:pair |
-		ws nextPut: $'.
-		(pair at: 2) do: [:c | c = $' ifTrue: [ws nextPut: $']. ws nextPut: c].
-		ws nextPut: $'; space].
-	ws nextPut: $).
-	^ ws contents
 
 ]
 
@@ -6499,6 +6392,22 @@ FunctionDefAst >> ___stmtEndsWithInlineReturn___: stmt [
 	orelse isEmpty ifTrue: [^ false].
 	lastStmt := orelse last.
 	^ self ___stmtEndsWithInlineReturn___: lastStmt
+
+]
+
+{ #category : 'Grail-Class Method Compilation' }
+FunctionDefAst >> ___stringsLiteral___: names [
+	"names as the source of ONE literal Array of Strings -- ``#('a' 'b')''."
+
+	| ws |
+	ws := WriteStream on: String new.
+	ws nextPutAll: '#('.
+	names do: [:n |
+		ws nextPut: $'.
+		n do: [:c | c = $' ifTrue: [ws nextPut: $']. ws nextPut: c].
+		ws nextPut: $'; space].
+	ws nextPut: $).
+	^ ws contents
 
 ]
 
@@ -9708,14 +9617,14 @@ FunctionDefAst >> paramNeedsTemp: aName assigned: assignedNames instVars: instVa
 { #category : 'Module Method Compilation' }
 FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsName: kwName nPositional: nPos [
 	"Emit the CPython arg-count guards for a varargs entry, raising the
-	catchable TypeError instead of silently dropping the extras:
+	catchable TypeError instead of silently dropping the extras, in the
+	order CPython raises them:
 
+	  0. the keywords, in call order -- one naming a parameter already
+	     bound positionally, or (unless **kwargs collects it) one matching
+	     no parameter a keyword may bind (printKeywordChecksOn:...).
 	  1. too-many-positional -- more positional args than accepted (skipped
 	     when the def has *args to absorb the tail).
-	  2. unexpected-keyword -- a keyword matching no parameter (skipped when
-	     the def has **kwargs to collect it).  Accepted names = every param
-	     that may be passed by keyword (positional + keyword-only; posonly
-	     kept lenient, included here).
 
 	Without these, ``f(a, b)'' called ``f(1, 2, 3)'' or ``f(1, 2, z=3)''
 	quietly ignored the extras (test_operator's pow/attrgetter/itemgetter/
@@ -9745,28 +9654,18 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 	posName arrive with self already stripped, so both numbers were one short
 	(#1472); ___arityReceiverOffset___: puts it back, and is 0 for a module def
 	or a @staticmethod, whose messages are unchanged."
-	"0. A parameter given both positionally and by keyword (#1477).  The
-	binding takes the positional value, so without this the keyword was
-	silently dropped: ``f(5, ps=1)'' answered 5 for ``def f(ps, force=False)''.
-	First, as in CPython, which raises it while binding keywords -- before it
-	counts the positional arguments -- and checked whether or not the def
-	collects **kwargs, since a name that IS a parameter never goes there.
+	"0. The keywords, as CPython binds them: in call order, before it counts
+	the positional arguments (initialize_locals).  The first one at fault
+	decides the message -- a parameter already bound positionally (#1477),
+	then, when the def collects no **kwargs, a name no parameter takes by
+	keyword (preferring CPython's positional-only message when one of those
+	was passed by keyword).  So ``f(1, 2, 3, c=4)'' for ``def f(a, b)'' names
+	'c', not the positional count, and ``f(1, c=3, a=2)'' names 'c', not 'a'.
 	Only when the call passed keywords; the check itself is one runtime send
-	(TypeError class >> ___grailCheckMultipleValues___:pos:kw:skip:name:,
-	which says why it is not emitted inline)."
-	(self ___multipleValuesParams___: nPos) isEmpty ifFalse: [ | pairs skip lit |
-		pairs := self ___multipleValuesParams___: nPos.
-		skip := (pairs first at: 1) - 1.
-		lit := self ___multipleValuesNamesLiteral___: pairs.
-		aStream
-			nextPutAll: '('; nextPutAll: kwName;
-			nextPutAll: ' @env0:isNil) ifFalse: [TypeError @env0:___grailCheckMultipleValues___: ';
-			nextPutAll: lit;
-			nextPutAll: ' pos: '; nextPutAll: posName;
-			nextPutAll: ' kw: '; nextPutAll: kwName;
-			nextPutAll: ' skip: '; print: skip;
-			nextPutAll: ' name: '; print: (self ___qualifiedNameFor___: name) asString;
-			nextPutAll: '].'; lf].
+	(TypeError class >> ___grailCheckKeywords___:pos:names:skip:accepted:posonly:name:,
+	whose sibling ___grailCheckMultipleValues___:pos:kw:skip:name: says why it
+	is not emitted inline)."
+	self printKeywordChecksOn: aStream positionalName: posName kwargsName: kwName nPositional: nPos.
 	args vararg isNil ifTrue: [ | defcount sig plural prefix off total given |
 		off := self ___arityReceiverOffset___: nPos.
 		total := nPos + off.
@@ -9825,75 +9724,6 @@ FunctionDefAst >> printArgCountChecksOn: aStream positionalName: posName kwargsN
 					nextPutAll: ''' @env0:, '; nextPutAll: given;
 					nextPutAll: ' @env0:printString @env0:, ('; nextPutAll: given;
 					nextPutAll: ' @env0:> 1 ifTrue: ['' were given''] ifFalse: ['' was given'']))].'; lf ] ].
-	"2. Unexpected keyword -- skipped when **kwargs collects the extras.
-
-	A POSITIONAL-ONLY name is not bindable by keyword, which is the whole
-	point of PEP 570, so it must not be in the accepted list.  It was, and the
-	consequence was worse than a wrong message: a posonly parameter WITH a
-	default silently ignored the keyword and used the default, so
-	``def h(a=1, /, b=2)'' answered (1, 2) for ``h(a=9)'' where CPython raises.
-	(Without a default the call still failed, but as ``missing required
-	argument: a'' rather than for the real reason.)
-
-	The **kwargs case is untouched and stays correct: this whole guard is
-	skipped when the def collects extras, and CPython likewise lets
-	``def g(a, /, **kw)'' take ``g(1, a=2)'' with the name landing in kw.
-
-	Two messages, and CPython prefers the posonly one when a call commits both
-	sins -- ``f(1, 2, a=1, z=9)'' reports a, not z -- so the offenders are
-	collected before either is raised rather than raised as they are met.
-	Posonly names are reported in PARAMETER order, joined by ', ' inside ONE
-	pair of quotes (``'a, b''', not ``'a', 'b'''), matching
-	CPython's format_kwargs_error."
-	args kwarg isNil ifTrue: [ | kwNames poNames |
-		poNames := args posonlyargs collect: [:a | a pythonName].
-		kwNames := OrderedCollection new.
-		args args do: [:a | kwNames add: a pythonName].
-		args kwonlyargs do: [:a | kwNames add: a pythonName].
-		poNames isEmpty
-			ifTrue: [
-				"No positional-only parameters: emit exactly what this always
-				emitted, so the overwhelmingly common def is byte-identical."
-				aStream
-					nextPutAll: '('; nextPutAll: kwName;
-					nextPutAll: ' @env0:isNil) @env0:not ifTrue: [';
-					nextPutAll: kwName; nextPutAll: ' @env0:keysDo: [:___k___ | ({ '.
-				kwNames do: [:n | aStream nextPutAll: ''''; nextPutAll: n; nextPutAll: '''. '].
-				aStream
-					nextPutAll: '} @env0:includes: (___k___ @env0:asString)) ifFalse: [TypeError ___signal___: (''';
-					nextPutAll: (self ___qualifiedNameFor___: name);
-					nextPutAll: '() got an unexpected keyword argument '''''' @env0:, (___k___ @env0:asString) @env0:, '''''''')]]].'; lf ]
-			ifFalse: [
-				aStream
-					nextPutAll: '('; nextPutAll: kwName;
-					nextPutAll: ' @env0:isNil) @env0:not ifTrue: [ [ | ___po___ ___unk___ | '; lf;
-					nextPutAll: '  ___po___ := OrderedCollection @env0:new. ___unk___ := nil.'; lf.
-				"Posonly offenders, walked in parameter order so the message is
-				deterministic and matches CPython's ordering."
-				aStream nextPutAll: '  { '.
-				poNames do: [:n | aStream nextPutAll: ''''; nextPutAll: n; nextPutAll: '''. '].
-				aStream
-					nextPutAll: '} @env0:do: [:___n___ | ';
-					nextPutAll: kwName;
-					nextPutAll: ' @env0:keysDo: [:___k___ | (___k___ @env0:asString) @env0:= ___n___ ifTrue: [___po___ @env0:add: ___n___]]].'; lf.
-				"First unbindable name that is not a posonly one."
-				aStream
-					nextPutAll: '  '; nextPutAll: kwName;
-					nextPutAll: ' @env0:keysDo: [:___k___ | (({ '.
-				kwNames do: [:n | aStream nextPutAll: ''''; nextPutAll: n; nextPutAll: '''. '].
-				aStream nextPutAll: '} @env0:includes: (___k___ @env0:asString)) or: [{ '.
-				poNames do: [:n | aStream nextPutAll: ''''; nextPutAll: n; nextPutAll: '''. '].
-				aStream
-					nextPutAll: '} @env0:includes: (___k___ @env0:asString)]) ifFalse: [';
-					nextPutAll: '___unk___ @env0:isNil ifTrue: [___unk___ := ___k___ @env0:asString]]].'; lf;
-					nextPutAll: '  ___po___ @env0:isEmpty ifFalse: [TypeError ___signal___: (''';
-					nextPutAll: (self ___qualifiedNameFor___: name);
-					nextPutAll: '() got some positional-only arguments passed as keyword arguments: '''''' @env0:, ';
-					nextPutAll: '((___po___ @env0:inject: nil into: [:___acc___ :___e___ | ___acc___ @env0:isNil ifTrue: [___e___] ifFalse: [___acc___ @env0:, '', '' @env0:, ___e___]])) @env0:, '''''''')].'; lf;
-					nextPutAll: '  ___unk___ @env0:isNil ifFalse: [TypeError ___signal___: (''';
-					nextPutAll: (self ___qualifiedNameFor___: name);
-					nextPutAll: '() got an unexpected keyword argument '''''' @env0:, ___unk___ @env0:, '''''''')].'; lf;
-					nextPutAll: '] @env0:value ].'; lf ] ].
 
 ]
 
@@ -10163,6 +9993,32 @@ FunctionDefAst >> printDefaultsList: anArray on: aStream [
 		].
 	].
 	aStream nextPut: $}.
+
+]
+
+{ #category : 'Module Method Compilation' }
+FunctionDefAst >> printKeywordChecksOn: aStream positionalName: posName kwargsName: kwName nPositional: nPos [
+	"printArgCountChecksOn:'s keyword check, when the call passed keywords:
+	``(kw isNil) ifFalse: [TypeError ___grailCheckKeywords___: kw pos: positional
+	names: #('a' 'b') skip: 0 accepted: #('a' 'b') posonly: #() name: 'f']''.
+	Nothing when the def has no parameter a keyword could find bound and
+	collects the rest in **kwargs (___keywordCheckSpec___:)."
+
+	| spec |
+	spec := self ___keywordCheckSpec___: nPos.
+	spec ifNil: [^ self].
+	aStream
+		nextPutAll: '('; nextPutAll: kwName;
+		nextPutAll: ' @env0:isNil) ifFalse: [TypeError @env0:___grailCheckKeywords___: ';
+		nextPutAll: kwName;
+		nextPutAll: ' pos: '; nextPutAll: posName;
+		nextPutAll: ' names: '; nextPutAll: (self ___stringsLiteral___: (spec at: 1));
+		nextPutAll: ' skip: '; print: (spec at: 2);
+		nextPutAll: ' accepted: ';
+		nextPutAll: ((spec at: 3) ifNil: ['nil'] ifNotNil: [:a | self ___stringsLiteral___: a]);
+		nextPutAll: ' posonly: '; nextPutAll: (self ___stringsLiteral___: (spec at: 4));
+		nextPutAll: ' name: '; print: (self ___qualifiedNameFor___: name) asString;
+		nextPutAll: '].'; lf
 
 ]
 

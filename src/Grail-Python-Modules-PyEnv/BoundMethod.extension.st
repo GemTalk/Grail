@@ -1011,6 +1011,48 @@ BoundMethod >> ___moduleOfClass___: aClass [
 
 ]
 
+{ #category : 'Grail-Private' }
+BoundMethod >> ___noParameterKeywordMessageFor___: kwargs [
+	"CPython's TypeError text for calling this Python def with the keywords
+	kwargs when it declares no parameter at all, or nil when it declares one
+	or is not a Python def.
+
+	Such a def compiles to a unary method with no ``_name:kw:'' forwarder
+	(every def with a parameter gets one, and its generated check answers),
+	so a call with keywords fell to value:value:'s fallback and was refused
+	the way a native method is, or counted: ``f0(x=1)'' said ``f0() takes no
+	keyword arguments'', and ``f0(1, x=1)'' and ``C().h(x=1)'' said ``takes 0
+	positional arguments''.  CPython binds the keywords first, in call order
+	(initialize_locals), and a def with no parameter binds none, so the first
+	keyword is unexpected: ``f0() got an unexpected keyword argument 'x'''.
+
+	A Smalltalk-native method has no code object and answers nil, keeping
+	``list.clear() takes no keyword arguments''."
+
+	| code argc kwonly flags qname first |
+	code := [self __code__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	code == nil ifTrue: [^ nil].
+	argc := [code @env1:___pyAttrLoad___: #'co_argcount']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	kwonly := [code @env1:___pyAttrLoad___: #'co_kwonlyargcount']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	flags := [code @env1:___pyAttrLoad___: #'co_flags']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	qname := [code @env1:___pyAttrLoad___: #'co_qualname']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	((argc @env0:isKindOf: SmallInteger) and: [(kwonly @env0:isKindOf: SmallInteger)
+		and: [(flags @env0:isKindOf: SmallInteger)
+		and: [qname @env0:isKindOf: CharacterCollection]]]) ifFalse: [^ nil].
+	"No positional or keyword-only parameter, and neither *args nor **kwargs
+	(CO_VARARGS 4, CO_VARKEYWORDS 8)."
+	(argc @env0:= 0 and: [kwonly @env0:= 0 and: [(flags @env0:bitAnd: 12) @env0:= 0]])
+		ifFalse: [^ nil].
+	kwargs @env0:keysDo: [:k | first == nil ifTrue: [first := k]].
+	^ qname @env0:asString @env0:, '() got an unexpected keyword argument '''
+		@env0:, first @env0:asString @env0:, ''''
+
+]
+
 { #category : 'Grail-Calling' }
 BoundMethod >> ___pinnedSelectorFor___: aSelector receiver: actualReceiver [
 	"During a builtins override, a BoundMethod must keep meaning the
@@ -2544,6 +2586,12 @@ BoundMethod >> value: positional value: kwargs [
 					^ actualReceiver
 						perform: (bound @env0:at: 1)
 						env: 1 withArguments: (bound @env0:at: 2)]].
+			"A Python def that declares no parameter at all -- the one def with
+			no ``_name:kw:'' forwarder -- refuses a keyword as CPython does,
+			before it counts the positional arguments."
+			(kwargs ~~ nil and: [kwargs @env0:isEmpty @env0:not]) ifTrue: [
+				arityMsg := self ___noParameterKeywordMessageFor___: kwargs.
+				arityMsg == nil ifFalse: [^ TypeError ___signal___: arityMsg]].
 			"A class-side Python def called with the wrong count: CPython's
 			message, from its recorded signature (#1484).  Only the cases
 			nothing above can describe -- a Smalltalk-native method has no
