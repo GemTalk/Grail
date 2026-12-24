@@ -58,7 +58,7 @@ PyClassMethodDescriptor >> ___boundTo: aClass [
 	(functions @env1:issubclass: aClass _: type) ___isTruthy___ ifFalse: [
 		^ TypeError ___signal___: (self @env0:class
 			___requiresASubtypeMessageFor: self __name__ of: self ___typeName received: aClass)].
-	^ MethodBinding instance: aClass callable: method
+	^ MethodBinding instance: aClass callable: (self ___methodFor: aClass)
 
 ]
 
@@ -83,6 +83,37 @@ PyClassMethodDescriptor >> ___call: positional kw: keywords [
 	^ (self ___boundTo: (arguments @env0:at: 1))
 		value: (arguments @env0:copyFrom: 2 to: arguments @env0:size)
 		value: keywords
+
+]
+
+{ #category : 'Grail-Descriptor Protocol' }
+PyClassMethodDescriptor >> ___methodFor: aClass [
+	"The class method to run with aClass, a subtype, as its receiver.
+
+	The type's own, when aClass's class side inherits it.  A Python subtype
+	need not: an int or float subclass is built on AbstractPyInt or
+	AbstractPyFloat rather than on Integer or Float, and bool is Boolean, so
+	Integer's from_bytes run with one of them as its receiver sent what only
+	Integer's class side understands -- an env-1 DNU that no Python except can
+	catch (``vars(int)['from_bytes'].__get__(None, IntSub)'').  Such a subtype
+	gets the form its own class side inherits, from the nearest class that is
+	not a Python class: a Python subclass's own @classmethod of the name is an
+	override, and this descriptor is the type's method, not the override."
+
+	| meta owner sel family c found |
+	meta := aClass @env0:class.
+	owner := method @env0:definingClass.
+	(meta == owner or: [meta @env0:inheritsFrom: owner]) ifTrue: [^ method].
+	sel := method @env0:selector.
+	family := method ___selectorFamilyFor___: sel string: sel @env0:asString.
+	c := meta.
+	[c @env0:notNil] @env0:whileTrue: [
+		found := method ___nearestImplementorOf___: sel family: family in: c.
+		found @env0:isNil ifTrue: [^ method].
+		(found @env0:isMeta and: [(method ___isPythonClass___: found @env0:thisClass) @env0:not])
+			ifTrue: [^ UnboundMethod definingClass: found selector: sel].
+		c := found @env0:superclass].
+	^ method
 
 ]
 

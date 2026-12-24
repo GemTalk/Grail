@@ -4381,8 +4381,21 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 	exec sees everything bound so far: ``typing.get_type_hints(f)'' on the
 	exec's next line resolves f's string annotations in it (test_future_stmt
 	test_get_type_hints_on_func_with_variadic_arg).  So the scope's bindings are
-	written into the dict here, as the exec's own reflect-back will write them,
-	and only those not already there.
+	written into the dict here, as the exec's own reflect-back will write them.
+
+	ONLY THE BINDINGS THAT CHANGED IN THE SCOPE.  The link's third element is
+	what the scope held when it last matched the dict: after the exec seeded
+	it, and again after the reflect-back (___noteExecScopeReflected___:for:).
+	A binding still identical to that was not made since, and the dict's value
+	wins, whatever it is now.  Comparing with the dict instead wrote the scope
+	back over everything the caller did to the dict once the exec was over:
+	after ``exec(src, ns); ns['x'] = 2'', merely reading
+	``ns['f'].__globals__'' put the old x back, and a ``__builtins__'' the
+	caller replaced came back as the real builtins, which is what
+	inspect.getclosurevars then reported (test_inspect's
+	test_builtins_as_dict and test_builtins_as_module, #3150).  What is written
+	here is recorded the same way, so a ``global'' write that reached the dict
+	through one read does not come back over a later store through the next.
 
 	Only that linked case.  The three-argument and live-mapping forms bind into
 	their locals, and the globals mapping they were handed is the namespace
@@ -4393,20 +4406,24 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 	MessageNotUnderstood there, from ``f.__globals__'' or a ``globals()''
 	inside f, for any function an ``exec(src, m.__dict__)'' made."
 
-	| link scope |
+	| link scope snapshot |
 	link := [aMapping @env0:dynamicInstVarAt: #'___grailExecScope___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	((link @env0:isKindOf: Array)
 		@env0:and: [(link @env0:size @env0:>= 2) @env0:and: [(link @env0:at: 1) @env0:== aMapping]])
 			ifFalse: [^ aMapping].
 	scope := link @env0:at: 2.
+	snapshot := (link @env0:size @env0:>= 3) ifTrue: [link @env0:at: 3] ifFalse: [nil].
 	scope @env0:keysAndValuesDo: [:key :value |
 		((value @env0:~~ nil)
 			@env0:and: [((key @env0:== #'___pyGlobals___') @env0:or: [key @env0:== #'___pyGlobalsView___']) @env0:not])
-				@env0:ifTrue: [ | pyName |
-					pyName := NameAst @env0:doitScopeNameToPythonName: key.
-					((aMapping @env0:at: pyName ifAbsent: [nil]) @env0:== value)
-						@env0:ifFalse: [self ___storeReflected___: value at: pyName into: aMapping]]].
+				@env0:ifTrue: [
+					((snapshot @env0:notNil) @env0:and: [(snapshot @env0:at: key otherwise: nil) @env0:== value])
+						@env0:ifFalse: [ | pyName |
+							pyName := NameAst @env0:doitScopeNameToPythonName: key.
+							((aMapping @env0:at: pyName ifAbsent: [nil]) @env0:== value)
+								@env0:ifFalse: [self ___storeReflected___: value at: pyName into: aMapping].
+							snapshot @env0:ifNotNil: [:s | s @env0:at: key put: value]]]].
 	^ aMapping
 
 ]
@@ -6960,7 +6977,11 @@ builtins >> ___noteExecScopeReflected___: aScope for: aDict [
 	"Record what an exec()'s reflect-back left in its reused scope, so the next
 	exec into aDict can tell a write made since -- by a ``global'' assignment in
 	one of the scope's functions -- from a value the dict already has.  See
-	___execScopeFor___:.  A scope that is not aDict's reused one is left alone."
+	___execScopeFor___:.  A scope that is not aDict's reused one is left alone.
+
+	Also called right after exec() seeds the scope, when it matches the dict
+	just as well, and kept up to date by ___doitGlobalsCurrent___:, so it is
+	always what the scope held when it last agreed with the dict."
 
 	| link snapshot |
 	link := [aDict @env0:dynamicInstVarAt: #'___grailExecScope___']
@@ -9756,6 +9777,14 @@ builtins >> _exec: positional kw: kwargs [
 	seeded := liveGlobals @env0:isNil
 		ifTrue: [self ___seedDoitScope___: scope from: globalsDict]
 		ifFalse: [KeyValueDictionary @env0:new].
+	"THE SEEDED SCOPE MATCHES THE DICT, and is recorded as doing so, as the
+	reflect-back's result is at the end.  A ``__globals__'' read while the
+	source runs then writes into the dict only what the source has bound since
+	(___doitGlobalsCurrent___:).  Without this record it compared with the
+	previous exec's, so rebinding a name to the value that exec left -- after
+	the caller had changed it in between -- looked like no change at all.
+	Only the dict's reused scope is recorded; a fresh one is left alone."
+	self ___noteExecScopeReflected___: scope for: globalsDict.
 	"Locals on top: a name bound in both resolves to the locals value."
 	((localsDict @env0:== globalsDict) @env0:or: [live @env0:notNil]) @env0:ifFalse: [
 		"What the locals seed is recorded with what the globals seeded, on top

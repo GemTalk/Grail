@@ -3111,9 +3111,12 @@ Enum class >> ___grailIsBodyDescriptor: aValue [
 	cached_property never had __set_name__ called.
 
 	A BUILTIN is the exception, as in CPython, where builtin_function_or_method
-	has no __get__: ``b = len'' stays a member.  Grail carries those as a
-	BoundMethod whose receiver is the builtins module or an instance of a
-	builtin type -- the split BoundMethod >> __repr__ already draws.
+	and method-wrapper have no __get__: ``b = len'', ``s = math.sqrt'' and
+	``f = int.from_bytes'' stay members.  Grail carries those as a BoundMethod,
+	and the kind type() reports decides (BoundMethod >> ___lacksDescriptorGet___,
+	#3105).  ``object.__setattr__'' is a descriptor all the same: CPython's is
+	object's slot wrapper.  Asking only whether the receiver was the builtins module or an
+	instance of a builtin type made math.sqrt and int.from_bytes descriptors.
 
 	A CLASS is left to ___grailIsInternalClass:inClassNamed:; some Grail kernel
 	classes answer __get__ where CPython's types do not."
@@ -3122,15 +3125,7 @@ Enum class >> ___grailIsBodyDescriptor: aValue [
 	(object ___isValueDescriptor___: aValue) ifTrue: [^ true].
 	((aValue isKindOf: UnboundMethod) or: [aValue isKindOf: ExecBlock])
 		ifTrue: [^ true].
-	(aValue isKindOf: BoundMethod) ifTrue: [ | rcv |
-		rcv := aValue @env0:instVarAt: 1.
-		(rcv @env0:isKindOf: module) ifTrue: [ | mn |
-			mn := [(rcv @env1:__name__) @env0:asString]
-				@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-			^ (mn @env0:= 'builtins') @env0:not].
-		(rcv @env0:isBehavior) ifTrue: [^ true].
-		^ ([rcv @env0:class ___pythonBuiltinTypeName___]
-			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) @env0:isNil].
+	(aValue isKindOf: BoundMethod) ifTrue: [^ aValue ___lacksDescriptorGet___ @env0:not].
 	"A function stand-in that binds self through a MethodBinding rather than a
 	__get__ -- an lru_cache wrapper, partialmethod, singledispatchmethod --
 	is a descriptor in CPython all the same."

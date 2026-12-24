@@ -16370,6 +16370,13 @@ importlib class >> ___stampBuiltinSpecOn___: aModule [
 	| nm locs spec |
 	aModule isNil ifTrue: [^ self].
 	[(aModule @env0:dynamicInstVarAt: #'__spec__') isNil ifFalse: [^ self].
+	"A spec in the namespace counts too.  ``module.__spec__ = spec'' stores
+	there, and that is how importlib.util's _init_module_attrs gives the
+	module a meta-path loader's create_module made its spec, just before
+	registerModule:with: runs (___loadFromSpec___:name:).  Read through the
+	instVar this stamps, the invented built-in spec hid the finder's."
+	((aModule @env0:includesKey: #'__spec__')
+		and: [(aModule @env0:at: #'__spec__') ~~ None]) ifTrue: [^ self].
 	nm := [aModule @env1:__name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	nm isNil ifTrue: [^ self].
 	nm asString = '__main__' ifTrue: [^ self].

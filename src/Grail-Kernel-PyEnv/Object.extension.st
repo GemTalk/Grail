@@ -9720,8 +9720,15 @@ Object >> ___classDescriptorGet___: aValue [
 	the descriptor exists for ``virtual attributes on the class with the same
 	name''.  Its ___readOffClass___: does both; the bare __get__ here raised the
 	refusal and nothing asked the metaclass (test_inspect
-	test_classify_DynamicClassAttribute, test_getmembers_VirtualAttribute)."
+	test_classify_DynamicClassAttribute, test_getmembers_VirtualAttribute).
 
+	A built-in class method stored on a class, ``fk = vars(dict)['fromkeys']'',
+	binds here too, to the class it is read off (classmethod_get): ``C.fk''
+	is C.fromkeys, and a class that is no dict is refused.  It is no
+	PythonInstance, so the test below passed it back unbound."
+
+	(aValue @env0:isKindOf: PyClassMethodDescriptor)
+		ifTrue: [^ aValue __get__: None _: self].
 	(self ___isValueDescriptor___: aValue) ifFalse: [^ aValue].
 	(aValue @env0:isKindOf: DynamicClassAttribute)
 		ifTrue: [^ aValue ___readOffClass___: self].
@@ -22083,9 +22090,16 @@ Object >> ___typeAttrBound___: aValue [
 
 	Every implicit-protocol path that finds a dunder stored as a class
 	attribute used to prepend self unconditionally, so all of the last group
-	received the instance as an extra first argument."
+	received the instance as an extra first argument.
+
+	A built-in CLASS method -- ``__call__ = dict.__dict__['fromkeys']'' -- is a
+	descriptor too, though no PythonInstance: it binds to self's TYPE, never to
+	self (classmethod_get), so ``C()(keys, v)'' is ``C.fromkeys(keys, v)''.  It
+	was called as it was, and took the operation's first argument for the
+	class (test_inspect's test_signature_on_callable_objects)."
 
 	(self ___isValueDescriptor___: aValue) ifTrue: [^ self ___descriptorGet___: aValue].
+	(aValue @env0:isKindOf: PyClassMethodDescriptor) ifTrue: [^ aValue __get__: self _: None].
 	(self ___isDescriptorCallable___: aValue)
 		ifTrue: [^ MethodBinding instance: self callable: aValue].
 	^ aValue

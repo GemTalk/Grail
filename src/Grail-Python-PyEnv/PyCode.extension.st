@@ -12,6 +12,33 @@ PyCode >> ___declaresParameters___ [
 ]
 
 { #category : 'Grail-Attribute Access' }
+PyCode >> ___grailNameLoads___ [
+	"The names this code LOADS by name, as the pair (globals, attributes) of
+	tuples, for inspect.getclosurevars.  CPython reads them from the bytecode
+	-- every LOAD_GLOBAL and every LOAD_ATTR -- and Grail has none, so the
+	compiler records each co_names entry's kind (CompileOrderNames): bit 1 for
+	a global load, bit 2 for an attribute load.  One name can be both, as in
+	``C.x'' and ``x'' in one body.  Empty for a code object that recorded
+	nothing."
+
+	| pair globals attrs tupleClass |
+	pair := [self @env0:dynamicInstVarAt: #'___names___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	globals := OrderedCollection @env0:new.
+	attrs := OrderedCollection @env0:new.
+	pair @env0:isNil ifFalse: [
+		(pair @env0:at: 1) @env0:doWithIndex: [:n :i | | k |
+			k := (pair @env0:at: 2) @env0:at: i.
+			(k @env0:bitAnd: 1) @env0:= 1 ifTrue: [globals @env0:add: n].
+			(k @env0:bitAnd: 2) @env0:= 2 ifTrue: [attrs @env0:add: n]]].
+	tupleClass := ExecBlock @env0:___pyTupleClass___.
+	^ tupleClass @env0:perform: #'withAll:' env: 0 withArguments: {
+		{ tupleClass @env0:perform: #'withAll:' env: 0 withArguments: { globals @env0:asArray }.
+		  tupleClass @env0:perform: #'withAll:' env: 0 withArguments: { attrs @env0:asArray } } }
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 PyCode >> ___parameterCount___ [
 	"How many parameters this code object takes: co_argcount, plus
 	co_kwonlyargcount, plus one each for the *args and **kwargs that co_flags'
@@ -139,7 +166,7 @@ PyCode >> _replace: positional kw: kwargs [
 		'co_consts').
 	copy := self @env0:class @env0:new.
 	#('co_name' 'co_qualname' 'co_filename' 'co_firstlineno' 'co_flags'
-	  'co_consts' '___grailSource___' '___grailMode___' '___varnames___') @env0:do: [:n |
+	  'co_consts' '___grailSource___' '___grailMode___' '___varnames___' '___names___') @env0:do: [:n |
 		| v |
 		v := [self @env0:dynamicInstVarAt: n @env0:asSymbol]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
@@ -268,6 +295,22 @@ PyCode >> co_kwonlyargcount [
 
 	^ ([self @env0:dynamicInstVarAt: #'co_kwonlyargcount']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) @env0:ifNil: [0]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyCode >> co_names [
+	"``code.co_names'' -- the names the code takes by name rather than by
+	slot: globals, attributes and imports, first use first, as
+	CompileOrderNames replays CPython's code generation.  The empty tuple for
+	a code object that recorded none."
+
+	| pair |
+	pair := [self @env0:dynamicInstVarAt: #'___names___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ (ExecBlock @env0:___pyTupleClass___)
+		@env0:perform: #'withAll:' env: 0
+		withArguments: { pair @env0:isNil ifTrue: [#()] ifFalse: [pair @env0:at: 1] }
 
 ]
 

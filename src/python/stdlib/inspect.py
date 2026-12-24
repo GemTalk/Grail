@@ -207,25 +207,50 @@ def isclass(obj):
     return isinstance(obj, type)
 
 
-def _has_code_flag(obj, flag):
-    """CPython's _has_code_flag, in Grail's shapes: unwrap a method to its
-    function (BoundMethod carries __func__), unwrap functools.partial to its
-    target, then mask the code object's flags.  co_flags is real here --
-    FunctionDefAst >> emitCoFlags computes CPython's word, so an ``async
-    def`` carries CO_COROUTINE, a yielding def CO_GENERATOR, and an async
-    generator CO_ASYNC_GENERATOR."""
-    try:
-        seen = 0
-        while hasattr(obj, '__func__') and seen < 8:
-            nxt = obj.__func__
-            if nxt is obj:
+def _unwrap_callable(obj):
+    """obj with its method, functools.partialmethod and functools.partial
+    wrappers taken off: what CPython's _has_code_flag reaches through
+    functools._unwrap_partialmethod, its ismethod loop and
+    functools._unwrap_partial.
+
+    In any order, until none is left, because Grail's shapes are not
+    CPython's.  A partialmethod read through an instance is a bound method
+    whose __func__ is the partialmethod, and read through its class it is the
+    partialmethod itself; CPython answers a partial, or a function naming it
+    in ``__partialmethod__''.
+
+    A function is not unwrapped, though Grail's functions answer
+    ``__func__'': a module-level def answers itself, and a def read through
+    its class answers an object that does not carry the function's
+    attributes, so markcoroutinefunction's marker would be lost.
+
+    Cheap tests first, because asgiref asks iscoroutinefunction of every
+    callable it wraps.  The wrappers are told by type NAME, which costs a
+    third of an isinstance of functools.partialmethod, and isfunction is
+    asked only of an object with a ``__func__'' of its own."""
+    for _ in range(16):
+        name = type(obj).__name__
+        if name == 'partial' or name == 'partialmethod':
+            nxt = getattr(obj, 'func', None)
+        else:
+            nxt = getattr(obj, '__func__', None)
+            if nxt is not None and nxt is not obj and isfunction(obj):
                 break
-            obj = nxt
-            seen += 1
-        seen = 0
-        while hasattr(obj, 'func') and type(obj).__name__ == 'partial' and seen < 8:
-            obj = obj.func
-            seen += 1
+        if nxt is None or nxt is obj:
+            break
+        obj = nxt
+    return obj
+
+
+def _has_code_flag(obj, flag, unwrapped=False):
+    """CPython's _has_code_flag, in Grail's shapes (_unwrap_callable), then
+    the code object's flags.  co_flags is real here -- FunctionDefAst >>
+    emitCoFlags computes CPython's word, so an ``async def'' carries
+    CO_COROUTINE, a yielding def CO_GENERATOR, and an async generator
+    CO_ASYNC_GENERATOR."""
+    try:
+        if not unwrapped:
+            obj = _unwrap_callable(obj)
         code = getattr(obj, '__code__', None)
         return bool(code is not None and (code.co_flags & flag))
     except Exception:
@@ -243,23 +268,39 @@ def iscoroutinefunction(obj):
     truthful answer, and this month's callable-classification work
     (MethodType/FunctionType, __wrapped__, __globals__) fixed whatever it
     keyed on.  isgeneratorfunction and isasyncgenfunction are unstubbed
-    with it: same mask, different bit."""
+    with it: same mask, different bit.
+
+    The marker is read through methods and partials, as CPython reads it:
+    a marked function stays one when it is bound, or wrapped in a
+    functools.partial.  Unwrapped once, for both: the walk is most of the
+    cost of a call."""
     try:
-        if getattr(obj, '_is_coroutine_marker', False) is True:
-            return True
+        obj = _unwrap_callable(obj)
     except Exception:
         return False
-    return _has_code_flag(obj, CO_COROUTINE)
+    if _has_code_flag(obj, CO_COROUTINE, unwrapped=True):
+        return True
+    try:
+        return getattr(obj, '_is_coroutine_marker', None) is True
+    except Exception:
+        return False
 
 
 def markcoroutinefunction(func):
     """Mark func as a coroutine function for iscoroutinefunction().
 
-    CPython 3.12+ rewrites func.__code__.co_flags; Grail has no code
-    objects, so set a plain attribute.  Callables that reject attribute
-    stores (BoundMethod et al.) are left unmarked — they then test
-    False, which keeps callers on their sync paths.
+    A method, classmethod or staticmethod is unwrapped first, and its
+    function is what is marked and returned, as CPython does: so a marked
+    classmethod reads, through its class, as a function that is marked.
+    A function is not unwrapped, though Grail's functions answer ``__func__''
+    (_unwrap_callable).
+
+    The marker is a plain attribute.  Callables that reject attribute stores
+    are left unmarked; they then test False, which keeps callers on their
+    sync paths.
     """
+    if hasattr(func, '__func__') and not isfunction(func):
+        func = func.__func__
     try:
         func._is_coroutine_marker = True
     except Exception:
@@ -467,20 +508,30 @@ def isbuiltin(obj):
 
 def isawaitable(obj):
     """True for anything usable in an ``await`` expression -- CPython's
-    predicate is: a coroutine, a CO_ITERABLE_COROUTINE-flagged generator, or
-    an ``__await__``-bearing object (its abc.Awaitable check reduces to
-    that).  Grail measures identically for everything the corpus builds --
-    a plain generator answers False (its co_flags never carry the iterable-
-    coroutine bit; the ``await``-side leniency for @types.coroutine is a
-    separate, documented choice), and PythonInstance's attribute fallback
-    supplies no ``__await__``, so hasattr is an honest probe here.
+    predicate: a coroutine, a CO_ITERABLE_COROUTINE-flagged generator, or an
+    object whose type has ``__await__''.  A plain generator answers False:
+    its co_flags never carry the iterable-coroutine bit (the ``await''-side
+    leniency for @types.coroutine is a separate, documented choice).
     test_asyncgen's test_async_gen_api_01 asks this about an aclose()
-    awaitable."""
+    awaitable.
+
+    The last term asks the TYPE for ``__await__'', as ``await'' and
+    Awaitable's __subclasshook__ do, and a None there blocks it.
+    ``hasattr(obj, '__await__')'' answered True for a class that defines
+    __await__, which is not itself awaitable, and for an instance given an
+    ``__await__'' attribute (test_isawaitable).
+
+    Not ``isinstance(obj, collections.abc.Awaitable)'', which would also
+    count a class registered with Awaitable: measured, that took a call from
+    about 30us to 170us, and asyncio asks this of ordinary values."""
     if iscoroutine(obj):
         return True
     if isgenerator(obj):
         return _types._grail_is_iterable_coroutine(obj)
-    return hasattr(obj, '__await__')
+    try:
+        return getattr(type(obj), '__await__', None) is not None
+    except Exception:
+        return False
 
 
 def isroutine(obj):
@@ -493,13 +544,18 @@ def isroutine(obj):
     or an instance.  It binds, so it is no descriptor, and it is an instance of a
     plain class, so it is no function either: without its own term it is "data"
     to classify_class_attrs, and pydoc prints its repr in place of its
-    signature."""
+    signature.
+
+    Grail adds the same term for what functools.singledispatch answers.
+    CPython's is a function, which isfunction counts; Grail's is an instance
+    of a native class (test_isroutine_singledispatch)."""
     return (isbuiltin(obj)
             or isfunction(obj)
             or ismethod(obj)
             or ismethoddescriptor(obj)
             or ismethodwrapper(obj)
             or isinstance(obj, _functools._singledispatchmethod_get)
+            or isinstance(obj, _functools._singledispatch_function)
             or _is_builtin_method_read_through_type(obj))
 
 
@@ -522,9 +578,10 @@ def getclosurevars(func):
     GRAIL: ``nonlocals`` is CPython's answer -- co_freevars paired with
     __closure__, which Grail reports for a nested function's free variables
     and for a method's class cell.  CPython finds the other three fields' names
-    in the bytecode (LOAD_GLOBAL, LOAD_ATTR); a Grail code object has none, and
-    no ``co_names`` either, so they are empty unless the code carries
-    ``co_names``, which is then resolved as CPython 3.12 did.
+    in the bytecode: every LOAD_GLOBAL is a global or builtin, every LOAD_ATTR
+    is unbound.  A Grail code object has no bytecode, so the compiler records
+    the same two sets with co_names (CompileOrderNames), and
+    ``code.___grailNameLoads___()`` answers them.
     """
 
     if ismethod(func):
@@ -544,26 +601,27 @@ def getclosurevars(func):
             for var, cell in zip(code.co_freevars, func.__closure__)
         }
 
+    # Global and builtin references are named in co_names and resolved
+    # by looking them up in __globals__ or __builtins__
+    import builtins as _builtins
+    global_ns = func.__globals__
+    builtin_ns = global_ns.get("__builtins__", _builtins.__dict__)
+    if ismodule(builtin_ns):
+        builtin_ns = builtin_ns.__dict__
     global_vars = {}
     builtin_vars = {}
     unbound_names = set()
-    names = getattr(code, 'co_names', None)
-    if names:
-        import builtins as _builtins
-        global_ns = func.__globals__
-        builtin_ns = global_ns.get("__builtins__", _builtins.__dict__)
-        if ismodule(builtin_ns):
-            builtin_ns = builtin_ns.__dict__
-        for name in names:
-            if name in ("None", "True", "False"):
-                continue
+    loads = getattr(code, '___grailNameLoads___', None)
+    global_names, attr_names = loads() if loads is not None else ((), ())
+    unbound_names.update(attr_names)
+    for name in global_names:
+        try:
+            global_vars[name] = global_ns[name]
+        except KeyError:
             try:
-                global_vars[name] = global_ns[name]
+                builtin_vars[name] = builtin_ns[name]
             except KeyError:
-                try:
-                    builtin_vars[name] = builtin_ns[name]
-                except KeyError:
-                    unbound_names.add(name)
+                unbound_names.add(name)
 
     return ClosureVars(nonlocal_vars, global_vars,
                        builtin_vars, unbound_names)
@@ -1156,15 +1214,19 @@ def _unwrap(obj):
     case a wrapper ever points at itself.
 
     It stops, as CPython's does, at an object with a ``__signature__'' of its
-    own, at a bound method (``functools.wraps(o.m)'' over a def wraps the BOUND
-    method, whose signature has no ``self''), and at a class: the
-    ``__wrapped__'' of the class classmethod is a descriptor for its instances.
+    own, whatever its value: a wrapper whose ``__signature__'' is None or not a
+    Signature stops the walk too, and signature() then decides (it went on to
+    the wrapped function, answering a signature where CPython raises TypeError,
+    or ignoring a None that CPython honours).  It stops at a bound method
+    (``functools.wraps(o.m)'' over a def wraps the BOUND method, whose
+    signature has no ``self''), and at a class: the ``__wrapped__'' of the
+    class classmethod is a descriptor for its instances.
     It also stops at a ``__wrapped__'' of None.  A chain that comes back on
     itself is CPython's ValueError (unwrap), where this used to stop quietly
     at the loop.
     """
     return unwrap(obj, stop=lambda f: (
-        isinstance(getattr(f, '__signature__', None), Signature)
+        hasattr(f, '__signature__')
         or _is_bound_method(f)
         or getattr(f, '__wrapped__', None) is None))
 
@@ -1588,7 +1650,7 @@ def signature(obj, *args, **kwargs):
       2. whatever the ``__wrapped__`` chain leads to, so a decorated function
          reports the signature of what it wraps rather than
          ``(*args, **kwargs)``;
-      3. an explicit ``__signature__``;
+      3. an explicit ``__signature__``, which must be a Signature;
       4. a functools.partialmethod or functools.partial, from what it wraps;
       5. a function's own ``__text_signature__'', then the def-time parameter
          SPEC the compiler stamped on it -- real parameter names, kinds and
@@ -1615,9 +1677,25 @@ def signature(obj, *args, **kwargs):
         if _is_bound_method(obj):
             return signature(obj, **kwargs)
 
-    sig = getattr(obj, '__signature__', None)
-    if isinstance(sig, Signature):
-        return sig
+    # An explicit __signature__ must be a Signature, or None for "not set", as
+    # in CPython's _signature_from_callable: anything else is a TypeError, not
+    # a reason to look further (test_custom_getattr sets it to 42).  One
+    # exemption, and it is Grail's: EnumType's metaclass properties read off
+    # EnumType itself as builtin properties, where CPython's enum.property
+    # refuses that read with AttributeError, so ``signature(EnumType)'' never
+    # sees one there (#3164; drop the exemption when that is fixed).
+    try:
+        sig = obj.__signature__
+    except AttributeError:
+        sig = None
+    if sig is not None:
+        if isinstance(sig, Signature):
+            return sig
+        if not (isinstance(sig, property) and isinstance(obj, type)
+                and issubclass(obj, enum.EnumType)):
+            raise TypeError(
+                'unexpected object {!r} in __signature__ '
+                'attribute'.format(sig))
 
     if isinstance(obj, _functools.partialmethod):
         return _signature_from_partialmethod(obj, **kwargs)
@@ -1803,25 +1881,56 @@ def _signature_is_builtin(obj):
                                 _types.MethodWrapperType, _types.ClassMethodDescriptorType)))
 
 
-def _signature_builtins_table_key(obj, name, table):
-    """The table's key for a built-in type's method bound to a class, or name.
-
-    GRAIL: such a method is qualified by the class it is bound to --
-    ``C.__subclasshook__'', ``C.__instancecheck__'' -- as CPython's is, while the
-    table keys it by the builtin type that defines it: object's, or type's.
-    CPython reads the text off the method itself.  The defining type is the
-    first builtin with the method on the class's mro, then on its metaclass's,
-    which is where attribute lookup on a class finds a non-data descriptor."""
+def _signature_builtin_table_owner(head):
+    """The built-in type the text-signature table means by ``head'' (the part
+    of a key before the dot), or None.  The table holds the builtins module's
+    types, the singletons' types, which builtins does not name, and the types
+    of the callables and descriptors."""
     import builtins as _builtins
-    cls = getattr(obj, '__self__', None)
+    owner = getattr(_builtins, head, None)
+    if isinstance(owner, type):
+        return owner
+    for each in (type(None), type(Ellipsis), type(NotImplemented),
+                 _types.WrapperDescriptorType, _types.MethodWrapperType,
+                 _types.MethodDescriptorType, _types.ClassMethodDescriptorType,
+                 _types.BuiltinFunctionType, _types.GetSetDescriptorType,
+                 _types.MemberDescriptorType, _types.MethodType,
+                 _types.FunctionType):
+        if each.__name__ == head:
+            return each
+    return None
+
+
+def _signature_builtins_table_key(obj, name, table):
+    """The table's key for a built-in method bound to a class or an object, or
+    name.
+
+    GRAIL: such a method is qualified by what it is bound to -- a class's own
+    name, ``C.__subclasshook__'', or an object's type, ``function.__format__'',
+    ``D.__reduce_ex__'' -- as CPython's is, while the table keys it by the
+    builtin type that defines it: ``object.__subclasshook__'',
+    ``object.__format__''.  CPython reads the text off the method itself.
+
+    The defining type is the first builtin on the mro whose own methods include
+    it, which is what a key in the table records: an object's type's mro, or a
+    class's mro and then its metaclass's, which is where attribute lookup on a
+    class finds a non-data descriptor.  A method-wrapper is already named by
+    the type that defines its slot (``object.__eq__''), and found as it is,
+    but a builtin method bound to an object inherits under its type's name, so
+    ``f.__format__'' and ``f.__eq__'' read () (#3104)."""
+    bound = getattr(obj, '__self__', None)
     method = getattr(obj, '__name__', None)
-    if (type(obj) is not _types.BuiltinFunctionType or not isinstance(cls, type)
-            or not isinstance(method, str)):
+    if (type(obj) not in (_types.BuiltinFunctionType, _types.MethodWrapperType)
+            or isinstance(bound, _types.ModuleType) or not isinstance(method, str)):
         return name
-    for klass in cls.__mro__ + type(cls).__mro__:
-        if method in vars(klass) and getattr(_builtins, klass.__name__, None) is klass:
-            key = klass.__name__ + '.' + method
-            return key if key in table else name
+    if isinstance(bound, type):
+        mro = bound.__mro__ + type(bound).__mro__
+    else:
+        mro = type(bound).__mro__
+    for klass in mro:
+        key = klass.__name__ + '.' + method
+        if key in table and _signature_builtin_table_owner(klass.__name__) is klass:
+            return key
     return name
 
 
@@ -1840,24 +1949,16 @@ def _signature_from_builtins_table(obj, kind, skip_bound_arg):
     if not isinstance(name, str) or name not in TEXT_SIGNATURES:
         return None
     head = name.partition('.')[0]
+    # Builtins does not name every type the table holds.  The singletons'
+    # types are there so that None's methods report CPython's parameters --
+    # ``None.__bool__'' is (self, /), a builtin whose __self__ is None keeping
+    # its receiver, which rlcompleter completes as ``None.__bool__(''.  The
+    # callables' and descriptors' are there too: ``object.__init__.__get__'' is
+    # a method-wrapper named ``wrapper_descriptor.__get__'',
+    # (instance, owner=None, /).
     owner = getattr(_builtins, head, None)
     if owner is None:
-        # The singletons' types, which builtins does not name: the table holds
-        # their methods too, so that None's report CPython's parameters --
-        # ``None.__bool__'' is (self, /), a builtin whose __self__ is None
-        # keeping its receiver, which rlcompleter completes as ``None.__bool__(''.
-        owner = {each.__name__: each for each in
-                 (type(None), type(Ellipsis), type(NotImplemented))}.get(head)
-    if owner is None:
-        # Nor the types of the callables and descriptors, whose methods the
-        # table holds as well: ``object.__init__.__get__'' is a method-wrapper
-        # named ``wrapper_descriptor.__get__'', (instance, owner=None, /).
-        owner = {each.__name__: each for each in
-                 (_types.WrapperDescriptorType, _types.MethodWrapperType,
-                  _types.MethodDescriptorType, _types.ClassMethodDescriptorType,
-                  _types.BuiltinFunctionType, _types.GetSetDescriptorType,
-                  _types.MemberDescriptorType, _types.MethodType,
-                  _types.FunctionType)}.get(head)
+        owner = _signature_builtin_table_owner(head)
     if owner is None or (head == name and owner is not obj):
         return None
     text = TEXT_SIGNATURES[name]
@@ -3973,18 +4074,23 @@ def isabstract(object):
     TPFLAGS_IS_ABSTRACT bit -- which CPython's type sets exactly when
     ``__abstractmethods__`` is assigned a non-empty set -- is read as that set
     being non-empty.  It was a stub answering False for every class, which no
-    caller outside test_abc depends on."""
+    caller outside test_abc depends on.
+
+    The set is read from the class's OWN dict.  CPython's type answers
+    ``__abstractmethods__'' only for the class that was given one, but a
+    Grail class inherits its base's.  So during ``__init_subclass__'', before
+    ABCMeta.__new__ has computed the new class's set, the base's answered,
+    and the result was the base's: an abstract class read as concrete and a
+    concrete subclass of it as abstract (test_isabstract_during_init_subclass)."""
     if not isinstance(object, type):
         return False
-    try:
-        if object.__abstractmethods__:
-            return True
-    except AttributeError:
-        pass
+    own = object.__dict__.get('__abstractmethods__')
+    if own:
+        return True
     import abc
     if not issubclass(type(object), abc.ABCMeta):
         return False
-    if hasattr(object, '__abstractmethods__'):
+    if own is not None:
         # ABCMeta.__new__ has finished running, so the set above was accurate.
         return False
     # ABCMeta.__new__ has not finished yet -- probably __init_subclass__ -- so

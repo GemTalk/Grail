@@ -760,6 +760,31 @@ BoundMethod >> ___internedAnnotateForClass___: aClass name: aName [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___isBuiltinCallable___ [
+	"True when type() of this object is a builtin_function_or_method
+	(``len'', ``'x'.join'', ``dict.fromkeys'', ``math.sqrt'') or a
+	method-wrapper (``'x'.__add__'', ``f.__call__''), not a function or a
+	method.  Grail's one class stands for all four; ___pyTypeNameForError___
+	draws the line.
+
+	CPython's two built-in types lack what the other two have: __annotate__
+	and __annotations__ (___lacksAnnotations___), and __get__ (#3105).  A def
+	stored on a class binds and a bound method re-binds to itself, while a
+	builtin stored on a class is read back unbound, and enum takes it for a
+	member.  The env-1 __get__:_: serves the function and the method; for a
+	builtin, ___pyAttrLoad___: refuses the attribute and __dir__ leaves it
+	out, which is how Python code reaches it: hasattr, getattr and
+	``b.__get__(x)'' all read through the attribute.  The Smalltalk descriptor
+	paths that ask ___respondsTo___: are unchanged.  Those three ask
+	___lacksDescriptorGet___, which leaves out a class's own slot wrapper."
+
+	| kind |
+	kind := self ___pyTypeNameForError___.
+	^ (kind @env0:= 'builtin_function_or_method') @env0:or: [kind @env0:= 'method-wrapper']
+
+]
+
 { #category : 'Grail-Python Names' }
 BoundMethod >> ___isBuiltinTypesClassMethod___ [
 	"Bound to a CLASS, is this one of a built-in type's own methods --
@@ -779,6 +804,35 @@ BoundMethod >> ___isBuiltinTypesClassMethod___ [
 	owner := self ___classReceiverOwner___.
 	^ owner @env0:notNil
 		and: [(UnboundMethod definingClass: owner selector: selector) ___isNativeOwner___: owner]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___isClassOwnSlotWrapper___ [
+	"True when this is a metaclass's method bound to a class, for a slot the
+	class's own instances have: CPython answers the class's own
+	wrapper_descriptor there.  A class reads an attribute from its own MRO
+	before its metaclass's, so ``object.__setattr__'' and ``int.__setattr__''
+	are object's slot wrapper and ``type.__or__'' is type's, descriptors with
+	a __get__; Grail binds the metaclass's __setattr__ or __or__ to the class
+	and reports a builtin_function_or_method.  ``bound_setattr =
+	object.__setattr__.__get__(self)'' is how a frozen class stores (#1418).
+
+	The slot is the class's own when its instances have a method of that name
+	or, for type and its subclasses, whose instances are classes, when it is a
+	slot at all.  ``object.__subclasshook__'' is no slot, and str's instances
+	have no __or__, so CPython binds type's to str: both are builtins."
+
+	| name |
+	(receiver @env0:isKindOf: Behavior) ifFalse: [^ false].
+	name := selector @env0:asSymbol.
+	((UnboundMethod @env0:___slotWrapperNames___) @env0:includes: name) ifFalse: [^ false].
+	(receiver == type or: [receiver @env0:inheritsFrom: type]) ifTrue: [^ true].
+	^ ((importlib @env0:___pythonNameFamilyOf___: name)
+		@env0:detect: [:sel |
+			(receiver @env0:whichClassIncludesSelector: sel @env0:asSymbol environmentId: 1)
+				@env0:notNil]
+		ifNone: [nil]) @env0:notNil
 
 ]
 
@@ -865,13 +919,21 @@ BoundMethod >> ___kwBoundArgsFor___: aReceiver args: posArgs kw: kwargs [
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___lacksAnnotations___ [
 	"A built-in callable -- ``len'', ``[].append'', ``(1).__add__'' -- has neither
-	__annotate__ nor __annotations__ in CPython; only a function does.  Which
-	ones are built in is what type() reports (___pyTypeNameForError___ makes
-	the same split)."
+	__annotate__ nor __annotations__ in CPython; only a function does."
 
-	| kind |
-	kind := self ___pyTypeNameForError___.
-	^ kind @env0:= 'builtin_function_or_method' or: [kind @env0:= 'method-wrapper']
+	^ self ___isBuiltinCallable___
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___lacksDescriptorGet___ [
+	"True when CPython's object for this callable has no __get__ (#3105): a
+	builtin or a method-wrapper (___isBuiltinCallable___), but not a class's
+	own slot wrapper that Grail reads as a builtin (___isClassOwnSlotWrapper___).
+	___pyAttrLoad___: refuses the attribute, __dir__ leaves it out, and enum
+	takes the value for a member."
+
+	^ self ___isBuiltinCallable___ and: [self ___isClassOwnSlotWrapper___ @env0:not]
 
 ]
 
@@ -1145,6 +1207,27 @@ BoundMethod >> ___pinnedSelectorFor___: aSelector receiver: actualReceiver [
 ]
 
 { #category : 'Grail-Attribute Access' }
+BoundMethod >> ___predatesAPinOfItsName___ [
+	"Was this handle taken before something in this session replaced or
+	deleted a method of its name?  Then it still runs, and is described by,
+	the method it was taken from (___metadataClass___), which need not be the
+	one a read off the class finds now.  The test ___metadataClass___ makes,
+	from the same stamps: no pin of the name means no."
+
+	| since |
+	since := nil.
+	(importlib @env0:___pythonNameFamilyOf___: selector) @env0:do: [:each |
+		(BoundMethod ___grailPinnedAt___: each) ifNotNil: [:at |
+			(since == nil or: [at @env0:> since]) ifTrue: [since := at]]].
+	since == nil ifTrue: [^ false].
+	pinGeneration == nil ifTrue: [^ true].
+	"A stamp above the current generation is another session's, and older."
+	^ pinGeneration @env0:< since
+		or: [pinGeneration @env0:> BoundMethod ___grailPinGeneration___]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 BoundMethod >> ___pyAttrLoad___: aSym [
 	"A METHOD forwards what it does not have to its function, as CPython's
 	method_getattro does: ``C.cm.__func__.flag = True'' then ``C.cm.flag''.
@@ -1153,9 +1236,19 @@ BoundMethod >> ___pyAttrLoad___: aSym [
 	for a method that HAS a separate function -- a classmethod or staticmethod
 	read through its class, or a Python bound method; a module-level function
 	is its own __func__.  When the function misses too the method's own error
-	stands."
+	stands.
+
+	A builtin and a method-wrapper have no __get__ (___lacksDescriptorGet___),
+	though the class answers one for functions and methods: ``hasattr(len,
+	'__get__')'' is False in CPython (#3105)."
 
 	| fn val |
+	((aSym @env0:size @env0:= 7) @env0:and: [aSym @env0:asSymbol == #'__get__'])
+		ifTrue: [
+			self ___lacksDescriptorGet___ ifTrue: [
+				^ AttributeError @env0:___signalAttr___: #'__get__' on: self
+					message: '''' @env0:, self ___pyTypeNameForError___
+						@env0:, ''' object has no attribute ''__get__''']].
 	^ [super ___pyAttrLoad___: aSym]
 		@env0:on: AttributeError
 		do: [:ex |
@@ -1312,6 +1405,42 @@ BoundMethod >> ___shimFunctionAttr___: aName [
 	view := shim @env0:___functionObjectFor: self.
 	view @env0:isNil ifTrue: [^ nil].
 	^ aName @env0:-> (shim @env0:foreignGetAttr: view @env0:memoryAddress name: aName)
+
+]
+
+{ #category : 'Grail-Printing' }
+BoundMethod >> ___slotDefinerName___ [
+	"The name of the built-in type that defines this method-wrapper's slot, or
+	nil: the first type on ``type(receiver).__mro__'' whose own methods include
+	it in CPython.  A method-wrapper is named by that type rather than the
+	receiver's (#3104): ``f.__eq__'' is ``object.__eq__'', while ``len.__eq__''
+	is ``builtin_function_or_method.__eq__'' because that type defines one.
+
+	Grail cannot read that off its Smalltalk classes: BoundMethod implements
+	__eq__ for functions and methods alike, where CPython's function inherits
+	object's.  The text-signature table records each built-in type's own
+	methods, a key ``type.name'' for every one, so the first of the
+	receiver's types with a key there is the definer.  inspect's
+	_signature_builtins_table_key walks it the same way."
+
+	| table name mro |
+	table := [(importlib ___runtimeModule___: '_grail_text_signatures')
+			@env1:___pyAttrLoad___: #'TEXT_SIGNATURES']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	table == nil ifTrue: [^ nil].
+	name := self __name__ @env0:asString.
+	mro := [(builtins @env1:instance @env1:type: receiver) @env1:___pyAttrLoad___: #'__mro__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	mro == nil ifTrue: [^ nil].
+	mro @env0:do: [:klass | | tn |
+		tn := [(klass @env1:___pyAttrLoad___: #'__name__') @env0:asString]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		(tn @env0:notNil
+			and: [(table @env1:__contains__: (tn @env0:, '.' @env0:, name) @env0:asUnicodeString) == true
+			and: [([(klass @env1:___pyAttrLoad___: #'__module__') @env0:asString]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]) @env0:= 'builtins']])
+			ifTrue: [^ tn]].
+	^ nil
 
 ]
 
@@ -1710,6 +1839,20 @@ BoundMethod >> __dict__ [
 ]
 
 { #category : 'Grail-Attribute Access' }
+BoundMethod >> __dir__ [
+	"Object's listing, less ``__get__'' for a builtin or a method-wrapper,
+	whose CPython types have none (___lacksDescriptorGet___, #3105)."
+
+	| names |
+	names := super __dir__.
+	self ___lacksDescriptorGet___ ifFalse: [^ names].
+	^ names @env0:reject: [:n |
+		(n @env0:isKindOf: CharacterCollection)
+			@env0:and: [n @env0:asString @env0:= '__get__']]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 BoundMethod >> __doc__ [
 	"``method.__doc__''.  A method's docstring lives on its DEFINING class, in
 	the class-side ___methodDocTable___ ClassDefAst compiles, because a
@@ -1783,8 +1926,8 @@ BoundMethod >> __func__ [
 
 	AN INSTANCE receiver answers the same handle ``Cls.method'' does, which is
 	the one object Grail has that plays the part of the function: interned per
-	(class, selector), so ``fi.a.__func__ == F.a'' holds the way CPython's
-	identity does, and re-invocable with the receiver first.  It used to answer
+	(defining class, selector), so ``fi.a.__func__ is F.a'' holds as it does in
+	CPython, and re-invocable with the receiver first.  It used to answer
 	SELF, and that made the bound method its own function -- so every rule that
 	distinguishes the two collapsed.  ``fi.a.__func__.__dict__ = d'' was an
 	AttributeError from the METHOD (which correctly has no __dict__) rather than
@@ -1826,9 +1969,29 @@ BoundMethod >> __func__ [
 				selector: selector)
 			selector: selector].
 	"From the class that still has the method, if a ``del'' removed the
-	receiver's own."
-	self ___isPythonBoundMethod___ ifTrue: [
-		^ UnboundMethod definingClass: self ___metadataClass___ selector: selector].
+	receiver's own.
+
+	The handle a read OFF THE CLASS answers (___forClassReadMethod___:family:
+	selector:), interned under the class that DEFINES the method.  Interned
+	under the receiver's own class, an INHERITED method's function was a
+	second handle, equal to ``Base.meth'' but not it, so the identity test
+	code uses to ask whether a subclass overrode a method always said yes:
+	importlib.abc's SourceLoader asks ``self.path_stats.__func__ is
+	SourceLoader.path_stats'', and its two stat defaults then called each
+	other until RecursionError.
+
+	Except for a handle taken before a method of its name was replaced or
+	deleted: it still runs the method it was taken from, and its function is
+	that one, which a read off the class can no longer find.  After ``m =
+	D().m; del D.m'', ``m.__func__'' is D's deleted function, not the base's."
+	self ___isPythonBoundMethod___ ifTrue: [ | cls |
+		cls := self ___metadataClass___.
+		self ___predatesAPinOfItsName___ ifTrue: [
+			^ UnboundMethod definingClass: cls selector: selector].
+		^ UnboundMethod ___forClassReadMethod___: cls
+			family: ((UnboundMethod definingClass: cls selector: selector)
+				___selectorFamilyFor___: selector string: selector @env0:asString)
+			selector: selector].
 	^ self
 
 ]
@@ -2155,9 +2318,22 @@ BoundMethod >> __qualname__ [
 	"An instance's method is named by the class that DEFINES it too, when a
 	class statement made that class: ``Derived().method'' of an inherited
 	``Base.method'' is ``Base.method'' in CPython, whose bound method answers
-	its function's __qualname__ (test_descr test_bound_method_repr)."
-	fq := self ___functionQualnameOver___: (receiver @env0:class).
-	fq @env0:isNil ifFalse: [^ fq].
+	its function's __qualname__ (test_descr test_bound_method_repr).  Only a
+	Python method's: a builtin bound to an instance of a Python class is named
+	by the instance's type, as CPython's builtin method is by its __self__'s
+	type -- ``d.__format__'' is ``D.__format__'' and ``S(':').join'' is
+	``S.join'', where the function's own name is ``object.__format__'' and
+	``str.join'' (#3104)."
+	(self ___pyTypeNameForError___ @env0:= 'method') ifTrue: [
+		fq := self ___functionQualnameOver___: (receiver @env0:class).
+		fq @env0:isNil ifFalse: [^ fq]].
+	"A METHOD-WRAPPER is named by the type that defines its slot, which for an
+	inherited slot is not the receiver's: ``f.__eq__'' is ``object.__eq__''
+	(#3104).  A builtin method bound to an object keeps its receiver's type,
+	inherited or not: ``f.__format__'' is ``function.__format__''."
+	(self ___pyTypeNameForError___ @env0:= 'method-wrapper') ifTrue: [
+		self ___slotDefinerName___ @env0:ifNotNil: [:definer |
+			^ (definer @env0:, '.' @env0:, n) @env0:asUnicodeString]].
 	owner := self ___receiverTypeName___.
 	owner isNil ifTrue: [^ self __name__].
 	^ (owner @env0:, '.' @env0:, n) @env0:asUnicodeString

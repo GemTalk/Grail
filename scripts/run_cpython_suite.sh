@@ -180,18 +180,24 @@ SUITE_T0=$SECONDS
 # a ceiling, not an allocation, so the other modules are unaffected.
 # docs/Issues.md, ``A module's session footprint'', has where that memory goes.
 #
-# test_copy runs INTERPRETED, as a stopgap for a VM defect (#1739).  Under
-# native code (Linux x86_64) its test_deepcopy_reflexive_dict sometimes skips
-# the yellow-zone trip altogether and runs on to the red zone: ERROR 2502 at
-# depth 107281, which no handler can catch.  Which Grail commits it hits
-# depends on stack alignment, not on any one change.  Native code is off by
-# default on Darwin arm64, so this changes nothing there.  Remove the case once
-# the VM is fixed.
+# test_copy, test_descr and test_class run INTERPRETED, as a stopgap for a VM
+# defect (#1739).  Under native code (Linux x86_64) a test that recurses until
+# the stack runs out sometimes skips the yellow-zone trip altogether and runs
+# on to the red zone: ERROR 2502, which no handler can catch, so the whole
+# module CRASHes instead of one test raising RecursionError.  test_copy's
+# test_deepcopy_reflexive_dict did it at depth 107281; the 2026-12-24 nightly
+# did it to test_descr's test_repr_as_str (111124) and test_class's
+# testClassCallRecursionLimit (96907), both of which had converted the night
+# before on the same image.  Which Grail commits it hits depends on stack
+# alignment and on when the VM delivers a signal near the yellow line (a
+# finalization signal, on test_descr's stack), not on any one change.  Native
+# code is off by default on Darwin arm64, so this changes nothing there.
+# Remove the case once the VM is fixed.
 module_topaz_cfg() { # $1=mod
     case "$1" in
         test.test___all__)
             echo "${TOPAZ_CFG/GEM_TEMPOBJ_CACHE_SIZE=1000000/GEM_TEMPOBJ_CACHE_SIZE=2000000}" ;;
-        test.test_copy)
+        test.test_copy|test.test_descr|test.test_class)
             echo "${TOPAZ_CFG}GEM_NATIVE_CODE_ENABLED=0;" ;;
         *)
             echo "$TOPAZ_CFG" ;;
