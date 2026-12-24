@@ -578,9 +578,10 @@ def getclosurevars(func):
     GRAIL: ``nonlocals`` is CPython's answer -- co_freevars paired with
     __closure__, which Grail reports for a nested function's free variables
     and for a method's class cell.  CPython finds the other three fields' names
-    in the bytecode (LOAD_GLOBAL, LOAD_ATTR); a Grail code object has none, and
-    no ``co_names`` either, so they are empty unless the code carries
-    ``co_names``, which is then resolved as CPython 3.12 did.
+    in the bytecode: every LOAD_GLOBAL is a global or builtin, every LOAD_ATTR
+    is unbound.  A Grail code object has no bytecode, so the compiler records
+    the same two sets with co_names (CompileOrderNames), and
+    ``code.___grailNameLoads___()`` answers them.
     """
 
     if ismethod(func):
@@ -600,26 +601,27 @@ def getclosurevars(func):
             for var, cell in zip(code.co_freevars, func.__closure__)
         }
 
+    # Global and builtin references are named in co_names and resolved
+    # by looking them up in __globals__ or __builtins__
+    import builtins as _builtins
+    global_ns = func.__globals__
+    builtin_ns = global_ns.get("__builtins__", _builtins.__dict__)
+    if ismodule(builtin_ns):
+        builtin_ns = builtin_ns.__dict__
     global_vars = {}
     builtin_vars = {}
     unbound_names = set()
-    names = getattr(code, 'co_names', None)
-    if names:
-        import builtins as _builtins
-        global_ns = func.__globals__
-        builtin_ns = global_ns.get("__builtins__", _builtins.__dict__)
-        if ismodule(builtin_ns):
-            builtin_ns = builtin_ns.__dict__
-        for name in names:
-            if name in ("None", "True", "False"):
-                continue
+    loads = getattr(code, '___grailNameLoads___', None)
+    global_names, attr_names = loads() if loads is not None else ((), ())
+    unbound_names.update(attr_names)
+    for name in global_names:
+        try:
+            global_vars[name] = global_ns[name]
+        except KeyError:
             try:
-                global_vars[name] = global_ns[name]
+                builtin_vars[name] = builtin_ns[name]
             except KeyError:
-                try:
-                    builtin_vars[name] = builtin_ns[name]
-                except KeyError:
-                    unbound_names.add(name)
+                unbound_names.add(name)
 
     return ClosureVars(nonlocal_vars, global_vars,
                        builtin_vars, unbound_names)
