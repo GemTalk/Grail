@@ -17,6 +17,11 @@ them between releases.
 Usage:
     python3.14 scripts/generate_builtin_docstrings.py
 
+Run it under the CPython CI's fixture gate pins (``python-version'' in
+.github/workflows/ci.yml, 3.14.8 when this was written) or a later 3.14.  An
+earlier one gives older text: the table once came from one that predated
+3.14.8's rewrapping of compile, dir, getattr, hash and others.
+
 Re-run after a CPython upgrade, or after adding a builtin to the builtins module (add
 its name to NAMES below).  NAMES is the set of builtins Grail exposes as
 callables -- derived from ``[n for n in dir(builtins)]`` inside Grail, keeping
@@ -26,6 +31,7 @@ actually have.
 """
 
 import builtins
+import inspect
 import re
 import sys
 from pathlib import Path
@@ -33,11 +39,12 @@ from pathlib import Path
 # Grail's builtins that are callables (BoundMethod), not types or constants.
 # ``exit'' and ``quit'' are omitted: CPython gives them no docstring either.
 NAMES = [
-    'abs', 'all', 'any', 'ascii', 'bin', 'callable', 'chr', 'compile',
-    'delattr', 'dir', 'divmod', 'enumerate', 'eval', 'exec', 'filter',
-    'format', 'getattr', 'hasattr', 'hash', 'help', 'hex', 'id', 'input',
-    'isinstance', 'issubclass', 'iter', 'len', 'map', 'max', 'min', 'next',
-    'oct', 'open', 'ord', 'pow', 'print', 'repr', 'reversed', 'round',
+    '__build_class__', '__import__', 'abs', 'aiter', 'all', 'anext', 'any',
+    'ascii', 'bin', 'breakpoint', 'callable', 'chr', 'compile', 'delattr',
+    'dir', 'divmod', 'enumerate', 'eval', 'exec', 'filter', 'format',
+    'getattr', 'globals', 'hasattr', 'hash', 'help', 'hex', 'id', 'input',
+    'isinstance', 'issubclass', 'iter', 'len', 'locals', 'map', 'max', 'min',
+    'next', 'oct', 'open', 'ord', 'pow', 'print', 'repr', 'reversed', 'round',
     'setattr', 'sorted', 'sum', 'type', 'vars', 'zip',
 ]
 
@@ -122,10 +129,11 @@ TYPES_MODULE_SOURCE_HEAD = """___typesModuleDocTable___
 	^ ((KeyValueDictionary @env0:new)"""
 
 METHOD_SOURCE_HEAD = """___methodDocTableFor_%s___
-	"CPython's ``__doc__'' for each public method the builtin type %s defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+	"CPython's ``__doc__'' for each method the builtin type %s defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)"""
 
@@ -133,16 +141,34 @@ METHOD_TABLE = re.compile(r'___methodDocTableFor_([A-Za-z_][A-Za-z0-9_]*?)___')
 
 
 def method_docs(cls):
-    """The documented public methods cls itself defines: its own, not its bases',
-    since the reader walks the MRO.  Class and static methods count; data
-    descriptors (int.real) do not, as they are not callable."""
+    """The methods cls itself defines, with their docstrings: its own, not its
+    bases', since the reader walks the MRO.  Class and static methods count,
+    and so do the dunders: a slot wrapper carries its slot's text
+    (``int.__add__``: ``Return self+value.``) and a dunder method its own
+    (``int.__format__``), and a class statement's undocumented override still
+    reads None, because its own table records it and stops the walk.
+
+    An undocumented method is listed with None, for the same reason: the walk
+    has to stop at it.  ``BaseException.__reduce__`` has no docstring, and
+    left out it read ``object.__reduce__``'s ``Helper for pickle.``.
+
+    Data descriptors do not count (``int.real``, ``type.__base__``, which reads
+    as the callable ``object``), nor do the private helpers
+    (``memoryview._from_flags``), nor a getset ``getattr`` cannot read off the
+    type (``classmethod.__annotations__``)."""
     docs = []
     for name, value in vars(cls).items():
-        if name.startswith('_'):
+        dunder = name.startswith('__') and name.endswith('__')
+        if name.startswith('_') and not dunder:
             continue
-        attribute = getattr(cls, name)
-        if callable(attribute) and attribute.__doc__:
-            docs.append((name, attribute.__doc__))
+        if inspect.isdatadescriptor(value):
+            continue
+        try:
+            attribute = getattr(cls, name)
+        except AttributeError:
+            continue
+        if callable(attribute):
+            docs.append((name, attribute.__doc__ or None))
     return sorted(docs)
 
 
@@ -194,10 +220,13 @@ def main():
         types_module_entries.append(f"\n\t\t@env0:at: '{cls.__name__}' put: {value};")
 
     method_tables = []
+    undocumented = 0
     for name in TYPE_NAMES:
         docs = method_docs(getattr(builtins, name))
+        undocumented += sum(1 for _, doc in docs if doc is None)
         if docs:
-            body = ''.join(f"\n\t\t@env0:at: '{method}' put: {smalltalk_string(doc)};" for method, doc in docs)
+            body = ''.join(f"\n\t\t@env0:at: '{method}' put: {smalltalk_string(doc) if doc else 'None'};"
+                           for method, doc in docs)
             method_tables.append((name, len(docs), METHOD_SOURCE_HEAD % (name, name) + body + SOURCE_TAIL))
 
     # A type that no longer documents a method loses its table rather than keep a stale one.
@@ -213,7 +242,8 @@ def main():
         + [Method(meta=True, category='Grail-Docstrings', source=source) for _, _, source in method_tables])
     print(f'wrote {OUT} with {len(entries)} function, {len(type_entries)} type and '
           f'{len(types_module_entries)} types-module docstrings, '
-          f'and {sum(count for _, count, _ in method_tables)} method docstrings for {len(method_tables)} types'
+          f'and {sum(count for _, count, _ in method_tables)} method entries for {len(method_tables)} types '
+          f'({undocumented} of them undocumented in CPython, recorded as None)'
           + (f' (no docstring in CPython, skipped: {skipped})' if skipped else ''))
 
 

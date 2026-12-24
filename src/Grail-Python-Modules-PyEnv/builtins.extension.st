@@ -7,10 +7,34 @@ builtins class >> ___methodDocTable___ [
 	see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__build_class__' put: '__build_class__(func, name, /, *bases, [metaclass], **kwds) -> class
+
+Internal helper function used by the class statement.';
+		@env0:at: '__import__' put: 'Import a module.
+
+Because this function is meant for use by the Python
+interpreter and not for general use, it is better to use
+importlib.import_module() to programmatically import a module.
+
+The globals argument is only used to determine the context;
+they are not modified.  The locals argument is unused.  The fromlist
+should be a list of names to emulate ``from name import ...``, or an
+empty list to emulate ``import name``.
+When importing a module from a package, note that __import__(''A.B'', ...)
+returns package A when fromlist is empty, but its submodule B when
+fromlist is not empty.  The level argument is used to determine whether
+to perform absolute or relative imports: 0 is absolute, while a positive
+number is the number of parent directories to search relative to the
+current module.';
 		@env0:at: 'abs' put: 'Return the absolute value of the argument.';
+		@env0:at: 'aiter' put: 'Return an AsyncIterator for an AsyncIterable object.';
 		@env0:at: 'all' put: 'Return True if bool(x) is True for all values x in the iterable.
 
 If the iterable is empty, return True.';
+		@env0:at: 'anext' put: 'Return the next item from the async iterator.
+
+If default is given and the async iterator is exhausted,
+it is returned instead of raising StopAsyncIteration.';
 		@env0:at: 'any' put: 'Return True if bool(x) is True for any x in the iterable.
 
 If the iterable is empty, return False.';
@@ -24,6 +48,10 @@ to that returned by repr() in Python 2.';
 
    >>> bin(2796202)
    ''0b1010101010101010101010''';
+		@env0:at: 'breakpoint' put: 'Call sys.breakpointhook(*args, **kws).  sys.breakpointhook() must accept
+whatever arguments are passed.
+
+By default, this drops you into the pdb debugger.';
 		@env0:at: 'callable' put: 'Return whether the object is callable (i.e., some kind of function).
 
 Note that classes are callable, as are instances of classes with a
@@ -31,26 +59,27 @@ __call__() method.';
 		@env0:at: 'chr' put: 'Return a Unicode string of one character with ordinal i; 0 <= i <= 0x10ffff.';
 		@env0:at: 'compile' put: 'Compile source into a code object that can be executed by exec() or eval().
 
-The source code may represent a Python module, statement or expression.
+The source code may represent a Python module, statement or
+expression.
 The filename will be used for run-time error messages.
 The mode must be ''exec'' to compile a module, ''single'' to compile a
 single (interactive) statement, or ''eval'' to compile an expression.
-The flags argument, if present, controls which future statements influence
-the compilation of the code.
+The flags argument, if present, controls which future statements
+influence the compilation of the code.
 The dont_inherit argument, if true, stops the compilation inheriting
 the effects of any future statements in effect in the code calling
-compile; if absent or false these statements do influence the compilation,
-in addition to any features explicitly specified.';
+compile; if absent or false these statements do influence the
+compilation, in addition to any features explicitly specified.';
 		@env0:at: 'delattr' put: 'Deletes the named attribute from the given object.
 
 delattr(x, ''y'') is equivalent to ``del x.y``';
 		@env0:at: 'dir' put: 'dir([object]) -> list of strings
 
 If called without an argument, return the names in the current scope.
-Else, return an alphabetized list of names comprising (some of) the attributes
-of the given object, and of attributes reachable from it.
-If the object supplies a method named __dir__, it will be used; otherwise
-the default dir() logic is used and returns:
+Else, return an alphabetized list of names comprising (some of) the
+attributes of the given object, and of attributes reachable from it.
+If the object supplies a method named __dir__, it will be used;
+otherwise the default dir() logic is used and returns:
   for a module object: the module''s attributes.
   for a class object:  its attributes, and recursively the attributes
     of its bases.
@@ -83,8 +112,9 @@ defaulting to the current globals and locals.
 If only globals is given, locals defaults to it.
 The closure must be a tuple of cellvars, and can only be used
 when source is a code object requiring exactly that many cellvars.';
-		@env0:at: 'filter' put: 'Return an iterator yielding those items of iterable for which function(item)
-is true. If function is None, return the items that are true.';
+		@env0:at: 'filter' put: 'Return an iterator yielding those items of iterable for which
+function(item) is true.  If function is None, return the items that
+are true.';
 		@env0:at: 'format' put: 'Return type(value).__format__(value, format_spec)
 
 Many built-in types implement format_spec according to the
@@ -95,16 +125,24 @@ and format_spec is empty, then str(value) is returned.
 See also help(''SPECIALMETHODS'').';
 		@env0:at: 'getattr' put: 'getattr(object, name[, default]) -> value
 
-Get a named attribute from an object; getattr(x, ''y'') is equivalent to x.y.
-When a default argument is given, it is returned when the attribute doesn''t
-exist; without it, an exception is raised in that case.';
+Get a named attribute from an object.
+
+getattr(x, ''y'') is equivalent to x.y.
+When a default argument is given, it is returned when the attribute
+doesn''t exist; without it, an exception is raised in that case.';
+		@env0:at: 'globals' put: 'Return the dictionary containing the current scope''s global variables.
+
+NOTE: Updates to this dictionary *will* affect name lookups in the
+current global scope and vice-versa.';
 		@env0:at: 'hasattr' put: 'Return whether the object has an attribute with the given name.
 
 This is done by calling getattr(obj, name) and catching AttributeError.';
-		@env0:at: 'hash' put: 'Return the hash value for the given object.
+		@env0:at: 'hash' put: 'Return the integer hash value for the given object.
 
-Two objects that compare equal must also have the same hash value, but the
-reverse is not necessarily true.';
+Two objects that compare equal must also have the same hash value, but
+the reverse is not necessarily true.  Hash values may differ between
+Python processes.  Not all objects are hashable; calling hash() on an
+unhashable object raises TypeError.';
 		@env0:at: 'help' put: 'Define the builtin ''help''.
 
 This is a wrapper around pydoc.help that provides a helpful message
@@ -126,30 +164,38 @@ This is guaranteed to be unique among simultaneously existing objects.
 The prompt string, if given, is printed to standard output without a
 trailing newline before reading input.
 
-If the user hits EOF (*nix: Ctrl-D, Windows: Ctrl-Z+Return), raise EOFError.
+If the user hits EOF (*nix: Ctrl-D, Windows: Ctrl-Z+Return), raise
+EOFError.
 On *nix systems, readline is used if available.';
 		@env0:at: 'isinstance' put: 'Return whether an object is an instance of a class or of a subclass thereof.
 
-A tuple, as in ``isinstance(x, (A, B, ...))``, may be given as the target to
-check against. This is equivalent to ``isinstance(x, A) or isinstance(x, B)
-or ...`` etc.';
+A tuple, as in ``isinstance(x, (A, B, ...))``, may be given as the
+target to check against.  This is equivalent to ``isinstance(x, A) or
+isinstance(x, B) or ...`` etc.';
 		@env0:at: 'issubclass' put: 'Return whether ''cls'' is derived from another class or is the same class.
 
-A tuple, as in ``issubclass(x, (A, B, ...))``, may be given as the target to
-check against. This is equivalent to ``issubclass(x, A) or issubclass(x, B)
-or ...``.';
+A tuple, as in ``issubclass(x, (A, B, ...))``, may be given as the
+target to check against.  This is equivalent to ``issubclass(x, A) or
+issubclass(x, B) or ...``.';
 		@env0:at: 'iter' put: 'iter(iterable) -> iterator
 iter(callable, sentinel) -> iterator
 
 Get an iterator from an object.  In the first form, the argument must
 supply its own iterator, or be a sequence.
-In the second form, the callable is called until it returns the sentinel.';
+In the second form, the callable is called until it returns the
+sentinel.';
 		@env0:at: 'len' put: 'Return the number of items in a container.';
+		@env0:at: 'locals' put: 'Return a dictionary containing the current scope''s local variables.
+
+NOTE: Whether or not updates to this dictionary will affect name
+lookups in the local scope and vice-versa is *implementation
+dependent* and not covered by any backwards compatibility
+guarantees.';
 		@env0:at: 'map' put: 'Make an iterator that computes the function using arguments from
 each of the iterables.  Stops when the shortest iterable is exhausted.
 
-If strict is true and one of the arguments is exhausted before the others,
-raise a ValueError.';
+If strict is true and one of the arguments is exhausted before the
+others, raise a ValueError.';
 		@env0:at: 'max' put: 'max(iterable, *[, default=obj, key=func]) -> value
 max(arg1, arg2, *args, *[, key=func]) -> value
 
@@ -166,8 +212,8 @@ the provided iterable is empty.
 With two or more positional arguments, return the smallest argument.';
 		@env0:at: 'next' put: 'next(iterator[, default])
 
-Return the next item from the iterator. If default is given and the iterator
-is exhausted, it is returned instead of raising StopIteration.';
+Return the next item from the iterator.  If default is given and the
+iterator is exhausted, it is returned instead of raising StopIteration.';
 		@env0:at: 'oct' put: 'Return the octal representation of an integer.
 
    >>> oct(342391)
@@ -177,112 +223,113 @@ is exhausted, it is returned instead of raising StopIteration.';
 file is either a text or byte string giving the name (and the path
 if the file isn''t in the current working directory) of the file to
 be opened or an integer file descriptor of the file to be
-wrapped. (If a file descriptor is given, it is closed when the
+wrapped.  (If a file descriptor is given, it is closed when the
 returned I/O object is closed, unless closefd is set to False.)
 
 mode is an optional string that specifies the mode in which the file
-is opened. It defaults to ''r'' which means open for reading in text
+is opened.  It defaults to ''r'' which means open for reading in text
 mode.  Other common values are ''w'' for writing (truncating the file if
 it already exists), ''x'' for creating and writing to a new file, and
 ''a'' for appending (which on some Unix systems, means that all writes
 append to the end of the file regardless of the current seek position).
 In text mode, if encoding is not specified the encoding used is platform
-dependent: locale.getencoding() is called to get the current locale encoding.
-(For reading and writing raw bytes use binary mode and leave encoding
-unspecified.) The available modes are:
+dependent: locale.getencoding() is called to get the current locale
+encoding.  (For reading and writing raw bytes use binary mode and leave
+encoding unspecified.)  The available modes are:
 
-========= ===============================================================
+========= ==========================================================
 Character Meaning
---------- ---------------------------------------------------------------
+--------- ----------------------------------------------------------
 ''r''       open for reading (default)
 ''w''       open for writing, truncating the file first
 ''x''       create a new file and open it for writing
-''a''       open for writing, appending to the end of the file if it exists
+''a''       open for writing, appending to the end of the file if it
+          exists
 ''b''       binary mode
 ''t''       text mode (default)
 ''+''       open a disk file for updating (reading and writing)
-========= ===============================================================
+========= ==========================================================
 
-The default mode is ''rt'' (open for reading text). For binary random
+The default mode is ''rt'' (open for reading text).  For binary random
 access, the mode ''w+b'' opens and truncates the file to 0 bytes, while
-''r+b'' opens the file without truncation. The ''x'' mode implies ''w'' and
+''r+b'' opens the file without truncation.  The ''x'' mode implies ''w'' and
 raises an `FileExistsError` if the file already exists.
 
 Python distinguishes between files opened in binary and text modes,
-even when the underlying operating system doesn''t. Files opened in
+even when the underlying operating system doesn''t.  Files opened in
 binary mode (appending ''b'' to the mode argument) return contents as
-bytes objects without any decoding. In text mode (the default, or when
+bytes objects without any decoding.  In text mode (the default, or when
 ''t'' is appended to the mode argument), the contents of the file are
 returned as strings, the bytes having been first decoded using a
 platform-dependent encoding or using the specified encoding if given.
 
 buffering is an optional integer used to set the buffering policy.
-Pass 0 to switch buffering off (only allowed in binary mode), 1 to select
-line buffering (only usable in text mode), and an integer > 1 to indicate
-the size of a fixed-size chunk buffer.  When no buffering argument is
-given, the default buffering policy works as follows:
+Pass 0 to switch buffering off (only allowed in binary mode), 1 to
+select line buffering (only usable in text mode), and an integer > 1 to
+indicate the size of a fixed-size chunk buffer.   When no buffering
+argument is given, the default buffering policy works as follows:
 
 * Binary files are buffered in fixed-size chunks; the size of the buffer
- is max(min(blocksize, 8 MiB), DEFAULT_BUFFER_SIZE)
- when the device block size is available.
- On most systems, the buffer will typically be 128 kilobytes long.
+  is max(min(blocksize, 8 MiB), DEFAULT_BUFFER_SIZE) when the device
+  block size is available.
+  On most systems, the buffer will typically be 128 kilobytes long.
 
 * "Interactive" text files (files for which isatty() returns True)
   use line buffering.  Other text files use the policy described above
   for binary files.
 
 encoding is the name of the encoding used to decode or encode the
-file. This should only be used in text mode. The default encoding is
+file.  This should only be used in text mode.  The default encoding is
 platform dependent, but any encoding supported by Python can be
 passed.  See the codecs module for the list of supported encodings.
 
 errors is an optional string that specifies how encoding errors are to
-be handled---this argument should not be used in binary mode. Pass
+be handled---this argument should not be used in binary mode.  Pass
 ''strict'' to raise a ValueError exception if there is an encoding error
 (the default of None has the same effect), or pass ''ignore'' to ignore
-errors. (Note that ignoring encoding errors can lead to data loss.)
+errors.  (Note that ignoring encoding errors can lead to data loss.)
 See the documentation for codecs.register or run ''help(codecs.Codec)''
 for a list of the permitted encoding error strings.
 
 newline controls how universal newlines works (it only applies to text
-mode). It can be None, '''', ''\n'', ''\r'', and ''\r\n''.  It works as
+mode).  It can be None, '''', ''\n'', ''\r'', and ''\r\n''.  It works as
 follows:
 
-* On input, if newline is None, universal newlines mode is
-  enabled. Lines in the input can end in ''\n'', ''\r'', or ''\r\n'', and
-  these are translated into ''\n'' before being returned to the
-  caller. If it is '''', universal newline mode is enabled, but line
-  endings are returned to the caller untranslated. If it has any of
-  the other legal values, input lines are only terminated by the given
-  string, and the line ending is returned to the caller untranslated.
+* On input, if newline is None, universal newlines mode is enabled.
+  Lines in the input can end in ''\n'', ''\r'', or ''\r\n'', and these are
+  translated into ''\n'' before being returned to the caller.  If it is
+  '''', universal newline mode is enabled, but line endings are returned
+  to the caller untranslated.  If it has any of the other legal values,
+  input lines are only terminated by the given string, and the line
+  ending is returned to the caller untranslated.
 
 * On output, if newline is None, any ''\n'' characters written are
-  translated to the system default line separator, os.linesep. If
-  newline is '''' or ''\n'', no translation takes place. If newline is any
+  translated to the system default line separator, os.linesep.  If
+  newline is '''' or ''\n'', no translation takes place.  If newline is any
   of the other legal values, any ''\n'' characters written are translated
   to the given string.
 
 If closefd is False, the underlying file descriptor will be kept open
-when the file is closed. This does not work when a file name is given
+when the file is closed.  This does not work when a file name is given
 and must be True in that case.
 
-A custom opener can be used by passing a callable as *opener*. The
+A custom opener can be used by passing a callable as *opener*.  The
 underlying file descriptor for the file object is then obtained by
-calling *opener* with (*file*, *flags*). *opener* must return an open
+calling *opener* with (*file*, *flags*).  *opener* must return an open
 file descriptor (passing os.open as *opener* results in functionality
 similar to passing None).
 
 open() returns a file object whose type depends on the mode, and
 through which the standard file operations such as reading and writing
-are performed. When open() is used to open a file in a text mode (''w'',
-''r'', ''wt'', ''rt'', etc.), it returns a TextIOWrapper. When used to open
+are performed.  When open() is used to open a file in a text mode (''w'',
+''r'', ''wt'', ''rt'', etc.), it returns a TextIOWrapper.  When used to open
 a file in a binary mode, the returned class varies: in read binary
 mode, it returns a BufferedReader; in write binary and append binary
 modes, it returns a BufferedWriter, and in read/write mode, it returns
 a BufferedRandom.
 
 It is also possible to use a string or bytearray as a file for both
-reading and writing. For strings StringIO can be used like a file
+reading and writing.  For strings StringIO can be used like a file
 opened in a text mode, and for bytes a BytesIO can be used like a file
 opened in a binary mode.';
 		@env0:at: 'ord' put: 'Return the ordinal value of a character.
@@ -294,8 +341,8 @@ If the argument is a bytes or bytearray object of length 1, return its
 single byte value.';
 		@env0:at: 'pow' put: 'Equivalent to base**exp with 2 arguments or base**exp % mod with 3 arguments
 
-Some types, such as ints, are able to use a more efficient algorithm when
-invoked using the three argument form.';
+Some types, such as ints, are able to use a more efficient algorithm
+when invoked using the three argument form.';
 		@env0:at: 'print' put: 'Prints the values to a stream, or to sys.stdout by default.
 
   sep
@@ -312,8 +359,9 @@ For many object types, including most builtins, eval(repr(obj)) == obj.';
 		@env0:at: 'reversed' put: 'Return a reverse iterator over the values of the given sequence.';
 		@env0:at: 'round' put: 'Round a number to a given precision in decimal digits.
 
-The return value is an integer if ndigits is omitted or None.  Otherwise
-the return value has the same type as the number.  ndigits may be negative.';
+The return value is an integer if ndigits is omitted or None.
+Otherwise the return value has the same type as the number.  ndigits
+may be negative.';
 		@env0:at: 'setattr' put: 'Sets the named attribute on the given object to the specified value.
 
 setattr(x, ''y'', v) is equivalent to ``x.y = v``';
@@ -324,21 +372,21 @@ reverse flag can be set to request the result in descending order.';
 		@env0:at: 'sum' put: 'Return the sum of a ''start'' value (default: 0) plus an iterable of numbers
 
 When the iterable is empty, return the start value.
-This function is intended specifically for use with numeric values and may
-reject non-numeric types.';
+This function is intended specifically for use with numeric values and
+may reject non-numeric types.';
 		@env0:at: 'type' put: 'type(object) -> the object''s type
 type(name, bases, dict, **kwds) -> a new type';
 		@env0:at: 'vars' put: 'vars([object]) -> dictionary
 
 Without arguments, equivalent to locals().
 With an argument, equivalent to object.__dict__.';
-		@env0:at: 'zip' put: 'The zip object yields n-length tuples, where n is the number of iterables
-passed as positional arguments to zip().  The i-th element in every tuple
-comes from the i-th iterable argument to zip().  This continues until the
-shortest argument is exhausted.
+		@env0:at: 'zip' put: 'The zip object yields n-length tuples, where n is the number of
+iterables passed as positional arguments to zip().  The i-th element
+in every tuple comes from the i-th iterable argument to zip().  This
+continues until the shortest argument is exhausted.
 
-If strict is true and one of the arguments is exhausted before the others,
-raise a ValueError.
+If strict is true and one of the arguments is exhausted before the
+others, raise a ValueError.
 
    >>> list(zip(''abcdefg'', range(3), range(4)))
    [(''a'', 0, 0), (''b'', 1, 1), (''c'', 2, 2)]';
@@ -347,13 +395,64 @@ raise a ValueError.
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_BaseException___ [
-	"CPython's ``__doc__'' for each public method the builtin type BaseException defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_ArithmeticError___ [
+	"CPython's ``__doc__'' for each method the builtin type ArithmeticError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_AssertionError___ [
+	"CPython's ``__doc__'' for each method the builtin type AssertionError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_AttributeError___ [
+	"CPython's ``__doc__'' for each method the builtin type AttributeError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__getstate__' put: None;
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__reduce__' put: None;
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_BaseException___ [
+	"CPython's ``__doc__'' for each method the builtin type BaseException defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__reduce__' put: None;
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__setstate__' put: None;
+		@env0:at: '__str__' put: 'Return str(self).';
 		@env0:at: 'add_note' put: 'Add a note to the exception';
 		@env0:at: 'with_traceback' put: 'Set self.__traceback__ to tb and return self.';
 		@env0:yourself)
@@ -361,13 +460,102 @@ builtins class >> ___methodDocTableFor_BaseException___ [
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_bytearray___ [
-	"CPython's ``__doc__'' for each public method the builtin type bytearray defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_BaseExceptionGroup___ [
+	"CPython's ``__doc__'' for each method the builtin type BaseExceptionGroup defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__class_getitem__' put: 'Exception groups are generic over the type of their contained exceptions';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:at: 'derive' put: None;
+		@env0:at: 'split' put: None;
+		@env0:at: 'subgroup' put: None;
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_bool___ [
+	"CPython's ``__doc__'' for each method the builtin type bool defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__and__' put: 'Return self&value.';
+		@env0:at: '__invert__' put: '~self';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__or__' put: 'Return self|value.';
+		@env0:at: '__rand__' put: 'Return value&self.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__ror__' put: 'Return value|self.';
+		@env0:at: '__rxor__' put: 'Return value^self.';
+		@env0:at: '__xor__' put: 'Return self^value.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_BufferError___ [
+	"CPython's ``__doc__'' for each method the builtin type BufferError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_bytearray___ [
+	"CPython's ``__doc__'' for each method the builtin type bytearray defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__add__' put: 'Return self+value.';
+		@env0:at: '__alloc__' put: 'B.__alloc__() -> int
+
+Return the number of bytes actually allocated.';
+		@env0:at: '__buffer__' put: 'Return a buffer object that exposes the underlying memory of the object.';
+		@env0:at: '__contains__' put: 'Return bool(key in self).';
+		@env0:at: '__delitem__' put: 'Delete self[key].';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getitem__' put: 'Return self[key].';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__iadd__' put: 'Implement self+=value.';
+		@env0:at: '__imul__' put: 'Implement self*=value.';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__mod__' put: 'Return self%value.';
+		@env0:at: '__mul__' put: 'Return self*value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:at: '__reduce_ex__' put: 'Return state information for pickling.';
+		@env0:at: '__release_buffer__' put: 'Release the buffer object that exposes the underlying memory of the object.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__rmod__' put: 'Return value%self.';
+		@env0:at: '__rmul__' put: 'Return value*self.';
+		@env0:at: '__setitem__' put: 'Set self[key] to value.';
+		@env0:at: '__sizeof__' put: 'Returns the size of the bytearray object in memory, in bytes.';
+		@env0:at: '__str__' put: 'Return str(self).';
 		@env0:at: 'append' put: 'Append a single item to the end of the bytearray.
 
   item
@@ -652,12 +840,35 @@ The original string is never truncated.';
 
 { #category : 'Grail-Docstrings' }
 builtins class >> ___methodDocTableFor_bytes___ [
-	"CPython's ``__doc__'' for each public method the builtin type bytes defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+	"CPython's ``__doc__'' for each method the builtin type bytes defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__add__' put: 'Return self+value.';
+		@env0:at: '__buffer__' put: 'Return a buffer object that exposes the underlying memory of the object.';
+		@env0:at: '__bytes__' put: 'Convert this value to exact type bytes.';
+		@env0:at: '__contains__' put: 'Return bool(key in self).';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getitem__' put: 'Return self[key].';
+		@env0:at: '__getnewargs__' put: None;
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__mod__' put: 'Return self%value.';
+		@env0:at: '__mul__' put: 'Return self*value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__rmod__' put: 'Return value%self.';
+		@env0:at: '__rmul__' put: 'Return value*self.';
+		@env0:at: '__str__' put: 'Return str(self).';
 		@env0:at: 'capitalize' put: 'B.capitalize() -> copy of B
 
 Return a copy of B with only its first character capitalized (ASCII)
@@ -907,13 +1118,72 @@ The original string is never truncated.';
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_complex___ [
-	"CPython's ``__doc__'' for each public method the builtin type complex defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_BytesWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type BytesWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_classmethod___ [
+	"CPython's ``__doc__'' for each method the builtin type classmethod defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__class_getitem__' put: None;
+		@env0:at: '__get__' put: 'Return an attribute of instance, which is of type owner.';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_complex___ [
+	"CPython's ``__doc__'' for each method the builtin type complex defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__abs__' put: 'abs(self)';
+		@env0:at: '__add__' put: 'Return self+value.';
+		@env0:at: '__bool__' put: 'True if self else False';
+		@env0:at: '__complex__' put: 'Convert this value to exact type complex.';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__format__' put: 'Convert to a string according to format_spec.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getnewargs__' put: None;
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__mul__' put: 'Return self*value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__neg__' put: '-self';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__pos__' put: '+self';
+		@env0:at: '__pow__' put: 'Return pow(self, value, mod).';
+		@env0:at: '__radd__' put: 'Return value+self.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__rmul__' put: 'Return value*self.';
+		@env0:at: '__rpow__' put: 'Return pow(value, self, mod).';
+		@env0:at: '__rsub__' put: 'Return value-self.';
+		@env0:at: '__rtruediv__' put: 'Return value/self.';
+		@env0:at: '__sub__' put: 'Return self-value.';
+		@env0:at: '__truediv__' put: 'Return self/value.';
 		@env0:at: 'conjugate' put: 'Return the complex conjugate of its argument. (3-4j).conjugate() == 3+4j.';
 		@env0:at: 'from_number' put: 'Convert number to a complex floating-point number.';
 		@env0:yourself)
@@ -921,13 +1191,49 @@ builtins class >> ___methodDocTableFor_complex___ [
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_dict___ [
-	"CPython's ``__doc__'' for each public method the builtin type dict defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_DeprecationWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type DeprecationWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_dict___ [
+	"CPython's ``__doc__'' for each method the builtin type dict defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__class_getitem__' put: 'dicts are generic over two types, signifying (respectively) the types of their keys and values';
+		@env0:at: '__contains__' put: 'True if the dictionary has the specified key, else False.';
+		@env0:at: '__delitem__' put: 'Delete self[key].';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getitem__' put: 'Return self[key].';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__ior__' put: 'Return self|=value.';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__or__' put: 'Return self|value.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__reversed__' put: 'Return a reverse iterator over the dict keys.';
+		@env0:at: '__ror__' put: 'Return value|self.';
+		@env0:at: '__setitem__' put: 'Set self[key] to value.';
+		@env0:at: '__sizeof__' put: 'Return the size of the dict in memory, in bytes.';
 		@env0:at: 'clear' put: 'Remove all items from the dict.';
 		@env0:at: 'copy' put: 'Return a shallow copy of the dict.';
 		@env0:at: 'fromkeys' put: 'Create a new dictionary with keys from iterable and values set to value.';
@@ -955,13 +1261,157 @@ In either case, this is followed by: for k in F:  D[k] = F[k]';
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_float___ [
-	"CPython's ``__doc__'' for each public method the builtin type float defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_EncodingWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type EncodingWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_enumerate___ [
+	"CPython's ``__doc__'' for each method the builtin type enumerate defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__class_getitem__' put: '''enumerate'' objects are generic over the type of their values';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__next__' put: 'Implement next(self).';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_EnvironmentError___ [
+	"CPython's ``__doc__'' for each method the builtin type EnvironmentError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__reduce__' put: None;
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_EOFError___ [
+	"CPython's ``__doc__'' for each method the builtin type EOFError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_Exception___ [
+	"CPython's ``__doc__'' for each method the builtin type Exception defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_filter___ [
+	"CPython's ``__doc__'' for each method the builtin type filter defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__next__' put: 'Implement next(self).';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_float___ [
+	"CPython's ``__doc__'' for each method the builtin type float defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__abs__' put: 'abs(self)';
+		@env0:at: '__add__' put: 'Return self+value.';
+		@env0:at: '__bool__' put: 'True if self else False';
+		@env0:at: '__ceil__' put: 'Return the ceiling as an Integral.';
+		@env0:at: '__divmod__' put: 'Return divmod(self, value).';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__float__' put: 'float(self)';
+		@env0:at: '__floor__' put: 'Return the floor as an Integral.';
+		@env0:at: '__floordiv__' put: 'Return self//value.';
+		@env0:at: '__format__' put: 'Formats the float according to format_spec.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getformat__' put: 'You probably don''t want to use this function.
+
+  typestr
+    Must be ''double'' or ''float''.
+
+It exists mainly to be used in Python''s test suite.
+
+This function returns whichever of ''unknown'', ''IEEE, big-endian'' or
+''IEEE, little-endian'' best describes the format of floating-point
+numbers used by the C type named by typestr.';
+		@env0:at: '__getnewargs__' put: None;
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__int__' put: 'int(self)';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__mod__' put: 'Return self%value.';
+		@env0:at: '__mul__' put: 'Return self*value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__neg__' put: '-self';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__pos__' put: '+self';
+		@env0:at: '__pow__' put: 'Return pow(self, value, mod).';
+		@env0:at: '__radd__' put: 'Return value+self.';
+		@env0:at: '__rdivmod__' put: 'Return divmod(value, self).';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__rfloordiv__' put: 'Return value//self.';
+		@env0:at: '__rmod__' put: 'Return value%self.';
+		@env0:at: '__rmul__' put: 'Return value*self.';
+		@env0:at: '__round__' put: 'Return the Integral closest to x, rounding half toward even.
+
+When an argument is passed, work like built-in round(x, ndigits).';
+		@env0:at: '__rpow__' put: 'Return pow(value, self, mod).';
+		@env0:at: '__rsub__' put: 'Return value-self.';
+		@env0:at: '__rtruediv__' put: 'Return value/self.';
+		@env0:at: '__sub__' put: 'Return self-value.';
+		@env0:at: '__truediv__' put: 'Return self/value.';
+		@env0:at: '__trunc__' put: 'Return the Integral closest to x between 0 and x.';
 		@env0:at: 'as_integer_ratio' put: 'Return a pair of integers, whose ratio is exactly equal to the original float.
 
 The ratio is in lowest terms and has a positive denominator.  Raise
@@ -993,13 +1443,51 @@ OverflowError on infinities and a ValueError on NaNs.
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_frozenset___ [
-	"CPython's ``__doc__'' for each public method the builtin type frozenset defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_FloatingPointError___ [
+	"CPython's ``__doc__'' for each method the builtin type FloatingPointError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_frozenset___ [
+	"CPython's ``__doc__'' for each method the builtin type frozenset defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__and__' put: 'Return self&value.';
+		@env0:at: '__class_getitem__' put: 'frozensets are generic over the type of their elements';
+		@env0:at: '__contains__' put: 'x.__contains__(y) <==> y in x.';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__or__' put: 'Return self|value.';
+		@env0:at: '__rand__' put: 'Return value&self.';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__ror__' put: 'Return value|self.';
+		@env0:at: '__rsub__' put: 'Return value-self.';
+		@env0:at: '__rxor__' put: 'Return value^self.';
+		@env0:at: '__sizeof__' put: 'S.__sizeof__() -> size of S in memory, in bytes.';
+		@env0:at: '__sub__' put: 'Return self-value.';
+		@env0:at: '__xor__' put: 'Return self^value.';
 		@env0:at: 'copy' put: 'Return a shallow copy of a set.';
 		@env0:at: 'difference' put: 'Return a new set with elements in the set that are not in the others.';
 		@env0:at: 'intersection' put: 'Return a new set with elements common to the set and all others.';
@@ -1013,13 +1501,138 @@ builtins class >> ___methodDocTableFor_frozenset___ [
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_int___ [
-	"CPython's ``__doc__'' for each public method the builtin type int defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_FutureWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type FutureWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_GeneratorExit___ [
+	"CPython's ``__doc__'' for each method the builtin type GeneratorExit defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_ImportError___ [
+	"CPython's ``__doc__'' for each method the builtin type ImportError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__reduce__' put: None;
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_ImportWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type ImportWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_IndexError___ [
+	"CPython's ``__doc__'' for each method the builtin type IndexError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_int___ [
+	"CPython's ``__doc__'' for each method the builtin type int defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__abs__' put: 'abs(self)';
+		@env0:at: '__add__' put: 'Return self+value.';
+		@env0:at: '__and__' put: 'Return self&value.';
+		@env0:at: '__bool__' put: 'True if self else False';
+		@env0:at: '__ceil__' put: 'Ceiling of an Integral returns itself.';
+		@env0:at: '__divmod__' put: 'Return divmod(self, value).';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__float__' put: 'float(self)';
+		@env0:at: '__floor__' put: 'Flooring an Integral returns itself.';
+		@env0:at: '__floordiv__' put: 'Return self//value.';
+		@env0:at: '__format__' put: 'Convert to a string according to format_spec.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getnewargs__' put: None;
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__index__' put: 'Return self converted to an integer, if self is suitable for use as an index into a list.';
+		@env0:at: '__int__' put: 'int(self)';
+		@env0:at: '__invert__' put: '~self';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__lshift__' put: 'Return self<<value.';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__mod__' put: 'Return self%value.';
+		@env0:at: '__mul__' put: 'Return self*value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__neg__' put: '-self';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__or__' put: 'Return self|value.';
+		@env0:at: '__pos__' put: '+self';
+		@env0:at: '__pow__' put: 'Return pow(self, value, mod).';
+		@env0:at: '__radd__' put: 'Return value+self.';
+		@env0:at: '__rand__' put: 'Return value&self.';
+		@env0:at: '__rdivmod__' put: 'Return divmod(value, self).';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__rfloordiv__' put: 'Return value//self.';
+		@env0:at: '__rlshift__' put: 'Return value<<self.';
+		@env0:at: '__rmod__' put: 'Return value%self.';
+		@env0:at: '__rmul__' put: 'Return value*self.';
+		@env0:at: '__ror__' put: 'Return value|self.';
+		@env0:at: '__round__' put: 'Rounding an Integral returns itself.
+
+Rounding with an ndigits argument also returns an integer.';
+		@env0:at: '__rpow__' put: 'Return pow(value, self, mod).';
+		@env0:at: '__rrshift__' put: 'Return value>>self.';
+		@env0:at: '__rshift__' put: 'Return self>>value.';
+		@env0:at: '__rsub__' put: 'Return value-self.';
+		@env0:at: '__rtruediv__' put: 'Return value/self.';
+		@env0:at: '__rxor__' put: 'Return value^self.';
+		@env0:at: '__sizeof__' put: 'Returns size in memory, in bytes.';
+		@env0:at: '__sub__' put: 'Return self-value.';
+		@env0:at: '__truediv__' put: 'Return self/value.';
+		@env0:at: '__trunc__' put: 'Truncating an Integral returns itself.';
+		@env0:at: '__xor__' put: 'Return self^value.';
 		@env0:at: 'as_integer_ratio' put: 'Return a pair of integers, whose ratio is equal to the original int.
 
 The ratio is in lowest terms and has a positive denominator.
@@ -1085,13 +1698,82 @@ Also known as the population count.
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_list___ [
-	"CPython's ``__doc__'' for each public method the builtin type list defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_IOError___ [
+	"CPython's ``__doc__'' for each method the builtin type IOError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__reduce__' put: None;
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_KeyboardInterrupt___ [
+	"CPython's ``__doc__'' for each method the builtin type KeyboardInterrupt defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_KeyError___ [
+	"CPython's ``__doc__'' for each method the builtin type KeyError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_list___ [
+	"CPython's ``__doc__'' for each method the builtin type list defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__add__' put: 'Return self+value.';
+		@env0:at: '__class_getitem__' put: 'lists are generic over the type of their contents';
+		@env0:at: '__contains__' put: 'Return bool(key in self).';
+		@env0:at: '__delitem__' put: 'Delete self[key].';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getitem__' put: 'Return self[index].';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__iadd__' put: 'Implement self+=value.';
+		@env0:at: '__imul__' put: 'Implement self*=value.';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__mul__' put: 'Return self*value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__reversed__' put: 'Return a reverse iterator over the list.';
+		@env0:at: '__rmul__' put: 'Return value*self.';
+		@env0:at: '__setitem__' put: 'Set self[key] to value.';
+		@env0:at: '__sizeof__' put: 'Return the size of the list in memory, in bytes.';
 		@env0:at: 'append' put: 'Append object to the end of the list.';
 		@env0:at: 'clear' put: 'Remove all items from list.';
 		@env0:at: 'copy' put: 'Return a shallow copy of the list.';
@@ -1122,13 +1804,79 @@ The reverse flag can be set to sort in descending order.';
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_memoryview___ [
-	"CPython's ``__doc__'' for each public method the builtin type memoryview defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_LookupError___ [
+	"CPython's ``__doc__'' for each method the builtin type LookupError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_map___ [
+	"CPython's ``__doc__'' for each method the builtin type map defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__next__' put: 'Implement next(self).';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:at: '__setstate__' put: 'Set state information for unpickling.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_MemoryError___ [
+	"CPython's ``__doc__'' for each method the builtin type MemoryError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_memoryview___ [
+	"CPython's ``__doc__'' for each method the builtin type memoryview defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__buffer__' put: 'Return a buffer object that exposes the underlying memory of the object.';
+		@env0:at: '__class_getitem__' put: 'memoryviews are generic over the type of their underlying data';
+		@env0:at: '__delitem__' put: 'Delete self[key].';
+		@env0:at: '__enter__' put: None;
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__exit__' put: 'Release the underlying buffer exposed by the memoryview object.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getitem__' put: 'Return self[key].';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__release_buffer__' put: 'Release the buffer object that exposes the underlying memory of the object.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__setitem__' put: 'Set self[key] to value.';
 		@env0:at: 'cast' put: 'Cast a memoryview to a new format or shape.';
 		@env0:at: 'count' put: 'Count the number of occurrences of a value.';
 		@env0:at: 'hex' put: 'Return the data in the buffer as a str of hexadecimal numbers.
@@ -1168,13 +1916,140 @@ is the same as order=''C''.';
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_property___ [
-	"CPython's ``__doc__'' for each public method the builtin type property defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_NameError___ [
+	"CPython's ``__doc__'' for each method the builtin type NameError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_NotImplementedError___ [
+	"CPython's ``__doc__'' for each method the builtin type NotImplementedError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_object___ [
+	"CPython's ``__doc__'' for each method the builtin type object defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__delattr__' put: 'Implement delattr(self, name).';
+		@env0:at: '__dir__' put: 'Default dir() implementation.';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__format__' put: 'Default object formatter.
+
+Return str(self) if format_spec is empty. Raise TypeError otherwise.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getattribute__' put: 'Return getattr(self, name).';
+		@env0:at: '__getstate__' put: 'Helper for pickle.';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__init_subclass__' put: 'This method is called when a class is subclassed.
+
+The default implementation does nothing. It may be
+overridden to extend subclasses.
+';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__reduce__' put: 'Helper for pickle.';
+		@env0:at: '__reduce_ex__' put: 'Helper for pickle.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__setattr__' put: 'Implement setattr(self, name, value).';
+		@env0:at: '__sizeof__' put: 'Size of object in memory, in bytes.';
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:at: '__subclasshook__' put: 'Abstract classes can override this to customize issubclass().
+
+This is invoked early on by abc.ABCMeta.__subclasscheck__().
+It should return True, False or NotImplemented.  If it returns
+NotImplemented, the normal algorithm is used.  Otherwise, it
+overrides the normal algorithm (and the outcome is cached).
+';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_OSError___ [
+	"CPython's ``__doc__'' for each method the builtin type OSError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__reduce__' put: None;
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_OverflowError___ [
+	"CPython's ``__doc__'' for each method the builtin type OverflowError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_PendingDeprecationWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type PendingDeprecationWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_property___ [
+	"CPython's ``__doc__'' for each method the builtin type property defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__delete__' put: 'Delete an attribute of instance.';
+		@env0:at: '__get__' put: 'Return an attribute of instance, which is of type owner.';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__set__' put: 'Set an attribute of instance to value.';
+		@env0:at: '__set_name__' put: 'Method to set name of a property.';
 		@env0:at: 'deleter' put: 'Descriptor to obtain a copy of the property with a different deleter.';
 		@env0:at: 'getter' put: 'Descriptor to obtain a copy of the property with a different getter.';
 		@env0:at: 'setter' put: 'Descriptor to obtain a copy of the property with a different setter.';
@@ -1183,13 +2058,44 @@ builtins class >> ___methodDocTableFor_property___ [
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_range___ [
-	"CPython's ``__doc__'' for each public method the builtin type range defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_PythonFinalizationError___ [
+	"CPython's ``__doc__'' for each method the builtin type PythonFinalizationError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_range___ [
+	"CPython's ``__doc__'' for each method the builtin type range defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__bool__' put: 'True if self else False';
+		@env0:at: '__contains__' put: 'Return bool(key in self).';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getitem__' put: 'Return self[key].';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__reduce__' put: None;
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__reversed__' put: 'Return a reverse iterator.';
 		@env0:at: 'count' put: 'rangeobject.count(value) -> integer -- return number of occurrences of value';
 		@env0:at: 'index' put: 'rangeobject.index(value) -> integer -- return index of value.
 Raise ValueError if the value is not present.';
@@ -1198,13 +2104,130 @@ Raise ValueError if the value is not present.';
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_set___ [
-	"CPython's ``__doc__'' for each public method the builtin type set defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_RecursionError___ [
+	"CPython's ``__doc__'' for each method the builtin type RecursionError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_ReferenceError___ [
+	"CPython's ``__doc__'' for each method the builtin type ReferenceError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_ResourceWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type ResourceWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_reversed___ [
+	"CPython's ``__doc__'' for each method the builtin type reversed defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__length_hint__' put: 'Private method returning an estimate of len(list(it)).';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__next__' put: 'Implement next(self).';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:at: '__setstate__' put: 'Set state information for unpickling.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_RuntimeError___ [
+	"CPython's ``__doc__'' for each method the builtin type RuntimeError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_RuntimeWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type RuntimeWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_set___ [
+	"CPython's ``__doc__'' for each method the builtin type set defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__and__' put: 'Return self&value.';
+		@env0:at: '__class_getitem__' put: 'sets are generic over the type of their elements';
+		@env0:at: '__contains__' put: 'x.__contains__(y) <==> y in x.';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__iand__' put: 'Return self&=value.';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__ior__' put: 'Return self|=value.';
+		@env0:at: '__isub__' put: 'Return self-=value.';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__ixor__' put: 'Return self^=value.';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__or__' put: 'Return self|value.';
+		@env0:at: '__rand__' put: 'Return value&self.';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__ror__' put: 'Return value|self.';
+		@env0:at: '__rsub__' put: 'Return value-self.';
+		@env0:at: '__rxor__' put: 'Return value^self.';
+		@env0:at: '__sizeof__' put: 'S.__sizeof__() -> size of S in memory, in bytes.';
+		@env0:at: '__sub__' put: 'Return self-value.';
+		@env0:at: '__xor__' put: 'Return self^value.';
 		@env0:at: 'add' put: 'Add an element to a set.
 
 This has no effect if the element is already present.';
@@ -1237,12 +2260,23 @@ If the element is not a member, raise a KeyError.';
 
 { #category : 'Grail-Docstrings' }
 builtins class >> ___methodDocTableFor_slice___ [
-	"CPython's ``__doc__'' for each public method the builtin type slice defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+	"CPython's ``__doc__'' for each method the builtin type slice defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
 		@env0:at: 'indices' put: 'S.indices(len) -> (start, stop, stride)
 
 Assuming a sequence of length len, calculate the start and stop
@@ -1254,13 +2288,83 @@ handling of normal slices.';
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_str___ [
-	"CPython's ``__doc__'' for each public method the builtin type str defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_staticmethod___ [
+	"CPython's ``__doc__'' for each method the builtin type staticmethod defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__call__' put: 'Call self as a function.';
+		@env0:at: '__class_getitem__' put: None;
+		@env0:at: '__get__' put: 'Return an attribute of instance, which is of type owner.';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_StopAsyncIteration___ [
+	"CPython's ``__doc__'' for each method the builtin type StopAsyncIteration defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_StopIteration___ [
+	"CPython's ``__doc__'' for each method the builtin type StopIteration defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_str___ [
+	"CPython's ``__doc__'' for each method the builtin type str defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__add__' put: 'Return self+value.';
+		@env0:at: '__contains__' put: 'Return bool(key in self).';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__format__' put: 'Return a formatted version of the string as described by format_spec.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getitem__' put: 'Return self[key].';
+		@env0:at: '__getnewargs__' put: None;
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__mod__' put: 'Return self%value.';
+		@env0:at: '__mul__' put: 'Return self*value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__rmod__' put: 'Return value%self.';
+		@env0:at: '__rmul__' put: 'Return value*self.';
+		@env0:at: '__sizeof__' put: 'Return the size of the string in memory, in bytes.';
+		@env0:at: '__str__' put: 'Return str(self).';
 		@env0:at: 'capitalize' put: 'Return a capitalized version of the string.
 
 More specifically, make the first character have upper case and the
@@ -1497,13 +2601,113 @@ The string is never truncated.';
 ]
 
 { #category : 'Grail-Docstrings' }
-builtins class >> ___methodDocTableFor_tuple___ [
-	"CPython's ``__doc__'' for each public method the builtin type tuple defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+builtins class >> ___methodDocTableFor_super___ [
+	"CPython's ``__doc__'' for each method the builtin type super defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__get__' put: 'Return an attribute of instance, which is of type owner.';
+		@env0:at: '__getattribute__' put: 'Return getattr(self, name).';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_SyntaxError___ [
+	"CPython's ``__doc__'' for each method the builtin type SyntaxError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_SyntaxWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type SyntaxWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_SystemError___ [
+	"CPython's ``__doc__'' for each method the builtin type SystemError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_SystemExit___ [
+	"CPython's ``__doc__'' for each method the builtin type SystemExit defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_tuple___ [
+	"CPython's ``__doc__'' for each method the builtin type tuple defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__add__' put: 'Return self+value.';
+		@env0:at: '__class_getitem__' put: 'Tuples are generic over the types of their contents.
+
+For example, use ``tuple[int, str]`` for a pair whose first element
+is an int and second element is a string.
+
+Tuples also support the form ``tuple[T, ...]`` to indicate
+an arbitrary length tuple of elements of type T.';
+		@env0:at: '__contains__' put: 'Return bool(key in self).';
+		@env0:at: '__eq__' put: 'Return self==value.';
+		@env0:at: '__ge__' put: 'Return self>=value.';
+		@env0:at: '__getitem__' put: 'Return self[key].';
+		@env0:at: '__getnewargs__' put: None;
+		@env0:at: '__gt__' put: 'Return self>value.';
+		@env0:at: '__hash__' put: 'Return hash(self).';
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__le__' put: 'Return self<=value.';
+		@env0:at: '__len__' put: 'Return len(self).';
+		@env0:at: '__lt__' put: 'Return self<value.';
+		@env0:at: '__mul__' put: 'Return self*value.';
+		@env0:at: '__ne__' put: 'Return self!=value.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__rmul__' put: 'Return value*self.';
 		@env0:at: 'count' put: 'Return number of occurrences of value.';
 		@env0:at: 'index' put: 'Return first index of value.
 
@@ -1514,13 +2718,193 @@ Raises ValueError if the value is not present.';
 
 { #category : 'Grail-Docstrings' }
 builtins class >> ___methodDocTableFor_type___ [
-	"CPython's ``__doc__'' for each public method the builtin type type defines,
-	keyed by the method's name.  Read by Object >> ___builtinMethodDocstringFor:,
-	which walks the type's MRO for inherited ones.  GENERATED -- see the file
-	header."
+	"CPython's ``__doc__'' for each method the builtin type type defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
 
 	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__call__' put: 'Call self as a function.';
+		@env0:at: '__delattr__' put: 'Implement delattr(self, name).';
+		@env0:at: '__dir__' put: 'Specialized __dir__ implementation for types.';
+		@env0:at: '__getattribute__' put: 'Return getattr(self, name).';
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__instancecheck__' put: 'Check if an object is an instance.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__or__' put: 'Return self|value.';
+		@env0:at: '__prepare__' put: 'Create the namespace for the class statement';
+		@env0:at: '__repr__' put: 'Return repr(self).';
+		@env0:at: '__ror__' put: 'Return value|self.';
+		@env0:at: '__setattr__' put: 'Implement setattr(self, name, value).';
+		@env0:at: '__sizeof__' put: 'Return memory consumption of the type object.';
+		@env0:at: '__subclasscheck__' put: 'Check if a class is a subclass.';
+		@env0:at: '__subclasses__' put: 'Return a list of immediate subclasses.';
 		@env0:at: 'mro' put: 'Return a type''s method resolution order.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_TypeError___ [
+	"CPython's ``__doc__'' for each method the builtin type TypeError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_UnicodeDecodeError___ [
+	"CPython's ``__doc__'' for each method the builtin type UnicodeDecodeError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_UnicodeEncodeError___ [
+	"CPython's ``__doc__'' for each method the builtin type UnicodeEncodeError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_UnicodeError___ [
+	"CPython's ``__doc__'' for each method the builtin type UnicodeError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_UnicodeTranslateError___ [
+	"CPython's ``__doc__'' for each method the builtin type UnicodeTranslateError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__init__' put: 'Initialize self.  See help(type(self)) for accurate signature.';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__str__' put: 'Return str(self).';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_UnicodeWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type UnicodeWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_UserWarning___ [
+	"CPython's ``__doc__'' for each method the builtin type UserWarning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_ValueError___ [
+	"CPython's ``__doc__'' for each method the builtin type ValueError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_Warning___ [
+	"CPython's ``__doc__'' for each method the builtin type Warning defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_ZeroDivisionError___ [
+	"CPython's ``__doc__'' for each method the builtin type ZeroDivisionError defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:yourself)
+
+]
+
+{ #category : 'Grail-Docstrings' }
+builtins class >> ___methodDocTableFor_zip___ [
+	"CPython's ``__doc__'' for each method the builtin type zip defines,
+	dunders included, keyed by the method's name -- None for one it leaves
+	undocumented, so the walk stops there.  Read by Object >>
+	___builtinMethodDocstringFor:, which walks the type's MRO for inherited
+	ones.  GENERATED -- see the file header."
+
+	^ ((KeyValueDictionary @env0:new)
+		@env0:at: '__iter__' put: 'Implement iter(self).';
+		@env0:at: '__new__' put: 'Create and return a new object.  See help(type) for accurate signature.';
+		@env0:at: '__next__' put: 'Implement next(self).';
+		@env0:at: '__reduce__' put: 'Return state information for pickling.';
+		@env0:at: '__setstate__' put: 'Set state information for unpickling.';
 		@env0:yourself)
 
 ]
