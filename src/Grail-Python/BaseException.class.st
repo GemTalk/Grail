@@ -730,8 +730,17 @@ BaseException class >> ___derivePythonSpanForMethod___: aMethod ip: anIp [
 
 	Same scan as ___derivePythonLineForMethod___:ip: -- last ``___curPos___ :=''
 	at or above the ip's caret -- but keeps the SPAN form only.  A bare-integer
-	store answers nil here, so a statement codegen gave no span to is left
-	exactly as it was rather than guessed at."
+	store gives no span to refine, so it is skipped for an earlier one.
+
+	WHEN THERE IS NONE, THE MAP STILL ANSWERS.  Skipping a bare store reaches
+	back to an EARLIER statement's span, which ___refineSpan___:forMethod:ip:
+	then replaces with the map's node -- so a ``del h.x'' or ``d[k] += 1''
+	underlined its target after ``h = H()'' and nothing as a def's first
+	statement, where there was no earlier span to reach (#3086).  The map is not
+	a guess: it is the innermost recorded node containing the send in flight,
+	and it answers nil where nothing contains it.  The frame itself is still
+	decided by the line scan, and every caller drops a span whose line is not
+	the frame's.  The source line is left nil, which consumers look up."
 
 	| report lines caretIdx result |
 	"EVERY probe in this file re-passes AlmostOutOfStackError, because it is an
@@ -753,6 +762,12 @@ BaseException class >> ___derivePythonSpanForMethod___: aMethod ip: anIp [
 			ifTrue: [caretIdx @env0:= 0 ifTrue: [caretIdx := i]]].
 	caretIdx @env0:= 0 ifTrue: [^ nil].
 	result := self ___ownStoreSpanIn___: aMethod report: report.
+	result isNil ifTrue: [
+		result := self ___mapSpanForMethod___: aMethod ip: anIp.
+		^ result isNil
+			ifTrue: [nil]
+			ifFalse: [{ result @env0:at: 1. result @env0:at: 2.
+				result @env0:at: 3. result @env0:at: 4. nil }]].
 	^ self ___refineSpan___: result forMethod: aMethod ip: anIp
 
 ]

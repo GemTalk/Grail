@@ -121,7 +121,7 @@ AugAssignAst >> ___emitIRComplexTargetOn___: aBuilder kind: aKind [
 	The text path is the oracle, so the fix is to send what it sends rather
 	than to reason afresh about which dunder is right here."
 
-	| pair attr v load augOf |
+	| pair attr v load augOf operation |
 	pair := self ___irSelectorPair___.
 	"One place builds the helper send, so the four shapes cannot drift in which
 	dunders they offer -- which is how they drifted from the text to begin with."
@@ -134,14 +134,20 @@ AugAssignAst >> ___emitIRComplexTargetOn___: aBuilder kind: aKind [
 		"A slot (declared __slots__, or inferred under GRAIL_INFERRED_SLOTS):
 		both halves are accessor sends, ``self ___pyattr_x___: ((self
 		___pyattr_x___) @env1:___augmentedOp___: (v) inplace: ... binary: ...)''."
+		"In every shape the READ and the STORE are stamped at the target and the
+		operation at this statement, where CPython blames them (#3086)."
 		(target ___irSelfInferredSlotAccessor___) ifNotNil: [:acc |
+			aBuilder atNode: target.
 			load := aBuilder send: acc to: aBuilder selfNode with: #() env: 1.
 			v := value ___emitIRValueOn___: aBuilder.
 			aBuilder atNode: self.
+			operation := augOf value: load value: v.
+			aBuilder atNode: target.
 			aBuilder add: (aBuilder
 				send: (acc , ':') asSymbol to: aBuilder selfNode
-				with: { augOf value: load value: v } env: 1).
+				with: { operation } env: 1).
 			^ self].
+		aBuilder atNode: target.
 		load := aBuilder
 			send: #dynamicInstVarAt:ifAbsent:
 			to: aBuilder selfNode
@@ -151,6 +157,8 @@ AugAssignAst >> ___emitIRComplexTargetOn___: aBuilder kind: aKind [
 			env: 0.
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
+		operation := augOf value: load value: v.
+		aBuilder atNode: target.
 		"The STORE is ``self @env1:__setattr__: 'x' _: (...)'', the text's since
 		#1123, and a String name as the text spells it.  It used to be the
 		dynamic-instVar write the LOAD still probes -- which is an uncatchable
@@ -160,34 +168,50 @@ AugAssignAst >> ___emitIRComplexTargetOn___: aBuilder kind: aKind [
 		copy did not; the load is unchanged on both paths."
 		aBuilder add: (aBuilder
 			send: #'__setattr__:_:' to: aBuilder selfNode
-			with: { aBuilder obj: target ___mangledAttr___ asString. augOf value: load value: v }
+			with: { aBuilder obj: target ___mangledAttr___ asString. operation }
 			env: 1).
 		^ self].
 	aKind == #attrForeign ifTrue: [
-		| receiver |
+		| receiver recv |
 		attr := target ___mangledAttr___ asSymbol.
 		receiver := self ___emitIROperand___: target value temp: #'___augReceiver___' on: aBuilder.
-		load := aBuilder send: #'___pyAttrLoad___:' to: receiver value with: { aBuilder obj: attr } env: 1.
+		"The receiver is built BEFORE the target's stamp: a repeatable one is
+		emitted afresh by ``receiver value'', and emitting it stamps its own
+		node, which then took the load's and the store's step points."
+		recv := receiver value.
+		aBuilder atNode: target.
+		load := aBuilder send: #'___pyAttrLoad___:' to: recv with: { aBuilder obj: attr } env: 1.
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
+		operation := augOf value: load value: v.
+		recv := receiver value.
+		aBuilder atNode: target.
 		"``__setattr__:_:'' with a String name, as the text emits -- see
 		printSmalltalkAttributeAugAssignOn: for what ___pyAttrStore___:put:
 		stepped past."
 		aBuilder add: (aBuilder
-			send: #'__setattr__:_:' to: receiver value
-			with: { aBuilder obj: attr asString. augOf value: load value: v }
+			send: #'__setattr__:_:' to: recv
+			with: { aBuilder obj: attr asString. operation }
 			env: 1).
 		^ self ___emitIRRelease___: #(#'___augReceiver___') on: aBuilder].
 	aKind == #subscript ifTrue: [
-		| receiver index |
+		| receiver index recv idx |
 		receiver := self ___emitIROperand___: target value temp: #'___augReceiver___' on: aBuilder.
 		index := self ___emitIROperand___: target slice temp: #'___augIndex___' on: aBuilder.
-		load := aBuilder send: #'__getitem__:' to: receiver value with: { index value } env: 1.
+		"Built before the stamp, as the attribute's receiver is."
+		recv := receiver value.
+		idx := index value.
+		aBuilder atNode: target.
+		load := aBuilder send: #'__getitem__:' to: recv with: { idx } env: 1.
 		v := value ___emitIRValueOn___: aBuilder.
 		aBuilder atNode: self.
+		operation := augOf value: load value: v.
+		recv := receiver value.
+		idx := index value.
+		aBuilder atNode: target.
 		aBuilder add: (aBuilder
-			send: #'__setitem__:_:' to: receiver value
-			with: { index value. augOf value: load value: v }
+			send: #'__setitem__:_:' to: recv
+			with: { idx. operation }
 			env: 1).
 		^ self ___emitIRRelease___: #(#'___augReceiver___' #'___augIndex___') on: aBuilder].
 	^ Error signal: 'IR codegen: unhandled augmented target kind ' , aKind printString
@@ -549,10 +573,43 @@ AugAssignAst >> ___irSelectorPair___ [
 ]
 
 { #category : 'Grail-IR Codegen' }
+AugAssignAst >> ___irStampChild___ [
+	"The target, which begins where this statement does: stamped at its own
+	start, the operation's step point was the target's, and ``h.x += 1''
+	failing in its ``+'' underlined ``h'' (#3086).  See
+	PyMethodIRBuilder >> atNode:."
+
+	^ target
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 AugAssignAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 	(self ___irLocalNameTarget___: localSet)
 		ifNotNil: [:tgt | aSet add: tgt id asString].
 	^ self
+
+]
+
+{ #category : 'Grail-traceback' }
+AugAssignAst >> ___printAugmentedOperationOn___: aStream load: aLoadBlock selectors: aSelectorPair [
+	"``(load) @env1:___augmentedOp___: (v) inplace: #'__ixxx__:' binary:
+	#'__xxx__:''', where aLoadBlock emits the parenthesized read of an
+	attribute or subscript target.
+
+	Recorded where CPython blames each part (#3086): the READ against the
+	target, as the store around it is, and the whole operation against this
+	statement -- ``h.x += 1'' that fails in its ``+'' underlines nothing,
+	because its span is the whole line.  The read's range lies inside the
+	operation's and is the narrower, so it wins the read's step point."
+
+	self ___mapOperationOn___: aStream during: [
+		target ___mapOperationOn___: aStream during: aLoadBlock.
+		aStream nextPutAll: ' @env1:___augmentedOp___: '.
+		value printSmalltalkWithParenthesisOn: aStream.
+		aStream nextPutAll: ' inplace: #'''; nextPutAll: (aSelectorPair at: 1);
+			nextPutAll: ''' binary: #'''; nextPutAll: (aSelectorPair at: 2);
+			nextPut: $']
 
 ]
 
@@ -639,14 +696,14 @@ AugAssignAst >> printSmalltalkAttributeAugAssignOn: aStream [
 		name, diverging from the slot the read returns (and bypassing strict
 		enforcement)."
 		(CallAst ___inferredSlotAccessorFor___: target value attr: target ___mangledAttr___) ifNotNil: [:acc |
-			aStream
-				nextPutAll: 'self '; nextPutAll: acc; nextPutAll: ': ((self ';
-				nextPutAll: acc; nextPut: $).
-	aStream nextPutAll: ' @env1:___augmentedOp___: '.
-	value printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' inplace: #'''; nextPutAll: (pair at: 1);
-		nextPutAll: ''' binary: #'''; nextPutAll: (pair at: 2);
-		nextPutAll: ''').'.
+			target ___mapOperationOn___: aStream during: [
+				aStream nextPutAll: 'self '; nextPutAll: acc; nextPutAll: ': '].
+			aStream nextPut: $(.
+			self
+				___printAugmentedOperationOn___: aStream
+				load: [aStream nextPutAll: '(self '; nextPutAll: acc; nextPut: $)]
+				selectors: pair.
+			aStream nextPutAll: ').'.
 			^self
 		].
 		"Phase B: ``self.attr op= value'' probes the instance's dynamic-instVar
@@ -671,19 +728,23 @@ AugAssignAst >> printSmalltalkAttributeAugAssignOn: aStream [
 		worked in a classmethod while ``cls.x += v'' one line below did not.
 		Routing both the same way also means a @property setter fires for an
 		augmented assignment, which it previously wrote straight past."
-		aStream
-			nextPutAll: 'self @env1:__setattr__: ''';
-			nextPutAll: target ___mangledAttr___;
-			nextPutAll: ''' _: ((self @env0:dynamicInstVarAt: #''';
-			nextPutAll: target ___mangledAttr___;
-			nextPutAll: ''' ifAbsent: [self @env1:___pyAttrLoad___: #''';
-			nextPutAll: target ___mangledAttr___;
-			nextPutAll: '''])'.
-	aStream nextPutAll: ' @env1:___augmentedOp___: '.
-	value printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' inplace: #'''; nextPutAll: (pair at: 1);
-		nextPutAll: ''' binary: #'''; nextPutAll: (pair at: 2);
-		nextPutAll: ''').'.
+		target ___mapOperationOn___: aStream during: [
+			aStream
+				nextPutAll: 'self @env1:__setattr__: ''';
+				nextPutAll: target ___mangledAttr___;
+				nextPutAll: ''' _: '].
+		aStream nextPut: $(.
+		self
+			___printAugmentedOperationOn___: aStream
+			load: [
+				aStream
+					nextPutAll: '(self @env0:dynamicInstVarAt: #''';
+					nextPutAll: target ___mangledAttr___;
+					nextPutAll: ''' ifAbsent: [self @env1:___pyAttrLoad___: #''';
+					nextPutAll: target ___mangledAttr___;
+					nextPutAll: '''])']
+			selectors: pair.
+		aStream nextPutAll: ').'.
 		^self
 	].
 	"General receiver: route through the polymorphic attribute
@@ -719,19 +780,22 @@ AugAssignAst >> printSmalltalkAttributeAugAssignOn: aStream receiver: aReceiver 
 	but self, printing aReceiver for both halves (see
 	printSmalltalkAttributeAugAssignOn:)."
 
-	aReceiver printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' @env1:__setattr__: '''.
-	aStream nextPutAll: target ___mangledAttr___.
-	aStream nextPutAll: ''' _: (('.
-	aReceiver printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' @env1:___pyAttrLoad___: #''';
-		nextPutAll: target ___mangledAttr___;
-		nextPutAll: ''')'.
-	aStream nextPutAll: ' @env1:___augmentedOp___: '.
-	value printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' inplace: #'''; nextPutAll: (aSelectorPair at: 1);
-		nextPutAll: ''' binary: #'''; nextPutAll: (aSelectorPair at: 2);
-		nextPutAll: ''').'.
+	target ___mapOperationOn___: aStream during: [
+		aReceiver printSmalltalkWithParenthesisOn: aStream.
+		aStream nextPutAll: ' @env1:__setattr__: '''.
+		aStream nextPutAll: target ___mangledAttr___.
+		aStream nextPutAll: ''' _: '].
+	aStream nextPut: $(.
+	self
+		___printAugmentedOperationOn___: aStream
+		load: [
+			aStream nextPut: $(.
+			aReceiver printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ' @env1:___pyAttrLoad___: #''';
+				nextPutAll: target ___mangledAttr___;
+				nextPutAll: ''')']
+		selectors: aSelectorPair.
+	aStream nextPutAll: ').'.
 
 ]
 
@@ -932,19 +996,22 @@ AugAssignAst >> printSmalltalkSubscriptAugAssignOn: aStream receiver: aReceiver 
 	opStream := AppendStream on: Unicode7 new.
 	op printSmalltalkOn: opStream.
 	binSel := opStream _contents trimSeparators.
-	aReceiver printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' __setitem__: '.
-	anIndex printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' _: (('.
-	aReceiver printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' __getitem__: '.
-	anIndex printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPut: $).
-	aStream nextPutAll: ' @env1:___augmentedOp___: '.
-	value printSmalltalkWithParenthesisOn: aStream.
-	aStream nextPutAll: ' inplace: #''';
-		nextPutAll: '__i' , (binSel copyFrom: 3 to: binSel size);
-		nextPutAll: ''' binary: #'''; nextPutAll: binSel; nextPutAll: ''').'.
+	target ___mapOperationOn___: aStream during: [
+		aReceiver printSmalltalkWithParenthesisOn: aStream.
+		aStream nextPutAll: ' __setitem__: '.
+		anIndex printSmalltalkWithParenthesisOn: aStream.
+		aStream nextPutAll: ' _: '].
+	aStream nextPut: $(.
+	self
+		___printAugmentedOperationOn___: aStream
+		load: [
+			aStream nextPut: $(.
+			aReceiver printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPutAll: ' __getitem__: '.
+			anIndex printSmalltalkWithParenthesisOn: aStream.
+			aStream nextPut: $)]
+		selectors: { '__i' , (binSel copyFrom: 3 to: binSel size). binSel }.
+	aStream nextPutAll: ').'.
 
 ]
 

@@ -192,10 +192,13 @@ DeleteAst >> ___emitIRStatementOn___: aBuilder [
 					ifTrue: [
 						| idxV |
 						idxV := t slice ___emitIRValueOn___: aBuilder.
-						aBuilder atNode: self.
+						"Stamped at the TARGET, where CPython blames DELETE_SUBSCR
+						and DELETE_ATTR; at the statement it underlined the
+						``del'' too (#3086)."
+						aBuilder atNode: t.
 						aBuilder add: (aBuilder send: #'__delitem__:' to: objV with: { idxV } env: 1)]
 					ifFalse: [
-						aBuilder atNode: self.
+						aBuilder atNode: t.
 						aBuilder add: (aBuilder
 							send: #'__delattr__:' to: objV
 							with: { aBuilder obj: t ___mangledAttr___ asString } env: 1)]]].
@@ -419,12 +422,16 @@ DeleteAst >> printSmalltalkOn: aStream [
 
 	self deletedTargets do: [:target |
 		(target isKindOf: SubscriptAst) ifTrue: [
-			"del x[key] → (x) __delitem__: (key)"
-			aStream nextPut: $(.
-			target value printSmalltalkWithParenthesisOn: aStream.
-			aStream nextPutAll: ') __delitem__: ('.
-			target slice printSmalltalkOn: aStream.
-			aStream nextPutAll: ').'.
+			"del x[key] → (x) __delitem__: (key), recorded against the target,
+			where CPython blames DELETE_SUBSCR (AbstractNode >>
+			___mapOperationOn___:during:, #3086)."
+			target ___mapOperationOn___: aStream during: [
+				aStream nextPut: $(.
+				target value printSmalltalkWithParenthesisOn: aStream.
+				aStream nextPutAll: ') __delitem__: ('.
+				target slice printSmalltalkOn: aStream.
+				aStream nextPutAll: ')'].
+			aStream nextPut: $..
 		] ifFalse: [
 			(target isKindOf: AttributeAst) ifTrue: [
 				"del obj.attr → obj @env1:__delattr__: 'attr'.
@@ -434,11 +441,14 @@ DeleteAst >> printSmalltalkOn: aStream [
 				AttributeError on miss and removes the slot otherwise.
 				Name passed as a Smalltalk String (Python ``str''), not
 				a Symbol — user override checks like ``name == 'x'''
-				are str-vs-str in Python."
-				target value printSmalltalkWithParenthesisOn: aStream.
-				aStream nextPutAll: ' @env1:__delattr__: ''';
-					nextPutAll: target ___mangledAttr___;
-					nextPutAll: '''.'.
+				are str-vs-str in Python.  Recorded against the target, as
+				the subscript's is."
+				target ___mapOperationOn___: aStream during: [
+					target value printSmalltalkWithParenthesisOn: aStream.
+					aStream nextPutAll: ' @env1:__delattr__: ''';
+						nextPutAll: target ___mangledAttr___;
+						nextPutAll: ''''].
+				aStream nextPut: $..
 			] ifFalse: [
 				(target isKindOf: NameAst) ifTrue: [
 					"``nonlocal __class__; del __class__'' inside a METHOD.
