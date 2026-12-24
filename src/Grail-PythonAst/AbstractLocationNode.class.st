@@ -28,8 +28,8 @@ Class {
 AbstractLocationNode >> ___astByteOffsetBefore___: aPosition [
 	"The UTF-8 length of the source text from the start of aPosition's line up
 	to, not including, aPosition.  CPython counts columns in bytes -- ``é = 1''
-	puts the ``='' at col_offset 3 -- while the column tracebacks print
-	(``column'') counts characters, so the two are not interchangeable."
+	puts the ``='' at col_offset 3.  ``column'' counts bytes too, for the
+	traceback positions; this one serves the ast fields."
 
 	| source lineStart |
 	(aPosition isNil or: [(self dynamicInstVarAt: #'___noColumns___') == true]) ifTrue: [^ nil].
@@ -240,6 +240,18 @@ AbstractLocationNode >> ___tracebackColumn___ [
 
 ]
 
+{ #category : 'Grail-traceback' }
+AbstractLocationNode >> ___utf8SizeOf___: aSource from: start to: stop [
+	"The UTF-8 length of aSource's characters start..stop, 0 when the range is
+	empty.  A Unicode7 holds only ASCII, whose length in bytes is its length
+	in characters, so the common case copies nothing."
+
+	stop < start ifTrue: [^ 0].
+	(aSource isKindOf: Unicode7) ifTrue: [^ stop - start + 1].
+	^ (aSource copyFrom: start to: stop) encodeAsUTF8 size
+
+]
+
 { #category : 'Grail-accessors' }
 AbstractLocationNode >> beginLine [
 
@@ -267,8 +279,18 @@ AbstractLocationNode >> beginPosition: newValue [
 
 { #category : 'Grail-accessors' }
 AbstractLocationNode >> column [
-  "used by ___emitTracebackFrame...  in ComprehensionAst"
-  "result is zero based"
+  "The node's start column for a TRACEBACK, zero based, in UTF-8 BYTES.
+  Every sender is building a PEP 657 position (the ___curPos___ literal, the
+  position map, the IR builder, a comprehension's frame).
+
+  Bytes, because that is what CPython's co_positions -- and so a frame's
+  colno -- count, and what traceback's caret renderer converts from
+  (_byte_offset_to_character_offset).  Counted in characters, a line holding
+  ``é'' before the failing operation drew its carets one column early, and
+  ``raise Exception('clé')'' drew a caret line under the whole statement
+  where CPython draws none: the line's end in characters is short of its
+  end in bytes, so the span did not look like the whole line.  An ASCII line
+  is unchanged."
   | src prevEolPos lf col |
   (self dynamicInstVarAt: #'___noColumns___') == true ifTrue: [^ nil].
   (self dynamicInstVarAt: #column) ifNotNil:[:v | ^ v ].
@@ -276,6 +298,7 @@ AbstractLocationNode >> column [
   lf := Character lf .
   prevEolPos := src indexOfLast: lf startingAt: beginPosition .
   col := beginPosition - prevEolPos - 1.
+  col := self ___utf8SizeOf___: src from: prevEolPos + 1 to: prevEolPos + col .
   self dynamicInstVarAt: #column put: col .
   ^ col  
 
@@ -283,8 +306,8 @@ AbstractLocationNode >> column [
 
 { #category : 'Grail-accessors' }
 AbstractLocationNode >> endColumn [
-  "used by ___emitTracebackFrame...  in ComprehensionAst"
-  "result is zero based plus 1 "
+  "The column just past the node's last character, in UTF-8 BYTES like
+  ``column'' and for the same reason."
   | src prevEolPos lf col |
   (self dynamicInstVarAt: #'___noColumns___') == true ifTrue: [^ nil].
   endPosition ifNil:[ ^  self column ].
@@ -293,6 +316,7 @@ AbstractLocationNode >> endColumn [
   lf := Character lf .
   prevEolPos := src indexOfLast: lf startingAt: endPosition .
   col := endPosition - prevEolPos .
+  col := self ___utf8SizeOf___: src from: prevEolPos + 1 to: prevEolPos + col .
   self dynamicInstVarAt: #endColumn put: col .
   ^ col  
 

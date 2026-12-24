@@ -26,6 +26,12 @@ through ./grail and compares each exit status with CPython's:
     that exists in a script but not in an embedded or topaz session -- where
     this fixture is also run from.
 
+Each main() here is handed `argv` as well.  main() parses sys.argv, as
+CPython's does, and in a topaz session sys.argv holds topaz's own command line,
+whose options unittest's parser rejects with SystemExit 2.  Passing argv keeps
+the checks about the module argument and the exit default, which is what they
+are for, under every host.
+
 Every expectation here was measured against CPython 3.14.
 """
 
@@ -89,12 +95,16 @@ def _error(fn):
 # module is not __main__, so calling main() with no argument here runs THIS
 # module's own tests via the __main__ that imported it -- what is checked is
 # that it no longer raises the old TypeError.
+_ARGV = ['unittest_main_exit_status']
 check('a_module_argument_no_longer_raises_the_old_type_error',
-      _error(lambda: unittest.main(module=__name__, exit=False))[0], 'returned')
+      _error(lambda: unittest.main(module=__name__, exit=False,
+                                   argv=_ARGV))[0], 'returned')
 check('a_string_module_name_is_accepted',
-      _error(lambda: unittest.main(module=__name__, exit=False))[0], 'returned')
+      _error(lambda: unittest.main(module=__name__, exit=False,
+                                   argv=_ARGV))[0], 'returned')
 check('exit_is_true_by_default',
-      _error(lambda: unittest.main(module=__name__)), ('SystemExit', 1))
+      _error(lambda: unittest.main(module=__name__, argv=_ARGV)),
+      ('SystemExit', 1))
 check('a_failing_suite_would_exit_one', _exit_code_of(OneFails), 1)
 check('a_passing_suite_would_exit_zero', _exit_code_of(OnePasses), 0)
 check('a_mixed_suite_would_exit_one', _exit_code_of(OnePasses, OneFails), 1)

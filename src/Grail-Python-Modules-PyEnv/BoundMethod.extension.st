@@ -1877,8 +1877,22 @@ BoundMethod >> __module__ [
 	bad module in pickle global refs.  Non-module receivers (bound instance
 	methods) keep the class-name best-effort."
 
+	| kind |
 	(receiver isKindOf: module) ifTrue: [
 		^ receiver @env1:___pyAttrLoad___: #'__name__'].
+	"A NATIVE method bound to anything but a module is no function in CPython,
+	and what it answers follows its type, which ___pyTypeNameForError___ reports
+	as type() does: a builtin_function_or_method -- ``'x'.join'', ``[].append'',
+	``dict.fromkeys'', ``object().__reduce_ex__'' -- answers None, and a
+	method-wrapper -- ``'x'.__add__'', ``C().__init__'' -- has no __module__ at
+	all.  Both used to answer the receiver's class's module, which for a kernel
+	class was its SMALLTALK name (``'x'.join.__module__'' was 'Unicode7',
+	``[].append'''s 'OrderedCollection'), and pydoc printed that name."
+	selector == nil ifFalse: [
+		kind := self ___pyTypeNameForError___.
+		kind @env0:= 'builtin_function_or_method' ifTrue: [^ None].
+		kind @env0:= 'method-wrapper' ifTrue: [
+			^ AttributeError @env0:___signalMissing___: '__module__' on: self]].
 	"A CLASS receiver is a class-side method (@staticmethod / @classmethod).
 	``receiver class name'' answered the METACLASS -- ``Host class'' -- which is
 	not a module at all, so pickle looked for a module by that name, failed, and

@@ -192,7 +192,13 @@ AbstractNode class >> ___mangle___: aName forClass: aClassName [
 	((s at: s size) == $_ and: [(s at: s size - 1) == $_]) ifTrue: [^ aName].
 	"A dotted name is never mangled (CPython checks this too)."
 	(s includesValue: $.) ifTrue: [^ aName].
-	stripped := aClassName asString.
+	"THE CLASS NAME AS WRITTEN.  ``_'' is no Smalltalk identifier, so the
+	parser names a ``class _'' ``___unused___'' or a numbered
+	``___unusedN___'' (PythonParser >> underscoreDefName), and stripped of its
+	leading underscores that read ``unused___'': ``__a'' in class _ became
+	``_unused_____a''.  Written, the name is all underscores, which mangles
+	nothing (#3054)."
+	stripped := (NameAst ___writtenSpellingOf___: aClassName) asString.
 	i := 1.
 	[i <= stripped size and: [(stripped at: i) == $_]] whileTrue: [i := i + 1].
 	stripped := stripped copyFrom: i to: stripped size.
@@ -1553,10 +1559,7 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 	CallAst classDefIsModuleScope == false ifFalse: [
 		^ aBuilder
 			send: CallAst classBeingCompiled asSymbol
-			to: (aBuilder
-				send: #'___instance___'
-				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-				with: { } env: 0)
+			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 			with: { } env: 1].
 	CallAst ___localDunderClassCellRead___.
 	CallAst classNeedsClassCell: true.
@@ -1734,10 +1737,7 @@ AbstractNode >> ___emitIRModuleReceiverOn___: aBuilder [
 	is how they would come to disagree."
 
 	^ CallAst classBeingCompiled notNil
-		ifTrue: [aBuilder
-			send: #'___instance___'
-			to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-			with: { } env: 0]
+		ifTrue: [CallAst ___irModuleInstanceNodeOn___: aBuilder]
 		ifFalse: [aBuilder selfNode]
 
 ]
@@ -2105,7 +2105,7 @@ AbstractNode >> ___emitModuleStoreReceiverOn___: e [
 	this decision."
 
 	^ CallAst classBeingCompiled notNil
-		ifTrue: [e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name]]
+		ifTrue: [CallAst ___emitModuleInstanceOn___: e]
 		ifFalse: [e var: 'self']
 
 ]

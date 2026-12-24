@@ -141,7 +141,9 @@ json >> _encode: obj onto: stream indent: indent depth: depth separators: sep en
 			indent: indent depth: depth separators: sep
 			ensureAscii: ensureAscii sortKeys: sortKeys default: default
 	].
-	(obj isKindOf: KeyValueDictionary) ifTrue: [
+	"A module is a SymbolDictionary in Smalltalk and no mapping in Python
+	(#3066)."
+	((obj isKindOf: KeyValueDictionary) and: [(obj isKindOf: module) == false]) ifTrue: [
 		^ self _encodeObject: obj onto: stream
 			indent: indent depth: depth separators: sep
 			ensureAscii: ensureAscii sortKeys: sortKeys default: default

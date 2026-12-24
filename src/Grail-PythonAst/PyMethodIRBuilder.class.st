@@ -33,7 +33,9 @@ Class {
 		'cacheTick',
 		'classBuildEmitter',
 		'definingClass',
-		'definingClassLeaf'
+		'definingClassLeaf',
+		'definingModuleLeaf',
+		'definingModuleClass'
 	]
 }
 
@@ -60,6 +62,18 @@ PyMethodIRBuilder class >> definingClassName [
 	how importlib ___definingClassOf___: finds it."
 
 	^ #'___grailDefiningClass___'
+
+]
+
+{ #category : 'accessing' }
+PyMethodIRBuilder class >> definingModuleName [
+	"The name a method of a function-local class gives the module instance its
+	class statement ran in (#2586): the key of the association it holds the
+	instance in (definingModuleNode; for a method compiled from text, Behavior
+	>> ___grailRuntimeCompileDictionaries___:).  CallAst class >>
+	readsDefiningModule says which code reads it."
+
+	^ #'___grailDefiningModule___'
 
 ]
 
@@ -92,17 +106,26 @@ PyMethodIRBuilder class >> supportedOnThisPlatform [
 PyMethodIRBuilder >> ___bindDefiningClass___ [
 	"Point the tree's defining-class leaf (definingClassNode) at the class this
 	generation's method belongs to: the one a copy was told
-	(___irGenerateFor___:definer:), else the class it is generated for.
+	(___irGenerateFor___:definer:), else the class it is generated for -- and
+	its defining-module leaf (definingModuleNode), if it has one, at the
+	module instance that class records (___definingModuleFor___:).
 
 	A fresh association each time.  A generated method keeps the association
 	it was given, so the ones made before from this tree keep their class."
 
 	| cls |
-	definingClassLeaf isNil ifTrue: [^ self].
+	(definingClassLeaf isNil and: [definingModuleLeaf isNil]) ifTrue: [^ self].
 	cls := definingClass ifNil: [targetClass].
 	cls isMeta ifTrue: [cls := cls thisClass].
-	definingClassLeaf literalVariable:
-		(SymbolAssociation newWithKey: self class definingClassName value: cls)
+	definingClassLeaf isNil ifFalse: [
+		definingClassLeaf literalVariable:
+			(SymbolAssociation newWithKey: self class definingClassName value: cls)].
+	"...and the module leaf (definingModuleNode) at the module instance that
+	class's statement ran in, in the same way."
+	definingModuleLeaf isNil ifFalse: [
+		definingModuleLeaf literalVariable:
+			(SymbolAssociation newWithKey: self class definingModuleName
+				value: (self ___definingModuleFor___: cls))]
 
 ]
 
@@ -131,6 +154,30 @@ PyMethodIRBuilder >> ___compileClassHelper___: aSelector source: aBuilder on: aC
 	(aClass includesSelector: aSelector environmentId: 1) ifFalse: [
 		Error signal: 'IR class helper did not compile: ' , aSelector asString].
 	^ self
+
+]
+
+{ #category : 'generation' }
+PyMethodIRBuilder >> ___definingModuleFor___: aClass [
+	"The module instance a method of aClass reads its module's names on, when
+	the method reads it as a literal (definingModuleNode): the one aClass's
+	class statement ran in, which that statement records on the class
+	(Behavior >> ___grailDefiningModule___, #2586).
+
+	A class with no record was not built by such a statement: the stand-in a
+	memo is generated on once to prove it builds (importlib
+	___irRegisterDef:forClass:name:classSide:), whose method is thrown away,
+	answers nil; any other -- one an older class statement built -- the
+	session's instance of the module class, which is what the read answered
+	before there was a record."
+
+	| m |
+	aClass isNil ifTrue: [^ nil].
+	m := aClass @env1:___grailDefiningModule___.
+	m notNil ifTrue: [^ m].
+	(definingModuleClass isNil
+		or: [aClass == importlib ___irShareStandInClass___]) ifTrue: [^ nil].
+	^ definingModuleClass ___instance___
 
 ]
 
@@ -1224,6 +1271,28 @@ PyMethodIRBuilder >> definingClassNode [
 
 ]
 
+{ #category : 'nodes' }
+PyMethodIRBuilder >> definingModuleNode [
+	"The module instance a method of a function-local class reads its module's
+	names on (CallAst class >> readsDefiningModule, #2586), as a literal of the
+	method: a variable bound to an association the generation makes
+	(___bindDefiningClass___), as definingClassNode is, so one tree serves
+	every class the statement builds and every copy.
+
+	That instance is the one the class statement ran in -- the enclosing
+	def's own module instance -- so a local class's method reads the globals
+	a nested def in the same function reads, in any session, rather than
+	those of the session's instance of the module class.  A literal is also
+	cheaper than the ``<Mod> @env0:___instance___'' send it replaces."
+
+	definingModuleLeaf isNil ifTrue: [
+		definingModuleClass := CallAst moduleClassBeingCompiled.
+		definingModuleLeaf := GsComVarLeaf new literalVariable:
+			(SymbolAssociation newWithKey: self class definingModuleName value: nil)].
+	^ self setSourcePosition: (GsComVariableNode new leaf: definingModuleLeaf)
+
+]
+
 { #category : 'generation' }
 PyMethodIRBuilder >> ensureEnvDict [
 	"The persistent method dict for `env` must exist before at:put:.
@@ -1410,6 +1479,9 @@ PyMethodIRBuilder >> globalNamed: aSymbol [
 	association on the Grail compile symbol list."
 
 	| assoc |
+	"The module instance of a function-local class's method (#2586), which the
+	class build writes as a name (CallAst class >> ___emitModuleInstanceOn___:)."
+	aSymbol == self class definingModuleName ifTrue: [^ self definingModuleNode].
 	assoc := importlib ___grailCompileSymbolList___ resolveSymbol: aSymbol.
 	assoc ifNil: [
 		Error signal: 'PyMethodIRBuilder: unknown global ' , aSymbol printString].

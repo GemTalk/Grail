@@ -1707,6 +1707,8 @@ sys >> initialize_path_info [
 	metaPath := list ___new___.
 	metaPath @env0:add: (GrailBuiltinImporter @env0:new).
 	self @env0:at: #meta_path put: metaPath.
+	"Given importlib.machinery.PathFinder at its first read: see sys >> meta_path."
+	SessionTemps @env0:current @env0:at: #GrailUnseededMetaPath put: metaPath.
 	self @env0:at: #pycache_prefix put: None.
 	self @env0:at: #dont_write_bytecode put: true.
 
@@ -1939,6 +1941,43 @@ sys >> is_remote_debug_enabled [
 	asks it while decorating, so test_sys could not even be imported."
 
 	^ false
+
+]
+
+{ #category : 'Grail-Accessors' }
+sys >> meta_path [
+	"CPython's sys.meta_path is [BuiltinImporter, FrozenImporter,
+	PathFinder], and PathFinder's place is what lets a caller choose when its
+	finder is asked: inserted before it, ahead of the sys.path search;
+	appended, only for what that search misses.  Grail's starts as
+	[GrailBuiltinImporter], and is given importlib.machinery.PathFinder at
+	its FIRST READ, as sys.path_hooks is given zipimporter: importlib.machinery
+	is Python, which cannot be imported while sys initializes.  Only that list,
+	once a session (SessionTemps #GrailUnseededMetaPath holds it until then):
+	a list assigned before any read is the caller's, and is left as it is.
+
+	The entry is remembered (#GrailMetaPathFinder, importlib class >>
+	___pathFinderEntry___), and the import asks the finders after it only
+	once the native search has missed (importlib class >>
+	___findViaMetaPathAfterPath___:, #3091).  An append can only follow a
+	read, so a finder appended by Python always lands after the entry.  A
+	machinery that cannot be imported leaves the list as it was."
+
+	| finders temps pristine pf |
+	finders := self ___dataGlobalAt___: #meta_path.
+	temps := SessionTemps @env0:current.
+	pristine := temps @env0:at: #GrailUnseededMetaPath otherwise: nil.
+	(pristine @env0:notNil and: [pristine == finders]) ifTrue: [
+		temps @env0:removeKey: #GrailUnseededMetaPath.
+		pf := [(((builtins @env0:___instance___) ___import__: { 'importlib.machinery' } kw: nil)
+				___pyAttrLoad___: #machinery) ___pyAttrLoad___: #PathFinder]
+			@env0:on: AbstractException do: [:ex |
+				(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
+				ex @env0:return: nil].
+		pf @env0:isNil ifFalse: [
+			temps @env0:at: #GrailMetaPathFinder put: pf.
+			finders append: pf]].
+	^ finders
 
 ]
 

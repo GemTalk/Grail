@@ -5,14 +5,16 @@ Class {
 }
 
 { #category : 'Grail-Tests - BoundMethod Names' }
-BoundMethodNameTestCase >> testModuleReturnsReceiverClassName [
-	"``bm.__module__'' falls back to the receiver class name as a
-	best-effort identifier — Grail BoundMethods don't track the
-	defining module."
+BoundMethodNameTestCase >> testModuleOfABoundBuiltinMethodIsNone [
+	"``'hello'.lower.__module__'' is None, which is what CPython's
+	builtin_function_or_method answers when it is bound to anything but a
+	module.  This asserted the receiver's Smalltalk class name, 'Unicode7', as
+	a best-effort identifier, and pydoc printed it.  The other kinds of
+	method are checked against CPython by tests/python/builtin_method_module.py."
 
 	| bm |
 	bm := BoundMethod @env1:receiver: 'hello' selector: #'lower'.
-	self assert: bm @env1:__module__ equals: 'Unicode7'
+	self assert: (bm @env1:__module__) == None
 
 ]
 

@@ -61,10 +61,11 @@ RuntimeEdgesBehindXmlEtreeTestCase >> testMutationDuringSequenceOperations [
 { #category : 'Grail-Tests - Instance Dict' }
 RuntimeEdgesBehindXmlEtreeTestCase >> testTheInstanceDictIsLive [
 	"__dict__ answers live dict views whose iteration notices growth,
-	__getstate__ answers the dict itself, and deepcopy walks it live."
+	__getstate__ answers the dict itself, and deepcopy walks it live.  A
+	module's globals().keys() is a live view as well."
 
 	self assertFixtureChecks: #('instance_dict_iteration_detects_growth'
 		'instance_dict_views' 'getstate_is_the_dict' 'deepcopy_sees_mutation'
-		'module_dir_is_a_list')
+		'module_dir_is_a_list' 'module_dict_keys_view')
 
 ]

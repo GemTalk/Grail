@@ -53,10 +53,35 @@ RawSocketTestCase >> testAcceptedFdRebuildsAWorkingSocket [
 ]
 
 { #category : 'Grail-Tests' }
+RawSocketTestCase >> testAfInet6IsThePlatformValue [
+	"AF_INET6 is 30 on Darwin and 10 on Linux, as in CPython, whatever
+	has_ipv6 says: a socket reports it as its family (#2752)."
+
+	self assert: (self reprAt: 'af_inet6_is_the_platform_value') equals: 'True'.
+
+]
+
+{ #category : 'Grail-Tests' }
+RawSocketTestCase >> testAfUnixIsAbsentAsOnAPlatformWithoutIt [
+	"GsSocket has no Unix-domain sockets, so _socket names no AF_UNIX, as
+	CPython's names none where the C library has none.  Code asks
+	``hasattr(socket, 'AF_UNIX')'' to choose its path, and naming it only for
+	socket() to refuse it chose a path that could never work: test_socket's
+	Unix-domain classes ran and errored, where they skip on such a platform."
+
+	| raised |
+	raised := [self ___rawSocketModule___ @env1:___pyAttrLoad___: #AF_UNIX. false]
+		on: AttributeError do: [:e | true].
+	self assert: raised.
+
+]
+
+{ #category : 'Grail-Tests' }
 RawSocketTestCase >> testAfUnixIsRefusedRatherThanSilentlyGivingIpv4 [
 	"The older socket module ignored the family argument entirely, so
 	AF_UNIX quietly produced a TCP/IPv4 socket.  Handing back the wrong kind
-	of socket fails later and somewhere else; refusing fails here."
+	of socket fails later and somewhere else; refusing fails here.  The
+	module no longer names AF_UNIX, but its number (1) still reaches here."
 
 	| raised |
 	raised := [PyRawSocket @env1:__new__: 1 _: 1. false]
@@ -132,6 +157,17 @@ RawSocketTestCase >> testFamilyTypeProtoAreDataAttributes [
 ]
 
 { #category : 'Grail-Tests' }
+RawSocketTestCase >> testHasIpv6IsFalse [
+	"A deliberate difference from CPython (#2752).  GemStone maps ::1 to
+	127.0.0.1, so a socket bound to ::1 reports an IPv4 address and connects
+	over IPv4.  With has_ipv6 False, code takes its IPv4 path and IPv6 tests
+	skip, as on a CPython built without IPv6."
+
+	self assert: (self ___rawSocketModule___ @env1:___pyAttrLoad___: #has_ipv6) == false.
+
+]
+
+{ #category : 'Grail-Tests' }
 RawSocketTestCase >> testIpv4AddressConversions [
 	self assert: (self reprAt: 'inet_v4_conversions')
 		equals: '[[127, 0, 0, 1], ''127.0.0.1'', [10, 1, 2, 3], ''10.1.2.3'']'.
@@ -145,8 +181,9 @@ RawSocketTestCase >> testIpv6LiteralConversionIsRefusedRatherThanGuessed [
 
 	| mod raised |
 	mod := self ___rawSocketModule___.
-	raised := [mod @env1:inet_pton: 10 _: '::1'. false] on: OSError do: [:e | true].
-	self assert: raised.
+	raised := [mod @env1:inet_pton: (mod @env1:___pyAttrLoad___: #AF_INET6) _: '::1'. nil]
+		on: OSError do: [:e | e return: e messageText asString].
+	self assert: raised equals: 'inet_pton: AF_INET6 is not supported by this build'.
 
 ]
 
@@ -211,6 +248,20 @@ RawSocketTestCase >> testShutdownWriteShowsAsEofOnThePeer [
 	separately and a half-close reads as EOF rather than an error."
 
 	self assert: (self reprAt: 'shutdown_gives_eof') equals: '['''', -1]'.
+
+]
+
+{ #category : 'Grail-Tests' }
+RawSocketTestCase >> testSocketpairIsAConnectedLoopbackPair [
+	"socket.socketpair() is socket.py's loopback fallback, through
+	_socket >> _socketpair:kw:, since the platform pair would be AF_UNIX.
+	It raised OSError for every call.  The pair carries data each way, is
+	the platform's default family and a stream, and closing one end is an
+	EOF at the other."
+
+	self
+		assert: (self reprAt: 'socketpair_roundtrip')
+		equals: '[b''ping'', b''pong'', [True, True, True, 0], b'''']'.
 
 ]
 

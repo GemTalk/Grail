@@ -1091,7 +1091,7 @@ NameAst >> ___emitGlobalReadOn___: aStream [
 	moduleClass isNil ifTrue: [^ self ___emitOrdinaryReadOn___: aStream].
 	self
 		emitModuleAttrLoad: self ___mangledId___
-		receiverExpr: moduleClass name , ' @env0:___instance___'
+		receiverExpr: CallAst ___moduleInstanceSource___
 		on: aStream
 
 ]
@@ -1112,10 +1112,7 @@ NameAst >> ___emitIRAnnotationScopeClassRead___: aClassDef on: aBuilder [
 	moduleRead := [
 		aBuilder
 			send: #'___moduleAttrLoad___:'
-			to: (aBuilder
-				send: #'___instance___'
-				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-				with: { } env: 0)
+			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 			with: { aBuilder obj: (NameAst ___bindingKeyFor___: self ___mangledId___) }
 			env: 1].
 	((aClassDef body globalNames ifNil: [#()]) includes: id asSymbol)
@@ -1203,10 +1200,7 @@ NameAst >> ___emitIRMethodAnnotationClassScopeReadOn___: aBuilder [
 	^ aBuilder ifNilValue: probe then: [
 		aBuilder add: (aBuilder
 			send: #'___moduleAttrLoad___:'
-			to: (aBuilder
-				send: #'___instance___'
-				to: (aBuilder globalNamed: moduleClass name asSymbol)
-				with: { } env: 0)
+			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 			with: { aBuilder obj: sym }
 			env: 1)]
 
@@ -1230,10 +1224,7 @@ NameAst >> ___emitIRModuleFunctionReadOn___: aBuilder [
 	anyway), registered once per method and shared by every such read."
 
 	| modInst fnLeaf probe |
-	modInst := [aBuilder
-		send: #'___instance___'
-		to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-		with: { } env: 0].
+	modInst := [CallAst ___irModuleInstanceNodeOn___: aBuilder].
 	fnLeaf := (aBuilder leafFor: #'___fn___') ifNil: [aBuilder tempNamed: #'___fn___'].
 	aBuilder atNode: self.
 	probe := aBuilder send: #dynamicInstVarAt: to: modInst value
@@ -1349,10 +1340,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		ifTrue: [
 			| recv |
 			recv := CallAst classBeingCompiled notNil
-				ifTrue: [aBuilder
-					send: #'___instance___'
-					to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-					with: { } env: 0]
+				ifTrue: [CallAst ___irModuleInstanceNodeOn___: aBuilder]
 				ifFalse: [aBuilder selfNode].
 			aBuilder atNode: self.
 			^ aBuilder
@@ -1401,10 +1389,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		@env0:___instance___) @env1:___moduleAttrLoad___: #name''."
 		^ aBuilder
 			send: #'___moduleAttrLoad___:'
-			to: (aBuilder
-				send: #'___instance___'
-				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-				with: { } env: 0)
+			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 			with: { aBuilder obj: (NameAst ___bindingKeyFor___: id) }].
 	kind == #moduleFunction ifTrue: [^ self ___emitIRModuleFunctionReadOn___: aBuilder].
 	kind == #builtinValue ifTrue: [^ self ___emitIRBuiltinValueReadOn___: aBuilder].
@@ -1417,10 +1402,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 			ifNil: [
 				aBuilder
 					send: (CallAst ___moduleClassReadSelector___: CallAst classBeingCompiled asString) asSymbol
-					to: (aBuilder
-						send: #'___instance___'
-						to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-						with: { } env: 0)
+					to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 					with: { } env: 1]
 			ifNotNil: [:key |
 				"In a method of the class, the cell its class statement stored
@@ -1490,10 +1472,7 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		| probe |
 		probe := aBuilder
 			send: #'___grailShadowedSuper___'
-			to: (aBuilder
-				send: #'___instance___'
-				to: (aBuilder globalNamed: CallAst moduleClassBeingCompiled name asSymbol)
-				with: { } env: 0)
+			to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 			with: { } env: 1.
 		^ aBuilder ifNilValue: probe then: [
 			aBuilder add: (aBuilder globalNamed: #Super)]].
@@ -1624,7 +1603,7 @@ NameAst >> ___emitModuleFunctionReadWith___: e [
 
 	| modInstance |
 	modInstance := [e paren: [
-		e send: #'___instance___' env: 0 to: [e var: CallAst moduleClassBeingCompiled name asString]]].
+		CallAst ___emitModuleInstanceOn___: e]].
 	"Through ___resolvedGlobal___, for a def whose statement has not run yet
 	(#2166): see ___emitIRModuleFunctionReadOn___:."
 	^ e paren: [e send: #'___resolvedGlobal___' env: 0 to: [e paren: [
@@ -1654,8 +1633,7 @@ NameAst >> ___emitModuleInstanceLoadOf___: aName with: e [
 
 	^ e paren: [
 		e send: #'___moduleAttrLoad___:' env: 1
-			to: [e send: #'___instance___' env: 0
-				to: [e var: CallAst moduleClassBeingCompiled name asString]]
+			to: [CallAst ___emitModuleInstanceOn___: e]
 			with: {[e symbol: (NameAst ___bindingKeyFor___: aName) asString]}]
 
 ]
@@ -2009,8 +1987,8 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				ifTrue: [
 					aStream
 						nextPutAll: '((';
-						nextPutAll: CallAst moduleClassBeingCompiled name;
-						nextPutAll: ' @env0:___instance___ @env1:___grailShadowedSuper___)';
+						nextPutAll: CallAst ___moduleInstanceSource___;
+						nextPutAll: ' @env1:___grailShadowedSuper___)';
 						nextPutAll: ' ifNil: [Super])'.
 					^ self].
 			aStream nextPutAll: 'Super'.
@@ -2408,7 +2386,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 							nextPutAll: self ___mangledId___;
 							nextPutAll: ') @env0:ifNil: ['].
 					self emitModuleAttrLoad: id
-						receiverExpr: CallAst moduleClassBeingCompiled name , ' @env0:___instance___'
+						receiverExpr: CallAst ___moduleInstanceSource___
 						on: aStream.
 					alsoStatic ifTrue: [aStream nextPutAll: ']'].
 					aStream nextPutAll: '])'.
@@ -2435,7 +2413,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 						nextPutAll: self ___mangledId___;
 						nextPutAll: ') @env0:ifNil: ['.
 					self emitModuleAttrLoad: id
-						receiverExpr: CallAst moduleClassBeingCompiled name , ' @env0:___instance___'
+						receiverExpr: CallAst ___moduleInstanceSource___
 						on: aStream.
 					aStream nextPutAll: '])'.
 					^self
@@ -2466,16 +2444,16 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 					or raises NameError."
 					aStream
 						nextPutAll: '((((';
-						nextPutAll: CallAst moduleClassBeingCompiled name;
-						nextPutAll: ' @env0:___instance___) @env0:dynamicInstVarAt: #''';
+						nextPutAll: CallAst ___moduleInstanceSource___;
+						nextPutAll: ') @env0:dynamicInstVarAt: #''';
 						nextPutAll: id;
 						nextPutAll: ''') @env0:ifNil: [ | ___fn___ | ___fn___ := BoundMethod receiver: (';
-						nextPutAll: CallAst moduleClassBeingCompiled name;
-						nextPutAll: ' @env0:___instance___) selector: #';
+						nextPutAll: CallAst ___moduleInstanceSource___;
+						nextPutAll: ') selector: #';
 						nextPutAll: id;
 						nextPutAll: '. (';
-						nextPutAll: CallAst moduleClassBeingCompiled name;
-						nextPutAll: ' @env0:___instance___) @env0:dynamicInstVarAt: #''';
+						nextPutAll: CallAst ___moduleInstanceSource___;
+						nextPutAll: ') @env0:dynamicInstVarAt: #''';
 						nextPutAll: id;
 						nextPutAll: ''' put: ___fn___. ___fn___]) @env0:___resolvedGlobal___)'.
 					^self
@@ -2498,7 +2476,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 					dynamicInstVarAt:ifAbsent: so `del` truly unbinds
 					the name (probe returns absent → NameError)."
 					self emitModuleAttrLoad: id
-						receiverExpr: CallAst moduleClassBeingCompiled name , ' @env0:___instance___'
+						receiverExpr: CallAst ___moduleInstanceSource___
 						on: aStream.
 					^self
 				].
@@ -2531,7 +2509,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 					].
 					"Phase A: probe module dynamic-instVar storage."
 					self emitModuleAttrLoad: id
-						receiverExpr: CallAst moduleClassBeingCompiled name , ' @env0:___instance___'
+						receiverExpr: CallAst ___moduleInstanceSource___
 						on: aStream.
 					^self
 				]
@@ -2689,7 +2667,7 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 		CallAst inClassBodyValueEmit
 			ifTrue: [
 				self emitModuleAttrLoad: id
-					receiverExpr: CallAst moduleClassBeingCompiled name , ' @env0:___instance___'
+					receiverExpr: CallAst ___moduleInstanceSource___
 					on: aStream.
 			]
 			ifFalse: [

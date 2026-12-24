@@ -2764,6 +2764,19 @@ builtins >> ___consoleReadLine___ [
 ]
 
 { #category : 'Grail-Console' }
+builtins >> ___consoleTextOfBytes___: aByteArray [
+	"Bytes as text for a sink that takes characters: UTF-8 when they are, one
+	character per byte when they are not.  A byte write to such a sink (a
+	WriteStream, a ClientForwarder, the Transcript) has no way to hold a raw
+	byte, and an undecodable one must not turn a write into a Smalltalk error
+	with no Python meaning -- ___decodeTerminalLine___:'s reason."
+
+	^ [aByteArray @env0:decodeFromUTF8]
+		@env0:on: Error do: [:ex | ex @env0:return: (String @env0:withBytes: aByteArray)]
+
+]
+
+{ #category : 'Grail-Console' }
 builtins >> ___consoleWrite___: aString [
 	"Write text to the console, encoded the way the sink takes it.
 
@@ -2807,6 +2820,34 @@ builtins >> ___consoleWrite___: aString box: box [
 
 ]
 
+
+{ #category : 'Grail-Console' }
+builtins >> ___consoleWriteBytes___: aByteArray error: isError [
+	"Write BYTES to the console: sys.stdout.buffer and sys.stderr.buffer
+	(PyConsoleBufferedWriter, #2764).  The channel is the text write's -- the
+	error box when isError and an embedder installed one, else the console box,
+	else the Transcript (see ___consoleErrorWrite___:).
+
+	A sink that takes bytes (#'utf8' in the box's second slot: GsFile stdout
+	under ./grail) gets them UNCHANGED, so ``sys.stdout.buffer.write(b'\xff')''
+	puts one 0xFF byte on fd 1, as CPython does.  A sink that takes characters
+	gets them decoded (___consoleTextOfBytes___:).  Either way the write goes
+	straight to the sink, as a text write does, so text and bytes reach it in
+	the order they were written."
+
+	| box |
+	box := isError
+		ifTrue: [SessionTemps @env0:current @env0:at: #'GrailConsoleErr' otherwise: nil]
+		ifFalse: [nil].
+	box == nil ifTrue: [
+		box := SessionTemps @env0:current @env0:at: #'GrailConsole' otherwise: nil].
+	box == nil ifTrue: [
+		^ Transcript @env0:nextPutAll: (self ___consoleTextOfBytes___: aByteArray)].
+	(box @env0:size @env0:> 1 and: [(box @env0:at: 2) @env0:== #'utf8'])
+		ifTrue: [^ (box @env0:at: 1) @env0:nextPutAll: aByteArray].
+	^ (box @env0:at: 1) @env0:nextPutAll: (self ___consoleTextOfBytes___: aByteArray)
+
+]
 
 { #category : 'Grail-Format Spec Engine' }
 builtins >> ___decExp10Of___: absValue [
@@ -4868,8 +4909,12 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		PyDict resolved late -- builtins.gs compiles before PyDict.gs.
 		The live dict VIEWS (PyInstanceDict for obj.__dict__, PyModuleDict
 		for globals()) also count: CPython's globals() IS a dict, and
-		mapping-duck-typed code checks isinstance(g, dict)."
-		result := (anObject isKindOf: KeyValueDictionary)
+		mapping-duck-typed code checks isinstance(g, dict).
+		A MODULE object is not one.  In Smalltalk it is a SymbolDictionary,
+		so the widening caught every module, and json's encoder took the
+		mapping path for one (#3066); its __dict__ is a separate dict."
+		result := ((anObject isKindOf: KeyValueDictionary)
+				and: [(anObject isKindOf: module) == false])
 			or: [anObject isKindOf: PyInstanceDict]].
 	(result not and: [aClass == (Python @env0:at: #Enum otherwise: nil)]) ifTrue: [
 		"Enum-family widening (mirror of ___isSubclassSingle___of:): an
@@ -7144,6 +7189,38 @@ builtins >> ___topLevelAwaitWrapperFor___: aSource [
 	out @env0:nextPutAll: '        for __grail_k__, __grail_v__ in locals().items()'; @env0:nextPutAll: lf.
 	out @env0:nextPutAll: '        if __grail_k__ != ''__grail_ns__''})'; @env0:nextPutAll: lf.
 	^ out @env0:contents
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___typeNamespaceStore___: aValue named: aKey in: aClass [
+	"Store one entry of the namespace type(name, bases, ns) was handed, as the
+	class attribute it names.
+
+	A '__dict__' entry is not refused.  The attribute store refuses that name,
+	rightly, because ``Cls.__dict__ = d'' must raise (#1699) -- but a
+	namespace is not an assignment to the class's __dict__, and CPython keeps
+	the entry like any other.  A namespace copied from another class,
+	``dict(A.__dict__)'', always holds one, and type() raised for it (#3045):
+	test_unittest's test_result builds OldResult that way at module level, so
+	it and test_program, which imports it, could not be imported.
+
+	Such a copy holds A's __dict__ GETSET, and that one is left out: the new
+	class keeps its own, as every Python class has one.  CPython stores A's,
+	and ``B().__dict__'' then raises TypeError (descriptor '__dict__' for 'A'
+	objects doesn't apply to a 'B' object).  Grail would answer the descriptor
+	itself -- an entry in the class holder becomes what an instance's __dict__
+	reads, applied as no descriptor -- so copy.copy(B()) failed, saying the
+	getset_descriptor has no attribute 'update'.  Keeping B's own gives its
+	instances their dict, where CPython gives an error.  Any other value goes
+	to the holder, so ``type('C', (), {'__dict__': 5})'' answers 5 for
+	``C.__dict__['__dict__']'' and for ``C().__dict__'', as CPython does."
+
+	(aKey @env0:asString @env0:= '__dict__') ifTrue: [
+		(aValue @env0:isKindOf: (importlib @env1:___typesAttribute___: #'GetSetDescriptorType'))
+			ifTrue: [^ aValue].
+		^ aClass ___classHolderAttrStore___: #'__dict__' put: aValue].
+	^ aClass ___pyAttrStore___: aKey @env0:asSymbol put: aValue
 
 ]
 
@@ -10700,14 +10777,15 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 				ifFalse: [
 					orderedKeys @env0:do: [:k |
 						ownAttrNames @env0:add: k @env0:asSymbol.
-						newClass ___pyAttrStore___: k @env0:asSymbol
-							put: (self ___typeNamespaceValue___: (namespace @env1:__getitem__: k)
-								named: k)]]
+						self ___typeNamespaceStore___:
+								(self ___typeNamespaceValue___: (namespace @env1:__getitem__: k)
+									named: k)
+							named: k in: newClass]]
 				ifTrue: [
 			namespace @env0:keysAndValuesDo: [:k :v |
 				ownAttrNames @env0:add: k @env0:asSymbol.
-				newClass ___pyAttrStore___: k @env0:asSymbol
-					put: (self ___typeNamespaceValue___: v named: k)
+				self ___typeNamespaceStore___: (self ___typeNamespaceValue___: v named: k)
+					named: k in: newClass
 			]]
 		].
 	"No parent-value copy: a class attribute is a holder entry read through a

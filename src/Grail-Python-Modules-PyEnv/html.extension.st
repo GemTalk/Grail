@@ -136,10 +136,33 @@ html >> escape: s _: quote [
 	"Python html.escape(s, quote) — fast path. 2-arg form.
 	Replaces &, <, >, and (when quote is truthy) double and single
 	quotes with HTML entities. & must be replaced first to avoid
-	double-escaping."
+	double-escaping.
 
-	| result |
-	result := s @env0:copyReplaceAll: '&' with: '&amp;'.
+	The kernel's copyReplaceAll:with: is a CharacterCollection method, so the
+	str is asked for its plain form first (___pyPlainStr___).  A str holding
+	a lone surrogate (a PyStrSurrogate -- what a file name that is not UTF-8
+	decodes to) has none, and goes through Python's own replace, as does
+	something that is no str, which raises CPython's AttributeError.  Sent
+	to either, the kernel method was a MessageNotUnderstood, which is no
+	Python exception: it killed http.server's request thread when a
+	directory listing escaped such a path, and test_httpservers hung until
+	the suite's timeout.
+
+	A str subclass's instance answers a CharacterCollection whose class the
+	kernel method would keep, so it is narrowed to an exact str first
+	(___asExactStr___): CPython's escape answers a plain str for one."
+
+	| result plain |
+	plain := s @env0:___pyPlainStr___.
+	plain == nil ifTrue: [
+		result := s replace: '&' _: '&amp;'.
+		result := result replace: '<' _: '&lt;'.
+		result := result replace: '>' _: '&gt;'.
+		quote ___isTruthy___ ifTrue: [
+			result := result replace: '"' _: '&quot;'.
+			result := result replace: '''' _: '&#x27;'].
+		^ result].
+	result := plain ___asExactStr___ @env0:copyReplaceAll: '&' with: '&amp;'.
 	result := result @env0:copyReplaceAll: '<' with: '&lt;'.
 	result := result @env0:copyReplaceAll: '>' with: '&gt;'.
 	quote ___isTruthy___ ifTrue: [
@@ -185,9 +208,27 @@ html >> unescape: s [
 	    so ``&#128'' is a EURO SIGN and not U+0080;
 	  * a surrogate or anything above U+10FFFF becomes U+FFFD;
 	  * _invalid_codepoints -- the control and non-character ranges --
-	    become the empty string."
+	    become the empty string.
 
-	| out i len |
+	Any other argument takes Python's ``'&' in s'' first, and is answered
+	unchanged without one, as CPython answers it.  A str subclass's instance
+	is then unescaped as its plain str (___pyPlainStr___).  A str holding a
+	lone surrogate (a PyStrSurrogate) has no plain form, and is unescaped a
+	run at a time between its surrogates: exact, because a reference is
+	ASCII and a surrogate ends one as any other character would.  Anything
+	else is CPython's TypeError.  The kernel string operations below are
+	CharacterCollection methods, and sent to anything else they were a
+	MessageNotUnderstood, which is no Python exception."
+
+	| out i len plain |
+	(s @env0:isKindOf: CharacterCollection) ifFalse: [
+		(s ___pyContains___: '&') ifFalse: [^ s].
+		plain := s @env0:___pyPlainStr___.
+		plain == nil ifFalse: [^ self unescape: plain].
+		(s @env0:isKindOf: PyStrSurrogate) ifFalse: [
+			^ TypeError ___signal___: 'expected string or bytes-like object, got '''
+				@env0:, s ___pyTypeNameForError___ @env0:asString @env0:, ''''].
+		^ s ___mapNonSurrogateRunsWith___: [:run | self unescape: run]].
 	(s @env0:includesString: '&') ifFalse: [^ s].
 	out := AppendStream @env0:on: (Unicode32 @env0:new).
 	i := 1.

@@ -2274,6 +2274,30 @@ ClassDefAst >> ___emitDefaultStoresFor___: def on: e className: aClassName [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___emitDefiningModuleRecordOn___: e [
+	"``<cls> @env1:___grailRecordDefiningModule___: <module>.'' for a class whose
+	methods read their module on the instance this statement runs in
+	(___recordsDefiningModule___, #2586): the module instance the code the
+	statement stands in reads its own module's names on -- ``self'' in a
+	module-level def or one nested in it, the module instance a function-local
+	class's method reads in one of those, the session's instance of the module
+	class in a method of a module-level class -- so a local class's methods read
+	the globals a nested def written beside it reads.
+
+	Emitted where the class exists and nothing has been installed on it yet,
+	in the context the statement stands in: the class compile context is the
+	enclosing code's here (printSmalltalkRuntimeWith: has restored it), which
+	is what ___emitModuleStoreReceiverOn___: decides by."
+
+	self ___recordsDefiningModule___ ifFalse: [^ self].
+	e statement: [
+		e send: #'___grailRecordDefiningModule___:' env: 1
+			to: [e var: self ___stVarName___]
+			with: {[self ___emitModuleStoreReceiverOn___: e]}]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___emitDefinitionalStore___: aName with: aValueBlock on: e [
 	"``<cls> @env1:___classBodyDefinitionalStore___: #'<aName>' put: <value>.''
@@ -5567,6 +5591,25 @@ ClassDefAst >> ___isClassHookName___: aString [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___isFunctionLocal___ [
+	"Does this class statement stand in a def -- at any depth, through class
+	bodies -- so that it makes a new class each time the def runs?  The scope
+	function a PEP 695 class or alias is wrapped in
+	(PythonParser >> ___rewriteTypeParamStatement___) is not such a def: a
+	generic class at module scope is a module-level class."
+
+	| node |
+	node := parent.
+	[node notNil] whileTrue: [
+		((node isKindOf: LambdaAst)
+			or: [(node isKindOf: FunctionDefAst)
+				and: [(CallAst ___isTypeParamScope___: node) not]]) ifTrue: [^ true].
+		node := node parent].
+	^ false
+
+]
+
 { #category : 'Grail-code generation' }
 ClassDefAst >> ___isMarkedByCompiledAccessor___: aDef [
 	"Does aDef's property form only MARK an accessor this class compiles
@@ -5839,16 +5882,15 @@ ClassDefAst >> ___mangleSlotName___: aName [
 	underscores — are returned unchanged.  Mirrors the transform CPython
 	applies to BOTH the slot descriptor and ``self.__x'' access; Grail
 	doesn't mangle access, so stdlib code uses the explicit mangled name
-	and the slot must be created under that same name to match."
+	and the slot must be created under that same name to match.
 
-	| s stripped i |
-	s := aName asString.
-	((s beginsWith: '__') and: [(s endsWith: '__') not]) ifFalse: [^ s].
-	stripped := name asString.
-	i := 1.
-	[i <= stripped size and: [(stripped at: i) = $_]] whileTrue: [i := i + 1].
-	i > stripped size ifTrue: [^ s].
-	^ '_' , (stripped copyFrom: i to: stripped size) , s
+	THE ONE RULE, AbstractNode class >> ___mangle___:forClass:, which every
+	other private name in the class goes through.  A copy of it here read the
+	class's name as the parser spells it, so in a ``class _'' -- named
+	``___unused___'' -- a slot ``__s'' was ``_unused_____s'' while
+	``self.__s'' read ``__s'' (#3054)."
+
+	^ (AbstractNode ___mangle___: aName forClass: name) asString
 
 ]
 
@@ -6209,6 +6251,19 @@ ClassDefAst >> ___readsRebindableModuleName___ [
 
 	self isModuleLevelClassDef ifFalse: [^ false].
 	^ parent parent ___rebindsName___
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___recordsDefiningModule___ [
+	"Do this class's methods read their module's names on the module instance
+	its statement runs in (CallAst class >> readsDefiningModule, #2586)?  When
+	the statement stands in a def of a module: a function-local class.  Not in
+	exec'd source, whose names come from its globals."
+
+	^ CallAst moduleClassBeingCompiled notNil
+		and: [ModuleAst compilingDoitScope isNil
+		and: [self ___isFunctionLocal___]]
 
 ]
 
@@ -8366,7 +8421,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	  savedCapturedNames savedCapturedWriteNames
 	  siblings savedConditionalNames decoratedFuncNames savedDecoratedFuncNames
 	  metaclassKw savedAliasTargets savedNeedsClassCell savedNeedsClassDict savedCellMethodNames
-	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey
+	  savedCellRebindable moduleCellKey savedModuleCellKey localCellKey savedLocalCellKey savedModuleReceiver bodyModuleReceiver savedBodyModuleReceiver
 	  savedEnclosingClassCtx savedScopeForMethods savedScopeForBody
 	  savedMethodBodyEmit savedMethodDynamicLocals readInOrder earlyDecorated
 	  defsTakingANameInOrder namesTakenByDefs deletedNames ownModuleScope
@@ -8425,6 +8480,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	comparison chain runs through UserList.__eq__ -> self.__cast()).
 	Saved and restored by the existing savedClass handling below."
 	savedClass := CallAst classBeingCompiled.
+	"How the code this statement stands in reaches its module, which is how a
+	function-local class's BODY, run as that code, reaches it too
+	(CallAst class >> moduleReceiver, #2586): what that code was told, else
+	``self'' outside any class -- a module's own def."
+	bodyModuleReceiver := CallAst moduleReceiver
+		ifNil: [savedClass isNil ifTrue: [#self] ifFalse: [nil]].
 	CallAst classBeingCompiled: name asSymbol.
 	staticMethodDefs do: [:def | staticFuncNames add: def ___mangledName___ asSymbol].
 	varargsFuncNames := IdentitySet new.
@@ -8632,6 +8693,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		ifTrue: [self ___moduleClassCellKey___]
 		ifFalse: [nil].
 	CallAst localClassCellKey: localCellKey.
+	"A FUNCTION-LOCAL class's methods read their module's names on the module
+	instance its class statement ran in, which the statement records on the
+	class (___emitDefiningModuleRecordOn___:), not on the session's instance of
+	the module class (CallAst class >> moduleReceiver, #2586).  Every other
+	class's methods keep that instance.  The body is set below."
+	savedModuleReceiver := CallAst moduleReceiver.
+	CallAst moduleReceiver: (self ___recordsDefiningModule___
+		ifTrue: [#definingModule] ifFalse: [nil]).
 
 	"classBeingCompiled is only used as a non-nil marker here; the
 	actual class doesn't exist until the emitted code runs."
@@ -9032,6 +9101,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		CallAst classDefIsModuleScope: savedIsModuleScope.
 		CallAst moduleClassCellKey: savedModuleCellKey.
 		CallAst localClassCellKey: savedLocalCellKey.
+		CallAst moduleReceiver: savedModuleReceiver.
 		CallAst classVarargsFunctionNames: savedVarargsFuncNames.
 		CallAst classDecoratedFunctionNames: savedDecoratedFuncNames.
 		CallAst classPropertyNames: savedPropertyFuncNames.
@@ -9245,6 +9315,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		env: 1
 		classSide: false
 		emitter: e.
+	"The module instance a function-local class's methods read their module's
+	names on, recorded before the first of them is installed: every
+	generation of one binds it (___emitDefiningModuleRecordOn___:)."
+	self ___emitDefiningModuleRecordOn___: e.
 
 	"A body that ``del''s a name needs the dynamic-attr holder to EXIST before
 	its attribute stores run.  The pair is compiled further down, after the
@@ -9682,6 +9756,13 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	push, ``first'' falls through to module-scope lookup and raises
 	NameError at class-init time."
 	CallAst classBeingCompiled: name asSymbol.
+	"A function-local class's body runs as the code the statement stands in,
+	and reaches its module as that code does (bodyModuleReceiver, #2586):
+	classBeingCompiled alone would send it to the session's instance of the
+	module class."
+	savedBodyModuleReceiver := CallAst moduleReceiver.
+	self ___recordsDefiningModule___ ifTrue: [
+		CallAst moduleReceiver: bodyModuleReceiver].
 	"...and the matching scope frame, so a class nested DIRECTLY in this body
 	(emitted below, in the attribute-value section) reads ``Outer.Inner'' -- and
 	the full chain, not just one level, when Outer is itself nested."
@@ -9852,10 +9933,16 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	the class lost its annotations (test_typing
 	test_get_type_hints_annotated_refs).  Off, NameAst reads such a name
 	through the class cell as a method body does, and registers it so the cell
-	is stored."
+	is stored.  For the same reason it reaches its module as the class's
+	methods do, not as the body does: in a function-local class the body's
+	``self'' is the enclosing def's module instance, the table's is the class
+	(CallAst class >> moduleReceiver, #2586)."
 	[CallAst inClassBodyValueEmit: false.
+	 self ___recordsDefiningModule___ ifTrue: [CallAst moduleReceiver: #definingModule].
 	 self emitMethodAnnotationsTableOn: e className: name moduleScope: ownModuleScope]
-		ensure: [CallAst inClassBodyValueEmit: true].
+		ensure: [
+			CallAst inClassBodyValueEmit: true.
+			self ___recordsDefiningModule___ ifTrue: [CallAst moduleReceiver: bodyModuleReceiver]].
 
 	"The doc / signature / receiver / type-params / static tables and the
 	synthetic ``__module__'' are early too, for one reason: a class body runs
@@ -10612,6 +10699,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 		(``a = A()`` after ``class A:`` emitted a bare undeclared A)."
 		CallAst ___restoreScopeDepth___: savedScopeForBody.
 		CallAst classBeingCompiled: savedClass.
+		CallAst moduleReceiver: savedBodyModuleReceiver.
 		CallAst classFunctionNames: savedFuncNames.
 		CallAst classStaticFunctionNames: savedStaticFuncNames.
 		CallAst classVarargsFunctionNames: savedVarargsFuncNames.

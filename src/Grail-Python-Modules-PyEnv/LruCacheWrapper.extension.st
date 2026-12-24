@@ -175,6 +175,38 @@ LruCacheWrapper >> __dict__ [
 
 ]
 
+{ #category : 'Grail-Descriptor' }
+LruCacheWrapper >> __get__: obj [
+	^ self __get__: obj _: None
+
+]
+
+{ #category : 'Grail-Descriptor' }
+LruCacheWrapper >> __get__: obj _: cls [
+	"CPython's lru_cache_descr_get: the wrapper itself when read off the class
+	(or called with None), else a method binding the instance.  CPython's
+	_lru_cache_wrapper is a method descriptor, so inspect.isroutine and
+	ismethoddescriptor are true of it -- and doctest's _find_lineno reads a
+	cached function's __code__ only for a routine, so without this method a
+	@functools.cache function's doctest had no line number (test_doctest's
+	test_DocTestFinder.basics), and help() listed a cached method as data
+	(#2615).
+
+	Reading a cached method off an instance already bound it through
+	___pyBindsSelf___, and this answers the same binding, so ``a.f(1)'' is
+	unchanged; what this adds is the descriptor CPython has.
+
+	With neither an instance nor an owner it refuses, as every C __get__
+	does through CPython's slot wrapper (wrap_descr_get)."
+
+	(obj == nil or: [obj == None]) ifFalse: [
+		^ MethodBinding instance: obj callable: self].
+	(cls == nil or: [cls == None]) ifTrue: [
+		TypeError ___signal___: '__get__(None, None) is invalid'].
+	^ self
+
+]
+
 { #category : 'Grail-Attributes' }
 LruCacheWrapper >> __wrapped__ [
 	"CPython exposes the wrapped function via ``__wrapped__``."

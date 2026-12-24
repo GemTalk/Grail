@@ -22,11 +22,37 @@ def spec_from_file_location(name, location=None, *, loader=None,
     ``loader`` is KEPT (pytest's assertion-rewriting hook passes itself, and
     must be the one asked to exec the module), and a package's search
     locations default to the file's directory when the loader says it is
-    one."""
+    one.
+
+    The location is CPython's: made absolute, and with none given, the
+    loader's ``get_filename(name)`` or else ``'<unknown>'``.  Grail differs
+    only where no loader is given and the location is a source file: CPython
+    gives it a SourceFileLoader, and Grail its own ``_Loader``, which loads
+    through its import system."""
     import os
-    if location is not None:
+    if location is None:
+        # The caller may simply want a partially populated location-
+        # oriented spec.  So we set the location to a bogus value and
+        # fill in as much as we can.
+        location = '<unknown>'
+        if hasattr(loader, 'get_filename'):
+            # ExecutionLoader
+            try:
+                location = loader.get_filename(name)
+            except ImportError:
+                pass
+    else:
         location = os.fspath(location)
+        try:
+            location = _path_abspath(location)
+        except OSError:
+            pass
     if loader is None:
+        # CPython picks a loader by the location's suffix and answers None
+        # when none takes it -- no location at all, or ``spam.eggs''.
+        from .machinery import SOURCE_SUFFIXES
+        if not location.endswith(tuple(SOURCE_SUFFIXES)):
+            return None
         loader = _Loader(location)
     if submodule_search_locations is _POPULATE:
         is_package = getattr(loader, 'is_package', None)
@@ -34,16 +60,17 @@ def spec_from_file_location(name, location=None, *, loader=None,
         if is_package is not None:
             try:
                 if is_package(name):
-                    search = [os.path.dirname(location)]
+                    search = []
             except ImportError:
                 pass
     else:
         search = submodule_search_locations
+    if search == [] and location:
+        search.append(_path_split(location)[0])
     spec = _ModuleSpec(name, loader, location, search)
     # CPython marks every spec it builds here, which is what makes ``cached''
     # derive the bytecode path from the origin (ModuleSpec >> cached).
-    if location is not None:
-        spec._set_fileattr = True
+    spec._set_fileattr = True
     return spec
 
 
@@ -66,14 +93,15 @@ def module_from_spec(spec):
     return module
 
 
-def _init_module_attrs(spec, module):
-    # CPython's _bootstrap._init_module_attrs without ``override''.
-    if getattr(module, '__name__', None) is None:
+def _init_module_attrs(spec, module, *, override=False):
+    # CPython's _bootstrap._init_module_attrs.  ``override`` (importlib._bootstrap's
+    # _exec, a reload) sets every attribute; without it only the missing ones.
+    if override or getattr(module, '__name__', None) is None:
         try:
             module.__name__ = spec.name
         except AttributeError:
             pass
-    if getattr(module, '__loader__', None) is None:
+    if override or getattr(module, '__loader__', None) is None:
         loader = spec.loader
         if loader is None and spec.submodule_search_locations is not None:
             # A namespace package's spec: CPython's "backward compatibility
@@ -88,7 +116,7 @@ def _init_module_attrs(spec, module):
             module.__loader__ = loader
         except AttributeError:
             pass
-    if getattr(module, '__package__', None) is None:
+    if override or getattr(module, '__package__', None) is None:
         try:
             module.__package__ = spec.parent
         except AttributeError:
@@ -97,19 +125,19 @@ def _init_module_attrs(spec, module):
         module.__spec__ = spec
     except AttributeError:
         pass
-    if getattr(module, '__path__', None) is None:
+    if override or getattr(module, '__path__', None) is None:
         if spec.submodule_search_locations is not None:
             try:
                 module.__path__ = spec.submodule_search_locations
             except AttributeError:
                 pass
     if spec.has_location:
-        if getattr(module, '__file__', None) is None:
+        if override or getattr(module, '__file__', None) is None:
             try:
                 module.__file__ = spec.origin
             except AttributeError:
                 pass
-        if getattr(module, '__cached__', None) is None:
+        if override or getattr(module, '__cached__', None) is None:
             if spec.cached is not None:
                 try:
                     module.__cached__ = spec.cached

@@ -260,8 +260,16 @@ again, and `___restoreAllBodyClassAttrs___` replays it at both acquisition
 points. Replay happens once per session per module, and only into an empty
 overlay slot. Only plain data is recorded (None, booleans, numbers, strings,
 classes, tuples of those), and never abc's `_abc_*` cache stamps, because the
-record commits with the deployment. Any other value stays session-local, as
-before.
+record commits with the deployment. The one other value recorded is an
+instance of a class the same body defined whose attributes are, recursively,
+such values, with lists, sets and dicts of them allowed among its attributes
+(`importlib >> ___isReplayableBodyValue___:of:`). CPython's logging needs it:
+its body ends `Logger.root = root` and `Logger.manager = Manager(Logger.root)`,
+and without the record every session that bound the deployed module raised
+from `getLogger()` (#3068). Such an instance commits with the deployment as
+the same body's module globals already do, and one that reaches a lock, a
+socket or another module's object is refused whole. Any other value stays
+session-local, as before.
 
 The mirror-image trap applies to module state: a **deployed** module's committed
 globals hold whatever its body captured, so an early-bound name

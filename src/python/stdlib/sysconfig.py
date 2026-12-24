@@ -147,6 +147,10 @@ def get_config_vars(*args):
     vars['VERSION'] = _PY_VERSION_SHORT
     vars['EXT_SUFFIX'] = '.so'
     vars['SO'] = '.so'
+    # CPython's configure default (--with-tzpath), which zoneinfo reads for
+    # TZPATH.  Grail reads the same system directories CPython does.
+    vars['TZPATH'] = ('/usr/share/zoneinfo:/usr/lib/zoneinfo:'
+                      '/usr/share/lib/zoneinfo:/etc/zoneinfo')
     if not args:
         return vars
     return [vars.get(name) for name in args]
