@@ -9362,6 +9362,36 @@ Object >> ___classBodyRestoreModule___: aModuleName [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object >> ___classBodyTypeNameStore___: aName put: aValue [
+	"The receiver class's body binds ``__name__'' or ``__qualname__'' to aValue
+	(ClassDefAst class >> ___isTypeNameAttr___:, #2838).
+
+	CPython's class reads both from type's data descriptors, never from its own
+	namespace, so neither may become an accessor pair that answers for the
+	class.  ``__name__'' stays in the namespace: it goes into the class's
+	holder, where ``A().__name__'', ``A.__dict__'' and a later read in the body
+	find it, and ``A.__name__'' is still 'A'.  ``__qualname__'' does not:
+	type.__new__ takes it out of the namespace and makes it the class's
+	qualified name, refusing anything but a str (type_new_set_ht_name), so it
+	becomes the ``___qualname___'' entry object class >> __qualname__ reads.
+
+	CPython checks the qualname when the body has run; this checks it at the
+	store, which differs only for a body that goes on to do something
+	observable before it ends."
+
+	aName @env0:asSymbol == #'__qualname__' ifFalse: [
+		self ___classHolderAttrStore___: aName @env0:asSymbol put: aValue.
+		^ aValue].
+	((aValue @env0:isKindOf: CharacterCollection)
+		@env0:or: [aValue @env0:isKindOf: PyStrSurrogate]) ifFalse: [
+		^ TypeError @env1:___signal___: 'type __qualname__ must be a str, not '
+			@env0:, (aValue ___pyTypeNameForError___) @env0:asString].
+	self ___classHolderAttrStore___: #'___qualname___' put: aValue.
+	^ aValue
+
+]
+
 { #category : 'Grail-Convenience Methods - Attribute' }
 Object >> ___classCell___: aSym [
 	"Closure-cell read for class-method bodies, from the RECEIVER: what
