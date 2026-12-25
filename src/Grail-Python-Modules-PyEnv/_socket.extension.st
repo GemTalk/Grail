@@ -1,5 +1,39 @@
 Extension { #name : '_socket' }
 
+{ #category : 'Grail-Private' }
+_socket class >> ___ifCallouts [
+	"The C library's interface-name functions, which GsSocket has no
+	counterpart for.  Per session, as os's descriptor callouts are
+	(os class >> ___fdCallouts): a CCallout belongs to this gem's process."
+
+	^ SessionTemps @env0:current
+		@env0:at: #'Grail_socket_if_callouts_v1'
+		ifAbsentPut: [ | lib d |
+			lib := CLibrary @env0:named: os ___libcName.
+			d := SymbolKeyValueDictionary @env0:new.
+			d @env0:at: #if_nameindex put: (CCallout @env0:library: lib name: 'if_nameindex'
+				result: #'ptr' args: #()).
+			d @env0:at: #if_freenameindex put: (CCallout @env0:library: lib name: 'if_freenameindex'
+				result: #'void' args: #(#'ptr')).
+			d @env0:at: #if_nametoindex put: (CCallout @env0:library: lib name: 'if_nametoindex'
+				result: #'uint32' args: #(#'ptr')).
+			d @env0:at: #if_indextoname put: (CCallout @env0:library: lib name: 'if_indextoname'
+				result: #'ptr' args: #(#'uint32' #'ptr')).
+			d]
+
+]
+
+{ #category : 'Grail-Private' }
+_socket >> ___ifName: aString [
+	"An interface name the C library answered, one byte a Character, decoded
+	as CPython's PyUnicode_DecodeFSDefault decodes it: UTF-8 with
+	surrogateescape, which leaves an ASCII name as it is."
+
+	(aString @env0:allSatisfy: [:c | c @env0:codePoint @env0:< 128]) ifTrue: [^ aString].
+	^ (bytes @env0:withAll: aString @env0:asByteArray) decode: 'utf-8' _: 'surrogateescape'
+
+]
+
 { #category : 'Grail-Queries' }
 _socket >> ___nameinfo___: host _: port _: flags [
 	"The lookup behind getnameinfo(), once its arguments are checked: the
@@ -436,9 +470,70 @@ _socket >> htons: x [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+_socket >> if_indextoname: index [
+	"``socket.if_indextoname(index)'' -- the name of the interface whose
+	index is a C unsigned int (_grail_socket_args.ifindex), from the C
+	library's if_indextoname(), which writes it into a buffer of IF_NAMESIZE
+	(16) bytes.  No such interface is the errno the C library sets: ENXIO on
+	Darwin and Linux both."
+
+	| n buffer errno answer |
+	n := PyRawSocket ___socketArgs___: #ifindex with: { index }.
+	buffer := CByteArray @env0:gcMalloc: 17.
+	errno := Array @env0:new: 1.
+	answer := (self @env0:class ___ifCallouts @env0:at: #if_indextoname)
+		@env0:callWith: { n. buffer } errno: errno.
+	answer @env0:isNull ifTrue: [^ (os instance) ___signalErrno: (errno @env0:at: 1)].
+	^ self ___ifName: (buffer @env0:stringFrom: 0 numBytes: (buffer @env0:strlenFrom: 0))
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 _socket >> if_nameindex [
-	^ OSError ___signal___:
-		'if_nameindex() is not supported: GemStone GsSocket exposes no interface table'
+	"``socket.if_nameindex()'' -- the network interfaces, a list of (index,
+	name) tuples.  GsSocket has no interface table, but the C library does:
+	if_nameindex() answers an array of struct if_nameindex { unsigned
+	if_index; char *if_name; }, 16 bytes an entry on a 64-bit platform (the
+	pointer 8-aligned), ended by an entry whose index is 0, and
+	if_freenameindex() frees it."
+
+	| callouts errno array pairs i entry index |
+	callouts := self @env0:class ___ifCallouts.
+	errno := Array @env0:new: 1.
+	array := (callouts @env0:at: #if_nameindex) @env0:callWith: #() errno: errno.
+	array @env0:isNull ifTrue: [^ (os instance) ___signalErrno: (errno @env0:at: 1)].
+	pairs := OrderedCollection @env0:new.
+	i := 0.
+	[entry := CByteArray
+		@env0:fromCPointer: (CPointer @env0:forAddress: array @env0:memoryAddress @env0:+ (16 @env0:* i))
+		numBytes: 16.
+	index := entry @env0:uint32At: 0.
+	index @env0:= 0] whileFalse: [
+		pairs @env0:add: (tuple @env0:withAll: {
+			index.
+			self ___ifName: (entry @env0:stringFromCharStarAt: 8) }).
+		i := i @env0:+ 1].
+	(callouts @env0:at: #if_freenameindex) @env0:callWith: { array }.
+	^ list @env0:withAll: pairs
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+_socket >> if_nametoindex: name [
+	"``socket.if_nametoindex(name)'' -- the index of the interface named by
+	a str, bytes or os.PathLike, encoded as a file name is
+	(_grail_socket_args.ifname), from the C library's if_nametoindex().  It
+	answers 0 for no such interface, with the errno CPython reports: ENXIO
+	on Darwin, ENODEV on Linux."
+
+	| data errno n |
+	data := PyRawSocket ___socketArgs___: #ifname with: { name }.
+	errno := Array @env0:new: 1.
+	n := (self @env0:class ___ifCallouts @env0:at: #if_nametoindex)
+		@env0:callWith: { CByteArray @env0:withAll: data @env0:asByteArray nullTerminate: true }
+		errno: errno.
+	n @env0:= 0 ifTrue: [^ (os instance) ___signalErrno: (errno @env0:at: 1)].
+	^ n
 
 ]
 
