@@ -270,7 +270,7 @@ class CleanImport:
     """Context manager to force import to return a new module reference.
 
     CPython 3.14's, less the frozen-importer override (``usefrozen'' is
-    accepted and ignored: Grail has no frozen modules).  The names leave
+    accepted and ignored: Grail imports nothing frozen).  The names leave
     sys.modules for the block and the original modules come back after it, so
     a test can assert that something does NOT import a module --
     test_dataclasses test_no_types_no_typing_import does, for typing.  This
