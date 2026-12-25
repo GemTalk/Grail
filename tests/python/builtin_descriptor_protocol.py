@@ -12,18 +12,14 @@
   ``str.join'' or ``int.__pow__'' raised too.
 * Each refuses an argument that is not one of its instances, as CPython's do.
 
-test_inspect's test_signature_on_callable_objects: its ClassMethodDescriptorType
-and WrapperDescriptorType subtests, and its MethodDescriptorType subtest up to
-the signature compared below as not covered.
+test_inspect's test_signature_on_callable_objects: its ClassMethodDescriptorType,
+WrapperDescriptorType and MethodDescriptorType subtests, including the
+signature of ``str.join'' bound to an instance of a str subclass, which was
+``()'' until the text-signature lookup followed the mro (#3104).
 
-Not covered, because Grail still differs:
-
-* a ``__slots__`` entry named for a dunder (``__slots__ = '__call__'``) is not
-  used by the implicit protocol (#3167);
-* the signature of ``str.join`` bound to an instance of a str subclass is
-  ``()'': the text-signature table is keyed by the builtin that defines the
-  method, and the key is looked up along the mro only for a method bound to a
-  class (#3104).
+Not covered, because Grail still differs: a ``__slots__`` entry named for a
+dunder (``__slots__ = '__call__'``) is not used by the implicit protocol
+(#3167).
 
 EXPECTED is CPython 3.14's output, printed by ``--emit``; mismatches() is what
 the Smalltalk test case asserts is empty.
@@ -158,6 +154,8 @@ def same_signature(obj, reference):
 
 
 r['callable instance: __call__ = str.join'] = outcome(lambda: StrCall(':')(['a', 'bc']))
+r['callable instance: signature, __call__ = str.join'] = outcome(
+    lambda: str(inspect.signature(StrCall(':'))))
 r['callable instance: __call__ = int.__pow__'] = [
     outcome(lambda: PowCall(2)(3)),
     same_signature(PowCall(), (0).__pow__)]
@@ -174,6 +172,7 @@ EXPECTED = {
     'callable instance: __call__ = int.__pow__': [8, True],
     'callable instance: __call__ = str.join': 'a:bc',
     'callable instance: __call__ = vars(dict)["fromkeys"]': True,
+    'callable instance: signature, __call__ = str.join': '(iterable, /)',
     'class read: __self__ is the class': True,
     'class read: a class that is no dict': 'TypeError',
     'class read: binds to the class': [{1: 2}, 'DictAttr'],
