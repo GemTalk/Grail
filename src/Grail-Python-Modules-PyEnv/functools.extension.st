@@ -424,12 +424,20 @@ functools >> ___pyDirectSubclassesInOrderOf___: aClass [
 	  * then the MI registry's classes, by name.  A class with aClass as a
 	    SECONDARY base is recorded under its primary base only, and the
 	    identity-keyed MI registry has no order, so where such a class falls
-	    among the others is the one place this departs from CPython."
+	    among the others is the one place this departs from CPython.
+
+	A METACLASS, EnumType, has no kernel scan: a Smalltalk metaclass does not
+	answer ``subclasses'', which was an uncatchable MessageNotUnderstood out of
+	``EnumType.__subclasses__()'' (pydoc asks it of every class it documents),
+	and its Smalltalk subclasses would be the metaclasses of Enum's subclasses,
+	Flag class and the rest, which are no Python classes.  A Python subclass of
+	it is still found in the registries."
 
 	| out mi il reg |
 	out := OrderedCollection @env0:new.
-	(aClass @env0:subclasses) @env0:do: [:s |
-		(self ___pyModuleOf___: s) @env0:notNil ifTrue: [out @env0:add: s]].
+	aClass @env0:isMeta ifFalse: [
+		(aClass @env0:subclasses) @env0:do: [:s |
+			(self ___pyModuleOf___: s) @env0:notNil ifTrue: [out @env0:add: s]]].
 	out := self ___sortByPyName___: out.
 	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
 	(il @env0:___registeredSubclassesOf___: aClass) @env0:do: [:s |

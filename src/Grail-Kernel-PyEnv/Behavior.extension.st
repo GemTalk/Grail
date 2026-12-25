@@ -1594,6 +1594,9 @@ Behavior >> __base__ [
 	did not, so it answered whatever ___selectStorageBase___ picked, which is
 	an internal substitute.  The two disagreed about the same class."
 	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
+	"A Smalltalk METACLASS: type for EnumType, as __bases__ answers."
+	(il ~~ nil and: [self @env0:isMeta]) ifTrue: [
+		^ (il @env0:___visibleMetaclassMro___: self) @env0:at: 2].
 	il == nil ifFalse: [
 		entry := il @env0:___miRegistry___ @env0:at: self otherwise: nil.
 		entry == nil ifFalse: [
@@ -1654,6 +1657,12 @@ Behavior >> __bases__ [
 				@env0:ifNotNil: [:given | ^ given]].
 	"Multiple-inheritance classes report their TRUE declared bases."
 	il := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #importlib.
+	"A Smalltalk METACLASS -- EnumType, which is ``Enum class'' -- reports the
+	next class of its Python ancestry, type, as __mro__ does
+	(importlib class >> ___visibleMetaclassMro___:), not PythonInstance class."
+	(il ~~ nil and: [self @env0:isMeta]) ifTrue: [
+		^ self ___grailAsTuple___:
+			(Array @env0:with: ((il @env0:___visibleMetaclassMro___: self) @env0:at: 2))].
 	il == nil ifFalse: [
 		| entry |
 		entry := il @env0:___miRegistry___ @env0:at: self otherwise: nil.

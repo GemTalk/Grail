@@ -17047,6 +17047,43 @@ importlib class >> ___vanishedAllowed___: aModuleName [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___visibleMetaclassMro___: aMetaclass [
+	"aMetaclass's MRO as PYTHON reports it, for a SMALLTALK metaclass: the
+	receiver, the metaclasses above it that are Python metaclasses
+	themselves, then type's MRO.  CPython's ``EnumType.__mro__'' is
+	(EnumType, type, object).
+
+	Grail writes EnumType as ``Enum class'', whose Smalltalk chain runs
+	PythonInstance class, Object class, Class, Metaclass3, Module, Behavior --
+	and all of it was reported, so ``EnumType.__bases__'' was (PythonInstance
+	class,) and inspect.getmro(type(Color)) walked into classes whose __dict__
+	and __getattr__ are not Python objects (#3179).  None of those is a base
+	Python has: the Smalltalk metaclass chain mirrors the CLASS chain, which
+	for Enum ends at PythonInstance and Object, while a Python metaclass ends
+	at type.
+
+	A metaclass above the receiver is kept only if it is one a class declares
+	as its Python metaclass (Object class >> ___grailDeclaredMetaclass___), as
+	``Enum class'' is.  ``IntEnum class'' runs through AbstractPyInt class,
+	and none of that is a Python class either.
+
+	REPORTING ONLY, as ___visibleMro___:of: is: ___mroOf___: and method lookup
+	still walk the Smalltalk chain, and issubclass(EnumType, type) is answered
+	from it (builtins >> ___isSubclassSingle___:of:)."
+
+	| out c |
+	out := OrderedCollection with: aMetaclass.
+	c := aMetaclass superclass.
+	[c notNil and: [c isMeta]] whileTrue: [
+		(c thisClass @env1:___grailDeclaredMetaclassOrNil___) == c
+			ifTrue: [out add: c].
+		c := c superclass].
+	(self ___visibleMroOf___: type) do: [:k |
+		(out includesIdentical: k) ifFalse: [out add: k]].
+	^ Array withAll: out
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___visibleMro___: anArray of: aClass [
 	"anArray, aClass's MRO, as PYTHON reports it -- what ``cls.__mro__'' and
 	``cls.mro()'' answer: ___mroOf___:'s answer, or type.mro's, minus the kernel
@@ -17086,6 +17123,9 @@ importlib class >> ___visibleMro___: anArray of: aClass [
 	isinstance, metaclass resolution and the enum mix-in scans read it too."
 
 	| mro out skip |
+	"A Smalltalk metaclass -- EnumType -- has an ancestry of its own to
+	report, which no rule below would find."
+	aClass isMeta ifTrue: [^ self ___visibleMetaclassMro___: aClass].
 	mro := anArray.
 	mro := mro reject: [:k | self ___isHiddenBase___: k of: aClass].
 	"A class that STANDS IN for a builtin is reported AS that builtin.  A user
