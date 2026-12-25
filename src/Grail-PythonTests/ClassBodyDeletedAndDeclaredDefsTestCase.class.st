@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ClassBodyDeletedAndDeclaredDefsTestCase >> fixtureCheckCount [
 
-	^ 38
+	^ 42
 
 ]
 

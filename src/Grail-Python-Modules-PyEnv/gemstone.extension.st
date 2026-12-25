@@ -294,12 +294,19 @@ gemstone >> describe_session: aSerial [
 	2 the gem's process id, 3 the gem's host.  Field 17, when present,
 	names system gems ('symbolgem', ...); nil for ordinary logins.
 	Reading another session's description requires the SessionAccess
-	privilege; a missing or logged-out serial raises KeyError."
+	privilege; a missing or logged-out serial raises KeyError.
+
+	The kernel does not raise for a serial nobody is logged in as: it
+	answers a description whose UserProfile is nil, for 0, -1 and 100000
+	alike (measured on 4.0).  So that nil is the test.  It matters to
+	gemdb.sessions.all(), which lists the serials and then describes each,
+	and meets a session that logged out in between (#3184)."
 
 	| d result name |
 	d := [System @env0:descriptionOfSession: aSerial]
 		@env0:on: Error do: [:ex |
 			KeyError ___signal___: aSerial].
+	(d @env0:at: 1) == nil ifTrue: [KeyError ___signal___: aSerial].
 	result := dict ___new___.
 	result __setitem__: (str @env0:withAll: 'session_id') _: aSerial.
 	result __setitem__: (str @env0:withAll: 'user')

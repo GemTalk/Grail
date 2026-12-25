@@ -161,6 +161,12 @@ NamedExprAst >> ___emitIRValueOn___: aBuilder [
 	a leaf of the helper and is not where the walrus binds."
 	self ___classBodyScope___ ifNotNil: [:cls |
 		^ self ___emitIRClassBodyStoreOf___: v in: cls on: aBuilder].
+	"``global x; (x := v)'' in a def a DOIT holds (plan P5.1): the exec's
+	store, which answers the value.  Asked before the leaf, because the doit's
+	scope slot for x is a leaf too, and writing only it would leave the exec's
+	globals dict behind."
+	(target ___nameStoreRoutesToDoitGlobals___: target id) ifTrue: [
+		^ self ___emitIRDoitGlobalStoreOf___: target id from: v on: aBuilder].
 	(aBuilder leafFor: target id asSymbol) ifNotNil: [:leaf |
 		^ self ___emitIRLocalStoreOf___: target id from: v on: aBuilder].
 	^ AssignAst new ___emitIRModuleStoreOf___: v to: target on: aBuilder
@@ -279,11 +285,13 @@ NamedExprAst >> ___irWalrusStoreKind___: localNames [
 	which answers the value), #classCell for an enclosing function's local
 	written from a method-local class's method (the setter cell), #classBody
 	for a walrus whose scope is a class body (plan P4.4f,
-	___emitIRClassBodyStoreOf___:in:on:), nil otherwise."
+	___emitIRClassBodyStoreOf___:in:on:), #doitGlobal for a ``global'' name in
+	a def a doit holds (the exec's store, plan P5.1), nil otherwise."
 
 	(target isKindOf: NameAst) ifFalse: [^ nil].
 	self ___irClassCellTargetName___ notNil ifTrue: [^ #classCell].
 	self ___classBodyScope___ notNil ifTrue: [^ #classBody].
+	(target ___nameStoreRoutesToDoitGlobals___: target id) ifTrue: [^ #doitGlobal].
 	(localNames includes: target id asString) ifTrue: [^ #local].
 	(self isModuleScopeStoreTarget: target) ifTrue: [^ #module].
 	^ nil

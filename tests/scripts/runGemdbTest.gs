@@ -218,6 +218,23 @@ sessions.current() that reported the WRONG user still fails -- while making it
 true of whoever runs it."
 check value: 'sessions.current()/all() answer'
 	value: r = (System myUserProfile userId , ':True:True').
+"A session that logs out between all()'s listing and its description
+(#3184).  The kernel describes a serial nobody is logged in as with a nil
+UserProfile rather than raising, and serial 0 never is one, so it stands
+in for the session that left: describe_session refuses it with KeyError,
+and the listing leaves it out and keeps the rest."
+r := evalPython value: '
+import gemdb, gemstone
+try:
+    gemstone.describe_session(0)
+    r = "described"
+except KeyError:
+    r = "KeyError"
+me = gemstone.session_serial
+found = gemdb.sessions._describe([0, me])
+r + ":" + str([s["session_id"] for s in found] == [me])'.
+check value: 'a logged-out session is a KeyError, and all() leaves it out'
+	value: r = 'KeyError:True'.
 r := evalPython value: '
 import gemdb.sessions
 z = gemdb.admin.size()

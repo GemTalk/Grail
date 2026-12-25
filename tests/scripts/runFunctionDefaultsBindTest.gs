@@ -16,6 +16,11 @@ output pushnew runFunctionDefaultsBindTest.out
 !     g(a, b=1);  g.__defaults__ = (5,)     same-shape assignment
 !     f(a, b);    f.__defaults__ = (2,)     shape-changing assignment (#1714)
 !     k(a, *, c=1);  k.__kwdefaults__ = {"c": 7}
+!     lam, lamk, lamg, lamgen, Lam.m        a lambda / genexpr default (#2930)
+!
+! A default the bind session builds afresh is named from the scope around the
+! def, as in the session that ran the body: ``<lambda>'', ``Lam.<lambda>'',
+! never ``lam.<locals>.<lambda>'' (#2930, the IR arm).
 !
 ! Session A: write the module, import it cold, commit.
 ! Session B: fresh.  The warm bind answers CPython's values for every call and
@@ -76,6 +81,27 @@ def k(a, *, c=1):
 
 
 k.__kwdefaults__ = {"c": 7}
+
+
+def lam(x=lambda: 0):
+    return x
+
+
+def lamk(*, x=lambda: 0):
+    return x
+
+
+def lamg(x=lambda: 0):
+    yield x
+
+
+def lamgen(x=(i for i in ())):
+    return x
+
+
+class Lam:
+    def m(self, x=lambda: 0):
+        return x
 '.
 file close.
 importlib @env1:addSearchRoot: dir.
@@ -83,6 +109,10 @@ mod := importlib loadModuleFromPath: dir , '/grail_fndefaults_mod.py' name: 'gra
 (((PythonTestCase new) eval: 'import grail_fndefaults_mod as m
 repr((m.h(1), m.g(1), m.f(1), m.k(1)))') = '((1, 3, 4), (1, 5), (1, 2), (1, 7))')
   ifFalse: [failures add: 'A: the cold import answers CPython''s calls'].
+(((PythonTestCase new) eval: 'import grail_fndefaults_mod as m
+repr((m.lam().__qualname__, m.lamk().__qualname__, next(m.lamg()).__qualname__, m.lamgen().__qualname__, m.Lam().m().__qualname__))')
+  = '(''<lambda>'', ''<lambda>'', ''<lambda>'', ''<genexpr>'', ''Lam.<lambda>'')')
+  ifFalse: [failures add: 'A: a lambda or genexpr default is named from the scope around the def'].
 UserGlobals at: #'Grail_fndefaults_mod' put: mod.
 UserGlobals at: #'Grail_fndefaults_failures' put: failures asArray.
 System commit.
@@ -131,6 +161,9 @@ check := [:label :condition | condition ifFalse: [failures add: label]].
   answers value: 'B: a __kwdefaults__ assignment in the body'
     value: 'repr((m.k(1), m.k.__kwdefaults__))'
     value: '((1, 7), {''c'': 7})'.
+  answers value: 'B: a lambda or genexpr default is named from the scope around the def (#2930)'
+    value: 'repr((m.lam().__qualname__, m.lamk().__qualname__, next(m.lamg()).__qualname__, m.lamgen().__qualname__, m.Lam().m().__qualname__))'
+    value: '(''<lambda>'', ''<lambda>'', ''<lambda>'', ''<genexpr>'', ''Lam.<lambda>'')'.
   check value: 'B: binding the module and reading its defaults left nothing to commit'
     value: System needsCommit not.
   answers value: 'B: a same-shape write in this session takes effect'

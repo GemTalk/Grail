@@ -5673,10 +5673,11 @@ Object class >> ___grailStoreClassCell___: aSym [
 
 	Written only when the class does not hold it already, so rebuilding a
 	reused canonical class (a reload, an abort and re-import) rewrites nothing
-	of it."
+	of it.  Never through the metaclass's __setattr__ (Object >>
+	___grailStoreClassCell___:put:, #2807)."
 
 	(self ___dynamicClassAttr___: aSym) == self ifTrue: [^ self].
-	self ___pyAttrStore___: aSym put: self.
+	self ___grailStoreClassCell___: aSym put: self.
 	^ self
 
 ]
@@ -15809,6 +15810,36 @@ Object >> ___grailSlotValuesOf___: anInstance [
 				(anInstance @env0:at: pos) ifNotNil: [:v |
 					values @env0:add: (e @env0:asSymbol @env0:-> v)]]].
 	^ values
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailStoreClassCell___: aSym put: aValue [
+	"Store one of a class statement's CLOSURE CELLS on the class it builds:
+	the reader ``___cell_<name>___'' and setter ``___cellSetter_<name>___'' of an
+	enclosing-function variable its methods use, or the ``__class__'' cell
+	(ClassDefAst >> ___emitClosureCellStoresOn:className:saved:savedWrite:,
+	Object class >> ___grailStoreClassCell___:).
+
+	Bookkeeping, not a Python attribute store, so it never reaches the
+	METACLASS.  CPython builds a class without one ``type(cls).__setattr__''
+	call, and ___pyAttrStore___:put: dispatches to a metaclass that defines
+	__setattr__: one that logs saw Grail's internal names, and one that refuses
+	every store -- a pure-Python port of an immutable C type -- made its
+	classes impossible to subclass (#2807).  So the store goes where
+	type.__setattr__ ends: the session overlay of a canonical class, as
+	___pyAttrStore___:put: routes it, else the class's own holder.  The dunder,
+	descriptor and protocol-hook checks that path makes have nothing to do for
+	these names.
+
+	Anything that is not a Python class takes the ordinary store, as before: a
+	metaclass may answer a non-class (test_super test___class___delayed)."
+
+	((self isKindOf: Behavior) and: [self ___respondsTo___: #___dynInstVars___])
+		ifFalse: [^ self ___pyAttrStore___: aSym put: aValue].
+	(self ___classAttrOverlayStore___: self name: aSym value: aValue)
+		ifTrue: [^ aValue].
+	^ self ___classHolderAttrStore___: aSym put: aValue
 
 ]
 

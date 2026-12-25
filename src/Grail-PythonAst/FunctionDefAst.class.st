@@ -1336,6 +1336,15 @@ FunctionDefAst >> ___emitIRDecoratorValue___: deco on: aBuilder [
 				send: #'___moduleAttrLoad___:'
 				to: (CallAst ___irModuleInstanceNodeOn___: aBuilder)
 				with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) } env: 1].
+	"In a DOIT, a name nothing can bind is read at run time, builtins then
+	NameError, as ___printDecoratorNameWith___:name: emits it (plan P5.1).
+	Tested after the module routes, as the IR does, which answer false in a
+	doit; the text tests it first, and the two agree because nothing before it
+	here fires in one."
+	(self ___decoratorNameNeedsRuntimeLookup___: deco) ifTrue: [
+		^ aBuilder
+			send: #'___resolveBuiltinOrSignal___:' to: (aBuilder globalNamed: #NameError)
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: deco) asString } env: 0].
 	(aBuilder leafFor: deco asSymbol) ifNotNil: [:l | ^ aBuilder var: l].
 	^ aBuilder globalNamed: deco asSymbol
 
@@ -2050,8 +2059,9 @@ FunctionDefAst >> ___emitIRNestedFunctionValueOn___: aBuilder [
 	(always a String) and a load by a Smalltalk-literal name (Unicode7) then
 	generated methods differing by literal slots; one copy each makes them
 	identical, whatever the caller's name class."
-	CallAst moduleNameBeingCompiled ifNotNil: [:modName |
+	self ___definingModuleName___ ifNotNil: [:modName |
 		specs add: { #'___pyModuleNamed___:'. { aBuilder obj: modName asString copy }. 0 }].
+	self ___emitIRDoitGlobalsStampOn___: aBuilder into: specs.
 	qual := self ___qualifiedNameFor___: name.
 	qual = name asString ifFalse: [
 		specs add: { #'___pyQualname___:'. { aBuilder obj: qual asString }. 0 }].
@@ -3631,7 +3641,10 @@ FunctionDefAst >> ___irDefTimeDefault___: pname node: aDefaultNode on: aBuilder 
 	def binds the same name.  That is what the text generates -- it runs the
 	default through module name resolution, not the method's -- and without the
 	suppression the emit would answer the very temp the binding is about to
-	fill (`def __getattr__(self, name, getattr=getattr)', the codecs idiom)."
+	fill (`def __getattr__(self, name, getattr=getattr)', the codecs idiom).
+	...and with the def's own frame off the lexical scope stack, for the same
+	reason (___outsideOwnScopeFrameDo___:): a lambda or genexpr in the default
+	is named from the scope around the def (#2930)."
 	owner := self ___irMethodMode___ ifTrue: [self ___defaultOwnerClassName___] ifFalse: [nil].
 	owner notNil ifTrue: [
 		| probe privateName |
@@ -3647,11 +3660,13 @@ FunctionDefAst >> ___irDefTimeDefault___: pname node: aDefaultNode on: aBuilder 
 					aBuilder definingClassNode } env: 0].
 		^ aBuilder ifNilValue: probe
 			then: [aBuilder add: (aBuilder withoutLocalsDo: [
-				aDefaultNode ___emitIRValueOn___: aBuilder])]].
+				self ___outsideOwnScopeFrameDo___: [
+					aDefaultNode ___emitIRValueOn___: aBuilder]])]].
 	key := (self ___moduleDefaultKeyFor___: pname) asSymbol.
 	blk := aBuilder inBlockDo: [
 		aBuilder add: (aBuilder withoutLocalsDo: [
-			aDefaultNode ___emitIRValueOn___: aBuilder])].
+			self ___outsideOwnScopeFrameDo___: [
+				aDefaultNode ___emitIRValueOn___: aBuilder]])].
 	aBuilder atNode: self.
 	^ aBuilder send: #'___moduleDefaultAt:compute:' to: aBuilder selfNode
 		with: { aBuilder obj: key. blk } env: 0
@@ -4558,8 +4573,9 @@ FunctionDefAst >> ___irNestedDecoratorRefusal___: deco locals: localNames [
 		and: [CallAst classBodyDecoratorScope value includes: deco asSymbol])
 			ifTrue: [^ #'nestedDef:decorator-classBodySibling'].
 	(self ___decoratorNameIsModuleGlobal___: deco) ifTrue: [^ nil].
-	(self ___decoratorNameNeedsRuntimeLookup___: deco)
-		ifTrue: [^ #'nestedDef:decorator-doitLookup'].
+	"A doit's name nothing binds is its runtime lookup
+	(___emitIRDecoratorValue___:on:, plan P5.1)."
+	(self ___decoratorNameNeedsRuntimeLookup___: deco) ifTrue: [^ nil].
 	"A name nothing static binds -- a star import, ``globals().update'', a
 	binding made at run time -- is the text's late module-name read
 	(___printDecoratorNameOn___:name:, #1517), which ___emitIRDecoratorValue___:on:
@@ -4988,7 +5004,7 @@ FunctionDefAst >> ___irReassignedParamNames___ [
 	-- paramNeedsTemp:assigned:instVars: over assignedNamesInBody plus
 	deletedNamesInSubtree (a ``del'' is a store of nil to the temp)."
 
-	| assigned deleted nonlocals |
+	| assigned deleted nonlocals classReads |
 	assigned := self assignedNamesInBody.
 	deleted := self deletedNamesInSubtree.
 	"A parameter a NESTED def declares ``nonlocal'' is written by that def's
@@ -4998,10 +5014,16 @@ FunctionDefAst >> ___irReassignedParamNames___ [
 	shape and fails to compile it (its closure-cell setter writes the bare
 	argument, CompileError 1001); the IR does the transport."
 	nonlocals := self ___irNestedNonlocalNames___.
+	"...and so is one a NESTED CLASS reads: the class statement stores a setter
+	cell for it (#2919), which writes the same leaf, and the def's own reads
+	must see that write -- as the text path's temp does
+	(namesReadInNestedClassesInSubtree)."
+	classReads := self namesReadInNestedClassesInSubtree.
 	^ (self ___irBuildParamNames___ select: [:p |
 		(assigned includes: p asSymbol) or: [(assigned includes: p asString)
 			or: [(deleted includes: p asSymbol) or: [(deleted includes: p asString)
-			or: [nonlocals includes: p asString]]]]])
+			or: [(nonlocals includes: p asString)
+			or: [classReads includes: p asSymbol]]]]]])
 		collect: [:p | p asString]
 
 ]
@@ -5812,6 +5834,35 @@ FunctionDefAst >> ___noteNamesIn___: aScope [
 
 ]
 
+{ #category : 'Grail-IR Codegen' }
+FunctionDefAst >> ___outsideOwnScopeFrameDo___: aBlock [
+	"Evaluate aBlock with this def's frame, and any above it, off the lexical
+	scope stack (CallAst class >> ___scopeStack___), then put them back.
+
+	A default is evaluated in the scope AROUND the def, so a lambda or genexpr
+	written in one is named from there: ``def d(x=lambda: 0)'' gives
+	``<lambda>'', and a method's gives ``C.<lambda>''.  An IR method build
+	pushes the def's frame around the WHOLE method (___installIRMethodOn___:),
+	the parameter binding included, so the default's fallback -- the inline
+	expression a method runs when the def-time memo has nothing, which is
+	every call in a session that BINDS a committed module rather than running
+	its body -- named it ``d.<locals>.<lambda>'' (#2930).  The text pushes the
+	frame around the body statements only (printBodyOn:), so its fallback
+	never had the def on the stack."
+
+	| stack index saved |
+	stack := CallAst ___scopeStack___.
+	stack isNil ifTrue: [^ aBlock value].
+	index := stack findFirst: [:frame | (frame at: 1) == self].
+	index = 0 ifTrue: [^ aBlock value].
+	saved := stack copyFrom: index to: stack size.
+	CallAst ___restoreScopeDepth___: index - 1.
+	^ aBlock ensure: [
+		CallAst ___restoreScopeDepth___: index - 1.
+		CallAst ___scopeStack___ addAll: saved]
+
+]
+
 { #category : 'Grail-code generation' }
 FunctionDefAst >> ___parameterLoadNodes___ [
 	"A read of each of this def's parameters, in CPython's co_varnames order
@@ -6528,7 +6579,16 @@ FunctionDefAst >> ___valueDefHeaderContains___: aNode [
 	enclosing scope evaluates -- rather than its body or annotations?  Asked
 	of a def a class body builds as a value (CallAst classBodyValueDefNode),
 	whose header reads the class namespace (NameAst >> ___emitIRValueOn___:,
-	plan P3.7)."
+	plan P3.7).
+
+	A node hanging directly off the def's ArgumentsAst that is not a parameter
+	is a default too, whether or not the parser made it: a bare ``eval(src)''
+	default stands for ``eval(src, globals(), locals())'' in a class body
+	(CallAst >> ___classBodyEvalExecCall___), and that call is parented in the
+	original's place, so a walk from inside it never meets the original.
+	Missing it, the locals() read the class-body namespace for its names as
+	the def's own body would, past the class: NameError at module level, and
+	the module's global of the name inside a function (#3036)."
 
 	| header node |
 	header := IdentitySet new.
@@ -6538,6 +6598,8 @@ FunctionDefAst >> ___valueDefHeaderContains___: aNode [
 	node := aNode.
 	[node notNil and: [node ~~ self]] whileTrue: [
 		(header includes: node) ifTrue: [^ true].
+		(args notNil and: [node parent == args and: [(node isKindOf: ArgAst) not]])
+			ifTrue: [^ true].
 		node := node parent].
 	^ false
 
@@ -7037,6 +7099,29 @@ FunctionDefAst >> collectDeletedNamesFrom: node into: aSet [
 	node class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
 			self collectDeletedNamesFrom: (node instVarAt: i) into: aSet]].
+
+]
+
+{ #category : 'Module Method Compilation' }
+FunctionDefAst >> collectNestedClassNamesFrom: node into: aSet inClass: inClass [
+	"Recursive walk collecting into aSet every bare name read or written inside
+	a class statement beneath this def -- the walk of
+	collectNonlocalNamesFrom:into:, counting a NameAst only once it is inside a
+	ClassDefAst."
+
+	| nowInClass |
+	node isNil ifTrue: [^ self].
+	node isString ifTrue: [^ self].
+	(node isKindOf: SequenceableCollection) ifTrue: [
+		node do: [:each | self collectNestedClassNamesFrom: each into: aSet inClass: inClass].
+		^ self].
+	(node isKindOf: AbstractNode) ifFalse: [^ self].
+	nowInClass := inClass or: [node isKindOf: ClassDefAst].
+	(nowInClass and: [node isKindOf: NameAst]) ifTrue: [
+		node id ifNotNil: [:n | aSet add: n asSymbol]].
+	node class allInstVarNames doWithIndex: [:nameSym :i |
+		nameSym == #parent ifFalse: [
+			self collectNestedClassNamesFrom: (node instVarAt: i) into: aSet inClass: nowInClass]]
 
 ]
 
@@ -8600,6 +8685,15 @@ FunctionDefAst >> generateModuleMethodSourceOn: aStream [
 			assignedNames := (IdentitySet withAll: assignedNames)
 				addAll: self nonlocalDeclaredNamesInSubtree;
 				yourself].
+		"...and so does a name a NESTED CLASS reads: its class statement stores
+		a setter cell for every enclosing variable its methods use, so that
+		``m.__closure__[i].cell_contents = v'' writes it (#2919), and that
+		setter assigns the parameter (ClassDefAst >>
+		___emitClosureCellStoresOn:className:saved:savedWrite:)."
+		self namesReadInNestedClassesInSubtree isEmpty ifFalse: [
+			assignedNames := (IdentitySet withAll: assignedNames)
+				addAll: self namesReadInNestedClassesInSubtree;
+				yourself].
 		needsTemp := paramNames collect: [:each |
 			canOptimise
 				ifTrue: [self paramNeedsTemp: each assigned: assignedNames instVars: instVarNames]
@@ -9550,6 +9644,29 @@ FunctionDefAst >> name [
 { #category : 'Grail-printing' }
 FunctionDefAst >> name: newValue [
 	name := newValue
+
+]
+
+{ #category : 'Module Method Compilation' }
+FunctionDefAst >> namesReadInNestedClassesInSubtree [
+	"The IdentitySet of names that appear inside a class statement anywhere
+	beneath this def.
+
+	A third twin of deletedNamesInSubtree and nonlocalDeclaredNamesInSubtree,
+	for the same reason: a class statement stores a SETTER cell for every
+	enclosing variable its methods use, not only the ones they assign (#2919),
+	and that setter assigns this def's name -- so a parameter it names needs a
+	writable temp, a Smalltalk method argument being read-only.
+
+	OVER-APPROXIMATES, as its twins do: every name in the class counts,
+	whatever scope it resolves to.  The cost is one needless temp copy; a miss
+	is a module that will not compile.  Asked once per def while its source is
+	generated."
+
+	| names |
+	names := IdentitySet new.
+	self collectNestedClassNamesFrom: body into: names inClass: false.
+	^ names
 
 ]
 

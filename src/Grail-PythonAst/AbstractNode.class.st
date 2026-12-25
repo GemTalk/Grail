@@ -1574,6 +1574,36 @@ AbstractNode >> ___emitIRClassObjectOn___: aBuilder [
 ]
 
 { #category : 'Grail-IR Codegen' }
+AbstractNode >> ___emitIRDoitGlobalsStampOn___: aBuilder into: specs [
+	"___emitModuleStampOn___:'s second half, for a def's or a lambda's IR stamp
+	cascade (plan P5.1): in a DOIT's own code, ``___pyDoitGlobals___:'' with the
+	exec's scope, read through the doit's ``___pyGlobals___'' handle, which is
+	what ``__globals__'' answers (#2783).  Not in a method's source, for the
+	reason ___emitModuleStampOn___: gives.  Nothing outside a doit."
+
+	(self ___compilingDoitGlobals___ notNil and: [self ___isInAClassMethod___ not])
+		ifFalse: [^ self].
+	aBuilder doitGlobalsVar ifNotNil: [:globals |
+		specs add: { #'___pyDoitGlobals___:'. { globals }. 0 }]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+AbstractNode >> ___emitIRDoitGlobalStoreOf___: aNameSymbol from: aValueNode on: aBuilder [
+	"``global x; x = v'' in a def a DOIT holds (plan P5.1): the exec's scope and
+	the globals dict it was handed, through ``NameError @env0:___storeDoitGlobal___:
+	'x' value: v scope: ___pyGlobals___'' -- AssignAst's text, send for send.
+	Answers the node, as ___emitIRModuleScopeStoreOf___:from:on: does."
+
+	^ aBuilder
+		send: #'___storeDoitGlobal___:value:scope:'
+		to: (aBuilder globalNamed: #NameError)
+		with: { aBuilder obj: aNameSymbol asString. aValueNode. aBuilder doitGlobalsVar }
+		env: 0
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 AbstractNode >> ___emitIRElementsArrayOn___: aBuilder elts: aCollection [
 	"The Array of aCollection's values, as the text builds it: a brace literal
 	``{ a. b }'' when no element is a ``*x'' splat, else printArgumentsArrayOn:'s
@@ -1772,6 +1802,10 @@ AbstractNode >> ___emitIRModuleScopeStoreOf___: aNameSymbol from: aValueNode on:
 
 	| sym moduleRoute |
 	sym := aNameSymbol asSymbol.
+	"A DOIT's ``global'' name first: ___nameStoreRoutesToModule___: answers
+	false there, having no module class (plan P5.1)."
+	(self ___nameStoreRoutesToDoitGlobals___: sym) ifTrue: [
+		^ self ___emitIRDoitGlobalStoreOf___: sym from: aValueNode on: aBuilder].
 	moduleRoute := self ___nameStoreRoutesToModule___: sym.
 	moduleRoute ifTrue: [
 		^ aBuilder
@@ -1800,8 +1834,13 @@ AbstractNode >> ___emitIRModuleStoreOf___: aNode to: aNameAst on: aBuilder [
 	``<Mod> ___instance___'' in a class method -- beside the copy in
 	___emitIRModuleReceiverOn___:; the two agreed, and two copies of a rule that
 	must not drift is how the store and the delete came to disagree once
-	already.  One reader now."
+	already.  One reader now.
 
+	A DOIT has no module instance: its ``global'' store is the exec's
+	(___emitIRDoitGlobalStoreOf___:from:on:, plan P5.1)."
+
+	(aNameAst ___nameStoreRoutesToDoitGlobals___: aNameAst id) ifTrue: [
+		^ self ___emitIRDoitGlobalStoreOf___: aNameAst id from: aNode on: aBuilder].
 	^ aBuilder
 		send: #dynamicInstVarAt:put:
 		to: (self ___emitIRModuleReceiverOn___: aBuilder)
@@ -3891,6 +3930,21 @@ AbstractNode >> ___nameStoreRoutesToClassCell___: aNameSymbol [
 		node := node parent].
 	node isNil ifTrue: [^ false].
 	^ self ___enclosingFunctionLocalBeyondClass___: aNameSymbol asSymbol
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+AbstractNode >> ___nameStoreRoutesToDoitGlobals___: aNameSymbol [
+	"Does a store of aNameSymbol here go to a DOIT's globals -- ``global x'' in
+	the nearest enclosing scope of code an exec() compiles, which has a
+	``___pyGlobals___'' handle -- rather than to a leaf?  The doit's half of
+	___nameStoreRoutesToModule___:, which answers false in a doit (there is no
+	module class); the text's AssignAst and DeleteAst doit branches ask the
+	same question."
+
+	^ ModuleAst compilingDoitScope notNil
+		and: [ModuleAst compilingDoitGlobalsAssociation notNil
+		and: [self ___nearestEnclosingScopeDeclaresGlobal___: aNameSymbol asSymbol]]
 
 ]
 

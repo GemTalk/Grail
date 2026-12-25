@@ -290,8 +290,9 @@ LambdaAst >> ___emitIRLambdaBlockOn___: aBuilder [
 	aBuilder atNode: self.
 	specs := OrderedCollection new.
 	specs add: { #'___pyNamed___:'. { aBuilder obj: '<lambda>' }. 0 }.
-	CallAst moduleNameBeingCompiled ifNotNil: [:modName |
+	self ___definingModuleName___ ifNotNil: [:modName |
 		specs add: { #'___pyModuleNamed___:'. { aBuilder obj: modName asString }. 0 }].
+	self ___emitIRDoitGlobalsStampOn___: aBuilder into: specs.
 	qual := CallAst ___qualnameFor___: self name: '<lambda>'.
 	qual = '<lambda>' ifFalse: [
 		specs add: { #'___pyQualname___:'. { aBuilder obj: qual asString }. 0 }].

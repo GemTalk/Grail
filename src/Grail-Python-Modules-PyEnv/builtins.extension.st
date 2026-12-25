@@ -6361,12 +6361,21 @@ builtins >> ___isInstanceSingle___: anObject of: aClass [
 		``metaclass='': the question was previously ``issubclass(type, M)'',
 		which is False for every M, so this branch would have changed nothing.
 		The isinstance(x, type) reading is settled far above and never gets
-		here."
+		here.
+
+		The metaclass's MRO, not just its superclass chain, as CPython's
+		PyType_IsSubtype reads tp_mro: a class whose metaclass is
+		``Meta3(Meta1, Meta2)'' is an instance of Meta2, which the merge copies
+		onto Meta3 and puts on no chain (#3139)."
 		(anObject isKindOf: Behavior) ifTrue: [
-			| mc |
+			| mc il |
 			mc := anObject ___pyMetaclass___.
 			(mc @env0:notNil and: [mc isKindOf: Behavior]) ifTrue: [
-				result := (mc == aClass) or: [mc @env0:inheritsFrom: aClass]]]].
+				result := (mc == aClass) or: [mc @env0:inheritsFrom: aClass].
+				result ifFalse: [
+					il := Python @env0:at: #importlib otherwise: nil.
+					il == nil ifFalse: [
+						result := (il @env0:___mroOf___: mc) @env0:includes: aClass]]]]].
 	result ifFalse: [
 		"Walk the metaclass chain (not just the own method dict) for
 		``__instancecheck__:'' — ABCs define it once on a base
@@ -9454,10 +9463,10 @@ builtins >> _eval: positional kw: kwargs [
 	exec() has honoured compile()'s second argument since the registry existed;
 	eval() never did, so ``eval(compile(src, 'sums.py', 'eval'))'' reported its
 	frames as '<grail>' where the same source through exec() reported 'sums.py'.
-	Nil when eval() was handed a bare string, which is the common case and keeps
-	the placeholder."
-	filename := self ___grailCompiledFilenameRegistry___ @env0:at: source
-		otherwise: nil.
+	A bare string, the common case, is '<string>' as in CPython (#3163); it
+	kept the '<grail>' placeholder, which Grail reads as no file at all."
+	filename := (self ___grailCompiledFilenameRegistry___ @env0:at: source
+		otherwise: nil) @env0:ifNil: ['<string>'].
 	"...and only NOW is the leading whitespace stripped.  The registry above
 	is keyed by the source OBJECT, so stripping first handed it a copy, the
 	probe missed, and a code object compiled in ``exec'' mode was run as a
@@ -9832,7 +9841,12 @@ builtins >> _exec: positional kw: kwargs [
 	sourcePath is what every PyCode emitter reads for co_filename, and it is nil
 	on this path -- exec'd code has no file -- so the frames came out named
 	'<grail>'.  Restored afterwards rather than cleared, since exec() can be
-	called from inside a module compilation."
+	called from inside a module compilation.
+
+	A STRING compile() never saw is '<string>', CPython's name for it (#3163).
+	It used to leave sourcePath alone, so the code was named '<grail>', the
+	marker Grail's frame walk reads as no file at all, or, for an exec run
+	inside a module compilation, whatever path that compilation had set."
 	"INSTALL THE ``__builtins__'' OVERRIDE, if the globals mapping carries one.
 	CPython takes a piece of code's builtins namespace from its globals, so
 	``{'__builtins__': {}}'' is how source is run with no builtins at all.
@@ -9852,8 +9866,9 @@ builtins >> _exec: positional kw: kwargs [
 		self ___grailExecGlobals___: globalsDict.
 		self ___grailExecLocals___: localsDict.
 		self ___grailOptimizeLevel___: optLevel.
-		(self ___grailCompiledFilenameRegistry___ @env0:at: source otherwise: nil)
-			ifNotNil: [:fn | CallAst @env0:sourcePath: fn].
+		CallAst @env0:sourcePath:
+			((self ___grailCompiledFilenameRegistry___ @env0:at: source otherwise: nil)
+				@env0:ifNil: ['<string>']).
 		self ___grailDoitScope___: scope.
 		lineMap @env0:ifNotNil: [:m |
 			SessionTemps @env0:current @env0:at: #'GrailPendingLineMap' put: m].

@@ -3920,9 +3920,27 @@ def classify_class_attrs(cls):
     # type(Enum) are both EnumType, type(object) is type, and type is dropped --
     # so this yields (EnumType,) exactly as upstream.  It does NOT reproduce a
     # metaclass HIERARCHY (``class MetaB(MetaA)`` would contribute only MetaB),
-    # which is fair here because Grail does not model one: see
-    # object >> ___pyMetaclass___.
+    # nor the second base of ``class Meta3(Meta1, Meta2)``.
+    #
+    # So the metaclass's own MRO comes first, in CPython's order, keeping only
+    # the entries whose MRO reaches ``type``: a Python metaclass and its bases,
+    # Meta3, Meta1 and Meta2, and none of the GemStone classes an enum's
+    # EnumType leaks.  The order matters, since the last metaclass whose
+    # __getattr__ produces the value is credited with it
+    # (test_classify_VirtualAttribute_multi_classes, #3139).
     metamro = []
+    try:
+        _meta_mro = getmro(type(cls))
+    except Exception:
+        _meta_mro = ()
+    for _m in _meta_mro:
+        if _m is type or _m is object:
+            continue
+        try:
+            if type in getmro(_m):
+                metamro.append(_m)
+        except Exception:
+            pass
     for _c in (cls,) + tuple(mro):
         _m = type(_c)
         if _m is not type and _m is not object and _m not in metamro:

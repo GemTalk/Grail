@@ -889,14 +889,15 @@ except ZeroDivisionError as e:
     r = [f.filename for f in traceback.extract_tb(e.__traceback__)]
 r
 ') asArray collect: [:each | each asString]) = #( '<grail>' 'sums.py' ).
-	"A bare string keeps the placeholder, as it always did."
+	"A bare string is '<string>', CPython's name for it (#3163).  It kept the
+	'<grail>' placeholder, which Grail reads as no file at all."
 	self assert: ((self eval: 'try:
     eval("1/0")
 except ZeroDivisionError as e:
     import traceback
     r = [f.filename for f in traceback.extract_tb(e.__traceback__)]
 r
-') asArray collect: [:each | each asString]) = #( '<grail>' '<grail>' )
+') asArray collect: [:each | each asString]) = #( '<grail>' '<string>' )
 
 ]
 
