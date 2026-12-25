@@ -325,6 +325,34 @@ def skip_unless_working_chmod(test):
     msg = "requires working os.chmod()"
     return test if ok else unittest.skip(msg)(test)
 
+
+class save_mode:
+    """Context manager restoring the mode (permissions) of *path* on exit
+    (CPython os_helper.save_mode), written as a plain class like the others
+    here.  With quiet=True a failed restore is a RuntimeWarning instead of
+    an error."""
+
+    def __init__(self, path, *, quiet=False):
+        self.path = path
+        self.quiet = quiet
+        self.saved_mode = None
+
+    def __enter__(self):
+        self.saved_mode = os.stat(self.path)
+        return None
+
+    def __exit__(self, *exc):
+        try:
+            os.chmod(self.path, self.saved_mode.st_mode)
+        except OSError as e:
+            if not self.quiet:
+                raise
+            import warnings
+            warnings.warn(f'tests may fail, unable to restore the mode of '
+                          f'{self.path!r} to {self.saved_mode.st_mode}: {e}',
+                          RuntimeWarning, stacklevel=2)
+        return False
+
 class FakePath:
     """Simple implementation of the path protocol.
 
