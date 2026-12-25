@@ -767,6 +767,19 @@ PyStrSurrogate >> _encode: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Placeholders' }
+PyStrSurrogate >> _format: positional kw: kwargs [
+	"``s.format(*args, **kw)'' on a template holding surrogates (#2975), as
+	___formatViaPlaceholders___:positional:kw: runs it.  Without it this
+	spelling, the unary one and format_map reached the wrapped-value path
+	(___strValue___), which refuses.  The fixed-arity spellings -- ``format:'',
+	``format:_:'' -- reach doesNotUnderstand:, which sends them the same way
+	(___placeholderSend___:args:)."
+
+	^ self @env0:___viaPlaceholders___: #format positional: positional kw: kwargs
+
+]
+
 { #category : 'Grail-Python Protocol' }
 PyStrSurrogate >> casefold [
 
@@ -817,6 +830,23 @@ PyStrSurrogate >> endswith: suffix _: start [
 PyStrSurrogate >> endswith: suffix _: start _: end [
 
 	^ self ___affix___: suffix start: start end: end atEnd: true
+
+]
+
+{ #category : 'Grail-Placeholders' }
+PyStrSurrogate >> format [
+	"``s.format()'': see _format:kw:."
+
+	^ self @env0:___viaPlaceholders___: #format positional: #() kw: nil
+
+]
+
+{ #category : 'Grail-Placeholders' }
+PyStrSurrogate >> format_map: mapping [
+	"``s.format_map(mapping)'': see _format:kw:.  The mapping is passed on
+	untouched, so its own __getitem__ answers each field."
+
+	^ self @env0:___viaPlaceholders___: #format_map positional: { mapping } kw: nil
 
 ]
 

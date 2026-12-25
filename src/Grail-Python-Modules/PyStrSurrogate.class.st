@@ -370,7 +370,7 @@ PyStrSurrogate class >> ___viaPlaceholderNames___ [
 	^ #(#replace #split #rsplit #find #rfind #index #rindex #count
 		#strip #lstrip #rstrip #partition #rpartition #removeprefix #removesuffix
 		#splitlines #ljust #rjust #center #zfill #expandtabs
-		#title #capitalize #swapcase #join
+		#title #capitalize #swapcase #join #format #format_map #__mod__
 		#isalpha #isalnum #isdecimal #isdigit #isnumeric #isidentifier
 		#isprintable #isspace #islower #isupper #istitle #isascii)
 
@@ -502,6 +502,48 @@ PyStrSurrogate >> ___firstUnescapableSurrogate___ [
 	^ codePoints @env0:findFirst: [:cp |
 		(self @env0:___isSurrogate___: cp)
 			@env0:and: [(cp @env0:between: 16rDC80 and: 16rDCFF) @env0:not]]
+
+]
+
+{ #category : 'Grail-Placeholders' }
+PyStrSurrogate >> ___formatViaPlaceholders___: aName positional: args kw: kwargs [
+	"str.format, str.format_map or ``%'' on a template holding surrogates
+	(#2975).
+
+	Only the TEMPLATE is swapped for placeholders.  The arguments are
+	formatted as themselves: swapped, a ``!r'' or ``%r'' of a surrogate str
+	would show its placeholder's escape, which nothing maps back, and a
+	mapping must keep its own __getitem__.  So the answer can hold an
+	argument's own surrogates beside the template's placeholders, and
+	___restore___:inverse: swaps the placeholders back in either kind of str.
+
+	The placeholders avoid every code point of the template and of each str
+	argument -- a tuple's elements, a dict's values -- so none of those comes
+	back as a surrogate.  A keyword's name is swapped like the template,
+	because the field that names it is template text."
+
+	| operands map inverse carrier newKw result |
+	operands := OrderedCollection new.
+	operands add: self.
+	args do: [:a |
+		self ___addStrOperandsIn___: a to: operands.
+		(a isKindOf: KeyValueDictionary) ifTrue: [
+			a valuesDo: [:v | self ___addStrOperandsIn___: v to: operands]]].
+	(kwargs notNil and: [kwargs ~~ None]) ifTrue: [
+		kwargs valuesDo: [:v | self ___addStrOperandsIn___: v to: operands]].
+	map := self ___placeholderMapFor___: operands.
+	inverse := Dictionary new.
+	map keysAndValuesDo: [:k :v | inverse at: v put: k].
+	carrier := self ___carrierFor___: self map: map.
+	newKw := (kwargs isNil or: [kwargs == None]) ifTrue: [nil] ifFalse: [
+		| d |
+		d := kwargs class new.
+		kwargs keysAndValuesDo: [:k :v | d at: (self ___carrierFor___: k map: map) put: v].
+		d].
+	result := aName == #__mod__
+		ifTrue: [carrier @env1:__mod__: (args at: 1)]
+		ifFalse: [(carrier @env1:___pyAttrLoad___: aName) @env1:value: args value: newKw].
+	^ self ___restore___: result inverse: inverse
 
 ]
 
@@ -708,6 +750,11 @@ PyStrSurrogate >> ___restore___: aResult inverse: inverse [
 
 	| cps hit |
 	inverse isEmpty ifTrue: [^ aResult].
+	"A str that kept an argument's own surrogates: format and ``%'' swap only
+	the template (___formatViaPlaceholders___:positional:kw:)."
+	(aResult isKindOf: PyStrSurrogate) ifTrue: [
+		^ PyStrSurrogate ___fromCodePoints___: (aResult ___codePoints___ collect: [:cp |
+			inverse at: cp ifAbsent: [cp]])].
 	(aResult isKindOf: CharacterCollection) ifTrue: [
 		hit := false.
 		cps := OrderedCollection new.
@@ -937,6 +984,8 @@ PyStrSurrogate >> ___viaPlaceholders___: aName positional: positional kw: kwargs
 	element is an operand like any other."
 	(aName == #join and: [args size = 1]) ifTrue: [
 		args := { (args at: 1) ___pyStarToArray___ }].
+	(#(#format #format_map #__mod__) includes: aName) ifTrue: [
+		^ self ___formatViaPlaceholders___: aName positional: args kw: kwargs].
 	operands := OrderedCollection new.
 	operands add: self.
 	args do: [:a | self ___addStrOperandsIn___: a to: operands].
