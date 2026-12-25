@@ -678,20 +678,14 @@ class _MethodTypeMeta(type):
     CPython's line is implementation language: a METHOD object (Python-level,
     carries ``__func__``) is a MethodType; a BUILTIN bound to something
     carries ``__self__`` but no ``__func__`` and is not.  Grail's BoundMethod
-    carries both for everything it binds, so the same line has to be drawn
-    from what the binding is FOR:
-
-      * bound to a MODULE: that is Grail's spelling of a plain function --
-        CPython does not bind those at all.  Not a method;
-      * ``__func__`` owned by the Smalltalk kernel (qualname beginning
-        'Object class.'): Grail's spelling of a C builtin --
-        ``object.__init_subclass__`` read through any class is the case in
-        play.  CPython classifies those builtin_function_or_method, so: not
-        a method;
-      * anything else carrying both attributes is a real bound method --
-        an instance method read off an instance, a classmethod read off its
-        class, or an implicit classmethod like a class-defined
-        __init_subclass__.
+    carries both for everything it binds, so the line is drawn from what the
+    binding is FOR, and type() reports the result (BoundMethod >> __class__,
+    MethodBinding >> __class__, issue #1436): a def bound to its MODULE is a
+    function, a ``__func__`` owned by the Smalltalk kernel is a builtin
+    (``object.__init_subclass__`` read through any class), and an instance
+    method read off an instance, a classmethod read off its class or a
+    class-defined __init_subclass__ is a method.  So this asks type(), and
+    then, as CPython's isinstance does, ``__class__``.
 
     PEP 702's @deprecated branches on exactly this check to decide whether a
     class's existing __init_subclass__ is a Python-level hook (unwrap
@@ -711,14 +705,22 @@ class _MethodTypeMeta(type):
         # (#3092).
         if type(obj) in (FunctionType, BuiltinFunctionType, MethodWrapperType):
             return False
-        func = getattr(obj, '__func__', None)
-        if func is None or not hasattr(obj, '__self__'):
+        # Anything else is a method only if it SAYS so through __class__, as
+        # CPython's isinstance asks (a Mock with a method as its spec).  It
+        # used to be enough to carry __func__ and __self__, which was how
+        # Grail's bound methods were told apart before they reported a type.
+        # They all report one now, and are settled above; what still reached
+        # that test was any object whose __getattr__ answers every name --
+        # mock's ``sentinel'', a Mock, a proxy -- and mock then took it for a
+        # method and asked inspect.signature for the signature of something
+        # that is not callable (testhelpers
+        # test_autospec_getattr_partial_function, testpatch
+        # test_create_and_specs and test_spec_set_true).
+        try:
+            claimed = obj.__class__
+        except AttributeError:
             return False
-        if isinstance(obj.__self__, ModuleType):
-            return False
-        if getattr(func, '__qualname__', '').startswith('Object class.'):
-            return False
-        return True
+        return claimed is cls
 
 
 class MethodType(metaclass=_MethodTypeMeta):
