@@ -288,8 +288,8 @@ def _grail_needs_method_rebind(x):
     handed back as-is, still pointing at the ORIGINAL receiver
     (test_copy.py's test_deepcopy_bound_method: ``g.b.__self__ is g'').
 
-    Discriminate on the RECEIVER instead, which does differ: a function is
-    bound to its MODULE, a classmethod / staticmethod to a CLASS, and a
+    Discriminate on the RECEIVER instead, which does differ: a function has
+    no __self__, a classmethod / staticmethod is bound to a CLASS, and a
     built-in method to a value whose own type deepcopy already treats as
     atomic or copies itself (``[].append'' -- atomic in CPython, where it is
     a builtin_function_or_method).  What is left is the instance-bound form,

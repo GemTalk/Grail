@@ -965,6 +965,47 @@ BoundMethod >> ___lacksAnnotations___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+BoundMethod >> ___lacksAttribute___: aName [
+	"True when CPython's object for this callable has no attribute aName,
+	though this class answers it for the others it stands for:
+
+	  * __get__ for a builtin or a method-wrapper (___lacksDescriptorGet___,
+	    #3105);
+	  * __self__ for a Python function.  CPython's function is bound to
+	    nothing; Grail's module-level def answers its module and a
+	    staticmethod's function its class, so pydoc took one for bound and
+	    stripped the first parameter from its text signature
+	    (test_pydoc test_overridden_text_signature), and code that asks
+	    ``hasattr(f, '__self__')'' to find a bound method found every
+	    function (#2635);
+	  * __func__ for anything but a Python method: a function, a builtin
+	    and a method-wrapper have none.  Except a callable bound to a class
+	    that Grail prints as a bound method rather than a built-in one
+	    (___isBuiltinTypesClassMethod___): a Smalltalk class's method standing
+	    in for one CPython writes in Python, which Grail's type name calls a
+	    builtin -- ``Color.__len__'' is EnumType's def in enum.py, a bound
+	    method there, and inspect and pydoc reach its function through
+	    __func__ for its module.
+
+	It is a question about the TYPE.  A function has a __dict__, and a name
+	stored there is answered (___loadLackedAttribute___:).  Otherwise
+	___pyAttrLoad___: refuses each and __dir__ leaves it out.  Smalltalk
+	callers send __self__ and __func__ directly and are unaffected."
+
+	| sym kind |
+	sym := aName @env0:asSymbol.
+	sym == #'__get__' ifTrue: [^ self ___lacksDescriptorGet___].
+	sym == #'__self__' ifTrue: [^ self ___pyTypeNameForError___ @env0:= 'function'].
+	sym == #'__func__' ifFalse: [^ false].
+	kind := self ___pyTypeNameForError___.
+	kind @env0:= 'method' ifTrue: [^ false].
+	^ (kind @env0:= 'builtin_function_or_method'
+		and: [(receiver @env0:isKindOf: Class)
+		and: [self ___isBuiltinTypesClassMethod___ @env0:not]]) @env0:not
+
+]
+
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> ___lacksDescriptorGet___ [
 	"True when CPython's object for this callable has no __get__ (#3105): a
@@ -974,6 +1015,24 @@ BoundMethod >> ___lacksDescriptorGet___ [
 	takes the value for a member."
 
 	^ self ___isBuiltinCallable___ and: [self ___isClassOwnSlotWrapper___ @env0:not]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___loadLackedAttribute___: aSym [
+	"___pyAttrLoad___:'s answer for a name that CPython's type for this
+	callable does not define (___lacksAttribute___:).  A function has a
+	__dict__, so ``f.__self__ = 1'' stores the name there and a read answers
+	it, as in CPython; otherwise the name is missing.
+
+	Out of line because ___pyAttrLoad___: is in every Python recursion, and
+	its frame's width sets how deep one can go."
+
+	(self @env0:dynamicInstanceVariables @env0:includesIdentical: aSym @env0:asSymbol)
+		ifTrue: [^ self @env0:dynamicInstVarAt: aSym @env0:asSymbol].
+	^ AttributeError @env0:___signalAttr___: aSym @env0:asSymbol on: self
+		message: '''' @env0:, self ___pyTypeNameForError___
+			@env0:, ''' object has no attribute ''' @env0:, aSym @env0:asString @env0:, ''''
 
 ]
 
@@ -1278,17 +1337,14 @@ BoundMethod >> ___pyAttrLoad___: aSym [
 	is its own __func__.  When the function misses too the method's own error
 	stands.
 
-	A builtin and a method-wrapper have no __get__ (___lacksDescriptorGet___),
-	though the class answers one for functions and methods: ``hasattr(len,
-	'__get__')'' is False in CPython (#3105)."
+	A builtin and a method-wrapper have no __get__, a function no __self__,
+	and only a method has __func__ (___lacksAttribute___:), though the class
+	answers all three: ``hasattr(len, '__get__')'' and ``hasattr(f,
+	'__self__')'' are False in CPython (#3105, #2635)."
 
 	| fn val |
-	((aSym @env0:size @env0:= 7) @env0:and: [aSym @env0:asSymbol == #'__get__'])
-		ifTrue: [
-			self ___lacksDescriptorGet___ ifTrue: [
-				^ AttributeError @env0:___signalAttr___: #'__get__' on: self
-					message: '''' @env0:, self ___pyTypeNameForError___
-						@env0:, ''' object has no attribute ''__get__''']].
+	((aSym @env0:size @env0:between: 7 and: 8) @env0:and: [self ___lacksAttribute___: aSym])
+		ifTrue: [^ self ___loadLackedAttribute___: aSym].
 	^ [super ___pyAttrLoad___: aSym]
 		@env0:on: AttributeError
 		do: [:ex |
@@ -1882,15 +1938,17 @@ BoundMethod >> __dict__ [
 
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> __dir__ [
-	"Object's listing, less ``__get__'' for a builtin or a method-wrapper,
-	whose CPython types have none (___lacksDescriptorGet___, #3105)."
+	"Object's listing, less what CPython's type for this callable lacks:
+	``__get__'' for a builtin or a method-wrapper, ``__self__'' for a
+	function, ``__func__'' for all but a method (___lacksAttribute___:) --
+	unless the function stores the name itself, in its __dict__."
 
-	| names |
-	names := super __dir__.
-	self ___lacksDescriptorGet___ ifFalse: [^ names].
-	^ names @env0:reject: [:n |
+	^ super __dir__ @env0:reject: [:n |
 		(n @env0:isKindOf: CharacterCollection)
-			@env0:and: [n @env0:asString @env0:= '__get__']]
+			@env0:and: [(#('__get__' '__self__' '__func__') @env0:includes: n @env0:asString)
+			@env0:and: [(self ___lacksAttribute___: n)
+			@env0:and: [(self @env0:dynamicInstanceVariables
+				@env0:includesIdentical: n @env0:asSymbol) @env0:not]]]]
 
 ]
 
@@ -2085,11 +2143,13 @@ BoundMethod >> __get__: obj _: objtype [
 			ifTrue: [^ TypeError ___signal___: UnboundMethod ___getOfNoneForNoneMessage].
 		^ self].
 	"A module function bound to ITS OWN MODULE is itself.  CPython functions
-	 have no __self__, but Grail's answer the module, so code that takes them
-	 for bound methods round-trips them: Django's Signal.connect wraps
-	 ``reset_queries'' in a weakref.WeakMethod, whose call is
-	 ``__func__.__get__(__self__)''.  Binding the module as an argument there
-	 made every request's signal raise ``takes 0 positional arguments''."
+	 have no __self__.  Grail's answered the module to Python code until #2635,
+	 so code that took them for bound methods round-tripped them: Django's
+	 Signal.connect wrapped ``reset_queries'' in a weakref.WeakMethod, whose
+	 call is ``__func__.__get__(__self__)'', and binding the module as an
+	 argument there made every request's signal raise ``takes 0 positional
+	 arguments''.  Python reads now raise, but Smalltalk callers that send
+	 __self__ still get the module."
 	(receiver @env0:isKindOf: module) ifTrue: [
 		obj == receiver ifTrue: [^ self].
 		^ MethodBinding instance: obj callable: self].

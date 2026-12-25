@@ -590,9 +590,17 @@ class WeakMethod:
     __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
 
     def __init__(self, meth, callback=None):
-        self._inst_ref = ref(meth.__self__, self._make_cb(callback))
-        self._func = meth.__func__
-        self._cls = type(meth.__self__)
+        # CPython's refusal: a function has no __self__, and a builtin no
+        # __func__ (#2635).
+        try:
+            obj = meth.__self__
+            func = meth.__func__
+        except AttributeError:
+            raise TypeError("argument should be a bound method, not {}"
+                            .format(type(meth))) from None
+        self._inst_ref = ref(obj, self._make_cb(callback))
+        self._func = func
+        self._cls = type(obj)
 
     def _make_cb(self, user_cb):
         if user_cb is None:

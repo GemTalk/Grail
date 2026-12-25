@@ -219,10 +219,11 @@ def _unwrap_callable(obj):
     partialmethod itself; CPython answers a partial, or a function naming it
     in ``__partialmethod__''.
 
-    A function is not unwrapped, though Grail's functions answer
-    ``__func__'': a module-level def answers itself, and a def read through
-    its class answers an object that does not carry the function's
-    attributes, so markcoroutinefunction's marker would be lost.
+    A function is not unwrapped.  Grail's functions answered ``__func__''
+    until #2635 -- a module-level def answered itself, and a def read through
+    its class an object that does not carry the function's attributes, so
+    markcoroutinefunction's marker would have been lost -- and the isfunction
+    test still guards any callable whose type reads as a function.
 
     Cheap tests first, because asgiref asks iscoroutinefunction of every
     callable it wraps.  The wrappers are told by type NAME, which costs a
@@ -292,8 +293,7 @@ def markcoroutinefunction(func):
     A method, classmethod or staticmethod is unwrapped first, and its
     function is what is marked and returned, as CPython does: so a marked
     classmethod reads, through its class, as a function that is marked.
-    A function is not unwrapped, though Grail's functions answer ``__func__''
-    (_unwrap_callable).
+    A function is not unwrapped (_unwrap_callable).
 
     The marker is a plain attribute.  Callables that reject attribute stores
     are left unmarked; they then test False, which keeps callers on their
