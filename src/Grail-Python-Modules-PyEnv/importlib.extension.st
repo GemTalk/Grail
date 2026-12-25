@@ -2246,7 +2246,9 @@ importlib >> ___reloadNamespacePackage___: aModule named: aName [
 	It stays a namespace package even when the search would now find a module
 	of its name in an archive: CPython would run that module's code into this
 	object, and Grail builds a module's code only as a class of its own.  Its
-	directories are its portions then."
+	directories are its portions then.  A SOURCE file of its name -- an
+	__init__.py the package has gained -- never reaches here: reload: rebuilds
+	the module from it (#3237)."
 
 	| dirs portions mnfe msg |
 	dirs := importlib ___namespacePortionsFor___: aName.
@@ -2459,7 +2461,17 @@ importlib >> reload: aModule [
 	its recompiled code binds against are that namespace's."
 	(importlib @env0:___grailNeedsNamespaceOf___: name) ifTrue: [
 		^ importlib @env0:___grailInNamespaceOf___: name do: [self reload: aModule]].
-	path == None ifTrue: [^ self ___reloadNamespacePackage___: aModule named: name].
+	"A namespace package that has gained an __init__.py since its import is
+	found as that regular package now, and CPython reloads it as one: it runs
+	the __init__.py into the SAME module, which takes its __file__, loader
+	and __path__ (test_api's test_reload_namespace_changed, #3237).  Its
+	class was built from an empty body, so the rebuild below is the one a
+	module whose source changed gets.  Without a source file of its name the
+	package's portions are found again."
+	path == None ifTrue: [
+		(importlib ___moduleNameToPath___: name) == nil
+			ifTrue: [^ self ___reloadNamespacePackage___: aModule named: name].
+		path := self ___relocateForReload___: aModule named: name].
 	"The file it was loaded from may be gone (___relocateForReload___:named:)."
 	((GsFile @env0:existsOnServer: path @env0:asString) == true)
 		ifFalse: [path := self ___relocateForReload___: aModule named: name].
