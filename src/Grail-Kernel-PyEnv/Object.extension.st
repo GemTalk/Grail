@@ -7138,8 +7138,23 @@ Object class >> __class_getitem__: item [
 
 	Used by Werkzeug's datastructures (``MultiDict[K, V]'',
 	``ImmutableList[V]''), every dataclasses field annotation, and
-	any other generic-base or generic-alias use site."
+	any other generic-base or generic-alias use site.
 
+	A hook the class's INSTANCE side defines is the class's own -- set's,
+	frozenset's, enumerate's, memoryview's, a class body's ``def
+	__class_getitem__(cls, item)'' -- and runs with the class as cls, as
+	Metaclass3 >> ___grailClassGetitemDispatch___: runs it for ``C[item]''.
+	A send of the selector to the class reaches this default first, since
+	the hook is not on the class side, so ``vars(set)['__class_getitem__']
+	(set, int)'' answered set itself where ``set[int]'' is a GenericAlias."
+
+	| definer |
+	definer := self @env0:whichClassIncludesSelector: #'__class_getitem__:' environmentId: 1.
+	definer == nil ifTrue: [
+		definer := self @env0:whichClassIncludesSelector: #'___class_getitem__:kw:' environmentId: 1].
+	definer == nil ifFalse: [
+		^ (UnboundMethod definingClass: self selector: #'__class_getitem__')
+			value: { self. item } value: nil].
 	^ self
 
 ]
@@ -10179,6 +10194,59 @@ Object >> ___classDict___ [
 						ifFalse: [PyClassMethodDescriptor
 							@env0:type: self
 							method: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol)])]].
+		"The class methods only some types have, listed by the type's Python
+		name: __class_getitem__ on the generic containers, __prepare__ on type,
+		and the alternate constructors of datetime's date, datetime and time.
+		CPython 3.14 keeps each as a classmethod_descriptor.  Grail writes them
+		on the class side, on the instance side (``set >> __class_getitem__:''),
+		or not at all where Object class's serves.  So the entry was a
+		method_descriptor naming a Smalltalk class (``<method
+		'__class_getitem__' of 'OrderedCollection class' objects>''), a
+		function (each datetime constructor), or missing (dict's), and pydoc
+		could not describe it as an unbound class method.
+
+		Listed per type, unlike the names above, because Grail's class sides
+		answer __class_getitem__ far more widely than CPython's types (int has
+		none).  The descriptor binds the class and calls the class-side method
+		a read off the class finds."
+		[ | key names |
+		key := ((self ___pyAttrLoad___: #'__module__') @env0:asString)
+			@env0:, '.' @env0:, ((self ___pyAttrLoad___: #'__qualname__') @env0:asString).
+		names := #(
+			#('builtins.BaseExceptionGroup' '__class_getitem__')
+			#('builtins.async_generator' '__class_getitem__')
+			#('builtins.classmethod' '__class_getitem__')
+			#('builtins.coroutine' '__class_getitem__')
+			#('builtins.dict' '__class_getitem__')
+			#('builtins.enumerate' '__class_getitem__')
+			#('builtins.frozenset' '__class_getitem__')
+			#('builtins.generator' '__class_getitem__')
+			#('builtins.list' '__class_getitem__')
+			#('builtins.mappingproxy' '__class_getitem__')
+			#('builtins.memoryview' '__class_getitem__' '_from_flags')
+			#('builtins.set' '__class_getitem__')
+			#('builtins.staticmethod' '__class_getitem__')
+			#('builtins.tuple' '__class_getitem__')
+			#('builtins.type' '__prepare__')
+			#('datetime.date' 'fromisocalendar' 'fromisoformat' 'fromordinal'
+				'fromtimestamp' 'strptime' 'today')
+			#('datetime.datetime' 'combine' 'fromisoformat' 'fromtimestamp' 'now'
+				'strptime' 'utcfromtimestamp' 'utcnow')
+			#('datetime.time' 'fromisoformat' 'strptime') )
+				@env0:detect: [:row | (row @env0:at: 1) @env0:= key] ifNone: [#()].
+		2 @env0:to: names @env0:size do: [:i | | nm owner |
+			nm := names @env0:at: i.
+			owner := found @env0:at: nm otherwise: nil.
+			owner @env0:isNil ifTrue: [
+				(importlib @env0:___pythonNameFamilyOf___: nm) @env0:do: [:sel |
+					owner @env0:isNil ifTrue: [
+						owner := self @env0:class
+							@env0:whichClassIncludesSelector: sel @env0:asSymbol environmentId: 1]]].
+			owner @env0:notNil ifTrue: [
+				d @env0:at: nm put: (PyClassMethodDescriptor
+					@env0:type: self
+					method: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol))]] ]
+			@env0:on: AbstractException do: [:e | e @env0:return: nil].
 		"__doc__ is the docstring, not an accessor: CPython's
 		``object.__dict__['__doc__']'' is a str.  Every built-in type has one."
 		[ | doc |

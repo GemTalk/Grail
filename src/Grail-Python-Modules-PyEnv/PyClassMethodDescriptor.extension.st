@@ -41,7 +41,7 @@ PyClassMethodDescriptor class >> ___requiresASubtypeMessageFor: aName of: aTypeN
 	"Objects/descrobject.c:121, classmethod_get."
 
 	^ 'descriptor ''' @env0:, aName @env0:, ''' requires a subtype of ''' @env0:, aTypeName
-		@env0:, ''' but received ''' @env0:, (aClass @env1:__name__) @env0:asString @env0:, ''''
+		@env0:, ''' but received ''' @env0:, (aClass @env1:___pyTpName___) @env0:asString @env0:, ''''
 
 ]
 
@@ -125,9 +125,11 @@ PyClassMethodDescriptor >> ___pyCallValue___: positional kw: kwargs [
 
 { #category : 'Grail-Private' }
 PyClassMethodDescriptor >> ___typeName [
-	"The name of the type this class method belongs to, as messages name it."
+	"The name of the type this class method belongs to, as messages and the
+	repr name it: its tp_name, which for a type CPython writes in a module
+	names the module, ``<method 'now' of 'datetime.datetime' objects>''."
 
-	^ (type @env1:__name__) @env0:asString
+	^ (type @env1:___pyTpName___) @env0:asString
 
 ]
 
@@ -188,7 +190,10 @@ PyClassMethodDescriptor >> __objclass__ [
 
 { #category : 'Grail-Reflection' }
 PyClassMethodDescriptor >> __qualname__ [
-	^ (self ___typeName @env0:, '.' @env0:, self __name__ @env0:asString) @env0:asUnicodeString
+	"The type's __qualname__, not its tp_name: ``date.today''."
+
+	^ ((type @env1:__qualname__) @env0:asString @env0:, '.' @env0:, self __name__ @env0:asString)
+		@env0:asUnicodeString
 
 ]
 
