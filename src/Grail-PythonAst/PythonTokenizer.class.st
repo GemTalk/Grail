@@ -23,6 +23,8 @@ Class {
 		'atLineStart',
 		'sourceSize',
 		'openBrackets',
+		'unclosedBrackets',
+		'defersUnclosedBracket',
 		'endsInNewline',
 		'continuedIndent',
 		'typeComments',
@@ -1361,6 +1363,20 @@ PythonTokenizer >> currentChar [
 
 ]
 
+{ #category : 'Grail-accessing' }
+PythonTokenizer >> deferUnclosedBracket [
+	"Leave a bracket still open at the end of the source to the parser to
+	report (unclosedBrackets), rather than signalling it once the source is
+	read.  CPython's lexer reports it only when its parser asks for the token
+	at the end of the input, or reads the rest of the source after a parse
+	error on a later line than the bracket (PythonParser >>
+	___unclosedBracketPrecedes___:).  An inner parser (an f-string field's)
+	does not ask, and is told at once."
+
+	defersUnclosedBracket := true
+
+]
+
 { #category : 'Grail-tokenizing' }
 PythonTokenizer >> handleIndentation: indent [
 	"Emit INDENT or DEDENT tokens based on the new indentation level.
@@ -1663,22 +1679,31 @@ PythonTokenizer >> tokenize [
 	[self atEnd] whileFalse: [
 		self tokenizeLine.
 	].
-	"Emit DEDENT tokens for any remaining indentation"
-	[indentStack size > 1] whileTrue: [
-		indentStack removeLast.
-		self addToken: #DEDENT value: '' line: line position: position .
-	].
 	"AN UNCLOSED BRACKET IS AN ERROR, AND IT IS REPORTED AT THE BRACKET.
 	 Grail used to tokenize ``blech  (  '' happily and leave the parser to fail on
 	 the ENDMARKER, which put the caret at END OF INPUT -- CPython points at the
 	 ``('' that was never closed, which is the only position that tells you where
-	 to look.  The innermost still-open bracket is the one CPython names."
+	 to look.  The innermost still-open bracket is the one CPython names.
+
+	 WHEN it is reported is the parser's to decide if it asked
+	 (deferUnclosedBracket): CPython's lexer reports it only to a parse that
+	 reads that far, so an earlier parse error can stand.  The tokens then end
+	 as CPython's lexer ends them, with no DEDENT: inside a bracket it reads no
+	 indentation, and the end of the input is the error."
 	openBrackets isEmpty ifFalse: [
 		| entry |
 		entry := openBrackets last.
-		PythonParser ___signalUnclosedBracket___: (entry at: 1)
-			in: source
-			at: (entry at: 2)].
+		defersUnclosedBracket == true ifFalse: [
+			PythonParser ___signalUnclosedBracket___: (entry at: 1)
+				in: source
+				at: (entry at: 2)].
+		unclosedBrackets := openBrackets asArray].
+	"Emit DEDENT tokens for any remaining indentation"
+	unclosedBrackets isNil ifTrue: [
+		[indentStack size > 1] whileTrue: [
+			indentStack removeLast.
+			self addToken: #DEDENT value: '' line: line position: position .
+		]].
 	self addToken: #ENDMARKER value: '' line: line position: position .
 	typeComments isNil ifFalse: [
 		typeComments do: [:each | each resolveNextTokenIn: tokens]].
@@ -2538,5 +2563,16 @@ PythonTokenizer >> typeIgnores [
 	type comments were not asked for."
 
 	^ typeIgnores
+
+]
+
+{ #category : 'Grail-accessing' }
+PythonTokenizer >> unclosedBrackets [
+	"The brackets still open at the end of the source, outermost first, each
+	{ character . position . line }, when the parser asked to report them
+	itself (deferUnclosedBracket); otherwise nil.  The last is the one
+	CPython names."
+
+	^ unclosedBrackets
 
 ]
