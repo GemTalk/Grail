@@ -1057,13 +1057,20 @@ Object class >> ___grailInstanceValueTakesADefsCalls___: aName [
 
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailIsBindingDescriptor___: aValue [
-	"A Python-level descriptor: not a function / block / method wrapper / class,
-	and its class answers __get__ in env 1 (fixed or varargs spelling)."
+	"A Python-level descriptor: not a function / block / method wrapper / bound
+	method / class, and its class answers __get__ in env 1 (fixed or varargs
+	spelling).
+
+	A bound method (MethodBinding, ``A.m.__get__(a)'') has a __get__ since
+	#3160, but it answers the method itself, so there is nothing to bind.  It
+	stays out, so that the class-store tests and importlib's forwarders take it
+	for the callable value they did before it had one."
 
 	| cls |
 	aValue == nil ifTrue: [^ false].
 	((aValue @env0:isKindOf: ExecBlock) or: [(aValue @env0:isKindOf: BoundMethod)
-		or: [(aValue @env0:isKindOf: UnboundMethod) or: [aValue @env0:isKindOf: Behavior]]])
+		or: [(aValue @env0:isKindOf: UnboundMethod) or: [(aValue @env0:isKindOf: MethodBinding)
+		or: [aValue @env0:isKindOf: Behavior]]]])
 			ifTrue: [^ false].
 	cls := aValue @env0:class.
 	^ ((cls @env0:whichClassIncludesSelector: #'__get__:_:' environmentId: 1) ~~ nil)
