@@ -2303,12 +2303,28 @@ os >> close: fd [
 
 	One a Grail file's fileno() handed out belongs to that file's GsFile, which
 	closes it; the file stays open over nothing, as CPython's does when its
-	descriptor is closed underneath it."
+	descriptor is closed underneath it.
 
-	| n |
+	One a socket's fileno() handed out belongs to its GsSocket, which closes
+	it, as _socket.close(fd) does: the socket object then fails with EBADF, as
+	CPython's does.  It was an uncatchable LookupError -- ___fd: admits a
+	socket's descriptor, which is not among os.open's -- and close(2) under
+	the GsSocket would have left it active over a number the next open
+	reuses."
+
+	| n sockets sock |
 	(FileIO ___closeOwnedDescriptor___: (self ___asCInt: fd)) ifTrue: [^ None].
 	n := self ___fd: fd.
-	self @env0:class ___openFds @env0:remove: n.
+	(self @env0:class ___openFds @env0:includes: n) ifFalse: [
+		sockets := Python @env0:at: #PyRawSocket otherwise: nil.
+		sock := sockets @env0:isNil
+			ifTrue: [nil]
+			ifFalse: [sockets @env0:___gsSocketForFd___: n].
+		sock @env0:notNil ifTrue: [
+			sockets @env0:___forgetFd___: n.
+			[sock @env0:close] @env0:on: Error do: [:e | e @env0:return: nil].
+			^ None]].
+	self @env0:class ___openFds @env0:remove: n ifAbsent: [nil].
 	self ___libc: #close with: { n }.
 	^ None
 
