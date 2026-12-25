@@ -16563,7 +16563,13 @@ Object >> ___instanceDataDescriptorFor___: aName [
 								ifTrue: [raw]
 								ifFalse: [nil]]]].
 		walker := walker @env0:superClass].
-	^ nil
+	"A class the superclass chain does not reach -- merged in as a SECONDARY
+	base, or merged into one -- can hold the data descriptor too, which a read
+	finds through the MRO.  The class's own record says whether any class of its
+	MRO has one of this name (___grailDataDescriptorNamed___:), one
+	method-cached send, so a store of any other name pays nothing more."
+	(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ nil].
+	^ self @env0:___grailDataDescriptorStored___: aSym
 
 ]
 

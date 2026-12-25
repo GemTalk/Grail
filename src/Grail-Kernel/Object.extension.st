@@ -2260,6 +2260,40 @@ Object >> ___grailDataDescriptorRead___: aSym stored: aValue [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailDataDescriptorStored___: aSym [
+	"The data descriptor that a store of aSym on this object must reach, or nil:
+	the store's half of ___grailDataDescriptorRead___:stored:, asked the same
+	way, of the MRO.
+
+	The first class of the MRO with the name decides.  A data descriptor there
+	takes the store; anything else it holds leaves the store to the object, and
+	so do a @property, a name in __slots__ and a def, which the store path
+	answers for itself.  Object >> ___instanceDataDescriptorFor___: asks this
+	only when the superclass chain held nothing and the class's record says
+	some class of its MRO has a data descriptor of the name: a class merged in
+	as a SECONDARY base, or merged into one, is off the chain.  mock's AsyncMock
+	(AsyncMockMixin, AsyncMagicMixin, Mock) is rooted at AsyncMagicMixin, and
+	``side_effect = property(...)'' is NonCallableMock's, merged into Mock: the
+	read found it and the store wrote an instance attribute beside it."
+
+	((Python at: #'importlib') ___mroOf___: self class) do: [:cls |
+		(cls isKindOf: Behavior) ifTrue: [ | stored |
+			stored := (self @env1:___ownHolderValue___: aSym of: cls)
+				ifNil: [self @env1:___ownBodyAttr___: aSym of: cls].
+			stored == nil ifFalse: [
+				^ (self @env1:___isDataDescriptorValue___: stored)
+					ifTrue: [stored]
+					ifFalse: [nil]].
+			((cls ___grailDeclaresProperty___: aSym)
+				and: [cls includesSelector: aSym environmentId: 1]) ifTrue: [^ nil].
+			((cls class includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+				and: [cls @env1:___pyDeclaredSlotNames___ includes: aSym]) ifTrue: [^ nil].
+			(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ nil]]].
+	^ nil
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object >> ___grailNoteInstanceOverride___: aSymbol value: aValue [
 	"aValue has just become this object's own attribute aSymbol, by whichever
