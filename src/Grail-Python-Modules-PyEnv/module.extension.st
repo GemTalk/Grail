@@ -1658,7 +1658,8 @@ module >> ___unboundDefAttrLoad___: aSym [
 	hook @env0:isNil ifTrue: [
 		hook := self @env0:dynamicInstVarAt: #'__getattr__'.
 		hook @env0:___isGrailUnboundDef___ ifTrue: [hook := nil]].
-	hook @env0:isNil ifFalse: [^ hook @env1:___pyCallValue___: { aSym @env0:asString } kw: nil].
+	hook @env0:isNil ifFalse: [
+		^ AttributeError @env0:___callGetattrHook___: hook name: aSym @env0:asString obj: self].
 	"A Smalltalk-implemented module keeps no __name__ entry -- its class names it
 	(module >> __name__) -- so the entry alone named json.decoder '?'."
 	nm := ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: [

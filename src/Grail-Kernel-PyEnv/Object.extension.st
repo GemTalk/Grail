@@ -18984,7 +18984,7 @@ Object >> ___pyAttrLoad___: aSym [
 						@env0:asString @env0:,
 					''' has no attribute ''' @env0:, s @env0:, ''''
 			].
-			^ hook @env1:___pyCallValue___: { s } kw: nil
+			^ AttributeError @env0:___callGetattrHook___: hook name: s obj: self
 		]
 	].
 	"Class receivers — `Cls.X` where Cls is a Python user class —
