@@ -4,7 +4,8 @@
 # iterable expression (PEP 657) inside the enclosing function.
 #
 # This exercises the WHOLE runtime path -- FunctionDefAst def-time PyCode stamp,
-# the ComprehensionAst frame-capture wrapper, and traceback.extract_tb -- that
+# the position map's entry for the comprehension's iterator protocol (which
+# replaced a frame-capture wrapper, #3161), and traceback.extract_tb -- that
 # greens test_dictcomps/test_setcomps test_exception_locations.  The exact
 # column arithmetic is checked there; here we assert the mechanism populated a
 # frame at the right function/line with the iterable in its source line.
