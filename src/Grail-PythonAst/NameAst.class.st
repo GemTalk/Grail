@@ -569,6 +569,8 @@ NameAst >> ___classBodyNameHasAccessor___ [
 	| nm |
 	nm := self ___mangledId___ asSymbol.
 	(CallAst classAttrNames notNil and: [CallAst classAttrNames includes: nm]) ifFalse: [^ false].
+	"``__name__'' and ``__qualname__'' never have one (#2838)."
+	(ClassDefAst ___isTypeNameAttr___: nm) ifTrue: [^ false].
 	^ ({ CallAst classFunctionNames. CallAst classStaticFunctionNames }
 		anySatisfy: [:names | names notNil and: [names includes: nm]]) not
 
@@ -4082,10 +4084,18 @@ NameAst >> ___readsImplicitClassBodyName___ [
 	``m = __module__'' (#2346).  The class's own binding is read at run time
 	(object >> ___classBodyDynamicRead___:), which also sees the body rebind or
 	delete one; a read the namespace cannot answer goes on to the enclosing
-	scopes, as LOAD_NAME's does."
+	scopes, as LOAD_NAME's does.
 
-	^ (ctx isKindOf: LoadAst)
-		and: [#(#'__module__' #'__qualname__' #'__firstlineno__') includes: id asSymbol]
+	And ``__name__'' in a body that binds it, which has no accessor pair to
+	read (ClassDefAst class >> ___isTypeNameAttr___:, #2838): the value the
+	body stored in the class's holder once that has run, and the module's
+	``__name__'' before."
+
+	(ctx isKindOf: LoadAst) ifFalse: [^ false].
+	(#(#'__module__' #'__qualname__' #'__firstlineno__') includes: id asSymbol) ifTrue: [^ true].
+	^ id asSymbol == #'__name__'
+		and: [CallAst classAttrNames notNil
+		and: [CallAst classAttrNames includes: #'__name__']]
 
 ]
 

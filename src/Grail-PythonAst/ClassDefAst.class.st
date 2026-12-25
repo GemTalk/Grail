@@ -39,6 +39,28 @@ ClassDefAst class >> ___isProtocolDunderAttr___: aName [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst class >> ___isTypeNameAttr___: aName [
+	"Is aName ``__name__'' or ``__qualname__'', which a class body may bind but
+	which the CLASS reads from type's data descriptors, never from its own
+	namespace (#2838)?
+
+	    class A:
+	        __name__ = 42          # A.__name__ is 'A'; A().__name__ is 42
+	        __qualname__ = 'Q'     # A.__qualname__ is 'Q'; not in A.__dict__
+
+	So such a binding gets no accessor pair, which would answer for the name
+	on the class side in place of type's: ``__name__'' goes into the class's
+	holder, where an instance and ``A.__dict__'' find it, and ``__qualname__''
+	becomes the class's qualified name, as type.__new__ takes it out of the
+	namespace (object >> ___classBodyTypeNameStore___:put:).  A class-body
+	read of either is the class's own binding, read where it lives
+	(NameAst >> ___readsImplicitClassBodyName___)."
+
+	^ aName asSymbol == #'__name__' or: [aName asSymbol == #'__qualname__']
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___addTargetNames___: aTarget to: names [
 	"Add every NAME that assigning to aTarget would bind, as a Symbol.
 
@@ -2038,8 +2060,17 @@ ClassDefAst >> ___emitClassAttrStore___: aName with: aValueBlock on: e [
 	"A class-body store of attribute aName through its class-side setter, by
 	the MARKED helper (see ___grailClassAttrSetterDiverts___ and, for a
 	protocol dunder, ___isProtocolDunderAttr___:); aValueBlock emits the
-	value."
+	value.
 
+	``__name__'' and ``__qualname__'' have no setter to send to: they go
+	through object >> ___classBodyTypeNameStore___:put: (#2838, see
+	ClassDefAst class >> ___isTypeNameAttr___:)."
+
+	(self class ___isTypeNameAttr___: aName) ifTrue: [
+		^ e statement: [
+			e send: #'___classBodyTypeNameStore___:put:' env: 1
+				to: [e var: self ___stVarName___]
+				with: {[e symbol: aName asString]. aValueBlock}]].
 	e statement: [
 		e send: #'___grailPerformClassAttrSetter___:on:with:' env: 0
 			to: [e var: '___object___']
@@ -9718,11 +9749,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 
 	NOR FOR A NAME A LATER DEF TAKES.  ``b = None'' and then ``def b(self)''
 	leaves the class with the method alone, and a pair would answer for the
-	name in its place (___defsTakingABoundName___)."
+	name in its place (___defsTakingABoundName___).
+
+	NOR FOR ``__name__'' OR ``__qualname__'', which the class reads from type
+	whatever its body binds (ClassDefAst class >> ___isTypeNameAttr___:)."
 	defsTakingANameInOrder := self ___defsTakingABoundName___.
 	namesTakenByDefs := (defsTakingANameInOrder collect: [:def | def ___mangledName___ asSymbol]) asIdentitySet.
 	(classAttrs reject: [:pair |
-		pair value isNil or: [namesTakenByDefs includes: pair key asSymbol]]) do: [:pair |
+		pair value isNil or: [(namesTakenByDefs includes: pair key asSymbol)
+			or: [self class ___isTypeNameAttr___: pair key]]]) do: [:pair |
 		| attrName lf accessorSrc setterSrc |
 		attrName := pair key asString.
 		lf := Character lf asString.
@@ -10530,10 +10565,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						already-stored class attribute rather than re-emitting the
 						RHS, so every name shares the single evaluation -- one
 						GrailEnumAuto marker, which the enum builder then aliases.
-						A name a later def takes has no accessor to read it with."
+						A name a later def takes has no accessor to read it with, nor
+						does ``__name__'' or ``__qualname__''."
 						| readFirstTarget |
 						readFirstTarget := [:name |
-							(namesTakenByDefs includes: name asSymbol)
+							((namesTakenByDefs includes: name asSymbol)
+								or: [self class ___isTypeNameAttr___: name])
 								ifTrue: [e send: #'___classBodyDynamicRead___:' env: 1 to: clsVar with: {[e symbol: name asString]}]
 								ifFalse: [e send: name env: nil to: clsVar]].
 						(deletedNames includes: pair key asSymbol)

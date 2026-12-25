@@ -8653,8 +8653,17 @@ builtins >> ___typeNamespaceStore___: aValue named: aKey in: aClass [
 	getset_descriptor has no attribute 'update'.  Keeping B's own gives its
 	instances their dict, where CPython gives an error.  Any other value goes
 	to the holder, so ``type('C', (), {'__dict__': 5})'' answers 5 for
-	``C.__dict__['__dict__']'' and for ``C().__dict__'', as CPython does."
+	``C.__dict__['__dict__']'' and for ``C().__dict__'', as CPython does.
 
+	``__name__'' and ``__qualname__'' are taken as a class body's are (object
+	>> ___classBodyTypeNameStore___:put:, #2838): a namespace's ``__name__''
+	is an ordinary entry, which leaves the class named for type()'s first
+	argument, and its ``__qualname__'' must be a str and becomes the class's
+	qualified name.  The attribute store renamed the class instead, and
+	refused ``type('T', (), {'__name__': 42})'' outright."
+
+	((aKey @env0:asString @env0:= '__name__') or: [aKey @env0:asString @env0:= '__qualname__'])
+		ifTrue: [^ aClass ___classBodyTypeNameStore___: aKey put: aValue].
 	(aKey @env0:asString @env0:= '__dict__') ifTrue: [
 		(aValue @env0:isKindOf: (importlib @env1:___typesAttribute___: #'GetSetDescriptorType'))
 			ifTrue: [^ aValue].
