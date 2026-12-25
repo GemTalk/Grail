@@ -11369,6 +11369,28 @@ Object >> ___eqValue___: other [
 
 ]
 
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailApplyingTypeNamespaceDo___: aBlock [
+	"Run aBlock while type.__new__ applies a namespace to the receiver, a class,
+	and answer its value.  CPython's type.__new__ copies the namespace into the
+	type's dict: no metaclass __setattr__ and no metaclass property setter sees
+	those writes, and ___grailMetaclassSetattr___:value: and
+	___grailMetaclassPropertyStore___:value: stand aside for a class marked here
+	(#3180).  An assignment to the class once it exists still goes through them.
+
+	Session-local scaffolding for the duration of one build, like the class
+	under construction it is applied to.  Nested for the same class, the outer
+	mark stays until the outer block is done."
+
+	| set |
+	set := SessionTemps @env0:current @env0:at: #'GrailTypeNewApplying'
+		ifAbsentPut: [IdentitySet @env0:new].
+	(set @env0:includes: self) ifTrue: [^ aBlock @env0:value].
+	set @env0:add: self.
+	^ [aBlock @env0:value] @env0:ensure: [set @env0:remove: self ifAbsent: [nil]]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailAssignBases___: newBases [
 	"``cls.__bases__ = newBases'' for a class receiver.  Answers true when the
@@ -13000,6 +13022,17 @@ Object >> ___grailIntroducesInstanceSlot___: aName [
 
 ]
 
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailIsApplyingTypeNamespace___ [
+	"Is type.__new__ applying a namespace to the receiver, a class, right now?
+	See ___grailApplyingTypeNamespaceDo___:."
+
+	| set |
+	set := SessionTemps @env0:current @env0:at: #'GrailTypeNewApplying' otherwise: nil.
+	^ set ~~ nil and: [set @env0:includes: self]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailIsAttrLoadHookClass___: aClass [
 	"Is aClass's ___pyAttrLoad___: the override ___grailBeginClassBuild___ installs
@@ -13858,6 +13891,9 @@ Object >> ___grailMetaclassPropertyStore___: aName value: aValue [
 	| entry |
 	entry := self ___grailMetaclassPropertyEntry___: aName @env0:asString @env0:asSymbol.
 	entry == nil ifTrue: [^ false].
+	"Not while type.__new__ is applying the class's namespace, which CPython
+	copies into the type's dict without a descriptor in sight (#3180)."
+	self ___grailIsApplyingTypeNamespace___ ifTrue: [^ false].
 	(entry @env0:isKindOf: Array) ifTrue: [
 		(self ___isDataDescriptorValue___: (entry @env0:at: 1)) ifFalse: [^ false].
 		self ___descriptorSet___: (entry @env0:at: 1) value: aValue.
@@ -13890,6 +13926,12 @@ Object >> ___grailMetaclassSetattr___: aName value: aValue [
 	owner := meta @env0:whichClassIncludesSelector: #'__setattr__:_:' environmentId: 1.
 	(owner @env0:isNil or: [owner == object or: [owner == (Python @env0:at: #type)]])
 		ifTrue: [^ false].
+	"Nor while type.__new__ is applying the class's namespace: CPython copies
+	it into the type's dict and calls no __setattr__.  Grail replays there the
+	names a metaclass __new__ added, and __qualname__, so a __setattr__ that
+	transforms values corrupted them and one that refuses blocked the class
+	(#3180)."
+	self ___grailIsApplyingTypeNamespace___ ifTrue: [^ false].
 	active := SessionTemps @env0:current @env0:at: #'GrailMetaSetattrActive'
 		ifAbsentPut: [OrderedCollection @env0:new].
 	(active @env0:anySatisfy: [:p | (p @env0:at: 1) == self

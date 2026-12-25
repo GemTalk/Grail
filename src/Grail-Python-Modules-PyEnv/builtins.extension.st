@@ -8659,7 +8659,10 @@ builtins >> ___typeNamespaceStore___: aValue named: aKey in: aClass [
 		(aValue @env0:isKindOf: (importlib @env1:___typesAttribute___: #'GetSetDescriptorType'))
 			ifTrue: [^ aValue].
 		^ aClass ___classHolderAttrStore___: #'__dict__' put: aValue].
-	^ aClass ___pyAttrStore___: aKey @env0:asSymbol put: aValue
+	"As type.__new__ copies it into the type's dict: no metaclass __setattr__
+	or property setter runs, even one the class inherits from a base (#3180)."
+	^ aClass ___grailApplyingTypeNamespaceDo___: [
+		aClass ___pyAttrStore___: aKey @env0:asSymbol put: aValue]
 
 ]
 
@@ -12287,9 +12290,14 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 		namespace is empty.  Without this the store fell through
 		___pyAttrStore___ to its ``no ___dynInstVars___'' arm and raised
 		``cannot set '__doc__' attribute of immutable type 'A''', which broke
-		type() outright."
+		type() outright.
+
+		Marked as a namespace store, as ___typeNamespaceStore___:named:in:
+		marks the namespace's own entries: CPython's type_new sets this one
+		in the type's dict, so a metaclass __setattr__ never sees it (#3180)."
 		il @env0:___ensureClassAttrHolder___: newClass.
-		newClass ___pyAttrStore___: #'__doc__' put: None].
+		newClass ___grailApplyingTypeNamespaceDo___: [
+			newClass ___pyAttrStore___: #'__doc__' put: None]].
 	"__module__ comes from the CALLER, not from the bases.  CPython's type_new
 	stamps it from ``PyEval_GetGlobals()['__name__']'' whenever the namespace
 	did not supply one, and a class statement always supplies one -- so this
