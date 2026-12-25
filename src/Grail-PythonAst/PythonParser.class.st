@@ -1516,6 +1516,33 @@ PythonParser >> ___endOfNextExpression___ [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfNotOperandFrom___: start binary: isBinary before: stop [
+	"The last token of the longest run of tokens from start, short of stop,
+	that parses whole as the operand of a ``not'' after an operator
+	(___parseNotOperand___:), or nil when none does.  A PEG rule takes the
+	longest prefix that parses, where Grail's parse raises at the first
+	token it cannot take, so each run is parsed on its own, ended by the
+	input's last token.  A run can end inside a bracket, which the tokenizer
+	never hands the parser, so any error at all means the run does not
+	parse.  An error path only."
+
+	| original saved |
+	original := tokens.
+	saved := position.
+	^ [((stop - 1) min: (original size - 1)) to: start by: -1 do: [:last |
+			tokens := (original copyFrom: 1 to: last) copyWith: original last.
+			position := start.
+			([self ___parseNotOperand___: isBinary. position = (last + 1)]
+				on: SyntaxError, Error do: [:ex | ex return: false])
+					ifTrue: [^ original at: last]].
+		nil]
+			ensure: [
+				tokens := original.
+				position := saved]
+
+]
+
 { #category : 'Grail-type comments' }
 PythonParser >> ___endParameter___: anArg before: endOp [
 	"___endParameterBefore___:, claiming the type comment of the def parameter
@@ -3422,6 +3449,24 @@ PythonParser >> ___parseListDisplay___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___parseNotOperand___: isBinary [
+	"The operand of a ``not'' after an operator, for ___rejectNotOperand___:,
+	which only needs to know where it ends: an inversion after a binary
+	operator, a factor after a unary one.  Neither can be starred, although
+	parseAtom builds a StarredAst wherever an atom may stand, so a star is
+	refused at its head, after any ``not''s of an inversion: ``3 + not *x''
+	and ``3 + not not *x'' have no operand."
+
+	isBinary ifFalse: [
+		self ___rejectStarredOperand___.
+		^ self parseFactor].
+	[self atKeyword: 'not'] whileTrue: [self advance].
+	self ___rejectStarredOperand___.
+	^ self parseInversion
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___parseOneSourceStatement___ [
 	"parseStatement for single input, which must parse ONE SOURCE STATEMENT
 	and leave the position where that statement's tokens end.
@@ -4147,14 +4192,30 @@ PythonParser >> ___rejectNotOperand___: isBinary [
 	the ``not'' and its operand, an inversion after a binary operator and a
 	factor after a unary one.  After the other operators (``**'', ``<<'',
 	``|'') the grammar has no such rule, and it stays invalid syntax at the
-	``not''."
+	``not''.
 
-	| notTok |
+	Both rules are tried in CPython's second pass, and the operand is the
+	longest prefix that parses, which may be shorter than Grail's parse of
+	it: ``3 + not x[]'' is refused over ``not x''
+	(___endOfNotOperandFrom___:binary:before:).  When no prefix parses --
+	``3 + not'', ``- not -'', ``3 + not *x'' -- the rule fails, and the
+	error is the generic one at the ``not'', the furthest token CPython's
+	first pass read (#3218).  An error with a message of its own, raised by
+	one of the operand's own invalid_ rules (``3 + not f(x for x in y,
+	1)''), stands."
+
+	| notTok start end |
 	(self atKeyword: 'not') ifFalse: [^ self].
 	notTok := self advance.
-	isBinary ifTrue: [self parseInversion] ifFalse: [self parseFactor].
+	start := position.
+	end := [self ___parseNotOperand___: isBinary. self lastToken]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: (self ___endOfNotOperandFrom___: start binary: isBinary
+				before: position)].
+	end isNil ifTrue: [^ self ___invalidSyntaxAt___: notTok].
 	^ self ___syntaxError___: '''not'' after an operator must be parenthesized'
-		from: notTok to: self lastToken
+		from: notTok to: end
 
 ]
 
