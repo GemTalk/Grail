@@ -126,6 +126,7 @@ Foundation License Version 2.
 | `src/python/stdlib/csv.py` | `Lib/csv.py` | Verbatim from 3.14.8. Replaces Grail's own reduced `csv`, which took dialects only as keyword arguments, had no `Dialect`, `Sniffer`, registry or strict mode, and changed every line ending inside a quoted field to `\n` (#1235) |
 | `src/python/stdlib/_csv.py` | `Modules/_csv.c`, `Modules/clinic/_csv.c.h` | Grail-authored port of 3.14.8: the same `Dialect` validation, reader state machine, writer quoting, dialect registry, field size limit and messages. The reader and writer types are named `Reader` and `Writer`, as `_csv` exports them, where CPython's are named `reader` and `writer` |
 | `src/python/stdlib/test/test_import/data/` (`package3/`, `package4/`: `__init__.py` and `submodule.py` each) | `Lib/test/test_import/data/` | Verbatim from 3.14.8: the import-rebinding packages that testmock's testpatch `test_name_resolution_import_rebinding` and `...rebinding2` put on `sys.path`. The rest of `test_import` is not vendored |
+| `src/python/stdlib/test/test_io.py` | `Lib/test/test_io.py` | Verbatim from 3.14.8 |
 
 Per PSF License clause 3, these are modified copies: the `support`
 package was reduced to the subset Grail can satisfy, and every context
