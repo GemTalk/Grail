@@ -268,12 +268,19 @@ _socket >> CMSG_SPACE: length [
 
 { #category : 'Grail-Queries' }
 _socket >> dup: fd [
-	"``_socket.dup(fd)'' -- CPython duplicates the descriptor.  GsSocket has
-	no dup(), and handing back the SAME fd would be a silent lie (closing
-	either copy would close both), so this is refused outright."
+	"``_socket.dup(fd)'' -- a new descriptor for the same socket, close-on-exec,
+	as CPython's _Py_dup makes it: socket.dup() and socket.fromfd() adopt it
+	with socket(fileno=...), and closing either copy leaves the other open.
+	GsSocket has no dup(), but fcntl does (os ___dupNonInheritable___:).
 
-	^ OSError ___signal___:
-		'dup() is not supported: GemStone GsSocket cannot duplicate a descriptor'
+	fd is read as CPython reads a socket descriptor, so None or a float is a
+	TypeError.  Only a descriptor this session may use is duplicated (os
+	___fd:): a copy of one of the gem's own would let Python read the stone's
+	connection.  Anything else is EBADF, as a closed one is for CPython."
+
+	| n |
+	n := PyRawSocket ___socketArgs___: #descriptor with: { fd }.
+	^ (os instance) ___dupNonInheritable___: ((os instance) ___fd: n)
 
 ]
 

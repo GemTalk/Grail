@@ -102,11 +102,11 @@ os class >> ___fdCallouts [
 	fixed three-argument declaration would hand open() a garbage mode.
 
 	The key is VERSIONED, and bumped when a callout is added (v2: fsync, v3:
-	times and sysconf, v4: uname, v5: umask), so a session that cached the
+	times and sysconf, v4: uname, v5: umask, v6: fcntl), so a session that cached the
 	older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v5'
+		@env0:at: #'Grail_os_fd_callouts_v6'
 		ifAbsentPut: [ | lib d |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -153,6 +153,10 @@ os class >> ___fdCallouts [
 			"mode_t is 16 bits on Darwin and 32 on Linux; umask: masks both ways."
 			d @env0:at: #umask put: (CCallout @env0:library: lib name: 'umask'
 				result: #'uint32' args: #(#'uint32')).
+			"fcntl(2) is variadic too: its third argument goes as a type and a
+			value, { fd . cmd . #'int32' . arg }."
+			d @env0:at: #fcntl put: (CCallout @env0:library: lib name: 'fcntl'
+				result: #'int32' args: #(#'int32' #'int32') varArgsAfter: 2).
 			d]
 
 ]
@@ -535,6 +539,26 @@ os >> ___cwdBytes___ [
 	(result @env0:isKindOf: Utf16) ifTrue: [
 		^ bytes @env0:withAll: result @env0:decodeToUnicode @env0:encodeAsUTF8 @env0:asByteArray].
 	^ bytes @env0:withAll: result @env0:asByteArray
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___dupNonInheritable___: n [
+	"A new descriptor for what descriptor n is open on, close-on-exec as every
+	descriptor CPython makes is (PEP 446): fcntl(F_DUPFD_CLOEXEC), whose
+	command is 67 on Darwin and 1030 on Linux.  _socket.dup answers it.  It is
+	this session's, as an os.open one is, so os.close takes it back -- until a
+	socket adopts it (socket(fileno=...)), whose GsSocket then owns it.  EBADF,
+	from fcntl, for an n that is not open."
+
+	| fd |
+	fd := self ___libc: #fcntl with: {
+		n.
+		(self @env0:class ___isDarwin ifTrue: [67] ifFalse: [1030]).
+		#'int32'.
+		0 }.
+	self @env0:class ___openFds @env0:add: fd.
+	^ fd
 
 ]
 
@@ -2089,6 +2113,10 @@ os >> _open: positional kw: kwargs [
 		ifTrue: [^ NotImplementedError ___signal___: (self @env0:class ___dirFdUnavailableMessage: 'open')].
 	flags := self ___asCInt: flags.
 	mode := self ___asCInt: mode.
+	"Close-on-exec whatever the caller asked, as CPython's os.open makes every
+	descriptor (PEP 446): os.get_inheritable answers False for it, and
+	os.set_inheritable(fd, True) is how a caller hands one to a child."
+	flags := flags @env0:bitOr: (self @env0:class ___openFlags @env0:at: #O_CLOEXEC).
 	fd := self ___libc: #open
 		with: { self ___cPathFor: path. flags. #'int32'. mode }
 		ifFail: [:errno | ^ self ___signalErrno: errno filename: (self ___fsPath___: path)].
@@ -2532,6 +2560,19 @@ os >> ftruncate: fd _: length [
 	size := length ___asIndex___.
 	self ___libc: #ftruncate with: { n. size }.
 	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> get_inheritable: fd [
+	"os.get_inheritable(fd) -- whether a child process would inherit the
+	descriptor: FD_CLOEXEC (1) clear in fcntl(F_GETFD).  Any descriptor, as
+	os.fstat reads any, because this only reads.  fd is a C int, as CPython's
+	converter takes it; one that is not open is EBADF, from fcntl."
+
+	| flags |
+	flags := self ___libc: #fcntl with: { self ___asCInt: fd. 1. #'int32'. 0 }.
+	^ (flags @env0:bitAnd: 1) @env0:= 0
 
 ]
 
@@ -3120,6 +3161,31 @@ os >> scandir: aPath [
 { #category : 'Grail-Constants' }
 os >> sep [
 	^ self ___dataGlobalAt___: #sep
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> set_inheritable: fd _: inheritable [
+	"os.set_inheritable(fd, inheritable) -- clear or set FD_CLOEXEC (1) with
+	fcntl(F_GETFD) and fcntl(F_SETFD), as CPython does where it has no ioctl
+	for it.  inheritable is a C int, as CPython's converter takes it.  Unlike
+	get_inheritable this writes, so fd must be one this session may use
+	(___fd:), as os.close's must: the gem's own descriptors are not Python's
+	to hand to a child."
+
+	| n flag flags wanted |
+	"Both arguments convert before the descriptor is looked at, as CPython's
+	converter runs first: set_inheritable(-1, 'x') is the TypeError."
+	n := self ___asCInt: fd.
+	flag := self ___asCInt: inheritable.
+	n := self ___fd: n.
+	flags := self ___libc: #fcntl with: { n. 1. #'int32'. 0 }.
+	wanted := flag @env0:= 0
+		ifTrue: [flags @env0:bitOr: 1]
+		ifFalse: [flags @env0:bitAnd: 1 @env0:bitInvert].
+	wanted @env0:= flags ifTrue: [^ None].
+	self ___libc: #fcntl with: { n. 2. #'int32'. wanted }.
+	^ None
 
 ]
 
