@@ -71,6 +71,39 @@ MethodBinding >> ___call__: positional kw: keywords [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+MethodBinding >> ___lacksDescriptorGet___ [
+	"True when CPython's object for this binding has no __get__: a binding of a
+	built-in type's method, which is a method-wrapper or a
+	builtin_function_or_method (___nativeTypeName___, #3105).  A bound method
+	has one, which answers the method itself (__get__:_:).
+
+	___pyAttrLoad___: refuses the attribute, __dir__ leaves it out, and enum
+	takes the value for a member, as BoundMethod >> ___lacksDescriptorGet___
+	has them do for its own builtins."
+
+	^ self @env0:___nativeTypeName___ @env0:notNil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+MethodBinding >> ___pyAttrLoad___: aSym [
+	"No ``__get__'' for a binding whose CPython type has none
+	(___lacksDescriptorGet___): ``hasattr(int.__add__.__get__(1), '__get__')''
+	is False in CPython.  The Smalltalk descriptor paths that ask
+	___respondsTo___: #'__get__:_:' still find the method, which answers the
+	binding itself, the value they would hand back for a value without one."
+
+	((aSym @env0:size @env0:= 7) @env0:and: [aSym @env0:asSymbol == #'__get__'])
+		ifTrue: [
+			self ___lacksDescriptorGet___ ifTrue: [
+				^ AttributeError @env0:___signalAttr___: #'__get__' on: self
+					message: '''' @env0:, self @env0:___nativeTypeName___
+						@env0:, ''' object has no attribute ''__get__''']].
+	^ super ___pyAttrLoad___: aSym
+
+]
+
 { #category : 'Grail-Callable' }
 MethodBinding >> ___pyCallValue___: positional kw: kwargs [
 	"Forward the Python ``f(args, **kw)'' call site to the
@@ -124,6 +157,20 @@ MethodBinding >> __defaults__ [
 ]
 
 { #category : 'Grail-Attribute Access' }
+MethodBinding >> __dir__ [
+	"Object's listing, less ``__get__'' for a binding whose CPython type has
+	none (___lacksDescriptorGet___)."
+
+	| names |
+	names := super __dir__.
+	self ___lacksDescriptorGet___ ifFalse: [^ names].
+	^ names @env0:reject: [:n |
+		(n @env0:isKindOf: CharacterCollection)
+			@env0:and: [n @env0:asString @env0:= '__get__']]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 MethodBinding >> __doc__ [
 	"The wrapped callable's docstring.  Without this the read fell through to
 	Object's own __doc__ and a bound method claimed to be documented as ``The
@@ -165,6 +212,31 @@ MethodBinding >> __func__ [
 
 ]
 
+{ #category : 'Grail-Descriptor Protocol' }
+MethodBinding >> __get__: obj [
+	"One-argument form of the descriptor protocol."
+
+	^ self __get__: obj _: None
+
+]
+
+{ #category : 'Grail-Descriptor Protocol' }
+MethodBinding >> __get__: obj _: objtype [
+	"A bound method is bound already: CPython's method.__get__ answers it
+	unchanged, whatever it is asked to bind (Objects/classobject.c,
+	method_descr_get), so ``C.m.__get__(c).__get__(e)()'' runs on c.  Without
+	its own __get__ the binding forwarded the read to its function's, which
+	bound e (#3160).
+
+	The slot wrapper refuses only ``__get__(None, None)'', with CPython's
+	message (Objects/typeobject.c, wrap_descr_get)."
+
+	(obj == None and: [objtype == None]) ifTrue: [
+		^ TypeError ___signal___: '__get__(None, None) is invalid'].
+	^ self
+
+]
+
 { #category : 'Grail-Attribute Access' }
 MethodBinding >> __getattr__: aName [
 	"Forward any attribute the binding itself does not define to the wrapped
@@ -177,16 +249,10 @@ MethodBinding >> __getattr__: aName [
 	Raises AttributeError when the callable has none either, so a genuine typo
 	still reports as one.
 
-	Not ``__get__'' for a binding of a built-in type's method, which is a
-	method-wrapper or a builtin_function_or_method (___nativeTypeName___):
-	neither type has a __get__ (#3105), and the forward answered the
-	callable's, so ``hasattr(int.__add__.__get__(1), '__get__')'' was True."
+	``__get__'' never reaches here: the binding has its own (__get__:_:), and
+	refuses it where CPython's type has none (___pyAttrLoad___:).  Forwarded,
+	it answered the callable's, which bound again (#3160)."
 
-	| kind |
-	kind := self @env0:___nativeTypeName___.
-	(kind @env0:notNil and: [aName @env0:asString @env0:= '__get__']) ifTrue: [
-		^ AttributeError @env0:___signalAttr___: #'__get__' on: self
-			message: '''' @env0:, kind @env0:, ''' object has no attribute ''__get__'''].
 	^ (self @env0:callable) @env1:___pyAttrLoad___: aName @env0:asString @env0:asSymbol
 
 ]
