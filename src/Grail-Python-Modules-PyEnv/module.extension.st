@@ -1444,6 +1444,9 @@ module >> ___pyAttrDelete___: aName [
 	name is supposed to raise."
 
 	| sym removed |
+	"'' is in neither store below: the module's __dict__ keeps it with the
+	non-string keys (object >> ___pyAttrDelete___:, #2763)."
+	aName @env0:size == 0 ifTrue: [^ super ___pyAttrDelete___: aName].
 	sym := aName @env0:asString @env0:asSymbol.
 	"The PEP 649 pair are the module type's getsets, not namespace entries."
 	sym == #'__annotate__' ifTrue: [
