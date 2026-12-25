@@ -60,7 +60,8 @@ Class {
 		'typeCommentCursor',
 		'futureAnnotations',
 		'unevaluatedAnnotationDepth',
-		'childFreeStack'
+		'childFreeStack',
+		'bareNotIndex'
 	],
 	#category : 'Grail-Parser'
 }
@@ -2528,7 +2529,8 @@ PythonParser >> ___invalidStarExpressionIn___: aBlock [
 { #category : 'Grail-parsing' }
 PythonParser >> ___invalidSyntaxAt___: aTok [
 	"CPython's generic error: ``invalid syntax'' at the token the parse could
-	not accept.  A tokenizer error later in the source is reported instead, as
+	not accept, or past it where CPython had read further (___tokenReadPast___:).
+	A tokenizer error later in the source is reported instead, as
 	CPython's _PyPegen_tokenize_full_source_to_check_for_errors does -- and
 	Grail's tokenizer has already run over the whole source, so nothing is
 	left to report here."
@@ -2541,7 +2543,7 @@ PythonParser >> ___invalidSyntaxAt___: aTok [
 	self ___signalStringInterruptionBefore___: aTok.
 	self ___signalLegacyCallBefore___: aTok.
 	self ___signalMissingCommaBefore___: aTok.
-	^ self ___syntaxError___: 'invalid syntax' at: aTok
+	^ self ___syntaxError___: 'invalid syntax' at: (self ___tokenReadPast___: aTok)
 
 ]
 
@@ -4461,7 +4463,10 @@ PythonParser >> ___reportForTargetFrom___: aPosition comprehension: aBoolean [
 			^ self ___syntaxError___: '''in'' expected after for-loop variables'
 				at: self peek]].
 	position := aPosition.
-	expr := [self parseStarExpressions] on: SyntaxError do: [:ex | ex return: nil].
+	"A bare ``not'' this re-read meets does not move the generic error: ``for
+	a not b'' stays at the ``not''."
+	expr := self ___secondPass___: [
+		[self parseStarExpressions] on: SyntaxError do: [:ex | ex return: nil]].
 	expr isNil ifFalse: [
 		bad := self ___invalidTarget___: expr kind: #for.
 		bad isNil ifFalse: [
@@ -4899,6 +4904,18 @@ PythonParser >> ___rhsAfterEqualsIsBitwiseOr___ [
 					and: [(tok isOp: '=') or: [tok isOp: ':=']]]) ifTrue: [node := nil].
 				node]]
 		ensure: [position := saved]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___secondPass___: aBlock [
+	"Answer aBlock's value.  aBlock re-reads tokens the way one of CPython's
+	invalid_ rules does, in the second pass, so a bare ``not'' it meets does
+	not move the generic error (___tokenReadPast___:)."
+
+	| notIndex |
+	notIndex := bareNotIndex.
+	^ aBlock ensure: [bareNotIndex := notIndex]
 
 ]
 
@@ -5864,6 +5881,30 @@ PythonParser >> ___tokenIndexOf___: aSyntaxError [
 	index := PythonParser ___indexIn___: source line: lineno offset: offset.
 	1 to: tokens size do: [:i | (tokens at: i) position = index ifTrue: [^ i]].
 	^ nil
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___tokenReadPast___: aTok [
+	"Where CPython's generic error lands when the parse could not accept aTok.
+	That is the furthest token CPython's first pass read: _PyPegen_run_parser
+	(Parser/pegen.c) takes it before the second pass, the one with the
+	invalid_ rules, so no hint's lookahead moves it.  The first pass reads
+	past aTok in one place: a bare ``not'' that ended a comparison, where
+	notin_bitwise_or read the token after it looking for ``in''.  So
+	``f(a not)'' is invalid syntax at the ``)'' and ``f(a not -)'' at the
+	``-'' (#3213).
+
+	peekComparisonOp notes that ``not''.  Where Grail parses a comparison and
+	CPython's first pass does not, the note is dropped: after del targets
+	(parseDelete), and wherever Grail re-reads tokens as one of CPython's
+	invalid_ rules does (___secondPass___:)."
+
+	| index |
+	index := tokens indexOf: aTok.
+	(index > 0 and: [bareNotIndex = index and: [index < tokens size]])
+		ifFalse: [^ aTok].
+	^ tokens at: index + 1
 
 ]
 
@@ -7515,6 +7556,11 @@ PythonParser >> parseDelete [
 	``cannot delete function call''.  Primaries alone accepted it, and
 	``del (a if b else c)'' compiled."
 	expr := self parseStarExpressions.
+	"CPython's first pass reads del_targets, which are not comparisons, so a
+	bare ``not'' after a target is where its generic error lands: ``del a
+	not'' is invalid syntax at the ``not'' (___tokenReadPast___:).  Inside
+	brackets the comparison has already failed."
+	bareNotIndex := nil.
 	bad := self ___invalidTarget___: expr kind: #del.
 	bad isNil ifFalse: [
 		^ self ___syntaxError___: 'cannot delete ' , (self ___exprName___: bad) node: bad].
@@ -10259,8 +10305,12 @@ PythonParser >> parseTry [
 						or: [(tokens at: position + 1) type == #NEWLINE]]]) ifFalse: [
 						| targetTok target |
 						targetTok := self peek.
-						target := [self parseExpression] on: SyntaxError do: [:ex |
-							ex return: nil].
+						"CPython's invalid_except_stmt, in its second pass: a bare
+						``not'' read here does not move the generic error, so
+						``except E as b not:'' stays at the ``not''."
+						target := self ___secondPass___: [
+							[self parseExpression] on: SyntaxError do: [:ex |
+								ex return: nil]].
 						(target notNil and: [self atOp: ':']) ifTrue: [
 							^ self ___syntaxError___: 'cannot use '
 									, (isStarClause ifTrue: ['except*'] ifFalse: ['except'])
@@ -10526,10 +10576,14 @@ PythonParser >> peekComparisonOp [
 		^IsAst
 	].
 	(tok isKeyword: 'not') ifTrue: [
-		"Check for 'not in'"
+		"Check for 'not in'.  A bare ``not'' ends the comparison here, but
+		CPython's notin_bitwise_or has read the token after it, looking for
+		the ``in'', so its generic error lands on that token: noted for
+		___tokenReadPast___: (#3213)."
 		| next |
 		next := position + 1 <= tokens size ifTrue: [tokens at: position + 1] ifFalse: [nil].
 		(next notNil and: [next isKeyword: 'in']) ifTrue: [^NotInAst].
+		bareNotIndex := position.
 		^nil
 	].
 	^nil
