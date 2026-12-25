@@ -16,7 +16,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ComprehensionErrorPositionTestCase >> fixtureCheckCount [
 
-	^ 15
+	^ 17
 
 ]
 

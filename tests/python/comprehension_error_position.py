@@ -114,6 +114,34 @@ def call_in_body():
     return [f(x) for x in [0]]
 
 
+def caught_where_it_is_raised():
+    try:
+        return [x for x in BadIter()]
+    except ValueError as e:
+        return e
+
+
+def caught_in_a_nested_def():
+    def g():
+        try:
+            return [x for x in BadIter()]
+        except ValueError as e:
+            return e
+    return g()
+
+
+def caught(fn):
+    """The frames of the exception fn caught and returned, as frames()
+    reports them, the lines counted from fn's def.  The function that catches
+    is the traceback's first frame, and Grail builds that frame differently
+    from one the exception merely passed through: in a nested def, the text arm
+    took the whole statement's span (#3161)."""
+    first = fn.__code__.co_firstlineno
+    e = fn()
+    return [(f.name, f.lineno - first, f.end_lineno - first, f.colno, f.end_colno)
+            for f in traceback.extract_tb(e.__traceback__)]
+
+
 CASES = [
     not_iterable,
     iter_raises,
@@ -140,6 +168,9 @@ RESULTS = {fn.__name__: frames(fn) for fn in CASES}
 # What the reader sees: the division underlined, not the iterable.
 RESULTS['body, rendered'] = rendered(body)
 
+RESULTS['caught where it is raised'] = caught(caught_where_it_is_raised)
+RESULTS['caught in a nested def'] = caught(caught_in_a_nested_def)
+
 
 EXPECTED = {
     'not_iterable': [('not_iterable', 1, 1, 23, 24)],
@@ -157,6 +188,8 @@ EXPECTED = {
     'across_lines': [('across_lines', 2, 2, 8, 13)],
     'call_in_body': [('call_in_body', 3, 3, 12, 16), ('f', 2, 2, 15, 20)],
     'body, rendered': ['    return [1 / x for x in [0]]', '            ~~^~~'],
+    'caught where it is raised': [('caught_where_it_is_raised', 2, 2, 27, 36), ('__iter__', -90, -90, 8, 32)],
+    'caught in a nested def': [('g', 3, 3, 31, 40), ('__iter__', -97, -97, 8, 32)],
 }
 
 CHECKS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in RESULTS.items()}

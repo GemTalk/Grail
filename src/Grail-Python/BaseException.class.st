@@ -6975,10 +6975,21 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 							(test_long_context_chain and friends depend on that line), and a
 							disagreement means the two readings did not find the same store,
 							which §9.10 says must lose the columns rather than draw a
-							confident caret under the wrong code."
+							confident caret under the wrong code.
+
+							Its COLUMNS are refined as the method branch refines its
+							catcher's (___refineCatcherPos___:span:), from pendingSpan: the
+							span of the inner block the line came from, derived through the
+							ip that points at the raise and so already narrowed by the
+							position map.  codegen's span is the STATEMENT's, and with no
+							refinement ``return [y for y in it]'' in a nested function's
+							``try'' blamed the whole comprehension where CPython blames the
+							iterable whose __iter__ raised (#3161)."
 							((isCatcher and: [posArray @env0:isKindOf: Array])
 								and: [(posArray @env0:at: 1) @env0:= fnLine])
-								ifTrue: [self ___pushFrameFromPos___: frameCode pos: posArray]
+								ifTrue: [self ___pushFrameFromPos___: frameCode
+									pos: (BaseException ___refineCatcherPos___: posArray
+										span: pendingSpan)]
 								ifFalse: [
 									| span |
 									"A nested function that RAISES gets the span recorded by
