@@ -6029,6 +6029,10 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	the parse: an error CPython raises with a rule this does not follow, and
 	an error CPython raises only after a parse (#3254).
 
+	The rules read from where the parse failed, which for plain invalid
+	syntax after a bare ``not'' is the ``not'', not where the error is placed
+	(``x = a not ('' is the bracket).
+
 	A TabError CPython's lexer meets on the way stops that reading short, so
 	with one noted the error stands, as ___tabErrorPrecedes___: words it.  A
 	number refused before aSyntaxError (___numberRefusalPrecedes___:) is where
@@ -6052,6 +6056,8 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	line > (innermost at: 3) ifTrue: [^ true].
 	index := self ___tokenIndexOf___: aSyntaxError.
 	index isNil ifTrue: [^ true].
+	"Placed past a bare ``not'' (___tokenReadPast___:), the parse failed at it."
+	bareNotIndex = (index - 1) ifTrue: [index := index - 1].
 	(index to: tokens size) do: [:i | | tok |
 		tok := tokens at: i.
 		(tok position isNil or: [tok position >= (outermost at: 2)]) ifTrue: [
