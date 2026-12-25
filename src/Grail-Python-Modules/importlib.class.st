@@ -700,6 +700,41 @@ importlib class >> ___bindBodySubmodulesOf___: aName [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___bindOrphansOf___: aName on: aModule [
+	"Bind onto aModule, just registered as aName, each submodule of it
+	registered while no module of that name was in sys.modules, and forget
+	them (registerModule:with: records them in ___orphanedSubmodules___).
+
+	CPython binds a submodule onto its package as it imports it, and it
+	always imports the package first.  Grail has entry points that can load a
+	submodule before its package -- loadModuleFromPath: on pkg._leaf and then
+	on pkg/__init__.py (SubmoduleAutoBindTestCase) -- and this gives the
+	package the binding CPython's order would have.  An orphan that sys.modules
+	no longer holds, or holds a different module for, is dropped unbound.
+
+	It used to bind EVERY aName.child key in sys.modules, which also bound a
+	child an earlier module of this name had left there: after a test deleted
+	sys.modules['spam'] and kept 'spam.ham', the next, unrelated spam got a
+	ham attribute (test_importlib's ReloadTests)."
+
+	| orphans prefix found mods |
+	orphans := self ___orphanedSubmodules___.
+	orphans isEmpty ifTrue: [^ self].
+	prefix := aName asString , '.'.
+	found := orphans keys select: [:k |
+		(k size > prefix size)
+			and: [(k copyFrom: 1 to: prefix size) = prefix
+			and: [(k indexOf: $. startingAt: prefix size + 1) = 0]]].
+	found isEmpty ifTrue: [^ self].
+	mods := self @env1:modules.
+	found do: [:k | | child |
+		child := orphans removeKey: k.
+		(mods at: k otherwise: nil) == child ifTrue: [
+			self ___bind: child onParent: aModule as: (k copyFrom: prefix size + 1 to: k size)]]
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___bodyBoundNamesOf___: moduleAst functions: functionNames [
 	"The names a module body binds by its own statements: its top-level defs
@@ -13364,6 +13399,23 @@ importlib class >> ___openServerFile___: pathString mode: modeString [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___orphanedSubmodules___ [
+	"Dotted name -> module, for each submodule registerModule:with: registered
+	while its parent was not in sys.modules.  A KeyValueDictionary in
+	SessionTemps, as sys.modules itself is session-local.  The parent's own
+	registration binds and removes its entries (___bindOrphansOf___:on:)."
+
+	| tmps map |
+	tmps := SessionTemps current.
+	map := tmps at: #'GrailOrphanedSubmodules' otherwise: nil.
+	map isNil ifTrue: [
+		map := KeyValueDictionary new.
+		tmps at: #'GrailOrphanedSubmodules' put: map].
+	^ map
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___ownMethodTable___: aTableSelector of: aClass [
 	"The class-side per-method table aTableSelector that aClass's OWN body
@@ -17955,14 +18007,17 @@ importlib class >> registerModule: aName with: aModule [
 	of whether parent or child is registered first.
 
 	Two cases:
-	  - This module's name is dotted (``pkg.sub``): if its parent
+	  - This module's name is dotted (``pkg.sub''): if its parent
 	    package is already in sys.modules, bind self on the parent.
-	  - Otherwise: this module could be the parent of one or more
-	    previously-registered orphan submodules.  Scan sys.modules
-	    for any name that prefixes with ``aName + '.'`` and bind
-	    the leaf component as an attribute on aModule."
+	    Otherwise it is an orphan: record it (___orphanedSubmodules___).
+	  - This module may be the parent of orphans registered while it
+	    was absent: bind each that sys.modules still holds
+	    (___bindOrphansOf___:on:).  Only those.  A submodule that an
+	    earlier module of this name left behind in sys.modules -- a test
+	    that deletes sys.modules['spam'] and keeps 'spam.ham' -- belongs
+	    to that module, and CPython never binds it onto a later one."
 
-	| parts parentName parent mods prefix cls key |
+	| parts parentName parent mods cls key |
 	mods := self @env1:modules.
 	"By NAME: sys.modules keys are genuine ``str'' (PySysModules.gs), which is
 	what lets Python code that reads them back call str methods on them."
@@ -18008,25 +18063,11 @@ importlib class >> registerModule: aName with: aModule [
 	parts size > 1 ifTrue: [
 		parentName := '.' join: (parts copyFrom: 1 to: parts size - 1).
 		parent := self @env1:lookupModule: parentName.
-		parent notNil ifTrue: [
-			self ___bind: aModule onParent: parent as: parts last
-		].
+		parent notNil
+			ifTrue: [self ___bind: aModule onParent: parent as: parts last]
+			ifFalse: [self ___orphanedSubmodules___ at: aName asString put: aModule]
 	].
-	"Rescue previously-orphaned children: any sys.modules key of
-	form ``aName.child`` should be bound on aModule as `child`."
-	prefix := aName , '.'.
-	mods keysAndValuesDo: [:aKey :child |
-		| kStr |
-		kStr := aKey asString.
-		((kStr size > prefix size)
-			and: [(kStr copyFrom: 1 to: prefix size) = prefix
-			and: [(kStr indexOf: $. startingAt: prefix size + 1) = 0]])
-			ifTrue: [
-				| childLeafName |
-				childLeafName := kStr copyFrom: prefix size + 1 to: kStr size.
-				self ___bind: child onParent: aModule as: childLeafName
-			]
-	].
+	self ___bindOrphansOf___: aName on: aModule.
 
 ]
 
