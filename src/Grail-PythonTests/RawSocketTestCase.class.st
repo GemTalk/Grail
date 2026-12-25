@@ -92,15 +92,19 @@ RawSocketTestCase >> testAfUnixIsRefusedRatherThanSilentlyGivingIpv4 [
 
 { #category : 'Grail-Tests' }
 RawSocketTestCase >> testAncillaryDataIsRefused [
-	"recvmsg/sendmsg need an interface GsSocket does not have."
+	"sendmsg() refuses ancillary data, once it has checked it as CPython does:
+	GsSocket has no sendmsg() to carry it.  Without ancillary data, sendmsg()
+	is a gather write and recvmsg() a read, which
+	tests/python/socket_sendmsg_recvmsg.py compares with CPython."
 
-	| sock raised |
+	| sock text |
 	sock := PyRawSocket @env1:__new__: 2 _: 1.
-	raised := [sock @env1:recvmsg: 16. false] on: OSError do: [:e | true].
-	self assert: raised.
-	raised := [sock @env1:sendmsg: #(). false] on: OSError do: [:e | true].
-	self assert: raised.
+	text := [sock @env1:sendmsg: { 'x' asByteArray }
+				_: { tuple withAll: { 0 . 0 . ByteArray new } }.
+			nil]
+		on: OSError do: [:e | e return: (e @env1:__str__) asString].
 	sock @env1:close.
+	self assert: (text notNil and: [text includesString: 'ancillary data']).
 
 ]
 
@@ -227,6 +231,28 @@ RawSocketTestCase >> testRecvIntoFillsACallerBuffer [
 	throughput of every socket-backed file object."
 
 	self assert: (self reprAt: 'recv_into_buffer') equals: '[6, ''abcdef'']'.
+
+]
+
+{ #category : 'Grail-Tests' }
+RawSocketTestCase >> testRecvmsgRefusesToPeek [
+	"recvmsg() and recvmsg_into() refuse MSG_PEEK, before any read: GsSocket
+	cannot peek, and reading instead would consume the data, so a peek at a
+	datagram followed by a read with no timeout waited for good (#3202).
+	MSG_PEEK is 2, _socket's."
+
+	| sock buffer texts |
+	sock := PyRawSocket @env1:__new__: 2 _: 1.
+	buffer := bytearray @env1:__new__.
+	4 timesRepeat: [buffer @env1:append: 0].
+	texts := {
+		[sock @env1:recvmsg: 16 _: 0 _: 2. nil]
+			on: OSError do: [:e | e return: (e @env1:__str__) asString].
+		[sock @env1:recvmsg_into: { buffer } _: 0 _: 2. nil]
+			on: OSError do: [:e | e return: (e @env1:__str__) asString] }.
+	sock @env1:close.
+	texts do: [:text |
+		self assert: (text notNil and: [text includesString: 'MSG_PEEK'])].
 
 ]
 
