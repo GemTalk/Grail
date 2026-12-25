@@ -1531,6 +1531,32 @@ PythonParser >> ___endOfLegacyArgumentFrom___: anIndex [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___endOfLongestRunFrom___: start before: stop parsing: aBlock [
+	"The last token of the longest run of tokens from start, short of stop,
+	that aBlock parses whole, or nil when none does.  A PEG rule takes the
+	longest prefix that parses, where Grail's parse raises at the first token
+	it cannot take, so each run is parsed on its own, ended by the input's
+	last token.  A run can end inside a bracket, which the tokenizer never
+	hands the parser, so any error at all means the run does not parse.  An
+	error path only: the tokens and the cursor are restored."
+
+	| original saved |
+	original := tokens.
+	saved := position.
+	^ [((stop - 1) min: (original size - 1)) to: start by: -1 do: [:last |
+			tokens := (original copyFrom: 1 to: last) copyWith: original last.
+			position := start.
+			([aBlock value. position = (last + 1)]
+				on: SyntaxError, Error do: [:ex | ex return: false])
+					ifTrue: [^ original at: last]].
+		nil]
+			ensure: [
+				tokens := original.
+				position := saved]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___endOfNextExpression___ [
 	"The last token of the expression at the cursor, or the token there when
 	none parses: the end of a range CPython draws over a construct that runs
@@ -3572,6 +3598,48 @@ PythonParser >> ___parseParenExpr___ [
 		self expect: #OP value: ')'.
 		^expr
 	].
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseReturnAnnotation___ [
+	"The return annotation after a def's ``->'', just read.  CPython's
+	function_def_raw reads ``['->' z=expression] &&':''': the annotation is
+	optional, so where no expression follows the arrow the option fails, and
+	the forced colon is checked at the arrow itself.  ``def f() ->:'' and
+	``def f() -> yield:'' are ``expected ':''' over the ``->'', not invalid
+	syntax after it (#3232).
+
+	Where an expression does follow but no colon after it, the error is
+	``expected ':''' at the token after the longest prefix that parses as an
+	expression, which may be shorter than Grail's parse of it: ``def f() -> a
+	+:'' is at the ``+'' and ``def f() -> lambda x: pass'' at the arrow
+	(___endOfLongestRunFrom___:before:parsing:).  That is worked out after
+	the failed parse has unwound, so the flags it set are restored.  An error
+	with a message of its own stands, as CPython's second pass raises it
+	while it parses the expression: ``-> f(a b):''.  So does the legacy print
+	hint, tried before the colon is: ``-> print x:''.
+
+	The expression is CPython's, which is never starred, although parseAtom
+	builds a StarredAst wherever an atom may stand: ``-> *a:'' has none."
+
+	| arrow start failedAt annotation last |
+	arrow := self lastToken.
+	start := position.
+	((self atOp: '*') or: [self atOp: '**']) ifTrue: [
+		^ self ___syntaxError___: 'expected '':''' at: arrow].
+	annotation := [self ___parseAnnotation___: false]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			failedAt := position.
+			ex return: nil].
+	failedAt isNil ifTrue: [
+		(self atOp: ':') ifFalse: [self ___signalLegacyCallBefore___: self peek].
+		^ annotation].
+	last := self ___endOfLongestRunFrom___: start before: failedAt
+		parsing: [self parseExpression].
+	last isNil ifTrue: [^ self ___syntaxError___: 'expected '':''' at: arrow].
+	^ self ___syntaxError___: 'expected '':''' at: (tokens at: (tokens indexOf: last) + 1)
 
 ]
 
@@ -7993,9 +8061,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 	args := self parseFunctionParametersUntil: ')'.
 	self expect: #OP value: ')'.
 	returns := nil.
-	(self matchOp: '->') ifTrue: [
-		returns := self ___parseAnnotation___: false.
-	].
+	(self matchOp: '->') ifTrue: [returns := self ___parseReturnAnnotation___].
 	self ___expectColon___: 'function definition' header: tok forced: true.
 	typeComment := self ___claimDefTypeComment___.
 	self pushScope.
