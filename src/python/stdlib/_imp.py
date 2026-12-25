@@ -8,9 +8,10 @@
 #     implements in Smalltalk and makes without a file.  create_builtin answers
 #     the module itself, one object per session, as CPython's single-phase
 #     built-ins are.
-#   * Grail freezes nothing.  find_frozen answers None for every name, and a
-#     request for a frozen module's code or package-ness raises CPython's
-#     ImportError for a name that is not frozen.
+#   * Grail freezes nothing of its own, but answers for CPython's frozen
+#     bootstrap names and its frozen TEST modules (__hello__, __phello__, ...),
+#     compiling each from the source CPython froze it from: see "Frozen
+#     modules" below.  Any other name is not frozen.
 #   * Extension modules load through Grail's CPython shim (create_dynamic).
 #     extension_suffixes answers importlib.machinery.EXTENSION_SUFFIXES, which
 #     is empty: see the note there.
@@ -65,10 +66,91 @@ def exec_builtin(mod, /):
 
 
 # Frozen modules ##############################################################
+#
+# CPython freezes some modules into the interpreter (Python/frozen.c): the
+# import system's bootstrap, part of its stdlib, and a family of TEST modules,
+# __hello__ and __phello__ under several names, that test_importlib's frozen
+# tests load through FrozenImporter.  Grail freezes nothing, but it answers for
+# the bootstrap names and the test family as CPython 3.14 does, so
+# FrozenImporter -- CPython's code -- finds and loads them.  A module's code is
+# compiled from the stdlib source CPython froze it from (the test family's
+# files are vendored from CPython 3.14.8), under CPython's '<frozen ...>'
+# filename.  __hello_only__ is frozen from Tools/freeze/flag.py, which has no
+# stdlib file, so its two lines are below.  The data that
+# find_frozen(..., withdata=True) answers is that source, not marshalled code,
+# and get_frozen_object compiles it.
+#
+# The test family is there only while a test turns frozen modules on
+# (test.support.import_helper.frozen_modules()), as in a CPython run from its
+# build tree; the bootstrap names always are, as in CPython.  FrozenImporter is
+# not on Grail's sys.meta_path, so none of this changes what an import
+# statement finds: ``import __hello__'' reads the vendored file.
+
+# name -> (source file under sys._stdlib_dir, or None; is a package;
+#          origname; the frozen module the code is named for)
+_FROZEN_BOOTSTRAP = {
+    '_frozen_importlib': ('importlib/_bootstrap.py', False,
+                          'importlib._bootstrap', 'importlib._bootstrap'),
+    '_frozen_importlib_external': ('importlib/_bootstrap_external.py', False,
+                                   'importlib._bootstrap_external',
+                                   'importlib._bootstrap_external'),
+    'zipimport': ('zipimport.py', False, 'zipimport', 'zipimport'),
+}
+_FROZEN_TEST = {
+    '__hello__': ('__hello__.py', False, '__hello__', '__hello__'),
+    '__hello_alias__': ('__hello__.py', False, '__hello__', '__hello__'),
+    '__phello_alias__': ('__hello__.py', True, '__hello__', '__hello__'),
+    '__phello_alias__.spam': ('__hello__.py', False, '__hello__', '__hello__'),
+    '__phello__': ('__phello__/__init__.py', True, '__phello__', '__phello__'),
+    '__phello__.__init__': ('__phello__/__init__.py', False, '<__phello__',
+                            '__phello__'),
+    '__phello__.ham': ('__phello__/ham/__init__.py', True, '__phello__.ham',
+                       '__phello__.ham'),
+    '__phello__.ham.__init__': ('__phello__/ham/__init__.py', False,
+                                '<__phello__.ham', '__phello__.ham'),
+    '__phello__.ham.eggs': ('__phello__/ham/eggs.py', False,
+                            '__phello__.ham.eggs', '__phello__.ham.eggs'),
+    '__phello__.spam': ('__phello__/spam.py', False, '__phello__.spam',
+                        '__phello__.spam'),
+    '__hello_only__': (None, False, None, 'frozen_only'),
+}
+# Tools/freeze/flag.py, which CPython freezes as __hello_only__.
+_FROZEN_ONLY_SOURCE = 'initialized = True\nprint("Hello world!")\n'
+
+
+def _use_frozen():
+    # 1 is on and -1 off.  0, or no override at all, is the default, which is
+    # off: a CPython run from its build tree, which is what the corpus's frozen
+    # tests expect, and Grail loads nothing frozen.  Per session, in
+    # SessionTemps: a module global would be committed with the module.
+    return _state.get('frozen_override', 0) > 0
+
+
+def _frozen_entry(name):
+    entry = _FROZEN_BOOTSTRAP.get(name)
+    if entry is None and _use_frozen():
+        entry = _FROZEN_TEST.get(name)
+    return entry
+
+
+def _frozen_source(name, entry):
+    relpath = entry[0]
+    if relpath is None:
+        return _FROZEN_ONLY_SOURCE
+    stdlib = getattr(sys, '_stdlib_dir', None)
+    if not stdlib:
+        raise ImportError(f'cannot find the source of frozen object {name!r}',
+                          name=name)
+    with open(stdlib + '/' + relpath, encoding='utf-8') as f:
+        return f.read()
+
 
 def _frozen_module_names():
     """Returns the list of available frozen modules."""
-    return ()
+    names = list(_FROZEN_BOOTSTRAP)
+    if _use_frozen():
+        names.extend(_FROZEN_TEST)
+    return names
 
 
 def _override_frozen_modules_for_tests(override, /):
@@ -77,7 +159,7 @@ def _override_frozen_modules_for_tests(override, /):
     (-1: "off", 1: "on", 0: no override)
     See frozen_modules() in Lib/test/support/import_helper.py.
     """
-    # Grail freezes nothing, so there is nothing for the override to switch.
+    _state['frozen_override'] = override
     return None
 
 
@@ -92,7 +174,13 @@ def find_frozen(name, /, *, withdata=False):
                     a stdlib module (this will usually be the same as
                     the module's current name)
     """
-    return None
+    entry = _frozen_entry(name)
+    if entry is None:
+        return None
+    data = None
+    if withdata:
+        data = memoryview(_frozen_source(name, entry).encode('utf-8'))
+    return (data, entry[1], entry[2])
 
 
 def _no_frozen(name):
@@ -101,7 +189,16 @@ def _no_frozen(name):
 
 def get_frozen_object(name, data=None, /):
     """Create a code object for a frozen module."""
-    raise _no_frozen(name)
+    entry = _frozen_entry(name)
+    if data is None:
+        if entry is None:
+            raise _no_frozen(name)
+        source = _frozen_source(name, entry)
+    else:
+        # What find_frozen(..., withdata=True) answered: source, not marshal.
+        source = bytes(data).decode('utf-8')
+    origin = name if entry is None else entry[3]
+    return compile(source, f'<frozen {origin}>', 'exec')
 
 
 def init_frozen(name, /):
@@ -111,12 +208,15 @@ def init_frozen(name, /):
 
 def is_frozen(name, /):
     """Returns True if the module name corresponds to a frozen module."""
-    return False
+    return _frozen_entry(name) is not None
 
 
 def is_frozen_package(name, /):
     """Returns True if the module name is of a frozen package."""
-    raise _no_frozen(name)
+    entry = _frozen_entry(name)
+    if entry is None:
+        raise _no_frozen(name)
+    return entry[1]
 
 
 # Extension modules ###########################################################
