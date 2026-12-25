@@ -235,13 +235,14 @@ RawSocketTestCase >> testRecvIntoFillsACallerBuffer [
 ]
 
 { #category : 'Grail-Tests' }
-RawSocketTestCase >> testRecvmsgRefusesToPeek [
-	"recvmsg() and recvmsg_into() refuse MSG_PEEK, before any read: GsSocket
-	cannot peek, and reading instead would consume the data, so a peek at a
-	datagram followed by a read with no timeout waited for good (#3202).
-	MSG_PEEK is 2, _socket's."
+RawSocketTestCase >> testRecvmsgPeekOnAnUnconnectedSocketIsENOTCONN [
+	"recvmsg() and recvmsg_into() with MSG_PEEK (2, _socket's) read like
+	any other read: on a stream socket with no peer they are ENOTCONN, as
+	in CPython, not a wait.  They were refused outright, because GsSocket
+	cannot peek, until the C library's recv() peeked for it (#3202);
+	socket_msg_peek.py checks what a peek answers."
 
-	| sock buffer texts |
+	| sock buffer texts errno |
 	sock := PyRawSocket @env1:__new__: 2 _: 1.
 	buffer := bytearray @env1:__new__.
 	4 timesRepeat: [buffer @env1:append: 0].
@@ -251,8 +252,9 @@ RawSocketTestCase >> testRecvmsgRefusesToPeek [
 		[sock @env1:recvmsg_into: { buffer } _: 0 _: 2. nil]
 			on: OSError do: [:e | e return: (e @env1:__str__) asString] }.
 	sock @env1:close.
+	errno := '[Errno ', (OSError @env1:___errnoNamed: 'ENOTCONN') printString, ']'.
 	texts do: [:text |
-		self assert: (text notNil and: [text includesString: 'MSG_PEEK'])].
+		self assert: (text notNil and: [text includesString: errno])].
 
 ]
 

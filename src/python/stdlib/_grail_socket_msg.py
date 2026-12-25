@@ -12,10 +12,8 @@ and with the same exception types, and leaves the I/O to the socket
 
 Ancillary data is still refused: a well-formed item is OSError(EOPNOTSUPP)
 after the same checks CPython makes, and nothing is ever received
-(ancdata is always []).  So is MSG_PEEK, which GsSocket has no way to do:
-reading the data instead would consume it, and a peek at a datagram followed
-by a read with no timeout -- test_socket's testRecvmsgPeek -- would then wait
-for good (#3202).  CMSG_LEN() and CMSG_SPACE() are plain arithmetic, so
+(ancdata is always []).  MSG_PEEK is the socket's to act on, as recv()'s is
+(PyRawSocket >> ___peek___:).  CMSG_LEN() and CMSG_SPACE() are plain arithmetic, so
 they answer the platform's values: struct cmsghdr is 12 bytes aligned to 4 on
 Darwin and 16 bytes aligned to 8 on 64-bit Linux.
 
@@ -24,7 +22,6 @@ read, as CPython does since gh-143988: a buffer whose __buffer__ empties the
 list it came from must not change what is sent or filled.
 """
 
-import _socket
 import errno as _errno
 import sys as _sys
 from operator import index as _index
@@ -113,12 +110,6 @@ def sendmsg(sock, buffers, ancdata=(), flags=0, address=None, /):
     return sock.___msgSend___(data, flags, address)
 
 
-def _refuse_peek(flags):
-    if flags & _socket.MSG_PEEK:
-        raise OSError(_errno.EOPNOTSUPP,
-                      "MSG_PEEK is not supported: GemStone GsSocket cannot peek")
-
-
 def recvmsg(sock, bufsize, ancbufsize=0, flags=0, /):
     bufsize = _ssize(bufsize)
     ancbufsize = _ssize(ancbufsize)
@@ -127,7 +118,6 @@ def recvmsg(sock, bufsize, ancbufsize=0, flags=0, /):
         raise ValueError("negative buffer size in recvmsg()")
     if ancbufsize < 0:
         raise ValueError("invalid ancillary data buffer length")
-    _refuse_peek(flags)
     data, msg_flags, address = sock.___msgRecv___(bufsize, flags)
     return (data, [], msg_flags, address)
 
@@ -153,7 +143,6 @@ def recvmsg_into(sock, buffers, ancbufsize=0, flags=0, /):
             views.append(view.cast('B'))
         if ancbufsize < 0:
             raise ValueError("invalid ancillary data buffer length")
-        _refuse_peek(flags)
         targets = views[1::2]
         data, msg_flags, address = sock.___msgRecv___(
             sum(len(t) for t in targets), flags)

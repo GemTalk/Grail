@@ -102,11 +102,12 @@ os class >> ___fdCallouts [
 	fixed three-argument declaration would hand open() a garbage mode.
 
 	The key is VERSIONED, and bumped when a callout is added (v2: fsync, v3:
-	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename), so a session
-	that cached the older table does not answer nil for the new one."
+	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename, v8: recv
+	and recvfrom), so a session that cached the older table does not answer
+	nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v7'
+		@env0:at: #'Grail_os_fd_callouts_v8'
 		ifAbsentPut: [ | lib d |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -159,6 +160,12 @@ os class >> ___fdCallouts [
 			value, { fd . cmd . #'int32' . arg }."
 			d @env0:at: #fcntl put: (CCallout @env0:library: lib name: 'fcntl'
 				result: #'int32' args: #(#'int32' #'int32') varArgsAfter: 2).
+			"A socket's descriptor, for what GsSocket cannot do: MSG_PEEK
+			(PyRawSocket >> ___peek___:)."
+			d @env0:at: #recv put: (CCallout @env0:library: lib name: 'recv'
+				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32')).
+			d @env0:at: #recvfrom put: (CCallout @env0:library: lib name: 'recvfrom'
+				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32' #'ptr' #'ptr')).
 			d]
 
 ]
