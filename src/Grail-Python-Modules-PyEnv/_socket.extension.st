@@ -234,17 +234,24 @@ _socket >> close: fd [
 
 ]
 
-{ #category : 'Grail-Unsupported' }
+{ #category : 'Grail-Conversions' }
 _socket >> CMSG_LEN: length [
-	^ OSError ___signal___:
-		'CMSG_LEN() is not supported: GemStone GsSocket has no ancillary-data interface'
+	"``CMSG_LEN(length)'' -- the platform's cmsg_len for length bytes of
+	ancillary data.  Arithmetic only, so it answers what CPython does on this
+	platform although sendmsg() refuses ancillary data (_grail_socket_msg)."
+
+	^ ((importlib ___runtimeModule___: '_grail_socket_msg') ___pyAttrLoad___: #CMSG_LEN)
+		___pyCallValue___: { length } kw: nil
 
 ]
 
-{ #category : 'Grail-Unsupported' }
+{ #category : 'Grail-Conversions' }
 _socket >> CMSG_SPACE: length [
-	^ OSError ___signal___:
-		'CMSG_SPACE() is not supported: GemStone GsSocket has no ancillary-data interface'
+	"``CMSG_SPACE(length)'' -- the buffer size ancillary data of length bytes
+	takes, padding included; see CMSG_LEN:."
+
+	^ ((importlib ___runtimeModule___: '_grail_socket_msg') ___pyAttrLoad___: #CMSG_SPACE)
+		___pyCallValue___: { length } kw: nil
 
 ]
 
@@ -529,11 +536,18 @@ _socket >> initialize [
 	self @env0:at: #SHUT_WR put: 1.
 	self @env0:at: #SHUT_RDWR put: 2.
 
-	"--- message flags"
+	"--- message flags, Linux's numbers on every platform, as the rest of
+	this table is: they are Grail's, never handed to the C library.
+	MSG_TRUNC is what recvmsg() sets in msg_flags for a datagram longer
+	than its buffer (PyRawSocket >> ___msgRecv___:_:); recvmsg() never sets
+	MSG_CTRUNC (it receives no ancillary data) or MSG_EOR."
 	self @env0:at: #MSG_OOB put: 1.
 	self @env0:at: #MSG_PEEK put: 2.
 	self @env0:at: #MSG_DONTROUTE put: 4.
+	self @env0:at: #MSG_CTRUNC put: 8.
+	self @env0:at: #MSG_TRUNC put: 32.
 	self @env0:at: #MSG_DONTWAIT put: 64.
+	self @env0:at: #MSG_EOR put: 128.
 	self @env0:at: #MSG_WAITALL put: 256.
 
 	"--- getaddrinfo / getnameinfo flags and errors"

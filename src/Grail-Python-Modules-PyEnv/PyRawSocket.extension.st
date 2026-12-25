@@ -367,6 +367,19 @@ PyRawSocket >> ___connectVerdictFromReadiness___: sock [
 ]
 
 { #category : 'Grail-Private' }
+PyRawSocket >> ___dontWait___: flags [
+	"Whether send's flags ask for MSG_DONTWAIT: 64, the number _socket gives
+	it.  flags is an index, as CPython's ``i'' format takes it, so
+	socket.MSG_DONTWAIT, a MsgFlag, counts."
+
+	| bits |
+	(flags @env0:isNil or: [flags == 0]) ifTrue: [^ false].
+	bits := flags ___asIndex___.
+	^ (bits @env0:bitAnd: 64) @env0:~= 0
+
+]
+
+{ #category : 'Grail-Private' }
 PyRawSocket >> ___errno: aName [
 	"The running platform's errno called aName -- ECONNREFUSED is 61 on Darwin
 	and 111 on Linux.  Every errno this class reports is the platform's own,
@@ -489,6 +502,49 @@ PyRawSocket >> ___isNonBlocking___ [
 	``do not wait at all''.  Same test as getblocking, negated."
 
 	^ timeoutSecs @env0:notNil @env0:and: [timeoutSecs @env0:= 0]
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> ___msgRecv___: bufsize _: flags [
+	"(data, msg_flags, address), the read behind recvmsg and recvmsg_into
+	once _grail_socket_msg has checked their arguments.
+
+	A STREAM socket reads as recv does, and its address is None, as
+	recvfrom's is: CPython reports none for a connected TCP socket either.  A
+	DATAGRAM socket reads one datagram as recvfrom does, and sets MSG_TRUNC
+	(32, _socket's) when it was longer than bufsize; recvfrom has no way to
+	say so.
+
+	flags are not acted on, as recv's are not: GsSocket has no recv() flags
+	to pass them to.  MSG_PEEK does not get this far, because reading would
+	consume what it only looks at: _grail_socket_msg refuses it (#3202)."
+
+	| res data |
+	self @env0:___ensureOpen.
+	self type @env0:= 1 ifTrue: [
+		^ tuple @env0:withAll: { self ___recvBytes___: bufsize . 0 . None }].
+	res := self ___recvDatagram___: bufsize.
+	data := res @env0:at: 1.
+	data @env0:size @env0:> bufsize ifFalse: [
+		^ tuple @env0:withAll: { data . 0 . res @env0:at: 2 }].
+	^ tuple @env0:withAll: {
+		data @env0:copyFrom: 1 to: bufsize .
+		32 .
+		res @env0:at: 2 }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> ___msgSend___: data _: flags _: address [
+	"The send behind sendmsg, once _grail_socket_msg has gathered its
+	buffers into data: to address as sendto does, when there is one and the
+	socket is a datagram socket, else as send does.  A stream socket ignores
+	the address, as Darwin's sendmsg() does for a connected one."
+
+	(address == None or: [self type @env0:= 1]) ifTrue: [
+		^ self ___socketSend___: data _: flags].
+	^ self ___socketSendto___: data _: flags _: address
 
 ]
 
@@ -683,6 +739,45 @@ PyRawSocket >> ___recvBytes___: bufsize [
 ]
 
 { #category : 'Grail-Socket Protocol' }
+PyRawSocket >> ___recvDatagram___: bufsize [
+	"{ data . address }: the next datagram, WHOLE, and its sender, for
+	recvfrom (___recvfromBytes___:) and recvmsg (___msgRecv___:_:), which cut
+	it to bufsize themselves.  recvmsg has to see what was cut to report it.
+
+	It calls the primitive once, after waiting for readiness with the
+	socket's timeout as recv does, and works around the primitive's two
+	defects (#2826, for GemTalk): it ignores maxBytes and answers the whole
+	datagram, which is why the caller cuts it; and it answers false for an
+	empty datagram, so false after a positive readiness check is that empty
+	datagram, whose sender the primitive does not report.  maxBytes asks for
+	more than bufsize all the same, so a primitive that honoured it would
+	still show a caller that the datagram was longer.  GsSocket >> recvfrom:
+	answers { data . { af . port . nil . ip } }, so the address tuple is
+	rebuilt here in CPython's (host, port) order."
+
+	| sock ms res info |
+	sock := self @env0:___ensureOpen.
+	ms := self @env0:___timeoutMs.
+	ms @env0:isNil
+		ifTrue: [
+			[(sock @env0:readWillNotBlockWithin: 0) == true]
+				@env0:whileFalse: [sock @env0:_waitForReadReady]]
+		ifFalse: [
+			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
+				^ self ___notReadyNow___]].
+	"true is EINTR: read again."
+	[res := sock @env0:_recvfrom: ((bufsize @env0:+ 1) @env0:max: 65536).
+	 res == true] @env0:whileTrue.
+	res == false ifTrue: [^ { ByteArray @env0:new . None }].
+	(res @env0:isKindOf: Array) ifFalse: [^ self @env0:___fail: 'recvfrom failed'].
+	info := res @env0:at: 2.
+	^ { self @env0:___toByteArray: (res @env0:at: 1) .
+		tuple @env0:withAll: { ((info @env0:at: 4) @env0:ifNil: ['']) @env0:asString .
+		  ((info @env0:at: 2) @env0:ifNil: [0]) } }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
 PyRawSocket >> ___recvfromBytes___: bufsize [
 	"``(data, address)'', the read behind recvfrom and recvfrom_into.
 	Grail-internal for the reason ___recvBytes___: is.
@@ -697,41 +792,20 @@ PyRawSocket >> ___recvfromBytes___: bufsize [
 	zero-byte read as would-block.  test_socket's testOverFlowRecvFrom hung on
 	Linux (#2826).
 
-	A DATAGRAM socket calls the primitive once, after waiting for readiness
-	with the socket's timeout as recv does, and works around the primitive's
-	two defects (#2826, for GemTalk): it ignores maxBytes, so the datagram is
-	cut to bufsize here, discarding the rest as POSIX recvfrom does; and it
-	answers false for an empty datagram, so false after a positive readiness
-	check is that empty datagram, whose sender the primitive does not report.
-	GsSocket >> recvfrom: answers { data . { af . port . nil . ip } }, so the
-	address tuple is rebuilt here in CPython's (host, port) order."
+	A DATAGRAM socket reads one datagram (___recvDatagram___:) and cuts it to
+	bufsize, discarding the rest as POSIX recvfrom does."
 
-	| sock ms res data info |
-	sock := self @env0:___ensureOpen.
+	| res data |
+	self @env0:___ensureOpen.
 	bufsize @env0:< 0 ifTrue: [
 		^ ValueError ___signal___: 'negative buffersize in recvfrom'].
 	self type @env0:= 1 ifTrue: [
 		^ tuple @env0:withAll: { self ___recvBytes___: bufsize . None }].
-	ms := self @env0:___timeoutMs.
-	ms @env0:isNil
-		ifTrue: [
-			[(sock @env0:readWillNotBlockWithin: 0) == true]
-				@env0:whileFalse: [sock @env0:_waitForReadReady]]
-		ifFalse: [
-			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
-				^ self ___notReadyNow___]].
-	"true is EINTR: read again."
-	[res := sock @env0:_recvfrom: (bufsize @env0:max: 1). res == true] @env0:whileTrue.
-	res == false ifTrue: [
-		^ tuple @env0:withAll: { ByteArray @env0:new . None }].
-	(res @env0:isKindOf: Array) ifFalse: [^ self @env0:___fail: 'recvfrom failed'].
-	data := self @env0:___toByteArray: (res @env0:at: 1).
+	res := self ___recvDatagram___: bufsize.
+	data := res @env0:at: 1.
 	data @env0:size @env0:> bufsize ifTrue: [
 		data := data @env0:copyFrom: 1 to: bufsize].
-	info := res @env0:at: 2.
-	^ tuple @env0:withAll: { data .
-		tuple @env0:withAll: { ((info @env0:at: 4) @env0:ifNil: ['']) @env0:asString .
-		  ((info @env0:at: 2) @env0:ifNil: [0]) } }
+	^ tuple @env0:withAll: { data . res @env0:at: 2 }
 
 ]
 
@@ -892,28 +966,42 @@ PyRawSocket >> ___socketSend___: data _: flags [
 	``sendall'' is deliberately not given the same guard: its loop reports a
 	full buffer through GsSocket's own failure path, and a partial ``sendall''
 	has no way to report how much it wrote anyway (which is why asyncio uses
-	``send'')."
+	``send'').
 
-	| sock ba n |
+	MSG_DONTWAIT in flags makes this one call non-blocking, as it does on
+	Linux and Darwin: no room is BlockingIOError(EAGAIN) whatever the socket's
+	timeout (___dontWait___:).
+
+	A socket with a TIMEOUT waits up to it for room, raises TimeoutError if
+	none came, and then writes what fits, as CPython's sock_send does.  It
+	used to take the blocking path below, which writes every byte and waits
+	as long as that takes, so against a peer that had stopped reading, send()
+	hung for good where CPython raises TimeoutError: test_socket's
+	testSendmsgTimeout, and testWithTimeoutTriggeredSend, which ended in the
+	reset that came when its peer gave up instead."
+
+	| sock ba n ms deadline left ready |
 	sock := self @env0:___ensureOpen.
-	self ___isNonBlocking___ ifTrue: [
+	(self ___isNonBlocking___ or: [self ___dontWait___: flags]) ifTrue: [
 		([sock @env0:writeWillNotBlock] @env0:on: Error
 			do: [:e | e @env0:return: true]) == false ifTrue: [
-				^ self ___notReadyNow___].
-		"ONE write, of what fits.  GsSocket >> write:from: loops until every byte
-		is out and suspends the green thread between tries, so a non-blocking
-		send of 8K into a buffer with 1K of room blocked -- and with a peer that
-		was not reading, it blocked for good (test_ssl test_nonblocking_send).
-		The primitive answers the count written, true for EINTR (retry), nil for
-		an error, and anything else for EAGAIN."
-		ba := self @env0:___toByteArray: data.
-		ba @env0:isEmpty ifTrue: [^ 0].
-		[n := sock @env0:_write: ba startingAt: 1 ofSize: ba @env0:size.
-		 n == true] @env0:whileTrue.
-		n @env0:isNil ifTrue: [^ self @env0:___fail: 'send failed'].
-		(n @env0:isKindOf: SmallInteger) ifFalse: [^ self ___notReadyNow___].
+				^ self ___raiseErrno: 'EAGAIN' as: BlockingIOError].
+		n := self ___writeOnce___: (self @env0:___toByteArray: data) on: sock.
+		n @env0:isNil ifTrue: [^ self ___raiseErrno: 'EAGAIN' as: BlockingIOError].
 		^ n].
 	ba := self @env0:___toByteArray: data.
+	ms := self @env0:___timeoutMs.
+	ms @env0:isNil ifFalse: [
+		ba @env0:isEmpty ifTrue: [^ 0].
+		deadline := Time @env0:millisecondClockValue @env0:+ ms.
+		[left := (deadline @env0:- Time @env0:millisecondClockValue) @env0:max: 0.
+		 ready := sock @env0:writeWillNotBlockWithin: left.
+		 ready @env0:isNil ifTrue: [^ self @env0:___fail: 'send failed'].
+		 ready == true ifFalse: [^ TimeoutError ___signal___: 'timed out'].
+		 (n := self ___writeOnce___: ba on: sock) @env0:isNil]
+			@env0:whileTrue: [
+				left @env0:= 0 ifTrue: [^ TimeoutError ___signal___: 'timed out']].
+		^ n].
 	n := sock @env0:write: ba @env0:size from: ba.
 	n @env0:isNil ifTrue: [^ self @env0:___fail: 'send failed'].
 	^ n
@@ -960,6 +1048,18 @@ PyRawSocket >> ___socketSendto___: data _: flags _: address [
 ]
 
 { #category : 'Grail-Private' }
+PyRawSocket >> ___sockmsg___: aName with: anArray [
+	"_grail_socket_msg's aName applied to this socket and anArray.  sendmsg,
+	recvmsg and recvmsg_into check their arguments there, as
+	Modules/socketmodule.c does, and come back here for the I/O through
+	___msgSend___:_:_: and ___msgRecv___:_:."
+
+	^ ((importlib ___runtimeModule___: '_grail_socket_msg') ___pyAttrLoad___: aName)
+		___pyCallValue___: ({ self } @env0:, anArray) kw: nil
+
+]
+
+{ #category : 'Grail-Private' }
 PyRawSocket >> ___store___: someBytes in: aWindow [
 	"Write someBytes over the start of aWindow, the { target. byte offset.
 	byte length } ___readInto___:what:do: answered, in bulk: into the bytes
@@ -974,6 +1074,26 @@ PyRawSocket >> ___store___: someBytes in: aWindow [
 		to: offset @env0:+ someBytes @env0:size
 		with: someBytes
 		startingAt: 1
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___writeOnce___: ba on: sock [
+	"ONE write of what fits of ba, answering the count, or nil if the socket
+	took nothing (EAGAIN).  GsSocket >> write:from: loops until every byte is
+	out and suspends the green thread between tries, so a non-blocking send of
+	8K into a buffer with 1K of room blocked -- and with a peer that was not
+	reading, it blocked for good (test_ssl test_nonblocking_send).  The
+	primitive answers the count written, true for EINTR (retry), nil for an
+	error, and anything else for EAGAIN."
+
+	| n |
+	ba @env0:isEmpty ifTrue: [^ 0].
+	[n := sock @env0:_write: ba startingAt: 1 ofSize: ba @env0:size.
+	 n == true] @env0:whileTrue.
+	n @env0:isNil ifTrue: [^ self @env0:___fail: 'send failed'].
+	(n @env0:isKindOf: SmallInteger) ifFalse: [^ nil].
+	^ n
 
 ]
 
@@ -1508,10 +1628,48 @@ PyRawSocket >> recvfrom: bufsize _: flags [
 
 ]
 
-{ #category : 'Grail-Unsupported' }
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> recvmsg_into: buffers [
+	"``recvmsg_into(buffers[, ancbufsize[, flags]])'' -- (nbytes, ancdata,
+	msg_flags, address), scattering what recvmsg would answer over the
+	writable buffers in turn."
+
+	^ self ___sockmsg___: #recvmsg_into with: { buffers }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> recvmsg_into: buffers _: ancbufsize [
+	^ self ___sockmsg___: #recvmsg_into with: { buffers . ancbufsize }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> recvmsg_into: buffers _: ancbufsize _: flags [
+	^ self ___sockmsg___: #recvmsg_into with: { buffers . ancbufsize . flags }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
 PyRawSocket >> recvmsg: bufsize [
-	^ OSError ___signal___:
-		'recvmsg() is not supported: GemStone GsSocket has no ancillary-data interface'
+	"``recvmsg(bufsize[, ancbufsize[, flags]])'' -- (data, ancdata, msg_flags,
+	address).  No ancillary data is ever received: see _grail_socket_msg,
+	which checks the arguments, and ___msgRecv___:_:, which reads."
+
+	^ self ___sockmsg___: #recvmsg with: { bufsize }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> recvmsg: bufsize _: ancbufsize [
+	^ self ___sockmsg___: #recvmsg with: { bufsize . ancbufsize }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> recvmsg: bufsize _: ancbufsize _: flags [
+	^ self ___sockmsg___: #recvmsg with: { bufsize . ancbufsize . flags }
 
 ]
 
@@ -1541,10 +1699,33 @@ PyRawSocket >> sendall: data _: flags [
 
 ]
 
-{ #category : 'Grail-Unsupported' }
+
+{ #category : 'Grail-Socket Protocol' }
 PyRawSocket >> sendmsg: buffers [
-	^ OSError ___signal___:
-		'sendmsg() is not supported: GemStone GsSocket has no ancillary-data interface'
+	"``sendmsg(buffers[, ancdata[, flags[, address]]])'' -- a gather write,
+	answering the bytes sent.  Ancillary data is refused once checked: see
+	_grail_socket_msg, which gathers the buffers, and ___msgSend___:_:_:,
+	which sends them."
+
+	^ self ___sockmsg___: #sendmsg with: { buffers }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> sendmsg: buffers _: ancdata [
+	^ self ___sockmsg___: #sendmsg with: { buffers . ancdata }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> sendmsg: buffers _: ancdata _: flags [
+	^ self ___sockmsg___: #sendmsg with: { buffers . ancdata . flags }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> sendmsg: buffers _: ancdata _: flags _: address [
+	^ self ___sockmsg___: #sendmsg with: { buffers . ancdata . flags . address }
 
 ]
 
