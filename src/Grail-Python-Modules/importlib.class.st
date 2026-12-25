@@ -15330,7 +15330,8 @@ importlib class >> ___restoreAllBodyClassAttrsIn___: ns [
 							slot := KeyValueDictionary new.
 							ov at: cls put: slot].
 						(slot includesKey: sym) ifFalse: [slot at: sym put: val].
-						cls @env1:___noteClassDunderStore___: sym]]]]].
+						cls @env1:___noteClassDunderStore___: sym.
+						cls @env1:___grailNoteMetaclassStore___: val]]]]].
 	^ self
 
 ]

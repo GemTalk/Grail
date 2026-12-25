@@ -3715,6 +3715,56 @@ Object class >> ___grailMetaclassDefinesGetattribute___: aMetaclass [
 
 ]
 
+{ #category : 'Grail-Metaclass' }
+Object class >> ___grailMetaclassHasDataDescriptor___: aMetaclass [
+	"Does a Python-written class of this metaclass's MRO hold a DATA descriptor
+	-- a @property, or a class attribute with a __set__ or a __delete__ --
+	which a read off its classes must ask before their own namespace (#2636)?
+	Remembered per metaclass for the session: asked once a record, and on
+	every class read once one has answered yes (___grailMetaDataDescriptorRead___:).
+	A descriptor given to a metaclass afterwards forgets every answer
+	(___grailNoteMetaclassStore___:).
+
+	A class's namespace is its committed holder and, for a CANONICAL class,
+	its entry in the session overlay, where ``M.x = D()'' in a module body
+	lands (___classAttrOverlayStore___:name:value:).  Both are asked.  A yes
+	only sends the read the long way: ___grailMetaDataDescriptorRead___: then
+	looks the name up, so an overlay value shadowing a holder's descriptor
+	costs time, not correctness."
+
+	| cache known ov |
+	(aMetaclass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	cache := SessionTemps @env0:current @env0:at: #'GrailMetaHasDataDescriptor'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
+	known := cache @env0:at: aMetaclass otherwise: nil.
+	known == nil ifFalse: [^ known].
+	known := false.
+	ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
+	((Python @env0:at: #'importlib') @env0:___mroOf___: aMetaclass) @env0:do: [:cls |
+		(known @env0:not
+			and: [(cls @env0:isKindOf: Behavior)
+			and: [cls @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]]) ifTrue: [
+				((cls @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+					and: [(cls @env1:___grailOwnPropertyNames___) @env0:isEmpty @env0:not])
+						ifTrue: [known := true]
+						ifFalse: [ | holder pairs inner |
+							holder := (cls ___respondsTo___: #'___dynInstVars___')
+								ifTrue: [cls @env0:perform: #'___dynInstVars___' env: 1].
+							holder == nil ifFalse: [
+								pairs := holder @env0:dynamicInstVarPairs.
+								2 @env0:to: pairs @env0:size by: 2 do: [:i |
+									(Object @env0:___grailIsDataDescriptor___: (pairs @env0:at: i))
+										ifTrue: [known := true]]].
+							inner := ov == nil ifFalse: [ov @env0:at: cls otherwise: nil].
+							inner == nil ifFalse: [
+								inner @env0:valuesDo: [:v |
+									(Object @env0:___grailIsDataDescriptor___: v)
+										ifTrue: [known := true]]]]]].
+	cache @env0:at: aMetaclass put: known.
+	^ known
+
+]
+
 { #category : 'Grail-Initialization' }
 Object class >> ___grailMetaclassNewHasCatchAll___ [
 	"Whether the metaclass's __new__ takes a **kwargs catch-all beyond the
@@ -5723,6 +5773,25 @@ Object class >> ___grailTransientNamesFrom___: aValue [
 				@env0:, (importlib @env0:___grailPyTypeName___: each) @env0:, ''''].
 		out @env0:add: each @env0:asSymbol].
 	^ out @env0:asArray
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailTypeGetsetRead___: aName [
+	"What type's own getset_descriptor for aName answers for this class: its
+	``__dict__'' or ``__mro__'' as type keeps them, whatever its metaclass binds
+	under the name.  CPython's ``type.__dict__['__mro__'].__get__(C)'' reads
+	tp_mro, while ``C.__mro__'' asks a data descriptor on C's metaclass first
+	(#2636); inspect.getattr_static depends on the difference, and so does
+	every reader that must not run a metaclass's property.  _types'
+	getset_descriptor sends this; nil for any other name."
+
+	aName @env0:asString @env0:= '__mro__' ifTrue: [
+		^ self @env0:perform: #'__mro__' env: 1].
+	aName @env0:asString @env0:= '__dict__' ifTrue: [
+		self == type ifTrue: [^ self @env0:perform: #'__dict__' env: 1].
+		^ mappingproxy @env1:___on: self ___classDict___].
+	^ nil
 
 ]
 
@@ -8837,6 +8906,7 @@ Object >> ___classAttrOverlayStore___: aClass name: aSym value: aValue [
 	inner @env0:at: aSym put: aValue.
 	self ___noteClassDunderStore___: aSym.
 	aClass ___noteOffChainStore___: aSym.
+	aClass ___grailNoteMetaclassStore___: aValue.
 	"A module BODY's store is part of what importing the module means, and a
 	session that binds the deployed module will not run the body -- record it
 	for replay (importlib >> ___recordBodyClassAttr___:name:value:)."
@@ -9150,6 +9220,11 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	``if not TYPE_CHECKING:'' and which was one line from importing."
 	(aName @env0:asString @env0:= '__init_subclass__') ifTrue: [
 		v := self ___grailImplicitClassmethod___: v].
+	"``__qualname__'' becomes the class's qualified name, and must be a str:
+	``def __qualname__'' arrives here (ClassDefAst >> ___classBodyValueBindings___)
+	and is refused as CPython refuses it (#3252)."
+	(aName @env0:asSymbol == #'__qualname__') ifTrue: [
+		^ self ___classBodyTypeNameStore___: #'__qualname__' put: v].
 	setterSym := (aName @env0:asString @env0:, ':') @env0:asSymbol.
 	getterSym := aName @env0:asString @env0:asSymbol.
 	"GRAIL_DIRECT_CALLS: same rule as ___classHolderAttrStore___:put: -- a
@@ -10373,9 +10448,11 @@ Object >> ___classDict___ [
 
 	Its ``__name__'', ``__qualname__'' and ``__module__'' entries are getsets
 	under the same rule, which test_descr test_qualname calls on str; they
-	were missing, so ``type.__dict__['__qualname__']'' was a KeyError."
+	were missing, so ``type.__dict__['__qualname__']'' was a KeyError.  So is
+	``__mro__'', which inspect.getattr_static reads a class's MRO through
+	without running a metaclass's descriptor of the name (#2636)."
 	self == type ifTrue: [
-		#('__doc__' '__name__' '__qualname__' '__module__') @env0:do: [:nm |
+		#('__doc__' '__name__' '__qualname__' '__module__' '__mro__') @env0:do: [:nm |
 			d @env0:at: nm put: (self ___grailGetSetDescriptor___: nm)]].
 	"A built-in's computed attribute is in the dict of the type CPython's
 	table lists it under (UnboundMethod class >>
@@ -10462,6 +10539,7 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 		self @env0:perform: #___dynInstVars___: env: 1 withArguments: { holder }
 	].
 	holder ___pyStoreDynamic___: aName @env0:asString @env0:asSymbol put: aValue.
+	self ___grailNoteMetaclassStore___: aValue.
 	"GRAIL_DIRECT_CALLS: a CLASS-BODY store of a callable over a name the class
 	also compiles as a method -- a decorated def (FunctionDefAst stores the
 	wrapper here), a class-body ``m = other'' after ``def m'' -- must be what a
@@ -13977,6 +14055,54 @@ Object >> ___grailMetaclassSetattr___: aName value: aValue [
 ]
 
 { #category : 'Grail-Metaclass' }
+Object >> ___grailMetaDataDescriptorRead___: aSym [
+	"What a DATA descriptor on this class's recorded metaclass answers for
+	aSym, wrapped in a one-element Array, or nil when it has none and the
+	class's own namespace decides.
+
+	type.__getattribute__ asks the metatype first, and lets what it finds
+	outrank the class's own dict only when it is a data descriptor with a
+	__get__ (Objects/typeobject.c type_getattro):
+
+	    class M(type):
+	        @property
+	        def x(cls): return 'meta'
+	    class C(metaclass=M):
+	        x = 'own'
+	    C.x                     # 'meta'
+
+	Grail read the class's own ``x'' first, and reached the metaclass only
+	when the class had none (#2636).  So test_inspect's metaclass whose
+	``__module__'' property raises AttributeError left inspect.getfile
+	reading the class's module name.
+
+	A plain value or method on the metaclass still comes after the class's
+	own, in ___pyAttrLoad___'s metaclass block."
+
+	| meta entry v |
+	meta := self ___grailMetaclass___.
+	meta == nil ifTrue: [^ nil].
+	(object ___grailMetaclassHasDataDescriptor___: meta) ifFalse: [^ nil].
+	entry := self ___grailMetaclassPropertyEntry___: aSym.
+	entry == nil ifFalse: [
+		(entry @env0:isKindOf: Array) ifFalse: [
+			^ Array @env0:with: (self @env0:performMethod:
+				(entry @env0:compiledMethodAt: aSym environmentId: 1))].
+		v := entry @env0:at: 1]
+	ifTrue: [
+		"As stored: ___classChainAttrLookup___: would ask the descriptor itself.
+		The session overlay first, where a canonical metaclass keeps what it
+		was given after its class statement, as an attribute read asks it."
+		v := meta ___classAttrOverlayLookup___: meta name: aSym.
+		v == nil ifTrue: [v := meta ___classChainRawLookup___: aSym].
+		v == nil ifTrue: [v := meta ___grailMetaclassClassAttr___: aSym]].
+	((Object @env0:___grailIsDataDescriptor___: v)
+		and: [Object @env0:___grailHasDescriptorGet___: v]) ifFalse: [^ nil].
+	^ Array @env0:with: (self ___descriptorGet___: v)
+
+]
+
+{ #category : 'Grail-Metaclass' }
 Object >> ___grailMetaGetattribute___: aSym [
 	"``type(cls).__getattribute__(cls, name)'' for a class whose metaclass
 	defines one, wrapped in a one-element Array; nil to fall through to the
@@ -14001,6 +14127,25 @@ Object >> ___grailMetaGetattribute___: aSym [
 	active @env0:addLast: pair.
 	^ [Array @env0:with: (self @env0:with: aSym @env0:asString performMethod: m)]
 		@env0:ensure: [active @env0:removeIdentical: pair ifAbsent: [nil]]
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaReadsFirst___: aSym [
+	"What this class's metaclass answers for aSym ahead of the class's own
+	namespace, wrapped in a one-element Array, or nil to go on with the
+	ordinary class read: a metaclass __getattribute__ owns the read
+	(___grailMetaGetattribute___:), and failing that a data descriptor on the
+	metaclass outranks the class's own attribute
+	(___grailMetaDataDescriptorRead___:).
+
+	___pyAttrLoad___ sends this only in a session that has recorded such a
+	metaclass (#'GrailMetaReadsFirst', armed in ___grailSetMetaclass___:),
+	and a class with no metaclass answers after one walk."
+
+	self ___grailMetaclass___ == nil ifTrue: [^ nil].
+	^ (self ___grailMetaGetattribute___: aSym)
+		@env0:ifNil: [self ___grailMetaDataDescriptorRead___: aSym]
 
 ]
 
@@ -14252,6 +14397,33 @@ Object >> ___grailNewResultSkipsInit___: anObject [
 	(anObject @env0:isKindOf: self) ifTrue: [^ false].
 	^ (((Python @env0:at: #importlib) @env0:___mroOf___: anObject @env0:class)
 		@env0:includesIdentical: self) not
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailNoteMetaclassStore___: aValue [
+	"The receiver, a class, has just been given aValue as an attribute after
+	its class statement.  A DATA DESCRIPTOR given to a METACLASS that way
+	(``M.x = D()'') outranks its classes' own attributes as one in the class
+	body does (#2636): forget what ___grailMetaclassHasDataDescriptor___:
+	remembered, and arm ___pyAttrLoad___'s probe.  Whether the receiver is a
+	metaclass is asked first: it turns away nearly every store, and a value
+	that is an instance of a Python class costs a lookup to classify.
+
+	Every place such a value lands sends this: the committed holder
+	(___classHolderAttrStore___:put:), the session overlay a canonical class
+	takes it in (___classAttrOverlayStore___:name:value:), and importlib's
+	replay of a deployed module body's stores
+	(___restoreAllBodyClassAttrsIn___:).  The overlay is where a module's
+	``M.x = D()'' goes, so a check of the holder alone passed under ./grail
+	(__main__ is not canonical) and failed for the same file imported."
+
+	((self @env0:isKindOf: Behavior)
+		and: [(self @env0:inheritsFrom: (Python @env0:at: #type))
+		and: [Object @env0:___grailIsDataDescriptor___: aValue]]) ifFalse: [^ self].
+	SessionTemps @env0:current @env0:removeKey: #'GrailMetaHasDataDescriptor'
+		ifAbsent: [nil].
+	SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' put: true
 
 ]
 
@@ -15774,10 +15946,13 @@ Object >> ___grailSetMetaclass___: aMetaclass [
 		@env0:at: #'GrailClassMetaclass'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
 	tbl @env0:at: self put: aMetaclass.
-	"Arm ___pyAttrLoad___'s metaclass-__getattribute__ probe the first time a
-	metaclass that defines one is recorded."
-	(object ___grailMetaclassDefinesGetattribute___: aMetaclass) ifTrue: [
-		SessionTemps @env0:current @env0:at: #'GrailMetaGetattribute' put: true].
+	"Arm ___pyAttrLoad___'s metaclass probe the first time a metaclass is
+	recorded that defines __getattribute__ or holds a data descriptor
+	(___grailMetaReadsFirst___:)."
+	((SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' otherwise: nil) == nil
+		and: [(object ___grailMetaclassDefinesGetattribute___: aMetaclass)
+			or: [object ___grailMetaclassHasDataDescriptor___: aMetaclass]]) ifTrue: [
+				SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' put: true].
 	^ self
 
 ]
@@ -19148,13 +19323,14 @@ Object >> ___pyAttrLoad___: aSym [
 				((s @env0:= '__doc__') and: [self isKindOf: Behavior]) ifTrue: [
 					^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)].
 				^ self @env0:perform: aSym env: 1].
-	"A METACLASS __getattribute__ owns every read off its classes.  Flagged per
-	session when such a metaclass is first recorded, so the ordinary class read
-	pays one SessionTemps probe and nothing else; see
-	___grailMetaGetattribute___:."
-	((SessionTemps @env0:current @env0:at: #'GrailMetaGetattribute' otherwise: nil) ~~ nil
+	"A METACLASS __getattribute__ owns every read off its classes, and a DATA
+	DESCRIPTOR on the metaclass outranks the class's own namespace (#2636).
+	Flagged per session when such a metaclass is first recorded, so the
+	ordinary class read pays one SessionTemps probe and nothing else; see
+	___grailMetaReadsFirst___:."
+	((SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' otherwise: nil) ~~ nil
 		and: [self isKindOf: Behavior]) ifTrue: [
-			(self ___grailMetaGetattribute___: aSym) @env0:ifNotNil: [:___r | ^ ___r @env0:at: 1]].
+			(self ___grailMetaReadsFirst___: aSym) @env0:ifNotNil: [:___r | ^ ___r @env0:at: 1]].
 	(self isKindOf: Behavior) ifTrue: [
 		"``Sub.__new__'' for a Python class that inherits __new__ from a
 		built-in IS the built-in's: CPython's ``class C(int): pass'' has
