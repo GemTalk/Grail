@@ -126,7 +126,19 @@ stop_if_failed order_flow
 echo "--- crashy_flow: checkpoint, kill -9 the gem, recover in another"
 ./grail tests/durable/durable_phases.py start_crashy > out/durable_crashy.out 2>&1 &
 CRASHY=$!
-sleep 5
+# Kill the gem once its checkpoint has committed, which the flow prints.
+# A fixed `sleep 5` stood here, and on a loaded machine a ./grail takes
+# that long just to start: an empty script took 5-7s at a load average
+# of 12-13.  The gem then died before durable.start() committed the run,
+# the executor found nothing to resume (executed=0) and crashy_result
+# raised IndexError.  Bounded by the phase timeout, like every other gem.
+tenths=0
+until grep -qF 'crashy: checkpointed' out/durable_crashy.out \
+        || ! kill -0 "$CRASHY" 2>/dev/null \
+        || [ "$tenths" -ge $((PHASE_TIMEOUT * 10)) ]; do
+    sleep 0.1
+    tenths=$((tenths + 1))
+done
 # The wrapper and its topaz are separate processes; the topaz is the gem.
 # Only this wrapper's children: a pattern would also kill another
 # checkout's durable test running on the same machine.
@@ -134,6 +146,7 @@ kill_gem "$CRASHY"
 wait "$CRASHY" 2>/dev/null
 cat out/durable_crashy.out | tee -a "$LOG"
 expect 'crashy: started'
+expect 'crashy: checkpointed'
 forbid 'crashy: UNEXPECTED return'
 phase executor 8
 expect 'executor: executed=1'
