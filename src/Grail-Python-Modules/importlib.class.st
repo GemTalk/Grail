@@ -445,26 +445,31 @@ importlib class >> ___awaitModuleInit___: aName [
 	(the table is empty outside imports), or nothing by anyone else.  The wait
 	polls rather than parking on a semaphore -- it is reached only when two
 	threads really race one import -- and stops if the owner dies without
-	releasing."
+	releasing.
+
+	Answers whether it waited, so the caller looks in sys.modules again only
+	then: the module it found before the wait is gone from there if the
+	owner's body raised (#3211)."
 
 	| owners owner me waits |
 	owners := SessionTemps current at: #'GrailModuleInitOwners' otherwise: nil.
-	(owners == nil or: [owners isEmpty]) ifTrue: [^ self].
+	(owners == nil or: [owners isEmpty]) ifTrue: [^ false].
 	owner := owners at: aName asString otherwise: nil.
-	owner == nil ifTrue: [^ self].
+	owner == nil ifTrue: [^ false].
 	"The THREAD, not the process: a generator in the module's own body is the
 	same thread importing it circularly."
 	me := self ___pythonThreadOf___: Processor activeProcess.
-	owner == me ifTrue: [^ self].
+	owner == me ifTrue: [^ false].
 	waits := SessionTemps current at: #'GrailImportWaits'
 		ifAbsentPut: [IdentityKeyValueDictionary new].
 	(self ___importWaitFrom___: me on: owner wouldDeadlock: waits owners: owners)
-		ifTrue: [^ self].
+		ifTrue: [^ false].
 	waits at: me put: aName asString.
 	[[(owners at: aName asString otherwise: nil) == owner
 		and: [owner _isTerminated not]]
 			whileTrue: [(Delay forMilliseconds: 1) wait]]
-		ensure: [waits removeKey: me ifAbsent: []]
+		ensure: [waits removeKey: me ifAbsent: []].
+	^ true
 
 ]
 
