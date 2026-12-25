@@ -649,9 +649,9 @@ def replace(obj, /, **changes):
     if func is not None:
         return func(obj, **changes)
     # GRAIL: fall back to a ``.replace(**changes)'' METHOD.  CPython 3.13 gave
-    # date / time / datetime a __replace__ dunder alongside the method they
-    # have always had; Grail's natives still have only the method, and
-    # test_datetime's test_replace goes through copy.replace to reach it.
+    # code objects a __replace__ dunder alongside the method they have always
+    # had, and Grail's still have only the method.  (date, time and datetime
+    # were the same until #3196 gave them theirs.)
     meth = getattr(obj, 'replace', None)
     if meth is None:
         raise TypeError("replace() does not support %s objects"
