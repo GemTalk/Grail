@@ -135,7 +135,7 @@ def udp_roundtrip():
 
 
 def byte_order():
-    """htons/htonl are a defined big-endian swap, not host-dependent."""
+    """htons/htonl: network order from the host's, a swap on little-endian hosts."""
     return [_socket.htons(1), _socket.htonl(1),
             _socket.ntohs(_socket.htons(4660)) == 4660,
             _socket.ntohl(_socket.htonl(305419896)) == 305419896]

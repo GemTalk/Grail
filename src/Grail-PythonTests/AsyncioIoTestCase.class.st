@@ -93,7 +93,9 @@ AsyncioIoTestCase >> testAnImmediateRepollAnswersEALREADY [
 	| srv addr s codes eisconn |
 	srv := GsSocket new.
 	srv makeServer: 4 atPort: 0.
-	addr := { '127.0.0.1' . srv port }.
+	"A tuple, as connect_ex requires of an AF_INET address: a bare Array is
+	not one, and is refused with CPython's TypeError."
+	addr := (Python at: #tuple) withAll: { '127.0.0.1' . srv port }.
 	s := (Python at: #PyRawSocket) @env1:__new__.
 	s @env1:__init__.
 	s @env1:setblocking: false.
