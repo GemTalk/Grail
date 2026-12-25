@@ -69,6 +69,39 @@ PyDate class >> ___fromDateState___: s [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+PyDate class >> ___grailPythonDictNames___ [
+	"CPython 3.14's ``sorted(date.__dict__)'' and ``sorted(datetime.__dict__)''.
+	Without them each listed the class-side __module__, __name__ and
+	__qualname__ Grail answers its names with, and its __setattr__, and
+	datetime's listed the methods Grail defines again on it where CPython's
+	datetime inherits date's: today, fromordinal, strftime, year, ... -- so
+	pydoc documented them as defined there (#3196).
+
+	A name CPython's dict has and Grail does not define is absent all
+	the same, and a Python subclass reports its own namespace (Object >>
+	___grailPythonDictNames___)."
+
+	self == PyDate ifTrue: [
+		^ #('__add__' '__doc__' '__eq__' '__format__' '__ge__' '__gt__' '__hash__'
+			'__le__' '__lt__' '__ne__' '__new__' '__radd__' '__reduce__'
+			'__replace__' '__repr__' '__rsub__' '__str__' '__sub__' 'ctime' 'day'
+			'fromisocalendar' 'fromisoformat' 'fromordinal' 'fromtimestamp'
+			'isocalendar' 'isoformat' 'isoweekday' 'max' 'min' 'month' 'replace'
+			'resolution' 'strftime' 'strptime' 'timetuple' 'today' 'toordinal'
+			'weekday' 'year')].
+	self == PyDateTime ifTrue: [
+		^ #('__add__' '__doc__' '__eq__' '__ge__' '__gt__' '__hash__' '__le__'
+			'__lt__' '__ne__' '__new__' '__radd__' '__reduce__' '__reduce_ex__'
+			'__replace__' '__repr__' '__rsub__' '__str__' '__sub__' 'astimezone'
+			'combine' 'ctime' 'date' 'dst' 'fold' 'fromisoformat' 'fromtimestamp'
+			'hour' 'isoformat' 'max' 'microsecond' 'min' 'minute' 'now' 'replace'
+			'resolution' 'second' 'strptime' 'time' 'timestamp' 'timetuple' 'timetz'
+			'tzinfo' 'tzname' 'utcfromtimestamp' 'utcnow' 'utcoffset' 'utctimetuple')].
+	^ super ___grailPythonDictNames___
+
+]
+
 { #category : 'Grail-Pickle' }
 PyDate class >> ___integerFieldOf___: aValue [
 	"A date or time field as CPython's ``i'' argument format reads it
@@ -176,6 +209,48 @@ PyDate class >> ___parseIsoDateFields___: dateStr [
 	hasSep ifTrue: [pos := pos @env0:+ 1].
 	day := digits @env0:value: pos value: 2.
 	^ { year. month. day }
+
+]
+
+{ #category : 'Grail-Mutation' }
+PyDate class >> ___replaceFields___: values names: names positional: positional kw: kwargs maxPositional: maxPositional [
+	"The fields a date's, time's or datetime's replace() makes, from the
+	receiver's ``values'' and the call's arguments: the first maxPositional
+	of ``names'' may be given by position, every one by name.  CPython's
+	argument parser's errors, in its order -- too many arguments in all
+	(``keyword'' arguments when none is positional), too many positional,
+	then each keyword in turn, one ``names'' does not have or one already
+	given by position.  Each replace() took any keyword and ignored those it
+	did not know, and a field given both ways took the keyword (#3196)."
+
+	| fields npos total |
+	fields := values @env0:copy.
+	npos := positional @env0:size.
+	total := npos @env0:+ (kwargs @env0:isNil ifTrue: [0] ifFalse: [kwargs @env0:size]).
+	total @env0:> names @env0:size ifTrue: [
+		^ TypeError @env1:___signal___: 'replace() takes at most '
+			@env0:, names @env0:size @env0:printString
+			@env0:, (npos @env0:= 0 ifTrue: [' keyword'] ifFalse: [''])
+			@env0:, ' arguments (' @env0:, total @env0:printString @env0:, ' given)'].
+	npos @env0:> maxPositional ifTrue: [
+		^ TypeError @env1:___signal___: 'replace() takes at most '
+			@env0:, maxPositional @env0:printString
+			@env0:, ' positional arguments (' @env0:, npos @env0:printString @env0:, ' given)'].
+	1 @env0:to: npos do: [:i | fields @env0:at: i put: (positional @env0:at: i)].
+	kwargs @env0:isNil ifFalse: [
+		kwargs @env0:keysAndValuesDo: [:k :v |
+			| i |
+			i := names @env0:indexOf: k @env0:asString.
+			i @env0:= 0 ifTrue: [
+				^ TypeError @env1:___signal___:
+					'replace() got an unexpected keyword argument '''
+						@env0:, k @env0:asString @env0:, ''''].
+			i @env0:<= npos ifTrue: [
+				^ TypeError @env1:___signal___:
+					'argument for replace() given by name (''' @env0:, k @env0:asString
+						@env0:, ''') and position (' @env0:, i @env0:printString @env0:, ')'].
+			fields @env0:at: i put: v]].
+	^ fields
 
 ]
 
@@ -394,6 +469,34 @@ PyDate class >> value: positional value: kwargs [
 
 ]
 
+{ #category : 'Grail-Mutation' }
+PyDate >> ___dateReplace___: positional kw: kwargs [
+	"date.replace(year, month, day) and date.__replace__, which is the same
+	function in CPython.  A selector of its own rather than a send of
+	_replace:kw:, so neither is reached through a Python subclass's
+	``replace'' or ``__replace__'' (CPython's date_replace is C), and
+	``date.replace(a_datetime)'' stays date's.
+
+	The fields are positional too: date read keywords only, so
+	``date(2000, 1, 2).replace(2001)'' answered the date unchanged (#3196)."
+
+	| f |
+	f := PyDate ___replaceFields___: {
+			self @env0:dynamicInstVarAt: #_year.
+			self @env0:dynamicInstVarAt: #_month.
+			self @env0:dynamicInstVarAt: #_day }
+		names: #('year' 'month' 'day')
+		positional: positional kw: kwargs maxPositional: 3.
+	"type(self), not PyDate — replace() preserves the subclass AND, unlike
+	___fromFields___: (a low-level field-setting bypass), routes through a
+	subclass-overridden __new__ the same way direct construction does --
+	so an attribute a custom __new__ stashes (e.g. `result.extra = 7')
+	survives replace() too (test_subclass_replace: DateSubclass.__new__
+	sets .extra, and replace()'d instances must keep it)."
+	^ self @env0:class @env1:___allocateInstance___: f kw: nil
+
+]
+
 { #category : 'Grail-Equality' }
 PyDate >> ___isDateOperand___: other [
 	"Is other a date that date's own comparisons and subtraction accept?  A
@@ -449,6 +552,15 @@ PyDate >> ___new__: positional kw: kwargs [
 	inst := self @env0:new.
 	inst @env0:_year: y _month: m _day: d.
 	^ inst
+
+]
+
+{ #category : 'Grail-Mutation' }
+PyDate >> ___replace__: positional kw: kwargs [
+	"copy.replace's protocol (CPython 3.13): date.__replace__ is date.replace,
+	positional fields and all (#3196)."
+
+	^ self ___dateReplace___: positional kw: kwargs
 
 ]
 
@@ -626,23 +738,9 @@ PyDate >> __sub__: other [
 
 { #category : 'Grail-Mutation' }
 PyDate >> _replace: positional kw: kwargs [
-	"date.replace(year=..., month=..., day=...)."
+	"date.replace(year, month, day)."
 
-	| y m d |
-	y := (self @env0:dynamicInstVarAt: #_year).
-	m := (self @env0:dynamicInstVarAt: #_month).
-	d := (self @env0:dynamicInstVarAt: #_day).
-	kwargs @env0:isNil ifFalse: [
-		y := kwargs @env0:at: 'year' ifAbsent: [y].
-		m := kwargs @env0:at: 'month' ifAbsent: [m].
-		d := kwargs @env0:at: 'day' ifAbsent: [d]].
-	"type(self), not PyDate — replace() preserves the subclass AND, unlike
-	___fromFields___: (a low-level field-setting bypass), routes through a
-	subclass-overridden __new__ the same way direct construction does --
-	so an attribute a custom __new__ stashes (e.g. `result.extra = 7')
-	survives replace() too (test_subclass_replace: DateSubclass.__new__
-	sets .extra, and replace()'d instances must keep it)."
-	^ self @env0:class @env1:___allocateInstance___: { y. m. d } kw: nil
+	^ self ___dateReplace___: positional kw: kwargs
 
 ]
 

@@ -1,5 +1,26 @@
 Extension { #name : 'PyTimedelta' }
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+PyTimedelta class >> ___grailPythonDictNames___ [
+	"CPython 3.14's ``sorted(timedelta.__dict__)''.  Without it the dict
+	listed the class-side __module__, __name__ and __qualname__ Grail
+	answers its names with, and its __setattr__ (#3196).
+
+	A name CPython's dict has and Grail does not define is absent all
+	the same, and a Python subclass reports its own namespace (Object >>
+	___grailPythonDictNames___)."
+
+	self == PyTimedelta ifTrue: [
+		^ #('__abs__' '__add__' '__bool__' '__divmod__' '__doc__' '__eq__'
+			'__floordiv__' '__ge__' '__gt__' '__hash__' '__le__' '__lt__' '__mod__'
+			'__mul__' '__ne__' '__neg__' '__new__' '__pos__' '__radd__'
+			'__rdivmod__' '__reduce__' '__repr__' '__rfloordiv__' '__rmod__'
+			'__rmul__' '__rsub__' '__rtruediv__' '__str__' '__sub__' '__truediv__'
+			'days' 'max' 'microseconds' 'min' 'resolution' 'seconds' 'total_seconds')].
+	^ super ___grailPythonDictNames___
+
+]
+
 { #category : 'Grail-Private' }
 PyTimedelta class >> ___integerRatioOf___: aFloat [
 	"as_integer_ratio() validated before use.

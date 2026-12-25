@@ -83,6 +83,26 @@ PyTime class >> ___fromTimeState___: s tz: tzArg [
 
 ]
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+PyTime class >> ___grailPythonDictNames___ [
+	"CPython 3.14's ``sorted(time.__dict__)''.  Without it the dict listed the
+	class-side __module__, __name__ and __qualname__ Grail answers its
+	names with, and its __setattr__ (#3196).
+
+	A name CPython's dict has and Grail does not define is absent all
+	the same, and a Python subclass reports its own namespace (Object >>
+	___grailPythonDictNames___)."
+
+	self == PyTime ifTrue: [
+		^ #('__doc__' '__eq__' '__format__' '__ge__' '__gt__' '__hash__' '__le__'
+			'__lt__' '__ne__' '__new__' '__reduce__' '__reduce_ex__' '__replace__'
+			'__repr__' '__str__' 'dst' 'fold' 'fromisoformat' 'hour' 'isoformat'
+			'max' 'microsecond' 'min' 'minute' 'replace' 'resolution' 'second'
+			'strftime' 'strptime' 'tzinfo' 'tzname' 'utcoffset')].
+	^ super ___grailPythonDictNames___
+
+]
+
 { #category : 'Grail-Pickle' }
 PyTime class >> ___isTimePickleState___: obj [
 	"CPython's test for time()'s constructor pickle backdoor: a bytes/str
@@ -494,6 +514,60 @@ PyTime >> ___new__: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Mutation' }
+PyTime >> ___replace__: positional kw: kwargs [
+	"copy.replace's protocol (CPython 3.13): time.__replace__ is time.replace,
+	positional fields and all (#3196)."
+
+	^ self ___timeReplace___: positional kw: kwargs
+
+]
+
+{ #category : 'Grail-Mutation' }
+PyTime >> ___timeReplace___: positional kw: kwargs [
+	"time.replace(hour, minute, second, microsecond, tzinfo, *, fold) and
+	time.__replace__, which is the same function in CPython -- a selector of
+	its own for the reason PyDate >> ___dateReplace___:kw: gives.
+
+	Positional fields, as CPython allows -- reading kwargs only meant
+	t.replace(1, 1, 1, None, 1) silently answered an unchanged copy instead
+	of rejecting 1 as a tzinfo (test_replace).  The arguments are checked as
+	CPython checks them (PyDate class >> ___replaceFields___:...)."
+
+	| f h mi s us tz fold |
+	"fold defaults to self's OWN fold (preserved), not 0 (test_subclass_replace_fold)."
+	fold := self @env0:dynamicInstVarAt: #_fold.
+	fold @env0:isNil ifTrue: [fold := 0].
+	f := PyDate ___replaceFields___: {
+			self @env0:dynamicInstVarAt: #_hour.
+			self @env0:dynamicInstVarAt: #_minute.
+			self @env0:dynamicInstVarAt: #_second.
+			self @env0:dynamicInstVarAt: #_microsecond.
+			self @env0:dynamicInstVarAt: #_tzinfo.
+			fold }
+		names: #('hour' 'minute' 'second' 'microsecond' 'tzinfo' 'fold')
+		positional: positional kw: kwargs maxPositional: 5.
+	h := f @env0:at: 1. mi := f @env0:at: 2. s := f @env0:at: 3.
+	us := f @env0:at: 4. tz := f @env0:at: 5. fold := f @env0:at: 6.
+	tz == None ifTrue: [tz := nil].
+	(fold @env0:= 0 @env0:or: [fold @env0:= 1]) ifFalse: [
+		^ ValueError @env1:___signal___:
+			'fold must be either 0 or 1, not ' @env0:, fold @env0:printString].
+	"type(self), not PyTime — replace() preserves the subclass, AND (see
+	PyDate>>___dateReplace___:kw:) routes through a subclass-overridden
+	__new__ so a stashed attribute survives replace() too."
+	"The call a subclass's own __new__ sees, so it is CPython's
+	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
+	take no fold, and every replace() of theirs raised TypeError), the
+	keywords in a Python dict, and None, not nil, for no tzinfo."
+	^ self @env0:class @env1:___allocateInstance___:
+		{ h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
+		kw: (fold @env0:= 0
+			ifTrue: [nil]
+			ifFalse: [((Python @env0:at: #PyDict) @env0:new) @env0:at: 'fold' put: fold; @env0:yourself])
+
+]
+
 { #category : 'Grail-Equality' }
 PyTime >> __eq__: other [
 	"NotImplemented (not false) for a non-time, so ALWAYS_EQ and the
@@ -670,56 +744,9 @@ PyTime >> _isoformat: positional kw: kwargs [
 
 { #category : 'Grail-Mutation' }
 PyTime >> _replace: positional kw: kwargs [
-	"time.replace(hour=..., minute=..., second=..., microsecond=...,
-	tzinfo=...)."
+	"time.replace(hour, minute, second, microsecond, tzinfo, *, fold)."
 
-	| h mi s us tz fold |
-	h := self @env0:dynamicInstVarAt: #_hour.
-	mi := self @env0:dynamicInstVarAt: #_minute.
-	s := self @env0:dynamicInstVarAt: #_second.
-	us := self @env0:dynamicInstVarAt: #_microsecond.
-	tz := self @env0:dynamicInstVarAt: #_tzinfo.
-	"fold defaults to self's OWN fold (preserved), not 0 (test_subclass_replace_fold)."
-	fold := self @env0:dynamicInstVarAt: #_fold.
-	fold @env0:isNil ifTrue: [fold := 0].
-	"Positional fields, as CPython's replace(hour, minute, second,
-	microsecond, tzinfo, *, fold) allows -- reading kwargs only meant
-	t.replace(1, 1, 1, None, 1) silently answered an unchanged copy
-	instead of rejecting 1 as a tzinfo (test_replace)."
-	positional @env0:size @env0:> 5 ifTrue: [
-		^ TypeError @env1:___signal___:
-			'replace() takes at most 5 positional arguments (' @env0:,
-			positional @env0:size @env0:printString @env0:, ' given)'].
-	positional @env0:size @env0:>= 1 ifTrue: [h := positional @env0:at: 1].
-	positional @env0:size @env0:>= 2 ifTrue: [mi := positional @env0:at: 2].
-	positional @env0:size @env0:>= 3 ifTrue: [s := positional @env0:at: 3].
-	positional @env0:size @env0:>= 4 ifTrue: [us := positional @env0:at: 4].
-	positional @env0:size @env0:>= 5 ifTrue: [
-		tz := positional @env0:at: 5.
-		tz == None ifTrue: [tz := nil]].
-	kwargs @env0:isNil ifFalse: [
-		h := kwargs @env0:at: 'hour' ifAbsent: [h].
-		mi := kwargs @env0:at: 'minute' ifAbsent: [mi].
-		s := kwargs @env0:at: 'second' ifAbsent: [s].
-		us := kwargs @env0:at: 'microsecond' ifAbsent: [us].
-		tz := kwargs @env0:at: 'tzinfo' ifAbsent: [tz].
-		fold := kwargs @env0:at: 'fold' ifAbsent: [fold].
-		tz == None ifTrue: [tz := nil]].
-	(fold @env0:= 0 @env0:or: [fold @env0:= 1]) ifFalse: [
-		^ ValueError @env1:___signal___:
-			'fold must be either 0 or 1, not ' @env0:, fold @env0:printString].
-	"type(self), not PyTime — replace() preserves the subclass, AND (see
-	PyDate>>_replace:kw:) routes through a subclass-overridden __new__ so
-	a stashed attribute survives replace() too."
-	"The call a subclass's own __new__ sees, so it is CPython's
-	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
-	take no fold, and every replace() of theirs raised TypeError), the
-	keywords in a Python dict, and None, not nil, for no tzinfo."
-	^ self @env0:class @env1:___allocateInstance___:
-		{ h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
-		kw: (fold @env0:= 0
-			ifTrue: [nil]
-			ifFalse: [((Python @env0:at: #PyDict) @env0:new) @env0:at: 'fold' put: fold; @env0:yourself])
+	^ self ___timeReplace___: positional kw: kwargs
 
 ]
 

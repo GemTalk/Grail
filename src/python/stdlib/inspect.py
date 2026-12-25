@@ -1738,6 +1738,9 @@ def signature(obj, *args, **kwargs):
             sig = _signature_from_builtins_table(obj, 'builtin type', True)
             if sig is not None:
                 return sig
+        sig = _signature_from_type_table(obj, 'builtin type', True)
+        if sig is not None:
+            return sig
         sig = _signature_from_class(obj, **kwargs)
         if sig is not None:
             return sig
@@ -1760,6 +1763,13 @@ def signature(obj, *args, **kwargs):
         if (_signature_is_builtin(obj)
                 or _is_builtin_method_read_through_type(obj)):
             bound = getattr(obj, '__self__', None) is not None
+            # The types of a C module first: the builtins table can answer a
+            # method of theirs with the text of object's method of that name,
+            # and ``date.__format__'' has no text where object's is
+            # (self, format_spec, /).
+            sig = _signature_from_type_table(obj, 'builtin', bound)
+            if sig is not None:
+                return sig
             sig = _signature_from_builtins_table(obj, 'builtin', bound)
             if sig is not None:
                 return sig
@@ -1975,6 +1985,94 @@ def _signature_from_builtins_table(obj, kind, skip_bound_arg):
     if sig is None:
         # ``str.startswith'' is ``($self, prefix[, start[, end]], /)'', an
         # optional-group text that CPython's parser refuses too.
+        raise ValueError('{!r} builtin has invalid signature'.format(obj))
+    return sig
+
+
+def _signature_type_table(klass):
+    """The text-signature table of the C module that defines ``klass'', or
+    None: the module the class reports as its __module__, when it is listed
+    and the class is the one that module binds by that name, so a class of
+    one's own called ``date'' in a module of one's own called ``datetime''
+    is not taken for it."""
+    import sys as _sys
+    from _grail_text_signatures import TYPE_TEXT_SIGNATURES
+    module = getattr(klass, '__module__', None)
+    table = TYPE_TEXT_SIGNATURES.get(module) if isinstance(module, str) else None
+    if table is None:
+        return None
+    qualname = getattr(klass, '__qualname__', None)
+    if not isinstance(qualname, str) or getattr(_sys.modules.get(module), qualname, None) is not klass:
+        return None
+    return table
+
+
+def _signature_from_type_table(obj, kind, skip_bound_arg):
+    """The Signature of a type a C module defines, or of one of its methods --
+    ``datetime.date.isoformat'' is (self, /), ``datetime.datetime.now''
+    (tz=None) -- from the text CPython's carries, or None for anything the
+    table does not name, which keeps what it had.  Grail writes those types
+    and their methods in Smalltalk, with no text, and answered () for all of
+    them (#3196).  As for the builtins, an entry of None is CPython's
+    ValueError, and so is False, a text CPython's own parser refuses
+    (``date.replace'''s defaults are ``unchanged'').
+
+    A method is found by the type it is read from -- the class or object a
+    bound one is bound to, an unbound one's __objclass__, or else the class
+    its qualname names in its module -- and then on each class of that type's
+    mro, as CPython finds the method that runs: Grail defines ``strftime''
+    again on datetime, where CPython's datetime inherits date's, and the text
+    is date's.  The bound receiver comes first because Grail's class method
+    bound to its class reports the METACLASS as its __objclass__.
+
+    ``__new__'' drops its receiver bound or not: CPython's is always the
+    type's own, bound to it (``date.__new__'' is (*args, **kwargs)), where
+    Grail's is a function.  See scripts/generate_builtin_text_signatures.py."""
+    if isinstance(obj, type):
+        table = _signature_type_table(obj)
+        if table is None or obj.__qualname__ not in table:
+            return None
+        key = obj.__qualname__
+    else:
+        method = getattr(obj, '__name__', None)
+        if not isinstance(method, str):
+            return None
+        owner = getattr(obj, '__objclass__', None)
+        bound = getattr(obj, '__self__', None)
+        if isinstance(bound, type):
+            mro = bound.__mro__
+        elif bound is not None and not ismodule(bound):
+            mro = type(bound).__mro__
+        elif isinstance(owner, type):
+            mro = owner.__mro__
+        else:
+            import sys as _sys
+            module = getattr(obj, '__module__', None)
+            qualname = getattr(obj, '__qualname__', None)
+            if not (isinstance(module, str) and isinstance(qualname, str)):
+                return None
+            head, dot, tail = qualname.rpartition('.')
+            owner = getattr(_sys.modules.get(module), head, None) if dot and tail == method else None
+            if not isinstance(owner, type):
+                return None
+            mro = owner.__mro__
+        for klass in mro:
+            table = _signature_type_table(klass)
+            key = klass.__qualname__ + '.' + method
+            if table is not None and key in table:
+                break
+        else:
+            return None
+        if method == '__new__' or (isinstance(table[key], str) and table[key].startswith('($type')
+                                   and getattr(obj, '__self__', None) is not None):
+            # A class method bound to its class, read off it or off an
+            # instance, or the type's own __new__.
+            skip_bound_arg = True
+    text = table[key]
+    if text is None:
+        raise ValueError('no signature found for {} {!r}'.format(kind, obj))
+    sig = None if text is False else _signature_from_text(text, skip_bound_arg)
+    if sig is None:
         raise ValueError('{!r} builtin has invalid signature'.format(obj))
     return sig
 
