@@ -54,7 +54,9 @@ ClassTablesChunkedTestCase >> testEveryTableReadsTheSameWhenSplit [
 	every method still has its docstring, code object, signature, defaults,
 	receiver, annotations and type parameters, as CPython reports them.  A
 	generic method's type parameters are no longer a table: it is the function
-	its type-parameter scope returns, carrying its own."
+	its type-parameter scope returns, carrying its own.  An annotation that
+	raises still reports its ``__annotate__'' frame at the annotation, which on
+	the text arm reads a chunk accessor's marker and position map (#3134)."
 
 	| mod split expected holder |
 	mod := self ___load___: 300.
@@ -72,7 +74,7 @@ ClassTablesChunkedTestCase >> testEveryTableReadsTheSameWhenSplit [
 			description: 'the annotations table is not an IR method'].
 	self
 		assert: (mod @env1:___pyAttrLoad___: #'SUMMARY') asString
-		equals: '8 checks, 0 disagreeing'
+		equals: '9 checks, 0 disagreeing'
 
 ]
 
@@ -87,6 +89,6 @@ ClassTablesChunkedTestCase >> testTheFixtureAgreesWithCPythonAtTheRealBudget [
 		description: 'the real budget split a class this small'.
 	self
 		assert: (mod @env1:___pyAttrLoad___: #'SUMMARY') asString
-		equals: '8 checks, 0 disagreeing'
+		equals: '9 checks, 0 disagreeing'
 
 ]

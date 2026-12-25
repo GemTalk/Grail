@@ -8,8 +8,8 @@ nested def's, and the traceback's frame walk named it by the line range it
 falls in.  test_traceback's test_caret_in_type_annotation renders one of
 these (#3069).
 
-Not covered here: a method's annotations on the text arm, where the frames
-are lost altogether (#3134).
+A method's annotations, whose frames the text arm used to lose altogether,
+are method_annotate_frame.py (#3134).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.

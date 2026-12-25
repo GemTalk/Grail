@@ -3017,13 +3017,50 @@ ClassDefAst >> ___emitTable___: aSelector entries: entries category: aCategory e
 	always asked.  (The IR text twin's ___irTextSources___ table was split the
 	same way until P2.3b deleted it.)"
 
-	| chunks src stem main |
-	chunks := self ___literalChunks___: entries spelledBy: [:line | line].
+	^ self ___emitTable___: aSelector entries: entries map: nil category: aCategory emitter: e
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitTable___: aSelector entries: entries map: aMapStream category: aCategory emitter: e [
+	"___emitTable___:entries:category:emitter:, which this is with aMapStream
+	nil, for a table whose entries are translated Python that runs later: the
+	method annotations, whose annotate blocks evaluate a method's annotations
+	when they are read.
+
+	aMapStream is the PrettyWriteStream every entry was written on, and each
+	entry is { text. first map index. last map index. offset in aMapStream }
+	(___methodAnnotationsTableEntriesFor___:on:).  Every accessor that holds
+	entries is marked as Python and ends with the position map of the entries it
+	holds, each moved from where it was written to where it lands
+	(___writeTableEntries___:on:map:).
+
+	WHY.  An annotate block's home is the accessor that built it, which has long
+	returned by the time the block runs.  Unmarked and unmapped, the traceback
+	walk took that home for Grail's runtime and pushed no frame for the block.
+	The home was then left pending, so every frame above it was skipped too: an
+	error in a method's annotations lost its ``__annotate__'' frame and every
+	caller up to the handler, on the text arm only (#3134).  With the marker the
+	block is a Python frame, which ___nestedFrameNameFor___:line:block: names
+	``__annotate__''.  With the map, the send in flight resolves to its
+	annotation's own line and columns, as a nested def's does from its home.
+
+	The chunks are measured with each entry's map, which is part of the
+	literal."
+
+	| chunks src stem main segments |
+	chunks := self ___literalChunks___: entries spelledBy: [:each |
+		aMapStream isNil
+			ifTrue: [each]
+			ifFalse: [(each at: 1) , (aMapStream mapCommentSegments: { { each at: 2. each at: 3. 0 } })]].
 	chunks size <= 1 ifTrue: [
 		src := WriteStream on: String new.
-		src nextPutAll: aSelector; lf; nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
-		entries do: [:each | src nextPutAll: each].
+		src nextPutAll: aSelector; lf.
+		aMapStream notNil ifTrue: [self ___emitPythonPragmaOn___: src].
+		src nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
+		segments := self ___writeTableEntries___: entries on: src map: aMapStream.
 		src nextPutAll: ' @env0:yourself)'.
+		aMapStream notNil ifTrue: [src nextPutAll: (aMapStream mapCommentSegments: segments)].
 		^ self
 			emitCompileMethodOn: self ___stVarName___
 			source: src contents
@@ -3034,10 +3071,12 @@ ClassDefAst >> ___emitTable___: aSelector entries: entries category: aCategory e
 	stem := aSelector copyFrom: 1 to: aSelector size - 3.
 	1 to: chunks size do: [:i |
 		src := WriteStream on: String new.
-		src nextPutAll: stem , '_' , i printString , '___: ___d___'; lf;
-			nextPutAll: '	^ ___d___'.
-		(chunks at: i) do: [:each | src nextPutAll: each].
+		src nextPutAll: stem , '_' , i printString , '___: ___d___'; lf.
+		aMapStream notNil ifTrue: [self ___emitPythonPragmaOn___: src].
+		src nextPutAll: '	^ ___d___'.
+		segments := self ___writeTableEntries___: (chunks at: i) on: src map: aMapStream.
 		src nextPutAll: ' @env0:yourself'.
+		aMapStream notNil ifTrue: [src nextPutAll: (aMapStream mapCommentSegments: segments)].
 		self
 			emitCompileMethodOn: self ___stVarName___
 			source: src contents
@@ -5983,24 +6022,37 @@ ClassDefAst >> ___methodAliasSourceFor___: aliasName def: origDef [
 ]
 
 { #category : 'Grail-code generation' }
-ClassDefAst >> ___methodAnnotationsTableEntriesFor___: annotated [
+ClassDefAst >> ___methodAnnotationsTableEntriesFor___: annotated on: aMapStream [
 	"The text table's entries for annotated (``key -> def''), each
 	`` @env0:at: '<key>' put: <annotate block>;'', generated as
 	emitMethodAnnotationsTableOn:className:moduleScope: says: the class namespace read
-	first, each entry on a PrettyWriteStream."
+	first.
 
-	| entries savedScope |
-	entries := OrderedCollection new.
+	All are written on aMapStream, a fresh PrettyWriteStream, so the position
+	map their annotation nodes record is kept.  Each is answered as
+	{ text. first map index. last map index. offset }: its text, the range of
+	aMapStream's map its nodes recorded, and how many characters precede it in
+	aMapStream.  ___emitTable___:entries:map:category:emitter: needs the last
+	three to move that map to wherever the entry lands (#3134).  Each entry
+	used to have a PrettyWriteStream of its own, whose map was dropped with it."
+
+	| spans savedScope all |
+	spans := OrderedCollection new.
 	savedScope := CallAst methodAnnotationClassScope.
 	CallAst methodAnnotationClassScope: self ___annotationScopeNames___.
-	[annotated do: [:each | | src |
-		src := PrettyWriteStream on: Unicode7 new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
-		each value emitAnnotateBlockOn: src.
-		src nextPut: $;.
-		entries add: src contents]]
+	[annotated do: [:each | | start first |
+		start := aMapStream position.
+		first := aMapStream positionMapSize + 1.
+		aMapStream nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
+		each value emitAnnotateBlockOn: aMapStream.
+		aMapStream nextPut: $;.
+		spans add: { start. aMapStream position. first. aMapStream positionMapSize - 5 }]]
 		ensure: [CallAst methodAnnotationClassScope: savedScope].
-	^ entries
+	"One copy of the stream for all the entries: ``contents'' copies the whole
+	buffer, so asking it per entry would cost the square of the table's size."
+	all := aMapStream contents.
+	^ spans collect: [:span |
+		{ all copyFrom: (span at: 1) + 1 to: (span at: 2). span at: 3. span at: 4. span at: 1 }]
 
 ]
 
@@ -6008,14 +6060,22 @@ ClassDefAst >> ___methodAnnotationsTableEntriesFor___: annotated [
 ClassDefAst >> ___methodAnnotationsTableSourceFor___: annotated [
 	"The whole text table for annotated as ONE accessor's source, what a failed
 	IR build of the table compiles instead (MethodAnnotationsTable >>
-	generateMethodSourceOn:)."
+	generateMethodSourceOn:), marked and mapped as
+	___emitTable___:entries:map:category:emitter: marks and maps the accessor it
+	compiles, for the same reason (#3134)."
 
-	| src |
+	| src map segments |
+	map := PrettyWriteStream on: Unicode7 new.
 	src := WriteStream on: String new.
-	src nextPutAll: '___methodAnnotationsTable___'; lf;
-		nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
-	(self ___methodAnnotationsTableEntriesFor___: annotated) do: [:each | src nextPutAll: each].
+	src nextPutAll: '___methodAnnotationsTable___'; lf.
+	self ___emitPythonPragmaOn___: src.
+	src nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
+	segments := self
+		___writeTableEntries___: (self ___methodAnnotationsTableEntriesFor___: annotated on: map)
+		on: src
+		map: map.
 	src nextPutAll: ' @env0:yourself)'.
+	src nextPutAll: (map mapCommentSegments: segments).
 	^ src contents
 
 ]
@@ -6610,6 +6670,29 @@ ClassDefAst >> ___unhashableByClassBody___ [
 	class namespace)."
 	(self ___classBodyDefines___: #'__eq__') ifTrue: [^ true].
 	^ (namesAssigned detect: [:p | p key == #'__eq__'] ifNone: [nil]) notNil
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___writeTableEntries___: entries on: aWriteStream map: aMapStreamOrNil [
+	"Write entries, a table accessor's, on aWriteStream, which holds that
+	accessor's source so far.  Answer the segments of aMapStreamOrNil's position
+	map they carry, for PrettyWriteStream >> mapCommentSegments:, or none when
+	the entries are plain text (aMapStreamOrNil nil).
+
+	A map entry counts characters from the start of the stream that recorded it,
+	so each segment is shifted by where its entry lands in the accessor less where
+	it began in aMapStreamOrNil: both are the characters written before it."
+
+	| segments |
+	segments := OrderedCollection new.
+	entries do: [:each |
+		aMapStreamOrNil isNil
+			ifTrue: [aWriteStream nextPutAll: each]
+			ifFalse: [
+				segments add: { each at: 2. each at: 3. aWriteStream position - (each at: 4) }.
+				aWriteStream nextPutAll: (each at: 1)]].
+	^ segments
 
 ]
 
@@ -7443,10 +7526,11 @@ ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName moduleScope
 	through the class cell), on both arms alike.  A doit's class, whose id names
 	no module to rebuild from, keeps the text table (P5)."
 
-	| annotated entries id table |
+	| annotated entries id table map |
 	annotated := self ___methodTableDefs___ select: [:each | each value hasAnnotations].
 	annotated isEmpty ifTrue: [^ self].
-	entries := self ___methodAnnotationsTableEntriesFor___: annotated.
+	map := PrettyWriteStream on: Unicode7 new.
+	entries := self ___methodAnnotationsTableEntriesFor___: annotated on: map.
 	table := MethodAnnotationsTable forClass: self entries: annotated.
 	id := self ___irRegisterMethodAnnotationsTable___: table moduleScope: aBoolean.
 	id notNil ifTrue: [
@@ -7460,7 +7544,7 @@ ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName moduleScope
 		^ importlib ___irClassDefIdConsumed___: self name: 'class>>' , table ___irSelector___].
 	"A text table compiled is counted where it compiles, on the census row
 	``tx:rt:Grail-Annotations (method table)'' (Behavior >> ___compileMethod:...)."
-	self ___emitTable___: '___methodAnnotationsTable___' entries: entries category: 'Grail-Annotations' emitter: e
+	self ___emitTable___: '___methodAnnotationsTable___' entries: entries map: map category: 'Grail-Annotations' emitter: e
 
 ]
 
