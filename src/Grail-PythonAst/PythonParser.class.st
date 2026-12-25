@@ -1481,24 +1481,52 @@ PythonParser >> ___endOfInputColumn___ [
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___endOfLegacyStatementArgument___ [
-	"The last token of what follows a Python-2 ``print'' or ``exec'' when it
-	parses, else nil.  CPython's invalid_legacy_expression needs
-	``b=star_expressions'' (Grammar/python.gram:1226), and a PEG rule accepts
-	the longest prefix that parses: ``print f(**)'' draws the message over
-	``print f'', while ``print {1:(foo.)}'' -- whose first atom fails whole,
-	so no prefix parses -- is plain invalid syntax at the brace
-	(test_grammar's test_former_statements_refer_to_builtins).  So when the
-	whole run does not parse, the prefix tried is ___parseLeadingAtom___'s."
+PythonParser >> ___endOfLegacyArgumentFrom___: anIndex [
+	"The last token of what follows a Python-2 ``print'' or ``exec'', starting
+	at token anIndex, when it parses, else nil.  A lookahead: the cursor is
+	restored.
 
-	| saved |
+	CPython's invalid_legacy_expression needs ``b=star_expressions''
+	(Grammar/python.gram:1226), and a PEG rule accepts the longest prefix that
+	parses: ``print f(**)'' draws the message over ``print f'', while ``print
+	{1:(foo.)}'' -- whose first atom fails whole, so no prefix parses -- is
+	plain invalid syntax at the brace (test_grammar's
+	test_former_statements_refer_to_builtins).  So when the whole run fails
+	with plain ``invalid syntax'' the prefix tried is ___parseLeadingAtom___'s.
+
+	An error CPython names inside b comes first, because its second pass
+	meets it while parsing b: ``print y if c'' is the conditional with no
+	else, and ``f(print y z)'' the missing comma between y and z, which the
+	parse of b leaves for ___signalMissingCommaBefore___: to name.  So a more
+	specific error from the parse of b is passed on, not traded for a prefix
+	(#3176).
+
+	The recorded head is cleared while b is read and put back after.  Cleared,
+	because a b that fails reaches ___invalidSyntaxAt___: at its first token
+	with the print head still recorded before it, and ___signalLegacyCallBefore___:
+	would read b again, without end: ``f(print lambda)''.  Put back, because
+	the rules tried after this one read the head before the token they were
+	given, not one b recorded."
+
+	| saved head headNode |
 	saved := position.
-	^ [[self parseStarExpressions. self lastToken]
-		on: SyntaxError do: [:ex |
+	head := expressionHead.
+	headNode := expressionHeadNode.
+	^ [position := anIndex.
+		expressionHead := 1 to: 0.
+		expressionHeadNode := nil.
+		[self parseStarExpressions.
+		 self ___signalMissingCommaBefore___: self peek.
+		 self lastToken]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+				position := anIndex.
+				ex return: ([self ___parseLeadingAtom___. self lastToken]
+					on: SyntaxError do: [:inner | inner return: nil])]]
+		ensure: [
 			position := saved.
-			ex return: ([self ___parseLeadingAtom___. self lastToken]
-				on: SyntaxError do: [:inner | inner return: nil])]]
-		ensure: [position := saved]
+			expressionHead := head.
+			expressionHeadNode := headNode]
 
 ]
 
@@ -2363,6 +2391,7 @@ PythonParser >> ___invalidSyntaxAt___: aTok [
 		^ self ___raise___: IndentationError message: 'unexpected indent' atIndent: aTok].
 	(aTok type == #DEDENT) ifTrue: [^ self ___signalUnexpectedUnindentAt___: aTok].
 	self ___signalStringInterruptionBefore___: aTok.
+	self ___signalLegacyCallBefore___: aTok.
 	self ___signalMissingCommaBefore___: aTok.
 	^ self ___syntaxError___: 'invalid syntax' at: aTok
 
@@ -4820,13 +4849,47 @@ PythonParser >> ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFie
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalLegacyCallBefore___: aTok [
+	"CPython's invalid_legacy_expression (Grammar/python.gram:1226), an
+	alternative of every ``expression'': the NAME print or exec, not followed
+	by ``('', then star_expressions b, is ``Missing parentheses in call to
+	'print'. Did you mean print(...)?'' from the NAME to the end of b.  So
+	``f(print y)'', ``[print y]'' and ``x = print y'' are named as a statement
+	that starts with print is (checkSimpleStatementTerminator:).  Answer self
+	when the rule does not apply (#3176).
+
+	The head is the one parseTernary recorded last, as for the missing comma:
+	it ends right before aTok when the rule applies.  A comprehension's
+	iterable records none, as CPython has no expression there: ``[a for a in
+	print y]'' is invalid syntax at y.  A group is not a NAME: ``f((print)
+	y)'' is invalid syntax too (#3128)."
+
+	| head headNode index last name |
+	head := expressionHead.
+	headNode := expressionHeadNode.
+	index := tokens indexOf: aTok.
+	(head size = 1 and: [head last + 1 = index]) ifFalse: [^ self].
+	((headNode isKindOf: NameAst) and: [#('print' 'exec') includes: headNode id asString])
+		ifFalse: [^ self].
+	(self ___canStartExpression___: aTok) ifFalse: [^ self].
+	last := self ___endOfLegacyArgumentFrom___: index.
+	last isNil ifTrue: [^ self].
+	name := headNode id asString.
+	^ self ___syntaxError___: 'Missing parentheses in call to ''' , name
+		, '''. Did you mean ' , name , '(...)?'
+		from: headNode to: last
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalMissingCommaBefore___: aTok [
 	"CPython's invalid_expression (Grammar/python.gram:1248-1250): inside
 	brackets, an expression whose head disjunction is followed directly by
 	another expression is ``invalid syntax. Perhaps you forgot a comma?'',
 	from the head to the end of the other.  Not when the head opens with a soft
 	keyword or is a NAME followed by a string -- the shapes of a misspelt
-	statement or string prefix -- nor when it is the legacy print or exec.
+	statement or string prefix -- nor when it is the legacy print or exec,
+	which ___signalLegacyCallBefore___:, tried first, names instead.
 	Answer self when the rule does not apply.
 
 	The head is the one parseTernary recorded last, which is the one that ends
@@ -5947,7 +6010,7 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 		"From the keyword to the end of what follows it, as CPython's
 		invalid_legacy_expression draws it -- when anything that follows
 		parses at all; otherwise the plain error below."
-		self ___endOfLegacyStatementArgument___ ifNotNil: [:end |
+		(self ___endOfLegacyArgumentFrom___: position) ifNotNil: [:end |
 			^ self ___syntaxError___: 'Missing parentheses in call to ''' , kw
 				, '''. Did you mean ' , kw , '(...)?'
 				from: lastStmt to: end]].
