@@ -28,6 +28,9 @@ def crashy_flow(n):
     log('crashy: after checkpoint recovered=%r' % recovered)
     if not recovered:
         log('crashy: hanging until killed')     # never committed: the gem dies
+        # The checkpoint has committed: run_durable_test.sh kills the gem
+        # when it sees this line.
+        print('crashy: checkpointed', flush=True)
         time.sleep(3600)
     return n * 10
 
