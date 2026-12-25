@@ -14023,6 +14023,24 @@ Object >> ___grailModuleClassCellHit___: aSym [
 ]
 
 { #category : 'Grail-Metaclass' }
+Object >> ___grailMostDerivedMetaclass___: declared [
+	"declared, a metaclass a Smalltalk-written ancestor declares for the
+	receiver (EnumType, ABCMeta), or the receiver's recorded ``metaclass=''
+	when that one derives from it.  CPython's type() is the most derived of
+	the two: ``class X(numbers.Number, metaclass=M)'' over ``class
+	M(ABCMeta)'' is an M.  A recorded metaclass that does not derive from
+	declared leaves declared, as before."
+
+	| recorded |
+	recorded := self ___grailMetaclass___.
+	(recorded ~~ nil and: [recorded ~~ declared
+		and: [(recorded @env0:isKindOf: Behavior)
+		and: [recorded @env0:inheritsFrom: declared]]]) ifTrue: [^ recorded].
+	^ declared
+
+]
+
+{ #category : 'Grail-Metaclass' }
 Object >> ___grailMostDerivedMetaclassOf___: basesArray [
 	"The metaclass a class with these bases inherits, or nil: CPython's
 	_PyType_CalculateMetaclass over the bases' own metaclasses, of which the
@@ -21160,7 +21178,7 @@ Object >> ___pyMetaclass___ [
 			ifTrue: [^ self @env0:class].
 		^ self __class__].
 	declared := self ___grailDeclaredMetaclassOrNil___.
-	declared == nil ifFalse: [^ declared].
+	declared == nil ifFalse: [^ self ___grailMostDerivedMetaclass___: declared].
 	"@env0: -- ___mroOf___ is an env-0 classmethod, and an env-1 send of it
 	fails.  The failure was invisible: the handler below turned it into nil, so
 	every MI class quietly skipped the walk and answered ``type''."
@@ -21170,7 +21188,7 @@ Object >> ___pyMetaclass___ [
 		mro @env0:do: [:c |
 			(c isKindOf: Behavior) ifTrue: [
 				declared := c ___grailDeclaredMetaclassOrNil___.
-				declared == nil ifFalse: [^ declared]]]].
+				declared == nil ifFalse: [^ self ___grailMostDerivedMetaclass___: declared]]]].
 	"An explicit ``class C(metaclass=M)'', recorded by ___grailSetMetaclass___
 	and inherited down the superclass chain as CPython inherits it.  Tried AFTER
 	the Smalltalk-declared metaclass so that an enum keeps answering EnumType --
