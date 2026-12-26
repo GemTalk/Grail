@@ -23,6 +23,9 @@ socket gets only values it can use:
   float CPython's gettimeout() answers.
 * getnameinfo() resolves only a numeric address, as CPython asks
   getaddrinfo() to (AI_NUMERICHOST): a host name is gaierror.
+* descriptor() and fileno() read a file descriptor as socket.close(fd) and
+  socket(fileno=fd) do: an index that fits a C long, cut to a C int, and
+  for socket() not negative.
 """
 
 import _socket
@@ -62,6 +65,24 @@ def _arg_type_name(value):
     # The type in a "must be str, not X" message: PyArg's converters name
     # None as None, not NoneType.
     return 'None' if value is None else type(value).__name__
+
+
+def descriptor(value):
+    # PyLong_AsSocket_t on POSIX: PyLong_AsLong, then a cast to int, so
+    # 2**32 + 5 is descriptor 5 and 2**31 is negative.
+    n = _index(value)
+    if not -2 ** 63 <= n < 2 ** 63:
+        raise OverflowError("Python int too large to convert to C long")
+    return (n + 2 ** 31) % 2 ** 32 - 2 ** 31
+
+
+def fileno(value):
+    # sock_initobj's fileno: a negative descriptor is refused before any
+    # system call is made.
+    fd = descriptor(value)
+    if fd < 0:
+        raise ValueError("negative file descriptor")
+    return fd
 
 
 def _no_nul(s):

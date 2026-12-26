@@ -220,7 +220,11 @@ PyRawSocket >> ___ensureOpen [
 	with the @env1: prefix -- a bare send is a MessageNotUnderstood, and an
 	uncatchable Smalltalk one at that, exactly where Python code is waiting
 	to catch OSError."
-	(sockClosed == true or: [gsSocket isNil]) ifTrue: [
+	"A GsSocket that is not active was closed by someone else: another
+	socket object sharing its descriptor, or _socket.close(fd).  Every
+	operation on it was a SocketError, 'operation attempted on closed
+	socket', that no Python handler caught (test_setblocking_invalidfd)."
+	(sockClosed == true or: [gsSocket isNil or: [gsSocket isActive not]]) ifTrue: [
 		"OSError(EBADF, ...), 9 on Darwin and Linux alike: a message that only
 		READ ``[Errno 9]'' left e.errno None."
 		^ OSError @env1:___signalNew___: { 9 . 'Bad file descriptor' } kw: nil].

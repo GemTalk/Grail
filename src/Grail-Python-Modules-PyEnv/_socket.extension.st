@@ -229,15 +229,18 @@ _socket >> _sslLibraryVersionString [
 
 { #category : 'Grail-Queries' }
 _socket >> close: fd [
-	"``_socket.close(fd)'' -- close a bare descriptor this session owns."
+	"``_socket.close(fd)'' -- close(2) on a descriptor, as CPython's is: a
+	socket this session made by closing its GsSocket (any socket object over
+	it then fails with EBADF), and any other descriptor as os.close closes
+	it, EBADF for one that is not open.  fd is read as CPython reads it, so
+	None or a float is a TypeError rather than EBADF."
 
-	| sock |
-	sock := PyRawSocket @env0:___gsSocketForFd___: fd.
-	sock @env0:isNil ifTrue: [
-		^ OSError ___signal___:
-			('[Errno 9] Bad file descriptor: ' @env0:, fd @env0:printString)].
+	| n sock |
+	n := PyRawSocket ___socketArgs___: #descriptor with: { fd }.
+	sock := PyRawSocket @env0:___gsSocketForFd___: n.
+	sock @env0:isNil ifTrue: [^ (os instance) close: n].
 	[sock @env0:close] @env0:on: Error do: [:e | e @env0:return: nil].
-	PyRawSocket @env0:___forgetFd___: fd.
+	PyRawSocket @env0:___forgetFd___: n.
 	^ None
 
 ]

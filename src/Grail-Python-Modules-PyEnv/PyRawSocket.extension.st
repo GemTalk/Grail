@@ -462,7 +462,7 @@ PyRawSocket >> ___init__: positional kw: kwargs [
 	``fileno'' is the interesting one: it adopts an EXISTING descriptor
 	instead of creating a socket, and it is the mechanism accept() uses."
 
-	| args n family type proto fileno adopted |
+	| args n family type proto fileno fd adopted kind status typeOf |
 	args := positional @env0:ifNil: [#()].
 	n := args @env0:size.
 	family := n @env0:>= 1 ifTrue: [args @env0:at: 1] ifFalse: [nil].
@@ -489,17 +489,38 @@ PyRawSocket >> ___init__: positional kw: kwargs [
 			_: (type @env0:ifNil: [1])
 			_: (proto @env0:ifNil: [0])].
 
-	adopted := PyRawSocket @env0:___gsSocketForFd___: fileno.
-	adopted @env0:isNil ifTrue: [
-		"Not one of ours -- a genuinely foreign descriptor."
-		adopted := [GsSocket @env0:fromFileHandle: fileno]
+	"CPython's order: the descriptor is an index that fits a C int, not
+	negative (TypeError, OverflowError, ValueError), then it must be an open
+	socket (EBADF, ENOTSOCK), and a type not given is the socket's own
+	SO_TYPE -- an adopted UDP descriptor is SOCK_DGRAM.  GsSocket's 'TYPE'
+	option is that getsockopt, and answers nil for a descriptor that is no
+	longer a socket."
+	typeOf := [:gs | gs @env0:isNil
+		ifTrue: [nil]
+		ifFalse: [[gs @env0:option: 'TYPE'] @env0:on: Error do: [:e | e @env0:return: nil]]].
+	fd := PyRawSocket ___socketArgs___: #fileno with: { fileno }.
+	adopted := PyRawSocket @env0:___gsSocketForFd___: fd.
+	kind := typeOf value: adopted.
+	kind @env0:isNil ifTrue: [
+		"Not one of ours, or one of ours whose descriptor was closed under it
+		(os.close) and the number since reused: what the descriptor is NOW
+		decides, as getsockname() decides for CPython.  fstat first, because
+		fromFileHandle: accepts any open descriptor -- a file's, stdout -- and
+		marks it close-on-exec."
+		adopted @env0:ifNotNil: [PyRawSocket @env0:___forgetFd___: fd].
+		status := (os instance) ___fstatOrErrno___: fd.
+		(status @env0:isKindOf: GsFileStat) ifFalse: [^ self ___raiseErrno___: status].
+		((status @env0:mode) @env0:bitAnd: 8r170000) @env0:= 8r140000
+			ifFalse: [^ self ___raiseErrno___: (self ___errno: 'ENOTSOCK')].
+		adopted := [GsSocket @env0:fromFileHandle: fd]
 			@env0:on: Error do: [:e | e @env0:return: nil].
-		adopted @env0:isNil ifTrue: [
-			^ OSError ___signal___:
-				('[Errno 9] Bad file descriptor: ' @env0:, fileno @env0:printString)]].
+		adopted @env0:isNil ifTrue: [^ self ___raiseErrno___: 9].
+		kind := typeOf value: adopted.
+		kind @env0:isNil ifTrue: [
+			^ self ___raiseLastErrnoOf___: adopted else: 'socket(fileno=...) failed']].
 	self @env0:___setSock: adopted
 		family: (family @env0:ifNil: [2])
-		type: (type @env0:ifNil: [1])
+		type: (type @env0:ifNil: [kind])
 		proto: (proto @env0:ifNil: [0]).
 	^ None
 
@@ -1431,10 +1452,20 @@ PyRawSocket >> bind: address [
 
 { #category : 'Grail-Socket Protocol' }
 PyRawSocket >> close [
-	"Release the descriptor.  Idempotent, like CPython's."
+	"Release the descriptor.  Idempotent, like CPython's.
+
+	A descriptor someone else closed -- another socket object that adopted it
+	(socket(fileno=...)), or _socket.close(fd) -- fails as close(2) does
+	there: OSError(EBADF), once, and the socket is closed after it either way
+	(testCloseException).  GsSocket closes only when asked: a refused
+	connect, a failed bind or a peer's reset all leave it active."
 
 	| fd |
 	gsSocket @env0:notNil ifTrue: [
+		gsSocket @env0:isActive ifFalse: [
+			gsSocket := nil.
+			sockClosed := true.
+			^ self ___raiseErrno___: 9].
 		fd := gsSocket @env0:id.
 		[gsSocket @env0:close] @env0:on: Error do: [:e | e @env0:return: nil].
 		PyRawSocket @env0:___forgetFd___: fd.
@@ -1865,10 +1896,14 @@ PyRawSocket >> settimeout: seconds [
 	ssl.py, whose SSLSocket calls settimeout(None) on the socket it wraps.
 	The timeout state still bounds each wait with readWillNotBlockWithin:."
 
+	"The timeout is recorded BEFORE the socket is asked to change, as
+	sock_settimeout does, so on a closed descriptor settimeout() raises EBADF
+	and gettimeout() still answers the new value."
+
 	| sock secs |
 	(seconds @env0:isNil @env0:or: [seconds @env0:== None]) ifTrue: [
-		sock := self @env0:___ensureOpen.
 		timeoutSecs := nil.
+		sock := self @env0:___ensureOpen.
 		sock @env0:makeNonBlocking.
 		^ None].
 	"CPython stores the timeout as a FLOAT whatever it was given, so
@@ -1879,8 +1914,8 @@ PyRawSocket >> settimeout: seconds [
 	nanoseconds, with its ValueError, TypeError and OverflowError: a str was a
 	Smalltalk error no Python handler caught."
 	secs := PyRawSocket ___socketArgs___: #timeout with: { seconds }.
-	sock := self @env0:___ensureOpen.
 	timeoutSecs := secs.
+	sock := self @env0:___ensureOpen.
 	sock @env0:makeNonBlocking.
 	^ None
 
