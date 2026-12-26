@@ -108,9 +108,14 @@ _thread >> initialize [
 	rather than a module method -- a method of that name would shadow the
 	entry, and a method can neither be subclassed nor construct through
 	``RLock()''.  ``from _thread import RLock'' is how CPython's functools
-	gets it."
+	gets it.
 
-	self @env0:at: #RLock put: PyThreadRLock
+	TIMEOUT_MAX is CPython's: the largest whole number of seconds its time
+	type holds, 9223372036.0 on a 64-bit build (Modules/_threadmodule.c,
+	thread_module_exec).  test.lock_tests imports it."
+
+	self @env0:at: #RLock put: PyThreadRLock.
+	self @env0:at: #TIMEOUT_MAX put: 9223372036.0
 
 ]
 
