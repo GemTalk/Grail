@@ -16,6 +16,31 @@ PyDateTime class >> ___fromFields___: y _: mo _: d _: h _: mi _: s _: us _: tz [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+PyDateTime class >> ___grailUnwritableAttributes___ [
+	"datetime's getters -- see Object class >> ___grailUnwritableAttributes___."
+
+	^ #('year' 'month' 'day' 'hour' 'minute' 'second' 'microsecond' 'tzinfo' 'fold')
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyDateTime class >> ___grailUnwritableOwnerName___ [
+
+	^ 'datetime.datetime'
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyDateTime class >> ___grailUnwritableOwnerNameFor___: aName [
+	"year, month and day are date's getters, which datetime inherits, so
+	CPython's refusal names date for them."
+
+	(#('year' 'month' 'day') includes: aName) ifTrue: [^ 'datetime.date'].
+	^ self ___grailUnwritableOwnerName___
+
+]
+
 { #category : 'Grail-Introspection' }
 PyDateTime class >> ___pythonValueAttrs___ [
 	^ IdentitySet new

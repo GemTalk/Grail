@@ -13,6 +13,21 @@ PyDate class >> ___fromFields___: y _: m _: d [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+PyDate class >> ___grailUnwritableAttributes___ [
+	"date's getters -- see Object class >> ___grailUnwritableAttributes___."
+
+	^ #('year' 'month' 'day')
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyDate class >> ___grailUnwritableOwnerName___ [
+
+	^ 'datetime.date'
+
+]
+
 { #category : 'Grail-Introspection' }
 PyDate class >> ___pythonValueAttrs___ [
 	^ IdentitySet new
