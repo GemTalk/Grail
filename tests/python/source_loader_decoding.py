@@ -17,6 +17,7 @@ Grail's loader had none.  test_importlib's ``EncodingTestPEP302`` and
 The loader the import system gives a module (Grail's own) decodes its
 ``get_source`` the same way: it decoded UTF-8 only, so a BOM came back as
 three characters and a CRLF file kept its carriage returns.
+Its repr is CPython's, object's, where Grail's named the module's path.
 
 Each check prints OK when Grail does what CPython 3.14 does; run this file
 under CPython to see the expected output.
@@ -233,6 +234,22 @@ def an_imported_modules_code_from_a_bom_file_runs():
     finally:
         sys.modules.pop(name, None)
 
+
+def an_imported_modules_loader_repr_is_objects():
+    """CPython's repr: ``<_frozen_importlib_external.SourceFileLoader object
+    at 0x...>``, naming neither the module nor its file.  Grail's named the
+    path, and test_namespace_pkgs found 'namespace' in its fixture directory
+    when it asked whether a regular package's loader was a namespace one."""
+    name = 'zz_sld_imp_repr'
+    try:
+        r = repr(_imported(name, b'x = 1\n').__loader__)
+        return (r.startswith('<') and r.endswith('>')
+                and '.SourceFileLoader object at 0x' in r
+                and ROOT not in r and name not in r) or r
+    finally:
+        sys.modules.pop(name, None)
+
+
 CHECKS = [
     get_source_of_a_utf8_file_is_its_text,
     get_source_drops_a_bom,
@@ -254,6 +271,7 @@ CHECKS = [
     an_imported_modules_loader_follows_a_cookie,
     an_imported_modules_loader_makes_newlines_universal,
     an_imported_modules_code_from_a_bom_file_runs,
+    an_imported_modules_loader_repr_is_objects,
 ]
 
 

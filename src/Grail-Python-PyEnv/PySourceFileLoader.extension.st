@@ -21,12 +21,20 @@ PySourceFileLoader >> ___checkName___: aName [
 
 { #category : 'Grail-String Representation' }
 PySourceFileLoader >> __repr__ [
-	"CPython: <_frozen_importlib_external.SourceFileLoader object at 0x...>;
-	the informative shape instead, naming what it loads."
+	"CPython's, which is object's: ``<module.SourceFileLoader object at
+	0x...>''.  Not a shape naming the module and its path: a caller that
+	reads the repr for the kind of loader reads the path too, and
+	test_namespace_pkgs' check that a regular package's loader is no
+	namespace loader (``'namespace' not in str(foo.__loader__).lower()'')
+	found the word in the directory its fixtures live in.
 
-	^ '<SourceFileLoader name=' @env0:,
-		(self @env0:dynamicInstVarAt: #'name') @env0:printString @env0:,
-		' path=' @env0:, (self @env0:dynamicInstVarAt: #'path') @env0:printString
+	Spelled here, not left to ___grailObjectRepr___: this class has no
+	Python __module__ or __qualname__, so that printed its Smalltalk name.
+	The module is the one importlib.machinery's own loader classes report,
+	where CPython's reads _frozen_importlib_external, which Grail has not."
+
+	^ '<importlib.machinery.SourceFileLoader object at 0x'
+		@env0:, (self ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase
 		@env0:, '>'
 
 ]
