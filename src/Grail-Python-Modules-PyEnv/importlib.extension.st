@@ -1659,7 +1659,18 @@ importlib class >> lookupModule: aName [
 		so does this session's hash-state verdict, which used to be swept
 		here by hand and nowhere else."
 		(self @env0:___moduleEntryIsLive___: found) ifTrue: [
-			self @env0:___awaitModuleInit___: aName.
+			"Waited for another thread's body of aName: look again, as CPython's
+			_find_and_load does once it holds the module's lock.  A body that
+			raised has taken its module out of sys.modules, and answering the one
+			found before the wait handed this thread a half-built module that was
+			nowhere in sys.modules (#3211).  A miss imports it afresh, which runs
+			the body again and raises again, as CPython does.  A hit can be a
+			third thread's fresh import of it, begun when the first body failed:
+			wait for that body too, as CPython's waiter queues on the module's
+			lock behind it."
+			[self @env0:___awaitModuleInit___: aName] @env0:whileTrue: [
+				found := self modules @env0:at: aName ifAbsent: [nil].
+				found @env0:isNil ifTrue: [^ nil]].
 			^ found].
 		self @env0:removeModule: sym @env0:asString].
 	"os.path is the posixpath module (#2749): os >> path imports it and

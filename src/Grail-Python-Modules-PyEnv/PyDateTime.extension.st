@@ -1022,6 +1022,61 @@ PyDateTime >> ___copyFoldTo___: aTime [
 
 ]
 
+{ #category : 'Grail-Mutation' }
+PyDateTime >> ___datetimeReplace___: positional kw: kwargs [
+	"datetime.replace(year, month, day, hour, minute, second, microsecond,
+	tzinfo, *, fold) and datetime.__replace__, which is the same function in
+	CPython -- a selector of its own for the reason PyDate >>
+	___dateReplace___:kw: gives.
+
+	Positional fields, as CPython allows -- Grail read kwargs only and
+	silently ignored every positional, so dt.replace(1, 1, 1, 1, 1, 1, 1,
+	None, 1) answered an unchanged copy instead of the TypeError its
+	keyword-only fold demands (test_replace).  The arguments are checked as
+	CPython checks them (PyDate class >> ___replaceFields___:...)."
+
+	| f y mo d h mi s us tz fold |
+	"fold defaults to self's OWN fold (preserved), not 0 -- CPython's
+	replace() keeps fold unless the caller overrides it (test_subclass_replace_fold)."
+	fold := self @env0:dynamicInstVarAt: #_fold.
+	fold @env0:isNil ifTrue: [fold := 0].
+	f := PyDate ___replaceFields___: {
+			self @env0:dynamicInstVarAt: #_year.
+			self @env0:dynamicInstVarAt: #_month.
+			self @env0:dynamicInstVarAt: #_day.
+			self @env0:dynamicInstVarAt: #_hour.
+			self @env0:dynamicInstVarAt: #_minute.
+			self @env0:dynamicInstVarAt: #_second.
+			self @env0:dynamicInstVarAt: #_microsecond.
+			self @env0:dynamicInstVarAt: #_tzinfo.
+			fold }
+		names: #('year' 'month' 'day' 'hour' 'minute' 'second' 'microsecond' 'tzinfo' 'fold')
+		positional: positional kw: kwargs maxPositional: 8.
+	y := f @env0:at: 1. mo := f @env0:at: 2. d := f @env0:at: 3.
+	h := f @env0:at: 4. mi := f @env0:at: 5. s := f @env0:at: 6.
+	us := f @env0:at: 7. tz := f @env0:at: 8. fold := f @env0:at: 9.
+	tz == None ifTrue: [tz := nil].
+	(fold @env0:= 0 @env0:or: [fold @env0:= 1]) ifFalse: [
+		^ ValueError @env1:___signal___:
+			'fold must be either 0 or 1, not ' @env0:, fold @env0:printString].
+	"type(self), not PyDateTime: CPython's replace() preserves the
+	subclass (test_subclass_replace, test_subclass_replace_fold), AND
+	routes through a subclass-overridden __new__ (see PyDate >>
+	___dateReplace___:kw: for why ___allocateInstance___:kw: replaces the
+	old ___fromFields___: bypass -- a custom __new__'s stashed attribute
+	must survive replace())."
+	"The call a subclass's own __new__ sees, so it is CPython's
+	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
+	take no fold, and every replace() of theirs raised TypeError), the
+	keywords in a Python dict, and None, not nil, for no tzinfo."
+	^ self @env0:class @env1:___allocateInstance___:
+		{ y. mo. d. h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
+		kw: (fold @env0:= 0
+			ifTrue: [nil]
+			ifFalse: [((Python @env0:at: #PyDict) @env0:new) @env0:at: 'fold' put: fold; @env0:yourself])
+
+]
+
 { #category : 'Grail-Private' }
 PyDateTime >> ___dayOfYear___ [
 	"Plain Date, not a GMT DateTime -- see ___pyDayOfWeek___ for why."
@@ -1370,6 +1425,17 @@ PyDateTime >> ___pyDayOfWeek___ [
 		monthNumber: (self @env0:dynamicInstVarAt: #_month)
 		year: (self @env0:dynamicInstVarAt: #_year)) @env0:dayOfWeek.
 	^ dow @env0:= 1 ifTrue: [6] ifFalse: [dow @env0:- 2]
+
+]
+
+{ #category : 'Grail-Mutation' }
+PyDateTime >> ___replace__: positional kw: kwargs [
+	"copy.replace's protocol (CPython 3.13): datetime.__replace__ is
+	datetime.replace, positional fields and all (#3196).  Defined here as
+	well as on date, so that datetime's own __dict__ lists it as CPython's
+	does."
+
+	^ self ___datetimeReplace___: positional kw: kwargs
 
 ]
 
@@ -1743,65 +1809,10 @@ PyDateTime >> _isoformat: positional kw: kwargs [
 
 { #category : 'Grail-Public' }
 PyDateTime >> _replace: positional kw: kwargs [
-	"replace(year=..., month=..., ..., tzinfo=...) - return a new
-	datetime with the named fields overridden."
+	"replace(year, month, day, hour, minute, second, microsecond, tzinfo,
+	*, fold) - return a new datetime with the given fields overridden."
 
-	| y mo d h mi s us tz fold |
-	y := (self @env0:dynamicInstVarAt: #_year). mo := (self @env0:dynamicInstVarAt: #_month). d := (self @env0:dynamicInstVarAt: #_day).
-	h := (self @env0:dynamicInstVarAt: #_hour). mi := (self @env0:dynamicInstVarAt: #_minute). s := (self @env0:dynamicInstVarAt: #_second). us := (self @env0:dynamicInstVarAt: #_microsecond). tz := (self @env0:dynamicInstVarAt: #_tzinfo).
-	"fold defaults to self's OWN fold (preserved), not 0 -- CPython's
-	replace() keeps fold unless the caller overrides it (test_subclass_replace_fold)."
-	fold := self @env0:dynamicInstVarAt: #_fold.
-	fold @env0:isNil ifTrue: [fold := 0].
-	"replace() takes its fields POSITIONALLY too -- CPython's signature is
-	replace(year, month, day, hour, minute, second, microsecond, tzinfo,
-	*, fold).  Grail read kwargs only and silently ignored every
-	positional, so dt.replace(1, 1, 1, 1, 1, 1, 1, None, 1) answered an
-	unchanged copy instead of the TypeError its keyword-only fold demands
-	(test_replace)."
-	positional @env0:size @env0:> 8 ifTrue: [
-		^ TypeError @env1:___signal___:
-			'replace() takes at most 8 positional arguments (' @env0:,
-			positional @env0:size @env0:printString @env0:, ' given)'].
-	positional @env0:size @env0:>= 1 ifTrue: [y := positional @env0:at: 1].
-	positional @env0:size @env0:>= 2 ifTrue: [mo := positional @env0:at: 2].
-	positional @env0:size @env0:>= 3 ifTrue: [d := positional @env0:at: 3].
-	positional @env0:size @env0:>= 4 ifTrue: [h := positional @env0:at: 4].
-	positional @env0:size @env0:>= 5 ifTrue: [mi := positional @env0:at: 5].
-	positional @env0:size @env0:>= 6 ifTrue: [s := positional @env0:at: 6].
-	positional @env0:size @env0:>= 7 ifTrue: [us := positional @env0:at: 7].
-	positional @env0:size @env0:>= 8 ifTrue: [
-		tz := positional @env0:at: 8.
-		tz == None ifTrue: [tz := nil]].
-	kwargs @env0:isNil ifFalse: [
-		y := kwargs @env0:at: 'year' ifAbsent: [y].
-		mo := kwargs @env0:at: 'month' ifAbsent: [mo].
-		d := kwargs @env0:at: 'day' ifAbsent: [d].
-		h := kwargs @env0:at: 'hour' ifAbsent: [h].
-		mi := kwargs @env0:at: 'minute' ifAbsent: [mi].
-		s := kwargs @env0:at: 'second' ifAbsent: [s].
-		us := kwargs @env0:at: 'microsecond' ifAbsent: [us].
-		tz := kwargs @env0:at: 'tzinfo' ifAbsent: [tz].
-		fold := kwargs @env0:at: 'fold' ifAbsent: [fold].
-		tz == None ifTrue: [tz := nil]
-	].
-	(fold @env0:= 0 @env0:or: [fold @env0:= 1]) ifFalse: [
-		^ ValueError @env1:___signal___:
-			'fold must be either 0 or 1, not ' @env0:, fold @env0:printString].
-	"type(self), not PyDateTime: CPython's replace() preserves the
-	subclass (test_subclass_replace, test_subclass_replace_fold), AND
-	routes through a subclass-overridden __new__ (see PyDate>>_replace:kw:
-	for why ___allocateInstance___:kw: replaces the old ___fromFields___:
-	bypass -- a custom __new__'s stashed attribute must survive replace())."
-	"The call a subclass's own __new__ sees, so it is CPython's
-	call_subclass_fold: fold= only when it is 1 (tomlkit's Time and DateTime
-	take no fold, and every replace() of theirs raised TypeError), the
-	keywords in a Python dict, and None, not nil, for no tzinfo."
-	^ self @env0:class @env1:___allocateInstance___:
-		{ y. mo. d. h. mi. s. us. (tz @env0:isNil ifTrue: [None] ifFalse: [tz]) }
-		kw: (fold @env0:= 0
-			ifTrue: [nil]
-			ifFalse: [((Python @env0:at: #PyDict) @env0:new) @env0:at: 'fold' put: fold; @env0:yourself])
+	^ self ___datetimeReplace___: positional kw: kwargs
 
 ]
 

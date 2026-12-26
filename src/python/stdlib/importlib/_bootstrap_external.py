@@ -26,7 +26,8 @@ disagreement test is ``!=`` rather than ``is not``.  Reimplementing it in
 Smalltalk would mean reimplementing those too, and getting them subtly wrong.
 
 The rest is what callers outside the import system read here by name:
-``_os``, ``_fix_up_module``, ``_get_supported_file_loaders``, ``_install``,
+``_os``, ``_io``, ``_fix_up_module``, ``_get_supported_file_loaders``,
+``_install``, ``_write_atomic`` (CPython's py_compile writes a .pyc with it),
 and the loader and finder classes, which importlib.machinery defines.
 """
 
@@ -36,6 +37,9 @@ import warnings as _warnings
 # callers read through it (test_case_sensitivity asks _os.environ for
 # PYTHONCASEOK), and changes to os.environ show in it, as in CPython.
 import os as _os
+# CPython's is the built-in module.  _write_atomic opens its file through it,
+# and test_util swaps in _pyio to see the writes.
+import _io
 
 # A namespace package's __path__ (#2992).  CPython defines the class here;
 # Grail's import machinery builds one for every namespace package, so the class
@@ -116,6 +120,29 @@ def _get_cached(filename):
         return filename
     else:
         return None
+
+
+def _write_atomic(path, data, mode=0o666):
+    """Best-effort function to write data to a path atomically.
+    Be prepared to handle a FileExistsError if concurrent writing of the
+    temporary file is attempted."""
+    # CPython 3.14.8's.
+    # id() is used to generate a pseudo-random filename.
+    path_tmp = f'{path}.{id(path)}'
+    fd = _os.open(path_tmp,
+                  _os.O_EXCL | _os.O_CREAT | _os.O_WRONLY, mode & 0o666)
+    try:
+        # We first write data to a temporary file, and then use os.replace() to
+        # perform an atomic rename.
+        with _io.open(fd, 'wb') as file:
+            file.write(data)
+        _os.replace(path_tmp, path)
+    except OSError:
+        try:
+            _os.unlink(path_tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _fix_up_module(ns, name, pathname, cpathname=None):

@@ -42,7 +42,9 @@ its globals to the database.  ``_ModuleLockManager`` and
 on one names it when read (ModuleSpec >> loader), since the module is made
 before this one can be.  It is not in ``sys.meta_path``, where Grail's own
 finder (GrailBuiltinImporter) stands for it and for ``FrozenImporter``.  Grail
-freezes nothing, so ``FrozenImporter`` finds nothing.
+freezes nothing: ``FrozenImporter`` finds only what ``_imp`` answers for,
+CPython's bootstrap names and its frozen test modules (``__hello__``, ...), and
+an import statement never asks it.
 """
 
 import _imp

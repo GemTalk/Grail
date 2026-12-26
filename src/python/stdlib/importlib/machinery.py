@@ -33,6 +33,26 @@ def all_suffixes():
     return SOURCE_SUFFIXES + BYTECODE_SUFFIXES + EXTENSION_SUFFIXES
 
 
+def __getattr__(name):
+    # CPython 3.14.8's: two names deprecated since 3.12 for the list
+    # BYTECODE_SUFFIXES is.  Each answers that list, which is empty here (see
+    # above), with CPython's DeprecationWarning.
+    if name == 'DEBUG_BYTECODE_SUFFIXES':
+        _warnings.warn('importlib.machinery.DEBUG_BYTECODE_SUFFIXES is '
+                       'deprecated; use importlib.machinery.BYTECODE_SUFFIXES '
+                       'instead.',
+                       DeprecationWarning, stacklevel=2)
+        return BYTECODE_SUFFIXES
+    elif name == 'OPTIMIZED_BYTECODE_SUFFIXES':
+        _warnings.warn('importlib.machinery.OPTIMIZED_BYTECODE_SUFFIXES is '
+                       'deprecated; use importlib.machinery.BYTECODE_SUFFIXES '
+                       'instead.',
+                       DeprecationWarning, stacklevel=2)
+        return BYTECODE_SUFFIXES
+
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
+
 class PathFinder:
     """Meta path finder for sys.path and package __path__ attributes.
 
@@ -434,7 +454,10 @@ class FileFinder:
     finds only namespace portions, as CPython's does; PathFinder and pkgutil
     give it _LOADER_DETAILS.  CPython caches the directory's listing and
     re-reads it when its mtime changes; this reads the directory on every
-    find_spec, so there is nothing to invalidate."""
+    find_spec, so there is nothing to invalidate.  It keeps CPython's
+    ``_path_mtime``, the mtime of the listing it cached, at -1, CPython's
+    "nothing cached", and invalidate_caches sets it back to -1 as CPython's
+    does (test_finder's test_invalidate_caches sets it and reads it back)."""
 
     def __init__(self, path, *loader_details):
         import os
@@ -446,21 +469,25 @@ class FileFinder:
             self.path = os.getcwd()
         else:
             self.path = os.path.abspath(path)
+        self._path_mtime = -1
 
     def __repr__(self):
         return f'FileFinder({self.path!r})'
 
     def invalidate_caches(self):
-        """Nothing is cached."""
+        """Nothing is cached, so this only resets ``_path_mtime`` to -1, as
+        CPython's does."""
+        self._path_mtime = -1
 
     @classmethod
     def path_hook(cls, *loader_details):
         """A ``sys.path_hooks`` hook that makes a FileFinder with these
         loader details for a directory, and refuses anything else with
-        ImportError, as CPython's does."""
+        ImportError, as CPython's does.  '' is the current directory, as
+        in CPython's ``_path_isdir``."""
         def path_hook_for_FileFinder(path):
             import os
-            if not os.path.isdir(path):
+            if not os.path.isdir(path or os.getcwd()):
                 raise ImportError('only directories are supported', path=path)
             return cls(path, *loader_details)
         return path_hook_for_FileFinder

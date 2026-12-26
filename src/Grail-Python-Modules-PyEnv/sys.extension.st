@@ -1133,6 +1133,25 @@ sys >> _set_asyncgen_hooks: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Accessors' }
+sys >> _stdlib_dir [
+	"The directory Grail's standard library is read from, grailDir/src/python/
+	stdlib, as CPython's sys._stdlib_dir is the directory of its own
+	(Python/sysmodule.c).  importlib._bootstrap's
+	FrozenImporter._resolve_filename names a frozen module's file under it,
+	and _imp reads a frozen module's source from there.  None when no grailDir
+	resolves, as CPython answers None when it knows no stdlib directory.
+
+	Answered when read, not stored at sys's initialization, which the import
+	machinery itself provokes before importlib can be asked anything."
+
+	| dir |
+	dir := importlib @env0:grailDir.
+	dir == nil ifTrue: [^ None].
+	^ dir @env0:asString @env0:, '/src/python/stdlib'
+
+]
+
+{ #category : 'Grail-Accessors' }
 sys >> abiflags [
 	^ self ___dataGlobalAt___: #abiflags
 

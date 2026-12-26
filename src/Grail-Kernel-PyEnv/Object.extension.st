@@ -16658,7 +16658,13 @@ Object >> ___instanceDataDescriptorFor___: aName [
 								ifTrue: [raw]
 								ifFalse: [nil]]]].
 		walker := walker @env0:superClass].
-	^ nil
+	"A class the superclass chain does not reach -- merged in as a SECONDARY
+	base, or merged into one -- can hold the data descriptor too, which a read
+	finds through the MRO.  The class's own record says whether any class of its
+	MRO has one of this name (___grailDataDescriptorNamed___:), one
+	method-cached send, so a store of any other name pays nothing more."
+	(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ nil].
+	^ self @env0:___grailDataDescriptorStored___: aSym
 
 ]
 
@@ -17579,6 +17585,44 @@ Object >> ___metaChainOwnsAnyOf___: family from: metaclass [
 			(owner == nil or: [owner @env0:isMeta @env0:not])
 				ifFalse: [^ true]]].
 	^ false
+
+]
+
+{ #category : 'Grail-Convenience Methods - Attribute' }
+Object >> ___metaChainOwnsOnlyUnboundHelper___: family [
+	"Is ``object class''s unbound dunder helper the only member of family that
+	this CLASS's metaclass chain owns, so that reading the name off the class
+	must not bind the metaclass's method?
+
+	The same selector-spelling collision ___metaVarargsIsUnboundDunderHelper___:
+	settles for an instance, met from the class's side.  ``object class >>
+	___setattr__: args kw: kwargs'' serves the unbound call
+	``object.__setattr__(inst, name, value)'', and its selector is slot 7 of
+	``__setattr__'''s family.  So ``C.__setattr__'' found the class side owning
+	the name and answered object class's helper bound to C: a
+	builtin_function_or_method whose signature lacked self and whose
+	__objclass__ was ``Object class'', and not ``object.__setattr__'' itself.
+	CPython searches C's MRO first and finds object's slot wrapper there
+	(#3169).
+
+	Fixed-arity spellings the class side reaches only at Object, through
+	Behavior, are the class's own MRO showing through and do not count.  Any
+	other owner of one of them is a real method of the class side, a
+	@classmethod or a metaclass method, and keeps its binding.
+
+	Not for type and its subclasses, whose __setattr__ is type's own and not
+	object's: ``type.__setattr__(cls, 'x', 1)'' is how a metaclass stores on
+	a class, and object's slot wrapper refuses a class receiver."
+
+	| meta |
+	meta := self @env0:class.
+	(meta @env0:whichClassIncludesSelector: (family @env0:at: 7) environmentId: 1)
+		== Object @env0:class ifFalse: [^ false].
+	(self == type or: [self @env0:inheritsFrom: type]) ifTrue: [^ false].
+	1 @env0:to: 6 do: [:i | | o |
+		o := meta @env0:whichClassIncludesSelector: (family @env0:at: i) environmentId: 1.
+		(o == nil or: [o == Object]) ifFalse: [^ false]].
+	^ true
 
 ]
 
@@ -19079,7 +19123,7 @@ Object >> ___pyAttrLoad___: aSym [
 						@env0:asString @env0:,
 					''' has no attribute ''' @env0:, s @env0:, ''''
 			].
-			^ hook @env1:___pyCallValue___: { s } kw: nil
+			^ AttributeError @env0:___callGetattrHook___: hook name: s obj: self
 		]
 	].
 	"Class receivers — `Cls.X` where Cls is a Python user class —
@@ -19610,6 +19654,9 @@ Object >> ___pyAttrLoad___: aSym [
 		and ``int.__getitem__'' exist only to raise CPython's TypeError for
 		``iter(1)'' and ``1[0]'', and CPython's int has neither, so reading them
 		off the class misses as reading them off an instance does (#1632)."
+		"...and the class side does NOT count as owning the name when all it has
+		is object class's unbound dunder helper, which only spells like one
+		(___metaChainOwnsOnlyUnboundHelper___:, #3169)."
 		((self ___chainOwnsAnyOf___: family orUnary: aSym from: self)
 			and: [((self ___respondsTo___: #'___grailClassSideOverrides___')
 				and: [self ___grailClassSideDefIsNearer___: aSym family: family]) not
@@ -19617,7 +19664,8 @@ Object >> ___pyAttrLoad___: aSym [
 			ifTrue: [
 				((self ___ownChainOwnsAnyOf___: family orUnary: aSym from: self)
 					or: [(self @env0:class ___ownChainOwnsAnyOf___: family
-						orUnary: aSym from: self @env0:class) @env0:not])
+						orUnary: aSym from: self @env0:class) @env0:not
+					or: [self ___metaChainOwnsOnlyUnboundHelper___: family]])
 					ifTrue: [
 						"__init_subclass__ is an IMPLICIT CLASSMETHOD (PEP 487),
 						so reading it from a class answers a method BOUND to

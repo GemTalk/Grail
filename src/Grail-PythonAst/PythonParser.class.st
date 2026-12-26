@@ -1743,6 +1743,33 @@ PythonParser >> ___endOfNextExpression___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___endOfNotOperandFrom___: start binary: isBinary before: stop [
+	"The last token of the longest run of tokens from start, short of stop,
+	that parses whole as the operand of a ``not'' after an operator
+	(___parseNotOperand___:), or nil when none does.  A PEG rule takes the
+	longest prefix that parses, where Grail's parse raises at the first
+	token it cannot take, so each run is parsed on its own, ended by the
+	input's last token.  A run can end inside a bracket, which the tokenizer
+	never hands the parser, so any error at all means the run does not
+	parse.  An error path only."
+
+	| original saved |
+	original := tokens.
+	saved := position.
+	^ [((stop - 1) min: (original size - 1)) to: start by: -1 do: [:last |
+			tokens := (original copyFrom: 1 to: last) copyWith: original last.
+			position := start.
+			([self ___parseNotOperand___: isBinary. position = (last + 1)]
+				on: SyntaxError, Error do: [:ex | ex return: false])
+					ifTrue: [^ original at: last]].
+		nil]
+			ensure: [
+				tokens := original.
+				position := saved]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___endOfParseBy___: aSelector from: anIndex withErrorRules: aBoolean [
 	"The index of the token after what the parse aSelector reads from the
 	token at anIndex, or nil when it fails there.  Nothing parsed counts
@@ -3063,23 +3090,6 @@ PythonParser >> ___isTripleQuoteIn: aString at: anIndex [
 
 ]
 
-{ #category : 'Grail-type comments' }
-PythonParser >> ___isTypeCommentFrom___: aStart before: aToken [
-	"Did the tokenizer read the comment from aStart, on aToken's line, as a
-	TYPE_COMMENT or a TYPE_IGNORE?  Only when type comments were asked for.
-	CPython's lexer answers either as a token of its own, so the NEWLINE
-	after it starts at the newline rather than at the comment.  A type
-	ignore is recorded by its line alone, and nothing else on a statement's
-	line can be one."
-
-	typeIgnores isNil ifTrue: [^ false].
-	(typeIgnores anySatisfy: [:each | (each at: 1) = aToken line]) ifTrue: [^ true].
-	typeComments isNil ifTrue: [^ false].
-	^ typeComments anySatisfy: [:each |
-		each position > aStart and: [each position < aToken position]]
-
-]
-
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___joinedStrFromParts___: parts from: startTok spans: someSpans [
 	"What ast.parse answers for an f-string: CPython's JoinedStr, holding the
@@ -3927,6 +3937,24 @@ PythonParser >> ___parseListDisplay___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___parseNotOperand___: isBinary [
+	"The operand of a ``not'' after an operator, for ___rejectNotOperand___:,
+	which only needs to know where it ends: an inversion after a binary
+	operator, a factor after a unary one.  Neither can be starred, although
+	parseAtom builds a StarredAst wherever an atom may stand, so a star is
+	refused at its head, after any ``not''s of an inversion: ``3 + not *x''
+	and ``3 + not not *x'' have no operand."
+
+	isBinary ifFalse: [
+		self ___rejectStarredOperand___.
+		^ self parseFactor].
+	[self atKeyword: 'not'] whileTrue: [self advance].
+	self ___rejectStarredOperand___.
+	^ self parseInversion
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___parseOneSourceStatement___ [
 	"parseStatement for single input, which must parse ONE SOURCE STATEMENT
 	and leave the position where that statement's tokens end.
@@ -4386,12 +4414,14 @@ PythonParser >> ___raise___: aClass message: aMessage from: startTokOrNode to: e
 	startPos isNil ifTrue: [^ aClass signal: aMessage].
 	endPos := endTokOrNode isNil ifTrue: [nil] ifFalse: [endTokOrNode endPosition].
 	endPos isNil ifTrue: [endPos := startPos].
-	"An operator's width is its text; a newline or end-of-input marker is one
-	character wide (___signal___: counts it past the end of the line)."
+	"An operator's width is its text; an end-of-input marker or a dedent is
+	one character wide (___signal___: counts it past the end of the line).  A
+	NEWLINE ends at its newline, whether it starts there or at a comment
+	before it (PythonTokenizer >> skipNewline, #3219)."
 	((endTokOrNode isKindOf: PythonToken) and: [endTokOrNode type == #OP])
 		ifTrue: [endPos := endPos max: endTokOrNode position + endTokOrNode value size - 1].
 	((endTokOrNode isKindOf: PythonToken)
-		and: [#(#NEWLINE #ENDMARKER #DEDENT) includes: endTokOrNode type])
+		and: [#(#ENDMARKER #DEDENT) includes: endTokOrNode type])
 			ifTrue: [endPos := endTokOrNode position].
 	^ PythonParser ___signal___: aClass message: aMessage in: source
 		from: startPos to: endPos + 1
@@ -4620,7 +4650,9 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 	That is its RAISE_SYNTAX_ERROR, so the offsets are that token's own: from
 	its first character plus one to one past its last.  The NEWLINE token
 	starts at a comment before the newline, if there is one -- CPython's
-	tokenizer reads the comment as part of it -- and ends at the newline.
+	tokenizer reads the comment as part of it, and so does Grail's
+	(PythonTokenizer >> skipNewline) -- and ends at the newline, so the text
+	after the statement starts one past its end.
 
 	The statement ends at that NEWLINE or at the end of the input, and at
 	the end of the input nothing follows.
@@ -4630,12 +4662,12 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 	statement had no place for is the parser's error, met before this check
 	(___refuseStrayTypeCommentsBefore___:)."
 
-	| tok i c start prev |
+	| tok i c |
 	tok := self peek.
 	(tok isNil or: [tok isEndMarker or: [self ___isEndOfInputToken___: tok]])
 		ifTrue: [^ self].
 	self ___refuseStrayTypeCommentsBefore___: tok.
-	i := tok position + 1.
+	i := tok endPosition + 1.
 	[i <= source size] whileTrue: [
 		c := source at: i.
 		(c == $  or: [c == Character tab or: [c == Character lf
@@ -4643,23 +4675,11 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 				ifTrue: [i := i + 1]
 				ifFalse: [
 					c == $# ifFalse: [
-						start := tok position.
-						prev := self lastToken.
-						(prev notNil and: [prev endPosition notNil]) ifTrue: [
-							| k |
-							k := prev endPosition + 1.
-							[k < tok position and: [(source at: k) == Character space
-								or: [(source at: k) == Character tab
-									or: [(source at: k) codePoint == 12]]]]
-										whileTrue: [k := k + 1].
-							(k < tok position and: [(source at: k) == $#
-								and: [(self ___isTypeCommentFrom___: k before: tok) not]])
-									ifTrue: [start := k]].
 						^ PythonParser ___signal___: SyntaxError
 							message: 'multiple statements found while compiling a single statement'
 							in: source
-							from: start
-							to: tok position + 1].
+							from: tok position
+							to: tok endPosition + 1].
 					[i <= source size and: [(source at: i) ~~ Character lf]]
 						whileTrue: [i := i + 1]]]
 
@@ -4745,14 +4765,30 @@ PythonParser >> ___rejectNotOperand___: isBinary [
 	the ``not'' and its operand, an inversion after a binary operator and a
 	factor after a unary one.  After the other operators (``**'', ``<<'',
 	``|'') the grammar has no such rule, and it stays invalid syntax at the
-	``not''."
+	``not''.
 
-	| notTok |
+	Both rules are tried in CPython's second pass, and the operand is the
+	longest prefix that parses, which may be shorter than Grail's parse of
+	it: ``3 + not x[]'' is refused over ``not x''
+	(___endOfNotOperandFrom___:binary:before:).  When no prefix parses --
+	``3 + not'', ``- not -'', ``3 + not *x'' -- the rule fails, and the
+	error is the generic one at the ``not'', the furthest token CPython's
+	first pass read (#3218).  An error with a message of its own, raised by
+	one of the operand's own invalid_ rules (``3 + not f(x for x in y,
+	1)''), stands."
+
+	| notTok start end |
 	(self atKeyword: 'not') ifFalse: [^ self].
 	notTok := self advance.
-	isBinary ifTrue: [self parseInversion] ifFalse: [self parseFactor].
+	start := position.
+	end := [self ___parseNotOperand___: isBinary. self lastToken]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: (self ___endOfNotOperandFrom___: start binary: isBinary
+				before: position)].
+	end isNil ifTrue: [^ self ___invalidSyntaxAt___: notTok].
 	^ self ___syntaxError___: '''not'' after an operator must be parenthesized'
-		from: notTok to: self lastToken
+		from: notTok to: end
 
 ]
 
@@ -5535,10 +5571,12 @@ PythonParser >> ___signalNoFStringConversionIn___: aFieldText at: anIndex token:
 PythonParser >> ___signalNoImportNamesAt___: aNewline [
 	"CPython's invalid_import and invalid_import_from_targets: ``Expected one
 	or more names after 'import''', from the NEWLINE to where the tokenizer
-	stands (RAISE_SYNTAX_ERROR_STARTING_FROM).  At a newline of the source
-	both are just past it, (1, 7, 'import\n', 1, 7).  Where the end of the
-	input supplied the NEWLINE it has no column, so the error runs from 0 to
-	the end of the line: ``import'' as single input is (1, 0, 'import', 1, 6)."
+	stands (RAISE_SYNTAX_ERROR_STARTING_FROM), which is the newline itself.
+	At a newline of the source the two are one column, (1, 7, 'import\n', 1,
+	7), unless a comment comes first, where the NEWLINE starts:
+	``import  # c'' is (1, 9, ..., 1, 12).  Where the end of the input
+	supplied the NEWLINE it has no column, so the error runs from 0 to the
+	end of the line: ``import'' as single input is (1, 0, 'import', 1, 6)."
 
 	(self ___isEndOfInputToken___: aNewline) ifTrue: [
 		^ self ___signalAtEndOfInput___: SyntaxError
@@ -5546,7 +5584,7 @@ PythonParser >> ___signalNoImportNamesAt___: aNewline [
 			offset: 0 endOffset: self ___endOfInputColumn___].
 	^ PythonParser ___signal___: SyntaxError
 		message: 'Expected one or more names after ''import'''
-		in: source from: aNewline position to: nil
+		in: source from: aNewline position to: aNewline endPosition
 
 ]
 
@@ -5705,7 +5743,10 @@ PythonParser >> ___signalSyntaxError___: aMessage from: startTok to: endTok [
 { #category : 'Grail-parsing' }
 PythonParser >> ___signalTryWithoutHandler___ [
 	"``expected 'except' or 'finally' block'', where CPython puts it: at the
-	newline ending the try's body, with an end_offset of -1."
+	newline ending the try's body, with an end_offset of -1.  At the newline
+	itself, not at the comment its NEWLINE starts at when the line ends in
+	one (PythonTokenizer >> skipNewline): ``try:\n  pass  # c\n'' is (2, 12,
+	..., 2, -1)."
 
 	| k |
 	k := position - 1.
@@ -5717,7 +5758,7 @@ PythonParser >> ___signalTryWithoutHandler___ [
 			offset: self ___endOfInputColumn___ endOffset: -1].
 	^ PythonParser ___signalLocated___: SyntaxError
 		message: 'expected ''except'' or ''finally'' block'
-		in: source at: (tokens at: k) position endOffset: -1
+		in: source at: (tokens at: k) endPosition endOffset: -1
 
 ]
 
