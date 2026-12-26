@@ -359,7 +359,7 @@ ShimForeignObject >> __dir__ [
 	cNames @env0:notNil ifTrue: [
 		cNames @env0:do: [:n | names @env0:add: n @env0:asString]].
 	object __dir__ @env0:do: [:n | names @env0:add: n @env0:asString].
-	^ names @env0:asArray
+	^ OrderedCollection @env0:withAll: names
 
 ]
 

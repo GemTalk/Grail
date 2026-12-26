@@ -23450,8 +23450,15 @@ Object >> __delattr__: name [
 { #category : 'Grail-Attribute Access' }
 Object >> __dir__ [
 	"Return list of valid attributes for this object.
-	Returns an Array of Strings containing all method names for environment 1 (Python).
-	Excludes convenience methods (those starting with ___) that are internal implementation helpers."
+	Returns a list of Strings containing all method names for environment 1 (Python).
+	Excludes convenience methods (those starting with ___) that are internal implementation helpers.
+
+	A LIST, NOT AN ARRAY.  CPython's object.__dir__ and type.__dir__ each
+	answer a new list, and only dir() went through a conversion, so
+	``(3).__dir__().sort()'' raised AttributeError on Grail's Array, and so
+	did a __dir__ override that extends ``super().__dir__()'' with append
+	(#3293).  Grail's list is OrderedCollection, so the Smalltalk callers that
+	send reject: or asSet to the answer read it as before."
 
 	| selectors result myClass strs others walker lacking transportName bodyNames |
 	myClass := self @env0:class.
@@ -23471,7 +23478,7 @@ Object >> __dir__ [
 	is untouched and only the trick degrades."
 	((self ___declaresOwnSlotNamed___: '__class__')
 		@env0:and: [(self ___grailRawSlotValue___: '__class__') @env0:isNil])
-			ifTrue: [^ self ___grailInstanceOwnAttributeNames___].
+			ifTrue: [^ OrderedCollection @env0:withAll: self ___grailInstanceOwnAttributeNames___].
 	"A CLASS receiver needs BOTH chains, because Grail splits in two what CPython
 	keeps in one dict.  ``self class'' is the metaclass, which is where a class
 	body's DATA attributes live (``data = 42'' compiles to a data/data: accessor
@@ -23722,7 +23729,8 @@ Object >> __dir__ [
 		(e @env0:isKindOf: CharacterCollection)
 			ifTrue: [strs @env0:add: e]
 			ifFalse: [others @env0:add: e]].
-	^ (strs @env0:asSortedCollection @env0:asArray) @env0:, others @env0:asArray
+	^ OrderedCollection @env0:withAll:
+		(strs @env0:asSortedCollection @env0:asArray) @env0:, others @env0:asArray
 
 ]
 

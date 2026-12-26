@@ -107,11 +107,11 @@ PyTraceback >> __dir__ [
 	than compiled as plain selectors.  So the list was both too long and
 	missing the only names anyone asks a traceback for."
 
-	^ (Array @env0:new: 4)
-		@env0:at: 1 put: 'tb_frame';
-		@env0:at: 2 put: 'tb_lasti';
-		@env0:at: 3 put: 'tb_lineno';
-		@env0:at: 4 put: 'tb_next';
+	^ OrderedCollection @env0:new
+		@env0:add: 'tb_frame';
+		@env0:add: 'tb_lasti';
+		@env0:add: 'tb_lineno';
+		@env0:add: 'tb_next';
 		@env0:yourself
 
 ]
