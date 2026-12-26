@@ -21,7 +21,9 @@ A star where the grammar has one still compiles, and a ``*args`` annotation
 is still PEP 646's star_expression: ``def f(*args: *Ts)``.  ``with a as *b``
 reads a star target again, so its error is the starred-target one, and a
 with item's context manager, CPython's ``expression``, has no star:
-``with *a:`` is invalid syntax at the star (#3236).
+``with *a:`` is invalid syntax at the star (#3236), and so is
+``with (a as b, *c):``, where the parenthesized items get further than
+reading the parentheses as an expression (#3242's rule).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -122,6 +124,20 @@ SOURCES = {
     'a parenthesized with context manager': 'with (*a): pass\n',
     'a parenthesized with context manager before an as': 'with (*a) as b: pass\n',
     'an async with context manager': 'async def f():\n    async with *a: pass\n',
+    'a star after a parenthesized with item': 'with (a as b, *c): pass\n',
+    'a star after a parenthesized with item before an as': 'with (a as b, *c) as d: pass\n',
+    'a star before a parenthesized with item': 'with (*a, b as c): pass\n',
+    'a starred with target before a name': 'with a as *b c: pass\n',
+    'a parenthesized starred with target before a name': 'with (a as *b c): pass\n',
+    'a starred with target before a not': 'with a as *b not: pass\n',
+    'a parenthesized starred with target before a star': 'with (a as *b, *c): pass\n',
+    'a starred attribute with target': 'with a as *b.c: pass\n',
+    'a starred subscript with target': 'with a as *b[0]: pass\n',
+    'a starred conditional with target': 'with a as *b if c else d: pass\n',
+    'a starred walrus with target': 'with (a as *b := c): pass\n',
+    'a starred lambda with target': 'with a as *lambda: 1: pass\n',
+    'a starred with target missing a comma': 'with a as *(b c): pass\n',
+    "a star before a second with item's as": 'with a as b, *c as d: pass\n',
     # A *args annotation is a star_expression.
     'a starred *args annotation': 'def f(*args: *Ts): pass\n',
     'a starred *args annotation with an operator': 'def f(*args: *Ts | int): pass\n',
@@ -149,6 +165,8 @@ SOURCES = {
     'a starred with target in a tuple': 'with a as (*b, c): pass\n',
     'a starred with target in a list': 'with a as [*b]: pass\n',
     'a parenthesized tuple as a with context manager': 'with (a, *b): pass\n',
+    'parenthesized starred with targets in a tuple and a list': 'with (a as (*b, c), d as [*e]): pass\n',
+    'a parenthesized tuple with context manager before an as': 'with (a, *b) as c: pass\n',
     'a starred match subject': 'match *a, b:\n    case 1: pass\n',
     'an f-string starred tuple': 'f"{*a,}"\n',
     'an except star': 'try:\n    pass\nexcept *a:\n    pass\n',
@@ -265,6 +283,20 @@ EXPECTED = {
     'a parenthesized with context manager': ('cannot use starred expression here', 1, 7, 1, 9),
     'a parenthesized with context manager before an as': ('cannot use starred expression here', 1, 7, 1, 9),
     'an async with context manager': ('invalid syntax', 2, 16, 2, 17),
+    'a star after a parenthesized with item': ('invalid syntax', 1, 15, 1, 16),
+    'a star after a parenthesized with item before an as': ('invalid syntax', 1, 15, 1, 16),
+    'a star before a parenthesized with item': ('invalid syntax', 1, 13, 1, 15),
+    'a starred with target before a name': ('invalid syntax', 1, 14, 1, 15),
+    'a parenthesized starred with target before a name': ('invalid syntax', 1, 15, 1, 16),
+    'a starred with target before a not': ('invalid syntax', 1, 14, 1, 17),
+    'a parenthesized starred with target before a star': ('invalid syntax', 1, 16, 1, 17),
+    'a starred attribute with target': ('starred assignment target must be in a list or tuple', 1, 11, 1, 15),
+    'a starred subscript with target': ('starred assignment target must be in a list or tuple', 1, 11, 1, 16),
+    'a starred conditional with target': ('invalid syntax', 1, 14, 1, 16),
+    'a starred walrus with target': ('invalid syntax', 1, 15, 1, 17),
+    'a starred lambda with target': ('invalid syntax', 1, 12, 1, 18),
+    'a starred with target missing a comma': ('invalid syntax. Perhaps you forgot a comma?', 1, 13, 1, 16),
+    "a star before a second with item's as": ('invalid syntax', 1, 14, 1, 15),
     'a starred *args annotation': 'compiled',
     'a starred *args annotation with an operator': 'compiled',
     'a starred conditional *args annotation': ('invalid syntax', 1, 17, 1, 19),
@@ -290,6 +322,8 @@ EXPECTED = {
     'a starred with target in a tuple': 'compiled',
     'a starred with target in a list': 'compiled',
     'a parenthesized tuple as a with context manager': 'compiled',
+    'parenthesized starred with targets in a tuple and a list': 'compiled',
+    'a parenthesized tuple with context manager before an as': 'compiled',
     'a starred match subject': 'compiled',
     'an f-string starred tuple': 'compiled',
     'an except star': 'compiled',

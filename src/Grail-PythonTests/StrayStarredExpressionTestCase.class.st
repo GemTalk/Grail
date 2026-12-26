@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 StrayStarredExpressionTestCase >> fixtureCheckCount [
 
-	^ 115
+	^ 131
 
 ]
 
