@@ -1489,13 +1489,14 @@ PyDateTime >> __add__: other [
 	(the previous implementation) loses precision for large spans --
 	``datetime.min + (datetime.max - datetime.min)'' landed one day
 	past datetime.max instead of exactly on it (test_extreme_timedelta).
-	Integer div/mod only, all the way through."
+	Integer div/mod only, all the way through.
+
+	NotImplemented for anything but a timedelta, as CPython's C slot
+	answers, so the right operand's __radd__ is tried (#3223)."
 
 	| dayMicros selfTimeMicros deltaMicros totalMicros dayShift timeMicros
 	  newOrdinal newDate h mi s us tz |
-	(other isKindOf: PyTimedelta) ifFalse: [
-		^ TypeError ___signal___: 'unsupported operand for +'
-	].
+	(other isKindOf: PyTimedelta) ifFalse: [^ NotImplemented].
 	"Operate on the NAIVE wall-clock fields and carry tzinfo through
 	unchanged, as CPython does -- adding a timedelta never re-interprets
 	the zone (test_issue23600: a drift here cancels the equal-and-
@@ -1713,12 +1714,28 @@ PyDateTime >> __repr__ [
 
 ]
 
+{ #category : 'Grail-Arithmetic' }
+PyDateTime >> __rsub__: other [
+	"other - self, for other a datetime: CPython's one subtraction slot
+	answers both operators, so datetime has an __rsub__ (#3223).
+	NotImplemented for anything else, a date or a timedelta included."
+
+	(other isKindOf: PyDateTime) ifFalse: [^ NotImplemented].
+	^ other __sub__: self
+
+]
+
 { #category : 'Grail-Attribute Access' }
 PyDateTime >> __setattr__: name _: value [
 	"Exact datetime instances have no attribute storage in CPython
 	(test_extra_attributes); Python-level subclasses keep theirs."
 
 	(self @env0:class @env0:== PyDateTime) ifTrue: [
+		"A field refuses first, in CPython's words for its member or
+		getter (Object class >> ___grailReadonlyAttributes___).  A
+		subclass's instance refuses in the generic store, after a property
+		the subclass gives the name."
+		self @env0:___refuseReadonlyAttribute___: name.
 		^ AttributeError ___signal___:
 			'''datetime.datetime'' object has no attribute ''' @env0:,
 			name @env0:asString @env0:, ''''].
@@ -1771,7 +1788,9 @@ PyDateTime >> __sub__: other [
 	(other isKindOf: PyTimedelta) ifTrue: [
 		^ self __add__: (other __neg__)
 	].
-	^ TypeError ___signal___: 'unsupported operand for -'
+	"NotImplemented, a date included, as CPython's C slot answers, so the
+	right operand's __rsub__ is tried (#3223)."
+	^ NotImplemented
 
 ]
 

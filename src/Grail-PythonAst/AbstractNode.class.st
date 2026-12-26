@@ -4040,16 +4040,24 @@ AbstractNode >> ___nearestEnclosingFunctionDeclaresNonlocal___: aSymbol [
 	``global'' declaration too and walks past the nearest scope.  The
 	``__class__'' cell branches need the narrower question: a method declaring
 	the name NONLOCAL shares the class's implicit cell, whereas one declaring
-	it GLOBAL means the module binding and must keep standing down."
+	it GLOBAL means the module binding and must keep standing down.
+
+	A lambda declares nothing -- its body is one expression, which has no
+	nonlocalNames to ask -- so it decides only for a name it binds itself, a
+	parameter.  Any other name it reads resolves in the scope around it, and
+	the walk goes on there.  It used to ask the lambda's body, so a lambda
+	reading a method's local ``__class__'' failed to compile with a
+	MessageNotUnderstood (#3282)."
 
 	| node |
 	node := parent.
 	[node notNil] whileTrue: [
-		((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
-			ifTrue: [
-				^ node body notNil
-					and: [node body nonlocalNames notNil
-					and: [node body nonlocalNames includes: aSymbol]]].
+		(node isKindOf: LambdaAst) ifTrue: [
+			(self ___functionDeclaresLocal___: node named: aSymbol) ifTrue: [^ false]].
+		(node isKindOf: FunctionDefAst) ifTrue: [
+			^ node body notNil
+				and: [node body nonlocalNames notNil
+				and: [node body nonlocalNames includes: aSymbol]]].
 		(node isKindOf: ClassDefAst) ifTrue: [^ false].
 		node := node parent].
 	^ false
@@ -4712,6 +4720,26 @@ AbstractNode >> ___translatedTypeParams___: aValue [
 	^ [(astMod @env1:___pyAttrLoad___: #'_grail_type_params')
 		@env1:___pyCallValue___: { strings } kw: nil]
 		on: AbstractException do: [:ex | ex return: strings]
+
+]
+
+{ #category : 'Grail-Code Generation' }
+AbstractNode >> ___unpackCheckArgsAsTarget___ [
+	"{ nBefore. hasStar. nAfter } for this tuple or list as an unpacking
+	target: the arguments of ``___unpackCheck___:star:after:'', computed as an
+	assignment computes them (emitUnpackCoercionAndStoresOn:elts:holder:).  A
+	for statement's target (ForAst >> ___unpackCheckArgs___) and a
+	comprehension's (ComprehensionAst class >> ___emitUnpackCheckOf___:item:on:)
+	both send it."
+
+	| elts starIdx hasStar |
+	elts := self elts.
+	starIdx := elts findFirst: [:e | e isKindOf: StarredAst].
+	hasStar := starIdx ~= 0.
+	^ Array
+		with: (hasStar ifTrue: [starIdx - 1] ifFalse: [elts size])
+		with: hasStar
+		with: (hasStar ifTrue: [elts size - starIdx] ifFalse: [0])
 
 ]
 

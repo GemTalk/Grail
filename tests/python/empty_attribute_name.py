@@ -10,7 +10,9 @@ these used to stop the program.  argparse's Namespace.__contains__ asks
 
 Instances, modules, functions and classes, an instance that also holds a
 non-string key, and an instance reading its class's '' (bound, shadowed by
-its own, or overridden by a property).
+its own, or overridden by a property).  A miss of '' goes to __getattr__, an
+instance's or a metaclass's, as any other name's does: unittest's _FailedTest
+answers the name it was built with there, and test_loader builds one with ''.
 
 EXPECTED is CPython 3.14's output, printed by ``--emit''; mismatches() is what
 the Smalltalk test case asserts is empty.
@@ -179,6 +181,46 @@ e = ValueError('v')
 r["setattr(e, '', 5)"] = err(lambda: setattr(e, '', 5))
 r["getattr(e, '') after setattr"] = err(lambda: getattr(e, ''))
 
+
+# ---- a miss of '' goes to __getattr__, as any other name's does
+class Hook:
+    def __getattr__(self, name):
+        return 'Hook.__getattr__(%r)' % name
+
+
+class Picky:
+    # unittest's _FailedTest: answers only the name it was built with.
+    def __init__(self, name):
+        self._name = name
+
+    def __getattr__(self, name):
+        if name != self._name:
+            raise AttributeError('Picky has no %r' % name)
+        return 'Picky(%r)' % name
+
+
+class HookMeta(type):
+    def __getattr__(cls, name):
+        return 'HookMeta.__getattr__(%r)' % name
+
+
+class Hooked(metaclass=HookMeta):
+    pass
+
+
+h = Hook()
+r["getattr(Hook(), '')"] = err(lambda: getattr(h, ''))
+r["getattr(Hook(), '', 'd')"] = err(lambda: getattr(h, '', 'd'))
+r["hasattr(Hook(), '')"] = err(lambda: hasattr(h, ''))
+r["setattr(Hook(), '', 1) then getattr"] = err(
+    lambda: (setattr(h, '', 1), getattr(h, ''))[1])
+r["getattr(Picky(''), '')"] = err(lambda: getattr(Picky(''), ''))
+r["getattr(Picky('x'), '')"] = err(lambda: getattr(Picky('x'), ''))
+r["getattr(Picky('x'), '', 'd')"] = err(lambda: getattr(Picky('x'), '', 'd'))
+r["getattr(Hooked, '') through the metaclass"] = err(lambda: getattr(Hooked, ''))
+r["getattr(Hooked(), '') has no hook"] = err(lambda: getattr(Hooked(), ''))
+r["getattr(Hook, '') off the class has no hook"] = err(lambda: getattr(Hook, ''))
+
 EXPECTED = {
     "'' in c.__dict__": False,
     "c.__dict__.get('')": None,
@@ -264,6 +306,16 @@ EXPECTED = {
     "getattr(K(), '', 'd') after delattr": 'd',
     "setattr(e, '', 5)": None,
     "getattr(e, '') after setattr": 5,
+    "getattr(Hook(), '')": "Hook.__getattr__('')",
+    "getattr(Hook(), '', 'd')": "Hook.__getattr__('')",
+    "hasattr(Hook(), '')": True,
+    "setattr(Hook(), '', 1) then getattr": 1,
+    "getattr(Picky(''), '')": "Picky('')",
+    "getattr(Picky('x'), '')": "AttributeError: Picky has no ''",
+    "getattr(Picky('x'), '', 'd')": 'd',
+    "getattr(Hooked, '') through the metaclass": "HookMeta.__getattr__('')",
+    "getattr(Hooked(), '') has no hook": "AttributeError: 'Hooked' object has no attribute ''",
+    "getattr(Hook, '') off the class has no hook": "AttributeError: type object 'Hook' has no attribute ''",
 }
 
 RESULTS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in r.items()}

@@ -257,14 +257,16 @@ AssignAst >> ___emitIRStatementOn___: aBuilder [
 	"``nonlocal __class__; __class__ = v'' -- the class's shared cell, BEFORE the
 	ordinary-name cell branch below: ``__class__'' is not an enclosing
 	function's local reached past the class, it is the class's own implicit
-	cell, and the two are written through different setters."
+	cell, and the two are written through different setters.  Only when the
+	nearest function declares it nonlocal, as printSmalltalkOn:'s twin says:
+	a method that merely assigns ``__class__'' has a local of that name (#3282)."
 	((tgt isKindOf: NameAst)
 		and: [tgt id asSymbol == #'__class__'
 		and: [CallAst classBeingCompiled notNil
 		and: [CallAst moduleClassBeingCompiled notNil
 		and: [CallAst inClassBodyValueEmit ~~ true
 		and: [CallAst inBasesEmit ~~ true
-		and: [tgt ___declaredInEnclosingFunction___: #'__class__']]]]]])
+		and: [tgt ___nearestEnclosingFunctionDeclaresNonlocal___: #'__class__']]]]]])
 		ifTrue: [^ self ___emitIRDunderClassCellStoreOn___: aBuilder].
 	(self ___irClassCellTargetName___: tgt) ifNotNil: [:nm |
 		^ self ___emitIRClassCellStoreOn___: aBuilder name: nm].
@@ -1074,14 +1076,21 @@ AssignAst >> printSmalltalkOn: aStream [
 		missing.  ___grailSetClassCell___: is the same write the class-body form
 		goes through (ClassDefAst>>___emitNonlocalClassCellWrite___:on:); the
 		receiver is printDefiningClassOn:, the class the method was defined in,
-		which is what the cell belongs to."
+		which is what the cell belongs to.
+
+		ONLY for ``nonlocal''.  The test used to be
+		___declaredInEnclosingFunction___:, which is true of any local the
+		function binds, so a method that merely assigned a local named
+		``__class__'' (CPython 3.14.8's importlib.util._LazyModule does) wrote
+		the cell, and its reads, of the temp, found nothing (#3282).  The read
+		side asks ___nearestEnclosingFunctionDeclaresNonlocal___: too."
 		((tgt isKindOf: NameAst)
 			and: [tgt id asSymbol == #'__class__'
 			and: [CallAst classBeingCompiled notNil
 			and: [CallAst moduleClassBeingCompiled notNil
 			and: [CallAst inClassBodyValueEmit ~~ true
 			and: [CallAst inBasesEmit ~~ true
-			and: [tgt ___declaredInEnclosingFunction___: #'__class__']]]]]])
+			and: [tgt ___nearestEnclosingFunctionDeclaresNonlocal___: #'__class__']]]]]])
 			ifTrue: [
 				aStream nextPutAll: '('.
 				"___printClassObjectOn___: and NOT printDefiningClassOn:.  The

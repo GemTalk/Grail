@@ -218,11 +218,22 @@ io >> initialize [
 	self @env0:at: #FileIO put: FileIO.
 	self @env0:at: #TextIOWrapper put: TextIOWrapper.
 	self @env0:at: #UnsupportedOperation put: UnsupportedOperation.
+	"io.BlockingIOError is the builtin, as in CPython's io (test_io imports it)."
+	self @env0:at: #BlockingIOError put: BlockingIOError.
 	"128 KiB since CPython 3.14 (Modules/_io/_iomodule.h:81), as _pyio's own is."
 	self @env0:at: #DEFAULT_BUFFER_SIZE put: 128 @env0:* 1024.
 	self @env0:at: #SEEK_SET put: 0.
 	self @env0:at: #SEEK_CUR put: 1.
-	self @env0:at: #SEEK_END put: 2
+	self @env0:at: #SEEK_END put: 2.
+	"CPython 3.14.8's io.__all__, in its order.  test_io's load_tests builds its
+	C and Python namespaces from it."
+	self @env0:at: #'__all__' put: (list @env0:withAll: #(
+		'BlockingIOError' 'open' 'open_code' 'IOBase' 'RawIOBase' 'FileIO'
+		'BytesIO' 'StringIO' 'BufferedIOBase' 'BufferedReader' 'BufferedWriter'
+		'BufferedRWPair' 'BufferedRandom' 'TextIOBase' 'TextIOWrapper'
+		'UnsupportedOperation' 'SEEK_SET' 'SEEK_CUR' 'SEEK_END'
+		'DEFAULT_BUFFER_SIZE' 'text_encoding' 'IncrementalNewlineDecoder'
+		'Reader' 'Writer'))
 
 ]
 
