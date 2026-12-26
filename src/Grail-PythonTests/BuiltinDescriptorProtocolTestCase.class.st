@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 BuiltinDescriptorProtocolTestCase >> fixtureCheckCount [
 
-	^ 24
+	^ 25
 
 ]
 

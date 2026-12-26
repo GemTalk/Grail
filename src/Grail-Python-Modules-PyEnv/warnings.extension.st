@@ -148,17 +148,8 @@ warnings >> ___backslashReplaced___: aText [
 	``\udc80'', which is what CPython's stderr prints -- its error handler
 	is backslashreplace.  An ordinary string is answered as it is."
 
-	| stream hex |
 	(aText @env0:isKindOf: PyStrSurrogate) ifFalse: [^ aText].
-	stream := WriteStream @env0:on: Unicode7 @env0:new.
-	aText @env0:___codePoints___ @env0:do: [:cp |
-		(cp @env0:between: 16rD800 and: 16rDFFF)
-			ifTrue: [
-				hex := (cp @env0:printStringRadix: 16) @env0:asLowercase.
-				stream @env0:nextPutAll: '\u'.
-				stream @env0:nextPutAll: hex]
-			ifFalse: [stream @env0:nextPut: (Character @env0:codePoint: cp)]].
-	^ stream @env0:contents
+	^ aText @env0:___backslashReplaced___
 
 ]
 

@@ -1729,6 +1729,17 @@ memoryview >> _hex: positional kw: keywords [
 
 ]
 
+{ #category : 'Grail-Attributes' }
+memoryview >> c_contiguous [
+	"memoryview.c_contiguous, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'c_contiguous'
+
+]
+
 { #category : 'Grail-Conversion' }
 memoryview >> cast: fmt [
 	"``mv.cast(fmt)'' -- reinterpret the SAME bytes as a different item type.
@@ -1783,6 +1794,17 @@ memoryview >> cast: fmt _: aShape [
 
 ]
 
+{ #category : 'Grail-Attributes' }
+memoryview >> contiguous [
+	"memoryview.contiguous, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'contiguous'
+
+]
+
 { #category : 'Grail-Sequence Protocol' }
 memoryview >> count: aValue [
 	"memoryview.count(value), new in 3.14: how many items equal aValue,
@@ -1795,6 +1817,28 @@ memoryview >> count: aValue [
 	0 @env0:to: self __len__ @env0:- 1 do: [:index |
 		((self ___itemAt___: index) ___pyRichEqBool___: aValue) ifTrue: [count := count @env0:+ 1]].
 	^ count
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> f_contiguous [
+	"memoryview.f_contiguous, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'f_contiguous'
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> format [
+	"memoryview.format, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'format'
 
 ]
 
@@ -1865,6 +1909,61 @@ memoryview >> index: aValue _: aStart _: aStop [
 
 ]
 
+{ #category : 'Grail-Attributes' }
+memoryview >> itemsize [
+	"memoryview.itemsize, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'itemsize'
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> nbytes [
+	"memoryview.nbytes, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'nbytes'
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> ndim [
+	"memoryview.ndim, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'ndim'
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> obj [
+	"memoryview.obj, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'obj'
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> readonly [
+	"memoryview.readonly, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'readonly'
+
+]
+
 { #category : 'Grail-Lifetime' }
 memoryview >> release [
 	"``mv.release()'' -- drop the view.  Every later operation raises
@@ -1888,6 +1987,39 @@ memoryview >> release [
 	exporter @env0:isNil ifFalse: [self ___tellExporterOfRelease___: exporter].
 	self @env0:dynamicInstVarAt: #'_released' put: true.
 	^ None
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> shape [
+	"memoryview.shape, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'shape'
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> strides [
+	"memoryview.strides, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'strides'
+
+]
+
+{ #category : 'Grail-Attributes' }
+memoryview >> suboffsets [
+	"memoryview.suboffsets, a getset in CPython.  A view stores it, and an
+	instance read answers what is stored; this method is what a read off
+	the type and its __dict__ find, and answer the getset_descriptor for
+	(UnboundMethod class >> ___builtinDataDescriptorSpecs___)."
+
+	^ self @env0:dynamicInstVarAt: #'suboffsets'
 
 ]
 

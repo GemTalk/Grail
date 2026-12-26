@@ -1,7 +1,7 @@
 iferr 1 stk
 login
 run
-| args dashDashOfs haveDashD status systemExitStatus describeException reportUncaught writeStderr |
+| args dashDashOfs haveDashD status systemExitStatus describeException reportUncaught writeStderr printable |
 " Search for  --  in command line, expect args before that to be topaz config, etc
 
   If -D is on command line after -- and script is interactive, pass errors to topaz for debugging.
@@ -34,6 +34,14 @@ writeStderr := [:text |
           written := true ]
             on: Error, BaseException do:[:inner | inner return: nil ] ].
     written ifFalse:[ GsFile stderr nextPutAsUtf8: text; flush ] ].
+" A str the launcher writes, as a GemStone string: one holding a lone
+  surrogate (PyStrSurrogate), which no GemStone string can hold, with each
+  surrogate written as \udc80, as CPython's backslashreplace stderr writes
+  it (#2976).  asString refuses it. "
+printable := [:aStr |
+    (aStr isKindOf: PyStrSurrogate)
+        ifTrue:[ aStr ___backslashReplaced___ ]
+        ifFalse:[ aStr asString ] ].
 " SystemExit -> an exit status, CPython's rules, measured against python3
   3.14.6:
       sys.exit(3)     -> 3          sys.exit()/None/0 -> 0
@@ -61,7 +69,7 @@ systemExitStatus := [:exc |
                     ifTrue:[ result := code \\ 256 ]
                     ifFalse:[
                         | text |
-                        text := [ code @env1:__str__ asString ]
+                        text := [ printable value: code @env1:__str__ ]
                             on: Error, BaseException do:[:inner |
                                 inner return: code printString ].
                         GsFile stdout flush .
@@ -85,7 +93,7 @@ describeException := [:exc |
             (text size > 0 and:[ (text at: text size) == Character lf ])
                 ifTrue:[ text := text copyFrom: 1 to: text size - 1 ].
             text isEmpty ifTrue:[
-                detail := exc @env1:__str__ asString .
+                detail := printable value: exc @env1:__str__ .
                 text := detail isEmpty
                     ifTrue:[ exc class name asString ]
                     ifFalse:[ exc class name asString , ': ' , detail ]].

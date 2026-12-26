@@ -183,6 +183,28 @@ PyRawSocket class >> ___socketArgs___: aName with: anArray [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyRawSocket class >> __module__ [
+	"_socket.socket is the C type socket.socket subclasses, in module _socket;
+	a Python subclass keeps the __module__ its class statement stored, as
+	GrailIOBase's and partial's do.  It had no __module__ at all, so
+	``_socket.socket.__module__'' was an AttributeError."
+
+	^ '_socket'
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyRawSocket class >> __name__ [
+	"``socket'', CPython's name for _socket.socket -- not the implementation
+	class's.  Only PyRawSocket itself: a Python subclass sees its own name."
+
+	^ self @env0:== PyRawSocket
+		ifTrue: ['socket']
+		ifFalse: [super __name__]
+
+]
+
 { #category : 'Grail-Constructors' }
 PyRawSocket class >> __new__ [
 	^ self _new: #() kw: nil
@@ -210,6 +232,16 @@ PyRawSocket class >> __new__: family _: type _: proto [
 { #category : 'Grail-Constructors' }
 PyRawSocket class >> __new__: family _: type _: proto _: fileno [
 	^ self _new: { family . type . proto . fileno } kw: nil
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyRawSocket class >> __qualname__ [
+	"See __name__."
+
+	^ self @env0:== PyRawSocket
+		ifTrue: ['socket']
+		ifFalse: [super __qualname__]
 
 ]
 
@@ -462,7 +494,7 @@ PyRawSocket >> ___init__: positional kw: kwargs [
 	``fileno'' is the interesting one: it adopts an EXISTING descriptor
 	instead of creating a socket, and it is the mechanism accept() uses."
 
-	| args n family type proto fileno adopted |
+	| args n family type proto fileno fd adopted kind status typeOf cInt |
 	args := positional @env0:ifNil: [#()].
 	n := args @env0:size.
 	family := n @env0:>= 1 ifTrue: [args @env0:at: 1] ifFalse: [nil].
@@ -479,6 +511,17 @@ PyRawSocket >> ___init__: positional kw: kwargs [
 			ifFalse: [^ TypeError ___signal___:
 				('socket() got an unexpected keyword argument ''' @env0:, key @env0:, '''')]]]]]].
 
+	"Family, type and proto are C ints before anything else is looked at, the
+	descriptor included: socket(2.5, fileno=fd) is the TypeError socket(2.5)
+	is.  An int that fits is taken as it is."
+	cInt := [:x | (x @env0:isNil or: [(x @env0:isKindOf: SmallInteger)
+			and: [x @env0:between: -2147483648 and: 2147483647]])
+		ifTrue: [x]
+		ifFalse: [PyRawSocket ___socketArgs___: #'_c_int' with: { x }]].
+	family := cInt value: family.
+	type := cInt value: type.
+	proto := cInt value: proto.
+
 	"CPython treats family/type/proto as -1 = 'take it from the fd'."
 	(family @env0:notNil @env0:and: [family @env0:= -1]) ifTrue: [family := nil].
 	(type @env0:notNil @env0:and: [type @env0:= -1]) ifTrue: [type := nil].
@@ -489,17 +532,38 @@ PyRawSocket >> ___init__: positional kw: kwargs [
 			_: (type @env0:ifNil: [1])
 			_: (proto @env0:ifNil: [0])].
 
-	adopted := PyRawSocket @env0:___gsSocketForFd___: fileno.
-	adopted @env0:isNil ifTrue: [
-		"Not one of ours -- a genuinely foreign descriptor."
-		adopted := [GsSocket @env0:fromFileHandle: fileno]
+	"CPython's order: the descriptor is an index that fits a C int, not
+	negative (TypeError, OverflowError, ValueError), then it must be an open
+	socket (EBADF, ENOTSOCK), and a type not given is the socket's own
+	SO_TYPE -- an adopted UDP descriptor is SOCK_DGRAM.  GsSocket's 'TYPE'
+	option is that getsockopt, and answers nil for a descriptor that is no
+	longer a socket."
+	typeOf := [:gs | gs @env0:isNil
+		ifTrue: [nil]
+		ifFalse: [[gs @env0:option: 'TYPE'] @env0:on: Error do: [:e | e @env0:return: nil]]].
+	fd := PyRawSocket ___socketArgs___: #fileno with: { fileno }.
+	adopted := PyRawSocket @env0:___gsSocketForFd___: fd.
+	kind := typeOf value: adopted.
+	kind @env0:isNil ifTrue: [
+		"Not one of ours, or one of ours whose descriptor was closed under it
+		(os.close) and the number since reused: what the descriptor is NOW
+		decides, as getsockname() decides for CPython.  fstat first, because
+		fromFileHandle: accepts any open descriptor -- a file's, stdout -- and
+		marks it close-on-exec."
+		adopted @env0:ifNotNil: [PyRawSocket @env0:___forgetFd___: fd].
+		status := (os instance) ___fstatOrErrno___: fd.
+		(status @env0:isKindOf: GsFileStat) ifFalse: [^ self ___raiseErrno___: status].
+		((status @env0:mode) @env0:bitAnd: 8r170000) @env0:= 8r140000
+			ifFalse: [^ self ___raiseErrno___: (self ___errno: 'ENOTSOCK')].
+		adopted := [GsSocket @env0:fromFileHandle: fd]
 			@env0:on: Error do: [:e | e @env0:return: nil].
-		adopted @env0:isNil ifTrue: [
-			^ OSError ___signal___:
-				('[Errno 9] Bad file descriptor: ' @env0:, fileno @env0:printString)]].
+		adopted @env0:isNil ifTrue: [^ self ___raiseErrno___: 9].
+		kind := typeOf value: adopted.
+		kind @env0:isNil ifTrue: [
+			^ self ___raiseLastErrnoOf___: adopted else: 'socket(fileno=...) failed']].
 	self @env0:___setSock: adopted
 		family: (family @env0:ifNil: [2])
-		type: (type @env0:ifNil: [1])
+		type: (type @env0:ifNil: [kind])
 		proto: (proto @env0:ifNil: [0]).
 	^ None
 
@@ -1188,19 +1252,29 @@ PyRawSocket >> __init__: family _: type _: proto [
 	Family and type actually steer the choice here (TCP/UDP x IPv4/IPv6),
 	unlike the older socket module, which was TCP/IPv4 only and ignored both."
 
-	| fam typ sock inet6 |
+	| fam typ prot sock inet6 checked nonblocking |
 	fam := family @env0:isNil ifTrue: [2] ifFalse: [family].
 	typ := type @env0:isNil ifTrue: [1] ifFalse: [type].
+	prot := proto @env0:isNil ifTrue: [0] ifFalse: [proto].
 	inet6 := PyRawSocket ___afInet6___.
-	(fam @env0:= 2 @env0:or: [fam @env0:= inet6]) ifFalse: [
-		fam @env0:= 1 ifTrue: [
-			^ OSError ___signal___:
-				'AF_UNIX is not supported: GemStone GsSocket has no Unix-domain sockets'].
-		^ OSError ___signal___:
-			('[Errno 97] Address family not supported by protocol: ' @env0:, fam @env0:printString)].
-	(typ @env0:= 1 @env0:or: [typ @env0:= 2]) ifFalse: [
-		^ OSError ___signal___:
-			('[Errno 93] Protocol not supported: type ' @env0:, typ @env0:printString)].
+	nonblocking := false.
+	"The usual socket -- AF_INET or AF_INET6, TCP or UDP, protocol 0 or its
+	own -- is made as it is.  Anything else is judged as CPython's socket()
+	judges it (_grail_socket_args.socket_args): the three converted as C
+	ints, -1 the default, and the platform's errno for a socket GsSocket
+	cannot make.  A float was taken as it was (type 1.0), and an unknown
+	family was a message that read [Errno 97], Linux's number, everywhere,
+	with errno None."
+	((fam == 2 or: [fam == inet6])
+		and: [(typ == 1 or: [typ == 2])
+		and: [prot == 0 or: [prot == (typ == 1 ifTrue: [6] ifFalse: [17])]]])
+			ifFalse: [
+				checked := PyRawSocket ___socketArgs___: #socket_args
+					with: { fam . typ . prot . inet6 }.
+				fam := checked @env0:at: 1.
+				typ := checked @env0:at: 2.
+				prot := checked @env0:at: 3.
+				nonblocking := (checked @env0:at: 4) == true].
 	sock := typ @env0:= 2
 		ifTrue: [fam @env0:= inet6
 			ifTrue: [GsSocket @env0:newUdpIpv6]
@@ -1209,9 +1283,25 @@ PyRawSocket >> __init__: family _: type _: proto [
 			ifTrue: [GsSocket @env0:newIpv6]
 			ifFalse: [GsSocket @env0:new]].
 	sock @env0:isNil ifTrue: [^ OSError ___signal___: 'socket() failed'].
-	self @env0:___setSock: sock family: fam type: typ proto:
-		(proto @env0:isNil ifTrue: [0] ifFalse: [proto]).
+	self @env0:___setSock: sock family: fam type: typ proto: prot.
+	"Linux's SOCK_NONBLOCK in the type: a socket that starts non-blocking."
+	nonblocking ifTrue: [self settimeout: 0].
 	^ None
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyRawSocket >> __repr__ [
+	"sock_repr: ``<socket object, fd=N, family=F, type=T, proto=P>'', the fd
+	-1 once closed.  socket.socket has its own __repr__, which every socket
+	Python code makes inherits; this is what a bare _socket.socket shows
+	(test_csocket_repr)."
+
+	^ '<socket object, fd=' @env0:, self fileno @env0:printString
+		@env0:, ', family=' @env0:, self family @env0:printString
+		@env0:, ', type=' @env0:, self type @env0:printString
+		@env0:, ', proto=' @env0:, self proto @env0:printString
+		@env0:, '>'
 
 ]
 
@@ -1431,10 +1521,20 @@ PyRawSocket >> bind: address [
 
 { #category : 'Grail-Socket Protocol' }
 PyRawSocket >> close [
-	"Release the descriptor.  Idempotent, like CPython's."
+	"Release the descriptor.  Idempotent, like CPython's.
+
+	A descriptor someone else closed -- another socket object that adopted it
+	(socket(fileno=...)), or _socket.close(fd) -- fails as close(2) does
+	there: OSError(EBADF), once, and the socket is closed after it either way
+	(testCloseException).  GsSocket closes only when asked: a refused
+	connect, a failed bind or a peer's reset all leave it active."
 
 	| fd |
 	gsSocket @env0:notNil ifTrue: [
+		gsSocket @env0:isActive ifFalse: [
+			gsSocket := nil.
+			sockClosed := true.
+			^ self ___raiseErrno___: 9].
 		fd := gsSocket @env0:id.
 		[gsSocket @env0:close] @env0:on: Error do: [:e | e @env0:return: nil].
 		PyRawSocket @env0:___forgetFd___: fd.
@@ -1865,10 +1965,14 @@ PyRawSocket >> settimeout: seconds [
 	ssl.py, whose SSLSocket calls settimeout(None) on the socket it wraps.
 	The timeout state still bounds each wait with readWillNotBlockWithin:."
 
+	"The timeout is recorded BEFORE the socket is asked to change, as
+	sock_settimeout does, so on a closed descriptor settimeout() raises EBADF
+	and gettimeout() still answers the new value."
+
 	| sock secs |
 	(seconds @env0:isNil @env0:or: [seconds @env0:== None]) ifTrue: [
-		sock := self @env0:___ensureOpen.
 		timeoutSecs := nil.
+		sock := self @env0:___ensureOpen.
 		sock @env0:makeNonBlocking.
 		^ None].
 	"CPython stores the timeout as a FLOAT whatever it was given, so
@@ -1879,8 +1983,8 @@ PyRawSocket >> settimeout: seconds [
 	nanoseconds, with its ValueError, TypeError and OverflowError: a str was a
 	Smalltalk error no Python handler caught."
 	secs := PyRawSocket ___socketArgs___: #timeout with: { seconds }.
-	sock := self @env0:___ensureOpen.
 	timeoutSecs := secs.
+	sock := self @env0:___ensureOpen.
 	sock @env0:makeNonBlocking.
 	^ None
 

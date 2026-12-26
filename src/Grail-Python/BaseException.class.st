@@ -924,7 +924,14 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	| ranFinally propExc result payload |
 	ranFinally := false.
 	propExc := nil.
-	result := [ [protectedBlock value]
+	"``. nil'': the ensure: holds the protected block's value while the
+	finally runs, and that value is the try body's last statement -- one
+	Python has already discarded.  Held, an unawaited coroutine stays
+	reachable through the finally, so a gc.collect() there never collected
+	it and its RuntimeWarning never came.  No caller reads the answer: a
+	try statement has no value, and a return or a break leaves through the
+	handler below, not through result."
+	result := [ [protectedBlock value. nil]
 			on: self ___catchAll___
 			do: [:ex |
 				ranFinally := true.
@@ -1354,7 +1361,8 @@ BaseException class >> ___frameWalkOwnedNames___ [
 	frame re-used for its position takes from the new walk."
 
 	^ #( #'f_code' #'f_lineno' #'f_globals' #'___liveLocals___' #'___liveOuterIndex___'
-		#'___liveMethod___' #'___liveOuterLevel___' #'___liveProcess___' #'___liveLevelMethod___' )
+		#'___liveMethod___' #'___liveOuterLevel___' #'___liveProcess___' #'___liveLevelMethod___'
+		#'___liveSpanAt___' )
 
 ]
 
@@ -2737,6 +2745,20 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 			frame @env0:dynamicInstVarAt: #'___liveOuterIndex___'
 				put: pairs @env0:size @env0:- k.
 			frame @env0:dynamicInstVarAt: #'___liveMethod___' put: meth.
+			"WHICH METHOD AND IP SUPPLIED THE LINE -- a block's, when a block in
+			the body did (___liveFramePairsFrom___:...) -- so PyFrame >>
+			___grailPositions___ can derive the columns of that position when
+			inspect asks for them, and a walk that is never asked derives none.
+			ONE store, and the bare ip when the method is the frame's own, which
+			is the common case: a dynamic instVar a frame did not have grows its
+			storage, and every sys._getframe pays it for every frame on the
+			stack -- two stores measured +15us on a ~450us walk."
+			((pair @env0:atOrNil: 8) @env0:== nil
+				or: [(pair @env0:at: 8) @env0:== meth])
+				ifTrue: [frame @env0:dynamicInstVarAt: #'___liveSpanAt___'
+					put: ((pair @env0:atOrNil: 9) ifNil: [ip])]
+				ifFalse: [frame @env0:dynamicInstVarAt: #'___liveSpanAt___'
+					put: { pair @env0:at: 8. pair @env0:at: 9 }].
 			"...and the same distance measured in _frameContentsAt: LEVELS, which is
 			what lets a re-read skip the walk entirely -- see PyFrame >>
 			___liveLocalsFromLevels___.  The chain index above stays as the fallback
@@ -3162,7 +3184,8 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 	no locals.  See ___liveFrameLevelOffset___:levels: for how a triple index turns
 	into a level, and PyFrame class>>___pyLocalsFromFrameContentsList___: for why a
 	single Python frame hands over a LIST of Smalltalk frames rather than one."
-	| pairs done pendingHome pendingLine pendingContents pendingOuterLvl pendingLevelMeth |
+	| pairs done pendingHome pendingLine pendingContents pendingOuterLvl pendingLevelMeth
+	  pendingSpanMeth pendingSpanIp |
 	"{ method. ip. name. lineOrNil } for every frame that is a Python FUNCTION,
 	innermost first.  A block frame carries a nil selector and normally belongs to
 	its home method, so it is skipped -- CPython has no frame for a comprehension
@@ -3269,7 +3292,7 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 										(self ___liveFrameContentsList___: contents
 											pending: pendingContents
 											forHome: home
-											pendingHome: pendingHome). outerLvl. meth }.
+											pendingHome: pendingHome). outerLvl. meth. meth. ip }.
 									pendingHome := nil.
 									pendingLine := nil.
 									pendingContents := nil]
@@ -3293,11 +3316,16 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 									fnName := self ___nestedFrameNameFor___: home line: fnLine
 										block: meth.
 									(self ___isGeneratedPythonMethod___: home) ifTrue: [
+											"The last two say which frame supplied the LINE, for
+											the columns of the same position (PyFrame >>
+											___grailPositions___)."
 											pairs @env0:add: { home. ip. fnName. (fnLine ifNil: [0]).
 												(self ___liveFrameContentsList___: contents
 													pending: pendingContents
 													forHome: home
-													pendingHome: pendingHome). outerLvl. meth }.
+													pendingHome: pendingHome). outerLvl. meth.
+												(pendingLine isNil ifTrue: [meth] ifFalse: [pendingSpanMeth]).
+												(pendingLine isNil ifTrue: [ip] ifFalse: [pendingSpanIp]) }.
 											"Consumed: the home method's own frame must not reuse
 											this line, or ``outer'' would report the line inside
 											``inner''."
@@ -3326,6 +3354,8 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 											pendingHome @env0:~~ home ifTrue: [
 												pendingHome := home.
 												pendingLine := blockLine.
+												pendingSpanMeth := meth.
+												pendingSpanIp := ip.
 												"A FRESH list per home, where the LINE is kept from the
 												innermost block only.  The line wants one frame -- the one
 												executing -- but the locals want them ALL: a method's
@@ -3350,7 +3380,7 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 											pendingLevelMeth := meth]]]].
 					((meth @env0:environmentId @env0:= 1) and: [meth @env0:selector notNil])
 						ifTrue: [
-							| frameLine |
+							| frameLine spanMeth spanIp |
 							"The line a 0-argument block already resolved for THIS home wins over
 							the one this method's own ip derives -- the rule the traceback walk
 							states as ``pendingHome == home and: [pendingLine notNil]'' and this
@@ -3371,6 +3401,12 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 							frameLine := (pendingHome @env0:== home and: [pendingLine notNil])
 								ifTrue: [pendingLine]
 								ifFalse: [nil].
+							"WHERE THAT LINE CAME FROM, for its columns: the block's method
+							and ip when the block supplied it, this method's own otherwise.
+							Recorded on the frame and derived only if asked (PyFrame >>
+							___grailPositions___), so a walk costs no span lookup."
+							spanMeth := frameLine isNil ifTrue: [meth] ifFalse: [pendingSpanMeth].
+							spanIp := frameLine isNil ifTrue: [ip] ifFalse: [pendingSpanIp].
 							"Env 1 plus a decodable selector is not enough to mean ``Python frame'':
 							Grail compiles its own runtime helpers into env 1 too, and they decode to
 							perfectly plausible names -- ``perform'' and ``value'' duly appeared at the
@@ -3422,7 +3458,7 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 										(self ___liveFrameContentsList___: contents
 											pending: pendingContents
 											forHome: home
-											pendingHome: pendingHome). outerLvl. meth }]]
+											pendingHome: pendingHome). outerLvl. meth. spanMeth. spanIp }]]
 								ifFalse: [
 							"A METHOD-LOCAL CLASS'S HELPER BUILT THROUGH IR (P3.2) carries the
 							IR marker, so the generated-Python test below admits it at EVERY
@@ -3450,7 +3486,7 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 											(self ___liveFrameContentsList___: contents
 												pending: pendingContents
 												forHome: home
-												pendingHome: pendingHome). outerLvl. meth }]]
+												pendingHome: pendingHome). outerLvl. meth. spanMeth. spanIp }]]
 								ifFalse: [
 							(((self ___pythonFrameNameFor___: meth @env0:selector) notNil)
 								and: [self ___isGeneratedPythonMethod___: meth]) ifTrue: [
@@ -3460,7 +3496,7 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 										(self ___liveFrameContentsList___: contents
 											pending: pendingContents
 											forHome: home
-											pendingHome: pendingHome). outerLvl. meth }]]].
+											pendingHome: pendingHome). outerLvl. meth. spanMeth. spanIp }]]].
 							"A Python frame ends any pending block line: whether it took the
 							line above or not, no frame further out can be the pending home's.
 							A frame of Grail's RUNTIME does not (#2419), the traceback walk's
@@ -3506,7 +3542,7 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 			``f_locals'' read before ``a = 42'' never saw a (test_generators'
 			test_frame_locals_outlive_generator)."
 			pairs @env0:add: { pendingHome. 0. fnName. (pendingLine ifNil: [0]).
-				pendingContents. pendingOuterLvl. pendingLevelMeth }]].
+				pendingContents. pendingOuterLvl. pendingLevelMeth. pendingSpanMeth. pendingSpanIp }]].
 	^ pairs
 
 ]
@@ -8138,7 +8174,13 @@ BaseException >> pythonTracebackString [
 	Smalltalk otherwise, with the same frame lines, the module-qualified type
 	name rule (design log 9.8) and __notes__, but no source text for frames
 	whose line codegen did not record.  A session with no grailDir gets the
-	second.  Empty only when both fail; never raises."
+	second.  Empty only when both fail; never raises.
+
+	Always a GemStone string, which its callers (the launcher's report,
+	sys's ``Error in sys.excepthook'') concatenate to others.  A message
+	holding a lone surrogate renders as a PyStrSurrogate, which no GemStone
+	string can hold, so it is answered with each surrogate written as
+	``\udc80'', which is what CPython's stderr prints (#2976)."
 
 	| payload text guard |
 	payload := self ensurePythonTraceback.
@@ -8148,6 +8190,7 @@ BaseException >> pythonTracebackString [
 			ex return: nil]].
 	text := guard value: [payload ___formatWithTracebackModule___].
 	text isNil ifTrue: [text := guard value: [payload ___formatInSmalltalk___]].
+	(text isKindOf: PyStrSurrogate) ifTrue: [text := text ___backslashReplaced___].
 	^ text ifNil: ['']
 
 ]

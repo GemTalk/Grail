@@ -734,16 +734,10 @@ ForAst >> ___unpackCheckArgs___ [
 	got 1)'' -- and a LONG one was silently truncated where CPython raises
 	``too many values to unpack''.  pickle's _batch_setitems is a real caller:
 	test_pickle's test_bad_object_dict_items asserts the ValueError.  Both
-	codegen paths emit the check, so they still agree with each other."
+	codegen paths emit the check, so they still agree with each other.  A
+	comprehension's target is checked the same way (#3170)."
 
-	| elts starIdx hasStar |
-	elts := target elts.
-	starIdx := elts findFirst: [:e | e isKindOf: StarredAst].
-	hasStar := starIdx ~= 0.
-	^ Array
-		with: (hasStar ifTrue: [starIdx - 1] ifFalse: [elts size])
-		with: hasStar
-		with: (hasStar ifTrue: [elts size - starIdx] ifFalse: [0])
+	^ target ___unpackCheckArgsAsTarget___
 
 ]
 

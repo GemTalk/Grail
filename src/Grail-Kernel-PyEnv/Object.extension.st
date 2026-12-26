@@ -1261,6 +1261,40 @@ Object class >> ___grailCompactSlotsSessionOnly___ [
 ]
 
 { #category : 'Grail-Slots' }
+Object class >> ___grailCompileDeclaredSlotGate___ [
+	"Compile the receiver's own ___grailDeclaredSlotNamed___: override -- see
+	object >> ___grailDeclaredSlotNamed___: -- from the names its class and every
+	ancestor declare in __slots__:
+
+	    ___grailDeclaredSlotNamed___: aSym
+	        aSym == #'m' ifTrue: [^ true].
+	        ^ aSym @env0:isSymbol ifTrue: [false] ifFalse: [self ___grailDeclaredSlotNamed___: aSym @env0:asSymbol]
+
+	Sent by ___grailCompileSlotIndexTable___, so whatever lays out or changes a
+	class's slots compiles it too.  A class that declares none, and has no
+	ancestor that does, keeps the default.  Guarded like the table."
+
+	| names c src lf |
+	names := OrderedCollection @env0:new.
+	c := self.
+	[c ~~ nil] @env0:whileTrue: [
+		(c @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1) ifTrue: [
+			c ___pyDeclaredSlotNames___ @env0:do: [:n |
+				(names @env0:includes: n @env0:asSymbol) ifFalse: [names @env0:add: n @env0:asSymbol]]].
+		c := c @env0:superclass].
+	names @env0:isEmpty ifTrue: [^ self].
+	lf := Character @env0:lf @env0:asString.
+	src := '___grailDeclaredSlotNamed___: aSym' @env0:, lf.
+	names @env0:do: [:n |
+		src := src @env0:, '	aSym == #''' @env0:, n @env0:asString @env0:, ''' ifTrue: [^ true].' @env0:, lf].
+	src := src @env0:, '	^ aSym @env0:isSymbol ifTrue: [false] ifFalse: [self ___grailDeclaredSlotNamed___: aSym @env0:asSymbol]'.
+	[self @env0:class ___compileMethod: src category: 'Grail-Slots']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	^ self
+
+]
+
+{ #category : 'Grail-Slots' }
 Object class >> ___grailCompileIndexedPair___: aName position: pos forwardGetter: forwardGetter [
 	"Shim: no setter forwarding.  See the 4-keyword form."
 
@@ -1386,6 +1420,7 @@ Object class >> ___grailCompileSlotIndexTable___ [
 	src := src @env0:, '	^ aSym @env0:isSymbol ifTrue: [0] ifFalse: [self ___pySlotIndexFor___: aSym @env0:asSymbol]'.
 	[self ___compileMethod: src category: 'Grail-Slots']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	self ___grailCompileDeclaredSlotGate___.
 	^ self
 
 ]
@@ -3715,6 +3750,56 @@ Object class >> ___grailMetaclassDefinesGetattribute___: aMetaclass [
 
 ]
 
+{ #category : 'Grail-Metaclass' }
+Object class >> ___grailMetaclassHasDataDescriptor___: aMetaclass [
+	"Does a Python-written class of this metaclass's MRO hold a DATA descriptor
+	-- a @property, or a class attribute with a __set__ or a __delete__ --
+	which a read off its classes must ask before their own namespace (#2636)?
+	Remembered per metaclass for the session: asked once a record, and on
+	every class read once one has answered yes (___grailMetaDataDescriptorRead___:).
+	A descriptor given to a metaclass afterwards forgets every answer
+	(___grailNoteMetaclassStore___:).
+
+	A class's namespace is its committed holder and, for a CANONICAL class,
+	its entry in the session overlay, where ``M.x = D()'' in a module body
+	lands (___classAttrOverlayStore___:name:value:).  Both are asked.  A yes
+	only sends the read the long way: ___grailMetaDataDescriptorRead___: then
+	looks the name up, so an overlay value shadowing a holder's descriptor
+	costs time, not correctness."
+
+	| cache known ov |
+	(aMetaclass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	cache := SessionTemps @env0:current @env0:at: #'GrailMetaHasDataDescriptor'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
+	known := cache @env0:at: aMetaclass otherwise: nil.
+	known == nil ifFalse: [^ known].
+	known := false.
+	ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
+	((Python @env0:at: #'importlib') @env0:___mroOf___: aMetaclass) @env0:do: [:cls |
+		(known @env0:not
+			and: [(cls @env0:isKindOf: Behavior)
+			and: [cls @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]]) ifTrue: [
+				((cls @env0:class @env0:includesSelector: #'___grailOwnPropertyNames___' environmentId: 1)
+					and: [(cls @env1:___grailOwnPropertyNames___) @env0:isEmpty @env0:not])
+						ifTrue: [known := true]
+						ifFalse: [ | holder pairs inner |
+							holder := (cls ___respondsTo___: #'___dynInstVars___')
+								ifTrue: [cls @env0:perform: #'___dynInstVars___' env: 1].
+							holder == nil ifFalse: [
+								pairs := holder @env0:dynamicInstVarPairs.
+								2 @env0:to: pairs @env0:size by: 2 do: [:i |
+									(Object @env0:___grailIsDataDescriptor___: (pairs @env0:at: i))
+										ifTrue: [known := true]]].
+							inner := ov == nil ifFalse: [ov @env0:at: cls otherwise: nil].
+							inner == nil ifFalse: [
+								inner @env0:valuesDo: [:v |
+									(Object @env0:___grailIsDataDescriptor___: v)
+										ifTrue: [known := true]]]]]].
+	cache @env0:at: aMetaclass put: known.
+	^ known
+
+]
+
 { #category : 'Grail-Initialization' }
 Object class >> ___grailMetaclassNewHasCatchAll___ [
 	"Whether the metaclass's __new__ takes a **kwargs catch-all beyond the
@@ -3823,6 +3908,48 @@ Object class >> ___grailNearerOf___: aClass and: anotherClass from: startClass [
 		walker == anotherClass ifTrue: [^ anotherClass].
 		walker := walker @env0:superClass].
 	^ aClass
+
+]
+
+{ #category : 'Grail-Slots' }
+Object class >> ___grailNearestSlotDeclarerOf___: aSym [
+	"The class whose __slots__ declares aSym, when its member descriptor is what
+	this class's MRO finds first for the name; nil when no class declares it, or
+	when a class the MRO reaches before the declarer has the name in its own
+	dict (#2926).
+
+	CPython's type lookup takes the first class of the MRO whose dict holds the
+	name, and a __slots__ name puts a member descriptor in its class's dict.  So
+	a slot below a base's def, classmethod, staticmethod, decorated def or value
+	replaces it: read off the class it is the member descriptor, and read off an
+	instance whose slot is unset it raises AttributeError, the descriptor being
+	a data descriptor.  A definition in a class nearer than the declarer still
+	wins, and so does a value later assigned to the declarer itself, which
+	replaces the descriptor in its dict.
+
+	The declarer is found up the Smalltalk superclass chain, the one a slot is
+	inherited along; what comes before it is the MRO's question, since a
+	secondary base listed before the slotted one is no superclass here."
+
+	| str declarer |
+	(self ___grailDeclaredSlotNamed___: aSym) ifFalse: [^ nil].
+	str := aSym @env0:asString.
+	declarer := self.
+	[declarer == nil
+		or: [(declarer @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+			and: [declarer ___pyDeclaredSlotNames___ @env0:anySatisfy: [:n | n @env0:asString @env0:= str]]]]
+		@env0:whileFalse: [declarer := declarer @env0:superclass].
+	declarer == nil ifTrue: [^ nil].
+	(importlib @env0:___mroOf___: self) @env0:do: [:each |
+		(each @env0:isKindOf: Behavior) ifTrue: [
+			each == declarer ifTrue: [
+				^ (self ___ownHolderValue___: aSym of: each) == nil
+					ifTrue: [declarer]
+					ifFalse: [nil]].
+			((self ___compilesPythonDef___: each name: aSym)
+				or: [(self ___ownHolderValue___: aSym of: each) ~~ nil
+				or: [(self ___ownBodyAttr___: aSym of: each) ~~ nil]]) ifTrue: [^ nil]]].
+	^ nil
 
 ]
 
@@ -4896,6 +5023,19 @@ Object class >> ___grailPurePythonChain___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailReadsObjectNew___ [
+	"Does this built-in read ``object.__new__'' as its __new__, whatever its
+	class side implements?  True for the types CPython writes in Python with
+	no __new__ of their own, where Grail's native class reaches a constructor
+	through a shared Smalltalk ancestor (DynamicClassAttribute, through
+	AbstractPropertyDescriptor).  See BoundMethod class >>
+	___forAttrRead___:selector:."
+
+	^ false
+
+]
+
 { #category : 'Grail-Transient Attrs' }
 Object class >> ___grailRecordTransientClassAttrs___: ownNames [
 	"Of ownNames (this body's own __transient__), the ones the body also
@@ -5575,6 +5715,19 @@ Object class >> ___grailSlotLayoutReport___ [
 ]
 
 { #category : 'Grail-Slots' }
+Object class >> ___grailSlotMemberShadowing___: aSym [
+	"The member descriptor ``Cls.aSym'' answers when a __slots__ name is the
+	first thing this class's MRO finds for it, or nil (#2926).  See
+	___grailNearestSlotDeclarerOf___:."
+
+	| declarer |
+	declarer := self ___grailNearestSlotDeclarerOf___: aSym.
+	declarer == nil ifTrue: [^ nil].
+	^ declarer ___grailMemberDescriptor___: aSym @env0:asString
+
+]
+
+{ #category : 'Grail-Slots' }
 Object class >> ___grailSlotOwner___: aSym [
 	"The class HIGHEST in this chain whose slot layout holds aSym -- the one a
 	drop or a rename of that name has to be run on -- or nil when no layout
@@ -5723,6 +5876,25 @@ Object class >> ___grailTransientNamesFrom___: aValue [
 				@env0:, (importlib @env0:___grailPyTypeName___: each) @env0:, ''''].
 		out @env0:add: each @env0:asSymbol].
 	^ out @env0:asArray
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailTypeGetsetRead___: aName [
+	"What type's own getset_descriptor for aName answers for this class: its
+	``__dict__'' or ``__mro__'' as type keeps them, whatever its metaclass binds
+	under the name.  CPython's ``type.__dict__['__mro__'].__get__(C)'' reads
+	tp_mro, while ``C.__mro__'' asks a data descriptor on C's metaclass first
+	(#2636); inspect.getattr_static depends on the difference, and so does
+	every reader that must not run a metaclass's property.  _types'
+	getset_descriptor sends this; nil for any other name."
+
+	aName @env0:asString @env0:= '__mro__' ifTrue: [
+		^ self @env0:perform: #'__mro__' env: 1].
+	aName @env0:asString @env0:= '__dict__' ifTrue: [
+		self == type ifTrue: [^ self @env0:perform: #'__dict__' env: 1].
+		^ mappingproxy @env1:___on: self ___classDict___].
+	^ nil
 
 ]
 
@@ -7883,7 +8055,7 @@ Object >> ___augmentedOpTry___: other inplace: iSel binary: bSel [
 	``a := a.__add__(b)'' and a class defining only ``__iadd__'' raised a
 	spurious ``unsupported operand'' TypeError (test_operator.test_inplace)."
 
-	| iVa bVa result niSingleton baseSel refSel |
+	| iVa bVa result niSingleton baseSel refSel attrFn |
 	niSingleton := Python @env0:at: #NotImplemented otherwise: nil.
 	"CPython: an in-place dunder explicitly set to None (``__iadd__ = None'')
 	DISABLES the operator -- and, unlike a missing __iadd__, blocks the binary
@@ -7897,7 +8069,8 @@ Object >> ___augmentedOpTry___: other inplace: iSel binary: bSel [
 	(self @env0:isKindOf: PythonInstance) ifTrue: [
 		baseSel := (iSel @env0:asString @env0:copyFrom: 1
 			to: iSel @env0:asString @env0:size @env0:- 1) @env0:asSymbol.
-		(self ___classAttrDunder___: baseSel) == None ifTrue: [
+		attrFn := self ___classAttrDunder___: baseSel.
+		attrFn == None ifTrue: [
 			TypeError ___signal___: ('unsupported operand type(s) for augmented assignment: ''' @env0:,
 				(self ___pyTypeNameForError___) @env0:, '''')]].
 	(self ___respondsTo___: iSel)
@@ -7907,9 +8080,27 @@ Object >> ___augmentedOpTry___: other inplace: iSel binary: bSel [
 		ifFalse: [
 			iVa := ('_' @env0:, (iSel @env0:asString @env0:copyFrom: 1
 				to: iSel @env0:asString @env0:size @env0:- 1) @env0:, ':kw:') @env0:asSymbol.
-			(self ___respondsTo___: iVa) ifTrue: [
-				result := self @env0:perform: iVa env: 1 withArguments: { { other }. nil }.
-				result == niSingleton ifFalse: [^ result]]].
+			(self ___respondsTo___: iVa)
+				ifTrue: [
+					result := self @env0:perform: iVa env: 1 withArguments: { { other }. nil }.
+					result == niSingleton ifFalse: [^ result]]
+				ifFalse: [
+					"An in-place dunder held as a CLASS ATTRIBUTE rather than compiled:
+					any callable or descriptor stored on the type, which the selector
+					probes above cannot see.  The binary operators already consult this
+					store (___classAttrDunder___: in the binop fallback); the in-place
+					ones only asked it for the None sentinel, so ``m @= 24'' on a
+					MagicMock, whose __imatmul__ is a MagicProxy on its type, ran
+					__matmul__ instead (testmagicmethods test_matmul).  Only reached
+					when no compiled form answered, so a method is never called twice.
+					A NotImplemented return falls through to the binary operator.  A
+					__get__ raising AttributeError does NOT: CPython's in-place slots
+					look the method up with lookup_method, which raises, where the
+					binary ones use lookup_maybe_method (measured on 3.14)."
+					attrFn == nil ifFalse: [
+						result := self ___callTypeAttr___: attrFn with: { other }.
+						(result == niSingleton or: [result @env0:== NotImplemented])
+							ifFalse: [^ result]]]].
 	"self may define no forward binary dunder at all -- a bare iterator (str_iterator,
 	list_iterator, ...) is not rooted at Grail's ``object'' and so lacks even the
 	__add__: NotImplemented fallback.  Before performing bSel (which would MNU),
@@ -8265,10 +8456,15 @@ Object >> ___binOpMul___: other [
 
 { #category : 'Grail-Arithmetic' }
 Object >> ___binOpOr___: other [
+	"Two classes have the priority rule too, as ``int | C'' -- see
+	___grailMetaclassReflectedFirst___:selector:."
+
 	| r |
 	((other @env0:class @env0:== self @env0:class)
 			or: [other @env0:class @env0:_isKernel]) ifFalse: [
 		r := self ___reflectedArithFirst___: other reflected: #'__ror__:'.
+		(r @env0:== nil and: [self @env0:isKindOf: Behavior]) ifTrue: [
+			r := self ___grailMetaclassReflectedFirst___: other selector: #'__ror__'].
 		r @env0:== nil ifFalse: [
 			r @env0:== #'___grailReflectedDeclined___' ifFalse: [^ r].
 			r := self __or__: other.
@@ -8837,6 +9033,7 @@ Object >> ___classAttrOverlayStore___: aClass name: aSym value: aValue [
 	inner @env0:at: aSym put: aValue.
 	self ___noteClassDunderStore___: aSym.
 	aClass ___noteOffChainStore___: aSym.
+	aClass ___grailNoteMetaclassStore___: aValue.
 	"A module BODY's store is part of what importing the module means, and a
 	session that binds the deployed module will not run the body -- record it
 	for replay (importlib >> ___recordBodyClassAttr___:name:value:)."
@@ -9150,6 +9347,11 @@ Object >> ___classBodyDefinitionalStore___: aName put: aValue [
 	``if not TYPE_CHECKING:'' and which was one line from importing."
 	(aName @env0:asString @env0:= '__init_subclass__') ifTrue: [
 		v := self ___grailImplicitClassmethod___: v].
+	"``__qualname__'' becomes the class's qualified name, and must be a str:
+	``def __qualname__'' arrives here (ClassDefAst >> ___classBodyValueBindings___)
+	and is refused as CPython refuses it (#3252)."
+	(aName @env0:asSymbol == #'__qualname__') ifTrue: [
+		^ self ___classBodyTypeNameStore___: #'__qualname__' put: v].
 	setterSym := (aName @env0:asString @env0:, ':') @env0:asSymbol.
 	getterSym := aName @env0:asString @env0:asSymbol.
 	"GRAIL_DIRECT_CALLS: same rule as ___classHolderAttrStore___:put: -- a
@@ -9804,11 +10006,15 @@ Object >> ___classDict___ [
 	Grail-internal ``___...___'' selectors are excluded.  Data values that
 	read as Smalltalk nil are ABSENT (project convention) and skipped."
 
-	| d holder pairs imd cmd addSel refused bodyNames |
+	| d holder pairs imd cmd addSel refused bodyNames native |
 	"A NAME THE CLASS BODY BOUND is kept whatever its shape: ``def ___y___''
 	looks like one of Grail's internal names, which every filter below drops
 	(#2855, ___grailClassBodyNames___)."
 	bodyNames := self ___grailClassBodyNames___ @env0:asSet.
+	"A class no Python class statement built, nor one on its chain: a built-in."
+	native := self @env0:isMeta @env0:not
+		and: [(self @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
+			environmentId: 1) @env0:isNil].
 	"An ORDERED dict, and the holder read FIRST.  CPython's class __dict__ is
 	insertion-ordered -- bpo-34320 made ``type('C', (), od)'' preserve the
 	namespace's order, and test_builtin's test_namespace_order asserts exactly
@@ -10072,8 +10278,12 @@ Object >> ___classDict___ [
 				and: [(allowed @env0:isNil or: [allowed @env0:includes: nm])
 				and: [(metaCls ___grailMetaclassOwnedCategory___: sel) @env0:not]]]) ifTrue: [
 				setter := (nm @env0:, ':') @env0:asSymbol.
+				"A built-in's class-side ``__new__'' and ``__new__:'' are its
+				constructor, not an accessor pair: reading the pair CALLED it, and
+				list's __dict__ held a new list (#3118).  Its entry is made below."
 				((cmd @env0:includesKey: setter)
-					and: [(self ___grailIsCallForwarder___: sel or: setter in: metaCls) not])
+					and: [(self ___grailIsCallForwarder___: sel or: setter in: metaCls) not
+					and: [(native and: [sel == #'__new__']) not]])
 					ifTrue: [
 						"``(d includesKey:) not'' is load-bearing now that the
 						holder is read FIRST: a per-class dynamic value must keep
@@ -10104,6 +10314,32 @@ Object >> ___classDict___ [
 	the entry is supplied here, for exactly those classes and not their
 	subclasses -- CPython's subclass inherits it through the MRO."
 	self ___grailIsUnhashableBuiltin___ ifTrue: [d @env0:at: '__hash__' put: None].
+	"A BUILT-IN'S __new__ is what ``T.__new__'' reads, and only on a type that
+	has its own.  CPython's type dict holds the builtin_function_or_method a
+	read off the type answers -- ``vars(T)['__new__'] is T.__new__'' -- and a
+	type that inherits tp_new (KeyError, the OSError subclasses) has none.
+	Grail's entry was whatever the method scans found: an UnboundMethod naming
+	a Smalltalk class for int and tuple, nothing for str, dict and most
+	exceptions, and for list, object and UnicodeError an instance, from the
+	accessor-pair read above (#3118).  The read is bound to the type exactly
+	when the type has its own (BoundMethod class >> ___forAttrRead___:selector:,
+	___excStaticNewFor___:), so that decides the entry -- or, for the few
+	built-ins whose __new__ is an instance-side def (zip, map, staticmethod),
+	the read is that def's own handle.  And every ENUM class has one: EnumType
+	stores ``enum_class.__new__ = Enum.__new__'' in each class it builds, which
+	is the handle an enum's read answers (Enum class >> __new__).  Only what
+	the method scans found is replaced: a value the class holds as an
+	attribute is its entry already."
+	(native and: [((d @env0:at: '__new__' otherwise: nil) @env0:isKindOf: UnboundMethod)
+			or: [(d @env0:includesKey: '__new__') @env0:not]]) ifTrue: [ | new |
+		d @env0:removeKey: '__new__' ifAbsent: [].
+		new := [self ___pyAttrLoad___: #'__new__']
+			@env0:on: AbstractException do: [:e | e @env0:return: nil].
+		(((new @env0:isKindOf: BoundMethod)
+				and: [new @env0:receiver == self
+					or: [new @env0:receiver == (Python @env0:at: #'Enum' otherwise: nil)]])
+			or: [(new @env0:isKindOf: UnboundMethod) and: [new @env0:definingClass == self]])
+				ifTrue: [d @env0:at: '__new__' put: new]].
 	"Descriptor kinds -- see ___grailPythonDictDescriptorKinds___.  After (b)/(c)
 	so the entry to wrap is there, before (d) so an explicit override still wins."
 	[ | kinds |
@@ -10373,9 +10609,11 @@ Object >> ___classDict___ [
 
 	Its ``__name__'', ``__qualname__'' and ``__module__'' entries are getsets
 	under the same rule, which test_descr test_qualname calls on str; they
-	were missing, so ``type.__dict__['__qualname__']'' was a KeyError."
+	were missing, so ``type.__dict__['__qualname__']'' was a KeyError.  So is
+	``__mro__'', which inspect.getattr_static reads a class's MRO through
+	without running a metaclass's descriptor of the name (#2636)."
 	self == type ifTrue: [
-		#('__doc__' '__name__' '__qualname__' '__module__') @env0:do: [:nm |
+		#('__doc__' '__name__' '__qualname__' '__module__' '__mro__') @env0:do: [:nm |
 			d @env0:at: nm put: (self ___grailGetSetDescriptor___: nm)]].
 	"A built-in's computed attribute is in the dict of the type CPython's
 	table lists it under (UnboundMethod class >>
@@ -10391,6 +10629,16 @@ Object >> ___classDict___ [
 				and: [(d @env0:includesKey: nm) @env0:not]) ifTrue: [
 				(UnboundMethod ___builtinDataDescriptorOn___: self selector: (spec @env0:at: 2))
 					@env0:ifNotNil: [:desc | d @env0:at: nm put: desc]]]].
+	"A struct sequence type's named fields are members of its dict, as
+	Objects/structseq.c makes them, and the same descriptors a read off the
+	type answers (PyStructSequence class >> ___pyAttrLoad___:).  Over any
+	method under the name: a field is no method in CPython."
+	((self @env0:isKindOf: Behavior)
+		and: [self @env0:isMeta @env0:not
+		and: [self @env0:inheritsFrom: (Python @env0:at: #PyStructSequence)]]) ifTrue: [
+			self @env0:___fieldNames___ @env0:do: [:sym | | nm |
+				nm := sym @env0:asString.
+				d @env0:at: nm put: (self ___grailMemberDescriptor___: nm doc: nil)]].
 	"SOURCE ORDER for a class a class statement built.  The sections above
 	read the holder, then the instance-side method dictionary, then the
 	metaclass's -- two of them hash-ordered -- so ``z = 1; def b; a = 2''
@@ -10462,6 +10710,7 @@ Object >> ___classHolderAttrStore___: aName put: aValue [
 		self @env0:perform: #___dynInstVars___: env: 1 withArguments: { holder }
 	].
 	holder ___pyStoreDynamic___: aName @env0:asString @env0:asSymbol put: aValue.
+	self ___grailNoteMetaclassStore___: aValue.
 	"GRAIL_DIRECT_CALLS: a CLASS-BODY store of a callable over a name the class
 	also compiles as a method -- a decorated def (FunctionDefAst stores the
 	wrapper here), a class-body ``m = other'' after ``def m'' -- must be what a
@@ -12315,6 +12564,19 @@ Object >> ___grailDeclaredMetaclassOrNil___ [
 
 ]
 
+{ #category : 'Grail-Slots' }
+Object >> ___grailDeclaredSlotNamed___: aSym [
+	"Does this class, or one it inherits from, name aSym in __slots__?  A class
+	that does compiles its own answer (object class >>
+	___grailCompileDeclaredSlotGate___); every other receiver answers here, so
+	the attribute load's question costs one send for a class without slots
+	(#2926).  Instance-side, so a metaclass, whose class chain does not run
+	through ``object class'', answers it too."
+
+	^ false
+
+]
+
 { #category : 'Grail-Serialization' }
 Object >> ___grailDefaultReduction___: aProtocol [
 	"CPython's object.__reduce_ex__(aProtocol) for this instance of a Python
@@ -12501,6 +12763,96 @@ Object >> ___grailEmptyClassHolder___ [
 			SessionTemps @env0:current @env0:at: #GrailResetOwnInstances put: stash].
 		stash @env0:at: self put: own].
 	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailEmptyNameAlongMroOf: aClass [
+	"The raw value the first class along aClass's MRO keeps under '', or nil
+	when none keeps one (#2763).
+
+	Read as attributes: a class answers __mro__ and __dict__ through its
+	attribute read, not as methods of those names.  Guarded: a class whose
+	dicts cannot be asked keeps nothing."
+
+	^ [ | d |
+		(aClass ___pyAttrLoad___: #'__mro__') @env0:do: [:c |
+			d := c ___pyAttrLoad___: #'__dict__'.
+			(d __contains__: '') ifTrue: [^ d __getitem__: '']].
+		nil] @env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailEmptyNameDelete___ [
+	"``delattr(obj, '')'': remove the value ___pyAttrStore___:put: kept under ''
+	in the object's __dict__ (#2763), or raise the miss a read of '' raises, as
+	CPython's delete does -- except for a module, whose delete miss CPython
+	words as ``'module' object'' where its read names the module."
+
+	| d |
+	d := self __dict__.
+	(d __contains__: '') ifFalse: [
+		(self @env0:isKindOf: module) ifTrue: [
+			^ AttributeError ___signal___: '''module'' object has no attribute '''''].
+		^ self ___grailEmptyNameMiss___].
+	d __delitem__: ''.
+	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailEmptyNameMiss___ [
+	"The AttributeError for an attribute named '' that is not there.
+
+	CPython's own words, by receiver kind -- the Smalltalk class name and an
+	invented ``(empty name)'' matched none of them, and test_pickle's
+	test_find_class compares ``module 'math' has no attribute ''''."
+
+	^ AttributeError ___signal___: ((self @env0:isKindOf: module)
+		ifTrue: ['module ''' @env0:, ([(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: '?'])
+			@env0:, ''' has no attribute ''''']
+		ifFalse: [(self @env0:isKindOf: Behavior)
+			ifTrue: ['type object ''' @env0:, ([(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: self @env0:name @env0:asString])
+				@env0:, ''' has no attribute ''''']
+			ifFalse: ['''' @env0:, self ___pyTypeNameForError___ @env0:asString
+				@env0:, ''' object has no attribute ''''']])
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailEmptyNameValue___ [
+	"What an attribute read of '' answers, or nil when nothing answers it.
+
+	The VM cannot hold an empty dynamic-instVar name, so an instance or a module
+	keeps '' in the overflow dict with the non-string keys (PyInstanceDict >>
+	___isNamespaceStringKey___:, #2763).  A CLASS keeps it in its own dict,
+	which setattr already reached.
+
+	An instance reads in CPython's generic order: a value found along its
+	class's MRO answers first when it is a data descriptor, then the
+	instance's own dict, then that value, bound as any class attribute read
+	through an instance is (___classChainValue___:).  A class reads along its
+	own MRO and binds what it finds as a read off a class does (a classmethod
+	binds to it); its metaclass is not asked.
+
+	Guarded: an object that cannot have dynamic instVars keeps nothing."
+
+	| cv ov |
+	(self @env0:isKindOf: Behavior) ifTrue: [
+		cv := self ___grailEmptyNameAlongMroOf: self.
+		cv == nil ifTrue: [^ nil].
+		^ self ___classChainValue___: cv].
+	cv := self ___grailEmptyNameAlongMroOf: self @env0:class.
+	(cv ~~ nil and: [self ___isDataDescriptorValue___: cv])
+		ifTrue: [^ self ___descriptorGet___: cv].
+	ov := [self @env0:dynamicInstVarAt: #'___nonStringNamespaceKeys___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(ov ~~ nil and: [ov @env0:includesKey: '']) ifTrue: [^ ov @env0:at: ''].
+	cv == nil ifTrue: [^ nil].
+	^ self ___classChainValue___: cv
 
 ]
 
@@ -13977,6 +14329,54 @@ Object >> ___grailMetaclassSetattr___: aName value: aValue [
 ]
 
 { #category : 'Grail-Metaclass' }
+Object >> ___grailMetaDataDescriptorRead___: aSym [
+	"What a DATA descriptor on this class's recorded metaclass answers for
+	aSym, wrapped in a one-element Array, or nil when it has none and the
+	class's own namespace decides.
+
+	type.__getattribute__ asks the metatype first, and lets what it finds
+	outrank the class's own dict only when it is a data descriptor with a
+	__get__ (Objects/typeobject.c type_getattro):
+
+	    class M(type):
+	        @property
+	        def x(cls): return 'meta'
+	    class C(metaclass=M):
+	        x = 'own'
+	    C.x                     # 'meta'
+
+	Grail read the class's own ``x'' first, and reached the metaclass only
+	when the class had none (#2636).  So test_inspect's metaclass whose
+	``__module__'' property raises AttributeError left inspect.getfile
+	reading the class's module name.
+
+	A plain value or method on the metaclass still comes after the class's
+	own, in ___pyAttrLoad___'s metaclass block."
+
+	| meta entry v |
+	meta := self ___grailMetaclass___.
+	meta == nil ifTrue: [^ nil].
+	(object ___grailMetaclassHasDataDescriptor___: meta) ifFalse: [^ nil].
+	entry := self ___grailMetaclassPropertyEntry___: aSym.
+	entry == nil ifFalse: [
+		(entry @env0:isKindOf: Array) ifFalse: [
+			^ Array @env0:with: (self @env0:performMethod:
+				(entry @env0:compiledMethodAt: aSym environmentId: 1))].
+		v := entry @env0:at: 1]
+	ifTrue: [
+		"As stored: ___classChainAttrLookup___: would ask the descriptor itself.
+		The session overlay first, where a canonical metaclass keeps what it
+		was given after its class statement, as an attribute read asks it."
+		v := meta ___classAttrOverlayLookup___: meta name: aSym.
+		v == nil ifTrue: [v := meta ___classChainRawLookup___: aSym].
+		v == nil ifTrue: [v := meta ___grailMetaclassClassAttr___: aSym]].
+	((Object @env0:___grailIsDataDescriptor___: v)
+		and: [Object @env0:___grailHasDescriptorGet___: v]) ifFalse: [^ nil].
+	^ Array @env0:with: (self ___descriptorGet___: v)
+
+]
+
+{ #category : 'Grail-Metaclass' }
 Object >> ___grailMetaGetattribute___: aSym [
 	"``type(cls).__getattribute__(cls, name)'' for a class whose metaclass
 	defines one, wrapped in a one-element Array; nil to fall through to the
@@ -14001,6 +14401,25 @@ Object >> ___grailMetaGetattribute___: aSym [
 	active @env0:addLast: pair.
 	^ [Array @env0:with: (self @env0:with: aSym @env0:asString performMethod: m)]
 		@env0:ensure: [active @env0:removeIdentical: pair ifAbsent: [nil]]
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailMetaReadsFirst___: aSym [
+	"What this class's metaclass answers for aSym ahead of the class's own
+	namespace, wrapped in a one-element Array, or nil to go on with the
+	ordinary class read: a metaclass __getattribute__ owns the read
+	(___grailMetaGetattribute___:), and failing that a data descriptor on the
+	metaclass outranks the class's own attribute
+	(___grailMetaDataDescriptorRead___:).
+
+	___pyAttrLoad___ sends this only in a session that has recorded such a
+	metaclass (#'GrailMetaReadsFirst', armed in ___grailSetMetaclass___:),
+	and a class with no metaclass answers after one walk."
+
+	self ___grailMetaclass___ == nil ifTrue: [^ nil].
+	^ (self ___grailMetaGetattribute___: aSym)
+		@env0:ifNil: [self ___grailMetaDataDescriptorRead___: aSym]
 
 ]
 
@@ -14252,6 +14671,33 @@ Object >> ___grailNewResultSkipsInit___: anObject [
 	(anObject @env0:isKindOf: self) ifTrue: [^ false].
 	^ (((Python @env0:at: #importlib) @env0:___mroOf___: anObject @env0:class)
 		@env0:includesIdentical: self) not
+
+]
+
+{ #category : 'Grail-Metaclass' }
+Object >> ___grailNoteMetaclassStore___: aValue [
+	"The receiver, a class, has just been given aValue as an attribute after
+	its class statement.  A DATA DESCRIPTOR given to a METACLASS that way
+	(``M.x = D()'') outranks its classes' own attributes as one in the class
+	body does (#2636): forget what ___grailMetaclassHasDataDescriptor___:
+	remembered, and arm ___pyAttrLoad___'s probe.  Whether the receiver is a
+	metaclass is asked first: it turns away nearly every store, and a value
+	that is an instance of a Python class costs a lookup to classify.
+
+	Every place such a value lands sends this: the committed holder
+	(___classHolderAttrStore___:put:), the session overlay a canonical class
+	takes it in (___classAttrOverlayStore___:name:value:), and importlib's
+	replay of a deployed module body's stores
+	(___restoreAllBodyClassAttrsIn___:).  The overlay is where a module's
+	``M.x = D()'' goes, so a check of the holder alone passed under ./grail
+	(__main__ is not canonical) and failed for the same file imported."
+
+	((self @env0:isKindOf: Behavior)
+		and: [(self @env0:inheritsFrom: (Python @env0:at: #type))
+		and: [Object @env0:___grailIsDataDescriptor___: aValue]]) ifFalse: [^ self].
+	SessionTemps @env0:current @env0:removeKey: #'GrailMetaHasDataDescriptor'
+		ifAbsent: [nil].
+	SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' put: true
 
 ]
 
@@ -15036,8 +15482,8 @@ Object >> ___grailPythonDictDescriptorKinds___ [
 	functions, as { name. wrapper class } pairs, or nil for a class with none.
 
 	CPython writes object's three implicit factory hooks in C:
-	__init_subclass__ and __subclasshook__ are classmethod_descriptors and
-	__new__ is a builtin_function_or_method, and
+	__init_subclass__ and __subclasshook__ are classmethod_descriptors (and
+	__new__ is the builtin_function_or_method ___classDict___ enters), and
 	``inspect.classify_class_attrs'' reads an attribute's KIND off the
 	__dict__ entry rather than off the getattr result -- deliberately, since
 	that is the only place the two differ (CPython's comment: ``Static and
@@ -15058,8 +15504,7 @@ Object >> ___grailPythonDictDescriptorKinds___ [
 
 	self == object ifTrue: [
 		^ { { '__init_subclass__'. PyClassMethodDescriptor }.
-			{ '__subclasshook__'. PyClassMethodDescriptor }.
-			{ '__new__'. PyStaticMethod } }].
+			{ '__subclasshook__'. PyClassMethodDescriptor } }].
 	^ nil
 
 ]
@@ -15774,10 +16219,13 @@ Object >> ___grailSetMetaclass___: aMetaclass [
 		@env0:at: #'GrailClassMetaclass'
 		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
 	tbl @env0:at: self put: aMetaclass.
-	"Arm ___pyAttrLoad___'s metaclass-__getattribute__ probe the first time a
-	metaclass that defines one is recorded."
-	(object ___grailMetaclassDefinesGetattribute___: aMetaclass) ifTrue: [
-		SessionTemps @env0:current @env0:at: #'GrailMetaGetattribute' put: true].
+	"Arm ___pyAttrLoad___'s metaclass probe the first time a metaclass is
+	recorded that defines __getattribute__ or holds a data descriptor
+	(___grailMetaReadsFirst___:)."
+	((SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' otherwise: nil) == nil
+		and: [(object ___grailMetaclassDefinesGetattribute___: aMetaclass)
+			or: [object ___grailMetaclassHasDataDescriptor___: aMetaclass]]) ifTrue: [
+				SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' put: true].
 	^ self
 
 ]
@@ -15976,6 +16424,34 @@ Object >> ___grailSlotValuesOf___: anInstance [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailStaticTypeHasNoModule___ [
+	"An instance's read of __module__ when its class stands in for one of
+	CPython's static types (___grailStaticTypeInstance___): a miss, as
+	``int.numerator.__module__'' is, which a __getattr__ the class defines
+	still gets to answer."
+
+	self ___pyAttrHasGetattr___ ifTrue: [^ self ___pyAttrCallGetattr___: '__module__'].
+	^ AttributeError @env0:___signalMissing___: '__module__' on: self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailStaticTypeInstance___ [
+	"Is the receiver an instance of a stand-in for one of CPython's static
+	types (grail._static_type)?  Its class's OWN holder says: a subclass is a
+	heap type, whose instances read its __module__.  Asked only for a read
+	of __module__ through an instance."
+
+	| cls holder |
+	cls := self @env0:class.
+	(cls ___respondsTo___: #'___dynInstVars___') ifFalse: [^ false].
+	holder := cls @env0:perform: #'___dynInstVars___' env: 1.
+	holder == nil ifTrue: [^ false].
+	^ (holder @env0:dynamicInstVarAt: #'___grailStaticType___') == true
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object >> ___grailStoreClassCell___: aSym put: aValue [
 	"Store one of a class statement's CLOSURE CELLS on the class it builds:
@@ -16123,6 +16599,20 @@ Object >> ___grailTypeHashIsNone___ [
 		(walker @env0:includesSelector: #'__hash__' environmentId: 1) ifTrue: [^ false].
 		walker := walker @env0:superclass].
 	^ false
+
+]
+
+{ #category : 'Grail-Slots' }
+Object >> ___grailUnsetSlotRead___: aSym [
+	"Read an unset __slots__ name whose member descriptor is the first thing the
+	MRO finds for it (#2926): the descriptor raises AttributeError, and
+	CPython's attribute hook then calls __getattr__ if the class has one --
+	what the end of ___pyAttrLoad___: does for a name found nowhere."
+
+	| s |
+	s := aSym @env0:asString.
+	self ___pyAttrHasGetattr___ ifTrue: [^ self ___pyAttrCallGetattr___: s].
+	^ AttributeError @env0:___signalMissing___: s on: self
 
 ]
 
@@ -18408,6 +18898,10 @@ Object >> ___pyAttrDelete___: aName [
 	store (see [[___dynInstVars___-on-metaclass]]) if/when that lands."
 
 	| sym owned enumCls rec isDef |
+	"An attribute NAMED '' is kept in the object's __dict__, not as a dynamic
+	instVar (___pyAttrStore___:put:, #2763)."
+	(aName @env0:size == 0 and: [(self isKindOf: Behavior) not]) ifTrue: [
+		^ self ___grailEmptyNameDelete___].
 	sym := aName @env0:asSymbol.
 	(self isKindOf: Behavior) ifTrue: [
 		"``del Cls.__dict__'' is the store's refusal (see ___pyAttrStore___:put:):
@@ -18743,19 +19237,19 @@ Object >> ___pyAttrLoad___: aSym [
 	AttributeError, not the uncatchable GemStone ``instVar names cannot be
 	empty symbol'' that ``dynamicInstVarAt: #''''`` below would signal."
 	(aSym @env0:size @env0:= 0) ifTrue: [
-		"CPython's own words, by receiver kind -- the Smalltalk class name and
-		an invented ``(empty name)'' matched none of them, and test_pickle's
-		test_find_class compares ``module 'math' has no attribute ''''."
-		^ AttributeError ___signal___: ((self @env0:isKindOf: module)
-			ifTrue: ['module ''' @env0:, ([(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: '?'])
-				@env0:, ''' has no attribute ''''']
-			ifFalse: [(self @env0:isKindOf: Behavior)
-				ifTrue: ['type object ''' @env0:, ([(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
-						@env0:on: AbstractException do: [:ex | ex @env0:return: self @env0:name @env0:asString])
-					@env0:, ''' has no attribute ''''']
-				ifFalse: ['''' @env0:, self ___pyTypeNameForError___ @env0:asString
-					@env0:, ''' object has no attribute ''''']])].
+		"Unless the object's dict holds '' (setattr(obj, '', v) or
+		``obj.__dict__[''] = v'', #2763): then the read answers it."
+		self ___grailEmptyNameValue___ @env0:ifNotNil: [:v | ^ v].
+		"A miss goes to __getattr__ as any other name's does: the metaclass's
+		for a class, then the object's own.  unittest's _FailedTest answers
+		the name it was built with there, '' included (test_loader's
+		relative_empty_name tests).  ``owner'' holds the metaclass answer: this
+		branch returns, so no read below sees it, and no temp is added."
+		(self @env0:isKindOf: Behavior) ifTrue: [
+			owner := self ___grailMetaclassGetattr___: ''.
+			owner == nil ifFalse: [^ owner @env0:value]].
+		self ___pyAttrHasGetattr___ ifTrue: [^ self ___pyAttrCallGetattr___: ''].
+		^ self ___grailEmptyNameMiss___].
 	"``__weakref__'': CPython's getset_descriptor, which a class's __dict__ now
 	lists (___grailGetSetDescriptor___:) and dir() therefore reports.  Read
 	off a class it answers that descriptor, inherited from the class that
@@ -18794,12 +19288,23 @@ Object >> ___pyAttrLoad___: aSym [
 	slotIdx := self ___pySlotIndexFor___: aSym.
 	slotIdx @env0:~= 0 ifTrue: [
 		dynValue := self ___pySlotAt___: slotIdx.
-		dynValue == nil ifFalse: [
-			"...unless the class was given a data descriptor for the name after
-			it got the slot, which is read first -- as below."
-			(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
-			dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
-			dynValue == nil ifFalse: [^ dynValue]]].
+		dynValue == nil
+			ifTrue: [
+				"An UNSET __slots__ name raises AttributeError when its member
+				descriptor is the first thing the MRO finds for it, as CPython's
+				data descriptor does, instead of reading on into a base's def or
+				value (#2926).  An inferred slot, or a declared one under a
+				nearer definition, reads on as before; the gate is one send for
+				a class without declared slots."
+				((self @env0:class ___grailDeclaredSlotNamed___: aSym)
+					and: [(self @env0:class ___grailNearestSlotDeclarerOf___: aSym) ~~ nil])
+						ifTrue: [^ self ___grailUnsetSlotRead___: aSym]]
+			ifFalse: [
+				"...unless the class was given a data descriptor for the name after
+				it got the slot, which is read first -- as below."
+				(self @env0:class ___grailDataDescriptorNamed___: aSym) ifFalse: [^ dynValue].
+				dynValue := self @env0:___grailDataDescriptorRead___: aSym stored: dynValue.
+				dynValue == nil ifFalse: [^ dynValue]]].
 	dynValue := self @env0:dynamicInstVarAt: aSym.
 	"A stored value is the answer unless the type has a DATA descriptor for the
 	name -- a @property, with a setter or without one (#1660), or an object with
@@ -19192,13 +19697,14 @@ Object >> ___pyAttrLoad___: aSym [
 				((s @env0:= '__doc__') and: [self isKindOf: Behavior]) ifTrue: [
 					^ self ___classDescriptorGet___: (self @env0:perform: aSym env: 1)].
 				^ self @env0:perform: aSym env: 1].
-	"A METACLASS __getattribute__ owns every read off its classes.  Flagged per
-	session when such a metaclass is first recorded, so the ordinary class read
-	pays one SessionTemps probe and nothing else; see
-	___grailMetaGetattribute___:."
-	((SessionTemps @env0:current @env0:at: #'GrailMetaGetattribute' otherwise: nil) ~~ nil
+	"A METACLASS __getattribute__ owns every read off its classes, and a DATA
+	DESCRIPTOR on the metaclass outranks the class's own namespace (#2636).
+	Flagged per session when such a metaclass is first recorded, so the
+	ordinary class read pays one SessionTemps probe and nothing else; see
+	___grailMetaReadsFirst___:."
+	((SessionTemps @env0:current @env0:at: #'GrailMetaReadsFirst' otherwise: nil) ~~ nil
 		and: [self isKindOf: Behavior]) ifTrue: [
-			(self ___grailMetaGetattribute___: aSym) @env0:ifNotNil: [:___r | ^ ___r @env0:at: 1]].
+			(self ___grailMetaReadsFirst___: aSym) @env0:ifNotNil: [:___r | ^ ___r @env0:at: 1]].
 	(self isKindOf: Behavior) ifTrue: [
 		"``Sub.__new__'' for a Python class that inherits __new__ from a
 		built-in IS the built-in's: CPython's ``class C(int): pass'' has
@@ -19416,6 +19922,18 @@ Object >> ___pyAttrLoad___: aSym [
 		staticmethod unwraps to its function and property answers ITSELF here,
 		both of which are what CPython's ``__get__(None, cls)'' does -- see
 		___classDescriptorGet___:."
+		"A __slots__ name nearer than a base's definition is the member
+		descriptor, whatever kind of definition the base has: a classmethod or
+		staticmethod on the metaclass, a decorated def or a value in the
+		holder, a class-body value (#2926).  ABCMeta reads ``getattr(cls,
+		name)'' to decide what is still abstract, so a slot under an
+		@abstractmethod has to read as the descriptor for the class to be
+		instantiable.  One send for a class without declared slots; the
+		answer goes in ``owner'', assigned again below before it is read, so
+		the frame gets no wider."
+		(self ___grailDeclaredSlotNamed___: aSym) ifTrue: [
+			owner := self ___grailSlotMemberShadowing___: aSym.
+			owner == nil ifFalse: [^ owner]].
 		(self ___classAttrOverlayLookup___: self name: aSym)
 			@env0:ifNotNil: [:___ovv |
 				^ (self ___isValueDescriptor___: ___ovv)
@@ -19792,6 +20310,13 @@ Object >> ___pyAttrLoad___: aSym [
 	lookup directly."
 	(self isKindOf: PythonInstance) ifTrue: [
 		| metaclass |
+		"A STATIC type's __module__ is the type's alone, so an instance of a
+		stand-in for one has none (grail._static_type).  Ahead of the overlay,
+		which a module body's ``Cls.__module__ = ...'' on an imported class
+		lands in.  An identity test first: every class-attribute read through
+		an instance passes this line."
+		(aSym == #'__module__' and: [self ___grailStaticTypeInstance___])
+			ifTrue: [^ self ___grailStaticTypeHasNoModule___].
 		"Canonical-class overlay first: an ``self.x'' read falling back to
 		the class must see a runtime ``Cls.x = v'' overlay store before the
 		committed class-body accessor -- with the SAME descriptor binding the
@@ -20250,6 +20775,9 @@ Object >> ___pyAttrLoadForeignKeys___: aSym else: aBlock [
 	| ov name h hits raw |
 	ov := self @env0:dynamicInstVarAt: #'___nonStringNamespaceKeys___'.
 	(ov == nil or: [ov @env0:isEmpty]) ifTrue: [^ aBlock value].
+	"'' is no dynamic-instVar name the VM accepts; the ordinary read finds it
+	in this same overflow (___grailEmptyNameValue___, #2763)."
+	aSym @env0:size == 0 ifTrue: [^ aBlock value].
 	(self @env0:dynamicInstVarAt: aSym) == nil ifFalse: [^ aBlock value].
 	((self ___respondsTo___: #'___pyHasSlots___')
 		and: [(self ___pySlotIndexFor___: aSym) @env0:~= 0]) ifTrue: [^ aBlock value].
@@ -20401,6 +20929,12 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			^ aValue].
 		(self isKindOf: module) ifTrue: [
 			^ AttributeError ___signal___: 'readonly attribute']].
+	"An attribute NAMED '' goes where ``obj.__dict__['']'' puts it: the VM
+	refuses an empty dynamic-instVar name, uncatchably (#2763).  A class keeps
+	the refusal it has."
+	(aName @env0:size == 0 and: [(self isKindOf: Behavior) not]) ifTrue: [
+		self __dict__ __setitem__: aName _: aValue.
+		^ aValue].
 	(self isKindOf: Behavior) ifTrue: [
 		| setterSym getterSym |
 		"``Cls.x = v'' is type(Cls).__setattr__(Cls, 'x', v): a METACLASS that
@@ -21556,9 +22090,14 @@ Object >> ___pyTypeNameForError___ [
 	``'type' object is not iterable'').  Guarding on Behavior also avoids the
 	env-1 __name__ MessageNotUnderstood a kernel metaclass (Metaclass) would
 	raise -- ``self class @env1:__name__'' works for an INSTANCE's class but
-	not for a metaclass, which carries no env-1 __name__."
+	not for a metaclass, which carries no env-1 __name__.  A class with a
+	metaclass= names it: ``'ABCMeta' object is not iterable''."
 
-	(self @env0:isKindOf: Behavior) @env0:ifTrue: [^ 'type'].
+	| meta |
+	(self @env0:isKindOf: Behavior) @env0:ifTrue: [
+		meta := self ___grailMetaclass___.
+		meta == nil ifTrue: [^ 'type'].
+		^ meta ___pyTpName___].
 	"The class's tp_name, which for a type CPython implements in C names its
 	module: ``'collections.deque' object has no attribute 'x'''."
 	^ self @env0:class ___pyTpName___

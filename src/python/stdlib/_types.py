@@ -30,6 +30,14 @@ def _attribute_of(descriptor, instance, own, generic, *value):
     return access(instance, descriptor.__name__, *value)
 
 
+def _tp_name(cls):
+    """The name CPython's descriptors give a type in their reprs and
+    refusals, its tp_name: a type implemented in C names its module
+    (``datetime.date``, ``_io.FileIO``), a builtin's and a class statement's
+    do not (``range``, ``C``)."""
+    return cls.___pyTpName___()
+
+
 class getset_descriptor:
     """``getset_descriptor``: the ``__dict__`` and ``__weakref__`` entries a
     class's ``__dict__`` holds when the class is the one that gives its
@@ -61,15 +69,20 @@ class getset_descriptor:
             return self
         if not isinstance(instance, self.__objclass__):
             raise TypeError(
-                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
-                f"objects doesn't apply to a {type(instance).__name__!r} object")
+                f"descriptor {self.__name__!r} for {_tp_name(self.__objclass__)!r} "
+                f"objects doesn't apply to a {_tp_name(type(instance))!r} object")
+        if self.__objclass__ is type and self.__name__ in ('__dict__', '__mro__'):
+            # What type keeps, as CPython's getset reads tp_dict and tp_mro: a
+            # read through the class asks its metaclass's data descriptor of
+            # the name first (#2636).
+            return instance.___grailTypeGetsetRead___(self.__name__)
         return _attribute_of(self, instance, getattr, object.__getattribute__)
 
     def __set__(self, instance, value):
         if not isinstance(instance, self.__objclass__):
             raise TypeError(
-                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
-                f"objects doesn't apply to a {type(instance).__name__!r} object")
+                f"descriptor {self.__name__!r} for {_tp_name(self.__objclass__)!r} "
+                f"objects doesn't apply to a {_tp_name(type(instance))!r} object")
         if self.__objclass__ is type:
             # type's special attributes set, and refuse, as the class's own
             # attribute store does, which knows a built-in type from one a
@@ -99,7 +112,7 @@ class getset_descriptor:
             object.__setattr__(instance, self.__name__, value)
             return
         raise AttributeError(
-            f"attribute {self.__name__!r} of {self.__objclass__.__name__!r} "
+            f"attribute {self.__name__!r} of {_tp_name(self.__objclass__)!r} "
             "objects is not writable")
 
     def __delete__(self, instance):
@@ -107,8 +120,8 @@ class getset_descriptor:
         # which CPython uses for a delete too.
         if not isinstance(instance, self.__objclass__):
             raise TypeError(
-                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
-                f"objects doesn't apply to a {type(instance).__name__!r} object")
+                f"descriptor {self.__name__!r} for {_tp_name(self.__objclass__)!r} "
+                f"objects doesn't apply to a {_tp_name(type(instance))!r} object")
         if self.__objclass__ is type:
             if self.__name__ in ('__doc__', '__name__', '__qualname__', '__module__'):
                 type.__delattr__(instance, self.__name__)
@@ -127,11 +140,11 @@ class getset_descriptor:
             object.__delattr__(instance, self.__name__)
             return
         raise AttributeError(
-            f"attribute {self.__name__!r} of {self.__objclass__.__name__!r} "
+            f"attribute {self.__name__!r} of {_tp_name(self.__objclass__)!r} "
             "objects is not writable")
 
     def __repr__(self):
-        return f"<attribute {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
+        return f"<attribute {self.__name__!r} of {_tp_name(self.__objclass__)!r} objects>"
 
 
 GetSetDescriptorType = getset_descriptor
@@ -167,8 +180,8 @@ class member_descriptor:
         # it (test_descr test_slots_descriptor).  Hence the real MRO.
         if self.__objclass__ not in type(instance).__mro__:
             raise TypeError(
-                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
-                f"objects doesn't apply to a {type(instance).__name__!r} object")
+                f"descriptor {self.__name__!r} for {_tp_name(self.__objclass__)!r} "
+                f"objects doesn't apply to a {_tp_name(type(instance))!r} object")
 
     def __get__(self, instance, owner=None):
         if instance is None:
@@ -177,6 +190,10 @@ class member_descriptor:
         import grail
         if grail._declares_slot(instance, self.__name__):
             return grail._slot_read(instance, self.__name__)
+        if hasattr(self.__objclass__, 'n_sequence_fields'):
+            # A struct sequence's field (Objects/structseq.c): its type's own
+            # read reaches it, and object.__getattribute__ does not.
+            return getattr(instance, self.__name__)
         return _attribute_of(self, instance, getattr, object.__getattribute__)
 
     def __set__(self, instance, value):
@@ -196,7 +213,7 @@ class member_descriptor:
             _attribute_of(self, instance, delattr, object.__delattr__)
 
     def __repr__(self):
-        return f"<member {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
+        return f"<member {self.__name__!r} of {_tp_name(self.__objclass__)!r} objects>"
 
 
 # CPython's type is named member_descriptor; MemberDescriptorType is only
@@ -678,20 +695,14 @@ class _MethodTypeMeta(type):
     CPython's line is implementation language: a METHOD object (Python-level,
     carries ``__func__``) is a MethodType; a BUILTIN bound to something
     carries ``__self__`` but no ``__func__`` and is not.  Grail's BoundMethod
-    carries both for everything it binds, so the same line has to be drawn
-    from what the binding is FOR:
-
-      * bound to a MODULE: that is Grail's spelling of a plain function --
-        CPython does not bind those at all.  Not a method;
-      * ``__func__`` owned by the Smalltalk kernel (qualname beginning
-        'Object class.'): Grail's spelling of a C builtin --
-        ``object.__init_subclass__`` read through any class is the case in
-        play.  CPython classifies those builtin_function_or_method, so: not
-        a method;
-      * anything else carrying both attributes is a real bound method --
-        an instance method read off an instance, a classmethod read off its
-        class, or an implicit classmethod like a class-defined
-        __init_subclass__.
+    carries both for everything it binds, so the line is drawn from what the
+    binding is FOR, and type() reports the result (BoundMethod >> __class__,
+    MethodBinding >> __class__, issue #1436): a def bound to its MODULE is a
+    function, a ``__func__`` owned by the Smalltalk kernel is a builtin
+    (``object.__init_subclass__`` read through any class), and an instance
+    method read off an instance, a classmethod read off its class or a
+    class-defined __init_subclass__ is a method.  So this asks type(), and
+    then, as CPython's isinstance does, ``__class__``.
 
     PEP 702's @deprecated branches on exactly this check to decide whether a
     class's existing __init_subclass__ is a Python-level hook (unwrap
@@ -711,14 +722,22 @@ class _MethodTypeMeta(type):
         # (#3092).
         if type(obj) in (FunctionType, BuiltinFunctionType, MethodWrapperType):
             return False
-        func = getattr(obj, '__func__', None)
-        if func is None or not hasattr(obj, '__self__'):
+        # Anything else is a method only if it SAYS so through __class__, as
+        # CPython's isinstance asks (a Mock with a method as its spec).  It
+        # used to be enough to carry __func__ and __self__, which was how
+        # Grail's bound methods were told apart before they reported a type.
+        # They all report one now, and are settled above; what still reached
+        # that test was any object whose __getattr__ answers every name --
+        # mock's ``sentinel'', a Mock, a proxy -- and mock then took it for a
+        # method and asked inspect.signature for the signature of something
+        # that is not callable (testhelpers
+        # test_autospec_getattr_partial_function, testpatch
+        # test_create_and_specs and test_spec_set_true).
+        try:
+            claimed = obj.__class__
+        except AttributeError:
             return False
-        if isinstance(obj.__self__, ModuleType):
-            return False
-        if getattr(func, '__qualname__', '').startswith('Object class.'):
-            return False
-        return True
+        return claimed is cls
 
 
 class MethodType(metaclass=_MethodTypeMeta):
@@ -874,7 +893,15 @@ for _cls, _name in ((WrapperDescriptorType, 'wrapper_descriptor'),
     _cls.__name__ = _cls.__qualname__ = _name
     _cls.__module__ = 'builtins'
     _grail._methods_named_by_type(_cls)
-del _cls, _name, _grail
+
+# CPython's static types take __module__ from their name and keep none in
+# their dict, so an instance has none: ``int.numerator.__module__'' raises,
+# and inspect.getmodule(int.numerator) is None.  A class statement gives
+# these stand-ins one their instances read, so grail._static_type says not to.
+for _cls in (GetSetDescriptorType, MemberDescriptorType):
+    _cls.__module__ = 'builtins'
+    _grail._static_type(_cls)
+del _cls, _name
 
 
 def _derive_module_type():
@@ -1240,6 +1267,7 @@ class SimpleNamespace:
 
 # CPython's tp_name for it is 'types.SimpleNamespace', where the others' is bare.
 SimpleNamespace.__module__ = 'types'
+_grail._static_type(SimpleNamespace)
 
 
 # type(None) — Grail's None is a real singleton whose class the type()
@@ -1342,6 +1370,8 @@ Python import mechanism to link to one another.
 
 
 PyCapsule.__module__ = 'builtins'
+_grail._static_type(PyCapsule)
+del _grail
 CapsuleType = PyCapsule
 del PyCapsule
 

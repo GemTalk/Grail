@@ -51,15 +51,16 @@ ModuleAttrIdentityTestCase >> testInstanceModuleOnlyWhereCPythonHasOne [
 	structseq singletons (sys.flags, ...), which are C types -- so it stays
 	absent here.
 
-	sys.implementation diverges.  It is a types.SimpleNamespace, a C type in
-	CPython and a Python class in Grail (_types.py), so it answers ''types'', as
-	every SimpleNamespace in Grail does, where CPython raises."
+	Nor does sys.implementation, a types.SimpleNamespace: a C type in CPython,
+	and a Python class in Grail (_types.py) that grail._static_type marks as
+	one, so that its instances read no __module__.  It answered ''types'' until
+	then."
 
 	self assert: (self at: 'placeholder_module') @env0:asString
 		equals: 'functools'.
 	self assert: (self at: 'sys_flags_instance_absent').
 	self assert: (self at: 'sys_impl_instance_module') @env0:asString
-		equals: 'types'
+		equals: '<absent>'
 
 ]
 

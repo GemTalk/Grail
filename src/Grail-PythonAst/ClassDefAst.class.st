@@ -1362,6 +1362,10 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	    finds a hook such as an enum's ``__new__'' or ``_missing_'' as a
 	    method the class compiled, and as a value it is lost.  So
 	    ``exec(''del __init__'')'' still raises NameError.
+	  * a ``def __qualname__'' (#3252).  type.__new__ makes the namespace's
+	    ``__qualname__'' the class's qualified name and refuses anything but a
+	    str; compiled to a method, the def bound nothing and the class was
+	    built.  As a value it reaches the definitional store, which refuses it.
 	  * a ``def _'' (#2613).  ``_'' is no Smalltalk identifier, so the parser
 	    names the def ``___unused___'' or a numbered ``___unusedN___''
 	    (PythonParser >> underscoreDefName), and compiled to a method of that
@@ -1397,7 +1401,8 @@ ClassDefAst >> ___classBodyValueBindings___ [
 			and: [stmt name notNil]) ifTrue: [
 				((self ___classBodyDeclaresElsewhere___: stmt name asSymbol)
 					or: [(stmt isKindOf: FunctionDefAst)
-						and: [NameAst ___isUnderscoreBinding___: stmt name]])
+						and: [(NameAst ___isUnderscoreBinding___: stmt name)
+							or: [stmt name asString = '__qualname__']]])
 					ifTrue: [result add: stmt]
 					ifFalse: [
 						(stmt isKindOf: FunctionDefAst) ifTrue: [
@@ -1864,12 +1869,18 @@ ClassDefAst >> ___defsTakingABoundName___ [
 
 	Not a def whose decorators store their result: that replaces the value by
 	itself, and the decorator may read it (``b = property(get)'' and then
-	``@b.setter def b'').  Nor an accessor of a property this body declares."
+	``@b.setter def b'').  Nor an accessor of a property this body declares.
+
+	``__module__'' is bound before the first statement: every class body starts
+	with CPython's own ``__module__ = __name__''.  So a ``def __module__'', or an
+	``@property'' of it, takes that binding as it takes any other (#3252);
+	without this, the module name stayed in the holder and the def never
+	reached the class's ``__dict__''."
 
 	| result bound dynamic decoratedProps values |
 	result := OrderedCollection new.
 	body isNil ifTrue: [^ result].
-	bound := IdentitySet new.
+	bound := IdentitySet with: #'__module__'.
 	dynamic := self ___classBodyCanBindDynamically___.
 	decoratedProps := self ___decoratedPropertyNames___.
 	values := self ___classBodyValueBindings___.
@@ -10148,8 +10159,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	"Compile the synthetic ``__module__'' accessor + setter on every
 	class (unless the user already declared ``__module__'' in the
 	class body — re._constants's PatternError sets ``__module__ =
-	're''').  Holder-backed, like every class attribute."
-	(classAttrs anySatisfy: [:p | p key == #'__module__'])
+	're''').  Holder-backed, like every class attribute.
+
+	Nor when a def takes the name (``def __module__'', an ``@property'' of
+	it; ___defsTakingABoundName___).  The pair answered for the name in the
+	def's place, so the class's ``__dict__'' read the module name, and a
+	metaclass's ``__module__'' property never reached its classes (#3252)."
+	((classAttrs anySatisfy: [:p | p key == #'__module__'])
+		or: [namesTakenByDefs includes: #'__module__'])
 		ifFalse: [
 			self
 				emitCompileMethodOn: self ___stVarName___
@@ -10173,7 +10190,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			"A body that rebinds ``__module__'' still starts with CPython's own
 			``__module__ = __name__'', which a read before the rebinding sees
 			(``m0 = __module__; __module__ = m0 + '.sub''', #2346).  Into the
-			holder directly: the body's own accessor pair reads it from there."
+			holder directly: the body's own accessor pair reads it from there,
+			and a def that takes the name drops it (___classBodyDefTakesName___:)."
 			e statement: [
 				e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
 					with: {[e symbol: '__module__']. [self ___emitModuleNameValueWith___: e]}]].

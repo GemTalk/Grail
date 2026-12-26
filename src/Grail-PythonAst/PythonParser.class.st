@@ -674,6 +674,15 @@ PythonParser >> ___atEvalInputEnd___ [
 
 ]
 
+{ #category : 'Grail-parsing - compound statements' }
+PythonParser >> ___atWithTargetEnd___ [
+	"Whether a with item's target may end here: CPython's with_item ends it
+	with the lookahead &(',' | ')' | ':')."
+
+	^ (self atOp: ',') or: [(self atOp: ')') or: [self atOp: ':']]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___balancedJoinOf: pieces from: startTok [
 	"The pieces of an f-string joined by ``+'', as a BALANCED tree: the same
@@ -1739,6 +1748,32 @@ PythonParser >> ___endOfLegacyArgumentFrom___: anIndex [
 			expressionHead := head.
 			expressionHeadNode := headNode.
 			expressionHeadNamed := named]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfLongestRunFrom___: start before: stop parsing: aBlock [
+	"The last token of the longest run of tokens from start, short of stop,
+	that aBlock parses whole, or nil when none does.  A PEG rule takes the
+	longest prefix that parses, where Grail's parse raises at the first token
+	it cannot take, so each run is parsed on its own, ended by the input's
+	last token.  A run can end inside a bracket, which the tokenizer never
+	hands the parser, so any error at all means the run does not parse.  An
+	error path only: the tokens and the cursor are restored."
+
+	| original saved |
+	original := tokens.
+	saved := position.
+	^ [((stop - 1) min: (original size - 1)) to: start by: -1 do: [:last |
+			tokens := (original copyFrom: 1 to: last) copyWith: original last.
+			position := start.
+			([aBlock value. position = (last + 1)]
+				on: SyntaxError, Error do: [:ex | ex return: false])
+					ifTrue: [^ original at: last]].
+		nil]
+			ensure: [
+				tokens := original.
+				position := saved]
 
 ]
 
@@ -3590,6 +3625,40 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 
 ]
 
+{ #category : 'Grail-parsing - compound statements' }
+PythonParser >> ___parenthesizedWithItemsWinFrom___: start over: aSyntaxError [
+	"Whether CPython reports the error of the parenthesized with-items list
+	from start, which did not parse, rather than aSyntaxError, which the
+	plain form met reading the parentheses as part of an expression
+	(parseWith).  CPython tries the list first, in both its passes.  So a
+	message of the list's own is the error: the second pass meets it before
+	the plain form's.  Otherwise a message of the plain form's own is.
+	Otherwise both are generic, and CPython's generic error is at the
+	furthest token its first pass read: the list's error when the list got
+	further, the plain form's on a tie.  ``with (a as b c)'' is invalid
+	syntax at the ``c'' and ``with (a as b) c'' too, where the plain form
+	stops at the ``as'' (#3220).
+
+	The list is parsed again to find where it fails, which only an error
+	path does.  Where it parses, it fails at the token after it, which is
+	not a colon."
+
+	| fallbackAt itemsMessage itemsAt |
+	fallbackAt := position.
+	position := start.
+	itemsAt := nil.
+	itemsMessage := [self ___parseParenthesizedWithItems___. nil]
+		on: SyntaxError do: [:ex |
+			itemsAt := position.
+			ex return: (self ___messageOf___: ex)].
+	itemsAt isNil ifTrue: [itemsAt := position].
+	position := fallbackAt.
+	(itemsMessage notNil and: [itemsMessage ~= 'invalid syntax']) ifTrue: [^ true].
+	(self ___messageOf___: aSyntaxError) = 'invalid syntax' ifFalse: [^ false].
+	^ itemsAt > fallbackAt
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___parseAnnotation___: isFunctionLocal [
 	"An annotation, parsed so that its name reads reach the scope's read set --
@@ -4079,6 +4148,80 @@ PythonParser >> ___parseParenExpr___ [
 
 ]
 
+{ #category : 'Grail-parsing - compound statements' }
+PythonParser >> ___parseParenthesizedWithItems___ [
+	"'(' with_item (',' with_item)* ','? ')', the PEP 617 parenthesized
+	with-items list, from its ``(''."
+
+	| items |
+	items := Array new.
+	self advance. "consume '('"
+	items add: self parseWithItem.
+	[self atOp: ','] whileTrue: [
+		self advance.
+		(self atOp: ')') ifFalse: [items add: self parseWithItem]].
+	self expect: #OP value: ')'.
+	^ items
+
+]
+
+{ #category : 'Grail-parsing - compound statements' }
+PythonParser >> ___parsePlainWithItems___ [
+	"with_item (',' with_item)*, the with-items list with no parentheses
+	around it.  Parentheses that start it are the first item's
+	expression's, when they did not parse as a parenthesized list
+	(tryParseParenthesizedWithItems)."
+
+	| items |
+	items := Array new.
+	items add: self parseWithItem.
+	[self matchOp: ','] whileTrue: [items add: self parseWithItem].
+	^ items
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseReturnAnnotation___ [
+	"The return annotation after a def's ``->'', just read.  CPython's
+	function_def_raw reads ``['->' z=expression] &&':''': the annotation is
+	optional, so where no expression follows the arrow the option fails, and
+	the forced colon is checked at the arrow itself.  ``def f() ->:'' and
+	``def f() -> yield:'' are ``expected ':''' over the ``->'', not invalid
+	syntax after it (#3232).
+
+	Where an expression does follow but no colon after it, the error is
+	``expected ':''' at the token after the longest prefix that parses as an
+	expression, which may be shorter than Grail's parse of it: ``def f() -> a
+	+:'' is at the ``+'' and ``def f() -> lambda x: pass'' at the arrow
+	(___endOfLongestRunFrom___:before:parsing:).  That is worked out after
+	the failed parse has unwound, so the flags it set are restored.  An error
+	with a message of its own stands, as CPython's second pass raises it
+	while it parses the expression: ``-> f(a b):''.  So does the legacy print
+	hint, tried before the colon is: ``-> print x:''.
+
+	The expression is CPython's, which is never starred, although parseAtom
+	builds a StarredAst wherever an atom may stand: ``-> *a:'' has none."
+
+	| arrow start failedAt annotation last |
+	arrow := self lastToken.
+	start := position.
+	((self atOp: '*') or: [self atOp: '**']) ifTrue: [
+		^ self ___syntaxError___: 'expected '':''' at: arrow].
+	annotation := [self ___parseAnnotation___: false]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			failedAt := position.
+			ex return: nil].
+	failedAt isNil ifTrue: [
+		(self atOp: ':') ifFalse: [self ___signalLegacyCallBefore___: self peek].
+		^ annotation].
+	last := self ___endOfLongestRunFrom___: start before: failedAt
+		parsing: [self parseExpression].
+	last isNil ifTrue: [^ self ___syntaxError___: 'expected '':''' at: arrow].
+	^ self ___syntaxError___: 'expected '':''' at: (tokens at: (tokens indexOf: last) + 1)
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___parseSingleInput___ [
 	"The body of single input, compile(..., 'single'): CPython's ``interactive:
@@ -4316,6 +4459,30 @@ PythonParser >> ___parseUnstarred___ [
 	node := self parseExpression.
 	self ___signalMissingCommaBefore___: self peek.
 	^ node
+
+]
+
+{ #category : 'Grail-parsing - compound statements' }
+PythonParser >> ___parseWithTarget___ [
+	"A with item's target, after its ``as'': CPython's star_target, which
+	must end at a comma, a closing parenthesis or a colon
+	(___atWithTargetEnd___) and is checked as a target only then.  Where it
+	does not end there, CPython's second pass reads an expression after the
+	``as'' instead (invalid_with_item), and an error that rule meets is the
+	one reported (___rejectWithTargetFrom___:).  Otherwise the target is
+	answered unchecked, and what follows it is the error: ``with a as True
+	c'' is invalid syntax at the ``c'', not ``cannot assign to True''
+	(#3220)."
+
+	| start target |
+	start := position.
+	target := [self parsePrimary] on: SyntaxError do: [:ex | ex return: nil].
+	(target notNil and: [self ___atWithTargetEnd___]) ifTrue: [
+		self setStoreCtx: target.
+		^ target].
+	self ___rejectWithTargetFrom___: start.
+	position := start.
+	^ self parsePrimary
 
 ]
 
@@ -4800,6 +4967,40 @@ PythonParser >> ___rejectStarredOperand___ [
 	the refusal is made here, after an operator, where no star is legal."
 
 	(self atOp: '*') ifTrue: [^ self ___invalidSyntaxAt___: self peek]
+
+]
+
+{ #category : 'Grail-parsing - compound statements' }
+PythonParser >> ___rejectWithTargetFrom___: start [
+	"CPython's invalid_with_item, in its second pass, for a with item whose
+	target from start does not end where a target must: an expression read
+	after the ``as''.  An error of that expression's own is the error.  So
+	is ``cannot assign to'' it, when it ends where a target must --
+	``with a as lambda: 1:'' -- and a comma missing after it, inside
+	brackets: ``with (a as b c)''.  Its generic errors are not, as CPython
+	places those where its first pass stopped.  Answer self when none
+	applies.
+
+	The expression is CPython's ``expression'', a conditional or a lambda,
+	which parseExpression is less its walrus: ``with (a as b := c)'' is
+	invalid syntax at the ``:=''."
+
+	| expr illegal |
+	position := start.
+	"A bare ``not'' this second-pass read meets does not move the generic
+	error: ``with a as b not:'' stays at the ``not'' (___secondPass___:)."
+	expr := self ___secondPass___: [
+		[(self atKeyword: 'lambda')
+			ifTrue: [self parseLambda]
+			ifFalse: [self parseTernary]]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+				ex return: nil]].
+	expr isNil ifTrue: [^ self].
+	self ___atWithTargetEnd___ ifFalse: [^ self ___signalMissingCommaBefore___: self peek].
+	illegal := self ___invalidTarget___: expr kind: #star.
+	illegal isNil ifTrue: [^ self].
+	^ self ___syntaxError___: 'cannot assign to ' , (self ___exprName___: illegal) node: illegal
 
 ]
 
@@ -5630,6 +5831,19 @@ PythonParser >> ___signalOpenFieldOf___: anFString [
 	^ PythonParser ___signalLexical___: SyntaxError
 		message: prefix , 'expecting ''}'''
 		in: source from: anFString openFieldAt to: nil
+
+]
+
+{ #category : 'Grail-parsing - compound statements' }
+PythonParser >> ___signalParenthesizedWithItemsErrorFrom___: start [
+	"Raise the error of the parenthesized with-items list from start, which
+	___parenthesizedWithItemsWinFrom___:over: found is the one CPython
+	reports: the list's own, met by parsing it again, or, where the list
+	parses, invalid syntax at the token after it."
+
+	position := start.
+	self ___parseParenthesizedWithItems___.
+	^ self ___invalidSyntaxAt___: self peek
 
 ]
 
@@ -8879,9 +9093,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 	args := self parseFunctionParametersUntil: ')'.
 	self expect: #OP value: ')'.
 	returns := nil.
-	(self matchOp: '->') ifTrue: [
-		returns := self ___parseAnnotation___: false.
-	].
+	(self matchOp: '->') ifTrue: [returns := self ___parseReturnAnnotation___].
 	self ___expectColon___: 'function definition' header: tok forced: true.
 	typeComment := self ___claimDefTypeComment___.
 	self pushScope.
@@ -10892,7 +11104,7 @@ PythonParser >> parseWith [
 	"Parse: with expr [as target], ...: body -- also handles the PEP 617
 	parenthesized form: with (expr [as target], ...): body."
 
-	| tok items body typeComment |
+	| tok items body typeComment parenthesized start |
 	tok := self advance. "consume 'with'"
 	"Flag the enclosing scope as ``return-blocking'' — WithAst's
 	codegen emits the context manager's __exit__ call AFTER the
@@ -10900,15 +11112,20 @@ PythonParser >> parseWith [
 	can't coexist with.  FunctionDefAst reads this off the body's
 	BlockAst to choose PythonReturn-exception return codegen."
 	self markScopeReturnBlocking.
-	items := (self atOp: '(') ifTrue: [self tryParseParenthesizedWithItems] ifFalse: [nil].
-	items ifNil: [
-		items := Array new.
-		items add: self parseWithItem.
-		[self matchOp: ','] whileTrue: [
-			items add: self parseWithItem.
-		].
-	].
-	self ___expectColon___: '''with'' statement' header: tok forced: false.
+	parenthesized := self atOp: '('.
+	start := position.
+	items := parenthesized ifTrue: [self tryParseParenthesizedWithItems] ifFalse: [nil].
+	items isNil
+		ifTrue: [
+			"Where a parenthesized list was tried first and did not parse, its
+			error may be the one CPython reports (#3220)."
+			[items := self ___parsePlainWithItems___.
+			self ___expectColon___: '''with'' statement' header: tok forced: false]
+				on: SyntaxError do: [:ex |
+					(parenthesized and: [self ___parenthesizedWithItemsWinFrom___: start over: ex])
+						ifFalse: [ex pass].
+					self ___signalParenthesizedWithItemsErrorFrom___: start]]
+		ifFalse: [self ___expectColon___: '''with'' statement' header: tok forced: false].
 	typeComment := self ___claimHeaderTypeComment___.
 	body := self parseBlock.
 	^WithAst new
@@ -10927,10 +11144,7 @@ PythonParser >> parseWithItem [
 	startTok := self peek.
 	expr := self parseExpression.
 	optVars := nil.
-	(self matchKeyword: 'as') ifTrue: [
-		optVars := self parsePrimary.
-		self setStoreCtx: optVars.
-	].
+	(self matchKeyword: 'as') ifTrue: [optVars := self ___parseWithTarget___].
 	^WithItemAst new
 		context_expr: expr;
 		optional_vars: optVars;
@@ -11415,21 +11629,15 @@ PythonParser >> tryParseParenthesizedWithItems [
 	which tries the parenthesized-items alternative first and backtracks
 	to the plain form on failure -- and matches CPython's (surprising)
 	behavior that ``with (a, b):'' means two context managers, not one
-	tuple (verified against CPython 3.14's own ast.parse)."
+	tuple (verified against CPython 3.14's own ast.parse).  When the plain
+	form fails too, parseWith asks whether this list's error is the one to
+	report (___parenthesizedWithItemsWinFrom___:over:)."
 
 	| saved items ok |
 	saved := position.
-	items := Array new.
 	ok := true.
-	[
-		self advance. "consume '('"
-		items add: self parseWithItem.
-		[self atOp: ','] whileTrue: [
-			self advance.
-			(self atOp: ')') ifFalse: [items add: self parseWithItem].
-		].
-		self expect: #OP value: ')'.
-	] on: SyntaxError do: [:e | ok := false].
+	items := [self ___parseParenthesizedWithItems___]
+		on: SyntaxError do: [:e | ok := false. e return: nil].
 	"CPython's invalid_with_stmt: the items parsed and the line ENDS where the
 	colon should be -- ``with (a as b)'' over its body.  Falling back would
 	read the group as an expression and stop at the ``as'', plain invalid

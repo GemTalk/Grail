@@ -150,10 +150,17 @@ WithAst >> ___emitIRItem___: anIndex on: aBuilder [
 				ifNil: [aBuilder add: enterV]
 				ifNotNil: [:t |
 					self ___emitIRUnpackStore___: t from: enterV holder: '___tgt___' on: aBuilder].
+			"The block ends with nil, as the text's ends with ``true'': its value
+			 is what the ensure: below holds while __exit__ runs, and the body's
+			 last statement must not be it.  A value Python discarded -- an
+			 unawaited coroutine, say -- would otherwise stay reachable through
+			 __exit__, so a gc.collect() there (a contextmanager's) never
+			 collected it and its RuntimeWarning never came."
 			protected := aBuilder inBlockDo: [
 				anIndex = items size
 					ifTrue: [body ___emitIRStatementsOn___: aBuilder]
-					ifFalse: [aBuilder add: (self ___emitIRItem___: anIndex + 1 on: aBuilder)]].
+					ifFalse: [aBuilder add: (self ___emitIRItem___: anIndex + 1 on: aBuilder)].
+				aBuilder add: aBuilder nilLit].
 			handler := aBuilder blockWithArg: #'___ex___' do: [:exLeaf |
 				| whileHandling |
 				aBuilder add: (aBuilder assign: handledLeaf from: aBuilder trueLit).

@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 87 | 3 | 0 | 90 |
 | P2 | 31 | 3 | 0 | 34 |
-| P3 | 45 | 6 | 5 | 56 |
+| P3 | 45 | 7 | 4 | 56 |
 | P4 | 51 | 20 | 4 | 75 |
-| **In-scope** | **214** | **32** | **9** | **255** |
+| **In-scope** | **214** | **33** | **8** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **246 are wired into the harness** (P1 90 · P2 34 · P3 51 · P4 71) and **214 of those score OK**.
+Of the 255 in-scope modules, **247 are wired into the harness** (P1 90 · P2 34 · P3 52 · P4 71) and **214 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -353,7 +353,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_getopt` | getopt — pure CLI parsing. |
 | ❗ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
 | ❗ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
-|  | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
+| ❗ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
 |  | `test_json` | json package (vendored) — pure-Python. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
 |  | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
@@ -883,6 +883,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_pydoc` ERROR, 121 tests: 16 failed, 7 errors, 17 skipped
 - `test.test_ordered_dict` ERROR, 299 tests: 2 failed, 4 errors, 162 skipped
 - `test.test_inspect` ERROR, 363 tests: 33 failed, 9 errors, 48 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_io`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

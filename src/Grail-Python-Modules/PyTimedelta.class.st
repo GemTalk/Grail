@@ -61,6 +61,16 @@ PyTimedelta class >> ___fromTotalMicros___: totalMicros [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+PyTimedelta class >> ___grailReadonlyAttributes___ [
+	"timedelta's members -- see Object class >> ___grailReadonlyAttributes___.
+	Without them ``timedelta.days.__set__(td, 9)'', which stores as object's
+	own store does, rewrote the duration."
+
+	^ #('days' 'seconds' 'microseconds')
+
+]
+
 { #category : 'Grail-Private' }
 PyTimedelta class >> ___multiplier___: unit [
 	"Microseconds-per-<unit>.  Accepts either Symbol (Smalltalk-internal

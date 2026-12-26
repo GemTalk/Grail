@@ -61,15 +61,25 @@ PythonCoroutine class >> ___grailAiter___: anObject [
 	__aiter__ RETURNED, not on the original object.  So an __aiter__ that
 	answers the wrong thing (``return 42'') is caught at the loop head, with the
 	type of the RETURNED object named, rather than failing per-iteration with a
-	confusing message.  Both messages are CPython's verbatim."
+	confusing message.  Both messages are CPython's verbatim.
 
-	| it |
-	(anObject ___respondsTo___: #'__aiter__') @env0:ifFalse: [
-		^ TypeError ___signal___:
-			('''async for'' requires an object with __aiter__ method, got '
-				@env0:, (bytes ___pyTypeNameOf___: anObject))].
-	it := anObject @env1:__aiter__.
-	(it ___respondsTo___: #'__anext__') @env0:ifFalse: [
+	Either method may be held by the type as a CLASS ATTRIBUTE rather than a
+	def -- a MagicMock keeps a MagicProxy on its type for each -- and then it
+	is found and called there (___grailTypeDunder___:of:).  ``__aiter__ =
+	None'' is such a value too, and calling it is CPython's TypeError."
+
+	| it fn |
+	(anObject ___respondsTo___: #'__aiter__')
+		ifTrue: [it := anObject @env1:__aiter__]
+		ifFalse: [
+			fn := self ___grailTypeDunder___: #'__aiter__' of: anObject.
+			fn == nil ifTrue: [
+				^ TypeError ___signal___:
+					('''async for'' requires an object with __aiter__ method, got '
+						@env0:, (bytes ___pyTypeNameOf___: anObject))].
+			it := anObject ___callTypeAttr___: fn with: #()].
+	((it ___respondsTo___: #'__anext__')
+		or: [(self ___grailTypeDunder___: #'__anext__' of: it) ~~ nil]) @env0:ifFalse: [
 		^ TypeError ___signal___:
 			('''async for'' received an object from __aiter__ that does not implement __anext__: '
 				@env0:, (bytes ___pyTypeNameOf___: it))].
@@ -86,11 +96,29 @@ PythonCoroutine class >> ___grailAnext___: anIterator [
 	(PyAsyncGenASend class >> ___unwatchedOn___:kind:arg:).  The loop awaits
 	it on the spot, so it can never go undriven, and the watch cost ~10% of a
 	tight ``async for'' (measured: 2879 vs 3140-3178 ms per 100k steps).
-	Anything else gets its own __anext__, exactly as before."
+	Anything else gets its own __anext__, exactly as before -- the compiled
+	method, or the value its type holds as a class attribute (see
+	___grailAiter___:)."
 
+	| fn |
 	anIterator @env0:class == PythonAsyncGenerator ifTrue: [
 		^ PyAsyncGenASend @env0:___unwatchedOn___: anIterator kind: #'send' arg: None].
-	^ anIterator __anext__
+	(anIterator ___respondsTo___: #'__anext__') ifTrue: [^ anIterator __anext__].
+	fn := self ___grailTypeDunder___: #'__anext__' of: anIterator.
+	fn == nil ifTrue: [^ anIterator __anext__].
+	^ anIterator ___callTypeAttr___: fn with: #()
+
+]
+
+{ #category : 'Grail-Coroutine Protocol' }
+PythonCoroutine class >> ___grailTypeDunder___: aSym of: anObject [
+	"The value anObject's TYPE holds under the special name aSym as a CLASS
+	ATTRIBUTE -- a descriptor, a plain callable, None -- or nil when it holds
+	none.  A compiled def is not such a value; the callers ask for that first.
+	Only Python instances are asked: nothing else carries one."
+
+	(anObject @env0:isKindOf: PythonInstance) @env0:ifFalse: [^ nil].
+	^ anObject ___classAttrDunder___: aSym
 
 ]
 

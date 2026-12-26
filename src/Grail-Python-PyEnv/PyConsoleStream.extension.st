@@ -130,6 +130,11 @@ PyConsoleStream >> encoding [
 
 { #category : 'Grail-State' }
 PyConsoleStream >> errors [
+	"CPython's: backslashreplace for stderr, so a str holding a lone surrogate
+	still reaches it (written as ``\udc80''), and strict for stdout and stdin,
+	their handler under a UTF-8 locale (#2976).  write: does what this says."
+
+	self ___isError___ ifTrue: [^ 'backslashreplace'].
 	^ 'strict'
 
 ]
@@ -295,16 +300,31 @@ PyConsoleStream >> write: data [
 
 	A non-str argument is a TypeError, as in CPython: ``sys.stdout.write(5)''
 	raises rather than stringifying, and a bare send would have been an
-	uncatchable MessageNotUnderstood."
+	uncatchable MessageNotUnderstood.
 
+	A str holding a lone surrogate (PyStrSurrogate) is a str too, and it is
+	the stream's error handler (``errors'') that decides it (#2976): stderr's
+	backslashreplace writes each surrogate as ``\udc80'', and stdout's strict
+	refuses it with UTF-8's UnicodeEncodeError, before writing anything.  It
+	was refused as ``write() argument must be str, not str''."
+
+	| text |
 	self ___isInput___ ifTrue: [^ UnsupportedOperation ___signal___: 'not writable'].
-	(data @env0:isKindOf: CharacterCollection) ifFalse: [
+	text := data.
+	(data @env0:isKindOf: PyStrSurrogate) ifTrue: [
+		self ___isError___ ifFalse: [
+			"Strict UTF-8 refuses every lone surrogate, so this raises."
+			data encode: self encoding _: self errors].
+		text := data @env0:___backslashReplaced___].
+	(text @env0:isKindOf: CharacterCollection) ifFalse: [
 		^ TypeError ___signal___: 'write() argument must be str, not '
 			@env0:, (bytes ___pyTypeNameOf___: data)].
 	self ___isError___
-		ifTrue: [(builtins @env0:___instance___) ___consoleErrorWrite___: data]
-		ifFalse: [(builtins @env0:___instance___) ___consoleWrite___: data].
-	^ data @env0:size
+		ifTrue: [(builtins @env0:___instance___) ___consoleErrorWrite___: text]
+		ifFalse: [(builtins @env0:___instance___) ___consoleWrite___: text].
+	^ (data @env0:isKindOf: PyStrSurrogate)
+		ifTrue: [data @env0:___codePoints___ @env0:size]
+		ifFalse: [data @env0:size]
 
 ]
 

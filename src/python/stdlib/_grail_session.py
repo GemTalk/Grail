@@ -68,6 +68,10 @@ class SessionDict:
         # off variadic-arg forwarding.
         return self._dict().pop(key, default)
 
+    def setdefault(self, key, default=None):
+        # importlib._bootstrap's _BlockingOnManager, as CPython's.
+        return self._dict().setdefault(key, default)
+
     def clear(self):
         self._dict().clear()
 

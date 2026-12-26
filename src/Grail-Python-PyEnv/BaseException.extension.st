@@ -1730,7 +1730,11 @@ BaseException >> __str__ [
 		arg := argsArray @env0:at: 1.
 		"A str arg is the overwhelming majority and is already the answer.  An
 		instance of a str SUBCLASS is not: its __str__ decides, and str's own
-		answers an exact str."
+		answers an exact str.  One holding a lone surrogate (PyStrSurrogate)
+		is answered as it is, as CPython answers it: asUnicodeString refuses
+		it, so ``str(ValueError('x\udc80'))'' raised and a traceback read
+		``<exception str() failed>'' (#2976)."
+		(arg @env0:isKindOf: PyStrSurrogate) ifTrue: [^ arg].
 		arg @env0:___isExactPyStr___ ifTrue: [^ arg @env0:asUnicodeString].
 		"CPython's ``str(exc)'' for one arg is ``str(self.args[0])'' -- the
 		PYTHON str protocol.  Smalltalk #asString on a non-str arg answers its

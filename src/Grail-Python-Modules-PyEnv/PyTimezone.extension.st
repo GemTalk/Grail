@@ -207,8 +207,58 @@ PyTimezone >> __eq__: other [
 ]
 
 { #category : 'Grail-Equality' }
+PyTimezone >> __ge__: other [
+	"NotImplemented, as CPython's timezone answers every ordering comparison:
+	its richcompare handles only == and !=, so ``<'' between timezones is
+	the operator's TypeError.  Defined so the method is in the class dict, as
+	CPython's is (#3223)."
+
+	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Pickle' }
+PyTimezone >> __getinitargs__ [
+	"(offset,) or (offset, name): the arguments that rebuild this timezone,
+	as CPython's timezone answers (#3223).  The utc singleton answers its
+	offset alone, as __reduce__ pickles it: CPython's has no name, though
+	Grail's holds 'UTC' for tzname."
+
+	| name |
+	name := self @env0:dynamicInstVarAt: #_name.
+	^ (name @env0:isNil or: [self @env0:== (PyTimezone utc)])
+		ifTrue: [tuple @env0:withAll: { (self @env0:dynamicInstVarAt: #_offset) }]
+		ifFalse: [tuple @env0:withAll: { (self @env0:dynamicInstVarAt: #_offset). name }]
+
+]
+
+{ #category : 'Grail-Equality' }
+PyTimezone >> __gt__: other [
+	"NotImplemented; see __ge__: (#3223)."
+
+	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Equality' }
 PyTimezone >> __hash__ [
 	^ (self @env0:dynamicInstVarAt: #_offset) __hash__
+
+]
+
+{ #category : 'Grail-Equality' }
+PyTimezone >> __le__: other [
+	"NotImplemented; see __ge__: (#3223)."
+
+	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Equality' }
+PyTimezone >> __lt__: other [
+	"NotImplemented; see __ge__: (#3223)."
+
+	^ NotImplemented
 
 ]
 

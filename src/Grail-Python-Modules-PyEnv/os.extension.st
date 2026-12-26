@@ -468,6 +468,33 @@ os >> ___asCInt: anObject [
 
 ]
 
+{ #category : 'Grail-Filesystem' }
+os >> ___callFspath___: anObject [
+	"anObject.__fspath__(), looked up on its TYPE as CPython's PyOS_FSPath
+	does: the compiled method when its class chain has one, else the value
+	stored on the type as a class attribute (___fspathClassAttrOf___:).
+	Only sent once ___isPathLike___: has answered true.
+
+	A descriptor whose __get__ raises AttributeError leaves the object
+	without one, and CPython answers its ordinary refusal, with no context
+	(measured on 3.14).  The TypeError is signalled after the handler has
+	returned, never from inside it."
+
+	| fn bound missing |
+	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
+		@env0:notNil ifTrue: [^ anObject __fspath__].
+	fn := self ___fspathClassAttrOf___: anObject.
+	missing := false.
+	bound := [anObject ___typeAttrBound___: fn]
+		@env0:on: AttributeError
+		do: [:e | missing := true. e @env0:return: nil].
+	missing ifTrue: [
+		^ TypeError ___signal___: 'expected str, bytes or os.PathLike object, not '
+			@env0:, (anObject ___pyTypeNameForError___) @env0:asString].
+	^ bound ___pyCallValue___: #() kw: nil
+
+]
+
 { #category : 'Grail-File Descriptors' }
 os >> ___cPathFor: aPath [
 	"aPath as the NUL-terminated bytes libc takes (___pathBytes___:).  An embedded NUL would silently cut the path short in C, so it
@@ -726,7 +753,7 @@ os >> ___fsPath___: path [
 	Probes the whole class chain (___isPathLike___:) rather than the own
 	method dict, so a Path SUBCLASS that inherits __fspath__ is coerced too."
 
-	(self ___isPathLike___: path) ifTrue: [^ path __fspath__].
+	(self ___isPathLike___: path) ifTrue: [^ self ___callFspath___: path].
 	"A str holding a LONE SURROGATE -- which is how os.fsdecode spells an
 	undecodable byte (PEP 383) -- passes through as it is, like any other str.
 	It used to be turned into the escaped bytes as Latin-1 CHARACTERS here, so
@@ -785,6 +812,25 @@ os >> ___fsPathChecked___: aPath for: aFunctionName arg: anArgName accepting: an
 		^ ValueError ___signal___:
 			aFunctionName @env0:, ': embedded null character in ' @env0:, anArgName].
 	^ path
+
+]
+
+{ #category : 'Grail-Filesystem' }
+os >> ___fspathClassAttrOf___: anObject [
+	"The __fspath__ a Python instance's type holds as a CLASS ATTRIBUTE --
+	set on the class at runtime, or bound in its body to something other
+	than a def -- or nil.  A MagicMock is the common case: its type carries
+	a MagicProxy under every supported magic name, so ``mock.__fspath__()''
+	worked and ``os.fspath(mock)'' refused it (testmagicmethods
+	test_magic_methods_fspath).  None counts as absent, as it does in
+	PyOS_FSPath.  Only Python instances are asked: a str or bytes path never
+	carries one, and every filesystem call passes through here."
+
+	| fn |
+	(anObject @env0:isKindOf: PythonInstance) ifFalse: [^ nil].
+	fn := anObject ___classAttrDunder___: #'__fspath__'.
+	fn == None ifTrue: [^ nil].
+	^ fn
 
 ]
 
@@ -978,7 +1024,9 @@ os >> ___isPathLike___: anObject [
 	os.fspath(Path(...)) raised TypeError -- which is what stopped CPython's
 	zipfile from adding a file named by a Path (ZipInfo.from_file)."
 
-	^ (anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1) notNil
+	(anObject @env0:class @env0:whichClassIncludesSelector: #'__fspath__' environmentId: 1)
+		@env0:notNil ifTrue: [^ true].
+	^ (self ___fspathClassAttrOf___: anObject) notNil
 
 ]
 
@@ -2303,12 +2351,28 @@ os >> close: fd [
 
 	One a Grail file's fileno() handed out belongs to that file's GsFile, which
 	closes it; the file stays open over nothing, as CPython's does when its
-	descriptor is closed underneath it."
+	descriptor is closed underneath it.
 
-	| n |
+	One a socket's fileno() handed out belongs to its GsSocket, which closes
+	it, as _socket.close(fd) does: the socket object then fails with EBADF, as
+	CPython's does.  It was an uncatchable LookupError -- ___fd: admits a
+	socket's descriptor, which is not among os.open's -- and close(2) under
+	the GsSocket would have left it active over a number the next open
+	reuses."
+
+	| n sockets sock |
 	(FileIO ___closeOwnedDescriptor___: (self ___asCInt: fd)) ifTrue: [^ None].
 	n := self ___fd: fd.
-	self @env0:class ___openFds @env0:remove: n.
+	(self @env0:class ___openFds @env0:includes: n) ifFalse: [
+		sockets := Python @env0:at: #PyRawSocket otherwise: nil.
+		sock := sockets @env0:isNil
+			ifTrue: [nil]
+			ifFalse: [sockets @env0:___gsSocketForFd___: n].
+		sock @env0:notNil ifTrue: [
+			sockets @env0:___forgetFd___: n.
+			[sock @env0:close] @env0:on: Error do: [:e | e @env0:return: nil].
+			^ None]].
+	self @env0:class ___openFds @env0:remove: n ifAbsent: [nil].
 	self ___libc: #close with: { n }.
 	^ None
 
@@ -2419,7 +2483,7 @@ os >> fspath: path [
 	(self ___isPathLike___: path) ifTrue: [
 		"CPython checks what __fspath__ hands back, and names the class in
 		the refusal."
-		r := path __fspath__.
+		r := self ___callFspath___: path.
 		(self ___isStrOrBytes___: r) ifTrue: [^ r].
 		TypeError ___signal___: 'expected ' @env0:, (path ___pyTypeNameForError___) @env0:asString
 			@env0:, '.__fspath__() to return str or bytes, not '

@@ -3312,8 +3312,9 @@ class ClassFoundException(Exception):
     pass
 
 
-# CPython's, which carry ``positions'' beside the tuple fields.  It is None
-# here: Grail's frames carry a line number but no column range.
+# CPython's, which carry ``positions'' beside the tuple fields: a
+# dis.Positions, PEP 657's line and column range for the position the frame
+# or traceback entry is at.
 _Traceback = _namedtuple('_Traceback', 'filename lineno function code_context index')
 
 class Traceback(_Traceback):
@@ -3353,17 +3354,27 @@ def getframeinfo(frame, context=1):
     generated code, or a file that has gone -- rather than a plausible wrong
     line.
 
-    GRAIL: the record has no ``positions`` (3.11's column range): Grail's
-    frames carry a line number only.
+    ``positions`` is a dis.Positions, as CPython's is.  A traceback entry
+    carries its columns (tb_colno and tb_end_colno), and a live frame derives
+    them from the position it is at (_frame_positions).  Where neither can say,
+    the columns are None and the line is the record's own, which is what
+    CPython answers for an instruction with no position.
     """
     if hasattr(frame, 'tb_frame'):
         lineno = frame.tb_lineno
+        positions = (lineno, getattr(frame, 'tb_end_lineno', None),
+                     getattr(frame, 'tb_colno', None),
+                     getattr(frame, 'tb_end_colno', None))
         frame = frame.tb_frame
     else:
         lineno = getattr(frame, 'f_lineno', None)
+        positions = _frame_positions(frame)
     code = getattr(frame, 'f_code', None)
     if code is None or lineno is None:
         raise TypeError('{!r} is not a frame or traceback object'.format(frame))
+    if positions[0] is None:
+        positions = (lineno,) + tuple(positions[1:])
+    lineno = positions[0]
     filename = code.co_filename
     code_context = index = None
     if context > 0:
@@ -3373,20 +3384,28 @@ def getframeinfo(frame, context=1):
             start = max(0, min(lineno - 1 - context // 2, len(lines) - context))
             code_context = lines[start:start + context]
             index = lineno - 1 - start
-    return Traceback(filename, lineno, code.co_name, code_context, index)
+    import dis
+    return Traceback(filename, lineno, code.co_name, code_context, index,
+                     positions=dis.Positions(*positions))
+
+
+def _frame_positions(frame):
+    """(lineno, end_lineno, col_offset, end_col_offset) for the position a
+    live frame is at, as CPython's ``frame.f_code.co_positions()`` answers for
+    ``frame.f_lasti``.  Grail has no instructions to index, so the frame
+    derives it from the method and ip it is running (PyFrame >>
+    ___grailPositions___).  Nones for anything else answering to f_code."""
+    get = getattr(frame, '___grailPositions___', None)
+    if get is None:
+        return (None, None, None, None)
+    return tuple(get())
 
 
 def getouterframes(frame, context=1):
-    """The frame and all its callers, innermost first, as FrameInfo records.
-
-    GRAIL: ``code_context`` and ``index`` are always None.  Both require
-    reading the SOURCE LINE around the frame, and Grail's frames carry a
-    filename and a line number but no source loader for arbitrary
-    generated code -- getsource() is a stub for the same reason.  A
-    caller that only wants to know WHERE it is (the common case, and the
-    whole of ``[f[3] for f in inspect.stack()]``) is fully served; one
-    that wants to print the line is not, and gets None rather than a
-    plausible wrong line.
+    """The frame and all its callers, innermost first, as FrameInfo records:
+    each one is getframeinfo()'s record for the frame, with the frame in
+    front, as CPython builds them.  code_context and index are the source
+    lines around the frame's line, and None when its source cannot be read.
     """
     out = []
     f = frame
@@ -3396,14 +3415,8 @@ def getouterframes(frame, context=1):
     for _ in range(1000):
         if f is None:
             break
-        code = getattr(f, 'f_code', None)
-        out.append(FrameInfo(
-            f,
-            getattr(code, 'co_filename', '<grail>'),
-            getattr(f, 'f_lineno', 0),
-            getattr(code, 'co_name', '<unknown>'),
-            None,
-            None))
+        info = getframeinfo(f, context)
+        out.append(FrameInfo(f, *info, positions=info.positions))
         f = getattr(f, 'f_back', None)
     return out
 
@@ -3469,11 +3482,13 @@ def trace(context=1):
 
 
 _sentinel = object()
+_dunder_dict_of_class = type.__dict__["__dict__"].__get__
+_dunder_mro_of_class = type.__dict__["__mro__"].__get__
 
 
 def _static_getmro(klass):
     try:
-        return type.__getattribute__(klass, '__mro__')
+        return _dunder_mro_of_class(klass)
     except (AttributeError, TypeError):
         return (klass,)
 
@@ -3484,7 +3499,7 @@ def _getattr_static_class_dict(entry, cache):
     d = cache.get(id(entry))
     if d is None:
         try:
-            d = type.__getattribute__(entry, '__dict__')
+            d = _dunder_dict_of_class(entry)
         except (AttributeError, TypeError):
             d = {}
         cache[id(entry)] = d
@@ -4007,43 +4022,8 @@ def classify_class_attrs(cls):
     import types
 
     mro = getmro(cls)
-    # CPython takes ``getmro(type(cls))`` and drops type and object, leaving the
-    # metaclasses that actually define things -- for an enum, exactly
-    # (EnumType,).  Taken literally here that walks into GemStone's own
-    # metaclass chain (Class, Metaclass3, Module, Behavior), whose __dict__s and
-    # __getattr__ are not Python objects at all and blow up on contact.
-    #
-    # The metaclasses of the classes in the MRO are the same set for everything
-    # Grail can model, and are reachable without leaving Python: type(Color) and
-    # type(Enum) are both EnumType, type(object) is type, and type is dropped --
-    # so this yields (EnumType,) exactly as upstream.  It does NOT reproduce a
-    # metaclass HIERARCHY (``class MetaB(MetaA)`` would contribute only MetaB),
-    # nor the second base of ``class Meta3(Meta1, Meta2)``.
-    #
-    # So the metaclass's own MRO comes first, in CPython's order, keeping only
-    # the entries whose MRO reaches ``type``: a Python metaclass and its bases,
-    # Meta3, Meta1 and Meta2, and none of the GemStone classes an enum's
-    # EnumType leaks.  The order matters, since the last metaclass whose
-    # __getattr__ produces the value is credited with it
-    # (test_classify_VirtualAttribute_multi_classes, #3139).
-    metamro = []
-    try:
-        _meta_mro = getmro(type(cls))
-    except Exception:
-        _meta_mro = ()
-    for _m in _meta_mro:
-        if _m is type or _m is object:
-            continue
-        try:
-            if type in getmro(_m):
-                metamro.append(_m)
-        except Exception:
-            pass
-    for _c in (cls,) + tuple(mro):
-        _m = type(_c)
-        if _m is not type and _m is not object and _m not in metamro:
-            metamro.append(_m)
-    metamro = tuple(metamro)
+    metamro = getmro(type(cls)) # for attributes stored in the metaclass
+    metamro = tuple(cls for cls in metamro if cls not in (type, object))
     class_bases = (cls,) + mro
     all_bases = class_bases + metamro
     names = list(dir(cls))

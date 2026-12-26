@@ -82,7 +82,15 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 	does not (``range.start'') refuses with the instance's ``readonly
 	attribute''.  The exceptions', range's, slice's and property's were
 	method descriptors here, which pydoc and inspect call methods
-	(test_pydoc TestDescriptions)."
+	(test_pydoc TestDescriptions).
+
+	The frame's four are the fields PyFrame answers with a method; its others,
+	and a traceback's, are dynamic instVars with no method for a class read to
+	find.  ``type(frame).f_locals'' is test_inspect's getset example and
+	``timedelta.days'' its member one (test_excluding_predicates).  date's
+	year, month and day are listed once, under PyDate, so ``datetime.year is
+	date.year'' as in CPython, while time and datetime each have their own
+	hour to fold."
 
 	^ #(
 		#(#Integer #real #getset 'the real part of a complex number')
@@ -97,6 +105,28 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#FileIO #closefd #getset 'True if the file descriptor will be closed by close().')
 		#(#FileIO #mode #getset 'String giving the file mode')
 		#(#FileIO #'_blksize' #getset 'Stat st_blksize if available')
+		#(#PyFrame #'f_back' #getset nil)
+		#(#PyFrame #'f_locals' #getset 'Return the mapping used by the frame to look up local variables.')
+		#(#PyFrame #'f_lineno' #getset 'Return the current line number in the frame.')
+		#(#PyFrame #'f_globals' #getset 'Return the global variables in the frame.')
+		#(#PyTimedelta #days #member 'Number of days.')
+		#(#PyTimedelta #seconds #member 'Number of seconds (>= 0 and less than 1 day).')
+		#(#PyTimedelta #microseconds #member 'Number of microseconds (>= 0 and less than 1 second).')
+		#(#PyDate #year #getset nil)
+		#(#PyDate #month #getset nil)
+		#(#PyDate #day #getset nil)
+		#(#PyTime #hour #getset nil)
+		#(#PyTime #minute #getset nil)
+		#(#PyTime #second #getset nil)
+		#(#PyTime #microsecond #getset nil)
+		#(#PyTime #tzinfo #getset nil)
+		#(#PyTime #fold #getset nil)
+		#(#PyDateTime #hour #getset nil)
+		#(#PyDateTime #minute #getset nil)
+		#(#PyDateTime #second #getset nil)
+		#(#PyDateTime #microsecond #getset nil)
+		#(#PyDateTime #tzinfo #getset nil)
+		#(#PyDateTime #fold #getset nil)
 		#(#Interval #start #member nil)
 		#(#Interval #stop #member nil)
 		#(#Interval #step #member nil)
@@ -135,7 +165,24 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#UnicodeTranslateError #object #member 'exception object')
 		#(#UnicodeTranslateError #start #member 'exception start')
 		#(#UnicodeTranslateError #end #member 'exception end')
-		#(#UnicodeTranslateError #reason #member 'exception reason'))
+		#(#UnicodeTranslateError #reason #member 'exception reason')
+		#(#memoryview #obj #getset 'The underlying object of the memoryview.')
+		#(#memoryview #nbytes #getset 'The amount of space in bytes that the array would use in
+ a contiguous representation.')
+		#(#memoryview #readonly #getset 'A bool indicating whether the memory is read only.')
+		#(#memoryview #itemsize #getset 'The size in bytes of each element of the memoryview.')
+		#(#memoryview #format #getset 'A string containing the format (in struct module style)
+ for each element in the view.')
+		#(#memoryview #ndim #getset 'An integer indicating how many dimensions of a multi-dimensional
+ array the memory represents.')
+		#(#memoryview #shape #getset 'A tuple of ndim integers giving the shape of the memory
+ as an N-dimensional array.')
+		#(#memoryview #strides #getset 'A tuple of ndim integers giving the size in bytes to access
+ each element for each dimension of the array.')
+		#(#memoryview #suboffsets #getset 'A tuple of integers used internally for PIL-style arrays.')
+		#(#memoryview #'c_contiguous' #getset 'A bool indicating whether the memory is C contiguous.')
+		#(#memoryview #'f_contiguous' #getset 'A bool indicating whether the memory is Fortran contiguous.')
+		#(#memoryview #contiguous #getset 'A bool indicating whether the memory is contiguous.'))
 ]
 
 { #category : 'Grail-Instance Creation' }
@@ -884,12 +931,13 @@ UnboundMethod >> ___docForClass___: aClass [
 
 { #category : 'Grail-Error Messages' }
 UnboundMethod >> ___doesNotApplyMessageFor: anObject [
-	"descr_check's words (Objects/descrobject.c:80-90)."
+	"descr_check's words (Objects/descrobject.c:80-90), naming anObject's type
+	by its tp_name: 'type' for a class, whose Smalltalk class has no __name__."
 
 	^ 'descriptor ''' @env0:, selector @env0:asString
 		@env0:, ''' for ''' @env0:, self @env0:___descriptorTypeName___
 		@env0:, ''' objects doesn''t apply to a '''
-		@env0:, anObject @env0:class @env1:__name__ @env0:asString @env0:, ''' object'
+		@env0:, anObject ___pyTypeNameForError___ @env0:asString @env0:, ''' object'
 
 ]
 
@@ -1941,12 +1989,13 @@ UnboundMethod >> ___refusesForeignSlotReceiver___: anObject [
 
 { #category : 'Grail-Error Messages' }
 UnboundMethod >> ___requiresMessageFor: anObject [
-	"wrapperdescr_call's words (Objects/descrobject.c:556-562)."
+	"wrapperdescr_call's words (Objects/descrobject.c:556-562), naming
+	anObject's type by its tp_name, as ___doesNotApplyMessageFor: does."
 
 	^ 'descriptor ''' @env0:, selector @env0:asString
 		@env0:, ''' requires a ''' @env0:, self @env0:___descriptorTypeName___
 		@env0:, ''' object but received a '''
-		@env0:, anObject @env0:class @env1:__name__ @env0:asString @env0:, ''''
+		@env0:, anObject ___pyTypeNameForError___ @env0:asString @env0:, ''''
 
 ]
 
