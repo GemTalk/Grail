@@ -36,9 +36,13 @@ def import_module(name, package=None):
     """Import a module by dotted name and return the module object.
 
     GRAIL: delegates back through Python's ``__import__`` builtin,
-    which in turn routes through the Smalltalk loader.  The
-    ``fromlist`` workaround in CPython is reproduced here so the
-    leaf module is returned for dotted names.
+    which in turn routes through the Smalltalk loader, and answers the
+    module sys.modules holds under the name, as CPython's ``_gcd_import``
+    does.  It used to pass the leaf's name as ``fromlist``, which made the
+    import read that name from the module it had just imported, and that
+    read is what loads a module importlib.util.LazyLoader made lazy: the
+    import loaded it.  A module the import left out of sys.modules is
+    reached through its parents, as the old way reached it.
 
     A RELATIVE name is resolved against ``package`` exactly as CPython
     does.  It used to have its dots stripped and ``package`` ignored, so
@@ -55,11 +59,16 @@ def import_module(name, package=None):
                 break
             level += 1
         name = _resolve_name(name[level:], package, level)
-    parts = name.split('.')
     # __import__ ignores the globals/locals args for an absolute import, and
     # Grail has no locals() builtin, so pass None rather than globals()/locals().
-    mod = __import__(name, None, None, [parts[-1]])
-    return mod
+    mod = __import__(name, None, None, ())
+    import sys as _sys
+    try:
+        return _sys.modules[name]
+    except KeyError:
+        for part in name.split('.')[1:]:
+            mod = getattr(mod, part)
+        return mod
 
 
 def invalidate_caches():
