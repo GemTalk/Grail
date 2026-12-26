@@ -55,6 +55,19 @@ DescriptorFile >> fileDescriptor [
 
 ]
 
+{ #category : 'Grail-Accessing' }
+DescriptorFile >> fileSize [
+
+	"Where lseek puts the end of the file, as GsFile answers it, leaving the
+	position where it was: FileIO's end-relative seek checks its target
+	against it before it moves."
+
+	| here |
+	here := self position.
+	^ [self seekFromEnd: 0] ensure: [self position: here]
+
+]
+
 { #category : 'Grail-Writing' }
 DescriptorFile >> flush [
 

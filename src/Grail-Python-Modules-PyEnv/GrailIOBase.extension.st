@@ -175,24 +175,40 @@ GrailIOBase >> ___ioReadlines___: aHint [
 
 { #category : 'Grail-Private' }
 GrailIOBase >> ___ioSeek___: pos whence: whence [
-	"seek(pos, whence=0): 0=set, 1=cur, 2=end.  Byte offsets."
+	"FileIO.seek(pos, whence=0): 0=set, 1=cur, 2=end, in bytes, answering the
+	new position.  Both arguments are indexes, as in CPython: whence is
+	converted first (Argument Clinic's ``int''), pos after the closed check
+	(portable_lseek), so a float, a str or a list is CPython's TypeError, and
+	an object with __index__ is its int.  They used to reach the GsFile as
+	they came, and ``f.seek(0.0)'' ended the program with an OutOfRange no
+	except can catch (#3245).
 
-	| f |
+	What lseek(2) refuses -- a position before the start of the file, a whence
+	that is not 0, 1 or 2 -- is its OSError, EINVAL.  The buffered and text
+	files check whence themselves first (GrailBufferedIOBase, TextIOWrapper).
+	GsFile has no SEEK_DATA or SEEK_HOLE, which Linux's lseek takes as 3 and 4."
+
+	| where offset f target |
+	where := whence ___asIndex___.
 	self _checkOpen.
 	self ___checkDescriptor___.
+	offset := pos ___asIndex___.
 	f := self @env0:dynamicInstVarAt: #_gsfile.
-	whence @env0:= 0 ifTrue: [
-		pos @env0:< 0 ifTrue: [
-			ValueError ___signal___: ('negative seek position ' @env0:, pos @env0:printString)].
-		f @env0:position: pos]
-	ifFalse: [whence @env0:= 1 ifTrue: [
-		"GsFile seekFromCurrent: rejects negative offsets; skip: does a
-		proper relative seek in both directions."
-		f @env0:skip: pos]
-	ifFalse: [whence @env0:= 2 ifTrue: [f @env0:seekFromEnd: pos]
-	ifFalse: [
-		ValueError ___signal___: 'whence must be 0, 1, or 2'
-	]]].
+	where @env0:= 0
+		ifTrue: [target := offset]
+		ifFalse: [where @env0:= 1
+			ifTrue: [target := f @env0:position @env0:+ offset]
+			ifFalse: [where @env0:= 2
+				ifTrue: [target := f @env0:fileSize @env0:+ offset]
+				ifFalse: [^ (os instance) ___signalErrno: 22]]].
+	target @env0:< 0 ifTrue: [^ (os instance) ___signalErrno: 22].
+	where @env0:= 0
+		ifTrue: [f @env0:position: target]
+		ifFalse: [where @env0:= 1
+			"GsFile seekFromCurrent: rejects negative offsets; skip: does a
+			proper relative seek in both directions."
+			ifTrue: [f @env0:skip: offset]
+			ifFalse: [f @env0:seekFromEnd: offset]].
 	^ f @env0:position
 
 ]
@@ -205,7 +221,11 @@ GrailIOBase >> ___ioTruncate___: size [
 	position where it was.  The GsFile's buffered writes go first, so the
 	descriptor holds them; flushing a file open for reading and writing moves
 	the GsFile to the end of what it had read ahead, so the position is put
-	back.  It used to refuse outright (test_fileio testTruncate)."
+	back.  It used to refuse outright (test_fileio testTruncate).
+
+	A size is an index, converted after the writable check as CPython's is,
+	and what answers is the object given, as CPython's truncate answers
+	posobj: ``f.truncate(True)'' is True."
 
 	| gsfile position length |
 	self _checkWritable.
@@ -213,11 +233,12 @@ GrailIOBase >> ___ioTruncate___: size [
 	position := self tell.
 	gsfile @env0:flush.
 	gsfile @env0:position: position.
-	length := (size == nil or: [size == None])
-		ifTrue: [position]
-		ifFalse: [size ___asIndex___].
+	(size == nil or: [size == None]) ifTrue: [
+		(os instance) ftruncate: self fileno _: position.
+		^ position].
+	length := size ___asIndex___.
 	(os instance) ftruncate: self fileno _: length.
-	^ length
+	^ size
 
 ]
 
@@ -672,7 +693,11 @@ GrailIOBase >> read [
 
 { #category : 'Grail-Reading' }
 GrailIOBase >> read: n [
-	^ self ___ioRead___: n
+	"read(size=-1).  The size is converted before anything is checked, as
+	Argument Clinic converts it: a float is a TypeError even on a file not
+	open for reading (#3245)."
+
+	^ self ___ioRead___: (n ___asSizeOr: -1)
 
 ]
 
@@ -691,7 +716,9 @@ GrailIOBase >> readline [
 
 { #category : 'Grail-Reading' }
 GrailIOBase >> readline: limit [
-	^ self ___ioReadline___: limit
+	"readline(size=-1), the size converted first as read:'s is."
+
+	^ self ___ioReadline___: (limit ___asSizeOr: -1)
 
 ]
 
@@ -706,8 +733,9 @@ GrailIOBase >> readlines [
 
 { #category : 'Grail-Reading' }
 GrailIOBase >> readlines: aHint [
+	"readlines(hint=-1), the hint converted first as read:'s size is."
 
-	^ self ___ioReadlines___: aHint
+	^ self ___ioReadlines___: (aHint ___asSizeOr: -1)
 
 ]
 

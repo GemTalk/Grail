@@ -238,6 +238,46 @@ TextIOWrapper >> ___ioReadline___: limit [
 
 ]
 
+{ #category : 'Grail-Position' }
+TextIOWrapper >> ___ioSeek___: pos whence: whence [
+	"seek(cookie, whence=0) as _io_TextIOWrapper_seek_impl takes it.  whence
+	is an index.  A text file's position is an opaque cookie, so it moves
+	relative to the current position or the end only by 0 -- anything else is
+	UnsupportedOperation -- and whence is a ValueError unless 0, 1 or 2.  An
+	absolute cookie is compared with 0 by Python's < (a str or an object with
+	only __index__ is the TypeError that comparison raises), taken through
+	int() -- seek(1.5) goes to 1 -- and answered as given.
+
+	The byte seek under it took every argument as it came, so seek(0.0) ended
+	the program with an OutOfRange no except can catch, and seek(1, 1) moved
+	(#3245)."
+
+	| where cookie |
+	where := whence ___asIndex___.
+	self _checkOpen.
+	where @env0:= 1 ifTrue: [
+		(pos __eq__: 0) ___isTruthy___ ifFalse: [
+			^ UnsupportedOperation ___signal___: 'can''t do nonzero cur-relative seeks'].
+		^ super ___ioSeek___: 0 whence: 1].
+	where @env0:= 2 ifTrue: [
+		(pos __eq__: 0) ___isTruthy___ ifFalse: [
+			^ UnsupportedOperation ___signal___: 'can''t do nonzero end-relative seeks'].
+		^ super ___ioSeek___: 0 whence: 2].
+	where @env0:= 0 ifFalse: [
+		^ ValueError ___signal___: 'invalid whence (' @env0:, where @env0:printString
+			@env0:, ', should be 0, 1 or 2)'].
+	(pos __lt__: 0) ___isTruthy___ ifTrue: [
+		^ ValueError ___signal___: 'negative seek position ' @env0:, pos __repr__ @env0:asString].
+	cookie := (pos isKindOf: Integer)
+		ifTrue: [pos]
+		ifFalse: [(pos @env0:class @env0:whichClassIncludesSelector: #__int__ environmentId: 1) == nil
+			ifTrue: [pos ___asIndex___]
+			ifFalse: [pos __int__]].
+	super ___ioSeek___: cookie whence: 0.
+	^ pos
+
+]
+
 { #category : 'Grail-Reading' }
 TextIOWrapper >> ___newlinesIn___: raw atEnd: atEnd [
 	"raw, bytes just read from the file, with this file's newline argument

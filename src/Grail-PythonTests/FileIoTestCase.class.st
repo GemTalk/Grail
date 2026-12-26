@@ -387,7 +387,7 @@ FileIoTestCase >> testSeekTell [
 	self removeFile: (self tmp: 'fileio_seek.txt').
 	result := self eval: 'with open("$TMP/fileio_seek.txt", "w") as f:
     f.write("0123456789")
-g = open("$TMP/fileio_seek.txt")
+g = open("$TMP/fileio_seek.txt", "rb")
 p0 = g.tell()
 g.seek(4)
 p4 = g.tell()
@@ -396,7 +396,7 @@ pend = g.seek(0, 2)
 back = g.seek(-3, 1)
 tail = g.read()
 g.close()
-p0 == 0 and p4 == 4 and mid == "45" and pend == 10 and back == 7 and tail == "789"'.
+p0 == 0 and p4 == 4 and mid == b"45" and pend == 10 and back == 7 and tail == b"789"'.
 	self assert: result
 
 ]
