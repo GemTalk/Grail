@@ -1503,7 +1503,10 @@ def _signature_from_class(cls, **kwargs):
       2. otherwise the ``__new__'' or ``__init__'' of the first class in the
          MRO whose ``__dict__'' holds either, when the class has a user-defined
          one (_signature_get_user_defined_method);
-      3. otherwise the signature of ``object'', ``()'', for a class that
+      3. otherwise the ``__text_signature__'' of the first class in the MRO,
+         short of object, whose docstring opens with one, its names read in
+         that class's module;
+      4. otherwise the signature of ``object'', ``()'', for a class that
          inherits both methods from it, and a ValueError for anything else.
 
     Each method is read raw and bound as the call binds it (_descriptor_get),
@@ -1518,7 +1521,7 @@ def _signature_from_class(cls, **kwargs):
     Two GRAIL departures, both answering None so that signature() goes on to
     its next source.  A method Grail knows no parameters of -- a native one
     reading as a function with no parameter spec -- has an unknown signature,
-    where CPython reads its text.  And step 3 is taken only when every class in
+    where CPython reads its text.  And step 4 is taken only when every class in
     the chain is written in Python: a native one (json.JSONEncoder) can take
     arguments and show neither method.
     """
@@ -1537,6 +1540,17 @@ def _signature_from_class(cls, **kwargs):
             return _known(_signature_bound_method(signature(new, **kwargs)))
         elif init is not None and '__init__' in base.__dict__:
             return _known(signature(init, **kwargs))
+    # Neither method of its own: the first class in the MRO, short of object,
+    # whose docstring opens with a signature, read with that class's module's
+    # names (test_base_class_have_text_signature).
+    for base in mro[:-1]:
+        try:
+            text_sig = base.__text_signature__
+        except AttributeError:
+            pass
+        else:
+            if text_sig:
+                return _signature_fromstr(Signature, base, text_sig)
     stop = mro.index(type) if type in mro else len(mro) - 1
     if not all(hasattr(base, '___pyDefinedClass___') for base in mro[:stop]):
         return None

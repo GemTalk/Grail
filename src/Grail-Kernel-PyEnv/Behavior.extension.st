@@ -1401,6 +1401,64 @@ Behavior >> ___grailSuperImplements___: aSelector [
 ]
 
 { #category : 'Grail-Reflection' }
+Behavior >> ___grailTextSignature___ [
+	"``cls.__text_signature__'': the signature a class's docstring opens with,
+	as CPython's type getset reads it (_PyType_GetTextSignatureFromInternalDoc),
+	or None.  The docstring has to begin with the class's own name, an open
+	parenthesis, and run to the first ``)\n--\n\n''; a blank line before that
+	means there is none.  ``A(x, y=2)\n--\n\nDoc.'' answers '(x, y=2)'.
+
+	For ANY class, Python ones included: inspect.signature of a class with
+	neither __new__ nor __init__ of its own reads the first base that has one,
+	and resolves its names in that base's module (test_inspect
+	test_base_class_have_text_signature).  Read as a value before the class's
+	own namespace (Object >> ___pyAttrLoad___), because CPython's getset is a
+	data descriptor on type: a class attribute of the name does not change
+	what the class answers, only what its instances find.  Hence a private
+	name: a class-body ``__text_signature__ = ...'' compiles to an accessor of
+	that name on the class's metaclass, which would shadow a method called
+	__text_signature__ here.
+
+	Two departures, both of docstrings Grail does not have.  CPython reads the
+	docstring the class was CREATED with, so reassigning __doc__ later changes
+	nothing; this reads the current one.  And a built-in type's text lives in
+	its C docstring, which Grail's built-ins do not carry (``list'' answers
+	None here, '(iterable=(), /)' in CPython): inspect reads those from
+	_grail_text_signatures instead."
+
+	| doc name dot marker i last |
+	doc := [self @env1:___pyAttrLoad___: #'__doc__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(doc @env0:isKindOf: CharacterCollection) ifFalse: [^ None].
+	name := [self @env1:___pyAttrLoad___: #'__name__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(name @env0:isKindOf: CharacterCollection) ifFalse: [^ None].
+	"Only the last component of a dotted name, as find_signature takes it."
+	dot := 0.
+	name @env0:size @env0:to: 1 by: -1 do: [:k |
+		(dot == 0 and: [(name @env0:at: k) == $.]) ifTrue: [dot := k]].
+	dot @env0:> 0 ifTrue: [name := name @env0:copyFrom: dot @env0:+ 1 to: name @env0:size].
+	(doc @env0:size @env0:> name @env0:size
+		and: [(doc @env0:at: name @env0:size @env0:+ 1) == $(
+		and: [(doc @env0:copyFrom: 1 to: name @env0:size) @env0:= name]]) ifFalse: [^ None].
+	marker := String @env0:withAll:
+		{ $). Character @env0:lf. $-. $-. Character @env0:lf. Character @env0:lf }.
+	last := doc @env0:size @env0:- marker @env0:size @env0:+ 1.
+	i := name @env0:size @env0:+ 1.
+	[i @env0:<= doc @env0:size] whileTrue: [
+		((doc @env0:at: i) == $)
+			and: [i @env0:<= last
+			and: [(doc @env0:copyFrom: i to: i @env0:+ marker @env0:size @env0:- 1) @env0:= marker]])
+				ifTrue: [^ doc @env0:copyFrom: name @env0:size @env0:+ 1 to: i].
+		((doc @env0:at: i) == Character @env0:lf
+			and: [i @env0:< doc @env0:size
+			and: [(doc @env0:at: i @env0:+ 1) == Character @env0:lf]]) ifTrue: [^ None].
+		i := i @env0:+ 1].
+	^ None
+
+]
+
+{ #category : 'Grail-Reflection' }
 Behavior >> ___grailVisibleSuperclass___: il [
 	"The nearest Smalltalk superclass Python can see as a base -- the
 	receiver's superclass, walked past every class __mro__ leaves out
