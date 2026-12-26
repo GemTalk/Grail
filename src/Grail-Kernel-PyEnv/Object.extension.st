@@ -12523,6 +12523,96 @@ Object >> ___grailEmptyClassHolder___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailEmptyNameAlongMroOf: aClass [
+	"The raw value the first class along aClass's MRO keeps under '', or nil
+	when none keeps one (#2763).
+
+	Read as attributes: a class answers __mro__ and __dict__ through its
+	attribute read, not as methods of those names.  Guarded: a class whose
+	dicts cannot be asked keeps nothing."
+
+	^ [ | d |
+		(aClass ___pyAttrLoad___: #'__mro__') @env0:do: [:c |
+			d := c ___pyAttrLoad___: #'__dict__'.
+			(d __contains__: '') ifTrue: [^ d __getitem__: '']].
+		nil] @env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailEmptyNameDelete___ [
+	"``delattr(obj, '')'': remove the value ___pyAttrStore___:put: kept under ''
+	in the object's __dict__ (#2763), or raise the miss a read of '' raises, as
+	CPython's delete does -- except for a module, whose delete miss CPython
+	words as ``'module' object'' where its read names the module."
+
+	| d |
+	d := self __dict__.
+	(d __contains__: '') ifFalse: [
+		(self @env0:isKindOf: module) ifTrue: [
+			^ AttributeError ___signal___: '''module'' object has no attribute '''''].
+		^ self ___grailEmptyNameMiss___].
+	d __delitem__: ''.
+	^ self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailEmptyNameMiss___ [
+	"The AttributeError for an attribute named '' that is not there.
+
+	CPython's own words, by receiver kind -- the Smalltalk class name and an
+	invented ``(empty name)'' matched none of them, and test_pickle's
+	test_find_class compares ``module 'math' has no attribute ''''."
+
+	^ AttributeError ___signal___: ((self @env0:isKindOf: module)
+		ifTrue: ['module ''' @env0:, ([(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
+				@env0:on: AbstractException do: [:ex | ex @env0:return: '?'])
+			@env0:, ''' has no attribute ''''']
+		ifFalse: [(self @env0:isKindOf: Behavior)
+			ifTrue: ['type object ''' @env0:, ([(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
+					@env0:on: AbstractException do: [:ex | ex @env0:return: self @env0:name @env0:asString])
+				@env0:, ''' has no attribute ''''']
+			ifFalse: ['''' @env0:, self ___pyTypeNameForError___ @env0:asString
+				@env0:, ''' object has no attribute ''''']])
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailEmptyNameValue___ [
+	"What an attribute read of '' answers, or nil when nothing answers it.
+
+	The VM cannot hold an empty dynamic-instVar name, so an instance or a module
+	keeps '' in the overflow dict with the non-string keys (PyInstanceDict >>
+	___isNamespaceStringKey___:, #2763).  A CLASS keeps it in its own dict,
+	which setattr already reached.
+
+	An instance reads in CPython's generic order: a value found along its
+	class's MRO answers first when it is a data descriptor, then the
+	instance's own dict, then that value, bound as any class attribute read
+	through an instance is (___classChainValue___:).  A class reads along its
+	own MRO and binds what it finds as a read off a class does (a classmethod
+	binds to it); its metaclass is not asked.
+
+	Guarded: an object that cannot have dynamic instVars keeps nothing."
+
+	| cv ov |
+	(self @env0:isKindOf: Behavior) ifTrue: [
+		cv := self ___grailEmptyNameAlongMroOf: self.
+		cv == nil ifTrue: [^ nil].
+		^ self ___classChainValue___: cv].
+	cv := self ___grailEmptyNameAlongMroOf: self @env0:class.
+	(cv ~~ nil and: [self ___isDataDescriptorValue___: cv])
+		ifTrue: [^ self ___descriptorGet___: cv].
+	ov := [self @env0:dynamicInstVarAt: #'___nonStringNamespaceKeys___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(ov ~~ nil and: [ov @env0:includesKey: '']) ifTrue: [^ ov @env0:at: ''].
+	cv == nil ifTrue: [^ nil].
+	^ self ___classChainValue___: cv
+
+]
+
 { #category : 'Grail-Class Attr Overlay' }
 Object >> ___grailEndClassBuild___ [
 	"Clear the under-construction mark.  Emitted at the close of the cold-build
@@ -18427,6 +18517,10 @@ Object >> ___pyAttrDelete___: aName [
 	store (see [[___dynInstVars___-on-metaclass]]) if/when that lands."
 
 	| sym owned enumCls rec isDef |
+	"An attribute NAMED '' is kept in the object's __dict__, not as a dynamic
+	instVar (___pyAttrStore___:put:, #2763)."
+	(aName @env0:size == 0 and: [(self isKindOf: Behavior) not]) ifTrue: [
+		^ self ___grailEmptyNameDelete___].
 	sym := aName @env0:asSymbol.
 	(self isKindOf: Behavior) ifTrue: [
 		"``del Cls.__dict__'' is the store's refusal (see ___pyAttrStore___:put:):
@@ -18762,19 +18856,10 @@ Object >> ___pyAttrLoad___: aSym [
 	AttributeError, not the uncatchable GemStone ``instVar names cannot be
 	empty symbol'' that ``dynamicInstVarAt: #''''`` below would signal."
 	(aSym @env0:size @env0:= 0) ifTrue: [
-		"CPython's own words, by receiver kind -- the Smalltalk class name and
-		an invented ``(empty name)'' matched none of them, and test_pickle's
-		test_find_class compares ``module 'math' has no attribute ''''."
-		^ AttributeError ___signal___: ((self @env0:isKindOf: module)
-			ifTrue: ['module ''' @env0:, ([(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: '?'])
-				@env0:, ''' has no attribute ''''']
-			ifFalse: [(self @env0:isKindOf: Behavior)
-				ifTrue: ['type object ''' @env0:, ([(self @env1:___pyAttrLoad___: #'__name__') @env0:asString]
-						@env0:on: AbstractException do: [:ex | ex @env0:return: self @env0:name @env0:asString])
-					@env0:, ''' has no attribute ''''']
-				ifFalse: ['''' @env0:, self ___pyTypeNameForError___ @env0:asString
-					@env0:, ''' object has no attribute ''''']])].
+		"Unless the object's dict holds '' (setattr(obj, '', v) or
+		``obj.__dict__[''] = v'', #2763): then the read answers it."
+		self ___grailEmptyNameValue___ @env0:ifNotNil: [:v | ^ v].
+		^ self ___grailEmptyNameMiss___].
 	"``__weakref__'': CPython's getset_descriptor, which a class's __dict__ now
 	lists (___grailGetSetDescriptor___:) and dir() therefore reports.  Read
 	off a class it answers that descriptor, inherited from the class that
@@ -20269,6 +20354,9 @@ Object >> ___pyAttrLoadForeignKeys___: aSym else: aBlock [
 	| ov name h hits raw |
 	ov := self @env0:dynamicInstVarAt: #'___nonStringNamespaceKeys___'.
 	(ov == nil or: [ov @env0:isEmpty]) ifTrue: [^ aBlock value].
+	"'' is no dynamic-instVar name the VM accepts; the ordinary read finds it
+	in this same overflow (___grailEmptyNameValue___, #2763)."
+	aSym @env0:size == 0 ifTrue: [^ aBlock value].
 	(self @env0:dynamicInstVarAt: aSym) == nil ifFalse: [^ aBlock value].
 	((self ___respondsTo___: #'___pyHasSlots___')
 		and: [(self ___pySlotIndexFor___: aSym) @env0:~= 0]) ifTrue: [^ aBlock value].
@@ -20420,6 +20508,12 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			^ aValue].
 		(self isKindOf: module) ifTrue: [
 			^ AttributeError ___signal___: 'readonly attribute']].
+	"An attribute NAMED '' goes where ``obj.__dict__['']'' puts it: the VM
+	refuses an empty dynamic-instVar name, uncatchably (#2763).  A class keeps
+	the refusal it has."
+	(aName @env0:size == 0 and: [(self isKindOf: Behavior) not]) ifTrue: [
+		self __dict__ __setitem__: aName _: aValue.
+		^ aValue].
 	(self isKindOf: Behavior) ifTrue: [
 		| setterSym getterSym |
 		"``Cls.x = v'' is type(Cls).__setattr__(Cls, 'x', v): a METACLASS that
