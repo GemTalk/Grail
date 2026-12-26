@@ -2118,6 +2118,15 @@ module >> __loader__ [
 
 { #category : 'Grail-Accessors' }
 module >> __loader__: aValue [
+	"``m.__loader__ = v''.  An imported module holds its loader in a dynamic
+	instVar (importlib class >> ___initModuleAttrsFrom___:on:), which a read
+	finds before this dictionary, so the store goes there when it is set:
+	writing only the dictionary left every imported module answering the
+	loader it was imported with, and importlib.util.LazyLoader's exec_module
+	could not hand a module its real loader."
+
+	(self @env0:dynamicInstVarAt: #'__loader__') == nil
+		ifFalse: [^ self @env0:dynamicInstVarAt: #'__loader__' put: aValue].
 	self @env0:at: #__loader__ put: aValue
 
 ]
@@ -2363,6 +2372,11 @@ module >> __spec__ [
 
 { #category : 'Grail-Accessors' }
 module >> __spec__: aValue [
+	"``m.__spec__ = v'', where a read finds it: in the dynamic instVar an
+	imported module holds its spec in, as module >> __loader__: says."
+
+	(self @env0:dynamicInstVarAt: #'__spec__') == nil
+		ifFalse: [^ self @env0:dynamicInstVarAt: #'__spec__' put: aValue].
 	self @env0:at: #__spec__ put: aValue
 
 ]

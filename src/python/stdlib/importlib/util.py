@@ -3,6 +3,8 @@
 # package, which is itself a stub over Grail's Smalltalk loader.
 
 import _imp
+import sys
+import types
 
 from . import find_spec, spec_from_loader, ModuleSpec, _ModuleSpec, _Loader
 # pyclbr reads a module by it, as CPython's importlib.util re-exports it.
@@ -10,7 +12,13 @@ from . import _find_spec_from_path
 from . import _resolve_name
 # spec_from_file_location picks this loader for a source file, as
 # CPython's does; test_importlib reads it from that function's globals.
-from .machinery import SOURCE_SUFFIXES, SourceFileLoader
+# The suffixes are private here: CPython's importlib.util has no
+# SOURCE_SUFFIXES, and test_importlib's check of __all__ counts every public
+# name.
+from .machinery import SOURCE_SUFFIXES as _SOURCE_SUFFIXES, SourceFileLoader
+# LazyLoader's base, and in __all__, as in CPython (there from importlib._abc,
+# which Grail's importlib.abc is).
+from .abc import Loader
 
 
 # CPython 3.14's bytecode magic, made from _imp's token as CPython's
@@ -56,7 +64,7 @@ def spec_from_file_location(name, location=None, *, loader=None,
     if loader is None:
         # CPython picks a loader by the location's suffix and answers None
         # when none takes it -- no location at all, or ``spam.eggs''.
-        if not location.endswith(tuple(SOURCE_SUFFIXES)):
+        if not location.endswith(tuple(_SOURCE_SUFFIXES)):
             return None
         loader = SourceFileLoader(name, location)
     if submodule_search_locations is _POPULATE:
@@ -372,3 +380,136 @@ def source_hash(source_bytes):
                         % type(source_bytes).__name__) from None
     key = int.from_bytes(MAGIC_NUMBER, 'little')
     return _siphash13(key, 0, data).to_bytes(8, 'little')
+
+
+class _LazyModule(types.ModuleType):
+
+    """A subclass of the module type which triggers loading upon attribute access.
+
+    CPython 3.14.8's, but for how it stops: CPython's, once loaded, sets the
+    module's class back to the one it had, so this method is never called on
+    it again.  Grail cannot change the class of an object that is ``self``
+    in a running method, which the module is here (GemStone's
+    rtErrCantBecomeSelfOnStack, #2878).  So a Grail module keeps this class
+    once loaded, notes in its loader_state that it is, and every later
+    attribute read is answered by the class it had.  The difference shows in
+    ``type(module)``, and in the cost of each read."""
+
+    def __getattribute__(self, attr):
+        """Trigger the load of the module and return the attribute."""
+        __spec__ = object.__getattribute__(self, '__spec__')
+        loader_state = __spec__.loader_state
+        # GRAIL: CPython names this local __class__, which a Grail method
+        # cannot bind (#3282).
+        module_class = loader_state['__class__']
+        # GRAIL: loaded already, CPython's swapped class.
+        if loader_state['is_loaded']:
+            return module_class.__getattribute__(self, attr)
+        with loader_state['lock']:
+            # Only the first thread to get the lock should trigger the load
+            # and reset the module's class. The rest can now getattr().
+            if not loader_state['is_loaded']:
+                # Reentrant calls from the same thread must be allowed to proceed without
+                # triggering the load again.
+                # exec_module() and self-referential imports are the primary ways this can
+                # happen, but in any case we must return something to avoid deadlock.
+                if loader_state['is_loading']:
+                    return module_class.__getattribute__(self, attr)
+                loader_state['is_loading'] = True
+
+                __dict__ = module_class.__getattribute__(self, '__dict__')
+
+                # All module metadata must be gathered from __spec__ in order to avoid
+                # using mutated values.
+                # Get the original name to make sure no object substitution occurred
+                # in sys.modules.
+                original_name = __spec__.name
+                # Figure out exactly what attributes were mutated between the creation
+                # of the module and now.
+                attrs_then = loader_state['__dict__']
+                attrs_now = __dict__
+                attrs_updated = {}
+                for key, value in attrs_now.items():
+                    # Code that set an attribute may have kept a reference to the
+                    # assigned object, making identity more important than equality.
+                    if key not in attrs_then:
+                        attrs_updated[key] = value
+                    elif id(attrs_now[key]) != id(attrs_then[key]):
+                        attrs_updated[key] = value
+                __spec__.loader.exec_module(self)
+                # If exec_module() was used directly there is no guarantee the module
+                # object was put into sys.modules.
+                if original_name in sys.modules:
+                    if id(self) != id(sys.modules[original_name]):
+                        raise ValueError(f"module object for {original_name!r} "
+                                          "substituted in sys.modules during a lazy "
+                                          "load")
+                # Update after loading since that's what would happen in an eager
+                # loading situation.
+                __dict__.update(attrs_updated)
+                # GRAIL: where CPython sets the module's class back.
+                loader_state['is_loaded'] = True
+
+        return module_class.__getattribute__(self, attr)
+
+    def __delattr__(self, attr):
+        """Trigger the load and then perform the deletion."""
+        # GRAIL: the module is still a _LazyModule once loaded, so delattr()
+        # would come back here; delete through the class it had.  Once
+        # loaded, that class is all CPython's deletion reaches.
+        loader_state = object.__getattribute__(self, '__spec__').loader_state
+        if not loader_state['is_loaded']:
+            # To trigger the load and raise an exception if the attribute
+            # doesn't exist.
+            self.__getattribute__(attr)
+        loader_state['__class__'].__delattr__(self, attr)
+
+
+class LazyLoader(Loader):
+
+    """A loader that creates a module which defers loading until attribute access."""
+
+    @staticmethod
+    def __check_eager_loader(loader):
+        if not hasattr(loader, 'exec_module'):
+            raise TypeError('loader must define exec_module()')
+
+    @classmethod
+    def factory(cls, loader):
+        """Construct a callable which returns the eager loader made lazy."""
+        cls.__check_eager_loader(loader)
+        return lambda *args, **kwargs: cls(loader(*args, **kwargs))
+
+    def __init__(self, loader):
+        self.__check_eager_loader(loader)
+        self.loader = loader
+
+    def create_module(self, spec):
+        return self.loader.create_module(spec)
+
+    def exec_module(self, module):
+        """Make the module load lazily."""
+        # Threading is only needed for lazy loading, and importlib.util can
+        # be pulled in at interpreter startup, so defer until needed.
+        import threading
+        module.__spec__.loader = self.loader
+        module.__loader__ = self.loader
+        # Don't need to worry about deep-copying as trying to set an attribute
+        # on an object would have triggered the load,
+        # e.g. ``module.__spec__.loader = None`` would trigger a load from
+        # trying to access module.__spec__.
+        loader_state = {}
+        loader_state['__dict__'] = module.__dict__.copy()
+        loader_state['__class__'] = module.__class__
+        loader_state['lock'] = threading.RLock()
+        loader_state['is_loading'] = False
+        # GRAIL: see _LazyModule.
+        loader_state['is_loaded'] = False
+        module.__spec__.loader_state = loader_state
+        module.__class__ = _LazyModule
+
+
+__all__ = ['LazyLoader', 'Loader', 'MAGIC_NUMBER',
+           'cache_from_source', 'decode_source', 'find_spec',
+           'module_from_spec', 'resolve_name', 'source_from_cache',
+           'source_hash', 'spec_from_file_location', 'spec_from_loader']
