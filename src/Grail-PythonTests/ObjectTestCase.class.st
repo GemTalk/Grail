@@ -17,14 +17,14 @@ ObjectTestCase >> test__class__ [
 
 { #category : 'Grail-Attribute Access' }
 ObjectTestCase >> test__dir__ [
-	"Test that __dir__ returns a sorted array of method names"
+	"Test that __dir__ returns a sorted list of method names"
 
 	| obj result |
 	obj := object @env1:__new__.
 	result := obj @env1:__dir__.
 
-	"Result should be an Array"
-	self assert: result class equals: Array.
+	"Result should be a list, as CPython's object.__dir__ answers (#3293)"
+	self assert: result class equals: (Python at: #list).
 
 	"Result should include some known Python methods"
 	self assert: (result includes: '__class__').

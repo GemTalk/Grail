@@ -60,7 +60,7 @@ IntegerTestCase >> test__dir__ [
 
 	| result |
 	result := 42 @env1:__dir__.
-	self assert: (result isKindOf: Array).
+	self assert: result class equals: (Python at: #list).
 	self assert: (result size > 0).
 	"Should include some Python methods"
 	self assert: (result includes: '__add__').
