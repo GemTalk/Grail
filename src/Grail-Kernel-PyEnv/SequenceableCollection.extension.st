@@ -145,6 +145,42 @@ SequenceableCollection >> ___getslice___: lower _: upper _: step [
 
 ]
 
+{ #category : 'Grail-Comparison' }
+SequenceableCollection >> ___pyElement___: a eq: b [
+	"PyObject_RichCompareBool(a, b, Py_EQ) for two elements of sequences being
+	compared, with fast lanes for what lists hold most, each answering what
+	___pyRichEqBool___: would:
+	  - identity;
+	  - two SmallIntegers, equal only when identical;
+	  - two exact strs, by code point -- str.__eq__'s rule -- through the
+	    kernel primitive (a str subclass may override __eq__, so it is not
+	    exact and takes the general route);
+	  - two exact lists, or two exact tuples, whose __eq__ is this walk:
+	    straight into it.  Every walk runs inside __eq__:'s recursion guard,
+	    so a cyclic pair still ends in RecursionError.
+	Anything else takes ___pyRichEqBool___:, the element's own __eq__ and
+	then the reflected one (#3291)."
+
+	| c |
+	a @env0:== b ifTrue: [^ true].
+	c := a @env0:class.
+	c == b @env0:class ifTrue: [
+		c == SmallInteger ifTrue: [^ false].
+		"The kernel string classes, as CharacterCollection >> ___isExactPyStr___
+		names them."
+		(c == String or: [c == Unicode7 or: [c == Unicode16 or: [c == Unicode32 or: [c == Symbol]]]])
+			ifTrue: [^ (a @env0:codePointCompareTo: b) @env0:== 0].
+		(c == OrderedCollection or: [c == tuple])
+			ifTrue: [^ a ___pyEqElementsCurrentSizes___: b]].
+	"Two exact strs of different representations (an ASCII String and a
+	Unicode16, say) compare by code point too."
+	((a @env0:isKindOf: CharacterCollection) and: [(b @env0:isKindOf: CharacterCollection)
+		and: [a @env0:___isExactPyStr___ and: [b @env0:___isExactPyStr___]]])
+			ifTrue: [^ (a @env0:codePointCompareTo: b) @env0:== 0].
+	^ a ___pyRichEqBool___: b
+
+]
+
 { #category : 'Grail-Other' }
 SequenceableCollection >> ___pyEqElementsCurrentSizes___: other [
 	"Element-wise == matching CPython's list_richcompare(Py_EQ): walk while
@@ -170,8 +206,9 @@ SequenceableCollection >> ___pyEqElementsCurrentSizes___: other [
 	[(i @env0:< self @env0:size) and: [i @env0:< other @env0:size]] @env0:whileTrue: [
 		"Full rich equality (identity, element.__eq__, then reflected) -- like
 		CPython's PyObject_RichCompareBool.  The reflected call matters for
-		bpo-38588: BOTH operands' __eq__ run, so both lists get cleared."
-		((self @env0:at: i @env0:+ 1) ___pyRichEqBool___: (other @env0:at: i @env0:+ 1)) ifFalse: [
+		bpo-38588: BOTH operands' __eq__ run, so both lists get cleared.
+		___pyElement___:eq: settles the common kinds without that dispatch."
+		(self ___pyElement___: (self @env0:at: i @env0:+ 1) eq: (other @env0:at: i @env0:+ 1)) ifFalse: [
 			"Unequal at i.  If a mutating __eq__ shrank a sequence past i,
 			CPython re-reads the sizes and treats it as reaching the end
 			(compare sizes); otherwise the elements genuinely differ."
@@ -189,7 +226,8 @@ SequenceableCollection >> ___pyIndex___: value from: pStart to: pStop [
 	slice-style clamped to [0, size]); compare each element in the half-open
 	range by rich equality and answer the first 0-based match, else raise
 	ValueError.  Size is re-read each step so an __eq__ mutating the sequence
-	cannot walk off the end (list_tests test_index EvilCmp)."
+	cannot walk off the end (list_tests test_index EvilCmp).  A miss names
+	the receiver's kind, as CPython's list.index and tuple.index do."
 
 	| n lo hi i |
 	n := self @env0:size.
@@ -207,7 +245,9 @@ SequenceableCollection >> ___pyIndex___: value from: pStart to: pStop [
 	[(i @env0:< hi) and: [i @env0:< self @env0:size]] @env0:whileTrue: [
 		((self @env0:at: i @env0:+ 1) ___pyRichEqBool___: value) ifTrue: [^ i].
 		i := i @env0:+ 1].
-	^ ValueError ___signal___: 'list.index(x): x not in list'
+	^ ValueError ___signal___: ((self isKindOf: tuple)
+		ifTrue: ['tuple.index(x): x not in tuple']
+		ifFalse: ['list.index(x): x not in list'])
 
 ]
 
@@ -290,23 +330,22 @@ SequenceableCollection >> __eq__: other [
 	"Return True if sequences are equal (same type, same length, same elements)."
 
 	| myClass otherClass |
-	"Cyclic-container guard: the same-class ``@env0:='' fast path below (and
-	the element-wise recursion) overflow the Smalltalk stack on
-	mutually-recursive lists; convert that to RecursionError (test_richcmp)."
+	"Cyclic-container guard: the element-wise recursion overflows the
+	Smalltalk stack on mutually-recursive lists; convert that to
+	RecursionError (test_richcmp)."
 	^ self ___cmpRecursionGuard___: [
 	myClass := self @env0:class.
 	otherClass := other @env0:class.
 
-	"Same class: Smalltalk's structural = is the fast path -- but it recurses
-	into elements with Smalltalk =, which demands same-class elements.  A
-	content-equal element pair of differing Smalltalk class (a plain
-	KeyValueDictionary from __dict__ / globals reflection vs a PyDict
-	literal; or 1 vs 1.0) fails that check though Python == holds.  Trust a
-	TRUE result; on FALSE fall back to element-wise env-1 __eq__ (Python
-	semantics), the same rule the cross-class branch below uses."
-	myClass == otherClass ifTrue: [
-		(self @env0:= other) ifTrue: [^ true].
-		^ self ___pyEqElementsCurrentSizes___: other].
+	"Same class: element-wise env-1 __eq__, as every other branch.  This
+	used to trust a TRUE from Smalltalk's structural = first, but that
+	compares the elements with Smalltalk =, which is not Python's ==: a
+	String is = to a ByteArray with the same bytes, and to a canonically
+	equivalent string under Unicode comparison, and it never runs an
+	element's own __eq__.  So ``['a'] == [b'a']'',
+	``['\xe9'] == ['e\u0301']'' and ``[MyList([1])] == [MyList([1])]''
+	(whose __eq__ answers False) were all True (#3291)."
+	myClass == otherClass ifTrue: [^ self ___pyEqElementsCurrentSizes___: other].
 
 	"Cross-class LIST comparison: plain Array and OrderedCollection both
 	surrogate Python ``list'' (historically str.split returned Arrays;
