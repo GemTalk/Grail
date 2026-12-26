@@ -924,7 +924,14 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	| ranFinally propExc result payload |
 	ranFinally := false.
 	propExc := nil.
-	result := [ [protectedBlock value]
+	"``. nil'': the ensure: holds the protected block's value while the
+	finally runs, and that value is the try body's last statement -- one
+	Python has already discarded.  Held, an unawaited coroutine stays
+	reachable through the finally, so a gc.collect() there never collected
+	it and its RuntimeWarning never came.  No caller reads the answer: a
+	try statement has no value, and a return or a break leaves through the
+	handler below, not through result."
+	result := [ [protectedBlock value. nil]
 			on: self ___catchAll___
 			do: [:ex |
 				ranFinally := true.
