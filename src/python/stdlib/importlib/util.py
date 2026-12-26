@@ -6,7 +6,12 @@ import _imp
 import sys
 import types
 
-from . import find_spec, spec_from_loader, ModuleSpec, _ModuleSpec, _Loader
+# ModuleSpec itself is not imported: CPython's importlib.util has no such
+# name, and test_importlib's check of __all__ counts it (#3286).
+from . import spec_from_loader, _ModuleSpec, _Loader
+# find_spec below calls the package's own, which Grail's import machinery
+# uses too.
+import importlib as _importlib
 # pyclbr reads a module by it, as CPython's importlib.util re-exports it.
 from . import _find_spec_from_path
 from . import _resolve_name
@@ -313,6 +318,31 @@ def resolve_name(name, package):
             break
         level += 1
     return _resolve_name(name[level:], package, level)
+
+
+def find_spec(name, package=None):
+    """Return the spec for the specified module.
+
+    First, sys.modules is checked to see if the module was already imported. If
+    so, then sys.modules[name].__spec__ is returned. If that happens to be
+    set to None, then ValueError is raised. If the module is not in
+    sys.modules, then sys.meta_path is searched for a suitable spec with the
+    value of 'path' given to the finders. None is returned if no spec could
+    be found.
+
+    If the name is for submodule (contains a dot), the parent module is
+    automatically imported.
+
+    The name and package arguments work the same as importlib.import_module().
+    In other words, relative module names (with leading dots) work.
+
+    """
+    # GRAIL: the search is importlib's own find_spec, which Grail's import
+    # machinery calls too.  This function is CPython's public one, defined
+    # here with CPython's signature: re-exporting importlib's made its
+    # __module__ 'importlib', and test_importlib's check of __all__ did not
+    # count it as util's (#3286).
+    return _importlib.find_spec(name, package)
 
 
 _MASK64 = 0xFFFFFFFFFFFFFFFF

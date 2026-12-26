@@ -3869,13 +3869,25 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	unbound names (staleDefs, {side. selector. method. name}), and they go
 	with the name.
 
+	A top-level def of the NEW source does not protect its name's slot, for
+	the same reason: the def is that method, and the body stores nothing for
+	it.  So when the previous build bound the name another way -- ``from . import
+	find_spec'' become ``def find_spec'' -- the slot still held the old value,
+	which answered every read in place of the def, in every later session
+	(#3047).  Such a slot goes like any other leftover, and the method stays.
+	A def the body does store (a decorated one) is rebound, as an assignment
+	is.
+
 	The removals are the build's, not a program's edit: they go to the module
 	and are not reported to Rowan (module class >> ___withPersistentGlobalStores___:)."
 
-	| prev staticBound persistent transient stored candidates drop |
+	| prev staticBound defs persistent transient stored candidates drop |
 	prev := self ___canonicalBodyNames___ ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
 	(prev isNil and: [(self ___grailSharedSource___: pathString) not]) ifTrue: [^ #()].
 	staticBound := self ___bodyBoundNamesOf___: moduleAst functions: #().
+	defs := IdentitySet new.
+	moduleAst body body do: [:stmt |
+		(stmt isKindOf: FunctionDefAst) ifTrue: [defs add: stmt name asSymbol]].
 	persistent := aModule dynamicInstVarAt: #'__persistent__'.
 	persistent := (persistent isKindOf: Collection)
 		ifTrue: [persistent asArray collect: [:e | e asString asSymbol]]
@@ -3889,7 +3901,7 @@ importlib class >> ___dropGlobalsNotRebound___: aModule name: aModuleName ast: m
 	drop := IdentitySet new.
 	candidates keysAndValuesDo: [:n :v |
 		((self ___isLeftoverGlobalName___: n value: v in: aModuleName)
-			and: [(staticBound includes: n) not
+			and: [((staticBound includes: n) not or: [defs includes: n])
 			and: [(rebound includes: n) not
 			and: [(persistent includes: n) not
 			and: [(transient includes: n) not

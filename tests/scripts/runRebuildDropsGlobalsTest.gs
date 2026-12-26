@@ -13,6 +13,10 @@ output pushnew runRebuildDropsGlobalsTest.out
 ! binding a name found the previous build's -- socket.py's IntEnum._convert_
 ! collected an AF_UNIX that _socket no longer defined, and kept it.
 !
+! A name the new source binds with a def, where the previous build imported
+! it, answers the def (#3047): the def is a method of the module class, the
+! body stores nothing for it, and the old import's slot answered in its place.
+!
 ! What must still stay: a global something else stored into the module (no
 ! build's record names it), a submodule the import system bound on a
 ! package, and what importlib.reload() leaves, as CPython's reload does.  A
@@ -50,7 +54,7 @@ out := GsFile stdout.
 failures := OrderedCollection new.
 check := [:label :ok | ok ifFalse: [failures add: label]].
 "SELF-HEAL: a run that stopped before session D leaves its deployment behind."
-#('grail_rebuild_drop_mod' 'grail_rebuild_drop_pkg.sub' 'grail_rebuild_drop_pkg') do: [:each |
+#('grail_rebuild_drop_mod' 'grail_rebuild_drop_help' 'grail_rebuild_drop_pkg.sub' 'grail_rebuild_drop_pkg') do: [:each |
   importlib ___forgetCanonicalModule___: each.
   importlib removeModule: each].
 System commit.
@@ -63,8 +67,12 @@ write := [:name :text | | f |
   f := GsFile openWriteOnServer: dir , '/' , name.
   f nextPutAll: text.
   f close].
+write value: 'grail_rebuild_drop_help.py' value: 'def hf(*args, **kw):
+    return ''helper f''
+'.
 write value: 'grail_rebuild_drop_mod.py' value: 'import enum
 import json
+from grail_rebuild_drop_help import hf as swapped
 
 AF_X = 1
 AF_Y = 2
@@ -108,6 +116,9 @@ repr((m.X, m.DYN, m.gone(), p.OLD, p.sub.S, sorted(m.Fam.__members__)))'.
     value: (rec notNil and: [#(#X #'_Y' #'NONE_OLD' #'DYN_OLD' #DYN #kept #gone #Kept #json #NEVER) allSatisfy: [:n | rec includes: n]]).
   check value: 'A: ...and not one stored into the module afterwards'
     value: (rec notNil and: [(rec includes: #EXT) not]).
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m
+m.swapped()'.
+  check value: 'A: rev 1 imports swapped from the helper: got ' , answer value: answer = 'helper f'.
 ] on: AbstractException do: [:exception |
   failures add: 'A: raised ' , exception class name asString , ': ' ,
     ((exception messageText ifNil: ['']) asString copyFrom: 1
@@ -166,6 +177,10 @@ def kept():
     return 10
 
 
+def swapped():
+    return ''def swapped''
+
+
 class Kept:
     pass
 '.
@@ -203,6 +218,10 @@ except AttributeError:
 r'.
   check value: 'B: the dropped def is not still answered by its method: got ' , answer
     value: answer = 'AttributeError'.
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m
+repr((m.swapped(), m.swapped.__module__))'.
+  check value: 'B: an imported name the new source defines answers the def (#3047): got ' , answer
+    value: answer = '(''def swapped'', ''grail_rebuild_drop_mod'')'.
 ] on: AbstractException do: [:exception |
   failures add: 'B: raised ' , exception class name asString , ': ' ,
     ((exception messageText ifNil: ['']) asString copyFrom: 1
@@ -245,6 +264,10 @@ repr([n for n in names if hasattr(m, n)])'.
   check value: 'C: a warm bind answers what the rebuild committed: got ' , answer
     value: answer = '[''X2'', ''DYN'', ''kept'', ''Kept'', ''EXT'']'.
   check value: 'C: binding it left nothing to commit' value: System needsCommit not.
+  answer := (PythonTestCase new) eval: 'import grail_rebuild_drop_mod as m
+m.swapped()'.
+  check value: 'C: a warm bind answers the def too (#3047): got ' , answer
+    value: answer = 'def swapped'.
 
   "importlib.reload() keeps the old names, as CPython's does."
   write value: 'grail_rebuild_drop_mod.py' value: 'def kept():
@@ -306,7 +329,7 @@ out := GsFile stdout.
 failures := OrderedCollection withAll:
   (UserGlobals at: #'Grail_rdrop_failures' ifAbsent: [#('D: no verdict recorded')]).
 System abort.
-#('grail_rebuild_drop_mod' 'grail_rebuild_drop_pkg.sub' 'grail_rebuild_drop_pkg') do: [:each |
+#('grail_rebuild_drop_mod' 'grail_rebuild_drop_help' 'grail_rebuild_drop_pkg.sub' 'grail_rebuild_drop_pkg') do: [:each |
   importlib ___forgetCanonicalModule___: each.
   importlib removeModule: each].
 (importlib ___canonicalBodyNames___ ifNil: [false] ifNotNil: [:reg | reg includesKey: 'grail_rebuild_drop_mod'])
@@ -315,7 +338,7 @@ importlib ___canonicalRegistryRestore___:
   (UserGlobals at: #'Grail_rdrop_snap' ifAbsent: [importlib ___canonicalRegistrySnapshot___]).
 dir := UserGlobals at: #'Grail_rdrop_dir' ifAbsent: [nil].
 dir ifNotNil: [
-  #('grail_rebuild_drop_mod.py' 'grail_rebuild_drop_pkg/__init__.py' 'grail_rebuild_drop_pkg/sub.py') do: [:each |
+  #('grail_rebuild_drop_mod.py' 'grail_rebuild_drop_help.py' 'grail_rebuild_drop_pkg/__init__.py' 'grail_rebuild_drop_pkg/sub.py') do: [:each |
     (GsFile existsOnServer: dir , '/' , each) == true
       ifTrue: [GsFile removeServerFile: dir , '/' , each]]].
 #(#'Grail_rdrop_snap' #'Grail_rdrop_dir' #'Grail_rdrop_failures') do: [:key |
