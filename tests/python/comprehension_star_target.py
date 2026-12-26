@@ -12,11 +12,10 @@ the for-loop's code: the comprehension and the loop spell the star the same
 way -- an explicit slice object and an arithmetic length -- so the two share
 one emitter.
 
-ONE DIVERGENCE IS PINNED, and it is the text's, shared by both paths: with too
-few values CPython raises ``ValueError: not enough values to unpack''; the
-comprehension's slice shape indexes past the end and raises IndexError.  The
-for-loop closed the same gap by running the assignment's value-count check
-first (ForAst >> ___unpackCheckArgs___); the comprehension has no such check.
+With too few values CPython raises ``ValueError: not enough values to
+unpack''.  The comprehension's slice shape used to index past the end and
+raise IndexError on both paths; it now runs the assignment's value-count check
+first, as the for-loop does (#3170).
 """
 
 r = {}
@@ -128,11 +127,7 @@ EXPECTED = {
     'with_filter': 'NO RAISE: [[2]]',
     'set_dict_generator': 'NO RAISE: ([0, 1], {1: [2], 3: []}, [[2], []])',
     'method': 'NO RAISE: [[2, 3]]',
-}
-
-# Grail's answer (both paths), so a fix shows up as an XPASS.
-XFAIL = {
-    'too_few': 'IndexError: tuple index out of range',
+    'too_few': 'ValueError: not enough values to unpack (expected at least 1, got 0)',
 }
 
 
@@ -141,9 +136,5 @@ if __name__ == '__main__':
         actual = r[key]
         print('%-5s %-22s -> %r' % ('OK' if actual == expected else 'FAIL',
                                     key, actual))
-    for key, grail in XFAIL.items():
-        actual = r[key]
-        print('%-5s %-22s -> %r' % ('XFAIL' if actual != grail else 'XPASS',
-                                    key, actual))
-    for extra in sorted(set(r) - set(EXPECTED) - set(XFAIL)):
+    for extra in sorted(set(r) - set(EXPECTED)):
         print('%-5s %-22s is in neither table' % ('FAIL', extra))

@@ -66,8 +66,8 @@ ComprehensionAst class >> ___emitIRClause___: generators at: anIndex source: src
 	        (cond) ___isTruthy___ ifTrue: [ <next clause | inner body> ]].
 	    ] @env0:on: PythonLoopDrained do: [:___ex___ | nil].
 
-	A tuple target lands in ``___itemN___'', is normalised through
-	``PythonCoroutine ___unpackNormalize___:'' and stored leaf by leaf off
+	A tuple target lands in ``___itemN___'', is checked for its value count
+	(___emitIRUnpackCheckOf___:item:on:) and stored leaf by leaf off
 	re-evaluated ``__getitem__:'' subscripts (___emitIRUnpack___:source:on:).
 	srcBlockOrNil answers the hoisted-source node for the first clause; a
 	later clause evaluates its iterable here, inside the enclosing targets'
@@ -124,21 +124,19 @@ ComprehensionAst class >> ___emitIRClause___: generators at: anIndex source: src
 						| isTuple |
 						"THREE CASES, as printSmalltalkOn: has: a plain name assigns
 						straight from __next__; a TUPLE / LIST target lands in the item
-						temp, is NORMALISED (unpacking is defined by iteration, so a
-						non-subscriptable item is materialised first and its errors come
+						temp, is CHECKED for its value count (which also unpacks an item
+						that is not a sequence through its iterator, so its errors come
 						from its own iterator protocol) and then unpacked; anything else
 						-- a subscript or attribute target -- is STORED from the item
-						temp with NO normalisation, because nothing is being unpacked.
-						Normalising it anyway turned ``[d for d['k'] in [7]]'' into an
+						temp with NO check, because nothing is being unpacked.
+						Checking it anyway turned ``[d for d['k'] in [7]]'' into an
 						unpack of 7."
 						isTuple := (gen target isKindOf: TupleAst)
 							or: [gen target isKindOf: ListAst].
 						aBuilder add: (aBuilder assign: itemLeaf from: guarded).
 						isTuple ifTrue: [
-							aBuilder add: (aBuilder assign: itemLeaf from: (aBuilder
-								send: #'___unpackNormalize___:'
-								to: (aBuilder globalNamed: #PythonCoroutine)
-								with: { aBuilder var: itemLeaf } env: 0))].
+							self ___emitIRUnpackCheckOf___: gen target
+								item: itemLeaf on: aBuilder].
 						self ___emitIRUnpack___: gen target
 							source: [aBuilder var: itemLeaf] on: aBuilder].
 				self ___emitIRFilters___: (gen ifs ifNil: [#()]) from: 1 on: aBuilder then: [
@@ -317,6 +315,22 @@ ComprehensionAst class >> ___emitIRUnpack___: aTarget source: aSourceBlock on: a
 
 ]
 
+{ #category : 'Grail-IR Codegen' }
+ComprehensionAst class >> ___emitIRUnpackCheckOf___: aTarget item: itemLeaf on: aBuilder [
+	"The IR twin of ___emitUnpackCheckOf___:item:on:, send for send, as
+	ForAst >> ___emitIRUnpackCheck___:on: is its loop's."
+
+	| args |
+	args := aTarget ___unpackCheckArgsAsTarget___.
+	aBuilder add: (aBuilder assign: itemLeaf from: (aBuilder
+		send: #'___unpackCheck___:star:after:'
+		to: (aBuilder var: itemLeaf)
+		with: { aBuilder obj: (args at: 1).
+			(args at: 2) ifTrue: [aBuilder trueLit] ifFalse: [aBuilder falseLit].
+			aBuilder obj: (args at: 3) }))
+
+]
+
 { #category : 'Grail-code generation' }
 ComprehensionAst class >> ___emitTargetStore___: aTarget from: sourceExpr on: aStream [
 	"Bind ONE non-tuple target from the Smalltalk expression sourceExpr.
@@ -390,6 +404,29 @@ ComprehensionAst class >> ___emitUnpack___: aTarget from: sourceExpr on: aStream
 			self ___emitUnpack___: elt from: childExpr on: aStream
 		]
 	].
+
+]
+
+{ #category : 'Grail-code generation' }
+ComprehensionAst class >> ___emitUnpackCheckOf___: aTarget item: itemTemp on: aStream [
+	"``item := item ___unpackCheck___: n star: b after: m.'' for a tuple or
+	list target, as a for statement checks its own (ForAst >>
+	___emitUnpackCheckOn:item:).  CPython's comprehension runs the same
+	UNPACK_SEQUENCE as the statement, so too many values or too few are a
+	ValueError.  The item used to be materialised by PythonCoroutine
+	___unpackNormalize___: and read with no count check: ``[a for a, b in
+	[(1, 2, 3)]]'' gave [1], and ``[(a, b) for a, b in [(1,)]]'' an
+	IndexError (#3170).  Assigned back, because the check answers what the
+	elements are read from: the item when it is a sequence, otherwise a list
+	of the values its iterator gave."
+
+	| args |
+	args := aTarget ___unpackCheckArgsAsTarget___.
+	aStream nextPutAll: itemTemp; nextPutAll: ' := '; nextPutAll: itemTemp;
+		nextPutAll: ' ___unpackCheck___: '; nextPutAll: (args at: 1) printString;
+		nextPutAll: ' star: '; nextPutAll: ((args at: 2) ifTrue: ['true'] ifFalse: ['false']);
+		nextPutAll: ' after: '; nextPutAll: (args at: 3) printString;
+		nextPutAll: '.'; lf
 
 ]
 
@@ -780,16 +817,14 @@ ComprehensionAst class >> emitGenerators: aCollection from: anIndex on: aStream 
 		aStream nextPutAll: itemTemp; nextPutAll: ' := '.
 		gen iter ___mapOperationOn___: aStream during: [aStream nextPutAll: nextExpr].
 		aStream nextPutAll: '.'; lf.
-		"Same normalisation as ForAst's tuple branch: unpacking is defined by
-		iteration, so a non-subscriptable item is materialised first and its
-		errors come from ITS iterator protocol.  The unpack is recorded against
-		the target, where CPython blames it (#3161)."
+		"The value-count check of ForAst's tuple branch (___emitUnpackCheckOf___:
+		item:on:), which also unpacks an item that is not a sequence through
+		its iterator, so its errors come from ITS iterator protocol.  The unpack
+		is recorded against the target, where CPython blames it (#3161)."
 		isTupleTarget
 			ifTrue: [
 				gen target ___mapOperationOn___: aStream during: [
-					aStream nextPutAll: itemTemp;
-						nextPutAll: ' := PythonCoroutine @env0:___unpackNormalize___: ';
-						nextPutAll: itemTemp; nextPutAll: '.'; lf.
+					self ___emitUnpackCheckOf___: gen target item: itemTemp on: aStream.
 					self ___emitUnpack___: gen target from: itemTemp on: aStream]]
 			ifFalse: [self ___emitTargetStore___: gen target from: itemTemp on: aStream]
 	].

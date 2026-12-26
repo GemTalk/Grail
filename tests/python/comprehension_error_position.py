@@ -97,6 +97,14 @@ def unpacking_target():
     return [a for a, b in [1]]
 
 
+def too_many_values():
+    return [a for a, b in [(1, 2, 3)]]
+
+
+def too_few_values():
+    return [(a, b) for a, b in [(1,)]]
+
+
 def nested():
     return [[1 / y for y in [0]] for x in [1]]
 
@@ -154,14 +162,15 @@ CASES = [
     dict_comprehension_value,
     dict_comprehension_key,
     unpacking_target,
+    too_many_values,
+    too_few_values,
     nested,
     across_lines,
     call_in_body,
 ]
 
 # A generator expression's body runs in a frame of its own, which is #2394
-# (its name) and #3171 (its columns); an unpacking target's value count is
-# #3170.
+# (its name) and #3171 (its columns).
 
 RESULTS = {fn.__name__: frames(fn) for fn in CASES}
 
@@ -184,12 +193,14 @@ EXPECTED = {
     'dict_comprehension_value': [('dict_comprehension_value', 1, 1, 15, 20)],
     'dict_comprehension_key': [('dict_comprehension_key', 1, 1, 12, 17)],
     'unpacking_target': [('unpacking_target', 1, 1, 18, 22)],
+    'too_many_values': [('too_many_values', 1, 1, 18, 22)],
+    'too_few_values': [('too_few_values', 1, 1, 23, 27)],
     'nested': [('nested', 1, 1, 13, 18)],
     'across_lines': [('across_lines', 2, 2, 8, 13)],
     'call_in_body': [('call_in_body', 3, 3, 12, 16), ('f', 2, 2, 15, 20)],
     'body, rendered': ['    return [1 / x for x in [0]]', '            ~~^~~'],
-    'caught where it is raised': [('caught_where_it_is_raised', 2, 2, 27, 36), ('__iter__', -90, -90, 8, 32)],
-    'caught in a nested def': [('g', 3, 3, 31, 40), ('__iter__', -97, -97, 8, 32)],
+    'caught where it is raised': [('caught_where_it_is_raised', 2, 2, 27, 36), ('__iter__', -98, -98, 8, 32)],
+    'caught in a nested def': [('g', 3, 3, 31, 40), ('__iter__', -105, -105, 8, 32)],
 }
 
 CHECKS = {k: (v == EXPECTED.get(k)) or 'got: %r' % (v,) for k, v in RESULTS.items()}
