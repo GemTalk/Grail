@@ -30,6 +30,14 @@ def _attribute_of(descriptor, instance, own, generic, *value):
     return access(instance, descriptor.__name__, *value)
 
 
+def _tp_name(cls):
+    """The name CPython's descriptors give a type in their reprs and
+    refusals, its tp_name: a type implemented in C names its module
+    (``datetime.date``, ``_io.FileIO``), a builtin's and a class statement's
+    do not (``range``, ``C``)."""
+    return cls.___pyTpName___()
+
+
 class getset_descriptor:
     """``getset_descriptor``: the ``__dict__`` and ``__weakref__`` entries a
     class's ``__dict__`` holds when the class is the one that gives its
@@ -61,8 +69,8 @@ class getset_descriptor:
             return self
         if not isinstance(instance, self.__objclass__):
             raise TypeError(
-                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
-                f"objects doesn't apply to a {type(instance).__name__!r} object")
+                f"descriptor {self.__name__!r} for {_tp_name(self.__objclass__)!r} "
+                f"objects doesn't apply to a {_tp_name(type(instance))!r} object")
         if self.__objclass__ is type and self.__name__ in ('__dict__', '__mro__'):
             # What type keeps, as CPython's getset reads tp_dict and tp_mro: a
             # read through the class asks its metaclass's data descriptor of
@@ -73,8 +81,8 @@ class getset_descriptor:
     def __set__(self, instance, value):
         if not isinstance(instance, self.__objclass__):
             raise TypeError(
-                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
-                f"objects doesn't apply to a {type(instance).__name__!r} object")
+                f"descriptor {self.__name__!r} for {_tp_name(self.__objclass__)!r} "
+                f"objects doesn't apply to a {_tp_name(type(instance))!r} object")
         if self.__objclass__ is type:
             # type's special attributes set, and refuse, as the class's own
             # attribute store does, which knows a built-in type from one a
@@ -104,7 +112,7 @@ class getset_descriptor:
             object.__setattr__(instance, self.__name__, value)
             return
         raise AttributeError(
-            f"attribute {self.__name__!r} of {self.__objclass__.__name__!r} "
+            f"attribute {self.__name__!r} of {_tp_name(self.__objclass__)!r} "
             "objects is not writable")
 
     def __delete__(self, instance):
@@ -112,8 +120,8 @@ class getset_descriptor:
         # which CPython uses for a delete too.
         if not isinstance(instance, self.__objclass__):
             raise TypeError(
-                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
-                f"objects doesn't apply to a {type(instance).__name__!r} object")
+                f"descriptor {self.__name__!r} for {_tp_name(self.__objclass__)!r} "
+                f"objects doesn't apply to a {_tp_name(type(instance))!r} object")
         if self.__objclass__ is type:
             if self.__name__ in ('__doc__', '__name__', '__qualname__', '__module__'):
                 type.__delattr__(instance, self.__name__)
@@ -132,11 +140,11 @@ class getset_descriptor:
             object.__delattr__(instance, self.__name__)
             return
         raise AttributeError(
-            f"attribute {self.__name__!r} of {self.__objclass__.__name__!r} "
+            f"attribute {self.__name__!r} of {_tp_name(self.__objclass__)!r} "
             "objects is not writable")
 
     def __repr__(self):
-        return f"<attribute {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
+        return f"<attribute {self.__name__!r} of {_tp_name(self.__objclass__)!r} objects>"
 
 
 GetSetDescriptorType = getset_descriptor
@@ -172,8 +180,8 @@ class member_descriptor:
         # it (test_descr test_slots_descriptor).  Hence the real MRO.
         if self.__objclass__ not in type(instance).__mro__:
             raise TypeError(
-                f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
-                f"objects doesn't apply to a {type(instance).__name__!r} object")
+                f"descriptor {self.__name__!r} for {_tp_name(self.__objclass__)!r} "
+                f"objects doesn't apply to a {_tp_name(type(instance))!r} object")
 
     def __get__(self, instance, owner=None):
         if instance is None:
@@ -205,7 +213,7 @@ class member_descriptor:
             _attribute_of(self, instance, delattr, object.__delattr__)
 
     def __repr__(self):
-        return f"<member {self.__name__!r} of {self.__objclass__.__name__!r} objects>"
+        return f"<member {self.__name__!r} of {_tp_name(self.__objclass__)!r} objects>"
 
 
 # CPython's type is named member_descriptor; MemberDescriptorType is only

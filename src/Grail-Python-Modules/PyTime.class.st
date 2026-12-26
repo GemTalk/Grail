@@ -13,6 +13,21 @@ PyTime class >> ___fromFields___: h _: mi _: s _: us _: tz [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+PyTime class >> ___grailUnwritableAttributes___ [
+	"time's getters -- see Object class >> ___grailUnwritableAttributes___."
+
+	^ #('hour' 'minute' 'second' 'microsecond' 'tzinfo' 'fold')
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+PyTime class >> ___grailUnwritableOwnerName___ [
+
+	^ 'datetime.time'
+
+]
+
 { #category : 'Grail-Introspection' }
 PyTime class >> ___pythonValueAttrs___ [
 	^ IdentitySet new
