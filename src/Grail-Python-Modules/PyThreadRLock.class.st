@@ -43,16 +43,6 @@ PyThreadRLock class >> value: positional value: keywords [
 ]
 
 { #category : 'Grail-Private' }
-PyThreadRLock >> _claimTried [
-	"Record ownership after a successful non-blocking tryLock."
-
-	owner := GsProcess current.
-	count := 1.
-	^ true
-
-]
-
-{ #category : 'Grail-Private' }
 PyThreadRLock >> _drop [
 	"Leave the lock, signalling the Semaphore only on the outermost exit."
 
@@ -96,6 +86,29 @@ PyThreadRLock >> _take [
 	self _sem.
 	owner == me ifTrue: [count := count + 1. ^ true].
 	sem wait.
+	owner := me.
+	count := 1.
+	^ true
+
+]
+
+{ #category : 'Grail-Private' }
+PyThreadRLock >> _take: seconds [
+	"Enter the lock as _take does, waiting at most seconds: -1 for as long as
+	it takes, 0 for one try.  The thread that already owns it never waits.
+	Answers whether it entered."
+
+	| me |
+	me := GsProcess current.
+	self _sem.
+	owner == me ifTrue: [count := count + 1. ^ true].
+	seconds < 0
+		ifTrue: [sem wait]
+		ifFalse: [
+			(seconds = 0
+				ifTrue: [sem tryLock]
+				ifFalse: [sem waitForMilliseconds: (seconds * 1000) ceiling])
+					ifFalse: [^ false]].
 	owner := me.
 	count := 1.
 	^ true
