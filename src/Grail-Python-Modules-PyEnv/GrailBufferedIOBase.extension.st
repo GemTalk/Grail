@@ -60,9 +60,18 @@ GrailBufferedIOBase >> ___ioReadline___: limit [
 
 { #category : 'Grail-Positioning' }
 GrailBufferedIOBase >> ___ioSeek___: pos whence: whence [
+	"A buffered seek checks whence itself, before it asks whether the file is
+	closed, as _io__Buffered_seek_impl does: one that is not 0, 1 or 2 is a
+	ValueError naming it, where the raw file's lseek says EINVAL.  The
+	position is converted by the raw file's seek (#3245)."
 
+	| where |
+	where := whence ___asIndex___.
+	(where @env0:between: 0 and: 2) ifFalse: [
+		^ ValueError ___signal___: 'whence value ' @env0:, where @env0:printString
+			@env0:, ' unsupported'].
 	self ___check: nil unsupported: nil closed: 'seek of closed file'.
-	^ super ___ioSeek___: pos whence: whence
+	^ super ___ioSeek___: pos whence: where
 
 ]
 
