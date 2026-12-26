@@ -1,5 +1,16 @@
 Extension { #name : 'DynamicClassAttribute' }
 
+{ #category : 'Grail-Attribute Access' }
+DynamicClassAttribute class >> ___grailReadsObjectNew___ [
+	"CPython's types.DynamicClassAttribute (and enum.property, its subclass) is
+	a Python class with no __new__: ``DynamicClassAttribute.__new__ is
+	object.__new__'' and its __dict__ has none (#3118).  Grail's reaches
+	AbstractPropertyDescriptor class >> __new__, property's constructor."
+
+	^ true
+
+]
+
 { #category : 'Grail-Private' }
 DynamicClassAttribute >> ___getterIsAbstract___ [
 	"``bool(getattr(fget, '__isabstractmethod__', False))'', as CPython's
