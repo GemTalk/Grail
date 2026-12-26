@@ -10487,6 +10487,16 @@ Object >> ___classDict___ [
 				and: [(d @env0:includesKey: nm) @env0:not]) ifTrue: [
 				(UnboundMethod ___builtinDataDescriptorOn___: self selector: (spec @env0:at: 2))
 					@env0:ifNotNil: [:desc | d @env0:at: nm put: desc]]]].
+	"A struct sequence type's named fields are members of its dict, as
+	Objects/structseq.c makes them, and the same descriptors a read off the
+	type answers (PyStructSequence class >> ___pyAttrLoad___:).  Over any
+	method under the name: a field is no method in CPython."
+	((self @env0:isKindOf: Behavior)
+		and: [self @env0:isMeta @env0:not
+		and: [self @env0:inheritsFrom: (Python @env0:at: #PyStructSequence)]]) ifTrue: [
+			self @env0:___fieldNames___ @env0:do: [:sym | | nm |
+				nm := sym @env0:asString.
+				d @env0:at: nm put: (self ___grailMemberDescriptor___: nm doc: nil)]].
 	"SOURCE ORDER for a class a class statement built.  The sections above
 	read the holder, then the instance-side method dictionary, then the
 	metaclass's -- two of them hash-ordered -- so ``z = 1; def b; a = 2''
@@ -16260,6 +16270,34 @@ Object >> ___grailSlotValuesOf___: anInstance [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailStaticTypeHasNoModule___ [
+	"An instance's read of __module__ when its class stands in for one of
+	CPython's static types (___grailStaticTypeInstance___): a miss, as
+	``int.numerator.__module__'' is, which a __getattr__ the class defines
+	still gets to answer."
+
+	self ___pyAttrHasGetattr___ ifTrue: [^ self ___pyAttrCallGetattr___: '__module__'].
+	^ AttributeError @env0:___signalMissing___: '__module__' on: self
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailStaticTypeInstance___ [
+	"Is the receiver an instance of a stand-in for one of CPython's static
+	types (grail._static_type)?  Its class's OWN holder says: a subclass is a
+	heap type, whose instances read its __module__.  Asked only for a read
+	of __module__ through an instance."
+
+	| cls holder |
+	cls := self @env0:class.
+	(cls ___respondsTo___: #'___dynInstVars___') ifFalse: [^ false].
+	holder := cls @env0:perform: #'___dynInstVars___' env: 1.
+	holder == nil ifTrue: [^ false].
+	^ (holder @env0:dynamicInstVarAt: #'___grailStaticType___') == true
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object >> ___grailStoreClassCell___: aSym put: aValue [
 	"Store one of a class statement's CLOSURE CELLS on the class it builds:
@@ -20072,6 +20110,13 @@ Object >> ___pyAttrLoad___: aSym [
 	lookup directly."
 	(self isKindOf: PythonInstance) ifTrue: [
 		| metaclass |
+		"A STATIC type's __module__ is the type's alone, so an instance of a
+		stand-in for one has none (grail._static_type).  Ahead of the overlay,
+		which a module body's ``Cls.__module__ = ...'' on an imported class
+		lands in.  An identity test first: every class-attribute read through
+		an instance passes this line."
+		(aSym == #'__module__' and: [self ___grailStaticTypeInstance___])
+			ifTrue: [^ self ___grailStaticTypeHasNoModule___].
 		"Canonical-class overlay first: an ``self.x'' read falling back to
 		the class must see a runtime ``Cls.x = v'' overlay store before the
 		committed class-body accessor -- with the SAME descriptor binding the

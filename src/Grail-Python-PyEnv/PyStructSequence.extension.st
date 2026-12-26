@@ -44,6 +44,24 @@ PyStructSequence class >> ___notASequenceMessage [
 
 ]
 
+{ #category : 'Grail-Attributes' }
+PyStructSequence class >> ___pyAttrLoad___: aName [
+	"A named field read off the TYPE is its member descriptor: CPython's
+	struct sequence types keep one per named field in their dict
+	(Objects/structseq.c), so ``type(sys.hash_info).width'' is
+	``<member 'width' of 'sys.hash_info' objects>'', which pydoc documents
+	as an attribute (test_pydoc test_structseq_member_descriptor).  The
+	instance side reads the field itself (PyStructSequence >>
+	___pyAttrLoad___:); every other name read off the type is an ordinary
+	class read.  The type's __dict__ lists the same descriptors
+	(Object >> ___classDict___)."
+
+	(self @env0:___fieldNames___ @env0:includes: aName @env0:asSymbol)
+		ifTrue: [^ self ___grailMemberDescriptor___: aName @env0:asString doc: nil].
+	^ super ___pyAttrLoad___: aName
+
+]
+
 { #category : 'Grail-Error Messages' }
 PyStructSequence class >> ___readonlyMessage [
 	^ 'readonly attribute'

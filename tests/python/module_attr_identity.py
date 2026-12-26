@@ -117,9 +117,9 @@ def probe():
         "placeholder_module": _attr(functools.Placeholder, "__module__"),
         # ...and a structseq singleton, which does not.
         "sys_flags_instance_absent": _absent(lambda: sys.flags.__module__),
-        # A divergence: CPython raises AttributeError here, for this and for
-        # every SimpleNamespace, a C type. Grail writes the class in Python
-        # (_types.py), so its instances read the class's __module__.
+        # ...nor does a SimpleNamespace, a C type in CPython.  Grail writes
+        # the class in Python (_types.py), which marks it a static type
+        # (grail._static_type) so that its instances read no __module__.
         "sys_impl_instance_module": _attr(sys.implementation, "__module__"),
         # __qualname__ tracks __name__ for these (all top-level in their module).
         "partial_qualname": _attr(functools.partial, "__qualname__"),

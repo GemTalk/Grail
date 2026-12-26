@@ -57,6 +57,21 @@ memoryview class >> ___grailUnwritableOwnerName___ [
 
 ]
 
+{ #category : 'Grail-Python Attribute Hook' }
+memoryview class >> ___pythonValueAttrs___ [
+	"memoryview's getsets are VALUE attributes, should an instance read reach
+	the unary method rather than the value the view stores: it is performed,
+	not bound.  A read off the type finds the same method and answers
+	CPython's getset_descriptor for it (UnboundMethod class >>
+	___builtinDataDescriptorSpecs___).
+
+	A literal, not a fresh set: ___pyAttrLoad___ asks on every read."
+
+	^ #(#'obj' #'nbytes' #'readonly' #'itemsize' #'format' #'ndim' #'shape'
+		#'strides' #'suboffsets' #'c_contiguous' #'f_contiguous' #'contiguous')
+
+]
+
 { #category : 'Grail-Converting' }
 memoryview >> asByteArray [
 	"The Smalltalk side of the buffer protocol.
