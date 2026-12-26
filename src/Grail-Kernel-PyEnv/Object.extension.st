@@ -8353,10 +8353,15 @@ Object >> ___binOpMul___: other [
 
 { #category : 'Grail-Arithmetic' }
 Object >> ___binOpOr___: other [
+	"Two classes have the priority rule too, as ``int | C'' -- see
+	___grailMetaclassReflectedFirst___:selector:."
+
 	| r |
 	((other @env0:class @env0:== self @env0:class)
 			or: [other @env0:class @env0:_isKernel]) ifFalse: [
 		r := self ___reflectedArithFirst___: other reflected: #'__ror__:'.
+		(r @env0:== nil and: [self @env0:isKindOf: Behavior]) ifTrue: [
+			r := self ___grailMetaclassReflectedFirst___: other selector: #'__ror__'].
 		r @env0:== nil ifFalse: [
 			r @env0:== #'___grailReflectedDeclined___' ifFalse: [^ r].
 			r := self __or__: other.
@@ -21890,9 +21895,14 @@ Object >> ___pyTypeNameForError___ [
 	``'type' object is not iterable'').  Guarding on Behavior also avoids the
 	env-1 __name__ MessageNotUnderstood a kernel metaclass (Metaclass) would
 	raise -- ``self class @env1:__name__'' works for an INSTANCE's class but
-	not for a metaclass, which carries no env-1 __name__."
+	not for a metaclass, which carries no env-1 __name__.  A class with a
+	metaclass= names it: ``'ABCMeta' object is not iterable''."
 
-	(self @env0:isKindOf: Behavior) @env0:ifTrue: [^ 'type'].
+	| meta |
+	(self @env0:isKindOf: Behavior) @env0:ifTrue: [
+		meta := self ___grailMetaclass___.
+		meta == nil ifTrue: [^ 'type'].
+		^ meta ___pyTpName___].
 	"The class's tp_name, which for a type CPython implements in C names its
 	module: ``'collections.deque' object has no attribute 'x'''."
 	^ self @env0:class ___pyTpName___
