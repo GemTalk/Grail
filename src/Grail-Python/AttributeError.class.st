@@ -4,6 +4,26 @@ Class {
 	#category : 'Grail-Exceptions'
 }
 
+{ #category : 'Grail-Attribute Errors' }
+AttributeError class >> ___callGetattrHook___: aHook name: aName obj: anObject [
+	"Call a ``__getattr__'' hook for the attribute aName of anObject, and give
+	an AttributeError escaping it the ``name'' and ``obj'' it does not supply
+	itself (___stampContextOn___:name:obj:), as CPython's PyObject_GetAttr
+	does for every AttributeError.  A module's PEP 562 ``__getattr__'' is
+	called through this (object >> ___pyAttrLoad___:, module >>
+	___unboundDefAttrLoad___:); without it the error from ``raise
+	AttributeError(f'module {__name__!r} has no attribute {name!r}')'' named
+	nothing, and its traceback had no ``Did you mean'' suggestion.  A helper
+	rather than a handler in place, so ___pyAttrLoad___: keeps its frame."
+
+	^ [aHook @env1:___pyCallValue___: { aName } kw: nil]
+		on: self
+		do: [:ex |
+			self ___stampContextOn___: ex name: aName obj: anObject.
+			ex pass]
+
+]
+
 { #category : 'Grail-Unset-Attr Check' }
 AttributeError class >> ___checkAttr: aValue ofObject: anObject named: aSymbol [
 	"Codegen helper: return ``aValue`` unchanged if it is not Smalltalk nil,
