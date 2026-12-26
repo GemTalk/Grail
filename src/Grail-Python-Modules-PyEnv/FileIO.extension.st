@@ -475,7 +475,7 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	"Text is line-buffered when asked, or on a terminal unless buffering says
 	otherwise, as in CPython."
 	lineBuffering := buffering @env0:= 1 @env0:or: [buffering @env0:< 0
-		@env0:and: [gsfile @env0:isTerminal == true]].
+		@env0:and: [GrailIOBase ___isTerminal___: gsfile]].
 	native == nil ifTrue: [
 		^ FileIO ___codecText___: inst ___renormaliseMode___ mode: mode encoding: encodingArg
 			errors: errorsArg newline: newlineArg lineBuffering: lineBuffering].
