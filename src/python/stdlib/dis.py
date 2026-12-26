@@ -18,6 +18,12 @@
 # So: import works, use raises, and the one test that really needs a
 # disassembler errors on its own rather than taking its module with it.
 # Grow this file the day Grail grows something to disassemble.
+#
+# The one exception is Positions, which is data rather than disassembly:
+# inspect's FrameInfo and Traceback records carry one (PEP 657's line and
+# column range), and Grail's frames and tracebacks know those values.
+
+import collections
 
 __all__ = [
     "code_info",
@@ -82,6 +88,20 @@ def show_code(co, *, file=None):
 
 def stack_effect(opcode, oparg=None, *, jump=None):
     _unsupported("stack_effect")
+
+
+# CPython's, field for field: the source range of one instruction, which
+# inspect reports for the call a frame is making.
+Positions = collections.namedtuple(
+    'Positions',
+    [
+        'lineno',
+        'end_lineno',
+        'col_offset',
+        'end_col_offset',
+    ],
+    defaults=[None] * 4
+)
 
 
 class Instruction:
