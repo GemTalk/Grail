@@ -569,11 +569,14 @@ PyDate >> __add__: other [
 	"date + timedelta → date (days component only).  A result outside
 	[MINYEAR, MAXYEAR] is an OverflowError (CPython), not the ValueError
 	fromordinal/field construction raises for an out-of-range year --
-	catch and re-signal (test_overflow: date.min - timedelta.resolution)."
+	catch and re-signal (test_overflow: date.min - timedelta.resolution).
+
+	NotImplemented for anything but a timedelta, as CPython's C slot
+	answers, so the right operand's __radd__ is tried and the operator's own
+	TypeError names both types (#3223)."
 
 	| days newOrdinal |
-	(other isKindOf: PyTimedelta) ifFalse: [
-		TypeError ___signal___: 'unsupported operand type(s) for +: ''date'' and non-timedelta'].
+	(other isKindOf: PyTimedelta) ifFalse: [^ NotImplemented].
 	days := other days.
 	newOrdinal := (self toordinal) @env0:+ days.
 	"self class, not PyDate: CPython builds the result with
@@ -696,6 +699,18 @@ PyDate >> __repr__ [
 
 ]
 
+{ #category : 'Grail-Arithmetic' }
+PyDate >> __rsub__: other [
+	"other - self, for other a date: CPython's one subtraction slot answers
+	both operators, so date has an __rsub__ (#3223).  NotImplemented for
+	anything else, a timedelta or a datetime included, as ``timedelta - date''
+	and ``datetime - date'' are TypeErrors."
+
+	(self ___isDateOperand___: other) ifFalse: [^ NotImplemented].
+	^ other __sub__: self
+
+]
+
 { #category : 'Grail-Attribute Access' }
 PyDate >> __setattr__: name _: value [
 	"Exact date instances have no attribute storage in CPython
@@ -732,7 +747,9 @@ PyDate >> __sub__: other [
 		diff := (self toordinal) @env0:- (other toordinal).
 		^ PyTimedelta @env0:___fromTotalMicros___:
 			diff @env0:* 86400 @env0:* 1000000].
-	TypeError ___signal___: 'unsupported operand type(s) for -: ''date'''
+	"NotImplemented, as CPython's C slot answers, so the right operand's
+	__rsub__ is tried (#3223)."
+	^ NotImplemented
 
 ]
 
