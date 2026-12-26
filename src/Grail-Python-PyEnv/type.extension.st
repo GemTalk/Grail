@@ -751,6 +751,32 @@ type >> __instancecheck__: anObject [
 
 ]
 
+{ #category : 'Grail-Operators' }
+type >> __or__: other [
+	"``type.__or__(cls, other)'' -- type's slot wrapper, read off type or a
+	metaclass and called with the class as its first argument, or bound with
+	``type.__or__.__get__(cls, type)''.  ``cls | other'' itself never comes
+	here: the class's own side answers it (Metaclass3 >> __or__:).
+
+	Without it a read of ``type.__or__'' found that class-side method BOUND to
+	type, so the unbound call got one argument too many and __get__(int, type)
+	bound type instead of int (#2887).  As there, the receiver is the class
+	(see ___call__:kw:)."
+
+	(PyUnionType ___isTypeOperand___: other) ifFalse: [^ NotImplemented].
+	^ PyUnionType ___of___: self with: other
+
+]
+
+{ #category : 'Grail-Operators' }
+type >> __ror__: other [
+	"``type.__ror__(cls, other)'' -- see __or__:."
+
+	(PyUnionType ___isTypeOperand___: other) ifFalse: [^ NotImplemented].
+	^ PyUnionType ___of___: other with: self
+
+]
+
 { #category : 'Grail-Class Construction' }
 type >> __subclasscheck__: aClass [
 	"``type.__subclasscheck__(cls, sub)'' -- the default, for

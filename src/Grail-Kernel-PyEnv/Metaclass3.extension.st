@@ -184,6 +184,72 @@ Metaclass3 >> ___grailClassGetitemDispatch___: index [
 
 ]
 
+{ #category : 'Grail-Operators' }
+Metaclass3 >> ___grailMetaclassOperatorHook___: baseSym [
+	"The callable a metaclass written in Python defines for the operator
+	baseSym -- a def, or a function stored as its attribute -- or nil: for a
+	class with no such metaclass, and for one whose metaclass inherits the
+	operator from type.  The caller passes the class as the first argument,
+	the def's cls.  See Object >> ___metaclassCheckHook___:, the same search
+	for __instancecheck__."
+
+	| source |
+	source := self ___grailMetaclassOperatorSource___: baseSym.
+	source == nil ifTrue: [^ nil].
+	(source @env0:isKindOf: Behavior) ifFalse: [^ source].
+	^ UnboundMethod definingClass: self ___grailMetaclass___ selector: baseSym
+
+]
+
+{ #category : 'Grail-Operators' }
+Metaclass3 >> ___grailMetaclassOperatorSource___: baseSym [
+	"Where self's Python metaclass gets the operator baseSym: the function
+	stored as its attribute, the class whose def it inherits, or nil (no
+	such metaclass, or the operator is type's).  Identity answers whether
+	two metaclasses share one -- ___grailMetaclassReflectedFirst___:selector:."
+
+	| meta fn impl |
+	meta := self ___grailMetaclass___.
+	meta == nil ifTrue: [^ nil].
+	fn := meta ___classChainAttrLookup___: baseSym.
+	fn == nil ifTrue: [fn := meta ___classAttrDunder___: baseSym].
+	fn == nil ifFalse: [^ fn].
+	impl := meta @env0:whichClassIncludesSelector:
+		(baseSym @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1.
+	impl == type ifTrue: [^ nil].
+	^ impl
+
+]
+
+{ #category : 'Grail-Operators' }
+Metaclass3 >> ___grailMetaclassReflectedFirst___: other selector: refBase [
+	"CPython's priority rule for ``self OP other'' between two classes: when
+	type(other) is a proper subtype of type(self) and has a reflected method
+	type(self) does not share, that goes first.  So ``int | C'', C's
+	metaclass defining __ror__, calls it rather than building the union.
+	___reflectedArithFirst___:reflected: is the rule for other operands, and
+	leaves classes out: their Smalltalk classes are metaclasses, which say
+	nothing of their Python ones.  Its answers too: nil when the rule does
+	not apply, ___grailReflectedDeclined___ when the method answered
+	NotImplemented, else the result."
+
+	| otherMeta myMeta source r |
+	(other @env0:isKindOf: Behavior) ifFalse: [^ nil].
+	otherMeta := other ___grailMetaclass___.
+	otherMeta == nil ifTrue: [^ nil].
+	myMeta := self ___grailMetaclass___.
+	(myMeta == nil or: [otherMeta ~~ myMeta and: [otherMeta @env0:inheritsFrom: myMeta]])
+		ifFalse: [^ nil].
+	source := other ___grailMetaclassOperatorSource___: refBase.
+	(source == nil or: [source == (self ___grailMetaclassOperatorSource___: refBase)])
+		ifTrue: [^ nil].
+	r := (other ___grailMetaclassOperatorHook___: refBase)
+		___pyCallValue___: { other. self } kw: nil.
+	r == NotImplemented ifTrue: [^ #'___grailReflectedDeclined___'].
+	^ r
+
+]
+
 { #category : 'Grail-Python protocol' }
 Metaclass3 >> ___grailMroClassGetitem___: index [
 	"The subscript a __class_getitem__ on a class of self's Python __mro__
@@ -235,8 +301,14 @@ Metaclass3 >> __getitem__: index [
 
 { #category : 'Grail-Operators' }
 Metaclass3 >> __or__: other [
-	"``SomeClass | OtherClass'' -- PEP 604 on a plain class."
+	"``SomeClass | OtherClass'' -- PEP 604 on a plain class.  A metaclass
+	written in Python that defines __or__ answers first, as CPython's lookup
+	on type(cls) finds it before type's; it reaches the union through
+	``super().__or__(other)'', type >> __or__:."
 
+	| hook |
+	hook := self ___grailMetaclassOperatorHook___: #'__or__'.
+	hook == nil ifFalse: [^ hook ___pyCallValue___: { self. other } kw: nil].
 	(PyUnionType ___isTypeOperand___: other) ifFalse: [^ NotImplemented].
 	^ PyUnionType ___of___: self with: other
 
@@ -244,6 +316,11 @@ Metaclass3 >> __or__: other [
 
 { #category : 'Grail-Operators' }
 Metaclass3 >> __ror__: other [
+	"``other | SomeClass'' reflected -- see __or__:."
+
+	| hook |
+	hook := self ___grailMetaclassOperatorHook___: #'__ror__'.
+	hook == nil ifFalse: [^ hook ___pyCallValue___: { self. other } kw: nil].
 	(PyUnionType ___isTypeOperand___: other) ifFalse: [^ NotImplemented].
 	^ PyUnionType ___of___: other with: self
 
