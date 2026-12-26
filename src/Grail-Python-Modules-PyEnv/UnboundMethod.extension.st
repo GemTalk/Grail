@@ -1962,6 +1962,20 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 	(anObject @env0:isKindOf: definingClass) ifTrue: [^ false].
 	(anObject @env0:isKindOf: PythonInstance)
 		ifTrue: [^ self @env0:___isBuiltinTypeMethod___].
+	"A CLASS is refused the same way, unless it is an instance of the type in
+	Python's sense: ``type.mro(C)'', or a metaclass's method on its class.  A
+	class is neither an instance of list nor a Python instance, so
+	``list.append(C, 1)'' got past both checks above and ran list's method on
+	the class, which died on its first instance-only send with a
+	MessageNotUnderstood no Python code could catch (#3292).  Not for a
+	dunder whose first argument IS a class (___isAboutItsClass___):
+	``staticmethod.__new__(cls, f)'' is how a subclass's construction reaches
+	its base's (abc's abstractstaticmethod), and ``set[int]'' runs set's
+	__class_getitem__ on set."
+	(anObject @env0:isKindOf: Behavior) ifTrue: [
+		^ self @env0:___isBuiltinTypeMethod___
+			and: [self @env0:___isAboutItsClass___ not
+				and: [(self ___appliesTo___: anObject) not]]].
 	"A SLOT WRAPPER of a built-in type checks any receiver, not only a Python
 	instance's: ``str.__eq__(1, 1)'' is ``descriptor '__eq__' requires a 'str'
 	object but received a 'int''', and so is ``__eq__ = str.__eq__'' in an int
