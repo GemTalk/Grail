@@ -91,8 +91,8 @@ ComplexTestCase >> test__dir__ [
 	c := complex ___new___: 3 _: 4.
 	dirResult := c @env1:__dir__.
 
-	"Verify it's an array"
-	self assert: dirResult class equals: Array.
+	"Verify it's a list"
+	self assert: dirResult class equals: (Python at: #list).
 
 	"Verify it includes key complex methods"
 	self assert: (dirResult includes: '__add__').

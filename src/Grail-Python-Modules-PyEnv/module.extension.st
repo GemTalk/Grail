@@ -1867,7 +1867,7 @@ module >> __dir__ [
 	list either: dir(ModuleType.__new__(ModuleType)) is [] (test_module
 	test_uninitialized), and dir(ModuleType('m')) the five names __init__ set."
 	(cls == module or: [cls ___grailIsPythonClass___]) ifTrue: [
-		^ (names @env0:asSortedCollection: [:a :b | a @env0:<= b]) @env0:asArray].
+		^ OrderedCollection @env0:withAll: (names @env0:asSortedCollection: [:a :b | a @env0:<= b])].
 	(cls @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
 		| s index skip |
 		s := sel @env0:asString.
@@ -1920,7 +1920,7 @@ module >> __dir__ [
 			index := s @env0:indexOf: $:.
 			(index == 0) ifFalse: [s := s @env0:copyFrom: 1 to: (index @env0:- 1)].
 			names @env0:add: s]].
-	^ (names @env0:asSortedCollection: [:a :b | a @env0:<= b]) @env0:asArray
+	^ OrderedCollection @env0:withAll: (names @env0:asSortedCollection: [:a :b | a @env0:<= b])
 
 ]
 

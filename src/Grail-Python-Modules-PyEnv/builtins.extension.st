@@ -8994,7 +8994,7 @@ builtins >> __dir__ [
 	filter matched nothing before #1436 -- found it as a builtin to pickle by
 	name, and loading ``builtins.__dir__'' PERFORMS it, answering this list."
 	names @env0:remove: '__dir__' @env0:ifAbsent: [nil].
-	^ (names @env0:asSortedCollection: [:a :b | a @env0:<= b]) @env0:asArray
+	^ OrderedCollection @env0:withAll: (names @env0:asSortedCollection: [:a :b | a @env0:<= b])
 
 ]
 
