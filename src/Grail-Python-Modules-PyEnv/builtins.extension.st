@@ -10684,11 +10684,16 @@ builtins >> aiter: anObject [
 	absent rather than unimplemented.  CPython's message is used verbatim; it
 	names the ARGUMENT's type, not the missing dunder."
 
-	(anObject ___respondsTo___: #'__aiter__') @env0:ifFalse: [
+	| fn |
+	(anObject ___respondsTo___: #'__aiter__') ifTrue: [^ anObject @env1:__aiter__].
+	"...or the value its type holds as a class attribute, as ``async for''
+	finds it (PythonCoroutine class >> ___grailTypeDunder___:of:)."
+	fn := (Python @env0:at: #PythonCoroutine) ___grailTypeDunder___: #'__aiter__' of: anObject.
+	fn == nil ifTrue: [
 		^ TypeError ___signal___:
 			('aiter() argument must be an async iterable, not '
 				@env0:, (bytes ___pyTypeNameOf___: anObject))].
-	^ anObject @env1:__aiter__
+	^ anObject ___callTypeAttr___: fn with: #()
 
 ]
 
@@ -10739,7 +10744,9 @@ builtins >> anext: anIterator [
 	generator through the await-side leniency where CPython raises
 	(test_anext_return_generator's one-arg half)."
 
-	(anIterator ___respondsTo___: #'__anext__') @env0:ifFalse: [
+	((anIterator ___respondsTo___: #'__anext__')
+		or: [((Python @env0:at: #PythonCoroutine)
+			___grailTypeDunder___: #'__anext__' of: anIterator) ~~ nil]) @env0:ifFalse: [
 		^ TypeError ___signal___:
 			('''' @env0:, (bytes ___pyTypeNameOf___: anIterator)
 				@env0:, ''' object is not an async iterator')].
@@ -10757,7 +10764,9 @@ builtins >> anext: anIterator _: aDefault [
 	PyAnextAwaitable here (looked up dynamically: builtins files before the
 	async-generator machinery)."
 
-	(anIterator ___respondsTo___: #'__anext__') @env0:ifFalse: [
+	((anIterator ___respondsTo___: #'__anext__')
+		or: [((Python @env0:at: #PythonCoroutine)
+			___grailTypeDunder___: #'__anext__' of: anIterator) ~~ nil]) @env0:ifFalse: [
 		^ TypeError ___signal___:
 			('''' @env0:, (bytes ___pyTypeNameOf___: anIterator)
 				@env0:, ''' object is not an async iterator')].

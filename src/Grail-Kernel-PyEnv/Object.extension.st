@@ -7883,7 +7883,7 @@ Object >> ___augmentedOpTry___: other inplace: iSel binary: bSel [
 	``a := a.__add__(b)'' and a class defining only ``__iadd__'' raised a
 	spurious ``unsupported operand'' TypeError (test_operator.test_inplace)."
 
-	| iVa bVa result niSingleton baseSel refSel |
+	| iVa bVa result niSingleton baseSel refSel attrFn |
 	niSingleton := Python @env0:at: #NotImplemented otherwise: nil.
 	"CPython: an in-place dunder explicitly set to None (``__iadd__ = None'')
 	DISABLES the operator -- and, unlike a missing __iadd__, blocks the binary
@@ -7897,7 +7897,8 @@ Object >> ___augmentedOpTry___: other inplace: iSel binary: bSel [
 	(self @env0:isKindOf: PythonInstance) ifTrue: [
 		baseSel := (iSel @env0:asString @env0:copyFrom: 1
 			to: iSel @env0:asString @env0:size @env0:- 1) @env0:asSymbol.
-		(self ___classAttrDunder___: baseSel) == None ifTrue: [
+		attrFn := self ___classAttrDunder___: baseSel.
+		attrFn == None ifTrue: [
 			TypeError ___signal___: ('unsupported operand type(s) for augmented assignment: ''' @env0:,
 				(self ___pyTypeNameForError___) @env0:, '''')]].
 	(self ___respondsTo___: iSel)
@@ -7907,9 +7908,27 @@ Object >> ___augmentedOpTry___: other inplace: iSel binary: bSel [
 		ifFalse: [
 			iVa := ('_' @env0:, (iSel @env0:asString @env0:copyFrom: 1
 				to: iSel @env0:asString @env0:size @env0:- 1) @env0:, ':kw:') @env0:asSymbol.
-			(self ___respondsTo___: iVa) ifTrue: [
-				result := self @env0:perform: iVa env: 1 withArguments: { { other }. nil }.
-				result == niSingleton ifFalse: [^ result]]].
+			(self ___respondsTo___: iVa)
+				ifTrue: [
+					result := self @env0:perform: iVa env: 1 withArguments: { { other }. nil }.
+					result == niSingleton ifFalse: [^ result]]
+				ifFalse: [
+					"An in-place dunder held as a CLASS ATTRIBUTE rather than compiled:
+					any callable or descriptor stored on the type, which the selector
+					probes above cannot see.  The binary operators already consult this
+					store (___classAttrDunder___: in the binop fallback); the in-place
+					ones only asked it for the None sentinel, so ``m @= 24'' on a
+					MagicMock, whose __imatmul__ is a MagicProxy on its type, ran
+					__matmul__ instead (testmagicmethods test_matmul).  Only reached
+					when no compiled form answered, so a method is never called twice.
+					A NotImplemented return falls through to the binary operator.  A
+					__get__ raising AttributeError does NOT: CPython's in-place slots
+					look the method up with lookup_method, which raises, where the
+					binary ones use lookup_maybe_method (measured on 3.14)."
+					attrFn == nil ifFalse: [
+						result := self ___callTypeAttr___: attrFn with: { other }.
+						(result == niSingleton or: [result @env0:== NotImplemented])
+							ifFalse: [^ result]]]].
 	"self may define no forward binary dunder at all -- a bare iterator (str_iterator,
 	list_iterator, ...) is not rooted at Grail's ``object'' and so lacks even the
 	__add__: NotImplemented fallback.  Before performing bSel (which would MNU),
