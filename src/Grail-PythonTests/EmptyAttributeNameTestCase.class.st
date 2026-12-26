@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 EmptyAttributeNameTestCase >> fixtureCheckCount [
 
-	^ 84
+	^ 94
 
 ]
 

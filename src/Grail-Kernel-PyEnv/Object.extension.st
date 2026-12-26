@@ -19072,6 +19072,15 @@ Object >> ___pyAttrLoad___: aSym [
 		"Unless the object's dict holds '' (setattr(obj, '', v) or
 		``obj.__dict__[''] = v'', #2763): then the read answers it."
 		self ___grailEmptyNameValue___ @env0:ifNotNil: [:v | ^ v].
+		"A miss goes to __getattr__ as any other name's does: the metaclass's
+		for a class, then the object's own.  unittest's _FailedTest answers
+		the name it was built with there, '' included (test_loader's
+		relative_empty_name tests).  ``owner'' holds the metaclass answer: this
+		branch returns, so no read below sees it, and no temp is added."
+		(self @env0:isKindOf: Behavior) ifTrue: [
+			owner := self ___grailMetaclassGetattr___: ''.
+			owner == nil ifFalse: [^ owner @env0:value]].
+		self ___pyAttrHasGetattr___ ifTrue: [^ self ___pyAttrCallGetattr___: ''].
 		^ self ___grailEmptyNameMiss___].
 	"``__weakref__'': CPython's getset_descriptor, which a class's __dict__ now
 	lists (___grailGetSetDescriptor___:) and dir() therefore reports.  Read
