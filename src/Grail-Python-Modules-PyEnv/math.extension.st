@@ -557,8 +557,8 @@ math >> _hypot: positional kw: kwargs [
 		(f @env0:abs @env0:= PlusInfinity) ifTrue: [hasInf := true].
 		f @env0:_isNaN ifTrue: [hasNan := true].
 		floats @env0:add: f].
-	hasInf ifTrue: [^ PlusInfinity].
-	hasNan ifTrue: [^ PlusQuietNaN].
+	hasInf ifTrue: [^ PlusInfinity @env0:shallowCopy].
+	hasNan ifTrue: [^ PlusQuietNaN @env0:shallowCopy].
 	sumSq := 0.
 	floats @env0:do: [:f | | fr | fr := f @env0:asFraction. sumSq := sumSq @env0:+ (fr @env0:* fr)].
 	sumSq @env0:= 0 ifTrue: [^ 0.0].
@@ -629,7 +629,7 @@ math >> _nextafter: positional kw: kwargs [
 	steps := (kwargs ~~ nil and: [kwargs @env0:includesKey: 'steps'])
 		ifTrue: [self ___index___: (kwargs @env0:at: 'steps')]
 		ifFalse: [1].
-	(fx @env0:_isNaN or: [fy @env0:_isNaN]) ifTrue: [^ PlusQuietNaN].
+	(fx @env0:_isNaN or: [fy @env0:_isNaN]) ifTrue: [^ PlusQuietNaN @env0:shallowCopy].
 	steps @env0:< 0 ifTrue: [
 		ValueError ___signal___: 'steps must be a non-negative integer'].
 	(fx @env0:= fy) ifTrue: [^ fy].
@@ -838,8 +838,8 @@ math >> dist: pIter _: qIter [
 		(d @env0:abs @env0:= PlusInfinity) ifTrue: [hasInf := true].
 		d @env0:_isNaN ifTrue: [hasNan := true].
 		diffs @env0:add: d].
-	hasInf ifTrue: [^ PlusInfinity].
-	hasNan ifTrue: [^ PlusQuietNaN].
+	hasInf ifTrue: [^ PlusInfinity @env0:shallowCopy].
+	hasNan ifTrue: [^ PlusQuietNaN @env0:shallowCopy].
 	sumSq := 0.
 	diffs @env0:do: [:d | | dr | dr := d @env0:asFraction. sumSq := sumSq @env0:+ (dr @env0:* dr)].
 	sumSq @env0:= 0 ifTrue: [^ 0.0].
@@ -889,7 +889,7 @@ math >> exp2: x [
 	f := self ___real___: x.
 	f @env0:_isNaN ifTrue: [^ f].
 	(f @env0:_getKind) == 3 ifTrue: [
-		^ f @env0:> 0 ifTrue: [PlusInfinity] ifFalse: [0.0]].
+		^ f @env0:> 0 ifTrue: [PlusInfinity @env0:shallowCopy] ifFalse: [0.0]].
 	^ self ___rangeCheck___: (2.0 @env0:raisedTo: f) finite: true
 
 ]
@@ -905,7 +905,7 @@ math >> expm1: x [
 	f := self ___real___: x.
 	f @env0:_isNaN ifTrue: [^ f].
 	(f @env0:_getKind) == 3 ifTrue: [
-		f @env0:> 0 ifTrue: [^ PlusInfinity].
+		f @env0:> 0 ifTrue: [^ PlusInfinity @env0:shallowCopy].
 		^ -1.0].
 	u := f @env0:exp.
 	"exp overflow (large positive x): the true expm1 overflows too."
@@ -971,7 +971,7 @@ math >> fma: x _: y _: z [
 	fa := self ___real___: x.
 	fb := self ___real___: y.
 	fc := self ___real___: z.
-	(fa @env0:_isNaN or: [fb @env0:_isNaN or: [fc @env0:_isNaN]]) ifTrue: [^ PlusQuietNaN].
+	(fa @env0:_isNaN or: [fb @env0:_isNaN or: [fc @env0:_isNaN]]) ifTrue: [^ PlusQuietNaN @env0:shallowCopy].
 	aInf := fa @env0:abs @env0:= PlusInfinity.
 	bInf := fb @env0:abs @env0:= PlusInfinity.
 	cInf := fc @env0:abs @env0:= PlusInfinity.
@@ -979,7 +979,7 @@ math >> fma: x _: y _: z [
 		ValueError ___signal___: 'invalid operation in fma'].
 	(aInf or: [bInf]) ifTrue: [
 		prodNeg := (self ___signBit___: fa) @env0:~= (self ___signBit___: fb).
-		prod := prodNeg ifTrue: [MinusInfinity] ifFalse: [PlusInfinity].
+		prod := prodNeg ifTrue: [MinusInfinity @env0:shallowCopy] ifFalse: [PlusInfinity @env0:shallowCopy].
 		cInf ifTrue: [
 			^ (fc @env0:= prod)
 				ifTrue: [prod]
@@ -1266,7 +1266,7 @@ math >> lgamma: x [
 	f := self ___real___: x.
 	"Non-finite: nan passes through; +/-inf give +inf."
 	(f @env0:_isNaN) @env0:ifTrue: [^ f].
-	(f @env0:_getKind) == 3 ifTrue: [^ PlusInfinity].
+	(f @env0:_getKind) == 3 ifTrue: [^ PlusInfinity @env0:shallowCopy].
 	"Integer arguments <= 2: n<=0 is a pole (ValueError); 1 and 2 give 0.0."
 	((f @env0:= f @env0:floor) and: [f @env0:<= 2.0]) ifTrue: [
 		f @env0:<= 0.0 ifTrue: [
@@ -1347,7 +1347,7 @@ math >> log1p: x [
 	"log1p(-1) is log(0), and x <= -1 is log of a negative: domain error."
 	u @env0:<= 0.0 ifTrue: [self ___domainError___: 'expected argument value > -1' got: f].
 	"x = +inf: log1p(+inf) = +inf."
-	(u @env0:_getKind) == 3 ifTrue: [^ PlusInfinity].
+	(u @env0:_getKind) == 3 ifTrue: [^ PlusInfinity @env0:shallowCopy].
 	"1+x rounds to 1 for |x| tiny (and for x = +/-0.0): log1p(x) = x."
 	u @env0:= 1.0 ifTrue: [^ f].
 	^ (u @env0:ln) @env0:* (f @env0:/ (u @env0:- 1.0))
@@ -1668,7 +1668,7 @@ math >> ulp: x [
 	| fx |
 	fx := (self ___real___: x) @env0:abs.
 	fx @env0:_isNaN ifTrue: [^ fx].
-	fx @env0:= PlusInfinity ifTrue: [^ PlusInfinity].
+	fx @env0:= PlusInfinity ifTrue: [^ PlusInfinity @env0:shallowCopy].
 	fx @env0:= 0 ifTrue: [^ 5e-324].
 	^ 2.0 @env0:raisedTo: (fx @env0:exponent @env0:- 52)
 
