@@ -3469,11 +3469,13 @@ def trace(context=1):
 
 
 _sentinel = object()
+_dunder_dict_of_class = type.__dict__["__dict__"].__get__
+_dunder_mro_of_class = type.__dict__["__mro__"].__get__
 
 
 def _static_getmro(klass):
     try:
-        return type.__getattribute__(klass, '__mro__')
+        return _dunder_mro_of_class(klass)
     except (AttributeError, TypeError):
         return (klass,)
 
@@ -3484,7 +3486,7 @@ def _getattr_static_class_dict(entry, cache):
     d = cache.get(id(entry))
     if d is None:
         try:
-            d = type.__getattribute__(entry, '__dict__')
+            d = _dunder_dict_of_class(entry)
         except (AttributeError, TypeError):
             d = {}
         cache[id(entry)] = d

@@ -63,6 +63,11 @@ class getset_descriptor:
             raise TypeError(
                 f"descriptor {self.__name__!r} for {self.__objclass__.__name__!r} "
                 f"objects doesn't apply to a {type(instance).__name__!r} object")
+        if self.__objclass__ is type and self.__name__ in ('__dict__', '__mro__'):
+            # What type keeps, as CPython's getset reads tp_dict and tp_mro: a
+            # read through the class asks its metaclass's data descriptor of
+            # the name first (#2636).
+            return instance.___grailTypeGetsetRead___(self.__name__)
         return _attribute_of(self, instance, getattr, object.__getattribute__)
 
     def __set__(self, instance, value):
