@@ -4935,6 +4935,34 @@ PythonParser >> ___segmentsFrom: first to: last [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signal___: aClass message: aMessage atDedent: aDedent [
+	"Raise aClass at aDedent, as CPython places an error raised at the last
+	token read when that token is a DEDENT.  CPython's tokenizer gives a
+	DEDENT no column, so the error is where the tokenizer stands
+	(Parser/pegen_errors.c, _PyPegen_raise_error), with end_offset -1.  Mid-input
+	that is after the indentation of the line the DEDENT returns to, where
+	Grail places the token: ``if x:\n  @d\ny = 1\n'' is (3, 0, 'y = 1\n', 3,
+	-1).  At the end of the input it is after the last character of the last
+	line read: ``if x:\n  @d\n'' is (2, 5, '  @d\n', 2, -1)."
+
+	| pos loc locTuple |
+	pos := aDedent position.
+	(pos isNil or: [pos > source size]) ifTrue: [
+		^ PythonParser ___signalLocated___: aClass
+			message: aMessage in: source at: source size endOffset: -1].
+	loc := PythonParser ___sourceLocationIn___: source at: pos.
+	locTuple := Array @env0:new: 6.
+	locTuple @env0:at: 1 put: '<string>'.
+	locTuple @env0:at: 2 put: (loc @env0:at: 1).
+	locTuple @env0:at: 3 put: (loc @env0:at: 2) - 1.
+	locTuple @env0:at: 4 put: (loc @env0:at: 3).
+	locTuple @env0:at: 5 put: (loc @env0:at: 1).
+	locTuple @env0:at: 6 put: -1.
+	^ PythonParser ___signal___: aClass message: aMessage located: locTuple
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalAtEndOfInput___: aClass message: aMessage offset: anOffset endOffset: anEndOffset [
 	"Raise aClass at a token the end of the input supplies
 	(___isEndOfInputToken___:).  CPython gives such a token a column of -1,
@@ -5390,23 +5418,39 @@ PythonParser >> ___signalSyntaxError___: aMessage from: startTok to: endTok [
 
 { #category : 'Grail-parsing' }
 PythonParser >> ___signalTryWithoutHandler___ [
-	"``expected 'except' or 'finally' block'', where CPython puts it: at the
-	newline ending the try's body, with an end_offset of -1.  At the newline
-	itself, not at the comment its NEWLINE starts at when the line ends in
-	one (PythonTokenizer >> skipNewline): ``try:\n  pass  # c\n'' is (2, 12,
-	..., 2, -1)."
+	"``expected 'except' or 'finally' block'', where CPython puts it.  Its
+	invalid_try_stmt raises the error with RAISE_SYNTAX_ERROR once the
+	lookahead !('except' | 'finally') has read the token after the try's body,
+	so the error is at that token, the last one read (Parser/pegen_errors.c,
+	_PyPegen_raise_error):
 
-	| k |
-	k := position - 1.
-	[k >= 1 and: [(tokens at: k) type ~~ #NEWLINE]] whileTrue: [k := k - 1].
-	k < 1 ifTrue: [^ self ___syntaxError___: 'expected ''except'' or ''finally'' block' at: self peek].
-	(self ___isEndOfInputToken___: (tokens at: k)) ifTrue: [
-		^ self ___signalAtEndOfInput___: SyntaxError
-			message: 'expected ''except'' or ''finally'' block'
-			offset: self ___endOfInputColumn___ endOffset: -1].
-	^ PythonParser ___signalLocated___: SyntaxError
-		message: 'expected ''except'' or ''finally'' block'
-		in: source at: (tokens at: k) endPosition endOffset: -1
+	- an ordinary token is the error's span: ``try:\n  pass\nx = 1\n'' is
+	  (3, 1, 3, 2), the ``x'', and an ``else'' or a second ``try'' is the
+	  same.  Blank and comment lines between are not tokens.
+	- a DEDENT, where the try ends the block around it too, has no column
+	  (___signal___:message:atDedent:): ``def f():\n  try:\n    pass\nx = 1\n''
+	  is (4, 0, 4, -1).
+	- at the end of the input, a DEDENT there or the ENDMARKER, it is after
+	  the last character of the last line read, a blank or comment line
+	  included: ``try:\n  pass\n'' is (2, 7, 2, -1), ``try:\n  pass\n\n''
+	  (3, 1, 3, -1) and ``try:\n  pass  # c\n'' (2, 12, 2, -1).
+
+	Grail walked back to the newline ending the body whatever followed it,
+	which is right only where the input ends on the body's last line (#3231)."
+
+	| message next |
+	message := 'expected ''except'' or ''finally'' block'.
+	self skipNewlines.
+	next := self peek.
+	(next isNil
+		or: [next type == #ENDMARKER
+		or: [next type == #DEDENT and: [next position isNil or: [next position > source size]]]])
+			ifTrue: [
+				^ self ___signalAtEndOfInput___: SyntaxError
+					message: message
+					offset: self ___endOfInputColumn___ endOffset: -1].
+	next type == #DEDENT ifTrue: [^ self ___signal___: SyntaxError message: message atDedent: next].
+	^ self ___syntaxError___: message at: next
 
 ]
 
@@ -5440,29 +5484,12 @@ PythonParser >> ___signalTypeParamError___: anError at: lb [
 PythonParser >> ___signalUnexpectedUnindentAt___: aDedent [
 	"CPython's error for a parse that fails at a DEDENT: an IndentationError,
 	``unexpected unindent'' (Parser/pegen_errors.c, _Pypegen_set_syntax_error),
-	as a parse that fails at an INDENT is ``unexpected indent''.  CPython's
-	tokenizer gives a DEDENT no column, so the error is where the tokenizer
-	stands (_PyPegen_raise_error), with end_offset -1.  Mid-input that is
-	after the indentation of the line the DEDENT returns to, where Grail
-	places the token: ``if x:\n  @d\ny = 1\n'' is (3, 0, 'y = 1\n', 3, -1).
-	At the end of the input it is after the last character of the last line
-	read: ``if x:\n  @d\n'' is (2, 5, '  @d\n', 2, -1).  Grail said ``invalid
-	syntax'', on the line after the last one when the input ended there."
+	as a parse that fails at an INDENT is ``unexpected indent'', and placed
+	as any error at a DEDENT is (___signal___:message:atDedent:).  Grail said
+	``invalid syntax'', on the line after the last one when the input ended
+	there."
 
-	| pos loc locTuple |
-	pos := aDedent position.
-	(pos isNil or: [pos > source size]) ifTrue: [
-		^ PythonParser ___signalLocated___: IndentationError
-			message: 'unexpected unindent' in: source at: source size endOffset: -1].
-	loc := PythonParser ___sourceLocationIn___: source at: pos.
-	locTuple := Array @env0:new: 6.
-	locTuple @env0:at: 1 put: '<string>'.
-	locTuple @env0:at: 2 put: (loc @env0:at: 1).
-	locTuple @env0:at: 3 put: (loc @env0:at: 2) - 1.
-	locTuple @env0:at: 4 put: (loc @env0:at: 3).
-	locTuple @env0:at: 5 put: (loc @env0:at: 1).
-	locTuple @env0:at: 6 put: -1.
-	^ PythonParser ___signal___: IndentationError message: 'unexpected unindent' located: locTuple
+	^ self ___signal___: IndentationError message: 'unexpected unindent' atDedent: aDedent
 
 ]
 
