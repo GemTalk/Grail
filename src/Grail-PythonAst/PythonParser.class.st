@@ -6856,6 +6856,11 @@ PythonParser >> parseCallArgList [
 						parse error later in the source is the one CPython reports:
 						``dict(x=34, x=1, y=2); x $ y'' is invalid syntax."
 						sawKeyword := true.
+						"A keyword's value is CPython's ``expression'', which has no
+						starred form, so ``f(x=*b)'' is invalid syntax at the ``*''.
+						parseAtom takes a starred operand anywhere, so it is refused
+						here, before it is parsed (#3269)."
+						(self atOp: '*') ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 						"Explicitly FORBIDDEN even though the call as a whole
 						permits one: the value of ``name=...'' is a plain test."
 						value := self ___withWalrus___: false do: [self parseExpression].
@@ -8359,6 +8364,10 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 						before the next parameter or the end, ``def f(a, d=, c)''."
 						((self atOp: ')') or: [self atOp: ',']) ifTrue: [
 							^ self ___syntaxError___: 'expected default value expression' at: eqTok].
+						"A default is CPython's ``expression'', which has no starred
+						form: ``def f(a=*b)'' and ``lambda a=*b: 0'' are invalid
+						syntax at the ``*'' (#3269)."
+						(self atOp: '*') ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 						default := self parseExpression.
 					].
 					sawStar ifTrue: [
