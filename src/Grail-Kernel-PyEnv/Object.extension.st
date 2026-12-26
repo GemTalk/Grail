@@ -10625,9 +10625,12 @@ Object >> ___classDict___ [
 	under the same rule, which test_descr test_qualname calls on str; they
 	were missing, so ``type.__dict__['__qualname__']'' was a KeyError.  So is
 	``__mro__'', which inspect.getattr_static reads a class's MRO through
-	without running a metaclass's descriptor of the name (#2636)."
+	without running a metaclass's descriptor of the name (#2636).  And
+	``__text_signature__'', which reads a class's docstring
+	(Behavior >> ___grailTextSignature___)."
 	self == type ifTrue: [
-		#('__doc__' '__name__' '__qualname__' '__module__' '__mro__') @env0:do: [:nm |
+		#('__doc__' '__name__' '__qualname__' '__module__' '__mro__' '__text_signature__')
+			@env0:do: [:nm |
 			d @env0:at: nm put: (self ___grailGetSetDescriptor___: nm)]].
 	"A built-in's computed attribute is in the dict of the type CPython's
 	table lists it under (UnboundMethod class >>
@@ -19010,6 +19013,9 @@ Object >> ___pyAttrDelete___: aName [
 		(sym @env0:== #'__dict__' and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
 			^ AttributeError ___signal___:
 				'attribute ''__dict__'' of ''type'' objects is not writable'].
+		(sym @env0:== #'__text_signature__' and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
+			^ AttributeError ___signal___:
+				'attribute ''__text_signature__'' of ''type'' objects is not writable'].
 		"``del Cls.x'' through a metaclass @property's deleter, as ``Cls.x = v''
 		goes through its setter (___pyAttrStore___:put:).  Grail had no such
 		branch, so the delete fell to the class's own dict and missed."
@@ -19883,6 +19889,14 @@ Object >> ___pyAttrLoad___: aSym [
 		((aSym == #'__basicsize__' or: [aSym == #'__itemsize__'])
 			and: [self ___respondsTo___: aSym])
 				ifTrue: [^ self @env0:perform: aSym env: 1].
+		"``__text_signature__'' is type's getset, a data descriptor: it reads the
+		class's docstring whatever the class's own namespace holds under the
+		name (Behavior >> ___grailTextSignature___).  getattr() can pass the name as
+		a String, hence the second test, which its size keeps off every other
+		read."
+		(aSym == #'__text_signature__'
+			or: [s @env0:size == 18 and: [s @env0:= '__text_signature__']])
+				ifTrue: [^ self ___grailTextSignature___].
 		"A METACLASS reaches neither accessor: __name__ and __qualname__ are
 		written on ``object class'', and a metaclass's own class chain runs to
 		Metaclass3 rather than through it -- the same asymmetry the __module__
@@ -21054,6 +21068,13 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
 			^ AttributeError ___signal___:
 				'attribute ''__dict__'' of ''type'' objects is not writable'].
+		"...and so is ``Cls.__text_signature__ = v'': that getset has no setter
+		either, and the class read never looks at the namespace for it
+		(Behavior >> ___grailTextSignature___)."
+		((aName @env0:size == 18 and: [aName @env0:asString @env0:= '__text_signature__'])
+			and: [self ___respondsTo___: #___dynInstVars___]) ifTrue: [
+			^ AttributeError ___signal___:
+				'attribute ''__text_signature__'' of ''type'' objects is not writable'].
 		"Installing __hash__ on a class at runtime has to become visible to
 		hash(), which reaches Object >> __hash__ by an ordinary message send and
 		so cannot see a dynamic class attribute.  Record that one exists; that
