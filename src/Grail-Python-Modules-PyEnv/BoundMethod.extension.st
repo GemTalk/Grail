@@ -13,6 +13,75 @@ BoundMethod class >> ___callableTypeNamed___: aTypeName [
 ]
 
 { #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___excNewOwnerFor___: aClass [
+	"The class whose __new__ an exception class aClass reads: aClass or the
+	nearest class above it that ___excNewOwners___ names, and BaseException
+	for anything that reaches it.  Keyed by the class itself, not its name, so
+	a Python ``class ValueError(Exception)'' elsewhere is no owner."
+
+	| owners c |
+	owners := self ___excNewOwners___.
+	c := aClass.
+	[c ~~ nil and: [c ~~ BaseException]] @env0:whileTrue: [
+		((owners @env0:includes: c @env0:name)
+			and: [(Python @env0:at: c @env0:name otherwise: nil) == c])
+				ifTrue: [^ c].
+		c := c @env0:superclass].
+	^ BaseException
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___excNewOwners___ [
+	"The built-in exceptions whose __dict__ holds a __new__ of their own in
+	CPython 3.14: ``[t.__name__ for t in vars(builtins).values() if
+	isinstance(t, type) and issubclass(t, BaseException) and '__new__' in
+	vars(t)]''.  The rest -- KeyError, AttributeError, the OSError subclasses,
+	ImportError, NameError, SyntaxError, StopIteration, SystemExit,
+	ExceptionGroup and their kin -- inherit their base's, as does every
+	exception a module or a Python class statement makes."
+
+	^ #(#ArithmeticError #AssertionError #BaseException #BaseExceptionGroup
+		#BufferError #BytesWarning #DeprecationWarning #EOFError #EncodingWarning
+		#Exception #FloatingPointError #FutureWarning #GeneratorExit
+		#ImportWarning #IndexError #KeyboardInterrupt #LookupError #MemoryError
+		#NotImplementedError #OSError #OverflowError #PendingDeprecationWarning
+		#PythonFinalizationError #RecursionError #ReferenceError
+		#ResourceWarning #RuntimeError #RuntimeWarning #StopAsyncIteration
+		#SyntaxWarning #SystemError #TypeError #UnicodeDecodeError
+		#UnicodeEncodeError #UnicodeError #UnicodeTranslateError
+		#UnicodeWarning #UserWarning #ValueError #Warning #ZeroDivisionError)
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___excStaticNewFor___: aClass [
+	"``Exc.__new__'' for an exception class no Python code on whose chain
+	defines __new__: the __new__ of the nearest built-in exception that has
+	one of its own (___excNewOwners___), one object per session.
+
+	CPython's ``KeyError.__new__'' IS ``LookupError.__new__'': KeyError's type
+	leaves tp_new to its base, so its __dict__ has no __new__, and the read
+	finds LookupError's.  Grail answered a new handle bound to the class read
+	on every read, so ``ValueError.__new__ is ValueError.__new__'' was False
+	and KeyError's named KeyError (#3118).  Sound to bind the owner instead,
+	as ___forAttrRead___:selector: binds object: BaseException class >>
+	___excStaticNew:kw: builds from its cls argument, never its receiver."
+
+	| owner cache handle |
+	owner := self ___excNewOwnerFor___: aClass.
+	cache := SessionTemps @env0:current
+		@env0:at: #'GrailExcStaticNew'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
+	handle := cache @env0:at: owner otherwise: nil.
+	handle == nil ifTrue: [
+		handle := self @env0:new @env0:_setStaticExceptionNewOn: owner.
+		cache @env0:at: owner put: handle].
+	^ handle
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 	"receiver:selector:, as object >> ___pyAttrLoad___'s generic method wrap
 	asks for it -- except for a CLASS reading an INHERITED ``__new__'', which
@@ -42,7 +111,7 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 	chain defines its own __new__, which is then what the read answers."
 	(((aReceiver == BaseException) or: [aReceiver @env0:inheritsFrom: BaseException])
 		and: [(aReceiver ___pythonClassDefines: #'__new__') not])
-			ifTrue: [^ self @env0:new @env0:_setStaticExceptionNewOn: aReceiver].
+			ifTrue: [^ self ___excStaticNewFor___: aReceiver].
 	"A MODULE CLASS'S __new__ likewise: its ``__new__:'' family is the class-call
 	constructor, whose argument is the module's NAME, so ``M.__new__(M)'' named
 	the module after the class.  module class >> ___moduleStaticNew:kw: takes
@@ -50,6 +119,12 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 	(((aReceiver == module) or: [aReceiver @env0:inheritsFrom: module])
 		and: [(aReceiver ___pythonClassDefines: #'__new__') not])
 			ifTrue: [^ self ___moduleStaticNew___].
+	"A built-in CPython writes in Python with no __new__ reads object's, even
+	when its native class side reaches a constructor (Object class >>
+	___grailReadsObjectNew___)."
+	(aReceiver ___grailReadsObjectNew___
+		and: [(aReceiver ___pythonClassDefines: #'__new__') not])
+			ifTrue: [^ self receiver: object selector: aSymbol].
 	objectMeta := object @env0:class.
 	fromObject := false.
 	#(#'__new__' #'__new__:' #'__new__:_:' #'__new__:_:_:' #'__new__:_:_:_:'
