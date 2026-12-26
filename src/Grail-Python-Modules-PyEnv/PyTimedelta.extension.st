@@ -575,6 +575,11 @@ PyTimedelta >> __setattr__: name _: value [
 	directly."
 
 	(self @env0:class @env0:== PyTimedelta) ifTrue: [
+		"A field refuses first, in CPython's words for its member or
+		getter (Object class >> ___grailReadonlyAttributes___).  A
+		subclass's instance refuses in the generic store, after a property
+		the subclass gives the name."
+		self @env0:___refuseReadonlyAttribute___: name.
 		^ AttributeError ___signal___:
 			'''datetime.timedelta'' object has no attribute ''' @env0:,
 			name @env0:asString @env0:, ''''].

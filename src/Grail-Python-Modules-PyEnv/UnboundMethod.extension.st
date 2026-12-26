@@ -82,7 +82,15 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 	does not (``range.start'') refuses with the instance's ``readonly
 	attribute''.  The exceptions', range's, slice's and property's were
 	method descriptors here, which pydoc and inspect call methods
-	(test_pydoc TestDescriptions)."
+	(test_pydoc TestDescriptions).
+
+	The frame's four are the fields PyFrame answers with a method; its others,
+	and a traceback's, are dynamic instVars with no method for a class read to
+	find.  ``type(frame).f_locals'' is test_inspect's getset example and
+	``timedelta.days'' its member one (test_excluding_predicates).  date's
+	year, month and day are listed once, under PyDate, so ``datetime.year is
+	date.year'' as in CPython, while time and datetime each have their own
+	hour to fold."
 
 	^ #(
 		#(#Integer #real #getset 'the real part of a complex number')
@@ -97,6 +105,28 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#FileIO #closefd #getset 'True if the file descriptor will be closed by close().')
 		#(#FileIO #mode #getset 'String giving the file mode')
 		#(#FileIO #'_blksize' #getset 'Stat st_blksize if available')
+		#(#PyFrame #'f_back' #getset nil)
+		#(#PyFrame #'f_locals' #getset 'Return the mapping used by the frame to look up local variables.')
+		#(#PyFrame #'f_lineno' #getset 'Return the current line number in the frame.')
+		#(#PyFrame #'f_globals' #getset 'Return the global variables in the frame.')
+		#(#PyTimedelta #days #member 'Number of days.')
+		#(#PyTimedelta #seconds #member 'Number of seconds (>= 0 and less than 1 day).')
+		#(#PyTimedelta #microseconds #member 'Number of microseconds (>= 0 and less than 1 second).')
+		#(#PyDate #year #getset nil)
+		#(#PyDate #month #getset nil)
+		#(#PyDate #day #getset nil)
+		#(#PyTime #hour #getset nil)
+		#(#PyTime #minute #getset nil)
+		#(#PyTime #second #getset nil)
+		#(#PyTime #microsecond #getset nil)
+		#(#PyTime #tzinfo #getset nil)
+		#(#PyTime #fold #getset nil)
+		#(#PyDateTime #hour #getset nil)
+		#(#PyDateTime #minute #getset nil)
+		#(#PyDateTime #second #getset nil)
+		#(#PyDateTime #microsecond #getset nil)
+		#(#PyDateTime #tzinfo #getset nil)
+		#(#PyDateTime #fold #getset nil)
 		#(#Interval #start #member nil)
 		#(#Interval #stop #member nil)
 		#(#Interval #step #member nil)

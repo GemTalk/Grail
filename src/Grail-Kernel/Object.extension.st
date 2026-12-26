@@ -1849,6 +1849,16 @@ Object class >> ___grailUnwritableOwnerName___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailUnwritableOwnerNameFor___: aName [
+	"The Python name of the type that declares aName, one of
+	___grailUnwritableAttributes___: ___grailUnwritableOwnerName___, unless
+	this type inherits the getter from a base CPython names instead."
+
+	^ self ___grailUnwritableOwnerName___
+
+]
+
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailValueTakesADefsCalls___: aValue name: aName [
 	"Is aValue, stored on this class under aName, a value that is neither a
@@ -2830,7 +2840,7 @@ Object >> ___refuseReadonlyAttribute___: aName [
 		ifTrue: [^ AttributeError @env1:___signal___: 'readonly attribute'].
 	(self @env0:class ___grailUnwritableAttributes___ includes: name) ifTrue: [
 		^ AttributeError @env1:___signal___: 'attribute ''' , name , ''' of '''
-			, self @env0:class ___grailUnwritableOwnerName___ , ''' objects is not writable'].
+			, (self @env0:class ___grailUnwritableOwnerNameFor___: name) , ''' objects is not writable'].
 	^ self
 
 ]
