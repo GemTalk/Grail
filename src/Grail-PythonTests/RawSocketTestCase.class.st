@@ -123,9 +123,9 @@ RawSocketTestCase >> testARefusedConnectRaisesConnectionRefusedError [
 
 { #category : 'Grail-Tests' }
 RawSocketTestCase >> testByteOrderConversions [
-	"htons/htonl are a defined big-endian swap.  Nothing here consults the
-	host's endianness -- GemStone integers are host-neutral -- so the answers
-	are the same on every platform Grail runs on."
+	"htons/htonl put a value in network (big-endian) order from the host's,
+	as CPython's do: a byte swap on the little-endian hosts Grail runs on
+	(arm64 Darwin, x86_64 Linux), so these are the answers on each."
 
 	self assert: (self reprAt: 'byte_order') equals: '[256, 16777216, True, True]'.
 

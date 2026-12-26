@@ -29,6 +29,8 @@ import errno as _errno
 import sys as _sys
 from operator import index as _index
 
+from _grail_socket_args import bytes_of as _bytes_of, sockaddr as _sockaddr
+
 # Modules/socketmodule.c's SOCKLEN_T_LIMIT.
 _SOCKLEN_T_LIMIT = 0x7fffffff
 
@@ -82,17 +84,6 @@ def _snapshot(obj, message):
         raise TypeError(message) from None
 
 
-def _bytes_of(obj):
-    # The "y*" format and PyBUF_SIMPLE: any bytes-like object, str refused.
-    try:
-        view = memoryview(obj)
-    except TypeError:
-        raise TypeError("a bytes-like object is required, not '%s'"
-                        % type(obj).__name__) from None
-    with view:
-        return view.tobytes()
-
-
 def _ancillary(ancdata):
     items = _snapshot(ancdata, "sendmsg() argument 2 must be an iterable")
     for item in items:
@@ -109,18 +100,10 @@ def _ancillary(ancdata):
     return items
 
 
-def _check_address(sock, address):
-    # getsockaddrarg's first check: an IPv4 or IPv6 address is a tuple.  The
-    # rest (host, port range) is the send's, as it is sendto()'s.
-    if address is not None and not isinstance(address, tuple):
-        family = "AF_INET6" if int(sock.family) == _socket.AF_INET6 else "AF_INET"
-        raise TypeError("sendmsg(): %s address must be tuple, not %s"
-                        % (family, type(address).__name__))
-
-
 def sendmsg(sock, buffers, ancdata=(), flags=0, address=None, /):
     flags = _int(flags)
-    _check_address(sock, address)
+    if address is not None:
+        address = _sockaddr(sock, address, 'sendmsg')
     parts = _snapshot(buffers, "sendmsg() argument 1 must be an iterable")
     data = b"".join([_bytes_of(part) for part in parts])
     if _ancillary(ancdata):
