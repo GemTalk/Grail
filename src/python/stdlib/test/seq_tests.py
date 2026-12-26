@@ -440,13 +440,12 @@ class CommonTest(unittest.TestCase):
             self.assertNotEqual(id(lst2), id(lst))
 
     def test_free_after_iterating(self):
-        # Grail: this asserts deterministic __del__ finalization the instant
-        # a sequence becomes unreachable, which relies on CPython reference
-        # counting.  GemStone is a tracing (mark-sweep) collector with no
-        # __del__ finalizer protocol, so the sequence is not freed (and
-        # __del__ run) at a predictable point.  Architectural mismatch --
-        # skipped rather than fixed.
-        self.skipTest("Grail: deterministic __del__ finalizers unsupported "
-                      "(GemStone tracing GC, no refcounting)")
+        # Grail: check_free_after_iterating calls gc_collect() before it
+        # asserts, and __del__ runs there since #2755.  But its __del__ closes
+        # over the iterator, which holds the instance, so the instance is
+        # reachable through a class defined in a function, and Grail never
+        # collects such a class (#3308).
+        self.skipTest("Grail: a class defined in a function is never "
+                      "collected, nor what its methods' closures reach (#3308)")
         support.check_free_after_iterating(self, iter, self.type2test)
         support.check_free_after_iterating(self, reversed, self.type2test)
