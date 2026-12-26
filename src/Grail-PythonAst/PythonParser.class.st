@@ -2915,6 +2915,22 @@ PythonParser >> ___inWalrusValue___: aBoolean do: aBlock [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isAtomStart___: aTok [
+	"Could an atom -- a name, a literal or a display -- begin at aTok?  What
+	___canStartExpression___: allows, less the operators, ``lambda'',
+	``await'' and ``not''."
+
+	aTok isNil ifTrue: [^ false].
+	(#(#NAME #NUMBER #STRING #FSTRING #BYTES #TSTRING) includes: aTok type) ifTrue: [^ true].
+	(aTok type == #KEYWORD) ifTrue: [
+		^ #('None' 'True' 'False') anySatisfy: [:k | aTok isKeyword: k]].
+	(aTok type == #OP) ifTrue: [
+		^ #('(' '[' '{' '...') anySatisfy: [:k | aTok isOp: k]].
+	^ false
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___isBareGenerator___: anExpression in: aWrappedSource [
 	"Whether anExpression, parsed from a replacement field's text in the
@@ -4807,6 +4823,38 @@ PythonParser >> ___recordTypeParamBound___: someTokens in: names [
 
 ]
 
+{ #category : 'Grail-parsing - simple statements' }
+PythonParser >> ___refuseDeleteFrom___: start failedAt: failedAt [
+	"Raise the error for a del statement whose targets, from start, Grail's
+	parse refused with plain invalid syntax at failedAt (#3226).
+
+	CPython's invalid_del_stmt reads ``'del' star_expressions'' in the second
+	pass, which takes the longest prefix that parses, and names a target in
+	it that cannot be deleted: ``del a + b +'' is ``cannot delete
+	expression'' over the ``a + b'', where Grail's parse failed at the end of
+	the line.  Where the prefix has no such target, or there is none, the
+	rule raises nothing, and the error is the generic one where CPython's
+	first pass stopped (___tokenAfterDelTargetsFrom___:): ``del a +'' is
+	invalid syntax at the ``+''.
+
+	Worked out after the failed parse has unwound, so the flags it set are
+	restored.  An error with a message of its own never gets here: CPython's
+	second pass raises it while it parses the targets, as in ``del a + not
+	b''."
+
+	| prefix bad |
+	(self ___secondPass___: [
+		self ___endOfLongestRunFrom___: start before: failedAt
+			parsing: [prefix := self parseStarExpressions]]) isNil ifFalse: [
+		"The longest run is tried first and the search stops at the first
+		that parses whole, so prefix is that run's parse."
+		bad := self ___invalidTarget___: prefix kind: #del.
+		bad isNil ifFalse: [
+			^ self ___syntaxError___: 'cannot delete ' , (self ___exprName___: bad) node: bad]].
+	^ self ___invalidSyntaxAt___: (self ___tokenAfterDelTargetsFrom___: start)
+
+]
+
 { #category : 'Grail-type comments' }
 PythonParser >> ___refuseStrayTypeCommentsBefore___: aToken [
 	"Every type comment before aToken must have been claimed by now, the
@@ -6546,6 +6594,26 @@ PythonParser >> ___templateFromParts___: parts from: startTok [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___tokenAfterDelTargetsFrom___: start [
+	"The token where CPython's first pass stops reading a del statement's
+	targets, from start.  That pass reads del_targets: primaries separated by
+	commas, then the token after them, where a comma or the end of the
+	statement is due.  So its generic error lands on an operator after a
+	target, not past it: ``del a, b +'' is invalid syntax at the ``+''.  A
+	target's trailers and brackets are read whole, as its t_primary reads
+	them, so an error inside one is raised from here: ``del (a +)'' at the
+	``)''.  No comparison is read outside brackets, so no bare ``not'' is
+	noted (___tokenReadPast___:)."
+
+	position := start.
+	bareNotIndex := nil.
+	[(self ___isAtomStart___: self peek)
+		and: [self parsePrimary. self matchOp: ',']] whileTrue.
+	^ self peek
+
+]
+
 { #category : 'Grail-target validation' }
 PythonParser >> ___tokenIndexAt___: aPosition [
 	"The index in ``tokens'' of the token starting at source index aPosition."
@@ -8225,13 +8293,21 @@ PythonParser >> parseDecorators [
 PythonParser >> parseDelete [
 	"Parse: del target_list"
 
-	| tok targets expr bad |
+	| tok targets expr bad start failedAt |
 	tok := self advance. "consume 'del'"
+	start := position.
 	"Parsed as CPython's invalid_del_stmt reads it -- star_expressions -- so
 	that a target that cannot be deleted is named and placed: ``del f()'' is
 	``cannot delete function call''.  Primaries alone accepted it, and
-	``del (a if b else c)'' compiled."
-	expr := self parseStarExpressions.
+	``del (a if b else c)'' compiled.  Where that parse fails with plain
+	invalid syntax, the error is worked out again after it has unwound
+	(___refuseDeleteFrom___:failedAt:)."
+	expr := [self parseStarExpressions]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			failedAt := position.
+			ex return: nil].
+	failedAt isNil ifFalse: [^ self ___refuseDeleteFrom___: start failedAt: failedAt].
 	"CPython's first pass reads del_targets, which are not comparisons, so a
 	bare ``not'' after a target is where its generic error lands: ``del a
 	not'' is invalid syntax at the ``not'' (___tokenReadPast___:).  Inside
