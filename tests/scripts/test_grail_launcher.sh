@@ -129,6 +129,9 @@ exit_case "sys.exit(300)"                44   ""     # 300 % 256
 exit_case "sys.exit(-1)"                255   ""     # -1 % 256
 exit_case "sys.exit(True)"                1   ""     # bool is an int in CPython
 exit_case "sys.exit(1.5)"                 1   "1.5"  # non-int: str() to stderr
+# A lone surrogate is written escaped, as CPython's backslashreplace stderr
+# writes it (#2976); the launcher's asString refused it.
+exit_case "sys.exit('bad \\udc80')"      1   "bad \\udc80"
 
 # A SystemExit the script itself catches must not exit at all.
 cat > "$TMP/caught.py" <<'EOF'
@@ -188,6 +191,44 @@ if run "uncaught exception exits 1" 1 -- "$TMP/raise.py"; then
             "stdout: $(cat "$OUT_FILE")"
     elif [ "$(cat "$OUT_FILE")" != "some output" ]; then
         bad "uncaught exception keeps prior stdout" "got: [$(cat "$OUT_FILE")]"
+    else
+        ok
+    fi
+fi
+
+# --- a message holding a lone surrogate is written escaped (#2976) ---------
+
+# CPython's stderr is backslashreplace, so python3 writes the message with a
+# \udc80 escape.  Grail's traceback read ``ValueError: <exception str()
+# failed>'': str() of the exception raised, and the traceback text, once it
+# could hold the surrogate, was no GemStone string the launcher could write.
+printf "print('out')\nraise ValueError('E x\\\\udc80')\n" > "$TMP/raise_surrogate.py"
+if run "uncaught surrogate message exits 1" 1 -- "$TMP/raise_surrogate.py"; then
+    if [ "$(head -1 "$ERR_FILE")" != "Traceback (most recent call last):" ] \
+            || [ "$(tail -1 "$ERR_FILE")" != 'ValueError: E x\udc80' ]; then
+        bad "uncaught surrogate message: the traceback, escaped" \
+            "stderr: [$(cat "$ERR_FILE")]"
+    elif [ "$(cat "$OUT_FILE")" != "out" ]; then
+        bad "uncaught surrogate message keeps prior stdout" "got: [$(cat "$OUT_FILE")]"
+    else
+        ok
+    fi
+fi
+
+# The same through sys's ``Error in sys.excepthook'' report.
+cat > "$TMP/hook_raises_surrogate.py" <<'EOF2'
+import sys
+def hook(t, v, tb):
+    raise RuntimeError("hook x\udc81")
+sys.excepthook = hook
+raise ValueError("boom \udc80")
+EOF2
+if run "excepthook: a raising hook, surrogate messages" 1 -- "$TMP/hook_raises_surrogate.py"; then
+    if [ "$(head -1 "$ERR_FILE")" != "Error in sys.excepthook:" ] \
+            || ! grep -q '^RuntimeError: hook x\\udc81$' "$ERR_FILE" \
+            || [ "$(tail -1 "$ERR_FILE")" != 'ValueError: boom \udc80' ]; then
+        bad "excepthook: both surrogate messages, escaped" \
+            "stderr: [$(cat "$ERR_FILE")]"
     else
         ok
     fi

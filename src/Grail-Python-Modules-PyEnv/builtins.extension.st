@@ -7379,7 +7379,7 @@ builtins >> ___printKwarg___: kwargs named: aName default: aDefault [
 	(v @env0:isNil or: [v @env0:== None]) ifTrue: [^ aDefault].
 	"A non-string is a TypeError, naming the keyword and the type it got --
 	CPython's exact wording, since test_print matches the message."
-	(v isKindOf: CharacterCollection) ifFalse: [
+	((v isKindOf: CharacterCollection) or: [v isKindOf: PyStrSurrogate]) ifFalse: [
 		^ TypeError ___signal___: aName @env0:, ' must be None or a string, not '
 			@env0:, (bytes ___pyTypeNameOf___: v)].
 	^ v
@@ -7434,6 +7434,43 @@ builtins >> ___printTarget___: kwargs [
 	((out @env0:isKindOf: PyConsoleStream) and: [out ___isError___ not])
 		ifTrue: [^ nil].
 	^ out
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___printText___: pieces [
+	"The text print() writes in one write: its str pieces, the separators and
+	``end'' joined.  None of them holds a lone surrogate -- print writes those
+	piece by piece -- so this is an ordinary string."
+
+	| text |
+	text := WriteStream @env0:on: Unicode7 @env0:new.
+	pieces @env0:do: [:p | text @env0:nextPutAll: p @env0:asString].
+	^ text @env0:contents
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___printWrite___: text to: target [
+	"One write of print()'s text: to the console when target is nil, else
+	through the target's write."
+
+	target @env0:isNil ifTrue: [
+		"The console is sys.stdout, whose write: decides a str holding a lone
+		surrogate (#2976): strict UTF-8 refuses it, as CPython's stdout does
+		under a UTF-8 locale."
+		(text @env0:isKindOf: PyStrSurrogate) ifTrue: [
+			^ (PyConsoleStream @env0:___named___: '<stdout>') write: text].
+		^ self ___consoleWrite___: text].
+	"``file'' only has to provide write(); anything else is an AttributeError
+	naming it, which is what CPython raises for ``print('', file='')'' -- and
+	what a bare send produced instead was an uncatchable MessageNotUnderstood.
+	Both spellings are probed: a Python ``def write(self, s)'' compiles to the
+	fixed-arity selector, and one with defaults or *args to the varargs form."
+	((target ___respondsTo___: #'write:')
+		or: [target ___respondsTo___: #'_write:kw:'])
+			ifTrue: [^ target @env1:write: text].
+	^ self ___writeThroughAttribute___: target text: text
 
 ]
 
@@ -10383,13 +10420,13 @@ builtins >> _print: positional kw: kwargs [
 	through its ``write'' method, which is all a file-like object has to
 	provide -- io.StringIO, a real file, or a user class."
 
-	| sep end target text flush |
+	| sep end target pieces flush |
 	TypeError @env0:___refuseKeywordsIn___: kwargs otherThan: #('sep' 'end' 'file' 'flush') for: 'print'.
 	sep := self ___printKwarg___: kwargs named: 'sep' default: ' '.
 	end := self ___printKwarg___: kwargs named: 'end'
 		default: (String @env0:with: Character @env0:lf).
 	target := self ___printTarget___: kwargs.
-	text := WriteStream @env0:on: Unicode7 @env0:new.
+	pieces := OrderedCollection @env0:new.
 	1 @env0:to: positional @env0:size do: [:i |
 		| obj strRep |
 		obj := positional @env0:at: i.
@@ -10397,25 +10434,19 @@ builtins >> _print: positional kw: kwargs [
 		defines neither -- the same two-step the original did."
 		[strRep := obj __str__]
 			@env0:on: MessageNotUnderstood do: [:ex | strRep := obj __repr__].
-		strRep := strRep @env0:___strResult___.
-		text @env0:nextPutAll: strRep @env0:asString.
+		pieces @env0:add: strRep @env0:___strResult___.
 		"BETWEEN, not after: no separator follows the last object."
-		i @env0:< positional @env0:size ifTrue: [
-			text @env0:nextPutAll: sep @env0:asString]].
-	text @env0:nextPutAll: end @env0:asString.
-	target @env0:isNil
-		ifTrue: [self ___consoleWrite___: text @env0:contents]
-		ifFalse: [
-			"``file'' only has to provide write(); anything else is an
-			AttributeError naming it, which is what CPython raises for
-			``print('', file='')'' -- and what a bare send produced instead was
-			an uncatchable MessageNotUnderstood.  Both spellings are probed: a
-			Python ``def write(self, s)'' compiles to the fixed-arity selector,
-			and one with defaults or *args to the varargs form."
-			((target ___respondsTo___: #'write:')
-				or: [target ___respondsTo___: #'_write:kw:'])
-					ifTrue: [target @env1:write: text @env0:contents]
-					ifFalse: [self ___writeThroughAttribute___: target text: text @env0:contents]].
+		i @env0:< positional @env0:size ifTrue: [pieces @env0:add: sep]].
+	pieces @env0:add: end.
+	(pieces @env0:anySatisfy: [:p | p @env0:isKindOf: PyStrSurrogate])
+		ifTrue: [
+			"A piece holds a lone surrogate, which no GemStone string can
+			(#2976).  Each piece then goes by its own write, as CPython's print
+			writes them, so the target's error handler decides each: stderr's
+			escapes it, and strict stdout's raises UnicodeEncodeError for that
+			piece once the ones before it are written."
+			pieces @env0:do: [:p | self ___printWrite___: p to: target]]
+		ifFalse: [self ___printWrite___: (self ___printText___: pieces) to: target].
 	flush := kwargs @env0:isNil
 		ifTrue: [nil]
 		ifFalse: [kwargs @env0:at: 'flush' otherwise: nil].
