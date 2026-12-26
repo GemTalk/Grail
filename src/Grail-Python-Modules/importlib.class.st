@@ -445,26 +445,31 @@ importlib class >> ___awaitModuleInit___: aName [
 	(the table is empty outside imports), or nothing by anyone else.  The wait
 	polls rather than parking on a semaphore -- it is reached only when two
 	threads really race one import -- and stops if the owner dies without
-	releasing."
+	releasing.
+
+	Answers whether it waited, so the caller looks in sys.modules again only
+	then: the module it found before the wait is gone from there if the
+	owner's body raised (#3211)."
 
 	| owners owner me waits |
 	owners := SessionTemps current at: #'GrailModuleInitOwners' otherwise: nil.
-	(owners == nil or: [owners isEmpty]) ifTrue: [^ self].
+	(owners == nil or: [owners isEmpty]) ifTrue: [^ false].
 	owner := owners at: aName asString otherwise: nil.
-	owner == nil ifTrue: [^ self].
+	owner == nil ifTrue: [^ false].
 	"The THREAD, not the process: a generator in the module's own body is the
 	same thread importing it circularly."
 	me := self ___pythonThreadOf___: Processor activeProcess.
-	owner == me ifTrue: [^ self].
+	owner == me ifTrue: [^ false].
 	waits := SessionTemps current at: #'GrailImportWaits'
 		ifAbsentPut: [IdentityKeyValueDictionary new].
 	(self ___importWaitFrom___: me on: owner wouldDeadlock: waits owners: owners)
-		ifTrue: [^ self].
+		ifTrue: [^ false].
 	waits at: me put: aName asString.
 	[[(owners at: aName asString otherwise: nil) == owner
 		and: [owner _isTerminated not]]
 			whileTrue: [(Delay forMilliseconds: 1) wait]]
-		ensure: [waits removeKey: me ifAbsent: []]
+		ensure: [waits removeKey: me ifAbsent: []].
+	^ true
 
 ]
 
@@ -697,6 +702,41 @@ importlib class >> ___bindBodySubmodulesOf___: aName [
 			path isNil
 				ifTrue: [self @env1:___loadNamespacePackageIfAny___: n]
 				ifFalse: [self loadModuleFromPath: path name: n]]]
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___bindOrphansOf___: aName on: aModule [
+	"Bind onto aModule, just registered as aName, each submodule of it
+	registered while no module of that name was in sys.modules, and forget
+	them (registerModule:with: records them in ___orphanedSubmodules___).
+
+	CPython binds a submodule onto its package as it imports it, and it
+	always imports the package first.  Grail has entry points that can load a
+	submodule before its package -- loadModuleFromPath: on pkg._leaf and then
+	on pkg/__init__.py (SubmoduleAutoBindTestCase) -- and this gives the
+	package the binding CPython's order would have.  An orphan that sys.modules
+	no longer holds, or holds a different module for, is dropped unbound.
+
+	It used to bind EVERY aName.child key in sys.modules, which also bound a
+	child an earlier module of this name had left there: after a test deleted
+	sys.modules['spam'] and kept 'spam.ham', the next, unrelated spam got a
+	ham attribute (test_importlib's ReloadTests)."
+
+	| orphans prefix found mods |
+	orphans := self ___orphanedSubmodules___.
+	orphans isEmpty ifTrue: [^ self].
+	prefix := aName asString , '.'.
+	found := orphans keys select: [:k |
+		(k size > prefix size)
+			and: [(k copyFrom: 1 to: prefix size) = prefix
+			and: [(k indexOf: $. startingAt: prefix size + 1) = 0]]].
+	found isEmpty ifTrue: [^ self].
+	mods := self @env1:modules.
+	found do: [:k | | child |
+		child := orphans removeKey: k.
+		(mods at: k otherwise: nil) == child ifTrue: [
+			self ___bind: child onParent: aModule as: (k copyFrom: prefix size + 1 to: k size)]]
 
 ]
 
@@ -13364,6 +13404,23 @@ importlib class >> ___openServerFile___: pathString mode: modeString [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___orphanedSubmodules___ [
+	"Dotted name -> module, for each submodule registerModule:with: registered
+	while its parent was not in sys.modules.  A KeyValueDictionary in
+	SessionTemps, as sys.modules itself is session-local.  The parent's own
+	registration binds and removes its entries (___bindOrphansOf___:on:)."
+
+	| tmps map |
+	tmps := SessionTemps current.
+	map := tmps at: #'GrailOrphanedSubmodules' otherwise: nil.
+	map isNil ifTrue: [
+		map := KeyValueDictionary new.
+		tmps at: #'GrailOrphanedSubmodules' put: map].
+	^ map
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___ownMethodTable___: aTableSelector of: aClass [
 	"The class-side per-method table aTableSelector that aClass's OWN body
@@ -15325,7 +15382,8 @@ importlib class >> ___restoreAllBodyClassAttrsIn___: ns [
 							slot := KeyValueDictionary new.
 							ov at: cls put: slot].
 						(slot includesKey: sym) ifFalse: [slot at: sym put: val].
-						cls @env1:___noteClassDunderStore___: sym]]]]].
+						cls @env1:___noteClassDunderStore___: sym.
+						cls @env1:___grailNoteMetaclassStore___: val]]]]].
 	^ self
 
 ]
@@ -17047,6 +17105,43 @@ importlib class >> ___vanishedAllowed___: aModuleName [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___visibleMetaclassMro___: aMetaclass [
+	"aMetaclass's MRO as PYTHON reports it, for a SMALLTALK metaclass: the
+	receiver, the metaclasses above it that are Python metaclasses
+	themselves, then type's MRO.  CPython's ``EnumType.__mro__'' is
+	(EnumType, type, object).
+
+	Grail writes EnumType as ``Enum class'', whose Smalltalk chain runs
+	PythonInstance class, Object class, Class, Metaclass3, Module, Behavior --
+	and all of it was reported, so ``EnumType.__bases__'' was (PythonInstance
+	class,) and inspect.getmro(type(Color)) walked into classes whose __dict__
+	and __getattr__ are not Python objects (#3179).  None of those is a base
+	Python has: the Smalltalk metaclass chain mirrors the CLASS chain, which
+	for Enum ends at PythonInstance and Object, while a Python metaclass ends
+	at type.
+
+	A metaclass above the receiver is kept only if it is one a class declares
+	as its Python metaclass (Object class >> ___grailDeclaredMetaclass___), as
+	``Enum class'' is.  ``IntEnum class'' runs through AbstractPyInt class,
+	and none of that is a Python class either.
+
+	REPORTING ONLY, as ___visibleMro___:of: is: ___mroOf___: and method lookup
+	still walk the Smalltalk chain, and issubclass(EnumType, type) is answered
+	from it (builtins >> ___isSubclassSingle___:of:)."
+
+	| out c |
+	out := OrderedCollection with: aMetaclass.
+	c := aMetaclass superclass.
+	[c notNil and: [c isMeta]] whileTrue: [
+		(c thisClass @env1:___grailDeclaredMetaclassOrNil___) == c
+			ifTrue: [out add: c].
+		c := c superclass].
+	(self ___visibleMroOf___: type) do: [:k |
+		(out includesIdentical: k) ifFalse: [out add: k]].
+	^ Array withAll: out
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___visibleMro___: anArray of: aClass [
 	"anArray, aClass's MRO, as PYTHON reports it -- what ``cls.__mro__'' and
 	``cls.mro()'' answer: ___mroOf___:'s answer, or type.mro's, minus the kernel
@@ -17086,6 +17181,9 @@ importlib class >> ___visibleMro___: anArray of: aClass [
 	isinstance, metaclass resolution and the enum mix-in scans read it too."
 
 	| mro out skip |
+	"A Smalltalk metaclass -- EnumType -- has an ancestry of its own to
+	report, which no rule below would find."
+	aClass isMeta ifTrue: [^ self ___visibleMetaclassMro___: aClass].
 	mro := anArray.
 	mro := mro reject: [:k | self ___isHiddenBase___: k of: aClass].
 	"A class that STANDS IN for a builtin is reported AS that builtin.  A user
@@ -17955,14 +18053,17 @@ importlib class >> registerModule: aName with: aModule [
 	of whether parent or child is registered first.
 
 	Two cases:
-	  - This module's name is dotted (``pkg.sub``): if its parent
+	  - This module's name is dotted (``pkg.sub''): if its parent
 	    package is already in sys.modules, bind self on the parent.
-	  - Otherwise: this module could be the parent of one or more
-	    previously-registered orphan submodules.  Scan sys.modules
-	    for any name that prefixes with ``aName + '.'`` and bind
-	    the leaf component as an attribute on aModule."
+	    Otherwise it is an orphan: record it (___orphanedSubmodules___).
+	  - This module may be the parent of orphans registered while it
+	    was absent: bind each that sys.modules still holds
+	    (___bindOrphansOf___:on:).  Only those.  A submodule that an
+	    earlier module of this name left behind in sys.modules -- a test
+	    that deletes sys.modules['spam'] and keeps 'spam.ham' -- belongs
+	    to that module, and CPython never binds it onto a later one."
 
-	| parts parentName parent mods prefix cls key |
+	| parts parentName parent mods cls key |
 	mods := self @env1:modules.
 	"By NAME: sys.modules keys are genuine ``str'' (PySysModules.gs), which is
 	what lets Python code that reads them back call str methods on them."
@@ -18008,25 +18109,11 @@ importlib class >> registerModule: aName with: aModule [
 	parts size > 1 ifTrue: [
 		parentName := '.' join: (parts copyFrom: 1 to: parts size - 1).
 		parent := self @env1:lookupModule: parentName.
-		parent notNil ifTrue: [
-			self ___bind: aModule onParent: parent as: parts last
-		].
+		parent notNil
+			ifTrue: [self ___bind: aModule onParent: parent as: parts last]
+			ifFalse: [self ___orphanedSubmodules___ at: aName asString put: aModule]
 	].
-	"Rescue previously-orphaned children: any sys.modules key of
-	form ``aName.child`` should be bound on aModule as `child`."
-	prefix := aName , '.'.
-	mods keysAndValuesDo: [:aKey :child |
-		| kStr |
-		kStr := aKey asString.
-		((kStr size > prefix size)
-			and: [(kStr copyFrom: 1 to: prefix size) = prefix
-			and: [(kStr indexOf: $. startingAt: prefix size + 1) = 0]])
-			ifTrue: [
-				| childLeafName |
-				childLeafName := kStr copyFrom: prefix size + 1 to: kStr size.
-				self ___bind: child onParent: aModule as: childLeafName
-			]
-	].
+	self ___bindOrphansOf___: aName on: aModule.
 
 ]
 

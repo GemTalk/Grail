@@ -97,12 +97,20 @@ PyInstanceDict >> ___hiddenStateNames___ [
 
 { #category : 'Grail-Non-String Keys' }
 PyInstanceDict >> ___isNamespaceStringKey___: key [
-	"True when key can be a dynamic-instVar name -- i.e. when it is a string.
+	"True when key can be a dynamic-instVar name -- i.e. when it is a string,
+	and not the EMPTY one.
 
 	A str SUBCLASS counts, as it must: CPython treats one as a string
-	everywhere, and Grail's ``asSymbol'' already accepts it."
+	everywhere, and Grail's ``asSymbol'' already accepts it.
 
-	^ key @env0:isKindOf: CharacterCollection
+	'' does not: the VM refuses an empty dynamic-instVar name with an error no
+	Python ``except'' can catch, so ``'' in obj.__dict__'', ``setattr(obj, '',
+	v)'' and ``globals()[''] = v'' each stopped the program (#2763).  It is
+	legal in CPython -- argparse's Namespace.__contains__ asks ``key in
+	self.__dict__'' with it -- so it is kept with the non-string keys in the
+	overflow dict, where a dict compares it as any dict would."
+
+	^ (key @env0:isKindOf: CharacterCollection) and: [key @env0:size > 0]
 
 ]
 
@@ -319,8 +327,12 @@ PyInstanceDict >> ___stringKeyEqualTo___: key [
 	Every lookup, store and removal under a non-string key asks this first, so an
 	UNHASHABLE one is refused here, as CPython's hash() refuses it before it
 	compares anything: ``[] in obj.__dict__'' answered False, and
-	``obj.__dict__[[]] = 1'' stored the list as a key."
+	``obj.__dict__[[]] = 1'' stored the list as a key.
 
+	The one STRING that reaches here is '' (___isNamespaceStringKey___:), which
+	no stored string key equals, so it skips the scan."
+
+	(key isKindOf: CharacterCollection) ifTrue: [^ nil].
 	key @env1:___requireHashableAsDictKey___.
 	self ___stringKeysDo___: [:sym |
 		([(key @env1:___cmpEq___: sym asString) == true]

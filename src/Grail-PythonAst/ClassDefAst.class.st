@@ -39,6 +39,28 @@ ClassDefAst class >> ___isProtocolDunderAttr___: aName [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst class >> ___isTypeNameAttr___: aName [
+	"Is aName ``__name__'' or ``__qualname__'', which a class body may bind but
+	which the CLASS reads from type's data descriptors, never from its own
+	namespace (#2838)?
+
+	    class A:
+	        __name__ = 42          # A.__name__ is 'A'; A().__name__ is 42
+	        __qualname__ = 'Q'     # A.__qualname__ is 'Q'; not in A.__dict__
+
+	So such a binding gets no accessor pair, which would answer for the name
+	on the class side in place of type's: ``__name__'' goes into the class's
+	holder, where an instance and ``A.__dict__'' find it, and ``__qualname__''
+	becomes the class's qualified name, as type.__new__ takes it out of the
+	namespace (object >> ___classBodyTypeNameStore___:put:).  A class-body
+	read of either is the class's own binding, read where it lives
+	(NameAst >> ___readsImplicitClassBodyName___)."
+
+	^ aName asSymbol == #'__name__' or: [aName asSymbol == #'__qualname__']
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___addTargetNames___: aTarget to: names [
 	"Add every NAME that assigning to aTarget would bind, as a Symbol.
 
@@ -1340,6 +1362,10 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	    finds a hook such as an enum's ``__new__'' or ``_missing_'' as a
 	    method the class compiled, and as a value it is lost.  So
 	    ``exec(''del __init__'')'' still raises NameError.
+	  * a ``def __qualname__'' (#3252).  type.__new__ makes the namespace's
+	    ``__qualname__'' the class's qualified name and refuses anything but a
+	    str; compiled to a method, the def bound nothing and the class was
+	    built.  As a value it reaches the definitional store, which refuses it.
 	  * a ``def _'' (#2613).  ``_'' is no Smalltalk identifier, so the parser
 	    names the def ``___unused___'' or a numbered ``___unusedN___''
 	    (PythonParser >> underscoreDefName), and compiled to a method of that
@@ -1375,7 +1401,8 @@ ClassDefAst >> ___classBodyValueBindings___ [
 			and: [stmt name notNil]) ifTrue: [
 				((self ___classBodyDeclaresElsewhere___: stmt name asSymbol)
 					or: [(stmt isKindOf: FunctionDefAst)
-						and: [NameAst ___isUnderscoreBinding___: stmt name]])
+						and: [(NameAst ___isUnderscoreBinding___: stmt name)
+							or: [stmt name asString = '__qualname__']]])
 					ifTrue: [result add: stmt]
 					ifFalse: [
 						(stmt isKindOf: FunctionDefAst) ifTrue: [
@@ -1842,12 +1869,18 @@ ClassDefAst >> ___defsTakingABoundName___ [
 
 	Not a def whose decorators store their result: that replaces the value by
 	itself, and the decorator may read it (``b = property(get)'' and then
-	``@b.setter def b'').  Nor an accessor of a property this body declares."
+	``@b.setter def b'').  Nor an accessor of a property this body declares.
+
+	``__module__'' is bound before the first statement: every class body starts
+	with CPython's own ``__module__ = __name__''.  So a ``def __module__'', or an
+	``@property'' of it, takes that binding as it takes any other (#3252);
+	without this, the module name stayed in the holder and the def never
+	reached the class's ``__dict__''."
 
 	| result bound dynamic decoratedProps values |
 	result := OrderedCollection new.
 	body isNil ifTrue: [^ result].
-	bound := IdentitySet new.
+	bound := IdentitySet with: #'__module__'.
 	dynamic := self ___classBodyCanBindDynamically___.
 	decoratedProps := self ___decoratedPropertyNames___.
 	values := self ___classBodyValueBindings___.
@@ -2038,8 +2071,17 @@ ClassDefAst >> ___emitClassAttrStore___: aName with: aValueBlock on: e [
 	"A class-body store of attribute aName through its class-side setter, by
 	the MARKED helper (see ___grailClassAttrSetterDiverts___ and, for a
 	protocol dunder, ___isProtocolDunderAttr___:); aValueBlock emits the
-	value."
+	value.
 
+	``__name__'' and ``__qualname__'' have no setter to send to: they go
+	through object >> ___classBodyTypeNameStore___:put: (#2838, see
+	ClassDefAst class >> ___isTypeNameAttr___:)."
+
+	(self class ___isTypeNameAttr___: aName) ifTrue: [
+		^ e statement: [
+			e send: #'___classBodyTypeNameStore___:put:' env: 1
+				to: [e var: self ___stVarName___]
+				with: {[e symbol: aName asString]. aValueBlock}]].
 	e statement: [
 		e send: #'___grailPerformClassAttrSetter___:on:with:' env: 0
 			to: [e var: '___object___']
@@ -3017,13 +3059,50 @@ ClassDefAst >> ___emitTable___: aSelector entries: entries category: aCategory e
 	always asked.  (The IR text twin's ___irTextSources___ table was split the
 	same way until P2.3b deleted it.)"
 
-	| chunks src stem main |
-	chunks := self ___literalChunks___: entries spelledBy: [:line | line].
+	^ self ___emitTable___: aSelector entries: entries map: nil category: aCategory emitter: e
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___emitTable___: aSelector entries: entries map: aMapStream category: aCategory emitter: e [
+	"___emitTable___:entries:category:emitter:, which this is with aMapStream
+	nil, for a table whose entries are translated Python that runs later: the
+	method annotations, whose annotate blocks evaluate a method's annotations
+	when they are read.
+
+	aMapStream is the PrettyWriteStream every entry was written on, and each
+	entry is { text. first map index. last map index. offset in aMapStream }
+	(___methodAnnotationsTableEntriesFor___:on:).  Every accessor that holds
+	entries is marked as Python and ends with the position map of the entries it
+	holds, each moved from where it was written to where it lands
+	(___writeTableEntries___:on:map:).
+
+	WHY.  An annotate block's home is the accessor that built it, which has long
+	returned by the time the block runs.  Unmarked and unmapped, the traceback
+	walk took that home for Grail's runtime and pushed no frame for the block.
+	The home was then left pending, so every frame above it was skipped too: an
+	error in a method's annotations lost its ``__annotate__'' frame and every
+	caller up to the handler, on the text arm only (#3134).  With the marker the
+	block is a Python frame, which ___nestedFrameNameFor___:line:block: names
+	``__annotate__''.  With the map, the send in flight resolves to its
+	annotation's own line and columns, as a nested def's does from its home.
+
+	The chunks are measured with each entry's map, which is part of the
+	literal."
+
+	| chunks src stem main segments |
+	chunks := self ___literalChunks___: entries spelledBy: [:each |
+		aMapStream isNil
+			ifTrue: [each]
+			ifFalse: [(each at: 1) , (aMapStream mapCommentSegments: { { each at: 2. each at: 3. 0 } })]].
 	chunks size <= 1 ifTrue: [
 		src := WriteStream on: String new.
-		src nextPutAll: aSelector; lf; nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
-		entries do: [:each | src nextPutAll: each].
+		src nextPutAll: aSelector; lf.
+		aMapStream notNil ifTrue: [self ___emitPythonPragmaOn___: src].
+		src nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
+		segments := self ___writeTableEntries___: entries on: src map: aMapStream.
 		src nextPutAll: ' @env0:yourself)'.
+		aMapStream notNil ifTrue: [src nextPutAll: (aMapStream mapCommentSegments: segments)].
 		^ self
 			emitCompileMethodOn: self ___stVarName___
 			source: src contents
@@ -3034,10 +3113,12 @@ ClassDefAst >> ___emitTable___: aSelector entries: entries category: aCategory e
 	stem := aSelector copyFrom: 1 to: aSelector size - 3.
 	1 to: chunks size do: [:i |
 		src := WriteStream on: String new.
-		src nextPutAll: stem , '_' , i printString , '___: ___d___'; lf;
-			nextPutAll: '	^ ___d___'.
-		(chunks at: i) do: [:each | src nextPutAll: each].
+		src nextPutAll: stem , '_' , i printString , '___: ___d___'; lf.
+		aMapStream notNil ifTrue: [self ___emitPythonPragmaOn___: src].
+		src nextPutAll: '	^ ___d___'.
+		segments := self ___writeTableEntries___: (chunks at: i) on: src map: aMapStream.
 		src nextPutAll: ' @env0:yourself'.
+		aMapStream notNil ifTrue: [src nextPutAll: (aMapStream mapCommentSegments: segments)].
 		self
 			emitCompileMethodOn: self ___stVarName___
 			source: src contents
@@ -5983,24 +6064,37 @@ ClassDefAst >> ___methodAliasSourceFor___: aliasName def: origDef [
 ]
 
 { #category : 'Grail-code generation' }
-ClassDefAst >> ___methodAnnotationsTableEntriesFor___: annotated [
+ClassDefAst >> ___methodAnnotationsTableEntriesFor___: annotated on: aMapStream [
 	"The text table's entries for annotated (``key -> def''), each
 	`` @env0:at: '<key>' put: <annotate block>;'', generated as
 	emitMethodAnnotationsTableOn:className:moduleScope: says: the class namespace read
-	first, each entry on a PrettyWriteStream."
+	first.
 
-	| entries savedScope |
-	entries := OrderedCollection new.
+	All are written on aMapStream, a fresh PrettyWriteStream, so the position
+	map their annotation nodes record is kept.  Each is answered as
+	{ text. first map index. last map index. offset }: its text, the range of
+	aMapStream's map its nodes recorded, and how many characters precede it in
+	aMapStream.  ___emitTable___:entries:map:category:emitter: needs the last
+	three to move that map to wherever the entry lands (#3134).  Each entry
+	used to have a PrettyWriteStream of its own, whose map was dropped with it."
+
+	| spans savedScope all |
+	spans := OrderedCollection new.
 	savedScope := CallAst methodAnnotationClassScope.
 	CallAst methodAnnotationClassScope: self ___annotationScopeNames___.
-	[annotated do: [:each | | src |
-		src := PrettyWriteStream on: Unicode7 new.
-		src nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
-		each value emitAnnotateBlockOn: src.
-		src nextPut: $;.
-		entries add: src contents]]
+	[annotated do: [:each | | start first |
+		start := aMapStream position.
+		first := aMapStream positionMapSize + 1.
+		aMapStream nextPutAll: ' @env0:at: '''; nextPutAll: each key; nextPutAll: ''' put: '.
+		each value emitAnnotateBlockOn: aMapStream.
+		aMapStream nextPut: $;.
+		spans add: { start. aMapStream position. first. aMapStream positionMapSize - 5 }]]
 		ensure: [CallAst methodAnnotationClassScope: savedScope].
-	^ entries
+	"One copy of the stream for all the entries: ``contents'' copies the whole
+	buffer, so asking it per entry would cost the square of the table's size."
+	all := aMapStream contents.
+	^ spans collect: [:span |
+		{ all copyFrom: (span at: 1) + 1 to: (span at: 2). span at: 3. span at: 4. span at: 1 }]
 
 ]
 
@@ -6008,14 +6102,22 @@ ClassDefAst >> ___methodAnnotationsTableEntriesFor___: annotated [
 ClassDefAst >> ___methodAnnotationsTableSourceFor___: annotated [
 	"The whole text table for annotated as ONE accessor's source, what a failed
 	IR build of the table compiles instead (MethodAnnotationsTable >>
-	generateMethodSourceOn:)."
+	generateMethodSourceOn:), marked and mapped as
+	___emitTable___:entries:map:category:emitter: marks and maps the accessor it
+	compiles, for the same reason (#3134)."
 
-	| src |
+	| src map segments |
+	map := PrettyWriteStream on: Unicode7 new.
 	src := WriteStream on: String new.
-	src nextPutAll: '___methodAnnotationsTable___'; lf;
-		nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
-	(self ___methodAnnotationsTableEntriesFor___: annotated) do: [:each | src nextPutAll: each].
+	src nextPutAll: '___methodAnnotationsTable___'; lf.
+	self ___emitPythonPragmaOn___: src.
+	src nextPutAll: '	^ ((KeyValueDictionary @env0:new)'.
+	segments := self
+		___writeTableEntries___: (self ___methodAnnotationsTableEntriesFor___: annotated on: map)
+		on: src
+		map: map.
 	src nextPutAll: ' @env0:yourself)'.
+	src nextPutAll: (map mapCommentSegments: segments).
 	^ src contents
 
 ]
@@ -6610,6 +6712,29 @@ ClassDefAst >> ___unhashableByClassBody___ [
 	class namespace)."
 	(self ___classBodyDefines___: #'__eq__') ifTrue: [^ true].
 	^ (namesAssigned detect: [:p | p key == #'__eq__'] ifNone: [nil]) notNil
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ClassDefAst >> ___writeTableEntries___: entries on: aWriteStream map: aMapStreamOrNil [
+	"Write entries, a table accessor's, on aWriteStream, which holds that
+	accessor's source so far.  Answer the segments of aMapStreamOrNil's position
+	map they carry, for PrettyWriteStream >> mapCommentSegments:, or none when
+	the entries are plain text (aMapStreamOrNil nil).
+
+	A map entry counts characters from the start of the stream that recorded it,
+	so each segment is shifted by where its entry lands in the accessor less where
+	it began in aMapStreamOrNil: both are the characters written before it."
+
+	| segments |
+	segments := OrderedCollection new.
+	entries do: [:each |
+		aMapStreamOrNil isNil
+			ifTrue: [aWriteStream nextPutAll: each]
+			ifFalse: [
+				segments add: { each at: 2. each at: 3. aWriteStream position - (each at: 4) }.
+				aWriteStream nextPutAll: (each at: 1)]].
+	^ segments
 
 ]
 
@@ -7443,10 +7568,11 @@ ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName moduleScope
 	through the class cell), on both arms alike.  A doit's class, whose id names
 	no module to rebuild from, keeps the text table (P5)."
 
-	| annotated entries id table |
+	| annotated entries id table map |
 	annotated := self ___methodTableDefs___ select: [:each | each value hasAnnotations].
 	annotated isEmpty ifTrue: [^ self].
-	entries := self ___methodAnnotationsTableEntriesFor___: annotated.
+	map := PrettyWriteStream on: Unicode7 new.
+	entries := self ___methodAnnotationsTableEntriesFor___: annotated on: map.
 	table := MethodAnnotationsTable forClass: self entries: annotated.
 	id := self ___irRegisterMethodAnnotationsTable___: table moduleScope: aBoolean.
 	id notNil ifTrue: [
@@ -7460,7 +7586,7 @@ ClassDefAst >> emitMethodAnnotationsTableOn: e className: aClassName moduleScope
 		^ importlib ___irClassDefIdConsumed___: self name: 'class>>' , table ___irSelector___].
 	"A text table compiled is counted where it compiles, on the census row
 	``tx:rt:Grail-Annotations (method table)'' (Behavior >> ___compileMethod:...)."
-	self ___emitTable___: '___methodAnnotationsTable___' entries: entries category: 'Grail-Annotations' emitter: e
+	self ___emitTable___: '___methodAnnotationsTable___' entries: entries map: map category: 'Grail-Annotations' emitter: e
 
 ]
 
@@ -9718,11 +9844,15 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 
 	NOR FOR A NAME A LATER DEF TAKES.  ``b = None'' and then ``def b(self)''
 	leaves the class with the method alone, and a pair would answer for the
-	name in its place (___defsTakingABoundName___)."
+	name in its place (___defsTakingABoundName___).
+
+	NOR FOR ``__name__'' OR ``__qualname__'', which the class reads from type
+	whatever its body binds (ClassDefAst class >> ___isTypeNameAttr___:)."
 	defsTakingANameInOrder := self ___defsTakingABoundName___.
 	namesTakenByDefs := (defsTakingANameInOrder collect: [:def | def ___mangledName___ asSymbol]) asIdentitySet.
 	(classAttrs reject: [:pair |
-		pair value isNil or: [namesTakenByDefs includes: pair key asSymbol]]) do: [:pair |
+		pair value isNil or: [(namesTakenByDefs includes: pair key asSymbol)
+			or: [self class ___isTypeNameAttr___: pair key]]]) do: [:pair |
 		| attrName lf accessorSrc setterSrc |
 		attrName := pair key asString.
 		lf := Character lf asString.
@@ -10029,8 +10159,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	"Compile the synthetic ``__module__'' accessor + setter on every
 	class (unless the user already declared ``__module__'' in the
 	class body — re._constants's PatternError sets ``__module__ =
-	're''').  Holder-backed, like every class attribute."
-	(classAttrs anySatisfy: [:p | p key == #'__module__'])
+	're''').  Holder-backed, like every class attribute.
+
+	Nor when a def takes the name (``def __module__'', an ``@property'' of
+	it; ___defsTakingABoundName___).  The pair answered for the name in the
+	def's place, so the class's ``__dict__'' read the module name, and a
+	metaclass's ``__module__'' property never reached its classes (#3252)."
+	((classAttrs anySatisfy: [:p | p key == #'__module__'])
+		or: [namesTakenByDefs includes: #'__module__'])
 		ifFalse: [
 			self
 				emitCompileMethodOn: self ___stVarName___
@@ -10054,7 +10190,8 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			"A body that rebinds ``__module__'' still starts with CPython's own
 			``__module__ = __name__'', which a read before the rebinding sees
 			(``m0 = __module__; __module__ = m0 + '.sub''', #2346).  Into the
-			holder directly: the body's own accessor pair reads it from there."
+			holder directly: the body's own accessor pair reads it from there,
+			and a def that takes the name drops it (___classBodyDefTakesName___:)."
 			e statement: [
 				e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
 					with: {[e symbol: '__module__']. [self ___emitModuleNameValueWith___: e]}]].
@@ -10530,10 +10667,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						already-stored class attribute rather than re-emitting the
 						RHS, so every name shares the single evaluation -- one
 						GrailEnumAuto marker, which the enum builder then aliases.
-						A name a later def takes has no accessor to read it with."
+						A name a later def takes has no accessor to read it with, nor
+						does ``__name__'' or ``__qualname__''."
 						| readFirstTarget |
 						readFirstTarget := [:name |
-							(namesTakenByDefs includes: name asSymbol)
+							((namesTakenByDefs includes: name asSymbol)
+								or: [self class ___isTypeNameAttr___: name])
 								ifTrue: [e send: #'___classBodyDynamicRead___:' env: 1 to: clsVar with: {[e symbol: name asString]}]
 								ifFalse: [e send: name env: nil to: clsVar]].
 						(deletedNames includes: pair key asSymbol)

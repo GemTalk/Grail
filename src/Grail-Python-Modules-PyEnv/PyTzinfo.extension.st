@@ -1,5 +1,26 @@
 Extension { #name : 'PyTzinfo' }
 
+{ #category : 'Grail-Convenience Methods - Attribute' }
+PyTzinfo class >> ___grailPythonDictNames___ [
+	"CPython 3.14's ``sorted(tzinfo.__dict__)'' and ``sorted(timezone.__dict__)''.
+	Without them each listed the class-side __module__, __name__ and
+	__qualname__ Grail answers its names with, tzinfo's its __setattr__
+	and timezone's the __reduce__ CPython's inherits from tzinfo (#3196).
+
+	A name CPython's dict has and Grail does not define is absent all
+	the same, and a Python subclass reports its own namespace (Object >>
+	___grailPythonDictNames___)."
+
+	self == PyTzinfo ifTrue: [
+		^ #('__doc__' '__new__' '__reduce__' 'dst' 'fromutc' 'tzname' 'utcoffset')].
+	self == PyTimezone ifTrue: [
+		^ #('__doc__' '__eq__' '__ge__' '__getinitargs__' '__gt__' '__hash__'
+			'__le__' '__lt__' '__ne__' '__new__' '__repr__' '__str__' 'dst'
+			'fromutc' 'max' 'min' 'tzname' 'utc' 'utcoffset')].
+	^ super ___grailPythonDictNames___
+
+]
+
 { #category : 'Grail-Introspection' }
 PyTzinfo class >> __module__ [
 	"Pickling a tzinfo pickles its CLASS by (module, qualname), and

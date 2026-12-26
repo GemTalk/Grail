@@ -8653,13 +8653,25 @@ builtins >> ___typeNamespaceStore___: aValue named: aKey in: aClass [
 	getset_descriptor has no attribute 'update'.  Keeping B's own gives its
 	instances their dict, where CPython gives an error.  Any other value goes
 	to the holder, so ``type('C', (), {'__dict__': 5})'' answers 5 for
-	``C.__dict__['__dict__']'' and for ``C().__dict__'', as CPython does."
+	``C.__dict__['__dict__']'' and for ``C().__dict__'', as CPython does.
 
+	``__name__'' and ``__qualname__'' are taken as a class body's are (object
+	>> ___classBodyTypeNameStore___:put:, #2838): a namespace's ``__name__''
+	is an ordinary entry, which leaves the class named for type()'s first
+	argument, and its ``__qualname__'' must be a str and becomes the class's
+	qualified name.  The attribute store renamed the class instead, and
+	refused ``type('T', (), {'__name__': 42})'' outright."
+
+	((aKey @env0:asString @env0:= '__name__') or: [aKey @env0:asString @env0:= '__qualname__'])
+		ifTrue: [^ aClass ___classBodyTypeNameStore___: aKey put: aValue].
 	(aKey @env0:asString @env0:= '__dict__') ifTrue: [
 		(aValue @env0:isKindOf: (importlib @env1:___typesAttribute___: #'GetSetDescriptorType'))
 			ifTrue: [^ aValue].
 		^ aClass ___classHolderAttrStore___: #'__dict__' put: aValue].
-	^ aClass ___pyAttrStore___: aKey @env0:asSymbol put: aValue
+	"As type.__new__ copies it into the type's dict: no metaclass __setattr__
+	or property setter runs, even one the class inherits from a base (#3180)."
+	^ aClass ___grailApplyingTypeNamespaceDo___: [
+		aClass ___pyAttrStore___: aKey @env0:asSymbol put: aValue]
 
 ]
 
@@ -10672,11 +10684,16 @@ builtins >> aiter: anObject [
 	absent rather than unimplemented.  CPython's message is used verbatim; it
 	names the ARGUMENT's type, not the missing dunder."
 
-	(anObject ___respondsTo___: #'__aiter__') @env0:ifFalse: [
+	| fn |
+	(anObject ___respondsTo___: #'__aiter__') ifTrue: [^ anObject @env1:__aiter__].
+	"...or the value its type holds as a class attribute, as ``async for''
+	finds it (PythonCoroutine class >> ___grailTypeDunder___:of:)."
+	fn := (Python @env0:at: #PythonCoroutine) ___grailTypeDunder___: #'__aiter__' of: anObject.
+	fn == nil ifTrue: [
 		^ TypeError ___signal___:
 			('aiter() argument must be an async iterable, not '
 				@env0:, (bytes ___pyTypeNameOf___: anObject))].
-	^ anObject @env1:__aiter__
+	^ anObject ___callTypeAttr___: fn with: #()
 
 ]
 
@@ -10727,7 +10744,9 @@ builtins >> anext: anIterator [
 	generator through the await-side leniency where CPython raises
 	(test_anext_return_generator's one-arg half)."
 
-	(anIterator ___respondsTo___: #'__anext__') @env0:ifFalse: [
+	((anIterator ___respondsTo___: #'__anext__')
+		or: [((Python @env0:at: #PythonCoroutine)
+			___grailTypeDunder___: #'__anext__' of: anIterator) ~~ nil]) @env0:ifFalse: [
 		^ TypeError ___signal___:
 			('''' @env0:, (bytes ___pyTypeNameOf___: anIterator)
 				@env0:, ''' object is not an async iterator')].
@@ -10745,7 +10764,9 @@ builtins >> anext: anIterator _: aDefault [
 	PyAnextAwaitable here (looked up dynamically: builtins files before the
 	async-generator machinery)."
 
-	(anIterator ___respondsTo___: #'__anext__') @env0:ifFalse: [
+	((anIterator ___respondsTo___: #'__anext__')
+		or: [((Python @env0:at: #PythonCoroutine)
+			___grailTypeDunder___: #'__anext__' of: anIterator) ~~ nil]) @env0:ifFalse: [
 		^ TypeError ___signal___:
 			('''' @env0:, (bytes ___pyTypeNameOf___: anIterator)
 				@env0:, ''' object is not an async iterator')].
@@ -10882,9 +10903,11 @@ builtins >> callable: anObject [
 				@env0:whichClassIncludesSelector: #'__call__:' environmentId: 1) notNil])
 				ifTrue: [^ true].
 		"...or stored after the class existed, ``Cls.__call__ = f'', which no
-		accessor pair records (Object >> ___typeDunder___:'s other sources)."
+		accessor pair records (Object >> ___typeDunder___:'s other sources), or
+		held in a ``__slots__'' entry of the name (#3167)."
 		((anObject ___typeDunderMayHold___: #'__call__')
-			and: [(anObject ___classAttrDunder___: #'__call__') ~~ nil])
+			and: [(anObject ___classAttrDunder___: #'__call__') ~~ nil
+				or: [(anObject ___typeDunderSlot___: #'__call__') ~~ nil]])
 				ifTrue: [^ true]].
 	"Same problem once more, for the OTHER shapes of Grail's call protocol.
 	functools.partial implements ``value:value:'' rather than ``__call__:'',
@@ -12287,9 +12310,14 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 		namespace is empty.  Without this the store fell through
 		___pyAttrStore___ to its ``no ___dynInstVars___'' arm and raised
 		``cannot set '__doc__' attribute of immutable type 'A''', which broke
-		type() outright."
+		type() outright.
+
+		Marked as a namespace store, as ___typeNamespaceStore___:named:in:
+		marks the namespace's own entries: CPython's type_new sets this one
+		in the type's dict, so a metaclass __setattr__ never sees it (#3180)."
 		il @env0:___ensureClassAttrHolder___: newClass.
-		newClass ___pyAttrStore___: #'__doc__' put: None].
+		newClass ___grailApplyingTypeNamespaceDo___: [
+			newClass ___pyAttrStore___: #'__doc__' put: None]].
 	"__module__ comes from the CALLER, not from the bases.  CPython's type_new
 	stamps it from ``PyEval_GetGlobals()['__name__']'' whenever the namespace
 	did not supply one, and a class statement always supplies one -- so this

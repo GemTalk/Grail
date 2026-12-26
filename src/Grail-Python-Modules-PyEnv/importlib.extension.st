@@ -1659,7 +1659,18 @@ importlib class >> lookupModule: aName [
 		so does this session's hash-state verdict, which used to be swept
 		here by hand and nowhere else."
 		(self @env0:___moduleEntryIsLive___: found) ifTrue: [
-			self @env0:___awaitModuleInit___: aName.
+			"Waited for another thread's body of aName: look again, as CPython's
+			_find_and_load does once it holds the module's lock.  A body that
+			raised has taken its module out of sys.modules, and answering the one
+			found before the wait handed this thread a half-built module that was
+			nowhere in sys.modules (#3211).  A miss imports it afresh, which runs
+			the body again and raises again, as CPython does.  A hit can be a
+			third thread's fresh import of it, begun when the first body failed:
+			wait for that body too, as CPython's waiter queues on the module's
+			lock behind it."
+			[self @env0:___awaitModuleInit___: aName] @env0:whileTrue: [
+				found := self modules @env0:at: aName ifAbsent: [nil].
+				found @env0:isNil ifTrue: [^ nil]].
 			^ found].
 		self @env0:removeModule: sym @env0:asString].
 	"os.path is the posixpath module (#2749): os >> path imports it and
@@ -2246,7 +2257,9 @@ importlib >> ___reloadNamespacePackage___: aModule named: aName [
 	It stays a namespace package even when the search would now find a module
 	of its name in an archive: CPython would run that module's code into this
 	object, and Grail builds a module's code only as a class of its own.  Its
-	directories are its portions then."
+	directories are its portions then.  A SOURCE file of its name -- an
+	__init__.py the package has gained -- never reaches here: reload: rebuilds
+	the module from it (#3237)."
 
 	| dirs portions mnfe msg |
 	dirs := importlib ___namespacePortionsFor___: aName.
@@ -2459,7 +2472,17 @@ importlib >> reload: aModule [
 	its recompiled code binds against are that namespace's."
 	(importlib @env0:___grailNeedsNamespaceOf___: name) ifTrue: [
 		^ importlib @env0:___grailInNamespaceOf___: name do: [self reload: aModule]].
-	path == None ifTrue: [^ self ___reloadNamespacePackage___: aModule named: name].
+	"A namespace package that has gained an __init__.py since its import is
+	found as that regular package now, and CPython reloads it as one: it runs
+	the __init__.py into the SAME module, which takes its __file__, loader
+	and __path__ (test_api's test_reload_namespace_changed, #3237).  Its
+	class was built from an empty body, so the rebuild below is the one a
+	module whose source changed gets.  Without a source file of its name the
+	package's portions are found again."
+	path == None ifTrue: [
+		(importlib ___moduleNameToPath___: name) == nil
+			ifTrue: [^ self ___reloadNamespacePackage___: aModule named: name].
+		path := self ___relocateForReload___: aModule named: name].
 	"The file it was loaded from may be gone (___relocateForReload___:named:)."
 	((GsFile @env0:existsOnServer: path @env0:asString) == true)
 		ifFalse: [path := self ___relocateForReload___: aModule named: name].

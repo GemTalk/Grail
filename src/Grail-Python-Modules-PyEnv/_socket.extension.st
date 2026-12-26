@@ -1,6 +1,22 @@
 Extension { #name : '_socket' }
 
 { #category : 'Grail-Queries' }
+_socket >> ___nameinfo___: host _: port _: flags [
+	"The lookup behind getnameinfo(), once its arguments are checked: the
+	name for a numeric host, unless NI_NUMERICHOST (1) asks for the address
+	back, and the port as a string."
+
+	| name |
+	"NI_NUMERICHOST (1) asks us NOT to reverse-resolve."
+	((flags @env0:bitAnd: 1) @env0:= 0)
+		ifTrue: [name := [GsSocket @env0:getHostNameByAddress: host]
+					@env0:on: Error do: [:e | e @env0:return: nil]]
+		ifFalse: [name := nil].
+	^ { (name @env0:ifNil: [host]) @env0:asString . port @env0:printString }
+
+]
+
+{ #category : 'Grail-Queries' }
 _socket >> _getaddrinfo: positional kw: kwargs [
 	"``getaddrinfo(host, port, family=0, type=0, proto=0, flags=0)'' ->
 	a list of ``(family, type, proto, canonname, sockaddr)'' 5-tuples.
@@ -123,22 +139,14 @@ _socket >> _getaddrinfo: positional kw: kwargs [
 
 { #category : 'Grail-Queries' }
 _socket >> _getnameinfo: positional kw: kwargs [
-	"``getnameinfo((host, port), flags)'' -> ``(host, port-as-string)''."
+	"``getnameinfo((host, port), flags)'' -> ``(host, port-as-string)''.
+	_grail_socket_args checks the arguments as CPython does -- a tuple, two
+	arguments, and a NUMERIC host, never a name to resolve -- and comes back
+	to ___nameinfo___:_:_: for the lookup."
 
-	| args addr flags host port name |
-	args := positional @env0:ifNil: [#()].
-	addr := args @env0:size @env0:>= 1 ifTrue: [args @env0:at: 1] ifFalse: [nil].
-	flags := args @env0:size @env0:>= 2 ifTrue: [args @env0:at: 2] ifFalse: [0].
-	addr @env0:isNil ifTrue: [
-		^ TypeError ___signal___: 'getnameinfo() argument 1 must be a tuple'].
-	host := (addr @env0:at: 1) @env0:asString.
-	port := addr @env0:at: 2.
-	"NI_NUMERICHOST (1) asks us NOT to reverse-resolve."
-	((flags @env0:bitAnd: 1) @env0:= 0)
-		ifTrue: [name := [GsSocket @env0:getHostNameByAddress: host]
-					@env0:on: Error do: [:e | e @env0:return: nil]]
-		ifFalse: [name := nil].
-	^ { (name @env0:ifNil: [host]) @env0:asString . port @env0:printString }
+	(kwargs @env0:notNil and: [kwargs @env0:size @env0:> 0]) ifTrue: [
+		^ TypeError ___signal___: 'getnameinfo() takes no keyword arguments'].
+	^ PyRawSocket ___socketArgs___: #getnameinfo with: (positional @env0:ifNil: [#()])
 
 ]
 
@@ -221,30 +229,40 @@ _socket >> _sslLibraryVersionString [
 
 { #category : 'Grail-Queries' }
 _socket >> close: fd [
-	"``_socket.close(fd)'' -- close a bare descriptor this session owns."
+	"``_socket.close(fd)'' -- close(2) on a descriptor, as CPython's is: a
+	socket this session made by closing its GsSocket (any socket object over
+	it then fails with EBADF), and any other descriptor as os.close closes
+	it, EBADF for one that is not open.  fd is read as CPython reads it, so
+	None or a float is a TypeError rather than EBADF."
 
-	| sock |
-	sock := PyRawSocket @env0:___gsSocketForFd___: fd.
-	sock @env0:isNil ifTrue: [
-		^ OSError ___signal___:
-			('[Errno 9] Bad file descriptor: ' @env0:, fd @env0:printString)].
+	| n sock |
+	n := PyRawSocket ___socketArgs___: #descriptor with: { fd }.
+	sock := PyRawSocket @env0:___gsSocketForFd___: n.
+	sock @env0:isNil ifTrue: [^ (os instance) close: n].
 	[sock @env0:close] @env0:on: Error do: [:e | e @env0:return: nil].
-	PyRawSocket @env0:___forgetFd___: fd.
+	PyRawSocket @env0:___forgetFd___: n.
 	^ None
 
 ]
 
-{ #category : 'Grail-Unsupported' }
+{ #category : 'Grail-Conversions' }
 _socket >> CMSG_LEN: length [
-	^ OSError ___signal___:
-		'CMSG_LEN() is not supported: GemStone GsSocket has no ancillary-data interface'
+	"``CMSG_LEN(length)'' -- the platform's cmsg_len for length bytes of
+	ancillary data.  Arithmetic only, so it answers what CPython does on this
+	platform although sendmsg() refuses ancillary data (_grail_socket_msg)."
+
+	^ ((importlib ___runtimeModule___: '_grail_socket_msg') ___pyAttrLoad___: #CMSG_LEN)
+		___pyCallValue___: { length } kw: nil
 
 ]
 
-{ #category : 'Grail-Unsupported' }
+{ #category : 'Grail-Conversions' }
 _socket >> CMSG_SPACE: length [
-	^ OSError ___signal___:
-		'CMSG_SPACE() is not supported: GemStone GsSocket has no ancillary-data interface'
+	"``CMSG_SPACE(length)'' -- the buffer size ancillary data of length bytes
+	takes, padding included; see CMSG_LEN:."
+
+	^ ((importlib ___runtimeModule___: '_grail_socket_msg') ___pyAttrLoad___: #CMSG_SPACE)
+		___pyCallValue___: { length } kw: nil
 
 ]
 
@@ -379,28 +397,19 @@ _socket >> getservbyport: aPort _: proto [
 
 { #category : 'Grail-Conversions' }
 _socket >> htonl: x [
-	"Host-to-network long: a 32-bit byte swap."
+	"Host-to-network long, of an unsigned 32-bit value: ValueError below
+	zero and OverflowError above, as in CPython.  It took the low 32 bits of
+	a larger value, and a float or a bool was a Smalltalk error."
 
-	| v |
-	x @env0:< 0 ifTrue: [^ OverflowError ___signal___: 'can''t convert negative number to unsigned long'].
-	v := x @env0:bitAnd: 4294967295.
-	^ (((v @env0:bitAnd: 255) @env0:bitShift: 24)
-		@env0:bitOr: (((v @env0:bitShift: -8) @env0:bitAnd: 255) @env0:bitShift: 16))
-		@env0:bitOr: ((((v @env0:bitShift: -16) @env0:bitAnd: 255) @env0:bitShift: 8)
-			@env0:bitOr: ((v @env0:bitShift: -24) @env0:bitAnd: 255))
+	^ PyRawSocket ___socketArgs___: #htonl with: { x }
 
 ]
 
 { #category : 'Grail-Conversions' }
 _socket >> htons: x [
-	"Host-to-network short.  Network order is big-endian and GemStone
-	integers are host-neutral, so this is a defined 16-bit byte swap
-	rather than anything platform-dependent."
+	"Host-to-network short, of an unsigned 16-bit value; see htonl:."
 
-	| v |
-	v := x @env0:bitAnd: 65535.
-	x @env0:< 0 ifTrue: [^ OverflowError ___signal___: 'can''t convert negative number to unsigned long'].
-	^ ((v @env0:bitAnd: 255) @env0:bitShift: 8) @env0:bitOr: (v @env0:bitShift: -8)
+	^ PyRawSocket ___socketArgs___: #htons with: { x }
 
 ]
 
@@ -413,20 +422,12 @@ _socket >> if_nameindex [
 
 { #category : 'Grail-Conversions' }
 _socket >> inet_aton: ipString [
-	"Dotted-quad -> the 4 packed bytes."
+	"Dotted-quad -> the 4 packed bytes, by the C library's rules: one to four
+	parts, decimal, octal or hex, the last filling the bytes left (``127.1''
+	is 127.0.0.1).  It split on dots, so ``0.0.0.'' and `` 1.2.3.4'' were
+	addresses, and ``127.1'' and ``0x7f.1'' were not."
 
-	| parts ba |
-	parts := ipString @env0:asString @env0:subStrings: '.'.
-	parts @env0:size @env0:= 4 ifFalse: [
-		^ OSError ___signal___: 'illegal IP address string passed to inet_aton'].
-	ba := ByteArray @env0:new: 4.
-	1 @env0:to: 4 do: [:i | | v |
-		v := [(parts @env0:at: i) @env0:asString @env0:asNumber]
-			@env0:on: Error do: [:e | e @env0:return: nil].
-		(v @env0:isNil @env0:or: [v @env0:< 0 @env0:or: [v @env0:> 255]]) ifTrue: [
-			^ OSError ___signal___: 'illegal IP address string passed to inet_aton'].
-		ba @env0:at: i put: v].
-	^ ba
+	^ PyRawSocket ___socketArgs___: #inet_aton with: { ipString }
 
 ]
 
@@ -457,14 +458,11 @@ _socket >> inet_ntop: family _: packed [
 { #category : 'Grail-Conversions' }
 _socket >> inet_pton: family _: ipString [
 	"Presentation -> packed.  IPv4 only: an IPv6 literal needs a parser
-	GsSocket does not expose, and guessing would corrupt addresses."
+	GsSocket does not expose, and guessing would corrupt addresses.  AF_INET
+	is the strict form, four decimal parts; it was inet_aton:, which named
+	itself in the error and took ``1.2.3.4 x''."
 
-	family @env0:= 2 ifTrue: [^ self inet_aton: ipString].
-	family @env0:= PyRawSocket ___afInet6___ ifTrue: [
-		^ OSError ___signal___:
-			'inet_pton: AF_INET6 is not supported by this build'].
-	^ OSError ___signal___:
-		('unknown address family ' @env0:, family @env0:printString)
+	^ PyRawSocket ___socketArgs___: #inet_pton with: { family . ipString }
 
 ]
 
@@ -529,11 +527,18 @@ _socket >> initialize [
 	self @env0:at: #SHUT_WR put: 1.
 	self @env0:at: #SHUT_RDWR put: 2.
 
-	"--- message flags"
+	"--- message flags, Linux's numbers on every platform, as the rest of
+	this table is: they are Grail's, never handed to the C library.
+	MSG_TRUNC is what recvmsg() sets in msg_flags for a datagram longer
+	than its buffer (PyRawSocket >> ___msgRecv___:_:); recvmsg() never sets
+	MSG_CTRUNC (it receives no ancillary data) or MSG_EOR."
 	self @env0:at: #MSG_OOB put: 1.
 	self @env0:at: #MSG_PEEK put: 2.
 	self @env0:at: #MSG_DONTROUTE put: 4.
+	self @env0:at: #MSG_CTRUNC put: 8.
+	self @env0:at: #MSG_TRUNC put: 32.
 	self @env0:at: #MSG_DONTWAIT put: 64.
+	self @env0:at: #MSG_EOR put: 128.
 	self @env0:at: #MSG_WAITALL put: 256.
 
 	"--- getaddrinfo / getnameinfo flags and errors"
@@ -590,24 +595,25 @@ _socket >> initialize [
 
 { #category : 'Grail-Conversions' }
 _socket >> ntohl: x [
-	^ self htonl: x
+	^ PyRawSocket ___socketArgs___: #ntohl with: { x }
 
 ]
 
 { #category : 'Grail-Conversions' }
 _socket >> ntohs: x [
-	^ self htons: x
+	^ PyRawSocket ___socketArgs___: #ntohs with: { x }
 
 ]
 
 { #category : 'Grail-Queries' }
 _socket >> setdefaulttimeout: secondsOrNone [
-	(secondsOrNone @env0:isNil @env0:or: [secondsOrNone @env0:== None])
-		ifTrue: [PyRawSocket @env0:___defaultTimeout___: nil]
-		ifFalse: [
-			secondsOrNone @env0:< 0 ifTrue: [
-				^ ValueError ___signal___: 'Timeout value out of range'].
-			PyRawSocket @env0:___defaultTimeout___: secondsOrNone].
+	"Converted as settimeout() converts it, so a new socket's gettimeout()
+	is the float CPython's is, and a str is TypeError rather than a
+	Smalltalk error."
+
+	| secs |
+	secs := PyRawSocket ___socketArgs___: #timeout with: { secondsOrNone }.
+	PyRawSocket @env0:___defaultTimeout___: (secs == None ifTrue: [nil] ifFalse: [secs]).
 	^ None
 
 ]

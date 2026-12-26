@@ -1444,6 +1444,9 @@ module >> ___pyAttrDelete___: aName [
 	name is supposed to raise."
 
 	| sym removed |
+	"'' is in neither store below: the module's __dict__ keeps it with the
+	non-string keys (object >> ___pyAttrDelete___:, #2763)."
+	aName @env0:size == 0 ifTrue: [^ super ___pyAttrDelete___: aName].
 	sym := aName @env0:asString @env0:asSymbol.
 	"The PEP 649 pair are the module type's getsets, not namespace entries."
 	sym == #'__annotate__' ifTrue: [
@@ -1658,7 +1661,8 @@ module >> ___unboundDefAttrLoad___: aSym [
 	hook @env0:isNil ifTrue: [
 		hook := self @env0:dynamicInstVarAt: #'__getattr__'.
 		hook @env0:___isGrailUnboundDef___ ifTrue: [hook := nil]].
-	hook @env0:isNil ifFalse: [^ hook @env1:___pyCallValue___: { aSym @env0:asString } kw: nil].
+	hook @env0:isNil ifFalse: [
+		^ AttributeError @env0:___callGetattrHook___: hook name: aSym @env0:asString obj: self].
 	"A Smalltalk-implemented module keeps no __name__ entry -- its class names it
 	(module >> __name__) -- so the entry alone named json.decoder '?'."
 	nm := ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: [

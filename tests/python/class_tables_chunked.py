@@ -20,6 +20,7 @@ Every expectation was measured against CPython 3.14.
 """
 
 import inspect
+import traceback
 
 RESULTS = {}
 
@@ -60,6 +61,9 @@ class Holder:
     def seventh(self, q: float = 1.0) -> float:
         return q
 
+    def eighth(self, r: NOT_DEFINED_ANYWHERE):
+        return r
+
 
 check('docstrings', [Holder.first.__doc__, Holder.second.__doc__, Holder.third.__doc__,
                      Holder.fourth.__doc__, Holder.sixth.__doc__],
@@ -79,6 +83,20 @@ check('calls', [Holder().first(1), Holder().second(1), Holder.third(), Holder.fo
       [6, '1y', None, 8, 't', 6])
 check('annotations', [Holder.second.__annotations__, Holder.seventh.__annotations__],
       [{'x': int, 'y': str, 'return': str}, {'q': float, 'return': float}])
+
+
+def _annotation_error_frame():
+    """An annotation that raises is reported in its __annotate__ frame, at
+    the annotation: the table's accessor that built the block is marked as
+    Python and carries its position map, chunk accessors included (#3134)."""
+    try:
+        Holder.eighth.__annotations__
+    except NameError as e:
+        fs = traceback.extract_tb(e.__traceback__)[-1]
+        return [fs.name, fs.lineno - Holder.eighth.__code__.co_firstlineno, fs.colno, fs.end_colno]
+
+
+check('an_annotation_error_keeps_its_frame', _annotation_error_frame(), ['__annotate__', 0, 24, 44])
 check('type_params', [[p.__name__ for p in Holder.fifth.__type_params__],
                       [p.__name__ for p in Holder.fifth_b.__type_params__]], [['T'], ['U', 'Ts']])
 

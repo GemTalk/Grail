@@ -3126,6 +3126,10 @@ Enum class >> ___grailIsBodyDescriptor: aValue [
 	((aValue isKindOf: UnboundMethod) or: [aValue isKindOf: ExecBlock])
 		ifTrue: [^ true].
 	(aValue isKindOf: BoundMethod) ifTrue: [^ aValue ___lacksDescriptorGet___ @env0:not].
+	"A bound method is a descriptor, whose __get__ answers it unchanged, unless
+	it binds a built-in type's method: ``a = C.m.__get__(c)'' is an attribute
+	and ``b = int.__add__.__get__(1)'' a member (#3160)."
+	(aValue isKindOf: MethodBinding) ifTrue: [^ aValue ___lacksDescriptorGet___ @env0:not].
 	"A function stand-in that binds self through a MethodBinding rather than a
 	__get__ -- an lru_cache wrapper, partialmethod, singledispatchmethod --
 	is a descriptor in CPython all the same."

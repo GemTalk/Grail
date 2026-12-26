@@ -219,10 +219,11 @@ def _unwrap_callable(obj):
     partialmethod itself; CPython answers a partial, or a function naming it
     in ``__partialmethod__''.
 
-    A function is not unwrapped, though Grail's functions answer
-    ``__func__'': a module-level def answers itself, and a def read through
-    its class answers an object that does not carry the function's
-    attributes, so markcoroutinefunction's marker would be lost.
+    A function is not unwrapped.  Grail's functions answered ``__func__''
+    until #2635 -- a module-level def answered itself, and a def read through
+    its class an object that does not carry the function's attributes, so
+    markcoroutinefunction's marker would have been lost -- and the isfunction
+    test still guards any callable whose type reads as a function.
 
     Cheap tests first, because asgiref asks iscoroutinefunction of every
     callable it wraps.  The wrappers are told by type NAME, which costs a
@@ -292,8 +293,7 @@ def markcoroutinefunction(func):
     A method, classmethod or staticmethod is unwrapped first, and its
     function is what is marked and returned, as CPython does: so a marked
     classmethod reads, through its class, as a function that is marked.
-    A function is not unwrapped, though Grail's functions answer ``__func__''
-    (_unwrap_callable).
+    A function is not unwrapped (_unwrap_callable).
 
     The marker is a plain attribute.  Callables that reject attribute stores
     are left unmarked; they then test False, which keeps callers on their
@@ -1738,6 +1738,9 @@ def signature(obj, *args, **kwargs):
             sig = _signature_from_builtins_table(obj, 'builtin type', True)
             if sig is not None:
                 return sig
+        sig = _signature_from_type_table(obj, 'builtin type', True)
+        if sig is not None:
+            return sig
         sig = _signature_from_class(obj, **kwargs)
         if sig is not None:
             return sig
@@ -1760,6 +1763,13 @@ def signature(obj, *args, **kwargs):
         if (_signature_is_builtin(obj)
                 or _is_builtin_method_read_through_type(obj)):
             bound = getattr(obj, '__self__', None) is not None
+            # The types of a C module first: the builtins table can answer a
+            # method of theirs with the text of object's method of that name,
+            # and ``date.__format__'' has no text where object's is
+            # (self, format_spec, /).
+            sig = _signature_from_type_table(obj, 'builtin', bound)
+            if sig is not None:
+                return sig
             sig = _signature_from_builtins_table(obj, 'builtin', bound)
             if sig is not None:
                 return sig
@@ -1975,6 +1985,94 @@ def _signature_from_builtins_table(obj, kind, skip_bound_arg):
     if sig is None:
         # ``str.startswith'' is ``($self, prefix[, start[, end]], /)'', an
         # optional-group text that CPython's parser refuses too.
+        raise ValueError('{!r} builtin has invalid signature'.format(obj))
+    return sig
+
+
+def _signature_type_table(klass):
+    """The text-signature table of the C module that defines ``klass'', or
+    None: the module the class reports as its __module__, when it is listed
+    and the class is the one that module binds by that name, so a class of
+    one's own called ``date'' in a module of one's own called ``datetime''
+    is not taken for it."""
+    import sys as _sys
+    from _grail_text_signatures import TYPE_TEXT_SIGNATURES
+    module = getattr(klass, '__module__', None)
+    table = TYPE_TEXT_SIGNATURES.get(module) if isinstance(module, str) else None
+    if table is None:
+        return None
+    qualname = getattr(klass, '__qualname__', None)
+    if not isinstance(qualname, str) or getattr(_sys.modules.get(module), qualname, None) is not klass:
+        return None
+    return table
+
+
+def _signature_from_type_table(obj, kind, skip_bound_arg):
+    """The Signature of a type a C module defines, or of one of its methods --
+    ``datetime.date.isoformat'' is (self, /), ``datetime.datetime.now''
+    (tz=None) -- from the text CPython's carries, or None for anything the
+    table does not name, which keeps what it had.  Grail writes those types
+    and their methods in Smalltalk, with no text, and answered () for all of
+    them (#3196).  As for the builtins, an entry of None is CPython's
+    ValueError, and so is False, a text CPython's own parser refuses
+    (``date.replace'''s defaults are ``unchanged'').
+
+    A method is found by the type it is read from -- the class or object a
+    bound one is bound to, an unbound one's __objclass__, or else the class
+    its qualname names in its module -- and then on each class of that type's
+    mro, as CPython finds the method that runs: Grail defines ``strftime''
+    again on datetime, where CPython's datetime inherits date's, and the text
+    is date's.  The bound receiver comes first because Grail's class method
+    bound to its class reports the METACLASS as its __objclass__.
+
+    ``__new__'' drops its receiver bound or not: CPython's is always the
+    type's own, bound to it (``date.__new__'' is (*args, **kwargs)), where
+    Grail's is a function.  See scripts/generate_builtin_text_signatures.py."""
+    if isinstance(obj, type):
+        table = _signature_type_table(obj)
+        if table is None or obj.__qualname__ not in table:
+            return None
+        key = obj.__qualname__
+    else:
+        method = getattr(obj, '__name__', None)
+        if not isinstance(method, str):
+            return None
+        owner = getattr(obj, '__objclass__', None)
+        bound = getattr(obj, '__self__', None)
+        if isinstance(bound, type):
+            mro = bound.__mro__
+        elif bound is not None and not ismodule(bound):
+            mro = type(bound).__mro__
+        elif isinstance(owner, type):
+            mro = owner.__mro__
+        else:
+            import sys as _sys
+            module = getattr(obj, '__module__', None)
+            qualname = getattr(obj, '__qualname__', None)
+            if not (isinstance(module, str) and isinstance(qualname, str)):
+                return None
+            head, dot, tail = qualname.rpartition('.')
+            owner = getattr(_sys.modules.get(module), head, None) if dot and tail == method else None
+            if not isinstance(owner, type):
+                return None
+            mro = owner.__mro__
+        for klass in mro:
+            table = _signature_type_table(klass)
+            key = klass.__qualname__ + '.' + method
+            if table is not None and key in table:
+                break
+        else:
+            return None
+        if method == '__new__' or (isinstance(table[key], str) and table[key].startswith('($type')
+                                   and getattr(obj, '__self__', None) is not None):
+            # A class method bound to its class, read off it or off an
+            # instance, or the type's own __new__.
+            skip_bound_arg = True
+    text = table[key]
+    if text is None:
+        raise ValueError('no signature found for {} {!r}'.format(kind, obj))
+    sig = None if text is False else _signature_from_text(text, skip_bound_arg)
+    if sig is None:
         raise ValueError('{!r} builtin has invalid signature'.format(obj))
     return sig
 
@@ -3371,11 +3469,13 @@ def trace(context=1):
 
 
 _sentinel = object()
+_dunder_dict_of_class = type.__dict__["__dict__"].__get__
+_dunder_mro_of_class = type.__dict__["__mro__"].__get__
 
 
 def _static_getmro(klass):
     try:
-        return type.__getattribute__(klass, '__mro__')
+        return _dunder_mro_of_class(klass)
     except (AttributeError, TypeError):
         return (klass,)
 
@@ -3386,7 +3486,7 @@ def _getattr_static_class_dict(entry, cache):
     d = cache.get(id(entry))
     if d is None:
         try:
-            d = type.__getattribute__(entry, '__dict__')
+            d = _dunder_dict_of_class(entry)
         except (AttributeError, TypeError):
             d = {}
         cache[id(entry)] = d
@@ -3909,43 +4009,8 @@ def classify_class_attrs(cls):
     import types
 
     mro = getmro(cls)
-    # CPython takes ``getmro(type(cls))`` and drops type and object, leaving the
-    # metaclasses that actually define things -- for an enum, exactly
-    # (EnumType,).  Taken literally here that walks into GemStone's own
-    # metaclass chain (Class, Metaclass3, Module, Behavior), whose __dict__s and
-    # __getattr__ are not Python objects at all and blow up on contact.
-    #
-    # The metaclasses of the classes in the MRO are the same set for everything
-    # Grail can model, and are reachable without leaving Python: type(Color) and
-    # type(Enum) are both EnumType, type(object) is type, and type is dropped --
-    # so this yields (EnumType,) exactly as upstream.  It does NOT reproduce a
-    # metaclass HIERARCHY (``class MetaB(MetaA)`` would contribute only MetaB),
-    # nor the second base of ``class Meta3(Meta1, Meta2)``.
-    #
-    # So the metaclass's own MRO comes first, in CPython's order, keeping only
-    # the entries whose MRO reaches ``type``: a Python metaclass and its bases,
-    # Meta3, Meta1 and Meta2, and none of the GemStone classes an enum's
-    # EnumType leaks.  The order matters, since the last metaclass whose
-    # __getattr__ produces the value is credited with it
-    # (test_classify_VirtualAttribute_multi_classes, #3139).
-    metamro = []
-    try:
-        _meta_mro = getmro(type(cls))
-    except Exception:
-        _meta_mro = ()
-    for _m in _meta_mro:
-        if _m is type or _m is object:
-            continue
-        try:
-            if type in getmro(_m):
-                metamro.append(_m)
-        except Exception:
-            pass
-    for _c in (cls,) + tuple(mro):
-        _m = type(_c)
-        if _m is not type and _m is not object and _m not in metamro:
-            metamro.append(_m)
-    metamro = tuple(metamro)
+    metamro = getmro(type(cls)) # for attributes stored in the metaclass
+    metamro = tuple(cls for cls in metamro if cls not in (type, object))
     class_bases = (cls,) + mro
     all_bases = class_bases + metamro
     names = list(dir(cls))

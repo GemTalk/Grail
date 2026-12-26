@@ -26,7 +26,8 @@ Class {
 		'endsInNewline',
 		'continuedIndent',
 		'typeComments',
-		'typeIgnores'
+		'typeIgnores',
+		'commentStart'
 	],
 	#classVars : [
 		'FormFeed',
@@ -1158,6 +1159,27 @@ PythonTokenizer >> ___skipRestOfSource___ [
 ]
 
 { #category : 'Grail-tokenizing' }
+PythonTokenizer >> ___skipTrailingComment___ [
+	"Skip a comment after a token on its line, and note its ``#'' for the
+	NEWLINE that ends the line (skipNewline).  CPython's lexer
+	(tok_get_normal_mode, Parser/lexer/lexer.c) sets a token's start once
+	the blanks are skipped and only then skips a comment, so that NEWLINE
+	starts at the ``#'': ``x = 1 +  # c'' is invalid syntax over ``# c'' and
+	its newline, where Grail reported the newline alone (#3219).
+
+	Not after a type comment, with type comments asked for: that is a token
+	of its own (TYPE_COMMENT, or a TYPE_IGNORE the parser skips), and the
+	NEWLINE after it starts at the newline."
+
+	| start noted |
+	start := position.
+	noted := self ___typeCommentCount___.
+	self skipComment.
+	self ___typeCommentCount___ = noted ifTrue: [commentStart := start]
+
+]
+
+{ #category : 'Grail-tokenizing' }
 PythonTokenizer >> ___stringPrefixStartBefore___: aPosition [
 	"Where the string literal whose quote is at aPosition starts: at its
 	prefix, when the letters before the quote are one -- ``r'' in
@@ -1169,6 +1191,16 @@ PythonTokenizer >> ___stringPrefixStartBefore___: aPosition [
 		whileTrue: [start := start - 1].
 	(start > 1 and: [PythonTokenizer ___isIdentifierPart___: (source at: start - 1)]) ifTrue: [^ aPosition].
 	^ start
+
+]
+
+{ #category : 'Grail-tokenizing' }
+PythonTokenizer >> ___typeCommentCount___ [
+	"How many type comments and type: ignores have been recorded so far:
+	none when they were not asked for (collectTypeComments)."
+
+	typeComments isNil ifTrue: [^ 0].
+	^ typeComments size + typeIgnores size
 
 ]
 
@@ -1589,8 +1621,15 @@ PythonTokenizer >> skipComment [
 
 { #category : 'Grail-tokenizing' }
 PythonTokenizer >> skipNewline [
-	"Skip a newline character and emit NEWLINE token if not inside parens."
+	"Skip a newline character and emit NEWLINE token if not inside parens.
+	After a comment the NEWLINE starts at its ``#'', as CPython's does
+	(___skipTrailingComment___), and still ends at the newline.  At the end
+	of input with no newline it stays one past the last character, where
+	CPython gives it no column (PythonParser >> ___isEndOfInputToken___:)."
 
+	| afterComment |
+	afterComment := commentStart.
+	commentStart := nil.
 	self atEnd ifTrue: [
 		parenDepth == 0 ifTrue: [
 			self addToken: #NEWLINE value: '' line: line position: position .
@@ -1600,7 +1639,7 @@ PythonTokenizer >> skipNewline [
 	self peek == Lf ifTrue: [
 		| startLine startPos |
 		startLine := line.
-		startPos := position .
+		startPos := afterComment ifNil: [position].
 		self advance.
 		parenDepth == 0 ifTrue: [
 			self addToken: #NEWLINE value: '' line: startLine position: startPos .
@@ -1948,7 +1987,7 @@ PythonTokenizer >> tokenizeOne [
 
 	"Comment"
 	char == $# ifTrue: [
-		self skipComment.
+		self ___skipTrailingComment___.
 		^self
 	].
 

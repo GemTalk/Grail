@@ -270,7 +270,7 @@ class CleanImport:
     """Context manager to force import to return a new module reference.
 
     CPython 3.14's, less the frozen-importer override (``usefrozen'' is
-    accepted and ignored: Grail has no frozen modules).  The names leave
+    accepted and ignored: Grail imports nothing frozen).  The names leave
     sys.modules for the block and the original modules come back after it, so
     a test can assert that something does NOT import a module --
     test_dataclasses test_no_types_no_typing_import does, for typing.  This
@@ -375,6 +375,14 @@ def forget(modname):
     for name in list(sys.modules):
         if name.startswith(modname + '.'):
             del sys.modules[name]
+
+
+def mock_register_at_fork(func):
+    # bpo-30599: Mock os.register_at_fork() when importing the random module,
+    # since this function doesn't allow to unregister callbacks and would leak
+    # memory.
+    from unittest import mock
+    return mock.patch('os.register_at_fork', create=True)(func)
 
 
 def make_legacy_pyc(source):

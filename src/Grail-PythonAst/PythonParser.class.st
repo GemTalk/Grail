@@ -54,7 +54,8 @@ Class {
 		'typeCommentCursor',
 		'futureAnnotations',
 		'unevaluatedAnnotationDepth',
-		'childFreeStack'
+		'childFreeStack',
+		'bareNotIndex'
 	],
 	#category : 'Grail-Parser'
 }
@@ -1490,24 +1491,78 @@ PythonParser >> ___endOfInputColumn___ [
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___endOfLegacyStatementArgument___ [
-	"The last token of what follows a Python-2 ``print'' or ``exec'' when it
-	parses, else nil.  CPython's invalid_legacy_expression needs
-	``b=star_expressions'' (Grammar/python.gram:1226), and a PEG rule accepts
-	the longest prefix that parses: ``print f(**)'' draws the message over
-	``print f'', while ``print {1:(foo.)}'' -- whose first atom fails whole,
-	so no prefix parses -- is plain invalid syntax at the brace
-	(test_grammar's test_former_statements_refer_to_builtins).  So when the
-	whole run does not parse, the prefix tried is ___parseLeadingAtom___'s."
+PythonParser >> ___endOfLegacyArgumentFrom___: anIndex [
+	"The last token of what follows a Python-2 ``print'' or ``exec'', starting
+	at token anIndex, when it parses, else nil.  A lookahead: the cursor is
+	restored.
 
-	| saved |
+	CPython's invalid_legacy_expression needs ``b=star_expressions''
+	(Grammar/python.gram:1226), and a PEG rule accepts the longest prefix that
+	parses: ``print f(**)'' draws the message over ``print f'', while ``print
+	{1:(foo.)}'' -- whose first atom fails whole, so no prefix parses -- is
+	plain invalid syntax at the brace (test_grammar's
+	test_former_statements_refer_to_builtins).  So when the whole run fails
+	with plain ``invalid syntax'' the prefix tried is ___parseLeadingAtom___'s.
+
+	An error CPython names inside b comes first, because its second pass
+	meets it while parsing b: ``print y if c'' is the conditional with no
+	else, and ``f(print y z)'' the missing comma between y and z, which the
+	parse of b leaves for ___signalMissingCommaBefore___: to name.  So a more
+	specific error from the parse of b is passed on, not traded for a prefix
+	(#3176).
+
+	The recorded head is cleared while b is read and put back after.  Cleared,
+	because a b that fails reaches ___invalidSyntaxAt___: at its first token
+	with the print head still recorded before it, and ___signalLegacyCallBefore___:
+	would read b again, without end: ``f(print lambda)''.  Put back, because
+	the rules tried after this one read the head before the token they were
+	given, not one b recorded."
+
+	| saved head headNode |
 	saved := position.
-	^ [[self parseStarExpressions. self lastToken]
-		on: SyntaxError do: [:ex |
+	head := expressionHead.
+	headNode := expressionHeadNode.
+	^ [position := anIndex.
+		expressionHead := 1 to: 0.
+		expressionHeadNode := nil.
+		[self parseStarExpressions.
+		 self ___signalMissingCommaBefore___: self peek.
+		 self lastToken]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+				position := anIndex.
+				ex return: ([self ___parseLeadingAtom___. self lastToken]
+					on: SyntaxError do: [:inner | inner return: nil])]]
+		ensure: [
 			position := saved.
-			ex return: ([self ___parseLeadingAtom___. self lastToken]
-				on: SyntaxError do: [:inner | inner return: nil])]]
-		ensure: [position := saved]
+			expressionHead := head.
+			expressionHeadNode := headNode]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfLongestRunFrom___: start before: stop parsing: aBlock [
+	"The last token of the longest run of tokens from start, short of stop,
+	that aBlock parses whole, or nil when none does.  A PEG rule takes the
+	longest prefix that parses, where Grail's parse raises at the first token
+	it cannot take, so each run is parsed on its own, ended by the input's
+	last token.  A run can end inside a bracket, which the tokenizer never
+	hands the parser, so any error at all means the run does not parse.  An
+	error path only: the tokens and the cursor are restored."
+
+	| original saved |
+	original := tokens.
+	saved := position.
+	^ [((stop - 1) min: (original size - 1)) to: start by: -1 do: [:last |
+			tokens := (original copyFrom: 1 to: last) copyWith: original last.
+			position := start.
+			([aBlock value. position = (last + 1)]
+				on: SyntaxError, Error do: [:ex | ex return: false])
+					ifTrue: [^ original at: last]].
+		nil]
+			ensure: [
+				tokens := original.
+				position := saved]
 
 ]
 
@@ -1522,6 +1577,33 @@ PythonParser >> ___endOfNextExpression___ [
 	^ [[self parseExpression. self lastToken]
 		on: SyntaxError do: [:ex | ex return: (tokens at: saved)]]
 		ensure: [position := saved]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfNotOperandFrom___: start binary: isBinary before: stop [
+	"The last token of the longest run of tokens from start, short of stop,
+	that parses whole as the operand of a ``not'' after an operator
+	(___parseNotOperand___:), or nil when none does.  A PEG rule takes the
+	longest prefix that parses, where Grail's parse raises at the first
+	token it cannot take, so each run is parsed on its own, ended by the
+	input's last token.  A run can end inside a bracket, which the tokenizer
+	never hands the parser, so any error at all means the run does not
+	parse.  An error path only."
+
+	| original saved |
+	original := tokens.
+	saved := position.
+	^ [((stop - 1) min: (original size - 1)) to: start by: -1 do: [:last |
+			tokens := (original copyFrom: 1 to: last) copyWith: original last.
+			position := start.
+			([self ___parseNotOperand___: isBinary. position = (last + 1)]
+				on: SyntaxError, Error do: [:ex | ex return: false])
+					ifTrue: [^ original at: last]].
+		nil]
+			ensure: [
+				tokens := original.
+				position := saved]
 
 ]
 
@@ -2361,7 +2443,8 @@ PythonParser >> ___invalidStarExpressionIn___: aBlock [
 { #category : 'Grail-parsing' }
 PythonParser >> ___invalidSyntaxAt___: aTok [
 	"CPython's generic error: ``invalid syntax'' at the token the parse could
-	not accept.  A tokenizer error later in the source is reported instead, as
+	not accept, or past it where CPython had read further (___tokenReadPast___:).
+	A tokenizer error later in the source is reported instead, as
 	CPython's _PyPegen_tokenize_full_source_to_check_for_errors does -- and
 	Grail's tokenizer has already run over the whole source, so nothing is
 	left to report here."
@@ -2372,8 +2455,9 @@ PythonParser >> ___invalidSyntaxAt___: aTok [
 		^ self ___raise___: IndentationError message: 'unexpected indent' atIndent: aTok].
 	(aTok type == #DEDENT) ifTrue: [^ self ___signalUnexpectedUnindentAt___: aTok].
 	self ___signalStringInterruptionBefore___: aTok.
+	self ___signalLegacyCallBefore___: aTok.
 	self ___signalMissingCommaBefore___: aTok.
-	^ self ___syntaxError___: 'invalid syntax' at: aTok
+	^ self ___syntaxError___: 'invalid syntax' at: (self ___tokenReadPast___: aTok)
 
 ]
 
@@ -2593,23 +2677,6 @@ PythonParser >> ___isTripleQuoteIn: aString at: anIndex [
 	quote := aString at: anIndex.
 	^ anIndex + 2 <= aString size
 		and: [(aString at: anIndex + 1) == quote and: [(aString at: anIndex + 2) == quote]]
-
-]
-
-{ #category : 'Grail-type comments' }
-PythonParser >> ___isTypeCommentFrom___: aStart before: aToken [
-	"Did the tokenizer read the comment from aStart, on aToken's line, as a
-	TYPE_COMMENT or a TYPE_IGNORE?  Only when type comments were asked for.
-	CPython's lexer answers either as a token of its own, so the NEWLINE
-	after it starts at the newline rather than at the comment.  A type
-	ignore is recorded by its line alone, and nothing else on a statement's
-	line can be one."
-
-	typeIgnores isNil ifTrue: [^ false].
-	(typeIgnores anySatisfy: [:each | (each at: 1) = aToken line]) ifTrue: [^ true].
-	typeComments isNil ifTrue: [^ false].
-	^ typeComments anySatisfy: [:each |
-		each position > aStart and: [each position < aToken position]]
 
 ]
 
@@ -3465,6 +3532,24 @@ PythonParser >> ___parseListDisplay___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___parseNotOperand___: isBinary [
+	"The operand of a ``not'' after an operator, for ___rejectNotOperand___:,
+	which only needs to know where it ends: an inversion after a binary
+	operator, a factor after a unary one.  Neither can be starred, although
+	parseAtom builds a StarredAst wherever an atom may stand, so a star is
+	refused at its head, after any ``not''s of an inversion: ``3 + not *x''
+	and ``3 + not not *x'' have no operand."
+
+	isBinary ifFalse: [
+		self ___rejectStarredOperand___.
+		^ self parseFactor].
+	[self atKeyword: 'not'] whileTrue: [self advance].
+	self ___rejectStarredOperand___.
+	^ self parseInversion
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___parseOneSourceStatement___ [
 	"parseStatement for single input, which must parse ONE SOURCE STATEMENT
 	and leave the position where that statement's tokens end.
@@ -3618,6 +3703,48 @@ PythonParser >> ___parsePlainWithItems___ [
 	items add: self parseWithItem.
 	[self matchOp: ','] whileTrue: [items add: self parseWithItem].
 	^ items
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseReturnAnnotation___ [
+	"The return annotation after a def's ``->'', just read.  CPython's
+	function_def_raw reads ``['->' z=expression] &&':''': the annotation is
+	optional, so where no expression follows the arrow the option fails, and
+	the forced colon is checked at the arrow itself.  ``def f() ->:'' and
+	``def f() -> yield:'' are ``expected ':''' over the ``->'', not invalid
+	syntax after it (#3232).
+
+	Where an expression does follow but no colon after it, the error is
+	``expected ':''' at the token after the longest prefix that parses as an
+	expression, which may be shorter than Grail's parse of it: ``def f() -> a
+	+:'' is at the ``+'' and ``def f() -> lambda x: pass'' at the arrow
+	(___endOfLongestRunFrom___:before:parsing:).  That is worked out after
+	the failed parse has unwound, so the flags it set are restored.  An error
+	with a message of its own stands, as CPython's second pass raises it
+	while it parses the expression: ``-> f(a b):''.  So does the legacy print
+	hint, tried before the colon is: ``-> print x:''.
+
+	The expression is CPython's, which is never starred, although parseAtom
+	builds a StarredAst wherever an atom may stand: ``-> *a:'' has none."
+
+	| arrow start failedAt annotation last |
+	arrow := self lastToken.
+	start := position.
+	((self atOp: '*') or: [self atOp: '**']) ifTrue: [
+		^ self ___syntaxError___: 'expected '':''' at: arrow].
+	annotation := [self ___parseAnnotation___: false]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			failedAt := position.
+			ex return: nil].
+	failedAt isNil ifTrue: [
+		(self atOp: ':') ifFalse: [self ___signalLegacyCallBefore___: self peek].
+		^ annotation].
+	last := self ___endOfLongestRunFrom___: start before: failedAt
+		parsing: [self parseExpression].
+	last isNil ifTrue: [^ self ___syntaxError___: 'expected '':''' at: arrow].
+	^ self ___syntaxError___: 'expected '':''' at: (tokens at: (tokens indexOf: last) + 1)
 
 ]
 
@@ -3979,12 +4106,14 @@ PythonParser >> ___raise___: aClass message: aMessage from: startTokOrNode to: e
 	startPos isNil ifTrue: [^ aClass signal: aMessage].
 	endPos := endTokOrNode isNil ifTrue: [nil] ifFalse: [endTokOrNode endPosition].
 	endPos isNil ifTrue: [endPos := startPos].
-	"An operator's width is its text; a newline or end-of-input marker is one
-	character wide (___signal___: counts it past the end of the line)."
+	"An operator's width is its text; an end-of-input marker or a dedent is
+	one character wide (___signal___: counts it past the end of the line).  A
+	NEWLINE ends at its newline, whether it starts there or at a comment
+	before it (PythonTokenizer >> skipNewline, #3219)."
 	((endTokOrNode isKindOf: PythonToken) and: [endTokOrNode type == #OP])
 		ifTrue: [endPos := endPos max: endTokOrNode position + endTokOrNode value size - 1].
 	((endTokOrNode isKindOf: PythonToken)
-		and: [#(#NEWLINE #ENDMARKER #DEDENT) includes: endTokOrNode type])
+		and: [#(#ENDMARKER #DEDENT) includes: endTokOrNode type])
 			ifTrue: [endPos := endTokOrNode position].
 	^ PythonParser ___signal___: aClass message: aMessage in: source
 		from: startPos to: endPos + 1
@@ -4121,7 +4250,9 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 	That is its RAISE_SYNTAX_ERROR, so the offsets are that token's own: from
 	its first character plus one to one past its last.  The NEWLINE token
 	starts at a comment before the newline, if there is one -- CPython's
-	tokenizer reads the comment as part of it -- and ends at the newline.
+	tokenizer reads the comment as part of it, and so does Grail's
+	(PythonTokenizer >> skipNewline) -- and ends at the newline, so the text
+	after the statement starts one past its end.
 
 	The statement ends at that NEWLINE or at the end of the input, and at
 	the end of the input nothing follows.
@@ -4131,12 +4262,12 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 	statement had no place for is the parser's error, met before this check
 	(___refuseStrayTypeCommentsBefore___:)."
 
-	| tok i c start prev |
+	| tok i c |
 	tok := self peek.
 	(tok isNil or: [tok isEndMarker or: [self ___isEndOfInputToken___: tok]])
 		ifTrue: [^ self].
 	self ___refuseStrayTypeCommentsBefore___: tok.
-	i := tok position + 1.
+	i := tok endPosition + 1.
 	[i <= source size] whileTrue: [
 		c := source at: i.
 		(c == $  or: [c == Character tab or: [c == Character lf
@@ -4144,23 +4275,11 @@ PythonParser >> ___refuseTextAfterSingleStatement___ [
 				ifTrue: [i := i + 1]
 				ifFalse: [
 					c == $# ifFalse: [
-						start := tok position.
-						prev := self lastToken.
-						(prev notNil and: [prev endPosition notNil]) ifTrue: [
-							| k |
-							k := prev endPosition + 1.
-							[k < tok position and: [(source at: k) == Character space
-								or: [(source at: k) == Character tab
-									or: [(source at: k) codePoint == 12]]]]
-										whileTrue: [k := k + 1].
-							(k < tok position and: [(source at: k) == $#
-								and: [(self ___isTypeCommentFrom___: k before: tok) not]])
-									ifTrue: [start := k]].
 						^ PythonParser ___signal___: SyntaxError
 							message: 'multiple statements found while compiling a single statement'
 							in: source
-							from: start
-							to: tok position + 1].
+							from: tok position
+							to: tok endPosition + 1].
 					[i <= source size and: [(source at: i) ~~ Character lf]]
 						whileTrue: [i := i + 1]]]
 
@@ -4246,14 +4365,30 @@ PythonParser >> ___rejectNotOperand___: isBinary [
 	the ``not'' and its operand, an inversion after a binary operator and a
 	factor after a unary one.  After the other operators (``**'', ``<<'',
 	``|'') the grammar has no such rule, and it stays invalid syntax at the
-	``not''."
+	``not''.
 
-	| notTok |
+	Both rules are tried in CPython's second pass, and the operand is the
+	longest prefix that parses, which may be shorter than Grail's parse of
+	it: ``3 + not x[]'' is refused over ``not x''
+	(___endOfNotOperandFrom___:binary:before:).  When no prefix parses --
+	``3 + not'', ``- not -'', ``3 + not *x'' -- the rule fails, and the
+	error is the generic one at the ``not'', the furthest token CPython's
+	first pass read (#3218).  An error with a message of its own, raised by
+	one of the operand's own invalid_ rules (``3 + not f(x for x in y,
+	1)''), stands."
+
+	| notTok start end |
 	(self atKeyword: 'not') ifFalse: [^ self].
 	notTok := self advance.
-	isBinary ifTrue: [self parseInversion] ifFalse: [self parseFactor].
+	start := position.
+	end := [self ___parseNotOperand___: isBinary. self lastToken]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			ex return: (self ___endOfNotOperandFrom___: start binary: isBinary
+				before: position)].
+	end isNil ifTrue: [^ self ___invalidSyntaxAt___: notTok].
 	^ self ___syntaxError___: '''not'' after an operator must be parenthesized'
-		from: notTok to: self lastToken
+		from: notTok to: end
 
 ]
 
@@ -4320,7 +4455,10 @@ PythonParser >> ___reportForTargetFrom___: aPosition comprehension: aBoolean [
 			^ self ___syntaxError___: '''in'' expected after for-loop variables'
 				at: self peek]].
 	position := aPosition.
-	expr := [self parseStarExpressions] on: SyntaxError do: [:ex | ex return: nil].
+	"A bare ``not'' this re-read meets does not move the generic error: ``for
+	a not b'' stays at the ``not''."
+	expr := self ___secondPass___: [
+		[self parseStarExpressions] on: SyntaxError do: [:ex | ex return: nil]].
 	expr isNil ifFalse: [
 		bad := self ___invalidTarget___: expr kind: #for.
 		bad isNil ifFalse: [
@@ -4762,6 +4900,18 @@ PythonParser >> ___rhsAfterEqualsIsBitwiseOr___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___secondPass___: aBlock [
+	"Answer aBlock's value.  aBlock re-reads tokens the way one of CPython's
+	invalid_ rules does, in the second pass, so a bare ``not'' it meets does
+	not move the generic error (___tokenReadPast___:)."
+
+	| notIndex |
+	notIndex := bareNotIndex.
+	^ aBlock ensure: [bareNotIndex := notIndex]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___segmentsFrom: first to: last [
 	"The comma-separated pieces of tokens first..last, each as an Array of token
 	indexes.  An empty piece (a trailing comma) is dropped."
@@ -4950,13 +5100,47 @@ PythonParser >> ___signalFieldStrayIn___: aWrappedSource token: aTok field: aFie
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalLegacyCallBefore___: aTok [
+	"CPython's invalid_legacy_expression (Grammar/python.gram:1226), an
+	alternative of every ``expression'': the NAME print or exec, not followed
+	by ``('', then star_expressions b, is ``Missing parentheses in call to
+	'print'. Did you mean print(...)?'' from the NAME to the end of b.  So
+	``f(print y)'', ``[print y]'' and ``x = print y'' are named as a statement
+	that starts with print is (checkSimpleStatementTerminator:).  Answer self
+	when the rule does not apply (#3176).
+
+	The head is the one parseTernary recorded last, as for the missing comma:
+	it ends right before aTok when the rule applies.  A comprehension's
+	iterable records none, as CPython has no expression there: ``[a for a in
+	print y]'' is invalid syntax at y.  A group is not a NAME: ``f((print)
+	y)'' is invalid syntax too (#3128)."
+
+	| head headNode index last name |
+	head := expressionHead.
+	headNode := expressionHeadNode.
+	index := tokens indexOf: aTok.
+	(head size = 1 and: [head last + 1 = index]) ifFalse: [^ self].
+	((headNode isKindOf: NameAst) and: [#('print' 'exec') includes: headNode id asString])
+		ifFalse: [^ self].
+	(self ___canStartExpression___: aTok) ifFalse: [^ self].
+	last := self ___endOfLegacyArgumentFrom___: index.
+	last isNil ifTrue: [^ self].
+	name := headNode id asString.
+	^ self ___syntaxError___: 'Missing parentheses in call to ''' , name
+		, '''. Did you mean ' , name , '(...)?'
+		from: headNode to: last
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalMissingCommaBefore___: aTok [
 	"CPython's invalid_expression (Grammar/python.gram:1248-1250): inside
 	brackets, an expression whose head disjunction is followed directly by
 	another expression is ``invalid syntax. Perhaps you forgot a comma?'',
 	from the head to the end of the other.  Not when the head opens with a soft
 	keyword or is a NAME followed by a string -- the shapes of a misspelt
-	statement or string prefix -- nor when it is the legacy print or exec.
+	statement or string prefix -- nor when it is the legacy print or exec,
+	which ___signalLegacyCallBefore___:, tried first, names instead.
 	Answer self when the rule does not apply.
 
 	The head is the one parseTernary recorded last, which is the one that ends
@@ -5018,10 +5202,12 @@ PythonParser >> ___signalNoFStringConversionIn___: aFieldText at: anIndex token:
 PythonParser >> ___signalNoImportNamesAt___: aNewline [
 	"CPython's invalid_import and invalid_import_from_targets: ``Expected one
 	or more names after 'import''', from the NEWLINE to where the tokenizer
-	stands (RAISE_SYNTAX_ERROR_STARTING_FROM).  At a newline of the source
-	both are just past it, (1, 7, 'import\n', 1, 7).  Where the end of the
-	input supplied the NEWLINE it has no column, so the error runs from 0 to
-	the end of the line: ``import'' as single input is (1, 0, 'import', 1, 6)."
+	stands (RAISE_SYNTAX_ERROR_STARTING_FROM), which is the newline itself.
+	At a newline of the source the two are one column, (1, 7, 'import\n', 1,
+	7), unless a comment comes first, where the NEWLINE starts:
+	``import  # c'' is (1, 9, ..., 1, 12).  Where the end of the input
+	supplied the NEWLINE it has no column, so the error runs from 0 to the
+	end of the line: ``import'' as single input is (1, 0, 'import', 1, 6)."
 
 	(self ___isEndOfInputToken___: aNewline) ifTrue: [
 		^ self ___signalAtEndOfInput___: SyntaxError
@@ -5029,7 +5215,7 @@ PythonParser >> ___signalNoImportNamesAt___: aNewline [
 			offset: 0 endOffset: self ___endOfInputColumn___].
 	^ PythonParser ___signal___: SyntaxError
 		message: 'Expected one or more names after ''import'''
-		in: source from: aNewline position to: nil
+		in: source from: aNewline position to: aNewline endPosition
 
 ]
 
@@ -5199,7 +5385,10 @@ PythonParser >> ___signalSyntaxError___: aMessage from: startTok to: endTok [
 { #category : 'Grail-parsing' }
 PythonParser >> ___signalTryWithoutHandler___ [
 	"``expected 'except' or 'finally' block'', where CPython puts it: at the
-	newline ending the try's body, with an end_offset of -1."
+	newline ending the try's body, with an end_offset of -1.  At the newline
+	itself, not at the comment its NEWLINE starts at when the line ends in
+	one (PythonTokenizer >> skipNewline): ``try:\n  pass  # c\n'' is (2, 12,
+	..., 2, -1)."
 
 	| k |
 	k := position - 1.
@@ -5211,7 +5400,7 @@ PythonParser >> ___signalTryWithoutHandler___ [
 			offset: self ___endOfInputColumn___ endOffset: -1].
 	^ PythonParser ___signalLocated___: SyntaxError
 		message: 'expected ''except'' or ''finally'' block'
-		in: source at: (tokens at: k) position endOffset: -1
+		in: source at: (tokens at: k) endPosition endOffset: -1
 
 ]
 
@@ -5618,6 +5807,30 @@ PythonParser >> ___tokenIndexAt___: aPosition [
 
 	tokens doWithIndex: [:each :i | each position = aPosition ifTrue: [^ i]].
 	^ 0
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___tokenReadPast___: aTok [
+	"Where CPython's generic error lands when the parse could not accept aTok.
+	That is the furthest token CPython's first pass read: _PyPegen_run_parser
+	(Parser/pegen.c) takes it before the second pass, the one with the
+	invalid_ rules, so no hint's lookahead moves it.  The first pass reads
+	past aTok in one place: a bare ``not'' that ended a comparison, where
+	notin_bitwise_or read the token after it looking for ``in''.  So
+	``f(a not)'' is invalid syntax at the ``)'' and ``f(a not -)'' at the
+	``-'' (#3213).
+
+	peekComparisonOp notes that ``not''.  Where Grail parses a comparison and
+	CPython's first pass does not, the note is dropped: after del targets
+	(parseDelete), and wherever Grail re-reads tokens as one of CPython's
+	invalid_ rules does (___secondPass___:)."
+
+	| index |
+	index := tokens indexOf: aTok.
+	(index > 0 and: [bareNotIndex = index and: [index < tokens size]])
+		ifFalse: [^ aTok].
+	^ tokens at: index + 1
 
 ]
 
@@ -6090,7 +6303,7 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 		"From the keyword to the end of what follows it, as CPython's
 		invalid_legacy_expression draws it -- when anything that follows
 		parses at all; otherwise the plain error below."
-		self ___endOfLegacyStatementArgument___ ifNotNil: [:end |
+		(self ___endOfLegacyArgumentFrom___: position) ifNotNil: [:end |
 			^ self ___syntaxError___: 'Missing parentheses in call to ''' , kw
 				, '''. Did you mean ' , kw , '(...)?'
 				from: lastStmt to: end]].
@@ -7187,6 +7400,11 @@ PythonParser >> parseDelete [
 	``cannot delete function call''.  Primaries alone accepted it, and
 	``del (a if b else c)'' compiled."
 	expr := self parseStarExpressions.
+	"CPython's first pass reads del_targets, which are not comparisons, so a
+	bare ``not'' after a target is where its generic error lands: ``del a
+	not'' is invalid syntax at the ``not'' (___tokenReadPast___:).  Inside
+	brackets the comparison has already failed."
+	bareNotIndex := nil.
 	bad := self ___invalidTarget___: expr kind: #del.
 	bad isNil ifFalse: [
 		^ self ___syntaxError___: 'cannot delete ' , (self ___exprName___: bad) node: bad].
@@ -8073,9 +8291,7 @@ PythonParser >> parseFunctionDefWithDecorators: decorators [
 	args := self parseFunctionParametersUntil: ')'.
 	self expect: #OP value: ')'.
 	returns := nil.
-	(self matchOp: '->') ifTrue: [
-		returns := self ___parseAnnotation___: false.
-	].
+	(self matchOp: '->') ifTrue: [returns := self ___parseReturnAnnotation___].
 	self ___expectColon___: 'function definition' header: tok forced: true.
 	typeComment := self ___claimDefTypeComment___.
 	self pushScope.
@@ -9928,8 +10144,12 @@ PythonParser >> parseTry [
 						or: [(tokens at: position + 1) type == #NEWLINE]]]) ifFalse: [
 						| targetTok target |
 						targetTok := self peek.
-						target := [self parseExpression] on: SyntaxError do: [:ex |
-							ex return: nil].
+						"CPython's invalid_except_stmt, in its second pass: a bare
+						``not'' read here does not move the generic error, so
+						``except E as b not:'' stays at the ``not''."
+						target := self ___secondPass___: [
+							[self parseExpression] on: SyntaxError do: [:ex |
+								ex return: nil]].
 						(target notNil and: [self atOp: ':']) ifTrue: [
 							^ self ___syntaxError___: 'cannot use '
 									, (isStarClause ifTrue: ['except*'] ifFalse: ['except'])
@@ -10196,10 +10416,14 @@ PythonParser >> peekComparisonOp [
 		^IsAst
 	].
 	(tok isKeyword: 'not') ifTrue: [
-		"Check for 'not in'"
+		"Check for 'not in'.  A bare ``not'' ends the comparison here, but
+		CPython's notin_bitwise_or has read the token after it, looking for
+		the ``in'', so its generic error lands on that token: noted for
+		___tokenReadPast___: (#3213)."
 		| next |
 		next := position + 1 <= tokens size ifTrue: [tokens at: position + 1] ifFalse: [nil].
 		(next notNil and: [next isKeyword: 'in']) ifTrue: [^NotInAst].
+		bareNotIndex := position.
 		^nil
 	].
 	^nil

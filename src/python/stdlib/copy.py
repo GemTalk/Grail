@@ -288,8 +288,8 @@ def _grail_needs_method_rebind(x):
     handed back as-is, still pointing at the ORIGINAL receiver
     (test_copy.py's test_deepcopy_bound_method: ``g.b.__self__ is g'').
 
-    Discriminate on the RECEIVER instead, which does differ: a function is
-    bound to its MODULE, a classmethod / staticmethod to a CLASS, and a
+    Discriminate on the RECEIVER instead, which does differ: a function has
+    no __self__, a classmethod / staticmethod is bound to a CLASS, and a
     built-in method to a value whose own type deepcopy already treats as
     atomic or copies itself (``[].append'' -- atomic in CPython, where it is
     a builtin_function_or_method).  What is left is the instance-bound form,
@@ -649,9 +649,9 @@ def replace(obj, /, **changes):
     if func is not None:
         return func(obj, **changes)
     # GRAIL: fall back to a ``.replace(**changes)'' METHOD.  CPython 3.13 gave
-    # date / time / datetime a __replace__ dunder alongside the method they
-    # have always had; Grail's natives still have only the method, and
-    # test_datetime's test_replace goes through copy.replace to reach it.
+    # code objects a __replace__ dunder alongside the method they have always
+    # had, and Grail's still have only the method.  (date, time and datetime
+    # were the same until #3196 gave them theirs.)
     meth = getattr(obj, 'replace', None)
     if meth is None:
         raise TypeError("replace() does not support %s objects"

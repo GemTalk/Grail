@@ -1057,13 +1057,20 @@ Object class >> ___grailInstanceValueTakesADefsCalls___: aName [
 
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailIsBindingDescriptor___: aValue [
-	"A Python-level descriptor: not a function / block / method wrapper / class,
-	and its class answers __get__ in env 1 (fixed or varargs spelling)."
+	"A Python-level descriptor: not a function / block / method wrapper / bound
+	method / class, and its class answers __get__ in env 1 (fixed or varargs
+	spelling).
+
+	A bound method (MethodBinding, ``A.m.__get__(a)'') has a __get__ since
+	#3160, but it answers the method itself, so there is nothing to bind.  It
+	stays out, so that the class-store tests and importlib's forwarders take it
+	for the callable value they did before it had one."
 
 	| cls |
 	aValue == nil ifTrue: [^ false].
 	((aValue @env0:isKindOf: ExecBlock) or: [(aValue @env0:isKindOf: BoundMethod)
-		or: [(aValue @env0:isKindOf: UnboundMethod) or: [aValue @env0:isKindOf: Behavior]]])
+		or: [(aValue @env0:isKindOf: UnboundMethod) or: [(aValue @env0:isKindOf: MethodBinding)
+		or: [aValue @env0:isKindOf: Behavior]]]])
 			ifTrue: [^ false].
 	cls := aValue @env0:class.
 	^ ((cls @env0:whichClassIncludesSelector: #'__get__:_:' environmentId: 1) ~~ nil)
@@ -2257,6 +2264,40 @@ Object >> ___grailDataDescriptorRead___: aSym stored: aValue [
 				and: [cls @env1:___pyDeclaredSlotNames___ includes: aSym]) ifTrue: [^ aValue].
 			(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ aValue]]].
 	^ aValue
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailDataDescriptorStored___: aSym [
+	"The data descriptor that a store of aSym on this object must reach, or nil:
+	the store's half of ___grailDataDescriptorRead___:stored:, asked the same
+	way, of the MRO.
+
+	The first class of the MRO with the name decides.  A data descriptor there
+	takes the store; anything else it holds leaves the store to the object, and
+	so do a @property, a name in __slots__ and a def, which the store path
+	answers for itself.  Object >> ___instanceDataDescriptorFor___: asks this
+	only when the superclass chain held nothing and the class's record says
+	some class of its MRO has a data descriptor of the name: a class merged in
+	as a SECONDARY base, or merged into one, is off the chain.  mock's AsyncMock
+	(AsyncMockMixin, AsyncMagicMixin, Mock) is rooted at AsyncMagicMixin, and
+	``side_effect = property(...)'' is NonCallableMock's, merged into Mock: the
+	read found it and the store wrote an instance attribute beside it."
+
+	((Python at: #'importlib') ___mroOf___: self class) do: [:cls |
+		(cls isKindOf: Behavior) ifTrue: [ | stored |
+			stored := (self @env1:___ownHolderValue___: aSym of: cls)
+				ifNil: [self @env1:___ownBodyAttr___: aSym of: cls].
+			stored == nil ifFalse: [
+				^ (self @env1:___isDataDescriptorValue___: stored)
+					ifTrue: [stored]
+					ifFalse: [nil]].
+			((cls ___grailDeclaresProperty___: aSym)
+				and: [cls includesSelector: aSym environmentId: 1]) ifTrue: [^ nil].
+			((cls class includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+				and: [cls @env1:___pyDeclaredSlotNames___ includes: aSym]) ifTrue: [^ nil].
+			(self @env1:___compilesPythonDef___: cls name: aSym) ifTrue: [^ nil]]].
+	^ nil
 
 ]
 

@@ -441,37 +441,40 @@ type class >> __new__: mcls _: aName _: bases _: ns [
 				@env0:on: AbstractException do: [:ex |
 					(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 					ex @env0:return: nil].
-			ns @env0:keysAndValuesDo: [:k :v |
-				"``__classcell__'' is protocol, not a class attribute.  CPython
-				consumes it here and never stores it on the class -- copying it
-				across would leave a stray attribute on every class whose methods
-				mention __class__."
-				"Replayed when the metaclass changed it -- or when the class does
-				not have it at all, which is a __prepare__ that SEEDED the
-				namespace with a name the body never bound."
-				"...or, for __annotations__, when the metaclass changed its
-				CONTENTS.  The namespace's dict is a copy of the class's (object
-				class >> ___grailDispatchMetaclass___ seeds it), so a metaclass
-				that edits it in place leaves the same object behind, which the
-				snapshot reads as untouched.  pydantic's ModelMetaclass clears
-				BaseModel's that way -- ``namespace.get('__annotations__',
-				{}).clear()'' -- and on CPython, where that dict IS the class's,
-				BaseModel then has no annotations.  Grail's kept them, every
-				model inherited ``__pydantic_extra__: Dict[str, Any] | None'',
-				and extra='allow' refused it as not a dict annotation."
-				((k @env0:asString @env0:= '__classcell__') @env0:not
-					and: [(pending ___grailNamespaceChanged___: k value: v)
-						or: [(own @env0:notNil
-								and: [(own @env1:__contains__: k) ___isTruthy___ @env0:not])
-						or: [([pending ___pyAttrLoad___: k @env0:asSymbol. false]
-							@env0:on: AbstractException do: [:ex | ex @env0:return: true])
-						or: [(k @env0:asString @env0:= '__annotations__')
-							and: [[((pending ___pyAttrLoad___: #'__annotations__')
-									@env1:__eq__: v) ___isTruthy___ @env0:not]
-								@env0:on: AbstractException do: [:ex | ex @env0:return: false]]]]]])
-						@env0:ifTrue: [
-						[pending ___pyAttrStore___: k @env0:asSymbol put: v]
-							@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]].
+			"Applied as type.__new__ applies it, with no metaclass __setattr__
+			or property setter in the way (#3180)."
+			pending ___grailApplyingTypeNamespaceDo___: [
+				ns @env0:keysAndValuesDo: [:k :v |
+					"``__classcell__'' is protocol, not a class attribute.  CPython
+					consumes it here and never stores it on the class -- copying it
+					across would leave a stray attribute on every class whose methods
+					mention __class__."
+					"Replayed when the metaclass changed it -- or when the class does
+					not have it at all, which is a __prepare__ that SEEDED the
+					namespace with a name the body never bound."
+					"...or, for __annotations__, when the metaclass changed its
+					CONTENTS.  The namespace's dict is a copy of the class's (object
+					class >> ___grailDispatchMetaclass___ seeds it), so a metaclass
+					that edits it in place leaves the same object behind, which the
+					snapshot reads as untouched.  pydantic's ModelMetaclass clears
+					BaseModel's that way -- ``namespace.get('__annotations__',
+					{}).clear()'' -- and on CPython, where that dict IS the class's,
+					BaseModel then has no annotations.  Grail's kept them, every
+					model inherited ``__pydantic_extra__: Dict[str, Any] | None'',
+					and extra='allow' refused it as not a dict annotation."
+					((k @env0:asString @env0:= '__classcell__') @env0:not
+						and: [(pending ___grailNamespaceChanged___: k value: v)
+							or: [(own @env0:notNil
+									and: [(own @env1:__contains__: k) ___isTruthy___ @env0:not])
+							or: [([pending ___pyAttrLoad___: k @env0:asSymbol. false]
+								@env0:on: AbstractException do: [:ex | ex @env0:return: true])
+							or: [(k @env0:asString @env0:= '__annotations__')
+								and: [[((pending ___pyAttrLoad___: #'__annotations__')
+										@env1:__eq__: v) ___isTruthy___ @env0:not]
+									@env0:on: AbstractException do: [:ex | ex @env0:return: false]]]]]])
+							@env0:ifTrue: [
+							[pending ___pyAttrStore___: k @env0:asSymbol put: v]
+								@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]]]].
 		"...and IN ITS ORDER: the names a __prepare__ mapping held before the
 		body ran lead the class dict, as they lead this one (#2841)."
 		[pending ___grailNoteNamespaceLeaders___: ns]

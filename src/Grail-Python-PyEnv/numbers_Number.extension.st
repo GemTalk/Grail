@@ -22,6 +22,23 @@ numbers_Number class >> ___grailAbstractInstantiationError___ [
 
 ]
 
+{ #category : 'Grail-Metaclass' }
+numbers_Number class >> ___grailDeclaredMetaclass___ [
+	"abc.ABCMeta.  CPython's numbers.py declares ``class Number(metaclass=
+	ABCMeta)'', so type() of every ABC in the tower, and of a class built on
+	one such as fractions.Fraction, is ABCMeta; Grail answered type (#3181).
+
+	Reporting only, as Enum's EnumType is: the tower keeps its own Smalltalk
+	ABC protocol (register:, __instancecheck__:, __subclasscheck__:), and a
+	class statement over it is built as before.  abc is imported on first use
+	here, not by numbers' own initialize; CPython's numbers imports it at the
+	top, so it is importable wherever numbers is."
+
+	^ ((importlib @env0:___instance___) @env1:import_module: 'abc')
+		___pyAttrLoad___: #'ABCMeta'
+
+]
+
 { #category : 'Grail-ABC' }
 numbers_Number class >> ___numbersAbcAbstractNames___ [
 	"CPython's ``__abstractmethods__'' for the numbers ABC that IS the

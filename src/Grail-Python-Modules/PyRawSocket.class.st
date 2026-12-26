@@ -220,9 +220,31 @@ PyRawSocket >> ___ensureOpen [
 	with the @env1: prefix -- a bare send is a MessageNotUnderstood, and an
 	uncatchable Smalltalk one at that, exactly where Python code is waiting
 	to catch OSError."
-	(sockClosed == true or: [gsSocket isNil]) ifTrue: [
-		^ OSError @env1:___signal___: '[Errno 9] Bad file descriptor'].
+	"A GsSocket that is not active was closed by someone else: another
+	socket object sharing its descriptor, or _socket.close(fd).  Every
+	operation on it was a SocketError, 'operation attempted on closed
+	socket', that no Python handler caught (test_setblocking_invalidfd)."
+	(sockClosed == true or: [gsSocket isNil or: [gsSocket isActive not]]) ifTrue: [
+		"OSError(EBADF, ...), 9 on Darwin and Linux alike: a message that only
+		READ ``[Errno 9]'' left e.errno None."
+		^ OSError @env1:___signalNew___: { 9 . 'Bad file descriptor' } kw: nil].
 	^ gsSocket
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___errnoIn: aMessage [
+	"The errno in the text of a GsSocket error (``sendto failed, errno 65,
+	No route to host''), or nil when there is none."
+
+	| i j |
+	aMessage isNil ifTrue: [^ nil].
+	i := aMessage findString: 'errno ' startingAt: 1.
+	i = 0 ifTrue: [^ nil].
+	i := j := i + 6.
+	[j <= aMessage size and: [(aMessage at: j) isDigit]] whileTrue: [j := j + 1].
+	j = i ifTrue: [^ nil].
+	^ (aMessage copyFrom: i to: j - 1) asNumber
 
 ]
 

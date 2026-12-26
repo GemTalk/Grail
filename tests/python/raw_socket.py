@@ -16,7 +16,9 @@ Deliberately NOT checked here, because CPython and Grail correctly differ:
   AF_UNIX                  GsSocket has no Unix-domain sockets, so Grail's
                            _socket has none, as on a platform without them;
                            socket(1, ...) raises OSError.
-  recvmsg / sendmsg        no ancillary-data interface in GsSocket.
+  sendmsg ancillary data   GsSocket has no sendmsg() to carry it; the data
+                           alone is a gather write, compared with CPython in
+                           socket_sendmsg_recvmsg.py.
   inet_pton(AF_INET6, ..)  no IPv6 literal parser is exposed.
   has_ipv6                 False in Grail: GemStone carries ::1 as 127.0.0.1,
                            so IPv6 code paths would see IPv4 addresses (#2752).
@@ -133,7 +135,7 @@ def udp_roundtrip():
 
 
 def byte_order():
-    """htons/htonl are a defined big-endian swap, not host-dependent."""
+    """htons/htonl: network order from the host's, a swap on little-endian hosts."""
     return [_socket.htons(1), _socket.htonl(1),
             _socket.ntohs(_socket.htons(4660)) == 4660,
             _socket.ntohl(_socket.htonl(305419896)) == 305419896]

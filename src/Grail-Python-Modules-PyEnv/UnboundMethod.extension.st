@@ -1195,6 +1195,24 @@ UnboundMethod >> ___grailVarargsSelector___ [
 
 ]
 
+{ #category : 'Grail-Calling' }
+UnboundMethod >> ___hackcheck___: aClass [
+	"Refuse aClass as the receiver of object's __setattr__, as object class's
+	own helper does (Object class >> ___grailHackcheckSetattr___:).  Any other
+	method of object takes a class: ``object.__repr__(int)'' is CPython's too.
+
+	CPython's hackcheck guards __delattr__ as well, but it cannot be checked
+	here yet: type has no __delattr__ of its own in Grail, so
+	``type.__delattr__'' reads as this same handle, and
+	``type.__delattr__(C, name)'' is how a metaclass deletes from a class
+	(test_class testSetattrWrapperNameIntern).  It waits for type's own slot
+	wrappers (#3169)."
+
+	(selector @env0:asString @env0:= '__setattr__') ifFalse: [^ self].
+	Object ___grailHackcheckSetattr___: aClass
+
+]
+
 { #category : 'Grail-Python Metadata' }
 UnboundMethod >> ___internedAnnotateForClass___: cls [
 	"The annotate function of this method on cls, interned for the session per
@@ -1886,6 +1904,13 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 	A special receiver has its own path below, and an instance of a subclass
 	of the type is one of its own."
 
+	"object's __setattr__ refuses a CLASS, as CPython's hackcheck does:
+	``f = object.__setattr__; f(C, 'x', 1)'' raises ``can't apply this
+	__setattr__ to type object''.  The direct call ``object.__setattr__(C,
+	'x', 1)'' is object class's helper, which always checked; this is the same
+	slot read off a class first (#3169)."
+	definingClass == Object ifTrue: [
+		(anObject @env0:isKindOf: Behavior) ifTrue: [self ___hackcheck___: anObject]].
 	(anObject @env0:isKindOf: definingClass) ifTrue: [^ false].
 	(anObject @env0:isKindOf: PythonInstance)
 		ifTrue: [^ self @env0:___isBuiltinTypeMethod___].
