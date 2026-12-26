@@ -1764,3 +1764,15 @@ test.test_unittest.testmock.testsealable
 test.test_unittest.testmock.testsentinel
 test.test_unittest.testmock.testthreadingmock
 test.test_unittest.testmock.testwith
+
+# --- test_io (added 2026-12-25) ---
+#
+# CPython 3.14.8's, vendored verbatim.  It runs each test against io, whose
+# streams are Grail's own Smalltalk classes with _pyio's ABCs and buffered
+# layers under io's names, and against _pyio.  It imported once io had
+# BlockingIOError and CPython's __all__, which its load_tests reads, and
+# _pyio imported __all__, Reader and Writer from io as CPython's does.
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   io  669t 47F 46E 66 skip [669t 2 skip]
+test.test_io
