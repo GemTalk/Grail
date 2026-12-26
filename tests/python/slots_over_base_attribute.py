@@ -19,9 +19,9 @@ property.  The other checks are the same lookup from other sides: a slot
 declared ABOVE a definition loses to it, a definition BELOW the slot wins
 over it, and an instance reads the slot's value once it is set.
 
-Not here yet (#2926): a slot over a base's DECORATED def (an abstract
-method, a classmethod) still reads the base's, and an UNSET slot read
-through an instance answers the base's method instead of raising.
+A slot over a base's DECORATED def (an abstract method, a classmethod), and
+an UNSET slot read through an instance, are slots_shadow_base_definitions.py
+(#2926).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
