@@ -3312,8 +3312,9 @@ class ClassFoundException(Exception):
     pass
 
 
-# CPython's, which carry ``positions'' beside the tuple fields.  It is None
-# here: Grail's frames carry a line number but no column range.
+# CPython's, which carry ``positions'' beside the tuple fields: a
+# dis.Positions, PEP 657's line and column range for the position the frame
+# or traceback entry is at.
 _Traceback = _namedtuple('_Traceback', 'filename lineno function code_context index')
 
 class Traceback(_Traceback):
@@ -3353,17 +3354,27 @@ def getframeinfo(frame, context=1):
     generated code, or a file that has gone -- rather than a plausible wrong
     line.
 
-    GRAIL: the record has no ``positions`` (3.11's column range): Grail's
-    frames carry a line number only.
+    ``positions`` is a dis.Positions, as CPython's is.  A traceback entry
+    carries its columns (tb_colno and tb_end_colno), and a live frame derives
+    them from the position it is at (_frame_positions).  Where neither can say,
+    the columns are None and the line is the record's own, which is what
+    CPython answers for an instruction with no position.
     """
     if hasattr(frame, 'tb_frame'):
         lineno = frame.tb_lineno
+        positions = (lineno, getattr(frame, 'tb_end_lineno', None),
+                     getattr(frame, 'tb_colno', None),
+                     getattr(frame, 'tb_end_colno', None))
         frame = frame.tb_frame
     else:
         lineno = getattr(frame, 'f_lineno', None)
+        positions = _frame_positions(frame)
     code = getattr(frame, 'f_code', None)
     if code is None or lineno is None:
         raise TypeError('{!r} is not a frame or traceback object'.format(frame))
+    if positions[0] is None:
+        positions = (lineno,) + tuple(positions[1:])
+    lineno = positions[0]
     filename = code.co_filename
     code_context = index = None
     if context > 0:
@@ -3373,20 +3384,28 @@ def getframeinfo(frame, context=1):
             start = max(0, min(lineno - 1 - context // 2, len(lines) - context))
             code_context = lines[start:start + context]
             index = lineno - 1 - start
-    return Traceback(filename, lineno, code.co_name, code_context, index)
+    import dis
+    return Traceback(filename, lineno, code.co_name, code_context, index,
+                     positions=dis.Positions(*positions))
+
+
+def _frame_positions(frame):
+    """(lineno, end_lineno, col_offset, end_col_offset) for the position a
+    live frame is at, as CPython's ``frame.f_code.co_positions()`` answers for
+    ``frame.f_lasti``.  Grail has no instructions to index, so the frame
+    derives it from the method and ip it is running (PyFrame >>
+    ___grailPositions___).  Nones for anything else answering to f_code."""
+    get = getattr(frame, '___grailPositions___', None)
+    if get is None:
+        return (None, None, None, None)
+    return tuple(get())
 
 
 def getouterframes(frame, context=1):
-    """The frame and all its callers, innermost first, as FrameInfo records.
-
-    GRAIL: ``code_context`` and ``index`` are always None.  Both require
-    reading the SOURCE LINE around the frame, and Grail's frames carry a
-    filename and a line number but no source loader for arbitrary
-    generated code -- getsource() is a stub for the same reason.  A
-    caller that only wants to know WHERE it is (the common case, and the
-    whole of ``[f[3] for f in inspect.stack()]``) is fully served; one
-    that wants to print the line is not, and gets None rather than a
-    plausible wrong line.
+    """The frame and all its callers, innermost first, as FrameInfo records:
+    each one is getframeinfo()'s record for the frame, with the frame in
+    front, as CPython builds them.  code_context and index are the source
+    lines around the frame's line, and None when its source cannot be read.
     """
     out = []
     f = frame
@@ -3396,14 +3415,8 @@ def getouterframes(frame, context=1):
     for _ in range(1000):
         if f is None:
             break
-        code = getattr(f, 'f_code', None)
-        out.append(FrameInfo(
-            f,
-            getattr(code, 'co_filename', '<grail>'),
-            getattr(f, 'f_lineno', 0),
-            getattr(code, 'co_name', '<unknown>'),
-            None,
-            None))
+        info = getframeinfo(f, context)
+        out.append(FrameInfo(f, *info, positions=info.positions))
         f = getattr(f, 'f_back', None)
     return out
 

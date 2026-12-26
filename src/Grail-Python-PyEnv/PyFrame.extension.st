@@ -160,6 +160,47 @@ PyFrame >> ___frameGenerator___ [
 
 ]
 
+{ #category : 'Grail-Live Frames' }
+PyFrame >> ___grailPositions___ [
+	"(lineno, end_lineno, col_offset, end_col_offset) of the position this frame
+	is at -- the call it is making -- as CPython's co_positions() answers for
+	f_lasti, and what inspect's FrameInfo and Traceback records carry as
+	``positions''.  All None where the frame cannot say: one no live walk built,
+	or whose ip has no span.
+
+	Derived only when asked, from the method and ip the walk recorded as having
+	supplied the frame's line, so a sys._getframe that nobody asks for positions
+	costs no span lookup.  ___liveSpanAt___ holds the ip alone when the method is
+	the frame's own (___liveMethod___), and { method. ip } for a block's.  The span
+	is used only when its line is the frame's, the agreement the traceback walk
+	asks of a span before it trusts one: a wrong span would point at code that
+	is not running, which is worse than no columns."
+
+	| at meth ip line span |
+	at := self @env0:dynamicInstVarAt: #'___liveSpanAt___'.
+	(at @env0:isKindOf: Array)
+		ifTrue: [
+			meth := at @env0:at: 1.
+			ip := at @env0:at: 2]
+		ifFalse: [
+			meth := self @env0:dynamicInstVarAt: #'___liveMethod___'.
+			ip := at].
+	line := self @env0:dynamicInstVarAt: #'f_lineno'.
+	(meth == nil or: [ip == nil]) ifTrue: [^ tuple @env0:withAll: { None. None. None. None }].
+	span := [BaseException @env0:___pythonSpanForMethod___: meth ip: ip]
+		@env0:on: Error do: [:e |
+			(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+			e @env0:return: nil].
+	(span == nil or: [((span @env0:at: 1) @env0:= line) not or: [(span @env0:at: 2) == nil]])
+		ifTrue: [^ tuple @env0:withAll: { None. None. None. None }].
+	^ tuple @env0:withAll: {
+		span @env0:at: 1.
+		(span @env0:at: 3) ifNil: [span @env0:at: 1].
+		span @env0:at: 2.
+		(span @env0:at: 4) ifNil: [None] }
+
+]
+
 { #category : 'Grail-Tracebacks' }
 PyFrame >> ___liveLevelRun___ [
 	"The _frameContentsAt: levels that make up this frame, read from a fresh
