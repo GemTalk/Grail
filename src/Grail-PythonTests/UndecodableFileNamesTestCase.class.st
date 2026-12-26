@@ -47,6 +47,30 @@ UndecodableFileNamesTestCase >> tearDown [
 ]
 
 { #category : 'Grail-Tests' }
+UndecodableFileNamesTestCase >> testAFileWhosePathIsUtf8IsNoTerminal [
+	"A text-mode open() and isatty() ask GrailIOBase ___isTerminal___: about
+	the GsFile underneath, whose pathName is a Utf8 when the name is not valid
+	UTF-8, and GsFile >> isTerminal cannot read a Utf8 pathName (#3100).  The
+	fixture's rows reach that only where the filesystem accepts such a name,
+	which macOS does not; a GsFile opened on a Utf8 holding a valid name has a
+	Utf8 pathName just the same."
+
+	| path file |
+	path := '/tmp/grail_utf8_path_is_no_terminal_' , System myUserProfile userId asString , '.txt'.
+	file := GsFile openOnServer: path encodeAsUTF8 mode: 'w'.
+	self deny: file isNil.
+	[self assert: (file pathName isKindOf: Utf8).
+	self assert: (GrailIOBase @env1:___isTerminal___: file) == false.
+	self
+		assert: (GrailIOBase @env1:___isTerminal___: GsFile stdout)
+		equals: GsFile stdout isTerminal == true]
+		ensure: [
+			file close.
+			GsFile removeServerFile: path]
+
+]
+
+{ #category : 'Grail-Tests' }
 UndecodableFileNamesTestCase >> testEveryRowMatchesCPython [
 	| expected bad |
 	expected := testModule @env1:___pyAttrLoad___: #EXPECTED.

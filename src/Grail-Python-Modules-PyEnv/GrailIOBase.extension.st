@@ -28,6 +28,27 @@ GrailIOBase class >> ___detachedMessage [
 
 ]
 
+{ #category : 'Grail-State' }
+GrailIOBase class >> ___isTerminal___: aFile [
+	"Whether aFile, the GsFile or DescriptorFile under a stream, is a terminal.
+
+	Not GsFile >> isTerminal alone: it begins ``pathName at: 1 equals: 'std''',
+	and a Utf8 refuses at:equals: with rtErrShouldNotImplement, which no
+	``except'' can catch.  A file opened by a name that is not valid UTF-8 has
+	a Utf8 pathName (os >> ___primPath___:).  So on Linux, which accepts such
+	names, every text-mode open of one died AFTER the file was opened, when
+	open() asked whether to line-buffer, and so did isatty() (#3100).
+
+	GsFile answers true only for the standard streams, whose pathName is the
+	String 'stdin', 'stdout' or 'stderr', so a Utf8 pathName is no terminal."
+
+	((aFile @env0:isKindOf: GsFile)
+		@env0:and: [aFile @env0:pathName @env0:isKindOf: ByteArray])
+			ifTrue: [^ false].
+	^ (aFile @env0:isTerminal) == true
+
+]
+
 { #category : 'Grail-Private' }
 GrailIOBase class >> ___notOpenForReadingMessage [
 
@@ -615,7 +636,7 @@ GrailIOBase >> isatty [
 
 	self _checkOpen.
 	self ___descriptorIsClosed___ ifTrue: [^ false].
-	^ ((self @env0:dynamicInstVarAt: #_gsfile) @env0:isTerminal) == true
+	^ GrailIOBase ___isTerminal___: (self @env0:dynamicInstVarAt: #_gsfile)
 
 ]
 
