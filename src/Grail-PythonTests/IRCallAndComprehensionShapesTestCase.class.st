@@ -199,16 +199,6 @@ IRCallAndComprehensionShapesTestCase >> testComprehensionStarTargetIsNoLongerRef
 
 ]
 
-{ #category : 'Grail-Tests - starred comprehension targets' }
-IRCallAndComprehensionShapesTestCase >> testComprehensionStarTargetKeepsTheTextsShortUnpackError [
-	"Too few values: CPython's ValueError, Grail's IndexError on BOTH paths
-	(the comprehension has no value-count check, as the for-loop now does).
-	Pinned so the IR arm cannot quietly start answering a third thing."
-
-	self ___assertXfailsMatchText___: 'comprehension_star_target'
-
-]
-
 { #category : 'Grail-Tests - locals/vars/dir in a comprehension' }
 IRCallAndComprehensionShapesTestCase >> testLocalsInAComprehensionAgreesWithCPythonUnderIR [
 	"PEP 709: the function's names plus the comprehension's own, a target

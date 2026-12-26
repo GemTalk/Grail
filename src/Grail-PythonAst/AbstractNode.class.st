@@ -4715,6 +4715,26 @@ AbstractNode >> ___translatedTypeParams___: aValue [
 
 ]
 
+{ #category : 'Grail-Code Generation' }
+AbstractNode >> ___unpackCheckArgsAsTarget___ [
+	"{ nBefore. hasStar. nAfter } for this tuple or list as an unpacking
+	target: the arguments of ``___unpackCheck___:star:after:'', computed as an
+	assignment computes them (emitUnpackCoercionAndStoresOn:elts:holder:).  A
+	for statement's target (ForAst >> ___unpackCheckArgs___) and a
+	comprehension's (ComprehensionAst class >> ___emitUnpackCheckOf___:item:on:)
+	both send it."
+
+	| elts starIdx hasStar |
+	elts := self elts.
+	starIdx := elts findFirst: [:e | e isKindOf: StarredAst].
+	hasStar := starIdx ~= 0.
+	^ Array
+		with: (hasStar ifTrue: [starIdx - 1] ifFalse: [elts size])
+		with: hasStar
+		with: (hasStar ifTrue: [elts size - starIdx] ifFalse: [0])
+
+]
+
 { #category : 'Grail-annotations' }
 AbstractNode >> ___unparse___: prec [
 	| s |
