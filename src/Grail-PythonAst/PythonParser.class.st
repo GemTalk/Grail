@@ -641,7 +641,7 @@ PythonParser >> ___argumentsReadComprehensionAt___: anIndex [
 	(opener notNil and: [(tokens at: opener) isOp: '(']) ifFalse: [^ false].
 	(opener > 1 and: [self ___endsExpression___: (tokens at: opener - 1)])
 		ifFalse: [^ false].
-	(self ___opensNameList___: opener) ifTrue: [^ false].
+	(self ___bracketOpensNameList___: opener) ifTrue: [^ false].
 	^ self ___comprehensionClausesReadToTheEndAt___: anIndex
 
 ]
@@ -765,6 +765,20 @@ PythonParser >> ___bracketLevelAt___: anIndex [
 			(#('(' '[' '{') includes: token value) ifTrue: [level := level + 1].
 			(#(')' ']' '}') includes: token value) ifTrue: [level := level - 1]]].
 	^ level
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___bracketOpensNameList___: anIndex [
+	"Does the bracket at anIndex open a list of names rather than of
+	expressions: a def's parameters or type parameters, a class's type
+	parameters, an import's names?"
+
+	(anIndex > 2 and: [(tokens at: anIndex - 2) isKeyword: 'def']) ifTrue: [^ true].
+	(anIndex > 2 and: [((tokens at: anIndex) isOp: '[')
+		and: [(tokens at: anIndex - 2) isKeyword: 'class']])
+			ifTrue: [^ true].
+	^ anIndex > 1 and: [(tokens at: anIndex - 1) isKeyword: 'import']
 
 ]
 
@@ -2079,7 +2093,7 @@ PythonParser >> ___expressionIsDueAt___: anIndex [
 			ifFalse: [^ false].
 	opener := self ___innermostOpenerAt___: anIndex - 1.
 	opener isNil ifTrue: [^ true].
-	(self ___opensNameList___: opener) ifTrue: [^ false].
+	(self ___bracketOpensNameList___: opener) ifTrue: [^ false].
 	^ ((prev isOp: ',')
 		and: [self ___isLambdaParameterSeparator___: anIndex - 1 within: opener]) not
 
@@ -3573,20 +3587,6 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 	other error, raised since.  An offset of 0 is the refusal's own."
 
 	^ numberRefusal notNil and: [(aSyntaxError dynamicInstVarAt: #'offset') ~= 0]
-
-]
-
-{ #category : 'Grail-parsing' }
-PythonParser >> ___opensNameList___: anIndex [
-	"Does the bracket at anIndex open a list of names rather than of
-	expressions: a def's parameters or type parameters, a class's type
-	parameters, an import's names?"
-
-	(anIndex > 2 and: [(tokens at: anIndex - 2) isKeyword: 'def']) ifTrue: [^ true].
-	(anIndex > 2 and: [((tokens at: anIndex) isOp: '[')
-		and: [(tokens at: anIndex - 2) isKeyword: 'class']])
-			ifTrue: [^ true].
-	^ anIndex > 1 and: [(tokens at: anIndex - 1) isKeyword: 'import']
 
 ]
 
@@ -5903,7 +5903,7 @@ PythonParser >> ___starredOperandReadsToTheEndBefore___: anIndex [
 	opener := self ___innermostOpenerAt___: star - 1.
 	opener isNil ifTrue: [^ false].
 	tok := tokens at: opener.
-	(self ___opensNameList___: opener) ifTrue: [^ false].
+	(self ___bracketOpensNameList___: opener) ifTrue: [^ false].
 	((opener = (star - 1) and: [(tokens at: star) isOp: '*'])
 		or: [opener > 1
 			and: [(self ___endsExpression___: (tokens at: opener - 1))
@@ -6034,7 +6034,7 @@ PythonParser >> ___subscriptAsListReadsToTheEndBefore___: anIndex [
 		(((tokens at: opener) isOp: '[')
 			and: [opener > 1
 			and: [(self ___endsExpression___: (tokens at: opener - 1))
-			and: [(self ___opensNameList___: opener) not]]]) ifTrue: [
+			and: [(self ___bracketOpensNameList___: opener) not]]]) ifTrue: [
 				((self ___readsToTheEndFrom___: opener
 					withErrorRules: (self ___beginsExpressionWithName___: opener - 1))
 					or: [self ___invalidComprehensionReadsToTheEndFrom___: opener])
