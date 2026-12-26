@@ -408,6 +408,25 @@ PyStrSurrogate >> ___appendUTF8___: cp to: aByteArray [
 
 ]
 
+{ #category : 'Grail-Shared' }
+PyStrSurrogate >> ___backslashReplaced___ [
+	"This str as text a GemStone string can hold: each lone surrogate written
+	as ``\udc80'', every other code point as itself.  It is what CPython's
+	stderr writes, its error handler being backslashreplace, and so what
+	Grail's stderr, warnings and uncaught-exception report write too (#2976)."
+
+	| stream |
+	stream := WriteStream on: Unicode7 new.
+	codePoints do: [:cp |
+		(cp between: 16rD800 and: 16rDFFF)
+			ifTrue: [
+				stream nextPutAll: '\u'.
+				stream nextPutAll: (cp printStringRadix: 16) asLowercase]
+			ifFalse: [stream nextPut: (Character codePoint: cp)]].
+	^ stream contents
+
+]
+
 { #category : 'Grail-Placeholders' }
 PyStrSurrogate >> ___carrierFor___: anObject map: map [
 	"anObject with its surrogates swapped for their placeholders, when it is a

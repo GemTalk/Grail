@@ -8145,7 +8145,13 @@ BaseException >> pythonTracebackString [
 	Smalltalk otherwise, with the same frame lines, the module-qualified type
 	name rule (design log 9.8) and __notes__, but no source text for frames
 	whose line codegen did not record.  A session with no grailDir gets the
-	second.  Empty only when both fail; never raises."
+	second.  Empty only when both fail; never raises.
+
+	Always a GemStone string, which its callers (the launcher's report,
+	sys's ``Error in sys.excepthook'') concatenate to others.  A message
+	holding a lone surrogate renders as a PyStrSurrogate, which no GemStone
+	string can hold, so it is answered with each surrogate written as
+	``\udc80'', which is what CPython's stderr prints (#2976)."
 
 	| payload text guard |
 	payload := self ensurePythonTraceback.
@@ -8155,6 +8161,7 @@ BaseException >> pythonTracebackString [
 			ex return: nil]].
 	text := guard value: [payload ___formatWithTracebackModule___].
 	text isNil ifTrue: [text := guard value: [payload ___formatInSmalltalk___]].
+	(text isKindOf: PyStrSurrogate) ifTrue: [text := text ___backslashReplaced___].
 	^ text ifNil: ['']
 
 ]
