@@ -797,7 +797,7 @@ complex >> ___quot___: aComplex [
 					ri := ((ai @env0:* ratio) @env0:- ar) @env0:/ denom]
 				ifFalse: [
 					"Neither comparison held, so a denominator part is a NaN."
-					rr := PlusQuietNaN. ri := PlusQuietNaN]].
+					rr := PlusQuietNaN @env0:shallowCopy. ri := PlusQuietNaN @env0:shallowCopy]].
 	(rr @env0:_isNaN and: [ri @env0:_isNaN]) ifFalse: [
 		^ complex __new__: rr _: ri].
 
@@ -905,7 +905,7 @@ complex >> __abs__ [
 	b := (self imag) @env0:abs.
 	(self ___isInf___: a) ifTrue: [^ a].
 	(self ___isInf___: b) ifTrue: [^ b].
-	(a @env0:_isNaN or: [b @env0:_isNaN]) ifTrue: [^ PlusQuietNaN].
+	(a @env0:_isNaN or: [b @env0:_isNaN]) ifTrue: [^ PlusQuietNaN @env0:shallowCopy].
 	(a @env0:< b) ifTrue: [ | t | t := a. a := b. b := t].
 	(a @env0:= 0.0) ifTrue: [^ 0.0].
 	r := b @env0:/ a.
@@ -1488,7 +1488,7 @@ complex >> __rtruediv__: other [
 					denom := (br @env0:* ratio) @env0:+ bi.
 					rr := (a @env0:* ratio) @env0:/ denom.
 					ri := a @env0:negated @env0:/ denom]
-				ifFalse: [rr := PlusQuietNaN. ri := PlusQuietNaN]].
+				ifFalse: [rr := PlusQuietNaN @env0:shallowCopy. ri := PlusQuietNaN @env0:shallowCopy]].
 	(rr @env0:_isNaN and: [ri @env0:_isNaN]) ifFalse: [
 		^ complex __new__: rr _: ri].
 	"Same two recoveries as ___quot___:, with the numerator's imaginary part

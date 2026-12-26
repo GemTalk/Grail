@@ -149,7 +149,15 @@ Object class >> ___classBodyValueAt___: aSym [
 	defs are 'Grail-Class Methods' (or their forwarder/alias satellites), and
 	the merge copies only defs to a class side, as 'Grail-MI-Inherited'.
 	A def is not a class-body VALUE, and nothing a def compiles to
-	implements __set_name__, so nil is the faithful answer."
+	implements __set_name__, so nil is the faithful answer.
+
+	Nor is a method of the RUNTIME.  A body ``def __new__'' compiles on the
+	instance side, so the lookup here found object's own unary class-side
+	``__new__'' and performed it: every class with a __new__ allocated an
+	instance of itself while it was being defined.  Nobody saw it until that
+	instance had a __del__ to run, at the next collection (#2755).  So the
+	accessor has to be one compiled for a Python class, or a built-in's own
+	'Grail-Class Attrs' one (datetime's ``min'', ...)."
 
 	| owner cat |
 	owner := self @env0:class
@@ -162,6 +170,8 @@ Object class >> ___classBodyValueAt___: aSym [
 			or: [(cat @env0:= #'Grail-Method Aliases')
 			or: [(cat @env0:= #'Grail-Class Side Forwarders')
 			or: [cat @env0:= #'Grail-MI-Inherited']]]]) ifTrue: [^ nil].
+	((owner @env0:thisClass ___grailIsPythonClass___)
+		or: [cat @env0:= #'Grail-Class Attrs']) ifFalse: [^ nil].
 	^ [self @env0:perform: aSym env: 1]
 		@env0:on: AbstractException
 		do: [:ex | ex @env0:return: nil]
@@ -7389,9 +7399,10 @@ Object class >> __new__ [
 	This is a class method that takes the class as the receiver.
 	In Python: object.__new__(cls) creates a new instance of cls.
 	Sealed kernel classes refuse #new UNCATCHABLY -- resignal as
-	CPython's TypeError."
+	CPython's TypeError.  Watched for __del__ here, where the instance is
+	made (#2755)."
 
-	^ [self @env0:new]
+	^ ([self @env0:new]
 		@env0:on: Error
 		do: [:ex |
 			(ex @env0:number == 2007 or: [ex @env0:number == 2014])
@@ -7399,7 +7410,7 @@ Object class >> __new__ [
 					TypeError ___signal___: ('cannot create '''
 						@env0:, self @env0:name @env0:asString
 						@env0:, ''' instances')]
-				ifFalse: [ex @env0:pass]]
+				ifFalse: [ex @env0:pass]]) ___grailWatchForDel___
 
 ]
 
@@ -7418,7 +7429,8 @@ Object class >> __new__: cls [
 		^ TypeError ___signal___: self __name__ @env0:asString
 			@env0:, '.__new__(X): X is not a type object ('
 			@env0:, cls ___pyTypeNameForError___ @env0:asString @env0:, ')'].
-	^ [cls @env0:new]
+	"Watched for __del__ here, where the instance is made (#2755)."
+	^ ([cls @env0:new]
 		@env0:on: Error
 		do: [:ex |
 			(ex @env0:number == 2007 or: [ex @env0:number == 2014])
@@ -7426,7 +7438,7 @@ Object class >> __new__: cls [
 					TypeError ___signal___: ('cannot create '''
 						@env0:, cls @env0:name @env0:asString
 						@env0:, ''' instances')]
-				ifFalse: [ex @env0:pass]]
+				ifFalse: [ex @env0:pass]]) ___grailWatchForDel___
 
 ]
 
@@ -7515,7 +7527,8 @@ Object class >> value: positional value: kwargs [
 	((self @env0:inheritsFrom: PythonInstance)
 		or: [self @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1]) ifTrue: [
 		| instance dynInit |
-		instance := self ___allocateInstance___: positional kw: kwargs.
+		"Watched for __del__ as the synthesized method watches it."
+		instance := (self ___allocateInstance___: positional kw: kwargs) ___grailWatchForDel___.
 		instance ___pyBuiltinSubclassInit___: positional kw: kwargs new: false.
 		dynInit := self ___dynamicClassAttr___: #'__init__'.
 		dynInit == nil ifFalse: [
@@ -7592,7 +7605,7 @@ Object class >> value: positional value: kwargs [
 	((self @env0:inheritsFrom: AbstractPyInt)
 		@env0:or: [(self @env0:inheritsFrom: AbstractPyFloat)
 			@env0:or: [self @env0:inheritsFrom: AbstractPyStr]]) ifTrue: [
-		^ self ___allocateInstance___: positional kw: kwargs].
+		^ (self ___allocateInstance___: positional kw: kwargs) ___grailWatchForDel___].
 	nargs @env0:= 0 ifTrue: [^ self __new__].
 	nargs @env0:= 1 ifTrue: [^ self __new__: (positional @env0:at: 1)].
 	sel := AppendStream @env0:on: String @env0:new.
@@ -7841,8 +7854,9 @@ Object >> ___allocateInstance___: positional kw: keywords [
 				self ___pyNameOrEmpty___ @env0:, '() takes no arguments'].
 		"A sealed kernel class (ExecBlock via type(lambda)(), ...) refuses
 		#new with an UNCATCHABLE ShouldNotImplement/ImproperOperation --
-		resignal as CPython's catchable TypeError."
-		^ [self @env0:new]
+		resignal as CPython's catchable TypeError.  Watched for __del__ here,
+		where the instance is made (#2755)."
+		^ ([self @env0:new]
 			@env0:on: Error
 			do: [:ex |
 				(ex @env0:number == 2007 or: [ex @env0:number == 2014])
@@ -7850,7 +7864,7 @@ Object >> ___allocateInstance___: positional kw: keywords [
 						TypeError ___signal___: ('cannot create '''
 							@env0:, self @env0:name @env0:asString
 							@env0:, ''' instances')]
-					ifFalse: [ex @env0:pass]]].
+					ifFalse: [ex @env0:pass]]) ___grailWatchForDel___].
 	^ (UnboundMethod definingClass: self selector: #'__new__')
 		value: ({ self } @env0:, positional) value: keywords
 
@@ -16130,6 +16144,47 @@ Object >> ___grailRestoreSlotValues___: values into: anInstance from: oldClass [
 
 ]
 
+{ #category : 'Grail-Finalization' }
+Object >> ___grailRunDel___ [
+	"Call this instance's __del__ now that the collector has found it
+	unreachable: CPython's slot_tp_finalize (Objects/typeobject.c).
+	___grailWatchForDel___ set the watch when the instance was made.
+
+	This runs at a safe point the FinalizerEphemeron queue reaches --
+	gc.collect(), or the next registration -- never from mourn, which can
+	land in the middle of a compile.  The queue's reference makes the
+	instance alive again for the call (PEP 442), and it stays alive if
+	__del__ stores it somewhere.  The watch has mourned by then, and its
+	GrailDelWatches entry goes here, so __del__ runs once per object, as in
+	CPython.
+
+	What __del__ raises cannot propagate into the code that reached the safe
+	point.  It goes to sys.unraisablehook in CPython's words: the message
+	names the __del__ function, and there is no object.  A __del__ removed
+	from the class since the instance was made is not called."
+
+	| watches |
+	watches := SessionTemps @env0:current @env0:at: #'GrailDelWatches' ifAbsent: [nil].
+	watches == nil ifFalse: [watches @env0:removeKey: self @env0:asOop ifAbsent: [nil]].
+	(self ___respondsTo___: #'__del__') ifFalse: [^ self].
+	[self __del__]
+		@env0:on: AbstractException
+		do: [:ex |
+			((ex @env0:isKindOf: AlmostOutOfStack)
+				or: [ex @env0:isKindOf: AlmostOutOfStackError])
+					ifTrue: [ex @env0:pass].
+			(sys instance)
+				@env1:___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				object: nil
+				errMsg: ('Exception ignored while calling deallocator '
+					@env0:, ([(builtins @env1:instance @env1:repr:
+							(self @env0:class ___pyAttrLoad___: #'__del__')) @env0:asString]
+						@env0:on: AbstractException
+						do: [:reprEx | reprEx @env0:return: '<unprintable object>'])).
+			ex @env0:return: nil]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailSameInstanceLayoutAs___: otherClass [
 	"CPython's compatible_for_assignment for two Python classes.  Each side is
@@ -16613,6 +16668,51 @@ Object >> ___grailUnsetSlotRead___: aSym [
 	s := aSym @env0:asString.
 	self ___pyAttrHasGetattr___ ifTrue: [^ self ___pyAttrCallGetattr___: s].
 	^ AttributeError @env0:___signalMissing___: s on: self
+
+]
+
+{ #category : 'Grail-Finalization' }
+Object >> ___grailWatchForDel___ [
+	"Answer this instance, watched so that its __del__ runs once the
+	collector finds it unreachable, if its class has a __del__ (#2755).
+	Sent wherever an instance of a Python class is made: ``object.__new__'',
+	the end of ___allocateInstance___:kw:, and the instantiation method
+	ClassDefAst writes for a class, right after it has its instance -- which
+	also covers a __new__ that makes it some other way, such as
+	``dict.__new__(cls)'' in the pure-Python OrderedDict.
+
+	Those places overlap: a class whose __new__ calls ``object.__new__(cls)''
+	reaches two of them, and a __new__ that hands back a cached instance
+	reaches them on every call.  So the watch is idempotent, as CPython's
+	finalizer runs once per object: GrailDelWatches maps each watched
+	instance's oop to its watch, and a second request finds it.  The entry
+	leaves when the __del__ runs (___grailRunDel___); an oop cannot be
+	reused before then, because the queue holds the instance.
+
+	CPython calls __del__ when the last reference goes; Grail's collector
+	counts no references, so here it runs at the next safe point after a
+	collection finds the instance dead: gc.collect(), or the next watch set
+	(FinalizerEphemeron).  The watch is a clean block with the instance in
+	its key slot, so it does not keep the instance alive.
+
+	A class with no __del__ pays one ___respondsTo___: miss.  The primitive
+	caches only a hit, so a miss walks the class's hierarchy each time:
+	measured, about 3% of instantiating the class, for one directly under
+	object and for one thirteen levels down."
+
+	| watches key watching |
+	(self ___respondsTo___: #'__del__') ifFalse: [^ self].
+	watches := SessionTemps @env0:current @env0:at: #'GrailDelWatches' ifAbsent: [nil].
+	watches == nil ifTrue: [
+		watches := IntegerKeyValueDictionary @env0:new.
+		SessionTemps @env0:current @env0:at: #'GrailDelWatches' put: watches].
+	key := self @env0:asOop.
+	watching := watches @env0:at: key ifAbsent: [nil].
+	(watching ~~ nil and: [watching @env0:referent == self]) ifTrue: [^ self].
+	watching := FinalizerEphemeron @env0:on: self
+		do: [:anObject :unused | anObject ___grailRunDel___]
+		with: nil.
+	watching == nil ifFalse: [watches @env0:at: key put: watching]
 
 ]
 
@@ -23655,8 +23755,15 @@ Object >> __delattr__: name [
 { #category : 'Grail-Attribute Access' }
 Object >> __dir__ [
 	"Return list of valid attributes for this object.
-	Returns an Array of Strings containing all method names for environment 1 (Python).
-	Excludes convenience methods (those starting with ___) that are internal implementation helpers."
+	Returns a list of Strings containing all method names for environment 1 (Python).
+	Excludes convenience methods (those starting with ___) that are internal implementation helpers.
+
+	A LIST, NOT AN ARRAY.  CPython's object.__dir__ and type.__dir__ each
+	answer a new list, and only dir() went through a conversion, so
+	``(3).__dir__().sort()'' raised AttributeError on Grail's Array, and so
+	did a __dir__ override that extends ``super().__dir__()'' with append
+	(#3293).  Grail's list is OrderedCollection, so the Smalltalk callers that
+	send reject: or asSet to the answer read it as before."
 
 	| selectors result myClass strs others walker lacking transportName bodyNames |
 	myClass := self @env0:class.
@@ -23676,7 +23783,7 @@ Object >> __dir__ [
 	is untouched and only the trick degrades."
 	((self ___declaresOwnSlotNamed___: '__class__')
 		@env0:and: [(self ___grailRawSlotValue___: '__class__') @env0:isNil])
-			ifTrue: [^ self ___grailInstanceOwnAttributeNames___].
+			ifTrue: [^ OrderedCollection @env0:withAll: self ___grailInstanceOwnAttributeNames___].
 	"A CLASS receiver needs BOTH chains, because Grail splits in two what CPython
 	keeps in one dict.  ``self class'' is the metaclass, which is where a class
 	body's DATA attributes live (``data = 42'' compiles to a data/data: accessor
@@ -23927,7 +24034,8 @@ Object >> __dir__ [
 		(e @env0:isKindOf: CharacterCollection)
 			ifTrue: [strs @env0:add: e]
 			ifFalse: [others @env0:add: e]].
-	^ (strs @env0:asSortedCollection @env0:asArray) @env0:, others @env0:asArray
+	^ OrderedCollection @env0:withAll:
+		(strs @env0:asSortedCollection @env0:asArray) @env0:, others @env0:asArray
 
 ]
 

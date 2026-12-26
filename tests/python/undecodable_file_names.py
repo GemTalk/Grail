@@ -18,6 +18,9 @@ such a file but not reach it again:
   missing, and posixpath.abspath(bytes) needs it.
 * os.path.isabs, abspath, expanduser and splitroot answered wrongly for
   bytes.
+* Opening such a name in text mode, or asking isatty(), was an uncatchable
+  rtErrShouldNotImplement once the file was open: GsFile >> isTerminal reads
+  the path with at:equals:, which the Utf8 holding its bytes refuses (#3100).
 
 macOS refuses to create such a name at all (EILSEQ).  The filesystem rows
 therefore answer 'ok' either when every operation works or when creating the
@@ -94,6 +97,14 @@ def ops(base, name):
     checks = []
     with open(p, 'rb') as f:
         checks.append(('read', f.read() == b'hi'))
+        checks.append(('isatty_binary', not f.isatty()))
+    # text mode asks whether the file is a terminal, to choose line buffering
+    with open(p, 'w', encoding='utf-8') as f:
+        f.write('hi')
+        checks.append(('open_text', not f.isatty() and not f.line_buffering
+                       and f.name == p))
+    with open(p, encoding='utf-8') as f:
+        checks.append(('read_text', f.read() == 'hi' and not f.isatty()))
     checks.append(('exists', P.exists(p) and P.isfile(p)))
     checks.append(('stat', os.stat(p).st_size == 2 and os.lstat(p).st_size == 2))
     checks.append(('access', os.access(p, os.R_OK)))

@@ -1141,9 +1141,8 @@ class TestCase(unittest.TestCase):
         self.assertEqual(next(it), 1)
 
     def test_free_after_iterating(self):
-        self.skipTest("Grail: relies on __del__ finalizers firing during "
-                      "collection; Grail does not wire Python __del__ to "
-                      "GemStone object finalization.")
+        self.skipTest("Grail: a class defined in a function is never "
+                      "collected, nor what its methods' closures reach (#3308)")
         check_free_after_iterating(self, iter, SequenceClass, (0,))
 
     def test_error_iter(self):
