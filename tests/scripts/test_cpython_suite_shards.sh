@@ -13,6 +13,9 @@
 # a failure rather than left off the board, and rows in manifest order.  Runs
 # with $GEMSTONE unset, as the plan and gate jobs do.
 #
+# It also runs the suite itself against a stub topaz, to check that each module
+# runs in an empty working directory of its own and logs in as before (#3100).
+#
 # Usage: tests/scripts/test_cpython_suite_shards.sh
 
 set -uo pipefail
@@ -20,7 +23,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SUITE="$ROOT/scripts/run_cpython_suite.sh"
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 
 pass=0
 fail=0
@@ -101,6 +104,67 @@ n_ok=$(grep -c '| OK | 3 | 0 | 0 | 1 |' "$TMP/board.md")
 # The .rc files are inputs here and must survive a report, so that a second
 # report (or the shard's own parse before it) reads the same verdicts.
 [ -f "$TMP/out/$timed_out.rc" ] && ok || bad "--report-only removed a .rc"
+
+# --- a run: each module in a working directory of its own (#3100) ---------
+#
+# A real run, of a copy of the script with no .setenv beside it, so that the
+# stub topaz first on PATH is the one it starts. The stub records where it was
+# started and with what, and one module leaves a file and an unreadable
+# directory behind, as test_pydoc left `tempcwd`.
+
+mkdir -p "$TMP/root/scripts" "$TMP/launch" "$TMP/bin" "$TMP/calls"
+cp "$SUITE" "$ROOT/scripts/launch_gate.sh" "$ROOT/scripts/cpython_suite_manifest.txt" "$TMP/root/scripts/"
+echo 'set user nobody' > "$TMP/launch/.topazini"
+cat > "$TMP/bin/topaz" <<'EOF'
+#!/bin/bash
+m="$GRAIL_TEST_MODULE"
+{ echo "cwd=$(pwd -P)"; echo "args=$*"; echo "entries=$(ls -A | wc -l | tr -d ' ')"; } > "$STUB_CALLS/$m"
+if [ "$m" = "$STUB_LEAVER" ]; then
+    mkdir tempcwd locked && chmod 000 locked
+fi
+echo "GRAIL_RESULT|module=$m|status=OK|tests=1|failures=0|errors=0|skipped=0|detail="
+EOF
+chmod +x "$TMP/bin/topaz"
+m1=$(sed -n 1p "$TMP/manifest"); m2=$(sed -n 2p "$TMP/manifest"); m3=$(sed -n 3p "$TMP/manifest")
+launch=$(cd "$TMP/launch" && pwd)
+launch_p=$(cd "$TMP/launch" && pwd -P)
+
+run_suite() { # from $TMP/launch, with a RELATIVE output directory
+    (cd "$TMP/launch" && env GEMSTONE="$TMP/no-product" PATH="$TMP/bin:$PATH" \
+        GRAIL_MAX_LOAD=0 GRAIL_CPYTHON_WORKERS=2 GRAIL_CPYTHON_OUTDIR=runout \
+        GRAIL_CPYTHON_SCOREBOARD="$TMP/runboard.md" STUB_CALLS="$TMP/calls" STUB_LEAVER="$m2" \
+        "$TMP/root/scripts/run_cpython_suite.sh" "$m1" "$m2" "$m3") > "$TMP/run.log" 2>&1
+}
+call() { sed -n "s/^$2=//p" "$TMP/calls/$1" 2>/dev/null; }
+
+run_suite || bad "a run exited nonzero: $(tail -3 "$TMP/run.log")"
+for m in "$m1" "$m2" "$m3"; do
+    [ "$(call "$m" cwd)" = "$launch_p/runout/cwd/$m" ] && ok \
+        || bad "$m ran in '$(call "$m" cwd)', not a directory of its own under the output directory"
+    [ "$(call "$m" entries)" = 0 ] && ok || bad "$m started in a directory that was not empty"
+    case " $(call "$m" args) " in
+        *" -I $launch/.topazini "*) ok ;;
+        *) bad "$m's topaz was not given the launching directory's .topazini: $(call "$m" args)" ;;
+    esac
+    grep -q "^GRAIL_RESULT|module=$m|" "$TMP/launch/runout/$m.out" 2>/dev/null && ok \
+        || bad "$m's output did not reach the output directory"
+done
+[ -e "$TMP/launch/runout/cwd/$m2/tempcwd" ] && ok || bad "what $m2 left behind was not kept"
+[ -e "$TMP/launch/runout/cwd/$m1" ] || [ -e "$TMP/launch/runout/cwd/$m3" ] \
+    && bad "an empty working directory was kept" || ok
+grep -q "^left files in their working directory .*: $m2\$" "$TMP/run.log" && ok \
+    || bad "the run did not name $m2, and only $m2, as leaving files: $(grep '^left files' "$TMP/run.log")"
+
+# Run again, now with no .topazini where it starts, as in CI: no -I, and the
+# module that left files behind starts in an empty directory again, the
+# unreadable one included.
+rm "$TMP/launch/.topazini"
+run_suite || bad "a second run exited nonzero: $(tail -3 "$TMP/run.log")"
+[ "$(call "$m2" entries)" = 0 ] && ok || bad "$m2 started among what its last run left"
+case " $(call "$m1" args) " in
+    *" -I "*) bad "-I was passed with no .topazini in the launching directory: $(call "$m1" args)" ;;
+    *) ok ;;
+esac
 
 echo "cpython-suite shards self-test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

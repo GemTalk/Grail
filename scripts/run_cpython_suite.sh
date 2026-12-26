@@ -17,6 +17,16 @@
 #
 # Assumes a stone is already running per .topazini (like run_tests.sh).
 #
+# Each module runs in a fresh working directory of its own,
+# out/cpython/cwd/<module>, as CPython's regrtest gives each worker one (#3100).
+# The modules used to share the directory the suite was started in, two at a
+# time in a CI shard. So a file one module left behind failed a later one: a
+# `tempcwd` that test_pydoc left failed test_fstring and test_warnings, and a
+# months-old empty `@test_<pid>_tmp` whose name matched a later gem's pid
+# failed all of test_univnewlines. Now what a module leaves stays in its own
+# directory, which is emptied before that module's next run. The run names the
+# modules that left files behind, and the files stay there for diagnosis.
+#
 # The last two run nothing and need no stone; they are how the nightly runs the
 # suite as several CI jobs (.github/workflows/cpython-conformance.yml).
 # --plan-shards N splits the module list into N lines with roughly equal
@@ -132,6 +142,17 @@ run_capped() { # $1=limit, then the command
 # made-up outputs and must not rewrite the real board.
 OUTDIR="${GRAIL_CPYTHON_OUTDIR:-$PROJECT_ROOT/out/cpython}"
 mkdir -p "$OUTDIR"
+# Absolute, because each module's topaz runs from its own working directory
+# (MODULE_CWD_ROOT, below) and its output is redirected from there.
+OUTDIR=$(cd "$OUTDIR" && pwd)
+MODULE_CWD_ROOT="$OUTDIR/cwd"
+# A linked topaz reads .topazini from its working directory, so a module run
+# from its own directory names, with -I, the file the suite was started beside.
+# Measured from a temporary directory without it, the login failed (error
+# 4065). CI writes only ~/.topazini, and its checkout has none, so CI passes no
+# -I and logs in as before.
+TOPAZ_INI=""
+[ -f "$PWD/.topazini" ] && TOPAZ_INI="$PWD/.topazini"
 MANIFEST="$PROJECT_ROOT/scripts/cpython_suite_manifest.txt"
 
 # Drop per-module outputs for modules the manifest no longer lists.
@@ -217,12 +238,25 @@ module_timeout() { # $1=mod
 }
 
 run_module() { # $1=mod -- run one module capped; record exit code + duration sidecars
-    local mod="$1" log="$OUTDIR/$1.out" t0
+    local mod="$1" log="$OUTDIR/$1.out" cwd="$MODULE_CWD_ROOT/$1" t0 ini
     rm -f "$log" "$OUTDIR/$1.rc"
     export GRAIL_TEST_MODULE="$mod"
+    # Its own empty working directory (see the header). The launch loop runs
+    # each run_module in a subshell of its own, so this cd moves no other
+    # module. A test can leave a directory it cannot write, hence the chmod.
+    if [ -e "$cwd" ]; then
+        chmod -R u+rwx "$cwd" 2>/dev/null
+        rm -rf "$cwd" 2>/dev/null
+        [ -e "$cwd" ] && echo "warning: could not empty $cwd; $mod runs among what its last run left there" >&2
+    fi
+    mkdir -p "$cwd" && cd "$cwd" || echo "warning: $mod runs in $PWD: could not enter $cwd" >&2
+    ini=()
+    [ -n "$TOPAZ_INI" ] && ini=(-I "$TOPAZ_INI")
     t0=$(date +%s)
-    run_capped "$(module_timeout "$mod")" topaz -lq -C "$(module_topaz_cfg "$mod")" -S "$DRIVER" < /dev/null > "$log" 2>&1
+    run_capped "$(module_timeout "$mod")" topaz -lq "${ini[@]}" -C "$(module_topaz_cfg "$mod")" -S "$DRIVER" < /dev/null > "$log" 2>&1
     echo $? > "$OUTDIR/$1.rc"
+    # Kept only when the module left something there.
+    rmdir "$cwd" 2>/dev/null
     # Wall clock, for the NEXT run's launch order (see launch_order).  Written
     # last and never removed at start-up: a `.sec' is the one artifact here that
     # is deliberately read across runs, and a crashed/timed-out module's honest
@@ -389,6 +423,14 @@ else
     done
     wait
     launch_gate_summary
+    # run_module keeps a module's working directory only when the module left
+    # something in it, which in a shared directory would have reached whatever
+    # ran next (#3100).
+    left=""
+    for mod in $LAUNCH_MODULES; do
+        [ -d "$MODULE_CWD_ROOT/$mod" ] && left="$left $mod"
+    done
+    [ -n "$left" ] && echo "left files in their working directory ($MODULE_CWD_ROOT/<module>):$left"
 fi
 
 # Phase 2 -- parse results serially, in manifest order (deterministic scoreboard).
