@@ -543,6 +543,22 @@ StringIO >> ___surrogatePlaceholders___ [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+StringIO >> __dict__ [
+	<grailSubclassInstanceDict>
+	"``obj.__dict__'': the live view of the attributes assigned to a StringIO,
+	or to an instance of a Python subclass of it, as vars() already lists them.
+	CPython's instances all carry a __dict__ (_IOBase's), and the read raised
+	AttributeError here though the store worked (#3248).  The stream's own state
+	is not in it (___pyHiddenStateNames___).
+
+	The pragma keeps it out of StringIO.__dict__ and dir(), as before: CPython lists
+	it on _io._IOBase, a base Grail's StringIO does not have."
+
+	^ self ___grailInstanceDictView___
+
+]
+
 { #category : 'Grail-Context manager' }
 StringIO >> __enter__ [
 	^ self
