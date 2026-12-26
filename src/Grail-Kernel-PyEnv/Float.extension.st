@@ -188,7 +188,7 @@ Float class >> ___floatFromLongNumeral___: aString [
 	(first @env0:> size) ifTrue: [^ 0.0].
 	point := ((intCount @env0:- first) @env0:+ 1) @env0:+ exponent.
 	"The largest double is 0.17...e309; half the smallest is 0.24...e-323."
-	(point @env0:> 309) ifTrue: [^ PlusInfinity].
+	(point @env0:> 309) ifTrue: [^ PlusInfinity @env0:shallowCopy].
 	(point @env0:< -323) ifTrue: [^ 0.0].
 	last := (first @env0:+ 799) @env0:min: size.
 	ws := WriteStream @env0:on: String @env0:new.
@@ -304,7 +304,19 @@ Float class >> ___parseFloatBody___: trimmed original: original [
 	ASCII-clean numeral (underscores stripped, digits normalized,
 	always at least one digit on each side of a written '.') and hands
 	it to ___floatFromNumeral___:, which leaves the actual IEEE-754
-	rounding to the vendor reader."
+	rounding to the vendor reader.
+
+	An infinity or NaN is a COPY of the kernel's constant, as everywhere a
+	Python operation makes a new float (#3302).  CPython's float('nan')
+	is a new object each time, and a NaN is unequal even to itself, so
+	only identity makes two references to one NaN compare equal: the
+	shared PlusQuietNaN made [float('nan')] == [float('nan')] True and
+	{float('nan'), float('nan')} one element.  A copy, not arithmetic
+	(inf - inf), because the default NaN an invalid operation makes on
+	x86 has its sign bit set; and shallowCopy, not copy, because
+	Float >> copy signals for a NaN when FloatingPointError traps
+	invalid operations.  math.nan, math.inf and json's NaN stay the
+	single objects they are in CPython."
 
 	| idx size sign lower ws r1 r2 r3 intCount fracCount expCount hasDot cleaned |
 	^ [ | v |
@@ -317,9 +329,9 @@ Float class >> ___parseFloatBody___: trimmed original: original [
 		(idx @env0:> size) ifTrue: [self @env0:error: 'sign only'].
 		lower := (trimmed @env0:copyFrom: idx to: size) @env0:asLowercase.
 		(lower @env0:= 'inf' or: [lower @env0:= 'infinity']) ifTrue: [
-			^ sign @env0:> 0 ifTrue: [PlusInfinity] ifFalse: [MinusInfinity]].
+			^ sign @env0:> 0 ifTrue: [PlusInfinity @env0:shallowCopy] ifFalse: [MinusInfinity @env0:shallowCopy]].
 		(lower @env0:= 'nan') ifTrue: [
-			^ sign @env0:> 0 ifTrue: [PlusQuietNaN] ifFalse: [MinusQuietNaN]].
+			^ sign @env0:> 0 ifTrue: [PlusQuietNaN @env0:shallowCopy] ifFalse: [MinusQuietNaN @env0:shallowCopy]].
 
 		ws := WriteStream @env0:on: String @env0:new.
 		r1 := self ___consumeDigitRun___: trimmed from: idx into: ws.
@@ -389,8 +401,8 @@ Float class >> ___parseHex___: hexString [
 		(idx @env0:> size) ifTrue: [self @env0:error: 'invalid hexadecimal floating-point string'].
 		lower := (trimmed @env0:copyFrom: idx to: size) @env0:asLowercase.
 		(lower @env0:= 'inf' or: [lower @env0:= 'infinity']) ifTrue: [
-			^ sign @env0:> 0 ifTrue: [PlusInfinity] ifFalse: [MinusInfinity]].
-		(lower @env0:= 'nan') ifTrue: [^ PlusQuietNaN].
+			^ sign @env0:> 0 ifTrue: [PlusInfinity @env0:shallowCopy] ifFalse: [MinusInfinity @env0:shallowCopy]].
+		(lower @env0:= 'nan') ifTrue: [^ PlusQuietNaN @env0:shallowCopy].
 
 		"The '0x'/'0X' prefix is OPTIONAL (float.fromhex('1') == 1.0,
 		no leading 0x needed) -- consume it only when it's actually
@@ -797,7 +809,7 @@ Float >> ___pyDivModPair___: other [
 	(((vx @env0:_getKind) @env0:> 4)
 		@env0:or: [((wx @env0:_getKind) @env0:> 4)
 		@env0:or: [(vx @env0:_getKind) @env0:== 3]]) ifTrue: [
-			^ Array @env0:with: PlusQuietNaN with: PlusQuietNaN].
+			^ Array @env0:with: (PlusQuietNaN @env0:shallowCopy) with: (PlusQuietNaN @env0:shallowCopy)].
 	"fmod, with the two operands asFraction cannot express."
 	((wx @env0:_getKind) @env0:== 3)
 		ifTrue: [mod := vx]
