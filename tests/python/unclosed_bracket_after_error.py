@@ -21,6 +21,10 @@ is invalid syntax, and ``[*a {`` and ``a[pass`` are the bracket.
 Errors that CPython raises only after the parse, as a duplicate argument,
 still give way to the bracket, though Grail raises them while parsing (#3254).
 
+A def's return annotation is parsed before the colon after it is checked, so
+how far that parse reads decides, not the colon's "expected ':'": ``def f()
+-> a[: pass`` is the bracket, and ``def f() -> a + : [`` is the colon.
+
 Three cases are left out.  ``x = yield = (`` is "assignment to yield
 expression not possible" in CPython, whose rule raises it before reading on;
 Grail reports the bracket there, as it does after any message whose rule it
@@ -162,6 +166,17 @@ CASES = {
     'a pass and an if': 'a[pass if\n',
     'a pass, then a name on the next line': 'a[: pass\nb = 1\n',
     'a call beside a starred item, then two names on the next line': '[*a f(\n  x y\n',
+    # A def's return annotation: its parse, not the colon after it, decides.
+    'a break after a slice colon': 'def f() -> a[: break\n',
+    'a pass after a slice colon, then a name on the next line': 'def f() -> a[: pass\nx = 1\n',
+    'a pass in a return annotation tuple': 'def f() -> (a, pass\n',
+    'a pass as a return annotation comprehension target': 'def f() -> [a for pass\n',
+    'a pass as a return annotation dict value': 'def f() -> {a: pass\n',
+    'a return annotation operator with no operand, then a bracket': 'def f() -> a + : [\n',
+    'a pass in a closed slice, then a bracket': 'def f() -> a[: pass]: (\n',
+    'a pass after a return annotation subscript, then a bracket': 'def f() -> a[1] pass (\n',
+    'a lambda return annotation, then a bracket': 'def f() -> lambda: pass [\n',
+    'a return annotation operator with no operand, a bracket on the next line': 'def f() -> a + :\n(\n',
     # An error CPython raises only after the parse.
     'a duplicate argument': 'def f(a, a): pass\nx = (\n',
     'a duplicate type parameter': 'def f[T, T](): pass\nx = (\n',
@@ -282,6 +297,16 @@ EXPECTED = {
     'a pass and an if': ("'[' was never closed", 1, 2, 1, 0),
     'a pass, then a name on the next line': ("'[' was never closed", 1, 2, 1, 0),
     'a call beside a starred item, then two names on the next line': ("'(' was never closed", 1, 6, 1, 0),
+    'a break after a slice colon': ("'[' was never closed", 1, 13, 1, 0),
+    'a pass after a slice colon, then a name on the next line': ("'[' was never closed", 1, 13, 1, 0),
+    'a pass in a return annotation tuple': ("'(' was never closed", 1, 12, 1, 0),
+    'a pass as a return annotation comprehension target': ("'[' was never closed", 1, 12, 1, 0),
+    'a pass as a return annotation dict value': ("'{' was never closed", 1, 12, 1, 0),
+    'a return annotation operator with no operand, then a bracket': ("expected ':'", 1, 14, 1, 15),
+    'a pass in a closed slice, then a bracket': ("expected ':'", 1, 13, 1, 14),
+    'a pass after a return annotation subscript, then a bracket': ("expected ':'", 1, 17, 1, 21),
+    'a lambda return annotation, then a bracket': ("expected ':'", 1, 9, 1, 11),
+    'a return annotation operator with no operand, a bracket on the next line': ("expected ':'", 1, 14, 1, 15),
     'a duplicate argument': ("'(' was never closed", 2, 5, 2, 0),
     'a duplicate type parameter': ("'(' was never closed", 2, 5, 2, 0),
     'import * in a function': ("'(' was never closed", 3, 5, 3, 0),

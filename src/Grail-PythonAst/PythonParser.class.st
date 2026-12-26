@@ -4199,6 +4199,13 @@ PythonParser >> ___parseReturnAnnotation___ [
 	while it parses the expression: ``-> f(a b):''.  So does the legacy print
 	hint, tried before the colon is: ``-> print x:''.
 
+	A bracket the source leaves open is weighed against the failed parse of
+	the expression, not against the colon (___unclosedBracketPrecedes___:).
+	CPython parses the expression before it checks the colon, so its parse
+	has read as far as that failure reads, whatever the colon's error would
+	be.  So ``def f() -> a[: pass'' is ``'[' was never closed'': the ``pass''
+	where the slice's expression was due reads to the end.
+
 	The expression is CPython's, which is never starred, although parseAtom
 	builds a StarredAst wherever an atom may stand: ``-> *a:'' has none."
 
@@ -4210,6 +4217,7 @@ PythonParser >> ___parseReturnAnnotation___ [
 	annotation := [self ___parseAnnotation___: false]
 		on: SyntaxError do: [:ex |
 			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			(self ___unclosedBracketPrecedes___: ex) ifTrue: [ex pass].
 			failedAt := position.
 			ex return: nil].
 	failedAt isNil ifTrue: [
