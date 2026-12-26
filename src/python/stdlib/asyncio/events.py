@@ -67,6 +67,14 @@ from asyncio import exceptions as _exceptions
 _running_loops = {}
 _event_loop = None
 
+# CPython's global policy, created on first use and read directly by
+# test.support.maybe_get_event_loop_policy().  Grail keeps no policy object:
+# get_event_loop_policy() answers a fresh _Policy and set_event_loop_policy()
+# ignores its argument, so this stays None -- which is what that helper's
+# callers check for (test_async_case's test_loop_factory: a run with a
+# loop_factory leaves no policy behind).
+_event_loop_policy = None
+
 
 def _running_here():
     return _running_loops.get(_thread.get_ident())

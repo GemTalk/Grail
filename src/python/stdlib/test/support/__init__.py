@@ -2312,3 +2312,10 @@ def requires_linux_version(*min_version):
 
 # A size big enough that a send of it blocks (CPython's comment, abridged).
 SOCK_MAX_SIZE = 16 * 1024 * 1024 + 1
+
+
+# GRAIL: CPython 3.14.8's, verbatim, for test_unittest.test_async_case.
+def maybe_get_event_loop_policy():
+    """Return the global event loop policy if one is set, else return None."""
+    import asyncio.events
+    return asyncio.events._event_loop_policy
