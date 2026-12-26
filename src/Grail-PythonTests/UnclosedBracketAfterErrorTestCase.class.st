@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 UnclosedBracketAfterErrorTestCase >> fixtureCheckCount [
 
-	^ 67
+	^ 113
 
 ]
 

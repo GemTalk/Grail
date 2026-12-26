@@ -623,6 +623,30 @@ PythonParser >> ___addToken: anIndex renaming: aDictionary into: out [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___argumentsReadComprehensionAt___: anIndex [
+	"Does CPython's error pass read to the end of the input from the ``for''
+	or ``async'' at anIndex, where the first pass failed after an argument
+	directly in a call's or a class's argument list?  invalid_arguments parses
+	the arguments, then a comprehension's clauses after them (``a=args
+	b=for_if_clauses'', ``a=NAME '=' expression for_if_clauses''), and
+	primary genexp a starred argument's (invalid_comprehension): ``f(**a
+	for'', ``class C(x=b for'', ``f(*b for''.  A tuple, a with's items and a
+	def's parameters read none (``(a, b for'')."
+
+	| opener |
+	(anIndex <= tokens size
+		and: [((tokens at: anIndex) isKeyword: 'for')
+			or: [(tokens at: anIndex) isKeyword: 'async']]) ifFalse: [^ false].
+	opener := self ___innermostOpenerAt___: anIndex - 1.
+	(opener notNil and: [(tokens at: opener) isOp: '(']) ifFalse: [^ false].
+	(opener > 1 and: [self ___endsExpression___: (tokens at: opener - 1)])
+		ifFalse: [^ false].
+	(self ___opensNameList___: opener) ifTrue: [^ false].
+	^ self ___comprehensionClausesReadToTheEndAt___: anIndex
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___atCompoundStatement___ [
 	"Whether the statement at the parse position is a compound one: the
 	dispatch parseStatement makes, asked before it parses rather than after,
@@ -669,6 +693,23 @@ PythonParser >> ___balancedJoinOf: pieces from: startTok [
 		from: startTok to: self lastToken;
 		___beAnFStringJoin___;
 		yourself
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___beginsExpressionWithName___: anIndex [
+	"Is the token at anIndex a name that an expression CPython's error pass
+	parses begins with, as invalid_legacy_expression's name does: at the
+	start of a statement, or where an expression is due
+	(___expressionIsDueAt___:)?"
+
+	| prev |
+	(tokens at: anIndex) isName ifFalse: [^ false].
+	anIndex = 1 ifTrue: [^ true].
+	prev := tokens at: anIndex - 1.
+	(#(#NEWLINE #INDENT #DEDENT) includes: prev type) ifTrue: [^ true].
+	(prev isOp: ';') ifTrue: [^ true].
+	^ self ___expressionIsDueAt___: anIndex
 
 ]
 
@@ -1268,6 +1309,28 @@ PythonParser >> ___classHeaderAfter___: rb reads: aName [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___clauseInAfter___: anIndex [
+	"The index of the ``in'' after the target of the comprehension clause whose
+	``for'' is at anIndex, or nil when the clause's bracket closes first."
+
+	| depth index tok |
+	depth := 0.
+	index := anIndex + 1.
+	[index < tokens size] whileTrue: [
+		tok := tokens at: index.
+		(#('(' '[' '{') anySatisfy: [:k | tok isOp: k]) ifTrue: [depth := depth + 1].
+		(#(')' ']' '}') anySatisfy: [:k | tok isOp: k]) ifTrue: [
+			depth = 0 ifTrue: [^ nil].
+			depth := depth - 1].
+		depth = 0 ifTrue: [
+			(tok isKeyword: 'in') ifTrue: [^ index].
+			tok type == #NEWLINE ifTrue: [^ nil]].
+		index := index + 1].
+	^ nil
+
+]
+
 { #category : 'Grail-validation' }
 PythonParser >> ___collectBoundNamesIn___: node into: aCollection [
 	"Names BOUND by a for-clause target, as their NameAsts, in source order.
@@ -1308,6 +1371,35 @@ PythonParser >> ___collectNamedExprsIn___: node into: aColl [
 	node class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
 			self ___collectNamedExprsIn___: (node instVarAt: i) into: aColl]]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___comprehensionClausesReadToTheEndAt___: anIndex [
+	"Does a comprehension's clause, from the ``for'' or ``async'' at anIndex,
+	read to the end of the input as CPython's error pass parses it?
+	for_if_clause reads its target, and past the cut after ``in'' only
+	disjunctions, the iterable and one after each ``if'', then any clause
+	that follows.  Without an ``in'', invalid_for_target reads the target as
+	expressions, with the error rules on.  So ``a[b for x in'' is the
+	bracket and ``a[b for x in y z'' invalid syntax."
+
+	| index stop |
+	(anIndex >= 1 and: [anIndex < tokens size]) ifFalse: [^ false].
+	index := anIndex.
+	((tokens at: index) isKeyword: 'async') ifTrue: [
+		(self ___readsToTheEndAt___: index + 1) ifTrue: [^ true].
+		((tokens at: index + 1) isKeyword: 'for') ifFalse: [^ false].
+		index := index + 1].
+	((tokens at: index) isKeyword: 'for') ifFalse: [^ false].
+	(self ___readsToTheEndAt___: index + 1) ifTrue: [^ true].
+	stop := self ___clauseInAfter___: index.
+	stop isNil ifTrue: [^ self ___readsToTheEndFrom___: index + 1 withErrorRules: true].
+	[(self ___readsToTheEndAt___: stop + 1) ifTrue: [^ true].
+	 stop := self ___endOfDisjunctionFrom___: stop + 1.
+	 furthestRead >= tokens size ifTrue: [^ true].
+	 stop notNil and: [(tokens at: stop) isKeyword: 'if']] whileTrue.
+	^ stop notNil and: [self ___comprehensionClausesReadToTheEndAt___: stop]
 
 ]
 
@@ -1543,17 +1635,30 @@ PythonParser >> ___emitTypeParam: p like: ref into: out renaming: aDictionary [
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___endOfExpressionFrom___: anIndex [
-	"The index of the token after an expression parsed from the token at
-	anIndex, or nil when none parses there.  Nothing parsed counts
-	(___lookAheadAt___:do:), but the tokens it read do (___noteRead___)."
+PythonParser >> ___endOfDisjunctionFrom___: anIndex [
+	"The index of the token after a disjunction parsed from the token at
+	anIndex, as for_if_clause parses its iterable and its conditions, or nil
+	when none parses there (___endOfParseBy___:from:withErrorRules:)."
 
-	anIndex > tokens size ifTrue: [^ nil].
-	(self ___canStartExpression___: (tokens at: anIndex)) ifFalse: [^ nil].
-	^ self ___lookAheadAt___: anIndex do: [
-		([self parseExpression. true]
-			on: SyntaxError, Error do: [:ex | ex return: false])
-				ifTrue: [position] ifFalse: [nil]]
+	^ self ___endOfParseBy___: #parseDisjunction from: anIndex withErrorRules: true
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfExpressionFrom___: anIndex [
+	"___endOfExpressionFrom___:withErrorRules:, as CPython's error pass parses
+	everywhere but in the expression beside another (expression_without_invalid)."
+
+	^ self ___endOfExpressionFrom___: anIndex withErrorRules: true
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfExpressionFrom___: anIndex withErrorRules: aBoolean [
+	"The index of the token after an expression parsed from the token at
+	anIndex, or nil when none parses there (___endOfParseBy___:from:withErrorRules:)."
+
+	^ self ___endOfParseBy___: #parseExpression from: anIndex withErrorRules: aBoolean
 
 ]
 
@@ -1637,6 +1742,34 @@ PythonParser >> ___endOfNextExpression___ [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___endOfParseBy___: aSelector from: anIndex withErrorRules: aBoolean [
+	"The index of the token after what the parse aSelector reads from the
+	token at anIndex, or nil when it fails there.  Nothing parsed counts
+	(___lookAheadAt___:do:), but the tokens it read do (___noteRead___).
+
+	With aBoolean it is parsed as CPython's error pass parses it, so where it
+	fails at a token one of that pass's rules reads on from, what the rule
+	reads counts too: a pass, break or continue that an expression was due at
+	(``if x = 1 (pass'', ___statementReadsToTheEndAt___:), and a ``for''
+	inside it that a comprehension rule reads (``if x = 1 (*b for'',
+	___readsComprehensionAt___:within:)."
+
+	| stop failedAt |
+	anIndex > tokens size ifTrue: [^ nil].
+	(self ___canStartExpression___: (tokens at: anIndex)) ifFalse: [^ nil].
+	stop := self ___lookAheadAt___: anIndex do: [
+		([self perform: aSelector. true]
+			on: SyntaxError, Error do: [:ex | failedAt := position. ex return: false])
+				ifTrue: [position] ifFalse: [nil]].
+	(stop isNil and: [aBoolean and: [failedAt notNil
+		and: [(self ___statementReadsToTheEndAt___: failedAt)
+			or: [self ___readsComprehensionAt___: failedAt within: anIndex]]]])
+			ifTrue: [furthestRead := tokens size].
+	^ stop
+
+]
+
 { #category : 'Grail-type comments' }
 PythonParser >> ___endParameter___: anArg before: endOp [
 	"___endParameterBefore___:, claiming the type comment of the def parameter
@@ -1693,6 +1826,37 @@ PythonParser >> ___endsExpression___: aTok [
 	(aTok type == #OP) ifTrue: [
 		^ #(')' ']' '}' '...') anySatisfy: [:k | aTok isOp: k]].
 	^ false
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
+	"Would CPython's error pass read to the end of the input, where its first
+	pass failed at the token at anIndex with the error aString?  The rules
+	___unclosedBracketPrecedes___: lists, followed."
+
+	| other |
+	aString = 'invalid syntax. Perhaps you forgot a comma?' ifTrue: [
+		other := self ___endOfExpressionFrom___: anIndex withErrorRules: false.
+		^ furthestRead >= tokens size
+			or: [other notNil
+				and: [self ___readsToTheEndFrom___: other withErrorRules: false]]].
+	(aString = 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
+		and: [anIndex < tokens size and: [(tokens at: anIndex + 1) isOp: '=']])
+			ifTrue: [
+				(self ___bitwiseOrReadsToTheEndFrom___: anIndex + 2) ifTrue: [^ true].
+				other := self ___endOfExpressionFrom___: anIndex + 2.
+				^ other notNil and: [self ___argumentsReadComprehensionAt___: other]].
+	(#('invalid syntax' 'expected '':''' 'expected ''(''') includes: aString)
+		ifFalse: [^ true].
+	(aString = 'invalid syntax'
+		and: [(primaryEnd = anIndex and: [self ___readsPastBraceAt___: anIndex])
+			or: [(self ___starredOperandReadsToTheEndBefore___: anIndex)
+			or: [(self ___statementReadsToTheEndAt___: anIndex)
+			or: [(self ___subscriptAsListReadsToTheEndBefore___: anIndex)
+			or: [self ___argumentsReadComprehensionAt___: anIndex]]]]])
+				ifTrue: [^ true].
+	^ self ___errorRulesReadToTheEndAfter___: anIndex
 
 ]
 
@@ -1864,6 +2028,33 @@ PythonParser >> ___expectIndentedBodyAfter___: colon header: aHeaderName line: a
 		___raiseIndentedBlockExpected___: 'expected an indented block after ' , aHeaderName
 			, ' on line ' , aLine printString
 		at: next
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___expressionIsDueAt___: anIndex [
+	"Would CPython's error pass parse an expression from the token at anIndex?
+	It does after an opening bracket, a comma, a colon, an equals sign or a
+	walrus, and after for (invalid_for_target), else, yield and as; but not in
+	a list of names, as a def's parameters, a class's or def's type
+	parameters, an import's names and a lambda's parameters are.  After an
+	operator, or a keyword whose operand is narrower, it parses none
+	(``(a + pass'', ``[a for a in pass'').  After a single name it does,
+	through invalid_legacy_expression, as ___errorRulesReadToTheEndAfter___:
+	follows."
+
+	| prev opener |
+	anIndex < 2 ifTrue: [^ false].
+	prev := tokens at: anIndex - 1.
+	(#(':' '=' ':=') anySatisfy: [:k | prev isOp: k]) ifTrue: [^ true].
+	((#('(' '[' '{' ',') anySatisfy: [:k | prev isOp: k])
+		or: [#('for' 'else' 'yield' 'as') anySatisfy: [:k | prev isKeyword: k]])
+			ifFalse: [^ false].
+	opener := self ___innermostOpenerAt___: anIndex - 1.
+	opener isNil ifTrue: [^ true].
+	(self ___opensNameList___: opener) ifTrue: [^ false].
+	^ ((prev isOp: ',')
+		and: [self ___isLambdaParameterSeparator___: anIndex - 1 within: opener]) not
 
 ]
 
@@ -2450,6 +2641,26 @@ PythonParser >> ___indexOfMatchingDedent___: indentIndex [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___innermostOpenerAt___: anIndex [
+	"The index of the innermost bracket open at the token at anIndex -- that
+	token's own when it opens one -- or nil when none is."
+
+	| depth index tok |
+	depth := 0.
+	index := anIndex.
+	[index >= 1] whileTrue: [
+		tok := tokens at: index.
+		(depth = 0 and: [tok type == #NEWLINE]) ifTrue: [^ nil].
+		(#(')' ']' '}') anySatisfy: [:k | tok isOp: k]) ifTrue: [depth := depth + 1].
+		(#('(' '[' '{') anySatisfy: [:k | tok isOp: k]) ifTrue: [
+			depth = 0 ifTrue: [^ index].
+			depth := depth - 1].
+		index := index - 1].
+	^ nil
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___inputEndsInCommentLine___ [
 	"Whether the input's last line is only a comment, after any indentation,
 	and has no newline of its own.  Exec input always ends in a newline
@@ -2496,6 +2707,42 @@ PythonParser >> ___inputEndsInIndentedLine___ [
 							ifTrue: [col := 0]
 							ifFalse: [^ false]]]].
 	^ col > 0
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___invalidComprehensionReadsToTheEndFrom___: anIndex [
+	"Would invalid_comprehension (Grammar/python.gram), parsing from the ``['',
+	``{'' or ``('' at anIndex, read to the end of the input?  After a ``[''
+	or a ``{'' it parses the first item, then any after a comma, each with the
+	error rules on, and a comprehension's clauses after a comma or a starred
+	first item (``[*a {b, c'', ``x.a[b, c for'',
+	___comprehensionClausesReadToTheEndAt___:).  After a ``('' only a starred
+	first item and the clauses right after it (``f(*b for''; ``(*a, b for''
+	is invalid syntax).  Grail's displays read no ``for'' there, so its parse
+	stops at it."
+
+	| index stop starred comma paren |
+	(anIndex >= 1 and: [anIndex < tokens size]) ifFalse: [^ false].
+	paren := (tokens at: anIndex) isOp: '('.
+	(paren or: [((tokens at: anIndex) isOp: '[') or: [(tokens at: anIndex) isOp: '{']])
+		ifFalse: [^ false].
+	(paren and: [((tokens at: anIndex + 1) isOp: '*') not]) ifTrue: [^ false].
+	index := anIndex + 1.
+	comma := false.
+	[index >= tokens size ifTrue: [^ true].
+	 starred := (tokens at: index) isOp: '*'.
+	 starred ifTrue: [
+		index := index + 1.
+		index >= tokens size ifTrue: [^ true]].
+	 (self ___readsToTheEndFrom___: index withErrorRules: true) ifTrue: [^ true].
+	 stop := self ___endOfExpressionFrom___: index.
+	 stop notNil and: [paren not and: [(tokens at: stop) isOp: ',']]]
+		whileTrue: [
+			index := stop + 1.
+			comma := true].
+	(stop notNil and: [comma or: [starred]]) ifFalse: [^ false].
+	^ self ___comprehensionClausesReadToTheEndAt___: stop
+
 ]
 
 { #category : 'Grail-parsing' }
@@ -2610,6 +2857,17 @@ PythonParser >> ___isBareGenerator___: anExpression in: aWrappedSource [
 			(#(')' ']' '}') includes: each value) ifTrue: [level := level - 1]].
 		(level = 0 and: [index < fieldTokens size]) ifTrue: [^ true]].
 	^ false
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isBareStatementKeyword___: aTok [
+	"Is aTok a pass, break or continue, a statement invalid_expression parses
+	where an expression was due (___statementBeforeIfReadsToTheEndFrom___:)?"
+
+	^ aTok notNil
+		and: [(aTok isKeyword: 'pass')
+		or: [(aTok isKeyword: 'break') or: [aTok isKeyword: 'continue']]]
 
 ]
 
@@ -2729,6 +2987,27 @@ PythonParser >> ___isKeywordArgument___: aSegment [
 	t := tokens at: aSegment first.
 	(t isOp: '**') ifTrue: [^ true].
 	^ aSegment size > 1 and: [t isName and: [(tokens at: (aSegment at: 2)) isOp: '=']]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___isLambdaParameterSeparator___: anIndex within: anOpener [
+	"Is the comma at anIndex one between a lambda's parameters: is a lambda
+	open at it inside the bracket at anOpener, with no colon of its own yet
+	(``f(lambda x, pass'')?"
+
+	| depth index tok |
+	depth := 0.
+	index := anIndex - 1.
+	[index > anOpener] whileTrue: [
+		tok := tokens at: index.
+		(#(')' ']' '}') anySatisfy: [:k | tok isOp: k]) ifTrue: [depth := depth + 1].
+		(#('(' '[' '{') anySatisfy: [:k | tok isOp: k]) ifTrue: [depth := depth - 1].
+		depth = 0 ifTrue: [
+			(tok isOp: ':') ifTrue: [^ false].
+			(tok isKeyword: 'lambda') ifTrue: [^ true]].
+		index := index - 1].
+	^ false
 
 ]
 
@@ -3284,6 +3563,20 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 	other error, raised since.  An offset of 0 is the refusal's own."
 
 	^ numberRefusal notNil and: [(aSyntaxError dynamicInstVarAt: #'offset') ~= 0]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___opensNameList___: anIndex [
+	"Does the bracket at anIndex open a list of names rather than of
+	expressions: a def's parameters or type parameters, a class's type
+	parameters, an import's names?"
+
+	(anIndex > 2 and: [(tokens at: anIndex - 2) isKeyword: 'def']) ifTrue: [^ true].
+	(anIndex > 2 and: [((tokens at: anIndex) isOp: '[')
+		and: [(tokens at: anIndex - 2) isKeyword: 'class']])
+			ifTrue: [^ true].
+	^ anIndex > 1 and: [(tokens at: anIndex - 1) isKeyword: 'import']
 
 ]
 
@@ -4128,6 +4421,21 @@ PythonParser >> ___raiseIndentedBlockExpected___: aMessage at: aToken [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___readALaterLineThan___: aBracket [
+	"Did the rules the error pass follows read a token on a later line than
+	aBracket ({char. position. line}), though none read to the end?  Then
+	_PyPegen_tokenize_full_source_to_check_for_errors reports the bracket all
+	the same (``a[: pass\nb = 1'', where invalid_expression reads the ``b''
+	looking for an ``if'')."
+
+	| line |
+	furthestRead < 1 ifTrue: [^ false].
+	line := (tokens at: furthestRead) line.
+	^ (line isKindOf: Integer) and: [line > (aBracket at: 3)]
+
+]
+
 { #category : 'Grail-node construction' }
 PythonParser >> ___readCountsHere___ [
 	"Whether a name read here goes into the current scope's read set: not when
@@ -4143,37 +4451,46 @@ PythonParser >> ___readCountsHere___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___readsComprehensionAt___: anIndex within: aStart [
+	"Where a parse from the token at aStart failed at the token at anIndex,
+	would one of CPython's comprehension rules read to the end of the input
+	from a bracket open there that the parse opened?  invalid_arguments after
+	a call's arguments (___argumentsReadComprehensionAt___:), or
+	invalid_comprehension from the bracket
+	(___invalidComprehensionReadsToTheEndFrom___:)."
+
+	| opener |
+	(anIndex > 1 and: [anIndex <= tokens size]) ifFalse: [^ false].
+	opener := self ___innermostOpenerAt___: anIndex - 1.
+	(opener notNil and: [opener >= aStart]) ifFalse: [^ false].
+	^ (self ___argumentsReadComprehensionAt___: anIndex)
+		or: [self ___invalidComprehensionReadsToTheEndFrom___: opener]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___readsPastBraceAt___: anIndex [
 	"Would CPython's error pass read to the end of the input past the token at
 	anIndex, when it is a ``{'' right after a primary?  With the error rules
 	on, its primary rule tries a call with a generator expression after every
 	primary, and invalid_comprehension (Grammar/python.gram) takes a ``{'' to
-	open one: it parses the first item after the brace, then any after a
-	comma, each with the error rules on, and a ``for'' after a comma or a
-	starred first item (``[*a {'', ``f(x for x in y {'', ``[*a {b, c'').
-	Grail's primaries try nothing of the kind, so its parse stops at the
-	brace."
+	open one (___invalidComprehensionReadsToTheEndFrom___:: ``[*a {'', ``f(x
+	for x in y {'', ``[*a {b, c'').  Grail's primaries try nothing of the
+	kind, so its parse stops at the brace."
 
-	| index stop starred comma |
 	(anIndex >= 1 and: [anIndex < tokens size]) ifFalse: [^ false].
 	((tokens at: anIndex) isOp: '{') ifFalse: [^ false].
-	index := anIndex + 1.
-	comma := false.
-	[index >= tokens size ifTrue: [^ true].
-	 starred := (tokens at: index) isOp: '*'.
-	 starred ifTrue: [
-		index := index + 1.
-		index >= tokens size ifTrue: [^ true]].
-	 (self ___readsToTheEndFrom___: index withErrorRules: true) ifTrue: [^ true].
-	 stop := self ___endOfExpressionFrom___: index.
-	 stop notNil and: [(tokens at: stop) isOp: ',']]
-		whileTrue: [
-			index := stop + 1.
-			comma := true].
-	(stop notNil and: [(comma or: [starred]) and: [(tokens at: stop) isKeyword: 'for']])
-		ifFalse: [^ false].
-	^ stop + 1 >= tokens size
-		or: [self ___readsToTheEndFrom___: stop + 1 withErrorRules: true]
+	^ self ___invalidComprehensionReadsToTheEndFrom___: anIndex
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___readsToTheEndAt___: anIndex [
+	"Note that a rule the error pass follows reads the token at anIndex, as
+	___noteRead___ notes the parse's, and answer whether that is the last."
+
+	furthestRead := furthestRead max: (anIndex min: tokens size).
+	^ anIndex >= tokens size
 
 ]
 
@@ -4187,13 +4504,21 @@ PythonParser >> ___readsToTheEndFrom___: anIndex withErrorRules: aBoolean [
 	with it is parsed too (invalid_expression), and when it is a single name
 	not called, the expressions after it in turn (``a b c {''); and when it
 	does not parse for want of an else, the conditional's parts
-	(___conditionalReadsToTheEndFrom___:).  Nothing parsed counts
+	(___conditionalReadsToTheEndFrom___:); when it begins with a pass,
+	break or continue, what invalid_expression reads after that statement
+	(___statementBeforeIfReadsToTheEndFrom___:); and when it is a list or a
+	set, a comprehension's clauses where Grail's display reads none
+	(___invalidComprehensionReadsToTheEndFrom___:).  Nothing parsed counts
 	(___lookAheadAt___:do:)."
 
 	| stop |
-	stop := self ___endOfExpressionFrom___: anIndex.
+	(aBoolean and: [anIndex <= tokens size
+		and: [self ___isBareStatementKeyword___: (tokens at: anIndex)]])
+			ifTrue: [^ self ___statementBeforeIfReadsToTheEndFrom___: anIndex].
+	stop := self ___endOfExpressionFrom___: anIndex withErrorRules: aBoolean.
 	furthestRead >= tokens size ifTrue: [^ true].
 	aBoolean ifFalse: [^ false].
+	(self ___invalidComprehensionReadsToTheEndFrom___: anIndex) ifTrue: [^ true].
 	stop isNil ifTrue: [^ self ___conditionalReadsToTheEndFrom___: anIndex].
 	(self ___readsToTheEndFrom___: stop withErrorRules: false) ifTrue: [^ true].
 	^ ((tokens at: anIndex) isName
@@ -5532,20 +5857,12 @@ PythonParser >> ___starredOperandReadsToTheEndBefore___: anIndex [
 				ifTrue: [star := index].
 		index := index - 1].
 	tok := tokens at: star - 1.
-	opener := star - 1.
-	(tok isOp: ',') ifTrue: [
-		depth := 0.
-		[opener := opener - 1.
-		 opener < 1 ifTrue: [^ false].
-		 tok := tokens at: opener.
-		 (#(')' ']' '}') anySatisfy: [:k | tok isOp: k]) ifTrue: [depth := depth + 1].
-		 (#('(' '[' '{') anySatisfy: [:k | tok isOp: k])
-			and: [(depth := depth - 1) < 0]] whileFalse].
-	(#('(' '[' '{') anySatisfy: [:k | tok isOp: k]) ifFalse: [^ false].
-	(opener > 2 and: [(tokens at: opener - 2) isKeyword: 'def']) ifTrue: [^ false].
-	(opener > 2 and: [(tok isOp: '[') and: [(tokens at: opener - 2) isKeyword: 'class']])
-		ifTrue: [^ false].
-	(opener > 1 and: [(tokens at: opener - 1) isKeyword: 'import']) ifTrue: [^ false].
+	((tok isOp: ',') or: [#('(' '[' '{') anySatisfy: [:k | tok isOp: k]])
+		ifFalse: [^ false].
+	opener := self ___innermostOpenerAt___: star - 1.
+	opener isNil ifTrue: [^ false].
+	tok := tokens at: opener.
+	(self ___opensNameList___: opener) ifTrue: [^ false].
 	((opener = (star - 1) and: [(tokens at: star) isOp: '*'])
 		or: [opener > 1
 			and: [(self ___endsExpression___: (tokens at: opener - 1))
@@ -5582,6 +5899,48 @@ PythonParser >> ___startsWithExcludedAtom___: aNode [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___statementBeforeIfReadsToTheEndFrom___: anIndex [
+	"Does CPython's error pass read to the end of the input from the pass,
+	break or continue at anIndex, where it parses an expression?  The last
+	alternative of invalid_expression (Grammar/python.gram) parses that
+	statement, then reads on for ``if'', a disjunction, ``else'' and a simple
+	statement, to say ``expected expression before 'if', but statement is
+	given''.  So ``a[pass'', ``a[pass if b'' and ``a[pass if b else c'' are
+	the bracket, and ``a[pass x'' invalid syntax.  The simple statement is
+	read as an expression, or as the bare statement it may be again."
+
+	| next stop |
+	next := anIndex + 1.
+	(self ___readsToTheEndAt___: next) ifTrue: [^ true].
+	((tokens at: next) isKeyword: 'if') ifFalse: [^ false].
+	(self ___readsToTheEndAt___: next + 1) ifTrue: [^ true].
+	stop := self ___endOfExpressionFrom___: next + 1.
+	furthestRead >= tokens size ifTrue: [^ true].
+	(stop notNil and: [(tokens at: stop) isKeyword: 'else']) ifFalse: [^ false].
+	(self ___readsToTheEndAt___: stop + 1) ifTrue: [^ true].
+	(self ___isBareStatementKeyword___: (tokens at: stop + 1))
+		ifTrue: [^ self ___readsToTheEndAt___: stop + 2].
+	^ self ___readsToTheEndFrom___: stop + 1 withErrorRules: true
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___statementReadsToTheEndAt___: anIndex [
+	"Is the token at anIndex a pass, break or continue where CPython's error
+	pass parses an expression (___expressionIsDueAt___:), so that
+	invalid_expression reads on after it to the end of the input
+	(___statementBeforeIfReadsToTheEndFrom___:)?  ``f(1, pass'' and ``{a:
+	pass'' are the bracket; ``(a + pass'' and ``def f(a, pass'' invalid
+	syntax."
+
+	^ anIndex <= tokens size
+		and: [(self ___isBareStatementKeyword___: (tokens at: anIndex))
+		and: [(self ___expressionIsDueAt___: anIndex)
+		and: [self ___statementBeforeIfReadsToTheEndFrom___: anIndex]]]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___stringKindOf___: aToken [
 	"CPython's Constant.kind for a string literal: 'u' when its token is
@@ -5609,6 +5968,40 @@ PythonParser >> ___stringsMixBytesFrom___: aStartIndex to: anEndIndex [
 	strings := (aStartIndex to: anEndIndex) collect: [:index | tokens at: index].
 	^ (strings anySatisfy: [:each | each isBytes])
 		and: [strings anySatisfy: [:each | each isBytes not]]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___subscriptAsListReadsToTheEndBefore___: anIndex [
+	"Would CPython's error pass read to the end of the input from a subscript
+	still open at the token at anIndex, read again as a list?  Where a
+	subscript fails, invalid_expression's longest disjunction ends at the
+	primary before its ``['', and the expression it parses beside that one
+	(expression_without_invalid) is the subscript read as a list display,
+	whose comprehension clauses read on (``x.a[b for'', ``1[b for'').  When
+	the primary is a single name that an expression begins with,
+	invalid_legacy_expression parses that list with the error rules on
+	(``a[*b for'').  And after any primary, primary genexp tries
+	invalid_comprehension from the ``['' (``x.a[b, c for'',
+	___invalidComprehensionReadsToTheEndFrom___:).  Every subscript open
+	there counts, innermost first; a class's type parameters are no
+	subscript."
+
+	| opener |
+	opener := self ___innermostOpenerAt___: anIndex - 1.
+	[opener notNil] whileTrue: [
+		(((tokens at: opener) isOp: '[')
+			and: [opener > 1
+			and: [(self ___endsExpression___: (tokens at: opener - 1))
+			and: [(self ___opensNameList___: opener) not]]]) ifTrue: [
+				((self ___readsToTheEndFrom___: opener
+					withErrorRules: (self ___beginsExpressionWithName___: opener - 1))
+					or: [self ___invalidComprehensionReadsToTheEndFrom___: opener])
+						ifTrue: [^ true]].
+		opener := opener > 1
+			ifTrue: [self ___innermostOpenerAt___: opener - 1]
+			ifFalse: [nil]].
+	^ false
 
 ]
 
@@ -6022,8 +6415,14 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	  the end (___errorRulesReadToTheEndAfter___:; for a missing comma, its
 	  second operand; for the ``=='' hint, what follows the ``=''; for plain
 	  invalid syntax, also a ``{'' right after a primary,
-	  ___readsPastBraceAt___:, and a starred operand's expression,
-	  ___starredOperandReadsToTheEndBefore___:).
+	  ___readsPastBraceAt___:, a starred operand's expression,
+	  ___starredOperandReadsToTheEndBefore___:, a pass, break or continue
+	  where an expression was due, ___statementReadsToTheEndAt___:, a
+	  subscript still open, read again as a list,
+	  ___subscriptAsListReadsToTheEndBefore___:, and a ``for'' after a call's
+	  arguments, ___argumentsReadComprehensionAt___:).  A rule that reads onto a
+	  line after the bracket's and stops there makes it the bracket all the
+	  same (___readALaterLineThan___:).
 
 	Every other case is the bracket, as Grail reported it before it waited for
 	the parse: an error CPython raises with a rule this does not follow, and
@@ -6038,7 +6437,7 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	number refused before aSyntaxError (___numberRefusalPrecedes___:) is where
 	CPython's parse stopped, so its line is the one compared."
 
-	| innermost outermost location line lineno index message |
+	| innermost outermost location line lineno index |
 	unclosedBrackets isNil ifTrue: [^ false].
 	tabErrorPosition isNil ifFalse: [^ false].
 	innermost := unclosedBrackets last.
@@ -6061,23 +6460,9 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	(index to: tokens size) do: [:i | | tok |
 		tok := tokens at: i.
 		(tok position isNil or: [tok position >= (outermost at: 2)]) ifTrue: [
-			message := self ___messageOf___: aSyntaxError.
-			message = 'invalid syntax. Perhaps you forgot a comma?' ifTrue: [
-				| other |
-				other := self ___endOfExpressionFrom___: index.
-				^ furthestRead >= tokens size
-					or: [other notNil
-						and: [self ___readsToTheEndFrom___: other withErrorRules: false]]].
-			(message = 'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?'
-				and: [index < tokens size and: [(tokens at: index + 1) isOp: '=']])
-					ifTrue: [^ self ___bitwiseOrReadsToTheEndFrom___: index + 2].
-			(#('invalid syntax' 'expected '':''' 'expected ''(''') includes: message)
-				ifFalse: [^ true].
-			(message = 'invalid syntax'
-				and: [(primaryEnd = index and: [self ___readsPastBraceAt___: index])
-					or: [self ___starredOperandReadsToTheEndBefore___: index]])
-						ifTrue: [^ true].
-			^ self ___errorRulesReadToTheEndAfter___: index].
+			^ (self ___errorPassReadsToTheEndFrom___: index
+					message: (self ___messageOf___: aSyntaxError))
+				or: [self ___readALaterLineThan___: innermost]].
 		tok type == #NEWLINE ifTrue: [^ false]].
 	^ true
 
