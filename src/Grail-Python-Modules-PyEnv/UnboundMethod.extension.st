@@ -135,7 +135,24 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 		#(#UnicodeTranslateError #object #member 'exception object')
 		#(#UnicodeTranslateError #start #member 'exception start')
 		#(#UnicodeTranslateError #end #member 'exception end')
-		#(#UnicodeTranslateError #reason #member 'exception reason'))
+		#(#UnicodeTranslateError #reason #member 'exception reason')
+		#(#memoryview #obj #getset 'The underlying object of the memoryview.')
+		#(#memoryview #nbytes #getset 'The amount of space in bytes that the array would use in
+ a contiguous representation.')
+		#(#memoryview #readonly #getset 'A bool indicating whether the memory is read only.')
+		#(#memoryview #itemsize #getset 'The size in bytes of each element of the memoryview.')
+		#(#memoryview #format #getset 'A string containing the format (in struct module style)
+ for each element in the view.')
+		#(#memoryview #ndim #getset 'An integer indicating how many dimensions of a multi-dimensional
+ array the memory represents.')
+		#(#memoryview #shape #getset 'A tuple of ndim integers giving the shape of the memory
+ as an N-dimensional array.')
+		#(#memoryview #strides #getset 'A tuple of ndim integers giving the size in bytes to access
+ each element for each dimension of the array.')
+		#(#memoryview #suboffsets #getset 'A tuple of integers used internally for PIL-style arrays.')
+		#(#memoryview #'c_contiguous' #getset 'A bool indicating whether the memory is C contiguous.')
+		#(#memoryview #'f_contiguous' #getset 'A bool indicating whether the memory is Fortran contiguous.')
+		#(#memoryview #contiguous #getset 'A bool indicating whether the memory is contiguous.'))
 ]
 
 { #category : 'Grail-Instance Creation' }

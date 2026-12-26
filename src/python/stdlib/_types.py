@@ -177,6 +177,10 @@ class member_descriptor:
         import grail
         if grail._declares_slot(instance, self.__name__):
             return grail._slot_read(instance, self.__name__)
+        if hasattr(self.__objclass__, 'n_sequence_fields'):
+            # A struct sequence's field (Objects/structseq.c): its type's own
+            # read reaches it, and object.__getattribute__ does not.
+            return getattr(instance, self.__name__)
         return _attribute_of(self, instance, getattr, object.__getattribute__)
 
     def __set__(self, instance, value):
@@ -874,7 +878,15 @@ for _cls, _name in ((WrapperDescriptorType, 'wrapper_descriptor'),
     _cls.__name__ = _cls.__qualname__ = _name
     _cls.__module__ = 'builtins'
     _grail._methods_named_by_type(_cls)
-del _cls, _name, _grail
+
+# CPython's static types take __module__ from their name and keep none in
+# their dict, so an instance has none: ``int.numerator.__module__'' raises,
+# and inspect.getmodule(int.numerator) is None.  A class statement gives
+# these stand-ins one their instances read, so grail._static_type says not to.
+for _cls in (GetSetDescriptorType, MemberDescriptorType):
+    _cls.__module__ = 'builtins'
+    _grail._static_type(_cls)
+del _cls, _name
 
 
 def _derive_module_type():
@@ -1240,6 +1252,7 @@ class SimpleNamespace:
 
 # CPython's tp_name for it is 'types.SimpleNamespace', where the others' is bare.
 SimpleNamespace.__module__ = 'types'
+_grail._static_type(SimpleNamespace)
 
 
 # type(None) — Grail's None is a real singleton whose class the type()
@@ -1342,6 +1355,8 @@ Python import mechanism to link to one another.
 
 
 PyCapsule.__module__ = 'builtins'
+_grail._static_type(PyCapsule)
+del _grail
 CapsuleType = PyCapsule
 del PyCapsule
 

@@ -445,6 +445,30 @@ grail >> _stamp_reused_function: aFunction _: aCode _: aGlobals _: aSpec [
 
 ]
 
+{ #category : 'Grail-Import Support' }
+grail >> _static_type: aClass [
+	"grail._static_type(cls) -- cls stands in for one of CPython's STATIC
+	types, whose __module__ is the type's alone: CPython derives it from the
+	type's name, keeps no ``__module__'' in its dict, and so an instance has
+	none (``int.numerator.__module__'' raises AttributeError).  A Python class
+	statement always puts one in the class's namespace, where every instance
+	reads it, so the stand-ins for getset_descriptor and the rest answered
+	'_types' or 'builtins' -- and inspect.getmodule() named that module as
+	theirs, which pydoc printed as ``... in module _types'' (test_pydoc
+	test_help_output_pager).
+
+	Recorded on the CLASS, in its committed holder, where an instance's read
+	of __module__ asks it (Object >> ___grailStaticTypeInstance___), as
+	_methods_named_by_type records its rule.  Not inherited: a subclass is a
+	heap type, and its instances read its own __module__ as in CPython."
+
+	(aClass @env0:isKindOf: Behavior) ifFalse: [
+		^ TypeError ___signal___: '_static_type() expects a class'].
+	aClass ___classHolderAttrStore___: #'___grailStaticType___' put: true.
+	^ None
+
+]
+
 { #category : 'Grail-Initialization' }
 grail >> initialize [
 	"Publish the Grail-internal base classes that Grail's own bundled
