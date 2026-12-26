@@ -492,6 +492,16 @@ PyTimedelta >> __radd__: other [
 
 ]
 
+{ #category : 'Grail-Arithmetic' }
+PyTimedelta >> __rdivmod__: other [
+	"divmod(other, self), for other a timedelta; NotImplemented otherwise
+	(#3223).  See __rtruediv__:."
+
+	(other isKindOf: PyTimedelta) ifFalse: [^ NotImplemented].
+	^ other __divmod__: self
+
+]
+
 { #category : 'Grail-Pickle' }
 PyTimedelta >> __reduce__ [
 	"(class, (days, seconds, microseconds))."
@@ -547,6 +557,26 @@ PyTimedelta >> __repr__ [
 ]
 
 { #category : 'Grail-Arithmetic' }
+PyTimedelta >> __rfloordiv__: other [
+	"other // self, for other a timedelta; NotImplemented otherwise (#3223).
+	See __rtruediv__:."
+
+	(other isKindOf: PyTimedelta) ifFalse: [^ NotImplemented].
+	^ other __floordiv__: self
+
+]
+
+{ #category : 'Grail-Arithmetic' }
+PyTimedelta >> __rmod__: other [
+	"other % self, for other a timedelta; NotImplemented otherwise (#3223).
+	See __rtruediv__:."
+
+	(other isKindOf: PyTimedelta) ifFalse: [^ NotImplemented].
+	^ other __mod__: self
+
+]
+
+{ #category : 'Grail-Arithmetic' }
 PyTimedelta >> __rmul__: scale [
 	"scale * self (multiplication commutes)."
 
@@ -556,12 +586,24 @@ PyTimedelta >> __rmul__: scale [
 
 { #category : 'Grail-Arithmetic' }
 PyTimedelta >> __rsub__: other [
-	"other - self."
+	"other - self.  NotImplemented for a non-timedelta, as CPython's C slot
+	answers (#3223)."
 
 	(other isKindOf: PyTimedelta) ifTrue: [
 		^ PyTimedelta @env0:___fromTotalMicros___:
 			(other ___totalMicros___ @env0:- self ___totalMicros___)].
-	^ TypeError ___signal___: 'unsupported operand for -'
+	^ NotImplemented
+
+]
+
+{ #category : 'Grail-Arithmetic' }
+PyTimedelta >> __rtruediv__: other [
+	"other / self.  CPython's one division slot answers both operators, so
+	timedelta has the reflected method; only a timedelta divides by one, and
+	anything else answers NotImplemented (#3223)."
+
+	(other isKindOf: PyTimedelta) ifFalse: [^ NotImplemented].
+	^ other __truediv__: self
 
 ]
 
@@ -620,11 +662,15 @@ PyTimedelta >> __str__ [
 
 { #category : 'Grail-Arithmetic' }
 PyTimedelta >> __sub__: other [
+	"self - other.  NotImplemented for a non-timedelta, as CPython's C slot
+	answers, so the right operand's __rsub__ is tried and ``timedelta - date''
+	is the operator's TypeError naming both types (#3223)."
+
 	(other isKindOf: PyTimedelta) ifTrue: [
 		^ PyTimedelta @env0:___fromTotalMicros___:
 			(self ___totalMicros___ @env0:- other ___totalMicros___)
 	].
-	^ TypeError ___signal___: 'unsupported operand for -'
+	^ NotImplemented
 
 ]
 
