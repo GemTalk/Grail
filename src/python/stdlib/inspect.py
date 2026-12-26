@@ -4007,43 +4007,8 @@ def classify_class_attrs(cls):
     import types
 
     mro = getmro(cls)
-    # CPython takes ``getmro(type(cls))`` and drops type and object, leaving the
-    # metaclasses that actually define things -- for an enum, exactly
-    # (EnumType,).  Taken literally here that walks into GemStone's own
-    # metaclass chain (Class, Metaclass3, Module, Behavior), whose __dict__s and
-    # __getattr__ are not Python objects at all and blow up on contact.
-    #
-    # The metaclasses of the classes in the MRO are the same set for everything
-    # Grail can model, and are reachable without leaving Python: type(Color) and
-    # type(Enum) are both EnumType, type(object) is type, and type is dropped --
-    # so this yields (EnumType,) exactly as upstream.  It does NOT reproduce a
-    # metaclass HIERARCHY (``class MetaB(MetaA)`` would contribute only MetaB),
-    # nor the second base of ``class Meta3(Meta1, Meta2)``.
-    #
-    # So the metaclass's own MRO comes first, in CPython's order, keeping only
-    # the entries whose MRO reaches ``type``: a Python metaclass and its bases,
-    # Meta3, Meta1 and Meta2, and none of the GemStone classes an enum's
-    # EnumType leaks.  The order matters, since the last metaclass whose
-    # __getattr__ produces the value is credited with it
-    # (test_classify_VirtualAttribute_multi_classes, #3139).
-    metamro = []
-    try:
-        _meta_mro = getmro(type(cls))
-    except Exception:
-        _meta_mro = ()
-    for _m in _meta_mro:
-        if _m is type or _m is object:
-            continue
-        try:
-            if type in getmro(_m):
-                metamro.append(_m)
-        except Exception:
-            pass
-    for _c in (cls,) + tuple(mro):
-        _m = type(_c)
-        if _m is not type and _m is not object and _m not in metamro:
-            metamro.append(_m)
-    metamro = tuple(metamro)
+    metamro = getmro(type(cls)) # for attributes stored in the metaclass
+    metamro = tuple(cls for cls in metamro if cls not in (type, object))
     class_bases = (cls,) + mro
     all_bases = class_bases + metamro
     names = list(dir(cls))
