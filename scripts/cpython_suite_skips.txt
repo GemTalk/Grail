@@ -612,6 +612,18 @@ test.test_sys|SysModuleTest.test_stdlib_dir|derives the stdlib directory from os
 # tests reported, hiding the ~176 that pass.  Skipping it costs Darwin one real
 # pass, which is the right trade -- the committed board is CI-measured.
 test.test_xml_etree|BadElementTest.test_deeply_nested_deepcopy|500k-deep deepcopy recursion: converted to RecursionError on Darwin arm64 but the yellow-zone reserve runs out on Linux x86_64 native code, so AlmostOutOfStackError escapes from GsProcess>>_start and kills the scoring session
+# Three more overflow tests whose outcome under native code depends on where
+# the overflow lands (#3324).  CI's Linux x86_64 runners flip them between
+# pass, fail and a 2502 Red Zone crash as unrelated merges move frame sizes,
+# and one commit (ee677c549) scored differently in two runs.  A crash costs
+# the whole module (test_pickle: 470 tests), and any flip reads as a
+# regression no merge caused, so the conformance gate cannot pass reliably
+# while they are scored.  All three pass on Darwin arm64, which has no native
+# code.  The targeted CI runs on eight commits that show it are in #3324.
+# Removing these skips is the regression test for #3324.
+test.test_exceptions|ExceptionTests.test_recursion_error_cleanup|native code only (#3324): after the RecursionError the deepest frame's object can survive gc_collect(), depending on where the overflow lands -- it failed in 6 of the 9 CI runs that reached it on 2026-12-24..26 and passes on Darwin arm64
+test.test_exceptions|ExceptionTests.test_badisinstance|native code only (#3324): its g() recursion's except RecursionError missed and the session died at the Red Zone (ERROR 2502, CI run 51984225184), scoring the whole module CRASH; passes on Darwin arm64
+test.test_pickle|PyPicklingErrorTests.test_bad_getattr|native code only (#3324): the __getattr__ recursion ran on into the Red Zone (ERROR 2502 at stack depth 53699, CI run 51976598221), scoring the whole module CRASH and losing its 470 tests; passes on Darwin arm64
 
 # --- test_annotationlib: CPython's fake-globals re-execution -----------------
 # CPython's compiler-generated __annotate__ supports only VALUE.  annotationlib
