@@ -4420,12 +4420,15 @@ PythonParser >> ___rejectWithTargetFrom___: start [
 
 	| expr illegal |
 	position := start.
-	expr := [(self atKeyword: 'lambda')
+	"A bare ``not'' this second-pass read meets does not move the generic
+	error: ``with a as b not:'' stays at the ``not'' (___secondPass___:)."
+	expr := self ___secondPass___: [
+		[(self atKeyword: 'lambda')
 			ifTrue: [self parseLambda]
 			ifFalse: [self parseTernary]]
-		on: SyntaxError do: [:ex |
-			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
-			ex return: nil].
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+				ex return: nil]].
 	expr isNil ifTrue: [^ self].
 	self ___atWithTargetEnd___ ifFalse: [^ self ___signalMissingCommaBefore___: self peek].
 	illegal := self ___invalidTarget___: expr kind: #star.
