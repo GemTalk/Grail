@@ -4040,16 +4040,24 @@ AbstractNode >> ___nearestEnclosingFunctionDeclaresNonlocal___: aSymbol [
 	``global'' declaration too and walks past the nearest scope.  The
 	``__class__'' cell branches need the narrower question: a method declaring
 	the name NONLOCAL shares the class's implicit cell, whereas one declaring
-	it GLOBAL means the module binding and must keep standing down."
+	it GLOBAL means the module binding and must keep standing down.
+
+	A lambda declares nothing -- its body is one expression, which has no
+	nonlocalNames to ask -- so it decides only for a name it binds itself, a
+	parameter.  Any other name it reads resolves in the scope around it, and
+	the walk goes on there.  It used to ask the lambda's body, so a lambda
+	reading a method's local ``__class__'' failed to compile with a
+	MessageNotUnderstood (#3282)."
 
 	| node |
 	node := parent.
 	[node notNil] whileTrue: [
-		((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
-			ifTrue: [
-				^ node body notNil
-					and: [node body nonlocalNames notNil
-					and: [node body nonlocalNames includes: aSymbol]]].
+		(node isKindOf: LambdaAst) ifTrue: [
+			(self ___functionDeclaresLocal___: node named: aSymbol) ifTrue: [^ false]].
+		(node isKindOf: FunctionDefAst) ifTrue: [
+			^ node body notNil
+				and: [node body nonlocalNames notNil
+				and: [node body nonlocalNames includes: aSymbol]]].
 		(node isKindOf: ClassDefAst) ifTrue: [^ false].
 		node := node parent].
 	^ false
