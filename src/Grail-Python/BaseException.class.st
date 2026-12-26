@@ -1417,6 +1417,36 @@ BaseException class >> ___generatorStackFor___: anException [
 
 ]
 
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___genexprCodeOf___: aGenerator [
+	"aGenerator's code object when it is a generator expression's, else nil.
+
+	A generator expression's body runs as a block of the scope that holds it,
+	on the generator's own process, so the frame walks find that block's HOME
+	-- the enclosing def, or a module statement helper -- and named the frame
+	after it.  CPython gives it a frame of its own, ``<genexpr>'', whose code is
+	the generator's (#2394).  A generator FUNCTION is left alone: its home is
+	the def, whose own code is already the frame's.
+
+	Decided by the code's co_name, which nothing can rebind, rather than the
+	generator's __name__, which Python code can.  Guarded, because this runs
+	while a traceback is being built: a generator with no code to describe
+	answers nil."
+
+	| code coName |
+	aGenerator isNil ifTrue: [^ nil].
+	code := [aGenerator @env1:___codeObjectOrSignal___: 'gi_code']
+		on: AbstractException do: [:ex |
+			((ex isKindOf: AlmostOutOfStack) or: [ex isKindOf: AlmostOutOfStackError])
+				ifTrue: [ex pass].
+			ex return: nil].
+	(code isNil or: [code == None]) ifTrue: [^ nil].
+	coName := [code dynamicInstVarAt: #'co_name']
+		on: AbstractException do: [:ex | ex return: nil].
+	^ (coName notNil and: [coName = '<genexpr>']) ifTrue: [code] ifFalse: [nil]
+
+]
+
 { #category : 'Grail-Slots' }
 BaseException class >> ___grailAttributesSetByType___ [
 	"``self.args = x'' stores tuple(x) where str() and repr() read it
@@ -2679,14 +2709,15 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 			ifNil: [self ___pythonLineForMethod___: meth ip: ip].
 		"The function's own PyCode where it has one, for its co_firstlineno and so
 		that f_code is __code__ -- see ___codeForMethod___:name:ip:aCode:."
-		code := (self ___realCodeForMethod___: meth name: name) ifNil: [
+		"Element 10 is a generator expression's own code, when the walk found one."
+		code := (pair @env0:atOrNil: 10) ifNil: [(self ___realCodeForMethod___: meth name: name) ifNil: [
 			"A nested or exec()'d def runs as a block; element 7 is that block's
 			method when it differs from the home in element 1."
 			((pair @env0:size @env0:>= 7) ifTrue: [
 				self ___codeForBlockMethod___: (pair @env0:at: 7) name: name]) ifNil: [
 					PyCode @env0:name: name
 						filename: (self ___liveFrameFilenameFor___: meth)
-						firstlineno: (self ___firstLineForFrameNamed___: name method: meth)]].
+						firstlineno: (self ___firstLineForFrameNamed___: name method: meth)]]].
 		"A frame Grail's own Python stands in for C with is no frame at all
 		(___isHiddenFrameCode___:): its caller's f_back is the frame below it,
 		and sys._getframe counts past it."
@@ -2818,7 +2849,7 @@ BaseException class >> ___liveFrameChainFromTriples___: triples levels: levels o
 		 Relabelled in place, so each section's level offset still lines up."
 		(self ___liveFramePairsFrom___:
 				(self ___neutralizeHandledRaiseFrames___: (section @env0:at: 1))
-			generatorBody: (section @env0:at: 2)
+			generator: (section @env0:at: 4)
 			levels: secLevels
 			offset: secOffset
 			running: (isFirstSection and: [isRunning]))
@@ -3128,7 +3159,7 @@ BaseException class >> ___liveFrameOf___: aProcess outerDepth: aDepth method: aM
 ]
 
 { #category : 'Grail-Live Frames' }
-BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBody levels: levels offset: offset running: isRunningProcess [
+BaseException class >> ___liveFramePairsFrom___: st generator: aGenerator levels: levels offset: offset running: isRunningProcess [
 	"{ method. ip. name. lineOrNil. frameContentsOrNil } for every frame of ONE section of a live
 	stack, innermost first.  ``st'' is a headerless run of (method, ip, receiver)
 	triples -- the shape ___trimCapturedStack___: answers and the shape
@@ -3174,9 +3205,9 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 	from it: a quiet session produces zero here whether or not the instrument
 	works.
 
-	``isGeneratorBody'' says this section is a generator's forked process, which
-	changes one thing: what is left PENDING at the end of the section is flushed
-	as a frame instead of discarded.  See the flush at the bottom for why that is
+	``aGenerator'' is the generator whose forked process this section is, or nil,
+	and it changes one thing: what is left PENDING at the end of the section is
+	flushed as a frame instead of discarded.  See the flush at the bottom for why that is
 	the only way a generator's own frame can appear at all."
 
 	"``levels''/``offset'' are the f_locals half, and they are OPTIONAL: nil for
@@ -3525,9 +3556,15 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 	resolves through ___nestedFunctionNameFor___:line: exactly as the 2-argument
 	block branch above does, and a module-level def is a real Smalltalk method
 	whose own selector already decodes to the Python name."
-	(isGeneratorBody and: [pendingHome @env0:notNil]) ifTrue: [
-		| fnName |
-		fnName := self ___nestedFunctionNameFor___: pendingHome line: pendingLine.
+	(aGenerator notNil and: [pendingHome @env0:notNil]) ifTrue: [
+		| fnName gxCode |
+		"A GENERATOR EXPRESSION is a frame of its own, ``<genexpr>'', with the
+		generator's code (#2394).  Its body is a block of the scope that holds
+		it, so the home names that scope: the def, or a module statement."
+		gxCode := self ___genexprCodeOf___: aGenerator.
+		fnName := gxCode isNil
+			ifTrue: [self ___nestedFunctionNameFor___: pendingHome line: pendingLine]
+			ifFalse: ['<genexpr>'].
 		"A generator expression at module scope (P4.3c) has a statement HELPER
 		for its home, whose selector decodes to its own spelling: the helper
 		is the ``<module>'' frame, as ___pythonFrameNameForMethod___: names it."
@@ -3542,14 +3579,16 @@ BaseException class >> ___liveFramePairsFrom___: st generatorBody: isGeneratorBo
 			``f_locals'' read before ``a = 42'' never saw a (test_generators'
 			test_frame_locals_outlive_generator)."
 			pairs @env0:add: { pendingHome. 0. fnName. (pendingLine ifNil: [0]).
-				pendingContents. pendingOuterLvl. pendingLevelMeth. pendingSpanMeth. pendingSpanIp }]].
+				pendingContents. pendingOuterLvl. pendingLevelMeth. pendingSpanMeth. pendingSpanIp.
+				gxCode }]].
 	^ pairs
 
 ]
 
 { #category : 'Grail-Live Frames' }
 BaseException class >> ___liveFrameSections___: triples [
-	"The live stack in SECTIONS, innermost first: { tripleRun. isGeneratorBody }
+	"The live stack in SECTIONS, innermost first: { tripleRun. isGeneratorBody.
+	levelsOrNil. generatorOrNil }
 	for the current process, then for each consumer process out through the
 	generator delegation chain.
 
@@ -3623,7 +3662,7 @@ BaseException class >> ___liveFrameSections___: triples [
 	hops := 0.
 	[(cur notNil) and: [hops < 64]] whileTrue: [
 		gen := self ___generatorOwningStack___: cur.
-		sections add: { cur. gen notNil. curLevels }.
+		sections add: { cur. gen notNil. curLevels. gen }.
 		next := gen isNil
 			ifTrue: [nil]
 			ifFalse: [[gen ___consumerProcess___]
@@ -6822,7 +6861,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	Such a raise yields only the frames inside the generator, and the single-frame
 	fallback still applies when that leaves nothing."
 
-	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending |
+	| st catchName catchIdx pushed pendingHome pendingLine pendingSpan pendingParts boundary nArgs blockLine noteFrame framePending frameSpan flushPending gens flushGen |
 	st := walkable @env0:at: 1.
 	"Record the frame just pushed, against the capture triple it came from.
 	Read back off ``tracebackObj'' rather than returned by the push, because
@@ -6837,6 +6876,8 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 			f notNil ifTrue: [pushedFrames @env0:add: { f. parts }]]].
 	"Indices where a generator level ends; nil when no generator is involved."
 	boundary := walkable @env0:at: 2.
+	"The generator of each stashed level, aligned with ``boundary''."
+	gens := walkable @env0:size @env0:>= 3 ifTrue: [walkable @env0:at: 3] ifFalse: [nil].
 	"Push the pending block's home as a frame of its own, and clear it.  A
 	generator body is a BLOCK whose home method frame is never on the stack it
 	runs on -- the body runs on a forked process -- so nothing in the walk below
@@ -6859,13 +6900,18 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	    past."
 	flushPending := [
 		pendingHome notNil ifTrue: [
-			| gname |
-			gname := BaseException ___pythonFrameNameFor___: pendingHome @env0:selector
-				of: pendingHome.
+			| gname gxCode |
+			"A generator expression's section ends in a ``<genexpr>'' frame with
+			the generator's code, as in the live walk (#2394)."
+			gxCode := BaseException ___genexprCodeOf___: flushGen.
+			gname := gxCode isNil
+				ifTrue: [BaseException ___pythonFrameNameFor___: pendingHome @env0:selector
+					of: pendingHome]
+				ifFalse: ['<genexpr>'].
 			((gname notNil) and: [pendingLine notNil]) ifTrue: [
 				self ___pushTracebackFrame___:
-						(self ___codeForMethod___: pendingHome name: gname ip: 0
-							aCode: aCode)
+						(gxCode ifNil: [self ___codeForMethod___: pendingHome name: gname ip: 0
+							aCode: aCode])
 					lineno: pendingLine
 					colno: nil endLineno: nil endColno: nil line: nil.
 				noteFrame @env0:value: nil.
@@ -6904,7 +6950,12 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		consumer's half with nothing pending, or the first consumer frame would
 		read as an already-unwound one (§9.11)."
 		(boundary notNil and: [boundary @env0:includes: i]) ifTrue: [
-			flushPending @env0:value].
+			"The section ending here is stashed level k, for boundary k."
+			flushGen := gens isNil
+				ifTrue: [nil]
+				ifFalse: [gens @env0:atOrNil: (boundary @env0:indexOf: i)].
+			flushPending @env0:value.
+			flushGen := nil].
 		meth := st @env0:at: i.
 		"Trailing nils pad the array -- the real frames end here."
 		meth isNil ifTrue: [
@@ -8070,7 +8121,8 @@ BaseException >> ___unbindCatchingTarget___: aTargetName [
 
 { #category : 'Grail-Traceback Building' }
 BaseException >> ___walkableStack___ [
-	"Answer { stackToWalk. boundaryIndicesOrNil }.
+	"Answer { stackToWalk. boundaryIndicesOrNil }, and with boundaries a third
+	element: the generator each stashed level ran, or nil, one per boundary.
 
 	Normally just _gsStack with no boundaries.  For an exception that escaped one
 	or more generator bodies, every stashed level is concatenated ahead of the
@@ -8082,11 +8134,14 @@ BaseException >> ___walkableStack___ [
 	a BLOCK whose home METHOD frame is not on the forked stack at all, so nothing
 	else ever would."
 
-	| levels sections combined boundaries |
+	| levels sections combined boundaries gens |
 	levels := BaseException ___generatorStackFor___: self.
 	levels isNil ifTrue: [^ { BaseException ___toPortableIps___: self _gsStack. nil }].
 	sections := OrderedCollection new.
 	levels do: [:each | sections add: each].
+	"Which generator each stashed level ran, read off its own frames: the
+	flush at its boundary names a generator expression by it (#2394)."
+	gens := levels collect: [:each | BaseException ___generatorOwningStack___: each].
 	sections add: (BaseException ___trimCapturedStack___: self _gsStack).
 	combined := OrderedCollection new.
 	combined add: 0.
@@ -8099,7 +8154,7 @@ BaseException >> ___walkableStack___ [
 	boundaries isEmpty ifFalse: [boundaries removeFirst].
 	"Every section here came from a _gsStack capture too, so one conversion of
 	the assembled array covers the stashed generator levels as well."
-	^ { BaseException ___toPortableIps___: combined asArray. boundaries asArray }
+	^ { BaseException ___toPortableIps___: combined asArray. boundaries asArray. gens asArray }
 
 ]
 
