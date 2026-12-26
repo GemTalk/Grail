@@ -11,8 +11,9 @@ at the token after the longest prefix that parses as an expression:
 of its own, raised while that expression is parsed, comes first, and so does
 the hint for a Python 2 ``print`` or ``exec``.
 
-Not covered: a bracket left open at the end of the source (#3244), and a
-conditional whose condition is followed by an operator or a dot (#3225).
+Not covered: a bracket left open at the end of the source (#3244).  A
+conditional whose condition is followed by an operator or a dot is in
+conditional_expected_else.py (#3225).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
