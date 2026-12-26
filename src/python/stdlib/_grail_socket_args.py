@@ -26,6 +26,10 @@ socket gets only values it can use:
 * descriptor() and fileno() read a file descriptor as socket.close(fd) and
   socket(fileno=fd) do: an index that fits a C long, cut to a C int, and
   for socket() not negative.
+* socket_args() is socket()'s family, type and proto, and the errno the
+  platform's socket() gives a combination GsSocket cannot make.
+* servbyname() and servbyport() are getservbyname()'s and getservbyport()'s
+  arguments; a number is not a service name, though GsSocket takes one.
 """
 
 import _socket
@@ -367,3 +371,103 @@ def getnameinfo(*args):
     if ':' not in host and len(sa) != 2:
         raise OSError("IPv4 sockaddr must be 2 tuple")
     return tuple(_socket.___nameinfo___(host, port, flags))
+
+
+# --- socket() -----------------------------------------------------------
+
+_SOCK_STREAM, _SOCK_DGRAM, _SOCK_RAW = 1, 2, 3
+_IPPROTO_TCP, _IPPROTO_UDP = 6, 17
+# Linux's SOCK_TYPE_MASK, SOCK_MAX and the two flags its socket() takes in
+# the type.  GsSocket sets close-on-exec on every socket it makes.
+_LINUX_TYPE_MASK, _LINUX_SOCK_MAX = 0xf, 11
+_LINUX_SOCK_NONBLOCK, _LINUX_SOCK_CLOEXEC = 0x800, 0x80000
+
+
+def _c_int(x):
+    # Argument Clinic's int converter, PyLong_AsInt.
+    n = _index(x)
+    if not -2 ** 31 <= n < 2 ** 31:
+        raise OverflowError("Python int too large to convert to C int")
+    return n
+
+
+def _refuse(name, strerror=None):
+    code = getattr(_errno, name)
+    cls = PermissionError if name == 'EPERM' else OSError
+    raise cls(code, strerror or _os.strerror(code))
+
+
+def socket_args(family, type, proto, inet6):
+    """sock_initobj's family, type and proto, then what the platform's
+    socket() says of them, as (family, type, proto, nonblocking).  -1 is
+    the default, AF_INET, SOCK_STREAM and 0.  GsSocket makes TCP and UDP
+    over IPv4 (and IPv6, inet6); for anything else this raises the OSError
+    the platform's socket() would.  Raw sockets need privilege CPython
+    usually lacks too: EPERM."""
+    family, type, proto = _c_int(family), _c_int(type), _c_int(proto)
+    family = _socket.AF_INET if family == -1 else family
+    type = _SOCK_STREAM if type == -1 else type
+    proto = 0 if proto == -1 else proto
+    if family == 1:
+        _refuse('EAFNOSUPPORT', 'AF_UNIX is not supported: GemStone GsSocket'
+                ' has no Unix-domain sockets')
+    if family not in (_socket.AF_INET, inet6):
+        _refuse('EAFNOSUPPORT')
+    nonblocking = False
+    if _GLIBC:
+        flags = type & ~_LINUX_TYPE_MASK
+        if flags & ~(_LINUX_SOCK_NONBLOCK | _LINUX_SOCK_CLOEXEC):
+            _refuse('EINVAL')
+        nonblocking = bool(flags & _LINUX_SOCK_NONBLOCK)
+        type &= _LINUX_TYPE_MASK
+        if type >= _LINUX_SOCK_MAX:
+            _refuse('EINVAL')
+    if type == _SOCK_RAW:
+        _refuse('EPERM')
+    if type not in (_SOCK_STREAM, _SOCK_DGRAM):
+        _refuse('ESOCKTNOSUPPORT' if _GLIBC else 'EPROTONOSUPPORT')
+    own = _IPPROTO_TCP if type == _SOCK_STREAM else _IPPROTO_UDP
+    if proto not in (0, own):
+        # Darwin names a protocol of the other type; Linux does not.
+        other = proto in (_IPPROTO_TCP, _IPPROTO_UDP)
+        _refuse('EPROTOTYPE' if other and not _GLIBC else 'EPROTONOSUPPORT')
+    return (family, type, proto, nonblocking)
+
+
+# --- services -----------------------------------------------------------
+
+def _str_arg(value, caller, n):
+    # The "s" format, numbered as PyArg numbers it.
+    if not isinstance(value, str):
+        raise TypeError("%s() argument %d must be str, not %s"
+                        % (caller, n, _arg_type_name(value)))
+    return _no_nul(value)
+
+
+def _numeric(name):
+    # The C library's getservbyname() reads the services database only;
+    # GsSocket's lookup also takes a number, so '80' was port 80.
+    text = name.strip(_SPACE)
+    return text.lstrip('+-').isdigit()
+
+
+def servbyname(name, *proto):
+    """getservbyname(name[, proto]): two strings, and a name that is a
+    number is not a service.  Answers the name to look up."""
+    _str_arg(name, 'getservbyname', 1)
+    if proto:
+        _str_arg(proto[0], 'getservbyname', 2)
+    if _numeric(name):
+        raise OSError("service/proto not found")
+    return name
+
+
+def servbyport(port, *proto):
+    """getservbyport(port[, proto]): the "i" format, 0-65535, and a string.
+    Answers the port."""
+    port = _int(port)
+    if proto:
+        _str_arg(proto[0], 'getservbyport', 2)
+    if not 0 <= port <= 0xffff:
+        raise OverflowError("getservbyport: port must be 0-65535.")
+    return port

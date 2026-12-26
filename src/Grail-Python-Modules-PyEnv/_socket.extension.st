@@ -363,7 +363,14 @@ _socket >> getservbyname: aName [
 
 { #category : 'Grail-Queries' }
 _socket >> getservbyname: aName _: proto [
+	"getservbyname(name[, proto]): two strings, checked as CPython checks them
+	(_grail_socket_args.servbyname), where bytes or None were 'not found'.
+	A name that is a number is not a service: GsSocket's lookup reads '80'
+	as port 80, the C library's getservbyname() does not."
+
 	| port |
+	PyRawSocket ___socketArgs___: #servbyname
+		with: (proto @env0:isNil ifTrue: [{ aName }] ifFalse: [{ aName . proto }]).
 	port := [proto @env0:isNil
 		ifTrue: [GsSocket @env0:getServicePortByName: aName @env0:asString]
 		ifFalse: [GsSocket @env0:getServicePortByName: aName @env0:asString
@@ -383,14 +390,22 @@ _socket >> getservbyport: aPort [
 
 { #category : 'Grail-Queries' }
 _socket >> getservbyport: aPort _: proto [
-	| name |
+	"getservbyport(port[, proto]): the port a C int in 0-65535 (OverflowError
+	outside it) and proto a string (_grail_socket_args.servbyport); -1, a
+	float or None were 'not found'.  GsSocket answers the number itself for a
+	port with no service -- '0' -- where the C library finds none."
+
+	| port name |
+	port := PyRawSocket ___socketArgs___: #servbyport
+		with: (proto @env0:isNil ifTrue: [{ aPort }] ifFalse: [{ aPort . proto }]).
 	name := [proto @env0:isNil
-		ifTrue: [GsSocket @env0:getServiceNameByPort: aPort]
-		ifFalse: [GsSocket @env0:getServiceNameByPort: aPort
+		ifTrue: [GsSocket @env0:getServiceNameByPort: port]
+		ifFalse: [GsSocket @env0:getServiceNameByPort: port
 					withProtocol: proto @env0:asString]]
 		@env0:on: Error do: [:e | e @env0:return: nil].
-	name @env0:isNil ifTrue: [
-		^ OSError ___signal___: 'port/proto not found'].
+	(name @env0:isNil
+		or: [name @env0:asString @env0:= port @env0:printString])
+			ifTrue: [^ OSError ___signal___: 'port/proto not found'].
 	^ name @env0:asString
 
 ]
