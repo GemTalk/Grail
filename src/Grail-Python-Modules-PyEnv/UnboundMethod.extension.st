@@ -901,12 +901,13 @@ UnboundMethod >> ___docForClass___: aClass [
 
 { #category : 'Grail-Error Messages' }
 UnboundMethod >> ___doesNotApplyMessageFor: anObject [
-	"descr_check's words (Objects/descrobject.c:80-90)."
+	"descr_check's words (Objects/descrobject.c:80-90), naming anObject's type
+	by its tp_name: 'type' for a class, whose Smalltalk class has no __name__."
 
 	^ 'descriptor ''' @env0:, selector @env0:asString
 		@env0:, ''' for ''' @env0:, self @env0:___descriptorTypeName___
 		@env0:, ''' objects doesn''t apply to a '''
-		@env0:, anObject @env0:class @env1:__name__ @env0:asString @env0:, ''' object'
+		@env0:, anObject ___pyTypeNameForError___ @env0:asString @env0:, ''' object'
 
 ]
 
@@ -1958,12 +1959,13 @@ UnboundMethod >> ___refusesForeignSlotReceiver___: anObject [
 
 { #category : 'Grail-Error Messages' }
 UnboundMethod >> ___requiresMessageFor: anObject [
-	"wrapperdescr_call's words (Objects/descrobject.c:556-562)."
+	"wrapperdescr_call's words (Objects/descrobject.c:556-562), naming
+	anObject's type by its tp_name, as ___doesNotApplyMessageFor: does."
 
 	^ 'descriptor ''' @env0:, selector @env0:asString
 		@env0:, ''' requires a ''' @env0:, self @env0:___descriptorTypeName___
 		@env0:, ''' object but received a '''
-		@env0:, anObject @env0:class @env1:__name__ @env0:asString @env0:, ''''
+		@env0:, anObject ___pyTypeNameForError___ @env0:asString @env0:, ''''
 
 ]
 

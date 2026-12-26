@@ -382,7 +382,10 @@ UnboundMethod >> ___signalUnresolvedFor___: obj kw: keywords [
 	(self @env1:___isPythonClass___: self @env1:___pyOwnerClass___) ifTrue: [
 		^ AttributeError @env1:___signal___: 'type object ''' , definingClass name asString
 			, ''' has no method ''' , selector , ''''].
-	(obj isKindOf: definingClass) ifFalse: [^ self @env1:___signalDescriptorMismatch___: obj].
+	"A class is an instance of type to Python, not to Smalltalk: ask as a call
+	does, or ``type.__instancecheck__(int)'' read int as another type's object."
+	((obj isKindOf: definingClass) or: [self @env1:___appliesTo___: obj])
+		ifFalse: [^ self @env1:___signalDescriptorMismatch___: obj].
 	(keywords notNil and: [keywords isEmpty not]) ifTrue: [
 		^ TypeError @env1:___signal___: self ___descriptorQualifiedName___
 			, '() takes no keyword arguments'].
