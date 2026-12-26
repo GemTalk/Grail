@@ -300,6 +300,26 @@ UnboundMethod >> ___descriptorTypeName___ [
 ]
 
 { #category : 'Grail-Python Names' }
+UnboundMethod >> ___isAboutItsClass___ [
+	"Is this one of the dunders whose first argument is a CLASS, whichever
+	class defines it?  __new__ is the class to make, and CPython makes
+	__init_subclass__ and __class_getitem__ implicit classmethods; Grail
+	compiles some of them instance side and runs them with the class as
+	receiver -- ``set[int]'' is set >> __class_getitem__: run on set, by
+	Metaclass3 >> ___grailClassGetitemDispatch___:.  The same names as
+	Behavior >> ___grailForwardsDunder___: keeps off instances, less
+	__get__.  Matched within the selector, which spells the arguments:
+	``__class_getitem__:'', ``___new__:kw:''."
+
+	| s |
+	s := selector asString.
+	^ #('__new__' '__init_subclass__' '__class_getitem__'
+		'__subclasshook__' '__prepare__')
+		anySatisfy: [:each | s includesString: each]
+
+]
+
+{ #category : 'Grail-Python Names' }
 UnboundMethod >> ___isBuiltinTypeMethod___ [
 	"Is this a method of one of CPython's BUILT-IN types -- str.join, set.add,
 	object.__init__, type.mro -- which CPython makes a descriptor?  Its owner
