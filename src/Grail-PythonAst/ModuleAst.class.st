@@ -983,7 +983,11 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 					ifFalse: ['''yield'' outside function'])
 				node: node].
 		(fnSym isKindOf: Symbol) ifFalse: [
-			^ self ___syntaxError___: '''yield'' inside ' , fnSym node: node]].
+			^ self ___syntaxError___: '''yield'' inside ' , fnSym node: node].
+		"A yield's value is star_expressions, so a LONE starred one is refused
+		as an assignment's is: ``yield *a''; ``yield *a, b'' is a tuple."
+		((node isKindOf: YieldAst) and: [node value isKindOf: StarredAst]) ifTrue: [
+			^ self ___syntaxError___: 'can''t use starred expression here' node: node value]].
 	(node isKindOf: NonlocalAst) ifTrue: [
 		fnSym == #module ifTrue: [
 			^ self ___syntaxError___: 'nonlocal declaration not allowed at module level'
@@ -1022,6 +1026,11 @@ ModuleAst class >> ___validateContext___: node fn: fnSym loop: inLoop scopes: sc
 	(node isKindOf: WithItemAst) ifTrue: [
 		node optional_vars ifNotNil: [:target | self ___validateStarredTarget___: target]].
 	(node isKindOf: ForAst) ifTrue: [
+		"So is a for loop's iterable, star_expressions too: ``for x in *y:''.
+		CPython's code generator reads the iterable before the target, so its
+		error comes first: ``for *a in *b:''."
+		(node iter isKindOf: StarredAst) ifTrue: [
+			^ self ___syntaxError___: 'can''t use starred expression here' node: node iter].
 		self ___validateStarredTarget___: node target.
 		self ___validateContext___: node target fn: fnSym loop: inLoop scopes: scopes.
 		self ___validateContext___: node iter fn: fnSym loop: inLoop scopes: scopes.

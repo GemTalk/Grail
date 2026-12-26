@@ -3169,6 +3169,15 @@ PythonParser >> ___parseAnnotation___: isFunctionLocal [
 	co_freevars and in its locals() (test_future_stmt
 	test_annotations_symbol_table_pass)."
 
+	^ self ___parseAnnotation___: isFunctionLocal parsing: [self parseExpression]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseAnnotation___: isFunctionLocal parsing: aBlock [
+	"___parseAnnotation___:, with aBlock to parse the annotation itself: a
+	``*args'' annotation is CPython's star_expression (``*args: *Ts'')."
+
 	| saved annotation |
 	(futureAnnotations == true or: [isFunctionLocal]) ifFalse: [
 		"Evaluated, by the annotate function CPython 3.14 compiles for the def or
@@ -3176,12 +3185,12 @@ PythonParser >> ___parseAnnotation___: isFunctionLocal [
 		nested scope reads, and this scope makes a cell of one it binds
 		(popScope) -- ``def g(a: outer)'' in bar makes outer one of bar's
 		co_cellvars."
-		annotation := self parseExpression.
+		annotation := aBlock value.
 		self ___noteScopeReadsIn___: annotation bound: IdentitySet new.
 		^ annotation].
 	saved := unevaluatedAnnotationDepth.
 	unevaluatedAnnotationDepth := readStack size.
-	annotation := [self parseExpression] ensure: [unevaluatedAnnotationDepth := saved].
+	annotation := aBlock ensure: [unevaluatedAnnotationDepth := saved].
 	futureAnnotations == true ifFalse: [
 		self ___noteNestedScopeReadsIn___: annotation bound: IdentitySet new nested: false].
 	^ annotation
@@ -3224,6 +3233,13 @@ PythonParser >> ___parseDictOrSetDisplay___ [
 
 	first := self ___parseLeadingStarExpression___.
 	self ___checkStrayEquals___: first.
+
+	"A dict key is CPython's expression, never starred, so after a starred
+	first element only a set display goes on: ``{*a: 1}'' and ``{*a: 1 for x
+	in a}'' are invalid syntax at the colon.  A later key is refused at its
+	star, by parseExpression: ``{3: 4, *a: 1}''."
+	((first isKindOf: StarredAst) and: [self atOp: ':']) ifTrue: [
+		^ self ___invalidSyntaxAt___: self peek].
 
 	"Dict: key : value"
 	(self matchOp: ':') ifTrue: [
@@ -3492,16 +3508,13 @@ PythonParser >> ___parseListDisplay___ [
 PythonParser >> ___parseNotOperand___: isBinary [
 	"The operand of a ``not'' after an operator, for ___rejectNotOperand___:,
 	which only needs to know where it ends: an inversion after a binary
-	operator, a factor after a unary one.  Neither can be starred, although
-	parseAtom builds a StarredAst wherever an atom may stand, so a star is
-	refused at its head, after any ``not''s of an inversion: ``3 + not *x''
-	and ``3 + not not *x'' have no operand."
+	operator, a factor after a unary one.  Neither can be starred, and
+	parseAtom refuses a star at its head, after any ``not''s of an inversion:
+	``3 + not *x'' and ``3 + not not *x'' have no operand."
 
 	isBinary ifFalse: [
-		self ___rejectStarredOperand___.
 		^ self parseFactor].
 	[self atKeyword: 'not'] whileTrue: [self advance].
-	self ___rejectStarredOperand___.
 	^ self parseInversion
 
 ]
@@ -3650,8 +3663,8 @@ PythonParser >> ___parseReturnAnnotation___ [
 	while it parses the expression: ``-> f(a b):''.  So does the legacy print
 	hint, tried before the colon is: ``-> print x:''.
 
-	The expression is CPython's, which is never starred, although parseAtom
-	builds a StarredAst wherever an atom may stand: ``-> *a:'' has none."
+	The expression is CPython's, which is never starred: ``-> *a:'' has
+	none, and its error is at the arrow, not at the star."
 
 	| arrow start failedAt annotation last |
 	arrow := self lastToken.
@@ -3868,7 +3881,6 @@ PythonParser >> ___parseTypeParam___ [
 		start := position.
 		(kind = 1 and: [self matchOp: '*'])
 			ifTrue: [
-				self ___rejectStarredOperand___.
 				self parseBitwiseOr]
 			ifFalse: [self ___parseUnstarred___].
 		self ___requireVersion___: 13 for: 'Type parameter defaults are'.
@@ -4290,17 +4302,6 @@ PythonParser >> ___rejectNotOperand___: isBinary [
 	end isNil ifTrue: [^ self ___invalidSyntaxAt___: notTok].
 	^ self ___syntaxError___: '''not'' after an operator must be parenthesized'
 		from: notTok to: end
-
-]
-
-{ #category : 'Grail-parsing' }
-PythonParser >> ___rejectStarredOperand___ [
-	"An operand cannot be starred: ``1 + *2'' is invalid syntax at the star.
-	parseAtom builds a StarredAst wherever an atom may stand, which the star-
-	aware callers (assignment targets, displays, calls, subscripts) rely on, so
-	the refusal is made here, after an operator, where no star is legal."
-
-	(self atOp: '*') ifTrue: [^ self ___invalidSyntaxAt___: self peek]
 
 ]
 
@@ -6575,16 +6576,12 @@ PythonParser >> parseAtom [
 		^self parseDictOrSetDisplay
 	].
 
-	"Starred expression"
-	(tok isOp: '*') ifTrue: [
-		| value |
-		self advance.
-		value := self parsePrimary.
-		^StarredAst new
-			value: value;
-			ctx: self loadCtx;
-			from: tok to: self lastToken ; yourself
-	].
+	"A star is no atom either.  CPython's grammar admits a starred expression
+	only where a rule names one -- star_expressions, a display's elements, a
+	call's arguments, a subscript, a star target -- and each of those parsers
+	takes the ``*'' itself.  So one met here is where no star can be:
+	``not *a'', ``if *a:'', ``[x for x in *y]'', ``{*a: 1}'' are invalid
+	syntax at the star, and it falls through to the end of this method."
 
 	"A yield expression is no atom.  CPython's grammar admits one only as a
 	statement, as the right-hand side of an assignment, and as a whole
@@ -6645,7 +6642,6 @@ PythonParser >> parseBitwiseAnd [
 	[self atOp: '&'] whileTrue: [
 		| right |
 		self advance.
-		self ___rejectStarredOperand___.
 		right := self parseShift.
 		left := BinOpAst new
 			left: left;
@@ -6667,7 +6663,6 @@ PythonParser >> parseBitwiseOr [
 	[self atOp: '|'] whileTrue: [
 		| right |
 		self advance.
-		self ___rejectStarredOperand___.
 		right := self parseBitwiseXor.
 		left := BinOpAst new
 			left: left;
@@ -6689,7 +6684,6 @@ PythonParser >> parseBitwiseXor [
 	[self atOp: '^'] whileTrue: [
 		| right |
 		self advance.
-		self ___rejectStarredOperand___.
 		right := self parseBitwiseAnd.
 		left := BinOpAst new
 			left: left;
@@ -7068,7 +7062,6 @@ PythonParser >> parseComparison [
 	[self peekComparisonOp notNil] whileTrue: [
 		| op right |
 		op := self parseComparisonOp.
-		self ___rejectStarredOperand___.
 		right := self parseBitwiseOr.
 		ops add: op.
 		comparators add: right.
@@ -7574,7 +7567,6 @@ PythonParser >> parseFactor [
 	(tok notNil and: [tok isOp: '+']) ifTrue: [
 		| operand |
 		self advance.
-		self ___rejectStarredOperand___.
 		self ___rejectNotOperand___: false.
 		operand := self parseFactor.
 		^UAddAst new
@@ -7584,7 +7576,6 @@ PythonParser >> parseFactor [
 	(tok notNil and: [tok isOp: '-']) ifTrue: [
 		| operand |
 		self advance.
-		self ___rejectStarredOperand___.
 		self ___rejectNotOperand___: false.
 		operand := self parseFactor.
 		^USubAst new
@@ -7594,7 +7585,6 @@ PythonParser >> parseFactor [
 	(tok notNil and: [tok isOp: '~']) ifTrue: [
 		| operand |
 		self advance.
-		self ___rejectStarredOperand___.
 		self ___rejectNotOperand___: false.
 		operand := self parseFactor.
 		^InvertAst new
@@ -9358,7 +9348,6 @@ PythonParser >> parsePower [
 	(self atOp: '**') ifTrue: [
 		| right |
 		self advance.
-		self ___rejectStarredOperand___.
 		right := self parseFactor.
 		^BinOpAst new
 			left: left;
@@ -9470,7 +9459,6 @@ PythonParser >> parseShift [
 		| opTok opClass right |
 		opTok := self advance.
 		opClass := opTok value = '<<' ifTrue: [LShiftAst] ifFalse: [RShiftAst].
-		self ___rejectStarredOperand___.
 		right := self parseSum.
 		left := BinOpAst new
 			left: left;
@@ -9558,8 +9546,8 @@ PythonParser >> parseSingleParamWithAnnotations: allowAnnotations starred: isVar
 
 	Only ``*args'' may have a starred annotation (PEP 646's star_annotation,
 	``*args: *Ts''); on any other parameter the star is invalid syntax, as it
-	is in ``x: *b''.  parseAtom builds a StarredAst wherever an atom may stand,
-	so the refusal is made here."
+	is in ``x: *b''.  The annotation is a star_expression, which parseAtom does
+	not read, so the refusal is made here and the star is parseStarExpression's."
 
 	| nameTok annotation argName |
 	nameTok := self expectType: #NAME.
@@ -9567,7 +9555,8 @@ PythonParser >> parseSingleParamWithAnnotations: allowAnnotations starred: isVar
 	(allowAnnotations and: [self matchOp: ':']) ifTrue: [
 		(isVarPositional not and: [self atOp: '*']) ifTrue: [
 			^ self ___invalidSyntaxAt___: self peek].
-		annotation := self ___parseAnnotation___: false.
+		annotation := self ___parseAnnotation___: false
+			parsing: [self parseStarExpression].
 	].
 	argName := nameTok value asSymbol.
 	argName = #'_' ifTrue: [argName := #'___unused___'].
@@ -9624,7 +9613,6 @@ PythonParser >> parseSliceOrExpr [
 	self advance. "consume ':'"
 	upper := nil.
 	((self atOp: ':') or: [(self atOp: ']') or: [self atOp: ',']]) ifFalse: [
-		self ___rejectStarredOperand___.
 		upper := self parseExpression.
 	].
 
@@ -9632,7 +9620,6 @@ PythonParser >> parseSliceOrExpr [
 	step := nil.
 	(self matchOp: ':') ifTrue: [
 		((self atOp: ']') or: [self atOp: ',']) ifFalse: [
-			self ___rejectStarredOperand___.
 			step := self parseExpression.
 		].
 	].
@@ -9873,7 +9860,6 @@ PythonParser >> parseSum [
 		| opTok opClass right |
 		opTok := self advance.
 		opClass := opTok value = '+' ifTrue: [AddAst] ifFalse: [SubAst].
-		self ___rejectStarredOperand___.
 		self ___rejectNotOperand___: true.
 		right := self parseTerm.
 		left := BinOpAst new
@@ -9898,7 +9884,6 @@ PythonParser >> parseTerm [
 		| opTok opClass right |
 		opTok := self advance.
 		opClass := self operatorClassFor: opTok value.
-		self ___rejectStarredOperand___.
 		self ___rejectNotOperand___: true.
 		right := self parseFactor.
 		(opTok isOp: '@') ifTrue: [self ___requireVersion___: 5 for: 'The ''@'' operator is'].
@@ -10191,8 +10176,10 @@ PythonParser >> parseWithItem [
 	startTok := self peek.
 	expr := self parseExpression.
 	optVars := nil.
+	"The target is CPython's star_target, so ``with a as *b:'' reads one, for
+	ModuleAst's ___validateStarredTarget___: to refuse."
 	(self matchKeyword: 'as') ifTrue: [
-		optVars := self parsePrimary.
+		optVars := self parseStarTarget.
 		self setStoreCtx: optVars.
 	].
 	^WithItemAst new
