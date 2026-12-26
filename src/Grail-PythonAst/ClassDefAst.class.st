@@ -2423,6 +2423,55 @@ ClassDefAst >> ___emitExecutionRecordOf___: anAnnotation on: e [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___emitFirstLinenoStoreElsewhere___: firstLine on: e [
+	"``__firstlineno__ = firstLine'' for a class body that declared the name
+	``global'' or ``nonlocal'' (#3162).
+
+	CPython's compiler stores __firstlineno__ as an ordinary name at the top of
+	the class body, so the declaration sends the store to the module or the
+	enclosing function, and the class gets no entry:
+
+	    def outer():
+	        __firstlineno__ = 1
+	        class C:
+	            nonlocal __firstlineno__
+	        return '__firstlineno__' in C.__dict__, __firstlineno__   # (False, 3)
+
+	inspect.getsource(C) then raises OSError, as test_inspect's
+	test_getsource_on_class_without_firstlineno asserts.
+
+	A synthesized assignment, emitted as the body loop emits a written one of a
+	declared name (the flush in printSmalltalkRuntimeWith:): through the
+	statement's own emit, with no class-body runtime class, and for a nonlocal
+	only where the name is an assignable temp, followed by the write-back the
+	IR class helper needs.  Built here and never put in the body, because
+	ast.parse answers this tree.  Positioned at the class statement, as the IR
+	path stamps every node it emits."
+
+	| target stmt nonlocal savedRuntimeClass |
+	target := NameAst with: #'__firstlineno__'.
+	target ctx: StoreAst basicNew.
+	stmt := AssignAst new
+		targets: (OrderedCollection with: target);
+		value: (ConstantAst new value: firstLine; kind: nil; yourself);
+		yourself.
+	stmt setParent: body.
+	stmt setPositionFrom: self.
+	target setPositionFrom: self.
+	stmt value setPositionFrom: self.
+	nonlocal := self ___classBodyDeclaresNonlocal___: #'__firstlineno__'.
+	(nonlocal and: [(self ___nonlocalTargetIsAssignableHere___: #'__firstlineno__') not])
+		ifTrue: [^ self].
+	savedRuntimeClass := CallAst classBodyRuntimeClass.
+	CallAst classBodyRuntimeClass: nil.
+	[e statementNode: stmt.
+	 nonlocal ifTrue: [self ___emitCarriedNonlocalWriteBack___: stmt targets on: e]]
+		ensure: [CallAst classBodyRuntimeClass: savedRuntimeClass].
+	e newline
+
+]
+
 { #category : 'Grail-code generation' }
 ClassDefAst >> ___emitHeaderMetaclassOn___: e [
 	"The header's ``metaclass'' value, read from the temp printClassHeaderOn:
@@ -10384,16 +10433,21 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	``self.X'' stores in the body's functions (___staticAttributeNames___).
 	Stored as the class's own attributes, which is what makes them readable,
 	inheritable through the class chain and listed in __dict__; a type() class
-	gets neither, as in CPython."
+	gets neither, as in CPython.  A body that declares ``__firstlineno__''
+	global or nonlocal gets no entry either: the line goes to that binding
+	(___emitFirstLinenoStoreElsewhere___:on:)."
 	[ | firstLine attrs |
 	firstLine := self beginLine.
 	decorator_list isNil ifFalse: [
 		decorator_list do: [:deco |
 			((deco isKindOf: AbstractLocationNode) and: [deco beginLine notNil])
 				ifTrue: [firstLine := firstLine min: deco beginLine]]].
-	e statement: [
-		e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
-			with: {[e symbol: '__firstlineno__']. [e integer: firstLine]}].
+	(self ___classBodyDeclaresElsewhere___: #'__firstlineno__')
+		ifTrue: [self ___emitFirstLinenoStoreElsewhere___: firstLine on: e]
+		ifFalse: [
+			e statement: [
+				e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
+					with: {[e symbol: '__firstlineno__']. [e integer: firstLine]}]].
 	attrs := self ___staticAttributeNames___.
 	e statement: [
 		e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
