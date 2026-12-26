@@ -560,7 +560,12 @@ PyRawSocket >> ___init__: positional kw: kwargs [
 		adopted @env0:isNil ifTrue: [^ self ___raiseErrno___: 9].
 		kind := typeOf value: adopted.
 		kind @env0:isNil ifTrue: [
-			^ self ___raiseLastErrnoOf___: adopted else: 'socket(fileno=...) failed']].
+			^ self ___raiseLastErrnoOf___: adopted else: 'socket(fileno=...) failed'].
+		"The GsSocket owns the descriptor now.  One _socket.dup made was
+		os's, for os.close to take back; left there, os.close would close it
+		under the GsSocket, whose close would then close whatever reused the
+		number."
+		os ___openFds @env0:remove: fd ifAbsent: [nil]].
 	self @env0:___setSock: adopted
 		family: (family @env0:ifNil: [2])
 		type: (type @env0:ifNil: [kind])
