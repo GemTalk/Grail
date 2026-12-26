@@ -102,11 +102,11 @@ os class >> ___fdCallouts [
 	fixed three-argument declaration would hand open() a garbage mode.
 
 	The key is VERSIONED, and bumped when a callout is added (v2: fsync, v3:
-	times and sysconf, v4: uname, v5: umask, v6: fcntl), so a session that cached the
-	older table does not answer nil for the new one."
+	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename), so a session
+	that cached the older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v6'
+		@env0:at: #'Grail_os_fd_callouts_v7'
 		ifAbsentPut: [ | lib d |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -144,6 +144,8 @@ os class >> ___fdCallouts [
 				result: #'int32' args: #(#'ptr' #'ptr')).
 			d @env0:at: #mkdir put: (CCallout @env0:library: lib name: 'mkdir'
 				result: #'int32' args: #(#'ptr' #'uint32')).
+			d @env0:at: #rename put: (CCallout @env0:library: lib name: 'rename'
+				result: #'int32' args: #(#'ptr' #'ptr')).
 			d @env0:at: #times put: (CCallout @env0:library: lib name: 'times'
 				result: #'int64' args: #(#'ptr')).
 			d @env0:at: #sysconf put: (CCallout @env0:library: lib name: 'sysconf'
@@ -1054,6 +1056,37 @@ os >> ___isPathLike___: anObject [
 
 ]
 
+{ #category : 'Grail-File and Directory Operations' }
+os >> ___isShellExpandedPath___: aPath [
+	"Whether GemStone's server-file primitives would reach a file other than
+	the one aPath names (#2781).  They run their argument through
+	HostExpandFileName, which replaces ``$NAME'' and ``${NAME}'' with that
+	environment variable (with nothing when it is unset) and drops every
+	double quote; no escape reaches the real name.  So ``a$b'' reached ``a'',
+	and a name with a double quote either side of dq reached plain dq:
+
+	    os.remove(d + '/a$b')       removed d/a, and answered normally
+	    os.rmdir, os.mkdir, open()  likewise, for a quoted name
+
+	The operations that create, remove or rename such a path go to libc
+	instead, which takes it as written.  stat and the directory listing do
+	not expand, so the predicates, listdir, scandir and chdir need nothing.
+
+	The test is for the two characters.  _expandFilename:isClient: is no
+	oracle: it also resolves symbolic links, so it differs from an ordinary
+	path too.  A bytes path and a surrogate-escaped str are tested on their
+	bytes."
+
+	| bytes |
+	(aPath @env0:isKindOf: CharacterCollection) ifTrue: [
+		^ (aPath @env0:includesValue: $$) or: [aPath @env0:includesValue: $"]].
+	((aPath @env0:isKindOf: ByteArray) or: [aPath isKindOf: PyStrSurrogate])
+		ifFalse: [^ false].
+	bytes := self ___pathBytes___: aPath.
+	^ (bytes @env0:includes: 36) or: [bytes @env0:includes: 34]
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___isStrOrBytes___: anObject [
 	"A str or bytes as os.fspath means it.  AbstractPyStr counts: a str holding
@@ -1113,7 +1146,10 @@ os >> ___makedirsOf___: path [
 	String protocol, which a ByteArray answers with an uncatchable
 	ArgumentTypeError and a PyStrSurrogate does not have.  This is CPython's
 	own recursion over os.path.split instead, and keeps makedirs:'s rule of
-	creating only what is missing."
+	creating only what is missing.
+
+	A str the primitives would expand comes here too: os.path.exists and
+	isdir rest on stat, which does not expand, and mkdir: takes it to libc."
 
 	| osPath parts head tail |
 	osPath := os_path instance.
@@ -1244,7 +1280,11 @@ os >> ___primPath___: aPath [
 
 { #category : 'Grail-File and Directory Operations' }
 os >> ___refuseShellExpandedPath___: aPath for: anOperation [
-	"Raise rather than let a DESTRUCTIVE operation act on a path other than the
+	"No longer sent: remove, rename and rmdir now take such a path to libc,
+	which addresses it as written (___isShellExpandedPath___:, #2781).  Kept
+	while rowan/needs-newer-rowan.txt lists env1_removal.
+
+	Raise rather than let a DESTRUCTIVE operation act on a path other than the
 	one the caller named.
 
 	GemStone's server-file primitives run their argument through shell-style
@@ -2863,8 +2903,13 @@ os >> makedirs: aPath [
 
 	| parts currentPath sep path |
 	path := self ___fsPathChecked___: aPath for: 'mkdir' arg: 'path'.
-	((path @env0:isKindOf: ByteArray) or: [path isKindOf: PyStrSurrogate])
-		ifTrue: [^ self ___makedirsOf___: path].
+	"A path the primitive would expand goes the same way as bytes: the
+	existence probe below is GsFile's, and expanding, so a component with a
+	double quote in it was answered for the name without it, and created
+	under that name (___isShellExpandedPath___:)."
+	((path @env0:isKindOf: ByteArray)
+		or: [(path isKindOf: PyStrSurrogate) or: [self ___isShellExpandedPath___: path]])
+			ifTrue: [^ self ___makedirsOf___: path].
 	sep := '/'.
 	parts := $/ @env0:split: path.
 	currentPath := ''.
@@ -2911,6 +2956,11 @@ os >> mkdir: aPath _: mode [
 
 	| result path |
 	path := self ___fsPathChecked___: aPath for: 'mkdir' arg: 'path'.
+	(self ___isShellExpandedPath___: path) ifTrue: [
+		self ___libc: #mkdir
+			with: { self ___cPathFor: path. (self ___asCInt: mode) @env0:bitAnd: 16rFFFFFFFF }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ None].
 	result := GsFile @env0:createServerDirectory: (self ___primPath___: path) mode: mode.
 	result == nil ifTrue: [self ___signalDirectoryNotCreated: path].
 	^ None
@@ -3081,9 +3131,14 @@ os >> remove: aPath [
 
 	| result path |
 	path := self ___fsPathChecked___: aPath for: 'remove' arg: 'path'.
-	"BEFORE the existence check, which is itself expanding and would otherwise
-	report on whatever the expansion names -- see ___refuseShellExpandedPath___."
-	self ___refuseShellExpandedPath___: path for: 'remove'.
+	"A path the primitive would expand is unlink(2)'s, which takes it as
+	written (___isShellExpandedPath___:).  BEFORE the existence check below,
+	whose answer would not matter: the primitive removed whatever the
+	expansion named."
+	(self ___isShellExpandedPath___: path) ifTrue: [
+		self ___libc: #unlink with: { self ___cPathFor: path }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ None].
 	"lstat, not exists: ``exists'' FOLLOWS a symlink, so a DANGLING one -- a
 	link whose target is gone, which is legal and which os.symlink can create
 	deliberately -- looked absent and raised FileNotFoundError instead of being
@@ -3107,10 +3162,15 @@ os >> rename: anOldPath _: aNewPath [
 	| result oldPath newPath |
 	oldPath := self ___fsPathChecked___: anOldPath for: 'rename' arg: 'src'.
 	newPath := self ___fsPathChecked___: aNewPath for: 'rename' arg: 'dst'.
-	"Both ends: a rename can destroy the destination as surely as remove does,
-	and an expanded SOURCE renames a file the caller never named."
-	self ___refuseShellExpandedPath___: oldPath for: 'rename'.
-	self ___refuseShellExpandedPath___: newPath for: 'rename'.
+	"Either end the primitive would expand makes it rename(2)'s: a rename can
+	destroy the destination as surely as remove does, and an expanded SOURCE
+	renames a file the caller never named (___isShellExpandedPath___:)."
+	((self ___isShellExpandedPath___: oldPath) or: [self ___isShellExpandedPath___: newPath])
+		ifTrue: [
+			self ___libc: #rename
+				with: { self ___cPathFor: oldPath. self ___cPathFor: newPath }
+				ifFail: [:errno | ^ self ___signalErrno: errno filename: oldPath filename2: newPath].
+			^ None].
 	result := GsFile @env0:renameFileOnServer: (self ___primPath___: oldPath) to: (self ___primPath___: newPath).
 	result == 0 ifTrue: [^ None].
 	(result @env0:isKindOf: SmallInteger) ifFalse: [
@@ -3135,7 +3195,10 @@ os >> rmdir: aPath [
 
 	| result path |
 	path := self ___fsPathChecked___: aPath for: 'rmdir' arg: 'path'.
-	self ___refuseShellExpandedPath___: path for: 'rmdir'.
+	(self ___isShellExpandedPath___: path) ifTrue: [
+		self ___libc: #rmdir with: { self ___cPathFor: path }
+			ifFail: [:errno | ^ self ___signalErrno: errno filename: path].
+		^ None].
 	result := GsFile @env0:removeServerDirectory: (self ___primPath___: path).
 	result == nil ifTrue: [^ self ___signalDirectoryNotRemoved: path].
 	^ None

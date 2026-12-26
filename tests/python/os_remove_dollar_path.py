@@ -12,12 +12,10 @@ down a working fallback, and nothing is lost; when it names a REAL file, that
 file is destroyed and nothing is reported.  Every check below therefore plants a
 DECOY at the expanded path -- without one the bug cannot be observed at all.
 
-THE INVARIANTS ARE WRITTEN TO HOLD IN BOTH IMPLEMENTATIONS, because the two are
-allowed to differ here and only the safety property is common:
-
-    CPython  removes a$b, leaves the decoy alone.
-    Grail    refuses with OSError, leaves BOTH alone -- it has no primitive
-             that can address the path, so declining is the whole fix.
+THE INVARIANTS ARE WRITTEN TO ALLOW A REFUSAL as well as CPython's answer,
+because Grail refused such a path with OSError, leaving both files alone, until
+it could address it.  Since #2781 Grail takes the path to libc, which does not
+expand it, and removes a$b as CPython does.
 
 What neither may do is return normally having removed neither, or touch the
 decoy.  Those are the checks.
