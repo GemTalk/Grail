@@ -38,6 +38,53 @@ ForAst >> ___drainGuardedStepFor___: iterTemp [
 ]
 
 { #category : 'Grail-IR Codegen' }
+ForAst >> ___emitIRForElementsOf___: aTarget source: aSourceBlock holder: holderSym on: aBuilder [
+	"The elements of a tuple or list target, read from the holder named
+	holderSym, which aSourceBlock reads.  The element reads -- the star arm
+	included -- are the comprehension clause's too, so they live in one
+	place: AbstractNode >> ___emitIRSequenceElementsOf___:source:on:do:.  A
+	nested tuple or list gets a holder of its own, named after this one
+	(___emitIRForNestedUnpack___:source:holder:on:); any other leaf is
+	stored by ___emitIRForUnpack___:source:on:."
+
+	^ self ___emitIRSequenceElementsOf___: aTarget source: aSourceBlock on: aBuilder
+		do: [:leaf :src |
+			((leaf isKindOf: TupleAst) or: [leaf isKindOf: ListAst])
+				ifTrue: [self ___emitIRForNestedUnpack___: leaf source: src
+					holder: (holderSym , '_n') asSymbol on: aBuilder]
+				ifFalse: [self ___emitIRForUnpack___: leaf source: src on: aBuilder]]
+
+]
+
+{ #category : 'Grail-IR Codegen' }
+ForAst >> ___emitIRForNestedUnpack___: aTarget source: aSourceBlock holder: holderSym on: aBuilder [
+	"The IR twin of ___emitNestedUnpackOn:target:source:holder:depth:: a
+	tuple or list nested in the loop's target is read into a holder of its
+	own, checked as the item is, and unpacked from there (#3277):
+
+	    ___item0____n := (___item0___ __getitem__: 0).
+	    ___item0____n := ___item0____n ___unpackCheck___: 2 star: false after: 0.
+	    a := ___item0____n __getitem__: 0.  b := ___item0____n __getitem__: 1.
+	    ___item0____n := nil.
+
+	The holder is a METHOD temp, as the item temp is, where the text's is a
+	block temp.  So it is released after the leaves are stored, as an
+	assignment's holder is (AbstractNode >> ___emitIRUnpack___:from:holder:
+	on:): it would otherwise keep the value, and every element of it,
+	reachable until the method returns."
+
+	| holderLeaf |
+	holderLeaf := (aBuilder leafFor: holderSym) ifNil: [aBuilder tempNamed: holderSym].
+	aBuilder add: (aBuilder assign: holderLeaf from: aSourceBlock value).
+	ComprehensionAst ___emitIRUnpackCheckOf___: aTarget item: holderLeaf on: aBuilder.
+	self ___emitIRForElementsOf___: aTarget source: [aBuilder var: holderLeaf]
+		holder: holderSym on: aBuilder.
+	aBuilder add: (aBuilder assign: holderLeaf from: aBuilder nilLit).
+	^ self
+
+]
+
+{ #category : 'Grail-IR Codegen' }
 ForAst >> ___emitIRForUnpack___: aTarget source: aSourceBlock on: aBuilder [
 	"emitUnpackOn:target:source:depth:, star shapes included.  aSourceBlock
 	answers a FRESH node for the source expression on each call: IR nodes
@@ -96,11 +143,10 @@ ForAst >> ___emitIRForUnpack___: aTarget source: aSourceBlock on: aBuilder [
 	((aTarget isKindOf: SubscriptAst) or: [aTarget isKindOf: AttributeAst]) ifTrue: [
 		^ self ___emitIRUnpackStore___: aTarget
 			from: aSourceBlock value holder: '___tgt___' on: aBuilder].
-	"The element reads -- the star arm included -- are the comprehension
-	clause's too, so they live in one place: AbstractNode >>
-	___emitIRSequenceElementsOf___:source:on:do:.  Each leaf recurses here."
-	^ self ___emitIRSequenceElementsOf___: aTarget source: aSourceBlock on: aBuilder
-		do: [:leaf :src | self ___emitIRForUnpack___: leaf source: src on: aBuilder]
+	"The loop's own tuple target, read from its item temp, which the caller
+	has checked (___emitIRTargetBindFrom___:on:)."
+	^ self ___emitIRForElementsOf___: aTarget source: aSourceBlock
+		holder: self ___irItemTempSymbol___ on: aBuilder
 
 ]
 
@@ -272,9 +318,9 @@ ForAst >> ___emitIRTargetBindFrom___: stepNode on: aBuilder [
 	A tuple / list: printSmalltalkOn:'s tuple branch --
 	  ___itemN___ := step.
 	  ___itemN___ := ___itemN___ ___unpackCheck___: n star: b after: m.
-	then one ``name := (src __getitem__: i)'' per leaf, a nested tuple reading
-	its own elements off the parenthesised subscript re-evaluated per leaf
-	(emitUnpackOn:target:source:depth:)."
+	then one ``name := (src __getitem__: i)'' per leaf, a nested tuple read
+	into a holder of its own and checked the same way
+	(___emitIRForNestedUnpack___:source:holder:on:)."
 
 	| itemSym itemLeaf |
 	(target isKindOf: NameAst) ifTrue: [
@@ -400,6 +446,42 @@ ForAst >> ___emitIterPosOn: aStream [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ForAst >> ___emitNestedUnpackOn: aStream target: aTarget source: childExpr holder: holderName depth: aDepth [
+	"A tuple or list nested in the loop's target, ``for (a, b), c in ...'',
+	read from childExpr into a holder of its own, checked as the item is,
+	then unpacked from the holder:
+
+	    [| ___item0____n | ___item0____n := (___item0___ __getitem__: 0).
+	      ___item0____n := ___item0____n ___unpackCheck___: 2 star: false after: 0.
+	      a := (___item0____n __getitem__: 0).
+	      b := (___item0____n __getitem__: 1).
+	    ] @env0:value.
+
+	CPython unpacks a nested target with the same UNPACK_SEQUENCE as the outer
+	one.  Its elements used to be read off the outer subscript, re-evaluated
+	per leaf, with no check: ``for (a, b), c in [((1, 2, 3), 4)]'' bound a = 1
+	where CPython raises ValueError, a short value raised IndexError, and an
+	iterator could not be unpacked at all, as it is not subscriptable (#3277).
+	The check is the comprehension's, which takes its target as an argument
+	(ComprehensionAst class >> ___emitUnpackCheckOf___:item:on:).
+
+	The holder is a BLOCK temp, as an assignment's nested holder is
+	(emitTupleElementStoreOn:target:holder:indexExpr:directRhs:), so the
+	loop's temp pane, already emitted, needs no more temps, and the value
+	is released when the block returns.  Each level is named after the
+	one that holds it, so a level nested in this one shadows nothing it
+	still reads."
+
+	aStream nextPutAll: '[| '; nextPutAll: holderName; nextPutAll: ' | ';
+		nextPutAll: holderName; nextPutAll: ' := '; nextPutAll: childExpr;
+		nextPutAll: '.'; lf.
+	ComprehensionAst ___emitUnpackCheckOf___: aTarget item: holderName on: aStream.
+	self emitUnpackOn: aStream target: aTarget source: holderName depth: aDepth.
+	aStream nextPutAll: '] @env0:value.'; lf
+
+]
+
 { #category : 'Grail-Code Generation' }
 ForAst >> ___emitUnpackCheckOn: aStream item: itemTemp [
 	"``item := item ___unpackCheck___: n star: b after: m.'' -- assigned back,
@@ -413,6 +495,20 @@ ForAst >> ___emitUnpackCheckOn: aStream item: itemTemp [
 		nextPutAll: ' star: '; nextPutAll: ((args at: 2) ifTrue: ['true'] ifFalse: ['false']);
 		nextPutAll: ' after: '; nextPutAll: (args at: 3) printString;
 		nextPutAll: '.'; lf
+
+]
+
+{ #category : 'Grail-code generation' }
+ForAst >> ___emitUnpackOn: aStream element: anElement source: childExpr holder: holderName depth: aDepth [
+	"One element of a tuple target, read by childExpr from the holder named
+	holderName: a nested tuple or list gets a holder of its own, named
+	after this one (___emitNestedUnpackOn:target:source:holder:depth:); any
+	other element is stored straight from childExpr."
+
+	((anElement isKindOf: TupleAst) or: [anElement isKindOf: ListAst]) ifTrue: [
+		^ self ___emitNestedUnpackOn: aStream target: anElement source: childExpr
+			holder: holderName , '_n' depth: aDepth].
+	self emitUnpackOn: aStream target: anElement source: childExpr depth: aDepth
 
 ]
 
@@ -824,12 +920,9 @@ ForAst >> emitUnpackOn: aStream target: aTarget source: sourceExpr depth: aDepth
 	TupleAst / ListAst) by reading from the parenthesized
 	Smalltalk expression ``sourceExpr``.  For a plain NameAst emit
 	a single assignment; for a tuple-shaped target generate
-	per-element ``__getitem__:`` reads, and recurse for nested
-	tuples by reusing the wrapped subscript expression as the
-	source.  Re-evaluates the subscript per name on each level —
-	acceptable because the source is typically a fast indexable
-	(tuple / list) and the alternative would require declaring
-	fresh outer-block temps after the temp pane has been emitted."
+	per-element ``__getitem__:`` reads.  A tuple-shaped target's
+	sourceExpr is always a holder temp: the loop's item temp, or a
+	nested level's own (___emitNestedUnpackOn:target:source:holder:depth:)."
 
 	(aTarget isKindOf: NameAst) ifTrue: [
 		self emitForTargetStore: aTarget source: sourceExpr on: aStream.
@@ -852,9 +945,10 @@ ForAst >> emitUnpackOn: aStream target: aTarget source: sourceExpr depth: aDepth
 					' _: ((' , sourceExpr , ' __len__) @env0:- ' ,
 					(n - i) printString , '))))'.
 				self
-					emitUnpackOn: aStream
-					target: elt value
+					___emitUnpackOn: aStream
+					element: elt value
 					source: childExpr
+					holder: sourceExpr
 					depth: aDepth
 			] ifFalse: [
 				| after |
@@ -868,9 +962,10 @@ ForAst >> emitUnpackOn: aStream target: aTarget source: sourceExpr depth: aDepth
 					ifFalse: ['(' , sourceExpr , ' __getitem__: ' ,
 						(i - 1) printString , ')'].
 				self
-					emitUnpackOn: aStream
-					target: elt
+					___emitUnpackOn: aStream
+					element: elt
 					source: childExpr
+					holder: sourceExpr
 					depth: aDepth
 			]
 		].

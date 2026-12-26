@@ -8,9 +8,8 @@ codegen arms: it dropped the extra values and ran off the end of a short item
 with IndexError (#3170).  A ``for`` statement with the same target was right,
 because it runs the assignment's check first (ForAst >> ___unpackCheckArgs___).
 
-A tuple nested inside the target is checked at its outer level only, as in a
-``for`` statement: ``[a for (a, b), c in [((1, 2, 3), 4)]]`` still gives
-``[1]``.  That is #3277, shared with the statement, so it is not checked here.
+A tuple nested inside the target is checked at each level, as in a ``for``
+statement; tests/python/nested_unpack_target.py has those cases (#3277).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
