@@ -165,8 +165,9 @@ Env1PlumbingSendsTestCase >> tearDown [
 Env1PlumbingSendsTestCase >> testGrailSessionAcceptance [
 	"Issue #1155's acceptance criteria, on the text arm: no SessionDict method
 	reports size, at:, class, printString, value or new -- all of them Grail's
-	env-0 argument checks -- and the twelve methods that call self._dict()
-	report it."
+	env-0 argument checks -- and the thirteen methods that call self._dict()
+	report it (setdefault, for importlib._bootstrap's locks, is the
+	thirteenth)."
 
 	| cls methods callers bad |
 	cls := self ___sessionModule___ @env1:__getattribute__: 'SessionDict'.
@@ -182,7 +183,7 @@ Env1PlumbingSendsTestCase >> testGrailSessionAcceptance [
 		(sent anySatisfy: [:s | self ___decodes___: s to: '_dict'])
 			ifTrue: [callers := callers + 1]].
 	self assert: bad isEmpty description: bad asArray printString.
-	self assert: callers = 12
+	self assert: callers = 13
 		description: 'methods reporting _dict: ' , callers printString
 
 ]
