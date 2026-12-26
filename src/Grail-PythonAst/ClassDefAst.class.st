@@ -7263,7 +7263,10 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 							and let __init__ run below."
 							src
 								nextPutAll: 'instance := (___pos___ @env0:size @env0:>= 1) ifTrue: [self @env1:__new__: (___pos___ @env0:at: 1)] ifFalse: [self @env1:__new__].';
-								nextPutAll: lf ] ]
+								nextPutAll: lf ] ].
+			"Watched for __del__ here, as on every path below
+			(Object >> ___grailWatchForDel___, #2755)."
+			src nextPutAll: 'instance @env1:___grailWatchForDel___.'; nextPutAll: lf
 		]
 		ifFalse: [(self firstBaseIsTuple and: [self definesOwnNew not])
 			ifTrue: [
@@ -7279,6 +7282,7 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 				src
 					nextPutAll: 'instance := ___pos___ @env0:size @env0:= 0 ifTrue: [self @env0:new] ifFalse: [self @env1:__new__: (___pos___ @env0:at: 1)].';
 					nextPutAll: lf.
+				src nextPutAll: 'instance @env1:___grailWatchForDel___.'; nextPutAll: lf.
 				"tuple.__new__ takes no keyword arguments; a plain subclass
 				(no own __new__/__init__ to consume them) must reject them
 				(test_keywords_in_subclass)."
@@ -7309,6 +7313,7 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 					already did for ``class C(base)'' with base bound to
 					dict."
 					src nextPutAll: 'instance := self @env0:new.'; nextPutAll: lf.
+					src nextPutAll: 'instance @env1:___grailWatchForDel___.'; nextPutAll: lf.
 					initSelector isNil ifTrue: [
 						src nextPutAll: 'instance @env1:___initFrom___: ___pos___ kw: ___kw___.'; nextPutAll: lf]]
 				ifFalse: [
@@ -7318,6 +7323,12 @@ ClassDefAst >> emitInstantiationMethodFor: classVarName initSelector: initSelect
 					___allocateInstance___:kw: (vendored fractions.py's
 					Fraction.__new__ carries ALL of its construction)."
 					src nextPutAll: 'instance := self @env1:___allocateInstance___: ___pos___ kw: ___kw___.'; nextPutAll: lf.
+					"Watched for __del__ here too, before the checks below can
+					answer it: the allocator watches what it makes itself, but
+					not what a class's own __new__ makes some other way --
+					``dict.__new__(cls)'' in the pure-Python OrderedDict.  The
+					watch is idempotent (Object >> ___grailWatchForDel___, #2755)."
+					src nextPutAll: 'instance @env1:___grailWatchForDel___.'; nextPutAll: lf.
 					"A CLASS came back -- this is a metaclass called directly,
 					``Meta(name, bases, ns)'', which is how six.add_metaclass
 					builds (#1411) -- and its __init__ cannot be reached by
