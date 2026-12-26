@@ -5260,6 +5260,66 @@ BaseException class >> ___refineSpan___: aScanSpan forMethod: aMethod ip: anIp [
 
 ]
 
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___refreshLiveFramesUnwoundBy___: pushedFrames catcher: aFrame [
+	"Renew the locals of every frame a live walk handed out whose function is on
+	this traceback's propagation path below the catch, while its activation is
+	still on the stack.  pushedFrames is ___buildFramesWalk___'s record:
+	{ frame. parts }, each part a { captureOrdinal. method }.  aFrame is the
+	traceback frame of the function that caught, or nil.
+
+	CPython's frame keeps the locals its function had when it ended.  A frame
+	taken with currentframe() and read after its function raised shows every
+	variable bound before the raise: test_inspect's TestInterpreterStack
+	test_frame binds ``p = x'' after the capture and then divides by zero.
+	Grail's frame, once its activation is gone, answers the snapshot made when
+	it was built, which had no p.
+
+	THE CATCH IS THE LAST MOMENT TO RENEW IT.  The handler runs on top of the
+	frames that signalled (see ___attachFrameLocalsWork___:capture:), so each
+	one is still there to be read, and each frame confirms its own level by
+	its method (PyFrame >> ___liveLocalsFromLevels___).  Once the handler
+	returns they unwind.
+
+	The candidates are the frames this process's walks handed out, because
+	they are the only frames anything can read later (___canonicalFrameChain___:of:
+	keeps them, weakly).  Only those running a method the path names BELOW the
+	catch are read.  The catching function, and every frame above it, keeps
+	running and reads its locals live, so the commonest shape, a raise caught in
+	the function that raised it, reads nothing.  A process no walk has visited
+	costs one lookup.
+
+	Not done: a function that RETURNS normally ends with no Grail code running,
+	so its frame still answers the snapshot made when the frame was built."
+
+	| cache methods |
+	cache := GsProcess _current environmentAt: #'GrailFrameIdentity' ifAbsent: [nil].
+	(cache isNil or: [cache isEmpty]) ifTrue: [^ self].
+	methods := IdentitySet new.
+	pushedFrames do: [:each |
+		(each at: 1) == aFrame ifFalse: [
+			(each at: 2) do: [:part | | m |
+				m := part at: 2.
+				m isNil ifFalse: [
+					methods add: m.
+					m homeMethod ifNotNil: [:home | methods add: home]]]]].
+	methods isEmpty ifTrue: [^ self].
+	cache do: [:ref | | frame meth fresh view |
+		frame := ref value.
+		frame isNil ifFalse: [
+			meth := frame dynamicInstVarAt: #'___liveLevelMethod___'.
+			meth isNil ifTrue: [meth := frame dynamicInstVarAt: #'___liveMethod___'].
+			(meth notNil and: [methods includes: meth]) ifTrue: [
+				fresh := frame @env1:___liveLocalsFromLevels___.
+				fresh isNil ifFalse: [
+					frame dynamicInstVarAt: #'___liveLocals___' put: fresh.
+					"A view it already handed out keeps its own copy, so it is
+					brought up to date too, from the same stack."
+					view := frame dynamicInstVarAt: #'___liveLocalsView___'.
+					view isNil ifFalse: [view ___refresh___]]]]]
+
+]
+
 { #category : 'Grail-Exception handling' }
 BaseException class >> ___registerMiSecondaryBase___: aBase for: aClass [
 	"Record that aClass reaches aBase through MULTIPLE INHERITANCE -- aBase is in
@@ -6558,7 +6618,12 @@ BaseException >> ___attachFrameLocalsFrom___: pushedFrames capture: st [
 	next overflow in the Red Zone."
 
 	System @env0:stackDepth @env0:> 512 ifTrue: [^ self].
-	[self ___attachFrameLocalsWork___: pushedFrames capture: st]
+	[self ___attachFrameLocalsWork___: pushedFrames capture: st.
+	"The head is the frame this walk pushed last, the outermost: the catcher."
+	BaseException ___refreshLiveFramesUnwoundBy___: pushedFrames
+		catcher: (tracebackObj isNil
+			ifTrue: [nil]
+			ifFalse: [tracebackObj @env0:dynamicInstVarAt: #'tb_frame'])]
 		@env0:on: Exception do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStack)
 				ifTrue: [ex @env0:pass]
