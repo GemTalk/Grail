@@ -106,6 +106,15 @@ def with_blocked_worker(in_handler, main_side):
         t.join()
 
 
+# The worker may not have reached ``leave.wait()'' when the main thread looks.
+# entered.set() releases a lock, and a release can switch to the main thread
+# while the worker is still on that line: a green thread yields at a release
+# once its time slice is spent.  CPython's test_sys accepts either line for
+# the same reason (test_current_frames: "it's impossible to guess whether it's
+# still on that line or has moved on to its leave_g.wait()").
+WORKER_LINE = 'leave.wait() or entered.set()'
+
+
 def f123_and_below(stack):
     """The (name, source line) entries from f123 inward, as test_sys reads
     them, up to the worker's own blocking call."""
@@ -113,7 +122,10 @@ def f123_and_below(stack):
     if 'f123' not in names:
         return ['no f123 in', names]
     i = names.index('f123')
-    return [(fs.name, fs.line) for fs in stack[i:i + 2]]
+    return [(fs.name,
+             WORKER_LINE if fs.line in ('leave.wait()', 'entered.set()')
+             else fs.line)
+            for fs in stack[i:i + 2]]
 
 
 def another_threads_exception_reaches_its_callers(worker):
@@ -147,9 +159,9 @@ EXPECTED = {
     'a_handler_reports_its_own_line': (
         'return [fs.line for fs in traceback.extract_stack()][-1]'),
     'another_threads_exception_reaches_its_callers': [
-        ('f123', 'g456()'), ('g456', 'leave.wait()')],
+        ('f123', 'g456()'), ('g456', WORKER_LINE)],
     'current_frames_reads_a_blocked_thread': [
-        True, True, True, True, [('f123', 'g456()'), ('g456', 'leave.wait()')]],
+        True, True, True, True, [('f123', 'g456()'), ('g456', WORKER_LINE)]],
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])

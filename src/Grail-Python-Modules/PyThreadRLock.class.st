@@ -44,7 +44,9 @@ PyThreadRLock class >> value: positional value: keywords [
 
 { #category : 'Grail-Private' }
 PyThreadRLock >> _drop [
-	"Leave the lock, signalling the Semaphore only on the outermost exit."
+	"Leave the lock, signalling the Semaphore only on the outermost exit, and
+	switching threads then if this one has had its slice (PyThreadLock class
+	>> ___yieldIfSliceSpent___)."
 
 	self _sem.
 	owner == GsProcess current ifFalse: [
@@ -54,7 +56,8 @@ PyThreadRLock >> _drop [
 	count <= 0 ifTrue: [
 		owner := nil.
 		count := 0.
-		sem signal].
+		sem signal.
+		PyThreadLock ___yieldIfSliceSpent___].
 	^ nil
 
 ]

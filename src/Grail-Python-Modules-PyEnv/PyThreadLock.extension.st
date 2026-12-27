@@ -91,6 +91,7 @@ PyThreadLock >> __enter__ [
 { #category : 'Grail-Lock' }
 PyThreadLock >> __exit__: excType _: excValue _: tb [
 	self @env0:_sem @env0:signal.
+	PyThreadLock @env0:___yieldIfSliceSpent___.
 	^ false
 
 ]
@@ -137,9 +138,11 @@ PyThreadLock >> locked [
 
 { #category : 'Grail-Lock' }
 PyThreadLock >> release [
-	"Release the lock (signal one waiter)."
+	"Release the lock (signal one waiter), and switch threads if this one has
+	had its slice (PyThreadLock class >> ___yieldIfSliceSpent___)."
 
 	self @env0:_sem @env0:signal.
+	PyThreadLock @env0:___yieldIfSliceSpent___.
 	^ None
 
 ]

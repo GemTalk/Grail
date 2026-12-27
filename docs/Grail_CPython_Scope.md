@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
-| P3 | 47 | 5 | 4 | 56 |
+| P3 | 47 | 6 | 3 | 56 |
 | P4 | 53 | 18 | 4 | 75 |
-| **In-scope** | **220** | **27** | **8** | **255** |
+| **In-scope** | **220** | **28** | **7** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **247 are wired into the harness** (P1 90 · P2 34 · P3 52 · P4 71) and **220 of those score OK**.
+Of the 255 in-scope modules, **248 are wired into the harness** (P1 90 · P2 34 · P3 53 · P4 71) and **220 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -365,7 +365,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_pickletools` | pickletools — pure. |
 | ✅ | `test_posixpath` | posixpath — pure POSIX path-string operations. |
 | ✅ | `test_pprint` | pprint — pure Python. |
-|  | `test_queue` | queue — pure structures (thread-safety atop them). |
+| ❗ | `test_queue` | queue — pure structures (thread-safety atop them). |
 | ✅ | `test_reprlib` | reprlib — pure Python. |
 | ✅ | `test_sched` | sched — pure event scheduler. |
 | ✅ | `test_shlex` | shlex — pure lexer. |
@@ -880,6 +880,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_unittest.test_case` FAIL, 115 tests: 1 failed, 0 errors, 1 skipped
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 3 errors, 0 skipped
 - `test.test_io` ERROR, 669 tests: 29 failed, 42 errors, 64 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_queue`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
