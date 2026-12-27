@@ -1722,6 +1722,8 @@ test.test_ordered_dict
 #                       on singledispatch and f_locals, no dis.Positions, a
 #                       relative module __file__, and no faulthandler,
 #                       symtable or tracemalloc for TestSignatureDefinitions
+#                       (out of scope; those three are skipped in
+#                       cpython_suite_skips.txt since 2026-12-27)
 test.test_inspect
 # --- test_unittest, one SUBMODULE at a time (2026-12-22) ---
 #
