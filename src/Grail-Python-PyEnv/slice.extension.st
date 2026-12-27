@@ -35,6 +35,19 @@ slice class >> __new__: start _: stop _: step [
 
 ]
 
+{ #category : 'Python-Comparison' }
+slice >> ___bounds___ [
+	"The (start, stop, step) tuple CPython's slice_richcompare packs for each
+	side before handing the comparison to the tuples
+	(Objects/sliceobject.c:578-622), so ordering two slices orders their
+	bounds exactly as a tuple does: element by element, the first unequal pair
+	deciding, and a pair that cannot be ordered (an int against None) raising
+	the TypeError the tuple raises."
+
+	^ tuple @env0:withAll: { self start. self stop. self step }
+
+]
+
 { #category : 'Python-Methods' }
 slice >> ___unpackedSlice___ [
 	"This slice with every component already run through __index__ --
@@ -80,10 +93,30 @@ slice >> __eq__: other [
 	and custom __eq__ behave as Python requires, which a Smalltalk ``='' would
 	not have done even in env 0."
 
-	(other isKindOf: slice) ifFalse: [^ false].
+	(other isKindOf: slice) ifFalse: [^ NotImplemented].
 	^ ((self start ___pyRichEqBool___: other start)
 		and: [self stop ___pyRichEqBool___: other stop])
 		and: [self step ___pyRichEqBool___: other step]
+
+]
+
+{ #category : 'Python-Comparison' }
+slice >> __ge__: other [
+	"See __lt__."
+
+	(other isKindOf: slice) ifFalse: [^ NotImplemented].
+	(other @env0:== self) ifTrue: [^ true].
+	^ self ___bounds___ __ge__: other ___bounds___
+
+]
+
+{ #category : 'Python-Comparison' }
+slice >> __gt__: other [
+	"See __lt__."
+
+	(other isKindOf: slice) ifFalse: [^ NotImplemented].
+	(other @env0:== self) ifTrue: [^ false].
+	^ self ___bounds___ __gt__: other ___bounds___
 
 ]
 
@@ -116,6 +149,49 @@ slice >> __hash__ [
 	h := (h @env0:* 1000003) @env0:bitXor: (self stop __hash__).
 	h := (h @env0:* 1000003) @env0:bitXor: (self step __hash__).
 	^ h @env0:bitAnd: 16r3FFFFFFF
+
+]
+
+{ #category : 'Python-Comparison' }
+slice >> __le__: other [
+	"See __lt__."
+
+	(other isKindOf: slice) ifFalse: [^ NotImplemented].
+	(other @env0:== self) ifTrue: [^ true].
+	^ self ___bounds___ __le__: other ___bounds___
+
+]
+
+{ #category : 'Python-Comparison' }
+slice >> __lt__: other [
+	"Slices are ordered: CPython's slice_richcompare answers every comparison
+	by comparing the two (start, stop, step) tuples (see ___bounds___), so
+	slice(1, 2) < slice(1, 3) is True and sorted() orders a list of slices.
+	Grail had only __eq__, so <, <=, > and >= read object's, which answers
+	NotImplemented, and every ordering raised TypeError.
+
+	A non-slice answers NotImplemented, leaving the reflected operation and
+	then the TypeError to the operator, as CPython does.  The same object on
+	both sides is decided before the tuples are built, as CPython's shortcut
+	does: equal, so <= and >= hold and < and > do not, even for a slice whose
+	bounds do not equal themselves (a NaN)."
+
+	(other isKindOf: slice) ifFalse: [^ NotImplemented].
+	(other @env0:== self) ifTrue: [^ false].
+	^ self ___bounds___ __lt__: other ___bounds___
+
+]
+
+{ #category : 'Python-Comparison' }
+slice >> __ne__: other [
+	"slice's own, as in CPython, where the one rich comparison answers all six
+	operators; Grail read object's, which inverts __eq__ by the same rule.  A
+	non-slice answers NotImplemented, as __eq__ does."
+
+	| eq |
+	eq := self __eq__: other.
+	eq @env0:== NotImplemented ifTrue: [^ NotImplemented].
+	^ eq @env0:not
 
 ]
 
