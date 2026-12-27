@@ -13,7 +13,7 @@ import _imp
 import sys
 import warnings as _warnings
 
-from . import ModuleSpec, _ModuleSpec, _Loader
+from . import ModuleSpec, _ModuleSpec, _Loader, _SourceFileLoader
 from . import _bootstrap
 from ._bootstrap import BuiltinImporter, FrozenImporter
 
@@ -159,83 +159,17 @@ class PathFinder:
         return None
 
 
-class SourceFileLoader:
-    """Loader for a .py file.  Grail's own importer compiles modules itself, so
-    this carries the file's identity -- name, path, source -- for code that
-    inspects a spec's loader."""
-
-    def __init__(self, fullname, path):
-        self.name = fullname
-        self.path = path
-
-    def __eq__(self, other):
-        """CPython's FileLoader.__eq__: a loader for the same name and file
-        is equal."""
-        return (self.__class__ == other.__class__ and
-                self.__dict__ == other.__dict__)
-
-    def __hash__(self):
-        return hash(self.name) ^ hash(self.path)
-
-    def get_filename(self, name=None):
-        return self.path
-
-    def get_data(self, path):
-        with open(path, 'rb') as fh:
-            return fh.read()
-
-    def get_source(self, fullname):
-        """CPython's SourceLoader.get_source: the file's bytes decoded as
-        PEP 263 says, by a BOM or a coding cookie, with universal newlines."""
-        from importlib.util import decode_source
-        try:
-            source_bytes = self.get_data(self.path)
-        except OSError as exc:
-            raise ImportError('source not available through get_data()',
-                              name=fullname) from exc
-        return decode_source(source_bytes)
-
-    def get_code(self, fullname):
-        """The module's code object, compiled from its source as CPython's
-        source_to_code does.  runpy runs a module by it."""
-        return compile(self.get_source(fullname), self.path, 'exec',
-                       dont_inherit=True)
-
-    def is_package(self, fullname):
-        import os
-        return os.path.basename(self.path) == '__init__.py'
-
-    def get_resource_reader(self, name=None):
-        """CPython's FileLoader.get_resource_reader: importlib.resources reads
-        a module's resources through a FileReader over its directory."""
-        if name is not None and name != self.name:
-            raise ImportError(f'loader for {self.name} cannot handle {name}',
-                              name=name)
-        from importlib.readers import FileReader
-        return FileReader(self)
-
-    def create_module(self, spec):
-        """Use default semantics for module creation."""
-
-    def load_module(self, fullname):
-        """CPython's FileLoader.load_module: deprecated, and kept, as in
-        3.14, over exec_module (importlib._bootstrap._load_module_shim)."""
-        if fullname is None:
-            fullname = self.name
-        elif fullname != self.name:
-            raise ImportError(f'loader for {self.name} cannot handle {fullname}',
-                              name=fullname)
-        from importlib import _bootstrap
-        return _bootstrap._load_module_shim(self, fullname)
-
-    def exec_module(self, module):
-        """Execute the module: CPython's _LoaderBasics.exec_module, which
-        pydoc's importfile reaches through importlib._bootstrap._load."""
-        code = self.get_code(module.__name__)
-        if code is None:
-            raise ImportError(f'cannot load module {module.__name__!r} when '
-                              'get_code() returns None')
-        exec(code, module.__dict__)
+# SourceFileLoader is the import's own loader class (PySourceFileLoader),
+# stamped into the parent package as ``_SourceFileLoader`` the way ModuleSpec
+# is, not a second class defined here (#3041).  The import gives every module
+# loaded from a .py file an instance of it, so ``isinstance(mod.__loader__,
+# SourceFileLoader)`` holds, and a loader built for the same file -- by
+# pydoc.importfile, spec_from_file_location or a FileFinder -- is equal to the
+# module's: FileLoader.__eq__ compares the two classes.  Its methods are the
+# class's env-1 methods (PySourceFileLoader.extension.st): __init__,
+# __eq__/__hash__, get_filename, get_data, get_source, get_code, is_package,
+# get_resource_reader, create_module, exec_module and load_module.
+SourceFileLoader = _SourceFileLoader
 
 
 class NamespaceLoader:

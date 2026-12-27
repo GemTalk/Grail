@@ -1,5 +1,13 @@
-"A module's ``__loader__' -- CPython's importlib.machinery.SourceFileLoader,
-reduced to the part Grail can honour: answering the module's SOURCE.
+"A module's ``__loader__', and importlib.machinery.SourceFileLoader itself:
+the facade takes this class rather than defining one (#3041), as it takes
+ModuleSpec, because the import gives every module loaded from a .py file one
+before any .py has run.  With two classes, a module's loader was no instance
+of machinery.SourceFileLoader, and a loader built for its file was not equal to
+it (FileLoader.__eq__ compares classes), so pydoc.importfile's spec differed
+from the import's.  The Python class's surface is env-1 methods here:
+``SourceFileLoader(fullname, path)', FileLoader's __eq__ and __hash__,
+get_data, exec_module, load_module.  A Python subclass reads its source
+through its own get_data, as CPython's SourceLoader does.
 
 Grail set ``__name__', ``__package__' and ``__file__' on every module but no
 ``__loader__', and the absence was not cosmetic.  CPython resolves a filename
@@ -37,9 +45,11 @@ Class {
 { #category : 'Grail-Python Attribute Hook' }
 PySourceFileLoader class >> ___pythonValueAttrs___ [
 	"``name'' and ``path'' are CPython''s attributes on a FileLoader, and both
-	are values -- a read answers the string, not a BoundMethod."
+	are values -- a read answers the string, not a BoundMethod.  So is
+	``__dict__'', the view of them (see __dict__)."
 
 	^ IdentitySet new
+		add: #'__dict__';
 		add: #'name';
 		add: #'path';
 		yourself

@@ -18095,11 +18095,16 @@ importlib class >> registerModule: aName with: aModule [
 	importlib/__init__.py.  Stamped BEFORE the body runs, which registration
 	already guarantees -- the comment further down this method says so in as
 	many words -- so the bare names resolve while that body is executing.
-	_NamespacePath too, for invalidate_caches and _bootstrap_external (#2992)."
+	_NamespacePath too, for invalidate_caches and _bootstrap_external (#2992),
+	and the import's loader class, which importlib.machinery names
+	SourceFileLoader (#3041): the import gives every source module one before
+	any .py has run, so, as with ModuleSpec, the facade takes this class rather
+	than defining a second one."
 	(aName = 'importlib') ifTrue: [
 		[aModule @env0:at: #'_ModuleSpec' put: self ___moduleSpecClass___.
 		aModule @env0:at: #'ModuleSpec' put: self ___moduleSpecClass___.
-		aModule @env0:at: #'_NamespacePath' put: _NamespacePath]
+		aModule @env0:at: #'_NamespacePath' put: _NamespacePath.
+		aModule @env0:at: #'_SourceFileLoader' put: PySourceFileLoader]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"``__doc__'' -- the module's own docstring, copied from the class-side
 	``___pyModuleDoc___'' the compiler stamped at build time.  Here, beside the
