@@ -9,14 +9,23 @@ and so did a select() that found a socket ready or had a zero timeout.  A
 thread polling an always-writable socket (test_poplib's SSL server handler,
 asyncore's loop) then held the processor for good.
 
+A loop that never blocks gets the same from its lock releases.  CPython
+switches threads every sys.getswitchinterval() (5 ms), whatever the running
+thread is doing; Grail now does so when a _thread lock is released, which such
+a loop does on every pass.  test_queue's readers spin on ``q.get(False)'',
+which takes and releases the queue's mutex, and used to keep the writers from
+ever running again.
+
 Each check spins in the MAIN thread until a thread it has started sets a flag,
-and caps the spin, so a regression reads False rather than hanging.  Nothing
-here waits on a clock.
+and caps the spin, so a regression reads False rather than hanging.  Only the
+lock rows depend on a clock, the switch interval, and the cap allows far more
+than one interval of spinning.
 
 EXPECTED is CPython 3.14's output, printed by ``--emit``; mismatches() is what
 GreenThreadsYieldTestCase asserts is empty.
 """
 
+import queue
 import select
 import socket
 import sys
@@ -78,6 +87,43 @@ def readable_after_send():
 
 t('select reports a socket readable once data arrives', readable_after_send)
 
+
+lock = threading.Lock()
+rlock = threading.RLock()
+fifo = queue.Queue()
+
+
+def with_lock():
+    with lock:
+        pass
+
+
+def acquire_release():
+    lock.acquire()
+    lock.release()
+
+
+def with_rlock():
+    with rlock:
+        pass
+
+
+def get_nowait():
+    try:
+        fifo.get(False)
+    except queue.Empty:
+        pass
+
+
+t('a loop taking a Lock with "with" lets a started thread run',
+  lambda: spins_until_thread_runs(with_lock))
+t('a loop calling acquire() and release() lets a started thread run',
+  lambda: spins_until_thread_runs(acquire_release))
+t('a loop taking an RLock lets a started thread run',
+  lambda: spins_until_thread_runs(with_rlock))
+t('a loop on queue.get(False) of an empty queue lets a started thread run',
+  lambda: spins_until_thread_runs(get_nowait))
+
 conn.close()
 cli.close()
 srv.close()
@@ -90,6 +136,10 @@ def mismatches():
 
 
 EXPECTED = {
+    'a loop calling acquire() and release() lets a started thread run': 'True',
+    'a loop on queue.get(False) of an empty queue lets a started thread run': 'True',
+    'a loop taking a Lock with "with" lets a started thread run': 'True',
+    'a loop taking an RLock lets a started thread run': 'True',
     'a sub-millisecond sleep lets a started thread run': 'True',
     'a zero-timeout select with nothing ready answers empty lists': '([], [], [])',
     'a zero-timeout select with nothing ready lets a started thread run': 'True',

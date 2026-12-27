@@ -15,6 +15,40 @@ Class {
 }
 
 { #category : 'Grail-Private' }
+PyThreadLock class >> ___yieldIfSliceSpent___ [
+	"After a lock release, give the processor to another ready thread once the
+	running one has had it for sys.getswitchinterval() (5 ms by default).
+
+	Grail's threads are green GsProcesses that never preempt one another, so a
+	thread that never blocks keeps the processor for good.  CPython switches
+	threads every switch interval, and code relies on that: test_queue's
+	readers loop on ``q.get(False)'', which never blocks, while writers and
+	the shutdown thread wait to run (#2676).  Releasing a lock is a clean
+	place to switch, as a bytecode boundary is under the GIL: the thread holds
+	nothing it just released, and only Python code releases these locks
+	(Grail's own Smalltalk never does), so no runtime state is mid-update.
+	Such a loop takes and releases a lock on every pass, the queue's mutex
+	here.
+
+	One slice start for the session, not one per thread.  Every yield resets
+	it, so whichever thread runs next gets a whole slice.  A yield with no
+	other thread ready returns at once."
+
+	| st now start interval |
+	st := SessionTemps current.
+	now := System timeNs.
+	start := st at: #GrailSliceStartNs otherwise: nil.
+	start isNil ifTrue: [
+		st at: #GrailSliceStartNs put: now.
+		^ self].
+	interval := ((st at: #GrailSwitchInterval otherwise: 0.005) * 1.0e9) asInteger.
+	now - start < interval ifTrue: [^ self].
+	st at: #GrailSliceStartNs put: now.
+	Processor yield
+
+]
+
+{ #category : 'Grail-Private' }
 PyThreadLock class >> create [
 	"A fresh, unlocked mutex."
 

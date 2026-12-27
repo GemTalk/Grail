@@ -1776,3 +1776,18 @@ test.test_unittest.testmock.testwith
 #
 #   io  669t 47F 46E 66 skip [669t 2 skip]
 test.test_io
+
+# --- test_queue (added 2026-12-27) ---
+#
+# CPython 3.14.8's, vendored verbatim.  It timed out at 600 s in
+# PyLifoQueueTest.test_shutdown_all_methods_in_many_threads: its readers loop
+# on q.get(False), which never blocks, and Grail's green threads never
+# preempted one another, so the writers and the shutdown thread never ran
+# again (#2676).  A lock release now gives the processor away once the
+# running thread has had sys.getswitchinterval() (PyThreadLock class >>
+# ___yieldIfSliceSpent___), as CPython's GIL switch does.  The C classes
+# skip: Grail has no _queue, and runs queue.py's pure-Python SimpleQueue.
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   164t 0F 0E 86 skip [164t 6 skip], 123 s
+test.test_queue
