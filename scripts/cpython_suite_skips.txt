@@ -624,6 +624,24 @@ test.test_xml_etree|BadElementTest.test_deeply_nested_deepcopy|500k-deep deepcop
 test.test_exceptions|ExceptionTests.test_recursion_error_cleanup|native code only (#3324): after the RecursionError the deepest frame's object can survive gc_collect(), depending on where the overflow lands -- it failed in 6 of the 9 CI runs that reached it on 2026-12-24..26 and passes on Darwin arm64
 test.test_exceptions|ExceptionTests.test_badisinstance|native code only (#3324): its g() recursion's except RecursionError missed and the session died at the Red Zone (ERROR 2502, CI run 51984225184), scoring the whole module CRASH; passes on Darwin arm64
 test.test_pickle|PyPicklingErrorTests.test_bad_getattr|native code only (#3324): the __getattr__ recursion ran on into the Red Zone (ERROR 2502 at stack depth 53699, CI run 51976598221), scoring the whole module CRASH and losing its 470 tests; passes on Darwin arm64
+# test_io's eight test_recursive_repr tests, the same defect (#3324).  Each
+# makes a buffered object or a TextIOWrapper its raw stream's name and calls
+# repr(), under support.infinite_recursion(25).  Grail does not lower its
+# depth limit for that, so every one recurses to the stack guard (deepest=57906
+# in CI run 52010345564, where all eight converted).  Each is another chance
+# for native code to skip the yellow-zone trip: in the nightly on 3d01ceb0a
+# (run 52074101739) CBufferedReaderTest's and PyBufferedReaderTest's converted
+# and CBufferedWriterTest's ran on to ERROR 2502 Red Zone at stack depth 72402,
+# with no Grail stack event, scoring the whole module CRASH and losing its 669
+# tests.  All eight pass on Darwin arm64, which has no native code.
+test.test_io|CBufferedReaderTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
+test.test_io|PyBufferedReaderTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
+test.test_io|CBufferedWriterTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
+test.test_io|PyBufferedWriterTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
+test.test_io|CBufferedRandomTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
+test.test_io|PyBufferedRandomTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
+test.test_io|CTextIOWrapperTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
+test.test_io|PyTextIOWrapperTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
 
 # --- test_annotationlib: CPython's fake-globals re-execution -----------------
 # CPython's compiler-generated __annotate__ supports only VALUE.  annotationlib
