@@ -1586,6 +1586,8 @@ ModuleAst class >> evaluateSource: sourceString usingModuleScope: aSymbolDiction
 		module ___displayInteractiveExpressions___.
 		^ self evaluateParsed: module usingModuleScope: aSymbolDictionary
 			as: #exec globalNamesInto: aSetOrNil].
+	"exec() binds a docstring as __doc__; single mode has none, as in CPython."
+	aKind == #exec ifTrue: [module ___bindDocStringAsDoc___].
 	^ self evaluateParsed: module usingModuleScope: aSymbolDictionary
 		as: aKind globalNamesInto: aSetOrNil
 
@@ -1807,6 +1809,48 @@ ModuleAst >> ___applyLineMap___: aMap [
 
 	self dynamicInstVarAt: #'___lineMapped___' put: true.
 	self ___remapLines___: aMap
+
+]
+
+{ #category : 'Grail-evaluation' }
+ModuleAst >> ___bindDocStringAsDoc___ [
+	"What exec() does with a docstring: binds it as ``__doc__'' in the
+	namespace the code runs in, before the first statement runs, as CPython's
+	compiler does for any module code.  A module imported from a file gets its
+	``__doc__'' from importlib, which installs the docstring itself; exec() had
+	nothing that did, so the namespace of source that opens with a docstring
+	had no ``__doc__'' afterwards, and a module a loader built with exec() --
+	SourcelessFileLoader, runpy -- read None (#3407).
+
+	Done by rewriting the docstring statement to ``__doc__ = <docstring>''
+	before codegen, as ___displayInteractiveExpressions___ rewrites single
+	mode's expression statements, so neither emitter has to know.  The text is
+	the cleaned one (___docString___), at the statement's own positions.  Not
+	at optimize level 2, which drops docstrings, as CPython's does.
+
+	The future-statement check already ran, in the parser, against the tree
+	as written, so the rewrite cannot move a ``from __future__'' import off
+	the front of the module."
+
+	| doc stmts first assign |
+	doc := self ___docString___.
+	doc isNil ifTrue: [^ self].
+	self ___grailOptimizeLevel___ >= 2 ifTrue: [^ self].
+	stmts := body body.
+	first := stmts at: 1.
+	assign := (ModuleAst parseSource: '__doc__ = None') body body first.
+	assign value: doc.
+	{ assign. assign targets first. doc } do: [:node |
+		node
+			beginLine: first beginLine;
+			endLine: first endLine;
+			beginPosition: first beginPosition;
+			endPosition: first endPosition].
+	stmts at: 1 put: assign.
+	"The parser declares each name the body binds as it parses, and the doit's
+	scope gets a slot for each (ensureModuleScope:); this name came from the
+	template's parse."
+	body declareVariable: #'__doc__'
 
 ]
 
