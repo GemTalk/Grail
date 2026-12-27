@@ -468,15 +468,22 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	descriptor functions, and is what a descriptor os.open handed out already
 	opens through (___openDescriptor___:), so it calls the opener and refuses
 	its answer in CPython's words.  It is given the path as os.fspath answered
-	it, as CPython's open() gives it to FileIO."
-	(openerArg == nil @env0:or: [openerArg == None]) ifFalse: [
+	it, as CPython's open() gives it to FileIO.
+
+	A PATH WITH $ OR A DOUBLE QUOTE GOES THERE TOO, with no opener (#2781).
+	Every GsFile primitive below passes its path through HostExpandFileName,
+	which replaces $NAME with an environment variable and drops double
+	quotes, so open('a$b', 'w') wrote the file a.  _pyio's FileIO opens with
+	os.open, which calls the C library's open(2) with the path as written."
+	((openerArg == nil @env0:or: [openerArg == None]) @env0:not
+		@env0:or: [(os instance) ___isShellExpandedPath___: fsPath]) ifTrue: [
 		^ ((io instance) ___pyioModule___ @env1:___pyAttrLoad___: #'open')
 			@env1:value: { fsPath. mode. buffering.
 				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
 				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
 				(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg].
 				closefdArg.
-				openerArg }
+				openerArg == nil ifTrue: [None] ifFalse: [openerArg] }
 			value: nil].
 	"An error names the argument as given -- bytes stay bytes -- as CPython's
 	open() does."
@@ -914,21 +921,28 @@ FileIO >> ___openInto___: aFile mode: aMode closefd: aClosefd opener: anOpener [
 	descriptor it answers, which is SELF's own, so it is closed again if SELF
 	cannot be made -- the EISDIR of a directory's, or a name SELF's __setattr__
 	refuses.  A descriptor given as aFile is opened over as it is, and the
-	opener is not called."
+	opener is not called.
 
-	| descriptor binaryMode |
+	A path with $ or a double quote is opened as an opener opens one, by
+	os.open with fileio.c's flags and mode 0o666 (#2781): ___openPath___:
+	opens through GsFile, which would expand it (see ___open___:...opener:)."
+
+	| descriptor binaryMode noOpener |
 
 	descriptor := FileIO ___descriptorIn___: aFile.
 	descriptor == nil ifTrue: [(os instance) fspath: aFile].
 	binaryMode := FileIO ___binaryModeOf___: aMode.
 	descriptor == nil ifFalse: [
 		^ self ___openOver___: descriptor named: aFile mode: binaryMode closefd: aClosefd].
-	(anOpener == nil @env0:or: [anOpener == None]) ifTrue: [
+	noOpener := anOpener == nil @env0:or: [anOpener == None].
+	(noOpener @env0:and: [((os instance) ___isShellExpandedPath___: ((os instance) fspath: aFile)) @env0:not]) ifTrue: [
 		^ self ___openPath___: aFile mode: binaryMode closefd: aClosefd].
 	(FileIO ___pathHasNul___: ((os instance) fspath: aFile)) ifTrue: [
 		^ ValueError ___signal___: 'embedded null byte'].
 	aClosefd ifFalse: [^ ValueError ___signal___: 'Cannot use closefd=False with file name'].
-	descriptor := FileIO ___descriptorFromOpener___: anOpener path: aFile mode: binaryMode.
+	descriptor := noOpener
+		ifTrue: [(os instance) open: aFile _: (FileIO ___openFlagsOf___: binaryMode) _: 8r666]
+		ifFalse: [FileIO ___descriptorFromOpener___: anOpener path: aFile mode: binaryMode].
 	^ [self ___openOver___: descriptor named: aFile mode: binaryMode closefd: true]
 		@env0:ifCurtailed: [(DescriptorFile @env0:on: descriptor) @env0:close]
 
