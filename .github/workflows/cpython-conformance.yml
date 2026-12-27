@@ -150,6 +150,18 @@ jobs:
           key: cpython-durations-${{ github.run_id }}
           restore-keys: cpython-durations-
 
+      # GemTalk's image has no netbase, so no /etc/services or /etc/protocols.
+      # Without them CPython itself fails getservbyname() and a service-name
+      # getaddrinfo() here ("service/proto not found", gaierror -8), so
+      # test_socket's testGetServBy and testGetaddrinfo measured the image,
+      # not Grail: both failed in each nightly sampled, and with netbase
+      # both pass under Grail.  A failed install warns rather than failing.
+      - name: install netbase (/etc/services, /etc/protocols)
+        run: |
+          if ! { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq netbase > /dev/null; }; then
+            echo "::warning::netbase did not install; test_socket's service-name rows will fail on the image, not on Grail"
+          fi
+
       # Same non-root 'ci' pattern as ci.yml (NetLDI guest mode needs it).
       - name: install + cpython conformance (as non-root 'ci')
         # Via env: rather than interpolated into the script, so neither the
