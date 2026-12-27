@@ -970,7 +970,10 @@ FileIO >> ___openOver___: aDescriptor named: aName mode: aBinaryMode closefd: aC
 	self @env0:dynamicInstVarAt: #_streamOnly put: true.
 	aClosefd ifFalse: [self @env0:dynamicInstVarAt: #_closefd put: false].
 	self ___renormaliseMode___.
-	self __setattr__: 'name' _: aName.
+	"A refused name leaves the descriptor to the caller, so SELF must not close
+	it when it is collected (GrailIOBase >> __del__)."
+	[self __setattr__: 'name' _: aName]
+		@env0:ifCurtailed: [self @env0:dynamicInstVarAt: #_closed put: true].
 	^ self
 
 ]
@@ -997,9 +1000,14 @@ FileIO >> ___openPath___: aPath mode: aBinaryMode closefd: aClosefd [
 		mode: (opened @env0:dynamicInstVarAt: #_mode)
 		readable: (opened @env0:dynamicInstVarAt: #_readable)
 		writable: (opened @env0:dynamicInstVarAt: #_writable).
+	"The file is SELF's now: the one that opened it must not close it when it
+	is collected (GrailIOBase >> __del__)."
+	opened @env0:dynamicInstVarAt: #_closed put: true.
 	self ___renormaliseMode___.
 	[self __setattr__: 'name' _: (opened @env0:dynamicInstVarAt: #_name)]
-		@env0:ifCurtailed: [(opened @env0:dynamicInstVarAt: #_gsfile) @env0:close].
+		@env0:ifCurtailed: [
+			(opened @env0:dynamicInstVarAt: #_gsfile) @env0:close.
+			self @env0:dynamicInstVarAt: #_closed put: true].
 	^ self
 
 ]
@@ -1144,6 +1152,18 @@ FileIO >> _checkWritable [
 	^ super _checkWritable
 
 ]
+
+{ #category : 'Grail-Finalization' }
+FileIO >> _dealloc_warn: aSource [
+	"CPython's FileIO._dealloc_warn (fileio_dealloc_warn), which a buffered or
+	text file collected open calls on its raw file, passing itself: the
+	ResourceWarning names the outermost file.  _pyio's buffered and text
+	classes, which are io's, ask for it by name."
+
+	^ self ___deallocWarn___: aSource
+
+]
+
 
 { #category : 'Grail-Private' }
 FileIO >> _rawRead: n [

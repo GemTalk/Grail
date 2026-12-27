@@ -142,6 +142,17 @@ GrailBufferedIOBase >> __repr__ [
 
 ]
 
+{ #category : 'Grail-Finalization' }
+GrailBufferedIOBase >> _dealloc_warn: aSource [
+	"CPython's buffered _dealloc_warn (buffered_dealloc_warn): a text file
+	collected open over this buffer passes itself, and the ResourceWarning
+	names it."
+
+	^ self ___deallocWarn___: aSource
+
+]
+
+
 { #category : 'Grail-State' }
 GrailBufferedIOBase >> detach [
 	"Flush, and hand the raw FileIO on: this file then answers everything with
