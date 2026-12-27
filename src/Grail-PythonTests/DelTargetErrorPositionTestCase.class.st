@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DelTargetErrorPositionTestCase >> fixtureCheckCount [
 
-	^ 163
+	^ 164
 
 ]
 

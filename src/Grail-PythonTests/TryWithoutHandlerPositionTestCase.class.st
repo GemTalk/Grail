@@ -16,7 +16,7 @@ Class {
 { #category : 'Grail-Fixture' }
 TryWithoutHandlerPositionTestCase >> fixtureCheckCount [
 
-	^ 49
+	^ 50
 
 ]
 

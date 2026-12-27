@@ -16,7 +16,7 @@ Class {
 { #category : 'Grail-Fixture' }
 NotAfterOperatorPositionTestCase >> fixtureCheckCount [
 
-	^ 115
+	^ 116
 
 ]
 

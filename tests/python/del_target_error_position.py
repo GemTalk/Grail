@@ -20,16 +20,14 @@ prefix that cannot be deleted was not named (#3226).
 An error inside a target's brackets or trailers was already placed where the
 first pass reads it, and stays so: ``del (a +)`` at the ``)``, ``del a.`` at
 the end of the line.  An error with a message of its own still comes first:
-``del a + not b`` is the ``not`` after an operator, and ``del print a +`` the
-legacy print hint.
+``del a + not b`` is the ``not`` after an operator, ``del print a +`` the
+legacy print hint, and ``del a if b +`` the conditional's missing ``else``
+(#3225).
 
-Not covered:
-
-- ``del a if b +``, which is "expected 'else' after 'if' expression" once the
-  conditional's error is (#3225);
-- an error on the first line of a statement that a backslash continues onto
-  a second line, such as ``del a +`` continued by `` b +``.  Its position
-  matches, but CPython's ``text`` drops the first line's newline (#3175).
+Not covered: an error on the first line of a statement that a backslash
+continues onto a second line, such as ``del a +`` continued by `` b +``.  Its
+position matches, but CPython's ``text`` drops the first line's newline
+(#3175).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -149,6 +147,7 @@ CASES = {
     'a conditional then an operator': 'del a if b else c +\n',
     'a conditional after a sum then an operator': 'del a + b if c else d +\n',
     'a conditional and a name then an operator': 'del a if b else c, d +\n',
+    'a conditional with no else then an operator': 'del a if b +\n',
     'a lambda then an operator': 'del lambda: 1 +\n',
     'a starred name then an operator': 'del *a +\n',
     'a name and a starred name then an operator': 'del a, *b +\n',
@@ -323,6 +322,7 @@ EXPECTED = {
     'a conditional then an operator': ('SyntaxError', 'cannot delete conditional expression', 1, 5, 'del a if b else c +\n', 1, 18),
     'a conditional after a sum then an operator': ('SyntaxError', 'cannot delete conditional expression', 1, 5, 'del a + b if c else d +\n', 1, 22),
     'a conditional and a name then an operator': ('SyntaxError', 'cannot delete conditional expression', 1, 5, 'del a if b else c, d +\n', 1, 18),
+    'a conditional with no else then an operator': ('SyntaxError', "expected 'else' after 'if' expression", 1, 5, 'del a if b +\n', 1, 11),
     'a lambda then an operator': ('SyntaxError', 'cannot delete lambda', 1, 5, 'del lambda: 1 +\n', 1, 14),
     'a starred name then an operator': ('SyntaxError', 'cannot delete starred', 1, 5, 'del *a +\n', 1, 7),
     'a name and a starred name then an operator': ('SyntaxError', 'cannot delete starred', 1, 8, 'del a, *b +\n', 1, 10),
