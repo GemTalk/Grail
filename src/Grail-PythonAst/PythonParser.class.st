@@ -1403,9 +1403,11 @@ PythonParser >> ___comprehensionClausesReadToTheEndAt___: anIndex [
 	read to the end of the input as CPython's error pass parses it?
 	for_if_clause reads its target, and past the cut after ``in'' only
 	disjunctions, the iterable and one after each ``if'', then any clause
-	that follows.  Without an ``in'', invalid_for_target reads the target as
-	expressions, with the error rules on.  So ``a[b for x in'' is the
-	bracket and ``a[b for x in y z'' invalid syntax."
+	that follows, and a ``{'' after one of them opens a comprehension
+	(___readsPastBraceAt___:: ``[*b for x in y {'').  Without an ``in'',
+	invalid_for_target reads the target as expressions, with the error rules
+	on.  So ``a[b for x in'' is the bracket and ``a[b for x in y z'' invalid
+	syntax."
 
 	| index stop |
 	(anIndex >= 1 and: [anIndex < tokens size]) ifFalse: [^ false].
@@ -1421,6 +1423,7 @@ PythonParser >> ___comprehensionClausesReadToTheEndAt___: anIndex [
 	[(self ___readsToTheEndAt___: stop + 1) ifTrue: [^ true].
 	 stop := self ___endOfDisjunctionFrom___: stop + 1.
 	 furthestRead >= tokens size ifTrue: [^ true].
+	 (stop notNil and: [self ___readsPastBraceAt___: stop]) ifTrue: [^ true].
 	 stop notNil and: [(tokens at: stop) isKeyword: 'if']] whileTrue.
 	^ stop notNil and: [self ___comprehensionClausesReadToTheEndAt___: stop]
 
@@ -1909,9 +1912,15 @@ PythonParser >> ___endsExpression___: aTok [
 PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 	"Would CPython's error pass read to the end of the input, where its first
 	pass failed at the token at anIndex with the error aString?  The rules
-	___unclosedBracketPrecedes___: lists, followed."
+	___unclosedBracketPrecedes___: lists, followed.
 
-	| other |
+	An error with a message of its own starts at anIndex, and a rule of the
+	error pass raised it.  That rule may read on (___ruleReadsToTheEndFrom___:
+	message:), and the rules this follows for plain invalid syntax read on
+	from where the parse stopped, the furthest token it read: ``x = a if b
+	{'' is the bracket, ``x = a if b f('' the missing else."
+
+	| other own at |
 	aString = 'invalid syntax. Perhaps you forgot a comma?' ifTrue: [
 		other := self ___endOfExpressionFrom___: anIndex withErrorRules: false.
 		^ furthestRead >= tokens size
@@ -1923,16 +1932,18 @@ PythonParser >> ___errorPassReadsToTheEndFrom___: anIndex message: aString [
 				(self ___bitwiseOrReadsToTheEndFrom___: anIndex + 2) ifTrue: [^ true].
 				other := self ___endOfExpressionFrom___: anIndex + 2.
 				^ other notNil and: [self ___argumentsReadComprehensionAt___: other]].
-	(#('invalid syntax' 'expected '':''' 'expected ''(''') includes: aString)
-		ifFalse: [^ true].
-	(aString = 'invalid syntax'
-		and: [(primaryEnd = anIndex and: [self ___readsPastBraceAt___: anIndex])
-			or: [(self ___starredOperandReadsToTheEndBefore___: anIndex)
-			or: [(self ___statementReadsToTheEndAt___: anIndex)
-			or: [(self ___subscriptAsListReadsToTheEndBefore___: anIndex)
-			or: [self ___argumentsReadComprehensionAt___: anIndex]]]]])
+	own := (#('invalid syntax' 'expected '':''' 'expected ''(''') includes: aString) not.
+	(own and: [self ___ruleReadsToTheEndFrom___: anIndex message: aString])
+		ifTrue: [^ true].
+	at := own ifTrue: [anIndex max: furthestRead] ifFalse: [anIndex].
+	((own or: [aString = 'invalid syntax'])
+		and: [(primaryEnd = at and: [self ___readsPastBraceAt___: at])
+			or: [(self ___starredOperandReadsToTheEndBefore___: at)
+			or: [(self ___statementReadsToTheEndAt___: at)
+			or: [(self ___subscriptAsListReadsToTheEndBefore___: at)
+			or: [self ___argumentsReadComprehensionAt___: at]]]]])
 				ifTrue: [^ true].
-	^ self ___errorRulesReadToTheEndAfter___: anIndex
+	^ self ___errorRulesReadToTheEndAfter___: at
 
 ]
 
@@ -2991,9 +3002,10 @@ PythonParser >> ___isCompileErrorRaisedWhileParsing___: aSyntaxError [
 	(message isKindOf: CharacterCollection) ifFalse: [^ false].
 	^ (message beginsWith: 'duplicate argument ')
 		or: [(message beginsWith: 'duplicate type parameter ')
+		or: [(message beginsWith: 'non-default type parameter ')
 		or: [#('import * only allowed at module level'
 			'''break'', ''continue'' and ''return'' cannot appear in an except* block'
-			'can''t use starred expression here') includes: message]]
+			'can''t use starred expression here') includes: message]]]
 
 ]
 
@@ -3152,6 +3164,34 @@ PythonParser >> ___isTripleQuoteIn: aString at: anIndex [
 	quote := aString at: anIndex.
 	^ anIndex + 2 <= aString size
 		and: [(aString at: anIndex + 1) == quote and: [(aString at: anIndex + 2) == quote]]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___itemsReadToTheEndFrom___: anIndex keywords: aBoolean [
+	"Do the items CPython's error pass parses from the token at anIndex,
+	separated by commas, read to the end of the input?  Each is an expression
+	parsed with the error rules on, after a ``*'' or a ``**'', or with
+	aBoolean after a keyword's ``='' as well, and a comma after one reads the
+	next: args, as invalid_arguments reads them after a generator expression's
+	comma, and star_expressions, as invalid_legacy_expression reads its
+	operand."
+
+	| index stop |
+	index := anIndex.
+	[(self ___readsToTheEndAt___: index) ifTrue: [^ true].
+	 (((tokens at: index) isOp: '*') or: [(tokens at: index) isOp: '**'])
+		ifTrue: [index := index + 1]
+		ifFalse: [
+			(aBoolean and: [(tokens at: index) type == #NAME
+				and: [(tokens at: index + 1) isOp: '=']])
+					ifTrue: [index := index + 2]].
+	 (self ___readsToTheEndAt___: index) ifTrue: [^ true].
+	 (self ___readsToTheEndFrom___: index withErrorRules: true) ifTrue: [^ true].
+	 stop := self ___endOfExpressionFrom___: index.
+	 stop notNil and: [(tokens at: stop) isOp: ',']]
+		whileTrue: [index := stop + 1].
+	^ false
 
 ]
 
@@ -3638,6 +3678,34 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 	other error, raised since.  An offset of 0 is the refusal's own."
 
 	^ numberRefusal notNil and: [(aSyntaxError dynamicInstVarAt: #'offset') ~= 0]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parenthesizedParametersReadToTheEndFrom___: anIndex annotations: aBoolean [
+	"Do the parameters CPython's error pass parses after the ``('' at anIndex
+	read to the end of the input?  invalid_parameters and
+	invalid_lambda_parameters raise their ``parameters cannot be
+	parenthesized'' only once the ``('', names separated by commas, a comma
+	or none, and the ``)'' have parsed, so ``lambda (a,'' reads to the end
+	and ``lambda (a): ('' does not.  With aBoolean, as in a def, a name may
+	carry an annotation, an expression."
+
+	| index stop |
+	index := anIndex + 1.
+	[(self ___readsToTheEndAt___: index) ifTrue: [^ true].
+	 (tokens at: index) type == #NAME ifFalse: [^ false].
+	 index := index + 1.
+	 (self ___readsToTheEndAt___: index) ifTrue: [^ true].
+	 (aBoolean and: [(tokens at: index) isOp: ':']) ifTrue: [
+		(self ___readsToTheEndAt___: index + 1) ifTrue: [^ true].
+		(self ___readsToTheEndFrom___: index + 1 withErrorRules: true) ifTrue: [^ true].
+		stop := self ___endOfExpressionFrom___: index + 1.
+		stop isNil ifTrue: [^ false].
+		index := stop].
+	 (tokens at: index) isOp: ',']
+		whileTrue: [index := index + 1].
+	^ false
 
 ]
 
@@ -5552,6 +5620,92 @@ PythonParser >> ___rhsAfterEqualsIsBitwiseOr___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___ruleReadsToTheEndFrom___: anIndex message: aString [
+	"Does the rule of CPython's error pass that raises aString, an error with
+	a message of its own that starts at the token at anIndex, read on to the
+	end of the input past where Grail raised it?  Most rules read no further
+	than the token their parse stopped at.  These read on (Grammar/python.gram):
+
+	- invalid_arguments, after a generator expression that is a call's first
+	  argument and a comma, parses args (``f(x for x in y, ('', ``f(a for a
+	  in b, c'', ___itemsReadToTheEndFrom___:keywords:);
+	- invalid_comprehension parses a starred first item's clauses, or the
+	  items and clauses after a comma (``[*b for'', ``[b, c for'',
+	  ___invalidComprehensionReadsToTheEndFrom___:), and
+	  invalid_dict_comprehension a ``**'' operand's (``{**a for'');
+	- invalid_legacy_expression parses star_expressions with the error rules
+	  on, so the expression beside its operand too (``print x f('');
+	- invalid_parameters and invalid_lambda_parameters parse the names in the
+	  parentheses through the ``)'' (``lambda (a,'',
+	  ___parenthesizedParametersReadToTheEndFrom___:annotations:);
+	- invalid_except_stmt parses the name's place as an expression, then a
+	  block after a colon (``except E as x.y ('', ``except E as x.y: ('').
+	  Of the block, only an expression the line starts with is read here;
+	- invalid_try_stmt parses the expression of an ``except'' that mixes the
+	  two forms (``except* F ('', ``except F ['') before it raises at the
+	  keyword;
+	- invalid_class_argument_pattern parses every positional pattern after
+	  the keyword ones, ``','.pattern+''.  Grail parses only the first
+	  (#3354), and its literal patterns read further than CPython's (#3352),
+	  so this answers only whether a comma follows the first, where CPython
+	  reads the next pattern: with a bracket never closed, that pattern
+	  usually reads to the end (``case e(k=v, v, ('').  Short of a comma the
+	  rule stops after the first, and the error stands.
+
+	Grail raises the generator expression's error at the comma it peeked, the
+	furthest token it read; the others start where the rule's own tokens do,
+	and the first positional pattern's parse reads the token after it, which
+	is how far a class pattern's error read."
+
+	| stop comma start |
+	aString = 'Generator expression must be parenthesized' ifTrue: [
+		comma := anIndex max: furthestRead.
+		^ anIndex > 1
+			and: [((tokens at: anIndex - 1) isOp: '(')
+			and: [comma < tokens size
+			and: [((tokens at: comma) isOp: ',')
+			and: [self ___itemsReadToTheEndFrom___: comma + 1 keywords: true]]]]].
+	(#('iterable unpacking cannot be used in comprehension'
+		'did you forget parentheses around the comprehension target?') includes: aString)
+			ifTrue: [
+				^ anIndex > 1
+					and: [self ___invalidComprehensionReadsToTheEndFrom___: anIndex - 1]].
+	aString = 'dict unpacking cannot be used in dict comprehension' ifTrue: [
+		(self ___readsToTheEndAt___: anIndex + 1) ifTrue: [^ true].
+		(self ___bitwiseOrReadsToTheEndFrom___: anIndex + 1) ifTrue: [^ true].
+		stop := self ___endOfParseBy___: #parseBitwiseOr from: anIndex + 1 withErrorRules: true.
+		^ stop notNil and: [self ___comprehensionClausesReadToTheEndAt___: stop]].
+	(aString beginsWith: 'Missing parentheses in call to ') ifTrue: [
+		^ self ___itemsReadToTheEndFrom___: anIndex + 1 keywords: false].
+	(#('Lambda expression parameters cannot be parenthesized'
+		'Function parameters cannot be parenthesized') includes: aString)
+			ifTrue: [
+				^ self ___parenthesizedParametersReadToTheEndFrom___: anIndex
+					annotations: aString first = $F].
+	(aString beginsWith: 'cannot use except statement with ') ifTrue: [
+		(self ___readsToTheEndFrom___: anIndex withErrorRules: true) ifTrue: [^ true].
+		stop := self ___endOfExpressionFrom___: anIndex.
+		^ stop notNil
+			and: [((tokens at: stop) isOp: ':')
+			and: [(self ___readsToTheEndAt___: stop + 1)
+				or: [self ___readsToTheEndFrom___: stop + 1 withErrorRules: true]]]].
+	aString = 'cannot have both ''except'' and ''except*'' on the same ''try''' ifTrue: [
+		"The error is at the keyword, which a DEDENT ending the handler before
+		shares its position with."
+		start := anIndex.
+		[start < tokens size and: [((tokens at: start) isKeyword: 'except') not]]
+			whileTrue: [start := start + 1].
+		start := start + 1.
+		(start < tokens size and: [(tokens at: start) isOp: '*']) ifTrue: [start := start + 1].
+		^ start < tokens size and: [self ___readsToTheEndFrom___: start withErrorRules: true]].
+	aString = 'positional patterns follow keyword patterns' ifTrue: [
+		stop := anIndex max: furthestRead.
+		^ stop < tokens size and: [(tokens at: stop) isOp: ',']].
+	^ false
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___secondPass___: aBlock [
 	"Answer aBlock's value.  aBlock re-reads tokens the way one of CPython's
 	invalid_ rules does, in the second pass, so a bare ``not'' it meets does
@@ -6806,15 +6960,25 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	  ___subscriptAsListReadsToTheEndBefore___:, and a ``for'' after a call's
 	  arguments, ___argumentsReadComprehensionAt___:).  A rule that reads onto a
 	  line after the bracket's and stops there makes it the bracket all the
-	  same (___readALaterLineThan___:).
+	  same (___readALaterLineThan___:);
+	- on the same line, an error with a message of its own, which a rule of
+	  the error pass raises where the parse stopped, unless that rule or one
+	  of the rules above reads on from there to the end
+	  (___errorPassReadsToTheEndFrom___:message:): ``try:\n  pass\nx = (''
+	  is the missing handler, ``f(a=1, b) ('' the positional argument, and
+	  ``f(x for x in y, ('' the bracket (#3341).
 
-	Every other case is the bracket, as Grail reported it before it waited for
-	the parse: an error CPython raises with a rule this does not follow, and
-	an error CPython raises only after a parse (#3254).
+	Every other case is the bracket: an error CPython raises only after a
+	parse (#3254).
 
 	The rules read from where the parse failed, which for plain invalid
 	syntax after a bare ``not'' is the ``not'', not where the error is placed
 	(``x = a not ('' is the bracket).
+
+	An unexpected indent or unindent stands wherever the bracket is, short of
+	the end: _PyPegen_set_syntax_error raises it where the first pass stopped,
+	at the INDENT or DEDENT, and returns before it reads on (``x = 1\n  y =
+	('').
 
 	A TabError CPython's lexer meets on the way stops that reading short, so
 	with one noted the error stands, as ___tabErrorPrecedes___: words it.  A
@@ -6832,6 +6996,8 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	(self ___isCompileErrorRaisedWhileParsing___: aSyntaxError) ifTrue: [^ true].
 	tokens == sourceTokens ifFalse: [^ true].
 	furthestRead >= tokens size ifTrue: [^ true].
+	(#('unexpected indent' 'unexpected unindent') includes: (self ___messageOf___: aSyntaxError))
+		ifTrue: [^ false].
 	line := furthestRead < 1 ifTrue: [0] ifFalse: [(tokens at: furthestRead) line].
 	(line isKindOf: Integer) ifFalse: [line := 0].
 	lineno := aSyntaxError dynamicInstVarAt: #'lineno'.
