@@ -23,11 +23,13 @@
 # one GsFile primitive that does not expand the path and which reports the file
 # TYPE rather than a directory yes/no.
 #
-# WHAT IS STILL NOT FIXED, because there is no non-expanding primitive to call:
-# CREATING or REMOVING a ``$'' path.  open('dir/a$b','w') still writes to
-# 'dir/a'.  So the two ``$'' files below are made through the shell, and what
-# this fixture pins is the READING side -- that such a file is listed, and that
-# every predicate and stat answer about it rather than about its truncation.
+# CREATING or REMOVING a ``$'' path needs libc, which does not expand it:
+# os.mkdir, os.remove, os.rmdir and os.rename go there since #2781, but
+# open('dir/a$b','w') still writes to 'dir/a'.  So the two ``$'' files below
+# are made through the shell, and what this fixture pins is the READING side --
+# that such a file is listed, and that every predicate and stat answer about it
+# rather than about its truncation.  tests/python/os_shell_expanded_paths.py
+# covers the rest.
 #
 # NOT COVERED HERE: an unreadable directory now raises PermissionError, where
 # the old listing could not tell EACCES from an empty result.  It is left out

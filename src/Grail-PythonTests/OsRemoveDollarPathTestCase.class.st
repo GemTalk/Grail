@@ -26,9 +26,9 @@ OsRemoveDollarPathTestCase >> testADestructiveCallActsOnThePathItWasGiven [
 
 	The fixture's invariants are written to hold under CPython too (it is
 	self-running, so the fixture gate measures them there on every PR): CPython
-	removes ``a$b'' and leaves the decoy, Grail declines and leaves both, and
-	what neither may do is return normally having removed nothing, or touch the
-	decoy.
+	removes ``a$b'' and leaves the decoy.  Grail declined and left both until
+	#2781, and now removes ``a$b'' through libc as CPython does.  What neither
+	may do is return normally having removed nothing, or touch the decoy.
 
 	The three CONTROLS are what keep the guard narrow.  ``~'' and ``*'' are not
 	metacharacters to these primitives -- measured -- so files named ``a~b'' and
@@ -56,32 +56,23 @@ OsRemoveDollarPathTestCase >> testADestructiveCallActsOnThePathItWasGiven [
 ]
 
 { #category : 'Grail-Tests - os' }
-OsRemoveDollarPathTestCase >> testTheGuardNamesBothPathsInTheError [
-	"The error has to say what it would have done, because the caller cannot see
-	it any other way: os.path.exists reads through the same expanding primitive
-	and agrees with the wrong answer.  Naming the expansion is what turns this
-	from a refusal into a diagnosis.
+OsRemoveDollarPathTestCase >> testAMissingDollarPathIsNotFound [
+	"Removing a ``$'' path that is not there raises what CPython raises:
+	FileNotFoundError, naming the path as given.  Before #2781 Grail refused
+	every such path with a message naming the expansion, since it could not
+	address it.  It now reaches the path through libc, which does not expand
+	it, so a missing file is simply missing."
 
-	Asked of the message text rather than of behaviour: the behaviour is covered
-	above, and what is pinned here is that the diagnosis does not quietly
-	degrade into a bare ``Cannot remove file''."
-
-	| msg |
-	msg := nil.
+	| err |
+	err := nil.
 	[(Python at: #os) ___instance___ @env1:remove: '/tmp/grail_no_such_dir_861/a$b']
 		on: AbstractException
-		do: [:ex | msg := ex messageText. ex return: nil].
-	self deny: msg isNil description: 'the guard must raise'.
-	self assert: (msg includesString: 'a$b')
-		description: 'the message must name the path asked for: ' , msg printString.
-	"NOT satisfied by the pre-fix message.  The old code reached this path too --
-	the file does not exist, so it raised FileNotFoundError -- and that message
-	quotes the path as well, so asserting only on the path passes against the
-	very code this is here to reject.  Measured: it did.  The word the fix adds
-	is the EXPANSION, which is the part the caller cannot otherwise see."
-	self assert: (msg includesString: 'expand')
-		description: 'the message must say the path was expanded: ' , msg printString.
-	self assert: (msg includesString: 'would act on')
-		description: 'the message must name what it would have hit: ' , msg printString
+		do: [:ex | err := ex. ex return: nil].
+	self deny: err isNil description: 'removing a missing path must raise'.
+	self assert: (err isKindOf: (Python at: #FileNotFoundError))
+		description: 'expected FileNotFoundError, got ' , err class name.
+	"Its str, not its messageText: a Python OSError's messageText is the errno."
+	self assert: ((err @env1:__str__) includesString: 'a$b')
+		description: 'the message must name the path asked for: ' , (err @env1:__str__) printString
 
 ]
