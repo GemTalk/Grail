@@ -631,6 +631,20 @@ BoundMethod >> ___call__: positional kw: keywords [
 
 ]
 
+{ #category : 'Grail-Calling' }
+BoundMethod >> ___callDeferringClassChange___: aReceiver positional: positional kw: kwargs [
+	"``o.__setattr__('__class__', C)'', called with the class change it makes
+	held back until the call returns (Object class >>
+	___pyClassChangeOf:deferredDuring:).  Inside, o is self, and GemStone's
+	changeClassTo: refuses an object that is self on the stack; here o is an
+	argument.  It stored an attribute named __class__ (#2878)."
+
+	^ object
+		___pyClassChangeOf: aReceiver
+		deferredDuring: [self value: positional value: kwargs]
+
+]
+
 { #category : 'Grail-Python Names' }
 BoundMethod >> ___classReceiverOwner___ [
 	"The class that implements this method, bound to a CLASS receiver, or nil:
@@ -2837,6 +2851,15 @@ BoundMethod >> value: positional value: kwargs [
 				^ (UnboundMethod definingClass: actualReceiver selector: selector)
 					value: (Array @env0:with: actualReceiver) @env0:, actualArgs
 					value: kwargs]].
+	"``o.__setattr__('__class__', C)'' runs the setter with o as self, where
+	changeClassTo: refuses it: the change is held back to a frame that holds o
+	only as an argument (___callDeferringClassChange___:positional:kw:)."
+	(selector == #'__setattr__'
+		and: [actualArgs @env0:size == 2
+		and: [object ___pyDefersClassStore___: actualReceiver
+			named: (actualArgs @env0:at: 1)]])
+		ifTrue: [^ self ___callDeferringClassChange___: actualReceiver
+			positional: positional kw: kwargs].
 	"RESOLVED BEFORE THE LOOKUPS, not at the perform.  A pinned selector's
 	original survives under a ``___grailOrig_'' shadow and the plain one may be
 	GONE -- ``del D.add'' removes every arity variant -- so asking whether the

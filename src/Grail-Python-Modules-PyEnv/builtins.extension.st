@@ -12046,6 +12046,15 @@ builtins >> setattr: anObject _: aName _: aValue [
 	___requireAttrName___:."
 	self ___requireAttrName___: aName.
 
+	"``setattr(o, '__class__', C)'' is ``o.__class__ = C'', and takes the
+	statement's route: through a __setattr__ o's class defines, with the class
+	change held back until it returns, or straight to object's setter, from
+	this frame, where o is only an argument.  Sent to o, the change ran with o
+	as self, which GemStone's changeClassTo: refuses, and Grail stored an
+	attribute named __class__ instead (#2878)."
+	(object ___pyDefersClassStore___: anObject named: aName) ifTrue: [
+		object ___pyChangeClassOf: anObject to: aValue.
+		^ None].
 	anObject __setattr__: aName _: aValue.
 	^ None
 
