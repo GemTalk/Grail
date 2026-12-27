@@ -15,7 +15,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ObjectMethodsThroughBuiltinSubclassTestCase >> fixtureCheckCount [
 
-	^ 23
+	^ 24
 
 ]
 

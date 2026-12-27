@@ -1,5 +1,22 @@
 Extension { #name : 'AbstractPyFloat' }
 
+{ #category : 'Grail-Attribute Access' }
+AbstractPyFloat class >> ___grailBoxedBuiltinRead___: aSym family: family [
+	"float's own read of aSym, for a Python subclass of float whose instances box
+	their value here: see Behavior >> ___grailBoxedBuiltinRead___:family:of:over:."
+
+	^ self ___grailBoxedBuiltinRead___: aSym family: family of: self ___grailBoxedBuiltinType___ over: AbstractPyFloat
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+AbstractPyFloat class >> ___grailBoxedBuiltinType___ [
+	"See Behavior >> ___grailBoxedBuiltinType___."
+
+	^ Float
+
+]
+
 { #category : 'Grail-Instantiation' }
 AbstractPyFloat class >> ___hasUserInit___ [
 	"True if this class defines its OWN Python __init__ (any arity),

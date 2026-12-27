@@ -65,10 +65,10 @@ EnumMethodDocsTestCase >> testIntEnumNamesTheSameTablesFromItsOwnRoot [
 EnumMethodDocsTestCase >> testStrEnumReadsStrsDocstring [
 	"``str'' defines all four of these names, so CPython's lookup finds them on
 	StrEnum's mro and never reaches the metatype -- its answer is str's
-	'Return len(self).'.  Grail's lookup still reaches the metatype first
-	(#2864), so ``Strs.__len__'' is EnumType.__len__ bound to the class, but
-	its docstring is found by walking Strs's mro, and str's generated table
-	documents __len__ (#3095).  It read the metaclass's text before that."
+	'Return len(self).'.  Grail's lookup reaches str's too since #2864.
+	Before that it reached the metatype first, and the docstring was right
+	only because getdoc walked Strs's mro to str's generated table (#3095);
+	it read the metaclass's text before #3095."
 
 	self assert: (self resultAt: 'strenum_len') asString
 		equals: '''Return len(self).'''.

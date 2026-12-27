@@ -75,10 +75,10 @@ SUBCLASSES = [(N, str), (L, list), (E, Exception), (D, dict), (I, int),
               (F, enum.IntFlag), (P, object)]
 
 # The classes whose every inherited name below reads as their base's.  An
-# int subclass's reads of int's own methods (#3106, #3300) and an enum
-# class's __dir__ (#3353) are other defects, so I, Color and F are left out
-# of that comparison.
-SAME_AS_BASE = [(N, str), (L, list), (E, Exception), (D, dict),
+# enum class's __dir__ (#3353) is another defect, so Color and F are left out
+# of that comparison.  I joined it when an int subclass began reading int's
+# own methods off the class (#3106).
+SAME_AS_BASE = [(N, str), (L, list), (E, Exception), (D, dict), (I, int),
                 (O, collections.OrderedDict), (P, object)]
 
 # Names object defines that a read answers one object for, whoever reads it.
@@ -162,6 +162,7 @@ EXPECTED = {
     'E reads what Exception reads': [],
     "E's methods that are object's": ['__setattr__', '__delattr__', '__getattribute__', '__dir__'],
     "F's methods that are object's": ['__setattr__', '__delattr__', '__getattribute__'],
+    'I reads what int reads': [],
     "I's methods that are object's": ['__setattr__', '__delattr__', '__getattribute__', '__dir__'],
     'L reads what list reads': [],
     "L's methods that are object's": ['__setattr__', '__delattr__', '__getattribute__', '__dir__'],

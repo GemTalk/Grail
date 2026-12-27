@@ -100,11 +100,11 @@ r['intenum_contains_sig'] = repr(str(inspect.signature(Nums.__contains__)))
 # --- StrEnum reads str's docstrings ---------------------------------------------------
 # ``str'' DOES define all four of these names, so CPython's lookup finds them on
 # StrEnum's mro and never reaches the metatype -- ``Strs.__len__'' is str's slot
-# wrapper and its doc is 'Return len(self).'.  Grail's lookup still reaches the
-# metatype first (#2864): ``Strs.__len__'' is EnumType.__len__ bound to Strs.  Its
-# docstring is found by walking Strs's mro, though, and str's generated table has
-# documented __len__ since #3095, so the reading is CPython's.  It was the
-# metaclass's text before that, and None before inspect.getdoc was CPython's.
+# wrapper and its doc is 'Return len(self).'.  Grail's lookup reaches str's too
+# since #2864.  Before that it reached the metatype first, and the reading was
+# right only because getdoc walked Strs's mro to str's generated table (#3095);
+# it was the metaclass's text before #3095, and None before inspect.getdoc was
+# CPython's.
 r['strenum_len'] = repr(inspect.getdoc(Strs.__len__))
 
 

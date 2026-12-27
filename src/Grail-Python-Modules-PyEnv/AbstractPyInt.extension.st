@@ -13,6 +13,23 @@ AbstractPyInt class >> ___fromIntValue___: anInteger [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+AbstractPyInt class >> ___grailBoxedBuiltinRead___: aSym family: family [
+	"int's own read of aSym, for a Python subclass of int whose instances box
+	their value here: see Behavior >> ___grailBoxedBuiltinRead___:family:of:over:."
+
+	^ self ___grailBoxedBuiltinRead___: aSym family: family of: self ___grailBoxedBuiltinType___ over: AbstractPyInt
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+AbstractPyInt class >> ___grailBoxedBuiltinType___ [
+	"See Behavior >> ___grailBoxedBuiltinType___."
+
+	^ Integer
+
+]
+
 { #category : 'Grail-Instantiation' }
 AbstractPyInt class >> ___hasUserInit___ [
 	"True if this class defines its OWN Python __init__ (any arity),

@@ -294,6 +294,89 @@ Behavior >> ___grailAsTuple___: aCollection [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Behavior >> ___grailBoxedBuiltinRead___: aSym family: family [
+	"What reading aSym off this class answers when the name is the built-in's
+	this class is a Python subclass of, and its instances BOX that built-in's
+	value -- or nil, for the read to go on.  Only the boxed roots answer
+	(AbstractPyInt class, AbstractPyFloat class, AbstractPyStr class); see
+	___grailBoxedBuiltinRead___:family:of:over:.  Object >> ___pyAttrLoad___:
+	asks every class whose read gets that far, so everything else pays one
+	send."
+
+	^ nil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Behavior >> ___grailBoxedBuiltinRead___: aSym family: family of: aType over: aRoot [
+	"aType's own read of aSym -- ``int.bit_length'' -- when this class, a Python
+	subclass of aType whose instances box their value under aRoot, has nothing
+	nearer of the name; nil otherwise.
+
+	CPython searches ``cls.__mro__'', which for ``class MyInt(int)'' is
+	(MyInt, int, object): a name MyInt's own dict lacks is int's.  Grail's
+	Smalltalk chain is not that MRO.  A class cannot be rooted at Integer,
+	Float or a byte string -- GemStone seals them, and they have no room for
+	a slot -- so ___subclass___ roots it at AbstractPyInt, AbstractPyFloat or
+	AbstractPyStr, which keep the value in a slot and publish only part of the
+	built-in's protocol.  The class read walked that chain, so most of int's
+	and float's methods were not found at all (``MyInt.__add__'' and
+	``MyInt.bit_length'' raised AttributeError, #3106), and on an enum mixin
+	the enum metaclass's methods came first, which CPython reaches only after
+	the MRO: ``StrEnum.__len__(m)'' and ``IntEnum.__bool__(m)'' raised
+	TypeError (#2864, #3204).
+
+	NEARER means a class below aRoot defines the name instance-side, or a
+	class body there defines it class-side (a @classmethod or @staticmethod).
+	Grail's own class-side methods -- the enum metaclass's, filed under
+	'Grail-Enum Metaclass' -- stand for the metatype's, and do not count.
+	aRoot's own methods do not count either: they are its boxed versions of
+	aType's, and the handle aType's read answers runs them on a boxed receiver
+	(UnboundMethod >> _resolutionRootFor:).
+
+	aType has to own the name below the universal roots, and not as a protocol
+	refusal: ``int.__iter__'' exists only to make ``iter(1)'' a TypeError, and
+	an IntEnum's ``__iter__'' is the metaclass's.  That test comes first,
+	being the cheap one, and it fails at once for a method only the class
+	defines.
+
+	``__init__'' is left to the read as it was.  CPython's int, float and str
+	have none of their own -- theirs is object's -- but Grail's carry one,
+	which ``int.__init__'' still reports as int's (#3230), so answering
+	aType's read turned an IntEnum's or a StrEnum's correct object.__init__
+	into that."
+
+	| walker |
+	(aSym @env0:asString @env0:= '__init__') ifTrue: [^ nil].
+	((self ___ownChainOwnsAnyOf___: family orUnary: aSym from: aType)
+		and: [(self ___isProtocolFallback___: aSym family: family in: aType) not])
+			ifFalse: [^ nil].
+	walker := self.
+	[walker == aRoot or: [walker == nil]] whileFalse: [
+		(self ___class___: walker owns: aSym family: family) ifTrue: [^ nil].
+		((self ___class___: walker @env0:class owns: aSym family: family)
+			and: [walker @env0:class ___grailOwnsPythonDef___: aSym family: family forwarders: false])
+				ifTrue: [^ nil].
+		walker := walker @env0:superClass].
+	^ aType ___pyAttrLoad___: aSym
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Behavior >> ___grailBoxedBuiltinType___ [
+	"The built-in this class is a Python subclass of when its instances BOX
+	that built-in's value -- int, float or str, the classes builtins binds
+	(Integer, Float, Unicode7) -- or nil.  Answered by the boxed roots,
+	AbstractPyInt, AbstractPyFloat and AbstractPyStr.  The class's own
+	Smalltalk chain does not reach the built-in, so a read or a dir() of the
+	class asks for it here (___grailBoxedBuiltinRead___:family:of:over:,
+	Object >> __dir__)."
+
+	^ nil
+
+]
+
 { #category : 'Grail-Class Compilation' }
 Behavior >> ___grailCallByReadSource___ [
 	"The varargs __call__ of a class whose class-side __call__ may have no
