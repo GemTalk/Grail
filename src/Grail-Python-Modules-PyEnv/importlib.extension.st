@@ -1481,6 +1481,55 @@ importlib class >> ___pyMethodOf___: anObject named: aSymbol [
 ]
 
 { #category : 'Grail-Module Registry' }
+importlib class >> ___registeredModule___: aName ifAbsent: absentBlock [
+	"The module sys.modules holds under aName while the repository still
+	describes it, or absentBlock's value when it holds none: the first half of
+	lookupModule:, with no Symbol made and one probe.  ___import__:kw: asks
+	only this half before it imports any parent, and used to probe sys.modules
+	and then send lookupModule:, which probed again (#3378).
+
+	A name of more than 1024 characters has no Symbol: GemStone refuses to
+	make one, with an error no Python handler sees (#2845).  Its entry, if
+	any, is one put in sys.modules by hand, answered as it stands."
+
+	| found |
+	(aName @env0:size @env0:> 1024) ifTrue: [
+		^ self modules @env0:at: aName ifAbsent: absentBlock].
+	"Probe the registry with the NAME, not the Symbol: sys.modules is keyed by
+	genuine ``str'' (PySysModules.gs), and while a Symbol probe still resolves
+	there it costs a normalising copy on the hottest path in the importer."
+	found := self modules @env0:at: aName ifAbsent: [nil].
+	found @env0:isNil ifTrue: [^ absentBlock value].
+	"A hit counts only while the repository still describes it
+	(___moduleEntryIsLive___:).  An entry whose class an abort took is
+	unloaded here and reported as a MISS, so the caller imports it cold
+	-- rebuilding the class, its registration and its hash together, in
+	the transaction that is running now.  removeModule:, not a bare
+	removeKey:, so the module's submodules and its session-local caches
+	go with it: they were built by the same rolled-back import and would
+	otherwise be re-bound, stale, onto the fresh one -- and, since #824,
+	so does this session's hash-state verdict, which used to be swept
+	here by hand and nowhere else."
+	(self @env0:___moduleEntryIsLive___: found) ifFalse: [
+		self @env0:removeModule: aName @env0:asSymbol @env0:asString.
+		^ absentBlock value].
+	"Waited for another thread's body of aName: look again, as CPython's
+	_find_and_load does once it holds the module's lock.  A body that
+	raised has taken its module out of sys.modules, and answering the one
+	found before the wait handed this thread a half-built module that was
+	nowhere in sys.modules (#3211).  A miss imports it afresh, which runs
+	the body again and raises again, as CPython does.  A hit can be a
+	third thread's fresh import of it, begun when the first body failed:
+	wait for that body too, as CPython's waiter queues on the module's
+	lock behind it."
+	[self @env0:___awaitModuleInit___: aName] @env0:whileTrue: [
+		found := self modules @env0:at: aName ifAbsent: [nil].
+		found @env0:isNil ifTrue: [^ nil]].
+	^ found
+
+]
+
+{ #category : 'Grail-Module Registry' }
 importlib class >> ___runtimeModule___: aName [
 	"The module named aName, for Grail's own Smalltalk code to call into: the
 	registered instance when it is already imported, otherwise loaded from the
@@ -1633,46 +1682,23 @@ importlib class >> lookupModule: aName [
 	(json.decoder) retry with dots mapped to underscores (the
 	json_decoder class).  Returns the module instance or nil."
 
-	| sym found classKey cls inst pmDict pmCls |
+	| sym found absent classKey cls inst pmDict pmCls |
+	"The registry first: ___registeredModule___:ifAbsent: answers a live entry,
+	or nil when a body this thread waited for raised and took it away, and
+	unloads an entry the repository no longer describes before reporting it
+	absent."
+	absent := false.
+	found := self ___registeredModule___: aName ifAbsent: [absent := true. nil].
+	absent ifFalse: [^ found].
 	"A name of more than 1024 characters has no Symbol: GemStone refuses to
 	make one, with an error no Python handler sees (#2845).  It names no
 	builtin in the symbol list and no file (a path component is at most 255
 	bytes), so the only module it can be is an entry sys.modules holds under
-	it -- whose keys are strings, not Symbols."
-	(aName @env0:size @env0:> 1024) ifTrue: [
-		^ self modules @env0:at: aName ifAbsent: [nil]].
+	it, and it holds none."
+	(aName @env0:size @env0:> 1024) ifTrue: [^ nil].
+	"``sym'' is for the SYMBOL LIST, which is a different question from the
+	registry's, and made only on a miss."
 	sym := aName @env0:asSymbol.
-	"Probe the registry with the NAME, not the Symbol: sys.modules is keyed by
-	genuine ``str'' (PySysModules.gs), and while a Symbol probe still resolves
-	there it costs a normalising copy on the hottest path in the importer.
-	``sym'' below is for the SYMBOL LIST, which is a different question."
-	found := self modules @env0:at: aName ifAbsent: [nil].
-	found @env0:notNil ifTrue: [
-		"A hit counts only while the repository still describes it
-		(___moduleEntryIsLive___:).  An entry whose class an abort took is
-		unloaded here and reported as a MISS, so the caller imports it cold
-		-- rebuilding the class, its registration and its hash together, in
-		the transaction that is running now.  removeModule:, not a bare
-		removeKey:, so the module's submodules and its session-local caches
-		go with it: they were built by the same rolled-back import and would
-		otherwise be re-bound, stale, onto the fresh one -- and, since #824,
-		so does this session's hash-state verdict, which used to be swept
-		here by hand and nowhere else."
-		(self @env0:___moduleEntryIsLive___: found) ifTrue: [
-			"Waited for another thread's body of aName: look again, as CPython's
-			_find_and_load does once it holds the module's lock.  A body that
-			raised has taken its module out of sys.modules, and answering the one
-			found before the wait handed this thread a half-built module that was
-			nowhere in sys.modules (#3211).  A miss imports it afresh, which runs
-			the body again and raises again, as CPython does.  A hit can be a
-			third thread's fresh import of it, begun when the first body failed:
-			wait for that body too, as CPython's waiter queues on the module's
-			lock behind it."
-			[self @env0:___awaitModuleInit___: aName] @env0:whileTrue: [
-				found := self modules @env0:at: aName ifAbsent: [nil].
-				found @env0:isNil ifTrue: [^ nil]].
-			^ found].
-		self @env0:removeModule: sym @env0:asString].
 	"os.path is the posixpath module (#2749): os >> path imports it and
 	registers it under this name.  The os_path class the symbol-list fallback
 	below would find for 'os.path' is only the Smalltalk ports posixpath.py
@@ -1941,12 +1967,13 @@ importlib >> ___import__: positional kw: kwargs [
 	parents.  Grail imported the parents first, so a module put in sys.modules
 	by hand -- test_importlib's test_malicious_relative_import does it -- was
 	not found when its package did not exist.  Only a module this session has
-	registered counts, and only while lookupModule: still finds it live; that
-	answer is the lookup below, not a second one.  A None there is found too:
-	it halts the import, parents or no parents, as in CPython."
-	moduleInstance := (self @env0:class modules @env0:at: absoluteName ifAbsent: [nil]) @env0:notNil
-		ifTrue: [self @env0:class lookupModule: absoluteName]
-		ifFalse: [nil].
+	registered counts, and only while it is live; that answer is the lookup
+	below, not a second one.  ___registeredModule___:ifAbsent: is the registry
+	half of lookupModule:, so sys.modules is probed once on a hit, where this
+	used to probe it and then send lookupModule:, which probed it again
+	(#3378).  A None there is found too: it halts the import, parents or no
+	parents, as in CPython."
+	moduleInstance := self @env0:class ___registeredModule___: absoluteName ifAbsent: [nil].
 	alreadyLoaded := moduleInstance @env0:notNil.
 
 	"A name of more than 1024 characters that sys.modules does not hold: the

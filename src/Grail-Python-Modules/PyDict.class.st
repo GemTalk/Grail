@@ -129,8 +129,13 @@ PyDict >> ___pythonHashOf___: aKey [
 	READ paths (key in d, d[key], .get/.pop/.setdefault), which reach __hash__
 	through the bucketing function before any explicit gate, report it too rather
 	than the bare ``unhashable type: 'X'''.  A non-TypeError from __hash__ (e.g. a
-	KeyError) propagates unchanged (test_dict test_unhashable_key)."
+	KeyError) propagates unchanged (test_dict test_unhashable_key).
 
+	An exact str is hashed directly, as hashFunction: explains."
+
+	(aKey class == Unicode7 or: [aKey class == String
+		or: [aKey class == Unicode16 or: [aKey class == Unicode32]]])
+			ifTrue: [^ aKey hash].
 	(aKey isKindOf: Behavior) ifTrue: [^ aKey identityHash].
 	^ [aKey @env1:__hash__] on: TypeError do: [:ex |
 		aKey @env1:___raiseUnhashableUse___: ex context: 'a dict key']
@@ -371,6 +376,14 @@ PyDict >> hashFunction: aKey [
 	Keep the two in step."
 
 	| h |
+	"AN EXACT STR: str.__hash__ is CharacterCollection >> __hash__, the kernel
+	hash, and cannot raise, so it needs neither the dispatch nor the handler
+	below (#3378).  The four kernel classes a str literal can be, as in
+	compareKey:with:; a Symbol's __hash__ is a copy's hash, and a str
+	subclass may define its own, so both go the long way."
+	(aKey class == Unicode7 or: [aKey class == String
+		or: [aKey class == Unicode16 or: [aKey class == Unicode32]]])
+			ifTrue: [^ (aKey hash \\ tableSize) + 1].
 	(aKey isKindOf: Behavior)
 		ifTrue: [^ (aKey identityHash \\ tableSize) + 1].
 	h := [aKey @env1:__hash__] on: TypeError do: [:ex |
