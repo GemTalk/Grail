@@ -10317,11 +10317,18 @@ PythonParser >> parseMatchMapping [
 
 { #category : 'Grail-parsing - match' }
 PythonParser >> parseMatchMappingKey [
-	"A mapping pattern's key: a literal, or a dotted name."
+	"A mapping pattern's key: key_value_pattern's ``literal_expr | attr''.
+	A name starts only an attr, ``name_or_attr '.' NAME'', which needs a dot,
+	so ``case {y: 1}:'' fails at the token after the name, where CPython's
+	parse does. MatchMappingAst's check for a key that is neither is then
+	left to an f-string key, as in CPython's compiler (#3384)."
 
-	| tok |
+	| tok key |
 	tok := self peek.
-	(tok notNil and: [tok isName]) ifTrue: [^ self parseMatchDottedName].
+	(tok notNil and: [tok isName]) ifTrue: [
+		key := self parseMatchDottedName.
+		(key isKindOf: NameAst) ifTrue: [^ self ___invalidSyntaxAt___: self peek].
+		^ key].
 	"key_value_pattern's literal_expr, as a value pattern reads it."
 	^ self parseMatchLiteral
 
