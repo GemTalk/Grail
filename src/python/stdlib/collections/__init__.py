@@ -526,6 +526,17 @@ def _required_slice_index(value):
     return operator.index(value)
 
 
+def _deque_misapplied(name, obj):
+    """CPython's TypeError for a deque method handed a self that is no deque:
+    ``deque.append(thing, x)``.  CPython's methods are C method descriptors,
+    which check their self before they run (test_descr's
+    test_specialized_method_calls_check_types).  These are Python functions,
+    which do not, so each mutator below raises this once its first slot read
+    has failed -- a deque never gets there, so it pays only for the try."""
+    return TypeError("descriptor %r for 'collections.deque' objects doesn't "
+                     "apply to a %r object" % (name, type(obj).__name__))
+
+
 class deque:
     """Double-ended queue backed by a list.  O(n) for arbitrary
     indexing, O(1) amortized for append/appendleft/pop/popleft."""
@@ -570,49 +581,80 @@ class deque:
         return self._maxlen
 
     def append(self, item):
-        self._state += 1
+        try:
+            self._state += 1
+        except AttributeError:
+            if isinstance(self, deque):
+                raise
+            raise _deque_misapplied('append', self) from None
         self._items.append(item)
         if self.maxlen is not None:
             while len(self._items) > self.maxlen:
                 self._items.pop(0)
 
     def appendleft(self, item):
-        self._state += 1
+        try:
+            self._state += 1
+        except AttributeError:
+            if isinstance(self, deque):
+                raise
+            raise _deque_misapplied('appendleft', self) from None
         self._items.insert(0, item)
         if self.maxlen is not None:
             while len(self._items) > self.maxlen:
                 self._items.pop()
 
     def pop(self):
-        if not self._items:
+        try:
+            items = self._items
+        except AttributeError:
+            if isinstance(self, deque):
+                raise
+            raise _deque_misapplied('pop', self) from None
+        if not items:
             raise IndexError("pop from an empty deque")
         self._state += 1
-        return self._items.pop()
+        return items.pop()
 
     def popleft(self):
-        if not self._items:
+        try:
+            items = self._items
+        except AttributeError:
+            if isinstance(self, deque):
+                raise
+            raise _deque_misapplied('popleft', self) from None
+        if not items:
             raise IndexError("pop from an empty deque")
         self._state += 1
-        return self._items.pop(0)
+        return items.pop(0)
 
     def extend(self, iterable):
         # ``d.extend(d)`` snapshots first, exactly as CPython's deque_extend
         # does (``if (deque == iterable) ... PySequence_List``).  Without the
         # snapshot the append would trip the mutation guard the iterator now
         # enforces and raise RuntimeError; CPython doubles the deque instead.
+        if not isinstance(self, deque):
+            raise _deque_misapplied('extend', self)
         if iterable is self:
             iterable = list(self._items)
         for item in iterable:
             self.append(item)
 
     def extendleft(self, iterable):
+        if not isinstance(self, deque):
+            raise _deque_misapplied('extendleft', self)
         if iterable is self:
             iterable = list(self._items)
         for item in iterable:
             self.appendleft(item)
 
     def clear(self):
-        self._state += 1
+        try:
+            self._state += 1
+        except AttributeError:
+            if isinstance(self, deque):
+                raise
+            raise _deque_misapplied('clear', self) from None
         self._items = []
 
     def remove(self, value):
