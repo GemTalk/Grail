@@ -3,10 +3,11 @@
 CPython's module subclasses its frozen bootstrap classes; Grail's importer is
 Smalltalk, so these are the ABCs alone, with the concrete defaults CPython's
 versions carry.  Those include what CPython's ``_bootstrap_external`` gives
-InspectLoader and SourceLoader (``_LoaderBasics``, ``SourceLoader``): a
-loader that defines only ``get_data`` and ``get_filename`` can be imported
-from, and ``load_module`` goes through ``_bootstrap._load_module_shim`` as in
-CPython.  SourceLoader reads and writes no bytecode, which Grail has none of.  What matters to callers is that a finder or loader written
+InspectLoader (``_LoaderBasics``): a loader that defines only ``get_data``
+and ``get_filename`` can be imported from, and ``load_module`` goes through
+``_bootstrap._load_module_shim`` as in CPython.  SourceLoader inherits
+``_bootstrap_external.SourceLoader``, CPython's, so it reads a module's .pyc
+and writes one as CPython's does.  What matters to callers is that a finder or loader written
 against them -- pytest's AssertionRewritingHook subclasses MetaPathFinder and
 Loader -- can be defined and installed on ``sys.meta_path``, which Grail
 consults (``importlib >> ___loadFromSpec___:name:``).
@@ -17,6 +18,7 @@ consults (``importlib >> ___loadFromSpec___:name:``).
 
 import abc
 
+from . import _bootstrap_external
 from . import machinery
 
 
@@ -156,12 +158,45 @@ class FileLoader(ResourceLoader, ExecutionLoader):
     """Abstract base class partially implementing the ResourceLoader and
     ExecutionLoader ABCs."""
 
+    # __init__, __eq__, __hash__, load_module, get_filename and
+    # get_resource_reader are CPython 3.14.8's (_bootstrap_external.FileLoader,
+    # its base): a name the loader does not load is ImportError, and no name
+    # means the loader's own.
+
     def __init__(self, fullname, path):
+        """Cache the module name and the path to the file found by the
+        finder."""
         self.name = fullname
         self.path = path
 
-    def get_filename(self, name=None):
+    def __eq__(self, other):
+        return (self.__class__ == other.__class__ and
+                self.__dict__ == other.__dict__)
+
+    def __hash__(self):
+        return hash(self.name) ^ hash(self.path)
+
+    @machinery._check_name
+    def load_module(self, fullname):
+        """Load a module from a file.
+
+        This method is deprecated.  Use exec_module() instead.
+
+        """
+        # The only reason for this method is for the name check.
+        # Issue #14857: Avoid the zero-argument form of super so the implementation
+        # of that form can be updated without breaking the frozen module.
+        return super(FileLoader, self).load_module(fullname)
+
+    @machinery._check_name
+    def get_filename(self, fullname):
+        """Return the path to the source file as found by the finder."""
         return self.path
+
+    @machinery._check_name
+    def get_resource_reader(self, module):
+        from importlib.readers import FileReader
+        return FileReader(self)
 
     def get_data(self, path):
         with open(path, 'rb') as fh:
@@ -174,17 +209,26 @@ FileLoader.register(machinery.SourceFileLoader)
 FileLoader.register(machinery.SourcelessFileLoader)
 
 
-class SourceLoader(ResourceLoader, ExecutionLoader):
+class SourceLoader(_bootstrap_external.SourceLoader, ResourceLoader, ExecutionLoader):
+
     """Abstract base class for loading source code (and optionally any
     corresponding bytecode).
 
     To support loading from source code, the abstractmethods inherited from
-    ResourceLoader and ExecutionLoader need to be implemented: get_data and
-    get_filename.
+    ResourceLoader and ExecutionLoader need to be implemented. To also support
+    loading from bytecode, the optional methods specified directly by this ABC
+    is required.
 
-    CPython's also reads a module's bytecode when path_stats is implemented
-    and writes it through set_data.  Grail has no bytecode, so get_code
-    compiles the source every time and set_data is never called."""
+    Inherited abstractmethods not implemented in this ABC:
+
+        * ResourceLoader.get_data
+        * ExecutionLoader.get_filename
+
+    """
+
+    # CPython 3.14.8's.  get_source, source_to_code and get_code, which reads
+    # and writes the .pyc, are _bootstrap_external.SourceLoader's; is_package
+    # is _LoaderBasics', which CPython's base has and Grail's does not.
 
     def path_mtime(self, path):
         """Return the (int) modification time for the path (str)."""
@@ -207,11 +251,6 @@ class SourceLoader(ResourceLoader, ExecutionLoader):
             raise OSError
         return {'mtime': self.path_mtime(path)}
 
-    def _cache_bytecode(self, source_path, cache_path, data):
-        """Optional method which writes data (bytes) to a file path (a str),
-        delegating to set_data() for backwards compatibility."""
-        return self.set_data(cache_path, data)
-
     def set_data(self, path, data):
         """Write the bytes to the path (if possible).
 
@@ -230,33 +269,5 @@ class SourceLoader(ResourceLoader, ExecutionLoader):
         filename_base = filename.rsplit('.', 1)[0]
         tail_name = fullname.rpartition('.')[2]
         return filename_base == '__init__' and tail_name != '__init__'
-
-    def get_source(self, fullname):
-        """Concrete implementation of InspectLoader.get_source: the bytes
-        get_data reads, decoded as PEP 263 says, with universal newlines."""
-        from importlib.util import decode_source
-        path = self.get_filename(fullname)
-        try:
-            source_bytes = self.get_data(path)
-        except OSError as exc:
-            raise ImportError('source not available through get_data()',
-                              name=fullname) from exc
-        return decode_source(source_bytes)
-
-    def source_to_code(self, data, path, *, _optimize=-1):
-        """Return the code object compiled from source.
-
-        The 'data' argument can be any object type that compile() supports.
-        """
-        return compile(data, path, 'exec', dont_inherit=True,
-                       optimize=_optimize)
-
-    def get_code(self, fullname):
-        """Concrete implementation of InspectLoader.get_code: the source
-        get_data reads for get_filename's path, compiled.  CPython's reads
-        the cached bytecode first when there is any, and writes it after."""
-        source_path = self.get_filename(fullname)
-        source_bytes = self.get_data(source_path)
-        return self.source_to_code(source_bytes, source_path)
 
 SourceLoader.register(machinery.SourceFileLoader)

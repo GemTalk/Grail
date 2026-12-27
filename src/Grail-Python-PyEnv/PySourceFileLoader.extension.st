@@ -145,6 +145,24 @@ PySourceFileLoader >> ___signalImportError___: aMessage name: aName cause: aCaus
 ]
 
 { #category : 'Grail-Import' }
+PySourceFileLoader >> ___sourceLoaderFunction___: aName in: aClassName [
+	"The function aName of importlib._bootstrap_external's class aClassName:
+	SourceLoader, which is CPython's (get_code, source_to_code), or
+	_SourceFileLoaderMethods, which are CPython's SourceFileLoader's own
+	(path_stats, _cache_bytecode, set_data).  They run with this loader as
+	self, so what they call -- get_filename, get_data, path_stats, set_data,
+	source_to_code -- is a Python subclass's override where it has one, as
+	in CPython, where those are inherited methods."
+
+	| external |
+	external := ((builtins instance)
+			___import__: { 'importlib._bootstrap_external' } kw: nil)
+		___pyAttrLoad___: #'_bootstrap_external'.
+	^ (external ___pyAttrLoad___: aClassName) ___pyAttrLoad___: aName
+
+]
+
+{ #category : 'Grail-Import' }
 PySourceFileLoader >> ___sourceThroughGetData___: aName [
 	"SourceLoader.get_source(fullname): the bytes get_data answers for
 	get_filename's path, decoded by importlib.util.decode_source, and, when
@@ -243,6 +261,37 @@ PySourceFileLoader >> __repr__ [
 ]
 
 { #category : 'Grail-Import' }
+PySourceFileLoader >> _cache_bytecode: sourcePath _: bytecodePath _: data [
+	"CPython's SourceFileLoader._cache_bytecode: set_data, giving the .pyc
+	the source file's mode with write permission
+	(___sourceLoaderFunction___:in:)."
+
+	^ (self ___sourceLoaderFunction___: #'_cache_bytecode' in: #'_SourceFileLoaderMethods')
+		___pyCallValue___: { self. sourcePath. bytecodePath. data } kw: nil
+
+]
+
+{ #category : 'Grail-Import' }
+PySourceFileLoader >> _set_data: positional kw: kwargs [
+	"``set_data(path, data, *, _mode=0o666)'' with a keyword, as
+	_cache_bytecode calls it.  See set_data:_:."
+
+	^ (self ___sourceLoaderFunction___: #'set_data' in: #'_SourceFileLoaderMethods')
+		___pyCallValue___: { self } @env0:, (positional @env0:ifNil: [#()]) kw: kwargs
+
+]
+
+{ #category : 'Grail-Import' }
+PySourceFileLoader >> _source_to_code: positional kw: kwargs [
+	"``source_to_code(data, path, *, _optimize=-1)'' with a keyword, as
+	py_compile calls it.  See source_to_code:_:."
+
+	^ (self ___sourceLoaderFunction___: #'source_to_code' in: #'SourceLoader')
+		___pyCallValue___: { self } @env0:, (positional @env0:ifNil: [#()]) kw: kwargs
+
+]
+
+{ #category : 'Grail-Import' }
 PySourceFileLoader >> create_module: aSpec [
 	"None: the default module, as CPython's _LoaderBasics.create_module
 	answers."
@@ -270,27 +319,22 @@ PySourceFileLoader >> exec_module: aModule [
 
 { #category : 'Grail-Import' }
 PySourceFileLoader >> get_code: aName [
-	"CPython''s SourceLoader.get_code(fullname) -- the module''s code object,
-	compiled from its source as source_to_code compiles it:
-	compile(source, path, ''exec'', dont_inherit=True).  runpy runs a module by
-	it (_get_module_details: code = loader.get_code(mod_name)), so run_module
-	of a module whose spec carried this loader -- the stdlib''s own runpy, a
-	package or submodule already imported -- raised AttributeError
-	(test_runpy test_library_module, test_package_imported_no_warning,
-	test_submodule_imported_warning).
+	"CPython''s SourceLoader.get_code(fullname) -- the module''s code object
+	(___sourceLoaderFunction___:in:).  It is the .pyc''s when
+	cache_from_source names one that path_stats says is current, and is
+	otherwise compiled from the source by source_to_code, then written to
+	that .pyc through _cache_bytecode unless sys.dont_write_bytecode, which
+	Grail''s is, since its import writes none.  runpy runs a module by it
+	(_get_module_details: code = loader.get_code(mod_name)), test_runpy''s
+	test_library_module, test_package_imported_no_warning and
+	test_submodule_imported_warning among them.
 
-	A source file that is not there is CPython''s FileNotFoundError, not
-	get_source''s ImportError: CPython''s get_code stats the file
-	(path_stats) before it reads it."
+	A source file that is not there is CPython''s FileNotFoundError, which
+	get_data raises once path_stats has failed, not get_source''s
+	ImportError."
 
-	| path stream source |
-	self ___checkName___: aName.
-	path := self ___pyAttrLoad___: #'path'.
-	stream := GsFile @env0:openReadOnServer: path.
-	stream isNil ifTrue: [^ (os instance) ___signalErrno: 2 filename: path].
-	stream @env0:close.
-	source := self get_source: aName.
-	^ (builtins instance) _compile: { source. path. 'exec'. 0. true } kw: nil
+	^ (self ___sourceLoaderFunction___: #'get_code' in: #'SourceLoader')
+		___pyCallValue___: { self. aName } kw: nil
 
 ]
 
@@ -416,5 +460,39 @@ PySourceFileLoader >> load_module: aName [
 	importlibPkg := (builtins instance) ___import__: { 'importlib._bootstrap' } kw: nil.
 	^ ((importlibPkg ___pyAttrLoad___: #'_bootstrap') ___pyAttrLoad___: #'_load_module_shim')
 		___pyCallValue___: { self. name } kw: nil
+
+]
+
+{ #category : 'Grail-Import' }
+PySourceFileLoader >> path_stats: aPath [
+	"CPython's SourceFileLoader.path_stats(path): {'mtime': st_mtime,
+	'size': st_size} from os.stat, which get_code compares with a .pyc's
+	header and py_compile writes into one (___sourceLoaderFunction___:in:)."
+
+	^ (self ___sourceLoaderFunction___: #'path_stats' in: #'_SourceFileLoaderMethods')
+		___pyCallValue___: { self. aPath } kw: nil
+
+]
+
+{ #category : 'Grail-Import' }
+PySourceFileLoader >> set_data: aPath _: data [
+	"CPython's SourceFileLoader.set_data(path, data): the bytes written to
+	path atomically, with the directories it needs made first, and nothing
+	written, silently, when the file system refuses
+	(___sourceLoaderFunction___:in:)."
+
+	^ (self ___sourceLoaderFunction___: #'set_data' in: #'_SourceFileLoaderMethods')
+		___pyCallValue___: { self. aPath. data } kw: nil
+
+]
+
+{ #category : 'Grail-Import' }
+PySourceFileLoader >> source_to_code: data _: aPath [
+	"CPython's SourceLoader.source_to_code(data, path): compile(data, path,
+	'exec', dont_inherit=True, optimize=-1), the source given as bytes or
+	text (___sourceLoaderFunction___:in:)."
+
+	^ (self ___sourceLoaderFunction___: #'source_to_code' in: #'SourceLoader')
+		___pyCallValue___: { self. data. aPath } kw: nil
 
 ]
