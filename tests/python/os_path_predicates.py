@@ -24,12 +24,13 @@
 # TYPE rather than a directory yes/no.
 #
 # CREATING or REMOVING a ``$'' path needs libc, which does not expand it:
-# os.mkdir, os.remove, os.rmdir and os.rename go there since #2781, but
-# open('dir/a$b','w') still writes to 'dir/a'.  So the two ``$'' files below
-# are made through the shell, and what this fixture pins is the READING side --
-# that such a file is listed, and that every predicate and stat answer about it
-# rather than about its truncation.  tests/python/os_shell_expanded_paths.py
-# covers the rest.
+# os.mkdir, os.remove, os.rmdir and os.rename go there since #2781, and open()
+# and io.FileIO open such a path with os.open.  The two ``$'' files below are
+# still made through the shell, which needs none of that, so what this fixture
+# pins is the READING side -- that such a file is listed, and that every
+# predicate and stat answer about it rather than about its truncation.
+# tests/python/os_shell_expanded_paths.py and open_shell_expanded_paths.py
+# cover the rest.
 #
 # NOT COVERED HERE: an unreadable directory now raises PermissionError, where
 # the old listing could not tell EACCES from an empty result.  It is left out
@@ -63,12 +64,11 @@ def _write(path, text):
 
 # ``a'' is the DECOY: it is what ``a$b'' collapses to when the path is expanded.
 _write(J(ROOT, 'a'), 'decoy!')
-# The ``$'' files are created THROUGH THE SHELL, not through open(): Grail's
-# open() goes to a GsFile primitive that expands the path, so ``open('a$b','w')''
-# creates ``a'' -- it overwrites the decoy and no ``a$b'' ever appears.  That
-# residual gap is below this module (see the header) and is the reason the
-# creation side is not asserted here; what IS asserted is that once such a file
-# exists, listdir sees it and every predicate answers about IT.
+# The ``$'' files are created THROUGH THE SHELL, not through open(): until
+# #2781, Grail's open() went to a GsFile primitive that expands the path, so
+# ``open('a$b','w')'' created ``a'', overwriting the decoy.  The creation side
+# is open_shell_expanded_paths.py's; what IS asserted here is that once such a
+# file exists, listdir sees it and every predicate answers about IT.
 os.system("printf '' > '" + J(ROOT, 'a$b') + "'")
 os.system("printf 'x' > '" + J(ROOT, 'has$HOMEin') + "'")
 _write(J(ROOT, 'star*x'), 'x')
