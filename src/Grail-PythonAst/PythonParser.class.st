@@ -4330,9 +4330,32 @@ PythonParser >> ___parseTernary___ [
 	expressionHeadNode := expr.
 	expressionHeadNamed := walrusAllowed == true.
 	(self atKeyword: 'if') ifTrue: [
-		| test orelse |
+		| test orelse conditionStart failedAt |
 		self advance. "consume 'if'"
-		test := self parseDisjunction.
+		conditionStart := position.
+		test := [self parseDisjunction]
+			on: SyntaxError do: [:ex |
+				(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+				failedAt := position.
+				ex return: nil].
+		failedAt isNil ifFalse: [
+			"invalid_expression reads the condition as the longest prefix that
+			parses as a disjunction, so ``a if b + else c'' is the conditional
+			with no else, from the ``a'' to the ``b'', where Grail's parse of the
+			condition failed at the ``else'' (#3225).  The prefix is worked out
+			after the failed parse has unwound, so the flags it set are
+			restored.  With no prefix, or an else or a colon after it, the rule
+			does not apply: the condition is parsed again, for its own error."
+			| last next |
+			last := self ___endOfLongestRunFrom___: conditionStart before: failedAt
+				parsing: [self parseDisjunction].
+			last isNil ifFalse: [
+				next := tokens at: (tokens indexOf: last) + 1.
+				((next isKeyword: 'else') or: [next isOp: ':']) ifFalse: [
+					^ self ___syntaxError___: 'expected ''else'' after ''if'' expression'
+						from: startTok to: last]].
+			position := conditionStart.
+			test := self parseDisjunction].
 		"CPython's invalid_expression: a conditional with no else names
 		itself, from its body to its condition -- and an else with no
 		expression after it says that a statement was given."

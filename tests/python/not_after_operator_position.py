@@ -18,12 +18,9 @@ rule's operand is the longest prefix that parses:
   its own invalid_ rules, stands: ``a + not f(x for x in y, 1)`` is
   "Generator expression must be parenthesized".  Grail already agreed.
 
-Left out, each a separate defect on main as well:
-
-- ``y = a if b + not else c``: "expected 'else' after 'if' expression" is
-  not given when the condition fails after a valid prefix (#3225);
-- ``del a + not``: the generic error after a del target is one token late
-  (#3226).
+Left out: ``del a + not``, where the generic error after a del target is one
+token late, a separate defect on main as well (#3226).  ``y = a if b + not
+else c`` is in conditional_expected_else.py (#3225).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
