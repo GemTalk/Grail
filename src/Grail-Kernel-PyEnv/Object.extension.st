@@ -5356,7 +5356,11 @@ Object class >> ___grailRunDeferredInitSubclass___: kwargsOrNil [
 
 { #category : 'Grail-Attribute Access' }
 Object class >> ___grailRunDelOf___: anObject [
-	"Run anObject's __del__ (___grailRunDel___) for the FinalizerEphemeron that
+	"UNUSED: nothing defers a class change since ___pyObjectSetClassOf:to:
+	makes a refused one from a forked process (#2878).  Kept because a
+	-PyEnv method cannot be removed yet (rowan/needs-newer-rowan.txt).
+
+	Run anObject's __del__ (___grailRunDel___) for the FinalizerEphemeron that
 	found it dead, with a class change __del__ makes held back until it returns
 	(___pyClassChangeOf:deferredDuring:).  test_descr's test_set_class ends
 	with a __del__ that runs ``self.__class__ = O'' (Issue5283), which CPython
@@ -6372,9 +6376,9 @@ Object class >> ___pyChangeClassOf: anObject to: newClass [
 	which makes ``isinstance(m, int)'' true after ``m.__class__ = int''
 	(testmock test_class_assignable); a class whose __setattr__ always raises
 	refuses the assignment.  Grail skipped that method and changed the class
-	(#2878).  The method runs with the target as self, so a class change it
-	forwards to object's setter is held back until it returns, and made here
-	(___pyClassChangeOf:deferredDuring:).
+	(#2878).  The method runs with the target as self, and a class change it
+	forwards to object's setter is made at once, as in CPython
+	(___pyObjectSetClassOf:to:, its 2322 branch).
 
 	A class that defines __class__ itself -- a property, or any data descriptor
 	-- is asked the same way: object's __setattr__ gives the descriptor's
@@ -6387,8 +6391,8 @@ Object class >> ___pyChangeClassOf: anObject to: newClass [
 	((anObject @env0:isKindOf: Behavior) @env0:not
 		and: [(self ___pyClassOf: anObject definesOwn: #'__setattr__:_:')
 			or: [self ___pyClassOf: anObject definesOwn: #'__class__:']]) ifTrue: [
-			^ self ___pyClassChangeOf: anObject deferredDuring: [
-				anObject __setattr__: '__class__' _: newClass]].
+			anObject __setattr__: '__class__' _: newClass.
+			^ None].
 	^ self ___pyObjectSetClassOf: anObject to: newClass
 
 ]
@@ -6548,7 +6552,11 @@ Object class >> ___pyClassAnnotations___: aValue [
 
 { #category : 'Grail-Attribute Access' }
 Object class >> ___pyClassChangeDeferrals___ [
-	"The objects whose class change ___pyClassChangeOf:deferredDuring: is
+	"UNUSED: nothing defers a class change since ___pyObjectSetClassOf:to:
+	makes a refused one from a forked process (#2878).  Kept because a
+	-PyEnv method cannot be removed yet (rowan/needs-newer-rowan.txt).
+
+	The objects whose class change ___pyClassChangeOf:deferredDuring: is
 	holding back, each with the class asked for, or false while none has been.
 	Session-local: the frames it describes are this session's."
 
@@ -6564,7 +6572,11 @@ Object class >> ___pyClassChangeDeferrals___ [
 
 { #category : 'Grail-Attribute Access' }
 Object class >> ___pyClassChangeDeferredFor: anObject [
-	"Whether a class change asked of anObject is being held back
+	"UNUSED: nothing defers a class change since ___pyObjectSetClassOf:to:
+	makes a refused one from a forked process (#2878).  Kept because a
+	-PyEnv method cannot be removed yet (rowan/needs-newer-rowan.txt).
+
+	Whether a class change asked of anObject is being held back
 	(___pyClassChangeOf:deferredDuring:)."
 
 	| deferrals |
@@ -6576,7 +6588,11 @@ Object class >> ___pyClassChangeDeferredFor: anObject [
 
 { #category : 'Grail-Attribute Access' }
 Object class >> ___pyClassChangeOf: anObject deferredDuring: aBlock [
-	"Evaluate aBlock -- a call that may assign anObject's __class__ with
+	"UNUSED: nothing defers a class change since ___pyObjectSetClassOf:to:
+	makes a refused one from a forked process (#2878).  Kept because a
+	-PyEnv method cannot be removed yet (rowan/needs-newer-rowan.txt).
+
+	Evaluate aBlock -- a call that may assign anObject's __class__ with
 	anObject as self, a __setattr__ or a __del__ -- and make the class change it
 	asks for once it has returned.
 
@@ -6702,7 +6718,11 @@ Object class >> ___pyDeclaresDictSlot___ [
 
 { #category : 'Grail-Attribute Access' }
 Object class >> ___pyDefersClassStore___: anObject named: aName [
-	"Whether a __setattr__ call storing aName on anObject, made from a frame
+	"UNUSED: nothing defers a class change since ___pyObjectSetClassOf:to:
+	makes a refused one from a forked process (#2878).  Kept because a
+	-PyEnv method cannot be removed yet (rowan/needs-newer-rowan.txt).
+
+	Whether a __setattr__ call storing aName on anObject, made from a frame
 	that holds anObject only as an argument, should hold its class change
 	back: aName is __class__, anObject is no class (a class's __class__ is a
 	record, which changes with the class on the stack), and nothing holds it
@@ -6789,9 +6809,9 @@ Object class >> ___pyObjectSetClassOf: anObject to: newClass [
 	compatible instance layout (same format + named-instVar shape) and raises
 	otherwise, which surfaces as CPython's ``__class__ assignment ... layout''
 	TypeError.  It also refuses an object that is self on the stack, which is
-	no layout matter (#2878): see the failure branch.  Returns None."
+	no layout matter (#2878): see the 2322 branch.  Returns None."
 
-	| oldClass bothModules values idx failure |
+	| oldClass bothModules values idx failure done |
 	"A class whose __slots__ names ``__class__'' has a real per-instance slot
 	by that name, and its descriptor shadows object's __class__ setter: the
 	assignment STORES there and changes no class -- whatever the value is
@@ -6843,29 +6863,40 @@ Object class >> ___pyObjectSetClassOf: anObject to: newClass [
 				'__class__ assignment: ''' @env0:, newClass ___grailPyNameForError___
 					@env0:, ''' object layout differs from '''
 					@env0:, oldClass ___grailPyNameForError___ @env0:, '''']].
-	"A __setattr__ running with anObject as self: checked, and held back until
-	it returns (___pyClassChangeOf:deferredDuring:)."
-	(self ___pyClassChangeDeferredFor: anObject) ifTrue: [
-		self ___pyClassChangeDeferrals___ @env0:at: anObject put: newClass.
-		^ None].
 	values := oldClass ___grailSlotValuesOf___: anObject.
 	failure := [anObject @env0:changeClassTo: newClass. nil]
 		@env0:on: Error
 		do: [:ex | ex @env0:return: ex @env0:number].
-	failure == nil ifFalse: [
+	failure == 2322 ifTrue: [
 		"rtErrCantBecomeSelfOnStack: anObject is self in a frame below this one,
-		running one of its own methods -- ``self.__class__ = C'' in a method, or
-		an assignment a method of anObject reached.  CPython changes the class;
-		GemStone cannot change the class of a running receiver.  The value is
-		stored as an attribute instead, as it always was on this path:
-		``self.__class__'' then reads the new class while type(self) and method
-		lookup keep the old one.  name_binding_stores.py pins that divergence
-		(self_class_then_type), and class_assignment_paths.py's GRAIL_LIMITS
-		holds the shapes that reach it.  It was reported as a layout difference
-		between two classes whose layouts match."
-		failure == 2322 ifTrue: [
-			anObject ___pyAttrStore___: '__class__' put: newClass.
-			^ None].
+		running one of its own methods -- ``self.__class__ = C'' in a method, a
+		__setattr__ forwarding to object's, a __del__.  CPython changes the class
+		there too, and the method goes on running.  changeClassTo: looks for
+		anObject only on the ACTIVE process's stack, so the change is made from a
+		process forked for it, whose one frame is this block's, with this class
+		as self.  The kernel's own instance migration does the same for a
+		become: of an object on the stack (Module >> migrateInstances:to:).
+		It is safe where the running methods' instVar offsets still hold: the
+		two classes name the same instVars.  Python attributes, inferred and
+		declared slots alike, are in the indexed part and read through accessor
+		SENDS, which look in the new class (AttributeAst).  Where the named
+		instVars differ, the value is stored as an attribute, as it always was:
+		``self.__class__'' reads it while type(self) keeps the old class (#2878)."
+		(oldClass @env0:allInstVarNames @env0:= newClass @env0:allInstVarNames)
+			ifTrue: [
+				"Signalled however the forked block ends, so this never waits on
+				a process that died without changing the class; failure is still
+				2322 then."
+				done := Semaphore @env0:new.
+				[[failure := [anObject @env0:changeClassTo: newClass. nil]
+					@env0:on: Error
+					do: [:ex | ex @env0:return: ex @env0:number]]
+						@env0:ensure: [done @env0:signal]] @env0:fork.
+				done @env0:wait]
+			ifFalse: [
+				anObject ___pyAttrStore___: '__class__' put: newClass.
+				^ None]].
+	failure == nil ifFalse: [
 		^ TypeError ___signal___:
 			'__class__ assignment: ''' @env0:,
 			(newClass @env0:name @env0:asString) @env0:,
@@ -16880,7 +16911,7 @@ Object >> ___grailWatchForDel___ [
 	watching := watches @env0:at: key ifAbsent: [nil].
 	(watching ~~ nil and: [watching @env0:referent == self]) ifTrue: [^ self].
 	watching := FinalizerEphemeron @env0:on: self
-		do: [:anObject :unused | Object ___grailRunDelOf___: anObject]
+		do: [:anObject :unused | anObject ___grailRunDel___]
 		with: nil.
 	watching == nil ifFalse: [watches @env0:at: key put: watching]
 
@@ -25011,10 +25042,9 @@ Object >> __setattr__: name _: value [
 	"``__class__'' is object's class setter, not an attribute: CPython changes
 	the object's type.  Grail stored an attribute named __class__, which
 	``o.__class__'' then read back while type(o) and every method lookup kept
-	the old class (#2878).  The receiver is self here, so changeClassTo:
-	refuses it unless the caller holds the change back
-	(___pyClassChangeOf:deferredDuring:); refused, it is that attribute
-	still (___pyObjectSetClassOf:to:)."
+	the old class (#2878).  The receiver is self here, which changeClassTo:
+	refuses; ___pyObjectSetClassOf:to: then makes the change from a forked
+	process."
 	sym == #'__class__' ifTrue: [^ Object ___pyObjectSetClassOf: self to: value].
 	"Every path answers None, as CPython's slot wrapper does
 	(Objects/typeobject.c:9592-9607, wrap_setattr); it answered the value."
