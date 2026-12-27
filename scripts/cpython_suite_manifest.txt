@@ -1407,6 +1407,18 @@ test.test_hmac
 #   `email.parser`, six for `csv`): Grail refuses to re-import a deployed
 #   module that this session removed from sys.modules.
 #
+#   importlib, zipfile and argparse re-measured 2026-12-27 on Darwin arm64,
+#   once a .pyc loads (SourcelessFileLoader) and py_compile writes one
+#   (SourceFileLoader's source_to_code, path_stats and set_data, and
+#   CPython's SourceLoader.get_code, which reads and writes the cache):
+#   importlib 1346t 2F 6E 171s, its source/test_file_loader importing at
+#   last, with test.test_py_compile vendored as its helper and not wired
+#   (test_py_compile is out of scope); the 8 are the deployed-email and
+#   case-sensitivity rows above (3 and 2), two resources tests that import a
+#   bare c_resources.pyc, and test_lazy_self_referential_modules.  zipfile OK;
+#   argparse OK, its six *_compiled tests skipping as their source twins do,
+#   without a subprocess.
+#
 # test_pathlib, whose test_pathlib.py did not compile (an f-string with a
 # lone surrogate, #2674), test_pydoc, which needed py_compile, and
 # test_inspect, which needed _pickle, are wired below.
