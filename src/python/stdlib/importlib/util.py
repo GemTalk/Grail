@@ -414,40 +414,27 @@ def source_hash(source_bytes):
 
 class _LazyModule(types.ModuleType):
 
-    """A subclass of the module type which triggers loading upon attribute access.
-
-    CPython 3.14.8's, but for how it stops: CPython's, once loaded, sets the
-    module's class back to the one it had, so this method is never called on
-    it again.  Grail cannot change the class of an object that is ``self``
-    in a running method, which the module is here (GemStone's
-    rtErrCantBecomeSelfOnStack, #2878).  So a Grail module keeps this class
-    once loaded, notes in its loader_state that it is, and every later
-    attribute read is answered by the class it had.  The difference shows in
-    ``type(module)``, and in the cost of each read."""
+    """A subclass of the module type which triggers loading upon attribute access."""
 
     def __getattribute__(self, attr):
         """Trigger the load of the module and return the attribute."""
         __spec__ = object.__getattribute__(self, '__spec__')
         loader_state = __spec__.loader_state
-        # GRAIL: CPython names this local __class__, which a Grail method
-        # cannot bind (#3282).
-        module_class = loader_state['__class__']
-        # GRAIL: loaded already, CPython's swapped class.
-        if loader_state['is_loaded']:
-            return module_class.__getattribute__(self, attr)
         with loader_state['lock']:
             # Only the first thread to get the lock should trigger the load
             # and reset the module's class. The rest can now getattr().
-            if not loader_state['is_loaded']:
+            if object.__getattribute__(self, '__class__') is _LazyModule:
+                __class__ = loader_state['__class__']
+
                 # Reentrant calls from the same thread must be allowed to proceed without
                 # triggering the load again.
                 # exec_module() and self-referential imports are the primary ways this can
                 # happen, but in any case we must return something to avoid deadlock.
                 if loader_state['is_loading']:
-                    return module_class.__getattribute__(self, attr)
+                    return __class__.__getattribute__(self, attr)
                 loader_state['is_loading'] = True
 
-                __dict__ = module_class.__getattribute__(self, '__dict__')
+                __dict__ = __class__.__getattribute__(self, '__dict__')
 
                 # All module metadata must be gathered from __spec__ in order to avoid
                 # using mutated values.
@@ -477,22 +464,19 @@ class _LazyModule(types.ModuleType):
                 # Update after loading since that's what would happen in an eager
                 # loading situation.
                 __dict__.update(attrs_updated)
-                # GRAIL: where CPython sets the module's class back.
-                loader_state['is_loaded'] = True
+                # Finally, stop triggering this method, if the module did not
+                # already update its own __class__.
+                if isinstance(self, _LazyModule):
+                    object.__setattr__(self, '__class__', __class__)
 
-        return module_class.__getattribute__(self, attr)
+        return getattr(self, attr)
 
     def __delattr__(self, attr):
         """Trigger the load and then perform the deletion."""
-        # GRAIL: the module is still a _LazyModule once loaded, so delattr()
-        # would come back here; delete through the class it had.  Once
-        # loaded, that class is all CPython's deletion reaches.
-        loader_state = object.__getattribute__(self, '__spec__').loader_state
-        if not loader_state['is_loaded']:
-            # To trigger the load and raise an exception if the attribute
-            # doesn't exist.
-            self.__getattribute__(attr)
-        loader_state['__class__'].__delattr__(self, attr)
+        # To trigger the load and raise an exception if the attribute
+        # doesn't exist.
+        self.__getattribute__(attr)
+        delattr(self, attr)
 
 
 class LazyLoader(Loader):
@@ -533,8 +517,6 @@ class LazyLoader(Loader):
         loader_state['__class__'] = module.__class__
         loader_state['lock'] = threading.RLock()
         loader_state['is_loading'] = False
-        # GRAIL: see _LazyModule.
-        loader_state['is_loaded'] = False
         module.__spec__.loader_state = loader_state
         module.__class__ = _LazyModule
 
