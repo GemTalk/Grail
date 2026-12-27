@@ -1,9 +1,10 @@
 "``os.environ' -- a LIVE read-through view of this gem's environment.
 
-Every lookup calls ``System class >> gemEnvironmentVariable:' at the moment
-it is asked, so a variable set after this object was built is still seen, and
-``os.environ[k] = v' really does putenv (CPython semantics: the child
-processes of GsHostProcess inherit it).
+Every lookup calls libc's getenv at the moment it is asked, so a variable set
+after this object was built is still seen, and ``os.environ[k] = v' really
+does setenv (CPython semantics: the child processes of GsHostProcess inherit
+it).  The environment holds BYTES, and names and values are coded as CPython
+codes them, with os.fsencode and os.fsdecode (see ___envRawGet___:).
 
 DEVIATION -- enumeration is partial.  GemStone exposes no way to READ BACK the
 environment block: ``gemEnvironmentVariable:' answers one NAMED variable and
@@ -25,99 +26,135 @@ Class {
 	#category : 'Grail-Modules'
 }
 
-{ #category : 'Grail-Env Overlay' }
-os_Environ class >> ___envOverlay___ [
-	"Names whose value the C environment cannot hold -- too long, or empty --
-	session-local because a gem's environment is session-local anyway."
+{ #category : 'Grail-Env Callouts' }
+os_Environ class >> ___envBytesOf___: anObject [
+	"anObject as the bytes the environment holds for it, as os.fsencode makes
+	them: a str as UTF-8, a surrogate escape (PEP 383) as the byte it stands
+	for, bytes as they are, and anything else its TypeError."
 
-	| t d |
-	t := SessionTemps current.
-	d := t at: #'___grailEnvOverlay___' otherwise: nil.
-	d == nil ifTrue: [
-		d := Dictionary new.
-		t at: #'___grailEnvOverlay___' put: d].
-	^ d
+	^ (os @env1:instance) @env1:fsencode: anObject
 
 ]
 
-{ #category : 'Grail-Env Overlay' }
+{ #category : 'Grail-Env Callouts' }
+os_Environ class >> ___envCall___: aName with: anArray [
+	"Call libc's setenv or unsetenv, raising the OSError of its errno when it
+	fails: an empty name is EINVAL, and so is unsetenv of a name holding '='.
+	CPython leaves both to libc."
+
+	| errno result |
+	errno := Array new: 1.
+	result := (self ___envCallouts___ at: aName) callWith: anArray errno: errno.
+	result = -1 ifTrue: [^ (os @env1:instance) @env1:___signalErrno: (errno at: 1)].
+	^ result
+
+]
+
+{ #category : 'Grail-Env Callouts' }
+os_Environ class >> ___envCallouts___ [
+	"libc's getenv, setenv and unsetenv.  A CCallout wraps per-process C state,
+	so the table lives in SessionTemps, as os's descriptor callouts' does."
+
+	^ SessionTemps current
+		at: #'Grail_os_env_callouts'
+		ifAbsentPut: [ | lib d |
+			lib := CLibrary named: os @env1:___libcName.
+			d := SymbolKeyValueDictionary new.
+			d at: #getenv put: (CCallout library: lib name: 'getenv'
+				result: #'ptr' args: #(#'ptr')).
+			d at: #setenv put: (CCallout library: lib name: 'setenv'
+				result: #'int32' args: #(#'ptr' #'ptr' #'int32')).
+			d at: #unsetenv put: (CCallout library: lib name: 'unsetenv'
+				result: #'int32' args: #(#'ptr')).
+			d]
+
+]
+
+{ #category : 'Grail-Env Callouts' }
+os_Environ class >> ___envCString___: someBytes [
+	"someBytes, refused as CPython's path converter refuses a NUL in them, as
+	the NUL-terminated string libc takes."
+
+	(someBytes includes: 0) ifTrue: [
+		^ ValueError @env1:___signal___: 'embedded null byte'].
+	^ CByteArray withAll: someBytes nullTerminate: true
+
+]
+
+{ #category : 'Grail-Env Callouts' }
+os_Environ class >> ___envNameOf___: someBytes [
+	"The name some bytes spell, as os.environ's keys spell it."
+
+	^ (os @env1:instance) @env1:fsdecode: someBytes
+
+]
+
+{ #category : 'Grail-Env Callouts' }
 os_Environ class >> ___envRawGet___: aName [
-	"The one read path: overlay first, then the C environment.  Answers nil
-	when unset, exactly as gemEnvironmentVariable: does."
+	"The one read path: aName's value in this process's environment, or nil
+	when it is unset.  aName is a str, a surrogate-escaped str or bytes.
 
-	| s |
-	s := aName asString.
-	^ self ___envOverlay___
-		at: s
-		ifAbsent: [System gemEnvironmentVariable: s]
+	The environment holds bytes, and the value is decoded as CPython's
+	os.environ decodes it, by os.fsdecode: UTF-8, with each byte that is not
+	UTF-8 a surrogate escape.  Grail read it with gemEnvironmentVariable:,
+	which decodes UTF-8 strictly, so a variable inherited from a shell whose
+	value was not UTF-8 raised a Smalltalk ArgumentError that no Python
+	``except'' sees, and the program ended (#3315).
+
+	A name the environment cannot hold -- empty, or holding '=' or a NUL -- is
+	unset, as CPython's os.environ answers KeyError for it.  getenv would have
+	cut the name at the NUL and found a different variable."
+
+	| bytes found |
+	bytes := self ___envBytesOf___: aName.
+	(bytes isEmpty or: [(bytes includes: 0) or: [bytes includes: 61]]) ifTrue: [^ nil].
+	found := (self ___envCallouts___ at: #getenv)
+		callWith: { CByteArray withAll: bytes nullTerminate: true }.
+	(found == nil or: [found isNull]) ifTrue: [^ nil].
+	^ self ___envNameOf___: found stringFromCharStar asByteArray
 
 ]
 
-{ #category : 'Grail-Env Overlay' }
+{ #category : 'Grail-Env Callouts' }
 os_Environ class >> ___envRawPut___: aName value: aValue [
-	"The one write path.  TRY the real environment first: when it takes the
-	value that is where it lives (and any stale overlay entry is dropped, so a
-	short write always wins over an earlier long one).  Only when THIS platform
-	refuses does the value go to the overlay, which is what keeps os.environ
-	from raising where CPython would not.
+	"The one write path: setenv(3) of aName to aValue, each a str, a
+	surrogate-escaped str or bytes, encoded as os.fsencode encodes them.  So a
+	surrogate escape is stored as the byte it stands for, as CPython stores it;
+	gemEnvironmentVariable:put: took only a Smalltalk String, which a lone
+	surrogate cannot become, and raised NotImplementedError (#3315).
 
-	Trying rather than testing a length is deliberate.  The cap is
-	platform-specific -- Darwin arm64 refuses 1024, Linux x86_64 accepts it --
-	so any constant here is wrong somewhere, and wrong in the silent direction:
-	too low and values needlessly leave the real environment (a child process
-	stops seeing them), too high and the uncatchable error comes back.  Asking
-	the platform cannot go stale.
+	Refused as CPython's os.putenv refuses: a NUL in either is ValueError, and
+	so is a name holding '='; setenv's own failure is its OSError.
 
-	Only OutOfRange -- the refusal this exists for -- is absorbed.  Anything
-	else is passed, so a genuinely bad write still fails loudly instead of
-	being quietly parked in the overlay."
+	setenv also holds what the primitive could not.  An empty value read back
+	as unset through gemEnvironmentVariable:, and a long one (1024 characters
+	on Darwin arm64) was refused, so both lived in a session overlay a child
+	process never saw; setenv takes both."
 
-	"An EMPTY value is the other one the real environment cannot hold: it
-	takes it, but gemEnvironmentVariable: answers nil for it, which reads as
-	unset.  So ``os.environ['X'] = ''`` vanished -- pydantic-settings fell
-	back to a field's default (FastAPI's conditional_openapi tutorial) -- and
-	the overlay keeps it as set."
-	| s v |
-	s := aName asString.
-	v := aValue asString.
-	^ [System gemEnvironmentVariable: s put: v.
-	   v isEmpty
-		ifTrue: [self ___envOverlay___ at: s put: v]
-		ifFalse: [self ___envOverlay___ removeKey: s ifAbsent: []].
-	   v]
-		on: Error
-		do: [:ex |
-			"AlmostOutOfStackError is an Error subclass; never eat the VM's
-			warning or the next overflow is a fatal Red Zone crash."
-			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
-			(ex isKindOf: OutOfRange) ifFalse: [ex pass].
-			self ___envOverlay___ at: s put: v.
-			ex return: v]
+	| nameBytes cName cValue |
+	nameBytes := self ___envBytesOf___: aName.
+	cName := self ___envCString___: nameBytes.
+	cValue := self ___envCString___: (self ___envBytesOf___: aValue).
+	(nameBytes includes: 61) ifTrue: [
+		^ ValueError @env1:___signal___: 'illegal environment variable name'].
+	self ___envCall___: #setenv with: { cName. cValue. 1 }.
+	^ aValue
 
 ]
 
-{ #category : 'Grail-Env Overlay' }
+{ #category : 'Grail-Env Callouts' }
 os_Environ class >> ___envRawRemove___: aName [
-	"Unset in both homes.  GemStone has no true remove, so the C side is
-	cleared to nil, falling back to an empty string where that is rejected."
+	"unsetenv(3) of aName, encoded as ___envRawPut___:value: encodes it.  A NUL
+	is ValueError, and unsetenv's own failure its OSError, as in CPython."
 
-	| s |
-	s := aName asString.
-	self ___envOverlay___ removeKey: s ifAbsent: [].
-	[System gemEnvironmentVariable: s put: nil]
-		on: AbstractException
-		do: [:ex |
-			"AlmostOutOfStackError is an Error subclass; never eat the VM's
-			warning or the next overflow is a fatal Red Zone crash."
-			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
-			System gemEnvironmentVariable: s put: ''].
+	self ___envCall___: #unsetenv with: { self ___envCString___: (self ___envBytesOf___: aName) }
 
 ]
 
 { #category : 'Grail-Env0 Dictionary Protocol' }
 os_Environ >> at: key [
 	| v |
-	v := os_Environ ___envRawGet___: (key asString).
+	v := os_Environ ___envRawGet___: key.
 	v == nil ifTrue: [^ self error: 'key not found: ' , key asString].
 	self @env1:___note___: key.
 	^ v
@@ -127,7 +164,7 @@ os_Environ >> at: key [
 { #category : 'Grail-Env0 Dictionary Protocol' }
 os_Environ >> at: key ifAbsent: aBlock [
 	| v |
-	v := os_Environ ___envRawGet___: (key asString).
+	v := os_Environ ___envRawGet___: key.
 	v == nil ifTrue: [^ aBlock value].
 	self @env1:___note___: key.
 	^ v
@@ -137,7 +174,7 @@ os_Environ >> at: key ifAbsent: aBlock [
 { #category : 'Grail-Env0 Dictionary Protocol' }
 os_Environ >> at: key otherwise: default [
 	| v |
-	v := os_Environ ___envRawGet___: (key asString).
+	v := os_Environ ___envRawGet___: key.
 	v == nil ifTrue: [^ default].
 	self @env1:___note___: key.
 	^ v
@@ -146,7 +183,7 @@ os_Environ >> at: key otherwise: default [
 
 { #category : 'Grail-Env0 Dictionary Protocol' }
 os_Environ >> at: key put: value [
-	os_Environ ___envRawPut___: (key asString) value: (value asString).
+	os_Environ ___envRawPut___: key value: value.
 	self @env1:___note___: key.
 	^ value
 
@@ -154,6 +191,6 @@ os_Environ >> at: key put: value [
 
 { #category : 'Grail-Env0 Dictionary Protocol' }
 os_Environ >> includesKey: key [
-	^ (os_Environ ___envRawGet___: (key asString)) ~~ nil
+	^ (os_Environ ___envRawGet___: key) ~~ nil
 
 ]

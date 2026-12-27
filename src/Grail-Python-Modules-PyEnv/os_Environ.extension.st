@@ -3,7 +3,7 @@ Extension { #name : 'os_Environ' }
 { #category : 'Grail-Private' }
 os_Environ >> ___environGet___: key _: default [
 	| v |
-	v := os_Environ @env0:___envRawGet___: (key @env0:asString).
+	v := os_Environ @env0:___envRawGet___: (self ___keyOf___: key).
 	v == nil ifTrue: [^ default].
 	self ___note___: key.
 	^ v
@@ -13,7 +13,7 @@ os_Environ >> ___environGet___: key _: default [
 { #category : 'Grail-Private' }
 os_Environ >> ___environSetdefault___: key _: default [
 	| v |
-	v := os_Environ @env0:___envRawGet___: (key @env0:asString).
+	v := os_Environ @env0:___envRawGet___: (self ___keyOf___: key).
 	v == nil ifFalse: [ self ___note___: key. ^ v ].
 	self __setitem__: key _: default.
 	^ default
@@ -21,14 +21,30 @@ os_Environ >> ___environSetdefault___: key _: default [
 ]
 
 { #category : 'Grail-Private' }
+os_Environ >> ___keyOf___: anObject [
+	"anObject, which must be a str to be a name or value of os.environ:
+	CPython's encodekey and encodevalue refuse anything else, bytes included,
+	with ``str expected, not T''."
+
+	((anObject @env0:isKindOf: CharacterCollection) or: [anObject isKindOf: PyStrSurrogate])
+		ifTrue: [^ anObject].
+	^ TypeError ___signal___: 'str expected, not ' @env0:, (bytes ___pyTypeNameOf___: anObject)
+
+]
+
+{ #category : 'Grail-Private' }
 os_Environ >> ___knownNames___ [
 	"The names this session has touched — the only ones enumeration can
-	report.  See the class comment for why this list exists at all."
+	report.  See the class comment for why this list exists at all.
+
+	Each is kept as the bytes the environment holds for it, which a name
+	holding a surrogate escape has as well as any other: it was a Symbol,
+	which such a name cannot become."
 
 	| names |
 	names := self @env0:dynamicInstVarAt: #'_known'.
 	names == nil ifTrue: [
-		names := IdentitySet @env0:new.
+		names := Set @env0:new.
 		self @env0:dynamicInstVarAt: #'_known' put: names.
 	].
 	^ names
@@ -37,13 +53,14 @@ os_Environ >> ___knownNames___ [
 
 { #category : 'Grail-Private' }
 os_Environ >> ___liveNames___ [
-	"Known names that are still set right now, as Strings."
+	"Known names that are still set right now, as str, decoded as os.environ's
+	keys are (os_Environ class >> ___envNameOf___:)."
 
 	| out |
 	out := list ___new___.
-	self ___knownNames___ @env0:do: [:sym |
-		(os_Environ @env0:___envRawGet___: (sym @env0:asString)) == nil
-			ifFalse: [ out append: (sym @env0:asString) ] ].
+	self ___knownNames___ @env0:do: [:someBytes |
+		(os_Environ @env0:___envRawGet___: someBytes) == nil
+			ifFalse: [ out append: (os_Environ @env0:___envNameOf___: someBytes) ] ].
 	^ out
 
 ]
@@ -53,7 +70,7 @@ os_Environ >> ___note___: name [
 	"Record a name as known, so later iteration can report it."
 
 	name == nil ifTrue: [^ self].
-	self ___knownNames___ @env0:add: ((name @env0:asString) @env0:asSymbol).
+	self ___knownNames___ @env0:add: (os_Environ @env0:___envBytesOf___: name).
 
 ]
 
@@ -105,7 +122,7 @@ os_Environ >> ___updateFrom___: aDict [
 { #category : 'Grail-Access Methods' }
 os_Environ >> __contains__: key [
 	| v |
-	v := os_Environ @env0:___envRawGet___: (key @env0:asString).
+	v := os_Environ @env0:___envRawGet___: (self ___keyOf___: key).
 	v == nil ifTrue: [^ false].
 	self ___note___: key.
 	^ true
@@ -114,11 +131,13 @@ os_Environ >> __contains__: key [
 
 { #category : 'Grail-Access Methods' }
 os_Environ >> __delitem__: key [
-	"del environ[key] — unsetenv.  KeyError when unset, as CPython."
+	"del environ[key] — unsetenv.  KeyError when unset, as CPython, which
+	asks unsetenv first: a name it refuses is its OSError either way."
 
-	(os_Environ @env0:___envRawGet___: (key @env0:asString)) == nil
-		ifTrue: [ KeyError ___signal___: (key @env0:asString) ].
-	os_Environ @env0:___envRawRemove___: (key @env0:asString).
+	| present |
+	present := (os_Environ @env0:___envRawGet___: (self ___keyOf___: key)) ~~ nil.
+	os_Environ @env0:___envRawRemove___: key.
+	present ifFalse: [ KeyError ___signal___: key ].
 	^ None
 
 ]
@@ -141,8 +160,8 @@ os_Environ >> __getitem__: key [
 	"environ[key] — reads through; KeyError when unset, as CPython."
 
 	| v |
-	v := os_Environ @env0:___envRawGet___: (key @env0:asString).
-	v == nil ifTrue: [ KeyError ___signal___: (key @env0:asString) ].
+	v := os_Environ @env0:___envRawGet___: (self ___keyOf___: key).
+	v == nil ifTrue: [ KeyError ___signal___: key ].
 	self ___note___: key.
 	^ v
 
@@ -205,9 +224,11 @@ os_Environ >> __ror__: other [
 { #category : 'Grail-Access Methods' }
 os_Environ >> __setitem__: key _: value [
 	"environ[key] = value — really does putenv, so a child process
-	forked afterwards inherits it (CPython semantics)."
+	forked afterwards inherits it (CPython semantics).  Both must be str, as
+	CPython's encodekey and encodevalue require: ``value asString'' turned an
+	int into its digits, and a surrogate escape into NotImplementedError."
 
-	os_Environ @env0:___envRawPut___: (key @env0:asString) value: (value @env0:asString).
+	os_Environ @env0:___envRawPut___: (self ___keyOf___: key) value: (self ___keyOf___: value).
 	self ___note___: key.
 	^ None
 
@@ -288,8 +309,8 @@ os_Environ >> pop: key [
 	"environ.pop(key) — KeyError when unset, as CPython."
 
 	| v |
-	v := os_Environ @env0:___envRawGet___: (key @env0:asString).
-	v == nil ifTrue: [ KeyError ___signal___: (key @env0:asString) ].
+	v := os_Environ @env0:___envRawGet___: (self ___keyOf___: key).
+	v == nil ifTrue: [ KeyError ___signal___: key ].
 	self __delitem__: key.
 	^ v
 
@@ -298,7 +319,7 @@ os_Environ >> pop: key [
 { #category : 'Grail-Access Methods' }
 os_Environ >> pop: key _: default [
 	| v |
-	v := os_Environ @env0:___envRawGet___: (key @env0:asString).
+	v := os_Environ @env0:___envRawGet___: (self ___keyOf___: key).
 	v == nil ifTrue: [^ default].
 	self __delitem__: key.
 	^ v
