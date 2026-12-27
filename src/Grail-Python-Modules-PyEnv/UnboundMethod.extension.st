@@ -527,7 +527,11 @@ UnboundMethod >> ___callBoundOn___: aReceiver positional: positional kw: kwargs 
 
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___callDeferringClassChange___: positional kw: kwargs [
-	"``Cls.__setattr__(o, '__class__', C)'', called with the class change it
+	"UNUSED: nothing defers a class change since ___pyObjectSetClassOf:to:
+	makes a refused one from a forked process (#2878).  Kept because a
+	-PyEnv method cannot be removed yet (rowan/needs-newer-rowan.txt).
+
+	``Cls.__setattr__(o, '__class__', C)'', called with the class change it
 	makes held back until the call returns (Object class >>
 	___pyClassChangeOf:deferredDuring:).  Inside, o is self, and GemStone's
 	changeClassTo: refuses an object that is self on the stack; here o is an
@@ -2900,15 +2904,6 @@ UnboundMethod >> value: positional value: kwargs [
 		emitReceiverlessMethodTableOn:className:."
 		^ self ___callReceiverless___: #() kw: kwargs orSignal: nil
 	].
-	"``object.__setattr__(o, '__class__', C)'' runs object's setter with o as
-	self, where changeClassTo: refuses it: the change is held back to a frame
-	that holds o only as an argument (___callDeferringClassChange___:kw:).  No
-	temp, for this method's frame width (below)."
-	(selector == #'__setattr__'
-		and: [positional @env0:size == 3
-		and: [object ___pyDefersClassStore___: (positional @env0:at: 1)
-			named: (positional @env0:at: 2)]])
-		ifTrue: [^ self ___callDeferringClassChange___: positional kw: kwargs].
 	"A receiver that answers this method itself and cannot run its compiled
 	form -- a lone-surrogate str under str's methods -- takes the bound call.
 	A send and no temp, for this method's frame width (below)."

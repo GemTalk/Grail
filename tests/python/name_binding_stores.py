@@ -397,11 +397,9 @@ EXPECTED = {
 # Checks Grail still gets wrong on BOTH paths -- not refusals, and not this
 # change's to fix.  NameBindingStoresTestCase pins each as an expected failure,
 # so a fix shows up as a failing pin to delete rather than going unnoticed.
-#
-# * self_class_then_type: ``self.__class__ = X'' cannot change the class of the
-#   receiver on the stack (GemStone refuses), so it takes __setattr__ and
-#   ``type(self)'' keeps the old class while ``self.__class__'' reads the new.
-KNOWN_GRAIL = ('self_class_then_type',)
+# None is left: self_class_then_type agrees since a refused class change of
+# the receiver on the stack is made from a forked process (#2878).
+KNOWN_GRAIL = ()
 
 
 KEYS = sorted(EXPECTED)

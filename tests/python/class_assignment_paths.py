@@ -14,18 +14,15 @@ reaches object's setter.
 A class that defines ``__class__`` itself, as a property, is asked the same
 way: its setter gets the value, from the statement and from ``setattr``.
 
-GemStone cannot change the class of an object that is ``self`` on the stack,
-and inside any ``__setattr__`` the object is.  Grail holds such a change back
-until that call returns and makes it there.  Where the caller is itself one of
-the object's methods there is no such frame: Grail stores the attribute, as it
-always did on that path, so ``self.__class__`` reads the new class while
-``type(self)`` keeps the old one (name_binding_stores.py pins the same).  A
-later change made from outside replaces that attribute.  Those checks are in
-GRAIL_LIMITS: they print XFAIL under CPython, and ClassAssignmentPathsTestCase
-pins them under Grail.
+Inside any ``__setattr__``, a ``__del__`` or another of its methods, the
+object is ``self`` on the stack, and GemStone refuses to change the class of
+such an object.  Grail stored the attribute there, so ``self.__class__`` read
+the new class while ``type(self)`` kept the old one; it now changes the class
+as CPython does, and the method goes on running with it: ``type(self)`` and
+the next method call see the new class.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
-(``--emit``), not written by hand.  GRAIL_LIMITS holds Grail's answers.
+(``--emit``), not written by hand.
 """
 
 import gc
@@ -61,14 +58,13 @@ EXPECTED = {
     'a_class_property_takes_setattr': ('OwnClassProperty', 'Target'),
     'a_class_property_takes_object_setattr': ('OwnClassProperty', 'Target'),
     'a_later_change_from_outside_wins': ('Target', 'Target'),
-}
-
-GRAIL_LIMITS = {
-    'self_assignment_in_a_method': ('B', 'A'),
-    'setattr_of_self_in_a_method': ('B', 'A'),
-    'aliased_self_in_a_method': ('B', 'A'),
-    'type_inside_the_setattr_is_the_old_class': ('Target', ['LooksInside']),
-    'a_setattr_raising_after_the_forward_drops_it': 'RaisesAfter',
+    'self_assignment_in_a_method': ('A', 'A'),
+    'setattr_of_self_in_a_method': ('A', 'A'),
+    'aliased_self_in_a_method': ('A', 'A'),
+    'type_inside_the_setattr_is_the_new_class': ('Target', ['Target']),
+    'a_setattr_raising_after_the_forward_keeps_the_change': 'Target',
+    'the_running_method_calls_the_new_class_s_method': 'Base',
+    'the_running_method_reads_attributes_after_the_change': ('HasY', 1, 'class y'),
 }
 
 
@@ -93,6 +89,36 @@ class B(A):
 
 class Slotted:
     __slots__ = ('a',)
+
+
+class Base:
+    def who(self):
+        return 'Base'
+
+
+class Sub(Base):
+    def who(self):
+        return 'Sub'
+
+    def demote_and_ask(self):
+        self.__class__ = Base
+        return self.who()
+
+
+class HasX:
+    def __init__(self):
+        self.x = 1
+
+    def become_has_y(self):
+        self.__class__ = HasY
+        return type(self).__name__, self.x, self.y
+
+
+class HasY:
+    y = 'class y'
+
+    def __init__(self):
+        self.y = 2
 
 
 class Logged(A):
@@ -344,17 +370,15 @@ def _results():
         'a_class_property_takes_object_setattr': lambda: _own_property(
             lambda o, c: object.__setattr__(o, '__class__', c)),
         'a_later_change_from_outside_wins': _later_change_from_outside,
-    }
-    return {k: _outcome(f) for k, f in rows.items()}
-
-
-def _grail_limits():
-    rows = {
         'self_assignment_in_a_method': lambda: B().demote(),
         'setattr_of_self_in_a_method': lambda: B().demote_by_setattr(),
         'aliased_self_in_a_method': lambda: B().demote_by_alias(),
-        'type_inside_the_setattr_is_the_old_class': _looks_inside,
-        'a_setattr_raising_after_the_forward_drops_it': _raises_after,
+        'type_inside_the_setattr_is_the_new_class': _looks_inside,
+        'a_setattr_raising_after_the_forward_keeps_the_change': _raises_after,
+        'the_running_method_calls_the_new_class_s_method':
+            lambda: Sub().demote_and_ask(),
+        'the_running_method_reads_attributes_after_the_change':
+            lambda: HasX().become_has_y(),
     }
     return {k: _outcome(f) for k, f in rows.items()}
 
@@ -366,23 +390,15 @@ def _compare(expected, actual):
 
 
 RESULTS = _compare(EXPECTED, _results())
-LIMITS = _compare(GRAIL_LIMITS, _grail_limits())
 
 
 def mismatches():
     return [k + ' ' + v for k, v in RESULTS.items() if v is not True]
 
 
-def limit_mismatches():
-    return [k + ' ' + v for k, v in LIMITS.items() if v is not True]
-
-
 if __name__ == '__main__':
     if sys.argv[1:] == ['--emit']:
         for k, v in _results().items():
-            print('    %r: %r,' % (k, v))
-    elif sys.argv[1:] == ['--emit-limits']:
-        for k, v in _grail_limits().items():
             print('    %r: %r,' % (k, v))
     else:
         for k, v in RESULTS.items():
@@ -390,9 +406,3 @@ if __name__ == '__main__':
                 print('OK', k)
             else:
                 print('FAIL', k, v)
-        # These assert a Grail LIMITATION, so CPython is expected to differ:
-        # XFAIL is that expected difference; XPASS means it has gone, and the
-        # check should move up into EXPECTED.
-        print('--- documented Grail limits: CPython is expected to differ ---')
-        for k, v in LIMITS.items():
-            print('XPASS' if v is True else 'XFAIL', k)
