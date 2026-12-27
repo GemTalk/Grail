@@ -9,7 +9,8 @@ as UTF-8.  Its load_module, deprecated but still in 3.14, checks the name
 and hands over to importlib._bootstrap._load_module_shim; Grail had none.
 PySourceFileLoader, the loader the import gives a module, decoded its
 get_source as UTF-8 only; it now decodes as the import does, with universal
-newlines.
+newlines.  Its repr named the module's path; it is now object's, as
+in CPython.
 
 The test loads tests/python/source_loader_decoding.py and compares every
 check with CPython's answer."
@@ -22,7 +23,7 @@ Class {
 { #category : 'Grail-Fixture' }
 SourceLoaderDecodingTestCase >> fixtureCheckCount [
 
-	^ 20
+	^ 21
 
 ]
 
