@@ -18,16 +18,17 @@ Boolean class >> ___checkedBool___: result [
 
 { #category : 'Grail-Initialization' }
 Boolean class >> ___checkedLen___: result [
-	"What __len__ answered, as a truth value.  CPython: a negative __len__ is
-	a ValueError, not a truthy length (test_bool.py test_convert_to_bool's
-	Eggs).  Guarded on int so a __len__ returning a non-integer keeps
-	Grail's existing lenient behaviour rather than dying in an uncatchable
-	comparison -- builtins>>len: does not validate either, and test_sane_len
-	only requires the two to agree when BOTH raise."
+	"What __len__ answered, as a truth value.  CPython reads it through the
+	same slot as len(x), so the two agree, as test_builtin's test_sane_len
+	asks: a negative __len__ is the ValueError, a str, a float or None the
+	TypeError, one past an index the OverflowError, and a bool or an object
+	with __index__ counts (builtins >> ___lengthFrom___:).  This answered a
+	str or a float from __len__ as true."
 
-	((result isKindOf: int) and: [result @env0:< 0]) ifTrue: [
-		ValueError ___signal___: '__len__() should return >= 0'].
-	^ result @env0:~= 0
+	((result @env0:class @env0:== SmallInteger) and: [result @env0:>= 0])
+		ifTrue: [^ result @env0:~= 0].
+	^ ((Python @env0:at: #builtins) @env0:___instance___ ___lengthFrom___: result)
+		@env0:~= 0
 
 ]
 
@@ -144,6 +145,20 @@ Boolean class >> ___truthOf___: obj [
 	].
 
 	cls := obj @env0:class.
+	"AN EXACT BUILT-IN: int, float, str, list, tuple, dict and bytes, whose
+	truth Python cannot change -- setting __bool__ or __len__ on one of their
+	types is CPython's TypeError, which Grail raises too -- so it is answered
+	here, as Integer >> __bool__, Float >> __bool__ and their __len__ (size)
+	answer it.  The chain lookups below cost about 400 ns a test, and ``if
+	lst:'', ``while queue:'' and ``not s'' are among the commonest conditions
+	there are.  Only the kernel classes themselves: a subclass may define
+	either method, and a set's size is not its length."
+	(cls == SmallInteger or: [cls == LargeInteger]) ifTrue: [^ obj @env0:~= 0].
+	(cls == SmallDouble or: [cls == Float]) ifTrue: [^ obj @env0:~= 0.0].
+	(cls == Unicode7 or: [cls == OrderedCollection or: [cls == PyDict
+		or: [cls == tuple or: [cls == String or: [cls == Unicode16
+		or: [cls == Unicode32 or: [cls == Array or: [cls == ByteArray]]]]]]]])
+			ifTrue: [^ (obj @env0:size) @env0:~= 0].
 	(self ___truthIsDecidedBy___: obj class: cls) ifTrue: [
 		(cls @env0:whichClassIncludesSelector: #'__bool__' environmentId: 1) == nil
 			ifFalse: [^ self ___checkedBool___: obj __bool__].
