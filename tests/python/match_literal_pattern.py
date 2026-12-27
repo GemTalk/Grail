@@ -28,8 +28,8 @@ Grail parsed a whole bitwise-xor expression there and checked it afterwards
   "'(' was never closed", where CPython reports what it found at the ``(``
   and at the ``2``.  The first is #3342's first example.
 
-Not covered: the same bracket rows inside a sequence pattern (``case [1 (``),
-where Grail still reads the ``[`` after ``case`` as a subscript (#3342).
+The same bracket rows inside a sequence pattern (``case [1 (``) are
+case_pattern_expression_rules.py's (#3342).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.

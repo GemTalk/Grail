@@ -61,7 +61,8 @@ Class {
 		'futureAnnotations',
 		'unevaluatedAnnotationDepth',
 		'childFreeStack',
-		'bareNotIndex'
+		'bareNotIndex',
+		'casePatterns'
 	],
 	#category : 'Grail-Parser'
 }
@@ -779,10 +780,12 @@ PythonParser >> ___bracketLevelAt___: anIndex [
 
 { #category : 'Grail-parsing' }
 PythonParser >> ___bracketOpensNameList___: anIndex [
-	"Does the bracket at anIndex open a list of names rather than of
-	expressions: a def's parameters or type parameters, a class's type
-	parameters, an import's names?"
+	"Does the bracket at anIndex open a list of names or patterns rather than
+	of expressions: a def's parameters or type parameters, a class's type
+	parameters, an import's names, or any bracket in a case's patterns
+	(___inCasePattern___:)?"
 
+	(self ___inCasePattern___: anIndex) ifTrue: [^ true].
 	(anIndex > 2 and: [(tokens at: anIndex - 2) isKeyword: 'def']) ifTrue: [^ true].
 	(anIndex > 2 and: [((tokens at: anIndex) isOp: '[')
 		and: [(tokens at: anIndex - 2) isKeyword: 'class']])
@@ -1637,6 +1640,22 @@ PythonParser >> ___emitTypeParam: p like: ref into: out renaming: aDictionary [
 
 ]
 
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___endCasePatternAt___: anIndex [
+	"End the case pattern being parsed at the token at anIndex, an ``as''
+	target the parse refused (___refuseAsTargetAt___:).  From there on is
+	invalid_as_pattern's expression, which CPython's error pass parses as an
+	expression, so the rules for one apply (___inCasePattern___:)."
+
+	| range |
+	(casePatterns isNil or: [casePatterns isEmpty or: [tokens ~~ sourceTokens]])
+		ifTrue: [^ self].
+	range := casePatterns last.
+	((range at: 1) <= anIndex and: [(range at: 2) isNil])
+		ifTrue: [range at: 2 put: anIndex]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___endOfDisjunctionFrom___: anIndex [
 	"The index of the token after a disjunction parsed from the token at
@@ -2105,17 +2124,25 @@ PythonParser >> ___expressionIsDueAt___: anIndex [
 	operator, or a keyword whose operand is narrower, it parses none
 	(``(a + pass'', ``[a for a in pass'').  After a single name it does,
 	through invalid_legacy_expression, as ___errorRulesReadToTheEndAfter___:
-	follows."
+	follows.  In a case's patterns it parses none either, a mapping value or
+	a keyword pattern included (``case {1: pass'', ``case e(a=pass'',
+	___inCasePattern___:).  What follows an ``as'' the parse refused as a
+	target is invalid_as_pattern's expression, no longer the pattern
+	(___endCasePatternAt___:), and where its innermost bracket is the
+	pattern's, an expression is due whatever that bracket is: ``case [y as
+	pass'' and ``case [y as z.w if w else pass'' are the bracket."
 
 	| prev opener |
 	anIndex < 2 ifTrue: [^ false].
 	prev := tokens at: anIndex - 1.
+	(self ___inCasePattern___: anIndex) ifTrue: [^ false].
 	(#(':' '=' ':=') anySatisfy: [:k | prev isOp: k]) ifTrue: [^ true].
 	((#('(' '[' '{' ',') anySatisfy: [:k | prev isOp: k])
 		or: [#('for' 'else' 'yield' 'as') anySatisfy: [:k | prev isKeyword: k]])
 			ifFalse: [^ false].
 	opener := self ___innermostOpenerAt___: anIndex - 1.
 	opener isNil ifTrue: [^ true].
+	(self ___inCasePattern___: opener) ifTrue: [^ true].
 	(self ___bracketOpensNameList___: opener) ifTrue: [^ false].
 	^ ((prev isOp: ',')
 		and: [self ___isLambdaParameterSeparator___: anIndex - 1 within: opener]) not
@@ -2655,6 +2682,24 @@ PythonParser >> ___illegalStoreTargetDesc___: anExpr [
 		anExpr value == false ifTrue: [^ 'False'].
 		^ 'literal'].
 	^ nil
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___inCasePattern___: anIndex [
+	"Is the token at anIndex in a case's patterns (casePatterns): after the
+	soft keyword ``case'' and before the end of the patterns, or anywhere
+	after it if they never ended?  CPython parses those tokens as patterns in
+	both passes and never as an expression, so none of invalid_expression's
+	rules applies there.  A bracket is no subscript to read again as a list
+	(``case [1 ('' is invalid syntax at the ``('', #3342), and a string is no
+	expression to be interrupted (``case ['a' y 'b']:'',
+	___signalStringInterruptionBefore___:)."
+
+	casePatterns isNil ifTrue: [^ false].
+	^ casePatterns anySatisfy: [:each |
+		(each at: 1) <= anIndex
+			and: [(each at: 2) isNil or: [anIndex < (each at: 2)]]]
 
 ]
 
@@ -3485,6 +3530,22 @@ PythonParser >> ___messageOf___: aSyntaxError [
 	^ (message isKindOf: CharacterCollection)
 		ifTrue: [message]
 		ifFalse: [aSyntaxError messageText]
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___noteCasePatternStart___ [
+	"Record that a case's patterns start at the parse position, for
+	___inCasePattern___:, and answer the record, whose end the caller fills
+	in when the patterns end.  Only the source's own tokens count, as for
+	___noteRead___."
+
+	| range |
+	tokens == sourceTokens ifFalse: [^ nil].
+	range := Array with: position with: nil.
+	casePatterns isNil ifTrue: [casePatterns := OrderedCollection new].
+	casePatterns add: range.
+	^ range
 
 ]
 
@@ -4932,6 +4993,7 @@ PythonParser >> ___refuseAsTargetAt___: start [
 
 	| tok expr failedAt last next |
 	tok := tokens at: start.
+	self ___endCasePatternAt___: start.
 	(tok isName and: [tok value asString = '_'])
 		ifTrue: [^ self ___syntaxError___: 'cannot use ''_'' as a target' at: tok].
 	expr := [self parseExpression]
@@ -6178,7 +6240,10 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 
 	aTok is where the parse stopped, directly after the first string.  That
 	string must be a single literal starting an expression: after another
-	string it is an implicit concatenation, after an operator an operand.
+	string it is an implicit concatenation, after an operator an operand.  A
+	string in a case's patterns is a literal pattern, which no expression rule
+	reads (___inCasePattern___:): ``case ['a' y 'b']:'' is plain invalid
+	syntax.
 	Answer self when the rule does not apply, with the parse where it was: the
 	expressions this tries record a head and move the position, and the
 	missing-comma rule that runs next reads both (``f(""x"" y)'' is a missing
@@ -6188,6 +6253,7 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 	index := tokens indexOf: aTok.
 	index <= 1 ifTrue: [^ self].
 	(tokens at: index - 1) type == #STRING ifFalse: [^ self].
+	(self ___inCasePattern___: index - 1) ifTrue: [^ self].
 	(aTok type == #STRING or: [(self ___canStartExpression___: aTok) not]) ifTrue: [^ self].
 	before := index > 2 ifTrue: [tokens at: index - 2] ifFalse: [nil].
 	(before isNil or: [(#(#NEWLINE #INDENT #DEDENT) includes: before type)
@@ -8217,14 +8283,16 @@ PythonParser >> parseCaseBlock [
 	``case'' is a soft keyword too, but unambiguous here -- nothing else
 	may open a statement inside a match body."
 
-	| tok pattern guard body |
+	| tok range pattern guard body |
 	tok := self peek.
 	"Anything else in a match body is CPython's plain invalid syntax, at it:
 	``match x:'' over an indented ``y = 3''."
 	(tok notNil and: [tok isName and: [tok value = 'case']]) ifFalse: [
 		^ self ___invalidSyntaxAt___: tok].
 	self advance.
+	range := self ___noteCasePatternStart___.
 	pattern := self parseMatchPatterns.
+	range isNil ifFalse: [range at: 2 put: position].
 	guard := nil.
 	(self matchKeyword: 'if') ifTrue: [guard := self parseExpression].
 	self ___expectColon___: '''case'' statement' header: tok forced: false.
