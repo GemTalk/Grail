@@ -267,11 +267,16 @@ UnboundMethod class >> ___forClassReadMethod___: aClass family: family selector:
 	"...unless the Python class inherits it from a BUILTIN: then inst is
 	already that builtin's handle (definingClass:selector: redirects it), where
 	the definer can be a Smalltalk class further up -- CharacterCollection for
-	``class N(str)'''s count -- and ``N.count is str.count'' must hold."
+	``class N(str)'''s count -- and ``N.count is str.count'' must hold.  So
+	the class answers what a read off that builtin answers, object's handle
+	included: ``N.__setattr__ is object.__setattr__'' for ``class N(str)'',
+	as ``str.__setattr__ is object.__setattr__'' (#3230)."
 	(aClass @env0:whichClassIncludesSelector: #'___pyDefinedClass___'
 			environmentId: 1) == nil
-		ifFalse: [
-			inst @env0:definingClass == aClass ifFalse: [^ inst].
+		ifFalse: [ | owner |
+			owner := inst @env0:definingClass.
+			owner == aClass ifFalse: [
+				^ self ___forClassReadMethod___: owner family: family selector: aSym].
 			^ self definingClass: (self definerOf: aClass family: family
 				selector: aSym)
 			selector: aSym].
