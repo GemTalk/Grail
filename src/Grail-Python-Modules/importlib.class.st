@@ -6977,12 +6977,21 @@ importlib class >> ___hasBuiltinStorage___: b [
 	    Its chain ties a mixin's for the same reason, so ``class S(Mixin,
 	    random.Random)'' was rooted at the mixin and random.Random's own
 	    methods then sent ___genrandUint32 to an object without it
-	    (test_random test_subclasses_overriding_methods)."
+	    (test_random test_subclasses_overriding_methods).
+
+	  * StringIO and BytesIO -- ``io.StringIO'' and ``io.BytesIO'', whose
+	    buffer and position are their solid base's layout.  Both sit directly
+	    under Object, a chain SHORTER than a mixin's, so ``class
+	    CMockFileIO(MockFileIO, io.BytesIO)'' was rooted at the mixin and
+	    its instances were no BytesIO: BytesIO's read sent ___startOver to
+	    an object without it, and ``CMockUnseekableIO(b'x')'' refused its
+	    argument (test_io's CMockFileIO, CMockUnseekableIO and
+	    CMockCharPseudoDevFileIO)."
 
 	(b isKindOf: Behavior) ifFalse: [^ false].
 	(b inheritsFrom: Collection) ifTrue: [^ true].
 	(b inheritsFrom: Number) ifTrue: [^ true].
-	^ #(#'AbstractPyStr' #'PyMersenneTwister') anySatisfy: [:rootName | | root |
+	^ #(#'AbstractPyStr' #'PyMersenneTwister' #'StringIO' #'BytesIO') anySatisfy: [:rootName | | root |
 		root := Python at: rootName otherwise: nil.
 		root ~~ nil and: [(b == root) or: [b inheritsFrom: root]]]
 
@@ -13644,7 +13653,13 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	ImmutableDict(ImmutableDictMixin, dict)'' stayed mutable.  So each of them
 	stands where dict does.  Safe only because dict's own methods do not
 	dispatch to the names a mixin now overrides: KeyValueDictionary >>
-	___pyUpdate___: says so for its initialiser."
+	___pyUpdate___: says so for its initialiser.
+
+	And for io.BytesIO and io.StringIO, each one Smalltalk class directly under
+	Object, so the linearization is exact for them as well.  test_io's ``class
+	CMockFileIO(MockFileIO, io.BytesIO)'' got MockFileIO's varargs ``_read:kw:''
+	but no ``read:'' forwarder into it, so ``m.read(2)'' ran BytesIO's read and
+	the mock never saw it."
 
 	| walker family mro sourceIdx dictIdx |
 	family := self ___pythonNameFamilyOf___: aSelector.
@@ -13676,7 +13691,8 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 					(sourceIdx > 0
 						and: [((mro indexOf: walker) > sourceIdx
 							and: [(walker includesSelector: #'___pyDefinedClass___' environmentId: 1)
-								or: [walker == BaseException or: [walker inheritsFrom: BaseException]]])
+								or: [walker == BaseException or: [(walker inheritsFrom: BaseException)
+								or: [walker == BytesIO or: [walker == StringIO]]]]])
 						or: [dictIdx > sourceIdx
 							and: [walker == PyDict or: [PyDict inheritsFrom: walker]]]])
 						ifTrue: [false]
