@@ -1297,6 +1297,13 @@ test.test_ftplib
 # interface table (3).  IPv6 loopback is IPv4 in GemStone (::1 binds
 # 127.0.0.1), and a dozen errors are Smalltalk errors that reach Python
 # untranslated.
+#
+# 2026-12-27: sendmsg/recvmsg, dup(), MSG_PEEK and the interface table are
+# real now, and Darwin names TCP_KEEPALIVE.  One test is a harness skip
+# (cpython_suite_skips.txt): a sys.getrefcount drop.  Measured on Darwin
+# arm64: 749t, OK, 464 skipped.  Left in
+# CI's run are the six TestLinuxAbstractNamespace rows, which need
+# Unix-domain sockets (#3363).
 test.test_socket
 # --- test_hmac (added 2026-12-19), test_hashlib (added 2026-12-20) ---
 #
