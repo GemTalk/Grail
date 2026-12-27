@@ -27,11 +27,11 @@ Where the in-scope tiers stand:
 <!-- status-tally -->
 | Tier | ✅ OK | ❗ not OK | not measured | Total |
 |------|------:|----------:|-------------:|------:|
-| P1 | 87 | 3 | 0 | 90 |
-| P2 | 31 | 3 | 0 | 34 |
-| P3 | 45 | 7 | 4 | 56 |
-| P4 | 51 | 20 | 4 | 75 |
-| **In-scope** | **214** | **33** | **8** | **255** |
+| P1 | 88 | 2 | 0 | 90 |
+| P2 | 32 | 2 | 0 | 34 |
+| P3 | 47 | 5 | 4 | 56 |
+| P4 | 53 | 18 | 4 | 75 |
+| **In-scope** | **220** | **27** | **8** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **247 are wired into the harness** (P1 90 · P2 34 · P3 52 · P4 71) and **214 of those score OK**.
+Of the 255 in-scope modules, **247 are wired into the harness** (P1 90 · P2 34 · P3 52 · P4 71) and **220 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -141,14 +141,14 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 90 | 4748 | 537 | 4207 | 11% |
-| P2 | 35 | 5045 | 712 | 4086 | 14% |
-| P3 | 51 | 8677 | 1162 | 7447 | 13% |
-| P4 | 88 | 9490 | 1121 | 7821 | 12% |
-| other | 24 | 1199 | 286 | 913 | 24% |
-| **all** | **288** | **29159** | **3818** | **24474** | **13%** |
+| P1 | 90 | 4748 | 531 | 4214 | 11% |
+| P2 | 58 | 5701 | 728 | 4969 | 13% |
+| P3 | 52 | 9346 | 1231 | 8029 | 13% |
+| P4 | 88 | 9558 | 1131 | 8334 | 12% |
+| other | 24 | 1199 | 285 | 914 | 24% |
+| **all** | **312** | **30552** | **3906** | **26460** | **13%** |
 
-OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_sys` 64 of 97 · `test_stat` 15 of 22 · `test_strptime` 94 of 57 · `test_ftplib` 49 of 96.
+OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_sys` 64 of 97 · `test_stat` 15 of 22 · `test_strptime` 94 of 57 · `test_ftplib` 49 of 96 · `test_ordered_dict` 162 of 299 · `test_unittest` 15 of 25.
 <!-- /test-tally -->
 
 Most of the heavy skips are CPython's own, not Grail's. A module that tests a C
@@ -198,7 +198,7 @@ The definition of "is Grail Python?" — grammar, control flow, the object model
 | ✅ | `test_builtin` | Built-in functions (language). |
 | ✅ | `test_bytes` | bytes / bytearray (language/core type). |
 | ✅ | `test_call` | Call protocol (language). |
-| ❗ | `test_class` | Class definition/semantics (language). |
+| ✅ | `test_class` | Class definition/semantics (language). |
 | ✅ | `test_compare` | Object comparison protocol (language). |
 | ✅ | `test_complex` | complex type (language). |
 | ✅ | `test_contains` | Membership (`in`) protocol (language). |
@@ -310,7 +310,7 @@ Pure-Python (or thin-Smalltalk) foundations with no OS/C dependency. Highest pay
 | ❗ | `test_math_property` | math invariants — pure. |
 | ✅ | `test_numeric_tower` | Numeric coercion tower (language/numbers). |
 | ✅ | `test_operator` | operator — core (in harness). |
-| ❗ | `test_ordered_dict` | OrderedDict. |
+| ✅ | `test_ordered_dict` | OrderedDict. |
 | ✅ | `test_random` | random — Mersenne Twister PRNG. CPython's random.py over a native `_random`; wired 2026-10-04 at 114t 0F/14E. |
 | ✅ | `test_re` | re — core (in harness). |
 | ✅ | `test_statistics` | statistics — pure Python. |
@@ -351,7 +351,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_fnmatch` | fnmatch — pure glob-pattern matching on strings. |
 | ✅ | `test_genericpath` | genericpath — pure string path operations. |
 | ✅ | `test_getopt` | getopt — pure CLI parsing. |
-| ❗ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
+| ✅ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
 | ❗ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
 | ❗ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
 |  | `test_json` | json package (vendored) — pure-Python. |
@@ -360,7 +360,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
 | ✅ | `test_ntpath` | ntpath — pure Windows path-string operations. |
 | ✅ | `test_optparse` | optparse — pure (legacy CLI). |
-| ❗ | `test_pathlib` | pathlib — pure path algebra is in-scope; stat/IO methods are OS. *(edge — see below)* |
+| ✅ | `test_pathlib` | pathlib — pure path algebra is in-scope; stat/IO methods are OS. *(edge — see below)* |
 | ✅ | `test_pickle` | pickle (partial support today) — pure-Python protocol. |
 | ✅ | `test_pickletools` | pickletools — pure. |
 | ✅ | `test_posixpath` | posixpath — pure POSIX path-string operations. |
@@ -408,8 +408,8 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_docxmlrpc` | XML-RPC docserver — net + server; low priority. *(edge — see below)* |
 | ✅ | `test_email` | email package (vendored) — pure-Python. |
 | ✅ | `test_ftplib` | ftplib — FTP client (net stack). |
-| ❗ | `test_hashlib` | hashlib — crypto digests; C/OpenSSL-accelerated but pure fallbacks exist. *(edge — see below)* |
-| ❗ | `test_hmac` | hmac — pure-Python over a hash. |
+| ✅ | `test_hashlib` | hashlib — crypto digests; C/OpenSSL-accelerated but pure fallbacks exist. *(edge — see below)* |
+| ✅ | `test_hmac` | hmac — pure-Python over a hash. |
 | ✅ | `test_html` | html escaping/entities — pure (web stack). |
 | ✅ | `test_htmlparser` | html.parser — pure (web stack). |
 | ✅ | `test_http_cookiejar` | http.cookiejar — pure (web stack). |
@@ -848,26 +848,21 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**33 of the 288 rows on the committed board are not OK.**
+**30 of the 312 rows on the committed board are not OK.**
 
-- `test.test_gettext` ERROR, 74 tests: 0 failed, 7 errors, 1 skipped
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
 - `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_descr` ERROR, 162 tests: 1 failed, 1 errors, 15 skipped
+- `test.test_descr` ERROR, 162 tests: 1 failed, 1 errors, 13 skipped
 - `test.test_module` FAIL, 39 tests: 1 failed, 0 errors, 1 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 - `test.test_pyclbr` FAIL, 6 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_atexit` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
 - `test.test_zipimport_support` ERROR, 4 tests: 0 failed, 1 errors, 2 skipped
-- `test.test_socket` ERROR, 749 tests: 22 failed, 114 errors, 456 skipped
-- `test.test_hashlib` FAIL, 82 tests: 1 failed, 0 errors, 14 skipped
-- `test.test_hmac` ERROR, 145 tests: 0 failed, 1 errors, 31 skipped
-- `test.test_doctest` FAIL, 73 tests: 8 failed, 0 errors, 4 skipped
-- `test.test_importlib` ERROR, 1136 tests: 79 failed, 291 errors, 99 skipped
-- `test.test_unittest` ERROR, 438 tests: 118 failed, 123 errors, 49 skipped
-- `test.test_zipfile` ERROR, 386 tests: 9 failed, 1 errors, 111 skipped
-- `test.test_class` FAIL, 42 tests: 1 failed, 0 errors, 10 skipped
-- `test.test_argparse` ERROR, 1894 tests: 0 failed, 8 errors, 8 skipped
+- `test.test_socket` ERROR, 749 tests: 2 failed, 23 errors, 460 skipped
+- `test.test_doctest` FAIL, 73 tests: 1 failed, 0 errors, 4 skipped
+- `test.test_importlib` ERROR, 1204 tests: 2 failed, 47 errors, 104 skipped
+- `test.test_zipfile` FAIL, 386 tests: 8 failed, 0 errors, 111 skipped
+- `test.test_argparse` ERROR, 1894 tests: 0 failed, 6 errors, 8 skipped
 - `test.test_runpy` ERROR, 40 tests: 0 failed, 3 errors, 8 skipped
 - `test.test_timeout` SKIP, 14 tests: 0 failed, 0 errors, 14 skipped
 - `test.test_socketserver` SKIP, 0 tests: 0 failed, 0 errors, 0 skipped
@@ -879,12 +874,12 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_codecmaps_jp` SKIP, 15 tests: 0 failed, 0 errors, 15 skipped
 - `test.test_codecmaps_kr` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
 - `test.test_httpservers` FAIL, 93 tests: 2 failed, 0 errors, 17 skipped
-- `test.test_pathlib` ERROR, 1369 tests: 0 failed, 3 errors, 422 skipped
-- `test.test_pydoc` ERROR, 121 tests: 16 failed, 7 errors, 17 skipped
-- `test.test_ordered_dict` ERROR, 299 tests: 2 failed, 4 errors, 162 skipped
-- `test.test_inspect` ERROR, 363 tests: 33 failed, 9 errors, 48 skipped
-
-Wired, but not on the board until the next nightly measures them: `test_io`.
+- `test.test_pydoc` ERROR, 121 tests: 1 failed, 3 errors, 17 skipped
+- `test.test_inspect` ERROR, 363 tests: 3 failed, 5 errors, 50 skipped
+- `test.test_unittest.test_break` SKIP, 48 tests: 0 failed, 0 errors, 48 skipped
+- `test.test_unittest.test_case` FAIL, 115 tests: 1 failed, 0 errors, 1 skipped
+- `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 3 errors, 0 skipped
+- `test.test_io` ERROR, 669 tests: 29 failed, 42 errors, 64 skipped
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
