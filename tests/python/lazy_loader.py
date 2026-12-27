@@ -1,13 +1,11 @@
 """importlib.util.LazyLoader defers a module's execution to its first attribute
 access.
 
-Grail had no LazyLoader.  It now has CPython 3.14.8's, with one difference:
-once loaded, a lazy module keeps the _LazyModule class, where CPython sets the
-class back to the one the module had.  Grail cannot change the class of an
-object that is ``self`` in a running method (#2878), and the module is self in
-_LazyModule.__getattribute__.  Every check here is about what a module does,
-which is the same; LazyLoaderTestCase pins the class that differs
-(TYPE_AFTER_LOAD, which is not compared).
+Grail had no LazyLoader.  It now has CPython 3.14.8's, unchanged.  Once
+loaded, a lazy module's class is set back to the one it had, from inside
+_LazyModule.__getattribute__, where the module is ``self`` in a running
+method; Grail makes that change from a forked process (#2878).  A module
+that sets its own class while it loads keeps that class.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -235,15 +233,51 @@ def check_util_all():
             issubclass(util.LazyLoader, importlib.abc.Loader)]
 
 
-def _type_after_load():
+def check_class_after_load():
     importer, module = _lazy('x = 1\n')
+    before = type(module).__name__
     module.x
-    return type(module).__name__
+    after = type(module)
+    return [before, after.__name__, after is types.ModuleType, importer.loads,
+            module.x, importer.loads]
 
 
-# Not compared: CPython answers 'module', Grail '_LazyModule' (see the module
-# docstring).  LazyLoaderTestCase reads it.
-TYPE_AFTER_LOAD = _type_after_load()
+def check_class_after_a_delete_loads():
+    importer, module = _lazy('x = 1\n')
+    del module.x
+    return [type(module) is types.ModuleType, hasattr(module, 'x'),
+            importer.loads]
+
+
+_SETS_ITS_OWN_CLASS = """\
+import sys
+from types import ModuleType
+
+CONSTANT = 3.14
+
+class ImmutableModule(ModuleType):
+    def __setattr__(self, name, value):
+        raise AttributeError('Read-only attribute!')
+
+    def __delattr__(self, name):
+        raise AttributeError('Read-only attribute!')
+
+sys.modules[__name__].__class__ = ImmutableModule
+"""
+
+
+def check_module_that_sets_its_own_class():
+    name = 'grail_lazy_immutable'
+    importer, module = _lazy(_SETS_ITS_OWN_CLASS, name)
+    sys.modules[name] = module
+    try:
+        value = module.CONSTANT
+        kind = type(module).__name__
+        store = _outcome(lambda: setattr(module, 'CONSTANT', 2.71))
+        delete = _outcome(lambda: delattr(module, 'CONSTANT'))
+        return [value, kind, store, delete, module.CONSTANT, importer.loads]
+    finally:
+        del sys.modules[name]
 
 
 def _results():
@@ -266,6 +300,9 @@ def _results():
         'needs_exec_module': check_needs_exec_module,
         'create_module_delegates': check_create_module_delegates,
         'util_all': check_util_all,
+        'class_after_load': check_class_after_load,
+        'class_after_a_delete_loads': check_class_after_a_delete_loads,
+        'module_that_sets_its_own_class': check_module_that_sets_its_own_class,
     }
     out = {}
     for name, check in checks.items():
@@ -295,6 +332,9 @@ EXPECTED = {
     'needs_exec_module': ['TypeError: loader must define exec_module()', 'TypeError: loader must define exec_module()'],
     'create_module_delegates': True,
     'util_all': [['LazyLoader', 'Loader', 'MAGIC_NUMBER', 'cache_from_source', 'decode_source', 'find_spec', 'module_from_spec', 'resolve_name', 'source_from_cache', 'source_hash', 'spec_from_file_location', 'spec_from_loader'], True, True],
+    'class_after_load': ['_LazyModule', 'module', True, 1, 1, 1],
+    'class_after_a_delete_loads': [True, False, 1],
+    'module_that_sets_its_own_class': [3.14, 'ImmutableModule', 'AttributeError: Read-only attribute!', 'AttributeError: Read-only attribute!', 3.14, 1],
 }
 
 _OUT = _results()
