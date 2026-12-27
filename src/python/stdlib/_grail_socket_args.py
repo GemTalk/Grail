@@ -30,6 +30,9 @@ socket gets only values it can use:
   platform's socket() gives a combination GsSocket cannot make.
 * servbyname() and servbyport() are getservbyname()'s and getservbyport()'s
   arguments; a number is not a service name, though GsSocket takes one.
+* ifname() and ifindex() are if_nametoindex()'s and if_indextoname()'s: a
+  name is str, bytes or os.PathLike, encoded as a file name is, and an index
+  a C unsigned int.
 """
 
 import _socket
@@ -471,3 +474,23 @@ def servbyport(port, *proto):
     if not 0 <= port <= 0xffff:
         raise OverflowError("getservbyport: port must be 0-65535.")
     return port
+
+
+def ifname(name):
+    """if_nametoindex(name): PyUnicode_FSConverter's str, bytes or
+    os.PathLike, without a NUL.  Answers the bytes the C library takes."""
+    name = _os.fspath(name)
+    data = _os.fsencode(name) if isinstance(name, str) else name
+    if 0 in data:
+        raise ValueError("embedded null byte")
+    return data
+
+
+def ifindex(value):
+    """if_indextoname(index): an index that fits a C unsigned int."""
+    n = _index(value)
+    if n < 0:
+        raise ValueError("Cannot convert negative int")
+    if n > 0xffffffff:
+        raise OverflowError("Python int too large for C unsigned int")
+    return n
