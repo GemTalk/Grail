@@ -187,7 +187,8 @@ def load_module_of_another_name_raises_import_error():
 
 def _imported(name, data):
     """The module ``name`` imported by the import system from a file holding
-    ``data``: its loader is Grail's own, CPython's a SourceFileLoader."""
+    ``data``: its loader is the one the import gives it, a SourceFileLoader
+    in both (#3041)."""
     with open(os.path.join(ROOT, name + '.py'), 'wb') as f:
         f.write(data)
     # The FileFinder for ROOT caches its listing until ROOT's mtime changes,
