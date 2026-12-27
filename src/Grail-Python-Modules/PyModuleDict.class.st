@@ -55,15 +55,44 @@ PyModuleDict class >> ___forModuleNamed___: aName [
 ]
 
 { #category : 'Grail-Instance Creation' }
+PyModuleDict class >> ___pruneDictViews___: cache [
+	"Drop the memo entries whose module has gone, which
+	PyModuleDictViewEntry >> mourn emptied.  Sweeps only once the memo has
+	doubled since the last sweep, so the cost per entry added stays constant.
+	Runs here, in the session, and never at mourn: mourn may land while the
+	session is in the middle of updating the memo."
+
+	| st limit dead |
+	st := SessionTemps current.
+	limit := st at: #'GrailModuleDictViewsPruneAt' otherwise: 64.
+	cache size < limit ifTrue: [^ self].
+	dead := OrderedCollection new.
+	cache keysAndValuesDo: [:k :e | e module isNil ifTrue: [dead add: k]].
+	dead do: [:k | cache removeKey: k otherwise: nil].
+	st at: #'GrailModuleDictViewsPruneAt' put: (cache size * 2 max: 64)
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 PyModuleDict class >> on: aModule [
 	"ONE view per module per session -- CPython contract: ``locals() is
 	globals()'' at module scope, and ``mod.__dict__'' is the same object
-	on every read.  The memo lives in SessionTemps (session-local,
-	identity-keyed), not in a dynamic-instVar cache on the module, which
-	would write a committed module on a read.  A native module's committed
-	instance has one committed view for every session instead, so a view
-	committed in another module (its ``__builtins__'' stamp) is still this
-	session's.
+	on every read.  The memo lives in SessionTemps (session-local), not in a
+	dynamic-instVar cache on the module, which would write a committed module
+	on a read, and would be a global of the module besides.  A native module's
+	committed instance has one committed view for every session instead, so a
+	view committed in another module (its ``__builtins__'' stamp) is still
+	this session's.
+
+	THE MEMO DOES NOT KEEP A MODULE ALIVE.  It is keyed by the module's oop (a
+	SmallInteger, so an identity dictionary serves), and each entry is an ephemeron whose key is the module
+	(PyModuleDictViewEntry).  Keyed by the module itself, it held every module
+	whose __dict__ was ever read, and everything bound in it, for the rest of
+	the session: a types.ModuleType exec() ran in never had its objects'
+	__del__ run.  An oop can be
+	reused once its module is gone, so a hit counts only when the entry still
+	holds this very module; entries whose module has gone are dropped as the
+	memo grows (___pruneDictViews___:).
 
 	A DOIT SCOPE LENT TO A MODULE'S DICT is viewed through that dict.  While
 	``exec(src, m.__dict__)'' runs, m.__dict__ reads and writes the exec's
@@ -77,7 +106,7 @@ PyModuleDict class >> on: aModule [
 	and that may be a dict or a module's ``__dict__'', which globals() answers
 	unwrapped (#3007)."
 
-	| st cache key inst |
+	| st cache key entry inst |
 	((aModule isKindOf: PyDict) or: [aModule isKindOf: PyInstanceDict])
 		ifTrue: [^ aModule].
 	aModule class == SymbolDictionary ifTrue: [ | lender |
@@ -92,20 +121,21 @@ PyModuleDict class >> on: aModule [
 		st at: #'GrailModuleDictViews' put: cache].
 	"The eval/exec path compiles globals()/locals() with a nil receiver
 	(Executed Code has no module instance -- its scope is the symbol-list
-	SymbolDictionary).  nil can't key the identity cache; memoise under a
-	sentinel so ``locals() is globals()'' still holds there, exactly as
-	the old emit-self rewrite did (nil is nil)."
+	SymbolDictionary).  Memoise nil under a sentinel so ``locals() is
+	globals()'' still holds there, exactly as the old emit-self rewrite did
+	(nil is nil)."
 	key := aModule isNil ifTrue: [#'GrailNilModule'] ifFalse: [aModule].
-	inst := cache at: key otherwise: nil.
-	inst isNil ifTrue: [
-		"A native module's committed instance has a committed view, the same
-		object in every session (NativeModule class >>
-		___installCommittedInstance___)."
-		((aModule isKindOf: NativeModule)
-			and: [aModule == aModule class ___committedInstance___])
-				ifTrue: [inst := aModule class ___committedDictView___].
-		inst isNil ifTrue: [inst := super on: aModule].
-		cache at: key put: inst].
+	entry := cache at: key asOop otherwise: nil.
+	(entry notNil and: [entry module == key]) ifTrue: [^ entry view].
+	"A native module's committed instance has a committed view, the same
+	object in every session (NativeModule class >>
+	___installCommittedInstance___)."
+	((aModule isKindOf: NativeModule)
+		and: [aModule == aModule class ___committedInstance___])
+			ifTrue: [inst := aModule class ___committedDictView___].
+	inst isNil ifTrue: [inst := super on: aModule].
+	self ___pruneDictViews___: cache.
+	cache at: key asOop put: (PyModuleDictViewEntry module: key view: inst).
 	^ inst
 
 ]
