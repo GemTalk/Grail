@@ -28,7 +28,9 @@ Smalltalk would mean reimplementing those too, and getting them subtly wrong.
 The rest is what callers outside the import system read here by name:
 ``_os``, ``_io``, ``_fix_up_module``, ``_get_supported_file_loaders``,
 ``_install``, ``_write_atomic`` (CPython's py_compile writes a .pyc with it),
-and the loader and finder classes, which importlib.machinery defines.
+CPython's .pyc helpers (``MAGIC_NUMBER``, ``_classify_pyc``,
+``_compile_bytecode``, ``_code_to_timestamp_pyc``, ...), and the loader and
+finder classes, which importlib.machinery defines.
 """
 
 # CPython reaches the built-in module; Grail's warnings IS the implementation.
@@ -99,10 +101,9 @@ def _bless_my_loader(module_globals):
     return spec_loader
 
 
-# CPython's BYTECODE_SUFFIXES.  Grail's importlib.machinery lists none, since
-# it loads no bytecode, but ``spec.cached`` still names the file CPython would
-# use, and an origin that IS a bytecode file is its own cached path
-# (test_spec's test_cached_sourceless).
+# CPython's BYTECODE_SUFFIXES, importlib.machinery's list as a tuple: an
+# origin that IS a bytecode file is its own cached path (test_spec's
+# test_cached_sourceless).
 _BYTECODE_SUFFIXES = ('.pyc',)
 
 
@@ -145,6 +146,171 @@ def _write_atomic(path, data, mode=0o666):
         raise
 
 
+# The .pyc helpers, CPython 3.14.8's.  A Grail .pyc has CPython's 16-byte
+# header and CPython's magic number; what follows is marshal.dumps(code),
+# which for Grail is the code object's source (PyCode >>
+# ___grailMarshalState___).  sys.implementation.cache_tag is 'grail-314', so
+# Grail's __pycache__ files never take the name of CPython's.
+#
+# GRAIL: marshal, _imp and _bootstrap are imported where they are used, and
+# MAGIC_NUMBER is computed when first asked for (__getattr__ below), because
+# the warnings machinery imports this module and _imp imports threading.
+
+_code_type = type(_write_atomic.__code__)
+
+
+def _magic_number():
+    import _imp
+    return _imp.pyc_magic_number_token.to_bytes(4, 'little')
+
+
+def _pack_uint32(x):
+    """Convert a 32-bit integer to little-endian."""
+    return (int(x) & 0xFFFFFFFF).to_bytes(4, 'little')
+
+
+def _unpack_uint64(data):
+    """Convert 8 bytes in little-endian to an integer."""
+    assert len(data) == 8
+    return int.from_bytes(data, 'little')
+
+def _unpack_uint32(data):
+    """Convert 4 bytes in little-endian to an integer."""
+    assert len(data) == 4
+    return int.from_bytes(data, 'little')
+
+def _unpack_uint16(data):
+    """Convert 2 bytes in little-endian to an integer."""
+    assert len(data) == 2
+    return int.from_bytes(data, 'little')
+
+
+def _classify_pyc(data, name, exc_details):
+    """Perform basic validity checking of a pyc header and return the flags field,
+    which determines how the pyc should be further validated against the source.
+
+    *data* is the contents of the pyc file. (Only the first 16 bytes are
+    required, though.)
+
+    *name* is the name of the module being imported. It is used for logging.
+
+    *exc_details* is a dictionary passed to ImportError if it raised for
+    improved debugging.
+
+    ImportError is raised when the magic number is incorrect or when the flags
+    field is invalid. EOFError is raised when the data is found to be truncated.
+
+    """
+    from importlib import _bootstrap
+    magic = data[:4]
+    if magic != _magic_number():
+        message = f'bad magic number in {name!r}: {magic!r}'
+        _bootstrap._verbose_message('{}', message)
+        raise ImportError(message, **exc_details)
+    if len(data) < 16:
+        message = f'reached EOF while reading pyc header of {name!r}'
+        _bootstrap._verbose_message('{}', message)
+        raise EOFError(message)
+    flags = _unpack_uint32(data[4:8])
+    # Only the first two flags are defined.
+    if flags & ~0b11:
+        message = f'invalid flags {flags!r} in {name!r}'
+        raise ImportError(message, **exc_details)
+    return flags
+
+
+def _validate_timestamp_pyc(data, source_mtime, source_size, name,
+                            exc_details):
+    """Validate a pyc against the source last-modified time.
+
+    *data* is the contents of the pyc file. (Only the first 16 bytes are
+    required.)
+
+    *source_mtime* is the last modified timestamp of the source file.
+
+    *source_size* is None or the size of the source file in bytes.
+
+    *name* is the name of the module being imported. It is used for logging.
+
+    *exc_details* is a dictionary passed to ImportError if it raised for
+    improved debugging.
+
+    An ImportError is raised if the bytecode is stale.
+
+    """
+    from importlib import _bootstrap
+    if _unpack_uint32(data[8:12]) != (source_mtime & 0xFFFFFFFF):
+        message = f'bytecode is stale for {name!r}'
+        _bootstrap._verbose_message('{}', message)
+        raise ImportError(message, **exc_details)
+    if (source_size is not None and
+        _unpack_uint32(data[12:16]) != (source_size & 0xFFFFFFFF)):
+        raise ImportError(f'bytecode is stale for {name!r}', **exc_details)
+
+
+def _validate_hash_pyc(data, source_hash, name, exc_details):
+    """Validate a hash-based pyc by checking the real source hash against the one in
+    the pyc header.
+
+    *data* is the contents of the pyc file. (Only the first 16 bytes are
+    required.)
+
+    *source_hash* is the importlib.util.source_hash() of the source file.
+
+    *name* is the name of the module being imported. It is used for logging.
+
+    *exc_details* is a dictionary passed to ImportError if it raised for
+    improved debugging.
+
+    An ImportError is raised if the bytecode is stale.
+
+    """
+    if data[8:16] != source_hash:
+        raise ImportError(
+            f'hash in bytecode doesn\'t match hash of source {name!r}',
+            **exc_details,
+        )
+
+
+def _compile_bytecode(data, name=None, bytecode_path=None, source_path=None):
+    """Compile bytecode as found in a pyc."""
+    import marshal
+    import _imp
+    from importlib import _bootstrap
+    code = marshal.loads(data)
+    if isinstance(code, _code_type):
+        _bootstrap._verbose_message('code object from {!r}', bytecode_path)
+        if source_path is not None:
+            _imp._fix_co_filename(code, source_path)
+        return code
+    else:
+        raise ImportError(f'Non-code object in {bytecode_path!r}',
+                          name=name, path=bytecode_path)
+
+
+def _code_to_timestamp_pyc(code, mtime=0, source_size=0):
+    "Produce the data for a timestamp-based pyc."
+    import marshal
+    data = bytearray(_magic_number())
+    data.extend(_pack_uint32(0))
+    data.extend(_pack_uint32(mtime))
+    data.extend(_pack_uint32(source_size))
+    data.extend(marshal.dumps(code))
+    return data
+
+
+def _code_to_hash_pyc(code, source_hash, checked=True):
+    "Produce the data for a hash-based pyc."
+    import marshal
+    data = bytearray(_magic_number())
+    flags = 0b1 | checked << 1
+    data.extend(_pack_uint32(flags))
+    assert len(source_hash) == 8
+    data.extend(source_hash)
+    data.extend(marshal.dumps(code))
+    return data
+
+
 def _fix_up_module(ns, name, pathname, cpathname=None):
     # CPython 3.14.8's, used by PyImport_ExecCodeModuleObject(), with its
     # loaders and spec_from_file_location imported here: Grail's live in
@@ -179,8 +345,8 @@ def _get_supported_file_loaders():
     """Returns a list of file-based module loaders.
 
     Each item is a tuple (loader, suffixes).  CPython's lists its extension,
-    source and bytecode loaders; Grail loads source files only (its extension
-    modules load natively), so this is importlib.machinery's one pair.
+    source and bytecode loaders; Grail's extension modules load natively, so
+    this is importlib.machinery's source and bytecode pairs.
     """
     from importlib.machinery import _LOADER_DETAILS
     return list(_LOADER_DETAILS)
@@ -204,8 +370,9 @@ def _install(_bootstrap_module):
 # NamespaceLoader``, test_unittest's test_discovery).  Looked up when first
 # asked for, so importing this module -- which the warnings machinery does --
 # does not import machinery.
-_MACHINERY_NAMES = ('NamespaceLoader', 'SourceFileLoader', 'FileFinder',
-                    'PathFinder', 'ExtensionFileLoader',
+_MACHINERY_NAMES = ('NamespaceLoader', 'SourceFileLoader',
+                    'SourcelessFileLoader', 'FileFinder',
+                    'PathFinder', 'ExtensionFileLoader', 'AppleFrameworkLoader',
                     'WindowsRegistryFinder', 'SOURCE_SUFFIXES',
                     'BYTECODE_SUFFIXES', 'EXTENSION_SUFFIXES')
 
@@ -214,5 +381,11 @@ def __getattr__(name):
     if name in _MACHINERY_NAMES:
         import importlib.machinery
         return getattr(importlib.machinery, name)
+    # CPython's module constants, computed when first asked for (see the .pyc
+    # helpers above).
+    if name == 'MAGIC_NUMBER':
+        return _magic_number()
+    if name == '_RAW_MAGIC_NUMBER':
+        return int.from_bytes(_magic_number(), 'little')
     raise AttributeError(
         f"module 'importlib._bootstrap_external' has no attribute {name!r}")

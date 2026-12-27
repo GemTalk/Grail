@@ -17,14 +17,14 @@ from . import ModuleSpec, _ModuleSpec, _Loader, _SourceFileLoader
 from . import _bootstrap
 from ._bootstrap import BuiltinImporter, FrozenImporter
 
-# Grail loads no .pyc files, and its import system finds extension modules by
-# a search of its own (importlib >> ___moduleNameToSoPath___:), so these two
-# lists are EMPTY rather than absent.  That is what lets pydoc's
-# ``filename.endswith(tuple(BYTECODE_SUFFIXES))`` and its EXTENSION_SUFFIXES
-# twin answer False and fall through to the source loader, instead of raising
-# AttributeError; and a FileFinder finds no extension module.
+# A .pyc is a Grail .pyc (SourcelessFileLoader below), so BYTECODE_SUFFIXES is
+# CPython's.  Grail's import system finds extension modules by a search of its
+# own (importlib >> ___moduleNameToSoPath___:), so EXTENSION_SUFFIXES is EMPTY
+# rather than absent: pydoc's ``filename.endswith(tuple(EXTENSION_SUFFIXES))``
+# answers False instead of raising AttributeError, and a FileFinder finds no
+# extension module.
 SOURCE_SUFFIXES = ['.py']
-BYTECODE_SUFFIXES = []
+BYTECODE_SUFFIXES = ['.pyc']
 EXTENSION_SUFFIXES = []
 
 
@@ -35,8 +35,8 @@ def all_suffixes():
 
 def __getattr__(name):
     # CPython 3.14.8's: two names deprecated since 3.12 for the list
-    # BYTECODE_SUFFIXES is.  Each answers that list, which is empty here (see
-    # above), with CPython's DeprecationWarning.
+    # BYTECODE_SUFFIXES is.  Each answers that list, with CPython's
+    # DeprecationWarning.
     if name == 'DEBUG_BYTECODE_SUFFIXES':
         _warnings.warn('importlib.machinery.DEBUG_BYTECODE_SUFFIXES is '
                        'deprecated; use importlib.machinery.BYTECODE_SUFFIXES '
@@ -302,6 +302,147 @@ class ExtensionFileLoader:
             return file.read()
 
 
+class AppleFrameworkLoader(ExtensionFileLoader):
+    """A loader for modules that have been packaged as frameworks for
+    compatibility with Apple's iOS App Store policies.
+    """
+
+    # CPython 3.14.8's, with os.path for its _path_split and _path_join.  Only
+    # an iOS build of CPython's FileFinder makes one, so Grail never does; it
+    # is here because importlib.machinery names it.
+
+    def create_module(self, spec):
+        import os
+        # If the ModuleSpec has been created by the FileFinder, it will have
+        # been created with an origin pointing to the .fwork file. We need to
+        # redirect this to the location in the Frameworks folder, using the
+        # content of the .fwork file.
+        if spec.origin.endswith(".fwork"):
+            with open(spec.origin, 'rb') as file:
+                framework_binary = file.read().decode().strip()
+            bundle_path = os.path.split(sys.executable)[0]
+            spec.origin = os.path.join(bundle_path, framework_binary)
+
+        # If the loader is created based on the spec for a loaded module, the
+        # path will be pointing at the Framework location. If this occurs,
+        # get the original .fwork location to use as the module's __file__.
+        if self.path.endswith(".fwork"):
+            path = self.path
+        else:
+            with open(self.path + ".origin", 'rb') as file:
+                origin = file.read().decode().strip()
+                bundle_path = os.path.split(sys.executable)[0]
+                path = os.path.join(bundle_path, origin)
+
+        module = _bootstrap._call_with_frames_removed(_imp.create_dynamic, spec)
+
+        _bootstrap._verbose_message(
+            "Apple framework extension module {!r} loaded from {!r} (path {!r})",
+            spec.name,
+            spec.origin,
+            path,
+        )
+
+        # Ensure that the __file__ points at the .fwork location
+        try:
+            module.__file__ = path
+        except AttributeError:
+            # Not important enough to report.
+            # (The error is also ignored in _bootstrap._init_module_attrs or
+            # import_run_extension in import.c)
+            pass
+
+        return module
+
+
+class SourcelessFileLoader:
+
+    """Loader which handles sourceless file imports."""
+
+    # CPython 3.14.8's, with what it inherits from FileLoader and _LoaderBasics
+    # written in, as ExtensionFileLoader has it.  The file is a Grail .pyc:
+    # CPython's 16-byte header, then marshal.dumps(code) (see the .pyc helpers
+    # in _bootstrap_external).
+
+    def __init__(self, fullname, path):
+        """Cache the module name and the path to the file found by the
+        finder."""
+        self.name = fullname
+        self.path = path
+
+    def __eq__(self, other):
+        return (self.__class__ == other.__class__ and
+                self.__dict__ == other.__dict__)
+
+    def __hash__(self):
+        return hash(self.name) ^ hash(self.path)
+
+    def get_code(self, fullname):
+        from ._bootstrap_external import _classify_pyc, _compile_bytecode
+        path = self.get_filename(fullname)
+        data = self.get_data(path)
+        # Call _classify_pyc to do basic validation of the pyc but ignore the
+        # result. There's no source to check against.
+        exc_details = {
+            'name': fullname,
+            'path': path,
+        }
+        _classify_pyc(data, fullname, exc_details)
+        return _compile_bytecode(
+            memoryview(data)[16:],
+            name=fullname,
+            bytecode_path=path,
+        )
+
+    def get_source(self, fullname):
+        """Return None as there is no source code."""
+        return None
+
+    def is_package(self, fullname):
+        """Concrete implementation of InspectLoader.is_package by checking if
+        the path returned by get_filename has a filename of '__init__.py'."""
+        import os
+        filename = os.path.split(self.get_filename(fullname))[1]
+        filename_base = filename.rsplit('.', 1)[0]
+        tail_name = fullname.rpartition('.')[2]
+        return filename_base == '__init__' and tail_name != '__init__'
+
+    def create_module(self, spec):
+        """Use default semantics for module creation."""
+
+    def exec_module(self, module):
+        """Execute the module."""
+        code = self.get_code(module.__name__)
+        if code is None:
+            raise ImportError(f'cannot load module {module.__name__!r} when '
+                              'get_code() returns None')
+        _bootstrap._call_with_frames_removed(exec, code, module.__dict__)
+
+    @_check_name
+    def load_module(self, fullname):
+        """Load a module from a file.
+
+        This method is deprecated.  Use exec_module() instead.
+
+        """
+        return _bootstrap._load_module_shim(self, fullname)
+
+    @_check_name
+    def get_filename(self, fullname):
+        """Return the path to the source file as found by the finder."""
+        return self.path
+
+    def get_data(self, path):
+        """Return the data from path as raw bytes."""
+        with open(path, 'rb') as file:
+            return file.read()
+
+    @_check_name
+    def get_resource_reader(self, module):
+        from importlib.readers import FileReader
+        return FileReader(self)
+
+
 # CPython 3.14.8's, from _bootstrap_external.  Grail runs on POSIX, where
 # CPython never imports winreg, so a search there raises NameError, as
 # CPython's does.
@@ -368,9 +509,10 @@ class WindowsRegistryFinder:
 
 
 # The loader details a directory's FileFinder gets from PathFinder and
-# pkgutil: CPython's _get_supported_file_loaders(), reduced to the source files
-# Grail loads (its extension modules load natively, and there is no bytecode).
-_LOADER_DETAILS = ((SourceFileLoader, SOURCE_SUFFIXES),)
+# pkgutil: CPython's _get_supported_file_loaders(), without its extension
+# loader (Grail's extension modules load natively).
+_LOADER_DETAILS = ((SourceFileLoader, SOURCE_SUFFIXES),
+                   (SourcelessFileLoader, BYTECODE_SUFFIXES))
 
 
 class FileFinder:
@@ -450,7 +592,10 @@ class FileFinder:
         return None
 
 
-__all__ = ['ModuleSpec', 'SOURCE_SUFFIXES', 'BYTECODE_SUFFIXES',
-           'EXTENSION_SUFFIXES', 'all_suffixes', 'PathFinder', 'FileFinder',
-           'SourceFileLoader', 'NamespaceLoader', 'BuiltinImporter',
-           'FrozenImporter', 'WindowsRegistryFinder', 'ExtensionFileLoader']
+# CPython 3.14.8's.  The two deprecated names are __getattr__'s.
+__all__ = ['AppleFrameworkLoader', 'BYTECODE_SUFFIXES', 'BuiltinImporter',
+           'DEBUG_BYTECODE_SUFFIXES', 'EXTENSION_SUFFIXES',
+           'ExtensionFileLoader', 'FileFinder', 'FrozenImporter', 'ModuleSpec',
+           'NamespaceLoader', 'OPTIMIZED_BYTECODE_SUFFIXES', 'PathFinder',
+           'SOURCE_SUFFIXES', 'SourceFileLoader', 'SourcelessFileLoader',
+           'WindowsRegistryFinder', 'all_suffixes']

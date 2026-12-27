@@ -170,8 +170,8 @@ class FileLoader(ResourceLoader, ExecutionLoader):
     def get_source(self, fullname):
         return self.get_data(self.get_filename(fullname)).decode('utf-8')
 
-# CPython registers SourcelessFileLoader too; Grail keeps no bytecode.
 FileLoader.register(machinery.SourceFileLoader)
+FileLoader.register(machinery.SourcelessFileLoader)
 
 
 class SourceLoader(ResourceLoader, ExecutionLoader):
