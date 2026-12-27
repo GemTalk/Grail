@@ -191,6 +191,25 @@ TextIOWrapper class >> _new: posArgs kw: kwArgs [
 
 ]
 
+{ #category : 'Grail-State' }
+TextIOWrapper >> ___chunkSize___: aValue [
+	"Store aValue as _CHUNK_SIZE, converted and refused as CPython's setter
+	converts and refuses it (PyNumber_AsSsize_t, then a positive test): an
+	object with no __index__ is TypeError, one past ssize_t ValueError, and
+	zero or less ValueError.  A detached file refuses first."
+
+	| size |
+	self ___refuseIfDetached___.
+	size := aValue ___asIndex___.
+	((size @env0:> 9223372036854775807) or: [size @env0:< -9223372036854775808]) ifTrue: [
+		^ ValueError ___signal___: 'cannot fit ''int'' into an index-sized integer'].
+	size @env0:<= 0 ifTrue: [
+		^ ValueError ___signal___: 'a strictly positive integer is required'].
+	self @env0:dynamicInstVarAt: #_chunkSize put: size.
+	^ None
+
+]
+
 { #category : 'Grail-Reading' }
 TextIOWrapper >> ___ioRead___: n [
 	"read(size=-1) -- size characters, fewer only at the end of the file;
@@ -377,6 +396,27 @@ TextIOWrapper >> ___readOnlyMemberNames___ [
 
 ]
 
+{ #category : 'Grail-State' }
+TextIOWrapper >> ___refuseIfDetached___ [
+	"CPython's CHECK_ATTACHED: a text file whose buffer detach() handed on
+	refuses even the attributes a closed one still answers."
+
+	(self @env0:dynamicInstVarAt: #_closed) == #detached ifTrue: [
+		^ ValueError ___signal___: self @env0:class ___detachedMessage]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+TextIOWrapper >> __delattr__: name [
+	"_CHUNK_SIZE is a getset in CPython, which no deletion removes."
+
+	(name @env0:asString @env0:= '_CHUNK_SIZE') ifTrue: [
+		^ AttributeError ___signal___: 'attribute ''_CHUNK_SIZE'' of '''
+			@env0:, self ___pyTypeNameForError___ @env0:asString @env0:, ''' objects cannot be deleted'].
+	^ super __delattr__: name
+
+]
+
 { #category : 'Grail-Printing' }
 TextIOWrapper >> __repr__ [
 	"textiowrapper_repr (Modules/_io/textio.c): the type, then the name and the
@@ -399,6 +439,32 @@ TextIOWrapper >> __repr__ [
 				ifFalse: [' mode=' @env0:, ((builtins @env1:instance) @env1:repr: mode)])
 			@env0:, ' encoding=' @env0:, ((builtins @env1:instance) @env1:repr: self encoding)
 			@env0:, '>']
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+TextIOWrapper >> __setattr__: name _: value [
+	"_CHUNK_SIZE is a getset with a setter in CPython, which checks the value
+	(___chunkSize___:)."
+
+	(name @env0:asString @env0:= '_CHUNK_SIZE') ifTrue: [^ self ___chunkSize___: value].
+	^ super __setattr__: name _: value
+
+]
+
+{ #category : 'Grail-State' }
+TextIOWrapper >> _CHUNK_SIZE [
+	"How many bytes CPython's TextIOWrapper reads from its buffer at a time:
+	8192, unless a program set another (___chunkSize___:).  Grail's text file
+	does not read in such chunks, so the size changes nothing here, but it is
+	part of the type: CPython's test_io sizes its seeking tests by it and sets
+	it, and every one of them stopped at AttributeError (#3247)."
+
+	| size |
+	self ___refuseIfDetached___.
+	size := self @env0:dynamicInstVarAt: #_chunkSize.
+	size == nil ifTrue: [^ 8192].
+	^ size
 
 ]
 
