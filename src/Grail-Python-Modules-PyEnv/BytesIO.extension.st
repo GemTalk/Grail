@@ -446,6 +446,22 @@ BytesIO >> ___store: someBytes intoItemsOf: aByteView [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+BytesIO >> __dict__ [
+	<grailSubclassInstanceDict>
+	"``obj.__dict__'': the live view of the attributes assigned to a BytesIO,
+	or to an instance of a Python subclass of it, as vars() already lists them.
+	CPython's instances all carry a __dict__ (_IOBase's), and the read raised
+	AttributeError here though the store worked (#3248).  The stream's own state
+	is not in it (___pyHiddenStateNames___).
+
+	The pragma keeps it out of BytesIO.__dict__ and dir(), as before: CPython lists
+	it on _io._IOBase, a base Grail's BytesIO does not have."
+
+	^ self ___grailInstanceDictView___
+
+]
+
 { #category : 'Grail-Context manager' }
 BytesIO >> __enter__ [
 	^ self

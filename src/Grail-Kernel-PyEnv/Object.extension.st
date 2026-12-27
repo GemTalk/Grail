@@ -15407,10 +15407,16 @@ Object >> ___grailProvidesInstanceSlot___: aName [
 
 	A Python-defined class provides it when it introduced it or a base did.
 	A BUILT-IN answers from CPython's table, measured on 3.14: every
-	BaseException, type and OrderedDict carry a __dict__; int, bytes, tuple
-	(variable-sized, which rules a weakref slot out), set, frozenset, type,
-	OrderedDict and deque refuse or already carry __weakref__.  object and the
-	rest provide neither, so their first Python subclass lists both."
+	BaseException, type, OrderedDict, io.StringIO and io.BytesIO carry a
+	__dict__; int, bytes, tuple (variable-sized, which rules a weakref slot
+	out), set, frozenset, type, OrderedDict, deque, io.StringIO and io.BytesIO
+	refuse or already carry __weakref__.  object and the rest provide neither,
+	so their first Python subclass lists both.
+
+	The io streams are here because a subclass of one keeps the base's
+	__dict__ whatever its own __slots__ says: ``class S(io.StringIO): __slots__
+	= ()'' still takes ``S().x = 1'' in CPython, and its namespace lists neither
+	name (#3248)."
 
 	| nm |
 	self == object ifTrue: [^ false].
@@ -15420,7 +15426,7 @@ Object >> ___grailProvidesInstanceSlot___: aName [
 			or: [self ___grailBasesProvideInstanceSlot___: aName]].
 	nm := [(self ___pyAttrLoad___: #'__name__') @env0:asString]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: ''].
-	(#('type' 'OrderedDict') @env0:includes: nm) ifTrue: [^ true].
+	(#('type' 'OrderedDict' 'StringIO' 'BytesIO') @env0:includes: nm) ifTrue: [^ true].
 	aName @env0:= '__dict__' ifTrue: [
 		^ (self @env0:== BaseException) or: [self @env0:inheritsFrom: BaseException]].
 	^ #('int' 'bool' 'bytes' 'tuple' 'set' 'frozenset' 'deque') @env0:includes: nm
