@@ -3464,17 +3464,19 @@ os >> walk: aTop _: topdown [
 
 { #category : 'Grail-File Descriptors' }
 os >> write: fd _: data [
-	"os.write(fd, data) -- one write(2), answering how many bytes it took."
+	"os.write(fd, data) -- one write(2), answering how many bytes it took.
+
+	data is any buffer, as CPython's ``y*'' converter reads one: bytes,
+	bytearray, a memoryview, an array.array, a ctypes value.  Only bytes,
+	bytearray and memoryview were taken, so _pyio's FileIO, which hands its
+	argument straight to os.write, refused an array (test_io PyIOTest
+	test_array_writes)."
 
 	| n contents |
 	n := self ___fd: fd.
-	contents := (data @env0:isKindOf: memoryview)
-		ifTrue: [data tobytes]
-		ifFalse: [data].
-	(contents @env0:isKindOf: ByteArray) ifFalse: [
-		^ TypeError ___signal___:
-			('a bytes-like object is required, not '''
-				@env0:, (bytes ___pyTypeNameOf___: data) @env0:, '''')].
+	contents := (data @env0:isKindOf: ByteArray)
+		ifTrue: [data]
+		ifFalse: [ByteArray ___bytesOfBuffer___: data].
 	contents @env0:isEmpty ifTrue: [^ self ___libc: #write with: { n. nil. 0 }].
 	^ self ___libc: #write
 		with: { n. CByteArray @env0:withAll: contents nullTerminate: false. contents @env0:size }
