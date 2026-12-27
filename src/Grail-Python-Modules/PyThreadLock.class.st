@@ -1,7 +1,8 @@
 "A Python ``_thread.lock`` / ``threading.Lock`` — wraps a GemStone
 ``Semaphore forMutualExclusion``.  acquire() waits, release() signals,
-locked() reports state.  Re-entrancy is NOT provided here (threading.RLock
-adds that on top)."
+locked() reports state.  Re-entrancy is NOT provided here (PyThreadRLock is
+_thread.RLock).  It is _thread.LockType, and threading.Lock, as in CPython
+3.13 and later (#3390), so it names itself _thread.lock."
 Class {
 	#name : 'PyThreadLock',
 	#superclass : 'Object',
