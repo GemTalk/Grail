@@ -613,15 +613,20 @@ PyRawSocket >> ___msgRecv___: bufsize _: flags [
 	(32, _socket's) when it was longer than bufsize; recvfrom has no way to
 	say so.
 
-	flags are not acted on, as recv's are not: GsSocket has no recv() flags
-	to pass them to.  MSG_PEEK does not get this far, because reading would
-	consume what it only looks at: _grail_socket_msg refuses it (#3202)."
+	Of the flags only MSG_PEEK is acted on (___peek___:), as for recv: GsSocket
+	has no recv() flags to pass the others to."
 
 	| res data |
 	self @env0:___ensureOpen.
-	self type @env0:= 1 ifTrue: [
-		^ tuple @env0:withAll: { self ___recvBytes___: bufsize . 0 . None }].
-	res := self ___recvDatagram___: bufsize.
+	(self ___peeks___: flags)
+		ifTrue: [
+			res := self ___peek___: bufsize.
+			self type @env0:= 1 ifTrue: [
+				^ tuple @env0:withAll: { res @env0:at: 1 . 0 . None }]]
+		ifFalse: [
+			self type @env0:= 1 ifTrue: [
+				^ tuple @env0:withAll: { self ___recvBytes___: bufsize . 0 . None }].
+			res := self ___recvDatagram___: bufsize].
 	data := res @env0:at: 1.
 	data @env0:size @env0:> bufsize ifFalse: [
 		^ tuple @env0:withAll: { data . 0 . res @env0:at: 2 }].
@@ -739,6 +744,113 @@ PyRawSocket >> ___notReadyNow___ [
 	self ___isNonBlocking___ ifTrue: [
 		^ self ___raiseErrno: 'EAGAIN' as: BlockingIOError].
 	^ TimeoutError ___signal___: 'timed out'
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> ___peek___: bufsize [
+	"{ data . address }: what the next read would answer, left queued, for
+	MSG_PEEK (#3202).  GsSocket has no peek, but its descriptor is an
+	ordinary socket: this waits for readiness with the socket's timeout as
+	every read does, then asks the C library's recv() -- recvfrom() for a
+	datagram -- with MSG_PEEK and MSG_DONTWAIT (64 on Linux, 128 on Darwin),
+	so the call itself never blocks the gem.  What was peeked at is still
+	in the kernel's queue, so select() and the next read find it there.
+
+	A STREAM socket peeks at up to bufsize bytes, and its address is None,
+	as a read's is.  A DATAGRAM socket peeks at the whole next datagram, as
+	___recvDatagram___: reads it, for the caller to cut (and recvmsg to
+	report cut), and the address is its sender's.
+
+	A TLS socket refuses: what is queued on its descriptor is ciphertext."
+
+	| sock datagram ms size buffer address length flags n |
+	sock := self @env0:___ensureOpen.
+	(sock @env0:isKindOf: GsSecureSocket) ifTrue: [
+		^ OSError ___signalNew___: {
+			self ___errno: 'EOPNOTSUPP' .
+			'MSG_PEEK is not supported on a TLS socket' } kw: nil].
+	datagram := self type @env0:~= 1.
+	datagram ifFalse: [
+		bufsize @env0:= 0 ifTrue: [^ { ByteArray @env0:new . None }].
+		(self ___neverConnected___: sock) ifTrue: [^ self ___notConnected___]].
+	size := datagram
+		ifTrue: [(bufsize @env0:+ 1) @env0:max: 65536]
+		ifFalse: [bufsize].
+	buffer := CByteArray @env0:gcMalloc: size.
+	address := CByteArray @env0:gcMalloc: 128.
+	length := CByteArray @env0:gcMalloc: 4.
+	flags := 2 @env0:bitOr: (os ___isDarwin ifTrue: [128] ifFalse: [64]).
+	ms := self @env0:___timeoutMs.
+	"Ready, then peek; ready again if the peek finds nothing after all."
+	[ms @env0:isNil
+		ifTrue: [
+			[(sock @env0:readWillNotBlockWithin: 0) == true]
+				@env0:whileFalse: [sock @env0:_waitForReadReady]]
+		ifFalse: [
+			(sock @env0:readWillNotBlockWithin: ms) == true ifFalse: [
+				^ self ___notReadyNow___]].
+	 n := datagram
+		ifTrue: [
+			length @env0:uint32At: 0 put: 128.
+			(os instance) ___libc: #recvfrom
+				with: { sock @env0:id . buffer . size . flags . address . length }
+				ifFail: [:errno | self ___peekFailed___: errno]]
+		ifFalse: [
+			(os instance) ___libc: #recv
+				with: { sock @env0:id . buffer . size . flags }
+				ifFail: [:errno | self ___peekFailed___: errno]].
+	 n @env0:isNil] @env0:whileTrue.
+	^ {
+		n @env0:= 0
+			ifTrue: [ByteArray @env0:new]
+			ifFalse: [buffer @env0:byteArrayFrom: 0 numBytes: n] .
+		datagram
+			ifTrue: [PyRawSocket ___socketArgs___: #peeked_address with: {
+				address @env0:byteArrayFrom: 0 numBytes: (length @env0:uint32At: 0) }]
+			ifFalse: [None] }
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> ___peekFailed___: errno [
+	"nil, to wait and peek again, for a peek that found nothing to read
+	(EAGAIN, which is EWOULDBLOCK) or was interrupted (EINTR); anything else
+	is raised as its OSError."
+
+	(errno @env0:= (self ___errno: 'EAGAIN')
+		or: [errno @env0:= (self ___errno: 'EINTR')]) ifTrue: [^ nil].
+	^ self ___raiseErrno___: errno
+
+]
+
+{ #category : 'Grail-Socket Protocol' }
+PyRawSocket >> ___peekFrom___: bufsize what: aName [
+	"``(data, address)'' for a read with MSG_PEEK (aName, for the message):
+	at most bufsize bytes of what the read would answer, left queued
+	(___peek___:).  A negative bufsize is refused first, as CPython refuses
+	it before looking at the socket."
+
+	| res data |
+	bufsize @env0:< 0 ifTrue: [
+		^ ValueError ___signal___: 'negative buffersize in ' @env0:, aName].
+	res := self ___peek___: bufsize.
+	data := res @env0:at: 1.
+	data @env0:size @env0:> bufsize ifTrue: [
+		data := data @env0:copyFrom: 1 to: bufsize].
+	^ tuple @env0:withAll: { data . res @env0:at: 2 }
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___peeks___: flags [
+	"Whether a read's flags ask for MSG_PEEK: 2, the number _socket gives it,
+	which is the C library's on Darwin and Linux both.  flags is an index,
+	as CPython's ``i'' format takes it, so socket.MSG_PEEK, a MsgFlag,
+	counts."
+
+	(flags @env0:isNil or: [flags == 0]) ifTrue: [^ false].
+	^ (flags ___asIndex___ @env0:bitAnd: 2) @env0:~= 0
 
 ]
 
@@ -1020,14 +1132,22 @@ PyRawSocket >> ___socketListen___: backlog [
 
 { #category : 'Grail-Private' }
 PyRawSocket >> ___socketRecv___: bufsize _: flags [
-	"Read up to bufsize bytes.  An empty result is EOF, as in CPython."
+	"Read up to bufsize bytes.  An empty result is EOF, as in CPython.  With
+	MSG_PEEK in flags they stay queued (___peek___:)."
 
+	(self ___peeks___: flags) ifTrue: [
+		^ (self ___peekFrom___: bufsize what: 'recv') @env0:at: 1].
 	^ self ___recvBytes___: bufsize
 
 ]
 
 { #category : 'Grail-Private' }
 PyRawSocket >> ___socketRecvfrom___: bufsize _: flags [
+	"``(data, address)''; with MSG_PEEK in flags the data stays queued
+	(___peek___:)."
+
+	(self ___peeks___: flags) ifTrue: [
+		^ self ___peekFrom___: bufsize what: 'recvfrom'].
 	^ self ___recvfromBytes___: bufsize
 
 ]
@@ -1037,9 +1157,11 @@ PyRawSocket >> ___socketRecvfromInto___: buffer _: nbytes _: flags [
 	"``(nbytes, address)'', the datagram read into buffer."
 
 	self @env0:___ensureOpen.
-	^ self ___readInto___: buffer what: 'recvfrom_into' do: [:window | | res data |
-		res := self ___recvfromBytes___:
-			(self ___intoCount___: nbytes for: (window @env0:at: 3) what: 'recvfrom_into').
+	^ self ___readInto___: buffer what: 'recvfrom_into' do: [:window | | want res data |
+		want := self ___intoCount___: nbytes for: (window @env0:at: 3) what: 'recvfrom_into'.
+		res := (self ___peeks___: flags)
+			ifTrue: [self ___peekFrom___: want what: 'recvfrom_into']
+			ifFalse: [self ___recvfromBytes___: want].
 		data := res @env0:at: 1.
 		self ___store___: data in: window.
 		tuple @env0:withAll: { data @env0:size . res @env0:at: 2 }]
@@ -1067,7 +1189,9 @@ PyRawSocket >> ___socketRecvInto___: buffer _: nbytes _: flags [
 		want @env0:= 0
 			ifTrue: [0]
 			ifFalse: [
-				data := self ___recvBytes___: want.
+				data := (self ___peeks___: flags)
+					ifTrue: [(self ___peekFrom___: want what: 'recv_into') @env0:at: 1]
+					ifFalse: [self ___recvBytes___: want].
 				self ___store___: data in: window.
 				data @env0:size]]
 

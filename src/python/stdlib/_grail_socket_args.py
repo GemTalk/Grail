@@ -33,6 +33,8 @@ socket gets only values it can use:
 * ifname() and ifindex() are if_nametoindex()'s and if_indextoname()'s: a
   name is str, bytes or os.PathLike, encoded as a file name is, and an index
   a C unsigned int.
+* peeked_address() reads the struct sockaddr the C library's recvfrom()
+  fills in when a datagram is peeked at (MSG_PEEK).
 """
 
 import _socket
@@ -494,3 +496,16 @@ def ifindex(value):
     if n > 0xffffffff:
         raise OverflowError("Python int too large for C unsigned int")
     return n
+
+
+def peeked_address(raw):
+    """(host, port) of the sender, from the struct sockaddr recvfrom() filled
+    in, in the shape a datagram read answers.  Darwin's begins with a length
+    byte and a family byte, Linux's with a two-byte family in host order;
+    the port follows in network order, then an IPv4 address, or an IPv6 one
+    after four bytes of flow information."""
+    family = int.from_bytes(raw[0:2], 'little') if _GLIBC else raw[1]
+    port = int.from_bytes(raw[2:4], 'big')
+    if family == 2:
+        return ('%d.%d.%d.%d' % tuple(raw[4:8]), port)
+    return (_socket.inet_ntop(_socket.AF_INET6, bytes(raw[8:24])), port)
