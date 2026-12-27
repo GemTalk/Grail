@@ -723,6 +723,13 @@ test.test_tokenize|TestRoundtrip.test_random_files|round-trips 10 randomly drawn
 # catchable: the session exits and the whole module scores CRASH.
 test.test_doctest|test_doctest.test_pdb_set_trace|pdb.set_trace() halts into the GemStone debugger (Halt, error 2709), which ends the topaz session
 test.test_doctest|test_doctest.test_pdb_set_trace_nested|pdb.set_trace() halts into the GemStone debugger, as above
+# test_debug feeds pdb's command language (next, print(x), continue) to
+# doctest.debug_src, which runs pdb.Pdb().run().  pdb is out of scope
+# (docs/Grail_CPython_Scope.md, "C runtime · interpreter internals": it needs
+# sys.settrace), and Grail's pdb deliberately has no run (src/python/stdlib/
+# pdb.py).  test_zipimport_support runs the same doctest from a zip archive and
+# leaves it out of its list with a GRAIL edit.
+test.test_doctest|test_doctest.test_debug|drives pdb's command language through Pdb.run; pdb is out of scope (needs sys.settrace), and Grail's pdb has no run
 # test_class's TestInlineValues tests CPython's object layout.  Most of it asks
 # _testinternalcapi.has_inline_values, which Grail's copy of the test answers
 # with a SkipTest (a GRAIL edit, since the module is CPython's test-only C

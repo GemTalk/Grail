@@ -165,7 +165,10 @@ class ZipSupportTests(unittest.TestCase):
                     test_zipped_doctest.test_DocTestRunner.optionflags,
                     test_zipped_doctest.test_DocTestRunner.verbose_flag,
                     test_zipped_doctest.test_Example,
-                    test_zipped_doctest.test_debug,
+                    # GRAIL: test_debug drives pdb's command language, which
+                    # Grail does not provide (pdb is out of scope; see
+                    # scripts/cpython_suite_skips.txt, test.test_doctest).
+                    # The doctests after it still run.
                     test_zipped_doctest.test_testsource,
                     test_zipped_doctest.test_trailing_space_in_test,
                     test_zipped_doctest.test_DocTestSuite,
