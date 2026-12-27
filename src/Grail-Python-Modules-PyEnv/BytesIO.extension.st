@@ -728,7 +728,13 @@ BytesIO >> read1 [
 
 { #category : 'Grail-Reading' }
 BytesIO >> read1: n [
-	^ self read: n
+	"read1(size) is read(size) here, BytesIO's own: CPython's calls its read
+	implementation, not the method.  Sent as ``self read: n'', a subclass's
+	read override ran: test_io's MemviewBytesIO, whose read1 and read each
+	wrap super()'s bytes in a memoryview, got its own read's memoryview back
+	from ``super().read1'' and could not wrap that (test_read_byteslike)."
+
+	^ self ___ioRead___: (n ___asSizeOr: -1)
 
 ]
 
