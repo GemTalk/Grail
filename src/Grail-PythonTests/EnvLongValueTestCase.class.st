@@ -46,6 +46,14 @@ EnvLongValueTestCase >> ___cEnvLimitOrNil___ [
 ]
 
 { #category : 'Grail-Tests - os.environ' }
+EnvLongValueTestCase >> ___childSizeOf___: aName [
+	"How many bytes a child shell process finds in the variable aName."
+
+	^ (System performOnServer: 'printf %s "$' , aName , '" | wc -c') trimSeparators asNumber
+
+]
+
+{ #category : 'Grail-Tests - os.environ' }
 EnvLongValueTestCase >> testLongEnvironmentValuesRoundTripThroughOsEnviron [
 	"The Python-visible contract, from the fixture.
 
@@ -87,106 +95,81 @@ EnvLongValueTestCase >> testLongEnvironmentValuesRoundTripThroughOsEnviron [
 ]
 
 { #category : 'Grail-Tests - os.environ' }
-EnvLongValueTestCase >> testShortValuesStillReachTheCEnvironment [
-	"THE OTHER PATH.  A value that fits must go to the REAL environment, not
-	be swallowed by the overlay -- otherwise the overlay quietly becomes the
-	only store and a child process inheriting the gem's environment stops
-	seeing anything at all.
+EnvLongValueTestCase >> testSetenvTakesWhatThePrimitiveRefuses [
+	"THE CONTROL for writing through setenv(3).
 
-	Also pins the ordering trap: write long, then short, and the long value
-	must not come back."
+	gemEnvironmentVariable:put: refuses a value past a platform-specific
+	length -- measured, because a constant was wrong once: Darwin arm64 refuses
+	1024 characters and Linux x86_64 accepts them.  os.environ used that
+	primitive, and kept a refused value in a session overlay that no child
+	process saw.  It writes through libc's setenv now, which has no such
+	limit, so the same value goes to the real environment.
 
-	| name limit long |
-	name := 'GRAIL_ELV_PATHS_PROBE'.
-
-	"Short: lands in the C environment, readable without consulting the overlay."
-	os_Environ ___envRawPut___: name value: 'short value'.
-	self assert: (System gemEnvironmentVariable: name) = 'short value'
-		description: 'a short value must reach the real environment'.
-	self deny: (os_Environ ___envOverlay___ includesKey: name)
-		description: 'a short value must NOT be parked in the overlay'.
-
-	limit := self ___cEnvLimitOrNil___.
-	limit isNil ifTrue: [
-		"No cap here, so there is no long-value path to exercise."
-		os_Environ ___envRawRemove___: name.
-		^ self assert: true].
-
-	"Past the platform's limit: the overlay takes it, in full."
-	long := String new: limit + 1000.
-	1 to: limit + 1000 do: [:i | long at: i put: $b].
-	os_Environ ___envRawPut___: name value: long.
-	self assert: (os_Environ ___envOverlay___ includesKey: name)
-		description: 'a value past the limit must be held in the overlay'.
-	self assert: (os_Environ ___envRawGet___: name) = long
-		description: 'the read path must answer the full value'.
-	"parenthesised deliberately: Smalltalk binaries go left to right, so
-	 `size = limit + 1000' would read as `(size = limit) + 1000'"
-	self assert: (os_Environ ___envRawGet___: name) size = (limit + 1000)
-		description: 'the value must round-trip at full length, never truncated'.
-
-	"Short again: the stale overlay entry must go, or the long value wins forever."
-	os_Environ ___envRawPut___: name value: 'short again'.
-	self assert: (os_Environ ___envRawGet___: name) = 'short again'
-		description: 'a short write must supersede the overlay entry'.
-	self deny: (os_Environ ___envOverlay___ includesKey: name)
-		description: 'a short write must drop the stale overlay entry'.
-
-	os_Environ ___envRawRemove___: name.
-	self deny: (os_Environ ___envOverlay___ includesKey: name)
-		description: 'remove must clear the overlay'
-
-]
-
-{ #category : 'Grail-Tests - os.environ' }
-EnvLongValueTestCase >> testTheCEnvironmentLimitIsWhatTheOverlayWorksAround [
-	"THE LOAD-BEARING CONTROL for the overlay.
-
-	A test of the workaround alone would still pass if the limit went away,
-	leaving us carrying a mechanism that buys nothing -- so pin the limit
-	itself, from the other side.
-
-	The cap is PLATFORM-SPECIFIC, so this measures it rather than asserting a
-	number.  An earlier version hardcoded Darwin arm64's 1023 and CI failed on
-	Linux x86_64, which accepts 1024; that is exactly the staleness this shape
-	avoids, and it is why os_Environ tries the write instead of testing a
-	length.
-
-	If NO cap is found the overlay is simply inert on this platform, which is a
-	fine state of the world -- reported, not failed."
+	Where nothing up to 64KB is refused, there is no limit to work around, and
+	only the round trip is checked."
 
 	| limit name tooLong raised |
 	name := 'GRAIL_ELV_LIMIT_PROBE'.
 	limit := self ___cEnvLimitOrNil___.
-	limit isNil ifTrue: [
-		"Nothing up to 64KB refused: os_Environ's fallback never fires here."
-		os_Environ ___envRawRemove___: name.
-		^ self assert: true].
-
-	self assert: limit > 0
-		description: 'a C environment that refuses even one character is not '
-			, 'something this overlay can paper over'.
-
-	"Just past the measured limit the raw primitive must refuse, and refuse
-	 with OutOfRange specifically -- that is the error os_Environ absorbs."
-	tooLong := String new: limit + 1.
-	1 to: limit + 1 do: [:i | tooLong at: i put: $a].
-	raised := [System gemEnvironmentVariable: name put: tooLong. nil]
-		on: Error
-		do: [:ex |
-			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
-			ex return: ex].
-	self deny: raised isNil
-		description: 'the binary search says ' , limit printString
-			, ' is the limit, but ' , (limit + 1) printString , ' was accepted'.
-	self assert: (raised isKindOf: OutOfRange)
-		description: 'expected OutOfRange (the error os_Environ absorbs), got '
-			, raised class name , ' (' , raised number printString , ')'.
-
-	"And the whole point: os.environ round-trips that value anyway."
+	limit isNil ifFalse: [
+		self assert: limit > 0
+			description: 'the primitive refused even one character'.
+		tooLong := String new: limit + 1.
+		1 to: limit + 1 do: [:i | tooLong at: i put: $a].
+		raised := [System gemEnvironmentVariable: name put: tooLong. nil]
+			on: Error
+			do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: ex].
+		self deny: raised isNil
+			description: 'the binary search says ' , limit printString
+				, ' is the limit, but ' , (limit + 1) printString , ' was accepted'].
+	tooLong := String new: (limit ifNil: [65536]) + 1.
+	1 to: tooLong size do: [:i | tooLong at: i put: $a].
 	os_Environ ___envRawPut___: name value: tooLong.
-	self assert: (os_Environ ___envRawGet___: name) = tooLong
-		description: 'a value past the platform limit must still round-trip'.
-	os_Environ ___envRawRemove___: name
+	[self assert: (os_Environ ___envRawGet___: name) = tooLong
+		description: 'setenv must take the value whole'.
+	 self assert: (self ___childSizeOf___: name) = tooLong size
+		description: 'a child process must see the value whole']
+		ensure: [os_Environ ___envRawRemove___: name]
+
+]
+
+{ #category : 'Grail-Tests - os.environ' }
+EnvLongValueTestCase >> testValuesReachTheCEnvironmentAtAnyLength [
+	"Every value goes to the REAL environment, where a child process inherits
+	it, and the primitive reads back what setenv stored.
+
+	Also pins the ordering trap the overlay had: write long, then short, and
+	the long value must not come back."
+
+	| name long |
+	name := 'GRAIL_ELV_PATHS_PROBE'.
+	[os_Environ ___envRawPut___: name value: 'short value'.
+	 self assert: (System gemEnvironmentVariable: name) = 'short value'
+		description: 'a short value must reach the real environment'.
+
+	 long := String new: 70000.
+	 1 to: long size do: [:i | long at: i put: $b].
+	 os_Environ ___envRawPut___: name value: long.
+	 self assert: (os_Environ ___envRawGet___: name) = long
+		description: 'the read path must answer the full value'.
+	 self assert: (self ___childSizeOf___: name) = long size
+		description: 'a child process must see the full value'.
+
+	 os_Environ ___envRawPut___: name value: 'short again'.
+	 self assert: (os_Environ ___envRawGet___: name) = 'short again'
+		description: 'a short write must supersede a long one'.
+
+	 os_Environ ___envRawPut___: name value: ''.
+	 self assert: (os_Environ ___envRawGet___: name) = ''
+		description: 'an empty value is set, not unset'.
+	 self assert: (self ___childSizeOf___: name) = 0
+		description: 'a child process must see the empty value'.
+
+	 os_Environ ___envRawRemove___: name.
+	 self assert: (os_Environ ___envRawGet___: name) isNil
+		description: 'remove must unset the variable']
+		ensure: [os_Environ ___envRawRemove___: name]
 
 ]
