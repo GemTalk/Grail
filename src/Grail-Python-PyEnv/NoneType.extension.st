@@ -216,6 +216,7 @@ NoneType >> __repr__ [
 
 { #category : 'Grail-Special Methods' }
 NoneType >> __str__ [
+	<grailStandsForObjects>
 	^ 'None'
 
 ]

@@ -1433,6 +1433,7 @@ Integer >> __index__ [
 
 { #category : 'Grail-Initialization' }
 Integer >> __init__ [
+	<grailStandsForObjects>
 	"Initialize an int instance (called after __new__).
 	Default implementation does nothing since __new__ handles everything."
 
@@ -1442,6 +1443,7 @@ Integer >> __init__ [
 
 { #category : 'Grail-Initialization' }
 Integer >> __init__: obj [
+	<grailStandsForObjects>
 	"Initialize an int instance (called after __new__).
 	Default implementation does nothing since __new__ handles everything."
 
@@ -1992,6 +1994,7 @@ Integer >> __sizeof__ [
 
 { #category : 'Grail-String Representation' }
 Integer >> __str__ [
+	<grailStandsForObjects>
 	"Return string representation of integer."
 
 	self ___checkIntStrDigitLimit___.

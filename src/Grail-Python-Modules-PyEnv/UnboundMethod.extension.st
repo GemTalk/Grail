@@ -186,6 +186,31 @@ UnboundMethod class >> ___builtinDataDescriptorSpecs___ [
 ]
 
 { #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___class___: aClass holdsOwn: aSym family: family [
+	"Does aClass's own env-1 dictionary hold the Python name aSym, in any
+	spelling, as a method of its own?  One marked <grailStandsForObjects> does
+	not count.
+
+	Grail's int and str carry an __init__ that only accepts the constructor's
+	argument, and int, float, list, tuple and others a __str__ that answers
+	the repr.  CPython's types have neither: ``int.__init__ is
+	object.__init__'' and ``list.__str__ is object.__str__'' are True, as is
+	the same read off a Python class over them.  The methods stay, because
+	instances still run them, and Rowan cannot remove a method from a -PyEnv
+	package.  The mark makes the class read answer object's handle instead
+	(___forClassReadMethod___:family:selector:, #3230)."
+
+	| own |
+	own := [:sel | | m |
+		m := aClass @env0:compiledMethodAt: sel environmentId: 1 otherwise: nil.
+		m @env0:notNil @env0:and: [(m @env0:pragmas @env0:anySatisfy: [:p |
+			p @env0:keyword == #grailStandsForObjects]) @env0:not]].
+	(own @env0:value: aSym) ifTrue: [^ true].
+	^ (family @env0:detect: [:sel | own @env0:value: sel] ifNone: [nil]) @env0:notNil
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 UnboundMethod class >> ___forClassRead___: aClass family: family selector: aSym [
 	"What a read of a method name OFF THE CLASS answers: the interned
 	UnboundMethod (___forClassReadMethod___:family:selector:) -- or, when the
@@ -280,13 +305,12 @@ UnboundMethod class >> ___forClassReadMethod___: aClass family: family selector:
 			^ self definingClass: (self definerOf: aClass family: family
 				selector: aSym)
 			selector: aSym].
+	"A method marked <grailStandsForObjects> is not the class's own for this
+	walk: CPython's type has none of that name, and its read is object's
+	(___class___:holdsOwn:family:)."
 	cls := aClass.
 	[cls @env0:notNil and: [cls ~~ object]] @env0:whileTrue: [
-		((cls @env0:includesSelector: aSym environmentId: 1)
-			or: [(family @env0:detect: [:s |
-					cls @env0:includesSelector: s environmentId: 1]
-				ifNone: [nil]) @env0:notNil])
-			ifTrue: [^ inst].
+		(self ___class___: cls holdsOwn: aSym family: family) ifTrue: [^ inst].
 		cls := cls @env0:superclass].
 	cls == object ifFalse: [^ inst].
 	^ self definingClass: object selector: aSym

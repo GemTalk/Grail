@@ -2642,6 +2642,7 @@ CharacterCollection >> __hash__ [
 
 { #category : 'Grail-Initialization' }
 CharacterCollection >> __init__: obj [
+	<grailStandsForObjects>
 	"Initialize a str instance (called after __new__).
 	Default implementation does nothing since __new__ handles everything."
 

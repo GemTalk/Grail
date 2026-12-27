@@ -148,6 +148,7 @@ slice >> __repr__ [
 
 { #category : 'Python-Conversion' }
 slice >> __str__ [
+	<grailStandsForObjects>
 	^ self __repr__
 
 ]

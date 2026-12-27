@@ -335,6 +335,7 @@ AbstractPyInt >> __sizeof__ [
 
 { #category : 'Grail-Python Protocol' }
 AbstractPyInt >> __str__ [
+	<grailStandsForObjects>
 	"Mirror Python's int subclass: str() is the integer's string."
 
 	^ self @env0:value __str__

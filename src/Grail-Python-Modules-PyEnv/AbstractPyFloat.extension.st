@@ -270,6 +270,7 @@ AbstractPyFloat >> __repr__ [
 
 { #category : 'Grail-Python Protocol' }
 AbstractPyFloat >> __str__ [
+	<grailStandsForObjects>
 	^ self @env0:value __str__
 
 ]

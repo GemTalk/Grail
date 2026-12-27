@@ -1556,6 +1556,7 @@ Float >> __rtruediv__: other [
 
 { #category : 'Grail-String Representation' }
 Float >> __str__ [
+	<grailStandsForObjects>
 	"Return the informal string representation of the float.  CPython
 	spellings for non-finite (inf / -inf / nan) and signed zero."
 
