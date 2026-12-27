@@ -10570,13 +10570,14 @@ Object >> ___classDict___ [
 			| nm |
 			nm := pair @env0:at: 1.
 			(d @env0:includesKey: nm) ifTrue: [
-				d @env0:at: nm put: ((pair @env0:at: 2) == PyClassMethodDescriptor
-					"The class-side method, whatever (b)/(c) found: object's
-					__subclasshook__ has an instance-side twin."
-					ifTrue: [PyClassMethodDescriptor
-						@env0:type: self
-						method: (UnboundMethod definingClass: self @env0:class selector: nm @env0:asSymbol)]
-					ifFalse: [(pair @env0:at: 2) __new__: (d @env0:at: nm)])]]] ]
+				d @env0:at: nm put: (self
+					___classDictEntry___: nm
+					kind: (pair @env0:at: 2)
+					wrapping: ((pair @env0:at: 2) == PyClassMethodDescriptor
+						"The class-side method, whatever (b)/(c) found: object's
+						__subclasshook__ has an instance-side twin."
+						ifTrue: [UnboundMethod definingClass: self @env0:class selector: nm @env0:asSymbol]
+						ifFalse: [d @env0:at: nm]))]]] ]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	"A PYTHON class's @staticmethod and @classmethod defs, as the descriptor
 	objects CPython keeps in the class dict.  Both compile onto the metaclass,
@@ -10610,8 +10611,9 @@ Object >> ___classDict___ [
 						"A staticmethod's __func__ is called with no receiver, so it
 						wraps what ``C.f'' answers; a classmethod's takes cls, which
 						is what the metaclass UnboundMethod expects."
-						ifTrue: [PyStaticMethod __new__: (self ___pyAttrLoad___: sel)]
-						ifFalse: [PyClassMethod __new__: v])]].
+						ifTrue: [self ___classDictEntry___: nm kind: PyStaticMethod
+							wrapping: (self ___pyAttrLoad___: sel)]
+						ifFalse: [self ___classDictEntry___: nm kind: PyClassMethod wrapping: v])]].
 			"THE IMPLICIT ONES.  type.__new__ wraps a class body's plain
 			``__new__'' in staticmethod and its ``__init_subclass__'' and
 			``__class_getitem__'' in classmethod, so the class dict holds the
@@ -10624,9 +10626,12 @@ Object >> ___classDict___ [
 					nm := entry @env0:at: 1.
 					v := d @env0:at: nm otherwise: nil.
 					(v @env0:isKindOf: UnboundMethod) ifTrue: [
-						d @env0:at: nm put: ((entry @env0:at: 2) == #static
-							ifTrue: [PyStaticMethod __new__: v]
-							ifFalse: [PyClassMethod __new__: v])]]] ]
+						d @env0:at: nm put: (self
+							___classDictEntry___: nm
+							kind: ((entry @env0:at: 2) == #static
+								ifTrue: [PyStaticMethod]
+								ifFalse: [PyClassMethod])
+							wrapping: v)]]] ]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	"A BUILT-IN's class side, as CPython's type dicts show it.  Grail writes a
 	built-in's Python-level class and static methods as class-side Smalltalk
@@ -10682,10 +10687,10 @@ Object >> ___classDict___ [
 						CPython's classmethod_descriptor, which takes the class --
 						what the metaclass handle expects -- and only this type or
 						a subtype of it."
-						ifTrue: [PyStaticMethod __new__: (self ___pyAttrLoad___: nm @env0:asSymbol)]
-						ifFalse: [PyClassMethodDescriptor
-							@env0:type: self
-							method: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol)])]].
+						ifTrue: [self ___classDictEntry___: nm kind: PyStaticMethod
+							wrapping: (self ___pyAttrLoad___: nm @env0:asSymbol)]
+						ifFalse: [self ___classDictEntry___: nm kind: PyClassMethodDescriptor
+							wrapping: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol)])]].
 		"The class methods only some types have, listed by the type's Python
 		name: __class_getitem__ on the generic containers, __prepare__ on type,
 		and the alternate constructors of datetime's date, datetime and time.
@@ -10735,9 +10740,8 @@ Object >> ___classDict___ [
 						owner := self @env0:class
 							@env0:whichClassIncludesSelector: sel @env0:asSymbol environmentId: 1]]].
 			owner @env0:notNil ifTrue: [
-				d @env0:at: nm put: (PyClassMethodDescriptor
-					@env0:type: self
-					method: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol))]] ]
+				d @env0:at: nm put: (self ___classDictEntry___: nm kind: PyClassMethodDescriptor
+					wrapping: (UnboundMethod definingClass: owner selector: nm @env0:asSymbol))]] ]
 			@env0:on: AbstractException do: [:e | e @env0:return: nil].
 		"__doc__ is the docstring, not an accessor: CPython's
 		``object.__dict__['__doc__']'' is a str.  Every built-in type has one."
@@ -10879,6 +10883,48 @@ Object >> ___classDict___ [
 			self ___grailIsPythonClass___ ifTrue: [
 				d := self ___grailInBodyOrder___: d names: d @env0:keys @env0:asArray headerFirst: false]].
 	^ d
+
+]
+
+{ #category : 'Grail-Introspection' }
+Object >> ___classDictEntry___: aName kind: aClass wrapping: anObject [
+	"The aClass descriptor (staticmethod, classmethod or classmethod_descriptor)
+	around anObject that this class's __dict__ holds under aName: the one made
+	the first time, for as long as it still wraps anObject (#3138).
+
+	CPython's type dict HOLDS its entries, so each lives as long as the type and
+	``vars(float)['fromhex'] is vars(float)['fromhex']''.  ___classDict___
+	builds the dictionary afresh on every read.  The method handles it puts
+	there are interned (UnboundMethod class >> definingClass:selector:), but
+	the descriptors it wrapped around them were new each time.  Once a reader
+	dropped one, it could be freed and its id() given to a later object, and
+	code that deduplicates by id() without keeping what it saw --
+	doctest.DocTestFinder's ``seen'' -- then skipped that object as already
+	visited.  test_builtin, whose load_tests adds DocTestSuite(builtins),
+	collected 146 tests on one run and 147 on the next, and which of builtins'
+	docstrings test_doctest found changed from install to install.
+
+	Interned per (class, name) and session-local, like the method handles:
+	the descriptors are transient and the store must not be committed.  The
+	key is a class, so the table is bounded the same way.  A descriptor is
+	reused only while it is of kind aClass and wraps this very anObject, so a
+	class whose method changed gets a descriptor around the new one."
+
+	| tbl per key held made |
+	tbl := SessionTemps @env0:current
+		@env0:at: #'GrailClassDictDescriptors'
+		ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
+	per := tbl @env0:at: self ifAbsentPut: [IdentityKeyValueDictionary @env0:new].
+	key := aName @env0:asSymbol.
+	held := per @env0:at: key otherwise: nil.
+	(held ~~ nil
+		and: [(held @env0:at: 1) == anObject
+		and: [(held @env0:at: 2) @env0:class == aClass]]) ifTrue: [^ held @env0:at: 2].
+	made := aClass == PyClassMethodDescriptor
+		ifTrue: [PyClassMethodDescriptor @env0:type: self method: anObject]
+		ifFalse: [aClass __new__: anObject].
+	per @env0:at: key put: { anObject. made }.
+	^ made
 
 ]
 
