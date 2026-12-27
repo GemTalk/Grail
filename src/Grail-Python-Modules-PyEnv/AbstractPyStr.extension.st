@@ -1,5 +1,23 @@
 Extension { #name : 'AbstractPyStr' }
 
+{ #category : 'Grail-Attribute Access' }
+AbstractPyStr class >> ___grailBoxedBuiltinRead___: aSym family: family [
+	"str's own read of aSym, for a Python subclass of str whose instances box
+	their value here: see Behavior >> ___grailBoxedBuiltinRead___:family:of:over:.
+	``str'' is Unicode7 in builtins."
+
+	^ self ___grailBoxedBuiltinRead___: aSym family: family of: self ___grailBoxedBuiltinType___ over: AbstractPyStr
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+AbstractPyStr class >> ___grailBoxedBuiltinType___ [
+	"See Behavior >> ___grailBoxedBuiltinType___."
+
+	^ Unicode7
+
+]
+
 { #category : 'Grail-Instantiation' }
 AbstractPyStr class >> __new__ [
 	"str() with no argument -> an empty boxed string."
@@ -41,6 +59,21 @@ AbstractPyStr >> ___pyHiddenStateNames___ [
 	instance state, which CPython would read back as a real attribute."
 
 	^ #( #value )
+
+]
+
+{ #category : 'Grail-Calling' }
+AbstractPyStr >> ___unboundSelfFor: aClass [
+	"The receiver as ``self'' for ``aClass.method(self, ...)'' (UnboundMethod >>
+	value:value:): for one of str's methods, the string this object boxes,
+	which is what str's methods read.  Run on the box itself they read an
+	empty collection: ``str.__len__(S.A)'' was 0 for a StrEnum member,
+	``str.__contains__'' False and ``str.__getitem__'' an IndexError.  int and
+	float unbox in UnboundMethod >> ___callUnresolved___:rest:kw: instead."
+
+	(aClass @env0:isBehavior and: [aClass @env0:isSubclassOf: CharacterCollection])
+		ifFalse: [^ self].
+	^ self @env0:value
 
 ]
 

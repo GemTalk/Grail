@@ -20471,6 +20471,17 @@ Object >> ___pyAttrLoad___: aSym [
 		"...and the class side does NOT count as owning the name when all it has
 		is object class's unbound dunder helper, which only spells like one
 		(___metaChainOwnsOnlyUnboundHelper___:, #3169)."
+		"A PYTHON SUBCLASS OF int, float OR str WHOSE INSTANCES ARE BOXED --
+		rooted at AbstractPyInt, AbstractPyFloat or AbstractPyStr, which is
+		where Grail puts a ``class MyInt(int)'' and the enum mixins -- reads the
+		built-in's methods as CPython's MRO finds them, ahead of the enum
+		metaclass and of the roots' fallbacks (Behavior >>
+		___grailBoxedBuiltinRead___:family:of:over:, #3106).  Every other
+		class answers nil from one send.  The answer goes in ``owner'', which
+		nothing below reads before assigning it again, so the frame gets no
+		wider."
+		owner := self ___grailBoxedBuiltinRead___: aSym family: family.
+		owner == nil ifFalse: [^ owner].
 		((self ___chainOwnsAnyOf___: family orUnary: aSym from: self)
 			and: [((self ___respondsTo___: #'___grailClassSideOverrides___')
 				and: [self ___grailClassSideDefIsNearer___: aSym family: family]) not
@@ -24049,6 +24060,24 @@ Object >> __dir__ [
 			both."
 			selectors @env0:addAll: ((self @env0:allSelectorsForEnvironment: 1)
 				@env0:select: [:selector | self ___grailDirListsSelector___: selector in: self]).
+			"...and the built-in's, for a Python subclass of int, float or str whose
+			instances box its value (Behavior >> ___grailBoxedBuiltinType___).
+			Its chain runs through AbstractPyInt, AbstractPyFloat or
+			AbstractPyStr, not Integer, Float or Unicode7, so dir(MyInt) left
+			out ``bit_length'' and the arithmetic dunders that CPython lists
+			from int.__dict__ (#3106).  The built-in's metaclass chain too, up to
+			Object class, which the walk above has already listed: float's
+			__getformat__ is a classmethod, and lives there."
+			self ___grailBoxedBuiltinType___ @env0:ifNotNil: [:type | | meta |
+				selectors @env0:addAll: ((type @env0:allSelectorsForEnvironment: 1)
+					@env0:select: [:selector | self ___grailDirListsSelector___: selector in: type]).
+				meta := type @env0:class.
+				[(meta @env0:~~ (Object @env0:class))
+					@env0:and: [meta @env0:inheritsFrom: (Object @env0:class)]]
+						@env0:whileTrue: [
+							selectors @env0:addAll: ((meta @env0:selectorsForEnvironment: 1)
+								@env0:select: [:selector | self ___grailDirListsSelector___: selector in: meta]).
+							meta := meta @env0:superclass]].
 			"TWO NAMES FROM ``Object class'' ARE STILL DROPPED, and by name
 			rather than by where they live, because Object class holds a
 			MIXTURE: __new__ belongs to object and every Python class has it,

@@ -75,9 +75,9 @@ def inherited_by_a_class_statement():
 
 
 def inherited_by_a_subclass_of_a_builtin():
-    # Not a subclass of int or float: one reads most of its base's methods
-    # off the class wrongly or not at all (#3106), which is not a docstring
-    # matter.
+    # Not a subclass of int or float: until #3106 one read most of its
+    # base's methods off the class wrongly or not at all, which is not a
+    # docstring matter.
     class MyList(list):
         pass
     class MyStr(str):
@@ -122,8 +122,8 @@ def a_native_class_outside_builtins_keeps_none():
     # enum.Enum is pure Python in CPython, its __repr__, __hash__ and
     # __format__ undocumented defs; Grail implements it in Smalltalk.  They must
     # not read object's text, while str's methods still reach a StrEnum.  The
-    # last is read off a member: a StrEnum class does not have str's public
-    # methods (#3106).
+    # last is read off a member: until #3106 a StrEnum class did not have
+    # str's public methods.
     import enum
     class Colour(enum.Enum):
         RED = 1
