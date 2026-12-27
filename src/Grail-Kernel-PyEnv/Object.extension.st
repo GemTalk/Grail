@@ -4850,13 +4850,22 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 	write is the fourth, ``__static_attributes__'': the class is marked here so
 	that the store after the body offers it too (___grailNsStoreImplicit___:).
 	The class holds both before the body runs (ClassDefAst stamps them first),
-	so each is read from it; test_metaclass prints all four."
+	so each is read from it; test_metaclass prints all four.  Not a
+	``__firstlineno__'' the class does not hold itself: a body that declares it
+	global or nonlocal binds it there (#3162), and a read of the class would
+	answer a base's or the metaclass's own."
 	(prep notNil or: [ns @env0:isKindOf: dict]) ifTrue: [
+		| holder |
+		holder := (self ___respondsTo___: #'___dynInstVars___')
+			ifTrue: [self @env0:perform: #'___dynInstVars___' env: 1].
 		#( #'__module__' #'__qualname__' #'__firstlineno__' ) @env0:do: [:k |
-			[ns @env1:__setitem__: k @env0:asString _: (self ___pyAttrLoad___: k)]
-				@env0:on: AbstractException do: [:ex |
-					(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
-					ex @env0:return: nil]].
+			(k ~~ #'__firstlineno__'
+				or: [(holder @env0:isKindOf: GrailClassAttrHolder)
+				and: [(holder @env0:dynamicInstVarAt: k ifAbsent: [nil]) ~~ nil]]) ifTrue: [
+					[ns @env1:__setitem__: k @env0:asString _: (self ___pyAttrLoad___: k)]
+						@env0:on: AbstractException do: [:ex |
+							(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+							ex @env0:return: nil]]].
 		(SessionTemps @env0:current
 			@env0:at: #'GrailPendingNsImplicit'
 			ifAbsentPut: [IdentityKeyValueDictionary @env0:new])
