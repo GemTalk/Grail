@@ -27,10 +27,11 @@ parenthesized sequence and in an open sequence, a mapping's rest, a double
 star anywhere else, the multiple-star error, and a star pattern followed by
 a name, an equals or a dot, which failed at that token already.
 
-Not covered, because they are wrong for other reasons: a star before
-anything but a name, ``case *1,:`` (#3385); a trailing comma at the end of
-the line (#3403); and an unclosed bracket after a star pattern, ``case [*y
-| 1:`` (#3342).
+A star before anything but a name (``case [*1]:``) is case_as_target.py's
+(#3385), and a trailing comma at the end of the line is
+case_trailing_comma.py's (#3403).  Not covered, because it is wrong for
+another reason: an unclosed bracket after a star pattern, ``case [*y | 1:``
+(#3342).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.

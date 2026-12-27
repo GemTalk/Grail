@@ -10509,9 +10509,14 @@ PythonParser >> parseMatchPatterns [
 		^first].
 	elts := Array with: first.
 	[self matchOp: ','] whileTrue: [
-		((self atOp: ':') or: [self atKeyword: 'if']) ifTrue: [
-			^MatchSequenceAst new patterns: elts;
-				from: startTok to: self lastToken ; yourself].
+		"A trailing comma ends the sequence (maybe_sequence_pattern's ``','?''):
+		before the colon, a guard, or the end of the line, where parseCaseBlock's
+		colon check says ``expected ':''', as CPython's invalid_case_block does
+		for ``case 1,'' (#3403)."
+		((self atOp: ':') or: [(self atKeyword: 'if')
+			or: [self peek isNil or: [self peek isNewline or: [self peek isEndMarker]]]]) ifTrue: [
+				^MatchSequenceAst new patterns: elts;
+					from: startTok to: self lastToken ; yourself].
 		elts := elts copyWith: self parseMatchMaybeStarPattern].
 	^MatchSequenceAst new
 		patterns: elts;
