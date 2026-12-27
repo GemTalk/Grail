@@ -34,7 +34,9 @@ class PlainInt(int):
 _p = PlainInt(5)
 r['unbound_repr'] = int.__repr__(_p)
 r['unbound_str'] = int.__str__(_p)
-r['objclass_is_int'] = int.__str__.__objclass__ is not object
+# CPython's int has no __str__ of its own, so int.__str__ is object's, and
+# test_enum's NamedInt.__str__ takes its repr() fallback (#3230).
+r['objclass_is_object'] = int.__str__.__objclass__ is object
 
 # --- _find_new_ clause 2: the data mixin's __new__ builds the member ----------
 

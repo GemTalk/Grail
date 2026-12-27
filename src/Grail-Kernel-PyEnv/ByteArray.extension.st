@@ -3592,6 +3592,18 @@ ByteArray >> __setitem__: index _: value [
 
 ]
 
+{ #category : 'Grail-String Representation' }
+ByteArray >> __str__ [
+	"The bytes repr, as SequenceableCollection's __str__ answers.  Defined here
+	because that one is marked <grailStandsForObjects> -- list's, tuple's and
+	range's __str__ is object's in CPython -- while bytes and bytearray have a
+	__str__ of their own (bytes_str, which warns under -b), so ``bytes.__str__
+	is object.__str__'' stays False (#3230)."
+
+	^ self __repr__
+
+]
+
 { #category : 'Grail-Encoding/Decoding' }
 ByteArray >> _decode: positional kw: kwargs [
 	"Varargs form — handles ``bytes.decode()'' / ``bytes.decode(enc)''

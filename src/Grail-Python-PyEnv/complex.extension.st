@@ -1514,6 +1514,7 @@ complex >> __rtruediv__: other [
 
 { #category : 'Grail-String Representation' }
 complex >> __str__ [
+	<grailStandsForObjects>
 	"Return string representation (same as __repr__ for complex)."
 
 	^ self __repr__

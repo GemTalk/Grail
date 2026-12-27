@@ -77,9 +77,11 @@ EnumMixinNewTestCase >> testMixinNewBuildsTheMember [
 { #category : 'Grail-Tests - Unbound builtin on a subclass' }
 EnumMixinNewTestCase >> testObjClass [
 	"``Cls.m.__objclass__'' -- NamedInt.__str__ asks whether the slot it found
-	is still object's before deciding how to render."
+	is still object's before deciding how to render.  It is: CPython's int has
+	no __str__ of its own, and int.__str__ is object.__str__.  This asserted
+	the reverse, Grail's answer before #3230; both render the same number."
 
-	self assert: (self resultAt: 'objclass_is_int').
+	self assert: (self resultAt: 'objclass_is_object').
 
 ]
 

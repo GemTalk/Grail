@@ -139,6 +139,7 @@ iterator >> __next__ [
 
 { #category : 'Grail-String Representation' }
 iterator >> __repr__ [
+	<grailStandsForObjects>
 	"Return a string representation of the iterator, named by its class's
 	Python __name__: ``<map object at ...>'' for map_iterator, which builtins
 	binds as map."

@@ -643,6 +643,7 @@ SequenceableCollection >> __rmul__: n [
 
 { #category : 'Grail-String Representation' }
 SequenceableCollection >> __str__ [
+	<grailStandsForObjects>
 	"Return a string representation. Same as __repr__ for sequences."
 
 	^ self __repr__

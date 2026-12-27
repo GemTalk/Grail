@@ -862,6 +862,7 @@ Boolean >> __rxor__: other [
 
 { #category : 'Grail-String Representation' }
 Boolean >> __str__ [
+	<grailStandsForObjects>
 	"Return the informal string representation of the bool."
 
 	^ (self ifTrue: ['True'] ifFalse: ['False']) @env0:asUnicodeString
