@@ -18,7 +18,7 @@ Class {
 { #category : 'Grail-Fixture' }
 CaseStarPatternTestCase >> fixtureCheckCount [
 
-	^ 47
+	^ 50
 
 ]
 
