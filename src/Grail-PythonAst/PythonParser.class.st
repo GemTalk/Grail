@@ -10103,7 +10103,11 @@ PythonParser >> parseMatchClosedPattern [
 	(tok isOp: '[') ifTrue: [^ self parseMatchSequence: '[' close: ']'].
 	(tok isOp: '(') ifTrue: [^ self parseMatchGroupOrSequence].
 	(tok isOp: '{') ifTrue: [^ self parseMatchMapping].
-	(tok isOp: '*') ifTrue: [^ self parseMatchStar].
+	"No closed_pattern starts with a star: CPython's grammar reaches
+	star_pattern only through maybe_star_pattern, an element of a sequence
+	(parseMatchMaybeStarPattern).  Anywhere else, ``case e(*y):'' and
+	``case {1: *y}:'', it is plain invalid syntax at the star (#3383)."
+	(tok isOp: '*') ifTrue: [^ self ___invalidSyntaxAt___: tok].
 
 	tok isName ifTrue: [^ self parseMatchNamePattern].
 
@@ -10155,7 +10159,7 @@ PythonParser >> parseMatchGroupOrSequence [
 		self advance.
 		^MatchSequenceAst new patterns: Array new;
 			from: tok to: self lastToken ; yourself].
-	first := self parseMatchPattern.
+	first := self parseMatchMaybeStarPattern.
 	(self atOp: ')') ifTrue: [
 		"group_pattern is ``'(' pattern ')''': a star pattern stands only in a
 		sequence, so ``(*x)'' is invalid where ``(*x,)'' is a sequence."
@@ -10167,7 +10171,7 @@ PythonParser >> parseMatchGroupOrSequence [
 		(self atOp: ')') ifTrue: [
 			self advance.
 			^self ___matchSequenceOf___: elts from: tok].
-		elts := elts copyWith: self parseMatchPattern].
+		elts := elts copyWith: self parseMatchMaybeStarPattern].
 	self expect: #OP value: ')'.
 	^self ___matchSequenceOf___: elts from: tok
 
@@ -10225,6 +10229,19 @@ PythonParser >> parseMatchMappingKey [
 	"A key literal is a value pattern's literal: a complex one is a real and an
 	imaginary part (key_value_pattern's literal_expr)."
 	^ self ___checkComplexLiteral___: self parseBitwiseXor
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> parseMatchMaybeStarPattern [
+	"maybe_star_pattern: star_pattern | pattern.
+
+	An element of a sequence pattern -- ``[...]'', a parenthesized sequence,
+	or an open one (``case a, *b:'') -- and the only place CPython's grammar
+	lets a star pattern stand (#3383)."
+
+	(self atOp: '*') ifTrue: [^ self parseMatchStar].
+	^ self parseMatchPattern
 
 ]
 
@@ -10320,14 +10337,19 @@ PythonParser >> parseMatchPatterns [
 
 	| first elts startTok |
 	startTok := self peek.
-	first := self parseMatchPattern.
-	(self atOp: ',') ifFalse: [^first].
+	first := self parseMatchMaybeStarPattern.
+	(self atOp: ',') ifFalse: [
+		"A star pattern is open_sequence_pattern's first element only with a
+		comma after it, and pattern never starts with one: ``case *y:'' and
+		``case *y as z:'' fail at the token after the star (#3383)."
+		(first isKindOf: MatchStarAst) ifTrue: [^ self ___invalidSyntaxAt___: self peek].
+		^first].
 	elts := Array with: first.
 	[self matchOp: ','] whileTrue: [
 		((self atOp: ':') or: [self atKeyword: 'if']) ifTrue: [
 			^MatchSequenceAst new patterns: elts;
 				from: startTok to: self lastToken ; yourself].
-		elts := elts copyWith: self parseMatchPattern].
+		elts := elts copyWith: self parseMatchMaybeStarPattern].
 	^MatchSequenceAst new
 		patterns: elts;
 		from: startTok to: self lastToken ; yourself
@@ -10343,7 +10365,7 @@ PythonParser >> parseMatchSequence: openOp close: closeOp [
 	tok := self expect: #OP value: openOp.
 	elts := Array new.
 	[self atOp: closeOp] whileFalse: [
-		elts := elts copyWith: self parseMatchPattern.
+		elts := elts copyWith: self parseMatchMaybeStarPattern.
 		(self matchOp: ',') ifFalse: [
 			self expect: #OP value: closeOp.
 			^self ___matchSequenceOf___: elts from: tok]].
@@ -10367,7 +10389,8 @@ PythonParser >> parseMatchSingleton [
 
 { #category : 'Grail-parsing - match' }
 PythonParser >> parseMatchStar [
-	"``*name'' or ``*_'' inside a sequence pattern."
+	"``*name'' or ``*_'': star_pattern, which only a sequence pattern's
+	elements reach (parseMatchMaybeStarPattern)."
 
 	| tok target |
 	tok := self advance.  "consume '*'"
