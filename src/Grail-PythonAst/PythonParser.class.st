@@ -855,29 +855,6 @@ PythonParser >> ___checkClassBodyComprehension___: node [
 
 ]
 
-{ #category : 'Grail-parsing' }
-PythonParser >> ___checkComplexLiteral___: aValue [
-	"A value pattern that adds or subtracts is CPython's complex_number: a
-	real literal and an imaginary one, each named when it is not."
-
-	| real imag isNumber |
-	((aValue isKindOf: BinOpAst) and: [(aValue op isKindOf: AddAst) or: [aValue op isKindOf: SubAst]])
-		ifFalse: [^ aValue].
-	"An f-string's parts are folded with ``+'' too, and are no sum the source
-	wrote: ``case f'a' 'b':'' is refused later, as an f-string."
-	aValue ___isAnFStringJoin___ ifTrue: [^ aValue].
-	real := aValue left.
-	imag := aValue right.
-	(real isKindOf: USubAst) ifTrue: [real := real operand].
-	isNumber := [:n | (n isKindOf: ConstantAst) and: [(n value isKindOf: Number) or: [n value isKindOf: complex]]].
-	((isNumber value: real) and: [(real value isKindOf: complex) not]) ifFalse: [
-		^ self ___syntaxError___: 'real number required in complex literal' node: aValue left].
-	((isNumber value: imag) and: [imag value isKindOf: complex]) ifFalse: [
-		^ self ___syntaxError___: 'imaginary number required in complex literal' node: imag].
-	^ aValue
-
-]
-
 { #category : 'Grail-validation' }
 PythonParser >> ___checkComprehension___: node generators: gens [
 	"The three PEP 572 restrictions, in the order CPython reports them."
@@ -10107,14 +10084,10 @@ PythonParser >> parseMatchClosedPattern [
 
 	tok isName ifTrue: [^ self parseMatchNamePattern].
 
-	"Everything else is a literal: numbers, strings, and the unary minus
-	of a negative number.  Reuse the expression parser's atom handling so
-	string concatenation and complex literals behave identically to the
-	rest of the language -- but through parseUnary, NOT parseExpression,
-	so a top-level ``|'' stays the or-pattern separator instead of being
-	swallowed as bitwise-or."
+	"Everything else is a literal: numbers, strings, the unary minus of a
+	number, and a complex number -- or invalid syntax."
 	^MatchValueAst new
-		value: (self ___checkComplexLiteral___: self parseBitwiseXor);
+		value: self parseMatchLiteral;
 		from: tok to: self lastToken ; yourself
 
 ]
@@ -10174,6 +10147,58 @@ PythonParser >> parseMatchGroupOrSequence [
 ]
 
 { #category : 'Grail-parsing - match' }
+PythonParser >> parseMatchLiteral [
+	"A literal in a pattern: CPython's literal_expr (Grammar/python.gram),
+	read token by token as its rules read it, and no further.
+
+	- None, True, False, or strings (one adjacent run, bytes and f-strings
+	  included: an f-string is refused later, by codegen_pattern_value);
+	- signed_number !('+' | '-'): NUMBER, or '-' NUMBER;
+	- complex_number: signed_real_number ('+' | '-') imaginary_number, where
+	  each side is ONE NUMBER, and the real part is checked
+	  (``real number required in complex literal'') as soon as it is read --
+	  before the token after the operator is -- and the imaginary part as
+	  soon as that is.
+
+	Anything else is plain invalid syntax at the token the rule could not
+	take.  Grail parsed a whole bitwise-xor expression here and checked it
+	afterwards, so ``case 1 + (2j):'', ``-(1)'', ``{(1): y}'' and
+	``'a'.b'' compiled, and ``1 + x'' or ``-x'' was refused for the wrong
+	reason, at the wrong place, or after reading on to the end of the input
+	past a bracket never closed (#3352)."
+
+	| tok number left opTok right |
+	tok := self peek.
+	(tok notNil and: [(tok isKeyword: 'None') or: [(tok isKeyword: 'True')
+		or: [(tok isKeyword: 'False') or: [tok isAnyString]]]]) ifTrue: [^ self parseAtom].
+	(tok notNil and: [tok isOp: '-'])
+		ifTrue: [
+			self advance.
+			(self peek notNil and: [self peek isNumber]) ifFalse: [^ self ___invalidSyntaxAt___: self peek].
+			number := self parseAtom.
+			left := USubAst new operand: number; from: tok to: self lastToken; yourself]
+		ifFalse: [
+			(tok notNil and: [tok isNumber]) ifFalse: [^ self ___invalidSyntaxAt___: tok].
+			left := number := self parseAtom].
+	opTok := self peek.
+	(opTok notNil and: [(opTok isOp: '+') or: [opTok isOp: '-']]) ifFalse: [^ left].
+	(number value isKindOf: complex) ifTrue: [
+		^ self ___syntaxError___: 'real number required in complex literal' node: number].
+	self advance.
+	(self peek notNil and: [self peek isNumber]) ifFalse: [^ self ___invalidSyntaxAt___: self peek].
+	right := self parseAtom.
+	(right value isKindOf: complex) ifFalse: [
+		^ self ___syntaxError___: 'imaginary number required in complex literal' node: right].
+	^ BinOpAst new
+		left: left;
+		op: (opTok value = '+' ifTrue: [AddAst] ifFalse: [SubAst]) basicNew;
+		right: right;
+		from: tok to: self lastToken;
+		yourself
+
+]
+
+{ #category : 'Grail-parsing - match' }
 PythonParser >> parseMatchMapping [
 	"``{KEY: P, ..., **rest}''.
 
@@ -10222,9 +10247,8 @@ PythonParser >> parseMatchMappingKey [
 	| tok |
 	tok := self peek.
 	(tok notNil and: [tok isName]) ifTrue: [^ self parseMatchDottedName].
-	"A key literal is a value pattern's literal: a complex one is a real and an
-	imaginary part (key_value_pattern's literal_expr)."
-	^ self ___checkComplexLiteral___: self parseBitwiseXor
+	"key_value_pattern's literal_expr, as a value pattern reads it."
+	^ self parseMatchLiteral
 
 ]
 
