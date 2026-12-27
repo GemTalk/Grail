@@ -5354,6 +5354,19 @@ Object class >> ___grailRunDeferredInitSubclass___: kwargsOrNil [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___grailRunDelOf___: anObject [
+	"Run anObject's __del__ (___grailRunDel___) for the FinalizerEphemeron that
+	found it dead, with a class change __del__ makes held back until it returns
+	(___pyClassChangeOf:deferredDuring:).  test_descr's test_set_class ends
+	with a __del__ that runs ``self.__class__ = O'' (Issue5283), which CPython
+	allows; with self on the stack the kernel refuses it, and the TypeError
+	would go to sys.unraisablehook at some later collection, once per instance."
+
+	self ___pyClassChangeOf: anObject deferredDuring: [anObject ___grailRunDel___]
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___grailRunDueMroHook___ [
 	"Run this class's metaclass mro() if it is still DUE (___grailDispatchMetaclass___
@@ -6346,78 +6359,37 @@ Object class >> ___new__: positional kw: kwargs [
 
 { #category : 'Grail-Attribute Access' }
 Object class >> ___pyChangeClassOf: anObject to: newClass [
-	"Back ``anObject.__class__ = newClass''.  Compiled by AssignAst as
-	``object ___pyChangeClassOf: <target> to: <value>'' rather than through
-	__setattr__, which would pin the target on the stack as ``self'' and make
-	changeClassTo: raise rtErrCantBecomeSelfOnStack -- here the target is only
-	an ARGUMENT.  changeClassTo: reassigns the class in place when newClass has
-	a compatible instance layout (same format + named-instVar shape) and raises
-	otherwise, which surfaces as CPython's ``__class__ assignment ... layout''
-	TypeError.  Returns None (test_sort test_unsafe_object_compare)."
+	"Back ``anObject.__class__ = newClass'' and ``setattr(anObject, '__class__',
+	newClass)''.  Compiled by AssignAst as ``object ___pyChangeClassOf: <target>
+	to: <value>'' rather than as a __setattr__ send, which would pin the target
+	on the stack as ``self'': GemStone's changeClassTo: refuses an object that
+	is self in any frame below it (rtErrCantBecomeSelfOnStack).  Here the
+	target is only an ARGUMENT.
 
-	| oldClass bothModules values idx |
-	"A class whose __slots__ names ``__class__'' has a real per-instance slot
-	by that name, and its descriptor shadows object's __class__ setter: the
-	assignment STORES there and changes no class -- whatever the value is
-	(dir_slots_and_traceback.py).  Written raw, as the reader reads it
-	(___grailRawSlotValue___:)."
-	(anObject ___declaresOwnSlotNamed___: '__class__') ifTrue: [
-		idx := anObject ___pySlotIndexFor___: #'__class__'.
-		idx @env0:> 0
-			ifTrue: [anObject @env0:instVarAt: idx put: newClass]
-			ifFalse: [
-				idx @env0:negated @env0:> anObject @env0:_basicSize
-					ifTrue: [anObject @env0:size: idx @env0:negated].
-				anObject @env0:at: idx @env0:negated put: newClass].
-		^ None].
-	(newClass isKindOf: Behavior) ifFalse: [
-		^ TypeError ___signal___:
-			'__class__ must be set to a class, not ''' @env0:,
-			newClass ___pyTypeNameForError___ @env0:, ''' object'].
-	(anObject isKindOf: Behavior) ifTrue: [
-		^ self ___pyChangeMetaclassOf: anObject to: newClass].
-	"The TypeError is signalled AFTER the handler has returned, never from
-	inside it.  A handler block runs on top of the signalling context, so a
-	signal from in here left changeClassTo:'s frames under the TypeError and
-	under every Python ``except'' that caught it.  For a CLASS receiver those
-	frames run in protected mode, and the first thing such a handler did that
-	could switch process (``import traceback'', in the package census's probe)
-	killed the session with InternalError 2261, ``process switch not allowed
-	in protected mode'', which nothing can catch -- h11 and httpcore crashed
-	that way on h11's ``v.__class__ = v''.  A class receiver no longer gets
-	here (___pyChangeMetaclassOf:to: above), and an instance one did not
-	reproduce it (measured: ``C().__class__ = int'' then an import survives
-	the old handler), so this is defence: a kernel error is answered, not
-	re-raised from under the kernel."
-	oldClass := anObject @env0:class.
-	"CPython's two refusals, before anything is touched (#1574).
-	changeClassTo: alone accepts any class with a compatible SMALLTALK
-	format, so ``o.__class__ = dict'' and ``= list'' went through, and so
-	did a __slots__ class.  Both types must be mutable -- classes a class
-	statement or type() built -- unless both are module types; and their
-	layouts must match (___grailSameInstanceLayoutAs___:)."
-	bothModules := (anObject @env0:isKindOf: module)
-		and: [newClass == module or: [newClass @env0:inheritsFrom: module]].
-	bothModules ifFalse: [
-		(oldClass ___grailIsPythonClass___ and: [newClass ___grailIsPythonClass___]) ifFalse: [
-			^ TypeError ___signal___:
-				'__class__ assignment only supported for mutable types or ModuleType subclasses'].
-		(oldClass ___grailSameInstanceLayoutAs___: newClass) ifFalse: [
-			^ TypeError ___signal___:
-				'__class__ assignment: ''' @env0:, newClass ___grailPyNameForError___
-					@env0:, ''' object layout differs from '''
-					@env0:, oldClass ___grailPyNameForError___ @env0:, '''']].
-	values := oldClass ___grailSlotValuesOf___: anObject.
-	([anObject @env0:changeClassTo: newClass. true]
-		@env0:on: Error
-		do: [:ex | ex @env0:return: false]) ifFalse: [
-			^ TypeError ___signal___:
-				'__class__ assignment: ''' @env0:,
-				(newClass @env0:name @env0:asString) @env0:,
-				''' object layout differs from ''' @env0:,
-				(anObject @env0:class @env0:name @env0:asString) @env0:, ''''].
-	newClass ___grailRestoreSlotValues___: values into: anObject from: oldClass.
-	^ None
+	CPython runs both spellings through ``type(o).__setattr__(o, '__class__',
+	v)'', so a class that defines __setattr__ decides what the assignment does.
+	mock's NonCallableMock records the class it is given and changes nothing,
+	which makes ``isinstance(m, int)'' true after ``m.__class__ = int''
+	(testmock test_class_assignable); a class whose __setattr__ always raises
+	refuses the assignment.  Grail skipped that method and changed the class
+	(#2878).  The method runs with the target as self, so a class change it
+	forwards to object's setter is held back until it returns, and made here
+	(___pyClassChangeOf:deferredDuring:).
+
+	A class that defines __class__ itself -- a property, or any data descriptor
+	-- is asked the same way: object's __setattr__ gives the descriptor's
+	setter the value (instance_class_assignment.py property_shadow_setter).
+
+	A class receiver keeps object's setter: no metaclass __setattr__ is asked
+	(___pyChangeMetaclassOf:to:).  Returns None (test_sort
+	test_unsafe_object_compare)."
+
+	((anObject @env0:isKindOf: Behavior) @env0:not
+		and: [(self ___pyClassOf: anObject definesOwn: #'__setattr__:_:')
+			or: [self ___pyClassOf: anObject definesOwn: #'__class__:']]) ifTrue: [
+			^ self ___pyClassChangeOf: anObject deferredDuring: [
+				anObject __setattr__: '__class__' _: newClass]].
+	^ self ___pyObjectSetClassOf: anObject to: newClass
 
 ]
 
@@ -6443,7 +6415,11 @@ Object class >> ___pyChangeMetaclassOf: aClass to: newClass [
 	differ."
 
 	| old |
-	(aClass @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1) ifFalse: [
+	"A class type() built counts as much as a class statement's: it carries
+	___pyTypeBuiltClass___ instead (builtins >> type:_:_:kw:), and
+	``M1('C', (), {})'' was refused as an immutable type."
+	((aClass @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
+		or: [aClass @env0:includesSelector: #'___pyTypeBuiltClass___' environmentId: 1]) ifFalse: [
 		^ TypeError ___signal___:
 			'cannot set ''__class__'' attribute of immutable type ''' @env0:,
 			aClass @env0:___pyClassNameForError___ @env0:, ''''].
@@ -6570,6 +6546,64 @@ Object class >> ___pyClassAnnotations___: aValue [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___pyClassChangeDeferrals___ [
+	"The objects whose class change ___pyClassChangeOf:deferredDuring: is
+	holding back, each with the class asked for, or false while none has been.
+	Session-local: the frames it describes are this session's."
+
+	| deferrals |
+	deferrals := SessionTemps @env0:current
+		@env0:at: #'GrailClassChangeDeferrals' ifAbsent: [nil].
+	deferrals == nil ifTrue: [
+		deferrals := IdentityKeyValueDictionary @env0:new.
+		SessionTemps @env0:current @env0:at: #'GrailClassChangeDeferrals' put: deferrals].
+	^ deferrals
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___pyClassChangeDeferredFor: anObject [
+	"Whether a class change asked of anObject is being held back
+	(___pyClassChangeOf:deferredDuring:)."
+
+	| deferrals |
+	deferrals := SessionTemps @env0:current
+		@env0:at: #'GrailClassChangeDeferrals' ifAbsent: [nil].
+	^ deferrals ~~ nil and: [deferrals @env0:includesKey: anObject]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___pyClassChangeOf: anObject deferredDuring: aBlock [
+	"Evaluate aBlock -- a call that may assign anObject's __class__ with
+	anObject as self, a __setattr__ or a __del__ -- and make the class change it
+	asks for once it has returned.
+
+	Inside aBlock anObject is self on the stack, where changeClassTo: refuses
+	it.  So while aBlock runs, object's setter (___pyObjectSetClassOf:to:)
+	makes CPython's checks at once, raising what CPython raises, and records
+	the class instead of changing it; this changes it after aBlock returns,
+	from a frame that holds anObject only as an argument.  Nested on one
+	object, the outermost makes the change.  What still differs from CPython:
+	inside aBlock, after the assignment, type(self) is the old class.  And a
+	caller that is itself one of anObject's methods is refused by the kernel
+	all the same, with the TypeError ___pyObjectSetClassOf:to: raises."
+
+	| deferrals pending |
+	deferrals := self ___pyClassChangeDeferrals___.
+	(deferrals @env0:includesKey: anObject) ifTrue: [
+		aBlock @env0:value.
+		^ None].
+	deferrals @env0:at: anObject put: false.
+	[aBlock @env0:value] @env0:ensure: [
+		pending := deferrals @env0:at: anObject ifAbsent: [false].
+		deferrals @env0:removeKey: anObject ifAbsent: [nil]].
+	pending == false ifFalse: [self ___pyObjectSetClassOf: anObject to: pending].
+	^ None
+
+]
+
 { #category : 'Grail-Initialization' }
 Object class >> ___pyClassDefined___: attrNames [
 	"Metaclass post-population hook.  ClassDefAst sends this (class-side)
@@ -6620,6 +6654,23 @@ Object class >> ___pyClassDeleteAnnotations___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___pyClassOf: anObject definesOwn: aSelector [
+	"Whether a class that Python code built -- a class statement or type() --
+	gives anObject the env-1 method aSelector: its own __setattr__, or the
+	setter of a __class__ property.  Grail's own classes that answer
+	__setattr__, module among them, keep object's __class__ setter."
+
+	| owner |
+	owner := anObject @env0:class
+		@env0:whichClassIncludesSelector: aSelector environmentId: 1.
+	^ owner ~~ nil
+		and: [owner ~~ Object
+		and: [(owner @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1)
+			or: [owner @env0:includesSelector: #'___pyTypeBuiltClass___' environmentId: 1]]]
+
+]
+
 { #category : 'Grail-Slots' }
 Object class >> ___pyDeclaredSlotInChain___: aSym [
 	"Whether aSym is in the __slots__ CURRENTLY declared by this class or an
@@ -6646,6 +6697,22 @@ Object class >> ___pyDeclaresDictSlot___ [
 	the declared slot names leave the two directives out."
 
 	^ self @env0:class @env0:includesSelector: #'___pyDictSlotDeclared___' environmentId: 1
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___pyDefersClassStore___: anObject named: aName [
+	"Whether a __setattr__ call storing aName on anObject, made from a frame
+	that holds anObject only as an argument, should hold its class change
+	back: aName is __class__, anObject is no class (a class's __class__ is a
+	record, which changes with the class on the stack), and nothing holds it
+	back already.  Asked by the builtin setattr and by the two method handles,
+	for ``object.__setattr__(o, ...)'' and ``o.__setattr__(...)''."
+
+	^ (aName @env0:isKindOf: CharacterCollection)
+		and: [aName @env0:asString @env0:= '__class__'
+		and: [(anObject @env0:isKindOf: Behavior) @env0:not
+		and: [(self ___pyClassChangeDeferredFor: anObject) @env0:not]]]
 
 ]
 
@@ -6710,6 +6777,106 @@ Object class >> ___pyInheritsStrictSlots___ [
 
 	^ (self @env0:whichClassIncludesSelector: #'___pySlotsStrict___' environmentId: 1)
 		@env0:notNil
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+Object class >> ___pyObjectSetClassOf: anObject to: newClass [
+	"object's __class__ setter, CPython's object_set_class: what the statement
+	does for a type with no __setattr__ of its own, what such a __setattr__
+	reaches when it forwards, and what ``object.__setattr__(o, '__class__',
+	C)'' does.  changeClassTo: reassigns the class in place when newClass has a
+	compatible instance layout (same format + named-instVar shape) and raises
+	otherwise, which surfaces as CPython's ``__class__ assignment ... layout''
+	TypeError.  It also refuses an object that is self on the stack, which is
+	no layout matter (#2878): see the failure branch.  Returns None."
+
+	| oldClass bothModules values idx failure |
+	"A class whose __slots__ names ``__class__'' has a real per-instance slot
+	by that name, and its descriptor shadows object's __class__ setter: the
+	assignment STORES there and changes no class -- whatever the value is
+	(dir_slots_and_traceback.py).  Written raw, as the reader reads it
+	(___grailRawSlotValue___:)."
+	(anObject ___declaresOwnSlotNamed___: '__class__') ifTrue: [
+		idx := anObject ___pySlotIndexFor___: #'__class__'.
+		idx @env0:> 0
+			ifTrue: [anObject @env0:instVarAt: idx put: newClass]
+			ifFalse: [
+				idx @env0:negated @env0:> anObject @env0:_basicSize
+					ifTrue: [anObject @env0:size: idx @env0:negated].
+				anObject @env0:at: idx @env0:negated put: newClass].
+		^ None].
+	(newClass isKindOf: Behavior) ifFalse: [
+		^ TypeError ___signal___:
+			'__class__ must be set to a class, not ''' @env0:,
+			newClass ___pyTypeNameForError___ @env0:, ''' object'].
+	(anObject isKindOf: Behavior) ifTrue: [
+		^ self ___pyChangeMetaclassOf: anObject to: newClass].
+	"The TypeError is signalled AFTER the handler has returned, never from
+	inside it.  A handler block runs on top of the signalling context, so a
+	signal from in here left changeClassTo:'s frames under the TypeError and
+	under every Python ``except'' that caught it.  For a CLASS receiver those
+	frames run in protected mode, and the first thing such a handler did that
+	could switch process (``import traceback'', in the package census's probe)
+	killed the session with InternalError 2261, ``process switch not allowed
+	in protected mode'', which nothing can catch -- h11 and httpcore crashed
+	that way on h11's ``v.__class__ = v''.  A class receiver no longer gets
+	here (___pyChangeMetaclassOf:to: above), and an instance one did not
+	reproduce it (measured: ``C().__class__ = int'' then an import survives
+	the old handler), so this is defence: a kernel error is answered, not
+	re-raised from under the kernel."
+	oldClass := anObject @env0:class.
+	"CPython's two refusals, before anything is touched (#1574).
+	changeClassTo: alone accepts any class with a compatible SMALLTALK
+	format, so ``o.__class__ = dict'' and ``= list'' went through, and so
+	did a __slots__ class.  Both types must be mutable -- classes a class
+	statement or type() built -- unless both are module types; and their
+	layouts must match (___grailSameInstanceLayoutAs___:)."
+	bothModules := (anObject @env0:isKindOf: module)
+		and: [newClass == module or: [newClass @env0:inheritsFrom: module]].
+	bothModules ifFalse: [
+		(oldClass ___grailIsPythonClass___ and: [newClass ___grailIsPythonClass___]) ifFalse: [
+			^ TypeError ___signal___:
+				'__class__ assignment only supported for mutable types or ModuleType subclasses'].
+		(oldClass ___grailSameInstanceLayoutAs___: newClass) ifFalse: [
+			^ TypeError ___signal___:
+				'__class__ assignment: ''' @env0:, newClass ___grailPyNameForError___
+					@env0:, ''' object layout differs from '''
+					@env0:, oldClass ___grailPyNameForError___ @env0:, '''']].
+	"A __setattr__ running with anObject as self: checked, and held back until
+	it returns (___pyClassChangeOf:deferredDuring:)."
+	(self ___pyClassChangeDeferredFor: anObject) ifTrue: [
+		self ___pyClassChangeDeferrals___ @env0:at: anObject put: newClass.
+		^ None].
+	values := oldClass ___grailSlotValuesOf___: anObject.
+	failure := [anObject @env0:changeClassTo: newClass. nil]
+		@env0:on: Error
+		do: [:ex | ex @env0:return: ex @env0:number].
+	failure == nil ifFalse: [
+		"rtErrCantBecomeSelfOnStack: anObject is self in a frame below this one,
+		running one of its own methods -- ``self.__class__ = C'' in a method, or
+		an assignment a method of anObject reached.  CPython changes the class;
+		GemStone cannot change the class of a running receiver.  The value is
+		stored as an attribute instead, as it always was on this path:
+		``self.__class__'' then reads the new class while type(self) and method
+		lookup keep the old one.  name_binding_stores.py pins that divergence
+		(self_class_then_type), and class_assignment_paths.py's GRAIL_LIMITS
+		holds the shapes that reach it.  It was reported as a layout difference
+		between two classes whose layouts match."
+		failure == 2322 ifTrue: [
+			anObject ___pyAttrStore___: '__class__' put: newClass.
+			^ None].
+		^ TypeError ___signal___:
+			'__class__ assignment: ''' @env0:,
+			(newClass @env0:name @env0:asString) @env0:,
+			''' object layout differs from ''' @env0:,
+			(anObject @env0:class @env0:name @env0:asString) @env0:, ''''].
+	newClass ___grailRestoreSlotValues___: values into: anObject from: oldClass.
+	"An attribute an earlier refused change stored (above) would go on
+	shadowing the class this one set."
+	(anObject @env0:dynamicInstVarAt: #'__class__') == nil
+		ifFalse: [anObject @env0:removeDynamicInstVar: #'__class__'].
+	^ None
 
 ]
 
@@ -16713,7 +16880,7 @@ Object >> ___grailWatchForDel___ [
 	watching := watches @env0:at: key ifAbsent: [nil].
 	(watching ~~ nil and: [watching @env0:referent == self]) ifTrue: [^ self].
 	watching := FinalizerEphemeron @env0:on: self
-		do: [:anObject :unused | anObject ___grailRunDel___]
+		do: [:anObject :unused | Object ___grailRunDelOf___: anObject]
 		with: nil.
 	watching == nil ifFalse: [watches @env0:at: key put: watching]
 
@@ -24841,6 +25008,14 @@ Object >> __setattr__: name _: value [
 				ifTrue: [self @env0:___grailNoteDataDescriptorStore___: sym].
 			object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: value.
 			^ None].
+	"``__class__'' is object's class setter, not an attribute: CPython changes
+	the object's type.  Grail stored an attribute named __class__, which
+	``o.__class__'' then read back while type(o) and every method lookup kept
+	the old class (#2878).  The receiver is self here, so changeClassTo:
+	refuses it unless the caller holds the change back
+	(___pyClassChangeOf:deferredDuring:); refused, it is that attribute
+	still (___pyObjectSetClassOf:to:)."
+	sym == #'__class__' ifTrue: [^ Object ___pyObjectSetClassOf: self to: value].
 	"Every path answers None, as CPython's slot wrapper does
 	(Objects/typeobject.c:9592-9607, wrap_setattr); it answered the value."
 	self ___pyAttrStore___: name put: value.
