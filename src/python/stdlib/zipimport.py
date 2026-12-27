@@ -18,10 +18,11 @@ to Zip archives.
 #     are written out in the block that follows, from CPython's own Python
 #     source (Lib/importlib/_bootstrap.py, _bootstrap_external.py), POSIX
 #     branch: Grail runs only where '/' is the one separator.
-#   * Grail cannot run CPython bytecode, so _unmarshal_code refuses every
-#     .pyc.  _get_module_code then goes on to the .py beside it, as CPython
-#     does for a stale .pyc; a module with only a .pyc fails to load, naming
-#     the reason.
+#   * A .pyc is a Grail .pyc (importlib._bootstrap_external's .pyc helpers),
+#     which loads as CPython's does.  _classify_pyc and _validate_hash_pyc
+#     are importlib._bootstrap_external's, imported when first called, and
+#     _imp is imported where it is used: _imp imports threading, and nothing
+#     that imports zipimport should have to import either.
 #
 # zipimporter's docstring is CPython's, though its source lines are broken
 # differently (GRAIL, above the class).
@@ -78,6 +79,16 @@ def _path_stat(path):
     return os.stat(path)
 
 
+def _classify_pyc(data, name, exc_details):
+    from importlib._bootstrap_external import _classify_pyc
+    return _classify_pyc(data, name, exc_details)
+
+
+def _validate_hash_pyc(data, source_hash, name, exc_details):
+    from importlib._bootstrap_external import _validate_hash_pyc
+    return _validate_hash_pyc(data, source_hash, name, exc_details)
+
+
 def _fix_up_module(ns, name, pathname, cpathname=None):
     # This function is used by PyImport_ExecCodeModuleObject().
     loader = ns.get('__loader__')
@@ -130,6 +141,8 @@ _bootstrap_external = _FrozenNames(
     _path_stat=_path_stat,
     _fix_up_module=_fix_up_module,
     _LoaderBasics=_LoaderBasics,
+    _classify_pyc=_classify_pyc,
+    _validate_hash_pyc=_validate_hash_pyc,
 )
 
 
@@ -837,12 +850,6 @@ def _eq_mtime(t1, t2):
 # and return the code object. Raises ImportError it the magic word doesn't
 # match, or if the recorded .py[co] metadata does not match the source.
 def _unmarshal_code(self, pathname, fullpath, fullname, data):
-    # GRAIL: Grail compiles Python source to methods and cannot run a CPython
-    # code object, so no bytecode loads.  Raised as the bad-magic case is, so
-    # _get_module_code tries the source next and reports this when there is
-    # none.
-    raise ImportError(f'Grail cannot load bytecode: {pathname!r}',
-                      name=fullname, path=fullpath)
     exc_details = {
         'name': fullname,
         'path': fullpath,
@@ -852,6 +859,7 @@ def _unmarshal_code(self, pathname, fullpath, fullname, data):
 
     hash_based = flags & 0b1 != 0
     if hash_based:
+        import _imp  # GRAIL: imported where it is used (see the header)
         check_source = flags & 0b10 != 0
         if (_imp.check_hash_based_pycs != 'never' and
                 (check_source or _imp.check_hash_based_pycs == 'always')):
