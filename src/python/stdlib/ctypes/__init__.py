@@ -59,11 +59,13 @@ class _CData(metaclass=_CDataMeta):
 
     _size = 0
     _align = 1
+    _owns_ = False    # does this instance own _b_, so that resize() may grow it?
 
     def _init_storage(self):
         self._b_ = bytearray(self._size)
         self._o_ = 0
         self._objects = None
+        self._owns_ = True
 
     @classmethod
     def _view(cls, buffer, offset):
@@ -122,7 +124,10 @@ class _CData(metaclass=_CDataMeta):
         return bytes(self._b_[self._o_:self._o_ + self._size])
 
     def __buffer__(self, flags):
-        return memoryview(self._bytes())
+        """A writable view of this value's own bytes, sharing its memory as
+        CPython's buffer does: ``memoryview(s).cast("B")[:] = data'' fills s
+        (test_io's byteslike), and readinto() into s lands in s."""
+        return memoryview(self._b_)[self._o_:self._o_ + self._size]
 
     def __reduce__(self):
         return (_rebuild, (type(self), self._bytes()))
@@ -660,10 +665,14 @@ class Union(_StructUnionBase):
 # --- size, alignment, memory ------------------------------------------------------------
 
 def sizeof(obj_or_type):
-    t = obj_or_type if isinstance(obj_or_type, type) else type(obj_or_type)
-    if not issubclass(t, _CData):
+    """A type's size, or an instance's: which resize() may have made larger."""
+    if isinstance(obj_or_type, type):
+        if not issubclass(obj_or_type, _CData):
+            raise TypeError("this type has no size")
+        return obj_or_type._size
+    if not isinstance(obj_or_type, _CData):
         raise TypeError("this type has no size")
-    return t._size
+    return obj_or_type._size
 
 
 def alignment(obj_or_type):
@@ -698,7 +707,31 @@ def cast(obj, typ):
 
 
 def resize(obj, size):
-    raise NotImplementedError("resize: " + _NO_FFI)
+    """Make obj's own buffer size bytes, as CPython's resize does: never
+    smaller than its type, and only memory obj owns -- not a from_buffer view
+    or a field of another value.  The bytes it had are kept, and sizeof(obj),
+    bytes(obj) and memoryview(obj) then cover the new size.
+
+    Grail stores no addresses, so nothing here needs a foreign function
+    interface; test_io's byteslike() is what asks for it."""
+    if not isinstance(obj, _CData):
+        raise TypeError("resize() argument 1 must be _ctypes._CData, not "
+                        + ("None" if obj is None else type(obj).__name__))
+    size = _operator.index(size)
+    minimum = type(obj)._size
+    if size < minimum:
+        raise ValueError("minimum size is %d" % minimum)
+    if not obj._owns_:
+        raise ValueError("Memory cannot be resized because this object doesn't own it")
+    if size > len(obj._b_):
+        grown = bytes(size - len(obj._b_))
+        try:
+            obj._b_.extend(grown)
+        except BufferError:
+            # A view of the old bytes is still open; CPython's realloc moves
+            # the memory then too.
+            obj._b_ = obj._b_ + grown
+    obj._size = size
 
 
 _errno = 0
