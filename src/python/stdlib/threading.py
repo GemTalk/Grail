@@ -11,38 +11,26 @@
 # The locks are real (Semaphore-backed) now that threads actually run
 # concurrently; the previous no-op Lock would have been a correctness gap.
 #
-# Implementation note: referencing the native ``_thread`` module by attribute
-# (``_thread.allocate_lock()``) works in a module-level function but NOT inside
-# a class method — there Grail's module fast-path resolves the name to the
-# ``_thread`` *class* object rather than the module instance.  So every
-# ``_thread`` primitive is reached through a module-level helper below, and the
-# Thread/RLock methods call those helpers instead of touching ``_thread``.
+# The ``_thread`` primitives are bound once, at module level, as CPython's
+# threading binds them (``get_ident = _thread.get_ident``), and the Thread and
+# RLock methods call those names.  They used to be module-level functions that
+# ran ``import _thread`` on every call, because inside a class method the name
+# ``_thread`` once resolved to the ``_thread`` *class* rather than the module
+# instance.  An import inside a function costs about 7 us, so get_ident() cost
+# 8 us against 0.9 for ``_thread.get_ident()``, and an RLock acquire and
+# release, which call it twice, cost 51 us (#3378).
 
+import _thread
 from time import monotonic as _monotonic
 from _grail_session import SessionDict
 
 TIMEOUT_MAX = 600.0
 
 
-def _new_lock():
-    import _thread
-    return _thread.allocate_lock()
-
-
-def _spawn(func, args):
-    import _thread
-    return _thread.start_new_thread(func, args)
-
-
-def get_ident():
-    """Identifier of the calling thread (the active GsProcess)."""
-    import _thread
-    return _thread.get_ident()
-
-
-def _get_main_thread_ident():
-    import _thread
-    return _thread._get_main_thread_ident()
+_new_lock = _thread.allocate_lock
+_spawn = _thread.start_new_thread
+get_ident = _thread.get_ident
+_get_main_thread_ident = _thread._get_main_thread_ident
 
 
 def allocate_lock():
