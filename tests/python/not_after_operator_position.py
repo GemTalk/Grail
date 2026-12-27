@@ -18,9 +18,9 @@ rule's operand is the longest prefix that parses:
   its own invalid_ rules, stands: ``a + not f(x for x in y, 1)`` is
   "Generator expression must be parenthesized".  Grail already agreed.
 
-Left out: ``del a + not``, where the generic error after a del target is one
-token late, a separate defect on main as well (#3226).  ``y = a if b + not
-else c`` is in conditional_expected_else.py (#3225).
+After a del target, ``del a + not`` is plain invalid syntax at the ``+``:
+del's targets end at the ``a``, so the operand is never parsed (#3226).
+``y = a if b + not else c`` is in conditional_expected_else.py (#3225).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -158,6 +158,7 @@ CASES = {
     'an f-string field after unary minus': "f'{-not}'\n",
     'an unterminated string': 'a + not "abc\n',
     'an unclosed call': 'a + not x[1](\n',
+    'after a del target': 'del a + not\n',
 }
 
 RESULTS = {name: error_of(src) for name, src in CASES.items()}
@@ -280,6 +281,7 @@ EXPECTED = {
     'an f-string field after unary minus': ("f-string: expecting a valid expression after '{'", 1, 4, 1, 5),
     'an unterminated string': ('unterminated string literal (detected at line 1)', 1, 9, 1, 9),
     'an unclosed call': ("'(' was never closed", 1, 13, 1, 0),
+    'after a del target': ('invalid syntax', 1, 7, 1, 8),
     'exec input with no newline': ('invalid syntax', 1, 5, 1, 8),
     'exec input with no newline, a prefix': ("'not' after an operator must be parenthesized", 1, 5, 1, 10),
     'eval input': ('invalid syntax', 1, 5, 1, 8),

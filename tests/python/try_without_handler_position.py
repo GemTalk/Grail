@@ -20,9 +20,10 @@ is right only where the input ends on the body's last line (#3231).
 The two ``unexpected unindent`` cases are controls for the placement at a
 DEDENT, which that error shares.
 
-Not covered: ``try:\\n  pass\\nx = (\\n``.  CPython reports the missing
-handler at the ``x``, because the bracket is on the error's own line; Grail
-reports the bracket (#3244).
+A bracket the next statement never closes does not move the error:
+``try:\\n  pass\\nx = (\\n`` is the missing handler at the ``x``, because
+CPython reports the bracket only when the error is on a later line than the
+bracket (#3244, #3341).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -98,6 +99,7 @@ CASES = {
     # Controls: the unindent error, placed at a DEDENT the same way.
     'unexpected unindent': 'if x:\n  @d\ny = 1\n',
     'unexpected unindent at the end': 'if x:\n  @d\n',
+    'a bracket the next statement never closes': 'try:\n  pass\nx = (\n',
 
     # Controls: tries that have their handler.
     'valid, except': 'try:\n  pass\nexcept E:\n  pass\nx = 1\n',
@@ -160,6 +162,7 @@ EXPECTED = {
     'an except with no colon': ('SyntaxError', "expected ':'", 3, 7, 'except\n', 3, 8),
     'unexpected unindent': ('IndentationError', 'unexpected unindent', 3, 0, 'y = 1\n', 3, -1),
     'unexpected unindent at the end': ('IndentationError', 'unexpected unindent', 2, 5, '  @d\n', 2, -1),
+    'a bracket the next statement never closes': ('SyntaxError', "expected 'except' or 'finally' block", 3, 1, 'x = (\n', 3, 2),
     'valid, except': 'compiled',
     'valid, finally': 'compiled',
     'valid, except star': 'compiled',
