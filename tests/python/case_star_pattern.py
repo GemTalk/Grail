@@ -27,11 +27,13 @@ parenthesized sequence and in an open sequence, a mapping's rest, a double
 star anywhere else, the multiple-star error, and a star pattern followed by
 a name, an equals or a dot, which failed at that token already.
 
+A star pattern in a list left open is the same error, not the bracket:
+``case [*y | 1:`` fails at the bar.  That needed the bracket rule to leave
+case patterns alone too (#3342).
+
 A star before anything but a name (``case [*1]:``) is case_as_target.py's
 (#3385), and a trailing comma at the end of the line is
-case_trailing_comma.py's (#3403).  Not covered, because it is wrong for
-another reason: an unclosed bracket after a star pattern, ``case [*y | 1:``
-(#3342).
+case_trailing_comma.py's (#3403).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -86,6 +88,9 @@ CASES = {
     'a star then an alternative in a parenthesized sequence': case('(*y | 1,)'),
     'a star then an alternative after a comma': case('1, *y | 2'),
     'a star then an alternative with a guard': case('*y | 1', GUARD),
+    'a star then an alternative in a list left open': case('[*y | 1'),
+    'a star then an alternative in a list left open at the end of the line': case('[*y | 1', '\n'),
+    'a star then a guard in a list left open': case('[*y if 1', '\n'),
 
     # Controls: these agreed before.
     'a star in a list': case('[*y]'),
@@ -159,6 +164,9 @@ EXPECTED = {
     'a star then an alternative in a parenthesized sequence': ('SyntaxError', 'invalid syntax', 2, 11, 2, 12),
     'a star then an alternative after a comma': ('SyntaxError', 'invalid syntax', 2, 13, 2, 14),
     'a star then an alternative with a guard': ('SyntaxError', 'invalid syntax', 2, 10, 2, 11),
+    'a star then an alternative in a list left open': ('SyntaxError', 'invalid syntax', 2, 11, 2, 12),
+    'a star then an alternative in a list left open at the end of the line': ('SyntaxError', 'invalid syntax', 2, 11, 2, 12),
+    'a star then a guard in a list left open': ('SyntaxError', 'invalid syntax', 2, 11, 2, 13),
     'a star in a list': 'compiled',
     'a star wildcard in a list': 'compiled',
     'a star in a parenthesized sequence': 'compiled',

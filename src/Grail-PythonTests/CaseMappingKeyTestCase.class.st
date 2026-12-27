@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 CaseMappingKeyTestCase >> fixtureCheckCount [
 
-	^ 41
+	^ 43
 
 ]
 

@@ -20,9 +20,10 @@ other controls keep what already agreed: dotted keys, literal keys, a name
 as a value, a name followed by something other than a colon, and a dotted
 key left open, which is the bracket in CPython too.
 
-Not covered, because it is wrong for another reason: a mapping pattern
-left open inside a list that is left open too, ``case [{y: [1]:``, where
-Grail reports the brace and CPython the colon (#3342).
+A mapping pattern left open inside a list left open too, ``case [{y:
+[1]:``, is the same error at the colon, not the brace.  That needed the
+bracket rule to leave case patterns alone too (#3342), so a literal key
+there is checked beside it.
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
@@ -67,6 +68,8 @@ CASES = {
     'a name key with its value left open': case('{y: 1', '\n'),
     'a name key after a literal key left open': case('{1: 2, y:', '\n'),
     'a name key with a list value left open': case('{y: [1', '\n'),
+    'a name key in a list, both left open': case('[{y: [1]'),
+    'a literal key in a list, both left open': case('[{1: [1]'),
 
     # Controls.
     'a dotted key': case('{y.z: 1}'),
@@ -135,6 +138,8 @@ EXPECTED = {
     'a name key with its value left open': ('SyntaxError', 'invalid syntax', 2, 9, 2, 10),
     'a name key after a literal key left open': ('SyntaxError', 'invalid syntax', 2, 15, 2, 16),
     'a name key with a list value left open': ('SyntaxError', 'invalid syntax', 2, 9, 2, 10),
+    'a name key in a list, both left open': ('SyntaxError', 'invalid syntax', 2, 10, 2, 11),
+    'a literal key in a list, both left open': ('SyntaxError', 'invalid syntax', 2, 15, 2, 16),
     'a dotted key': 'compiled',
     'a longer dotted key': 'compiled',
     'a dotted key on the wildcard name': 'compiled',
