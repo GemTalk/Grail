@@ -145,6 +145,29 @@ FileIO class >> ___construct___: fileArg mode: modeArg [
 ]
 
 { #category : 'Grail-Opening' }
+FileIO class >> ___descriptorFromOpener___: anOpener path: aPath mode: aBinaryMode [
+
+	"The descriptor anOpener answers, called as fileio.c calls it: with the path
+	as it was given and the open(2) flags of aBinaryMode.  The answer must be an
+	int that a C int holds, and not negative, which is ``opener returned N''
+	(bpo-27066) rather than a descriptor fstat would only call EBADF."
+
+	| answer descriptor |
+
+	answer := anOpener ___pyCallValue___: { aPath. self ___openFlagsOf___: aBinaryMode } kw: nil.
+	((builtins @env0:___instance___) isinstance: answer
+		_: ((builtins @env0:___instance___) ___pyAttrLoad___: #'int')) ___isTruthy___
+			ifFalse: [^ TypeError ___signal___: 'expected integer from opener'].
+	descriptor := answer ___asIndex___.
+	(descriptor @env0:> 2147483647 @env0:or: [descriptor @env0:< -2147483648]) ifTrue: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C int'].
+	descriptor @env0:< 0 ifTrue: [
+		^ ValueError ___signal___: 'opener returned ' @env0:, descriptor @env0:printString].
+	^ descriptor
+
+]
+
+{ #category : 'Grail-Opening' }
 FileIO class >> ___descriptorIn___: aFile [
 
 	"The descriptor ``io.FileIO(file)'' is made over, or nil when file is a path
@@ -298,6 +321,16 @@ FileIO class >> ___notWritableMessageFor: anAttributeName [
 
 { #category : 'Grail-Opening' }
 FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encoding: encodingArg errors: errorsArg newline: newlineArg closefd: closefdArg [
+	"open() without an opener; see
+	___open___:mode:buffering:encoding:errors:newline:closefd:opener:."
+
+	^ self ___open___: fileArg mode: modeArg buffering: bufferingArg encoding: encodingArg
+		errors: errorsArg newline: newlineArg closefd: closefdArg opener: nil
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encoding: encodingArg errors: errorsArg newline: newlineArg closefd: closefdArg opener: openerArg [
 	"Master entry point behind the open() builtin and io.open().
 	Parses the Python mode string, maps it to a GsFile fopen mode
 	(always with 'b' - decoding is the TextIOWrapper's job), and
@@ -320,13 +353,15 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	each of these.
 
 	``file'' may also be a descriptor, as in CPython -- see
-	___openDescriptor___:."
+	___openDescriptor___:.  An opener, when there is one, makes the descriptor
+	in place of the open below (#3246)."
 
-	| file mode hasR hasW hasA hasX hasPlus hasB hasT count gsMode gsfile inst fd native errName errno buffering isReadable isWritable lineBuffering |
+	| file fsPath mode hasR hasW hasA hasX hasPlus hasB hasT count gsMode gsfile inst fd native errName errno buffering isReadable isWritable lineBuffering |
 	"Converted first, as CPython's argument clinic does: ``buffering='x''' is a
 	TypeError whatever else is wrong."
 	buffering := bufferingArg == nil ifTrue: [-1] ifFalse: [bufferingArg ___asIndex___].
 	file := fileArg.
+	fsPath := fileArg.
 	fd := nil.
 	(file isKindOf: CharacterCollection) ifFalse: [
 		(file isKindOf: Integer)
@@ -344,6 +379,7 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 				surrogate-escaped str stays a str: the primitives below get its
 				exact bytes through ___primPath___:."
 				file := (os instance) fspath: file.
+				fsPath := file.
 				(file isKindOf: ByteArray) ifTrue: [
 					file := (os instance) fsdecode: file]]].
 	"AN EMBEDDED NUL IS A BAD ARGUMENT, not a missing file.  A path cannot
@@ -424,6 +460,24 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 			buffering: buffering
 			native: native encoding: encodingArg errors: errorsArg
 			newline: newlineArg closefd: closefdArg].
+	"AN OPENER MAKES THE DESCRIPTOR, so nothing below may look at the path:
+	CPython calls the opener with the path and open(2)'s flags in place of
+	open(2) itself, and the path need not name a file at all --
+	tempfile.NamedTemporaryFile passes a directory's, with an opener that makes
+	the temporary file.  _pyio.open is CPython's own open() over os's
+	descriptor functions, and is what a descriptor os.open handed out already
+	opens through (___openDescriptor___:), so it calls the opener and refuses
+	its answer in CPython's words.  It is given the path as os.fspath answered
+	it, as CPython's open() gives it to FileIO."
+	(openerArg == nil @env0:or: [openerArg == None]) ifFalse: [
+		^ ((io instance) ___pyioModule___ @env1:___pyAttrLoad___: #'open')
+			@env1:value: { fsPath. mode. buffering.
+				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
+				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
+				(newlineArg == nil) ifTrue: [None] ifFalse: [newlineArg].
+				closefdArg.
+				openerArg }
+			value: nil].
 	"An error names the argument as given -- bytes stay bytes -- as CPython's
 	open() does."
 	errName := (fileArg isKindOf: ByteArray) ifTrue: [fileArg] ifFalse: [file].
@@ -613,6 +667,30 @@ FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: i
 ]
 
 { #category : 'Grail-Opening' }
+FileIO class >> ___openFlagsOf___: aBinaryMode [
+
+	"The open(2) flags fileio.c opens a file of aBinaryMode with -- 'rb', 'wb',
+	'ab' or 'xb', with a '+' -- which are what an opener is called with: the
+	access mode, the creation flags of w, a and x, and close-on-exec."
+
+	| table access flags |
+
+	table := os ___openFlags.
+	flags := table @env0:at: #O_CLOEXEC.
+	access := aBinaryMode @env0:first.
+	access @env0:= $w ifTrue: [
+		flags := flags @env0:bitOr: ((table @env0:at: #O_CREAT) @env0:bitOr: (table @env0:at: #O_TRUNC))].
+	access @env0:= $a ifTrue: [
+		flags := flags @env0:bitOr: ((table @env0:at: #O_APPEND) @env0:bitOr: (table @env0:at: #O_CREAT))].
+	access @env0:= $x ifTrue: [
+		flags := flags @env0:bitOr: ((table @env0:at: #O_EXCL) @env0:bitOr: (table @env0:at: #O_CREAT))].
+	(aBinaryMode @env0:includes: $+) ifTrue: [^ flags @env0:bitOr: 2].
+	access @env0:= $r ifTrue: [^ flags].
+	^ flags @env0:bitOr: 1
+
+]
+
+{ #category : 'Grail-Opening' }
 FileIO class >> ___pathHasNul___: aPath [
 	"True when a path argument carries an embedded NUL.
 
@@ -781,7 +859,7 @@ FileIO >> ___openInto___: positional kw: keywords [
 	"``io.FileIO(file, mode='r', closefd=True, opener=None)'' opened into SELF,
 	its arguments bound and refused as Argument Clinic does it
 	(Modules/_io/clinic/fileio.c.h): a mode is a str, and closefd is taken by
-	its truth.  The opener is bound and not called.
+	its truth.
 
 	Instance-side on purpose: the SUBCLASS path cannot allocate.  A Python
 	``class UnseekableIO(io.FileIO)'' is allocated by ClassDefAst's general
@@ -802,6 +880,7 @@ FileIO >> ___openInto___: positional kw: keywords [
 		ifFalse: [TypeError @env0:___requireStr___: (arguments @env0:at: 2) argument: 'mode' of: 'FileIO'].
 	closefd := (arguments @env0:at: 3) == nil @env0:or: [(arguments @env0:at: 3) ___isTruthy___].
 	^ self ___openInto___: (arguments @env0:at: 1) mode: mode closefd: closefd
+		opener: (arguments @env0:at: 4)
 
 ]
 
@@ -817,18 +896,41 @@ FileIO >> ___openInto___: fileArg mode: modeArg [
 { #category : 'Grail-Opening' }
 FileIO >> ___openInto___: aFile mode: aMode closefd: aClosefd [
 
+	"Open aFile into SELF without an opener -- see ___openInto___:mode:closefd:opener:."
+
+	^ self ___openInto___: aFile mode: aMode closefd: aClosefd opener: nil
+
+]
+
+{ #category : 'Grail-Opening' }
+FileIO >> ___openInto___: aFile mode: aMode closefd: aClosefd opener: anOpener [
+
 	"Open aFile -- a path, or a descriptor -- into SELF, refusing what is wrong
 	in _io_FileIO___init___impl's order (fileio.c:279-405): the descriptor, then
 	a path that is none (os.fspath's TypeError), then the mode, before anything
-	is opened."
+	is opened.
+
+	An opener opens a path in place of open(2) (#3246): SELF is made over the
+	descriptor it answers, which is SELF's own, so it is closed again if SELF
+	cannot be made -- the EISDIR of a directory's, or a name SELF's __setattr__
+	refuses.  A descriptor given as aFile is opened over as it is, and the
+	opener is not called."
 
 	| descriptor binaryMode |
 
 	descriptor := FileIO ___descriptorIn___: aFile.
 	descriptor == nil ifTrue: [(os instance) fspath: aFile].
 	binaryMode := FileIO ___binaryModeOf___: aMode.
-	descriptor == nil ifTrue: [^ self ___openPath___: aFile mode: binaryMode closefd: aClosefd].
-	^ self ___openOver___: descriptor named: aFile mode: binaryMode closefd: aClosefd
+	descriptor == nil ifFalse: [
+		^ self ___openOver___: descriptor named: aFile mode: binaryMode closefd: aClosefd].
+	(anOpener == nil @env0:or: [anOpener == None]) ifTrue: [
+		^ self ___openPath___: aFile mode: binaryMode closefd: aClosefd].
+	(FileIO ___pathHasNul___: ((os instance) fspath: aFile)) ifTrue: [
+		^ ValueError ___signal___: 'embedded null byte'].
+	aClosefd ifFalse: [^ ValueError ___signal___: 'Cannot use closefd=False with file name'].
+	descriptor := FileIO ___descriptorFromOpener___: anOpener path: aFile mode: binaryMode.
+	^ [self ___openOver___: descriptor named: aFile mode: binaryMode closefd: true]
+		@env0:ifCurtailed: [(DescriptorFile @env0:on: descriptor) @env0:close]
 
 ]
 

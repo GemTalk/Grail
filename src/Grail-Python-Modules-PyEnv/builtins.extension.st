@@ -10182,11 +10182,11 @@ builtins >> _open: positional kw: kwargs [
 	"Python builtin open(file, mode='r', buffering=-1, encoding=None,
 	errors=None, newline=None, closefd=True, opener=None) — varargs fast
 	path for kwarg call shapes like open(p, encoding='utf-8').
-	opener is accepted and ignored.  buffering chooses the class of a binary
-	file and line buffering for text, errors and newline the text
-	implementation (see FileIO class >>
-	___open___:mode:buffering:encoding:errors:newline:closefd:), and closefd
-	matters for a descriptor."
+	buffering chooses the class of a binary file and line buffering for text,
+	errors and newline the text implementation (see FileIO class >>
+	___open___:mode:buffering:encoding:errors:newline:closefd:opener:),
+	closefd matters for a descriptor, and an opener makes the descriptor in
+	place of the open itself."
 
 	| nargs file mode encoding arg |
 	TypeError @env0:___refuseKeywordsIn___: kwargs
@@ -10220,6 +10220,7 @@ builtins >> _open: positional kw: kwargs [
 		errors: (arg value: 5 value: 'errors' value: nil)
 		newline: (arg value: 6 value: 'newline' value: nil)
 		closefd: (arg value: 7 value: 'closefd' value: true)
+		opener: (arg value: 8 value: 'opener' value: nil)
 
 ]
 
