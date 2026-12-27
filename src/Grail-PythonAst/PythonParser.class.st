@@ -2967,6 +2967,24 @@ PythonParser >> ___isBitwiseOrLevel___: aNode [
 
 ]
 
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___isCaptureTargetAt___: anIndex [
+	"Does CPython's pattern_capture_target, ``!""_"" NAME !('.' | '(' |
+	'=')'', take the token at anIndex?  So ``case y as z[1]:'' binds the z
+	and then fails at the ``['', and ``case y as z = 1:'' does not bind it,
+	but is invalid_as_pattern's ``cannot use name as pattern target''
+	(#3385).  An ``=='' is not an ``=''."
+
+	| tok next |
+	anIndex > tokens size ifTrue: [^ false].
+	tok := tokens at: anIndex.
+	(tok isName and: [tok value asString ~= '_']) ifFalse: [^ false].
+	anIndex + 1 > tokens size ifTrue: [^ true].
+	next := tokens at: anIndex + 1.
+	^ (#('.' '(' '=') anySatisfy: [:k | next isOp: k]) not
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___isCompileErrorRaisedWhileParsing___: aSyntaxError [
 	"Whether aSyntaxError is one CPython raises only after the whole source has
@@ -4888,6 +4906,54 @@ PythonParser >> ___recordTypeParamBound___: someTokens in: names [
 		and: [self ___tokensHaveTopLevelComma___: someTokens]]) ifTrue: [kind := 'c'].
 	last := names removeLast.
 	names add: last , ':' , kind , (self ___hexPairs___: src contents)
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___refuseAsTargetAt___: start [
+	"Raise the error for what follows ``as'' in a case pattern, from the
+	token at start, where pattern_capture_target refuses it
+	(___isCaptureTargetAt___:).
+
+	CPython's invalid_as_pattern says ``cannot use '_' as a target'' for an
+	``_'', and otherwise parses an expression and names it: ``case y as
+	z.w:'' is ``cannot use attribute as pattern target''.  Its expression is
+	the longest prefix that parses, where Grail's parse raises at the first
+	token it cannot take, so a parse that fails is tried again on shorter
+	runs (___endOfLongestRunFrom___:before:parsing:): ``case y as z (:''
+	names the z, and ``case y as z.w if g:'', whose conditional has no
+	``else'', the z.w (#3385).  Where no expression starts, at a ``*'', a
+	statement keyword or the colon, the error is the first pass's, plain
+	invalid syntax at that token.  An error with a message of its own,
+	which the error pass raises as it parses that expression, stands:
+	``case y as pass if a else b''.  So does invalid_expression's missing
+	comma, which that parse tries first: ``case [y as z.w w]:''
+	(___signalMissingCommaBefore___:)."
+
+	| tok expr failedAt last next |
+	tok := tokens at: start.
+	(tok isName and: [tok value asString = '_'])
+		ifTrue: [^ self ___syntaxError___: 'cannot use ''_'' as a target' at: tok].
+	expr := [self parseExpression]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			failedAt := position.
+			ex return: nil].
+	next := position.
+	(expr isNil and: [failedAt notNil and: [failedAt > start]]) ifTrue: [
+		last := self ___secondPass___: [
+			self ___endOfLongestRunFrom___: start before: failedAt
+				parsing: [expr := self parseExpression]].
+		"The longest run is tried first and the search stops at the first
+		that parses whole, so expr is that run's parse, and the head it
+		recorded is the missing comma's."
+		last isNil
+			ifTrue: [expr := nil]
+			ifFalse: [next := (tokens indexOf: last) + 1]].
+	expr isNil ifTrue: [^ self ___invalidSyntaxAt___: tok].
+	next <= tokens size ifTrue: [self ___signalMissingCommaBefore___: (tokens at: next)].
+	^ self ___syntaxError___: 'cannot use ' , (self ___exprName___: expr)
+		, ' as pattern target' node: expr
 
 ]
 
@@ -9994,13 +10060,18 @@ PythonParser >> parseMatch [
 PythonParser >> parseMatchCaptureTarget [
 	"A name a pattern BINDS.  Registered as a write so the enclosing
 	scope allocates it -- a captured name is an ordinary local, and
-	without this it would compile as an unbound read."
+	without this it would compile as an unbound read.
+
+	Where no NAME stands, CPython's star_pattern, double_star_pattern and
+	as_pattern fail at that token, and no rule of the error pass names it,
+	so the error is plain invalid syntax there: ``case [*1]:'', ``case
+	{**pass}:'' (#3385).  An as_pattern's target is refused before it gets
+	here when CPython's invalid_as_pattern has an error of its own for it
+	(___refuseAsTargetAt___:)."
 
 	| tok node |
 	tok := self peek.
-	(tok notNil and: [tok isName]) ifFalse: [
-		SyntaxError signal: 'expected a name to bind at line ',
-			(tok isNil ifTrue: ['?'] ifFalse: [tok line printString])].
+	(tok notNil and: [tok isName]) ifFalse: [^ self ___invalidSyntaxAt___: tok].
 	self advance.
 	node := NameAst new
 		id: (self ___mangle___: tok value asSymbol);
@@ -10309,26 +10380,19 @@ PythonParser >> parseMatchOrPattern [
 
 { #category : 'Grail-parsing - match' }
 PythonParser >> parseMatchPattern [
-	"or_pattern ['as' NAME]"
+	"or_pattern ['as' pattern_capture_target]
+
+	A NAME after ``as'' is the target unless CPython's pattern_capture_target
+	refuses it (___isCaptureTargetAt___:); anything else is the error its
+	invalid_as_pattern raises (___refuseAsTargetAt___:)."
 
 	| tok inner target |
 	tok := self peek.
 	inner := self parseMatchOrPattern.
 	(self atKeyword: 'as') ifFalse: [^inner].
 	self advance.
-	"CPython's invalid_as_pattern: ``_'' cannot be bound, and an expression
-	that is not a name is named."
-	(self peek notNil and: [self peek isName and: [self peek value asString = '_']])
-		ifTrue: [^ self ___syntaxError___: 'cannot use ''_'' as a target' at: self peek].
-	(self peek notNil and: [self peek isName and: [| nxt |
-			nxt := position + 1 <= tokens size ifTrue: [tokens at: position + 1].
-			nxt notNil and: [(nxt isOp: '.') or: [(nxt isOp: '(') or: [nxt isOp: '[']]]]])
-		| (self peek notNil and: [self peek isName not]) ifTrue: [
-			| expr |
-			expr := [self parseExpression] on: SyntaxError do: [:ex | ex return: nil].
-			expr notNil ifTrue: [
-				^ self ___syntaxError___: 'cannot use ' , (self ___exprName___: expr)
-					, ' as pattern target' node: expr]].
+	(self ___isCaptureTargetAt___: position)
+		ifFalse: [^ self ___refuseAsTargetAt___: position].
 	target := self parseMatchCaptureTarget.
 	^MatchAsAst new
 		pattern: inner;
