@@ -16,6 +16,7 @@ TextIOWrapper class >> ___grailAttributesSetByType___ [
 TextIOWrapper class >> ___pythonValueAttrs___ [
 	| attrs |
 	attrs := super ___pythonValueAttrs___.
+	attrs add: #'_CHUNK_SIZE'.
 	attrs add: #buffer.
 	attrs add: #encoding.
 	attrs add: #errors.
