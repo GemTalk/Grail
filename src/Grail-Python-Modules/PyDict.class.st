@@ -276,6 +276,20 @@ PyDict >> compareKey: aKey with: hashKey [
 	propagates).  ``aKey'' is the probe key, ``hashKey'' the stored key."
 
 	aKey == hashKey ifTrue: [^ true].
+	"TWO EXACT STRS: str.__eq__ is code-point equality and runs no user code,
+	so the kernel's code-point primitive answers it here.  The rich-comparison
+	dispatch at the end of this method cost about 0.35 us on every str-keyed
+	dict hit, and about 40% of an import of a module already in sys.modules,
+	which probes sys.modules more than once (#3378).  The kernel string classes
+	only, as CharacterCollection >> ___isExactPyStr___ names them: a str
+	subclass may override __eq__, and a PyStrSurrogate goes the long way as
+	before.  Class tests and no temp, for the frame-size reason below."
+	((aKey class == Unicode7 or: [aKey class == String or: [aKey class == Symbol
+		or: [aKey class == Unicode16 or: [aKey class == Unicode32]]]])
+	and: [hashKey class == Unicode7 or: [hashKey class == String
+		or: [hashKey class == Symbol or: [hashKey class == Unicode16
+		or: [hashKey class == Unicode32]]]]])
+			ifTrue: [^ (aKey codePointCompareTo: hashKey) == 0].
 	"THE FULL HASHES MUST MATCH BEFORE __eq__ IS CONSULTED AT ALL.  Sharing a
 	bucket means the hashes agree modulo tableSize, which is a far weaker thing,
 	and CPython compares the stored me_hash before it will call __eq__.  Without
