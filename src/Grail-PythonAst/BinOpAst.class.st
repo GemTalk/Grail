@@ -115,9 +115,9 @@ BinOpAst >> ___emitSmalltalkOn___: aStream [
 { #category : 'Grail-validation' }
 BinOpAst >> ___foldedLiteral___ [
 	"A complex literal, ``1+2j'' or ``-1-2j'' -- the only sum a pattern
-	admits, which PythonParser >> ___checkComplexLiteral___: has already
-	required of a value pattern and a mapping key.  An f-string's join is not
-	one, whatever its parts (___beAnFStringJoin___)."
+	admits, which PythonParser >> parseMatchLiteral has already required of
+	a value pattern and a mapping key.  An f-string's join is not one,
+	whatever its parts (___beAnFStringJoin___)."
 
 	| real imaginary |
 	self ___isAnFStringJoin___ ifTrue: [^ nil].
