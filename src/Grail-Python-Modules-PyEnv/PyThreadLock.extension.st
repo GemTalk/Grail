@@ -70,6 +70,64 @@ PyThreadLock class >> ___acquireTimeout___: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Introspection' }
+PyThreadLock class >> __module__ [
+	"CPython's lock type is _thread's, ``_thread.lock''."
+
+	^ '_thread'
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyThreadLock class >> __name__ [
+	^ self @env0:== PyThreadLock
+		ifTrue: ['lock']
+		ifFalse: [super __name__]
+
+]
+
+{ #category : 'Grail-Instantiation' }
+PyThreadLock class >> __new__ [
+	"``_thread.LockType()'', which is threading.Lock() (#3390): a fresh,
+	unlocked lock."
+
+	^ self @env0:create
+
+]
+
+{ #category : 'Grail-Instantiation' }
+PyThreadLock class >> __new__: anObject [
+	"``_thread.LockType(x)'' is refused in CPython's words, where object's
+	__new__: read x as the class to make.  An explicit
+	``_thread.LockType.__new__(cls)'' makes one."
+
+	((anObject @env0:isKindOf: Behavior)
+		and: [anObject == self or: [anObject @env0:inheritsFrom: self]])
+			ifTrue: [^ anObject @env0:create].
+	^ TypeError ___signal___: 'lock expected 0 arguments, got 1'
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyThreadLock class >> __qualname__ [
+	^ self @env0:== PyThreadLock
+		ifTrue: ['lock']
+		ifFalse: [super __qualname__]
+
+]
+
+{ #category : 'Grail-Instantiation' }
+PyThreadLock class >> _new: positional kw: keywords [
+	"Keywords, or more than one positional: refused, keywords first, as
+	CPython's lock_new checks them."
+
+	(keywords ~~ nil and: [keywords @env0:notEmpty]) ifTrue: [
+		^ TypeError ___signal___: 'lock() takes no keyword arguments'].
+	^ TypeError ___signal___: 'lock expected 0 arguments, got '
+		@env0:, positional @env0:size @env0:printString
+
+]
+
 { #category : 'Grail-Lock' }
 PyThreadLock >> ___acquireFor___: seconds [
 	"Take the lock, waiting at most seconds: -1 for as long as it takes, 0 for
@@ -93,6 +151,21 @@ PyThreadLock >> __exit__: excType _: excValue _: tb [
 	self @env0:_sem @env0:signal.
 	PyThreadLock @env0:___yieldIfSliceSpent___.
 	^ false
+
+]
+
+{ #category : 'Grail-Introspection' }
+PyThreadLock >> __repr__ [
+	"``<unlocked _thread.lock object at 0x...>'', CPython's words."
+
+	| typeName |
+	typeName := self @env0:class == PyThreadLock
+		ifTrue: ['_thread.lock']
+		ifFalse: [(self @env0:class @env1:___pyAttrLoad___: #'__name__') @env0:asString].
+	^ ('<' @env0:, (self @env0:_sem @env0:isLocked ifTrue: ['locked'] ifFalse: ['unlocked'])
+		@env0:, ' ' @env0:, typeName
+		@env0:, ' object at 0x' @env0:, (self ___pyId___ @env0:printStringRadix: 16) @env0:asLowercase
+		@env0:, '>') @env0:asUnicodeString
 
 ]
 

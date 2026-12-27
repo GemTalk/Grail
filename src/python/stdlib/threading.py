@@ -31,22 +31,34 @@ _new_lock = _thread.allocate_lock
 _spawn = _thread.start_new_thread
 get_ident = _thread.get_ident
 _get_main_thread_ident = _thread._get_main_thread_ident
+_LockType = _thread.LockType
+_CRLock = _thread.RLock
 
 
 def allocate_lock():
     return _new_lock()
 
 
-# ``threading.Lock`` is a factory for the low-level lock (as in CPython, where
-# Lock is just ``_thread.allocate_lock``).
-def Lock():
-    return _new_lock()
+# ``threading.Lock`` is ``_thread``'s lock type, as in CPython 3.13 and later:
+# ``threading.Lock()`` makes one and ``isinstance(x, threading.Lock)`` asks
+# whether x is one.
+Lock = _LockType
 
 
+# GRAIL ADAPTATION: CPython's pure-Python RLock is ``class _RLock``, and
+# ``threading.RLock`` is a factory answering ``_thread.RLock``.  Grail's class
+# keeps the name RLock it had before (#3390): a database holds instances of it
+# (webbrowser's module lock and mock's NonCallableMock._lock until those are
+# redeployed, and any an application committed), a class the source stops
+# defining is refused at import while instances of it remain, and GemStone
+# cannot rename a class.  So the class statement keeps the name, _RLock and
+# _PyRLock are the class, and the factory is bound over the name RLock below
+# it.  Only the class's own __name__ still reads 'RLock'.
 class RLock:
     """A reentrant lock: the owning thread may acquire it repeatedly, and must
     release it the same number of times.  Built over a non-reentrant
-    ``_thread`` lock with owner/count bookkeeping."""
+    ``_thread`` lock with owner/count bookkeeping.  CPython's pure-Python
+    RLock, which RLock() answers only when _thread has none."""
 
     def __init__(self):
         self._block = _new_lock()
@@ -100,6 +112,43 @@ class RLock:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.release()
         return None
+
+
+_RLock = RLock
+_PyRLock = RLock
+
+
+# Not ``def RLock``: a module-level def is a method of the module, so it would
+# be what every read of the name finds, the two lines above included.  And
+# kept: a module function is called through its name, so deleting it would
+# leave RLock with nothing to call.
+def _rlock_factory(*args, **kwargs):
+    """Factory function that returns a new reentrant lock.
+
+    A reentrant lock must be released by the thread that acquired it. Once a
+    thread has acquired a reentrant lock, the same thread may acquire it again
+    without blocking; the thread must release it once for each time it has
+    acquired it.
+
+    """
+    # CPython's factory, word for word: it answers ``_thread.RLock``, whose
+    # private methods (_is_owned, _release_save, _acquire_restore) Condition
+    # uses.  The Python class costs 22 us per acquire and release against 2
+    # for _thread's (#3390).
+    if args or kwargs:
+        import warnings
+        warnings.warn(
+            'Passing arguments to RLock is deprecated and will be removed in 3.15',
+            DeprecationWarning,
+            stacklevel=2,
+        )
+    if _CRLock is None:
+        return _PyRLock(*args, **kwargs)
+    return _CRLock(*args, **kwargs)
+
+
+_rlock_factory.__name__ = _rlock_factory.__qualname__ = 'RLock'
+RLock = _rlock_factory
 
 
 class Thread:

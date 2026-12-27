@@ -7,7 +7,11 @@ in CPython.
 
 CPython's functools does ``from _thread import RLock' and uses one to
 guard the lru_cache bookkeeping, so this is also what
-``functools.RLock' names.
+``functools.RLock' names, and threading.RLock() answers one, as CPython's
+does (#3390).  So it has the private methods Condition uses: _is_owned,
+_release_save, _acquire_restore and _recursion_count.
+
+The owner is the calling Python thread (_caller), not the raw GsProcess.
 
 #dbTransient for the same reason as PyThreadLock: a Semaphore cannot be
 committed, and a freshly-faulted lock is correctly UNLOCKED because lock
@@ -43,15 +47,30 @@ PyThreadRLock class >> value: positional value: keywords [
 ]
 
 { #category : 'Grail-Private' }
+PyThreadRLock >> _caller [
+	"The calling Python THREAD, which is what owns the lock: the process of
+	the thread a generator or coroutine body runs on, not the body's own
+	(importlib class >> ___pythonThreadOf___:), as _thread.get_ident answers
+	it.  So a lock taken in one and released in the other is one owner's, as
+	in CPython, where both are one thread."
+
+	^ importlib ___pythonThreadOf___: GsProcess current
+
+]
+
+{ #category : 'Grail-Private' }
 PyThreadRLock >> _drop [
 	"Leave the lock, signalling the Semaphore only on the outermost exit, and
 	switching threads then if this one has had its slice (PyThreadLock class
-	>> ___yieldIfSliceSpent___)."
+	>> ___yieldIfSliceSpent___).  The refusal is an env-1 send: RuntimeError
+	class has no env-0 ___signal___:, so a release by another thread was a
+	MessageNotUnderstood that killed it, unseen while threading.RLock() was
+	the Python class."
 
 	self _sem.
-	owner == GsProcess current ifFalse: [
+	owner == self _caller ifFalse: [
 		^ (Python at: #RuntimeError)
-			___signal___: 'cannot release un-acquired lock'].
+			@env1:___signal___: 'cannot release un-acquired lock'].
 	count := count - 1.
 	count <= 0 ifTrue: [
 		owner := nil.
@@ -85,7 +104,7 @@ PyThreadRLock >> _take [
 	"Enter the lock, counting re-entry by the thread that already owns it."
 
 	| me |
-	me := GsProcess current.
+	me := self _caller.
 	self _sem.
 	owner == me ifTrue: [count := count + 1. ^ true].
 	sem wait.
@@ -102,7 +121,7 @@ PyThreadRLock >> _take: seconds [
 	Answers whether it entered."
 
 	| me |
-	me := GsProcess current.
+	me := self _caller.
 	self _sem.
 	owner == me ifTrue: [count := count + 1. ^ true].
 	seconds < 0
