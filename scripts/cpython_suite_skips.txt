@@ -773,3 +773,6 @@ test.test_inspect|TestSignatureObject.test_signature_on_builtin_class|reads CPyt
 test.test_inspect|TestSignatureDefinitions.test_faulthandler_module_has_signatures|imports faulthandler, which Grail does not have: out of scope (C, signals)
 test.test_inspect|TestSignatureDefinitions.test_symtable_module_has_signatures|imports symtable, which Grail does not have: out of scope (compiler symbol tables)
 test.test_inspect|TestSignatureDefinitions.test_tracemalloc_module_has_signatures|imports tracemalloc, which Grail does not have: out of scope (C allocator instrumentation)
+# test_socket: a refcount, which Grail does not keep.  The rest of the
+# module's failures are the board's (Unix-domain sockets, #3363).
+test.test_socket|UnbufferedFileObjectClassTestCase.testMakefileCloseSocketDestroy|asserts that closing the makefile() drops sys.getrefcount(sock) by exactly one -- a refcount, which Grail's GC does not keep (its sys.getrefcount answers 1 always, so the drop reads 0).  The release it measures does happen: testMakefileClose, which passes, finds the socket usable after sock.close() until the file closes, and recv() raising OSError after
