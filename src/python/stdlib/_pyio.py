@@ -2788,3 +2788,51 @@ class StringIO(TextIOWrapper):
     def detach(self):
         # This doesn't make sense on StringIO.
         self._unsupported("detach")
+
+
+# GRAIL ADAPTATION: io's buffered and text classes are the ones defined above,
+# under _io's name; _pyio's own names become thin subclasses of them.
+#
+# CPython's io re-exports the C classes of _io (``__module__ == '_io'``) and
+# _pyio defines its own, so ``repr(io.BufferedReader(raw))`` reads
+# ``<_io.BufferedReader>`` and _pyio's reads ``<_pyio.BufferedReader>``.
+# Grail has no C classes: io's ARE these, so one class carried both names and
+# every buffer io made printed ``_pyio`` (#3247: test_socket
+# test_name_closed_socketio, test_io CTextIOWrapperTest.test_repr).  No single
+# __module__ can serve both, since test_io reads each name's module off the
+# class it tests.  So the classes defined above become io's (``__module__ =
+# '_io'``, answered through _GRAIL_IO_CLASSES by io >> ___pyioClass___:), and
+# _pyio's names are rebound to subclasses that carry ``'_pyio'``.
+#
+# Subclasses rather than copies, and in this direction, so that what _pyio's
+# own code builds is still one of io's.  Grail's open() falls through to
+# _pyio.open for an opener or an os.open descriptor, and the file it answers
+# must stay an io.BufferedReader.  The methods above that name a class --
+# BufferedRandom's ``BufferedReader.read(self, size)`` -- now find _pyio's
+# subclass, which inherits the same method, so they work on either.
+_GRAIL_IO_CLASSES = {}
+
+
+def _grail_pyio_subclass(name):
+    base = globals()[name]
+    _GRAIL_IO_CLASSES[name] = base
+    base.__module__ = '_io'
+    sub = type(base)(name, (base,),
+                     {'__module__': '_pyio', '__qualname__': name,
+                      '__doc__': base.__doc__})
+    globals()[name] = sub
+
+
+for _name in ('BufferedReader', 'BufferedWriter', 'BufferedRandom',
+              'BufferedRWPair', 'IncrementalNewlineDecoder', 'TextIOWrapper'):
+    _grail_pyio_subclass(_name)
+del _name, _grail_pyio_subclass
+# _pyio's BufferedRandom is still one of _pyio's readers and writers, and its
+# StringIO one of its TextIOWrappers, as in CPython: registered, not
+# rebuilt.  An extra base would copy the reader's and writer's methods over
+# BufferedRandom's own (Grail merges a second base by copying), and StringIO's
+# __init__ calls ``super(StringIO, self)`` by name, so a class rebuilt under
+# that name would run the original __init__ twice.
+BufferedReader.register(BufferedRandom)
+BufferedWriter.register(BufferedRandom)
+TextIOWrapper.register(StringIO)

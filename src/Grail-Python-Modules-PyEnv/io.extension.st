@@ -2,7 +2,16 @@ Extension { #name : 'io' }
 
 { #category : 'Grail-Pure-Python Layer' }
 io >> ___pyioClass___: aName [
-	"One named class out of _pyio.
+	"The class io answers for aName, out of _pyio.
+
+	For the six that CPython's io takes from _io -- the Buffered* classes,
+	IncrementalNewlineDecoder and TextIOWrapper -- that is NOT the class
+	_pyio's name holds.  _pyio defines each one under _io's name and rebinds
+	its own name to a subclass carrying ``_pyio'', so that io's instances
+	print ``<_io.BufferedReader>'' and _pyio's ``<_pyio.BufferedReader>''
+	as in CPython (#3247; the GRAIL ADAPTATION at the end of _pyio.py).
+	io's are kept in _pyio's _GRAIL_IO_CLASSES.  The other names, the ABCs
+	IOBase and the rest, are still one class in both modules here.
 
 	NOT cached into this module's dict.  The dict is PERSISTENT and the
 	classes _pyio defines are rebuilt whenever the canonical generation
@@ -10,7 +19,26 @@ io >> ___pyioClass___: aName [
 	still answering reads.  sys.modules already caches the module itself
 	per session, which is where the cost actually is."
 
-	^ self ___pyioModule___ @env1:___pyAttrLoad___: aName
+	^ self ___pyioClass___: aName in: self ___pyioModule___
+
+]
+
+{ #category : 'Grail-Pure-Python Layer' }
+io >> ___pyioClass___: aName in: aPyioModule [
+	"The class io answers for aName, out of aPyioModule: see
+	___pyioClass___:.  Takes the module so ___registerGrailStreams___: can
+	ask while ___pyioModule___ is still loading it.
+
+	_pyio's own body reads io.IOBase while it runs, before the table at its
+	end exists, and until then each of its names is still io's class: so no
+	table answers the name _pyio holds."
+
+	| table own |
+	table := aPyioModule ___globalAt___: #'_GRAIL_IO_CLASSES' otherwise: [nil].
+	table == nil ifFalse: [
+		own := table @env1:get: aName @env0:asString _: None.
+		own == None ifFalse: [^ own]].
+	^ aPyioModule @env1:___pyAttrLoad___: aName
 
 ]
 
@@ -70,8 +98,9 @@ io >> ___registerGrailStreams___: aPyioModule [
 	So every class of file is registered as what CPython's is, through the
 	bases they share as CPython's do: TextIOWrapper's as a TextIOBase,
 	FileIO's as a RawIOBase, the buffered classes' as a BufferedIOBase, and
-	theirs as an IOBase -- and each buffered class as _pyio's class of the
-	same name, which io.BufferedReader is here.  The buffered
+	theirs as an IOBase -- and each buffered class as io's class of the
+	same name, the one _pyio defines for io (___pyioClass___:in:), not
+	the subclass _pyio's name holds.  The buffered
 	classes stood in for by FileIO until open() answered them (#2782), and
 	FileIO could not be registered as buffered: TextIOWrapper was its
 	subclass, so every text file would have claimed to be binary as well.
@@ -90,12 +119,12 @@ io >> ___registerGrailStreams___: aPyioModule [
 	  bb @env1:register: BytesIO.
 	  bb @env1:register: GrailBufferedIOBase.
 	  #(#BufferedReader #BufferedWriter #BufferedRandom) @env0:do: [:name |
-		(aPyioModule @env1:___pyAttrLoad___: name)
+		(self ___pyioClass___: name in: aPyioModule)
 			@env1:register: (Python @env0:at: name)].
 	  bb @env1:register: PyConsoleBuffer.
-	  (aPyioModule @env1:___pyAttrLoad___: #'BufferedReader')
+	  (self ___pyioClass___: #'BufferedReader' in: aPyioModule)
 		@env1:register: PyConsoleBufferedReader.
-	  (aPyioModule @env1:___pyAttrLoad___: #'BufferedWriter')
+	  (self ___pyioClass___: #'BufferedWriter' in: aPyioModule)
 		@env1:register: PyConsoleBufferedWriter.
 	  (aPyioModule @env1:___pyAttrLoad___: #'RawIOBase') @env1:register: GrailRawIOBase.
 	  ib := aPyioModule @env1:___pyAttrLoad___: #'IOBase'.
