@@ -626,6 +626,16 @@ _socket >> initialize [
 	self @env0:at: #SO_SNDTIMEO put: 21.
 	self @env0:at: #SO_ACCEPTCONN put: 30.
 
+	"--- control-message types.  SCM_RIGHTS is 1 on Linux and Darwin alike.
+	Grail passes no descriptors -- sendmsg() refuses any ancillary data
+	with EOPNOTSUPP (_grail_socket_msg) -- but CPython names it wherever
+	sendmsg() exists, and code reads it before sending: socket.send_fds()
+	and test_socket's test_sendmsg_reentrant_ancillary_mutation got
+	AttributeError where CPython's OSError was due.  Unlike AF_UNIX
+	(#3112) naming it opens no path that cannot work: passing descriptors
+	needs a Unix-domain socket first, and _socket has none (#3363)."
+	self @env0:at: #SCM_RIGHTS put: 1.
+
 	"--- protocols"
 	self @env0:at: #IPPROTO_IP put: 0.
 	self @env0:at: #IPPROTO_ICMP put: 1.

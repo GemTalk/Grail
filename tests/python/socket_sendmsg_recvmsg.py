@@ -6,7 +6,7 @@ GsSocket has no sendmsg() or recvmsg().  Without ancillary data none is
 needed: sendmsg is a gather write, recvmsg a read that also reports the sender
 and whether a datagram was cut short (MSG_TRUNC), recvmsg_into a scatter read,
 and the two macros are arithmetic.  Ancillary data is still refused, which
-RawSocketTestCase pins; nothing here sends any.
+RawSocketTestCase pins; the one row that sends any is the SCM_RIGHTS refusal.
 
 It also checks send() under a timeout: CPython waits up to the timeout for
 room and raises TimeoutError.  Grail's send() wrote every byte with no bound,
@@ -495,6 +495,34 @@ t('CMSG_LEN and CMSG_SPACE limits and argument types', macro_limits)
 t('MSG_TRUNC, MSG_CTRUNC and MSG_EOR beside MSG_PEEK and MSG_DONTWAIT', flag_members)
 
 
+def scm_rights_refused():
+    # test_socket's test_sendmsg_reentrant_ancillary_mutation: SCM_RIGHTS is
+    # named, and descriptors sendmsg() cannot pass raise OSError (CPython's
+    # EBADF for the bogus fd 0x78787878, Grail's EOPNOTSUPP for any) after
+    # an __index__ has emptied the list it was handed.
+    class Mut:
+        def __index__(self):
+            seq.clear()
+            return socket.SCM_RIGHTS
+
+    seq = [(socket.SOL_SOCKET, Mut(), b'xxxx'),
+           (socket.SOL_SOCKET, socket.SCM_RIGHTS, b'xxxx')]
+    left, right = socket.socketpair()
+    try:
+        try:
+            left.sendmsg([b'x'], seq)
+            outcome = 'sent'
+        except OSError:
+            outcome = 'OSError'
+        return socket.SCM_RIGHTS, outcome, len(seq)
+    finally:
+        left.close()
+        right.close()
+
+
+t('SCM_RIGHTS ancillary data whose __index__ empties the list', scm_rights_refused)
+
+
 def mismatches():
     """The rows that differ from CPython's, as 'label: got X, CPython Y'."""
     return ['%s: got %s, CPython %s' % (k, r.get(k), v)
@@ -505,6 +533,7 @@ EXPECTED = {
     'CMSG_LEN and CMSG_SPACE limits and argument types': '[True, \'OverflowError: CMSG_LEN() argument out of range\', \'OverflowError: CMSG_LEN() argument out of range\', \'OverflowError: CMSG_LEN() argument out of range\', \'OverflowError: Python int too large to convert to C ssize_t\', "TypeError: \'float\' object cannot be interpreted as an integer", "TypeError: \'str\' object cannot be interpreted as an integer", True, \'OverflowError: CMSG_SPACE() argument out of range\', \'OverflowError: CMSG_SPACE() argument out of range\', \'OverflowError: CMSG_SPACE() argument out of range\', \'OverflowError: Python int too large to convert to C ssize_t\', "TypeError: \'float\' object cannot be interpreted as an integer", "TypeError: \'str\' object cannot be interpreted as an integer"]',
     'CMSG_LEN and CMSG_SPACE relations': '(True, True, True, True, True)',
     'MSG_TRUNC, MSG_CTRUNC and MSG_EOR beside MSG_PEEK and MSG_DONTWAIT': "(['MsgFlag', 'MsgFlag', 'MsgFlag', 'MsgFlag', 'MsgFlag'], True, ['MSG_TRUNC', 'MSG_CTRUNC', 'MSG_EOR', 'MSG_PEEK', 'MSG_DONTWAIT'])",
+    'SCM_RIGHTS ancillary data whose __index__ empties the list': "(1, 'OSError', 0)",
     'TCP recvmsg after the peer closed': "(b'', [])",
     'TCP recvmsg of a whole message': "(b'abcdefghijklmnopqrstuvwxyz01234', [], (False, False))",
     'TCP recvmsg under a timeout with nothing to read': 'TimeoutError: timed out',

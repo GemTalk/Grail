@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 SocketSendmsgRecvmsgTestCase >> fixtureCheckCount [
 
-	^ 58
+	^ 59
 
 ]
 
