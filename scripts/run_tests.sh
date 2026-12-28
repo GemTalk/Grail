@@ -828,6 +828,14 @@ timed "function-defaults-bind" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/s
 # source replaces the record, and forgetting the module drops it. Commits.
 timed "deployed-function-names" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runDeployedFunctionNamesTest.gs < /dev/null || EXIT=$?
 
+# ...and one IDENTITY per function in every session (#3033): a module built
+# against a committed one holds the handle a later session's ``a.f'' answers
+# (b.f is a.f, os.path.exists is genericpath.exists, a stdlib census with no
+# pair that differs), after a rebuild too, with rebinding still seen by a bare
+# call; and a repr() of a committed dataclass, recursive_repr class, deque,
+# defaultdict or ast node leaves nothing to commit (#2939). Commits.
+timed "committed-handles" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runCommittedHandlesTest.gs < /dev/null || EXIT=$?
+
 # ...and one __annotations__ dict per function per session (#2922): the same
 # dict on every read, a key added to it kept, and neither the read nor the
 # change written to the committed module -- a later session starts from the

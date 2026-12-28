@@ -464,8 +464,12 @@ class AST:
 # CPython's output too.  The guard against a cycle is per thread, as CPython's
 # Py_ReprEnter is: another thread's repr of the same node is not a recursion.
 from _thread import get_ident as _get_ident
+from _grail_session import SessionDict as _SessionDict
 
-_repr_running = set()
+# Per SESSION, not a module-level set (#2939): a deployed ast module commits
+# its globals, so every repr() wrote the committed set and a session that only
+# read had something to commit.
+_repr_running = _SessionDict('ast._repr_running')
 
 
 def _repr_max_depth(node, depth):
@@ -475,7 +479,7 @@ def _repr_max_depth(node, depth):
     key = id(node), _get_ident()
     if key in _repr_running:
         return '%s(...)' % name
-    _repr_running.add(key)
+    _repr_running[key] = True
     try:
         fields = type(node)._fields
         if len(fields) == 0:
@@ -492,7 +496,7 @@ def _repr_max_depth(node, depth):
             shown.append('%s=%s' % (field, text))
         return '%s(%s)' % (name, ', '.join(shown))
     finally:
-        _repr_running.discard(key)
+        _repr_running.pop(key, None)
 
 
 def _repr_list(value, depth):
