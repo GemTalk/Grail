@@ -515,8 +515,33 @@ GrailIOBase >> __exit__: a _: b _: c [
 
 ]
 
+{ #category : 'Grail-Serialization' }
+GrailIOBase >> __getstate__ [
+	"_PyIOBase_cannot_pickle (Modules/_io/iobase.c): CPython's FileIO,
+	buffered and text files refuse pickling with a TypeError naming their
+	type.  Grail's default reduction pickled the file's instance variables
+	instead and failed on its GsFile, with a PicklingError (test_io
+	test_pickling).  A subclass that defines __getstate__ pickles as it says,
+	as in CPython."
+
+	| name |
+	name := [((self @env1:__class__) ___pyAttrLoad___: #'__name__') @env0:asString]
+		@env0:on: AbstractException
+		do: [:ex | ex @env0:return: self @env0:class @env0:name @env0:asString].
+	^ TypeError ___signal___: 'cannot pickle ''' @env0:, name @env0:, ''' instances'
+
+]
+
 { #category : 'Grail-Iter protocol' }
 GrailIOBase >> __iter__ [
+	"iobase_iter (Modules/_io/iobase.c): a closed file refuses with
+	ValueError, and IOBase's message, with its full stop, whatever the class.
+	This answered the file, and only the first next() found it closed
+	(test_io test_io_after_close)."
+
+	(self @env0:dynamicInstVarAt: #_closed) == true ifTrue: [
+		^ ValueError ___signal___: 'I/O operation on closed file.'].
+	self _checkOpen.
 	^ self
 
 ]

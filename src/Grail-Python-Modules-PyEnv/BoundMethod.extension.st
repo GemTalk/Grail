@@ -119,6 +119,12 @@ BoundMethod class >> ___forAttrRead___: aReceiver selector: aSymbol [
 	(((aReceiver == module) or: [aReceiver @env0:inheritsFrom: module])
 		and: [(aReceiver ___pythonClassDefines: #'__new__') not])
 			ifTrue: [^ self ___moduleStaticNew___].
+	"io.TextIOWrapper's likewise: its ``__new__:'' family is the class-call
+	constructor, whose argument is the BUFFER.  TextIOWrapper class >>
+	___textStaticNew:kw: takes cls first and only allocates."
+	(aReceiver == TextIOWrapper
+		and: [(aReceiver ___pythonClassDefines: #'__new__') not])
+			ifTrue: [^ self ___textIOStaticNew___].
 	"A built-in CPython writes in Python with no __new__ reads object's, even
 	when its native class side reaches a constructor (Object class >>
 	___grailReadsObjectNew___)."
@@ -454,6 +460,22 @@ BoundMethod class >> ___new__: positional kw: kwargs [
 		@env0:, (positional @env0:size @env0:> 1
 			ifTrue: [(positional @env0:at: 2) ___pyTypeNameForError___]
 			ifFalse: ['nothing'])
+
+]
+
+{ #category : 'Grail-Instance Creation' }
+BoundMethod class >> ___textIOStaticNew___ [
+	"``io.TextIOWrapper.__new__'', bound to TextIOWrapper, every call reaching
+	TextIOWrapper class >> ___textStaticNew:kw:, cls first.  One handle per
+	session, as ___moduleStaticNew___ is."
+
+	| st h |
+	st := SessionTemps @env0:current.
+	h := st @env0:at: #'GrailTextIOStaticNew' otherwise: nil.
+	h == nil ifTrue: [
+		h := self receiver: TextIOWrapper selector: #'__new__' everyCallTo: #'___textStaticNew:kw:'.
+		st @env0:at: #'GrailTextIOStaticNew' put: h].
+	^ h
 
 ]
 
