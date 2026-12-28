@@ -111,7 +111,11 @@ def _first_line(err):
     except Exception:
         return ''
     lines = [ln for ln in text.splitlines() if ln.strip()]
-    return lines[-1][:200] if lines else ''
+    line = lines[-1][:200] if lines else ''
+    # A lone surrogate (a message quoting '\udcfe') cannot become a String
+    # on the Smalltalk side, and run_one_cpython_module.gs dropped the whole
+    # detail: the test was counted, and nothing said which it was.
+    return line.encode('utf-8', 'backslashreplace').decode('utf-8')
 
 
 def detail_full(tc):

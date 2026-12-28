@@ -82,6 +82,74 @@ GrailIOBase >> ___checkDescriptor___ [
 
 ]
 
+{ #category : 'Grail-State' }
+GrailIOBase >> ___closeLayers___ [
+	"close() once it has flushed.  A file opened over a borrowed descriptor
+	with closefd=False leaves the GsFile to its owner.
+
+	A file whose descriptor was closed underneath still closes, and then
+	reports EBADF: CPython's close(2) fails after the file has let go of the
+	descriptor, so a second close() is quiet.
+
+	Closing any layer closes them all -- a text file, its buffer, the buffer's
+	raw file (___layers___) -- as in CPython, where each closes the one under
+	it and answers closed by asking it."
+
+	| state gsfile layers owners fd owner lostDescriptor |
+	state := self @env0:dynamicInstVarAt: #_closed.
+	state == true ifTrue: [^ None].
+	state == #detached ifTrue: [
+		^ ValueError ___signal___: self @env0:class ___detachedMessage].
+	gsfile := self @env0:dynamicInstVarAt: #_gsfile.
+	layers := self ___layers___.
+	owners := SessionTemps @env0:current @env0:at: #'Grail_io_fd_owners' ifAbsent: [nil].
+	owners == nil ifFalse: [
+		fd := gsfile @env0:fileDescriptor.
+		(fd isKindOf: SmallInteger) ifTrue: [
+			owner := owners @env0:at: fd ifAbsent: [nil].
+			(owner == self @env0:or: [owner ~~ nil @env0:and: [layers ~~ nil
+				@env0:and: [layers @env0:includes: owner]]])
+					ifTrue: [owners @env0:removeKey: fd]]].
+	lostDescriptor := self ___descriptorIsClosed___.
+	(self @env0:dynamicInstVarAt: #_closefd) == false ifFalse: [gsfile @env0:close].
+	self @env0:dynamicInstVarAt: #_closed put: true.
+	layers == nil ifFalse: [
+		layers @env0:do: [:each | each @env0:dynamicInstVarAt: #_closed put: true]].
+	(lostDescriptor @env0:and: [(self @env0:dynamicInstVarAt: #_closefd) ~~ false])
+		ifTrue: [^ os instance ___signalErrno: 9].
+	^ None
+
+]
+
+{ #category : 'Grail-Finalization' }
+GrailIOBase >> ___deallocWarn___: aSource [
+	"CPython's fileio_dealloc_warn, for a file collected open: ``ResourceWarning:
+	unclosed file <repr>'', naming aSource -- the outermost file, which a
+	buffered or text file passes down -- when this one would close its
+	descriptor.  One opened with closefd=False, or already closed, is quiet.
+	The warning cannot escape into the code that reached the collection."
+
+	| state |
+	state := self @env0:dynamicInstVarAt: #_closed.
+	state == false ifFalse: [^ None].
+	(self @env0:dynamicInstVarAt: #_closefd) == false ifTrue: [^ None].
+	[ | wmClass |
+		wmClass := Python @env0:at: #warnings otherwise: nil.
+		wmClass == nil ifFalse: [
+			wmClass instance
+				___warn___: 'unclosed file ' @env0:, ((builtins @env1:instance) @env1:repr: aSource) @env0:asString
+				category: ResourceWarning
+				stacklevel: 1]]
+		@env0:on: AbstractException
+		do: [:ex |
+			((ex @env0:isKindOf: AlmostOutOfStack)
+				or: [ex @env0:isKindOf: AlmostOutOfStackError])
+					ifTrue: [ex @env0:pass].
+			ex @env0:return: nil].
+	^ None
+
+]
+
 { #category : 'Grail-Private' }
 GrailIOBase >> ___descriptorIsClosed___ [
 	"Whether the descriptor under this file was closed while the file stayed
@@ -129,7 +197,8 @@ GrailIOBase >> ___initGsFile___: gsfile name: aName mode: aMode readable: isRead
 	self @env0:dynamicInstVarAt: #_readable put: isReadable.
 	self @env0:dynamicInstVarAt: #_writable put: isWritable.
 	self @env0:dynamicInstVarAt: #_fileno put: gsfile @env0:fileDescriptor.
-	^ self
+	"Watched, so that a file collected open warns and closes (__del__)."
+	^ self ___grailWatchForDel___
 
 ]
 
@@ -393,6 +462,35 @@ GrailIOBase >> ___withReprGuard___: aBlock [
 
 ]
 
+{ #category : 'Grail-Finalization' }
+GrailIOBase >> __del__ [
+	"CPython's IOBase finalizer (iobase_finalize; _pyio's IOBase.__del__): a
+	file collected open says so with a ResourceWarning (___deallocWarn___:)
+	and is closed through its close attribute, so a subclass's close runs,
+	and flush with it.  A file that cannot say whether it is closed -- a
+	detached one -- is left alone, as CPython leaves one whose ``closed''
+	raises.  Watched from ___initGsFile___:name:mode:readable:writable:.
+
+	CPython's destructor runs when the last reference goes; Grail's at the
+	collection that finds the file dead (Object >> ___grailWatchForDel___),
+	after that of anything that died with it and refers to it, such as the
+	buffer over a raw file (FinalizerEphemeron class >> _referrerFirst:)."
+
+	| closed |
+	closed := [(self ___pyAttrLoad___: #closed) ___isTruthy___]
+		@env0:on: AbstractException
+		do: [:ex |
+			((ex @env0:isKindOf: AlmostOutOfStack)
+				or: [ex @env0:isKindOf: AlmostOutOfStackError])
+					ifTrue: [ex @env0:pass].
+			ex @env0:return: true].
+	closed ifTrue: [^ None].
+	self ___deallocWarn___: self.
+	(self ___pyAttrLoad___: #close) ___pyCallValue___: #() kw: nil.
+	^ None
+
+]
+
 { #category : 'Grail-Attribute Access' }
 GrailIOBase >> __delattr__: name [
 	"A read-only attribute cannot be deleted either: CPython's getset with no
@@ -417,8 +515,33 @@ GrailIOBase >> __exit__: a _: b _: c [
 
 ]
 
+{ #category : 'Grail-Serialization' }
+GrailIOBase >> __getstate__ [
+	"_PyIOBase_cannot_pickle (Modules/_io/iobase.c): CPython's FileIO,
+	buffered and text files refuse pickling with a TypeError naming their
+	type.  Grail's default reduction pickled the file's instance variables
+	instead and failed on its GsFile, with a PicklingError (test_io
+	test_pickling).  A subclass that defines __getstate__ pickles as it says,
+	as in CPython."
+
+	| name |
+	name := [((self @env1:__class__) ___pyAttrLoad___: #'__name__') @env0:asString]
+		@env0:on: AbstractException
+		do: [:ex | ex @env0:return: self @env0:class @env0:name @env0:asString].
+	^ TypeError ___signal___: 'cannot pickle ''' @env0:, name @env0:, ''' instances'
+
+]
+
 { #category : 'Grail-Iter protocol' }
 GrailIOBase >> __iter__ [
+	"iobase_iter (Modules/_io/iobase.c): a closed file refuses with
+	ValueError, and IOBase's message, with its full stop, whatever the class.
+	This answered the file, and only the first next() found it closed
+	(test_io test_io_after_close)."
+
+	(self @env0:dynamicInstVarAt: #_closed) == true ifTrue: [
+		^ ValueError ___signal___: 'I/O operation on closed file.'].
+	self _checkOpen.
 	^ self
 
 ]
@@ -559,40 +682,25 @@ GrailIOBase >> _remaining [
 
 { #category : 'Grail-State' }
 GrailIOBase >> close [
-	"Idempotent, like CPython.  A file opened over a borrowed descriptor
-	with closefd=False leaves the GsFile to its owner.
+	"Idempotent, like CPython.  It flushes first, as CPython's IOBase.close
+	does (iobase_close): through the attribute, so a subclass's flush runs,
+	or one set on the instance -- test_io's check_flush_error_on_close sets
+	one that raises.  Whatever flush raises propagates, and the file is
+	closed all the same.  A file whose descriptor was closed underneath has
+	nothing to flush to.  ___closeLayers___ does the closing."
 
-	A file whose descriptor was closed underneath still closes, and then
-	reports EBADF: CPython's close(2) fails after the file has let go of the
-	descriptor, so a second close() is quiet.
-
-	Closing any layer closes them all -- a text file, its buffer, the buffer's
-	raw file (___layers___) -- as in CPython, where each closes the one under
-	it and answers closed by asking it."
-
-	| state gsfile layers owners fd owner lostDescriptor |
+	| state |
 	state := self @env0:dynamicInstVarAt: #_closed.
 	state == true ifTrue: [^ None].
 	state == #detached ifTrue: [
 		^ ValueError ___signal___: self @env0:class ___detachedMessage].
-	gsfile := self @env0:dynamicInstVarAt: #_gsfile.
-	layers := self ___layers___.
-	owners := SessionTemps @env0:current @env0:at: #'Grail_io_fd_owners' ifAbsent: [nil].
-	owners == nil ifFalse: [
-		fd := gsfile @env0:fileDescriptor.
-		(fd isKindOf: SmallInteger) ifTrue: [
-			owner := owners @env0:at: fd ifAbsent: [nil].
-			(owner == self @env0:or: [owner ~~ nil @env0:and: [layers ~~ nil
-				@env0:and: [layers @env0:includes: owner]]])
-					ifTrue: [owners @env0:removeKey: fd]]].
-	lostDescriptor := self ___descriptorIsClosed___.
-	(self @env0:dynamicInstVarAt: #_closefd) == false ifFalse: [gsfile @env0:close].
-	self @env0:dynamicInstVarAt: #_closed put: true.
-	layers == nil ifFalse: [
-		layers @env0:do: [:each | each @env0:dynamicInstVarAt: #_closed put: true]].
-	(lostDescriptor @env0:and: [(self @env0:dynamicInstVarAt: #_closefd) ~~ false])
-		ifTrue: [^ os instance ___signalErrno: 9].
-	^ None
+	self ___descriptorIsClosed___ ifFalse: [
+		[(self ___pyAttrLoad___: #flush) ___pyCallValue___: #() kw: nil]
+			@env0:ifCurtailed: [
+				[self ___closeLayers___]
+					@env0:on: AbstractException
+					do: [:ex | ex @env0:return: nil]]].
+	^ self ___closeLayers___
 
 ]
 

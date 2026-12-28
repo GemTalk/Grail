@@ -66,6 +66,11 @@ test.test_dynamic|RebindBuiltinsTests.test_load_global_specialization_failure_ke
 test.test_dynamic|TestTracing.test_after_specialization|turns on sys.settrace from inside __del__ so the tracer arrives between a CPython specialized instruction and its guard -- needs refcount-exact __del__ timing AND bytecode specialization, neither of which exists on a non-refcounted VM with no bytecode. It currently reports as a pass, which is worse than a skip: nothing it targets is being exercised.
 test.test_positional_only_arg|PositionalOnlyTestCase.test_annotations_constant_fold|asserts CPython's CONSTANT FOLDER ran, by disassembling the nested __annotate__ code object and requiring IS_OP 1 with no UNARY_NOT. Grail keeps no bytecode, so there is no optimizer output to inspect and dis.get_instructions() refuses by design ("nothing to disassemble"). It errors earlier than that, at StopIteration: g.__code__.co_consts holds only 'f' where CPython also holds '__annotate__' -- PEP 649 lazy annotations, a separate divergence that this skip does NOT stand in for, since even a faithful __annotate__ would carry no opcodes to assert on.
 test.test_fstring|TestCase.test_fstring_without_formatting_bytecode|asserts that an f-string with no fields compiles to the SAME BYTECODE as the plain string (gh-99606), by comparing dis.get_instructions() of the two. Grail keeps no bytecode, so dis.get_instructions() refuses by design ("nothing to disassemble"). The property itself holds: a field-less f-string folds to the same string constant at parse time (PythonParser >> parseFStringLiteral) -- there are just no opcodes to compare.
+# test_pydoc's test_synopsis_sourceless reads the synopsis of os from os's own
+# .pyc.  Grail's os is a built-in module class: it has no source, no .pyc and
+# no docstring.  pydoc.synopsis of a sourceless .pyc itself works, checked on
+# a module of its own by tests/python/pyc_source_loader.py.
+test.test_pydoc|PydocDocTest.test_synopsis_sourceless|asks pydoc.synopsis for os.__spec__.cached and compares the first line of os.__doc__; Grail's os is a built-in module class, so both are None. The synopsis of a sourceless .pyc is checked on a module of its own by tests/python/pyc_source_loader.py
 # test_patma's TestTracing records the line events sys.settrace delivers while
 # a match statement runs, to check which case lines CPython visits.  Grail's
 # sys.settrace accepts a trace function and never calls it (sys >> settrace:),
@@ -660,6 +665,20 @@ test.test_io|CBufferedRandomTest.test_recursive_repr|native code only (#3324): t
 test.test_io|PyBufferedRandomTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
 test.test_io|CTextIOWrapperTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
 test.test_io|PyTextIOWrapperTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
+
+# test_io: an error from a destructor, caught as it happens.  Each wraps a raw
+# file whose close() raises, drops the wrapper inside
+# support.catch_unraisable_exception(), and asks for the OSError there.  Grail
+# runs __del__ at a collection, not at refcount zero (Object >>
+# ___grailWatchForDel___), so the block has ended first.
+test.test_io|CBufferedReaderTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|PyBufferedReaderTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|CBufferedWriterTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|PyBufferedWriterTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|CBufferedRandomTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|PyBufferedRandomTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|CTextIOWrapperTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|PyTextIOWrapperTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
 
 # --- test_annotationlib: CPython's fake-globals re-execution -----------------
 # CPython's compiler-generated __annotate__ supports only VALUE.  annotationlib

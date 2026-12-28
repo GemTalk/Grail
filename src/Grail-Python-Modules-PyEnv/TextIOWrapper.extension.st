@@ -87,6 +87,35 @@ TextIOWrapper class >> ___notOpenForWritingMessage [
 
 ]
 
+{ #category : 'Grail-Opening' }
+TextIOWrapper class >> ___textStaticNew: positional kw: kwargs [
+	"CPython's ``TextIOWrapper.__new__(cls, *args, **kwargs)'', called
+	EXPLICITLY with the class to build first.  It only allocates: the wrapper
+	it answers is uninitialized until __init__ gives it a buffer, and every
+	argument after cls is ignored.  CPython's TextIOWrapper defines no
+	__new__ of its own, so this is object.__new__, with its messages.
+
+	The class-side ``__new__:'' family above cannot serve that call: it is the
+	class-call CONSTRUCTOR, whose first argument is the BUFFER, so
+	``io.TextIOWrapper.__new__(io.TextIOWrapper)'' wrapped the class itself
+	and failed inside __init__ (test_io CTextIOWrapperTest test_uninitialized
+	and test_initialization).  The wrapper allocated is _pyio's TextIOWrapper,
+	the class ``io.TextIOWrapper(buffer)'' builds (___constructText___:kw:).
+
+	Reached through the __new__ that reading it from io.TextIOWrapper answers
+	(BoundMethod class >> ___forAttrRead___:selector:), as module class >>
+	___moduleStaticNew:kw: is for modules."
+
+	| cls |
+	(positional @env0:isNil or: [positional @env0:isEmpty]) ifTrue: [
+		^ TypeError ___signal___: 'object.__new__(): not enough arguments'].
+	cls := positional @env0:at: 1.
+	cls == TextIOWrapper ifTrue: [
+		cls := (io instance) ___pyioClass___: #'TextIOWrapper'].
+	^ object @env1:__new__: cls
+
+]
+
 { #category : 'Grail-Class Methods' }
 TextIOWrapper class >> __instancecheck__: anObject [
 	"isinstance(x, io.TextIOWrapper) for a TextIOWrapper over a BUFFER.
@@ -277,10 +306,15 @@ TextIOWrapper >> ___ioSeek___: pos whence: whence [
 	where @env0:= 1 ifTrue: [
 		(pos __eq__: 0) ___isTruthy___ ifFalse: [
 			^ UnsupportedOperation ___signal___: 'can''t do nonzero cur-relative seeks'].
+		"C's asks tell() for the position, which refuses while iteration has
+		telling turned off (__next__)."
+		(self @env0:dynamicInstVarAt: #_telling) == false ifTrue: [
+			^ OSError ___signal___: 'telling position disabled by next() call'].
 		^ super ___ioSeek___: 0 whence: 1].
 	where @env0:= 2 ifTrue: [
 		(pos __eq__: 0) ___isTruthy___ ifFalse: [
 			^ UnsupportedOperation ___signal___: 'can''t do nonzero end-relative seeks'].
+		self @env0:dynamicInstVarAt: #_telling put: true.
 		^ super ___ioSeek___: 0 whence: 2].
 	where @env0:= 0 ifFalse: [
 		^ ValueError ___signal___: 'invalid whence (' @env0:, where @env0:printString
@@ -292,6 +326,8 @@ TextIOWrapper >> ___ioSeek___: pos whence: whence [
 		ifFalse: [(pos @env0:class @env0:whichClassIncludesSelector: #__int__ environmentId: 1) == nil
 			ifTrue: [pos ___asIndex___]
 			ifFalse: [pos __int__]].
+	"C's flushes first, which turns telling back on (flush)."
+	self @env0:dynamicInstVarAt: #_telling put: true.
 	super ___ioSeek___: cookie whence: 0.
 	^ pos
 
@@ -414,6 +450,24 @@ TextIOWrapper >> __delattr__: name [
 		^ AttributeError ___signal___: 'attribute ''_CHUNK_SIZE'' of '''
 			@env0:, self ___pyTypeNameForError___ @env0:asString @env0:, ''' objects cannot be deleted'].
 	^ super __delattr__: name
+
+]
+
+{ #category : 'Grail-Iter protocol' }
+TextIOWrapper >> __next__ [
+	"textiowrapper_iternext (Modules/_io/textio.c): iterating turns tell()
+	off, since a line read ahead leaves the file's position past it, and a
+	line that comes back empty -- the end of the file -- turns it on again.
+	CPython's tell() refuses meanwhile, and Grail's answered the position of
+	the read-ahead (test_io test_telling)."
+
+	| line |
+	self @env0:dynamicInstVarAt: #_telling put: false.
+	line := self readline.
+	line @env0:isEmpty ifTrue: [
+		self @env0:dynamicInstVarAt: #_telling put: true.
+		^ StopIteration ___signal___: ''].
+	^ line
 
 ]
 
@@ -559,6 +613,17 @@ TextIOWrapper >> errors [
 
 ]
 
+{ #category : 'Grail-Writing' }
+TextIOWrapper >> flush [
+	"GrailIOBase's, and it turns telling back on, as CPython's flush() does
+	(telling = seekable): iteration left early has no read-ahead once the
+	file is flushed (__next__)."
+
+	self @env0:dynamicInstVarAt: #_telling put: true.
+	^ super flush
+
+]
+
 { #category : 'Grail-State' }
 TextIOWrapper >> line_buffering [
 
@@ -588,6 +653,19 @@ TextIOWrapper >> newlines [
 		kinds @env0:add: (String @env0:with: Character @env0:cr with: Character @env0:lf)].
 	kinds @env0:size @env0:= 1 ifTrue: [^ kinds @env0:first].
 	^ tuple @env0:withAll: kinds @env0:asArray
+
+]
+
+{ #category : 'Grail-Position' }
+TextIOWrapper >> tell [
+	"GrailIOBase's, except while iteration has turned telling off
+	(__next__): OSError, as CPython's, after the closed check that comes
+	first in textio.c."
+
+	self _checkOpen.
+	(self @env0:dynamicInstVarAt: #_telling) == false ifTrue: [
+		^ OSError ___signal___: 'telling position disabled by next() call'].
+	^ super tell
 
 ]
 

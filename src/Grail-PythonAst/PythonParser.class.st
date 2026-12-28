@@ -794,6 +794,17 @@ PythonParser >> ___bracketOpensNameList___: anIndex [
 
 ]
 
+{ #category : 'Grail-target validation' }
+PythonParser >> ___canBeAnnotated___: expr [
+	"Can expr have an annotation?  CPython's assignment rule reads one only
+	after a name, a parenthesized single target, an attribute or a
+	subscript; the parentheses are gone from the tree."
+
+	^ (expr isKindOf: NameAst) or: [(expr isKindOf: AttributeAst)
+		or: [expr isKindOf: SubscriptAst]]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___canStartExpression___: aTok [
 	"Could an expression begin at aTok?  For the errors that depend on what
@@ -820,9 +831,8 @@ PythonParser >> ___checkAnnotationTarget___: expr [
 	((expr isKindOf: TupleAst) or: [expr isKindOf: ListAst]) ifTrue: [
 		^ self ___syntaxError___: 'only single target (not ' , (self ___exprName___: expr)
 			, ') can be annotated' node: expr].
-	((expr isKindOf: NameAst) or: [(expr isKindOf: AttributeAst)
-		or: [expr isKindOf: SubscriptAst]]) ifFalse: [
-			^ self ___syntaxError___: 'illegal target for annotation' node: expr]
+	(self ___canBeAnnotated___: expr) ifFalse: [
+		^ self ___syntaxError___: 'illegal target for annotation' node: expr]
 
 ]
 
@@ -3378,6 +3388,38 @@ PythonParser >> ___locateFStringField___: aFormattedValue from: anOpen to: aClos
 
 ]
 
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___longestPatternFrom___: start before: stop [
+	"The pattern the longest run of tokens from start, short of stop, parses
+	as, with the cursor after it; or nil, with the cursor where it was.  A
+	PEG rule takes the longest prefix that parses
+	(___endOfLongestRunFrom___:before:parsing:), where Grail's parse raises at
+	the first token it cannot take: CPython's or_pattern ends before a ``|''
+	that no closed pattern follows, and its as_pattern is the or_pattern
+	alone before an ``as'' that no target follows, so ``w |'' and ``w as''
+	are the pattern ``w''.  A run whose next token one of CPython's
+	lookaheads refuses does not count (___patternLookaheadRefuses___:after:):
+	``1 - a'' is no pattern at all, and ``w | x.'' is the pattern ``w''.  An
+	error path only."
+
+	| original last node |
+	stop > start ifFalse: [^ nil].
+	original := tokens.
+	last := self ___endOfLongestRunFrom___: start before: stop parsing: [
+		self parseMatchPattern.
+		(position <= original size
+			and: [self ___patternLookaheadRefuses___: (original at: position) after: position - 1])
+				ifTrue: [Error signal: 'a lookahead refuses the next token']].
+	last isNil ifTrue: [^ nil].
+	last := tokens indexOf: last.
+	tokens := (original copyFrom: 1 to: last) copyWith: original last.
+	position := start.
+	node := [self parseMatchPattern] ensure: [tokens := original].
+	position := last + 1.
+	^ node
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___lookAheadAt___: anIndex do: aBlock [
 	"The value of aBlock, evaluated with the parser at token anIndex.  Nothing
@@ -3517,6 +3559,36 @@ PythonParser >> ___matchSequenceOf___: elts from: tok [
 	^MatchSequenceAst new
 		patterns: elts;
 		from: tok to: self lastToken ; yourself
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___matchStatementReadPast___: colonTok from: startTok [
+	"Where CPython's first pass stopped reading a statement from startTok that
+	it could not take at colonTok, a colon: the token after the colon when
+	the statement opens its line with the soft keyword ``match'' and what
+	follows the keyword parses as a match subject up to that colon, and
+	otherwise the colon.  match_stmt is tried before the expression
+	statement and reads ``""match"" subject_expr ':' NEWLINE'', so it read the
+	token after the colon looking for the end of the line: ``match -a: pass''
+	and ``match *a, b: pass'' are invalid syntax at the ``pass''.  After a
+	semicolon only a simple statement can follow, so no match_stmt is tried:
+	``x = 1; match -a: pass'' is invalid syntax at the colon."
+
+	| start colon stop |
+	(startTok isName and: [startTok value = 'match']) ifFalse: [^ colonTok].
+	start := tokens indexOf: startTok.
+	(start > 1 and: [(#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: start - 1) type) not])
+		ifTrue: [^ colonTok].
+	colon := tokens indexOf: colonTok.
+	colon < tokens size ifFalse: [^ colonTok].
+	"Not ___endOfParseBy___:withErrorRules:, which refuses a star first: a
+	subject_expr can begin with one (``match *a, b: pass'')."
+	stop := self ___lookAheadAt___: start + 1 do: [
+		[self parseMatchSubject. position]
+			on: SyntaxError, Error do: [:ex | ex return: nil]].
+	stop = colon ifFalse: [^ colonTok].
+	^ tokens at: colon + 1
 
 ]
 
@@ -4714,6 +4786,67 @@ PythonParser >> ___parsingSingleInput___ [
 
 ]
 
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___patternLookaheadRefuses___: nextTok after: anIndex [
+	"Does one of CPython's negative lookaheads refuse nextTok after a pattern
+	whose last token is at anIndex (Grammar/python.gram)?  Grail's patterns
+	have none of them, so this is for a parse that has to end where CPython's
+	does.
+
+	- A number refuses a following ``+'' or ``-'' (``signed_number !('+' |
+	  '-')''), unless it is the imaginary part of a complex literal, which
+	  has no lookahead (``1+2j'').
+	- A capture target and a value pattern refuse a following ``.'', ``(''
+	  or ``='' (pattern_capture_target, value_pattern).  A wildcard ``_'' has
+	  no lookahead."
+
+	| tok before |
+	nextTok isNil ifTrue: [^ false].
+	tok := tokens at: anIndex.
+	before := anIndex > 1 ifTrue: [tokens at: anIndex - 1] ifFalse: [nil].
+	tok type == #NUMBER ifTrue: [
+		((nextTok isOp: '+') or: [nextTok isOp: '-']) ifFalse: [^ false].
+		^ ((tok value last == $j or: [tok value last == $J])
+			and: [before notNil and: [(before isOp: '+') or: [before isOp: '-']]]) not].
+	(tok type == #NAME) ifFalse: [^ false].
+	(tok value = '_' and: [(before notNil and: [before isOp: '.']) not]) ifTrue: [^ false].
+	^ (nextTok isOp: '.') or: [(nextTok isOp: '(') or: [nextTok isOp: '=']]
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___positionalPatternAfterComma___ [
+	"At a comma among the positional patterns that follow a class pattern's
+	keyword ones, parse the pattern after it and answer it; or answer nil,
+	with the cursor back at the comma, when no pattern follows.  One step of
+	CPython's ``','.pattern+'' (___refusePositionalPatterns___).
+
+	The pattern is the longest run of tokens that parses as one and that
+	CPython's lookaheads let end where it does (___longestPatternFrom___:before:):
+	``w=1'' and ``w.z=1'' are no pattern, so a keyword pattern ends the list,
+	and ``a | x=1'' is the pattern ``a''.  ``_=1'' is the pattern ``_''.  An
+	error with a message of its own that the pattern raises stands."
+
+	| start pattern failedAt |
+	start := position.
+	self advance.
+	pattern := [self parseMatchPattern]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			failedAt := position.
+			ex return: nil].
+	(pattern notNil and: [self ___patternLookaheadRefuses___: self peek after: position - 1])
+		ifTrue: [
+			pattern := nil.
+			failedAt := position].
+	pattern isNil ifTrue: [
+		pattern := self ___longestPatternFrom___: start + 1 before: failedAt].
+	pattern notNil ifTrue: [^ pattern].
+	position := start.
+	^ nil
+
+]
+
 { #category : 'Grail-parsing - statements' }
 PythonParser >> ___py2StatementKeywordOf___: aStmt [
 	"``print'' or ``exec'' when aStmt is an expression statement that is exactly
@@ -4970,6 +5103,47 @@ PythonParser >> ___recordTypeParamBound___: someTokens in: names [
 
 ]
 
+{ #category : 'Grail-parsing - simple statements' }
+PythonParser >> ___refuseAnnotationOf___: expr from: startTok after: colonTok [
+	"Raise the error for an annotated assignment, from startTok, whose target
+	expr cannot be annotated (___canBeAnnotated___:), the cursor after its
+	colon colonTok (#3424).
+
+	CPython's first pass reads an annotation only after a target that can
+	have one, so after any other target it stops at the colon, and that is
+	where the generic error goes: ``x * a:'' and ``f(): pass'' are invalid
+	syntax at the colon.  Its second pass reads ``<target> ':' expression''
+	(invalid_assignment), whose expression is the longest prefix that
+	parses, and nothing after it, the value included: ``x * a: 1 +'' and
+	``f(): int = pass'' name the target (___checkAnnotationTarget___:).  A
+	starred target is no expression, so no rule takes it: ``*x: int'' is
+	invalid syntax at the colon.  An error with a message of its own, which
+	that pass raises as it parses the annotation, stands: ``x * a: 1 if 2''.
+
+	Grail's parse raises at the first token it cannot take, so a parse that
+	fails is tried again on shorter runs (___endOfLongestRunFrom___:before:parsing:).
+	On a line that a match statement could open, the first pass may have read
+	past the colon (___matchStatementReadPast___:from:)."
+
+	| start failedAt parsed |
+	start := position.
+	parsed := false.
+	(expr isKindOf: StarredAst) ifFalse: [
+		self ___secondPass___: [
+			parsed := [self parseExpression. true]
+				on: SyntaxError do: [:ex |
+					(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+					failedAt := position.
+					ex return: false].
+			parsed ifFalse: [
+				parsed := failedAt > start and: [
+					(self ___endOfLongestRunFrom___: start before: failedAt
+						parsing: [self parseExpression]) notNil]]]].
+	parsed ifTrue: [^ self ___checkAnnotationTarget___: expr].
+	^ self ___invalidSyntaxAt___: (self ___matchStatementReadPast___: colonTok from: startTok)
+
+]
+
 { #category : 'Grail-parsing - match' }
 PythonParser >> ___refuseAsTargetAt___: start [
 	"Raise the error for what follows ``as'' in a case pattern, from the
@@ -5048,6 +5222,35 @@ PythonParser >> ___refuseDeleteFrom___: start failedAt: failedAt [
 		bad isNil ifFalse: [
 			^ self ___syntaxError___: 'cannot delete ' , (self ___exprName___: bad) node: bad]].
 	^ self ___invalidSyntaxAt___: (self ___tokenAfterDelTargetsFrom___: start)
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___refusePositionalPatterns___ [
+	"Raise ``positional patterns follow keyword patterns'' over the positional
+	patterns at the cursor, which follow a class pattern's keyword ones.
+
+	CPython raises it in invalid_class_argument_pattern (Grammar/python.gram),
+	which reads them as positional_patterns, ``','.pattern+'': after each comma
+	it parses a pattern, and the list ends before a comma no pattern follows
+	(___positionalPatternAfterComma___).  So the error runs from the first of
+	them to the last that parses: ``e(k=v, v, w)'', ``e(k=v, v, w,)'' and
+	``e(k=v, v, w, x=1)'' all cover ``v, w'' (#3354).  It runs from node to
+	node, and a group pattern is the pattern inside it, so ``e(k=v, (v))''
+	covers the ``v''.  An error of its own that one of them raises stands
+	(``e(k=v, v, 1 + 1)'').
+
+	How far that parse read is how far CPython's did, and it decides whether
+	a bracket the source never closes is reported instead
+	(___ruleReadsToTheEndFrom___:message:)."
+
+	| first last next |
+	first := self parseMatchPattern.
+	last := first.
+	[(self atOp: ',') and: [(next := self ___positionalPatternAfterComma___) notNil]]
+		whileTrue: [last := next].
+	^ self ___syntaxError___: 'positional patterns follow keyword patterns'
+		from: first to: last
 
 ]
 
@@ -5750,17 +5953,16 @@ PythonParser >> ___ruleReadsToTheEndFrom___: anIndex message: aString [
 	  two forms (``except* F ('', ``except F ['') before it raises at the
 	  keyword;
 	- invalid_class_argument_pattern parses every positional pattern after
-	  the keyword ones, ``','.pattern+''.  Grail parses only the first
-	  (#3354), and its literal patterns read further than CPython's (#3352),
-	  so this answers only whether a comma follows the first, where CPython
-	  reads the next pattern: with a bracket never closed, that pattern
-	  usually reads to the end (``case e(k=v, v, ('').  Short of a comma the
-	  rule stops after the first, and the error stands.
+	  the keyword ones, ``','.pattern+'', and so does Grail
+	  (___refusePositionalPatterns___).  With a bracket never closed,
+	  the pattern after a comma usually reads to the end (``case e(k=v, v,
+	  (''); where the list ends short of that, the error stands (``case
+	  e(k=v, v, w) ('', #3354).
 
 	Grail raises the generator expression's error at the comma it peeked, the
 	furthest token it read; the others start where the rule's own tokens do,
-	and the first positional pattern's parse reads the token after it, which
-	is how far a class pattern's error read."
+	and a class pattern's error read as far as the parse of its positional
+	patterns did."
 
 	| stop comma start |
 	aString = 'Generator expression must be parenthesized' ifTrue: [
@@ -5804,8 +6006,7 @@ PythonParser >> ___ruleReadsToTheEndFrom___: anIndex message: aString [
 		(start < tokens size and: [(tokens at: start) isOp: '*']) ifTrue: [start := start + 1].
 		^ start < tokens size and: [self ___readsToTheEndFrom___: start withErrorRules: true]].
 	aString = 'positional patterns follow keyword patterns' ifTrue: [
-		stop := anIndex max: furthestRead.
-		^ stop < tokens size and: [(tokens at: stop) isOp: ',']].
+		^ furthestRead >= tokens size].
 	^ false
 
 ]
@@ -6502,6 +6703,26 @@ PythonParser >> ___starredOperandReadsToTheEndBefore___: anIndex [
 
 ]
 
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___starSubjectOpensMatchAt___: anIndex [
+	"Whether the line whose match subject starts with the star at anIndex is
+	a match statement.  CPython's subject_expr takes a star only as
+	star_named_expression's ``'*' bitwise_or'' with a comma after it:
+
+	    subject_expr: star_named_expression ',' star_named_expressions?
+	                | named_expression
+
+	With no comma there, match_stmt fails and the line is read again as an
+	expression statement, in which ``match'' is a name and the star
+	multiplies: ``match *a:'' is invalid syntax at the colon, where that
+	statement fails, not at the star (#3295)."
+
+	| stop |
+	stop := self ___endOfParseBy___: #parseBitwiseOr from: anIndex + 1 withErrorRules: false.
+	^ stop notNil and: [stop <= tokens size and: [(tokens at: stop) isOp: ',']]
+
+]
+
 { #category : 'Grail-target validation' }
 PythonParser >> ___startsWithExcludedAtom___: aNode [
 	"CPython's ``!(list|tuple|genexp|'True'|'None'|'False')'' lookahead: does
@@ -6902,9 +7123,16 @@ PythonParser >> ___tokenAfterDelTargetsFrom___: start [
 
 { #category : 'Grail-target validation' }
 PythonParser >> ___tokenIndexAt___: aPosition [
-	"The index in ``tokens'' of the token starting at source index aPosition."
+	"The index in ``tokens'' of the token starting at source index aPosition.
+	An INDENT or DEDENT marker has the position of the first token on its
+	line, but no width, and begins no node, so it is skipped.  Answered, it
+	hid that token from every caller, for a node that begins an indented line:
+	``def f():\n (): int'' took the tuple as unparenthesized and failed on its
+	first element, and ``def f():\n f'{x}' = 1'' named a function call (#3431)."
 
-	tokens doWithIndex: [:each :i | each position = aPosition ifTrue: [^ i]].
+	tokens doWithIndex: [:each :i |
+		(each position = aPosition and: [(#(#INDENT #DEDENT) includes: each type) not])
+			ifTrue: [^ i]].
 	^ 0
 
 ]
@@ -7427,7 +7655,9 @@ PythonParser >> atMatchStatement [
 		| t |
 		t := tokens at: i.
 		t isEndMarker ifTrue: [^false].
-		(t type == #NEWLINE and: [depth = 0]) ifTrue: [^lastWasColon].
+		(t type == #NEWLINE and: [depth = 0]) ifTrue: [
+			^ lastWasColon and: [(next isOp: '*') not
+				or: [self ___starSubjectOpensMatchAt___: position + 1]]].
 		t type == #OP ifTrue: [
 			(#('(' '[' '{') includes: t value) ifTrue: [depth := depth + 1].
 			(#(')' ']' '}') includes: t value) ifTrue: [depth := depth - 1]].
@@ -8825,6 +9055,10 @@ PythonParser >> parseExpressionOrAssignment [
 	(tok notNil and: [tok isOp: ':']) ifTrue: [
 		| colonTok annotation value simple aTok |
 		colonTok := self advance.
+		"After a target that cannot be annotated, CPython's first pass reads no
+		annotation (#3424)."
+		(self ___canBeAnnotated___: expr) ifFalse: [
+			^ self ___refuseAnnotationOf___: expr from: startTok after: colonTok].
 		"Check this isn't a walrus operator :="
 		((aTok := self peek) notNil and: [ aTok isOp: '=']) ifFalse: [
 			"An annotation is an expression, never starred: ``x: *b'' is
@@ -10154,7 +10388,7 @@ PythonParser >> parseMatchCaptureTarget [
 PythonParser >> parseMatchClassPattern: clsNode from: tok [
 	"``C(p, q, kw=r)'' -- positional sub-patterns first, then keyword
 	ones.  A positional after a keyword is a syntax error, as it is in a
-	call."
+	call (___refusePositionalPatterns___)."
 
 	| pats kwNames kwPats seenKeyword |
 	self expect: #OP value: '('.
@@ -10174,12 +10408,7 @@ PythonParser >> parseMatchClassPattern: clsNode from: tok [
 				kwNames := kwNames copyWith: nameTok value asSymbol.
 				kwPats := kwPats copyWith: self parseMatchPattern]
 			ifFalse: [
-				seenKeyword ifTrue: [
-					| posTok |
-					posTok := self peek.
-					self parseMatchPattern.
-					^ self ___syntaxError___: 'positional patterns follow keyword patterns'
-						from: posTok to: self lastToken].
+				seenKeyword ifTrue: [^ self ___refusePositionalPatterns___].
 				pats := pats copyWith: self parseMatchPattern].
 		(self matchOp: ',') ifFalse: [
 			self expect: #OP value: ')'.
@@ -10586,8 +10815,10 @@ PythonParser >> parseMatchSubject [
 	allowed, ``match w := x,:'' -- and a tuple's elements may be starred.
 	Each element was read as a plain expression, so a walrus anywhere in
 	the subject was ``invalid syntax'' and test_patma could not compile at
-	all.  A starred subject that is not part of a tuple (``match *x:'') is
-	CPython's ``invalid syntax''."
+	all.  A starred subject that is not part of a tuple is no subject_expr.
+	``match *x:'' never reaches here, because atMatchStatement reads that line
+	as an expression statement (#3295); the check for a missing colon
+	(``match *x'' at the end of the line) does, and finds no subject."
 
 	| first elts startTok |
 	startTok := self peek.

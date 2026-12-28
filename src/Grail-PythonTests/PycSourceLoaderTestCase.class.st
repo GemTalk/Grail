@@ -17,7 +17,7 @@ Class {
 { #category : 'Grail-Fixture' }
 PycSourceLoaderTestCase >> fixtureCheckCount [
 
-	^ 13
+	^ 14
 
 ]
 

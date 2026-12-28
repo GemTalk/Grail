@@ -1788,10 +1788,13 @@ Behavior >> __bases__ [
 	| il s |
 	"The bases object type() was GIVEN, when that was a tuple subclass (builtins
 	>> type:_:_:kw:): CPython answers the very object.  Asked only of a class
-	type() built, which two method-dictionary probes decide; every other class
-	pays nothing more, which matters on deep recursions that read __bases__."
+	type() built, which a method-dictionary probe decides; every other class
+	pays nothing more, which matters on deep recursions that read __bases__.
+	The holder is asked for by RESPONDS-TO, not by the metaclass defining the
+	accessor: a class built over a Python base inherits the accessor and still
+	has a holder of its own, and the old test lost its bases object (#3436)."
 	((self @env0:includesSelector: #'___pyTypeBuiltClass___' environmentId: 1)
-		and: [self @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1]) ifTrue: [
+		and: [self ___respondsTo___: #'___dynInstVars___']) ifTrue: [
 		([(self @env0:perform: #'___dynInstVars___' env: 1)
 				@env0:dynamicInstVarAt: #'___basesObject___']
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil])

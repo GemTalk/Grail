@@ -7082,13 +7082,24 @@ Object class >> ___pythonBuiltinTypeModule___ [
 	``type(None).__module__'' is 'builtins', and typing's _type_repr reads it
 	-- ``repr(Callable[..., None])'' raised AttributeError without it.  map,
 	filter, zip and reversed too, under their Smalltalk names: builtins binds
-	the iterator classes as those types (builtins >> initialize).  And module,
-	``type(sys)'': json's encoder names an object's type by its __module__ and
-	__qualname__ in the note it adds (``when serializing module object'')."
+	the iterator classes as those types (builtins >> initialize).  And the
+	iterator and view types iter(), reversed() and a dict's keys(), values()
+	and items() answer, and module (types.ModuleType), all of which CPython
+	defines in builtins: pickle binds them as module globals (_TUPLE_ITER =
+	type(iter(())), _ModuleType), and a module scan
+	that asks each global class for its __module__, as test_pyclbr's does,
+	raised AttributeError on the first one.  json's encoder names an object's
+	type by its __module__ and __qualname__ too, in the note it adds (``when
+	serializing module object'')."
 	((#( #bool #bytearray #bytes #complex #dict #enumerate #float #frozenset
 		#int #list #mappingproxy #memoryview #object #property #range #set #slice
-		#str #tuple #type #NoneType #ellipsis #NotImplementedType #module
-		#map_iterator #filter_iterator #zip_iterator #reversed_iterator )
+		#str #tuple #type #NoneType #ellipsis #NotImplementedType
+		#map_iterator #filter_iterator #zip_iterator #reversed_iterator
+		#tuple_iterator #list_iterator #str_iterator #range_iterator #set_iterator
+		#seq_iterator #callable_iterator
+		#dict_keyiterator #dict_valueiterator #dict_itemiterator
+		#dict_reversekeyiterator #dict_reversevalueiterator #dict_reverseitemiterator
+		#dict_keys #dict_values #dict_items #module )
 		@env0:includes: nm)
 		@env0:or: [(self ___pythonBuiltinExceptionNames___) @env0:includes: nm])
 		@env0:ifFalse: [^ nil].
@@ -15372,15 +15383,23 @@ Object >> ___grailOwnsCommittedAttr___: aClass name: aSym [
 	-- can trip the guard page inside these blocks.  Answering nil for it
 	consumed the VM's only warning without reducing depth, the recursion went
 	on into the Red Zone, and the session died there: on Linux, where native
-	code puts the trip in this frame, not on Darwin, where it lands elsewhere."
+	code puts the trip in this frame, not on Darwin, where it lands elsewhere.
+
+	The holder is aClass's OWN even when the accessor that reads it is
+	inherited: the accessor answers a class-instance variable, one slot per
+	class.  So ask whether aClass RESPONDS to the accessor, not whether its
+	metaclass defines one.  A class type() builds over a Python base inherits
+	it, and the old test answered false for every name it held: the overlay
+	walk went on past it, and a base's session store beat the subclass's own
+	namespace -- ``Base.flag = 1; type(Base)('Z', (Base,), {'flag': 2}).flag''
+	read 1 for a canonical Base (#3436)."
 
 	| holder |
 	((aClass @env0:class @env0:includesSelector: aSym environmentId: 1)
 		and: [object ___grailIsClassAttrAccessorCategory___:
 			(aClass @env0:class @env0:categoryOfSelector: aSym environmentId: 1)])
 				ifTrue: [^ true].
-	(aClass @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1)
-		ifFalse: [^ false].
+	(aClass ___respondsTo___: #'___dynInstVars___') ifFalse: [^ false].
 	holder := [aClass @env0:perform: #'___dynInstVars___' env: 1]
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
@@ -19854,16 +19873,14 @@ Object >> ___pyAttrLoad___: aSym [
 			functions compiled to a unary Smalltalk selector) that must read
 			as a first-class BoundMethod, NOT be auto-invoked: ``from time
 			import time'' would otherwise bind the float time() returns.
-			Discriminate by category.  Only the FUNCTION categories below
-			(plus Python defs in ``Grail-Methods'') wrap; the DEFAULT stays
-			perform, so an unlisted category behaves exactly as before — a
-			still-uncallable function at worst, never a newly-broken
-			accessor.  Compare as Strings so a Symbol/String category is
-			matched either way."
-			| cat |
-			cat := (owner @env0:categoryOfSelector: aSym environmentId: 1) @env0:asString.
-			(#('Grail-Methods' 'Grail-Built-in Functions' 'Grail-Wall clock'
-			   'Grail-Monotonic' 'Grail-Formatting' 'Grail-Calendar') @env0:includes: cat)
+			Discriminate by category.  Only the FUNCTION categories wrap
+			(module >> ___isFunctionCategory___:, the one list both of a
+			module's lookups read, so ``m.x'' and ``vars(m)['x']'' agree); the
+			DEFAULT stays perform, so an unlisted category behaves exactly as
+			before — a still-uncallable function at worst, never a
+			newly-broken accessor."
+			(self ___isFunctionCategory___:
+				(owner @env0:categoryOfSelector: aSym environmentId: 1))
 				ifTrue: [^ self ___functionHandleFor___: aSym]
 				ifFalse: [^ self @env0:perform: aSym env: 1]
 		].

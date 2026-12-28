@@ -62,6 +62,19 @@ CodecsRegistryTestCase >> testACustomErrorHandlerRoundTrips [
 ]
 
 { #category : 'Grail-Tests' }
+CodecsRegistryTestCase >> testANameWithASurrogateOrNulIsRefused [
+	"CPython converts the name to UTF-8 before it normalizes it, so a lone
+	surrogate is a UnicodeEncodeError and a NUL a ValueError, the surrogate
+	found first.  Grail normalized both away: 'utf-8' followed by a NUL
+	reached the search functions as 'utf_8' and succeeded, and _pyio's
+	TextIOWrapper, which leans on the refusal, accepted either name."
+
+	self assert: (self reprAt: 'a_name_with_a_surrogate_or_nul_is_refused')
+		equals: '[''UnicodeEncodeError'', ''ValueError'', ''UnicodeEncodeError'', ''ValueError'']'.
+
+]
+
+{ #category : 'Grail-Tests' }
 CodecsRegistryTestCase >> testAnIncrementalDecoderHoldsAPartialSequence [
 	"The one behaviour a stateless decode cannot fake, and the reason the
 	registry has to hand out an incremental decoder at all: the two bytes of
