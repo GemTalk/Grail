@@ -19867,16 +19867,14 @@ Object >> ___pyAttrLoad___: aSym [
 			functions compiled to a unary Smalltalk selector) that must read
 			as a first-class BoundMethod, NOT be auto-invoked: ``from time
 			import time'' would otherwise bind the float time() returns.
-			Discriminate by category.  Only the FUNCTION categories below
-			(plus Python defs in ``Grail-Methods'') wrap; the DEFAULT stays
-			perform, so an unlisted category behaves exactly as before — a
-			still-uncallable function at worst, never a newly-broken
-			accessor.  Compare as Strings so a Symbol/String category is
-			matched either way."
-			| cat |
-			cat := (owner @env0:categoryOfSelector: aSym environmentId: 1) @env0:asString.
-			(#('Grail-Methods' 'Grail-Built-in Functions' 'Grail-Wall clock'
-			   'Grail-Monotonic' 'Grail-Formatting' 'Grail-Calendar') @env0:includes: cat)
+			Discriminate by category.  Only the FUNCTION categories wrap
+			(module >> ___isFunctionCategory___:, the one list both of a
+			module's lookups read, so ``m.x'' and ``vars(m)['x']'' agree); the
+			DEFAULT stays perform, so an unlisted category behaves exactly as
+			before — a still-uncallable function at worst, never a
+			newly-broken accessor."
+			(self ___isFunctionCategory___:
+				(owner @env0:categoryOfSelector: aSym environmentId: 1))
 				ifTrue: [^ self ___functionHandleFor___: aSym]
 				ifFalse: [^ self @env0:perform: aSym env: 1]
 		].
