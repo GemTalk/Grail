@@ -112,6 +112,16 @@ def lookup(encoding):
 
     Raises LookupError if no registered search function claims the name --
     which is the contract werkzeug's CharsetAccept already relies on."""
+    if isinstance(encoding, str):
+        # CPython converts the name to UTF-8 before it normalizes it, so a
+        # lone surrogate raises UnicodeEncodeError and a NUL ValueError, in
+        # that order.  _pyio's TextIOWrapper leans on both
+        # (test_io PyTextIOWrapperTest.test_constructor).  Only a non-ASCII
+        # name can hold a surrogate, so the common lookup skips the encode.
+        if not encoding.isascii():
+            encoding.encode('utf-8')
+        if '\0' in encoding:
+            raise ValueError('embedded null character')
     norm = normalizestring(encoding)
     entry = _registry_cache.get(norm)
     if entry is not None:

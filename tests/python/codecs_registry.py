@@ -86,6 +86,22 @@ def an_unknown_encoding_is_a_lookuperror():
         return 'LookupError'
     return 'no error'
 
+def a_name_with_a_surrogate_or_nul_is_refused():
+    # CPython converts the name to UTF-8 before it normalizes it: a lone
+    # surrogate cannot be converted, and a NUL would end the C string.  Both
+    # are refused rather than normalized away -- 'utf-8\0' would otherwise
+    # normalize to 'utf_8' and succeed.  The surrogate is found first, and
+    # _pyio's TextIOWrapper relies on that order (test_io
+    # PyTextIOWrapperTest.test_constructor).
+    out = []
+    for name in ['utf-8\udcfe', 'utf-8\0', 'utf-8\udcfe\0', '\0utf-8']:
+        try:
+            codecs.lookup(name)
+            out.append('no error')
+        except (UnicodeEncodeError, ValueError, LookupError) as e:
+            out.append(type(e).__name__)
+    return out
+
 
 def codecs_round_trip():
     text = 'café €'
@@ -250,6 +266,8 @@ r = {
     'lookup_answers_a_full_codecinfo': lookup_answers_a_full_codecinfo(),
     'lookup_normalizes_the_name': lookup_normalizes_the_name(),
     'an_unknown_encoding_is_a_lookuperror': an_unknown_encoding_is_a_lookuperror(),
+    'a_name_with_a_surrogate_or_nul_is_refused':
+        a_name_with_a_surrogate_or_nul_is_refused(),
     'codecs_round_trip': codecs_round_trip(),
     'single_byte_codecs_round_trip': single_byte_codecs_round_trip(),
     'encoding_a_character_the_codec_lacks': encoding_a_character_the_codec_lacks(),
@@ -282,6 +300,8 @@ EXPECTED = {
     'lookup_normalizes_the_name':
         ['utf-8', 'utf-8', 'utf-8', 'iso8859-1', 'iso8859-1', 'ascii'],
     'an_unknown_encoding_is_a_lookuperror': 'LookupError',
+    'a_name_with_a_surrogate_or_nul_is_refused':
+        ['UnicodeEncodeError', 'ValueError', 'UnicodeEncodeError', 'ValueError'],
     'codecs_round_trip': [[True, True, True], [True, True, True],
                           [True, True, True], [True, True, True]],
     'single_byte_codecs_round_trip': [True, True],
