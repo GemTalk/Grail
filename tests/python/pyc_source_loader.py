@@ -345,6 +345,22 @@ def check_pyzipfile_writepy_stores_the_pyc():
         return [names, _header(data), data == _read(cache)]
 
 
+def check_pydoc_synopsis_of_a_sourceless_pyc():
+    # test_pydoc's test_synopsis_sourceless, on a module of its own: Grail's
+    # os is a built-in module class, with no .pyc to read.
+    import pydoc
+    with tempfile.TemporaryDirectory() as root:
+        out = []
+        for name, source in (('docmod', b'"""First line.\n\nMore.\n"""\nx = 1\n'),
+                             ('nodocmod', b'x = 1\n')):
+            path = _module(root, name, source)
+            pyc = os.path.join(root, name + '.pyc')
+            py_compile.compile(path, cfile=pyc, doraise=True)
+            os.remove(path)
+            out.append(pydoc.synopsis(pyc))
+        return out
+
+
 def _results():
     checks = {
         'py_compile_writes_a_timestamp_pyc':
@@ -368,6 +384,8 @@ def _results():
         'file_loader_checks_the_name': check_file_loader_checks_the_name,
         'pyzipfile_writepy_stores_the_pyc':
             check_pyzipfile_writepy_stores_the_pyc,
+        'pydoc_synopsis_of_a_sourceless_pyc':
+            check_pydoc_synopsis_of_a_sourceless_pyc,
     }
     out = {}
     for name, check in checks.items():
@@ -392,6 +410,7 @@ EXPECTED = {
     'a_subclass_override_is_what_get_code_calls': [('source', 42), ['path_stats', ['source_to_code', 'bytes'], ['set_data', [True, 0]]], False],
     'file_loader_checks_the_name': [True, True, True, 'ImportError: loader for fl_mod cannot handle other', 'ImportError: loader for fl_mod cannot handle other', ['fl_mod', 42], True, True, True],
     'pyzipfile_writepy_stores_the_pyc': [['zmod.pyc', 'zpkg/__init__.pyc', 'zpkg/sub.pyc'], [True, 0], True],
+    'pydoc_synopsis_of_a_sourceless_pyc': ['First line.', None],
 }
 
 _OUT = _results()
