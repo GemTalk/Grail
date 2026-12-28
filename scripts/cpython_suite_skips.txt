@@ -643,6 +643,20 @@ test.test_io|PyBufferedRandomTest.test_recursive_repr|native code only (#3324): 
 test.test_io|CTextIOWrapperTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
 test.test_io|PyTextIOWrapperTest.test_recursive_repr|native code only (#3324): the repr recursion can run on into the Red Zone (ERROR 2502, CI run 52074101739), scoring the whole module CRASH; passes on Darwin arm64
 
+# test_io: an error from a destructor, caught as it happens.  Each wraps a raw
+# file whose close() raises, drops the wrapper inside
+# support.catch_unraisable_exception(), and asks for the OSError there.  Grail
+# runs __del__ at a collection, not at refcount zero (Object >>
+# ___grailWatchForDel___), so the block has ended first.
+test.test_io|CBufferedReaderTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|PyBufferedReaderTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|CBufferedWriterTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|PyBufferedWriterTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|CBufferedRandomTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|PyBufferedRandomTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|CTextIOWrapperTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+test.test_io|PyTextIOWrapperTest.test_error_through_destructor|the destructor's failing close() must reach sys.unraisablehook inside the with block, where CPython's runs as the last reference goes; Grail finalizes at the next collection, after the block, so cm.unraisable is None. The close failure does reach the hook then
+
 # --- test_annotationlib: CPython's fake-globals re-execution -----------------
 # CPython's compiler-generated __annotate__ supports only VALUE.  annotationlib
 # gets STRING and FORWARDREF for any OTHER callable by RE-RUNNING its code object
