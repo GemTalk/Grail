@@ -17,9 +17,16 @@ a data descriptor and its setter has to run, rather than being diverted into the
 overlay.  Its setter doubles what it is given, so a read of 5 would mean the
 overlay swallowed the store and a read of 10 means the setter ran.
 
+numbers.Number and os.stat_result are the other kind of shared class: stdlib
+classes Grail writes in Smalltalk, which refused a class attribute outright
+until #3441.  A store on one has to be session-local in the same way.
+
 Driven from tests/scripts/runClassAttrSessionLocalTest.gs, which is where the
 commit / logout / login boundary this is about can be observed.
 """
+
+import numbers
+import os
 
 
 class Mark:
@@ -61,6 +68,16 @@ def store_through_metaclass_property():
     WithMeta.config = 5
 
 
+def store_on_stdlib_classes():
+    numbers.Number.session_flag = "set"
+    os.stat_result.session_flag = "set"
+
+
+def read_stdlib():
+    return (getattr(numbers.Number, "session_flag", "<absent>"),
+            getattr(os.stat("."), "session_flag", "<absent>"))
+
+
 def read(name):
     return getattr(Mark, name, "<absent>")
 
@@ -85,11 +102,13 @@ if __name__ == '__main__':
     store_new_name()
     setattr_new_name()
     store_through_metaclass_property()
+    store_on_stdlib_classes()
     check('a_body_name_store_is_visible', read('retracts'), 'changed')
     check('a_body_name_setattr_is_visible', read('tags'), ('rebound',))
     check('a_new_name_store_is_visible', read('brand_new'), 1)
     check('a_new_name_setattr_is_visible', read('brand_new2'), 2)
     check('the_metaclass_property_setter_ran', read_config(), 10)
+    check('a_stdlib_class_store_is_visible', read_stdlib(), ('set', 'set'))
     for _name in sorted(RESULTS):
         _v = RESULTS[_name]
         print('%-4s %s' % ('OK' if _v is True else 'FAIL', _name),

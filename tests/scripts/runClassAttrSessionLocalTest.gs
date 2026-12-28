@@ -28,6 +28,10 @@ output pushnew runClassAttrSessionLocalTest.out
 ! them with NOTHING to commit.  Session C is fresh and must see the body's own
 ! defaults, with the new names absent.  Session D cleans up and reports.
 !
+! numbers.Number and os.stat_result are stdlib classes Grail writes in
+! Smalltalk, which took no class attribute at all until #3441; a store on one
+! goes to the same overlay and has to be just as session-local.
+!
 ! WithMeta is the case the repair must not break: a real metaclass @property is
 ! a data descriptor whose setter has to run rather than being diverted into the
 ! overlay.  Its setter doubles its argument, so `config' reading 10 after a
@@ -104,6 +108,12 @@ check := [:label :bool | bool ifFalse: [failures add: label]].
   check value: 'B: a new name is still visible' value: ((reads value: 'brand_new') = '1').
   check value: 'B: new names left nothing to commit' value: System needsCommit not.
 
+  mod @env1:store_on_stdlib_classes.
+  check value: 'B: a store on a Smalltalk-written stdlib class is visible'
+        value: (((mod @env1:read_stdlib) @env1:__repr__) asString = '(''set'', ''set'')').
+  check value: 'B: a store on a Smalltalk-written stdlib class left nothing to commit'
+        value: System needsCommit not.
+
   "The guard: a real metaclass @property must reach its SETTER, which doubles."
   mod @env1:store_through_metaclass_property.
   check value: 'B: a metaclass @property setter still runs'
@@ -152,7 +162,9 @@ check := [:label :bool | bool ifFalse: [failures add: label]].
   check value: 'C: brand_new is absent' value: ((reads value: 'brand_new') = '''<absent>''').
   check value: 'C: brand_new2 is absent' value: ((reads value: 'brand_new2') = '''<absent>''').
   check value: 'C: the metaclass property is its default again'
-        value: (((mod @env1:read_config) @env1:__repr__) asString = '0')
+        value: (((mod @env1:read_config) @env1:__repr__) asString = '0').
+  check value: 'C: no trace of the store on a Smalltalk-written stdlib class'
+        value: (((mod @env1:read_stdlib) @env1:__repr__) asString = '(''<absent>'', ''<absent>'')')
 ] @env0:on: AbstractException do: [:ex |
   failures add: 'C: raised ' , ex class name asString , ': ' ,
     ((ex messageText ifNil: ['']) asString copyFrom: 1
