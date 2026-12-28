@@ -50,10 +50,10 @@ Not covered, because Grail gets them wrong apart from the bracket:
   expression's comma, which CPython reports as a missing comma
   (``f(x for x in y, a b {``);
 - plain invalid syntax that no rule reads past (#3342), and
-  ``with (a, b) c (`` (#3343);
-- a positional pattern after a comma that CPython reads short of the end
-  (``case e(k=v, v, w) (``): Grail parses only the first positional pattern
-  (#3354), and its literal patterns read further than CPython's (#3352).
+  ``with (a, b) c (`` (#3343).
+
+A positional pattern after a comma that CPython reads short of the end
+(``case e(k=v, v, w) (``) is class_pattern_positional_list.py's (#3354).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
