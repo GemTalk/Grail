@@ -10426,14 +10426,16 @@ PythonParser >> parseMatchNamePattern [
 
 	| tok node |
 	tok := self peek.
-	(tok value = '_' and: [
-		| nxt |
-		nxt := position + 1 <= tokens size ifTrue: [tokens at: position + 1] ifFalse: [nil].
-		nxt isNil or: [(nxt isOp: '.') not and: [(nxt isOp: '(') not]]])
-		ifTrue: [
-			self advance.
-			^MatchAsAst new pattern: nil; name: nil;
-				from: tok to: self lastToken ; yourself].
+	"wildcard_pattern comes before value_pattern and class_pattern in
+	CPython's closed_pattern, and an ordered choice never goes back to an
+	alternative after one has succeeded.  So ``_'' is always the whole
+	wildcard, and ``case _.y:'' and ``case _():'' fail at the token after it
+	(#3415).  A mapping key takes attr directly, so ``{_.z: 1}'' is
+	parseMatchMappingKey's and stays valid."
+	tok value = '_' ifTrue: [
+		self advance.
+		^MatchAsAst new pattern: nil; name: nil;
+			from: tok to: self lastToken ; yourself].
 	node := self parseMatchDottedName.
 	(self atOp: '(') ifTrue: [^ self parseMatchClassPattern: node from: tok].
 	(node isKindOf: NameAst) ifTrue: [
