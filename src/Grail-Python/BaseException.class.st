@@ -1574,6 +1574,23 @@ BaseException class >> ___hasPythonPragma___: aMethod [
 ]
 
 { #category : 'Grail-Initialization' }
+BaseException class >> ___hasUserDel___ [
+	"True if a class below BaseException defines a Python __del__: a raise of
+	the bare class must then build the instance itself, which sets its __del__
+	watch, rather than let the kernel's #signal allocate it unwatched.  Walked
+	as ___hasUserInit___ walks; built-in exceptions have no __del__."
+
+	| c |
+	c := self.
+	[c notNil and: [c ~~ BaseException]] whileTrue: [
+		((c methodDictForEnv: 1) includesKey: #'__del__') ifTrue: [^ true].
+		c := c superclass.
+	].
+	^ false
+
+]
+
+{ #category : 'Grail-Initialization' }
 BaseException class >> ___hasUserInit___ [
 	"True if this class defines its OWN Python __init__ (any arity) somewhere
 	below BaseException — i.e. a user-defined exception (or a library one like
