@@ -1833,6 +1833,20 @@ test.test_io
 #   164t 0F 0E 86 skip [164t 6 skip], 123 s
 test.test_queue
 
+# --- test_pkgutil (added 2026-12-28) ---
+#
+# CPython 3.14.8's, vendored verbatim.  Grail's pkgutil was its own partial
+# version: no extend_path or iter_importers; get_data read the file beside
+# __file__ rather than asking the loader, so not from a zip archive;
+# iter_modules listed nothing in a zip archive and took a bytes path as a
+# list of directories.  That scored 21t 2F 12E.  pkgutil.py is now CPython
+# 3.14.8's too, with the two Grail changes its header describes.
+# test_name_resolution imports logging.handlers, which Grail lacks (#3457).
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   pkgutil  21t 0F 1E [21t], 15 s
+test.test_pkgutil
+
 # --- test_json (added 2026-12-28) ---
 #
 # CPython 3.14.8's, vendored verbatim, over CPython's own json package: json

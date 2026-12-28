@@ -740,6 +740,24 @@ importlib class >> ___bindOrphansOf___: aName on: aModule [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___bindReplacement___: aModule named: moduleName [
+	"Bind aModule, which took moduleName's place in sys.modules while its body
+	ran, on moduleName's parent package: CPython's _find_and_load_unlocked
+	binds on the parent what _load_unlocked answered, and registerModule:with:
+	bound the module the body replaced."
+
+	| parts parent |
+	parts := $. split: moduleName asString.
+	parts size > 1 ifFalse: [^ self].
+	parent := self @env1:modules
+		at: ('.' join: (parts copyFrom: 1 to: parts size - 1))
+		ifAbsent: [nil].
+	(parent isNil or: [parent == None]) ifTrue: [^ self].
+	self ___bind: aModule onParent: parent as: parts last
+
+]
+
 { #category : 'Grail-Module Loading' }
 importlib class >> ___bodyBoundNamesOf___: moduleAst functions: functionNames [
 	"The names a module body binds by its own statements: its top-level defs
@@ -2284,6 +2302,42 @@ importlib class >> ___canonicalModuleHashes___ [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___canonicalModuleRedirects___ [
+	"Committed (module dotted-name -> module dotted-name) map, or nil before any
+	deployed module has needed one: a module whose body replaced its own
+	sys.modules entry with a module sys.modules also holds under another name,
+	mapped to that name.  CPython's decimal.py is one: with no _decimal it runs
+	``sys.modules[__name__] = _pydecimal'', so 'decimal' maps to '_pydecimal'.
+
+	A warm bind does not run the body, so nothing replaces the entry: without
+	this record a later session's ``import decimal'' bound the module decimal.py
+	built, which holds only ``sys'' and ``_pydecimal''.  With it, the warm bind
+	imports the name recorded and binds that instead
+	(___moduleAfterWarmBindOf___:instance:).
+
+	Written and cleared by each cold build that records the module's canonical
+	entry, beside it (___moduleAfterBodyOf___:built:deployed:), so the two
+	describe the same build.  Read-only: every warm bind reads it, and creating
+	it would be a write in a session that imported nothing cold.
+	___canonicalModuleRedirectsForWrite___ creates it."
+
+	^ self ___grailNamespace___ at: #'GrailCanonicalModuleRedirects' otherwise: nil
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___canonicalModuleRedirectsForWrite___ [
+	| reg |
+	reg := self ___canonicalModuleRedirects___.
+	reg isNil ifTrue: [
+		"Reduced-conflict, like the hash and dependency registries."
+		reg := RcKeyValueDictionary new.
+		self ___grailNamespace___ at: #'GrailCanonicalModuleRedirects' put: reg].
+	^ reg
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___canonicalModules___ [
 	"Committed (module dotted-name -> module INSTANCE) registry -- the unit
 	of warm-bind import semantics (doc par.10).  A cold flag-on import
@@ -2367,6 +2421,10 @@ importlib class >> ___canonicalRegistryRestore___: aSnapshot [
 			ifTrue: [
 				reg keys do: [:k |
 					((snap at: 10) includes: k) ifFalse: [reg removeKey: k ifAbsent: []]]].
+	(snap size >= 11 and: [self ___canonicalModuleRedirects___ notNil]) ifTrue: [
+		reg := self ___canonicalModuleRedirects___.
+		reg keys do: [:k |
+			((snap at: 11) includes: k) ifFalse: [reg removeKey: k ifAbsent: []]]].
 
 ]
 
@@ -2383,7 +2441,7 @@ importlib class >> ___canonicalRegistrySnapshot___ [
 
 	"More slots than Array class>>with: takes (it stops at five), so the tail is
 	appended with copyWith:."
-	^ (((((Array
+	^ ((((((Array
 		with: self ___canonicalClassRegistry___ keys asIdentitySet
 		with: self ___canonicalModuleHashes___ keys asIdentitySet
 		with: self ___canonicalModules___ keys asIdentitySet
@@ -2401,7 +2459,10 @@ importlib class >> ___canonicalRegistrySnapshot___ [
 			ifNotNil: [:names | names keys asIdentitySet]))
 		copyWith: ((self ___grailNamespace___ at: #'GrailCanonicalInstancesByClass' otherwise: nil)
 			ifNil: [IdentitySet new]
-			ifNotNil: [:reg | reg keys asIdentitySet])
+			ifNotNil: [:reg | reg keys asIdentitySet]))
+		copyWith: (self ___canonicalModuleRedirects___
+			ifNil: [IdentitySet new]
+			ifNotNil: [:reg | reg keys asSet])
 
 ]
 
@@ -4458,6 +4519,7 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	"Per-module records, keyed by the module name."
 	self ___canonicalModuleDeps___ ifNotNil: [:deps | deps removeKey: modName ifAbsent: []].
 	self ___canonicalBodyNames___ ifNotNil: [:names | names removeKey: modName ifAbsent: []].
+	self ___forgetCanonicalRedirectOf___: modName.
 	self ___sourceRegistry___ ifNotNil: [:sources | sources forget: modName].
 	self ___forgetBodyDeletedDefsOf___: modName.
 	self ___forgetFunctionSlotsOf___: modName.
@@ -4488,6 +4550,17 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	was filed in (an app's own, or PythonModules)."
 	(self ___grailModuleClassesIn___: self ___grailNamespace___ create: false) ifNotNil: [:d |
 		d removeKey: (self ___asSmalltalkModuleName___: modName) asSymbol ifAbsent: []]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___forgetCanonicalRedirectOf___: moduleName [
+	"Drop moduleName's redirect, if it has one.  Asked before removing, so a
+	module without one -- every module but a few -- writes nothing."
+
+	self ___canonicalModuleRedirects___ ifNotNil: [:reg |
+		(reg includesKey: moduleName asString)
+			ifTrue: [reg removeKey: moduleName asString]]
 
 ]
 
@@ -11400,7 +11473,9 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 			one chance to re-bind per-session resources."
 			self ___runSessionInit___: committedInstance.
 			self ___refreshCarriedSubmodulesOf___: committedInstance named: moduleName.
-			^ committedInstance]].
+			"A body that replaced its own sys.modules entry did not run to
+			replace it again (#3428)."
+			^ self ___moduleAfterWarmBindOf___: moduleName instance: committedInstance]].
 	"Record #stale REGARDLESS of the hash verdict: this load is about to
 	RE-RUN the module body (only the warm-bind branch above skips it),
 	and par.10 semantics require re-execution to be FULLY cold -- the
@@ -11698,8 +11773,10 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	acquired the module (cold build here, warm bind above)."
 	self ___runSessionInit___: moduleInstance.
 	"A session-local module is recorded in no canonical registry -- neither as
-	a dependency record here nor as the deployed instance below."
-	local ifTrue: [^ moduleInstance].
+	a dependency record here nor as the deployed instance below.  What it
+	answers is what its body left in sys.modules, as below (#3428):
+	import_fresh_module's import is one of these."
+	local ifTrue: [^ self ___moduleAfterBodyOf___: moduleName built: moduleInstance deployed: false].
 	"A re-run of unchanged source has the record it was committed with."
 	rerun ifTrue: [^ moduleInstance].
 	self ___recordDepsOf___: moduleName srcHash: srcHash names: imported changed: buildChanged.
@@ -11722,7 +11799,9 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	it before; its body re-imported only the ones it imports itself."
 	rebuiltInPlace ifTrue: [
 		self ___refreshCarriedSubmodulesOf___: moduleInstance named: moduleName].
-	^ moduleInstance
+	"What the body left in sys.modules under the name, which is not this
+	module when the body replaced its own entry (#3428)."
+	^ self ___moduleAfterBodyOf___: moduleName built: moduleInstance deployed: true
 
 ]
 
@@ -12479,6 +12558,73 @@ importlib class >> ___miRegistry___ [
 		SessionTemps current at: #GrailMiRegistry put: reg.
 		self ___registerKernelBasesIn___: reg].
 	^ reg
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___moduleAfterBodyOf___: moduleName built: moduleInstance deployed: deployed [
+	"What an import of moduleName answers once its body has run: what
+	sys.modules then holds under the name.  CPython's _load_unlocked reads the
+	entry back after exec_module, and that is what lets a module replace itself
+	while it runs, ``sys.modules[__name__] = other'', as CPython's decimal.py
+	does with _pydecimal.  The loader answered the module it built, so the
+	import that ran such a body bound the module it replaced, and only later
+	imports got the replacement (#3428).  The replacement goes on the parent
+	package too (___bindReplacement___:named:).
+
+	DEPLOYED is a cold build that records its canonical entry.  A warm bind of
+	it will not run the body, so nothing would replace the entry then.  When
+	the replacement is a module sys.modules also holds under another name, that
+	name is recorded (___canonicalModuleRedirects___) and a warm bind imports
+	it.  A replacement held under no other name, an object the body made, is
+	not recorded, and a warm bind of the module still answers the module built
+	here.
+
+	``__main__'' is not an import: a script that replaces its entry is still
+	the script being run.  An entry the body deleted leaves the module built
+	here as the answer; CPython raises KeyError."
+
+	| now target |
+	moduleName = '__main__' ifTrue: [^ moduleInstance].
+	now := self @env1:modules at: moduleName ifAbsent: [nil].
+	(now isNil or: [now == moduleInstance]) ifTrue: [
+		deployed ifTrue: [self ___forgetCanonicalRedirectOf___: moduleName].
+		^ moduleInstance].
+	self ___bindReplacement___: now named: moduleName.
+	deployed ifTrue: [
+		target := self ___otherNameOfModule___: now besides: moduleName.
+		target isNil
+			ifTrue: [self ___forgetCanonicalRedirectOf___: moduleName]
+			ifFalse: [
+				(self ___canonicalModuleRedirects___ ifNotNil: [:reg |
+					reg at: moduleName asString otherwise: nil]) = target
+						ifFalse: [self ___canonicalModuleRedirectsForWrite___
+							at: moduleName asString put: target]]].
+	^ now
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___moduleAfterWarmBindOf___: moduleName instance: committedInstance [
+	"What a warm bind of moduleName answers.  The body did not run, so a body
+	that replaced its own sys.modules entry when it was built
+	(___moduleAfterBodyOf___:built:deployed:) has not replaced it now.  Its
+	redirect names what it put there: import that, and put it in sys.modules
+	and on the parent in place of committedInstance, as the body did.  For
+	decimal that is the body's own ``import _pydecimal'' and
+	``sys.modules[__name__] = _pydecimal''; whatever else it did to _pydecimal
+	is in the committed _pydecimal it binds."
+
+	| target replacement |
+	target := self ___canonicalModuleRedirects___ ifNotNil: [:reg |
+		reg at: moduleName asString otherwise: nil].
+	target isNil ifTrue: [^ committedInstance].
+	(builtins ___instance___) @env1:___import__: { target } kw: nil.
+	replacement := self @env1:modules at: target ifAbsent: [nil].
+	(replacement isNil or: [replacement == None]) ifTrue: [^ committedInstance].
+	self @env1:modules at: moduleName put: replacement.
+	self ___bindReplacement___: replacement named: moduleName.
+	^ replacement
 
 ]
 
@@ -13439,6 +13585,22 @@ importlib class >> ___orphanedSubmodules___ [
 		map := KeyValueDictionary new.
 		tmps at: #'GrailOrphanedSubmodules' put: map].
 	^ map
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___otherNameOfModule___: aModule besides: moduleName [
+	"A name other than moduleName that sys.modules holds aModule under, or nil:
+	what a warm bind can import to find the module a body replaced its own
+	entry with.  Not ``__main__'', which names a different script in each
+	session, and not for None, which sys.modules holds under every blocked
+	name."
+
+	aModule == None ifTrue: [^ nil].
+	self @env1:modules keysAndValuesDo: [:k :v |
+		(v == aModule and: [k ~= moduleName and: [k ~= '__main__']])
+			ifTrue: [^ k asString]].
+	^ nil
 
 ]
 
@@ -15630,11 +15792,12 @@ importlib class >> ___restoreCanonicalMiRecords___ [
 
 	The per-module restore is not enough, because a deployed module's committed
 	globals can name classes belonging to a module this session never binds.
-	``decimal'' is exactly that shape: it is a shim whose whole body is
-	``from _pydecimal import *'', and a DEPLOYED module's body does not run -- so
-	the star-import never executes, _pydecimal is never imported, never appears in
-	sys.modules, and nothing ever calls the restore for it.  Its classes are
-	reachable the whole time, through decimal's committed globals.
+	``decimal'' was exactly that shape while it was a Grail shim whose whole body
+	was ``from _pydecimal import *'' (before #3428), and a DEPLOYED module's body
+	does not run -- so the star-import never executed, _pydecimal was never
+	imported, never appeared in sys.modules, and nothing ever called the restore
+	for it.  Its classes were reachable the whole time, through decimal's
+	committed globals.
 
 	Measured on gs40, in one session against a repository with the closure
 	deployed:
