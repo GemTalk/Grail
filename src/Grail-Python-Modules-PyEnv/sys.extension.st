@@ -1810,9 +1810,9 @@ sys >> initialize_runtime_info [
 	files, so BuiltinImporter and _imp.is_builtin refused zlib, json and every
 	other module whose own spec says built-in (#3448)."
 	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
-		'_grail_openssl'. '_random'. '_socket'. '_subprocess'. '_thread'.
-		'_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'. 'enum'.
-		'functools'. 'gemstone'. 'grail'. 'html'. 'io'. 'json'. 'math'.
+		'_grail_openssl'. '_json'. '_random'. '_socket'. '_subprocess'.
+		'_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
+		'enum'. 'functools'. 'gemstone'. 'grail'. 'html'. 'io'. 'math'.
 		'numbers'. 'os'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
