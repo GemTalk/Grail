@@ -6502,6 +6502,26 @@ PythonParser >> ___starredOperandReadsToTheEndBefore___: anIndex [
 
 ]
 
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___starSubjectOpensMatchAt___: anIndex [
+	"Whether the line whose match subject starts with the star at anIndex is
+	a match statement.  CPython's subject_expr takes a star only as
+	star_named_expression's ``'*' bitwise_or'' with a comma after it:
+
+	    subject_expr: star_named_expression ',' star_named_expressions?
+	                | named_expression
+
+	With no comma there, match_stmt fails and the line is read again as an
+	expression statement, in which ``match'' is a name and the star
+	multiplies: ``match *a:'' is invalid syntax at the colon, where that
+	statement fails, not at the star (#3295)."
+
+	| stop |
+	stop := self ___endOfParseBy___: #parseBitwiseOr from: anIndex + 1 withErrorRules: false.
+	^ stop notNil and: [stop <= tokens size and: [(tokens at: stop) isOp: ',']]
+
+]
+
 { #category : 'Grail-target validation' }
 PythonParser >> ___startsWithExcludedAtom___: aNode [
 	"CPython's ``!(list|tuple|genexp|'True'|'None'|'False')'' lookahead: does
@@ -7427,7 +7447,9 @@ PythonParser >> atMatchStatement [
 		| t |
 		t := tokens at: i.
 		t isEndMarker ifTrue: [^false].
-		(t type == #NEWLINE and: [depth = 0]) ifTrue: [^lastWasColon].
+		(t type == #NEWLINE and: [depth = 0]) ifTrue: [
+			^ lastWasColon and: [(next isOp: '*') not
+				or: [self ___starSubjectOpensMatchAt___: position + 1]]].
 		t type == #OP ifTrue: [
 			(#('(' '[' '{') includes: t value) ifTrue: [depth := depth + 1].
 			(#(')' ']' '}') includes: t value) ifTrue: [depth := depth - 1]].
@@ -10586,8 +10608,10 @@ PythonParser >> parseMatchSubject [
 	allowed, ``match w := x,:'' -- and a tuple's elements may be starred.
 	Each element was read as a plain expression, so a walrus anywhere in
 	the subject was ``invalid syntax'' and test_patma could not compile at
-	all.  A starred subject that is not part of a tuple (``match *x:'') is
-	CPython's ``invalid syntax''."
+	all.  A starred subject that is not part of a tuple is no subject_expr.
+	``match *x:'' never reaches here, because atMatchStatement reads that line
+	as an expression statement (#3295); the check for a missing colon
+	(``match *x'' at the end of the line) does, and finds no subject."
 
 	| first elts startTok |
 	startTok := self peek.
