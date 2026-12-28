@@ -259,6 +259,51 @@ SysTestCase >> testBuiltinModuleNames [
 
 ]
 
+{ #category : 'Grail-Tests - Runtime Info' }
+SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
+	"sys.builtin_module_names is a constant (sys >> initialize), as CPython's
+	is, and this keeps it in step with the modules Grail implements in
+	Smalltalk.  The set is derived the way importlib class >> lookupModule:
+	finds such a module: a class in the Python dictionary that inherits from
+	module, under its own module name, not a loaded .py module's class
+	(PythonModules), not shadowed by a .py file, and not one of the C shim's
+	extension stand-ins.  Two more rules keep out what is not a module of its
+	own: a class whose instance answers another __name__ (json_decoder is
+	json.decoder, ___importlib___ is importlib), and a base class of other
+	module classes (NativeModule).  _grail_posixpath, which sys class >>
+	initializeBuiltinModules seeds with the os_path class's module, is not
+	one: that module answers __name__ posixpath, so the functions
+	posixpath.py takes from it report posixpath, as CPython's do.  A new
+	Smalltalk module fails this test
+	until its name is added to the constant (#3448)."
+
+	| py pm mod shim cands derived actual |
+	py := System myUserProfile symbolList objectNamed: #Python.
+	pm := System myUserProfile symbolList objectNamed: #PythonModules.
+	mod := py at: #module.
+	shim := CPythonShim builtinModuleNames.
+	cands := OrderedCollection new.
+	py keysAndValuesDo: [:k :v |
+		((v isKindOf: Behavior) and: [v isMeta not and: [v ~~ mod and: [v inheritsFrom: mod]]])
+			ifTrue: [
+				(pm notNil and: [(pm at: k otherwise: nil) == v])
+					ifFalse: [cands add: k -> v]]].
+	derived := SortedCollection new.
+	cands do: [:a | | k v nm |
+		k := a key.
+		v := a value.
+		((shim includes: k)
+			or: [(importlib @env1:___moduleNameToPath___: k asString) notNil
+			or: [cands anySatisfy: [:b | b value ~~ v and: [b value inheritsFrom: v]]]])
+				ifFalse: [
+					nm := [v ___instance___ @env1:__name__] on: Error do: [:ex | ex return: nil].
+					nm = k asString ifTrue: [derived add: k asString]]].
+	actual := (sys @env1:instance @env1:builtin_module_names) asArray
+		collect: [:each | each asString].
+	self assert: actual asArray equals: derived asArray
+
+]
+
 { #category : 'Grail-Tests - Platform Info' }
 SysTestCase >> testByteorder [
 	"Test sys.byteorder attribute"

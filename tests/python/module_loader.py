@@ -113,12 +113,18 @@ def extract_tb_accepts_a_duck_typed_traceback():
 
 
 def lookup_lines_false_defers_the_linecache_read():
-    """CPython's contract: with lookup_lines=False the cache is untouched
-    until something asks for .line."""
+    """CPython's contract: with lookup_lines=False no line is read until
+    something asks for .line.
+
+    The cache may hold a LAZY entry -- a one-tuple naming the frame's loader,
+    which linecache.lazycache() records for each frame whose globals have one,
+    as CPython's traceback does -- but no lines.  CPython's own
+    test_lookup_lines sees an empty cache only because its fake frame has no
+    globals; this one has the module's."""
     linecache.clearcache()
     exc = traceback.TracebackException(Exception, Exception('uh oh'),
                                        _fake_tb(), lookup_lines=False)
-    if linecache.cache != {}:
+    if any(len(entry) != 1 for entry in linecache.cache.values()):
         return False
     # Reading .line resolves it now.
     return exc.stack[0].line == 'import linecache'

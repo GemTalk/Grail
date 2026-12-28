@@ -1247,6 +1247,26 @@ test.test_codecencodings_tw
 #                                  It was 4E while zipimport was a stub
 test.test_pkg
 test.test_zipimport_support
+# --- test_zipimport (added 2026-12-28) ---
+# CPython 3.14.8's, vendored verbatim with zipimport_data/, the three parts of
+# the sparse zip64 archive testZip64LargeFile reads.  zipimport.py has been
+# 3.14.8's since #3421.  Measured on Darwin arm64:
+#
+#   zipimport          91t      2E 10s  testAFakeZlib, in both classes: a zip
+#                                   holding zlib.py is put first on sys.path,
+#                                   and Grail's native zlib is found ahead of
+#                                   it, as CPython's builtin modules are; the
+#                                   test skips for a builtin zlib, but
+#                                   sys.builtin_module_names leaves it out
+#                                   (#3448).  testTraceback found no line in
+#                                   extract_stack() until traceback.py gave
+#                                   linecache each frame's loader, and now
+#                                   skips at has_no_debug_ranges() for want of
+#                                   _testcapi (2).  The other eight skip as on
+#                                   CPython: testZip64, testZip64CruftAndComment
+#                                   (resource cpu), testZip64LargeFile and
+#                                   testUnencodable, in both classes.
+test.test_zipimport
 # --- test_mimetypes (added 2026-12-19): with CPython's mimetypes.py ---
 #
 # The 2026-12-18 re-trial on #1382 found it running but erroring in 26 of 29

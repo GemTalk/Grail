@@ -31,8 +31,9 @@ Class {
 		'underscoreScopeStack',
 		'readStack',
 		'walrusAllowed',
-		'inWalrusValue',
-		'walrusRefusal',
+		'headWalrus',
+		'walrusReadPast',
+		'walrusRefusalReads',
 		'mangleClassStack',
 		'blockHeader',
 		'barryAsFlufl',
@@ -1838,12 +1839,17 @@ PythonParser >> ___endOfParseBy___: aSelector from: anIndex withErrorRules: aBoo
 	reads counts too: a pass, break or continue that an expression was due at
 	(``if x = 1 (pass'', ___statementReadsToTheEndAt___:), and a ``for''
 	inside it that a comprehension rule reads (``if x = 1 (*b for'',
-	___readsComprehensionAt___:within:)."
+	___readsComprehensionAt___:within:).  And a walrus whose target is not a
+	name is read past, as invalid_named_expression reads it
+	(___refuseWalrusTarget___:at:, walrusRefusalReads).  Without aBoolean no
+	rule reads past it, so the parse stops at the ``:='' (#3255).  The
+	parser's own parse is the error pass's, which reads past it."
 
 	| stop failedAt |
 	anIndex > tokens size ifTrue: [^ nil].
 	(self ___canStartExpression___: (tokens at: anIndex)) ifFalse: [^ nil].
 	stop := self ___lookAheadAt___: anIndex do: [
+		walrusRefusalReads := aBoolean.
 		([self perform: aSelector. true]
 			on: SyntaxError, Error do: [:ex | failedAt := position. ex return: false])
 				ifTrue: [position] ifFalse: [nil]].
@@ -1969,9 +1975,17 @@ PythonParser >> ___errorRulesReadToTheEndAfter___: anIndex [
 	  expression stands, as the head records (expressionHeadNamed): ``if x =
 	  ('' is the bracket, and ``assert x = 1 ('' invalid syntax;
 	  assignment_expression what follows a ``:='', with the error rules on
-	  (``x := 1 {'');
+	  (``x := 1 {''), and invalid_named_expression after any other target,
+	  but only where CPython reads a walrus at all, as parseExpression
+	  records (walrusReadPast): ``x = x := ('' and ``f(a.b := ('' are
+	  invalid syntax (#3255);
 	- invalid_with_item parses the target after ``as'' as an expression, with
-	  the error rules on (``with a as b {'').
+	  the error rules on (``with a as b {'');
+	- primary parses a call with a generator expression after the head's
+	  last primary, which the error pass parses afresh: a ``{'' right after
+	  the head is read past (___readsPastBraceAt___:), as for ``match a
+	  {[y.z := 1'', whose head the match subject's reading recorded.  The
+	  operand after it is memoized (___readsToTheEndFrom___:withErrorRules:memoized:).
 
 	The head is right before anIndex when the parse failed after it, or
 	before an ``as'' and the target the parse failed in or after.  It is past
@@ -1988,9 +2002,12 @@ PythonParser >> ___errorRulesReadToTheEndAfter___: anIndex [
 	(expressionHeadNamed == true and: [(tokens at: next) isOp: '=']) ifTrue: [
 		^ self ___bitwiseOrReadsToTheEndFrom___: next + 1].
 	((tokens at: next) isOp: ':=') ifTrue: [
-		^ self ___readsToTheEndFrom___: next + 1 withErrorRules: true].
+		^ walrusReadPast = next
+			and: [self ___readsToTheEndFrom___: next + 1 withErrorRules: true]].
+	(self ___readsPastBraceAt___: next) ifTrue: [^ true].
 	^ self ___readsToTheEndFrom___: next
 		withErrorRules: (head size = 1 and: [expressionHeadNode isKindOf: NameAst])
+		memoized: (self ___invalidExpressionOpensAt___: head first)
 
 ]
 
@@ -2017,10 +2034,7 @@ PythonParser >> ___excludesMissingCommaAt___: aHead node: aNode [
 
 	| first |
 	first := tokens at: aHead first.
-	(first isName and: [
-		(#('_' 'match' 'case' 'type') includes: first value)
-			or: [(tokens at: aHead first + 1) isAnyString]])
-				ifTrue: [^ true].
+	(self ___invalidExpressionOpensAt___: aHead first) ifFalse: [^ true].
 	aNode isNil ifTrue: [
 		^ aHead size = 1 and: [first isName and: [#('print' 'exec') includes: first value]]].
 	^ (aNode isKindOf: NameAst) and: [#('print' 'exec') includes: aNode id asString]
@@ -2833,7 +2847,8 @@ PythonParser >> ___invalidComprehensionReadsToTheEndFrom___: anIndex [
 	"Would invalid_comprehension (Grammar/python.gram), parsing from the ``['',
 	``{'' or ``('' at anIndex, read to the end of the input?  After a ``[''
 	or a ``{'' it parses the first item, then any after a comma, each with the
-	error rules on, and a comprehension's clauses after a comma or a starred
+	error rules on and, unless starred, as a named expression (``if z{y.z :=
+	1'' reads past the walrus, #3255), and a comprehension's clauses after a comma or a starred
 	first item (``[*a {b, c'', ``x.a[b, c for'',
 	___comprehensionClausesReadToTheEndAt___:).  After a ``('' only a starred
 	first item and the clauses right after it (``f(*b for''; ``(*a, b for''
@@ -2853,6 +2868,8 @@ PythonParser >> ___invalidComprehensionReadsToTheEndFrom___: anIndex [
 	 starred ifTrue: [
 		index := index + 1.
 		index >= tokens size ifTrue: [^ true]].
+	 (starred not and: [self ___namedExpressionReadsToTheEndFrom___: index])
+		ifTrue: [^ true].
 	 (self ___readsToTheEndFrom___: index withErrorRules: true) ifTrue: [^ true].
 	 stop := self ___endOfExpressionFrom___: index.
 	 stop notNil and: [paren not and: [(tokens at: stop) isOp: ',']]]
@@ -2861,6 +2878,21 @@ PythonParser >> ___invalidComprehensionReadsToTheEndFrom___: anIndex [
 			comma := true].
 	(stop notNil and: [comma or: [starred]]) ifFalse: [^ false].
 	^ self ___comprehensionClausesReadToTheEndAt___: stop
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___invalidExpressionOpensAt___: anIndex [
+	"Does invalid_expression's first alternative (Grammar/python.gram) parse
+	from the token at anIndex?  It opens with a lookahead on tokens,
+	``!(NAME STRING | SOFT_KEYWORD)'': not at a soft keyword, nor at a NAME a
+	string follows, the shapes of a misspelt statement or string prefix."
+
+	| first |
+	first := tokens at: anIndex.
+	^ (first isName and: [
+		(#('_' 'match' 'case' 'type') includes: first value)
+			or: [(tokens at: anIndex + 1) isAnyString]]) not
 
 ]
 
@@ -2942,19 +2974,6 @@ PythonParser >> ___invalidTarget___: aNode kind: aKind [
 	((aNode isKindOf: NameAst) or: [(aNode isKindOf: SubscriptAst)
 		or: [aNode isKindOf: AttributeAst]]) ifTrue: [^ nil].
 	^ aNode
-
-]
-
-{ #category : 'Grail-parsing - expressions' }
-PythonParser >> ___inWalrusValue___: aBoolean do: aBlock [
-	"Track whether what is being parsed is the VALUE of a walrus.  One
-	caller reads it: the refusal message for a ``:='' inside a lambda
-	body -- see ___walrusRefusalMessage___."
-
-	| saved |
-	saved := inWalrusValue.
-	inWalrusValue := aBoolean.
-	^ [aBlock value] ensure: [inWalrusValue := saved]
 
 ]
 
@@ -3320,14 +3339,24 @@ PythonParser >> ___joinStringParts___: parts [
 { #category : 'Grail-parsing' }
 PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	"The last token of the expression that starts at token anIndex, or nil
-	when none does.  A lookahead only: the cursor is restored."
+	when none does.  A lookahead only: the cursor is restored.
 
-	| saved |
+	It is the second operand of a missing comma, which CPython parses as
+	expression_without_invalid, with its error rules off: so a walrus target
+	that is not a name is not read past (walrusRefusalReads), and
+	``x = (a {1: [y.z := 1'' stops at the ``:='' (#3255).  Where the
+	primary before it ended (primaryEnd) is put back too: the brace after it
+	in ``f(a {[y.z := 1'' is the one ___readsPastBraceAt___: reads past."
+
+	| saved savedReads savedEnd |
 	saved := position.
+	savedReads := walrusRefusalReads.
+	savedEnd := primaryEnd.
 	position := anIndex.
+	walrusRefusalReads := false.
 	^ [[self parseExpression. self lastToken]
 		on: SyntaxError do: [:ex | ex return: nil]]
-		ensure: [position := saved]
+		ensure: [position := saved. walrusRefusalReads := savedReads. primaryEnd := savedEnd]
 
 ]
 
@@ -3440,7 +3469,7 @@ PythonParser >> ___lookAheadAt___: anIndex do: aBlock [
 					((each isKindOf: IdentitySet) or: [each isKindOf: IdentityBag])
 						ifTrue: [each copy] ifFalse: [each]])]].
 		walrusAllowed := false.
-		walrusRefusal := nil.
+		headWalrus := nil.
 		position := anIndex.
 		aBlock value]
 			ensure: [
@@ -3602,6 +3631,32 @@ PythonParser >> ___messageOf___: aSyntaxError [
 	^ (message isKindOf: CharacterCollection)
 		ifTrue: [message]
 		ifFalse: [aSyntaxError messageText]
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___mightOpenMatchStatement___ [
+	"Could the line at the parse position open a match statement, as CPython's
+	grammar reads one -- the soft keyword ``match'' and then a token a
+	subject can begin with?  Whether it is one, atMatchStatement decides."
+
+	| tok next |
+	tok := self peek.
+	(tok notNil and: [tok isName and: [tok value = 'match']]) ifFalse: [^ false].
+	position < tokens size ifFalse: [^ false].
+	next := tokens at: position + 1.
+	^ (next isOp: '*') or: [self ___canStartExpression___: next]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___namedExpressionReadsToTheEndFrom___: anIndex [
+	"Does a named expression parsed from the token at anIndex, with CPython's
+	error rules on, read to the end of the input?  A walrus target that is not
+	a name is read past there, as invalid_named_expression reads it."
+
+	self ___endOfParseBy___: #___parseNamedExpression___ from: anIndex withErrorRules: true.
+	^ furthestRead >= tokens size
 
 ]
 
@@ -4233,6 +4288,15 @@ PythonParser >> ___parseListDisplay___ [
 
 ]
 
+{ #category : 'Grail-parsing - expressions' }
+PythonParser >> ___parseNamedExpression___ [
+	"A named expression, CPython's named_expression: an expression, or a walrus
+	whatever its target (___walrusAfter___:from:at:mode:)."
+
+	^ self ___withWalrus___: true do: [self parseExpression]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___parseNotOperand___: isBinary [
 	"The operand of a ``not'' after an operator, for ___rejectNotOperand___:,
@@ -4455,6 +4519,33 @@ PythonParser >> ___parseReturnAnnotation___ [
 
 ]
 
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___parseSimpleStatementsReadingMatchSubject___ [
+	"parseSimpleStatements, for a line ``match'' opens that is not a match
+	statement (atMatchStatement): ``match(x)'', ``match (y.z := 1)''.
+
+	When it fails, CPython's error pass reads the line as a match statement
+	first.  compound_stmt comes before simple_stmts, and match_stmt parses
+	subject_expr after the soft keyword whatever follows it, so an error that
+	parse raises is the one reported: ``match(y.z := 1)'' is the attribute,
+	where the call would make it invalid syntax at the ``:='', and
+	``match[0] := 1'' the list, where the statement's head would make it the
+	subscript (#3255).  A subject read to the end of the input meets a bracket
+	left open there, which the tokenizer reports: ``match(y.z := 1''.  Plain
+	invalid syntax is only where that reading stopped, and the line's own
+	error stands."
+
+	| start |
+	start := position.
+	^ [self parseSimpleStatements] on: SyntaxError do: [:ex |
+		self ___lookAheadAt___: start + 1 do: [
+			[self parseMatchSubject] on: SyntaxError do: [:probe |
+				(self ___messageOf___: probe) = 'invalid syntax' ifFalse: [probe pass].
+				probe return: nil]].
+		ex pass]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___parseSingleInput___ [
 	"The body of single input, compile(..., 'single'): CPython's ``interactive:
@@ -4530,6 +4621,38 @@ PythonParser >> ___parseStarExpressionsOrYield___ [
 
 ]
 
+{ #category : 'Grail-parsing - statements' }
+PythonParser >> ___parseStatementHead___ [
+	"The expressions a statement opens with, before an ``='', an augmented
+	operator or an annotation's colon (parseExpressionOrAssignment).  No
+	walrus stands there, but CPython's error pass reads one:
+	invalid_assignment's ``star_named_expression ',' star_named_expressions*
+	':' expression'' takes each item as a named expression, so a ``:='' after
+	an item that is not a bare name is ``cannot use assignment expressions
+	with <kind>'' over the item (``a.b := 1'', ``y, (a, b) := 1'', #3255).
+	After a bare name the walrus parses, and the statement fails all the
+	same, with the generic error at that first ``:='', where CPython's first
+	pass, which reads no walrus here, stopped (``x := 1'', ``x := 1, *a :=
+	2'').  So once one has parsed (headWalrus), a plain ``invalid syntax''
+	after it is moved back to it, and so is a head that parses whole; an
+	error of its own that a later item raises stands (``x := 1, (a, b) :=
+	2'').  What is nested inside an item is parsed as before
+	(___walrusModeInside___:)."
+
+	| saved expr |
+	saved := headWalrus.
+	headWalrus := nil.
+	^ [expr := [self ___withWalrus___: #head do: [self parseStarExpressions]]
+			on: SyntaxError do: [:ex |
+				(headWalrus notNil and: [(self ___messageOf___: ex) = 'invalid syntax'])
+					ifFalse: [ex pass].
+				ex return: nil].
+		headWalrus isNil ifFalse: [self ___syntaxError___: 'invalid syntax' at: headWalrus].
+		expr]
+			ensure: [headWalrus := saved]
+
+]
+
 { #category : 'Grail-parsing - expressions' }
 PythonParser >> ___parseTernary___ [
 	"parseTernary's parse."
@@ -4582,13 +4705,12 @@ PythonParser >> ___parseTernary___ [
 				at: self peek].
 		"``disjunction 'if' disjunction 'else' expression'' -- the else arm
 		is EXPRESSION, so ``(a if b else c := 1)'' is not a walrus in the
-		arm but a walrus applied to the whole conditional, which CPython
-		refuses by name.  Parsed permitted, the arm swallowed the ``:=''
-		and the construct was accepted."
-		orelse := self
-			___withWalrus___: false
-			refusal: 'cannot use assignment expressions with conditional expression'
-			do: [self parseExpression].
+		arm but a walrus applied to the whole conditional, which the
+		expression around it decides: refused by name, over the whole
+		conditional, where a named expression stands, and invalid syntax at
+		the ``:='' elsewhere (#leave, #3255).  Parsed permitted, the arm
+		swallowed the ``:='' and the construct was accepted."
+		orelse := self ___withWalrus___: #leave do: [self parseExpression].
 		^IfExpAst new
 			test: test;
 			body: expr;
@@ -5026,19 +5148,52 @@ PythonParser >> ___readsToTheEndFrom___: anIndex withErrorRules: aBoolean [
 	(___invalidComprehensionReadsToTheEndFrom___:).  Nothing parsed counts
 	(___lookAheadAt___:do:)."
 
+	^ self ___readsToTheEndFrom___: anIndex withErrorRules: aBoolean memoized: false
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___readsToTheEndFrom___: anIndex withErrorRules: aBoolean memoized: memoBoolean [
+	"___readsToTheEndFrom___:withErrorRules:, where with memoBoolean the
+	expression at anIndex is one CPython's error pass does not parse afresh:
+	invalid_legacy_expression's operand, after a single name.  Before that
+	rule, invalid_expression has parsed the same tokens side by side with the
+	name, as expression_without_invalid, with the error rules off, and its
+	disjunction is memoized (Grammar/python.gram, ``disjunction (memo)'').
+	So it is parsed with the rules off, as the memo answers it, and no walrus
+	target in it is read past (___endOfParseBy___:from:withErrorRules:):
+	``x = a {1: [y.z := 1'' is invalid syntax at the ``{'', and
+	``if z{1: [y.z := 1'' at its ``{'' (#3255).  Nor is a display in it
+	read again for a comprehension (___invalidComprehensionReadsToTheEndFrom___:),
+	as its own invalid_comprehension would, an alternative of the atom inside
+	that disjunction.  ``x = a {[y.z := 1'' is the bracket, for a rule that
+	does parse afresh: invalid_comprehension, after the primary
+	(___readsPastBraceAt___:), takes the list as its first item, and the
+	``!(list|tuple|...)'' lookahead of invalid_named_expression reads it with
+	the rules on.  A name after the operand is one more operand, memoized in
+	turn, and its primary with it, so no rule reads the brace after it:
+	``x = a b c {[y.z := 1'' is invalid syntax at the ``b''.
+
+	After a soft keyword, or a name a string follows, invalid_expression
+	parses nothing (___invalidExpressionOpensAt___:), so the operand is
+	parsed afresh: ``case{y.z := 1'' is the bracket."
+
 	| stop |
 	(aBoolean and: [anIndex <= tokens size
 		and: [self ___isBareStatementKeyword___: (tokens at: anIndex)]])
 			ifTrue: [^ self ___statementBeforeIfReadsToTheEndFrom___: anIndex].
-	stop := self ___endOfExpressionFrom___: anIndex withErrorRules: aBoolean.
+	stop := self ___endOfExpressionFrom___: anIndex
+		withErrorRules: (aBoolean and: [memoBoolean not]).
 	furthestRead >= tokens size ifTrue: [^ true].
 	aBoolean ifFalse: [^ false].
-	(self ___invalidComprehensionReadsToTheEndFrom___: anIndex) ifTrue: [^ true].
+	(memoBoolean not and: [self ___invalidComprehensionReadsToTheEndFrom___: anIndex])
+		ifTrue: [^ true].
 	stop isNil ifTrue: [^ self ___conditionalReadsToTheEndFrom___: anIndex].
 	(self ___readsToTheEndFrom___: stop withErrorRules: false) ifTrue: [^ true].
 	^ ((tokens at: anIndex) isName
 		and: [stop = (anIndex + 1) and: [((tokens at: stop) isOp: '(') not]])
-			and: [self ___readsToTheEndFrom___: stop withErrorRules: true]
+			and: [self ___readsToTheEndFrom___: stop withErrorRules: true
+				memoized: (self ___invalidExpressionOpensAt___: anIndex)]
 
 ]
 
@@ -5365,6 +5520,51 @@ PythonParser >> ___refuseTypeCommentsBeforeBody___: aToken header: aHeader [
 	^ PythonParser ___signal___: IndentationError
 		message: (self ___indentedBlockMessage___: aHeader)
 		in: source from: stray first position to: stray first endPosition
+
+]
+
+{ #category : 'Grail-parsing - expressions' }
+PythonParser >> ___refuseWalrusTarget___: anExpr at: aWalrusTok [
+	"CPython's invalid_named_expression, ``a=expression ':=' expression'', for
+	a target that is not a bare name: ``cannot use assignment expressions with
+	<kind>'' over a, named as _PyPegen_get_expr_name names it
+	(___exprName___:).  A group makes no node of its own, so ``((x) := 1)'' is
+	``name'', over the x.
+
+	Only an error pass with its rules on parses that rule.  Where the reading
+	is one CPython makes with them off, or memoized from one
+	(walrusRefusalReads, ___endOfParseBy___:from:withErrorRules:), it stops at
+	the ``:='' as its first pass does.
+
+	The rule applies only once an expression follows the ``:='', the longest
+	prefix that parses, as a PEG rule takes it: ``(a.b := 1 +)'' is the
+	attribute.  With none (``(a.b :=)'', ``(a.b := *a)''), no rule takes the
+	walrus, and the error is CPython's generic one at the ``:='', where its
+	first pass stopped (#3255).  CPython parses the value before it raises, so
+	the value's own errors come first: inside brackets, ``(a.b := 1 2)'' is
+	the missing comma."
+
+	| start failedAt |
+	walrusRefusalReads == false ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: aWalrusTok].
+	walrusReadPast := position.
+	self advance.
+	start := position.
+	(self ___canStartExpression___: self peek) ifFalse: [
+		^ self ___syntaxError___: 'invalid syntax' at: aWalrusTok].
+	[self ___withWalrus___: false do: [self parseExpression]]
+		on: SyntaxError do: [:ex |
+			(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+			failedAt := position.
+			ex return: nil].
+	failedAt isNil
+		ifTrue: [self ___signalMissingCommaBefore___: self peek]
+		ifFalse: [
+			(self ___endOfLongestRunFrom___: start before: failedAt
+				parsing: [self ___withWalrus___: false do: [self parseExpression]]) isNil
+					ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: aWalrusTok]].
+	^ self ___syntaxError___:
+		'cannot use assignment expressions with ' , (self ___exprName___: anExpr)
+		node: anExpr
 
 ]
 
@@ -7429,37 +7629,73 @@ PythonParser >> ___variableStack___ [
 ]
 
 { #category : 'Grail-parsing - expressions' }
-PythonParser >> ___walrusRefusalMessage___ [
-	"What to say about a ``:='' in a position the grammar forbids.
-	``invalid syntax'' unless the site that forbade it asked for CPython's
-	more specific word -- see ___withWalrus___:refusal:do:."
+PythonParser >> ___walrusAfter___: anExpr from: startTok at: aWalrusTok mode: aMode [
+	"A ``:='' after anExpr, which parseExpression parsed from startTok under
+	the walrus mode aMode (___withWalrus___:do:).
 
-	^ walrusRefusal ifNil: ['invalid syntax']
+	- #leave: the ``:='' is not this expression's but the one's around it,
+	  left for it to decide (a lambda's body, a conditional's else arm):
+	  ``(lambda: x := 1)'' is the lambda's walrus, ``x = lambda: x := 1''
+	  invalid syntax.
+	- false: no walrus stands here, and the error is CPython's generic one
+	  at the ``:=''.
+	- true and #head: a bare name is the walrus PEP 572 allows, which at a
+	  statement's head ___parseStatementHead___ refuses; any other target
+	  is refused by name (___refuseWalrusTarget___:at:).
+	- #name: a call's positional argument and a generator expression's
+	  element are an assignment_expression or an expression no ``:=''
+	  follows, so the target is a bare NAME token and nothing else:
+	  ``f(a.b := 1)'' and ``f((x) := 1)'' are invalid syntax at the ``:=''
+	  (#3255).
+
+	Where CPython reads on past the ``:='', walrusReadPast says so, for the
+	rules that decide whether a bracket never closed is the error
+	(___errorRulesReadToTheEndAfter___:)."
+
+	| value |
+	aMode == #leave ifTrue: [^ anExpr].
+	(aMode == true or: [aMode == #head or: [aMode == #name]])
+		ifFalse: [^ self ___syntaxError___: 'invalid syntax' at: aWalrusTok].
+	((anExpr isKindOf: NameAst) and: [startTok == self lastToken]) ifFalse: [
+		aMode == #name ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: aWalrusTok].
+		^ self ___refuseWalrusTarget___: anExpr at: aWalrusTok].
+	walrusReadPast := position.
+	(aMode == #head and: [headWalrus isNil]) ifTrue: [headWalrus := aWalrusTok].
+	self advance.
+	"The RIGHT-HAND SIDE is ``expression'' in CPython's grammar, not
+	``namedexpr'': ``(x := y := 1)'' is invalid syntax, while the
+	parenthesised ``(x := (y := 1))'' is fine.  Parsing it permitted
+	accepted the chain."
+	value := self ___withWalrus___: false do: [self parseExpression].
+	self setStoreCtx: anExpr.
+	self ___requireVersion___: 8 for: 'Assignment expressions are'.
+	^ NamedExprAst new
+		target: anExpr;
+		value: value;
+		from: startTok to: self lastToken ; yourself
 
 ]
 
 { #category : 'Grail-parsing - expressions' }
-PythonParser >> ___walrusTargetName___: anExpr [
-	"CPython's name for the shape anExpr is, for the message
-	``cannot use assignment expressions with <name>'' -- or nil when
-	anExpr is a bare NAME, the one target PEP 572 allows.
+PythonParser >> ___walrusModeInside___: aMode [
+	"The walrus mode for what is nested inside an expression parsed under
+	aMode, where a site nested there sets none of its own.  The modes that
+	decide only the ``:='' after the expression stop at it, and what is
+	inside sees what it saw before they were added (#3255): a call's
+	positional argument permitted (#name), a statement's head forbidden
+	(#head), and a lambda's body and a conditional's else arm forbidden
+	(#leave)."
 
-	This is _PyPegen_get_expr_name, which CPython's invalid_named_expression
-	rule uses to say WHICH thing was written on the left.  Only the tuple
-	case existed here, because it was the only one a test named; the rest
-	fell through and were accepted, so ``(a.b := 1)'' and ``(f() := 1)''
-	compiled to Smalltalk that either stored somewhere Python has no
-	business storing or did not compile at all."
-
-	(anExpr isKindOf: NameAst) ifTrue: [^ nil].
-	^ self ___exprName___: anExpr
+	aMode == #name ifTrue: [^ true].
+	(aMode == #head or: [aMode == #leave]) ifTrue: [^ false].
+	^ aMode
 
 ]
 
 { #category : 'Grail-parsing - expressions' }
-PythonParser >> ___withWalrus___: aBoolean do: aBlock [
-	"Evaluate aBlock with the walrus permitted (or not), restoring the
-	previous setting afterwards.
+PythonParser >> ___withWalrus___: aMode do: aBlock [
+	"Evaluate aBlock with the walrus mode aMode, restoring the previous one
+	afterwards.
 
 	PEP 572 does not let ``:='' appear just anywhere: the grammar admits it
 	only where the production is ``namedexpr_test'', which is why ``x := 0''
@@ -7468,39 +7704,19 @@ PythonParser >> ___withWalrus___: aBoolean do: aBlock [
 	parameter placement rules are -- the distinction is the parenthesis,
 	and only the parser knows about it.
 
-	Default FORBIDDEN, permitted explicitly at each site the grammar allows,
-	which is the safer direction: a site missed here refuses valid code
-	loudly rather than accepting invalid code silently, and the corpus finds
-	it immediately."
-	^ self ___withWalrus___: aBoolean refusal: nil do: aBlock
+	Default FORBIDDEN (false), permitted (true) explicitly at each site the
+	grammar allows, which is the safer direction: a site missed here refuses
+	valid code loudly rather than accepting invalid code silently, and the
+	corpus finds it immediately.  Three more modes say how a ``:='' is taken
+	where CPython's error rules read one its grammar does not allow
+	(___walrusAfter___:from:at:mode:): #head at a statement's head, #name in
+	a call's positional argument, and #leave in an expression that a ``:=''
+	after it does not belong to."
 
-]
-
-{ #category : 'Grail-parsing - expressions' }
-PythonParser >> ___withWalrus___: aBoolean refusal: aStringOrNil do: aBlock [
-	"As ___withWalrus___:do:, and additionally says what a ``:='' found
-	here should be REFUSED with.  Two sites want a word other than
-	``invalid syntax'', because CPython's grammar reaches the whole
-	``<thing> := <value>'' through a rule that names what was on the left
-	while Grail's recursive descent has already committed to the left:
-
-	  * a LAMBDA BODY -- ``cannot use assignment expressions with lambda''
-	  * a CONDITIONAL's else arm -- ``... with conditional expression''
-
-	Saved and restored with walrusAllowed, and CLEARED by the plain
-	___withWalrus___:do: -- so descending from a lambda body into any
-	construct that decides walrus permission for itself gets the generic
-	word back.  ``lambda: f(a=x := 1)'' is ``invalid syntax'' in CPython:
-	the objection there is the keyword-argument value, not the lambda."
-
-	| savedAllowed savedRefusal |
-	savedAllowed := walrusAllowed.
-	savedRefusal := walrusRefusal.
-	walrusAllowed := aBoolean.
-	walrusRefusal := aStringOrNil.
-	^ [aBlock value] ensure: [
-		walrusAllowed := savedAllowed.
-		walrusRefusal := savedRefusal]
+	| saved |
+	saved := walrusAllowed.
+	walrusAllowed := aMode.
+	^ [aBlock value] ensure: [walrusAllowed := saved]
 
 ]
 
@@ -8382,12 +8598,14 @@ PythonParser >> parseCallArgList [
 					 own extent -- parseExpression has consumed it by the time the
 					 ``for'' is seen."
 					exprStartTok := self peek.
-					"A POSITIONAL argument is a namedexpr_test, so ``f(y := 5)''
-					is legal -- one of the shapes PEP 572 exists for.  The keyword
-					VALUE below is not: ``f(a=b := 1)'' is a SyntaxError, which is
-					why the permission stops here rather than covering the whole
-					argument list."
-					expr := self ___withWalrus___: true do: [self parseExpression].
+					"A POSITIONAL argument is an assignment_expression or an
+					expression no ``:='' follows, so ``f(y := 5)'' is legal -- one
+					of the shapes PEP 572 exists for -- with a bare name, and only
+					with one: ``f(a.b := 1)'' is invalid syntax at the ``:='', with
+					no named error (#name, #3255).  The keyword VALUE below takes no walrus:
+					``f(a=b := 1)'' is a SyntaxError, which is why the permission
+					stops here rather than covering the whole argument list."
+					expr := self ___withWalrus___: #name do: [self parseExpression].
 					"Check for keyword argument: name=value"
 					(self atOp: '=') ifTrue: [
 						| name value eqTok |
@@ -8967,7 +9185,7 @@ PythonParser >> parseElif [
 PythonParser >> parseExpression [
 	"Parse an expression (handles ternary if/else, lambda, and walrus :=)."
 
-	| tok startTok expr |
+	| tok startTok expr mode inner parse |
 	tok := self peek.
 	startTok := tok.
 	"A lambda is parsed here rather than returned from here, so that a
@@ -8975,37 +9193,19 @@ PythonParser >> parseExpression [
 	a SyntaxError CPython names precisely -- ``cannot use assignment
 	expressions with lambda'' -- and returning early made the whole
 	construct invisible to it."
-	expr := (tok notNil and: [tok isKeyword: 'lambda'])
+	parse := [(tok notNil and: [tok isKeyword: 'lambda'])
 		ifTrue: [self parseLambda]
-		ifFalse: [self parseTernary].
+		ifFalse: [self parseTernary]].
+	"The walrus mode decides the ``:='' after the expression; what is nested
+	inside it sees ___walrusModeInside___:."
+	mode := walrusAllowed.
+	inner := self ___walrusModeInside___: mode.
+	expr := inner == mode
+		ifTrue: [parse value]
+		ifFalse: [self ___withWalrus___: inner do: parse].
 	tok := self peek.
 	(tok notNil and: [tok isOp: ':=']) ifTrue: [
-		| value targetName |
-		"Only where the grammar says namedexpr_test -- see
-		___withWalrus___:do:."
-		walrusAllowed ifFalse: [
-			^ self ___syntaxError___: self ___walrusRefusalMessage___ at: tok].
-		"The TARGET has to be a bare name.  Anything else gets CPython's
-		own wording, which names the shape that was written -- see
-		___walrusTargetName___:."
-		targetName := self ___walrusTargetName___: expr.
-		targetName ifNotNil: [
-			^ self ___syntaxError___:
-				'cannot use assignment expressions with ' , targetName node: expr].
-		self advance.
-		"The RIGHT-HAND SIDE is ``expression'' in CPython's grammar, not
-		``namedexpr'': ``(x := y := 1)'' is invalid syntax, while the
-		parenthesised ``(x := (y := 1))'' is fine.  Parsing it permitted
-		accepted the chain."
-		value := self ___inWalrusValue___: true do: [
-			self ___withWalrus___: false do: [self parseExpression]].
-		self setStoreCtx: expr.
-		self ___requireVersion___: 8 for: 'Assignment expressions are'.
-		^NamedExprAst new
-			target: expr;
-			value: value;
-			from: startTok to: self lastToken ; yourself
-	].
+		^ self ___walrusAfter___: expr from: startTok at: tok mode: mode].
 	^expr
 
 ]
@@ -9016,7 +9216,7 @@ PythonParser >> parseExpressionOrAssignment [
 
 	| startTok expr tok |
 	startTok := self peek.
-	expr := self parseStarExpressions.
+	expr := self ___parseStatementHead___.
 
 	tok := self peek.
 
@@ -9139,7 +9339,9 @@ PythonParser >> parseExpressionOrAssignment [
 
 	"NO statement-level walrus.  ``x := 0'' as a statement is a
 	SyntaxError in CPython -- the parenthesised ``(x := 0)'' is the legal
-	spelling, and that one arrives through parseExpression above."
+	spelling.  A ``:='' after an expression was refused as the head was
+	parsed (___parseStatementHead___); one that reaches here follows a
+	starred item, which takes none (``*a := 1'')."
 	(tok notNil and: [tok isOp: ':=']) ifTrue: [
 		^ self ___invalidSyntaxAt___: tok].
 
@@ -10296,22 +10498,16 @@ PythonParser >> parseLambda [
 	self expect: #OP value: ':'.
 	self pushScope.
 	self ___declareParameters___: args.
-	"The body is ``expression'', NOT ``namedexpr'': ``lambda: x := 1'' is a
-	SyntaxError, and one CPython names -- ``cannot use assignment
-	expressions with lambda'' -- which parseExpression raises once the
-	lambda is parsed and the ``:='' is still there.  Parsed permitted, the
-	walrus was ACCEPTED inside the body, and the placement gate that this
-	sits behind was silently one site too generous."
-	body := self
-		___withWalrus___: false
-		"``(x := lambda: y := 1)'' is ``invalid syntax'': the outer ``:=''
-		has already claimed its right-hand side, and CPython does not go on
-		to blame the lambda (test_named_expressions invalid_14, against
-		invalid_15 for the plain ``(lambda: x := 1)'')."
-		refusal: (inWalrusValue
-			ifTrue: ['invalid syntax']
-			ifFalse: ['cannot use assignment expressions with lambda'])
-		do: [self ___inWalrusValue___: false do: [self parseExpression]].
+	"The body is ``expression'', NOT ``namedexpr'': a ``:='' after it is the
+	lambda's, not the body's, and the expression around the lambda decides
+	it (#leave, #3255).  ``(lambda: x := 1)'' is ``cannot use assignment
+	expressions with lambda'', over the lambda, and ``(x := lambda: y :=
+	1)'' invalid syntax at the second ``:='', where the first walrus's value
+	stands and no walrus does (test_named_expressions invalid_14 and
+	invalid_15).  Parsed permitted, the walrus was ACCEPTED inside the body,
+	and the placement gate that this sits behind was silently one site too
+	generous."
+	body := self ___withWalrus___: #leave do: [self parseExpression].
 	scope := self popScope.
 	^LambdaAst new
 		args: args;
@@ -11433,7 +11629,10 @@ PythonParser >> parseStatement [
 	here, by lookahead -- see atMatchStatement."
 	self atMatchStatement ifTrue: [^self ___registerCompound___: self parseMatch].
 
-	"Simple statements -- a type alias among them (parseSimpleStatement)."
+	"Simple statements -- a type alias among them (parseSimpleStatement).  One
+	that ``match'' opens is still a match statement to CPython's error pass
+	(___parseSimpleStatementsReadingMatchSubject___)."
+	self ___mightOpenMatchStatement___ ifTrue: [^ self ___parseSimpleStatementsReadingMatchSubject___].
 	^self parseSimpleStatements
 
 ]
@@ -12291,8 +12490,6 @@ PythonParser >> source: aString [
 	typeCommentCursor := 1.
 	position := 1.
 	walrusAllowed := false.
-	inWalrusValue := false.
-	walrusRefusal := nil.
 	variableStack := Array new.
 	variableStack add: IdentitySet new.
 	writeStack := Array new.

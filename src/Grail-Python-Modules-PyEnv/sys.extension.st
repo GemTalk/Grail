@@ -1799,7 +1799,22 @@ sys >> initialize_runtime_info [
 	class-side registry), so do NOT snapshot the dict into a #modules instance
 	slot here: a committed/deployed sys instance would otherwise pin a stale
 	deploy-time dict (the canonical sys.modules seam)."
-	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {'builtins'. 'cmath'. 'fractions'. 'gemstone'. 'importlib'. 'math'. 'os'. 'sys'}).
+	"``sys.builtin_module_names'': the modules Grail implements in Smalltalk,
+	the ones whose spec is built-in and whose loader is BuiltinImporter.  A
+	constant, as CPython's is compiled into the interpreter, and kept in step
+	by SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules, which
+	derives the set the way importlib class >> lookupModule: finds them: a
+	module class in the Python dictionary under its own module name, not
+	shadowed by a .py file and not one of the C shim's extension stand-ins.
+	It used to name eight modules, two of which (fractions, importlib) are .py
+	files, so BuiltinImporter and _imp.is_builtin refused zlib, json and every
+	other module whose own spec says built-in (#3448)."
+	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
+		'_grail_openssl'. '_random'. '_socket'. '_subprocess'. '_thread'.
+		'_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'. 'enum'.
+		'functools'. 'gemstone'. 'grail'. 'html'. 'io'. 'json'. 'math'.
+		'numbers'. 'os'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
+		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
 	the interpreter, not a runtime scan of the stdlib directory, so vendoring the
 	name list is the faithful implementation rather than a shortcut.  The names
