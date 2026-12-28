@@ -32,9 +32,8 @@ a call, a literal and a group.
 
 Not covered, because they are wrong for other reasons: ``pass if a else b``
 where a bracket is left open (#3395); the missing comma where the second
-expression is a call left open (#3217); a ``:=`` after the expression, with a
-bracket left open, and an ``if`` after a capture in a sequence left open
-(#3342).
+expression is a call left open (#3217); and a ``:=`` after the expression,
+with a bracket left open (#3342).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.

@@ -15,12 +15,14 @@ import importlib as _importlib
 # pyclbr reads a module by it, as CPython's importlib.util re-exports it.
 from . import _find_spec_from_path
 from . import _resolve_name
-# spec_from_file_location picks this loader for a source file, as
-# CPython's does; test_importlib reads it from that function's globals.
-# The suffixes are private here: CPython's importlib.util has no
-# SOURCE_SUFFIXES, and test_importlib's check of __all__ counts every public
-# name.
-from .machinery import SOURCE_SUFFIXES as _SOURCE_SUFFIXES, SourceFileLoader
+# spec_from_file_location picks a loader by suffix from machinery's
+# _LOADER_DETAILS, as CPython's picks from _get_supported_file_loaders():
+# SourceFileLoader for source (test_importlib reads that class from the
+# function's globals), SourcelessFileLoader for a .pyc.  Both names are
+# private here, as CPython's importlib.util has neither, and
+# test_importlib's check of __all__ counts every public name.
+from .machinery import SourceFileLoader
+from .machinery import _LOADER_DETAILS
 # LazyLoader's base, and in __all__, as in CPython (there from importlib._abc,
 # which Grail's importlib.abc is).
 from .abc import Loader
@@ -45,9 +47,10 @@ def spec_from_file_location(name, location=None, *, loader=None,
 
     The location is CPython's: made absolute, and with none given, the
     loader's ``get_filename(name)`` or else ``'<unknown>'``.  With no loader,
-    a source file gets a SourceFileLoader, as in CPython, and anything else
-    no spec.  It got Grail's ``_Loader``, which has no name, and
-    test_importlib reads the class this function uses from its globals."""
+    a source file gets a SourceFileLoader and a .pyc a SourcelessFileLoader,
+    as in CPython, and anything else no spec.  It got Grail's ``_Loader``,
+    which has no name, and test_importlib reads the class this function uses
+    from its globals."""
     import os
     if location is None:
         # The caller may simply want a partially populated location-
@@ -69,9 +72,12 @@ def spec_from_file_location(name, location=None, *, loader=None,
     if loader is None:
         # CPython picks a loader by the location's suffix and answers None
         # when none takes it -- no location at all, or ``spam.eggs''.
-        if not location.endswith(tuple(_SOURCE_SUFFIXES)):
+        for loader_class, suffixes in _LOADER_DETAILS:
+            if location.endswith(tuple(suffixes)):
+                loader = loader_class(name, location)
+                break
+        else:
             return None
-        loader = SourceFileLoader(name, location)
     if submodule_search_locations is _POPULATE:
         is_package = getattr(loader, 'is_package', None)
         search = None

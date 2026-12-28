@@ -647,6 +647,12 @@ _socket >> initialize [
 	self @env0:at: #TCP_KEEPIDLE put: 4.
 	self @env0:at: #TCP_KEEPINTVL put: 5.
 	self @env0:at: #TCP_KEEPCNT put: 6.
+	"TCP_KEEPALIVE is Darwin's name for the idle time before the first
+	keepalive probe, and CPython names it where the C library does: 16 on
+	Darwin, absent on Linux.  Code written for macOS reads it there
+	(test_socket's TestMacOSTCPFlags); setsockopt accepts and ignores it,
+	as it does TCP_KEEPIDLE, which GsSocket has no option for either."
+	os ___isDarwin ifTrue: [self @env0:at: #TCP_KEEPALIVE put: 16].
 	self @env0:at: #IPV6_V6ONLY put: 26.
 
 	"--- shutdown directions"

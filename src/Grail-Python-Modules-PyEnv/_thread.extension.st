@@ -112,9 +112,14 @@ _thread >> initialize [
 
 	TIMEOUT_MAX is CPython's: the largest whole number of seconds its time
 	type holds, 9223372036.0 on a 64-bit build (Modules/_threadmodule.c,
-	thread_module_exec).  test.lock_tests imports it."
+	thread_module_exec).  test.lock_tests imports it.
+
+	LockType and lock are the lock's class, as in CPython, where threading
+	binds ``Lock = _thread.LockType'' (#3390)."
 
 	self @env0:at: #RLock put: PyThreadRLock.
+	self @env0:at: #LockType put: PyThreadLock.
+	self @env0:at: #lock put: PyThreadLock.
 	self @env0:at: #TIMEOUT_MAX put: 9223372036.0
 
 ]

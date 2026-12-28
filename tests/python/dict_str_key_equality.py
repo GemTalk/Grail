@@ -9,6 +9,10 @@ ways meet; strs that differ in one code point, in case, or only in Unicode
 normalization stay distinct keys; and a str subclass's own __eq__ is still
 consulted, from either side.
 
+A dict also hashes an exact str directly, without the __hash__ dispatch and
+its TypeError handler, so a str subclass's own __hash__ must still decide
+where its instances go.
+
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
 """
@@ -87,6 +91,21 @@ def check_a_str_subclass_eq_is_consulted():
             f.get('a'), d.get(_Plain('a')), {_Plain('a'): 2}.get('a')]
 
 
+class _HashesTo42(str):
+    def __hash__(self):
+        return 42
+
+    __eq__ = str.__eq__
+
+
+def check_a_str_subclass_hash_is_consulted():
+    d = {_HashesTo42('a'): 1}
+    plain = {'a': 1}
+    return [hash(_HashesTo42('a')), d.get(_HashesTo42('a')), d.get('a'),
+            plain.get(_HashesTo42('a')), _HashesTo42('b') in d,
+            sorted({_HashesTo42('a'): 1, _HashesTo42('b'): 2}.values())]
+
+
 def check_sys_modules_by_a_made_name():
     name = ''.join(['o', 's'])
     path = '.'.join(['os', 'path'])
@@ -119,6 +138,7 @@ def _results():
         'distinct_strs_stay_distinct': check_distinct_strs_stay_distinct,
         'many_str_keys': check_many_str_keys,
         'a_str_subclass_eq_is_consulted': check_a_str_subclass_eq_is_consulted,
+        'a_str_subclass_hash_is_consulted': check_a_str_subclass_hash_is_consulted,
         'sys_modules_by_a_made_name': check_sys_modules_by_a_made_name,
         'keyword_arguments': check_keyword_arguments,
         'dict_methods_with_made_keys': check_dict_methods_with_made_keys,
@@ -138,6 +158,7 @@ EXPECTED = {
     'distinct_strs_stay_distinct': [[2, 1, 2, None], [2, 1, 2, None], [2, 1, 2, None], [2, 1, 2, None], [2, 1, 2, None], [2, 1, 2, None], [2, 1, 2, None], [2, 1, 2, None], [2, 1, 2, None]],
     'many_str_keys': [500, True, 500, False],
     'a_str_subclass_eq_is_consulted': [1, 1, None, None, 1, 2],
+    'a_str_subclass_hash_is_consulted': [42, 1, None, None, False, [1, 2]],
     'sys_modules_by_a_made_name': [True, True, True, False],
     'keyword_arguments': [[('alpha', 1), ('café', 2)], [('alpha', 3)]],
     'dict_methods_with_made_keys': [1, False, 2, 2, ['y', 'z'], ['y']],

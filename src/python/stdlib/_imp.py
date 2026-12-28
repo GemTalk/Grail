@@ -292,7 +292,7 @@ def lock_held():
     On platforms without threads, return False.
     """
     # By any thread, as CPython's answers.
-    return _import_lock()._owner is not None
+    return _import_lock().locked()
 
 
 # The rest ####################################################################

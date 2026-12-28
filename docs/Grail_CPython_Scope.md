@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
-| P3 | 47 | 7 | 2 | 56 |
-| P4 | 53 | 18 | 4 | 75 |
-| **In-scope** | **220** | **29** | **6** | **255** |
+| P3 | 50 | 4 | 2 | 56 |
+| P4 | 57 | 14 | 4 | 75 |
+| **In-scope** | **227** | **22** | **6** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **249 are wired into the harness** (P1 90 · P2 34 · P3 54 · P4 71) and **220 of those score OK**.
+Of the 255 in-scope modules, **249 are wired into the harness** (P1 90 · P2 34 · P3 54 · P4 71) and **227 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -141,14 +141,14 @@ keeps it current:
 <!-- test-tally -->
 | Tier | board rows | tests | skipped | passing | skipped % |
 |------|-----------:|------:|--------:|--------:|----------:|
-| P1 | 90 | 4748 | 531 | 4214 | 11% |
-| P2 | 58 | 5701 | 728 | 4969 | 13% |
-| P3 | 52 | 9346 | 1231 | 8029 | 13% |
-| P4 | 88 | 9558 | 1131 | 8334 | 12% |
+| P1 | 90 | 4748 | 533 | 4213 | 11% |
+| P2 | 58 | 5701 | 728 | 4971 | 13% |
+| P3 | 53 | 9510 | 1336 | 8137 | 14% |
+| P4 | 88 | 9700 | 1201 | 8489 | 12% |
 | other | 24 | 1199 | 285 | 914 | 24% |
-| **all** | **312** | **30552** | **3906** | **26460** | **13%** |
+| **all** | **313** | **30858** | **4083** | **26724** | **13%** |
 
-OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_sys` 64 of 97 · `test_stat` 15 of 22 · `test_strptime` 94 of 57 · `test_ftplib` 49 of 96 · `test_ordered_dict` 162 of 299 · `test_unittest` 15 of 25.
+OK rows that skip at least 50% of their tests: `test_heapq` 34 of 68 · `test_traceback` 270 of 370 · `test_call` 182 of 189 · `test_hash` 16 of 30 · `test_uuid` 73 of 120 · `test_buffer` 80 of 95 · `test_utf8_mode` 13 of 12 · `test_signal` 43 of 57 · `test_sys` 64 of 97 · `test_stat` 15 of 22 · `test_strptime` 94 of 57 · `test_zipimport_support` 2 of 4 · `test_ftplib` 49 of 96 · `test_ordered_dict` 162 of 299 · `test_unittest` 15 of 25 · `test_queue` 86 of 164.
 <!-- /test-tally -->
 
 Most of the heavy skips are CPython's own, not Grail's. A module that tests a C
@@ -329,7 +329,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | Status | Module | Rationale |
 |:------:|--------|-----------|
 | ✅ | `test_annotationlib` | PEP 649 deferred annotations (new in 3.14) — annotation evaluation semantics. |
-| ❗ | `test_argparse` | argparse — pure-Python CLI parsing. |
+| ✅ | `test_argparse` | argparse — pure-Python CLI parsing. |
 | ❗ | `test_atexit` | atexit callbacks — pure-ish, but 'interpreter exit' semantics differ in a persistent DB VM. *(edge — see below)* |
 | ✅ | `test_base64` | base64 — pure-Python encoding. |
 | ✅ | `test_binascii` | binascii encodings — pure semantics. |
@@ -347,7 +347,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_csv` | csv — reader/writer (pure semantics). |
 | ✅ | `test_dataclasses` | dataclasses — pure-Python codegen over classes. |
 | ✅ | `test_difflib` | difflib — pure Python. |
-| ❗ | `test_doctest` | doctest — pure-Python test framework. |
+| ✅ | `test_doctest` | doctest — pure-Python test framework. |
 | ✅ | `test_fnmatch` | fnmatch — pure glob-pattern matching on strings. |
 | ✅ | `test_genericpath` | genericpath — pure string path operations. |
 | ✅ | `test_getopt` | getopt — pure CLI parsing. |
@@ -365,7 +365,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_pickletools` | pickletools — pure. |
 | ✅ | `test_posixpath` | posixpath — pure POSIX path-string operations. |
 | ✅ | `test_pprint` | pprint — pure Python. |
-| ❗ | `test_queue` | queue — pure structures (thread-safety atop them). |
+| ✅ | `test_queue` | queue — pure structures (thread-safety atop them). |
 | ✅ | `test_reprlib` | reprlib — pure Python. |
 | ✅ | `test_sched` | sched — pure event scheduler. |
 | ✅ | `test_shlex` | shlex — pure lexer. |
@@ -415,7 +415,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_http_cookiejar` | http.cookiejar — pure (web stack). |
 | ✅ | `test_http_cookies` | http.cookies — pure (web stack). |
 | ✅ | `test_httplib` | http.client — web stack (needs socket bridge). |
-| ❗ | `test_httpservers` | http.server — web stack (needs socket bridge). |
+| ✅ | `test_httpservers` | http.server — web stack (needs socket bridge). |
 | ✅ | `test_imaplib` | imaplib — IMAP client (net stack). |
 |  | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
 | ❗ | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
@@ -437,7 +437,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_pyexpat` | pyexpat — C expat XML parser (needed under xml.etree). *(edge — see below)* |
 | ✅ | `test_quopri` | quopri — quoted-printable (email encoding). |
 | ✅ | `test_robotparser` | robotparser — robots.txt (pure, web stack). |
-| ❗ | `test_runpy` | runpy — -m module execution (import/exec machinery). *(edge — see below)* |
+| ✅ | `test_runpy` | runpy — -m module execution (import/exec machinery). *(edge — see below)* |
 | ✅ | `test_sax` | xml.sax (vendored xml). |
 | ✅ | `test_secrets` | secrets — crypto-strong tokens (web/security). |
 | ✅ | `test_smtplib` | smtplib — SMTP client (net stack). |
@@ -463,9 +463,9 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_xml_etree` | xml.etree.ElementTree (vendored xml). |
 | ✅ | `test_xmlrpc` | xmlrpc — web stack. |
 | ✅ | `test_zipapp` | zipapp — build/run .pyz apps (zip + exec). *(edge — see below)* |
-| ❗ | `test_zipfile` | zipfile — ZIP archives (pure-ish + zlib codec). *(edge — see below)* |
+| ✅ | `test_zipfile` | zipfile — ZIP archives (pure-ish + zlib codec). *(edge — see below)* |
 |  | `test_zipimport` | zipimport — importing modules from ZIPs. *(edge — see below)* |
-| ❗ | `test_zipimport_support` | zipimport traceback/source support. *(edge — see below)* |
+| ✅ | `test_zipimport_support` | zipimport traceback/source support. *(edge — see below)* |
 
 ---
 
@@ -848,22 +848,17 @@ the last nightly is listed too; its trial score and causes go in its comment
 in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 
 <!-- not-ok-rows -->
-**30 of the 312 rows on the committed board are not OK.**
+**23 of the 313 rows on the committed board are not OK.**
 
 - `test.test_codecmaps_tw` SKIP, 6 tests: 0 failed, 0 errors, 6 skipped
 - `test.test_c_locale_coercion` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_descr` ERROR, 162 tests: 1 failed, 1 errors, 13 skipped
+- `test.test_descr` FAIL, 162 tests: 1 failed, 0 errors, 13 skipped
 - `test.test_module` FAIL, 39 tests: 1 failed, 0 errors, 1 skipped
 - `test.test_math_property` SKIP, 2 tests: 0 failed, 0 errors, 2 skipped
 - `test.test_pyclbr` FAIL, 6 tests: 1 failed, 0 errors, 0 skipped
 - `test.test_atexit` SKIP, 8 tests: 0 failed, 0 errors, 8 skipped
-- `test.test_zipimport_support` ERROR, 4 tests: 0 failed, 1 errors, 2 skipped
-- `test.test_socket` ERROR, 749 tests: 2 failed, 23 errors, 460 skipped
-- `test.test_doctest` FAIL, 73 tests: 1 failed, 0 errors, 4 skipped
-- `test.test_importlib` ERROR, 1204 tests: 2 failed, 47 errors, 104 skipped
-- `test.test_zipfile` FAIL, 386 tests: 8 failed, 0 errors, 111 skipped
-- `test.test_argparse` ERROR, 1894 tests: 0 failed, 6 errors, 8 skipped
-- `test.test_runpy` ERROR, 40 tests: 0 failed, 3 errors, 8 skipped
+- `test.test_socket` ERROR, 749 tests: 0 failed, 6 errors, 459 skipped
+- `test.test_importlib` ERROR, 1346 tests: 0 failed, 1 errors, 175 skipped
 - `test.test_timeout` SKIP, 14 tests: 0 failed, 0 errors, 14 skipped
 - `test.test_socketserver` SKIP, 0 tests: 0 failed, 0 errors, 0 skipped
 - `test.test_urllib2net` SKIP, 0 tests: 0 failed, 0 errors, 0 skipped
@@ -873,15 +868,13 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_codecmaps_hk` SKIP, 3 tests: 0 failed, 0 errors, 3 skipped
 - `test.test_codecmaps_jp` SKIP, 15 tests: 0 failed, 0 errors, 15 skipped
 - `test.test_codecmaps_kr` SKIP, 9 tests: 0 failed, 0 errors, 9 skipped
-- `test.test_httpservers` FAIL, 93 tests: 2 failed, 0 errors, 17 skipped
-- `test.test_pydoc` ERROR, 121 tests: 1 failed, 3 errors, 17 skipped
-- `test.test_inspect` ERROR, 363 tests: 3 failed, 5 errors, 50 skipped
+- `test.test_pydoc` ERROR, 121 tests: 0 failed, 2 errors, 17 skipped
+- `test.test_inspect` ERROR, 363 tests: 2 failed, 1 errors, 53 skipped
 - `test.test_unittest.test_break` SKIP, 48 tests: 0 failed, 0 errors, 48 skipped
-- `test.test_unittest.test_case` FAIL, 115 tests: 1 failed, 0 errors, 1 skipped
-- `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 3 errors, 0 skipped
-- `test.test_io` ERROR, 669 tests: 29 failed, 42 errors, 64 skipped
+- `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
+- `test.test_io` ERROR, 669 tests: 21 failed, 13 errors, 72 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_json`, `test_queue`.
+Wired, but not on the board until the next nightly measures them: `test_json`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

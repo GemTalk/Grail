@@ -186,8 +186,11 @@ BaseException class >> ___excStaticNew: positional kw: kwargs [
 			@env0:, '.__new__(' @env0:, (cls ___pyAttrLoad___: #'__name__') @env0:asString
 			@env0:, '): ' @env0:, (cls ___pyAttrLoad___: #'__name__') @env0:asString
 			@env0:, ' is not a subtype of ' @env0:, self @env0:name @env0:asString].
-	^ cls ___allocateForNew: (positional @env0:copyFrom: 2 to: positional @env0:size)
-		kw: kwargs
+	"Watched for __del__ as object.__new__'s instance is (Object >>
+	___grailWatchForDel___): ``Exception.__new__(E)'' built an E whose
+	__del__ never ran."
+	^ (cls ___allocateForNew: (positional @env0:copyFrom: 2 to: positional @env0:size)
+		kw: kwargs) ___grailWatchForDel___
 
 ]
 
@@ -398,8 +401,12 @@ BaseException class >> ___pyRaise___: excValue cause: aCause [
 			was trying to construct instead of the one construction actually threw
 			-- and only when nothing happened to be in flight, which is why it
 			survived so long (test_raise test_erroneous_exception)."
+			"A user __del__ disqualifies it too: the kernel's #signal allocates
+			with #new, which sets no __del__ watch, so ``raise E'' was never
+			finalized (Object >> ___grailWatchForDel___)."
 			((BaseException @env0:___handledException___) isNil
-				and: [(excValue @env0:___hasUserInit___) not])
+				and: [(excValue @env0:___hasUserInit___) not
+				and: [(excValue @env0:___hasUserDel___) not]])
 					ifTrue: [^ excValue @env0:signal].
 			^ excValue ___signalNew___: (Array @env0:new) kw: nil cause: nil].
 		^ excValue ___signalNew___: (Array @env0:new) kw: nil cause: aCause].
@@ -656,7 +663,11 @@ BaseException class >> ___signalNew___: positional kw: kwargs cause: aCause [
 	up on that class too -- asking ``self'' would consult the class that was
 	named rather than the one being built."
 	cls := self ___classForArgs___: positional.
-	instance := cls ___new___.
+	"Watched for __del__ as the instance the class call makes is (Object >>
+	___grailWatchForDel___): ``raise E()'' allocates here rather than
+	calling E, so an E with a __del__ was raised, caught, collected and never
+	finalized, where ``e = E(); raise e'' was."
+	instance := cls ___new___ ___grailWatchForDel___.
 	instance ___args___: positional.
 	(cls @env0:___hasUserInit___) ifTrue: [
 		((instance ___pyAttrLoad___: #'__init__') value: positional value: kwargs)

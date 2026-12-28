@@ -6734,6 +6734,34 @@ builtins >> ___lendModuleDict___: aMapping to: aScope [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___lengthFrom___: result [
+	"What a __len__ answered, as a length: CPython's slot_sq_length, which
+	len(x) and bool(x) both go through for an object whose class defines
+	__len__ (Boolean class >> ___checkedLen___:), so the two cannot disagree.
+
+	The answer is read as an index (Object >> ___asIndex___): a bool or an
+	object with __index__ counts, and a str, a float or None is the TypeError
+	``'str' object cannot be interpreted as an integer''.  Then a negative
+	one is CPython's ValueError, and one past an index (sys.maxsize) the
+	OverflowError.  ORDER MATTERS: a hugely NEGATIVE length stays the
+	ValueError, which is what ``-sys.maxsize-10'' asserts.  Only a
+	LargeInteger can be too big: sys.maxsize is past the largest
+	SmallInteger, and reading it is an attribute load inside a handler,
+	which was most of the cost of every len() (#1214)."
+
+	| n |
+	n := result ___asIndex___.
+	n @env0:< 0 ifTrue: [
+		^ ValueError ___signal___: '__len__() should return >= 0'].
+	(n @env0:class @env0:== SmallInteger) ifTrue: [^ n].
+	n @env0:> (self ___maxIndexSize___) ifTrue: [
+		^ OverflowError ___signal___:
+			'cannot fit ''int'' into an index-sized integer'].
+	^ n
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___lookUpInBuiltinsOverride___: aName ifAbsent: aBlock [
 	"Resolve aName through the ACTIVE ``__builtins__'' override, or evaluate
 	aBlock when it has no such name.
@@ -11578,20 +11606,10 @@ builtins >> len: anObject [
 		errorMsg := errorMsg @env0:, ''' has no len()'.
 		TypeError ___signal___: errorMsg
 	].
-	(result @env0:isKindOf: Integer) ifFalse: [
-		^ TypeError ___signal___: ('''' @env0:,
-			(bytes ___pyTypeNameOf___: result) @env0:,
-			''' object cannot be interpreted as an integer')].
-	result @env0:< 0 ifTrue: [
-		^ ValueError ___signal___: '__len__() should return >= 0'].
-	"Only a LargeInteger can be too big: sys.maxsize is past the largest
-	SmallInteger.  Reading it is an attribute load inside a handler, which
-	was most of the cost of every len() (#1214)."
-	(result @env0:class @env0:== SmallInteger) ifTrue: [^ result].
-	result @env0:> (self ___maxIndexSize___) ifTrue: [
-		^ OverflowError ___signal___:
-			'cannot fit ''int'' into an index-sized integer'].
-	^ result
+	"The common answer, checked inline: anything else is ___lengthFrom___:'s."
+	((result @env0:class @env0:== SmallInteger) and: [result @env0:>= 0])
+		ifTrue: [^ result].
+	^ self ___lengthFrom___: result
 
 ]
 

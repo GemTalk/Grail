@@ -12,9 +12,9 @@ both were first seen in CI.  So each test un-deploys them in this session,
 and the class runs in a session of its own, where nothing else sees the
 rebuilt modules.
 
-util binds machinery's suffixes as _SOURCE_SUFFIXES: CPython's util has no
-public SOURCE_SUFFIXES, and test_importlib counts util's public names
-against its __all__."
+util binds machinery's loader table as _LOADER_DETAILS, which machinery
+defines near its end: CPython's util has no such public name, and
+test_importlib counts util's public names against its __all__."
 Class {
 	#name : 'ImportlibMachineryBuiltFirstTestCase',
 	#superclass : 'PythonTestCase',
@@ -44,7 +44,7 @@ ImportlibMachineryBuiltFirstTestCase >> testMachineryBuildsBeforeUtil [
 	self ___undeployImportMachinery___.
 	self assert: (self eval: 'import importlib.machinery
 import importlib.util
-(importlib.util._SOURCE_SUFFIXES is importlib.machinery.SOURCE_SUFFIXES
+(importlib.util._LOADER_DETAILS is importlib.machinery._LOADER_DETAILS
  and importlib.util.SourceFileLoader is importlib.machinery.SourceFileLoader)')
 		equals: true
 
@@ -57,7 +57,7 @@ ImportlibMachineryBuiltFirstTestCase >> testUtilBuildsBeforeMachinery [
 	self assert: (self eval: 'import importlib.util
 import importlib.machinery
 import _imp
-(importlib.util._SOURCE_SUFFIXES is importlib.machinery.SOURCE_SUFFIXES
+(importlib.util._LOADER_DETAILS is importlib.machinery._LOADER_DETAILS
  and importlib.util.MAGIC_NUMBER == _imp.pyc_magic_number_token.to_bytes(4, ''little''))')
 		equals: true
 

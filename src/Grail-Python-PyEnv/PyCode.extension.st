@@ -11,6 +11,47 @@ PyCode >> ___declaresParameters___ [
 
 ]
 
+{ #category : 'Grail-Pickling' }
+PyCode >> ___grailMarshalState___ [
+	"What marshal stores for this code object: the tuple (source, filename,
+	mode, flags, optimize) that compile() needs to make it again, or None when
+	there is nothing to make it from.
+
+	Grail has no bytecode, so a compile() result IS its source and the mode,
+	filename and optimize level compile() was given (PyCode class >>
+	___forCompiledSource___:filename:mode:flags:), and compiling them again
+	gives an equivalent code object.  That is what lets a .pyc hold one.  A
+	def's or a lambda's code object carries no source of its own -- its text
+	is part of the module that defines it -- so it answers None, and marshal
+	refuses it as unmarshallable.
+
+	The flags are compile()'s, not co_flags: the one co_flags bit a compile()
+	result can have, CO_COROUTINE (128), came from
+	PyCF_ALLOW_TOP_LEVEL_AWAIT (16r2000), which is what has to be passed
+	again."
+
+	| source mode optimize coFlags flags tupleClass |
+	source := self @env0:___grailCompiledSource___.
+	mode := self @env0:___grailCompiledMode___.
+	(source @env0:isNil @env0:or: [mode @env0:isNil]) ifTrue: [^ None].
+	optimize := self @env0:___grailOptimizeLevel___.
+	optimize @env0:isNil ifTrue: [optimize := -1].
+	coFlags := [self @env0:dynamicInstVarAt: #'co_flags']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	flags := ((coFlags @env0:isKindOf: Integer)
+			@env0:and: [(coFlags @env0:bitAnd: 128) @env0:~= 0])
+		ifTrue: [16r2000]
+		ifFalse: [0].
+	tupleClass := ExecBlock @env0:___pyTupleClass___.
+	^ tupleClass @env0:perform: #'withAll:' env: 0 withArguments: {
+		{ source.
+		  self @env0:dynamicInstVarAt: #'co_filename'.
+		  mode @env0:asString.
+		  flags.
+		  optimize } }
+
+]
+
 { #category : 'Grail-Attribute Access' }
 PyCode >> ___grailNameLoads___ [
 	"The names this code LOADS by name, as the pair (globals, attributes) of

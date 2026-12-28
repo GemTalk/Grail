@@ -152,6 +152,9 @@ SequenceableCollection >> ___pyElement___: a eq: b [
 	___pyRichEqBool___: would:
 	  - identity;
 	  - two SmallIntegers, equal only when identical;
+	  - two exact floats of one kernel class (SmallDouble or Float), by
+	    Smalltalk ``='', which is float.__eq__'s rule once identity has been
+	    checked: a NaN is unequal to everything, and 0.0 = -0.0;
 	  - two exact strs, by code point -- str.__eq__'s rule -- through the
 	    kernel primitive (a str subclass may override __eq__, so it is not
 	    exact and takes the general route);
@@ -166,6 +169,7 @@ SequenceableCollection >> ___pyElement___: a eq: b [
 	c := a @env0:class.
 	c == b @env0:class ifTrue: [
 		c == SmallInteger ifTrue: [^ false].
+		(c == SmallDouble or: [c == Float]) ifTrue: [^ a @env0:= b].
 		"The kernel string classes, as CharacterCollection >> ___isExactPyStr___
 		names them."
 		(c == String or: [c == Unicode7 or: [c == Unicode16 or: [c == Unicode32 or: [c == Symbol]]]])
@@ -217,6 +221,45 @@ SequenceableCollection >> ___pyEqElementsCurrentSizes___: other [
 				ifFalse: [^ self @env0:size @env0:= other @env0:size]].
 		i := i @env0:+ 1].
 	^ self @env0:size @env0:= other @env0:size
+
+]
+
+{ #category : 'Grail-Comparison' }
+SequenceableCollection >> ___pyFirstDifferenceWith___: other [
+	"The index of the first pair of elements that are not equal, which the
+	ordering operators then compare with the operator itself; nil when either
+	sequence ends first, and the sizes decide.  This is how CPython's
+	list_richcompare and tuple_richcompare find it: each pair by
+	PyObject_RichCompareBool(v, w, Py_EQ) -- identity, then the element's
+	__eq__ and the reflected one -- which ___pyElement___:eq: answers.  A
+	Smalltalk ``='' found it before (#3397): a NaN was never equal to itself,
+	so (nan,) <= (nan,) was False, and an element whose __eq__ answers True
+	was ordered anyway, so (Same(), 1) < (Same(), 2) raised TypeError; CPython
+	answers True to both.
+
+	An element's __eq__ may resize either list, so the sizes are read again
+	after every pair that reached ___pyElement___:eq:, as CPython reads them
+	at every step, and once more after an unequal pair: a pair no longer
+	inside both counts as reaching the end.  Two identical elements, or two
+	SmallIntegers, run no Python code and are settled here without a send:
+	sorting tuples would otherwise pay for one on every comparison."
+
+	| i n a b |
+	n := self @env0:size @env0:min: other @env0:size.
+	i := 1.
+	[i @env0:<= n] @env0:whileTrue: [
+		a := self @env0:at: i.
+		b := other @env0:at: i.
+		a @env0:== b ifFalse: [
+			(a @env0:class == SmallInteger and: [b @env0:class == SmallInteger])
+				ifTrue: [^ i].
+			(self ___pyElement___: a eq: b) ifFalse: [
+				^ ((i @env0:<= self @env0:size) and: [i @env0:<= other @env0:size])
+					ifTrue: [i]
+					ifFalse: [nil]].
+			n := self @env0:size @env0:min: other @env0:size].
+		i := i @env0:+ 1].
+	^ nil
 
 ]
 
@@ -386,7 +429,7 @@ SequenceableCollection >> __ge__: other [
 	the elements' comparison; if the prefix is identical the
 	longer (or equal-length) sequence wins."
 
-	| size otherSize minSize i a b |
+	| i |
 	"Ordering is defined only within the same Python sequence kind:
 	tuple-vs-tuple, list-vs-list (OrderedCollection / plain Array both
 	surrogate list), bytes-vs-bytes.  Anything else -- including
@@ -396,17 +439,9 @@ SequenceableCollection >> __ge__: other [
 	^ self ___cmpRecursionGuard___: [
 	(self ___sameSequenceKindAs___: other)
 		ifFalse: [^ self ___cmpFallback___: other op: '>=' reflected: #'__le__:'].
-	size := self @env0:size.
-	otherSize := other @env0:size.
-	minSize := size @env0:min: otherSize.
-	i := 1.
-	[i @env0:<= minSize] @env0:whileTrue: [
-		a := self @env0:at: i.
-		b := other @env0:at: i.
-		(a @env0:= b) ifFalse: [^ a ___cmpGe___: b].
-		i := i @env0:+ 1
-	].
-	^ size @env0:>= otherSize ]
+	i := self ___pyFirstDifferenceWith___: other.
+	i @env0:isNil ifTrue: [^ self @env0:size @env0:>= other @env0:size].
+	^ (self @env0:at: i) ___cmpGe___: (other @env0:at: i) ]
 
 ]
 
@@ -474,7 +509,7 @@ SequenceableCollection >> __getitem__: index [
 
 { #category : 'Grail-Comparison' }
 SequenceableCollection >> __gt__: other [
-	| size otherSize minSize i a b |
+	| i |
 	"Ordering is defined only within the same Python sequence kind:
 	tuple-vs-tuple, list-vs-list (OrderedCollection / plain Array both
 	surrogate list), bytes-vs-bytes.  Anything else -- including
@@ -484,17 +519,9 @@ SequenceableCollection >> __gt__: other [
 	^ self ___cmpRecursionGuard___: [
 	(self ___sameSequenceKindAs___: other)
 		ifFalse: [^ self ___cmpFallback___: other op: '>' reflected: #'__lt__:'].
-	size := self @env0:size.
-	otherSize := other @env0:size.
-	minSize := size @env0:min: otherSize.
-	i := 1.
-	[i @env0:<= minSize] @env0:whileTrue: [
-		a := self @env0:at: i.
-		b := other @env0:at: i.
-		(a @env0:= b) ifFalse: [^ a ___cmpGt___: b].
-		i := i @env0:+ 1
-	].
-	^ size @env0:> otherSize ]
+	i := self ___pyFirstDifferenceWith___: other.
+	i @env0:isNil ifTrue: [^ self @env0:size @env0:> other @env0:size].
+	^ (self @env0:at: i) ___cmpGt___: (other @env0:at: i) ]
 
 ]
 
@@ -512,7 +539,7 @@ SequenceableCollection >> __iter__ [
 
 { #category : 'Grail-Comparison' }
 SequenceableCollection >> __le__: other [
-	| size otherSize minSize i a b |
+	| i |
 	"Ordering is defined only within the same Python sequence kind:
 	tuple-vs-tuple, list-vs-list (OrderedCollection / plain Array both
 	surrogate list), bytes-vs-bytes.  Anything else -- including
@@ -522,17 +549,9 @@ SequenceableCollection >> __le__: other [
 	^ self ___cmpRecursionGuard___: [
 	(self ___sameSequenceKindAs___: other)
 		ifFalse: [^ self ___cmpFallback___: other op: '<=' reflected: #'__ge__:'].
-	size := self @env0:size.
-	otherSize := other @env0:size.
-	minSize := size @env0:min: otherSize.
-	i := 1.
-	[i @env0:<= minSize] @env0:whileTrue: [
-		a := self @env0:at: i.
-		b := other @env0:at: i.
-		(a @env0:= b) ifFalse: [^ a ___cmpLe___: b].
-		i := i @env0:+ 1
-	].
-	^ size @env0:<= otherSize ]
+	i := self ___pyFirstDifferenceWith___: other.
+	i @env0:isNil ifTrue: [^ self @env0:size @env0:<= other @env0:size].
+	^ (self @env0:at: i) ___cmpLe___: (other @env0:at: i) ]
 
 ]
 
@@ -546,7 +565,7 @@ SequenceableCollection >> __len__ [
 
 { #category : 'Grail-Comparison' }
 SequenceableCollection >> __lt__: other [
-	| size otherSize minSize i a b |
+	| i |
 	"Ordering is defined only within the same Python sequence kind:
 	tuple-vs-tuple, list-vs-list (OrderedCollection / plain Array both
 	surrogate list), bytes-vs-bytes.  Anything else -- including
@@ -556,17 +575,9 @@ SequenceableCollection >> __lt__: other [
 	^ self ___cmpRecursionGuard___: [
 	(self ___sameSequenceKindAs___: other)
 		ifFalse: [^ self ___cmpFallback___: other op: '<' reflected: #'__gt__:'].
-	size := self @env0:size.
-	otherSize := other @env0:size.
-	minSize := size @env0:min: otherSize.
-	i := 1.
-	[i @env0:<= minSize] @env0:whileTrue: [
-		a := self @env0:at: i.
-		b := other @env0:at: i.
-		(a @env0:= b) ifFalse: [^ a ___cmpLt___: b].
-		i := i @env0:+ 1
-	].
-	^ size @env0:< otherSize ]
+	i := self ___pyFirstDifferenceWith___: other.
+	i @env0:isNil ifTrue: [^ self @env0:size @env0:< other @env0:size].
+	^ (self @env0:at: i) ___cmpLt___: (other @env0:at: i) ]
 
 ]
 

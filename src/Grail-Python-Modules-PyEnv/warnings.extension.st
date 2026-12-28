@@ -132,11 +132,13 @@ warnings >> ___addFilter___: action message: msg category: cat module: mod linen
 	warnings.gs read the list, and wrong the moment something did.
 	_py_warnings' _add_filter and test_warnings both index these positions
 	directly, so the ORDER is the interop contract."
-	f := {
+	"A TUPLE, with None for an absent pattern, as CPython's is: an Array
+	holding nil printed as a list with ``<UndefinedObject object>'' in it."
+	f := tuple @env0:withAll: {
 		action.
-		self ___compileMessagePattern___: msg.
+		(self ___compileMessagePattern___: msg) @env0:ifNil: [None].
 		(cat @env0:isNil or: [cat @env0:== None]) ifTrue: [Warning] ifFalse: [cat].
-		self ___compilePattern___: mod.
+		(self ___compilePattern___: mod) @env0:ifNil: [None].
 		ln }.
 	^ self ___addFilter___: f append: (append @env0:== true or: [append @env0:== 1])
 
@@ -320,6 +322,36 @@ warnings >> ___compilePattern___: aString [
 	"Messages are matched case-INSENSITIVELY and modules are not; the caller
 	passes the flag it wants."
 	^ re @env1:_compile: { aString } kw: nil
+
+]
+
+{ #category : 'Grail-Filters' }
+warnings >> ___defaultFilters___ [
+	"A new filter list holding CPython's five defaults, which its C _warnings
+	module installs at start-up (warnings.py installs the same five when the
+	C module is missing):
+
+	    ('default', None, DeprecationWarning, '__main__', 0)
+	    ('ignore', None, DeprecationWarning, None, 0)
+	    ('ignore', None, PendingDeprecationWarning, None, 0)
+	    ('ignore', None, ImportWarning, None, 0)
+	    ('ignore', None, ResourceWarning, None, 0)
+
+	So a library's DeprecationWarning, or a ResourceWarning from a socket or
+	file collected unclosed, is hidden unless a program asks for it, and a
+	DeprecationWarning blamed on __main__ is shown once per location.  Grail
+	started with an empty list and showed them all (#3409).  The module is
+	the str '__main__' itself, which ___patternMatches___:_: compares
+	exactly, as CPython's check_matched does."
+
+	| oc |
+	oc := OrderedCollection @env0:new.
+	oc @env0:add: (tuple @env0:withAll: { 'default'. None. DeprecationWarning. '__main__'. 0 }).
+	oc @env0:add: (tuple @env0:withAll: { 'ignore'. None. DeprecationWarning. None. 0 }).
+	oc @env0:add: (tuple @env0:withAll: { 'ignore'. None. PendingDeprecationWarning. None. 0 }).
+	oc @env0:add: (tuple @env0:withAll: { 'ignore'. None. ImportWarning. None. 0 }).
+	oc @env0:add: (tuple @env0:withAll: { 'ignore'. None. ResourceWarning. None. 0 }).
+	^ oc
 
 ]
 
@@ -699,6 +731,12 @@ warnings >> ___patternMatches___: aPattern _: aString [
 
 	| r |
 	aString @env0:isNil ifTrue: [^ false].
+	"A plain str must match EXACTLY, as CPython's check_matched has it: the
+	default filters name their module as the str '__main__', not as a
+	compiled pattern, and a str has no #match."
+	(aPattern @env0:isKindOf: CharacterCollection) ifTrue: [
+		^ [aPattern @env0:= (self ___textPart___: aString)]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: false]].
 	"A text holding a lone surrogate is matched AS ITSELF -- re handles a
 	PyStrSurrogate -- where asString refused it and the filter silently
 	never applied."
@@ -1722,7 +1760,7 @@ warnings >> _filters [
 	cached := SessionTemps @env0:current @env0:at: #'GrailWarningsFilters'
 		otherwise: nil.
 	cached @env0:isNil ifFalse: [^ cached].
-	oc := OrderedCollection @env0:new.
+	oc := self ___defaultFilters___.
 	self @env0:at: #filters put: oc.
 	SessionTemps @env0:current @env0:at: #'GrailWarningsFilters' put: oc.
 	^ oc
@@ -2396,11 +2434,10 @@ warnings >> formatwarning: message _: category _: filename _: lineno _: line [
 
 { #category : 'Grail-Initialization' }
 warnings >> initialize [
-	"Default filter list mirrors CPython's `-W default` boot: one
-	entry that lets each unique (message, category) through once.
-	A separate `_seen` dict tracks what has already been emitted."
+	"CPython's five default filters (___defaultFilters___); a separate
+	`_seen` dict tracks what has already been emitted."
 
-	self @env0:at: #filters put: OrderedCollection @env0:new.
+	self @env0:at: #filters put: self ___defaultFilters___.
 	self @env0:at: #_seen put: KeyValueDictionary @env0:new.
 	"``__all__'', CPython's list exactly -- every name on it is defined here
 	(deprecated is delegated to _py_warnings, see there).  The module had none,
