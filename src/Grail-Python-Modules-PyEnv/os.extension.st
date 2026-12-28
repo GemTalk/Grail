@@ -1348,6 +1348,45 @@ os >> ___refuseShellExpandedPath___: aPath for: anOperation [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+os >> ___registerPathModule___ [
+	"Put os.path in sys.modules, and posixpath and genericpath with it, as
+	``import os'' does in CPython, where os.py's body imports posixpath and
+	stores sys.modules['os.path'] (#3388).  Grail's os is native and seeded,
+	so no body runs and nothing registered them until os.path was first read
+	(os >> path).  importlib's ___import__:kw: sends this on each import of
+	os; only the first in a session has anything to do.
+
+	NOT WHILE GENERICPATH IS BEING BUILT.  posixpath reads genericpath's names
+	at its top (``from genericpath import *'', ``genericpath._splitext''), so
+	starting posixpath from genericpath's own ``import os'' -- a session whose
+	first import is genericpath -- would build it against half a module.
+	CPython never meets that order, because os imports posixpath before
+	anything else can import genericpath.  os.path is then registered when
+	it is first read, as before.
+
+	Nor when posixpath is BLOCKED (None in sys.modules), which os.path would
+	otherwise be bound to.
+
+	genericpath is imported here too, because posixpath's own import of it does
+	not run when posixpath is deployed: a warm bind binds its committed globals
+	without running its imports (the gap #2848 met for __globals__)."
+
+	| modules generic |
+	(self @env0:dynamicInstVarAt: #path) == nil ifFalse: [^ self].
+	modules := sys modules.
+	(modules @env0:includesKey: 'os.path') ifTrue: [^ self].
+	(modules @env0:at: 'posixpath' ifAbsent: [nil]) == None ifTrue: [^ self].
+	generic := modules @env0:at: 'genericpath' ifAbsent: [nil].
+	((generic @env0:isKindOf: module) and: [generic @env0:___isInitializing___])
+		ifTrue: [^ self].
+	self @env1:path.
+	(modules @env0:includesKey: 'genericpath') ifFalse: [
+		(importlib @env0:___instance___) @env1:import_module: 'genericpath'].
+	^ self
+
+]
+
 { #category : 'Grail-Private' }
 os >> ___reprOfTypeOf___: anObject [
 
