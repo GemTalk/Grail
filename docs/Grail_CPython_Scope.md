@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
 | P3 | 50 | 4 | 2 | 56 |
-| P4 | 57 | 16 | 2 | 75 |
-| **In-scope** | **227** | **24** | **4** | **255** |
+| P4 | 57 | 17 | 1 | 75 |
+| **In-scope** | **227** | **25** | **3** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **251 are wired into the harness** (P1 90 · P2 34 · P3 54 · P4 73) and **227 of those score OK**.
+Of the 255 in-scope modules, **252 are wired into the harness** (P1 90 · P2 34 · P3 54 · P4 74) and **227 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -423,7 +423,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_mailbox` | mailbox — email adjacent, but backed by filesystem mailboxes. *(edge — see below)* |
 | ✅ | `test_mimetypes` | mimetypes — pure lookup tables (web stack). |
 | ✅ | `test_minidom` | xml.dom.minidom (vendored xml). |
-|  | `test_modulefinder` | modulefinder — static import graph analysis (tooling). *(edge — see below)* |
+| ❗ | `test_modulefinder` | modulefinder — static import graph analysis (tooling). *(edge — see below)* |
 | ✅ | `test_multibytecodec` | Multibyte codec engine — C-backed CJK; low priority. *(edge — see below)* |
 | ✅ | `test_netrc` | netrc — pure parser (net-config). |
 | ✅ | `test_nturl2path` | nturl2path — url<->path conversion (pure). |
@@ -874,7 +874,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
 - `test.test_io` ERROR, 669 tests: 21 failed, 13 errors, 72 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_json`, `test_pkgutil`, `test_zipimport`.
+Wired, but not on the board until the next nightly measures them: `test_json`, `test_modulefinder`, `test_pkgutil`, `test_zipimport`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
@@ -948,9 +948,9 @@ and causes are in their comments in `scripts/cpython_suite_manifest.txt`.
 
 `test_argparse`, `test_getopt` and `test_optparse` were wired on 2026-12-19,
 once `py_compile`, `optparse` and CPython's `getopt` were vendored, and
-`test_runpy` (P4) with them. `test_modulefinder` stays out:
-`modulefinder` reads CPython bytecode through `dis`, and Grail's `dis` is a
-stub.
+`test_runpy` (P4) with them. `test_modulefinder` followed on 2026-12-28,
+once `dis` answered the two private helpers `modulefinder` reads a module's
+imports through, from the module's source rather than its bytecode.
 
 The trial before it was a re-run on 2026-12-13 of #1382's 43 modules (all the P1
 and P2 modules then unmeasured, plus `test_argparse` and `test_array`), at

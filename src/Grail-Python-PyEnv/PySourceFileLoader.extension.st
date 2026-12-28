@@ -68,6 +68,19 @@ PySourceFileLoader class >> _new: positional kw: kwargs [
 ]
 
 { #category : 'Grail-Import' }
+PySourceFileLoader >> ___afterLast___: aCharacter in: aString [
+	"What follows the last aCharacter in aString, or all of it when there is
+	none: a path's file name, a dotted name's last part.  A kernel String has
+	no lastIndexOf:."
+
+	| at |
+	at := 0.
+	1 to: aString @env0:size do: [:i | (aString @env0:at: i) == aCharacter ifTrue: [at := i]].
+	^ aString @env0:copyFrom: at @env0:+ 1 to: aString @env0:size
+
+]
+
+{ #category : 'Grail-Import' }
 PySourceFileLoader >> ___checkName___: aName [
 	"CPython raises ImportError when a loader is asked for a module it does not
 	handle.  Callers rely on that being an ImportError specifically --
@@ -435,13 +448,29 @@ PySourceFileLoader >> get_source: aName [
 
 { #category : 'Grail-Import' }
 PySourceFileLoader >> is_package: aName [
-	"CPython''s is_package(fullname): true when the module is a package, which
-	for a file loader means its source is the package''s __init__.py."
+	"CPython's is_package(fullname), _LoaderBasics': true when the file's base
+	name, left of its last dot, is __init__ and the module's own last name is
+	not.  So a package's __init__.py loaded as the module ``__init__'' (or
+	``pkg.__init__'') is a plain module.  modulefinder loads a package's
+	__init__.py that way, as the module __init__ of the package's directory,
+	and while this answered from the file alone it was sent back to load the
+	package, without end.  A nil or None name is the module this loader
+	loads."
 
-	| path |
+	| path file dot name |
 	self ___checkName___: aName.
 	path := self @env0:dynamicInstVarAt: #'path'.
-	^ (path notNil and: [path @env0:endsWith: '__init__.py'])
+	path isNil ifTrue: [^ false].
+	file := self ___afterLast___: $/ in: path.
+	dot := 0.
+	1 to: file @env0:size do: [:i | (file @env0:at: i) == $. ifTrue: [dot := i]].
+	((dot @env0:= 0 ifTrue: [file] ifFalse: [file @env0:copyFrom: 1 to: dot @env0:- 1])
+		@env0:= '__init__') ifFalse: [^ false].
+	name := (aName isNil or: [aName @env0:== None])
+		ifTrue: [self ___pyAttrLoad___: #'name']
+		ifFalse: [aName].
+	name isNil ifTrue: [^ true].
+	^ ((self ___afterLast___: $. in: name) @env0:= '__init__') == false
 
 ]
 
