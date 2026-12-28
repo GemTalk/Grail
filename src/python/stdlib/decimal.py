@@ -1,39 +1,109 @@
-# CPython's Lib/decimal.py is a six-line dispatcher: it tries the C
-# accelerator ``from _decimal import *`` and, on ImportError, falls back to
-# the pure-Python implementation with
-#
-#     import _pydecimal
-#     sys.modules[__name__] = _pydecimal
-#
-# Grail vendors the pure-Python implementation verbatim as ``_pydecimal``
-# (src/python/stdlib/_pydecimal.py) and has no ``_decimal``, so only the
-# fallback arm can ever run.
-#
-# CPython ...; Grail: this module IS that fallback arm, but written as a
-# star-import instead of the ``sys.modules[__name__] = _pydecimal`` rebind.
-# That rebind does not survive Grail's module-identity model: Grail resolves
-# an imported module through the object the import machinery already created,
-# so replacing the sys.modules ENTRY leaves the binding that
-# ``import decimal`` produced pointing at THIS module while
-# ``sys.modules['decimal']`` points at _pydecimal -- two module objects for
-# one name.  A star-import copies the names into this module instead, so
-# there is exactly one ``decimal`` module and the classes in it are
-# _pydecimal's own objects, which is what identity actually needs:
-# ``decimal.Decimal is _pydecimal.Decimal`` is True either way.
+"""Decimal fixed-point and floating-point arithmetic.
 
-from _pydecimal import *
+This is an implementation of decimal floating-point arithmetic based on
+the General Decimal Arithmetic Specification:
 
-# CPython's C arm re-exports these two by name because they are not in
-# __all__, and a star-import honours __all__ and would drop them.
-# test_decimal reads both.
-from _pydecimal import __version__, __libmpdec_version__
+    http://speleotrove.com/decimal/decarith.html
 
-# No __all__ here, matching CPython's decimal.py, which does not define one:
-# ``from decimal import *`` then exports every non-underscore name, which is
-# exactly the set the star-import above brought in (the two dunders are
-# excluded by the leading underscore).  _pydecimal.__all__ covers the whole
-# public API -- Decimal, Context, DecimalTuple, DefaultContext / BasicContext
-# / ExtendedContext, the eleven exception classes plus the four
-# InvalidOperation triggers, the eight ROUND_* constants, setcontext /
-# getcontext / localcontext / IEEEContext, the five limit constants, and
-# HAVE_THREADS / HAVE_CONTEXTVAR -- so nothing needs restating by hand.
+and IEEE standard 854-1987:
+
+    http://en.wikipedia.org/wiki/IEEE_854-1987
+
+Decimal floating point has finite precision with arbitrarily large bounds.
+
+The purpose of this module is to support arithmetic using familiar
+"schoolhouse" rules and to avoid some of the tricky representation
+issues associated with binary floating point.  The package is especially
+useful for financial applications or for contexts where users have
+expectations that are at odds with binary floating point (for instance,
+in binary floating point, 1.00 % 0.1 gives 0.09999999999999995 instead
+of 0.0; Decimal('1.00') % Decimal('0.1') returns the expected
+Decimal('0.00')).
+
+Here are some examples of using the decimal module:
+
+>>> from decimal import *
+>>> setcontext(ExtendedContext)
+>>> Decimal(0)
+Decimal('0')
+>>> Decimal('1')
+Decimal('1')
+>>> Decimal('-.0123')
+Decimal('-0.0123')
+>>> Decimal(123456)
+Decimal('123456')
+>>> Decimal('123.45e12345678')
+Decimal('1.2345E+12345680')
+>>> Decimal('1.33') + Decimal('1.27')
+Decimal('2.60')
+>>> Decimal('12.34') + Decimal('3.87') - Decimal('18.41')
+Decimal('-2.20')
+>>> dig = Decimal(1)
+>>> print(dig / Decimal(3))
+0.333333333
+>>> getcontext().prec = 18
+>>> print(dig / Decimal(3))
+0.333333333333333333
+>>> print(dig.sqrt())
+1
+>>> print(Decimal(3).sqrt())
+1.73205080756887729
+>>> print(Decimal(3) ** 123)
+4.85192780976896427E+58
+>>> inf = Decimal(1) / Decimal(0)
+>>> print(inf)
+Infinity
+>>> neginf = Decimal(-1) / Decimal(0)
+>>> print(neginf)
+-Infinity
+>>> print(neginf + inf)
+NaN
+>>> print(neginf * inf)
+-Infinity
+>>> print(dig / 0)
+Infinity
+>>> getcontext().traps[DivisionByZero] = 1
+>>> print(dig / 0)
+Traceback (most recent call last):
+  ...
+  ...
+  ...
+decimal.DivisionByZero: x / 0
+>>> c = Context()
+>>> c.traps[InvalidOperation] = 0
+>>> print(c.flags[InvalidOperation])
+0
+>>> c.divide(Decimal(0), Decimal(0))
+Decimal('NaN')
+>>> c.traps[InvalidOperation] = 1
+>>> print(c.flags[InvalidOperation])
+1
+>>> c.flags[InvalidOperation] = 0
+>>> print(c.flags[InvalidOperation])
+0
+>>> print(c.divide(Decimal(0), Decimal(0)))
+Traceback (most recent call last):
+  ...
+  ...
+  ...
+decimal.InvalidOperation: 0 / 0
+>>> print(c.flags[InvalidOperation])
+1
+>>> c.flags[InvalidOperation] = 0
+>>> c.traps[InvalidOperation] = 0
+>>> print(c.divide(Decimal(0), Decimal(0)))
+NaN
+>>> print(c.flags[InvalidOperation])
+1
+>>>
+"""
+
+try:
+    from _decimal import *
+    from _decimal import __version__  # noqa: F401
+    from _decimal import __libmpdec_version__  # noqa: F401
+except ImportError:
+    import _pydecimal
+    import sys
+    _pydecimal.__doc__ = __doc__
+    sys.modules[__name__] = _pydecimal
