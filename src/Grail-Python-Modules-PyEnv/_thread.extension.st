@@ -60,6 +60,24 @@ _thread >> _start_new_thread: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Threading' }
+_thread >> _unlist_thread [
+	"Take the calling thread out of the live threads (_thread class >>
+	___liveThreads___), which sys._current_exceptions and sys._current_frames
+	list.  threading's Thread._bootstrap calls it as the thread ends, BEFORE it
+	releases _done: CPython deletes a thread's state before join() can return,
+	so a joined thread is never listed.  Released first, _done could hand the
+	processor to the joining thread once the slice was spent (PyThreadLock >>
+	release), and its join() returned with this thread still listed (CI run
+	52182003836).  The process's own removal as it ends (_thread class >>
+	_spawnProcess:args:) stays, for a thread start_new_thread started without
+	threading."
+
+	_thread @env0:___liveThreads___ @env0:remove: GsProcess @env0:current ifAbsent: [nil].
+	^ None
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 _thread >> allocate_lock [
 	"A fresh unlocked mutex (``_thread.allocate_lock()``)."
