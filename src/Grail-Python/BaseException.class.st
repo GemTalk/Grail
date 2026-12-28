@@ -1433,6 +1433,42 @@ BaseException class >> ___generatorOwningStack___: triples [
 ]
 
 { #category : 'Grail-Traceback Building' }
+BaseException class >> ___generatorOwningStack___: st before: anIndex [
+	"As ___generatorOwningStack___:, for the traceback walk's capture ``st''
+	(a header, then (method, ip, receiver) triples from index 2), whose
+	frames end at anIndex.  Scanned from the OUTER end, backwards: a
+	generator body's process starts in _forkBody, so its frames are the last
+	few before anIndex and the scan ends within a handful of triples, where
+	the inner-end scan walked the whole body first.  That mattered: the
+	traceback walk asks this for every exception caught inside a generator
+	or coroutine body, and the inner-end scan, with a copy of the capture,
+	cost about 8us of a 180us catch."
+
+	| i |
+	st isNil ifTrue: [^ nil].
+	i := anIndex - 3.
+	[i >= 2] whileTrue: [
+		| meth home rcvr cand |
+		meth := st at: i.
+		home := meth isNil
+			ifTrue: [nil]
+			ifFalse: [[meth homeMethod] on: Error do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: meth]].
+		(home notNil and: [home selector == #'_forkBody']) ifTrue: [
+			rcvr := st at: i + 2.
+			cand := (rcvr isKindOf: PyGeneratorBase)
+				ifTrue: [rcvr]
+				ifFalse: [[rcvr selfValue] on: Error do: [:ex |
+					(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+					ex return: nil]].
+			(cand isKindOf: PyGeneratorBase) ifTrue: [^ cand]].
+		i := i - 3].
+	^ nil
+
+]
+
+{ #category : 'Grail-Traceback Building' }
 BaseException class >> ___generatorStackFor___: anException [
 	"The stashed generator-side capture for anException, or nil.  Kept on the
 	exception itself -- see ___stashGeneratorStack___: for why."
@@ -7015,12 +7051,10 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		meth isNil ifTrue: [
 			"Caught INSIDE a generator body, the capture ends with the body still
 			pending and no boundary has named its generator: read it off the
-			stack itself (its _forkBody frames are at this end), so the frame
-			can be named for its def's code (#2914).  Only then, as it costs a
-			scan of the capture."
+			stack itself (its _forkBody frames are at this end, just before i),
+			so the frame can be named for its def's code (#2914)."
 			(flushGen isNil and: [pendingHome notNil]) ifTrue: [
-				flushGen := BaseException ___generatorOwningStack___:
-					(st @env0:copyFrom: 2 to: st @env0:size)].
+				flushGen := BaseException ___generatorOwningStack___: st before: i].
 			flushPending @env0:value.
 			^ pushed @env0:> 0].
 		ip := st @env0:at: i @env0:+ 1.
