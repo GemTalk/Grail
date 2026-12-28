@@ -268,7 +268,7 @@ struct >> _checkRange: v signed: isSigned bytes: w char: typeChar [
 
 ]
 
-{ #category : 'Grail-Public' }
+{ #category : 'Grail-Built-in Functions' }
 struct >> _clearcache [
 	"struct._clearcache() -- CPython empties its cache of compiled Struct objects.
 	This module keeps no such cache (every call parses its format), so there is

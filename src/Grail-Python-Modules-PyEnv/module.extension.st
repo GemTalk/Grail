@@ -625,13 +625,13 @@ module >> ___globalAt___: aSym otherwise: aBlock [
 	BoundMethod, shadowing the real value — so a bare module-scope
 	``__name__'' read returned a BoundMethod instead of the module's
 	name string.  Discriminate by category: ``Grail-Accessors'' is a
-	value attribute; top-level Python defs live in ``Grail-Methods''
-	and are still wrapped (as first-class functions) by the unary
-	branch further down."
+	value attribute, and so is every other unary method of a module's own
+	class that the attribute read performs (___readAnswersValueOf___:in:);
+	top-level Python defs live in ``Grail-Methods'' and are still wrapped
+	(as first-class functions) by the unary branch further down."
 	owner := cls @env0:whichClassIncludesSelector: aSym environmentId: 1.
-	(owner notNil
-		and: [(owner @env0:categoryOfSelector: aSym environmentId: 1) == #'Grail-Accessors'])
-			ifTrue: [^ self @env0:perform: aSym env: 1].
+	(owner notNil and: [self ___readAnswersValueOf___: aSym in: owner])
+		ifTrue: [^ self @env0:perform: aSym env: 1].
 	"Lazy-wrap a top-level def as BoundMethod.  The def itself
 	compiled as a real env-1 method on the module class; this is
 	the first read that turns it into a first-class function value."
@@ -1001,6 +1001,30 @@ module >> ___isDeletedGlobal___: aSym [
 	set := self ___deletedGlobals___.
 	set @env0:isNil ifTrue: [^ false].
 	^ set @env0:includes: aSym
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+module >> ___isFunctionCategory___: aCategory [
+	"Is a module's unary method filed under aCategory a FUNCTION -- read as a
+	function object, as ``time.time'' is -- rather than a value the read
+	performs, as ``math.pi'' is?  A Python def compiles into 'Grail-Methods';
+	a module written in Smalltalk files its functions under the others.
+
+	THE ONE LIST for both of a module's lookups: the attribute read
+	(Object >> ___pyAttrLoad___:) and the namespace read behind globals(),
+	vars() and bare names (___globalAt___:otherwise:).  They kept rules of
+	their own, which disagreed for every value filed outside
+	'Grail-Accessors': the namespace read wrapped math.pi, os.environ and
+	datetime.date as functions and cached the wrapper in the slot the
+	attribute read checks first, so after ``vars(os)'' os.environ was a
+	function for the rest of the session.
+
+	Compared as Strings so a Symbol or String category matches either way."
+
+	^ #('Grail-Methods' 'Grail-Built-in Functions' 'Grail-Wall clock'
+		'Grail-Monotonic' 'Grail-Formatting' 'Grail-Calendar' 'Grail-Recording'
+		'Grail-TLS') @env0:includes: aCategory @env0:asString
 
 ]
 
@@ -1610,6 +1634,31 @@ module >> ___pyUpdate___: other [
 	module's own update:, which stores globals where NameAst reads them."
 
 	^ self update: other
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+module >> ___readAnswersValueOf___: aSym in: owner [
+	"Does the namespace read (___globalAt___:otherwise:) of aSym, a unary
+	selector owner implements, PERFORM it for its value, as the attribute read
+	does, rather than wrap it as a function?
+
+	'Grail-Accessors' anywhere, as before.  Otherwise only a method of a
+	module's OWN class -- one written in Smalltalk, or the class importlib
+	compiles a .py into -- filed outside the function categories.  Not the
+	module protocol on ``module'' itself or the dictionary protocol above it,
+	nor a Python subclass of ModuleType, whose methods are no namespace
+	entries; and not the module body or a Smalltalk module's initializers,
+	which the namespace read never ran: performing them re-runs the module."
+
+	| cat |
+	cat := (owner @env0:categoryOfSelector: aSym environmentId: 1) @env0:asString.
+	cat @env0:= 'Grail-Accessors' ifTrue: [^ true].
+	(owner @env0:inheritsFrom: module) ifFalse: [^ false].
+	owner ___grailIsPythonClass___ ifTrue: [^ false].
+	(#('Grail-Module Body' 'Grail-Initialization') @env0:includes: cat)
+		ifTrue: [^ false].
+	^ (self ___isFunctionCategory___: cat) @env0:not
 
 ]
 
