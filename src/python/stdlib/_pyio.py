@@ -306,6 +306,55 @@ except AttributeError:
         pass
 
 
+# GRAIL ADAPTATION: io's buffered and text classes are the ones this module
+# defines (see the end of it), so they stand in for C's.  These helpers give
+# them what only C's do, each gated on _grail_c_io, which is True on io's
+# classes and False on _pyio's own.
+#
+# C's __init__ marks its object uninitialized until it succeeds, so a failed
+# __init__ -- the first, or one re-run over a working object -- leaves an
+# object whose every operation is ValueError (CHECK_INITIALIZED).  _pyio's
+# keeps whatever the last good __init__ left (test_io's CBufferedReaderTest,
+# CBufferedWriterTest and CTextIOWrapperTest test_initialization).  io's put
+# this in the place of the raw or the buffer they work through.
+class _GrailUninitialized:
+    __slots__ = ()
+
+    def __getattr__(self, name):
+        raise ValueError("I/O operation on uninitialized object")
+
+
+_GRAIL_UNINITIALIZED = _GrailUninitialized()
+
+
+def _grail_c_str_arg(func, name, value, nul):
+    # A str-or-None argument as C's argument parsing converts it: TypeError
+    # for any other type, UnicodeEncodeError for a lone surrogate (it is
+    # encoded to UTF-8), and, where nul, ValueError for an embedded NUL.
+    if value is None:
+        return
+    if not isinstance(value, str):
+        raise TypeError("%s() argument '%s' must be str or None, not %s"
+                        % (func, name, type(value).__name__))
+    value.encode('utf-8')
+    if nul and '\0' in value:
+        raise ValueError("embedded null character")
+
+
+def _grail_c_int_arg(value):
+    # C's reconfigure() reads line_buffering and write_through as a C long,
+    # through __index__.
+    try:
+        index = type(value).__index__
+    except AttributeError:
+        raise TypeError("'%s' object cannot be interpreted as an integer"
+                        % type(value).__name__) from None
+    n = index(value)
+    if not -2**63 <= n < 2**63:
+        raise OverflowError("Python int too large to convert to C long")
+    return bool(n)
+
+
 class IOBase(metaclass=abc.ABCMeta):
 
     """The abstract base class for all I/O classes.
@@ -400,6 +449,10 @@ class IOBase(metaclass=abc.ABCMeta):
             finally:
                 self.__closed = True
 
+    # GRAIL ADAPTATION: True on the classes io answers (the end of this
+    # module).
+    _grail_c_io = False
+
     def __del__(self):
         """Destructor.  Calls close()."""
         try:
@@ -408,6 +461,12 @@ class IOBase(metaclass=abc.ABCMeta):
             # If getting closed fails, then the object is probably
             # in an unusable state, so ignore.
             return
+        except Exception:
+            # GRAIL ADAPTATION: C's iobase_finalize ignores any error from
+            # closed, and an uninitialized io object's closed is ValueError.
+            if self._grail_c_io:
+                return
+            raise
 
         if closed:
             return
@@ -1036,14 +1095,25 @@ class BufferedReader(_BufferedIOMixin):
     is used.
     """
 
+    # GRAIL ADAPTATION: this is io's BufferedReader (the end of this module), so it
+    # does what only C's does; _pyio's subclass sets this False.  In the class
+    # body, not stored after: a store on a deployed class is kept in the
+    # session, and wins over the subclass's own False (#3436).
+    _grail_c_io = True
+
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
         """Create a new buffered reader using the given readable raw IO object.
         """
+        if self._grail_c_io:
+            # GRAIL ADAPTATION: uninitialized until this succeeds.
+            self._raw = _GRAIL_UNINITIALIZED
         if not raw.readable():
             raise OSError('"raw" argument must be readable.')
 
         _BufferedIOMixin.__init__(self, raw)
         if buffer_size <= 0:
+            if self._grail_c_io:
+                self._raw = _GRAIL_UNINITIALIZED
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._reset_read_buf()
@@ -1051,6 +1121,35 @@ class BufferedReader(_BufferedIOMixin):
 
     def readable(self):
         return self.raw.readable()
+
+    def _grail_raw_read(self, n):
+        # GRAIL ADAPTATION: io's BufferedReader fills its buffer through
+        # raw.readinto(), as C's does (_bufferedreader_raw_read), and refuses a
+        # count it cannot use: one that is not an int is OSError with the
+        # TypeError as its cause, and one outside 0..n OSError on its own.
+        # _pyio's calls raw.read(), so a raw whose readinto() misbehaves went
+        # unnoticed (CBufferedReaderTest test_bad_readinto_type,
+        # test_bad_readinto_value, test_misbehaved_io_read).
+        if not self._grail_c_io:
+            return self.raw.read(n)
+        b = bytearray(n)
+        res = self.raw.readinto(memoryview(b))
+        if res is None:
+            return None
+        try:
+            try:
+                index = type(res).__index__
+            except AttributeError:
+                raise TypeError("'%s' object cannot be interpreted as an "
+                                "integer" % type(res).__name__) from None
+            count = index(res)
+        except Exception as exc:
+            raise OSError("raw readinto() failed") from exc
+        if count < 0 or count > n:
+            raise OSError("raw readinto() returned invalid length %d "
+                          "(should have been between 0 and %d)" % (count, n))
+        del b[count:]
+        return bytes(b)
 
     def _reset_read_buf(self):
         self._read_buf = b""
@@ -1107,7 +1206,7 @@ class BufferedReader(_BufferedIOMixin):
         chunks = [buf[pos:]]
         wanted = max(self.buffer_size, n)
         while avail < n:
-            chunk = self.raw.read(wanted)
+            chunk = self._grail_raw_read(wanted)
             if chunk in empty_values:
                 nodata_val = chunk
                 break
@@ -1137,7 +1236,7 @@ class BufferedReader(_BufferedIOMixin):
         have = len(self._read_buf) - self._read_pos
         if have < want or have <= 0:
             to_read = self.buffer_size - have
-            current = self.raw.read(to_read)
+            current = self._grail_raw_read(to_read)
             if current:
                 self._read_buf = self._read_buf[self._read_pos:] + current
                 self._read_pos = 0
@@ -1234,12 +1333,23 @@ class BufferedWriter(_BufferedIOMixin):
     DEFAULT_BUFFER_SIZE.
     """
 
+    # GRAIL ADAPTATION: this is io's BufferedWriter (the end of this module), so it
+    # does what only C's does; _pyio's subclass sets this False.  In the class
+    # body, not stored after: a store on a deployed class is kept in the
+    # session, and wins over the subclass's own False (#3436).
+    _grail_c_io = True
+
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
+        if self._grail_c_io:
+            # GRAIL ADAPTATION: uninitialized until this succeeds.
+            self._raw = _GRAIL_UNINITIALIZED
         if not raw.writable():
             raise OSError('"raw" argument must be writable.')
 
         _BufferedIOMixin.__init__(self, raw)
         if buffer_size <= 0:
+            if self._grail_c_io:
+                self._raw = _GRAIL_UNINITIALIZED
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._write_buf = bytearray()
@@ -2073,17 +2183,101 @@ class TextIOWrapper(TextIOBase):
     write contains a newline character.
     """
 
+    # GRAIL ADAPTATION: this is io's TextIOWrapper (the end of this module), so it
+    # does what only C's does; _pyio's subclass sets this False.  In the class
+    # body, not stored after: a store on a deployed class is kept in the
+    # session, and wins over the subclass's own False (#3436).
+    _grail_c_io = True
+
     _CHUNK_SIZE = 2048
 
     # Initialize _buffer as soon as possible since it's used by __del__()
     # which calls close()
     _buffer = None
 
+    # GRAIL ADAPTATION: on io's TextIOWrapper, _CHUNK_SIZE is C's getset: 8192
+    # to start with, set only to a positive int, and not deletable
+    # (CTextIOWrapperTest test_chunk_size).  This property replaces the
+    # vendored 2048 above; _pyio's subclass puts the plain 2048 back (the end
+    # of this module).
+    _grail_chunk_size = 8192
+
+    @property
+    def _CHUNK_SIZE(self):
+        return self._grail_chunk_size
+
+    @_CHUNK_SIZE.setter
+    def _CHUNK_SIZE(self, value):
+        try:
+            index = type(value).__index__
+        except AttributeError:
+            raise TypeError("'%s' object cannot be interpreted as an integer"
+                            % type(value).__name__) from None
+        n = index(value)
+        if not -sys.maxsize - 1 <= n <= sys.maxsize:
+            raise ValueError("cannot fit 'int' into an index-sized integer")
+        if n <= 0:
+            raise ValueError("a strictly positive integer is required")
+        self._grail_chunk_size = n
+
+    @_CHUNK_SIZE.deleter
+    def _CHUNK_SIZE(self):
+        raise AttributeError("attribute '_CHUNK_SIZE' of '_io.TextIOWrapper' "
+                             "objects cannot be deleted")
+
+    # GRAIL ADAPTATION: io's TextIOWrapper holds what write() encodes until it
+    # comes to _CHUNK_SIZE bytes, as C's does (pending_bytes), and writes it
+    # to the buffer as one; _pyio's writes each piece through.  A piece of
+    # _CHUNK_SIZE or more first writes out what is pending, until nothing is:
+    # buffer.write() can call write() again (CTextIOWrapperTest
+    # test_internal_buffer_size, bpo-43260; test_issue119506).
+    #
+    # Except over a file open() made (FileIO class >> ___codecText___:...,
+    # for an encoding, errors or newline Grail's own text file does not
+    # handle), which sets _grail_writes_at_once.  Its buffer writes through,
+    # so on CPython ``open(p, 'w', newline='\r\n').write(s)'' is on disk as
+    # soon as the refcount closes the dropped file; Grail has no refcount,
+    # and a held write would stay unwritten until the file is closed.
+    _grail_pending = None
+    _grail_writes_at_once = False
+
+    def _grail_write_pending(self, b, now):
+        size = self._CHUNK_SIZE
+        if len(b) >= size:
+            while self._grail_pending:
+                self._grail_writeflush()
+        if self._grail_pending:
+            self._grail_pending.append(b)
+        else:
+            self._grail_pending = [b]
+        self._grail_pending_count += len(b)
+        if now or self._grail_pending_count >= size:
+            self._grail_writeflush()
+
+    def _grail_writeflush(self):
+        pending = self._grail_pending
+        if not pending:
+            return
+        self._grail_pending = None
+        self._grail_pending_count = 0
+        self.buffer.write(pending[0] if len(pending) == 1
+                          else b''.join(pending))
+
     # The write_through argument has no effect here since this
     # implementation always writes through.  The argument is present only
     # so that the signature can match the signature of the C version.
     def __init__(self, buffer, encoding=None, errors=None, newline=None,
                  line_buffering=False, write_through=False):
+        if self._grail_c_io:
+            # GRAIL ADAPTATION: uninitialized until this succeeds, and the
+            # arguments checked as C's are (CTextIOWrapperTest
+            # test_constructor, test_initialization).
+            self._buffer = _GRAIL_UNINITIALIZED
+            _grail_c_str_arg('TextIOWrapper', 'encoding', encoding, True)
+            _grail_c_str_arg('TextIOWrapper', 'errors', errors, True)
+            self._grail_chunk_size = 8192
+            self._grail_pending = None
+            self._grail_pending_count = 0
         self._check_newline(newline)
         encoding = text_encoding(encoding)
 
@@ -2207,6 +2401,22 @@ class TextIOWrapper(TextIOBase):
                 "It is not possible to set the encoding or newline of stream "
                 "after the first read")
 
+        if self._grail_c_io:
+            # GRAIL ADAPTATION: C's argument checks, its line_buffering and
+            # write_through read through __index__, and its codec looked up
+            # here (CTextIOWrapperTest test_reconfigure_errors).
+            if line_buffering is not None:
+                line_buffering = _grail_c_int_arg(line_buffering)
+            if write_through is not None:
+                write_through = _grail_c_int_arg(write_through)
+            _grail_c_str_arg('reconfigure', 'encoding', encoding, False)
+            _grail_c_str_arg('reconfigure', 'errors', errors, False)
+            if encoding is not None and encoding != "locale":
+                # C looks the name up as a C string, which ends at a NUL.
+                name = encoding.partition('\0')[0]
+                if not codecs.lookup(name)._is_text_encoding:
+                    raise LookupError("%r is not a text encoding" % name)
+
         if errors is None:
             if encoding is None:
                 errors = self._errors
@@ -2248,11 +2458,18 @@ class TextIOWrapper(TextIOBase):
         return self.buffer.writable()
 
     def flush(self):
+        if self._grail_pending:
+            self._grail_writeflush()
         self.buffer.flush()
         self._telling = self._seekable
 
     def close(self):
         if self.buffer is not None and not self.closed:
+            # GRAIL ADAPTATION: closed can detach this wrapper (a raw file's
+            # closed property can do anything), and C's close() then returns
+            # quietly (CTextIOWrapperTest test_issue142594).
+            if self.buffer is None:
+                return
             try:
                 self.flush()
             finally:
@@ -2286,8 +2503,17 @@ class TextIOWrapper(TextIOBase):
         encoder = self._encoder or self._get_encoder()
         # XXX What if we were just reading?
         b = encoder.encode(s)
-        self.buffer.write(b)
-        if self._line_buffering and (haslf or "\r" in s):
+        needflush = self._line_buffering and (haslf or "\r" in s)
+        if self._grail_c_io:
+            # C's refuses what it cannot hold (test_illegal_encoder).
+            if not isinstance(b, bytes):
+                raise TypeError("encoder should return a bytes object, not "
+                                "'%s'" % type(b).__name__)
+            self._grail_write_pending(b, needflush or self._write_through
+                                      or self._grail_writes_at_once)
+        else:
+            self.buffer.write(b)
+        if needflush:
             self.flush()
         if self._snapshot is not None:
             self._set_decoded_chars('')
@@ -2347,6 +2573,8 @@ class TextIOWrapper(TextIOBase):
         Read and decode the next chunk of data from the BufferedReader.
         """
 
+        if self._grail_pending:
+            self._grail_writeflush()
         # The return value is True unless EOF was reached.  The decoded
         # string is placed in self._decoded_chars (replacing its previous
         # value).  The entire input chunk is sent to the decoder, though
@@ -2591,6 +2819,8 @@ class TextIOWrapper(TextIOBase):
 
     def read(self, size=None):
         self._checkReadable()
+        if self._grail_pending:
+            self._grail_writeflush()
         if size is None:
             size = -1
         else:
@@ -2746,6 +2976,12 @@ class StringIO(TextIOWrapper):
     argument is like the one of TextIOWrapper's constructor.
     """
 
+    # GRAIL ADAPTATION: the TextIOWrapper this subclasses is the one io
+    # answers (the end of this module), which does what C's does.  StringIO
+    # stays _pyio's, as in CPython: none of that, and the plain _CHUNK_SIZE.
+    _grail_c_io = False
+    _CHUNK_SIZE = 2048
+
     def __init__(self, initial_value="", newline="\n"):
         super(StringIO, self).__init__(BytesIO(),
                                        encoding="utf-8",
@@ -2817,9 +3053,11 @@ def _grail_pyio_subclass(name):
     base = globals()[name]
     _GRAIL_IO_CLASSES[name] = base
     base.__module__ = '_io'
-    sub = type(base)(name, (base,),
-                     {'__module__': '_pyio', '__qualname__': name,
-                      '__doc__': base.__doc__})
+    namespace = {'__module__': '_pyio', '__qualname__': name,
+                 '__doc__': base.__doc__, '_grail_c_io': False}
+    if name == 'TextIOWrapper':
+        namespace['_CHUNK_SIZE'] = 2048
+    sub = type(base)(name, (base,), namespace)
     globals()[name] = sub
 
 
@@ -2836,3 +3074,13 @@ del _name, _grail_pyio_subclass
 BufferedReader.register(BufferedRandom)
 BufferedWriter.register(BufferedRandom)
 TextIOWrapper.register(StringIO)
+
+# GRAIL ADAPTATION: io's four ABCs are these classes (io >> IOBase answers
+# _pyio's), where CPython's io.py defines its own, whose __module__ is "io".
+# test_io's check__all__ reads each public name's module off its class and
+# counts the names it finds there: CMiscIOTest looks for "io" or "_io", and
+# PyMiscIOTest for "_pyio" or "io".  "io" is in both, and it is the module
+# these classes are reached through.
+for _name in ('IOBase', 'RawIOBase', 'BufferedIOBase', 'TextIOBase'):
+    globals()[_name].__module__ = 'io'
+del _name

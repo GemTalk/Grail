@@ -101,7 +101,13 @@ FileIO class >> ___codecText___: aFileIO mode: modeArg encoding: encodingArg err
 FileIO class >> ___codecText___: aFileIO mode: modeArg encoding: encodingArg errors: errorsArg newline: newlineArg lineBuffering: lineBuffering [
 	"_pyio's TextIOWrapper over an open buffered binary file, with ``mode'' set
 	as CPython's open() sets it.  An encoding the codec registry does not know
-	raises LookupError from here, and the binary file is closed first."
+	raises LookupError from here, and the binary file is closed first.
+
+	The text file hands each write() to the binary file at once
+	(_grail_writes_at_once), which writes it through: io's TextIOWrapper
+	otherwise holds writes until it has _CHUNK_SIZE bytes, as C's does, and
+	with no refcount to close a dropped file, ``open(p, 'w',
+	newline='\r\n').write(s)'' would never reach the disk."
 
 	| text |
 	text := [((io instance) ___pyioClass___: #'TextIOWrapper')
@@ -113,6 +119,7 @@ FileIO class >> ___codecText___: aFileIO mode: modeArg encoding: encodingArg err
 			value: nil]
 		@env0:ifCurtailed: [aFileIO close].
 	text @env1:__setattr__: 'mode' _: modeArg.
+	text @env1:__setattr__: '_grail_writes_at_once' _: true.
 	^ text
 
 ]
