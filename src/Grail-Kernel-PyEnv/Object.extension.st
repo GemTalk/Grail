@@ -7086,11 +7086,22 @@ Object class >> ___pythonBuiltinTypeModule___ [
 	``type(None).__module__'' is 'builtins', and typing's _type_repr reads it
 	-- ``repr(Callable[..., None])'' raised AttributeError without it.  map,
 	filter, zip and reversed too, under their Smalltalk names: builtins binds
-	the iterator classes as those types (builtins >> initialize)."
+	the iterator classes as those types (builtins >> initialize).  And the
+	iterator and view types iter(), reversed() and a dict's keys(), values()
+	and items() answer, and module (types.ModuleType), all of which CPython
+	defines in builtins: pickle binds them as module globals (_TUPLE_ITER =
+	type(iter(())), _ModuleType), and a module scan
+	that asks each global class for its __module__, as test_pyclbr's does,
+	raised AttributeError on the first one."
 	((#( #bool #bytearray #bytes #complex #dict #enumerate #float #frozenset
 		#int #list #mappingproxy #memoryview #object #property #range #set #slice
 		#str #tuple #type #NoneType #ellipsis #NotImplementedType
-		#map_iterator #filter_iterator #zip_iterator #reversed_iterator )
+		#map_iterator #filter_iterator #zip_iterator #reversed_iterator
+		#tuple_iterator #list_iterator #str_iterator #range_iterator #set_iterator
+		#seq_iterator #callable_iterator
+		#dict_keyiterator #dict_valueiterator #dict_itemiterator
+		#dict_reversekeyiterator #dict_reversevalueiterator #dict_reverseitemiterator
+		#dict_keys #dict_values #dict_items #module )
 		@env0:includes: nm)
 		@env0:or: [(self ___pythonBuiltinExceptionNames___) @env0:includes: nm])
 		@env0:ifFalse: [^ nil].

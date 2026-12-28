@@ -245,7 +245,12 @@ class PyclbrTest(TestCase):
 
         # These were once some of the longest modules.
         cm('random', ignore=('Random',))  # from _random import Random as CoreGenerator
-        cm('pickle', ignore=('partial', 'PickleBuffer'))
+        # GRAIL: Grail has no _pickle, so pickle's Pickler, Unpickler, dump,
+        # dumps, load and loads are its pure-Python _Pickler, _Unpickler,
+        # _dump, ... which pyclbr reads under their def and class names
+        # (#3029; CPython built without _pickle misses the same six).
+        cm('pickle', ignore=('partial', 'PickleBuffer', 'Pickler', 'Unpickler',
+                             'dump', 'dumps', 'load', 'loads'))
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', DeprecationWarning)
             cm('sre_parse', ignore=('dump', 'groups', 'pos')) # from sre_constants import *; property
