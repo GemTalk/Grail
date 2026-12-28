@@ -114,6 +114,27 @@ zlib class >> _zeroedStream [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+zlib >> ___globalAt___: aSym otherwise: aBlock [
+	"module's lookup, then _ZlibDecompressor: module >>
+	___lazyGlobalNames___."
+
+	^ super ___globalAt___: aSym otherwise: [
+		self ___lazyGlobalAt___: aSym otherwise: aBlock]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+zlib >> ___lazyGlobalNames___ [
+	"_ZlibDecompressor, which __getattr__: imports from _grail_zlib on first
+	use.  So dir(zlib) and vars(zlib) list it and vars(zlib)['_ZlibDecompressor']
+	reads, as in CPython: neither list had it (#3435).  module >>
+	___lazyGlobalNames___."
+
+	^ #(#'_ZlibDecompressor')
+
+]
+
 { #category : 'Grail-Streaming' }
 zlib >> __getattr__: aName [
 

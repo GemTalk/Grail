@@ -10,6 +10,26 @@ cmath >> ___asComplex: z [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+cmath >> ___globalAt___: aSym otherwise: aBlock [
+	"module's lookup, then the functions __getattr__: imports: module >>
+	___lazyGlobalNames___."
+
+	^ super ___globalAt___: aSym otherwise: [
+		self ___lazyGlobalAt___: aSym otherwise: aBlock]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+cmath >> ___lazyGlobalNames___ [
+	"The functions __getattr__: imports from _grail_cmath on first use.  So
+	dir(cmath) and vars(cmath) list them and vars(cmath)['acos'] reads, as in
+	CPython: neither list had them (#3435).  module >> ___lazyGlobalNames___."
+
+	^ #(#'acos' #'acosh' #'asin' #'asinh' #'atan' #'atanh' #'isclose')
+
+]
+
 { #category : 'Grail-Private' }
 cmath >> ___ported___: aName with: anArray [
 	"_grail_cmath's aName applied to anArray.  Every function of this module is
