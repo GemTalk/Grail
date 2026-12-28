@@ -29,7 +29,10 @@ GrailIOBase class >> ___grailAttributesSetByType___ [
 
 { #category : 'Grail-Introspection' }
 GrailIOBase class >> ___pythonValueAttrs___ [
+	"``obj.__dict__'' is a value read, not a callable wrapper -- see __dict__."
+
 	^ IdentitySet new
+		add: #'__dict__';
 		add: #closed;
 		add: #name;
 		add: #mode;
