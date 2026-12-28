@@ -15374,15 +15374,23 @@ Object >> ___grailOwnsCommittedAttr___: aClass name: aSym [
 	-- can trip the guard page inside these blocks.  Answering nil for it
 	consumed the VM's only warning without reducing depth, the recursion went
 	on into the Red Zone, and the session died there: on Linux, where native
-	code puts the trip in this frame, not on Darwin, where it lands elsewhere."
+	code puts the trip in this frame, not on Darwin, where it lands elsewhere.
+
+	The holder is aClass's OWN even when the accessor that reads it is
+	inherited: the accessor answers a class-instance variable, one slot per
+	class.  So ask whether aClass RESPONDS to the accessor, not whether its
+	metaclass defines one.  A class type() builds over a Python base inherits
+	it, and the old test answered false for every name it held: the overlay
+	walk went on past it, and a base's session store beat the subclass's own
+	namespace -- ``Base.flag = 1; type(Base)('Z', (Base,), {'flag': 2}).flag''
+	read 1 for a canonical Base (#3436)."
 
 	| holder |
 	((aClass @env0:class @env0:includesSelector: aSym environmentId: 1)
 		and: [object ___grailIsClassAttrAccessorCategory___:
 			(aClass @env0:class @env0:categoryOfSelector: aSym environmentId: 1)])
 				ifTrue: [^ true].
-	(aClass @env0:class @env0:includesSelector: #'___dynInstVars___' environmentId: 1)
-		ifFalse: [^ false].
+	(aClass ___respondsTo___: #'___dynInstVars___') ifFalse: [^ false].
 	holder := [aClass @env0:perform: #'___dynInstVars___' env: 1]
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
