@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
 | P3 | 50 | 3 | 3 | 56 |
-| P4 | 57 | 14 | 4 | 75 |
-| **In-scope** | **227** | **21** | **7** | **255** |
+| P4 | 57 | 15 | 3 | 75 |
+| **In-scope** | **227** | **22** | **6** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **248 are wired into the harness** (P1 90 · P2 34 · P3 53 · P4 71) and **227 of those score OK**.
+Of the 255 in-scope modules, **249 are wired into the harness** (P1 90 · P2 34 · P3 53 · P4 72) and **227 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -464,7 +464,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_xmlrpc` | xmlrpc — web stack. |
 | ✅ | `test_zipapp` | zipapp — build/run .pyz apps (zip + exec). *(edge — see below)* |
 | ✅ | `test_zipfile` | zipfile — ZIP archives (pure-ish + zlib codec). *(edge — see below)* |
-|  | `test_zipimport` | zipimport — importing modules from ZIPs. *(edge — see below)* |
+| ❗ | `test_zipimport` | zipimport — importing modules from ZIPs. *(edge — see below)* |
 | ✅ | `test_zipimport_support` | zipimport traceback/source support. *(edge — see below)* |
 
 ---
@@ -873,6 +873,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_unittest.test_break` SKIP, 48 tests: 0 failed, 0 errors, 48 skipped
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
 - `test.test_io` ERROR, 669 tests: 21 failed, 13 errors, 72 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_zipimport`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

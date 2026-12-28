@@ -1806,6 +1806,7 @@ class StackSummary(list):
             code = getattr(frame, 'f_code', None)
             filename = getattr(code, 'co_filename', None) if code else None
             name = getattr(code, 'co_name', None) if code else None
+            _lazycache(frame, filename)
             f_locals = getattr(frame, 'f_locals', None) if capture_locals else None
             result.append(FrameSummary(filename, lineno, name,
                                        lookup_line=lookup_lines,
@@ -2157,6 +2158,27 @@ def _resolve_limit(limit):
     return limit
 
 
+def _lazycache(frame, filename):
+    """Tell linecache how frame's module gets its source, as CPython's
+    StackSummary._extract_from_extended_frame_gen does for every frame.
+
+    linecache.lazycache() records the module's loader, from the frame's
+    globals, for a file it has no entry for.  A file on disk still reads from
+    disk, but a module whose source only its loader can give -- imported from a
+    zip archive, say -- then has its lines found.  Without it, extract_tb() fell
+    back to the text Grail embeds in each frame, and extract_stack(), which has
+    no such text, answered no line (test_zipimport testTraceback).
+
+    Best effort, as reading a frame summary must never raise: a frame-like
+    object with no f_globals, or globals with no __name__, records nothing."""
+    if not filename:
+        return
+    try:
+        linecache.lazycache(filename, getattr(frame, 'f_globals', None))
+    except Exception:
+        pass
+
+
 def _apply_limit(frames, limit):
     """Slice a StackSummary to ``limit'' per _resolve_limit's rule."""
     if limit is None:
@@ -2216,6 +2238,7 @@ def extract_tb(tb, limit=None, lookup_lines=True, capture_locals=False):
     while cur is not None:
         frame = cur.tb_frame
         code = frame.f_code
+        _lazycache(frame, code.co_filename)
         line = getattr(cur, 'tb_line', None)
         # THE FILE WINS OVER THE EMBEDDED TEXT.  CPython never carries source in
         # a traceback: a FrameSummary reads every line from linecache, which is
