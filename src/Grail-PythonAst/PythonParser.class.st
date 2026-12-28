@@ -3618,6 +3618,47 @@ PythonParser >> ___matchSequenceOf___: elts from: tok [
 ]
 
 { #category : 'Grail-parsing - match' }
+PythonParser >> ___matchStatementReachFrom___: startTok [
+	"The index of the furthest token CPython's first pass read trying
+	match_stmt on the line startTok opens, or nil when it tried none or how
+	far it read is not known (#3439).
+
+	match_stmt is tried only where the soft keyword ``match'' opens its
+	line: after a semicolon only a simple statement can follow, and a
+	one-line suite is simple statements.  It reads ``""match"" subject_expr
+	':' NEWLINE'', so it read the token where the subject stops, looking for
+	the colon, and the token after a colon, looking for the end of the line:
+	``match a b: pass'' read the ``b'' and ``match a: pass'' the ``pass''.
+	A bare ``not'' that ends the subject read the token after it, looking
+	for ``in'' (___tokenReadPast___:): ``match a not x'' read the ``x''.  A
+	subject that does not parse read as far as its generic error, as
+	``match 1 +: pass'' read the colon.  An error of any other kind would
+	come from a rule of the second pass, which says nothing of the first."
+
+	| start stop |
+	(startTok notNil and: [startTok isName and: [startTok value = 'match']]) ifFalse: [^ nil].
+	start := tokens indexOf: startTok.
+	(start > 1 and: [(#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: start - 1) type) not])
+		ifTrue: [^ nil].
+	start < tokens size ifFalse: [^ nil].
+	"Not ___endOfParseBy___:withErrorRules:, which refuses a star first: a
+	subject_expr can begin with one (``match *a, b: pass'').  The error is
+	located once the parser's state is back: it may have been raised over
+	another run of tokens, as an f-string's field is parsed."
+	stop := self ___lookAheadAt___: start + 1 do: [
+		[self parseMatchSubject.
+		 ((tokens at: position) isOp: ':')
+			ifTrue: [position + 1 min: tokens size]
+			ifFalse: [tokens indexOf: (self ___tokenReadPast___: (tokens at: position))]]
+				on: SyntaxError, Error do: [:ex | ex return: ex]].
+	(stop isKindOf: Integer) ifTrue: [^ stop].
+	((stop isKindOf: SyntaxError) and: [(self ___messageOf___: stop) = 'invalid syntax'])
+		ifFalse: [^ nil].
+	^ self ___tokenIndexOf___: stop
+
+]
+
+{ #category : 'Grail-parsing - match' }
 PythonParser >> ___matchStatementReadPast___: colonTok from: startTok [
 	"Where CPython's first pass stopped reading a statement from startTok that
 	it could not take at colonTok, a colon: the token after the colon when
@@ -3630,20 +3671,10 @@ PythonParser >> ___matchStatementReadPast___: colonTok from: startTok [
 	semicolon only a simple statement can follow, so no match_stmt is tried:
 	``x = 1; match -a: pass'' is invalid syntax at the colon."
 
-	| start colon stop |
-	(startTok isName and: [startTok value = 'match']) ifFalse: [^ colonTok].
-	start := tokens indexOf: startTok.
-	(start > 1 and: [(#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: start - 1) type) not])
-		ifTrue: [^ colonTok].
-	colon := tokens indexOf: colonTok.
-	colon < tokens size ifFalse: [^ colonTok].
-	"Not ___endOfParseBy___:withErrorRules:, which refuses a star first: a
-	subject_expr can begin with one (``match *a, b: pass'')."
-	stop := self ___lookAheadAt___: start + 1 do: [
-		[self parseMatchSubject. position]
-			on: SyntaxError, Error do: [:ex | ex return: nil]].
-	stop = colon ifFalse: [^ colonTok].
-	^ tokens at: colon + 1
+	| reach |
+	reach := self ___matchStatementReachFrom___: startTok.
+	(reach notNil and: [reach > (tokens indexOf: colonTok)]) ifFalse: [^ colonTok].
+	^ tokens at: reach
 
 ]
 
@@ -4557,18 +4588,34 @@ PythonParser >> ___parseSimpleStatementsReadingMatchSubject___ [
 	where the call would make it invalid syntax at the ``:='', and
 	``match[0] := 1'' the list, where the statement's head would make it the
 	subscript (#3255).  A subject read to the end of the input meets a bracket
-	left open there, which the tokenizer reports: ``match(y.z := 1''.  Plain
-	invalid syntax is only where that reading stopped, and the line's own
-	error stands."
+	left open there, which the tokenizer reports: ``match(y.z := 1''.
 
-	| start |
+	Plain invalid syntax stands where the line's own parse raised it, unless
+	CPython's first pass read further trying match_stmt
+	(___matchStatementReachFrom___:): the error lands at the furthest token
+	read, so ``match a: pass'' is invalid syntax at the ``pass'' and ``match
+	a b'' at the ``b'', not at the ``a'' (#3439).  An error raised over
+	another run of tokens, as an f-string's field is parsed, is left where
+	it is."
+
+	| start run reach moved stmts |
 	start := position.
-	^ [self parseSimpleStatements] on: SyntaxError do: [:ex |
+	run := tokens.
+	reach := self ___matchStatementReachFrom___: (tokens at: start).
+	moved := false.
+	stmts := [self parseSimpleStatements] on: SyntaxError do: [:ex | | at |
 		self ___lookAheadAt___: start + 1 do: [
 			[self parseMatchSubject] on: SyntaxError do: [:probe |
 				(self ___messageOf___: probe) = 'invalid syntax' ifFalse: [probe pass].
 				probe return: nil]].
-		ex pass]
+		(reach notNil and: [tokens == run
+			and: [(self ___messageOf___: ex) = 'invalid syntax'
+			and: [(at := self ___tokenIndexOf___: ex) notNil and: [at < reach]]]])
+				ifFalse: [ex pass].
+		moved := true.
+		ex return: nil].
+	moved ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: (tokens at: reach)].
+	^ stmts
 
 ]
 
@@ -8768,7 +8815,10 @@ PythonParser >> parseCaseBlock [
 	pattern := self parseMatchPatterns.
 	range isNil ifFalse: [range at: 2 put: position].
 	guard := nil.
-	(self matchKeyword: 'if') ifTrue: [guard := self parseExpression].
+	"guard: 'if' named_expression -- a walrus is allowed bare, as in an
+	``if'' or ``while'' condition."
+	(self matchKeyword: 'if') ifTrue: [
+		guard := self ___withWalrus___: true do: [self parseExpression]].
 	self ___expectColon___: '''case'' statement' header: tok forced: false.
 	body := self parseBlock.
 	^MatchCaseAst new
