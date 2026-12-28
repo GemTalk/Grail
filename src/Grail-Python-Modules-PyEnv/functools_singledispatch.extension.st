@@ -27,6 +27,18 @@ functools_singledispatch class >> ___resolveDottedName___: aString [
 
 ]
 
+{ #category : 'Grail-Reflection' }
+functools_singledispatch class >> __module__ [
+	"The type's __module__: functools, which binds it as
+	_singledispatch_function.  Without it a scan of functools' module-level
+	classes raised AttributeError here.  A decorated function's own __module__
+	is the instance's, stored by update_wrapper, and unaffected.  Same
+	class-side pattern functools_singledispatchmethod uses."
+
+	^ 'functools'
+
+]
+
 { #category : 'Grail-Single Dispatch' }
 functools_singledispatch >> ___annotationSourceStrings___: aFunc [
 	"NOT CALLED any more: register() reads an annotation's VALUE, as CPython
