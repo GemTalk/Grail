@@ -443,6 +443,15 @@ class SourcelessFileLoader:
         return FileReader(self)
 
 
+def _sourceless_spec(name, path):
+    """GRAIL: the spec of a module the import system found only as a .pyc
+    (importlib class >> ___loadSourcelessModuleIfAny___:), the one CPython's
+    FileFinder makes for it."""
+    from .util import spec_from_file_location
+    return spec_from_file_location(name, path,
+                                   loader=SourcelessFileLoader(name, path))
+
+
 # CPython 3.14.8's, from _bootstrap_external.  Grail runs on POSIX, where
 # CPython never imports winreg, so a search there raises NameError, as
 # CPython's does.

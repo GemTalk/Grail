@@ -418,26 +418,30 @@ def _file_spec(name, loader, origin, locations=None):
 
 def _spec_under(name, bases, portions=None):
     """The spec of module ``name`` at the first of ``bases`` that is one: a
-    directory with an ``__init__.py`` (a package) or ``<base>.py``.  None when
-    none is.  A directory with no ``__init__.py`` is a namespace portion,
-    appended to ``portions`` when that is given: a ``<base>.py`` beside it
+    directory with an ``__init__.py`` or ``__init__.pyc`` (a package), else
+    ``<base>.py`` or ``<base>.pyc``, in CPython's FileFinder order.  None when
+    none is.  A directory with no ``__init__`` is a namespace portion,
+    appended to ``portions`` when that is given: a module file beside it
     still wins, as in CPython's FileFinder.
 
-    The loader is a SourceFileLoader for the name and file, as FileFinder's
-    is, and as spec_from_file_location gives a source file: runpy takes its
-    spec from here, and test_runpy builds the one it expects with
-    spec_from_file_location, so the two have to agree."""
-    from .machinery import SourceFileLoader
+    The loader is a SourceFileLoader or SourcelessFileLoader for the name and
+    file, as FileFinder's is, and as spec_from_file_location gives a file:
+    runpy takes its spec from here, and test_runpy builds the one it expects
+    with spec_from_file_location, so the two have to agree."""
+    from .machinery import SourceFileLoader, SourcelessFileLoader
+    loaders = ((SourceFileLoader, '.py'), (SourcelessFileLoader, '.pyc'))
     for base in bases:
         namespace = False
         if _os.path.isdir(base):
-            init = _os.path.join(base, '__init__.py')
-            if _os.path.isfile(init):
-                return _file_spec(name, SourceFileLoader(name, init), init, [base])
+            for loader, suffix in loaders:
+                init = _os.path.join(base, '__init__' + suffix)
+                if _os.path.isfile(init):
+                    return _file_spec(name, loader(name, init), init, [base])
             namespace = True
-        py = base + '.py'
-        if _os.path.isfile(py):
-            return _file_spec(name, SourceFileLoader(name, py), py)
+        for loader, suffix in loaders:
+            module = base + suffix
+            if _os.path.isfile(module):
+                return _file_spec(name, loader(name, module), module)
         if namespace and portions is not None:
             portions.append(base)
     return None
