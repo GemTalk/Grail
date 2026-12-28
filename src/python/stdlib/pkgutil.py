@@ -1,94 +1,81 @@
-# Grail pkgutil -- the parts of CPython's that a program reaches for.
-#
-# iter_modules and walk_packages follow CPython's file-finder walk
-# (pkgutil._iter_file_finder_modules): a root's .py files are modules, its
-# directories holding an __init__ are packages, and anything else -- a
-# namespace directory, a dotted file name -- is skipped.  With no path they
-# walk the roots Grail's own resolver searches, in its order
-# (importlib._search_roots), which is the analogue of CPython walking
-# sys.path: Grail's bundled stdlib is a root here the way CPython's Lib/ is a
-# sys.path entry there.  Grail's Smalltalk-native modules (json, math, ...)
-# are not files, and are not listed, as CPython does not list its built-ins.
+"""Utilities to support packages."""
+
+# CPython 3.14.8's Lib/pkgutil.py.  The two changes for Grail are marked
+# "Grail:": get_importer makes a FileFinder for a directory, because Grail's
+# sys.path_hooks has no FileFinder hook, and iter_importers() with no name
+# walks Grail's search roots, because its stdlib is not on sys.path.
 
 from collections import namedtuple
-from importlib.machinery import FileFinder, _LOADER_DETAILS
+from functools import singledispatch as simplegeneric
+import importlib
+import importlib.util
+import importlib.machinery
 import os
+import os.path
 import sys
+
+__all__ = [
+    'get_importer', 'iter_importers',
+    'walk_packages', 'iter_modules', 'get_data',
+    'read_code', 'extend_path',
+    'ModuleInfo',
+]
+
 
 ModuleInfo = namedtuple('ModuleInfo', 'module_finder name ispkg')
 ModuleInfo.__doc__ = 'A namedtuple with minimal info about a module.'
 
-# Grail loads .py sources and native .so extensions; nothing is compiled to
-# .pyc, so those are the suffixes a module name can come from.
-_SUFFIXES = ('.py', '.so')
 
+def read_code(stream):
+    # This helper is needed in order for the PEP 302 emulation to
+    # correctly handle compiled files
+    import marshal
 
-def _module_name(filename):
-    for suffix in _SUFFIXES:
-        if filename.endswith(suffix):
-            return filename[:-len(suffix)]
-    return None
+    magic = stream.read(4)
+    if magic != importlib.util.MAGIC_NUMBER:
+        return None
 
-
-def _iter_directory(path, prefix, yielded):
-    if not os.path.isdir(path):
-        return
-    try:
-        filenames = sorted(os.listdir(path))
-    except OSError:
-        return
-    # A ModuleInfo's module_finder is the directory's FileFinder, as CPython's
-    # get_importer answers for it.
-    finder = FileFinder(path, *_LOADER_DETAILS)
-    for fn in filenames:
-        modname = _module_name(fn)
-        if modname == '__init__' or modname in yielded:
-            continue
-        full = os.path.join(path, fn)
-        ispkg = False
-        if not modname and '.' not in fn and os.path.isdir(full):
-            try:
-                contents = os.listdir(full)
-            except OSError:
-                contents = []
-            if not any(_module_name(sub) == '__init__' for sub in contents):
-                continue                    # not a package
-            modname, ispkg = fn, True
-        if modname and '.' not in modname and modname not in yielded:
-            yielded.add(modname)
-            yield ModuleInfo(finder, prefix + modname, ispkg)
-
-
-def iter_modules(path=None, prefix=''):
-    """Yield a ModuleInfo for every top-level module in each directory of
-    ``path``, or, with no path, of every root Grail imports from.  A name is
-    reported once, from the first directory that has it -- the one an import
-    would load."""
-    if path is None:
-        import importlib
-        path = importlib._search_roots()
-    elif isinstance(path, str):
-        raise ValueError("path must be None or list of paths to look for modules in")
-    yielded = set()
-    for entry in path:
-        yield from _iter_directory(str(entry), prefix, yielded)
+    stream.read(12) # Skip rest of the header
+    return marshal.load(stream)
 
 
 def walk_packages(path=None, prefix='', onerror=None):
-    """Yield a ModuleInfo for every module on ``path``, recursively, as
-    CPython does: each package is imported, to find its ``__path__``.
+    """Yields ModuleInfo for all modules recursively
+    on path, or, if path is None, all accessible modules.
 
-    An ImportError while importing a package is passed to ``onerror`` (or
-    ignored); any other exception is passed to ``onerror`` or re-raised."""
+    'path' should be either None or a list of paths to look for
+    modules in.
+
+    'prefix' is a string to output on the front of every module name
+    on output.
+
+    Note that this function must import all *packages* (NOT all
+    modules!) on the given path, in order to access the __path__
+    attribute to find submodules.
+
+    'onerror' is a function which gets called with one argument (the
+    name of the package which was being imported) if any exception
+    occurs while trying to import a package.  If no onerror function is
+    supplied, ImportErrors are caught and ignored, while all other
+    exceptions are propagated, terminating the search.
+
+    Examples:
+
+    # list all modules python can access
+    walk_packages()
+
+    # list all submodules of ctypes
+    walk_packages(ctypes.__path__, ctypes.__name__+'.')
+    """
 
     def seen(p, m={}):
         if p in m:
             return True
         m[p] = True
-        return False
 
     for info in iter_modules(path, prefix):
         yield info
+
         if info.ispkg:
             try:
                 __import__(info.name)
@@ -101,102 +88,342 @@ def walk_packages(path=None, prefix='', onerror=None):
                 else:
                     raise
             else:
-                sub = getattr(sys.modules[info.name], '__path__', None) or []
-                sub = [p for p in sub if not seen(p)]
-                yield from walk_packages(sub, info.name + '.', onerror)
+                path = getattr(sys.modules[info.name], '__path__', None) or []
+
+                # don't traverse path items we've seen before
+                path = [p for p in path if not seen(p)]
+
+                yield from walk_packages(path, info.name+'.', onerror)
 
 
-def get_loader(name):
-    return None
+def iter_modules(path=None, prefix=''):
+    """Yields ModuleInfo for all submodules on path,
+    or, if path is None, all top-level modules on sys.path.
+
+    'path' should be either None or a list of paths to look for
+    modules in.
+
+    'prefix' is a string to output on the front of every module name
+    on output.
+    """
+    if path is None:
+        importers = iter_importers()
+    elif isinstance(path, str):
+        raise ValueError("path must be None or list of paths to look for "
+                        "modules in")
+    else:
+        importers = map(get_importer, path)
+
+    yielded = {}
+    for i in importers:
+        for name, ispkg in iter_importer_modules(i, prefix):
+            if name not in yielded:
+                yielded[name] = 1
+                yield ModuleInfo(i, name, ispkg)
 
 
-def read_code(stream):
-    """The code object in a compiled (.pyc) stream, or None when the stream
-    is not one.  runpy.run_path asks this first and compiles the file as
-    source on None -- which is every file under Grail, since Grail writes no
-    .pyc; a real one is still read, as CPython's is."""
-    magic = stream.read(4)
+@simplegeneric
+def iter_importer_modules(importer, prefix=''):
+    if not hasattr(importer, 'iter_modules'):
+        return []
+    return importer.iter_modules(prefix)
+
+
+# Implement a file walker for the normal importlib path hook
+def _iter_file_finder_modules(importer, prefix=''):
+    if importer.path is None or not os.path.isdir(importer.path):
+        return
+
+    yielded = {}
+    import inspect
     try:
-        from importlib.util import MAGIC_NUMBER
-    except ImportError:
-        return None
-    if magic != MAGIC_NUMBER:
-        return None
-    import marshal
-    stream.read(12)                # the rest of the header
-    return marshal.load(stream)
+        filenames = os.listdir(importer.path)
+    except OSError:
+        # ignore unreadable directories like import does
+        filenames = []
+    filenames.sort()  # handle packages before same-named modules
+
+    for fn in filenames:
+        modname = inspect.getmodulename(fn)
+        if modname=='__init__' or modname in yielded:
+            continue
+
+        path = os.path.join(importer.path, fn)
+        ispkg = False
+
+        if not modname and os.path.isdir(path) and '.' not in fn:
+            modname = fn
+            try:
+                dircontents = os.listdir(path)
+            except OSError:
+                # ignore unreadable directories like import does
+                dircontents = []
+            for fn in dircontents:
+                subname = inspect.getmodulename(fn)
+                if subname=='__init__':
+                    ispkg = True
+                    break
+            else:
+                continue    # not a package
+
+        if modname and '.' not in modname:
+            yielded[modname] = 1
+            yield prefix + modname, ispkg
+
+iter_importer_modules.register(
+    importlib.machinery.FileFinder, _iter_file_finder_modules)
+
+
+try:
+    import zipimport
+    from zipimport import zipimporter
+
+    def iter_zipimport_modules(importer, prefix=''):
+        dirlist = sorted(zipimport._zip_directory_cache[importer.archive])
+        _prefix = importer.prefix
+        plen = len(_prefix)
+        yielded = {}
+        import inspect
+        for fn in dirlist:
+            if not fn.startswith(_prefix):
+                continue
+
+            fn = fn[plen:].split(os.sep)
+
+            if len(fn)==2 and fn[1].startswith('__init__.py'):
+                if fn[0] not in yielded:
+                    yielded[fn[0]] = 1
+                    yield prefix + fn[0], True
+
+            if len(fn)!=1:
+                continue
+
+            modname = inspect.getmodulename(fn[0])
+            if modname=='__init__':
+                continue
+
+            if modname and '.' not in modname and modname not in yielded:
+                yielded[modname] = 1
+                yield prefix + modname, False
+
+    iter_importer_modules.register(zipimporter, iter_zipimport_modules)
+
+except ImportError:
+    pass
 
 
 def get_importer(path_item):
-    """The finder for one sys.path entry, or None when nothing can import
-    from it.
+    """Retrieve a finder for the given path item
 
-    CPython asks ``sys.path_hooks`` and caches the answer in
-    ``sys.path_importer_cache``.  Its hooks are zipimporter, which takes a zip
-    archive, and FileFinder's, which takes a DIRECTORY, so a plain file --
-    ``runpy.run_path('script.py')`` -- answers None, and that None is what
-    sends run_path down its run-the-file branch.  Grail's native search plays
-    FileFinder, so a directory answers Grail's own finder here; anything else
-    is offered to ``sys.path_hooks`` (zipimporter, unless removed), whose
-    answer is cached as CPython caches it.  Without this ``runpy.run_path``
-    failed on its import of it, and ran a zip archive as source."""
+    The returned finder is cached in sys.path_importer_cache
+    if it was newly created by a path hook.
+
+    The cache (or part of it) can be cleared manually if a
+    rescan of sys.path_hooks is necessary.
+    """
     path_item = os.fsdecode(path_item)
-    cache = getattr(sys, 'path_importer_cache', None)
-    if cache is not None:
+    try:
+        importer = sys.path_importer_cache[path_item]
+    except KeyError:
+        for path_hook in sys.path_hooks:
+            try:
+                importer = path_hook(path_item)
+                sys.path_importer_cache.setdefault(path_item, importer)
+                break
+            except ImportError:
+                pass
+        else:
+            # Grail: sys.path_hooks has no FileFinder hook, because Grail's
+            # own resolver searches directories.  So a directory no hook
+            # takes gets the FileFinder that CPython's last hook would make,
+            # cached as that hook's answer is, as PathFinder._path_hooks does.
+            # A plain file still answers None, which is what sends
+            # runpy.run_path down its run-the-file branch.
+            if os.path.isdir(path_item or '.'):
+                importer = importlib.machinery.FileFinder(
+                    path_item, *importlib.machinery._LOADER_DETAILS)
+                sys.path_importer_cache.setdefault(path_item, importer)
+            else:
+                importer = None
+    return importer
+
+
+def iter_importers(fullname=""):
+    """Yield finders for the given module name
+
+    If fullname contains a '.', the finders will be for the package
+    containing fullname, otherwise they will be all registered top level
+    finders (i.e. those on both sys.meta_path and sys.path_hooks).
+
+    If the named module is in a package, that package is imported as a side
+    effect of invoking this function.
+
+    If no module name is specified, all top level finders are produced.
+    """
+    if fullname.startswith('.'):
+        msg = "Relative module name {!r} not supported".format(fullname)
+        raise ImportError(msg)
+    if '.' in fullname:
+        # Get the containing package's __path__
+        pkg_name = fullname.rpartition(".")[0]
+        pkg = importlib.import_module(pkg_name)
+        path = getattr(pkg, '__path__', None)
+        if path is None:
+            return
+    else:
+        yield from sys.meta_path
+        # Grail: its stdlib and bundled packages are not sys.path entries.
+        # Its resolver searches them around sys.path, in the order
+        # importlib._search_roots() gives, the way CPython's sys.path holds
+        # Lib/.  So iter_modules() with no path lists the standard library,
+        # each name from the directory an import would load it from.
+        path = importlib._search_roots()
+    for item in path:
+        yield get_importer(item)
+
+
+def extend_path(path, name):
+    """Extend a package's path.
+
+    Intended use is to place the following code in a package's __init__.py:
+
+        from pkgutil import extend_path
+        __path__ = extend_path(__path__, __name__)
+
+    For each directory on sys.path that has a subdirectory that
+    matches the package name, add the subdirectory to the package's
+    __path__.  This is useful if one wants to distribute different
+    parts of a single logical package as multiple directories.
+
+    It also looks for *.pkg files beginning where * matches the name
+    argument.  This feature is similar to *.pth files (see site.py),
+    except that it doesn't special-case lines starting with 'import'.
+    A *.pkg file is trusted at face value: apart from checking for
+    duplicates, all entries found in a *.pkg file are added to the
+    path, regardless of whether they are exist the filesystem.  (This
+    is a feature.)
+
+    If the input path is not a list (as is the case for frozen
+    packages) it is returned unchanged.  The input path is not
+    modified; an extended copy is returned.  Items are only appended
+    to the copy at the end.
+
+    It is assumed that sys.path is a sequence.  Items of sys.path that
+    are not (unicode or 8-bit) strings referring to existing
+    directories are ignored.  Unicode items of sys.path that cause
+    errors when used as filenames may cause this function to raise an
+    exception (in line with os.path.isdir() behavior).
+    """
+
+    if not isinstance(path, list):
+        # This could happen e.g. when this is called from inside a
+        # frozen package.  Return the path unchanged in that case.
+        return path
+
+    sname_pkg = name + ".pkg"
+
+    path = path[:] # Start with a copy of the existing path
+
+    parent_package, _, final_name = name.rpartition('.')
+    if parent_package:
         try:
-            return cache[path_item]
-        except KeyError:
-            pass
-    if os.path.isdir(path_item):
-        return FileFinder(path_item, *_LOADER_DETAILS)
-    for path_hook in list(sys.path_hooks):
-        try:
-            importer = path_hook(path_item)
-        except ImportError:
+            search_path = sys.modules[parent_package].__path__
+        except (KeyError, AttributeError):
+            # We can't do anything: find_loader() returns None when
+            # passed a dotted name.
+            return path
+    else:
+        search_path = sys.path
+
+    for dir in search_path:
+        if not isinstance(dir, str):
             continue
-        if cache is not None:
-            cache.setdefault(path_item, importer)
-        return importer
-    return None
+
+        finder = get_importer(dir)
+        if finder is not None:
+            portions = []
+            if hasattr(finder, 'find_spec'):
+                spec = finder.find_spec(final_name)
+                if spec is not None:
+                    portions = spec.submodule_search_locations or []
+            # Is this finder PEP 420 compliant?
+            elif hasattr(finder, 'find_loader'):
+                _, portions = finder.find_loader(final_name)
+
+            for portion in portions:
+                # XXX This may still add duplicate entries to path on
+                # case-insensitive filesystems
+                if portion not in path:
+                    path.append(portion)
+
+        # XXX Is this the right thing for subpackages like zope.app?
+        # It looks for a file named "zope.app.pkg"
+        pkgfile = os.path.join(dir, sname_pkg)
+        if os.path.isfile(pkgfile):
+            try:
+                f = open(pkgfile)
+            except OSError as msg:
+                sys.stderr.write("Can't open %s: %s\n" %
+                                 (pkgfile, msg))
+            else:
+                with f:
+                    for line in f:
+                        line = line.rstrip('\n')
+                        if not line or line.startswith('#'):
+                            continue
+                        path.append(line) # Don't check for existence!
+
+    return path
 
 
 def get_data(package, resource):
-    """The bytes of a data file that ships inside ``package``.
+    """Get a resource from a package.
 
-    python-slugify and text_unidecode both call this at import time to load
-    their data tables, so its absence was the first error each of them hit.
+    This is a wrapper round the PEP 302 loader get_data API. The package
+    argument should be the name of a package, in standard module format
+    (foo.bar). The resource argument should be in the form of a relative
+    filename, using '/' as the path separator. The parent directory name '..'
+    is not allowed, and nor is a rooted name (starting with a '/').
 
-    CPython asks the package's LOADER for the bytes; Grail's Smalltalk loader
-    has no get_data, so this resolves the package to its ``__file__`` and reads
-    the file beside it -- which is what CPython's own filesystem loader does in
-    the end.  Answers None when the package has no ``__file__`` (a native
-    module), which is CPython's contract, rather than raising.
+    The function returns a binary string, which is the contents of the
+    specified resource.
 
-    ``resource`` is always '/'-separated, as CPython specifies, regardless of
-    the platform separator.
+    For packages located in the filesystem, which have already been imported,
+    this is the rough equivalent of
+
+        d = os.path.dirname(sys.modules[package].__file__)
+        data = open(os.path.join(d, resource), 'rb').read()
+
+    If the package cannot be located or loaded, or it uses a PEP 302 loader
+    which does not support get_data(), then None is returned.
     """
-    import importlib
-    import os
 
-    mod = importlib.import_module(package)
-    mod_file = getattr(mod, '__file__', None)
-    if mod_file is None:
+    spec = importlib.util.find_spec(package)
+    if spec is None:
         return None
+    loader = spec.loader
+    if loader is None or not hasattr(loader, 'get_data'):
+        return None
+    # XXX needs test
+    mod = (sys.modules.get(package) or
+           importlib._bootstrap._load(spec))
+    if mod is None or not hasattr(mod, '__file__'):
+        return None
+
+    # Modify the resource name to be compatible with the loader.get_data
+    # signature - an os.path format "filename" starting with the dirname of
+    # the package's __file__
     parts = resource.split('/')
-    parts.insert(0, os.path.dirname(mod_file))
-    with open(os.path.join(*parts), 'rb') as f:
-        return f.read()
+    parts.insert(0, os.path.dirname(mod.__file__))
+    resource_name = os.path.join(*parts)
+    return loader.get_data(resource_name)
 
 
 _NAME_PATTERN = None
 
-
 def resolve_name(name):
     """
     Resolve a name to an object.
-
-    CPython 3.14's, verbatim but for the lazy import of importlib.  jsonschema's
-    cli module imports it, and failed to import without it.
 
     It is expected that `name` will be a string in one of the following
     formats, where W is shorthand for a valid Python identifier and dot stands
@@ -226,7 +453,6 @@ def resolve_name(name):
     AttributeError - if a failure occurred when traversing the object hierarchy
                      within the imported package to get to the desired object.
     """
-    import importlib
     global _NAME_PATTERN
     if _NAME_PATTERN is None:
         # Lazy import to speedup Python startup time
