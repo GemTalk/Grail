@@ -211,7 +211,8 @@ sys class >> initializeBuiltinModules [
 		IPv4Interface, ip_network() strictness and address arithmetic the
 		hand-written Smalltalk module never had."
 		@env0:at: #datetime 	put: datetime 	instance;
-		@env0:at: #json 		put: json 		instance;
+		"json deliberately NOT seeded: ``import json'' resolves to CPython's
+		json package (src/python/stdlib/json), over the native _json."
 		@env0:at: #io 			put: io 		instance;
 		@env0:at: #enum 		put: enum 		instance;
 		"fractions deliberately NOT seeded: ``import fractions`` resolves

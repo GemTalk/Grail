@@ -11361,7 +11361,7 @@ builtins >> initialize [
 	differently (super, map, filter, zip, reversed) is bound below by its
 	Python name.  Only CURATED name lists are consulted,
 	never the whole Python dict: the dict is Grail's global namespace (vendored
-	modules, iterators, PyCode, and non-builtin exceptions like JSONDecodeError)
+	modules, iterators, PyCode, and non-builtin exceptions like UnsupportedOperation)
 	and is NOT builtins.  The exception list is shared with
 	object>>___pythonBuiltinExceptionNames___ so getattr and __module__ agree.
 

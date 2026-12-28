@@ -578,22 +578,24 @@ SysTestCase >> testModules [
 
 { #category : 'Grail-Tests - Module Registry' }
 SysTestCase >> testModuleUnloadsAndReimports [
-	"Removal and re-import still behave -- the registry's whole job."
+	"Removal and re-import still behave -- the registry's whole job.  _json
+	is a Smalltalk module, which lookupModule: imports on demand; json itself
+	is a Python package now, which only an import brings in."
 
 	| mods before after |
-	before := importlib @env1:lookupModule: 'json'.
+	before := importlib @env1:lookupModule: '_json'.
 	self assert: before notNil.
 	mods := importlib @env1:modules.
-	self assert: (mods includesKey: 'json').
+	self assert: (mods includesKey: '_json').
 
-	mods removeKey: 'json' ifAbsent: [].
-	self deny: (mods includesKey: 'json').
-	self assert: (mods at: #json otherwise: nil) isNil.
+	mods removeKey: '_json' ifAbsent: [].
+	self deny: (mods includesKey: '_json').
+	self assert: (mods at: #'_json' otherwise: nil) isNil.
 
-	after := importlib @env1:lookupModule: 'json'.
+	after := importlib @env1:lookupModule: '_json'.
 	self assert: after notNil.
-	self assert: (mods includesKey: 'json').
-	self assert: (mods includesKey: #json)
+	self assert: (mods includesKey: '_json').
+	self assert: (mods includesKey: #'_json')
 
 ]
 
