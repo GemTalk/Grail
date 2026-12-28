@@ -794,6 +794,17 @@ PythonParser >> ___bracketOpensNameList___: anIndex [
 
 ]
 
+{ #category : 'Grail-target validation' }
+PythonParser >> ___canBeAnnotated___: expr [
+	"Can expr have an annotation?  CPython's assignment rule reads one only
+	after a name, a parenthesized single target, an attribute or a
+	subscript; the parentheses are gone from the tree."
+
+	^ (expr isKindOf: NameAst) or: [(expr isKindOf: AttributeAst)
+		or: [expr isKindOf: SubscriptAst]]
+
+]
+
 { #category : 'Grail-parsing' }
 PythonParser >> ___canStartExpression___: aTok [
 	"Could an expression begin at aTok?  For the errors that depend on what
@@ -820,9 +831,8 @@ PythonParser >> ___checkAnnotationTarget___: expr [
 	((expr isKindOf: TupleAst) or: [expr isKindOf: ListAst]) ifTrue: [
 		^ self ___syntaxError___: 'only single target (not ' , (self ___exprName___: expr)
 			, ') can be annotated' node: expr].
-	((expr isKindOf: NameAst) or: [(expr isKindOf: AttributeAst)
-		or: [expr isKindOf: SubscriptAst]]) ifFalse: [
-			^ self ___syntaxError___: 'illegal target for annotation' node: expr]
+	(self ___canBeAnnotated___: expr) ifFalse: [
+		^ self ___syntaxError___: 'illegal target for annotation' node: expr]
 
 ]
 
@@ -3520,6 +3530,36 @@ PythonParser >> ___matchSequenceOf___: elts from: tok [
 
 ]
 
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___matchStatementReadPast___: colonTok from: startTok [
+	"Where CPython's first pass stopped reading a statement from startTok that
+	it could not take at colonTok, a colon: the token after the colon when
+	the statement opens its line with the soft keyword ``match'' and what
+	follows the keyword parses as a match subject up to that colon, and
+	otherwise the colon.  match_stmt is tried before the expression
+	statement and reads ``""match"" subject_expr ':' NEWLINE'', so it read the
+	token after the colon looking for the end of the line: ``match -a: pass''
+	and ``match *a, b: pass'' are invalid syntax at the ``pass''.  After a
+	semicolon only a simple statement can follow, so no match_stmt is tried:
+	``x = 1; match -a: pass'' is invalid syntax at the colon."
+
+	| start colon stop |
+	(startTok isName and: [startTok value = 'match']) ifFalse: [^ colonTok].
+	start := tokens indexOf: startTok.
+	(start > 1 and: [(#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: start - 1) type) not])
+		ifTrue: [^ colonTok].
+	colon := tokens indexOf: colonTok.
+	colon < tokens size ifFalse: [^ colonTok].
+	"Not ___endOfParseBy___:withErrorRules:, which refuses a star first: a
+	subject_expr can begin with one (``match *a, b: pass'')."
+	stop := self ___lookAheadAt___: start + 1 do: [
+		[self parseMatchSubject. position]
+			on: SyntaxError, Error do: [:ex | ex return: nil]].
+	stop = colon ifFalse: [^ colonTok].
+	^ tokens at: colon + 1
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___messageOf___: aSyntaxError [
 	"aSyntaxError's message: its ``msg'' when one was stored, its messageText
@@ -4967,6 +5007,47 @@ PythonParser >> ___recordTypeParamBound___: someTokens in: names [
 		and: [self ___tokensHaveTopLevelComma___: someTokens]]) ifTrue: [kind := 'c'].
 	last := names removeLast.
 	names add: last , ':' , kind , (self ___hexPairs___: src contents)
+
+]
+
+{ #category : 'Grail-parsing - simple statements' }
+PythonParser >> ___refuseAnnotationOf___: expr from: startTok after: colonTok [
+	"Raise the error for an annotated assignment, from startTok, whose target
+	expr cannot be annotated (___canBeAnnotated___:), the cursor after its
+	colon colonTok (#3424).
+
+	CPython's first pass reads an annotation only after a target that can
+	have one, so after any other target it stops at the colon, and that is
+	where the generic error goes: ``x * a:'' and ``f(): pass'' are invalid
+	syntax at the colon.  Its second pass reads ``<target> ':' expression''
+	(invalid_assignment), whose expression is the longest prefix that
+	parses, and nothing after it, the value included: ``x * a: 1 +'' and
+	``f(): int = pass'' name the target (___checkAnnotationTarget___:).  A
+	starred target is no expression, so no rule takes it: ``*x: int'' is
+	invalid syntax at the colon.  An error with a message of its own, which
+	that pass raises as it parses the annotation, stands: ``x * a: 1 if 2''.
+
+	Grail's parse raises at the first token it cannot take, so a parse that
+	fails is tried again on shorter runs (___endOfLongestRunFrom___:before:parsing:).
+	On a line that a match statement could open, the first pass may have read
+	past the colon (___matchStatementReadPast___:from:)."
+
+	| start failedAt parsed |
+	start := position.
+	parsed := false.
+	(expr isKindOf: StarredAst) ifFalse: [
+		self ___secondPass___: [
+			parsed := [self parseExpression. true]
+				on: SyntaxError do: [:ex |
+					(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
+					failedAt := position.
+					ex return: false].
+			parsed ifFalse: [
+				parsed := failedAt > start and: [
+					(self ___endOfLongestRunFrom___: start before: failedAt
+						parsing: [self parseExpression]) notNil]]]].
+	parsed ifTrue: [^ self ___checkAnnotationTarget___: expr].
+	^ self ___invalidSyntaxAt___: (self ___matchStatementReadPast___: colonTok from: startTok)
 
 ]
 
@@ -8825,6 +8906,10 @@ PythonParser >> parseExpressionOrAssignment [
 	(tok notNil and: [tok isOp: ':']) ifTrue: [
 		| colonTok annotation value simple aTok |
 		colonTok := self advance.
+		"After a target that cannot be annotated, CPython's first pass reads no
+		annotation (#3424)."
+		(self ___canBeAnnotated___: expr) ifFalse: [
+			^ self ___refuseAnnotationOf___: expr from: startTok after: colonTok].
 		"Check this isn't a walrus operator :="
 		((aTok := self peek) notNil and: [ aTok isOp: '=']) ifFalse: [
 			"An annotation is an expression, never starred: ``x: *b'' is
