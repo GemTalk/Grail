@@ -6902,9 +6902,16 @@ PythonParser >> ___tokenAfterDelTargetsFrom___: start [
 
 { #category : 'Grail-target validation' }
 PythonParser >> ___tokenIndexAt___: aPosition [
-	"The index in ``tokens'' of the token starting at source index aPosition."
+	"The index in ``tokens'' of the token starting at source index aPosition.
+	An INDENT or DEDENT marker has the position of the first token on its
+	line, but no width, and begins no node, so it is skipped.  Answered, it
+	hid that token from every caller, for a node that begins an indented line:
+	``def f():\n (): int'' took the tuple as unparenthesized and failed on its
+	first element, and ``def f():\n f'{x}' = 1'' named a function call (#3431)."
 
-	tokens doWithIndex: [:each :i | each position = aPosition ifTrue: [^ i]].
+	tokens doWithIndex: [:each :i |
+		(each position = aPosition and: [(#(#INDENT #DEDENT) includes: each type) not])
+			ifTrue: [^ i]].
 	^ 0
 
 ]
