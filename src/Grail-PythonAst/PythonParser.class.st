@@ -381,6 +381,16 @@ PythonParser class >> ___signalLocated___: aClass message: aMessage in: aSource 
 	mistakes in the data and are what CPython reports; the renderer normalises
 	them to offset + 1."
 
+	^ self ___signalLocated___: aClass message: aMessage in: aSource at: aPosition
+		endOffset: anEndOffset withoutNewline: false
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser class >> ___signalLocated___: aClass message: aMessage in: aSource at: aPosition endOffset: anEndOffset withoutNewline: aBoolean [
+	"___signalLocated___:message:in:at:endOffset:, with the line's text cut at
+	its newline when aBoolean is true."
+
 	| loc locTuple |
 	loc := self ___sourceLocationIn___: aSource at: aPosition.
 	loc isNil ifTrue: [^ aClass signal: aMessage].
@@ -388,7 +398,9 @@ PythonParser class >> ___signalLocated___: aClass message: aMessage in: aSource 
 	locTuple @env0:at: 1 put: '<string>'.
 	locTuple @env0:at: 2 put: (loc @env0:at: 1).
 	locTuple @env0:at: 3 put: (loc @env0:at: 2).
-	locTuple @env0:at: 4 put: (loc @env0:at: 3).
+	locTuple @env0:at: 4 put: (aBoolean
+		ifTrue: [self ___withoutNewline___: (loc @env0:at: 3)]
+		ifFalse: [loc @env0:at: 3]).
 	locTuple @env0:at: 5 put: (loc @env0:at: 1).
 	locTuple @env0:at: 6 put: anEndOffset.
 	^ aClass @env1:___signalNew___:
@@ -407,11 +419,25 @@ PythonParser class >> ___signalUnclosedBracket___: aChar in: aSource at: aPositi
 
 	end_offset is 0, which looks like a mistake and is exactly what CPython
 	reports.  The renderer turns an end_offset that is 0 into offset + 1, so it
-	draws one caret -- under the bracket."
+	draws one caret -- under the bracket.
 
+	The text is the bracket's line without its newline when anything follows
+	that line in the source, even a blank line or a comment: CPython's
+	tokenizer has moved past the line by then, and takes the text from its
+	own buffer, cut at the newline.  So ``y = (\nz\n'' has text 'y = ('.  On
+	the source's last line the text is the line as usual, with its newline
+	(#3347)."
+
+	| index |
+	index := aPosition.
+	(aSource isNil or: [(index isKindOf: Integer) not]) ifFalse: [
+		index := index max: 1.
+		[index <= aSource size and: [(aSource at: index) ~~ Character lf]]
+			whileTrue: [index := index + 1]].
 	^ self ___signalLocated___: SyntaxError
 		message: (String with: $') , aChar asString , (String with: $') , ' was never closed'
 		in: aSource at: aPosition endOffset: 0
+		withoutNewline: ((index isKindOf: Integer) and: [aSource notNil and: [index < aSource size]])
 
 ]
 
