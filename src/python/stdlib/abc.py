@@ -295,6 +295,15 @@ except ImportError:
             # No dice; update negative cache
             cls._abc_negative_cache.add(subclass)
             return False
+
+    # CPython's arm here is ``from _py_abc import ABCMeta, get_cache_token``
+    # and then this store.  A __module__ store drops a class's
+    # __firstlineno__, which for _py_abc's class names a line of _py_abc.py,
+    # so inspect.getsource(abc.ABCMeta) raises OSError instead of reading
+    # abc.py at a line from another file.  The class is defined here but
+    # stands for _py_abc's, so it ends the same way: test_inspect's
+    # test_getsource_stdlib_abc expects OSError from the pure-Python arm.
+    ABCMeta.__module__ = 'abc'
 else:
     class ABCMeta(type):
         """Metaclass for defining Abstract Base Classes (ABCs).

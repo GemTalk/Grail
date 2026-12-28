@@ -14752,6 +14752,41 @@ Object >> ___grailModuleClassCellHit___: aSym [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+Object >> ___grailModuleStoreDropsFirstLineno___ [
+	"``cls.__module__ = m'' DROPS __firstlineno__, which is CPython's rule
+	and looks arbitrary until you see what the attribute is for: the
+	compiler records the line a class was defined on, and pydoc /
+	inspect.getsource use it together with __module__ to find the source.
+	Assigning __module__ says the class now claims to come from somewhere
+	else, so the recorded line no longer refers to anything and CPython
+	removes it rather than leave a number that points into the wrong file.
+	test_builtin test_type_firstlineno.
+
+	Both store paths ask here: ___pyAttrStore___:put:, and the accessor
+	shortcut in __setattr__:_: that a class statement's own __module__ pair
+	sends ``C.__module__ = m'' down, which left a class statement's line in
+	place.  abc.py's ``ABCMeta.__module__ = 'abc''' is that store, and
+	test_inspect test_getsource_stdlib_abc expects getsource to raise after it.
+
+	Only when type(cls) is type.  The drop is type's __module__ setter, and
+	CPython finds that setter on the metaclass's MRO, where any metaclass
+	written in Python holds a plain ``__module__'' string of its own first.
+	So a class of such a metaclass (an ABC, an Enum, ``metaclass=M'') takes
+	the store into its dict and keeps its line."
+
+	| ___h |
+	(self ___pyMetaclass___ == (Python @env0:at: #type)) ifFalse: [^ self].
+	___h := (self ___respondsTo___: #___dynInstVars___)
+		ifTrue: [[self @env0:perform: #___dynInstVars___ env: 1]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]
+		ifFalse: [nil].
+	___h @env0:notNil ifTrue: [
+		[___h @env0:removeDynamicInstVar: #'__firstlineno__']
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]
+
+]
+
 { #category : 'Grail-Metaclass' }
 Object >> ___grailMostDerivedMetaclass___: declared [
 	"declared, a metaclass a Smalltalk-written ancestor declares for the
@@ -21435,23 +21470,10 @@ Object >> ___pyAttrStore___: aName put: aValue [
 			handed, so a class could end up named b'A' or 'A\x00B'."
 			self ___requireClassNameString___: aValue for: '__name__'.
 			^ self ___classHolderAttrStore___: #'___name___' put: aValue].
-		"``cls.__module__ = m'' DROPS __firstlineno__, which is CPython's rule
-		and looks arbitrary until you see what the attribute is for: the
-		compiler records the line a class was defined on, and pydoc /
-		inspect.getsource use it together with __module__ to find the source.
-		Assigning __module__ says the class now claims to come from somewhere
-		else, so the recorded line no longer refers to anything and CPython
-		removes it rather than leave a number that points into the wrong file.
-		test_builtin test_type_firstlineno."
-		(aName @env0:asString @env0:= '__module__') ifTrue: [
-			| ___h |
-			___h := (self ___respondsTo___: #___dynInstVars___)
-				ifTrue: [[self @env0:perform: #___dynInstVars___ env: 1]
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]
-				ifFalse: [nil].
-			___h @env0:notNil ifTrue: [
-				[___h @env0:removeDynamicInstVar: #'__firstlineno__']
-					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
+		"``cls.__module__ = m'' drops __firstlineno__: see
+		___grailModuleStoreDropsFirstLineno___."
+		(aName @env0:asString @env0:= '__module__')
+			ifTrue: [self ___grailModuleStoreDropsFirstLineno___].
 		"(Enum member-reassignment is guarded in __setattr__:_:, the single
 		store entry point, BEFORE the accessor-setter dispatch.)"
 		"``C.m = f'' HAS TO REACH ``self.m()'' in C's own methods, and a self-send
@@ -25144,6 +25166,11 @@ Object >> __setattr__: name _: value [
 			unmarked send as a Python call (___grailClassAttrSetterDiverts___)."
 			((self isKindOf: Behavior) and: [object @env0:___grailIsDataDescriptor___: value])
 				ifTrue: [self @env0:___grailNoteDataDescriptorStore___: sym].
+			"A class statement leaves a __module__ accessor pair, so
+			``C.__module__ = m'' takes this shortcut and never reaches the drop
+			in ___pyAttrStore___:put:."
+			(sym == #'__module__' and: [self isKindOf: Behavior])
+				ifTrue: [self ___grailModuleStoreDropsFirstLineno___].
 			object @env0:___grailPerformClassAttrSetter___: setterSym on: self with: value.
 			^ None].
 	"``__class__'' is object's class setter, not an attribute: CPython changes
