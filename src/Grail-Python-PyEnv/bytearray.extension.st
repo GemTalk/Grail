@@ -145,6 +145,22 @@ bytearray >> ___bytesFrom: value [
 
 ]
 
+{ #category : 'Grail-String Representation' }
+bytearray >> ___bytesRepr___ [
+	"What str() and repr() of a bytearray render: the bytes wrapped in the
+	RECEIVER's class name, so a subclass's is MySubclass(b'...'), as CPython's
+	bytearray_repr writes it, whatever the subclass's __repr__ says.  That
+	routine also always backslash-escapes an apostrophe, hence the
+	___reprBody___: true.  Inherited bytes>>___bytesRepr___ would drop the
+	wrapper (so bytearray(b'') printed as b'')."
+
+	| name |
+	name := [(self @env1:__class__ @env1:__name__) @env0:asString]
+		@env0:on: Error do: [:ex | ex @env0:return: self @env0:class @env0:name @env0:asString].
+	^ name @env0:, '(' @env0:, (self ___reprBody___: true) @env0:, ')'
+
+]
+
 { #category : 'Grail-Sequence Protocol' }
 bytearray >> ___delSliceItem: aSlice size: size [
 	"del bytearray[i:j[:k]].  Step 1 removes the contiguous [lo, hi) run; an
@@ -509,16 +525,9 @@ bytearray >> __iter__ [
 
 { #category : 'Grail-String Representation' }
 bytearray >> __repr__ [
-	"bytearray repr wraps the shared b'...' body: bytearray(b'...').  Inherited
-	bytes>>__repr__ would drop the wrapper (so bytearray(b'') printed as b'').
-	The wrapper carries the RECEIVER's class name, so a subclass reprs as
-	MySubclass(b'...') like CPython's bytearray_repr; that routine also always
-	backslash-escapes an apostrophe, hence the ___reprBody___: true."
+	"bytearray(b'...'), as str() renders it too (___bytesRepr___)."
 
-	| name |
-	name := [(self @env1:__class__ @env1:__name__) @env0:asString]
-		@env0:on: Error do: [:ex | ex @env0:return: self @env0:class @env0:name @env0:asString].
-	^ name @env0:, '(' @env0:, (self ___reprBody___: true) @env0:, ')'
+	^ self ___bytesRepr___
 
 ]
 
@@ -564,6 +573,16 @@ bytearray >> __setitem__: index _: value [
 	"Set value (convert to 1-based index)."
 	self @env0:at: (idx @env0:+ 1) put: val.
 	^ None
+
+]
+
+{ #category : 'Grail-String Representation' }
+bytearray >> __str__ [
+	"bytearray(b'...'), naming the instance's class, as CPython's bytearray_str
+	renders it: not ``self __repr__'', so a subclass's __repr__ is not what
+	str() shows (#3396)."
+
+	^ self ___bytesRepr___
 
 ]
 
