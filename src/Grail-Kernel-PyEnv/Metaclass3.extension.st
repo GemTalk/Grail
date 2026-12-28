@@ -287,6 +287,21 @@ Metaclass3 >> ___grailMroClassGetitem___: index [
 
 ]
 
+{ #category : 'Grail-Error Messages' }
+Metaclass3 >> ___pyTpName___ [
+	"CPython's tp_name for a Smalltalk METACLASS that Python sees as a class:
+	``EnumType'' for Enum class.  The error messages that name a class
+	(Object >> ___pyClassNameForError___) ask for it, and the version every
+	other class answers, Object class >> ___pyTpName___, is class-side, which
+	a metaclass's chain never reaches.  So they fell back to the Smalltalk
+	name: ``type object 'Enum class' has no attribute 'x''' (#3442).
+	___grailPythonMetaclassName___ is what type(Color).__name__ and repr()
+	already answer."
+
+	^ self ___grailPythonMetaclassName___
+
+]
+
 { #category : 'Grail-Python protocol' }
 Metaclass3 >> __getitem__: index [
 	"Class-side subscript.  The whole rule lives in
