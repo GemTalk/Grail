@@ -223,6 +223,11 @@ class Thread:
             # alone would then unregister whoever holds it now.
             if _active.get(self.ident) is self:
                 del _active[self.ident]
+            # Unlisted before _done is released, as CPython deletes the thread
+            # state before join() can return: the release can yield to the
+            # joining thread, which then found this one still listed by
+            # sys._current_exceptions and sys._current_frames.
+            _thread._unlist_thread()
             self._done.release()
 
     def run(self):
