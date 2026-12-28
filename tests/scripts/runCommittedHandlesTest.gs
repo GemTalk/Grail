@@ -185,7 +185,9 @@ check := [:label :condition | condition ifFalse: [failures add: label]].
 expect := [:label :code :expected | | got |
   got := (PythonTestCase new) eval: code.
   got = expected ifFalse: [failures add: label , ': got ' , got printString].
-  check value: label , ' left nothing to commit' value: System needsCommit not].
+  check value: label , ' left nothing to commit' value: System needsCommit not.
+  "So that one write does not fail every check after it."
+  System needsCommit ifTrue: [System abort]].
 [
   importlib @env1:addSearchRoot: (UserGlobals at: #'Grail_ch_dir').
   check value: 'B: a fresh session starts with nothing to commit' value: System needsCommit not.
