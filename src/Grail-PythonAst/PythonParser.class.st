@@ -8768,7 +8768,10 @@ PythonParser >> parseCaseBlock [
 	pattern := self parseMatchPatterns.
 	range isNil ifFalse: [range at: 2 put: position].
 	guard := nil.
-	(self matchKeyword: 'if') ifTrue: [guard := self parseExpression].
+	"guard: 'if' named_expression -- a walrus is allowed bare, as in an
+	``if'' or ``while'' condition."
+	(self matchKeyword: 'if') ifTrue: [
+		guard := self ___withWalrus___: true do: [self parseExpression]].
 	self ___expectColon___: '''case'' statement' header: tok forced: false.
 	body := self parseBlock.
 	^MatchCaseAst new
