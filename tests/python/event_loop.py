@@ -290,11 +290,16 @@ def _run_refuses_to_nest():
     async def main():
         async def inner():
             return 1
+        coro = inner()
         try:
-            asyncio.run(inner())
+            asyncio.run(coro)
             return 'no exception'
         except RuntimeError:
             return 'RuntimeError'
+        finally:
+            # Never started.  Dropped, it would warn "never awaited" when it is
+            # collected, which in Grail is during some later test (#2003).
+            coro.close()
     return asyncio.run(main())
 
 
