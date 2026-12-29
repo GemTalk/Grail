@@ -8160,25 +8160,31 @@ PythonParser >> delCtx [
 
 { #category : 'Grail-token access' }
 PythonParser >> expect: aType value: aValue [
-	"Consume a token matching the given type and value, or signal an error."
+	"Consume a token matching the given type and value, or signal an error at
+	the token, before consuming it, as the parser signals everywhere
+	(___currentSourcePosition___).  A parse that fails here then stands at the
+	token it refused, where ___endOfParseBy___:from:withErrorRules: asks what
+	CPython's error pass reads on from: the ``:'' of ``(b: pass'', not the
+	``pass'' after it (#3525)."
 
 	| tok |
-	tok := self advance.
-	(tok type == aType and: [tok value = aValue]) ifFalse: [
+	tok := self peek.
+	(tok notNil and: [tok type == aType and: [tok value = aValue]]) ifFalse: [
 		^ self ___invalidSyntaxAt___: tok].
-	^tok
+	^ self advance
 
 ]
 
 { #category : 'Grail-token access' }
 PythonParser >> expectType: aType [
-	"Consume a token of the given type, or signal an error."
+	"Consume a token of the given type, or signal an error at the token,
+	before consuming it, as expect:value: does (#3525)."
 
 	| tok |
-	tok := self advance.
-	tok type == aType ifFalse: [
+	tok := self peek.
+	(tok notNil and: [tok type == aType]) ifFalse: [
 		^ self ___invalidSyntaxAt___: tok].
-	^tok
+	^ self advance
 
 ]
 
