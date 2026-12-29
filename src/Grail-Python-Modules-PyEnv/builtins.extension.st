@@ -4397,6 +4397,9 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 	here is recorded the same way, so a ``global'' write that reached the dict
 	through one read does not come back over a later store through the next.
 
+	A name written here and deleted since leaves the dict here as well
+	(___reflectDeletionsOf___:into:, #3516).
+
 	Only that linked case.  The three-argument and live-mapping forms bind into
 	their locals, and the globals mapping they were handed is the namespace
 	already.
@@ -4424,6 +4427,7 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 							((aMapping @env0:at: pyName ifAbsent: [nil]) @env0:== value)
 								@env0:ifFalse: [self ___storeReflected___: value at: pyName into: aMapping].
 							snapshot @env0:ifNotNil: [:s | s @env0:at: key put: value]]]].
+	self ___reflectDeletionsOf___: scope into: aMapping.
 	^ aMapping
 
 ]
@@ -4815,7 +4819,10 @@ builtins >> ___execScopeFor___: aDict [
 									@env0:ifFalse: [
 										self ___storeReflected___: value
 											at: (NameAst @env0:doitScopeNameToPythonName: key)
-											into: aDict]]]].
+											into: aDict]]].
+				"...and a name deleted since it reached the dict leaves it, or the
+				re-seed below would bind it again (#3516)."
+				self ___reflectDeletionsOf___: scope into: aDict].
 			stale := OrderedCollection @env0:new.
 			scope @env0:keysAndValuesDo: [:key :value |
 				((value @env0:~~ nil)
@@ -7743,6 +7750,56 @@ builtins >> ___realBuiltinsView___ [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___reflectDeletionsOf___: aScope into: aMapping [
+	"Take out of aMapping each name its exec scope has deleted since the name
+	reached aMapping during an exec -- CPython's DELETE_NAME, which pops the
+	dict.
+
+	exec() into a plain dict runs in a scope linked from the dict
+	(___execScopeFor___:), and a module-level ``del x'' there only empties x's
+	slot.  The reflect-back at the end of the exec deletes a SEEDED name whose
+	slot is empty, but not one the exec bound itself: an empty slot that was
+	not seeded is also what a name the source never bound leaves (a star
+	import declares every name the module might export).  That is right only
+	while the name has not reached the dict, and three things put it there
+	while the exec runs: a ``__globals__'' read of a function the exec made
+	(___doitGlobalsCurrent___:), and the start and the end of another exec
+	into the same dict.  Each records what it wrote in the link's snapshot,
+	which is how a deletion is told from a name never bound: the slot is empty
+	now and the snapshot holds a value.  Without this, after ``def f(): pass;
+	f.__globals__; del f'' the dict kept f, and an exec into it later bound
+	f again (#3516).
+
+	ONLY WHILE aMapping STILL HOLDS THE SNAPSHOT'S VALUE.  Something that
+	stored into the dict directly after the ``del'' made a new binding, which
+	CPython would keep as well.  The snapshot then says the name is gone, so a
+	later sync does not delete it again, and a rebinding to the same object
+	counts as a change.
+
+	A mapping with no snapshot for aScope -- a three-argument exec's locals,
+	a fresh scope -- has nothing to reflect."
+
+	| link snapshot |
+	link := [aMapping @env0:dynamicInstVarAt: #'___grailExecScope___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	((link @env0:isKindOf: Array)
+		@env0:and: [(link @env0:size @env0:>= 3)
+		@env0:and: [((link @env0:at: 1) @env0:== aMapping)
+		@env0:and: [(link @env0:at: 2) @env0:== aScope]]])
+			ifFalse: [^ self].
+	snapshot := link @env0:at: 3.
+	aScope @env0:keysAndValuesDo: [:key :value | | was |
+		value @env0:== nil ifTrue: [
+			was := snapshot @env0:at: key otherwise: nil.
+			was @env0:== nil ifFalse: [ | pyName |
+				pyName := NameAst @env0:doitScopeNameToPythonName: key.
+				((aMapping @env0:at: pyName ifAbsent: [nil]) @env0:== was)
+					ifTrue: [self ___deleteReflected___: pyName from: aMapping].
+				snapshot @env0:at: key put: nil]]]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___reflectDoitLocalsNow___: aScope record: aRecord [
 	"Write what a doit has bound so far into exec()'s or eval()'s separate
 	locals mapping and answer that mapping -- ``locals()'' in the middle of
@@ -7808,6 +7865,9 @@ builtins >> ___reflectDoitScope___: aScope seeded: seeded into: targetDict globa
 	globals are that same view."
 
 	(self ___doitScopeViewedBy___: targetDict) @env0:== aScope ifTrue: [^ self].
+	"A name that reached targetDict DURING the exec and was deleted since is a
+	``del'' too, though it was not seeded: ___reflectDeletionsOf___:into:."
+	self ___reflectDeletionsOf___: aScope into: targetDict.
 	aScope @env0:keysAndValuesDo: [:key :value |
 		"ensureModuleScope: parks a handle on the scope inside itself, so that
 		codegen can name a global-declared slot explicitly where a bare
