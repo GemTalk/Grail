@@ -1099,6 +1099,47 @@ module >> ___sessionGlobalsCreate___ [
 
 ]
 
+{ #category : 'Grail-Session Globals' }
+module >> ___sessionGlobalsFollowClass___ [
+	"Keep the globals this session set on this module visible after its class
+	has changed (``m.__class__ = C'').  Where a store goes depends on the
+	class (___globalStoreIsSessionLocal___): a Python subclass of module
+	takes a stdlib module's stores into the session's overlay, with readers
+	installed on that class only, and module itself never does.  So
+	importlib.util.LazyLoader, which runs exec_module while the module's
+	class is _LazyModule and then sets it back to module, left every global
+	the load bound in an overlay that module does not read: textwrap kept 7
+	names of its 17 (#3464).
+
+	A class that takes overlay stores gets the readers.  Any other class
+	gets the values in the module itself, which is where its own stores go.
+	They are written with the primitive, under the module's own store
+	(module >> dynamicInstVarAt:put:), because that store would tell Rowan
+	the deployed module of this name was edited.  A COMMITTED module keeps
+	its overlay: written into the module, the values would reach every
+	later session."
+
+	| rec |
+	rec := self ___sessionGlobals___.
+	rec == nil ifTrue: [^ self].
+	((self class persistentMethodDictForEnv: 0) ifNil: [true] ifNotNil: [:d |
+		(d includesKey: #'dynamicInstVarAt:put:') not])
+			ifTrue: [
+				self class ___installSessionGlobalReaders___.
+				^ self].
+	self isCommitted ifTrue: [^ self].
+	(SessionTemps current at: #'GrailSessionModuleGlobals') removeKey: self.
+	(rec at: 1) keysAndValuesDo: [:k :v |
+		(super dynamicInstVarAt: k) == nil
+			ifTrue: [self ___storeNewGlobal___: k put: v]
+			ifFalse: [super dynamicInstVarAt: k put: v]].
+	(rec at: 2) do: [:k |
+		self ___spilledGlobalRemove___: k.
+		super dynamicInstVarAt: k put: nil].
+	^ self
+
+]
+
 { #category : 'Grail-Annotations' }
 module >> ___setFunctionAnnotations___: aName annotate: aBlock [
 	"Record a module-level function's PEP 649 ``__annotate__''.
