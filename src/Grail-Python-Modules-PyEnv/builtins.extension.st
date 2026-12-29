@@ -3908,6 +3908,32 @@ builtins >> ___checkPresentationType___: aParsedSpec in: someCodes [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___checkStarImportName___: aName of: aModule fromAll: fromAll [
+	"Raise CPython's TypeError when aName, which ``from X import *'' is about to
+	bind, is not a str (#3509).  CPython's import-all checks every name: an
+	item of X.__all__ (fromAll) is ``Item in X.__all__ must be str, not
+	bytes'', a key of X's namespace ``Key in X.__dict__ must be str, not
+	bytes''.  The names before it are already bound.  Grail turned such a name
+	into its Smalltalk printString, so exec raised an AttributeError naming
+	'aByteArray', and a module-level import skipped it silently.
+
+	A str subclass is a str, as PyUnicode_Check says (___isPyStr___)."
+
+	| modname |
+	(aName @env0:___isPyStr___) ifTrue: [^ self].
+	modname := aModule @env1:___pyAttrLoad___: #'__name__'.
+	(modname @env0:___isPyStr___) ifFalse: [
+		^ TypeError @env1:___signal___: 'module __name__ must be a string, not '
+			@env0:, (self ___pyTypeNameOf___: modname) @env0:asString].
+	^ TypeError @env1:___signal___: (fromAll ifTrue: ['Item in '] ifFalse: ['Key in '])
+		@env0:, modname @env0:asString
+		@env0:, (fromAll ifTrue: ['.__all__'] ifFalse: ['.__dict__'])
+		@env0:, ' must be str, not '
+		@env0:, (self ___pyTypeNameOf___: aName) @env0:asString
+
+]
+
 { #category : 'Grail-Format Spec Engine' }
 builtins >> ___checkStringPresentation___: aParsedSpec [
 	"What CPython's format_string_internal refuses, in its order
@@ -4656,6 +4682,9 @@ builtins >> ___doitStarImport___: aModule into: aScope [
 		| nm |
 		nm := [iter __next__] @env0:on: StopIteration do: [:ex | done := true. ex @env0:return: nil].
 		done ifFalse: [
+			"Before the underscore test, as in CPython: a non-str key raises
+			whatever it spells (#3509)."
+			self ___checkStarImportName___: nm of: aModule fromAll: all @env0:notNil.
 			(all @env0:notNil
 				or: [nm @env0:asString @env0:isEmpty @env0:not
 					and: [(nm @env0:asString @env0:at: 1) @env0:~= $_]])
