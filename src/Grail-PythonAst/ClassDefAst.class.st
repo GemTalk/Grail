@@ -9088,11 +9088,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 				ifFalse: [def allParameterNames first asSymbol]).
 			[
 				"A ``@requires_resource(res)''-decorated test method skips
-				itself in a default CPython run (the resource is not enabled
-				without regrtest ``-u''); Grail has no ``-u'' and drops method
-				decorators, so emit a self.skipTest(...) body in place of the
-				real one -- the method stays discoverable under its plain
-				selector but is counted as skipped, matching CPython."
+				itself in a CPython run that does not enable res (regrtest's
+				``-u''); Grail has no ``-u'' and drops this decorator, so for
+				a resource it does not enable (FunctionDefAst class >>
+				enabledTestResources) emit a self.skipTest(...) body in place
+				of the real one -- the method stays discoverable under its
+				plain selector but is counted as skipped, matching CPython."
 				def isBigmemtestWithoutDryRun
 					ifTrue: [
 						"``@bigmemtest(..., dry_run=False)'' skips in a default
@@ -9100,7 +9101,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 						methodSources add: { def name asString.
 							def generateBigmemSkipSource. nil }]
 					ifFalse: [
-				def isRequiresResourceDecorated
+				def isSkippedForItsResource
 					ifTrue: [
 						methodSources add: { def name asString.
 							def generateResourceSkipSource. nil }]

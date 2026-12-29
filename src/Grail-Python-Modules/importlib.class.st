@@ -1815,6 +1815,11 @@ importlib class >> ___cachedPathFor___: anOrigin [
 
 	| origin sysInst impl tag optimize prefix cut head tail dot base fileName join lastIndex |
 	(anOrigin isNil or: [anOrigin == None]) ifTrue: [^ nil].
+	"A source under a directory whose name is not UTF-8 (#3314): the same
+	arithmetic, over a String standing in for it, and the answer holds its
+	surrogate escapes again, as CPython's does."
+	(anOrigin isKindOf: PyStrSurrogate) ifTrue: [
+		^ anOrigin ___withPlaceholdersDo___: [:text | self ___cachedPathFor___: text]].
 	origin := anOrigin asString.
 	(origin endsWith: '.pyc') ifTrue: [^ origin].
 	(origin endsWith: '.py') ifFalse: [^ nil].
@@ -3092,6 +3097,25 @@ importlib class >> ___codecsModule___ [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___codeFilenameOf___: aFile [
+	"aFile -- a module's __file__ -- as it is compiled into the module's code:
+	co_filename, and so every frame's and traceback's filename.
+
+	That is aFile itself, except for a path holding surrogate escapes, which
+	names a file under a directory whose name is not UTF-8 (#3314).  A method's
+	source cannot hold one, so its code carries the path as CPython's stderr
+	writes it (___backslashReplaced___), while __file__ keeps the str
+	os.fsdecode gave.  Everything that finds a module by matching a frame's
+	filename against __file__ compares through this, so the two meet; sending
+	such a __file__ asString raises instead."
+
+	^ (aFile isKindOf: PyStrSurrogate)
+		ifTrue: [aFile ___backslashReplaced___]
+		ifFalse: [aFile]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___codegenTraceDir___ [
 	"Return the codegen-trace output directory, or nil if tracing is
@@ -3255,7 +3279,7 @@ importlib class >> ___committedModuleWithFile___: aPath [
 				reg keysAndValuesDo: [:aName :inst |
 					(found isNil
 						and: [inst isCommitted
-						and: [((inst dynamicInstVarAt: #'__file__') = aPath) == true]])
+						and: [((self ___codeFilenameOf___: (inst dynamicInstVarAt: #'__file__')) = aPath) == true]])
 							ifTrue: [found := inst]]]]].
 	^ found
 
@@ -3679,6 +3703,29 @@ importlib class >> ___decode___: someBytes as: anEncoding callingHandler: aHandl
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___decodedNames___: aListing [
+	"The names in aListing, which GsFile class >> _contentsOfServerDirectory:
+	expandPath:utf8Results: answered, as Strings: a name that is not ASCII
+	comes back from it as a Utf8.
+
+	One that is not valid UTF-8 is left out.  No module can be spelled with
+	it, and decoding it raises an ArgumentError no Python handler sees, so on
+	Linux a single such file in a sys.path directory stopped every import
+	that listed the directory (#3314)."
+
+	| names |
+	names := OrderedCollection new.
+	aListing do: [:each |
+		(each isKindOf: Utf8)
+			ifTrue: [ | name |
+				name := [each decodeToUnicode] on: Error do: [:ex | ex return: nil].
+				name isNil ifFalse: [names add: name]]
+			ifFalse: [names add: each asString]].
+	^ names asArray
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___defaultMroOf___: aClass [
 	"``type.mro(aClass)'': C3 over the bases aClass has NOW, as Python reports it.
@@ -3908,6 +3955,25 @@ importlib class >> ___directCallsInvalidate___ [
 	___directCallsEnabled___ re-reads the environment."
 
 	System __sessionStateAt: 25 put: nil.
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___directoryNames___: aPath [
+	"The bare names of what is in the directory aPath, or nil when it cannot
+	be listed.  aPath may hold surrogate escapes (___fsPath___:).
+
+	NOT GsFile class >> contentsOfDirectory:onClient:, which prefixes the
+	directory's own path to every name and then decodes the whole: for a
+	directory whose name is not UTF-8 every entry raises (#3314)."
+
+	| listing |
+	listing := GsFile
+		_contentsOfServerDirectory: (self ___fsPath___: aPath)
+		expandPath: false
+		utf8Results: true.
+	(listing isKindOf: Array) ifFalse: [^ nil].
+	^ self ___decodedNames___: listing
 
 ]
 
@@ -4992,6 +5058,25 @@ importlib class >> ___frameLimitPrefilterWords___ [
 	the limit."
 
 	^ 8000
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___fsPath___: aPath [
+	"aPath as a GsFile primitive must be handed it to reach the file it names.
+
+	The resolver builds its paths from sys.path entries and package __path__
+	entries.  One of those is a PyStrSurrogate when its directory's name is
+	not UTF-8: os.fsdecode spells each such byte as a surrogate escape (PEP
+	383), and CPython searches the directory all the same (#3314).  A GsFile
+	primitive sends its argument encodeAsUTF8, which a PyStrSurrogate answers
+	as WTF-8, and that names a different file.  So it goes as a Utf8 holding
+	the bytes the escapes came from, which the primitive passes through
+	untouched, as os >> ___primPath___: does for os's own calls.  Any other
+	path goes as it is."
+
+	(aPath isKindOf: PyStrSurrogate) ifFalse: [^ aPath].
+	^ Utf8 withBytes: (aPath ___surrogateEscapeBytes___: 'utf-8')
 
 ]
 
@@ -8934,7 +9019,7 @@ importlib class >> ___irFileOf___: aModuleOrNil else: aPathOrNil [
 		ifFalse: [[aModuleOrNil dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil]].
 	(path isNil or: [path == None]) ifTrue: [path := aPathOrNil].
 	(path isNil or: [path == None]) ifTrue: [^ nil].
-	^ path asString
+	^ (self ___codeFilenameOf___: path) asString
 
 ]
 
@@ -9512,7 +9597,7 @@ importlib class >> ___irNoBuilderCauseOf___: aMethod for: aClass [
 	path := [inst dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil].
 	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: modName].
 	path isNil ifTrue: [^ 'module ''' , modName , ''' has no source file'].
-	path := path asString.
+	path := (self ___codeFilenameOf___: path) asString.
 	(GsFile existsOnServer: path) == true ifFalse: [
 		^ 'its source file ' , path , ' is gone'].
 	(self ___sourceIsAsBuiltOf___: modName) ifFalse: [
@@ -9769,7 +9854,7 @@ importlib class >> ___irPathOfModule___: aModuleInstance named: aModuleName [
 	path := [aModuleInstance dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil].
 	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: aModuleName].
 	(path isNil or: [path == None]) ifTrue: [^ nil].
-	^ path asString
+	^ (self ___codeFilenameOf___: path) asString
 
 ]
 
@@ -11434,8 +11519,31 @@ importlib class >> ___lazyBindIsStale___: aName [
 
 { #category : 'Grail-Module Loading' }
 importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
+	"Load a module from a file path and register it.  Returns the module
+	instance -- see ___loadModuleFromPath___:name:file:, which does the work.
+
+	A path holding surrogate escapes names a file under a directory whose name
+	is not UTF-8 (#3314).  It cannot be compiled into a method's source or
+	recorded as a String, so the build is given it as CPython's stderr writes
+	it (___backslashReplaced___), and the file itself only where it is read and
+	where Python sees it."
+
+	^ self
+		___loadModuleFromPath___: (self ___codeFilenameOf___: pathString)
+		name: moduleName
+		file: pathString
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: aFile [
 	"Load a module from a file path and register it.
 	Returns the module instance.
+
+	pathString is the path as a String: what the build compiles into its code
+	and records.  aFile is the file as Python names it, which is the same path
+	unless that holds a surrogate escape (___loadModuleFromPath___:name:): the
+	source is read from it, and the module's spec, so its __file__, names it.
 
 	Creates a real Smalltalk class per Python module.  Module-level
 	globals become instance variables on the generated class.  Top-level
@@ -11466,7 +11574,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	commits.  The match/stale verdict is stashed session-locally so the
 	___canonicalClassProbe___ calls inside the module body (which runs in
 	both cases) know whether registry entries for THIS module are current."
-	srcString := self ___sourceStringForPath___: pathString.
+	srcString := self ___sourceStringForPath___: aFile.
 	srcHash := srcString sha1Sum.
 	"A SESSION-LOCAL module (``__main__'', ___isSessionLocalModule___:) is
 	never deployed, so it gets a scratch hash table: no previous hash means it
@@ -11728,10 +11836,10 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	self
 		___initModuleAttrsFrom___: (self
 			___specFor___: moduleName
-			origin: pathString
-			loader: (PySourceFileLoader name: moduleName path: pathString)
+			origin: aFile
+			loader: (PySourceFileLoader name: moduleName path: aFile)
 			locations: ((pathString endsWith: '__init__.py')
-				ifTrue: [{ pathString copyFrom: 1 to: pathString size - '/__init__.py' size }]
+				ifTrue: [{ aFile copyFrom: 1 to: aFile size - '/__init__.py' size }]
 				ifFalse: [nil]))
 		on: moduleInstance.
 	"What registering binds on the parent, so a failed body can take it back
@@ -13686,7 +13794,7 @@ importlib class >> ___openServerFile___: pathString mode: modeString [
 	result has no such hole, and is one round trip rather than two."
 
 	| file |
-	file := GsFile open: pathString mode: modeString onClient: false.
+	file := GsFile open: (self ___fsPath___: pathString) mode: modeString onClient: false.
 	file isNil ifTrue: [
 		| why |
 		why := [GsFile serverErrorString] on: Error do: [:ex | ex return: nil].
@@ -16608,12 +16716,15 @@ importlib class >> ___sourceHashNowOfPath___: aPath [
 	is no such file; memoised per session by path, so each file is hashed at
 	most once (___sourceHashNowOf___:)."
 
-	| memo key |
-	key := aPath asString.
+	| memo file key |
+	"A path holding surrogate escapes (#3314) is read as itself and memoised
+	under its code form."
+	file := (aPath isKindOf: PyStrSurrogate) ifTrue: [aPath] ifFalse: [aPath asString].
+	key := (self ___codeFilenameOf___: file) asString.
 	memo := SessionTemps current at: #'GrailSourceHashNow' ifAbsentPut: [KeyValueDictionary new].
 	^ memo at: key ifAbsent: [ | h |
-		h := (GsFile existsOnServer: key) == true
-			ifTrue: [(self ___sourceStringForPath___: key) sha1Sum]
+		h := (GsFile existsOnServer: (self ___fsPath___: file)) == true
+			ifTrue: [(self ___sourceStringForPath___: file) sha1Sum]
 			ifFalse: [nil].
 		memo at: key put: h.
 		h]
@@ -17926,12 +18037,16 @@ importlib class >> astForPath: pathString [
 	importlib astForPath: '/path/to/file.py'.
 
 	Read as the loader reads a module, so a star import of a module declaring
-	its encoding parses it, and an error in it names its file."
+	its encoding parses it, and an error in it names its file.
 
-	| module |
-	module := self ___compilingFile___: pathString do: [
+	A path holding surrogate escapes (#3314) is read by the bytes it names,
+	and the module is given its code form (___codeFilenameOf___:)."
+
+	| module code |
+	code := self ___codeFilenameOf___: pathString.
+	module := self ___compilingFile___: code do: [
 		ModuleAst parseSource: (self ___sourceStringForPath___: pathString)].
-	module path: pathString.
+	module path: code.
 	^ module
 
 ]

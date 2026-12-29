@@ -28,6 +28,9 @@ socket gets only values it can use:
   for socket() not negative.
 * socket_args() is socket()'s family, type and proto, and the errno the
   platform's socket() gives a combination GsSocket cannot make.
+* lookup_name() is the host of gethostbyname(), gethostbyname_ex(),
+  gethostbyaddr() and getaddrinfo(), encoded with the idna codec when it is
+  not ASCII.
 * servbyname() and servbyport() are getservbyname()'s and getservbyport()'s
   arguments; a number is not a service name, though GsSocket takes one.
 * ifname() and ifindex() are if_nametoindex()'s and if_indextoname()'s: a
@@ -115,6 +118,27 @@ def _host(host):
                         % type(host).__name__)
     if '\0' in name:
         raise TypeError("host name must not contain null character")
+    return name
+
+
+def lookup_name(host, caller):
+    # The host gethostbyname(), gethostbyname_ex(), gethostbyaddr() and
+    # getaddrinfo() look up, as the ASCII str the resolver takes: a str that
+    # is not ASCII is encoded with the idna codec, whose UnicodeEncodeError
+    # is the caller's, as in Modules/socketmodule.c (#3561).
+    if caller == 'getaddrinfo':
+        if not isinstance(host, (str, bytes)):
+            raise TypeError("getaddrinfo() argument 1 must be string or None")
+    elif not isinstance(host, (str, bytes, bytearray)):
+        raise TypeError("%s() argument 1 must be str, bytes or bytearray, not %s"
+                        % (caller, _arg_type_name(host)))
+    if isinstance(host, str):
+        name = host if host.isascii() else host.encode('idna').decode('ascii')
+    else:
+        name = bytes(host).decode('latin-1')
+    if '\0' in name and caller != 'getaddrinfo':
+        raise TypeError("%s() argument 1 must be encoded string without null "
+                        "bytes, not str" % caller)
     return name
 
 

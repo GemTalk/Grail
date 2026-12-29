@@ -292,6 +292,19 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 	11, so _executeHandler:'s block is at 11 and handlerBlock, the second argument
 	of both, at 12.
 
+	A HANDLER REACHED BY ``pass'' (or ``outer'') runs in
+	``_executeOuterHandler:'' instead, which takes the same one argument, so it
+	counts as well (___neutralizeHandledRaiseFrames___ reads both for the same
+	reason).  exec() is the common case: its handler reflects the bindings and
+	passes (#1695), so the Python except runs from _executeOuterHandler: on top
+	of exec's _executeHandler:.  Reading only the latter took exec's own on:do:
+	for the catcher, and that is inside the frame that called exec.  The walk then
+	stopped at the first frame outside it named like the real catcher.  For
+	``exec('exec(...)')'' that was the outer doit's ``<module>'', which dropped
+	every frame above it: the module or function that called the outer exec
+	(#3044).  A single exec got away with it only because no ``<module>'' frame
+	lies between it and the real catcher.
+
 	The capture names frames by triple and the live stack by level, and the two
 	differ by one constant, derived here by identity on the capture's two
 	innermost methods (as ___attachFrameLocalsWork___ derives it) and re-checked
@@ -302,17 +315,29 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 	it are all inlined -- because a level counts from whatever calls the
 	primitive, and reads from two different frames would disagree by one.
 
-	Nil when the topmost handler is not handling anException (a traceback built
-	outside a handler), when no alignment is found (a capture from another
-	stack: a generator section, a re-raise across processes), or on any error."
+	WHEN NO ALIGNMENT IS FOUND, the frames that raised have already unwound.  A
+	try/finally re-raises that way: ___ensureFinally___:finally: returns from its
+	handler, runs the finally body and signals again, while the exception keeps
+	its first capture.  The catching on:do: is still live, though, and the
+	capture holds it too, with the same receiver (the protected block).  So it is
+	found on the live stack by its handler block, and in the capture by that
+	receiver.  Without this the walk fell back to the name test, which takes the
+	first ``<module>'' for a module-level catcher.  So ``exec('try: 1/0 finally:
+	pass')'' lost the frame that called exec.
 
-	| execMeth onDoMeth onExcMeth lvl fc aBlock execLvl anchor1 anchor2 offset limit i meth |
+	Nil when the topmost handler is not handling anException (a traceback built
+	outside a handler), when the catching frame is in neither place (a capture
+	from another stack: a generator section, a re-raise across processes), or on
+	any error."
+
+	| execMeth outerMeth onDoMeth onExcMeth lvl fc aBlock execLvl anchor1 anchor2 offset limit i meth |
 	(st isNil or: [st size < 5]) ifTrue: [^ nil].
 	anchor1 := st at: 2.
 	anchor2 := st at: 5.
 	(anchor1 isNil or: [anchor2 isNil]) ifTrue: [^ nil].
 	^ [
 		execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
+		outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
 		onDoMeth := ExecBlock compiledMethodAt: #'on:do:'.
 		onExcMeth := ExecBlock compiledMethodAt: #'onException:do:'.
 		"1. The handler running now."
@@ -321,7 +346,8 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 		[execLvl isNil and: [lvl <= 40]] whileTrue: [
 			fc := GsProcess _frameContentsAt: lvl.
 			fc isNil ifTrue: [lvl := 41] ifFalse: [
-				(fc at: 1) == execMeth ifTrue: [execLvl := lvl. aBlock := fc atOrNil: 11]].
+				((fc at: 1) == execMeth or: [(fc at: 1) == outerMeth])
+					ifTrue: [execLvl := lvl. aBlock := fc atOrNil: 11]].
 			lvl := lvl + 1].
 		execLvl isNil
 			ifTrue: [nil]
@@ -348,7 +374,28 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 										ifTrue: [offset := lvl - 1]]].
 							lvl := lvl + 1].
 						offset isNil
-							ifTrue: [nil]
+							ifTrue: [ | catchRcv found |
+								"4. No alignment: the frames that raised have unwound.  Find
+								the catching on:do: on the live stack by its handler block, and
+								then the capture's frame for it by its receiver."
+								catchRcv := nil.
+								lvl := execLvl.
+								[catchRcv isNil and: [lvl < limit]] whileTrue: [
+									fc := GsProcess _frameContentsAt: lvl.
+									fc isNil ifTrue: [lvl := limit] ifFalse: [
+										(((fc at: 1) == onDoMeth or: [(fc at: 1) == onExcMeth])
+											and: [(fc atOrNil: 12) == aBlock])
+												ifTrue: [catchRcv := fc atOrNil: 10]].
+									lvl := lvl + 1].
+								found := nil.
+								catchRcv notNil ifTrue: [
+									i := 2.
+									[found isNil and: [i + 2 <= st size and: [(meth := st at: i) notNil]]] whileTrue: [
+										((meth == onDoMeth or: [meth == onExcMeth])
+											and: [(st at: i + 2) == catchRcv])
+												ifTrue: [found := i].
+										i := i + 3]].
+								found]
 							ifFalse: [ | found |
 								"3. The capture's on:do: frames, innermost first."
 								found := nil.
@@ -3173,7 +3220,7 @@ BaseException class >> ___liveFrameFilenameFor___: aMethod [
 				ifNone: [nil]]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	mod isNil ifTrue: [^ '<grail>'].
-	file := [mod @env0:dynamicInstVarAt: #'__file__']
+	file := [importlib ___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__')]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	((file isNil) or: [(file isKindOf: CharacterCollection) @env0:not])
 		ifTrue: [^ '<grail>'].
