@@ -413,6 +413,38 @@ PyGeneratorBase >> ___finalizeFromFrameClear___ [
 
 ]
 
+{ #category : 'Grail-Private' }
+PyGeneratorBase >> ___frameCode___ [
+	"The code the body's frame runs on, when this generator was made by a def
+	compiled to a BLOCK -- a nested def, a PEP 695 generic one (its def sits
+	in the type-parameter scope), an exec'd one -- and that code is the
+	function's own __code__; nil otherwise.
+
+	The frame walks cannot find it themselves (#2914).  The body is a block
+	of its own, passed to withBlock:, so the block a frame runs is not the
+	function block ExecBlock >> ___pyCode___: recorded, and its HOME is the
+	method enclosing the def: the outer function for a nested generator, the
+	scope function for a generic one, the class-body helper for a generic
+	method under IR.  Named from that home, the frame took the enclosing
+	function's name, or kept the right name but lost the qualname, and its
+	f_code was a stand-in built from the name.  The generator knows its
+	function (___adoptFunction___:), so it says which code it is.
+
+	A def compiled to a METHOD answers nil: its frame already finds the
+	function's code from its home, which IS the def, and the code: form's
+	gi_code is a second object.  Read through the memoized gi_code, so a
+	frame walk builds nothing after the first."
+
+	| code |
+	codeFunction @env0:isNil ifTrue: [^ nil].
+	codeThunk @env0:isNil ifTrue: [^ nil].
+	code := self ___codeObjectOrSignal___: 'gi_code'.
+	^ code @env0:== (ExecBlockAttrs @env0:slotAt: codeFunction attr: '__code__')
+		ifTrue: [code]
+		ifFalse: [nil]
+
+]
+
 { #category : 'Grail-Generator Protocol' }
 PyGeneratorBase >> ___freeVariablesDo___: aBlock [
 	"Evaluate aBlock with the name and cell of each of the body's free
