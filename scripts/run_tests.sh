@@ -676,6 +676,11 @@ timed "frame-globals-warm" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scrip
 # Class-level __transient__: never committed, survives an abort, rebuilt by
 # __session_init__ in a new session (docs/App_Namespaces_Design.md §6.3). Commits.
 timed "class-transient" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runClassTransientTest.gs < /dev/null || EXIT=$?
+# Class-level __session_local__: after the module is built, a committed
+# object's declared attributes change per session and are never written; a
+# module body's store is the object's. logging's configuration is per session
+# (docs/Persistent_Modules_and_Classes.md D15, #3495). Commits.
+timed "session-local-attrs" env LC_ALL=C topaz -lq -C "$TOPAZ_CFG" -S tests/scripts/runSessionLocalAttrsTest.gs < /dev/null || EXIT=$?
 
 # An abort rolls the repository back but not the session: sys.modules keeps
 # every module imported before it, while the generated class, the registry

@@ -495,6 +495,10 @@ rebuilt.
   drops the overrides.
 - **Cost.** Only instances of a class that declares it pay: each dynamic
   attribute access asks the class for its names.
+- **`__session_local__` shares the machinery** (Persistent Modules D15): the
+  same overrides route its names by a different rule, under which the object
+  keeps a committed value and only a session's changes after the module is
+  built are the session's. A name may be in one declaration, not both.
 - **Class attributes too.** A listed name the body also binds, such as
   `_cache = {}`, is a session-local class attribute: each session gets its own
   copy of the committed value (Persistent Modules §8.2).
