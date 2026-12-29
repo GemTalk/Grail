@@ -17750,8 +17750,17 @@ importlib class >> expandStarImports: aModuleAst [
 		static analysis can't see (e.g. ``globals().update(...)``
 		from a helper like re._constants._makecodes)."
 		stmt wasStarImport: true.
-		absName := stmt resolvedModuleName.
-		path := self @env1:___moduleNameToPath___: absName.
+		"A relative star import that climbs past the module's packages names
+		no module to expand: the runtime merge alone runs, and its import
+		raises CPython's ImportError (ImportFromAst >> ___resolvesAtRunTime___,
+		#3508).  Expanded, it read the names of a TOP-LEVEL module named like
+		the target."
+		absName := stmt ___resolvesAtRunTime___
+			ifTrue: [nil]
+			ifFalse: [stmt resolvedModuleName].
+		path := absName isNil
+			ifTrue: [nil]
+			ifFalse: [self @env1:___moduleNameToPath___: absName].
 		path notNil ifTrue: [
 			subAst := self astForPath: path.
 			"Names exported by a star-import: the module's top-level

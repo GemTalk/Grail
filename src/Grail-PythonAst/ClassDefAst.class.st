@@ -4001,6 +4001,10 @@ ClassDefAst >> ___irClassBodyRuntimeStatementShapeReason___: aStmt [
 	___emitIRStatementOn___:, plan P3.7)."
 	(aStmt isKindOf: AnnAssignAst) ifTrue: [^ nil].
 	((aStmt isKindOf: ImportFromAst) and: [aStmt wasStarImport]) ifTrue: [^ 'runtime:importStar'].
+	"A relative import found at run time has only the text's emit (ImportFromAst
+	>> ___resolvesAtRunTime___, #3508)."
+	((aStmt isKindOf: ImportFromAst) and: [aStmt ___resolvesAtRunTime___])
+		ifTrue: [^ 'runtime:importAtRunTime'].
 	((aStmt isKindOf: ExprAst) or: [(aStmt isKindOf: AugAssignAst)
 		or: [(aStmt isKindOf: DeleteAst) or: [(aStmt isKindOf: IfAst)
 		or: [(aStmt isKindOf: ForAst) or: [(aStmt isKindOf: WhileAst)
@@ -4548,11 +4552,17 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:typeAlias:' , reason) asSymbol]].
 	"An ``import'' binds through its attribute pairs, whose values the import
 	statement builds through IR too (RawSmalltalkAst >> ___emitIRValueOn___:,
-	plan P3.7).  A star import cannot stand in a class body."
+	plan P3.7).  A star import cannot stand in a class body.  Nor can a value
+	the import statement cannot build, which RawSmalltalkAst asks the same
+	way: a relative import found at run time (ImportFromAst >>
+	___resolvesAtRunTime___, #3508).  Admitted, it raised in the build and
+	the module's text fallback named the class as an undefined symbol."
 	((aStmt isKindOf: ImportAst) or: [aStmt isKindOf: ImportFromAst]) ifTrue: [
-		^ ((aStmt isKindOf: ImportFromAst) and: [aStmt wasStarImport])
-			ifTrue: [#'irHelper:import:star']
-			ifFalse: [nil]].
+		((aStmt isKindOf: ImportFromAst) and: [aStmt wasStarImport])
+			ifTrue: [^ #'irHelper:import:star'].
+		^ (aStmt ___irImportValueEligibleFor___: nil)
+			ifTrue: [nil]
+			ifFalse: [#'irHelper:import:value']].
 	(aStmt isKindOf: IfAst) ifTrue: [
 		reason := self ___irClassBodyIfReason___: aStmt bound: boundNames.
 		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:' , reason) asSymbol]].
