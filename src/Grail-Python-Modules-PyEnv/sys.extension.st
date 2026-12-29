@@ -1812,7 +1812,7 @@ sys >> initialize_runtime_info [
 	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
 		'_grail_openssl'. '_json'. '_random'. '_socket'. '_subprocess'.
 		'_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
-		'enum'. 'functools'. 'gemstone'. 'grail'. 'html'. 'io'. 'math'.
+		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'html'. 'io'. 'math'.
 		'numbers'. 'os'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
