@@ -412,11 +412,38 @@ def _path_is_mode_type(path, mode):
     return (stat_info.st_mode & 0o170000) == mode
 
 
+def _path_isfile(path):
+    """Replacement for os.path.isfile."""
+    return _path_is_mode_type(path, 0o100000)
+
+
 def _path_isdir(path):
     """Replacement for os.path.isdir."""
     if not path:
         path = _os.getcwd()
     return _path_is_mode_type(path, 0o040000)
+
+
+def _get_sourcefile(bytecode_path):
+    """Convert a bytecode file path to a source path (if possible).
+
+    This function exists purely for backwards-compatibility for
+    PyImport_ExecCodeModuleWithFilenames() in the C API.
+
+    """
+    # CPython 3.14.8's, with source_from_cache imported here: Grail's lives in
+    # importlib.util (test_import's test_get_sourcefile).
+    from importlib.util import source_from_cache
+    if len(bytecode_path) == 0:
+        return None
+    rest, _, extension = bytecode_path.rpartition('.')
+    if not rest or extension.lower()[-3:-1] != 'py':
+        return bytecode_path
+    try:
+        source_path = source_from_cache(bytecode_path)
+    except (NotImplementedError, ValueError):
+        source_path = bytecode_path[:-1]
+    return source_path if _path_isfile(source_path) else bytecode_path
 
 
 def _calc_mode(path):

@@ -30,8 +30,8 @@ Where the in-scope tiers stand:
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
 | P3 | 52 | 2 | 2 | 56 |
-| P4 | 62 | 12 | 1 | 75 |
-| **In-scope** | **234** | **18** | **3** | **255** |
+| P4 | 62 | 13 | 0 | 75 |
+| **In-scope** | **234** | **19** | **2** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **252 are wired into the harness** (P1 90 · P2 34 · P3 54 · P4 74) and **234 of those score OK**.
+Of the 255 in-scope modules, **253 are wired into the harness** (P1 90 · P2 34 · P3 54 · P4 75) and **234 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -417,7 +417,7 @@ The vendored web/async/net ambition (flask/jinja/requests/asyncio point here). P
 | ✅ | `test_httplib` | http.client — web stack (needs socket bridge). |
 | ✅ | `test_httpservers` | http.server — web stack (needs socket bridge). |
 | ✅ | `test_imaplib` | imaplib — IMAP client (net stack). |
-|  | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
+| ❗ | `test_import` | Import system — Grail vendors importlib; heavy filesystem/C internals in the test. *(edge — see below)* |
 | ✅ | `test_importlib` | importlib package (vendored) — import machinery; some C/fs internals out of reach. *(edge — see below)* |
 | ✅ | `test_ipaddress` | ipaddress — pure Python. |
 | ✅ | `test_mailbox` | mailbox — email adjacent, but backed by filesystem mailboxes. *(edge — see below)* |
@@ -870,6 +870,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_inspect` FAIL, 363 tests: 1 failed, 0 errors, 53 skipped
 - `test.test_unittest.test_break` SKIP, 48 tests: 0 failed, 0 errors, 48 skipped
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_import`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
