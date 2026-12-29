@@ -4219,10 +4219,13 @@ Enum class >> ___grailOwnHolderValue: aHolder at: sym [
 	attribute is not the enum body's own.  ``class Creature(DataMixin,
 	Enum)'' holds the dataclass's generated __repr__ that way."
 
+	| v |
+	v := aHolder @env0:dynamicInstVarAt: sym.
+	v == nil ifTrue: [^ nil].
 	([aHolder @env0:___isInherited___: sym]
 		@env0:on: AbstractException do: [:e | e @env0:return: false])
 			ifTrue: [^ nil].
-	^ aHolder @env0:dynamicInstVarAt: sym
+	^ v
 
 ]
 
