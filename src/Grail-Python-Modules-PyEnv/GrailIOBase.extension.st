@@ -377,6 +377,21 @@ GrailIOBase >> ___optionalAttribute___: aName [
 
 ]
 
+{ #category : 'Grail-Reflection' }
+GrailIOBase >> ___pyHiddenStateNames___ [
+	"The dynamic instVars that are Grail's implementation of the file, not
+	attributes of it, which vars() and __dict__ leave out: CPython's files
+	keep their descriptor, mode and flags in C fields, and a FileIO's
+	__dict__ holds only ``name'' and what was assigned (#3336).  A buffered
+	or text file's ``name'' is hidden too (GrailBufferedIOBase,
+	TextIOWrapper), as CPython's reads its raw file's and stores none."
+
+	^ #( #_buffer #_chunkSize #_closed #_closefd #_encoding #_fileno #_gsfile
+		#_layers #_lineBuffering #_mode #_name #_newline #_raw #_readable
+		#_seennl #_skipLf #_streamOnly #_telling #_writable )
+
+]
+
 { #category : 'Grail-Reading' }
 GrailIOBase >> ___readInto___: aBuffer [
 	"readinto(b): read as many bytes as the writable buffer b holds -- a
@@ -499,6 +514,22 @@ GrailIOBase >> __delattr__: name [
 	(self ___readOnlyAttributeNames___ @env0:includes: name @env0:asString) ifTrue: [
 		^ AttributeError ___signal___: (self ___notWritableMessageFor___: name)].
 	^ super __delattr__: name
+
+]
+
+{ #category : 'Grail-Introspection' }
+GrailIOBase >> __dict__ [
+	"``f.__dict__'': the live view of the attributes of a file open() or
+	io.FileIO() made, or of an instance of a Python subclass of one, as vars()
+	lists them.  CPython's files all carry one (_io._IOBase's, which this
+	class is), and the read raised AttributeError here though a store worked
+	(#3336).  The file's own state is not in it (___pyHiddenStateNames___).
+
+	No <grailSubclassInstanceDict>, unlike StringIO's: CPython lists
+	__dict__ in _IOBase's namespace and in dir() of every file class, and a
+	subclass's namespace does not list it, as here."
+
+	^ self ___grailInstanceDictView___
 
 ]
 

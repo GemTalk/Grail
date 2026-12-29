@@ -550,6 +550,9 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	inst @env0:dynamicInstVarAt: #_encoding put: native.
 	inst @env0:dynamicInstVarAt: #_newline put: (newlineArg == None ifTrue: [nil] ifFalse: [newlineArg]).
 	lineBuffering ifTrue: [inst @env0:dynamicInstVarAt: #_lineBuffering put: true].
+	"An attribute, as CPython's open() sets it (``text.mode = mode''), so
+	vars() lists it (#3336); ___codecText___ sets it on _pyio's the same way."
+	inst @env0:dynamicInstVarAt: #mode put: mode.
 	^ inst
 
 ]
@@ -656,6 +659,7 @@ FileIO class >> ___openDescriptor___: fd mode: mode binary: isBinary readable: i
 				inst @env0:dynamicInstVarAt: #_encoding put: native.
 				inst @env0:dynamicInstVarAt: #_newline put: (newlineArg == None ifTrue: [nil] ifFalse: [newlineArg]).
 				buffering @env0:= 1 ifTrue: [inst @env0:dynamicInstVarAt: #_lineBuffering put: true].
+				inst @env0:dynamicInstVarAt: #mode put: mode.
 				^ inst].
 	(os ___openFds @env0:includes: fd) ifTrue: [
 		^ ((io instance) ___pyioModule___ @env1:___pyAttrLoad___: #'open')

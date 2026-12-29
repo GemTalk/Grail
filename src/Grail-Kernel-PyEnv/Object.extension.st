@@ -15714,16 +15714,18 @@ Object >> ___grailProvidesInstanceSlot___: aName [
 
 	A Python-defined class provides it when it introduced it or a base did.
 	A BUILT-IN answers from CPython's table, measured on 3.14: every
-	BaseException, type, OrderedDict, io.StringIO and io.BytesIO carry a
+	BaseException, type, OrderedDict, io.StringIO, io.BytesIO and file carry a
 	__dict__; int, bytes, tuple (variable-sized, which rules a weakref slot
-	out), set, frozenset, type, OrderedDict, deque, io.StringIO and io.BytesIO
-	refuse or already carry __weakref__.  object and the rest provide neither,
+	out), set, frozenset, type, OrderedDict, deque, io.StringIO, io.BytesIO
+	and file refuse or already carry __weakref__.  object and the rest provide neither,
 	so their first Python subclass lists both.
 
 	The io streams are here because a subclass of one keeps the base's
 	__dict__ whatever its own __slots__ says: ``class S(io.StringIO): __slots__
 	= ()'' still takes ``S().x = 1'' in CPython, and its namespace lists neither
-	name (#3248)."
+	name (#3248).  So are the files, every one an _io._IOBase, which is
+	GrailIOBase here: ``class F(io.FileIO): __slots__ = ()'' was strict, and
+	``F(path)'' raised on storing the file's name (#3336)."
 
 	| nm |
 	self == object ifTrue: [^ false].
@@ -15731,6 +15733,7 @@ Object >> ___grailProvidesInstanceSlot___: aName [
 	self ___grailIsPythonClass___ ifTrue: [
 		^ (self ___grailIntroducesInstanceSlot___: aName)
 			or: [self ___grailBasesProvideInstanceSlot___: aName]].
+	((self @env0:== GrailIOBase) or: [self @env0:inheritsFrom: GrailIOBase]) ifTrue: [^ true].
 	nm := [(self ___pyAttrLoad___: #'__name__') @env0:asString]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: ''].
 	(#('type' 'OrderedDict' 'StringIO' 'BytesIO') @env0:includes: nm) ifTrue: [^ true].
