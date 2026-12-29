@@ -19,9 +19,12 @@
 # disassembler errors on its own rather than taking its module with it.
 # Grow this file the day Grail grows something to disassemble.
 #
-# The one exception is Positions, which is data rather than disassembly:
-# inspect's FrameInfo and Traceback records carry one (PEP 657's line and
-# column range), and Grail's frames and tracebacks know those values.
+# Two exceptions are data rather than disassembly.  Positions: inspect's
+# FrameInfo and Traceback records carry one (PEP 657's line and column range),
+# and Grail's frames and tracebacks know those values.  And modulefinder's two
+# private helpers, _find_imports and _find_store_names, at the end: what a
+# module imports and which global names it binds are facts about its source,
+# which a compile() result keeps, so they are answered from that.
 
 import collections
 
@@ -119,3 +122,44 @@ class Bytecode:
 
     def __init__(self, *args, **kwargs):
         _unsupported("Bytecode")
+
+
+# modulefinder's two helpers.  CPython's each read one code object's
+# instructions, and modulefinder takes their union over a module's code object
+# and every code object in its co_consts.  Grail answers that union for a
+# compile() result, from the source it keeps (_grail_source_scan, which walks
+# the tree the way CPython 3.14's compiler lays out its stores and drops its
+# dead code).  A def's or a lambda's code object keeps no source of its own,
+# its text being part of the module's, so it answers nothing: the module's
+# code object has answered for it already.
+
+def _find_imports(co):
+    """Yield (name, level, fromlist) for each import the code makes: the
+    arguments it passes to __import__."""
+    yield from _scan_source(co)[0]
+
+
+def _find_store_names(co):
+    """Yield the names the code stores by name: in a module or class body,
+    and those a function declares global."""
+    yield from _scan_source(co)[1]
+
+
+def _scan_source(co):
+    # modulefinder asks both helpers about one code object in turn, and the
+    # parse is most of the cost of either (40s of a 65,536-element literal in
+    # test_extended_opargs), so the last answer is kept.  In SessionTemps, as
+    # a module-level container of a deployed module would be committed.
+    from _grail_session import SessionDict
+    last = SessionDict('dis._scan_source')
+    kept = last.get('code')
+    if kept is not None and kept[0] is co:
+        return kept[1]
+    state = co.___grailMarshalState___()
+    if state is None:
+        return (), ()
+    source, filename, mode, flags, optimize = state
+    from _grail_source_scan import scan
+    answer = scan(source, filename, mode, optimize)
+    last['code'] = (co, answer)
+    return answer

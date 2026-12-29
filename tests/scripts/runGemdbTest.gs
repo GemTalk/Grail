@@ -485,7 +485,13 @@ already filled.  Each probe starts from a clean commit so it is attributed to
 the one read that made it.  Every arity shape is its own branch of the
 attribute-load chain: the defaulted def (``_name:kw:''), the 0-arg unary def,
 fixed 1..6-arg, and the bare-name path (module >> ___globalAt___:otherwise:)
-for a 1-arg and a >3-arg sibling read as a value."
+for a 1-arg and a >3-arg sibling read as a value.
+
+A METHOD's read of a function of its module is compiled code of its own --
+``f(x)'' inside a method reads f, then calls it -- and it minted the handle and
+stored it in the slot itself, past this guard (#3538).  So a method's call, a
+method's read of a function as a value, and a class built at run time (its
+body's read and its method's call) are probes too."
 [| tmpDir path file m slotsEmpty probe |
   tmpDir := importlib grailTmpDir.
   path := tmpDir , '/grail_first_read_fixture.py'.
@@ -513,6 +519,33 @@ def uses_values():
     f = helper
     g = four
     return f(1) + g(1, 2, 3, 4)
+
+def method_helper(x):
+    return x * 3
+
+def method_value():
+    return 7
+
+class Calls:
+    def call(self, x):
+        return method_helper(x)
+
+    def value(self):
+        f = method_value
+        return f()
+
+def runtime_helper(x):
+    return x + 10
+
+def runtime_value():
+    return 5
+
+def make_runtime_class():
+    class R:
+        v = runtime_value
+        def call(self):
+            return runtime_helper(1)
+    return R().call() + R.v()
 '; close.
   "SELF-HEAL: a run that died before its cleanup left the fixture deployed."
   importlib ___forgetCanonicalModule___: 'grail_first_read_fixture'.
@@ -535,7 +568,15 @@ import grail_first_read_fixture'.
     probe value: 'defaulted m.opt()' value: 'm.opt()'.
     probe value: '0-arg m.zero()' value: 'm.zero()'.
     probe value: 'bare-name sibling reads' value: 'm.uses_values()'.
-    slotsEmpty := #(#score #pair #opt #zero #helper #four) allSatisfy: [:s |
+    probe value: 'a method''s call f(x)' value: 'm.Calls().call(2)'.
+    probe value: 'a method''s read of a function as a value' value: 'm.Calls().value()'.
+    probe value: 'a class built at run time: its body''s read and its method''s call'
+      value: 'm.make_runtime_class()'.
+    check value: 'the method probes answer what they compute'
+      value: (evalPython value: 'import grail_first_read_fixture as m
+str([m.Calls().call(2), m.Calls().value(), m.make_runtime_class()])') = '[6, 7, 16]'.
+    slotsEmpty := #(#score #pair #opt #zero #helper #four
+        #method_helper #method_value #runtime_helper #runtime_value) allSatisfy: [:s |
       (m @env0:dynamicInstVarAt: s) isNil].
     check value: 'reads leave the module''s own slots empty (only assignments fill them)'
       value: slotsEmpty.

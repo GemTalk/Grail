@@ -2901,6 +2901,189 @@ Object >> ___runInstanceSessionInitOnce___ [
 
 ]
 
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalAttrAt___: aSymbol put: aValue [
+	"Store __session_local__ attribute aSymbol of this COMMITTED object
+	(docs/Persistent_Modules_and_Classes.md D15) for the routed override
+	(object class >> ___grailCompileRoutedAttrAccessors___), which has
+	already sent an object not in the repository to its own storage.  While
+	a module body other than __main__ runs, the store is the object's: what
+	a body makes commits with it (§4).  Then this session's value, if any, is
+	dropped and the answer is false, and the override stores.  Otherwise the
+	store is this session's and the answer is true.  nil unbinds: the name is
+	marked deleted for this session, with the session's own dictionary as
+	the mark, which no Python value can be."
+
+	| d |
+	(Python at: #'importlib') ___aModuleBodyIsBuilding___ ifTrue: [
+		d := self ___sessionLocalAttrsCreate: false.
+		d isNil ifFalse: [d removeKey: aSymbol ifAbsent: []].
+		^ false].
+	d := self ___sessionLocalAttrsCreate: true.
+	(aValue == nil or: [aValue == _remoteNil]) ifTrue: [
+		d at: aSymbol put: d.
+		^ true].
+	d at: aSymbol put: aValue.
+	"A plain list, dict or set the session stores stands for the object's
+	own container, as a copy the read rule makes does, so a module body that
+	later changes the object's finds its change in this one too."
+	(self ___sessionLocalCopies___: aValue) ifTrue: [
+		self ___sessionLocalRegister___: aValue name: aSymbol
+			base: (self ___sessionLocalStoredAt___: aSymbol)].
+	^ true
+
+]
+
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalAttrNamesOver___: storedNames [
+	"The bound __session_local__ and other dynamic names this session sees,
+	given the names the object itself stores: the stored ones less those this
+	session deleted, then those only this session bound."
+
+	| d out |
+	d := self isCommitted ifTrue: [self ___sessionLocalAttrsCreate: false] ifFalse: [nil].
+	d isNil ifTrue: [^ storedNames asArray].
+	out := OrderedCollection new.
+	storedNames do: [:n | (d at: n otherwise: nil) == d ifFalse: [out add: n]].
+	d keysAndValuesDo: [:k :v |
+		(v ~~ d and: [(out includesIdentical: k) not]) ifTrue: [out add: k]].
+	^ out asArray
+
+]
+
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalAttrRemove___: aSymbol [
+	"Delete __session_local__ attribute aSymbol of this COMMITTED object: from
+	the object itself while a module body runs (answer false, and the override
+	removes it), otherwise for this session only (answer true), so the object
+	keeps its value for every other session."
+
+	^ self ___sessionLocalAttrAt___: aSymbol put: nil
+
+]
+
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalAttrsCreate: aBoolean [
+	"This object's __session_local__ values for THIS SESSION, name -> value
+	(a deleted name maps to the dictionary itself), or nil when it has none
+	and aBoolean is false.  SessionTemps, keyed by the object: never
+	committed, untouched by an abort, empty in a new session.  Only a
+	committed object ever gets an entry, so the registry never keeps alive an
+	object the session made and dropped."
+
+	| reg d |
+	reg := SessionTemps current at: #'GrailSessionLocalAttrs' otherwise: nil.
+	reg isNil ifTrue: [
+		aBoolean ifFalse: [^ nil].
+		reg := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'GrailSessionLocalAttrs' put: reg].
+	d := reg at: self otherwise: nil.
+	(d isNil and: [aBoolean]) ifTrue: [
+		d := SymbolKeyValueDictionary new.
+		reg at: self put: d].
+	^ d
+
+]
+
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalCopies___: aValue [
+	"Is aValue a plain list, dict or set -- a container a session copies
+	before it mutates one a committed object holds?  Exactly those classes:
+	an instance of a subclass, or any other object, is shared as it is."
+
+	| c n |
+	aValue isSpecial ifTrue: [^ false].
+	c := aValue class.
+	c == OrderedCollection ifTrue: [^ true].
+	"By name first: a routed read of a committed object's value asks, and two
+	dictionary lookups per read were most of its cost."
+	n := c name.
+	n == #'set' ifTrue: [^ c == (Python at: #'set')].
+	n == #'PyDict' ifTrue: [^ c == (Python at: #'PyDict')].
+	^ false
+
+]
+
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalRegister___: aContainer name: aSymbol base: aBase [
+	"Record that aContainer, this session's value of __session_local__
+	attribute aSymbol of this committed object, stands for aBase, the
+	container the object itself holds.  Only for a base of aContainer's own
+	kind: there is nothing else to replay a body's change onto.
+	SessionTemps #GrailSessionLocalBases, keyed by aContainer, holds
+	{object. name. base. snapshot-or-nil} -- read by importlib class >>
+	___sessionLocalBuildBegins___ and ___sessionLocalBuildEnds___."
+
+	| temps reg |
+	(aBase == nil or: [aBase == aContainer or: [aBase class ~~ aContainer class]])
+		ifTrue: [^ self].
+	temps := SessionTemps current.
+	reg := temps at: #'GrailSessionLocalBases' otherwise: nil.
+	reg isNil ifTrue: [
+		reg := IdentityKeyValueDictionary new.
+		temps at: #'GrailSessionLocalBases' put: reg].
+	reg at: aContainer put: { self. aSymbol. aBase. nil }
+
+]
+
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalStoredAt___: aSymbol [
+	"What this object itself holds in dynamic instVar aSymbol, past every
+	override of dynamicInstVarAt: -- a routed one answers the session's value
+	or takes a copy, and a subclass's reaches its base's through ``super''.
+	The kernel's method, performed on the receiver."
+
+	^ self with: aSymbol performMethod:
+		(Object compiledMethodAt: #'dynamicInstVarAt:' environmentId: 0 otherwise: nil)
+
+]
+
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalStoredValue___: aValue at: aSymbol [
+	"What a read of __session_local__ attribute aSymbol of this COMMITTED
+	object answers when this session has no value of its own: aValue, the
+	object's.  A plain list, dict or set read outside any module body is
+	copied into the session first, so mutating it in place --
+	``self.handlers.append(h)'' -- changes this session's copy and is not a
+	write; later reads answer that copy.  A module body reads and mutates the
+	object's own, which commits with what the body made: a copy this session
+	already took is set aside while a body runs, and given what the body did
+	to the object's when it ends (importlib class >>
+	___sessionLocalBuildBegins___).  An inherited name passes a base class's
+	override on the way here (its ``super''), and the copy that one took is
+	the one answered."
+
+	| d v |
+	(aValue == nil or: [(self ___sessionLocalCopies___: aValue) not]) ifTrue: [^ aValue].
+	(Python at: #'importlib') ___aModuleBodyIsBuilding___ ifTrue: [^ aValue].
+	d := self ___sessionLocalAttrsCreate: true.
+	v := d at: aSymbol otherwise: nil.
+	(v == nil or: [v == d]) ifFalse: [^ v].
+	v := aValue @env1:copy.
+	d at: aSymbol put: v.
+	self ___sessionLocalRegister___: v name: aSymbol base: aValue.
+	^ v
+
+]
+
+{ #category : 'Grail-Session-Local Attrs' }
+Object >> ___sessionLocalValueAt___: aSymbol [
+	"This session's own value of __session_local__ attribute aSymbol of this
+	committed object: nil when it has none, and _remoteNil when it deleted
+	the name -- no Python value is _remoteNil.  The routed read answers it,
+	or else the object's own through ___sessionLocalStoredValue___:at:."
+
+	| reg d v |
+	reg := SessionTemps current at: #'GrailSessionLocalAttrs' otherwise: nil.
+	reg == nil ifTrue: [^ nil].
+	d := reg at: self otherwise: nil.
+	d == nil ifTrue: [^ nil].
+	v := d at: aSymbol otherwise: nil.
+	v == d ifTrue: [^ _remoteNil].
+	^ v
+
+]
+
 { #category : 'Grail-Iteration' }
 Object >> ___splatsDirectly___ [
 	"Is the receiver an Array as far as a ``*'' is concerned -- a list or a

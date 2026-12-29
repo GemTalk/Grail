@@ -403,6 +403,16 @@ TextIOWrapper >> ___newlinesIn___: raw atEnd: atEnd [
 
 ]
 
+{ #category : 'Grail-Reflection' }
+TextIOWrapper >> ___pyHiddenStateNames___ [
+	"GrailIOBase's, and ``name'': CPython's TextIOWrapper reads its name
+	from the file under it and stores none, so its __dict__ never lists one
+	(#3336).  Grail stores it on each layer (GrailIOBase >> ___layer___:)."
+
+	^ super ___pyHiddenStateNames___ @env0:, #( #name )
+
+]
+
 { #category : 'Grail-Reading' }
 TextIOWrapper >> ___readChunk___: count [
 	"At most count characters: count bytes, completed to a whole UTF-8

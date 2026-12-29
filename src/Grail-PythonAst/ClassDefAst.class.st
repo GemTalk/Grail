@@ -4001,6 +4001,10 @@ ClassDefAst >> ___irClassBodyRuntimeStatementShapeReason___: aStmt [
 	___emitIRStatementOn___:, plan P3.7)."
 	(aStmt isKindOf: AnnAssignAst) ifTrue: [^ nil].
 	((aStmt isKindOf: ImportFromAst) and: [aStmt wasStarImport]) ifTrue: [^ 'runtime:importStar'].
+	"A relative import found at run time has only the text's emit (ImportFromAst
+	>> ___resolvesAtRunTime___, #3508)."
+	((aStmt isKindOf: ImportFromAst) and: [aStmt ___resolvesAtRunTime___])
+		ifTrue: [^ 'runtime:importAtRunTime'].
 	((aStmt isKindOf: ExprAst) or: [(aStmt isKindOf: AugAssignAst)
 		or: [(aStmt isKindOf: DeleteAst) or: [(aStmt isKindOf: IfAst)
 		or: [(aStmt isKindOf: ForAst) or: [(aStmt isKindOf: WhileAst)
@@ -4548,11 +4552,17 @@ ClassDefAst >> ___irClassHelperStatementReason___: aStmt bound: boundNames [
 		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:typeAlias:' , reason) asSymbol]].
 	"An ``import'' binds through its attribute pairs, whose values the import
 	statement builds through IR too (RawSmalltalkAst >> ___emitIRValueOn___:,
-	plan P3.7).  A star import cannot stand in a class body."
+	plan P3.7).  A star import cannot stand in a class body.  Nor can a value
+	the import statement cannot build, which RawSmalltalkAst asks the same
+	way: a relative import found at run time (ImportFromAst >>
+	___resolvesAtRunTime___, #3508).  Admitted, it raised in the build and
+	the module's text fallback named the class as an undefined symbol."
 	((aStmt isKindOf: ImportAst) or: [aStmt isKindOf: ImportFromAst]) ifTrue: [
-		^ ((aStmt isKindOf: ImportFromAst) and: [aStmt wasStarImport])
-			ifTrue: [#'irHelper:import:star']
-			ifFalse: [nil]].
+		((aStmt isKindOf: ImportFromAst) and: [aStmt wasStarImport])
+			ifTrue: [^ #'irHelper:import:star'].
+		^ (aStmt ___irImportValueEligibleFor___: nil)
+			ifTrue: [nil]
+			ifFalse: [#'irHelper:import:value']].
 	(aStmt isKindOf: IfAst) ifTrue: [
 		reason := self ___irClassBodyIfReason___: aStmt bound: boundNames.
 		^ reason isNil ifTrue: [#runtime] ifFalse: [('irHelper:' , reason) asSymbol]].
@@ -11191,12 +11201,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	nothing but declares properties or an attribute hook, for the forwarder
 	cases."
 	renamedPairsOrdered := self renamedNamePairs.
-	"Class-level __transient__ (docs/App_Namespaces_Design.md §6.3): record the
-	names and route them to session storage BEFORE the slot installer, which
-	keeps them out of the indexed layout -- and runs whenever the body declares
-	them, so a name an ANCESTOR inferred as a slot gets this class's dynamic
-	pair even when this body infers nothing."
-	declaresTransient := self transientValueAst notNil.
+	"Class-level __transient__ (docs/App_Namespaces_Design.md §6.3) and
+	__session_local__ (docs/Persistent_Modules_and_Classes.md D15): record the
+	names and route them BEFORE the slot installer, which keeps them out of
+	the indexed layout -- and runs whenever the body declares them, so a name
+	an ANCESTOR inferred as a slot gets this class's dynamic pair even when
+	this body infers nothing."
+	declaresTransient := self transientValueAst notNil
+		or: [self sessionLocalValueAst notNil].
 	declaresTransient ifTrue: [
 		e statement: [e send: #'___grailInstallTransientAttrs___' env: 1 to: clsVar]].
 	(slotNamesOrdered isEmpty not
@@ -12153,6 +12165,32 @@ ClassDefAst >> selfParameterName [
 		paramNames isEmpty ifFalse: [^ paramNames first asSymbol]
 	].
 	^ #self
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> sessionLocalValueAst [
+	"Return the value-expression AST of the class body's ``__session_local__''
+	assignment -- plain or annotated -- or nil when the class declares none
+	(docs/Persistent_Modules_and_Classes.md D15).  As for transientValueAst,
+	only its presence is read here: the value is evaluated with the body and
+	parsed at run time by object class >> ___grailInstallTransientAttrs___."
+
+	| result |
+	result := nil.
+	body body do: [:stmt |
+		((stmt isKindOf: AssignAst)
+			and: [stmt targets size = 1
+			and: [(stmt targets first isKindOf: NameAst)
+			and: [stmt targets first id asString = '__session_local__']]])
+				ifTrue: [result := stmt value].
+		((stmt isKindOf: AnnAssignAst)
+			and: [(stmt target isKindOf: NameAst)
+			and: [stmt target id asString = '__session_local__'
+			and: [stmt value notNil]]])
+				ifTrue: [result := stmt value].
+	].
+	^ result
 
 ]
 

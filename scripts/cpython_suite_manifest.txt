@@ -1502,13 +1502,30 @@ test.test_class
 #                                   sys.modules['__main__'] (3); no
 #                                   FileFinder, a namespace package (2), a zip
 #                                   file read as source (2)
-#
-# test_modulefinder is not vendored: modulefinder finds imports by reading
-# CPython bytecode (dis._find_imports), and Grail's dis is a stub.
 test.test_argparse
 test.test_getopt
 test.test_optparse
 test.test_runpy
+# --- test_modulefinder (added 2026-12-28) ---
+#
+# CPython 3.14.8's, vendored verbatim.  It waited on dis: modulefinder finds
+# a module's imports, and the global names it binds, through
+# dis._find_imports and dis._find_store_names, which read CPython bytecode.
+# Grail's answer them from the source a compile() result keeps
+# (_grail_source_scan.py), agreeing with CPython 3.14's dis on every file of
+# CPython's Lib.  It needed two more fixes: modulefinder read co.co_code into
+# a variable it never used (one GRAIL edit drops the read), and
+# SourceFileLoader.is_package answered True for a package's __init__.py
+# loaded as the module __init__, so modulefinder loaded the package again,
+# without end.  Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   modulefinder  17t 3F [17]   Grail's gc is a Python module, not a
+#                               built-in one, and gc.collect imports weakref,
+#                               so the three tests whose package imports gc
+#                               also find weakref and _weakref.  Most of the
+#                               module's time is test_extended_opargs (58 s
+#                               alone): ast.parse of a 65,536-element list
+test.test_modulefinder
 # --- test_xmlrpc, test_docxmlrpc (added 2026-12-19) ---
 #
 # xmlrpc and both tests are CPython 3.14.8's, verbatim, and socketserver
@@ -1841,8 +1858,70 @@ test.test_queue
 # iter_modules listed nothing in a zip archive and took a bytes path as a
 # list of directories.  That scored 21t 2F 12E.  pkgutil.py is now CPython
 # 3.14.8's too, with the two Grail changes its header describes.
-# test_name_resolution imports logging.handlers, which Grail lacks (#3457).
+# test_name_resolution imports logging.handlers, which Grail lacked until
+# #3457 (it scored 21t 0F 1E).  Measured on Darwin arm64 (CPython 3.14.8's
+# count in brackets):
+#
+#   pkgutil  21t 0F 0E [21t], 16 s
+test.test_pkgutil
+
+# --- test_json (added 2026-12-28) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own json package: json
+# is the pure-Python package, and Grail's Smalltalk scanner and encoder are
+# its _json accelerator, so each test's C half runs against them and its
+# Python half against json.decoder and json.encoder's own code, as in
+# CPython.  Skipped: test_tool's 34 tests (no subprocess support), one
+# cpu-resource test, the 715M-character test_overflow, and TestPyRecursion's
+# three runaway recursions, which end the session where CPython raises
+# RecursionError (#3452, #3458).
 # Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
 #
-#   pkgutil  21t 0F 1E [21t], 15 s
-test.test_pkgutil
+#   225t 0F 0E 39 skip [225t 1 skip], 61 s
+test.test_json
+
+# --- test_import (added 2026-12-29) ---
+#
+# CPython 3.14.8's package, vendored verbatim with its data packages and
+# test/relimport.py.  For it, importlib._bootstrap_external gained 3.14.8's
+# _get_sourcefile and _path_isfile, and the trimmed test.support gained
+# run_in_subinterp_with_config (a SkipTest stand-in, as run_in_subinterp is),
+# import_helper.unlink and os_helper.temp_umask.  61 tests skip, against
+# CPython's 3: subinterpreters, the _testsinglephase / _testmultiphase /
+# _testinternalcapi C test modules, and subprocess.  The 15 that fail:
+#   - circular-import messages (#3506): test_circular_import,
+#     test_circular_from_import, test_crossreference2;
+#   - binding a submodule on its parent (#3507):
+#     test_absolute_circular_submodule, test_import_from_unloaded_package,
+#     test_unwritable_module;
+#   - a relative import in a top-level module raises ValueError (#3508):
+#     test_import_from_non_package;
+#   - import * with a non-str name (#3509): test_from_import_star_invalid_type;
+#   - _imp argument checks (#3510): test_create_dynamic_null,
+#     test_issue105979;
+#   - a relative sys.path entry gives a relative __cached__ (#1254):
+#     PycacheTests.test___cached__, test_package___cached___from_pyc;
+#   - os is native and has no __file__, so `from os import missing` names
+#     no path: test_from_import_missing_attr_has_name_and_path,
+#     test_frozen_module_from_import_error;
+#   - Grail's .pyc stores a code object as its source, so a constant cannot
+#     be swapped for another code object: PycRewritingTests.test_foreign_code.
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   119t 7F 8E 61 skip [119t 3 skip]
+test.test_import
+
+# --- test_logging (added 2026-12-29) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own logging package:
+# config.py is 3.14.8's, handlers.py has one GRAIL edit (a SysLogHandler on a
+# Unix socket raises OSError, as Grail's socket has no AF_UNIX), and
+# __init__.py has the GRAIL edits that keep logging's configuration per
+# session when it is deployed (#3495).  It replaces Grail's own minimal
+# logging and its logging.config stub.  Skipped: the Unix-socket handlers
+# (6), subprocess (9), _multiprocessing (4), IPv6 (3), os.fork, os.mkfifo,
+# the walltime-resource test_race, and the Windows event log.
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   276t 0F 0E 26 skip [276t 3 skip], 87 s
+test.test_logging

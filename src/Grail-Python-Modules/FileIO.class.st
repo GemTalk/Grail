@@ -29,6 +29,7 @@ FileIO class >> ___grailAttributesSetByType___ [
 { #category : 'Grail-Introspection' }
 FileIO class >> ___pythonValueAttrs___ [
 	^ IdentitySet new
+		add: #'__dict__';
 		add: #closed;
 		add: #closefd;
 		add: #name;

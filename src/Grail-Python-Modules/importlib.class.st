@@ -184,6 +184,24 @@ importlib class >> ___allowVanished___: aModuleName while: aBlock [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___aModuleBodyIsBuilding___ [
+	"Is a module's body running now -- the innermost import on the stack --
+	and is it not ``__main__''?  docs/Persistent_Modules_and_Classes.md §4:
+	what a body makes, and what the code it calls makes, commits with the
+	module.  A program's ``__main__'' is the program, not a module being
+	built: what it does is the session's, whether or not it is on the stack
+	(an app's ``__main__'' runs its body every run).  Asked by
+	Object >> ___sessionLocalAttrAt___:put: (D15)."
+
+	| stack innermost |
+	stack := SessionTemps @env0:current @env0:at: #'GrailInitializingModules' otherwise: nil.
+	(stack == nil or: [stack @env0:isEmpty]) ifTrue: [^ false].
+	innermost := stack @env0:last.
+	^ (innermost @env0:asString @env0:= '__main__') @env0:not
+
+]
+
 { #category : 'Grail-Class Keywords' }
 importlib class >> ___applyClassKeywords___: aDict to: aClass [
 	"What the class-keyword loop does for a named ``boundary='' and
@@ -602,11 +620,14 @@ importlib class >> ___bind: aChildModule onParent: aParent as: anAttrName [
 	is an instance of a plain class, not of Grail's ``module'' -- and the two
 	stores below are module storage: SymbolDictionary slot plus dynamic instVar.
 	CPython's machinery does one thing here, ``setattr(parent, child, mod)'', so
-	a foreign parent gets exactly that and nothing else.  Guarded: binding a
-	child is a courtesy, and a parent that refuses attributes must not turn a
-	successful import into an error."
+	a foreign parent gets exactly that and nothing else: the builtin, so a
+	__setattr__ of its class runs and can refuse.  A direct store skipped it,
+	and a package that replaced itself with an object refusing attributes
+	still held the submodule (#3507).  Guarded: this runs at registration,
+	before any body, and an import that runs a body reports a refusal after
+	it (___bindOnCurrentParent___:named:)."
 	(aParent isKindOf: SymbolDictionary) ifFalse: [
-		^ [aParent @env1:___pyAttrStore___: sym put: aChildModule]
+		^ [(builtins ___instance___) @env1:setattr: aParent _: sym asString _: aChildModule]
 			on: AbstractException do: [:e | e return: nil]].
 	"Don't let a like-named submodule clobber a NATIVE parent module's
 	own attribute accessor.  ``html'' (Smalltalk html.gs) compiles an
@@ -706,6 +727,48 @@ importlib class >> ___bindBodySubmodulesOf___: aName [
 ]
 
 { #category : 'Grail-Module Registry' }
+importlib class >> ___bindOnCurrentParent___: aModule named: moduleName [
+	"Bind aModule -- what an import of moduleName answers once its body has
+	run -- on the package sys.modules holds for its parent NOW.  CPython's
+	_find_and_load_unlocked does ``setattr(sys.modules[parent], child,
+	module)'' after the load, and warns with ImportWarning when the parent
+	refuses the attribute.
+
+	registerModule:with: bound the module on its parent before the body ran,
+	which is not enough when the body replaced either of them in sys.modules:
+	a module that replaces itself (#3428) left the parent holding the module
+	it replaced, and a body that pops its PARENT and imports it again left
+	the new parent without it (#3507; test_import's
+	test_import_from_unloaded_package)."
+
+	| parts parentName child parent b |
+	parts := $. split: moduleName asString.
+	parts size > 1 ifFalse: [^ self].
+	parentName := '.' join: (parts copyFrom: 1 to: parts size - 1).
+	child := parts last.
+	parent := self @env1:modules at: parentName ifAbsent: [nil].
+	(parent isNil or: [parent == None]) ifTrue: [^ self].
+	"A parent that is not a module -- a meta-path finder's object, or a
+	package's replacement of itself -- gets setattr and nothing else, as in
+	___bind:onParent:as:, which registration called silently.  Here it is
+	the builtin, so a __setattr__ of the parent's class runs, as in CPython.
+	Its AttributeError is CPython's ImportWarning (test_import's
+	test_unwritable_module), and any other exception propagates."
+	(parent isKindOf: SymbolDictionary) ifFalse: [
+		b := builtins ___instance___.
+		^ [b @env1:setattr: parent _: child _: aModule]
+			on: AttributeError do: [:ex |
+				((Python at: #warnings) ___instance___)
+					@env1:warn: 'Cannot set an attribute on '
+						, (b @env1:repr: parentName) asString
+						, ' for child module ' , (b @env1:repr: child) asString
+					_: (Python at: #'ImportWarning').
+				ex return: nil]].
+	self ___bind: aModule onParent: parent as: child
+
+]
+
+{ #category : 'Grail-Module Registry' }
 importlib class >> ___bindOrphansOf___: aName on: aModule [
 	"Bind onto aModule, just registered as aName, each submodule of it
 	registered while no module of that name was in sys.modules, and forget
@@ -737,24 +800,6 @@ importlib class >> ___bindOrphansOf___: aName on: aModule [
 		child := orphans removeKey: k.
 		(mods at: k otherwise: nil) == child ifTrue: [
 			self ___bind: child onParent: aModule as: (k copyFrom: prefix size + 1 to: k size)]]
-
-]
-
-{ #category : 'Grail-Module Registry' }
-importlib class >> ___bindReplacement___: aModule named: moduleName [
-	"Bind aModule, which took moduleName's place in sys.modules while its body
-	ran, on moduleName's parent package: CPython's _find_and_load_unlocked
-	binds on the parent what _load_unlocked answered, and registerModule:with:
-	bound the module the body replaced."
-
-	| parts parent |
-	parts := $. split: moduleName asString.
-	parts size > 1 ifFalse: [^ self].
-	parent := self @env1:modules
-		at: ('.' join: (parts copyFrom: 1 to: parts size - 1))
-		ifAbsent: [nil].
-	(parent isNil or: [parent == None]) ifTrue: [^ self].
-	self ___bind: aModule onParent: parent as: parts last
 
 ]
 
@@ -12588,7 +12633,7 @@ importlib class >> ___moduleAfterBodyOf___: moduleName built: moduleInstance dep
 	does with _pydecimal.  The loader answered the module it built, so the
 	import that ran such a body bound the module it replaced, and only later
 	imports got the replacement (#3428).  The replacement goes on the parent
-	package too (___bindReplacement___:named:).
+	package too (___bindOnCurrentParent___:named:).
 
 	DEPLOYED is a cold build that records its canonical entry.  A warm bind of
 	it will not run the body, so nothing would replace the entry then.  When
@@ -12607,8 +12652,11 @@ importlib class >> ___moduleAfterBodyOf___: moduleName built: moduleInstance dep
 	now := self @env1:modules at: moduleName ifAbsent: [nil].
 	(now isNil or: [now == moduleInstance]) ifTrue: [
 		deployed ifTrue: [self ___forgetCanonicalRedirectOf___: moduleName].
+		"On the parent sys.modules holds now, which the body may have replaced
+		(#3507): registration bound the module on the one it found then."
+		now isNil ifFalse: [self ___bindOnCurrentParent___: moduleInstance named: moduleName].
 		^ moduleInstance].
-	self ___bindReplacement___: now named: moduleName.
+	self ___bindOnCurrentParent___: now named: moduleName.
 	deployed ifTrue: [
 		target := self ___otherNameOfModule___: now besides: moduleName.
 		target isNil
@@ -12641,7 +12689,7 @@ importlib class >> ___moduleAfterWarmBindOf___: moduleName instance: committedIn
 	replacement := self @env1:modules at: target ifAbsent: [nil].
 	(replacement isNil or: [replacement == None]) ifTrue: [^ committedInstance].
 	self @env1:modules at: moduleName put: replacement.
-	self ___bindReplacement___: replacement named: moduleName.
+	self ___bindOnCurrentParent___: replacement named: moduleName.
 	^ replacement
 
 ]
@@ -13710,6 +13758,12 @@ importlib class >> ___popInitializingModule___ [
 	| stack finished |
 	stack := self ___initializingModuleStack___.
 	stack @env0:isEmpty ifTrue: [^ self].
+	"The last module body to finish: put back what D15 set aside, while
+	reads still answer the objects' own."
+	(self ___aModuleBodyIsBuilding___ and: [
+		stack @env0:size @env0:= 1 or: [
+			(stack @env0:at: stack @env0:size @env0:- 1) @env0:asString @env0:= '__main__']])
+		ifTrue: [self ___sessionLocalBuildEnds___].
 	finished := stack @env0:removeLast.
 	(stack @env0:anySatisfy: [:each | each @env0:= finished])
 		ifFalse: [self @env0:___endBodyRecordsOf___: finished]
@@ -13896,11 +13950,15 @@ importlib class >> ___pushInitializingModule___: aName [
 	___resetMintedThisLoad___:, which is the natural sibling, because that one
 	only runs when canonical classes are enabled and this must run always."
 
+	| building |
 	self @env0:___forgetSubclassesFromModule___: aName @env0:asString.
 	self @env0:___beginBodyRecordsOf___: aName @env0:asString.
 	self @env0:___markBodyClassAttrsReplayed___: aName @env0:asString.
 	module @env0:___forgetSessionGlobalsOf___: aName @env0:asString.
-	self ___initializingModuleStack___ @env0:addLast: aName @env0:asString
+	building := self ___aModuleBodyIsBuilding___.
+	self ___initializingModuleStack___ @env0:addLast: aName @env0:asString.
+	(building not and: [self ___aModuleBodyIsBuilding___])
+		ifTrue: [self ___sessionLocalBuildBegins___]
 
 ]
 
@@ -16402,6 +16460,100 @@ importlib class >> ___selectStorageBase___: rawBases [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___sessionLocalBuildBegins___ [
+	"A module body is about to run, and none was running (D15,
+	docs/Persistent_Modules_and_Classes.md).  What a body builds commits with
+	it, so a __session_local__ list, dict or set it reaches must be the
+	object's own, not the copy this session took of it: else its
+	``loggerDict[name] = logger'' lands in the copy, and the committed
+	Manager never learns of the module's logger.  So each copy this session
+	holds in place of an object's container is set aside -- reads during the
+	body fall through to the object's, which the read rule does not copy then
+	-- with a snapshot of that container, and ___sessionLocalBuildEnds___
+	puts it back.  A body sees the session's own scalar values as before."
+
+	| reg stale |
+	reg := SessionTemps current at: #'GrailSessionLocalBases' otherwise: nil.
+	reg isNil ifTrue: [^ self].
+	stale := OrderedCollection new.
+	reg keysAndValuesDo: [:copy :rec | | d |
+		d := (rec at: 1) ___sessionLocalAttrsCreate: false.
+		(d notNil and: [(d at: (rec at: 2) otherwise: nil) == copy])
+			ifTrue: [
+				rec at: 4 put: (rec at: 3) copy.
+				d removeKey: (rec at: 2)]
+			ifFalse: [stale add: copy]].
+	stale do: [:copy | reg removeKey: copy]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___sessionLocalBuildEnds___ [
+	"The last module body running is about to finish.  Each copy
+	___sessionLocalBuildBegins___ set aside goes
+	back, given what the body did to the object's container meanwhile (its
+	snapshot against the container now: an append, a new key, a removal), so
+	this session sees the body's work and keeps its own.  A body that
+	replaced or deleted the attribute made the object's value the session's
+	too, as a body's store does (Object >> ___sessionLocalAttrAt___:put:), so
+	that copy is dropped."
+
+	| reg stale |
+	reg := SessionTemps current at: #'GrailSessionLocalBases' otherwise: nil.
+	reg isNil ifTrue: [^ self].
+	stale := OrderedCollection new.
+	reg keysAndValuesDo: [:copy :rec | | obj attr base before d |
+		obj := rec at: 1.
+		attr := rec at: 2.
+		base := rec at: 3.
+		before := rec at: 4.
+		rec at: 4 put: nil.
+		before isNil ifFalse: [
+			d := obj ___sessionLocalAttrsCreate: true.
+			((obj ___sessionLocalStoredAt___: attr) == base and: [(d at: attr otherwise: nil) isNil])
+				ifTrue: [
+					self ___sessionLocalReplayFrom___: before to: base onto: copy.
+					d at: attr put: copy]
+				ifFalse: [stale add: copy]]].
+	stale do: [:copy | reg removeKey: copy]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___sessionLocalReplayFrom___: before to: after onto: target [
+	"Do to target what turned before into after, all three the same kind of
+	plain container (Object >> ___sessionLocalCopies___:): elements of a list
+	by identity, appended at the end; keys of a dict and elements of a set by
+	their Python equality.  A change target already shows is not made twice.
+	For a dict, a key removed is removed only where target still holds the
+	value before had."
+
+	| absent |
+	after class == OrderedCollection ifTrue: [
+		before do: [:e | (after includesIdentical: e) ifFalse: [ | i |
+			i := target indexOfIdentical: e.
+			i > 0 ifTrue: [target removeIndex: i]]].
+		after do: [:e | ((before includesIdentical: e) or: [target includesIdentical: e])
+			ifFalse: [target addLast: e]].
+		^ self].
+	after class == (Python at: #'PyDict') ifTrue: [
+		absent := Object new.
+		before keysDo: [:k |
+			((after at: k otherwise: absent) == absent and: [
+				(target at: k otherwise: absent) == (before at: k)])
+					ifTrue: [target removeKey: k]].
+		after keysAndValuesDo: [:k :v |
+			(before at: k otherwise: absent) == v ifFalse: [target at: k put: v]].
+		^ self].
+	after class == (Python at: #'set') ifTrue: [
+		before do: [:e | ((after includes: e) not and: [target includes: e])
+			ifTrue: [target remove: e]].
+		after do: [:e | ((before includes: e) or: [target includes: e])
+			ifFalse: [target add: e]]]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___sessionModuleClasses___ [
 	"The SESSION-LOCAL counterpart of PythonModules: a SymbolDictionary in
@@ -17892,8 +18044,17 @@ importlib class >> expandStarImports: aModuleAst [
 		static analysis can't see (e.g. ``globals().update(...)``
 		from a helper like re._constants._makecodes)."
 		stmt wasStarImport: true.
-		absName := stmt resolvedModuleName.
-		path := self @env1:___moduleNameToPath___: absName.
+		"A relative star import that climbs past the module's packages names
+		no module to expand: the runtime merge alone runs, and its import
+		raises CPython's ImportError (ImportFromAst >> ___resolvesAtRunTime___,
+		#3508).  Expanded, it read the names of a TOP-LEVEL module named like
+		the target."
+		absName := stmt ___resolvesAtRunTime___
+			ifTrue: [nil]
+			ifFalse: [stmt resolvedModuleName].
+		path := absName isNil
+			ifTrue: [nil]
+			ifFalse: [self @env1:___moduleNameToPath___: absName].
 		path notNil ifTrue: [
 			subAst := self astForPath: path.
 			"Names exported by a star-import: the module's top-level

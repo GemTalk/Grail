@@ -1235,23 +1235,22 @@ NameAst >> ___emitIRMethodAnnotationClassScopeReadOn___: aBuilder [
 { #category : 'Grail-IR Codegen' }
 NameAst >> ___emitIRModuleFunctionReadOn___: aBuilder [
 	"printSmalltalkOn:'s read of a same-module top-level FUNCTION inside a
-	method (cut 50) -- the dynamic-slot-first BoundMethod shape:
+	method (cut 50) -- the dynamic-slot-first shape:
 
 	    (((<Mod> @env0:___instance___) @env0:dynamicInstVarAt: #'f')
-	        @env0:ifNil: [ | ___fn___ |
-	            ___fn___ := BoundMethod receiver: (<Mod> @env0:___instance___) selector: #f.
-	            (<Mod> @env0:___instance___) @env0:dynamicInstVarAt: #'f' put: ___fn___.
-	            ___fn___]) @env0:___resolvedGlobal___
+	        @env0:ifNil: [(<Mod> @env0:___instance___) @env1:___functionHandleFor___: #'f'])
+	        @env0:___resolvedGlobal___
 
 	The slot is probed FIRST because a module-level decorator stores its
-	wrapper there; on a miss the compiled def is wrapped as a BoundMethod on
-	the module instance and memoised in the slot.  The text's block temp
-	``___fn___'' is a method temp here (an inlined ifNil: block's temp is one
-	anyway), registered once per method and shared by every such read."
+	wrapper there.  A miss asks the module for the function's handle
+	(module >> ___functionHandleFor___:), which caches it in the slot only
+	where that store writes nothing committed (issue #851).  This read used to
+	mint the handle and store it in the slot itself, so the first call a
+	method of a DEPLOYED module made to a function its body never read wrote
+	the committed module, and the session could no longer commit cleanly."
 
-	| modInst fnLeaf probe |
+	| modInst probe |
 	modInst := [CallAst ___irModuleInstanceNodeOn___: aBuilder].
-	fnLeaf := (aBuilder leafFor: #'___fn___') ifNil: [aBuilder tempNamed: #'___fn___'].
 	aBuilder atNode: self.
 	probe := aBuilder send: #dynamicInstVarAt: to: modInst value
 		with: { aBuilder obj: id asSymbol } env: 0.
@@ -1259,12 +1258,8 @@ NameAst >> ___emitIRModuleFunctionReadOn___: aBuilder [
 	statement has not run holds a GrailUnboundDef, which answers the builtin
 	or raises NameError; any other value answers itself."
 	^ aBuilder send: #'___resolvedGlobal___' to: (aBuilder ifNilValue: probe then: [
-		aBuilder add: (aBuilder assign: fnLeaf
-			from: (aBuilder send: #receiver:selector: to: (aBuilder globalNamed: #BoundMethod)
-				with: { modInst value. aBuilder obj: id asSymbol })).
-		aBuilder add: (aBuilder send: #dynamicInstVarAt:put: to: modInst value
-			with: { aBuilder obj: id asSymbol. aBuilder var: fnLeaf } env: 0).
-		aBuilder add: (aBuilder var: fnLeaf)]) with: #() env: 0
+		aBuilder add: (aBuilder send: #'___functionHandleFor___:' to: modInst value
+			with: { aBuilder obj: id asSymbol } env: 1)]) with: #() env: 0
 
 ]
 
@@ -1646,9 +1641,11 @@ NameAst >> ___emitMethodDecoratorValueWith___: e [
 NameAst >> ___emitModuleFunctionReadWith___: e [
 	"The class-context read of a same-module top-level FUNCTION, through a
 	ClassBuildEmitter: the module's dynamic slot first (a module-level
-	decorator stores its wrapper there), else the compiled def wrapped as a
-	BoundMethod and memoised in the slot.  ___emitIRModuleFunctionReadOn___:
-	is the same shape for a method built through IR."
+	decorator stores its wrapper there), else the handle the module answers
+	for the compiled def (module >> ___functionHandleFor___:, which caches it
+	in the slot only where that writes nothing committed, issue #851).
+	___emitIRModuleFunctionReadOn___: is the same shape for a method built
+	through IR."
 
 	| modInstance |
 	modInstance := [e paren: [
@@ -1659,18 +1656,10 @@ NameAst >> ___emitModuleFunctionReadWith___: e [
 		e ifNil: [e paren: [
 				e send: #'dynamicInstVarAt:' env: 0 to: modInstance with: {[e symbol: id asString]}]]
 			env: 0
-			temps: #('___fn___')
+			temps: #()
 			do: [
-				e statementWithoutNewline: [
-					e assign: '___fn___' from: [
-						e send: #'receiver:selector:' env: nil to: [e var: 'BoundMethod']
-							with: {modInstance. [e plainSymbol: id asString]}]].
-				e space.
-				e statementWithoutNewline: [
-					e send: #'dynamicInstVarAt:put:' env: 0 to: modInstance
-						with: {[e symbol: id asString]. [e var: '___fn___']}].
-				e space.
-				e var: '___fn___']]]]
+				e send: #'___functionHandleFor___:' env: 1 to: modInstance
+					with: {[e symbol: id asString]}]]]]
 
 ]
 
@@ -2491,20 +2480,21 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 					"Through ___resolvedGlobal___: a def whose statement has not run
 					holds a GrailUnboundDef there (#2166), which answers the builtin
 					or raises NameError."
+					"A miss asks the module for the handle, which caches it in the
+					slot only where that writes nothing committed (issue #851;
+					module >> ___functionHandleFor___:).  Storing it here, as this
+					read did, made a deployed module's first call to such a
+					function a write of the committed module."
 					aStream
 						nextPutAll: '((((';
 						nextPutAll: CallAst ___moduleInstanceSource___;
 						nextPutAll: ') @env0:dynamicInstVarAt: #''';
 						nextPutAll: id;
-						nextPutAll: ''') @env0:ifNil: [ | ___fn___ | ___fn___ := BoundMethod receiver: (';
+						nextPutAll: ''') @env0:ifNil: [(';
 						nextPutAll: CallAst ___moduleInstanceSource___;
-						nextPutAll: ') selector: #';
+						nextPutAll: ') @env1:___functionHandleFor___: #''';
 						nextPutAll: id;
-						nextPutAll: '. (';
-						nextPutAll: CallAst ___moduleInstanceSource___;
-						nextPutAll: ') @env0:dynamicInstVarAt: #''';
-						nextPutAll: id;
-						nextPutAll: ''' put: ___fn___. ___fn___]) @env0:___resolvedGlobal___)'.
+						nextPutAll: ''']) @env0:___resolvedGlobal___)'.
 					^self
 				].
 			(self isModuleScopeName: id) ifTrue: [

@@ -619,6 +619,28 @@ def fd_count():
     return count
 
 
+
+class temp_umask:
+    """Context manager that temporarily sets the process umask.
+
+    CPython 3.14.8's, as a plain class rather than an
+    @contextlib.contextmanager, like the others in this file; test_import
+    reads it.  A no-op where os has no umask(), as upstream's is."""
+
+    def __init__(self, umask):
+        self.umask = umask
+        self.oldmask = None
+
+    def __enter__(self):
+        if hasattr(os, "umask"):
+            self.oldmask = os.umask(self.umask)
+        return None
+
+    def __exit__(self, *exc):
+        if self.oldmask is not None:
+            os.umask(self.oldmask)
+        return False
+
 # Upstream's, verbatim (3.14.8).  test_argparse decorates with skip_if_dac_override.
 # Check whether the current effective user has the capability to override
 # DAC (discretionary access control). Typically user root is able to

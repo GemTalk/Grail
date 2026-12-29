@@ -90,7 +90,7 @@ AssignAst >> ___emitIRChainOn___: aBuilder [
 	"printSmalltalkOn:'s chained branch:
 	    [| ___chain___ | ___chain___ := (value). <store>. <store>. ...] value.
 	-- bind once, store to each target from the temp.  The text's block temp is
-	a method temp here (registered once per method, as cut 50's ___fn___); the
+	a method temp here (registered once per method); the
 	stores are the chain branch's own spellings: ``x := ___chain___'', the
 	slot or dynamic-instVar write for ``self.x'', ``(obj) @env1:__setattr__:
 	'x' _: ___chain___'', ``(obj) __setitem__: (i) _: ___chain___'', and the

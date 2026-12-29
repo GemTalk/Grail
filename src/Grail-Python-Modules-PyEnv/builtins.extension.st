@@ -3908,6 +3908,32 @@ builtins >> ___checkPresentationType___: aParsedSpec in: someCodes [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___checkStarImportName___: aName of: aModule fromAll: fromAll [
+	"Raise CPython's TypeError when aName, which ``from X import *'' is about to
+	bind, is not a str (#3509).  CPython's import-all checks every name: an
+	item of X.__all__ (fromAll) is ``Item in X.__all__ must be str, not
+	bytes'', a key of X's namespace ``Key in X.__dict__ must be str, not
+	bytes''.  The names before it are already bound.  Grail turned such a name
+	into its Smalltalk printString, so exec raised an AttributeError naming
+	'aByteArray', and a module-level import skipped it silently.
+
+	A str subclass is a str, as PyUnicode_Check says (___isPyStr___)."
+
+	| modname |
+	(aName @env0:___isPyStr___) ifTrue: [^ self].
+	modname := aModule @env1:___pyAttrLoad___: #'__name__'.
+	(modname @env0:___isPyStr___) ifFalse: [
+		^ TypeError @env1:___signal___: 'module __name__ must be a string, not '
+			@env0:, (self ___pyTypeNameOf___: modname) @env0:asString].
+	^ TypeError @env1:___signal___: (fromAll ifTrue: ['Item in '] ifFalse: ['Key in '])
+		@env0:, modname @env0:asString
+		@env0:, (fromAll ifTrue: ['.__all__'] ifFalse: ['.__dict__'])
+		@env0:, ' must be str, not '
+		@env0:, (self ___pyTypeNameOf___: aName) @env0:asString
+
+]
+
 { #category : 'Grail-Format Spec Engine' }
 builtins >> ___checkStringPresentation___: aParsedSpec [
 	"What CPython's format_string_internal refuses, in its order
@@ -4397,6 +4423,9 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 	here is recorded the same way, so a ``global'' write that reached the dict
 	through one read does not come back over a later store through the next.
 
+	A name written here and deleted since leaves the dict here as well
+	(___reflectDeletionsOf___:into:, #3516).
+
 	Only that linked case.  The three-argument and live-mapping forms bind into
 	their locals, and the globals mapping they were handed is the namespace
 	already.
@@ -4424,6 +4453,7 @@ builtins >> ___doitGlobalsCurrent___: aMapping [
 							((aMapping @env0:at: pyName ifAbsent: [nil]) @env0:== value)
 								@env0:ifFalse: [self ___storeReflected___: value at: pyName into: aMapping].
 							snapshot @env0:ifNotNil: [:s | s @env0:at: key put: value]]]].
+	self ___reflectDeletionsOf___: scope into: aMapping.
 	^ aMapping
 
 ]
@@ -4465,7 +4495,11 @@ builtins >> ___doitGlobalsModuleName___: aScope [
 	(___doitGlobalsViewFor___:), whose keys are strs, so it is asked with one."
 
 	| view live |
-	view := self ___doitGlobalsView___: aScope.
+	"The parked view or the scope, as ___doitGlobalsView___: answered before it
+	answered the exec's mapping: the scope already holds every binding, and
+	bringing the mapping up to date for each def the doit runs would cost a
+	pass over the scope apiece."
+	view := aScope @env0:at: #'___pyGlobalsView___' otherwise: aScope.
 	view @env0:~~ aScope ifTrue: [
 		(view @env0:isKindOf: module) ifTrue: [view := PyModuleDict @env0:on: view].
 		((view @env0:isKindOf: PyDict) @env0:or: [view @env0:isKindOf: PyInstanceDict])
@@ -4493,10 +4527,39 @@ builtins >> ___doitGlobalsView___: aScope [
 	(GlobalDeclarationScopeTestCase's three-argument exec), so the view gets a
 	key of its own and the storage handle is left alone.
 
-	Answering aScope when the key is absent is what keeps every other doit --
-	one mapping, or none -- on exactly the path it was on before."
+	Otherwise, ONCE THE EXEC HAS RETURNED, THE MAPPING EXEC() OR EVAL() WAS
+	HANDED, brought up to date with what the scope has bound
+	(___doitGlobalsCurrent___:).  That is what ``f.__globals__'' answers for
+	a function the doit defines, and what a frame of it answers as f_globals
+	(BaseException class >> ___doitNamespacesFor___:).  CPython's globals()
+	there IS that dict, and ``g['f']() is g'' for an f that returns
+	globals() (#3449).  It answered a view of the scope, which was neither: a
+	dict with the same keys, whose stores reached the scope and never the
+	dict.
 
-	^ aScope @env0:at: #'___pyGlobalsView___' otherwise: aScope
+	WHILE AN EXEC INTO THE SCOPE RUNS, the scope itself, as before
+	(___execRunsIn___:).  The names its source binds are slots of the scope,
+	and a store into the dict reaches a slot only at the next exec into it
+	(#2622).  So ``globals()['__conditional_annotations__'] = 0'' in the body
+	was not seen by the annotation on the next line
+	(test_type_annotations test_conditional_annotations_rebound), and an
+	``exec(src, globals())'' there no longer ran in the outer exec's scope
+	(#2962): what it bound was written into the dict, and the outer source's
+	``del'' of it never reached the dict.  The scope is where those stores
+	have to land.
+
+	Answering aScope when there is neither is what keeps every other doit --
+	the REPL, an embedder's evaluateSource: -- on exactly the path it was on
+	before."
+
+	| given |
+	(aScope @env0:at: #'___pyGlobalsView___' otherwise: nil)
+		@env0:ifNotNil: [:parked | ^ parked].
+	(self ___execRunsIn___: aScope) ifTrue: [^ aScope].
+	given := [aScope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	given @env0:isNil ifTrue: [^ aScope].
+	^ self ___doitGlobalsCurrent___: given
 
 ]
 
@@ -4552,8 +4615,10 @@ builtins >> ___doitLocalsView___: aScope [
 	_exec: and _eval: leave what that needs on the scope for the length of
 	the call (___grailDoitLocals___).
 
-	Otherwise the doit's scope, wrapped as a live namespace view, exactly as
-	before."
+	Otherwise what globals() answers (___doitGlobalsView___:): at module level
+	``locals() is globals()'' -- the scope, wrapped as a live namespace view,
+	while the exec runs, and the mapping exec() was handed once it has
+	returned (#3449)."
 
 	| live record |
 	live := self ___grailLiveLocals___.
@@ -4561,7 +4626,7 @@ builtins >> ___doitLocalsView___: aScope [
 	record := [aScope @env0:dynamicInstVarAt: #'___grailDoitLocals___']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	record @env0:isNil ifFalse: [^ self ___reflectDoitLocalsNow___: aScope record: record].
-	^ PyModuleDict @env0:on: aScope
+	^ PyModuleDict @env0:on: (self ___doitGlobalsView___: aScope)
 
 ]
 
@@ -4656,6 +4721,9 @@ builtins >> ___doitStarImport___: aModule into: aScope [
 		| nm |
 		nm := [iter __next__] @env0:on: StopIteration do: [:ex | done := true. ex @env0:return: nil].
 		done ifFalse: [
+			"Before the underscore test, as in CPython: a non-str key raises
+			whatever it spells (#3509)."
+			self ___checkStarImportName___: nm of: aModule fromAll: all @env0:notNil.
 			(all @env0:notNil
 				or: [nm @env0:asString @env0:isEmpty @env0:not
 					and: [(nm @env0:asString @env0:at: 1) @env0:~= $_]])
@@ -4704,6 +4772,37 @@ builtins >> ___evalScopeFor___: moduleOrNil locals: localsDict [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___execRunsIn___: aScope [
+	"Whether an exec() or eval() into aScope is running in this session.
+
+	While one runs, globals() and the frames of its code answer the scope
+	itself, whose stores reach the names the source binds; once it has
+	returned, the mapping exec() was handed (___doitGlobalsView___:,
+	BaseException class >> ___doitNamespacesFor___:).
+
+	Kept in SessionTemps rather than on the scope: running is this session's
+	state, and the scope of a dict that was committed is shared."
+
+	| running |
+	running := SessionTemps @env0:current @env0:at: #'GrailRunningExecScopes' otherwise: nil.
+	^ running @env0:notNil @env0:and: [running @env0:includes: aScope]
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___execScopeEntered___: aScope [
+	"aScope's exec() or eval() has started (___execRunsIn___:).  A bag, since
+	an exec into one dict can run another into the same dict."
+
+	| st running |
+	st := SessionTemps @env0:current.
+	running := st @env0:at: #'GrailRunningExecScopes' otherwise: nil.
+	running @env0:isNil ifTrue: [
+		running := IdentityBag @env0:new.
+		st @env0:at: #'GrailRunningExecScopes' put: running].
+	running @env0:add: aScope
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___execScopeFor___: aDict [
 	"The doit scope exec() runs in for globals aDict: the one an earlier exec()
 	into the same dict left behind, or a new one.
@@ -4749,7 +4848,10 @@ builtins >> ___execScopeFor___: aDict [
 									@env0:ifFalse: [
 										self ___storeReflected___: value
 											at: (NameAst @env0:doitScopeNameToPythonName: key)
-											into: aDict]]]].
+											into: aDict]]].
+				"...and a name deleted since it reached the dict leaves it, or the
+				re-seed below would bind it again (#3516)."
+				self ___reflectDeletionsOf___: scope into: aDict].
 			stale := OrderedCollection @env0:new.
 			scope @env0:keysAndValuesDo: [:key :value |
 				((value @env0:~~ nil)
@@ -4766,6 +4868,18 @@ builtins >> ___execScopeFor___: aDict [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	^ scope
 
+]
+
+{ #category : 'Grail-Built-in Functions' }
+builtins >> ___execScopeLeft___: aScope [
+	"aScope's exec() or eval() is over, however it ended (___execRunsIn___:).
+	Called from the call's ensure: block, which also runs when it never got
+	as far as ___execScopeEntered___:, so a scope that is not there is fine."
+
+	| running |
+	running := SessionTemps @env0:current @env0:at: #'GrailRunningExecScopes' otherwise: nil.
+	running @env0:isNil ifTrue: [^ self].
+	running @env0:remove: aScope ifAbsent: []
 ]
 
 { #category : 'Grail-Built-in Functions' }
@@ -7665,6 +7779,56 @@ builtins >> ___realBuiltinsView___ [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+builtins >> ___reflectDeletionsOf___: aScope into: aMapping [
+	"Take out of aMapping each name its exec scope has deleted since the name
+	reached aMapping during an exec -- CPython's DELETE_NAME, which pops the
+	dict.
+
+	exec() into a plain dict runs in a scope linked from the dict
+	(___execScopeFor___:), and a module-level ``del x'' there only empties x's
+	slot.  The reflect-back at the end of the exec deletes a SEEDED name whose
+	slot is empty, but not one the exec bound itself: an empty slot that was
+	not seeded is also what a name the source never bound leaves (a star
+	import declares every name the module might export).  That is right only
+	while the name has not reached the dict, and three things put it there
+	while the exec runs: a ``__globals__'' read of a function the exec made
+	(___doitGlobalsCurrent___:), and the start and the end of another exec
+	into the same dict.  Each records what it wrote in the link's snapshot,
+	which is how a deletion is told from a name never bound: the slot is empty
+	now and the snapshot holds a value.  Without this, after ``def f(): pass;
+	f.__globals__; del f'' the dict kept f, and an exec into it later bound
+	f again (#3516).
+
+	ONLY WHILE aMapping STILL HOLDS THE SNAPSHOT'S VALUE.  Something that
+	stored into the dict directly after the ``del'' made a new binding, which
+	CPython would keep as well.  The snapshot then says the name is gone, so a
+	later sync does not delete it again, and a rebinding to the same object
+	counts as a change.
+
+	A mapping with no snapshot for aScope -- a three-argument exec's locals,
+	a fresh scope -- has nothing to reflect."
+
+	| link snapshot |
+	link := [aMapping @env0:dynamicInstVarAt: #'___grailExecScope___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	((link @env0:isKindOf: Array)
+		@env0:and: [(link @env0:size @env0:>= 3)
+		@env0:and: [((link @env0:at: 1) @env0:== aMapping)
+		@env0:and: [(link @env0:at: 2) @env0:== aScope]]])
+			ifFalse: [^ self].
+	snapshot := link @env0:at: 3.
+	aScope @env0:keysAndValuesDo: [:key :value | | was |
+		value @env0:== nil ifTrue: [
+			was := snapshot @env0:at: key otherwise: nil.
+			was @env0:== nil ifFalse: [ | pyName |
+				pyName := NameAst @env0:doitScopeNameToPythonName: key.
+				((aMapping @env0:at: pyName ifAbsent: [nil]) @env0:== was)
+					ifTrue: [self ___deleteReflected___: pyName from: aMapping].
+				snapshot @env0:at: key put: nil]]]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 builtins >> ___reflectDoitLocalsNow___: aScope record: aRecord [
 	"Write what a doit has bound so far into exec()'s or eval()'s separate
 	locals mapping and answer that mapping -- ``locals()'' in the middle of
@@ -7730,6 +7894,9 @@ builtins >> ___reflectDoitScope___: aScope seeded: seeded into: targetDict globa
 	globals are that same view."
 
 	(self ___doitScopeViewedBy___: targetDict) @env0:== aScope ifTrue: [^ self].
+	"A name that reached targetDict DURING the exec and was deleted since is a
+	``del'' too, though it was not seeded: ___reflectDeletionsOf___:into:."
+	self ___reflectDeletionsOf___: aScope into: targetDict.
 	aScope @env0:keysAndValuesDo: [:key :value |
 		"ensureModuleScope: parks a handle on the scope inside itself, so that
 		codegen can name a global-declared slot explicitly where a bare
@@ -9661,6 +9828,7 @@ builtins >> _eval: positional kw: kwargs [
 	savedExecGlobals := self ___grailExecGlobals___.
 	savedExecLocals := self ___grailExecLocals___.
 	result := [ | value |
+		self ___execScopeEntered___: scope.
 		self ___grailDoitScope___: scope.
 		self ___grailBuiltinsOverride___: (self ___builtinsOverrideIn___: globalsDict).
 		self ___grailLiveLocals___: live.
@@ -9685,6 +9853,7 @@ builtins >> _eval: positional kw: kwargs [
 			completed @env0:== true ifFalse: [
 				[self ___reflectDoitScope___: scope seeded: seeded into: localsDict]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
+		self ___execScopeLeft___: scope.
 		self ___grailDoitScope___: savedScope.
 		self ___grailBuiltinsOverride___: savedBuiltins.
 		self ___grailLiveLocals___: savedLive.
@@ -9937,6 +10106,7 @@ builtins >> _exec: positional kw: kwargs [
 	savedExecGlobals := self ___grailExecGlobals___.
 	savedExecLocals := self ___grailExecLocals___.
 	[
+		self ___execScopeEntered___: scope.
 		self ___grailBuiltinsOverride___: (self ___builtinsOverrideIn___: globalsDict).
 		self ___grailLiveLocals___: live.
 		self ___grailLiveGlobals___: liveGlobals.
@@ -9996,6 +10166,7 @@ builtins >> _exec: positional kw: kwargs [
 					globalNames: globalNames globals: globalsDict.
 				 self ___noteExecScopeReflected___: scope for: globalsDict]
 					@env0:on: AbstractException do: [:ex | ex @env0:return: nil]]].
+		self ___execScopeLeft___: scope.
 		SessionTemps @env0:current @env0:removeKey: #'GrailPendingLineMap' ifAbsent: [].
 		CallAst @env0:sourcePath: savedPath.
 		self ___grailDoitScope___: savedScope.
@@ -11389,7 +11560,7 @@ builtins >> initialize [
 	differently (super, map, filter, zip, reversed) is bound below by its
 	Python name.  Only CURATED name lists are consulted,
 	never the whole Python dict: the dict is Grail's global namespace (vendored
-	modules, iterators, PyCode, and non-builtin exceptions like JSONDecodeError)
+	modules, iterators, PyCode, and non-builtin exceptions like UnsupportedOperation)
 	and is NOT builtins.  The exception list is shared with
 	object>>___pythonBuiltinExceptionNames___ so getattr and __module__ agree.
 

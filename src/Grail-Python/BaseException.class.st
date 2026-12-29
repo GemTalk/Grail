@@ -840,24 +840,75 @@ BaseException class >> ___deriveStampedNameForBlock___: aBlockMethod [
 { #category : 'Grail-Live Frames' }
 BaseException class >> ___doitGlobalsFor___: aMethod [
 	"The globals mapping for a frame whose method belongs to a DOIT, or
-	None.
-
-	PyModuleDict serves a doit scope as well as a module -- see its
-	___isDoitScope___ -- so the answer is the same KIND of object
-	f_globals gives an ordinary frame, and ``globals()'' inside the exec'd
-	body answers the same view.
+	None -- see ___doitNamespacesFor___:.
 
 	None rather than nil, because PyFrame's constructor stores a supplied
 	globals into a dynamic instVar and ___pyAttrLoad___ probes those
 	BEFORE the method chain: storing nil-as-absent is what keeps the lazy
 	f_globals accessor reachable for every frame this cannot answer for."
 
-	| scope |
+	| ns |
+	ns := self ___doitNamespacesFor___: aMethod.
+	ns @env0:isNil ifTrue: [^ None].
+	^ ns @env0:at: 1
+
+]
+
+{ #category : 'Grail-Live Frames' }
+BaseException class >> ___doitNamespacesFor___: aMethod [
+	"nil, or { globals. module-level locals } for a frame whose method
+	belongs to a DOIT: what its f_globals answers, and what its f_locals
+	answers at module level.
+
+	THE GLOBALS ARE THE MAPPING EXEC() OR EVAL() WAS HANDED, when it was
+	handed one and has returned (#3449).  CPython's f_globals is that very
+	object: ``exec(src, g)'' then ``g['f']()'' has ``sys._getframe().f_globals
+	is g'', and the function's ``__globals__'' is g in both.  Answering the
+	view of the scope instead gave a dict with g's keys that was not g, and a
+	store through it reached the scope and never g.  A traceback frame
+	answered None (___noteDoitGlobalsOf___:).  So the mapping is answered as
+	``f.__globals__'' answers it, brought up to date with what the scope has
+	bound since it was seeded (builtins >> ___doitGlobalsCurrent___:).  A
+	module's ``__dict__'' handed to exec() is answered as itself.
+
+	WHILE AN EXEC INTO THE SCOPE RUNS, the view of the scope, which is what
+	globals() answers there (builtins >> ___execRunsIn___:): a store through
+	it has to reach the names the source binds, and a store into the dict
+	reaches them only at the next exec into it (#2622).
+
+	A doit no mapping was handed to -- the REPL, an embedder's
+	evaluateSource: -- has its scope as its globals, served by PyModuleDict
+	as it serves a module (see its ___isDoitScope___).
+
+	``globals()'' inside the doit answers the same mapping (builtins >>
+	___doitGlobalsView___:), and so does a module-level f_locals, as
+	``locals()'' does there -- except for a three-argument exec, whose
+	locals() is the locals mapping and whose module-level f_locals is the
+	merged view of the scope, as before.
+
+	Decided when the frame is built, not on each read: a frame taken while
+	the exec ran keeps the view after it has returned."
+
+	| scope view given |
 	scope := [(PythonAst @env0:at: #'ModuleAst') @env0:___doitScopeFor: aMethod]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	scope @env0:isNil ifTrue: [^ None].
-	^ [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: None]
+	scope @env0:isNil ifTrue: [^ nil].
+	view := [(Python @env0:at: #'PyModuleDict') @env0:on: scope]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	view @env0:isNil ifTrue: [^ nil].
+	given := [scope @env0:dynamicInstVarAt: #'___grailExecGlobals___']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	given @env0:isNil ifTrue: [^ { view. view }].
+	((scope @env0:includesKey: #'___pyGlobalsView___') @env0:not
+		@env0:and: [[((Python @env0:at: #builtins) @env0:___instance___)
+				@env1:___execRunsIn___: scope]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: false]])
+				ifTrue: [^ { view. view }].
+	given := [((Python @env0:at: #builtins) @env0:___instance___)
+			@env1:___doitGlobalsCurrent___: given]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: given].
+	^ { given.
+		(scope @env0:includesKey: #'___pyGlobalsView___') ifTrue: [view] ifFalse: [given] }
 
 ]
 
@@ -1360,7 +1411,7 @@ BaseException class >> ___frameWalkOwnedNames___ [
 	and PyFrame class >> code:lineno:back:globals:), f_back aside -- what a
 	frame re-used for its position takes from the new walk."
 
-	^ #( #'f_code' #'f_lineno' #'f_globals' #'___liveLocals___' #'___liveOuterIndex___'
+	^ #( #'f_code' #'f_lineno' #'f_globals' #'___doitModuleLocals___' #'___liveLocals___' #'___liveOuterIndex___'
 		#'___liveMethod___' #'___liveOuterLevel___' #'___liveProcess___' #'___liveLevelMethod___'
 		#'___liveSpanAt___' )
 
@@ -2713,7 +2764,7 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 	pairs @env0:isEmpty ifTrue: [^ nil].
 	prev := None.
 	pairs @env0:size @env0:to: 1 by: -1 do: [:k |
-		| pair meth ip name line code locals |
+		| pair meth ip name line code locals ns |
 		pair := pairs @env0:at: k.
 		meth := pair @env0:at: 1.
 		ip := pair @env0:at: 2.
@@ -2746,9 +2797,13 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 			reads f_globals to decide how far to climb stopped there.  The doit
 			registry knows the namespace; see ModuleAst class >>
 			___rememberDoitScope:for:.  nil leaves the derivation to
-			PyFrame, unchanged, for every ordinary module frame."
+			PyFrame, unchanged, for every ordinary module frame.  What f_locals
+			answers at module level goes beside it (___doitNamespacesFor___:)."
+			ns := self ___doitNamespacesFor___: meth.
 			frame := PyFrame @env0:code: code lineno: (line ifNil: [0]) back: prev
-				globals: (self ___doitGlobalsFor___: meth).
+				globals: (ns @env0:isNil ifTrue: [None] ifFalse: [ns @env0:at: 1]).
+			ns @env0:isNil ifFalse: [
+				frame @env0:dynamicInstVarAt: #'___doitModuleLocals___' put: (ns @env0:at: 2)].
 			"f_locals.  STORED ONLY WHEN THERE ARE SOME: traceback.py reads it as
 			``getattr(frame, ''f_locals'', None)'', so an absent dynamic instVar already
 			means ``this frame cannot say'' -- the honest answer for a frame whose levels
@@ -6886,11 +6941,12 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 	that keeps both push helpers' signatures alone.  A nil ordinal means ``no
 	level can be found for this frame'' (a generator section, whose frames ran in
 	a different process), which ___attachFrameLocalsFrom___ skips."
-	noteFrame := [:parts |
+	noteFrame := [:parts :frameMethod |
 		(tracebackObj notNil and: [parts notNil]) ifTrue: [
 			| f |
 			f := tracebackObj @env0:dynamicInstVarAt: #'tb_frame'.
-			f notNil ifTrue: [pushedFrames @env0:add: { f. parts }]]].
+			f notNil ifTrue: [pushedFrames @env0:add: { f. parts }]].
+		self ___noteDoitGlobalsOf___: frameMethod].
 	"Indices where a generator level ends; nil when no generator is involved."
 	boundary := walkable @env0:at: 2.
 	"The generator of each stashed level, aligned with ``boundary''."
@@ -6931,7 +6987,7 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 							aCode: aCode])
 					lineno: pendingLine
 					colno: nil endLineno: nil endColno: nil line: nil.
-				noteFrame @env0:value: nil.
+				noteFrame @env0:value: nil value: pendingHome.
 				pushed := pushed @env0:+ 1].
 			pendingHome := nil.
 			pendingLine := nil.
@@ -7083,7 +7139,8 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 								colno: nil endLineno: nil endColno: nil line: nil].
 					noteFrame @env0:value: (self ___localsPartsFor___: (i @env0:+ 1) @env0:// 3
 						method: meth pending: ((pendingHome @env0:== home)
-							ifTrue: [pendingParts] ifFalse: [nil])).
+							ifTrue: [pendingParts] ifFalse: [nil]))
+						value: meth.
 					pushed := pushed @env0:+ 1.
 					pendingHome := nil.
 					pendingLine := nil.
@@ -7180,7 +7237,8 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 												lineno: fnLine
 												colno: nil endLineno: nil endColno: nil line: nil]].
 							noteFrame @env0:value: (self ___localsPartsFor___: (i @env0:+ 1) @env0:// 3
-								method: meth pending: pendingParts).
+								method: meth pending: pendingParts)
+								value: home.
 							pushed := pushed @env0:+ 1.
 							"Consumed: the home method's own frame must not reuse this
 							line, or ``outer'' would report the line inside ``inner''."
@@ -7358,7 +7416,8 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 										lineno: pyLine
 										colno: nil endLineno: nil endColno: nil line: nil]].
 					noteFrame @env0:value: (self ___localsPartsFor___: (i @env0:+ 1) @env0:// 3
-						method: meth pending: framePending).
+						method: meth pending: framePending)
+						value: meth.
 					pushed := pushed @env0:+ 1.
 					"Reached the function holding the except clause: the traceback
 					ends here."
@@ -7746,6 +7805,29 @@ BaseException >> ___noteCatcherPosition___: pushedFrames capture: st code: aCode
 			^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth].
 		n := n @env0:+ 1].
 	^ self ___recordCatcher___: frame depth: n @env0:- ord method: meth
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException >> ___noteDoitGlobalsOf___: aMethod [
+	"Give the traceback frame just pushed for aMethod its globals, when
+	aMethod belongs to a DOIT: the mapping exec() or eval() was handed, as
+	a live frame of the same code answers (BaseException class >>
+	___doitNamespacesFor___:).  A traceback frame is built from its PyCode
+	alone, and f_globals derives a module from co_filename, which a doit
+	does not have, so ``e.__traceback__.tb_next.tb_frame.f_globals'' for a
+	function exec() defined answered None (#3449): linecache.lazycache
+	could not reach the loader its globals name.
+
+	Nothing is written for any other frame, which keeps deriving its
+	module as before."
+
+	| f g |
+	(aMethod @env0:isNil or: [tracebackObj @env0:isNil]) ifTrue: [^ self].
+	f := tracebackObj @env0:dynamicInstVarAt: #'tb_frame'.
+	f @env0:isNil ifTrue: [^ self].
+	g := BaseException ___doitGlobalsFor___: aMethod.
+	g @env0:== None ifFalse: [f @env0:dynamicInstVarAt: #'f_globals' put: g]
 
 ]
 

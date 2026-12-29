@@ -81,7 +81,7 @@ def expect_equal(actual, expected):
     return (actual == expected, 'got %r, expected %r' % (actual, expected))
 
 
-with open(sys.argv[1]) as f:
+with open(sys.argv[1], encoding='utf-8') as f:
     expected = json.load(f)
 probe = sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == '--probe' else None
 

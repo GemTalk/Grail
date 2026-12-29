@@ -108,6 +108,16 @@ GrailBufferedIOBase >> ___peek___: aSize [
 
 ]
 
+{ #category : 'Grail-Reflection' }
+GrailBufferedIOBase >> ___pyHiddenStateNames___ [
+	"GrailIOBase's, and ``name'': CPython's buffered file reads its name
+	from the file under it and stores none, so its __dict__ never lists one
+	(#3336).  Grail stores it on each layer (GrailIOBase >> ___layer___:)."
+
+	^ super ___pyHiddenStateNames___ @env0:, #( #name )
+
+]
+
 { #category : 'Grail-Attribute Access' }
 GrailBufferedIOBase >> ___readOnlyAttributeNames___ [
 	"closed, mode and name are getsets with no setter on CPython's buffered

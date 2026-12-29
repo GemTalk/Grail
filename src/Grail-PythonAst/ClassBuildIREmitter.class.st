@@ -593,9 +593,8 @@ ClassBuildIREmitter >> ifFalse: condBlock do: bodyBlock [
 ClassBuildIREmitter >> ifNil: rcvrBlock env: anEnvOrNil temps: tempNames do: bodyBlock [
 	"Inlined, as the compiler inlines ``ifNil:'' with a literal block.  An
 	inlined block's temps are the method's anyway, so each temp is a temp of
-	the helper, made once and shared by every such read -- the shape
-	NameAst >> ___emitIRModuleFunctionReadOn___: gives ``___fn___'' in a
-	method -- and visible to the body by name."
+	the helper, made once and shared by every such read, and visible to the
+	body by name."
 
 	| rcvr scope |
 	rcvr := self ___eval___: rcvrBlock.
