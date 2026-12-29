@@ -916,7 +916,14 @@ def check_disallow_instantiation(testcase, tp, *args, **kw):
 # 1,114,112 code points while skipping its own ``cpu`` tests (#2675).
 # ``decimal`` stays on: without it test_decimal evaluates a random 10% of
 # its .decTest equations, and its row would change from run to run.
-_ENABLED_RESOURCES = ["decimal"]
+# ``network`` is on, as for ``-u network``: the localhost servers of
+# test_socketserver, test_timeout and others run, and so do the tests that
+# reach real hosts.  Where one cannot be reached, CPython's own
+# socket_helper.transient_internet turns the failure into a skip.
+# FunctionDefAst class >> enabledTestResources is the same list for codegen,
+# which compiles a ``@requires_resource`` test's real body only for these;
+# CPythonHarnessTestCase keeps the two equal.
+_ENABLED_RESOURCES = ["decimal", "network"]
 
 
 def is_resource_enabled(resource):
