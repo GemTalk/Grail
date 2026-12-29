@@ -2007,7 +2007,15 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 	slot read off a class first (#3169)."
 	definingClass == Object ifTrue: [
 		(anObject @env0:isKindOf: Behavior) ifTrue: [self ___hackcheck___: anObject]].
-	(anObject @env0:isKindOf: definingClass) ifTrue: [^ false].
+	"A bytearray is a kind of ByteArray in Smalltalk, so it passed as one of
+	bytes' own and ran bytes' method: ``bytes.decode(bytearray(b'a'))''
+	answered 'a'.  Python's bytearray is no bytes -- issubclass says so too
+	(builtins >> issubclass:_:) -- and bytes' methods refuse it as CPython's
+	descriptors do (#3490).  One identity test for every other receiver."
+	(anObject @env0:isKindOf: definingClass) ifTrue: [
+		^ definingClass == ByteArray
+			and: [(anObject @env0:isKindOf: bytearray)
+			and: [self @env0:___isBuiltinTypeMethod___]]].
 	(anObject @env0:isKindOf: PythonInstance)
 		ifTrue: [^ self @env0:___isBuiltinTypeMethod___].
 	"A CLASS is refused the same way, unless it is an instance of the type in
