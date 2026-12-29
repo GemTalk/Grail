@@ -3377,7 +3377,13 @@ PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	that is not a name is not read past (walrusRefusalReads), and
 	``x = (a {1: [y.z := 1'' stops at the ``:='' (#3255).  Where the
 	primary before it ended (primaryEnd) is put back too: the brace after it
-	in ``f(a {[y.z := 1'' is the one ___readsPastBraceAt___: reads past."
+	in ``f(a {[y.z := 1'' is the one ___readsPastBraceAt___: reads past.
+
+	A PEG rule takes the longest prefix that parses, where Grail's parse
+	raises at the first token it cannot take.  So when the whole parse
+	fails, the expression is the longest run of tokens from anIndex, up to
+	and including the one the parse failed at, that parses whole: in
+	``f(a b +)'' it is ``b'', and the hint runs from ``a'' to ``b'' (#3217)."
 
 	| saved savedReads savedEnd |
 	saved := position.
@@ -3386,7 +3392,13 @@ PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	position := anIndex.
 	walrusRefusalReads := false.
 	^ [[self parseExpression. self lastToken]
-		on: SyntaxError do: [:ex | ex return: nil]]
+		on: SyntaxError do: [:ex |
+			| stop |
+			stop := (self ___tokenIndexOfError___: ex) + 1.
+			ex return: (self ___lookAheadAt___: anIndex do: [
+				walrusRefusalReads := false.
+				self ___endOfLongestRunFrom___: anIndex before: stop parsing: [
+					self parseExpression]])]]
 		ensure: [position := saved. walrusRefusalReads := savedReads. primaryEnd := savedEnd]
 
 ]
