@@ -375,11 +375,23 @@ sys >> ___functionHandleFor___: aSym [
 	_displayhook:kw:.  Those varargs forms are what make the two names read as
 	module functions, and the generic handle sends a call without arguments
 	to the fixed-arity ``excepthook'' accessor, answering the hook -- and is a
-	different object from sys.__excepthook__, which CPython makes the same."
+	different object from sys.__excepthook__, which CPython makes the same.
 
-	(#(#excepthook #displayhook) @env0:includes: aSym @env0:asSymbol)
-		ifFalse: [^ super ___functionHandleFor___: aSym].
-	^ self @env0:at: aSym @env0:asSymbol ifAbsent: [super ___functionHandleFor___: aSym]
+	audit, call_tracing, getrefcount and getsizeof likewise (#3111): the read
+	answers the namespace entry, so ``sys.getsizeof is vars(sys)['getsizeof']''
+	holds whichever is read first, and every call of it goes to the varargs
+	form.  Their unary methods are the zero-argument CALL, which reads the name
+	through this method, so a handle minted for one must not send that unary
+	selector again: without its entry, the handle is a varargs one too."
+
+	| sym |
+	sym := aSym @env0:asSymbol.
+	(#(#excepthook #displayhook #audit #call_tracing #getrefcount #getsizeof)
+		@env0:includes: sym)
+			ifFalse: [^ super ___functionHandleFor___: aSym].
+	^ self @env0:at: sym ifAbsent: [
+		BoundMethod receiver: self selector: sym
+			everyCallTo: ('_' @env0:, sym @env0:asString @env0:, ':kw:') @env0:asSymbol]
 
 ]
 
@@ -745,15 +757,16 @@ sys >> _audit: positional kw: kwargs [
 	(``sys.audit('http.client.connect', self, self.host, self.port)'').
 
 	The argument checks are CPython's, kept because a caller that gets them
-	wrong should hear the same complaint on both runtimes: at least one
-	argument, a str event, and no keywords."
+	wrong should hear the same complaint on both runtimes: no keywords (refused
+	first, by the call itself, since audit takes none), then at least one
+	argument and a str event."
 
 	| ev |
-	(positional __len__ @env0:> 0) ifFalse: [
-		^ TypeError ___signal___: 'audit expected at least 1 argument, got 0'].
 	kwargs @env0:ifNotNil: [:kw |
 		(kw __len__ @env0:> 0) ifTrue: [
 			^ TypeError ___signal___: 'sys.audit() takes no keyword arguments']].
+	(positional __len__ @env0:> 0) ifFalse: [
+		^ TypeError ___signal___: 'audit expected at least 1 argument, got 0'].
 	ev := positional @env0:at: 1.
 	(ev isKindOf: CharacterCollection) ifFalse: [
 		^ TypeError ___signal___: ('audit() argument 1 must be str, not '
@@ -816,6 +829,21 @@ sys >> _breakpointhook: positional kw: kwargs [
 			_: RuntimeWarning.
 		^ None].
 	^ hook @env1:value: positional value: kwargs
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+sys >> _call_tracing: positional kw: kwargs [
+	"Every call of sys.call_tracing through its namespace value, whatever its
+	arguments: CPython's checks, in its order -- keywords first, refused by the
+	call itself since call_tracing takes none, then exactly two arguments
+	(Python/clinic/sysmodule.c.h)."
+
+	TypeError @env0:___refuseKeywordsIn___: kwargs for: 'sys.call_tracing'.
+	positional @env0:size @env0:= 2 ifFalse: [
+		^ TypeError ___signal___: 'call_tracing expected 2 arguments, got '
+			@env0:, positional @env0:size @env0:printString].
+	^ self call_tracing: (positional @env0:at: 1) _: (positional @env0:at: 2)
 
 ]
 
@@ -1053,6 +1081,20 @@ sys >> _getframemodulename: depth [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+sys >> _getrefcount: positional kw: kwargs [
+	"Every call of sys.getrefcount through its namespace value, whatever its
+	arguments: CPython's checks for a METH_O function -- keywords first, then
+	exactly one argument."
+
+	TypeError @env0:___refuseKeywordsIn___: kwargs for: 'sys.getrefcount'.
+	positional @env0:size @env0:= 1 ifFalse: [
+		^ TypeError ___signal___: 'sys.getrefcount() takes exactly one argument ('
+			@env0:, positional @env0:size @env0:printString @env0:, ' given)'].
+	^ self getrefcount: (positional @env0:at: 1)
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 sys >> _getsizeof: positional kw: kwargs [
 	"getsizeof(object[, default]) -- what the object's __sizeof__() answers, as
 	CPython's sys.getsizeof asks it.  So a class that defines __sizeof__ is
@@ -1072,13 +1114,39 @@ sys >> _getsizeof: positional kw: kwargs [
 	finds it, and bound by the descriptor protocol: the compiled
 	object.__sizeof__ every instance answers would otherwise win (test_descr
 	test_special_method_lookup).  Not for a class, whose own attributes are
-	not its type's."
+	not its type's.
 
-	| obj default size fn |
-	obj := positional @env0:at: 1.
-	default := (positional __len__ @env0:> 1)
-		ifTrue: [positional @env0:at: 2]
-		ifFalse: [nil].
+	The arguments are read as argument clinic reads ``getsizeof(object,
+	default)'' (Python/getargs.c, _PyArg_UnpackKeywords), with its checks in
+	its order: too many in all, then a missing object, then an object given
+	both ways, then a keyword it does not name.  A missing object used to be
+	an OffsetError no except caught, and a third argument was ignored (#3111)."
+
+	| nargs left absent obj default size fn |
+	nargs := positional @env0:size.
+	left := (kwargs == nil or: [kwargs == None])
+		ifTrue: [0]
+		ifFalse: [kwargs @env0:size].
+	(nargs @env0:+ left) @env0:> 2 ifTrue: [
+		^ TypeError ___signal___: 'getsizeof() takes at most 2 '
+			@env0:, ((nargs @env0:= 0) ifTrue: ['keyword '] ifFalse: [''])
+			@env0:, 'arguments (' @env0:, (nargs @env0:+ left) @env0:printString
+			@env0:, ' given)'].
+	absent := Object @env0:new.
+	obj := nargs @env0:> 0 ifTrue: [positional @env0:at: 1] ifFalse: [absent].
+	default := nargs @env0:> 1 ifTrue: [positional @env0:at: 2] ifFalse: [nil].
+	obj == absent ifTrue: [
+		left @env0:> 0 ifTrue: [obj := kwargs @env0:at: 'object' ifAbsent: [absent]].
+		obj == absent ifTrue: [
+			^ TypeError ___signal___: 'getsizeof() missing required argument ''object'' (pos 1)'].
+		left := left @env0:- 1].
+	(nargs @env0:< 2 and: [left @env0:> 0 and: [kwargs @env0:includesKey: 'default']]) ifTrue: [
+		default := kwargs @env0:at: 'default'.
+		left := left @env0:- 1].
+	left @env0:> 0 ifTrue: [
+		(nargs @env0:> 0 and: [kwargs @env0:includesKey: 'object']) ifTrue: [
+			^ TypeError ___signal___: 'argument for getsizeof() given by name (''object'') and position (1)'].
+		TypeError @env0:___refuseKeywordsIn___: kwargs otherThan: #('object' 'default') for: 'getsizeof'].
 	fn := (obj @env0:isKindOf: Behavior)
 		ifTrue: [nil]
 		ifFalse: [obj @env1:___typeDunder___: #'__sizeof__'].
@@ -1180,9 +1248,15 @@ sys >> argv [
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Built-in Functions' }
 sys >> audit [
-	^ self ___dataGlobalAt___: #audit
+	"``sys.audit()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the built-in, which refuses it as
+	CPython does, or what Python assigned.  This was an accessor answering the
+	namespace entry, so the call answered the function itself (#3111).  A read
+	of the name is no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #audit) ___pyCallValue___: #() kw: nil
 
 ]
 
@@ -1235,15 +1309,26 @@ sys >> byteorder [
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Built-in Functions' }
 sys >> call_tracing [
-	^ self ___dataGlobalAt___: #call_tracing
+	"``sys.call_tracing()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the built-in, which refuses it as
+	CPython does, or what Python assigned.  This was an accessor answering the
+	namespace entry, so the call answered the function itself (#3111).  A read
+	of the name is no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #call_tracing) ___pyCallValue___: #() kw: nil
 
 ]
 
 { #category : 'Grail-Built-in Functions' }
 sys >> call_tracing: func _: args [
-	"call_tracing(func, args) - call function (tracing not implemented)."
+	"call_tracing(func, args) - call function (tracing not implemented).
+	args must be a tuple, as argument clinic checks it."
+
+	(args @env0:isKindOf: tuple) ifFalse: [
+		^ TypeError ___signal___: 'call_tracing() argument 2 must be tuple, not '
+			@env0:, ((Python @env0:at: #bytes) ___pyTypeNameOf___: args)].
 	^ func value: args value: nil
 
 ]
@@ -1477,9 +1562,15 @@ sys >> getrecursionlimit [
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Built-in Functions' }
 sys >> getrefcount [
-	^ self ___dataGlobalAt___: #getrefcount
+	"``sys.getrefcount()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the built-in, which refuses it as
+	CPython does, or what Python assigned.  This was an accessor answering the
+	namespace entry, so the call answered the function itself (#3111).  A read
+	of the name is no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #getrefcount) ___pyCallValue___: #() kw: nil
 
 ]
 
@@ -1490,9 +1581,15 @@ sys >> getrefcount: obj [
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Built-in Functions' }
 sys >> getsizeof [
-	^ self ___dataGlobalAt___: #getsizeof
+	"``sys.getsizeof()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the built-in, which refuses it as
+	CPython does, or what Python assigned.  This was an accessor answering the
+	namespace entry, so the call answered the function itself (#3111).  A read
+	of the name is no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #getsizeof) ___pyCallValue___: #() kw: nil
 
 ]
 
@@ -1634,21 +1731,34 @@ sys >> initialize [
 	the fixed-arity accessor instead and answered the hook itself.  The plain
 	name is seeded with the same object as its dunder twin, so ``sys.excepthook is
 	sys.__excepthook__'' holds as it does in CPython." 
-	"``audit'' is stored the same way and for the same reason: it has no unary
-	method, so without a dict entry ``sys.audit()'' -- the zero-argument call
-	CPython rejects with a TypeError -- fell through attribute lookup and raised
-	a LookupError on the module dict instead.  The BoundMethod's fixed-arity
-	probe misses and lands on the varargs _audit:kw: below, which then gives
-	CPython's complaint.  It also makes ``hook = sys.audit'' a callable value."
-	self @env0:at: #audit put: (BoundMethod receiver: self selector: #audit).
+	"``audit'' is stored the same way and for the same reason: without a dict
+	entry ``sys.audit()'' -- the zero-argument call CPython rejects with a
+	TypeError -- fell through attribute lookup and raised a LookupError on the
+	module dict instead.  It also makes ``hook = sys.audit'' a callable value."
+	self @env0:at: #audit put: (BoundMethod receiver: self selector: #audit everyCallTo: #'_audit:kw:').
 	"getrefcount and call_tracing had the excepthook defect exactly: an
 	accessor reading a key nobody had put, so even ``getattr(sys,
 	'getrefcount', None)'' raised the uncatchable LookupError -- and
 	numpy.testing makes that read at import, so no numpy test module loaded.
 	Seeded rather than the accessors removed: Rowan's reload cannot delete an
-	env-1 method (it looks the method up in env 0)."
-	self @env0:at: #getrefcount put: (BoundMethod receiver: self selector: #getrefcount).
-	self @env0:at: #call_tracing put: (BoundMethod receiver: self selector: #call_tracing).
+	env-1 method (it looks the method up in env 0).
+
+	getsizeof had the same accessor and no entry (#3111).  The attribute read
+	never reached the accessor, so ``sys.getsizeof'' worked, but a read
+	through the namespace -- vars(sys)['getsizeof'], .get, .values() and
+	.items() -- performs every accessor (module >> ___globalAt___:otherwise:),
+	and the missing key ended the program: any walk over the loaded modules'
+	namespaces stopped at sys.
+
+	A BoundMethod of the name alone sent a zero-argument call to the unary
+	method of that name, which was an accessor and answered the function
+	itself, where CPython raises TypeError -- as the excepthook note above
+	says of its own accessor.  So every call goes to the varargs form, which
+	checks the arguments as CPython does, and the unary methods are now the
+	zero-argument call itself."
+	self @env0:at: #getrefcount put: (BoundMethod receiver: self selector: #getrefcount everyCallTo: #'_getrefcount:kw:').
+	self @env0:at: #call_tracing put: (BoundMethod receiver: self selector: #call_tracing everyCallTo: #'_call_tracing:kw:').
+	self @env0:at: #getsizeof put: (BoundMethod receiver: self selector: #getsizeof everyCallTo: #'_getsizeof:kw:').
 
 ]
 
