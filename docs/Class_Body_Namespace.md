@@ -444,10 +444,10 @@ Both leave the method tables and the nested-class set, on both arms.
 A delete the compiler cannot see — `exec('del f')`, `ns = locals(); del
 ns['f']`, `locals().pop('f')` — needs the same binding. So a body that
 calls `locals()`, `vars()`, or a bare `eval()` or `exec()` in its own scope
-(`___classBodySeesItsLocals___`) binds every top-level def as a value, except a
-dunder or sunder one: the runtime finds a hook such as an enum's `__new__` or
-`_missing_` only as a compiled method, so `exec('del __init__')` still raises
-NameError. In the vendored stdlib and packages that is 4 class bodies (`test_scope`,
+(`___classBodySeesItsLocals___`) binds every top-level def as a value, dunder
+and sunder ones included: an enum finds its `__new__`, `__init__`, `_missing_`
+and `_generate_next_value_` bound as values as well as compiled (#3035), so
+`exec('del __init__')` takes `__init__` away as CPython does. In the vendored stdlib and packages that is 4 class bodies (`test_scope`,
 `test_enum`) and no library class. `tests/python/class_body_dynamic_deletes.py`
 / `ClassBodyDynamicDeletesTestCase`, `ClassBodySeesItsLocalsTestCase`.
 

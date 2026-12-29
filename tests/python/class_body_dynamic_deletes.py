@@ -365,7 +365,7 @@ check('enum: members added through vars(), a method beside them',
 
 
 def enum_hooks():
-    # dunder and sunder defs stay methods the enum machinery finds
+    # dunder and sunder defs are values here, which the enum machinery finds
     from enum import auto
 
     class H(Enum):
@@ -393,6 +393,25 @@ def enum_hooks():
 
 check('enum: __new__, __init__, _missing_, __str__, _generate_next_value_',
       enum_hooks, ('day', (0, 'day'), True, 'Sd0', 'x'))
+
+
+def dunder_deletes():
+    # a dunder def is a value too, which such a delete takes back (#3035)
+    class C:
+        def __init__(self):
+            self.x = 1
+        def __repr__(self):
+            return 'C!'
+        def __len__(self):
+            return 3
+        exec('del __init__')
+        locals().pop('__repr__')
+    c = C()
+    return (hasattr(c, 'x'), '__init__' in C.__dict__, '__repr__' in C.__dict__,
+            repr(c).startswith('<'), len(c))
+
+check('dunder defs a delete takes back', dunder_deletes,
+      (False, False, False, True, 3))
 
 
 # --- bodies this does not reach ---------------------------------------------

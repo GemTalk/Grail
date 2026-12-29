@@ -1268,8 +1268,7 @@ ClassDefAst >> ___classBodySeesItsLocals___ [
 	statement names: ``exec(''del f'')'', ``ns = locals(); del ns[''f'']'',
 	``locals().pop(''f'')'' (#2840).  So ___classBodyValueBindings___ binds
 	every top-level def of such a body as a value, which those deletes take
-	back as CPython's do -- every def but a dunder or sunder one
-	(___isClassHookName___:).
+	back as CPython's do, dunder and sunder defs included (#3035).
 
 	Narrower than ___classBodyCanBindDynamically___ in two ways.  A metaclass
 	keyword does not count: its __prepare__ namespace can hold names before the
@@ -1358,10 +1357,10 @@ ClassDefAst >> ___classBodyValueBindings___ [
 	    in its own scope (___classBodySeesItsLocals___, #2840).  Such a body
 	    can unbind a def no statement names -- ``exec(''del f'')'',
 	    ``locals().pop(''f'')'' -- and only a value binding is there to take.
-	    Not a dunder or sunder def (___isClassHookName___:): the runtime
-	    finds a hook such as an enum's ``__new__'' or ``_missing_'' as a
-	    method the class compiled, and as a value it is lost.  So
-	    ``exec(''del __init__'')'' still raises NameError.
+	    Dunder and sunder defs too: an enum finds its ``__new__'',
+	    ``__init__'', ``_missing_'' and ``_generate_next_value_'' as values
+	    as well as methods (#3035), so ``exec(''del __init__'')'' takes
+	    __init__ away as it does in CPython.
 	  * a ``def __qualname__'' (#3252).  type.__new__ makes the namespace's
 	    ``__qualname__'' the class's qualified name and refuses anything but a
 	    str; compiled to a method, the def bound nothing and the class was
@@ -1407,7 +1406,7 @@ ClassDefAst >> ___classBodyValueBindings___ [
 					ifFalse: [
 						(stmt isKindOf: FunctionDefAst) ifTrue: [
 							seesLocals isNil ifTrue: [seesLocals := self ___classBodySeesItsLocals___].
-							(seesLocals and: [(self ___isClassHookName___: stmt name asString) not])
+							seesLocals
 								ifTrue: [result add: stmt]
 								ifFalse: [
 									unbinds isNil ifTrue: [unbinds := self ___classBodyUnbindPositions___].
@@ -5768,19 +5767,6 @@ ClassDefAst >> ___isClassBodyUnderscoreStatement___: stmt [
 	^ (self ___classBodyNamesIn___: stmt unbindingOnly: false) anySatisfy: [:n |
 		(NameAst ___isUnderscoreBinding___: n)
 			and: [(self ___classBodyDeclaresElsewhere___: n asSymbol) not]]
-
-]
-
-{ #category : 'Grail-Class Compilation' }
-ClassDefAst >> ___isClassHookName___: aString [
-	"Is aString a dunder or sunder name -- ``__init__'', ``_missing_'' --
-	the shape of every name the runtime may look up on a class as a method it
-	compiled (an enum's ``__new__'', ``_missing_'', ``_generate_next_value_'')?
-	___classBodyValueBindings___ keeps such a def a method in a body that sees
-	its locals (#2840): bound as a value, an enum loses it."
-
-	^ aString size > 2
-		and: [(aString at: 1) == $_ and: [(aString at: aString size) == $_]]
 
 ]
 

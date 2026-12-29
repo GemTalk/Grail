@@ -665,6 +665,20 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 			category: 'Grail-Enum Metaclass']]
 		@env0:on: Error do: [:ex | "best effort" ].
 	Enum ___grailBuildingSet @env0:add: cls.
+	"A ``def __str__'', ``__repr__'' or ``__format__'' the body bound as a
+	VALUE -- as it binds every def of a body that reads its locals() (#2840,
+	#3035) -- is in the holder and not among the attribute names, so the loop
+	below, which routes a callable assigned to one of them through the
+	override forwarder, never sees it.  Routed the same way here."
+	dynHolder @env0:isNil ifFalse: [
+		#(#'__str__' #'__repr__' #'__format__') @env0:do: [:sym | | v |
+			(allNames @env0:includes: sym) ifFalse: [
+				v := dynHolder @env0:dynamicInstVarAt: sym.
+				((v isKindOf: BoundMethod)
+					or: [(v isKindOf: UnboundMethod)
+					or: [v isKindOf: ExecBlock]]) ifTrue: [
+						Enum ___grailStoreOverride: cls name: sym @env0:asString callable: v.
+						Enum ___grailCompileOverrideForwarder: cls name: sym @env0:asString]]]].
 	[
 	allNames @env0:do: [:nameSym | | nameStr hasAccessor |
 		nameStr := nameSym @env0:asString.
@@ -4914,8 +4928,9 @@ Enum class >> ___grailValueHook: cls named: aString unlessCompiled: instanceSele
 	``_missing_'', ``_generate_next_value_'' -- that cls's class body, or a
 	user enum base's, bound as a VALUE: ``__new__ = make_new()'', ``_missing_
 	= classmethod(f)'', or a def the body deleted and bound again.  nil when
-	there is none, or when a nearer class compiled the hook as a method under
-	one of the selectors given, so the nearer binding wins as in an MRO.
+	there is none, or when a nearer class -- or this one -- compiled the hook
+	as a method under one of the selectors given, so the nearer binding wins
+	as in an MRO.
 
 	The enum machinery found its hooks only as methods a class body compiled,
 	so a value was ignored, or collided with the compiled method (#3035).
@@ -4928,14 +4943,17 @@ Enum class >> ___grailValueHook: cls named: aString unlessCompiled: instanceSele
 	[c @env0:notNil
 		and: [c @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]]
 		@env0:whileTrue: [ | v |
-			v := self ___grailOwnHookValue: c named: sym.
-			(v @env0:notNil and: [v ~~ None]) ifTrue: [^ { c. v }].
+			"The compiled method first: for a class that compiled the hook, a
+			value under its name is the wrapper Grail stored for it (a gnv's
+			staticmethod), not a second binding."
 			(instanceSelectors @env0:anySatisfy: [:sel |
 					c @env0:includesSelector: sel environmentId: 1])
 				ifTrue: [^ nil].
 			(classSelectors @env0:anySatisfy: [:sel |
 					c @env0:class @env0:includesSelector: sel environmentId: 1])
 				ifTrue: [^ nil].
+			v := self ___grailOwnHookValue: c named: sym.
+			(v @env0:notNil and: [v ~~ None]) ifTrue: [^ { c. v }].
 			c := c @env0:superclass].
 	^ nil
 

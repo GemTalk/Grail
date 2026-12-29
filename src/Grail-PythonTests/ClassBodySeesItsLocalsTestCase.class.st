@@ -2,7 +2,8 @@
 ___classBodySeesItsLocals___, ___classBodyValueBindings___).
 
 Every top-level def of a body that calls locals(), a no-argument vars(), or a
-one-argument eval() or exec() in its own scope, but a dunder or sunder one.
+one-argument eval() or exec() in its own scope, dunder and sunder ones
+included (#3035).
 Nothing else changes: a plain body, a method's own locals(), a lambda's, a
 comprehension's, one in a def's header, an exec() given its own namespace,
 vars(x) and a metaclass keyword leave every def a method of the class."
@@ -28,8 +29,9 @@ ClassBodySeesItsLocalsTestCase >> testABodyCallingThemBindsItsDefsAsValues [
 ]
 
 { #category : 'Grail-Tests' }
-ClassBodySeesItsLocalsTestCase >> testADunderOrSunderDefStaysAMethod [
-	"The runtime finds an enum's __new__ or _missing_ as a compiled method."
+ClassBodySeesItsLocalsTestCase >> testADunderOrSunderDefIsAValueToo [
+	"An enum finds its __new__ or _missing_ as a value too (#3035), so a
+	dunder or sunder def is no exception."
 
 	self
 		assert: (self valueBoundDefsOf: 'class C:
@@ -40,7 +42,7 @@ ClassBodySeesItsLocalsTestCase >> testADunderOrSunderDefStaysAMethod [
     def f(self): pass
     locals()
 ')
-		equals: #('__p' 'f')
+		equals: #('__init__' '__new__' '__p' '_missing_' 'f')
 
 ]
 
