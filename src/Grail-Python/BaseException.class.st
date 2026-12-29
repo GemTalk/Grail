@@ -3109,7 +3109,7 @@ BaseException class >> ___liveFrameFilenameFor___: aMethod [
 				ifNone: [nil]]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	mod isNil ifTrue: [^ '<grail>'].
-	file := [mod @env0:dynamicInstVarAt: #'__file__']
+	file := [importlib ___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__')]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	((file isNil) or: [(file isKindOf: CharacterCollection) @env0:not])
 		ifTrue: [^ '<grail>'].
