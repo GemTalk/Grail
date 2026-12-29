@@ -1996,7 +1996,8 @@ PythonParser >> ___errorRulesReadToTheEndAfter___: anIndex [
 
 	- invalid_expression parses the expression side by side with the head
 	  (``x = 1 2 (''), and through invalid_legacy_expression, when the head is
-	  a single name, the ones after that as well (``a b c {'');
+	  a single name, the ones after that as well (``a b c {''), and the
+	  items after a comma (___legacyOperandReadsToTheEndFrom___:memoized:);
 	- invalid_named_expression parses what follows an ``='' where a named
 	  expression stands, as the head records (expressionHeadNamed): ``if x =
 	  ('' is the bracket, and ``assert x = 1 ('' invalid syntax;
@@ -2018,7 +2019,7 @@ PythonParser >> ___errorRulesReadToTheEndAfter___: anIndex [
 	anIndex when Grail tried a reading that went further, as CPython's
 	match_stmt does with ``match x {'': there the rules apply after it."
 
-	| head next |
+	| head next legacy memo |
 	head := expressionHead.
 	head isEmpty ifTrue: [^ false].
 	next := head last + 1.
@@ -2031,9 +2032,11 @@ PythonParser >> ___errorRulesReadToTheEndAfter___: anIndex [
 		^ walrusReadPast = next
 			and: [self ___readsToTheEndFrom___: next + 1 withErrorRules: true]].
 	(self ___readsPastBraceAt___: next) ifTrue: [^ true].
-	^ self ___readsToTheEndFrom___: next
-		withErrorRules: (head size = 1 and: [expressionHeadNode isKindOf: NameAst])
-		memoized: (self ___invalidExpressionOpensAt___: head first)
+	legacy := head size = 1 and: [expressionHeadNode isKindOf: NameAst].
+	memo := self ___invalidExpressionOpensAt___: head first.
+	(legacy and: [((tokens at: next) isOp: '(') not]) ifTrue: [
+		^ self ___legacyOperandReadsToTheEndFrom___: next memoized: memo].
+	^ self ___readsToTheEndFrom___: next withErrorRules: legacy memoized: memo
 
 ]
 
@@ -3270,21 +3273,23 @@ PythonParser >> ___isTripleQuoteIn: aString at: anIndex [
 PythonParser >> ___itemsReadToTheEndFrom___: anIndex keywords: aBoolean [
 	"Do the items CPython's error pass parses from the token at anIndex,
 	separated by commas, read to the end of the input?  Each is an expression
-	parsed with the error rules on, after a ``*'' or a ``**'', or with
-	aBoolean after a keyword's ``='' as well, and a comma after one reads the
+	parsed with the error rules on, after a ``*'', or with aBoolean after a
+	``**'' or a keyword's ``='' as well, and a comma after one reads the
 	next: args, as invalid_arguments reads them after a generator expression's
-	comma, and star_expressions, as invalid_legacy_expression reads its
-	operand."
+	comma, and without aBoolean star_expressions, as invalid_legacy_expression
+	reads its operand, where a ``**'' ends the items (``foo a, **b, (c'' is
+	invalid syntax, #3520)."
 
 	| index stop |
 	index := anIndex.
 	[(self ___readsToTheEndAt___: index) ifTrue: [^ true].
-	 (((tokens at: index) isOp: '*') or: [(tokens at: index) isOp: '**'])
-		ifTrue: [index := index + 1]
-		ifFalse: [
-			(aBoolean and: [(tokens at: index) type == #NAME
-				and: [(tokens at: index + 1) isOp: '=']])
-					ifTrue: [index := index + 2]].
+	 (((tokens at: index) isOp: '*')
+		or: [aBoolean and: [(tokens at: index) isOp: '**']])
+			ifTrue: [index := index + 1]
+			ifFalse: [
+				(aBoolean and: [(tokens at: index) type == #NAME
+					and: [(tokens at: index + 1) isOp: '=']])
+						ifTrue: [index := index + 2]].
 	 (self ___readsToTheEndAt___: index) ifTrue: [^ true].
 	 (self ___readsToTheEndFrom___: index withErrorRules: true) ifTrue: [^ true].
 	 stop := self ___endOfExpressionFrom___: index.
@@ -3399,6 +3404,30 @@ PythonParser >> ___lastTokenOfLine___ [
 	[j < tokens size and: [((tokens at: j + 1) type == #NEWLINE
 		or: [(tokens at: j + 1) type == #ENDMARKER]) not]] whileTrue: [j := j + 1].
 	^ tokens at: (j min: tokens size)
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___legacyOperandReadsToTheEndFrom___: anIndex memoized: aBoolean [
+	"Does invalid_legacy_expression's operand, parsed from the token at
+	anIndex after a name that is not called, read to the end of the input?
+	The rule is ``a=NAME !'(' b=star_expressions'' (Grammar/python.gram),
+	tried after every name, not just print and exec, and star_expressions
+	reads on across commas: the first expression as
+	___readsToTheEndFrom___:withErrorRules:memoized: parses it, memoized with
+	aBoolean, and after a comma each item in turn
+	(___itemsReadToTheEndFrom___:keywords:).  So ``foo a, (b'' is the
+	bracket, as are ``x = 1; foo a, b ('' and ``foo a b, (c'', where ``b, (c''
+	is the operand of the rule at ``a'' (#3520)."
+
+	| stop |
+	(self ___readsToTheEndFrom___: anIndex withErrorRules: true memoized: aBoolean)
+		ifTrue: [^ true].
+	stop := self ___endOfExpressionFrom___: anIndex withErrorRules: aBoolean not.
+	^ stop notNil
+		and: [stop <= tokens size
+		and: [((tokens at: stop) isOp: ',')
+		and: [self ___itemsReadToTheEndFrom___: stop + 1 keywords: false]]]
 
 ]
 
@@ -5281,7 +5310,8 @@ PythonParser >> ___readsToTheEndFrom___: anIndex withErrorRules: aBoolean memoiz
 	``!(list|tuple|...)'' lookahead of invalid_named_expression reads it with
 	the rules on.  A name after the operand is one more operand, memoized in
 	turn, and its primary with it, so no rule reads the brace after it:
-	``x = a b c {[y.z := 1'' is invalid syntax at the ``b''.
+	``x = a b c {[y.z := 1'' is invalid syntax at the ``b''.  The items after
+	its comma are parsed afresh (___legacyOperandReadsToTheEndFrom___:memoized:).
 
 	After a soft keyword, or a name a string follows, invalid_expression
 	parses nothing (___invalidExpressionOpensAt___:), so the operand is
@@ -5301,7 +5331,7 @@ PythonParser >> ___readsToTheEndFrom___: anIndex withErrorRules: aBoolean memoiz
 	(self ___readsToTheEndFrom___: stop withErrorRules: false) ifTrue: [^ true].
 	^ ((tokens at: anIndex) isName
 		and: [stop = (anIndex + 1) and: [((tokens at: stop) isOp: '(') not]])
-			and: [self ___readsToTheEndFrom___: stop withErrorRules: true
+			and: [self ___legacyOperandReadsToTheEndFrom___: stop
 				memoized: (self ___invalidExpressionOpensAt___: anIndex)]
 
 ]
