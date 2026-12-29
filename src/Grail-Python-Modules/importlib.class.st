@@ -16831,6 +16831,19 @@ importlib class >> ___starExportNamesFor___: aModuleAst [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___starModuleBindsAll___: aModuleAst [
+	"True when aModuleAst binds __all__ at module scope: a top-level assignment
+	of any value, or one inside a block such as ``try'' or ``if''.
+	expandStarImports: does not guess the names of a star import of such a
+	module (#3548)."
+
+	^ ((aModuleAst body variables ifNil: [#()])
+		detect: [:n | n asString = '__all__']
+		ifNone: [nil]) notNil
+
+]
+
 { #category : 'Grail-Class Construction' }
 importlib class >> ___storageBase: aBase metaclass: aMetaclass [
 	"The two-argument form, which code compiled before the header's bases were
@@ -17891,6 +17904,14 @@ importlib class >> expandStarImports: aModuleAst [
 			names while conditionally defining more), else every
 			top-level variable that isn't underscore-prefixed."
 			expandedNames := self ___starExportNamesFor___: subAst.
+			(expandedNames isNil and: [self ___starModuleBindsAll___: subAst]) ifTrue: [
+				"An __all__ THE LITERAL READ MISSED -- computed (``['a'] + []'',
+				``tuple(...)'', ``a.__all__ + b.__all__''), or bound inside a
+				block.  A guess would bind every public name the module has, and
+				CPython binds only __all__'s (#3548), so nothing is expanded: the
+				runtime merge binds __all__'s names, as it does for a module
+				with no source."
+				expandedNames := #()].
 			expandedNames isNil ifTrue: [
 				"GUESSED, so a name may never be bound at import time --
 				one a function only declares ``global'' (#1416); codegen
