@@ -56,7 +56,7 @@ ImportFromAst >> ___emitIRImportOf___: aFromlistString on: aBuilder [
 	0 } kw: nil'', the send every from-import binding starts from."
 
 	^ aBuilder
-		send: #'___import__:kw:' to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
+		send: (self ___importSelectorPrefix___ , ':kw:') asSymbol to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
 		with: { aBuilder arrayOf: {
 				aBuilder obj: self resolvedModuleName asString.
 				aBuilder nilLit.
@@ -88,7 +88,7 @@ ImportFromAst >> ___emitIRImportValueFor___: alias on: aBuilder [
 	attrName := alias name asString.
 	aBuilder atNode: self.
 	imported := aBuilder
-		send: #'___import__:kw:' to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
+		send: (self ___importSelectorPrefix___ , ':kw:') asSymbol to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
 		with: { aBuilder arrayOf: {
 				aBuilder obj: absoluteName asString.
 				aBuilder nilLit.

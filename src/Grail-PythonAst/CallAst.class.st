@@ -4828,7 +4828,9 @@ CallAst >> ___irCallShapeUnguarded___ [
 		The exceptions are the text's own: a splat (arity unknown at compile
 		time) or a name that is also a class with a varargs constructor, where
 		the text defers to the generic form and so must this."
-		self knownBuiltinName notNil ifTrue: [
+		"Not under a ``__builtins__'' override, where the text binds no builtin
+		at compile time and the call is the generic one (plan P5.2, D2)."
+		(self ___builtinsAreOverridden___ not and: [self knownBuiltinName notNil]) ifTrue: [
 			(self ___hasVarargsClassConstructor___ or: [self hasStarredArgument])
 				ifFalse: [^ #arityMismatch]].
 		self moduleSelfSendSelector notNil ifTrue: [^ #moduleSelfSend].

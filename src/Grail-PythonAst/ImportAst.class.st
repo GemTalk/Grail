@@ -51,7 +51,7 @@ ImportAst >> ___emitIRImportValueFor___: alias on: aBuilder [
 	| v parts |
 	aBuilder atNode: self.
 	v := aBuilder
-		send: #'___import__:kw:' to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
+		send: (self ___importSelectorPrefix___ , ':kw:') asSymbol to: (self ___emitIRBuiltinsInstanceOn___: aBuilder)
 		with: { aBuilder arrayOf: { aBuilder obj: alias name asString }. aBuilder nilLit }
 		env: 1.
 	parts := $. split: alias name asString.

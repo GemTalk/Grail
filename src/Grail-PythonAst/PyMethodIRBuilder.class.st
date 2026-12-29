@@ -1887,6 +1887,15 @@ PyMethodIRBuilder >> localVar: aSymbol [
 
 ]
 
+{ #category : 'accessing' }
+PyMethodIRBuilder >> methNode [
+	"The GsComMethNode being built -- what a debug capture prints (ModuleAst
+	>> ___irDoitRun:as:, as the text's capture prints the compiler's)."
+
+	^ methNode
+
+]
+
 { #category : 'control' }
 PyMethodIRBuilder >> nestedFunctionDo: aBlock [
 	"Run aBlock -- which emits a nested function's BODY, and must be called
@@ -2303,10 +2312,19 @@ PyMethodIRBuilder >> whileTrue: condBlockNode do: bodyBlockNode [
 
 { #category : 'doit' }
 PyMethodIRBuilder >> withDoitScopeDo: aBlock [
-	"Run aBlock with every name of the doit's scope registered as a local whose
-	leaf is a LITERAL VARIABLE on the scope's own association: a read or a
-	store of it is the association's value, exactly what the text's bare
-	identifier compiles to against a symbol list headed by the scope.
+	"withDoitScopeNames:do: over EVERY association of the doit's scope."
+
+	^ self withDoitScopeNames: doitScope associations do: aBlock
+
+]
+
+{ #category : 'doit' }
+PyMethodIRBuilder >> withDoitScopeNames: someAssociations do: aBlock [
+	"Run aBlock with each of someAssociations -- associations of the doit's
+	scope -- registered as a local whose leaf is a LITERAL VARIABLE on that
+	association: a read or a store of it is the association's value, exactly
+	what the text's bare identifier compiles to against a symbol list headed
+	by the scope.
 
 	A leaf is registered under the name a NameAst spells: the scope key itself
 	(``___unused___'' is how the parser spells ``_'', and the key
@@ -2314,13 +2332,13 @@ PyMethodIRBuilder >> withDoitScopeDo: aBlock [
 	mangled key, ``___pyresv_self___'', which a NameAst spells ``self''
 	(NameAst class >> doitScopeNameFor:).
 
-	EVERY key, eagerly, as the design prototype did.  That costs a leaf per
-	key of the exec's globals whether the doit reads it or not; plan P5.2
-	makes them lazily before any doit runs through IR (design section 5.3)."
+	The doit passes only the associations its source names (ModuleAst >>
+	___irDoitNamesIn___:, plan P5.2): a leaf for every key of an exec's
+	globals would cost the build in proportion to the globals, not the code."
 
 	| bindings |
 	bindings := OrderedCollection new.
-	doitScope associationsDo: [:assoc |
+	someAssociations do: [:assoc |
 		| leaf |
 		leaf := GsComVarLeaf new literalVariable: assoc.
 		doitLeaves add: leaf.
