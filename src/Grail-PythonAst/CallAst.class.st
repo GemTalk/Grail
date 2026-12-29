@@ -6412,7 +6412,24 @@ CallAst >> bareCallFastPathSelector [
 	      2 args  → `name:_:`
 	      N args  → `name:` followed by `(N-1)` `_:` keywords."
 
-	| funcName nargs candidate |
+	| funcName nargs candidate memo |
+
+	"While an IR doit is judged and built (ModuleAst >> ___irDoitRun:as:), the
+	answer is kept per call: the walk and the build each ask it, more than
+	once, and nothing it reads changes in between -- outside a class body,
+	whose attribute names and class are the state that could.  Not for
+	module or class code, which are judged and built as before."
+	memo := SessionTemps current at: #'___grailIRDoitCallShapes___' otherwise: nil.
+	(memo notNil and: [CallAst inClassBodyValueEmit not
+		and: [CallAst classAttrNames isNil and: [CallAst classBeingCompiled isNil]]]) ifTrue: [
+			| known |
+			known := memo at: self otherwise: memo.
+			known == memo ifFalse: [^ known].
+			SessionTemps current removeKey: #'___grailIRDoitCallShapes___'.
+			[known := self bareCallFastPathSelector]
+				ensure: [SessionTemps current at: #'___grailIRDoitCallShapes___' put: memo].
+			memo at: self put: known.
+			^ known].
 
 	"A doit under a ``__builtins__'' override must not bind a builtin at
 	compile time -- see AbstractNode >> ___builtinsAreOverridden___."

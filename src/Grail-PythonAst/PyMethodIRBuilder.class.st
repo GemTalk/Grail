@@ -2330,7 +2330,10 @@ PyMethodIRBuilder >> whileTrue: condBlockNode do: bodyBlockNode [
 PyMethodIRBuilder >> withDoitScopeDo: aBlock [
 	"withDoitScopeNames:do: over EVERY association of the doit's scope."
 
-	^ self withDoitScopeNames: doitScope associations do: aBlock
+	| all |
+	all := OrderedCollection new.
+	doitScope associationsDo: [:assoc | all add: assoc].
+	^ self withDoitScopeNames: all do: aBlock
 
 ]
 

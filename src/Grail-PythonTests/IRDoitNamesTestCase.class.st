@@ -142,6 +142,35 @@ IRDoitNamesTestCase >> testADoitRunsThroughIRAndIsCounted [
 ]
 
 { #category : 'Grail-Tests' }
+IRDoitNamesTestCase >> testADoitTakesItsScopeNamesWhicheverWayTheyAreFound [
+	"The names a doit can reach are found two ways (ModuleAst >>
+	___irDoitNamesIn___:): read off the source, or every key of a scope that is
+	small beside the source, or under a source that is not plain ASCII.  Each
+	way builds through IR and reads and binds the right slots -- a way that
+	raised was counted as a predicate's failure and ran the text instead."
+
+	| g long doits |
+	importlib ___irCodegenSupported___ ifFalse: [^ self].
+	g := self eval: '{''k1'': 1, ''k2'': 2}'.
+	long := (1 to: 40) inject: '' into: [:acc :n |
+		acc , 'v' , n printString , ' = k1 + ' , n printString , (String with: Character lf)].
+	importlib ___irStatsReset___.
+	ModuleAst ___irDoitsForce: true.
+	[((Python at: #builtins) @env1:instance) @env1:_exec: { 'a = k1 + k2'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { long. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'caf', (String with: (Character codePoint: 233)), ' = k2 * 10
+b = caf', (String with: (Character codePoint: 233)), ' + 1'. g } kw: nil]
+		ensure: [ModuleAst ___irDoitsForce: nil].
+	doits := importlib ___irStats___ at: #doit.
+	self assert: (doits at: 'built' otherwise: 0) equals: 3.
+	self assert: (doits at: 'text' otherwise: 0) equals: 0.
+	self assert: (self ___reprOf___: 'a' in: g) equals: '3'.
+	self assert: (self ___reprOf___: 'v40' in: g) equals: '41'.
+	self assert: (self ___reprOf___: 'b' in: g) equals: '21'
+
+]
+
+{ #category : 'Grail-Tests' }
 IRDoitNamesTestCase >> testAFreeNameIsResolvedAsTheDoitRuns [
 	"A name the doit does not bind: a builtin, a resolvable global, and one
 	only the exec's globals hold -- bound there AFTER the def that reads it was

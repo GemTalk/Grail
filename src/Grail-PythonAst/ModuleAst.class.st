@@ -2493,7 +2493,8 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 	The identifiers are read off the SOURCE (___irDoitSpelledNames___), which
 	over-counts -- a word in a string or a comment -- at the price of a set
 	entry, and is much cheaper than walking the tree.  A source that is not
-	plain ASCII, whose identifiers the parser normalizes, takes every key.
+	plain ASCII, whose identifiers the parser normalizes, takes every key, as
+	does a scope with fewer keys than a tenth of the source's characters.
 
 	A spelled name whose Symbol does not exist cannot be a key of the scope,
 	so it is skipped without making the Symbol.  Memoized for the walk and
@@ -2504,11 +2505,16 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 	memo := SessionTemps current at: #'___grailIRDoitNames___' otherwise: nil.
 	(memo notNil and: [(memo at: 1) == self and: [(memo at: 2) == aScope]])
 		ifTrue: [^ memo at: 3].
-	spelled := self ___irDoitSpelledNames___.
+	"Reading the source costs by its length and a leaf by the scope's size,
+	so a small scope under a long source takes every key, unread."
+	spelled := (source notNil and: [source size < (aScope size * 10)])
+		ifTrue: [self ___irDoitSpelledNames___]
+		ifFalse: [nil].
 	locals := Set new.
 	spelled isNil
 		ifTrue: [
-			out := aScope associations.
+			out := OrderedCollection new.
+			aScope associationsDo: [:assoc | out add: assoc].
 			out do: [:assoc | locals add: (PyMethodIRBuilder doitLeafNameFor: assoc key) asString]]
 		ifFalse: [
 			out := OrderedCollection new.
@@ -2640,8 +2646,15 @@ ModuleAst >> ___irDoitRun: aSymbolList as: aKind [
 	for its frames, run."
 
 	| why detail b meth traceDir seq |
+	"The walk and the build each ask a bare call whether it has a builtin
+	fast path, and the answer is the same for both: CallAst >>
+	bareCallFastPathSelector keeps it for the doit (design section 5.3)."
 	ModuleAst whileCompilingDoitWithScope: aSymbolList do: [
-		why := self ___irDoitRefusalIn___: aSymbolList.
+		| temps priorShapes |
+		temps := SessionTemps current.
+		priorShapes := temps at: #'___grailIRDoitCallShapes___' otherwise: nil.
+		temps at: #'___grailIRDoitCallShapes___' put: IdentityKeyValueDictionary new.
+		[why := self ___irDoitRefusalIn___: aSymbolList.
 		why isNil ifTrue: [
 			[b := self ___irDoitBuilderIn___: aSymbolList label: (self ___irDoitLabelFor___: aKind).
 			 meth := b generatedMethod]
@@ -2652,7 +2665,11 @@ ModuleAst >> ___irDoitRun: aSymbolList as: aKind [
 					meth := nil.
 					ex return: nil]].
 		why == #'nestedDef:body' ifTrue: [
-			detail := self ___irDoitNestedBodyReasonIn___: aSymbolList]].
+			detail := self ___irDoitNestedBodyReasonIn___: aSymbolList]]
+			ensure: [
+				priorShapes isNil
+					ifTrue: [temps removeKey: #'___grailIRDoitCallShapes___' ifAbsent: []]
+					ifFalse: [temps at: #'___grailIRDoitCallShapes___' put: priorShapes]]].
 	meth isNil ifTrue: [
 		importlib ___irNoteDoitText___: why detail: detail kind: aKind source: self source.
 		^ nil].
@@ -2692,25 +2709,25 @@ ModuleAst >> ___irDoitScopeIn___: aSymbolList [
 { #category : 'Grail-IR doit' }
 ModuleAst >> ___irDoitSpelledNames___ [
 	"Every identifier-shaped word of this doit's source, as Strings, or nil
-	when the source is missing or not plain ASCII.  See ___irDoitNamesIn___:."
+	when the source is missing or not plain ASCII.  See ___irDoitNamesIn___:.
+	Classified by code point: Character >> isLetter answers for all of
+	Unicode, and costs a lookup per character."
 
-	| src names start c v |
+	| src names start v word |
 	src := source.
 	src isNil ifTrue: [^ nil].
 	names := Set new.
 	start := nil.
 	1 to: src size + 1 do: [:i |
-		i > src size
-			ifTrue: [c := nil]
-			ifFalse: [
-				c := src at: i.
-				v := c codePoint.
-				v > 127 ifTrue: [^ nil]].
-		(c notNil and: [c == $_ or: [c isLetter or: [c isDigit]]])
+		v := i > src size ifTrue: [0] ifFalse: [(src at: i) codePoint].
+		v > 127 ifTrue: [^ nil].
+		word := v == 95 or: [(v >= 97 and: [v <= 122]) or: [(v >= 65 and: [v <= 90]) or: [v >= 48 and: [v <= 57]]]].
+		word
 			ifTrue: [start isNil ifTrue: [start := i]]
 			ifFalse: [
 				start notNil ifTrue: [
-					(src at: start) isDigit ifFalse: [names add: (src copyFrom: start to: i - 1)].
+					v := (src at: start) codePoint.
+					(v >= 48 and: [v <= 57]) ifFalse: [names add: (src copyFrom: start to: i - 1)].
 					start := nil]]].
 	^ names
 
