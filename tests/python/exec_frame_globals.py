@@ -24,9 +24,11 @@ stopped there and blamed the generated code.  Nine of test_gettext's
 failures were this one frame.
 
 The doit's namespace is now recorded when it is compiled and handed to
-the frame when it is built.  It is the same object the generated code
-calls ``___pyGlobals___`` and the same view ``globals()`` answers inside
-the exec'd body, so all three agree.
+the frame when it is built.  While the exec runs it is the same object
+the generated code calls ``___pyGlobals___`` and the same view
+``globals()`` answers inside the exec'd body, so all three agree.  A frame
+built once the exec has returned answers the mapping exec() was handed
+(#3449; tests/python/exec_frame_is_its_globals.py has the rest).
 
 Every expectation was checked against CPython 3.14 first.
 """

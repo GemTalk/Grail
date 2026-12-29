@@ -846,13 +846,19 @@ PyFrame >> f_locals [
 						@env0:on: AbstractException do: [:e | e @env0:return: nil]) isNil
 							ifTrue: [^ self ___liveLocalsSnapshotOrEmpty___].
 					^ self ___liveLocalsViewNow___].
-				"THE STORED SLOT FIRST.  A doit's namespace is handed to the
-				constructor and parked in the dynamic instVar (see BaseException
-				class >> ___doitGlobalsFor___); the f_globals METHOD derives one from
-				co_filename instead, and a doit has no file -- so calling the method
-				directly answered None for exactly the frames this exists for."
-				g := [self @env0:dynamicInstVarAt: #'f_globals']
+				"THE STORED SLOTS FIRST.  A doit's namespace is handed to the
+				constructor and parked in dynamic instVars (see BaseException
+				class >> ___doitNamespacesFor___:); the f_globals METHOD derives one
+				from co_filename instead, and a doit has no file -- so calling the
+				method directly answered None for exactly the frames this exists
+				for.  The module-level locals come first: the same mapping as
+				f_globals, except for a three-argument exec, whose scope merges
+				its locals over its globals."
+				g := [self @env0:dynamicInstVarAt: #'___doitModuleLocals___']
 					@env0:on: AbstractException do: [:e | e @env0:return: nil].
+				g isNil ifTrue: [
+					g := [self @env0:dynamicInstVarAt: #'f_globals']
+						@env0:on: AbstractException do: [:e | e @env0:return: nil]].
 				(g isNil or: [g == None]) ifTrue: [
 					g := [self f_globals]
 						@env0:on: Error do: [:e |
