@@ -2056,6 +2056,12 @@ importlib >> ___import__: positional kw: kwargs [
 	parents, as in CPython."
 	moduleInstance := self @env0:class ___registeredModule___: absoluteName ifAbsent: [nil].
 	alreadyLoaded := moduleInstance @env0:notNil.
+	"``import os'' puts os.path in sys.modules, as os.py's body does in CPython
+	(#3388).  Grail's os is native and seeded, so its import finds it here and
+	no body runs: os >> ___registerPathModule___ does the registering, once a
+	session.  An identity test on the class, so no other import pays more."
+	(alreadyLoaded and: [moduleInstance @env0:class == os])
+		ifTrue: [moduleInstance ___registerPathModule___].
 
 	"A name of more than 1024 characters that sys.modules does not hold: the
 	searches below would each make it a Symbol, which GemStone refuses with an
