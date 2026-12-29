@@ -117,7 +117,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	semantics).  Members are written back as the class attributes and
 	recorded in EnumRegistry."
 
-	| byValue byName members allOrdered lastInt maxInt allNames dynHolder autoResolved hasUserInit hasUserNew newDefClass tupleClass gnvClass gnvStaticClass genValues foreignMixin forcedMembers ntClass privPat previous |
+	| byValue byName members allOrdered lastInt maxInt allNames dynHolder autoResolved hasUserInit hasUserNew newDefClass tupleClass gnvClass gnvStaticClass genValues foreignMixin forcedMembers ntClass privPat previous valueNew valueInit valueGnv |
 	"CPython _check_for_existing_members_: adding members to -- or otherwise
 	subclassing -- an enum that already HAS members is illegal (that enum is
 	final).  Raise before building anything (test_extending / test_extending2);
@@ -211,8 +211,15 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	[ | dropped |
 	dropped := OrderedCollection @env0:new.
 	allNames @env0:do: [:nameSym | | raw hasAcc unwrap |
+		"An accessor PAIR: a one-argument method of the name alone is no
+		accessor.  Enum's own ``_missing_:'' is the classmethod default, so a
+		body's ``_missing_'' kept as a value (``_m = _missing_; del _missing_;
+		_missing_ = _m'') read as an accessor, and the getter it then sent did
+		not exist: an uncatchable MessageNotUnderstood (#3035)."
 		hasAcc := (cls @env0:class @env0:whichClassIncludesSelector:
-			(nameSym @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1) notNil.
+			(nameSym @env0:asString @env0:, ':') @env0:asSymbol environmentId: 1) notNil
+			and: [(cls @env0:class @env0:whichClassIncludesSelector: nameSym
+				environmentId: 1) notNil].
 		raw := hasAcc
 			ifTrue: [cls @env0:perform: nameSym env: 1]
 			ifFalse: [dynHolder @env0:isNil
@@ -335,6 +342,13 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 		#'___classBodyDuplicates___' environmentId: 1) @env0:isNil
 			ifTrue: [nil]
 			ifFalse: [cls @env0:perform: #'___classBodyDuplicates___' env: 1].
+	"Only a MEMBER name, or a descriptor a member would overwrite, is
+	refused: _EnumDict lets a dunder, a _sunder_ or a private name be bound
+	again, as any class body may (``def _missing_ ...; _missing_ =
+	classmethod(_missing_)'', #3035)."
+	dups @env0:notNil ifTrue: [
+		dups := dups @env0:reject: [:each |
+			Enum ___grailIsHookShapedName: each @env0:asString inClassNamed: cls @env0:name @env0:asString]].
 	(dups @env0:notNil and: [dups @env0:isEmpty @env0:not]) ifTrue: [ | nm prior |
 		nm := (dups @env0:at: 1) @env0:asString.
 		prior := [cls @env1:___pyAttrLoad___: nm @env0:asSymbol]
@@ -500,6 +514,12 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 			and: [(initProvider == (Python @env0:at: #object otherwise: nil)) @env0:not
 			and: [(initProvider == PythonInstance) @env0:not
 			and: [(initProvider == Object) @env0:not]]]]] ] @env0:value.
+	"...or an __init__ the body bound as a value (#3035)."
+	valueInit := Enum ___grailValueHook: cls named: '__init__'
+		unlessCompiled: #(#'___init__:kw:') classSide: #().
+	valueInit @env0:notNil ifTrue: [
+		valueInit := valueInit @env0:at: 2.
+		hasUserInit := true].
 	"A class-body ``def __new__(cls, ...)'' likewise compiles to an env-1
 	INSTANCE method ON cls (self-param bound to cls).  When present, CPython
 	builds each member by running it (member_type construction + user slots)
@@ -526,6 +546,18 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 			and: [((newDefClass @env0:inheritsFrom: Enum)
 				and: [(Enum ___grailMemberTypeFor: cls) == object])
 			or: [(Enum ___grailRecordFor: newDefClass) @env0:notNil]]].
+	"A __new__ the body bound as a VALUE -- ``__new__ = make_new()'', or a def
+	the body deleted and bound again -- builds the members just as a def does,
+	called with the class first (#3035).  A value on an enum BASE is honoured
+	for a plain enum only, as an inherited def is above."
+	valueNew := Enum ___grailValueHook: cls named: '__new__'
+		unlessCompiled: #(#'___new__:kw:') classSide: #().
+	(valueNew @env0:notNil and: [(valueNew @env0:at: 1) ~~ cls
+		and: [(Enum ___grailMemberTypeFor: cls) ~~ object]])
+			ifTrue: [valueNew := nil].
+	valueNew @env0:notNil ifTrue: [
+		valueNew := Enum ___grailUnwrapStatic: (valueNew @env0:at: 2).
+		hasUserNew := true].
 	"CPython _find_new_ clause 2: no __new__ on cls itself, but the DATA MIXIN
 	supplies one (``class NEI(NamedInt, Enum)'' where NamedInt is a user int
 	subclass).  Members are then member_type.__new__(cls, *args), which is what
@@ -568,6 +600,12 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 		environmentId: 1.
 	gnvStaticClass := cls @env0:class @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:_:'
 		environmentId: 1.
+	"...or one the body bound as a value, a function or a staticmethod, which
+	CPython treats alike (#3035).  The nearest of the two kinds wins."
+	valueGnv := Enum ___grailGnvValueHook: cls.
+	valueGnv @env0:notNil ifTrue: [
+		gnvClass := nil.
+		gnvStaticClass := nil].
 	genValues := OrderedCollection @env0:new.
 	"Members build while cls is in the building set: a member __new__
 	that delegates to super().__new__ hits the guard in
@@ -728,7 +766,10 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 								@env0:on: AbstractException do: [:ex | hasExplicit := false. nil].
 							r := hasExplicit
 								ifTrue: [explicitVal]
-								ifFalse: [gnvClass @env0:notNil
+								ifFalse: [valueGnv @env0:notNil
+									ifTrue: [valueGnv ___pyCallValue___:
+										{ nameStr. 1. members @env0:size. (list @env0:withAll: genValues) } kw: nil]
+									ifFalse: [gnvClass @env0:notNil
 									ifTrue: [(UnboundMethod definingClass: gnvClass selector: #'_generate_next_value_')
 										value: { nameStr. 1. members @env0:size. (list @env0:withAll: genValues) }
 										value: KeyValueDictionary @env0:new]
@@ -739,7 +780,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 										ifTrue: [nameStr @env0:asLowercase]
 										ifFalse: [(Enum ___grailIsFlagClass: cls)
 											ifTrue: [Enum ___grailFlagAutoNext: genValues]
-											ifFalse: [Enum ___grailPlainAutoNext: genValues]]]]].
+											ifFalse: [Enum ___grailPlainAutoNext: genValues]]]]]].
 							genValues @env0:add: r.
 							(r isKindOf: Integer) ifTrue: [lastInt := r. maxInt := maxInt @env0:max: r].
 							resolvedEls @env0:add: r]
@@ -772,6 +813,9 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 							@env0:on: AbstractException do: [:ex | hasExplicit := false. nil].
 						resolved := hasExplicit
 							ifTrue: [explicitVal]
+							ifFalse: [valueGnv @env0:notNil
+							ifTrue: [valueGnv ___pyCallValue___:
+								{ nameStr. 1. members @env0:size. (list @env0:withAll: genValues) } kw: nil]
 							ifFalse: [gnvClass @env0:notNil
 							ifTrue: [
 								"Plain-def gnv: _generate_next_value_(name, start=1, count,
@@ -795,7 +839,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 								ifTrue: [nameStr @env0:asLowercase]
 								ifFalse: [(Enum ___grailIsFlagClass: cls)
 									ifTrue: [Enum ___grailFlagAutoNext: genValues]
-									ifFalse: [Enum ___grailPlainAutoNext: genValues]]]]].
+									ifFalse: [Enum ___grailPlainAutoNext: genValues]]]]]].
 						autoResolved @env0:at: rawValue put: resolved.
 						rawValue := resolved]].
 			"A tuple-auto member already appended its individual generated values to
@@ -884,8 +928,10 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 									self-param).  A __new__ that delegates to super().__new__
 									raises the guard in Enum>>___new__:kw: here."
 									newArgs := Enum ___grailSpreadArgs: rawValue.
-									member := (UnboundMethod definingClass: newDefClass selector: #'__new__')
-										value: ({ cls } @env0:, newArgs) value: KeyValueDictionary @env0:new.
+									member := valueNew @env0:notNil
+										ifTrue: [valueNew ___pyCallValue___: ({ cls } @env0:, newArgs) kw: nil]
+										ifFalse: [(UnboundMethod definingClass: newDefClass selector: #'__new__')
+											value: ({ cls } @env0:, newArgs) value: KeyValueDictionary @env0:new].
 									"CPython: a member's canonical value is its _value_, set by
 									__new__.  When __new__ left it unset, EnumType.__new__ fills it
 									with member_type(*args) -- the mix-in's own construction -- and
@@ -957,8 +1003,10 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 							(hasUserInit) ifTrue: [
 								| initArgs |
 								initArgs := Enum ___grailSpreadArgs: rawValue.
-								member @env0:perform: #'___init__:kw:' env: 1
-									withArguments: { initArgs. KeyValueDictionary @env0:new }].
+								valueInit @env0:notNil
+									ifTrue: [valueInit ___pyCallValue___: ({ member } @env0:, initArgs) kw: nil]
+									ifFalse: [member @env0:perform: #'___init__:kw:' env: 1
+										withArguments: { initArgs. KeyValueDictionary @env0:new }]].
 							"...and on the value the member ACTUALLY ENDED UP WITH, which is
 							only now known.  CPython looks up enum_member._value_, and a
 							user __new__ is free to make that something other than the
@@ -1055,6 +1103,13 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	and cls.__dict__['_generate_next_value_'] (which reads that holder) answer a
 	staticmethod.  Only when the class actually defines a gnv (gnvClass instance-
 	side / gnvStaticClass @staticmethod class-side) -- a plain enum has none."
+	"A plain function bound as a value is wrapped the same way."
+	(valueGnv @env0:notNil and: [((Enum ___grailOwnClassAttr: cls named: '_generate_next_value_')
+		@env0:isKindOf: PyStaticMethod) @env0:not]) ifTrue: [ | sm |
+		sm := PyStaticMethod @env0:new.
+		sm @env0:dynamicInstVarAt: #'__func__' put: valueGnv.
+		cls @env0:perform: #'___pyAttrStore___:put:' env: 1
+			withArguments: { '_generate_next_value_'. sm }].
 	(gnvClass @env0:notNil or: [gnvStaticClass @env0:notNil]) ifTrue: [ | sm gnvFn |
 		gnvFn := gnvClass @env0:notNil
 			ifTrue: [UnboundMethod definingClass: gnvClass selector: #'_generate_next_value_:_:_:']
@@ -1164,6 +1219,7 @@ Enum class >> ___grailClassHasGnv: cls [
 	functional builder invoke the same gnv the class-syntax builder does."
 
 	| sm |
+	(self ___grailGnvValueHook: cls) @env0:notNil ifTrue: [^ true].
 	(cls @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:'
 			environmentId: 1) @env0:notNil ifTrue: [^ true].
 	(cls @env0:class @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:_:'
@@ -2606,7 +2662,10 @@ Enum class >> ___grailGnvValueFor: cls name: nameStr count: count lastValues: lv
 	so one of the two selectors always resolves.  Mirrors the class-syntax
 	builder's invocation in ___grailBuildMembers:."
 
-	| gnvClass sm |
+	| gnvClass sm valueGnv |
+	valueGnv := self ___grailGnvValueHook: cls.
+	valueGnv @env0:notNil ifTrue: [
+		^ valueGnv ___pyCallValue___: { nameStr. 1. count. lv } kw: nil].
 	gnvClass := cls @env0:whichClassIncludesSelector: #'_generate_next_value_:_:_:'
 		environmentId: 1.
 	gnvClass @env0:notNil ifTrue: [
@@ -2625,6 +2684,21 @@ Enum class >> ___grailGnvValueFor: cls name: nameStr count: count lastValues: lv
 	sm @env0:notNil ifTrue: [
 		^ sm value: { nameStr. 1. count. lv } value: nil].
 	^ nil
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailGnvValueHook: cls [
+	"The function cls's body, or a user enum base's, bound to
+	``_generate_next_value_'' as a value -- a function or a staticmethod,
+	which CPython calls alike -- or nil (#3035).  A nearer def wins."
+
+	| hook |
+	hook := self ___grailValueHook: cls named: '_generate_next_value_'
+		unlessCompiled: #(#'_generate_next_value_:_:_:')
+		classSide: #(#'_generate_next_value_:_:_:_:').
+	hook @env0:isNil ifTrue: [^ nil].
+	^ self ___grailUnwrapStatic: (hook @env0:at: 2)
 
 ]
 
@@ -2675,6 +2749,9 @@ Enum class >> ___grailHasUserMissing: cls [
 	path, and test_enum's boundary and ValueError messages changed."
 
 	| dc |
+	"A _missing_ an enum body bound as a value (#3035)."
+	(self ___grailValueHook: cls named: '_missing_' unlessCompiled: #() classSide: #())
+		@env0:notNil ifTrue: [^ true].
 	dc := cls @env0:class @env0:whichClassIncludesSelector: #'_missing_:'
 		environmentId: 1.
 	dc @env0:isNil ifTrue: [^ false].
@@ -3253,6 +3330,36 @@ Enum class >> ___grailIsGrailDefinedType: aClass [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailIsHookShapedName: aString inClassNamed: clsName [
+	"Is aString a name CPython's _EnumDict lets an enum body bind more than
+	once: a _sunder_, a __dunder__ or a private name of the class
+	(_is_sunder, _is_dunder, _is_private)?  Never a member, so never a
+	duplicate (#3035)."
+
+	| sz priv |
+	sz := aString @env0:size.
+	priv := '_' @env0:, clsName @env0:, '__'.
+	((sz @env0:> priv @env0:size)
+		and: [(aString @env0:copyFrom: 1 to: priv @env0:size) @env0:= priv
+		and: [((aString @env0:at: sz) == $_ and: [(aString @env0:at: sz @env0:- 1) == $_]) not]])
+			ifTrue: [^ true].
+	"dunder: __x__, the third and third-from-last characters no underscore."
+	((sz @env0:> 4)
+		and: [(aString @env0:copyFrom: 1 to: 2) @env0:= '__'
+		and: [(aString @env0:copyFrom: sz @env0:- 1 to: sz) @env0:= '__'
+		and: [(aString @env0:at: 3) ~~ $_
+		and: [(aString @env0:at: sz @env0:- 2) ~~ $_]]]])
+			ifTrue: [^ true].
+	"sunder: _x_, the second and second-from-last characters no underscore."
+	^ (sz @env0:> 2)
+		and: [(aString @env0:at: 1) == $_
+		and: [(aString @env0:at: sz) == $_
+		and: [(aString @env0:at: 2) ~~ $_
+		and: [(aString @env0:at: sz @env0:- 1) ~~ $_]]]]
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailIsInternalClass: aValue inClassNamed: clsName [
 	"CPython _is_internal_class: is aValue a class DEFINED IN the body of the
 	enum named clsName, as opposed to one merely named there?
@@ -3790,7 +3897,12 @@ Enum class >> ___grailMissing: cls value: aValue [
 	veExc @env0:perform: #'__init__:' env: 1 withArguments: {
 		(Enum ___grailValueRepr: aValue)
 			@env0:, ' is not a valid ' @env0:, cls @env0:name @env0:asString }.
-	result := [cls @env0:perform: #'_missing_:' env: 1 withArguments: { aValue }]
+	"A _missing_ bound as a value is called as CPython calls it, through the
+	class's attribute; a value need not be behind any compiled selector
+	(#3035)."
+	result := [(self ___grailValueHook: cls named: '_missing_' unlessCompiled: #() classSide: #()) @env0:notNil
+			ifTrue: [(cls ___pyAttrLoad___: #'_missing_') ___pyCallValue___: { aValue } kw: nil]
+			ifFalse: [cls @env0:perform: #'_missing_:' env: 1 withArguments: { aValue }]]
 		@env0:on: AbstractException do: [:e |
 			(e isKindOf: ValueError) @env0:ifFalse: [
 				e @env0:dynamicInstVarAt: #'___context___' put: veExc].
@@ -4071,6 +4183,28 @@ Enum class >> ___grailOwnClassAttr: cls named: aString [
 	(meta @env0:whichClassIncludesSelector: sym environmentId: 1) == meta
 		ifTrue: [^ [cls @env0:perform: sym env: 1]
 			@env0:on: AbstractException do: [:e | e @env0:return: nil]].
+	holder := (cls ___respondsTo___: #___dynInstVars___)
+		ifTrue: [cls @env0:perform: #___dynInstVars___ env: 1]
+		ifFalse: [nil].
+	holder == nil ifTrue: [^ nil].
+	^ holder @env0:dynamicInstVarAt: sym
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailOwnHookValue: cls named: sym [
+	"The value cls's own class body bound to sym as a class attribute, or nil:
+	the accessor pair ClassDefAst compiles for it ('Grail-Class Attrs'), or
+	the class's holder.  Unlike ___grailOwnClassAttr:named:, a method of the
+	name that is no such accessor -- a copy of Enum's class-side protocol --
+	does not count."
+
+	| meta holder |
+	meta := cls @env0:class.
+	((meta @env0:includesSelector: sym environmentId: 1)
+		and: [(meta @env0:categoryOfSelector: sym environmentId: 1) @env0:= #'Grail-Class Attrs'])
+			ifTrue: [^ [cls @env0:perform: sym env: 1]
+				@env0:on: AbstractException do: [:e | e @env0:return: nil]].
 	holder := (cls ___respondsTo___: #___dynInstVars___)
 		ifTrue: [cls @env0:perform: #___dynInstVars___ env: 1]
 		ifFalse: [nil].
@@ -4711,6 +4845,20 @@ Enum class >> ___grailSuperNewGuard: cls [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailUnwrapStatic: aValue [
+	"aValue, or the function a staticmethod wraps: CPython calls an enum's
+	``__new__'' and ``_generate_next_value_'' as plain functions whichever
+	way the body bound them."
+
+	| f |
+	f := aValue.
+	[f isKindOf: PyStaticMethod] @env0:whileTrue: [
+		f := f @env0:dynamicInstVarAt: #'__func__'].
+	^ f
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailUserProvides: cls selector: sel [
 	"True when cls's method for sel is a USER definition -- a class-body def
 	or one inherited from a user base (category Grail-Class Methods or
@@ -4757,6 +4905,39 @@ Enum class >> ___grailValidateBases: cls [
 			@env0:, cls @env0:name @env0:asString @env0:, ''': '
 			@env0:, (dataTypes @env0:collect: [:d | d @env0:name @env0:asString]) @env0:printString].
 	^ self
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailValueHook: cls named: aString unlessCompiled: instanceSelectors classSide: classSelectors [
+	"{definingClass. value} for the hook aString -- ``__new__'', ``__init__'',
+	``_missing_'', ``_generate_next_value_'' -- that cls's class body, or a
+	user enum base's, bound as a VALUE: ``__new__ = make_new()'', ``_missing_
+	= classmethod(f)'', or a def the body deleted and bound again.  nil when
+	there is none, or when a nearer class compiled the hook as a method under
+	one of the selectors given, so the nearer binding wins as in an MRO.
+
+	The enum machinery found its hooks only as methods a class body compiled,
+	so a value was ignored, or collided with the compiled method (#3035).
+	Walks the Python classes of cls's chain only: Grail's own enum and data
+	classes bind no hook as a value."
+
+	| sym c |
+	sym := aString @env0:asSymbol.
+	c := cls.
+	[c @env0:notNil
+		and: [c @env0:includesSelector: #'___pyDefinedClass___' environmentId: 1]]
+		@env0:whileTrue: [ | v |
+			v := self ___grailOwnHookValue: c named: sym.
+			(v @env0:notNil and: [v ~~ None]) ifTrue: [^ { c. v }].
+			(instanceSelectors @env0:anySatisfy: [:sel |
+					c @env0:includesSelector: sel environmentId: 1])
+				ifTrue: [^ nil].
+			(classSelectors @env0:anySatisfy: [:sel |
+					c @env0:class @env0:includesSelector: sel environmentId: 1])
+				ifTrue: [^ nil].
+			c := c @env0:superclass].
+	^ nil
 
 ]
 
