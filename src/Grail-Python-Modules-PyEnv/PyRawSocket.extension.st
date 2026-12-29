@@ -1256,13 +1256,33 @@ PyRawSocket >> ___socketSend___: data _: flags [
 
 { #category : 'Grail-Private' }
 PyRawSocket >> ___socketSendall___: data _: flags [
-	"Loop until everything is written; answer None."
+	"Loop until everything is written; answer None.
 
-	| sock ba size total n |
+	A socket with a TIMEOUT gives the whole call that long, as CPython's
+	sendall has since 3.5: it waits for room up to the time that is left,
+	writes what fits, and raises TimeoutError when the time runs out before the
+	last byte is out.  It used to take the blocking loop below, which waits as
+	long as the write takes, so against a peer that had stopped reading,
+	sendall hung for good (#3491, test_timeout testSendall)."
+
+	| sock ba size total n ms deadline left ready |
 	sock := self @env0:___ensureOpen.
 	ba := self @env0:___toByteArray: data.
 	size := ba @env0:size.
 	total := 0.
+	ms := self @env0:___timeoutMs.
+	(ms @env0:notNil and: [self ___isNonBlocking___ @env0:not]) ifTrue: [
+		deadline := Time @env0:millisecondClockValue @env0:+ ms.
+		[total @env0:< size] @env0:whileTrue: [
+			left := (deadline @env0:- Time @env0:millisecondClockValue) @env0:max: 0.
+			ready := sock @env0:writeWillNotBlockWithin: left.
+			ready @env0:isNil ifTrue: [^ self @env0:___fail: 'sendall failed'].
+			ready == true ifFalse: [^ TimeoutError ___signal___: 'timed out'].
+			n := self ___writeOnce___: ba from: total @env0:+ 1 on: sock.
+			n @env0:isNil
+				ifTrue: [left @env0:= 0 ifTrue: [^ TimeoutError ___signal___: 'timed out']]
+				ifFalse: [total := total @env0:+ n]].
+		^ None].
 	[total @env0:< size] @env0:whileTrue: [
 		n := sock @env0:write: (size @env0:- total) from: ba startingAt: total @env0:+ 1.
 		n @env0:isNil ifTrue: [^ self @env0:___fail: 'sendall failed'].
@@ -1285,8 +1305,14 @@ PyRawSocket >> ___socketSendto___: data _: flags _: address [
 
 	| sock ba host port sent failure code |
 	sock := self @env0:___ensureOpen.
-	(self type @env0:= 1 and: [self ___neverConnected___: sock]) ifTrue: [
-		^ self ___notConnected___].
+	self type @env0:= 1 ifTrue: [
+		(self ___neverConnected___: sock) ifTrue: [^ self ___notConnected___].
+		"A connected stream socket sends to its peer whatever the address says,
+		as Linux and Darwin do: so it is a send, with send's timeout.  The UDP
+		send below blocks however long the write takes, so against a peer that
+		had stopped reading, sendto hung for good (#3491, test_timeout
+		testSendto)."
+		^ self ___socketSend___: data _: flags].
 	ba := self @env0:___toByteArray: data.
 	host := (address @env0:at: 1) @env0:asString.
 	port := address @env0:at: 2.
@@ -1338,22 +1364,30 @@ PyRawSocket >> ___store___: someBytes in: aWindow [
 ]
 
 { #category : 'Grail-Private' }
-PyRawSocket >> ___writeOnce___: ba on: sock [
-	"ONE write of what fits of ba, answering the count, or nil if the socket
-	took nothing (EAGAIN).  GsSocket >> write:from: loops until every byte is
-	out and suspends the green thread between tries, so a non-blocking send of
-	8K into a buffer with 1K of room blocked -- and with a peer that was not
-	reading, it blocked for good (test_ssl test_nonblocking_send).  The
-	primitive answers the count written, true for EINTR (retry), nil for an
-	error, and anything else for EAGAIN."
+PyRawSocket >> ___writeOnce___: ba from: start on: sock [
+	"ONE write of what fits of ba from index start on, answering the count,
+	or nil if the socket took nothing (EAGAIN).  GsSocket >> write:from: loops
+	until every byte is out and suspends the green thread between tries, so a
+	non-blocking send of 8K into a buffer with 1K of room blocked -- and with a
+	peer that was not reading, it blocked for good (test_ssl
+	test_nonblocking_send).  The primitive answers the count written, true for
+	EINTR (retry), nil for an error, and anything else for EAGAIN."
 
 	| n |
-	ba @env0:isEmpty ifTrue: [^ 0].
-	[n := sock @env0:_write: ba startingAt: 1 ofSize: ba @env0:size.
+	start @env0:> ba @env0:size ifTrue: [^ 0].
+	[n := sock @env0:_write: ba startingAt: start ofSize: ba @env0:size @env0:- start @env0:+ 1.
 	 n == true] @env0:whileTrue.
 	n @env0:isNil ifTrue: [^ self @env0:___fail: 'send failed'].
 	(n @env0:isKindOf: SmallInteger) ifFalse: [^ nil].
 	^ n
+
+]
+
+{ #category : 'Grail-Private' }
+PyRawSocket >> ___writeOnce___: ba on: sock [
+	"___writeOnce___:from:on: from the first byte."
+
+	^ self ___writeOnce___: ba from: 1 on: sock
 
 ]
 
@@ -1733,7 +1767,7 @@ PyRawSocket >> connect: address [
 	ok := ms @env0:isNil
 		ifTrue: [sock @env0:connectTo: port on: host]
 		ifFalse: [sock @env0:connectTo: port on: host timeoutMs: ms].
-	ok == true ifFalse: [
+	ok == true ifFalse: [ | code |
 		(ms @env0:notNil @env0:and: [ok @env0:isNil]) ifTrue: [
 			^ TimeoutError ___signal___: 'timed out'].
 		"Raised as the errno connect_ex answers for the same failure, so the two
@@ -1741,8 +1775,14 @@ PyRawSocket >> connect: address [
 		as in CPython.  It was a bare ``OSError: connect failed: getpeername(15)
 		failed with Invalid argument'', GemStone's own wording for how it found
 		out -- which no ``except ConnectionRefusedError'' could catch."
-		^ self ___raiseConnectCode___:
-			(self ___resolvedConnectCode___: sock on: host port: port timeoutMs: ms)].
+		code := self ___resolvedConnectCode___: sock on: host port: port timeoutMs: ms.
+		"A connect still in progress when the timeout ran out is the
+		EWOULDBLOCK connect_ex answers, and for connect it is TimeoutError, as
+		CPython's sock_connect raises.  It was BlockingIOError [Errno 35]
+		(#3491, test_timeout testConnectTimeout)."
+		(ms @env0:notNil @env0:and: [code @env0:= (self ___errno: 'EWOULDBLOCK')]) ifTrue: [
+			^ TimeoutError ___signal___: 'timed out'].
+		^ self ___raiseConnectCode___: code].
 	self ___notePeer___.
 	^ None
 
