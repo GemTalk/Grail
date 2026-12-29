@@ -370,12 +370,12 @@ sys >> ___frameName___: aFrame [
 
 { #category : 'Grail-Attribute Access' }
 sys >> ___functionHandleFor___: aSym [
-	"What a read of ``excepthook'' or ``displayhook'' answers: the object
-	seeded for the hook, which every call reaches through _excepthook:kw: or
-	_displayhook:kw:.  Those varargs forms are what make the two names read as
-	module functions, and the generic handle sends a call without arguments
-	to the fixed-arity ``excepthook'' accessor, answering the hook -- and is a
-	different object from sys.__excepthook__, which CPython makes the same.
+	"What a read of a hook, ``excepthook'' or ``__excepthook__'', answers: the
+	object seeded for it, which every call reaches through its varargs form,
+	_excepthook:kw:.  The varargs forms are what make the names read as module
+	functions, and the generic handle would send a call without arguments to
+	the unary ``excepthook'', which reads the name through this method -- and
+	is a different object from sys.__excepthook__, which CPython makes the same.
 
 	audit, call_tracing, getrefcount and getsizeof likewise (#3111): the read
 	answers the namespace entry, so ``sys.getsizeof is vars(sys)['getsizeof']''
@@ -386,12 +386,18 @@ sys >> ___functionHandleFor___: aSym [
 
 	| sym |
 	sym := aSym @env0:asSymbol.
-	(#(#excepthook #displayhook #audit #call_tracing #getrefcount #getsizeof)
+	(#(#excepthook #displayhook #breakpointhook #unraisablehook
+		#__excepthook__ #__displayhook__ #__breakpointhook__ #__unraisablehook__
+		#audit #call_tracing #getrefcount #getsizeof)
 		@env0:includes: sym)
 			ifFalse: [^ super ___functionHandleFor___: aSym].
 	^ self @env0:at: sym ifAbsent: [
-		BoundMethod receiver: self selector: sym
-			everyCallTo: ('_' @env0:, sym @env0:asString @env0:, ':kw:') @env0:asSymbol]
+		| name |
+		name := sym @env0:asString.
+		(name @env0:at: 1) @env0:= $_ ifTrue: [
+			name := name @env0:copyFrom: 3 to: name @env0:size @env0:- 2].
+		BoundMethod receiver: self selector: name @env0:asSymbol
+			everyCallTo: ('_' @env0:, name @env0:, ':kw:') @env0:asSymbol]
 
 ]
 
@@ -664,21 +670,50 @@ sys >> ___requiredAttribute___: aName [
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Private' }
+sys >> ___writeUnraisable___: anException _: errMsg [
+	"PyErr_FormatUnraisable for the stdlib modules Grail writes in Python
+	(_signal, _ssl, _testlimitedcapi), which call it as
+	sys.___writeUnraisable___(exc, message).  sys.unraisablehook takes nothing
+	but an UnraisableHookArgs, and Python code cannot build one."
+
+	^ self ___callUnraisableHook___: anException object: nil errMsg: errMsg
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 sys >> __breakpointhook__ [
-	^ self ___dataGlobalAt___: #__breakpointhook__
+	"``sys.__breakpointhook__()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the default hook, which runs as
+	breakpoint() runs it, or what Python assigned.  This was an accessor answering the namespace
+	entry, so the call answered the hook itself (#3537).  A read of the name is
+	no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #__breakpointhook__) ___pyCallValue___: #() kw: nil
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Built-in Functions' }
 sys >> __displayhook__ [
-	^ self ___dataGlobalAt___: #__displayhook__
+	"``sys.__displayhook__()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the hook, which refuses it as CPython
+	does, or what Python assigned.  This was an accessor answering the namespace
+	entry, so the call answered the hook itself (#3537).  A read of the name is
+	no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #__displayhook__) ___pyCallValue___: #() kw: nil
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Built-in Functions' }
 sys >> __excepthook__ [
-	^ self ___dataGlobalAt___: #__excepthook__
+	"``sys.__excepthook__()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the hook, which refuses it as CPython
+	does, or what Python assigned.  This was an accessor answering the namespace
+	entry, so the call answered the hook itself (#3537).  A read of the name is
+	no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #__excepthook__) ___pyCallValue___: #() kw: nil
 
 ]
 
@@ -712,9 +747,15 @@ sys >> __stdout__ [
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Built-in Functions' }
 sys >> __unraisablehook__ [
-	^ self ___dataGlobalAt___: #__unraisablehook__
+	"``sys.__unraisablehook__()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the hook, which refuses it as CPython
+	does, or what Python assigned.  This was an accessor answering the namespace
+	entry, so the call answered the hook itself (#3537).  A read of the name is
+	no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #__unraisablehook__) ___pyCallValue___: #() kw: nil
 
 ]
 
@@ -1220,6 +1261,20 @@ sys >> _stdlib_dir [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+sys >> _unraisablehook: positional kw: keywords [
+	"Every call of sys.unraisablehook and sys.__unraisablehook__ but the
+	one-argument sys.unraisablehook(x), which compiles to unraisablehook: --
+	one argument, or CPython's refusal (Python/clinic/sysmodule.c.h)."
+
+	TypeError @env0:___refuseKeywordsIn___: keywords for: 'sys.unraisablehook'.
+	positional @env0:size @env0:= 1 ifFalse: [
+		^ TypeError ___signal___: 'sys.unraisablehook() takes exactly one argument ('
+			@env0:, positional @env0:size @env0:printString @env0:, ' given)'].
+	^ self unraisablehook: (positional @env0:at: 1)
+
+]
+
 { #category : 'Grail-Accessors' }
 sys >> abiflags [
 	^ self ___dataGlobalAt___: #abiflags
@@ -1385,9 +1440,15 @@ sys >> exc_info [
 
 ]
 
-{ #category : 'Grail-Accessors' }
+{ #category : 'Grail-Built-in Functions' }
 sys >> excepthook [
-	^ self ___dataGlobalAt___: #excepthook
+	"``sys.excepthook()'', which Python code compiles to this send: a call with no
+	arguments of what the name holds -- the hook, which refuses it as CPython
+	does, or what Python assigned.  This was an accessor answering the namespace
+	entry, so the call answered the hook itself (#3537).  A read of the name is
+	no call: it answers the entry (___functionHandleFor___:)."
+
+	^ (self ___pyAttrLoad___: #excepthook) ___pyCallValue___: #() kw: nil
 
 ]
 
@@ -1668,7 +1729,7 @@ sys >> implementation [
 sys >> initialize [
 	"Initialize all module attributes with their default values"
 
-	| displayhook excepthook |
+	| displayhook excepthook breakpointhook unraisablehook |
 	self
 		initialize_version_info;
 		initialize_platform_info;
@@ -1683,13 +1744,16 @@ sys >> initialize [
 	as the same BoundMethod, whose fixed-arity probe misses -- there is no
 	unary ``breakpointhook'' method any more -- so it lands on the varargs
 	_breakpointhook:kw: below."
-	self @env0:at: #breakpointhook put: (BoundMethod receiver: self selector: #breakpointhook).
-	self @env0:at: #__breakpointhook__ put: (BoundMethod receiver: self selector: #breakpointhook).
+	breakpointhook := BoundMethod receiver: self selector: #breakpointhook everyCallTo: #'_breakpointhook:kw:'.
+	self @env0:at: #breakpointhook put: breakpointhook.
+	self @env0:at: #__breakpointhook__ put: breakpointhook.
 	displayhook := BoundMethod receiver: self selector: #displayhook everyCallTo: #'_displayhook:kw:'.
 	excepthook := BoundMethod receiver: self selector: #excepthook everyCallTo: #'_excepthook:kw:'.
 	self @env0:at: #__displayhook__ put: displayhook.
 	self @env0:at: #__excepthook__ put: excepthook.
-	self @env0:at: #__unraisablehook__ put: (BoundMethod receiver: self selector: #unraisablehook).
+	unraisablehook := BoundMethod receiver: self selector: #unraisablehook everyCallTo: #'_unraisablehook:kw:'.
+	self @env0:at: #__unraisablehook__ put: unraisablehook.
+	self @env0:at: #unraisablehook put: unraisablehook.
 	"THE UNDECORATED NAMES NEED SEEDING TOO.  In CPython ``sys.excepthook''
 	starts out identical to ``sys.__excepthook__'' -- ``sys.excepthook is
 	sys.__excepthook__'' is True on a fresh interpreter -- and a program reads
@@ -1720,10 +1784,12 @@ sys >> initialize [
 	DISPLAY the handler instead of installing it, dying inside printString
 	with an uncatchable MessageNotUnderstood.
 
-	excepthook keeps its accessor safely because its call form takes three
+	excepthook keeps its unary method safely because its call form takes three
 	arguments (``excepthook:_:_:''), which is not setter-shaped; breakpointhook
 	had already lost its accessor for the neighbouring reason its comment
 	gives.  The dict entry seeded just above is what answers the read now.
+	The unary methods left, excepthook's and the dunder names', are the call
+	without arguments, not accessors (#3537).
 
 	What the dict entries hold sends EVERY call to the varargs form
 	(_excepthook:kw:, _displayhook:kw:), which checks the arguments as
@@ -2355,9 +2421,14 @@ sys >> unraisablehook: unraisable [
 	its GRAIL_TEST| lines from.
 
 	Reporting rather than discarding is the whole point: the exception is
-	already un-propagatable, so a silent hook would erase it completely."
+	already un-propagatable, so a silent hook would erase it completely.
+
+	Any other argument is refused, as CPython refuses it (Python/errors.c,
+	_PyErr_WriteUnraisableDefaultHook)."
 
 	| obj msg exc line |
+	(unraisable @env0:isKindOf: PyUnraisableHookArgs) ifFalse: [
+		^ TypeError ___signal___: 'sys.unraisablehook argument type must be UnraisableHookArgs'].
 	obj := [unraisable @env1:___pyAttrLoad___: #'object']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: None].
 	msg := [unraisable @env1:___pyAttrLoad___: #'err_msg']

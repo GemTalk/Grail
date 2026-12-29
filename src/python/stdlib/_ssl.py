@@ -1951,30 +1951,12 @@ def _client_hello_server_name(data):
     return _HELLO_OK, None
 
 
-class _UnraisableHookArgs:
-    """The one argument sys.unraisablehook takes (sys.UnraisableHookArgs)."""
-
-    def __init__(self, exc_type, exc_value, exc_traceback, err_msg, object):
-        self.exc_type = exc_type
-        self.exc_value = exc_value
-        self.exc_traceback = exc_traceback
-        self.err_msg = err_msg
-        self.object = object
-
-
 def _write_unraisable(exc, err_msg):
-    """PyErr_FormatUnraisable: hand exc to whatever sys.unraisablehook is
-    now (test.support.catch_unraisable_exception replaces it).  A failing
-    hook is swallowed; there is no one left to report to."""
+    """PyErr_FormatUnraisable: hand exc to whatever sys.unraisablehook is now
+    (test.support.catch_unraisable_exception replaces it).  A failing hook is
+    swallowed; there is no one left to report to."""
     import sys
-    try:
-        # Read as an attribute, not called as sys.unraisablehook(...): that call
-        # compiles to sys's own method and skips a hook assigned over it.
-        hook = getattr(sys, 'unraisablehook')
-        hook(_UnraisableHookArgs(
-            type(exc), exc, getattr(exc, '__traceback__', None), err_msg, None))
-    except BaseException:
-        pass
+    sys.___writeUnraisable___(exc, err_msg)
 
 
 def _need_callbacks(what, psk=False):
