@@ -7,7 +7,8 @@
 #   debug / info / warning / error / critical / log - module helpers
 #   exception(msg, *args)           - logs the active exception
 #   NullHandler                     - silent handler for library use
-#   Handler / StreamHandler         - with filters and handleError
+#   Handler / StreamHandler         - with filters, handleError and a lock
+#   FileHandler                     - CPython's, opening its file (#3457)
 #   lastResort                      - a WARNING-level handler on sys.stderr
 #                                     for a record that finds no handler
 #   Formatter                       - '%', '{' and '$' styles over the record
@@ -15,8 +16,8 @@
 #                                     ``extra'', ``stack_info'', ``stacklevel''
 #   level constants: DEBUG INFO WARNING ERROR CRITICAL NOTSET
 #
-# Not provided: configuration file loaders, multiprocessing-safe handlers,
-# and thread locks (there is one gem per session).
+# Not provided: configuration file loaders and multiprocessing-safe handlers.
+# logging.handlers is CPython 3.14.8's, over the Handler and FileHandler here.
 #
 # Deliberately NOT vendored from CPython: its module holds a module-level
 # RLock, a WeakValueDictionary of handlers and atexit hooks, and in a DEPLOYED
@@ -345,6 +346,22 @@ class Handler(Filterer):
         self.level = level
         self.formatter = None
         self.name = None
+        self._closed = False
+        self.createLock()
+
+    def createLock(self):
+        """CPython's: the lock that serializes a handler's I/O.  handle()
+        holds it around emit(), and logging.handlers takes it directly."""
+        import threading
+        self.lock = threading.RLock()
+
+    def acquire(self):
+        if self.lock:
+            self.lock.acquire()
+
+    def release(self):
+        if self.lock:
+            self.lock.release()
 
     def setLevel(self, value):
         self.level = value
@@ -359,7 +376,11 @@ class Handler(Filterer):
     def handle(self, record):
         rv = self.filter(record)
         if rv:
-            self.emit(record)
+            if self.lock is None:
+                self.emit(record)
+            else:
+                with self.lock:
+                    self.emit(record)
         return rv
 
     def emit(self, record):
@@ -391,7 +412,7 @@ class Handler(Filterer):
             pass
 
     def close(self):
-        pass
+        self._closed = True
 
     def flush(self):
         pass
@@ -452,6 +473,12 @@ class _StderrHandler(StreamHandler):
 
     def __init__(self, level=NOTSET):
         Handler.__init__(self, level)
+
+    def createLock(self):
+        # No lock: this handler is made when logging is deployed and kept in
+        # the module, so a lock's state would be committed, and every record
+        # it emitted would write a persistent object.
+        self.lock = None
 
     @property
     def stream(self):
@@ -936,10 +963,59 @@ class Filter:
 
 
 class FileHandler(StreamHandler):
-    def __init__(self, filename, mode="a", encoding=None, delay=False,
-                 errors=None):
-        StreamHandler.__init__(self)
-        self.baseFilename = filename
+    """CPython 3.14.8's: writes formatted records to a file.  It used to be a
+    StreamHandler that never opened its file, so its records went to sys.stderr
+    (#3457)."""
+
+    def __init__(self, filename, mode='a', encoding=None, delay=False, errors=None):
+        import io
+        import os
+        filename = os.fspath(filename)
+        self.baseFilename = os.path.abspath(filename)
+        self.mode = mode
+        self.encoding = encoding
+        if "b" not in mode:
+            self.encoding = io.text_encoding(encoding)
+        self.errors = errors
+        self.delay = delay
+        if delay:
+            Handler.__init__(self)
+            self.stream = None
+        else:
+            StreamHandler.__init__(self, self._open())
+
+    def close(self):
+        with self.lock:
+            try:
+                if self.stream:
+                    try:
+                        self.flush()
+                    finally:
+                        stream = self.stream
+                        self.stream = None
+                        if hasattr(stream, "close"):
+                            stream.close()
+            finally:
+                StreamHandler.close(self)
+
+    def _open(self):
+        return open(self.baseFilename, self.mode,
+                    encoding=self.encoding, errors=self.errors)
+
+    def emit(self, record):
+        if self.stream is None:
+            if self.mode != 'w' or not self._closed:
+                try:
+                    self.stream = self._open()
+                except Exception:
+                    self.handleError(record)
+                    return
+        if self.stream:
+            StreamHandler.emit(self, record)
+
+    def __repr__(self):
+        level = getLevelName(self.level)
+        return '<%s %s (%s)>' % (self.__class__.__name__, self.baseFilename, level)
 
 
 class LoggerAdapter:
