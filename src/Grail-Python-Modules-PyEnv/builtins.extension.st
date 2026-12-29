@@ -5906,7 +5906,7 @@ builtins >> ___grailModuleForFrameReceiver___: aReceiver method: aMethod [
 	found := nil.
 	[(importlib @env1:modules) @env0:do: [:mod |
 		(found @env0:isNil @env0:and: [(mod @env0:isKindOf: module)
-			@env0:and: [((mod @env0:dynamicInstVarAt: #'__file__')
+			@env0:and: [((importlib @env0:___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__'))
 				@env0:= file @env0:asString) @env0:== true]])
 					ifTrue: [found := mod]]]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].

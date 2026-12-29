@@ -292,6 +292,19 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 	11, so _executeHandler:'s block is at 11 and handlerBlock, the second argument
 	of both, at 12.
 
+	A HANDLER REACHED BY ``pass'' (or ``outer'') runs in
+	``_executeOuterHandler:'' instead, which takes the same one argument, so it
+	counts as well (___neutralizeHandledRaiseFrames___ reads both for the same
+	reason).  exec() is the common case: its handler reflects the bindings and
+	passes (#1695), so the Python except runs from _executeOuterHandler: on top
+	of exec's _executeHandler:.  Reading only the latter took exec's own on:do:
+	for the catcher, and that is inside the frame that called exec.  The walk then
+	stopped at the first frame outside it named like the real catcher.  For
+	``exec('exec(...)')'' that was the outer doit's ``<module>'', which dropped
+	every frame above it: the module or function that called the outer exec
+	(#3044).  A single exec got away with it only because no ``<module>'' frame
+	lies between it and the real catcher.
+
 	The capture names frames by triple and the live stack by level, and the two
 	differ by one constant, derived here by identity on the capture's two
 	innermost methods (as ___attachFrameLocalsWork___ derives it) and re-checked
@@ -302,17 +315,29 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 	it are all inlined -- because a level counts from whatever calls the
 	primitive, and reads from two different frames would disagree by one.
 
-	Nil when the topmost handler is not handling anException (a traceback built
-	outside a handler), when no alignment is found (a capture from another
-	stack: a generator section, a re-raise across processes), or on any error."
+	WHEN NO ALIGNMENT IS FOUND, the frames that raised have already unwound.  A
+	try/finally re-raises that way: ___ensureFinally___:finally: returns from its
+	handler, runs the finally body and signals again, while the exception keeps
+	its first capture.  The catching on:do: is still live, though, and the
+	capture holds it too, with the same receiver (the protected block).  So it is
+	found on the live stack by its handler block, and in the capture by that
+	receiver.  Without this the walk fell back to the name test, which takes the
+	first ``<module>'' for a module-level catcher.  So ``exec('try: 1/0 finally:
+	pass')'' lost the frame that called exec.
 
-	| execMeth onDoMeth onExcMeth lvl fc aBlock execLvl anchor1 anchor2 offset limit i meth |
+	Nil when the topmost handler is not handling anException (a traceback built
+	outside a handler), when the catching frame is in neither place (a capture
+	from another stack: a generator section, a re-raise across processes), or on
+	any error."
+
+	| execMeth outerMeth onDoMeth onExcMeth lvl fc aBlock execLvl anchor1 anchor2 offset limit i meth |
 	(st isNil or: [st size < 5]) ifTrue: [^ nil].
 	anchor1 := st at: 2.
 	anchor2 := st at: 5.
 	(anchor1 isNil or: [anchor2 isNil]) ifTrue: [^ nil].
 	^ [
 		execMeth := AbstractException compiledMethodAt: #'_executeHandler:'.
+		outerMeth := AbstractException compiledMethodAt: #'_executeOuterHandler:'.
 		onDoMeth := ExecBlock compiledMethodAt: #'on:do:'.
 		onExcMeth := ExecBlock compiledMethodAt: #'onException:do:'.
 		"1. The handler running now."
@@ -321,7 +346,8 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 		[execLvl isNil and: [lvl <= 40]] whileTrue: [
 			fc := GsProcess _frameContentsAt: lvl.
 			fc isNil ifTrue: [lvl := 41] ifFalse: [
-				(fc at: 1) == execMeth ifTrue: [execLvl := lvl. aBlock := fc atOrNil: 11]].
+				((fc at: 1) == execMeth or: [(fc at: 1) == outerMeth])
+					ifTrue: [execLvl := lvl. aBlock := fc atOrNil: 11]].
 			lvl := lvl + 1].
 		execLvl isNil
 			ifTrue: [nil]
@@ -348,7 +374,28 @@ BaseException class >> ___catchingHandlerIndexIn___: st for: anException [
 										ifTrue: [offset := lvl - 1]]].
 							lvl := lvl + 1].
 						offset isNil
-							ifTrue: [nil]
+							ifTrue: [ | catchRcv found |
+								"4. No alignment: the frames that raised have unwound.  Find
+								the catching on:do: on the live stack by its handler block, and
+								then the capture's frame for it by its receiver."
+								catchRcv := nil.
+								lvl := execLvl.
+								[catchRcv isNil and: [lvl < limit]] whileTrue: [
+									fc := GsProcess _frameContentsAt: lvl.
+									fc isNil ifTrue: [lvl := limit] ifFalse: [
+										(((fc at: 1) == onDoMeth or: [(fc at: 1) == onExcMeth])
+											and: [(fc atOrNil: 12) == aBlock])
+												ifTrue: [catchRcv := fc atOrNil: 10]].
+									lvl := lvl + 1].
+								found := nil.
+								catchRcv notNil ifTrue: [
+									i := 2.
+									[found isNil and: [i + 2 <= st size and: [(meth := st at: i) notNil]]] whileTrue: [
+										((meth == onDoMeth or: [meth == onExcMeth])
+											and: [(st at: i + 2) == catchRcv])
+												ifTrue: [found := i].
+										i := i + 3]].
+								found]
 							ifFalse: [ | found |
 								"3. The capture's on:do: frames, innermost first."
 								found := nil.
@@ -1417,6 +1464,33 @@ BaseException class >> ___frameWalkOwnedNames___ [
 
 ]
 
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___generatorFrameCodeOf___: aGenerator [
+	"The code aGenerator's own frame runs on, when the generator can say: a
+	generator expression's ``<genexpr>'' code (___genexprCodeOf___:), or the
+	__code__ of a def compiled to a block (PyGeneratorBase >> ___frameCode___,
+	#2914).  Nil otherwise -- no generator, or a def compiled to a method,
+	whose frame is named from its home as before.
+
+	Both frame walks take the frame's NAME from this code's co_name as well as
+	the code itself, so its qualname, first line and identity are the
+	function's.  Guarded like ___genexprCodeOf___:, because this runs while a
+	traceback is being built."
+
+	| code |
+	code := self ___genexprCodeOf___: aGenerator.
+	code isNil ifFalse: [^ code].
+	aGenerator isNil ifTrue: [^ nil].
+	code := [aGenerator @env1:___frameCode___]
+		on: AbstractException do: [:ex |
+			((ex isKindOf: AlmostOutOfStack) or: [ex isKindOf: AlmostOutOfStackError])
+				ifTrue: [ex pass].
+			ex return: nil].
+	(code isNil or: [code == None]) ifTrue: [^ nil].
+	^ code
+
+]
+
 { #category : 'Grail-Live Frames' }
 BaseException class >> ___generatorOwningStack___: triples [
 	"The PythonGenerator whose body is running on the stack ``triples'' belongs
@@ -1452,6 +1526,42 @@ BaseException class >> ___generatorOwningStack___: triples [
 			ex return: nil]].
 			(cand isKindOf: PyGeneratorBase) ifTrue: [^ cand]].
 		i := i + 3].
+	^ nil
+
+]
+
+{ #category : 'Grail-Traceback Building' }
+BaseException class >> ___generatorOwningStack___: st before: anIndex [
+	"As ___generatorOwningStack___:, for the traceback walk's capture ``st''
+	(a header, then (method, ip, receiver) triples from index 2), whose
+	frames end at anIndex.  Scanned from the OUTER end, backwards: a
+	generator body's process starts in _forkBody, so its frames are the last
+	few before anIndex and the scan ends within a handful of triples, where
+	the inner-end scan walked the whole body first.  That mattered: the
+	traceback walk asks this for every exception caught inside a generator
+	or coroutine body, and the inner-end scan, with a copy of the capture,
+	cost about 8us of a 180us catch."
+
+	| i |
+	st isNil ifTrue: [^ nil].
+	i := anIndex - 3.
+	[i >= 2] whileTrue: [
+		| meth home rcvr cand |
+		meth := st at: i.
+		home := meth isNil
+			ifTrue: [nil]
+			ifFalse: [[meth homeMethod] on: Error do: [:ex |
+				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				ex return: meth]].
+		(home notNil and: [home selector == #'_forkBody']) ifTrue: [
+			rcvr := st at: i + 2.
+			cand := (rcvr isKindOf: PyGeneratorBase)
+				ifTrue: [rcvr]
+				ifFalse: [[rcvr selfValue] on: Error do: [:ex |
+					(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+					ex return: nil]].
+			(cand isKindOf: PyGeneratorBase) ifTrue: [^ cand]].
+		i := i - 3].
 	^ nil
 
 ]
@@ -2777,7 +2887,8 @@ BaseException class >> ___liveFrameChainFromPairs___: pairs [
 			ifNil: [self ___pythonLineForMethod___: meth ip: ip].
 		"The function's own PyCode where it has one, for its co_firstlineno and so
 		that f_code is __code__ -- see ___codeForMethod___:name:ip:aCode:."
-		"Element 10 is a generator expression's own code, when the walk found one."
+		"Element 10 is the code a generator's own frame runs on, when the generator
+		said (___generatorFrameCodeOf___:)."
 		code := (pair @env0:atOrNil: 10) ifNil: [(self ___realCodeForMethod___: meth name: name) ifNil: [
 			"A nested or exec()'d def runs as a block; element 7 is that block's
 			method when it differs from the home in element 1."
@@ -3109,7 +3220,7 @@ BaseException class >> ___liveFrameFilenameFor___: aMethod [
 				ifNone: [nil]]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	mod isNil ifTrue: [^ '<grail>'].
-	file := [mod @env0:dynamicInstVarAt: #'__file__']
+	file := [importlib ___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__')]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	((file isNil) or: [(file isKindOf: CharacterCollection) @env0:not])
 		ifTrue: [^ '<grail>'].
@@ -3627,16 +3738,22 @@ BaseException class >> ___liveFramePairsFrom___: st generator: aGenerator levels
 	The name comes from the pending LINE, which is inside the def: a nested def
 	resolves through ___nestedFunctionNameFor___:line: exactly as the 2-argument
 	block branch above does, and a module-level def is a real Smalltalk method
-	whose own selector already decodes to the Python name."
+	whose own selector already decodes to the Python name.
+
+	A generator whose def is a BLOCK names its frame itself, with its
+	function's own code (___generatorFrameCodeOf___:): the line cannot, since
+	the home is the method AROUND the def, and for a generic def or a generic
+	method under IR that is the type-parameter scope or the class-body helper
+	(#2914)."
 	(aGenerator notNil and: [pendingHome @env0:notNil]) ifTrue: [
 		| fnName gxCode |
 		"A GENERATOR EXPRESSION is a frame of its own, ``<genexpr>'', with the
 		generator's code (#2394).  Its body is a block of the scope that holds
 		it, so the home names that scope: the def, or a module statement."
-		gxCode := self ___genexprCodeOf___: aGenerator.
+		gxCode := self ___generatorFrameCodeOf___: aGenerator.
 		fnName := gxCode isNil
 			ifTrue: [self ___nestedFunctionNameFor___: pendingHome line: pendingLine]
-			ifFalse: ['<genexpr>'].
+			ifFalse: [gxCode @env0:dynamicInstVarAt: #'co_name'].
 		"A generator expression at module scope (P4.3c) has a statement HELPER
 		for its home, whose selector decodes to its own spelling: the helper
 		is the ``<module>'' frame, as ___pythonFrameNameForMethod___: names it."
@@ -6975,12 +7092,15 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		pendingHome notNil ifTrue: [
 			| gname gxCode |
 			"A generator expression's section ends in a ``<genexpr>'' frame with
-			the generator's code, as in the live walk (#2394)."
-			gxCode := BaseException ___genexprCodeOf___: flushGen.
+			the generator's code, as in the live walk (#2394), and a generator
+			whose def is a block in a frame with its function's code (#2914):
+			the home is the method around that def, whose selector names the
+			outer function, the type-parameter scope or the class-body helper."
+			gxCode := BaseException ___generatorFrameCodeOf___: flushGen.
 			gname := gxCode isNil
 				ifTrue: [BaseException ___pythonFrameNameFor___: pendingHome @env0:selector
 					of: pendingHome]
-				ifFalse: ['<genexpr>'].
+				ifFalse: [gxCode @env0:dynamicInstVarAt: #'co_name'].
 			((gname notNil) and: [pendingLine notNil]) ifTrue: [
 				self ___pushTracebackFrame___:
 						(gxCode ifNil: [self ___codeForMethod___: pendingHome name: gname ip: 0
@@ -7032,6 +7152,12 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 		meth := st @env0:at: i.
 		"Trailing nils pad the array -- the real frames end here."
 		meth isNil ifTrue: [
+			"Caught INSIDE a generator body, the capture ends with the body still
+			pending and no boundary has named its generator: read it off the
+			stack itself (its _forkBody frames are at this end, just before i),
+			so the frame can be named for its def's code (#2914)."
+			(flushGen isNil and: [pendingHome notNil]) ifTrue: [
+				flushGen := BaseException ___generatorOwningStack___: st before: i].
 			flushPending @env0:value.
 			^ pushed @env0:> 0].
 		ip := st @env0:at: i @env0:+ 1.

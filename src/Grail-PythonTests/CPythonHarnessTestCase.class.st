@@ -61,6 +61,28 @@ CPythonHarnessTestCase >> testBigmemtestDecoratorInjection [
 
 ]
 
+{ #category : 'Grail-Tests - unittest features' }
+CPythonHarnessTestCase >> testCodegenAndTestSupportEnableTheSameResources [
+	"test.support's _ENABLED_RESOURCES answers requires() and
+	is_resource_enabled() at run time; FunctionDefAst class >>
+	enabledTestResources decides at compile time which @requires_resource
+	tests keep their real body.  A resource in one list and not the other
+	makes the two ways of asking disagree, as listing ``cpu'' in
+	test.support alone once did (#2675)."
+
+	| literal |
+	literal := WriteStream on: String new.
+	literal nextPut: $[.
+	(FunctionDefAst enabledTestResources asSortedCollection: [:a :b | a <= b])
+		do: [:each | literal nextPut: $'; nextPutAll: each; nextPut: $']
+		separatedBy: [literal nextPutAll: ', '].
+	literal nextPut: $].
+	self assert: (self eval:
+		'sorted(__import__(''test.support'', fromlist=[''_''])._ENABLED_RESOURCES) == '
+			, literal contents) == true
+
+]
+
 { #category : 'Grail-Tests - operator module' }
 CPythonHarnessTestCase >> testOperatorParityAdditions [
 	"operator.inv/call/is_none/is_not_none/countOf/indexOf/__all__ --
@@ -107,7 +129,9 @@ CPythonHarnessTestCase >> testRequiresResourceDecoratorSkips [
 	in place of the real one -- the method stays discoverable but is counted
 	as skipped, matching CPython's default.  Regresses BOTH the bare-name
 	(@requires_resource) and attribute (@support.requires_resource) shapes,
-	and that an UNdecorated test in the same class still runs.  This is what
+	and that an UNdecorated test in the same class still runs.  A resource
+	Grail enables (FunctionDefAst class >> enabledTestResources: network)
+	keeps its real body, under its other decorators.  This is what
 	turns test_math's two @requires_resource('cpu') tests
 	(test_sumprod_stress / test_sumprod_extended_precision_accuracy) from
 	ERROR into SKIP.  Fixture-based (a class instantiates + is discovered
@@ -116,14 +140,18 @@ CPythonHarnessTestCase >> testRequiresResourceDecoratorSkips [
 	| mod result |
 	mod := self loadByName: 'test.grail_resource_skip_check'.
 	result := mod @env1:RESULT.
-	"3 tests discovered and run..."
-	self assert: (result @env1:__getitem__: 0) equals: 3.
-	"...with no failures and no errors (a decorated body that RAN would
-	self.fail into the failures column)..."
+	"7 tests discovered and run..."
+	self assert: (result @env1:__getitem__: 0) equals: 7.
+	"...with no failures and no errors (a skipped body that RAN would
+	self.fail into the failures column, and so would the enabled-resource
+	test whose own @unittest.skip was dropped)..."
 	self assert: (result @env1:__getitem__: 1) equals: 0.
 	self assert: (result @env1:__getitem__: 2) equals: 0.
-	"...and both @requires_resource-decorated tests skipped."
-	self assert: (result @env1:__getitem__: 3) equals: 2
+	"...the two @requires_resource('cpu') tests skipped, the
+	@requires_resource('network') test stacked on @unittest.skip skipped by
+	that, and the two that need network AND cpu skipped for cpu, whichever
+	comes first; the plain one-decorator network test ran."
+	self assert: (result @env1:__getitem__: 3) equals: 5
 
 ]
 
