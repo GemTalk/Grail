@@ -137,7 +137,7 @@ class check_warnings:
         return False
 
 
-class check_no_resource_warning:
+class _NoResourceWarningCheck:
     def __init__(self, testcase):
         self.testcase = testcase
 
@@ -146,6 +146,15 @@ class check_no_resource_warning:
 
     def __exit__(self, *exc):
         return False
+
+
+def check_no_resource_warning(testcase):
+    # A function, as CPython's is (a contextmanager), so that a test class
+    # that binds it as an attribute -- test_logging's
+    # ``check_no_resource_warning = warnings_helper.check_no_resource_warning''
+    # -- gets the test case as ``testcase'' when it calls
+    # ``self.check_no_resource_warning()''.  A class there was never bound.
+    return _NoResourceWarningCheck(testcase)
 
 
 @contextlib.contextmanager

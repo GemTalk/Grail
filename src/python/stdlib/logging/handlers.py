@@ -886,6 +886,13 @@ class SysLogHandler(logging.Handler):
         self.createSocket()
 
     def _connect_unixsocket(self, address):
+        # GRAIL: Grail's socket has no Unix domain sockets (no AF_UNIX).
+        # Raise the OSError a connect to a missing syslogd raises, which
+        # createSocket ignores, rather than an AttributeError.
+        if not hasattr(socket, 'AF_UNIX'):
+            import errno
+            raise OSError(errno.EAFNOSUPPORT,
+                          'Unix domain sockets are not supported in Grail')
         use_socktype = self.socktype
         if use_socktype is None:
             use_socktype = socket.SOCK_DGRAM

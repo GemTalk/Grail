@@ -51,6 +51,20 @@ import weakref
 MAXIMUM_SELECT_TIMEOUT = 24 * 3600
 
 from asyncio import exceptions as _exceptions
+import sys as _sys
+
+
+def _submodule(name):
+    """One of asyncio's modules that import this one (futures, tasks,
+    base_events, timeouts), so it imports them at the call rather than at the
+    top.  A loaded one comes from sys.modules: CPython's loop imported them at
+    the top and never looks the package up at the call, so it keeps working
+    while a caller has set sys.modules['asyncio'] to None (test_logging does,
+    to make a record without asyncio)."""
+    module = _sys.modules.get('asyncio.' + name)
+    if module is None:
+        module = __import__('asyncio.' + name, fromlist=[name])
+    return module
 
 # The loop currently RUNNING, and the loop merely SET for this session.  Two
 # separate facts: get_running_loop() must raise when nothing is running even if
@@ -316,7 +330,7 @@ class EventLoop(AbstractEventLoop):
     # --- objects ----------------------------------------------------------
 
     def create_future(self):
-        from asyncio import futures
+        futures = _submodule('futures')
         return futures.Future(loop=self)
 
     def create_task(self, coro, name=None, context=None):
@@ -325,7 +339,7 @@ class EventLoop(AbstractEventLoop):
         # ``loop.set_task_factory(asyncio.eager_task_factory)`` silently do
         # nothing rather than fail.  test_taskgroups' whole
         # TestEagerTaskTaskGroup class does exactly that.
-        from asyncio import tasks
+        tasks = _submodule('tasks')
         factory = self._task_factory
         if factory is None:
             return tasks.Task(coro, loop=self, name=name, context=context)
@@ -382,7 +396,7 @@ class EventLoop(AbstractEventLoop):
         ThreadPoolExecutor when None -- and answer an asyncio future for it.
         The worker hands its result back through call_soon_threadsafe."""
         import concurrent.futures
-        from asyncio import futures
+        futures = _submodule('futures')
         self._check_closed()
         if executor is None:
             executor = self._default_executor
@@ -410,7 +424,7 @@ class EventLoop(AbstractEventLoop):
         that the executor will be given an unlimited amount of time.
         """
         import threading
-        from asyncio import timeouts
+        timeouts = _submodule('timeouts')
         self._executor_shutdown_called = True
         if self._default_executor is None:
             return
@@ -430,7 +444,7 @@ class EventLoop(AbstractEventLoop):
             thread.join()
 
     def _do_shutdown(self, future):
-        from asyncio import futures
+        futures = _submodule('futures')
         try:
             self._default_executor.shutdown(wait=True)
             if not self.is_closed():
@@ -475,7 +489,8 @@ class EventLoop(AbstractEventLoop):
         ``loop.run_until_complete(main())`` work at all -- a bare coroutine has
         nothing to drive it.
         """
-        from asyncio import base_events, tasks
+        base_events = _submodule('base_events')
+        tasks = _submodule('tasks')
         self._check_closed()
         future = tasks.ensure_future(future, loop=self)
         # base_events._run_until_complete_cb, by IDENTITY, as CPython adds it:

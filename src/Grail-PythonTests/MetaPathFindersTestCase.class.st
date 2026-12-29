@@ -44,9 +44,16 @@ MetaPathFindersTestCase >> assertAll: keys [
 MetaPathFindersTestCase >> setUp [
 	"Load the fixture and run every check.  The fixture installs and removes
 	its finders inside each check (a context manager restores sys.meta_path),
-	so nothing it does outlives this method."
+	so nothing it does outlives this method.
+
+	grail_stdlib_module_is_not_shadowable empties ``traceback'' from
+	sys.modules and imports it again.  The framework deploy keeps traceback
+	deployed (logging imports it), and the par.10.5 guard refuses that
+	re-import of a deployed module, so it is un-registered in this session
+	first, as the tests that rebuild re do."
 
 	| mods testModule |
+	self ___unregisterDeployedModule___: 'traceback'.
 	mods := importlib @env1:modules.
 	mods removeKey: #'meta_path_finders' ifAbsent: [].
 	testModule := importlib

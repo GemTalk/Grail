@@ -288,17 +288,20 @@ def error_accepts_exc_info():
             'ValueError: boom' in line)
 
 
-def error_ignores_unsupported_keywords():
-    # stack_info/stacklevel/extra are accepted and ignored. Refusing them
-    # would reintroduce the same failure for a field nobody would have seen.
+def error_honours_stack_info_and_extra():
+    # As in CPython: stack_info appends the caller's stack, stacklevel is
+    # accepted, and extra's keys become attributes of the record.  Answers the
+    # message line and the line that opens the stack, which name no file.
     log = logging.getLogger('exc.kw2')
     log.handlers = []
     log.propagate = False
     _reset_captured()
-    log.addHandler(CapturingHandler())
+    handler = CapturingHandler()
+    handler.setFormatter(logging.Formatter(logging.BASIC_FORMAT + ' a=%(a)s'))
+    log.addHandler(handler)
     log.setLevel(logging.DEBUG)
     log.error('plain', stack_info=True, stacklevel=2, extra={'a': 1})
-    return list(_CAPTURED)
+    return _CAPTURED[0].split('\n')[:2]
 
 
 def exception_defaults_to_exc_info():
@@ -345,8 +348,9 @@ def exc_info_false_adds_nothing():
 
 
 def exc_info_true_outside_an_except_block():
-    # No exception is being handled, so there is nothing to append and the
-    # message must not gain a "NoneType: None" placeholder.
+    # No exception is being handled, so sys.exc_info() is (None, None, None),
+    # and CPython's formatter appends the "NoneType: None" that formatting it
+    # gives.
     log = logging.getLogger('exc.none')
     log.handlers = []
     log.propagate = False
@@ -354,7 +358,7 @@ def exc_info_true_outside_an_except_block():
     log.addHandler(CapturingHandler())
     log.setLevel(logging.DEBUG)
     log.error('nothing to report', exc_info=True)
-    return _CAPTURED[0]  # no "NoneType: None" placeholder
+    return _CAPTURED[0]
 
 
 def adapter_forwards_keywords():

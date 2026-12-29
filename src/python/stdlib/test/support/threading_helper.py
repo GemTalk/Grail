@@ -35,18 +35,63 @@ def requires_working_threading(*, module=False):
     return _passthrough
 
 
+# Upstream's, verbatim from 3.14.8: Grail's threading reports a thread's
+# uncaught exception through threading.excepthook, as CPython's does.
 class catch_threading_exception:
+    """
+    Context manager catching threading.Thread exception using
+    threading.excepthook.
+
+    Attributes set when an exception is caught:
+
+    * exc_type
+    * exc_value
+    * exc_traceback
+    * thread
+
+    See threading.excepthook() documentation for these attributes.
+
+    These attributes are deleted at the context manager exit.
+
+    Usage:
+
+        with threading_helper.catch_threading_exception() as cm:
+            # code spawning a thread which raises an exception
+            ...
+
+            # check the thread exception, use cm attributes:
+            # exc_type, exc_value, exc_traceback, thread
+            ...
+
+        # exc_type, exc_value, exc_traceback, thread attributes of cm no longer
+        # exists at this point
+        # (to avoid reference cycles)
+    """
+
     def __init__(self):
         self.exc_type = None
         self.exc_value = None
         self.exc_traceback = None
         self.thread = None
+        self._old_hook = None
+
+    def _hook(self, args):
+        self.exc_type = args.exc_type
+        self.exc_value = args.exc_value
+        self.exc_traceback = args.exc_traceback
+        self.thread = args.thread
 
     def __enter__(self):
+        self._old_hook = threading.excepthook
+        threading.excepthook = self._hook
         return self
 
-    def __exit__(self, *exc):
-        return False
+    def __exit__(self, *exc_info):
+        threading.excepthook = self._old_hook
+        del self.exc_type
+        del self.exc_value
+        del self.exc_traceback
+        del self.thread
 
 
 def start_threads(threads, unlock=None):
@@ -111,10 +156,10 @@ def run_concurrently(worker_func, nthreads=None, args=(), kwargs={}):
     If `worker_func` is a single callable, it is used for all threads.
     If it is a list of callables, each callable is used for one thread.
 
-    GRAIL: upstream re-raises through catch_threading_exception, which is a
-    stub here that never sees a worker's exception, so each worker records
-    its own and the first is re-raised after the join.  Grail's Thread takes
-    no ``kwargs=``, so the wrapper closes over args/kwargs instead.
+    GRAIL: upstream re-raises through catch_threading_exception.  Here each
+    worker records its own exception and the first is re-raised after the
+    join, which needs no hook.  Grail's Thread takes no ``kwargs=``, so the
+    wrapper closes over args/kwargs instead.
     """
     from collections.abc import Iterable
 
