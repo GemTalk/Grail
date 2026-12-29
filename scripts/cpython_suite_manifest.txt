@@ -1879,3 +1879,18 @@ test.test_pkgutil
 #
 #   225t 0F 0E 39 skip [225t 1 skip], 61 s
 test.test_json
+
+# --- test_logging (added 2026-12-29) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own logging package:
+# config.py is 3.14.8's, handlers.py has one GRAIL edit (a SysLogHandler on a
+# Unix socket raises OSError, as Grail's socket has no AF_UNIX), and
+# __init__.py has the GRAIL edits that keep logging's configuration per
+# session when it is deployed (#3495).  It replaces Grail's own minimal
+# logging and its logging.config stub.  Skipped: the Unix-socket handlers
+# (6), subprocess (9), _multiprocessing (4), IPv6 (3), os.fork, os.mkfifo,
+# the walltime-resource test_race, and the Windows event log.
+# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   276t 0F 0E 26 skip [276t 3 skip], 87 s
+test.test_logging

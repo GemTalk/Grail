@@ -20,8 +20,8 @@ concurrent ones.
 
 import os
 
-__all__ = ['cpu_count', 'Pool', 'Process', 'Pipe', 'pool', 'get_context',
-           'allow_connection_pickling', 'get_start_method',
+__all__ = ['cpu_count', 'Pool', 'Process', 'Pipe', 'Manager', 'pool',
+           'get_context', 'allow_connection_pickling', 'get_start_method',
            'get_all_start_methods', 'set_start_method']
 
 
@@ -67,6 +67,16 @@ def Pool(*args, **kwargs):
     raise OSError(
         'multiprocessing.Pool is not supported in Grail (no child '
         'processes); use multiprocessing.pool.ThreadPool, which runs inline')
+
+
+def Manager():
+    """Not supported -- a manager is a server PROCESS that holds shared
+    objects.  Importable, as in CPython, so that code which only names it
+    (logging.config's queue handlers, a ``mock.patch`` of it) works; calling
+    it is the decision to use processes, so that is where it fails."""
+    raise OSError(
+        'multiprocessing.Manager is not supported in Grail (no child '
+        'processes)')
 
 
 def Pipe(duplex=True):

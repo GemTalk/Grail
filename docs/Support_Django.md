@@ -82,8 +82,9 @@ either faithful CPython vendor copies or intentional Grail stubs:
 * `graphlib` — **vendor** (`TopologicalSorter`; the `GenericAlias`
   subscript sugar dropped, Grail's `types` has no `GenericAlias`).
   Django's migration/app dependency ordering uses it.
-* `logging.config` — **stub.**  `dictConfig` validates and records the
-  config; Grail's logging shim does the actual routing.
+* `logging.config` — **vendor** (CPython 3.14.8's, with `logging` itself).
+  `dictConfig` builds Django's handlers and filters; what it configures at
+  run time is the session's (#3495).
 * `email.*` — **vendor** (parseaddr / policy / header / charset / …);
   `django.http` and Werkzeug pull in the email package for header
   handling.

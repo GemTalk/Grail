@@ -28,7 +28,7 @@ see the deviation notes in the next section for what "partial" means.
 | Compression & Archiving | zlib (one-shot + streaming inflate), gzip (stream-only), zipfile (read), tarfile (read) | compression.zstd, bz2, lzma, zipfile/tarfile WRITE |
 | File Formats | csv, configparser, tomllib | netrc, plistlib |
 | Cryptographic Services | hashlib, hmac, secrets | — |
-| Generic OS Services | os, io (full file objects), time, logging (+config stub), platform, errno, ctypes (C data types only: CDLL raises OSError) | logging.handlers, ctypes FFI |
+| Generic OS Services | os, io (full file objects), time, logging (CPython's package, with config and handlers), platform, errno, ctypes (C data types only: CDLL raises OSError) | ctypes FFI |
 | Command-line Interface | argparse, getpass | optparse, fileinput, curses, cmd |
 | Concurrent Execution | threading (cooperative), queue, contextvars, _thread, subprocess (real, over GsHostProcess), concurrent.futures (stub), multiprocessing (ThreadPool only, inline) | sched |
 | Networking & IPC | socket, ssl, select, selectors, asyncio (stub), signal (stub) | mmap |
@@ -195,8 +195,10 @@ the same name):
    html.parser, quopri, and array shipped with the Django 5.2 and
    CPython-harness rounds, 2026-07; atexit with the pip long-tail round,
    2026-08.)
-4. **logging.handlers** (and real handler/formatter wiring behind the
-   logging.config stub) — extend the existing logging port.
+4. ~~**logging.handlers** and real handler/formatter wiring behind the
+   logging.config stub~~ — done: `logging.handlers` is CPython 3.14.8's
+   (#3457), and so are `logging` and `logging.config` (#3495), whose
+   configuration is per session when deployed.
 5. **smtplib / ftplib / xmlrpc** — only if a target
    library demands them; socket + ssl exist to build on.
    (http.cookiejar shipped 2026-08 with the kaggle/requests round: a

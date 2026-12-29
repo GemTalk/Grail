@@ -3353,16 +3353,15 @@ FlaskScaffoldingTestCase >> testLoggingErrorAcceptsExcInfo [
 ]
 
 { #category : 'Grail-Tests - logging' }
-FlaskScaffoldingTestCase >> testLoggingErrorIgnoresUnsupportedKeywords [
-	"stack_info, stacklevel and extra are accepted and ignored.
-	There is no call-stack introspection here to implement them
-	with, and refusing them would reintroduce the same class of
-	failure for the sake of a field nobody would have seen."
+FlaskScaffoldingTestCase >> testLoggingErrorHonoursStackInfoAndExtra [
+	"As in CPython: stack_info appends the caller's stack, stacklevel
+	is accepted, and extra's keys become attributes of the record.
+	Grail's own logging accepted all three and ignored them."
 
 	| mod |
 	mod := self loadFixture: 'use_logging'.
-	self assert: mod @env1:error_ignores_unsupported_keywords
-		equals: #('ERROR:exc.kw2:plain') asOrderedCollection
+	self assert: mod @env1:error_honours_stack_info_and_extra
+		equals: #('ERROR:exc.kw2:plain a=1' 'Stack (most recent call last):') asOrderedCollection
 
 ]
 
@@ -3402,13 +3401,15 @@ FlaskScaffoldingTestCase >> testLoggingExcInfoFromATriple [
 
 { #category : 'Grail-Tests - logging' }
 FlaskScaffoldingTestCase >> testLoggingExcInfoTrueOutsideExceptBlock [
-	"exc_info=True with no exception being handled appends
-	nothing -- not the 'NoneType: None' placeholder."
+	"exc_info=True with no exception being handled formats
+	sys.exc_info(), which is (None, None, None): CPython appends
+	'NoneType: None', and so does Grail now that its logging is
+	CPython's."
 
 	| mod |
 	mod := self loadFixture: 'use_logging'.
 	self assert: mod @env1:exc_info_true_outside_an_except_block
-		equals: 'ERROR:exc.none:nothing to report'
+		equals: 'ERROR:exc.none:nothing to report' , (String with: Character lf) , 'NoneType: None'
 
 ]
 

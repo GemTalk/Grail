@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
-| P3 | 52 | 2 | 2 | 56 |
+| P3 | 52 | 3 | 1 | 56 |
 | P4 | 62 | 12 | 1 | 75 |
-| **In-scope** | **234** | **18** | **3** | **255** |
+| **In-scope** | **234** | **19** | **2** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **252 are wired into the harness** (P1 90 · P2 34 · P3 54 · P4 74) and **234 of those score OK**.
+Of the 255 in-scope modules, **253 are wired into the harness** (P1 90 · P2 34 · P3 55 · P4 74) and **234 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -356,7 +356,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
 | ✅ | `test_json` | json package (vendored) — pure-Python. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
-|  | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
+| ❗ | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
 | ✅ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
 | ✅ | `test_ntpath` | ntpath — pure Windows path-string operations. |
 | ✅ | `test_optparse` | optparse — pure (legacy CLI). |
@@ -870,6 +870,8 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_inspect` FAIL, 363 tests: 1 failed, 0 errors, 53 skipped
 - `test.test_unittest.test_break` SKIP, 48 tests: 0 failed, 0 errors, 48 skipped
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
+
+Wired, but not on the board until the next nightly measures them: `test_logging`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list
