@@ -673,7 +673,7 @@ Enum class >> ___grailBuildMembers: cls names: attrNames [
 	dynHolder @env0:isNil ifFalse: [
 		#(#'__str__' #'__repr__' #'__format__') @env0:do: [:sym | | v |
 			(allNames @env0:includes: sym) ifFalse: [
-				v := dynHolder @env0:dynamicInstVarAt: sym.
+				v := Enum ___grailOwnHolderValue: dynHolder at: sym.
 				((v isKindOf: BoundMethod)
 					or: [(v isKindOf: UnboundMethod)
 					or: [v isKindOf: ExecBlock]]) ifTrue: [
@@ -2707,12 +2707,19 @@ Enum class >> ___grailGnvValueHook: cls [
 	``_generate_next_value_'' as a value -- a function or a staticmethod,
 	which CPython calls alike -- or nil (#3035).  A nearer def wins."
 
-	| hook |
+	| hook fn |
 	hook := self ___grailValueHook: cls named: '_generate_next_value_'
 		unlessCompiled: #(#'_generate_next_value_:_:_:')
 		classSide: #(#'_generate_next_value_:_:_:_:').
 	hook @env0:isNil ifTrue: [^ nil].
-	^ self ___grailUnwrapStatic: (hook @env0:at: 2)
+	fn := self ___grailUnwrapStatic: (hook @env0:at: 2).
+	"The staticmethod ___grailBuildMembers:names: stores in each enum's dict
+	for a COMPILED gnv -- a base's, which a subclass's dict holds too, as in
+	CPython -- is that def, which the compiled path calls."
+	((fn isKindOf: UnboundMethod)
+		and: [#(#'_generate_next_value_:_:_:' #'_generate_next_value_:_:_:_:')
+			@env0:includes: fn @env0:selector]) ifTrue: [^ nil].
+	^ fn
 
 ]
 
@@ -4206,6 +4213,20 @@ Enum class >> ___grailOwnClassAttr: cls named: aString [
 ]
 
 { #category : 'Grail-Enum Metaclass' }
+Enum class >> ___grailOwnHolderValue: aHolder at: sym [
+	"aHolder's value for sym, unless the MRO merge COPIED it there from a
+	secondary base (GrailClassAttrHolder >> ___isInherited___:): a mixin's
+	attribute is not the enum body's own.  ``class Creature(DataMixin,
+	Enum)'' holds the dataclass's generated __repr__ that way."
+
+	([aHolder @env0:___isInherited___: sym]
+		@env0:on: AbstractException do: [:e | e @env0:return: false])
+			ifTrue: [^ nil].
+	^ aHolder @env0:dynamicInstVarAt: sym
+
+]
+
+{ #category : 'Grail-Enum Metaclass' }
 Enum class >> ___grailOwnHookValue: cls named: sym [
 	"The value cls's own class body bound to sym as a class attribute, or nil:
 	the accessor pair ClassDefAst compiles for it ('Grail-Class Attrs'), or
@@ -4223,7 +4244,7 @@ Enum class >> ___grailOwnHookValue: cls named: sym [
 		ifTrue: [cls @env0:perform: #___dynInstVars___ env: 1]
 		ifFalse: [nil].
 	holder == nil ifTrue: [^ nil].
-	^ holder @env0:dynamicInstVarAt: sym
+	^ self ___grailOwnHolderValue: holder at: sym
 
 ]
 

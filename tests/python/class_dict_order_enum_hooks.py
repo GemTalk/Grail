@@ -299,6 +299,39 @@ check('a _generate_next_value_ def in a body that reads vars()',
       gnv_beside_vars, ('x0', 'y1'))
 
 
+def gnv_def_inherited_twice():
+    class Base(Enum):
+        @staticmethod
+        def _generate_next_value_(name, start, count, last):
+            return count * 10
+
+    class Mid(Base):
+        pass
+
+    class Leaf(Mid):
+        a = auto()
+        b = auto()
+    return Leaf.a.value, Leaf.b.value
+
+check('a gnv def two enum classes up', gnv_def_inherited_twice, (0, 10))
+
+
+def dataclass_mixin_repr():
+    from dataclasses import dataclass
+
+    @dataclass
+    class Mixin:
+        size: str
+        legs: int
+
+    class Creature(Mixin, Enum):
+        DOG = ('medium', 4)
+    return repr(Creature.DOG)
+
+check("a dataclass mixin's __repr__ is not the enum's own",
+      dataclass_mixin_repr, "<Creature.DOG: size='medium', legs=4>")
+
+
 def member_twice():
     class D(Enum):
         a = 1

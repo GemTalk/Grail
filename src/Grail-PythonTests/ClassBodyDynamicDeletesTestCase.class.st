@@ -18,7 +18,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ClassBodyDynamicDeletesTestCase >> fixtureCheckCount [
 
-	^ 23
+	^ 24
 
 ]
 

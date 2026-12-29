@@ -7594,6 +7594,16 @@ Object class >> ___setNameOn___: aValue named: aSym [
 	(aValue ___respondsTo___: #'___set_name__:kw:') ifTrue: [
 		^ self ___runSetName___: [aValue ___set_name__: { self. attrName } kw: nil]
 			on: aValue named: attrName].
+	"...and a hook its class holds as a VALUE: ``__set_name__ = f'', or a def
+	of a class body that reads its locals(), which binds every def as a value
+	(#2840, #3035).  Asked only of a PythonInstance, after both probes miss."
+	((aValue isKindOf: PythonInstance)
+		and: [(aValue @env0:class ___dynamicClassAttr___: #'__set_name__') @env0:notNil])
+			ifTrue: [
+				^ self ___runSetName___: [
+						(aValue ___pyAttrLoad___: #'__set_name__')
+							___pyCallValue___: { self. attrName } kw: nil]
+					on: aValue named: attrName].
 	^ self
 
 ]

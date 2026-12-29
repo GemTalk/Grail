@@ -787,6 +787,31 @@ ClassDefAst >> ___classBodyDefines___: aSelector [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___classBodyDefinesOrBindsDef___: aSelector [
+	"___classBodyDefines___:, or a def of aSelector the body binds as a VALUE
+	(___classBodyValueBindings___) that no later statement unbinds.  Such a
+	def is no method of the class, but its name is in the namespace all the
+	same, which is what CPython's __eq__ / __hash__ rule asks about: every
+	def of a body that reads its locals() is one (#2840, #3035)."
+
+	| values unbinds |
+	(self ___classBodyDefines___: aSelector) ifTrue: [^ true].
+	body isNil ifTrue: [^ false].
+	values := self ___classBodyValueBindings___.
+	values isEmpty ifTrue: [^ false].
+	body body doWithIndex: [:stmt :pos |
+		((stmt isKindOf: FunctionDefAst)
+			and: [stmt name notNil
+			and: [stmt name asSymbol == aSelector
+			and: [values includes: stmt]]]) ifTrue: [
+				unbinds isNil ifTrue: [unbinds := self ___classBodyUnbindPositions___].
+				(unbinds at: stmt ___mangledName___ asSymbol otherwise: 0) > pos
+					ifFalse: [^ true]]].
+	^ false
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___classBodyDefSelfAliasNames___ [
 	"The names a class body rebinds TO THEMSELVES where the name is already a
 	def of that body -- ``plain = plain''.  Answer them as an IdentitySet.
@@ -6729,7 +6754,7 @@ ClassDefAst >> ___unhashableByClassBody___ [
 	defines __eq__ and must stay hashable (CPython exceptions are)."
 
 	| hashAttr namesAssigned |
-	(self ___classBodyDefines___: #'__hash__') ifTrue: [^ false].
+	(self ___classBodyDefinesOrBindsDef___: #'__hash__') ifTrue: [^ false].
 	"``__hash__ = some_sibling_method'' is a real hash function.  It does NOT
 	appear in classBodyAttributes -- that deliberately excludes sibling-method
 	aliases, which are compiled as delegating METHODS instead -- so without this
@@ -6755,7 +6780,7 @@ ClassDefAst >> ___unhashableByClassBody___ [
 	"No __hash__ in the body at all -- unhashable iff __eq__ is there, whether
 	as a def or as an assignment (CPython only asks whether the name is in the
 	class namespace)."
-	(self ___classBodyDefines___: #'__eq__') ifTrue: [^ true].
+	(self ___classBodyDefinesOrBindsDef___: #'__eq__') ifTrue: [^ true].
 	^ (namesAssigned detect: [:p | p key == #'__eq__'] ifNone: [nil]) notNil
 
 ]

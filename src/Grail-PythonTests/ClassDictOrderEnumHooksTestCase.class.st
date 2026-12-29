@@ -13,7 +13,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ClassDictOrderEnumHooksTestCase >> fixtureCheckCount [
 
-	^ 22
+	^ 24
 
 ]
 

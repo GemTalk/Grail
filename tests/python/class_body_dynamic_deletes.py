@@ -414,6 +414,29 @@ check('dunder defs a delete takes back', dunder_deletes,
       (False, False, False, True, 3))
 
 
+def dunder_protocols():
+    # a def __eq__ bound as a value still clears __hash__, and a def
+    # __set_name__ bound as a value still runs
+    class E:
+        def __eq__(self, o):
+            return True
+        vars()
+
+    class D:
+        def __set_name__(self, owner, name):
+            self.name = name
+        def __get__(self, inst, owner=None):
+            return 'got ' + self.name
+        locals()
+
+    class C:
+        a = D()
+    return E.__hash__ is None, E() == 1, C().a
+
+check('__eq__ and __set_name__ defs bound as values', dunder_protocols,
+      (True, True, 'got a'))
+
+
 # --- bodies this does not reach ---------------------------------------------
 
 def method_locals_only():
