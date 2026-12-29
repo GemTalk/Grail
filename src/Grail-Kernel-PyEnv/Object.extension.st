@@ -6250,16 +6250,13 @@ Object class >> ___moduleAttrIdentityTable___ [
 		AttributeError, which test_pyclbr's check of sre_parse reads."
 		t @env0:at: #'NamedIntConstant' put: #('_NamedIntConstant' 're._constants').
 
-		"json.  CPython defines JSONDecodeError in the json.decoder SUBMODULE and
-		re-exports it from json, so its __module__ is 'json.decoder' even though
-		``json.JSONDecodeError'' is how most code names it."
-		t @env0:at: #'JSONDecodeError' put: #('JSONDecodeError' 'json.decoder').
+		"json is CPython's package; its accelerator _json defines these two types,
+		which json.scanner and json.encoder import as c_make_scanner and
+		c_make_encoder."
+		t @env0:at: #'PyJsonScanner' put: #('Scanner' '_json').
+		t @env0:at: #'PyJsonEncoder' put: #('Encoder' '_json').
 		"io.UnsupportedOperation: _iomodule.c sets its __module__ to io."
 		t @env0:at: #'UnsupportedOperation' put: #('UnsupportedOperation' 'io').
-		"JSONEncoder likewise lives in json.encoder upstream.  json>>initialize
-		builds it with PythonInstance ___subclass___:, so nothing else gives it a
-		module, and it answered AttributeError."
-		t @env0:at: #'JSONEncoder' put: #('JSONEncoder' 'json.encoder').
 
 		"enum.  These keep their CPython NAME already (the Smalltalk class is spelled
 		the same), and are here purely for __module__: they are defined in enum
@@ -6284,7 +6281,6 @@ Object class >> ___moduleAttrIdentityTable___ [
 		module in CPython, so that is the name it reports."
 		t @env0:at: #'os_path' put: #('posixpath' nil).
 		t @env0:at: #'html_entities' put: #('html.entities' nil).
-		t @env0:at: #'json_decoder' put: #('json.decoder' nil).
 		t @env0:at: #'sys__jit' put: #('sys._jit' nil).
 
 		t]
@@ -7012,7 +7008,7 @@ Object class >> ___pythonBuiltinExceptionNames___ [
 	in CPython's builtins module (``ValueError.__module__ == 'builtins'``).  The
 	authoritative inclusion list, matching CPython 3.14's builtins exactly, so
 	the Python compile dictionary's OTHER exception subclasses are excluded:
-	module exceptions (JSONDecodeError->json.decoder, UnsupportedOperation->io,
+	module exceptions (UnsupportedOperation->io,
 	ZlibError->zlib) and Grail control-flow internals (PythonBreak / PythonContinue
 	/ PythonReturn) must NOT be tagged 'builtins' nor exposed in builtins.
 
@@ -7065,7 +7061,7 @@ Object class >> ___pythonBuiltinTypeModule___ [
 	    same shape as the Grail-defined types — class-named and bound in the
 	    Python dict — and are matched the same identity-confirmed way, so
 	    ``ValueError.__module__`` / ``OSError.__module__`` report 'builtins'
-	    while a module exception (JSONDecodeError) or a user ``class E(ValueError)``
+	    while a module exception (UnsupportedOperation) or a user ``class E(ValueError)``
 	    (name not in the list) is not.
 
 	Everything else answers nil and MUST keep its own __module__ (user classes,
@@ -7092,7 +7088,9 @@ Object class >> ___pythonBuiltinTypeModule___ [
 	defines in builtins: pickle binds them as module globals (_TUPLE_ITER =
 	type(iter(())), _ModuleType), and a module scan
 	that asks each global class for its __module__, as test_pyclbr's does,
-	raised AttributeError on the first one."
+	raised AttributeError on the first one.  json's encoder names an object's
+	type by its __module__ and __qualname__ too, in the note it adds (``when
+	serializing module object'')."
 	((#( #bool #bytearray #bytes #complex #dict #enumerate #float #frozenset
 		#int #list #mappingproxy #memoryview #object #property #range #set #slice
 		#str #tuple #type #NoneType #ellipsis #NotImplementedType

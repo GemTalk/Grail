@@ -1336,8 +1336,7 @@ importlib class >> ___namespacePortionsFor___: aName [
 importlib class >> ___parentEntriesIfPackage___: aName [
 	"The directories a dotted name's module is looked for in: the loaded
 	parent's __path__, as an Array of strings -- empty when that __path__ is,
-	as json's is (``json class >> ___isPythonPackage___''), and when the
-	parent has none, being a module and not a package, so that nothing is a
+	and when the parent has none, being a module and not a package, so that nothing is a
 	submodule of it (___parentIsNoPackage___:).  Nil for a top-level name and
 	for a parent that is not loaded: the resolvers then search their roots
 	instead (___moduleNameToPath___:)."
@@ -1757,12 +1756,12 @@ importlib class >> lookupModule: aName [
 	"Look up a module by name: the session registry first -- a HIT
 	validated against the repository, see ___moduleEntryIsLive___: --
 	then a lazy fallback for pure-Smalltalk builtin modules (socket, grail,
-	_weakref, json.decoder, ...) resolved from the symbol list.  The
+	_weakref, html.entities, ...) resolved from the symbol list.  The
 	registry is SESSION-LOCAL (SessionTemps); the old committed
 	classInstVar accumulated builtin registrations at install time, so
 	fresh sessions found them without this fallback.  Dotted aliases
-	(json.decoder) retry with dots mapped to underscores (the
-	json_decoder class).  Returns the module instance or nil."
+	(html.entities) retry with dots mapped to underscores (the
+	html_entities class).  Returns the module instance or nil."
 
 	| sym found absent classKey cls inst pmDict pmCls |
 	"The registry first: ___registeredModule___:ifAbsent: answers a live entry,
@@ -1789,7 +1788,7 @@ importlib class >> lookupModule: aName [
 	"A vendored .py SHADOWS the Smalltalk builtin of the same name --
 	the old committed registry expressed this by never containing
 	fractions/heapq/etc.; here the filesystem probe expresses it
-	directly.  (Seeded registry entries above still win: math, json,
+	directly.  (Seeded registry entries above still win: math, io,
 	... are seeded by initializeBuiltinModules.)"
 	(self ___moduleNameToPath___: aName) @env0:notNil ifTrue: [^ nil].
 	"Backend-managed C-extension stand-ins (_sre, _statistics, ...)

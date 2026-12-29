@@ -211,7 +211,8 @@ sys class >> initializeBuiltinModules [
 		IPv4Interface, ip_network() strictness and address arithmetic the
 		hand-written Smalltalk module never had."
 		@env0:at: #datetime 	put: datetime 	instance;
-		@env0:at: #json 		put: json 		instance;
+		"json deliberately NOT seeded: ``import json'' resolves to CPython's
+		json package (src/python/stdlib/json), over the native _json."
 		@env0:at: #io 			put: io 		instance;
 		@env0:at: #enum 		put: enum 		instance;
 		"fractions deliberately NOT seeded: ``import fractions`` resolves
@@ -1809,9 +1810,9 @@ sys >> initialize_runtime_info [
 	files, so BuiltinImporter and _imp.is_builtin refused zlib, json and every
 	other module whose own spec says built-in (#3448)."
 	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
-		'_grail_openssl'. '_random'. '_socket'. '_subprocess'. '_thread'.
-		'_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'. 'enum'.
-		'functools'. 'gemstone'. 'grail'. 'html'. 'io'. 'json'. 'math'.
+		'_grail_openssl'. '_json'. '_random'. '_socket'. '_subprocess'.
+		'_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
+		'enum'. 'functools'. 'gemstone'. 'grail'. 'html'. 'io'. 'math'.
 		'numbers'. 'os'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
 	"CPython's ``sys.stdlib_module_names'' is a BUILD-TIME CONSTANT compiled into
