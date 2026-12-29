@@ -1858,10 +1858,11 @@ test.test_queue
 # iter_modules listed nothing in a zip archive and took a bytes path as a
 # list of directories.  That scored 21t 2F 12E.  pkgutil.py is now CPython
 # 3.14.8's too, with the two Grail changes its header describes.
-# test_name_resolution imports logging.handlers, which Grail lacks (#3457).
-# Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+# test_name_resolution imports logging.handlers, which Grail lacked until
+# #3457 (it scored 21t 0F 1E).  Measured on Darwin arm64 (CPython 3.14.8's
+# count in brackets):
 #
-#   pkgutil  21t 0F 1E [21t], 15 s
+#   pkgutil  21t 0F 0E [21t], 16 s
 test.test_pkgutil
 
 # --- test_json (added 2026-12-28) ---
