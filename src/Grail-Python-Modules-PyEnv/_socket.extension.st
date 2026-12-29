@@ -110,6 +110,11 @@ _socket >> _getaddrinfo: positional kw: kwargs [
 	(family @env0:= 0 @env0:or: [family @env0:= 2 @env0:or: [family @env0:= inet6]]) ifFalse: [
 		^ gaierror ___signalNew___: { self @env0:at: #EAI_FAMILY . 'ai_family not supported' } kw: nil].
 
+	"The name the resolver takes: a host that is not ASCII is IDNA-encoded
+	(_grail_socket_args.lookup_name, #3561)."
+	(host @env0:isNil @env0:or: [host @env0:== None]) ifFalse: [
+		host := PyRawSocket ___socketArgs___: #'lookup_name' with: { host . 'getaddrinfo' }].
+
 	"A port given as a service name resolves; None means 0.  A str must
 	encode as UTF-8 (one with a lone surrogate is a PyStrSurrogate, whose
 	encode raises as CPython's does), and bytes are taken as ASCII."
@@ -328,48 +333,65 @@ _socket >> getdefaulttimeout [
 _socket >> gethostbyaddr: addr [
 	"``(hostname, aliaslist, ipaddrlist)'' for an address."
 
-	| name |
-	name := [GsSocket @env0:getHostNameByAddress: addr @env0:asString]
+	| host name |
+	host := PyRawSocket ___socketArgs___: #'lookup_name' with: { addr . 'gethostbyaddr' }.
+	name := [GsSocket @env0:getHostNameByAddress: host]
 		@env0:on: Error do: [:e | e @env0:return: nil].
 	name @env0:isNil ifTrue: [
 		^ herror ___signal___:
-			('[Errno 1] Unknown host: ' @env0:, addr @env0:asString)].
+			('[Errno 1] Unknown host: ' @env0:, host)].
 	"A tuple of (str, list, list), as CPython's: socket.getfqdn inserts into
 	the alias list, which a bare Array refused (CPython's http.server calls
 	getfqdn when it binds)."
 	^ tuple @env0:withAll: {
 		name @env0:asString .
 		list @env0:withAll: #() .
-		list @env0:withAll: { addr @env0:asString } }
+		list @env0:withAll: { host } }
 
 ]
 
 { #category : 'Grail-Queries' }
 _socket >> gethostbyname_ex: aName [
 	"``(hostname, aliaslist, ipaddrlist)''.  GsSocket resolves to addresses
-	but reports no aliases, so the alias list is honestly empty."
+	but reports no aliases, so the alias list is honestly empty.  A name that
+	is not ASCII is looked up, and answered, IDNA-encoded (#3561).
 
-	| addrs |
-	addrs := [GsSocket @env0:getHostAddressesByName: aName @env0:asString]
+	CPython asks for AF_INET only.  GsSocket answers the IPv6 addresses too,
+	and an IPv4 one once per socket type, so each is taken once; for
+	an IPv6 address it answers 127.0.0.1 as well, where CPython finds nothing."
+
+	| host addrs ipv4 |
+	host := PyRawSocket ___socketArgs___: #'lookup_name' with: { aName . 'gethostbyname_ex' }.
+	addrs := [GsSocket @env0:getHostAddressesByName: host]
 		@env0:on: Error do: [:e | e @env0:return: nil].
-	(addrs @env0:isNil @env0:or: [addrs @env0:isEmpty]) ifTrue: [
+	ipv4 := OrderedCollection @env0:new.
+	(addrs @env0:isNil @env0:or: [host @env0:includes: $:]) ifFalse: [
+		addrs @env0:do: [:a | | s |
+			s := a @env0:asString.
+			((s @env0:includes: $:) @env0:or: [ipv4 @env0:includes: s])
+				ifFalse: [ipv4 @env0:add: s]]].
+	ipv4 @env0:isEmpty ifTrue: [
 		^ gaierror ___signal___:
-			('[Errno -2] Name or service not known: ' @env0:, aName @env0:asString)].
+			('[Errno -2] Name or service not known: ' @env0:, host)].
 	^ tuple @env0:withAll: {
-		aName @env0:asString .
+		host .
 		list @env0:withAll: #() .
-		list @env0:withAll: (addrs @env0:collect: [:a | a @env0:asString]) }
+		list @env0:withAll: ipv4 }
 
 ]
 
 { #category : 'Grail-Queries' }
 _socket >> gethostbyname: aName [
-	| addr |
-	addr := [GsSocket @env0:getHostAddressByName: aName @env0:asString]
+	"The IPv4 address of a host.  A name that is not ASCII is looked up
+	IDNA-encoded (#3561)."
+
+	| host addr |
+	host := PyRawSocket ___socketArgs___: #'lookup_name' with: { aName . 'gethostbyname' }.
+	addr := [GsSocket @env0:getHostAddressByName: host]
 		@env0:on: Error do: [:e | e @env0:return: nil].
 	addr @env0:isNil ifTrue: [
 		^ gaierror ___signal___:
-			('[Errno -2] Name or service not known: ' @env0:, aName @env0:asString)].
+			('[Errno -2] Name or service not known: ' @env0:, host)].
 	^ addr @env0:asString
 
 ]
