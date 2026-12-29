@@ -3642,8 +3642,7 @@ PythonParser >> ___matchStatementReachFrom___: startTok [
 	| start stop |
 	(startTok notNil and: [startTok isName and: [startTok value = 'match']]) ifFalse: [^ nil].
 	start := tokens indexOf: startTok.
-	(start > 1 and: [(#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: start - 1) type) not])
-		ifTrue: [^ nil].
+	(self ___opensItsLine___: start) ifFalse: [^ nil].
 	start < tokens size ifFalse: [^ nil].
 	"Not ___endOfParseBy___:withErrorRules:, which refuses a star first: a
 	subject_expr can begin with one (``match *a, b: pass'').  The error is
@@ -3922,6 +3921,19 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 	other error, raised since.  An offset of 0 is the refusal's own."
 
 	^ numberRefusal notNil and: [(aSyntaxError dynamicInstVarAt: #'offset') ~= 0]
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___opensItsLine___: anIndex [
+	"Whether the token at anIndex opens its logical line, where CPython tries
+	a compound statement such as match_stmt.  After a semicolon only a simple
+	statement can follow, and a one-line suite is simple statements, so
+	``x = 1; match a'' and ``if x: match a'' are not match statements however
+	they continue (#3476)."
+
+	^ anIndex <= 1
+		or: [#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: anIndex - 1) type]
 
 ]
 
@@ -8071,10 +8083,13 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 	"CPython's invalid_match_stmt: ``match x'' and the end of the line is a
 	match statement missing its colon.  atMatchStatement decides by that
 	colon, so the line was read as the bare name ``match'' and then another
-	expression."
+	expression.  The rule is an alternative of match_stmt, which is tried
+	only where ``match'' opens its line: ``x = 1; match a'' is invalid syntax
+	at the ``a'', the second of two expressions (#3476)."
 	((lastStmt isKindOf: ExprAst) and: [(lastStmt value isKindOf: NameAst)
 		and: [(tokens at: position - 1) isName
-		and: [(tokens at: position - 1) value = 'match']]]) ifTrue: [
+		and: [(tokens at: position - 1) value = 'match'
+		and: [self ___opensItsLine___: position - 1]]]]) ifTrue: [
 			| saved |
 			saved := position.
 			([self parseMatchSubject. self peek notNil and: [self peek type == #NEWLINE]]
@@ -11134,7 +11149,12 @@ PythonParser >> parseMatchSubject [
 	all.  A starred subject that is not part of a tuple is no subject_expr.
 	``match *x:'' never reaches here, because atMatchStatement reads that line
 	as an expression statement (#3295); the check for a missing colon
-	(``match *x'' at the end of the line) does, and finds no subject."
+	(``match *x'' at the end of the line) does, and finds no subject.
+
+	The elements after the comma are optional, so a trailing comma ends the
+	subject before any token that cannot begin one, the end of the line
+	among them: ``match a,'' is a match statement missing its colon, as
+	``match a, b'' is (#3476)."
 
 	| first elts startTok |
 	startTok := self peek.
@@ -11145,7 +11165,7 @@ PythonParser >> parseMatchSubject [
 		^ first].
 	elts := Array with: first.
 	[self matchOp: ','] whileTrue: [
-		(self atOp: ':') ifTrue: [^TupleAst new
+		((self atOp: '*') or: [self ___canStartExpression___: self peek]) ifFalse: [^TupleAst new
 			elts: elts; ctx: self loadCtx;
 			from: startTok to: self lastToken ; yourself].
 		elts := elts copyWith: self parseMatchSubjectElement].
