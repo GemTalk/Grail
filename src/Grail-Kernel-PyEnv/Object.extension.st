@@ -20287,10 +20287,8 @@ Object >> ___pyAttrLoad___: aSym [
 				``module '?' has no attribute ...''.  That cost real time in the
 				package census -- an error naming no module is an error naming
 				nothing."
-				AttributeError ___signal___: 'module ''' @env0:,
-					((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: ['?'])
-						@env0:asString @env0:,
-					''' has no attribute ''' @env0:, s @env0:, ''''
+				AttributeError ___signal___: (self @env0:___missingAttrMessage___: s
+					moduleName: ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: ['?']))
 			].
 			^ AttributeError @env0:___callGetattrHook___: hook name: s obj: self
 		]

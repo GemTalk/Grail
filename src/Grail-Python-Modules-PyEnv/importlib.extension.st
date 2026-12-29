@@ -893,7 +893,7 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	each would need a Grail-side ModuleSpec that is more than the four-slot
 	facade importlib.py already ships."
 
-	| loader execM createM mod locs parentBinding unloaded unload |
+	| loader execM createM mod locs loading now unloaded unload |
 	loader := self ___specAttr___: aSpec named: #'loader'.
 	(loader == nil or: [loader == None]) ifTrue: [
 		locs := self ___specAttr___: aSpec named: #'submodule_search_locations'.
@@ -933,25 +933,29 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	``import pkg.module; 1/0'' leaves pkg.module and not pkg, and the next
 	``import pkg.module'' runs pkg's body again and raises again.  Grail left
 	pkg registered, so that next import answered the half-built package
-	(test_importlib's ParentModuleTests).  The binding registering made on the
-	parent goes too (___restoreParentBinding___:of:), as for a source file's
-	failed body.  The removal is at the raise, before any handler further out
-	runs, as CPython's is; a notification is not a failure and passes."
-	parentBinding := self @env0:___parentBindingOf___: aName.
-	self @env0:registerModule: aName with: mod.
+	(test_importlib's ParentModuleTests).  The parent package gets the module
+	after exec_module, as for a source file's body, so a failed one leaves
+	nothing there (#3507).  The removal is at the raise, before any handler
+	further out runs, as CPython's is; a notification is not a failure and
+	passes."
+	self @env0:registerModule: aName with: mod bindOnParent: false.
 	unloaded := false.
 	unload := [
 		unloaded := true.
 		self @env1:modules @env0:removeKey: aName ifAbsent: [].
-		self @env0:___clearSessionCachesFor___: aName.
-		self @env0:___restoreParentBinding___: parentBinding of: mod].
-	[[execM @env1:value: { mod } value: nil]
+		self @env0:___clearSessionCachesFor___: aName].
+	loading := self @env0:___loadingSubmodules___.
+	loading @env0:addLast: aName @env0:asString.
+	[[[execM @env1:value: { mod } value: nil]
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
 			unload @env0:value.
 			ex @env0:outer]]
-		@env0:ifCurtailed: [unloaded ifFalse: [unload @env0:value]].
-	^ (self @env1:lookupModule: aName) ifNil: [mod]
+		@env0:ifCurtailed: [unloaded ifFalse: [unload @env0:value]]]
+		@env0:ensure: [loading @env0:remove: aName @env0:asString ifAbsent: []].
+	now := (self @env1:lookupModule: aName) ifNil: [^ mod].
+	self @env0:___bindOnCurrentParent___: now named: aName.
+	^ now
 
 ]
 
