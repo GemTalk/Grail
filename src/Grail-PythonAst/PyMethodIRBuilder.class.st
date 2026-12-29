@@ -38,7 +38,8 @@ Class {
 		'definingModuleClass',
 		'doitScope',
 		'doitLeaves',
-		'doitLabel'
+		'doitLabel',
+		'doitCompileList'
 	]
 }
 
@@ -1335,6 +1336,16 @@ PyMethodIRBuilder >> definingModuleNode [
 ]
 
 { #category : 'doit' }
+PyMethodIRBuilder >> doitCompileList: aSymbolList [
+	"The compile list this doit's globals resolve in (globalNamed:): the
+	doit's own symbol list without its scope, which the doit composed when it
+	started, so its build does not compose another."
+
+	doitCompileList := aSymbolList
+
+]
+
+{ #category : 'doit' }
 PyMethodIRBuilder >> doitGlobalsVar [
 	"A read of the doit's ``___pyGlobals___'' handle -- the scope itself, which
 	the text names by that bare identifier -- or nil outside a doit that has
@@ -1552,7 +1563,12 @@ PyMethodIRBuilder >> globalNamed: aSymbol [
 	"The module instance of a function-local class's method (#2586), which the
 	class build writes as a name (CallAst class >> ___emitModuleInstanceOn___:)."
 	aSymbol == self class definingModuleName ifTrue: [^ self definingModuleNode].
-	assoc := importlib ___grailCompileSymbolList___ resolveSymbol: aSymbol.
+	"A doit's build composes the compile list once, not per global: a doit is
+	built while it runs, often in a loop, and composing the list is a fixed
+	cost the text's one compile pays once (plan P5.2, design section 5.3)."
+	assoc := (self isDoit
+		ifTrue: [doitCompileList ifNil: [doitCompileList := importlib ___grailCompileSymbolList___]]
+		ifFalse: [importlib ___grailCompileSymbolList___]) resolveSymbol: aSymbol.
 	assoc ifNil: [
 		Error signal: 'PyMethodIRBuilder: unknown global ' , aSymbol printString].
 	^ self setSourcePosition: (GsComVariableNode new

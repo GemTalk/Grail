@@ -2407,6 +2407,10 @@ ModuleAst >> ___irDoitBuilderIn___: aSymbolList label: aString [
 		SessionTemps current removeKey: #'___grailIRDoitNames___' ifAbsent: []].
 	b := PyMethodIRBuilder class: UndefinedObject selector: nil env: 1.
 	b beDoitOver: scope label: aString.
+	"The rest of the doit's list is the compile list its text resolves its
+	globals in (symbolListForModuleScope:), composed when the doit was."
+	((aSymbolList isKindOf: SymbolList) and: [aSymbolList first == scope]) ifTrue: [
+		b doitCompileList: (aSymbolList copyFrom: 2 to: aSymbolList size)].
 	b sourceString: src fileName: AbstractNode ___sourceFilename___ line: 1.
 	savedFuture := CallAst futureAnnotations.
 	CallAst futureAnnotations: future.
@@ -2424,31 +2428,6 @@ ModuleAst >> ___irDoitBuilderIn___: aSymbolList label: aString [
 						b add: b returnNone]]]]
 		ensure: [CallAst futureAnnotations: savedFuture].
 	^ b
-
-]
-
-{ #category : 'Grail-IR doit' }
-ModuleAst >> ___irDoitCollectNamesIn___: aNode into: aSet parents: aDictionary [
-	"Add to aSet every String or Symbol held anywhere in aNode's subtree --
-	each NameAst's id, a def's or an alias's name, a ``global'' list -- as a
-	String, skipping each node's ``parent'' (whose index per class
-	aDictionary caches), as every such walk must.  A constant's string is
-	collected too, which costs a set entry and binds nothing."
-
-	| parentIndex |
-	aNode isNil ifTrue: [^ self].
-	(aNode isKindOf: CharacterCollection) ifTrue: [
-		aNode size <= 255 ifTrue: [aSet add: aNode asString].
-		^ self].
-	(aNode isKindOf: SequenceableCollection) ifTrue: [
-		aNode do: [:each | self ___irDoitCollectNamesIn___: each into: aSet parents: aDictionary].
-		^ self].
-	(aNode isKindOf: AbstractNode) ifFalse: [^ self].
-	parentIndex := aDictionary at: aNode class ifAbsent: [
-		aDictionary at: aNode class put: (aNode class allInstVarNames indexOf: #parent)].
-	1 to: aNode class instSize do: [:i |
-		i == parentIndex ifFalse: [
-			self ___irDoitCollectNamesIn___: (aNode instVarAt: i) into: aSet parents: aDictionary]]
 
 ]
 
@@ -2485,13 +2464,10 @@ ModuleAst >> ___irDoitLocalsOf___: aScope [
 	"The doit's locals for the IR predicates: the Python names of its scope's
 	slots (a reserved name's slot is ``___pyresv_<name>___''), as Strings --
 	those the doit spells (___irDoitNamesIn___:), which are the only ones a
-	predicate can ask about."
+	predicate can ask about.  Made with them, and memoized with them."
 
-	| locals |
-	locals := Set new.
-	(self ___irDoitNamesIn___: aScope) do: [:assoc |
-		locals add: (PyMethodIRBuilder doitLeafNameFor: assoc key) asString].
-	^ locals
+	self ___irDoitNamesIn___: aScope.
+	^ (SessionTemps current at: #'___grailIRDoitNames___') at: 4
 
 ]
 
@@ -2507,31 +2483,57 @@ ModuleAst >> ___irDoitMethodIn___: aSymbolList label: aString [
 { #category : 'Grail-IR doit' }
 ModuleAst >> ___irDoitNamesIn___: aScope [
 	"The associations of aScope the doit can name (plan P5.2, design section
-	5.3): its ``___pyGlobals___'' handle, the annotation slots, and the slot of
-	every name its source spells.  The text resolves only the names its
-	source references, so an exec into a big module's globals costs it
-	nothing per global; the IR's leaves and its predicates' locals are made
-	from this, not from every key of the scope.
+	5.3): its ``___pyGlobals___'' handle, the annotation slots, every name its
+	body binds (ensureModuleScope:'s slots) and every identifier its source
+	spells.  The text resolves only the names its source references, so an
+	exec into a big module's globals costs it nothing per global; the IR's
+	leaves and its predicates' locals are made from this, not from every key
+	of the scope.
+
+	The identifiers are read off the SOURCE (___irDoitSpelledNames___), which
+	over-counts -- a word in a string or a comment -- at the price of a set
+	entry, and is much cheaper than walking the tree.  A source that is not
+	plain ASCII, whose identifiers the parser normalizes, takes every key.
 
 	A spelled name whose Symbol does not exist cannot be a key of the scope,
 	so it is skipped without making the Symbol.  Memoized for the walk and
-	the build, which ask it in turn."
+	the build, which ask it in turn (whileCompilingDoitWithScope:do: drops
+	the memo)."
 
-	| names out key sym memo |
+	| spelled out memo add seen locals reserved |
 	memo := SessionTemps current at: #'___grailIRDoitNames___' otherwise: nil.
 	(memo notNil and: [(memo at: 1) == self and: [(memo at: 2) == aScope]])
 		ifTrue: [^ memo at: 3].
-	names := Set new.
-	self ___irDoitCollectNamesIn___: body into: names parents: IdentityKeyValueDictionary new.
-	#('___pyGlobals___' '__annotate__' '__conditional_annotations__' '__annotations__')
-		do: [:n | names add: n].
-	out := OrderedCollection new.
-	names do: [:n |
-		key := NameAst doitScopeNameFor: n.
-		sym := Symbol _existingWithAll: key asString.
-		sym notNil ifTrue: [
-			(aScope associationAt: sym otherwise: nil) ifNotNil: [:assoc | out add: assoc]]].
-	SessionTemps current at: #'___grailIRDoitNames___' put: { self. aScope. out }.
+	spelled := self ___irDoitSpelledNames___.
+	locals := Set new.
+	spelled isNil
+		ifTrue: [
+			out := aScope associations.
+			out do: [:assoc | locals add: (PyMethodIRBuilder doitLeafNameFor: assoc key) asString]]
+		ifFalse: [
+			out := OrderedCollection new.
+			seen := IdentitySet new.
+			"NameAst class >> doitScopeNameFor: and PyMethodIRBuilder class >>
+			doitLeafNameFor:, spelled out on Strings: they make a Symbol of
+			their argument, and a word of the source must not become one."
+			reserved := #('self' 'super' 'thisContext' 'nil' 'true' 'false').
+			add := [:n | | py key |
+				py := n isSymbol ifTrue: [n asString] ifFalse: [n].
+				py = '_' ifTrue: [py := '___unused___'].
+				key := (reserved includes: py)
+					ifTrue: ['___pyresv_' , py , '___']
+					ifFalse: [py].
+				(Symbol _existingWithAll: key) ifNotNil: [:sym |
+					(aScope associationAt: sym otherwise: nil) ifNotNil: [:assoc |
+						(seen includes: assoc) ifFalse: [
+							seen add: assoc.
+							out add: assoc.
+							locals add: py]]]].
+			spelled do: add.
+			(body variables ifNil: [#()]) do: add.
+			#('___pyGlobals___' '__annotate__' '__conditional_annotations__' '__annotations__')
+				do: add].
+	SessionTemps current at: #'___grailIRDoitNames___' put: { self. aScope. out. locals }.
 	^ out
 
 ]
@@ -2684,6 +2686,33 @@ ModuleAst >> ___irDoitScopeIn___: aSymbolList [
 	^ ((first isKindOf: SymbolDictionary) and: [first includesKey: #'___pyGlobals___'])
 		ifTrue: [first]
 		ifFalse: [nil]
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst >> ___irDoitSpelledNames___ [
+	"Every identifier-shaped word of this doit's source, as Strings, or nil
+	when the source is missing or not plain ASCII.  See ___irDoitNamesIn___:."
+
+	| src names start c v |
+	src := source.
+	src isNil ifTrue: [^ nil].
+	names := Set new.
+	start := nil.
+	1 to: src size + 1 do: [:i |
+		i > src size
+			ifTrue: [c := nil]
+			ifFalse: [
+				c := src at: i.
+				v := c codePoint.
+				v > 127 ifTrue: [^ nil]].
+		(c notNil and: [c == $_ or: [c isLetter or: [c isDigit]]])
+			ifTrue: [start isNil ifTrue: [start := i]]
+			ifFalse: [
+				start notNil ifTrue: [
+					(src at: start) isDigit ifFalse: [names add: (src copyFrom: start to: i - 1)].
+					start := nil]]].
+	^ names
 
 ]
 
