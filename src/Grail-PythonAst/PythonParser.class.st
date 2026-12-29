@@ -2201,6 +2201,21 @@ PythonParser >> ___expressionIsDueAt___: anIndex [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___expressionPrefixFrom___: start before: stop [
+	"Whether some run of tokens from start, short of stop, parses whole as an
+	expression: whether CPython's ``expression'' matches there, taking the
+	longest prefix that parses, where Grail's parse of the same tokens raises
+	at the first one it cannot take.  A ``:='' ends the run, as after a
+	``*'' (___invalidStarExpressionIn___:).  A lookahead on the way to an
+	error: nothing it parses counts."
+
+	^ self ___lookAheadAt___: start do: [
+		(self ___endOfLongestRunFrom___: start before: stop parsing: [
+			self ___withWalrus___: #leave do: [self parseExpression]]) notNil]
+
+]
+
 { #category : 'Grail-target validation' }
 PythonParser >> ___exprName___: aNode [
 	"CPython's _PyPegen_get_expr_name: the noun its SyntaxErrors use for an
@@ -2932,12 +2947,18 @@ PythonParser >> ___invalidStarExpressionIn___: aBlock [
 	operand.
 
 	When it fails with plain invalid syntax, the operand is read again as
-	CPython reads it there, as an EXPRESSION.  One that does not parse even
-	so is ``Invalid star expression'' (invalid_starred_expression), at the
-	token that stopped it: ``f(*)'', ``A[*:]'', ``[*(1:2)]''.  One that does
-	-- ``[*not x]'', where a display's star takes only a bitwise_or -- keeps
+	CPython reads it there, as an EXPRESSION.  One that parses --
+	``[*not x]'', where a display's star takes only a bitwise_or -- keeps
 	aBlock's own error, and a more specific error from either parse is the
-	one raised.  The second read happens only on the way to an error, so a
+	one raised.
+
+	One that does not parse even so is ``Invalid star expression''
+	(invalid_starred_expression, a bare ``*''), at the token that stopped it
+	-- ``f(*)'', ``A[*:]'', ``[*(1:2)]'' -- but only when no PREFIX of it
+	parses either.  CPython's ``'*' expression'' takes the longest prefix
+	that does, so in ``f(*b +)'' it has matched ``*b'', and the error is the
+	enclosing rule's: plain invalid syntax at the ``)'', which is aBlock's
+	own (#3511).  The second read happens only on the way to an error, so a
 	valid operand is parsed once."
 
 	| start |
@@ -2949,7 +2970,9 @@ PythonParser >> ___invalidStarExpressionIn___: aBlock [
 		failing: ``f(*x := 1)'' is invalid syntax at the ``:='' (#3454)."
 		[self ___withWalrus___: #leave do: [self parseExpression]] on: SyntaxError do: [:probe |
 			(self ___messageOf___: probe) = 'invalid syntax' ifFalse: [probe pass].
-			^ self ___resignalInvalidSyntax___: probe as: 'Invalid star expression'].
+			(self ___expressionPrefixFrom___: start
+				before: (self ___tokenIndexOfError___: probe) + 1)
+					ifFalse: [^ self ___resignalInvalidSyntax___: probe as: 'Invalid star expression']].
 		ex pass]
 
 ]
@@ -8806,8 +8829,21 @@ PythonParser >> parseCallArgList [
 					commaTok := self lastToken.
 					self advance.
 					"CPython's ``'*' expression'', which takes no walrus (#3454)."
-					starValue := self ___invalidStarExpressionIn___: [
-						self ___withWalrus___: false do: [self parseExpression]].
+					starValue := [self ___invalidStarExpressionIn___: [
+						self ___withWalrus___: false do: [self parseExpression]]]
+							on: SyntaxError do: [:ex |
+								"Plain invalid syntax: the operand failed, but a prefix of it
+								parsed (___invalidStarExpressionIn___:), so after a ``**''
+								invalid_arguments' first alternative has its starred list:
+								``f(**k, *b +)'' is iterable unpacking, from the comma to where
+								the tokenizer stands, the token that stopped it (#3511)."
+								((sawKwargsUnpack and: [pending isNil])
+									and: [(self ___messageOf___: ex) = 'invalid syntax']) ifFalse: [ex pass].
+								^ PythonParser ___signal___: SyntaxError
+									message: 'iterable argument unpacking follows keyword argument unpacking'
+									in: source
+									from: commaTok position
+									to: (tokens at: ((self ___tokenIndexOfError___: ex) min: tokens size)) endPosition].
 					(sawKwargsUnpack and: [pending isNil]) ifTrue: [
 						^ self ___syntaxError___:
 							'iterable argument unpacking follows keyword argument unpacking'
