@@ -351,6 +351,21 @@ Boolean >> ___and___: aBlock [
 
 ]
 
+{ #category : 'Grail-Calling' }
+Boolean >> ___bindsUnboundCallOf___: anUnboundMethod [
+	"``int.bit_length(True)'' is ``True.bit_length()'' in CPython: bool inherits
+	the method.  Boolean is no Integer, so int's compiled method ran on a
+	Boolean and sent it Integer's messages: ``int.__add__(True, 1)'' and
+	``int.__repr__(True)'' ended the program on a MessageNotUnderstood no
+	except catches, and ``int.conjugate(True)'' answered True where CPython
+	answers 1 (#3543).  Boolean answers int's methods itself, so the call is
+	made bound -- except for the names bool's own dict holds, whose int
+	version is not bool's: ___unboundSelfFor: runs those on the int."
+
+	^ anUnboundMethod ___isIntMethodBoolInherits___
+
+]
+
 { #category : 'Grail-Private' }
 Boolean >> ___intToBytes___: length _: byteorder _: signed [
 
@@ -375,6 +390,20 @@ Boolean >> ___or___: aBlock [
 	Otherwise, evaluate the block and return its value."
 
 	^ self ifTrue: [true] ifFalse: [aBlock value]
+
+]
+
+{ #category : 'Grail-Calling' }
+Boolean >> ___unboundSelfFor: aClass [
+	"The int this bool stands for, when int's own method is called with it:
+	``int.__and__(True, True)'' is 1 and ``int.__repr__(True)'' is '1' in
+	CPython, int's method on the int and not bool's (#3543).  int's other
+	methods never get here, because ___bindsUnboundCallOf___: makes those
+	calls bound."
+
+	(aClass == Integer or: [aClass == SmallInteger or: [aClass == LargeInteger]])
+		ifTrue: [^ self ifTrue: [1] ifFalse: [0]].
+	^ self
 
 ]
 
