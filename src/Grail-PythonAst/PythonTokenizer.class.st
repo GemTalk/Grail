@@ -2062,11 +2062,13 @@ PythonTokenizer >> tokenizeOperator [
 			ifTrue: [^ self ___invalidCharacter___: char].
 	next := self peek.
 
-	"Three-character operators  **= //= <<= >>= ... "
+	"Three-character operators  **= //= <<= >>= ...
+	There is no ``..='': CPython's lexer reads a dot, a dot and an ``='', so
+	an error there is placed on the token where the parse fails (#3519)."
   ( '*/<>.' includesValue: char) ifTrue:[
     next == char ifTrue:[
       third := self peekAt: 1 .
-      (third == $=  or:[  third == $. and:[ char == $. ]]) ifTrue:[
+      ((third == $= and: [char ~~ $.]) or:[  third == $. and:[ char == $. ]]) ifTrue:[
 		    | three |
 		    (three := Unicode7 new) add: char; add: next; add: third .
 			  self advance ; advance.
