@@ -16,6 +16,10 @@ import importlib.util
 import sys
 import unittest
 
+# CPython's import_helper imports unlink from os_helper at its top, and
+# test_import reads it from here.
+from .os_helper import unlink
+
 
 def import_module(name, deprecated=False, *, required_on=()):
     try:
