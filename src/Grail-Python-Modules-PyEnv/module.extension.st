@@ -1333,6 +1333,8 @@ module >> ___mergePublicAttrsFrom___: aModule [
 				nm := [iter __next__] @env0:on: StopIteration do: [:ex |
 					done := true. ex @env0:return: nil].
 				done ifFalse: [
+					((Python @env0:at: #builtins) @env0:___instance___)
+						___checkStarImportName___: nm of: aModule fromAll: true.
 					val := [aModule @env1:___pyAttrLoad___: nm @env0:asString @env0:asSymbol]
 						@env0:on: AttributeError do: [:ex | ex @env0:return: nil].
 					val == nil ifFalse: [
@@ -1421,7 +1423,17 @@ module >> ___mergePublicAttrsFrom___: aModule [
 							seen @env0:add: nm @env0:asSymbol.
 							importlib @env0:___bind:
 									(BoundMethod @env1:receiver: aModule selector: nm @env0:asSymbol)
-								onParent: self as: nm @env0:asSymbol]]]]]
+								onParent: self as: nm @env0:asSymbol]]]]].
+	"A NON-STRING KEY of X's namespace: ``globals()[b'x'] = v'' parks it apart
+	from the names (PyInstanceDict >> ___overflowSlot___), so no walk above sees
+	it, and the import skipped it.  CPython raises TypeError for it (#3509).
+	X.__dict__ lists such keys after the names, so the names are bound first,
+	as exec's star import binds them."
+	(aModule @env0:isKindOf: module) ifTrue: [
+		(PyModuleDict @env0:on: aModule) @env0:___overflow___ @env0:ifNotNil: [:d |
+			d @env0:keysDo: [:k |
+				((Python @env0:at: #builtins) @env0:___instance___)
+					___checkStarImportName___: k of: aModule fromAll: false]]]
 
 ]
 
