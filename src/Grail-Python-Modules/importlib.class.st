@@ -602,11 +602,14 @@ importlib class >> ___bind: aChildModule onParent: aParent as: anAttrName [
 	is an instance of a plain class, not of Grail's ``module'' -- and the two
 	stores below are module storage: SymbolDictionary slot plus dynamic instVar.
 	CPython's machinery does one thing here, ``setattr(parent, child, mod)'', so
-	a foreign parent gets exactly that and nothing else.  Guarded: binding a
-	child is a courtesy, and a parent that refuses attributes must not turn a
-	successful import into an error."
+	a foreign parent gets exactly that and nothing else: the builtin, so a
+	__setattr__ of its class runs and can refuse.  A direct store skipped it,
+	and a package that replaced itself with an object refusing attributes
+	still held the submodule (#3507).  Guarded: this runs at registration,
+	before any body, and an import that runs a body reports a refusal after
+	it (___bindOnCurrentParent___:named:)."
 	(aParent isKindOf: SymbolDictionary) ifFalse: [
-		^ [aParent @env1:___pyAttrStore___: sym put: aChildModule]
+		^ [(builtins ___instance___) @env1:setattr: aParent _: sym asString _: aChildModule]
 			on: AbstractException do: [:e | e return: nil]].
 	"Don't let a like-named submodule clobber a NATIVE parent module's
 	own attribute accessor.  ``html'' (Smalltalk html.gs) compiles an
@@ -706,6 +709,48 @@ importlib class >> ___bindBodySubmodulesOf___: aName [
 ]
 
 { #category : 'Grail-Module Registry' }
+importlib class >> ___bindOnCurrentParent___: aModule named: moduleName [
+	"Bind aModule -- what an import of moduleName answers once its body has
+	run -- on the package sys.modules holds for its parent NOW.  CPython's
+	_find_and_load_unlocked does ``setattr(sys.modules[parent], child,
+	module)'' after the load, and warns with ImportWarning when the parent
+	refuses the attribute.
+
+	registerModule:with: bound the module on its parent before the body ran,
+	which is not enough when the body replaced either of them in sys.modules:
+	a module that replaces itself (#3428) left the parent holding the module
+	it replaced, and a body that pops its PARENT and imports it again left
+	the new parent without it (#3507; test_import's
+	test_import_from_unloaded_package)."
+
+	| parts parentName child parent b |
+	parts := $. split: moduleName asString.
+	parts size > 1 ifFalse: [^ self].
+	parentName := '.' join: (parts copyFrom: 1 to: parts size - 1).
+	child := parts last.
+	parent := self @env1:modules at: parentName ifAbsent: [nil].
+	(parent isNil or: [parent == None]) ifTrue: [^ self].
+	"A parent that is not a module -- a meta-path finder's object, or a
+	package's replacement of itself -- gets setattr and nothing else, as in
+	___bind:onParent:as:, which registration called silently.  Here it is
+	the builtin, so a __setattr__ of the parent's class runs, as in CPython.
+	Its AttributeError is CPython's ImportWarning (test_import's
+	test_unwritable_module), and any other exception propagates."
+	(parent isKindOf: SymbolDictionary) ifFalse: [
+		b := builtins ___instance___.
+		^ [b @env1:setattr: parent _: child _: aModule]
+			on: AttributeError do: [:ex |
+				((Python at: #warnings) ___instance___)
+					@env1:warn: 'Cannot set an attribute on '
+						, (b @env1:repr: parentName) asString
+						, ' for child module ' , (b @env1:repr: child) asString
+					_: (Python at: #'ImportWarning').
+				ex return: nil]].
+	self ___bind: aModule onParent: parent as: child
+
+]
+
+{ #category : 'Grail-Module Registry' }
 importlib class >> ___bindOrphansOf___: aName on: aModule [
 	"Bind onto aModule, just registered as aName, each submodule of it
 	registered while no module of that name was in sys.modules, and forget
@@ -737,24 +782,6 @@ importlib class >> ___bindOrphansOf___: aName on: aModule [
 		child := orphans removeKey: k.
 		(mods at: k otherwise: nil) == child ifTrue: [
 			self ___bind: child onParent: aModule as: (k copyFrom: prefix size + 1 to: k size)]]
-
-]
-
-{ #category : 'Grail-Module Registry' }
-importlib class >> ___bindReplacement___: aModule named: moduleName [
-	"Bind aModule, which took moduleName's place in sys.modules while its body
-	ran, on moduleName's parent package: CPython's _find_and_load_unlocked
-	binds on the parent what _load_unlocked answered, and registerModule:with:
-	bound the module the body replaced."
-
-	| parts parent |
-	parts := $. split: moduleName asString.
-	parts size > 1 ifFalse: [^ self].
-	parent := self @env1:modules
-		at: ('.' join: (parts copyFrom: 1 to: parts size - 1))
-		ifAbsent: [nil].
-	(parent isNil or: [parent == None]) ifTrue: [^ self].
-	self ___bind: aModule onParent: parent as: parts last
 
 ]
 
@@ -12570,7 +12597,7 @@ importlib class >> ___moduleAfterBodyOf___: moduleName built: moduleInstance dep
 	does with _pydecimal.  The loader answered the module it built, so the
 	import that ran such a body bound the module it replaced, and only later
 	imports got the replacement (#3428).  The replacement goes on the parent
-	package too (___bindReplacement___:named:).
+	package too (___bindOnCurrentParent___:named:).
 
 	DEPLOYED is a cold build that records its canonical entry.  A warm bind of
 	it will not run the body, so nothing would replace the entry then.  When
@@ -12589,8 +12616,11 @@ importlib class >> ___moduleAfterBodyOf___: moduleName built: moduleInstance dep
 	now := self @env1:modules at: moduleName ifAbsent: [nil].
 	(now isNil or: [now == moduleInstance]) ifTrue: [
 		deployed ifTrue: [self ___forgetCanonicalRedirectOf___: moduleName].
+		"On the parent sys.modules holds now, which the body may have replaced
+		(#3507): registration bound the module on the one it found then."
+		now isNil ifFalse: [self ___bindOnCurrentParent___: moduleInstance named: moduleName].
 		^ moduleInstance].
-	self ___bindReplacement___: now named: moduleName.
+	self ___bindOnCurrentParent___: now named: moduleName.
 	deployed ifTrue: [
 		target := self ___otherNameOfModule___: now besides: moduleName.
 		target isNil
@@ -12623,7 +12653,7 @@ importlib class >> ___moduleAfterWarmBindOf___: moduleName instance: committedIn
 	replacement := self @env1:modules at: target ifAbsent: [nil].
 	(replacement isNil or: [replacement == None]) ifTrue: [^ committedInstance].
 	self @env1:modules at: moduleName put: replacement.
-	self ___bindReplacement___: replacement named: moduleName.
+	self ___bindOnCurrentParent___: replacement named: moduleName.
 	^ replacement
 
 ]
