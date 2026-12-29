@@ -184,6 +184,24 @@ importlib class >> ___allowVanished___: aModuleName while: aBlock [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___aModuleBodyIsBuilding___ [
+	"Is a module's body running now -- the innermost import on the stack --
+	and is it not ``__main__''?  docs/Persistent_Modules_and_Classes.md §4:
+	what a body makes, and what the code it calls makes, commits with the
+	module.  A program's ``__main__'' is the program, not a module being
+	built: what it does is the session's, whether or not it is on the stack
+	(an app's ``__main__'' runs its body every run).  Asked by
+	Object >> ___sessionLocalAttrAt___:put: (D15)."
+
+	| stack innermost |
+	stack := SessionTemps @env0:current @env0:at: #'GrailInitializingModules' otherwise: nil.
+	(stack == nil or: [stack @env0:isEmpty]) ifTrue: [^ false].
+	innermost := stack @env0:last.
+	^ (innermost @env0:asString @env0:= '__main__') @env0:not
+
+]
+
 { #category : 'Grail-Class Keywords' }
 importlib class >> ___applyClassKeywords___: aDict to: aClass [
 	"What the class-keyword loop does for a named ``boundary='' and
@@ -13692,6 +13710,12 @@ importlib class >> ___popInitializingModule___ [
 	| stack finished |
 	stack := self ___initializingModuleStack___.
 	stack @env0:isEmpty ifTrue: [^ self].
+	"The last module body to finish: put back what D15 set aside, while
+	reads still answer the objects' own."
+	(self ___aModuleBodyIsBuilding___ and: [
+		stack @env0:size @env0:= 1 or: [
+			(stack @env0:at: stack @env0:size @env0:- 1) @env0:asString @env0:= '__main__']])
+		ifTrue: [self ___sessionLocalBuildEnds___].
 	finished := stack @env0:removeLast.
 	(stack @env0:anySatisfy: [:each | each @env0:= finished])
 		ifFalse: [self @env0:___endBodyRecordsOf___: finished]
@@ -13878,11 +13902,15 @@ importlib class >> ___pushInitializingModule___: aName [
 	___resetMintedThisLoad___:, which is the natural sibling, because that one
 	only runs when canonical classes are enabled and this must run always."
 
+	| building |
 	self @env0:___forgetSubclassesFromModule___: aName @env0:asString.
 	self @env0:___beginBodyRecordsOf___: aName @env0:asString.
 	self @env0:___markBodyClassAttrsReplayed___: aName @env0:asString.
 	module @env0:___forgetSessionGlobalsOf___: aName @env0:asString.
-	self ___initializingModuleStack___ @env0:addLast: aName @env0:asString
+	building := self ___aModuleBodyIsBuilding___.
+	self ___initializingModuleStack___ @env0:addLast: aName @env0:asString.
+	(building not and: [self ___aModuleBodyIsBuilding___])
+		ifTrue: [self ___sessionLocalBuildBegins___]
 
 ]
 
@@ -16257,6 +16285,100 @@ importlib class >> ___selectStorageBase___: rawBases [
 		]
 	].
 	self ___widenStrBase___: best ] value
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___sessionLocalBuildBegins___ [
+	"A module body is about to run, and none was running (D15,
+	docs/Persistent_Modules_and_Classes.md).  What a body builds commits with
+	it, so a __session_local__ list, dict or set it reaches must be the
+	object's own, not the copy this session took of it: else its
+	``loggerDict[name] = logger'' lands in the copy, and the committed
+	Manager never learns of the module's logger.  So each copy this session
+	holds in place of an object's container is set aside -- reads during the
+	body fall through to the object's, which the read rule does not copy then
+	-- with a snapshot of that container, and ___sessionLocalBuildEnds___
+	puts it back.  A body sees the session's own scalar values as before."
+
+	| reg stale |
+	reg := SessionTemps current at: #'GrailSessionLocalBases' otherwise: nil.
+	reg isNil ifTrue: [^ self].
+	stale := OrderedCollection new.
+	reg keysAndValuesDo: [:copy :rec | | d |
+		d := (rec at: 1) ___sessionLocalAttrsCreate: false.
+		(d notNil and: [(d at: (rec at: 2) otherwise: nil) == copy])
+			ifTrue: [
+				rec at: 4 put: (rec at: 3) copy.
+				d removeKey: (rec at: 2)]
+			ifFalse: [stale add: copy]].
+	stale do: [:copy | reg removeKey: copy]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___sessionLocalBuildEnds___ [
+	"The last module body running is about to finish.  Each copy
+	___sessionLocalBuildBegins___ set aside goes
+	back, given what the body did to the object's container meanwhile (its
+	snapshot against the container now: an append, a new key, a removal), so
+	this session sees the body's work and keeps its own.  A body that
+	replaced or deleted the attribute made the object's value the session's
+	too, as a body's store does (Object >> ___sessionLocalAttrAt___:put:), so
+	that copy is dropped."
+
+	| reg stale |
+	reg := SessionTemps current at: #'GrailSessionLocalBases' otherwise: nil.
+	reg isNil ifTrue: [^ self].
+	stale := OrderedCollection new.
+	reg keysAndValuesDo: [:copy :rec | | obj attr base before d |
+		obj := rec at: 1.
+		attr := rec at: 2.
+		base := rec at: 3.
+		before := rec at: 4.
+		rec at: 4 put: nil.
+		before isNil ifFalse: [
+			d := obj ___sessionLocalAttrsCreate: true.
+			((obj ___sessionLocalStoredAt___: attr) == base and: [(d at: attr otherwise: nil) isNil])
+				ifTrue: [
+					self ___sessionLocalReplayFrom___: before to: base onto: copy.
+					d at: attr put: copy]
+				ifFalse: [stale add: copy]]].
+	stale do: [:copy | reg removeKey: copy]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___sessionLocalReplayFrom___: before to: after onto: target [
+	"Do to target what turned before into after, all three the same kind of
+	plain container (Object >> ___sessionLocalCopies___:): elements of a list
+	by identity, appended at the end; keys of a dict and elements of a set by
+	their Python equality.  A change target already shows is not made twice.
+	For a dict, a key removed is removed only where target still holds the
+	value before had."
+
+	| absent |
+	after class == OrderedCollection ifTrue: [
+		before do: [:e | (after includesIdentical: e) ifFalse: [ | i |
+			i := target indexOfIdentical: e.
+			i > 0 ifTrue: [target removeIndex: i]]].
+		after do: [:e | ((before includesIdentical: e) or: [target includesIdentical: e])
+			ifFalse: [target addLast: e]].
+		^ self].
+	after class == (Python at: #'PyDict') ifTrue: [
+		absent := Object new.
+		before keysDo: [:k |
+			((after at: k otherwise: absent) == absent and: [
+				(target at: k otherwise: absent) == (before at: k)])
+					ifTrue: [target removeKey: k]].
+		after keysAndValuesDo: [:k :v |
+			(before at: k otherwise: absent) == v ifFalse: [target at: k put: v]].
+		^ self].
+	after class == (Python at: #'set') ifTrue: [
+		before do: [:e | ((after includes: e) not and: [target includes: e])
+			ifTrue: [target remove: e]].
+		after do: [:e | ((before includes: e) or: [target includes: e])
+			ifFalse: [target add: e]]]
 
 ]
 

@@ -23,6 +23,15 @@
 # RLock, a WeakValueDictionary of handlers and atexit hooks, and in a DEPLOYED
 # module every one of those is committed state.  This module keeps the objects
 # a framework actually reads and nothing else.
+#
+# Logging's configuration is each session's own, as it is each process's in
+# CPython (#3495).  The root logger, the manager and every logger a module body
+# makes are committed with the deployment, so what a session changes on them
+# -- a handler, a level, a filter, a new logger in the registry -- is kept in
+# that session by the classes' ``__session_local__'' declarations
+# (docs/Persistent_Modules_and_Classes.md D15): a logging call writes nothing
+# persistent, and basicConfig() in one session leaves the next unconfigured.
+# What a module body sets up, a library's NullHandler say, commits with it.
 
 import sys
 
@@ -319,6 +328,10 @@ raiseExceptions = True
 class Filterer:
     """The filter list Handler and Logger share."""
 
+    # GRAIL: what a session adds to a committed logger's or handler's filters
+    # is that session's (#3495).
+    __session_local__ = ('filters',)
+
     def __init__(self):
         self.filters = []
 
@@ -340,6 +353,11 @@ class Filterer:
 
 class Handler(Filterer):
     """Base handler.  Subclasses override emit(record)."""
+
+    # GRAIL: a committed handler -- lastResort, a library's NullHandler --
+    # keeps a session's level, formatter, name and close to that session
+    # (#3495).  Its lock is a _thread.RLock, which is never stored anyway.
+    __session_local__ = ('level', 'formatter', 'name', '_closed')
 
     def __init__(self, level=NOTSET):
         Filterer.__init__(self)
@@ -495,12 +513,17 @@ lastResort = _defaultLastResort
 class Manager:
     """CPython's logger registry, ``Logger.manager''.
 
-    Grail keeps its loggers in the module's own dict and its disable level in
-    a box, and this is a view over both rather than a second copy: code that
-    walks ``logging.root.manager.loggerDict'' -- pytest's logging plugin does,
-    on every session -- or saves and restores ``manager.disable'' sees and
-    changes the same state getLogger() and disable() use.  Without it
-    pytest's own logging plugin raised AttributeError at session start.
+    It holds the registry and the disable level, as CPython's does, and
+    getLogger() and disable() use them: code that walks
+    ``logging.root.manager.loggerDict'' -- pytest's logging plugin does, on
+    every session -- or saves and restores ``manager.disable'' sees and
+    changes the same state.  Without it pytest's own logging plugin raised
+    AttributeError at session start.
+
+    The manager is committed with the module, so each session has its own
+    registry and disable level (#3495): a logger a session makes, and a
+    disable() it calls, are that session's.  The loggers module bodies make
+    are in the registry every session starts from.
 
     It is made BEFORE Logger and assigned in Logger's class body, rather than
     stored on the class afterwards as CPython does.  logging is deployed at
@@ -511,23 +534,17 @@ class Manager:
     For the same reason there is no ``Logger.root''; ``logging.root'' is the
     root logger."""
 
+    __session_local__ = ('root', 'disable', 'emittedNoHandlerWarning',
+                         'loggerClass', 'logRecordFactory', 'loggerDict')
+
     def __init__(self, rootnode=None):
         self.root = rootnode
+        self.disable = NOTSET
         self.emittedNoHandlerWarning = False
         self.loggerClass = None
         self.logRecordFactory = None
-
-    @property
-    def loggerDict(self):
-        return _loggers
-
-    @property
-    def disable(self):
-        return _disable_box[0]
-
-    @disable.setter
-    def disable(self, value):
-        _disable_box[0] = value
+        # As in CPython it does not hold the root logger.
+        self.loggerDict = {}
 
     def getLogger(self, name):
         return getLogger(name)
@@ -551,6 +568,10 @@ class Logger(Filterer):
 
     manager = _manager
 
+    # GRAIL: a committed logger keeps what a session sets on it to that
+    # session (#3495).
+    __session_local__ = ('level', 'handlers', 'propagate', 'disabled', 'parent')
+
     def __init__(self, name, level=NOTSET):
         Filterer.__init__(self)
         self.name = name
@@ -569,10 +590,10 @@ class Logger(Filterer):
             if logger.level != NOTSET:
                 return logger.level
             logger = logger.parent
-        return _get_root_level()
+        return NOTSET
 
     def isEnabledFor(self, level):
-        return level >= self.getEffectiveLevel() and level > _disable_box[0]
+        return level >= self.getEffectiveLevel() and level > self.manager.disable
 
     def addHandler(self, handler):
         if handler not in self.handlers:
@@ -711,29 +732,14 @@ class RootLogger(Logger):
         Logger.__init__(self, 'root', level)
 
 
-# Registry of named loggers -- Logger.manager.loggerDict, which is this very
-# dict.  As in CPython it does not hold the root logger.
-_loggers = {}
-# The class getLogger makes a new logger from (setLoggerClass).
-_logger_class_box = [None]
-# Wrap mutable module state in single-element lists so module-level functions
-# can change it without the `global` keyword.
-_root_level_box = [WARNING]
-_disable_box = [NOTSET]
-
-
-def _get_root_level():
-    return _root_level_box[0]
-
-
-def _set_root_level(level):
-    _root_level_box[0] = level
+# The class getLogger makes a new logger from (setLoggerClass).  A global, so
+# a session's setLoggerClass() is that session's (D14) and an import's commits.
+_loggerClass = Logger
 
 
 # The root logger EXISTS from import, so every logger's chain ends at it, and
 # basicConfig installs into its own handlers.
 root = RootLogger(WARNING)
-_logger_class_box[0] = Logger
 _manager.root = root
 
 
@@ -748,22 +754,24 @@ def _check_logger_class(klass):
 def setLoggerClass(klass):
     """The class getLogger() makes new loggers from -- pip installs its own
     subclass this way, at import, in nearly every one of its modules."""
+    global _loggerClass
     _check_logger_class(klass)
-    _logger_class_box[0] = klass
+    _loggerClass = klass
 
 
 def getLoggerClass():
-    return _logger_class_box[0]
+    return _loggerClass
 
 
 def _resolve_parent(name):
     """The closest existing ancestor: 'a.b.c' -> 'a.b', else 'a', else root."""
+    loggers = _manager.loggerDict
     parts = name.split('.')
     parts.pop()
     while parts:
         candidate = '.'.join(parts)
-        if candidate in _loggers:
-            return _loggers[candidate]
+        if candidate in loggers:
+            return loggers[candidate]
         parts.pop()
     return root
 
@@ -778,20 +786,21 @@ def getLogger(name=None):
         return root
     if not isinstance(name, str):
         raise TypeError('A logger name must be a string')
-    if name in _loggers:
-        return _loggers[name]
-    cls = Logger.manager.loggerClass or _logger_class_box[0]
+    loggers = _manager.loggerDict
+    if name in loggers:
+        return loggers[name]
+    cls = Logger.manager.loggerClass or _loggerClass
     logger = cls(name)
     logger.parent = _resolve_parent(name)
     # A descendant made earlier hung from a shorter ancestor (or root); this
     # logger now sits between them.
     prefix = name + '.'
-    for other in list(_loggers.values()):
+    for other in list(loggers.values()):
         parent = other.parent
         if (parent is not None and other.name.startswith(prefix)
                 and (parent is root or not parent.name.startswith(prefix))):
             other.parent = logger
-    _loggers[name] = logger
+    loggers[name] = logger
     return logger
 
 
@@ -848,7 +857,6 @@ def basicConfig(**kwargs):
         level = kwargs.pop('level', None)
         if level is not None:
             root.setLevel(level)
-            _set_root_level(root.level)
         if kwargs:
             keys = ', '.join(kwargs.keys())
             raise ValueError('Unrecognised argument(s): %s' % keys)
@@ -907,7 +915,7 @@ def log(level, msg, *args, **kwargs):
 
 def disable(level=CRITICAL):
     """Suppress every record at or below ``level'', on every logger."""
-    _disable_box[0] = level
+    _manager.disable = level
 
 
 def shutdown(handlerList=None):
@@ -917,7 +925,7 @@ def shutdown(handlerList=None):
     module), so it asks the loggers, which is where a live handler is."""
     if handlerList is None:
         handlerList = []
-        for logger in [root] + list(_loggers.values()):
+        for logger in [root] + list(_manager.loggerDict.values()):
             for h in getattr(logger, 'handlers', ()):
                 if h not in handlerList:
                     handlerList.append(h)

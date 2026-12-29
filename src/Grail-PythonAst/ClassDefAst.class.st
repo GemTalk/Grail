@@ -11201,12 +11201,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	nothing but declares properties or an attribute hook, for the forwarder
 	cases."
 	renamedPairsOrdered := self renamedNamePairs.
-	"Class-level __transient__ (docs/App_Namespaces_Design.md §6.3): record the
-	names and route them to session storage BEFORE the slot installer, which
-	keeps them out of the indexed layout -- and runs whenever the body declares
-	them, so a name an ANCESTOR inferred as a slot gets this class's dynamic
-	pair even when this body infers nothing."
-	declaresTransient := self transientValueAst notNil.
+	"Class-level __transient__ (docs/App_Namespaces_Design.md §6.3) and
+	__session_local__ (docs/Persistent_Modules_and_Classes.md D15): record the
+	names and route them BEFORE the slot installer, which keeps them out of
+	the indexed layout -- and runs whenever the body declares them, so a name
+	an ANCESTOR inferred as a slot gets this class's dynamic pair even when
+	this body infers nothing."
+	declaresTransient := self transientValueAst notNil
+		or: [self sessionLocalValueAst notNil].
 	declaresTransient ifTrue: [
 		e statement: [e send: #'___grailInstallTransientAttrs___' env: 1 to: clsVar]].
 	(slotNamesOrdered isEmpty not
@@ -12163,6 +12165,32 @@ ClassDefAst >> selfParameterName [
 		paramNames isEmpty ifFalse: [^ paramNames first asSymbol]
 	].
 	^ #self
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> sessionLocalValueAst [
+	"Return the value-expression AST of the class body's ``__session_local__''
+	assignment -- plain or annotated -- or nil when the class declares none
+	(docs/Persistent_Modules_and_Classes.md D15).  As for transientValueAst,
+	only its presence is read here: the value is evaluated with the body and
+	parsed at run time by object class >> ___grailInstallTransientAttrs___."
+
+	| result |
+	result := nil.
+	body body do: [:stmt |
+		((stmt isKindOf: AssignAst)
+			and: [stmt targets size = 1
+			and: [(stmt targets first isKindOf: NameAst)
+			and: [stmt targets first id asString = '__session_local__']]])
+				ifTrue: [result := stmt value].
+		((stmt isKindOf: AnnAssignAst)
+			and: [(stmt target isKindOf: NameAst)
+			and: [stmt target id asString = '__session_local__'
+			and: [stmt value notNil]]])
+				ifTrue: [result := stmt value].
+	].
+	^ result
 
 ]
 

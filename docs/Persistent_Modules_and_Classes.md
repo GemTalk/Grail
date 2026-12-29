@@ -944,9 +944,131 @@ rebuilt.
 - **Not covered:** a user's own modules keep persistent globals, and so does
   an app's `__main__` (D11). A `__dunder__` kept in the module's dictionary
   rather than in a global (`__name__`, `__doc__`) is still written to the
-  module. Mutating a *value* the module holds (`logging.getLogger().setLevel`,
-  appending to a module-level list) changes that committed object, as before.
+  module. Mutating a *value* the module holds (appending to a module-level
+  list) changes that committed object, as before, unless the value's class
+  names the attribute in `__session_local__` (D15), as logging's do.
 - **Test:** `tests/scripts/run_module_globals_test.sh` (`module-globals`).
+
+### D15. `__session_local__` keeps named instance attributes per session
+
+D14 keeps a *rebinding* of a Grail module's global per session, but not a
+change to a *value* the module holds. `logging.getLogger().setLevel(...)`, an
+implicit `basicConfig()` from the first `logging.warning()`, and the logger
+cache each changed a committed logger. The next commit of anything at all then
+configured logging for every later session of the user (#3495). Two sessions
+that both logged could even conflict on a commit neither meant to make.
+Configuring logging configures one run, not the database. A per-session copy
+of the root logger would not be enough either: other modules' bodies commit
+references to the loggers they make (`asyncio.log.logger`), and each has to
+see its session's configuration.
+
+So a class names the instance attributes whose changes belong to the session
+once the module is built:
+
+```python
+class Logger(Filterer):
+    __session_local__ = ('level', 'handlers', 'propagate', 'disabled', 'parent')
+```
+
+The rule follows §4's boundary, as D14 does:
+
+- **Store.** A store goes to the object itself in two cases. One is while the
+  object is not in the repository: only this session can reach it, and a
+  commit should carry what it holds. The other is while a module body other
+  than `__main__` runs, since what a body builds commits with the module.
+  Either kind of store drops any value this session had for the name. Every
+  other store is the session's, and nothing is written to the object.
+- **Read.** The session's value if it has one, else the object's.
+- **Copy before mutate.** A plain `list`, `dict` or `set` read from a
+  committed object outside a module body is copied into the session first, so
+  `logger.handlers.append(h)` changes this session's copy and is not a write.
+  Later reads in the session answer that same copy.
+- **A body's changes are the object's.** A module body sees the object's
+  containers, not the session's copies. When a body starts with none already
+  running, every list, dict or set the session holds for a committed object's
+  container is set aside, with a snapshot of the object's. That covers both a
+  copy and one the session stored. The body then mutates the object's
+  container, which commits with the module. When the last body ends, each is
+  put back, and what the body did to the object's container since the
+  snapshot is done to it too:
+  - a list's added and removed elements, by identity;
+  - a dict's added, changed and removed keys;
+  - a set's added and removed elements.
+
+  So the session sees the body's work and keeps its own. A body that replaced
+  or deleted the attribute made the object's value the session's too, and the
+  session's container is dropped. Without this, a library imported cold after
+  the session used logging registered its `logger = getLogger(__name__)` only
+  in the session's copy of the Manager's `loggerDict`. The module committed a
+  logger the committed Manager did not hold, and a later session's
+  `getLogger(name)` made a second one.
+- **Delete.** Outside a body, a delete records a per-session marker: the name
+  reads as unbound in this session and keeps its value for every other.
+
+The session's values are never committed, are kept across an abort and are
+gone in a new session. So a logging call writes nothing, two sessions that
+configure logging differently do not conflict, and each sees its own
+configuration.
+
+- **Where:** `SessionTemps #GrailSessionLocalAttrs`, an identity dictionary
+  from the object to its name → value entries. Only a committed object ever
+  gets an entry, so the registry never keeps alive an object the session made
+  and dropped. `SessionTemps #GrailSessionLocalBases` maps each list, dict or
+  set the session holds to {object, name, the object's container, snapshot}
+  (`___sessionLocalRegister___:name:base:`). `importlib class >>
+  ___sessionLocalBuildBegins___` and `___sessionLocalBuildEnds___` read it when
+  the first body starts and the last one ends
+  (`___pushInitializingModule___:`, `___popInitializingModule___`), and
+  `object >> ___sessionLocalStoredAt___:` reads the object's own container past
+  every override, by performing the kernel's `dynamicInstVarAt:`.
+- **How:** the declaration is a literal tuple, list or str in the class body,
+  read as class-scope `__transient__` is (§8.2, App_Namespaces_Design.md
+  §6.3), and it uses the same machinery. `___grailInstallTransientAttrs___`
+  records the names class-side and compiles the class's env-0 overrides of the
+  five dynamic-instVar accessors (`___grailCompileRoutedAttrAccessors___`).
+  The overrides carry the names as a literal, unioned along the chain. A
+  subclass that declares nothing inherits the overrides, and one that declares
+  more compiles its own. The slot installer keeps the names out of the indexed
+  layout and the index table. The generic load (`___pyAttrLoad___`) is
+  untouched, since its frame width is load-bearing.
+- **No new storage:** a bundled stdlib class keeps every instance attribute
+  in a dynamic instVar (`___bundledRuntimeSource___:`), and that is what the
+  overrides read and write through `super`. So the declaration adds no instVar
+  and moves no value, and an instance committed before its class declared the
+  name reads what it held.
+- **Cost:** a class that declares nothing pays nothing. A routed access to an
+  object not in the repository costs one literal-array test before the
+  primitive. On a committed object it adds a SessionTemps lookup and an
+  identity-dictionary probe. Measured on 2026-12-29 (an A/B of logging's
+  `isEnabledFor` shape on one install, Darwin arm64): a routed read of a
+  committed object costs about 125 ns more, and about 250 ns once the
+  session holds a value for that object. An object not in the repository
+  shows no measurable difference. A filtered `debug()` on the committed root
+  logger costs about 3.6 µs, of which about 0.5 µs is this.
+- **Refused:** a name in both `__slots__` and `__session_local__` raises
+  `ValueError`, as one in `__slots__` and `__transient__` does. So does a
+  subclass's `__slots__` name its base declares, and a name in both
+  `__session_local__` and `__transient__`.
+- **Not covered:**
+  - A reference a module body took to a committed list (`hs =
+    logger.handlers`) is not the session's copy, which a runtime read answers.
+  - A session that aborts after a body changed one of its containers keeps the
+    body's change in its own copy, though the abort undid it in the object's.
+  - A container of any other type (a `list` subclass, a `deque`) is shared as
+    it is.
+  - The names are instance attributes. A class attribute is D3's.
+  - On a database first built by an older Grail, a user subclass whose own
+    body assigns one of the names, such as `self.formatter = f` in a `Handler`
+    subclass, holds it at an inferred slot position. It keeps that position
+    and behaves as before the declaration, because the overrides never read a
+    position (`___grailSessionRoutedAttrNames___`). The same class built fresh
+    routes the name.
+- **Inherited names are routed twice.** A name declared on a base, read
+  through a subclass's own overrides, passes the base's on the way to
+  `super`. That is harmless: the base's override takes the copy, and the
+  subclass's answers that same one (`___sessionLocalStoredValue___:at:`).
+- **Test:** `tests/scripts/runSessionLocalAttrsTest.gs` (`session-local-attrs`).
+  The committed logger in `tests/upgrade/upgrade_app.py` covers an upgrade.
 
 ## 6. Lifecycle
 
@@ -1354,7 +1476,8 @@ Harnesses: `runCanonicalClassTest.gs` (cross-session reuse, edit workflow),
 (dependency staleness, rebuild in place), `runCarriedSubmoduleTest.gs`
 (a package's carried submodules), `runLazyBindStaleTest.gs` (a stale module
 reached without an import), `run_concurrent_import_test.sh`
-(two interleaved sessions: disjoint modules, then the same module).
+(two interleaved sessions: disjoint modules, then the same module),
+`runSessionLocalAttrsTest.gs` (D15).
 The sharded SUnit suite runs against the deployed framework closure, so warm
 binding is exercised by every run.
 
@@ -1372,6 +1495,7 @@ binding is exercised by every run.
 | namespace / method reset on rebuild | `object >> ___grailResetClassNamespace___`, `___grailResetClassMethods___` |
 | runtime class-attr overlay | `object >> ___classAttrOverlayStore___:name:value:`, `GrailClassAttrOverlay` |
 | session-local module globals (D14) | `module >> ___globalStoreIsSessionLocal___`, `module class >> ___installSessionGlobalReaders___`, `GrailSessionModuleGlobals` |
+| session-local instance attributes (D15) | `object >> ___sessionLocalValueAt___:`, `___sessionLocalAttrAt___:put:`, `___sessionLocalStoredValue___:at:`, `___sessionLocalStoredAt___:`, `object class >> ___grailCompileRoutedAttrAccessors___`, `importlib class >> ___sessionLocalBuildBegins___`, `___sessionLocalBuildEnds___`, `GrailSessionLocalAttrs`, `GrailSessionLocalBases` |
 | metaclass restore on bind | `___restoreCanonicalMetaclasses___:` |
 | lazy first-touch bind | `module class >> instance` → `___canonicalInstanceForModuleClass___:` |
 | dependency record, staleness | `___recordDepsOf___:srcHash:names:`, `___isCurrentModule___:`, `GrailCanonicalModuleDeps` |
@@ -1390,7 +1514,7 @@ Session-local (never committed): `GrailSysModules`, `GrailModuleInstances`,
 `GrailSubclassRegistry`, `GrailMiRegistry`, `GrailMroOverrideRegistry`,
 `GrailFunctoolsPlaceholder`, `GrailModuleClassKeys`, `GrailNativeModuleSlots`,
 `GrailNativeModuleEntries`, `GrailModuleDepCollectors`, `GrailModuleCurrency`,
-`GrailSourceHashNow`, `GrailSessionModuleGlobals`, and the `CallAst` compile context.
+`GrailSourceHashNow`, `GrailSessionModuleGlobals`, `GrailSessionLocalAttrs`, `GrailSessionLocalBases`, and the `CallAst` compile context.
 
 ---
 
