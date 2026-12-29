@@ -288,6 +288,9 @@ AbstractPyFloat >> __repr__ [
 { #category : 'Grail-Python Protocol' }
 AbstractPyFloat >> __str__ [
 	<grailStandsForObjects>
-	^ self @env0:value __str__
+	"str() of a float subclass's instance is its repr(), as for an int
+	subclass's (AbstractPyInt >> __str__, #3396)."
+
+	^ self __repr__
 
 ]
