@@ -21,8 +21,7 @@ NAME (``f(k=a, b.c := 1)`` is at the ``.``).
 
 Not here, each its own issue: ``f(**k, *b, c)`` ends one token early (#3497);
 ``f(k=a, b c +)`` is the missing comma, whose second operand Grail does not
-take as a prefix (#3217); ``f(k=a, b, *c +)`` is Invalid star expression where
-the star's operand has a prefix that parses (#3454's second comment).
+take as a prefix (#3217).
 
 Every EXPECTED value was produced by running this file under CPython 3.14
 (``--emit``), not written by hand.
