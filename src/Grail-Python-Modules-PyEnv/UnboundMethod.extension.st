@@ -1,6 +1,18 @@
 Extension { #name : 'UnboundMethod' }
 
 { #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___boolInheritsFromInt___: aSym family: family [
+	"Is aSym a method bool inherits from int: one Boolean implements, being no
+	Integer, that CPython's bool.__dict__ does not hold?  Those are int's
+	methods to Python, read and called as int's (#3543)."
+
+	(Boolean ___grailPythonDictNames___ @env0:includes: aSym @env0:asString)
+		ifTrue: [^ false].
+	^ self ___class___: Boolean holdsOwn: aSym family: family
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 UnboundMethod class >> ___builtinDataDescriptorOn___: aClass selector: aSym [
 	"The getset or member descriptor CPython's __dict__ holds under aSym for
 	the built-in type aClass -- ``float.real'', ``complex.imag'',
@@ -285,6 +297,14 @@ UnboundMethod class >> ___forClassReadMethod___: aClass family: family selector:
 	what it inherits there is type's: ``type(A).__init__'' is type.__init__."
 
 	| inst cls |
+	"bool inherits int's methods, so ``bool.bit_length'' IS ``int.bit_length''
+	in CPython.  Boolean is no Integer and implements them itself, so the read
+	answered a handle of bool's own.  Its __qualname__ read 'bool.bit_length'
+	(#3125), and ``bool.bit_length(5)'' ran Boolean's forwarder on 5 and ended
+	the program on an error no except catches (#3543).  Only a name bool's
+	own dict holds stays bool's."
+	(aClass == Boolean and: [self ___boolInheritsFromInt___: aSym family: family])
+		ifTrue: [^ self ___forClassReadMethod___: Integer family: family selector: aSym].
 	inst := self definingClass: aClass selector: aSym.
 	aClass == object ifTrue: [^ inst].
 	(aClass @env0:isKindOf: Behavior) ifFalse: [^ inst].
@@ -1349,6 +1369,20 @@ UnboundMethod >> ___isBuiltinStrMethod___ [
 
 	^ (definingClass @env0:isBehavior and: [definingClass @env0:isSubclassOf: CharacterCollection])
 		and: [(self ___isPythonClass___: definingClass) not]
+
+]
+
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___isIntMethodBoolInherits___ [
+	"Is this one of int's own methods that bool inherits -- not one of the
+	names bool's dict holds itself (Boolean class >>
+	___grailPythonDictNames___)?"
+
+	(definingClass == Integer
+		or: [definingClass == SmallInteger or: [definingClass == LargeInteger]])
+			ifFalse: [^ false].
+	^ (Boolean ___grailPythonDictNames___ @env0:includes:
+		(selector @env0:asString @env0:copyUpTo: $:)) @env0:not
 
 ]
 
