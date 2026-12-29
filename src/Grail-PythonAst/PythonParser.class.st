@@ -3671,8 +3671,7 @@ PythonParser >> ___matchStatementReachFrom___: startTok [
 	| start stop |
 	(startTok notNil and: [startTok isName and: [startTok value = 'match']]) ifFalse: [^ nil].
 	start := tokens indexOf: startTok.
-	(start > 1 and: [(#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: start - 1) type) not])
-		ifTrue: [^ nil].
+	(self ___opensItsLine___: start) ifFalse: [^ nil].
 	start < tokens size ifFalse: [^ nil].
 	"Not ___endOfParseBy___:withErrorRules:, which refuses a star first: a
 	subject_expr can begin with one (``match *a, b: pass'').  The error is
@@ -3951,6 +3950,19 @@ PythonParser >> ___numberRefusalPrecedes___: aSyntaxError [
 	other error, raised since.  An offset of 0 is the refusal's own."
 
 	^ numberRefusal notNil and: [(aSyntaxError dynamicInstVarAt: #'offset') ~= 0]
+
+]
+
+{ #category : 'Grail-parsing - match' }
+PythonParser >> ___opensItsLine___: anIndex [
+	"Whether the token at anIndex opens its logical line, where CPython tries
+	a compound statement such as match_stmt.  After a semicolon only a simple
+	statement can follow, and a one-line suite is simple statements, so
+	``x = 1; match a'' and ``if x: match a'' are not match statements however
+	they continue (#3476)."
+
+	^ anIndex <= 1
+		or: [#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: anIndex - 1) type]
 
 ]
 
@@ -5074,6 +5086,18 @@ PythonParser >> ___patternLookaheadRefuses___: nextTok after: anIndex [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___positionalArgumentMessage___: afterUnpacking [
+	"CPython's _PyPegen_arguments_parsing_error: the positional argument
+	follows ``keyword argument unpacking'' when a ``**'' came before it, and a
+	``keyword argument'' otherwise."
+
+	^ afterUnpacking
+		ifTrue: ['positional argument follows keyword argument unpacking']
+		ifFalse: ['positional argument follows keyword argument']
+
+]
+
 { #category : 'Grail-parsing - match' }
 PythonParser >> ___positionalPatternAfterComma___ [
 	"At a comma among the positional patterns that follow a class pattern's
@@ -5193,6 +5217,23 @@ PythonParser >> ___raiseIndentedBlockExpected___: aMessage at: aToken [
 					^ PythonParser ___signalLocated___: IndentationError
 						message: aMessage in: source at: source size endOffset: -1].
 	^ self ___raise___: IndentationError message: aMessage from: aToken to: aToken
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___reachOfExpressionAt___: anIndex [
+	"The index of the furthest token a parse of an expression at token
+	anIndex reads: the one after the expression, or the one that stopped it
+	(___tokenIndexOfError___:).  The expression is the second operand of a
+	missing comma, which CPython parses with its error rules off, as
+	___lastTokenOfExpressionFrom___: does.  A lookahead only, which puts back
+	all of the parser's state: what it parses must not become the head the
+	missing comma is then reported from."
+
+	^ self ___lookAheadAt___: anIndex do: [
+		walrusRefusalReads := false.
+		[self parseExpression. position]
+			on: SyntaxError do: [:ex | ex return: (self ___tokenIndexOfError___: ex)]]
 
 ]
 
@@ -6771,6 +6812,50 @@ PythonParser >> ___signalPendingTabError___ [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___signalPositionalArgumentFrom___: startIndex failedAt: failedIndex message: aMessage [
+	"A positional argument after a keyword or ``**'', starting at token
+	startIndex, whose expression failed with plain invalid syntax at token
+	failedIndex.  CPython's second args (invalid_arguments ``a=args ','
+	args'') takes the longest prefix that parses as the argument, and
+	aMessage goes at the furthest token read: ``f(k=a, b +)'' is at the
+	``)'', ``f(k=a, b(c +))'' at the first ``)''.
+
+	With no such prefix, or one a ``:='' or ``='' follows, which that args
+	refuses (``(assignment_expression | expression !':=') !'='''), the rule
+	does not apply and the error is the first pass's: plain invalid syntax at
+	the last token it read.  A walrus is an assignment_expression, so another
+	``:='' after one is no refusal (``f(k=a, b := y := 2)'' is the positional
+	argument, at the second ``:=''), but its NAME ':=' is a cut: one whose
+	value fails has no prefix (``f(k=a, b :=)'').
+
+	The first pass looked for a keyword argument there, NAME '=', so it read
+	the argument's first token, and the next one after a NAME: ``f(k=a, b.c
+	:= 1)'' is at the ``.'', ``f(k=a, (b) := 1)'' at the ``('' and ``f(k=a,
+	not)'' at the ``not''."
+
+	| last lastIndex next first walrus |
+	first := tokens at: startIndex.
+	walrus := first isName
+		and: [startIndex < tokens size and: [(tokens at: startIndex + 1) isOp: ':=']].
+	last := self ___endOfLongestRunFrom___: startIndex before: failedIndex
+		parsing: [self ___withWalrus___: #name do: [self parseExpression]].
+	last isNil ifFalse: [
+		lastIndex := tokens indexOf: last.
+		next := tokens at: lastIndex + 1.
+		(walrus
+			ifTrue: [lastIndex > (startIndex + 1) and: [(next isOp: '=') not]]
+			ifFalse: [((next isOp: ':=') or: [next isOp: '=']) not])
+				ifTrue: [
+					^ self ___syntaxErrorAtLastToken___: aMessage
+						at: (tokens at: (failedIndex min: tokens size))]].
+	^ self ___syntaxErrorAtLastToken___: 'invalid syntax'
+		at: ((first isName and: [startIndex < tokens size])
+			ifTrue: [tokens at: startIndex + 1]
+			ifFalse: [first])
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___signalStringInterruptionBefore___: aTok [
 	"CPython's invalid_expression, first alternative: a string literal, then
 	one or more expressions that are not strings, then another string -- the
@@ -7492,6 +7577,19 @@ PythonParser >> ___tokenIndexOf___: aSyntaxError [
 ]
 
 { #category : 'Grail-parsing' }
+PythonParser >> ___tokenIndexOfError___: aSyntaxError [
+	"The index of the token aSyntaxError is located at, which is the token
+	the parse could not take, or the cursor's when it is located at none.
+	Not the cursor alone: a parse can move past the token before it raises,
+	as an attribute does when no name follows its dot (``b.)'')."
+
+	| index |
+	index := self ___tokenIndexOf___: aSyntaxError.
+	^ index isNil ifTrue: [position] ifFalse: [index]
+
+]
+
+{ #category : 'Grail-parsing' }
 PythonParser >> ___tokenReadPast___: aTok [
 	"Where CPython's generic error lands when the parse could not accept aTok.
 	That is the furthest token CPython's first pass read: _PyPegen_run_parser
@@ -8101,10 +8199,13 @@ PythonParser >> checkSimpleStatementTerminator: lastStmt [
 	"CPython's invalid_match_stmt: ``match x'' and the end of the line is a
 	match statement missing its colon.  atMatchStatement decides by that
 	colon, so the line was read as the bare name ``match'' and then another
-	expression."
+	expression.  The rule is an alternative of match_stmt, which is tried
+	only where ``match'' opens its line: ``x = 1; match a'' is invalid syntax
+	at the ``a'', the second of two expressions (#3476)."
 	((lastStmt isKindOf: ExprAst) and: [(lastStmt value isKindOf: NameAst)
 		and: [(tokens at: position - 1) isName
-		and: [(tokens at: position - 1) value = 'match']]]) ifTrue: [
+		and: [(tokens at: position - 1) value = 'match'
+		and: [self ___opensItsLine___: position - 1]]]]) ifTrue: [
 			| saved |
 			saved := position.
 			([self parseMatchSubject. self peek notNil and: [self peek type == #NEWLINE]]
@@ -8190,25 +8291,31 @@ PythonParser >> delCtx [
 
 { #category : 'Grail-token access' }
 PythonParser >> expect: aType value: aValue [
-	"Consume a token matching the given type and value, or signal an error."
+	"Consume a token matching the given type and value, or signal an error at
+	the token, before consuming it, as the parser signals everywhere
+	(___currentSourcePosition___).  A parse that fails here then stands at the
+	token it refused, where ___endOfParseBy___:from:withErrorRules: asks what
+	CPython's error pass reads on from: the ``:'' of ``(b: pass'', not the
+	``pass'' after it (#3525)."
 
 	| tok |
-	tok := self advance.
-	(tok type == aType and: [tok value = aValue]) ifFalse: [
+	tok := self peek.
+	(tok notNil and: [tok type == aType and: [tok value = aValue]]) ifFalse: [
 		^ self ___invalidSyntaxAt___: tok].
-	^tok
+	^ self advance
 
 ]
 
 { #category : 'Grail-token access' }
 PythonParser >> expectType: aType [
-	"Consume a token of the given type, or signal an error."
+	"Consume a token of the given type, or signal an error at the token,
+	before consuming it, as expect:value: does (#3525)."
 
 	| tok |
-	tok := self advance.
-	tok type == aType ifFalse: [
+	tok := self peek.
+	(tok notNil and: [tok type == aType]) ifFalse: [
 		^ self ___invalidSyntaxAt___: tok].
-	^tok
+	^ self advance
 
 ]
 
@@ -8681,7 +8788,7 @@ PythonParser >> parseBytesLiteral [
 PythonParser >> parseCallArgList [
 	"Parse function call arguments. Returns an Array of {positional. keywords}."
 
-	| args kwargs sawKeyword sawKwargsUnpack tok argStartTok openTok |
+	| args kwargs sawKeyword sawKwargsUnpack tok argStartTok openTok pending failedAt extra |
 	"The ``('' the caller has just consumed (a call's, or a class's bases'):
 	a generator expression that is the sole argument spans from it (#2950)."
 	openTok := self lastToken.
@@ -8692,8 +8799,16 @@ PythonParser >> parseCallArgList [
 	keyword, ``sawKwargsUnpack'' a ``**'' splat."
 	sawKeyword := false.
 	sawKwargsUnpack := false.
+	"A positional argument after a keyword or a ``**'' is CPython's
+	invalid_arguments ``a=args ',' args'', which raises only once its second
+	args has parsed as far as it will: at the furthest token read, past the
+	positional argument itself (``f(k=a, b, c)'' is at the ``)''), and only if
+	nothing before that raised an error of its own (``f(k=a, b c)'' is the
+	missing comma).  So the message is PENDING from that argument on: the
+	ordering checks it would have tripped are off, and a plain ``invalid
+	syntax'' after it is where the pending error goes (#3461)."
 	((tok := self peek) notNil and: [(tok isOp: ')') not]) ifTrue: [
-		[
+		[[
 			(self peek isOp: ')') ifTrue: [false] ifFalse: [
 				argStartTok := self peek.
 				"**kwargs"
@@ -8723,7 +8838,7 @@ PythonParser >> parseCallArgList [
 					"CPython's ``'*' expression'', which takes no walrus (#3454)."
 					starValue := self ___invalidStarExpressionIn___: [
 						self ___withWalrus___: false do: [self parseExpression]].
-					sawKwargsUnpack ifTrue: [
+					(sawKwargsUnpack and: [pending isNil]) ifTrue: [
 						^ self ___syntaxError___:
 							'iterable argument unpacking follows keyword argument unpacking'
 							from: commaTok to: self lastToken].
@@ -8736,11 +8851,17 @@ PythonParser >> parseCallArgList [
 						ctx: self loadCtx;
 						from: self lastToken to: self lastToken ; yourself).
 				] ifFalse: [
-					| expr exprStartTok |
+					| expr exprStartTok exprStart firstPositional exprFailedAt |
 					"Kept so an unparenthesized generator expression can report its
 					 own extent -- parseExpression has consumed it by the time the
 					 ``for'' is seen."
 					exprStartTok := self peek.
+					exprStart := position.
+					"The first argument that may be the positional one after a
+					keyword or ``**''.  Where its expression fails with plain
+					invalid syntax, the second args took the longest prefix that
+					parses (___signalPositionalArgumentFrom___:failedAt:message:)."
+					firstPositional := pending isNil and: [sawKeyword or: [sawKwargsUnpack]].
 					"A POSITIONAL argument is an assignment_expression or an
 					expression no ``:='' follows, so ``f(y := 5)'' is legal -- one
 					of the shapes PEP 572 exists for -- with a bare name, and only
@@ -8748,7 +8869,16 @@ PythonParser >> parseCallArgList [
 					no named error (#name, #3255).  The keyword VALUE below takes no walrus:
 					``f(a=b := 1)'' is a SyntaxError, which is why the permission
 					stops here rather than covering the whole argument list."
-					expr := self ___withWalrus___: #name do: [self parseExpression].
+					expr := [self ___withWalrus___: #name do: [self parseExpression]]
+						on: SyntaxError do: [:ex |
+							(firstPositional and: [(self ___messageOf___: ex) = 'invalid syntax'])
+								ifFalse: [ex pass].
+							exprFailedAt := self ___tokenIndexOfError___: ex.
+							ex return: nil].
+					exprFailedAt isNil ifFalse: [
+						^ self ___signalPositionalArgumentFrom___: exprStart
+							failedAt: exprFailedAt
+							message: (self ___positionalArgumentMessage___: sawKwargsUnpack)].
 					"Check for keyword argument: name=value"
 					(self atOp: '=') ifTrue: [
 						| name value eqTok |
@@ -8770,6 +8900,12 @@ PythonParser >> parseCallArgList [
 									'expression cannot contain assignment, perhaps you meant "=="?'
 									from: expr to: eqTok].
 						(self peek isNil or: [(self atOp: ',') or: [self atOp: ')']]) ifTrue: [
+							"invalid_arguments has this message only before its
+							last alternative, so not with a positional argument
+							pending: ``f(k=a, b, c=)'' is that argument, at the
+							``)''."
+							pending isNil ifFalse: [
+								^ self ___syntaxError___: 'invalid syntax' at: self peek].
 							^ self ___syntaxError___: 'expected argument value expression'
 								from: exprStartTok to: eqTok].
 						"The keyword's RAW spelling, from its own token: expr is a NameAst
@@ -8808,17 +8944,23 @@ PythonParser >> parseCallArgList [
 							value: value;
 							from: exprStartTok to: self lastToken ; yourself).
 					] ifFalse: [
+						| atComprehension |
+						atComprehension := (self atKeyword: 'for') or: [self atKeyword: 'async'].
 						"A bare positional argument may not follow a keyword or
-						``**'' unpacking."
-						sawKwargsUnpack ifTrue: [
-							^ self ___syntaxError___: 'positional argument follows keyword argument unpacking'
-								at: self peek].
-						sawKeyword ifTrue: [
-							^ self ___syntaxError___: 'positional argument follows keyword argument'
-								at: self peek].
+						``**'' unpacking: the error is pending from here.  Not when
+						a comprehension follows: invalid_arguments tries that
+						alternative first, so ``f(k=a, b for b in c)'' is the
+						unparenthesized generator expression, below."
+						(firstPositional and: [atComprehension not]) ifTrue: [
+							pending := self ___positionalArgumentMessage___: sawKwargsUnpack].
 						"Check for comprehension in generator expression — either ``for`` or ``async for``"
-						((self atKeyword: 'for') or: [self atKeyword: 'async']) ifTrue: [
+						atComprehension ifTrue: [
 							| generators genEndTok |
+							"After the pending argument the generator expression
+							alternatives cannot span it, so the ``for'' is where the
+							second args stopped: ``f(k=a, b, c for c in d)''."
+							pending isNil ifFalse: [
+								^ self ___syntaxError___: 'invalid syntax' at: self peek].
 							generators := self parseComprehensions.
 							genEndTok := self lastToken.
 							"A BARE generator expression is legal only as the SOLE
@@ -8858,11 +9000,24 @@ PythonParser >> parseCallArgList [
 				(___signalMissingCommaBefore___:)."
 				(self matchOp: ',') ifFalse: [
 					(self peek isNil or: [self atOp: ')']) ifFalse: [
+						"CPython's missing-comma rule reads an expression here
+						and gives up, and the pending error goes as far as that
+						read: ``f(k=a, b lambda)'' is at the ``)''."
+						pending isNil ifFalse: [extra := self ___reachOfExpressionAt___: position].
 						^ self ___invalidSyntaxAt___: self peek]].
 				true
 			]
-		] whileTrue.
+		] whileTrue]
+			on: SyntaxError do: [:ex |
+				(pending notNil and: [(self ___messageOf___: ex) = 'invalid syntax'])
+					ifFalse: [ex pass].
+				failedAt := self ___tokenIndexOfError___: ex.
+				extra isNil ifFalse: [failedAt := failedAt max: extra].
+				ex return: nil].
 	].
+	pending isNil ifFalse: [
+		^ self ___syntaxErrorAtLastToken___: pending
+			at: (tokens at: ((failedAt isNil ifTrue: [position] ifFalse: [failedAt]) min: tokens size))].
 	^Array with: args with: kwargs
 
 ]
@@ -11164,7 +11319,12 @@ PythonParser >> parseMatchSubject [
 	all.  A starred subject that is not part of a tuple is no subject_expr.
 	``match *x:'' never reaches here, because atMatchStatement reads that line
 	as an expression statement (#3295); the check for a missing colon
-	(``match *x'' at the end of the line) does, and finds no subject."
+	(``match *x'' at the end of the line) does, and finds no subject.
+
+	The elements after the comma are optional, so a trailing comma ends the
+	subject before any token that cannot begin one, the end of the line
+	among them: ``match a,'' is a match statement missing its colon, as
+	``match a, b'' is (#3476)."
 
 	| first elts startTok |
 	startTok := self peek.
@@ -11175,7 +11335,7 @@ PythonParser >> parseMatchSubject [
 		^ first].
 	elts := Array with: first.
 	[self matchOp: ','] whileTrue: [
-		(self atOp: ':') ifTrue: [^TupleAst new
+		((self atOp: '*') or: [self ___canStartExpression___: self peek]) ifFalse: [^TupleAst new
 			elts: elts; ctx: self loadCtx;
 			from: startTok to: self lastToken ; yourself].
 		elts := elts copyWith: self parseMatchSubjectElement].

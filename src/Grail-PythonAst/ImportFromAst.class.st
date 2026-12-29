@@ -206,9 +206,11 @@ ImportFromAst >> ___importArgsSourceFor___: fromlistSource [
 	(soupsieve, python-multipart).  There the name goes UNRESOLVED, with the
 	doit's globals and the level, and __import__ resolves it at run time from
 	their __package__ / __spec__ / __name__, as CPython's IMPORT_NAME always
-	does."
+	does.  So does a relative import that climbs more packages than its
+	module has, whose run-time resolution raises CPython's ImportError
+	(___resolvesAtRunTime___, #3508)."
 
-	self ___isRelativeInDoit___ ifTrue: [
+	self ___resolvesAtRunTime___ ifTrue: [
 		^ '{ ''' , (module isNil ifTrue: [''] ifFalse: [module asString])
 			, '''. (PyModuleDict @env0:on: ' , self ___globalsViewReceiverExpr___
 			, '). nil. ' , fromlistSource , '. ' , level printString , ' }'].
@@ -233,9 +235,10 @@ ImportFromAst >> ___irEligibleStatementLocals___: localNames [
 	for a relative import; guarded, since eligibility must never raise."
 
 	self wasStarImport ifTrue: [^ self ___irIsModuleBodyStarImport___].
-	"A relative import in exec'd source resolves at run time -- see
-	___importArgsSourceFor___: -- which only the text emit does."
-	self ___isRelativeInDoit___ ifTrue: [^ false].
+	"A relative import resolved at run time -- in exec'd source, or climbing
+	past the module's packages (___resolvesAtRunTime___) -- only the text
+	emit builds."
+	self ___resolvesAtRunTime___ ifTrue: [^ false].
 	(names isNil or: [names isEmpty]) ifTrue: [^ false].
 	"A bound name need not be a LOCAL: ``global n; from m import x as n''
 	binds the module, through the store every other module-bound binding form
@@ -255,12 +258,12 @@ ImportFromAst >> ___irEligibleStatementLocals___: localNames [
 { #category : 'Grail-IR Codegen' }
 ImportFromAst >> ___irImportValueEligibleFor___: anAlias [
 	"Can ___emitIRImportValueFor___:on: build an alias's value?  Not for a star
-	import (a class body cannot hold one) or a relative import in a doit, and
-	only once the absolute module name resolves -- guarded, since eligibility
-	must never raise."
+	import (a class body cannot hold one) or a relative import resolved at run
+	time (___resolvesAtRunTime___), and only once the absolute module name
+	resolves -- guarded, since eligibility must never raise."
 
 	self wasStarImport ifTrue: [^ false].
-	self ___isRelativeInDoit___ ifTrue: [^ false].
+	self ___resolvesAtRunTime___ ifTrue: [^ false].
 	^ [self resolvedModuleName notNil] on: Error do: [:ex | false]
 
 ]
@@ -271,14 +274,16 @@ ImportFromAst >> ___irIsModuleBodyStarImport___ [
 	Only in a module body being compiled -- a star import is a SyntaxError in
 	a def, and a doit's is the runtime merge into its scope dict, which only
 	the text emits -- with the ordinary import selector, and a module name
-	that resolves.  Guarded: eligibility never raises."
+	that resolves here rather than at run time (___resolvesAtRunTime___).
+	Guarded: eligibility never raises."
 
 	^ [CallAst moduleBodyBeingCompiled
 		and: [CallAst functionBeingCompiled isNil
 		and: [CallAst classBeingCompiled isNil
 		and: [ModuleAst compilingDoitScope isNil
+		and: [self ___resolvesAtRunTime___ not
 		and: [self ___builtinsAreOverridden___ not
-		and: [self resolvedModuleName notNil]]]]]]
+		and: [self resolvedModuleName notNil]]]]]]]
 			on: Error do: [:ex | ex return: false]
 
 ]
@@ -310,18 +315,52 @@ ImportFromAst >> ___isFutureImport___ [
 
 ]
 
-{ #category : 'Grail-code generation' }
-ImportFromAst >> ___isRelativeInDoit___ [
-	"A relative import (``from .. import util'') compiled as a DOIT -- exec'd
-	source.  See ___importArgsSourceFor___:."
-
-	^ (level notNil and: [level > 0]) and: [ModuleAst compilingDoitScope notNil]
-
-]
-
 { #category : 'Grail-declaration checks' }
 ImportFromAst >> ___noteNamesIn___: aScope [
 	"Nothing, as for ImportAst."
+
+]
+
+{ #category : 'Grail-code generation' }
+ImportFromAst >> ___packageDepth___ [
+	"How many package names the module this statement is compiled in gives a
+	relative import to climb: two for ``a.b.c'' (``a.b''), two for the package
+	``a.b'' itself (its __init__.py), none for a top-level module.  Nil when
+	the module has no name to count."
+
+	| node parts |
+	node := parent.
+	[node notNil and: [(node isKindOf: ModuleAst) not]] whileTrue: [
+		node := node parent].
+	(node isNil or: [node name isNil]) ifTrue: [^ nil].
+	parts := $. split: node name asString.
+	^ node isPackage
+		ifTrue: [parts size]
+		ifFalse: [parts size - 1]
+
+]
+
+{ #category : 'Grail-code generation' }
+ImportFromAst >> ___resolvesAtRunTime___ [
+	"Is this a relative import whose target is found when it RUNS, as
+	CPython's IMPORT_NAME always finds it, rather than here
+	(resolvedModuleName)?  See ___importArgsSourceFor___: for the shape.
+
+	Two kinds are.  A relative import in a DOIT -- exec'd source has no module
+	name of its own.  And one that climbs more packages than the module has
+	(#3508): ``from . import x'' in a top-level module, ``from .. import x''
+	in pkg.mod.  Resolved here, those became the empty name (``ValueError:
+	Empty module name'') or were cut short to an ABSOLUTE import, which
+	quietly found a top-level module of that name if there was one.  At run
+	time the importer raises CPython's ImportError for both, from the
+	module's own __package__ / __spec__ / __name__: 'attempted relative import
+	with no known parent package' / '... beyond top-level package'."
+
+	| depth |
+	(level notNil and: [level > 0]) ifFalse: [^ false].
+	ModuleAst compilingDoitScope notNil ifTrue: [^ true].
+	depth := self ___packageDepth___.
+	^ depth notNil and: [depth < level]
 
 ]
 
@@ -575,7 +614,7 @@ ImportFromAst >> valueSourceFor: anAlias [
 	two cannot drift."
 
 	| moduleClass attrName stream |
-	moduleClass := (module isNil or: [self ___isRelativeInDoit___])
+	moduleClass := (module isNil or: [self ___resolvesAtRunTime___])
 		ifTrue: [nil]
 		ifFalse: [CallAst resolveModuleClassForName: module asSymbol].
 	attrName := anAlias name asString.

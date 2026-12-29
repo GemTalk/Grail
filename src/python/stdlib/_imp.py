@@ -179,7 +179,11 @@ def find_frozen(name, /, *, withdata=False):
         return None
     data = None
     if withdata:
-        data = memoryview(_frozen_source(name, entry).encode('utf-8'))
+        # GRAIL: never empty.  CPython's data is the marshalled code, which an
+        # empty module has too, and get_frozen_object reports empty data as
+        # invalid; an empty source file (__phello__/ham/__init__.py) would be.
+        source = _frozen_source(name, entry) or '\n'
+        data = memoryview(source.encode('utf-8'))
     return (data, entry[1], entry[2])
 
 
@@ -187,18 +191,36 @@ def _no_frozen(name):
     return ImportError(f'No such frozen object named {name!r}', name=name)
 
 
+def _invalid_frozen(name):
+    return ImportError(f'Frozen object named {name!r} is invalid', name=name)
+
+
 def get_frozen_object(name, data=None, /):
     """Create a code object for a frozen module."""
+    if not isinstance(name, str):
+        raise TypeError('get_frozen_object() argument 1 must be str, not '
+                        f'{type(name).__name__}')
     entry = _frozen_entry(name)
+    origin = name if entry is None else entry[3]
     if data is None:
         if entry is None:
             raise _no_frozen(name)
-        source = _frozen_source(name, entry)
-    else:
-        # What find_frozen(..., withdata=True) answered: source, not marshal.
-        source = bytes(data).decode('utf-8')
-    origin = name if entry is None else entry[3]
-    return compile(source, f'<frozen {origin}>', 'exec')
+        return compile(_frozen_source(name, entry), f'<frozen {origin}>', 'exec')
+    # GRAIL: what find_frozen(..., withdata=True) answered: source, not
+    # marshal.  CPython takes any buffer, unmarshals it, and reports data that
+    # is empty or no code as invalid; here, data that is not UTF-8 Python
+    # source is.
+    try:
+        data = bytes(memoryview(data))
+    except TypeError:
+        raise TypeError('get_frozen_object() argument 2 must be bytes, not '
+                        f'{type(data).__name__}') from None
+    if not data:
+        raise _invalid_frozen(name)
+    try:
+        return compile(data.decode('utf-8'), f'<frozen {origin}>', 'exec')
+    except (UnicodeDecodeError, SyntaxError, ValueError):
+        raise _invalid_frozen(name) from None
 
 
 def init_frozen(name, /):
@@ -223,11 +245,23 @@ def is_frozen_package(name, /):
 
 def create_dynamic(spec, file=None, /):
     """Create an extension module."""
+    # CPython's checks, in its order, before it opens anything: the types
+    # (_Py_ext_module_loader_info_init), then the extension cache's key, which
+    # refuses a NUL in either.  A NUL used to reach dlopen, which stopped at it
+    # and looked for whatever file name came before.
+    name = spec.name
+    origin = spec.origin
+    if not isinstance(name, str):
+        raise TypeError('module name must be a string')
+    if not isinstance(origin, str):
+        raise TypeError('module filename must be a string')
+    if '\0' in origin or '\0' in name:
+        raise ValueError('embedded null character')
     # GRAIL: the loader is the Smalltalk importlib class, which ``import
     # importlib`` does not reach (that is the Python package).  It loads the
     # file through the C shim and raises ImportError naming it if it cannot.
     import gemstone
-    return gemstone['importlib'].___loadDynamic___(spec.name, spec.origin)
+    return gemstone['importlib'].___loadDynamic___(name, origin)
 
 
 def exec_dynamic(mod, /):

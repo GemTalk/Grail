@@ -39,7 +39,10 @@ PyDict >> ___appendToOrder___: aKey [
 	CPython's resized table."
 
 	| o live |
+	"Through ___order___, which a subclass may refresh first (PyFrameLocals),
+	then stored: the first insert is what makes the list (see ___order___)."
 	o := self ___order___.
+	order == nil ifTrue: [order := o].
 	(o size >= 16 and: [o size - self size > self size]) ifTrue: [
 		"In place, never a new list: a walk in progress (keysDo: from a
 		set operation whose key's __eq__ mutates this dict) holds the old
@@ -76,11 +79,17 @@ PyDict >> ___clear___ [
 
 { #category : 'Grail-Order' }
 PyDict >> ___order___ [
-	"The insertion-order key list, created lazily so every allocation path
-	(new / basicNew / a faulted-in committed instance whose slot was nil)
-	is covered."
+	"The insertion-order key list.  One never made -- every allocation path
+	(new / basicNew / a committed instance whose slot was nil) starts that
+	way -- belongs to an empty dict, and READING it answers a new empty list
+	without storing it: copying or iterating a committed empty dict used to
+	make the list and so write the dict, and two sessions that each copied
+	one (logging's loggerDict, read through a session-local attribute, D15)
+	could conflict on a commit neither meant.  Only an insert stores it
+	(___appendToOrder___:); clear, pop and remove find nothing to do in an
+	empty one."
 
-	order isNil ifTrue: [order := OrderedCollection new].
+	order isNil ifTrue: [^ OrderedCollection new].
 	^ order
 
 ]
@@ -205,10 +214,12 @@ PyDict >> ___version___ [
 	it at creation and re-checks on each step; a mismatch means the dict was
 	structurally changed during iteration (CPython's ``dictionary changed size
 	during iteration'' RuntimeError).  A plain size compare misses ``del d[k];
-	d[k]=v'' (net size unchanged) -- test_mutating_iteration_delete.  Lazily
-	0 so a faulted-in committed instance (nil slot) starts clean."
+	d[k]=v'' (net size unchanged) -- test_mutating_iteration_delete.  0 while
+	the slot is nil (every new or never-mutated committed instance), READ
+	without storing: every iterator snapshots it, and iterating a committed
+	dict used to write it (see ___order___).  ___bumpVersion___ stores it."
 
-	version isNil ifTrue: [version := 0].
+	version == nil ifTrue: [^ 0].
 	^ version
 
 ]

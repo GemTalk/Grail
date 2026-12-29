@@ -435,6 +435,10 @@ def run_in_subinterp(code):
     raise unittest.SkipTest("subinterpreters unavailable in Grail")
 
 
+def run_in_subinterp_with_config(code, *, own_gil=None, **config):
+    raise unittest.SkipTest("subinterpreters unavailable in Grail")
+
+
 def exceeds_recursion_limit():
     # A value comfortably above the recursion limit.  Kept modest so a
     # test that actually builds this many frames fails/crashes fast

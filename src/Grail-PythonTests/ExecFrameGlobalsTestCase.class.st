@@ -18,9 +18,10 @@ the namespace a doit was compiled against, keyed by the compiled method
 -- for the method and for the HOME method of a block, since the frame in
 question is usually a function DEFINED by the doit -- and hands it to
 PyFrame, which has always accepted an explicit ``globals:' and never
-been given one.  PyModuleDict already served a doit scope, so the answer
-is the same KIND of object an ordinary frame gets, and globals() inside
-the exec'd body answers the same view.
+been given one.  While the exec runs that is its scope, which PyModuleDict
+serves as it serves a module, and which globals() inside the exec'd body
+answers too; once the exec has returned, the mapping exec() was handed
+(#3449).
 
 THE REGISTRY IS CAPPED at 256, and that is deliberate: every exec, eval
 and REPL statement compiles a doit, so an unbounded map would grow for

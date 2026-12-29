@@ -18,6 +18,7 @@ import decimal
 import email.message
 import enum
 import fractions
+import logging
 import types
 import typing
 
@@ -193,6 +194,38 @@ def tagged_func():
 tagged_func.tag = 'func-attr'
 
 
+class AuditHandler(logging.Handler):
+    """A user Handler whose own body assigns ``formatter``, which logging's
+    Handler declares __session_local__ since #3495: built by a Grail before
+    that, its instances hold the name at an inferred position, and they must
+    still read it there (docs/Persistent_Modules_and_Classes.md D15)."""
+
+    def __init__(self):
+        super().__init__(logging.INFO)
+        self.formatter = logging.Formatter('%(levelname)s:%(message)s')
+        self.seen = []
+
+    def emit(self, record):
+        self.seen.append(self.format(record))
+
+
+def _make_logger():
+    """A logger an app keeps: made directly, so no manager holds it, with a level,
+    a handler and propagation off -- all names logging keeps per session (D15)."""
+    log = logging.Logger('upgrade_app.audit')
+    log.setLevel(logging.INFO)
+    log.propagate = False
+    log.addHandler(AuditHandler())
+    return log
+
+
+def _describe_logger(log):
+    h = log.handlers[0]
+    return [log.name, log.level, log.propagate, log.disabled,
+            log.isEnabledFor(logging.DEBUG), log.isEnabledFor(logging.WARNING),
+            [type(x).__name__ for x in log.handlers], h.level, h.formatter._fmt, h.seen]
+
+
 class TypedPair(typing.NamedTuple):
     """typing.NamedTuple is a function whose __mro_entries__ is set on it in
     typing's body; the class statement needs that attribute."""
@@ -267,6 +300,7 @@ def build():
         'bound': acct.describe,
         'keyed_dict': keyed,
         'keyed_set': set(k for k, _ in key_values()),
+        'logger': _make_logger(),
     }
 
 
@@ -317,6 +351,7 @@ def expected_types():
         'price': Price, 'count': Count, 'size': Size, 'rank': Rank,
         'shape': Shape, 'weight': Weight,
         'pair': Pair, 'span': Span, 'typed_pair_obj': TypedPair, 'built': Built,
+        'logger': logging.Logger,
     }
 
 
@@ -381,4 +416,5 @@ def describe(stored):
         'typed_pair': list(TypedPair(1)),
         'keyed_dict': sorted(s['keyed_dict'].values()),
         'keyed_set': len(s['keyed_set']),
+        'logger': _describe_logger(s['logger']),
     }

@@ -1378,6 +1378,92 @@ Object class >> ___grailCompileIndexedPair___: aName position: pos forwardGetter
 
 ]
 
+{ #category : 'Grail-Transient Attrs' }
+Object class >> ___grailCompileRoutedAttrAccessors___ [
+	"Compile this class's env-0 dynamic-instVar accessors -- the five every
+	read, store, delete, listing and __dict__ view goes through -- to route
+	its __transient__ names to session storage (object >> ___transientAttrAt___:)
+	and its __session_local__ names by D15's rule (object >>
+	___sessionLocalValueAt___: and its neighbours, with the object's own
+	storage reached through ``super'').  One set for both kinds, so a class that
+	declares one and inherits the other routes every name from the one
+	override; a clause is emitted only for a kind the class has, so a class
+	with only __transient__ names gets the accessors it always had."
+
+	| t s lf src names guard |
+	lf := Character @env0:lf @env0:asString.
+	t := self ___grailTransientAttrNames___ @env0:isEmpty @env0:not.
+	"The session-local names this class's instances route: inlined as a
+	literal, so the test is one primitive rather than two sends.  A subclass
+	that declares nothing inherits these accessors with them, which is right:
+	its union is this class's.  One that declares more compiles its own.  A
+	name that kept a position here (___grailSessionRoutedAttrNames___) is the
+	slot's, not the override's."
+	names := self ___grailSessionLocalAttrNames___ @env0:select: [:n |
+		self ___grailSessionRoutedAttrNames___ @env0:includes: n].
+	s := names @env0:isEmpty @env0:not.
+	guard := '	(#(' @env0:, (names @env0:inject: '' into: [:acc :n |
+			acc @env0:, ' #''' @env0:, n @env0:asString @env0:, '''']) @env0:, ' ) includesIdentical: aSymbol) ifTrue: ['.
+	"An object not in the repository stores into itself whatever the rule
+	says, and no session entry can exist for it (only a committed object
+	gets one), so its routed access is the primitive's, decided here before
+	any send: Logger.__init__ and a logger made at run time pay one test.
+	A committed one asks the session first and creates no block: the
+	helpers answer whether the session took a store, and the override makes
+	the object's own access with ``super''."
+	src := OrderedCollection @env0:new.
+	src @env0:add: 'dynamicInstVarAt: aSymbol' @env0:, lf
+		@env0:, (t ifTrue: ['	(self ___isTransientAttr___: aSymbol) ifTrue: [^ self ___transientAttrAt___: aSymbol].' @env0:, lf] ifFalse: [''])
+		@env0:, (s ifTrue: [guard @env0:, ' | v |' @env0:, lf
+			@env0:, '		self isCommitted ifFalse: [^ super dynamicInstVarAt: aSymbol].' @env0:, lf
+			@env0:, '		v := self ___sessionLocalValueAt___: aSymbol.' @env0:, lf
+			@env0:, '		v == nil ifFalse: [v == _remoteNil ifTrue: [^ nil].  ^ v].' @env0:, lf
+			@env0:, '		^ self ___sessionLocalStoredValue___: (super dynamicInstVarAt: aSymbol) at: aSymbol].' @env0:, lf] ifFalse: [''])
+		@env0:, '	^ super dynamicInstVarAt: aSymbol'.
+	src @env0:add: 'dynamicInstVarAt: aSymbol put: aValue' @env0:, lf
+		@env0:, (t ifTrue: ['	(self ___isTransientAttr___: aSymbol) ifTrue: [^ self ___transientAttrAt___: aSymbol put: aValue].' @env0:, lf] ifFalse: [''])
+		@env0:, (s ifTrue: [guard @env0:, lf
+			@env0:, '		self isCommitted ifFalse: [^ super dynamicInstVarAt: aSymbol put: aValue].' @env0:, lf
+			@env0:, '		(self ___sessionLocalAttrAt___: aSymbol put: aValue) ifTrue: [^ aValue]].' @env0:, lf] ifFalse: [''])
+		@env0:, '	^ super dynamicInstVarAt: aSymbol put: aValue'.
+	src @env0:add: 'removeDynamicInstVar: aSymbol' @env0:, lf
+		@env0:, (t ifTrue: ['	(self ___isTransientAttr___: aSymbol) ifTrue: [^ self ___transientAttrAt___: aSymbol put: nil].' @env0:, lf] ifFalse: [''])
+		@env0:, (s ifTrue: [guard @env0:, lf
+			@env0:, '		self isCommitted ifFalse: [^ super removeDynamicInstVar: aSymbol].' @env0:, lf
+			@env0:, '		(self ___sessionLocalAttrRemove___: aSymbol) ifTrue: [^ nil]].' @env0:, lf] ifFalse: [''])
+		@env0:, '	^ super removeDynamicInstVar: aSymbol'.
+	src @env0:add: 'dynamicInstanceVariables' @env0:, lf
+		@env0:, '	"The STORED names (the primitive, never super, so a base class''s override' @env0:, lf
+		@env0:, '	does not list the routed names twice) as this session sees them, and the' @env0:, lf
+		@env0:, '	bound transient ones."' @env0:, lf
+		@env0:, (t ifTrue: ['	| names d |'] ifFalse: ['	| names |']) @env0:, lf
+		@env0:, '	names := self _instvarNamesAfter: self namedSize.' @env0:, lf
+		@env0:, (s ifTrue: ['	names := self ___sessionLocalAttrNamesOver___: names.' @env0:, lf] ifFalse: [''])
+		@env0:, (t ifTrue: ['	d := self ___transientAttrsCreate: false.' @env0:, lf
+			@env0:, '	d isNil ifFalse: [names := names , d keys asArray].' @env0:, lf] ifFalse: [''])
+		@env0:, '	^ names'.
+	src @env0:add: 'dynamicInstVarPairs' @env0:, lf
+		@env0:, '	| out |' @env0:, lf
+		@env0:, '	out := OrderedCollection new.' @env0:, lf
+		@env0:, (s
+			ifTrue: ['	(self ___sessionLocalAttrNamesOver___: (self _instvarNamesAfter: self namedSize)) do: [:n | | v |' @env0:, lf
+				@env0:, '		v := self dynamicInstVarAt: n.' @env0:, lf
+				@env0:, '		v isNil ifFalse: [out add: n; add: v]].' @env0:, lf]
+			ifFalse: ['	(self _instvarNamesAfter: self namedSize) do: [:n |' @env0:, lf
+				@env0:, '		out add: n; add: (super dynamicInstVarAt: n)].' @env0:, lf])
+		@env0:, (t ifTrue: ['	out addAll: self ___transientAttrPairs___.' @env0:, lf] ifFalse: [''])
+		@env0:, '	^ out asArray'.
+	src @env0:do: [:each |
+		"Without a change stamp: a stamp files the class in the user's
+		committed session-method package, so a session-local class that
+		declares __transient__ dirtied its session, and a commit made it
+		persistent through the stamp (#1970, as #1861 for a module's)."
+		(Python @env0:at: #'importlib')
+			@env0:___compileUnstamped___: each on: self category: #'Grail-Transient Attrs'].
+	^ self
+
+]
+
 { #category : 'Grail-Slots' }
 Object class >> ___grailCompileSlotIndexTable___ [
 	"Compile the receiver's own ___pySlotIndexFor___: override -- see object >>
@@ -1417,11 +1503,11 @@ Object class >> ___grailCompileSlotIndexTable___ [
 	match (docs/Instance_Attribute_Indexed_Slots.md)."
 	"A TOMBSTONE (``~name'', a retired position) gets no entry: the name reads
 	as absent, whatever an old instance still holds there."
-	"A __transient__ name gets no entry either: its value lives in session
-	storage, and a position it held before it became transient must not be
-	read (object class >> ___grailInstallTransientAttrs___)."
+	"A __transient__ or __session_local__ name gets no entry either: the
+	routed accessors serve it, and a position it held before it was routed
+	must not be read (object class >> ___grailInstallTransientAttrs___)."
 	(self @env0:class @env0:whichClassIncludesSelector: #'___pySlotLayout___' environmentId: 1) == nil ifFalse: [ | transient |
-		transient := self ___grailTransientAttrNames___.
+		transient := self ___grailSessionRoutedAttrNames___.
 		(self @env0:perform: #'___pySlotLayout___' env: 1) @env0:doWithIndex: [:nm :pos |
 			((self ___grailSlotIsTombstone___: nm)
 				or: [transient @env0:includes: nm @env0:asSymbol]) ifFalse: [
@@ -1470,6 +1556,30 @@ Object class >> ___grailDeclaredMetaclass___ [
 	by the MRO walk in ___pyMetaclass___ instead."
 
 	^ nil
+
+]
+
+{ #category : 'Grail-Transient Attrs' }
+Object class >> ___grailDeclaredNamesFrom___: aValue declaration: aString [
+	"A ``__transient__'' or ``__session_local__'' value (aString names which)
+	as an Array of Symbols: a str is ONE name (as for __slots__), any other
+	iterable a sequence of str; nil (no own declaration) is none.  Anything
+	else raises TypeError, at class creation, rather than leaving an
+	attribute silently persistent."
+
+	| out |
+	aValue == nil ifTrue: [^ #()].
+	(aValue @env0:isKindOf: CharacterCollection) ifTrue: [^ { aValue @env0:asSymbol }].
+	(aValue @env0:isKindOf: Collection) ifFalse: [
+		^ TypeError ___signal___: aString @env0:, ' must be a str or a sequence of str, not '''
+			@env0:, (importlib @env0:___grailPyTypeName___: aValue) @env0:, ''''].
+	out := OrderedCollection @env0:new.
+	aValue @env0:do: [:each |
+		(each @env0:isKindOf: CharacterCollection) ifFalse: [
+			^ TypeError ___signal___: aString @env0:, ' items must be str, not '''
+				@env0:, (importlib @env0:___grailPyTypeName___: each) @env0:, ''''].
+		out @env0:add: each @env0:asSymbol].
+	^ out @env0:asArray
 
 ]
 
@@ -2902,13 +3012,13 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 	(docs/Schema_Evolution_Design.md)."
 
 	| ivNames compileGuarded ownerOf lf slotted hookOwner hookInChain setattrHookOwner setattrHookInChain layout hadLayout parentLayout layoutNames inferredNames transient propertyNames descriptorNames |
-	"Class-level __transient__ names (___grailInstallTransientAttrs___, run
-	just before this) never get a position: they are kept out of the
-	inferred names, and below get the DYNAMIC pair, whose storage the
-	transient overrides route to session storage.  A name both __slots__ and
-	__transient__ declare is refused, as CPython refuses a __slots__ name that
-	conflicts with a class variable."
-	transient := self ___grailTransientAttrNames___.
+	"Class-level __transient__ and __session_local__ names
+	(___grailInstallTransientAttrs___, run just before this) never get a
+	position: they are kept out of the inferred names, and below get the
+	DYNAMIC pair, whose storage the routed overrides serve.  A name both
+	__slots__ and one of those declare is refused, as CPython refuses a
+	__slots__ name that conflicts with a class variable."
+	transient := self ___grailSessionRoutedAttrNames___.
 	inferredNames := rawInferredNames.
 	"A PROPERTY TAKES THE STORE, and so does any other data descriptor: CPython's
 	``self.p = v'' must reach its __set__.  ClassDefAst inferred p as a plain
@@ -2926,7 +3036,9 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 		declaredNames @env0:do: [:n |
 			(transient @env0:includes: n @env0:asSymbol) ifTrue: [
 				^ ValueError ___signal___: '''' @env0:, n @env0:asString
-					@env0:, ''' in __slots__ conflicts with __transient__']].
+					@env0:, ''' in __slots__ conflicts with '
+					@env0:, ((self ___grailSessionLocalAttrNames___ @env0:includes: n @env0:asSymbol)
+						ifTrue: ['__session_local__'] ifFalse: ['__transient__'])]].
 		inferredNames := inferredNames @env0:reject: [:n | transient @env0:includes: n @env0:asSymbol]].
 	lf := Character @env0:lf @env0:asString.
 	ivNames := self @env0:allInstVarNames @env0:collect: [:n | n @env0:asString].
@@ -3092,10 +3204,10 @@ Object class >> ___grailInstallInferredSlots___: rawInferredNames declared: decl
 						'	___i := self ___pySlotIndexFor___: #''' @env0:, n @env0:, '''.' @env0:, lf @env0:,
 						'	___i == 0 ifTrue: [self @env0:dynamicInstVarAt: #''' @env0:, n @env0:,
 						''' put: ___1] ifFalse: [self @env0:instVarAt: ___i put: ___1]']]]]].
-	"A __transient__ name gets the DYNAMIC pair whatever it had before -- an
-	inherited indexed pair, or this class's own from a build before the name
-	became transient -- so every self.x read and store reaches the
-	dynamic-instVar accessors the transient overrides route.  Any position it
+	"A __transient__ or __session_local__ name gets the DYNAMIC pair whatever it
+	had before -- an inherited indexed pair, or this class's own from a build
+	before the name was routed -- so every self.x read and store reaches the
+	dynamic-instVar accessors the routed overrides serve.  Any position it
 	holds is left unread: the index table skips it too."
 	transient @env0:do: [:each | | n getter |
 		n := each @env0:asString.
@@ -3305,10 +3417,12 @@ Object class >> ___grailInstallPropertyCallForwardersFor___: s except: arities [
 
 { #category : 'Grail-Transient Attrs' }
 Object class >> ___grailInstallTransientAttrs___ [
-	"Class-level ``__transient__'' (docs/App_Namespaces_Design.md §6.3): the
-	instance attributes it names are never committed.  They live in SESSION
-	storage keyed by the object (object >> ___transientAttrsCreate:), read as
-	unset in a session that did not assign them, and a committed object's
+	"Class-level ``__transient__'' and ``__session_local__''.
+
+	``__transient__'' (docs/App_Namespaces_Design.md §6.3): the instance
+	attributes it names are never committed.  They live in SESSION storage
+	keyed by the object (object >> ___transientAttrsCreate:), read as unset in
+	a session that did not assign them, and a committed object's
 	``__session_init__'' runs on the first such miss to rebuild them:
 
 	    class Connection:
@@ -3316,70 +3430,66 @@ Object class >> ___grailInstallTransientAttrs___ [
 	        def __session_init__(self):
 	            self._sock = socket.create_connection(self.address)
 
-	Emitted by ClassDefAst after a class body that assigns ``__transient__'',
-	before the slot installer, which keeps these names out of the indexed
-	layout so every access reaches the dynamic-instVar accessors.  Here those
-	accessors are overridden (env 0, the five every read, store, delete,
-	listing and __dict__ view goes through) to route the names to session
-	storage.  The names are the union along the class chain, so a subclass
-	can add names and never commits one its base keeps transient; the
-	overrides read that union from the class side (___pyTransientAttrs___),
-	so a base's and a subclass's overrides agree.  A value is a str (one
-	name) or an iterable of str, as for __slots__; anything else is a
-	TypeError at class creation."
+	``__session_local__'' (docs/Persistent_Modules_and_Classes.md D15): the
+	instance attributes it names follow §4's rule object by object.  What a
+	module body stores, and what is stored before the object is first
+	committed, is the object's own and commits; a later store is the
+	session's, and a plain list, dict or set the object holds is copied into
+	the session the first time a session reads it, so mutating it in place is
+	not a write either (object >> ___sessionLocalStoredValue___:at:):
 
-	| own sup inherited names lit lf meta |
+	    class Logger:
+	        __session_local__ = ('level', 'handlers')
+
+	Emitted by ClassDefAst after a class body that assigns either, before the
+	slot installer, which keeps these names out of the indexed layout so every
+	access reaches the dynamic-instVar accessors.  Here those accessors are
+	overridden (___grailCompileRoutedAttrAccessors___).  The names of each kind
+	are the union along the class chain, so a subclass can add names and
+	never commits one its base routes; the overrides read that union from the
+	class side (___pyTransientAttrs___, ___pySessionLocalAttrs___), so a base's
+	and a subclass's overrides agree.  A value is a str (one name) or an
+	iterable of str, as for __slots__; anything else is a TypeError at class
+	creation, and a name both declare is a ValueError."
+
+	| own ownLocal sup names localNames lit lf meta |
 	lf := Character @env0:lf @env0:asString.
 	own := self ___grailTransientNamesFrom___: (self ___grailOwnClassAttr___: '__transient__').
+	ownLocal := self ___grailDeclaredNamesFrom___: (self ___grailOwnClassAttr___: '__session_local__')
+		declaration: '__session_local__'.
 	sup := self @env0:superclass.
-	inherited := ((sup @env0:class @env0:whichClassIncludesSelector: #'___pyTransientAttrs___' environmentId: 1) @env0:notNil)
-		ifTrue: [sup @env0:perform: #'___pyTransientAttrs___' env: 1]
-		ifFalse: [#()].
 	names := OrderedCollection @env0:new.
-	inherited @env0:do: [:n | names @env0:add: n @env0:asSymbol].
+	sup ___grailTransientAttrNames___ @env0:do: [:n | names @env0:add: n @env0:asSymbol].
 	own @env0:do: [:n | (names @env0:includes: n) ifFalse: [names @env0:add: n]].
-	names @env0:isEmpty ifTrue: [^ self].
-	"CLASS attributes among the OWN names -- ``_cache = {}'' in this body --
-	are session-local too (docs/Persistent_Modules_and_Classes.md §8.2): the
-	body's value is committed untouched as a TEMPLATE, and each session reads
-	and mutates its own shallow copy (___grailSeedTransientClassAttrs___).
-	Copied once here, so a value that cannot be copied is a TypeError at class
-	creation rather than in some later session."
-	self ___grailRecordTransientClassAttrs___: own.
+	localNames := OrderedCollection @env0:new.
+	sup ___grailSessionLocalAttrNames___ @env0:do: [:n | localNames @env0:add: n @env0:asSymbol].
+	ownLocal @env0:do: [:n | (localNames @env0:includes: n) ifFalse: [localNames @env0:add: n]].
+	names @env0:do: [:n |
+		(localNames @env0:includes: n) ifTrue: [
+			^ ValueError ___signal___: '''' @env0:, n @env0:asString
+				@env0:, ''' is in both __transient__ and __session_local__']].
+	(names @env0:isEmpty and: [localNames @env0:isEmpty]) ifTrue: [^ self].
 	meta := self @env0:class.
-	lit := String @env0:new.
-	names @env0:do: [:n | lit := lit @env0:, ' #''' @env0:, n @env0:asString @env0:, ''''].
-	meta ___compileMethod: '___pyTransientAttrs___' @env0:, lf @env0:, '	^ #(' @env0:, lit @env0:, ' )'
-		category: 'Grail-Transient Attrs'.
-	#('dynamicInstVarAt: aSymbol
-	(self ___isTransientAttr___: aSymbol) ifTrue: [^ self ___transientAttrAt___: aSymbol].
-	^ super dynamicInstVarAt: aSymbol'
-	'dynamicInstVarAt: aSymbol put: aValue
-	(self ___isTransientAttr___: aSymbol) ifTrue: [^ self ___transientAttrAt___: aSymbol put: aValue].
-	^ super dynamicInstVarAt: aSymbol put: aValue'
-	'removeDynamicInstVar: aSymbol
-	(self ___isTransientAttr___: aSymbol) ifTrue: [^ self ___transientAttrAt___: aSymbol put: nil].
-	^ super removeDynamicInstVar: aSymbol'
-	'dynamicInstanceVariables
-	"The STORED names (the primitive, never super, so a base class''s override
-	does not list the transient names twice) and the bound transient ones."
-	| d |
-	d := self ___transientAttrsCreate: false.
-	^ (self _instvarNamesAfter: self namedSize) , (d isNil ifTrue: [#()] ifFalse: [d keys asArray])'
-	'dynamicInstVarPairs
-	| out |
-	out := OrderedCollection new.
-	(self _instvarNamesAfter: self namedSize) do: [:n |
-		out add: n; add: (super dynamicInstVarAt: n)].
-	out addAll: self ___transientAttrPairs___.
-	^ out asArray')
-		@env0:do: [:src |
-			"Without a change stamp: a stamp files the class in the user's
-			committed session-method package, so a session-local class that
-			declares __transient__ dirtied its session, and a commit made it
-			persistent through the stamp (#1970, as #1861 for a module's)."
-			(Python @env0:at: #'importlib')
-				@env0:___compileUnstamped___: src on: self category: #'Grail-Transient Attrs'].
+	"CLASS attributes among the OWN __transient__ names -- ``_cache = {}'' in
+	this body -- are session-local too (docs/Persistent_Modules_and_Classes.md
+	§8.2): the body's value is committed untouched as a TEMPLATE, and each
+	session reads and mutates its own shallow copy
+	(___grailSeedTransientClassAttrs___).  Copied once here, so a value that
+	cannot be copied is a TypeError at class creation rather than in some
+	later session.  Only for a body that declares __transient__."
+	(self ___grailOwnClassAttr___: '__transient__') == nil ifFalse: [
+		self ___grailRecordTransientClassAttrs___: own].
+	names @env0:isEmpty ifFalse: [
+		lit := String @env0:new.
+		names @env0:do: [:n | lit := lit @env0:, ' #''' @env0:, n @env0:asString @env0:, ''''].
+		meta ___compileMethod: '___pyTransientAttrs___' @env0:, lf @env0:, '	^ #(' @env0:, lit @env0:, ' )'
+			category: 'Grail-Transient Attrs'].
+	localNames @env0:isEmpty ifFalse: [
+		lit := String @env0:new.
+		localNames @env0:do: [:n | lit := lit @env0:, ' #''' @env0:, n @env0:asString @env0:, ''''].
+		meta ___compileMethod: '___pySessionLocalAttrs___' @env0:, lf @env0:, '	^ #(' @env0:, lit @env0:, ' )'
+			category: 'Grail-Transient Attrs'].
+	self ___grailCompileRoutedAttrAccessors___.
 	^ self
 
 ]
@@ -5630,6 +5740,45 @@ Object class >> ___grailSessionCopyOf___: aValue [
 
 ]
 
+{ #category : 'Grail-Transient Attrs' }
+Object class >> ___grailSessionLocalAttrNames___ [
+	"The receiver class's __session_local__ names, own and inherited, or #()."
+
+	^ ((self @env0:class @env0:whichClassIncludesSelector: #'___pySessionLocalAttrs___' environmentId: 1) @env0:notNil)
+		ifTrue: [self ___pySessionLocalAttrs___]
+		ifFalse: [#()]
+
+]
+
+{ #category : 'Grail-Transient Attrs' }
+Object class >> ___grailSessionRoutedAttrNames___ [
+	"The names the receiver class keeps out of its indexed layout because the
+	routed accessors serve them: its __transient__ names and its
+	__session_local__ names, own and inherited.
+
+	Less a __session_local__ name that ALREADY holds a position here: a user
+	subclass whose own body assigned it (``self.formatter = f'' in a Handler
+	subclass), built before its base declared the name.  Its committed
+	instances hold the value at that position, which the routed accessors
+	never read, so the name keeps its position and its pair and behaves as it
+	did before the declaration (docs/Persistent_Modules_and_Classes.md D15).
+	A __transient__ name has no such case: a value it left at a position was
+	never the session's to read."
+
+	| t s layout |
+	t := self ___grailTransientAttrNames___.
+	s := self ___grailSessionLocalAttrNames___.
+	(s @env0:isEmpty @env0:not
+		@env0:and: [(self @env0:class @env0:whichClassIncludesSelector: #'___pySlotLayout___' environmentId: 1) @env0:notNil])
+			ifTrue: [
+				layout := self ___pySlotLayout___.
+				s := s @env0:reject: [:n | layout @env0:includes: n]].
+	s @env0:isEmpty ifTrue: [^ t].
+	t @env0:isEmpty ifTrue: [^ s].
+	^ t @env0:, s
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___grailSetClassCell___: aValue [
 	"Rebind this class's ``__class__'' cell -- what ``nonlocal __class__;
@@ -5894,24 +6043,10 @@ Object class >> ___grailTransientAttrNames___ [
 
 { #category : 'Grail-Transient Attrs' }
 Object class >> ___grailTransientNamesFrom___: aValue [
-	"``__transient__'''s value as an Array of Symbols: a str is ONE name (as
-	for __slots__), any other iterable a sequence of str; nil (no own
-	declaration) is none.  Anything else raises TypeError, at class
-	creation, rather than leaving an attribute silently persistent."
+	"``__transient__'''s value as an Array of Symbols
+	(___grailDeclaredNamesFrom___:declaration:)."
 
-	| out |
-	aValue == nil ifTrue: [^ #()].
-	(aValue @env0:isKindOf: CharacterCollection) ifTrue: [^ { aValue @env0:asSymbol }].
-	(aValue @env0:isKindOf: Collection) ifFalse: [
-		^ TypeError ___signal___: '__transient__ must be a str or a sequence of str, not '''
-			@env0:, (importlib @env0:___grailPyTypeName___: aValue) @env0:, ''''].
-	out := OrderedCollection @env0:new.
-	aValue @env0:do: [:each |
-		(each @env0:isKindOf: CharacterCollection) ifFalse: [
-			^ TypeError ___signal___: '__transient__ items must be str, not '''
-				@env0:, (importlib @env0:___grailPyTypeName___: each) @env0:, ''''].
-		out @env0:add: each @env0:asSymbol].
-	^ out @env0:asArray
+	^ self ___grailDeclaredNamesFrom___: aValue declaration: '__transient__'
 
 ]
 
