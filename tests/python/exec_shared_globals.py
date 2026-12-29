@@ -15,9 +15,10 @@ Each exec into one dict now reuses the scope the earlier ones left, and a
 name with no slot in it is read from the dict at run time.
 
 What the copy-back still cannot see is pinned in KNOWN_DIVERGENCES: a
-``global'' write in such a function reaches the dict only at the next exec, a
-name deleted from the dict stays readable through a slot compiled before the
-delete, and globals() called after the exec is not the exec's dict.
+``global'' write in such a function reaches the dict only at the next exec,
+and a name deleted from the dict stays readable through a slot compiled
+before the delete.  globals() called after the exec used to be pinned too;
+it is the exec's dict now (#3449).
 
 Every EXPECTED check holds under CPython 3.14, which is what makes it
 evidence.
@@ -175,6 +176,7 @@ EXPECTED = {
     'a_deletion_survives_the_next_exec': (False, []),
     'an_eval_lambda_reads_later_globals': 9,
     'a_global_write_reaches_the_next_exec': 2,
+    'globals_after_the_exec': 3,
 }
 
 KNOWN_DIVERGENCES = {
@@ -184,8 +186,6 @@ KNOWN_DIVERGENCES = {
     # CPython: "NameError: name 'x' is not defined" -- f was compiled with a slot for x; the slot is dropped only at the next
     # exec into the dict (a_deletion_survives_the_next_exec).
     'a_deleted_name_read_by_a_slot': 1,
-    # CPython: 3 -- globals() called after the exec is the calling module's, not the dict.
-    'globals_after_the_exec': "NameError: name 'z' is not defined",
 }
 
 DISAGREEMENTS = sorted(k for k in EXPECTED if r.get(k, '<missing>') != EXPECTED[k])
