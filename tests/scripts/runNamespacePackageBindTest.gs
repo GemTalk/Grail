@@ -27,6 +27,7 @@ output pushnew runNamespacePackageBindTest.out
 ! Session B: fresh.  The warm bind imports ns (as #1571 means it to) and the
 !   session must still need no commit; ns must be the COMMITTED instance; a
 !   direct ``import grail_nsbind_pkg.ns'' must write nothing either.
+!   Deleted from sys.modules and imported again, it is a new package (#3572).
 ! Session C: cleanup (registry snapshot restore, files), report the verdict.
 iferr 1 where
 iferr 2 output pop
@@ -114,7 +115,16 @@ check := [:label :condition | condition ifFalse: [failures add: label]].
     value: System needsCommit not.
   check value: 'B: its module is reachable through it'
     value: (((PythonTestCase new) eval: 'import grail_nsbind_pkg.ns.mod
-grail_nsbind_pkg.ns.mod.VALUE') = 1)
+grail_nsbind_pkg.ns.mod.VALUE') = 1).
+  "Last, because it changes the parent: deleting it from sys.modules asks for a
+  new one, as in CPython, committed or not (#3572)."
+  (PythonTestCase new) eval: 'import sys
+del sys.modules["grail_nsbind_pkg.ns"]
+import grail_nsbind_pkg.ns'.
+  namespacePackage := importlib @env1:lookupModule: 'grail_nsbind_pkg.ns'.
+  check value: 'B: deleted from sys.modules, it is built again (#3572)'
+    value: (namespacePackage notNil
+      and: [namespacePackage ~~ (UserGlobals at: #'Grail_nsbind_ns')])
 ] @env0:on: AbstractException do: [:exception |
   failures add: 'B: raised ' , exception class name asString , ': ' ,
     ((exception messageText ifNil: ['']) asString copyFrom: 1
