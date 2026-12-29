@@ -19,6 +19,21 @@ Class {
 	#category : 'Grail-Parser'
 }
 
+{ #category : 'Grail-other' }
+FunctionDefAst class >> enabledTestResources [
+	"The CPython test resources a Grail run enables, as regrtest's ``-u''
+	would: the ones whose ``@requires_resource'' tests compile with their
+	real bodies (isSkippedForItsResource).  test.support's
+	_ENABLED_RESOURCES is the same list, for its runtime checks
+	(requires(), is_resource_enabled()), and
+	CPythonHarnessTestCase >> testCodegenAndTestSupportEnableTheSameResources
+	keeps the two equal.  ``network'' is on: a test that needs a host it
+	cannot reach is skipped by CPython's own socket_helper.transient_internet."
+
+	^ #('decimal' 'network')
+
+]
+
 { #category : 'Module Method Compilation' }
 FunctionDefAst class >> isSmalltalkReservedIdentifier: aString [
 	"Smalltalk pseudo-variables and other identifiers that can't be
@@ -6883,21 +6898,26 @@ FunctionDefAst >> applicableMethodDecorators [
 	  * @x.setter / @x.getter / @x.deleter -- property accessor forms; the def
 	    IS the accessor and compiles to the paired selector.
 	  * @typing.overload -- the stub is not the implementation.
-	  * @requires_resource / @cpython_only -- ClassDefAst replaced the BODY
-	    with a self.skipTest(...), so there is no real method to wrap.
+	  * @requires_resource for a resource the run does not enable, and
+	    @cpython_only -- ClassDefAst replaced the BODY with a
+	    self.skipTest(...), so there is no real method to wrap.  For a
+	    resource it does enable, the method's other decorators apply and
+	    @requires_resource itself is left out: it would answer the method
+	    unchanged (isRequiresResourceDecorator:).
 	  * @bigmemtest and friends -- the def was normalised to a dry-run
 	    varargs form with an injected size default.
 	  * grail's @smalltalk -- the body is rewritten into an env-0 forwarder."
 
 	(self isOverloadStub
 		or: [self isBigmemtestDecorated
-		or: [self isRequiresResourceDecorated
+		or: [self isSkippedForItsResource
 		or: [self isCpythonOnlyDecorated
 		or: [self isSmalltalkForwarder]]]]) ifTrue: [^ #()].
 	decorator_list isNil ifTrue: [^ #()].
 	^ decorator_list reject: [:deco |
 		(self isClassDeclarativeDecorator: deco)
-			or: [self isPropertyAccessorDecorator: deco]]
+			or: [(self isPropertyAccessorDecorator: deco)
+			or: [self isRequiresResourceDecorator: deco]]]
 
 ]
 
@@ -9112,7 +9132,7 @@ FunctionDefAst >> generateResourceSkipSource [
 	SkipTest via TestCase>>skipTest:, so it is counted in the skipped
 	column rather than run."
 	| stream res |
-	res := self requiresResourceName ifNil: ['a'].
+	res := self requiresResourceName.
 	stream := AppendStream on: Unicode7 new.
 	stream nextPutAll: name; lf.
 	stream nextPutAll: '^ self skipTest: ''resource '; nextPutAll: res asString;
@@ -9541,24 +9561,30 @@ FunctionDefAst >> isRequiresResourceDecorated [
 	"True if this def carries a CPython ``@support.requires_resource(res)''
 	(or bare ``@requires_resource(res)'') decorator.  That decorator skips
 	the test unless the named resource is enabled via regrtest's ``-u''
-	option; a default ``python -m test'' run enables NONE of the expensive
-	resources (cpu, network, ...), so the decorated test is SKIPPED.  Grail
-	has no ``-u'' mechanism, and this decorator is excluded from the class-body
-	decorator application (applicableMethodDecorators) because the BODY is
-	replaced instead, so without help the
-	body would RUN and (for an expensive test) error.  Recognising the
-	decorator lets ClassDefRuntime emit a skipping body instead, matching
-	CPython's default behaviour.
+	option, and answers the test unchanged when it is.  Grail has no ``-u'',
+	and this decorator is excluded from the class-body decorator application
+	(applicableMethodDecorators) whatever the resource: for a resource the
+	run does not enable, ClassDefAst replaces the BODY with a skipping one
+	(isSkippedForItsResource), and for one it does, the decorator would
+	answer the method unchanged anyway.
 
 	Shapes recognised: ``@requires_resource(...)'' (Call>Name) and
 	``@support.requires_resource(...)'' (Call>Attribute)."
 	decorator_list isNil ifTrue: [^ false].
-	^ decorator_list anySatisfy: [:deco | | fn |
-		fn := (deco isKindOf: CallAst) ifTrue: [deco function] ifFalse: [deco].
-		((fn isKindOf: NameAst) and: [fn id asString = 'requires_resource'])
-			or: [(fn isKindOf: AttributeAst)
-				and: [fn attr asString = 'requires_resource']]
-	]
+	^ decorator_list anySatisfy: [:deco | self isRequiresResourceDecorator: deco]
+
+]
+
+{ #category : 'Grail-other' }
+FunctionDefAst >> isRequiresResourceDecorator: deco [
+	"True if deco is ``@requires_resource(...)'' (Call>Name) or
+	``@support.requires_resource(...)'' (Call>Attribute)."
+
+	| fn |
+	fn := (deco isKindOf: CallAst) ifTrue: [deco function] ifFalse: [deco].
+	^ ((fn isKindOf: NameAst) and: [fn id asString = 'requires_resource'])
+		or: [(fn isKindOf: AttributeAst)
+			and: [fn attr asString = 'requires_resource']]
 
 ]
 
@@ -9590,6 +9616,17 @@ FunctionDefAst >> isSimplePositionalArgs [
 	args kwonlyargs isEmpty ifFalse: [^false].
 	args kw_defaults isEmpty ifFalse: [^false].
 	^ true
+
+]
+
+{ #category : 'Grail-other' }
+FunctionDefAst >> isSkippedForItsResource [
+	"True if a ``@requires_resource(res)'' decorator of this def names a
+	resource the run does not enable (requiresResourceName), so that
+	ClassDefAst emits a skipping body for it, as CPython's run without
+	``-u res'' skips it."
+
+	^ self requiresResourceName notNil
 
 ]
 
@@ -11503,20 +11540,24 @@ FunctionDefAst >> privateAccessorName [
 
 { #category : 'Grail-other' }
 FunctionDefAst >> requiresResourceName [
-	"The resource string from a ``@requires_resource(res)'' decorator (for
-	the skip message), or nil when it is absent or not a plain string
-	literal."
+	"The resource this def is skipped for: of its ``@requires_resource(res)''
+	decorators, the first whose res the run does not enable (FunctionDefAst
+	class >> enabledTestResources).  A def may carry several --
+	test_unicodedata's test_normalization needs network AND cpu -- and one
+	that is off is enough to skip it; CPython's skip message names the
+	outermost.  Answers nil when every one is enabled, and 'a' for a res that
+	is not a plain string literal, which is taken as not enabled."
+
 	decorator_list isNil ifTrue: [^ nil].
-	decorator_list do: [:deco | | fn |
-		fn := (deco isKindOf: CallAst) ifTrue: [deco function] ifFalse: [deco].
-		(((fn isKindOf: NameAst) and: [fn id asString = 'requires_resource'])
-			or: [(fn isKindOf: AttributeAst) and: [fn attr asString = 'requires_resource']])
-			ifTrue: [
-				((deco isKindOf: CallAst)
-					and: [deco arguments notNil and: [deco arguments notEmpty]]) ifTrue: [
-						| a |
-						a := deco arguments first.
-						(a isKindOf: ConstantAst) ifTrue: [^ a value]]]].
+	decorator_list do: [:deco |
+		(self isRequiresResourceDecorator: deco) ifTrue: [ | res |
+			res := 'a'.
+			((deco isKindOf: CallAst)
+				and: [deco arguments notNil and: [deco arguments notEmpty]]) ifTrue: [
+					((deco arguments first isKindOf: ConstantAst)
+						and: [deco arguments first value isKindOf: CharacterCollection])
+							ifTrue: [res := deco arguments first value asString]].
+			(self class enabledTestResources includes: res) ifFalse: [^ res]]].
 	^ nil
 
 ]
