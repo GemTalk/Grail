@@ -1502,13 +1502,30 @@ test.test_class
 #                                   sys.modules['__main__'] (3); no
 #                                   FileFinder, a namespace package (2), a zip
 #                                   file read as source (2)
-#
-# test_modulefinder is not vendored: modulefinder finds imports by reading
-# CPython bytecode (dis._find_imports), and Grail's dis is a stub.
 test.test_argparse
 test.test_getopt
 test.test_optparse
 test.test_runpy
+# --- test_modulefinder (added 2026-12-28) ---
+#
+# CPython 3.14.8's, vendored verbatim.  It waited on dis: modulefinder finds
+# a module's imports, and the global names it binds, through
+# dis._find_imports and dis._find_store_names, which read CPython bytecode.
+# Grail's answer them from the source a compile() result keeps
+# (_grail_source_scan.py), agreeing with CPython 3.14's dis on every file of
+# CPython's Lib.  It needed two more fixes: modulefinder read co.co_code into
+# a variable it never used (one GRAIL edit drops the read), and
+# SourceFileLoader.is_package answered True for a package's __init__.py
+# loaded as the module __init__, so modulefinder loaded the package again,
+# without end.  Measured on Darwin arm64 (CPython 3.14.8's count in brackets):
+#
+#   modulefinder  17t 3F [17]   Grail's gc is a Python module, not a
+#                               built-in one, and gc.collect imports weakref,
+#                               so the three tests whose package imports gc
+#                               also find weakref and _weakref.  Most of the
+#                               module's time is test_extended_opargs (58 s
+#                               alone): ast.parse of a 65,536-element list
+test.test_modulefinder
 # --- test_xmlrpc, test_docxmlrpc (added 2026-12-19) ---
 #
 # xmlrpc and both tests are CPython 3.14.8's, verbatim, and socketserver

@@ -400,7 +400,9 @@ class ModuleFinder:
                 yield "relative_import", (level, fromlist, name)
 
     def scan_code(self, co, m):
-        code = co.co_code
+        # Grail: CPython reads co.co_code here, into a variable nothing uses.
+        # A Grail code object has no bytecode, so no co_code; dis answers
+        # scan_opcodes from the module's source instead.
         scanner = self.scan_opcodes
         for what, args in scanner(co):
             if what == "store":
