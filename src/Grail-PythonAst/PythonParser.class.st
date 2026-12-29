@@ -63,7 +63,8 @@ Class {
 		'unevaluatedAnnotationDepth',
 		'childFreeStack',
 		'bareNotIndex',
-		'casePatterns'
+		'casePatterns',
+		'typeNameToken'
 	],
 	#category : 'Grail-Parser'
 }
@@ -7467,10 +7468,16 @@ PythonParser >> ___tokenReadPast___: aTok [
 	That is the furthest token CPython's first pass read: _PyPegen_run_parser
 	(Parser/pegen.c) takes it before the second pass, the one with the
 	invalid_ rules, so no hint's lookahead moves it.  The first pass reads
-	past aTok in one place: a bare ``not'' that ended a comparison, where
-	notin_bitwise_or read the token after it looking for ``in''.  So
+	past aTok in two places.  One is a bare ``not'' that ended a comparison,
+	where notin_bitwise_or read the token after it looking for ``in''.  So
 	``f(a not)'' is invalid syntax at the ``)'' and ``f(a not -)'' at the
-	``-'' (#3213).
+	``-'' (#3213).  The other is the name after a ``type'' that opens a
+	simple statement, where type_alias read the token after it looking for
+	``['' or ``='' (atTypeAliasStatement): ``type a, b'' is invalid syntax at
+	the comma (#3535).  That read is made at every statement head, so its
+	note is never dropped.  The note is the name's token, not its index, so
+	it holds in the token array a PEP 695 generic rewrites, which keeps the
+	source's tokens.
 
 	peekComparisonOp notes that ``not''.  Where Grail parses a comparison and
 	CPython's first pass does not, the note is dropped: after del targets
@@ -7479,8 +7486,9 @@ PythonParser >> ___tokenReadPast___: aTok [
 
 	| index |
 	index := tokens indexOf: aTok.
-	(index > 0 and: [bareNotIndex = index and: [index < tokens size]])
-		ifFalse: [^ aTok].
+	(index > 0 and: [index < tokens size
+		and: [bareNotIndex = index or: [aTok == typeNameToken]]])
+			ifFalse: [^ aTok].
 	^ tokens at: index + 1
 
 ]
@@ -7651,8 +7659,11 @@ PythonParser >> ___unclosedBracketPrecedes___: aSyntaxError [
 	line > (innermost at: 3) ifTrue: [^ true].
 	index := self ___tokenIndexOf___: aSyntaxError.
 	index isNil ifTrue: [^ true].
-	"Placed past a bare ``not'' (___tokenReadPast___:), the parse failed at it."
-	bareNotIndex = (index - 1) ifTrue: [index := index - 1].
+	"Placed past a bare ``not'' or a type statement's name
+	(___tokenReadPast___:), the parse failed at it."
+	(bareNotIndex = (index - 1)
+		or: [index > 1 and: [(tokens at: index - 1) == typeNameToken]])
+			ifTrue: [index := index - 1].
 	(index to: tokens size) do: [:i | | tok |
 		tok := tokens at: i.
 		(tok position isNil or: [tok position >= (outermost at: 2)]) ifTrue: [
@@ -8022,7 +8033,10 @@ PythonParser >> atTypeAliasStatement [
 	    isinstance(x, type)-> not at a statement head at all
 
 	``type X'' with neither ``='' nor ``['' after it is not valid Python in
-	any reading, so declining it here loses nothing."
+	any reading, so declining it here loses nothing.  But CPython's first
+	pass has read the token after the name, looking for them, so the generic
+	error of the expression statement that then refuses the name lands on
+	that token: the name is noted for ___tokenReadPast___: (#3535)."
 
 	| tok next after |
 	tok := self peek.
@@ -8031,7 +8045,9 @@ PythonParser >> atTypeAliasStatement [
 	(next notNil and: [next isName]) ifFalse: [^false].
 	after := position + 2 <= tokens size ifTrue: [tokens at: position + 2] ifFalse: [nil].
 	after ifNil: [^false].
-	^(after isOp: '=') or: [after isOp: '[']
+	((after isOp: '=') or: [after isOp: '[']) ifTrue: [^true].
+	typeNameToken := next.
+	^false
 
 ]
 
