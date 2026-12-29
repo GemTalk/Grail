@@ -1442,6 +1442,15 @@ ByteArray >> ___bytesReplace___: old _: new [
 
 ]
 
+{ #category : 'Grail-String Representation' }
+ByteArray >> ___bytesRepr___ [
+	"What str() and repr() of bytes render, b'...', whatever a subclass's
+	__repr__ says (ByteArray >> __str__)."
+
+	^ self ___reprBody___
+
+]
+
 { #category : 'Grail-Private' }
 ByteArray >> ___bytesRfind___: rawSub _: start _: end [
 	"bytes.rfind(sub, start, end) -- highest 0-based index of sub within
@@ -3594,13 +3603,16 @@ ByteArray >> __setitem__: index _: value [
 
 { #category : 'Grail-String Representation' }
 ByteArray >> __str__ [
-	"The bytes repr, as SequenceableCollection's __str__ answers.  Defined here
-	because that one is marked <grailStandsForObjects> -- list's, tuple's and
-	range's __str__ is object's in CPython -- while bytes and bytearray have a
-	__str__ of their own (bytes_str, which warns under -b), so ``bytes.__str__
-	is object.__str__'' stays False (#3230)."
+	"The bytes rendered as their repr is, b'...'.  Not SequenceableCollection's,
+	which is marked <grailStandsForObjects> -- list's, tuple's and range's
+	__str__ is object's in CPython -- while bytes and bytearray have a __str__
+	of their own (bytes_str, which warns under -b), so ``bytes.__str__ is
+	object.__str__'' stays False (#3230).  And not ``self __repr__'': bytes_str
+	renders the bytes, so a subclass's __repr__ is not what str() shows
+	(#3396).  bytearray's names the instance's class (bytearray >>
+	___bytesRepr___)."
 
-	^ self __repr__
+	^ self ___bytesRepr___
 
 ]
 

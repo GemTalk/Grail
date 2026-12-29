@@ -353,9 +353,13 @@ AbstractPyInt >> __sizeof__ [
 { #category : 'Grail-Python Protocol' }
 AbstractPyInt >> __str__ [
 	<grailStandsForObjects>
-	"Mirror Python's int subclass: str() is the integer's string."
+	"str() of an int subclass's instance is its repr(), so a subclass's
+	__repr__ is what str(), format() with an empty spec, ``%s'' and an
+	f-string show: CPython's int has no __str__ of its own, and object's calls
+	repr() (#3396).  It answered the integer's string.  IntEnum keeps its int
+	(IntEnum >> __str__), as enum's ReprEnum does."
 
-	^ self @env0:value __str__
+	^ self __repr__
 
 ]
 

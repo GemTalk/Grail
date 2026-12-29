@@ -6908,6 +6908,9 @@ Object class >> ___pyObjectSetClassOf: anObject to: newClass [
 			''' object layout differs from ''' @env0:,
 			(anObject @env0:class @env0:name @env0:asString) @env0:, ''''].
 	newClass ___grailRestoreSlotValues___: values into: anObject from: oldClass.
+	"A module's globals that this session keeps outside it go where the new
+	class reads them (#3464)."
+	bothModules ifTrue: [anObject @env0:___sessionGlobalsFollowClass___].
 	"An attribute an earlier refused change stored (above) would go on
 	shadowing the class this one set."
 	(anObject @env0:dynamicInstVarAt: #'__class__') == nil

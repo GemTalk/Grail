@@ -2907,10 +2907,14 @@ Enum class >> ___grailInstallEnumOutput: cls [
 	   the user also overrode __format__.
 
 	 * Data-rooted (int/str/FLOAT storage, ``class E(float, ReprEnum)''): the
-	   member IS the data type, so its inherited __str__/__format__ already ARE
-	   the value's (and handle every format code -- delegating to the raw #value
-	   would drop '{:f}'/'{:n}'); keep them.  Only __repr__ is wrong (the data
-	   type's bare-value repr) -- force Enum's.
+	   member IS the data type, so its inherited __format__ already IS the
+	   value's (and handles every format code -- delegating to the raw #value
+	   would drop '{:f}'/'{:n}'); keep it.  __repr__ is wrong (the data type's
+	   bare-value repr) -- force Enum's.  So is __str__ for an int or float
+	   root: neither type has a __str__ of its own, so the inherited one is
+	   repr() (#3396), which is now Enum's.  CPython's EnumType sets __str__ to
+	   the data type's __repr__ in that case; do the same, unless the class
+	   defines __str__.  str's own __str__ is already the value.
 
 	StrEnum is handled above; Grail's IntEnum/StrEnum are storage-rooted and not
 	ReprEnum-chained, so they never reach here."
@@ -2930,7 +2934,11 @@ Enum class >> ___grailInstallEnumOutput: cls [
 			ifFalse: [
 				(Enum ___grailShouldForceOutput: cls selector: #'__repr__') ifTrue: [
 					cls ___compileMethod: '__repr__
-	^ Enum ___grailMemberRepr: self' category: 'Grail-Enum Member']].
+	^ Enum ___grailMemberRepr: self' category: 'Grail-Enum Member'].
+				(((cls @env0:inheritsFrom: AbstractPyInt) or: [cls @env0:inheritsFrom: AbstractPyFloat])
+					and: [(Enum ___grailUserProvides: cls selector: #'__str__') @env0:not])
+						ifTrue: [cls ___compileMethod: '__str__
+	^ self @env0:value __repr__' category: 'Grail-Enum Member']].
 		^ cls].
 	"Nested {selector. source} pairs (NOT Associations -- a bare ``->'' would
 	be an env-1 send and DNU here)."
