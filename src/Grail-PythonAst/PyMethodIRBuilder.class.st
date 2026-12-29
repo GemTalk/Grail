@@ -2221,7 +2221,7 @@ PyMethodIRBuilder >> tempNamed: aSymbol leafName: aLeafSymbol [
 	A temp of the METHOD -- or, while a CLOSURE body is being emitted
 	(nestedFunctionDo:, cut 64), a temp of the innermost closure block instead.
 	The emitters allocate their helpers lazily and reuse them by name
-	(``___iter0___'', ``___item0___'', ``___unpack___'', ``___fn___''), which
+	(``___iter0___'', ``___item0___'', ``___unpack___''), which
 	is sound within ONE frame; a nested def's block runs in the MIDDLE of the
 	enclosing frame's statements -- its ``for'' inside the enclosing ``for'' --
 	so a helper shared with the enclosing method would be clobbered mid-loop

@@ -537,12 +537,19 @@ module >> ___functionHandleFor___: aSym [
 	``m.f'', ___globalAt___:otherwise: for a bare-name read) mint it.  Cached
 	in the slot, so it has the stable identity CPython gives module functions,
 	only when that store writes nothing committed; otherwise BoundMethod's
-	per-session intern is the answer (___mayCacheFunctionHandles___)."
+	per-session intern is the answer (___mayCacheFunctionHandles___).
+
+	Also the miss path of a METHOD's read of a same-module function (NameAst
+	>> ___emitIRModuleFunctionReadOn___:), so on a deployed module it runs on
+	every such call whose handle the body never cached: the intern is asked
+	directly there, a module being a receiver it always interns
+	(BoundMethod class >> ___internsReceiver___:)."
 
 	| fn |
+	self ___mayCacheFunctionHandles___ ifFalse: [
+		^ BoundMethod ___internedFor___: self selector: aSym].
 	fn := BoundMethod receiver: self selector: aSym.
-	self ___mayCacheFunctionHandles___
-		ifTrue: [self @env0:dynamicInstVarAt: aSym put: fn].
+	self @env0:dynamicInstVarAt: aSym put: fn.
 	^ fn
 
 ]
