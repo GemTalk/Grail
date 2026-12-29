@@ -508,6 +508,16 @@ warnings >> ___frameFile___: aFrame startsWithAnyOf: prefixes [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+warnings >> ___globalAt___: aSym otherwise: aBlock [
+	"module's lookup, then catch_warnings: module >>
+	___lazyGlobalNames___."
+
+	^ super ___globalAt___: aSym otherwise: [
+		self ___lazyGlobalAt___: aSym otherwise: aBlock]
+
+]
+
 { #category : 'Grail-Display' }
 warnings >> ___joinedText___: parts [
 	"The concatenation of parts -- an ordinary string, or a PyStrSurrogate
@@ -537,6 +547,17 @@ warnings >> ___keyText___: text [
 	NotImplementedError where CPython warns."
 
 	^ (self ___backslashReplaced___: (self ___textPart___: text)) @env0:asString
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+warnings >> ___lazyGlobalNames___ [
+	"catch_warnings, which __getattr__: answers on first use (the class is
+	CPython's, vendored as _grail_catch_warnings).  So dir(warnings) and
+	vars(warnings) list it and vars(warnings)['catch_warnings'] reads it, as in
+	CPython: neither list had it (#3435).  module >> ___lazyGlobalNames___."
+
+	^ #(#'catch_warnings')
 
 ]
 

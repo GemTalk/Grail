@@ -6250,16 +6250,13 @@ Object class >> ___moduleAttrIdentityTable___ [
 		AttributeError, which test_pyclbr's check of sre_parse reads."
 		t @env0:at: #'NamedIntConstant' put: #('_NamedIntConstant' 're._constants').
 
-		"json.  CPython defines JSONDecodeError in the json.decoder SUBMODULE and
-		re-exports it from json, so its __module__ is 'json.decoder' even though
-		``json.JSONDecodeError'' is how most code names it."
-		t @env0:at: #'JSONDecodeError' put: #('JSONDecodeError' 'json.decoder').
+		"json is CPython's package; its accelerator _json defines these two types,
+		which json.scanner and json.encoder import as c_make_scanner and
+		c_make_encoder."
+		t @env0:at: #'PyJsonScanner' put: #('Scanner' '_json').
+		t @env0:at: #'PyJsonEncoder' put: #('Encoder' '_json').
 		"io.UnsupportedOperation: _iomodule.c sets its __module__ to io."
 		t @env0:at: #'UnsupportedOperation' put: #('UnsupportedOperation' 'io').
-		"JSONEncoder likewise lives in json.encoder upstream.  json>>initialize
-		builds it with PythonInstance ___subclass___:, so nothing else gives it a
-		module, and it answered AttributeError."
-		t @env0:at: #'JSONEncoder' put: #('JSONEncoder' 'json.encoder').
 
 		"enum.  These keep their CPython NAME already (the Smalltalk class is spelled
 		the same), and are here purely for __module__: they are defined in enum
@@ -6284,7 +6281,6 @@ Object class >> ___moduleAttrIdentityTable___ [
 		module in CPython, so that is the name it reports."
 		t @env0:at: #'os_path' put: #('posixpath' nil).
 		t @env0:at: #'html_entities' put: #('html.entities' nil).
-		t @env0:at: #'json_decoder' put: #('json.decoder' nil).
 		t @env0:at: #'sys__jit' put: #('sys._jit' nil).
 
 		t]
@@ -7012,7 +7008,7 @@ Object class >> ___pythonBuiltinExceptionNames___ [
 	in CPython's builtins module (``ValueError.__module__ == 'builtins'``).  The
 	authoritative inclusion list, matching CPython 3.14's builtins exactly, so
 	the Python compile dictionary's OTHER exception subclasses are excluded:
-	module exceptions (JSONDecodeError->json.decoder, UnsupportedOperation->io,
+	module exceptions (UnsupportedOperation->io,
 	ZlibError->zlib) and Grail control-flow internals (PythonBreak / PythonContinue
 	/ PythonReturn) must NOT be tagged 'builtins' nor exposed in builtins.
 
@@ -7065,7 +7061,7 @@ Object class >> ___pythonBuiltinTypeModule___ [
 	    same shape as the Grail-defined types — class-named and bound in the
 	    Python dict — and are matched the same identity-confirmed way, so
 	    ``ValueError.__module__`` / ``OSError.__module__`` report 'builtins'
-	    while a module exception (JSONDecodeError) or a user ``class E(ValueError)``
+	    while a module exception (UnsupportedOperation) or a user ``class E(ValueError)``
 	    (name not in the list) is not.
 
 	Everything else answers nil and MUST keep its own __module__ (user classes,
@@ -7092,7 +7088,9 @@ Object class >> ___pythonBuiltinTypeModule___ [
 	defines in builtins: pickle binds them as module globals (_TUPLE_ITER =
 	type(iter(())), _ModuleType), and a module scan
 	that asks each global class for its __module__, as test_pyclbr's does,
-	raised AttributeError on the first one."
+	raised AttributeError on the first one.  json's encoder names an object's
+	type by its __module__ and __qualname__ too, in the note it adds (``when
+	serializing module object'')."
 	((#( #bool #bytearray #bytes #complex #dict #enumerate #float #frozenset
 		#int #list #mappingproxy #memoryview #object #property #range #set #slice
 		#str #tuple #type #NoneType #ellipsis #NotImplementedType
@@ -9131,10 +9129,16 @@ Object >> ___classAttrOverlayApplies___: aClass [
 	classes), while the canonical set is registered under the session user's
 	UserGlobals (importlib compiles as the install user) -- a static reference
 	here would silently probe the wrong dictionary.  Resolve the SESSION
-	user's binding at runtime."
+	user's binding at runtime.
+
+	Also true of the stdlib classes Grail writes in Smalltalk where CPython's
+	accept a class attribute (___grailSmalltalkClassTakesStores___:): they are
+	shared committed classes too, so a store on one is session state, like a
+	store on an imported Python class (#3441)."
 
 	| userGlobals canonicalClasses |
 
+	(self ___grailSmalltalkClassTakesStores___: aClass) ifTrue: [^ true].
 	userGlobals := System @env0:myUserProfile @env0:symbolList
 		@env0:objectNamed: #'UserGlobals'.
 	userGlobals == nil ifTrue: [^ false].
@@ -9263,6 +9267,11 @@ Object >> ___classAttrOverlayStore___: aClass name: aSym value: aValue [
 		inner := KeyValueDictionary @env0:new.
 		ov @env0:at: aClass put: inner].
 	inner @env0:at: aSym put: aValue.
+	"A store on a Smalltalk-written stdlib class (#3441) is read through an
+	instance at the attribute miss, which looks only once a store like it has
+	happened in the session (___grailSmalltalkClassStoreRead___:)."
+	(self ___grailSmalltalkClassTakesStores___: aClass) ifTrue: [
+		st @env0:at: #'GrailSmalltalkClassStores' put: true].
 	self ___noteClassDunderStore___: aSym.
 	aClass ___noteOffChainStore___: aSym.
 	aClass ___grailNoteMetaclassStore___: aValue.
@@ -16795,6 +16804,93 @@ Object >> ___grailSlotValuesOf___: anInstance [
 
 ]
 
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___grailSmalltalkClassStoredNames___: aClass [
+	"The names stored in the session on aClass when it is a stdlib class Grail
+	writes in Smalltalk (___grailSmalltalkClassTakesStores___:), for dir().
+	Empty for any other class, whose stores dir() finds in its __dict__.
+
+	Empty for the three enum bases too: their dir() is EnumType.__dir__, which
+	lists the members and a fixed set of names, never a class attribute, and
+	that is what dir() of a Python enum class already answers here."
+
+	| ov inner |
+	(self ___grailSmalltalkClassTakesStores___: aClass) ifFalse: [^ #()].
+	(#( #IntEnum #IntFlag #StrEnum ) @env0:includes: aClass @env0:name @env0:asSymbol)
+		ifTrue: [^ #()].
+	ov := SessionTemps @env0:current @env0:at: #'GrailClassAttrOverlay' otherwise: nil.
+	ov == nil ifTrue: [^ #()].
+	inner := ov @env0:at: aClass otherwise: nil.
+	inner == nil ifTrue: [^ #()].
+	^ inner @env0:keys
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___grailSmalltalkClassStoreRead___: aSym [
+	"The value an instance reads for aSym from a class attribute stored on a
+	Smalltalk-written stdlib class (___grailSmalltalkClassTakesStores___:), or
+	nil: ``os.stat_result.x = 1; os.stat('.').x''.
+
+	The instance read that consults the overlay is gated on the class having
+	a holder, so that a str or an int read does not pay for it, and these
+	classes have none.  This is asked at the miss instead, and only once a
+	store on one of them has happened in the session, so no other read pays
+	for it either.  The binding is that read's: a value descriptor is asked
+	for its value, and a function binds the instance."
+
+	(SessionTemps @env0:current @env0:at: #'GrailSmalltalkClassStores' otherwise: nil)
+		== nil ifTrue: [^ nil].
+	^ (self ___classAttrOverlayLookup___: self @env0:class name: aSym)
+		@env0:ifNotNil: [:v |
+			(self ___isValueDescriptor___: v)
+				ifTrue: [self ___descriptorGet___: v]
+				ifFalse: [
+					(self ___isDescriptorCallable___: v)
+						ifTrue: [MethodBinding instance: self callable: v]
+						ifFalse: [v]]]
+
+]
+
+{ #category : 'Grail-Class Attr Overlay' }
+Object >> ___grailSmalltalkClassTakesStores___: aClass [
+	"Is aClass one of the stdlib classes Grail writes in Smalltalk whose CPython
+	counterpart accepts a class attribute, ``numbers.Number.x = 1''?
+
+	A class attribute store on a class with no per-class holder
+	(___dynInstVars___) is refused as a built-in type's would be, ``cannot set
+	'x' attribute of immutable type''.  That is right for int or datetime.date,
+	which CPython refuses too, and wrong for these: CPython writes numbers,
+	enum, functools' two descriptors and os.PathLike in Python, os.stat_result
+	and time.struct_time are struct sequences, and io.UnsupportedOperation and
+	struct.error are exception classes C makes at run time, all of which take a
+	class attribute.  A census of the public classes of 86 stdlib modules found
+	exactly these (#3441).
+
+	None can have a holder: every Python class built on one declares its own
+	___dynInstVars___, and a class instance variable of the same name on the
+	base would collide.  A store on one goes to the session overlay instead
+	(___classAttrOverlayApplies___:), which is also what keeps it out of the
+	committed class every session shares.
+
+	Matched by name and by identity in the Python dictionary, so a class of the
+	same name elsewhere is not one, and only the class itself: a Python
+	subclass has a holder of its own."
+
+	| nm pd |
+	(aClass isKindOf: Behavior) ifFalse: [^ false].
+	nm := aClass @env0:name @env0:asSymbol.
+	(#( #numbers_Number #numbers_Complex #numbers_Real #numbers_Rational
+		#numbers_Integral #IntEnum #IntFlag #StrEnum #EnumDict
+		#DynamicClassAttribute #functools_cached_property #functools_partialmethod
+		#os_PathLike #PyStatResult #UnsupportedOperation #StructError #struct_time )
+			@env0:includes: nm) ifFalse: [^ false].
+	pd := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #'Python'.
+	pd == nil ifTrue: [^ false].
+	^ (pd @env0:at: nm otherwise: nil) == aClass
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailStaticTypeHasNoModule___ [
 	"An instance's read of __module__ when its class stands in for one of
@@ -19346,6 +19442,16 @@ Object >> ___pyAttrDelete___: aName [
 		GemStone class -- ``type object 'Integer' has no attribute 'foo''' --
 		inviting a fallback where no retry can help.  The test is the store's:
 		no per-class attribute holder means not a Python class."
+		"...except a stdlib class Grail writes in Smalltalk where CPython's takes
+		class attributes: its stores went to the session overlay
+		(___classAttrOverlayApplies___:), so a delete takes the entry from there,
+		and one with nothing there is CPython's missing-attribute error (#3441)."
+		((self ___respondsTo___: #___dynInstVars___) @env0:not
+			and: [self ___grailSmalltalkClassTakesStores___: self]) ifTrue: [
+				(self ___classAttrOverlayRemove___: self name: sym) ifTrue: [^ self].
+				^ AttributeError ___signal___: 'type object '''
+					@env0:, (self @env1:___pyAttrLoad___: #'__name__') @env0:asString
+					@env0:, ''' has no attribute ''' @env0:, aName @env0:asString @env0:, ''''].
 		(self ___respondsTo___: #___dynInstVars___) ifFalse: [
 			^ TypeError ___signal___:
 				'cannot set ''' @env0:, aName @env0:asString @env0:,
@@ -21153,6 +21259,11 @@ Object >> ___pyAttrLoad___: aSym [
 	CPython: an instance of ``class memmap(ndarray)'' reads ndarray's ``shape''
 	and ``sum'' off its C body (ShimForeignSubclass)."
 	(self ___pyAttrForeignBaseLoad___: aSym) @env0:ifNotNil: [:assoc | ^ assoc @env0:value].
+	"A class attribute stored on a stdlib class Grail writes in Smalltalk, read
+	through an instance (#3441) -- here, at the miss, for the reason the slot
+	descriptor below is."
+	(self @env0:isKindOf: Behavior) ifFalse: [
+		(self ___grailSmalltalkClassStoreRead___: aSym) @env0:ifNotNil: [:v | ^ v]].
 	"A CLASS's slot name reads as its member descriptor -- ``K.a'' is
 	``<member 'a' of 'K' objects>'' -- found in the class dict before any
 	metaclass __getattr__ is asked, as type.__getattribute__ finds it.  Here,
@@ -24312,7 +24423,14 @@ Object >> __dir__ [
 							result := result @env0:copyWith: key @env0:asString]]]]
 					@env0:on: AbstractException do: [:ex |
 						(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
-						ex @env0:return: nil]]]]
+						ex @env0:return: nil]].
+			"...and what the session stored on a stdlib class Grail writes in
+			Smalltalk (#3441): its methods are listed above, the stores only in
+			the overlay."
+			(self ___grailSmalltalkClassStoredNames___: k) @env0:do: [:key |
+				(names @env0:includes: key @env0:asString) ifFalse: [
+					names @env0:add: key @env0:asString.
+					result := result @env0:copyWith: key @env0:asString]]]]
 			@env0:on: AbstractException do: [:ex |
 				(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
 				ex @env0:return: nil]].

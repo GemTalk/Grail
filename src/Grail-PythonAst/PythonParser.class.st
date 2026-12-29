@@ -2106,7 +2106,9 @@ PythonParser >> ___expectDictColonAfter___: aKey [
 	| tok |
 	tok := self peek.
 	(tok notNil and: [tok isOp: ':']) ifTrue: [^ self advance].
-	(tok notNil and: [(tok isOp: '}') or: [tok isOp: ',']]) ifFalse: [
+	"Or at a ``:='', where no rule nested in the key has an error of its own
+	to raise first: ``{1: 2, x := 3: 4}'' (#3454)."
+	(tok notNil and: [(tok isOp: '}') or: [(tok isOp: ',') or: [tok isOp: ':=']]]) ifFalse: [
 		^ self ___invalidSyntaxAt___: tok].
 	^ PythonParser ___signalLocated___: SyntaxError
 		message: ''':'' expected after dictionary key'
@@ -2943,7 +2945,9 @@ PythonParser >> ___invalidStarExpressionIn___: aBlock [
 	^ aBlock on: SyntaxError do: [:ex |
 		(self ___messageOf___: ex) = 'invalid syntax' ifFalse: [ex pass].
 		position := start.
-		[self parseExpression] on: SyntaxError do: [:probe |
+		"Under #leave, so a ``:='' after the operand is not the operand
+		failing: ``f(*x := 1)'' is invalid syntax at the ``:='' (#3454)."
+		[self ___withWalrus___: #leave do: [self parseExpression]] on: SyntaxError do: [:probe |
 			(self ___messageOf___: probe) = 'invalid syntax' ifFalse: [probe pass].
 			^ self ___resignalInvalidSyntax___: probe as: 'Invalid star expression'].
 		ex pass]
@@ -3618,6 +3622,47 @@ PythonParser >> ___matchSequenceOf___: elts from: tok [
 ]
 
 { #category : 'Grail-parsing - match' }
+PythonParser >> ___matchStatementReachFrom___: startTok [
+	"The index of the furthest token CPython's first pass read trying
+	match_stmt on the line startTok opens, or nil when it tried none or how
+	far it read is not known (#3439).
+
+	match_stmt is tried only where the soft keyword ``match'' opens its
+	line: after a semicolon only a simple statement can follow, and a
+	one-line suite is simple statements.  It reads ``""match"" subject_expr
+	':' NEWLINE'', so it read the token where the subject stops, looking for
+	the colon, and the token after a colon, looking for the end of the line:
+	``match a b: pass'' read the ``b'' and ``match a: pass'' the ``pass''.
+	A bare ``not'' that ends the subject read the token after it, looking
+	for ``in'' (___tokenReadPast___:): ``match a not x'' read the ``x''.  A
+	subject that does not parse read as far as its generic error, as
+	``match 1 +: pass'' read the colon.  An error of any other kind would
+	come from a rule of the second pass, which says nothing of the first."
+
+	| start stop |
+	(startTok notNil and: [startTok isName and: [startTok value = 'match']]) ifFalse: [^ nil].
+	start := tokens indexOf: startTok.
+	(start > 1 and: [(#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: start - 1) type) not])
+		ifTrue: [^ nil].
+	start < tokens size ifFalse: [^ nil].
+	"Not ___endOfParseBy___:withErrorRules:, which refuses a star first: a
+	subject_expr can begin with one (``match *a, b: pass'').  The error is
+	located once the parser's state is back: it may have been raised over
+	another run of tokens, as an f-string's field is parsed."
+	stop := self ___lookAheadAt___: start + 1 do: [
+		[self parseMatchSubject.
+		 ((tokens at: position) isOp: ':')
+			ifTrue: [position + 1 min: tokens size]
+			ifFalse: [tokens indexOf: (self ___tokenReadPast___: (tokens at: position))]]
+				on: SyntaxError, Error do: [:ex | ex return: ex]].
+	(stop isKindOf: Integer) ifTrue: [^ stop].
+	((stop isKindOf: SyntaxError) and: [(self ___messageOf___: stop) = 'invalid syntax'])
+		ifFalse: [^ nil].
+	^ self ___tokenIndexOf___: stop
+
+]
+
+{ #category : 'Grail-parsing - match' }
 PythonParser >> ___matchStatementReadPast___: colonTok from: startTok [
 	"Where CPython's first pass stopped reading a statement from startTok that
 	it could not take at colonTok, a colon: the token after the colon when
@@ -3630,20 +3675,10 @@ PythonParser >> ___matchStatementReadPast___: colonTok from: startTok [
 	semicolon only a simple statement can follow, so no match_stmt is tried:
 	``x = 1; match -a: pass'' is invalid syntax at the colon."
 
-	| start colon stop |
-	(startTok isName and: [startTok value = 'match']) ifFalse: [^ colonTok].
-	start := tokens indexOf: startTok.
-	(start > 1 and: [(#(#NEWLINE #INDENT #DEDENT) includes: (tokens at: start - 1) type) not])
-		ifTrue: [^ colonTok].
-	colon := tokens indexOf: colonTok.
-	colon < tokens size ifFalse: [^ colonTok].
-	"Not ___endOfParseBy___:withErrorRules:, which refuses a star first: a
-	subject_expr can begin with one (``match *a, b: pass'')."
-	stop := self ___lookAheadAt___: start + 1 do: [
-		[self parseMatchSubject. position]
-			on: SyntaxError, Error do: [:ex | ex return: nil]].
-	stop = colon ifFalse: [^ colonTok].
-	^ tokens at: colon + 1
+	| reach |
+	reach := self ___matchStatementReachFrom___: startTok.
+	(reach notNil and: [reach > (tokens indexOf: colonTok)]) ifFalse: [^ colonTok].
+	^ tokens at: reach
 
 ]
 
@@ -4021,6 +4056,17 @@ PythonParser >> ___parseDeclaredNames___ [
 
 ]
 
+{ #category : 'Grail-parsing' }
+PythonParser >> ___parseDictKey___ [
+	"A dictionary key after the first: CPython's ``expression'', so no walrus
+	stands in it.  A ``:='' after it is left for ___expectDictColonAfter___:,
+	which is CPython's invalid_kvpair there: ``{1: 2, x := 3: 4}'' is '':''
+	expected after dictionary key, on the x (#3454)."
+
+	^ self ___withWalrus___: #leave do: [self parseExpression]
+
+]
+
 { #category : 'Grail-parsing - atoms' }
 PythonParser >> ___parseDictOrSetDisplay___ [
 
@@ -4050,6 +4096,10 @@ PythonParser >> ___parseDictOrSetDisplay___ [
 	star, by parseExpression: ``{3: 4, *a: 1}''."
 	((first isKindOf: StarredAst) and: [self atOp: ':']) ifTrue: [
 		^ self ___invalidSyntaxAt___: self peek].
+	"Nor a bare walrus, which only a set display's element takes: ``{x := 1:
+	2}'' is invalid syntax at the colon (#3454)."
+	(((first isKindOf: NamedExprAst) and: [(self ___isParenthesized___: first) not])
+		and: [self atOp: ':']) ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 
 	"Dict: key : value"
 	(self matchOp: ':') ifTrue: [
@@ -4081,7 +4131,7 @@ PythonParser >> ___parseDictOrSetDisplay___ [
 					keys add: nil.
 					values add: self parseBitwiseOr.
 				] ifFalse: [
-					keys add: self parseExpression.
+					keys add: self ___parseDictKey___.
 					self ___expectDictColonAfter___: keys last.
 					values add: self ___parseDictValue___.
 				].
@@ -4141,7 +4191,8 @@ PythonParser >> ___parseDictValue___ [
 		self advance.
 		^ self ___syntaxError___: 'cannot use a starred expression in a dictionary value'
 			from: tok to: self ___endOfNextExpression___].
-	^ self parseExpression
+	"CPython's kvpair value is ``expression'': no walrus (#3454)."
+	^ self ___withWalrus___: false do: [self parseExpression]
 
 ]
 
@@ -4557,18 +4608,34 @@ PythonParser >> ___parseSimpleStatementsReadingMatchSubject___ [
 	where the call would make it invalid syntax at the ``:='', and
 	``match[0] := 1'' the list, where the statement's head would make it the
 	subscript (#3255).  A subject read to the end of the input meets a bracket
-	left open there, which the tokenizer reports: ``match(y.z := 1''.  Plain
-	invalid syntax is only where that reading stopped, and the line's own
-	error stands."
+	left open there, which the tokenizer reports: ``match(y.z := 1''.
 
-	| start |
+	Plain invalid syntax stands where the line's own parse raised it, unless
+	CPython's first pass read further trying match_stmt
+	(___matchStatementReachFrom___:): the error lands at the furthest token
+	read, so ``match a: pass'' is invalid syntax at the ``pass'' and ``match
+	a b'' at the ``b'', not at the ``a'' (#3439).  An error raised over
+	another run of tokens, as an f-string's field is parsed, is left where
+	it is."
+
+	| start run reach moved stmts |
 	start := position.
-	^ [self parseSimpleStatements] on: SyntaxError do: [:ex |
+	run := tokens.
+	reach := self ___matchStatementReachFrom___: (tokens at: start).
+	moved := false.
+	stmts := [self parseSimpleStatements] on: SyntaxError do: [:ex | | at |
 		self ___lookAheadAt___: start + 1 do: [
 			[self parseMatchSubject] on: SyntaxError do: [:probe |
 				(self ___messageOf___: probe) = 'invalid syntax' ifFalse: [probe pass].
 				probe return: nil]].
-		ex pass]
+		(reach notNil and: [tokens == run
+			and: [(self ___messageOf___: ex) = 'invalid syntax'
+			and: [(at := self ___tokenIndexOf___: ex) notNil and: [at < reach]]]])
+				ifFalse: [ex pass].
+		moved := true.
+		ex return: nil].
+	moved ifTrue: [^ self ___syntaxError___: 'invalid syntax' at: (tokens at: reach)].
+	^ stmts
 
 ]
 
@@ -8587,7 +8654,9 @@ PythonParser >> parseCallArgList [
 				(self atOp: '**') ifTrue: [
 					| kwValue |
 					self advance.
-					kwValue := self parseExpression.
+					"CPython's ``'**' expression'': no walrus stands here, even in
+					a call inside brackets that permit one (#3454)."
+					kwValue := self ___withWalrus___: false do: [self parseExpression].
 					(self atOp: '=') ifTrue: [
 						self advance.
 						^ self ___syntaxError___: 'cannot assign to keyword argument unpacking'
@@ -8605,7 +8674,9 @@ PythonParser >> parseCallArgList [
 					| commaTok starValue |
 					commaTok := self lastToken.
 					self advance.
-					starValue := self ___invalidStarExpressionIn___: [self parseExpression].
+					"CPython's ``'*' expression'', which takes no walrus (#3454)."
+					starValue := self ___invalidStarExpressionIn___: [
+						self ___withWalrus___: false do: [self parseExpression]].
 					sawKwargsUnpack ifTrue: [
 						^ self ___syntaxError___:
 							'iterable argument unpacking follows keyword argument unpacking'
@@ -8768,7 +8839,10 @@ PythonParser >> parseCaseBlock [
 	pattern := self parseMatchPatterns.
 	range isNil ifFalse: [range at: 2 put: position].
 	guard := nil.
-	(self matchKeyword: 'if') ifTrue: [guard := self parseExpression].
+	"guard: 'if' named_expression -- a walrus is allowed bare, as in an
+	``if'' or ``while'' condition."
+	(self matchKeyword: 'if') ifTrue: [
+		guard := self ___withWalrus___: true do: [self parseExpression]].
 	self ___expectColon___: '''case'' statement' header: tok forced: false.
 	body := self parseBlock.
 	^MatchCaseAst new
@@ -8976,7 +9050,9 @@ PythonParser >> parseComprehensions [
 		reported ``Expected OP ']' but got OP ':=''', which the CPython test
 		matching on ``invalid syntax'' cannot see (test_named_expressions
 		test_named_expression_invalid_16)."
-		(self atOp: ':=') ifTrue: [SyntaxError signal: 'invalid syntax'].
+		(self atOp: ':=') ifTrue: [
+			"At the ``:='', over both its characters (#3454)."
+			^ self ___syntaxError___: 'invalid syntax' at: self peek].
 		ifs := Array new.
 		[self atKeyword: 'if'] whileTrue: [
 			self advance.
@@ -9124,7 +9200,7 @@ PythonParser >> parseDictDisplayFromStar: startTok [
 				keys add: nil.
 				values add: self parseBitwiseOr.
 			] ifFalse: [
-				keys add: self parseExpression.
+				keys add: self ___parseDictKey___.
 				self ___expectDictColonAfter___: keys last.
 				values add: self ___parseDictValue___.
 			].
@@ -10169,7 +10245,9 @@ PythonParser >> parseFunctionParametersUntil: endOp [
 						before the next parameter or the end, ``def f(a, d=, c)''."
 						((self atOp: ')') or: [self atOp: ',']) ifTrue: [
 							^ self ___syntaxError___: 'expected default value expression' at: eqTok].
-						default := self parseExpression.
+						"``default: '=' expression'': no walrus, even in a lambda
+						inside brackets that permit one (#3454)."
+						default := self ___withWalrus___: false do: [self parseExpression].
 					].
 					sawStar ifTrue: [
 						kwonlyargs add: param.
@@ -11485,7 +11563,8 @@ PythonParser >> parseSliceOrExpr [
 		| starred |
 		self advance.
 		starred := StarredAst new
-			value: (self ___invalidStarExpressionIn___: [self parseExpression]);
+			value: (self ___invalidStarExpressionIn___: [
+				self ___withWalrus___: false do: [self parseExpression]]);
 			ctx: self loadCtx;
 			from: startTok to: self lastToken ; yourself.
 		(self atOp: ':') ifTrue: [^ self ___invalidSyntaxAt___: self peek].
@@ -11498,6 +11577,11 @@ PythonParser >> parseSliceOrExpr [
 	] ifFalse: [
 		lower := self parseExpression.
 		(self atOp: ':') ifTrue: [
+			"A slice's bounds are ``expression''.  A bare walrus here was read
+			as the subscript's named_expression, so the colon after it is
+			CPython's error: ``a[x := 1:2]'' (#3454)."
+			((lower isKindOf: NamedExprAst) and: [(self ___isParenthesized___: lower) not])
+				ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 			hasColon := true.
 		] ifFalse: [
 			"Just an expression, not a slice"
@@ -11509,14 +11593,14 @@ PythonParser >> parseSliceOrExpr [
 	self advance. "consume ':'"
 	upper := nil.
 	((self atOp: ':') or: [(self atOp: ']') or: [self atOp: ',']]) ifFalse: [
-		upper := self parseExpression.
+		upper := self ___withWalrus___: false do: [self parseExpression].
 	].
 
 	"Parse optional step"
 	step := nil.
 	(self matchOp: ':') ifTrue: [
 		((self atOp: ']') or: [self atOp: ',']) ifFalse: [
-			step := self parseExpression.
+			step := self ___withWalrus___: false do: [self parseExpression].
 		].
 	].
 
@@ -12094,8 +12178,10 @@ PythonParser >> parseYieldExpression [
 
 	| tok value aTok |
 	tok := self advance. "consume 'yield'"
+	"Both operands take no walrus: ``'yield' 'from' expression'' and
+	``'yield' [star_expressions]'' (#3454)."
 	(self matchKeyword: 'from') ifTrue: [
-		value := self parseExpression.
+		value := self ___withWalrus___: false do: [self parseExpression].
 		^YieldFromAst new
 			value: value;
 			from: tok to: self lastToken ; yourself
@@ -12103,7 +12189,7 @@ PythonParser >> parseYieldExpression [
 	value := nil.
 	((aTok := self peek) notNil and: [aTok isNewline not and: [aTok isEndMarker not and: [(aTok isOp:')') not 
         and: [(aTok isOp: ']') not and: [(aTok isOp: '=') not and: [(aTok isOp: ';') not]]]]]]) ifTrue: [
-		value := self parseStarExpressions.
+		value := self ___withWalrus___: false do: [self parseStarExpressions].
 	].
 	^YieldAst new
 		value: value;

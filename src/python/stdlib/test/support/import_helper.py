@@ -115,17 +115,24 @@ def _import_without_accelerators(name, blocked):
     A name came from a blocked module when its value says so (``__module__``),
     or when it IS that module's public attribute of the same name: types.py
     begins ``from _types import *``, and those types' ``__module__`` is
-    'builtins'."""
+    'builtins'.
+
+    A package's submodules count, and are imported afresh with it, as
+    CPython's helper removes them from sys.modules too: json's names from
+    _json are in json.scanner, json.decoder and json.encoder, none in json."""
     try:
         __import__(name)
     except ImportError:
         return None
-    module = sys.modules[name]
     missing = object()
+    prefix = name + '.'
+    family = [name] + [each for each in list(sys.modules)
+                       if each.startswith(prefix)
+                       and sys.modules[each] is not None]
     accelerators = [sys.modules[each] for each in blocked
                     if sys.modules.get(each) is not None]
 
-    def from_blocked(key):
+    def from_blocked(module, key):
         value = getattr(module, key, None)
         if getattr(value, '__module__', None) in blocked:
             return True
@@ -134,14 +141,17 @@ def _import_without_accelerators(name, blocked):
                 and any(getattr(each, key, missing) is value
                         for each in accelerators))
 
-    if not any(from_blocked(key) for key in dir(module)):
+    if not any(from_blocked(sys.modules[each], key)
+               for each in family for key in dir(sys.modules[each])):
         return None
     import grail
-    saved = {each: sys.modules.get(each, missing) for each in (name, *blocked)}
-    del sys.modules[name]
+    saved = {each: sys.modules.get(each, missing) for each in (*family, *blocked)}
+    for each in family:
+        del sys.modules[each]
     for each in blocked:
         sys.modules[each] = None
-    grail._begin_fresh_import(name)
+    for each in family:
+        grail._begin_fresh_import(each)
     try:
         try:
             __import__(name)
@@ -149,7 +159,13 @@ def _import_without_accelerators(name, blocked):
             return None
         return sys.modules.get(name)
     finally:
-        grail._end_fresh_import_kept(name)
+        for each in family:
+            grail._end_fresh_import_kept(each)
+        # A submodule the fresh import added, and the original did not have,
+        # goes too: CPython's helper removes the whole family again.
+        for each in [each for each in list(sys.modules)
+                     if each.startswith(prefix) and each not in saved]:
+            del sys.modules[each]
         for each, value in saved.items():
             if value is missing:
                 sys.modules.pop(each, None)

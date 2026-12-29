@@ -268,9 +268,8 @@ SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules [
 	module, under its own module name, not a loaded .py module's class
 	(PythonModules), not shadowed by a .py file, and not one of the C shim's
 	extension stand-ins.  Two more rules keep out what is not a module of its
-	own: a class whose instance answers another __name__ (json_decoder is
-	json.decoder, ___importlib___ is importlib), and a base class of other
-	module classes (NativeModule).  _grail_posixpath, which sys class >>
+	own: a class whose instance answers another __name__ (___importlib___ is
+	importlib), and a base class of other module classes (NativeModule).  _grail_posixpath, which sys class >>
 	initializeBuiltinModules seeds with the os_path class's module, is not
 	one: that module answers __name__ posixpath, so the functions
 	posixpath.py takes from it report posixpath, as CPython's do.  A new
@@ -623,22 +622,24 @@ SysTestCase >> testModules [
 
 { #category : 'Grail-Tests - Module Registry' }
 SysTestCase >> testModuleUnloadsAndReimports [
-	"Removal and re-import still behave -- the registry's whole job."
+	"Removal and re-import still behave -- the registry's whole job.  _json
+	is a Smalltalk module, which lookupModule: imports on demand; json itself
+	is a Python package now, which only an import brings in."
 
 	| mods before after |
-	before := importlib @env1:lookupModule: 'json'.
+	before := importlib @env1:lookupModule: '_json'.
 	self assert: before notNil.
 	mods := importlib @env1:modules.
-	self assert: (mods includesKey: 'json').
+	self assert: (mods includesKey: '_json').
 
-	mods removeKey: 'json' ifAbsent: [].
-	self deny: (mods includesKey: 'json').
-	self assert: (mods at: #json otherwise: nil) isNil.
+	mods removeKey: '_json' ifAbsent: [].
+	self deny: (mods includesKey: '_json').
+	self assert: (mods at: #'_json' otherwise: nil) isNil.
 
-	after := importlib @env1:lookupModule: 'json'.
+	after := importlib @env1:lookupModule: '_json'.
 	self assert: after notNil.
-	self assert: (mods includesKey: 'json').
-	self assert: (mods includesKey: #json)
+	self assert: (mods includesKey: '_json').
+	self assert: (mods includesKey: #'_json')
 
 ]
 

@@ -757,6 +757,7 @@ module >> ___globalNames___ [
 	__name__, __doc__, __package__, __loader__, __spec__), and listing them
 	put ``update'', ``__repr__'' and the rest into runpy's run_path globals."
 	self ___grailHasNoOwnDefs___ ifTrue: [^ names].
+	self ___unstoredNamesDo___: [:nm | add @env0:value: nm].
 	(self @env0:class @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
 		| s skip |
 		s := sel @env0:asString.
@@ -779,11 +780,14 @@ module >> ___globalNames___ [
 		Nothing changes for a module written in PYTHON: its top-level defs all
 		compile into 'Grail-Methods', which neither rule excludes."
 		"The tombstone holds the PYTHON name, so the test uses it: a one-argument
-		def is ``f:'' and its forwarder ``_f:kw:'', and neither IS #f."
-		skip := (self ___isGrailInternalSelector___: s)
+		def is ``f:'' and its forwarder ``_f:kw:'', and neither IS #f.  A
+		selector no read resolves (a Smalltalk helper's ``_kwAt:in:'') is no
+		name at all: ___isPythonNameSelector___:."
+		skip := (self ___isPythonNameSelector___: sel) @env0:not
+			@env0:or: [(self ___isGrailInternalSelector___: s)
 			@env0:or: [(self ___isDeletedGlobal___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol)
 			@env0:or: [(self ___isAbsentAccessor___: sel)
-			@env0:or: [self ___isUnboundDef___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol]]].
+			@env0:or: [self ___isUnboundDef___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol]]]].
 		skip ifFalse: [
 			| cat |
 			cat := self @env0:class @env0:categoryOfSelector: sel environmentId: 1.
@@ -1102,12 +1106,79 @@ module >> ___isNamespaceLoader___: aLoader [
 ]
 
 { #category : 'Grail-Attribute Access' }
+module >> ___isPythonNameSelector___: aSelector [
+	"Whether a selector of this module's class is one that a read of its
+	Python name resolves -- the shapes ___globalAt___:otherwise: looks for,
+	and only those: a unary ``f'', ``f:'' followed by up to fifteen ``_:''
+	(a def of that many positional parameters), or ``_f:kw:'' (a varargs def,
+	whose leading underscore is the encoding's).  __dir__ and
+	___globalNames___ list a selector only when this answers true, so what
+	they list is what reads.
+
+	They used to list every selector up to its first colon, which reported the
+	PRIVATE HELPERS of the modules written in Smalltalk as attributes:
+	``struct >> _kwAt: name in: kwargs'' put ``_kwAt'' into dir(struct) and
+	vars(struct), and then ``struct._kwAt'' raised AttributeError and
+	``vars(struct)['_kwAt']'' KeyError -- 39 such names in json, struct and
+	zlib (#3435), and a ``for n in dir(m): getattr(m, n)'' scan met every one.
+	A unary helper (``struct >> _clearcache'') does read, so it stays listed."
+
+	| s keywords first |
+	s := aSelector @env0:asString.
+	(s @env0:includes: $:) ifFalse: [^ true].
+	"subStrings: answers an empty last element after the final colon --
+	``'f:_:' subStrings: ':''' is ('f' '_' '') -- so drop the empties."
+	keywords := (s @env0:subStrings: ':') @env0:reject: [:k | k @env0:isEmpty].
+	first := keywords @env0:at: 1.
+	((keywords @env0:size == 2)
+		and: [(keywords @env0:at: 2) @env0:= 'kw'
+		and: [(first @env0:size @env0:> 1)
+		and: [(first @env0:at: 1) == $_]]]) ifTrue: [^ true].
+	(keywords @env0:size @env0:> 16) ifTrue: [^ false].
+	2 to: keywords @env0:size do: [:i |
+		(keywords @env0:at: i) @env0:= '_' ifFalse: [^ false]].
+	^ true
+
+]
+
+{ #category : 'Grail-Attribute Access' }
 module >> ___isUnboundDef___: aSym [
 	"Is aSym a top-level def of this module whose statement has not run yet
 	(#2166)?  Its slot holds a GrailUnboundDef, and every reader that lists or
 	reads this module's names treats it as absent, its method included."
 
 	^ (self @env0:dynamicInstVarAt: aSym) @env0:___isGrailUnboundDef___
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+module >> ___lazyGlobalAt___: aSym otherwise: aBlock [
+	"The last step of ___globalAt___:otherwise: for a module with
+	___lazyGlobalNames___, which ends its own lookup here: one of those names,
+	not deleted, is what __getattr__: answers for it; anything else is aBlock's
+	value.  An override of the module's own rather than a step of module's
+	lookup, so no other module pays for it on a miss."
+
+	((self ___lazyGlobalNames___ @env0:includes: aSym @env0:asSymbol)
+		and: [(self ___isDeletedGlobal___: aSym @env0:asSymbol) @env0:not])
+			ifTrue: [^ self __getattr__: aSym].
+	^ aBlock @env0:value
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+module >> ___lazyGlobalNames___ [
+	"The names this module answers from its own __getattr__: (PEP 562) that
+	CPython's module holds as ordinary globals, as Symbols.  None for a module
+	in general.  A module written in Smalltalk that imports a name's Python
+	implementation on first use lists it here, so that __dir__ and
+	___globalNames___ list it, and overrides ___globalAt___:otherwise: to end
+	in ___lazyGlobalAt___:otherwise:, so that ``vars(m)[name]'' reads what
+	``name in vars(m)'' lists (#3435): warnings' catch_warnings, cmath's
+	inverse functions and isclose, zlib's _ZlibDecompressor.  The module's
+	__getattr__: must answer each one."
+
+	^ #()
 
 ]
 
@@ -1734,6 +1805,30 @@ module >> ___unmarkGlobalDeleted___: aSym [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+module >> ___unstoredNamesDo___: aBlock [
+	"Evaluate aBlock with each name, a String, that this module's namespace
+	holds although neither of its stores nor any selector of its own class
+	lists it -- for __dir__ and ___globalNames___, which must agree.  A name
+	deleted from the module is not one.
+
+	THE MODULE DUNDERS.  A module written in Smalltalk stores none of
+	__name__, __doc__, __package__ and __loader__: they are module's own
+	accessors, and only __spec__ is stamped (importlib class >>
+	___stampBuiltinsOn___:).  So dir(sys) and vars(sys) listed __spec__ and
+	none of the other four, though every one reads; CPython lists all five for
+	its C modules, and every module has them.  A module importlib compiles from
+	a .py stores them already, so for it this adds nothing.
+
+	THE LAZY GLOBALS: ___lazyGlobalNames___."
+
+	#(#'__name__' #'__doc__' #'__package__' #'__loader__' #'__spec__') @env0:do: [:sym |
+		(self ___isDeletedGlobal___: sym) ifFalse: [aBlock @env0:value: sym @env0:asString]].
+	self ___lazyGlobalNames___ @env0:do: [:sym |
+		(self ___isDeletedGlobal___: sym) ifFalse: [aBlock @env0:value: sym @env0:asString]]
+
+]
+
 { #category : 'Grail-Accessors' }
 module >> __annotate__ [
 	"PEP 649: the module's annotate function, or None.  ModuleAst stores the
@@ -1917,13 +2012,16 @@ module >> __dir__ [
 	test_uninitialized), and dir(ModuleType('m')) the five names __init__ set."
 	(cls == module or: [cls ___grailIsPythonClass___]) ifTrue: [
 		^ OrderedCollection @env0:withAll: (names @env0:asSortedCollection: [:a :b | a @env0:<= b])].
+	self ___unstoredNamesDo___: [:nm | names @env0:add: nm].
 	(cls @env0:selectorsForEnvironment: 1) @env0:do: [:sel |
 		| s index skip |
 		s := sel @env0:asString.
-		skip := (self ___isGrailInternalSelector___: s)
+		"Only a selector a read resolves: ___isPythonNameSelector___:."
+		skip := (self ___isPythonNameSelector___: sel) @env0:not
+			@env0:or: [(self ___isGrailInternalSelector___: s)
 			@env0:or: [(self ___isDeletedGlobal___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol)
 			@env0:or: [(self ___isAbsentAccessor___: sel)
-			@env0:or: [self ___isUnboundDef___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol]]].
+			@env0:or: [self ___isUnboundDef___: (self ___pythonNameOfSelector___: sel) @env0:asSymbol]]]].
 		"The module BODY is compiled as an env-1 ``initialize'' method in
 		category 'Grail-Module Body' (importlib class >>
 		___defineModuleClass___).  It is an implementation artifact, not a

@@ -29,9 +29,9 @@ Where the in-scope tiers stand:
 |------|------:|----------:|-------------:|------:|
 | P1 | 88 | 2 | 0 | 90 |
 | P2 | 32 | 2 | 0 | 34 |
-| P3 | 50 | 3 | 3 | 56 |
+| P3 | 50 | 4 | 2 | 56 |
 | P4 | 57 | 16 | 2 | 75 |
-| **In-scope** | **227** | **23** | **5** | **255** |
+| **In-scope** | **227** | **24** | **4** | **255** |
 <!-- /status-tally -->
 
 A package wired a submodule at a time takes its glyph from the submodules wired
@@ -93,7 +93,7 @@ committed and nothing gates CI.
 | **Total** | **434** |
 
 <!-- wired-tally -->
-Of the 255 in-scope modules, **250 are wired into the harness** (P1 90 · P2 34 · P3 53 · P4 73) and **227 of those score OK**.
+Of the 255 in-scope modules, **251 are wired into the harness** (P1 90 · P2 34 · P3 54 · P4 73) and **227 of those score OK**.
 <!-- /wired-tally -->
 
 It was 19 wired when this document was written. **66** modules are genuinely
@@ -354,7 +354,7 @@ Larger pure-Python stdlib. Mostly implementable; a few need modest runtime suppo
 | ✅ | `test_gettext` | gettext — pure-Python .mo/.po i18n. |
 | ❗ | `test_inspect` | inspect — needs frame/code/signature introspection depth. *(edge — see below)* |
 | ❗ | `test_io` | io core — StringIO/BytesIO in-scope; FileIO backing is OS. *(edge — see below)* |
-|  | `test_json` | json package (vendored) — pure-Python. |
+| ❗ | `test_json` | json package (vendored) — pure-Python. |
 | ✅ | `test_linecache` | linecache — caches source lines (reads files, but a caching layer). *(edge — see below)* |
 |  | `test_logging` | logging (vendored) — core stdlib; socket/file handlers are optional. |
 | ✅ | `test_memoryio` | In-memory StringIO/BytesIO — pure. |
@@ -874,7 +874,7 @@ in `scripts/cpython_suite_manifest.txt`, as `test_uuid`'s do.
 - `test.test_unittest.testmock.testmock` ERROR, 147 tests: 0 failed, 2 errors, 0 skipped
 - `test.test_io` ERROR, 669 tests: 21 failed, 13 errors, 72 skipped
 
-Wired, but not on the board until the next nightly measures them: `test_pkgutil`, `test_zipimport`.
+Wired, but not on the board until the next nightly measures them: `test_json`, `test_pkgutil`, `test_zipimport`.
 <!-- /not-ok-rows -->
 
 Every phase-4 module is green, including the eight this section used to list

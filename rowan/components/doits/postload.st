@@ -279,7 +279,6 @@ Transcript show: ''===============================================''.
 (sys @env1:modules) at: #''warnings'' put: warnings @env1:instance.
 (sys @env1:modules) at: #''struct'' put: struct @env1:instance.
 (sys @env1:modules) at: #''datetime'' put: datetime @env1:instance.
-(sys @env1:modules) at: #''json'' put: json @env1:instance.
 (sys @env1:modules) at: #''io'' put: io @env1:instance.
 "numbers must resolve to the Smalltalk ABC module (real
 __instancecheck__ + Integer/Float/Fraction registrations); an
@@ -321,10 +320,6 @@ importlib registerModule: ''_weakref'' with: _weakref ___instance___.
 importlib registerModule: ''_subprocess'' with: _subprocess ___instance___.
 "os.path is not registered here: it is the posixpath module, which each
 session imports, and os >> path puts it in sys.modules as ''os.path'' (#2749)."
-"CPython defines JSONDecodeError in json.decoder and re-exports it, so
-``import json.decoder'''' and ``from json.decoder import JSONDecodeError''''
-both have to resolve -- django and requests spell it both ways."
-importlib registerModule: ''json.decoder'' with: json_decoder ___instance___.
 libPath := System gemEnvironmentVariable:''SHIM_LIB_PATH''.
 (libPath notNil and: [libPath notEmpty]) ifTrue: [
 	"Only record the path (CPythonShim isConfigured then holds).  The shim
