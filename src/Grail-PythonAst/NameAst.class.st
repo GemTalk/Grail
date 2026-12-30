@@ -4197,17 +4197,16 @@ NameAst >> ___readsImplicitClassBodyName___ [
 	body stored in the class's holder once that has run, and the module's
 	``__name__'' before.
 
-	Not ``__firstlineno__'' in a body that declares it global or nonlocal: the
-	line was stored to that binding and the class has none (ClassDefAst >>
-	___emitFirstLinenoStoreElsewhere___:on:, #3162), so the read is that
-	binding's, as for any declared name."
+	Not one of the three in a body that declares it global or nonlocal: the
+	value was stored to that binding and the class namespace has none
+	(ClassDefAst >> ___emitImplicitStoreElsewhere___:value:on:, #3162,
+	#3333), so the read is that binding's, as for any declared name."
 
 	| cls |
 	(ctx isKindOf: LoadAst) ifFalse: [^ false].
-	id asSymbol == #'__firstlineno__' ifTrue: [
+	(#(#'__module__' #'__qualname__' #'__firstlineno__') includes: id asSymbol) ifTrue: [
 		cls := self ___classBodyScope___.
-		^ (cls notNil and: [cls ___classBodyDeclaresElsewhere___: #'__firstlineno__']) not].
-	(#(#'__module__' #'__qualname__') includes: id asSymbol) ifTrue: [^ true].
+		^ (cls notNil and: [cls ___classBodyDeclaresElsewhere___: id asSymbol]) not].
 	^ id asSymbol == #'__name__'
 		and: [CallAst classAttrNames notNil
 		and: [CallAst classAttrNames includes: #'__name__']]

@@ -66,6 +66,19 @@ CallAst class >> ___classBeingCompiledVar___ [
 
 ]
 
+{ #category : 'Grail-codegen helpers' }
+CallAst class >> ___classBetween___: aNode and: aScope [
+	"Is there a class statement between aNode and its enclosing aScope?"
+
+	| node |
+	node := aNode parent.
+	[node notNil and: [node ~~ aScope]] whileTrue: [
+		(node isKindOf: ClassDefAst) ifTrue: [^ true].
+		node := node parent].
+	^ false
+
+]
+
 { #category : 'Grail-Class Compile Context' }
 CallAst class >> ___classCellReadOf___: aName [
 	"The text of the read of aName, a variable of a function enclosing the
@@ -84,6 +97,65 @@ CallAst class >> ___classCellSetterOf___: aName [
 
 	^ '(self @env1:___classCellSetter___: #''___cellSetter_' , aName asString , '___'' of: '
 		, PyMethodIRBuilder definingClassName , ')'
+
+]
+
+{ #category : 'Grail-codegen helpers' }
+CallAst class >> ___closesOverClassCell___: aScope [
+	"Does aScope -- a def or lambda NESTED in a method, at any depth -- close over the enclosing class's implicit
+	``__class__'' cell, so that CPython lists ``__class__'' in its co_freevars
+	and holds the cell in its __closure__ (#3151)?
+
+	CPython's symbol table makes ``__class__'' a free variable of any
+	function-like scope that loads ``super'' or ``__class__'' (PEP 3135), and
+	the free variable goes on out through every enclosing function to the
+	nearest class body, which provides the cell.  So a def nested in a method
+	has it when it, or a scope nested in it, calls ``super()''; a method's own
+	is stamped at run time instead (Behavior >>
+	___grailStampClassCellFreevars___:owner:), from the names the class
+	records as it emits the methods, so a def directly in a class body is not
+	asked here.  Nor, for now, a lambda of the class body: its cell would be
+	read in the class body, where Grail's build has no ``__class__'' to read.
+
+	A use inside a nested CLASS is that class's cell, not this one, and a
+	scope that binds ``__class__'' itself has an ordinary local."
+
+	| node sawFunction own uses |
+	node := aScope parent.
+	sawFunction := false.
+	[node notNil and: [(node isKindOf: ClassDefAst) not]] whileTrue: [
+		(node isKindOf: ModuleAst) ifTrue: [^ false].
+		(node isKindOf: FunctionDefAst) ifTrue: [sawFunction := true].
+		node := node parent].
+	(node isNil or: [sawFunction not]) ifTrue: [^ false].
+	(aScope isKindOf: FunctionDefAst)
+		ifTrue: [
+			aScope body isNil ifTrue: [^ false].
+			own := aScope body variables ifNil: [#()].
+			(own includes: #'__class__') ifTrue: [^ false].
+			uses := aScope body reads ifNil: [^ false].
+			((uses includes: #'super') or: [uses includes: #'__class__']) ifFalse: [^ false]]
+		ifFalse: [
+			((aScope writes ifNil: [#()]) includes: #'__class__') ifTrue: [^ false]].
+	(aScope isKindOf: FunctionDefAst)
+		ifTrue: [
+			aScope body body do: [:stmt |
+				stmt ___descendantsDo___: [:n |
+					((n isKindOf: NameAst)
+						and: [(n ctx isKindOf: LoadAst)
+						and: [(#(#'super' #'__class__') includes: n id asSymbol)
+						and: [(self ___classBetween___: n and: aScope) not]]])
+							ifTrue: [^ true]]].
+			"A decorator, default or annotation of the def runs outside it."
+			^ false]
+		ifFalse: [
+			aScope body ___descendantsDo___: [:n |
+				((n isKindOf: NameAst)
+					and: [(n ctx isKindOf: LoadAst)
+					and: [(#(#'super' #'__class__') includes: n id asSymbol)
+					and: [(self ___classBetween___: n and: aScope) not]]])
+						ifTrue: [^ true]].
+			^ false]
 
 ]
 
@@ -366,7 +438,7 @@ CallAst class >> ___freeVariableNamesFor___: aFunctionDefAst [
 	variables, so they arrive here through the free-variable path, which is
 	exactly where CPython puts them."
 
-	| mentions bound node own globals |
+	| mentions bound node own globals free |
 	mentions := aFunctionDefAst body reads ifNil: [^ #()].
 	own := aFunctionDefAst body variables.
 	globals := aFunctionDefAst body globalNames ifNil: [#()].
@@ -383,11 +455,17 @@ CallAst class >> ___freeVariableNamesFor___: aFunctionDefAst [
 	"Sorted by CODE POINT, as CPython sorts co_freevars (Python/compile.c,
 	dictbytype): GemStone's own String compare is a collation, which ignores
 	case, so ('B', 'Z', '_b', 'a') came out ('_b', 'a', 'B', 'Z') (#2821)."
-	^ (mentions select: [:n |
+	"And ``__class__'' for a def nested in a method that calls ``super()'' or
+	reads ``__class__'' (___closesOverClassCell___:, #3151): the cell is the
+	class body's, which the walk above skips."
+	free := (mentions select: [:n |
 		(bound includes: n)
 			and: [(own includes: n) not
-			and: [(globals includes: n) not]]])
-				asSortedCollection: [:a :b | (a asString @env1:___codePointCompare___: b asString) <= 0]
+			and: [(globals includes: n) not]]]) asOrderedCollection.
+	((free includes: #'__class__') not
+		and: [self ___closesOverClassCell___: aFunctionDefAst])
+			ifTrue: [free add: #'__class__'].
+	^ free asSortedCollection: [:a :b | (a asString @env1:___codePointCompare___: b asString) <= 0]
 
 ]
 
@@ -4016,6 +4094,13 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 								and: [CallAst functionBeingCompiled
 									___receiverParamName___ == nil]]]]]]])
 		ifTrue: [
+			"CPython still closes such a def over the class cell -- a
+			@staticmethod that calls super() lists ``__class__'' in its
+			co_freevars, though the call raises (#3151) -- so the class
+			injects the cell and records the method, as for any other."
+			CallAst classBeingCompiled notNil ifTrue: [
+				CallAst classNeedsClassCell: true.
+				CallAst ___recordClassCellMethod___].
 			self ___printShadowableSuperOn___: aStream arm: [
 				aStream nextPutAll: 'Super @env1:___noArguments___'].
 			^ self].
@@ -4188,11 +4273,13 @@ CallAst >> ___emitSmalltalkOn___: aStream [
 	symbol table to create the implicit ``__class__'' cell -- it does not wait
 	to see the zero-argument form.  So the EXPLICIT ``super(C, self)'' gets a
 	__classcell__ too, which was measured rather than assumed: the fixture
-	predicted no cell here and CPython disagreed."
+	predicted no cell here and CPython disagreed.  The method closes over that
+	cell too, so it is recorded for its co_freevars and __closure__ (#3151)."
 	((function isKindOf: NameAst)
 		and: [function id = #'super'
 			and: [CallAst classBeingCompiled notNil
-				and: [CallAst classNeedsClassCell: true. true]]]) ifTrue: [].
+				and: [CallAst classNeedsClassCell: true. true]]]) ifTrue: [
+					CallAst ___recordClassCellMethod___].
 	((function isKindOf: NameAst)
 		and: [function id = #'super'
 			and: [arguments size = 2
