@@ -2512,11 +2512,13 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 	for the name's object): an empty one -- a global an earlier exec deleted
 	-- is a free name, resolved as the doit runs, and so reaches the builtin
 	it no longer shadows."
-	bound := IdentitySet new.
-	(body variables ifNil: [#()]) do: [:v | bound add: (NameAst doitScopeNameFor: v)].
-	#(#'___pyGlobals___' #'__annotate__' #'__conditional_annotations__' #'__annotations__')
-		do: [:k | bound add: k].
-	keep := [:assoc | assoc value notNil or: [bound includes: assoc key]].
+	keep := [:assoc | assoc value notNil or: [
+		bound isNil ifTrue: [
+			bound := IdentitySet new.
+			(body variables ifNil: [#()]) do: [:v | bound add: (NameAst doitScopeNameFor: v)].
+			#(#'___pyGlobals___' #'__annotate__' #'__conditional_annotations__' #'__annotations__')
+				do: [:k | bound add: k]].
+		bound includes: assoc key]].
 	"Reading the source costs by its length, a name found in it a Symbol
 	lookup, and a key taken unread a leaf; so a scope of a few dozen keys, or
 	a small one under a long source, takes every key."
@@ -2666,7 +2668,7 @@ ModuleAst >> ___irDoitRun: aSymbolList as: aKind [
 		| temps priorShapes |
 		temps := SessionTemps current.
 		priorShapes := temps at: #'___grailIRDoitCallShapes___' otherwise: nil.
-		temps at: #'___grailIRDoitCallShapes___' put: IdentityKeyValueDictionary new.
+		temps at: #'___grailIRDoitCallShapes___' put: true.
 		[why := self ___irDoitRefusalIn___: aSymbolList.
 		why isNil ifTrue: [
 			[b := self ___irDoitBuilderIn___: aSymbolList label: (self ___irDoitLabelFor___: aKind).

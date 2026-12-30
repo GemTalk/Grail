@@ -6512,6 +6512,10 @@ CallAst >> bareCallFastPathSelector [
 	whose attribute names and class are the state that could.  Not for
 	module or class code, which are judged and built as before."
 	memo := SessionTemps current at: #'___grailIRDoitCallShapes___' otherwise: nil.
+	"true until the doit's first bare call: most doits have none."
+	memo == true ifTrue: [
+		memo := IdentityKeyValueDictionary new.
+		SessionTemps current at: #'___grailIRDoitCallShapes___' put: memo].
 	(memo notNil and: [CallAst inClassBodyValueEmit not
 		and: [CallAst classAttrNames isNil and: [CallAst classBeingCompiled isNil]]]) ifTrue: [
 			| known |
