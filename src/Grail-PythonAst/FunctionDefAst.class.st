@@ -14,7 +14,8 @@ Class {
 		'type_params',
 		'isGeneratorCache',
 		'deletedNamesCache',
-		'isAsyncFlag'
+		'isAsyncFlag',
+		'nonlocalNamesCache'
 	],
 	#category : 'Grail-Parser'
 }
@@ -9862,13 +9863,18 @@ FunctionDefAst >> nonlocalDeclaredNamesInSubtree [
 	unrelated local of the same name also counts.  The cost is one needless
 	temp copy; a miss is a module that will not compile.
 
-	Not memoised -- asked once per def while its source is generated, where the
-	del walk is asked once per name READ."
+	MEMOISED, as deletedNamesInSubtree is.  The text asks it once per def
+	while the def's source is generated, but the IR asks it once per name READ
+	(___irSelfReboundName___, through ___rebindsParameterNamed___:), and the
+	walk builds a fresh ``allInstVarNames'' Array per node: a doit defining a
+	20-method class spent more than half its time here (plan P5.4).  Safe to
+	cache for deletedNamesInSubtree's reason: the body is fully parsed before
+	codegen runs and no caller rewrites it."
 
-	| names |
-	names := IdentitySet new.
-	self collectNonlocalNamesFrom: body into: names.
-	^ names
+	nonlocalNamesCache isNil ifTrue: [
+		nonlocalNamesCache := IdentitySet new.
+		self collectNonlocalNamesFrom: body into: nonlocalNamesCache].
+	^ nonlocalNamesCache
 
 ]
 
