@@ -2165,6 +2165,35 @@ UnboundMethod >> ___run: aBlock withDefaultOwner: aClass [
 
 ]
 
+{ #category : 'Grail-Comparison' }
+UnboundMethod >> ___sharesOwner___: owner with: other [
+	"Whether this method and other, both implemented by the class owner, are one
+	method to Python too.
+
+	Not when owner is a kernel class Python has no name for and the two were
+	read through different built-ins: list and tuple inherit __lt__ from one
+	such class, and ``list.__lt__ == tuple.__lt__'' was True (#3555).
+	CPython's types each define their own, and object's are the ones they share.
+	The built-in is the one ___pyOwnerClass___ names.  One class inheriting
+	from the other is answered first, since naming a class is slow.
+
+	__reduce_ex__ is object's in CPython, whatever class has it here."
+
+	| theirs |
+	(owner == Object or: [selector == #'__reduce_ex__']) ifTrue: [^ true].
+	theirs := other @env0:definingClass.
+	((definingClass @env0:isKindOf: Behavior) and: [theirs @env0:isKindOf: Behavior])
+		ifFalse: [^ true].
+	((definingClass @env0:inheritsFrom: theirs)
+		or: [theirs @env0:inheritsFrom: definingClass]) ifTrue: [^ true].
+	((owner @env0:isKindOf: Behavior) and: [owner @env0:isMeta @env0:not])
+		ifFalse: [^ true].
+	(self ___pyModuleStringOf___: owner) @env0:isNil ifFalse: [^ true].
+	^ (self ___pyNamedBuiltinBelow___: owner)
+		== (other ___pyNamedBuiltinBelow___: owner)
+
+]
+
 { #category : 'Grail-Calling' }
 UnboundMethod >> ___signalDescriptorMismatch___: obj [
 	"CPython's refusal of a receiver of another type: a method descriptor's
@@ -2525,10 +2554,13 @@ UnboundMethod >> __eq__: other [
 	is interned under object, which defines it (UnboundMethod class >>
 	___forClassRead___:family:selector:); in CPython both are object's one function."
 
+	| owner |
 	(other isKindOf: UnboundMethod) ifFalse: [^ false].
 	selector == (other @env0:selector) ifFalse: [^ false].
 	definingClass == (other @env0:definingClass) ifTrue: [^ true].
-	^ self ___ownerClass___ == other ___ownerClass___
+	owner := self ___ownerClass___.
+	owner == other ___ownerClass___ ifFalse: [^ false].
+	^ self ___sharesOwner___: owner with: other
 
 ]
 
@@ -2646,7 +2678,8 @@ UnboundMethod >> __globals__ [
 
 { #category : 'Grail-Comparison' }
 UnboundMethod >> __hash__ [
-	"Consistent with __eq__ (owning class identity + selector)."
+	"Consistent with __eq__ (owning class identity + selector): list.__lt__ and
+	tuple.__lt__, which one kernel class implements, hash alike and are not equal."
 
 	^ (self ___ownerClass___ @env0:identityHash) @env0:bitXor: (selector @env0:hash)
 
