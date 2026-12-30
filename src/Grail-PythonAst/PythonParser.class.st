@@ -64,7 +64,9 @@ Class {
 		'childFreeStack',
 		'bareNotIndex',
 		'casePatterns',
-		'typeNameToken'
+		'typeNameToken',
+		'expressionStarts',
+		'targetsStart'
 	],
 	#category : 'Grail-Parser'
 }
@@ -819,6 +821,19 @@ PythonParser >> ___bracketOpensNameList___: anIndex [
 		and: [(tokens at: anIndex - 2) isKeyword: 'class']])
 			ifTrue: [^ true].
 	^ anIndex > 1 and: [(tokens at: anIndex - 1) isKeyword: 'import']
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___bracketStepAt___: anIndex [
+	"What the token at anIndex adds to the bracket depth: 1 when it opens a
+	bracket, -1 when it closes one, else 0."
+
+	| tok |
+	tok := tokens at: anIndex.
+	(#('(' '[' '{') anySatisfy: [:k | tok isOp: k]) ifTrue: [^ 1].
+	(#(')' ']' '}') anySatisfy: [:k | tok isOp: k]) ifTrue: [^ -1].
+	^ 0
 
 ]
 
@@ -3200,24 +3215,6 @@ PythonParser >> ___isExpression___: aWrappedSource [
 
 ]
 
-{ #category : 'Grail-parsing' }
-PythonParser >> ___isInsideStringLedOperands___ [
-	"Whether an expression still being parsed opens with a plain string or
-	bytes literal followed by ``+'' or ``-''.  CPython's invalid_expression
-	first tries ``STRING (!STRING expression_without_invalid)+ STRING''
-	(Grammar/python.gram:1243-1245) there: it parses the operands with its
-	error rules off, and the failures that memoizes keep the missing-comma
-	rule from running inside them.  So ``'a' + (1 2)'' is plain invalid
-	syntax where ``x + (1 2)'' is a missing comma."
-
-	^ openExpressions anySatisfy: [:startIndex | | first next |
-		first := tokens at: startIndex.
-		next := startIndex < tokens size ifTrue: [tokens at: startIndex + 1] ifFalse: [first].
-		(first isString or: [first isBytes])
-			and: [(next isOp: '+') or: [next isOp: '-']]]
-
-]
-
 { #category : 'Grail-parsing - type params' }
 PythonParser >> ___isKeywordArgument___: aSegment [
 	"``name=value'' or ``**mapping'' -- the class arguments that must follow
@@ -4906,7 +4903,7 @@ PythonParser >> ___parseTernary___ [
 			| last next prefix |
 			last := self ___endOfLongestRunFrom___: conditionStart before: failedAt
 				parsing: [prefix := self parseDisjunction].
-			last isNil ifFalse: [
+			(last isNil or: [self ___stringRuleHides___: startIndex]) ifFalse: [
 				next := tokens at: (tokens indexOf: last) + 1.
 				((next isKeyword: 'else') or: [next isOp: ':']) ifFalse: [
 					^ self ___syntaxError___: 'expected ''else'' after ''if'' expression'
@@ -4921,11 +4918,14 @@ PythonParser >> ___parseTernary___ [
 		itself, from its body to its condition -- and an else with no
 		expression after it says that a statement was given."
 		(self atKeyword: 'else') ifFalse: [
-			(self atOp: ':') ifTrue: [^ self ___invalidSyntaxAt___: self peek].
+			((self atOp: ':') or: [self ___stringRuleHides___: startIndex])
+				ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 			^ self ___syntaxError___: 'expected ''else'' after ''if'' expression'
 				from: bodyStart to: test].
 		self advance.
 		(self ___canStartExpression___: self peek) ifFalse: [
+			(self ___stringRuleHides___: startIndex)
+				ifTrue: [^ self ___invalidSyntaxAt___: self peek].
 			^ self ___syntaxErrorAtLastToken___:
 				'expected expression after ''else'', but statement is given'
 				at: self peek].
@@ -5918,6 +5918,7 @@ PythonParser >> ___rejectWithTargetFrom___: start [
 
 	| expr illegal |
 	position := start.
+	targetsStart := start.
 	"A bare ``not'' this second-pass read meets does not move the generic
 	error: ``with a as b not:'' stays at the ``not'' (___secondPass___:)."
 	expr := self ___secondPass___: [
@@ -6740,6 +6741,7 @@ PythonParser >> ___signalLegacyCallBefore___: aTok [
 	((headNode isKindOf: NameAst) and: [#('print' 'exec') includes: headNode id asString])
 		ifFalse: [^ self].
 	(self ___canStartExpression___: aTok) ifFalse: [^ self].
+	(self ___stringRuleHides___: head first) ifTrue: [^ self].
 	last := self ___endOfLegacyArgumentFrom___: index.
 	last isNil ifTrue: [^ self].
 	name := headNode id asString.
@@ -6776,7 +6778,7 @@ PythonParser >> ___signalMissingCommaBefore___: aTok [
 	((self ___canStartExpression___: aTok) and: [(self ___bracketLevelAt___: index) > 0])
 		ifFalse: [^ self].
 	(self ___excludesMissingCommaAt___: head node: headNode) ifTrue: [^ self].
-	self ___isInsideStringLedOperands___ ifTrue: [^ self].
+	(self ___stringRuleHides___: head first) ifTrue: [^ self].
 	last := self ___lastTokenOfExpressionFrom___: index.
 	last isNil ifTrue: [^ self].
 	"From the head NODE, as CPython's RAISE_SYNTAX_ERROR_KNOWN_RANGE(a, b):
@@ -6905,8 +6907,8 @@ PythonParser >> ___signalOperandErrorBefore___: aTok [
 	It may be more than the name after a soft keyword: ``match [1] a'' reads
 	as a subscript first, and the operand is ``[1] a''.
 
-	A string that opens the operand can hide the errors after it
-	(___stringRuleReadsAfter___:)."
+	A string that opens the operand can hide the errors after it, as it can
+	in any expression (___stringRuleHides___:)."
 
 	| head index first fresh |
 	head := expressionHead.
@@ -6925,8 +6927,10 @@ PythonParser >> ___signalOperandErrorBefore___: aTok [
 		and: [head size > 1 or: [
 			(self ___endOfParseBy___: #parseDisjunction from: index withErrorRules: false) isNil]]])
 				ifTrue: [^ self].
-	(self ___stringRuleReadsAfter___: index) ifTrue: [^ self].
-	self ___endOfLegacyArgumentFrom___: index
+	(self ___stringRuleHides___: head first) ifTrue: [^ self].
+	[self ___endOfLegacyArgumentFrom___: index] on: SyntaxError do: [:ex |
+		(self ___stringRuleHidesError___: ex) ifFalse: [ex pass].
+		ex return: nil]
 
 ]
 
@@ -7006,25 +7010,31 @@ PythonParser >> ___signalStringInterruptionAfter___: anIndex [
 	"The rule of ___signalStringInterruptionBefore___:, for the token at
 	anIndex, which starts an expression.  Answer self, with the parse where it
 	was, when that token is not a string or the rule does not apply.  A bytes
-	literal is a STRING token too; an f-string is not."
+	literal is a STRING token too; an f-string is not.  The range runs from
+	the first expression's NODE to the last one's, and a group makes no node:
+	in ``'a' (x) 'a''' it is the ``x''."
 
-	| index aTok first last start head headNode named interrupted isLiteral |
+	| index aTok first last node start head headNode named interrupted isLiteral |
 	isLiteral := [:tok | tok isString or: [tok isBytes]].
 	index := anIndex + 1.
 	index > tokens size ifTrue: [^ self].
 	aTok := tokens at: index.
 	(isLiteral value: (tokens at: anIndex)) ifFalse: [^ self].
 	((isLiteral value: aTok) or: [(self ___canStartExpression___: aTok) not]) ifTrue: [^ self].
+	(self ___stringRuleHides___: anIndex) ifTrue: [^ self].
 	start := position.
 	head := expressionHead.
 	headNode := expressionHeadNode.
 	named := expressionHeadNamed.
 	position := index.
-	first := aTok.
 	interrupted := [
 		[
-			self parseExpression.
-			last := self lastToken.
+			node := self parseExpression.
+			((node isKindOf: AbstractLocationNode)
+				and: [node position notNil and: [node endPosition notNil]])
+					ifTrue: [last := node]
+					ifFalse: [last := self lastToken].
+			first isNil ifTrue: [first := last == node ifTrue: [node] ifFalse: [aTok]].
 			self peek notNil and: [(isLiteral value: self peek) not
 				and: [self ___canStartExpression___: self peek]]
 		] whileTrue.
@@ -7050,7 +7060,10 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 
 	aTok is where the parse stopped, directly after the first string.  That
 	string must be a single literal starting an expression: after another
-	string it is an implicit concatenation, after an operator an operand.  A
+	string it is an implicit concatenation, after an operator an operand.  Or
+	aTok is where it stopped after a longer expression that opens with the
+	string: ``'a' (x) 'a''' is a call to Grail's parse, but the rule reads the
+	``(x)'' as a group (#3604).  A
 	string in a case's patterns is a literal pattern, which no expression rule
 	reads (___inCasePattern___:): ``case ['a' y 'b']:'' is plain invalid
 	syntax.
@@ -7063,6 +7076,8 @@ PythonParser >> ___signalStringInterruptionBefore___: aTok [
 	index := tokens indexOf: aTok.
 	index <= 1 ifTrue: [^ self].
 	(self ___inCasePattern___: index - 1) ifTrue: [^ self].
+	(expressionHead notEmpty and: [expressionHead last + 1 = index]) ifTrue: [
+		^ self ___signalStringInterruptionAfter___: expressionHead first].
 	before := index > 2 ifTrue: [tokens at: index - 2] ifFalse: [nil].
 	(before isNil or: [(#(#NEWLINE #INDENT #DEDENT) includes: before type)
 		or: [before type == #OP
@@ -7394,20 +7409,87 @@ PythonParser >> ___stringKindOf___: aToken [
 ]
 
 { #category : 'Grail-parsing' }
-PythonParser >> ___stringRuleReadsAfter___: anIndex [
-	"Whether the token at anIndex is a string whose subscript or call does not
-	parse, so that CPython raises none of the errors in it.  invalid_expression
-	tries ``STRING (!STRING expression_without_invalid)+ STRING'' first
-	(Grammar/python.gram): it reads the brackets as a list or a group with the
-	error rules off, and the parse is memoized.  So ``foo 's' [b c]'' is plain
-	invalid syntax, where ``foo 's'.x [b c]'' is the missing comma.  An
-	f-string is not a STRING token."
+PythonParser >> ___stringRuleHides___: anIndex [
+	"Does CPython say nothing of an error in the expression that starts at
+	the token at anIndex, because a string before it opens an expression
+	still being parsed?
 
-	| next |
-	((tokens at: anIndex) isString or: [(tokens at: anIndex) isBytes]) ifFalse: [^ false].
-	next := tokens at: anIndex + 1.
-	^ ((next isOp: '[') or: [next isOp: '('])
-		and: [(self ___endOfParseBy___: #parseDisjunction from: anIndex + 1 withErrorRules: false) isNil]
+	invalid_expression tries ``STRING (!STRING expression_without_invalid)+
+	STRING'' first (Grammar/python.gram:1243).  It reads what follows the
+	string with the error rules off, and the parser memoizes each expression
+	it reads on the way.  The second pass gets those back from the memo, so
+	invalid_expression and invalid_legacy_expression never run at them.  In
+	``f('s' [b c])'' the ``[b c]'' is read as a list, and ``b'' with it: the
+	error is plain invalid syntax, not the missing comma.  In ``f('s' [1:b
+	c])'' that list ends at the ``:'', so the comma after ``b'' is named
+	(#3604).
+
+	The string must open an ``expression'', which openExpressions holds.  An
+	operand hides nothing: ``x + 's' [b c]'' is the missing comma.  Nor does
+	a string that CPython has already read as a target, with the error rules
+	on (___targetsReadFirst___:to:): ``x = 's' [b c]'' is the comma too.
+
+	While that reading is replayed the rules are off, so every error is
+	hidden."
+
+	expressionStarts isNil ifFalse: [^ true].
+	^ openExpressions anySatisfy: [:start |
+		start < anIndex
+			and: [((tokens at: start) isString or: [(tokens at: start) isBytes])
+			and: [((self ___stringRuleReadsFrom___: start + 1) includes: anIndex)
+			and: [(self ___targetsReadFirst___: start to: anIndex) not]]]]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___stringRuleHidesError___: anError [
+	"Does CPython say nothing of anError, which any of its error rules may
+	raise, because the string rule memoized an expression around it
+	(___stringRuleHides___:)?  Asked while the error is being signaled, with
+	the expressions around it still in openExpressions.
+
+	invalid_expression does not run at a memoized expression, but one that
+	is a group, a tuple or a list is read again: invalid_named_expression
+	looks for one there before it takes the memo.  So ``foo 's' [(x = 1)]''
+	raises the error in the group, and ``foo 's' [-(x = 1)]'' and ``foo 's'
+	[f(b.c = 1)]'' do not.  A dictionary's missing value is raised even with
+	the error rules off."
+
+	(#('expression expected after dictionary key and '':''' 'cannot use a starred expression in a dictionary value')
+		includes: (self ___messageOf___: anError)) ifTrue: [^ false].
+	^ openExpressions anySatisfy: [:start | | depth |
+		(self ___stringRuleHides___: start) and: [
+			depth := 0.
+			(((tokens at: start) isOp: '(') or: [(tokens at: start) isOp: '['])
+				ifTrue: [
+					start to: ((position - 1) min: tokens size) do: [:index |
+						(index = start or: [depth > 0]) ifTrue: [
+							depth := depth + (self ___bracketStepAt___: index)]]].
+			depth <= 0]]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___stringRuleReadsFrom___: anIndex [
+	"Where the expressions start that invalid_expression's string rule reads
+	from the token at anIndex, the one after its first string: expressions
+	side by side, as many as parse, and what the last one reads before it
+	fails (___stringRuleHides___:).  None when that token is a string itself.
+	The reading is replayed only on the way to an error, and how far it
+	reads is not kept."
+
+	| starts furthest |
+	starts := OrderedCollection new.
+	furthest := furthestRead.
+	self ___lookAheadAt___: anIndex do: [
+		expressionStarts := starts.
+		walrusRefusalReads := false.
+		[[(self ___canStartExpression___: self peek)
+			and: [(self peek isString or: [self peek isBytes]) not]]
+				whileTrue: [self ___withWalrus___: #leave do: [self parseExpression]]]
+			on: SyntaxError, Error do: [:ex | ex return: nil]].
+	furthestRead := furthest.
+	^ starts
 
 ]
 
@@ -7637,6 +7719,57 @@ PythonParser >> ___tabErrorPrecedes___: aSyntaxError [
 	(aSyntaxError isKindOf: TabError) ifTrue: [^ false].
 	failure := self ___currentSourcePosition___.
 	^ failure isNil or: [failure >= tabErrorPosition]
+
+]
+
+{ #category : 'Grail-parsing' }
+PythonParser >> ___targetsReadFirst___: aStart to: anIndex [
+	"Has CPython read the brackets that follow the string at aStart, up to
+	the token at anIndex, as part of an assignment, del or with target
+	before it reads that string as an expression?  A target is a t_primary:
+	an atom, here the strings side by side, and the attributes, subscripts
+	and calls after it, with the error rules on.  So ``x = 's' [b c]'' and ``a, 's'.x(b c)'' raise the
+	errors in those brackets, and ``x = 's' + [b c]'' does not reach them.
+
+	The string must be where a target can start: at targetsStart, after
+	other targets and their commas, or in parentheses that open the
+	statement, where an annotated target is tried (``('s' [b c])'')."
+
+	| index opener depth reached |
+	targetsStart isNil ifTrue: [^ false].
+	index := aStart + 1.
+	[#(#STRING #BYTES #FSTRING #TSTRING) includes: (tokens at: index) type] whileTrue: [index := index + 1].
+	reached := false.
+	[reached not and: [index < anIndex]] whileTrue: [
+		((tokens at: index) isOp: '.')
+			ifTrue: [index := index + 2]
+			ifFalse: [
+				(((tokens at: index) isOp: '[') or: [(tokens at: index) isOp: '('])
+					ifFalse: [^ false].
+				depth := 0.
+				[depth := depth + (self ___bracketStepAt___: index).
+				 index := index + 1.
+				 depth > 0 and: [index <= anIndex]] whileTrue.
+				reached := depth > 0]].
+	reached ifFalse: [^ false].
+	aStart = targetsStart ifTrue: [^ true].
+	aStart < targetsStart ifTrue: [^ false].
+	opener := aStart - 1.
+	[opener > targetsStart and: [(tokens at: opener) isOp: '(']]
+		whileTrue: [opener := opener - 1].
+	(opener = targetsStart and: [(tokens at: opener) isOp: '(']) ifTrue: [
+		^ opener = 1 or: [
+			((tokens at: opener - 1) isOp: '=') not
+				and: [((tokens at: opener - 1) isKeyword: 'del') not
+				and: [((tokens at: opener - 1) isKeyword: 'as') not]]]].
+	((tokens at: aStart - 1) isOp: ',') ifFalse: [^ false].
+	^ self ___lookAheadAt___: targetsStart do: [
+		expressionStarts := OrderedCollection new.
+		[[position < aStart
+			and: [(self ___invalidTarget___: self parseStarTarget kind: #star) isNil
+			and: [self matchOp: ',']]] whileTrue.
+		position = aStart]
+			on: SyntaxError, Error do: [:ex | ex return: false]]
 
 ]
 
@@ -8854,9 +8987,10 @@ PythonParser >> parseAtom [
 	shape as a statement is checkSimpleStatementTerminator:'s."
 	((tok isKeyword: 'pass') or: [(tok isKeyword: 'break') or: [tok isKeyword: 'continue']])
 		ifTrue: [
-			(self ___isConditionalAfter___: position + 1) ifTrue: [
-				^ self ___syntaxError___: 'expected expression before ''if'', but statement is given'
-					at: tok]].
+			((self ___isConditionalAfter___: position + 1)
+				and: [(self ___stringRuleHides___: position) not]) ifTrue: [
+					^ self ___syntaxError___: 'expected expression before ''if'', but statement is given'
+						at: tok]].
 
 	"An INDENT where an expression was expected is CPython's ``unexpected
 	 indent'' -- an IndentationError, reported at COLUMN 1 with end_offset -1.
@@ -9558,6 +9692,7 @@ PythonParser >> parseDelete [
 	| tok targets expr bad start failedAt |
 	tok := self advance. "consume 'del'"
 	start := position.
+	targetsStart := start.
 	"Parsed as CPython's invalid_del_stmt reads it -- star_expressions -- so
 	that a target that cannot be deleted is named and placed: ``del f()'' is
 	``cannot delete function call''.  Primaries alone accepted it, and
@@ -9730,6 +9865,7 @@ PythonParser >> parseExpressionOrAssignment [
 
 	| startTok expr tok |
 	startTok := self peek.
+	targetsStart := position.
 	expr := self ___parseStatementHead___.
 
 	tok := self peek.
@@ -9831,6 +9967,7 @@ PythonParser >> parseExpressionOrAssignment [
 		targets add: expr.
 		[self matchOp: '='] whileTrue: [
 			| nextExpr aTok |
+			targetsStart := position.
 			nextExpr := self ___parseStarExpressionsOrYield___.
 			"Check if followed by another '=' - if so, this is another target"
 			((aTok := self peek) notNil and: [ aTok isOp: '=']) ifTrue: [
@@ -12317,9 +12454,11 @@ PythonParser >> parseTernary [
 
 	Where each expression starts is kept while it is parsed, and its head
 	disjunction's tokens once parsed, for CPython's missing-comma error
-	(___signalMissingCommaBefore___:)."
+	(___signalMissingCommaBefore___:).  Where the string rule's reading is
+	replayed, each start is noted as well (___stringRuleReadsFrom___:)."
 
 	openExpressions addLast: position.
+	expressionStarts isNil ifFalse: [expressionStarts add: position].
 	^ [self ___parseTernary___] ensure: [openExpressions removeLast]
 
 ]
