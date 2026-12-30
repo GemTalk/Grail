@@ -363,7 +363,8 @@ fake that: `Base.registry` and `Sub.registry` are either distinct objects or the
 same one.
 
 **Why it costs the corpus nothing.** `___grailMetaclassConstructs___:` admits
-only a metaclass that overrides `__new__` or `__init__`. `ABCMeta` — which is
+only a metaclass that overrides `__new__` or `__init__` (since #2745, one that
+writes its own `__prepare__` is asked for a namespace as well). `ABCMeta` — which is
 everywhere — overrides neither, so it is not dispatched and allocates no
 namespace. The full CPython suite moved no row.
 
@@ -409,8 +410,13 @@ class's holder so a later session reads them too, and `___grailInBodyOrder___:�
 puts them first. A prepared name the body deletes and binds again is no longer
 among them, as in a dict. A class-body `locals()` over a mapping that is no
 dict (a `UserDict`) now lists that mapping's keys, as it already did for a dict.
-`tests/python/class_prepare_order.py` / `ClassPrepareOrderTestCase`. A subclass
-that inherits such a metaclass still gets no `__prepare__` call (#2745).
+`tests/python/class_prepare_order.py` / `ClassPrepareOrderTestCase`.
+
+A class that only inherits such a metaclass gets the `__prepare__` call too, and
+its bindings go through the mapping (`tests/python/inherited_prepare.py`). What it
+still cannot do is *read* a name the mapping held before the body ran: the
+compiler adds that lookup only for a header with `metaclass=` or a `**` splat
+(#2745).
 
 ## A def the body deletes or declares elsewhere (#2402, #2430)
 
