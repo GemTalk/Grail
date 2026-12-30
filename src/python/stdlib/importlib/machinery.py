@@ -546,6 +546,7 @@ class FileFinder:
 
     def __init__(self, path, *loader_details):
         import os
+        from .util import _path_abspath
         loaders = []
         for loader, suffixes in loader_details:
             loaders.extend((suffix, loader) for suffix in suffixes)
@@ -553,7 +554,7 @@ class FileFinder:
         if not path or path == '.':
             self.path = os.getcwd()
         else:
-            self.path = os.path.abspath(path)
+            self.path = _path_abspath(path)
         self._path_mtime = -1
 
     def __repr__(self):
