@@ -480,10 +480,11 @@ FileIO class >> ___open___: fileArg mode: modeArg buffering: bufferingArg encodi
 	A PATH WITH $ OR A DOUBLE QUOTE GOES THERE TOO, with no opener (#2781).
 	Every GsFile primitive below passes its path through HostExpandFileName,
 	which replaces $NAME with an environment variable and drops double
-	quotes, so open('a$b', 'w') wrote the file a.  _pyio's FileIO opens with
+	quotes, so open('a$b', 'w') wrote the file a.  So does A PATH TOO LONG
+	for those primitives, which end the program (#3695).  _pyio's FileIO opens with
 	os.open, which calls the C library's open(2) with the path as written."
 	((openerArg == nil @env0:or: [openerArg == None]) @env0:not
-		@env0:or: [(os instance) ___isShellExpandedPath___: fsPath]) ifTrue: [
+		@env0:or: [(os instance) ___pathNeedsLibc___: fsPath]) ifTrue: [
 		^ self ___pyioOpen___: { fsPath. mode. buffering.
 				(encodingArg == nil) ifTrue: [None] ifFalse: [encodingArg].
 				(errorsArg == nil) ifTrue: [None] ifFalse: [errorsArg].
@@ -944,7 +945,8 @@ FileIO >> ___openInto___: aFile mode: aMode closefd: aClosefd opener: anOpener [
 	refuses.  A descriptor given as aFile is opened over as it is, and the
 	opener is not called.
 
-	A path with $ or a double quote is opened as an opener opens one, by
+	A path with $ or a double quote, or one too long for GsFile (os >>
+	___pathNeedsLibc___:), is opened as an opener opens one, by
 	os.open with fileio.c's flags and mode 0o666 (#2781): ___openPath___:
 	opens through GsFile, which would expand it (see ___open___:...opener:)."
 
@@ -956,7 +958,7 @@ FileIO >> ___openInto___: aFile mode: aMode closefd: aClosefd opener: anOpener [
 	descriptor == nil ifFalse: [
 		^ self ___openOver___: descriptor named: aFile mode: binaryMode closefd: aClosefd].
 	noOpener := anOpener == nil @env0:or: [anOpener == None].
-	(noOpener @env0:and: [((os instance) ___isShellExpandedPath___: ((os instance) fspath: aFile)) @env0:not]) ifTrue: [
+	(noOpener @env0:and: [((os instance) ___pathNeedsLibc___: ((os instance) fspath: aFile)) @env0:not]) ifTrue: [
 		^ self ___openPath___: aFile mode: binaryMode closefd: aClosefd].
 	(FileIO ___pathHasNul___: ((os instance) fspath: aFile)) ifTrue: [
 		^ ValueError ___signal___: 'embedded null byte'].
