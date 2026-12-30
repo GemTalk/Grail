@@ -3,8 +3,8 @@ see (#2840): ``exec(''del f'')'', ``ns = locals(); del ns[''f'']'',
 ``locals().pop(''f'')''.
 
 A body that calls locals(), vars(), eval() or exec() in its own scope binds
-each of its top-level defs but a dunder or sunder one as a value, which such
-a delete takes back.
+each of its top-level defs as a value, dunder and sunder ones included
+(#3035), which such a delete takes back.
 
 The test loads tests/python/class_body_dynamic_deletes.py and compares every
 check with CPython's answer.  ClassBodySeesItsLocalsTestCase checks which
@@ -18,7 +18,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ClassBodyDynamicDeletesTestCase >> fixtureCheckCount [
 
-	^ 22
+	^ 24
 
 ]
 

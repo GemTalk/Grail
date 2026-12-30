@@ -12487,7 +12487,10 @@ builtins >> type: className _: bases _: namespace kw: classKeywords [
 						self ___typeNamespaceStore___:
 								(self ___typeNamespaceValue___: (namespace @env1:__getitem__: k)
 									named: k)
-							named: k in: newClass]]
+							named: k in: newClass].
+					"...and the class's __dict__ lists them in it, which the holder
+					they land in cannot answer (#3031)."
+					newClass ___grailNoteTypeNamespaceOrder___: orderedKeys]
 				ifTrue: [
 			namespace @env0:keysAndValuesDo: [:k :v |
 				ownAttrNames @env0:add: k @env0:asSymbol.
