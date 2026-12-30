@@ -780,6 +780,38 @@ for name in sys.argv[1:]:
 PY
 if ! run "drop the namespaces" 0 -- "$TMP/drop.py" "$NSF" "$NSG"; then :; fi
 
+# --- a module in the program's own directory that may shadow another (#3582) --
+
+# CPython names the file to rename.
+mkdir -p "$TMP/shadow"
+SHADOW=$(cd "$TMP/shadow" && pwd -P)
+echo 'from shadow_late import gone' > "$SHADOW/shadow_late.py"
+echo 'import turtledemo; turtledemo.gone' > "$SHADOW/turtledemo.py"
+cat > "$SHADOW/app.py" <<'PY'
+for name in ("shadow_late", "turtledemo"):
+    try:
+        __import__(name)
+    except (ImportError, AttributeError) as e:
+        print(e)
+PY
+shadow_want="cannot import name 'gone' from 'shadow_late' (consider renaming '$SHADOW/shadow_late.py' if it has the same name as a library you intended to import)
+module 'turtledemo' has no attribute 'gone' (consider renaming '$SHADOW/turtledemo.py' since it has the same name as the standard library module named 'turtledemo' and prevents importing that standard library module)"
+if run "a script beside a shadowing module" 0 -- "$SHADOW/app.py"; then
+    if [ "$(cat "$OUT_FILE")" = "$shadow_want" ]; then ok; else
+        bad "a shadowing module beside the script is named" \
+            "want: $shadow_want" "got:  $(cat "$OUT_FILE")"
+    fi
+fi
+# For -c, that directory is the current one, wherever the program has moved to.
+if run "-c beside a shadowing module" 0 -- -c \
+        "import os, sys; os.chdir(sys.argv[1]); sys.path.insert(0, sys.argv[1])
+$(cat "$SHADOW/app.py")" "$SHADOW"; then
+    if [ "$(cat "$OUT_FILE")" = "$shadow_want" ]; then ok; else
+        bad "a shadowing module in the current directory is named for -c" \
+            "want: $shadow_want" "got:  $(cat "$OUT_FILE")"
+    fi
+fi
+
 # --- report ----------------------------------------------------------------
 
 echo "grail launcher: $pass passed, $fail failed"

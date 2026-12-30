@@ -33,7 +33,7 @@ ImportError class >> ___pythonValueAttrs___ [
 ]
 
 { #category : 'Grail-Import Errors' }
-ImportError class >> ___signalCannotImportName___: aName from: aModuleName path: aPath initializing: initializing [
+ImportError class >> ___signalCannotImportName___: aName from: aModuleName path: aPath origin: anOrigin initializing: initializing [
 	"Raise CPython's ``from PKG import name'' error: the name is neither an
 	attribute of the package nor a submodule of it.
 
@@ -43,7 +43,9 @@ ImportError class >> ___signalCannotImportName___: aName from: aModuleName path:
 	``name'' (the package), ``name_from'' (the missing name) and ``path''.  When
 	the module's own import is still running (initializing), it is a ``partially
 	initialized module'', ``most likely due to a circular import'', and an unknown
-	path is left out (#3506).
+	path is left out (#3506).  A module that may be shadowing another is said to
+	be, instead, when anOrigin, the spec's file, is in the running program's own
+	directory (importlib class >> ___shadowingHintFor___:origin:initializing:).
 	traceback.py reads name_from to offer ``Did you mean: ...?'', and stdlib code
 	reads name/path.
 
@@ -53,7 +55,7 @@ ImportError class >> ___signalCannotImportName___: aName from: aModuleName path:
 	and its message named ``PKG.x'' as the module.  ImportError itself keeps those
 	hooks working (it is the base class) while saying what actually happened."
 
-	| instance msg |
+	| instance msg hint |
 	msg := 'cannot import name ''' @env0:, aName @env0:asString @env0:, ''' from ''' @env0:,
 		aModuleName @env0:asString @env0:, ''' (' @env0:,
 		(aPath isNil ifTrue: ['unknown location'] ifFalse: [aPath @env0:asString])
@@ -63,6 +65,11 @@ ImportError class >> ___signalCannotImportName___: aName from: aModuleName path:
 			''' from partially initialized module ''' @env0:, aModuleName @env0:asString @env0:,
 			''' (most likely due to a circular import)' @env0:,
 			(aPath isNil ifTrue: [''] ifFalse: [' (' @env0:, aPath @env0:asString @env0:, ')'])].
+	hint := importlib ___shadowingHintFor___: aModuleName asString origin: anOrigin
+		initializing: [initializing].
+	hint isNil ifFalse: [
+		msg := 'cannot import name ''' @env0:, aName @env0:asString @env0:,
+			''' from ''' @env0:, aModuleName @env0:asString @env0:, '''' @env0:, hint].
 	instance := self @env1:___new___.
 	instance @env1:___args___: { msg }.
 	instance @env0:dynamicInstVarAt: #'name' put: aModuleName @env0:asString.
