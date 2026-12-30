@@ -8049,6 +8049,9 @@ importlib class >> ___irBuilderForMethod___: aMethod [
 	builder notNil ifTrue: [
 		builder cacheTick notNil ifTrue: [builder cacheTick: self ___irBuilderCacheTick___].
 		^ builder].
+	"A def of a class a doit defined keeps its builder with the class (plan
+	P5.4, ___irKeepDoitBuilder___:for:on:)."
+	(self ___irKeptDoitBuilderFor___: aMethod) ifNotNil: [:kept | ^ kept].
 	t0 := Time millisecondClockValue.
 	builder := self ___irRebuildBuilderFor___: aMethod.
 	"The census's cost row for a miss: how many rebuilds, and their time
@@ -9011,6 +9014,20 @@ importlib class >> ___irDefTable___ [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irDoitHolderOf___: aClass [
+	"The per-class ``___dynInstVars___'' holder of aClass -- of its
+	instance side, for a metaclass -- or nil."
+
+	| cls ix |
+	aClass isNil ifTrue: [^ nil].
+	cls := aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass].
+	ix := cls class allInstVarNames indexOf: #'___dynInstVars___'.
+	ix = 0 ifTrue: [^ nil].
+	^ cls instVarAt: ix
+
+]
+
 { #category : 'Grail-IR Strict Mode' }
 importlib class >> ___irErrorText___: anException [
 	"anException's message text, or its class name when it has none (or
@@ -9376,8 +9393,10 @@ importlib class >> ___irInstallDoitDef: anId builder: aBuilder on: aClass or: aS
 		^ aClass @env1:___compileMethod: aSource category: aCategory globals: aScope].
 	(self ___irRegenerateMethod___: aBuilder selector: aBuilder selector on: aClass category: aCategory)
 		ifTrue: [
-			self ___irCacheBuilder___: aBuilder
-				forMethod: (aClass compiledMethodAt: aBuilder selector environmentId: 1 otherwise: nil).
+			| meth |
+			meth := aClass compiledMethodAt: aBuilder selector environmentId: 1 otherwise: nil.
+			self ___irCacheBuilder___: aBuilder forMethod: meth.
+			self ___irKeepDoitBuilder___: aBuilder for: meth on: aClass.
 			self ___irNoteInstall___: 'memo' id: anId.
 			^ aClass].
 	self ___irNoteInstall___: 'fallback-text' id: anId.
@@ -9440,6 +9459,57 @@ importlib class >> ___irIsMemoId___: anId [
 	anId isNil ifTrue: [^ false].
 	^ (self ___irDefTable___ includesKey: anId) not
 		and: [self ___irSharedMethodTable___ includesKey: anId]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irKeepDoitBuilder___: aBuilder for: aMethod on: aClass [
+	"Keep aBuilder, which generated aMethod -- a def of a class a DOIT defines
+	(plan P5.4) -- for as long as the class lives, in its holder
+	(``___grailIRDoitBuilders___'', method -> builder).
+
+	A copy of the method onto another class -- the MI merge, the enum
+	gap-fill -- is generated from its builder (___copyIRMethod___:as:from:to:
+	category:site:), and a ``<doit>|n'' id names nothing to rebuild one from
+	once the session's builder cache has dropped it: the copy would raise a
+	TypeError.  The text compile this replaces kept what its copies needed,
+	the doit's scope, for the session (Behavior >>
+	___grailRememberCompileScope___:); this keeps it with the class instead,
+	where it goes when the class does (___irKeptDoitBuilderFor___:)."
+
+	| cls ix holder table |
+	(aMethod isNil or: [aBuilder isNil]) ifTrue: [^ self].
+	"The holder, made here if the class has none yet: the class statement
+	installs its defs before it makes the holder, and makes one only when
+	there is none (ClassDefAst >> ___emitHolderInitOn___:).  Set through the
+	class-instance variable, whose accessors are compiled after the defs."
+	cls := aClass isMeta ifTrue: [aClass thisClass] ifFalse: [aClass].
+	ix := cls class allInstVarNames indexOf: #'___dynInstVars___'.
+	ix = 0 ifTrue: [^ self].
+	holder := cls instVarAt: ix.
+	holder isNil ifTrue: [
+		holder := GrailClassAttrHolder new.
+		cls instVarAt: ix put: holder].
+	table := holder dynamicInstVarAt: #'___grailIRDoitBuilders___'.
+	table isNil ifTrue: [
+		table := IdentityKeyValueDictionary new.
+		holder dynamicInstVarAt: #'___grailIRDoitBuilders___' put: table].
+	table at: aMethod put: aBuilder
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+importlib class >> ___irKeptDoitBuilderFor___: aMethod [
+	"The builder ___irKeepDoitBuilder___:for:on: kept for aMethod, a def of a
+	class a doit defined (plan P5.4), or nil."
+
+	| holder table |
+	aMethod isNil ifTrue: [^ nil].
+	holder := self ___irDoitHolderOf___: aMethod inClass.
+	holder isNil ifTrue: [^ nil].
+	table := holder dynamicInstVarAt: #'___grailIRDoitBuilders___'.
+	table isNil ifTrue: [^ nil].
+	^ table at: aMethod otherwise: nil
 
 ]
 
@@ -10549,6 +10619,9 @@ importlib class >> ___irRegisterDef: aDef forClass: aClassDefAst name: aName cla
 				b]
 			on: Error do: [:ex |
 				(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+				"The doit build's debugging seam (ModuleAst >> ___irDoitRun:as:)."
+				(doit and: [(SessionTemps current at: #'___grailIRDoitPassErrors___' otherwise: false) == true])
+					ifTrue: [ex pass].
 				self ___irNoteFallback___: aDef error: ex.
 				ex return: nil].
 		builder isNil ifTrue: [^ nil].

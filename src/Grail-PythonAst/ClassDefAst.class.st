@@ -3762,7 +3762,7 @@ ClassDefAst >> ___irBuildClassHelper___: aSelector carrying: carriedNames pre: p
 			restOffset := begin + slice size.
 			"A DOIT's module has no path: its file is the compile's (plan P5.4)."
 			slice add: '# line '; add: firstLine asString; add: ' file ';
-				add: (module path ifNil: [CallAst sourcePath ifNil: ['<grail>']]); lf.
+				add: (module path ifNil: [AbstractNode ___sourceFilename___]) asString; lf.
 			hb sourceString: slice fileName: (CallAst sourcePath ifNil: ['<grail>']) line: firstLine.
 			hb sourceBase: begin].
 	carriedNames isEmpty ifFalse: [
@@ -5164,8 +5164,18 @@ ClassDefAst >> ___irMethodLocalClassReason___: localNames [
 	"An exec / eval doit has no module class and resolves names through its own
 	symbol-list scope; the helper would be a method on a class the doit does
 	not name."
-	ModuleAst compilingDoitScope notNil ifTrue: [^ #'classDef:doit'].
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'classDef:noModule'].
+	"...which a class of the doit's own scope in a compound statement of it is
+	built as, by a helper the doit performs (plan P5.4,
+	___emitIRDoitClassStatementOn___:).  A class in a def of the doit is the
+	method-local class it is in a module, with the doit's names for the
+	module's (PyMethodIRBuilder >> leafFor:), and its helper is performed by
+	the doit too."
+	ModuleAst compilingDoitScope notNil
+		ifTrue: [
+			self ___isDoitScopeClassDef___ ifTrue: [
+				^ self ___irDoitClassStatementReason___: localNames]]
+		ifFalse: [
+			CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'classDef:noModule']].
 	"DECORATORS and class KEYWORDS need no test of their own (cut 82).  Each is
 	an expression the emit evaluates in the ENCLOSING scope -- the text prints
 	them under ``CallAst inDecoratorEmit'', the exact counterpart of the
@@ -6869,8 +6879,15 @@ ClassDefAst >> ___stBindName___ [
 	emits, so the class statement assigning the bare ``__P'' named an undefined
 	symbol and the whole method failed to compile (a codegen-gap stub on the
 	text arm).  Asked only outside the class's own emit, where
-	classBeingCompiled names the ENCLOSING class, which is what mangles."
+	classBeingCompiled names the ENCLOSING class, which is what mangles.
 
+	A class of a DOIT's own scope built through IR (plan P5.4) binds a temp of
+	its helper, which answers it to the doit, and the doit binds its name
+	(___emitIRDoitClassStatementOn___:).  That temp is not spelled like the
+	name, which the body reads as the doit's: ``C = 1; class C: x = C''."
+
+	(ModuleAst ___irBuildingDoit___ and: [self ___isDoitScopeClassDef___])
+		ifTrue: [^ '___irDoitClass___'].
 	^ self ___buildsIntoBlockTemp___
 		ifTrue: [NameAst ___transportIdentifierFor___: (self ___manglePrivate___: name) asSymbol]
 		ifFalse: [self ___stVarName___]

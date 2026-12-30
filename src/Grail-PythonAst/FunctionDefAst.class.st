@@ -3923,7 +3923,12 @@ FunctionDefAst >> ___irIneligibilityReason___ [
 	"Module-level defs only: compiled onto moduleClassBeingCompiled, not a
 	Python class's metaclass (classBeingCompiled), so private-name mangling is a
 	no-op and moduleMethodSelector matches the pre-registered arity stub."
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #notModuleLevel].
+	"...or a method of a class a DOIT defines, built while the doit is built
+	through IR (plan P5.4): no module class, and the doit's names are its
+	leaves (PyMethodIRBuilder >> leafFor:)."
+	(CallAst moduleClassBeingCompiled isNil
+		and: [CallAst classBeingCompiled isNil or: [ModuleAst ___irBuildingDoit___ not]])
+			ifTrue: [^ #notModuleLevel].
 	"A class-body method (classBeingCompiled set): the same rules below, plus
 	the method-mode conditions -- see ___irMethodModeReason___ (which also
 	keeps methods on the simple-positional selector for now)."
@@ -4157,7 +4162,9 @@ FunctionDefAst >> ___irMethodBodyCoreOn___: aClass install: installBool [
       fctSource := moduleSrc copyFrom: defBegin to: defEnd .
       fctSource last == Character lf ifFalse:[ fctSource lf ].
       "Maglev's file and line instVars within GsNMethod debugInfo were removed, so append..."
-      fctSource add:'# line '; add: beginLine asString; add: ' file '; add: module path ; lf  .
+      "A DOIT's module has no path: its file is the compile's (plan P5.4)."
+      fctSource add:'# line '; add: beginLine asString; add: ' file ';
+        add: (module path ifNil: [AbstractNode ___sourceFilename___]) asString ; lf  .
       builder sourceString: fctSource fileName: (self ___irFileName___) line: beginLine .
 			builder sourceBase: defBegin. ].
 	"A reassigned parameter cannot be the method argument (Smalltalk args are
