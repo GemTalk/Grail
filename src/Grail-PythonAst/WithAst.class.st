@@ -37,6 +37,61 @@ WithAst >> ___awaitPrefix___ [
 
 ]
 
+{ #category : 'Grail-other' }
+WithAst >> ___callsProtocolDirectly___ [
+	"Whether the enter and exit calls are the runtime's direct sends, Object >>
+	___withEnter___ and >> ___withExit___:_:_:, rather than an attribute load and
+	a call of what it answers.  That costs about 10 us a call (#3377).
+	AsyncWithAst, whose calls are awaited, answers false."
+
+	^ true
+
+]
+
+{ #category : 'Grail-other' }
+WithAst >> ___emitEnterCallOn___: aStream [
+	"The call of __enter__ or __aenter__, as a parenthesised expression."
+
+	self ___callsProtocolDirectly___ ifTrue: [
+		^ aStream nextPutAll: '(___cm___ @env1:___withEnter___)'].
+	aStream nextPut: $(; nextPutAll: self ___enterAwaitPrefix___;
+		nextPutAll: '((___cm___ @env1:___grailProtocolAttr___: #''';
+		nextPutAll: self ___enterSelector___;
+		nextPutAll: ''') @env1:value: { } value: nil))'
+
+]
+
+{ #category : 'Grail-other' }
+WithAst >> ___emitExitCallOn___: aStream payload: hasException [
+	"The call of __exit__ or __aexit__, as a parenthesised expression: with the
+	exception ___ex___ carries when hasException, else with three Nones."
+
+	| direct separator |
+	direct := self ___callsProtocolDirectly___.
+	direct
+		ifTrue: [
+			separator := ' _: '.
+			aStream nextPutAll: '(___cm___ @env1:___withExit___: ']
+		ifFalse: [
+			separator := '. '.
+			aStream nextPut: $(; nextPutAll: self ___exitAwaitPrefix___;
+				nextPutAll: '((___cm___ @env1:___grailProtocolAttr___: #''';
+				nextPutAll: self ___exitSelector___;
+				nextPutAll: ''') @env1:value: { '].
+	hasException
+		ifTrue: [
+			aStream nextPutAll: '((BaseException @env0:___payloadOf___: ___ex___) @env0:class)';
+				nextPutAll: separator;
+				nextPutAll: '(BaseException @env0:___payloadOf___: ___ex___)';
+				nextPutAll: separator.
+			self ___emitExitTracebackOn___: aStream]
+		ifFalse: [
+			aStream nextPutAll: 'None'; nextPutAll: separator;
+				nextPutAll: 'None'; nextPutAll: separator; nextPutAll: 'None'].
+	aStream nextPutAll: (direct ifTrue: [')'] ifFalse: [' } value: nil))'])
+
+]
+
 { #category : 'Grail-code generation' }
 WithAst >> ___emitExitTracebackOn___: aStream [
 	"The THIRD argument __exit__ receives when the body raised: the exception's
@@ -262,7 +317,9 @@ WithAst >> ___emitIRProtocolCall___: aSelectorString on: cmLeaf args: argNodes b
 	manager protocol'', not an AttributeError.  The IR emit still said
 	___pyAttrLoad___: and answered the AttributeError
 	(MetaclassWithAndNextTestCase>>testAClassWithNoMetaclassStillRefuses, flag
-	on only)."
+	on only).
+
+	A plain ``with'' sends the call itself (___callsProtocolDirectly___)."
 
 	| load call |
 	"STAMP HERE, not at the call site.  CPython pins a raise out of __init__ /
@@ -281,6 +338,12 @@ WithAst >> ___emitIRProtocolCall___: aSelectorString on: cmLeaf args: argNodes b
 	entered.  The stamp must be the last thing before the send it labels, which
 	is here."
 	stampNode ifNotNil: [:n | aBuilder atNode: n].
+	self ___callsProtocolDirectly___ ifTrue: [
+		^ aBuilder
+			send: (argNodes isEmpty
+				ifTrue: [#'___withEnter___']
+				ifFalse: [#'___withExit___:_:_:'])
+			to: (aBuilder var: cmLeaf) with: argNodes env: 1].
 	load := aBuilder
 		send: #'___grailProtocolAttr___:' to: (aBuilder var: cmLeaf)
 		with: { aBuilder obj: aSelectorString asSymbol } env: 1.
@@ -519,9 +582,9 @@ WithAst >> printItem: anIndex onStream: aStream [
 	prefix is empty (___awaitPrefix___), because the await helper would run a
 	generator that __enter__ merely returned."
 	self ___emitProtocolPreflightOn___: aStream.
-	aStream nextPutAll: '___val___ := ('; nextPutAll: self ___enterAwaitPrefix___; nextPutAll: '((___cm___ @env1:___grailProtocolAttr___: #'''.
-	aStream nextPutAll: self ___enterSelector___.
-	aStream nextPutAll: ''') @env1:value: { } value: nil)).'; lf.
+	aStream nextPutAll: '___val___ := ('.
+	self ___emitEnterCallOn___: aStream.
+	aStream nextPutAll: ').'; lf.
 	"PARENTHESISED because the protected block's VALUE decides whether the
 	clean-exit call below runs -- see the comment on ``true'' at the end of it."
 	aStream nextPutAll: '(['.
@@ -572,9 +635,9 @@ WithAst >> printItem: anIndex onStream: aStream [
 	control-flow signal continues to its real target.  Filter them out
 	before invoking __exit__ with exception details."
 	aStream nextPutAll: '((___ex___ isKindOf: PythonReturn) @env0:or: [(___ex___ isKindOf: PythonBreak) @env0:or: [___ex___ isKindOf: PythonContinue]]) ifTrue: ['; lf.
-	aStream nextPutAll: '    '; nextPutAll: self ___exitAwaitPrefix___; nextPutAll: '((___cm___ @env1:___grailProtocolAttr___: #'''.
-	aStream nextPutAll: self ___exitSelector___.
-	aStream nextPutAll: ''') @env1:value: { None. None. None } value: nil).'; lf.
+	aStream nextPutAll: '    '.
+	self ___emitExitCallOn___: aStream payload: false.
+	aStream nextPut: $.; lf.
 	aStream nextPutAll: '    ___ex___ @env0:pass'; lf.
 	aStream nextPutAll: '].'; lf.
 	"__exit__ receives PYTHON's exception, so it must be handed the PAYLOAD:
@@ -592,11 +655,8 @@ WithAst >> printItem: anIndex onStream: aStream [
 	at all, losing the ``During handling of the above exception'' half of the
 	report (test_raise test_context_manager)."
 	aStream nextPutAll: '(BaseException @env0:___whileHandling___: (BaseException @env0:___payloadOf___: ___ex___) do: ['.
-	aStream nextPutAll: self ___exitAwaitPrefix___; nextPutAll: '((___cm___ @env1:___grailProtocolAttr___: #'''.
-	aStream nextPutAll: self ___exitSelector___.
-	aStream nextPutAll: ''') @env1:value: { (BaseException @env0:___payloadOf___: ___ex___) @env0:class. (BaseException @env0:___payloadOf___: ___ex___). '.
-	self ___emitExitTracebackOn___: aStream.
-	aStream nextPutAll: ' } value: nil)]) @env1:___isTruthy___ ifFalse: [___ex___ @env0:pass]'.
+	self ___emitExitCallOn___: aStream payload: true.
+	aStream nextPutAll: ']) @env1:___isTruthy___ ifFalse: [___ex___ @env0:pass]'.
 	aStream decreaseIndent; lf.
 	aStream nextPut: $].
 	"THE CLEAN EXIT, outside the protection.  Reached only when the body ran to
@@ -614,9 +674,7 @@ WithAst >> printItem: anIndex onStream: aStream [
 	aStream nextPutAll: ') @env0:== true ifTrue: ['.
 	aStream increaseIndent; lf.
 	self ___emitItemPosOn___: aStream for: item.
-	aStream nextPutAll: '('; nextPutAll: self ___exitAwaitPrefix___; nextPutAll: '((___cm___ @env1:___grailProtocolAttr___: #'''.
-	aStream nextPutAll: self ___exitSelector___.
-	aStream nextPutAll: ''') @env1:value: { None. None. None } value: nil))'.
+	self ___emitExitCallOn___: aStream payload: false.
 	aStream decreaseIndent; lf.
 	aStream nextPut: $].
 	aStream decreaseIndent; lf.
