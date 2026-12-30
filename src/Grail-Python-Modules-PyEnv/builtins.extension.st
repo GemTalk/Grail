@@ -12771,8 +12771,15 @@ builtins >> vars: anObject [
 	"A WHEEL'S OWN OBJECT OR TYPE answers __dict__ in C -- a type's is a
 	read-only view of its own entries -- and one with none is CPython's
 	TypeError.  It fell to the instance-variable scan below, which listed
-	the proxy's Smalltalk slots (cPtr, typeName, ...)."
-	(anObject ___respondsTo___: #'___grailForeignTypeCheck___:subclass:') ifTrue: [ | missing found |
+	the proxy's Smalltalk slots (cPtr, typeName, ...).
+
+	SO DOES A FUNCTION OR A METHOD, whichever of Grail's three classes it is:
+	the scan listed a block's kernel fields (_method, staticLink, ...) or the
+	handle's selectors, and for a block not one attribute (#3618)."
+	((anObject ___respondsTo___: #'___grailForeignTypeCheck___:subclass:')
+		or: [(anObject isKindOf: ExecBlock)
+		or: [(anObject isKindOf: BoundMethod)
+		or: [anObject isKindOf: UnboundMethod]]]) ifTrue: [ | missing found |
 		missing := false.
 		found := [anObject ___pyAttrLoad___: #'__dict__']
 			@env0:on: AttributeError do: [:ex | missing := true. ex @env0:return: nil].
