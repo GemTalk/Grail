@@ -3745,6 +3745,67 @@ Object class >> ___grailKwargsAfterMetaclass___: aKwargs [
 ]
 
 { #category : 'Grail-Slots' }
+Object class >> ___grailLayOutSlots___: slotNames bases: bases [
+	"Lay out the slots a __slots__ value named, as read when the class was
+	made: slotNames is the value's items (builtins >>
+	___validateSlots___:bases: answers them, having read the value once -- it
+	may be a generator).
+
+	For type(), and for a class statement whose __slots__ the compiler could
+	not read: a name, a call, a comprehension, a ``*'' (#2722).  ClassDefAst
+	compiles the same markers for a literal, and then this finds them and
+	compiles nothing.  In its order: the value-visibility marker and the slot
+	index table, the declaration marker and its names, whether __dict__ is
+	among them, strictness, and the accessors with their storage."
+
+	| declared namesDict allowed |
+	declared := OrderedCollection @env0:new.
+	namesDict := false.
+	slotNames @env0:do: [:each | | nm |
+		nm := each @env0:asString.
+		nm @env0:= '__dict__'
+			ifTrue: [namesDict := true]
+			ifFalse: [nm @env0:= '__weakref__' ifFalse: [
+				nm := (self ___slotNameMangled___: nm in: self) @env0:asSymbol.
+				(declared @env0:includes: nm) ifFalse: [declared @env0:add: nm]]]].
+	allowed := namesDict @env0:not
+		and: [self ___pyStrictSlotsAllowedOver___: (Array @env0:withAll: bases)].
+	"Compiled already, strictness included: ``('a', *rest)'' may have the names
+	the compiler read and still be strict, which it could not tell."
+	((self @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
+		and: [(self ___pyDeclaredSlotNames___ @env0:asArray @env0:= declared @env0:asArray)
+		and: [self ___pyDeclaresDictSlot___ @env0:= namesDict
+		and: [(self @env0:includesSelector: #'___pySlotsStrict___' environmentId: 1)
+			or: [(allowed or: [self ___pyInheritsStrictSlots___]) @env0:not]]]])
+				ifTrue: [^ self].
+	self ___compileMethod: '___pyHasSlots___
+	^ true' category: 'Grail-Slots'.
+	self ___grailCompileSlotIndexTable___.
+	self ___compileMethod: '___pyDeclaresSlots___
+	^ true' category: 'Grail-Slots'.
+	self @env0:class ___compileMethod: (declared @env0:inject: '___pyDeclaredSlotNames___
+	^ #(' into: [:src :n | src @env0:, ' #''' @env0:, n @env0:asString @env0:, '''']) @env0:, ' )'
+		category: 'Grail-Slots'.
+	namesDict ifTrue: [
+		self @env0:class ___compileMethod: '___pyDictSlotDeclared___
+	^ true' category: 'Grail-Slots'].
+	allowed
+		ifTrue: [self ___compileMethod: '___pySlotsStrict___
+	^ true' category: 'Grail-Slots']
+		ifFalse: [
+			"A __dict__ of its own, or a plain base's: not the strict marker of
+			a slotted base."
+			self ___pyInheritsStrictSlots___ ifTrue: [
+				self ___compileMethod: '___pySlotsStrict___
+	^ false' category: 'Grail-Slots']].
+	declared @env0:isEmpty ifFalse: [
+		self ___grailInstallInferredSlots___: #() declared: declared @env0:asArray
+			properties: #() indexed: false].
+	^ self
+
+]
+
+{ #category : 'Grail-Slots' }
 Object class >> ___grailMergedSlotLayout___: inferredNames [
 	"This class's slot LAYOUT -- the Symbols whose values live in the indexed
 	part of its instances, by position -- after merging inferredNames into it,
@@ -6099,9 +6160,12 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 	BaseModel's ``__pydantic_fields_set__ = NoInitField(...)'' defaults before
 	type.__new__ sees the slots of the same names, so checking the body's
 	bindings here refused ``import pydantic'' altogether.  type >>
-	__new__:_:_:_: checks them there instead."
+	__new__:_:_:_: checks them there instead.
 
-	| slots ns meta |
+	The slots are then laid out, unless the compiler could read the value and
+	has done it (___grailLayOutSlots___:bases:, #2722)."
+
+	| slots ns meta bases |
 	slots := self ___classBodyValueAt___: #'__slots__'.
 	slots == nil ifTrue: [^ self].
 	ns := dict @env0:new.
@@ -6110,8 +6174,11 @@ Object class >> ___grailValidateStatementSlots___: boundNames [
 			and: [self ___grailMetaclassConstructs___: meta]) ifFalse: [
 		boundNames @env0:do: [:n | ns @env1:__setitem__: n @env0:asString _: None]].
 	ns @env1:__setitem__: '__slots__' _: slots.
-	((Python @env0:at: #builtins) @env0:___instance___)
-		___validateSlots___: ns bases: (self ___pyAttrLoad___: #'__bases__').
+	bases := self ___pyAttrLoad___: #'__bases__'.
+	self
+		___grailLayOutSlots___: (((Python @env0:at: #builtins) @env0:___instance___)
+			___validateSlots___: ns bases: bases)
+		bases: bases.
 	^ self
 
 ]
