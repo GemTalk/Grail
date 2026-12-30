@@ -122,7 +122,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_netrc | OK | 24 | 0 | 0 | 1 |  |
 | test.test_pulldom | OK | 11 | 0 | 0 | 0 |  |
 | test.test_sax | OK | 191 | 0 | 0 | 0 |  |
-| test.test_ssl | OK | 203 | 0 | 0 | 22 |  |
+| test.test_ssl | OK | 203 | 0 | 0 | 23 |  |
 | test.test_urllib2_localnet | OK | 21 | 0 | 0 | 0 |  |
 | test.test_wave | OK | 113 | 0 | 0 | 0 |  |
 | test.test_xml_etree | OK | 233 | 0 | 0 | 7 |  |
@@ -343,6 +343,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_io | OK | 669 | 0 | 0 | 80 |  |
 | test.test_queue | OK | 164 | 0 | 0 | 86 |  |
 | test.test_pkgutil | OK | 21 | 0 | 0 | 0 |  |
-| test.test_json | CRASH | 0 | 0 | 0 | 0 | topaz exit 1, no result line (see out/cpython/test.test_json.out) |
-| test.test_import | ERROR | 119 | 5 | 3 | 61 |  |
+| test.test_json | OK | 225 | 0 | 0 | 39 |  |
+| test.test_import | ERROR | 119 | 0 | 3 | 61 |  |
 | test.test_logging | OK | 276 | 0 | 0 | 26 |  |
+| test.test_tempfile | ERROR | 118 | 0 | 1 | 13 |  |
