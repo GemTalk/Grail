@@ -4322,7 +4322,8 @@ FunctionDefAst >> ___irMethodLocalClassMethodReason___ [
 	files it per class in ___irRegenerateOn___:, which is what makes the claim
 	true rather than nearly true."
 
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ #'method:doitScopeClass'].
+	(CallAst moduleClassBeingCompiled isNil and: [ModuleAst ___irBuildingDoit___ not])
+		ifTrue: [^ #'method:doitScopeClass'].
 	(self ___irEnclosingClassIsMethodLocal___
 		or: [self ___irEnclosingClassChainIsStatic___
 		or: [self ___irEnclosingClassChainReachesADef___]]) ifFalse: [^ #'invariant:method-noEnclosingClass'].
@@ -4360,7 +4361,11 @@ FunctionDefAst >> ___irMethodModeReason___ [
 	(self class == InstanceFunctionDefAst
 		or: [self class == ClassFunctionDefAst or: [self class == StaticFunctionDefAst]])
 			ifFalse: [^ #'method:notPlainInstanceMethod'].
-	ModuleAst compilingDoitScope notNil ifTrue: [^ #'method:doit'].
+	"A method of a class a DOIT defines is built through IR while the doit is
+	(plan P5.4), its free names the doit's (PyMethodIRBuilder >> leafFor:);
+	one compiled as text, in a doit that fell back, stays text."
+	(ModuleAst compilingDoitScope notNil and: [ModuleAst ___irBuildingDoit___ not])
+		ifTrue: [^ #'method:doit'].
 	CallAst classDefIsModuleScope == true ifFalse: [
 		"A METHOD-LOCAL class's methods are built too (cut 79); every OTHER
 		non-module-scope class still refuses -- see

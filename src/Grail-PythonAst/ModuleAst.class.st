@@ -212,6 +212,30 @@ ModuleAst class >> ___forbiddenBindingSiteOf___: aNode [
 ]
 
 { #category : 'Grail-IR doit' }
+ModuleAst class >> ___irBuildingDoit___ [
+	"Is a doit being built through IR right now (ModuleAst >>
+	___irDoitBuilderIn___:label:)?  What tells a class statement's helper and a
+	method of a class the doit defines (plan P5.4), built inside that build,
+	from the text a doit that fell back compiles."
+
+	^ (SessionTemps current at: #'___grailIRDoitLeafNames___' otherwise: nil) notNil
+
+]
+
+{ #category : 'Grail-IR doit' }
+ModuleAst class >> ___irDoitLeafAssociations___ [
+	"While a doit is built through IR, the associations of its scope its
+	source can name, by the name a NameAst spells (PyMethodIRBuilder class >>
+	doitLeafNameFor:) -- the doit's leaves (___irDoitNamesIn___:) -- else nil.
+	A builder made inside the build (a class statement's helper, a method of
+	a class the doit defines: plan P5.4) reads a name of the doit's through
+	them (PyMethodIRBuilder >> leafFor:)."
+
+	^ SessionTemps current at: #'___grailIRDoitLeafNames___' otherwise: nil
+
+]
+
+{ #category : 'Grail-IR doit' }
 ModuleAst class >> ___irDoitRunForTesting___ [
 	"Has a test forced this session's doits through IR whatever the arm?  See
 	___irDoitRunForTesting:."
@@ -2391,7 +2415,7 @@ ModuleAst >> ___irDoitBuilderIn___: aSymbolList label: aString [
 	statement, as the text binds them (___emitIRDoitAnnotationsOn___:), under
 	the doit's own ``from __future__ import annotations''."
 
-	| scope stmts src b last annotated future savedFuture |
+	| scope stmts src b last annotated future savedFuture names byName temps savedNames |
 	scope := self ___irDoitScopeIn___: aSymbolList.
 	scope isNil ifTrue: [^ Error signal: 'IR doit: no doit scope'].
 	stmts := body body ifNil: [#()].
@@ -2414,7 +2438,16 @@ ModuleAst >> ___irDoitBuilderIn___: aSymbolList label: aString [
 	b sourceString: src fileName: AbstractNode ___sourceFilename___ line: 1.
 	savedFuture := CallAst futureAnnotations.
 	CallAst futureAnnotations: future.
-	[b withDoitScopeNames: (self ___irDoitNamesIn___: scope) do: [
+	"The doit's names, for every builder made inside this one: a class
+	statement's helper and the methods of the class (plan P5.4,
+	PyMethodIRBuilder >> leafFor:)."
+	names := self ___irDoitNamesIn___: scope.
+	byName := IdentityKeyValueDictionary new.
+	names do: [:assoc | byName at: (PyMethodIRBuilder doitLeafNameFor: assoc key) put: assoc].
+	temps := SessionTemps current.
+	savedNames := temps at: #'___grailIRDoitLeafNames___' otherwise: nil.
+	temps at: #'___grailIRDoitLeafNames___' put: byName.
+	[b withDoitScopeNames: names do: [
 		annotated ifTrue: [self ___emitIRDoitAnnotationsOn___: b].
 		stmts isEmpty
 			ifTrue: [b add: b returnNone]
@@ -2426,7 +2459,11 @@ ModuleAst >> ___irDoitBuilderIn___: aSymbolList label: aString [
 					ifFalse: [
 						last ___emitIRStatementOn___: b.
 						b add: b returnNone]]]]
-		ensure: [CallAst futureAnnotations: savedFuture].
+		ensure: [
+			CallAst futureAnnotations: savedFuture.
+			savedNames isNil
+				ifTrue: [temps removeKey: #'___grailIRDoitLeafNames___' ifAbsent: []]
+				ifFalse: [temps at: #'___grailIRDoitLeafNames___' put: savedNames]].
 	^ b
 
 ]
@@ -2476,7 +2513,7 @@ ModuleAst >> ___irDoitMethodIn___: aSymbolList label: aString [
 	"This doit built through IR (___irDoitBuilderIn___:label:), generated and
 	not installed."
 
-	^ (self ___irDoitBuilderIn___: aSymbolList label: aString) generatedMethod
+	^ (self ___irDoitBuilderIn___: aSymbolList label: aString) generatedDoitMethod
 
 ]
 
@@ -2631,7 +2668,8 @@ ModuleAst >> ___irDoitRefusalOf___: aStatement locals: localSet [
 
 	(ModuleBodySeam ___admitsStatement___: aStatement nested: false) ifFalse: [
 		^ ('text:' , (importlib ___irCensusKindOf___: aStatement)) asSymbol].
-	(aStatement isKindOf: ClassDefAst) ifTrue: [^ #'class:doit'].
+	(aStatement isKindOf: ClassDefAst) ifTrue: [
+		^ aStatement ___irDoitClassStatementReason___: localSet].
 	(aStatement isKindOf: FunctionDefAst) ifTrue: [
 		^ (ModuleBodySeam ___irRefusalInDefHeader___: aStatement)
 			ifNil: [aStatement ___irNestedDefReason___: localSet]].
@@ -2672,9 +2710,13 @@ ModuleAst >> ___irDoitRun: aSymbolList as: aKind [
 		[why := self ___irDoitRefusalIn___: aSymbolList.
 		why isNil ifTrue: [
 			[b := self ___irDoitBuilderIn___: aSymbolList label: (self ___irDoitLabelFor___: aKind).
-			 meth := b generatedMethod]
+			 meth := b generatedDoitMethod]
 				on: Error , (Python at: #BaseException) do: [:ex |
 					(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+					"A debugging seam: with SessionTemps' #'___grailIRDoitPassErrors___'
+					true, a build that raises reaches the caller with its stack."
+					(temps at: #'___grailIRDoitPassErrors___' otherwise: false) == true
+						ifTrue: [ex pass].
 					why := #buildRaised.
 					detail := [ex messageText asString] on: Error do: [:e2 | e2 return: ex class name asString].
 					meth := nil.

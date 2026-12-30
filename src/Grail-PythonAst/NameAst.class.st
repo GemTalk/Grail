@@ -3196,7 +3196,10 @@ NameAst >> ___irDunderClassLoadKind___ [
 
 	(ctx isKindOf: LoadAst) ifFalse: [^ nil].
 	CallAst classBeingCompiled isNil ifTrue: [^ nil].
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ nil].
+	"A class a DOIT defines is read out of its own cell, as a method-local
+	class's is (plan P5.4)."
+	(CallAst moduleClassBeingCompiled isNil and: [ModuleAst ___irBuildingDoit___ not])
+		ifTrue: [^ nil].
 	(CallAst inClassBodyValueEmit == true
 		and: [CallAst classBodyValueDefNode isNil]) ifTrue: [^ nil].
 	"Widened with printSmalltalkOn:'s twin: a method DECLARING the name
@@ -3371,7 +3374,17 @@ NameAst >> ___irOrdinaryLoadKind___ [
 	resolvable global or #doitGlobal.  nil with no module class outside a doit."
 
 	self isFastPathBuiltinName ifTrue: [^ #builtinValue].
-	CallAst classBeingCompiled notNil ifTrue: [^ self ___irClassContextLoadKind___].
+	CallAst classBeingCompiled notNil ifTrue: [
+		| k |
+		k := self ___irClassContextLoadKind___.
+		"In a METHOD of a class a doit defines (plan P5.4) there is no module
+		instance: a name the doit's scope binds is a leaf (PyMethodIRBuilder
+		>> leafFor:), answered before this is asked, and any other is the
+		doit's free-name read, as below."
+		(ModuleAst compilingDoitScope notNil
+			and: [k == #moduleInstance or: [k == #moduleFunction]]) ifTrue: [
+				^ (NameAst isResolvableSymbol: id asSymbol) ifTrue: [#global] ifFalse: [#doitGlobal]].
+		^ k].
 	"In a DOIT (plan P5.1) a name its scope binds is a leaf, answered before
 	this is asked.  Any other is the text's free-name read: a resolvable
 	symbol is the bare global, as the text's bare identifier compiles; the rest

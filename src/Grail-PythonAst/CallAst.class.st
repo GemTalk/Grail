@@ -3775,9 +3775,14 @@ CallAst >> ___emitIRSuperZeroOn___: aBuilder [
 				aBuilder add: (aBuilder
 					send: #value:value: to: (aBuilder var: supLeaf)
 					with: { aBuilder arrayOf: #(). aBuilder nilLit } env: 1)]].
-	probeVal := aBuilder
-		send: self ___superProbeSelector___
-		to: (self ___irModuleInstanceOn___: aBuilder) with: { } env: 1.
+	"With no module -- a method of a class a doit defines (plan P5.4) -- there
+	is nothing to probe, and the text emits the arm alone
+	(___printShadowableSuperOn___:arm:): the block is handed nil."
+	probeVal := CallAst moduleClassBeingCompiled isNil
+		ifTrue: [aBuilder nilLit]
+		ifFalse: [aBuilder
+			send: self ___superProbeSelector___
+			to: (self ___irModuleInstanceOn___: aBuilder) with: { } env: 1].
 	^ aBuilder send: #value: to: probeBlk with: { probeVal } env: 0
 
 ]
@@ -5464,7 +5469,10 @@ CallAst >> ___irSuperShape___ [
 	"In a lambda written in a class body (#2342): printSmalltalkOn: takes it
 	before any of the shapes below."
 	self ___classBodyLambdaOfSuper___ ifNotNil: [:lam | ^ #classBodyLambdaSuper].
-	CallAst moduleClassBeingCompiled isNil ifTrue: [^ nil].
+	"A class a DOIT defines (plan P5.4) has no module either: its methods
+	read the class out of its own cell, as the text's do."
+	(CallAst moduleClassBeingCompiled isNil and: [ModuleAst ___irBuildingDoit___ not])
+		ifTrue: [^ nil].
 	"A ZERO-ARGUMENT super() WITH NO CLASS -- ``def h(x): return super()'' at
 	module scope.  CPython compiles it and raises at the call; the text's two
 	precondition arms (no positional parameter, then argument 0 deleted / no
