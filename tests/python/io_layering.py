@@ -133,6 +133,9 @@ def line_buffered():
 def binary_line_buffering():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
+        # Files the checks above left open warn when they are collected, which
+        # Grail may do at any time, so also here (#3610).
+        warnings.simplefilter('ignore', ResourceWarning)
         f = open(P, 'rb', buffering=1)
         f.close()
     return [type(f).__name__] + [(w.category.__name__, str(w.message)) for w in caught]
