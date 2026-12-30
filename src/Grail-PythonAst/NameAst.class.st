@@ -1373,6 +1373,13 @@ NameAst >> ___emitIRValueOn___: aBuilder [
 		and: [(self ___isEnclosingComprehensionTarget___: id) not
 		and: [self ___globalDeclarationWinsFor___: id]]])
 		ifTrue: [^ self ___emitIRDoitGlobalReadOn___: aBuilder].
+	(self ___readsPastDoitLocals___ and: [aBuilder doitGlobalsVar notNil]) ifTrue: [
+		| globals |
+		aBuilder atNode: self.
+		globals := aBuilder doitGlobalsVar.
+		^ aBuilder
+			send: #'___resolveDoitGlobalPastLocals___:scope:' to: (aBuilder globalNamed: #NameError)
+			with: { aBuilder obj: (NameAst ___bindingKeyFor___: id). globals } env: 0].
 	(CallAst moduleClassBeingCompiled notNil
 		and: [self ___nearestEnclosingFunctionDeclaresGlobal___: id asSymbol])
 		ifTrue: [
@@ -2635,6 +2642,15 @@ NameAst >> ___emitSmalltalkOn___: aStream [
 				nextPutAll: ''']'.
 			^ self
 		].
+	"The same shape for a name a nested scope must not find in exec()'s separate
+	locals (#3617)."
+	self ___readsPastDoitLocals___ ifTrue: [
+		aStream
+			nextPutAll: '(NameError @env0:___resolveDoitGlobalPastLocals___: ''';
+			nextPutAll: (NameAst ___bindingKeyFor___: id);
+			nextPutAll: ''' scope: ___pyGlobals___)'.
+		^ self
+	].
 	((ctx isKindOf: LoadAst) and: [self ___pythonLocalInEnclosingFunctions___: id]) ifTrue: [
 		(self ___guardedLocalNeedsCheck___: id) ifFalse: [
 			aStream nextPutAll: id.
@@ -3650,6 +3666,54 @@ NameAst >> ___isEnclosingComprehensionTarget___: aSymbol [
 
 ]
 
+{ #category : 'other' }
+NameAst >> ___isFreeInScopeNestedInDoit___ [
+	"Does this name sit in a function, lambda, generator expression or class
+	body of a doit, with none of the scopes around it binding or declaring it?
+
+	One walk outward.  A default, a decorator, a base class and a generator
+	expression's first iterable belong to the scope around them.  A list, set or
+	dict comprehension is no scope of its own at the top level, where CPython
+	inlines it, but one inside a class body hides that body's names."
+
+	| child node nested hidesClass inClauseIter gens |
+	(self ___isEnclosingComprehensionTarget___: id) ifTrue: [^ false].
+	nested := false.
+	hidesClass := false.
+	inClauseIter := false.
+	child := self.
+	node := parent.
+	[node notNil] whileTrue: [
+		((node isKindOf: FunctionDefAst) or: [node isKindOf: LambdaAst])
+			ifTrue: [
+				(self ___climbEntersScopeOf___: node from: child) ifTrue: [
+					((self ___functionDeclaresGlobal___: node named: id)
+						or: [self ___functionBindsPythonLocal___: node named: id]) ifTrue: [^ false].
+					nested := true.
+					hidesClass := true]].
+		((node isKindOf: ClassDefAst) and: [child == node body]) ifTrue: [
+			(hidesClass not and: [node body writes notNil
+				and: [node body writes includes: id asSymbol]]) ifTrue: [^ false].
+			nested := true].
+		(node isKindOf: ComprehensionAst) ifTrue: [
+			inClauseIter := (self ___generatorIterOf___: node) == child].
+		((node isKindOf: ListCompAst)
+			or: [(node isKindOf: DictCompAst)
+			or: [(node isKindOf: SetCompAst)
+			or: [node isKindOf: GeneratorExpAst]]]) ifTrue: [
+				gens := self ___compGeneratorsOf___: node.
+				(inClauseIter
+					and: [gens notNil
+					and: [gens notEmpty and: [gens first == child]]]) ifFalse: [
+						hidesClass := true.
+						(node isKindOf: GeneratorExpAst) ifTrue: [nested := true]].
+				inClauseIter := false].
+		child := node.
+		node := node parent].
+	^ nested
+
+]
+
 { #category : 'Grail-traceback' }
 NameAst >> ___isImportedAtModuleScope___ [
 	"Whether this name is bound by an import at module scope, anywhere in
@@ -4128,6 +4192,48 @@ NameAst >> ___readsMethodAnnotationClassScope___ [
 	names isNil ifTrue: [^ false].
 	^ (names includes: self ___mangledId___ asSymbol)
 		and: [self ___inNestedScopeWithinClassBody___ not]
+
+]
+
+{ #category : 'other' }
+NameAst >> ___readsPastDoitLocals___ [
+	"Is this a read, in a scope nested in exec'd or eval'd source, of a name only
+	that source's own LOCALS bind (#3617)?
+
+	With separate globals and locals the source runs in one scope, the locals
+	laid over the globals, which is LOAD_NAME's order at its top level.  A def,
+	a lambda, a generator expression and a class body inside it read a free
+	name with LOAD_GLOBAL's: the globals, then the builtins.  The locals are the
+	mapping handed in and whatever the top level binds.
+
+	Only such a name is resolved at run time.  Any other in the scope came from
+	the globals, and its slot is as fast to read as ever.  A name the source
+	declares ``global'' somewhere keeps its slot too, being where that
+	declaration stores it.
+
+	A locals mapping read live (a dict subclass, or no dict at all) is never
+	copied into the scope, so there every name the scope lacks is resolved."
+
+	| list scope record globalNames |
+	(ctx isKindOf: LoadAst) ifFalse: [^ false].
+	list := ModuleAst compilingDoitScope.
+	list isNil ifTrue: [^ false].
+	(self ___isFreeInScopeNestedInDoit___) ifFalse: [^ false].
+	scope := list objectNamed: #'___pyGlobals___'.
+	(scope isKindOf: SymbolDictionary) ifFalse: [^ false].
+	(scope includesKey: #'___pyGlobalsView___') ifFalse: [
+		((builtins ___instance___) @env1:___grailLiveLocals___) isNil ifTrue: [^ false].
+		globalNames := IdentitySet new.
+		ModuleAst collectGlobalNamesFrom: self module into: globalNames.
+		(globalNames includes: id asSymbol) ifTrue: [^ false].
+		^ (self ___boundAtTopLevel___: id)
+			or: [(NameAst ___doitScopeBinds___: (NameAst doitScopeNameFor: id asSymbol)) not]].
+	record := scope dynamicInstVarAt: #'___grailDoitLocals___'.
+	record isNil ifTrue: [^ false].
+	"eval()'s source has no statements, and so no set of these."
+	((record at: 3) notNil and: [(record at: 3) includes: id asSymbol]) ifTrue: [^ false].
+	^ (self ___boundAtTopLevel___: id)
+		or: [((record at: 1) @env1:__contains__: (NameAst ___bindingKeyFor___: id) asString) == true]
 
 ]
 

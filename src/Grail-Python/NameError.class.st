@@ -232,6 +232,35 @@ NameError class >> ___resolveDoitGlobal___: aName scope: aScope [
 ]
 
 { #category : 'Grail-Name Errors' }
+NameError class >> ___resolveDoitGlobalPastLocals___: aName scope: aScope [
+	"A free name read in a def, lambda, generator expression or class body of
+	source exec() or eval() ran with SEPARATE locals, when only those locals
+	bind it (NameAst >> ___readsPastDoitLocals___, #3617): CPython's
+	LOAD_GLOBAL, so the globals mapping as it is now and then the builtins.
+
+	aScope holds the locals laid over the globals, so it is not asked, and nor
+	is a locals mapping that is read live."
+
+	| view found inst live |
+	view := aScope at: #'___pyGlobalsView___' otherwise: nil.
+	view isNil ifTrue: [view := aScope dynamicInstVarAt: #'___grailExecGlobals___'].
+	view isNil ifTrue: [view := aScope dynamicInstVarAt: #'___grailGlobalsBesideLiveLocals___'].
+	"A module's view is asked first, as in ___resolveDoitGlobal___:scope:."
+	(view notNil and: [(view isKindOf: PyModuleDict) not
+		or: [(view @env1:__contains__: aName asString) == true]]) ifTrue: [
+			found := [view @env1:__getitem__: aName asString]
+				on: KeyError do: [:ex | ex return: #'___grailExecGlobalsMiss___'].
+			found == #'___grailExecGlobalsMiss___' ifFalse: [^ found]].
+	inst := (System myUserProfile symbolList objectNamed: #builtins) ___instance___.
+	live := inst @env1:___grailLiveLocals___.
+	live isNil ifTrue: [^ self ___resolveBuiltinOrSignal___: aName].
+	^ [inst @env1:___grailLiveLocals___: nil.
+		self ___resolveBuiltinOrSignal___: aName]
+			ensure: [inst @env1:___grailLiveLocals___: live]
+
+]
+
+{ #category : 'Grail-Name Errors' }
 NameError class >> ___resolveDoitName___: aName [
 	"A free name read by the top-level code of an exec()/eval() that was handed
 	a LIVE mapping (NameAst >> ___readsDoitLiveMapping___), resolved in
