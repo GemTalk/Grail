@@ -2494,7 +2494,8 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 	over-counts -- a word in a string or a comment -- at the price of a set
 	entry, and is much cheaper than walking the tree.  A source that is not
 	plain ASCII, whose identifiers the parser normalizes, takes every key, as
-	does a scope with fewer keys than a tenth of the source's characters.
+	does a scope of 32 keys or fewer, or with fewer keys than a tenth of the
+	source's characters.
 
 	A spelled name whose Symbol does not exist cannot be a key of the scope,
 	so it is skipped without making the Symbol.  Memoized for the walk and
@@ -2505,9 +2506,10 @@ ModuleAst >> ___irDoitNamesIn___: aScope [
 	memo := SessionTemps current at: #'___grailIRDoitNames___' otherwise: nil.
 	(memo notNil and: [(memo at: 1) == self and: [(memo at: 2) == aScope]])
 		ifTrue: [^ memo at: 3].
-	"Reading the source costs by its length and a leaf by the scope's size,
-	so a small scope under a long source takes every key, unread."
-	spelled := (source notNil and: [source size < (aScope size * 10)])
+	"Reading the source costs by its length, a name found in it a Symbol
+	lookup, and a key taken unread a leaf; so a scope of a few dozen keys, or
+	a small one under a long source, takes every key."
+	spelled := (source notNil and: [aScope size > 32 and: [source size < (aScope size * 10)]])
 		ifTrue: [self ___irDoitSpelledNames___]
 		ifFalse: [nil].
 	locals := Set new.
