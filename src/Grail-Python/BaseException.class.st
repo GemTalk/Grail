@@ -1122,7 +1122,7 @@ BaseException class >> ___ensureFinally___: protectedBlock finally: finallyBlock
 	payload := self ___payloadOf___: propExc.
 	((payload @env0:isKindOf: BaseException)
 		@env0:and: [(self ___isControlFlowSignal___: propExc) @env0:not])
-			ifTrue: [^ self ___signalCarrying___: payload].
+			ifTrue: [^ self ___signalOnward___: payload].
 	^ (self ___resignalable___: propExc) @env0:signal
 
 ]
@@ -2784,6 +2784,20 @@ BaseException class >> ___isModuleStatementHelperSelector___: aSelector [
 
 ]
 
+{ #category : 'Grail-Exception handling' }
+BaseException class >> ___isPythonPropagation___: anException [
+	"Is this an exception on its way out through Python code -- a Python one, or
+	the stack overflow that stands for a RecursionError -- and not one of the
+	signals a return, a break or a continue leaves a block with?"
+
+	| cls |
+	cls := anException class.
+	(cls == AlmostOutOfStackError or: [cls == AlmostOutOfStack]) ifTrue: [^ true].
+	^ (anException isKindOf: BaseException)
+		and: [(self ___isControlFlowSignal___: anException) not]
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___lineNumberAfterStore___: aString from: anIndex [
 	"The Python line a ``___curPos___ :='' store records.  Codegen emits BOTH
@@ -4437,6 +4451,19 @@ BaseException class >> ___neutralizeHandledRaiseFrames___: triples [
 
 ]
 
+{ #category : 'Grail-Carrier' }
+BaseException class >> ___newCarrierFor___: payload [
+	"A carrier of payload, not yet signalled.  See ___signalCarrying___:."
+
+	| carrier |
+	carrier := payload @env0:class @env0:new.
+	carrier @env0:dynamicInstVarAt: #'___grailPayload___' put: payload.
+	[carrier @env0:messageText: payload @env0:messageText]
+		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	^ carrier
+
+]
+
 { #category : 'Grail-Traceback Building' }
 BaseException class >> ___noteCode___: aCode forBlockMethod: aBlockMethod [
 	"Record the PyCode stamped on a function BLOCK against the block's compiled
@@ -5906,10 +5933,28 @@ BaseException class >> ___signalCarrying___: payload [
 	((payload @env0:isKindOf: AbstractException)
 		@env0:and: [payload @env0:_basicSize @env0:> 0]) @env0:ifFalse: [
 			^ payload @env0:signal].
-	carrier := payload @env0:class @env0:new.
-	carrier @env0:dynamicInstVarAt: #'___grailPayload___' put: payload.
-	[carrier @env0:messageText: payload @env0:messageText]
-		@env0:on: AbstractException do: [:e | e @env0:return: nil].
+	carrier := self ___newCarrierFor___: payload.
+	^ carrier @env0:signal
+
+]
+
+{ #category : 'Grail-Carrier' }
+BaseException class >> ___signalOnward___: payload [
+	"Signal payload again from a try the stack has just been unwound to, on its
+	way out: ___signalCarrying___:, except that a carrier takes the payload's
+	stack capture when it has one, and so makes none of its own.
+
+	This is no raise of the program's, so there is nothing new to record, and
+	a capture is as long as the stack is deep.  A recursion that unwinds
+	through a try on each of its levels made one per level, and ran out of
+	memory on the way out (#3458)."
+
+	| carrier |
+	((payload @env0:isKindOf: AbstractException)
+		@env0:and: [payload @env0:_basicSize @env0:> 0]) @env0:ifFalse: [
+			^ payload @env0:signal].
+	carrier := self ___newCarrierFor___: payload.
+	carrier @env0:_gsStack: payload @env0:_gsStack.
 	^ carrier @env0:signal
 
 ]

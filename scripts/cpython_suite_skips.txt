@@ -41,11 +41,10 @@ test.test_json|TestCEncodeBasestringAscii.test_overflow|@bigaddrspacetest: CPyth
 # C-encoder twins of both tests run and pass.
 test.test_json|TestPyRecursion.test_endless_recursion|unbounded recursion through generators runs the session out of memory instead of raising RecursionError (#3452)
 test.test_json|TestPyRecursion.test_highly_nested_objects_encoding|200,000 nested generators: the session runs out of memory instead of raising RecursionError (#3452)
-# Its decoding twin recurses through try blocks (JSONArray's except
-# StopIteration, scan_once's finally), and a runaway recursion through try
-# blocks stops the session with error 6011 instead of raising RecursionError
-# (#3458).
-test.test_json|TestPyRecursion.test_highly_nested_objects_decoding|200,000 levels through try blocks: uncontinuable error 6011 instead of RecursionError (#3458)
+# Its decoding twin makes regex calls at each level.  The RecursionError is
+# raised and caught, but if the stack runs out inside such a call the session
+# is left unusable: later tests fail with error 6011 (#3645).
+test.test_json|TestPyRecursion.test_highly_nested_objects_decoding|200,000 levels of regex calls: error 6011 in this test and later ones once the RecursionError is caught (#3645)
 test.test_itertools|TestBasicOps.test_product_overflow|AlmostOutOfStack (session-wide Smalltalk stack high-water-mark, uncatchable) -- see comment above
 # --- CPython implementation-detail tests: not applicable to Grail (GemStone) ---
 # gc: Grail has no refcounting / cycle collector, so refcycle-collection and
