@@ -1909,17 +1909,6 @@ class ReTests(unittest.TestCase):
         self.assertEqual(pattern.sub('#', '\n'), '#\n#')
 
     def test_bytes_str_mixing(self):
-        # Grail: narrowed to pat.sub(bytes_repl, str_string) (a str
-        # PATTERN/subject with a BYTES replacement) silently succeeding
-        # instead of raising TypeError -- confirmed directly:
-        # re.compile('.').sub(b'b', 'c') returns 'b'.  The mismatched-
-        # subject-vs-pattern-type case (bytes subject on a str pattern,
-        # or vice versa) IS validated correctly already; it's
-        # specifically the REPL argument's type that isn't checked
-        # against the pattern before the C shim's PyUnicode_Join/
-        # PyBytes_Join blindly treats every list item as the same kind.
-        self.skipTest("Grail: sub()/subn() don't validate the repl "
-                      "argument's str/bytes type against the pattern")
         # Mixing str and bytes is disallowed
         pat = re.compile('.')
         bpat = re.compile(b'.')
