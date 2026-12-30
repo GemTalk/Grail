@@ -343,6 +343,6 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_io | OK | 669 | 0 | 0 | 80 |  |
 | test.test_queue | OK | 164 | 0 | 0 | 86 |  |
 | test.test_pkgutil | OK | 21 | 0 | 0 | 0 |  |
-| test.test_json | CRASH | 0 | 0 | 0 | 0 | topaz exit 1, no result line (see out/cpython/test.test_json.out) |
-| test.test_import | ERROR | 119 | 5 | 3 | 61 |  |
+| test.test_json | OK | 225 | 0 | 0 | 39 |  |
+| test.test_import | ERROR | 119 | 2 | 3 | 61 |  |
 | test.test_logging | OK | 276 | 0 | 0 | 26 |  |
