@@ -1202,6 +1202,28 @@ PyGeneratorBase >> ___refuseReadOnlyAttr___: aName [
 ]
 
 { #category : 'Grail-Private' }
+PyGeneratorBase >> ___replaceEscaped___: ex message: msg [
+	"PEP 479's replacement: raise RuntimeError(msg) from ex, where ex is the
+	StopIteration (or StopAsyncIteration) that left the body.
+
+	ex goes no further, so no except clause will give it a traceback, and as
+	the RuntimeError's __cause__ it had none (#3649).  It gets here what
+	unwinding the body gave it in CPython, the frames from the raise out to the
+	body's own, from the capture _forkBody kept: as if the body caught it."
+
+	| err |
+	[ex @env0:___pushCatchingFrame___: (self ___codeObjectOrSignal___: 'gi_code') pos: nil]
+		@env0:on: AbstractException do: [:e |
+			(e @env0:isKindOf: AlmostOutOfStackError) ifTrue: [e @env0:pass].
+			e @env0:return: nil].
+	err := RuntimeError ___new___.
+	err ___args___: { msg }.
+	err ___setCause___: ex context: ex.
+	^ err ___signal___: msg
+
+]
+
+{ #category : 'Grail-Private' }
 PyGeneratorBase >> ___resignalable___: ex [
 	"``ex'' if it can be signaled again, else a clean copy of it.
 
@@ -1494,7 +1516,7 @@ PyGeneratorBase >> ___signalEscapedException___ [
 	no exception escaped.  Nor does a StopIteration that the body CATCHES, or the
 	one ``yield from'' consumes to end a delegation -- neither escapes the body."
 
-	| ex err msg |
+	| ex |
 	"UNWRAP FIRST.  What escaped may be a CARRIER -- the throwaway
 	___signalCarrying___: raises when the payload cannot be signalled directly,
 	which is exactly the case here: gen.throw(value) is normally called while
@@ -1517,11 +1539,8 @@ PyGeneratorBase >> ___signalEscapedException___ [
 	ex := BaseException @env0:___payloadOf___: escapedException.
 	escapedException := nil.
 	(ex @env0:isKindOf: StopIteration) ifFalse: [^ self ___raiseThrown___: ex].
-	msg := self ___pyKindWords___ @env0:, ' raised StopIteration'.
-	err := RuntimeError ___new___.
-	err ___args___: { msg }.
-	err ___setCause___: ex context: ex.
-	^ err ___signal___: msg
+	^ self ___replaceEscaped___: ex
+		message: self ___pyKindWords___ @env0:, ' raised StopIteration'
 
 ]
 
