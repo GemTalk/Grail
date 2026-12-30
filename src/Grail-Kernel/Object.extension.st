@@ -1097,7 +1097,7 @@ Object class >> ___grailIsDataDescriptor___: aValue [
 { #category : 'Grail-Self-Send Overrides' }
 Object class >> ___grailIsModuleDataAccessor___: aSelector on: ownerClass [
 	"Is aSelector a native module's DATA ACCESSOR -- the unary method that
-	answers a value attribute (sys.excepthook, math.pi, enum.Enum) -- rather
+	answers a value attribute (sys.path, math.pi, enum.Enum) -- rather
 	than one of its functions?
 
 	A store of a FUNCTION over such a name must not put a call dispatcher on
@@ -1105,7 +1105,8 @@ Object class >> ___grailIsModuleDataAccessor___: aSelector on: ownerClass [
 	right for ``os.getcwd = fake'' and wrong for a value: after ``sys.excepthook
 	= hook'' Smalltalk's ``sys excepthook'' RAN the hook and answered None, and
 	so did every accessor once a function had been assigned to it (issue
-	#1954).  The accessor reads what Python stored itself
+	#1954; excepthook itself is no accessor now, but the call sys.excepthook(),
+	#3537).  The accessor reads what Python stored itself
 	(module >> ___dataGlobalAt___:), so it needs no dispatcher.
 
 	The call forms of the same name are untouched: ``excepthook:_:_:'' still

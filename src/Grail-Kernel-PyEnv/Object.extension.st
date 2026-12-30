@@ -6369,6 +6369,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'sys_hash_info' put: #('hash_info' 'sys').
 		t @env0:at: #'sys_int_info' put: #('int_info' 'sys').
 		t @env0:at: #'sys_implementation' put: #('SimpleNamespace' 'types').
+		t @env0:at: #'PyUnraisableHookArgs' put: #('UnraisableHookArgs' 'builtins').
 		"The struct sequences that took over from four of those native modules,
 		which stay in place unused (PySysFlags' class comment says why)."
 		t @env0:at: #'PySysFlags' put: #('flags' 'sys').

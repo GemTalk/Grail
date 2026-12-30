@@ -118,11 +118,13 @@ SysExcepthookTestCase >> testEveryCheckAgreesWithCPython [
 
 { #category : 'Grail-Tests' }
 SysExcepthookTestCase >> testSmalltalkReadsTheAssignedHook [
-	"The issue as found: ``sys excepthook'' ran the hook and answered None."
+	"The issue as found: ``sys excepthook'' ran the hook and answered None.
+	That send is now Python's ``sys.excepthook()'', a call (#3537), so Smalltalk
+	reads the hook as Python does, by attribute."
 
 	| hook |
 	hook := self call: #install with: #('recording').
-	self assert: (sysInst @env1:excepthook) == hook
+	self assert: (sysInst @env1:___pyAttrLoad___: #excepthook) == hook
 
 ]
 
