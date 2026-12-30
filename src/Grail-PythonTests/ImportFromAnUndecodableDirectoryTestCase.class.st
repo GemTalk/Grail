@@ -8,7 +8,9 @@ escapes, which is a different directory.  The importer now keeps the entry
 and converts it only where a file is touched (importlib class >>
 ___fsPath___:).  A module's code carries its file as CPython's stderr writes
 it (importlib class >> ___codeFilenameOf___:), and whatever finds a module
-by a frame's filename compares through that spelling.
+by a frame's filename compares through that spelling.  Python reads
+co_filename back as the module's __file__ (importlib class >>
+___pythonFilenameOf___:, #3553).
 
 The test loads tests/python/import_from_an_undecodable_directory.py and
 compares every check with CPython's answer.  macOS refuses such a name, so
@@ -22,7 +24,7 @@ Class {
 { #category : 'Grail-Fixture' }
 ImportFromAnUndecodableDirectoryTestCase >> fixtureCheckCount [
 
-	^ 12
+	^ 17
 
 ]
 
