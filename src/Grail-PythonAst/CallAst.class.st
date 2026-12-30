@@ -999,6 +999,35 @@ CallAst class >> ___scopeStack___ [
 
 ]
 
+{ #category : 'Grail-other' }
+CallAst class >> ___snapshotOrderOf___: aCollection [
+	"aCollection, a function scope's names, in the order its locals()
+	snapshot lists them (printFunctionLocalsSnapshotOn: and its IR twin):
+	sorted by the name the program writes (NameAst class >>
+	___writtenSpellingOf___:), which is the dict's key (#3087).
+
+	A ``_'' can have more than one spelling in one scope -- ``___unused___'',
+	then a ``___unusedN___'' for each later ``def _'' or ``class _''
+	(PythonParser >> underscoreDefName) -- and each is a temp of its own, all
+	keyed ``_''.  They are listed in the order the parser made them, so the
+	one bound last comes last: ___buildLocals___: lets a later pair replace an
+	earlier one and skips a pair whose value is still unbound."
+
+	| ordinal |
+	ordinal := [:aName | | s |
+		s := aName asString.
+		(s size > 12 and: [NameAst ___isUnderscoreBinding___: s])
+			ifTrue: [(s copyFrom: 10 to: s size - 3) asNumber]
+			ifFalse: [0]].
+	^ aCollection asSortedCollection: [:a :b | | wa wb |
+		wa := NameAst ___writtenSpellingOf___: a.
+		wb := NameAst ___writtenSpellingOf___: b.
+		wa = wb
+			ifTrue: [(ordinal value: a) <= (ordinal value: b)]
+			ifFalse: [wa <= wb]]
+
+]
+
 { #category : 'Grail-IR Codegen' }
 CallAst class >> ___withCompileContext___: aSnapshot do: aBlock [
 	"Run aBlock with aSnapshot (a copy of it) installed as the session compile
@@ -3235,7 +3264,7 @@ CallAst >> ___emitIRLambdaLocalsSnapshotOn___: aBuilder lambda: aLambda [
 	| pairs |
 	pairs := (aLambda ___snapshotLocalNamesAt___: self) collect: [:each |
 		aBuilder arrayOf: {
-			aBuilder obj: each asString.
+			aBuilder obj: (NameAst ___writtenSpellingOf___: each).
 			(aLambda ___bindsByWalrusOnly___: each)
 				ifTrue: [aBuilder localVar: each]
 				ifFalse: [self ___emitIRFreeVariableRead___: each parent: self on: aBuilder] }].
@@ -3258,9 +3287,9 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 	a not-yet-bound name stays out of the dict.
 
 	Each name resolves as the text resolves it: a self/cls parameter is
-	Smalltalk ``self'', a reserved-named PARAMETER is its transport temp (a
-	reserved-named non-parameter local is omitted by both paths, its temp
-	having been renamed), anything else is the plain local.
+	Smalltalk ``self'', a reserved name (a parameter or a body local) is its
+	transport temp, anything else is the plain local.  Each is keyed by the
+	name the program writes, ``_'' and not ``___unused___'' (#3087).
 
 	A name with no registered leaf RAISES out of ``localVar:'', which the seam
 	turns into a fallback to the whole method's text.  That is the wanted
@@ -3269,7 +3298,7 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 	has no leaf for it the two paths would disagree about what the dict holds.
 	Better to fall back than to answer a different dict."
 
-	| fn names paramNames pairs reserved scope |
+	| fn names pairs scope |
 	"A lambda's own frame (#2326), not the def it is written in."
 	scope := self ___frameScope___.
 	(scope isKindOf: LambdaAst) ifTrue: [
@@ -3280,7 +3309,9 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 	function to snapshot, the same: printBareEvalExecOn:'s ``fn isNil'' arm."
 	((scope isKindOf: ClassDefAst) or: [CallAst functionBeingCompiled isNil]) ifTrue: [
 		pairs := self ___enclosingComprehensionTargetNames___ collect: [:each |
-			aBuilder arrayOf: { aBuilder obj: each asString. aBuilder localVar: each asSymbol }].
+			aBuilder arrayOf: {
+				aBuilder obj: (NameAst ___writtenSpellingOf___: each).
+				aBuilder localVar: each asSymbol }].
 		aBuilder atNode: self.
 		^ aBuilder
 			send: #'___buildLocals___:'
@@ -3288,42 +3319,26 @@ CallAst >> ___emitIRLocalsSnapshotOn___: aBuilder [
 			with: { aBuilder arrayOf: pairs asArray }
 			env: 1].
 	fn := CallAst functionBeingCompiled.
-	names := fn body variables asSortedCollection: [:a :b | a asString <= b asString].
-	paramNames := fn allParameterNames.
-	reserved := #(#'self' #'super' #'thisContext' #'nil' #'true' #'false').
+	names := CallAst ___snapshotOrderOf___: fn body variables.
 	pairs := OrderedCollection new.
 	(CallAst ___freeVariableNamesFor___: fn) do: [:each |
 		pairs add: (aBuilder arrayOf: {
-			aBuilder obj: each asString.
+			aBuilder obj: (NameAst ___writtenSpellingOf___: each).
 			self ___emitIRFreeVariableRead___: each asSymbol parent: fn body on: aBuilder })].
 	names do: [:each |
-		(CallAst isSelfReference: each)
-			ifTrue: [
-				pairs add: (aBuilder arrayOf: {
-					aBuilder obj: each asString. aBuilder selfNode })]
-			ifFalse: [
-				(reserved includes: each)
-					ifTrue: [
-						(paramNames detect: [:pp | pp asString = each asString] ifNone: [nil]) ~~ nil
-							ifTrue: [
-								"By the PYTHON name, NOT the transport name.  The text
-								prints Smalltalk source, so it must spell the ``_nil''
-								identifier; the builder registers that parameter's leaf
-								under the python name and only NAMES the leaf ``_nil''
-								(tempNamed:leafName:), so translating here asked for a
-								local that does not exist and raised -- one silent
-								fallback per function with a reserved-named parameter,
-								found by the cut 85 probe."
-								pairs add: (aBuilder arrayOf: {
-									aBuilder obj: each asString.
-									aBuilder localVar: each asSymbol })]]
-					ifFalse: [
-						pairs add: (aBuilder arrayOf: {
-							aBuilder obj: each asString.
-							aBuilder localVar: each asSymbol })]]].
+		"A reserved name's leaf is registered under the PYTHON name and only
+		NAMED ``___self___'' (tempNamed:leafName:), a parameter and a body local
+		alike, so it is asked for by the Python name, as any other local is.  The
+		text prints the transport identifier instead.  A reserved body local used
+		to be left out (#3143)."
+		pairs add: (aBuilder arrayOf: {
+			aBuilder obj: (NameAst ___writtenSpellingOf___: each).
+			(CallAst isSelfReference: each)
+				ifTrue: [aBuilder selfNode]
+				ifFalse: [aBuilder localVar: each asSymbol] })].
 	self ___enclosingComprehensionTargetNames___ do: [:each |
 		pairs add: (aBuilder arrayOf: {
-			aBuilder obj: each asString.
+			aBuilder obj: (NameAst ___writtenSpellingOf___: each).
 			aBuilder localVar: each asSymbol })].
 	aBuilder atNode: self.
 	^ aBuilder
@@ -7483,12 +7498,19 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 	(printBareEvalExecOn:).  MUST be called only in function scope
 	(CallAst functionBeingCompiled not nil -- both callers guard this;
 	printBareEvalExecOn: takes its module-scope-inside-a-comprehension case
-	through ___printCompTargetLocalsOn___:names: instead)."
+	through ___printCompTargetLocalsOn___:names: instead).
 
-	| fn names paramNames |
+	EVERY KEY IS THE NAME THE PROGRAM WRITES (NameAst class >>
+	___writtenSpellingOf___:), not the scope's spelling of it: a ``_'' is
+	``___unused___'' to the scope and was keyed so (#3087).  A bare eval() or
+	exec() seeded from this dict still finds it, because the seeding puts each
+	key under its doit-scope spelling (builtins >> ___seedDoitScope___:from:,
+	NameAst class >> doitScopeNameFor:), which for ``_'' is ``___unused___''
+	again -- the spelling the doit's own parse reads."
+
+	| fn names |
 	fn := CallAst functionBeingCompiled.
-	names := fn body variables asSortedCollection: [:a :b | a asString <= b asString].
-	paramNames := fn allParameterNames.
+	names := CallAst ___snapshotOrderOf___: fn body variables.
 	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___buildLocals___: { '.
 	"FREE VARIABLES first -- CPython's locals() reports a function's free
 	variables alongside its own locals, and Grail listed only the locals, so
@@ -7501,7 +7523,7 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 	(CallAst ___freeVariableNamesFor___: fn) do: [:each |
 		aStream
 			nextPutAll: '{ ''';
-			nextPutAll: each asString;
+			nextPutAll: (NameAst ___writtenSpellingOf___: each);
 			nextPutAll: '''. '.
 		"Resolved AS AT THE CALL SITE (inside the function body), not as the
 		bare identifier: a free variable that is the self/cls parameter of an
@@ -7516,26 +7538,17 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 				"Real-method compile: the self/cls parameter IS Smalltalk self."
 				aStream nextPutAll: '{ '''; nextPutAll: each asString; nextPutAll: '''. self }. ']
 			ifFalse: [
-				(#(#'self' #'super' #'thisContext' #'nil' #'true' #'false') includes: each)
-					ifTrue: [
-						"Closure-form compile: a reserved-named PARAMETER is
-						transported to the `_<name>` temp; read it from there.
-						Reserved-named non-parameter locals stay omitted (their
-						temps are renamed by NameAst codegen)."
-						(paramNames detect: [:p | p asString = each asString] ifNone: [nil]) ~~ nil ifTrue: [
-							aStream
-								nextPutAll: '{ ''';
-								nextPutAll: each asString;
-								nextPutAll: '''. ';
-								nextPutAll: (fn transportParamName: each);
-								nextPutAll: ' }. ']]
-					ifFalse: [
-						aStream
-							nextPutAll: '{ ''';
-							nextPutAll: each asString;
-							nextPutAll: '''. ';
-							nextPutAll: each asString;
-							nextPutAll: ' }. ']]].
+				"A reserved name -- ``self'' in a module function, ``super'' as
+				a local -- lives in its transport temp, a parameter and a body
+				local alike (FunctionDefAst >> transportParamName:, NameAst's
+				reserved-name rename); any other name is its own temp.  A
+				reserved body local used to be left out (#3143)."
+				aStream
+					nextPutAll: '{ ''';
+					nextPutAll: (NameAst ___writtenSpellingOf___: each);
+					nextPutAll: '''. ';
+					nextPutAll: (NameAst ___transportIdentifierFor___: each);
+					nextPutAll: ' }. ']].
 	"COMPREHENSION TARGETS LAST, so they shadow a same-named function local --
 	they are the innermost scope.  Only the comprehensions this call sits
 	INSIDE contribute (see ___enclosingComprehensionTargetNames___); a comp
@@ -7546,7 +7559,7 @@ CallAst >> printFunctionLocalsSnapshotOn: aStream [
 	self ___enclosingComprehensionTargetNames___ do: [:each |
 		aStream
 			nextPutAll: '{ ''';
-			nextPutAll: each asString;
+			nextPutAll: (NameAst ___writtenSpellingOf___: each);
 			nextPutAll: '''. ';
 			nextPutAll: each asString;
 			nextPutAll: ' }. '].
@@ -7739,9 +7752,11 @@ CallAst >> printLambdaLocalsSnapshotOn: aStream lambda: aLambda [
 
 	aStream nextPutAll: '(((Python @env0:at: #builtins) @env0:___instance___) ___buildLocals___: { '.
 	(aLambda ___snapshotLocalNamesAt___: self) do: [:each |
+		"Keyed by the name the program writes: ``_'', not ``___unused___''
+		(#3087)."
 		aStream
 			nextPutAll: '{ ''';
-			nextPutAll: each asString;
+			nextPutAll: (NameAst ___writtenSpellingOf___: each);
 			nextPutAll: '''. '.
 		(aLambda ___bindsByWalrusOnly___: each)
 			ifTrue: [aStream nextPutAll: (NameAst ___transportIdentifierFor___: each)]
