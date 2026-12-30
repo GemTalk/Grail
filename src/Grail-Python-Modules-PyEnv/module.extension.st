@@ -1602,7 +1602,9 @@ module >> ___pyAttrDelete___: aName [
 	dynamic instVar that shadowed a method does not delete the name -- it
 	REVEALS the method underneath, so ``sys.stdout = f; del sys.stdout''
 	quietly restored the original stdout and reported success."
-	(self ___hasMethodBackedGlobal___: sym) ifTrue: [
+	((self ___hasMethodBackedGlobal___: sym)
+		"...unless that name is gone already: ``del m.f'' twice is an error."
+		and: [removed or: [(self ___isDeletedGlobal___: sym) not]]) ifTrue: [
 		self ___clearWrappedGlobal___: sym.
 		"One of the module's own top-level defs, in a module built fresh, gets
 		the marker instead (module >> ___unbindDeletedDef___:): a compiled bare
@@ -1613,6 +1615,7 @@ module >> ___pyAttrDelete___: aName [
 			and: [self @env0:___mayMarkDeletedDef___])
 				ifTrue: [self @env0:___unbindDeletedDef___: sym]
 				ifFalse: [self ___markGlobalDeleted___: sym].
+		self @env0:___divertDeletedCalls___: sym.
 		^ None].
 	removed ifTrue: [
 		self ___clearWrappedGlobal___: sym.

@@ -530,6 +530,52 @@ module >> ___bodyIsRunning___ [
 
 ]
 
+{ #category : 'Grail-Self-Send Overrides' }
+module >> ___callDeletedFunction___: aSymbol args: posArgs kw: kwOrNil [
+	"A send of a selector of my function aSymbol, which ``del m.f'' has removed
+	(___divertDeletedCalls___:); sent by a dispatcher through
+	___grailCallOverride___:name:args:kw:, two frames up.
+
+	From PYTHON, ``m.f()'' is a read of the name and then a call, so do both:
+	the read raises CPython's AttributeError, or asks the module's own
+	__getattr__.  A bare ``f()'' in the module's own code is a read of the
+	global: the builtin of that name, or NameError.
+
+	From Grail's RUNTIME it is not a Python lookup.  open() sends ``fspath:'' to
+	os where CPython's calls PyOS_FSPath, and goes on working after ``del
+	os.fspath'': run the function.
+
+	So does a send that finds the name bound again, by a route that did not go
+	through the dispatcher's own record of the override."
+
+	| level contents caller frameSelf |
+	level := 1.
+	contents := GsProcess _frameContentsAt: level.
+	[contents ~~ nil and: [(contents at: 1) homeMethod selector ~~ #'___grailCallOverride___:name:args:kw:']]
+		whileTrue: [
+			level := level + 1.
+			contents := GsProcess _frameContentsAt: level].
+	contents == nil ifTrue: [^ (self @env1:___pyAttrLoad___: aSymbol) @env1:value: posArgs value: kwOrNil].
+	"The super send in my own ___grailCallOverride___ is not made for a deleted
+	name, so the next frame is the dispatcher's."
+	contents := GsProcess _frameContentsAt: level + 1.
+	caller := GsProcess _frameContentsAt: level + 2.
+	((self @env1:___bindsGlobal___: aSymbol) not
+		and: [caller ~~ nil and: [BaseException ___isGeneratedPythonMethod___: (caller at: 1)]])
+		ifFalse: [
+			| sel |
+			sel := (contents at: 1) homeMethod selector asString.
+			^ self perform: ('___grailOrig_' , sel) asSymbol env: 1
+				withArguments: ((sel endsWith: ':kw:')
+					ifTrue: [{ posArgs. kwOrNil }]
+					ifFalse: [posArgs asArray])].
+	frameSelf := (caller atOrNil: 8) ifNil: [caller atOrNil: 10].
+	^ (frameSelf == self
+		ifTrue: [self @env1:___moduleAttrLoad___: aSymbol]
+		ifFalse: [self @env1:___pyAttrLoad___: aSymbol]) @env1:value: posArgs value: kwOrNil
+
+]
+
 { #category : 'Grail-Signatures' }
 module >> ___defaultsSnapshotOf___: aValue kw: isKw [
 	"aValue, assigned to a function's __defaults__ (isKw false) or
@@ -553,6 +599,49 @@ module >> ___defaultsSnapshotOf___: aValue kw: isKw [
 				ifFalse: [^ nil].
 		pairs add: name asString; add: value].
 	^ pairs asArray
+
+]
+
+{ #category : 'Grail-Spilled Globals' }
+module >> ___deleteLeavesMethod___: aSymbol [
+	"Would a delete of aSymbol from my namespace leave a METHOD that answers it
+	again: one of my own top-level defs, or what a native module implements in
+	Smalltalk?  Not builtins, which keeps its own forwarders (builtins >>
+	___syncBuiltinOverride___:)."
+
+	(self ___isOwnTopLevelDef___: aSymbol) ifTrue: [^ true].
+	^ (self isKindOf: NativeModule)
+		and: [(self @env1:___isBuiltinsModule___) not
+		and: [self @env1:___hasMethodBackedGlobal___: aSymbol]]
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+module >> ___divertDeletedCalls___: aSymbol [
+	"``del m.f'' has just removed the function aSymbol.  Its METHOD is still
+	there, and ``m.f()'' compiles to a send of it, which went on running it
+	though a read of the name already raised (#3567).
+
+	The answer an assignment has: f's selectors get the self-send dispatchers
+	``m.f = g'' installs (Object >> ___grailNoteInstanceOverride___:value:), and
+	what they find is a GrailUnboundDef, which ___grailCallOverride___ takes for
+	the absence it is.  A native module's dispatcher reads the override from its
+	fast-path holder (object class >> ___grailFastOverrideHolderFor___:), so the
+	marker goes there; any other's asks ___grailSelfSendOverrideFor___:.  A
+	function taken before the delete is pinned to the original and still runs.
+
+	Not builtins, which keeps its own forwarders (builtins >>
+	___syncBuiltinOverride___:)."
+
+	| holder |
+	(self @env1:___isBuiltinsModule___) ifTrue: [^ self].
+	[self class ___grailInstallSelfSendDispatchers___: aSymbol]
+		on: AbstractException do: [:ex |
+			(ex isKindOf: AlmostOutOfStackError) ifTrue: [ex pass].
+			ex return: nil].
+	holder := self class ___grailFastOverrideHolderFor___: aSymbol.
+	holder == nil ifFalse: [
+		holder at: #'___grailFastOverride___' put: (GrailUnboundDef named: aSymbol)]
 
 ]
 
@@ -710,6 +799,29 @@ module >> ___globalStoreIsSessionLocal___ [
 	(___installSpilledGlobalReaders___) override no store."
 	^ ((self class persistentMethodDictForEnv: 0) ifNil: [true] ifNotNil: [:d |
 		(d includesKey: #'dynamicInstVarAt:put:') not])
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+module >> ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kwOrNil [
+	"A deleted function's calls: ___callDeletedFunction___:args:kw:."
+
+	(anOverride at: 2) ___isGrailUnboundDef___ ifTrue: [
+		^ self ___callDeletedFunction___: aSymbol args: posArgs kw: kwOrNil].
+	^ super ___grailCallOverride___: anOverride name: aSymbol args: posArgs kw: kwOrNil
+
+]
+
+{ #category : 'Grail-Self-Send Overrides' }
+module >> ___grailSelfSendOverrideFor___: aSymbol [
+	"...and a name ``del m.f'' removed is overridden by its absence
+	(___divertDeletedCalls___:)."
+
+	| found |
+	found := super ___grailSelfSendOverrideFor___: aSymbol.
+	(found == nil and: [self @env1:___isDeletedGlobal___: aSymbol asSymbol])
+		ifTrue: [^ { false. GrailUnboundDef named: aSymbol asSymbol }].
+	^ found
 
 ]
 
@@ -1504,6 +1616,26 @@ module >> ___unbindDeletedDef___: aSymbol [
 	(self dynamicInstVarAt: aSymbol) == nil
 		ifFalse: [self removeDynamicInstVar: aSymbol].
 	self @env1:___markGlobalDeleted___: aSymbol.
+	^ true
+
+]
+
+{ #category : 'Grail-Spilled Globals' }
+module >> ___unbindDeletedName___: aSymbol [
+	"``del vars(m)['f']'' and ``vars(m).pop('f')'' have removed aSymbol from my
+	stores: make the method that is left stop answering it, for a read and for a
+	call, as ``del m.f'' does (module >> ___pyAttrDelete___:).  Answers whether
+	there was one and the name is now unbound."
+
+	(self ___deleteLeavesMethod___: aSymbol) ifFalse: [^ false].
+	(self ___isOwnTopLevelDef___: aSymbol)
+		ifTrue: [(self ___unbindDeletedDef___: aSymbol) ifFalse: [^ false]]
+		ifFalse: [
+			"The read that got pop() its answer can have cached the handle here."
+			(self dynamicInstVarAt: aSymbol) == nil
+				ifFalse: [self removeDynamicInstVar: aSymbol].
+			self @env1:___markGlobalDeleted___: aSymbol].
+	self ___divertDeletedCalls___: aSymbol.
 	^ true
 
 ]
