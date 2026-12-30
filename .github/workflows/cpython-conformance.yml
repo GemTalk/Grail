@@ -4,7 +4,7 @@ name: CPython conformance
 # heavy job -- ~106 min of module wall clock on one CI runner as of 2026-10-26,
 # dominated by the biggest modules (test___all__, test_math, test_bytes,
 # test_pickle) -- so it is too slow for the every-push critical path (that is
-# the SUnit gate in ci.yml).  It runs here on a NIGHTLY schedule + on-demand
+# the SUnit gate in ci.yml).  It runs here on main EVERY SIX HOURS + on-demand
 # instead, split into SHARDS: a plan job divides the manifest by measured
 # duration, one container job per shard installs Grail and runs its share, and
 # a gate job builds the board from all of their outputs and gates it.  As one
@@ -30,8 +30,10 @@ name: CPython conformance
 #
 # So the refresh-baseline job below proposes the CI-measured board as a PR:
 #
-#   * on a scheduled run that found improvements and NO regressions -- the
-#     ordinary ratchet, so conformance gains land in the baseline on their own;
+#   * on the 07:17 scheduled run, when it found improvements and NO
+#     regressions -- the ordinary ratchet, so conformance gains land in the
+#     baseline on their own.  Only that one of the day's four, so there is one
+#     such PR a day and not several that conflict on the same board;
 #   * on a manual run with refresh_baseline=true -- for anything else, including
 #     absorbing a platform-only delta like the one above.
 #
@@ -41,13 +43,19 @@ name: CPython conformance
 # NOTE ON WHAT THIS DOES NOT DO: the conformance gate is not in the pre-merge
 # pipeline (that is ci.yml, which runs the SUnit shards and the fixtures and
 # never touches this scoreboard).  A scoreboard regression is therefore first
-# seen HERE, a day of merges wide.  That is a deliberate trade -- the suite is
-# ~35 min even sharded -- and the tiering rule in CLAUDE.md is what covers it: run the full
-# suite locally before a PR that touches shared machinery.
+# seen HERE, up to six hours of merges wide.  That is a deliberate trade.  A full
+# run takes ~74 minutes and ~4 runner-hours, and running one per branch cost 209
+# runner-hours from 2026-12-25 to 12-30, when about 50 branch runs caught one
+# regression of the branch's own.  To find the merge behind a red run, dispatch
+# this workflow with `modules' on branches at chosen commits: ~4 minutes each.
+# CLAUDE.md, "How much CPython suite to run before a PR", has the whole rule.
 
 on:
   schedule:
-    - cron: '17 7 * * *'   # 07:17 UTC daily (off-peak; avoids top-of-hour load)
+    # Every six hours, off the top of the hour.  Two entries because
+    # refresh-baseline below runs only for the first, and matches its text.
+    - cron: '17 7 * * *'
+    - cron: '17 1,13,19 * * *'
   workflow_dispatch:
     inputs:
       refresh_baseline:
@@ -60,7 +68,9 @@ on:
         default: ""
 
 concurrency:
-  group: cpython-conformance-${{ github.ref }}
+  # A targeted run has a group of its own, so naming a module on main does not
+  # cancel the full run in progress there.
+  group: cpython-conformance-${{ github.ref }}-${{ inputs.modules && 'targeted' || 'full' }}
   cancel-in-progress: true
 
 permissions:
@@ -415,6 +425,7 @@ jobs:
            (github.event_name == 'workflow_dispatch' && inputs.refresh_baseline && !inputs.modules)
            || (
                 github.event_name == 'schedule'
+                && github.event.schedule == '17 7 * * *'
                 && needs.gate.outputs.regressions == '0'
                 && needs.gate.outputs.improvements != '0'
               )

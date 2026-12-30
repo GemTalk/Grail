@@ -139,33 +139,42 @@ symbol dictionary and method environment:
 
 ## How much CPython suite to run before a PR
 
-Two tiers, chosen by WHAT THE CHANGE TOUCHES, not by how big it feels. The full
-suite is ~6 minutes and grows as modules are added; a single module is ~26s and
-stays flat, so tiering keeps the common case cheap while still covering the
-changes that can actually reach across modules.
+**Do not run the full CPython suite on a branch, locally or in CI, by default.**
+CI runs it on `main` every six hours (`cpython-conformance.yml`). Before a PR:
+
+1. **The CPython modules the change can affect**, locally:
+   `./scripts/run_cpython_suite.sh test.test_iter test.test_list`. For shared
+   machinery (`Object`, `Grail-PythonAst`, `importlib`, builtins, the attribute
+   path) name the modules that exercise what changed, not only one.
+2. **Full SUnit**: `./scripts/run_tests.sh`.
+3. **Any new test class on CI's text arm.** PR checks run only the IR arm, and
+   the merge queue runs both, so a text-only failure ejects the PR and restarts
+   every group behind it. A local `GRAIL_IR_CODEGEN=0` run over an IR install
+   does not cover it: the deployed stdlib is still IR-compiled, and the Mac has
+   no native code. Push a throwaway branch whose `isolated-classes.yml` sets
+   `GRAIL_IR_CODEGEN=0`, dispatch it with `-f classes="..."`, and delete the
+   branch after. Name only `PythonTestCase` subclasses, or the run reads
+   INCOMPLETE.
+
+**A full run on a branch is for an unusually risky change**: a new GemStone
+version, or a redesign of how calls or classes compile. Use CI
+(`gh workflow run cpython-conformance.yml --ref <branch>`), since the baseline
+is measured there, and say in the PR body why the change needed it.
+
+**When a run on `main` goes red**, find the merge with targeted runs, about 4
+minutes each: `-f modules="test.test_x"` on throwaway branches at chosen
+commits. A regression is about a dozen merges wide at 50 merges a day. Fix it or
+revert it before other work, so the next run can report something new.
 
 * **`gemdb.modules` reads Rowan's source registry, which is newer than that floor.** Grail installs and runs on an older Rowan, but a build records nothing and `deployed()` raises `NotImplementedError` until Rowan has `Rowan sourceUnits` (masterV4 `e567b0139`, GemStone 4.0.0.a9). Per-definition `edits` need masterV4 `c11ed55ea` (4.0.0.a10); before that a module edited in the database is only marked dirty. `runSourceRegistryTest.gs` checks whichever the stone's Rowan has, and skips without a registry.
-* **Tier 1 — targeted module + `./scripts/run_tests.sh`.** The change is
-  confined to one stdlib module or its Smalltalk peer (`enum`,
-  `PyEnumTypes`, `operator.py`, …). Nothing outside that module can plausibly
-  move, so a full run buys nothing the nightly won't give you. Most conformance
-  work lands here.
-* **Tier 2 — full `./scripts/run_cpython_suite.sh`, then
-  `./scripts/check_cpython_regressions.sh`, before opening the PR.** The change
-  touches SHARED MACHINERY, where the blast radius is the whole corpus by
-  construction: `Object`, anything in `Grail-PythonAst` (codegen runs for every
-  module), `importlib`, builtins, the attribute/descriptor path. Quote the
-  "0 regressions" result in the PR body — for a change that fires on every class
-  definition, the number is the evidence, not a reassurance.
-
-Why tiered rather than always-full: over PRs #327–#347 the full suite caught
-exactly ONE out-of-module regression — #333, where giving `object.__repr__` a
-real address broke three `test_operator` tests. That change was tier 2. The nine
-quiet runs were all tier 1. The signal tracks the file, not the luck.
-
-The nightly GitHub action (plus a manual on-demand run) covers what tier 1
-skips. Its one real cost is attribution: a nightly diff is a day of merges wide,
-so budget for the occasional bisect rather than assuming it is free.
+Why not a full run per PR, measured on 2026-12-30: from 12-25 there were 54 full
+CI runs, 209 runner-hours at a median of 74 minutes each, and the PRs that waited
+opened a median of 81 minutes after their run started. Of about 50 on branches, 11
+were red: ten for one `test_socket` row on unrelated branches, one for a real
+defect of the branch. The rule before this one (a full run for any change to
+shared machinery) dates from a suite that took 6 minutes. One catch is a small
+sample, so watch the runs on `main`: if they find more than a regression every few
+days, tighten this rule.
 
 ### The baseline has been re-measured on 4.0 — one row moved
 
@@ -175,7 +184,7 @@ uses, so every row in `docs/CPython_Suite_Scoreboard.md` had been measured on a
 kernel the nightly no longer runs. **That is done.** #945 merged at 02:32 UTC on
 2026-09-12, the manual `refresh_baseline=true` run (34670704039) followed at
 03:33, and #948 merged its board at 13:05. The committed board is a 4.0
-measurement, the gate's verdicts mean something again, and a tier-2 PR can quote
+measurement, the gate's verdicts mean something again, and a full run can quote
 a number the gate can interpret.
 
 **What it found is the part worth keeping.** This section used to say "expect
@@ -200,7 +209,7 @@ to cost one row rather than a page.
 ### The committed baseline is CI-measured; do not commit a local one
 
 `check_cpython_regressions.sh` gates against `git show HEAD:docs/CPython_Suite_Scoreboard.md`,
-and the only thing that ever runs that gate is the nightly, on **Linux x86_64**.
+and what runs that gate is the scheduled job, on **Linux x86_64**.
 A local full-suite run is measured on whatever this machine is, and the two need
 not agree. So committing a locally-regenerated board can make the nightly report
 a REGRESSION on a row nobody touched — it did, for 11 nightlies running — and a
@@ -227,11 +236,11 @@ rebuilt daily. `tests/github/Dockerfile` used to serve this purpose by baking th
 public 3.7.5 download; it went with 3.7.x support, and there is no public 4.0
 download to replace it with.
 
-**Run the suite locally as the tiering rule says; just do not commit the board it
-rewrites.** `git checkout -- docs/CPython_Suite_Scoreboard.md` before committing,
-and quote the gate's verdict in the PR body instead. To move the baseline:
+**If you do run the full suite locally, do not commit the board it rewrites.**
+`git checkout -- docs/CPython_Suite_Scoreboard.md` before committing. To move the
+baseline:
 
-* it moves **on its own** after a nightly that finds improvements and no
+* it moves **on its own** after a 07:17 UTC run that finds improvements and no
   regressions — `.github/workflows/cpython-conformance.yml` opens a PR with the
   CI-measured board;
 * for anything else (a platform-only delta, a deliberate acceptance), run that
@@ -242,8 +251,8 @@ and quote the gate's verdict in the PR body instead. To move the baseline:
 `ci.yml` (pull_request / merge_group) runs `check_python_fixtures.sh` and the
 SUnit shards. It contains no reference to `run_cpython_suite.sh` or
 `check_cpython_regressions.sh`. A green PR therefore says nothing about the
-CPython scoreboard, and a scoreboard regression is first seen in the nightly — a
-day of merges wide. That is the trade the tiering rule above exists to cover.
+CPython scoreboard, and a scoreboard regression is first seen in the next run on
+`main`, up to six hours of merges wide. That is the trade the rule above makes.
 
 Two traps in this harness, both of which look like a passing run:
 
