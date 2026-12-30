@@ -684,6 +684,20 @@ Behavior >> ___grailForwardSpellingsOf___: aName [
 
 ]
 
+{ #category : 'Grail-Class Compilation' }
+Behavior >> ___grailInheritsPythonInit___ [
+	"Is the __init__ that instances of the receiver find a Python def, rather
+	than a built-in's?  Every def of it answers ``___init__:kw:'', whatever its
+	parameters, and in a chain the Python classes come before the built-in they
+	extend.  One assigned to the class after it was made is in its holder."
+
+	| owner |
+	owner := self @env0:whichClassIncludesSelector: #'___init__:kw:' environmentId: 1.
+	^ (owner ~~ nil and: [owner ___grailIsPythonClass___])
+		or: [(self ___dynamicClassAttr___: #'__init__') ~~ nil]
+
+]
+
 { #category : 'Grail-Reflection' }
 Behavior >> ___grailInheritsStorageOf___: aBase [
 	"Whether this class carries aBase's storage -- the test __base__ uses to

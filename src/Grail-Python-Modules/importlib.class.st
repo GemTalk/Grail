@@ -1598,6 +1598,29 @@ importlib class >> ___builtinImporter___ [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___builtinIndexOf___: aClass in: anMro [
+	"Where anMro has the built-in collection that aClass helps to implement, or
+	0.  Python's list is one class; Grail's is OrderedCollection and the
+	kernel classes above it, SequenceableCollection and Collection, and only
+	the first of them is in an MRO.  So each stands where list does.
+
+	str is in the MRO as Unicode7, and a subclass is built on Unicode32
+	(___widenStrBase___:).
+
+	Of two that share aClass, as list and tuple share SequenceableCollection,
+	the first: that is the one whose method Python would find."
+
+	(aClass == Collection or: [aClass inheritsFrom: Collection]) ifFalse: [^ 0].
+	anMro doWithIndex: [:each :i |
+		((each isKindOf: Behavior)
+			and: [each @env1:___grailIsPythonClass___ not]) ifTrue: [ | impl |
+			impl := self ___widenStrBase___: each.
+			(impl == aClass or: [impl inheritsFrom: aClass]) ifTrue: [^ i]]].
+	^ 0
+
+]
+
 { #category : 'Grail-Module Registry' }
 importlib class >> ___builtinsModuleOrNil___ [
 	"The builtins MODULE instance from sys.modules, or nil before it is
@@ -12289,17 +12312,12 @@ importlib class >> ___mergeSecondaryBases___: aClass bases: secondaryBases resol
 	ThreadingMixIn's spawn-a-worker version, silently running requests
 	on the main thread.
 
-	This override is DELIBERATELY SCOPED OUT of the built-in-storage
-	case (``storageBase inheritsFrom: Collection'' — e.g.
-	``ImmutableMultiDict(ImmutableMultiDictMixin, MultiDict)'').  Those
-	classes collapse onto Grail's primitive dict/list/set storage, and
-	overriding the storage base's own methods (``__setitem__'', the
-	construction-time populators, ``get'') breaks reads and construction;
-	gap-fill (the immutable mixin's mutators are skipped, leaving the
-	structure effectively mutable) is the tolerated pre-existing
-	behaviour there.  A method defined directly on aClass always wins;
-	an earlier secondary base still beats a later one (copies land on
-	aClass's own dict)."
+	Not needed for a built-in collection's storage (``storageBase
+	inheritsFrom: Collection'' — e.g. ``class T(Mixin, list)''): there the
+	gap-fill test itself reads the MRO, so a base written before the built-in
+	hides its methods (___primaryChainProvides___:forClass:mergingFrom:).
+	A method defined directly on aClass always wins; an earlier secondary
+	base still beats a later one (copies land on aClass's own dict)."
 	| storageBase storageIdx overrideEligible bases classSideNames valueNames |
 	classSideNames := IdentitySet new.
 	valueNames := IdentitySet new.
@@ -12713,11 +12731,13 @@ importlib class >> ___metaChainProvides___: aSelector forClass: aClass mergingFr
 	``type object 'S' has no method''."
 	owner == Object ifTrue: [^ false].
 	owner isMeta ifFalse: [^ true].
-	(owner thisClass includesSelector: #'___pyDefinedClass___' environmentId: 1)
-		ifFalse: [^ true].
 	mro := [self ___mroOf___: aClass] on: Error do: [:e | e return: #()].
 	sourceIdx := mro indexOf: aSource.
-	ownerIdx := mro indexOf: owner thisClass.
+	"A built-in collection's stands where the built-in does, as on the
+	instance side."
+	ownerIdx := (owner thisClass includesSelector: #'___pyDefinedClass___' environmentId: 1)
+		ifTrue: [mro indexOf: owner thisClass]
+		ifFalse: [self ___builtinIndexOf___: owner thisClass in: mro].
 	^ (sourceIdx > 0 and: [ownerIdx > sourceIdx]) not
 
 ]
@@ -14158,18 +14178,21 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	Enum -- and trusting it there copied Enum's __eq__ over str's, so
 	``HelloEnum.eight == '8''' went False (test_enum test_strenum).
 
-	And for DICT, whose Smalltalk classes -- PyDict and the kernel dictionaries
-	above it, KeyValueDictionary chief among them -- are one class to Python,
-	the ``dict'' the linearization holds, with nothing between it and object.
-	Only PyDict is IN the linearization, so the kernel classes carrying dict's
-	methods were never found there and always blocked: a base written left of
-	a dict storage base lost every name dict has.  ``class C(Sized,
+	And for a built-in COLLECTION -- dict, list, set, frozenset, tuple, str,
+	bytes, bytearray -- whose Smalltalk classes are one class to Python: dict is
+	PyDict and the kernel dictionaries above it, KeyValueDictionary chief among
+	them, with nothing between it and object.  Only the class the Python name is
+	bound to is IN the linearization, so the kernel classes carrying the
+	built-in's methods were never found there and always blocked: a base
+	written left of a dict storage base lost every name dict has.  ``class C(Sized,
 	OrderedDict)'' ran OrderedDict's __init__ with Sized's argument
 	(test_ordered_dict's PySimpleLRUCacheTests), and ``class
 	ImmutableDict(ImmutableDictMixin, dict)'' stayed mutable.  So each of them
-	stands where dict does.  Safe only because dict's own methods do not
-	dispatch to the names a mixin now overrides: KeyValueDictionary >>
-	___pyUpdate___: says so for its initialiser.
+	stands where dict does (___builtinIndexOf___:in:).  Safe only because dict's
+	own methods do not dispatch to the names a mixin now overrides:
+	KeyValueDictionary >> ___pyUpdate___: says so for its initialiser.  dict
+	alone had this at first, and ``class T(Mixin, list)'' ran list's methods for
+	every name the two share (#2832).
 
 	And for io.BytesIO and io.StringIO, each one Smalltalk class directly under
 	Object, so the linearization is exact for them as well.  test_io's ``class
@@ -14177,13 +14200,12 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 	but no ``read:'' forwarder into it, so ``m.read(2)'' ran BytesIO's read and
 	the mock never saw it."
 
-	| walker family mro sourceIdx dictIdx |
+	| walker family mro sourceIdx |
 	family := self ___pythonNameFamilyOf___: aSelector.
 	mro := (aSource isKindOf: Behavior)
 		ifTrue: [[self ___mroOf___: aClass] on: Error do: [:e | e return: #()]]
 		ifFalse: [#()].
 	sourceIdx := mro indexOf: aSource.
-	dictIdx := mro indexOf: PyDict.
 	walker := aClass.
 	[(walker ~~ nil) and: [(walker ~~ PythonInstance) and: [walker ~~ Object]]]
 		whileTrue: [
@@ -14204,19 +14226,16 @@ importlib class >> ___primaryChainProvides___: aSelector forClass: aClass mergin
 			(walker == aClass
 				ifTrue: [md includesKey: aSelector]
 				ifFalse: [
-					(sourceIdx > 0
-						and: [((mro indexOf: walker) > sourceIdx
-							and: [(walker includesSelector: #'___pyDefinedClass___' environmentId: 1)
-								or: [walker == BaseException or: [(walker inheritsFrom: BaseException)
-								or: [walker == BytesIO or: [walker == StringIO]]]]])
-						or: [dictIdx > sourceIdx
-							and: [walker == PyDict or: [PyDict inheritsFrom: walker]]]])
-						ifTrue: [false]
-						ifFalse: [
-							((aSource isKindOf: Behavior)
-								and: [aSource == walker or: [aSource inheritsFrom: walker]])
-								ifTrue: [has value: aSelector]
-								ifFalse: [family anySatisfy: [:sel | has value: sel]]]])
+					(((aSource isKindOf: Behavior)
+						and: [aSource == walker or: [aSource inheritsFrom: walker]])
+							ifTrue: [has value: aSelector]
+							ifFalse: [family anySatisfy: [:sel | has value: sel]])
+						and: [(sourceIdx > 0
+							and: [((mro indexOf: walker) > sourceIdx
+								and: [(walker includesSelector: #'___pyDefinedClass___' environmentId: 1)
+									or: [walker == BaseException or: [(walker inheritsFrom: BaseException)
+									or: [walker == BytesIO or: [walker == StringIO]]]]])
+							or: [(self ___builtinIndexOf___: walker in: mro) > sourceIdx]]) not]])
 					ifTrue: [^ true]].
 		walker := walker superClass
 	].
