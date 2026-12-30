@@ -33,14 +33,17 @@ ImportError class >> ___pythonValueAttrs___ [
 ]
 
 { #category : 'Grail-Import Errors' }
-ImportError class >> ___signalCannotImportName___: aName from: aModuleName path: aPath [
+ImportError class >> ___signalCannotImportName___: aName from: aModuleName path: aPath initializing: initializing [
 	"Raise CPython's ``from PKG import name'' error: the name is neither an
 	attribute of the package nor a submodule of it.
 
 	CPython's wording and attributes, both of which matter.  The message is
 	``cannot import name 'X' from 'PKG' (/path/to/pkg.py)'' -- with
 	``(unknown location)'' when the path is not known -- and the exception carries
-	``name'' (the package), ``name_from'' (the missing name) and ``path''.
+	``name'' (the package), ``name_from'' (the missing name) and ``path''.  When
+	the module's own import is still running (initializing), it is a ``partially
+	initialized module'', ``most likely due to a circular import'', and an unknown
+	path is left out (#3506).
 	traceback.py reads name_from to offer ``Did you mean: ...?'', and stdlib code
 	reads name/path.
 
@@ -51,10 +54,15 @@ ImportError class >> ___signalCannotImportName___: aName from: aModuleName path:
 	hooks working (it is the base class) while saying what actually happened."
 
 	| instance msg |
-	msg := 'cannot import name ''' @env0:, aName @env0:asString @env0:,
-		''' from ''' @env0:, aModuleName @env0:asString @env0:, ''' (' @env0:,
+	msg := 'cannot import name ''' @env0:, aName @env0:asString @env0:, ''' from ''' @env0:,
+		aModuleName @env0:asString @env0:, ''' (' @env0:,
 		(aPath isNil ifTrue: ['unknown location'] ifFalse: [aPath @env0:asString])
 		@env0:, ')'.
+	initializing ifTrue: [
+		msg := 'cannot import name ''' @env0:, aName @env0:asString @env0:,
+			''' from partially initialized module ''' @env0:, aModuleName @env0:asString @env0:,
+			''' (most likely due to a circular import)' @env0:,
+			(aPath isNil ifTrue: [''] ifFalse: [' (' @env0:, aPath @env0:asString @env0:, ')'])].
 	instance := self @env1:___new___.
 	instance @env1:___args___: { msg }.
 	instance @env0:dynamicInstVarAt: #'name' put: aModuleName @env0:asString.

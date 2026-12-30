@@ -6369,6 +6369,7 @@ Object class >> ___moduleAttrIdentityTable___ [
 		t @env0:at: #'sys_hash_info' put: #('hash_info' 'sys').
 		t @env0:at: #'sys_int_info' put: #('int_info' 'sys').
 		t @env0:at: #'sys_implementation' put: #('SimpleNamespace' 'types').
+		t @env0:at: #'PyUnraisableHookArgs' put: #('UnraisableHookArgs' 'builtins').
 		"The struct sequences that took over from four of those native modules,
 		which stay in place unused (PySysFlags' class comment says why)."
 		t @env0:at: #'PySysFlags' put: #('flags' 'sys').
@@ -7594,6 +7595,16 @@ Object class >> ___setNameOn___: aValue named: aSym [
 	(aValue ___respondsTo___: #'___set_name__:kw:') ifTrue: [
 		^ self ___runSetName___: [aValue ___set_name__: { self. attrName } kw: nil]
 			on: aValue named: attrName].
+	"...and a hook its class holds as a VALUE: ``__set_name__ = f'', or a def
+	of a class body that reads its locals(), which binds every def as a value
+	(#2840, #3035).  Asked only of a PythonInstance, after both probes miss."
+	((aValue isKindOf: PythonInstance)
+		and: [(aValue @env0:class ___dynamicClassAttr___: #'__set_name__') @env0:notNil])
+			ifTrue: [
+				^ self ___runSetName___: [
+						(aValue ___pyAttrLoad___: #'__set_name__')
+							___pyCallValue___: { self. attrName } kw: nil]
+					on: aValue named: attrName].
 	^ self
 
 ]
@@ -11031,15 +11042,20 @@ Object >> ___classDict___ [
 	listed z, a, then b.  ClassDefAst records the body's order
 	(___classBodyOrder___); a type() class has none, and its holder is already
 	in insertion order."
-	"A type() class has no recorded order, but its holder keeps the namespace's
-	insertion order, so its own keys serve.  type.__new__ APPENDS __module__ to
-	a namespace that lacks it, where a class body starts with it, hence the
-	header flag; its other additions follow either way."
+	"A type() class has no body, so type() records its namespace's key order
+	(___grailNoteTypeNamespaceOrder___:, #3031).  The holder alone cannot give
+	it: it answers its entries in HASH order, so ``type('T', (), {'b': 1, 'a':
+	2, 'c': 3})'' listed them in whatever order hashing gave, and only a
+	two-key namespace happened to come out right.  type.__new__ APPENDS
+	__module__ to a namespace that lacks it, where a class body starts with
+	it, hence the header flag; its other additions follow either way."
 	(self @env0:class @env0:includesSelector: #'___classBodyOrder___' environmentId: 1)
 		ifTrue: [d := self ___grailInBodyOrder___: d names: self ___classBodyOrder___ headerFirst: true]
 		ifFalse: [
 			self ___grailIsPythonClass___ ifTrue: [
-				d := self ___grailInBodyOrder___: d names: d @env0:keys @env0:asArray headerFirst: false]].
+				d := self ___grailInBodyOrder___: d
+					names: (self ___grailTypeNamespaceOrder___ @env0:ifNil: [d @env0:keys @env0:asArray])
+					headerFirst: false]].
 	^ d
 
 ]
@@ -13298,6 +13314,27 @@ Object >> ___grailEndClassBuild___ [
 
 ]
 
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailEnumMemberNamesForDict___ [
+	"The names of the receiver's enum members, aliases included, as a Set of
+	Strings; empty for a class that is no enum.  Its __dict__ lists them after
+	everything else the class statement bound (___grailInBodyOrder___:names:
+	headerFirst:, #3031).  Read from the enum's record, which a data-mixed
+	enum keeps too, whose Smalltalk chain does not reach Enum."
+
+	| enum rec byName names |
+	enum := Python @env0:at: #Enum otherwise: nil.
+	enum == nil ifTrue: [^ #()].
+	rec := [enum ___grailRecordFor: self]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(rec == nil or: [rec @env0:size @env0:< 2]) ifTrue: [^ #()].
+	byName := rec @env0:at: 2.
+	names := Set @env0:new.
+	byName @env0:keysDo: [:k | names @env0:add: k @env0:asString].
+	^ names
+
+]
+
 { #category : 'Grail-Attribute Access' }
 Object >> ___grailForwardsCall___: aSelector in: aBehavior [
 	"Is the method aBehavior answers aSelector with one Grail generated to
@@ -13465,7 +13502,7 @@ Object >> ___grailInBodyOrder___: aDict names: order headerFirst: headerFirst [
 	  * anything else -- a ``Cls.x = v'' after the class existed -- in the
 	    order already there."
 
-	| out add doc header added |
+	| out add doc header added members |
 	out := (Python @env0:at: #PyDict) @env0:new.
 	add := [:k | | ks |
 		ks := k @env0:asString.
@@ -13474,6 +13511,9 @@ Object >> ___grailInBodyOrder___: aDict names: order headerFirst: headerFirst [
 	header := #('__module__' '__qualname__' '__firstlineno__').
 	added := #('__static_attributes__' '__dict__' '__weakref__').
 	doc := aDict @env0:at: '__doc__' otherwise: nil.
+	members := headerFirst
+		ifTrue: [self ___grailEnumMemberNamesForDict___]
+		ifFalse: [#()].
 	self ___grailNamespaceLeaders___ @env0:do: add.
 	headerFirst ifTrue: [
 		header @env0:do: add.
@@ -13482,13 +13522,25 @@ Object >> ___grailInBodyOrder___: aDict names: order headerFirst: headerFirst [
 		ks := k @env0:asString.
 		((added @env0:includes: ks)
 			or: [(header @env0:includes: ks)
-			or: [ks @env0:= '__doc__' and: [doc == nil or: [doc == None]]]])
+			or: [(ks @env0:= '__doc__' and: [doc == nil or: [doc == None]])
+			or: [members @env0:includes: ks]]])
 			ifFalse: [add @env0:value: k]].
+	"CPython's compiler binds __annotate_func__ after the body's last statement,
+	so it comes after every name the body bound and before what type.__new__
+	adds.  The body's order does not list it (#3031)."
+	headerFirst ifTrue: [add @env0:value: '__annotate_func__'].
 	headerFirst ifFalse: [header @env0:do: add].
 	added @env0:do: add.
 	(self @env0:class @env0:includesSelector: #'___pyDeclaredSlotNames___' environmentId: 1)
 		ifTrue: [self ___pyDeclaredSlotNames___ @env0:do: add].
 	add @env0:value: '__doc__'.
+	"An enum's MEMBERS come after all of that: EnumType.__new__ takes them out
+	of the namespace it hands type.__new__ and sets them on the class it
+	answers, so ``RED = 1; def m(self)'' lists m before RED (#3031).  In the
+	order the body bound them."
+	members @env0:isEmpty ifFalse: [
+		order @env0:do: [:k |
+			(members @env0:includes: k @env0:asString) ifTrue: [add @env0:value: k]]].
 	aDict @env0:keysDo: add.
 	^ out
 
@@ -15220,6 +15272,31 @@ Object >> ___grailNoteNamespaceLeaders___: aNamespace [
 		holder := GrailClassAttrHolder @env0:new.
 		self @env0:perform: #___dynInstVars___: env: 1 withArguments: { holder }].
 	holder @env0:dynamicInstVarAt: #'___nsLeaders___' put: keys @env0:asArray.
+	^ self
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailNoteTypeNamespaceOrder___: keys [
+	"The receiver is a class type(name, bases, ns) has just built, and keys
+	ns's keys in its order: record them, so that the class's __dict__ lists
+	the namespace in that order (___grailTypeNamespaceOrder___, #3031).
+
+	Kept in the class's holder, under a Grail-internal name __dict__ leaves
+	out, as ___grailNoteNamespaceLeaders___: keeps a class statement's
+	leaders: a module's type() class is committed with it."
+
+	| holder names |
+	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ self].
+	holder := self @env0:perform: #___dynInstVars___ env: 1.
+	holder == nil ifTrue: [^ self].
+	names := Array @env0:new: keys @env0:size.
+	1 @env0:to: keys @env0:size do: [:i | | k |
+		k := keys @env0:at: i.
+		names @env0:at: i put: ((k @env0:isKindOf: CharacterCollection)
+			ifTrue: [k @env0:asString]
+			ifFalse: [k])].
+	holder @env0:dynamicInstVarAt: #'___typeNsOrder___' put: names.
 	^ self
 
 ]
@@ -17207,6 +17284,21 @@ Object >> ___grailTypeHashIsNone___ [
 		(walker @env0:includesSelector: #'__hash__' environmentId: 1) ifTrue: [^ false].
 		walker := walker @env0:superclass].
 	^ false
+
+]
+
+{ #category : 'Grail-Class Namespace' }
+Object >> ___grailTypeNamespaceOrder___ [
+	"The key order of the namespace type() built the receiver class from, as
+	___grailNoteTypeNamespaceOrder___: recorded it, or nil for a class no
+	type() call recorded one for (#3031)."
+
+	| holder |
+	(self ___respondsTo___: #___dynInstVars___) ifFalse: [^ nil].
+	holder := [self @env0:perform: #___dynInstVars___ env: 1]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	holder == nil ifTrue: [^ nil].
+	^ holder @env0:dynamicInstVarAt: #'___typeNsOrder___'
 
 ]
 
@@ -20287,10 +20379,8 @@ Object >> ___pyAttrLoad___: aSym [
 				``module '?' has no attribute ...''.  That cost real time in the
 				package census -- an error naming no module is an error naming
 				nothing."
-				AttributeError ___signal___: 'module ''' @env0:,
-					((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: ['?'])
-						@env0:asString @env0:,
-					''' has no attribute ''' @env0:, s @env0:, ''''
+				AttributeError ___signal___: (self @env0:___missingAttrMessage___: s
+					moduleName: ((self @env0:at: #'__name__' otherwise: nil) @env0:ifNil: ['?']))
 			].
 			^ AttributeError @env0:___callGetattrHook___: hook name: s obj: self
 		]

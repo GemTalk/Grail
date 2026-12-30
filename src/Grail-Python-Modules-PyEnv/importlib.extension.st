@@ -168,10 +168,18 @@ importlib class >> ___committedNamespacePackage___: moduleName portions: portion
 	The parent's own child IS the committed namespace package -- binding it
 	there is what committed it -- so it is reused when it still matches.  A
 	portion added or removed since, or a regular module in its place, falls
-	through to a fresh build, which writes, as it should."
+	through to a fresh build, which writes, as it should.
+
+	Only for the session's FIRST load of it, which _stateMap records.  An
+	import after that means the program deleted it from sys.modules, and CPython
+	then builds a new package without the submodules the old one held (#3572;
+	test_import's test_crossreference2)."
 
 	| child |
+	((self @env0:_stateMap) @env0:at: moduleName @env0:asSymbol otherwise: nil) == nil
+		ifFalse: [^ nil].
 	child := self ___childOnParentOf___: moduleName.
+	(child ~~ nil and: [child @env0:isCommitted]) ifFalse: [^ nil].
 	(self ___isNamespacePackage___: child withPortions: portions) ifFalse: [^ nil].
 	^ child
 
@@ -548,22 +556,28 @@ importlib class >> ___importFromMiss___: aName of: aModule [
 	"``from M import aName'' found no attribute aName on M (object >>
 	___importFrom___:).  CPython's IMPORT_FROM then tries the submodule
 	``M.aName'' in sys.modules -- bound there by an import the package's own
-	attribute does not yet reflect -- and otherwise raises ImportError, with
-	the module's __file__ as the path, ``(unknown location)'' when it has none."
+	attribute does not yet reflect -- and otherwise raises ImportError.  Its
+	path is the spec's file, or else a module's __file__; there is none for an
+	object with no __spec__ (_PyEval_ImportFrom)."
 
-	| pkg sub file |
+	| pkg sub file isModule |
 	pkg := [aModule @env1:___pyAttrLoad___: #'__name__']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	pkg == None ifTrue: [pkg := nil].
 	pkg notNil ifTrue: [
 		sub := self lookupModule: (pkg @env0:asString @env0:, '.') @env0:, aName @env0:asString.
 		sub notNil ifTrue: [^ sub]].
-	file := [aModule @env1:___pyAttrLoad___: #'__file__']
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
-	file == None ifTrue: [file := nil].
+	isModule := aModule @env0:isKindOf: module.
+	file := isModule ifTrue: [aModule @env0:___specFileOrigin___] ifFalse: [nil].
+	(file == nil and: [isModule]) ifTrue: [
+		file := [aModule @env1:___pyAttrLoad___: #'__spec__'.
+				aModule @env1:___pyAttrLoad___: #'__file__']
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		(file @env0:isKindOf: CharacterCollection) ifFalse: [file := nil]].
 	^ ImportError @env0:___signalCannotImportName___: aName
 		from: (pkg ifNil: ['<unknown module name>'])
 		path: file
+		initializing: (isModule and: [aModule @env0:___isInitializing___])
 
 ]
 
@@ -891,7 +905,7 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	each would need a Grail-side ModuleSpec that is more than the four-slot
 	facade importlib.py already ships."
 
-	| loader execM createM mod locs parentBinding unloaded unload |
+	| loader execM createM mod locs loading now unloaded unload |
 	loader := self ___specAttr___: aSpec named: #'loader'.
 	(loader == nil or: [loader == None]) ifTrue: [
 		locs := self ___specAttr___: aSpec named: #'submodule_search_locations'.
@@ -931,25 +945,29 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	``import pkg.module; 1/0'' leaves pkg.module and not pkg, and the next
 	``import pkg.module'' runs pkg's body again and raises again.  Grail left
 	pkg registered, so that next import answered the half-built package
-	(test_importlib's ParentModuleTests).  The binding registering made on the
-	parent goes too (___restoreParentBinding___:of:), as for a source file's
-	failed body.  The removal is at the raise, before any handler further out
-	runs, as CPython's is; a notification is not a failure and passes."
-	parentBinding := self @env0:___parentBindingOf___: aName.
-	self @env0:registerModule: aName with: mod.
+	(test_importlib's ParentModuleTests).  The parent package gets the module
+	after exec_module, as for a source file's body, so a failed one leaves
+	nothing there (#3507).  The removal is at the raise, before any handler
+	further out runs, as CPython's is; a notification is not a failure and
+	passes."
+	self @env0:registerModule: aName with: mod bindOnParent: false.
 	unloaded := false.
 	unload := [
 		unloaded := true.
 		self @env1:modules @env0:removeKey: aName ifAbsent: [].
-		self @env0:___clearSessionCachesFor___: aName.
-		self @env0:___restoreParentBinding___: parentBinding of: mod].
-	[[execM @env1:value: { mod } value: nil]
+		self @env0:___clearSessionCachesFor___: aName].
+	loading := self @env0:___loadingSubmodules___.
+	loading @env0:addLast: aName @env0:asString.
+	[[[execM @env1:value: { mod } value: nil]
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
 			unload @env0:value.
 			ex @env0:outer]]
-		@env0:ifCurtailed: [unloaded ifFalse: [unload @env0:value]].
-	^ (self @env1:lookupModule: aName) ifNil: [mod]
+		@env0:ifCurtailed: [unloaded ifFalse: [unload @env0:value]]]
+		@env0:ensure: [loading @env0:remove: aName @env0:asString ifAbsent: []].
+	now := (self @env1:lookupModule: aName) ifNil: [^ mod].
+	self @env0:___bindOnCurrentParent___: now named: aName.
+	^ now
 
 ]
 
@@ -977,6 +995,9 @@ importlib class >> ___loadNamespacePackage___: moduleName portions: dirs [
 	spec reaches this method too (___loadFromSpec___:name:).  Adopted first, as
 	the warm bind adopts a committed instance."
 	committed := self ___committedNamespacePackage___: moduleName portions: dirs.
+	"This session has loaded it from here on, as for a module with a file."
+	(self @env0:_stateMap) @env0:at: moduleName @env0:asSymbol
+		put: (committed == nil ifTrue: [#'stale'] ifFalse: [#'match']).
 	committed == nil ifFalse: [
 		committed @env0:class @env0:___adoptInstance___: committed.
 		self @env0:registerModule: moduleName with: committed.

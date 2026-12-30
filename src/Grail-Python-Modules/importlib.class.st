@@ -623,9 +623,9 @@ importlib class >> ___bind: aChildModule onParent: aParent as: anAttrName [
 	a foreign parent gets exactly that and nothing else: the builtin, so a
 	__setattr__ of its class runs and can refuse.  A direct store skipped it,
 	and a package that replaced itself with an object refusing attributes
-	still held the submodule (#3507).  Guarded: this runs at registration,
-	before any body, and an import that runs a body reports a refusal after
-	it (___bindOnCurrentParent___:named:)."
+	still held the submodule (#3507).  Guarded: a module with no body to run
+	is bound here, at registration, and one with a body goes through
+	___bindOnCurrentParent___:named:, which reports a refusal."
 	(aParent isKindOf: SymbolDictionary) ifFalse: [
 		^ [(builtins ___instance___) @env1:setattr: aParent _: sym asString _: aChildModule]
 			on: AbstractException do: [:e | e return: nil]].
@@ -734,11 +734,10 @@ importlib class >> ___bindOnCurrentParent___: aModule named: moduleName [
 	module)'' after the load, and warns with ImportWarning when the parent
 	refuses the attribute.
 
-	registerModule:with: bound the module on its parent before the body ran,
-	which is not enough when the body replaced either of them in sys.modules:
-	a module that replaces itself (#3428) left the parent holding the module
-	it replaced, and a body that pops its PARENT and imports it again left
-	the new parent without it (#3507; test_import's
+	This is the only binding a module with a body gets (registerModule:with:
+	bindOnParent:).  Both are read from sys.modules now, because the body may
+	have replaced either: a module that replaces itself (#3428), or a body that
+	pops its PARENT and imports it again (#3507; test_import's
 	test_import_from_unloaded_package)."
 
 	| parts parentName child parent b |
@@ -868,7 +867,7 @@ importlib class >> ___bodyRecordKeys___ [
 
 	^ #(#'GrailCanonicalFunctionMeta' #'GrailCanonicalBodyClassAttrs'
 		#'GrailCanonicalBodyDeletedDefs' #'GrailCanonicalDirectMetaclasses'
-		#'GrailCanonicalFunctionSlots')
+		#'GrailCanonicalFunctionSlots' #'GrailCanonicalFunctionHandles')
 
 ]
 
@@ -4634,6 +4633,7 @@ importlib class >> ___forgetCanonicalModule___: aModuleName [
 	self ___sourceRegistry___ ifNotNil: [:sources | sources forget: modName].
 	self ___forgetBodyDeletedDefsOf___: modName.
 	self ___forgetFunctionSlotsOf___: modName.
+	self ___forgetFunctionHandlesOf___: modName.
 	self ___canonicalMetaclasses___ removeKey: modName ifAbsent: [].
 	self ___canonicalClassStructure___ removeKey: modName ifAbsent: [].
 	"Class registry is keyed ``<module>.<class>''.  Collect the classes as we go:
@@ -4684,6 +4684,20 @@ importlib class >> ___forgetDirectMetaclassesOf___: aModuleName [
 
 	| reg |
 	reg := self ___grailNamespace___ at: #'GrailCanonicalDirectMetaclasses' otherwise: nil.
+	reg isNil ifTrue: [^ self].
+	(reg includesKey: aModuleName asString) ifTrue: [reg removeKey: aModuleName asString]
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___forgetFunctionHandlesOf___: aModuleName [
+	"Drop aModuleName's committed record of the handles its functions answer
+	(___recordFunctionHandlesOf___:name:).  For an un-deploy
+	(___forgetCanonicalModule___:); a body that runs again supersedes it
+	through ___beginBodyRecordsOf___: instead.  PEEKS the registry."
+
+	| reg |
+	reg := self ___grailNamespace___ at: #'GrailCanonicalFunctionHandles' otherwise: nil.
 	reg isNil ifTrue: [^ self].
 	(reg includesKey: aModuleName asString) ifTrue: [reg removeKey: aModuleName asString]
 
@@ -11248,6 +11262,18 @@ importlib class >> ___isLegalClassName___: aString [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___isLoadingSubmodule___: aName [
+	"Is the module aName, a dotted name, still running its body -- CPython's
+	_PyModuleSpec_IsUninitializedSubmodule, for the error a read of it off its
+	package raises?  A source module is on the initializing stack; one a
+	loader's exec_module runs is in ___loadingSubmodules___."
+
+	^ (self ___initializingModuleStack___ includes: aName)
+		or: [self ___loadingSubmodules___ includes: aName]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___isMetaclassBuilt___: aClass [
 	"Was aClass built by a metaclass that REWROTE the bases -- type >>
@@ -11518,6 +11544,17 @@ importlib class >> ___lazyBindIsStale___: aName [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___loadingSubmodules___ [
+	"The names whose loader's exec_module is running in this session
+	(___loadFromSpec___:name:), innermost last."
+
+	^ SessionTemps current
+		at: #'GrailLoadingSubmodules'
+		ifAbsentPut: [OrderedCollection new]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	"Load a module from a file path and register it.  Returns the module
 	instance -- see ___loadModuleFromPath___:name:file:, which does the work.
@@ -11559,7 +11596,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 
 	| moduleAst moduleClass moduleInstance
 	  srcString srcHash hashes hashState stateMap previousHash rebuiltInPlace imported buildChanged local rerun
-	  earlyEntry previousEntry previousRecord parentBinding unload unloaded staleDefs rebound withheld |
+	  earlyEntry previousEntry previousRecord unload unloaded staleDefs rebound withheld |
 	"Both entry points must set the stack-error flavour: this is the path fixtures
 	 and the test harnesses take, and ___canonicalGenerationCheck___ is the path an
 	 ordinary import takes.  See ___ensureStackErrorFlavour___."
@@ -11842,11 +11879,10 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 				ifTrue: [{ aFile copyFrom: 1 to: aFile size - '/__init__.py' size }]
 				ifFalse: [nil]))
 		on: moduleInstance.
-	"What registering binds on the parent, so a failed body can take it back
-	(___restoreParentBinding___:of:)."
-	parentBinding := self ___parentBindingOf___: moduleName.
-	"Register BEFORE execution so circular imports resolve"
-	self registerModule: moduleName with: moduleInstance]].
+	"Register BEFORE execution so circular imports resolve.  The parent
+	package gets the module only once the body has run, as in CPython
+	(#3507): ___moduleAfterBodyOf___:built:deployed: binds it."
+	self registerModule: moduleName with: moduleInstance bindOnParent: false]].
 	"An app's ``__main__'' is recorded as the app's globals BEFORE its body
 	runs, not after it like every other module.  A program commits from its
 	own body -- there is nowhere else for a Python program to commit -- so
@@ -11896,7 +11932,6 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 		unloaded := true.
 		self ___discardBodyRecordsOf___: moduleName.
 		self removeModule: moduleName.
-		self ___restoreParentBinding___: parentBinding of: moduleInstance.
 		earlyEntry ifTrue: [
 			previousEntry isNil
 				ifTrue: [self ___canonicalModules___ removeKey: moduleName ifAbsent: []]
@@ -11946,7 +11981,10 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 		"What the body stamped on the functions it made, while this session
 		still holds it (#2407).  Inside the handler: a body whose record
 		cannot be made is a failed load, not a deployment missing its names."
-		self ___recordFunctionSlotsOf___: moduleInstance name: moduleName]
+		self ___recordFunctionSlotsOf___: moduleInstance name: moduleName.
+		"...and the handle each of its functions answers, so a later session's
+		``m.f'' is the one another module's build captured (#3033)."
+		self ___recordFunctionHandlesOf___: moduleInstance name: moduleName]
 		on: AbstractException do: [:ex |
 			"A NOTIFICATION IS NOT A FAILURE.  AlmostOutOfMemory (6013) arrives
 			asynchronously whenever temporary object memory runs low, and it is
@@ -12823,7 +12861,7 @@ importlib class >> ___moduleAfterBodyOf___: moduleName built: moduleInstance dep
 	(now isNil or: [now == moduleInstance]) ifTrue: [
 		deployed ifTrue: [self ___forgetCanonicalRedirectOf___: moduleName].
 		"On the parent sys.modules holds now, which the body may have replaced
-		(#3507): registration bound the module on the one it found then."
+		(#3507)."
 		now isNil ifFalse: [self ___bindOnCurrentParent___: moduleInstance named: moduleName].
 		^ moduleInstance].
 	self ___bindOnCurrentParent___: now named: moduleName.
@@ -13864,25 +13902,6 @@ importlib class >> ___ownMethodTable___: aTableSelector of: aClass [
 
 ]
 
-{ #category : 'Grail-Module Loading' }
-importlib class >> ___parentBindingOf___: aDottedName [
-	"What aDottedName's registered parent holds under the last component of
-	the name, read BEFORE registering the module binds it there:
-	``{ parent . name . slotValue . instVarValue }'' (each value nil when
-	absent), or nil when the name is not dotted or its parent is not a
-	registered module.  ___restoreParentBinding___:of: puts it back if the
-	module's body fails."
-
-	| parts parent sym |
-	parts := $. split: aDottedName asString.
-	parts size > 1 ifFalse: [^ nil].
-	parent := self @env1:lookupModule: ('.' join: (parts copyFrom: 1 to: parts size - 1)).
-	(parent isKindOf: SymbolDictionary) ifFalse: [^ nil].
-	sym := parts last asSymbol.
-	^ { parent . sym . parent at: sym otherwise: nil . parent dynamicInstVarAt: sym }
-
-]
-
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___pendingBodyRecordsOf___: aModuleName [
 	"The records aModuleName's running body is building
@@ -14587,6 +14606,49 @@ importlib class >> ___recordDirectMetaclass___: aClass meta: aMetaclass [
 ]
 
 { #category : 'Grail-Canonical Classes' }
+importlib class >> ___recordedFunctionHandleOf___: aModule selector: aSymbol [
+	"The handle aModule's build recorded for its function aSymbol
+	(___recordFunctionHandlesOf___:name:), or nil.  BoundMethod's per-session
+	intern asks this on a MISS for a module receiver, so a session's first
+	``m.f'' answers the handle the deploy committed -- the very object any
+	module built against m captured -- instead of minting one of its own
+	(#3033).  Asked once per (module, name) per session.
+
+	The running body's own record first, while it has one: it is what this
+	session's build handed out.  Then the committed one, in each namespace the
+	session reads and each it adopted a module from.  An entry counts only if
+	its receiver IS aModule: a record left by a module since forgotten and
+	built anew, or one under the same name in another namespace, names a
+	different instance and is passed over.
+
+	PEEKS every registry and writes nothing: a read leaves nothing to commit
+	(#851)."
+
+	| modName found look temps app |
+	modName := aModule at: #'__name__' otherwise: nil.
+	modName isNil ifTrue: [^ nil].
+	modName := modName asString.
+	look := [:rec |
+		(found isNil and: [rec isKindOf: AbstractDictionary]) ifTrue: [
+			(rec at: aSymbol otherwise: nil) ifNotNil: [:h |
+				((h isKindOf: BoundMethod) and: [h receiver == aModule])
+					ifTrue: [found := h]]]].
+	(self ___pendingBodyRecordsOf___: modName) ifNotNil: [:recs |
+		look value: (recs at: #'GrailCanonicalFunctionHandles' otherwise: nil)].
+	found isNil ifFalse: [^ found].
+	temps := SessionTemps current.
+	app := temps at: #'GrailCurrentApp' otherwise: nil.
+	({ UserGlobals. app }
+		, ((temps at: #'GrailAdoptedNamespaces' otherwise: nil)
+			ifNil: [#()] ifNotNil: [:adopted | adopted asArray])) do: [:ns |
+		(found isNil and: [ns notNil]) ifTrue: [
+			(ns at: #'GrailCanonicalFunctionHandles' otherwise: nil) ifNotNil: [:reg |
+				look value: (reg at: modName otherwise: nil)]]].
+	^ found
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
 importlib class >> ___recordedGenerationOf___: aName [
 	"aName's build generation as recorded, or nil when it is not tracked.  A
 	tracked module without a dependency record (deployed before records
@@ -14626,6 +14688,87 @@ importlib class >> ___recordedInstanceOf___: aModuleClass [
 	apps isNil ifFalse: [
 		apps do: [:ns | (ns == app or: [ns == UserGlobals]) ifFalse: [look value: ns]]].
 	^ nil
+
+]
+
+{ #category : 'Grail-Canonical Classes' }
+importlib class >> ___recordFunctionHandlesOf___: aModule name: aModuleName [
+	"Record, COMMITTED, the handle each of aModule's top-level defs answers,
+	so that every session answers the SAME object for ``m.f'' (#3033).
+
+	A module function's handle (a BoundMethod on the module) is cached in the
+	module's slot only while the module is being built: once it is committed,
+	a read answers BoundMethod's per-session intern, so that a read writes
+	nothing (#851, module >> ___mayCacheFunctionHandles___).  But a module
+	built LATER that reads ``m.f'' -- ``from m import f'', ``from m import *''
+	-- stores the handle that read answered, and its deploy commits it.  Every
+	later session then minted another, and ``os.path.exists is
+	genericpath.exists'' and ``hmac.compare_digest is
+	_hashlib.compare_digest'' were False, as were most such cross-module pairs
+	in the deployed stdlib.
+
+	So the build hands out one handle per def and records it here; the intern
+	reads this record on a miss (___recordedFunctionHandleOf___:selector:).
+	The handle is, in order: the one the body cached in the def's slot; the
+	one this session already interned, which something built in it may hold;
+	the one the previous build recorded, so a rebuild keeps every captured
+	handle valid and an unchanged record writes nothing; else a new one,
+	which is also made this session's intern.
+
+	The SLOT stays empty: a def's slot holding its handle would block rebinding
+	detection in CallAst's bare-call dispatch (module >> ___globalAt___:otherwise:).
+
+	Only a def whose slot is empty or holds its own handle: a decorated or
+	rebound def's name answers the slot's value, never a handle, and an
+	unbound one (#2166) answers no function.  Into the run's own record set
+	(___beginBodyRecordsOf___:), so it commits with the deployment only if it
+	changed, is superseded when the body runs again, and goes with the module
+	(___forgetFunctionHandlesOf___:).  Nothing for a session-local module,
+	which nothing binds."
+
+	| cls md previous interned names rec |
+	(self ___pendingBodyRecordsOf___: aModuleName) isNil ifTrue: [^ self].
+	cls := aModule class.
+	md := cls methodDictForEnv: 1.
+	md isNil ifTrue: [^ self].
+	previous := (self ___grailNamespace___ at: #'GrailCanonicalFunctionHandles' otherwise: nil)
+		ifNotNil: [:reg | reg at: aModuleName asString otherwise: nil].
+	interned := (SessionTemps current at: #'GrailBoundMethodCache' otherwise: nil)
+		ifNotNil: [:tbl | tbl at: aModule otherwise: nil].
+	"A def's names, from what it compiled into the module class: ``_f:kw:''
+	for its varargs entry, ``f'', ``f:'', ``f:_:'' ... for its fixed arities
+	(a def with no parameters has only the unary one)."
+	names := IdentitySet new.
+	md keysDo: [:sel |
+		| s |
+		s := sel asString.
+		((cls categoryOfSelector: sel environmentId: 1) ifNil: ['']) asString = 'Grail-Methods'
+			ifTrue: [
+				((s size > 5) and: [(s at: 1) == $_ and: [s endsWith: ':kw:']])
+					ifTrue: [s := s copyFrom: 2 to: s size - 4]
+					ifFalse: [(s indexOf: $:) > 0 ifTrue: [s := s copyFrom: 1 to: (s indexOf: $:) - 1]].
+				(s isEmpty or: [s includes: $:]) ifFalse: [names add: s asSymbol]]].
+	rec := KeyValueDictionary new.
+	names do: [:defName |
+		| slot h |
+		slot := aModule dynamicInstVarAt: defName.
+		(slot isNil
+			or: [(slot isKindOf: BoundMethod)
+				and: [slot receiver == aModule and: [slot selector == defName]]])
+			ifTrue: [
+				h := slot.
+				(h isNil and: [interned notNil]) ifTrue: [
+					h := interned at: defName otherwise: nil].
+				(h isNil and: [previous isKindOf: AbstractDictionary]) ifTrue: [
+					h := (previous at: defName otherwise: nil) ifNotNil: [:p |
+						((p isKindOf: BoundMethod) and: [p receiver == aModule])
+							ifTrue: [p] ifFalse: [nil]]].
+				"The intern: a miss reads ``previous'' too, so this is the case
+				nothing has made one yet, and it becomes this session's."
+				h isNil ifTrue: [h := BoundMethod @env1:receiver: aModule selector: defName].
+				rec at: defName put: h]].
+	rec isEmpty ifTrue: [^ self].
+	self ___bodyRecord___: #'GrailCanonicalFunctionHandles' of: aModuleName put: rec
 
 ]
 
@@ -16125,37 +16268,6 @@ importlib class >> ___restoreMro___: aRecord [
 	(snapshot at: 2) isNil
 		ifTrue: [self ___miRegistry___ removeKey: cls ifAbsent: [nil]]
 		ifFalse: [entry at: 2 put: (snapshot at: 2)]
-]
-
-{ #category : 'Grail-Module Loading' }
-importlib class >> ___restoreParentBinding___: aBinding of: aModule [
-	"Undo, after aModule's body FAILED, the binding that registering it made on
-	its parent (aBinding, from ___parentBindingOf___:).
-
-	CPython binds ``pkg.sub'' on ``pkg'' only once sub has finished loading, so
-	a failed sub never appears there and every later ``from pkg import sub''
-	fails the same way.  Grail binds at registration, before the body runs, so
-	that a circular import sees the partial module, and the binding used to
-	outlive the failure: the next ``from pkg import sub'' read the attribute
-	and answered the half-built module, and the error moved away from its
-	cause (#1651).  Only a store that still holds aModule is touched, and it
-	gets back what it held before, so a package that bound the name itself
-	keeps its own value."
-
-	| parent sym |
-	aBinding isNil ifTrue: [^ self].
-	parent := aBinding at: 1.
-	sym := aBinding at: 2.
-	(parent at: sym otherwise: nil) == aModule ifTrue: [
-		(aBinding at: 3)
-			ifNil: [parent removeKey: sym]
-			ifNotNil: [:previous | parent at: sym put: previous]].
-	(parent dynamicInstVarAt: sym) == aModule ifTrue: [
-		module ___withPersistentGlobalStores___: [
-			(aBinding at: 4)
-				ifNil: [parent removeDynamicInstVar: sym]
-				ifNotNil: [:previous | parent dynamicInstVarAt: sym put: previous]]]
-
 ]
 
 { #category : 'Grail-Bases Assignment' }
@@ -18612,6 +18724,15 @@ importlib class >> pythonSelectorsForName: aString arity: anIntegerOrNil [
 
 { #category : 'Grail-Module Registry' }
 importlib class >> registerModule: aName with: aModule [
+	"Register a module whose body has run, or that has none, and bind it on
+	its parent package (registerModule:with:bindOnParent:)."
+
+	self registerModule: aName with: aModule bindOnParent: true
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> registerModule: aName with: aModule bindOnParent: bindNow [
 	"Register a module in sys.modules and synchronise parent/child
 	attribute bindings.  CPython's import machinery sets ``pkg.sub``
 	on ``pkg`` implicitly as it imports; we centralise it here so
@@ -18622,8 +18743,12 @@ importlib class >> registerModule: aName with: aModule [
 
 	Two cases:
 	  - This module's name is dotted (``pkg.sub''): if its parent
-	    package is already in sys.modules, bind self on the parent.
-	    Otherwise it is an orphan: record it (___orphanedSubmodules___).
+	    package is already in sys.modules, bind self on the parent --
+	    if bindNow.  A loader about to run the module's body passes false
+	    and binds it afterwards (___bindOnCurrentParent___:named:), as
+	    CPython's _find_and_load_unlocked does: until then the parent has
+	    no such attribute, and a failed body leaves none (#3507, #1651).
+	    With no parent it is an orphan: record it (___orphanedSubmodules___).
 	  - This module may be the parent of orphans registered while it
 	    was absent: bind each that sys.modules still holds
 	    (___bindOrphansOf___:on:).  Only those.  A submodule that an
@@ -18683,7 +18808,7 @@ importlib class >> registerModule: aName with: aModule [
 		parentName := '.' join: (parts copyFrom: 1 to: parts size - 1).
 		parent := self @env1:lookupModule: parentName.
 		parent notNil
-			ifTrue: [self ___bind: aModule onParent: parent as: parts last]
+			ifTrue: [bindNow ifTrue: [self ___bind: aModule onParent: parent as: parts last]]
 			ifFalse: [self ___orphanedSubmodules___ at: aName asString put: aModule]
 	].
 	self ___bindOrphansOf___: aName on: aModule.

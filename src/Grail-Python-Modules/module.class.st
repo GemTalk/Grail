@@ -722,13 +722,15 @@ module >> ___isInitializing___ [
 	spec, or through runpy, which leaves the flag alone.  Grail's __main__ has a
 	spec and is on the stack ___bodyIsRunning___ reads, which is why the name is
 	asked.  A module with no spec -- one made by types.ModuleType -- is not
-	initializing either, whatever a module of its name is doing."
+	initializing either, whatever a module of its name is doing.  A loader's
+	exec_module is not on that stack; ___isLoadingSubmodule___: knows both."
 
-	| spec |
-	(self at: #'__name__' otherwise: '') asString = '__main__' ifTrue: [^ false].
+	| spec name |
+	name := (self at: #'__name__' otherwise: '') asString.
+	name = '__main__' ifTrue: [^ false].
 	spec := self dynamicInstVarAt: #'__spec__'.
 	(spec isNil or: [spec == ExecBlock ___pyNone___]) ifTrue: [^ false].
-	^ self ___bodyIsRunning___
+	^ importlib ___isLoadingSubmodule___: name
 
 ]
 
@@ -874,6 +876,32 @@ module >> ___mayMarkDeletedDef___ [
 	self isCommitted ifTrue: [^ false].
 	(self at: #'__name__' otherwise: '') asString = '__main__' ifFalse: [^ true].
 	^ importlib ___isSessionLocalModule___: '__main__'
+
+]
+
+{ #category : 'Grail-Annotations' }
+module >> ___missingAttrMessage___: aName moduleName: modName [
+	"CPython's message for a read of aName this module, named modName, does not
+	have (_Py_module_getattro_impl).  While the module's own import is running it
+	is partially initialized, and the message names its file when the spec gives
+	one (#3506).  Else a submodule whose body is still running is not on its
+	package yet, and the message says that (#3507).
+
+	Not here: CPython's ``consider renaming'' text, for a module in the script's
+	own directory that may shadow another."
+
+	| nm attr origin |
+	nm := modName asString.
+	attr := aName asString.
+	self ___isInitializing___ ifTrue: [
+		origin := self ___specFileOrigin___.
+		^ 'partially initialized module ''' , nm , ''''
+			, (origin isNil ifTrue: [''] ifFalse: [' from ''' , origin , ''''])
+			, ' has no attribute ''' , attr , ''' (most likely due to a circular import)'].
+	^ (importlib ___isLoadingSubmodule___: nm , '.' , attr)
+		ifTrue: ['cannot access submodule ''' , attr , ''' of module ''' , nm
+			, ''' (most likely due to a circular import)']
+		ifFalse: ['module ''' , nm , ''' has no attribute ''' , attr , '''']
 
 ]
 
@@ -1255,6 +1283,27 @@ module >> ___setFunctionSignature___: aName spec: aSpec [
 	self ___recordFunctionMeta___: #signatures name: aName value: aSpec.
 	self ___forgetDefaultsAssignmentsTo___: aName.
 	^ self
+
+]
+
+{ #category : 'Grail-Annotations' }
+module >> ___specFileOrigin___ [
+	"The file this module's __spec__ says it came from, or nil: CPython's
+	_PyModuleSpec_GetFileOrigin, for the import errors.  Only an origin that is
+	a location counts (``has_location''), and only a str.  Any object can be a
+	__spec__, so a failed read of it answers nil."
+
+	| spec origin |
+	spec := self dynamicInstVarAt: #'__spec__'.
+	(spec isNil or: [spec == ExecBlock ___pyNone___]) ifTrue: [^ nil].
+	origin := [(spec @env1:___pyAttrLoad___: #'has_location') @env1:___isTruthy___
+			ifTrue: [spec @env1:___pyAttrLoad___: #'origin']
+			ifFalse: [nil]]
+		on: AbstractException do: [:ex |
+			((ex isKindOf: AlmostOutOfStackError) or: [ex isKindOf: Notification])
+				ifTrue: [ex pass].
+			ex return: nil].
+	^ (origin isKindOf: CharacterCollection) ifTrue: [origin asString] ifFalse: [nil]
 
 ]
 

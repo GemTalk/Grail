@@ -13,7 +13,8 @@ instVar first, so Python always agreed with itself.  Smalltalk did not, two ways
   * assigning a FUNCTION installed a monkey-patch dispatcher over the accessor,
     as if it were a module function, so the accessor CALLED the function with no
     arguments and answered its result -- ``sys.excepthook = hook'' made
-    ``sys excepthook'' answer None (#1954).
+    ``sys excepthook'' answer None (#1954).  sys's hooks are not in the table
+    below: their unary methods are the calls without arguments (#3537).
 
 So every accessor is checked with both shapes of value.  The fixture is
 tests/python/module_attr_reassign.py, whose rows are the Python-visible half.
@@ -87,14 +88,12 @@ ModuleAttrReassignTestCase class >> accessors [
 		{ 'os'. #os. #(#(#'_walk_symlinks_as_files' #'___walkSymlinksAsFiles')
 			#(#environ #environ) #(#linesep #linesep) #(#path #path)
 			#(#pathsep #pathsep) #(#sep #sep)) }.
-		{ 'sys'. #sys. #(#(#'__breakpointhook__' #'__breakpointhook__')
-			#(#'__displayhook__' #'__displayhook__') #(#'__excepthook__' #'__excepthook__')
-			#(#'__unraisablehook__' #'__unraisablehook__') #(#api_version #api_version)
+		{ 'sys'. #sys. #(#(#api_version #api_version)
 			#(#argv #argv) #(#base_exec_prefix #base_exec_prefix)
 			#(#base_prefix #base_prefix) #(#builtin_module_names #builtin_module_names)
 			#(#byteorder #byteorder)
 			#(#copyright #copyright) #(#dont_write_bytecode #dont_write_bytecode)
-			#(#excepthook #excepthook) #(#exec_prefix #exec_prefix)
+			#(#exec_prefix #exec_prefix)
 			#(#executable #executable) #(#flags #flags) #(#float_info #float_info)
 			#(#float_repr_style #float_repr_style)
 			#(#hash_info #hash_info)

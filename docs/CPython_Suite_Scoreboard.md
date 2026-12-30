@@ -122,7 +122,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_netrc | OK | 24 | 0 | 0 | 1 |  |
 | test.test_pulldom | OK | 11 | 0 | 0 | 0 |  |
 | test.test_sax | OK | 191 | 0 | 0 | 0 |  |
-| test.test_ssl | OK | 203 | 0 | 0 | 23 |  |
+| test.test_ssl | OK | 203 | 0 | 0 | 22 |  |
 | test.test_urllib2_localnet | OK | 21 | 0 | 0 | 0 |  |
 | test.test_wave | OK | 113 | 0 | 0 | 0 |  |
 | test.test_xml_etree | OK | 233 | 0 | 0 | 7 |  |
@@ -191,7 +191,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_dbm | OK | 18 | 0 | 0 | 3 |  |
 | test.test_filecmp | OK | 16 | 0 | 0 | 0 |  |
 | test.test_dbm_dumb | OK | 26 | 0 | 0 | 0 |  |
-| test.test_robotparser | OK | 110 | 0 | 0 | 3 |  |
+| test.test_robotparser | OK | 110 | 0 | 0 | 0 |  |
 | test.test_rlcompleter | OK | 8 | 0 | 0 | 0 |  |
 | test.test_timeit | OK | 41 | 0 | 0 | 0 |  |
 | test.test_nturl2path | OK | 6 | 0 | 0 | 0 |  |
@@ -263,7 +263,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_atexit | SKIP | 8 | 0 | 0 | 8 |  |
 | test.test_unicodedata | OK | 61 | 0 | 0 | 8 |  |
 | test.test_http_cookies | OK | 33 | 0 | 0 | 1 |  |
-| test.test_httplib | OK | 147 | 0 | 0 | 5 |  |
+| test.test_httplib | OK | 147 | 0 | 0 | 1 |  |
 | test.test_mailbox | OK | 376 | 0 | 0 | 5 |  |
 | test.test_minidom | OK | 133 | 0 | 0 | 1 |  |
 | test.test_xml_dom_xmlbuilder | OK | 4 | 0 | 0 | 0 |  |
@@ -279,7 +279,7 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_imaplib | OK | 234 | 0 | 0 | 2 |  |
 | test.test_smtplib | OK | 85 | 0 | 0 | 1 |  |
 | test.test_ftplib | OK | 96 | 0 | 0 | 49 |  |
-| test.test_socket | ERROR | 749 | 0 | 6 | 459 |  |
+| test.test_socket | ERROR | 749 | 0 | 6 | 458 |  |
 | test.test_hashlib | OK | 82 | 0 | 0 | 14 |  |
 | test.test_hmac | OK | 145 | 0 | 0 | 31 |  |
 | test.test_doctest | OK | 73 | 0 | 0 | 5 |  |
@@ -296,24 +296,24 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_modulefinder | OK | 17 | 0 | 0 | 0 |  |
 | test.test_xmlrpc | OK | 94 | 0 | 0 | 9 |  |
 | test.test_docxmlrpc | OK | 9 | 0 | 0 | 0 |  |
-| test.test_timeout | SKIP | 14 | 0 | 0 | 14 |  |
-| test.test_socketserver | SKIP | 0 | 0 | 0 | 0 | resource 'network' is not enabled |
-| test.test_urllib2net | SKIP | 0 | 0 | 0 | 0 | resource 'network' is not enabled |
-| test.test_urllibnet | SKIP | 0 | 0 | 0 | 0 | resource 'network' is not enabled |
-| test.test_smtpnet | SKIP | 0 | 0 | 0 | 0 | resource 'network' is not enabled |
+| test.test_timeout | OK | 14 | 0 | 0 | 1 |  |
+| test.test_socketserver | OK | 27 | 0 | 0 | 11 |  |
+| test.test_urllib2net | OK | 16 | 0 | 0 | 7 |  |
+| test.test_urllibnet | OK | 12 | 0 | 0 | 2 |  |
+| test.test_smtpnet | OK | 8 | 0 | 0 | 1 |  |
 | test.test_codecmaps_cn | SKIP | 9 | 0 | 0 | 9 |  |
 | test.test_codecmaps_hk | SKIP | 3 | 0 | 0 | 3 |  |
 | test.test_codecmaps_jp | SKIP | 15 | 0 | 0 | 15 |  |
 | test.test_codecmaps_kr | SKIP | 9 | 0 | 0 | 9 |  |
 | test.test_httpservers | OK | 93 | 0 | 0 | 17 |  |
 | test.test_wsgiref | OK | 45 | 0 | 0 | 1 |  |
-| test.test_urllib2 | OK | 84 | 0 | 0 | 4 |  |
+| test.test_urllib2 | OK | 84 | 0 | 0 | 3 |  |
 | test.test_pyexpat | OK | 81 | 0 | 0 | 16 |  |
 | test.test_array | OK | 892 | 0 | 0 | 59 |  |
 | test.test_poplib | OK | 71 | 0 | 0 | 0 |  |
 | test.test_time | OK | 64 | 0 | 0 | 16 |  |
 | test.test_pathlib | OK | 1369 | 0 | 0 | 425 |  |
-| test.test_pydoc | ERROR | 121 | 0 | 1 | 18 |  |
+| test.test_pydoc | OK | 121 | 0 | 0 | 18 |  |
 | test.test_ordered_dict | OK | 299 | 0 | 0 | 162 |  |
 | test.test_inspect | FAIL | 363 | 1 | 0 | 53 |  |
 | test.test_unittest.test_assertions | OK | 35 | 0 | 0 | 0 |  |
@@ -343,4 +343,6 @@ opens. See .github/workflows/cpython-conformance.yml.
 | test.test_io | OK | 669 | 0 | 0 | 80 |  |
 | test.test_queue | OK | 164 | 0 | 0 | 86 |  |
 | test.test_pkgutil | OK | 21 | 0 | 0 | 0 |  |
-| test.test_json | OK | 225 | 0 | 0 | 39 |  |
+| test.test_json | CRASH | 0 | 0 | 0 | 0 | topaz exit 1, no result line (see out/cpython/test.test_json.out) |
+| test.test_import | ERROR | 119 | 5 | 3 | 61 |  |
+| test.test_logging | OK | 276 | 0 | 0 | 26 |  |

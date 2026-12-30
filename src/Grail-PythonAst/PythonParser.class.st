@@ -3405,7 +3405,17 @@ PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	that is not a name is not read past (walrusRefusalReads), and
 	``x = (a {1: [y.z := 1'' stops at the ``:='' (#3255).  Where the
 	primary before it ended (primaryEnd) is put back too: the brace after it
-	in ``f(a {[y.z := 1'' is the one ___readsPastBraceAt___: reads past."
+	in ``f(a {[y.z := 1'' is the one ___readsPastBraceAt___: reads past.
+
+	A PEG rule takes the longest prefix that parses, where Grail's parse
+	raises at the first token it cannot take.  So when the whole parse
+	fails, the expression is the longest run of tokens from anIndex, up to
+	and including the one the parse failed at, that parses whole: in
+	``f(a b +)'' it is ``b'', and the hint runs from ``a'' to ``b'' (#3217).
+
+	An expression takes no walrus, whatever the bracket around it allows, so
+	a ``:='' after it is left alone (#leave): the hint in ``[a b := 1]'' ends
+	at ``b''.  A bracket inside it still allows its own (#3557)."
 
 	| saved savedReads savedEnd |
 	saved := position.
@@ -3413,8 +3423,14 @@ PythonParser >> ___lastTokenOfExpressionFrom___: anIndex [
 	savedEnd := primaryEnd.
 	position := anIndex.
 	walrusRefusalReads := false.
-	^ [[self parseExpression. self lastToken]
-		on: SyntaxError do: [:ex | ex return: nil]]
+	^ [[self ___withWalrus___: #leave do: [self parseExpression]. self lastToken]
+		on: SyntaxError do: [:ex |
+			| stop |
+			stop := (self ___tokenIndexOfError___: ex) + 1.
+			ex return: (self ___lookAheadAt___: anIndex do: [
+				walrusRefusalReads := false.
+				self ___endOfLongestRunFrom___: anIndex before: stop parsing: [
+					self ___withWalrus___: #leave do: [self parseExpression]]])]]
 		ensure: [position := saved. walrusRefusalReads := savedReads. primaryEnd := savedEnd]
 
 ]
@@ -4462,36 +4478,33 @@ PythonParser >> ___parseOneSourceStatement___ [
 	A generic def, class or type alias breaks both (___rewriteTypeParamStatement___):
 	its tokens are replaced by those of three statements -- the scope function,
 	the binding of its result, and the ``del'' of the function -- and the one
-	that ended it, a NEWLINE, a DEDENT or a type alias's ``;'', is dropped.  A
+	that ended it, a def's or a class's NEWLINE or DEDENT, is dropped.  A
 	module parse simply goes on to the next two.  Here they are parsed too,
 	because they are this statement, and then the parse goes back to the
 	tokens it was given.  The rewrite builds a NEW token array and keeps every
 	token after the statement as it was, so the next original token is the
 	one at the same distance from the end of both arrays.  Back there, the
 	statement's last token is the one the rewrite dropped, and a NEWLINE is
-	left unconsumed, as a simple statement's parse leaves it.  A type alias's
-	``;'' ends its rewrite but not its line, so the rest of the line is parsed
-	as well."
+	left unconsumed, as a simple statement's parse leaves it.  A type alias
+	keeps the token that ended it, so the ``del'' and the rest of its line are
+	parsed together -- and another alias on that line is rewritten in its turn,
+	so the difference in size is taken afresh each time."
 
 	| stmts original delta |
-	stmts := Array new.
-	[original := tokens.
-	stmts := stmts , self parseStatement.
+	delta := [tokens size - original size].
+	original := tokens.
+	stmts := self parseStatement.
 	tokens == original ifTrue: [^ stmts].
-	delta := tokens size - original size.
 	[| i |
-		i := position - delta.
+		i := position - delta value.
 		(i between: 1 and: original size) and: [(original at: i) == self peek]]
 			whileFalse: [
 				self peek type == #NEWLINE
 					ifTrue: [self advance]
 					ifFalse: [stmts := stmts , self parseStatement]].
+	position := position - delta value.
 	tokens := original.
-	position := position - delta.
 	self lastToken type == #NEWLINE ifTrue: [position := position - 1].
-	(self lastToken isOp: ';')
-		and: [self peek notNil and: [self peek isNewline not and: [self peek isEndMarker not]]]]
-			whileTrue.
 	^ stmts
 
 ]
@@ -4658,6 +4671,25 @@ PythonParser >> ___parseReturnAnnotation___ [
 		parsing: [self parseExpression].
 	last isNil ifTrue: [^ self ___syntaxError___: 'expected '':''' at: arrow].
 	^ self ___syntaxError___: 'expected '':''' at: (tokens at: (tokens indexOf: last) + 1)
+
+]
+
+{ #category : 'Grail-parsing - statements' }
+PythonParser >> ___parseSimpleStatementHere___ [
+	"The simple statement at the parse position, as an Array: itself, or for a
+	generic type alias the three statements it is rewritten into
+	(___rewriteTypeParamStatement___) -- the scope function, the binding of its
+	result and the ``del'' of the function.  parseStatement rewrites one that
+	starts a line; after a ``;'' and in a one-line suite it is met here, where
+	it was refused: ``x = 1; type A[T] = list[T]'' (#3542).  The position is
+	left at the token that ended the alias."
+
+	| stmts |
+	(self atTypeAliasStatement and: [self ___rewriteTypeParamStatement___])
+		ifFalse: [^ Array with: self parseSimpleStatement].
+	stmts := self parseStatement , self parseSimpleStatements.
+	self advance. "the NEWLINE after the binding"
+	^ stmts copyWith: self parseSimpleStatement
 
 ]
 
@@ -6302,9 +6334,13 @@ PythonParser >> ___rewriteTypeParamStatement___ [
 	"Last in a class body, the ``del'' ends that body: it ends where the
 	statement does, so the body's span takes the statement in."
 	self ___synth: 'del ' , w like: endRef into: out.
-	self ___synthType: #NEWLINE like: ref into: out.
+	"An alias keeps the token that ends it: after a ``;'' its line goes on, and
+	a one-line suite ends at the NEWLINE (___parseSimpleStatementHere___)."
+	isClass ifTrue: [
+		self ___synthType: #NEWLINE like: ref into: out.
+		end := end + 1].
 	tokens := (tokens copyFrom: 1 to: position - 1) , out asArray
-		, (tokens copyFrom: end + 1 to: tokens size).
+		, (tokens copyFrom: end to: tokens size).
 	^ true
 
 ]
@@ -11737,15 +11773,14 @@ PythonParser >> parseSimpleStatement [
 PythonParser >> parseSimpleStatements [
 	"Parse one or more simple statements separated by ';'."
 
-	| stmts stmt |
+	| stmts |
 	stmts := Array new.
-	stmt := self parseSimpleStatement.
-	stmts add: stmt.
+	stmts addAll: self ___parseSimpleStatementHere___.
 	[self matchOp: ';'] whileTrue: [ | aTok |
 		((aTok := self peek) notNil and: [ aTok isNewline or: [ aTok isEndMarker]]) ifTrue: [
 			"Trailing semicolon"
 		] ifFalse: [
-			stmts add: self parseSimpleStatement.
+			stmts addAll: self ___parseSimpleStatementHere___.
 		].
 	].
 	self checkSimpleStatementTerminator: stmts last.
@@ -12314,13 +12349,11 @@ PythonParser >> parseTry [
 PythonParser >> parseTypeAlias [
 	"Parse: type NAME '=' expression
 
-	The PARAMETERISED form ``type X[T] = list[T]'' is REFUSED here rather
-	than accepted and quietly given no type parameters.  Binding T inside
-	the (lazily evaluated) value needs a scope Grail does not have yet, so
-	accepting the syntax would leave T resolving to whatever the enclosing
-	scope happened to hold -- a wrong ANSWER rather than an error, and one
-	that surfaces far from its cause.  A SyntaxError naming the
-	unsupported form is the honest reading."
+	The PARAMETERISED form ``type X[T] = list[T]'' does not come here: its
+	tokens are rewritten into a scope function first
+	(___rewriteTypeParamStatement___, ___parseSimpleStatementHere___).  One the
+	rewrite declines, its ``['' never closed, is REFUSED rather than quietly
+	given no type parameters."
 
 	| tok target valueExpr nameNode aliasValue |
 	tok := self advance.  "consume the soft keyword 'type'"

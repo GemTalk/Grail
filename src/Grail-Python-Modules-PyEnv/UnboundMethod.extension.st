@@ -1724,10 +1724,10 @@ UnboundMethod >> ___ownerClass___ [
 	"The class up definingClass's chain that defines this method in any arity
 	-- what equality and hashing key on."
 
-	^ UnboundMethod
+	^ self ___pythonDefinerFor___: (UnboundMethod
 		definerOf: definingClass
 		family: (importlib @env0:___pythonNameFamilyOf___: selector)
-		selector: selector
+		selector: selector)
 
 ]
 
@@ -1829,7 +1829,9 @@ UnboundMethod >> ___pyImplementingClass___ [
 	found @env0:isNil ifTrue: [
 		found := self ___nearestImplementorOf___: selector family: family
 			in: definingClass @env0:class].
-	^ found @env0:isNil ifTrue: [definingClass] ifFalse: [found]
+	^ found @env0:isNil
+		ifTrue: [definingClass]
+		ifFalse: [self ___pythonDefinerFor___: found]
 
 ]
 
@@ -1954,6 +1956,29 @@ UnboundMethod >> ___pyOwnerClass___ [
 
 ]
 
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___pythonDefinerFor___: found [
+	"The class whose method Python says this is, given the class up
+	definingClass's chain that implements it.
+
+	They differ for bytearray, which inherits most of its methods from
+	ByteArray, Python's bytes.  CPython's bytearray is no subclass of bytes and
+	defines each of those itself, so ``bytearray.decode'' is ``<method 'decode'
+	of 'bytearray' objects>'' and is not equal to bytes.decode, where Grail
+	named bytes as its owner (#3544).  The same goes for what ByteArray
+	inherits in turn from a kernel collection class, such as __lt__; only
+	object's methods are shared in CPython too."
+
+	(definingClass == bytearray or: [
+		(definingClass @env0:isKindOf: Behavior)
+			and: [definingClass @env0:inheritsFrom: bytearray]]) ifFalse: [^ found].
+	found == Object ifTrue: [^ found].
+	^ (found == ByteArray or: [ByteArray @env0:inheritsFrom: found])
+		ifTrue: [bytearray]
+		ifFalse: [found]
+
+]
+
 { #category : 'Grail-Reflection' }
 UnboundMethod >> ___pyTypeNameForError___ [
 	"type(self).__name__ for ``'X' object has no attribute ...'' and the other
@@ -2066,6 +2091,11 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 		^ self @env0:___isBuiltinTypeMethod___
 			and: [self @env0:___isAboutItsClass___ not
 				and: [(self ___appliesTo___: anObject) not]]].
+	"bytearray's methods refuse a bytes.  A bytes is no Python instance, so
+	``bytearray.decode(b'a')'' got past the checks above, ran the method
+	bytearray inherits from ByteArray and answered 'a' (#3544)."
+	(definingClass == bytearray and: [anObject @env0:isKindOf: ByteArray])
+		ifTrue: [^ self @env0:___isBuiltinTypeMethod___].
 	"A SLOT WRAPPER of a built-in type checks any receiver, not only a Python
 	instance's: ``str.__eq__(1, 1)'' is ``descriptor '__eq__' requires a 'str'
 	object but received a 'int''', and so is ``__eq__ = str.__eq__'' in an int

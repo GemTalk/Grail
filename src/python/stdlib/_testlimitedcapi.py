@@ -43,13 +43,11 @@ def object_hasattrstring(obj, name):
     except AttributeError:
         return 0
     except Exception as exc:
-        sys.unraisablehook(type('UnraisableHookArgs', (), {
-            'exc_type': type(exc), 'exc_value': exc,
-            'exc_traceback': exc.__traceback__,
-            'err_msg': 'Exception ignored in PyObject_HasAttrString(); consider '
-                       'using PyObject_HasAttrStringWithError(), '
-                       'PyObject_GetOptionalAttrString() or '
-                       'PyObject_GetAttrString()',
-            'object': None})())
+        sys.___writeUnraisable___(
+            exc,
+            'Exception ignored in PyObject_HasAttrString(); consider '
+            'using PyObject_HasAttrStringWithError(), '
+            'PyObject_GetOptionalAttrString() or '
+            'PyObject_GetAttrString()')
         return 0
     return 1
