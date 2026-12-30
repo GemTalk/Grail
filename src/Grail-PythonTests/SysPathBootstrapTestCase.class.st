@@ -55,6 +55,57 @@ SysPathBootstrapTestCase >> sysPath [
 ]
 
 { #category : 'Grail-Tests - sys.path bootstrap' }
+SysPathBootstrapTestCase >> testAModuleInTheScriptDirectoryMayBeShadowingAnother [
+	"CPython's ``consider renaming'' texts, for a module in the directory the
+	program put at sys.path[0] (#3582).  A name of a standard library module is
+	enough; any other name also needs the module's import to be running.  A
+	module elsewhere on sys.path gets neither."
+
+	| dir answer lines |
+	dir := self ensureFixtureDir: 'sysbootshadow'.
+	answer := self withSysPathRestoredDo: [
+		importlib @env1:___installScriptDir___: dir , '/app.py'.
+		self eval: 'import importlib, os, sys
+_d = "$TMP/sysbootshadow"
+_o = "$TMP/sysbootshadow_other"
+os.path.isdir(_o) or os.makedirs(_o)
+sys.path.insert(1, _o)
+_body = "import %s as m\ntry:\n    m.gone\nexcept AttributeError as e:\n    msg = str(e)\ntry:\n    from %s import gone\nexcept ImportError as e:\n    msg2 = str(e)\n"
+_out = []
+for _where, _n in ((_d, "sbs_mine"), (_d, "turtledemo"), (_o, "sbs_other")):
+    with open(_where + "/" + _n + ".py", "w") as f:
+        f.write(_body % (_n, _n))
+importlib.invalidate_caches()
+_prior = sys.modules.pop("turtledemo", None)
+try:
+    for _n in ("sbs_mine", "turtledemo", "sbs_other"):
+        _m = importlib.import_module(_n)
+        _out += [_m.msg, _m.msg2]
+        try:
+            _m.later
+        except AttributeError as e:
+            _out.append(str(e))
+finally:
+    for _n in ("sbs_mine", "turtledemo", "sbs_other"):
+        sys.modules.pop(_n, None)
+    if _prior is not None:
+        sys.modules["turtledemo"] = _prior
+"\n".join(_out).replace(_o, "<o>").replace(_d, "<d>")'].
+	lines := answer subStrings: Character lf.
+	self assert: lines size equals: 9.
+	self assert: (lines at: 1) equals: 'module ''sbs_mine'' has no attribute ''gone'' (consider renaming ''<d>/sbs_mine.py'' if it has the same name as a library you intended to import)'.
+	self assert: (lines at: 2) equals: 'cannot import name ''gone'' from ''sbs_mine'' (consider renaming ''<d>/sbs_mine.py'' if it has the same name as a library you intended to import)'.
+	self assert: (lines at: 3) equals: 'module ''sbs_mine'' has no attribute ''later'''.
+	self assert: (lines at: 4) equals: 'module ''turtledemo'' has no attribute ''gone'' (consider renaming ''<d>/turtledemo.py'' since it has the same name as the standard library module named ''turtledemo'' and prevents importing that standard library module)'.
+	self assert: (lines at: 5) equals: 'cannot import name ''gone'' from ''turtledemo'' (consider renaming ''<d>/turtledemo.py'' since it has the same name as the standard library module named ''turtledemo'' and prevents importing that standard library module)'.
+	self assert: (lines at: 6) equals: 'module ''turtledemo'' has no attribute ''later'' (consider renaming ''<d>/turtledemo.py'' since it has the same name as the standard library module named ''turtledemo'' and prevents importing that standard library module)'.
+	self assert: (lines at: 7) equals: 'partially initialized module ''sbs_other'' from ''<o>/sbs_other.py'' has no attribute ''gone'' (most likely due to a circular import)'.
+	self assert: (lines at: 8) equals: 'cannot import name ''gone'' from partially initialized module ''sbs_other'' (most likely due to a circular import) (<o>/sbs_other.py)'.
+	self assert: (lines at: 9) equals: 'module ''sbs_other'' has no attribute ''later'''
+
+]
+
+{ #category : 'Grail-Tests - sys.path bootstrap' }
 SysPathBootstrapTestCase >> testEnvVarReadsAnUnsetOrEmptyVariableAsNil [
 	"An exported-but-EMPTY variable must read as unset -- that is the shape a
 	shell leaves behind when a venv is deactivated, and treating it as a real

@@ -716,21 +716,24 @@ module >> ___globalStoreIsSessionLocal___ [
 { #category : 'Grail-Annotations' }
 module >> ___isInitializing___ [
 	"Is this module still being imported, its body running -- CPython's
-	_PyModuleSpec_IsInitializing?  An import cycle reads a module that way,
-	mid-body.  Only an IMPORT sets that flag (importlib._bootstrap's
-	_load_unlocked), so a __main__ is never initializing: CPython runs it with no
-	spec, or through runpy, which leaves the flag alone.  Grail's __main__ has a
-	spec and is on the stack ___bodyIsRunning___ reads, which is why the name is
-	asked.  A module with no spec -- one made by types.ModuleType -- is not
-	initializing either, whatever a module of its name is doing.  A loader's
-	exec_module is not on that stack; ___isLoadingSubmodule___: knows both."
+	_PyModuleSpec_IsInitializing, the truth of ``__spec__._initializing''?  An
+	import cycle reads a module that way, mid-body.  Only an import's first load
+	sets it (importlib class >> ___setInitializing___:to:): a reload, a
+	__main__ and a module with no spec are not initializing.  Any object can be
+	a __spec__, so a failed read of it answers false."
 
-	| spec name |
-	name := (self at: #'__name__' otherwise: '') asString.
-	name = '__main__' ifTrue: [^ false].
+	| spec |
 	spec := self dynamicInstVarAt: #'__spec__'.
 	(spec isNil or: [spec == ExecBlock ___pyNone___]) ifTrue: [^ false].
-	^ importlib ___isLoadingSubmodule___: name
+	"A spec no import has touched has no such attribute, and a miss costs more
+	than this probe."
+	(spec class == ModuleSpec and: [(spec dynamicInstVarAt: #'_initializing') isNil])
+		ifTrue: [^ false].
+	^ [(spec @env1:___pyAttrLoad___: #'_initializing') @env1:___isTruthy___]
+		on: AbstractException do: [:ex |
+			((ex isKindOf: AlmostOutOfStackError) or: [ex isKindOf: Notification])
+				ifTrue: [ex pass].
+			ex return: false]
 
 ]
 
@@ -882,26 +885,30 @@ module >> ___mayMarkDeletedDef___ [
 { #category : 'Grail-Annotations' }
 module >> ___missingAttrMessage___: aName moduleName: modName [
 	"CPython's message for a read of aName this module, named modName, does not
-	have (_Py_module_getattro_impl).  While the module's own import is running it
-	is partially initialized, and the message names its file when the spec gives
-	one (#3506).  Else a submodule whose body is still running is not on its
-	package yet, and the message says that (#3507).
+	have (_Py_module_getattro_impl).  A module in the running program's own
+	directory may be there under another module's name: one with a standard
+	library module's name is said to be, and any other while its import is
+	running (#3582).  Else while its import is running it is partially
+	initialized, and the message names its file when the spec gives one
+	(#3506).  Else a submodule whose body is still running is not on its package
+	yet, and the message says that (#3507)."
 
-	Not here: CPython's ``consider renaming'' text, for a module in the script's
-	own directory that may shadow another."
-
-	| nm attr origin |
+	| nm attr origin hint miss |
 	nm := modName asString.
 	attr := aName asString.
+	miss := 'module ''' , nm , ''' has no attribute ''' , attr , ''''.
+	origin := self ___specFileOrigin___.
+	hint := importlib ___shadowingHintFor___: nm origin: origin
+		initializing: [self ___isInitializing___].
+	hint isNil ifFalse: [^ miss , hint].
 	self ___isInitializing___ ifTrue: [
-		origin := self ___specFileOrigin___.
 		^ 'partially initialized module ''' , nm , ''''
 			, (origin isNil ifTrue: [''] ifFalse: [' from ''' , origin , ''''])
 			, ' has no attribute ''' , attr , ''' (most likely due to a circular import)'].
 	^ (importlib ___isLoadingSubmodule___: nm , '.' , attr)
 		ifTrue: ['cannot access submodule ''' , attr , ''' of module ''' , nm
 			, ''' (most likely due to a circular import)']
-		ifFalse: ['module ''' , nm , ''' has no attribute ''' , attr , '''']
+		ifFalse: [miss]
 
 ]
 

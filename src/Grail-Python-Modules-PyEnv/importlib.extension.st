@@ -560,7 +560,7 @@ importlib class >> ___importFromMiss___: aName of: aModule [
 	path is the spec's file, or else a module's __file__; there is none for an
 	object with no __spec__ (_PyEval_ImportFrom)."
 
-	| pkg sub file isModule |
+	| pkg sub file origin isModule |
 	pkg := [aModule @env1:___pyAttrLoad___: #'__name__']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	pkg == None ifTrue: [pkg := nil].
@@ -568,7 +568,8 @@ importlib class >> ___importFromMiss___: aName of: aModule [
 		sub := self lookupModule: (pkg @env0:asString @env0:, '.') @env0:, aName @env0:asString.
 		sub notNil ifTrue: [^ sub]].
 	isModule := aModule @env0:isKindOf: module.
-	file := isModule ifTrue: [aModule @env0:___specFileOrigin___] ifFalse: [nil].
+	origin := isModule ifTrue: [aModule @env0:___specFileOrigin___] ifFalse: [nil].
+	file := origin.
 	(file == nil and: [isModule]) ifTrue: [
 		file := [aModule @env1:___pyAttrLoad___: #'__spec__'.
 				aModule @env1:___pyAttrLoad___: #'__file__']
@@ -577,6 +578,7 @@ importlib class >> ___importFromMiss___: aName of: aModule [
 	^ ImportError @env0:___signalCannotImportName___: aName
 		from: (pkg ifNil: ['<unknown module name>'])
 		path: file
+		origin: origin
 		initializing: (isModule and: [aModule @env0:___isInitializing___])
 
 ]
@@ -950,10 +952,12 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	nothing there (#3507).  The removal is at the raise, before any handler
 	further out runs, as CPython's is; a notification is not a failure and
 	passes."
+	self @env0:___setInitializing___: aSpec to: true.
 	self @env0:registerModule: aName with: mod bindOnParent: false.
 	unloaded := false.
 	unload := [
 		unloaded := true.
+		self @env0:___setInitializing___: aSpec to: false.
 		self @env1:modules @env0:removeKey: aName ifAbsent: [].
 		self @env0:___clearSessionCachesFor___: aName].
 	loading := self @env0:___loadingSubmodules___.
@@ -964,7 +968,9 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 			unload @env0:value.
 			ex @env0:outer]]
 		@env0:ifCurtailed: [unloaded ifFalse: [unload @env0:value]]]
-		@env0:ensure: [loading @env0:remove: aName @env0:asString ifAbsent: []].
+		@env0:ensure: [
+			loading @env0:remove: aName @env0:asString ifAbsent: [].
+			self @env0:___setInitializing___: aSpec to: false].
 	now := (self @env1:lookupModule: aName) ifNil: [^ mod].
 	self @env0:___bindOnCurrentParent___: now named: aName.
 	^ now
@@ -1026,6 +1032,9 @@ importlib class >> ___loadNamespacePackage___: moduleName portions: dirs [
 			loader: nil
 			locations: (_NamespacePath @env0:name: moduleName portions: dirs))
 		on: moduleInstance.
+	"Its import has no body to run, and is over."
+	self @env0:___setInitializing___: (moduleInstance @env0:dynamicInstVarAt: #'__spec__')
+		to: false.
 	self @env0:registerModule: moduleName with: moduleInstance.
 	^ moduleInstance
 
@@ -2675,6 +2684,9 @@ importlib >> reload: aModule [
 	body's records are kept from its previous run until this one completes,
 	and a run that does not complete discards them, as a failed load does."
 	importlib @env0:___pushInitializingModule___: name.
+	"CPython's reload finds a new spec and runs the body without marking it
+	(#3582); here the module keeps its spec, so the import's mark comes off."
+	importlib @env0:___clearInitializing___: (aModule @env0:dynamicInstVarAt: #'__spec__').
 	[[module @env0:___withPersistentGlobalStores___: [aModule initialize]]
 		@env0:ifCurtailed: [importlib @env0:___discardBodyRecordsOf___: name]]
 			@env0:ensure: [

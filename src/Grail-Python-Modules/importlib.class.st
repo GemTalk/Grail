@@ -2979,6 +2979,15 @@ importlib class >> ___classMethodDictsWritten___: aClass in: aWrittenSet [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___clearInitializing___: aSpec [
+	"Leave aSpec without the mark ___setInitializing___:to: stores."
+
+	(aSpec class == ModuleSpec and: [(aSpec dynamicInstVarAt: #'_initializing') notNil])
+		ifTrue: [aSpec removeDynamicInstVar: #'_initializing']
+
+]
+
 { #category : 'Grail-Module Registry' }
 importlib class >> ___clearSessionCachesFor___: aName [
 	"Remove every SessionTemps entry that backs a ``SessionDict'' belonging
@@ -11256,6 +11265,31 @@ importlib class >> ___isOwnClassInstance___: aValue of: aModuleName [
 
 ]
 
+{ #category : 'Grail-Import Errors' }
+importlib class >> ___isPossiblyShadowing___: aPath [
+	"CPython's _PyModule_IsPossiblyShadowing: is aPath, a module's file or a
+	package's __init__.py, directly in the directory the running program put at
+	sys.path[0]?  That is the entry as it was when the program started
+	(___installSysPath0___:), whatever sys.path holds now.  ./grail runs a -c
+	string from a file of its own, in a directory of its own, and CPython's
+	entry for one is the current directory."
+
+	| home dir i |
+	aPath isNil ifTrue: [^ false].
+	home := (System gemEnvironmentVariable: 'GRAIL_ARGV0') = '-c'
+		ifTrue: [[(os @env1:instance) @env1:getcwd]
+			on: AbstractException do: [:ex | ex return: nil]]
+		ifFalse: [SessionTemps current at: #GrailSysScriptDir otherwise: nil].
+	home isNil ifTrue: [^ false].
+	dir := (aPath endsWith: '/__init__.py')
+		ifTrue: [aPath copyFrom: 1 to: aPath size - 12]
+		ifFalse: [aPath].
+	i := dir size.
+	[i > 0 and: [(dir at: i) ~= $/]] whileTrue: [i := i - 1].
+	^ i > 0 and: [(dir copyFrom: 1 to: i - 1) = home]
+
+]
+
 { #category : 'Grail-Selector Mangling' }
 importlib class >> ___isPythonIdentifier___: aString [
 	"Private to the mangling API: does aString look like a Python identifier?
@@ -11400,6 +11434,23 @@ importlib class >> ___isSessionLocalModule___: aModuleName [
 
 ]
 
+{ #category : 'Grail-Import Errors' }
+importlib class >> ___isStdlibModuleName___: aName [
+	"Is aName in sys.stdlib_module_names?  A program may have replaced or
+	deleted that, and then nothing is."
+
+	| names |
+	names := [(self @env1:modules) at: #'sys' otherwise: nil]
+		on: AbstractException do: [:ex | ex return: nil].
+	names isNil ifTrue: [^ false].
+	names := [names @env1:___dataGlobalAt___: #'stdlib_module_names']
+		on: AbstractException do: [:ex | ex return: nil].
+	((names isKindOf: frozenset) or: [names isKindOf: (Python at: #set)]) ifFalse: [^ false].
+	^ [(names @env1:__contains__: aName) == true]
+		on: AbstractException do: [:ex | ex return: false]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___isTrackedModule___: aName [
 	"Whether aName is a deployed-or-deployable Python module whose staleness
@@ -11539,7 +11590,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 
 	| moduleAst moduleClass moduleInstance
 	  srcString srcHash hashes hashState stateMap previousHash rebuiltInPlace imported buildChanged local rerun
-	  earlyEntry previousEntry previousRecord unload unloaded staleDefs rebound withheld |
+	  earlyEntry previousEntry previousRecord unload unloaded staleDefs rebound withheld importing |
 	"Both entry points must set the stack-error flavour: this is the path fixtures
 	 and the test harnesses take, and ___canonicalGenerationCheck___ is the path an
 	 ordinary import takes.  See ___ensureStackErrorFlavour___."
@@ -11873,6 +11924,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 	unloaded := false.
 	unload := [
 		unloaded := true.
+		self ___setInitializing___: importing to: false.
 		self ___discardBodyRecordsOf___: moduleName.
 		self removeModule: moduleName.
 		earlyEntry ifTrue: [
@@ -11909,6 +11961,12 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 		ifTrue: [self ___dropGlobalsNotRebound___: moduleInstance name: moduleName ast: moduleAst
 			path: pathString rebound: #() staleDefs: staleDefs]
 		ifFalse: [#()].
+	"Not a __main__, which CPython runs without an import; a re-run is always
+	one, and must write nothing."
+	importing := (moduleName ~= '__main__' and: [rerun not])
+		ifTrue: [moduleInstance dynamicInstVarAt: #'__spec__']
+		ifFalse: [nil].
+	self ___setInitializing___: importing to: true.
 	self ___pushInitializingModule___: moduleName.
 	self ___claimModuleInit___: moduleName.
 	self ___beginDepCollection___: moduleName.
@@ -11951,6 +12009,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: a
 			imported := self ___endDepCollection___: moduleName.
 			self ___finishBuiltClasses___: moduleName.
 			self ___popInitializingModule___.
+			self ___setInitializing___: importing to: false.
 			self ___releaseModuleInit___: moduleName.
 			"Registrations for this module's class methods that no class-build
 			statement consumed -- a module whose class bodies were compiled but
@@ -16762,6 +16821,41 @@ importlib class >> ___setAside___: aSelector of: aClass [
 		BoundMethod @env1:___grailPinSelector___: aSelector in: aClass].
 	(aClass includesSelector: shadow environmentId: 1)
 		ifTrue: [aClass @env1:___removeSelector: shadow environmentId: 1]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___setInitializing___: aSpec to: aBoolean [
+	"``spec._initializing = aBoolean'', which CPython's _load_unlocked stores
+	around an import's body: import errors read it (module >>
+	___isInitializing___), and so does code such as Django's import_string
+	(#3582).  A finder may answer a spec of any class.  A failed import clears
+	it at the raise, since an except clause's body runs before the frames below
+	it unwind."
+
+	(aSpec isNil or: [aSpec == ExecBlock ___pyNone___]) ifTrue: [^ self].
+	aSpec class == ModuleSpec
+		ifTrue: [aSpec dynamicInstVarAt: #'_initializing' put: aBoolean]
+		ifFalse: [(builtins @env1:instance) @env1:setattr: aSpec _: '_initializing' _: aBoolean]
+
+]
+
+{ #category : 'Grail-Import Errors' }
+importlib class >> ___shadowingHintFor___: aModuleName origin: aPath initializing: aBlock [
+	"CPython's `` (consider renaming ...)'' for the errors that a module lacks a
+	name, or nil.  A module whose file, aPath, is in the running program's own
+	directory was perhaps meant to be another one of its name: a standard
+	library module when that is a name of one, else, only while its import is
+	running (aBlock), some library."
+
+	(self ___isPossiblyShadowing___: aPath) ifFalse: [^ nil].
+	(self ___isStdlibModuleName___: aModuleName) ifTrue: [
+		^ ' (consider renaming ''' , aPath , ''' since it has the same name as the standard library module named '''
+			, aModuleName , ''' and prevents importing that standard library module)'].
+	^ aBlock value
+		ifTrue: [' (consider renaming ''' , aPath
+			, ''' if it has the same name as a library you intended to import)']
+		ifFalse: [nil]
 
 ]
 
