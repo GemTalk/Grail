@@ -13,8 +13,11 @@ While the exec itself runs, its body's frame, ``globals()`` and ``locals()``
 still answer the live view of the scope: the names the source binds are
 slots of the scope, and a store into the dict reaches a slot only at the next
 exec into it (#2622), so a store through ``globals()`` there has to go to the
-scope.  That, and a method of a class exec() made, which still reports no
-globals (#3505), are pinned in KNOWN_DIVERGENCES with CPython's answers.
+scope.  That is pinned in KNOWN_DIVERGENCES with CPython's answers.
+
+A method of a class exec() made reported no globals at all (#3505): it is
+compiled into its class, not into the exec'd code, and a frame looked only
+there.
 """
 
 import importlib.util
@@ -165,6 +168,111 @@ def _a_module_a_loader_built():
         shutil.rmtree(d, ignore_errors=True)
 
 
+METHODS = """
+class C:
+    def m(self):
+        return sys._getframe().f_globals
+    @classmethod
+    def c(cls):
+        return sys._getframe().f_globals
+    @staticmethod
+    def s():
+        return sys._getframe().f_globals
+    @property
+    def p(self):
+        return sys._getframe().f_globals
+    def nested(self):
+        def inner():
+            return sys._getframe().f_globals
+        return inner()
+    def lam(self):
+        return (lambda: sys._getframe().f_globals)()
+    def gen(self):
+        yield sys._getframe().f_globals
+    def up(self):
+        return caller()
+    def boom(self):
+        raise KeyError(marker)
+    def store(self):
+        sys._getframe().f_globals['stored'] = 1
+        return stored
+    class Inner:
+        def m(self):
+            return sys._getframe().f_globals
+
+
+def caller():
+    return sys._getframe(1).f_globals
+
+
+def make():
+    class Local:
+        def m(self):
+            return sys._getframe().f_globals
+    return Local
+"""
+
+
+def _methods():
+    g = {'sys': sys, 'marker': 2}
+    exec(METHODS, g)
+    o = g['C']()
+    return [o.m() is g, o.c() is g, o.s() is g, o.p is g, o.nested() is g,
+            o.lam() is g, next(o.gen()) is g, o.up() is g,
+            o.Inner().m() is g, g['make']()().m() is g]
+
+
+def _a_method_in_a_traceback():
+    g = {'sys': sys, 'marker': 2}
+    exec(METHODS, g)
+    try:
+        g['C']().boom()
+    except KeyError as e:
+        fr = e.__traceback__.tb_next.tb_frame
+        return [fr.f_globals is g, fr.f_code.co_name]
+
+
+def _a_store_through_a_method():
+    g = {'sys': sys}
+    exec(METHODS, g)
+    return [g['C']().store(), 'stored' in g]
+
+
+def _an_inherited_method():
+    """Each method has the globals of the class that defines it."""
+    g = {'sys': sys}
+    exec(METHODS, g)
+    h = {'sys': sys, 'C': g['C']}
+    exec("class D(C):\n    def d(self):\n        return sys._getframe().f_globals\n", h)
+
+    class Here(g['C']):
+        def here(self):
+            return sys._getframe().f_globals
+    return [h['D']().m() is g, h['D']().d() is h,
+            Here().m() is g, Here().here() is globals()]
+
+
+def _a_method_of_other_execs():
+    src = "class E:\n    def m(self):\n        return sys._getframe().f_globals\n"
+    g, l = {'sys': sys}, {}
+    exec(src, g, l)
+    m = types.ModuleType('exec_frame_globals_m2')
+    m.sys = sys
+    exec(src, m.__dict__)
+    return [l['E']().m() is g, m.E().m() is m.__dict__]
+
+
+def _a_method_called_while_the_exec_runs():
+    g = {'sys': sys}
+    exec("class R:\n"
+         "    def m(self):\n"
+         "        sys._getframe().f_globals['late'] = 5\n"
+         "        return sys._getframe().f_globals == globals()\n"
+         "same = R().m()\n"
+         "seen = late\n", g)
+    return [g['same'], g['seen'], g['late']]
+
+
 r['a live frame of a function exec defined'] = outcome(_live_frame)
 r['a store through that frame is in the dict'] = outcome(_store_through_the_frame)
 r['the same frame in a traceback'] = outcome(_traceback_frame)
@@ -179,6 +287,12 @@ r['a lambda eval made'] = outcome(_eval)
 r['three arguments: the globals, and the locals in f_locals'] = outcome(_three_arguments)
 r["a __name__ stamped from the globals"] = outcome(_a_name_stamped_from_the_globals)
 r['a module a loader built and exec ran'] = outcome(_a_module_a_loader_built)
+r['the methods of a class exec made'] = outcome(_methods)
+r['a method in a traceback'] = outcome(_a_method_in_a_traceback)
+r['a store through a method is in the dict'] = outcome(_a_store_through_a_method)
+r['an inherited method has its own class\'s globals'] = outcome(_an_inherited_method)
+r['a method of three arguments, and of a module\'s __dict__'] = outcome(_a_method_of_other_execs)
+r['a method called while the exec runs'] = outcome(_a_method_called_while_the_exec_runs)
 
 
 EXPECTED = {
@@ -196,6 +310,12 @@ EXPECTED = {
     'three arguments: the globals, and the locals in f_locals': [True, True, True],
     'a __name__ stamped from the globals': ['named', 'named'],
     'a module a loader built and exec ran': [True, "raise KeyError('k')"],
+    'the methods of a class exec made': [True, True, True, True, True, True, True, True, True, True],
+    'a method in a traceback': [True, 'boom'],
+    'a store through a method is in the dict': [1, True],
+    "an inherited method has its own class's globals": [True, True, True, True],
+    "a method of three arguments, and of a module's __dict__": [True, True],
+    'a method called while the exec runs': [True, 5, 5],
 }
 
 
@@ -207,16 +327,9 @@ def mismatches():
 
 # -- pinned: what Grail still answers differently ---------------------------
 
-def _a_method_of_a_class_exec_made():
-    g = {'sys': sys}
-    exec("class C:\n    def m(self):\n        return sys._getframe().f_globals\n", g)
-    return g['C']().m() is g
-
-
 pinned = {
     'the exec body: f_globals, globals() and locals()': outcome(_the_exec_body),
     'the exec body in a traceback': outcome(_the_exec_body_in_a_traceback),
-    'a method of a class exec made': outcome(_a_method_of_a_class_exec_made),
 }
 
 KNOWN_DIVERGENCES = {
@@ -226,9 +339,6 @@ KNOWN_DIVERGENCES = {
     'the exec body: f_globals, globals() and locals()': [False, False, False],
     # CPython: True.  The frame is built while the exec runs, so it has the same view.
     'the exec body in a traceback': False,
-    # CPython: True.  The method is compiled into the class, not the doit, and its frame
-    # derives no module from '<string>' (#3505).
-    'a method of a class exec made': False,
 }
 
 
