@@ -85,6 +85,11 @@ jobs:
   # each test-main shard checks again as its first step, and the first one of
   # a stale run to get a runner cancels the rest.
   #
+  # And a stale run whose shards had all started by then has no step left to
+  # check, so the second step here cancels the OLDER runs whose groups are gone.
+  # It is the rebuild that makes them stale, and the rebuild starts this job.
+  # It never fails the job: the run it is in is live and has to go on.
+  #
   # Merge queue only: on pull_request, schedule and workflow_dispatch the job
   # is SKIPPED, so it costs no runner, and the jobs that need it run anyway
   # because their `if:` accepts a skipped queue-current.  Their default
@@ -107,6 +112,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/cancel_stale_merge_group.sh
+      - name: Cancel older runs whose merge groups are gone
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/cancel_stale_merge_group.sh --others
 
   # Self-tests for the shell tooling CI itself depends on -- no container, no
   # stone, ~seconds.  The conformance gate decides whether a scoreboard delta is
