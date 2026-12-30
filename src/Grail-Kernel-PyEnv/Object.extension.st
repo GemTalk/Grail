@@ -22023,8 +22023,18 @@ Object >> ___pyBuiltinSubclassInit___: positional kw: keywords new: hasNew [
 	inherited __init__ lenient about the leftover constructor args __new__
 	already consumed (test_list test_keywords_in_subclass's subclass_with_new
 	passes newarg=... which __new__ handled); when false, list()'s strict
-	arity applies (at most one positional iterable, no keyword arguments)."
+	arity applies (at most one positional iterable, no keyword arguments).
 
+	An __init__ INHERITED from a Python class is the only one CPython runs, and
+	the caller runs it next; the built-in's runs if that one calls it.  Both
+	ran, so ``class K(I): pass'' over ``class I(list)'' with an ``__init__(self,
+	x, y)'' was refused two arguments, and with ``__init__(self, x)'' it was
+	filled from x (#2832).  Only for list and set: complex's value is made by
+	CPython's __new__ whatever __init__ says, and FileIO has no __init__ for a
+	subclass's to call, so it is opened below."
+
+	(((self @env0:isKindOf: OrderedCollection) or: [self @env0:isKindOf: set])
+		and: [self @env0:class ___grailInheritsPythonInit___]) ifTrue: [^ self].
 	(self @env0:isKindOf: OrderedCollection) ifTrue: [
 		hasNew ifFalse: [
 			(keywords @env0:notNil and: [keywords @env0:isEmpty @env0:not]) ifTrue: [
