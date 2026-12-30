@@ -16801,16 +16801,26 @@ importlib class >> ___shiftGrailPosMap___: aMapComment by: delta after: aPositio
 importlib class >> ___sourceHashNowOf___: aName [
 	"The sha1 of aName's source as it is on disk NOW, memoised per session by
 	path (each file is hashed at most once per session, however many
-	dependents ask), or nil when no source file can be found."
+	dependents ask), or nil when no source file can be found.
 
-	| inst path |
+	The committed __file__ is where the module was when it was deployed.  One
+	that is relative (committed before #1254) or no longer there says nothing
+	about the module an import finds now, so the name is resolved, as the
+	module's own check does.  Without that, every module importing it read as
+	changed and was rebuilt, in every session."
+
+	| inst path hash |
 	(self ___grailNeedsNamespaceOf___: aName) ifTrue: [
 		^ self ___grailInNamespaceOf___: aName do: [self ___sourceHashNowOf___: aName]].
 	inst := self ___canonicalModules___ at: aName asString otherwise: nil.
 	path := inst isNil ifTrue: [nil] ifFalse: [inst dynamicInstVarAt: #'__file__'].
-	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: aName asString].
-	path isNil ifTrue: [^ nil].
-	^ self ___sourceHashNowOfPath___: path
+	(path isNil or: [path == None]) ifFalse: [
+		((path isKindOf: CharacterCollection) and: [(path beginsWith: '/') not])
+			ifFalse: [
+				hash := self ___sourceHashNowOfPath___: path.
+				hash isNil ifFalse: [^ hash]]].
+	path := self @env1:___moduleNameToPath___: aName asString.
+	^ path isNil ifTrue: [nil] ifFalse: [self ___sourceHashNowOfPath___: path]
 
 ]
 

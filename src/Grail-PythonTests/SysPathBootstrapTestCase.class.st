@@ -171,15 +171,31 @@ SysPathBootstrapTestCase >> testPythonPathIsEmptyWhenUnset [
 ]
 
 { #category : 'Grail-Tests - sys.path bootstrap' }
-SysPathBootstrapTestCase >> testPythonPathSplitsOnColonsDroppingEmptiesAndDuplicates [
-	"$PYTHONPATH is a colon-separated list.  An EMPTY component means the cwd
-	in CPython; Grail's resolver skips an empty entry outright, so it is
-	dropped rather than carried as a no-op.  A repeated directory is dropped
-	too -- sys.path is searched linearly."
+SysPathBootstrapTestCase >> testPythonPathMakesARelativeEntryAbsolute [
+	"CPython makes each component absolute and normalised, and an empty one the
+	current directory, before the program can change directory (#1254):
+	``PYTHONPATH=./app:../y::/laned/a/../b/ python3'' run in /tmp/x answers
+	/tmp/x/app, /tmp/y, /tmp/x and /laned/b."
+
+	| s dir |
+	s := self sysInstance.
+	dir := self eval: 'import os
+os.path.realpath("' , (self ensureFixtureDir: 'sysbootpp') , '")'.
+	self withEnv: 'PYTHONPATH' value: './app:../sysbootpp::/laned/a/../b/:app' do: [
+		self withCwd: dir do: [
+			self assert: (s @env1:___grailPythonPathDirs___) asArray
+				equals: { dir , '/app'. dir. '/laned/b' }]]
+
+]
+
+{ #category : 'Grail-Tests - sys.path bootstrap' }
+SysPathBootstrapTestCase >> testPythonPathSplitsOnColonsDroppingDuplicates [
+	"$PYTHONPATH is a colon-separated list.  A repeated directory is dropped --
+	sys.path is searched linearly."
 
 	| s |
 	s := self sysInstance.
-	self withEnv: 'PYTHONPATH' value: '/laned/a::/laned/b:/laned/a' do: [
+	self withEnv: 'PYTHONPATH' value: '/laned/a:/laned/b:/laned/a' do: [
 		self assert: (s @env1:___grailPythonPathDirs___) asArray
 			equals: #('/laned/a' '/laned/b')]
 
