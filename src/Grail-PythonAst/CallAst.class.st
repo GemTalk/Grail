@@ -5816,14 +5816,20 @@ CallAst >> ___readsAsClassBodySiblingCall___ [
 	bound by now -- which the class build makes as an UnboundMethod on the
 	class under construction, run non-virtually with the first argument as
 	the receiver (``__add__, __radd__ = _operator_fallbacks(_add, ...)'')?
-	Both the text and the IR backend (#classBodySiblingCall) test it here."
+	Both the text and the IR backend (#classBodySiblingCall) test it here.
+
+	Not from a function scope inside the class body, which does not see the
+	class's names: a def under a class-body ``if'', ``try'', ``for'' or ``with''
+	is emitted inline, inside this window, and so are a lambda and a
+	comprehension (#3564)."
 
 	^ (self class inClassBodyValueEmit)
 		and: [(function isKindOf: NameAst)
+		and: [function ___inNestedScopeWithinClassBody___ not
 		and: [self class classFunctionNames notNil
 		and: [(self class classFunctionNames includes: function id asSymbol)
 		and: [self class classBodyBoundNames isNil
-			or: [self class classBodyBoundNames includes: function id asSymbol]]]]]
+			or: [self class classBodyBoundNames includes: function id asSymbol]]]]]]
 
 ]
 
