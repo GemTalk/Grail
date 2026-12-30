@@ -853,7 +853,7 @@ PyGeneratorBase >> ___methodCode___ [
 	the first gi_code read of every generator -- each ``await'' of a
 	@types.coroutine generator reads it (asyncio.sleep(0)).  A method is
 	replaced, not changed, when its def is recompiled, so a stale entry is
-	never found; a miss (a generator expression) is remembered as false."
+	never found, and a miss is remembered as false."
 
 	| home name memo byName code |
 	codeFunction @env0:isNil ifFalse: [^ nil].
@@ -865,6 +865,8 @@ PyGeneratorBase >> ___methodCode___ [
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	(name @env0:isKindOf: CharacterCollection) ifFalse: [^ nil].
 	name := name @env0:asString.
+	"No def is named ``<...>'': a generator expression's code is its own."
+	(name @env0:isEmpty @env0:or: [(name @env0:at: 1) @env0:= $<]) ifTrue: [^ nil].
 	memo := SessionTemps @env0:current @env0:at: #GrailGeneratorMethodCodes otherwise: nil.
 	memo @env0:isNil ifTrue: [
 		memo := IdentityKeyValueDictionary @env0:new.
