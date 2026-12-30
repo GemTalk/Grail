@@ -64,7 +64,8 @@ CmpOpAst >> printSmalltalkOn: aStream left: left rightList: right rhsTemp: rhsNa
 	clearing the chain's temps (CompareAst >> ___chainTempClearing___).  The
 	left operand is the shared temp and the receiver, so it is on the stack
 	before the argument runs, and the argument clears the temps first:
-	``(___1 ___cmpLt___: (true ifTrue: [___1 := nil. (c)]))'', inlined."
+	``(___1 ___cmpLt___: ((___1 := nil) ifNil: [(c)]))'', inlined: the
+	clearing answers nil, so the block always runs."
 
 	| opStream sel helper |
 	aStream nextPut: $(.
@@ -87,7 +88,7 @@ CmpOpAst >> printSmalltalkOn: aStream left: left rightList: right rhsTemp: rhsNa
 		aClearingOrNil
 			ifNil: [right first printSmalltalkWithParenthesisOn: aStream]
 			ifNotNil: [:clear |
-				aStream nextPutAll: '(true ifTrue: ['; nextPutAll: clear; nextPutAll: '. '.
+				aStream nextPutAll: '((' ; nextPutAll: clear; nextPutAll: ') ifNil: ['.
 				right first printSmalltalkWithParenthesisOn: aStream.
 				aStream nextPutAll: '])'].
 	] ifFalse: [

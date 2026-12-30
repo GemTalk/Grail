@@ -124,14 +124,11 @@ CompareAst >> ___emitIRChainFrom___: i on: aBuilder [
 					(i > 1 and: [(self ___irOpIsMembershipAt___: i) not])
 						ifTrue: [
 							"The operand is the RECEIVER, already read when the
-							argument runs: ``(true ifTrue: [t := nil. <c>]
-							ifFalse: [nil])'', inlined, clears it first."
+							argument runs: ``((t := nil) ifNil: [<c>])'', inlined,
+							clears it first."
 							aBuilder
-								ifValue: aBuilder trueLit
-								then: [
-									aBuilder add: (self ___emitIRClearTempsOn___: aBuilder).
-									aBuilder add: ((comparatorList at: i) ___emitIRValueOn___: aBuilder)]
-								else: [aBuilder add: aBuilder nilLit]]
+								ifNilValue: (self ___emitIRClearTempsOn___: aBuilder)
+								then: [aBuilder add: ((comparatorList at: i) ___emitIRValueOn___: aBuilder)]]
 						ifFalse: [(comparatorList at: i) ___emitIRValueOn___: aBuilder]]
 				ifFalse: [aBuilder
 					assign: leaf
@@ -239,7 +236,7 @@ CompareAst >> ___emitSmalltalkOn___: aStream [
 	"Chained: a < b < c ->
 
 	    (((a) ___cmpLt___: (___1 := b)) ifTrue: [((___1) ___cmpLt___:
-	        (true ifTrue: [___1 := nil. (c)]))] ifFalse: [___1 := nil. false])
+	        ((___1 := nil) ifNil: [(c)]))] ifFalse: [___1 := nil. false])
 
 	The inlined ``and:'' it was, with the chain's temps cleared on every way
 	out of it.  A middle operand lives in a method temp so that it is
