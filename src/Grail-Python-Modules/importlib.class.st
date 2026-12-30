@@ -19032,12 +19032,20 @@ importlib class >> registerModule: aName with: aModule bindOnParent: bindNow [
 	and the import's loader class, which importlib.machinery names
 	SourceFileLoader (#3041): the import gives every source module one before
 	any .py has run, so, as with ModuleSpec, the facade takes this class rather
-	than defining a second one."
+	than defining a second one.
+	Each name is stored only when the module does not already hold that
+	value.  A session that binds the deployed importlib registers its
+	COMMITTED instance, and re-storing the same four values wrote it and its
+	four associations: a bare ``import importlib'' left the session needing a
+	commit (#3586), as ___bind:onParent:as: once did for a dotted import."
 	(aName = 'importlib') ifTrue: [
-		[aModule @env0:at: #'_ModuleSpec' put: self ___moduleSpecClass___.
-		aModule @env0:at: #'ModuleSpec' put: self ___moduleSpecClass___.
-		aModule @env0:at: #'_NamespacePath' put: _NamespacePath.
-		aModule @env0:at: #'_SourceFileLoader' put: PySourceFileLoader]
+		[| spec |
+		spec := self ___moduleSpecClass___.
+		{#'_ModuleSpec' -> spec. #'ModuleSpec' -> spec.
+		 #'_NamespacePath' -> _NamespacePath.
+		 #'_SourceFileLoader' -> PySourceFileLoader} do: [:each |
+			(aModule @env0:at: each key otherwise: nil) == each value
+				ifFalse: [aModule @env0:at: each key put: each value]]]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]].
 	"``__doc__'' -- the module's own docstring, copied from the class-side
 	``___pyModuleDoc___'' the compiler stamped at build time.  Here, beside the
