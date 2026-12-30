@@ -19,48 +19,80 @@
 # hasattr(signal, 'alarm') armed an alarm that never fired and waited for it:
 # test_socket's sendall-interrupted tests block forever on a full socket.
 
-SIGABRT = 6
-SIGALRM = 14
-SIGBUS = 10
-SIGCHLD = 20
-SIGCONT = 19
-SIGFPE = 8
+from sys import platform as _platform
+
+# The numbers Darwin and Linux share.  SIGIOT is SIGABRT's alias.
 SIGHUP = 1
-SIGILL = 4
 SIGINT = 2
-SIGKILL = 9
-SIGPIPE = 13
 SIGQUIT = 3
+SIGILL = 4
+SIGTRAP = 5
+SIGABRT = 6
+SIGIOT = 6
+SIGFPE = 8
+SIGKILL = 9
 SIGSEGV = 11
-SIGSTOP = 17
+SIGPIPE = 13
+SIGALRM = 14
 SIGTERM = 15
-SIGTSTP = 18
 SIGTTIN = 21
 SIGTTOU = 22
-SIGUSR1 = 30
-SIGUSR2 = 31
-SIGWINCH = 28
-# The rest of Darwin's 1..31, so every number valid_signals() answers is a
-# Signals member, as it is under CPython.  SIGIOT is SIGABRT's alias.
-SIGTRAP = 5
-SIGIOT = 6
-SIGEMT = 7
-SIGSYS = 12
-SIGURG = 16
-SIGIO = 23
 SIGXCPU = 24
 SIGXFSZ = 25
 SIGVTALRM = 26
 SIGPROF = 27
-SIGINFO = 29
+SIGWINCH = 28
+
+# The ones each numbers its own way, as Popen.send_signal hands them to the
+# system.  There was one table, Darwin's, so on Linux a SIGUSR1 was sent as 30,
+# SIGPWR (#3628).
+if _platform == 'linux':
+    SIGBUS = 7
+    SIGUSR1 = 10
+    SIGUSR2 = 12
+    SIGSTKFLT = 16
+    SIGCHLD = 17
+    SIGCLD = 17
+    SIGCONT = 18
+    SIGSTOP = 19
+    SIGTSTP = 20
+    SIGURG = 23
+    SIGIO = 29
+    SIGPOLL = 29
+    SIGPWR = 30
+    SIGSYS = 31
+    SIGRTMIN = 34
+    SIGRTMAX = 64
+    NSIG = 65
+    # glibc keeps these two for its threads: they are in no set, and
+    # sigaction(2) and raise(3) refuse them.
+    _RESERVED = frozenset((32, 33))
+    # The signals whose default action (SIG_DFL) discards them; every other
+    # signal's ends or stops the process.
+    _DISCARDED_BY_DEFAULT = frozenset((SIGCHLD, SIGCONT, SIGURG, SIGWINCH))
+else:
+    SIGEMT = 7
+    SIGBUS = 10
+    SIGSYS = 12
+    SIGURG = 16
+    SIGSTOP = 17
+    SIGTSTP = 18
+    SIGCONT = 19
+    SIGCHLD = 20
+    SIGIO = 23
+    SIGINFO = 29
+    SIGUSR1 = 30
+    SIGUSR2 = 31
+    NSIG = 32
+    _RESERVED = frozenset()
+    _DISCARDED_BY_DEFAULT = frozenset(
+        (SIGCHLD, SIGCONT, SIGURG, SIGIO, SIGWINCH, SIGINFO))
 
 SIG_DFL = 0
 SIG_IGN = 1
 
 from operator import index as _index
 from _grail_session import SessionDict as _SessionDict
-
-NSIG = 32
 
 # The handlers this session has set, by number.  CPython's table belongs to
 # the process; this one belongs to the session.  It cannot be a plain dict:
@@ -93,8 +125,8 @@ def signal(signalnum, handler):
     if not callable(handler) and handler not in (SIG_IGN, SIG_DFL):
         raise TypeError("signal handler must be signal.SIG_IGN, "
                         "signal.SIG_DFL, or a callable object")
-    # sigaction(2) refuses these two, and CPython reports its errno.
-    if signalnum in (SIGKILL, SIGSTOP):
+    # sigaction(2) refuses these, and CPython reports its errno.
+    if signalnum in (SIGKILL, SIGSTOP) or signalnum in _RESERVED:
         raise OSError(22, 'Invalid argument')
     old = _handler(signalnum)
     _handlers[signalnum] = handler
@@ -103,12 +135,6 @@ def signal(signalnum, handler):
 
 def getsignal(signalnum):
     return _handler(_signal_number(signalnum))
-
-
-# The signals whose default action (SIG_DFL) discards them, as Darwin's
-# sigaction(2) lists them; every other signal's ends or stops the process.
-_DISCARDED_BY_DEFAULT = frozenset(
-    (SIGCHLD, SIGCONT, SIGURG, SIGIO, SIGWINCH, SIGINFO))
 
 
 def raise_signal(signalnum, /):
@@ -131,7 +157,7 @@ def raise_signal(signalnum, /):
         raise OverflowError("Python int too large to convert to C int")
     if signalnum == 0:
         return None
-    if signalnum < 0 or signalnum >= NSIG:
+    if signalnum < 0 or signalnum >= NSIG or signalnum in _RESERVED:
         raise OSError(22, 'Invalid argument')
     handler = _handler(signalnum)
     if not callable(handler):
@@ -197,7 +223,7 @@ def default_int_handler(signum, frame):
 _DESCRIPTIONS = {
     SIGHUP: 'Hangup', SIGINT: 'Interrupt', SIGQUIT: 'Quit',
     SIGILL: 'Illegal instruction', SIGTRAP: 'Trace/breakpoint trap',
-    SIGABRT: 'Aborted', SIGEMT: 'EMT trap', SIGFPE: 'Floating point exception',
+    SIGABRT: 'Aborted', SIGFPE: 'Floating point exception',
     SIGKILL: 'Killed', SIGBUS: 'Bus error', SIGSEGV: 'Segmentation fault',
     SIGSYS: 'Bad system call', SIGPIPE: 'Broken pipe', SIGALRM: 'Alarm clock',
     SIGTERM: 'Terminated', SIGURG: 'Urgent I/O condition',
@@ -206,9 +232,18 @@ _DESCRIPTIONS = {
     SIGTTOU: 'Stopped (tty output)', SIGIO: 'I/O possible',
     SIGXCPU: 'CPU time limit exceeded', SIGXFSZ: 'File size limit exceeded',
     SIGVTALRM: 'Virtual timer expired', SIGPROF: 'Profiling timer expired',
-    SIGWINCH: 'Window changed', SIGINFO: 'Information request',
+    SIGWINCH: 'Window changed',
     SIGUSR1: 'User defined signal 1', SIGUSR2: 'User defined signal 2',
 }
+if _platform == 'linux':
+    _DESCRIPTIONS[SIGSTKFLT] = 'Stack fault'
+    _DESCRIPTIONS[SIGPWR] = 'Power failure'
+    for _number in range(SIGRTMIN, SIGRTMAX + 1):
+        _DESCRIPTIONS[_number] = 'Real-time signal %d' % (_number - SIGRTMIN)
+    del _number
+else:
+    _DESCRIPTIONS[SIGEMT] = 'EMT trap'
+    _DESCRIPTIONS[SIGINFO] = 'Information request'
 
 
 def strsignal(signalnum):
@@ -236,7 +271,7 @@ def set_wakeup_fd(fd, /, *, warn_on_full_buffer=True):
 
 
 def valid_signals():
-    return set(range(1, NSIG))
+    return set(range(1, NSIG)) - _RESERVED
 
 
 # CPython's _signal functions are built-in, so test_signal's
