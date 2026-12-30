@@ -334,7 +334,14 @@ PyGeneratorBase >> ___codeObjectOrSignal___: anAttrName [
 	and inspect masks flags off it repeatedly.  With no thunk there is no def
 	to describe, so the read raises the same AttributeError an object without
 	the attribute would, named for the SPELLING the caller used (gi_code /
-	cr_code / ag_code)."
+	cr_code / ag_code).
+
+	It is the function's own __code__ whenever that can be found -- from the
+	function block for a def compiled to a block (___functionCode___), from
+	its class's code table for one compiled to a method (___methodCode___) --
+	because CPython's gi_code IS f.__code__, and the body's frame reports
+	that object too.  The thunk's own code, which agrees with it field by
+	field, is the answer only when neither is found."
 
 	codeObject @env0:ifNil: [
 		codeThunk @env0:ifNil: [
@@ -342,7 +349,8 @@ PyGeneratorBase >> ___codeObjectOrSignal___: anAttrName [
 				('''' @env0:, (bytes ___pyTypeNameOf___: self)
 					@env0:, ''' object has no attribute '''
 					@env0:, anAttrName @env0:, '''')].
-		codeObject := self ___functionCode___ @env0:ifNil: [codeThunk @env0:value]].
+		codeObject := self ___functionCode___ @env0:ifNil: [
+			self ___methodCode___ @env0:ifNil: [codeThunk @env0:value]]].
 	^ codeObject
 
 ]
@@ -431,8 +439,8 @@ PyGeneratorBase >> ___frameCode___ [
 	function (___adoptFunction___:), so it says which code it is.
 
 	A def compiled to a METHOD answers nil: its frame already finds the
-	function's code from its home, which IS the def, and the code: form's
-	gi_code is a second object.  Read through the memoized gi_code, so a
+	function's code from its home, which IS the def, and its gi_code is that
+	same object (___methodCode___).  Read through the memoized gi_code, so a
 	frame walk builds nothing after the first."
 
 	| code |
@@ -816,6 +824,41 @@ PyGeneratorBase >> ___isRealIterator___: anObject [
 	(defining @env0:name @env0:asString @env0:= 'PythonInstance') ifTrue: [
 		^ (anObject ___classAttrDunder___: #'__next__') @env0:notNil].
 	^ true
+
+]
+
+{ #category : 'Grail-Private' }
+PyGeneratorBase >> ___methodCode___ [
+	"The __code__ of the def that made this generator when that def is
+	compiled to a METHOD -- at module level, in a class body, a classmethod or
+	staticmethod -- or nil.
+
+	Such a def sends withBlock:name:qualname:code:, and its function's
+	__code__ is the entry its class's code table holds for it, which is also
+	what the body's frame reports (BaseException class >>
+	___realCodeForMethod___:name:).  The thunk built a second code object that
+	agreed with it field for field, so ``g.gi_code is f.__code__'' was false
+	(#3560).
+
+	The def's method is the HOME of the code thunk: the thunk is a literal
+	block of that method, and the generator keeps it for its whole life, so
+	the lookup works before, during and after the body runs.  The name has to
+	be the def's: a generator expression's thunk is a block of the method
+	AROUND it, whose code is not the generator's.  And a generator that
+	records a function (a def compiled to a block) is never answered from a
+	method: its home is the enclosing def."
+
+	| home name |
+	codeFunction @env0:isNil ifFalse: [^ nil].
+	codeThunk @env0:isNil ifTrue: [^ nil].
+	home := [codeThunk @env0:method @env0:homeMethod]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	home @env0:isNil ifTrue: [^ nil].
+	name := [self @env0:dynamicInstVarAt: #'__name__']
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+	(name @env0:isKindOf: CharacterCollection) ifFalse: [^ nil].
+	^ [BaseException @env0:___realCodeForMethod___: home name: name @env0:asString]
+		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
 
 ]
 

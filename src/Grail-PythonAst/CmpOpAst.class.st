@@ -45,12 +45,26 @@ CmpOpAst >> ___cmpHelperFor___: sel [
 
 { #category : 'Grail-other' }
 CmpOpAst >> printSmalltalkOn: aStream left: left rightList: right rhsTemp: rhsName lhsTemp: lhsName [
+
+	^ self printSmalltalkOn: aStream left: left rightList: right
+		rhsTemp: rhsName lhsTemp: lhsName clearing: nil
+
+]
+
+{ #category : 'Grail-other' }
+CmpOpAst >> printSmalltalkOn: aStream left: left rightList: right rhsTemp: rhsName lhsTemp: lhsName clearing: aClearingOrNil [
 	"For the rich comparison operators, route through object>>___cmpXx___: (a
 	per-op helper doing a DIRECT dunder send + NotImplemented check) so an
 	explicit ``return NotImplemented'' from a forward comparison dunder triggers
 	the reflected op / identity instead of leaking the NotImplemented singleton
 	into the enclosing boolean context.  ``is''/``is not'' and any other
-	operator keep the bare send."
+	operator keep the bare send.
+
+	aClearingOrNil is given for the LAST comparison of a chain: an expression
+	clearing the chain's temps (CompareAst >> ___chainTempClearing___).  The
+	left operand is the shared temp and the receiver, so it is on the stack
+	before the argument runs, and the argument clears the temps first:
+	``(___1 ___cmpLt___: (true ifTrue: [___1 := nil. (c)]))'', inlined."
 
 	| opStream sel helper |
 	aStream nextPut: $(.
@@ -70,7 +84,12 @@ CmpOpAst >> printSmalltalkOn: aStream left: left rightList: right rhsTemp: rhsNa
 		ifFalse: [aStream nextPutAll: ' '; nextPutAll: helper; nextPutAll: ' '].
 
 	right size == 1 ifTrue: [
-		right first printSmalltalkWithParenthesisOn: aStream.
+		aClearingOrNil
+			ifNil: [right first printSmalltalkWithParenthesisOn: aStream]
+			ifNotNil: [:clear |
+				aStream nextPutAll: '(true ifTrue: ['; nextPutAll: clear; nextPutAll: '. '.
+				right first printSmalltalkWithParenthesisOn: aStream.
+				aStream nextPutAll: '])'].
 	] ifFalse: [
 		aStream nextPutAll: '(' , rhsName , ' := '.
 		right first printSmalltalkOn: aStream.
