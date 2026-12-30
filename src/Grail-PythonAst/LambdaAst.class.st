@@ -867,6 +867,11 @@ LambdaAst >> ___snapshotFreeVariableNames___ [
 						mentioned remove: n]]].
 		child := node.
 		node := node parent].
+	"And ``__class__'' when the body calls ``super()'' or reads ``__class__''
+	inside a class: the class body's cell, which the walk skips (#3151)."
+	((free includes: #'__class__') not
+		and: [CallAst ___closesOverClassCell___: self])
+			ifTrue: [free add: #'__class__'].
 	^ free asSortedCollection: [:a :b |
 		(a asString @env1:___codePointCompare___: b asString) <= 0]
 
