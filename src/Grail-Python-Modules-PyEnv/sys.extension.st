@@ -1982,13 +1982,15 @@ sys >> initialize_runtime_info [
 	by SysTestCase >> testBuiltinModuleNamesAreTheSmalltalkModules, which
 	derives the set the way importlib class >> lookupModule: finds them: a
 	module class in the Python dictionary under its own module name, not
-	shadowed by a .py file and not one of the C shim's extension stand-ins.
+	shadowed by a .py file.  The C shim's modules (_sre, _bisect, ...) are among
+	them, as _sre is in every CPython and the others are in one built so: they
+	have no file of their own, and their spec says built-in (#3603).
 	It used to name eight modules, two of which (fractions, importlib) are .py
 	files, so BuiltinImporter and _imp.is_builtin refused zlib, json and every
 	other module whose own spec says built-in (#3448)."
 	self @env0:at: #builtin_module_names put: (tuple @env0:withAll: {
-		'_grail_openssl'. '_json'. '_random'. '_socket'. '_subprocess'.
-		'_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
+		'_bisect'. '_crc32c'. '_grail_openssl'. '_json'. '_random'.
+		'_shimtest'. '_socket'. '_sre'. '_statistics'. '_subprocess'. '_thread'. '_weakref'. 'builtins'. 'cmath'. 'copyreg'. 'datetime'.
 		'enum'. 'functools'. 'gc'. 'gemstone'. 'grail'. 'html'. 'io'. 'math'.
 		'numbers'. 'os'. 'secrets'. 'struct'. 'sys'. 'time'. 'unicode_names'.
 		'warnings'. 'zlib'}).
