@@ -1,5 +1,30 @@
 Extension { #name : 'WeakReference' }
 
+{ #category : 'Grail-Weak-finalization' }
+WeakReference class >> ___callBack___: aCallback with: aReference [
+	"Call the Python callback of aReference, whose referent has died: CPython's
+	handle_callback (Objects/weakrefobject.c).  What it raises cannot propagate
+	into the code the collection interrupted, or out of gc.collect().  It goes
+	to sys.unraisablehook in CPython's words: the message names the callback,
+	and there is no object."
+
+	^ [aCallback ___pyCallValue___: { aReference } kw: nil]
+		@env0:on: AbstractException
+		do: [:ex |
+			((ex @env0:isKindOf: AlmostOutOfStack)
+				or: [ex @env0:isKindOf: AlmostOutOfStackError])
+					ifTrue: [ex @env0:pass].
+			(sys instance)
+				___callUnraisableHook___: (BaseException @env0:___payloadOf___: ex)
+				object: nil
+				errMsg: ('Exception ignored while calling weakref callback '
+					@env0:, ([(builtins instance repr: aCallback) @env0:asString]
+						@env0:on: AbstractException
+						do: [:reprEx | reprEx @env0:return: '<unprintable object>'])).
+			ex @env0:return: nil]
+
+]
+
 { #category : 'Grail-Error Messages' }
 WeakReference class >> ___cannotReferenceMessageFor: anObject [
 
@@ -82,15 +107,13 @@ WeakReference class >> __new__: anObject [
 { #category : 'Grail-Weak-Python' }
 WeakReference class >> __new__: anObject _: aCallback [
 	"weakref.ref(obj, callback) — create a weak reference whose callback runs
-	 when obj is reclaimed. The Python callable (an ExecBlock taking
-	 (positional, kwargs)) is wrapped in a 1-arg Smalltalk block so #mourn's
-	 simple `callback value: self` invocation routes through Python's
-	 (positional, kwargs) calling convention."
+	 when obj is reclaimed.  aCallback is any Python callable; the block here
+	 is what the holder evaluates (___callBack___:with:)."
 
 	aCallback == None ifTrue: [^self __new__: anObject].
 	self ___refuseUnreferenceable___: anObject.
 	^self @env0:on: anObject
-		callback: [:r | aCallback @env0:value: (Array @env0:with: r) value: nil]
+		callback: [:r | WeakReference ___callBack___: aCallback with: r]
 
 ]
 
