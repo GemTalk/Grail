@@ -281,7 +281,8 @@ check('methods use the slots', outcome(lambda: SetsInInit(1, 2).total()), 4)
 check('__init__ is refused too', outcome(InitSetsOther),
       "AttributeError: 'InitSetsOther' object has no attribute 'q' and no __dict__ "
       "for setting new attributes")
-check('unset', outcome(lambda: If().a),
+# CPython names the class in full, except in __main__.
+check('unset', outcome(lambda: If().a).replace(__name__ + '.', ''),
       "AttributeError: 'If' object has no attribute 'a'")
 
 
