@@ -152,10 +152,9 @@ CI runs it on `main` every six hours if anything has merged since the last run
    the merge queue runs both, so a text-only failure ejects the PR and restarts
    every group behind it. A local `GRAIL_IR_CODEGEN=0` run over an IR install
    does not cover it: the deployed stdlib is still IR-compiled, and the Mac has
-   no native code. Push a throwaway branch whose `isolated-classes.yml` sets
-   `GRAIL_IR_CODEGEN=0`, dispatch it with `-f classes="..."`, and delete the
-   branch after. Name only `PythonTestCase` subclasses, or the run reads
-   INCOMPLETE.
+   no native code. About 10 minutes on one runner:
+   `gh workflow run isolated-classes.yml --ref <branch> -f arm=text -f classes="FooTestCase"`.
+   Name only `PythonTestCase` subclasses, or the run reads INCOMPLETE.
 
 **A full run on a branch is for an unusually risky change**: a new GemStone
 version, or a redesign of how calls or classes compile. Use CI
