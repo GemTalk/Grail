@@ -104,11 +104,12 @@ os class >> ___fdCallouts [
 	The key is VERSIONED, and bumped when a callout is added (v2: fsync, v3:
 	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename, v8: recv
 	and recvfrom, v9: pipe, dup2
-	and poll), so a session that cached the older table does not answer
+	and poll, v10: kill, killpg, waitpid, waitid, getppid, getpgrp, getpgid
+	and getsid), so a session that cached the older table does not answer
 	nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v9'
+		@env0:at: #'Grail_os_fd_callouts_v10'
 		ifAbsentPut: [ | lib d |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -152,6 +153,22 @@ os class >> ___fdCallouts [
 				result: #'int64' args: #(#'ptr')).
 			d @env0:at: #sysconf put: (CCallout @env0:library: lib name: 'sysconf'
 				result: #'int64' args: #(#'int32')).
+			d @env0:at: #kill put: (CCallout @env0:library: lib name: 'kill'
+				result: #'int32' args: #(#'int32' #'int32')).
+			d @env0:at: #killpg put: (CCallout @env0:library: lib name: 'killpg'
+				result: #'int32' args: #(#'int32' #'int32')).
+			d @env0:at: #waitpid put: (CCallout @env0:library: lib name: 'waitpid'
+				result: #'int32' args: #(#'int32' #'ptr' #'int32')).
+			d @env0:at: #waitid put: (CCallout @env0:library: lib name: 'waitid'
+				result: #'int32' args: #(#'int32' #'uint32' #'ptr' #'int32')).
+			d @env0:at: #getppid put: (CCallout @env0:library: lib name: 'getppid'
+				result: #'int32' args: #()).
+			d @env0:at: #getpgrp put: (CCallout @env0:library: lib name: 'getpgrp'
+				result: #'int32' args: #()).
+			d @env0:at: #getpgid put: (CCallout @env0:library: lib name: 'getpgid'
+				result: #'int32' args: #(#'int32')).
+			d @env0:at: #getsid put: (CCallout @env0:library: lib name: 'getsid'
+				result: #'int32' args: #(#'int32')).
 			d @env0:at: #uname put: (CCallout @env0:library: lib name: 'uname'
 				result: #'int32' args: #(#'ptr')).
 			"mode_t is 16 bits on Darwin and 32 on Linux; umask: masks both ways."
@@ -421,6 +438,41 @@ os class >> ___utsnameFieldLength [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os class >> ___waitNumbers___ [
+	"<sys/wait.h>'s numbers on this platform."
+
+	^ self ___waitNumbersDarwin___: self ___isDarwin
+
+]
+
+{ #category : 'Grail-Process Management' }
+os class >> ___waitNumbersDarwin___: isDarwin [
+	"<sys/wait.h>'s numbers.  The platform is an ARGUMENT, as
+	___openFlagsDarwin:arch:'s is, so a test can ask for either's.  options is
+	the mask waitpid(2) accepts; the rest is EINVAL.  Linux's has __WALL and
+	__WCLONE's neighbour __WNOTHREAD, which CPython does not name."
+
+	| d |
+	d := SymbolKeyValueDictionary @env0:new.
+	d @env0:at: #WNOHANG put: 1.
+	d @env0:at: #WUNTRACED put: 2.
+	d @env0:at: #WEXITED put: 4.
+	isDarwin
+		ifTrue: [
+			d @env0:at: #WCONTINUED put: 16.
+			d @env0:at: #WNOWAIT put: 32.
+			d @env0:at: #WSTOPPED put: 8.
+			d @env0:at: #options put: 16r13]
+		ifFalse: [
+			d @env0:at: #WCONTINUED put: 8.
+			d @env0:at: #WNOWAIT put: 16r1000000.
+			d @env0:at: #WSTOPPED put: 2.
+			d @env0:at: #options put: 16r6000000B].
+	^ d
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___applyChmod___: aPath mode: aMode [
 	"Set aPath's permission bits to aMode and answer None.  The one place that
@@ -556,6 +608,27 @@ os >> ___callFspath___: anObject [
 		^ TypeError ___signal___: 'expected str, bytes or os.PathLike object, not '
 			@env0:, (anObject ___pyTypeNameForError___) @env0:asString].
 	^ bound ___pyCallValue___: #() kw: nil
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___childrenFor___: pid [
+	"The children waitpid(pid) waits for: those subprocess made that nobody has
+	reaped.  pid is the child's own, or -1 for any, 0 for this process's group,
+	or a group negated.
+
+	Darwin has forgotten the group of a child that has ended; it is taken to
+	be the one every child starts in, this process's own."
+
+	| children group |
+	children := PyHostProcess ___children___ @env0:asArray.
+	pid @env0:= -1 ifTrue: [^ children].
+	pid @env0:> 0 ifTrue: [
+		^ children @env0:select: [:each | each ___pid___ @env0:= pid]].
+	group := pid @env0:= 0 ifTrue: [self getpgrp] ifFalse: [pid @env0:negated].
+	^ children @env0:select: [:each |
+		(self ___libc: #getpgid with: { each ___pid___ } ifFail: [:errno | self getpgrp])
+			@env0:= group]
 
 ]
 
@@ -758,6 +831,26 @@ os >> ___errnoPreventingUnlinkOf: path [
 	((entryStat @env0:isKindOf: GsFileStat) and: [entryStat @env0:isDirectory])
 		ifTrue: [^ self @env0:class ___errnoOfUnlinkingADirectory].
 	^ 0
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___exitStatusOf___: pid [
+	"The wait status of the child pid once it has ended, LEAVING it to be
+	reaped; nil while it runs, or when it is not a child.
+
+	Darwin answers a stopped child here too, though only WEXITED is asked for."
+
+	| event how what |
+	event := self ___waitEvent___: pid
+		for: ((self ___waitOption___: #WEXITED) @env0:bitOr: (self ___waitOption___: #WNOWAIT)).
+	event == nil ifTrue: [^ nil].
+	how := event @env0:at: 1.
+	what := event @env0:at: 2.
+	how @env0:= 1 ifTrue: [^ (what @env0:bitAnd: 255) @env0:bitShift: 8].
+	how @env0:= 2 ifTrue: [^ what].
+	how @env0:= 3 ifTrue: [^ what @env0:bitOr: 128].
+	^ nil
 
 ]
 
@@ -1315,6 +1408,23 @@ os >> ___octalString___: anInteger [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> ___onlyArgument___: aName in: positional kw: kwargs for: aFunctionName [
+	"The one argument of a function that takes it by position or by keyword."
+
+	| given |
+	given := positional @env0:size @env0:+ (kwargs == nil ifTrue: [0] ifFalse: [kwargs @env0:size]).
+	given @env0:> 1 ifTrue: [
+		^ TypeError ___signal___: (aFunctionName @env0:, '() takes at most 1 argument ('
+			@env0:, given @env0:printString @env0:, ' given)')].
+	(kwargs ~~ nil @env0:and: [kwargs @env0:size @env0:= 1 @env0:and: [(kwargs @env0:includesKey: aName) @env0:not]])
+		ifTrue: [
+			^ TypeError ___signal___: (aFunctionName @env0:, '() got an unexpected keyword argument '''
+				@env0:, (kwargs @env0:keys @env0:asArray @env0:at: 1) @env0:asString @env0:, '''')].
+	^ self ___requiredArgument: aName at: 1 in: positional kw: kwargs for: aFunctionName
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___parentDirectoryOf: path [
 	"The directory an entry at path is created in: '.' for a bare name."
@@ -1373,6 +1483,18 @@ os >> ___primPath___: aPath [
 	((aPath @env0:isKindOf: ByteArray) or: [aPath isKindOf: PyStrSurrogate])
 		ifFalse: [^ aPath].
 	^ Utf8 @env0:withBytes: (self ___pathBytes___: aPath)
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___refuseGroupSignal___: signum [
+	"A handler set with signal.signal is not the process's own -- the gem keeps
+	those -- so a signal to a group the gem is in would do whatever the GEM
+	does with it, which for most is to end the session."
+
+	^ NotImplementedError ___signal___: ('signal ' @env0:, signum @env0:printString
+		@env0:, ' would go to every process of a group that this one is in, '
+		@env0:, 'which in Grail is the gem; it is not sent')
 
 ]
 
@@ -1607,6 +1729,19 @@ os >> ___shellQuote___: aString [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> ___signal___: signum reachesThisProcessIn: target [
+	"Whether signum, sent to target -- a process group (0, or negated), or -1
+	for every process -- would reach this process.  Signal 0 sends nothing, and
+	a number there is no signal for is kill(2)'s to refuse."
+
+	(signum @env0:between: 1 and: (self @env0:class ___isDarwin ifTrue: [31] ifFalse: [64]))
+		ifFalse: [^ false].
+	^ (target @env0:= 0) @env0:or: [(target @env0:= -1) @env0:or: [
+		target @env0:= (self getpgrp) @env0:negated]]
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___signalDirectoryNotCreated: path [
 	"Raise what CPython's os.mkdir raises: the errno's own OSError subclass,
@@ -1794,6 +1929,24 @@ os >> ___statOrSignal___: path isLstat: isLstat [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> ___stoppedStatusOf___: pid options: options [
+	"The wait status of a child that has stopped or gone on since it was last
+	asked about, when options want to know; else nil."
+
+	| event |
+	(options @env0:bitAnd: (self ___waitOption___: #WUNTRACED)) @env0:= 0 ifFalse: [
+		event := self ___waitEvent___: pid for: (self ___waitOption___: #WSTOPPED).
+		(event ~~ nil @env0:and: [(event @env0:at: 1) @env0:= 5]) ifTrue: [
+			^ ((event @env0:at: 2) @env0:bitShift: 8) @env0:bitOr: 127]].
+	(options @env0:bitAnd: (self ___waitOption___: #WCONTINUED)) @env0:= 0 ifFalse: [
+		event := self ___waitEvent___: pid for: (self ___waitOption___: #WCONTINUED).
+		(event ~~ nil @env0:and: [(event @env0:at: 1) @env0:= 6]) ifTrue: [
+			^ self @env0:class ___isDarwin ifTrue: [16r137F] ifFalse: [16rFFFF]]].
+	^ nil
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___utimePair___: aValue name: aName integersOnly: intsOnly [
 	"Validate the (atime, mtime) pair os.utime was handed, with CPython's
@@ -1824,6 +1977,47 @@ os >> ___utimePair___: aValue name: aName integersOnly: intsOnly [
 					TypeError ___signal___: ('argument must be int or float, not '
 						@env0:, (bytes ___pyTypeNameOf___: each))]]].
 	^ aValue
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___waitEvent___: pid for: events [
+	"What waitid(2) says of the child pid without waiting: { how. what }, how
+	being 1 for exited, 2 killed, 3 killed with a core dump, 5 stopped and 6
+	continued, and what the exit code or the signal; or nil when none of events
+	has happened, or pid is not a child."
+
+	| info how |
+	info := CByteArray @env0:gcMalloc: 128.
+	info @env0:memset: 0 from: 0 to: 127.
+	self ___libc: #waitid
+		with: { 1. pid. info. events @env0:bitOr: 1 }
+		ifFail: [:errno | ^ nil].
+	how := info @env0:int32At: 8.
+	how @env0:= 0 ifTrue: [^ nil].
+	^ { how. info @env0:int32At: (self @env0:class ___isDarwin ifTrue: [20] ifFalse: [24]) }
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___waitOption___: aName [
+	^ self @env0:class ___waitNumbers___ @env0:at: aName
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___waitOtherChild___: pid options: options [
+	"waitpid(2) without waiting, for a child subprocess did not make -- C code
+	loaded into the gem may have forked one.  Answers (pid, status), or nil
+	while there is nothing to tell; raises ChildProcessError when pid is no
+	child at all."
+
+	| status got |
+	status := CByteArray @env0:gcMalloc: 4.
+	status @env0:int32At: 0 put: 0.
+	got := self ___libc: #waitpid with: { pid. status. options @env0:bitOr: 1 }.
+	got @env0:= 0 ifTrue: [^ nil].
+	^ tuple @env0:withAll: { got. status @env0:int32At: 0 }
 
 ]
 
@@ -2233,6 +2427,12 @@ os >> _get_exports_list: aModule [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> _getpgid: positional kw: kwargs [
+	^ self getpgid: (self ___onlyArgument___: 'pid' in: positional kw: kwargs for: 'getpgid')
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> _listdir: positional kw: kwargs [
 	"os.listdir([path]) — list directory contents. 0-arg uses cwd."
@@ -2534,6 +2734,12 @@ os >> _utime: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> _waitstatus_to_exitcode: positional kw: kwargs [
+	^ self waitstatus_to_exitcode: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'waitstatus_to_exitcode')
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> _walk: positional kw: kwargs [
 	"os.walk(top, topdown=True, onerror=None, followlinks=False) -- the
@@ -2576,6 +2782,48 @@ os >> _walk: positional kw: kwargs [
 		onerror: onerror
 		followlinks: (linksAreFiles @env0:not and: [followlinks ___isTruthy___])
 		linksAreFiles: linksAreFiles
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _WEXITSTATUS: positional kw: kwargs [
+	^ self WEXITSTATUS: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'WEXITSTATUS')
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _WIFCONTINUED: positional kw: kwargs [
+	^ self WIFCONTINUED: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'WIFCONTINUED')
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _WIFEXITED: positional kw: kwargs [
+	^ self WIFEXITED: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'WIFEXITED')
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _WIFSIGNALED: positional kw: kwargs [
+	^ self WIFSIGNALED: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'WIFSIGNALED')
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _WIFSTOPPED: positional kw: kwargs [
+	^ self WIFSTOPPED: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'WIFSTOPPED')
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _WSTOPSIG: positional kw: kwargs [
+	^ self WSTOPSIG: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'WSTOPSIG')
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _WTERMSIG: positional kw: kwargs [
+	^ self WTERMSIG: (self ___onlyArgument___: 'status' in: positional kw: kwargs for: 'WTERMSIG')
 
 ]
 
@@ -2946,6 +3194,22 @@ os >> getmtime: aPath [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> getpgid: pid [
+	"os.getpgid(pid) -- pid's process group; 0 is this process."
+
+	^ self ___libc: #getpgid with: { self ___asCInt: pid }
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getpgrp [
+	"os.getpgrp() -- this process's group."
+
+	^ self ___libc: #getpgrp with: #()
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 os >> getpid [
 	"os.getpid() — the current process id, i.e. this gem's OS process.
@@ -2957,6 +3221,22 @@ os >> getpid [
 	single scratch file."
 
 	^ System @env0:gemProcessId
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getppid [
+	"os.getppid() -- the process that started this gem."
+
+	^ self ___libc: #getppid with: #()
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> getsid: pid [
+	"os.getsid(pid) -- pid's session; 0 is this process."
+
+	^ self ___libc: #getsid with: { self ___asCInt: pid }
 
 ]
 
@@ -2976,6 +3256,8 @@ os >> getuid [
 { #category : 'Grail-Initialization' }
 os >> initialize [
 	self @env0:at: #name put: 'posix'.
+	#(#WNOHANG #WUNTRACED #WCONTINUED #WNOWAIT #WEXITED #WSTOPPED) @env0:do: [:each |
+		self @env0:at: each put: (self ___waitOption___: each)].
 	self @env0:at: #sep put: '/'.
 	self @env0:at: #pathsep put: ':'.
 	self @env0:at: #curdir put: '.'.
@@ -3109,6 +3391,46 @@ os >> isfile: aPath [
 	st := self ___statOrNilOfPathOrDescriptor___: aPath.
 	st @env0:isNil ifTrue: [^ false].
 	^ (st @env0:mode @env0:bitAnd: 16rF000) @env0:= 16r8000
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> kill: pid _: signum [
+	"os.kill(pid, signal).
+
+	To this process it is signal.raise_signal, as CPython's runs the Python
+	handler before it returns: the gem's own handlers are not Python's, and the
+	real signal would go to them."
+
+	| target number |
+	target := self ___asCInt: pid.
+	number := signum ___asIndex___.
+	(number @env0:between: -16r8000000000000000 and: 16r7FFFFFFFFFFFFFFF) ifFalse: [
+		^ OverflowError ___signal___: 'Python int too large to convert to C ssize_t'].
+	"(int)signal, as posixmodule.c passes it on."
+	number := ((number @env0:+ 16r80000000) @env0:bitAnd: 16rFFFFFFFF) @env0:- 16r80000000.
+	target @env0:= (self getpid) ifTrue: [
+		(importlib ___runtimeModule___: '_signal') raise_signal: number.
+		^ None].
+	(self ___signal___: number reachesThisProcessIn: target)
+		ifTrue: [^ self ___refuseGroupSignal___: number].
+	self ___libc: #kill with: { target. number }.
+	^ None
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> killpg: pgid _: signum [
+	"os.killpg(pgid, signal).  Group 1 is every process on Linux, where
+	killpg(1) is kill(-1)."
+
+	| group number |
+	group := self ___asCInt: pgid.
+	number := self ___asCInt: signum.
+	(self ___signal___: number reachesThisProcessIn: group @env0:negated)
+		ifTrue: [^ self ___refuseGroupSignal___: number].
+	self ___libc: #killpg with: { group. number }.
+	^ None
 
 ]
 
@@ -3730,6 +4052,67 @@ os >> utime: aPath _: times [
 
 ]
 
+{ #category : 'Grail-Built-in Functions' }
+os >> wait [
+	"os.wait() -- waitpid(-1, 0): the next child to end."
+
+	^ self waitpid: -1 _: 0
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> waitpid: pid _: options [
+	"os.waitpid(pid, options) -- (pid, status) of a child that has ended, which
+	is then forgotten.
+
+	The children are GsHostProcess's, and it has to be the one to reap them: it
+	kills the child of a process it has not seen end when that object is
+	collected, and by then the number may be another process's.  So the status
+	is read without reaping (___exitStatusOf___:) and PyHostProcess reaps.  For
+	the same reason waitpid(-1) looks at the children this session made rather
+	than asking for whichever child ended.
+
+	Waiting is a poll with a pause, so that the other Python threads run
+	(___awaitPipe___:for: says why)."
+
+	| which opts pause children got status |
+	which := self ___asCInt: pid.
+	opts := self ___asCInt: options.
+	(opts @env0:bitAnd: (self ___waitOption___: #options)) @env0:= opts
+		ifFalse: [^ self ___signalErrno: 22].
+	pause := 1.
+	[true] @env0:whileTrue: [
+		children := self ___childrenFor___: which.
+		children @env0:isEmpty ifTrue: [
+			which @env0:> 0 ifFalse: [^ self ___signalErrno: 10 ].
+			status := self ___waitOtherChild___: which options: opts.
+			status == nil ifFalse: [^ status]].
+		children @env0:do: [:each |
+			got := each ___pid___.
+			status := each ___waitStatus___: opts.
+			status == nil ifFalse: [^ tuple @env0:withAll: { got. status }]].
+		(opts @env0:bitAnd: 1) @env0:= 0 ifFalse: [^ tuple @env0:withAll: #(0 0)].
+		(Delay @env0:forMilliseconds: pause) @env0:wait.
+		pause := (pause @env0:* 2) @env0:min: 8]
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> waitstatus_to_exitcode: status [
+	"os.waitstatus_to_exitcode(status) -- the exit code, or the negated number
+	of the signal that ended the process."
+
+	| s |
+	s := self ___asCInt: status.
+	(self WIFEXITED: s) ifTrue: [^ self WEXITSTATUS: s].
+	(self WIFSIGNALED: s) ifTrue: [^ (self WTERMSIG: s) @env0:negated].
+	(self WIFSTOPPED: s) ifTrue: [
+		^ ValueError ___signal___: ('process stopped by delivery of signal '
+			@env0:, (self WSTOPSIG: s) @env0:printString)].
+	^ ValueError ___signal___: ('invalid wait status: ' @env0:, s @env0:printString)
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> walk: aTop [
 	"os.walk(top) -- 1-arg fast path.  Delegates to _walk:kw:."
@@ -3743,6 +4126,71 @@ os >> walk: aTop _: topdown [
 	"os.walk(top, topdown) -- 2-arg fast path.  Delegates to _walk:kw:."
 
 	^ self _walk: { aTop. topdown } kw: nil
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> WCOREDUMP: status [
+	"os.WCOREDUMP(status) -- whether the process left a core dump."
+
+	| s |
+	s := self ___asCInt: status.
+	^ (s @env0:bitAnd: 128) @env0:~= 0
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> WEXITSTATUS: status [
+	"os.WEXITSTATUS(status) -- the exit code."
+
+	| s |
+	s := self ___asCInt: status.
+	^ (s @env0:bitShift: -8) @env0:bitAnd: 255
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> WIFCONTINUED: status [
+	"os.WIFCONTINUED(status) -- whether the process went on after a stop."
+
+	| s |
+	s := self ___asCInt: status.
+	^ self @env0:class ___isDarwin
+		ifTrue: [((s @env0:bitAnd: 127) @env0:= 127) @env0:and: [(s @env0:bitShift: -8) @env0:= 19]]
+		ifFalse: [s @env0:= 16rFFFF]
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> WIFEXITED: status [
+	"os.WIFEXITED(status) -- whether the process exited."
+
+	| s |
+	s := self ___asCInt: status.
+	^ (s @env0:bitAnd: 127) @env0:= 0
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> WIFSIGNALED: status [
+	"os.WIFSIGNALED(status) -- whether a signal ended the process."
+
+	| s |
+	s := self ___asCInt: status.
+	^ ((s @env0:bitAnd: 127) @env0:between: 1 and: 126)
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> WIFSTOPPED: status [
+	"os.WIFSTOPPED(status) -- whether a signal stopped the process.  Darwin's <sys/wait.h>
+	tells a stop from a continue by the signal, Linux's by the whole word."
+
+	| s |
+	s := self ___asCInt: status.
+	^ self @env0:class ___isDarwin
+		ifTrue: [((s @env0:bitAnd: 127) @env0:= 127) @env0:and: [(s @env0:bitShift: -8) @env0:~= 19]]
+		ifFalse: [(s @env0:bitAnd: 255) @env0:= 127]
 
 ]
 
@@ -3765,5 +4213,27 @@ os >> write: fd _: data [
 	(self ___waitsOnPipe___: n for: 4) ifTrue: [^ self ___writePipe___: n contents: contents].
 	^ self ___libc: #write
 		with: { n. CByteArray @env0:withAll: contents nullTerminate: false. contents @env0:size }
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> WSTOPSIG: status [
+	"os.WSTOPSIG(status) -- the signal that stopped the process."
+
+	| s |
+	s := self ___asCInt: status.
+	^ self @env0:class ___isDarwin
+		ifTrue: [s @env0:bitShift: -8]
+		ifFalse: [(s @env0:bitShift: -8) @env0:bitAnd: 255]
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> WTERMSIG: status [
+	"os.WTERMSIG(status) -- the signal that ended the process."
+
+	| s |
+	s := self ___asCInt: status.
+	^ s @env0:bitAnd: 127
 
 ]

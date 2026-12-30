@@ -256,7 +256,23 @@ class _PipeWriter:
         return self._closed
 
 
+# The handles of Popen objects that were collected with the child still running,
+# as CPython's _active: the next Popen reaps those that have ended since.
+_active = []
+
+
+def _cleanup():
+    for handle in _active[:]:
+        if handle.___poll___() is not None:
+            try:
+                _active.remove(handle)
+            except ValueError:
+                pass
+
+
 class Popen:
+    _handle = None
+
     __class_getitem__ = classmethod(type(list[int]))  # types.GenericAlias, as CPython's
 
     def __init__(self, args, bufsize=-1, executable=None,
@@ -272,6 +288,8 @@ class Popen:
             _unsupported("pass_fds")
         if start_new_session:
             _unsupported("start_new_session")
+
+        _cleanup()
 
         self.args = args
         self.returncode = None
@@ -309,6 +327,8 @@ class Popen:
 
         self._handle = _backend().spawn(argv, cwd, env_pairs,
                                         [in_mode, out_mode, err_mode])
+        # Asked for now: the handle forgets it once the child is reaped.
+        self.pid = self._handle.___pid___()
 
         self.stdin = _PipeWriter(self, self._text, encoding, errors) \
             if in_mode == _M_PIPE else None
@@ -331,10 +351,6 @@ class Popen:
         if executable is not None:
             argv = [executable] + argv[1:]
         return argv
-
-    @property
-    def pid(self):
-        return self._handle.___pid___()
 
     def poll(self):
         rc = self._handle.___poll___()
@@ -394,6 +410,16 @@ class Popen:
 
     def kill(self):
         self._handle.___kill___()
+
+    def __del__(self):
+        # CPython warns (ResourceWarning) when the child is still running.
+        # Here the object is collected some time later, in whatever code is
+        # running then, so the warning would name the wrong place.
+        handle = self._handle
+        if handle is None or handle.___poll___() is not None:
+            return
+        handle.___abandon___()
+        _active.append(handle)
 
     def __enter__(self):
         return self

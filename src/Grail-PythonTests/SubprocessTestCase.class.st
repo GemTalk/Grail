@@ -30,9 +30,8 @@ SubprocessTestCase >> testAbsolutePathBypassesSearch [
 
 { #category : 'Grail-Tests - Signals' }
 SubprocessTestCase >> testKillReportsNegativeSignal [
-	"CPython reports a signal death as the negated signal number.  SIGKILL is
-	not something GsHostProcess can send (killChild is SIGTERM only), so the
-	wrapper shells out to kill(1) -- see ___signal___."
+	"CPython reports a signal death as the negated signal number.  Both are
+	sent with kill(2) -- see ___signal___."
 
 	self assert: (self eval: 'import subprocess
 p = subprocess.Popen(["sleep", "30"])
