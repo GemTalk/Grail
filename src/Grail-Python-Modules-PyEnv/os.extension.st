@@ -189,11 +189,12 @@ os class >> ___fdCallouts [
 	and recvfrom, v9: pipe, dup2
 	and poll, v10: kill, killpg, waitpid, waitid, getppid, getpgrp, getpgid
 	and getsid, v11: confstr, pathconf and fpathconf, v12: chdir and getcwd, v13: the ones from
-	chflags to ttyname_r below), so a session
+	chflags to ttyname_r below, v14: the ones from getgroups to tcgetpgrp),
+	so a session
 	that cached the older table does not answer nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v13'
+		@env0:at: #'Grail_os_fd_callouts_v14'
 		ifAbsentPut: [ | lib d more |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -234,6 +235,8 @@ os class >> ___fdCallouts [
 					#fchmodat #int32 #(#int32 #ptr #uint32 #int32)
 					#fstatvfs #int32 #(#int32 #ptr)
 					#mknod #int32 #(#ptr #uint32 #uint64)
+					#preadv2 #int64 #(#int32 #ptr #int32 #int64 #int32)
+					#pwritev2 #int64 #(#int32 #ptr #int32 #int64 #int32)
 					#statvfs #int32 #(#ptr #ptr))])
 				@env0:, #(
 					#chown #int32 #(#ptr #uint32 #uint32)
@@ -247,7 +250,18 @@ os class >> ___fdCallouts [
 					#mkfifo #int32 #(#ptr #uint32)
 					#sync #void #()
 					#truncate #int32 #(#ptr #int64)
-					#ttyname_r #int32 #(#int32 #ptr #uint64)).
+					#ttyname_r #int32 #(#int32 #ptr #uint64)
+					#getgroups #int32 #(#int32 #ptr)
+					#getgrouplist #int32 #(#ptr #uint32 #ptr #ptr)
+					#getloadavg #int32 #(#ptr #int32)
+					#getlogin_r #int32 #(#ptr #uint64)
+					#getpriority #int32 #(#int32 #uint32)
+					#pread #int64 #(#int32 #ptr #uint64 #int64)
+					#pwrite #int64 #(#int32 #ptr #uint64 #int64)
+					#sched_get_priority_max #int32 #(#int32)
+					#sched_get_priority_min #int32 #(#int32)
+					#sched_yield #int32 #()
+					#tcgetpgrp #int32 #(#int32)).
 			1 @env0:to: more @env0:size by: 3 do: [:i |
 				d @env0:at: (more @env0:at: i) put: (CCallout @env0:library: lib
 					name: (more @env0:at: i) @env0:asString
@@ -909,6 +923,16 @@ os >> ___awaitPipe___: n for: events [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___bufferSequence___: anObject for: aName [
+	"The buffers readv and its kin are given, which must be a sequence."
+
+	(BaseExceptionGroup ___isPySequence___: anObject) ifFalse: [
+		^ TypeError ___signal___: aName @env0:, ' arg 2 must be a sequence'].
+	^ tuple __new__: anObject
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___callFspath___: anObject [
 	"anObject.__fspath__(), looked up on its TYPE as CPython's PyOS_FSPath
@@ -1488,6 +1512,29 @@ os >> ___fstatOrSignal___: aDescriptor [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___gather___: buffers [
+	"The bytes of buffers, one after another."
+
+	| stream |
+	stream := AppendStream @env0:on: ByteArray @env0:new.
+	buffers @env0:do: [:each | stream @env0:nextPutAll: (ByteArray ___bytesOfBuffer___: each)].
+	^ stream @env0:contents
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___groups___: aBuffer count: count [
+	"A list of the gid_t values in aBuffer."
+
+	| groups |
+	groups := list @env0:new.
+	0 @env0:to: count @env0:- 1 do: [:i |
+		groups @env0:add: (aBuffer @env0:uint32At: i @env0:* 4)].
+	^ groups
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___hasNul___: aPath [
 	"Does a str or bytes path contain a NUL?  Anything else answers false and
@@ -1508,6 +1555,18 @@ os >> ___idCall: aName [
 	cannot fail (POSIX: ``always successful''), so there is no errno to read."
 
 	^ (self @env0:class ___idCallouts @env0:at: aName @env0:asSymbol) @env0:callWith: #()
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___iovec___: aBuffer size: count [
+	"A struct iovec of one part, aBuffer."
+
+	| iovec |
+	iovec := CByteArray @env0:gcMalloc: 16.
+	iovec @env0:uint64At: 0 put: aBuffer @env0:memoryAddress.
+	iovec @env0:uint64At: 8 put: count.
+	^ iovec
 
 ]
 
@@ -1798,6 +1857,16 @@ os >> ___libc: aName with: anArray ifFail: aBlock [
 		@env0:callWith: anArray errno: errno.
 	result @env0:= -1 ifTrue: [^ aBlock @env0:value: (errno @env0:at: 1)].
 	^ result
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> ___libcAnswer: aName with: anArray [
+	"The answer of a call whose -1 may be a result: it failed only if errno says
+	so."
+
+	^ self ___libc: aName with: anArray
+		ifFail: [:errno | errno @env0:= 0 ifTrue: [-1] ifFalse: [self ___signalErrno: errno]]
 
 ]
 
@@ -2104,6 +2173,22 @@ os >> ___pathOfType___: aPath for: aFunctionName arg: anArgName accepting: anAcc
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___pread___: n count: count at: offset flags: flags [
+	"count bytes of n at most, from offset on.  Only Linux takes flags, in
+	preadv2(2), whose offset -1 is the descriptor's own position."
+
+	| buffer got |
+	buffer := CByteArray @env0:gcMalloc: (count @env0:max: 1).
+	got := flags @env0:= 0
+		ifTrue: [self ___libc: #pread with: { n. buffer. count. offset }]
+		ifFalse: [self ___libc: #preadv2
+			with: { n. self ___iovec___: buffer size: count. 1. offset. flags }].
+	got @env0:= 0 ifTrue: [^ ByteArray @env0:new].
+	^ buffer @env0:byteArrayFrom: 0 numBytes: got
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___primPath___: aPath [
 	"The path as a GsFile primitive must be handed it to reach the file it
@@ -2120,6 +2205,21 @@ os >> ___primPath___: aPath [
 	((aPath @env0:isKindOf: ByteArray) or: [aPath isKindOf: PyStrSurrogate])
 		ifFalse: [^ aPath].
 	^ Utf8 @env0:withBytes: (self ___pathBytes___: aPath)
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___pwrite___: n contents: contents at: offset flags: flags [
+	"___pread___:count:at:flags:, for a write."
+
+	| buffer |
+	buffer := contents @env0:isEmpty
+		ifTrue: [CByteArray @env0:gcMalloc: 1]
+		ifFalse: [CByteArray @env0:withAll: contents nullTerminate: false].
+	^ flags @env0:= 0
+		ifTrue: [self ___libc: #pwrite with: { n. buffer. contents @env0:size. offset }]
+		ifFalse: [self ___libc: #pwritev2
+			with: { n. self ___iovec___: buffer size: contents @env0:size. 1. offset. flags }]
 
 ]
 
@@ -2209,6 +2309,19 @@ os >> ___refuseShellExpandedPath___: aPath for: anOperation [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___refuseVectorOf___: buffers ifEmpty: aBlock [
+	"The system's own answer to a vector of no buffers, or of too many: EINVAL
+	past IOV_MAX, 1,024 on Darwin and Linux, and for none EINVAL on Darwin and
+	aBlock's on Linux."
+
+	(buffers @env0:size @env0:> 1024
+		or: [buffers @env0:isEmpty and: [self @env0:class ___isDarwin]])
+			ifTrue: [^ self ___signalErrno: 22].
+	^ buffers @env0:isEmpty ifTrue: [aBlock @env0:value] ifFalse: [nil]
+
+]
+
 { #category : 'Grail-Module Registry' }
 os >> ___registerPathModule___ [
 	"Put os.path in sys.modules, and posixpath and genericpath with it, as
@@ -2294,6 +2407,29 @@ os >> ___scandirFollowArg___: positional kw: kwargs for: aName [
 		TypeError ___signal___:
 			(aName @env0:, '() takes no positional arguments')].
 	^ self ___followsSymlinks: kwargs
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___scatter___: buffers reading: aBlock [
+	"Fill buffers, one after another, with the bytes aBlock answers for how many
+	they hold, and answer how many that was: readv(2) as one read(2), for the
+	buffers are Smalltalk objects and the bytes are copied into them anyway."
+
+	| sizes data done |
+	sizes := buffers @env0:collect: [:each |
+		self ___withWindowOf___: each do: [:window | window @env0:at: 3]].
+	data := aBlock @env0:value: (sizes @env0:inject: 0 into: [:sum :each | sum @env0:+ each]).
+	done := 0.
+	1 @env0:to: buffers @env0:size do: [:i | | count |
+		count := (sizes @env0:at: i) @env0:min: data @env0:size @env0:- done.
+		count @env0:> 0 ifTrue: [
+			self ___withWindowOf___: (buffers @env0:at: i) do: [:window | | offset |
+				offset := window @env0:at: 2.
+				(window @env0:at: 1) @env0:replaceFrom: offset @env0:+ 1
+					to: offset @env0:+ count with: data startingAt: done @env0:+ 1].
+			done := done @env0:+ count]].
+	^ done
 
 ]
 
@@ -2652,6 +2788,16 @@ os >> ___utimePair___: aValue name: aName integersOnly: intsOnly [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___vectorFlags___: flags for: aName [
+	"Refuse flags where the system takes none."
+
+	(flags @env0:= 0 or: [self @env0:class ___isDarwin @env0:not]) ifTrue: [^ true].
+	NotImplementedError ___signal___: aName @env0:, ': flags unavailable on this platform'.
+	^ false
+
+]
+
 { #category : 'Grail-Process Management' }
 os >> ___waitEvent___: pid for: events [
 	"What waitid(2) says of the child pid without waiting: { how. what }, how
@@ -2832,6 +2978,20 @@ os >> ___walkSymlinksAsFiles [
 	created for what it asks for."
 
 	^ self ___dataGlobalAt___: #'_walk_symlinks_as_files'
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___withWindowOf___: aBuffer do: aBlock [
+	"aBlock's value for the { target. offset. length } of one of readv's
+	buffers, refused as PyObject_GetBuffer refuses it."
+
+	^ memoryview
+		___withWritableWindowOf: aBuffer
+		ifNone: [
+			ByteArray ___bytesOfBuffer___: aBuffer.
+			BufferError ___signal___: 'Object is not writable.']
+		do: aBlock
 
 ]
 
@@ -3233,6 +3393,20 @@ os >> _getpgid: positional kw: kwargs [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> _getpriority: positional kw: kwargs [
+	"os.getpriority(which, who) -- the scheduling priority of a process, a
+	group or a user."
+
+	| args |
+	args := self ___arguments___: #('which' 'who') defaults: #(#() #())
+		positional: positional kw: kwargs for: 'getpriority'.
+	^ self ___libcAnswer: #getpriority with: {
+		self ___asCInt: (args @env0:at: 1).
+		(self ___asCInt: (args @env0:at: 2)) @env0:bitAnd: 16rFFFFFFFF }
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> _lchflags: positional kw: kwargs [
 	"os.lchflags(path, flags) -- chflags of a symbolic link itself.  macOS's
@@ -3525,6 +3699,28 @@ os >> _scandir: positional kw: kwargs [
 				@env0:name: name
 				path: ((os_path instance) join: target _: name))].
 	^ os_ScandirIterator @env0:onEntries: entries
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _sched_get_priority_max: positional kw: kwargs [
+	"os.sched_get_priority_max(policy) -- the highest priority policy has."
+
+	| args |
+	args := self ___arguments___: #('policy') defaults: #(#())
+		positional: positional kw: kwargs for: 'sched_get_priority_max'.
+	^ self ___libcAnswer: #sched_get_priority_max with: { self ___asCInt: (args @env0:at: 1) }
+
+]
+
+{ #category : 'Grail-Process Management' }
+os >> _sched_get_priority_min: positional kw: kwargs [
+	"os.sched_get_priority_min(policy) -- the lowest priority policy has."
+
+	| args |
+	args := self ___arguments___: #('policy') defaults: #(#())
+		positional: positional kw: kwargs for: 'sched_get_priority_min'.
+	^ self ___libcAnswer: #sched_get_priority_min with: { self ___asCInt: (args @env0:at: 1) }
 
 ]
 
@@ -4251,6 +4447,77 @@ os >> getgid [
 
 ]
 
+{ #category : 'Grail-Process Management' }
+os >> getgrouplist: user _: group [
+	"os.getgrouplist(user, group) -- the groups user is in, with group.
+	getgrouplist(3) answers -1 while the array is too small.  On macOS it works
+	in ints, and CPython shows a negative one as 64 unsigned bits."
+
+	| name base count size buffer isMac |
+	user @env0:___isPyStr___ ifFalse: [
+		^ TypeError ___signal___: ('getgrouplist() argument 1 must be str, not '
+			@env0:, (user == None ifTrue: ['None'] ifFalse: [bytes ___pyTypeNameOf___: user]))].
+	isMac := self @env0:class ___isDarwin.
+	base := isMac
+		ifTrue: [(self ___asCInt: group) @env0:bitAnd: 16rFFFFFFFF]
+		ifFalse: [self ___ownerId___: group named: 'gid'].
+	name := self ___pathBytes___: user.
+	(name @env0:includes: 0) ifTrue: [^ ValueError ___signal___: 'embedded null character'].
+	name := CByteArray @env0:withAll: name nullTerminate: true.
+	count := CByteArray @env0:gcMalloc: 4.
+	size := 256.
+	[
+		buffer := CByteArray @env0:gcMalloc: size @env0:* 4.
+		count @env0:int32At: 0 put: size.
+		((self @env0:class ___fdCallouts @env0:at: #getgrouplist)
+			@env0:callWith: { name. base. buffer. count }) @env0:= -1
+	] @env0:whileTrue: [size := size @env0:* 2].
+	size := count @env0:int32At: 0.
+	isMac ifFalse: [^ self ___groups___: buffer count: size].
+	^ (self ___groups___: buffer count: size) @env0:collect: [:each |
+		each @env0:> 16r7FFFFFFF ifTrue: [each @env0:+ 16rFFFFFFFF00000000] ifFalse: [each]]
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getgroups [
+	"os.getgroups() -- the groups this process is in."
+
+	| count buffer |
+	count := self ___libc: #getgroups with: { 0. nil }.
+	count @env0:= 0 ifTrue: [^ list @env0:new].
+	buffer := CByteArray @env0:gcMalloc: count @env0:* 4.
+	count := self ___libc: #getgroups with: { count. buffer }.
+	^ self ___groups___: buffer count: count
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getloadavg [
+	"os.getloadavg() -- the load over the last 1, 5 and 15 minutes."
+
+	| loads |
+	loads := CByteArray @env0:gcMalloc: 24.
+	((self @env0:class ___fdCallouts @env0:at: #getloadavg) @env0:callWith: { loads. 3 })
+		@env0:= 3 ifFalse: [^ OSError ___signal___: 'Load averages are unobtainable'].
+	^ tuple @env0:withAll: (#(0 8 16) @env0:collect: [:offset | loads @env0:doubleAt: offset])
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> getlogin [
+	"os.getlogin() -- the name the user logged in with.  An OSError where the
+	process has no login session, as a service has none."
+
+	| buffer errno |
+	buffer := CByteArray @env0:gcMalloc: 256.
+	errno := (self @env0:class ___fdCallouts @env0:at: #getlogin_r)
+		@env0:callWith: { buffer. 256 }.
+	errno @env0:= 0 ifFalse: [^ self ___signalErrno: errno].
+	^ self ___nameIn___: buffer at: 0
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> getmtime: aPath [
 	"os.path.getmtime(path) backing — modification time in seconds since the
@@ -4818,6 +5085,48 @@ os >> pipe [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> pread: fd _: length _: offset [
+	"os.pread(fd, length, offset) -- at most length bytes from offset on,
+	leaving the descriptor's own position where it is."
+
+	| n count start |
+	n := self ___fd: fd.
+	count := length ___asIndex___.
+	start := self ___offset___: offset.
+	count @env0:< 0 ifTrue: [^ self ___signalErrno: 22].
+	^ self ___pread___: n count: count at: start flags: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> preadv: fd _: buffers _: offset [
+	"os.preadv(fd, buffers, offset) -- os.readv from offset on, leaving the
+	descriptor's own position where it is."
+
+	^ self preadv: fd _: buffers _: offset _: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> preadv: fd _: buffers _: offset _: flags [
+	"os.preadv(fd, buffers, offset, flags).  macOS has no flags."
+
+	| start how parts n |
+	start := self ___offset___: offset.
+	how := self ___asCInt: flags.
+	parts := self ___bufferSequence___: buffers
+		for: 'preadv2()'.
+	(self ___vectorFlags___: how for: 'preadv2') ifFalse: [^ nil].
+	n := self ___fd: fd.
+	self ___refuseVectorOf___: parts ifEmpty: [^ 0].
+	(how @env0:= 0 and: [start @env0:= -1 and: [self @env0:class ___isDarwin @env0:not]])
+		ifTrue: [^ self readv: n _: parts].
+	^ self ___scatter___: parts reading: [:count |
+		self ___pread___: n count: count at: start flags: how]
+
+]
+
 { #category : 'Grail-Built-in Functions' }
 os >> process_cpu_count [
 	"os.process_cpu_count() (3.13) — the CPUs THIS process may use.  CPython
@@ -4835,6 +5144,45 @@ os >> putenv: name _: value [
 
 	os_Environ @env0:___envRawPut___: name value: value.
 	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> pwrite: fd _: data _: offset [
+	"os.pwrite(fd, data, offset) -- write data at offset, leaving the
+	descriptor's own position where it is."
+
+	| contents |
+	contents := ByteArray ___bytesOfBuffer___: data.
+	^ self ___pwrite___: (self ___fd: fd) contents: contents
+		at: (self ___offset___: offset) flags: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> pwritev: fd _: buffers _: offset [
+	"os.pwritev(fd, buffers, offset) -- os.writev at offset, leaving the
+	descriptor's own position where it is."
+
+	^ self pwritev: fd _: buffers _: offset _: 0
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> pwritev: fd _: buffers _: offset _: flags [
+	"os.pwritev(fd, buffers, offset, flags).  macOS has no flags."
+
+	| start how parts contents n |
+	start := self ___offset___: offset.
+	how := self ___asCInt: flags.
+	parts := self ___bufferSequence___: buffers for: 'pwritev()'.
+	(self ___vectorFlags___: how for: 'pwritev2') ifFalse: [^ nil].
+	contents := self ___gather___: parts.
+	n := self ___fd: fd.
+	self ___refuseVectorOf___: parts ifEmpty: [^ 0].
+	(how @env0:= 0 and: [start @env0:= -1 and: [self @env0:class ___isDarwin @env0:not]])
+		ifTrue: [^ self write: n _: contents].
+	^ self ___pwrite___: n contents: contents at: start flags: how
 
 ]
 
@@ -4911,6 +5259,19 @@ os >> readlink: aPath [
 	raw := bytes @env0:withAll: (buf @env0:byteArrayFrom: 0 numBytes: n).
 	(path @env0:isKindOf: ByteArray) ifTrue: [^ raw].
 	^ self fsdecode: raw
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> readv: fd _: buffers [
+	"os.readv(fd, buffers) -- read into each of buffers in turn, answering how
+	many bytes came."
+
+	| parts n |
+	parts := self ___bufferSequence___: buffers for: 'readv()'.
+	n := self ___fd: fd.
+	self ___refuseVectorOf___: parts ifEmpty: [^ 0].
+	^ self ___scatter___: parts reading: [:count | self read: n _: count]
 
 ]
 
@@ -5013,6 +5374,15 @@ os >> scandir: aPath [
 	"os.scandir(path) -- 1-arg fast path."
 
 	^ self _scandir: { aPath } kw: nil
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
+os >> sched_yield [
+	"os.sched_yield() -- let another process run."
+
+	self ___libc: #sched_yield with: #().
+	^ None
 
 ]
 
@@ -5135,6 +5505,14 @@ os >> system: command [
 	"os.system(command) — execute command in a subshell."
 
 	^ System @env0:performOnServer: command
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> tcgetpgrp: fd [
+	"os.tcgetpgrp(fd) -- the foreground process group of the terminal fd is."
+
+	^ self ___libc: #tcgetpgrp with: { self ___asCInt: fd }
 
 ]
 
@@ -5445,6 +5823,19 @@ os >> write: fd _: data [
 	(self ___waitsOnPipe___: n for: 4) ifTrue: [^ self ___writePipe___: n contents: contents].
 	^ self ___libc: #write
 		with: { n. CByteArray @env0:withAll: contents nullTerminate: false. contents @env0:size }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> writev: fd _: buffers [
+	"os.writev(fd, buffers) -- write each of buffers in turn, as one write."
+
+	| parts n contents |
+	parts := self ___bufferSequence___: buffers for: 'writev()'.
+	contents := self ___gather___: parts.
+	n := self ___fd: fd.
+	self ___refuseVectorOf___: parts ifEmpty: [^ 0].
+	^ self write: n _: contents
 
 ]
 
