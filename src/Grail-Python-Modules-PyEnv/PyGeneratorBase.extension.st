@@ -846,9 +846,16 @@ PyGeneratorBase >> ___methodCode___ [
 	be the def's: a generator expression's thunk is a block of the method
 	AROUND it, whose code is not the generator's.  And a generator that
 	records a function (a def compiled to a block) is never answered from a
-	method: its home is the enclosing def."
+	method: its home is the enclosing def.
 
-	| home name |
+	MEMOIZED PER SESSION, by method and name.  The table lookup cost about
+	7us, where building the thunk's code had cost 3.5us, and it is paid on
+	the first gi_code read of every generator -- each ``await'' of a
+	@types.coroutine generator reads it (asyncio.sleep(0)).  A method is
+	replaced, not changed, when its def is recompiled, so a stale entry is
+	never found; a miss (a generator expression) is remembered as false."
+
+	| home name memo byName code |
 	codeFunction @env0:isNil ifFalse: [^ nil].
 	codeThunk @env0:isNil ifTrue: [^ nil].
 	home := [codeThunk @env0:method @env0:homeMethod]
@@ -857,8 +864,22 @@ PyGeneratorBase >> ___methodCode___ [
 	name := [self @env0:dynamicInstVarAt: #'__name__']
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	(name @env0:isKindOf: CharacterCollection) ifFalse: [^ nil].
-	^ [BaseException @env0:___realCodeForMethod___: home name: name @env0:asString]
-		@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
+	name := name @env0:asString.
+	memo := SessionTemps @env0:current @env0:at: #GrailGeneratorMethodCodes otherwise: nil.
+	memo @env0:isNil ifTrue: [
+		memo := IdentityKeyValueDictionary @env0:new.
+		SessionTemps @env0:current @env0:at: #GrailGeneratorMethodCodes put: memo].
+	byName := memo @env0:at: home otherwise: nil.
+	byName @env0:isNil ifTrue: [
+		byName := KeyValueDictionary @env0:new.
+		memo @env0:at: home put: byName].
+	code := byName @env0:at: name otherwise: nil.
+	code @env0:isNil ifTrue: [
+		code := [BaseException @env0:___realCodeForMethod___: home name: name]
+			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
+		code @env0:isNil ifTrue: [code := false].
+		byName @env0:at: name put: code].
+	^ code == false ifTrue: [nil] ifFalse: [code]
 
 ]
 
