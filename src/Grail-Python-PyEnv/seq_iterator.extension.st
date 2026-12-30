@@ -44,7 +44,8 @@ seq_iterator class >> _new_from: aSource _: idx [
 { #category : 'Grail-Iterator Protocol' }
 seq_iterator >> ___next___: anEndClass [
 	"Fetch source[index]; a raised IndexError means the sequence is
-	exhausted (CPython maps it to StopIteration and latches it_seq = NULL).
+	exhausted (CPython maps it to StopIteration and latches it_seq = NULL, which
+	also lets the sequence go: #3694).
 	Any OTHER exception from __getitem__ propagates unchanged, matching
 	CPython (e.g. a __getitem__ that raises ValueError)."
 
@@ -54,12 +55,14 @@ seq_iterator >> ___next___: anEndClass [
 	index 0 is a valid item -- so the bound is the test."
 	(reverse @env0:== true and: [index @env0:< 0]) @env0:ifTrue: [
 		exhausted := true.
+		source := nil.
 		anEndClass @env0:___signalEnd___].
 	v := [source __getitem__: index]
 		@env0:on: IndexError
 		do: [:ex | ex @env0:return: #'___seqIterStop___'].
 	(v @env0:== #'___seqIterStop___') @env0:ifTrue: [
 		exhausted := true.
+		source := nil.
 		anEndClass @env0:___signalEnd___].
 	index := reverse @env0:== true
 		ifTrue: [index @env0:- 1]

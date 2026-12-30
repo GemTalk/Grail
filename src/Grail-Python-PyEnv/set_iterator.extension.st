@@ -38,14 +38,18 @@ set_iterator >> ___elements: anArray [
 { #category : 'Grail-Iterator Protocol' }
 set_iterator >> ___next___: anEndClass [
 	"Return the next item from the set.
-	If there are no further items, raise StopIteration."
+	If there are no further items, raise StopIteration and drop the set, as
+	CPython does: a spent iterator does not keep it alive (#3694), and does not
+	mind it changing."
 
 	| size item |
+	collection @env0:== nil ifTrue: [anEndClass @env0:___signalEnd___].
 	"CPython raises RuntimeError if the set's size changes mid-iteration."
 	((collection @env0:size) @env0:= (elements @env0:size)) ifFalse: [
 		RuntimeError ___signal___: 'Set changed size during iteration'].
 	size := elements @env0:size.
 	(position @env0:>= size) ifTrue: [
+		collection := elements := nil.
 		anEndClass @env0:___signalEnd___
 	].
 	item := elements @env0:at: (position + 1).
@@ -80,6 +84,7 @@ set_iterator >> __length_hint__ [
 	compares sizes for exactly this (si_used vs set->used)."
 
 	| remaining |
+	collection @env0:== nil ifTrue: [^ 0].
 	((collection @env0:size) @env0:= (elements @env0:size)) ifFalse: [^ 0].
 	remaining := elements @env0:size @env0:- position.
 	^ remaining @env0:< 0 ifTrue: [0] ifFalse: [remaining]
@@ -118,6 +123,8 @@ set_iterator >> _getstate [
 	CPython likewise unpickles set iterators as list iterators).  A
 	single-underscore (Python-visible) name so pickle.py can call it."
 
+	collection @env0:== nil ifTrue: [
+		^ tuple @env0:withAll: { tuple @env0:new. 0 }].
 	^ tuple @env0:withAll: { elements. position }
 
 ]
