@@ -24290,6 +24290,72 @@ Object >> ___withCheckHookBypassed___: aBlock [
 
 ]
 
+{ #category : 'Grail-Context Managers' }
+Object >> ___withEnter___ [
+	"The __enter__ call of a ``with'' statement (#3377).
+
+	CPython looks __enter__ and __exit__ up on the type.  A compiled def is
+	found there by an ordinary send, which costs a fraction of what loading the
+	attribute and calling the BoundMethod does; so is a native manager's method,
+	and object's default, which raises the protocol's TypeError.  A def with
+	*args or defaults has a forwarder for the plain call
+	(FunctionDefAst >> needsFixedArityForwarders).
+
+	A value stored as a class attribute is not a method: it is bound as the
+	descriptor protocol says, and called.  A class's type is its metaclass, so
+	a metaclass's def comes before the class's own."
+
+	| fn |
+	(self @env0:isKindOf: Behavior) ifTrue: [
+		(self ___grailMetaclassMethodFor___: #'__enter__') @env0:ifNotNil: [:m |
+			^ self @env0:performMethod: m].
+		^ (self ___grailProtocolAttr___: #'__enter__') value: { } value: nil].
+	fn := self ___typeDunder___: #'__enter__'.
+	fn == nil ifFalse: [^ (self ___typeAttrBound___: fn) value: { } value: nil].
+	(self ___withNeedsLoad___: #'__enter__') ifTrue: [
+		^ (self ___grailProtocolAttr___: #'__enter__') value: { } value: nil].
+	^ self __enter__
+
+]
+
+{ #category : 'Grail-Context Managers' }
+Object >> ___withExit___: excType _: excValue _: excTb [
+	"The __exit__ call of a ``with'' statement: see ___withEnter___."
+
+	| fn |
+	(self @env0:isKindOf: Behavior) ifTrue: [
+		(self ___grailMetaclassMethodFor___: #'__exit__:_:_:') @env0:ifNotNil: [:m |
+			^ self @env0:with: excType with: excValue with: excTb performMethod: m].
+		^ (self ___grailProtocolAttr___: #'__exit__')
+			value: { excType. excValue. excTb } value: nil].
+	fn := self ___typeDunder___: #'__exit__'.
+	fn == nil ifFalse: [
+		^ (self ___typeAttrBound___: fn) value: { excType. excValue. excTb } value: nil].
+	(self ___withNeedsLoad___: #'__exit__') ifTrue: [
+		^ (self ___grailProtocolAttr___: #'__exit__')
+			value: { excType. excValue. excTb } value: nil].
+	^ self __exit__: excType _: excValue _: excTb
+
+]
+
+{ #category : 'Grail-Context Managers' }
+Object >> ___withNeedsLoad___: aSym [
+	"Whether aSym, which holds no class attribute that ___typeDunder___: answers,
+	is still not a plain method on self's type: a @property, whose getter an
+	ordinary send would take for the method, or ``__enter__ = None'' in a class
+	body, which blocks an inherited one."
+
+	| cls owner |
+	cls := self @env0:class.
+	((cls ___respondsTo___: #'___grailOwnPropertyNames___')
+		and: [self ___grailPropertyOwns___: aSym]) ifTrue: [^ true].
+	(cls ___respondsTo___: aSym) ifFalse: [^ false].
+	owner := cls @env0:class @env0:whichClassIncludesSelector: aSym environmentId: 1.
+	^ owner ~~ nil and: [
+		(owner @env0:categoryOfSelector: aSym environmentId: 1) == #'Grail-Class Attrs']
+
+]
+
 { #category : 'Grail-Context Manager' }
 Object >> __aenter__ [
 	"Default: not an ASYNC context manager.  Mirrors __enter__, and exists for

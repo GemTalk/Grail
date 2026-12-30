@@ -56,8 +56,10 @@ PyThreadRLock class >> _new: positional kw: keywords [
 
 { #category : 'Grail-Lock' }
 PyThreadRLock >> __enter__ [
+	"True, as acquire() answers."
+
 	self @env0:_take.
-	^ self
+	^ true
 
 ]
 

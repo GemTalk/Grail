@@ -63,6 +63,13 @@ AsyncWithAst >> ___awaitPrefix___ [
 
 ]
 
+{ #category : 'Grail-other' }
+AsyncWithAst >> ___callsProtocolDirectly___ [
+
+	^ false
+
+]
+
 { #category : 'Grail-Code Generation' }
 AsyncWithAst >> ___classSideAwaitPrefix___ [
 	"``async with'' outside a wrapped body: there is no ___gen___ to suspend,

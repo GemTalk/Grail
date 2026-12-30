@@ -106,8 +106,7 @@ class RLock:
         self._count, self._owner = state
 
     def __enter__(self):
-        self.acquire()
-        return self
+        return self.acquire()
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.release()

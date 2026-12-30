@@ -141,8 +141,10 @@ PyThreadLock >> ___acquireFor___: seconds [
 
 { #category : 'Grail-Lock' }
 PyThreadLock >> __enter__ [
+	"True, as acquire() answers."
+
 	self @env0:_sem @env0:wait.
-	^ self
+	^ true
 
 ]
 
