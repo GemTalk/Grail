@@ -71,7 +71,7 @@ EvalInNestedScopeTestCase >> ___keys___ [
 	    'a_none_valued_variable_is_the_same_as_none'
 	    'none_sees_a_module_global' 'none_in_a_lambda_sees_its_parameter'
 	    'none_in_a_methods_nested_def_cannot_see_the_methods_local'
-	    'three_arguments_with_none_for_locals'
+	    'three_arguments_with_none_for_locals' 'none_in_a_comprehension'
 	    'exec_with_none_binds_into_the_caller')
 
 ]
@@ -85,8 +85,7 @@ EvalInNestedScopeTestCase >> ___reprOf___: aModule key: aKey [
 
 { #category : 'Grail-Private' }
 EvalInNestedScopeTestCase >> ___textModule___ [
-	"The same fixture with the seam FORCED OFF -- the oracle, and the only way
-	to state the one asymmetry as a measurement rather than as prose."
+	"The same fixture with the seam FORCED OFF."
 
 	textModule ifNotNil: [^ textModule].
 	(importlib @env1:modules) removeKey: #'evns_text' ifAbsent: [].
@@ -96,17 +95,6 @@ EvalInNestedScopeTestCase >> ___textModule___ [
 	importlib ___irCodegenForce___: false.
 	textModule := importlib loadModuleFromPath: self ___fixturePath___ name: 'evns_text'.
 	^ textModule
-
-]
-
-{ #category : 'Grail-Private' }
-EvalInNestedScopeTestCase >> ___xfailKeys___ [
-	"The fixture's XFAIL -- a shape Grail gets wrong on BOTH paths, so it is
-	not this cut's to fix and is compared separately below.  There were two
-	until exec() gained eval's caller-namespace fallback, which retired
-	'exec_with_none_binds_into_the_caller' into ___keys___."
-
-	^ #('none_in_a_comprehension')
 
 ]
 
@@ -148,11 +136,25 @@ EvalInNestedScopeTestCase >> testANestedDefsOwnParametersAreVisibleUnderIR [
 ]
 
 { #category : 'Grail-Tests - eval in a nested scope' }
-EvalInNestedScopeTestCase >> testEveryNestedEvalShapeAgreesWithCPythonUnderIR [
-	"Eighteen shapes with the seam forced on.
+EvalInNestedScopeTestCase >> testEveryNestedEvalShapeAgreesWithCPythonOnTheTextPath [
+	"The same shapes with the seam forced off.  The text path could not see a
+	nested def's own parameters, whose body it runs in a block of its own, until
+	the walk came to read the whole call (#3625)."
 
-	Nine name their namespaces outright and consult no frame at any depth; nine
-	hand eval a None, which is what makes the walk run and therefore what says
+	| bad |
+	bad := self ___disagreeingKeysIn___: self ___textModule___.
+	self assert: bad isEmpty
+		description: 'nested eval shapes disagreeing with CPython on the text path: '
+			, bad asArray printString
+
+]
+
+{ #category : 'Grail-Tests - eval in a nested scope' }
+EvalInNestedScopeTestCase >> testEveryNestedEvalShapeAgreesWithCPythonUnderIR [
+	"Every shape with the seam forced on.
+
+	Nine name their namespaces outright and consult no frame at any depth; the
+	rest hand eval a None, which is what makes the walk run and therefore what says
 	which frame it found."
 
 	| bad |
@@ -225,56 +227,5 @@ EvalInNestedScopeTestCase >> testTheIRArmActuallyCompiledTheFixture [
 	self assert: (stats at: #compiled) >= 21
 		description: 'fewer defs compiled than the cut measured (21, against 8 '
 			, 'with the refusal): compiled = ' , (stats at: #compiled) printString
-
-]
-
-{ #category : 'Grail-Tests - eval in a nested scope' }
-EvalInNestedScopeTestCase >> testTheTextPathCannotSeeANestedDefsParameters [
-	"THE ONE ASYMMETRY, pinned as a measurement.
-
-	The text wraps a nested def's body in ``[[...] value. None] on: PythonReturn
-	do: [...]'' and the marker walk lands on the INNER block, whose temps are
-	not the two-argument block's -- so a None-namespace eval in a nested def
-	cannot see the def's own parameters.  The IR path has no such wrapper and
-	answers what CPython answers.
-
-	This test FAILS when the text path is fixed, which is the point of it: the
-	asymmetry is then gone and the note in ___irEligibleValueLocals___: and the
-	class comment above both need retiring."
-
-	| bad |
-	bad := OrderedCollection new.
-	#('none_sees_the_nested_defs_own_parameter'
-	  'none_sees_the_nested_defs_own_varargs') do: [:k |
-		| got want |
-		got := self ___reprOf___: self ___textModule___ key: k.
-		want := self ___expectedReprOf___: self ___textModule___ key: k.
-		got = want ifTrue: [bad add: k , ' now agrees with CPython: ' , got]].
-	self assert: bad isEmpty
-		description: 'the text path''s nested-parameter blindness is gone -- '
-			, 'retire the asymmetry note: ' , bad asArray printString
-
-]
-
-{ #category : 'Grail-Tests - eval in a nested scope' }
-EvalInNestedScopeTestCase >> testTheTwoWalkGapsAreStillThereOnBothPaths [
-	"The fixture's XFAIL.  Grail's caller-namespace walk is blind to a
-	COMPREHENSION's own target, on the text path as much as the IR one -- so it
-	is not this cut's, and it is not hidden.  When the walk learns it, this
-	fails."
-
-	| bad |
-	bad := OrderedCollection new.
-	self ___xfailKeys___ do: [:k |
-		| got |
-		got := self ___reprOf___: self ___irModule___ key: k.
-		(got includesString: 'NameError')
-			ifFalse: [bad add: k , ' under IR: ' , got].
-		got := self ___reprOf___: self ___textModule___ key: k.
-		(got includesString: 'NameError')
-			ifFalse: [bad add: k , ' under text: ' , got]].
-	self assert: bad isEmpty
-		description: 'a caller-namespace walk gap closed -- retire the fixture''s '
-			, 'XFAIL: ' , bad asArray printString
 
 ]

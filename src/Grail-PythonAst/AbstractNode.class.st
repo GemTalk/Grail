@@ -3217,7 +3217,9 @@ AbstractNode >> ___irCatchingFrame___ [
 	in a CLASS BODY, the class (P4.4b): its body is built through IR only in
 	the class's IR helper, which is the class-body frame (#2348), first line
 	its first decorator's as CPython's co_firstlineno; else the function being
-	compiled; ``<module>'', 1 at module scope (P4.3b); nil otherwise."
+	compiled; ``<module>'', 1 at module scope (P4.3b) and at the top of a doit
+	(plan P5.2: exec'd code's frame is CPython's ``<module>'', as the text
+	names it); nil otherwise."
 
 	| func cls |
 	cls := self ___classBodyScope___.
@@ -3227,6 +3229,7 @@ AbstractNode >> ___irCatchingFrame___ [
 	func notNil ifTrue: [^ { func name asString. func beginLine }].
 	(CallAst moduleBodyBeingCompiled and: [self ___classBodyScope___ isNil])
 		ifTrue: [^ { '<module>'. 1 }].
+	ModuleAst compilingDoitScope notNil ifTrue: [^ { '<module>'. 1 }].
 	^ nil
 
 ]

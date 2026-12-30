@@ -3841,9 +3841,17 @@ CPythonShim >> PyType_AllocForeignSubclass: aClass type: typeAddr basicSize: bas
 { #category : 'Grail-CPython API' }
 CPythonShim >> PyType_GenericNew: aClass [
 	"A new, uninitialised instance of aClass -- ``aClass.__new__(aClass)'' --
-	for the tp_new of its type mirror.  Guarded: __new__ is Python code."
+	for the tp_new of its type mirror.  Guarded: __new__ is Python code.
 
-	^ self ___guardCallback: [(self wrap: (aClass @env1:__new__: aClass)) memoryAddress]
+	A subclass of a built-in value type is allocated by that type's cls-first
+	entry: its ``__new__:'' is the constructor, and reads the class as the
+	value (Object class >> ___staticNewOf___:)."
+
+	^ self ___guardCallback: [ | type |
+		type := BoundMethod @env1:___staticNewTypeOf___: aClass under: Object.
+		(self wrap: (type == nil
+			ifTrue: [aClass @env1:__new__: aClass]
+			ifFalse: [type @env1:___staticNewOf___: aClass])) memoryAddress]
 
 ]
 

@@ -7638,6 +7638,13 @@ BaseException >> ___buildFramesWalk___: aCode pos: posArray freshRaise: isFresh 
 					"Reached the function holding the except clause: the traceback
 					ends here."
 					isCatcher ifTrue: [^ true]]]].
+	"The end of a capture put together from generator sections, which has no
+	trailing nils: the last section can be a body too, one that caught the
+	exception or that a RuntimeError is about to replace it in, and is named as
+	above.  Without this a nested generator took its enclosing function's name."
+	(flushGen isNil and: [pendingHome notNil]) ifTrue: [
+		flushGen := BaseException ___generatorOwningStack___: st
+			before: st @env0:size @env0:+ 1].
 	flushPending @env0:value.
 	^ pushed @env0:> 0
 

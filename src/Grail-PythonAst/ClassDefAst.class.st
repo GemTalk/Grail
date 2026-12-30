@@ -2518,36 +2518,13 @@ ClassDefAst >> ___emitFirstLinenoStoreElsewhere___: firstLine on: e [
 	        return '__firstlineno__' in C.__dict__, __firstlineno__   # (False, 3)
 
 	inspect.getsource(C) then raises OSError, as test_inspect's
-	test_getsource_on_class_without_firstlineno asserts.
+	test_getsource_on_class_without_firstlineno asserts.  The store is
+	___emitImplicitStoreElsewhere___:value:on:'s, as for __module__ and
+	__qualname__."
 
-	A synthesized assignment, emitted as the body loop emits a written one of a
-	declared name (the flush in printSmalltalkRuntimeWith:): through the
-	statement's own emit, with no class-body runtime class, and for a nonlocal
-	only where the name is an assignable temp, followed by the write-back the
-	IR class helper needs.  Built here and never put in the body, because
-	ast.parse answers this tree.  Positioned at the class statement, as the IR
-	path stamps every node it emits."
-
-	| target stmt nonlocal savedRuntimeClass |
-	target := NameAst with: #'__firstlineno__'.
-	target ctx: StoreAst basicNew.
-	stmt := AssignAst new
-		targets: (OrderedCollection with: target);
-		value: (ConstantAst new value: firstLine; kind: nil; yourself);
-		yourself.
-	stmt setParent: body.
-	stmt setPositionFrom: self.
-	target setPositionFrom: self.
-	stmt value setPositionFrom: self.
-	nonlocal := self ___classBodyDeclaresNonlocal___: #'__firstlineno__'.
-	(nonlocal and: [(self ___nonlocalTargetIsAssignableHere___: #'__firstlineno__') not])
-		ifTrue: [^ self].
-	savedRuntimeClass := CallAst classBodyRuntimeClass.
-	CallAst classBodyRuntimeClass: nil.
-	[e statementNode: stmt.
-	 nonlocal ifTrue: [self ___emitCarriedNonlocalWriteBack___: stmt targets on: e]]
-		ensure: [CallAst classBodyRuntimeClass: savedRuntimeClass].
-	e newline
+	self ___emitImplicitStoreElsewhere___: #'__firstlineno__'
+		value: (ConstantAst new value: firstLine; kind: nil; yourself)
+		on: e
 
 ]
 
@@ -2581,6 +2558,46 @@ ClassDefAst >> ___emitHolderInitOn___: e [
 			with: {[e nilLiteral]}]
 		inline: [e send: #'___dynInstVars___:' env: nil to: clsVar with: {[e paren: [
 			e send: #new env: 0 to: [e var: 'GrailClassAttrHolder']]]}]
+
+]
+
+{ #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___emitImplicitStoreElsewhere___: aSymbol value: aValueAst on: e [
+	"``aSymbol = aValueAst'' for one of the names CPython's class body binds
+	before its first statement -- ``__module__'', ``__qualname__'',
+	``__firstlineno__'' -- when the body declared it ``global'' or
+	``nonlocal'' (#3162, #3333).  The compiler stores each as an ordinary name,
+	so the declaration sends the store to the module or the enclosing function,
+	and the class namespace never holds it.
+
+	A synthesized assignment, emitted as the body loop emits a written one of a
+	declared name (the flush in printSmalltalkRuntimeWith:): through the
+	statement's own emit, with no class-body runtime class, and for a nonlocal
+	only where the name is an assignable temp, followed by the write-back the
+	IR class helper needs.  Built here and never put in the body, because
+	ast.parse answers this tree.  Positioned at the class statement, as the IR
+	path stamps every node it emits."
+
+	| target stmt nonlocal savedRuntimeClass |
+	target := NameAst with: aSymbol.
+	target ctx: StoreAst basicNew.
+	stmt := AssignAst new
+		targets: (OrderedCollection with: target);
+		value: aValueAst;
+		yourself.
+	stmt setParent: body.
+	stmt setPositionFrom: self.
+	target setPositionFrom: self.
+	aValueAst setPositionFrom: self.
+	nonlocal := self ___classBodyDeclaresNonlocal___: aSymbol.
+	(nonlocal and: [(self ___nonlocalTargetIsAssignableHere___: aSymbol) not])
+		ifTrue: [^ self].
+	savedRuntimeClass := CallAst classBodyRuntimeClass.
+	CallAst classBodyRuntimeClass: nil.
+	[e statementNode: stmt.
+	 nonlocal ifTrue: [self ___emitCarriedNonlocalWriteBack___: stmt targets on: e]]
+		ensure: [CallAst classBodyRuntimeClass: savedRuntimeClass].
+	e newline
 
 ]
 
@@ -3147,21 +3164,33 @@ ClassDefAst >> ___emitQualnameStoreOn___: e [
 	___qualname___, which object class >> __name__ and __qualname__ read
 	first.  Then even a top-level one gets a qualname store."
 
-	| prefix underscore written |
+	"A body that declares ``__qualname__'' global or nonlocal sends CPython's
+	store to that binding (___emitImplicitStoreElsewhere___:value:on:,
+	#3333), and type.__new__, finding no ``__qualname__'' in the namespace,
+	gives the class its bare name -- so no holder entry, unless ``class _''
+	needs its written name there."
+
+	| prefix underscore written qualname |
 	underscore := NameAst ___isUnderscoreBinding___: name.
 	written := NameAst ___writtenSpellingOf___: name.
 	prefix := (CallAst ___isGlobalDeclaredScope___: self)
 		ifTrue: [nil]
 		ifFalse: [CallAst ___qualnamePrefixBefore___: self].
+	qualname := prefix isNil ifTrue: [written] ifFalse: [prefix , '.' , written].
 	underscore ifTrue: [
 		e statement: [
 			e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: self ___stVarName___]
 				with: {[e symbol: '___name___']. [e string: written]}]].
+	(self ___classBodyDeclaresElsewhere___: #'__qualname__') ifTrue: [
+		self ___emitImplicitStoreElsewhere___: #'__qualname__'
+			value: (ConstantAst new value: qualname; kind: nil; yourself)
+			on: e.
+		prefix := nil].
 	(prefix notNil or: [underscore]) ifTrue: [
 		e statement: [
 			e send: #'___classHolderAttrStore___:put:' env: 1 to: [e var: self ___stVarName___]
 				with: {[e symbol: '___qualname___'].
-					[e string: (prefix isNil ifTrue: [written] ifFalse: [prefix , '.' , written])]}]]
+					[e string: (prefix isNil ifTrue: [written] ifFalse: [qualname])]}]]
 
 ]
 
@@ -6343,6 +6372,23 @@ ClassDefAst >> ___moduleClassCellKey___ [
 ]
 
 { #category : 'Grail-Class Compilation' }
+ClassDefAst >> ___moduleNameValueAst___ [
+	"The value of CPython's ``__module__ = __name__'' as an expression node,
+	for a store that goes through a statement's own emit
+	(___emitImplicitStoreElsewhere___:value:on:): the module's name as a
+	literal, where ___emitModuleNameValueWith___: compiles one in, and a read
+	of ``__name__'' where it reads that at run time."
+
+	| read |
+	(self ___readsModuleNameAtRunTime___ or: [self ___readsRebindableModuleName___])
+		ifFalse: [^ ConstantAst new value: self ___enclosingModuleName___ asString; kind: nil; yourself].
+	read := NameAst with: #'__name__'.
+	read ctx: LoadAst basicNew.
+	^ read
+
+]
+
+{ #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___nestedClassNames___ [
 	"The names this class body's own ``class'' statements bind, as Symbols --
 	mangled for a private one, which is how a NameAst of the body asks."
@@ -6717,12 +6763,21 @@ ClassDefAst >> ___storesDefaultsFor___: aStmt [
 	positional or keyword-only default that is not an overload stub?  A
 	staticmethod included (#1575).  The selection
 	emitMethodDefaultStoresOn:className:except: and the key table both make;
-	FunctionDefAst >> ___defaultOwnerClassName___ is the read side."
+	FunctionDefAst >> ___defaultOwnerClassName___ is the read side.
+
+	Not a def the body binds as a VALUE (___classBodyValueBindings___): one a
+	later ``del'' takes back, a dunder or sunder def of a body that can unbind
+	names dynamically, a declared name's.  Its closure evaluates its defaults
+	where the def stands and keeps them, so a per-class store for it was a
+	second evaluation nothing read -- a default with a side effect ran twice
+	(#3187).  It is no method either, so no method reads the key table's
+	entry for it."
 
 	^ (aStmt isKindOf: FunctionDefAst)
 		and: [aStmt isOverloadStub not
-		and: [aStmt ___defaultedPositionalParams___ notEmpty
-			or: [aStmt ___defaultedKeywordOnlyParams___ notEmpty]]]
+		and: [(aStmt ___defaultedPositionalParams___ notEmpty
+			or: [aStmt ___defaultedKeywordOnlyParams___ notEmpty])
+		and: [(self ___classBodyValueBindings___ includes: aStmt) not]]]
 
 ]
 
@@ -10327,6 +10382,14 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 			e statement: [
 				e send: #'___classHolderAttrStore___:put:' env: 1 to: clsVar
 					with: {[e symbol: '__module__']. [self ___emitModuleNameValueWith___: e]}]].
+	"A body that declares ``__module__'' global or nonlocal sends CPython's
+	``__module__ = __name__'' to that binding (#3333).  The class still gets
+	the module name above: type.__new__ supplies it from the caller's globals
+	when the namespace has none, which is the same string."
+	(self ___classBodyDeclaresElsewhere___: #'__module__') ifTrue: [
+		self ___emitImplicitStoreElsewhere___: #'__module__'
+			value: self ___moduleNameValueAst___
+			on: e].
 
 
 	"``___receiverlessMethods___'' is early for the SAME reason, and it is a
@@ -12278,7 +12341,9 @@ ClassDefAst >> slotNames [
 	``__dict__'' and ``__weakref__'' are Python directives (they request a
 	dict / weakref slot), not real attribute slots, so they are dropped
 	from the instVar set.  A non-constant or non-string element (a
-	computed __slots__) can't map to a static instVar and is skipped.
+	computed __slots__) can't map to a static instVar and is skipped; the
+	class statement lays those slots out when it runs (object class >>
+	___grailLayOutSlots___:bases:, #2722).
 	Returns an empty collection when the class declares no __slots__."
 
 	| valueAst names addName |
@@ -12349,8 +12414,9 @@ ClassDefAst >> slotsDeclaredStrict [
 	(string, or tuple/list of constant strings) that does NOT include a
 	``__dict__'' member.  Such a class forbids non-slot attributes and
 	has no per-instance __dict__ (strict CPython __slots__).  A computed /
-	unrecognized __slots__ value returns false — a lenient fallback, since
-	Grail can't enforce a slot set it can't read at compile time."
+	unrecognized __slots__ value returns false: what it names, and so whether
+	the class is strict, is settled when the class statement runs (object
+	class >> ___grailLayOutSlots___:bases:, #2722)."
 
 	| valueAst hasDict |
 	valueAst := self slotsValueAst.

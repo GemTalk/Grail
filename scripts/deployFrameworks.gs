@@ -57,9 +57,35 @@ names := #('flask' 'werkzeug.test' 'werkzeug.wrappers' 'werkzeug.routing'
            this script un-registered them in (before #2938) gets them back
            without an install: the flask bind reaches them through its
            committed code, which does not register them."
-           'dataclasses' 'threading' 'itertools' 're').
+           'dataclasses' 'threading' 'itertools' 're'
+           "A new app's FIRST REQUEST imports these at call time:
+           test_client() imports flask.testing and click.testing (Grail's
+           _grail_click.testing); flask.testing imports importlib.metadata,
+           whose version() lookup in the request imports _adapters and
+           _text inside functions; and werkzeug encodes the request's host
+           with the idna codec, which imports encodings.idna.  Left cold,
+           each one built a module in the request and set it on its
+           committed parent package, so a fresh session's first request
+           wrote some 150 objects and needed a commit (#2952).  Deployed,
+           the request binds them and writes nothing."
+           'flask.testing' '_grail_click.testing' 'importlib.metadata'
+           'importlib.metadata._adapters' 'importlib.metadata._text'
+           'encodings.idna').
 loaded := 0.
-names do: [:nm | | path |
+names do: [:nm | | path parts |
+  "PARENT PACKAGES FIRST.  Registering a submodule binds it on its parent
+  only when the parent is in this session's sys.modules; otherwise it is
+  recorded as an orphan and bound when the parent arrives -- in some LATER
+  session, which then writes the committed parent (#2952).  encodings.idna
+  is the case: nothing above imports encodings in this session.  So each
+  package above a name is bound (or built) first, and the submodule's
+  binding commits with the deploy."
+  parts := $. split: nm.
+  1 to: parts size - 1 do: [:i | | pkg pkgPath |
+    pkg := '.' join: (parts copyFrom: 1 to: i).
+    (importlib @env1:lookupModule: pkg) isNil ifTrue: [
+      pkgPath := importlib @env1:___moduleNameToPath___: pkg.
+      pkgPath isNil ifFalse: [importlib loadModuleFromPath: pkgPath name: pkg]]].
   path := importlib @env1:___moduleNameToPath___: nm.
   path isNil
     ifTrue: [out nextPutAll: 'deploy: skipped (no path): ' , nm; cr]

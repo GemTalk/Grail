@@ -46,17 +46,6 @@ tuple class >> __new__: iterable [
 	Receiver is the class."
 
 	| items iter done ic |
-	"``X.__new__(cls)'' -- CPython's first argument to a type's __new__ is the
-	TARGET CLASS, not the contents: a class that inherits from the receiver
-	can only be that.  Built as a plain constructor argument it was
-	iterated -- ``'type' object is not iterable'' -- which is what
-	SQLAlchemy's ``ImmutableDictBase.__new__(cls)'' (FacadeDict) raised at
-	MetaData() construction.  A STRICT subclass only: ``list(list)'' reaches
-	here too and must raise as CPython's does, and a class that does not
-	inherit from the receiver stays an iterable (``list(SomeEnum)'')."
-	((iterable @env0:isKindOf: Behavior)
-		@env0:and: [iterable @env0:inheritsFrom: self])
-			@env0:ifTrue: [^ iterable @env0:new].
 	"Fast index-copy ONLY for the EXACT built-in sequence classes.  A SUBCLASS
 	may override __iter__ to iterate differently (seq_tests test_constructors'
 	LyingTuple, issue #23757), and CPython always constructs via the iterator
@@ -88,9 +77,15 @@ tuple class >> __new__: cls _: iterable [
 	is the TARGET class (a tuple subclass), the second the contents.  A
 	subclass __new__ doing ``super().__new__(cls, arg)'' lands here
 	(test_keywords_in_subclass's subclass_with_new).  Build an instance of
-	cls, which ___frozenInstance: leaves mutable so it can carry attributes."
+	cls, which ___frozenInstance: leaves mutable so it can carry attributes.
+	Anything but an exact built-in sequence is iterated as tuple(iterable) does:
+	withAll: would store a str's Characters."
 
-	^ cls @env0:withAll: iterable
+	| ic |
+	ic := iterable @env0:class.
+	((ic == tuple) or: [(ic == Array) or: [ic == OrderedCollection]])
+		ifTrue: [^ cls @env0:withAll: iterable].
+	^ cls @env0:withAll: (tuple __new__: iterable)
 
 ]
 

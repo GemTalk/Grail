@@ -4,8 +4,8 @@ name: CPython conformance
 # heavy job -- ~106 min of module wall clock on one CI runner as of 2026-10-26,
 # dominated by the biggest modules (test___all__, test_math, test_bytes,
 # test_pickle) -- so it is too slow for the every-push critical path (that is
-# the SUnit gate in ci.yml).  It runs here on a NIGHTLY schedule + on-demand
-# instead, split into SHARDS: a plan job divides the manifest by measured
+# the SUnit gate in ci.yml).  It runs here on main EVERY SIX HOURS (when
+# something has merged since the last run) + on-demand instead, split into SHARDS: a plan job divides the manifest by measured
 # duration, one container job per shard installs Grail and runs its share, and
 # a gate job builds the board from all of their outputs and gates it.  As one
 # job it outgrew its 90-minute limit, and three nightlies in a row were killed
@@ -30,8 +30,10 @@ name: CPython conformance
 #
 # So the refresh-baseline job below proposes the CI-measured board as a PR:
 #
-#   * on a scheduled run that found improvements and NO regressions -- the
-#     ordinary ratchet, so conformance gains land in the baseline on their own;
+#   * on the 07:17 scheduled run, when it found improvements and NO
+#     regressions -- the ordinary ratchet, so conformance gains land in the
+#     baseline on their own.  Only that one of the day's four, so there is one
+#     such PR a day and not several that conflict on the same board;
 #   * on a manual run with refresh_baseline=true -- for anything else, including
 #     absorbing a platform-only delta like the one above.
 #
@@ -41,13 +43,19 @@ name: CPython conformance
 # NOTE ON WHAT THIS DOES NOT DO: the conformance gate is not in the pre-merge
 # pipeline (that is ci.yml, which runs the SUnit shards and the fixtures and
 # never touches this scoreboard).  A scoreboard regression is therefore first
-# seen HERE, a day of merges wide.  That is a deliberate trade -- the suite is
-# ~35 min even sharded -- and the tiering rule in CLAUDE.md is what covers it: run the full
-# suite locally before a PR that touches shared machinery.
+# seen HERE, up to six hours of merges wide.  That is a deliberate trade.  A full
+# run takes ~74 minutes and ~4 runner-hours, and running one per branch cost 209
+# runner-hours from 2026-12-25 to 12-30, when about 50 branch runs caught one
+# regression of the branch's own.  To find the merge behind a red run, dispatch
+# this workflow with `modules' on branches at chosen commits: ~4 minutes each.
+# CLAUDE.md, "How much CPython suite to run before a PR", has the whole rule.
 
 on:
   schedule:
-    - cron: '17 7 * * *'   # 07:17 UTC daily (off-peak; avoids top-of-hour load)
+    # Every six hours, off the top of the hour.  Two entries because
+    # refresh-baseline below runs only for the first, and matches its text.
+    - cron: '17 7 * * *'
+    - cron: '17 1,13,19 * * *'
   workflow_dispatch:
     inputs:
       refresh_baseline:
@@ -60,7 +68,9 @@ on:
         default: ""
 
 concurrency:
-  group: cpython-conformance-${{ github.ref }}
+  # A targeted run has a group of its own, so naming a module on main does not
+  # cancel the full run in progress there.
+  group: cpython-conformance-${{ github.ref }}-${{ inputs.modules && 'targeted' || 'full' }}
   cancel-in-progress: true
 
 permissions:
@@ -77,9 +87,37 @@ jobs:
   plan:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
+    # actions: read lists this workflow's earlier runs.  A job-level block
+    # REPLACES the workflow's, so contents: read has to be restated beside it.
+    permissions:
+      actions: read
+      contents: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      needed: ${{ steps.needed.outputs.needed }}
     steps:
+      # Nothing merged since an earlier scheduled run finished means the same
+      # commit, so the answer would be the same.  A finished run is a green or a
+      # red one: a cancelled run measured nothing and does not count.  A run
+      # skipped here ends green on that commit too, which keeps the next one
+      # skipped until something merges.  Only the schedule is ever skipped, and
+      # not a re-run someone asked for.  If the question cannot be answered, run.
+      - name: Is there anything new to measure?
+        id: needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          needed=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            done_before=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cpython-conformance.yml/runs?event=schedule&head_sha=$GITHUB_SHA&per_page=50" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | length') || done_before=0
+            if [ "${done_before:-0}" -gt 0 ]; then
+              needed=false
+              echo "Skipped: nothing has merged since a scheduled run measured $GITHUB_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
 
       - name: Restore module durations
@@ -118,6 +156,7 @@ jobs:
   conformance:
     name: conformance (shard ${{ matrix.shard }})
     needs: plan
+    if: needs.plan.outputs.needed == 'true'
     runs-on: ubuntu-22.04
     # 90 is the old whole-suite limit, kept as a ceiling: a shard plans at
     # about a third of it.  The headroom is for one hung module, which the
@@ -272,7 +311,7 @@ jobs:
   # but not when the run itself was cancelled.
   gate:
     needs: [plan, conformance]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.needed == 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     outputs:
@@ -415,6 +454,7 @@ jobs:
            (github.event_name == 'workflow_dispatch' && inputs.refresh_baseline && !inputs.modules)
            || (
                 github.event_name == 'schedule'
+                && github.event.schedule == '17 7 * * *'
                 && needs.gate.outputs.regressions == '0'
                 && needs.gate.outputs.improvements != '0'
               )

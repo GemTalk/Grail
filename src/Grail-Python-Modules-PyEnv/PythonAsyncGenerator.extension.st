@@ -126,15 +126,12 @@ PythonAsyncGenerator >> ___signalEscapedException___ [
 	else defers to the inherited implementation, including the sync PEP 479
 	conversion, which ___pyKindWords___ already words for this class."
 
-	| ex err msg |
+	| ex |
 	ex := BaseException @env0:___payloadOf___: escapedException.
 	(ex @env0:isKindOf: StopAsyncIteration) ifTrue: [
 		escapedException := nil.
-		msg := 'async generator raised StopAsyncIteration'.
-		err := RuntimeError ___new___.
-		err ___args___: { msg }.
-		err ___setCause___: ex context: ex.
-		^ err ___signal___: msg].
+		^ self ___replaceEscaped___: ex
+			message: 'async generator raised StopAsyncIteration'].
 	^ super ___signalEscapedException___
 
 ]
