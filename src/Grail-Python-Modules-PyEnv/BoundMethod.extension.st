@@ -1111,7 +1111,8 @@ BoundMethod >> ___lacksAttribute___: aName [
 	    in for one CPython writes in Python, which Grail's type name calls a
 	    builtin -- ``Color.__len__'' is EnumType's def in enum.py, a bound
 	    method there, and inspect and pydoc reach its function through
-	    __func__ for its module.
+	    __func__ for its module;
+	  * __dict__ for a builtin or a method-wrapper (___lacksDict___, #3623).
 
 	It is a question about the TYPE.  A function has a __dict__, and a name
 	stored there is answered (___loadLackedAttribute___:).  Otherwise
@@ -1122,6 +1123,7 @@ BoundMethod >> ___lacksAttribute___: aName [
 	sym := aName @env0:asSymbol.
 	sym == #'__get__' ifTrue: [^ self ___lacksDescriptorGet___].
 	sym == #'__self__' ifTrue: [^ self ___pyTypeNameForError___ @env0:= 'function'].
+	sym == #'__dict__' ifTrue: [^ self ___lacksDict___].
 	sym == #'__func__' ifFalse: [^ false].
 	kind := self ___pyTypeNameForError___.
 	kind @env0:= 'method' ifTrue: [^ false].
@@ -1140,6 +1142,31 @@ BoundMethod >> ___lacksDescriptorGet___ [
 	takes the value for a member."
 
 	^ self ___isBuiltinCallable___ and: [self ___isClassOwnSlotWrapper___ @env0:not]
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod >> ___lacksDict___ [
+	"Has CPython's object for this callable no __dict__, and so no room for an
+	attribute?  True of a built-in function or method and of a method-wrapper;
+	a function has one, and a method answers its function's (#3623).
+
+	By the type type() names, with three exceptions: the ``type'' built-in,
+	which is a class; a callable bound to a class that prints as a bound method
+	(___isBuiltinTypesClassMethod___); and the functions CPython writes in
+	Python and Grail does not (BoundMethod class >>
+	___nativeFunctionsWithADict___)."
+
+	| kind names |
+	kind := self ___pyTypeNameForError___.
+	kind @env0:= 'method-wrapper' ifTrue: [^ true].
+	kind @env0:= 'builtin_function_or_method' ifFalse: [^ false].
+	(receiver @env0:isKindOf: Class) ifTrue: [^ self ___isBuiltinTypesClassMethod___].
+	(receiver @env0:isKindOf: module) ifFalse: [^ true].
+	(selector @env0:== #'type' and: [receiver @env0:isKindOf: builtins]) ifTrue: [^ false].
+	names := (BoundMethod @env0:___nativeFunctionsWithADict___)
+		@env0:at: receiver @env0:class @env0:name otherwise: nil.
+	^ names @env0:isNil or: [(names @env0:includes: selector) @env0:not]
 
 ]
 
@@ -1981,8 +2008,13 @@ BoundMethod >> __defaults__ [
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> __delattr__: name [
 	"The other half of the same rule -- there is nothing to delete on a bound
-	method, and test_funcattrs checks both directions for each attribute."
+	method, and test_funcattrs checks both directions for each attribute.
+	Nor on a built-in function (___lacksDict___, #3623)."
 
+	((name @env0:asString @env0:= '__module__')
+		or: [(name @env0:asString @env0:= '__class__')
+		or: [self ___lacksDict___ @env0:not]]) ifFalse: [
+			^ BoundMethod @env0:___refuseAttribute___: name of: self ___pyTypeNameForError___].
 	self ___isPythonBoundMethod___ ifFalse: [
 		((BoundMethod @env0:___readOnlyFunctionAttrNames___) @env0:includes: name @env0:asSymbol)
 			ifTrue: [
@@ -2046,6 +2078,9 @@ BoundMethod >> __dict__ [
 	which pytest hits for every collected test: Function.__init__ does
 	``self.keywords.update(self.obj.__dict__)'' (#1460).
 
+	A BUILT-IN FUNCTION OR METHOD has none (___lacksDict___, #3623): it
+	answered an empty mapping, so hasattr(len, '__dict__') was True.
+
 	A bound method with nowhere to delegate still raises."
 
 	| bcls view |
@@ -2054,6 +2089,9 @@ BoundMethod >> __dict__ [
 		and: [selector @env0:== #'type'
 		and: [receiver @env0:isKindOf: bcls]]) ifTrue: [
 			^ mappingproxy ___on: (dict ___new___)].
+	self ___lacksDict___ ifTrue: [
+		^ AttributeError ___signal___: '''' @env0:, self ___pyTypeNameForError___
+			@env0:, ''' object has no attribute ''__dict__'''].
 	self ___isPythonBoundMethod___ ifTrue: [^ self __func__ __dict__].
 	view := System @env0:myUserProfile @env0:symbolList @env0:objectNamed: #PyInstanceDict.
 	view @env0:notNil ifTrue: [^ view @env0:on: self].
@@ -2064,13 +2102,14 @@ BoundMethod >> __dict__ [
 { #category : 'Grail-Attribute Access' }
 BoundMethod >> __dir__ [
 	"Object's listing, less what CPython's type for this callable lacks:
-	``__get__'' for a builtin or a method-wrapper, ``__self__'' for a
-	function, ``__func__'' for all but a method (___lacksAttribute___:) --
+	``__get__'' and ``__dict__'' for a builtin or a method-wrapper,
+	``__self__'' for a function, ``__func__'' for all but a method
+	(___lacksAttribute___:) --
 	unless the function stores the name itself, in its __dict__."
 
 	^ super __dir__ @env0:reject: [:n |
 		(n @env0:isKindOf: CharacterCollection)
-			@env0:and: [(#('__get__' '__self__' '__func__') @env0:includes: n @env0:asString)
+			@env0:and: [(#('__get__' '__self__' '__func__' '__dict__') @env0:includes: n @env0:asString)
 			@env0:and: [(self ___lacksAttribute___: n)
 			@env0:and: [(self @env0:dynamicInstanceVariables
 				@env0:includesIdentical: n @env0:asSymbol) @env0:not]]]]
@@ -2701,6 +2740,13 @@ BoundMethod >> __setattr__: name _: value [
 	or a @staticmethod carried on the class -- keeps the ordinary store; see
 	___isPythonBoundMethod___ for why one class covers both."
 
+	"A built-in function or method has nowhere to keep one (#3623).  Its
+	__module__ is the exception, a member CPython lets a program set, and
+	__class__ is refused below as every callable's is."
+	((name @env0:asString @env0:= '__module__')
+		or: [(name @env0:asString @env0:= '__class__')
+		or: [self ___lacksDict___ @env0:not]]) ifFalse: [
+			^ BoundMethod @env0:___refuseAttribute___: name of: self ___pyTypeNameForError___].
 	"A module-level ``def'' is a BoundMethod on the module, and in Python it is
 	a FUNCTION -- so it takes the FUNCTION rules rather than none at all.
 	``f.__name__ = 7'' has to be the same TypeError here as it is for a

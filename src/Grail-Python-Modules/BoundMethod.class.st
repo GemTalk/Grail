@@ -258,6 +258,41 @@ BoundMethod class >> ___methodDescriptorNames___ [
 
 ]
 
+{ #category : 'Grail-Attribute Access' }
+BoundMethod class >> ___nativeFunctionsWithADict___ [
+	"By module, the functions Grail writes in Smalltalk that have a __dict__ in
+	CPython, which writes them in Python -- or has a class or an instance where
+	Grail has a function (enum.auto, exit).  type() calls them built-in
+	functions, as it does every function of a NativeModule, and those have no
+	__dict__ (BoundMethod >> ___lacksDict___).
+
+	Measured against CPython 3.14.  A function missing here answers as a
+	built-in one does; a module that moves to CPython's own source needs its
+	entry no longer."
+
+	^ SessionTemps current at: #'___GrailNativeFunctionsWithADict___' ifAbsentPut: [ | d |
+		d := IdentityKeyValueDictionary new.
+		#(	#(#builtins #exit #help #quit)
+			#(#copyreg #'add_extension' #'clear_extension_cache' #constructor #pickle
+				#'pickle_complex' #'pickle_super' #'remove_extension')
+			#(#enum #'_simple_enum' #'_test_simple_enum' #auto #'global_enum' #member
+				#nonmember #'show_flag_values' #unique #verify)
+			#(#functools #cache #'lru_cache' #singledispatch #singledispatchmethod
+				#'total_ordering' #'update_wrapper' #wraps)
+			#(#html #escape #unescape)
+			#(#os #fdopen #fsdecode #fsencode #getenv #makedirs #walk)
+			#(#'os_path' #abspath #basename #dirname #isabs #isdir #isfile #islink #join
+				#normcase #split #splitdrive #splitext)
+			#(#secrets #choice #randbelow #randbits #'token_bytes' #'token_hex'
+				#'token_urlsafe')
+			#(#warnings #'_deprecated' #filterwarnings #formatwarning #resetwarnings
+				#showwarning #simplefilter)
+		) do: [:row |
+			d at: row first put: (IdentitySet withAll: (row copyFrom: 2 to: row size))].
+		d]
+
+]
+
 { #category : 'Grail-Python Attribute Hook' }
 BoundMethod class >> ___pythonValueAttrs___ [
 	"``__name__'' / ``__qualname__'' / ``__module__'' are Python
@@ -311,6 +346,42 @@ BoundMethod class >> ___readOnlyFunctionAttrNames___ [
 	setattr and delattr each raise."
 
 	^ #( #'__closure__' #'__globals__' #'__builtins__' )
+
+]
+
+{ #category : 'Grail-Attribute Access' }
+BoundMethod class >> ___refuseAttribute___: attrName of: typeName [
+	"Signal CPython's error for storing or deleting attrName on a callable whose
+	type has no __dict__ (___lacksDict___, #3623): typeName is one of
+	'builtin_function_or_method', 'method-wrapper', 'method_descriptor' and
+	'wrapper_descriptor'.
+
+	Which error depends on what the type itself has under the name: a getset
+	descriptor with no setter, a read-only member, a method, or nothing.  The
+	names of each are measured on CPython 3.14."
+
+	| attr isDescriptor |
+	attr := attrName asString.
+	isDescriptor := typeName = 'method_descriptor' or: [typeName = 'wrapper_descriptor'].
+	((isDescriptor and: [#('__name__' '__objclass__') includes: attr])
+		or: [typeName = 'method-wrapper' and: [attr = '__self__']]) ifTrue: [
+			^ AttributeError @env1:___signal___: 'readonly attribute'].
+	((#('__doc__' '__qualname__' '__text_signature__') includes: attr)
+		or: [(isDescriptor not and: [attr = '__name__'])
+		or: [(typeName = 'builtin_function_or_method' and: [attr = '__self__'])
+		or: [typeName = 'method-wrapper' and: [attr = '__objclass__']]]]) ifTrue: [
+			^ AttributeError @env1:___signal___:
+				'attribute ''' , attr , ''' of ''' , typeName , ''' objects is not writable'].
+	((#('__call__' '__delattr__' '__dir__' '__eq__' '__format__' '__ge__' '__getattribute__'
+		'__getstate__' '__gt__' '__hash__' '__init__' '__init_subclass__' '__le__' '__lt__'
+		'__ne__' '__new__' '__reduce__' '__reduce_ex__' '__repr__' '__setattr__'
+		'__sizeof__' '__str__' '__subclasshook__') includes: attr)
+			or: [isDescriptor and: [attr = '__get__']]) ifTrue: [
+				^ AttributeError @env1:___signal___:
+					'''' , typeName , ''' object attribute ''' , attr , ''' is read-only'].
+	^ AttributeError @env1:___signal___:
+		'''' , typeName , ''' object has no attribute ''' , attr
+			, ''' and no __dict__ for setting new attributes'
 
 ]
 
