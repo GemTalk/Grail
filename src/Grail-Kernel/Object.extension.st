@@ -1116,12 +1116,17 @@ Object class >> ___grailIsModuleDataAccessor___: aSelector on: ownerClass [
 	By CATEGORY, as Object >> ___pyAttrLoad___: tells a module's value from its
 	0-argument function, but as an explicit list of the VALUE categories rather
 	than its ``not a function category'': a unary function filed somewhere
-	unlisted keeps the patching it has today."
+	unlisted keeps the patching it has today.  A value filed somewhere unlisted
+	is the mistake to avoid: ``del warnings.defaultaction'' put a dispatcher on
+	that accessor, which then CALLED the 'default' it stores (#3567).
+	ModuleAttrReassignTestCase>>testEveryValueAccessorIsListed compares this
+	list with what the attribute read takes for a value."
 
 	(aSelector @env0:numArgs @env0:= 0) ifFalse: [^ false].
 	^ #('Grail-Accessors' 'Grail-Constants' 'Grail-Mathematical Constants'
 		'Grail-Module accessors' 'Grail-Type Accessors' 'Grail-Path Module'
-		'Grail-Metadata') @env0:includes:
+		'Grail-Metadata' 'Grail-Internal API' 'Grail-Public' 'Grail-Private'
+		'Grail-Introspection') @env0:includes:
 			((ownerClass @env0:categoryOfSelector: aSelector environmentId: 1)
 				@env0:ifNil: ['']) @env0:asString
 

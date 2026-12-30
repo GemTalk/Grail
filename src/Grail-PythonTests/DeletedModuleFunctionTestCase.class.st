@@ -16,7 +16,7 @@ Class {
 { #category : 'Grail-Fixture' }
 DeletedModuleFunctionTestCase >> fixtureCheckCount [
 
-	^ 24
+	^ 25
 
 ]
 

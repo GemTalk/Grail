@@ -16,6 +16,7 @@ import shutil
 import sys
 import textwrap
 import time
+import warnings
 
 r = {}
 
@@ -208,6 +209,23 @@ def deleted_twice():
 check('deleted twice', deleted_twice)
 
 
+def value_the_runtime_reads():
+    """warn_explicit() goes on reading defaultaction after the name is gone."""
+    original = warnings.defaultaction
+    with warnings.catch_warnings(record=True) as log:
+        warnings.resetwarnings()
+        del warnings.defaultaction
+        try:
+            warnings.warn_explicit('one', UserWarning, 'f.py', 1)
+            warnings.warn_explicit('two', UserWarning, 'f.py', 2)
+        finally:
+            warnings.defaultaction = original
+        return [str(w.message) for w in log]
+
+
+check('a value the runtime reads', value_the_runtime_reads)
+
+
 EXPECTED = {
     'os.getcwd': [['AttributeError', "module 'os' has no attribute 'getcwd'"], 'str', 'list', ['AttributeError', "module 'os' has no attribute 'getcwd'"], 'str'],
     'os.listdir': [['AttributeError', "module 'os' has no attribute 'listdir'"], 'list', 'list', ['AttributeError', "module 'os' has no attribute 'listdir'"], 'list'],
@@ -233,6 +251,7 @@ EXPECTED = {
     'a value': [['AttributeError', "module 'math' has no attribute 'pi'"], False, False, False, ['KeyError', "'pi'"], ['AttributeError', "'module' object has no attribute 'pi'"]],
     'never read before': [['AttributeError', "module 'math' has no attribute 'sin'"], 0.0],
     'deleted twice': ['AttributeError', "'module' object has no attribute 'tan'"],
+    'a value the runtime reads': ['one', 'two'],
 }
 
 
