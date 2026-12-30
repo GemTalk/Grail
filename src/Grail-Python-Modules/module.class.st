@@ -877,6 +877,22 @@ module >> ___mayMarkDeletedDef___ [
 
 ]
 
+{ #category : 'Grail-Annotations' }
+module >> ___missingAttrMessage___: aName moduleName: modName [
+	"CPython's message for a read of aName this module, named modName, does not
+	have: a submodule whose body is still running is not on its package yet, and
+	module_getattro says that rather than ``has no attribute'' (#3507)."
+
+	| nm attr |
+	nm := modName asString.
+	attr := aName asString.
+	^ (importlib ___isLoadingSubmodule___: nm , '.' , attr)
+		ifTrue: ['cannot access submodule ''' , attr , ''' of module ''' , nm
+			, ''' (most likely due to a circular import)']
+		ifFalse: ['module ''' , nm , ''' has no attribute ''' , attr , '''']
+
+]
+
 { #category : 'Grail-Module Defaults' }
 module >> ___moduleDefaultAt: aSymbol compute: aBlock [
 	"Evaluate a module-level function's default argument ONCE and cache it in a

@@ -123,8 +123,9 @@ emit := [:st :tt :ff :ee :ss :dd |
       "unittest.SkipTest raised at module scope (the CPython idiom for
        'this whole module needs an unavailable dependency', e.g.
        import_helper.import_module('_testcapi')) is a SKIP, not an
-       import failure.  So is a subclass of it: support.requires('network')
-       at module scope raises ResourceDenied."
+       import failure.  So is a subclass of it: support.requires(res) at
+       module scope, for a resource the run does not enable, raises
+       ResourceDenied."
       ([:cls | | c found |
           c := cls.
           found := false.

@@ -92,7 +92,8 @@ importlib class >> ___callerModuleName___ [
 		f := [m @env0:dynamicInstVarAt: #'__file__']
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 		(f @env0:notNil and: [f @env0:~~ None]) ifTrue: [
-			fileToName @env0:at: f @env0:asString put: k @env0:asString]]]
+			fileToName @env0:at: (importlib @env0:___codeFilenameOf___: f) @env0:asString
+				put: k @env0:asString]]]
 		@env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	[(frame @env0:~~ nil) and: [frame @env0:~~ None]] @env0:whileTrue: [
 		| globals code fname hit |
@@ -239,12 +240,12 @@ importlib class >> ___exactCaseEntry___: anEntry under: root path: joined [
 	hit one directory listing.  When the listing cannot be read, answers true:
 	the old answer, not a refusal.
 
-	The listing is DECODED from UTF-8 (``utf8Results: true''), so a name that
+	The listing is DECODED from UTF-8 (___directoryNames___:), so a name that
 	is not ASCII compares equal to the module's.  Undecoded, ``café.py'' came
 	back as its eight bytes, matched nothing, and ``import café'' raised
 	ModuleNotFoundError while importlib.util.find_spec found the file; a
-	package ``pkgé'' imported as an empty namespace package (#2784).  A
-	directory whose names do not all decode is listed undecoded, as before."
+	package ``pkgé'' imported as an empty namespace package (#2784).  A name
+	that does not decode is left out of it, and the rest are still compared."
 
 	| idx dir names |
 	"An empty name (``__import__('')'' reaches here) has no entry to check;
@@ -254,12 +255,9 @@ importlib class >> ___exactCaseEntry___: anEntry under: root path: joined [
 	dir := (idx @env0:isNil or: [idx @env0:= 0])
 		ifTrue: [root]
 		ifFalse: [(root @env0:, '/') @env0:, (joined @env0:copyFrom: 1 to: idx @env0:- 1)].
-	names := [GsFile @env0:_contentsOfServerDirectory: dir expandPath: false utf8Results: true]
-		@env0:on: Error do: [:e | e @env0:return: nil].
-	(names @env0:isKindOf: Array) ifFalse: [
-		names := GsFile @env0:_contentsOfServerDirectory: dir expandPath: false utf8Results: false].
-	(names @env0:isKindOf: Array) ifFalse: [^ true].
-	^ names @env0:anySatisfy: [:n | n @env0:asString @env0:= anEntry @env0:asString]
+	names := self @env0:___directoryNames___: dir.
+	names == nil ifTrue: [^ true].
+	^ names @env0:anySatisfy: [:n | n @env0:= anEntry @env0:asString]
 
 ]
 
@@ -449,7 +447,7 @@ importlib class >> ___findViaPathHooks___: aName directoryPortions: dirPortions 
 	entries @env0:do: [:entry |
 		| finder meth spec locs dir |
 		entry @env0:isEmpty ifFalse: [
-			(GsFile @env0:isServerDirectory: entry) == true
+			(GsFile @env0:isServerDirectory: (self @env0:___fsPath___: entry)) == true
 				ifTrue: [
 					dir := entry @env0:, tail.
 					((dirPortions @env0:includes: dir)
@@ -893,7 +891,7 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	each would need a Grail-side ModuleSpec that is more than the four-slot
 	facade importlib.py already ships."
 
-	| loader execM createM mod locs parentBinding unloaded unload |
+	| loader execM createM mod locs loading now unloaded unload |
 	loader := self ___specAttr___: aSpec named: #'loader'.
 	(loader == nil or: [loader == None]) ifTrue: [
 		locs := self ___specAttr___: aSpec named: #'submodule_search_locations'.
@@ -933,25 +931,29 @@ importlib class >> ___loadFromSpec___: aSpec name: aName [
 	``import pkg.module; 1/0'' leaves pkg.module and not pkg, and the next
 	``import pkg.module'' runs pkg's body again and raises again.  Grail left
 	pkg registered, so that next import answered the half-built package
-	(test_importlib's ParentModuleTests).  The binding registering made on the
-	parent goes too (___restoreParentBinding___:of:), as for a source file's
-	failed body.  The removal is at the raise, before any handler further out
-	runs, as CPython's is; a notification is not a failure and passes."
-	parentBinding := self @env0:___parentBindingOf___: aName.
-	self @env0:registerModule: aName with: mod.
+	(test_importlib's ParentModuleTests).  The parent package gets the module
+	after exec_module, as for a source file's body, so a failed one leaves
+	nothing there (#3507).  The removal is at the raise, before any handler
+	further out runs, as CPython's is; a notification is not a failure and
+	passes."
+	self @env0:registerModule: aName with: mod bindOnParent: false.
 	unloaded := false.
 	unload := [
 		unloaded := true.
 		self @env1:modules @env0:removeKey: aName ifAbsent: [].
-		self @env0:___clearSessionCachesFor___: aName.
-		self @env0:___restoreParentBinding___: parentBinding of: mod].
-	[[execM @env1:value: { mod } value: nil]
+		self @env0:___clearSessionCachesFor___: aName].
+	loading := self @env0:___loadingSubmodules___.
+	loading @env0:addLast: aName @env0:asString.
+	[[[execM @env1:value: { mod } value: nil]
 		@env0:on: AbstractException do: [:ex |
 			(ex @env0:isKindOf: Notification) ifTrue: [ex @env0:pass].
 			unload @env0:value.
 			ex @env0:outer]]
-		@env0:ifCurtailed: [unloaded ifFalse: [unload @env0:value]].
-	^ (self @env1:lookupModule: aName) ifNil: [mod]
+		@env0:ifCurtailed: [unloaded ifFalse: [unload @env0:value]]]
+		@env0:ensure: [loading @env0:remove: aName @env0:asString ifAbsent: []].
+	now := (self @env1:lookupModule: aName) ifNil: [^ mod].
+	self @env0:___bindOnCurrentParent___: now named: aName.
+	^ now
 
 ]
 
@@ -1237,20 +1239,16 @@ importlib class >> ___moduleNameToSoPath___: aName [
 	searchRoots @env0:do: [:root | | base dir entries |
 		result @env0:isNil ifTrue: [
 			base := ((root @env0:, '/') @env0:, joined) @env0:, '.so'.
-			((GsFile @env0:existsOnServer: base) == true) ifTrue: [result := base].
+			((GsFile @env0:existsOnServer: (self @env0:___fsPath___: base)) == true) ifTrue: [result := base].
 			result @env0:isNil ifTrue: [
 				dir := dirPart @env0:isNil
 					ifTrue: [root]
 					ifFalse: [(root @env0:, '/') @env0:, dirPart].
-				((GsFile @env0:isServerDirectory: dir) == true) ifTrue: [
-					entries := GsFile @env0:contentsOfDirectory: dir onClient: false.
-					(entries isKindOf: Array) ifTrue: [
-						entries @env0:do: [:each | | nm idx |
+				((GsFile @env0:isServerDirectory: (self @env0:___fsPath___: dir)) == true) ifTrue: [
+					entries := self @env0:___directoryNames___: dir.
+					entries == nil ifFalse: [
+						entries @env0:do: [:nm |
 							result @env0:isNil ifTrue: [
-								nm := each @env0:asString.
-								idx := (nm @env0:reverse) @env0:findString: '/' startingAt: 1.
-								(idx @env0:> 0) ifTrue: [
-									nm := nm @env0:copyFrom: (nm @env0:size - idx + 2) to: nm @env0:size].
 								((nm @env0:beginsWith: (leaf @env0:, '.')) @env0:and: [nm @env0:endsWith: '.so'])
 									ifTrue: [result := (dir @env0:, '/') @env0:, nm]]]]]]]].
 	^ result
@@ -1314,7 +1312,7 @@ importlib class >> ___namespacePortionsFor___: aName [
 	parentEntries == nil ifFalse: [
 		parentEntries @env0:do: [:entry | | dir |
 			dir := (entry @env0:, '/') @env0:, pathParts @env0:last.
-			((GsFile @env0:isServerDirectory: dir) == true)
+			((GsFile @env0:isServerDirectory: (self @env0:___fsPath___: dir)) == true)
 				ifTrue: [(portions @env0:includes: dir)
 					ifFalse: [portions @env0:add: dir]]].
 		^ portions @env0:asArray].
@@ -1325,7 +1323,7 @@ importlib class >> ___namespacePortionsFor___: aName [
 		"isServerDirectory: answers NIL for a path that does not exist, so
 		compare == true rather than trusting it as a Boolean -- the same care
 		___moduleNameToPath___: takes with existsOnServer:."
-		((GsFile @env0:isServerDirectory: dir) == true)
+		((GsFile @env0:isServerDirectory: (self @env0:___fsPath___: dir)) == true)
 			ifTrue: [(portions @env0:includes: dir)
 				ifFalse: [portions @env0:add: dir]]].
 	^ portions @env0:asArray
@@ -1484,13 +1482,13 @@ importlib class >> ___probeSourcelessPathFor___: aName roots: searchRoots [
 		result @env0:isNil ifTrue: [
 			base := (root @env0:, '/') @env0:, joined.
 			initPath := base @env0:, '/__init__.pyc'.
-			(((GsFile @env0:existsOnServer: initPath) == true)
+			(((GsFile @env0:existsOnServer: (self @env0:___fsPath___: initPath)) == true)
 				and: [self ___exactCaseEntry___: (pathParts @env0:last)
 					under: root path: joined])
 				ifTrue: [result := initPath]
 				ifFalse: [
 					pycPath := base @env0:, '.pyc'.
-					(((GsFile @env0:existsOnServer: pycPath) == true)
+					(((GsFile @env0:existsOnServer: (self @env0:___fsPath___: pycPath)) == true)
 						and: [self ___exactCaseEntry___: (pathParts @env0:last) @env0:, '.pyc'
 							under: root path: joined])
 						ifTrue: [result := pycPath]]]].
@@ -1533,13 +1531,13 @@ importlib class >> ___probeSourcePathFor___: aName roots: searchRoots [
 			errors -- e.g. <name>/__init__.py where <name> is a plain
 			FILE (the ./grail CLI script when probing 'import grail');
 			compare == true so nil routes to not-found."
-			(((GsFile @env0:existsOnServer: initPath) == true)
+			(((GsFile @env0:existsOnServer: (self @env0:___fsPath___: initPath)) == true)
 				and: [self ___exactCaseEntry___: (pathParts @env0:last)
 					under: root path: joined])
 				ifTrue: [result := initPath]
 				ifFalse: [
 					pyPath := base @env0:, '.py'.
-					(((GsFile @env0:existsOnServer: pyPath) == true)
+					(((GsFile @env0:existsOnServer: (self @env0:___fsPath___: pyPath)) == true)
 						and: [self ___exactCaseEntry___: (pathParts @env0:last) @env0:, '.py'
 							under: root path: joined])
 						ifTrue: [result := pyPath]]]].
@@ -1647,12 +1645,16 @@ importlib class >> ___specAttr___: aSpec named: aSymbol [
 
 { #category : 'Grail-Meta Path' }
 importlib class >> ___stringListFrom___: anIterable [
-	"anIterable's string elements as an Array; #() when it cannot be read."
+	"anIterable's string elements as an Array; #() when it cannot be read.  A
+	str holding surrogate escapes, a directory whose name is not UTF-8, is
+	kept as it is (#3314)."
 
 	| out |
 	out := OrderedCollection @env0:new.
 	[anIterable @env0:do: [:each |
-		(each isKindOf: CharacterCollection) ifTrue: [out @env0:add: each @env0:asString]]]
+		(each isKindOf: CharacterCollection)
+			ifTrue: [out @env0:add: each @env0:asString]
+			ifFalse: [(each isKindOf: PyStrSurrogate) ifTrue: [out @env0:add: each]]]]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	^ out @env0:asArray
 
@@ -1697,8 +1699,12 @@ importlib class >> ___sysPathRoots___ [
 	p == nil ifTrue: [^ #()].
 	out := OrderedCollection @env0:new.
 	[p @env0:do: [:entry |
-		(entry isKindOf: CharacterCollection) ifTrue: [
-			entry @env0:isEmpty ifFalse: [out @env0:add: entry @env0:asString]]]]
+		(entry isKindOf: CharacterCollection)
+			ifTrue: [entry @env0:isEmpty ifFalse: [out @env0:add: entry @env0:asString]]
+			ifFalse: [
+				"A directory whose name is not UTF-8, as os.fsdecode spells it:
+				 kept as it is, and searched through ___fsPath___: (#3314)."
+				(entry isKindOf: PyStrSurrogate) ifTrue: [out @env0:add: entry]]]]
 		@env0:on: AbstractException do: [:e | e @env0:return: nil].
 	^ out @env0:asArray
 
@@ -2436,7 +2442,7 @@ importlib >> ___relocateForReload___: aModule named: aName [
 			@env0:___specFor___: aName
 			origin: newPath
 			loader: (PySourceFileLoader @env0:name: aName path: newPath)
-			locations: ((newPath @env0:endsWith: '/__init__.py')
+			locations: (((importlib @env0:___codeFilenameOf___: newPath) @env0:endsWith: '/__init__.py')
 				ifTrue: [{ newPath @env0:copyFrom: 1 to: newPath @env0:size - '/__init__.py' @env0:size }]
 				ifFalse: [nil]))
 		on: aModule.
@@ -2606,9 +2612,14 @@ importlib >> reload: aModule [
 		(importlib ___moduleNameToPath___: name) == nil
 			ifTrue: [^ self ___reloadNamespacePackage___: aModule named: name].
 		path := self ___relocateForReload___: aModule named: name].
-	"The file it was loaded from may be gone (___relocateForReload___:named:)."
-	((GsFile @env0:existsOnServer: path @env0:asString) == true)
-		ifFalse: [path := self ___relocateForReload___: aModule named: name].
+	"The file it was loaded from may be gone (___relocateForReload___:named:).
+	A path holding surrogate escapes (#3314) stays one: the file is read by
+	the bytes it names, and the code built from it carries its code form
+	(importlib class >> ___codeFilenameOf___:)."
+	(path @env0:isKindOf: PyStrSurrogate) ifFalse: [path := path @env0:asString].
+	((GsFile @env0:existsOnServer: (importlib @env0:___fsPath___: path)) == true) ifFalse: [
+		path := self ___relocateForReload___: aModule named: name.
+		(path @env0:isKindOf: PyStrSurrogate) ifFalse: [path := path @env0:asString]].
 	"Canonical modules (doc par.10.5): reload IS the explicit re-execution
 	path.  Force the emitted class-def probes COLD for the duration of the
 	body re-run (a #match verdict left over from import would bind the
@@ -2616,10 +2627,10 @@ importlib >> reload: aModule [
 	___canonicalSubclassOf: still reuses each class's IDENTITY, so the
 	re-run refreshes methods in place and persisted instances follow the
 	edit rather than stranding on an old class."
-	srcHash := (importlib @env0:___sourceStringForPath___: path @env0:asString) @env0:sha1Sum.
+	srcHash := (importlib @env0:___sourceStringForPath___: path) @env0:sha1Sum.
 	stateMap := self @env0:_stateMap .
 	stateMap @env0:at: name @env0:asSymbol put: #'stale'.
-	moduleAst := importlib @env0:astForPath: path @env0:asString.
+	moduleAst := importlib @env0:astForPath: path.
 	moduleAst @env0:name: name.
 	moduleAst @env0:useTempsForBlock: false.
 	moduleAst @env0:setParent: nil.
@@ -2669,7 +2680,8 @@ importlib >> reload: aModule [
 	importlib @env0:___recordDepsOf___: name srcHash: srcHash names: imported
 		changed: ((importlib @env0:___canonicalModuleHashes___ @env0:at: name otherwise: nil) @env0:~= srcHash).
 	importlib @env0:___canonicalModuleHashes___ @env0:at: name put: srcHash.
-	importlib @env0:___recordSourceOf___: name ast: moduleAst path: path @env0:asString hash: srcHash.
+	importlib @env0:___recordSourceOf___: name ast: moduleAst
+		path: (importlib @env0:___codeFilenameOf___: path) hash: srcHash.
 	"Leave the session verdict #stale: the entry's PRESENCE drives the
 	par.10.5 guard, and the emitted class-def probes must never hit
 	after a body execution (par.10 -- probe hits are only sound when

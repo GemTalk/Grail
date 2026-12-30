@@ -623,9 +623,9 @@ importlib class >> ___bind: aChildModule onParent: aParent as: anAttrName [
 	a foreign parent gets exactly that and nothing else: the builtin, so a
 	__setattr__ of its class runs and can refuse.  A direct store skipped it,
 	and a package that replaced itself with an object refusing attributes
-	still held the submodule (#3507).  Guarded: this runs at registration,
-	before any body, and an import that runs a body reports a refusal after
-	it (___bindOnCurrentParent___:named:)."
+	still held the submodule (#3507).  Guarded: a module with no body to run
+	is bound here, at registration, and one with a body goes through
+	___bindOnCurrentParent___:named:, which reports a refusal."
 	(aParent isKindOf: SymbolDictionary) ifFalse: [
 		^ [(builtins ___instance___) @env1:setattr: aParent _: sym asString _: aChildModule]
 			on: AbstractException do: [:e | e return: nil]].
@@ -734,11 +734,10 @@ importlib class >> ___bindOnCurrentParent___: aModule named: moduleName [
 	module)'' after the load, and warns with ImportWarning when the parent
 	refuses the attribute.
 
-	registerModule:with: bound the module on its parent before the body ran,
-	which is not enough when the body replaced either of them in sys.modules:
-	a module that replaces itself (#3428) left the parent holding the module
-	it replaced, and a body that pops its PARENT and imports it again left
-	the new parent without it (#3507; test_import's
+	This is the only binding a module with a body gets (registerModule:with:
+	bindOnParent:).  Both are read from sys.modules now, because the body may
+	have replaced either: a module that replaces itself (#3428), or a body that
+	pops its PARENT and imports it again (#3507; test_import's
 	test_import_from_unloaded_package)."
 
 	| parts parentName child parent b |
@@ -1815,6 +1814,11 @@ importlib class >> ___cachedPathFor___: anOrigin [
 
 	| origin sysInst impl tag optimize prefix cut head tail dot base fileName join lastIndex |
 	(anOrigin isNil or: [anOrigin == None]) ifTrue: [^ nil].
+	"A source under a directory whose name is not UTF-8 (#3314): the same
+	arithmetic, over a String standing in for it, and the answer holds its
+	surrogate escapes again, as CPython's does."
+	(anOrigin isKindOf: PyStrSurrogate) ifTrue: [
+		^ anOrigin ___withPlaceholdersDo___: [:text | self ___cachedPathFor___: text]].
 	origin := anOrigin asString.
 	(origin endsWith: '.pyc') ifTrue: [^ origin].
 	(origin endsWith: '.py') ifFalse: [^ nil].
@@ -3092,6 +3096,25 @@ importlib class >> ___codecsModule___ [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___codeFilenameOf___: aFile [
+	"aFile -- a module's __file__ -- as it is compiled into the module's code:
+	co_filename, and so every frame's and traceback's filename.
+
+	That is aFile itself, except for a path holding surrogate escapes, which
+	names a file under a directory whose name is not UTF-8 (#3314).  A method's
+	source cannot hold one, so its code carries the path as CPython's stderr
+	writes it (___backslashReplaced___), while __file__ keeps the str
+	os.fsdecode gave.  Everything that finds a module by matching a frame's
+	filename against __file__ compares through this, so the two meet; sending
+	such a __file__ asString raises instead."
+
+	^ (aFile isKindOf: PyStrSurrogate)
+		ifTrue: [aFile ___backslashReplaced___]
+		ifFalse: [aFile]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 importlib class >> ___codegenTraceDir___ [
 	"Return the codegen-trace output directory, or nil if tracing is
@@ -3255,7 +3278,7 @@ importlib class >> ___committedModuleWithFile___: aPath [
 				reg keysAndValuesDo: [:aName :inst |
 					(found isNil
 						and: [inst isCommitted
-						and: [((inst dynamicInstVarAt: #'__file__') = aPath) == true]])
+						and: [((self ___codeFilenameOf___: (inst dynamicInstVarAt: #'__file__')) = aPath) == true]])
 							ifTrue: [found := inst]]]]].
 	^ found
 
@@ -3679,6 +3702,29 @@ importlib class >> ___decode___: someBytes as: anEncoding callingHandler: aHandl
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___decodedNames___: aListing [
+	"The names in aListing, which GsFile class >> _contentsOfServerDirectory:
+	expandPath:utf8Results: answered, as Strings: a name that is not ASCII
+	comes back from it as a Utf8.
+
+	One that is not valid UTF-8 is left out.  No module can be spelled with
+	it, and decoding it raises an ArgumentError no Python handler sees, so on
+	Linux a single such file in a sys.path directory stopped every import
+	that listed the directory (#3314)."
+
+	| names |
+	names := OrderedCollection new.
+	aListing do: [:each |
+		(each isKindOf: Utf8)
+			ifTrue: [ | name |
+				name := [each decodeToUnicode] on: Error do: [:ex | ex return: nil].
+				name isNil ifFalse: [names add: name]]
+			ifFalse: [names add: each asString]].
+	^ names asArray
+
+]
+
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___defaultMroOf___: aClass [
 	"``type.mro(aClass)'': C3 over the bases aClass has NOW, as Python reports it.
@@ -3908,6 +3954,25 @@ importlib class >> ___directCallsInvalidate___ [
 	___directCallsEnabled___ re-reads the environment."
 
 	System __sessionStateAt: 25 put: nil.
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___directoryNames___: aPath [
+	"The bare names of what is in the directory aPath, or nil when it cannot
+	be listed.  aPath may hold surrogate escapes (___fsPath___:).
+
+	NOT GsFile class >> contentsOfDirectory:onClient:, which prefixes the
+	directory's own path to every name and then decodes the whole: for a
+	directory whose name is not UTF-8 every entry raises (#3314)."
+
+	| listing |
+	listing := GsFile
+		_contentsOfServerDirectory: (self ___fsPath___: aPath)
+		expandPath: false
+		utf8Results: true.
+	(listing isKindOf: Array) ifFalse: [^ nil].
+	^ self ___decodedNames___: listing
 
 ]
 
@@ -5007,6 +5072,25 @@ importlib class >> ___frameLimitPrefilterWords___ [
 	the limit."
 
 	^ 8000
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___fsPath___: aPath [
+	"aPath as a GsFile primitive must be handed it to reach the file it names.
+
+	The resolver builds its paths from sys.path entries and package __path__
+	entries.  One of those is a PyStrSurrogate when its directory's name is
+	not UTF-8: os.fsdecode spells each such byte as a surrogate escape (PEP
+	383), and CPython searches the directory all the same (#3314).  A GsFile
+	primitive sends its argument encodeAsUTF8, which a PyStrSurrogate answers
+	as WTF-8, and that names a different file.  So it goes as a Utf8 holding
+	the bytes the escapes came from, which the primitive passes through
+	untouched, as os >> ___primPath___: does for os's own calls.  Any other
+	path goes as it is."
+
+	(aPath isKindOf: PyStrSurrogate) ifFalse: [^ aPath].
+	^ Utf8 withBytes: (aPath ___surrogateEscapeBytes___: 'utf-8')
 
 ]
 
@@ -8949,7 +9033,7 @@ importlib class >> ___irFileOf___: aModuleOrNil else: aPathOrNil [
 		ifFalse: [[aModuleOrNil dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil]].
 	(path isNil or: [path == None]) ifTrue: [path := aPathOrNil].
 	(path isNil or: [path == None]) ifTrue: [^ nil].
-	^ path asString
+	^ (self ___codeFilenameOf___: path) asString
 
 ]
 
@@ -9527,7 +9611,7 @@ importlib class >> ___irNoBuilderCauseOf___: aMethod for: aClass [
 	path := [inst dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil].
 	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: modName].
 	path isNil ifTrue: [^ 'module ''' , modName , ''' has no source file'].
-	path := path asString.
+	path := (self ___codeFilenameOf___: path) asString.
 	(GsFile existsOnServer: path) == true ifFalse: [
 		^ 'its source file ' , path , ' is gone'].
 	(self ___sourceIsAsBuiltOf___: modName) ifFalse: [
@@ -9712,7 +9796,7 @@ importlib class >> ___irPathOfModule___: aModuleInstance named: aModuleName [
 	path := [aModuleInstance dynamicInstVarAt: #'__file__'] on: Error do: [:ex | ex return: nil].
 	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: aModuleName].
 	(path isNil or: [path == None]) ifTrue: [^ nil].
-	^ path asString
+	^ (self ___codeFilenameOf___: path) asString
 
 ]
 
@@ -11098,6 +11182,18 @@ importlib class >> ___isLegalClassName___: aString [
 
 ]
 
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___isLoadingSubmodule___: aName [
+	"Is the module aName, a dotted name, still running its body -- CPython's
+	_PyModuleSpec_IsUninitializedSubmodule, for the error a read of it off its
+	package raises?  A source module is on the initializing stack; one a
+	loader's exec_module runs is in ___loadingSubmodules___."
+
+	^ (self ___initializingModuleStack___ includes: aName)
+		or: [self ___loadingSubmodules___ includes: aName]
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___isMetaclassBuilt___: aClass [
 	"Was aClass built by a metaclass that REWROTE the bases -- type >>
@@ -11368,9 +11464,43 @@ importlib class >> ___lazyBindIsStale___: aName [
 ]
 
 { #category : 'Grail-Module Loading' }
+importlib class >> ___loadingSubmodules___ [
+	"The names whose loader's exec_module is running in this session
+	(___loadFromSpec___:name:), innermost last."
+
+	^ SessionTemps current
+		at: #'GrailLoadingSubmodules'
+		ifAbsentPut: [OrderedCollection new]
+
+]
+
+{ #category : 'Grail-Module Loading' }
 importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
+	"Load a module from a file path and register it.  Returns the module
+	instance -- see ___loadModuleFromPath___:name:file:, which does the work.
+
+	A path holding surrogate escapes names a file under a directory whose name
+	is not UTF-8 (#3314).  It cannot be compiled into a method's source or
+	recorded as a String, so the build is given it as CPython's stderr writes
+	it (___backslashReplaced___), and the file itself only where it is read and
+	where Python sees it."
+
+	^ self
+		___loadModuleFromPath___: (self ___codeFilenameOf___: pathString)
+		name: moduleName
+		file: pathString
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___loadModuleFromPath___: pathString name: moduleName file: aFile [
 	"Load a module from a file path and register it.
 	Returns the module instance.
+
+	pathString is the path as a String: what the build compiles into its code
+	and records.  aFile is the file as Python names it, which is the same path
+	unless that holds a surrogate escape (___loadModuleFromPath___:name:): the
+	source is read from it, and the module's spec, so its __file__, names it.
 
 	Creates a real Smalltalk class per Python module.  Module-level
 	globals become instance variables on the generated class.  Top-level
@@ -11386,7 +11516,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 
 	| moduleAst moduleClass moduleInstance
 	  srcString srcHash hashes hashState stateMap previousHash rebuiltInPlace imported buildChanged local rerun
-	  earlyEntry previousEntry previousRecord parentBinding unload unloaded staleDefs rebound withheld |
+	  earlyEntry previousEntry previousRecord unload unloaded staleDefs rebound withheld |
 	"Both entry points must set the stack-error flavour: this is the path fixtures
 	 and the test harnesses take, and ___canonicalGenerationCheck___ is the path an
 	 ordinary import takes.  See ___ensureStackErrorFlavour___."
@@ -11401,7 +11531,7 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	commits.  The match/stale verdict is stashed session-locally so the
 	___canonicalClassProbe___ calls inside the module body (which runs in
 	both cases) know whether registry entries for THIS module are current."
-	srcString := self ___sourceStringForPath___: pathString.
+	srcString := self ___sourceStringForPath___: aFile.
 	srcHash := srcString sha1Sum.
 	"A SESSION-LOCAL module (``__main__'', ___isSessionLocalModule___:) is
 	never deployed, so it gets a scratch hash table: no previous hash means it
@@ -11663,17 +11793,16 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 	self
 		___initModuleAttrsFrom___: (self
 			___specFor___: moduleName
-			origin: pathString
-			loader: (PySourceFileLoader name: moduleName path: pathString)
+			origin: aFile
+			loader: (PySourceFileLoader name: moduleName path: aFile)
 			locations: ((pathString endsWith: '__init__.py')
-				ifTrue: [{ pathString copyFrom: 1 to: pathString size - '/__init__.py' size }]
+				ifTrue: [{ aFile copyFrom: 1 to: aFile size - '/__init__.py' size }]
 				ifFalse: [nil]))
 		on: moduleInstance.
-	"What registering binds on the parent, so a failed body can take it back
-	(___restoreParentBinding___:of:)."
-	parentBinding := self ___parentBindingOf___: moduleName.
-	"Register BEFORE execution so circular imports resolve"
-	self registerModule: moduleName with: moduleInstance]].
+	"Register BEFORE execution so circular imports resolve.  The parent
+	package gets the module only once the body has run, as in CPython
+	(#3507): ___moduleAfterBodyOf___:built:deployed: binds it."
+	self registerModule: moduleName with: moduleInstance bindOnParent: false]].
 	"An app's ``__main__'' is recorded as the app's globals BEFORE its body
 	runs, not after it like every other module.  A program commits from its
 	own body -- there is nowhere else for a Python program to commit -- so
@@ -11723,7 +11852,6 @@ importlib class >> ___loadModuleFromPath___: pathString name: moduleName [
 		unloaded := true.
 		self ___discardBodyRecordsOf___: moduleName.
 		self removeModule: moduleName.
-		self ___restoreParentBinding___: parentBinding of: moduleInstance.
 		earlyEntry ifTrue: [
 			previousEntry isNil
 				ifTrue: [self ___canonicalModules___ removeKey: moduleName ifAbsent: []]
@@ -12653,7 +12781,7 @@ importlib class >> ___moduleAfterBodyOf___: moduleName built: moduleInstance dep
 	(now isNil or: [now == moduleInstance]) ifTrue: [
 		deployed ifTrue: [self ___forgetCanonicalRedirectOf___: moduleName].
 		"On the parent sys.modules holds now, which the body may have replaced
-		(#3507): registration bound the module on the one it found then."
+		(#3507)."
 		now isNil ifFalse: [self ___bindOnCurrentParent___: moduleInstance named: moduleName].
 		^ moduleInstance].
 	self ___bindOnCurrentParent___: now named: moduleName.
@@ -13624,7 +13752,7 @@ importlib class >> ___openServerFile___: pathString mode: modeString [
 	result has no such hole, and is one round trip rather than two."
 
 	| file |
-	file := GsFile open: pathString mode: modeString onClient: false.
+	file := GsFile open: (self ___fsPath___: pathString) mode: modeString onClient: false.
 	file isNil ifTrue: [
 		| why |
 		why := [GsFile serverErrorString] on: Error do: [:ex | ex return: nil].
@@ -13691,25 +13819,6 @@ importlib class >> ___ownMethodTable___: aTableSelector of: aClass [
 			ifTrue: [aClass @env1:___grailMethodCodeTable___]
 			ifFalse: [aClass perform: aTableSelector env: 1]]
 		on: AbstractException do: [:ex | ex return: nil]
-
-]
-
-{ #category : 'Grail-Module Loading' }
-importlib class >> ___parentBindingOf___: aDottedName [
-	"What aDottedName's registered parent holds under the last component of
-	the name, read BEFORE registering the module binds it there:
-	``{ parent . name . slotValue . instVarValue }'' (each value nil when
-	absent), or nil when the name is not dotted or its parent is not a
-	registered module.  ___restoreParentBinding___:of: puts it back if the
-	module's body fails."
-
-	| parts parent sym |
-	parts := $. split: aDottedName asString.
-	parts size > 1 ifFalse: [^ nil].
-	parent := self @env1:lookupModule: ('.' join: (parts copyFrom: 1 to: parts size - 1)).
-	(parent isKindOf: SymbolDictionary) ifFalse: [^ nil].
-	sym := parts last asSymbol.
-	^ { parent . sym . parent at: sym otherwise: nil . parent dynamicInstVarAt: sym }
 
 ]
 
@@ -16081,37 +16190,6 @@ importlib class >> ___restoreMro___: aRecord [
 		ifFalse: [entry at: 2 put: (snapshot at: 2)]
 ]
 
-{ #category : 'Grail-Module Loading' }
-importlib class >> ___restoreParentBinding___: aBinding of: aModule [
-	"Undo, after aModule's body FAILED, the binding that registering it made on
-	its parent (aBinding, from ___parentBindingOf___:).
-
-	CPython binds ``pkg.sub'' on ``pkg'' only once sub has finished loading, so
-	a failed sub never appears there and every later ``from pkg import sub''
-	fails the same way.  Grail binds at registration, before the body runs, so
-	that a circular import sees the partial module, and the binding used to
-	outlive the failure: the next ``from pkg import sub'' read the attribute
-	and answered the half-built module, and the error moved away from its
-	cause (#1651).  Only a store that still holds aModule is touched, and it
-	gets back what it held before, so a package that bound the name itself
-	keeps its own value."
-
-	| parent sym |
-	aBinding isNil ifTrue: [^ self].
-	parent := aBinding at: 1.
-	sym := aBinding at: 2.
-	(parent at: sym otherwise: nil) == aModule ifTrue: [
-		(aBinding at: 3)
-			ifNil: [parent removeKey: sym]
-			ifNotNil: [:previous | parent at: sym put: previous]].
-	(parent dynamicInstVarAt: sym) == aModule ifTrue: [
-		module ___withPersistentGlobalStores___: [
-			(aBinding at: 4)
-				ifNil: [parent removeDynamicInstVar: sym]
-				ifNotNil: [:previous | parent dynamicInstVarAt: sym put: previous]]]
-
-]
-
 { #category : 'Grail-Bases Assignment' }
 importlib class >> ___restructureForBases___: aClass [
 	"Rebuild aClass's dispatch for the bases now recorded for it: re-rooted at
@@ -16670,12 +16748,15 @@ importlib class >> ___sourceHashNowOfPath___: aPath [
 	is no such file; memoised per session by path, so each file is hashed at
 	most once (___sourceHashNowOf___:)."
 
-	| memo key |
-	key := aPath asString.
+	| memo file key |
+	"A path holding surrogate escapes (#3314) is read as itself and memoised
+	under its code form."
+	file := (aPath isKindOf: PyStrSurrogate) ifTrue: [aPath] ifFalse: [aPath asString].
+	key := (self ___codeFilenameOf___: file) asString.
 	memo := SessionTemps current at: #'GrailSourceHashNow' ifAbsentPut: [KeyValueDictionary new].
 	^ memo at: key ifAbsent: [ | h |
-		h := (GsFile existsOnServer: key) == true
-			ifTrue: [(self ___sourceStringForPath___: key) sha1Sum]
+		h := (GsFile existsOnServer: (self ___fsPath___: file)) == true
+			ifTrue: [(self ___sourceStringForPath___: file) sha1Sum]
 			ifFalse: [nil].
 		memo at: key put: h.
 		h]
@@ -17000,6 +17081,19 @@ importlib class >> ___starExportNamesFor___: aModuleAst [
 		]
 	].
 	^ nil
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___starModuleBindsAll___: aModuleAst [
+	"True when aModuleAst binds __all__ at module scope: a top-level assignment
+	of any value, or one inside a block such as ``try'' or ``if''.
+	expandStarImports: does not guess the names of a star import of such a
+	module (#3548)."
+
+	^ ((aModuleAst body variables ifNil: [#()])
+		detect: [:n | n asString = '__all__']
+		ifNone: [nil]) notNil
 
 ]
 
@@ -17975,12 +18069,16 @@ importlib class >> astForPath: pathString [
 	importlib astForPath: '/path/to/file.py'.
 
 	Read as the loader reads a module, so a star import of a module declaring
-	its encoding parses it, and an error in it names its file."
+	its encoding parses it, and an error in it names its file.
 
-	| module |
-	module := self ___compilingFile___: pathString do: [
+	A path holding surrogate escapes (#3314) is read by the bytes it names,
+	and the module is given its code form (___codeFilenameOf___:)."
+
+	| module code |
+	code := self ___codeFilenameOf___: pathString.
+	module := self ___compilingFile___: code do: [
 		ModuleAst parseSource: (self ___sourceStringForPath___: pathString)].
-	module path: pathString.
+	module path: code.
 	^ module
 
 ]
@@ -18063,6 +18161,14 @@ importlib class >> expandStarImports: aModuleAst [
 			names while conditionally defining more), else every
 			top-level variable that isn't underscore-prefixed."
 			expandedNames := self ___starExportNamesFor___: subAst.
+			(expandedNames isNil and: [self ___starModuleBindsAll___: subAst]) ifTrue: [
+				"An __all__ THE LITERAL READ MISSED -- computed (``['a'] + []'',
+				``tuple(...)'', ``a.__all__ + b.__all__''), or bound inside a
+				block.  A guess would bind every public name the module has, and
+				CPython binds only __all__'s (#3548), so nothing is expanded: the
+				runtime merge binds __all__'s names, as it does for a module
+				with no source."
+				expandedNames := #()].
 			expandedNames isNil ifTrue: [
 				"GUESSED, so a name may never be bound at import time --
 				one a function only declares ``global'' (#1416); codegen
@@ -18538,6 +18644,15 @@ importlib class >> pythonSelectorsForName: aString arity: anIntegerOrNil [
 
 { #category : 'Grail-Module Registry' }
 importlib class >> registerModule: aName with: aModule [
+	"Register a module whose body has run, or that has none, and bind it on
+	its parent package (registerModule:with:bindOnParent:)."
+
+	self registerModule: aName with: aModule bindOnParent: true
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> registerModule: aName with: aModule bindOnParent: bindNow [
 	"Register a module in sys.modules and synchronise parent/child
 	attribute bindings.  CPython's import machinery sets ``pkg.sub``
 	on ``pkg`` implicitly as it imports; we centralise it here so
@@ -18548,8 +18663,12 @@ importlib class >> registerModule: aName with: aModule [
 
 	Two cases:
 	  - This module's name is dotted (``pkg.sub''): if its parent
-	    package is already in sys.modules, bind self on the parent.
-	    Otherwise it is an orphan: record it (___orphanedSubmodules___).
+	    package is already in sys.modules, bind self on the parent --
+	    if bindNow.  A loader about to run the module's body passes false
+	    and binds it afterwards (___bindOnCurrentParent___:named:), as
+	    CPython's _find_and_load_unlocked does: until then the parent has
+	    no such attribute, and a failed body leaves none (#3507, #1651).
+	    With no parent it is an orphan: record it (___orphanedSubmodules___).
 	  - This module may be the parent of orphans registered while it
 	    was absent: bind each that sys.modules still holds
 	    (___bindOrphansOf___:on:).  Only those.  A submodule that an
@@ -18609,7 +18728,7 @@ importlib class >> registerModule: aName with: aModule [
 		parentName := '.' join: (parts copyFrom: 1 to: parts size - 1).
 		parent := self @env1:lookupModule: parentName.
 		parent notNil
-			ifTrue: [self ___bind: aModule onParent: parent as: parts last]
+			ifTrue: [bindNow ifTrue: [self ___bind: aModule onParent: parent as: parts last]]
 			ifFalse: [self ___orphanedSubmodules___ at: aName asString put: aModule]
 	].
 	self ___bindOrphansOf___: aName on: aModule.

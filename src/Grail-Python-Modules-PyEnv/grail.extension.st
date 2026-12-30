@@ -42,7 +42,8 @@ grail >> ___moduleFunctionForCode___: aCode [
 		@env0:and: [name @env0:isKindOf: CharacterCollection]) ifFalse: [^ nil].
 	(importlib @env1:modules) @env0:do: [:mod |
 		((mod @env0:isKindOf: module)
-			@env0:and: [((mod @env0:dynamicInstVarAt: #'__file__') @env0:= file) @env0:== true])
+			@env0:and: [((importlib @env0:___codeFilenameOf___: (mod @env0:dynamicInstVarAt: #'__file__'))
+				@env0:= file) @env0:== true])
 				ifTrue: [ | table |
 					table := mod @env0:class ___grailMethodCodeTable___.
 					(table @env0:notNil

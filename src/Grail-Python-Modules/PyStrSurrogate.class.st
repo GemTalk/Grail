@@ -1025,6 +1025,26 @@ PyStrSurrogate >> ___viaPlaceholders___: aName positional: positional kw: kwargs
 
 ]
 
+{ #category : 'Grail-Placeholders' }
+PyStrSurrogate >> ___withPlaceholdersDo___: aBlock [
+	"What aBlock answers for the receiver as a String, each surrogate in it
+	stood in for by a private-use placeholder (___placeholderMapFor___:), with
+	the placeholders swapped back in that answer (___restore___:inverse:).
+
+	For a computation written for Strings, such as a path's arithmetic, to give
+	a surrogate str its answer: importlib's __cached__ for a file under a
+	directory whose name is not UTF-8 (#3314)."
+
+	| map inverse |
+	map := self ___placeholderMapFor___: { self }.
+	inverse := Dictionary new.
+	map keysAndValuesDo: [:surrogate :placeholder | inverse at: placeholder put: surrogate].
+	^ self
+		___restore___: (aBlock value: (self ___carrierFor___: self map: map))
+		inverse: inverse
+
+]
+
 { #category : 'Grail-Python Protocol' }
 PyStrSurrogate >> ___wtf8Bytes___ [
 	"The ``surrogatepass'' encoding: plain UTF-8, except that a surrogate is
@@ -1035,6 +1055,20 @@ PyStrSurrogate >> ___wtf8Bytes___ [
 	out := ByteArray new.
 	codePoints do: [:cp | self ___appendUTF8___: cp to: out].
 	^ out
+
+]
+
+{ #category : 'Grail-Python Protocol' }
+PyStrSurrogate >> , aStr [
+	"Concatenation, so that a path built with , can start from a str holding
+	a surrogate escape.  importlib's resolver joins ``root , '/' , name'', and
+	a sys.path entry is such a str when its directory's name is not UTF-8:
+	os.fsdecode spells each undecodable byte as U+DC80..U+DCFF (PEP 383,
+	#3314).  Answers a PyStrSurrogate, since the receiver's surrogates are
+	still in the result.  A non-str operand is refused, as + refuses it."
+
+	^ (PyStrSurrogate ___concat___: self with: aStr)
+		ifNil: [self ___unsupported___: 'concatenation with a non-str']
 
 ]
 

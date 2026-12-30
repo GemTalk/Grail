@@ -128,8 +128,7 @@ AttributeError class >> ___signalMissing___: aName on: anObject [
 				or: [ex @env0:isKindOf: Notification]) ifTrue: [ex @env0:pass].
 			ex @env0:return: nil].
 		msg := (modName @env0:isKindOf: CharacterCollection)
-			ifTrue: ['module ''' @env0:, modName @env0:asString
-				@env0:, ''' has no attribute ''' @env0:, aName @env0:asString @env0:, '''']
+			ifTrue: [anObject @env0:___missingAttrMessage___: aName moduleName: modName]
 			ifFalse: ['module has no attribute ''' @env0:, aName @env0:asString @env0:, '''']].
 	^ self ___signalAttr___: aName on: anObject message: msg
 

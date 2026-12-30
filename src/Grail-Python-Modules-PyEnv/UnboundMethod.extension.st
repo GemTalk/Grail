@@ -1,6 +1,18 @@
 Extension { #name : 'UnboundMethod' }
 
 { #category : 'Grail-Instance Creation' }
+UnboundMethod class >> ___boolInheritsFromInt___: aSym family: family [
+	"Is aSym a method bool inherits from int: one Boolean implements, being no
+	Integer, that CPython's bool.__dict__ does not hold?  Those are int's
+	methods to Python, read and called as int's (#3543)."
+
+	(Boolean ___grailPythonDictNames___ @env0:includes: aSym @env0:asString)
+		ifTrue: [^ false].
+	^ self ___class___: Boolean holdsOwn: aSym family: family
+
+]
+
+{ #category : 'Grail-Instance Creation' }
 UnboundMethod class >> ___builtinDataDescriptorOn___: aClass selector: aSym [
 	"The getset or member descriptor CPython's __dict__ holds under aSym for
 	the built-in type aClass -- ``float.real'', ``complex.imag'',
@@ -285,6 +297,14 @@ UnboundMethod class >> ___forClassReadMethod___: aClass family: family selector:
 	what it inherits there is type's: ``type(A).__init__'' is type.__init__."
 
 	| inst cls |
+	"bool inherits int's methods, so ``bool.bit_length'' IS ``int.bit_length''
+	in CPython.  Boolean is no Integer and implements them itself, so the read
+	answered a handle of bool's own.  Its __qualname__ read 'bool.bit_length'
+	(#3125), and ``bool.bit_length(5)'' ran Boolean's forwarder on 5 and ended
+	the program on an error no except catches (#3543).  Only a name bool's
+	own dict holds stays bool's."
+	(aClass == Boolean and: [self ___boolInheritsFromInt___: aSym family: family])
+		ifTrue: [^ self ___forClassReadMethod___: Integer family: family selector: aSym].
 	inst := self definingClass: aClass selector: aSym.
 	aClass == object ifTrue: [^ inst].
 	(aClass @env0:isKindOf: Behavior) ifFalse: [^ inst].
@@ -1352,6 +1372,20 @@ UnboundMethod >> ___isBuiltinStrMethod___ [
 
 ]
 
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___isIntMethodBoolInherits___ [
+	"Is this one of int's own methods that bool inherits -- not one of the
+	names bool's dict holds itself (Boolean class >>
+	___grailPythonDictNames___)?"
+
+	(definingClass == Integer
+		or: [definingClass == SmallInteger or: [definingClass == LargeInteger]])
+			ifFalse: [^ false].
+	^ (Boolean ___grailPythonDictNames___ @env0:includes:
+		(selector @env0:asString @env0:copyUpTo: $:)) @env0:not
+
+]
+
 { #category : 'Grail-Python Names' }
 UnboundMethod >> ___isNativeOwner___: aClass [
 	"Is aClass -- or, for a Smalltalk metaclass with no Python module, the class
@@ -1690,10 +1724,10 @@ UnboundMethod >> ___ownerClass___ [
 	"The class up definingClass's chain that defines this method in any arity
 	-- what equality and hashing key on."
 
-	^ UnboundMethod
+	^ self ___pythonDefinerFor___: (UnboundMethod
 		definerOf: definingClass
 		family: (importlib @env0:___pythonNameFamilyOf___: selector)
-		selector: selector
+		selector: selector)
 
 ]
 
@@ -1795,7 +1829,9 @@ UnboundMethod >> ___pyImplementingClass___ [
 	found @env0:isNil ifTrue: [
 		found := self ___nearestImplementorOf___: selector family: family
 			in: definingClass @env0:class].
-	^ found @env0:isNil ifTrue: [definingClass] ifFalse: [found]
+	^ found @env0:isNil
+		ifTrue: [definingClass]
+		ifFalse: [self ___pythonDefinerFor___: found]
 
 ]
 
@@ -1920,6 +1956,29 @@ UnboundMethod >> ___pyOwnerClass___ [
 
 ]
 
+{ #category : 'Grail-Python Metadata' }
+UnboundMethod >> ___pythonDefinerFor___: found [
+	"The class whose method Python says this is, given the class up
+	definingClass's chain that implements it.
+
+	They differ for bytearray, which inherits most of its methods from
+	ByteArray, Python's bytes.  CPython's bytearray is no subclass of bytes and
+	defines each of those itself, so ``bytearray.decode'' is ``<method 'decode'
+	of 'bytearray' objects>'' and is not equal to bytes.decode, where Grail
+	named bytes as its owner (#3544).  The same goes for what ByteArray
+	inherits in turn from a kernel collection class, such as __lt__; only
+	object's methods are shared in CPython too."
+
+	(definingClass == bytearray or: [
+		(definingClass @env0:isKindOf: Behavior)
+			and: [definingClass @env0:inheritsFrom: bytearray]]) ifFalse: [^ found].
+	found == Object ifTrue: [^ found].
+	^ (found == ByteArray or: [ByteArray @env0:inheritsFrom: found])
+		ifTrue: [bytearray]
+		ifFalse: [found]
+
+]
+
 { #category : 'Grail-Reflection' }
 UnboundMethod >> ___pyTypeNameForError___ [
 	"type(self).__name__ for ``'X' object has no attribute ...'' and the other
@@ -2007,7 +2066,15 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 	slot read off a class first (#3169)."
 	definingClass == Object ifTrue: [
 		(anObject @env0:isKindOf: Behavior) ifTrue: [self ___hackcheck___: anObject]].
-	(anObject @env0:isKindOf: definingClass) ifTrue: [^ false].
+	"A bytearray is a kind of ByteArray in Smalltalk, so it passed as one of
+	bytes' own and ran bytes' method: ``bytes.decode(bytearray(b'a'))''
+	answered 'a'.  Python's bytearray is no bytes -- issubclass says so too
+	(builtins >> issubclass:_:) -- and bytes' methods refuse it as CPython's
+	descriptors do (#3490).  One identity test for every other receiver."
+	(anObject @env0:isKindOf: definingClass) ifTrue: [
+		^ definingClass == ByteArray
+			and: [(anObject @env0:isKindOf: bytearray)
+			and: [self @env0:___isBuiltinTypeMethod___]]].
 	(anObject @env0:isKindOf: PythonInstance)
 		ifTrue: [^ self @env0:___isBuiltinTypeMethod___].
 	"A CLASS is refused the same way, unless it is an instance of the type in
@@ -2024,6 +2091,11 @@ UnboundMethod >> ___refusesForeignInstance___: anObject [
 		^ self @env0:___isBuiltinTypeMethod___
 			and: [self @env0:___isAboutItsClass___ not
 				and: [(self ___appliesTo___: anObject) not]]].
+	"bytearray's methods refuse a bytes.  A bytes is no Python instance, so
+	``bytearray.decode(b'a')'' got past the checks above, ran the method
+	bytearray inherits from ByteArray and answered 'a' (#3544)."
+	(definingClass == bytearray and: [anObject @env0:isKindOf: ByteArray])
+		ifTrue: [^ self @env0:___isBuiltinTypeMethod___].
 	"A SLOT WRAPPER of a built-in type checks any receiver, not only a Python
 	instance's: ``str.__eq__(1, 1)'' is ``descriptor '__eq__' requires a 'str'
 	object but received a 'int''', and so is ``__eq__ = str.__eq__'' in an int
