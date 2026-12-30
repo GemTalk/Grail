@@ -110,6 +110,67 @@ res = (missing, g(), h())
 ]
 
 { #category : 'Grail-Tests' }
+IRDoitNamesTestCase >> testADoitRunsThroughIRAndIsCounted [
+	"On the IR doit path (plan P5.2; forced here, so the test runs on either
+	arm) a doit that builds runs the IR method and nothing else: ___irStats___
+	counts it ``built'', the census ``ir:doit:built'' and no ``tx:doit''.  One
+	that is refused -- a class statement, plan P5.4's -- runs as text, whole:
+	``text'' and ``text:class:doit'', and the text's own census rows."
+
+	| g counts doits |
+	importlib ___irCodegenSupported___ ifFalse: [^ self].
+	g := self eval: '{}'.
+	importlib ___irStatsReset___.
+	importlib ___irCensusReset___.
+	importlib ___irCensusOn: true.
+	ModuleAst ___irDoitsForce: true.
+	[((Python at: #builtins) @env1:instance) @env1:_exec: { 'x = 1'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'class C: pass'. g } kw: nil]
+		ensure: [
+			ModuleAst ___irDoitsForce: nil.
+			importlib ___irCensusOn: false].
+	doits := importlib ___irStats___ at: #doit.
+	self assert: (doits at: 'built' otherwise: 0) equals: 1.
+	self assert: (doits at: 'text' otherwise: 0) equals: 1.
+	self assert: (doits at: 'text:class:doit' otherwise: 0) equals: 1.
+	counts := importlib ___irCensus___ at: #counts.
+	self assert: (counts at: #'ir:doit:built' otherwise: 0) equals: 1.
+	self assert: (counts at: #'ir:doit:refused:class:doit' otherwise: 0) equals: 1.
+	self assert: (counts at: #'tx:doit' otherwise: 0) equals: 1.
+	self assert: (self ___reprOf___: 'x' in: g) equals: '1'
+
+]
+
+{ #category : 'Grail-Tests' }
+IRDoitNamesTestCase >> testADoitTakesItsScopeNamesWhicheverWayTheyAreFound [
+	"The names a doit can reach are found two ways (ModuleAst >>
+	___irDoitNamesIn___:): read off the source, or every key of a scope that is
+	small beside the source, or under a source that is not plain ASCII.  Each
+	way builds through IR and reads and binds the right slots -- a way that
+	raised was counted as a predicate's failure and ran the text instead."
+
+	| g long doits |
+	importlib ___irCodegenSupported___ ifFalse: [^ self].
+	g := self eval: '{''k1'': 1, ''k2'': 2}'.
+	long := (1 to: 40) inject: '' into: [:acc :n |
+		acc , 'v' , n printString , ' = k1 + ' , n printString , (String with: Character lf)].
+	importlib ___irStatsReset___.
+	ModuleAst ___irDoitsForce: true.
+	[((Python at: #builtins) @env1:instance) @env1:_exec: { 'a = k1 + k2'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { long. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'caf', (String with: (Character codePoint: 233)), ' = k2 * 10
+b = caf', (String with: (Character codePoint: 233)), ' + 1'. g } kw: nil]
+		ensure: [ModuleAst ___irDoitsForce: nil].
+	doits := importlib ___irStats___ at: #doit.
+	self assert: (doits at: 'built' otherwise: 0) equals: 3.
+	self assert: (doits at: 'text' otherwise: 0) equals: 0.
+	self assert: (self ___reprOf___: 'a' in: g) equals: '3'.
+	self assert: (self ___reprOf___: 'v40' in: g) equals: '41'.
+	self assert: (self ___reprOf___: 'b' in: g) equals: '21'
+
+]
+
+{ #category : 'Grail-Tests' }
 IRDoitNamesTestCase >> testAFreeNameIsResolvedAsTheDoitRuns [
 	"A name the doit does not bind: a builtin, a resolvable global, and one
 	only the exec's globals hold -- bound there AFTER the def that reads it was
@@ -134,6 +195,27 @@ except NameError as e:
 	self ___assertBuilt___: 1 in: (self ___exec___: 'res = (r1, r2, r3, f())' in: g).
 	self assert: (self ___reprOf___: 'res' in: g)
 		equals: '((3, 2, 8, ''ok''), 3, "name ''nothing_here'' is not defined", 9)'
+
+]
+
+{ #category : 'Grail-Tests' }
+IRDoitNamesTestCase >> testAGlobalAnEarlierExecDeletedReadsTheBuiltinAgain [
+	"An exec that deletes a global that shadowed a builtin leaves the scope's
+	key empty; a later exec that reads the name reads the builtin, as on the
+	text path (test_descrtut's ``del property'').  The empty key is no slot of
+	the later doit: it is not one of that doit's leaves."
+
+	| g |
+	importlib ___irCodegenSupported___ ifFalse: [^ self].
+	g := self eval: '{}'.
+	ModuleAst ___irDoitsForce: true.
+	[((Python at: #builtins) @env1:instance) @env1:_exec: { 'len = 5'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'del len'. g } kw: nil.
+	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'r = len(''abc'')
+s = repr(len)'. g } kw: nil]
+		ensure: [ModuleAst ___irDoitsForce: nil].
+	self assert: (self ___reprOf___: 'r' in: g) equals: '3'.
+	self assert: (self ___reprOf___: 's' in: g) equals: '''<built-in function len>'''
 
 ]
 
@@ -336,8 +418,9 @@ res = (y, seeded * 2, self + 1, _ * 2, f(5), m(1), [i * k for i in range(3)])
 
 { #category : 'Grail-Tests' }
 IRDoitNamesTestCase >> testTheCensusProbeBuildsADoitAndRunsTheText [
-	"With the census on and no test route, a doit is built through IR as well
-	as text and the text runs: ``ir:doit:built'' for one that builds,
+	"With the census on and doits on the TEXT path (the text arm, or forced
+	as here so the test runs on either), a doit is built through IR as well as
+	text and the text runs: ``ir:doit:built'' for one that builds,
 	``ir:doit:refused:<why>'' for one that does not (a class statement is plan
 	P5.4's), and ``tx:doit'' for each text compile."
 
@@ -346,9 +429,12 @@ IRDoitNamesTestCase >> testTheCensusProbeBuildsADoitAndRunsTheText [
 	g := self eval: '{}'.
 	importlib ___irCensusReset___.
 	importlib ___irCensusOn: true.
+	ModuleAst ___irDoitsForce: false.
 	[((Python at: #builtins) @env1:instance) @env1:_exec: { 'x = 1'. g } kw: nil.
 	 ((Python at: #builtins) @env1:instance) @env1:_exec: { 'class C: pass'. g } kw: nil]
-		ensure: [importlib ___irCensusOn: false].
+		ensure: [
+			ModuleAst ___irDoitsForce: nil.
+			importlib ___irCensusOn: false].
 	counts := importlib ___irCensus___ at: #counts.
 	self assert: (counts at: #'ir:doit:built' otherwise: 0) equals: 1.
 	self assert: (counts at: #'ir:doit:refused:class:doit' otherwise: 0) equals: 1.

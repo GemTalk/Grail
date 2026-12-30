@@ -158,8 +158,12 @@ AnnAssignAst >> ___emitIRStatementOn___: aBuilder [
 	"A module body's own annotated name (P4.2): see ___emitIRModuleBodyOn___:."
 	self ___irIsModuleBodyAnnotation___ ifTrue: [
 		^ self ___emitIRModuleBodyOn___: aBuilder].
+	"Then the record that a simple annotation ran, as the text writes it after
+	the store: nothing in a def (FunctionDefAst keeps no record), the exec()
+	scope's ``__conditional_annotations__'' at the top of a doit (plan P5.2)."
 	value isNil ifTrue: [
 		self ___targetChecks___ do: [:check | check ___emitIRStatementOn___: aBuilder].
+		self ___emitExecutionRecordWith___: (ClassBuildIREmitter on: aBuilder).
 		^ self].
 	(target isKindOf: AttributeAst) ifTrue: [
 		^ self ___plainAssign___ ___emitIRStatementOn___: aBuilder].
@@ -168,6 +172,7 @@ AnnAssignAst >> ___emitIRStatementOn___: aBuilder [
 	v := value ___emitIRValueOn___: aBuilder.
 	aBuilder atNode: self.
 	aBuilder add: (aBuilder assign: (aBuilder leafFor: target id asSymbol) from: v).
+	self ___emitExecutionRecordWith___: (ClassBuildIREmitter on: aBuilder).
 	^ self
 
 ]

@@ -180,6 +180,13 @@ ModuleBodySeam class >> ___irRefusalBelow___: aNode [
 	parent back-pointer, as FunctionDefAst >> ___irFirstRefusedChildOf___:locals:
 	walks."
 
+	"``parent'' is every node's FIRST instVar (AbstractNode's only one, on
+	Object), so the walk starts at the second and allocates no name array:
+	a doit is judged each time it runs, often in a loop (plan P5.2)."
+	(aNode isKindOf: AbstractNode) ifTrue: [
+		2 to: aNode class instSize do: [:i |
+			(self ___irRefusalInValue___: (aNode instVarAt: i)) ifNotNil: [:r | ^ r]].
+		^ nil].
 	aNode class allInstVarNames doWithIndex: [:nameSym :i |
 		nameSym == #parent ifFalse: [
 			(self ___irRefusalInValue___: (aNode instVarAt: i)) ifNotNil: [:r | ^ r]]].
@@ -271,7 +278,7 @@ ModuleBodySeam class >> ___irRefusalInValue___: aValue [
 	decorator's line, which the helper's slice reaches back to
 	(___earliestNodeIn:); the call of the scope function is at the class's."
 	cls == LambdaAst ifTrue: [^ self ___irRefusalInValue___: aValue args].
-	({ YieldAst. YieldFromAst. AwaitAst } includes: cls) ifTrue: [^ #'yield'].
+	(cls == YieldAst or: [cls == YieldFromAst or: [cls == AwaitAst]]) ifTrue: [^ #'yield'].
 	^ self ___irRefusalBelow___: aValue
 
 ]

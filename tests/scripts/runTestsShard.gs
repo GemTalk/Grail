@@ -271,6 +271,19 @@ rebuild-refused:<reason>).  run_tests.sh sums them."
   out lf]
   on: Error do: [:e | out nextPutAll: 'GRAIL_SHARD_II|idx='; nextPutAll: idx printString;
     nextPutAll: '|unreadable='; nextPutAll: e messageText asString; lf].
+"Doits by path over the whole shard (plan P5.2): ``built'' ran through IR,
+``text'' ran as text, and ``text:<reason>'' says why, one reason per refusal
+(importlib ___irNoteDoitText___:detail:kind:source:).  In strict mode each
+reason is also reported once on the shard's log; it raises only from P5.5.
+run_tests.sh sums them."
+[| dd |
+  dd := (importlib ___irStats___ at: #sessionDoit) .
+  out nextPutAll: 'GRAIL_SHARD_DOIT|idx='; nextPutAll: idx printString.
+  (dd keys asSortedCollection: [:x :y | x <= y]) do: [:k |
+    out nextPutAll: '|'; nextPutAll: k asString; nextPutAll: '='; nextPutAll: (dd at: k) printString].
+  out lf]
+  on: Error do: [:e | out nextPutAll: 'GRAIL_SHARD_DOIT|idx='; nextPutAll: idx printString;
+    nextPutAll: '|unreadable='; nextPutAll: e messageText asString; lf].
 out nextPutAll: 'GRAIL_SHARD_RESULT|idx='; nextPutAll: idx printString;
   nextPutAll: '|workers='; nextPutAll: numWorkers printString;
   nextPutAll: '|ms='; nextPutAll: (System _timeMs - shardT0) printString;

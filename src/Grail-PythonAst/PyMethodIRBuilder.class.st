@@ -38,7 +38,8 @@ Class {
 		'definingModuleClass',
 		'doitScope',
 		'doitLeaves',
-		'doitLabel'
+		'doitLabel',
+		'doitCompileList'
 	]
 }
 
@@ -1335,6 +1336,16 @@ PyMethodIRBuilder >> definingModuleNode [
 ]
 
 { #category : 'doit' }
+PyMethodIRBuilder >> doitCompileList: aSymbolList [
+	"The compile list this doit's globals resolve in (globalNamed:): the
+	doit's own symbol list without its scope, which the doit composed when it
+	started, so its build does not compose another."
+
+	doitCompileList := aSymbolList
+
+]
+
+{ #category : 'doit' }
 PyMethodIRBuilder >> doitGlobalsVar [
 	"A read of the doit's ``___pyGlobals___'' handle -- the scope itself, which
 	the text names by that bare identifier -- or nil outside a doit that has
@@ -1552,7 +1563,12 @@ PyMethodIRBuilder >> globalNamed: aSymbol [
 	"The module instance of a function-local class's method (#2586), which the
 	class build writes as a name (CallAst class >> ___emitModuleInstanceOn___:)."
 	aSymbol == self class definingModuleName ifTrue: [^ self definingModuleNode].
-	assoc := importlib ___grailCompileSymbolList___ resolveSymbol: aSymbol.
+	"A doit's build composes the compile list once, not per global: a doit is
+	built while it runs, often in a loop, and composing the list is a fixed
+	cost the text's one compile pays once (plan P5.2, design section 5.3)."
+	assoc := (self isDoit
+		ifTrue: [doitCompileList ifNil: [doitCompileList := importlib ___grailCompileSymbolList___]]
+		ifFalse: [importlib ___grailCompileSymbolList___]) resolveSymbol: aSymbol.
 	assoc ifNil: [
 		Error signal: 'PyMethodIRBuilder: unknown global ' , aSymbol printString].
 	^ self setSourcePosition: (GsComVariableNode new
@@ -1884,6 +1900,15 @@ PyMethodIRBuilder >> localVar: aSymbol [
 	leaf isNil ifTrue: [
 		Error signal: 'PyMethodIRBuilder: no local named ' , aSymbol printString].
 	^ self var: leaf
+
+]
+
+{ #category : 'accessing' }
+PyMethodIRBuilder >> methNode [
+	"The GsComMethNode being built -- what a debug capture prints (ModuleAst
+	>> ___irDoitRun:as:, as the text's capture prints the compiler's)."
+
+	^ methNode
 
 ]
 
@@ -2303,10 +2328,22 @@ PyMethodIRBuilder >> whileTrue: condBlockNode do: bodyBlockNode [
 
 { #category : 'doit' }
 PyMethodIRBuilder >> withDoitScopeDo: aBlock [
-	"Run aBlock with every name of the doit's scope registered as a local whose
-	leaf is a LITERAL VARIABLE on the scope's own association: a read or a
-	store of it is the association's value, exactly what the text's bare
-	identifier compiles to against a symbol list headed by the scope.
+	"withDoitScopeNames:do: over EVERY association of the doit's scope."
+
+	| all |
+	all := OrderedCollection new.
+	doitScope associationsDo: [:assoc | all add: assoc].
+	^ self withDoitScopeNames: all do: aBlock
+
+]
+
+{ #category : 'doit' }
+PyMethodIRBuilder >> withDoitScopeNames: someAssociations do: aBlock [
+	"Run aBlock with each of someAssociations -- associations of the doit's
+	scope -- registered as a local whose leaf is a LITERAL VARIABLE on that
+	association: a read or a store of it is the association's value, exactly
+	what the text's bare identifier compiles to against a symbol list headed
+	by the scope.
 
 	A leaf is registered under the name a NameAst spells: the scope key itself
 	(``___unused___'' is how the parser spells ``_'', and the key
@@ -2314,13 +2351,13 @@ PyMethodIRBuilder >> withDoitScopeDo: aBlock [
 	mangled key, ``___pyresv_self___'', which a NameAst spells ``self''
 	(NameAst class >> doitScopeNameFor:).
 
-	EVERY key, eagerly, as the design prototype did.  That costs a leaf per
-	key of the exec's globals whether the doit reads it or not; plan P5.2
-	makes them lazily before any doit runs through IR (design section 5.3)."
+	The doit passes only the associations its source names (ModuleAst >>
+	___irDoitNamesIn___:, plan P5.2): a leaf for every key of an exec's
+	globals would cost the build in proportion to the globals, not the code."
 
 	| bindings |
 	bindings := OrderedCollection new.
-	doitScope associationsDo: [:assoc |
+	someAssociations do: [:assoc |
 		| leaf |
 		leaf := GsComVarLeaf new literalVariable: assoc.
 		doitLeaves add: leaf.

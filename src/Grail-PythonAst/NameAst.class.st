@@ -1168,6 +1168,15 @@ NameAst >> ___emitIRBuiltinValueReadOn___: aBuilder [
 	only on the miss, as the text's."
 
 	| builtinsInst |
+	"UNDER A ``__builtins__'' OVERRIDE (an exec'd doit, plan P5.2, decision D2)
+	the chain below reads the one real builtins singleton, which is what the
+	caller replaced: the runtime resolver reads the override instead, and
+	raises NameError when it has no such name -- the text's spelling
+	(___emitBuiltinFirstClassRead___:with:)."
+	self ___builtinsAreOverridden___ ifTrue: [
+		aBuilder atNode: self.
+		^ aBuilder send: #'___resolveBuiltinOrSignal___:' to: (aBuilder globalNamed: #NameError)
+			with: { aBuilder obj: id asString } env: 0].
 	builtinsInst := [aBuilder send: #'___instance___'
 		to: (aBuilder send: #at: to: (aBuilder globalNamed: #Python)
 			with: { aBuilder obj: #builtins } env: 0)
