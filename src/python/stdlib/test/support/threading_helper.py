@@ -12,6 +12,10 @@ def _passthrough(func):
     return func
 
 
+# Upstream probes for the WebAssembly platforms that have no threads.
+can_start_thread = True
+
+
 # ``reap_threads`` is used BARE (``@threading_helper.reap_threads``), so it is
 # the decorator itself.
 reap_threads = _passthrough

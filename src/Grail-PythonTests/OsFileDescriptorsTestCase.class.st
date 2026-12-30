@@ -53,6 +53,33 @@ OsFileDescriptorsTestCase >> testChmodTakesABytesPath [
 ]
 
 { #category : 'Grail-Tests - os' }
+OsFileDescriptorsTestCase >> testDupLeavesTheGemsDescriptorsAlone [
+	"The same divergence for os.dup and os.dup2: a copy of the gem's stdout
+	would be a way round it, and dup2 onto a descriptor the gem has open would
+	close the gem's -- its connection to the stone, at worst.  The dup2 probe
+	is descriptor 1 onto itself first, so a missing guard is seen before
+	anything is closed."
+
+	self assert: (self eval:
+'import os
+r, w = os.pipe()
+out = []
+for call in (lambda: os.dup(1), lambda: os.dup2(1, 1), lambda: os.dup2(w, 1),
+             lambda: os.set_blocking(1, True)):
+    try:
+        call()
+        out.append("no error")
+        break
+    except OSError as e:
+        out.append(e.errno)
+os.close(r)
+os.close(w)
+repr((out, os.get_blocking(1) in (True, False)))
+') equals: '([9, 9, 9, 9], True)'
+
+]
+
+{ #category : 'Grail-Tests - os' }
 OsFileDescriptorsTestCase >> testEveryPlatformRowOfTheOpenFlags [
 	"Every row, from whichever machine runs this -- so the Linux rows are
 	executed on a Mac and the Darwin row on Linux.  The first version could
@@ -66,21 +93,21 @@ OsFileDescriptorsTestCase >> testEveryPlatformRowOfTheOpenFlags [
 	| row installed |
 	row := [:isDarwin :arch | | d |
 		d := os @env1:___openFlagsDarwin: isDarwin arch: arch.
-		#(#O_APPEND #O_CREAT #O_TRUNC #O_EXCL #O_NOFOLLOW #O_CLOEXEC)
+		#(#O_APPEND #O_CREAT #O_TRUNC #O_EXCL #O_NOFOLLOW #O_CLOEXEC #O_NONBLOCK)
 			collect: [:k | d at: k]].
 	self assert: (row value: true value: 'arm64')
-		equals: #(8 512 1024 2048 256 16777216).
+		equals: #(8 512 1024 2048 256 16777216 4).
 	self assert: (row value: false value: 'x86_64')
-		equals: #(1024 64 512 128 131072 524288).
+		equals: #(1024 64 512 128 131072 524288 2048).
 	self assert: (row value: false value: 'aarch64')
-		equals: #(1024 64 512 128 32768 524288).
+		equals: #(1024 64 512 128 32768 524288 2048).
 	"And the row this machine installed is the one its platform asks for."
 	installed := os @env1:___openFlags.
 	self assert: (self eval:
 'import os
-repr([os.O_APPEND, os.O_CREAT, os.O_TRUNC, os.O_EXCL, os.O_NOFOLLOW, os.O_CLOEXEC])
+repr([os.O_APPEND, os.O_CREAT, os.O_TRUNC, os.O_EXCL, os.O_NOFOLLOW, os.O_CLOEXEC, os.O_NONBLOCK])
 ')
-		equals: '[' , ((#(#O_APPEND #O_CREAT #O_TRUNC #O_EXCL #O_NOFOLLOW #O_CLOEXEC)
+		equals: '[' , ((#(#O_APPEND #O_CREAT #O_TRUNC #O_EXCL #O_NOFOLLOW #O_CLOEXEC #O_NONBLOCK)
 			collect: [:k | (installed at: k) printString])
 				inject: '' into: [:acc :each | acc isEmpty ifTrue: [each] ifFalse: [acc , ', ' , each]]) , ']'
 

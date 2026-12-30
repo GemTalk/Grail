@@ -103,11 +103,12 @@ os class >> ___fdCallouts [
 
 	The key is VERSIONED, and bumped when a callout is added (v2: fsync, v3:
 	times and sysconf, v4: uname, v5: umask, v6: fcntl, v7: rename, v8: recv
-	and recvfrom), so a session that cached the older table does not answer
+	and recvfrom, v9: pipe, dup2
+	and poll), so a session that cached the older table does not answer
 	nil for the new one."
 
 	^ SessionTemps @env0:current
-		@env0:at: #'Grail_os_fd_callouts_v8'
+		@env0:at: #'Grail_os_fd_callouts_v9'
 		ifAbsentPut: [ | lib d |
 			lib := CLibrary @env0:named: self ___libcName.
 			d := SymbolKeyValueDictionary @env0:new.
@@ -166,6 +167,14 @@ os class >> ___fdCallouts [
 				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32')).
 			d @env0:at: #recvfrom put: (CCallout @env0:library: lib name: 'recvfrom'
 				result: #'int64' args: #(#'int32' #'ptr' #'uint64' #'int32' #'ptr' #'ptr')).
+			d @env0:at: #pipe put: (CCallout @env0:library: lib name: 'pipe'
+				result: #'int32' args: #(#'ptr')).
+			d @env0:at: #dup2 put: (CCallout @env0:library: lib name: 'dup2'
+				result: #'int32' args: #(#'int32' #'int32')).
+			"nfds_t is 32 bits on Darwin and 64 on Linux; a small count passed as
+			64 is right for both."
+			d @env0:at: #poll put: (CCallout @env0:library: lib name: 'poll'
+				result: #'int32' args: #(#'ptr' #'uint64' #'int32')).
 			d]
 
 ]
@@ -290,6 +299,7 @@ os class >> ___openFlagsDarwin: isDarwin arch: anArchitecture [
 		d @env0:at: #O_EXCL put: 2048.
 		d @env0:at: #O_NOFOLLOW put: 256.
 		d @env0:at: #O_CLOEXEC put: 16777216.
+		d @env0:at: #O_NONBLOCK put: 4.
 		^ d].
 	arch := anArchitecture @env0:asLowercase.
 	nofollow := ((arch @env0:includesString: 'arm') @env0:or: [arch @env0:includesString: 'aarch'])
@@ -301,6 +311,7 @@ os class >> ___openFlagsDarwin: isDarwin arch: anArchitecture [
 	d @env0:at: #O_EXCL put: 128.
 	d @env0:at: #O_NOFOLLOW put: nofollow.
 	d @env0:at: #O_CLOEXEC put: 524288.
+	d @env0:at: #O_NONBLOCK put: 2048.
 	^ d
 
 ]
@@ -335,6 +346,18 @@ os class >> ___pathTypeMessageFor: aFunctionName arg: anArgName accepting: anAcc
 
 	^ aFunctionName @env0:, ': ' @env0:, anArgName @env0:, ' should be ' @env0:, anAcceptedKinds
 		@env0:, ', not ' @env0:, (anObject ___pyTypeNameForError___) @env0:asString
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os class >> ___pipeFds [
+	"Those of ___openFds that are an end of a pipe os.pipe made, or a copy of
+	one: the descriptors a read or a write can wait on for as long as another
+	Python thread takes (os >> ___awaitPipe___:for:)."
+
+	^ SessionTemps @env0:current
+		@env0:at: #'Grail_os_pipe_fds'
+		ifAbsentPut: [IdentitySet @env0:new]
 
 ]
 
@@ -481,6 +504,34 @@ os >> ___asCInt: anObject [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___awaitPipe___: n for: events [
+	"Wait until descriptor n, when it is a pipe in blocking mode, is ready for
+	events: 1, POLLIN, or 4, POLLOUT, on Darwin and Linux alike.
+
+	Python threads are GsProcesses in ONE operating system thread, so waiting
+	inside read(2) would stop them all, the one about to write included: a
+	reader thread started before its writer hung the session.  So ask poll(2)
+	without waiting, and let the others run between the asks.  An end of file
+	or an error counts as ready -- the call that follows reports it."
+
+	| pollfd pause |
+	(self ___waitsOnPipe___: n for: events) ifFalse: [^ self].
+	pollfd := CByteArray @env0:gcMalloc: 8.
+	pause := 1.
+	[pollfd @env0:int32At: 0 put: n.
+	pollfd @env0:int16At: 4 put: events.
+	pollfd @env0:int16At: 6 put: 0.
+	(self ___libc: #poll with: { pollfd. 1. 0 } ifFail: [:errno |
+		"EINTR: ask again."
+		errno @env0:= 4 ifTrue: [0] ifFalse: [self ___signalErrno: errno]]) @env0:= 0]
+			@env0:whileTrue: [
+				(Delay @env0:forMilliseconds: pause) @env0:wait.
+				pause := (pause @env0:* 2) @env0:min: 8].
+	^ self
+
+]
+
 { #category : 'Grail-Filesystem' }
 os >> ___callFspath___: anObject [
 	"anObject.__fspath__(), looked up on its TYPE as CPython's PyOS_FSPath
@@ -552,6 +603,14 @@ os >> ___cwdBytes___ [
 ]
 
 { #category : 'Grail-File Descriptors' }
+os >> ___descriptorFlags___: n [
+	"fcntl(F_GETFL) of descriptor n: its access mode and status flags."
+
+	^ self ___libc: #fcntl with: { n. 3. #'int32'. 0 }
+
+]
+
+{ #category : 'Grail-File Descriptors' }
 os >> ___dupNonInheritable___: n [
 	"A new descriptor for what descriptor n is open on, close-on-exec as every
 	descriptor CPython makes is (PEP 446): fcntl(F_DUPFD_CLOEXEC), whose
@@ -567,7 +626,21 @@ os >> ___dupNonInheritable___: n [
 		#'int32'.
 		0 }.
 	self @env0:class ___openFds @env0:add: fd.
+	self ___notePipe___: fd copiedFrom: n.
 	^ fd
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___dupTarget___: n [
+	"n, as the number dup2 may put a descriptor under: one that is not open, or
+	one this session may use (___fd:).  dup2(2) closes what is there, and for
+	any other open descriptor that would be the gem's own -- its connection to
+	the stone, or its log -- so those are EBADF, as they are for os.close."
+
+	n @env0:< 0 ifTrue: [^ self ___signalErrno: 9].
+	self ___libc: #fcntl with: { n. 1. #'int32'. 0 } ifFail: [:errno | ^ n].
+	^ self ___fd: n
 
 ]
 
@@ -1209,6 +1282,24 @@ os >> ___nameIn___: aStruct at: anOffset [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___nonblockFlag___ [
+	"O_NONBLOCK, as this platform's <fcntl.h> numbers it."
+
+	^ self @env0:class ___isDarwin ifTrue: [4] ifFalse: [2048]
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> ___notePipe___: aDescriptor copiedFrom: another [
+	"aDescriptor has just become a copy of another: a pipe's end if that is."
+
+	(self @env0:class ___pipeFds @env0:includes: another)
+		ifTrue: [self @env0:class ___pipeFds @env0:add: aDescriptor]
+		ifFalse: [self @env0:class ___pipeFds @env0:remove: aDescriptor ifAbsent: [nil]]
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___octalString___: anInteger [
 	"anInteger as four-or-more plain octal digits, for chmod(1).
@@ -1736,6 +1827,22 @@ os >> ___utimePair___: aValue name: aName integersOnly: intsOnly [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___waitsOnPipe___: n for: events [
+	"Can a read (events 1) or a write (events 4) of descriptor n wait: is n an
+	end of a pipe (os class >> ___pipeFds), in blocking mode, and open for
+	that?  The other end's read or write fails at once, with EBADF, and
+	Darwin's poll(2) never calls it ready."
+
+	| flags |
+	(self @env0:class ___pipeFds @env0:includes: n) ifFalse: [^ false].
+	flags := self ___descriptorFlags___: n.
+	(flags @env0:bitAnd: self ___nonblockFlag___) @env0:= 0 ifFalse: [^ false].
+	"O_ACCMODE is 3, O_RDONLY 0 and O_WRONLY 1."
+	^ (flags @env0:bitAnd: 3) @env0:= (events @env0:= 1 ifTrue: [0] ifFalse: [1])
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___walk___: aTop topdown: topdown onerror: onerror followlinks: followlinks linksAreFiles: linksAreFiles [
 	"The generator behind os.walk -- see _walk:kw: for the argument handling
@@ -1891,6 +1998,29 @@ os >> ___writableWindowOf: aBuffer argument: aPosition [
 
 ]
 
+{ #category : 'Grail-File Descriptors' }
+os >> ___writePipe___: n contents: aByteArray [
+	"Write all of aByteArray to the blocking pipe n, as write(2) does, without
+	waiting inside it (___awaitPipe___:for:).  A pipe that is ready to write
+	takes PIPE_BUF bytes without waiting -- 512 on Darwin, 4096 on Linux -- so
+	write no more than that at a time.  Up to PIPE_BUF stays one write, which
+	POSIX makes atomic."
+
+	| size chunk done |
+	size := aByteArray @env0:size.
+	chunk := self @env0:class ___isDarwin ifTrue: [512] ifFalse: [4096].
+	done := 0.
+	[done @env0:< size] @env0:whileTrue: [ | part |
+		part := aByteArray
+			@env0:copyFrom: done @env0:+ 1
+			to: ((done @env0:+ chunk) @env0:min: size).
+		self ___awaitPipe___: n for: 4.
+		done := done @env0:+ (self ___libc: #write with: {
+			n. CByteArray @env0:withAll: part nullTerminate: false. part @env0:size })].
+	^ size
+
+]
+
 { #category : 'Grail-File and Directory Operations' }
 os >> ___zeroPad___: anInteger width: aWidth [
 	"anInteger as a decimal string, left-padded with zeroes to aWidth.  Only
@@ -2008,6 +2138,31 @@ os >> _chmod: positional kw: kwargs [
 					NotImplementedError ___signal___:
 						'chmod: follow_symlinks unavailable on this platform']]]].
 	^ self ___applyChmod___: path mode: mode
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> _dup2: positional kw: kwargs [
+	"os.dup2(fd, fd2, inheritable=True)."
+
+	| source target inheritable |
+	positional @env0:size @env0:> 3 ifTrue: [
+		^ TypeError ___signal___: ('dup2() takes at most 3 arguments ('
+			@env0:, (positional @env0:size @env0:+ (kwargs == nil ifTrue: [0] ifFalse: [kwargs @env0:size])) @env0:printString
+			@env0:, ' given)')].
+	source := self ___requiredArgument: 'fd' at: 1 in: positional kw: kwargs for: 'dup2'.
+	target := self ___requiredArgument: 'fd2' at: 2 in: positional kw: kwargs for: 'dup2'.
+	inheritable := positional @env0:size @env0:> 2
+		ifTrue: [positional @env0:at: 3]
+		ifFalse: [kwargs == nil
+			ifTrue: [true]
+			ifFalse: [kwargs @env0:at: 'inheritable' ifAbsent: [true]]].
+	kwargs == nil ifFalse: [
+		kwargs @env0:keysDo: [:name |
+			(#('fd' 'fd2' 'inheritable') @env0:includes: name @env0:asString) ifFalse: [
+				^ TypeError ___signal___: ('dup2() got an unexpected keyword argument '''
+					@env0:, name @env0:asString @env0:, '''')]]].
+	^ self dup2: source _: target _: inheritable
 
 ]
 
@@ -2487,6 +2642,7 @@ os >> close: fd [
 			[sock @env0:close] @env0:on: Error do: [:e | e @env0:return: nil].
 			^ None]].
 	self @env0:class ___openFds @env0:remove: n ifAbsent: [nil].
+	self @env0:class ___pipeFds @env0:remove: n ifAbsent: [nil].
 	self ___libc: #close with: { n }.
 	^ None
 
@@ -2512,6 +2668,47 @@ os >> cpu_count [
 	(n isKindOf: Integer) ifFalse: [^ None].
 	n @env0:<= 0 ifTrue: [^ None].
 	^ n
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> dup: fd [
+	"os.dup(fd) -- another descriptor for the same open file, not inheritable
+	(PEP 446).  fd is one this session may use (___fd:)."
+
+	^ self ___dupNonInheritable___: (self ___fd: fd)
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> dup2: fd _: fd2 [
+
+	^ self dup2: fd _: fd2 _: true
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> dup2: fd _: fd2 _: inheritable [
+	"os.dup2(fd, fd2, inheritable=True) -- make fd2 another descriptor for what
+	fd is open on, closing what fd2 was, and answer fd2.  dup2(2) leaves the
+	new descriptor inheritable, and does nothing at all when the two are the
+	same number."
+
+	| source target keep |
+	source := self ___asCInt: fd.
+	target := self ___asCInt: fd2.
+	keep := inheritable ___isTruthy___.
+	source := self ___fd: source.
+	target := self ___dupTarget___: target.
+	self ___libc: #dup2 with: { source. target }.
+	source @env0:= target ifFalse: [
+		"One a file or a socket already has stays theirs to close."
+		[self ___fd: target] @env0:on: OSError do: [:ex |
+			self @env0:class ___openFds @env0:add: target.
+			ex @env0:return: nil].
+		self ___notePipe___: target copiedFrom: source].
+	keep ifFalse: [self set_inheritable: target _: false].
+	^ target
 
 ]
 
@@ -2646,6 +2843,16 @@ os >> ftruncate: fd _: length [
 	size := length ___asIndex___.
 	self ___libc: #ftruncate with: { n. size }.
 	^ None
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> get_blocking: fd [
+	"os.get_blocking(fd) -- whether O_NONBLOCK is clear.  Any descriptor, as
+	get_inheritable takes any, because this only reads."
+
+	^ ((self ___descriptorFlags___: (self ___asCInt: fd))
+		@env0:bitAnd: self ___nonblockFlag___) @env0:= 0
 
 ]
 
@@ -3072,6 +3279,24 @@ os >> pathsep [
 ]
 
 { #category : 'Grail-Built-in Functions' }
+os >> pipe [
+	"os.pipe() -- (read end, write end) of a new pipe, neither inheritable
+	(PEP 446).  Reading an empty one, or writing to a full one, waits as
+	CPython's does while the other Python threads run (___awaitPipe___:for:)."
+
+	| buffer fds |
+	buffer := CByteArray @env0:gcMalloc: 8.
+	self ___libc: #pipe with: { buffer }.
+	fds := { buffer @env0:int32At: 0. buffer @env0:int32At: 4 }.
+	fds @env0:do: [:each |
+		self @env0:class ___openFds @env0:add: each.
+		self @env0:class ___pipeFds @env0:add: each.
+		self set_inheritable: each _: false].
+	^ tuple @env0:withAll: fds
+
+]
+
+{ #category : 'Grail-Built-in Functions' }
 os >> process_cpu_count [
 	"os.process_cpu_count() (3.13) — the CPUs THIS process may use.  CPython
 	reads the affinity mask where the OS has one and otherwise answers
@@ -3100,6 +3325,7 @@ os >> read: fd _: size [
 	n := self ___fd: fd.
 	count := size ___asIndex___.
 	count @env0:< 0 ifTrue: [^ self ___signalErrno: 22].
+	self ___awaitPipe___: n for: 1.
 	buffer := CByteArray @env0:gcMalloc: (count @env0:max: 1).
 	got := self ___libc: #read with: { n. buffer. count }.
 	got @env0:= 0 ifTrue: [^ ByteArray @env0:new].
@@ -3121,6 +3347,7 @@ os >> readinto: fd _: aBuffer [
 		target := window @env0:at: 1.
 		offset := window @env0:at: 2.
 		length := window @env0:at: 3.
+		self ___awaitPipe___: n for: 1.
 		buffer := CByteArray @env0:gcMalloc: (length @env0:max: 1).
 		got := self ___libc: #read with: { n. buffer. length }.
 		got @env0:> 0 ifTrue: [
@@ -3270,6 +3497,24 @@ os >> scandir: aPath [
 { #category : 'Grail-Constants' }
 os >> sep [
 	^ self ___dataGlobalAt___: #sep
+
+]
+
+{ #category : 'Grail-File Descriptors' }
+os >> set_blocking: fd _: blocking [
+	"os.set_blocking(fd, blocking) -- clear or set O_NONBLOCK.  It writes, so
+	fd must be one this session may use (___fd:)."
+
+	| n wanted flags new |
+	n := self ___asCInt: fd.
+	wanted := blocking ___isTruthy___.
+	n := self ___fd: n.
+	flags := self ___descriptorFlags___: n.
+	new := wanted
+		ifTrue: [flags @env0:bitAnd: self ___nonblockFlag___ @env0:bitInvert]
+		ifFalse: [flags @env0:bitOr: self ___nonblockFlag___].
+	new @env0:= flags ifFalse: [self ___libc: #fcntl with: { n. 4. #'int32'. new }].
+	^ None
 
 ]
 
@@ -3517,6 +3762,7 @@ os >> write: fd _: data [
 		ifTrue: [data]
 		ifFalse: [ByteArray ___bytesOfBuffer___: data].
 	contents @env0:isEmpty ifTrue: [^ self ___libc: #write with: { n. nil. 0 }].
+	(self ___waitsOnPipe___: n for: 4) ifTrue: [^ self ___writePipe___: n contents: contents].
 	^ self ___libc: #write
 		with: { n. CByteArray @env0:withAll: contents nullTerminate: false. contents @env0:size }
 

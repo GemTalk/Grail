@@ -128,9 +128,8 @@ def the_number_is_checked_as_raise_does():
 def the_wakeup_fd_gets_the_number_before_the_handler_runs():
     fd, path = tempfile.mkstemp()
     os.close(fd)
-    # CPython refuses a blocking wakeup fd.  Grail's os has no O_NONBLOCK, and
-    # its set_wakeup_fd does not ask (see its docstring).
-    fd = os.open(path, os.O_WRONLY | getattr(os, 'O_NONBLOCK', 0))
+    # A blocking wakeup fd is refused.
+    fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
     sizes = []
     try:
         def deliver():

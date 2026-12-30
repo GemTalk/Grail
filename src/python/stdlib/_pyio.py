@@ -752,13 +752,16 @@ class BufferedIOBase(IOBase):
         Raises BlockingIOError if the underlying raw stream has no
         data at the moment.
         """
-        self._unsupported("read")
+        # GRAIL ADAPTATION: IOBase's, not self's, here and in read1, write and detach:
+        # this class is io.BufferedIOBase too, whose C methods refuse for any
+        # object they are called on, as when a BytesIO subclass borrows one.
+        IOBase._unsupported(self, "read")
 
     def read1(self, size=-1):
         """Read up to size bytes with at most one read() system call,
         where size is an int.
         """
-        self._unsupported("read1")
+        IOBase._unsupported(self, "read1")
 
     def readinto(self, b):
         """Read bytes into a pre-allocated bytes-like object b.
@@ -809,7 +812,7 @@ class BufferedIOBase(IOBase):
         Raises BlockingIOError if the buffer is full and the
         underlying raw stream cannot accept more data at the moment.
         """
-        self._unsupported("write")
+        IOBase._unsupported(self, "write")
 
     def detach(self):
         """
@@ -818,7 +821,7 @@ class BufferedIOBase(IOBase):
         After the raw stream has been detached, the buffer is in an unusable
         state.
         """
-        self._unsupported("detach")
+        IOBase._unsupported(self, "detach")
 
 io.BufferedIOBase.register(BufferedIOBase)
 
@@ -2500,6 +2503,11 @@ class TextIOWrapper(TextIOBase):
         haslf = (self._writetranslate or self._line_buffering) and "\n" in s
         if haslf and self._writetranslate and self._writenl != "\n":
             s = s.replace("\n", self._writenl)
+        # GRAIL ADAPTATION: C's has no encoder over a buffer that is not
+        # writable, and refuses.  Pending text would hide the buffer's refusal.
+        if (self._encoder is None and self._grail_c_io
+                and not self.buffer.writable()):
+            raise UnsupportedOperation("not writable")
         encoder = self._encoder or self._get_encoder()
         # XXX What if we were just reading?
         b = encoder.encode(s)
