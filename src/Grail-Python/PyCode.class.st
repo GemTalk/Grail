@@ -268,6 +268,19 @@ PyCode >> ___grailCompiledSource___ [
 
 ]
 
+{ #category : 'Grail-Python Attribute Hook' }
+PyCode >> ___grailDataDescriptorRead___: aSym stored: aValue [
+	"``code.co_filename'' is the module's __file__ even where that holds
+	surrogate escapes, which the compiled code cannot (importlib class >>
+	___pythonFilenameOf___:, #3553).  The stored value stays the code form,
+	which is what the runtime matches files by."
+
+	^ aSym == #'co_filename'
+		ifTrue: [importlib ___pythonFilenameOf___: aValue]
+		ifFalse: [super ___grailDataDescriptorRead___: aSym stored: aValue]
+
+]
+
 { #category : 'Grail-Attribute Access' }
 PyCode >> ___grailFunction___ [
 	"The function this code object was compiled for, as
