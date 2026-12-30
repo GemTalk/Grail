@@ -51,13 +51,11 @@ ClassBodyNamespaceTestCase >> testAnEnumBodyRunsInANamespaceWithoutNamingAMetacl
 ]
 
 { #category : 'Grail-Tests - Known gaps' }
-ClassBodyNamespaceTestCase >> testAnInheritedMetaclassIsNotAskedWhichIsAKnownGap [
-	"Recorded, NOT endorsed.  Grail does not install a Python metaclass as the
-	Smalltalk metaclass, so a subclass has nothing to ask for a namespace.  That
-	is a pre-existing modelling gap rather than one this stage introduces, and
-	it is what confines the change to class statements naming a metaclass."
+ClassBodyNamespaceTestCase >> testAnInheritedMetaclassIsAsked [
+	"A class whose metaclass is only inherited gets its namespace too (#2745)."
 
-	self assert: (self resultAt: 'inherited_metaclass_a_known_gap') asString equals: '[]'.
+	self assert: (self resultAt: 'inherited_metaclass') asString
+		equals: '[''__module__'', ''__qualname__'', ''__firstlineno__'', ''y'', ''__static_attributes__'']'.
 
 ]
 

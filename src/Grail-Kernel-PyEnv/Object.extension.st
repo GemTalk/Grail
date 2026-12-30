@@ -4007,6 +4007,23 @@ Object class >> ___grailMetaclassOverridesMro___: aMetaclass [
 
 ]
 
+{ #category : 'Grail-Metaclass' }
+Object class >> ___grailMetaclassWritesPrepare___: aMetaclass [
+	"Does a Python metaclass, or a Python class it inherits from, supply a
+	__prepare__ of its own rather than type's?  An error reading it is the
+	class statement's to raise, so that answers true."
+
+	| prep |
+	(aMetaclass @env0:isKindOf: Behavior) ifFalse: [^ false].
+	(aMetaclass ~~ type and: [aMetaclass @env0:inheritsFrom: type]) ifFalse: [^ false].
+	prep := [aMetaclass ___pyAttrLoad___: #'__prepare__']
+		@env0:on: AbstractException do: [:ex |
+			(ex @env0:isKindOf: AlmostOutOfStackError) ifTrue: [ex @env0:pass].
+			ex @env0:return: ((ex @env0:isKindOf: AttributeError) ifTrue: [nil] ifFalse: [true])].
+	^ prep ~~ nil and: [prep == true or: [(self ___grailIsTypesOwnPrepare___: prep) @env0:not]]
+
+]
+
 { #category : 'Grail-Class Namespace' }
 Object class >> ___grailNamespaceChanged___: aKey value: aValue [
 	"Did the metaclass bind aKey to aValue -- a key the namespace did not have
@@ -4851,7 +4868,9 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 
 		___grailMetaclassConstructs___: is what keeps this from firing across
 		the corpus: a metaclass that overrides neither __new__ nor __init__ --
-		ABCMeta, and most of the rest -- still allocates nothing."
+		ABCMeta, and most of the rest -- still allocates nothing.  Nor does it
+		write a __prepare__; one that does is asked for its namespace as well
+		(#2745)."
 		inherited := self ___grailMetaclass___.
 		"...or through a base OTHER than the primary one.  The superclass walk
 		sees only the first base, and the MI record that names the others is
@@ -4873,7 +4892,8 @@ Object class >> ___grailPrepareNamespace___: aMetaclass bases: basesArray keywor
 				self ___grailSetMetaclass___: derived]] value.
 		((inherited notNil)
 			and: [(inherited isKindOf: Behavior)
-			and: [self ___grailMetaclassConstructs___: inherited]])
+			and: [(self ___grailMetaclassConstructs___: inherited)
+				or: [self ___grailMetaclassWritesPrepare___: inherited]]])
 				ifTrue: [^ self ___grailPrepareNamespace___: inherited
 					bases: basesArray keywords: kwargs].
 		"Grail's own metaclasses are SMALLTALK -- an enum's namespace comes from
