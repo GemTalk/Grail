@@ -1,6 +1,40 @@
 Extension { #name : '_socket' }
 
 { #category : 'Grail-Private' }
+_socket class >> ___hostCallouts [
+	"The C library's host lookups.  Per session, as ___ifCallouts is, and
+	versioned: bump the key when an entry is added or changed.
+
+	gethostbyaddr() is the plain one on both platforms, not glibc's
+	gethostbyaddr_r(): its static answer is copied out before anything else
+	can call it."
+
+	^ SessionTemps @env0:current
+		@env0:at: #'Grail_socket_host_callouts_v1'
+		ifAbsentPut: [ | lib d |
+			lib := CLibrary @env0:named: os ___libcName.
+			d := SymbolKeyValueDictionary @env0:new.
+			d @env0:at: #getaddrinfo put: (CCallout @env0:library: lib name: 'getaddrinfo'
+				result: #'int32' args: #(#'ptr' #'ptr' #'ptr' #'ptr')).
+			d @env0:at: #freeaddrinfo put: (CCallout @env0:library: lib name: 'freeaddrinfo'
+				result: #'void' args: #(#'ptr')).
+			d @env0:at: #getnameinfo put: (CCallout @env0:library: lib name: 'getnameinfo'
+				result: #'int32' args: #(#'ptr' #'uint32' #'ptr' #'uint32' #'ptr' #'uint32' #'int32')).
+			d @env0:at: #gethostbyaddr put: (CCallout @env0:library: lib name: 'gethostbyaddr'
+				result: #'ptr' args: #(#'ptr' #'uint32' #'int32')).
+			#(#'gai_strerror' #'hstrerror') @env0:do: [:each |
+				d @env0:at: each put: (CCallout @env0:library: lib name: each
+					result: #'char*' args: #(#'int32'))].
+			os ___isDarwin
+				ifTrue: [d @env0:at: #dlsym put: (CCallout @env0:library: lib name: 'dlsym'
+					result: #'ptr' args: #(#'int64' #'const char*'))]
+				ifFalse: [d @env0:at: #'__h_errno_location' put: (CCallout @env0:library: lib
+					name: '__h_errno_location' result: #'ptr' args: #())].
+			d]
+
+]
+
+{ #category : 'Grail-Private' }
 _socket class >> ___ifCallouts [
 	"The C library's interface-name functions, which GsSocket has no
 	counterpart for.  Per session, as os's descriptor callouts are
@@ -24,6 +58,101 @@ _socket class >> ___ifCallouts [
 ]
 
 { #category : 'Grail-Private' }
+_socket >> ___addrinfo___: host _: service _: hints [
+	"The C library's getaddrinfo(): a list of (family, type, proto, sockaddr)
+	tuples, sockaddr the bytes of the struct.  host and service are ASCII, or
+	None; hints is (flags, family, type, proto), the platform's numbers.  A
+	failure is a gaierror with the library's own number and text.
+
+	struct addrinfo on a 64-bit platform: four ints, the address length at
+	16, ai_next at 40, and ai_addr at 24 on Linux and at 32 on Darwin, which
+	has ai_canonname first."
+
+	| callouts text hint result errno code pairs entry next addressAt |
+	callouts := self @env0:class ___hostCallouts.
+	text := [:x | x == None
+		ifTrue: [nil]
+		ifFalse: [CByteArray @env0:withAll: x @env0:asString nullTerminate: true]].
+	hint := CByteArray @env0:gcMalloc: 48.
+	hint @env0:memset: 0 from: 0 to: 47.
+	1 @env0:to: 4 do: [:i | hint @env0:int32At: (i @env0:- 1) @env0:* 4 put: (hints @env0:at: i)].
+	result := CByteArray @env0:gcMalloc: 8.
+	result @env0:memset: 0 from: 0 to: 7.
+	errno := Array @env0:new: 1.
+	code := (callouts @env0:at: #getaddrinfo)
+		@env0:callWith: { text @env0:value: host. text @env0:value: service. hint. result }
+		errno: errno.
+	code @env0:= 0 ifFalse: [^ self ___signalGai___: code errno: (errno @env0:at: 1)].
+	addressAt := os ___isDarwin ifTrue: [32] ifFalse: [24].
+	pairs := OrderedCollection @env0:new.
+	next := result @env0:uint64At: 0.
+	[next @env0:= 0] whileFalse: [
+		entry := CByteArray @env0:fromCPointer: (CPointer @env0:forAddress: next) numBytes: 48.
+		pairs @env0:add: (tuple @env0:withAll: {
+			entry @env0:int32At: 4.
+			entry @env0:int32At: 8.
+			entry @env0:int32At: 12.
+			self ___bytesAt___: (entry @env0:uint64At: addressAt) size: (entry @env0:uint32At: 16) }).
+		next := entry @env0:uint64At: 40].
+	(callouts @env0:at: #freeaddrinfo)
+		@env0:callWith: { CPointer @env0:forAddress: (result @env0:uint64At: 0) }.
+	^ list @env0:withAll: pairs
+
+]
+
+{ #category : 'Grail-Private' }
+_socket >> ___bytesAt___: address size: count [
+	"The count bytes of C memory at address, copied, as a Python bytes."
+
+	^ bytes @env0:withAll: ((CByteArray
+		@env0:fromCPointer: (CPointer @env0:forAddress: address) numBytes: count)
+			@env0:byteArrayFrom: 0 numBytes: count)
+
+]
+
+{ #category : 'Grail-Private' }
+_socket >> ___hostbyaddr___: family _: packed [
+	"The C library's gethostbyaddr() of packed, the 4 or 16 address bytes: a
+	(name, aliases, packed addresses) tuple.  No such host is an herror with
+	h_errno and the library's text for it.
+
+	struct hostent on a 64-bit platform: the name at 0, a NULL-terminated
+	array of aliases at 8 (which may itself be NULL), the family at 16, the
+	address length at 20, and a NULL-terminated array of addresses at 24."
+
+	| answer entry size each |
+	answer := (self @env0:class ___hostCallouts @env0:at: #gethostbyaddr)
+		@env0:callWith: {
+			CByteArray @env0:withAll: packed @env0:asByteArray.
+			packed @env0:size.
+			family }.
+	answer @env0:isNull ifTrue: [^ self ___signalHerror].
+	entry := CByteArray @env0:fromCPointer: answer numBytes: 32.
+	(entry @env0:int32At: 16) @env0:= family ifFalse: [
+		^ (os instance) ___signalErrno: (((importlib ___runtimeModule___: 'errno')
+			___pyAttrLoad___: #EAFNOSUPPORT))].
+	size := entry @env0:int32At: 20.
+	each := [:array :block | | found i pointer |
+		found := OrderedCollection @env0:new.
+		array @env0:= 0 ifFalse: [
+			i := 0.
+			[pointer := (CByteArray
+				@env0:fromCPointer: (CPointer @env0:forAddress: array @env0:+ (8 @env0:* i))
+				numBytes: 8) @env0:uint64At: 0.
+			pointer @env0:= 0] whileFalse: [
+				found @env0:add: (block @env0:value: pointer).
+				i := i @env0:+ 1]].
+		list @env0:withAll: found].
+	^ tuple @env0:withAll: {
+		self ___ifName: (entry @env0:stringFromCharStarAt: 0).
+		each @env0:value: (entry @env0:uint64At: 8) value: [:p |
+			self ___ifName: (CPointer @env0:forAddress: p) @env0:stringFromCharStar].
+		each @env0:value: (entry @env0:uint64At: 24) value: [:p |
+			self ___bytesAt___: p size: size] }
+
+]
+
+{ #category : 'Grail-Private' }
 _socket >> ___ifName: aString [
 	"An interface name the C library answered, one byte a Character, decoded
 	as CPython's PyUnicode_DecodeFSDefault decodes it: UTF-8 with
@@ -35,18 +164,60 @@ _socket >> ___ifName: aString [
 ]
 
 { #category : 'Grail-Queries' }
-_socket >> ___nameinfo___: host _: port _: flags [
-	"The lookup behind getnameinfo(), once its arguments are checked: the
-	name for a numeric host, unless NI_NUMERICHOST (1) asks for the address
-	back, and the port as a string."
+_socket >> ___nameinfo___: address _: wantService _: flags [
+	"The C library's getnameinfo() of address, the bytes of a struct sockaddr:
+	a (host, service) tuple, service None unless wantService.  A failure is a
+	gaierror with the library's own number and text."
 
-	| name |
-	"NI_NUMERICHOST (1) asks us NOT to reverse-resolve."
-	((flags @env0:bitAnd: 1) @env0:= 0)
-		ifTrue: [name := [GsSocket @env0:getHostNameByAddress: host]
-					@env0:on: Error do: [:e | e @env0:return: nil]]
-		ifFalse: [name := nil].
-	^ { (name @env0:ifNil: [host]) @env0:asString . port @env0:printString }
+	| hostBuffer portBuffer errno code host service |
+	hostBuffer := CByteArray @env0:gcMalloc: 1025.
+	portBuffer := wantService ifTrue: [CByteArray @env0:gcMalloc: 32] ifFalse: [nil].
+	errno := Array @env0:new: 1.
+	code := (self @env0:class ___hostCallouts @env0:at: #getnameinfo)
+		@env0:callWith: {
+			CByteArray @env0:withAll: address @env0:asByteArray.
+			address @env0:size.
+			hostBuffer. 1025.
+			portBuffer. (wantService ifTrue: [32] ifFalse: [0]).
+			flags }
+		errno: errno.
+	code @env0:= 0 ifFalse: [^ self ___signalGai___: code errno: (errno @env0:at: 1)].
+	host := self ___ifName: (hostBuffer @env0:stringFrom: 0 numBytes: (hostBuffer @env0:strlenFrom: 0)).
+	service := wantService
+		ifTrue: [portBuffer @env0:stringFrom: 0 numBytes: (portBuffer @env0:strlenFrom: 0)]
+		ifFalse: [None].
+	^ tuple @env0:withAll: { host . service }
+
+]
+
+{ #category : 'Grail-Private' }
+_socket >> ___signalGai___: code errno: errno [
+	"Raise what CPython's set_gaierror() does for a getaddrinfo() or
+	getnameinfo() that answered code: a gaierror with the C library's text,
+	or for EAI_SYSTEM the OSError errno names."
+
+	code @env0:= (self @env0:at: #EAI_SYSTEM) ifTrue: [^ (os instance) ___signalErrno: errno].
+	^ gaierror ___signalNew___: {
+		code.
+		(self @env0:class ___hostCallouts @env0:at: #'gai_strerror') @env0:callWith: { code } } kw: nil
+
+]
+
+{ #category : 'Grail-Private' }
+_socket >> ___signalHerror [
+	"Raise the herror for the gethostbyaddr() that has just answered NULL:
+	h_errno, and the C library's text for it.  h_errno is a variable on
+	Darwin, found with dlsym(RTLD_DEFAULT), and behind a function in glibc."
+
+	| callouts where code |
+	callouts := self @env0:class ___hostCallouts.
+	where := os ___isDarwin
+		ifTrue: [(callouts @env0:at: #dlsym) @env0:callWith: { -2 . 'h_errno' }]
+		ifFalse: [(callouts @env0:at: #'__h_errno_location') @env0:callWith: #()].
+	code := (CByteArray @env0:fromCPointer: where numBytes: 4) @env0:int32At: 0.
+	^ herror ___signalNew___: {
+		code.
+		(callouts @env0:at: #hstrerror) @env0:callWith: { code } } kw: nil
 
 ]
 
@@ -108,7 +279,7 @@ _socket >> _getaddrinfo: positional kw: kwargs [
 	flags := int value: flags.
 	inet6 := self @env0:at: #AF_INET6.
 	(family @env0:= 0 @env0:or: [family @env0:= 2 @env0:or: [family @env0:= inet6]]) ifFalse: [
-		^ gaierror ___signalNew___: { self @env0:at: #EAI_FAMILY . 'ai_family not supported' } kw: nil].
+		^ self ___signalGai___: (self @env0:at: #EAI_FAMILY) errno: 0].
 
 	"The name the resolver takes: a host that is not ASCII is IDNA-encoded
 	(_grail_socket_args.lookup_name, #3561)."
@@ -128,7 +299,7 @@ _socket >> _getaddrinfo: positional kw: kwargs [
 			ifTrue: [port := port @env0:asNumber]
 			ifFalse: [
 				(flags @env0:bitAnd: (self @env0:at: #AI_NUMERICSERV)) @env0:= 0 ifFalse: [
-					^ gaierror ___signalNew___: { self @env0:at: #EAI_NONAME . 'Name or service not known' } kw: nil].
+					^ self ___signalGai___: (self @env0:at: #EAI_NONAME) errno: 0].
 				port := self getservbyname: port _:
 					(typ @env0:= 2 ifTrue: ['udp'] ifFalse: ['tcp'])]].
 
@@ -143,9 +314,7 @@ _socket >> _getaddrinfo: positional kw: kwargs [
 				candidates := [GsSocket @env0:getHostAddressesByName: host @env0:asString]
 					@env0:on: Error do: [:e | e @env0:return: nil].
 				(candidates @env0:isNil @env0:or: [candidates @env0:isEmpty]) ifTrue: [
-					^ gaierror ___signal___:
-						('[Errno -2] Name or service not known: '
-							@env0:, host @env0:asString)].
+					^ self ___signalGai___: (self @env0:at: #EAI_NONAME) errno: 0].
 				candidates := candidates @env0:collect: [:a | a @env0:asString].
 				"A literal keeps only its own family's addresses; a name keeps all."
 				(host @env0:asString @env0:includes: $:)
@@ -165,7 +334,7 @@ _socket >> _getaddrinfo: positional kw: kwargs [
 		(a @env0:= '::1' @env0:and: [filtered @env0:includes: '127.0.0.1'])
 			@env0:or: [a @env0:= '::' @env0:and: [filtered @env0:includes: '0.0.0.0']]].
 	filtered @env0:isEmpty ifTrue: [
-		^ gaierror ___signalNew___: { self @env0:at: #EAI_NONAME . 'Name or service not known' } kw: nil].
+		^ self ___signalGai___: (self @env0:at: #EAI_NONAME) errno: 0].
 
 	out := OrderedCollection @env0:new.
 	filtered @env0:do: [:a |
@@ -331,22 +500,16 @@ _socket >> getdefaulttimeout [
 
 { #category : 'Grail-Queries' }
 _socket >> gethostbyaddr: addr [
-	"``(hostname, aliaslist, ipaddrlist)'' for an address."
+	"``(hostname, aliaslist, ipaddrlist)'' for an address, or for the first
+	address of a name, from the C library's gethostbyaddr()
+	(_grail_socket_args.gethostbyaddr).
 
-	| host name |
-	host := PyRawSocket ___socketArgs___: #'lookup_name' with: { addr . 'gethostbyaddr' }.
-	name := [GsSocket @env0:getHostNameByAddress: host]
-		@env0:on: Error do: [:e | e @env0:return: nil].
-	name @env0:isNil ifTrue: [
-		^ herror ___signal___:
-			('[Errno 1] Unknown host: ' @env0:, host)].
-	"A tuple of (str, list, list), as CPython's: socket.getfqdn inserts into
-	the alias list, which a bare Array refused (CPython's http.server calls
-	getfqdn when it binds)."
-	^ tuple @env0:withAll: {
-		name @env0:asString .
-		list @env0:withAll: #() .
-		list @env0:withAll: { host } }
+	GsSocket getHostNameByAddress: answered it before.  That looks an IPv4
+	address up as the IPv6 one it maps to: an address with no name came back
+	as '::ffff:127.0.0.2', and in CI's container 127.0.0.1 itself often had
+	none (#3364)."
+
+	^ PyRawSocket ___socketArgs___: #gethostbyaddr with: { addr }
 
 ]
 
@@ -371,8 +534,7 @@ _socket >> gethostbyname_ex: aName [
 			((s @env0:includes: $:) @env0:or: [ipv4 @env0:includes: s])
 				ifFalse: [ipv4 @env0:add: s]]].
 	ipv4 @env0:isEmpty ifTrue: [
-		^ gaierror ___signal___:
-			('[Errno -2] Name or service not known: ' @env0:, host)].
+		^ self ___signalGai___: (self @env0:at: #EAI_NONAME) errno: 0].
 	^ tuple @env0:withAll: {
 		host .
 		list @env0:withAll: #() .
@@ -390,8 +552,7 @@ _socket >> gethostbyname: aName [
 	addr := [GsSocket @env0:getHostAddressByName: host]
 		@env0:on: Error do: [:e | e @env0:return: nil].
 	addr @env0:isNil ifTrue: [
-		^ gaierror ___signal___:
-			('[Errno -2] Name or service not known: ' @env0:, host)].
+		^ self ___signalGai___: (self @env0:at: #EAI_NONAME) errno: 0].
 	^ addr @env0:asString
 
 ]
@@ -704,24 +865,24 @@ _socket >> initialize [
 	self @env0:at: #AI_ALL put: 16.
 	self @env0:at: #AI_ADDRCONFIG put: 32.
 	self @env0:at: #AI_NUMERICSERV put: 1024.
-	self @env0:at: #NI_NUMERICHOST put: 1.
-	self @env0:at: #NI_NUMERICSERV put: 2.
-	self @env0:at: #NI_NOFQDN put: 4.
-	self @env0:at: #NI_NAMEREQD put: 8.
-	self @env0:at: #NI_DGRAM put: 16.
 	self @env0:at: #NI_MAXHOST put: 1025.
 	self @env0:at: #NI_MAXSERV put: 32.
-	self @env0:at: #EAI_BADFLAGS put: -1.
-	self @env0:at: #EAI_NONAME put: -2.
-	self @env0:at: #EAI_AGAIN put: -3.
-	self @env0:at: #EAI_FAIL put: -4.
-	self @env0:at: #EAI_NODATA put: -5.
-	self @env0:at: #EAI_FAMILY put: -6.
-	self @env0:at: #EAI_SOCKTYPE put: -7.
-	self @env0:at: #EAI_SERVICE put: -8.
-	self @env0:at: #EAI_ADDRFAMILY put: -9.
-	self @env0:at: #EAI_MEMORY put: -10.
-	self @env0:at: #EAI_SYSTEM put: -11.
+	"The NI_ flags go to the C library's getnameinfo(), and its errors and
+	gethostbyaddr()'s come from there, so these are the platform's own."
+	(os ___isDarwin
+		ifTrue: [#(#(#NI_NOFQDN 1) #(#NI_NUMERICHOST 2) #(#NI_NAMEREQD 4)
+			#(#NI_NUMERICSERV 8) #(#NI_DGRAM 16)
+			#(#EAI_ADDRFAMILY 1) #(#EAI_AGAIN 2) #(#EAI_BADFLAGS 3) #(#EAI_FAIL 4)
+			#(#EAI_FAMILY 5) #(#EAI_MEMORY 6) #(#EAI_NODATA 7) #(#EAI_NONAME 8)
+			#(#EAI_SERVICE 9) #(#EAI_SOCKTYPE 10) #(#EAI_SYSTEM 11)
+			#(#EAI_BADHINTS 12) #(#EAI_PROTOCOL 13) #(#EAI_OVERFLOW 14) #(#EAI_MAX 15))]
+		ifFalse: [#(#(#NI_NUMERICHOST 1) #(#NI_NUMERICSERV 2) #(#NI_NOFQDN 4)
+			#(#NI_NAMEREQD 8) #(#NI_DGRAM 16)
+			#(#EAI_BADFLAGS -1) #(#EAI_NONAME -2) #(#EAI_AGAIN -3) #(#EAI_FAIL -4)
+			#(#EAI_NODATA -5) #(#EAI_FAMILY -6) #(#EAI_SOCKTYPE -7) #(#EAI_SERVICE -8)
+			#(#EAI_ADDRFAMILY -9) #(#EAI_MEMORY -10) #(#EAI_SYSTEM -11)
+			#(#EAI_OVERFLOW -12))])
+		@env0:do: [:pair | self @env0:at: (pair @env0:at: 1) put: (pair @env0:at: 2)].
 
 	"--- well-known addresses"
 	self @env0:at: #INADDR_ANY put: 0.

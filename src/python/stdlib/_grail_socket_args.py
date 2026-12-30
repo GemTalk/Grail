@@ -21,8 +21,9 @@ socket gets only values it can use:
 * timeout() is socket_parse_timeout(): None, or a number of seconds made a
   whole number of nanoseconds (rounded away from zero) and read back as the
   float CPython's gettimeout() answers.
-* getnameinfo() resolves only a numeric address, as CPython asks
-  getaddrinfo() to (AI_NUMERICHOST): a host name is gaierror.
+* getnameinfo() and gethostbyaddr() ask the C library, as CPython does.
+  getnameinfo() takes only a numeric address (AI_NUMERICHOST): a host name is
+  gaierror.
 * descriptor() and fileno() read a file descriptor as socket.close(fd) and
   socket(fileno=fd) do: an index that fits a C long, cut to a C int, and
   for socket() not negative.
@@ -61,6 +62,12 @@ _SPACE = ' \t\n\v\f\r'
 _NS = 10 ** 9
 _PYTIME_MIN = -2 ** 63
 _PYTIME_MAX = 2 ** 63 - 1
+
+
+_SOCK_STREAM, _SOCK_DGRAM, _SOCK_RAW = 1, 2, 3
+
+# The two getaddrinfo() flags used here, the same on Linux and Darwin.
+_AI_PASSIVE, _AI_NUMERICHOST = 1, 4
 
 
 def _int(x):
@@ -389,22 +396,65 @@ def getnameinfo(*args):
         raise TypeError("getnameinfo(): illegal sockaddr argument")
     host = _no_nul(sa[0])
     port = _int(sa[1])
-    if len(sa) > 2 and _index(sa[2]) & 0xffffffff > 0xfffff:
-        raise OverflowError("getnameinfo(): flowinfo must be 0-1048575.")
+    flowinfo = scope_id = 0
+    if len(sa) > 2:
+        flowinfo = _index(sa[2]) & 0xffffffff
     if len(sa) > 3:
-        _index(sa[3])
-    # AI_NUMERICHOST: only an address, never a name to resolve.  GsSocket
-    # has no IPv6, so an IPv6 literal goes on to the lookup as it is.
-    if (_pton4(host) is None and ':' not in host) or not 0 <= port <= 0xffff:
-        raise _socket.gaierror(_socket.EAI_NONAME, 'Name or service not known')
-    if ':' not in host and len(sa) != 2:
-        raise OSError("IPv4 sockaddr must be 2 tuple")
-    return tuple(_socket.___nameinfo___(host, port, flags))
+        scope_id = _index(sa[3]) & 0xffffffff
+    if flowinfo > 0xfffff:
+        raise OverflowError("getnameinfo(): flowinfo must be 0-1048575.")
+    # AI_NUMERICHOST: only an address, never a name to resolve.  SOCK_DGRAM
+    # is what socket_getnameinfo() asks for, to get one answer and not three.
+    found = _socket.___addrinfo___(host, str(port),
+                                   (_AI_NUMERICHOST, 0, _SOCK_DGRAM, 0))
+    if len(found) > 1:
+        raise OSError("sockaddr resolved to multiple addresses")
+    family, _, _, address = found[0]
+    if family == _socket.AF_INET:
+        if len(sa) != 2:
+            raise OSError("IPv4 sockaddr must be 2 tuple")
+    else:
+        # struct sockaddr_in6: flowinfo at 4, big-endian, scope_id at 24.
+        address = (address[:4] + flowinfo.to_bytes(4, 'big') + address[8:24]
+                   + scope_id.to_bytes(4, _sys.byteorder))
+    return _socket.___nameinfo___(address, True, flags)
+
+
+# --- gethostbyaddr() ----------------------------------------------------
+
+def gethostbyaddr(host):
+    """gethostbyaddr(host): (name, aliases, addresses), from the C library.
+    host is an address, or a name, whose first address is looked up."""
+    family, address = _first_address(lookup_name(host, 'gethostbyaddr'))
+    # sin_addr is at 4 in a struct sockaddr_in, sin6_addr at 8 in a _in6.
+    start, end = (4, 8) if family == _socket.AF_INET else (8, 24)
+    name, aliases, packed = _socket.___hostbyaddr___(family, address[start:end])
+    return name, aliases, [
+        _socket.___nameinfo___(address[:start] + p + bytes(len(address) - end),
+                               False, _socket.NI_NUMERICHOST)[0]
+        for p in packed]
+
+
+def _first_address(name):
+    # setipaddr(): (family, struct sockaddr) of the first address name has.
+    if not name:
+        found = _socket.___addrinfo___(None, '0', (_AI_PASSIVE, 0, _SOCK_DGRAM, 0))
+        if len(found) > 1:
+            raise OSError("wildcard resolved to multiple address")
+    else:
+        if name == '<broadcast>':
+            name = '255.255.255.255'
+        # setipaddr() tries inet_pton() before getaddrinfo(), and Darwin's
+        # reads 010.0.0.1 as 10.0.0.1 where getaddrinfo() reads octal.
+        packed = _pton4(name)
+        if packed is not None:
+            name = '.'.join(map(str, packed.to_bytes(4, 'big')))
+        found = _socket.___addrinfo___(name, None, (0, 0, 0, 0))
+    return found[0][0], found[0][3]
 
 
 # --- socket() -----------------------------------------------------------
 
-_SOCK_STREAM, _SOCK_DGRAM, _SOCK_RAW = 1, 2, 3
 _IPPROTO_TCP, _IPPROTO_UDP = 6, 17
 # Linux's SOCK_TYPE_MASK, SOCK_MAX and the two flags its socket() takes in
 # the type.  GsSocket sets close-on-exec on every socket it makes.
