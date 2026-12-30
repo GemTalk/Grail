@@ -23,3 +23,11 @@ PythonGenerator class >> ___pythonValueAttrs___ [
 		yourself
 
 ]
+
+{ #category : 'Grail-Iterator Protocol' }
+PythonGenerator >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___."
+
+	^ self @env1:___send___: None end: PythonLoopDrained
+
+]

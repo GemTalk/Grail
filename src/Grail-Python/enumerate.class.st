@@ -28,3 +28,16 @@ Class {
 	],
 	#category : 'Grail-Collections-Iterators'
 }
+
+{ #category : 'Grail-Iterator Protocol' }
+enumerate >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___.  A subclass may override __next__."
+
+	| item pair |
+	self class == enumerate ifFalse: [^ super ___nextOrDrained___].
+	item := source ___nextOrDrained___.
+	pair := tuple withAll: { index. item }.
+	index := index + 1.
+	^ pair
+
+]

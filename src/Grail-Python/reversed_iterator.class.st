@@ -24,3 +24,17 @@ Class {
 	],
 	#category : 'Grail-Collections-Iterators'
 }
+
+{ #category : 'Grail-Iterator Protocol' }
+reversed_iterator >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___.  Only the end of the walk is answered
+	here; an item, or a __getitem__ that ends it early, takes the default.  A
+	subclass may override __next__."
+
+	(self class == reversed_iterator and: [exhausted or: [index < 0]])
+		ifFalse: [^ super ___nextOrDrained___].
+	exhausted := true.
+	index := -1.
+	^ PythonLoopDrained ___signal___
+
+]

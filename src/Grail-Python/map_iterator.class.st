@@ -22,3 +22,20 @@ Class {
 	],
 	#category : 'Grail-Collections-Iterators'
 }
+
+{ #category : 'Grail-Iterator Protocol' }
+map_iterator >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___.  A StopIteration from the function ends
+	the map too, as it does in __next__.  A subclass may override __next__, and
+	``strict=True'' has to know which source ran out: both take the default."
+
+	| args |
+	(self class == map_iterator and: [strict ~~ true]) ifFalse: [
+		^ super ___nextOrDrained___].
+	args := Array new: sources size.
+	1 to: sources size do: [:i |
+		args at: i put: (sources at: i) ___nextOrDrained___].
+	^ [func @env1:value: args value: nil] on: StopIteration do: [:ex |
+		PythonLoopDrained ___signal___]
+
+]

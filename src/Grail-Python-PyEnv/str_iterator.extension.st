@@ -23,6 +23,33 @@ str_iterator >> ___collection: aCollection [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+str_iterator >> ___next___: anEndClass [
+	"Return the next character from the string as a single-character string.
+	If there are no further characters, raise StopIteration."
+
+	| size char charString |
+	size := collection @env0:size.
+
+	"Check if we've reached the end"
+	(position @env0:>= size) ifTrue: [
+		anEndClass @env0:___signalEnd___
+	].
+
+	"Get the character at current position (convert to 1-based Smalltalk index)"
+	char := collection @env0:at: (position @env0:+ 1).
+
+	"Convert character to a single-character string"
+	charString := str ___new___: 1.
+	charString @env0:at: 1 put: char.
+
+	"Increment position"
+	position := position @env0:+ 1.
+
+	^ charString
+
+]
+
 { #category : 'Grail-Private' }
 str_iterator >> ___position: anInteger [
 	"Set the current position.
@@ -43,28 +70,9 @@ str_iterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 str_iterator >> __next__ [
-	"Return the next character from the string as a single-character string.
-	If there are no further characters, raise StopIteration."
+	"The next item.  See ___next___:."
 
-	| size char charString |
-	size := collection @env0:size.
-
-	"Check if we've reached the end"
-	(position @env0:>= size) ifTrue: [
-		StopIteration @env0:signal
-	].
-
-	"Get the character at current position (convert to 1-based Smalltalk index)"
-	char := collection @env0:at: (position @env0:+ 1).
-
-	"Convert character to a single-character string"
-	charString := str ___new___: 1.
-	charString @env0:at: 1 put: char.
-
-	"Increment position"
-	position := position @env0:+ 1.
-
-	^ charString
+	^ self ___next___: StopIteration
 
 ]
 

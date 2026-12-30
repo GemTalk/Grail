@@ -24107,7 +24107,7 @@ Object >> ___unpackByIteration___: nBefore star: hasStar after: nAfter [
 	items := OrderedCollection @env0:new.
 	1 @env0:to: nBefore do: [:i | | v |
 		done := false.
-		v := [it __next__] @env0:on: StopIteration do: [:ex | done := true. ex @env0:return: nil].
+		v := [it @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex | done := true. ex @env0:return: nil].
 		done @env0:ifTrue: [
 			^ ValueError ___signal___: ('not enough values to unpack (expected '
 				@env0:, (hasStar @env0:ifTrue: ['at least '] ifFalse: [''])
@@ -24117,14 +24117,14 @@ Object >> ___unpackByIteration___: nBefore star: hasStar after: nAfter [
 	hasStar @env0:ifTrue: [
 		done := false.
 		[done] @env0:whileFalse: [
-			[items @env0:add: it __next__] @env0:on: StopIteration do: [:ex | done := true]].
+			[items @env0:add: it @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex | done := true]].
 		(items @env0:size @env0:< (nBefore @env0:+ nAfter)) @env0:ifTrue: [
 			ValueError ___signal___: ('not enough values to unpack (expected at least '
 				@env0:, (nBefore @env0:+ nAfter) @env0:printString @env0:, ', got '
 				@env0:, items @env0:size @env0:printString @env0:, ')')].
 		^ items].
 	done := false.
-	[it __next__] @env0:on: StopIteration do: [:ex | done := true. ex @env0:return: nil].
+	[it @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex | done := true. ex @env0:return: nil].
 	done @env0:ifFalse: [
 		(self @env0:class == PyDict) @env0:ifTrue: [
 			ValueError ___signal___: ('too many values to unpack (expected '
@@ -24382,7 +24382,7 @@ Object >> __contains__: item [
 	ni := Python @env0:at: #NotImplemented otherwise: nil.
 	it := self __iter__.
 	[true] @env0:whileTrue: [ | elem eq |
-		elem := [ it __next__ ] @env0:on: StopIteration do: [:ex | ^ false].
+		elem := [ it @env0:___nextOrDrained___ ] @env0:on: PythonLoopDrained do: [:ex | ^ false].
 		"CPython's ``item in self'' is PySequence_Contains: for each ELEMENT,
 		RichCompareBool(element, item, EQ) -- identity first, then the element
 		is the LEFT operand so ITS __eq__ runs first (reflected to item.__eq__

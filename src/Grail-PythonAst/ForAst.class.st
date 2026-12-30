@@ -29,8 +29,13 @@ ForAst >> ___drainGuardedStepFor___: iterTemp [
 	loop is drained.  It is rescued here, at the narrowest possible extent,
 	and re-signalled as the internal PythonLoopDrained that the loop-level
 	handler catches -- so the same exception raised by the target store or
-	the body sails past that handler to the caller."
+	the body sails past that handler to the caller.
 
+	A synchronous step has no guard here: ___nextOrDrained___ signals
+	PythonLoopDrained itself (Object)."
+
+	self ___exhaustedExceptionName___ = 'StopIteration' ifTrue: [
+		^ '(' , (self ___nextExpressionFor___: iterTemp) , ')'].
 	^ '([' , (self ___nextExpressionFor___: iterTemp) , '] @env0:on: '
 		, self ___exhaustedExceptionName___
 		, ' do: [:___dx___ | PythonLoopDrained @env0:___signal___])'
@@ -161,10 +166,10 @@ ForAst >> ___emitIRIteratorFrom___: iterNode on: aBuilder [
 
 { #category : 'Grail-IR Codegen' }
 ForAst >> ___emitIRNextFrom___: iterLeaf on: aBuilder [
-	"The IR twin of ___nextExpressionFor___: -- ``___iterN___ __next__'';
+	"The IR twin of ___nextExpressionFor___: -- ``___iterN___ @env0:___nextOrDrained___'';
 	AsyncForAst awaits __anext__ through the enclosing coroutine."
 
-	^ aBuilder send: #'__next__' to: (aBuilder var: iterLeaf) with: { }
+	^ aBuilder send: #'___nextOrDrained___' to: (aBuilder var: iterLeaf) with: { } env: 0
 
 ]
 
@@ -175,17 +180,16 @@ ForAst >> ___emitIRStatementOn___: aBuilder [
 
 	  [[ ___iterN___ := (iter) __iter__.
 	     [true] whileTrue: [
-	       [ target := ([___iterN___ __next__]
-	             @env0:on: StopIteration
-	             do: [:___dx___ | PythonLoopDrained @env0:___signal___]).
+	       [ target := ___iterN___ @env0:___nextOrDrained___.
 	         body...
 	       ] @env0:on: PythonContinue do: [:___ex___ | nil].
 	     ].
 	  ] @env0:on: PythonLoopDrained do: [:___ex___ | nil].
 	  ] @env0:on: PythonBreak do: [:___ex___ | nil].
 
-	Only the STEP's own StopIteration means drained (re-signalled as the
-	internal PythonLoopDrained) -- one raised by the body sails past to the
+	Only the STEP's own StopIteration means drained (___nextOrDrained___
+	signals the internal PythonLoopDrained for it; an ``async for'' guards its
+	step here) -- one raised by the body sails past to the
 	caller, exactly as in the text.  The iterator temp is a METHOD temp here
 	(text uses a block temp): the name is depth-unique against nesting, reuse
 	by a sibling loop is safe (assigned before use), and a user local of the
@@ -218,20 +222,25 @@ ForAst >> ___emitIRStatementOn___: aBuilder [
 				| bodyBlk |
 				bodyBlk := aBuilder inBlockDo: [
 					| stepBlk drainHandler guarded |
-					stepBlk := aBuilder inBlockDo: [
-						aBuilder atNode: iter.
-						aBuilder add: (self ___emitIRNextFrom___: leaf on: aBuilder)].
-					drainHandler := aBuilder blockWithArg: #'___dx___' do: [:dxLeaf |
-						aBuilder add: (aBuilder
-							send: #'___signal___'
-							to: (aBuilder globalNamed: #PythonLoopDrained)
-							with: { } env: 0)].
-					guarded := aBuilder
-						send: #on:do:
-						to: stepBlk
-						with: { aBuilder globalNamed: self ___irExhaustedExceptionSymbol___.
-							drainHandler }
-						env: 0.
+					self ___irExhaustedExceptionSymbol___ == #StopIteration
+						ifTrue: [
+							aBuilder atNode: iter.
+							guarded := self ___emitIRNextFrom___: leaf on: aBuilder]
+						ifFalse: [
+							stepBlk := aBuilder inBlockDo: [
+								aBuilder atNode: iter.
+								aBuilder add: (self ___emitIRNextFrom___: leaf on: aBuilder)].
+							drainHandler := aBuilder blockWithArg: #'___dx___' do: [:dxLeaf |
+								aBuilder add: (aBuilder
+									send: #'___signal___'
+									to: (aBuilder globalNamed: #PythonLoopDrained)
+									with: { } env: 0)].
+							guarded := aBuilder
+								send: #on:do:
+								to: stepBlk
+								with: { aBuilder globalNamed: self ___irExhaustedExceptionSymbol___.
+									drainHandler }
+								env: 0].
 					aBuilder atNode: target.
 					self ___emitIRTargetBindFrom___: guarded on: aBuilder.
 					body ___emitIRStatementsOn___: aBuilder].
@@ -810,10 +819,10 @@ ForAst >> ___irWriteLocalNamesInto___: aSet locals: localSet [
 { #category : 'Grail-code generation' }
 ForAst >> ___nextExpressionFor___: iterTemp [
 	"The Smalltalk expression that advances the iterator by one.  Synchronous
-	iteration sends __next__; AsyncForAst AWAITS __anext__.  See
-	___iterSelector___."
+	iteration sends ___nextOrDrained___ (Object), which calls __next__ or does
+	what it does; AsyncForAst AWAITS __anext__.  See ___iterSelector___."
 
-	^ iterTemp , ' __next__'
+	^ iterTemp , ' @env0:___nextOrDrained___'
 
 ]
 

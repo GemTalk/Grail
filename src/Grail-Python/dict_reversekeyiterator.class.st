@@ -52,6 +52,14 @@ dict_reversekeyiterator >> ___initOn: aPyDict [
 
 ]
 
+{ #category : 'Grail-Iterator Protocol' }
+dict_reversekeyiterator >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___."
+
+	^ self @env1:___next___: PythonLoopDrained
+
+]
+
 { #category : 'Grail-Iteration' }
 dict_reversekeyiterator >> ___produce___: aKey [
 	"What one step yields for the entry aKey."

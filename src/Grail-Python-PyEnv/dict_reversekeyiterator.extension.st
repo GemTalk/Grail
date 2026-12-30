@@ -1,6 +1,15 @@
 Extension { #name : 'dict_reversekeyiterator' }
 
 { #category : 'Grail-Iterator Protocol' }
+dict_reversekeyiterator >> ___next___: anEndClass [
+	| key |
+	key := self @env0:___step___.
+	key @env0:== nil ifTrue: [^ anEndClass @env0:___signalEnd___].
+	^ self @env0:___produce___: key
+
+]
+
+{ #category : 'Grail-Iterator Protocol' }
 dict_reversekeyiterator >> __class__ [
 	^ self @env0:class
 
@@ -23,10 +32,9 @@ dict_reversekeyiterator >> __length_hint__ [
 
 { #category : 'Grail-Iterator Protocol' }
 dict_reversekeyiterator >> __next__ [
-	| key |
-	key := self @env0:___step___.
-	key @env0:== nil ifTrue: [^ StopIteration @env0:signal].
-	^ self @env0:___produce___: key
+	"The next item.  See ___next___:."
+
+	^ self ___next___: StopIteration
 
 ]
 

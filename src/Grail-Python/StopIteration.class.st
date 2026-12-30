@@ -31,3 +31,14 @@ StopIteration class >> ___pythonValueAttrs___ [
 		yourself
 
 ]
+
+{ #category : 'Grail-Signalling' }
+StopIteration class >> ___signalEnd___ [
+	"An iterator is spent.  A native iterator's ___next___: is told which class
+	reports that: this one for a __next__ call, whose caller may read the
+	exception's traceback, or PythonLoopDrained for a loop, which only needs to
+	stop and so should not pay to capture the stack (#3644)."
+
+	^ self signal
+
+]

@@ -558,16 +558,16 @@ functools >> ___reduce___: function over: iterable initial: initial hasInitial: 
 	hasInitial
 		ifTrue: [value := initial]
 		ifFalse: [
-			value := [iter __next__] @env0:on: StopIteration do: [:ex |
+			value := [iter @env0:___nextOrDrained___] @env0:on: PythonLoopDrained do: [:ex |
 				ex @env0:return: #'___GrailReduceEmpty___'].
 			value @env0:== #'___GrailReduceEmpty___' ifTrue: [
 				TypeError ___signal___:
 					'reduce() of empty iterable with no initial value']].
 	[[| item |
-		item := iter __next__.
+		item := iter @env0:___nextOrDrained___.
 		value := function ___pyCallValue___: { value. item } kw: nil.
 		] repeat]
-		@env0:on: StopIteration do: [:ex | "exhausted"].
+		@env0:on: PythonLoopDrained do: [:ex | "exhausted"].
 	^ value
 
 ]

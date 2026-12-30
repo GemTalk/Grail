@@ -33,3 +33,13 @@ Class {
 	],
 	#category : 'Grail-Collections-Iterators'
 }
+
+{ #category : 'Grail-Iterator Protocol' }
+seq_iterator >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___.  A StopIteration from the sequence's
+	__getitem__ ends the loop too."
+
+	^ [self @env1:___next___: PythonLoopDrained] on: StopIteration do: [:ex |
+		PythonLoopDrained ___signal___]
+
+]

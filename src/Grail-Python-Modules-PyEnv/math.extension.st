@@ -332,8 +332,8 @@ math >> ___materialize___: iterable [
 	out := OrderedCollection @env0:new.
 	it := iterable __iter__.
 	[true] @env0:whileTrue: [
-		[out @env0:add: (it __next__)]
-			@env0:on: StopIteration
+		[out @env0:add: (it @env0:___nextOrDrained___)]
+			@env0:on: PythonLoopDrained
 			do: [:ex | ^out].
 		].
 

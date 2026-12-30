@@ -19,3 +19,19 @@ Class {
 	],
 	#category : 'Grail-Collections-Iterators'
 }
+
+{ #category : 'Grail-Iterator Protocol' }
+zip_iterator >> ___nextOrDrained___ [
+	"See Object >> ___nextOrDrained___.  A subclass may override __next__, and
+	``strict=True'' has to know which source ran out: both take the default."
+
+	| items |
+	(self class == zip_iterator and: [strict ~~ true]) ifFalse: [
+		^ super ___nextOrDrained___].
+	sources isEmpty ifTrue: [PythonLoopDrained ___signal___].
+	items := Array new: sources size.
+	1 to: sources size do: [:i |
+		items at: i put: (sources at: i) ___nextOrDrained___].
+	^ tuple withAll: items
+
+]
