@@ -20,11 +20,11 @@ _NamespacePath >> ___parentPath___ [
 	top-level package, the parent package's __path__ for a nested one, which
 	recomputes first when it is a namespace path too.  Read as the import
 	system reads them, so a rebound sys.path counts (importlib class >>
-	___sysPathRoots___), and a parent that is not loaded reads as empty."
+	___sysPathEntries___), and a parent that is not loaded reads as empty."
 
 	| name |
 	name := self @env0:dynamicInstVarAt: #'_name'.
-	(name @env0:includes: $.) ifFalse: [^ importlib ___sysPathRoots___].
+	(name @env0:includes: $.) ifFalse: [^ importlib ___sysPathEntries___].
 	^ importlib ___stringListFrom___: (importlib ___parentSearchPathFor___: name)
 
 ]

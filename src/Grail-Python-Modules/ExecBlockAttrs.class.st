@@ -1,6 +1,6 @@
 "Side-table for ExecBlock dynamic-attribute storage.  GemStone primitive
-closures have no varying instVars; this class brokers an
-IdentityKeyValueDictionary keyed by ExecBlock identity so
+closures have no varying instVars; this class brokers a
+GrailFunctionTable keyed by ExecBlock identity so
 ``block.attr = value' / ``block.attr' round-trip through __setattr__
 and __getattr__ overrides on ExecBlock.
 
@@ -1548,7 +1548,7 @@ ExecBlockAttrs class >> slotsFor: aBlock [
 
 { #category : 'Grail-Access' }
 ExecBlockAttrs class >> slotTable [
-	"The per-session IdentityKeyValueDictionary holding SLOT values —
+	"The per-session GrailFunctionTable holding SLOT values —
 	__name__ / __qualname__ / __module__ / __doc__ / __annotations__ /
 	__type_params__.  Separate from ``table'' (the __dict__ store) because
 	CPython implements these as getset descriptors that are NOT dict
@@ -1560,7 +1560,7 @@ ExecBlockAttrs class >> slotTable [
 
 	^ SessionTemps current
 		at: #'___ExecBlockSlotsTable___'
-		ifAbsentPut: [IdentityKeyValueDictionary new]
+		ifAbsentPut: [GrailFunctionTable new]
 
 ]
 
@@ -1631,15 +1631,13 @@ ExecBlockAttrs class >> staticSlotTable [
 	so that method is a stable per-def-site identity: two evaluations of one
 	def share it, two different defs never do (verified).
 
-	Why this split exists.  The per-object slotTable holds its keys STRONGLY
-	and there is no weak-keyed collection available in this GemStone (Globals
-	offers only FsFileDescriptorEphemeron and GcWeakReferences; Array has no
-	makeWeak).  As long as def-time stamping writes one entry per function
-	OBJECT, giving each ``def'' evaluation a fresh object -- which CPython
-	semantics require -- makes every function ever created immortal for the
+	Why this split exists.  A def-time stamp in the per-object slotTable
+	writes one entry per function OBJECT, and each ``def'' evaluation makes a
+	fresh object, as CPython semantics require.  That table held its keys
+	strongly until #3614, so every function ever created was immortal for the
 	session; the measured result was ``VM temporary object memory is full''
 	at ~100k def evaluations.  Keyed by def site, the same data is bounded by
-	the number of defs in the image.
+	the number of defs in the image, and a def evaluation stores nothing.
 
 	...but only for a def site some class owns.  One that exec() or eval()
 	compiled is new on every call, and held strongly it kept the doit it
@@ -1658,7 +1656,8 @@ ExecBlockAttrs class >> staticSlotTable [
 
 { #category : 'Grail-Access' }
 ExecBlockAttrs class >> table [
-	"The IdentityKeyValueDictionary keyed by ExecBlock identity.
+	"The GrailFunctionTable keyed by ExecBlock identity: an entry lasts
+	as long as its function (#3614).
 	Stored in ``SessionTemps current'' so the dictionary is
 	per-session and mutable without security-policy gymnastics —
 	committed mutable storage (class-side instVars on a class
@@ -1669,6 +1668,6 @@ ExecBlockAttrs class >> table [
 
 	^ SessionTemps current
 		at: #'___ExecBlockAttrsTable___'
-		ifAbsentPut: [IdentityKeyValueDictionary new]
+		ifAbsentPut: [GrailFunctionTable new]
 
 ]

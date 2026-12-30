@@ -500,7 +500,10 @@ warnings >> ___frameFile___: aFrame startsWithAnyOf: prefixes [
 		@env0:on: Error do: [:ex | ex @env0:return: nil].
 	fname @env0:isNil ifTrue: [^ false].
 	fname := fname @env0:asString.
-	prefixes @env0:do: [:p |
+	"A prefix taken from a __file__ is compared in the code's form (#3553)."
+	prefixes @env0:do: [:each |
+		| p |
+		p := importlib @env0:___codeFilenameOf___: each.
 		(fname @env0:size @env0:>= p @env0:size
 			and: [(fname @env0:copyFrom: 1 to: p @env0:size) @env0:= p @env0:asString])
 			ifTrue: [^ true]].
@@ -1077,7 +1080,8 @@ warnings >> ___sourceLine___: filename _: lineno [
 	^ [
 		lc := ((Python @env0:at: #importlib) @env0:___instance___)
 			@env1:import_module: 'linecache'.
-		lc @env1:getline: filename @env0:asString _: lineno]
+		lc @env1:getline: ((filename @env0:isKindOf: PyStrSurrogate)
+			ifTrue: [filename] ifFalse: [filename @env0:asString]) _: lineno]
 			@env0:on: AbstractException do: [:ex | ex @env0:return: nil]
 
 ]
@@ -1305,7 +1309,8 @@ warnings >> ___warn___: message category: category stacklevel: stacklevel skipPr
 	this case on purpose: <sys> warnings are all one line-1 site, and
 	deduping them together would be the collides-on-a-placeholder bug again."
 	^ self ___display___: message category: cat
-		filename: (loc @env0:isNil ifTrue: ['<sys>'] ifFalse: [loc @env0:at: 1])
+		filename: (loc @env0:isNil ifTrue: ['<sys>']
+			ifFalse: [importlib @env0:___pythonFilenameOf___: (loc @env0:at: 1)])
 		lineno: (loc @env0:isNil ifTrue: [0] ifFalse: [loc @env0:at: 2])
 
 ]
@@ -2287,7 +2292,7 @@ warnings >> _warn: positional kw: keywords [
 				TypeError ___signal___:
 					'skip_file_prefixes must be a tuple of strs'].
 			pref @env0:do: [:each |
-				(each @env0:isKindOf: CharacterCollection) ifFalse: [
+				each @env0:___isPyStr___ ifFalse: [
 					TypeError ___signal___:
 						'skip_file_prefixes must be a tuple of strs']].
 			pref @env0:isEmpty ifFalse: [prefixes := pref]].

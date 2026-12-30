@@ -96,6 +96,30 @@ UnboundMethod class >> ___noReceiver___ [
 ]
 
 { #category : 'Grail-Descriptor' }
+UnboundMethod class >> ___packedPropertyGetterBehind___: aMethod in: aClass [
+	"The name, ``___propGetter_v'', of the def aClass's plain property getter
+	aMethod runs, or nil when aMethod is itself the def.
+
+	A property's getter with a default, *args, **kw or a keyword-only parameter
+	compiles as ``____propGetter_v:kw:'', and ``v'' only sends that
+	(ClassDefAst >> ___packedPropertyGetterSourceFor___:).  So the function the
+	property holds, and the one super() runs, is the def.
+
+	aMethod must send it.  A class with several bases gets copies, name by
+	name, so its ``v'' can be one base's and its ``____propGetter_v:kw:''
+	another's."
+
+	| getter packed |
+	(aMethod selector includes: $:) ifTrue: [^ nil].
+	getter := '___propGetter_' , aMethod selector asString.
+	packed := ('_' , getter , ':kw:') asSymbol.
+	((aClass includesSelector: packed environmentId: 1)
+		and: [aMethod _selectorPool includes: packed]) ifFalse: [^ nil].
+	^ getter asSymbol
+
+]
+
+{ #category : 'Grail-Descriptor' }
 UnboundMethod class >> ___propertySetterOf___: aClass name: aName [
 	"A handle on the ``@x.setter'' def aClass itself holds for its property
 	aName, or nil: the property is read-only, or was not compiled from a

@@ -460,9 +460,12 @@ Super >> _unforwarded: aMethod [
 	on the same class's class side, where the walk looks next.  Its send is
 	virtual too, and from a @classmethod the receiver is already the class, so
 	``super().m(a)'' asked the metaclass for m -- a missing-argument TypeError,
-	or a MessageNotUnderstood nothing could catch."
+	or a MessageNotUnderstood nothing could catch.
 
-	| owner s colon vsel category |
+	The plain getter ``v'' of a property whose own has a default is an entry
+	point too, and sends to the receiver as a forwarder does (#3593)."
+
+	| owner s colon vsel category getter |
 	owner := aMethod inClass.
 	"object's own: its DEFAULT, not the virtual entry, which forwards to a
 	setattr-installed method -- ``super().__repr__()'' in a dataclass ran the
@@ -472,7 +475,11 @@ Super >> _unforwarded: aMethod [
 	category = 'Grail-Class Side Forwarders' ifTrue: [^ nil].
 	(category = 'Grail-Fixed Arity Forwarders' or: [category = 'Grail-MI-Inherited'
 		and: [UnboundMethod ___isFixedArityForwarder___: aMethod selector on: owner]])
-			ifFalse: [^ aMethod].
+			ifFalse: [
+				getter := UnboundMethod ___packedPropertyGetterBehind___: aMethod in: owner.
+				^ getter == nil
+					ifTrue: [aMethod]
+					ifFalse: [owner compiledMethodAt: ('_' , getter , ':kw:') asSymbol environmentId: 1]].
 	s := aMethod selector asString.
 	colon := s indexOf: $:.
 	vsel := ('_' , (colon = 0 ifTrue: [s] ifFalse: [s copyFrom: 1 to: colon - 1]) , ':kw:') asSymbol.

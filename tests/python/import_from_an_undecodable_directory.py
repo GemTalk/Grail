@@ -14,19 +14,15 @@ escapes instead of the bytes they came from, and so looked for a different
 directory.  Now the importer carries the str and converts it only where a
 file is touched.
 
-ONE THING STILL DIFFERS, AND IS NOT CHECKED HERE.  A method's source cannot
-hold a surrogate, so the module's code carries its file as CPython's stderr
-writes it, '\\udcff' spelled out, and co_filename -- so a frame's, a
-traceback's and a warning's filename -- is not equal to __file__.  Each
-check below compares what does not depend on that equality.  The machinery
-that finds a module by matching a frame's filename against __file__
-(f_globals, warnings' module, type()'s __module__) compares through the
-same spelling, so those rows hold.
+A method's source cannot hold a surrogate, so the module's code carries its
+file as CPython's stderr writes it, '\\udcff' spelled out.  Python code never
+sees that spelling: co_filename, and so a frame's, a traceback's and a
+warning's filename, is the module's __file__ (#3553).
 
 macOS refuses to create such a name (EILSEQ).  There every row answers
 'not run', on CPython and on Grail alike, so the rows read the same on both
-platforms and are exercised on Linux, where CI runs.  Pointing TMPDIR at an
-HFS+ disk image runs them on a Mac.
+platforms and are exercised on Linux, where CI runs.  An HFS+ disk
+image takes one, so mkdtemp(dir=<a mounted image>) runs them on a Mac.
 
 EXPECTED is CPython 3.14's output, printed by running this file with
 --emit; mismatches() is what the Smalltalk test case asserts is empty.
@@ -79,7 +75,7 @@ def boom():
     raise ValueError("boom")
 '''
 NAMESPACE_PART = 'C = 3\n'
-FRAMES = '''import sys, warnings
+FRAMES = '''import logging, os, sys, warnings
 
 T = type('T', (), {})
 
@@ -91,6 +87,32 @@ def warn():
         warnings.simplefilter('always')
         warnings.warn('careful', UserWarning)
     return caught
+
+def warn_skipping():
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        warnings.warn('careful', UserWarning,
+                      skip_file_prefixes=(os.path.dirname(__file__),))
+    return caught
+
+def a_frame():
+    return sys._getframe()
+
+def a_log_record():
+    records = []
+    class Keep(logging.Handler):
+        def emit(self, record):
+            records.append(record)
+    logger = logging.Logger('udimp')
+    logger.addHandler(Keep())
+    logger.warning('careful')
+    return records[0]
+
+class C:
+    def m(self):
+        pass
+
+L = lambda: None
 '''
 
 
@@ -148,6 +170,61 @@ def a_warning():
     return [(w.category.__name__, str(w.message), w.lineno) for w in caught]
 
 
+def filenames_are_the_file():
+    # Everywhere Python reads the file a function came from.
+    import udimp_frames
+    import udimp_pkg.sub
+    file = udimp_frames.__file__
+    frame = udimp_frames.a_frame()
+    try:
+        udimp_pkg.sub.boom()
+    except ValueError as exc:
+        tb = exc.__traceback__
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        summary = traceback.extract_tb(exc.__traceback__)[-1]
+    sub = udimp_pkg.sub.__file__
+    return {'co_filename': udimp_frames.warn.__code__.co_filename == file,
+            'a method': udimp_frames.C.m.__code__.co_filename == file,
+            'a lambda': udimp_frames.L.__code__.co_filename == file,
+            'getattr': getattr(frame.f_code, 'co_filename') == file,
+            'a frame': frame.f_code.co_filename == file,
+            'a traceback': tb.tb_frame.f_code.co_filename == sub,
+            'FrameSummary': summary.filename == sub,
+            'a warning': udimp_frames.warn()[0].filename == file,
+            'getsourcefile': inspect.getsourcefile(udimp_frames.warn) == file,
+            'getfile': inspect.getfile(udimp_frames.warn) == file,
+            'repr': 'file "' + file + '", line' in repr(udimp_frames.warn.__code__)}
+
+
+def a_formatted_traceback():
+    import udimp_pkg.sub
+    try:
+        udimp_pkg.sub.boom()
+    except ValueError:
+        lines = traceback.format_exc().splitlines()
+    return [shown(line) for line in lines[-3:]]
+
+
+def a_formatted_warning():
+    import udimp_frames
+    w = udimp_frames.warn()[0]
+    text = warnings.formatwarning(w.message, w.category, w.filename, w.lineno)
+    return shown(text)
+
+
+def a_skipped_file_prefix():
+    import udimp_frames
+    w = udimp_frames.warn_skipping()[0]
+    return os.path.basename(w.filename)
+
+
+def a_log_record():
+    import udimp_frames
+    record = udimp_frames.a_log_record()
+    return (shown(record.pathname), record.filename, record.funcName, record.lineno)
+
+
 def type_names_the_module():
     import udimp_frames
     return udimp_frames.T.__module__
@@ -193,6 +270,11 @@ CASES = {
     'inspect.getsource': the_source,
     'f_globals is the module namespace': frame_globals,
     'warnings.warn from such a module': a_warning,
+    'filenames are the module __file__': filenames_are_the_file,
+    'traceback.format_exc': a_formatted_traceback,
+    'warnings.formatwarning': a_formatted_warning,
+    'skip_file_prefixes': a_skipped_file_prefix,
+    'a log record': a_log_record,
     'type() in such a module names it': type_names_the_module,
     'importlib.reload': reload,
     'a directory holding an undecodable file name': an_undecodable_file_beside_it,
@@ -251,6 +333,24 @@ EXPECTED = {'a module': (42,
             'inspect.getsource': 'def frame_globals():',
             'f_globals is the module namespace': True,
             'warnings.warn from such a module': [('UserWarning', 'careful', 11)],
+            'filenames are the module __file__': {'co_filename': True,
+                                                  'a method': True,
+                                                  'a lambda': True,
+                                                  'getattr': True,
+                                                  'a frame': True,
+                                                  'a traceback': True,
+                                                  'FrameSummary': True,
+                                                  'a warning': True,
+                                                  'getsourcefile': True,
+                                                  'getfile': True,
+                                                  'repr': True},
+            'traceback.format_exc': ['\'  File "ROOT/undec\\udcff/udimp_pkg/sub.py", line 4, in boom\'',
+                                     '\'    raise ValueError("boom")\'',
+                                     "'ValueError: boom'"],
+            'warnings.formatwarning': '"ROOT/undec\\udcff/udimp_frames.py:11: UserWarning: careful\\n  '
+                                      'warnings.warn(\'careful\', UserWarning)\\n"',
+            'skip_file_prefixes': 'import_from_an_undecodable_directory.py',
+            'a log record': ("'ROOT/undec\\udcff/udimp_frames.py'", 'udimp_frames.py', 'a_log_record', 31),
             'type() in such a module names it': 'udimp_frames',
             'importlib.reload': (1, 22, "'ROOT/undec\\udcff/udimp_reload.py'"),
             'a directory holding an undecodable file name': (7, "No module named 'udimp_absent'")}

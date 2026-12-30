@@ -131,6 +131,55 @@ check("open()'s binary files are io's classes, from a path, a "
       ((True, True), (True, '<_io.BufferedRandom'), True, True))
 
 
+def _name(f):
+    return repr(f).split(' ')[0]
+
+
+def _opened(name, how):
+    # The classes a file is made of, in each mode, and that it works.
+    path = os.path.join(name, 'f')
+    out = []
+    for mode in ('w+b', 'wb', 'rb', 'w+', 'w', 'r'):
+        if how == 'opener':
+            f = open(path, mode, opener=lambda p, flags: os.open(p, flags, 0o600))
+        else:
+            flags = {'w': os.O_RDWR | os.O_CREAT | os.O_TRUNC, 'r': os.O_RDONLY}
+            f = open(os.open(path, flags[mode[0]], 0o600), mode)
+        with f:
+            data = 'ab\n' if 'b' not in mode else b'ab\n'
+            if 'w' in mode:
+                f.write(data)
+            if '+' in mode or 'r' in mode:
+                f.seek(0)
+                same = f.read() == data
+            else:
+                same = True
+            out.append((mode, _name(f), _name(getattr(f, 'buffer', None)),
+                        type(f).__module__, same))
+    os.unlink(path)
+    return out
+
+
+_MODES = [('w+b', '<_io.BufferedRandom', 'None', '_io', True),
+          ('wb', '<_io.BufferedWriter', 'None', '_io', True),
+          ('rb', '<_io.BufferedReader', 'None', '_io', True),
+          ('w+', '<_io.TextIOWrapper', '<_io.BufferedRandom', '_io', True),
+          ('w', '<_io.TextIOWrapper', '<_io.BufferedWriter', '_io', True),
+          ('r', '<_io.TextIOWrapper', '<_io.BufferedReader', '_io', True)]
+
+with tempfile.TemporaryDirectory() as _dir:
+    check("a file open() makes through an opener is one of _io's",
+          _opened(_dir, 'opener'), _MODES)
+    check("a file open() makes from a descriptor is one of _io's",
+          _opened(_dir, 'descriptor'), _MODES)
+
+    def _pyio_open():
+        with _pyio.open(os.path.join(_dir, 'g'), 'w+b') as f:
+            return _name(f), type(f) is _pyio.BufferedRandom
+    check("_pyio.open()'s stay _pyio's", _pyio_open(),
+          ('<_pyio.BufferedRandom', True))
+
+
 class _Text(io.TextIOWrapper):
     pass
 

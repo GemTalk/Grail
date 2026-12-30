@@ -1607,6 +1607,20 @@ importlib class >> ___builtinsModuleOrNil___ [
 
 ]
 
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___builtinSpecFor___: aName locations: locsOrNil [
+	"The spec of a module implemented in Smalltalk: origin 'built-in', and
+	BuiltinImporter as its loader.  A Python module defines BuiltinImporter,
+	and this spec may be made before any Python module can be.  So the loader
+	is left nil, which ModuleSpec >> loader reads as BuiltinImporter."
+
+	| spec |
+	spec := self ___specFor___: aName origin: 'built-in' loader: nil locations: locsOrNil.
+	spec dynamicInstVarAt: #'loader' put: nil.
+	^ spec
+
+]
+
 { #category : 'Grail-Canonical Classes' }
 importlib class >> ___builtSubclassOf: aParent name: aSymbol pyName: aName module: aModuleName instVarNames: ivNames classInstVarNames: civNames [
 	"MINT (or identity-reuse) a class built by CALLING something while a module's
@@ -3107,11 +3121,20 @@ importlib class >> ___codeFilenameOf___: aFile [
 	writes it (___backslashReplaced___), while __file__ keeps the str
 	os.fsdecode gave.  Everything that finds a module by matching a frame's
 	filename against __file__ compares through this, so the two meet; sending
-	such a __file__ asString raises instead."
+	such a __file__ asString raises instead.
 
-	^ (aFile isKindOf: PyStrSurrogate)
-		ifTrue: [aFile ___backslashReplaced___]
-		ifFalse: [aFile]
+	The str is remembered for its code form, so that Python reads it back as
+	co_filename (___pythonFilenameOf___:).  Every path becomes a code form
+	here, the loader's included, so a module loaded in this session has been
+	through."
+
+	| code |
+	(aFile isKindOf: PyStrSurrogate) ifFalse: [^ aFile].
+	code := aFile ___backslashReplaced___.
+	(SessionTemps current at: #'___grailSurrogateFilenames___' ifAbsent: [
+		SessionTemps current at: #'___grailSurrogateFilenames___' put: Dictionary new])
+			at: code asString put: aFile.
+	^ code
 
 ]
 
@@ -10826,7 +10849,13 @@ importlib class >> ___irTextOfDef___: anEntry [
 	Generated with the IR helper's ``no ___curPos___'' flag cleared: the text is
 	a whole method, which declares ___curPos___, and the flag a class helper's
 	emit sets would suppress its line stores (P4.6a Q3).  So the text equals
-	what the text arm compiles for the def."
+	what the text arm compiles for the def.
+
+	A property accessor the class body moved off the plain name is renamed as
+	the class body renames it; its private name is in the snapshot (CallAst
+	class >> redirectedAccessor).  Under the plain name a setter's body was
+	never found, and storing to the property recursed; a deleter's replaced
+	the getter (#3569)."
 
 	| def temps had |
 	def := anEntry at: 1.
@@ -10834,14 +10863,18 @@ importlib class >> ___irTextOfDef___: anEntry [
 	had := temps at: #'___grailIRHelperHasCurPos___' otherwise: #'___none___'.
 	temps removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: [].
 	^ [CallAst ___withCompileContext___: (anEntry at: 2) do: [
-			| s |
+			| s redirect |
 			s := PrettyWriteStream on: Unicode7 new.
 			s markStartOfMethod.
 			(def isKindOf: StaticFunctionDefAst)
 				ifTrue: [def generateModuleMethodSourceOn: s]
 				ifFalse: [def generateMethodSourceOn: s].
-			s writeMapAsComment.
-			s contents]]
+			redirect := CallAst redirectedAccessor.
+			(redirect notNil and: [redirect key == def])
+				ifTrue: [ClassDefAst ___redirectedSourceOn___: s def: def to: redirect value]
+				ifFalse: [
+					s writeMapAsComment.
+					s contents]]]
 		ensure: [
 			had == #'___none___'
 				ifTrue: [temps removeKey: #'___grailIRHelperHasCurPos___' ifAbsent: []]
@@ -13492,8 +13525,8 @@ importlib class >> ___namespaceLoaderFor___: aSpec path: aList [
 ]
 
 { #category : 'Grail-Module Registry' }
-importlib class >> ___nativePackageLocationsFor___: aModule named: aName [
-	"nil unless aModule is a Smalltalk-implemented module that CPython ships as
+importlib class >> ___nativePackageLocationsFor___: aClass named: aName [
+	"nil unless aClass implements in Smalltalk a module that CPython ships as
 	a PACKAGE (NativeModule class >> ___isPythonPackage___); for one that is,
 	a list of the directories in Grail's own tree its submodules are imported
 	from -- the spec's submodule_search_locations and the module's __path__.
@@ -13506,7 +13539,7 @@ importlib class >> ___nativePackageLocationsFor___: aModule named: aName [
 	listed every top-level module there is (#2709)."
 
 	| rel dirs |
-	((aModule isKindOf: NativeModule) and: [aModule class ___isPythonPackage___])
+	((aClass isSubclassOf: NativeModule) and: [aClass ___isPythonPackage___])
 		ifFalse: [^ nil].
 	rel := '/' join: ($. split: aName asString).
 	dirs := OrderedCollection new.
@@ -13515,6 +13548,26 @@ importlib class >> ___nativePackageLocationsFor___: aModule named: aName [
 		"isServerDirectory: answers nil, not false, for a path that does not exist."
 		(GsFile isServerDirectory: dir) == true ifTrue: [dirs add: dir]].
 	^ list withAll: dirs
+
+]
+
+{ #category : 'Grail-Module Registry' }
+importlib class >> ___nativeSpecFor___: aName [
+	"The spec an import of aName would give it when it is a module implemented
+	in Smalltalk (sys.builtin_module_names), or nil.  A module file found under
+	that name on sys.path is what the import loads (lookupModule:), so then it
+	is nil too.  Nothing is imported: this is what find_spec answers for math
+	or html once it is out of sys.modules (#3500)."
+
+	| nm cls |
+	nm := aName asString.
+	(((Python at: #sys) ___instance___ @env1:builtin_module_names) includes: nm)
+		ifFalse: [^ nil].
+	(self @env1:___moduleNameToPath___: nm) isNil ifFalse: [^ nil].
+	cls := Python at: nm asSymbol otherwise: nil.
+	cls isNil ifTrue: [^ nil].
+	^ self ___builtinSpecFor___: nm
+		locations: (self ___nativePackageLocationsFor___: cls named: nm)
 
 ]
 
@@ -14079,6 +14132,25 @@ importlib class >> ___pythonBasesOf___: aClass [
 	| entry |
 	entry := self ___miRegistry___ at: aClass otherwise: nil.
 	^ entry ifNil: [nil] ifNotNil: [entry at: 1]
+
+]
+
+{ #category : 'Grail-Module Loading' }
+importlib class >> ___pythonFilenameOf___: aCodeFilename [
+	"The str Python sees for aCodeFilename, a filename as compiled into code:
+	the __file__ of the module, where that holds surrogate escapes and so could
+	not be compiled in (___codeFilenameOf___:, #3553).  Any other filename is
+	its own answer.
+
+	A file really named with the text ``\udcff'' has the same code form as one
+	named with the byte.  It is misread only in a session that has loaded
+	both."
+
+	| known |
+	known := SessionTemps current at: #'___grailSurrogateFilenames___' otherwise: nil.
+	known isNil ifTrue: [^ aCodeFilename].
+	(aCodeFilename isKindOf: CharacterCollection) ifFalse: [^ aCodeFilename].
+	^ known at: aCodeFilename asString otherwise: aCodeFilename
 
 ]
 
@@ -16729,16 +16801,26 @@ importlib class >> ___shiftGrailPosMap___: aMapComment by: delta after: aPositio
 importlib class >> ___sourceHashNowOf___: aName [
 	"The sha1 of aName's source as it is on disk NOW, memoised per session by
 	path (each file is hashed at most once per session, however many
-	dependents ask), or nil when no source file can be found."
+	dependents ask), or nil when no source file can be found.
 
-	| inst path |
+	The committed __file__ is where the module was when it was deployed.  One
+	that is relative (committed before #1254) or no longer there says nothing
+	about the module an import finds now, so the name is resolved, as the
+	module's own check does.  Without that, every module importing it read as
+	changed and was rebuilt, in every session."
+
+	| inst path hash |
 	(self ___grailNeedsNamespaceOf___: aName) ifTrue: [
 		^ self ___grailInNamespaceOf___: aName do: [self ___sourceHashNowOf___: aName]].
 	inst := self ___canonicalModules___ at: aName asString otherwise: nil.
 	path := inst isNil ifTrue: [nil] ifFalse: [inst dynamicInstVarAt: #'__file__'].
-	(path isNil or: [path == None]) ifTrue: [path := self @env1:___moduleNameToPath___: aName asString].
-	path isNil ifTrue: [^ nil].
-	^ self ___sourceHashNowOfPath___: path
+	(path isNil or: [path == None]) ifFalse: [
+		((path isKindOf: CharacterCollection) and: [(path beginsWith: '/') not])
+			ifFalse: [
+				hash := self ___sourceHashNowOfPath___: path.
+				hash isNil ifFalse: [^ hash]]].
+	path := self @env1:___moduleNameToPath___: aName asString.
+	^ path isNil ifTrue: [nil] ifFalse: [self ___sourceHashNowOfPath___: path]
 
 ]
 
@@ -17004,12 +17086,8 @@ importlib class >> ___stampBuiltinSpecOn___: aModule [
 	nm := [aModule @env1:__name__] @env0:on: AbstractException do: [:ex | ex @env0:return: nil].
 	nm isNil ifTrue: [^ self].
 	nm asString = '__main__' ifTrue: [^ self].
-	locs := self ___nativePackageLocationsFor___: aModule named: nm.
-	spec := self ___specFor___: nm origin: 'built-in' loader: nil locations: locs.
-	"Its loader is BuiltinImporter, which a Python module defines, and this
-	module may be made before any Python module can be.  So the loader is left
-	nil, which ModuleSpec >> loader reads as BuiltinImporter."
-	spec @env0:dynamicInstVarAt: #'loader' put: nil.
+	locs := self ___nativePackageLocationsFor___: aModule class named: nm.
+	spec := self ___builtinSpecFor___: nm locations: locs.
 	aModule @env0:dynamicInstVarAt: #'__spec__' put: spec.
 	(locs notNil
 		and: [(aModule @env0:includesKey: #'__path__') not

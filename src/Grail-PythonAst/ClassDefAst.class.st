@@ -60,6 +60,62 @@ ClassDefAst class >> ___isTypeNameAttr___: aName [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ClassDefAst class >> ___redirectedSourceOn___: aStream def: aDef to: aPrivateName [
+	"The method source aStream holds for aDef, a property accessor, with its
+	leading selector renamed to aPrivateName
+	(___redirectedAccessorNameFor___:) and its position map as a comment.
+
+	The class body's emit and a failed IR build's text (importlib class >>
+	___irTextOfDef___:) both take an accessor's source from here, so both
+	compile it under the same selector.
+
+	The rename lengthens the selector, which moves every offset the map
+	describes: the map is shifted by as much."
+
+	| source renamed |
+	source := aStream contents.
+	renamed := self ___redirectUnarySelectorIn: source
+		from: aDef ___mangledName___ asString
+		to: aPrivateName.
+	^ renamed , (aStream mapCommentShiftedBy: renamed size - source size)
+
+]
+
+{ #category : 'Grail-code generation' }
+ClassDefAst class >> ___redirectUnarySelectorIn: sourceString from: oldName to: newName [
+	"Rewrite the leading (unary) selector of a generated method source from
+	oldName to newName, keeping the body verbatim.  Used to move a property
+	deleter def off the plain name (which the getter owns) onto a private
+	``___propDeleter_x'' selector.  A method compiled from ``def x(self)'' has
+	no parameters after the stripped self, so its source begins with the bare
+	selector token followed by whitespace/newline -- only that leading token is
+	replaced.
+
+	A deleter with a default -- ``def x(self, value=None)'' -- compiles in the
+	VARARGS form, whose source begins ``_x: ...'' for the selector ``_x:kw:''.
+	That keyword is renamed the same way, to ``____propDeleter_x:kw:''; left
+	alone, the deleter compiled as the plain name's varargs form and ``del
+	obj.x'' found no deleter (test_descr test_properties_plus).
+
+	The same rewrite of the def's SELECTOR (___methodSourceSelector___) gives
+	the selector the rewritten source compiles under: both begin with the same
+	head, so the two tests below decide alike on either."
+
+	| varargsOld |
+	((sourceString size >= oldName size)
+		and: [(sourceString copyFrom: 1 to: oldName size) = oldName])
+		ifTrue: [
+			^ newName , (sourceString copyFrom: oldName size + 1 to: sourceString size)].
+	varargsOld := '_' , oldName , ':'.
+	((sourceString size >= varargsOld size)
+		and: [(sourceString copyFrom: 1 to: varargsOld size) = varargsOld])
+		ifTrue: [
+			^ '_' , newName , ':' , (sourceString copyFrom: varargsOld size + 1 to: sourceString size)].
+	^ sourceString
+
+]
+
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___addTargetNames___: aTarget to: names [
 	"Add every NAME that assigning to aTarget would bind, as a Symbol.
@@ -1745,8 +1801,8 @@ ClassDefAst >> ___decoratedPropertyNames___ [
 
 	Conservative by construction, because every property NOT listed keeps the
 	pair it had: exactly one @property getter, at most one setter and one
-	deleter, each with its property form OUTERMOST, all instance-side and
-	fixed-arity, no other def sharing the name, and at least one accessor
+	deleter, each with its property form OUTERMOST, all instance-side, no
+	other def sharing the name, and at least one accessor
 	carrying a wrapping decorator."
 
 	| getters setters deleters wrapped excluded answer |
@@ -1756,8 +1812,7 @@ ClassDefAst >> ___decoratedPropertyNames___ [
 		n := def ___mangledName___ asSymbol.
 		kind := def ___propertyAccessorKind___.
 		(kind isNil or: [kind == #other
-			or: [def ___decoratorBaseIsClassSide___
-			or: [def compilesAsVarargs]]])
+			or: [def ___decoratorBaseIsClassSide___]])
 			ifTrue: [excluded add: n]
 			ifFalse: [
 				| tally |
@@ -5837,6 +5892,23 @@ ClassDefAst >> ___isMarkedByCompiledAccessor___: aDef [
 
 ]
 
+{ #category : 'Grail-code generation' }
+ClassDefAst >> ___isPackedPropertyGetter___: aDef [
+	"Is aDef a property's getter that compiles in the packed form, because it
+	has a default, *args, **kw or a keyword-only parameter?
+
+	A property is read by performing its getter's plain selector, ``x''.  Such
+	a getter has only ``_x:kw:'', which is what an ordinary method with a
+	default has, so the read answered a bound method (#3593).  It compiles as
+	``____propGetter_x:kw:'' and the class body adds the ``x'' that runs it
+	(___packedPropertyGetterSourceFor___:).  Not for a DECORATED property, which
+	is an object in the class holder and must have no ``x''."
+
+	^ aDef ___isPackedPropertyGetter___
+		and: [(self ___decoratedPropertyNames___ includes: aDef ___mangledName___ asSymbol) not]
+
+]
+
 { #category : 'Grail-Class Compilation' }
 ClassDefAst >> ___isProtocolDunderAttr___: aName [
 	"See the class-side method, which NameAst asks too."
@@ -5895,12 +5967,15 @@ ClassDefAst >> ___isRedirectedAccessor___: aDef [
 	    apart (___propertySetterStubSourceFor___:); over any other object the
 	    accessor is an ordinary decorator's argument and ``x:'' stays free.
 	  * The GETTER of a DECORATED property, for the same reason: ``self.x()'' in
-	    a subclass ran it, undecorated, and answered its value uncalled."
+	    a subclass ran it, undecorated, and answered its value uncalled.
+	  * A GETTER with a parameter to fill in: see
+	    ___isPackedPropertyGetter___:."
 
 	^ aDef isDeleterDecorated
 		or: [aDef isSetterDecorated
 		or: [aDef ___propertyAccessorKind___ == #getter
-			and: [self ___decoratedPropertyNames___ includes: aDef ___mangledName___ asSymbol]]]
+			and: [(self ___decoratedPropertyNames___ includes: aDef ___mangledName___ asSymbol)
+				or: [self ___isPackedPropertyGetter___: aDef]]]]
 
 ]
 
@@ -6324,6 +6399,17 @@ ClassDefAst >> ___noteNamesIn___: aScope [
 ]
 
 { #category : 'Grail-code generation' }
+ClassDefAst >> ___packedPropertyGetterSourceFor___: aDef [
+	"Source of the plain getter ``x'' of a property whose getter compiles in
+	the packed form (___isPackedPropertyGetter___:).  It passes no argument, so
+	the def fills in its defaults, as CPython's call of fget(obj) does."
+
+	^ aDef ___mangledName___ asString , (String with: Character lf)
+		, '	^ self _' , (self ___redirectedAccessorNameFor___: aDef) , ': { } kw: nil'
+
+]
+
+{ #category : 'Grail-code generation' }
 ClassDefAst >> ___printDecoratedPropertyStep___: aDef on: e siblingNames: siblingNames [
 	"At aDef, one accessor of a DECORATED property (___decoratedPropertyNames___):
 	store in the class holder the property so far with aDef's accessor in it
@@ -6520,40 +6606,6 @@ ClassDefAst >> ___redirectedAccessorNameFor___: aDef [
 			ifTrue: ['___propSetter_']
 			ifFalse: ['___propGetter_']])
 		, aDef ___mangledName___ asString
-
-]
-
-{ #category : 'Grail-code generation' }
-ClassDefAst >> ___redirectUnarySelectorIn: sourceString from: oldName to: newName [
-	"Rewrite the leading (unary) selector of a generated method source from
-	oldName to newName, keeping the body verbatim.  Used to move a property
-	deleter def off the plain name (which the getter owns) onto a private
-	``___propDeleter_x'' selector.  A method compiled from ``def x(self)'' has
-	no parameters after the stripped self, so its source begins with the bare
-	selector token followed by whitespace/newline -- only that leading token is
-	replaced.
-
-	A deleter with a default -- ``def x(self, value=None)'' -- compiles in the
-	VARARGS form, whose source begins ``_x: ...'' for the selector ``_x:kw:''.
-	That keyword is renamed the same way, to ``____propDeleter_x:kw:''; left
-	alone, the deleter compiled as the plain name's varargs form and ``del
-	obj.x'' found no deleter (test_descr test_properties_plus).
-
-	The same rewrite of the def's SELECTOR (___methodSourceSelector___) gives
-	the selector the rewritten source compiles under: both begin with the same
-	head, so the two tests below decide alike on either."
-
-	| varargsOld |
-	((sourceString size >= oldName size)
-		and: [(sourceString copyFrom: 1 to: oldName size) = oldName])
-		ifTrue: [
-			^ newName , (sourceString copyFrom: oldName size + 1 to: sourceString size)].
-	varargsOld := '_' , oldName , ':'.
-	((sourceString size >= varargsOld size)
-		and: [(sourceString copyFrom: 1 to: varargsOld size) = varargsOld])
-		ifTrue: [
-			^ '_' , newName , ':' , (sourceString copyFrom: varargsOld size + 1 to: sourceString size)].
-	^ sourceString
 
 ]
 
@@ -9052,7 +9104,7 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 	savedScopeForMethods := CallAst ___pushScope___: self kind: #class name: name.
 	[
 		methodDefs do: [:def |
-			| s savedSelfForIM mSrc mRedirect |
+			| s savedSelfForIM |
 			"Per-def receiver name: each method's FIRST parameter is its
 			receiver (Python binds it to the instance regardless of what
 			it is called), so switch selfParameterName per def -- the
@@ -9141,9 +9193,6 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								``x:'' is compiled at all: paired with a getter, it would win
 								every read and write over the property object that carries
 								the decorated accessors (___decoratedPropertyNames___)."
-								"The one caller that edits the source after the generator
-								is done with it: the rewrite lengthens the leading selector,
-								moving every offset the map describes."
 								"The IR build installs under the same private name
 								(___irRegisterInstanceMethod___:privateName:), so the accessor
 								reads its class through the class statement's cell as
@@ -9151,15 +9200,12 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								class's accessor read ``__class__'' by NAME off the
 								module, which a dataclass(slots=True) rebuild bound to
 								the old class: ``del b.x'' saw A where the getter saw B."
-								mSrc := s contents.
-								mRedirect := self ___redirectUnarySelectorIn: mSrc
-									from: def ___mangledName___ asString
-									to: (self ___redirectedAccessorNameFor___: def).
 								methodSources add: {
-									self ___redirectUnarySelectorIn: def ___methodSourceSelector___
+									self class ___redirectUnarySelectorIn: def ___methodSourceSelector___
 										from: def ___mangledName___ asString
 										to: (self ___redirectedAccessorNameFor___: def).
-									mRedirect , (s mapCommentShiftedBy: mRedirect size - mSrc size).
+									self class ___redirectedSourceOn___: s def: def
+										to: (self ___redirectedAccessorNameFor___: def).
 									def }.
 								self ___irRegisterInstanceMethod___: def
 									privateName: (self ___redirectedAccessorNameFor___: def)]
@@ -9202,6 +9248,10 @@ ClassDefAst >> printSmalltalkRuntimeWith: e [
 								fixedArityForwarderSources
 									add: (def fixedAritySelectorFor: n)
 										-> (def generateInstanceFixedArityForwarderSource: n)]].
+						"The plain getter of a property whose own compiles packed."
+						(self ___isPackedPropertyGetter___: def) ifTrue: [
+							methodSources add: { def ___mangledName___ asString.
+								self ___packedPropertyGetterSourceFor___: def. nil }].
 						"A ``@bigmemtest''-family method was normalised to the
 						varargs form (a dry-run ``size'' default injected above),
 						which hides it from dir()-based test discovery.  Emit a

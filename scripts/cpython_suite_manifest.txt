@@ -1924,3 +1924,19 @@ test.test_import
 #
 #   276t 0F 0E 26 skip [276t 3 skip], 87 s
 test.test_logging
+
+# --- test_tempfile (added 2026-12-29) ---
+#
+# CPython 3.14.8's, vendored verbatim, over CPython's own tempfile.py, which
+# replaces Grail's small one (#3596).  Two tests fail; both remove a directory
+# whose file should have gone when its object was finalized:
+#   TestMktemp.test_basic
+#       expects __del__ as the last reference goes, with no gc.collect():
+#       CPython's reference counting, which Grail does not have
+#   TestNamedTemporaryFile.test_del_by_finalizer
+#       a function with an attribute is never freed, and the file's cached
+#       write() is one (#3614)
+# Measured on Darwin arm64:
+#
+#   118t 0F 2E 13 skip
+test.test_tempfile

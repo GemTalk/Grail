@@ -547,7 +547,8 @@ FunctionDefAst >> ___decoratorBaseIsClassSide___ [
 FunctionDefAst >> ___decoratorBaseName___ [
 	"The selector this def's method compiles under, which is what its decorator
 	chain must name as the base: the plain name, except for a property DELETER
-	or SETTER.  ClassDefAst compiles every ``@x.deleter'' def under
+	or SETTER, or a getter that compiles packed (___isPackedPropertyGetter___),
+	whose plain name is a stub that runs it.  ClassDefAst compiles every ``@x.deleter'' def under
 	``___propDeleter_x'' (isDeleterDecorated) and every ``@x.setter'' one under
 	``___propSetter_x'' (isSetterDecorated), so the plain name is the getter's,
 	or nothing.
@@ -562,6 +563,7 @@ FunctionDefAst >> ___decoratorBaseName___ [
 
 	self isDeleterDecorated ifTrue: [^ '___propDeleter_' , self ___mangledName___ asString].
 	self isSetterDecorated ifTrue: [^ '___propSetter_' , self ___mangledName___ asString].
+	self ___isPackedPropertyGetter___ ifTrue: [^ '___propGetter_' , self ___mangledName___ asString].
 	^ self ___mangledName___
 
 ]
@@ -5441,6 +5443,19 @@ FunctionDefAst >> ___isNamed___: anIdentifier [
 
 	^ anIdentifier asString = name asString
 		or: [anIdentifier asString = self ___mangledName___ asString]
+
+]
+
+{ #category : 'Grail-code generation' }
+FunctionDefAst >> ___isPackedPropertyGetter___ [
+	"Is this a @property getter that compiles in the packed form, because it
+	has a default, *args, **kw or a keyword-only parameter?  Not one with a
+	wrapping decorator: the property holds that decorator's result
+	(ClassDefAst >> ___decoratedPropertyNames___)."
+
+	^ self ___propertyAccessorKind___ == #getter
+		and: [self compilesAsVarargs
+		and: [self ___wrapsPropertyAccessor___ not]]
 
 ]
 
